@@ -2339,3 +2339,6 @@ img.vn-foto { display: block; object-fit: contain; }
 .vn-papel-estado { margin: 0; color: var(--vn-texto); }
 .vn-papel-error { margin: 0; color: var(--vn-error); }
 .vn-papel-botones { display: flex; gap: 6px; }
+
+/* «Cotizar» en F2 (2026-11-28): arriba, a la derecha, como lo primero que se ve de las impresiones. */
+.imp-acciones { display: flex; justify-content: flex-end; margin-bottom: 6px; }

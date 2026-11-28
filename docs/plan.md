@@ -3109,7 +3109,9 @@ revisar» se decidió sin el dueño.
 | El cálculo | Se anota cada llenado desde el «!» (hojas o «La llené», charola y tamaño); se restan las hojas de lo que sale de esa charola; se avisa con lo que se imprime a esas horas: las próximas 2 h, o hasta el final de la hora pico si empieza en menos de 3 h; urgente si no alcanza para media hora o dice «sin papel» | Hecho; los umbrales: por revisar |
 | Las charolas | WF-6590: charola de 500 y alimentador trasero de 80 (de inicio, con oficio); L5590: bandeja de 100. A cada charola van los trabajos del tamaño de su último llenado | Hecho; las opcionales de 500 no están: por revisar si la tienda las tiene |
 | En la base | Una migración (`AvisosYPapel`): `Avisos` y `LlenadosPapel` | Hecho |
-| Sin probar | En Windows y en la tienda: la ventana de la caja con Alt+A, y lo que dicen de verdad las tres impresoras sin papel | Por probar |
+| «Cotizar» en F2 | El dueño (2026-11-28) no lo encontraba (solo estaba en Ctrl+Q y en «/»): un botón «Cotizar» arriba de F2, que abre el mismo selector del PDF; se llega con Tab | Hecho |
+| «Agrandar» con el motivo abierto | Con la × de una tarjeta abierta (el motivo de «No vendida»), «Agrandar» agrandaba el motivo: ahora regresa a la lista y agranda la lista (también con las copias o una tarjeta del contador abiertas, y al reducir). El motivo se deja sin marcar | Hecho |
+| Sin probar | En Windows y en la tienda: la ventana de la caja con Alt+A, el selector del PDF desde «Cotizar», y lo que dicen de verdad las tres impresoras sin papel | Por probar |
 
 ## Recomendaciones
 
