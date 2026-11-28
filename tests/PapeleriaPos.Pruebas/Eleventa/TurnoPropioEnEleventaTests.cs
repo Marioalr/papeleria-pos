@@ -282,6 +282,38 @@ public class TurnoPropioEnEleventaTests
     }
 
     [FactConFirebird]
+    public async Task Si_alguien_entra_a_eleventa_en_la_caja_del_pos_con_su_turno_abierto_deja_de_escribir()
+    {
+        var (e, _) = await TiendaAsync();
+        await using var __ = e;
+        var primera = await EnvioEleventa.MandarAsync(e.Conexion, Propia, Venta(new DateTime(2026, 3, 9, 9, 0, 0)));
+        var turno = primera.Turno!.Id;
+        var conSuNumero = Propia with { TurnoPropio = DelPuente with { TurnoId = turno } };
+        // Al abrirlo, el puente deja en la caja la hora de inicio de su turno: con eso sigue escribiendo.
+        await EnvioEleventa.MandarAsync(e.Conexion, conSuNumero, Venta(new DateTime(2026, 3, 9, 9, 30, 0)));
+        Assert.Equal((60m, 60m, 2), await AcumuladosAsync(e, turno));
+
+        // Alguien abre eleventa como esa caja: cada entrada cambia ULTIMO_INGRESO, aunque el turno siga abierto (matriz, 2026-11-28).
+        var entro = new DateTime(2026, 3, 9, 10, 15, 0);
+        await e.EjecutarAsync("UPDATE CAJAS SET ULTIMO_INGRESO = @cuando WHERE ID = 4", ("cuando", entro));
+        var foto = (await e.FilasAsync("SELECT * FROM TURNOS WHERE ID = @id", ("id", turno))).Single();
+
+        var espera = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            EnvioEleventa.MandarAsync(e.Conexion, conSuNumero, Venta(new DateTime(2026, 3, 9, 10, 30, 0))));
+        var cierre = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            EnvioEleventa.CerrarTurnoAsync(e.Conexion, conSuNumero, new DateTime(2026, 3, 9, 20, 0, 0), 0, corte: Corte(cierra: true)));
+
+        Assert.Equal(TurnoPropioEnEleventa.EleventaEntro(CajaPropia, entro), espera.Message);
+        Assert.Equal(espera.Message, cierre.Message);
+        Assert.StartsWith("En eleventa la caja 4 es la del POS y alguien entró a eleventa ahí (el 09/03 10:15)", espera.Message);
+        Assert.IsNotType<ChoqueConEleventa>(espera);
+        Assert.True(CorteEnElPiloto.EsEspera(espera.Message));
+        // Nada más escrito, y el turno sigue abierto, como estaba.
+        Assert.Equal(foto, (await e.FilasAsync("SELECT * FROM TURNOS WHERE ID = @id", ("id", turno))).Single());
+        Assert.Equal(2, await EnteroAsync(e, "SELECT COUNT(*) FROM VENTATICKETS WHERE CAJA_ID = 4 AND ESTA_ABIERTO = 'f'"));
+    }
+
+    [FactConFirebird]
     public async Task Con_un_turno_ajeno_abierto_en_su_caja_no_escribe_nada_y_entra_solo_cuando_se_cierra()
     {
         var (e, _) = await TiendaAsync();

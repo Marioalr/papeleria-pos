@@ -1387,6 +1387,11 @@ escribiendo nada a eleventa (sigue vendiendo; lo cobrado espera en la bandeja). 
 turno viejo: se cierra eleventa ahí, o el turno con el paso 3, y lo que esperaba entra solo. Si dice «…se usó hace poco…», a esa
 caja entró un eleventa en los últimos 7 días: no es una caja libre; se avisa y se elige otra.
 
+**Si dice «En eleventa la caja 4 es la del POS y alguien entró a eleventa ahí…»:** alguien abrió eleventa como esa caja con el
+turno del POS abierto, y ese eleventa borraría del turno lo que cobra el POS. El POS deja de escribirle (sigue vendiendo; lo
+cobrado espera) y tampoco cierra ese turno. No se quita solo: se cierra eleventa en esa caja, se avisa, y se pasa el POS a otra
+caja libre o se regresa (abajo). Con la caja 4, que no es de ninguna PC, no debería pasar.
+
 **Para regresar:** `"TurnoPropio": false` (y la `Caja` de antes) y `Restart-Service PapeleriaPos`, sin turno abierto en el POS y con
 `"pendientes": 0`. El turno que el puente haya dejado abierto en la caja 4 se cierra con el paso 3.
 

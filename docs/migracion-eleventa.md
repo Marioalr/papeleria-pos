@@ -1368,6 +1368,14 @@ Con `Eleventa:Escribir` y `Eleventa:TurnoPropio` (`TurnoPropioEnEleventa`, tabla
   sin que fuera el puente («…se usó hace poco…»): un eleventa que entra todos los días seguiría, al entrar, el turno que abrió el
   puente. Así, `TurnoPropio` puesto por error sobre la caja de un eleventa en uso no escribe. Y si alguien cierra en eleventa el
   turno del puente, lo siguiente que se manda abre otro, solo.
+- **Eleventa abierto en la caja del POS.** Cada entrada a eleventa cambia `CAJAS.ULTIMO_INGRESO`, aunque el turno siga abierto
+  (visto en la matriz el 2026-11-28: salir de la caja 2 sin cerrar turno y volver a entrar), y el puente deja ahí la hora de inicio
+  de su turno al abrirlo. Con su turno abierto, si esa hora es posterior, alguien entró a eleventa en esa caja: no se escribe ni se
+  cierra nada y lo cobrado espera («…alguien entró a eleventa ahí…»). No se levanta solo.
+- **Lo que se vio al cerrar un turno en eleventa** (matriz, 2026-11-28, turnos 1019 y 1020 de la caja 2): solo `TERMINO_EN` y
+  `EFECTIVO_AL_CIERRE` en `TURNOS`, y se borra su ticket abierto; `ID_OPERACION_FIN` queda vacío y `CORTE_OPERACIONES` no cambia.
+  Es lo que escribe el puente. Al abrir, eleventa reutiliza el renglón del día de esa caja en `CORTE_OPERACIONES`, pone `INICIO_EN`
+  unos minutos después del ingreso (al capturar el fondo) y crea su ticket medio segundo antes; el puente pone la misma hora en todo.
 - **El corte se hace en el POS,** no en eleventa: el corte Z de cada caja, como siempre (la pantalla ya no dice «el corte se hace
   en eleventa», tampoco sin conexión). El cierre de cada turno del POS va a la bandeja: anota en el turno de eleventa lo que faltó
   o sobró («Efectivo faltante al cerrar turno de <cajero> del <día>», como eleventa) y **lo cierra solo si ya no queda ningún

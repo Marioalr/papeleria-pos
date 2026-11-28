@@ -65,9 +65,18 @@ public static class TurnoPropioEnEleventa
         + "turno propio, el POS necesita una caja de eleventa que nadie más use: revisa el número de caja de eleventa en la configuración. Lo "
         + "que se cobre espera. Avísale al dueño.";
 
+    /// <summary>
+    /// Por qué se deja de escribir con el turno del puente abierto: alguien entró a eleventa en esa caja después de que se abrió.
+    /// Ese eleventa sigue el turno del puente y pisa sus acumulados con lo que trae en memoria (lo del 2026-11-28).
+    /// </summary>
+    public static string EleventaEntro(int caja, DateTime ingresoLocal) =>
+        $"{Inicio}{Numero(caja)} es la del POS y alguien entró a eleventa ahí (el {ingresoLocal:dd/MM HH:mm}), con el turno del POS abierto: ese eleventa "
+        + "borraría del turno lo que se cobra aquí. No se le escribe nada más: lo que se cobre espera. Cierra eleventa en esa caja y avísale al dueño.";
+
     /// <summary>Si es una de las esperas del turno propio (no un rechazo de eleventa): se manda sola en cuanto se arregle.</summary>
     public static bool EsEspera(string mensaje) => mensaje.StartsWith(Inicio, StringComparison.Ordinal)
-        && (mensaje.Contains(" tiene un turno abierto que no es de esta caja ", StringComparison.Ordinal) || mensaje.Contains(" se usó hace poco ", StringComparison.Ordinal));
+        && (mensaje.Contains(" tiene un turno abierto que no es de esta caja ", StringComparison.Ordinal) || mensaje.Contains(" se usó hace poco ", StringComparison.Ordinal)
+            || mensaje.Contains(" alguien entró a eleventa ahí ", StringComparison.Ordinal));
 
     /// <summary>Lo que dice <see cref="TurnoPropioCerrado"/>: se reintenta solo, en otro turno.</summary>
     public static string CerradoAlla(DateTime cerradoLocal) =>

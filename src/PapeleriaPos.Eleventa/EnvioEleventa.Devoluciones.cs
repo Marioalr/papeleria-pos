@@ -393,7 +393,11 @@ public static partial class EnvioEleventa
         var abiertos = await sql.FilasAsync("SELECT ID, INICIO_EN FROM TURNOS WHERE ID_CAJA = @caja AND TERMINO_EN IS NULL ORDER BY ID", [("caja", caja)]);
         if (abiertos.FirstOrDefault(t => !propio.Es(Convert.ToInt32(t[0]), (DateTime)t[1])) is { } ajeno)
             throw new InvalidOperationException(TurnoPropioEnEleventa.TurnoAjeno(caja, (DateTime)ajeno[1]));
-        return abiertos is [var suyo, ..] ? Convert.ToInt32(suyo[0]) : null;
+        if (abiertos is not [var suyo, ..])
+            return null;
+        // Tampoco se le cierra el turno a un eleventa que entró a esa caja: borraría lo que tenga escaneado.
+        await NadieEntroAsync(sql, caja, (DateTime)suyo[1]);
+        return Convert.ToInt32(suyo[0]);
     }
 
     private static async Task<CierreEnEleventa> EscribirCierreAsync(FbConnection c, CajaEnEleventa caja, DateTime cerradoLocal, decimal diferencia,
