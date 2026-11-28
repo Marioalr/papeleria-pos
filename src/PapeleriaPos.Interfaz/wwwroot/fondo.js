@@ -4,14 +4,20 @@
 export function preparar(ventanita) {
     document.addEventListener('keydown', e => {
         const activo = document.activeElement;
-        const donde = activo?.tagName === 'BUTTON' ? 'boton' : activo?.tagName === 'SELECT' ? 'lista' : '';
+        const donde = activo?.tagName === 'BUTTON' ? 'boton' : activo?.tagName === 'SELECT' ? 'lista' : activo?.tagName === 'INPUT' ? 'campo' : '';
         const k = e.key;
         const letra = k.length === 1 ? k.toLowerCase() : k;
-        const nuestra = (e.altKey && !e.ctrlKey && ['b', 'z', 't', 'o', 's'].includes(letra))
-            || (e.ctrlKey && !e.altKey && letra === 'o')
-            || k === 'Escape'
-            || (!e.altKey && !e.ctrlKey && (k === '+' || k === '-'))
-            || (k === 'Enter' && donde === '');
+        const conRecorte = document.getElementById('qf-recorte') !== null;
+        const editando = document.getElementById('qf-editar') !== null;
+        const flecha = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(k);
+        const nuestra = editando
+            ? k === 'Escape' || (k === 'Enter' && donde !== 'boton')
+            : (e.altKey && !e.ctrlKey && (['b', 'z', 't', 'o', 's', 'm', 'c'].includes(letra) || (conRecorte && (k === 'ArrowUp' || k === 'ArrowDown'))))
+                || (e.ctrlKey && !e.altKey && letra === 'o')
+                || k === 'Escape'
+                || (!e.altKey && !e.ctrlKey && donde !== 'campo' && (k === '+' || k === '-'))
+                || (!e.altKey && !e.ctrlKey && conRecorte && (donde === '' || donde === 'boton') && (flecha || k === 'Home'))
+                || (k === 'Enter' && (donde === '' || donde === 'campo'));
         if (!nuestra)
             return;
         e.preventDefault();
@@ -20,5 +26,9 @@ export function preparar(ventanita) {
 }
 
 export function enfocar(selector) {
-    document.querySelector(selector)?.focus();
+    const elemento = document.querySelector(selector);
+    if (elemento) {
+        elemento.focus();
+        if (elemento.select) elemento.select();
+    }
 }

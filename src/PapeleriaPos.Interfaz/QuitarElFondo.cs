@@ -32,9 +32,10 @@ public interface IQuitarElFondo
 
     bool HayWord { get; }
 
-    Task CopiarAsync(AjustesDeQuitarFondo ajustes);
+    /// <param name="recorte">Con una medida: el recorte en píxeles de la foto.</param>
+    Task CopiarAsync(AjustesDeQuitarFondo ajustes, Recorte? recorte);
 
-    Task AbrirEnWordAsync(AjustesDeQuitarFondo ajustes);
+    Task AbrirEnWordAsync(AjustesDeQuitarFondo ajustes, Recorte? recorte);
 
     void Cerrar();
 }
@@ -111,19 +112,43 @@ public sealed class TrabajoDeFondo : IDisposable
     public string? Vista(AjustesDeQuitarFondo ajustes) =>
         Estado == EstadoDelFondo.Listo && _foto is { } f ? $"data:image/png;base64,{Convert.ToBase64String(f.Vista(ajustes))}" : null;
 
-    /// <summary>Lo que se copia: el PNG del tamaño de la original. Null si no está listo.</summary>
-    public byte[]? Png(AjustesDeQuitarFondo ajustes) => Estado == EstadoDelFondo.Listo && _foto is { } f ? f.Png(ajustes) : null;
+    /// <summary>Lo que se copia: el PNG entero o en el recorte, con los píxeles de la original. Null si no está listo.</summary>
+    public byte[]? Png(AjustesDeQuitarFondo ajustes, Recorte? recorte = null) =>
+        Estado == EstadoDelFondo.Listo && _foto is { } f ? f.Png(ajustes, recorte) : null;
+
+    /// <summary>El recorte para una medida, centrado en la cara. Null si no está listo.</summary>
+    public Recorte? RecorteInicial(MedidaDeDocumento medida) => Estado == EstadoDelFondo.Listo && _foto is { } f ? f.RecorteInicial(medida) : null;
+
+    /// <summary>La separación entre copias, en cm (lo mismo que juntar imágenes).</summary>
+    public const double SeparacionDeCopias = 0.3;
 
     /// <summary>
-    /// El bloque para Word: la foto a <see cref="AltoEnWord"/> cm de alto (o lo que quepa a lo ancho). Con la hoja, para «Abrir en Word».
+    /// El bloque para Word: la foto a la medida elegida (o a <see cref="AltoEnWord"/> cm de alto la foto entera), tantas veces como
+    /// copias, acomodadas en renglones; con medida o con varias copias, con líneas de corte. Con la hoja, para «Abrir en Word».
     /// </summary>
-    public static string ParaWord(byte[] png, int anchoPx, int altoPx, Hoja? hoja)
+    public static string ParaWord(byte[] png, AjustesDeQuitarFondo ajustes, Hoja? hoja)
     {
-        var imagen = new ImagenJuntada(png, FormatoDeImagen.Png, anchoPx, altoPx, "");
+        var imagen = ImagenesJuntadas.Preparar(png) ?? throw new InvalidOperationException("La foto sin fondo no se pudo leer.");
+        var copias = Math.Clamp(ajustes.Copias, 1, AjustesDeQuitarFondo.CopiasMaximas);
+        var medida = ajustes.MedidaElegida;
+        var separacion = copias > 1 ? SeparacionDeCopias : 0;
         var hojaDelAcomodo = hoja ?? new AjustesDeJuntarImagenes().Hoja;
-        var acomodo = AcomodoDeImagenes.Acomodar([imagen.ParaAcomodar(0)], hojaDelAcomodo, ModoDelTamano.Alto, AltoEnWord, 0)
+        var acomodo = AcomodoDeImagenes.Acomodar(Enumerable.Repeat(imagen.ParaAcomodar(0), copias).ToList(), hojaDelAcomodo, ModoDelTamano.Alto,
+                medida?.Alto ?? AltoEnWord, separacion)
             ?? throw new InvalidOperationException("La foto no se pudo acomodar en la hoja.");
-        return DocumentoParaWord.Rtf([imagen], acomodo, 0, lineasDeCorte: false, hoja);
+        return DocumentoParaWord.Rtf(Enumerable.Repeat(imagen, copias).ToList(), acomodo, separacion, lineasDeCorte: medida is not null || copias > 1, hoja);
+    }
+
+    /// <summary>Cuántas caben en una hoja carta con esa medida (para el aviso de copias).</summary>
+    public static (int PorRenglon, int Hojas) Acomodo(int anchoPx, int altoPx, AjustesDeQuitarFondo ajustes)
+    {
+        var copias = Math.Clamp(ajustes.Copias, 1, AjustesDeQuitarFondo.CopiasMaximas);
+        var pieza = new ImagenPorAcomodar(anchoPx, altoPx);
+        var acomodo = AcomodoDeImagenes.Acomodar(Enumerable.Repeat(pieza, copias).ToList(), new AjustesDeJuntarImagenes().Hoja, ModoDelTamano.Alto,
+            ajustes.MedidaElegida?.Alto ?? AltoEnWord, copias > 1 ? SeparacionDeCopias : 0);
+        if (acomodo is null)
+            return (0, 0);
+        return (acomodo.Renglones().FirstOrDefault()?.Count ?? 0, acomodo.Hojas);
     }
 
     public void Dispose()

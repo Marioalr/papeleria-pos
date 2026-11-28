@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.JSInterop;
 using PapeleriaPos.Impresion;
@@ -20,21 +21,21 @@ public class QuitarElFondoTests
         public TrabajoDeFondo Trabajo { get; } = trabajo;
         public AjustesDeQuitarFondo Ajustes { get; init; } = new();
         public bool HayWord { get; init; } = true;
-        public List<(string Que, AjustesDeQuitarFondo? Ajustes)> Pedidos { get; } = [];
+        public List<(string Que, AjustesDeQuitarFondo? Ajustes, Recorte? Recorte)> Pedidos { get; } = [];
 
-        public Task CopiarAsync(AjustesDeQuitarFondo ajustes)
+        public Task CopiarAsync(AjustesDeQuitarFondo ajustes, Recorte? recorte)
         {
-            Pedidos.Add(("copiar", ajustes));
+            Pedidos.Add(("copiar", ajustes, recorte));
             return Task.CompletedTask;
         }
 
-        public Task AbrirEnWordAsync(AjustesDeQuitarFondo ajustes)
+        public Task AbrirEnWordAsync(AjustesDeQuitarFondo ajustes, Recorte? recorte)
         {
-            Pedidos.Add(("abrir", ajustes));
+            Pedidos.Add(("abrir", ajustes, recorte));
             return Task.CompletedTask;
         }
 
-        public void Cerrar() => Pedidos.Add(("cerrar", null));
+        public void Cerrar() => Pedidos.Add(("cerrar", null, null));
     }
 
     private sealed record Abierta(PantallaSinNavegador Pantalla, QuitarElFondo Ventanita, FondoDePrueba Fondo, PaginaQueContesta Pagina) : IAsyncDisposable
@@ -97,7 +98,8 @@ public class QuitarElFondoTests
         Assert.Equal("true", (await a.Pantalla.PorIdAsync("qf-fondo-azul")).Atributos["aria-pressed"]);
 
         await a.TeclaAsync("Enter");
-        var (que, ajustes) = Assert.Single(a.Fondo.Pedidos);
+        var (que, ajustes, recorte) = Assert.Single(a.Fondo.Pedidos);
+        Assert.Null(recorte);
         Assert.Equal("copiar", que);
         Assert.Equal(FondoNuevo.Azul, ajustes!.Fondo);
         Assert.Empty(a.Pantalla.Errores);
@@ -208,17 +210,125 @@ public class QuitarElFondoTests
         Assert.Equal("No está el modelo de fondo.", a.Fondo.Trabajo.Error);
     }
 
+    private static Task ElegirAsync(Abierta a, string id, string valor) =>
+        a.Pantalla.PorIdAsync(id).ContinueWith(t => a.Pantalla.DispararAsync(t.Result, "onchange", new ChangeEventArgs { Value = valor })).Unwrap();
+
+    [Fact]
+    public async Task Con_una_medida_sale_el_recorte_y_se_mueve_con_las_flechas()
+    {
+        await using var a = await AbrirAsync(Lista());
+        await EsperarVistaAsync(a);
+        await a.TeclaAsync("m", alt: true);
+        Assert.Equal("#qf-medida", a.UltimoFoco);
+        await ElegirAsync(a, "qf-medida", "Infantil");
+        Assert.Equal("Infantil", a.Ventanita.Ajustes.Medida);
+        var inicial = a.Ventanita.RecorteActual!.Value;
+        Assert.Equal(2.5 / 3, inicial.Ancho / inicial.Alto, 3);
+        await a.Pantalla.PorIdAsync("qf-recorte");
+        Assert.Contains("mover el recorte", await a.Pantalla.TextoAsync());
+
+        await a.TeclaAsync("ArrowRight", donde: "boton");
+        Assert.True(a.Ventanita.RecorteActual!.Value.X > inicial.X);
+        await a.TeclaAsync("ArrowUp", alt: true);
+        Assert.True(a.Ventanita.RecorteActual!.Value.Alto > inicial.Alto);
+        await a.TeclaAsync("Home", donde: "boton");
+        Assert.Equal(inicial, a.Ventanita.RecorteActual);
+
+        await a.TeclaAsync("Enter");
+        var (que, ajustes, recorte) = Assert.Single(a.Fondo.Pedidos);
+        Assert.Equal("copiar", que);
+        Assert.Equal("Infantil", ajustes!.Medida);
+        Assert.Equal(inicial, recorte);
+
+        // De regreso a la foto entera, sin recorte.
+        await ElegirAsync(a, "qf-medida", "");
+        Assert.Null(a.Ventanita.RecorteActual);
+    }
+
+    [Fact]
+    public async Task Las_copias_dicen_como_se_acomodan()
+    {
+        await using var a = await AbrirAsync(Lista(ajustes: new AjustesDeQuitarFondo { Medida = "Infantil" }));
+        await EsperarVistaAsync(a);
+        Assert.NotNull(a.Ventanita.RecorteActual);
+        await a.TeclaAsync("c", alt: true);
+        Assert.Equal("#qf-copias", a.UltimoFoco);
+        await a.Pantalla.EscribirAsync("qf-copias", "6");
+        Assert.Equal(6, a.Ventanita.Ajustes.Copias);
+        Assert.Matches(@"^6 copias: 5 por renglón, 1 hoja, con líneas de corte\.$", (await a.Pantalla.PorIdAsync("qf-copias-aviso")).Texto.Trim());
+        Assert.Contains("Copiar las 6 para Word", await a.Pantalla.TextoAsync());
+        // Enter en el campo copia.
+        await a.TeclaAsync("Enter", donde: "campo");
+        Assert.Equal(6, Assert.Single(a.Fondo.Pedidos).Ajustes!.Copias);
+    }
+
+    [Fact]
+    public async Task Las_medidas_se_editan_con_el_teclado()
+    {
+        await using var a = await AbrirAsync(Lista());
+        await EsperarVistaAsync(a);
+        await ElegirAsync(a, "qf-medida", "\u0001editar");
+        Assert.True(a.Ventanita.Editando);
+        Assert.Equal("#qf-m-nombre-0", a.UltimoFoco);
+        Assert.True((await a.Pantalla.PorIdAsync("qf-copiar")).Desactivado);
+
+        // Una nueva en el renglón vacío, y una mal escrita primero.
+        await a.Pantalla.EscribirAsync("qf-m-nombre-2", "Visa");
+        await a.Pantalla.EscribirAsync("qf-m-ancho-2", "5");
+        await a.Pantalla.EscribirAsync("qf-m-alto-2", "50");
+        await a.TeclaAsync("Enter", donde: "campo");
+        Assert.True(a.Ventanita.Editando);
+        Assert.Contains("el alto de 0.5 a 25", (await a.Pantalla.PorIdAsync("qf-problema-medidas")).Texto);
+        await a.Pantalla.EscribirAsync("qf-m-alto-2", "5");
+        // Quitar «Credencial»: se borra su nombre.
+        await a.Pantalla.EscribirAsync("qf-m-nombre-1", "");
+        await a.TeclaAsync("Enter", donde: "campo");
+        Assert.False(a.Ventanita.Editando);
+        Assert.Equal(["Infantil", "Visa"], a.Ventanita.Ajustes.Medidas.Select(m => m.Nombre));
+        Assert.Equal(new MedidaDeDocumento("Visa", 5, 5), a.Ventanita.Ajustes.Medidas[1]);
+        Assert.Equal("#qf-medida", a.UltimoFoco);
+    }
+
+    [Fact]
+    public async Task Esc_al_editar_medidas_cancela_sin_cerrar()
+    {
+        await using var a = await AbrirAsync(Lista());
+        await EsperarVistaAsync(a);
+        await ElegirAsync(a, "qf-medida", "\u0001editar");
+        await a.Pantalla.EscribirAsync("qf-m-nombre-0", "Otra");
+        await a.TeclaAsync("Escape", donde: "campo");
+        Assert.False(a.Ventanita.Editando);
+        Assert.Equal(AjustesDeQuitarFondo.MedidasDeFabrica, a.Ventanita.Ajustes.Medidas);
+        Assert.Empty(a.Fondo.Pedidos);
+    }
+
     [Fact]
     public void Para_Word_va_la_foto_en_png_a_9_cm_de_alto()
     {
         using var foto = Persona();
         var png = foto.Png(new AjustesDeQuitarFondo());
-        var rtf = TrabajoDeFondo.ParaWord(png, 300, 400, hoja: null);
+        var rtf = TrabajoDeFondo.ParaWord(png, new AjustesDeQuitarFondo(), hoja: null);
         Assert.Contains(@"{\pict\pngblip\picw300\pich400", rtf);
         Assert.Contains($@"\pichgoal{DocumentoParaWord.Tw(TrabajoDeFondo.AltoEnWord)}", rtf);
         Assert.DoesNotContain(@"\paperw", rtf);
+        Assert.DoesNotContain(@"\chbrdr", rtf);
         Assert.Single(Regex.Matches(rtf, @"\\pict"));
         // Con la hoja, para «Abrir en Word».
-        Assert.Contains(@"\paperw", TrabajoDeFondo.ParaWord(png, 300, 400, new AjustesDeJuntarImagenes().Hoja));
+        Assert.Contains(@"\paperw", TrabajoDeFondo.ParaWord(png, new AjustesDeQuitarFondo(), new AjustesDeJuntarImagenes().Hoja));
+    }
+
+    [Fact]
+    public void Con_medida_y_copias_van_todas_a_la_medida_con_lineas_de_corte()
+    {
+        using var foto = Persona();
+        var ajustes = new AjustesDeQuitarFondo { Medida = "Infantil" }.ConCopias(6);
+        var recorte = new Recorte(50, 20, 200, 240); // 2.5 × 3
+        var png = foto.Png(ajustes, recorte);
+        var rtf = TrabajoDeFondo.ParaWord(png, ajustes, hoja: null);
+        Assert.Equal(6, Regex.Matches(rtf, @"\\pict").Count);
+        Assert.Equal(6, Regex.Matches(rtf, @"\\chbrdr").Count);
+        Assert.Contains($@"\picw200\pich240\picwgoal{DocumentoParaWord.Tw(2.5)}\pichgoal{DocumentoParaWord.Tw(3)}", rtf);
+        // En carta (15.59 cm útiles): 5 por renglón.
+        Assert.Equal((5, 1), TrabajoDeFondo.Acomodo(200, 240, ajustes));
     }
 }

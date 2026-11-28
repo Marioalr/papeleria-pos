@@ -22,3 +22,10 @@
 .qf-paso output { font: 700 18px var(--vn-f-cifras); min-width: 34px; text-align: center; }
 .qf .jn-linea { margin-bottom: 0; }
 @media (max-width: 760px) { .qf-cuerpo { grid-template-columns: 1fr 1fr; } .qf-controles { grid-column: 1 / -1; } }
+.qf-lienzo { position: relative; flex: none; }
+.qf-lienzo img { width: 100%; height: 100%; }
+.qf-recorte { position: absolute; border: 2px solid var(--vn-tinta); box-shadow: 0 0 0 999px rgba(21,32,44,.45); pointer-events: none; }
+.qf-editar { border: 1px solid var(--vn-linea); border-radius: 8px; padding: 8px 10px; background: var(--vn-renglon); display: flex; flex-direction: column; gap: 6px; }
+.qf-editar input { padding: 4px 6px; border: 1px solid var(--vn-borde); border-radius: 6px; font-size: 13px; }
+.qf-editar input:not(.jn-chico) { width: 130px; }
+.qf .jn-chico { width: 64px; }

@@ -160,6 +160,20 @@ internal sealed class JuntarImagenesDeWindows : IJuntarImagenes, IDisposable
         Contador().AlVencerse = () => Contador().Esconder();
     }).Task;
 
+    /// <summary>Quien le quita el fondo a unos bytes (QuitarFondoDeWindows): el PNG sin fondo, o por qué no se pudo.</summary>
+    public Func<byte[], Task<(byte[]? Png, string? Problema)>>? QuitadorDeFondo { get; set; }
+
+    public async Task<FondoDeUnaJuntada> QuitarFondoAsync(int indice)
+    {
+        if (QuitadorDeFondo is not { } quitar || indice < 0 || indice >= _junta.Imagenes.Count)
+            return new FondoDeUnaJuntada(null, "Quitar fondo no está disponible.");
+        var (png, problema) = await quitar(_junta.Imagenes[indice].Datos);
+        if (png is null)
+            return new FondoDeUnaJuntada(null, problema);
+        var vista = await Task.Run(() => _junta.PonerSinFondo(indice, png));
+        return new FondoDeUnaJuntada(vista, vista is null ? "No se pudo leer la imagen sin fondo." : null);
+    }
+
     public void JuntarMas(IReadOnlyList<ImagenOrdenada> orden, AjustesDeJuntarImagenes ajustes) => _hilo.Invoke(() =>
     {
         _junta.Seguir(orden, ajustes, DateTimeOffset.Now);

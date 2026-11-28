@@ -273,8 +273,36 @@ public sealed class FotoSinFondo : IDisposable
     /// <summary>Con menos de esto de la foto como persona, se dice que no hay nadie.</summary>
     public const double CoberturaMinima = 0.02;
 
-    /// <summary>Lo que se copia: PNG del tamaño de la original.</summary>
-    public byte[] Png(AjustesDeQuitarFondo ajustes) => Fondo.Componer(_original, _alfa, ajustes);
+    /// <summary>
+    /// Lo que se copia: PNG con los píxeles de la original, entera o en el <paramref name="recorte"/> (lo que se salga de la foto se
+    /// rellena con el fondo).
+    /// </summary>
+    public byte[] Png(AjustesDeQuitarFondo ajustes, Recorte? recorte = null)
+    {
+        using var mapa = Fondo.ComponerMapa(_original, _alfa, ajustes);
+        if (recorte is not { } r)
+            return Fondo.Codificar(mapa);
+        var w = Math.Max(1, (int)Math.Round(r.Ancho));
+        var h = Math.Max(1, (int)Math.Round(r.Alto));
+        using var recortado = new SKBitmap(new SKImageInfo(w, h, SKColorType.Rgba8888, SKAlphaType.Unpremul));
+        using (var lienzo = new SKCanvas(recortado))
+        {
+            lienzo.Clear(ajustes.ColorDeFondo is { } c ? new SKColor(c.R, c.G, c.B) : SKColors.Transparent);
+            using var imagen = SKImage.FromBitmap(mapa);
+            // El recorte puede no caer en píxeles enteros: se escala lo justo para que mida lo que dice.
+            lienzo.DrawImage(imagen, new SKRect((float)r.X, (float)r.Y, (float)(r.X + r.Ancho), (float)(r.Y + r.Alto)), new SKRect(0, 0, w, h),
+                new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.None));
+        }
+        return Fondo.Codificar(recortado);
+    }
+
+    /// <summary>El recorte para <paramref name="medida"/>, centrado en la cara (se busca en la vista chica: es lo mismo y más rápido).</summary>
+    public Recorte RecorteInicial(MedidaDeDocumento medida)
+    {
+        var r = RecorteDeDocumento.CentradoEnLaCara(_alfaDeLaVista, _vista.Width, _vista.Height, medida.Aspecto);
+        var factor = (double)_original.Width / _vista.Width;
+        return new Recorte(r.X * factor, r.Y * factor, r.Ancho * factor, r.Alto * factor);
+    }
 
     /// <summary>Para la pantalla: PNG chico (con transparencia si se pidió; la ventanita pone los cuadritos).</summary>
     public byte[] Vista(AjustesDeQuitarFondo ajustes) => Fondo.Componer(_vista, _alfaDeLaVista, ajustes);
@@ -320,6 +348,21 @@ internal static class Fondo
 {
     public static byte[] Componer(SKBitmap foto, byte[] alfaDelModelo, AjustesDeQuitarFondo ajustes)
     {
+        using var mapa = ComponerMapa(foto, alfaDelModelo, ajustes);
+        return Codificar(mapa);
+    }
+
+    /// <summary>Compresión ligera: el PNG sale un poco más grande pero mucho más rápido (las fotos grandes tardaban segundos).</summary>
+    public static byte[] Codificar(SKBitmap mapa)
+    {
+        using var pixeles = mapa.PeekPixels();
+        using var png = pixeles.Encode(new SKPngEncoderOptions(SKPngEncoderFilterFlags.AllFilters, zLibLevel: 3))
+            ?? throw new InvalidOperationException("No se pudo armar el PNG sin fondo.");
+        return png.ToArray();
+    }
+
+    public static SKBitmap ComponerMapa(SKBitmap foto, byte[] alfaDelModelo, AjustesDeQuitarFondo ajustes)
+    {
         int w = foto.Width, h = foto.Height;
         var alfa = (byte[])alfaDelModelo.Clone();
 
@@ -339,7 +382,7 @@ internal static class Fondo
         var fuente = foto.GetPixelSpan();
         var orilla = ColorDeLaOrilla(foto, alfa);
         var fondo = ajustes.ColorDeFondo;
-        using var salida = new SKBitmap(new SKImageInfo(w, h, SKColorType.Rgba8888, SKAlphaType.Unpremul));
+        var salida = new SKBitmap(new SKImageInfo(w, h, SKColorType.Rgba8888, SKAlphaType.Unpremul));
         var destino = salida.GetPixelSpan();
         for (var i = 0; i < alfa.Length; i++)
         {
@@ -362,11 +405,7 @@ internal static class Fondo
                 destino[p + 3] = (byte)a;
             }
         }
-        // Compresión ligera: el PNG sale un poco más grande pero mucho más rápido (las fotos grandes tardaban segundos).
-        using var pixeles = salida.PeekPixels();
-        using var png = pixeles.Encode(new SKPngEncoderOptions(SKPngEncoderFilterFlags.AllFilters, zLibLevel: 3))
-            ?? throw new InvalidOperationException("No se pudo armar el PNG sin fondo.");
-        return png.ToArray();
+        return salida;
     }
 
     /// <summary>Lado mayor de la copia chica donde se busca el color de la orilla: el color cambia despacio y así no tarda.</summary>

@@ -33,6 +33,7 @@ internal sealed class HerramientasDeWindows : IDisposable
         _registro = registro;
         _juntar = new JuntarImagenesDeWindows(registro, carpetaDeLaCaja);
         _fondo = new QuitarFondoDeWindows(registro, _juntar, carpetaDeLaCaja);
+        _juntar.QuitadorDeFondo = _fondo.SinFondoAsync;
         _archivoDeLaUltima = Path.Combine(carpetaDeLaCaja, "herramientas-ultima.txt");
         try
         {

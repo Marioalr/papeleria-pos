@@ -122,13 +122,21 @@
                     {
                         var lugar = i;
                         var o = _orden[i];
-                        var imagen = Juntar.Imagenes[o.Indice];
+                        var imagen = Vista(o);
                         var pieza = _acomodo?.Piezas[i];
                         <div class="@(i == _foco ? "jn-mi jn-foco" : "jn-mi")" role="option" aria-selected="@(i == _foco ? "true" : "false")"
                              aria-label="@($"Imagen {i + 1} de {_orden.Count}, {imagen.AnchoPx} por {imagen.AltoPx}{(pieza is { Borrosa: true } ? ", se verá borrosa" : "")}")"
                              @onclick="() => _foco = lugar">
                             <img alt="" src="@imagen.Miniatura" class="@(_ajustes.BlancoYNegro ? "jn-gris" : null)" style="@($"transform: rotate({o.Giro}deg)")" />
                             <span class="jn-n">@(i + 1)</span>
+                            @if (o.SinFondo)
+                            {
+                                <span class="jn-sf" title="Sin fondo">sin fondo</span>
+                            }
+                            @if (_quitando.Contains(o.Indice))
+                            {
+                                <span class="jn-sf jn-quitando">…</span>
+                            }
                             @if (pieza is { Borrosa: true })
                             {
                                 <span class="@(pieza.MuyBorrosa ? "jn-w jn-rojo" : "jn-w")">⚠</span>
@@ -136,7 +144,11 @@
                         </div>
                     }
                 </div>
-                <p class="jn-ayuda"><kbd>←</kbd><kbd>→</kbd> moverse · <kbd>Alt</kbd>+<kbd>←</kbd><kbd>→</kbd> cambiar de lugar · <kbd>Supr</kbd> quitar · <kbd>R</kbd> girar · <kbd>Ctrl</kbd>+<kbd>Z</kbd> deshacer · <kbd>Espacio</kbd> ver grande</p>
+                <p class="jn-ayuda"><kbd>←</kbd><kbd>→</kbd> moverse · <kbd>Alt</kbd>+<kbd>←</kbd><kbd>→</kbd> cambiar de lugar · <kbd>Supr</kbd> quitar · <kbd>R</kbd> girar · <kbd>F</kbd> quitar fondo · <kbd>Ctrl</kbd>+<kbd>Z</kbd> deshacer · <kbd>Espacio</kbd> ver grande</p>
+                @if (_problemaDelFondo is { } problema)
+                {
+                    <div class="jn-aviso" id="jn-problema-fondo" role="alert">@problema</div>
+                }
             </div>
         </div>
     </div>
@@ -166,7 +178,7 @@
 
 @if (_grande is { } g && g < _orden.Count)
 {
-    var imagen = Juntar.Imagenes[_orden[g].Indice];
+    var imagen = Vista(_orden[g]);
     <div class="jn-grande" id="jn-grande">
         <figure>
             <img alt="" src="@imagen.Grande" style="@($"transform: rotate({_orden[g].Giro}deg)")" />
@@ -197,6 +209,60 @@
     private bool _preguntando;
     private bool _ocupada;
     private DotNetObjectReference<JuntarImagenes>? _referencia;
+    private readonly Dictionary<int, ImagenEnLaVentanita> _sinFondo = [];
+    private readonly HashSet<int> _quitando = [];
+    private string? _problemaDelFondo;
+
+    /// <summary>Lo que se enseña de una: sin fondo si así está y ya se hizo.</summary>
+    private ImagenEnLaVentanita Vista(ImagenOrdenada o) =>
+        o.SinFondo && _sinFondo.TryGetValue(o.Indice, out var sin) ? sin : Juntar.Imagenes[o.Indice];
+
+    /// <summary>
+    /// F en una miniatura: le quita el fondo (unos segundos, aparte) o, si ya no tiene, se lo regresa. Mientras trabaja, la miniatura dice «…».
+    /// </summary>
+    private async Task QuitarFondoAsync()
+    {
+        if (_orden.Count == 0)
+            return;
+        var lugar = _foco;
+        var o = _orden[lugar];
+        _problemaDelFondo = null;
+        if (o.SinFondo)
+        {
+            Guardar();
+            _orden[lugar] = o with { SinFondo = false };
+            StateHasChanged();
+            return;
+        }
+        if (!_quitando.Add(o.Indice))
+            return;
+        StateHasChanged();
+        FondoDeUnaJuntada resultado;
+        try
+        {
+            resultado = await Juntar.QuitarFondoAsync(o.Indice);
+        }
+        finally
+        {
+            _quitando.Remove(o.Indice);
+        }
+        if (resultado.Vista is { } vista)
+        {
+            _sinFondo[o.Indice] = vista;
+            // Pudo moverse mientras tanto: se busca por su índice.
+            var ahora = _orden.FindIndex(x => x.Indice == o.Indice);
+            if (ahora >= 0)
+            {
+                Guardar();
+                _orden[ahora] = _orden[ahora] with { SinFondo = true };
+            }
+        }
+        else
+        {
+            _problemaDelFondo = $"Imagen {lugar + 1}: {resultado.Problema}";
+        }
+        StateHasChanged();
+    }
 
     /// <summary>Lo de la última vez que se pintó: lo que las pruebas leen.</summary>
     internal Acomodo? Acomodo => _acomodo;
@@ -267,6 +333,11 @@
         if (tecla == "Escape")
         {
             await PedirCancelarAsync();
+            return;
+        }
+        if (donde == "miniaturas" && tecla is "f" or "F" && !alt && !ctrl)
+        {
+            await QuitarFondoAsync();
             return;
         }
         if (donde == "miniaturas")

@@ -77,7 +77,7 @@ internal sealed class QuitarFondoDeWindows : IQuitarElFondo, IDisposable
         _trabajo = trabajo;
         _soltar.Stop();
         _ = AnotarAlTerminarAsync(trabajo);
-        _ventanita = new VentanitaDeHerramienta("Quitar fondo", "fondo.html", typeof(QuitarElFondo), 860, 520, servicios =>
+        _ventanita = new VentanitaDeHerramienta("Quitar fondo", "fondo.html", typeof(QuitarElFondo), 880, 640, servicios =>
         {
             servicios.AddSingleton<IQuitarElFondo>(this);
             servicios.AddSingleton(_registro);
@@ -93,13 +93,13 @@ internal sealed class QuitarFondoDeWindows : IQuitarElFondo, IDisposable
         _ventanita.Show();
     }
 
-    public Task CopiarAsync(AjustesDeQuitarFondo ajustes) => _hilo.InvokeAsync(() =>
+    public Task CopiarAsync(AjustesDeQuitarFondo ajustes, Recorte? recorte) => _hilo.InvokeAsync(() =>
     {
-        if (_trabajo is not { } trabajo || trabajo.Png(ajustes) is not { } png)
+        if (_trabajo is not { } trabajo || trabajo.Png(ajustes, recorte) is not { } png)
             return;
         Guardar(ajustes);
         var datos = new DataObject();
-        datos.SetData(DataFormats.Rtf, TrabajoDeFondo.ParaWord(png, trabajo.AnchoPx, trabajo.AltoPx, hoja: null));
+        datos.SetData(DataFormats.Rtf, TrabajoDeFondo.ParaWord(png, ajustes, hoja: null));
         // Para pegar en otro programa que no sea Word (Paint, WhatsApp): la imagen tal cual, con su transparencia.
         datos.SetData("PNG", new MemoryStream(png));
         CerrarVentanita();
@@ -109,12 +109,13 @@ internal sealed class QuitarFondoDeWindows : IQuitarElFondo, IDisposable
             return;
         }
         _registro.Anotar($"Quitar fondo: se copió para Word una foto de {trabajo.AnchoPx}×{trabajo.AltoPx} ({ajustes.Resumen()}).");
-        _juntar.Avisar(ContadorDeImagenes.Color.Verde, "Listo: pega en Word con Ctrl+V", "Sin fondo", dura: TimeSpan.FromSeconds(8));
+        _juntar.Avisar(ContadorDeImagenes.Color.Verde, "Listo: pega en Word con Ctrl+V",
+            ajustes.Copias > 1 ? $"{ajustes.Copias} copias, con líneas de corte" : ajustes.MedidaElegida?.Texto ?? "Sin fondo", dura: TimeSpan.FromSeconds(8));
     }).Task;
 
-    public Task AbrirEnWordAsync(AjustesDeQuitarFondo ajustes) => _hilo.InvokeAsync(() =>
+    public Task AbrirEnWordAsync(AjustesDeQuitarFondo ajustes, Recorte? recorte) => _hilo.InvokeAsync(() =>
     {
-        if (JuntarImagenesDeWindows.RutaDeWord() is not { } word || _trabajo is not { } trabajo || trabajo.Png(ajustes) is not { } png)
+        if (JuntarImagenesDeWindows.RutaDeWord() is not { } word || _trabajo is not { } trabajo || trabajo.Png(ajustes, recorte) is not { } png)
             return;
         Guardar(ajustes);
         CerrarVentanita();
@@ -122,7 +123,7 @@ internal sealed class QuitarFondoDeWindows : IQuitarElFondo, IDisposable
         {
             Directory.CreateDirectory(JuntarImagenesDeWindows.CarpetaTemporal);
             var archivo = Path.Combine(JuntarImagenesDeWindows.CarpetaTemporal, $"Sin fondo {DateTime.Now:HHmmss}.rtf");
-            File.WriteAllBytes(archivo, DocumentoParaWord.Bytes(TrabajoDeFondo.ParaWord(png, trabajo.AnchoPx, trabajo.AltoPx, new AjustesDeJuntarImagenes().Hoja)));
+            File.WriteAllBytes(archivo, DocumentoParaWord.Bytes(TrabajoDeFondo.ParaWord(png, ajustes, new AjustesDeJuntarImagenes().Hoja)));
             Process.Start(new ProcessStartInfo(word, $"\"{archivo}\"") { UseShellExecute = false });
             _registro.Anotar($"Quitar fondo: se abrió en Word una foto de {trabajo.AnchoPx}×{trabajo.AltoPx} ({ajustes.Resumen()}).");
             _juntar.Avisar(ContadorDeImagenes.Color.Verde, "Abriendo Word…", "Con la foto sin fondo");
@@ -135,6 +136,39 @@ internal sealed class QuitarFondoDeWindows : IQuitarElFondo, IDisposable
     }).Task;
 
     public void Cerrar() => _hilo.Invoke(CerrarVentanita);
+
+    /// <summary>
+    /// Para la tecla F de juntar: el PNG sin fondo de una imagen, con el último fondo y orilla que se usaron (sin medida ni borde), o por
+    /// qué no se pudo.
+    /// </summary>
+    public async Task<(byte[]? Png, string? Problema)> SinFondoAsync(byte[] datos)
+    {
+        _soltar.Stop();
+        var ajustes = Ajustes with { Borde = 0, Medida = null, Copias = 1 };
+        try
+        {
+            return await Task.Run<(byte[]?, string?)>(() =>
+            {
+                using var foto = _quitar.Procesar(datos);
+                if (foto is null)
+                    return (null, "no se pudo leer como imagen.");
+                if (!foto.HayPersona)
+                    return (null, "no encontré a una persona.");
+                _registro.Anotar($"Quitar fondo (en juntar): foto de {foto.AnchoPx}×{foto.AltoPx} lista en {foto.Tardo.TotalSeconds:0.0} s.");
+                return (foto.Png(ajustes), null);
+            });
+        }
+        catch (InvalidOperationException ex)
+        {
+            _registro.Anotar($"Quitar fondo (en juntar): no se pudo ({ex.Message}).");
+            return (null, "no se pudo cargar la herramienta de fondo.");
+        }
+        finally
+        {
+            if (_ventanita is null)
+                _soltar.Start();
+        }
+    }
 
     private void CerrarVentanita()
     {

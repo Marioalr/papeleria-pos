@@ -37,6 +37,17 @@ public class JuntarImagenesTests
 
         public void JuntarMas(IReadOnlyList<ImagenOrdenada> orden, AjustesDeJuntarImagenes ajustes) => Pedidos.Add(("mas", orden, ajustes));
 
+        /// <summary>La F: las de índice par salen sin fondo; las impares, «no encontré a una persona».</summary>
+        public List<int> SinFondoPedidas { get; } = [];
+
+        public Task<FondoDeUnaJuntada> QuitarFondoAsync(int indice)
+        {
+            SinFondoPedidas.Add(indice);
+            return Task.FromResult(indice % 2 == 0
+                ? new FondoDeUnaJuntada(new ImagenEnLaVentanita("data:image/jpeg;base64,sinfondo", "data:image/jpeg;base64,sinfondo", Imagenes[indice].AnchoPx, Imagenes[indice].AltoPx), null)
+                : new FondoDeUnaJuntada(null, "no encontré a una persona."));
+        }
+
         public void Cancelar() => Pedidos.Add(("cancelar", [], null));
     }
 
@@ -244,4 +255,32 @@ public class JuntarImagenesTests
     [InlineData("", null)]
     public void Lee_el_numero_con_punto_o_con_coma(string texto, double? esperado) =>
         Assert.Equal(esperado, JuntarImagenes.LeerNumero(texto));
+
+    [Fact]
+    public async Task F_le_quita_el_fondo_a_la_miniatura_y_otra_F_se_lo_regresa()
+    {
+        await using var a = await AbrirAsync(Capturas(3));
+        await a.MiniaturaAsync("f");
+        Assert.Equal([0], a.Juntadas.SinFondoPedidas);
+        Assert.True(a.Ventanita.Orden[0].SinFondo);
+        Assert.Contains("sin fondo", await a.Pantalla.TextoAsync());
+
+        // Copia con la marca: la caja sabe cuál va sin fondo.
+        await a.TeclaAsync("Enter");
+        Assert.True(Assert.Single(a.Juntadas.Pedidos).Orden[0].SinFondo);
+
+        await a.MiniaturaAsync("f");
+        Assert.False(a.Ventanita.Orden[0].SinFondo);
+        Assert.Single(a.Juntadas.SinFondoPedidas); // regresarlo no vuelve a pasar por el modelo
+    }
+
+    [Fact]
+    public async Task Si_no_hay_persona_lo_dice_y_la_deja_como_estaba()
+    {
+        await using var a = await AbrirAsync(Capturas(3));
+        await a.MiniaturaAsync("ArrowRight");
+        await a.MiniaturaAsync("f");
+        Assert.False(a.Ventanita.Orden[1].SinFondo);
+        Assert.Equal("Imagen 2: no encontré a una persona.", (await a.Pantalla.PorIdAsync("jn-problema-fondo")).Texto.Trim());
+    }
 }

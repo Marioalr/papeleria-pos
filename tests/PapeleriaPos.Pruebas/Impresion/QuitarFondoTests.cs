@@ -132,6 +132,18 @@ public class QuitarFondoTests
     }
 
     [Fact]
+    public void El_recorte_que_se_sale_de_la_foto_se_rellena_con_el_fondo()
+    {
+        using var quitar = new QuitarFondo();
+        using var foto = new FotoSinFondo(Pared(100, 100), Cuadro(100, 100, 30, 20, 70, 100), TimeSpan.Zero);
+        var png = foto.Png(new AjustesDeQuitarFondo { Fondo = FondoNuevo.Azul }, new Recorte(-20, -30, 60, 72));
+        using var r = Leer(png);
+        Assert.Equal((60, 72), (r.Width, r.Height));
+        Assert.Equal(new SKColor(0x3B, 0x6F, 0xD8), r.GetPixel(2, 2));     // fuera de la foto
+        Assert.Equal(new SKColor(200, 30, 30), r.GetPixel(55, 60));       // la persona (x 35, y 30 de la foto)
+    }
+
+    [Fact]
     public void Lo_que_no_es_imagen_no_se_procesa()
     {
         using var quitar = new QuitarFondo(Path.Combine(Path.GetTempPath(), "no-existe.onnx"));
@@ -184,6 +196,11 @@ public class QuitarFondoTests
             var componer = reloj.Elapsed;
             File.WriteAllBytes(Path.Combine(salida, $"{nombre}-azul.png"), foto.Png(new AjustesDeQuitarFondo { Fondo = FondoNuevo.Azul }));
             File.WriteAllBytes(Path.Combine(salida, $"{nombre}-menos2.png"), foto.Png(new AjustesDeQuitarFondo().ConBorde(-2)));
+            if (foto.HayPersona)
+            {
+                var infantil = new AjustesDeQuitarFondo { Medida = "Infantil" };
+                File.WriteAllBytes(Path.Combine(salida, $"{nombre}-infantil.png"), foto.Png(infantil, foto.RecorteInicial(infantil.MedidaElegida!)));
+            }
             File.AppendAllText(Path.Combine(salida, "tiempos.txt"),
                 $"{nombre}: {foto.AnchoPx}×{foto.AltoPx}, modelo {foto.Tardo.TotalMilliseconds:0} ms, componer {componer.TotalMilliseconds:0} ms, cobertura {foto.Cobertura:P0}\n");
         }

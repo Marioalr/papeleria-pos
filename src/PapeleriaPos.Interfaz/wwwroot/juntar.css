@@ -77,3 +77,5 @@ kbd { font: 600 11px/1 var(--vn-f-codigo); padding: 3px 5px 2px; border: 1px sol
 .jn-grande figure { margin: 0; background: #fff; padding: 10px; border-radius: 10px; }
 .jn-grande img { display: block; width: min(60vw, 420px); height: auto; max-height: 70vh; object-fit: contain; }
 .jn-grande figcaption { font-size: 13px; color: var(--vn-suave); margin-top: 6px; }
+.jn-sf { position: absolute; left: 2px; bottom: 2px; background: var(--vn-tinta); color: #fff; font-size: 9.5px; line-height: 1; padding: 2px 3px; border-radius: 4px; }
+.jn-quitando { left: auto; right: 2px; top: 2px; bottom: auto; background: var(--vn-aviso); }

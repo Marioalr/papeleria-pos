@@ -39,6 +39,32 @@ public sealed record AjustesDeQuitarFondo
     /// <summary>Suave (de fábrica, para el pelo) o dura (ropa lisa, uniformes).</summary>
     public bool OrillaSuave { get; init; } = true;
 
+    /// <summary>
+    /// Las medidas para documentos de la lista. Las de fábrica son las comunes; el dueño las cambia con «Editar medidas…» (por revisar con
+    /// él: cada dependencia pide la suya).
+    /// </summary>
+    public IReadOnlyList<MedidaDeDocumento> Medidas { get; init; } = MedidasDeFabrica;
+
+    public static readonly IReadOnlyList<MedidaDeDocumento> MedidasDeFabrica =
+    [
+        new("Infantil", 2.5, 3),
+        new("Credencial", 3.5, 4.5),
+    ];
+
+    /// <summary>El nombre de la medida elegida; null es «Foto entera».</summary>
+    public string? Medida { get; init; }
+
+    /// <summary>Cuántas van en la hoja (de 1 a <see cref="CopiasMaximas"/>).</summary>
+    public int Copias { get; init; } = 1;
+
+    public const int CopiasMaximas = 30;
+
+    /// <summary>La medida elegida, si sigue en la lista.</summary>
+    [JsonIgnore]
+    public MedidaDeDocumento? MedidaElegida => Medida is null ? null : Medidas.FirstOrDefault(m => m.Nombre == Medida);
+
+    public AjustesDeQuitarFondo ConCopias(int copias) => this with { Copias = Math.Clamp(copias, 1, CopiasMaximas) };
+
     public AjustesDeQuitarFondo ConBorde(int borde) => this with { Borde = Math.Clamp(borde, -BordeMaximo, BordeMaximo) };
 
     /// <summary>El color de atrás en RGB; null con <see cref="FondoNuevo.Transparente"/>. Un «otro» que no se entiende queda blanco.</summary>
@@ -71,6 +97,8 @@ public sealed record AjustesDeQuitarFondo
             _ => "fondo blanco",
         };
         var borde = Borde == 0 ? "" : $", borde {(Borde > 0 ? "+" : "−")}{Math.Abs(Borde)}";
-        return $"{fondo}{borde}{(OrillaSuave ? "" : ", orilla dura")}";
+        var medida = MedidaElegida is { } m ? $", {m.Texto}" : "";
+        var copias = Copias > 1 ? $", {Copias} copias" : "";
+        return $"{fondo}{borde}{(OrillaSuave ? "" : ", orilla dura")}{medida}{copias}";
     }
 }
