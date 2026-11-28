@@ -3095,6 +3095,20 @@ y [celular-como-caja](celular-como-caja.md#con-mandar-los-conteos-a-eleventa-el-
 | Probado | La suite con el Firebird de prueba, de punta a punta; y contra una copia de una base real en la PC de desarrollo (20 productos, todo en ✓ con `observar-eleventa`) | Hecho |
 | Sin probar | En la tienda, contra la copia de ensayo y con el eleventa abierto (entrega 4); la red caída a media bandeja con ajustes | Por probar |
 
+### 2026-11-28: las impresiones por cobrar en el celular
+
+Encargo de la app Android (0.5.6, el botón «↖ Impresiones», apagado): el celular lee lo que falta cobrar (sin costos) y lo lleva al cotizar,
+cobrar y mandar ([paso 13](celular-como-caja.md#13-las-impresiones-por-cobrar-en-el-celular-2026-11-28)).
+
+| Qué | Qué quedó | Estado |
+|---|---|---|
+| Leer | `GET /api/cajas/{id}/impresiones` (las de F2, sin costos, con firma y 204), `…/cuantas`, las miniaturas y `…/estado` | Hecho |
+| Llevarlas | `impresiones` e `impresionesControlPrint` en cotizar, cobrar y mandar; su línea sin redondear; 409 `impresiones` y `control-print` | Hecho |
+| La que lleva un ticket del celular | El dueño: **solo se marca** (gris y «En el ticket de Celular de …» en F2) y se elige igual; la app avisa lo que ya se cobró (`…/estado`). La marca vive en memoria, 2 h | Hecho; lo que dura la marca: por revisar |
+| El cobro doble | El dueño: «sí, ahora». La impresión se marca cobrada dentro del candado del cobro, solo si sigue por cobrar (caja y celular) | Hecho |
+| «No vendida» y «Cobrar lo que salió» desde el celular | El dueño: no, solo en la caja | Decidido |
+| Sin probar | En Windows y con la app de verdad (su prueba contra el servicio, como `ContarContraElPosTest`) | Por probar |
+
 ## Recomendaciones
 
 Lo que se propuso y el dueño dejó para después. Se retoma cuando toque, sin volver a preguntar lo que ya se contestó.

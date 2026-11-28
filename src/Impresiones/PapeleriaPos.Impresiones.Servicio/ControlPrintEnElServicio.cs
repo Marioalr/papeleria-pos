@@ -317,6 +317,33 @@ public sealed class ControlPrintEnElServicio : BackgroundService
     }
 
     /// <summary>
+    /// Para cotizar en el celular (2026-11-28): esas tarjetas como están en la cola que ya se leyó (sin preguntarle a Control Print: cotizar
+    /// es rápido; al cobrar se revisan como en la caja), sin las que ya se cobraron aquí. Las que no están en la cola (ya no están por cobrar
+    /// o no se ven) o tienen hojas por revisar, en <c>Faltan</c>.
+    /// </summary>
+    public async Task<(List<TrabajoControlPrintParaCobrar> Siguen, List<long> Faltan)> DeLaColaAsync(PosDbContext db, Guid sucursalId,
+        IReadOnlyCollection<long> ids, CancellationToken ct = default)
+    {
+        if (ids.Count == 0)
+            return ([], []);
+        var estado = Cola.Estado;
+        var cobrados = await ImpresionesDelPos.EnLaVenta(db).CobradosAsync(sucursalId, [.. ids.Distinct()], ct);
+        var siguen = new List<TrabajoControlPrintParaCobrar>();
+        var faltan = new List<long>();
+        foreach (var id in ids.Distinct())
+        {
+            if (!estado.Configurado || estado.PorCobrar.FirstOrDefault(t => t.Id == id) is not { } t || cobrados.Any(c => EsElMismo(c, t))
+                || TarjetaControlPrint.De(t, conCosto: false, conImpresora: false).RevisarHojas is not null)
+                faltan.Add(id);
+            else
+                siguen.Add(new TrabajoControlPrintParaCobrar(t.Id, TarjetaControlPrint.Utc(t.DetectadoUtc), TarjetaControlPrint.Titulo(t), t.PcOrigen.Trim(),
+                    TarjetaControlPrint.Centavos(TarjetaControlPrint.PrecioACobrar(t)), TarjetaControlPrint.Centavos(t.CostoTotal),
+                    t.Tipo == TipoTrabajoControlPrint.CopiaEnElPanel));
+        }
+        return (siguen, faltan);
+    }
+
+    /// <summary>
     /// Control Print no contestó la revisión de estas tarjetas (2026-10-29, decidido, por revisar): una se cobra con lo último que se
     /// leyó de ella si es de hace <see cref="UltimaLecturaVale"/> o menos (al precio de entonces) y queda «sin revisar»; si no, se quita
     /// del ticket: se cobra cuando conteste. Nunca «a mano»: así no queda ligada a su trabajo y se cobraría dos veces.

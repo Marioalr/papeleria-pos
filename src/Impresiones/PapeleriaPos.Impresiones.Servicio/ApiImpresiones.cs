@@ -44,7 +44,8 @@ public static class ApiImpresiones
 
         // Lo que falta cobrar en la sucursal, de todas las PC y sus impresoras (con más de una, cada tarjeta dice de cuál). El costo solo
         // va a quien tiene «Ver costos, utilidad y margen». Con «todas» (la vista grande de F2, 2026-11-26), sin el tope de las más nuevas.
-        api.MapGet("/sucursales/{sucursalId:guid}/impresiones/por-cobrar", async (Guid sucursalId, Guid usuarioId, bool? todas, PosDbContext db) =>
+        api.MapGet("/sucursales/{sucursalId:guid}/impresiones/por-cobrar", async (Guid sucursalId, Guid usuarioId, bool? todas, PosDbContext db,
+            ImpresionesEnElCelular enElCelular) =>
         {
             var registro = ImpresionesDelPos.Registro(db);
             var trabajos = await registro.PorCobrarAsync(sucursalId, todas: todas == true);
@@ -52,7 +53,8 @@ public static class ApiImpresiones
             var veCosto = await VeCostoAsync(db, usuarioId);
             var nombres = await NombresAsync(db, trabajos);
             var impresoras = await ImpresionesDelPos.Impresora(db).NombresAsync(sucursalId);
-            return trabajos.Select(t => PorCobrar(t, nombres, veCosto, costos, impresoras)).ToList();
+            // Las que lleva un ticket de un celular salen marcadas (2026-11-28): solo avisa, se pueden elegir igual.
+            return enElCelular.Marcar(trabajos.Select(t => PorCobrar(t, nombres, veCosto, costos, impresoras)));
         });
 
         // La miniatura de una impresión por cobrar (PNG), cuando F2 la va a mostrar (revisión de #155): la lista ya no las trae todas.
@@ -64,21 +66,17 @@ public static class ApiImpresiones
         // Su cola por cobrar, sin lo que ya se cobró en esta caja. Con la versión que ya tiene la caja, nada (204): no se vuelve a
         // pintar. El costo, como el de las demás, solo a quien tiene «Ver costos, utilidad y margen».
         api.MapGet("/sucursales/{sucursalId:guid}/impresiones/control-print", async (Guid sucursalId, Guid usuarioId, long? version, PosDbContext db,
-            ControlPrintEnElServicio controlPrint) =>
+            ControlPrintEnElServicio controlPrint, ImpresionesEnElCelular enElCelular) =>
         {
-            var cola = await controlPrint.ParaLaCajaAsync(db, sucursalId, await VeCostoAsync(db, usuarioId));
+            var cola = enElCelular.Marcar(await controlPrint.ParaLaCajaAsync(db, sucursalId, await VeCostoAsync(db, usuarioId)));
             return version == cola.Version ? Results.NoContent() : Results.Ok(cola);
         });
 
         // Cuántas faltan por cobrar (las de la sucursal y las de Control Print) y si Control Print contesta, sin las listas: el chip de
         // arriba y F2, que con esto sabe si tiene que volver a leer. También lo cobrado aquí y en Control Print (2026-10-29), para el chip.
-        api.MapGet("/sucursales/{sucursalId:guid}/impresiones/por-cobrar/cuantas", async (Guid sucursalId, PosDbContext db, ControlPrintEnElServicio controlPrint) =>
-        {
-            var (cuantas, firma) = await ImpresionesDelPos.Registro(db).CuantosPorCobrarAsync(sucursalId);
-            var cola = await controlPrint.ParaLaCajaAsync(db, sucursalId, conCosto: false);
-            return new ResumenPorCobrarDto(cuantas, firma, cola.Trabajos.Count, cola.Version, cola.Configurado, cola.Contesta, cola.Aviso,
-                cola.CobradasDosVeces);
-        });
+        api.MapGet("/sucursales/{sucursalId:guid}/impresiones/por-cobrar/cuantas", async (Guid sucursalId, PosDbContext db, ControlPrintEnElServicio controlPrint,
+            ImpresionesEnElCelular enElCelular) =>
+            await ResumenAsync(db, sucursalId, controlPrint, enElCelular));
 
         // La miniatura de una tarjeta de Control Print (PNG), cuando la caja la va a mostrar: se guarda en memoria del servicio.
         api.MapGet("/impresiones/control-print/{id:long}/miniatura", async (long id, ControlPrintEnElServicio controlPrint) =>
@@ -483,4 +481,40 @@ public static class ApiImpresiones
             veCosto ? RegistroImpresiones.Costo(t) : null, t.Tipo, t.CarasContadas, RegistroImpresiones.PrecioSoloLoQueSalio(t, costos),
             t.PrecioCompletoCentavos, impresoras(t.ImpresoraId), t.Estado, t.Medido, t.Copias, t.CarasColor, t.TipoPapel, t.Duplex,
             t.Miniatura is not null, TarjetasDelContador.Dto(t), t.PrecioCotizadoCentavos, t.PrecioImpresoCentavos, t.CobraLoCotizado);
+
+    /// <summary>
+    /// Cuántas faltan por cobrar y la firma de cada lista, sin las listas. Las firmas cambian también con las marcas de los tickets del
+    /// celular (2026-11-28), para que F2 y el celular vuelvan a leer.
+    /// </summary>
+    public static async Task<ResumenPorCobrarDto> ResumenAsync(PosDbContext db, Guid sucursalId, ControlPrintEnElServicio controlPrint,
+        ImpresionesEnElCelular enElCelular, CancellationToken ct = default)
+    {
+        var (cuantas, firma) = await ImpresionesDelPos.Registro(db).CuantosPorCobrarAsync(sucursalId, ct);
+        var cola = enElCelular.Marcar(await controlPrint.ParaLaCajaAsync(db, sucursalId, conCosto: false, ct));
+        return new ResumenPorCobrarDto(cuantas, unchecked(firma * 31 + enElCelular.Version), cola.Trabajos.Count, cola.Version, cola.Configurado,
+            cola.Contesta, cola.Aviso, cola.CobradasDosVeces);
+    }
+
+    /// <summary>Lo que falta cobrar en la sucursal como lo ve F2, sin costos (para el celular, 2026-11-28).</summary>
+    public static async Task<List<ImpresionPorCobrarDto>> PorCobrarSinCostoAsync(PosDbContext db, Guid sucursalId, CancellationToken ct = default)
+    {
+        var registro = ImpresionesDelPos.Registro(db);
+        var trabajos = await registro.PorCobrarAsync(sucursalId, ct: ct);
+        var costos = await registro.CostosAsync(sucursalId, ct);
+        var nombres = await NombresAsync(db, trabajos);
+        var impresoras = await ImpresionesDelPos.Impresora(db).NombresAsync(sucursalId, ct);
+        return [.. trabajos.Select(t => PorCobrar(t, nombres, veCosto: false, costos, impresoras))];
+    }
+
+    /// <summary>Unas impresiones del módulo (ya cargadas para cobrar) como las ve F2, sin costos.</summary>
+    public static async Task<List<ImpresionPorCobrarDto>> SinCostoAsync(PosDbContext db, Guid sucursalId, IReadOnlyList<TrabajoImpresion> trabajos,
+        CancellationToken ct = default)
+    {
+        if (trabajos.Count == 0)
+            return [];
+        var costos = await ImpresionesDelPos.Registro(db).CostosAsync(sucursalId, ct);
+        var nombres = await NombresAsync(db, trabajos);
+        var impresoras = await ImpresionesDelPos.Impresora(db).NombresAsync(sucursalId, ct);
+        return [.. trabajos.Select(t => PorCobrar(t, nombres, veCosto: false, costos, impresoras))];
+    }
 }

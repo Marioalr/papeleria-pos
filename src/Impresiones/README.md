@@ -411,6 +411,7 @@ una sola para toda la base.
 |---|---|
 | `src/PapeleriaPos.Datos/Migraciones/` | Con cada cambio al esquema ([arriba](#cambiar-el-esquema)) |
 | `src/PapeleriaPos.Datos/Configuracion/ImpresionesConfiguracion.cs` | Si una tabla del módulo apunta a una del POS |
+| `src/PapeleriaPos.Servicio/ApiImpresionesDelCelular.cs`, `ApiCobroDelCelular.cs` y `ApiTicketsDelCelular.cs` (las impresiones en el celular, 2026-11-28: leerlas sin costos, llevarlas al cotizar, cobrar y mandar, y su estado); `PapeleriaPos.Interfaz/Componentes/PantallaVenta.razor` (`ImpresionesDelCelularAsync`: el ticket mandado con impresiones) | Si cambia lo que el celular ve o lleva de las impresiones (docs/celular-como-caja.md, paso 13). La marca «en el ticket de» vive en el módulo (`ImpresionesEnElCelular`) |
 | `src/PapeleriaPos.Datos/ImpresionesDelPos.cs` | Si el puerto cambia (`PosParaImpresiones`), si un aviso nuevo necesita su propio tipo de alerta del POS (mientras, sale como aviso de la impresora), o si hay un servicio nuevo del módulo que arme el POS |
 | `src/PapeleriaPos.Datos/RegistroCaja.cs`, `RegistroDevoluciones.cs` y el resumen del día, `src/PapeleriaPos.Servicio/ApiCaja.cs` | Solo si cambia [la fachada](#la-fachada-para-la-venta) (con Control Print: `ApiCaja` revisa sus trabajos antes de cobrar y, en el piloto, arma la línea como IMP) |
 | `src/PapeleriaPos.Nucleo/Ventas/Venta.cs` (`FijarImpresiones`, `ImpresionesComoProducto`), `LineaDeImpresiones.cs` y `Devolucion.cs` (`LiberaImpresiones`, la línea se devuelve completa) | Si cambia cómo es la línea «Impresiones» |

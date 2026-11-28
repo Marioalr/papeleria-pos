@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using PapeleriaPos.Impresiones.Contratos;
+using PapeleriaPos.Impresiones.Datos;
 using PapeleriaPos.Nucleo;
 
 namespace PapeleriaPos.Impresiones.Pruebas;
@@ -141,7 +142,7 @@ public sealed class TrabajosDeTramitesTests : IAsyncLifetime
         Assert.Empty(await registro.PorCobrarAsync(PosDePrueba.Sucursal));
         Assert.Equal(0, (await registro.CuantosPorCobrarAsync(PosDePrueba.Sucursal)).Cuantos);
         // No se puede poner en un ticket: se cobró con el trámite.
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => _base.EnLaVenta(otro).ParaCobrarAsync(PosDePrueba.Sucursal, [incluida.Id]));
+        var error = await Assert.ThrowsAsync<ImpresionesYaNoPorCobrar>(() => _base.EnLaVenta(otro).ParaCobrarAsync(PosDePrueba.Sucursal, [incluida.Id]));
         Assert.Equal("«T-0042 · CURP» ya no está por cobrar: quítala del ticket.", error.Message);
     }
 

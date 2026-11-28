@@ -5708,7 +5708,16 @@
             if (!_delCelularRecibidos.Add(t.Id) || _tickets.Any(x => x.Venta.Id == t.Id))
                 continue;
             var guardado = TicketsEnEspera.DelCelular(t);
+            // Sus impresiones (2026-11-28), como si se eligieran en F2: de lo que falta cobrar; las que ya no están, se cuentan como perdidas.
+            if (t.Impresiones is { Count: > 0 } || t.ImpresionesControlPrint is { Count: > 0 })
+            {
+                var (delModulo, deControlPrint, noEstan) = await ImpresionesDelCelularAsync(t);
+                guardado = guardado with { Impresiones = delModulo, ImpresionesControlPrint = deControlPrint.Count > 0 ? deControlPrint : null };
+                perdidas += noEstan;
+            }
             var ticket = new TicketAbierto { Numero = _siguienteNumero, Venta = VentaVacia(), MandadoPor = t.De };
+            ticket.Impresiones.AddRange(guardado.Impresiones);
+            ticket.ImpresionesControlPrint.AddRange(guardado.ImpresionesControlPrint ?? []);
             try
             {
                 perdidas += TicketsEnEspera.Rearmar(guardado, ticket.Venta);
@@ -5738,6 +5747,28 @@
             StateHasChanged();
         }
         return listos;
+    }
+
+    /// <summary>
+    /// Las impresiones de un ticket del celular (2026-11-28), como las da F2: las del módulo de lo que falta cobrar y las de Control Print de su
+    /// cola. Las que ya no están ahí (se cobraron, se marcaron no vendidas), aparte, para decirlo.
+    /// </summary>
+    private async Task<(List<ImpresionPorCobrarDto> DelModulo, List<TrabajoControlPrintDto> DeControlPrint, int NoEstan)> ImpresionesDelCelularAsync(TicketRecibidoDto t)
+    {
+        var pedidas = t.Impresiones ?? [];
+        var pedidasCp = t.ImpresionesControlPrint ?? [];
+        try
+        {
+            var delModulo = pedidas.Count > 0 ? (await Cliente.ImpresionesPorCobrarAsync(Caja.SucursalId, Sesion.UsuarioId, todas: true))
+                .Where(i => pedidas.Contains(i.Id)).ToList() : [];
+            var deControlPrint = pedidasCp.Count > 0 ? ((await Cliente.ColaControlPrintAsync(Caja.SucursalId, Sesion.UsuarioId))?.Trabajos ?? [])
+                .Where(c => pedidasCp.Contains(c.Id) && c.RevisarHojas is null).ToList() : [];
+            return (delModulo, deControlPrint, pedidas.Count + pedidasCp.Count - delModulo.Count - deControlPrint.Count);
+        }
+        catch (ErrorCaja)
+        {
+            return ([], [], pedidas.Count + pedidasCp.Count);
+        }
     }
 
     // ── Cuando llega un ticket del celular: la ficha brilla y un aviso abajo (2026-11-22) ───────────────────
