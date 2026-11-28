@@ -3111,6 +3111,7 @@ revisar» se decidió sin el dueño.
 | En la base | Una migración (`AvisosYPapel`): `Avisos` y `LlenadosPapel` | Hecho |
 | «Cotizar» en F2 | El dueño (2026-11-28) no lo encontraba (solo estaba en Ctrl+Q y en «/»): un botón «Cotizar» arriba de F2, que abre el mismo selector del PDF; se llega con Tab | Hecho |
 | «Agrandar» con el motivo abierto | Con la × de una tarjeta abierta (el motivo de «No vendida»), «Agrandar» agrandaba el motivo: ahora regresa a la lista y agranda la lista (también con las copias o una tarjeta del contador abiertas, y al reducir). El motivo se deja sin marcar | Hecho |
+| La calibración a mano | El dueño (2026-11-28: «solo a mano», sin archivo): en Configuración › Impresoras e impresiones, «Escribir a mano» en la calibración de cada impresora: la corrección del negro, cian, magenta y amarillo (de 0.2 a 6, como la calibración confiable) y las caras por caja de mantenimiento. Enter de campo en campo y guarda en el último, Esc cancela; solo con «Configurar la impresora», a la bitácora. Con Control Print, la 1 se sigue calibrando allá. Para la WF-6590 que leía Control Print, lo que midió (datos del 2026-11-20): negro 0.529, cian 3.995, magenta 3.108, amarillo 1.684, caja 35,878 caras | Hecho; escribirla en la tienda: del dueño |
 | Sin probar | En Windows y en la tienda: la ventana de la caja con Alt+A, el selector del PDF desde «Cotizar», y lo que dicen de verdad las tres impresoras sin papel | Por probar |
 
 ## Recomendaciones

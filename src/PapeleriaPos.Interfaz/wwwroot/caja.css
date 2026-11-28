@@ -2342,3 +2342,8 @@ img.vn-foto { display: block; object-fit: contain; }
 
 /* «Cotizar» en F2 (2026-11-28): arriba, a la derecha, como lo primero que se ve de las impresiones. */
 .imp-acciones { display: flex; justify-content: flex-end; margin-bottom: 6px; }
+
+/* La calibración escrita a mano (2026-11-28): los cuatro factores y la caja de mantenimiento, en una fila que se acomoda. */
+.vn-cfg-mano { display: flex; flex-wrap: wrap; gap: 10px; margin: 6px 0; }
+.vn-cfg-mano label { display: flex; flex-direction: column; gap: 3px; font-size: 13px; color: var(--vn-suave); }
+.vn-cfg-mano input { width: 110px; font: inherit; padding: 4px 6px; border: 1px solid var(--vn-borde); border-radius: 5px; }

@@ -310,6 +310,23 @@ public static class ApiImpresiones
             return await ImpresionesDelPos.Impresora(db).AplicarCalibracionAsync(impresora);
         });
 
+        // La calibración escrita a mano (2026-11-28, el dueño: para no esperar a que se junten los datos; por ejemplo, la que midió Control
+        // Print): quien entró con «Configurar la impresora». Con Control Print, la 1 se calibra allá. Lo que se puso va a la bitácora.
+        api.MapPut("/sucursales/{sucursalId:guid}/impresoras/{numero:int}/calibracion", async (Guid sucursalId, int numero, SolicitudCalibracionAMano s,
+            PosDbContext db, ControlPrintEnElServicio controlPrint) =>
+        {
+            var control = new ServicioControl(db);
+            await control.ExigirDeLaSesionAsync(s.UsuarioId, sucursalId, null, AccionControlada.ConfigurarImpresora);
+            var impresora = await ImpresoraAsync(db, sucursalId, numero);
+            SinControlPrint(impresora, controlPrint);
+            var mx = System.Globalization.CultureInfo.InvariantCulture;
+            control.Registrar(sucursalId, null, s.UsuarioId, AccionControlada.ConfigurarImpresora,
+                $"Puso a mano la calibración de la tinta de «{impresora.Nombre}»: negro ×{s.K.ToString("0.###", mx)}, cian ×{s.C.ToString("0.###", mx)}, "
+                + $"magenta ×{s.M.ToString("0.###", mx)}, amarillo ×{s.Y.ToString("0.###", mx)}"
+                + (s.PaginasPorCaja is { } p ? $", caja de mantenimiento {p} caras" : ""));
+            return await ImpresionesDelPos.Impresora(db).PonerCalibracionAsync(impresora, s.K, s.C, s.M, s.Y, s.PaginasPorCaja);
+        });
+
         // Los consumibles propios de una impresora (la tinta de la L5590): como los costos de la sucursal, los ve quien tiene «Ver costos,
         // utilidad y margen» y los cambia quien además tiene «Configurar la impresora». Con Control Print también se cambian aquí: allá
         // no están. Qué cambió, sin los montos, a la bitácora; lo de antes, al historial.

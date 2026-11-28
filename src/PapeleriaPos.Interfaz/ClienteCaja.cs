@@ -1701,6 +1701,10 @@ public sealed partial class ClienteCaja(HttpClient http, ConexionCaja conexion, 
     public Task<CalibracionDto> CalibracionAsync(Guid sucursalId, int numero) =>
         ConRespaldoAsync(async () => (await _http.GetAsync<CalibracionDto>($"api/sucursales/{sucursalId}/impresoras/{numero}/calibracion"))!);
 
+    /// <summary>La calibración escrita a mano en esa impresora (2026-11-28): regresa cómo quedó.</summary>
+    public Task<CalibracionDto> PonerCalibracionAsync(Guid sucursalId, int numero, SolicitudCalibracionAMano solicitud) =>
+        ConRespaldoAsync(async () => (await _http.PutAsync<CalibracionDto>($"api/sucursales/{sucursalId}/impresoras/{numero}/calibracion", solicitud))!);
+
     public Task<CalibracionDto> AplicarCalibracionAsync(Guid sucursalId, int numero, SolicitudCalibracion solicitud) =>
         ConRespaldoAsync(() => _http.PostAsync<CalibracionDto>($"api/sucursales/{sucursalId}/impresoras/{numero}/calibracion", solicitud));
 

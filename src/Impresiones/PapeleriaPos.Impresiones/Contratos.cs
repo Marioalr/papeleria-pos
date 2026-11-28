@@ -416,6 +416,12 @@ public sealed record SolicitudConfiguracionImpresora(Guid UsuarioId, Configuraci
 /// <param name="UsuarioId">Quien entró a la caja.</param>
 public sealed record SolicitudCalibracion(Guid UsuarioId);
 
+/// <summary>
+/// La calibración escrita a mano (2026-11-28): la corrección de cada tinta (1 es sin corregir; de 0.2 a 6) y, si se sabe, las caras que dura
+/// una caja de mantenimiento.
+/// </summary>
+public sealed record SolicitudCalibracionAMano(Guid UsuarioId, double K, double C, double M, double Y, int? PaginasPorCaja);
+
 /// <summary>Niveles en porcentaje restante (vacío: la impresora no lo dijo) y contadores de caras.</summary>
 public sealed record LecturaImpresoraDto(
     DateTime TomadaLocal, int? TintaK, int? TintaC, int? TintaM, int? TintaY, int? Mantenimiento, long? Contador, long? ContadorColor,
