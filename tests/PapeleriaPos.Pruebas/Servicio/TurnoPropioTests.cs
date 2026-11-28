@@ -274,6 +274,44 @@ public sealed class TurnoPropioTests : IDisposable
     }
 
     [FactConFirebird]
+    public async Task Lo_que_cobra_el_celular_va_al_mismo_turno_y_no_lo_retiene_y_despues_del_corte_le_dice_que_no_hay_turno()
+    {
+        var (e, _) = await TiendaAsync();
+        await using var __ = e;
+        await using var servicio = await ServicioDePrueba.CrearAsync(ConTurnoPropio(e.Servidor));
+        var c = await AbrirAsync(servicio, await MapearAsync(servicio));
+        // Un celular dado de alta: no abre turno; lo que cobra entra en el turno abierto de la caja (docs/celular-como-caja.md).
+        var celular = servicio.Fabrica.CreateClient();
+        var alta = await Leer<AltaCajaDto>(await celular.PostAsJsonAsync("api/alta",
+            new SolicitudAltaCaja("dueno", "3333", c.Datos.SucursalId, null, "Celular de Luis", "CEL", "Pixel 8")));
+        celular.DefaultRequestHeaders.Add(ClienteCaja.EncabezadoLlave, alta.Llave);
+        Task<HttpResponseMessage> CobrarEnElCelular() => celular.PostAsJsonAsync($"api/cajas/{alta.Caja.Id}/cobrar",
+            new SolicitudCobroDelCelular(Ids.Nuevo(), [new RenglonMandado(c.Variante, null, null, 1000)], [new CobroSolicitado(FormaPago.Efectivo, 10000)]));
+
+        await CobrarAsync(c);
+        Assert.True((await CobrarEnElCelular()).IsSuccessStatusCode);
+        Assert.Equal(0, (await MandarAsync(c)).PorRevisar);
+        var turno = Assert.Single(await AnotadosAsync(servicio)).TurnoEleventa!.Value;
+        Assert.Equal(2, Convert.ToInt32((await TurnoDeEleventaAsync(e, turno))["NUMERO_VENTAS"]));
+        Assert.Equal([turno, turno], (await e.FilasAsync("SELECT TURNO_ID FROM VENTATICKETS WHERE CAJA_ID = 4 AND ESTA_ABIERTO = 'f'")).Select(t => Convert.ToInt32(t["TURNO_ID"])));
+
+        // El corte Z de la caja: el celular no tiene turno que lo retenga, así que el de eleventa se cierra.
+        await Leer<CorteDto>(await CorteZAsync(c, 50000));
+        var envios = await MandarAsync(c);
+        Assert.Equal((0, 0), (envios.Pendientes, envios.PorRevisar));
+        Assert.NotNull((await TurnoDeEleventaAsync(e, turno))["TERMINO_EN"]);
+        Assert.NotNull(Assert.Single(await AnotadosAsync(servicio)).CerradoUtc);
+
+        // Después, el celular no cobra: el servicio le dice que no hay turno (409, «sin-turno»), y nada va a eleventa.
+        var sinTurno = await CobrarEnElCelular();
+        var error = (await sinTurno.Content.ReadFromJsonAsync<ErrorDto>())!;
+        Assert.Equal((HttpStatusCode.Conflict, "sin-turno", "Ninguna caja tiene un turno abierto: abre el turno en la caja principal y vuelve a cobrar."),
+            (sinTurno.StatusCode, error.Codigo, error.Mensaje));
+        Assert.Equal(0, (await EnviosAsync(c)).Pendientes);
+        Assert.Equal(1, Convert.ToInt32(await e.ValorAsync("SELECT COUNT(*) FROM TURNOS WHERE ID_CAJA = 4")));
+    }
+
+    [FactConFirebird]
     public async Task Con_un_turno_ajeno_abierto_en_la_caja_lo_que_se_cobra_espera_y_entra_cuando_se_cierra()
     {
         var (e, _) = await TiendaAsync();
