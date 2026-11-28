@@ -41,11 +41,12 @@ public sealed class OpcionesEleventa
     public bool CorteEnEleventa => Escribir && !TurnoPropio;
 
     /// <summary>
-    /// El turno propio (decisión del dueño, 2026-11-28; <see cref="TurnoPropioEnEleventa"/>): la caja de eleventa de esta caja
-    /// (<see cref="Caja"/>, o la suya de <see cref="Cajas"/>) es una que ningún eleventa tiene abierta, y el puente abre y cierra ahí el
-    /// turno de la caja nueva. El corte Z se hace aquí (<see cref="CorteEnEleventa"/> es falso) y su cierre va a eleventa. Compartir el
-    /// turno con un eleventa abierto borra del corte lo que suma el puente (eleventa escribe sus acumulados desde su memoria). Apagado,
-    /// todo sigue como antes. Sigue <see cref="SoloEfectivo"/>. Solo para convivir con eleventa: se quita al dejarlo.
+    /// El turno propio (decisión del dueño, 2026-11-28; <see cref="TurnoPropioEnEleventa"/>): <see cref="Caja"/> es una caja de
+    /// eleventa que ningún eleventa tiene abierta, y el puente abre y cierra ahí un turno para todo el POS: todas las cajas de este
+    /// servicio (la principal, las demás y los celulares) escriben en esa caja y en ese turno, y <see cref="Cajas"/> no se usa. El corte
+    /// Z se hace aquí (<see cref="CorteEnEleventa"/> es falso); el del último turno abierto cierra el de eleventa. Compartir el turno
+    /// con un eleventa abierto borra del corte lo que suma el puente (eleventa escribe sus acumulados desde su memoria). Apagado, todo
+    /// sigue como antes. Sigue <see cref="SoloEfectivo"/>. Solo para convivir con eleventa: se quita al dejarlo.
     /// </summary>
     public bool TurnoPropio { get; set; }
 
@@ -162,7 +163,8 @@ public sealed class OpcionesEleventa
     /// <summary>
     /// A dónde y como qué caja escribir; vacío si no se escribe o falta algo (un 0, como lo trae la plantilla, es que falta). En el piloto
     /// (<see cref="CorteEnEleventa"/>) el puente no abre el turno de eleventa: lo abre eleventa. Con <see cref="TurnoPropio"/> lo abre el
-    /// puente, y solo escribe en el suyo (<see cref="CajaEnEleventa.TurnoPropio"/>).
+    /// puente y solo escribe en el suyo: quien escribe dice cuál es (<see cref="CajaEnEleventa.TurnoPropio"/>, de lo anotado en la base);
+    /// sin decirlo no se escribe nada que lleve turno (<see cref="CajaEnEleventa.SoloTurnoPropio"/>).
     /// </summary>
     public (ServidorEleventa Servidor, CajaEnEleventa Caja)? ParaEscribir() => ParaEscribir(null);
 
@@ -172,7 +174,7 @@ public sealed class OpcionesEleventa
     /// </summary>
     public (ServidorEleventa Servidor, CajaEnEleventa Caja)? ParaEscribir(string? serie) =>
         Escribir && Destino() is { } servidor && DeLaSerie(serie) is var (caja, cajero)
-            ? (servidor, new CajaEnEleventa(caja, cajero, IpLocal(), AbreTurno: !CorteEnEleventa) { TurnoPropio = ConTurnoPropio })
+            ? (servidor, new CajaEnEleventa(caja, cajero, IpLocal(), AbreTurno: !CorteEnEleventa) { SoloTurnoPropio = ConTurnoPropio })
             : null;
 
     /// <summary>A dónde se escribe, si alguna caja puede escribir (<see cref="CajasDeEleventa"/>); vacío si no se escribe o falta algo.</summary>
@@ -193,7 +195,8 @@ public sealed class OpcionesEleventa
     /// </summary>
     public (int Caja, int Cajero)? DeLaSerie(string? serie)
     {
-        var propia = serie is not null && Cajas.TryGetValue(ClaveDe(serie), out var suya) ? suya : null;
+        // Con turno propio todas las cajas del POS escriben como la de omisión, en el turno del puente: el mapa no se usa.
+        var propia = !ConTurnoPropio && serie is not null && Cajas.TryGetValue(ClaveDe(serie), out var suya) ? suya : null;
         return (propia?.Caja ?? Caja, propia?.Cajero is > 0 and var suyo ? suyo : Cajero) is ( > 0 and var caja, > 0 and var cajero) ? (caja, cajero) : null;
     }
 
@@ -207,16 +210,16 @@ public sealed class OpcionesEleventa
     /// <summary>Lo que falta de <see cref="Cajas"/>, dicho para quien configura; vacío si está bien. Dos cajas del POS no comparten una de eleventa.</summary>
     public string? ProblemaDeLasCajas()
     {
+        // Con turno propio el mapa no se usa (todas van a Eleventa:Caja, en el turno del puente): se dice, para que se quite.
+        if (ConTurnoPropio)
+            return Cajas.Count == 0 ? null
+                : $"Con Eleventa:TurnoPropio todas las cajas del POS escriben como la caja de eleventa de Eleventa:Caja ({Caja?.ToString(CultureInfo.InvariantCulture) ?? "falta"}): "
+                + "Eleventa:Cajas no se usa; quítalo de la configuración.";
         if (Cajas.FirstOrDefault(c => c.Value is not { Caja: > 0 }) is { Key: { } sinCaja })
             return $"En Eleventa:Cajas, a la caja «{sinCaja}» le falta su número de caja de eleventa (Caja).";
         var repetida = Cajas.GroupBy(c => c.Value.Caja).FirstOrDefault(g => g.Count() > 1);
-        if (repetida is not null)
-            return $"En Eleventa:Cajas, las cajas {string.Join(" y ", repetida.Select(c => $"«{c.Key}»"))} tienen la misma caja de eleventa ({repetida.Key}): cada una lleva la suya.";
-        // Con turno propio cada caja del POS abre su turno en su caja de eleventa: la de omisión tampoco puede ser la de otra (la segunda
-        // en vender esperaría para siempre detrás del turno de la primera).
-        return ConTurnoPropio && Caja is > 0 && Cajas.FirstOrDefault(c => c.Value.Caja == Caja) is { Key: { } laMisma }
-            ? $"Con Eleventa:TurnoPropio, la caja de eleventa de omisión (Eleventa:Caja, {Caja}) es la misma que la de «{laMisma}» en Eleventa:Cajas: cada caja del POS que venda lleva la suya."
-            : null;
+        return repetida is null ? null
+            : $"En Eleventa:Cajas, las cajas {string.Join(" y ", repetida.Select(c => $"«{c.Key}»"))} tienen la misma caja de eleventa ({repetida.Key}): cada una lleva la suya.";
     }
 
     private ServidorEleventa? Destino() =>

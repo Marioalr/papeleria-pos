@@ -919,6 +919,20 @@ public sealed class EnvioVentasEleventa(
             Huella = await RestauracionDeEleventa.HuellaAsync(db, reloj.GetUtcNow().UtcDateTime, RestauracionDeEleventa.AlEscribir, ct),
             SigueEsperando = () => Volatile.Read(ref perdido) == 0,
         };
+        // El turno propio (TurnoPropioEnEleventa): todas las cajas del POS escriben en el turno que abrió el puente, anotado en esta base.
+        // Lo que lleva turno lo toma de ahí (o lo anota, con su hora de inicio, antes de abrirlo allá: se guarda abajo, antes de escribir);
+        // el cierre y el ajuste de un conteo no abren uno.
+        TurnoPropioDeEleventa? propio = null;
+        if (caja.SoloTurnoPropio)
+        {
+            propio = envio.Tipo is TipoEnvioEleventa.CierreDeTurno or TipoEnvioEleventa.AjusteDeConteo
+                ? await TurnoPropioEnEleventa.AbiertoAsync(db, caja.CajaId, ct)
+                : await TurnoPropioEnEleventa.ParaEscribirAsync(db, caja.CajaId, await FondoDelTurnoAsync(db, envio, ct), reloj.GetUtcNow().UtcDateTime, ct);
+            if (propio is not null)
+                caja = caja with { TurnoPropio = TurnoPropioEnEleventa.ParaEleventa(propio) };
+        }
+        // Con el corte de un turno del POS, si se cierra el turno del puente (ya no queda ningún otro abierto).
+        var cierraElPropio = false;
         // Escribe en eleventa y dice en qué turno de eleventa quedó (vacío si ya estaba): el turno de la caja nueva lo adopta.
         Func<Task<TurnoDeEleventa?>>? escribir = null;
         string? porRevisar = null;
@@ -1054,11 +1068,24 @@ public sealed class EnvioVentasEleventa(
                 // Lo que faltó o sobró al contar en el corte de la caja nueva.
                 var diferencia = await db.Cortes.AsNoTracking().Where(x => x.TurnoId == turno.Id && x.Tipo == Nucleo.Turnos.TipoCorte.Z)
                     .Select(x => x.DiferenciaCentavos).FirstOrDefaultAsync(ct) ?? 0;
-                // Con turno propio (TurnoPropioEnEleventa) solo cierra el turno que el puente abrió para este: nunca uno ajeno.
-                var seCierra = new TurnoParaEleventa(HoraMexico.ALocal(turno.AbiertoUtc), turno.FondoCentavos / 100m);
+                // Con turno propio (TurnoPropioEnEleventa) el turno de eleventa es de todas las cajas del POS: este corte anota ahí lo que
+                // faltó o sobró, y lo cierra solo si ya no queda ningún turno del POS abierto ni nada más por mandar. Nunca uno ajeno.
+                CorteDelPos? corte = null;
+                if (caja.SoloTurnoPropio)
+                {
+                    if (propio is null)
+                    {
+                        // El puente no tiene turno abierto allá (nada de este turno llegó a abrirlo, o ya se cerró): no hay nada que cerrar.
+                        escribir = () => Task.FromResult<TurnoDeEleventa?>(null);
+                        break;
+                    }
+                    cierraElPropio = await TurnoPropioEnEleventa.SeCierraAsync(db, envio.Id, ct);
+                    corte = new CorteDelPos(cierraElPropio, await db.Usuarios.AsNoTracking().Where(u => u.Id == turno.CajeroId).Select(u => u.Nombre).FirstOrDefaultAsync(ct),
+                        HoraMexico.ALocal(turno.AbiertoUtc));
+                }
                 escribir = async () =>
                 {
-                    envio.IdEleventa = (await EnvioEleventa.CerrarTurnoAsync(servidor, caja, cerrado, diferencia / 100m, escritura, seCierra)).TurnoId;
+                    envio.IdEleventa = (await EnvioEleventa.CerrarTurnoAsync(servidor, caja, cerrado, diferencia / 100m, escritura, corte)).TurnoId;
                     return null;
                 };
                 break;
@@ -1131,6 +1158,18 @@ public sealed class EnvioVentasEleventa(
             if (Stopwatch.GetElapsedTime(inicio) < TimeSpan.FromSeconds(opciones.SegundosAlCobrar))
                 _sinRedHastaUtc = default;
         }
+        catch (TurnoPropioCerrado ex)
+        {
+            // El turno del puente ya está cerrado allá (lo cerraron en eleventa) y aquí seguía como abierto: se da por cerrado y, en la
+            // siguiente vuelta (ya), el puente abre otro. No se escribió nada.
+            if (propio is not null)
+                propio.CerradoUtc = reloj.GetUtcNow().UtcDateTime;
+            envio.Error = Recortar(ex.Message);
+            EnCurso.Rechazado(envio.Id);
+            _sinRedHastaUtc = default;
+            Despertar();
+            (nivel, resultado) = (LogLevel.Warning, $"pendiente, se vuelve a intentar: {ex.Message}");
+        }
         catch (ChoqueConEleventa ex)
         {
             // Eleventa ya tiene otra cosa (su turno se cortó, hay dos abiertos, el ticket ya está cancelado…): no es la red y
@@ -1190,7 +1229,25 @@ public sealed class EnvioVentasEleventa(
         // Con turno propio no se adopta nada: ese turno de eleventa lo abrió el puente y lo cierra el corte de aquí; adoptado, la lectura
         // cerraría el turno de aquí «con el corte de eleventa» al ver el cierre que mandó el propio puente.
         var adoptado = false;
-        if (envio.Estado == EstadoEnvioEleventa.Enviada && deEleventa is not null && !caja.TurnoPropio)
+        if (envio.Estado == EstadoEnvioEleventa.Enviada && propio is not null)
+        {
+            // El número del turno que abrió el puente (o el que dio eleventa, si se restauró y hubo que abrirlo otra vez con la misma hora).
+            if (deEleventa is not null && propio.TurnoEleventa != deEleventa.Id)
+            {
+                propio.TurnoEleventa = deEleventa.Id;
+                log.LogInformation("Turno propio · el turno del POS en eleventa es el {Turno} de la caja {Caja} (abierto el {Abierto})", deEleventa.Id, caja.CajaId,
+                    deEleventa.InicioLocal.ToString("dd/MM HH:mm", CultureInfo.InvariantCulture));
+            }
+            if (envio.Tipo == TipoEnvioEleventa.CierreDeTurno)
+            {
+                if (cierraElPropio)
+                    propio.CerradoUtc = reloj.GetUtcNow().UtcDateTime;
+                log.LogInformation("Turno propio · {Que}", cierraElPropio
+                    ? $"el corte cerró el turno {envio.IdEleventa?.ToString(CultureInfo.InvariantCulture) ?? "—"} del POS en eleventa"
+                    : "el corte no cerró el turno del POS en eleventa: otra caja sigue con su turno abierto (o falta algo por mandar)");
+            }
+        }
+        if (envio.Estado == EstadoEnvioEleventa.Enviada && deEleventa is not null && !caja.SoloTurnoPropio)
         {
             try
             {
@@ -1652,6 +1709,20 @@ public sealed class EnvioVentasEleventa(
         }
         await tx.CommitAsync(ct);
         return sueltos;
+    }
+
+    /// <summary>El fondo del turno de aquí de lo que se manda: con turno propio, el del que abre el turno del puente.</summary>
+    private static async Task<long> FondoDelTurnoAsync(PosDbContext db, EnvioAEleventa envio, CancellationToken ct)
+    {
+        try
+        {
+            return await TurnoAquiAsync(db, envio, ct) is { } turno
+                ? await db.Turnos.AsNoTracking().Where(t => t.Id == turno).Select(t => t.FondoCentavos).FirstOrDefaultAsync(ct) : 0;
+        }
+        catch (InvalidOperationException)
+        {
+            return 0;
+        }
     }
 
     /// <summary>El turno de la caja nueva de lo que se mandó: el de la venta, el de donde salió lo devuelto o el del movimiento.</summary>

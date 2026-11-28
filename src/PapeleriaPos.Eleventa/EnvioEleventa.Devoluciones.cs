@@ -40,7 +40,11 @@ public sealed record DevolucionEnEleventa(int DevolucionId, bool YaEstaba, Turno
 }
 
 /// <param name="TurnoId">El turno de eleventa que se cerró; vacío si ya no había uno abierto.</param>
-public sealed record CierreEnEleventa(int? TurnoId, bool YaEstaba);
+public sealed record CierreEnEleventa(int? TurnoId, bool YaEstaba)
+{
+    /// <summary>Con turno propio: el corte no cerró el turno del puente, porque otra caja del POS sigue con su turno abierto.</summary>
+    public bool SigueAbierto { get; init; }
+}
 
 public static partial class EnvioEleventa
 {
@@ -84,25 +88,30 @@ public static partial class EnvioEleventa
     /// más entradas y menos salidas (con la diferencia, es lo que se contó);</item>
     /// <item>se borra su ticket abierto.</item>
     /// </list>
-    /// Si ya no hay turno abierto, no hace nada. Con turno propio (<see cref="CajaEnEleventa.TurnoPropio"/>) solo cierra el turno que el
-    /// puente abrió para <paramref name="turno"/>: si la caja tiene abierto otro, no lo toca.
+    /// Si ya no hay turno abierto, no hace nada.
+    /// <para>
+    /// Con turno propio (<see cref="CajaEnEleventa.TurnoPropio"/>) el turno de eleventa es de todas las cajas del POS: el corte de una
+    /// (<paramref name="corte"/>) anota lo que le faltó o le sobró en el turno del puente, y solo lo cierra si ya no queda ningún turno
+    /// del POS abierto. Nunca toca un turno que no abrió el puente: con uno ajeno abierto en la caja, espera
+    /// (<see cref="TurnoPropioEnEleventa.TurnoAjeno"/>). Lo que faltó o sobró no se anota dos veces (su marca es la hora del corte).
+    /// </para>
     /// </summary>
     /// <param name="diferencia">Lo contado menos lo esperado en el corte de la caja nueva: negativo si faltó.</param>
-    /// <param name="turno">El turno de la caja nueva que se cierra; hace falta con turno propio, para no cerrar uno ajeno.</param>
+    /// <param name="corte">El corte del turno del POS; hace falta con turno propio.</param>
     public static async Task<CierreEnEleventa> CerrarTurnoAsync(
-        FbConnection c, CajaEnEleventa caja, DateTime cerradoLocal, decimal diferencia = 0, CancellationToken ct = default, TurnoParaEleventa? turno = null)
+        FbConnection c, CajaEnEleventa caja, DateTime cerradoLocal, decimal diferencia = 0, CancellationToken ct = default, CorteDelPos? corte = null)
     {
-        if (caja.TurnoPropio && turno is null)
-            throw new ArgumentException("Con turno propio, el cierre dice qué turno de la caja nueva se cierra.", nameof(turno));
-        return await ConReintentosAsync(() => EscribirCierreAsync(c, caja, cerradoLocal, diferencia, turno, ct), ct);
+        if ((caja.TurnoPropio is not null || caja.SoloTurnoPropio) && (corte is null || caja.TurnoPropio is null))
+            throw new InvalidOperationException(TurnoPropioEnEleventa.FaltaElTurnoDelPuente);
+        return await ConReintentosAsync(() => EscribirCierreAsync(c, caja, cerradoLocal, diferencia, corte, ct), ct);
     }
 
     public static async Task<CierreEnEleventa> CerrarTurnoAsync(
-        ServidorEleventa servidor, CajaEnEleventa caja, DateTime cerradoLocal, decimal diferencia = 0, CancellationToken ct = default, TurnoParaEleventa? turno = null)
+        ServidorEleventa servidor, CajaEnEleventa caja, DateTime cerradoLocal, decimal diferencia = 0, CancellationToken ct = default, CorteDelPos? corte = null)
     {
         await using var conexion = new FbConnection(servidor.Cadena());
         await conexion.OpenAsync(ct);
-        return await CerrarTurnoAsync(conexion, caja, cerradoLocal, diferencia, ct, turno);
+        return await CerrarTurnoAsync(conexion, caja, cerradoLocal, diferencia, ct, corte);
     }
 
     private static async Task<T> ConReintentosAsync<T>(Func<Task<T>> escribir, CancellationToken ct)
@@ -375,16 +384,20 @@ public static partial class EnvioEleventa
              ("descripcion", $"Devolución de venta #{folio}"), ("costo", (double)costo), ("ticket", ticket), ("caja", caja.CajaId), ("cajero", cajero)]);
     }
 
-    /// <summary>El turno abierto de la caja que el puente abrió para ese turno de la caja nueva (<see cref="TurnoPropioEnEleventa"/>); vacío si no está abierto.</summary>
-    private static async Task<int?> TurnoPropioAbiertoAsync(Sql sql, int caja, TurnoParaEleventa propio)
+    /// <summary>
+    /// El turno del puente (<see cref="TurnoPropioEnEleventa"/>), si la caja lo tiene abierto; vacío si no tiene ninguno abierto. Con uno
+    /// ajeno abierto no se toca nada: espera.
+    /// </summary>
+    private static async Task<int?> TurnoPropioAbiertoAsync(Sql sql, int caja, TurnoPropio propio)
     {
-        var (desde, hasta) = TurnoPropioEnEleventa.Margen(propio.AbiertoLocal);
-        return await sql.ValorAsync("SELECT FIRST 1 ID FROM TURNOS WHERE ID_CAJA = @caja AND TERMINO_EN IS NULL AND INICIO_EN BETWEEN @desde AND @hasta ORDER BY ID DESC",
-            [("caja", caja), ("desde", desde), ("hasta", hasta)]) is { } id ? Convert.ToInt32(id) : null;
+        var abiertos = await sql.FilasAsync("SELECT ID, INICIO_EN FROM TURNOS WHERE ID_CAJA = @caja AND TERMINO_EN IS NULL ORDER BY ID", [("caja", caja)]);
+        if (abiertos.FirstOrDefault(t => !propio.Es(Convert.ToInt32(t[0]), (DateTime)t[1])) is { } ajeno)
+            throw new InvalidOperationException(TurnoPropioEnEleventa.TurnoAjeno(caja, (DateTime)ajeno[1]));
+        return abiertos is [var suyo, ..] ? Convert.ToInt32(suyo[0]) : null;
     }
 
     private static async Task<CierreEnEleventa> EscribirCierreAsync(FbConnection c, CajaEnEleventa caja, DateTime cerradoLocal, decimal diferencia,
-        TurnoParaEleventa? propio, CancellationToken ct)
+        CorteDelPos? corte, CancellationToken ct)
     {
         var cerrado = new DateTime(cerradoLocal.Ticks - cerradoLocal.Ticks % 10000);
         await using var tx = await c.BeginTransactionAsync(new FbTransactionOptions
@@ -394,40 +407,53 @@ public static partial class EnvioEleventa
         await using var sql = new Sql(c, tx, ct);
         await RevisarHuellaAsync(c, tx, caja, ct);
 
-        // Con turno propio, solo el que el puente abrió para ese turno de la caja nueva: el abierto de la caja puede ser de eleventa (o
-        // uno viejo), y cerrarlo borraría lo que tenga escaneado. Si el suyo no está abierto (nunca se abrió, o ya se cerró), no hay nada que cerrar.
-        if ((caja.TurnoPropio ? await TurnoPropioAbiertoAsync(sql, caja.CajaId, propio!) : await TurnoDeLaCajaAsync(sql, caja.CajaId)) is not { } turno)
+        // Con turno propio, solo el turno del puente: el abierto de la caja puede ser de eleventa (o uno viejo), y cerrarlo borraría lo
+        // que tenga escaneado. Si el del puente no está abierto (nunca se abrió, o ya se cerró), no hay nada que cerrar.
+        if ((caja.TurnoPropio is { } propio ? await TurnoPropioAbiertoAsync(sql, caja.CajaId, propio) : await TurnoDeLaCajaAsync(sql, caja.CajaId)) is not { } turno)
         {
             await tx.CommitAsync(ct);
             return new CierreEnEleventa(null, YaEstaba: true);
         }
+        // Con turno propio el turno sigue abierto para las demás cajas del POS mientras alguna tenga su turno abierto.
+        var cierra = corte?.CierraElTurno ?? true;
 
-        // El ticket que eleventa tiene abierto mientras hay turno se borra al cerrar (con lo que tuviera escaneado).
-        const string abiertos = "SELECT ID FROM VENTATICKETS WHERE TURNO_ID = @turno AND ESTA_ABIERTO = 't'";
-        await sql.EjecutarAsync($"DELETE FROM INVENTARIO_APARTADO WHERE TICKET_ID IN ({abiertos})", [("turno", turno)]);
-        await sql.EjecutarAsync($"DELETE FROM VENTATICKETS_ARTICULOS WHERE TICKET_ID IN ({abiertos})", [("turno", turno)]);
-        await sql.EjecutarAsync("DELETE FROM VENTATICKETS WHERE TURNO_ID = @turno AND ESTA_ABIERTO = 't'", [("turno", turno)]);
+        if (cierra)
+        {
+            // El ticket que eleventa tiene abierto mientras hay turno se borra al cerrar (con lo que tuviera escaneado).
+            const string abiertos = "SELECT ID FROM VENTATICKETS WHERE TURNO_ID = @turno AND ESTA_ABIERTO = 't'";
+            await sql.EjecutarAsync($"DELETE FROM INVENTARIO_APARTADO WHERE TICKET_ID IN ({abiertos})", [("turno", turno)]);
+            await sql.EjecutarAsync($"DELETE FROM VENTATICKETS_ARTICULOS WHERE TICKET_ID IN ({abiertos})", [("turno", turno)]);
+            await sql.EjecutarAsync("DELETE FROM VENTATICKETS WHERE TURNO_ID = @turno AND ESTA_ABIERTO = 't'", [("turno", turno)]);
+        }
 
-        if (diferencia != 0)
+        var falto = diferencia < 0;
+        // Con turno propio el cierre puede repetirse con el turno todavía abierto (se perdió la respuesta): lo que faltó o sobró lleva su
+        // marca, la hora del corte, como una entrada o salida cualquiera.
+        var yaAnotada = corte is not null && diferencia != 0 && await sql.ValorAsync(
+            "SELECT FIRST 1 ID FROM CORTE_MOVIMIENTOS WHERE ID_CAJA = @caja AND TIPO = @tipo AND CUANDO_FUE = @cuando",
+            [("caja", caja.CajaId), ("tipo", falto ? "Salida" : "Entrada"), ("cuando", cerrado)]) is not null;
+        if (diferencia != 0 && !yaAnotada)
         {
             var quien = await sql.FilaAsync("SELECT u.NOMBRE_COMPLETO, u.USUARIO, t.INICIO_EN FROM TURNOS t LEFT JOIN USUARIOS u ON u.ID = t.ID_CAJERO WHERE t.ID = @turno",
                 [("turno", turno)]);
-            var nombre = quien?[0] is string completo && completo.Trim().Length > 0 ? completo.Trim() : (quien?[1] as string)?.Trim() ?? "";
-            var inicio = quien?[2] is DateTime abierto ? abierto : cerrado;
-            var falto = diferencia < 0;
+            // Con turno propio, el turno que se cortó es el del POS: su cajero y su día, no los del turno de eleventa (que es de todas).
+            var nombre = corte?.Cajero is { Length: > 0 } delPos ? delPos
+                : quien?[0] is string completo && completo.Trim().Length > 0 ? completo.Trim() : (quien?[1] as string)?.Trim() ?? "";
+            var inicio = corte?.AbiertoLocal ?? (quien?[2] is DateTime abierto ? abierto : cerrado);
             await AnotarEntradaOSalidaAsync(sql, caja.CajaId, turno, esEntrada: !falto, Math.Abs(diferencia),
                 $"Efectivo {(falto ? "faltante" : "sobrante")} al cerrar turno de {nombre} del {inicio:dd/MM/yyyy}", cerrado);
         }
 
-        await sql.EjecutarAsync("""
-            UPDATE TURNOS SET TERMINO_EN = @cerrado,
-                EFECTIVO_AL_CIERRE = DINERO_INICIAL + VENTAS_EFECTIVO - DEVOLUCIONES_VENTAS_EFECTIVO + COALESCE(ACUMULADO_ENTRADAS, 0) - COALESCE(ACUMULADO_SALIDAS, 0)
-            WHERE ID = @turno
-            """,
-            [("turno", turno), ("cerrado", cerrado)]);
+        if (cierra)
+            await sql.EjecutarAsync("""
+                UPDATE TURNOS SET TERMINO_EN = @cerrado,
+                    EFECTIVO_AL_CIERRE = DINERO_INICIAL + VENTAS_EFECTIVO - DEVOLUCIONES_VENTAS_EFECTIVO + COALESCE(ACUMULADO_ENTRADAS, 0) - COALESCE(ACUMULADO_SALIDAS, 0)
+                WHERE ID = @turno
+                """,
+                [("turno", turno), ("cerrado", cerrado)]);
 
         SigueEsperando(caja);
         await tx.CommitAsync(ct);
-        return new CierreEnEleventa(turno, YaEstaba: false);
+        return new CierreEnEleventa(turno, YaEstaba: false) { SigueAbierto = !cierra };
     }
 }

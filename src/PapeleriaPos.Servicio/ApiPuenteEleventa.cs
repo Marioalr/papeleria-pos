@@ -171,6 +171,9 @@ public static class ApiPuenteEleventa
                 + "repitió: se reimprimen con el folio de la caja.");
         foreach (var aviso in lectura.Estado.Avisos.Keys.Where(a => a is TurnosDelPiloto.AvisoDosTurnos or TurnosDelPiloto.AvisoTurnoNoEsta))
             avisos.Add(aviso);
+        // El turno propio: el turno del POS en eleventa lleva más de la cuenta abierto (algún turno de aquí sigue sin su corte).
+        if (await TurnoPropioEnEleventa.AvisoAsync(db, db.Reloj.GetUtcNow().UtcDateTime) is { } turnoPropio)
+            avisos.Add(turnoPropio);
         // Si lo último que fue a eleventa quedó en el turno de otro cajero (revisión del PR #144).
         if (envios.AvisoDelTurno(cajaDelPos) is { } turnoDeOtro)
             avisos.Add(turnoDeOtro);
