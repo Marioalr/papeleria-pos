@@ -1337,6 +1337,63 @@ puente: vive en `PapeleriaPos.Eleventa` y en tablas del puente, y se quita al de
   no las trae (por `VENTATICKETS.ID` y su marca), para no contarlas dos veces. Ya está en código (2026-10-17,
   [abajo](#la-importación-final)).
 
+### El turno propio (2026-11-28)
+
+**Lo que se vio.** El 2026-11-28, en la tienda y con la base real: eleventa escribe los acumulados del turno y del día (`TURNOS`,
+`CORTE_OPERACIONES`, `CORTE_VENTAS_POR_DEPTO`, `CORTE_VENTAS_DEPTO_OPERACIONES`) como **valores absolutos, desde su memoria**. No
+suma en la base: escribe lo que él lleva contado. Con el POS vendiendo en el mismo turno que un eleventa abierto (lo de arriba,
+desde el 2026-10-12), cada venta de eleventa borra del turno lo que el puente le sumó. El ticket, sus artículos y la existencia
+quedan bien; el corte de eleventa sale corto. Compartiendo el turno no tiene arreglo.
+
+**La decisión del dueño (2026-11-28).** El POS tiene en eleventa **su propia caja y su propio turno**: una caja de `CAJAS` que
+ningún eleventa tiene abierta (en la matriz, la 4 «Cajero3», que ya no usa ninguna PC). Las cajas y los celulares conectados al POS
+le reportan al POS, y es el POS quien le manda a eleventa: en el piloto lo importante es que la base de eleventa quede bien, no a
+nombre de qué caja queda cada venta. Se prende con `Eleventa:TurnoPropio` (apagado por omisión: sin él, todo sigue como arriba).
+
+Con `Eleventa:Escribir` y `Eleventa:TurnoPropio` (`TurnoPropioEnEleventa`, tabla del puente `TurnosPropiosDeEleventa`):
+
+- **Una caja y un turno de eleventa para todo el POS.** Todas las cajas de ese servicio (la principal, la caja 2 como «Otra caja»,
+  lo que cobra el celular) escriben como `Eleventa:Caja` y en un solo turno de eleventa, aunque cada caja tenga su turno en el POS.
+  `Eleventa:Cajas` (el mapa por serie) no se usa: si trae algo, el chip «Eleventa» dice que se quite. Cada cosa sigue a nombre de
+  quien la hizo (`CAJERO_ID`, como antes); el turno de eleventa es de quien hizo lo primero, y su fondo, el del turno del POS que
+  lo abrió (los fondos de las demás cajas no van a eleventa).
+- **El puente abre el turno,** como lo abre eleventa (`TURNOS` en ceros con su `ID_OPERACION_INICIO`, el renglón del día en
+  `CORTE_OPERACIONES`, su «Ticket 1» abierto y `CAJAS.ULTIMO_INGRESO`), con lo primero que haya que mandar. Antes de escribir anota
+  en la base del POS la hora de inicio que le va a poner (`INICIO_EN`); después, su `TURNOS.ID`. Si se corta entre una cosa y la
+  otra (o se reinicia el servicio), lo reconoce por esa hora.
+- **La guarda contra el turno ajeno.** Solo se escribe en el turno que abrió el puente (por su número o por esa hora). Si la caja
+  de eleventa tiene abierto otro turno (eleventa está abierto ahí, o quedó uno viejo), **no se escribe nada**: lo que se manda
+  espera en la bandeja y el chip dice «En eleventa la caja 4 tiene un turno abierto que no es de esta caja (abierto el dd/mm
+  hh:mm)…»; entra solo cuando ese turno se cierre. Tampoco abre un turno en una caja a la que eleventa entró en los últimos 7 días
+  sin que fuera el puente («…se usó hace poco…»): un eleventa que entra todos los días seguiría, al entrar, el turno que abrió el
+  puente. Así, `TurnoPropio` puesto por error sobre la caja de un eleventa en uso no escribe. Y si alguien cierra en eleventa el
+  turno del puente, lo siguiente que se manda abre otro, solo.
+- **El corte se hace en el POS,** no en eleventa: el corte Z de cada caja, como siempre (la pantalla ya no dice «el corte se hace
+  en eleventa», tampoco sin conexión). El cierre de cada turno del POS va a la bandeja: anota en el turno de eleventa lo que faltó
+  o sobró («Efectivo faltante al cerrar turno de <cajero> del <día>», como eleventa) y **lo cierra solo si ya no queda ningún
+  turno del POS abierto** ni nada más por mandar; si no, lo cierra el corte de la última caja. El turno de eleventa queda con su
+  `TERMINO_EN` y su `EFECTIVO_AL_CIERRE` (el fondo, más el efectivo, menos lo devuelto, más entradas y menos salidas: con las
+  diferencias, lo que se contó entre todas). El celular no tiene turno (lo que cobra entra en el de una caja): no lo retiene.
+  Si un turno del POS se queda abierto más de 36 horas, el chip avisa de quién es («El turno del POS en eleventa lleva abierto
+  desde…»).
+- **Lo que no cambia:** solo efectivo mientras se escriba en eleventa; las entradas y salidas no se cancelan; lo devuelto en
+  eleventa de un ticket del POS sigue entrando con la lectura. Lo que sí: se cancela en el mismo turno, como siempre (no «solo lo
+  del día»); sale el aviso de retiro; el corte del día se cierra aquí; el turno de aquí no adopta el de eleventa ni toma su corte.
+- **Devolver o cancelar:** aquí, solo lo que el puente sabe escribir, que es lo del turno de eleventa que sigue abierto (ahora, el
+  del puente: lo de cualquier caja del POS desde su último cierre). Lo de un turno anterior, o lo que se cobró en el eleventa de
+  otra caja, se devuelve en eleventa, en la caja donde esté abierto (decidido por lo más seguro; por revisar con el dueño).
+
+**Contra los 954 turnos cerrados de la base real** (copia del 2026-10-24): `EFECTIVO_AL_CIERRE` es esa cuenta en los 954; los 25
+cierres con diferencia la traen como `Entrada` (6) o `Salida` (19) de `CORTE_MOVIMIENTOS` con esa misma descripción, sumada al
+turno; ninguno deja tickets abiertos; `SOSPECHOSO` siempre `F` y `SINCRONIZADO_EN` siempre vacío. Lo que no coincide o no se sabe:
+`ID_OPERACION_FIN` viene en 2 de los 954 (el primero de la base y uno de diciembre de 2025) y el puente no lo escribe; el
+movimiento de la diferencia lleva en eleventa la hora un milisegundo antes que `TERMINO_EN` y el puente les pone la misma; eleventa
+entra a la caja (`ULTIMO_INGRESO`) unos segundos o minutos antes de abrir el turno y el puente pone las dos horas iguales (de ahí
+reconoce sus turnos); y al abrir, eleventa cambia `CONFIGURACION` ID 129 (un dato de 19 bytes que cambia en cada apertura, no se
+sabe qué es): el puente no lo escribe.
+
+**El turno viejo de la caja elegida** se cierra antes con la herramienta `cerrar-turno-eleventa` ([cómo](pruebas-en-tienda.md#el-turno-propio-del-pos-en-eleventa)).
+
 ## La importación final
 
 Al dejar eleventa, su historial de ventas entra a la base de la tienda, la que se armó con `importar-eleventa` y donde

@@ -57,8 +57,8 @@ public sealed class OpcionesEleventa
     /// Mientras esta caja manda sus ventas a eleventa, con o sin <see cref="TurnoPropio"/>: lo que se devuelve o se cancela en eleventa de
     /// sus tickets entra aquí (con la lectura, y en vivo antes de devolver aquí), y aquí solo se devuelve o se cancela lo que el puente
     /// sabe escribir allá: lo del turno de eleventa que sigue abierto (<see cref="DevolucionesConEleventa"/>). Con turno propio ese turno
-    /// es el de la caja nueva; lo de un turno anterior se devuelve en eleventa, en la caja donde esté abierto (decidido por lo más seguro,
-    /// 2026-11-28; por revisar con el dueño).
+    /// es el del puente (lo de cualquier caja del POS desde su último cierre); lo de un turno anterior se devuelve en eleventa, en la caja
+    /// donde esté abierto (decidido por lo más seguro, 2026-11-28; por revisar con el dueño).
     /// </summary>
     public bool DevolucionesDeIdaYVuelta => Escribir;
 

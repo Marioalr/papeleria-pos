@@ -3094,6 +3094,29 @@ y [celular-como-caja](celular-como-caja.md#con-mandar-los-conteos-a-eleventa-el-
 | Probado | La suite con el Firebird de prueba, de punta a punta; y contra una copia de una base real en la PC de desarrollo (20 productos, todo en ✓ con `observar-eleventa`) | Hecho |
 | Sin probar | En la tienda, contra la copia de ensayo y con el eleventa abierto (entrega 4); la red caída a media bandeja con ajustes | Por probar |
 
+### 2026-11-28: el turno propio del POS en eleventa
+
+Lo que se vio en la tienda con la base real: eleventa escribe los acumulados de su turno desde su memoria, así que cada venta suya
+borra del corte lo que el POS sumó en el mismo turno. Decisión del dueño: el POS escribe en su propia caja de eleventa, en un turno
+que abre y cierra el puente, y su corte se hace en el POS. Con `Eleventa:TurnoPropio`, apagado por omisión. El detalle:
+[migracion-eleventa](migracion-eleventa.md#el-turno-propio-2026-11-28); cómo prenderlo: [guía](pruebas-en-tienda.md#el-turno-propio-del-pos-en-eleventa).
+Lo marcado «por revisar» se decidió sin el dueño.
+
+| Qué | Qué quedó | Estado |
+|---|---|---|
+| La opción | `Eleventa:TurnoPropio`. Apagada, todo como antes (el turno compartido y el corte en eleventa) | Hecho |
+| Una caja y un turno para todo el POS | Todas las cajas del servicio escriben como `Eleventa:Caja`, en el turno del puente; `Eleventa:Cajas` no se usa (se avisa). El fondo del turno de eleventa es el del turno del POS que lo abre | Hecho; el fondo de las demás cajas no va a eleventa: por revisar |
+| La guarda | Solo se escribe en el turno que abrió el puente (anotado en la base del POS: su hora antes de abrirlo, su número después). Con un turno ajeno abierto en esa caja, o en una caja a la que eleventa entró en los últimos 7 días, no se escribe y lo cobrado espera | Hecho; los 7 días: por revisar |
+| Hueco conocido | Si alguien abre eleventa en la caja del POS con el turno del puente ya abierto, eleventa lo sigue y vuelve a pisar sus acumulados: no se detecta. Se podría con `CAJAS.ULTIMO_INGRESO` (falta ver en la tienda si eleventa lo cambia cada vez que entra) | Por revisar |
+| El corte | El corte Z de cada caja, aquí. Anota en eleventa lo que faltó o sobró y cierra el turno de eleventa cuando ya no queda ningún turno del POS abierto ni nada por mandar. Aviso en el chip si lleva más de 36 horas abierto | Hecho; las 36 horas: por revisar |
+| El celular | No tiene turno en el servicio (lo que cobra entra en el de una caja): no retiene el turno de eleventa, y después del corte el servicio le contesta 409 `sin-turno`, como siempre. No se programó «cerrar el turno del celular desde el POS»: no hay turno que cerrar | Por revisar con el dueño (él habla de un turno del celular) |
+| La caja | Separa «solo efectivo» (sigue) de «el corte se hace en eleventa» (ya no): corte, aviso de retiro y cancelar en el mismo turno, como siempre; también sin conexión. Una caja de antes sigue sin ofrecer el corte | Hecho |
+| Devolver y cancelar | Aquí, solo lo del turno de eleventa que sigue abierto (el del puente); lo anterior, en eleventa. El corte del día se cierra aquí | Decidido por lo más seguro; por revisar |
+| El turno viejo de la caja elegida | `cerrar-turno-eleventa` en las herramientas: lo enseña, pide escribir «CERRAR n» y lo cierra; se niega si a esa caja entraron hoy | Hecho |
+| El cambio de un modo al otro | Sin turno abierto en el POS y sin pendientes. Un turno del POS que venía del modo compartido sigue con su adopción anotada y ese día se ve como «del piloto» en el corte del día | Por revisar |
+| En la base | Una migración: la tabla `TurnosPropiosDeEleventa` | Hecho |
+| Sin probar | En la tienda, contra la base real y con eleventa abierto en la caja 1; qué enseña eleventa de un turno abierto por el puente en una caja sin PC | Por probar |
+
 ## Recomendaciones
 
 Lo que se propuso y el dueño dejó para después. Se retoma cuando toque, sin volver a preguntar lo que ya se contestó.
