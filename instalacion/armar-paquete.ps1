@@ -50,6 +50,10 @@ foreach ($parte in @(@{ Proyecto = 'src\PapeleriaPos.Servicio'; Carpeta = 'servi
 }
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'actualizar.ps1') -Destination $Salida -Force
 
+# El modelo de «Quitar fondo» (docs/propuestas/quitar-fondo.md): la compilacion lo baja y solo avisa si no pudo; el paquete no sale sin el.
+$modelo = Join-Path $Salida 'caja\Modelos\modnet.onnx'
+if (-not (Test-Path -LiteralPath $modelo)) { throw "Falta $modelo en el paquete (no se pudo bajar el modelo de Quitar fondo al compilar)." }
+
 # Cada .exe dice su versión (en sus propiedades de Windows; si no, su .dll): es lo que lee actualizar.ps1.
 foreach ($exe in @('servicio\PapeleriaPos.Servicio.exe', 'caja\PapeleriaPos.Caja.exe')) {
     $ruta = Join-Path $Salida $exe

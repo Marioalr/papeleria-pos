@@ -153,7 +153,7 @@
         {
             <button type="button" class="jn-boton jn-primario" id="jn-copiar" disabled="@(_acomodo is null)" @onclick="CopiarAsync">@TextoDeCopiar <kbd>Enter</kbd></button>
             <button type="button" class="jn-boton" id="jn-abrir" disabled="@(_acomodo is null || !Juntar.HayWord)" title="@(Juntar.HayWord ? null : "No encontré Word en esta PC")" @onclick="AbrirEnWordAsync">Abrir en Word <kbd>Ctrl+O</kbd></button>
-            <button type="button" class="jn-boton" id="jn-mas" @onclick="JuntarMas">Juntar más <kbd>Ctrl+Alt+J</kbd></button>
+            <button type="button" class="jn-boton" id="jn-mas" @onclick="JuntarMas">Juntar más</button>
             <span class="jn-espacio"></span>
             @if (!Juntar.HayWord)
             {
