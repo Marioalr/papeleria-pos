@@ -3108,6 +3108,18 @@ llegaron**, sin achicar ni recomprimir; el contador arriba a la derecha, sin son
 copiar; en las cajas se usa la app oficial de WhatsApp para Windows. Siguen abiertas las preguntas del final de la
 propuesta (el alto más común, el Word de cada PC, los márgenes, las líneas de corte, el atajo).
 
+### 2026-11-28: quitar el fondo de fotos y panel de herramientas
+
+Segundo módulo de imágenes, pedido por el dueño: quitar el fondo de fotos de personas (casi siempre selfies que llegan
+por WhatsApp) para documentos, con el mismo flujo de copiar en WhatsApp y pegar en Word.
+[Propuesta](propuestas/quitar-fondo.md), [interfaz](propuestas/quitar-fondo-interfaz.md) y
+[maqueta](propuestas/quitar-fondo-maqueta.html). Todo corre en la caja, sin internet, con el modelo MODNet (Apache 2.0,
+26 MB) en ONNX Runtime; RMBG de BRIA se descartó por su licencia no comercial.
+
+Decidido por el dueño: **un solo atajo** (`Ctrl+Alt+H`) abre un **panel de herramientas** con una letra visible por
+herramienta (J juntar, F quitar fondo, y las que vengan), porque aprenderse un atajo por herramienta no es posible.
+Reemplaza al `Ctrl+Alt+J` de juntar. Siguen abiertas: el atajo, las medidas para documentos y el tono de azul.
+
 ## Recomendaciones
 
 Lo que se propuso y el dueño dejó para después. Se retoma cuando toque, sin volver a preguntar lo que ya se contestó.
