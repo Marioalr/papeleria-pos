@@ -35,9 +35,31 @@ public sealed class OpcionesEleventa
     /// El piloto: mientras esta caja manda sus ventas a eleventa, su corte se hace en eleventa (decisión del dueño,
     /// 2026-10-12; <see cref="CorteEnElPiloto"/>): el servicio no hace el corte Z, el puente no abre ni cierra el turno de
     /// eleventa (lo abre y lo cierra eleventa) y solo se cancela un ticket del mismo día. Lo marca <see cref="Escribir"/>,
-    /// como <see cref="SoloEfectivo"/>. Solo para convivir con eleventa: se quita al dejarlo.
+    /// como <see cref="SoloEfectivo"/>, salvo con <see cref="TurnoPropio"/>: entonces el corte se hace aquí. Solo para convivir
+    /// con eleventa: se quita al dejarlo.
     /// </summary>
-    public bool CorteEnEleventa => Escribir;
+    public bool CorteEnEleventa => Escribir && !TurnoPropio;
+
+    /// <summary>
+    /// El turno propio (decisión del dueño, 2026-11-28; <see cref="TurnoPropioEnEleventa"/>): la caja de eleventa de esta caja
+    /// (<see cref="Caja"/>, o la suya de <see cref="Cajas"/>) es una que ningún eleventa tiene abierta, y el puente abre y cierra ahí el
+    /// turno de la caja nueva. El corte Z se hace aquí (<see cref="CorteEnEleventa"/> es falso) y su cierre va a eleventa. Compartir el
+    /// turno con un eleventa abierto borra del corte lo que suma el puente (eleventa escribe sus acumulados desde su memoria). Apagado,
+    /// todo sigue como antes. Sigue <see cref="SoloEfectivo"/>. Solo para convivir con eleventa: se quita al dejarlo.
+    /// </summary>
+    public bool TurnoPropio { get; set; }
+
+    /// <summary>Si esta caja escribe en eleventa en su propio turno (<see cref="TurnoPropio"/>): lo que la caja necesita saber para hacer aquí su corte.</summary>
+    public bool ConTurnoPropio => Escribir && TurnoPropio;
+
+    /// <summary>
+    /// Mientras esta caja manda sus ventas a eleventa, con o sin <see cref="TurnoPropio"/>: lo que se devuelve o se cancela en eleventa de
+    /// sus tickets entra aquí (con la lectura, y en vivo antes de devolver aquí), y aquí solo se devuelve o se cancela lo que el puente
+    /// sabe escribir allá: lo del turno de eleventa que sigue abierto (<see cref="DevolucionesConEleventa"/>). Con turno propio ese turno
+    /// es el de la caja nueva; lo de un turno anterior se devuelve en eleventa, en la caja donde esté abierto (decidido por lo más seguro,
+    /// 2026-11-28; por revisar con el dueño).
+    /// </summary>
+    public bool DevolucionesDeIdaYVuelta => Escribir;
 
     /// <summary>Lo que dice la franja de la caja con <see cref="SinEscribir"/>.</summary>
     public const string AvisoSinEscribir = "Esta caja no le manda a eleventa: vende en eleventa. Lo que se cobre aquí no llega allá.";
@@ -139,7 +161,8 @@ public sealed class OpcionesEleventa
 
     /// <summary>
     /// A dónde y como qué caja escribir; vacío si no se escribe o falta algo (un 0, como lo trae la plantilla, es que falta). En el piloto
-    /// (<see cref="CorteEnEleventa"/>) el puente no abre el turno de eleventa: lo abre eleventa.
+    /// (<see cref="CorteEnEleventa"/>) el puente no abre el turno de eleventa: lo abre eleventa. Con <see cref="TurnoPropio"/> lo abre el
+    /// puente, y solo escribe en el suyo (<see cref="CajaEnEleventa.TurnoPropio"/>).
     /// </summary>
     public (ServidorEleventa Servidor, CajaEnEleventa Caja)? ParaEscribir() => ParaEscribir(null);
 
@@ -149,7 +172,7 @@ public sealed class OpcionesEleventa
     /// </summary>
     public (ServidorEleventa Servidor, CajaEnEleventa Caja)? ParaEscribir(string? serie) =>
         Escribir && Destino() is { } servidor && DeLaSerie(serie) is var (caja, cajero)
-            ? (servidor, new CajaEnEleventa(caja, cajero, IpLocal(), AbreTurno: !CorteEnEleventa))
+            ? (servidor, new CajaEnEleventa(caja, cajero, IpLocal(), AbreTurno: !CorteEnEleventa) { TurnoPropio = ConTurnoPropio })
             : null;
 
     /// <summary>A dónde se escribe, si alguna caja puede escribir (<see cref="CajasDeEleventa"/>); vacío si no se escribe o falta algo.</summary>
@@ -187,8 +210,13 @@ public sealed class OpcionesEleventa
         if (Cajas.FirstOrDefault(c => c.Value is not { Caja: > 0 }) is { Key: { } sinCaja })
             return $"En Eleventa:Cajas, a la caja «{sinCaja}» le falta su número de caja de eleventa (Caja).";
         var repetida = Cajas.GroupBy(c => c.Value.Caja).FirstOrDefault(g => g.Count() > 1);
-        return repetida is null ? null
-            : $"En Eleventa:Cajas, las cajas {string.Join(" y ", repetida.Select(c => $"«{c.Key}»"))} tienen la misma caja de eleventa ({repetida.Key}): cada una lleva la suya.";
+        if (repetida is not null)
+            return $"En Eleventa:Cajas, las cajas {string.Join(" y ", repetida.Select(c => $"«{c.Key}»"))} tienen la misma caja de eleventa ({repetida.Key}): cada una lleva la suya.";
+        // Con turno propio cada caja del POS abre su turno en su caja de eleventa: la de omisión tampoco puede ser la de otra (la segunda
+        // en vender esperaría para siempre detrás del turno de la primera).
+        return ConTurnoPropio && Caja is > 0 && Cajas.FirstOrDefault(c => c.Value.Caja == Caja) is { Key: { } laMisma }
+            ? $"Con Eleventa:TurnoPropio, la caja de eleventa de omisión (Eleventa:Caja, {Caja}) es la misma que la de «{laMisma}» en Eleventa:Cajas: cada caja del POS que venda lleva la suya."
+            : null;
     }
 
     private ServidorEleventa? Destino() =>
@@ -468,7 +496,8 @@ public sealed class LecturaEleventa(
             // En el piloto, en la misma foto: los turnos de la caja 2 en eleventa, lo que se devolvió allá de sus tickets y si
             // sigue ahí lo que escribió el puente.
             var ahora = reloj.GetUtcNow().UtcDateTime;
-            var cajas = opciones.CorteEnEleventa ? await opciones.DelPilotoAsync(db, ct) : null;
+            // Con turno propio también: lo devuelto allá y la huella del puente se siguen leyendo; lo que no hay es turno que adoptar.
+            var cajas = opciones.Escribir ? await opciones.DelPilotoAsync(db, ct) : null;
             var consulta = cajas is { Todas.Count: > 0 }
                 ? await TurnosDelPiloto.ConsultaAsync(db, cajas, ct) with
                 {
@@ -490,7 +519,9 @@ public sealed class LecturaEleventa(
                 log.LogWarning("Lectura de eleventa · {Tardo} · no se aplicó: {Motivo}", EnvioVentasEleventa.Milisegundos(cronometro.Elapsed), _estado.Error);
                 return false;
             }
-            var turnos = consulta is not null && datos.Piloto is { } piloto ? await TurnosDelPiloto.AplicarAsync(db, cajas!, piloto, ahora, ct) : null;
+            // Con turno propio (TurnoPropioEnEleventa) el turno de aquí no adopta el de eleventa ni toma su corte: lo abre y lo cierra el puente.
+            var turnos = consulta is not null && datos.Piloto is { } piloto && opciones.CorteEnEleventa
+                ? await TurnosDelPiloto.AplicarAsync(db, cajas!, piloto, ahora, ct) : null;
             // La vuelta, antes de las existencias: lo devuelto en eleventa entra con su devolución, no como un ajuste. En su propia
             // transacción: una devolución de la caja que no esperó el candado no se pierde.
             var vuelta = datos.Piloto is { } conDevoluciones ? await DevolucionesConEleventa.PasarVueltaAsync(db, conDevoluciones.Devoluciones, ahora, ct) : null;

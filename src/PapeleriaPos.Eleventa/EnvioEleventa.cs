@@ -19,6 +19,14 @@ namespace PapeleriaPos.Eleventa;
 public sealed record CajaEnEleventa(int CajaId, int CajeroId, string? Ip = null, bool AbreTurno = true)
 {
     /// <summary>
+    /// El turno propio (<see cref="TurnoPropioEnEleventa"/>, 2026-11-28): esta caja de eleventa es solo de la caja nueva, que abre y cierra
+    /// ahí su turno. Solo se escribe en el turno que el puente abrió para el turno de la caja nueva que manda (su <c>INICIO_EN</c> es
+    /// <see cref="TurnoParaEleventa.AbiertoLocal"/>): con cualquier otro turno abierto en la caja no se escribe nada y lo que se manda
+    /// espera. Va con <see cref="AbreTurno"/>. Falso en las herramientas y en el piloto de un mismo turno: como antes.
+    /// </summary>
+    public bool TurnoPropio { get; init; }
+
+    /// <summary>
     /// Lo último que escribió el puente: antes de escribir, en la misma transacción, se revisa que siga en eleventa; si no,
     /// eleventa se restauró a un respaldo anterior y no se escribe (<see cref="EleventaRestaurada"/>). Vacía, no se revisa.
     /// Solo del piloto (<see cref="RestauracionDeEleventa"/>).
@@ -435,6 +443,8 @@ public static partial class EnvioEleventa
     /// </summary>
     private static async Task<(TurnoDeEleventa Turno, int? Cajero)> TurnoParaAsync(Sql sql, CajaEnEleventa caja, DateTime cuando, TurnoParaEleventa nuevo, int cajero)
     {
+        if (caja.TurnoPropio)
+            return await TurnoPropioAsync(sql, caja, cuando, nuevo, cajero);
         var turnos = await sql.FilasAsync(
             "SELECT ID, INICIO_EN, TERMINO_EN, ID_CAJERO FROM TURNOS WHERE ID_CAJA = @caja AND (TERMINO_EN IS NULL OR TERMINO_EN > @cuando) ORDER BY ID",
             [("caja", caja.CajaId), ("cuando", cuando)]);
@@ -452,6 +462,48 @@ public static partial class EnvioEleventa
         if (turnos.Count(t => t[2] is DBNull) > 1)
             throw new ChoqueConEleventa(CorteEnElPiloto.DosTurnosAbiertos, MotivoPorRevisar.AnotarAMano);
         return (new TurnoDeEleventa(Convert.ToInt32(turnos[0][0]), (DateTime)turnos[0][1]), turnos[0][3] is DBNull ? null : Convert.ToInt32(turnos[0][3]));
+    }
+
+    /// <summary>
+    /// El turno de eleventa de lo que manda una caja nueva con turno propio (<see cref="TurnoPropioEnEleventa"/>): el que el puente abrió
+    /// para ese turno de la caja nueva, que se reconoce por su <c>INICIO_EN</c> (la hora en que se abrió aquí). La hora de lo que se manda
+    /// no decide nada: el turno de aquí puede durar días, y lo suyo va siempre a su turno de allá.
+    /// <list type="bullet">
+    /// <item>si la caja tiene abierto ese turno, ahí va;</item>
+    /// <item>si tiene abierto otro (eleventa está abierto en esa caja, quedó uno viejo, o es de otra caja del POS con la misma caja de
+    /// eleventa), no se escribe nada: espera (<see cref="TurnoPropioEnEleventa.TurnoAjeno"/>) y entra solo cuando ese turno se cierre;</item>
+    /// <item>si no tiene ninguno abierto y el suyo ya se cerró allá (algo que llega después del cierre de su turno), queda por revisar;</item>
+    /// <item>si no tiene ninguno y eleventa entró a esa caja hace poco sin que fuera el puente, tampoco se abre: parece la caja de un
+    /// eleventa en uso, que al entrar seguiría el turno del puente (<see cref="TurnoPropioEnEleventa.CajaEnUso"/>);</item>
+    /// <item>si no, el puente abre el turno, como lo abre eleventa (<see cref="AbrirTurnoAsync"/>). Un turno ajeno ya cerrado no cuenta,
+    /// aunque se haya cerrado después de la hora de lo que se manda: lo que esperó a que se cerrara entra entonces.</item>
+    /// </list>
+    /// </summary>
+    private static async Task<(TurnoDeEleventa Turno, int? Cajero)> TurnoPropioAsync(Sql sql, CajaEnEleventa caja, DateTime cuando, TurnoParaEleventa nuevo, int cajero)
+    {
+        var abiertos = await sql.FilasAsync("SELECT ID, INICIO_EN, ID_CAJERO FROM TURNOS WHERE ID_CAJA = @caja AND TERMINO_EN IS NULL ORDER BY ID", [("caja", caja.CajaId)]);
+        if (abiertos.FirstOrDefault(t => !TurnoPropioEnEleventa.EsElMismo((DateTime)t[1], nuevo.AbiertoLocal)) is { } ajeno)
+            throw new InvalidOperationException(TurnoPropioEnEleventa.TurnoAjeno(caja.CajaId, (DateTime)ajeno[1]));
+        if (abiertos is [var suyo, ..])
+            return (new TurnoDeEleventa(Convert.ToInt32(suyo[0]), (DateTime)suyo[1]), suyo[2] is DBNull ? null : Convert.ToInt32(suyo[2]));
+
+        var (desde, hasta) = TurnoPropioEnEleventa.Margen(nuevo.AbiertoLocal);
+        if (await sql.ValorAsync(
+                "SELECT FIRST 1 TERMINO_EN FROM TURNOS WHERE ID_CAJA = @caja AND TERMINO_EN IS NOT NULL AND INICIO_EN BETWEEN @desde AND @hasta ORDER BY ID DESC",
+                [("caja", caja.CajaId), ("desde", desde), ("hasta", hasta)]) is DateTime cerrado)
+            throw new ChoqueConEleventa(TurnoPropioEnEleventa.YaSeCerro(cerrado), MotivoPorRevisar.AnotarAMano);
+
+        if (await sql.FilaAsync("SELECT ID, ULTIMO_INGRESO FROM CAJAS WHERE ID = @caja", [("caja", caja.CajaId)]) is not { } deLaCaja)
+            throw new InvalidOperationException(CorteEnElPiloto.LaCajaNoExiste(caja.CajaId));
+        if (deLaCaja[1] is DateTime ingreso && ingreso > cuando.AddDays(-TurnoPropioEnEleventa.DiasSinUso))
+        {
+            // El último turno de la caja lo abrió el puente (al abrirlo deja esa misma hora en ULTIMO_INGRESO; eleventa entra antes de
+            // abrir el suyo) y nadie ha entrado a eleventa ahí desde entonces: la caja sigue siendo solo de la caja nueva.
+            var ultimo = await sql.ValorAsync("SELECT FIRST 1 INICIO_EN FROM TURNOS WHERE ID_CAJA = @caja ORDER BY ID DESC", [("caja", caja.CajaId)]);
+            if (ultimo is not DateTime inicio || !TurnoPropioEnEleventa.EsElMismo(inicio, ingreso))
+                throw new InvalidOperationException(TurnoPropioEnEleventa.CajaEnUso(caja.CajaId, ingreso));
+        }
+        return (await AbrirTurnoAsync(sql, caja, nuevo, cajero), cajero);
     }
 
     /// <summary>

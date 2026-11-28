@@ -133,7 +133,10 @@ else
                 <p class="aviso" id="devolver-todo-cancela">@PilotoConEleventa.DevolverTodoCancela</p>
             }
             <p class="nota">@PilotoConEleventa.SoloSeDevuelveEfectivo</p>
-            <p class="nota">@PilotoConEleventa.SoloSeCancelaElMismoDia</p>
+            @if (!TurnoPropioEleventa)
+            {
+                <p class="nota">@PilotoConEleventa.SoloSeCancelaElMismoDia</p>
+            }
         }
     }
 }
@@ -146,6 +149,9 @@ else
 
     /// <summary>El piloto con eleventa: solo se devuelve en efectivo y solo se cancela lo del mismo día (se quita al dejar eleventa).</summary>
     [CascadingParameter(Name = PilotoConEleventa.Cascada)] public bool PilotoEleventa { get; set; }
+
+    /// <summary>En el piloto, la caja lleva en eleventa su propio turno (2026-11-28): se cancela en el mismo turno, como siempre.</summary>
+    [CascadingParameter(Name = PilotoConEleventa.CascadaTurnoPropio)] public bool TurnoPropioEleventa { get; set; }
 
     private sealed record Pendiente(AccionControlada Accion, string Detalle, long Monto, Func<Guid, Task> Reintentar);
 

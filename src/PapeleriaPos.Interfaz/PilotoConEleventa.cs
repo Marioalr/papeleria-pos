@@ -3,7 +3,9 @@ namespace PapeleriaPos.Interfaz;
 /// <summary>
 /// Lo que la caja dice en el piloto con eleventa (decisión del dueño, 2026-10-12): mientras el servicio manda las ventas a
 /// eleventa (<see cref="Nucleo.Contratos.EstadoServicioDto.PilotoEleventa"/>), la caja solo cobra y devuelve en efectivo
-/// y su corte se hace en eleventa.
+/// y su corte se hace en eleventa. Con turno propio (<see cref="Nucleo.Contratos.EstadoServicioDto.TurnoPropioEleventa"/>,
+/// 2026-11-28) lo del corte ya no aplica: el corte, el aviso de retiro y cancelar en el mismo turno son los de siempre
+/// (<see cref="CascadaTurnoPropio"/>); lo de solo efectivo sigue.
 /// La pantalla ya no ofrece la tarjeta, la transferencia, el crédito, el saldo a favor ni el pago mixto, ni los abonos o
 /// devolver saldos a favor; el servicio también los rechaza. Tampoco ofrece el corte (el servicio rechaza el de cierre),
 /// ni el aviso de retiro (el cajón es de las dos y el turno de esta caja no se cierra aquí), ni cancelar un ticket de otro
@@ -15,6 +17,13 @@ public static class PilotoConEleventa
 {
     /// <summary>El nombre del valor en cascada que pone la pantalla de venta (y la raíz de la caja, para el corte).</summary>
     public const string Cascada = "PilotoEleventa";
+
+    /// <summary>
+    /// El nombre del valor en cascada que dice que, en el piloto, el corte de esta caja se hace aquí y no en eleventa: la caja tiene
+    /// allá su propia caja y su propio turno (<c>Eleventa:TurnoPropio</c>, 2026-11-28). Sin él (falso), el corte se hace en eleventa,
+    /// como hasta ahora. Lo de solo efectivo sigue con <see cref="Cascada"/>.
+    /// </summary>
+    public const string CascadaTurnoPropio = "TurnoPropioEleventa";
 
     /// <summary>Junto a «Pagó con»: en lugar de los botones de las otras formas.</summary>
     public const string SoloEfectivo = "Solo efectivo (piloto con eleventa)";

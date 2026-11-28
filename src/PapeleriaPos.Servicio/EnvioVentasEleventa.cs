@@ -1044,9 +1044,8 @@ public sealed class EnvioVentasEleventa(
                 // El piloto: el corte se hace en eleventa y el puente no cierra su turno (la caja nueva toma ese corte,
                 // TurnosDelPiloto). Un cierre en la bandeja (de antes del piloto, o de un corte Z que subió de la
                 // contingencia) no se manda: queda por revisar, y lo que sigue pasa al turno de eleventa, que sigue abierto.
-                // Mientras dure el piloto este puente siempre manda en el piloto (Escribir), así que el caso de abajo no
-                // corre; se queda para cuando se deje de convivir con eleventa (lo prueba CorteEnElPilotoTests: el corte Z
-                // lo sigue encolando fuera del piloto).
+                // El caso de abajo corre con turno propio (Eleventa:TurnoPropio, 2026-11-28): el corte se hace aquí y el puente
+                // cierra el turno que él abrió.
                 porRevisar = CorteEnElPiloto.NoSeCierraEleventa;
                 break;
             case TipoEnvioEleventa.CierreDeTurno:
@@ -1055,9 +1054,11 @@ public sealed class EnvioVentasEleventa(
                 // Lo que faltó o sobró al contar en el corte de la caja nueva.
                 var diferencia = await db.Cortes.AsNoTracking().Where(x => x.TurnoId == turno.Id && x.Tipo == Nucleo.Turnos.TipoCorte.Z)
                     .Select(x => x.DiferenciaCentavos).FirstOrDefaultAsync(ct) ?? 0;
+                // Con turno propio (TurnoPropioEnEleventa) solo cierra el turno que el puente abrió para este: nunca uno ajeno.
+                var seCierra = new TurnoParaEleventa(HoraMexico.ALocal(turno.AbiertoUtc), turno.FondoCentavos / 100m);
                 escribir = async () =>
                 {
-                    envio.IdEleventa = (await EnvioEleventa.CerrarTurnoAsync(servidor, caja, cerrado, diferencia / 100m, escritura)).TurnoId;
+                    envio.IdEleventa = (await EnvioEleventa.CerrarTurnoAsync(servidor, caja, cerrado, diferencia / 100m, escritura, seCierra)).TurnoId;
                     return null;
                 };
                 break;
@@ -1186,8 +1187,10 @@ public sealed class EnvioVentasEleventa(
         await ConteosParaEleventa.AlQuedarAsync(db, envio, reloj.GetUtcNow().UtcDateTime, CancellationToken.None);
         // Lo primero que manda un turno de la caja nueva le da su turno de eleventa (si la lectura no se lo dio antes). Si
         // falla, la lectura lo adopta después: lo que se mandó ya quedó.
+        // Con turno propio no se adopta nada: ese turno de eleventa lo abrió el puente y lo cierra el corte de aquí; adoptado, la lectura
+        // cerraría el turno de aquí «con el corte de eleventa» al ver el cierre que mandó el propio puente.
         var adoptado = false;
-        if (envio.Estado == EstadoEnvioEleventa.Enviada && deEleventa is not null)
+        if (envio.Estado == EstadoEnvioEleventa.Enviada && deEleventa is not null && !caja.TurnoPropio)
         {
             try
             {
@@ -1304,7 +1307,9 @@ public sealed class EnvioVentasEleventa(
         if (envio.Tipo is TipoEnvioEleventa.MovimientoDeCaja or TipoEnvioEleventa.AjusteDeConteo)
             return;
         var usado = envio.CajeroEleventa ?? cajeroDeLaCaja;
-        var deOtroTurno = cajeroDelTurno is { } delTurno && delTurno != usado;
+        // Con turno propio el turno de allá lo abrió el puente a nombre de quien hizo lo primero, y eleventa no está abierto en esa caja:
+        // lo que haga otro en el mismo turno de aquí (quien cierra el de otro, una devolución) no es un eleventa abierto con otro usuario.
+        var deOtroTurno = cajeroDelTurno is { } delTurno && delTurno != usado && !opciones.ConTurnoPropio;
         // Lo último de esa caja quedó en el turno de quien lo hizo: ya no hay nada que decir en su pantalla.
         var cajaDelPos = await CajaDelPosAsync(db, envio) ?? Guid.Empty;
         if (cajeroDelTurno is not null && !deOtroTurno)

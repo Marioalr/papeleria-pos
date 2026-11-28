@@ -480,7 +480,7 @@ public partial class MainWindow : Window
         Closing += (_, e) =>
         {
             // Si ya se decidió no cerrar (quedaba algo por imprimir), no hace falta recordarlo.
-            if (!e.Cancel && contingencia.PilotoEleventa)
+            if (!e.Cancel && contingencia.CorteEnEleventa)
                 MessageBox.Show(this, PilotoConEleventa.CorteAlCerrar(contingencia.FaltanEnEleventa), Title, MessageBoxButton.OK,
                     contingencia.FaltanEnEleventa > 0 ? MessageBoxImage.Warning : MessageBoxImage.Information);
         };

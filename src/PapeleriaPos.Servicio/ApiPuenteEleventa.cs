@@ -25,7 +25,8 @@ public static class ApiPuenteEleventa
         {
             var destino = await opciones.ParaEscribirAsync(db, http.CajaQueLlama());
             var enEleventa = destino is { } d ? await DevolucionesConEleventa.PorFolioEnVivoAsync(d.Servidor, folio, d.Caja.CajaId) : null;
-            return await FoliosRepetidos.BuscarAsync(db, folio, enEleventa is var (tickets, puente) ? (tickets, puente) : null, destino is not null,
+            return await FoliosRepetidos.BuscarAsync(db, folio,
+                enEleventa is var (tickets, puente) ? (tickets, puente with { TurnoPropio = opciones.ConTurnoPropio }) : null, destino is not null,
                 db.Reloj.GetUtcNow().UtcDateTime);
         });
 
@@ -37,7 +38,7 @@ public static class ApiPuenteEleventa
             var (servidor, caja) = await DestinoAsync(db, opciones, http.CajaQueLlama());
             var (leido, puente) = await DevolucionesConEleventa.TicketEnVivoAsync(servidor, ticket, caja.CajaId);
             await NoEsDeEstaCajaAsync(db, leido);
-            return await DevolucionesConEleventa.ParaDevolverAsync(db, leido, puente, db.Reloj.GetUtcNow().UtcDateTime);
+            return await DevolucionesConEleventa.ParaDevolverAsync(db, leido, puente with { TurnoPropio = opciones.ConTurnoPropio }, db.Reloj.GetUtcNow().UtcDateTime);
         });
 
         // La ida: se vuelve a leer en vivo (otra caja pudo devolver algo mientras tanto) y se devuelve aquí, con las reglas y
@@ -57,7 +58,8 @@ public static class ApiPuenteEleventa
                 // Otra petición con el mismo Id pudo guardarla mientras esta esperaba su turno.
                 if (await DevolucionesConEleventa.YaHechaAsync(db, s.Id, ticket) is { } yaEsta)
                     return await ComprobanteAsync(db, yaEsta, ticketOpciones.Value);
-                var (devolucion, _) = await DevolucionesConEleventa.DevolverAsync(db, leido, puente, s, db.Reloj.GetUtcNow().UtcDateTime);
+                var (devolucion, _) = await DevolucionesConEleventa.DevolverAsync(db, leido, puente with { TurnoPropio = opciones.ConTurnoPropio }, s,
+                    db.Reloj.GetUtcNow().UtcDateTime);
                 await db.SaveChangesAsync();
                 await tx.CommitAsync();
                 envios.Despertar();

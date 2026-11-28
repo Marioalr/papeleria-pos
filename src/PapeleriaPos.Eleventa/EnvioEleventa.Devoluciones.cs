@@ -84,19 +84,25 @@ public static partial class EnvioEleventa
     /// más entradas y menos salidas (con la diferencia, es lo que se contó);</item>
     /// <item>se borra su ticket abierto.</item>
     /// </list>
-    /// Si ya no hay turno abierto, no hace nada.
+    /// Si ya no hay turno abierto, no hace nada. Con turno propio (<see cref="CajaEnEleventa.TurnoPropio"/>) solo cierra el turno que el
+    /// puente abrió para <paramref name="turno"/>: si la caja tiene abierto otro, no lo toca.
     /// </summary>
     /// <param name="diferencia">Lo contado menos lo esperado en el corte de la caja nueva: negativo si faltó.</param>
+    /// <param name="turno">El turno de la caja nueva que se cierra; hace falta con turno propio, para no cerrar uno ajeno.</param>
     public static async Task<CierreEnEleventa> CerrarTurnoAsync(
-        FbConnection c, CajaEnEleventa caja, DateTime cerradoLocal, decimal diferencia = 0, CancellationToken ct = default) =>
-        await ConReintentosAsync(() => EscribirCierreAsync(c, caja, cerradoLocal, diferencia, ct), ct);
+        FbConnection c, CajaEnEleventa caja, DateTime cerradoLocal, decimal diferencia = 0, CancellationToken ct = default, TurnoParaEleventa? turno = null)
+    {
+        if (caja.TurnoPropio && turno is null)
+            throw new ArgumentException("Con turno propio, el cierre dice qué turno de la caja nueva se cierra.", nameof(turno));
+        return await ConReintentosAsync(() => EscribirCierreAsync(c, caja, cerradoLocal, diferencia, turno, ct), ct);
+    }
 
     public static async Task<CierreEnEleventa> CerrarTurnoAsync(
-        ServidorEleventa servidor, CajaEnEleventa caja, DateTime cerradoLocal, decimal diferencia = 0, CancellationToken ct = default)
+        ServidorEleventa servidor, CajaEnEleventa caja, DateTime cerradoLocal, decimal diferencia = 0, CancellationToken ct = default, TurnoParaEleventa? turno = null)
     {
         await using var conexion = new FbConnection(servidor.Cadena());
         await conexion.OpenAsync(ct);
-        return await CerrarTurnoAsync(conexion, caja, cerradoLocal, diferencia, ct);
+        return await CerrarTurnoAsync(conexion, caja, cerradoLocal, diferencia, ct, turno);
     }
 
     private static async Task<T> ConReintentosAsync<T>(Func<Task<T>> escribir, CancellationToken ct)
@@ -369,7 +375,16 @@ public static partial class EnvioEleventa
              ("descripcion", $"Devolución de venta #{folio}"), ("costo", (double)costo), ("ticket", ticket), ("caja", caja.CajaId), ("cajero", cajero)]);
     }
 
-    private static async Task<CierreEnEleventa> EscribirCierreAsync(FbConnection c, CajaEnEleventa caja, DateTime cerradoLocal, decimal diferencia, CancellationToken ct)
+    /// <summary>El turno abierto de la caja que el puente abrió para ese turno de la caja nueva (<see cref="TurnoPropioEnEleventa"/>); vacío si no está abierto.</summary>
+    private static async Task<int?> TurnoPropioAbiertoAsync(Sql sql, int caja, TurnoParaEleventa propio)
+    {
+        var (desde, hasta) = TurnoPropioEnEleventa.Margen(propio.AbiertoLocal);
+        return await sql.ValorAsync("SELECT FIRST 1 ID FROM TURNOS WHERE ID_CAJA = @caja AND TERMINO_EN IS NULL AND INICIO_EN BETWEEN @desde AND @hasta ORDER BY ID DESC",
+            [("caja", caja), ("desde", desde), ("hasta", hasta)]) is { } id ? Convert.ToInt32(id) : null;
+    }
+
+    private static async Task<CierreEnEleventa> EscribirCierreAsync(FbConnection c, CajaEnEleventa caja, DateTime cerradoLocal, decimal diferencia,
+        TurnoParaEleventa? propio, CancellationToken ct)
     {
         var cerrado = new DateTime(cerradoLocal.Ticks - cerradoLocal.Ticks % 10000);
         await using var tx = await c.BeginTransactionAsync(new FbTransactionOptions
@@ -379,7 +394,9 @@ public static partial class EnvioEleventa
         await using var sql = new Sql(c, tx, ct);
         await RevisarHuellaAsync(c, tx, caja, ct);
 
-        if (await TurnoDeLaCajaAsync(sql, caja.CajaId) is not { } turno)
+        // Con turno propio, solo el que el puente abrió para ese turno de la caja nueva: el abierto de la caja puede ser de eleventa (o
+        // uno viejo), y cerrarlo borraría lo que tenga escaneado. Si el suyo no está abierto (nunca se abrió, o ya se cerró), no hay nada que cerrar.
+        if ((caja.TurnoPropio ? await TurnoPropioAbiertoAsync(sql, caja.CajaId, propio!) : await TurnoDeLaCajaAsync(sql, caja.CajaId)) is not { } turno)
         {
             await tx.CommitAsync(ct);
             return new CierreEnEleventa(null, YaEstaba: true);
