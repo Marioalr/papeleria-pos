@@ -212,11 +212,86 @@ public sealed class LectorImpresora(string host, HttpClient http, TimeProvider r
 
     private readonly OpcionesFoto _opciones = opciones ?? new();
     private string? _urlIpp;
+    private readonly HashSet<string> _muertosDelEstado = new(StringComparer.OrdinalIgnoreCase);
 
     public string Host { get; } = host;
 
     /// <summary>La dirección de IPP que contestó en la última foto (vacío si ninguna): la que se vigila.</summary>
     public string? UrlIpp => _urlIpp;
+
+    /// <summary>
+    /// Lo que se lee cada segundo mientras se hace una acción (2026-11-28, para separar las copias y sus grupos): el contador, el estado de la
+    /// impresora (Host Resources), lo que dice su panel (Printer-MIB, prtConsoleDisplayBuffer), las bandejas, el «st» de Epson campo por
+    /// campo y el estado del escáner (eSCL). Cada copia empieza escaneando su original: ahí se ve cuándo empieza cada una.
+    /// </summary>
+    public static readonly IReadOnlyList<(string Oid, string Nombre)> OidsDelEstado =
+    [
+        ("1.3.6.1.2.1.43.10.2.1.4.1.1", "contador"),
+        ("1.3.6.1.2.1.25.3.5.1.1.1", "hrPrinterStatus"),
+        ("1.3.6.1.2.1.25.3.5.1.2.1", "hrPrinterDetectedErrorState"),
+        ("1.3.6.1.2.1.25.3.2.1.5.1", "hrDeviceStatus"),
+        ("1.3.6.1.2.1.43.16.5.1.2.1.1", "panel 1"),
+        ("1.3.6.1.2.1.43.16.5.1.2.1.2", "panel 2"),
+        ("1.3.6.1.2.1.43.8.2.1.10.1.1", "bandeja 1"),
+        ("1.3.6.1.2.1.43.8.2.1.10.1.2", "bandeja 2"),
+    ];
+
+    /// <summary>
+    /// Una lectura rápida del estado (<see cref="OidsDelEstado"/>, el «st» y eSCL ScannerStatus), <b>solo leyendo</b>: cada dato con su nombre.
+    /// Lo que no contesta no sale (no es un error: una impresora no tiene todo).
+    /// </summary>
+    public async Task<SortedDictionary<string, string>> EstadoAsync(CancellationToken ct)
+    {
+        var estado = new SortedDictionary<string, string>(StringComparer.Ordinal);
+        var cliente = new CaminataSnmp(Host, _opciones.PuertoSnmp, esperaMs: _opciones.EsperaSnmpMs);
+        foreach (var (oid, nombre) in OidsDelEstado)
+        {
+            if (cliente.SinRespuesta)
+                break;
+            try
+            {
+                if (await cliente.PedirAsync(oid, ct) is { } e)
+                    estado[$"snmp {nombre}"] = e.Texto;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+            }
+        }
+        if (!cliente.SinRespuesta)
+        {
+            try
+            {
+                if (await cliente.PedirAsync(EpsonSt, ct) is { } st && EpsonSt2.TryParse(st.Datos, out var r))
+                {
+                    // Cada campo menos la serie (0x40), en hexadecimal: el estado (0x01), el error (0x02), los contadores (0x36)…
+                    foreach (var (codigo, datos) in r.Fields.Where(f => f.Key != 0x40))
+                        estado[$"st2 0x{codigo:X2}"] = Convert.ToHexString(datos);
+                    if (r.ColorPages is { } color)
+                        estado["st2 color"] = color.ToString(CultureInfo.InvariantCulture);
+                    if (r.MonoPages is { } bn)
+                        estado["st2 B/N"] = bn.ToString(CultureInfo.InvariantCulture);
+                }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+            }
+        }
+        // Lo que no conecta (https o http) se recuerda entre lecturas: cada una tarda lo menos posible. Si ya no conectaba ninguno, se prueba
+        // otra vez (la impresora pudo estar ocupada o reiniciándose).
+        if (_muertosDelEstado.Count >= 2)
+            _muertosDelEstado.Clear();
+        var escaner = await GetAsync("ScannerStatus", "/eSCL/ScannerStatus", _muertosDelEstado, ct);
+        if (escaner is { Codigo: 200, Cuerpo: { } xml })
+        {
+            foreach (var etiqueta in new[] { "State", "AdfState", "JobState", "ImagesCompleted", "ImagesToTransfer" })
+            {
+                var valores = System.Text.RegularExpressions.Regex.Matches(xml, $@"<(?:\w+:)?{etiqueta}>([^<]*)<").Select(m => m.Groups[1].Value).ToList();
+                if (valores.Count > 0)
+                    estado[$"escl {etiqueta}"] = string.Join(",", valores);
+            }
+        }
+        return estado;
+    }
 
     public async Task<FotoImpresora> FotoAsync(CancellationToken ct)
     {

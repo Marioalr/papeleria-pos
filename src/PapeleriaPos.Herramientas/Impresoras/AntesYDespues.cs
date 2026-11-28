@@ -9,14 +9,27 @@ public sealed record TrabajoVisto(DateTimeOffset Hora, string Host, string Id, I
     public string Texto => string.Join(", ", Atributos.Where(a => a.Nombre != "job-id").Select(a => $"{a.Nombre}={a.Texto}"));
 }
 
-/// <summary>Una acción de la prueba: lo que cambió en cada impresora y lo que se vio por IPP mientras se hacía.</summary>
+/// <summary>Un dato del estado que cambió mientras se hacía una acción (con <c>--vigilar-estado</c>, 2026-11-28).</summary>
+public sealed record EstadoVisto(DateTimeOffset Hora, string Host, string Clave, string? Antes, string? Despues)
+{
+    public string Texto => $"{Clave}: {Antes ?? "(no estaba)"} → {Despues ?? "(ya no está)"}";
+}
+
+/// <summary>Una acción de la prueba: lo que cambió en cada impresora y lo que se vio por IPP (y del estado) mientras se hacía.</summary>
 public sealed record AccionMedida(int Numero, string Etiqueta, string Carpeta, DateTimeOffset Inicio, DateTimeOffset Fin,
-    IReadOnlyList<ComparacionImpresora> Comparaciones, IReadOnlyList<TrabajoVisto> Vigilados, string? Nota);
+    IReadOnlyList<ComparacionImpresora> Comparaciones, IReadOnlyList<TrabajoVisto> Vigilados, string? Nota, IReadOnlyList<EstadoVisto>? Estados = null);
 
 public sealed record OpcionesAntesYDespues
 {
     /// <summary>Preguntar Get-Jobs cada <see cref="PausaVigilancia"/> mientras se hace la acción (solo a las que contestan IPP).</summary>
     public bool VigilarIpp { get; init; }
+
+    /// <summary>
+    /// Leer el estado de cada impresora cada <see cref="PausaVigilancia"/> mientras se hace la acción (2026-11-28): el contador, Host
+    /// Resources, el panel, el «st» y el escáner (<see cref="LectorImpresora.EstadoAsync"/>), y anotar con su hora lo que cambia. Para ver
+    /// cuándo empieza y termina cada copia (y separar los grupos aunque vayan seguidos).
+    /// </summary>
+    public bool VigilarEstado { get; init; }
     public TimeSpan PausaVigilancia { get; init; } = TimeSpan.FromSeconds(1);
 
     /// <summary>Cuánto esperar después del segundo Enter, antes de la foto de después: la impresora sube sus contadores al terminar.</summary>
@@ -103,18 +116,25 @@ public sealed class AntesYDespues(IReadOnlyList<LectorImpresora> lectores, strin
         var inicio = reloj.GetLocalNow();
         var antes = await FotosAsync(dir, "antes", ct);
         salida.WriteLine(_opciones.VigilarIpp && lectores.Any(l => l.UrlIpp is not null)
-            ? $"Listo: haz «{etiqueta}» ahora (vigilando IPP cada {_opciones.PausaVigilancia.TotalSeconds:0.#} s). Enter otra vez cuando termine."
-            : $"Listo: haz «{etiqueta}» ahora. Enter otra vez cuando termine.");
+            ? $"Listo: haz «{etiqueta}» ahora (vigilando IPP{(_opciones.VigilarEstado ? " y el estado" : "")} cada {_opciones.PausaVigilancia.TotalSeconds:0.#} s). Enter otra vez cuando termine."
+            : _opciones.VigilarEstado
+                ? $"Listo: haz «{etiqueta}» ahora (vigilando el estado cada {_opciones.PausaVigilancia.TotalSeconds:0.#} s). Enter otra vez cuando termine."
+                : $"Listo: haz «{etiqueta}» ahora. Enter otra vez cuando termine.");
 
         var vistos = new List<TrabajoVisto>();
+        var estados = new List<EstadoVisto>();
         using var dejarDeVigilar = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var vigilancia = _opciones.VigilarIpp
             ? Task.WhenAll(lectores.Zip(antes).Where(x => x.First.UrlIpp is not null)
                 .Select(x => VigilarAsync(x.First, x.Second.Foto, vistos, dejarDeVigilar.Token)))
             : Task.CompletedTask;
+        var vigilanciaDelEstado = _opciones.VigilarEstado
+            ? Task.WhenAll(lectores.Zip(antes).Where(x => x.Second.Foto is not null).Select(x => VigilarEstadoAsync(x.First, estados, dejarDeVigilar.Token)))
+            : Task.CompletedTask;
         await leer(ct);
         await dejarDeVigilar.CancelAsync();
         await vigilancia;
+        await vigilanciaDelEstado;
         var fin = reloj.GetLocalNow();
 
         if (_opciones.Espera > TimeSpan.Zero)
@@ -146,8 +166,12 @@ public sealed class AntesYDespues(IReadOnlyList<LectorImpresora> lectores, strin
         if (vistos.Count > 0)
             await File.WriteAllLinesAsync(Path.Combine(dir, "vigilancia-ipp.txt"),
                 vistos.Select(v => $"{v.Hora:HH:mm:ss}\t{v.Host}\ttrabajo {v.Id}\t{v.Texto}"), CancellationToken.None);
+        if (estados.Count > 0)
+            await File.WriteAllLinesAsync(Path.Combine(dir, "vigilancia-estado.txt"),
+                estados.OrderBy(e => e.Hora).Select(e => $"{e.Hora:HH:mm:ss.f}\t{e.Host}\t{e.Texto}"), CancellationToken.None);
         _acciones.Add(new AccionMedida(numero, etiqueta, nombre, inicio, fin, comparaciones, vistos,
-            _opciones.VigilarIpp && !lectores.Any(l => l.UrlIpp is not null) ? "No se vigiló IPP: ninguna contestó IPP en la foto de antes." : null));
+            _opciones.VigilarIpp && !lectores.Any(l => l.UrlIpp is not null) ? "No se vigiló IPP: ninguna contestó IPP en la foto de antes." : null,
+            [.. estados.OrderBy(e => e.Hora)]));
         _interrumpida = null;
         await EscribirResumenAsync();
     }
@@ -213,6 +237,54 @@ public sealed class AntesYDespues(IReadOnlyList<LectorImpresora> lectores, strin
                         salida.WriteLine($"  IPP {lector.Host}: no contestó Get-Jobs ({ex.Message}); se sigue intentando.");
                 }
                 ultimoError = ex.Message;
+            }
+            try
+            {
+                await Task.Delay(_opciones.PausaVigilancia, reloj, ct);
+            }
+            catch (OperationCanceledException)
+            {
+                break;
+            }
+        }
+    }
+
+    /// <summary>
+    /// El estado de una impresora cada segundo mientras se hace la acción: lo que cambia (y lo que aparece o desaparece) se anota con su hora.
+    /// La primera lectura es la base y no se anota.
+    /// </summary>
+    private async Task VigilarEstadoAsync(LectorImpresora lector, List<EstadoVisto> estados, CancellationToken ct)
+    {
+        SortedDictionary<string, string>? anterior = null;
+        while (!ct.IsCancellationRequested)
+        {
+            try
+            {
+                using var limite = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                limite.CancelAfter(TimeSpan.FromSeconds(4));
+                var ahora = await lector.EstadoAsync(limite.Token);
+                var hora = reloj.GetLocalNow();
+                if (anterior is not null && ahora.Count > 0)
+                {
+                    foreach (var clave in anterior.Keys.Union(ahora.Keys).Order(StringComparer.Ordinal))
+                    {
+                        var a = anterior.GetValueOrDefault(clave);
+                        var d = ahora.GetValueOrDefault(clave);
+                        if (a == d)
+                            continue;
+                        var visto = new EstadoVisto(hora, lector.Host, clave, a, d);
+                        lock (estados)
+                            estados.Add(visto);
+                        lock (salida)
+                            salida.WriteLine($"  {hora:HH:mm:ss} {lector.Host}: {visto.Texto}");
+                    }
+                }
+                if (ahora.Count > 0)
+                    anterior = ahora;
+            }
+            catch (Exception) when (!ct.IsCancellationRequested)
+            {
+                // Una lectura que no salió (la impresora ocupada): la siguiente.
             }
             try
             {
