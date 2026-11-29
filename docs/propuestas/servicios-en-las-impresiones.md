@@ -15,8 +15,7 @@
 - **En el ticket, lo que el cliente entiende.** Los servicios que el cliente pidió por su nombre (CURP, recibo de CFE, acta) salen con
   su nombre. Los variados (una cita, una actualización, una transcripción) salen dentro de «Impresiones», como hoy. Nadie pregunta
   «¿qué es el servicio?», y aun así los reportes lo saben.
-- **Sin contador de tiempo.** El POS ya sabe, sin que nadie oprima nada, cuánto pasó entre la primera y la última hoja del trabajo. Eso
-  se guarda como dato informativo, no para cobrar.
+- **Sin tiempo por ahora** (el dueño, 2026-11-28: «descarta el temporizador por ahora»): ni contador ni minutos medidos.
 - **La lista de servicios sale del catálogo:** los productos de tipo servicio del departamento «Impresión y servicio» (ya están CURP,
   RECIBO, ACTA, CITA D, SCAN y SERVICIOS). Agregar uno es dar de alta un producto, sin código.
 
@@ -94,11 +93,10 @@ Por dentro, cada impresión guarda su servicio, lo que se cobró y su precio de 
   impresiones: la cantidad es el monto entre el precio (a granel).
 - **Los demás:** dentro de IMP, como hoy.
 
-### El tiempo, sin contador
+### El tiempo: descartado por ahora
 
-- El POS ya sabe cuándo se mandó la primera hoja del grupo y cuándo salió la última; el panel de los trámites mide su duración («1
-  min 12 s»). Se guarda con el servicio como **minutos aproximados**, solo informativos, en el reporte de servicios.
-- Nadie inicia ni para nada. Si en unos meses se ve que «Otro servicio» se lleva 20 minutos y se cobra $15, el dueño decide el precio.
+El dueño (2026-11-28): «descarta el temporizador por ahora». Ni contador ni minutos medidos solos. Si vuelve, la idea era tomar los
+minutos sin que nadie oprima nada (de la primera hoja a la última, y la duración del panel de los trámites), solo como dato.
 
 ### Lo que no cambia
 
@@ -120,9 +118,8 @@ Por dentro, cada impresión guarda su servicio, lo que se cobró y su precio de 
 7. **Las sugerencias que faltan:** la constancia del SAT, la vigencia del IMSS y las citas se reconocen, pero no tienen producto
    («CITA D» no se sabe si es esta cita). Recomiendo sugerirlas igual; al marcarlas, el precio queda vacío hasta que tengan producto.
 
-8. **La miniatura de una CURP o un acta reconocida:** hoy se guarda como la de cualquier impresión, con los datos del cliente
-   ([impresión](../impresion.md#lo-que-control-print-nunca-tuvo-y-cómo-entraría) pedía no guardarlos). Recomiendo que, al marcarla
-   como servicio (o al cobrarla con la sugerencia), se borre su miniatura, como ya pasa con las del panel de los trámites.
+**Pospuesto (el dueño, 2026-11-28):** borrar la miniatura de una CURP o un acta reconocida. Va en una sección propia sobre los
+datos de los clientes, de alcance más grande.
 
 ## Lo que ya está (2026-11-28)
 
