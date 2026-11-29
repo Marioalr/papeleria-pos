@@ -424,6 +424,10 @@ correcto») y «un papel por defecto en configuración, ese papel se elige si no
   su nota «Papel cambiado en F2 (antes: Carta · Cartulina)». Esc regresa sin cambiar nada. Si ya estaba en el ticket, el ticket se pone
   al día. No se cambia lo cotizado, lo de «solo lo que salió» ni lo ya cobrado.
 - **Doble clic en una tarjeta de F2** la agrega al ticket (con las demás que estén elegidas), como Enter.
+- **Su precio por hoja:** la flecha de la tarjeta (o → con el cursor en ella) despliega abajo cuánto sale cada hoja (el total entre sus
+  hojas), cada cara y cada copia, como las variantes de un producto en la venta; ← lo cierra. Es el promedio: cada página lleva su tinta.
+  Las de Control Print no lo traen (no dicen sus hojas). Las listas de papel de F2 y Cotizar dicen lo que se cobra por la hoja de cada
+  papel («Carta · Cartulina · $22.50 la hoja»), si tiene margen propio o el del papel general.
 - **Elegir el producto de un papel** (la misma tabla, sin un departamento de papel): «Elegir» pone el cursor en el cuadro para buscar;
   Enter elige el primero que encontró y Esc cancela.
 

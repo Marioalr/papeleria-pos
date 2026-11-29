@@ -61,7 +61,7 @@ public sealed record ImpresionPorCobrarDto(
     long? PrecioCompletoCentavos = null, string? Impresora = null, EstadoTrabajo Estado = EstadoTrabajo.Impreso, bool Medido = true,
     int Copias = 1, int? CarasColor = null, string? TipoPapel = null, bool Duplex = false, bool ConMiniatura = false,
     TarjetaDelContadorDto? Contador = null, long? CotizadoCentavos = null, long? ImpresoCentavos = null, bool CobraLoCotizado = false,
-    string? EnTicketDe = null);
+    string? EnTicketDe = null, int? Hojas = null);
 
 /// <summary>
 /// Una impresión que se cotizó (2026-11-08): qué se cobra, lo cotizado o lo que calculó la impresión. Cualquier cajero, como «cobrar lo que

@@ -374,6 +374,27 @@ else
                                     <small>costo @Formato.Dinero(costo)</small>
                                 }
                             </span>
+                            @if (Desglose(t) is { } desglose)
+                            {
+                                @* Su precio por hoja (el dueño, 2026-11-29: «al lateral, como las variantes de un producto con la flecha al lado»): la flecha
+                                   (o → con el cursor en la tarjeta) lo despliega abajo; ← lo cierra. Ni su clic ni sus teclas eligen la tarjeta. *@
+                                var abierto = _desglosadas.Contains(t.Clave);
+                                <button class="imp-flecha" id="@($"imp-desglose-{t.Clave}")" tabindex="-1" title="@(abierto ? "Cerrar (←)" : "Su precio por hoja (→)")"
+                                        aria-label="@(abierto ? "Cerrar el precio por hoja" : "Ver su precio por hoja")" aria-expanded="@(abierto ? "true" : "false")"
+                                        @onclick:stopPropagation="true" @onclick="() => AlternarDesglose(tarjeta)">
+                                    <Ico Nombre="@(abierto ? "abajo" : "derecha")" />
+                                </button>
+                                @if (abierto)
+                                {
+                                    <span class="imp-desglose" id="@($"imp-por-hoja-{t.Clave}")">
+                                        @foreach (var renglon in desglose)
+                                        {
+                                            <span>@renglon</span>
+                                        }
+                                        <small>Es el promedio: cada página lleva su tinta.</small>
+                                    </span>
+                                }
+                            }
                             @if (t.DelModulo is { } paraNoVendida)
                             {
                                 @* «No vendida» (el dueño, 2026-11-26): una × arriba a la derecha, con la misma confirmación de siempre. Solo las de esta
@@ -427,7 +448,7 @@ else
     }
     @if (_lotes.Count > 0)
     {
-        <div class="vn-panel-ayuda"><span><kbd>↑</kbd> <kbd>↓</kbd> pasar</span><span><kbd>Espacio</kbd> elegir</span><span><kbd>Ctrl+Espacio</kbd> ver en grande</span><span><kbd>P</kbd> papel</span><span><kbd>Enter</kbd> agregar al ticket</span><span><kbd>Esc</kbd> cerrar</span></div>
+        <div class="vn-panel-ayuda"><span><kbd>↑</kbd> <kbd>↓</kbd> pasar</span><span><kbd>Espacio</kbd> elegir</span><span><kbd>Ctrl+Espacio</kbd> ver en grande</span><span><kbd>→</kbd> precio por hoja</span><span><kbd>P</kbd> papel</span><span><kbd>Enter</kbd> agregar al ticket</span><span><kbd>Esc</kbd> cerrar</span></div>
     }
     <div class="acciones">
         <span class="total-elegido">@CuantasElegidas elegidas · @Formato.Dinero(TotalElegido)</span>
@@ -871,6 +892,12 @@ else
         }
         switch (e.Key)
         {
+            case "ArrowRight" when Desglose(t) is not null && !_desglosadas.Contains(t.Clave):
+                _desglosadas.Add(t.Clave);
+                break;
+            case "ArrowLeft" when _desglosadas.Contains(t.Clave):
+                _desglosadas.Remove(t.Clave);
+                break;
             case "ArrowDown" or "ArrowUp":
                 var todas = _visibles.SelectMany(l => l.Trabajos).ToList();
                 var otra = todas.FindIndex(x => x.Clave == t.Clave) + (e.Key == "ArrowDown" ? 1 : -1);
@@ -1046,6 +1073,32 @@ else
         {
             _ocupado = false;
         }
+    }
+
+    // ── Su precio por hoja, desplegado (2026-11-29) ─────────────────────────
+
+    private readonly HashSet<string> _desglosadas = [];
+
+    private void AlternarDesglose(Tarjeta t)
+    {
+        if (!_desglosadas.Remove(t.Clave))
+            _desglosadas.Add(t.Clave);
+    }
+
+    /// <summary>
+    /// Lo que sale cada hoja de una impresión (el total entre sus hojas), y cada cara y cada copia si son otra cosa; vacío si no se sabe (las de
+    /// Control Print no dicen sus hojas).
+    /// </summary>
+    private static List<string>? Desglose(Tarjeta t)
+    {
+        if (t.DelModulo is not { Hojas: { } hojas and > 0 } d)
+            return null;
+        var lista = new List<string> { $"{Formato.Dinero(d.PrecioCentavos / hojas)} por hoja ({hojas} {(hojas == 1 ? "hoja" : "hojas")})" };
+        if (d.Caras > 0 && d.Caras != hojas)
+            lista.Add($"{Formato.Dinero(d.PrecioCentavos / d.Caras)} por cara ({d.Caras} caras)");
+        if (d.Copias > 1)
+            lista.Add($"{Formato.Dinero(d.PrecioCentavos / d.Copias)} por copia ({d.Copias} copias)");
+        return lista;
     }
 
     // ── Cobrar solo lo que salió ─────────────────────────────────────────────
