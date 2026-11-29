@@ -415,7 +415,7 @@ y en la caja principal no se instala nada sin el visto bueno del dueño. Aquí e
 | Atasco o cancelación | El contador dice cuántas caras salieron; «cobrar lo que salió» | Igual |
 | Nombrar y buscar | Etiqueta («Juan, tarea»), búsqueda, otro día, «No vendidas», «Especiales» | F2 solo enseña lo que falta cobrar; lo de un día, en la Configuración |
 | Copias del panel | «Cobrar copias» (Ctrl+K), con lo que contó la impresora contra lo registrado | Igual (F2 › Copias del panel; el contador, en la Configuración) |
-| Cotizar | Un PDF arrastrado o con «Elegir PDF…» (Ctrl+Q), guardar la cotización 15 días y «Cobrar lo cotizado» | Un PDF elegido (Ctrl+Q, en la caja de Windows), con el precio de lo medido mientras mide; se guarda sola 15 días y su impresión se liga sola en F2, con lo cotizado ([abajo](#cotizar-por-qué-daba-menos-que-imprimir)) |
+| Cotizar | Un PDF arrastrado o con «Elegir PDF…» (Ctrl+Q), guardar la cotización 15 días y «Cobrar lo cotizado» | Un PDF elegido (Ctrl+Q, en la caja de Windows), con el precio de lo medido mientras mide; se guarda sola 15 días y su impresión se liga sola en F2, con lo cotizado ([abajo](#cotizar-por-qué-daba-menos-que-imprimir)). Desde el 2026-11-29, el papel de la lista de la Configuración y «Opciones del driver…» (las Preferencias de impresión de Epson; [propuesta](propuestas/cotizar-con-el-driver.md)) |
 | La impresora | Niveles, contador, caja de mantenimiento, calibración y avisos de consumibles | Igual; desde esta vuelta, de cada impresora. La calibración ya no se topa en ×2.5 con datos confiables ([abajo](#la-calibración-sin-el-tope-de-25)) |
 | Reportes | Ventas, costo y ganancia por periodo, por usuario y PC, especiales y no vendidas, en Excel | Reportes › «Impresiones por período» (2026-11-20): por día, quien atendió, PC, impresora y tipo, las no vendidas por motivo y las hojas que faltaron, en Excel ([abajo](#los-reportes-de-impresiones)); los especiales, cuando haya precio especial |
 | Usuarios, respaldos y red | Los suyos (administrador, empleado, invitado), respaldo diario, PC conectadas | Los del POS |
@@ -450,6 +450,10 @@ correcto») y «un papel por defecto en configuración, ese papel se elige si no
   al día. No se cambia lo cotizado, lo de «solo lo que salió», lo ya cobrado ni lo marcado como servicio (su precio es lo que se cobró
   por el servicio: hay que quitarlo antes, con S).
 - **Doble clic en una tarjeta de F2** la agrega al ticket (con las demás que estén elegidas), como Enter.
+- **Su precio por hoja:** la flecha de la tarjeta (o → con el cursor en ella) despliega abajo cuánto sale cada hoja (el total entre sus
+  hojas), cada cara y cada copia, como las variantes de un producto en la venta; ← lo cierra. Es el promedio: cada página lleva su tinta.
+  Las de Control Print no lo traen (no dicen sus hojas). Las listas de papel de F2 y Cotizar dicen lo que se cobra por la hoja de cada
+  papel («Carta · Cartulina · $22.50 la hoja»), si tiene margen propio o el del papel general.
 - **Elegir el producto de un papel** (la misma tabla, sin un departamento de papel): «Elegir» pone el cursor en el cuadro para buscar;
   Enter elige el primero que encontró y Esc cancela.
 

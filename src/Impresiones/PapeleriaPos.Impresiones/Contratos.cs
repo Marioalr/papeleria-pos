@@ -61,7 +61,7 @@ public sealed record ImpresionPorCobrarDto(
     long? PrecioCompletoCentavos = null, string? Impresora = null, EstadoTrabajo Estado = EstadoTrabajo.Impreso, bool Medido = true,
     int Copias = 1, int? CarasColor = null, string? TipoPapel = null, bool Duplex = false, bool ConMiniatura = false,
     TarjetaDelContadorDto? Contador = null, long? CotizadoCentavos = null, long? ImpresoCentavos = null, bool CobraLoCotizado = false,
-    ServicioDeImpresionDto? Servicio = null, string? EnTicketDe = null);
+    ServicioDeImpresionDto? Servicio = null, string? EnTicketDe = null, int? Hojas = null);
 
 /// <summary>
 /// El servicio en que se marcó una impresión (2026-11-28): solo para medir, se cobra como impresión. <see cref="ImpresionPorCobrarDto.PrecioCentavos"/>
@@ -384,7 +384,13 @@ public sealed record CostosImpresionDto(
 public sealed record PapelPorOmisionDto(string Tamano, string Grupo);
 
 /// <summary>Un papel de la lista, para cambiar el de una impresión en F2 (2026-11-29): sin costos, para cualquier cajero.</summary>
-public sealed record PapelParaElegirDto(string Tamano, string Grupo, string Nombre, bool PorOmision);
+/// <param name="TipoPapel">El tipo de papel (de Windows) con que se cotiza este papel: el primero de su grupo («Cartulina» → ThickPaper).</param>
+/// <param name="CobraPorHojaCentavos">
+/// Lo que se cobra por la hoja de ese papel (2026-11-29): su precio por hoja con el margen del papel (el suyo o el del papel general), como el
+/// «Cobra por hoja» de la Configuración. Vacío si no tiene precio o su margen es el de todo el trabajo (entonces depende de cada impresión).
+/// </param>
+public sealed record PapelParaElegirDto(string Tamano, string Grupo, string Nombre, bool PorOmision, string? TipoPapel = null,
+    long? CobraPorHojaCentavos = null);
 
 /// <summary>Cambiar el papel de una impresión por cobrar (2026-11-29): un renglón de la lista de papeles.</summary>
 public sealed record SolicitudPapelImpresion(Guid UsuarioId, string Tamano, string Grupo);

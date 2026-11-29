@@ -1,5 +1,12 @@
 # Cotizar con el cuadro del driver de Epson
 
+> **Hecho el 2026-11-29** (el dueño: «haz la herramienta diagnosticar-driver y continúa con configurar desde el cuadro del driver»):
+> - en Cotizar, el botón «Opciones del driver…» en la caja de Windows;
+> - el papel de la lista de la Configuración, como en F2;
+> - la herramienta `diagnosticar-driver`.
+>
+> El póster sigue sin leerse: falta medirlo en la tienda con la herramienta. [Lo que ya está](#lo-que-ya-está-2026-11-29).
+>
 > **Estudio del 2026-11-29, para revisar con el dueño.** Él pidió estudiar si «Cotizar» puede usar el cuadro de configuración del propio
 > driver de Epson (las «Preferencias de impresión»). Ahí hay funciones que también habría que cotizar, como una impresión en 9 hojas o en
 > 4, y quien ya imprime lo conoce: no tiene que aprender otra herramienta. Es una propuesta, sin código.
@@ -83,3 +90,26 @@ otro.
 - Si «varias páginas por hoja» del driver de Epson va en la parte pública o en la privada. En los datos de Control Print nunca apareció.
 - Cuánto se enciman las orillas en el póster (si «Márgenes de corte» o «Líneas de corte» agregan hojas o tinta). Lo dice una prueba
   impresa, más adelante.
+
+## Lo que ya está (2026-11-29)
+
+- **En Cotizar, «Opciones del driver…»** (solo en la caja de Windows, si esta PC tiene la cola de esa impresora en caja.json):
+  - abre las Preferencias de impresión del driver con lo de la pantalla puesto (tamaño, color, doble cara y copias) y lo demás como se
+    dejó la última vez;
+  - al Aceptar se cotiza lo elegido: tamaño, papel, calidad, color, doble cara, copias y páginas por hoja, y la pantalla dice qué se
+    tomó del driver;
+  - lo que el POS no conoce (un papel o una calidad del driver que no están en la lista) se dice y se deja como estaba;
+  - Cancelar no cambia nada.
+
+  Lo elegido se lee como el agente lee cada impresión (`PrintTicketReader`). No imprime ni cambia lo guardado de la impresora.
+- **El papel, de la lista de la Configuración:** en Cotizar, «Papel» es la misma lista que la de F2 («Carta · Cartulina»), con su
+  tamaño y su tipo; el papel por omisión dice «(por omisión)». Uno que no está en la lista (lo habitual de la impresora, o lo del
+  driver) sale como «no está en la lista».
+- **`diagnosticar-driver --cola "<cola>"`**, en `PapeleriaPos.Herramientas.exe`:
+  - guarda lo que tiene la cola y, por cada opción que se escriba, abre el cuadro del driver;
+  - lo que regresa (DEVMODE y PrintTicket) va a una carpeta con resumen.md: qué campos públicos, qué bytes privados y qué renglones del
+    PrintTicket cambiaron contra lo de la cola.
+- **Lo que falta:**
+  - correr la medición en la tienda;
+  - con lo que salga, leer el póster: cotizarlo (cada página en 2, 4, 9 o 16 hojas) y cobrarlo al imprimir;
+  - más adelante, «Imprimir lo cotizado».

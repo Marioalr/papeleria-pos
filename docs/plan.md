@@ -3200,7 +3200,8 @@ En «Cambiar» se guardan los de ahora con un nombre (Enter) o se borran; se rec
 El dueño pidió estudiar si Cotizar puede usar las Preferencias de impresión del propio driver de Epson (póster en 4 o 9 hojas, varias páginas
 por hoja; quien imprime ya lo conoce). Sí, en la caja de Windows (`DocumentProperties`, sin imprimir): lo común ya se sabe leer; el póster
 va en la parte privada de Epson y hay que medirlo en la tienda, lo que también arreglaría cobrar lo impreso en póster.
-[Propuesta](propuestas/cotizar-con-el-driver.md), por decidir.
+[Propuesta](propuestas/cotizar-con-el-driver.md). **Hecho el mismo día** (el dueño): en Cotizar, «Opciones del driver…» y el papel de la lista
+de la Configuración (como en F2); `diagnosticar-driver` para medir el póster en la tienda. Falta la medición y, con ella, leer el póster.
 
 ### 2026-11-28: el «!» de los avisos y las hojas en la charola
 

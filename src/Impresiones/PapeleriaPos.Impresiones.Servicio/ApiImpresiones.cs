@@ -575,7 +575,7 @@ public static class ApiImpresiones
             veCosto ? RegistroImpresiones.Costo(t) : null, t.Tipo, t.CarasContadas, RegistroImpresiones.PrecioSoloLoQueSalio(t, costos),
             t.PrecioCompletoCentavos, impresoras(t.ImpresoraId), t.Estado, t.Medido, t.Copias, t.CarasColor, t.TipoPapel, t.Duplex,
             t.Miniatura is not null, TarjetasDelContador.Dto(t), t.PrecioCotizadoCentavos, t.PrecioImpresoCentavos, t.CobraLoCotizado,
-            servicios?.Invoke(t));
+            servicios?.Invoke(t), null, t.Hojas);
 
     /// <summary>
     /// Cuántas faltan por cobrar y la firma de cada lista, sin las listas. Las firmas cambian también con las marcas de los tickets del

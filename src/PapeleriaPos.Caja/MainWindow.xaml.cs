@@ -219,6 +219,9 @@ public partial class MainWindow : Window
             });
         // Cotizar: el PDF se mide aquí, en la PC donde está; el precio lo pone la caja principal.
         servicios.AddSingleton<IMedidorPdf, MedidorPdfWindows>();
+        // Y el cuadro del driver (2026-11-29): cotizar con lo que se elige en las Preferencias de impresión de Epson.
+        servicios.AddSingleton<IOpcionesDelDriver>(new OpcionesDelDriverDeWindows(this,
+            ColasDeLaCaja.Leer(configuracion.ColaImpresion, configuracion.ColasImpresion).Colas, () => Vista.WebView?.Focus()));
         // Los trámites («Servicios», la CURP; 2026-10-31): la página oficial en su propio perfil, encima del lugar del ticket. Lo que haya
         // quedado de uno (la caja se cerró a la mitad) se borra al abrir.
         var tramites = new ArchivosDeTramites(ArchivosDeTramites.CarpetaDeLaPc);

@@ -58,4 +58,37 @@ public sealed class PapelEnF2Tests(ServicioConVariasImpresoras servicio) : IClas
         await p.EsperarElementoAsync(tarjeta);
         Assert.Empty(p.Errores);
     }
+
+    /// <summary>
+    /// Su precio por hoja (el dueño, 2026-11-29: «al lateral, similar a como ahora puedes ver variantes de productos con flecha al lado»): → en la
+    /// tarjeta lo despliega abajo (el total entre sus hojas) y ← lo cierra; la flecha de la tarjeta hace lo mismo.
+    /// </summary>
+    [Fact]
+    public async Task Con_la_flecha_se_ve_su_precio_por_hoja()
+    {
+        var (http, caja, _, _) = await ApiDeImpresoras.AbrirAsync(servicio.Fabrica);
+        var trabajo = ApiDeImpresoras.Trabajo(caja, "Constancia de prueba.pdf", 3, DateTime.UtcNow, null);
+        await ApiDeImpresoras.Leer<object>(await http.PostAsJsonAsync("api/impresiones", trabajo));
+        await using var servicios = CajaConVariasImpresoras.Servicios(servicio, caja);
+        var cliente = servicios.GetRequiredService<ClienteCaja>();
+        var sesion = await cliente.EntrarAsync("cajero", "1111");
+        await using var p = new PantallaSinNavegador(servicios);
+        await p.AbrirAsync<ImpresionesPorCobrar>(new() { [nameof(ImpresionesPorCobrar.Caja)] = caja, [nameof(ImpresionesPorCobrar.Sesion)] = sesion });
+        var tarjeta = $"imp-m{trabajo.Id:N}";
+        await p.EsperarElementoAsync(tarjeta);
+        var leida = (await cliente.ImpresionesPorCobrarAsync(caja.SucursalId, sesion.UsuarioId)).Single(t => t.Id == trabajo.Id);
+        Assert.Equal(3, leida.Hojas);
+
+        await p.TeclaAsync(tarjeta, "ArrowRight");
+        var desglose = await p.EsperarElementoAsync($"imp-por-hoja-m{trabajo.Id:N}");
+        Assert.Contains($"{Formato.Dinero(leida.PrecioCentavos / 3)} por hoja (3 hojas)", PantallaSinNavegador.Limpio(desglose.Texto));
+        Assert.Equal("false", (await p.PorIdAsync(tarjeta)).Atributos["aria-checked"]);
+        await p.TeclaAsync(tarjeta, "ArrowLeft");
+        await CajaConVariasImpresoras.EsperarAsync(async () => (await p.LeerAsync()).Elementos.All(e => e.Id != $"imp-por-hoja-m{trabajo.Id:N}"),
+            "que se cierre");
+        // La flecha de la tarjeta, con el mouse.
+        await p.OprimirAsync(await p.PorIdAsync($"imp-desglose-m{trabajo.Id:N}"));
+        await p.EsperarElementoAsync($"imp-por-hoja-m{trabajo.Id:N}");
+        Assert.Empty(p.Errores);
+    }
 }
