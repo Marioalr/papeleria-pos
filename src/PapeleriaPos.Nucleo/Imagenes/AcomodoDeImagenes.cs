@@ -11,6 +11,12 @@ public enum ModoDelTamano
 
     /// <summary>El alto más grande con el que caben todas en tantas hojas.</summary>
     EnHojas,
+
+    /// <summary>
+    /// Tantas por hoja (1 es la hoja completa), lo más grandes que dejan los márgenes; con «Girar», la que sale más grande girada se gira
+    /// (el dueño, 2026-11-29). Va al final: así se guarda en los ajustes.
+    /// </summary>
+    PorHoja,
 }
 
 public enum TamanoDeHoja
@@ -55,7 +61,9 @@ public sealed record ImagenPorAcomodar(int AnchoPx, int AltoPx)
 /// <summary>Dónde queda una imagen: en qué hoja y renglón, su lugar y su tamaño dentro de lo útil de la hoja (cm).</summary>
 /// <param name="PuntosPorPulgada">Los píxeles que le tocan a cada pulgada impresa: abajo de 150 se ve borrosa.</param>
 /// <param name="Achicada">No cabía a lo ancho (o a lo alto) de la hoja con el tamaño pedido: se achicó a lo que da la hoja.</param>
-public sealed record PiezaAcomodada(int Indice, int HojaNumero, int Renglon, double X, double Y, double Ancho, double Alto, double PuntosPorPulgada, bool Achicada)
+/// <param name="Girada">En «Por hoja» con «Girar»: va un cuarto de vuelta más que como se ve, porque así sale más grande.</param>
+public sealed record PiezaAcomodada(int Indice, int HojaNumero, int Renglon, double X, double Y, double Ancho, double Alto, double PuntosPorPulgada, bool Achicada,
+    bool Girada = false)
 {
     public bool Borrosa => PuntosPorPulgada < AcomodoDeImagenes.Borrosa;
 
@@ -70,6 +78,9 @@ public sealed record PiezaAcomodada(int Indice, int HojaNumero, int Renglon, dou
 /// <param name="LlenadoDeLaUltima">Qué tanto de lo alto de la última hoja se usa (0 a 1).</param>
 public sealed record Acomodo(IReadOnlyList<PiezaAcomodada> Piezas, int Hojas, double? AltoCalculado, bool NoCaben, double LlenadoDeLaUltima)
 {
+    /// <summary>«Por hoja»: cada hoja empieza con salto de página en Word, para que no se suban las de la siguiente.</summary>
+    public bool SaltoEnCadaHoja { get; init; }
+
     /// <summary>Las piezas de cada renglón, en orden: cada renglón va a Word como un párrafo.</summary>
     public IReadOnlyList<IReadOnlyList<PiezaAcomodada>> Renglones() =>
         Piezas.GroupBy(p => p.Renglon).OrderBy(g => g.Key).Select(g => (IReadOnlyList<PiezaAcomodada>)g.ToList()).ToList();
@@ -101,11 +112,34 @@ public static class AcomodoDeImagenes
     /// Acomoda las imágenes. <paramref name="valor"/> son cm en Alto y Ancho, y hojas en «En hojas» (se redondea; al menos 1). Sin
     /// imágenes o con un valor que no sirve (0, negativo), null.
     /// </summary>
-    public static Acomodo? Acomodar(IReadOnlyList<ImagenPorAcomodar> imagenes, Hoja hoja, ModoDelTamano modo, double valor, double separacion)
+    /// <remarks>En «Por hoja» y hoja completa también null si con esa separación y márgenes no cabe ninguna cuadrícula.</remarks>
+    /// <param name="girar">En «Por hoja» y en «En hojas» con hoja completa: girar las que así salen más grandes.</param>
+    /// <param name="hojaCompleta">
+    /// En «En hojas»: en vez de todas del mismo alto en renglones, se reparten parejas en las hojas y cada una ocupa lo más que puede de su
+    /// lugar, como en «Por hoja» (el dueño, 2026-11-29).
+    /// </param>
+    public static Acomodo? Acomodar(IReadOnlyList<ImagenPorAcomodar> imagenes, Hoja hoja, ModoDelTamano modo, double valor, double separacion,
+        bool girar = false, bool hojaCompleta = false)
     {
         if (imagenes.Count == 0 || double.IsNaN(valor) || valor <= 0)
             return null;
         separacion = Math.Max(0, separacion);
+        var numero = Math.Max(1, (int)Math.Round(valor, MidpointRounding.AwayFromZero));
+        if (modo == ModoDelTamano.PorHoja)
+        {
+            numero = Math.Min(numero, imagenes.Count);
+            var grupos = Enumerable.Repeat(numero, imagenes.Count / numero).ToList();
+            if (imagenes.Count % numero > 0)
+                grupos.Add(imagenes.Count % numero);
+            return PorHoja(imagenes, hoja, grupos, separacion, girar);
+        }
+        if (modo == ModoDelTamano.EnHojas && hojaCompleta)
+        {
+            // Parejas: 7 en 3 hojas son 3, 2 y 2.
+            var enCuantas = Math.Min(numero, imagenes.Count);
+            var grupos = Enumerable.Range(0, enCuantas).Select(h => imagenes.Count / enCuantas + (h < imagenes.Count % enCuantas ? 1 : 0)).ToList();
+            return PorHoja(imagenes, hoja, grupos, separacion, girar);
+        }
         if (modo != ModoDelTamano.EnHojas)
             return EnRenglones(imagenes, hoja, modo, valor, separacion, altoCalculado: null, noCaben: false);
         var hojas = Math.Max(1, (int)Math.Round(valor, MidpointRounding.AwayFromZero));
@@ -124,6 +158,87 @@ public static class AcomodoDeImagenes
         // A décimas, hacia abajo: «Salen de 6.3 cm» es lo que se le dice al cliente.
         var redondo = Math.Max(AltoMinimo, Math.Floor(bajo * 10 + 1e-9) / 10);
         return EnRenglones(imagenes, hoja, ModoDelTamano.Alto, redondo, separacion, redondo, noCaben: false);
+    }
+
+    /// <summary>Lo más grande que cabe en un cuadro de <paramref name="ancho"/> × <paramref name="alto"/> cm, y si para eso se gira.</summary>
+    /// <remarks>Casi igual girada (menos de 2 % más grande) no se gira.</remarks>
+    public static (double Ancho, double Alto, bool Girada) EnElCuadro(ImagenPorAcomodar imagen, double ancho, double alto, bool girar)
+    {
+        var p = imagen.Proporcion;
+        var tal = p > ancho / alto ? (ancho, ancho / p) : (alto * p, alto);
+        if (!girar)
+            return (tal.Item1, tal.Item2, false);
+        var q = 1 / p;
+        var girada = q > ancho / alto ? (ancho, ancho / q) : (alto * q, alto);
+        return girada.Item1 * girada.Item2 > tal.Item1 * tal.Item2 * 1.02 ? (girada.Item1, girada.Item2, true) : (tal.Item1, tal.Item2, false);
+    }
+
+    /// <summary>
+    /// «Por hoja» y «En hojas» con hoja completa: en cada hoja las de su <paramref name="grupos"/>, en una cuadrícula igual para todas las
+    /// hojas (la que deja más área de imagen: 3 en una hoja vertical, por ejemplo, salen una abajo de otra o en dos columnas, según cómo
+    /// sean). Cada una, lo más grande que deja su cuadro; en Word van en renglones como siempre.
+    /// </summary>
+    /// <summary>El espacio que Word deja entre dos imágenes en línea aunque la separación sea 0 (5 twips).</summary>
+    public const double EspacioDeWord = 5 * 2.54 / 1440;
+
+    /// <summary>Lo que se deja libre a lo ancho en «Por hoja», para el redondeo a twips de Word.</summary>
+    public const double HolguraALoAncho = 0.03;
+
+    private static Acomodo? PorHoja(IReadOnlyList<ImagenPorAcomodar> imagenes, Hoja hoja, IReadOnlyList<int> grupos, double separacion, bool girar)
+    {
+        var porHoja = grupos.Max();
+        List<PiezaAcomodada>? mejor = null;
+        var mejorArea = -1.0;
+        for (var columnas = 1; columnas <= porHoja; columnas++)
+        {
+            var renglones = (porHoja + columnas - 1) / columnas;
+            // Entre imágenes Word deja al menos un espacio (5 twips, ver DocumentoParaWord) y redondea cada medida a twips: con un poco
+            // de holgura, un renglón que llena lo ancho no se parte.
+            var hueco = Math.Max(separacion, EspacioDeWord);
+            var anchoDelCuadro = (hoja.AnchoUtil - (columnas - 1) * hueco - HolguraALoAncho) / columnas;
+            var altoDelCuadro = (hoja.AltoUtil - (renglones - 1) * separacion - renglones * HolguraPorRenglon) / renglones;
+            if (anchoDelCuadro <= 0.1 || altoDelCuadro <= 0.1)
+                continue;
+            var piezas = new List<PiezaAcomodada>(imagenes.Count);
+            var area = 0.0;
+            var inicio = 0;
+            for (var g = 0; g < grupos.Count; inicio += grupos[g], g++)
+            {
+                var numeroHoja = g + 1;
+                var fin = inicio + grupos[g];
+                double y = 0;
+                for (var r = 0; r < renglones && inicio + r * columnas < fin; r++)
+                {
+                    double x = 0, altoDelRenglon = 0;
+                    for (var c = 0; c < columnas; c++)
+                    {
+                        var i = inicio + r * columnas + c;
+                        if (i >= fin)
+                            break;
+                        var imagen = imagenes[i];
+                        var (ancho, alto, girada) = EnElCuadro(imagen, anchoDelCuadro, altoDelCuadro, girar);
+                        var pxDeAncho = girada ? imagen.AltoPx : imagen.AnchoPx;
+                        piezas.Add(new PiezaAcomodada(i, numeroHoja, (numeroHoja - 1) * renglones + r, x, y, ancho, alto, pxDeAncho / (ancho / 2.54), false, girada));
+                        area += ancho * alto;
+                        x += ancho + hueco;
+                        altoDelRenglon = Math.Max(altoDelRenglon, alto);
+                    }
+                    y += altoDelRenglon + separacion + HolguraPorRenglon;
+                }
+            }
+            if (area > mejorArea + 1e-9)
+                (mejor, mejorArea) = (piezas, area);
+        }
+        // Ninguna cuadrícula cabe (una separación de 8 cm por 0.8): como un número que no sirve.
+        if (mejor is not { Count: > 0 })
+            return null;
+        // Los renglones, numerados seguidos (sin huecos), para Word.
+        var numeros = mejor.Select(p => p.Renglon).Distinct().OrderBy(r => r).Select((r, k) => (r, k)).ToDictionary(t => t.r, t => t.k);
+        mejor = mejor.Select(p => p with { Renglon = numeros[p.Renglon] }).ToList();
+        var hojas = Math.Max(1, grupos.Count);
+        var ultima = mejor.Where(p => p.HojaNumero == hojas).ToList();
+        var llenado = ultima.Count == 0 ? 0 : Math.Clamp(ultima.Max(p => p.Y + p.Alto) / hoja.AltoUtil, 0, 1);
+        return new Acomodo(mejor, hojas, null, false, llenado) { SaltoEnCadaHoja = true };
     }
 
     private static Acomodo EnRenglones(IReadOnlyList<ImagenPorAcomodar> imagenes, Hoja hoja, ModoDelTamano modo, double valor, double separacion,

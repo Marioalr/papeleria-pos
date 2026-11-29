@@ -45,6 +45,15 @@ internal sealed class VentanitaDeHerramienta : Window
         };
     }
 
+    /// <summary>De vuelta al frente (aunque estuviera minimizada), con el teclado en la página: Enter y Alt+M sirven sin dar clic.</summary>
+    public void Traer()
+    {
+        if (WindowState == WindowState.Minimized)
+            WindowState = WindowState.Normal;
+        Activate();
+        _vista.WebView?.Focus();
+    }
+
     private void AlIniciar(object? sender, BlazorWebViewInitializedEventArgs e)
     {
         // Sin las teclas del navegador (Ctrl+R, Ctrl+F…), como en la caja; las de la ventanita las atrapa su .js.
