@@ -143,6 +143,20 @@ public static class TurnoPropioEnEleventa
         && !await db.EnviosAEleventa.AnyAsync(e => e.Id != envioId && e.Estado == EstadoEnvioEleventa.Pendiente && e.Tipo != TipoEnvioEleventa.AjusteDeConteo, ct);
 
     /// <summary>
+    /// Si ese turno del POS escribió algo en el turno del puente: alguna venta, movimiento o devolución suya llegó a eleventa desde que
+    /// el puente lo anotó. Si no, su corte no le anota a ese turno lo que faltó o sobró: su efectivo no está en él. Es el turno del POS
+    /// que venía de antes de prender el turno propio y se corta ya prendido (matriz, 2026-11-29: el faltante de $375 de un turno del
+    /// día anterior quedó como salida en el turno nuevo de eleventa, que cerró con efectivo negativo).
+    /// </summary>
+    public static async Task<bool> EscribioEnElAsync(PosDbContext db, TurnoPropioDeEleventa propio, Guid turnoDelPos, CancellationToken ct = default)
+    {
+        var llegaron = db.EnviosAEleventa.AsNoTracking().Where(e => e.Estado == EstadoEnvioEleventa.Enviada && e.UltimoIntentoUtc >= propio.InicioUtc);
+        return await llegaron.AnyAsync(e => e.VentaId != null && db.Ventas.Any(v => v.Id == e.VentaId && v.TurnoId == turnoDelPos), ct)
+            || await llegaron.AnyAsync(e => e.MovimientoId != null && db.MovimientosCaja.Any(m => m.Id == e.MovimientoId && m.TurnoId == turnoDelPos), ct)
+            || await llegaron.AnyAsync(e => e.DevolucionId != null && db.Devoluciones.Any(d => d.Id == e.DevolucionId && d.TurnoId == turnoDelPos), ct);
+    }
+
+    /// <summary>
     /// Lo que dice la pantalla si el turno del puente lleva más de <see cref="HorasParaAvisar"/> horas abierto: algún turno del POS
     /// sigue abierto (el del celular puede durar días) y el de eleventa no se cierra hasta su corte. Vacío si no.
     /// </summary>
