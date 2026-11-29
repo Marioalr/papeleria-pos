@@ -1395,6 +1395,57 @@ apagar el puente, restaurar un respaldo) se hace en la principal: ahí viven el 
 la caja 2 queda solo la caja. Y una versión nueva se pone con su instalador en las dos PC, primero en la principal (ahí, en «La base
 de la tienda», como viene: «La base de la tienda se queda en esta PC»).
 
+### El turno propio del POS en eleventa
+
+Desde el 2026-11-28 ([por qué](migracion-eleventa.md#el-turno-propio-2026-11-28)): eleventa escribe sus acumulados desde su memoria
+y borra del corte lo que el POS sume en su mismo turno. El POS pasa a escribir en **su propia caja de eleventa, en su propio turno**,
+y su corte se hace en el POS. Un sábado o domingo, con el dueño, en la principal (ahí está el servicio). Antes de lo primero, que
+el respaldo de eleventa del día ya esté hecho.
+
+1. **Elegir la caja.** Una de eleventa que ninguna PC use: en la matriz, la 4 («Cajero3»). No la de un eleventa que se abre: con
+   esa, el POS no escribe (lo dice el chip).
+2. **Que no quede nada pendiente del modo anterior:** en `http://localhost:5080/api/eleventa/envios`, `"pendientes": 0`. Lo mejor es
+   hacerlo sin turno abierto en el POS (después del corte de eleventa de ese día, o antes de abrir en la mañana).
+3. **Cerrar el turno viejo de esa caja** (la 4 trae uno abierto desde agosto), en PowerShell, en la carpeta de las herramientas:
+
+   ```
+   .\PapeleriaPos.Herramientas.exe cerrar-turno-eleventa --servidor 127.0.0.1 --ruta "C:\...\PDVDATA.FDB" --usuario SYSDBA --caja 4
+   ```
+
+   Pide la clave de Firebird sin que se vea (nunca va en la línea). Enseña el turno abierto de esa caja (cuándo se abrió, de quién,
+   cuántas ventas tiene) y pide escribir `CERRAR 4`. Si dice que a esa caja «entraron hoy en eleventa», no lo cierra: esa caja la
+   está usando un eleventa, y hay que elegir otra. Si dice que no tiene turno abierto, no hay nada que hacer.
+4. **`servicio.json`** (`C:\ProgramData\PapeleriaPos\servicio.json`, como administrador), dentro de `"Eleventa"`: `"Caja": 4` y
+   `"TurnoPropio": true`. `"Cajas"`, si está, se quita (con turno propio no se usa: todas las cajas del POS escriben como la 4).
+   Después, `Restart-Service PapeleriaPos`.
+5. **Qué mirar al arrancar:** `…/api/eleventa/envios` dice `"activo": true`, `destino` con `caja 4` y `"problema": null`;
+   `…/api/estado` dice `"pilotoEleventa": true` y `"turnoPropioEleventa": true`.
+6. **Primer cobro,** en efectivo, en cualquier caja del POS: sale con el folio de eleventa. En eleventa (desde otra caja, en
+   «Ventas del día» eligiendo la caja «Cajero3», o en el corte de esa caja) aparece el ticket, y la caja 4 tiene un turno nuevo,
+   abierto a esa hora. El turno de la caja 1 (el del eleventa de la principal) no cambia: lo que ahí se venda en eleventa ya no
+   borra nada del POS.
+7. **El corte Z, en el POS** (Ctrl+S › el efectivo contado y el PIN): ya no dice «el corte se hace en eleventa». Con dos cajas del
+   POS abiertas, el corte de la primera deja el turno de eleventa abierto (solo anota lo que faltó o sobró); el de la última lo
+   cierra. En eleventa, en el historial de cortes de la caja «Cajero3», ese turno queda cerrado, con lo vendido por el POS y su
+   efectivo al cierre. `…/api/eleventa/envios` vuelve a `"pendientes": 0`.
+8. **Al día siguiente,** el primer cobro abre otro turno en la caja 4, solo.
+
+**Si el chip «Eleventa» dice «En eleventa la caja 4 tiene un turno abierto que no es de esta caja…»:** el POS no le está
+escribiendo nada a eleventa (sigue vendiendo; lo cobrado espera en la bandeja). O alguien abrió eleventa en esa caja, o quedó un
+turno viejo: se cierra eleventa ahí, o el turno con el paso 3, y lo que esperaba entra solo. Si dice «…se usó hace poco…», a esa
+caja entró un eleventa en los últimos 7 días: no es una caja libre; se avisa y se elige otra.
+
+**Si dice «En eleventa la caja 4 es la del POS y alguien entró a eleventa ahí…»:** alguien abrió eleventa como esa caja con el
+turno del POS abierto, y ese eleventa borraría del turno lo que cobra el POS. El POS deja de escribirle (sigue vendiendo; lo
+cobrado espera) y tampoco cierra ese turno. No se quita solo: se cierra eleventa en esa caja, se avisa, y se pasa el POS a otra
+caja libre o se regresa (abajo). Con la caja 4, que no es de ninguna PC, no debería pasar.
+
+**Para regresar:** `"TurnoPropio": false` (y la `Caja` de antes) y `Restart-Service PapeleriaPos`, sin turno abierto en el POS y con
+`"pendientes": 0`. El turno que el puente haya dejado abierto en la caja 4 se cierra con el paso 3.
+
+**Las cajas (la ventana) también se actualizan:** una caja con una versión de antes sigue diciendo «el corte se hace en eleventa» y
+no ofrece el corte, aunque el servicio ya lo acepte.
+
 ### Si algo falla en la mudanza
 
 Mientras se resuelve, las dos cajas venden en eleventa. Al avisar, se manda lo que dice «Cómo quedó»; abajo dice dónde quedó el
@@ -1883,8 +1934,13 @@ Las acciones, primero en la **WF-6590 1** (la que ya lee el POS), luego en la **
 | 7 | `wf1 escaneo cristal panel` | Un escaneo desde el panel, con la hoja en el cristal, a la memoria USB o a la PC (lo que se use en la tienda) |
 | 8 | `wf1 escaneo smart panel` | Un escaneo desde Smart Panel al celular, con la hoja en el cristal |
 | 9 | `wf1 escaneo adf 3 hojas` | Un escaneo de 3 hojas por el alimentador (ADF), desde el panel |
+| 10 ★ | `wf1 charola con 20 hojas` | Dejar unas 20 hojas en la charola (contadas) y mandar 1 hoja B/N desde la caja 2: ¿cambia `prtInputCurrentLevel` (1.3.6.1.2.1.43.8.2.1.10) o solo dice -3? ([las hojas en la charola](impresion.md#las-hojas-en-la-charola)) |
+| 11 ★ | `wf1 sin papel` | Sacar todas las hojas de la charola y mandar 1 hoja: Enter **cuando la impresora diga que no tiene papel** (sin cancelar en el panel). ¿El ST2 trae el error 0x06 en su campo 0x02? ¿Alguna bandeja dice 0? Después, volver a poner las hojas y dejar que salga |
+| 12 | `wf1 alimentador sin papel` | Lo mismo con el alimentador trasero vacío y una hoja que vaya ahí (oficio, o «Alimentador trasero» en el driver), si la tienda lo usa |
 
-(En la L5590 y la WF-6590 2, lo mismo con `l5590 …` y `wf2 …`.) La impresión desde la PC va primero a propósito: si sus contadores
+(En la L5590 y la WF-6590 2, lo mismo con `l5590 …` y `wf2 …`; la 10 y la 11 también en la L5590, que solo tiene una bandeja.) Con el
+POS en esa caja, después de la 11 el «!» de arriba debe decir «sin papel» (urgente) en esa impresora a la siguiente lectura (5 min o
+«Leer ahora»), y al anotar el llenado (Alt+A, Enter en el aviso, «La llené», Enter) debe quitarse. La impresión desde la PC va primero a propósito: si sus contadores
 suben como se espera, lo demás se lee contra ella. Los escaneos van al final para que una hoja impresa a medias no se confunda con
 un escaneo.
 
