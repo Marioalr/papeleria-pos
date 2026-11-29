@@ -22,7 +22,7 @@ export function preparar(ventanita) {
             nuestra = (e.altKey && !e.ctrlKey && ['a', 'n', 'h'].includes(letra))
                 || (e.ctrlKey && !e.altKey && letra === 'o')
                 || k === 'Escape'
-                || (donde === 'miniaturas' && (enLasMiniaturas.includes(k) || (letra === 'r' && !e.ctrlKey && !e.altKey) || (letra === 'z' && e.ctrlKey)))
+                || (donde === 'miniaturas' && (enLasMiniaturas.includes(k) || ((letra === 'r' || letra === 'f') && !e.ctrlKey && !e.altKey) || (letra === 'z' && e.ctrlKey)))
                 || (k === 'Enter' && donde === '');
         if (!nuestra) {
             // Con una imagen en grande, nada más se mueve detrás.

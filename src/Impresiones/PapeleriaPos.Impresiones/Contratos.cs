@@ -61,7 +61,7 @@ public sealed record ImpresionPorCobrarDto(
     long? PrecioCompletoCentavos = null, string? Impresora = null, EstadoTrabajo Estado = EstadoTrabajo.Impreso, bool Medido = true,
     int Copias = 1, int? CarasColor = null, string? TipoPapel = null, bool Duplex = false, bool ConMiniatura = false,
     TarjetaDelContadorDto? Contador = null, long? CotizadoCentavos = null, long? ImpresoCentavos = null, bool CobraLoCotizado = false,
-    ServicioDeImpresionDto? Servicio = null);
+    ServicioDeImpresionDto? Servicio = null, string? EnTicketDe = null);
 
 /// <summary>
 /// El servicio en que se marcó una impresión (2026-11-28): solo para medir, se cobra como impresión. <see cref="ImpresionPorCobrarDto.PrecioCentavos"/>
@@ -196,7 +196,7 @@ public sealed record ImpresionDelDiaDto(
 public sealed record TrabajoControlPrintDto(
     long Id, DateTime DetectadoUtc, string Titulo, string Resumen, DateTime HoraLocal, string Pc, string? Atendio, long PrecioCentavos,
     string? Especial = null, bool Cotizado = false, bool CopiasEnImpresora = false, string? RevisarHojas = null, long? CostoCentavos = null,
-    string? Impresora = null);
+    string? Impresora = null, string? EnTicketDe = null);
 
 /// <summary>La cola de Control Print en esta caja: sus trabajos por cobrar, sin los que ya se cobraron aquí.</summary>
 /// <param name="Configurado">Este servicio tiene la sección «ControlPrint»; sin ella no hay tarjetas (como antes).</param>
@@ -694,3 +694,29 @@ public sealed record PapelImpresoraDto(int Numero, string Nombre, IReadOnlyList<
 
 /// <summary>Un llenado: cuántas hojas se pusieron, o «la llené» (lo que le cabe), y de qué tamaño (Carta, Oficio o A4).</summary>
 public sealed record SolicitudLlenadoPapel(Guid UsuarioId, int Charola, int Hojas, bool Llena, string? Tamano);
+
+
+// ── Las impresiones en el celular (2026-11-28) ─────────────────────────────
+
+/// <summary>
+/// Lo que falta cobrar en la sucursal, como lo ve F2, para el celular (<c>GET /api/cajas/{id}/impresiones</c>): sin costos ni margen.
+/// </summary>
+/// <param name="Firma">Cambia cuando cambia algo de la lista (también lo que lleva un ticket de un celular): con la misma, no hay que volver a bajarla.</param>
+public sealed record ImpresionesParaElCelularDto(long Firma, IReadOnlyList<ImpresionPorCobrarDto> DeLaSucursal, ColaControlPrintDto ControlPrint);
+
+/// <summary>Cómo está una impresión que llevó un ticket del celular (para que la app avise si ya se había cobrado o se cobró después).</summary>
+/// <param name="Id">La del módulo; vacío si es de Control Print.</param>
+/// <param name="ControlPrint">El número de Control Print; vacío si es del módulo.</param>
+/// <param name="Estado">«por-cobrar», «cobrada», «no-vendida», «en-tramite» o «no-esta».</param>
+/// <param name="VentaId">La venta en que se cobró (si se cobró).</param>
+public sealed record EstadoDeImpresionDto(Guid? Id, long? ControlPrint, string Estado, Guid? VentaId = null, string? Folio = null, string? Caja = null,
+    DateTime? CobradaLocal = null, string? Documento = null);
+
+/// <summary>
+/// <c>409 impresiones</c> (2026-11-28): una impresión del módulo que iba en el ticket ya no está por cobrar (se cobró en otro ticket, se marcó
+/// no vendida…): no se cobró nada. Se quitan las de <see cref="Quitar"/> y se cobra otra vez con el mismo Id.
+/// </summary>
+public sealed record ImpresionesAlCobrarDto(string Mensaje, IReadOnlyList<Guid> Quitar, string Codigo = ImpresionesAlCobrarDto.CodigoDelError)
+{
+    public const string CodigoDelError = "impresiones";
+}

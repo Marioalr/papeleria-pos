@@ -221,7 +221,7 @@ else
                     {
                         var tarjeta = t;
                         var clase = "imp-tarjeta" + (Elegida(t) ? " elegida" : "") + (t.DeControlPrint is null ? " de-aqui con-x" : "")
-                                    + (SeCobraAqui(t) ? "" : " no-aqui");
+                                    + (SeCobraAqui(t) ? "" : " no-aqui") + (t.EnTicketDe is null ? "" : " en-celular");
                         <div class="@clase" @key="t.Clave" id="@IdDe(t)" tabindex="0" data-tarjeta @onclick="() => Alternar(tarjeta)"
                              @onkeydown="e => AlTeclearAsync(e, tarjeta)"
                              role="checkbox" aria-checked="@(Elegida(t) ? "true" : "false")" aria-disabled="@(SeCobraAqui(t) ? "false" : "true")"
@@ -243,6 +243,14 @@ else
                                 </span>
                                 <span class="imp-resumen">@t.Resumen</span>
                                 <span class="imp-chips">
+                                    @if (t.EnTicketDe is { } celular)
+                                    {
+                                        @* La lleva un ticket de un celular (2026-11-28): solo avisa; se puede elegir igual. Si se cobra dos veces, el
+                                           segundo cobro no pasa (y la app lo avisa). *@
+                                        <span class="imp-chip imp-chip-celular" title="Va en un ticket de @celular: se puede cobrar aquí igual; el celular se entera al cobrar.">
+                                            <Ico Nombre="celular" /> En el ticket de @celular
+                                        </span>
+                                    }
                                     <span class="imp-chip">@t.Hora</span>
                                     <span class="imp-chip" title="@t.QuienTitulo">@t.Quien</span>
                                     @if (t.DelModulo?.Servicio is { } marcado)
@@ -492,8 +500,12 @@ else
         /// <summary>«#1234 Tesis.pdf» (con el número de Control Print) o solo el documento: el nombre del vistazo.</summary>
         public string TituloConNumero => DeControlPrint is { } cp ? $"#{cp.Id} {Titulo}" : Titulo;
 
+        /// <summary>El celular en cuyo ticket va (2026-11-28); vacío si en ninguno.</summary>
+        public string? EnTicketDe => DelModulo?.EnTicketDe ?? DeControlPrint?.EnTicketDe;
+
         public string Etiqueta => $"{(DeControlPrint is { } cp ? $"#{cp.Id} " : "")}{Titulo}, {Formato.Dinero(PrecioCentavos)}, {Resumen}"
-            + ((DelModulo?.Impresora ?? DeControlPrint?.Impresora) is { } impresora ? $", en la {impresora}" : "");
+            + ((DelModulo?.Impresora ?? DeControlPrint?.Impresora) is { } impresora ? $", en la {impresora}" : "")
+            + (EnTicketDe is { } celular ? $", va en el ticket de {celular}" : "");
 
         /// <summary>Lo que encuentra la barra de la vista grande, sin acentos ni mayúsculas (2026-11-26).</summary>
         public string Buscable { get; } = Texto.Normalizar(string.Join(" ", new[]

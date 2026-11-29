@@ -10,8 +10,9 @@ namespace PapeleriaPos.Impresiones.Datos;
 /// el resumen del día. El cobro, las devoluciones y el resumen no tocan las tablas del módulo: así el módulo puede
 /// cambiar sus tablas y su lógica sin tocar la venta, mientras esto siga diciendo lo mismo.
 /// <para>
-/// Nada de aquí guarda: va dentro de la transacción de la venta (o de la devolución) y la guarda quien llama, así las
-/// impresiones quedan cobradas, o vuelven a estar por cobrar, junto con la venta o con nada.
+/// Todo va dentro de la transacción de la venta (o de la devolución) y lo guarda quien llama, así las impresiones quedan cobradas, o
+/// vuelven a estar por cobrar, junto con la venta o con nada. <see cref="CobrarAsync"/> marca en la base ahí mismo, solo si siguen por
+/// cobrar (2026-11-28): si la venta no se guarda, la transacción lo deshace con ella.
 /// </para>
 /// </summary>
 public sealed class ImpresionesEnLaVenta(DbContext db, IPosParaImpresiones pos)
@@ -23,18 +24,56 @@ public sealed class ImpresionesEnLaVenta(DbContext db, IPosParaImpresiones pos)
     public async Task<List<TrabajoImpresion>> ParaCobrarAsync(Guid sucursalId, IReadOnlyCollection<Guid> ids, CancellationToken ct = default)
     {
         var trabajos = await Trabajos.Where(t => ids.Contains(t.Id) && t.SucursalId == sucursalId).ToListAsync(ct);
-        if (trabajos.Count != ids.Distinct().Count())
-            throw new InvalidOperationException("Una de las impresiones ya no existe.");
-        if (trabajos.FirstOrDefault(t => t.Cobro != EstadoCobroImpresion.PorCobrar) is { } cobrada)
-            throw new InvalidOperationException($"«{cobrada.Documento}» ya no está por cobrar: quítala del ticket.");
+        if (ids.Distinct().Where(id => trabajos.All(t => t.Id != id)).ToList() is { Count: > 0 } noEstan)
+            throw new ImpresionesYaNoPorCobrar("Una de las impresiones ya no existe: quítala del ticket.", noEstan);
+        if (trabajos.Where(t => t.Cobro != EstadoCobroImpresion.PorCobrar).ToList() is { Count: > 0 } yaNo)
+            throw new ImpresionesYaNoPorCobrar(YaNoTexto(yaNo), [.. yaNo.Select(t => t.Id)]);
         return trabajos;
     }
 
-    /// <summary>Los que van en la línea «Impresiones» quedan cobrados con la venta (los que cargó <see cref="ParaCobrarAsync"/>).</summary>
-    public void Cobrar(IEnumerable<TrabajoImpresion> trabajos, Guid ventaId, DateTime ahoraUtc)
+    private static string YaNoTexto(IReadOnlyList<TrabajoImpresion> yaNo) => yaNo.Count == 1
+        ? $"«{yaNo[0].Documento}» ya no está por cobrar: quítala del ticket."
+        : $"{yaNo.Count} impresiones ya no están por cobrar: quítalas del ticket.";
+
+    /// <summary>
+    /// Los que van en la línea «Impresiones» quedan cobrados con la venta (los que cargó <see cref="ParaCobrarAsync"/>). Va dentro de la
+    /// transacción del cobro y revisa ahí mismo, en la base, que sigan por cobrar (2026-11-28, el hueco del cobro doble): se cargaron antes del
+    /// candado, y otro cobro (otra caja, el celular) pudo cobrarlas mientras tanto. Si alguna ya no, <see cref="ImpresionesYaNoPorCobrar"/> y
+    /// quien llama deshace todo el cobro.
+    /// </summary>
+    public async Task CobrarAsync(IReadOnlyCollection<TrabajoImpresion> trabajos, Guid ventaId, DateTime ahoraUtc, CancellationToken ct = default)
     {
+        if (trabajos.Count == 0)
+            return;
+        var ids = trabajos.Select(t => t.Id).ToList();
+        // Se marcan cobradas solo si siguen por cobrar, en un paso (nadie las toma entre leer y escribir). La venta todavía no está en la base:
+        // se liga al guardar (abajo, en el contexto), con todo lo demás del cobro.
+        var cobradas = await Trabajos.Where(t => ids.Contains(t.Id) && t.Cobro == EstadoCobroImpresion.PorCobrar)
+            .ExecuteUpdateAsync(t => t.SetProperty(x => x.Cobro, EstadoCobroImpresion.Cobrada).SetProperty(x => x.CobroUtc, ahoraUtc), ct);
+        if (cobradas != ids.Count)
+        {
+            var yaNo = await Trabajos.AsNoTracking().Where(t => ids.Contains(t.Id) && (t.Cobro != EstadoCobroImpresion.Cobrada || t.CobroUtc != ahoraUtc))
+                .Select(t => t.Id).ToListAsync(ct);
+            var deEstas = trabajos.Where(t => yaNo.Contains(t.Id)).ToList();
+            throw new ImpresionesYaNoPorCobrar(YaNoTexto(deEstas.Count > 0 ? deEstas : [.. trabajos]), [.. (deEstas.Count > 0 ? deEstas : [.. trabajos]).Select(t => t.Id)]);
+        }
+        // En el contexto, con su venta: se guarda con ella.
         foreach (var trabajo in trabajos)
             trabajo.Cobrar(ventaId, ahoraUtc);
+    }
+
+    /// <summary>
+    /// Cómo están esas impresiones del módulo (2026-11-28, para el celular): por cobrar, cobradas (con su venta), no vendidas, en un trámite o
+    /// que ya no están. Las de otra sucursal, como que no están.
+    /// </summary>
+    public async Task<List<(Guid Id, EstadoCobroImpresion? Cobro, Guid? VentaId, DateTime? CobroUtc, string? Documento)>> EstadosAsync(Guid sucursalId,
+        IReadOnlyCollection<Guid> ids, CancellationToken ct = default)
+    {
+        var hay = await Trabajos.AsNoTracking().Where(t => ids.Contains(t.Id) && t.SucursalId == sucursalId)
+            .Select(t => new { t.Id, t.Cobro, t.VentaId, t.CobroUtc, t.Documento }).ToListAsync(ct);
+        return [.. ids.Distinct().Select(id => hay.FirstOrDefault(h => h.Id == id) is { } h
+            ? (h.Id, (EstadoCobroImpresion?)h.Cobro, h.VentaId, h.CobroUtc, (string?)h.Documento)
+            : (id, null, null, null, null))];
     }
 
     /// <summary>Las hojas de un papel que se usaron en lo cobrado, y el producto del inventario que es ese papel.</summary>
@@ -149,3 +188,12 @@ public sealed class ImpresionesEnLaVenta(DbContext db, IPosParaImpresiones pos)
 /// <param name="CostoNoVendidasCentavos">Lo que costaron: es pérdida.</param>
 /// <param name="Contador">Lo que contó la impresora contra lo registrado; vacío sin dos lecturas del contador para ese día.</param>
 public sealed record ImpresionesDelDia(int NoVendidas, long CostoNoVendidasCentavos, CounterCheck? Contador);
+
+/// <summary>
+/// Una o más impresiones del ticket ya no están por cobrar (se cobraron en otro ticket, se marcaron no vendidas, ya no existen): no se cobra
+/// nada (2026-11-28). En la caja se dice el mensaje; el celular recibe un 409 con <see cref="Ids"/> para quitarlas.
+/// </summary>
+public sealed class ImpresionesYaNoPorCobrar(string mensaje, IReadOnlyList<Guid> ids) : InvalidOperationException(mensaje)
+{
+    public IReadOnlyList<Guid> Ids { get; } = ids;
+}

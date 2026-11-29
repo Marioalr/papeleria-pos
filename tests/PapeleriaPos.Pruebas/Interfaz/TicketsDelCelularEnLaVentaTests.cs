@@ -70,6 +70,34 @@ public sealed class TicketsDelCelularEnLaVentaTests : IDisposable
         Assert.Empty(v.Pantalla.Errores);
     }
 
+    /// <summary>
+    /// Un ticket del celular con una impresión (2026-11-28): llega a la espera y al retomarlo (F5) lleva su línea «Impresiones», como si se
+    /// hubiera elegido en F2.
+    /// </summary>
+    [Fact]
+    public async Task Con_una_impresion_la_trae_en_su_linea_como_si_se_eligiera_en_F2()
+    {
+        await using var servicio = await ServicioDePrueba.CrearAsync();
+        await using var v = await VentaConCopia.AbrirAsync(servicio, _baseLocal, conCelular: true);
+        var (_, b) = v.DosDeLaCopia();
+        var (celular, alta) = await CelularAsync(servicio, v);
+        var http = servicio.Fabrica.CreateClient();
+        var trabajo = ApiDeImpresoras.Trabajo(v.Caja, "Tesis.pdf", 3, DateTime.UtcNow, null);
+        await Leer<object>(await http.PostAsJsonAsync("api/impresiones", trabajo));
+
+        var mandado = await Leer<TicketMandadoDto>(await celular.PostAsJsonAsync($"api/cajas/{alta.Caja.Id}/mandar",
+            new SolicitudMandarTicket(Guid.NewGuid(), v.Caja.Id, [new RenglonMandado(b.VarianteId, b.Presentacion.Id, null, 1000)], Impresiones: [trabajo.Id])));
+        await v.Pantalla.EsperarAsync(t => t.Contains("Llegó un ticket de Celular de Luis"), "el aviso del ticket del celular");
+        Assert.Contains($"Celular de Luis · {Formato.Dinero(mandado.TotalCentavos)}", PantallaSinNavegador.Limpio(await v.Pantalla.TextoAsync()));
+
+        await v.Pantalla.Dispatcher.InvokeAsync(() => v.Venta.Tecla("F5", null));
+        var renglones = await VentaConCopia.RenglonesAsync(v.Pantalla);
+        Assert.Equal(2, renglones.Count);
+        Assert.Contains(renglones, r => r.Contains("Impresiones", StringComparison.Ordinal));
+        Assert.Contains(renglones, r => r.Contains(b.Descripcion, StringComparison.Ordinal));
+        Assert.Empty(v.Pantalla.Errores);
+    }
+
     /// <summary>Las fichas de la espera y «Más», con su texto y su clase.</summary>
     private static async Task<List<ElementoDibujado>> Fichas(VentaConCopia v) =>
         (await v.Pantalla.LeerAsync()).Elementos.Where(e => e.Etiqueta == "button" && e.Clase?.Split(' ').Contains("vn-ficha") == true).ToList();

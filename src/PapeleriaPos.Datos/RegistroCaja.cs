@@ -320,7 +320,8 @@ public sealed class RegistroCaja(PosDbContext db)
 
             venta.Pagar(folio, cobros, ahora, redondear);
             await new RegistroCredito(db).CargarAsync(venta, turno, fiado, ct);
-            ImpresionesDelPos.EnLaVenta(db).Cobrar(impresiones ?? [], venta.Id, ahora);
+            // Dentro del candado: si otro cobro se las llevó mientras tanto, no se cobra nada (2026-11-28, el cobro doble).
+            await ImpresionesDelPos.EnLaVenta(db).CobrarAsync(impresiones ?? [], venta.Id, ahora, ct);
             ImpresionesDelPos.EnLaVenta(db).CobrarControlPrint(venta.SucursalId, deControlPrint ?? [], venta.Id, ahora);
             foreach (var comun in venta.Lineas.Where(l => l.VarianteId is null && !l.EsImpresiones))
                 control.Registrar(venta.SucursalId, venta.CajaId, venta.CajeroId, AccionControlada.ArticuloComun,

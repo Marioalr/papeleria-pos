@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using PapeleriaPos.Impresiones.Contratos;
+using PapeleriaPos.Impresiones.Datos;
 using PapeleriaPos.Impresiones.Medicion;
 
 namespace PapeleriaPos.Impresiones.Pruebas;
@@ -110,11 +111,11 @@ public sealed class ModuloSinElPosTests : IAsyncLifetime
             await _base.Registro(db).RegistrarAsync(dos);
         }
 
-        // El cobro: la fachada no guarda, lo guarda la venta en su transacción.
+        // El cobro: va dentro de la transacción de la venta (que la guarda); desde el 2026-11-28 marca cobrado ahí mismo, solo si sigue por cobrar.
         await using (var db = _base.Contexto())
         {
             var enLaVenta = _base.EnLaVenta(db);
-            enLaVenta.Cobrar(await enLaVenta.ParaCobrarAsync(PosDePrueba.Sucursal, [uno.Id, dos.Id]), venta, Ahora);
+            await enLaVenta.CobrarAsync(await enLaVenta.ParaCobrarAsync(PosDePrueba.Sucursal, [uno.Id, dos.Id]), venta, Ahora);
             await db.SaveChangesAsync();
         }
         await using (var db = _base.Contexto())
@@ -123,9 +124,9 @@ public sealed class ModuloSinElPosTests : IAsyncLifetime
             Assert.Equal(2, cobradas.Count);
             Assert.All(cobradas, t => Assert.Equal(EstadoCobroImpresion.Cobrada, t.Cobro));
             Assert.Empty(await _base.Registro(db).PorCobrarAsync(PosDePrueba.Sucursal));
-            var otraVez = await Assert.ThrowsAsync<InvalidOperationException>(() => _base.EnLaVenta(db).ParaCobrarAsync(PosDePrueba.Sucursal, [uno.Id]));
+            var otraVez = await Assert.ThrowsAsync<ImpresionesYaNoPorCobrar>(() => _base.EnLaVenta(db).ParaCobrarAsync(PosDePrueba.Sucursal, [uno.Id]));
             Assert.Equal("«Credencial.pdf» ya no está por cobrar: quítala del ticket.", otraVez.Message);
-            await Assert.ThrowsAsync<InvalidOperationException>(() => _base.EnLaVenta(db).ParaCobrarAsync(PosDePrueba.Sucursal, [Guid.NewGuid()]));
+            await Assert.ThrowsAsync<ImpresionesYaNoPorCobrar>(() => _base.EnLaVenta(db).ParaCobrarAsync(PosDePrueba.Sucursal, [Guid.NewGuid()]));
         }
 
         // Se cancela la venta (o se devuelve su línea «Impresiones»).

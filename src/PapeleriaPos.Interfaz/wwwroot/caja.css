@@ -2351,3 +2351,8 @@ img.vn-foto { display: block; object-fit: contain; }
 .vn-cfg-mano { display: flex; flex-wrap: wrap; gap: 10px; margin: 6px 0; }
 .vn-cfg-mano label { display: flex; flex-direction: column; gap: 3px; font-size: 13px; color: var(--vn-suave); }
 .vn-cfg-mano input { width: 110px; font: inherit; padding: 4px 6px; border: 1px solid var(--vn-borde); border-radius: 5px; }
+
+/* Una impresión que lleva un ticket del celular (2026-11-28): en gris y con su chip; se puede elegir igual (solo avisa). */
+.imp-tarjeta.en-celular:not(.elegida) { opacity: .72; }
+.imp-chip.imp-chip-celular { display: inline-flex; align-items: center; gap: 4px; color: var(--vn-tinta); background: var(--vn-tinta-claro); }
+.imp-chip.imp-chip-celular .ico { width: 12px; height: 12px; }

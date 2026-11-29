@@ -2216,6 +2216,21 @@ acotó la 1.ª fase del modo servidor y se eligió su infraestructura ([central]
 - **Cuándo retomarla:** cuando el dueño decida pasar la sucursal 2 (o la 3.ª) al POS, unos 6 meses antes de esa fecha;
   mientras, la sucursal 2 abre con eleventa ([señales](notas.md#para-retomar-la-multisucursal)).
 
+### 2026-11-28: quitar fondo, entrega 2 (medidas, copias y la F en juntar)
+
+Sigue a la entrega 1 (panel de herramientas y quitar fondo; propuesta en `docs/propuestas/quitar-fondo.md`, en otro PR). En la ventanita:
+- **Tamaño** (`Alt+M`): «Foto entera» o una medida. Con medida, el recorte sale centrado en la cara. La cabeza se encuentra con la misma máscara de la persona: se ensancha, se angosta en el cuello y se vuelve a ensanchar en los hombros. Las flechas mueven el recorte, `Alt+↑`/`↓` lo agrandan o achican, e `Inicio` lo regresa a donde estaba.
+- **El recorte nunca se sale de abajo ni de los lados.** Solo de arriba, si la cabeza está pegada al borde, y ese aire se rellena con el fondo. Avisa si a esa medida se verá borrosa (menos de 150 ppp).
+- **«Editar medidas…»:** nombre, ancho y alto, todo con teclado. Para quitar una medida se borra su nombre.
+- **Copias** (`Alt+C`): van acomodadas en la hoja con líneas de corte, y la ventanita dice cuántas caben por renglón.
+- **En la ventanita de juntar, `F`** sobre una miniatura le quita el fondo a esa imagen, con el último fondo que se usó. Otra `F` lo regresa.
+
+**Decidido, por revisar con el dueño:**
+- Las medidas de fábrica: Infantil 2.5 × 3 cm y Credencial 3.5 × 4.5 cm. Él las cambia con «Editar medidas…».
+- En el recorte, la cabeza ocupa el 58 % del alto, con un 10 % de aire arriba.
+- La foto entera va a 9 cm de alto.
+- `Shift+F` dentro de juntar (abrir la ventanita de quitar fondo con una sola imagen) queda para después.
+
 ## Decidido mientras el dueño no estaba (2026-10-17)
 
 El dueño (2026-10-17): «te quedarás un buen rato trabajando solo; si tienes preguntas, haz una sugerencia recomendada y
@@ -3179,6 +3194,20 @@ Impresiones por período trae los servicios marcados, por tipo, y lo que se reco
 (`importar-historial-control-print`). En unos meses se analiza si conviene un producto o un servicio y cómo descontar los consumibles. Lo
 que se decidió sin él (lo cobrado es el total, se puede cobrar menos, la tecla S, varias en un servicio), por revisar, en la
 [propuesta](propuestas/servicios-en-las-impresiones.md#lo-que-se-decidió).
+
+### 2026-11-28: las impresiones por cobrar en el celular
+
+Encargo de la app Android (0.5.6, el botón «↖ Impresiones», apagado): el celular lee lo que falta cobrar (sin costos) y lo lleva al cotizar,
+cobrar y mandar ([paso 13](celular-como-caja.md#13-las-impresiones-por-cobrar-en-el-celular-2026-11-28)).
+
+| Qué | Qué quedó | Estado |
+|---|---|---|
+| Leer | `GET /api/cajas/{id}/impresiones` (las de F2, sin costos, con firma y 204), `…/cuantas`, las miniaturas y `…/estado` | Hecho |
+| Llevarlas | `impresiones` e `impresionesControlPrint` en cotizar, cobrar y mandar; su línea sin redondear; 409 `impresiones` y `control-print` | Hecho |
+| La que lleva un ticket del celular | El dueño: **solo se marca** (gris y «En el ticket de Celular de …» en F2) y se elige igual; la app avisa lo que ya se cobró (`…/estado`). La marca vive en memoria, 2 h | Hecho; lo que dura la marca: por revisar |
+| El cobro doble | El dueño: «sí, ahora». La impresión se marca cobrada dentro del candado del cobro, solo si sigue por cobrar (caja y celular) | Hecho |
+| «No vendida» y «Cobrar lo que salió» desde el celular | El dueño: no, solo en la caja | Decidido |
+| Sin probar | En Windows y con la app de verdad (su prueba contra el servicio, como `ContarContraElPosTest`) | Por probar |
 
 ## Recomendaciones
 

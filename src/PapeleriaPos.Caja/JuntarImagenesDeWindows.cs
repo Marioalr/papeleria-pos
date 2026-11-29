@@ -5,7 +5,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Windows;
 using System.Windows.Interop;
-using System.Windows.Media.Imaging;
+using Microsoft.Extensions.DependencyInjection;
 using System.Windows.Threading;
 using Microsoft.Win32;
 using PapeleriaPos.Impresion;
@@ -15,10 +15,11 @@ using PapeleriaPos.Nucleo.Imagenes;
 namespace PapeleriaPos.Caja;
 
 /// <summary>
-/// «Juntar imágenes para Word» en la caja de Windows (docs/propuestas/juntar-imagenes.md): <c>Ctrl+Alt+J</c> en cualquier programa empieza
-/// a juntar; cada imagen que se copie (en la app de WhatsApp, en una página, varios archivos de una carpeta) entra sola y el contador la
-/// cuenta; <c>Ctrl+Alt+J</c> otra vez abre la ventanita, que copia todas para Word con su tamaño o abre un documento nuevo en Word. Lo de
-/// las imágenes lo lleva <see cref="JuntaDeImagenes"/>; aquí va lo de Windows: el atajo, el portapapeles, el contador y la ventanita.
+/// «Juntar imágenes para Word» en la caja de Windows (docs/propuestas/juntar-imagenes.md): desde el panel de herramientas
+/// (<c>Ctrl+Alt+H</c>, <c>J</c>; ver <see cref="HerramientasDeWindows"/>) empieza a juntar; cada imagen que se copie (en la app de WhatsApp,
+/// en una página, varios archivos de una carpeta) entra sola y el contador la cuenta; el panel otra vez (<c>Ctrl+Alt+H</c>, <c>Enter</c>) o
+/// un clic en el contador abre la ventanita, que copia todas para Word con su tamaño o abre un documento nuevo en Word. Lo de las imágenes
+/// lo lleva <see cref="JuntaDeImagenes"/>; aquí va lo de Windows: el portapapeles, el contador y la ventanita.
 /// <para>
 /// Nada de lo juntado va a la base ni a la caja principal: vive en la memoria de la caja y se borra al cancelar, 15 minutos después de
 /// copiarlo y al cerrar la caja. El documento de «Abrir en Word» se guarda en una carpeta temporal y se borra al abrir la caja. El
@@ -27,10 +28,7 @@ namespace PapeleriaPos.Caja;
 /// </summary>
 internal sealed class JuntarImagenesDeWindows : IJuntarImagenes, IDisposable
 {
-    private const int IdDelAtajo = 0x4A4A; // «JJ»
-    private const uint MOD_ALT = 0x0001, MOD_CONTROL = 0x0002, MOD_NOREPEAT = 0x4000;
-    private const uint VK_J = 0x4A;
-    private const int WM_HOTKEY = 0x0312, WM_CLIPBOARDUPDATE = 0x031D;
+    private const int WM_CLIPBOARDUPDATE = 0x031D;
 
     private readonly RegistroDiario _registro;
     private readonly string _archivoDeAjustes;
@@ -38,14 +36,10 @@ internal sealed class JuntarImagenesDeWindows : IJuntarImagenes, IDisposable
     private readonly Dispatcher _hilo;
     private readonly DispatcherTimer _reloj;
     private HwndSource? _mensajes;
-    private bool _atajoRegistrado;
     private bool _escuchandoElPortapapeles;
     private ContadorDeImagenes? _contador;
-    private VentanitaJuntarImagenes? _ventanita;
+    private VentanitaDeHerramienta? _ventanita;
     private Point? _lugarDelContador;
-
-    /// <summary>El número del portapapeles después de que la caja puso el bloque para Word: lo que llegue con ese número es suyo.</summary>
-    private uint _loNuestro;
 
     private readonly Dictionary<int, Task<ImagenEnLaVentanita>> _vistas = [];
 
@@ -63,20 +57,51 @@ internal sealed class JuntarImagenesDeWindows : IJuntarImagenes, IDisposable
     /// <summary>Donde se guardan los documentos de «Abrir en Word» hasta que la caja vuelve a abrir.</summary>
     public static string CarpetaTemporal => Path.Combine(Path.GetTempPath(), "PapeleriaPos-Juntar");
 
-    /// <summary>Registra el atajo. Si otro programa ya lo tiene, se anota y se avisa una vez con el contador.</summary>
+    /// <summary>Lo que se pide para terminar, en los avisos.</summary>
+    private const string ParaTerminar = HerramientasDelPanel.Atajo + " para terminar";
+
+    /// <summary>Prepara la ventana (invisible) que oye al portapapeles mientras se junta.</summary>
     public void Iniciar()
     {
         BorrarTemporales();
         _mensajes = new HwndSource(new HwndSourceParameters("PapeleriaPos.JuntarImagenes") { ParentWindow = new IntPtr(-3) }); // HWND_MESSAGE
         _mensajes.AddHook(AlRecibir);
-        _atajoRegistrado = RegisterHotKey(_mensajes.Handle, IdDelAtajo, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_J);
-        if (_atajoRegistrado)
-            return;
-        _registro.Anotar($"Juntar imágenes: Ctrl+Alt+J lo usa otro programa (error {Marshal.GetLastWin32Error()}); no se puede juntar con el atajo.");
-        Contador().Mostrar(ContadorDeImagenes.Color.Rojo, "Ctrl+Alt+J lo usa otro programa", "Juntar imágenes no funciona con el atajo",
-            dura: TimeSpan.FromSeconds(10));
-        Contador().AlVencerse = () => Contador().Esconder();
     }
+
+    /// <summary>Cómo va (para el panel).</summary>
+    public EstadoDeLaJunta Estado
+    {
+        get
+        {
+            Revisar();
+            return _junta.Estado;
+        }
+    }
+
+    public int Juntadas => _junta.Imagenes.Count;
+
+    /// <summary>Un aviso en el contador (lo usan las otras herramientas: «Listo: pega en Word»).</summary>
+    public void Avisar(ContadorDeImagenes.Color color, string titulo, string sub, byte[]? miniatura = null, TimeSpan? dura = null)
+    {
+        Contador().Mostrar(color, titulo, sub, miniatura, dura ?? TimeSpan.FromSeconds(6));
+        // Si se estaba juntando, al terminar el aviso regresa a «Juntando…»; si no, se esconde.
+        Contador().AlVencerse = () =>
+        {
+            if (_junta.Estado == EstadoDeLaJunta.Juntando)
+                Juntando(destello: false);
+            else
+                Contador().Esconder();
+        };
+    }
+
+    /// <summary>Desde el panel, «Juntar imágenes»: empieza de cero.</summary>
+    public void EmpezarDesdeElPanel() => Empezar();
+
+    /// <summary>Desde el panel (o un clic en el contador): termina de juntar, o vuelve a abrir lo de hace un rato.</summary>
+    public void TerminarOVer() => Atajo();
+
+    /// <summary>Desde el panel, «Cancelar la junta».</summary>
+    public void CancelarDesdeElPanel() => Cancelar();
 
     // ── IJuntarImagenes (la ventanita) ──
 
@@ -97,10 +122,9 @@ internal sealed class JuntarImagenesDeWindows : IJuntarImagenes, IDisposable
         GuardarAjustes();
         var datos = new DataObject();
         datos.SetData(DataFormats.Rtf, rtf);
-        SinHistorial(datos);
-        if (!Poner(datos))
+        if (!PortapapelesDeImagenes.Poner(datos))
         {
-            Contador().Mostrar(ContadorDeImagenes.Color.Rojo, "No se pudo copiar", "Otro programa tenía el portapapeles: Ctrl+Alt+J y otra vez Enter",
+            Contador().Mostrar(ContadorDeImagenes.Color.Rojo, "No se pudo copiar", $"Otro programa tenía el portapapeles: {HerramientasDelPanel.Atajo} y Enter",
                 dura: TimeSpan.FromSeconds(8));
             Contador().AlVencerse = () => Contador().Esconder();
             CerrarVentanita();
@@ -131,10 +155,24 @@ internal sealed class JuntarImagenesDeWindows : IJuntarImagenes, IDisposable
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
         {
             _registro.AnotarError("Juntar imágenes: no se pudo abrir Word", ex);
-            Contador().Mostrar(ContadorDeImagenes.Color.Rojo, "No se pudo abrir Word", "Ctrl+Alt+J y copia con Enter", dura: TimeSpan.FromSeconds(8));
+            Contador().Mostrar(ContadorDeImagenes.Color.Rojo, "No se pudo abrir Word", $"{HerramientasDelPanel.Atajo}, Enter, y copia con Enter", dura: TimeSpan.FromSeconds(8));
         }
         Contador().AlVencerse = () => Contador().Esconder();
     }).Task;
+
+    /// <summary>Quien le quita el fondo a unos bytes (QuitarFondoDeWindows): el PNG sin fondo, o por qué no se pudo.</summary>
+    public Func<byte[], Task<(byte[]? Png, string? Problema)>>? QuitadorDeFondo { get; set; }
+
+    public async Task<FondoDeUnaJuntada> QuitarFondoAsync(int indice)
+    {
+        if (QuitadorDeFondo is not { } quitar || indice < 0 || indice >= _junta.Imagenes.Count)
+            return new FondoDeUnaJuntada(null, "Quitar fondo no está disponible.");
+        var (png, problema) = await quitar(_junta.Imagenes[indice].Datos);
+        if (png is null)
+            return new FondoDeUnaJuntada(null, problema);
+        var vista = await Task.Run(() => _junta.PonerSinFondo(indice, png));
+        return new FondoDeUnaJuntada(vista, vista is null ? "No se pudo leer la imagen sin fondo." : null);
+    }
 
     public void JuntarMas(IReadOnlyList<ImagenOrdenada> orden, AjustesDeJuntarImagenes ajustes) => _hilo.Invoke(() =>
     {
@@ -155,16 +193,11 @@ internal sealed class JuntarImagenesDeWindows : IJuntarImagenes, IDisposable
         Contador().AlVencerse = () => Contador().Esconder();
     });
 
-    // ── El atajo y el portapapeles ──
+    // ── El portapapeles ──
 
     private IntPtr AlRecibir(IntPtr hwnd, int mensaje, IntPtr wParam, IntPtr lParam, ref bool atendido)
     {
-        if (mensaje == WM_HOTKEY && wParam.ToInt32() == IdDelAtajo)
-        {
-            atendido = true;
-            Atajo();
-        }
-        else if (mensaje == WM_CLIPBOARDUPDATE)
+        if (mensaje == WM_CLIPBOARDUPDATE)
         {
             atendido = true;
             // Ya fuera del aviso de Windows: el programa que copió todavía puede tener el portapapeles abierto.
@@ -173,7 +206,7 @@ internal sealed class JuntarImagenesDeWindows : IJuntarImagenes, IDisposable
         return IntPtr.Zero;
     }
 
-    /// <summary>Ctrl+Alt+J (o un clic en el contador): empieza, termina, o vuelve a abrir lo de hace un rato.</summary>
+    /// <summary>Terminar desde el panel (o un clic en el contador): termina, vuelve a abrir lo de hace un rato, o empieza.</summary>
     private void Atajo()
     {
         Revisar();
@@ -213,7 +246,7 @@ internal sealed class JuntarImagenesDeWindows : IJuntarImagenes, IDisposable
     }
 
     private void Juntando(bool destello, byte[]? miniatura = null) =>
-        Contador().Mostrar(ContadorDeImagenes.Color.Azul, $"Juntando imágenes · {_junta.Imagenes.Count}", "Ctrl+Alt+J para terminar", miniatura, destello: destello);
+        Contador().Mostrar(ContadorDeImagenes.Color.Azul, $"Juntando imágenes · {_junta.Imagenes.Count}", ParaTerminar, miniatura, destello: destello);
 
     private void EmpezarAEscuchar()
     {
@@ -231,27 +264,12 @@ internal sealed class JuntarImagenesDeWindows : IJuntarImagenes, IDisposable
         _escuchandoElPortapapeles = false;
     }
 
-    /// <summary>
-    /// Lo que se acaba de copiar. Primero los archivos (Ctrl+C en una carpeta, o lo que deje la app de WhatsApp): son el original, tal
-    /// cual. Luego el «PNG» que ponen los navegadores y muchas apps, y al último la imagen de Windows (se guarda en PNG, sin perder nada).
-    /// </summary>
+    /// <summary>Lo que se acaba de copiar (<see cref="PortapapelesDeImagenes.LoQueHay"/>), salvo lo que puso la caja misma.</summary>
     private void LeerElPortapapeles()
     {
-        if (_junta.Estado != EstadoDeLaJunta.Juntando || GetClipboardSequenceNumber() == _loNuestro)
+        if (_junta.Estado != EstadoDeLaJunta.Juntando || PortapapelesDeImagenes.EsNuestro)
             return;
-        List<byte[]>? leidas = null;
-        for (var intento = 0; intento < 6 && leidas is null; intento++)
-        {
-            try
-            {
-                leidas = LoQueHay();
-            }
-            catch (COMException)
-            {
-                // Otro programa lo tiene abierto todavía.
-                Thread.Sleep(60);
-            }
-        }
+        var leidas = PortapapelesDeImagenes.Leer();
         if (leidas is null)
         {
             Contador().Mostrar(ContadorDeImagenes.Color.Rojo, "No alcancé a leer esa", "Cópiala otra vez", dura: TimeSpan.FromSeconds(3));
@@ -268,7 +286,7 @@ internal sealed class JuntarImagenesDeWindows : IJuntarImagenes, IDisposable
             PrepararVista(i);
         if (nuevas == 0 && repetidas > 0)
         {
-            Contador().Mostrar(ContadorDeImagenes.Color.Ambar, $"Esa ya estaba · siguen {_junta.Imagenes.Count}", "Ctrl+Alt+J para terminar",
+            Contador().Mostrar(ContadorDeImagenes.Color.Ambar, $"Esa ya estaba · siguen {_junta.Imagenes.Count}", ParaTerminar,
                 dura: TimeSpan.FromSeconds(2));
             Contador().AlVencerse = () => Juntando(destello: false);
         }
@@ -277,44 +295,9 @@ internal sealed class JuntarImagenesDeWindows : IJuntarImagenes, IDisposable
             var ultima = _junta.Imagenes.Count - 1;
             Juntando(destello: true);
             if (leidas.Count > 1)
-                Contador().Mostrar(ContadorDeImagenes.Color.Azul, $"+{nuevas} de la carpeta · {_junta.Imagenes.Count}", "Ctrl+Alt+J para terminar", destello: true);
+                Contador().Mostrar(ContadorDeImagenes.Color.Azul, $"+{nuevas} de la carpeta · {_junta.Imagenes.Count}", ParaTerminar, destello: true);
             _ = MiniaturaAlContadorAsync(ultima);
         }
-    }
-
-    private static List<byte[]> LoQueHay()
-    {
-        var leidas = new List<byte[]>();
-        if (Clipboard.ContainsFileDropList())
-        {
-            foreach (var archivo in Clipboard.GetFileDropList().Cast<string>())
-            {
-                try
-                {
-                    if (new FileInfo(archivo) is { Exists: true, Length: > 0 and < 100L * 1024 * 1024 })
-                        leidas.Add(File.ReadAllBytes(archivo));
-                }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-                {
-                }
-            }
-            if (leidas.Count > 0)
-                return leidas;
-        }
-        if (Clipboard.GetData("PNG") is MemoryStream png)
-        {
-            leidas.Add(png.ToArray());
-            return leidas;
-        }
-        if (Clipboard.ContainsImage() && Clipboard.GetImage() is { } imagen)
-        {
-            var codificador = new PngBitmapEncoder();
-            codificador.Frames.Add(BitmapFrame.Create(imagen));
-            using var salida = new MemoryStream();
-            codificador.Save(salida);
-            leidas.Add(salida.ToArray());
-        }
-        return leidas;
     }
 
     // ── La ventanita ──
@@ -327,7 +310,12 @@ internal sealed class JuntarImagenesDeWindows : IJuntarImagenes, IDisposable
             PrepararVista(i);
         // Las miniaturas se hicieron mientras se juntaba; las que falten se esperan aquí (unos instantes con muchas).
         Imagenes = Task.WhenAll(Enumerable.Range(0, cuantas).Select(i => _vistas[i])).GetAwaiter().GetResult();
-        _ventanita = new VentanitaJuntarImagenes(this, _registro);
+        _ventanita = new VentanitaDeHerramienta("Juntar imágenes", "juntar.html", typeof(Interfaz.Componentes.JuntarImagenes), 840, 600, servicios =>
+        {
+            servicios.AddSingleton<IJuntarImagenes>(this);
+            servicios.AddSingleton(_registro);
+            servicios.AddScoped<ModuloJuntar>();
+        });
         _ventanita.Closed += (_, _) =>
         {
             _ventanita = null;
@@ -363,7 +351,7 @@ internal sealed class JuntarImagenesDeWindows : IJuntarImagenes, IDisposable
             await _hilo.InvokeAsync(() =>
             {
                 if (_junta.Estado == EstadoDeLaJunta.Juntando && _junta.Imagenes.Count - 1 == indice)
-                    Contador().Mostrar(ContadorDeImagenes.Color.Azul, $"Juntando imágenes · {_junta.Imagenes.Count}", "Ctrl+Alt+J para terminar", jpeg);
+                    Contador().Mostrar(ContadorDeImagenes.Color.Azul, $"Juntando imágenes · {_junta.Imagenes.Count}", ParaTerminar, jpeg);
             });
         }
         catch (Exception ex) when (ex is InvalidOperationException or FormatException or ArgumentOutOfRangeException)
@@ -389,7 +377,7 @@ internal sealed class JuntarImagenesDeWindows : IJuntarImagenes, IDisposable
                 return;
             }
             var n = _junta.Imagenes.Count;
-            Contador().Mostrar(ContadorDeImagenes.Color.Ambar, "Se detuvo: 15 min sin copiar", $"Ctrl+Alt+J para ver {(n == 1 ? "la imagen" : $"las {n}")}");
+            Contador().Mostrar(ContadorDeImagenes.Color.Ambar, "Se detuvo: 15 min sin copiar", $"{HerramientasDelPanel.Atajo} para ver {(n == 1 ? "la imagen" : $"las {n}")}");
             return;
         }
         if (_ventanita is not null)
@@ -407,45 +395,9 @@ internal sealed class JuntarImagenesDeWindows : IJuntarImagenes, IDisposable
         _vistas.Clear();
         Imagenes = [];
         // Si lo último en el portapapeles es el bloque para Word, también se quita.
-        if (_loNuestro != 0 && GetClipboardSequenceNumber() == _loNuestro)
-        {
-            try
-            {
-                Clipboard.Clear();
-            }
-            catch (COMException)
-            {
-            }
-        }
-        _loNuestro = 0;
+        PortapapelesDeImagenes.QuitarLoNuestro();
         if (_junta.Estado == EstadoDeLaJunta.Nada)
             _reloj.Stop();
-    }
-
-    private bool Poner(DataObject datos)
-    {
-        for (var intento = 0; intento < 5; intento++)
-        {
-            try
-            {
-                Clipboard.SetDataObject(datos, copy: true);
-                _loNuestro = GetClipboardSequenceNumber();
-                return true;
-            }
-            catch (COMException)
-            {
-                Thread.Sleep(80);
-            }
-        }
-        return false;
-    }
-
-    /// <summary>Que no quede en el historial del portapapeles (Win+V), ni se suba a la nube (como «Copiar para WhatsApp» de los trámites).</summary>
-    private static void SinHistorial(DataObject datos)
-    {
-        datos.SetData("CanIncludeInClipboardHistory", new MemoryStream(BitConverter.GetBytes(0)));
-        datos.SetData("CanUploadToCloudClipboard", new MemoryStream(BitConverter.GetBytes(0)));
-        datos.SetData("ExcludeClipboardContentFromMonitorProcessing", new MemoryStream(BitConverter.GetBytes(0)));
     }
 
     private ContadorDeImagenes Contador() => _contador ??= new ContadorDeImagenes(Atajo, lugar =>
@@ -459,7 +411,7 @@ internal sealed class JuntarImagenesDeWindows : IJuntarImagenes, IDisposable
     // ── Word ──
 
     /// <summary>Word, si está: Windows lo registra en «App Paths». Sin él, «Abrir en Word» sale apagado.</summary>
-    private static string? RutaDeWord()
+    internal static string? RutaDeWord()
     {
         foreach (var raiz in new[] { Registry.LocalMachine, Registry.CurrentUser })
         {
@@ -476,7 +428,7 @@ internal sealed class JuntarImagenesDeWindows : IJuntarImagenes, IDisposable
         return null;
     }
 
-    private static void BorrarTemporales()
+    internal static void BorrarTemporales()
     {
         try
         {
@@ -531,8 +483,6 @@ internal sealed class JuntarImagenesDeWindows : IJuntarImagenes, IDisposable
         _reloj.Stop();
         if (_mensajes is not null)
         {
-            if (_atajoRegistrado)
-                UnregisterHotKey(_mensajes.Handle, IdDelAtajo);
             DejarDeEscuchar();
             _mensajes.RemoveHook(AlRecibir);
             _mensajes.Dispose();
@@ -543,17 +493,9 @@ internal sealed class JuntarImagenesDeWindows : IJuntarImagenes, IDisposable
     }
 
     [DllImport("user32.dll", SetLastError = true)]
-    private static extern bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);
-
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern bool UnregisterHotKey(IntPtr hWnd, int id);
-
-    [DllImport("user32.dll", SetLastError = true)]
     private static extern bool AddClipboardFormatListener(IntPtr hwnd);
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool RemoveClipboardFormatListener(IntPtr hwnd);
 
-    [DllImport("user32.dll")]
-    private static extern uint GetClipboardSequenceNumber();
 }

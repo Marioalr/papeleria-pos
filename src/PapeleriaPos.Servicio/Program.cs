@@ -297,6 +297,7 @@ app.MapearApiTicketsDelCelular();
 app.MapearApiConteosDelCelular();
 
 app.MapearApiCobroDelCelular();
+app.MapearApiImpresionesDelCelular();
 app.MapearApiImpresionDelCelular();
 app.MapearApiTelegram();
 app.MapearApiAvisos();

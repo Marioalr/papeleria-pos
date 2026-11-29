@@ -415,6 +415,7 @@ una sola para toda la base.
 |---|---|
 | `src/PapeleriaPos.Datos/Migraciones/` | Con cada cambio al esquema ([arriba](#cambiar-el-esquema)) |
 | `src/PapeleriaPos.Datos/Configuracion/ImpresionesConfiguracion.cs` | Si una tabla del módulo apunta a una del POS |
+| `src/PapeleriaPos.Servicio/ApiImpresionesDelCelular.cs`, `ApiCobroDelCelular.cs` y `ApiTicketsDelCelular.cs` (las impresiones en el celular, 2026-11-28: leerlas sin costos, llevarlas al cotizar, cobrar y mandar, y su estado); `PapeleriaPos.Interfaz/Componentes/PantallaVenta.razor` (`ImpresionesDelCelularAsync`: el ticket mandado con impresiones) | Si cambia lo que el celular ve o lleva de las impresiones (docs/celular-como-caja.md, paso 13). La marca «en el ticket de» vive en el módulo (`ImpresionesEnElCelular`) |
 | `src/PapeleriaPos.Nucleo/Avisos/Aviso.cs`, `src/PapeleriaPos.Datos/RegistroAvisos.cs` (y `Configuracion/AvisosConfiguracion.cs`), `src/PapeleriaPos.Servicio/ApiAvisos.cs` | El registro de los avisos del «!» (2026-11-28): es del POS, para todos los módulos. Solo si cambia el registro |
 | `src/PapeleriaPos.Interfaz/Componentes/AvisosArriba.razor` (el «!» y «Anotar el papel»), `PantallaVenta.razor` (donde va), `ModuloCaja.cs` y `wwwroot/caja.js` (Alt+A y las teclas del menú) | Si cambia el «!» o una acción de un aviso del módulo |
 | `src/PapeleriaPos.Datos/ImpresionesDelPos.cs` | Si el puerto cambia (`PosParaImpresiones`), si un aviso nuevo necesita su propio tipo de alerta del POS (mientras, sale como aviso de la impresora), o si hay un servicio nuevo del módulo que arme el POS |

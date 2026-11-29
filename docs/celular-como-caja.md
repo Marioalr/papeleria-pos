@@ -629,10 +629,107 @@ Windows (la ventana de la caja la recoge) solo se prueba a mano en Windows, con 
 que sale el papel en la POS-8360 sin abrir nada; con la ventana de la caja cerrada (si la impresora es de Windows) ver que el celular
 lo dice; y quitarle el papel o apagarla para ver el aviso.
 
+### 13. Las impresiones por cobrar en el celular (2026-11-28)
+
+El botón «↖ Impresiones» de la app: lo que falta cobrar en la sucursal, **como lo ve F2 y sin costos**, para llevarlo en el ticket del celular.
+Todo con la llave (`X-Caja-Llave`) y el id del celular en la ruta. **El celular nunca ve costos ni margen, nunca marca una como no vendida
+(ni «cobrar lo que salió»: eso es de F2 en la caja) y nunca escribe en Control Print; los precios los pone el servicio.**
+
+**Decisiones del dueño (2026-11-28):**
+
+- **La impresión que lleva un ticket del celular no se aparta: solo se marca.** F2 la enseña en gris con «📱 En el ticket de Celular de
+  Luis» y **se puede elegir igual**. Si dos tickets llevan la misma, el segundo cobro no pasa (409) y **es la app la que avisa**: al
+  cobrar, o después (al final del día o en la siguiente venta) con `…/impresiones/estado`, que dice si ya se había cobrado o se cobró
+  después y en qué ticket.
+- **El cobro doble se cerró:** una impresión del módulo se marca cobrada dentro del candado del cobro, solo si sigue por cobrar (en la caja
+  y en el celular por igual).
+- «No vendida» y «Cobrar lo que salió», solo en la caja.
+
+#### Leer lo que falta cobrar: `GET /api/cajas/{id}/impresiones[?firma=N]`
+
+```json
+{"firma": 8812345,
+ "deLaSucursal": [{"id": "…", "documento": "Tesis.pdf", "pc": "CAJA2", "fechaLocal": "2026-11-28T17:05:00", "paginas": 12, "caras": 12,
+                   "color": false, "tamano": "Carta", "precioCentavos": 2400, "atendio": "Ana", "costo": null, "tipo": 0,
+                   "carasContadas": null, "precioSoloLoQueSalioCentavos": null, "impresora": "WF-6590 2", "estado": 0,
+                   "conMiniatura": true, "enTicketDe": null, "…": "…"}],
+ "controlPrint": {"configurado": true, "contesta": true, "aviso": null, "version": 77,
+                  "trabajos": [{"id": 2481, "titulo": "Constancia.pdf", "resumen": "1 pág × 1 · B/N · Carta", "precioCentavos": 800,
+                                "revisarHojas": null, "enTicketDe": "Celular de Luis", "…": "…"}]}}
+```
+
+- Son las mismas tarjetas que F2 (`ImpresionPorCobrarDto` y `ColaControlPrintDto`), con `costo` y `costoCentavos` siempre vacíos.
+- **`tipo` y `estado` llegan como número**, como los demás enum del servicio (la `forma` del cobro, por ejemplo):
+  - `tipo`: 0 una impresión de una PC, 1 copias del panel, 2 una tarjeta «Copias o celular» del contador;
+  - `estado`: 0 impreso, 1 terminó con error (la impresora lo detuvo).
+- **Lo que no se cobra:** una de Control Print con `revisarHojas` (la impresora contó menos hojas) se enseña apagada con ese texto, como en
+  F2. Una del módulo con `estado: 1` (terminó con error) o con `carasContadas` menor que `caras` sí se cobra (completa); «cobrar solo lo que
+  salió» es de la caja.
+- `enTicketDe`: el celular en cuyo ticket va (de este o de otro celular); vacío si en ninguno. Solo avisa.
+- Con `?firma=` igual a la de ahora, **204**: no cambió nada (tampoco las marcas). `GET /api/cajas/{id}/impresiones/cuantas` da
+  `{deLaSucursal, deControlPrint, firma, controlPrintConfigurado, controlPrintContesta, controlPrintAviso}` para el número del botón.
+- Las miniaturas (PNG, o 204 sin miniatura): `GET /api/cajas/{id}/impresiones/{impresionId}/miniatura` y
+  `GET /api/cajas/{id}/impresiones/control-print/{n}/miniatura`.
+
+#### Llevarlas en el ticket: `cotizar`, `cobrar` y `mandar`
+
+Dos campos opcionales en la solicitud (no en cada renglón), con los mismos nombres que el cobro de la caja; con impresiones, `renglones`
+puede ir vacío:
+
+```json
+{"id": "<el del ticket>", "renglones": [ … ],
+ "impresiones": ["<id>", "<id>"], "impresionesControlPrint": [{"id": 2481, "precioCentavos": 800}]}
+```
+
+- **Cotizar:** van en su línea «Impresiones» (las copias del panel en «Copias»), al precio del servicio, **sin redondear**, como en la caja.
+  La línea trae `"impresiones": true` (y `articuloComun: false`); la respuesta, `impresionesCentavos` (ya dentro del total). Las de Control
+  Print se cotizan con lo que ya se leyó de su cola (rápido). **Con el `id` del ticket**, F2 las marca «en el ticket de» este celular por 2
+  horas (cotizar otra vez sin ellas, o cobrarlo, quita la marca); sin `id`, no se marcan.
+- **Cobrar:** las mismas revisiones que la caja; con `totalVisto` se nota si el precio cambió. Si algo cambió, **no se cobra nada**.
+  **Cotizar contesta los mismos 409** si una ya no está por cobrar (para no enseñar un total que no se va a poder cobrar). Al cotizar, las de
+  Control Print se revisan con lo que ya se leyó de su cola, sin preguntarle otra vez (su 409 `control-print` llega sin `precios`):
+  - 409 `impresiones` (`{"mensaje", "quitar": ["<id>"], "codigo": "impresiones"}`): una del módulo ya no está por cobrar (se cobró en otro
+    ticket, se marcó no vendida, ya no existe). Se quitan las de `quitar` y se cobra otra vez con el mismo `id`.
+  - 409 `control-print` (`ControlPrintAlCobrarDto`: `{"mensaje", "quitar": [2481], "precios": [{"id", "precioCentavos"}], "codigo":
+    "control-print"}`): se cobró allá o aquí, se marcó no vendida, cambió su precio o Control Print no contesta. Se quitan las de `quitar`,
+    se ponen los `precios` de ahora y se cobra otra vez.
+- **Mandar:** el ticket que espera en la caja lleva sus impresiones (en `TicketRecibidoDto.impresiones` e `impresionesControlPrint`, solo
+  los números); al llegar, la caja las busca en lo que falta cobrar y las pone en su ticket como si se eligieran en F2 (las que ya no están,
+  las cuenta como «no se pudieron armar»). El total de la respuesta ya las trae. También quedan marcadas en F2.
+- **En el piloto con eleventa:** igual que en la caja: IMP y COP, con la cantidad = el monto entre su precio.
+
+#### Avisar lo que ya se cobró: `GET /api/cajas/{id}/impresiones/estado?ids=<id>,<id>&controlPrint=2481,2482`
+
+Para el aviso de la app (al final del día o en la siguiente venta): cómo está cada una que llevó un ticket. Hasta 200 a la vez.
+
+```json
+[{"id": "…", "controlPrint": null, "estado": "cobrada", "ventaId": "…", "folio": "000123", "caja": "Caja 1",
+  "cobradaLocal": "2026-11-28T18:02:11", "documento": "Tesis.pdf"},
+ {"id": null, "controlPrint": 2481, "estado": "por-cobrar"}]
+```
+
+`estado`: `por-cobrar`, `cobrada` (con su venta, folio, caja y hora), `no-vendida`, `en-tramite` (va con su trámite) o `no-esta` (no existe
+en la sucursal; en Control Print, ya no está en su cola: se cobró o se marcó allá).
+
+#### Probarlo contra la base de prueba
+
+La base de `preparar-prueba` trae impresiones por cobrar. Con la llave del celular (ver paso 10):
+
+```
+curl -s -H "X-Caja-Llave: $L" $U/api/cajas/$C/impresiones
+curl -s -H "X-Caja-Llave: $L" -H 'Content-Type: application/json' -X POST $U/api/cajas/$C/cotizar \
+  -d '{"id":"<uuid del ticket>","renglones":[],"impresiones":["<id de una>"]}'
+curl -s -H "X-Caja-Llave: $L" -H 'Content-Type: application/json' -X POST $U/api/cajas/$C/cobrar \
+  -d '{"id":"<el mismo uuid>","renglones":[],"impresiones":["<id de una>"],"cobros":[{"forma":0,"montoCentavos":10000}]}'
+```
+
+Cobrarla otra vez en otro ticket da el 409 `impresiones`. Las pruebas del servicio: `tests/PapeleriaPos.Pruebas/Servicio/ImpresionesDelCelularTests.cs`.
+
 ### Lo que el celular no llama nunca
 
 Turnos (`/api/turnos…`), el cobro de la caja (`POST /api/ventas`) y lo demás de `/api/ventas…`, la bandeja (`/api/bandeja/…`),
-`folio-usado`, cortes, entradas y salidas, impresiones. Cobra solo con `POST /api/cajas/{id}/cobrar` (paso 10) y manda lo contado solo con `POST /api/cajas/{id}/mandar-conteo` («Mandar un conteo a una caja»): nunca cambia existencias él mismo.
+`folio-usado`, cortes, entradas y salidas, y las rutas de impresiones de la caja (`/api/sucursales/{id}/impresiones…`, «no vendida», «cobrar
+lo que salió», los costos): las impresiones las lee y las lleva solo por las suyas (paso 13). Cobra solo con `POST /api/cajas/{id}/cobrar` (paso 10) y manda lo contado solo con `POST /api/cajas/{id}/mandar-conteo` («Mandar un conteo a una caja»): nunca cambia existencias él mismo.
 
 ### Cuando la llave deja de servir
 

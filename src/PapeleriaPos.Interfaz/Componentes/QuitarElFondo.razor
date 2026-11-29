@@ -1,0 +1,509 @@
+@* «Quitar fondo» (docs/propuestas/quitar-fondo.md y quitar-fondo-interfaz.md): la ventanita que se abre desde el panel de herramientas
+   (Ctrl+Alt+H, F) con la imagen copiada. Abre con la foto ya procesándose y el cursor en «Copiar»: lo de todos los días es Enter. Todo
+   con el teclado: Alt+B, Alt+Z, Alt+T y Alt+O el fondo; + y − el borde; Alt+S la orilla; Alt+M el tamaño (con una medida, las flechas
+   mueven el recorte, Alt+↑/↓ lo agrandan o achican e Inicio lo regresa); Alt+C las copias; Ctrl+O abre en Word; Esc cierra. Las teclas
+   las atrapa fondo.js y llegan a TeclaAsync, para que el navegador no haga lo suyo con ellas. *@
+@using System.Globalization
+@using PapeleriaPos.Nucleo.Imagenes
+@implements IAsyncDisposable
+@inject IQuitarElFondo Fondo
+@inject ModuloFondo Js
+
+<div class="jn qf" role="dialog" aria-labelledby="qf-titulo">
+    <header class="jn-cabeza">
+        <h1 id="qf-titulo">Quitar fondo</h1>
+        <span id="qf-info">@Info</span>
+    </header>
+    <div class="jn-cuerpo qf-cuerpo">
+        <figure class="qf-foto">
+            <figcaption>Antes</figcaption>
+            <div class="qf-marco"><img id="qf-antes" alt="La foto como llegó" src="@Trabajo.Antes" /></div>
+        </figure>
+        <figure class="qf-foto">
+            <figcaption>Después</figcaption>
+            <div class="@(_ajustes.Fondo == FondoNuevo.Transparente && _vista is not null ? "qf-marco qf-cuadros" : "qf-marco")" aria-live="polite">
+                @if (_vista is not null)
+                {
+                    var (w, h, escala) = Lienzo;
+                    <div class="qf-lienzo" style="@Px("width", w) @Px("height", h)">
+                        <img id="qf-despues" alt="La foto sin fondo" src="@_vista" />
+                        @if (_recorte is { } r && _ajustes.MedidaElegida is not null)
+                        {
+                            <div class="qf-recorte" id="qf-recorte" aria-hidden="true"
+                                 style="@Px("left", r.X * escala) @Px("top", r.Y * escala) @Px("width", r.Ancho * escala) @Px("height", r.Alto * escala)"></div>
+                        }
+                    </div>
+                }
+                else
+                {
+                    <img alt="" src="@Trabajo.Antes" class="qf-tenue" />
+                    @if (Trabajo.Estado == EstadoDelFondo.Trabajando)
+                    {
+                        <div class="qf-trabajando" id="qf-trabajando">Quitando el fondo…</div>
+                    }
+                }
+            </div>
+        </figure>
+        <div class="qf-controles">
+            <div class="qf-fila">
+                <div class="jn-et">Fondo</div>
+                <div>
+                    <div class="jn-segmento qf-segmento" role="group" aria-label="Fondo">
+                        @foreach (var (fondo, texto, tecla, muestra) in Fondos)
+                        {
+                            <button type="button" id="@($"qf-fondo-{fondo.ToString().ToLowerInvariant()}")" aria-pressed="@(_ajustes.Fondo == fondo ? "true" : "false")"
+                                    @onclick="() => CambiarFondoAsync(fondo)">
+                                @if (muestra is not null)
+                                {
+                                    <span class="qf-muestra" style="@muestra"></span>
+                                }
+                                @texto <kbd>@tecla</kbd>
+                            </button>
+                        }
+                    </div>
+                    @if (_ajustes.Fondo == FondoNuevo.Otro)
+                    {
+                        <div class="qf-otros" role="group" aria-label="Otros colores">
+                            @for (var i = 0; i < AjustesDeQuitarFondo.OtrosColores.Count; i++)
+                            {
+                                var color = AjustesDeQuitarFondo.OtrosColores[i];
+                                <button type="button" id="@($"qf-otro-{i}")" aria-label="@($"Color {color}")" aria-pressed="@(string.Equals(_ajustes.OtroColor, color, StringComparison.OrdinalIgnoreCase) ? "true" : "false")"
+                                        style="@($"background:{color}")" @onclick="() => CambiarAsync(_ajustes with { OtroColor = color })"></button>
+                            }
+                        </div>
+                    }
+                </div>
+            </div>
+            <div class="qf-fila">
+                <div class="jn-et">Borde</div>
+                <div class="qf-paso">
+                    <button type="button" class="jn-boton" id="qf-menos" aria-label="Comer orilla" @onclick="() => CambiarAsync(_ajustes.ConBorde(_ajustes.Borde - 1))">− <kbd>−</kbd></button>
+                    <output id="qf-borde" aria-label="Borde">@TextoDelBorde</output>
+                    <button type="button" class="jn-boton" id="qf-mas" aria-label="Dejar más orilla" @onclick="() => CambiarAsync(_ajustes.ConBorde(_ajustes.Borde + 1))">+ <kbd>+</kbd></button>
+                </div>
+            </div>
+            <div class="qf-fila">
+                <div class="jn-et">Orilla</div>
+                <div class="jn-linea">
+                    <select id="qf-orilla" aria-label="Orilla" value="@(_ajustes.OrillaSuave ? "suave" : "dura")" @onchange="AlCambiarLaOrilla">
+                        <option value="suave">Suave (pelo)</option>
+                        <option value="dura">Dura (ropa lisa)</option>
+                    </select>
+                    <kbd>Alt+S</kbd>
+                </div>
+            </div>
+            <div class="qf-fila">
+                <div class="jn-et">Tamaño</div>
+                <div class="jn-linea">
+                    <select id="qf-medida" aria-label="Tamaño" value="@(_ajustes.MedidaElegida?.Nombre ?? FotoEntera)" @onchange="AlCambiarLaMedidaAsync">
+                        <option value="@FotoEntera">Foto entera (@MedidaDeDocumento.Cm(TrabajoDeFondo.AltoEnWord) cm de alto)</option>
+                        @foreach (var m in _ajustes.Medidas)
+                        {
+                            <option value="@m.Nombre">@m.Texto</option>
+                        }
+                        <option value="@EditarMedidas">Editar medidas…</option>
+                    </select>
+                    <kbd>Alt+M</kbd>
+                </div>
+            </div>
+            <div class="qf-fila">
+                <div class="jn-et">Copias</div>
+                <div class="jn-linea">
+                    <input id="qf-copias" class="jn-chico" inputmode="numeric" autocomplete="off" aria-label="Copias" value="@_ajustes.Copias" @oninput="AlEscribirLasCopiasAsync" />
+                    <kbd>Alt+C</kbd>
+                </div>
+            </div>
+            @if (_ajustes.MedidaElegida is not null)
+            {
+                <p class="jn-ayuda" id="qf-ayuda-recorte"><kbd>←</kbd><kbd>→</kbd><kbd>↑</kbd><kbd>↓</kbd> mover el recorte · <kbd>Alt</kbd>+<kbd>↑</kbd><kbd>↓</kbd> agrandar o achicar · <kbd>Inicio</kbd> como estaba</p>
+            }
+            else
+            {
+                <p class="jn-ayuda">«−» quita el pedazo de pared que quedó; «+» regresa pelo u oreja que se comió.</p>
+            }
+            @if (_editando)
+            {
+                <div class="qf-editar" id="qf-editar" role="group" aria-label="Editar medidas">
+                    <p class="jn-ayuda">Nombre, ancho y alto en cm. Para quitar una, borra su nombre. Enter guarda, Esc cancela.</p>
+                    @for (var i = 0; i < _borrador.Count; i++)
+                    {
+                        var j = i;
+                        <div class="jn-linea">
+                            <input id="@($"qf-m-nombre-{j}")" aria-label="@($"Nombre de la medida {j + 1}")" placeholder="Nombre" value="@_borrador[j].Nombre" @oninput="e => Escribir(j, e, (r, v) => r with { Nombre = v })" />
+                            <input id="@($"qf-m-ancho-{j}")" class="jn-chico" inputmode="decimal" aria-label="@($"Ancho de la medida {j + 1}")" placeholder="Ancho" value="@_borrador[j].Ancho" @oninput="e => Escribir(j, e, (r, v) => r with { Ancho = v })" />
+                            ×
+                            <input id="@($"qf-m-alto-{j}")" class="jn-chico" inputmode="decimal" aria-label="@($"Alto de la medida {j + 1}")" placeholder="Alto" value="@_borrador[j].Alto" @oninput="e => Escribir(j, e, (r, v) => r with { Alto = v })" /> cm
+                        </div>
+                    }
+                    @if (_problemaDeMedidas is { } problema)
+                    {
+                        <div class="jn-aviso jn-rojo" id="qf-problema-medidas" role="alert">@problema</div>
+                    }
+                    <div class="jn-linea">
+                        <button type="button" class="jn-boton jn-primario" id="qf-guardar-medidas" @onclick="GuardarMedidasAsync">Guardar medidas <kbd>Enter</kbd></button>
+                        <button type="button" class="jn-boton" id="qf-cancelar-medidas" @onclick="CancelarMedidasAsync">Cancelar <kbd>Esc</kbd></button>
+                    </div>
+                </div>
+            }
+            @foreach (var (texto, rojo, id) in Avisos)
+            {
+                <div id="@id" class="@(rojo ? "jn-aviso jn-rojo" : "jn-aviso")" role="alert">@texto</div>
+            }
+        </div>
+    </div>
+    <footer class="jn-pie">
+        <button type="button" class="jn-boton jn-primario" id="qf-copiar" disabled="@(!Listo)" @onclick="CopiarAsync">@TextoDeCopiar <kbd>Enter</kbd></button>
+        <button type="button" class="jn-boton" id="qf-abrir" disabled="@(!Listo || !Fondo.HayWord)" title="@(Fondo.HayWord ? null : "No encontré Word en esta PC")" @onclick="AbrirEnWordAsync">Abrir en Word <kbd>Ctrl+O</kbd></button>
+        <span class="jn-espacio"></span>
+        <button type="button" class="jn-boton" id="qf-cerrar" @onclick="Cerrar">Cerrar <kbd>Esc</kbd></button>
+    </footer>
+</div>
+
+@code {
+    private const string FotoEntera = "", EditarMedidas = "\u0001editar";
+
+    /// <summary>El marco del «Después» (fondo.css, .qf-marco).</summary>
+    private const double MarcoAncho = 230, MarcoAlto = 290;
+
+    /// <summary>Con menos de esto, la foto a esa medida se verá borrosa (lo mismo que en juntar imágenes).</summary>
+    private const double PuntosMinimos = 150;
+
+    private static readonly (FondoNuevo Fondo, string Texto, string Tecla, string? Muestra)[] Fondos =
+    [
+        (FondoNuevo.Blanco, "Blanco", "Alt+B", "background:#fff"),
+        (FondoNuevo.Azul, "Azul", "Alt+Z", $"background:{AjustesDeQuitarFondo.ColorAzul}"),
+        (FondoNuevo.Transparente, "Transparente", "Alt+T", "background:repeating-conic-gradient(#ccc 0 25%,#fff 0 50%) 0/6px 6px"),
+        (FondoNuevo.Otro, "Otro", "Alt+O", null),
+    ];
+
+    private sealed record Renglon(string Nombre, string Ancho, string Alto);
+
+    private AjustesDeQuitarFondo _ajustes = new();
+    private string? _vista;
+    private Recorte? _recorte;
+    private int _pedido;
+    private bool _ocupada;
+    private bool _editando;
+    private List<Renglon> _borrador = [];
+    private string? _problemaDeMedidas;
+    private DotNetObjectReference<QuitarElFondo>? _referencia;
+
+    private TrabajoDeFondo Trabajo => Fondo.Trabajo;
+
+    private bool Listo => Trabajo.Estado == EstadoDelFondo.Listo && _vista is not null && !_ocupada && !_editando
+        && (_ajustes.MedidaElegida is null || _recorte is not null);
+
+    /// <summary>Lo de la última vez que se pintó: lo que las pruebas leen.</summary>
+    internal AjustesDeQuitarFondo Ajustes => _ajustes;
+
+    internal string? VistaActual => _vista;
+
+    internal Recorte? RecorteActual => _recorte;
+
+    internal bool Editando => _editando;
+
+    private string Info => Trabajo.Estado switch
+    {
+        EstadoDelFondo.Trabajando => $"{Trabajo.AnchoPx} × {Trabajo.AltoPx} · trabajando…",
+        _ when Trabajo.Tardo is { } t => $"{Trabajo.AnchoPx} × {Trabajo.AltoPx} · listo en {t.TotalSeconds:0.0} s",
+        _ => $"{Trabajo.AnchoPx} × {Trabajo.AltoPx}",
+    };
+
+    private IEnumerable<(string Texto, bool Rojo, string Id)> Avisos
+    {
+        get
+        {
+            if (Trabajo.Estado == EstadoDelFondo.SinPersona)
+                yield return ("No encontré a una persona en esta foto. Copia otra en WhatsApp y vuelve a abrir el panel.", false, "qf-aviso");
+            if (Trabajo.Estado == EstadoDelFondo.NoSePudo)
+                yield return ("No se pudo cargar la herramienta de fondo. Quedó anotado en el registro de la caja.", true, "qf-aviso");
+            if (Trabajo.Estado != EstadoDelFondo.Listo)
+                yield break;
+            if (_ajustes.MedidaElegida is { } m && _recorte is { } r && RecorteDeDocumento.PuntosPorPulgada(r, m) < PuntosMinimos)
+                yield return ($"A {MedidaDeDocumento.Cm(m.Alto)} cm se verá borrosa ({r.Alto:0} px de alto): la foto es chica para esa medida.", false, "qf-borrosa");
+            if (_ajustes.Copias > 1)
+            {
+                var (w, h) = _recorte is { } rr ? (rr.Ancho, rr.Alto) : (Trabajo.AnchoPx, Trabajo.AltoPx);
+                var (porRenglon, hojas) = TrabajoDeFondo.Acomodo((int)Math.Round(w), (int)Math.Round(h), _ajustes);
+                if (porRenglon > 0)
+                    yield return ($"{_ajustes.Copias} copias: {porRenglon} por renglón, {(hojas == 1 ? "1 hoja" : $"{hojas} hojas")}, con líneas de corte.", false, "qf-copias-aviso");
+            }
+        }
+    }
+
+    private string TextoDeCopiar => _ajustes.Copias > 1 ? $"Copiar las {_ajustes.Copias} para Word" : "Copiar para Word";
+
+    private string TextoDelBorde => _ajustes.Borde switch
+    {
+        > 0 => $"+{_ajustes.Borde}",
+        < 0 => $"−{-_ajustes.Borde}",
+        _ => "0",
+    };
+
+    /// <summary>El tamaño de la foto en el marco, y su escala (pantalla entre píxeles de la foto).</summary>
+    private (double Ancho, double Alto, double Escala) Lienzo
+    {
+        get
+        {
+            var escala = Math.Min(MarcoAncho / Trabajo.AnchoPx, MarcoAlto / Trabajo.AltoPx);
+            return (Trabajo.AnchoPx * escala, Trabajo.AltoPx * escala, escala);
+        }
+    }
+
+    private static string Px(string propiedad, double valor) => string.Create(CultureInfo.InvariantCulture, $"{propiedad}:{valor:0.#}px;");
+
+    protected override void OnInitialized()
+    {
+        _ajustes = Fondo.Ajustes;
+        _ = AlTerminarAsync();
+    }
+
+    /// <summary>Cuando el modelo contesta: se arma la vista (y el recorte, si hay medida) y Copiar se prende.</summary>
+    private async Task AlTerminarAsync()
+    {
+        await Trabajo.Listo;
+        await InvokeAsync(async () =>
+        {
+            PonerElRecorte();
+            await VerAsync();
+            StateHasChanged();
+            await EnfocarAsync("#qf-copiar");
+        });
+    }
+
+    protected override async Task OnAfterRenderAsync(bool primera)
+    {
+        if (!primera)
+            return;
+        _referencia = DotNetObjectReference.Create(this);
+        try
+        {
+            await Js.PrepararAsync(_referencia);
+            await Js.EnfocarAsync("#qf-copiar");
+        }
+        catch (JSDisconnectedException)
+        {
+        }
+    }
+
+    /// <summary>Lo que fondo.js deja pasar: <paramref name="donde"/> es «boton», «lista», «campo» o vacío.</summary>
+    [JSInvokable]
+    public async Task TeclaAsync(string tecla, bool alt, bool ctrl, string? donde)
+    {
+        if (_editando)
+        {
+            if (tecla == "Escape")
+                await CancelarMedidasAsync();
+            else if (tecla == "Enter" && donde is not ("boton" or "lista"))
+                await GuardarMedidasAsync();
+            return;
+        }
+        var letra = tecla.ToLowerInvariant();
+        if (alt && !ctrl)
+        {
+            switch (letra)
+            {
+                case "b": await CambiarFondoAsync(FondoNuevo.Blanco); return;
+                case "z": await CambiarFondoAsync(FondoNuevo.Azul); return;
+                case "t": await CambiarFondoAsync(FondoNuevo.Transparente); return;
+                case "o": await CambiarFondoAsync(FondoNuevo.Otro); return;
+                case "s": await CambiarAsync(_ajustes with { OrillaSuave = !_ajustes.OrillaSuave }); return;
+                case "m": await EnfocarAsync("#qf-medida"); return;
+                case "c": await EnfocarAsync("#qf-copias"); return;
+                case "arrowup": Escalar(1.05); return;
+                case "arrowdown": Escalar(1 / 1.05); return;
+            }
+        }
+        if (ctrl && !alt && letra == "o")
+        {
+            await AbrirEnWordAsync();
+            return;
+        }
+        if (tecla == "Escape")
+        {
+            Cerrar();
+            return;
+        }
+        if (donde is "lista" or "campo")
+        {
+            if (tecla == "Enter" && donde == "campo")
+                await CopiarAsync();
+            return;
+        }
+        if (tecla is "+" or "-" or "−" && !alt && !ctrl)
+        {
+            await CambiarAsync(_ajustes.ConBorde(_ajustes.Borde + (tecla == "+" ? 1 : -1)));
+            return;
+        }
+        if (_recorte is { } r && !alt && !ctrl)
+        {
+            var paso = r.Ancho * 0.03;
+            switch (tecla)
+            {
+                case "ArrowLeft": _recorte = r.Mover(-paso, 0); StateHasChanged(); return;
+                case "ArrowRight": _recorte = r.Mover(paso, 0); StateHasChanged(); return;
+                case "ArrowUp": _recorte = r.Mover(0, -paso); StateHasChanged(); return;
+                case "ArrowDown": _recorte = r.Mover(0, paso); StateHasChanged(); return;
+                case "Home":
+                    _recorte = null;
+                    PonerElRecorte();
+                    StateHasChanged();
+                    return;
+            }
+        }
+        // Enter copia desde cualquier lugar, salvo en un botón (hace lo suyo).
+        if (tecla == "Enter" && donde != "boton")
+            await CopiarAsync();
+    }
+
+    private void Escalar(double factor)
+    {
+        if (_recorte is { } r && _ajustes.MedidaElegida is not null)
+        {
+            _recorte = r.Escalar(factor);
+            StateHasChanged();
+        }
+    }
+
+    private void PonerElRecorte()
+    {
+        if (_ajustes.MedidaElegida is { } m && _recorte is null)
+            _recorte = Trabajo.RecorteInicial(m);
+        else if (_ajustes.MedidaElegida is null)
+            _recorte = null;
+    }
+
+    private async Task CambiarFondoAsync(FondoNuevo fondo)
+    {
+        await CambiarAsync(_ajustes with { Fondo = fondo });
+        if (fondo == FondoNuevo.Otro)
+            await EnfocarAsync("#qf-otro-0");
+    }
+
+    private async Task AlCambiarLaOrilla(ChangeEventArgs e) => await CambiarAsync(_ajustes with { OrillaSuave = (string?)e.Value != "dura" });
+
+    private async Task AlCambiarLaMedidaAsync(ChangeEventArgs e)
+    {
+        var valor = e.Value?.ToString() ?? FotoEntera;
+        if (valor == EditarMedidas)
+        {
+            _editando = true;
+            _problemaDeMedidas = null;
+            _borrador = _ajustes.Medidas.Select(m => new Renglon(m.Nombre, MedidaDeDocumento.Cm(m.Ancho), MedidaDeDocumento.Cm(m.Alto)))
+                .Append(new Renglon("", "", "")).ToList();
+            StateHasChanged();
+            await EnfocarAsync("#qf-m-nombre-0");
+            return;
+        }
+        _recorte = null;
+        _ajustes = _ajustes with { Medida = valor == FotoEntera ? null : valor };
+        PonerElRecorte();
+        StateHasChanged();
+    }
+
+    private async Task AlEscribirLasCopiasAsync(ChangeEventArgs e)
+    {
+        if (int.TryParse(e.Value?.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var n))
+            await CambiarAsync(_ajustes.ConCopias(n));
+    }
+
+    private async Task GuardarMedidasAsync()
+    {
+        var medidas = new List<MedidaDeDocumento>();
+        foreach (var r in _borrador.Where(r => !string.IsNullOrWhiteSpace(r.Nombre)))
+        {
+            var m = new MedidaDeDocumento(r.Nombre.Trim(), Numero(r.Ancho), Numero(r.Alto));
+            if (!m.EsValida)
+            {
+                _problemaDeMedidas = $"«{m.Nombre}»: el ancho va de 0.5 a 20 cm y el alto de 0.5 a 25.";
+                StateHasChanged();
+                return;
+            }
+            if (medidas.Any(x => string.Equals(x.Nombre, m.Nombre, StringComparison.OrdinalIgnoreCase)))
+            {
+                _problemaDeMedidas = $"Hay dos medidas que se llaman «{m.Nombre}».";
+                StateHasChanged();
+                return;
+            }
+            medidas.Add(m);
+        }
+        _editando = false;
+        _recorte = null;
+        _ajustes = _ajustes with { Medidas = medidas, Medida = medidas.Any(m => m.Nombre == _ajustes.Medida) ? _ajustes.Medida : null };
+        PonerElRecorte();
+        StateHasChanged();
+        await EnfocarAsync("#qf-medida");
+    }
+
+    private void Escribir(int renglon, ChangeEventArgs e, Func<Renglon, string, Renglon> cambio) =>
+        _borrador[renglon] = cambio(_borrador[renglon], e.Value?.ToString() ?? string.Empty);
+
+    private async Task CancelarMedidasAsync()
+    {
+        _editando = false;
+        StateHasChanged();
+        await EnfocarAsync("#qf-medida");
+    }
+
+    private static double Numero(string texto) =>
+        double.TryParse(texto.Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out var n) ? n : 0;
+
+    private async Task CambiarAsync(AjustesDeQuitarFondo ajustes)
+    {
+        if (ajustes == _ajustes)
+            return;
+        _ajustes = ajustes;
+        await VerAsync();
+        StateHasChanged();
+    }
+
+    /// <summary>Arma la vista aparte (unos milisegundos); si mientras tanto se pidió otra, gana la última.</summary>
+    private async Task VerAsync()
+    {
+        if (Trabajo.Estado != EstadoDelFondo.Listo)
+        {
+            _vista = null;
+            return;
+        }
+        var pedido = ++_pedido;
+        var ajustes = _ajustes;
+        var vista = await Task.Run(() => Trabajo.Vista(ajustes));
+        if (pedido == _pedido)
+            _vista = vista;
+    }
+
+    private async Task CopiarAsync()
+    {
+        if (!Listo)
+            return;
+        _ocupada = true;
+        await Fondo.CopiarAsync(_ajustes, _ajustes.MedidaElegida is null ? null : _recorte);
+    }
+
+    private async Task AbrirEnWordAsync()
+    {
+        if (!Listo || !Fondo.HayWord)
+            return;
+        _ocupada = true;
+        await Fondo.AbrirEnWordAsync(_ajustes, _ajustes.MedidaElegida is null ? null : _recorte);
+    }
+
+    private void Cerrar() => Fondo.Cerrar();
+
+    private async Task EnfocarAsync(string selector)
+    {
+        try
+        {
+            await Js.EnfocarAsync(selector);
+        }
+        catch (JSDisconnectedException)
+        {
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        _referencia?.Dispose();
+        await Task.CompletedTask;
+    }
+}
