@@ -176,8 +176,9 @@ public class AcomodoDeImagenesTests
     {
         var a = AcomodoDeImagenes.Acomodar([new(2000, 1000)], Carta, ModoDelTamano.PorHoja, 1, 0.3, girar: false)!;
         Assert.False(a.Piezas[0].Girada);
-        Assert.Equal(Carta.AnchoUtil, a.Piezas[0].Ancho, 6);
-        Assert.Equal(Carta.AnchoUtil / 2, a.Piezas[0].Alto, 6);
+        // Lo ancho, menos la holgura para el redondeo de Word.
+        Assert.Equal(Carta.AnchoUtil - AcomodoDeImagenes.HolguraALoAncho, a.Piezas[0].Ancho, 6);
+        Assert.Equal(a.Piezas[0].Ancho / 2, a.Piezas[0].Alto, 6);
     }
 
     [Fact]
@@ -250,5 +251,24 @@ public class AcomodoDeImagenesTests
         Assert.Same(mios, mios.GuardarMargenes("   "));
         Assert.Equal(["Normal", "Estrecho"], cambiados.BorrarMargenes("Mío").MargenesGuardados.Select(m => m.Nombre));
         Assert.Null((ajustes with { MargenArriba = 4 }).MargenesElegidos);
+    }
+
+    [Fact]
+    public void Por_hoja_sin_cuadricula_que_quepa_es_como_un_numero_que_no_sirve()
+    {
+        // Un «8» por «0.8» de separación: 9 por hoja ya no caben.
+        Assert.Null(AcomodoDeImagenes.Acomodar(Iguales(9, 1000, 1500), Carta, ModoDelTamano.PorHoja, 9, 8, girar: true));
+        Assert.Null(AcomodoDeImagenes.Acomodar(Iguales(9, 1000, 1500), Carta, ModoDelTamano.EnHojas, 1, 8, true, hojaCompleta: true));
+    }
+
+    [Fact]
+    public void Dos_margenes_iguales_sale_elegido_el_ultimo_que_se_eligio_y_borrar_todos_regresa_los_de_fabrica()
+    {
+        var ajustes = new AjustesDeJuntarImagenes().GuardarMargenes("Oficina"); // mide igual que Normal
+        Assert.Equal("Oficina", ajustes.MargenesElegidos?.Nombre);
+        var normal = ajustes.ConMargenes(ajustes.MargenesGuardados[0]);
+        Assert.Equal("Normal", normal.MargenesElegidos?.Nombre);
+        var sinNinguno = ajustes.BorrarMargenes("Normal").BorrarMargenes("Estrecho").BorrarMargenes("Oficina");
+        Assert.Equal(["Normal", "Estrecho"], sinNinguno.MargenesGuardados.Select(m => m.Nombre));
     }
 }

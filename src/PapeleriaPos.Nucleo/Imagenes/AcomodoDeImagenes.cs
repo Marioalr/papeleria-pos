@@ -112,6 +112,7 @@ public static class AcomodoDeImagenes
     /// Acomoda las imágenes. <paramref name="valor"/> son cm en Alto y Ancho, y hojas en «En hojas» (se redondea; al menos 1). Sin
     /// imágenes o con un valor que no sirve (0, negativo), null.
     /// </summary>
+    /// <remarks>En «Por hoja» y hoja completa también null si con esa separación y márgenes no cabe ninguna cuadrícula.</remarks>
     /// <param name="girar">En «Por hoja» y en «En hojas» con hoja completa: girar las que así salen más grandes.</param>
     /// <param name="hojaCompleta">
     /// En «En hojas»: en vez de todas del mismo alto en renglones, se reparten parejas en las hojas y cada una ocupa lo más que puede de su
@@ -177,7 +178,13 @@ public static class AcomodoDeImagenes
     /// hojas (la que deja más área de imagen: 3 en una hoja vertical, por ejemplo, salen una abajo de otra o en dos columnas, según cómo
     /// sean). Cada una, lo más grande que deja su cuadro; en Word van en renglones como siempre.
     /// </summary>
-    private static Acomodo PorHoja(IReadOnlyList<ImagenPorAcomodar> imagenes, Hoja hoja, IReadOnlyList<int> grupos, double separacion, bool girar)
+    /// <summary>El espacio que Word deja entre dos imágenes en línea aunque la separación sea 0 (5 twips).</summary>
+    public const double EspacioDeWord = 5 * 2.54 / 1440;
+
+    /// <summary>Lo que se deja libre a lo ancho en «Por hoja», para el redondeo a twips de Word.</summary>
+    public const double HolguraALoAncho = 0.03;
+
+    private static Acomodo? PorHoja(IReadOnlyList<ImagenPorAcomodar> imagenes, Hoja hoja, IReadOnlyList<int> grupos, double separacion, bool girar)
     {
         var porHoja = grupos.Max();
         List<PiezaAcomodada>? mejor = null;
@@ -185,7 +192,10 @@ public static class AcomodoDeImagenes
         for (var columnas = 1; columnas <= porHoja; columnas++)
         {
             var renglones = (porHoja + columnas - 1) / columnas;
-            var anchoDelCuadro = (hoja.AnchoUtil - (columnas - 1) * separacion) / columnas;
+            // Entre imágenes Word deja al menos un espacio (5 twips, ver DocumentoParaWord) y redondea cada medida a twips: con un poco
+            // de holgura, un renglón que llena lo ancho no se parte.
+            var hueco = Math.Max(separacion, EspacioDeWord);
+            var anchoDelCuadro = (hoja.AnchoUtil - (columnas - 1) * hueco - HolguraALoAncho) / columnas;
             var altoDelCuadro = (hoja.AltoUtil - (renglones - 1) * separacion - renglones * HolguraPorRenglon) / renglones;
             if (anchoDelCuadro <= 0.1 || altoDelCuadro <= 0.1)
                 continue;
@@ -210,7 +220,7 @@ public static class AcomodoDeImagenes
                         var pxDeAncho = girada ? imagen.AltoPx : imagen.AnchoPx;
                         piezas.Add(new PiezaAcomodada(i, numeroHoja, (numeroHoja - 1) * renglones + r, x, y, ancho, alto, pxDeAncho / (ancho / 2.54), false, girada));
                         area += ancho * alto;
-                        x += ancho + separacion;
+                        x += ancho + hueco;
                         altoDelRenglon = Math.Max(altoDelRenglon, alto);
                     }
                     y += altoDelRenglon + separacion + HolguraPorRenglon;
@@ -219,7 +229,9 @@ public static class AcomodoDeImagenes
             if (area > mejorArea + 1e-9)
                 (mejor, mejorArea) = (piezas, area);
         }
-        mejor ??= [];
+        // Ninguna cuadrícula cabe (una separación de 8 cm por 0.8): como un número que no sirve.
+        if (mejor is not { Count: > 0 })
+            return null;
         // Los renglones, numerados seguidos (sin huecos), para Word.
         var numeros = mejor.Select(p => p.Renglon).Distinct().OrderBy(r => r).Select((r, k) => (r, k)).ToDictionary(t => t.r, t => t.k);
         mejor = mejor.Select(p => p with { Renglon = numeros[p.Renglon] }).ToList();

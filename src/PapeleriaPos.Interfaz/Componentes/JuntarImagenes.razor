@@ -85,6 +85,10 @@
                         {
                             <button type="button" class="jn-enlace" id="jn-borrar-margen" @onclick="() => BorrarMargenes(elegidos.Nombre)">Borrar «@elegidos.Nombre»</button>
                         }
+                        @if (_avisoDeMargenes is { } aviso)
+                        {
+                            <span class="jn-suave" id="jn-aviso-margenes" role="alert">@aviso</span>
+                        }
                     </div>
                 }
                 <div class="jn-linea">
@@ -237,6 +241,7 @@
     private int? _grande;
     private bool _verMargenes;
     private string _nombreDeMargenes = "";
+    private string? _avisoDeMargenes;
 
     /// <summary>En «Por hoja» con «Girar», cuántas se giran solas para salir más grandes.</summary>
     private int _giradas;
@@ -524,7 +529,14 @@
         var antes = _ajustes;
         _ajustes = _ajustes.GuardarMargenes(_nombreDeMargenes);
         if (!ReferenceEquals(antes, _ajustes))
+        {
+            _avisoDeMargenes = null;
             Juntar.Recordar(_ajustes);
+        }
+        else
+            _avisoDeMargenes = string.IsNullOrWhiteSpace(_nombreDeMargenes)
+                ? "Escribe un nombre para guardarlos"
+                : $"Ya hay {AjustesDeJuntarImagenes.MaximoDeMargenesGuardados} guardados: borra uno primero";
     }
 
     private void BorrarMargenes(string nombre)
@@ -663,7 +675,7 @@
             if (_orden.Count == 0)
                 return "No quedó ninguna imagen: Ctrl+Z para deshacer o Juntar más.";
             if (_acomodo is not { } a)
-                return "Escribe un número";
+                return LeerNumero(_texto) is null ? "Escribe un número" : "No caben así: revisa la separación y los márgenes";
             if (_ajustes.Modo == ModoDelTamano.PorHoja)
                 return $"{(_ajustes.PorHoja == 1 ? "Una por hoja, a hoja completa" : $"{_ajustes.PorHoja} por hoja, lo más grandes que caben")} · {Plural(a.Hojas, "hoja", "hojas")}"
                     + Giradas;

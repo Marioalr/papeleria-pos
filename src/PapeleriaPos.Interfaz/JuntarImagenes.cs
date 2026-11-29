@@ -257,7 +257,8 @@ public sealed class JuntaDeImagenes
     /// <summary>La ventanita se cerró sin copiar ni cancelar (con la × de la ventana): lo juntado se guarda un rato, como al copiar.</summary>
     public void Dejar(DateTimeOffset ahora)
     {
-        if (Estado == EstadoDeLaJunta.Juntadas)
+        // También si se había copiado y se volvió a abrir: los 15 minutos cuentan desde que se cerró.
+        if (Estado is EstadoDeLaJunta.Juntadas or EstadoDeLaJunta.Copiadas)
             UltimoMovimiento = ahora;
     }
 

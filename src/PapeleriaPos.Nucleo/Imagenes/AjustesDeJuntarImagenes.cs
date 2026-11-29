@@ -48,15 +48,25 @@ public sealed record AjustesDeJuntarImagenes
 
     public const int LargoDelNombre = 30;
 
-    /// <summary>Los guardados que son justo los de ahora (al décimo de milímetro), si hay.</summary>
+    /// <summary>El nombre de los últimos que se eligieron o guardaron: si dos guardados miden igual, sale elegido ese.</summary>
+    public string? NombreDeMargenes { get; init; }
+
+    /// <summary>Los guardados que son justo los de ahora (al décimo de milímetro), si hay; con dos iguales, el de <see cref="NombreDeMargenes"/>.</summary>
     [JsonIgnore]
-    public MargenesConNombre? MargenesElegidos => MargenesGuardados.FirstOrDefault(m =>
-        Igual(m.Arriba, MargenArriba) && Igual(m.Abajo, MargenAbajo) && Igual(m.Izquierda, MargenIzquierda) && Igual(m.Derecha, MargenDerecha));
+    public MargenesConNombre? MargenesElegidos
+    {
+        get
+        {
+            var iguales = MargenesGuardados.Where(m =>
+                Igual(m.Arriba, MargenArriba) && Igual(m.Abajo, MargenAbajo) && Igual(m.Izquierda, MargenIzquierda) && Igual(m.Derecha, MargenDerecha)).ToList();
+            return iguales.FirstOrDefault(m => m.Nombre == NombreDeMargenes) ?? iguales.FirstOrDefault();
+        }
+    }
 
     private static bool Igual(double a, double b) => Math.Abs(a - b) < 0.005;
 
     public AjustesDeJuntarImagenes ConMargenes(MargenesConNombre m) =>
-        this with { MargenArriba = m.Arriba, MargenAbajo = m.Abajo, MargenIzquierda = m.Izquierda, MargenDerecha = m.Derecha };
+        this with { MargenArriba = m.Arriba, MargenAbajo = m.Abajo, MargenIzquierda = m.Izquierda, MargenDerecha = m.Derecha, NombreDeMargenes = m.Nombre };
 
     /// <summary>Guarda los márgenes de ahora con <paramref name="nombre"/>; si ya hay uno con ese nombre, lo cambia. Sin nombre, nada.</summary>
     public AjustesDeJuntarImagenes GuardarMargenes(string? nombre)
@@ -75,11 +85,15 @@ public sealed record AjustesDeJuntarImagenes
             lista.Add(nuevo);
         else
             return this;
-        return this with { MargenesGuardados = lista };
+        return this with { MargenesGuardados = lista, NombreDeMargenes = limpio };
     }
 
-    public AjustesDeJuntarImagenes BorrarMargenes(string nombre) =>
-        this with { MargenesGuardados = MargenesGuardados.Where(m => !string.Equals(m.Nombre, nombre, StringComparison.CurrentCultureIgnoreCase)).ToList() };
+    /// <summary>Quita los de ese nombre. Si ya no queda ninguno, regresan los de fábrica (la lista nunca se queda vacía).</summary>
+    public AjustesDeJuntarImagenes BorrarMargenes(string nombre)
+    {
+        var quedan = MargenesGuardados.Where(m => !string.Equals(m.Nombre, nombre, StringComparison.CurrentCultureIgnoreCase)).ToList();
+        return this with { MargenesGuardados = quedan.Count > 0 ? quedan : MargenesDeFabrica };
+    }
 
     [JsonIgnore]
     public Hoja Hoja => Imagenes.Hoja.De(Tamano, Horizontal, MargenArriba, MargenAbajo, MargenIzquierda, MargenDerecha);

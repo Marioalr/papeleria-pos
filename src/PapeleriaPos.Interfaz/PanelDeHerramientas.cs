@@ -25,7 +25,11 @@ public static class HerramientasDelPanel
     /// <summary>El atajo, como se escribe en los avisos.</summary>
     public const string Atajo = "Ctrl+Alt+H";
 
-    public static IReadOnlyList<HerramientaDelPanel> Lista(EstadoDeLaJunta junta, int juntadas, LoCopiado copiado)
+    /// <param name="ventanitaAbierta">
+    /// La ventanita de juntar sigue abierta (minimizada o detrás): solo se ofrece regresar a ella, sin «empezar de nuevo», que borraría lo
+    /// que lleva.
+    /// </param>
+    public static IReadOnlyList<HerramientaDelPanel> Lista(EstadoDeLaJunta junta, int juntadas, LoCopiado copiado, bool ventanitaAbierta = false)
     {
         var lista = new List<HerramientaDelPanel>();
         switch (junta)
@@ -35,6 +39,9 @@ public static class HerramientasDelPanel
                     juntadas == 0 ? "No has copiado ninguna todavía" : "Abre la ventanita con el tamaño y la hoja"));
                 lista.Add(new(CancelarJunta, "Supr", "Cancelar la junta",
                     juntadas == 0 ? "Deja de juntar" : $"Se {(juntadas == 1 ? "borra la juntada" : $"borran las {juntadas} juntadas")}", Peligro: true));
+                break;
+            case EstadoDeLaJunta.Juntadas or EstadoDeLaJunta.Copiadas when juntadas > 0 && ventanitaAbierta:
+                lista.Add(new(VerJuntadas, "V", $"Regresar a las juntadas · {Cuantas(juntadas)}", "La ventanita minimizada, como la dejaste"));
                 break;
             case EstadoDeLaJunta.Juntadas or EstadoDeLaJunta.Copiadas when juntadas > 0:
                 lista.Add(new(VerJuntadas, "V", $"Ver las juntadas · {Cuantas(juntadas)}", "La ventanita de hace un rato, para copiarlas otra vez"));

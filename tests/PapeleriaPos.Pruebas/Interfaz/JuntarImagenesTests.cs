@@ -363,4 +363,26 @@ public class JuntarImagenesTests
         Assert.DoesNotContain(a.Ventanita.Ajustes.MargenesGuardados, m => m.Nombre == "Credencial");
         Assert.Equal(2, a.Juntadas.Pedidos.Count);
     }
+
+    [Fact]
+    public async Task Por_hoja_que_no_cabe_lo_dice_y_no_copia()
+    {
+        await using var a = await AbrirAsync(new JuntadasDePrueba(Enumerable.Range(0, 9).Select(_ => (1080, 2340)).ToArray()) { Ajustes = new AjustesDeJuntarImagenes { Separacion = 8 } });
+        await a.TeclaAsync("p", alt: true);
+        await a.Pantalla.EscribirAsync("jn-num", "9");
+        Assert.Equal("No caben así: revisa la separación y los márgenes", a.Ventanita.Resultado);
+        await a.TeclaAsync("Enter");
+        Assert.Empty(a.Juntadas.Pedidos);
+    }
+
+    [Fact]
+    public async Task Guardar_margenes_sin_nombre_avisa()
+    {
+        await using var a = await AbrirAsync(Capturas(2));
+        await a.Pantalla.OprimirAsync(await a.Pantalla.PorIdAsync("jn-cambiar-margenes"));
+        await a.Pantalla.EscribirAsync("jn-nombre-margenes", "  ");
+        await a.Pantalla.OprimirAsync(await a.Pantalla.PorIdAsync("jn-guardar-margen"));
+        Assert.Equal("Escribe un nombre para guardarlos", (await a.Pantalla.PorIdAsync("jn-aviso-margenes")).Texto);
+        Assert.Empty(a.Juntadas.Pedidos);
+    }
 }

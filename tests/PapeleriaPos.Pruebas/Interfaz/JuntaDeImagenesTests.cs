@@ -130,4 +130,17 @@ public class JuntaDeImagenesTests
         picts = Regex.Matches(junta.ParaWord([new ImagenOrdenada(0, 0)], ajustes with { Girar = false }, conHoja: true, Ahora)!, @"\\picw(\d+)\\pich(\d+)");
         Assert.Equal(("800", "400"), (picts[0].Groups[1].Value, picts[0].Groups[2].Value));
     }
+
+    [Fact]
+    public void Cerrar_la_ventanita_despues_de_copiar_vuelve_a_contar_los_15_minutos()
+    {
+        var junta = new JuntaDeImagenes(new AjustesDeJuntarImagenes());
+        junta.Empezar(Ahora);
+        junta.Agregar(ImagenesDePrueba.Foto(400, 800), Ahora);
+        Assert.True(junta.Terminar(Ahora));
+        Assert.NotNull(junta.ParaWord([new ImagenOrdenada(0, 0)], new AjustesDeJuntarImagenes(), false, Ahora));
+        // Se volvió a abrir y se dejó minimizada media hora: al cerrarla, cuentan desde ahí.
+        junta.Dejar(Ahora.AddMinutes(30));
+        Assert.False(junta.Vencida(Ahora.AddMinutes(31)));
+    }
 }

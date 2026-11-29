@@ -80,6 +80,9 @@ internal sealed class JuntarImagenesDeWindows : IJuntarImagenes, IDisposable
 
     public int Juntadas => _junta.Imagenes.Count;
 
+    /// <summary>La ventanita sigue abierta (minimizada o detrás): el panel solo ofrece regresar a ella.</summary>
+    public bool VentanitaAbierta => _ventanita is not null;
+
     /// <summary>Un aviso en el contador (lo usan las otras herramientas: «Listo: pega en Word»).</summary>
     public void Avisar(ContadorDeImagenes.Color color, string titulo, string sub, byte[]? miniatura = null, TimeSpan? dura = null)
     {
@@ -89,6 +92,8 @@ internal sealed class JuntarImagenesDeWindows : IJuntarImagenes, IDisposable
         {
             if (_junta.Estado == EstadoDeLaJunta.Juntando)
                 Juntando(destello: false);
+            else if (_ventanita is { WindowState: WindowState.Minimized })
+                Esperan();
             else
                 Contador().Esconder();
         };
@@ -239,10 +244,8 @@ internal sealed class JuntarImagenesDeWindows : IJuntarImagenes, IDisposable
                 AbrirVentanita();
                 break;
             case EstadoDeLaJunta.Juntadas or EstadoDeLaJunta.Copiadas:
-                // Minimizada (Alt+M, el botón de la ventana): regresa como estaba.
-                if (_ventanita!.WindowState == WindowState.Minimized)
-                    _ventanita.WindowState = WindowState.Normal;
-                _ventanita.Activate();
+                // Minimizada (Alt+M, el botón de la ventana): regresa como estaba, con el teclado en ella.
+                _ventanita!.Traer();
                 break;
             default:
                 Empezar();
@@ -252,6 +255,8 @@ internal sealed class JuntarImagenesDeWindows : IJuntarImagenes, IDisposable
 
     private void Empezar()
     {
+        // Por si acaso: una ventanita de lo de antes no se queda abierta con las imágenes nuevas.
+        CerrarVentanita();
         Borrar();
         _junta.Empezar(DateTimeOffset.Now);
         EmpezarAEscuchar();
@@ -338,12 +343,7 @@ internal sealed class JuntarImagenesDeWindows : IJuntarImagenes, IDisposable
             if (_ventanita != esta)
                 return;
             if (esta.WindowState == WindowState.Minimized)
-            {
-                var n = _junta.Imagenes.Count;
-                Contador().Mostrar(ContadorDeImagenes.Color.Azul, $"{Cuantas(n)} {(n == 1 ? "espera" : "esperan")} en Juntar",
-                    $"Clic aquí o {HerramientasDelPanel.Atajo} para volver");
-                Contador().AlVencerse = null;
-            }
+                Esperan();
             else
                 Contador().Esconder();
         };
@@ -357,6 +357,15 @@ internal sealed class JuntarImagenesDeWindows : IJuntarImagenes, IDisposable
             _junta.Dejar(DateTimeOffset.Now);
         };
         esta.Show();
+    }
+
+    /// <summary>Con la ventanita minimizada: el contador dice cuántas esperan y cómo regresar.</summary>
+    private void Esperan()
+    {
+        var n = _junta.Imagenes.Count;
+        Contador().Mostrar(ContadorDeImagenes.Color.Azul, $"{Cuantas(n)} {(n == 1 ? "espera" : "esperan")} en Juntar",
+            $"Clic aquí o {HerramientasDelPanel.Atajo} y V para volver");
+        Contador().AlVencerse = null;
     }
 
     /// <summary>
