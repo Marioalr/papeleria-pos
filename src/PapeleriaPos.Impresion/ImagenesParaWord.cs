@@ -118,6 +118,18 @@ public static class ImagenesJuntadas
         return jpeg.ToArray();
     }
 
+    /// <summary>Solo el pedazo <paramref name="parte"/> de la imagen, en PNG (sin perder nada).</summary>
+    public static ImagenJuntada Recortar(ImagenJuntada imagen, RectanguloPx parte)
+    {
+        using var leida = SKBitmap.Decode(imagen.Datos) ?? throw new InvalidOperationException("La imagen ya no se pudo leer.");
+        using var pedazo = new SKBitmap();
+        if (!leida.ExtractSubset(pedazo, new SKRectI(parte.X, parte.Y, parte.X + parte.Ancho, parte.Y + parte.Alto)))
+            return imagen;
+        using var png = SKImage.FromBitmap(pedazo).Encode(SKEncodedImageFormat.Png, 100);
+        var bytes = png.ToArray();
+        return new ImagenJuntada(bytes, FormatoDeImagen.Png, parte.Ancho, parte.Alto, imagen.Huella);
+    }
+
     /// <summary>A lo más este alto (o ancho) se busca el recorte de una captura: los umbrales están pensados para eso y es rápido.</summary>
     public const int LadoParaElRecorte = 1200;
 
@@ -229,10 +241,18 @@ public static class DocumentoParaWord
                     rtf.Append(CultureInfo.InvariantCulture, $@"{{\fs2\expndtw{ensanchado} }}");
                 var pieza = renglon[i];
                 var imagen = imagenes[pieza.Indice];
+                var recorte = recortes?[pieza.Indice] is { } r0 && r0.RecortaAlgo(imagen.AnchoPx, imagen.AltoPx) ? r0 : (RectanguloPx?)null;
+                // Word no deja una imagen de más de 22 pulgadas, aunque casi todo esté recortado: si la completa pasaría de eso, va solo un
+                // pedazo alrededor de lo que se ve (lo que cabe), y de ahí se recorta lo demás.
+                if (recorte is { } grande && DentroDelTope(imagen, grande, pieza) is { } parte)
+                {
+                    imagen = ImagenesJuntadas.Recortar(imagen, parte);
+                    recorte = new RectanguloPx(grande.X - parte.X, grande.Y - parte.Y, grande.Ancho, grande.Alto);
+                }
                 if (lineasDeCorte)
                     rtf.Append(@"{\chbrdr\brdrs\brdrw5\brdrcf1 ");
                 rtf.Append(imagen.Formato == FormatoDeImagen.Png ? @"{\pict\pngblip" : @"{\pict\jpegblip");
-                if (recortes?[pieza.Indice] is { } r && r.RecortaAlgo(imagen.AnchoPx, imagen.AltoPx))
+                if (recorte is { } r && r.RecortaAlgo(imagen.AnchoPx, imagen.AltoPx))
                 {
                     // Lo recortado se mide en twips del tamaño completo: cm por píxel de lo que se deja.
                     double sx = pieza.Ancho / r.Ancho, sy = pieza.Alto / r.Alto;
@@ -258,6 +278,28 @@ public static class DocumentoParaWord
 
     /// <summary>RTF es texto de un byte por letra: así va al portapapeles y al archivo.</summary>
     public static byte[] Bytes(string rtf) => Encoding.ASCII.GetBytes(rtf);
+
+    /// <summary>Lo más grande que Word deja una imagen: 22 pulgadas, en twips.</summary>
+    public const int TopeDeWord = 22 * 1440;
+
+    /// <summary>
+    /// Si con el recorte <paramref name="r"/> la imagen completa pasaría de <see cref="TopeDeWord"/>: el pedazo de ella que sí cabe, con lo que
+    /// se ve al centro. Null si cabe completa.
+    /// </summary>
+    internal static RectanguloPx? DentroDelTope(ImagenJuntada imagen, RectanguloPx r, PiezaAcomodada pieza)
+    {
+        double twPorPxX = pieza.Ancho * TwipsPorCm / r.Ancho, twPorPxY = pieza.Alto * TwipsPorCm / r.Alto;
+        // Un poco abajo del tope, por el redondeo.
+        int caben(double twPorPx, int total) => Math.Min(total, (int)Math.Floor((TopeDeWord - 40) / twPorPx));
+        int anchoQueCabe = caben(twPorPxX, imagen.AnchoPx), altoQueCabe = caben(twPorPxY, imagen.AltoPx);
+        if (anchoQueCabe >= imagen.AnchoPx && altoQueCabe >= imagen.AltoPx)
+            return null;
+        anchoQueCabe = Math.Max(anchoQueCabe, r.Ancho);
+        altoQueCabe = Math.Max(altoQueCabe, r.Alto);
+        int x = Math.Clamp(r.X - (anchoQueCabe - r.Ancho) / 2, 0, imagen.AnchoPx - anchoQueCabe);
+        int y = Math.Clamp(r.Y - (altoQueCabe - r.Alto) / 2, 0, imagen.AltoPx - altoQueCabe);
+        return new RectanguloPx(x, y, anchoQueCabe, altoQueCabe);
+    }
 
     internal static int Tw(double cm) => (int)Math.Round(cm * TwipsPorCm, MidpointRounding.AwayFromZero);
 

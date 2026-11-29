@@ -441,6 +441,14 @@ public class JuntarImagenesTests
         var recorte = await a.Pantalla.PorIdAsync("jn-recorte");
         Assert.Contains("top:20.83%", recorte.Atributos["style"]?.ToString());
         Assert.Contains("se quitan barras de arriba, fondo alrededor (X para dejarla completa)", await a.Pantalla.TextoAsync());
+        // X ahí mismo: se ve de una vez que va completa, y otra X la recorta otra vez.
+        await a.TeclaAsync("x");
+        Assert.True(a.Ventanita.Orden[0].SinRecorte);
+        Assert.Contains("va completa (X para recortarla)", await a.Pantalla.TextoAsync());
+        await a.TeclaAsync("X");
+        Assert.False(a.Ventanita.Orden[0].SinRecorte);
+        await a.TeclaAsync(" ");
+        Assert.DoesNotContain("jn-recorte", (await a.Pantalla.LeerAsync()).Elementos.Select(e => e.Id));
     }
 
     [Fact]

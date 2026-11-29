@@ -366,6 +366,9 @@
         {
             if (tecla is "Escape" or " ")
                 _grande = null;
+            // En «Capturas», X también ahí: se ve de una vez cómo queda.
+            else if (tecla is "x" or "X" && !alt && !ctrl && Juntar.SonCapturas)
+                AlternarRecorte();
             StateHasChanged();
             return;
         }

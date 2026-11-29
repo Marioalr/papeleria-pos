@@ -185,4 +185,20 @@ public class JuntaDeImagenesTests
         Assert.Null(junta.Vista(0).Recorte);
         Assert.DoesNotContain(@"\piccrop", junta.ParaWord([new ImagenOrdenada(0, 0)], junta.Ajustes, false, Ahora));
     }
+
+    [Fact]
+    public void Despues_de_borrar_un_recorte_de_lo_de_antes_no_queda_en_lo_nuevo()
+    {
+        var junta = new JuntaDeImagenes(new AjustesDeJuntarImagenes());
+        junta.Empezar(Ahora, capturas: true);
+        junta.Agregar(CapturasDePrueba.Captura(CapturasDePrueba.Caso.VisorDePdf).Jpeg, Ahora);
+        Assert.NotNull(junta.Recorte(0));
+        junta.Borrar();
+        // Lo que pidiera una tarea vieja ya no encuentra imagen (ni truena).
+        Assert.Null(junta.Recorte(0));
+        junta.Empezar(Ahora, capturas: true);
+        junta.Agregar(CapturasDePrueba.Captura(CapturasDePrueba.Caso.Chat).Jpeg, Ahora);
+        Assert.Contains("barras de abajo", junta.Recorte(0)!.Resumen);
+        Assert.InRange(junta.Recorte(0)!.Rectangulo.Y, 660, 720);
+    }
 }

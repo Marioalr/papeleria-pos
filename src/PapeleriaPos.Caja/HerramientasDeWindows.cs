@@ -84,18 +84,15 @@ internal sealed class HerramientasDeWindows : IDisposable
         if (imagen is not null && QuitarFondo.Ver(imagen) is { } vista)
         {
             (miniatura, ancho, alto) = vista;
-            // Una captura de celular: la miniatura enseña de una vez lo que dejaría el recorte (docs/propuestas/recorte-de-capturas.md).
-            if (CapturasDePantalla.PareceCaptura(ancho, alto) && ImagenesJuntadas.Preparar(imagen) is { } juntada)
-            {
+            if (CapturasDePantalla.PareceCaptura(ancho, alto))
                 copiado = LoCopiado.Captura;
-                if (ImagenesJuntadas.RecorteDeCaptura(juntada) is { } recorte)
-                    miniatura = ImagenesJuntadas.Miniatura(juntada, FotoSinFondo.LadoDeLaVista, marcar: recorte.Rectangulo);
-            }
         }
         else if (imagen is not null)
             copiado = LoCopiado.Otro;
         var lista = HerramientasDelPanel.Lista(_juntar.Estado, _juntar.Juntadas, copiado, _juntar.VentanitaAbierta, _juntar.SonCapturas);
-        _panel = new PanelDeHerramientas(lista, HerramientasDelPanel.ElegidaAlAbrir(lista, _ultima, copiado), HerramientasDelPanel.TextoDelPortapapeles(copiado, ancho, alto), miniatura);
+        var panel = _panel = new PanelDeHerramientas(lista, HerramientasDelPanel.ElegidaAlAbrir(lista, _ultima, copiado), HerramientasDelPanel.TextoDelPortapapeles(copiado, ancho, alto), miniatura);
+        if (copiado == LoCopiado.Captura && imagen is not null)
+            _ = MiniaturaDelRecorteAsync(panel, imagen);
         _panel.Closed += (_, _) =>
         {
             var escogida = _panel?.Escogida;
@@ -103,6 +100,27 @@ internal sealed class HerramientasDeWindows : IDisposable
             Hacer(escogida, imagen, antes, copiado);
         };
         _panel.Show();
+    }
+
+    /// <summary>
+    /// Una captura copiada: la miniatura del panel enseña lo que dejaría el recorte (docs/propuestas/recorte-de-capturas.md). Se calcula
+    /// aparte (unas décimas de segundo) y llega cuando esté, si el panel sigue abierto.
+    /// </summary>
+    private async Task MiniaturaDelRecorteAsync(PanelDeHerramientas panel, byte[] imagen)
+    {
+        try
+        {
+            var jpeg = await Task.Run(() =>
+                ImagenesJuntadas.Preparar(imagen) is { } juntada && ImagenesJuntadas.RecorteDeCaptura(juntada) is { } recorte
+                    ? ImagenesJuntadas.Miniatura(juntada, 240, marcar: recorte.Rectangulo)
+                    : null);
+            if (jpeg is not null && _panel == panel)
+                panel.PonerMiniatura(jpeg);
+        }
+        catch (InvalidOperationException ex)
+        {
+            _registro.Anotar($"Capturas: no se pudo enseñar el recorte en el panel ({ex.Message}).");
+        }
     }
 
     private void Hacer(HerramientaDelPanel? herramienta, byte[]? imagen, IntPtr antes, LoCopiado copiado)
