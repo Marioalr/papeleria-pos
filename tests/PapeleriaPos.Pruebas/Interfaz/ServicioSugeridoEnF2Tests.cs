@@ -60,7 +60,10 @@ public sealed class ServicioSugeridoEnF2Tests(ServicioConVariasImpresoras servic
         await p.EscribirAsync("imp-servicio-cobrado", "10");
         await p.TeclaAsync("imp-servicio-cobrado", "Enter");
 
-        // De vuelta en las tarjetas: marcada, elegida y a $10.
+        // De vuelta en las tarjetas, con el cursor en la suya (revisión del PR #242: se perdía): marcada, elegida y a $10.
+        var pagina = (PaginaQueContesta)servicios.GetRequiredService<Microsoft.JSInterop.IJSRuntime>();
+        await CajaConVariasImpresoras.EsperarAsync(() => Task.FromResult(pagina.Llamadas.Any(l => l.Funcion == "enfocar" && Equals(l.Argumentos?[0], $"#{tarjeta}"))),
+            "el cursor en su tarjeta");
         await CajaConVariasImpresoras.EsperarAsync(async () => (await cliente.ImpresionesPorCobrarAsync(caja.SucursalId, sesion.UsuarioId))
             .Single(t => t.Id == curp.Id).Servicio is { CobradoCentavos: 1000 }, "la CURP marcada");
         await p.EsperarAsync(t => !t.Contains("Qué servicio"), "las tarjetas otra vez");
@@ -73,9 +76,12 @@ public sealed class ServicioSugeridoEnF2Tests(ServicioConVariasImpresoras servic
         await p.TeclaAsync(tarjeta, "S");
         await p.EsperarElementoAsync("imp-servicio-quitar");
         Assert.Equal("10", (await p.PorIdAsync("imp-servicio-cobrado")).Valor);
+        var antesDeQuitar = pagina.Llamadas.Count;
         await p.OprimirAsync(await p.PorIdAsync("imp-servicio-quitar"));
         await CajaConVariasImpresoras.EsperarAsync(async () => (await cliente.ImpresionesPorCobrarAsync(caja.SucursalId, sesion.UsuarioId))
             .Single(t => t.Id == curp.Id).Servicio is null, "el servicio quitado");
+        await CajaConVariasImpresoras.EsperarAsync(() => Task.FromResult(pagina.Llamadas.Skip(antesDeQuitar)
+            .Any(l => l.Funcion == "enfocar" && Equals(l.Argumentos?[0], $"#{tarjeta}"))), "el cursor en su tarjeta al quitarlo");
         // Esc en el cuadro regresa sin guardar.
         await p.EsperarElementoAsync(tarjeta);
         await p.TeclaAsync(tarjeta, "s");

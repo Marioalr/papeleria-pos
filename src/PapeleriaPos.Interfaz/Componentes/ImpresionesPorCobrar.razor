@@ -1071,10 +1071,15 @@ else
 
     private async Task CerrarServicioAsync()
     {
-        var primera = _servicio?.Impresiones.FirstOrDefault();
+        var primera = _servicio?.Impresiones.FirstOrDefault()?.Id;
         (_servicio, _error) = (null, null);
-        // El cursor vuelve a su tarjeta.
-        if (primera is not null && _visibles.SelectMany(l => l.Trabajos).FirstOrDefault(t => t.DelModulo?.Id == primera.Id) is { } tarjeta)
+        await VolverALaTarjetaAsync(primera);
+    }
+
+    /// <summary>El cursor vuelve a la tarjeta de esa impresión (si sigue en la lista), para seguir con el teclado.</summary>
+    private async Task VolverALaTarjetaAsync(Guid? impresion)
+    {
+        if (impresion is { } id && _visibles.SelectMany(l => l.Trabajos).FirstOrDefault(t => t.DelModulo?.Id == id) is { } tarjeta)
         {
             StateHasChanged();
             await Task.Yield();
@@ -1134,12 +1139,14 @@ else
     /// <summary>Vuelve a las tarjetas con lo de ahora. Si alguna ya estaba en el ticket, el ticket se pone al día (su precio cambió).</summary>
     private async Task TerminarServicioAsync(List<Guid> ids)
     {
-        _servicio = null;
+        // La primera se toma antes de soltar el cuadro (revisión del PR #242: el cursor se perdía al guardar o quitar el servicio).
+        var primera = ids.Count > 0 ? ids[0] : (Guid?)null;
+        (_servicio, _error) = (null, null);
         await CargarAsync();
         if (ids.Any(EnElTicket.Contains))
             await AgregarAsync();
         else
-            await CerrarServicioAsync();
+            await VolverALaTarjetaAsync(primera);
     }
 
     // ── Cobrar solo lo que salió ─────────────────────────────────────────────
