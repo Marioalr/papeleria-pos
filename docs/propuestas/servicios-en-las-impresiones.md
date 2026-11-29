@@ -5,19 +5,22 @@
 > preguntando cuánto se cobró. Antes de eso hay que decidir **cómo se manejan los servicios**: un producto «Servicio» causa roces (el
 > cliente pregunta qué es), uno por servicio no alcanza para los variados, y un contador de tiempo es conflictivo.
 >
-> **Ya hecho en este PR** (no cambia el cobro): el reconocedor, y en F2 la sugerencia en la tarjeta («¿CURP?»). Lo demás espera a las
-> decisiones del final.
+> **Decidido por el dueño (2026-11-28):** «vamos a dejar todo exactamente como ahora»: el ticket dice «Impresiones», los cortes
+> reportan impresiones y el inventario (y eleventa) mueve impresiones. Lo que se agrega es **marcar una impresión como servicio** (lo de
+> esta propuesta), solo para medir. En unos meses se analizan los datos: cuántos servicios ajenos a los trámites del Estado se hicieron,
+> cuánto se cobraron y cómo eran sus documentos; y, junto, el concentrado de lo que ya tenía Control Print, ahora cargado en el POS. Con
+> eso se decide si conviene un producto o un servicio, cuándo, y cómo descontar cartuchos y consumibles. **Hecho en este PR:**
+> [lo que ya está](#lo-que-ya-está-2026-11-28).
 
 ## En corto
 
-- **Recomiendo «la impresión con su servicio»:** el servicio no es un producto aparte. Se marca sobre la tarjeta de F2, con lo que se
-  cobró en total, y el POS separa por dentro cuánto fue impresión y cuánto servicio.
-- **En el ticket, lo que el cliente entiende.** Los servicios que el cliente pidió por su nombre (CURP, recibo de CFE, acta) salen con
-  su nombre. Los variados (una cita, una actualización, una transcripción) salen dentro de «Impresiones», como hoy. Nadie pregunta
-  «¿qué es el servicio?», y aun así los reportes lo saben.
+- **La impresión con su servicio:** el servicio no es un producto aparte. Se marca sobre la tarjeta de F2, con lo que se cobró en
+  total, y se guarda cuánto costaba imprimirla.
+- **Todo sigue como ahora** (el dueño): el ticket, el corte y eleventa dicen «Impresiones», con lo que se cobró. El servicio solo queda
+  anotado, para el Excel de Reportes › Impresiones por período.
 - **Sin tiempo por ahora** (el dueño, 2026-11-28: «descarta el temporizador por ahora»): ni contador ni minutos medidos.
-- **La lista de servicios sale del catálogo:** los productos de tipo servicio del departamento «Impresión y servicio» (ya están CURP,
-  RECIBO, ACTA, CITA D, SCAN y SERVICIOS). Agregar uno es dar de alta un producto, sin código.
+- **La lista de servicios:** los que se reconocen por el nombre (con el precio de su producto si lo tiene: CURP, RECIBO, ACTA) y
+  «Otro servicio», con una nota.
 
 ## Lo que dicen los datos
 
@@ -59,39 +62,43 @@ departamentos del 24 de octubre):
 | Un contador del tiempo del empleado | Se cobra por minuto | Hay que acordarse de iniciarlo y pararlo; con dos clientes a la vez no cuadra; y el cliente no paga por minutos |
 | **La impresión con su servicio (la recomendada)** | Se marca sobre la tarjeta de F2, con lo que se cobró | Nada nuevo que dar de alta para los variados. El ticket dice lo que el cliente entiende |
 
-## Cómo funcionaría (lo recomendado)
+## Cómo funciona
 
 ### En F2
 
 1. La tarjeta que parece servicio sale con su sugerencia: **«¿CURP?»**, «¿Recibo de CFE?»… (ya hecho). No se marca sola.
 2. Con el cursor en una tarjeta, **S** (o el botón «Servicio») abre un cuadro chico, como el del motivo de «No vendida»:
-   - **¿Qué servicio?** Una lista con los servicios del catálogo. Si había sugerencia, ya viene elegida. Al final va **«Otro servicio»**,
+   - **¿Qué servicio?** Los que se reconocen por el nombre. Si había sugerencia, ya viene elegida. Al final va **«Otro servicio»**,
      con una nota corta opcional («registro de cita», «transcripción»), que se puede dejar vacía.
    - **¿Cuánto se cobró?** En total, con la impresión incluida. Viene con el precio del producto (CURP $10, recibo $15); en «Otro»
      viene vacío y se escribe.
    - Enter guarda y la deja elegida; Esc cancela. Todo con el teclado.
-3. La tarjeta queda con **«CURP · $10»** en lugar del precio de la impresión, y se cobra como siempre (Enter en F2 y F12).
+3. La tarjeta queda con su servicio («CURP») y lo que se cobró en lugar del precio de la impresión, y se cobra como siempre (Enter en
+   F2 y F12), en «Impresiones».
 4. **Varias impresiones, un servicio** (la CURP y su acta para el mismo trámite, o un documento de tres archivos): se eligen juntas y
    se marcan una vez; el precio es del grupo.
 
-### En el ticket
+### En el ticket, el corte y eleventa: como ahora
 
-| Servicio | Sale como | Por qué |
-|---|---|---|
-| Los que el cliente pidió por su nombre y tienen producto (CURP, RECIBO, ACTA) | «CURP · 1 hoja» $10 | El cliente lo pidió así; no hay pregunta |
-| «Otro servicio» y los que no tienen producto | Dentro de «Impresiones», sumado | Como hoy: el cliente pidió «que le imprimieran» y eso dice el ticket |
+El dueño (2026-11-28) decidió no cambiar nada de eso: todo va en «Impresiones», con lo que se cobró por el servicio (repartido entre sus
+impresiones, en proporción a su precio de impresión). A eleventa va como IMP, como hoy. Así no hay roces con el método de ahora ni
+preguntas del cliente.
 
-Por dentro, cada impresión guarda su servicio, lo que se cobró y su precio de impresión. Así:
+Por dentro, cada servicio guarda qué fue, su nota, lo que se cobró, lo que costaba imprimirlo, lo que sugería F2 y quién lo marcó; y cada
+impresión, su servicio y su precio de impresión. Con eso, en unos meses, el Excel de Impresiones por período dice:
 
-- **Los reportes** de impresiones separan «impresión» y «servicio» por día y por tipo: cuántas CURP, cuánto dejó «Otro servicio» por
-  encima de la tinta y el papel, con su margen. Se ve el margen cercano al 99 % de los documentos.
-- **La utilidad no cambia de lugar:** el costo sigue siendo el de la impresión (tinta, papel, luz), y lo demás es servicio.
+- **«Servicios»:** cada servicio marcado, con sus páginas, caras, color, lo que se cobró, lo que costaba imprimirlo, lo que se cobró de
+  más («Por el servicio»), el costo (con el permiso), los documentos, la PC, quién atendió y si ya se cobró.
+- **«Servicios por tipo»:** cuántos de cada uno y cuánto sumaron.
+- **«Servicios reconocidos»:** lo que se reconoce por el nombre (marcado o no), del POS y del historial de Control Print, cada uno aparte.
 
-### Con eleventa (el piloto)
+### El historial de Control Print, en el POS
 
-- **CURP, RECIBO, ACTA:** van con su producto, a su precio (una pieza por servicio). Si se cobró otro precio, va como hoy van las
-  impresiones: la cantidad es el monto entre el precio (a granel).
-- **Los demás:** dentro de IMP, como hoy.
+`importar-historial-control-print --base pos.db [--carpeta <recopilación>]` trae a la base del POS los trabajos de una recopilación de
+Control Print (`recopilar-control-print`; la del 2026-11-20 tiene 3,475, del 26 de septiembre al 20 de noviembre). Van a una tabla aparte
+(`HistorialControlPrint`): nunca salen en F2 ni se cobran, y Control Print no se toca. Se puede correr otra vez con una recopilación más
+nueva: lo que ya estaba se pone al día. En los días en que el POS y Control Print miraban la misma cola, una impresión puede estar en los
+dos: por eso el Excel los da aparte.
 
 ### El tiempo: descartado por ahora
 
@@ -104,19 +111,24 @@ minutos sin que nadie oprima nada (de la primera hoja a la última, y la duraci�
 - **Ninguna se marca sola**, ni siquiera con la sugerencia.
 - La CURP del panel de los trámites (`/curp`) sigue igual: ya se cobra con su producto y su copia incluida no sale en F2.
 
-## Decisiones para el dueño (con lo que recomiendo)
+## Lo que se decidió
 
-1. **¿La impresión con su servicio, sin producto «Servicio» en el ticket?** Recomiendo que sí.
-2. **¿Qué sale en el ticket?** Recomiendo: con su nombre los que tienen producto (CURP, RECIBO, ACTA); los demás, dentro de
-   «Impresiones». Otra opción: siempre con su nombre («Servicio: transcripción»).
-3. **«¿Cuánto se cobró?»:** recomiendo el total, con la impresión incluida (lo que dice el empleado al cliente). La otra opción es
-   escribir solo lo de más.
-4. **¿Y si se cobró menos que la impresión?** Recomiendo dejarlo (es un servicio, el empleado decide) y que el reporte lo enseñe. No
-   lleva autorización.
-5. **La lista de servicios:** recomiendo los productos de tipo servicio del departamento «Impresión y servicio», más «Otro servicio».
-6. **La tecla:** recomiendo **S** en la tarjeta. Falta revisar que la vista grande no mande esa letra a la barra para buscar.
-7. **Las sugerencias que faltan:** la constancia del SAT, la vigencia del IMSS y las citas se reconocen, pero no tienen producto
-   («CITA D» no se sabe si es esta cita). Recomiendo sugerirlas igual; al marcarlas, el precio queda vacío hasta que tengan producto.
+- **El dueño (2026-11-28):** todo como ahora (ticket, corte, inventario y eleventa en «Impresiones»); marcar como servicio para medir;
+  el concentrado con lo de Control Print; el temporizador, descartado por ahora.
+- **El dueño (2026-11-29), sobre lo que se cobra al marcarlo:** «se queda como está, para no cambiar cómo se trabaja hasta ahora, pero
+  también se mide para el futuro». Al marcar un servicio, su impresión se cobra con lo que se escribió en «¿Cuánto se cobró?» (en la línea
+  «Impresiones», como siempre), y además se guarda para medir.
+- **Decidido sin el dueño, por revisar** (lo recomendado):
+  1. «¿Cuánto se cobró?» es el total, con la impresión incluida (lo que el empleado le dice al cliente).
+  2. Se puede cobrar menos que la impresión (es un servicio, el empleado decide); el Excel lo enseña. No lleva autorización: cualquier
+     cajero marca, como «no vendida».
+  3. La lista: los reconocidos y «Otro servicio». Que salga de los productos del catálogo queda para cuando se decida si son productos.
+  4. La tecla: **S** en la tarjeta (o el botón «Servicio» para las elegidas). Falta verlo en la caja de Windows, también en la vista grande.
+  5. Se sugieren también la constancia del SAT, la vigencia del IMSS y las citas, sin precio (no tienen producto).
+  6. Varias impresiones en un servicio: S con varias elegidas las junta. Marcar una que ya estaba en otro servicio quita ese otro
+     completo. Ya cobrado, no se cambia.
+  7. Lo que no se marca: las de Control Print (solo se leen) y las «Copias o celular» del contador (cambian mientras cuenta).
+  8. Marcada, «no vendida», «solo lo que salió» y «lo cotizado» piden quitar antes el servicio.
 
 **Pospuesto (el dueño, 2026-11-28):** borrar la miniatura de una CURP o un acta reconocida. Va en una sección propia sobre los
 datos de los clientes, de alcance más grande.
@@ -126,7 +138,11 @@ datos de los clientes, de alcance más grande.
 - `ServiciosReconocidos` (en el módulo): reconoce por el nombre del documento la CURP, el recibo de CFE, el acta de nacimiento, la
   constancia del SAT, la vigencia del IMSS y las citas. No reconoce nada con más de 5 caras ni lo de un trámite del POS («T-0042 ·
   CURP»).
-- **F2:** la tarjeta lleva el chip «¿CURP?» (morado claro) y se encuentra buscando «curp» o «recibo de cfe» en la vista grande. No la
-  elige ni cambia su precio.
-- **Lo que falta, después de las decisiones:** el cuadro de «Servicio» en F2, guardar el servicio en la impresión (migración),
-  el ticket, eleventa, el reporte y el celular (la misma sugerencia en `ImpresionPorCobrarDto`, cuando la app la pida).
+- **F2:** la sugerencia («¿CURP?», morado claro) y, marcada, el nombre del servicio (morado). Con el cursor en una tarjeta, **S** abre el
+  cuadro: qué servicio (ya viene el sugerido), «¿Cuánto se cobró?» (con el precio del producto, si hay) y una nota. Enter guarda, Esc
+  regresa; «Quitar el servicio» si ya tenía. Si alguna ya estaba en el ticket, el ticket se pone al día.
+- **El servicio:** `ServiciosDeImpresion` (migración `ServiciosDeImpresion`), `POST …/impresiones/servicio`,
+  `POST …/impresiones/servicio/{id}/quitar` y `GET …/impresiones/servicios` (las opciones).
+- **El concentrado:** el historial de Control Print (`importar-historial-control-print`) y las tres hojas del Excel.
+- **Lo que falta:** que el celular (PR #241) lea el servicio de cada impresión, la sección de los datos de los clientes (las miniaturas)
+  y, en unos meses, el análisis.

@@ -422,7 +422,8 @@ correcto») y «un papel por defecto en configuración, ese papel se elige si no
   cambia el papel y su precio se vuelve a calcular: el precio por hoja, el margen del papel y la tinta de ese tipo, con la tinta que se
   midió de cada página y los costos de su impresora. Las copias y las tarjetas del contador, con su tinta estimada. La impresión dice en
   su nota «Papel cambiado en F2 (antes: Carta · Cartulina)». Esc regresa sin cambiar nada. Si ya estaba en el ticket, el ticket se pone
-  al día. No se cambia lo cotizado, lo de «solo lo que salió» ni lo ya cobrado.
+  al día. No se cambia lo cotizado, lo de «solo lo que salió», lo ya cobrado ni lo marcado como servicio (su precio es lo que se cobró
+  por el servicio: hay que quitarlo antes, con S).
 - **Doble clic en una tarjeta de F2** la agrega al ticket (con las demás que estén elegidas), como Enter.
 - **Elegir el producto de un papel** (la misma tabla, sin un departamento de papel): «Elegir» pone el cursor en el cuadro para buscar;
   Enter elige el primero que encontró y Esc cancela.
@@ -562,8 +563,9 @@ Print ([analizarlos](#analizarlos)).
   Saber si fue el celular (IPP) queda para después de probarlo en la tienda.
 - **Documentos comunes (CURP, recibo de luz):** «Servicios» ya cobra la CURP con su trámite (#152). El detector serviría para lo que
   el cliente trae hecho: reconocerlo por el nombre o el texto y sugerir el cargo, sin guardar sus datos ni su miniatura.
-  **Empezado el 2026-11-28:** F2 sugiere el servicio por el nombre («¿CURP?», `ServiciosReconocidos`); cómo se marca y se cobra, en la
-  [propuesta](propuestas/servicios-en-las-impresiones.md), por decidir.
+  **Hecho el 2026-11-28, para medir:** F2 sugiere el servicio por el nombre («¿CURP?») y con S se marca cualquier impresión como
+  servicio, con lo que se cobró. Se sigue cobrando en «Impresiones» (el dueño: todo como ahora); el Excel de Impresiones por período
+  trae los servicios y lo reconocido, también del historial de Control Print. [Propuesta](propuestas/servicios-en-las-impresiones.md).
 - **Pedidos:** lo impreso desde un pedido lleva su folio («P-0123 · …»), se liga solo y no guarda miniatura.
 - **El precio de cada impresora:** la L5590 gasta menos tinta; el mismo documento sale al precio que dan sus costos y sus márgenes
   ([decisión 2](#decisiones-para-el-dueño-control-print), del dueño).

@@ -3218,6 +3218,13 @@ cambiar el cobro: el reconocedor y la sugerencia en F2 («¿CURP?»). **Por deci
 recomendada: la impresión con su servicio, sin producto «Servicio» en el ticket). Descartado por ahora: el temporizador (el dueño). Pospuesto:
 borrar la miniatura de lo reconocido, para una sección propia de los datos de los clientes.
 
+**Decidido por el dueño (2026-11-28): todo como ahora y medir.** El ticket, los cortes, el inventario y eleventa siguen diciendo
+«Impresiones»; se agrega marcar una impresión como servicio en F2 (S, con lo que se cobró y una nota) y el concentrado: el Excel de
+Impresiones por período trae los servicios marcados, por tipo, y lo que se reconoce por el nombre, también del historial de Control Print
+(`importar-historial-control-print`). En unos meses se analiza si conviene un producto o un servicio y cómo descontar los consumibles. Lo
+que se decidió sin él (lo cobrado es el total, se puede cobrar menos, la tecla S, varias en un servicio), por revisar, en la
+[propuesta](propuestas/servicios-en-las-impresiones.md#lo-que-se-decidió).
+
 ### 2026-11-28: las impresiones por cobrar en el celular
 
 Encargo de la app Android (0.5.6, el botón «↖ Impresiones», apagado): el celular lee lo que falta cobrar (sin costos) y lo lleva al cotizar,

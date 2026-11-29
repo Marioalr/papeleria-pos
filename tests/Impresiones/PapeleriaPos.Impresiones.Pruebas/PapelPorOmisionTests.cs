@@ -131,4 +131,29 @@ public sealed class PapelPorOmisionTests : IAsyncLifetime
         Assert.Equal(("Cartulina", 4), (cambiadas.TipoPapel, cambiadas.Caras));
         Assert.True(cambiadas.CostoPapelCentavos > copias.CostoPapelCentavos);
     }
+
+    /// <summary>S y P en F2 (al juntar con el #242): con un servicio marcado, el papel no se cambia (borraría lo que se cobró por el servicio).</summary>
+    [Fact]
+    public async Task Con_un_servicio_marcado_no_se_cambia_el_papel()
+    {
+        var caja = _base.Pos.NuevaCaja("CAJA1");
+        var ahora = _base.Pos.Hora.Ahora.UtcDateTime;
+        var medido = new TrabajoMedidoDto(Guid.NewGuid(), caja.Id, null, "CAJA1", "WF-6590", 7, "curp.pdf", "cajero", ahora, EstadoTrabajo.Impreso,
+            new AjustesTrabajoDto("Standard", "Plain", "NorthAmericaLetter", 215.9, 279.4, false, false, 1, 1, true),
+            [new CoberturaPaginaDto(0, 0, 0, 0.05, 0.05, 93.5, false)], true, null, null, ahora.AddSeconds(-20));
+        TrabajoImpresion trabajo;
+        await using (var db = _base.Contexto())
+            trabajo = await _base.Registro(db).RegistrarAsync(medido);
+        await using (var db = _base.Contexto())
+            await new Datos.RegistroServiciosDeImpresion(db, _base.Pos).MarcarAsync(PosDePrueba.Sucursal,
+                new SolicitudServicioImpresion(Guid.NewGuid(), [trabajo.Id], "curp", null, 1000));
+        await using (var db = _base.Contexto())
+        {
+            var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                _base.Registro(db).CambiarPapelAsync(trabajo.Id, new SolicitudPapelImpresion(Guid.NewGuid(), "Carta", "Cartulina")));
+            Assert.Equal(TrabajoImpresion.ConServicio, ex.Message);
+        }
+        await using (var db = _base.Contexto())
+            Assert.Equal(1000, (await db.Set<TrabajoImpresion>().SingleAsync(t => t.Id == trabajo.Id)).PrecioCentavos);
+    }
 }

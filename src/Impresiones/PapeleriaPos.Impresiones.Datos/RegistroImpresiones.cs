@@ -173,7 +173,7 @@ public sealed class RegistroImpresiones(DbContext db, IPosParaImpresiones pos)
                     PrecioCentavos = t.PrecioCentavos, PrecioCompletoCentavos = t.PrecioCompletoCentavos, DetalleJson = t.DetalleJson, Cobro = t.Cobro,
                     VentaId = t.VentaId, CobroUtc = t.CobroUtc, MotivoNoVendida = t.MotivoNoVendida, NotaNoVendida = t.NotaNoVendida, MarcoId = t.MarcoId,
                     CotizacionId = t.CotizacionId, PrecioCotizadoCentavos = t.PrecioCotizadoCentavos, PrecioImpresoCentavos = t.PrecioImpresoCentavos,
-                    CobraLoCotizado = t.CobraLoCotizado,
+                    CobraLoCotizado = t.CobraLoCotizado, ServicioId = t.ServicioId, PrecioSinServicioCentavos = t.PrecioSinServicioCentavos,
                     Miniatura = t.Miniatura != null ? Array.Empty<byte>() : null,
                 }).ToListAsync(ct);
 
@@ -189,10 +189,12 @@ public sealed class RegistroImpresiones(DbContext db, IPosParaImpresiones pos)
     public async Task<(int Cuantos, long Firma)> CuantosPorCobrarAsync(Guid sucursalId, CancellationToken ct = default)
     {
         var porCobrar = await Trabajos.AsNoTracking().Where(t => t.SucursalId == sucursalId && t.Cobro == EstadoCobroImpresion.PorCobrar)
-            .Select(t => new { t.Id, t.PrecioCentavos, t.CarasContadas }).ToListAsync(ct);
+            .Select(t => new { t.Id, t.PrecioCentavos, t.CarasContadas, t.ServicioId }).ToListAsync(ct);
         var firma = 17L;
+        // Con su servicio (2026-11-28): marcarla o quitarlo cambia la firma aunque el precio quede igual.
         foreach (var t in porCobrar.OrderBy(t => t.Id))
-            firma = unchecked(firma * 31 + t.Id.GetHashCode() * 7 + t.PrecioCentavos.GetHashCode() * 3 + (t.CarasContadas ?? -1));
+            firma = unchecked(firma * 31 + t.Id.GetHashCode() * 7 + t.PrecioCentavos.GetHashCode() * 3 + (t.CarasContadas ?? -1)
+                + (t.ServicioId?.GetHashCode() ?? 0) * 5);
         return (porCobrar.Count, firma);
     }
 
@@ -253,6 +255,9 @@ public sealed class RegistroImpresiones(DbContext db, IPosParaImpresiones pos)
             throw new InvalidOperationException("Se cotizó antes de imprimirla: se cobra lo cotizado o lo que salió, con su papel.");
         if (trabajo.PrecioCompletoCentavos is not null)
             throw new InvalidOperationException("Ya se cobra solo lo que salió: márcala de nuevo desde el principio si el papel era otro.");
+        // Con un servicio marcado, su precio es lo que se cobró por el servicio: cambiar el papel lo borraría (al juntar con el #242).
+        if (trabajo.ServicioId is not null)
+            throw new InvalidOperationException(TrabajoImpresion.ConServicio);
         var impresoras = new ServicioImpresora(db, pos);
         var impresora = trabajo.ImpresoraId is { } id ? await impresoras.PorIdAsync(id, ct) : null;
         var costos = impresora is null ? await CostosAsync(trabajo.SucursalId, ct) : await impresoras.CostosAsync(impresora, ct: ct);

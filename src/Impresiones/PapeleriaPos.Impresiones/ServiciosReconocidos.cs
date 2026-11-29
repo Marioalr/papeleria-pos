@@ -53,7 +53,15 @@ public static class ServiciosReconocidos
         (Curp, Regla($@"{Palabra("curp")}|^{CurpEscrita}(\.pdf|$| \([0-9]+\))"), Regla("cfdi|factura")),
     ];
 
-    public static IReadOnlyList<ServicioReconocido> Todos { get; } = [.. Reglas.Select(r => r.Servicio)];
+    /// <summary>Para elegir en F2, del más común al menos (con los datos de Control Print); las reglas van en otro orden.</summary>
+    public static IReadOnlyList<ServicioReconocido> Todos { get; } = [Curp, ReciboCfe, ActaNacimiento, ConstanciaSat, VigenciaImss, Cita];
+
+    /// <summary>Lo que no se reconoce por el nombre (una cita, una actualización, una transcripción): se marca a mano, con su nota.</summary>
+    public static ServicioReconocido Otro { get; } = new("otro", "Otro servicio", null);
+
+    /// <summary>El de una clave (los reconocidos y «otro»); vacío si no hay.</summary>
+    public static ServicioReconocido? PorClave(string? clave) =>
+        clave == Otro.Clave ? Otro : Todos.FirstOrDefault(s => s.Clave == clave);
 
     private static Regex Regla(string patron) => new(patron, RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
