@@ -19,6 +19,9 @@ internal static class ExcelDeImpresiones
     public const string HojaNoVendidas = "No vendidas";
     public const string HojaFaltaron = "Hojas que faltaron";
     public const string HojaImpresiones = "Impresiones";
+    public const string HojaServicios = "Servicios";
+    public const string HojaServiciosPorTipo = "Servicios por tipo";
+    public const string HojaReconocidos = "Servicios reconocidos";
 
     public static byte[] Armar(ImpresionesPorPeriodoDto d, QuienExporta quien, CancellationToken ct = default)
     {
@@ -41,6 +44,7 @@ internal static class ExcelDeImpresiones
         ct.ThrowIfCancellationRequested();
         Impresiones(libro.AddWorksheet(HojaImpresiones), d, quien, titulo, notas);
         ct.ThrowIfCancellationRequested();
+        Servicios(libro, d, quien, titulo, notas);
         return LibroExcel.Bytes(libro);
     }
 
@@ -121,6 +125,73 @@ internal static class ExcelDeImpresiones
             new("Solo lo que salió", f => f.SoloLoQueSalio ? "Sí" : "No", Ancho: 11),
             new("Precio", f => f.PrecioCentavos, FormatoCelda.Dinero, 12),
         ], d.Faltaron, "No faltaron hojas en esos días.");
+    }
+
+    /// <summary>
+    /// Los servicios (2026-11-28; docs/propuestas/servicios-en-las-impresiones.md): los marcados en F2, uno por renglón y por tipo, y lo que se
+    /// reconoce por el nombre, del POS y del historial de Control Print. Solo para medir: lo cobrado ya está en las impresiones.
+    /// </summary>
+    private static void Servicios(XLWorkbook libro, ImpresionesPorPeriodoDto d, QuienExporta quien, string titulo, List<string?> notas)
+    {
+        List<string?> deServicios = [.. notas, TextosDeImpresionesPorPeriodo.ComoCuentanLosServicios];
+        var hoja = libro.AddWorksheet(HojaServicios);
+        var fila = LibroExcel.Encabezado(hoja, quien, $"{titulo}, los servicios marcados", deServicios);
+        var columnas = new List<Columna<ServicioDelPeriodoDto>>
+        {
+            new("Impreso", x => x.ImpresoLocal, FormatoCelda.FechaYHora, 17),
+            new("Marcado", x => x.MarcadoLocal, FormatoCelda.FechaYHora, 17),
+            new("Servicio", x => x.Servicio, Ancho: 20),
+            new("Nota", x => x.Nota, Ancho: 28),
+            new("Sugería F2", x => x.Sugerido, Ancho: 18),
+            new("Impresiones", x => x.Impresiones, FormatoCelda.Entero, 11),
+            new("Páginas", x => x.Paginas, FormatoCelda.Entero, 9),
+            new("Caras", x => x.Caras, FormatoCelda.Entero, 9),
+            new("En color", x => x.CarasColor, FormatoCelda.Entero, 9),
+            new("Se cobró", x => x.CobradoCentavos, FormatoCelda.Dinero, 12),
+            new("Imprimirlo", x => x.PrecioImpresionCentavos, FormatoCelda.Dinero, 12),
+            new("Por el servicio", x => x.CobradoCentavos - x.PrecioImpresionCentavos, FormatoCelda.Dinero, 13),
+        };
+        if (d.VeCosto)
+            columnas.Add(new("Costo", x => x.CostoCentavos, FormatoCelda.Dinero, 12));
+        columnas.AddRange(
+        [
+            new("Documentos", x => x.Documentos, Ancho: 40),
+            new("PC", x => x.Pc, Ancho: 14),
+            new("Atendió", x => x.Atendio, Ancho: 18),
+            new("Cobro", x => TextosDeImpresionesPorPeriodo.Cobro(x.Cobro), Ancho: 13),
+        ]);
+        LibroExcel.Tabla(hoja, fila, "TablaServicios", columnas, d.Servicios ?? [], "No se marcó ningún servicio en esos días.");
+
+        hoja = libro.AddWorksheet(HojaServiciosPorTipo);
+        fila = LibroExcel.Encabezado(hoja, quien, $"{titulo}, los servicios marcados por tipo", deServicios);
+        var porTipo = new List<Columna<ServiciosPorTipoDto>>
+        {
+            new("Servicio", x => x.Servicio, Ancho: 20),
+            new("Servicios", x => x.Servicios, FormatoCelda.Entero, 10),
+            new("Impresiones", x => x.Impresiones, FormatoCelda.Entero, 11),
+            new("Caras", x => x.Caras, FormatoCelda.Entero, 9),
+            new("Se cobró", x => x.CobradoCentavos, FormatoCelda.Dinero, 12),
+            new("Imprimirlos", x => x.PrecioImpresionCentavos, FormatoCelda.Dinero, 12),
+            new("Por el servicio", x => x.CobradoCentavos - x.PrecioImpresionCentavos, FormatoCelda.Dinero, 13),
+        };
+        if (d.VeCosto)
+            porTipo.Add(new("Costo", x => x.CostoCentavos, FormatoCelda.Dinero, 12));
+        LibroExcel.Tabla(hoja, fila, "TablaServiciosPorTipo", porTipo, d.ServiciosPorTipo ?? [], "No se marcó ningún servicio en esos días.");
+
+        hoja = libro.AddWorksheet(HojaReconocidos);
+        fila = LibroExcel.Encabezado(hoja, quien, $"{titulo}, lo que se reconoce por el nombre", [.. notas, TextosDeImpresionesPorPeriodo.ComoSeReconocen]);
+        var reconocidos = new List<Columna<ReconocidosPorTipoDto>>
+        {
+            new("Servicio", x => x.Servicio, Ancho: 20),
+            new("De dónde", x => x.Origen, Ancho: 14),
+            new("Impresiones", x => x.Trabajos, FormatoCelda.Entero, 11),
+            new("Caras", x => x.Caras, FormatoCelda.Entero, 9),
+            new("Imprimirlas", x => x.PrecioCentavos, FormatoCelda.Dinero, 12),
+            new("Marcadas como servicio", x => x.Marcados, FormatoCelda.Entero, 12),
+        };
+        if (d.VeCosto)
+            reconocidos.Insert(5, new("Costo", x => x.CostoCentavos, FormatoCelda.Dinero, 12));
+        LibroExcel.Tabla(hoja, fila, "TablaReconocidos", reconocidos, d.Reconocidos ?? [], "Nada se reconoce por el nombre en esos días.");
     }
 
     private static void Impresiones(IXLWorksheet hoja, ImpresionesPorPeriodoDto d, QuienExporta quien, string titulo, List<string?> notas)

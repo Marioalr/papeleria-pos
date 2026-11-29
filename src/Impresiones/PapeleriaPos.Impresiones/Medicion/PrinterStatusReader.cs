@@ -31,6 +31,18 @@ public sealed record PrinterStatus
     public List<InputTray> Inputs { get; init; } = [];
 
     /// <summary>
+    /// Las caras que la impresora sacó como copias desde su panel (la tabla por función de Epson, fila 2; agregado en el POS, 2026-11-28). Solo
+    /// si la tabla cuadra con el contador: sus filas suman <see cref="LifeCount"/>. Vacío si no la tiene o no cuadra.
+    /// </summary>
+    public long? CopyCount { get; init; }
+
+    /// <summary>De las copias, las caras a color (su columna de color, solo si cuadra con el color del ST2).</summary>
+    public long? CopyColorCount { get; init; }
+
+    /// <summary>Las hojas que ha tomado cada entrada de papel (en la WF-6590: 1 manual, 2 el alimentador trasero, 3 la charola), si las dice.</summary>
+    public IReadOnlyDictionary<int, long>? SheetsByInput { get; init; }
+
+    /// <summary>
     /// Si la impresora dijo que se quedó sin papel: su ST2 trae el error 0x06, o una bandeja del Printer-MIB dice 0 hojas (con lo que le cabe). Vacío si no se
     /// sabe (no lo dijo de ninguna forma).
     /// </summary>
@@ -62,6 +74,12 @@ public sealed partial class PrinterStatusReader(string host)
     // Printer-MIB, prtInputTable (agregado en el POS, 2026-11-28): lo que queda en cada bandeja y lo que le cabe.
     const string InputMaxOid = "1.3.6.1.2.1.43.8.2.1.9.1.";
     const string InputLevelOid = "1.3.6.1.2.1.43.8.2.1.10.1.";
+    // Lo de Epson que separa las copias (la medición del 2026-11-28 en la WF-6590; nombres deducidos, no de su documentación): las caras por
+    // función (1 impresas, 2 copiadas, 3 y 4 otras) y su color, y las hojas que ha tomado cada entrada de papel.
+    public const string CarasPorFuncionOid = "1.3.6.1.4.1.1248.1.2.2.27.6.1.4.1.1.";
+    public const string ColorPorFuncionOid = "1.3.6.1.4.1.1248.1.2.2.27.6.1.5.1.1.";
+    public const string HojasPorEntradaOid = "1.3.6.1.4.1.1248.1.2.2.23.1.1.4.1.";
+    const int FuncionCopias = 2;
 
     public string Host { get; } = host;
 
@@ -123,6 +141,8 @@ public sealed partial class PrinterStatusReader(string host)
         }
         catch (Exception ex) when (!ct.IsCancellationRequested) { errors.Add($"ST2: {ex.Message}"); }
 
+        var (copias, copiasColor, hojas) = await ReadEpsonCountersAsync(life, color, errors, ct);
+
         try { maintenance = await ReadMaintenanceFromWebAsync(ct); }
         catch (Exception ex) when (!ct.IsCancellationRequested) { errors.Add($"Web: {ex.Message}"); }
 
@@ -130,6 +150,7 @@ public sealed partial class PrinterStatusReader(string host)
         {
             InkK = k, InkC = c, InkM = m, InkY = y, Maintenance = maintenance,
             LifeCount = life, ColorCount = color, MonoCount = mono, Serial = serial, Errors = errors, EpsonError = epsonError, Inputs = inputs,
+            CopyCount = copias, CopyColorCount = copiasColor, SheetsByInput = hojas,
         };
     }
 
@@ -155,7 +176,68 @@ public sealed partial class PrinterStatusReader(string host)
                 (serial, color, mono) = (parsed.Serial, parsed.ColorPages, parsed.MonoPages);
         }
         catch (Exception ex) when (!ct.IsCancellationRequested) { errors.Add($"ST2: {ex.Message}"); }
-        return new PrinterStatus { LifeCount = life, ColorCount = color, MonoCount = mono, Serial = serial, Errors = errors };
+        var (copias, copiasColor, hojas) = await ReadEpsonCountersAsync(life, color, errors, ct);
+        return new PrinterStatus
+        {
+            LifeCount = life, ColorCount = color, MonoCount = mono, Serial = serial, Errors = errors, CopyCount = copias, CopyColorCount = copiasColor,
+            SheetsByInput = hojas,
+        };
+    }
+
+    /// <summary>
+    /// Las copias y las hojas por entrada (agregado en el POS, 2026-11-28). Las copias solo valen si las cuatro filas de la tabla por función
+    /// suman el contador de caras (y su color, el del ST2): si una impresora con otro firmware las trae distintas, no se usan y todo sigue como
+    /// antes, con el contador solo.
+    /// </summary>
+    async Task<(long? Copias, long? CopiasColor, IReadOnlyDictionary<int, long>? Hojas)> ReadEpsonCountersAsync(long? life, long? color, List<string> errors,
+        CancellationToken ct)
+    {
+        long? copias = null, copiasColor = null;
+        Dictionary<int, long>? hojas = null;
+        try
+        {
+            if (life is not null)
+            {
+                // El contador otra vez, pegado a las filas (revisión del PR #243): si salió una hoja entre la primera lectura y estas, no cuadran
+                // con el de esta lectura: sin copias esta vez (la conciliación se salta una lectura así y espera la siguiente).
+                var caras = await FilasAsync(CarasPorFuncionOid, 4, ct);
+                var otraVez = await SnmpClient.GetAsync(Host, LifeCountOid, ct: ct);
+                if (otraVez.IsError || otraVez.AsInteger() == life)
+                {
+                    var deColor = color is not null && caras.Count == 4 ? await FilasAsync(ColorPorFuncionOid, 4, ct) : [];
+                    (copias, copiasColor) = CopiasSiCuadran(life, color, caras, deColor);
+                }
+            }
+            var entradas = await FilasAsync(HojasPorEntradaOid, 3, ct);
+            if (entradas.Count > 0)
+                hojas = entradas.Select((n, i) => (n, i)).ToDictionary(x => x.i + 1, x => x.n);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested) { errors.Add($"SNMP copias: {ex.Message}"); }
+        return (copias, copiasColor, hojas);
+    }
+
+    /// <summary>
+    /// Las copias de la tabla por función, solo si sus cuatro filas suman el contador (y las de color, el color del ST2); vacías si no cuadran.
+    /// </summary>
+    public static (long? Copias, long? CopiasColor) CopiasSiCuadran(long? total, long? color, IReadOnlyList<long> caras, IReadOnlyList<long> deColor)
+    {
+        if (total is not { } t || caras.Count != 4 || caras.Sum() != t)
+            return (null, null);
+        return (caras[FuncionCopias - 1], color is { } c && deColor.Count == 4 && deColor.Sum() == c ? deColor[FuncionCopias - 1] : null);
+    }
+
+    /// <summary>Las filas 1 a <paramref name="cuantas"/> de una columna, hasta la primera que no conteste.</summary>
+    async Task<List<long>> FilasAsync(string columna, int cuantas, CancellationToken ct)
+    {
+        var filas = new List<long>();
+        for (var i = 1; i <= cuantas; i++)
+        {
+            var v = await SnmpClient.GetAsync(Host, columna + i, ct: ct);
+            if (v.IsError)
+                break;
+            filas.Add(v.AsInteger());
+        }
+        return filas;
     }
 
     async Task<int?> ReadMaintenanceFromWebAsync(CancellationToken ct) => ParseMaintenance(await StatusPageAsync(Host, ct));

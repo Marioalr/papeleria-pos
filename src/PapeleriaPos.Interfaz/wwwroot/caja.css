@@ -2306,6 +2306,8 @@ img.vn-foto { display: block; object-fit: contain; }
     .vn-ficha.llego, .vn-mas-espera > .vn-boton.llego { animation: none; box-shadow: 0 0 0 3px var(--vn-aviso-borde); }
     .vn-llegada { animation: none; }
 }
+/* Marcada como servicio (2026-11-28): solo para medir. */
+.vn-panel .imp-chip.servicio.marcado { color: #fff; background: #5b3fb0; border-color: #5b3fb0; }
 
 /* El «!» de los avisos (2026-11-28), arriba entre «Configuración» y el punto verde. Sin avisos que atender se queda atenuado y sin cuenta;
    con alguno de atención, ámbar con su cuenta; con uno urgente, rojo. Se abre al ponerse encima, con un clic o con Alt+A. */
@@ -2354,3 +2356,9 @@ img.vn-foto { display: block; object-fit: contain; }
 .imp-tarjeta.en-celular:not(.elegida) { opacity: .72; }
 .imp-chip.imp-chip-celular { display: inline-flex; align-items: center; gap: 4px; color: var(--vn-tinta); background: var(--vn-tinta-claro); }
 .imp-chip.imp-chip-celular .ico { width: 12px; height: 12px; }
+/* El precio por hoja de una tarjeta de F2 (2026-11-29): su flecha abajo a la derecha, como la de las variantes en la venta, y lo desplegado. */
+.vn-panel .imp-flecha { position: absolute; bottom: 5px; right: 5px; display: grid; place-items: center; width: 22px; height: 22px; padding: 0; color: var(--vn-tenue); background: none; border: 1px solid transparent; border-radius: 6px; cursor: pointer; }
+.vn-panel .imp-flecha:hover, .vn-panel .imp-flecha:focus-visible { color: var(--vn-tinta); background: var(--vn-hoja); border-color: var(--vn-linea); }
+.vn-panel .imp-flecha .ico { width: 13px; height: 13px; }
+.vn-panel .imp-desglose { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 4px; padding: 5px 8px; font-size: 12.5px; background: var(--vn-renglon); border-radius: 6px; }
+.vn-panel .imp-desglose small { color: var(--vn-suave); }

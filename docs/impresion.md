@@ -333,6 +333,31 @@ el contador de la impresora. Ahora eso sale en F2 para cobrarse.
   pausa que cierra una tarjeta; y lo del día: ««Copias o celular» hoy: 12 caras en tarjetas (8 cobradas, 2 por cobrar y 2 no vendidas)»,
   junto a lo que contó la impresora y lo registrado (desde las PC y en copias).
 
+**Las copias del panel, contadas por la impresora (2026-11-28)**
+
+El dueño: «solo la detección de copias, para poder agregarlas al ticket similar a una impresión». La medición del 2026-11-28 en la WF-6590
+de la matriz (su revisión está fuera del repositorio: son datos de la tienda) encontró que su tabla de caras **por función**
+(`1248.1.2.2.27.6.1`, privada de Epson) separa las copiadas de las impresas, y que sus filas suman exacto el contador de caras.
+
+- **Se lee con el contador** (en cada lectura y cada 10 s mientras se mueve): las caras copiadas y cuántas a color, y las hojas que ha
+  tomado cada entrada de papel. Solo valen si las cuatro filas suman el contador (y las de color, el color del ST2); si no cuadran (otro
+  firmware, otra impresora), todo sigue como antes, con el contador solo.
+- **Dos cuentas en lugar de una.** Las copias, contra las registradas a mano: lo de más sale en F2 como **«Copias del panel · 3 caras
+  (B/N)»**, por cobrar, y se cobra en la línea **«Copias»** (en el piloto, COP), como las registradas. Lo impreso (el total menos las
+  copias), contra lo de las PC: lo que sobra sigue en su tarjeta, ahora **«Celular o sin registrar»**, porque ya no lleva copias.
+- **Sin esperar a nadie:** ninguna PC manda copias, así que salen en cuanto pasa la pausa (60 s sin caras nuevas), sin el medio minuto
+  más que espera lo de las PC.
+- **El mismo precio estimado** que las tarjetas: carta, papel normal y la tinta por cara de la impresora.
+- **El papel:** la charola de 500 casi nunca cambia de papel, pero en el alimentador trasero entra de todo (oficio, fotográfico, opalina,
+  vinil; el dueño). Si en esas horas el alimentador trasero tomó hojas, la tarjeta dice «Salieron del alimentador trasero: revisa el
+  papel (el precio es de carta, papel normal)».
+- **Las registradas a mano** (el botón «Copias del panel» de F2) encogen las que contó la impresora, como encogían las tarjetas: no se
+  cobran dos veces.
+- **Con Control Print** (la caja 2 del piloto) también salen: las copias del panel no las registra nadie. Lo impreso sigue sin tarjeta en
+  las impresoras que comparte con él.
+- **Lo que falta** (por medir un fin de semana, con la guía «medir-grupos-de-copias», fuera del repositorio): dos clientes seguidos en la hora pico
+  salen en la misma tarjeta si no hay una pausa entre ellos. La idea es que el contador del escáner los separe.
+
 **Cuáles las tienen**
 
 - **Las WF-6590: puestas** (su contador y su color/B/N se vieron en la tienda con Control Print). **La L5590: quitadas** hasta confirmar su
@@ -390,7 +415,7 @@ y en la caja principal no se instala nada sin el visto bueno del dueño. Aquí e
 | Atasco o cancelación | El contador dice cuántas caras salieron; «cobrar lo que salió» | Igual |
 | Nombrar y buscar | Etiqueta («Juan, tarea»), búsqueda, otro día, «No vendidas», «Especiales» | F2 solo enseña lo que falta cobrar; lo de un día, en la Configuración |
 | Copias del panel | «Cobrar copias» (Ctrl+K), con lo que contó la impresora contra lo registrado | Igual (F2 › Copias del panel; el contador, en la Configuración) |
-| Cotizar | Un PDF arrastrado o con «Elegir PDF…» (Ctrl+Q), guardar la cotización 15 días y «Cobrar lo cotizado» | Un PDF elegido (Ctrl+Q, en la caja de Windows), con el precio de lo medido mientras mide; se guarda sola 15 días y su impresión se liga sola en F2, con lo cotizado ([abajo](#cotizar-por-qué-daba-menos-que-imprimir)) |
+| Cotizar | Un PDF arrastrado o con «Elegir PDF…» (Ctrl+Q), guardar la cotización 15 días y «Cobrar lo cotizado» | Un PDF elegido (Ctrl+Q, en la caja de Windows), con el precio de lo medido mientras mide; se guarda sola 15 días y su impresión se liga sola en F2, con lo cotizado ([abajo](#cotizar-por-qué-daba-menos-que-imprimir)). Desde el 2026-11-29, el papel de la lista de la Configuración y «Opciones del driver…» (las Preferencias de impresión de Epson; [propuesta](propuestas/cotizar-con-el-driver.md)) |
 | La impresora | Niveles, contador, caja de mantenimiento, calibración y avisos de consumibles | Igual; desde esta vuelta, de cada impresora. La calibración ya no se topa en ×2.5 con datos confiables ([abajo](#la-calibración-sin-el-tope-de-25)) |
 | Reportes | Ventas, costo y ganancia por periodo, por usuario y PC, especiales y no vendidas, en Excel | Reportes › «Impresiones por período» (2026-11-20): por día, quien atendió, PC, impresora y tipo, las no vendidas por motivo y las hojas que faltaron, en Excel ([abajo](#los-reportes-de-impresiones)); los especiales, cuando haya precio especial |
 | Usuarios, respaldos y red | Los suyos (administrador, empleado, invitado), respaldo diario, PC conectadas | Los del POS |
@@ -408,6 +433,29 @@ el magenta ×3.1, y con el tope se cobraban de menos (unos $4,700 en ocho semana
 El factor sigue entrando poco a poco: pesa completo a los 20 puntos. Control Print no cambia: ya no se desarrolla. Lo que falta revisar: el
 negro sale en ×0.53, como si la impresora armara el negro de un documento a color con tinta de color. Si es así, el modelo reparte mal la
 tinta entre colores, aunque el total con la calibración ya sale bien.
+
+### El papel: por omisión y el de cada impresión (2026-11-29)
+
+El dueño: «un botón rápido de agregar papel» en cada impresión («si detectó cartulina pero no fue así, rápidamente elijo el papel
+correcto») y «un papel por defecto en configuración, ese papel se elige si no se especifica o no está configurado».
+
+- **El papel por omisión:** en Configuración › Impresoras e impresiones, la tabla de los papeles trae la columna «Por omisión»: «Usar»
+  elige ese papel; otro clic lo quita. Con él se cobra una impresión que no dice su papel, que trae un tipo que no se conoce o un papel que
+  no está en la lista (un oficio cartulina, por ejemplo); el cálculo lo dice en sus avisos. Sin elegir uno, todo sigue como antes. Va en
+  los costos de la sucursal (y a la bitácora, sin montos). Con Control Print en la caja 2 los costos vienen de allá: ahí no se elige.
+- **El papel de una impresión, en F2:** con el cursor en la tarjeta, **P** (o su botón «Papel») abre la lista de los papeles. Enter
+  cambia el papel y su precio se vuelve a calcular: el precio por hoja, el margen del papel y la tinta de ese tipo, con la tinta que se
+  midió de cada página y los costos de su impresora. Las copias y las tarjetas del contador, con su tinta estimada. La impresión dice en
+  su nota «Papel cambiado en F2 (antes: Carta · Cartulina)». Esc regresa sin cambiar nada. Si ya estaba en el ticket, el ticket se pone
+  al día. No se cambia lo cotizado, lo de «solo lo que salió», lo ya cobrado ni lo marcado como servicio (su precio es lo que se cobró
+  por el servicio: hay que quitarlo antes, con S).
+- **Doble clic en una tarjeta de F2** la agrega al ticket (con las demás que estén elegidas), como Enter.
+- **Su precio por hoja:** la flecha de la tarjeta (o → con el cursor en ella) despliega abajo cuánto sale cada hoja (el total entre sus
+  hojas), cada cara y cada copia, como las variantes de un producto en la venta; ← lo cierra. Es el promedio: cada página lleva su tinta.
+  Las de Control Print no lo traen (no dicen sus hojas). Las listas de papel de F2 y Cotizar dicen lo que se cobra por la hoja de cada
+  papel («Carta · Cartulina · $22.50 la hoja»), si tiene margen propio o el del papel general.
+- **Elegir el producto de un papel** (la misma tabla, sin un departamento de papel): «Elegir» pone el cursor en el cuadro para buscar;
+  Enter elige el primero que encontró y Esc cancela.
 
 ### La calibración escrita a mano
 
@@ -544,8 +592,9 @@ Print ([analizarlos](#analizarlos)).
   Saber si fue el celular (IPP) queda para después de probarlo en la tienda.
 - **Documentos comunes (CURP, recibo de luz):** «Servicios» ya cobra la CURP con su trámite (#152). El detector serviría para lo que
   el cliente trae hecho: reconocerlo por el nombre o el texto y sugerir el cargo, sin guardar sus datos ni su miniatura.
-  **Empezado el 2026-11-28:** F2 sugiere el servicio por el nombre («¿CURP?», `ServiciosReconocidos`); cómo se marca y se cobra, en la
-  [propuesta](propuestas/servicios-en-las-impresiones.md), por decidir.
+  **Hecho el 2026-11-28, para medir:** F2 sugiere el servicio por el nombre («¿CURP?») y con S se marca cualquier impresión como
+  servicio, con lo que se cobró. Se sigue cobrando en «Impresiones» (el dueño: todo como ahora); el Excel de Impresiones por período
+  trae los servicios y lo reconocido, también del historial de Control Print. [Propuesta](propuestas/servicios-en-las-impresiones.md).
 - **Pedidos:** lo impreso desde un pedido lleva su folio («P-0123 · …»), se liga solo y no guarda miniatura.
 - **El precio de cada impresora:** la L5590 gasta menos tinta; el mismo documento sale al precio que dan sus costos y sus márgenes
   ([decisión 2](#decisiones-para-el-dueño-control-print), del dueño).

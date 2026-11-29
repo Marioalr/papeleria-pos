@@ -287,6 +287,15 @@ namespace PapeleriaPos.Datos.Migraciones
                     b.Property<long?>("ContadorColor")
                         .HasColumnType("INTEGER");
 
+                    b.Property<long?>("ContadorCopias")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long?>("ContadorCopiasColor")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Hojas")
+                        .HasColumnType("TEXT");
+
                     b.Property<Guid?>("ImpresoraId")
                         .HasColumnType("TEXT");
 
@@ -364,6 +373,54 @@ namespace PapeleriaPos.Datos.Migraciones
                     b.ToTable("LlenadosPapel", (string)null);
                 });
 
+            modelBuilder.Entity("PapeleriaPos.Impresiones.ServicioDeImpresion", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Clave")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("CobradoCentavos")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime>("MarcadoUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Nombre")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Nota")
+                        .HasMaxLength(120)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("PrecioImpresionCentavos")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<Guid>("SucursalId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Sugerido")
+                        .HasMaxLength(40)
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("UsuarioId")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UsuarioId");
+
+                    b.HasIndex("SucursalId", "MarcadoUtc");
+
+                    b.ToTable("ServiciosDeImpresion", (string)null);
+                });
+
             modelBuilder.Entity("PapeleriaPos.Impresiones.TrabajoControlPrintCobrado", b =>
                 {
                     b.Property<Guid>("Id")
@@ -427,6 +484,80 @@ namespace PapeleriaPos.Datos.Migraciones
                         .HasFilter("\"LiberadoUtc\" IS NULL");
 
                     b.ToTable("TrabajosControlPrintCobrados", (string)null);
+                });
+
+            modelBuilder.Entity("PapeleriaPos.Impresiones.TrabajoHistorialControlPrint", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Caras")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("CarasColor")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Cobro")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Cola")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Copias")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("CostoCentavos")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime>("DetectadoUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Documento")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Estado")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Hojas")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime>("ImportadoUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Paginas")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Pc")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("PrecioCentavos")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<Guid>("SucursalId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Tamano")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("TipoPapel")
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("TrabajoId")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("SucursalId", "DetectadoUtc");
+
+                    b.HasIndex("SucursalId", "TrabajoId", "DetectadoUtc")
+                        .IsUnique();
+
+                    b.ToTable("HistorialControlPrint", (string)null);
                 });
 
             modelBuilder.Entity("PapeleriaPos.Impresiones.TrabajoImpresion", b =>
@@ -557,6 +688,12 @@ namespace PapeleriaPos.Datos.Migraciones
                     b.Property<long?>("PrecioImpresoCentavos")
                         .HasColumnType("INTEGER");
 
+                    b.Property<long?>("PrecioSinServicioCentavos")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<Guid?>("ServicioId")
+                        .HasColumnType("TEXT");
+
                     b.Property<long>("SpoolId")
                         .HasColumnType("INTEGER");
 
@@ -596,6 +733,8 @@ namespace PapeleriaPos.Datos.Migraciones
                     b.HasKey("Id");
 
                     b.HasIndex("CajaId");
+
+                    b.HasIndex("ServicioId");
 
                     b.HasIndex("VentaId");
 
@@ -4801,6 +4940,21 @@ namespace PapeleriaPos.Datos.Migraciones
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("PapeleriaPos.Impresiones.ServicioDeImpresion", b =>
+                {
+                    b.HasOne("PapeleriaPos.Nucleo.Catalogo.Sucursal", null)
+                        .WithMany()
+                        .HasForeignKey("SucursalId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("PapeleriaPos.Nucleo.Usuarios.Usuario", null)
+                        .WithMany()
+                        .HasForeignKey("UsuarioId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("PapeleriaPos.Impresiones.TrabajoControlPrintCobrado", b =>
                 {
                     b.HasOne("PapeleriaPos.Nucleo.Catalogo.Sucursal", null)
@@ -4812,6 +4966,15 @@ namespace PapeleriaPos.Datos.Migraciones
                     b.HasOne("PapeleriaPos.Nucleo.Ventas.Venta", null)
                         .WithMany()
                         .HasForeignKey("VentaId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("PapeleriaPos.Impresiones.TrabajoHistorialControlPrint", b =>
+                {
+                    b.HasOne("PapeleriaPos.Nucleo.Catalogo.Sucursal", null)
+                        .WithMany()
+                        .HasForeignKey("SucursalId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });

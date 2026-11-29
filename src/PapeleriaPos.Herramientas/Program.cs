@@ -30,8 +30,10 @@ return args switch
     ["pin-usuario", .. var resto] => await PinUsuarioAsync(resto),
     ["preparar-caja", .. var resto] => await PrepararCajaAsync(resto),
     ["importar-control-print", .. var resto] => await ImportarControlPrintAsync(resto),
+    ["importar-historial-control-print", .. var resto] => await ImportarHistorialControlPrintAsync(resto),
     ["recopilar-control-print", .. var resto] => await RecopilarControlPrintAsync(resto),
     ["diagnosticar-impresoras", .. var resto] => await DiagnosticarImpresorasAsync(resto),
+    ["diagnosticar-driver", .. var resto] => DiagnosticarDriver(resto),
     ["analizar-control-print", .. var resto] => await AnalizarControlPrintAsync(resto),
     ["aplicar-depuracion", .. var resto] => await AplicarDepuracionAsync(resto),
     ["preparar-prueba", .. var resto] => await PrepararPruebaAsync(resto),
@@ -126,6 +128,13 @@ static int Ayuda()
               sucursales, y la IP de su impresora si hay una sola sucursal. Sus trabajos no se importan. Por
               omisión lee la base de Control Print de esta PC.
 
+          importar-historial-control-print --base pos.db [--carpeta <recopilación>] [--sucursal <clave>]
+              Trae a la base del POS los trabajos de una recopilación de Control Print (la más nueva, si no se dice cuál), solo
+              para consultar: el concentrado de lo que imprimió la tienda, con los servicios que se reconocen por el nombre (la
+              CURP, el recibo de CFE…), en el Excel de Reportes › Impresiones por período. Nunca salen en F2 ni se cobran, y
+              Control Print no se toca. Se puede correr otra vez con una recopilación más nueva: lo que ya estaba se pone al día.
+              Con el servicio del POS detenido (escribe en su base).
+
           recopilar-control-print --servidor <IP o nombre> [--puerto 47815] [--salida <carpeta>] [--desde AAAA-MM-DD]
                                   [--miniaturas] [--huella <SHA-256 del certificado>]
               Junta los datos de Control Print para seguir con el módulo de impresión, SOLO LEYENDO por su red (no cobra, no
@@ -150,6 +159,13 @@ static int Ayuda()
               scripts/ventas-impresiones-eleventa.sql), lo cobrado en eleventa. Sin documentos, notas ni nombres de clientes. Por omisión toma la
               recopilación más nueva de ~/.cache/control-print-datos (Documentos\TPV\control-print-datos en Windows) y deja el
               informe junto a ella (analisis.md): son datos de la tienda, no van al repositorio.
+
+          diagnosticar-driver --cola "<nombre de la cola>" [--salida <carpeta>]
+              Solo en Windows. Dónde guarda el driver cada opción de sus Preferencias de impresión (el póster, las páginas por hoja):
+              guarda lo que tiene la cola y luego, por cada opción que escribas, abre el cuadro del driver; la eliges ahí y das
+              Aceptar. Guarda lo que regresa (el DEVMODE y su PrintTicket) y dice qué cambió contra lo de la cola. «salir» termina.
+              No imprime ni cambia lo guardado de la impresora. Deja una carpeta <fecha>-driver en --salida (la de
+              diagnosticar-impresoras) con resumen.md: son datos de la tienda, no van al repositorio.
 
           diagnosticar-impresoras --ip <IP> [--ip <IP>…] [--salida <carpeta>]
               Para el fin de semana en la tienda: lee por la red cada impresora de inyección (las dos WF-6590 y la L5590), SOLO
@@ -1298,6 +1314,49 @@ static async Task<int> ImportarControlPrintAsync(string[] args)
 }
 
 /// <summary>
+/// importar-historial-control-print (2026-11-28; docs/propuestas/servicios-en-las-impresiones.md): lo de una recopilación de Control Print, a la
+/// base del POS, solo para consultar. Lo hace HistorialDeControlPrint, del módulo.
+/// </summary>
+static async Task<int> ImportarHistorialControlPrintAsync(string[] args)
+{
+    var ruta = Opcion(args, "--base") ?? "pos.db";
+    var carpeta = Opcion(args, "--carpeta") ?? UltimaRecopilacion(OpcionesRecopilacion.SalidaPorOmision);
+    if (carpeta is null)
+    {
+        Console.Error.WriteLine($"No hay recopilaciones en {OpcionesRecopilacion.SalidaPorOmision}: corre antes recopilar-control-print, o di cuál con --carpeta.");
+        return 1;
+    }
+    var archivo = File.Exists(carpeta) ? carpeta : Path.Combine(carpeta, "control-print.db");
+    if (!File.Exists(ruta) || !File.Exists(archivo))
+    {
+        Console.Error.WriteLine($"No existe {(File.Exists(ruta) ? archivo : ruta)}.");
+        return 1;
+    }
+    var trabajos = HistorialDeControlPrint.Leer(archivo);
+    await using var db = new PosDbContext(BaseDeDatos.Opciones($"Data Source={ruta}"));
+    await BaseDeDatos.PrepararAsync(db);
+    var clave = Opcion(args, "--sucursal");
+    var sucursales = await db.Sucursales.AsNoTracking().OrderBy(x => x.Clave).ToListAsync();
+    if (clave is null && sucursales.Count > 1)
+    {
+        Console.Error.WriteLine("Hay varias sucursales: di de cuál con --sucursal <clave> (la de Control Print es la matriz).");
+        return 1;
+    }
+    var sucursal = clave is null ? sucursales.FirstOrDefault() : sucursales.FirstOrDefault(x => string.Equals(x.Clave, clave, StringComparison.OrdinalIgnoreCase));
+    if (sucursal is null)
+    {
+        Console.Error.WriteLine(clave is null ? "Esa base no tiene sucursales." : $"Esa base no tiene la sucursal «{clave}».");
+        return 1;
+    }
+    var r = await HistorialDeControlPrint.GuardarAsync(db, sucursal.Id, trabajos, DateTime.UtcNow);
+    var dias = r.DesdeUtc is { } desde && r.HastaUtc is { } hasta
+        ? $", del {HoraMexico.ALocal(desde):yyyy-MM-dd} al {HoraMexico.ALocal(hasta):yyyy-MM-dd}" : "";
+    Console.WriteLine($"Historial de Control Print en {sucursal.Nombre}: {r.Nuevos:N0} nuevos y {r.AlDia:N0} puestos al día{dias}.");
+    Console.WriteLine("Se ven en el Excel de Reportes › Impresiones por período (hoja «Servicios reconocidos»).");
+    return 0;
+}
+
+/// <summary>
 /// analizar-control-print (docs/impresion.md, «Lo que solo dicen los datos, la tienda o Windows»): el informe de una recopilación de Control
 /// Print. Lo hace AnalisisControlPrint, del módulo; aquí solo cuál recopilación, los costos del POS (con --base) y dónde se deja.
 /// </summary>
@@ -1361,6 +1420,65 @@ static string? UltimaRecopilacion(string raiz) =>
         ? Directory.GetDirectories(raiz).Where(c => File.Exists(Path.Combine(c, "control-print.db")))
             .OrderByDescending(c => Path.GetFileName(c), StringComparer.Ordinal).FirstOrDefault()
         : null;
+
+/// <summary>
+/// diagnosticar-driver (2026-11-29; docs/propuestas/cotizar-con-el-driver.md): el cuadro del driver de una cola, una y otra vez, y qué cambia.
+/// Lo hace DiagnosticoDelDriver; el cuadro, PreferenciasDelDriver, en un hilo STA (el del cuadro), con la consola como dueña.
+/// </summary>
+static int DiagnosticarDriver(string[] args)
+{
+    if (!OperatingSystem.IsWindows())
+    {
+        Console.Error.WriteLine("diagnosticar-driver es para Windows: abre el cuadro del driver de una impresora de esa PC.");
+        return 2;
+    }
+    if (Opcion(args, "--cola") is not { Length: > 0 } cola)
+    {
+        Console.Error.WriteLine("Di qué cola: --cola \"<nombre>\" (como sale en Configuración › Impresoras y escáneres de Windows).");
+        return 2;
+    }
+    var raiz = Opcion(args, "--salida")
+        ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Documents", "TPV", "impresoras-diagnostico");
+    var carpeta = Path.Combine(raiz, DateTime.Now.ToString("yyyy-MM-dd-HHmm", CultureInfo.InvariantCulture) + "-driver");
+    return CorrerDiagnosticoDelDriver(cola, carpeta);
+}
+
+[System.Runtime.Versioning.SupportedOSPlatform("windows")]
+static int CorrerDiagnosticoDelDriver(string cola, string carpeta)
+{
+    var codigo = 0;
+    var hilo = new Thread(() =>
+    {
+        try
+        {
+            var consola = GetConsoleWindow();
+            // Las lambdas no heredan el «solo Windows» de esta función (CA1416): quien la llama ya revisó que es Windows.
+#pragma warning disable CA1416
+            var diagnostico = new PapeleriaPos.Herramientas.Impresoras.DiagnosticoDelDriver(cola, carpeta, Console.Out,
+                inicial => PapeleriaPos.Impresiones.Medicion.PreferenciasDelDriver.Abrir(consola, cola, inicial),
+                dm => PapeleriaPos.Impresiones.Medicion.PreferenciasDelDriver.PrintTicket(cola, dm),
+                () => PapeleriaPos.Impresiones.Medicion.PreferenciasDelDriver.DeLaCola(cola));
+#pragma warning restore CA1416
+            diagnostico.EjecutarAsync(pregunta =>
+            {
+                Console.Write(pregunta);
+                return Task.FromResult(Console.ReadLine());
+            }).GetAwaiter().GetResult();
+        }
+        catch (InvalidOperationException ex)
+        {
+            Console.Error.WriteLine(ex.Message);
+            codigo = 1;
+        }
+    });
+    hilo.SetApartmentState(ApartmentState.STA);
+    hilo.Start();
+    hilo.Join();
+    return codigo;
+}
+
+[System.Runtime.InteropServices.DllImport("kernel32.dll")]
+static extern IntPtr GetConsoleWindow();
 
 /// <summary>
 /// diagnosticar-impresoras (docs/pruebas-en-tienda.md, «Varias impresoras y Control Print en la caja principal»): lo que contesta cada

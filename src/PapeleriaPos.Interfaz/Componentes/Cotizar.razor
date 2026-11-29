@@ -40,31 +40,50 @@ else
         {
             <div class="cotizar-opciones">
                 <label>Color
-                    <select @bind="Color" @bind:after="CotizarAsync">
+                    <select @bind="Color" @bind:after="CambioAManoAsync">
                         <option value="true">Color</option>
                         <option value="false">Blanco y negro</option>
                     </select>
                 </label>
-                <label>Copias <input type="number" min="1" max="9999" @bind="Copias" @bind:after="CotizarAsync" /></label>
-                <label>Páginas (vacío: todas) <input placeholder="1-3, 5" @bind="Rango" @bind:after="CotizarAsync" autocomplete="off" /></label>
-                <label>Tamaño
-                    <select @bind="Tamano" @bind:after="CotizarAsync">
-                        @foreach (var t in _opciones?.Tamanos ?? ["Carta"])
-                        {
-                            <option value="@t">@t</option>
-                        }
-                    </select>
-                </label>
-                <label>Papel
-                    <select @bind="TipoPapel" @bind:after="CotizarAsync">
-                        @foreach (var p in _opciones?.TiposPapel ?? [new OpcionDto("Plain", "Normal")])
-                        {
-                            <option value="@p.Clave">@p.Nombre</option>
-                        }
-                    </select>
-                </label>
+                <label>Copias <input type="number" min="1" max="9999" @bind="Copias" @bind:after="CambioAManoAsync" /></label>
+                <label>Páginas (vacío: todas) <input placeholder="1-3, 5" @bind="Rango" @bind:after="CambioAManoAsync" autocomplete="off" /></label>
+                @if (_papeles.Count > 0)
+                {
+                    @* El papel, de la lista de la Configuración (el dueño, 2026-11-29: como el papel de cada impresión en F2): su tamaño y su tipo. *@
+                    <label>Papel
+                        <select id="cotizar-papel" data-solo-flechas value="@PapelElegido" @onchange="ElegirPapelAsync">
+                            @if (!_papeles.Any(p => Clave(p) == PapelElegido))
+                            {
+                                <option value="@PapelElegido">@Tamano · @NombreDelTipo(TipoPapel) (no está en la lista)</option>
+                            }
+                            @foreach (var p in _papeles)
+                            {
+                                <option value="@Clave(p)">@p.Nombre@(p.CobraPorHojaCentavos is { } cobra ? $" · {Formato.Dinero(cobra)} la hoja" : "")@(p.PorOmision ? " (por omisión)" : "")</option>
+                            }
+                        </select>
+                    </label>
+                }
+                else
+                {
+                    <label>Tamaño
+                        <select @bind="Tamano" @bind:after="CambioAManoAsync">
+                            @foreach (var t in _opciones?.Tamanos ?? ["Carta"])
+                            {
+                                <option value="@t">@t</option>
+                            }
+                        </select>
+                    </label>
+                    <label>Papel
+                        <select @bind="TipoPapel" @bind:after="CambioAManoAsync">
+                            @foreach (var p in _opciones?.TiposPapel ?? [new OpcionDto("Plain", "Normal")])
+                            {
+                                <option value="@p.Clave">@p.Nombre</option>
+                            }
+                        </select>
+                    </label>
+                }
                 <label>Calidad
-                    <select @bind="Calidad" @bind:after="CotizarAsync">
+                    <select @bind="Calidad" @bind:after="CambioAManoAsync">
                         @foreach (var calidad in _opciones?.Calidades ?? [new OpcionDto("Standard", "Normal")])
                         {
                             <option value="@calidad.Clave">@calidad.Nombre</option>
@@ -72,13 +91,25 @@ else
                     </select>
                 </label>
                 <label>Páginas por hoja
-                    <select @bind="PaginasPorHoja" @bind:after="CotizarAsync">
+                    <select @bind="PaginasPorHoja" @bind:after="CambioAManoAsync">
                         <option value="1">1 (normal)</option>
                         <option value="2">2 por hoja</option>
                         <option value="4">4 por hoja</option>
+                        @if (PaginasPorHoja is not (1 or 2 or 4))
+                        {
+                            @* Lo que dio el driver (6, 9, 16 por hoja). *@
+                            <option value="@PaginasPorHoja">@PaginasPorHoja por hoja</option>
+                        }
                     </select>
                 </label>
-                <label class="en-linea opcion"><input type="checkbox" @bind="Duplex" @bind:after="CotizarAsync" /> Doble cara</label>
+                <label class="en-linea opcion"><input type="checkbox" @bind="Duplex" @bind:after="CambioAManoAsync" /> Doble cara</label>
+                @if (_driver?.Hay(Impresora) == true)
+                {
+                    @* El cuadro del driver de Epson (2026-11-29; docs/propuestas/cotizar-con-el-driver.md): el mismo de «Propiedades» en Word. Se llega
+                       con Tab; en el cuadro, Enter acepta y Esc cancela. *@
+                    <button id="cotizar-driver" class="boton chico" disabled="@_enElDriver" title="Abre las Preferencias de impresión del driver: lo que elijas ahí se cotiza"
+                            @onclick="OpcionesDelDriverAsync">Opciones del driver…</button>
+                }
                 @if (_impresoras.Count > 1)
                 {
                     @* Con varias impresoras (2026-11-03): en cuál se imprimiría, con sus costos (la L5590 gasta menos tinta). *@
@@ -95,7 +126,11 @@ else
             </div>
         }
 
-        @if (_habitual is { } habitual)
+        @if (_delDriver is { } delDriver)
+        {
+            <p class="nota" id="cotizar-del-driver">@delDriver</p>
+        }
+        else if (_habitual is { } habitual)
         {
             <p class="nota" id="cotizar-habitual">@habitual</p>
         }
@@ -246,11 +281,150 @@ else
 
     private int? Impresora { get; set; }
 
+    /// <summary>Los papeles de la Configuración (2026-11-29), como en F2: vacía con una caja principal de antes (entonces, tamaño y papel aparte).</summary>
+    private List<PapelParaElegirDto> _papeles = [];
+
+    private IOpcionesDelDriver? _driver;
+    private bool _enElDriver;
+
+    /// <summary>Lo que se tomó del cuadro del driver, dicho (en lugar de lo habitual).</summary>
+    private string? _delDriver;
+
+    private static string Clave(PapelParaElegirDto p) => $"{p.Tamano}|{p.TipoPapel}";
+
+    /// <summary>
+    /// El papel elegido: el renglón de la lista con este tamaño y este tipo; si no, el de este tamaño cuyo grupo es el de este tipo (lo habitual
+    /// puede ser otro tipo del mismo grupo, como membrete en «Normal»); si tampoco, «no está en la lista».
+    /// </summary>
+    private string PapelElegido =>
+        (_papeles.FirstOrDefault(p => p.Tamano == Tamano && p.TipoPapel == TipoPapel)
+         ?? _papeles.FirstOrDefault(p => p.Tamano == Tamano && GrupoDelTipo(TipoPapel) is { } g && p.Grupo == g)) is { } suyo
+            ? Clave(suyo) : $"{Tamano}|{TipoPapel}";
+
+    /// <summary>El grupo de un tipo de papel, según la lista (el del renglón que lo usa); vacío si ninguno.</summary>
+    private string? GrupoDelTipo(string tipo) => _papeles.FirstOrDefault(p => p.TipoPapel == tipo)?.Grupo;
+
+    private string NombreDelTipo(string clave) => _opciones?.TiposPapel.FirstOrDefault(t => t.Clave == clave)?.Nombre ?? clave;
+
+    private async Task ElegirPapelAsync(ChangeEventArgs e)
+    {
+        if ((e.Value?.ToString() ?? "").Split('|') is [var tamano, var tipo] && tipo.Length > 0)
+        {
+            (Tamano, TipoPapel, _delDriver) = (tamano, tipo, null);
+            await CotizarAsync();
+        }
+    }
+
+    /// <summary>
+    /// El cuadro del driver: se abre con lo de la pantalla (tamaño, color, doble cara, copias) y lo elegido ahí se cotiza: tamaño, papel, calidad,
+    /// color, doble cara, copias y páginas por hoja. Lo que el POS no conoce (un papel o una calidad del driver que no están en la lista) se
+    /// dice y se deja como estaba. El póster todavía no se lee (falta medirlo en la tienda con diagnosticar-driver).
+    /// </summary>
+    private async Task OpcionesDelDriverAsync()
+    {
+        if (_driver is null || _enElDriver)
+            return;
+        _enElDriver = true;
+        _error = null;
+        try
+        {
+            var (ancho, alto, nombre) = QuoteCalculator.Dimensions(Enum.TryParse<PaperSize>(Tamano, out var t) ? t : PaperSize.Carta);
+            var actuales = new JobSettings
+            {
+                Quality = Calidad, MediaType = TipoPapel, MediaSizeName = nombre, MediaWidthMm = ancho, MediaHeightMm = alto, Color = Color, Duplex = Duplex,
+                Copies = Copias, PagesPerSheet = PaginasPorHoja,
+            };
+            if (await _driver.ElegirAsync(Impresora, actuales) is not { } elegido)
+                return;
+            _delDriver = Aplicar(elegido.Ajustes);
+            await CotizarAsync();
+        }
+        catch (ErrorCaja ex)
+        {
+            _error = ex.Message;
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or System.Runtime.InteropServices.COMException)
+        {
+            _error = "No se abrió el cuadro del driver: " + ex.Message;
+        }
+        finally
+        {
+            _enElDriver = false;
+            // El cursor vuelve al botón (se deshabilitó mientras el cuadro estuvo abierto; revisión del PR #249).
+            _enfocarDriver = true;
+        }
+    }
+
+    private bool _enfocarDriver;
+
+    /// <summary>Una opción cambiada a mano: ya no es lo del driver (revisión del PR #249: la nota se quedaba vieja).</summary>
+    private Task CambioAManoAsync()
+    {
+        _delDriver = null;
+        return CotizarAsync();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (_enfocarDriver)
+        {
+            _enfocarDriver = false;
+            await Js.EnfocarAsync("#cotizar-driver");
+        }
+    }
+
+    /// <summary>Pone lo del driver en la pantalla; regresa qué se tomó y qué no.</summary>
+    private string Aplicar(JobSettings s)
+    {
+        var no = new List<string>();
+        var tamano = CostCalculator.Classify(s.MediaWidthMm, s.MediaHeightMm);
+        if (tamano == PaperSize.Otro)
+            no.Add($"el tamaño ({s.MediaSizeName}) no es carta, oficio ni A4");
+        else
+            Tamano = tamano.ToString();
+        // Sin el PrintTicket (el driver no lo dio), solo lo público es de fiar: tamaño, color, doble cara y copias. El papel, la calidad y las
+        // páginas por hoja se quedan como estaban (revisión del PR #249: si no, regresaban a normal y se cotizaba más barato).
+        if (!s.FromPrintTicket)
+            no.Add("el papel, la calidad y las páginas por hoja (el driver no dio su PrintTicket)");
+        else
+        {
+            if (_opciones?.TiposPapel.Any(p => p.Clave == s.MediaType) != false)
+                TipoPapel = s.MediaType;
+            else
+                no.Add($"el papel «{s.MediaType}» del driver no está en la lista");
+            if (_opciones?.Calidades.Any(c => c.Clave == s.Quality) != false)
+                Calidad = s.Quality;
+            else
+                no.Add($"la calidad «{s.Quality}» del driver no está en la lista");
+            // Las que sabe cotizar el servicio; otra (8 por hoja) se dice y se deja como estaba.
+            if (s.PagesPerSheet is 1 or 2 or 4 or 6 or 9 or 16)
+                PaginasPorHoja = s.PagesPerSheet;
+            else
+                no.Add($"{s.PagesPerSheet} páginas por hoja (se cotizan 1, 2, 4, 6, 9 o 16)");
+        }
+        (Color, Duplex, Copias) = (s.Color, s.Duplex, Math.Max(1, s.Copies));
+        var tomado = $"Del driver: {Tamano.ToLowerInvariant()}, {NombreDelTipo(TipoPapel).ToLowerInvariant()}, calidad "
+            + $"{(_opciones?.Calidades.FirstOrDefault(c => c.Clave == Calidad)?.Nombre ?? Calidad).ToLowerInvariant()}{(Color ? "" : ", blanco y negro")}"
+            + $"{(Duplex ? ", doble cara" : "")}{(PaginasPorHoja > 1 ? $", {PaginasPorHoja} páginas por hoja" : "")}{(Copias > 1 ? $", {Copias} copias" : "")}.";
+        return no.Count == 0 ? tomado : $"{tomado} No se tomó: {string.Join("; ", no)} (se dejó como estaba).";
+    }
+
     protected override async Task OnInitializedAsync()
     {
         _medidor = Servicios.GetService<IMedidorPdf>();
+        _driver = Servicios.GetService<IOpcionesDelDriver>();
         if (_medidor is null)
             return;
+        try
+        {
+            // Solo los que dicen su tipo de papel (revisión del PR #249: sin él, elegirlo no cambiaba nada).
+            _papeles = [.. (await Cliente.PapelesDeImpresionAsync(Caja.SucursalId)).Where(p => !string.IsNullOrEmpty(p.TipoPapel))];
+        }
+        catch (ErrorCaja)
+        {
+            // Una caja principal de antes no los da: tamaño y papel aparte, como antes.
+            _papeles = [];
+        }
         try
         {
             _opciones = await Cliente.OpcionesImpresionAsync(Caja.SucursalId, Caja.Id);
@@ -304,6 +478,7 @@ else
 
     private async Task OtraImpresoraAsync()
     {
+        _delDriver = null;
         PonerLoHabitual(_paginas?.Any(p => p.ConColor) ?? true);
         await CotizarAsync();
     }
@@ -332,7 +507,7 @@ else
     {
         _midiendo?.Cancel();
         var cts = _midiendo = new CancellationTokenSource();
-        (_paginas, _cotizacion, _miniatura, _error, _aviso, _parcial) = (null, null, null, null, null, null);
+        (_paginas, _cotizacion, _miniatura, _error, _aviso, _parcial, _delDriver) = (null, null, null, null, null, null, null);
         // Otro PDF, otra cotización.
         _id = Guid.NewGuid();
         _nombre = archivo.Name;

@@ -20,6 +20,9 @@ public static class ImpresionesDelPos
     /// <summary>Los trabajos de impresión: registrarlos con su precio, lo que falta cobrar, cotizar y las copias.</summary>
     public static RegistroImpresiones Registro(PosDbContext db) => new(db, Pos(db));
 
+    /// <summary>Marcar impresiones como servicio (2026-11-28): solo para medir, se cobran como impresiones.</summary>
+    public static RegistroServiciosDeImpresion Servicios(PosDbContext db) => new(db, Pos(db));
+
     /// <summary>Las impresoras de cada sucursal: cuáles hay, sus lecturas, su contador y su calibración.</summary>
     public static ServicioImpresora Impresora(PosDbContext db) => new(db, Pos(db));
 

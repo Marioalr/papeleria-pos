@@ -2231,6 +2231,15 @@ Sigue a la entrega 1 (panel de herramientas y quitar fondo; propuesta en `docs/p
 - La foto entera va a 9 cm de alto.
 - `Shift+F` dentro de juntar (abrir la ventanita de quitar fondo con una sola imagen) queda para después.
 
+### 2026-11-29: recorte automático de capturas (estudio)
+
+El dueño pidió estudiar el recorte automático de capturas de pantalla de los clientes, y cómo corregirlo sin estorbar el flujo
+en Word. La propuesta: detectar las capturas por su proporción y quitar las barras y el fondo alrededor. El recorte va con
+`\piccrop*` del RTF, que guarda la imagen completa: si sale mal, se corrige en Word con Recortar o Restablecer imagen, sin
+regresar al POS. Por pedido del dueño es una herramienta propia, «Capturas» (C en el panel), porque quien manda capturas manda solo capturas. Es juntar con el recorte puesto, y `X` quita o pone el recorte de una.
+El prototipo acierta con capturas sintéticas. Falta probar en el Word de la caja y con capturas reales.
+[Propuesta](propuestas/recorte-de-capturas.md), por decidir.
+
 ### 2026-11-29: quitar fondo, orilla más precisa y tira de fotos
 
 El dueño probó la herramienta con una foto real: va por buen camino, pero el pelo salía borroso y con un halo claro. Además pidió la **tira de fotos**: las fotos de la medida, una al lado de la otra en Word, 6 de entrada y que se pueda cambiar en el momento.
@@ -3151,6 +3160,22 @@ Decidido por el dueño: **un solo atajo** (`Ctrl+Alt+H`) abre un **panel de herr
 herramienta (J juntar, F quitar fondo, y las que vengan), porque aprenderse un atajo por herramienta no es posible.
 Reemplaza al `Ctrl+Alt+J` de juntar. Siguen abiertas: el atajo, las medidas para documentos y el tono de azul.
 
+### 2026-11-29: el papel por omisión y el de cada impresión
+
+El dueño pidió elegir el papel correcto de cada impresión en F2 (P en la tarjeta: se vuelve a calcular su precio) y un papel por omisión en
+la Configuración, con el que se cobra lo que no dice su papel o trae uno que no está en la lista. También, que «Elegir» el producto de un
+papel ponga el cursor en el cuadro para buscar, y que el doble clic en una tarjeta de F2 la agregue al ticket. [Cómo](impresion.md#el-papel-por-omisión-y-el-de-cada-impresión-2026-11-29). **Por
+revisar** (decidido sin él): que una tarjeta del contador que se encoge con lo que llega tarde vuelva a carta normal.
+
+### 2026-11-28: las copias del panel, contadas por la impresora
+
+El dueño: «solo la detección de copias, para poder agregarlas al ticket similar a una impresión». La WF-6590 cuenta aparte las caras
+copiadas (su tabla por función, medida en la tienda el 2026-11-28): el POS las lee con el contador y lo que nadie registró sale en F2 como
+«Copias del panel», en la línea «Copias»; lo impreso sin registrar queda en «Celular o sin registrar». Si salieron del alimentador trasero
+(donde cambia el papel todo el día) piden revisar el papel. Con Control Print también salen. **Por revisar:** que salgan con Control Print
+en la caja 2 (las copias que se cobran a mano en eleventa en la caja principal también saldrían ahí por cobrar) y los grupos seguidos de la
+hora pico, que se miden un fin de semana. [Cómo](impresion.md#celular-y-copias-sin-registrar-las-tarjetas-copias-o-celular).
+
 ### 2026-11-29: minimizar la ventanita de juntar
 
 Pedido del dueño: minimizar fácil la ventanita de juntar imágenes para seguir en el POS u otro programa sin perder lo que lleva.
@@ -3190,7 +3215,8 @@ En «Cambiar» se guardan los de ahora con un nombre (Enter) o se borran; se rec
 El dueño pidió estudiar si Cotizar puede usar las Preferencias de impresión del propio driver de Epson (póster en 4 o 9 hojas, varias páginas
 por hoja; quien imprime ya lo conoce). Sí, en la caja de Windows (`DocumentProperties`, sin imprimir): lo común ya se sabe leer; el póster
 va en la parte privada de Epson y hay que medirlo en la tienda, lo que también arreglaría cobrar lo impreso en póster.
-[Propuesta](propuestas/cotizar-con-el-driver.md), por decidir.
+[Propuesta](propuestas/cotizar-con-el-driver.md). **Hecho el mismo día** (el dueño): en Cotizar, «Opciones del driver…» y el papel de la lista
+de la Configuración (como en F2); `diagnosticar-driver` para medir el póster en la tienda. Falta la medición y, con ella, leer el póster.
 
 ### 2026-11-28: el «!» de los avisos y las hojas en la charola
 
@@ -3244,6 +3270,13 @@ marcar cualquier impresión como servicio con lo que se cobró. Antes, una propu
 cambiar el cobro: el reconocedor y la sugerencia en F2 («¿CURP?»). **Por decidir con el dueño:** las 7 decisiones de la propuesta (la
 recomendada: la impresión con su servicio, sin producto «Servicio» en el ticket). Descartado por ahora: el temporizador (el dueño). Pospuesto:
 borrar la miniatura de lo reconocido, para una sección propia de los datos de los clientes.
+
+**Decidido por el dueño (2026-11-28): todo como ahora y medir.** El ticket, los cortes, el inventario y eleventa siguen diciendo
+«Impresiones»; se agrega marcar una impresión como servicio en F2 (S, con lo que se cobró y una nota) y el concentrado: el Excel de
+Impresiones por período trae los servicios marcados, por tipo, y lo que se reconoce por el nombre, también del historial de Control Print
+(`importar-historial-control-print`). En unos meses se analiza si conviene un producto o un servicio y cómo descontar los consumibles. Lo
+que se decidió sin él (lo cobrado es el total, se puede cobrar menos, la tecla S, varias en un servicio), por revisar, en la
+[propuesta](propuestas/servicios-en-las-impresiones.md#lo-que-se-decidió).
 
 ### 2026-11-28: las impresiones por cobrar en el celular
 

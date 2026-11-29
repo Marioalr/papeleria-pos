@@ -80,7 +80,18 @@ public static class CostCalculator
         int sheetsPerCopy = s.Duplex ? (sidesPerCopy + 1) / 2 : sidesPerCopy;
         int sides = sidesPerCopy * copies, sheets = sheetsPerCopy * copies;
 
+        var size = Classify(s.MediaWidthMm, s.MediaHeightMm);
         var media = cfg.MediaFor(s.MediaType);
+        // El papel por omisión (2026-11-29): sin papel, con uno que no se conoce o con uno que no está en la lista, se cobra con ese.
+        if (cfg.DefaultPaperRow is { } porOmision)
+        {
+            var conocido = cfg.Media.Any(m => string.Equals(m.Key, s.MediaType, StringComparison.OrdinalIgnoreCase));
+            if (!conocido || size == PaperSize.Otro || cfg.PaperFor(size, media.Group) is null)
+            {
+                warnings.Add($"El papel no está en la Configuración: se cobra como el papel por omisión ({porOmision.Size}, {porOmision.Group}).");
+                (size, media) = (porOmision.Size, cfg.MediaOfGroup(porOmision.Group) ?? media);
+            }
+        }
         double factor = cfg.QualityFactor(s.Quality) * media.InkFactor * cfg.CleaningFactor;
 
         // Tinta en in² cubiertas: cobertura × área; con N páginas por hoja cada página se reduce 1/N.
@@ -111,7 +122,6 @@ public static class CostCalculator
             return capacity <= 0 ? 0 : cart.Price * (decimal)(sqIn * cal.Factor(ch) / capacity);
         }
 
-        var size = Classify(s.MediaWidthMm, s.MediaHeightMm);
         decimal sheetPrice = PaperPrice(cfg, size, media.Group, s, warnings);
         decimal? paperMarginPercent = cfg.PaperMarginFor(size, media.Group);
         decimal maintenance = cfg.Maintenance.PagesPerBox > 0

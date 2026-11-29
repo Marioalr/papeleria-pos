@@ -1,5 +1,6 @@
 using System.Net.Http.Json;
 using Microsoft.AspNetCore.Components;
+using Microsoft.AspNetCore.Components.Web;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.JSInterop;
 using PapeleriaPos.Impresiones;
@@ -88,6 +89,16 @@ public sealed class F2ConTecladoTests(ServicioConVariasImpresoras servicio) : IC
         await p.TeclaAsync(segunda, " ");
         await p.TeclaAsync(primera, "Enter");
         Assert.Equal([atorada.Id], agregadas!.DelModulo.Select(t => t.Id));
+
+        // Doble clic (2026-11-29): la agrega al ticket. Sus dos clics la eligen y la quitan; el doble clic la deja elegida.
+        await p.OprimirAsync(await p.PorIdAsync(primera));
+        await p.OprimirAsync(await p.PorIdAsync(primera));
+        agregadas = null;
+        await p.DispararAsync(await p.PorIdAsync(segunda), "onclick", new MouseEventArgs());
+        await p.DispararAsync(await p.PorIdAsync(segunda), "onclick", new MouseEventArgs());
+        await p.DispararAsync(await p.PorIdAsync(segunda), "ondblclick", new MouseEventArgs { Detail = 2 });
+        Assert.Contains(vieja.Id, agregadas!.DelModulo.Select(t => t.Id));
+        Assert.Equal("true", (await p.PorIdAsync(segunda)).Atributos["aria-checked"]);
         Assert.Empty(p.Errores);
     }
 }

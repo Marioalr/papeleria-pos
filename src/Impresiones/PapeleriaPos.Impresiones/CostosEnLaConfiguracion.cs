@@ -31,7 +31,8 @@ public static class CostosEnLaConfiguracion
         c.Papers.Select(p => new PapelCostoDto(p.Size.ToString(), p.Group, p.PackPrice, p.PackSheets, p.MarginPercent, p.VarianteId, p.Producto, ConLoPropio: true)).ToList(),
         c.Maintenance.BoxPrice,
         Modo(c.Scaling), c.MarginPercent, Tramos(c.JobCostTiers), Tramos(c.SheetCostTiers), c.MinimumPrice, c.MinimumApplies == MinimumScope.AllJobs,
-        c.RoundTo, c.PaperMarginPercent, Curvas(c.Curves));
+        c.RoundTo, c.PaperMarginPercent, Curvas(c.Curves),
+        c.DefaultPaperRow is { } d ? new PapelPorOmisionDto(d.Size.ToString(), d.Group) : null);
 
     private static MargenDeImpresiones Modo(ScalingMode modo) => modo switch
     {
@@ -180,6 +181,12 @@ public static class CostosEnLaConfiguracion
         c.MinimumApplies = pedidos.MinimoATodos ? MinimumScope.AllJobs : MinimumScope.SinglePage;
         Revisar(pedidos.RedondeoA, 0, RedondeoMaximo, "El redondeo");
         c.RoundTo = pedidos.RedondeoA;
+        // El papel por omisión (2026-11-29): uno de la lista, o ninguno.
+        c.DefaultPaper = pedidos.PapelPorOmision is { } porOmision
+            ? c.Papers.FirstOrDefault(p => p.Size.ToString() == porOmision.Tamano && p.Group == porOmision.Grupo) is { } elegido
+                ? new PaperDefault(elegido.Size, elegido.Group)
+                : throw new ArgumentException($"No hay papel {porOmision.Tamano} «{porOmision.Grupo}» en los costos.")
+            : null;
         return c;
     }
 
@@ -222,6 +229,7 @@ public static class CostosEnLaConfiguracion
         Si("el cobro mínimo", antes.MinimumPrice, despues.MinimumPrice);
         Si("a qué se cobra el mínimo", antes.MinimumApplies, despues.MinimumApplies);
         Si("el redondeo", antes.RoundTo, despues.RoundTo);
+        Si("el papel por omisión", antes.DefaultPaper, despues.DefaultPaper);
         return cambios;
     }
 
