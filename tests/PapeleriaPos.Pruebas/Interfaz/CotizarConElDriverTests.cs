@@ -59,6 +59,7 @@ public sealed class CotizarConElDriverTests(ServicioConVariasImpresoras servicio
             var costos = await registro.CostosAsync(caja.SucursalId);
             costos.PaperFor(PaperSize.Carta, "Normal")!.PackPrice = 100;
             costos.PaperFor(PaperSize.Carta, "Cartulina")!.PackPrice = 1500;
+            costos.PaperMarginPercent = 50;
             await registro.GuardarCostosAsync(caja.SucursalId, costos);
         }
         var driver = new DriverFalso(new JobSettings
@@ -81,7 +82,8 @@ public sealed class CotizarConElDriverTests(ServicioConVariasImpresoras servicio
         // El papel, de la lista de la Configuración (como en F2): cartulina.
         var papel = await p.EsperarElementoAsync("cotizar-papel");
         var opciones = (await p.LeerAsync()).Elementos.Where(e => e.Etiqueta == "option").Select(e => PantallaSinNavegador.Limpio(e.Texto)).ToList();
-        Assert.Contains("Carta · Cartulina", opciones);
+        // Con lo que se cobra por hoja (2026-11-29): $15 la hoja de cartulina con 50 % del papel.
+        Assert.Contains(opciones, o => o.StartsWith("Carta · Cartulina · $22.50 la hoja", StringComparison.Ordinal));
         await p.DispararAsync(papel, "onchange", new ChangeEventArgs { Value = "Carta|ThickPaper" });
         await p.EsperarAsync(t => t.Contains("cartulina"), "la cotización en cartulina");
 

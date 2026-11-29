@@ -50,7 +50,7 @@ else if (_papel is { } paraPapel)
                 @onkeydown="AlTeclearPapelAsync">
             @foreach (var opcion in _papeles)
             {
-                <option value="@Clave(opcion)">@opcion.Nombre@(opcion.PorOmision ? " (por omisión)" : "")</option>
+                <option value="@Clave(opcion)">@opcion.Nombre@(opcion.CobraPorHojaCentavos is { } cobra ? $" · {Formato.Dinero(cobra)} la hoja" : "")@(opcion.PorOmision ? " (por omisión)" : "")</option>
             }
         </select>
     </label>

@@ -235,8 +235,10 @@ public sealed class RegistroImpresiones(DbContext db, IPosParaImpresiones pos)
     {
         var costos = await CostosAsync(sucursalId, ct);
         var porOmision = costos.DefaultPaperRow;
+        long? Cobra(PaperPrice p) => p.PricePerSheet > 0 && costos.PaperMarginFor(p.Size, p.Group) is { } margen
+            ? Centavos(p.PricePerSheet * (1 + margen / 100m)) : null;
         return [.. costos.Papers.Select(p => new PapelParaElegirDto(p.Size.ToString(), p.Group, $"{p.Size} · {p.Group}", ReferenceEquals(p, porOmision),
-            costos.MediaOfGroup(p.Group)?.Key))];
+            costos.MediaOfGroup(p.Group)?.Key, Cobra(p)))];
     }
 
     /// <summary>

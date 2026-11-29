@@ -58,7 +58,7 @@ else
                             }
                             @foreach (var p in _papeles)
                             {
-                                <option value="@Clave(p)">@p.Nombre@(p.PorOmision ? " (por omisión)" : "")</option>
+                                <option value="@Clave(p)">@p.Nombre@(p.CobraPorHojaCentavos is { } cobra ? $" · {Formato.Dinero(cobra)} la hoja" : "")@(p.PorOmision ? " (por omisión)" : "")</option>
                             }
                         </select>
                     </label>
