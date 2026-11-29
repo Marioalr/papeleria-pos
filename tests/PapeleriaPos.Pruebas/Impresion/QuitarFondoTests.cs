@@ -144,6 +144,32 @@ public class QuitarFondoTests
     }
 
     [Fact]
+    public void La_orilla_fina_sigue_los_mechones_de_la_foto()
+    {
+        // Mechones oscuros de 2 px sobre pared clara, y la máscara gruesa del modelo: una rampa pareja de persona a fondo (como sale
+        // agrandada de 512), que no distingue mechón de pared.
+        const int w = 120, h = 80;
+        using var foto = new SKBitmap(new SKImageInfo(w, h, SKColorType.Rgba8888, SKAlphaType.Unpremul));
+        var alfa = new byte[w * h];
+        for (var y = 0; y < h; y++)
+        {
+            for (var x = 0; x < w; x++)
+            {
+                var persona = x < 40;
+                var mechon = x >= 40 && x < 80 && x % 6 < 2;
+                foto.SetPixel(x, y, persona || mechon ? new SKColor(40, 30, 25) : new SKColor(225, 220, 210));
+                alfa[y * w + x] = (byte)Math.Clamp(255 - (x - 40) * 255 / 40, 0, 255);
+            }
+        }
+        OrillaFina.Afinar(foto, alfa);
+        // Cada mechón queda más de persona que la pared que tiene junto (antes eran casi iguales).
+        var diferencias = Enumerable.Range(42, 36).Where(x => x % 6 == 0).Select(x => alfa[40 * w + x] - alfa[40 * w + x + 3]).ToList();
+        Assert.All(diferencias, d => Assert.True(d > 40, $"diferencias {string.Join(", ", diferencias)}"));
+        // Lo claramente persona no cambia.
+        Assert.Equal(255, alfa[40 * w + 10]);
+    }
+
+    [Fact]
     public void Lo_que_no_es_imagen_no_se_procesa()
     {
         using var quitar = new QuitarFondo(Path.Combine(Path.GetTempPath(), "no-existe.onnx"));
@@ -185,24 +211,21 @@ public class QuitarFondoTests
         var carpeta = Environment.GetEnvironmentVariable("TPV_FOTOS_FONDO");
         if (string.IsNullOrEmpty(carpeta) || !Directory.Exists(carpeta))
             return;
-        using var quitar = new QuitarFondo();
         var salida = Directory.CreateDirectory(Path.Combine(carpeta, "salida")).FullName;
-        foreach (var archivo in Directory.GetFiles(carpeta, "*.jpg"))
+        foreach (var (afinar, sufijo) in new[] { (false, "antes"), (true, "fina") })
         {
-            using var foto = quitar.Procesar(File.ReadAllBytes(archivo))!;
-            var nombre = Path.GetFileNameWithoutExtension(archivo);
-            var reloj = System.Diagnostics.Stopwatch.StartNew();
-            File.WriteAllBytes(Path.Combine(salida, $"{nombre}-blanco.png"), foto.Png(new AjustesDeQuitarFondo()));
-            var componer = reloj.Elapsed;
-            File.WriteAllBytes(Path.Combine(salida, $"{nombre}-azul.png"), foto.Png(new AjustesDeQuitarFondo { Fondo = FondoNuevo.Azul }));
-            File.WriteAllBytes(Path.Combine(salida, $"{nombre}-menos2.png"), foto.Png(new AjustesDeQuitarFondo().ConBorde(-2)));
-            if (foto.HayPersona)
+            using var quitar = new QuitarFondo { AfinarLaOrilla = afinar };
+            foreach (var archivo in Directory.GetFiles(carpeta, "*.jpg"))
             {
-                var infantil = new AjustesDeQuitarFondo { Medida = "Infantil" };
-                File.WriteAllBytes(Path.Combine(salida, $"{nombre}-infantil.png"), foto.Png(infantil, foto.RecorteInicial(infantil.MedidaElegida!)));
+                using var foto = quitar.Procesar(File.ReadAllBytes(archivo))!;
+                var nombre = Path.GetFileNameWithoutExtension(archivo);
+                var reloj = System.Diagnostics.Stopwatch.StartNew();
+                File.WriteAllBytes(Path.Combine(salida, $"{nombre}-{sufijo}-blanco.png"), foto.Png(new AjustesDeQuitarFondo()));
+                var componer = reloj.Elapsed;
+                File.WriteAllBytes(Path.Combine(salida, $"{nombre}-{sufijo}-azul.png"), foto.Png(new AjustesDeQuitarFondo { Fondo = FondoNuevo.Azul }));
+                File.AppendAllText(Path.Combine(salida, "tiempos.txt"),
+                    $"{nombre} {sufijo}: {foto.AnchoPx}×{foto.AltoPx}, modelo {foto.Tardo.TotalMilliseconds:0} ms, componer {componer.TotalMilliseconds:0} ms, cobertura {foto.Cobertura:P0}, pico {System.Diagnostics.Process.GetCurrentProcess().PeakWorkingSet64 / 1048576} MB\n");
             }
-            File.AppendAllText(Path.Combine(salida, "tiempos.txt"),
-                $"{nombre}: {foto.AnchoPx}×{foto.AltoPx}, modelo {foto.Tardo.TotalMilliseconds:0} ms, componer {componer.TotalMilliseconds:0} ms, cobertura {foto.Cobertura:P0}\n");
         }
     }
 

@@ -54,10 +54,16 @@ public sealed record AjustesDeQuitarFondo
     /// <summary>El nombre de la medida elegida; null es «Foto entera».</summary>
     public string? Medida { get; init; }
 
-    /// <summary>Cuántas van en la hoja (de 1 a <see cref="CopiasMaximas"/>).</summary>
+    /// <summary>
+    /// Cuántas fotos lleva la tira (de 1 a <see cref="CopiasMaximas"/>), una al lado de la otra. No se recuerda: con una medida empieza en
+    /// <see cref="FotosDeLaTira"/> y se cambia en el momento (el dueño, 2026-11-29); la foto entera, en 1.
+    /// </summary>
     public int Copias { get; init; } = 1;
 
     public const int CopiasMaximas = 30;
+
+    /// <summary>La tira de siempre para fotos de documento.</summary>
+    public const int FotosDeLaTira = 6;
 
     /// <summary>La medida elegida, si sigue en la lista.</summary>
     [JsonIgnore]
@@ -98,7 +104,7 @@ public sealed record AjustesDeQuitarFondo
         };
         var borde = Borde == 0 ? "" : $", borde {(Borde > 0 ? "+" : "−")}{Math.Abs(Borde)}";
         var medida = MedidaElegida is { } m ? $", {m.Texto}" : "";
-        var copias = Copias > 1 ? $", {Copias} copias" : "";
+        var copias = Copias > 1 ? $", tira de {Copias}" : "";
         return $"{fondo}{borde}{(OrillaSuave ? "" : ", orilla dura")}{medida}{copias}";
     }
 }

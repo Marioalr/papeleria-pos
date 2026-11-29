@@ -119,8 +119,11 @@ public sealed class TrabajoDeFondo : IDisposable
     /// <summary>El recorte para una medida, centrado en la cara. Null si no está listo.</summary>
     public Recorte? RecorteInicial(MedidaDeDocumento medida) => Estado == EstadoDelFondo.Listo && _foto is { } f ? f.RecorteInicial(medida) : null;
 
-    /// <summary>La separación entre copias, en cm (lo mismo que juntar imágenes).</summary>
-    public const double SeparacionDeCopias = 0.3;
+    /// <summary>
+    /// La separación entre las fotos de la tira, en cm: ninguna, pegadas una al lado de la otra con su línea de corte (así caben 6 infantiles
+    /// en un renglón de carta con los márgenes de Word).
+    /// </summary>
+    public const double SeparacionDeCopias = 0;
 
     /// <summary>
     /// El bloque para Word: la foto a la medida elegida (o a <see cref="AltoEnWord"/> cm de alto la foto entera), tantas veces como
@@ -131,7 +134,7 @@ public sealed class TrabajoDeFondo : IDisposable
         var imagen = ImagenesJuntadas.Preparar(png) ?? throw new InvalidOperationException("La foto sin fondo no se pudo leer.");
         var copias = Math.Clamp(ajustes.Copias, 1, AjustesDeQuitarFondo.CopiasMaximas);
         var medida = ajustes.MedidaElegida;
-        var separacion = copias > 1 ? SeparacionDeCopias : 0;
+        var separacion = SeparacionDeCopias;
         var hojaDelAcomodo = hoja ?? new AjustesDeJuntarImagenes().Hoja;
         var acomodo = AcomodoDeImagenes.Acomodar(Enumerable.Repeat(imagen.ParaAcomodar(0), copias).ToList(), hojaDelAcomodo, ModoDelTamano.Alto,
                 medida?.Alto ?? AltoEnWord, separacion)
@@ -139,16 +142,17 @@ public sealed class TrabajoDeFondo : IDisposable
         return DocumentoParaWord.Rtf(Enumerable.Repeat(imagen, copias).ToList(), acomodo, separacion, lineasDeCorte: medida is not null || copias > 1, hoja);
     }
 
-    /// <summary>Cuántas caben en una hoja carta con esa medida (para el aviso de copias).</summary>
-    public static (int PorRenglon, int Hojas) Acomodo(int anchoPx, int altoPx, AjustesDeQuitarFondo ajustes)
+    /// <summary>Cómo queda la tira en una hoja carta con esa medida (para el aviso): cuántas por renglón, cuántos renglones y hojas.</summary>
+    public static (int PorRenglon, int Renglones, int Hojas) Acomodo(int anchoPx, int altoPx, AjustesDeQuitarFondo ajustes)
     {
         var copias = Math.Clamp(ajustes.Copias, 1, AjustesDeQuitarFondo.CopiasMaximas);
         var pieza = new ImagenPorAcomodar(anchoPx, altoPx);
         var acomodo = AcomodoDeImagenes.Acomodar(Enumerable.Repeat(pieza, copias).ToList(), new AjustesDeJuntarImagenes().Hoja, ModoDelTamano.Alto,
-            ajustes.MedidaElegida?.Alto ?? AltoEnWord, copias > 1 ? SeparacionDeCopias : 0);
+            ajustes.MedidaElegida?.Alto ?? AltoEnWord, SeparacionDeCopias);
         if (acomodo is null)
-            return (0, 0);
-        return (acomodo.Renglones().FirstOrDefault()?.Count ?? 0, acomodo.Hojas);
+            return (0, 0, 0);
+        var renglones = acomodo.Renglones();
+        return (renglones.FirstOrDefault()?.Count ?? 0, renglones.Count, acomodo.Hojas);
     }
 
     public void Dispose()
