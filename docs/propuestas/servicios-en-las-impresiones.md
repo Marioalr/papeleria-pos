@@ -115,6 +115,9 @@ minutos sin que nadie oprima nada (de la primera hoja a la última, y la duraci�
 
 - **El dueño (2026-11-28):** todo como ahora (ticket, corte, inventario y eleventa en «Impresiones»); marcar como servicio para medir;
   el concentrado con lo de Control Print; el temporizador, descartado por ahora.
+- **El dueño (2026-11-29), sobre lo que se cobra al marcarlo:** «se queda como está, para no cambiar cómo se trabaja hasta ahora, pero
+  también se mide para el futuro». Al marcar un servicio, su impresión se cobra con lo que se escribió en «¿Cuánto se cobró?» (en la línea
+  «Impresiones», como siempre), y además se guarda para medir.
 - **Decidido sin el dueño, por revisar** (lo recomendado):
   1. «¿Cuánto se cobró?» es el total, con la impresión incluida (lo que el empleado le dice al cliente).
   2. Se puede cobrar menos que la impresión (es un servicio, el empleado decide); el Excel lo enseña. No lleva autorización: cualquier
