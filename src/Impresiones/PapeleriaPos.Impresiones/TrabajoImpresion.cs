@@ -345,4 +345,28 @@ public class LecturaImpresora
     public long? ContadorColor { get; set; }
     public long? ContadorBN { get; set; }
     public string? Serie { get; set; }
+
+    /// <summary>De <see cref="Contador"/>, las caras copiadas desde el panel (2026-11-28; vacío si la impresora no lo dice).</summary>
+    public long? ContadorCopias { get; set; }
+
+    /// <summary>De las copias, a color.</summary>
+    public long? ContadorCopiasColor { get; set; }
+
+    /// <summary>Las hojas de cada entrada de papel, como texto: «1:10 2:300 3:5000» (2026-11-28; vacío si no lo dice).</summary>
+    public string? Hojas { get; set; }
+
+    public static string? HojasComoTexto(IReadOnlyDictionary<int, long>? hojas) =>
+        hojas is { Count: > 0 } ? string.Join(' ', hojas.OrderBy(h => h.Key).Select(h => $"{h.Key}:{h.Value}")) : null;
+
+    public static Dictionary<int, long> HojasDe(string? texto)
+    {
+        var hojas = new Dictionary<int, long>();
+        foreach (var par in (texto ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var partes = par.Split(':');
+            if (partes.Length == 2 && int.TryParse(partes[0], out var entrada) && long.TryParse(partes[1], out var n))
+                hojas[entrada] = n;
+        }
+        return hojas;
+    }
 }

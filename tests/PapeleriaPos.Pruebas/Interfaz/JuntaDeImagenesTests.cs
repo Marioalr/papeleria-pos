@@ -115,4 +115,32 @@ public class JuntaDeImagenesTests
         Assert.Equal(180, junta.Orden![0].Giro);
         Assert.Equal("2 imágenes · ancho 3 cm", JuntaDeImagenes.Resumen(2, junta.Ajustes));
     }
+
+    [Fact]
+    public void Por_hoja_gira_en_word_la_que_sale_mas_grande_girada()
+    {
+        var junta = new JuntaDeImagenes(new AjustesDeJuntarImagenes());
+        junta.Empezar(Ahora);
+        junta.Agregar(ImagenesDePrueba.Foto(800, 400, SKEncodedImageFormat.Png), Ahora);
+        Assert.True(junta.Terminar(Ahora));
+        var ajustes = new AjustesDeJuntarImagenes { Modo = ModoDelTamano.PorHoja, PorHoja = 1 };
+        var picts = Regex.Matches(junta.ParaWord([new ImagenOrdenada(0, 0)], ajustes, conHoja: true, Ahora)!, @"\\picw(\d+)\\pich(\d+)");
+        Assert.Equal(("400", "800"), (picts[0].Groups[1].Value, picts[0].Groups[2].Value));
+        // Sin «Girar», va como está.
+        picts = Regex.Matches(junta.ParaWord([new ImagenOrdenada(0, 0)], ajustes with { Girar = false }, conHoja: true, Ahora)!, @"\\picw(\d+)\\pich(\d+)");
+        Assert.Equal(("800", "400"), (picts[0].Groups[1].Value, picts[0].Groups[2].Value));
+    }
+
+    [Fact]
+    public void Cerrar_la_ventanita_despues_de_copiar_vuelve_a_contar_los_15_minutos()
+    {
+        var junta = new JuntaDeImagenes(new AjustesDeJuntarImagenes());
+        junta.Empezar(Ahora);
+        junta.Agregar(ImagenesDePrueba.Foto(400, 800), Ahora);
+        Assert.True(junta.Terminar(Ahora));
+        Assert.NotNull(junta.ParaWord([new ImagenOrdenada(0, 0)], new AjustesDeJuntarImagenes(), false, Ahora));
+        // Se volvió a abrir y se dejó minimizada media hora: al cerrarla, cuentan desde ahí.
+        junta.Dejar(Ahora.AddMinutes(30));
+        Assert.False(junta.Vencida(Ahora.AddMinutes(31)));
+    }
 }

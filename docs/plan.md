@@ -2231,6 +2231,15 @@ Sigue a la entrega 1 (panel de herramientas y quitar fondo; propuesta en `docs/p
 - La foto entera va a 9 cm de alto.
 - `Shift+F` dentro de juntar (abrir la ventanita de quitar fondo con una sola imagen) queda para después.
 
+### 2026-11-29: recorte automático de capturas (estudio)
+
+El dueño pidió estudiar el recorte automático de capturas de pantalla de los clientes, y cómo corregirlo sin estorbar el flujo
+en Word. La propuesta: detectar las capturas por su proporción y quitar las barras y el fondo alrededor. El recorte va con
+`\piccrop*` del RTF, que guarda la imagen completa: si sale mal, se corrige en Word con Recortar o Restablecer imagen, sin
+regresar al POS. Por pedido del dueño es una herramienta propia, «Capturas» (C en el panel), porque quien manda capturas manda solo capturas. Es juntar con el recorte puesto, y `X` quita o pone el recorte de una.
+El prototipo acierta con capturas sintéticas. Falta probar en el Word de la caja y con capturas reales.
+[Propuesta](propuestas/recorte-de-capturas.md), por decidir.
+
 ### 2026-11-29: quitar fondo, orilla más precisa y tira de fotos
 
 El dueño probó la herramienta con una foto real: va por buen camino, pero el pelo salía borroso y con un halo claro. Además pidió la **tira de fotos**: las fotos de la medida, una al lado de la otra en Word, 6 de entrada y que se pueda cambiar en el momento.
@@ -3157,6 +3166,34 @@ El dueño pidió elegir el papel correcto de cada impresión en F2 (P en la tarj
 la Configuración, con el que se cobra lo que no dice su papel o trae uno que no está en la lista. También, que «Elegir» el producto de un
 papel ponga el cursor en el cuadro para buscar, y que el doble clic en una tarjeta de F2 la agregue al ticket. [Cómo](impresion.md#el-papel-por-omisión-y-el-de-cada-impresión-2026-11-29). **Por
 revisar** (decidido sin él): que una tarjeta del contador que se encoge con lo que llega tarde vuelva a carta normal.
+
+### 2026-11-28: las copias del panel, contadas por la impresora
+
+El dueño: «solo la detección de copias, para poder agregarlas al ticket similar a una impresión». La WF-6590 cuenta aparte las caras
+copiadas (su tabla por función, medida en la tienda el 2026-11-28): el POS las lee con el contador y lo que nadie registró sale en F2 como
+«Copias del panel», en la línea «Copias»; lo impreso sin registrar queda en «Celular o sin registrar». Si salieron del alimentador trasero
+(donde cambia el papel todo el día) piden revisar el papel. Con Control Print también salen. **Por revisar:** que salgan con Control Print
+en la caja 2 (las copias que se cobran a mano en eleventa en la caja principal también saldrían ahí por cobrar) y los grupos seguidos de la
+hora pico, que se miden un fin de semana. [Cómo](impresion.md#celular-y-copias-sin-registrar-las-tarjetas-copias-o-celular).
+
+### 2026-11-29: minimizar la ventanita de juntar
+
+Pedido del dueño: minimizar fácil la ventanita de juntar imágenes para seguir en el POS u otro programa sin perder lo que lleva.
+`Alt+M` o el botón «Minimizar» (o el de la ventana) la dejan tal como está: orden, giros, sin fondo, tamaño y hoja. Mientras está
+minimizada, el contador dice cuántas esperan; un clic en él, o `Ctrl+Alt+H` y V, la regresa. Minimizada no se borra a los 15 minutos.
+
+### 2026-11-29: juntar imágenes, hoja completa, por hoja y márgenes con nombre
+
+Pedido del dueño. Son dos funciones distintas:
+- **En hojas** reparte todas las imágenes en N hojas. Ahora tiene la casilla **Hoja completa** (`Alt+C`): se reparten parejas
+  (7 en 3 hojas son 3, 2 y 2) y cada una ocupa lo más que deja su lugar.
+- **Por hoja** (`Alt+P`), la pestaña nueva, pone N imágenes en cada hoja; 1 es la hoja completa.
+
+En las dos, la cuadrícula es la que deja más área, igual en todas las hojas. Con **Girar** (`Alt+G`, prendida de fábrica), la que sale más
+grande girada se gira, por ejemplo una foto acostada en una hoja vertical. En Word, cada hoja empieza con salto de página.
+
+**Márgenes con nombre:** se eligen de una lista junto a la hoja. Los de fábrica son Normal (2.5 y 3 cm, como Word) y Estrecho (1.27 cm).
+En «Cambiar» se guardan los de ahora con un nombre (Enter) o se borran; se recuerdan en la caja de una vez, aunque no se copie.
 
 ### 2026-11-29: cotizar con el cuadro del driver de Epson (estudio)
 
