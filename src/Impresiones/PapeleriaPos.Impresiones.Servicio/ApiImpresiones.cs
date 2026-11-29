@@ -53,8 +53,24 @@ public static class ApiImpresiones
             var veCosto = await VeCostoAsync(db, usuarioId);
             var nombres = await NombresAsync(db, trabajos);
             var impresoras = await ImpresionesDelPos.Impresora(db).NombresAsync(sucursalId);
+            var servicios = await ServiciosAsync(db, trabajos);
             // Las que lleva un ticket de un celular salen marcadas (2026-11-28): solo avisa, se pueden elegir igual.
-            return enElCelular.Marcar(trabajos.Select(t => PorCobrar(t, nombres, veCosto, costos, impresoras)));
+            return enElCelular.Marcar(trabajos.Select(t => PorCobrar(t, nombres, veCosto, costos, impresoras, servicios)));
+        });
+
+        // Marcar como servicio (2026-11-28; docs/propuestas/servicios-en-las-impresiones.md): una o varias impresiones por cobrar, con lo que se
+        // cobró. Solo para medir: se siguen cobrando en «Impresiones». Regresa cómo quedaron.
+        api.MapPost("/sucursales/{sucursalId:guid}/impresiones/servicio", async (Guid sucursalId, SolicitudServicioImpresion s, PosDbContext db) =>
+        {
+            var marcadas = await ImpresionesDelPos.Servicios(db).MarcarAsync(sucursalId, s);
+            return await PorCobrarDeAsync(db, sucursalId, s.UsuarioId, marcadas);
+        });
+
+        // Quitar el servicio: sus impresiones vuelven a su precio.
+        api.MapPost("/sucursales/{sucursalId:guid}/impresiones/servicio/{servicioId:guid}/quitar", async (Guid sucursalId, Guid servicioId, PosDbContext db) =>
+        {
+            await ImpresionesDelPos.Servicios(db).QuitarAsync(sucursalId, servicioId);
+            return Results.NoContent();
         });
 
         // La miniatura de una impresión por cobrar (PNG), cuando F2 la va a mostrar (revisión de #155): la lista ya no las trae todas.
@@ -515,13 +531,39 @@ public static class ApiImpresiones
             throw new InvalidOperationException("Los costos vienen de Control Print: la calibración de esta impresora se aplica allá, como los costos.");
     }
 
+    /// <summary>Los servicios de esas impresiones, con cuántas lleva cada uno (para F2, 2026-11-28).</summary>
+    private static async Task<Func<TrabajoImpresion, ServicioDeImpresionDto?>> ServiciosAsync(PosDbContext db, IReadOnlyCollection<TrabajoImpresion> trabajos)
+    {
+        var servicios = await ImpresionesDelPos.Servicios(db).DeAsync(trabajos);
+        if (servicios.Count == 0)
+            return _ => null;
+        var ids = servicios.Keys.ToList();
+        var cuantas = await db.Set<TrabajoImpresion>().AsNoTracking().Where(t => t.ServicioId != null && ids.Contains(t.ServicioId.Value))
+            .GroupBy(t => t.ServicioId!.Value).Select(g => new { g.Key, Cuantas = g.Count() }).ToDictionaryAsync(g => g.Key, g => g.Cuantas);
+        return t => t.ServicioId is { } id && servicios.TryGetValue(id, out var x)
+            ? new ServicioDeImpresionDto(x.Id, x.Clave, x.Nombre, x.Nota, x.CobradoCentavos, t.PrecioDeLaImpresionCentavos, cuantas.GetValueOrDefault(id, 1))
+            : null;
+    }
+
+    /// <summary>Esas impresiones como las ve F2 (con su costo si quien pregunta lo ve).</summary>
+    private static async Task<List<ImpresionPorCobrarDto>> PorCobrarDeAsync(PosDbContext db, Guid sucursalId, Guid usuarioId, List<TrabajoImpresion> trabajos)
+    {
+        var costos = await ImpresionesDelPos.Registro(db).CostosAsync(sucursalId);
+        var impresoras = await ImpresionesDelPos.Impresora(db).NombresAsync(sucursalId);
+        var servicios = await ServiciosAsync(db, trabajos);
+        var nombres = await NombresAsync(db, trabajos);
+        var veCosto = await VeCostoAsync(db, usuarioId);
+        return trabajos.Select(t => PorCobrar(t, nombres, veCosto, costos, impresoras, servicios)).ToList();
+    }
+
     private static ImpresionPorCobrarDto PorCobrar(TrabajoImpresion t, Dictionary<Guid, string> nombres, bool veCosto, CostSettings costos,
-        Func<Guid?, string?> impresoras) =>
+        Func<Guid?, string?> impresoras, Func<TrabajoImpresion, ServicioDeImpresionDto?>? servicios = null) =>
         new(t.Id, t.Documento, t.Pc, HoraMexico.ALocal(t.ImpresoUtc), t.Paginas, t.Caras, t.Color, t.Tamano, t.PrecioCentavos,
             t.AtendioId is { } a ? nombres.GetValueOrDefault(a) : null, null, t.Nota,
             veCosto ? RegistroImpresiones.Costo(t) : null, t.Tipo, t.CarasContadas, RegistroImpresiones.PrecioSoloLoQueSalio(t, costos),
             t.PrecioCompletoCentavos, impresoras(t.ImpresoraId), t.Estado, t.Medido, t.Copias, t.CarasColor, t.TipoPapel, t.Duplex,
-            t.Miniatura is not null, TarjetasDelContador.Dto(t), t.PrecioCotizadoCentavos, t.PrecioImpresoCentavos, t.CobraLoCotizado);
+            t.Miniatura is not null, TarjetasDelContador.Dto(t), t.PrecioCotizadoCentavos, t.PrecioImpresoCentavos, t.CobraLoCotizado,
+            servicios?.Invoke(t));
 
     /// <summary>
     /// Cuántas faltan por cobrar y la firma de cada lista, sin las listas. Las firmas cambian también con las marcas de los tickets del

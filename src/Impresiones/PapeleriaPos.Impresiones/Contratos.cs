@@ -61,7 +61,21 @@ public sealed record ImpresionPorCobrarDto(
     long? PrecioCompletoCentavos = null, string? Impresora = null, EstadoTrabajo Estado = EstadoTrabajo.Impreso, bool Medido = true,
     int Copias = 1, int? CarasColor = null, string? TipoPapel = null, bool Duplex = false, bool ConMiniatura = false,
     TarjetaDelContadorDto? Contador = null, long? CotizadoCentavos = null, long? ImpresoCentavos = null, bool CobraLoCotizado = false,
-    string? EnTicketDe = null);
+    ServicioDeImpresionDto? Servicio = null, string? EnTicketDe = null);
+
+/// <summary>
+/// El servicio en que se marcó una impresión (2026-11-28): solo para medir, se cobra como impresión. <see cref="ImpresionPorCobrarDto.PrecioCentavos"/>
+/// ya es su parte de lo cobrado; <paramref name="PrecioImpresionCentavos"/>, lo que costaba imprimirla.
+/// </summary>
+/// <param name="Impresiones">Cuántas lleva el servicio (con varias, lo cobrado se reparte).</param>
+public sealed record ServicioDeImpresionDto(Guid Id, string Clave, string Nombre, string? Nota, long CobradoCentavos, long PrecioImpresionCentavos,
+    int Impresiones);
+
+/// <summary>Marcar impresiones como un servicio (2026-11-28): cuál (<see cref="ServiciosReconocidos"/> u «otro»), una nota y lo que se cobró en total.</summary>
+public sealed record SolicitudServicioImpresion(Guid UsuarioId, IReadOnlyList<Guid> Impresiones, string Clave, string? Nota, long CobradoCentavos);
+
+/// <summary>Un servicio para elegir en F2, con el precio de su producto si lo tiene (CURP, RECIBO, ACTA); «otro», sin precio.</summary>
+public sealed record OpcionServicioDto(string Clave, string Nombre, long? PrecioCentavos);
 
 /// <summary>
 /// Una impresión que se cotizó (2026-11-08): qué se cobra, lo cotizado o lo que calculó la impresión. Cualquier cajero, como «cobrar lo que
@@ -592,11 +606,44 @@ public sealed record ImpresionesPorPeriodoDto(
     DateOnly Desde, DateOnly Hasta, DateOnly Hoy, bool VeCosto, bool Piloto, ResumenImpresionesDto Totales,
     IReadOnlyList<ResumenImpresionesDto> Dias, IReadOnlyList<ResumenImpresionesDto> PorAtendio, IReadOnlyList<ResumenImpresionesDto> PorPc,
     IReadOnlyList<ResumenImpresionesDto> PorImpresora, IReadOnlyList<ResumenImpresionesDto> PorTipo,
-    IReadOnlyList<NoVendidasPorMotivoDto> NoVendidas, IReadOnlyList<HojasQueFaltaronDto> Faltaron, IReadOnlyList<TrabajoDelPeriodoDto> Trabajos);
+    IReadOnlyList<NoVendidasPorMotivoDto> NoVendidas, IReadOnlyList<HojasQueFaltaronDto> Faltaron, IReadOnlyList<TrabajoDelPeriodoDto> Trabajos,
+    IReadOnlyList<ServicioDelPeriodoDto>? Servicios = null, IReadOnlyList<ServiciosPorTipoDto>? ServiciosPorTipo = null,
+    IReadOnlyList<ReconocidosPorTipoDto>? Reconocidos = null);
+
+/// <summary>
+/// Un servicio marcado en F2 (2026-11-28), con lo que se cobró y cómo eran sus documentos: para ver en unos meses cuántos se hicieron, cuánto se
+/// cobraron y qué características tenían. Se cobra como impresión: lo cobrado ya va en las impresiones del reporte.
+/// </summary>
+/// <param name="Sugerido">Lo que sugería F2 por el nombre (vacío si nada): para ver qué tanto acierta.</param>
+/// <param name="Cobro">Cómo está su primera impresión: cobrada, por cobrar, no vendida.</param>
+public sealed record ServicioDelPeriodoDto(
+    Guid Id, DateTime MarcadoLocal, DateTime ImpresoLocal, string Servicio, string? Nota, string? Sugerido, int Impresiones, int Paginas, int Caras,
+    int CarasColor, long CobradoCentavos, long PrecioImpresionCentavos, long? CostoCentavos, string Documentos, string Pc, string Atendio,
+    EstadoCobroImpresion Cobro);
+
+/// <summary>Los servicios marcados, por tipo (2026-11-28).</summary>
+public sealed record ServiciosPorTipoDto(string Servicio, int Servicios, int Impresiones, int Caras, long CobradoCentavos, long PrecioImpresionCentavos,
+    long? CostoCentavos);
+
+/// <summary>
+/// Lo que se reconoce por el nombre (la CURP, el recibo de CFE…), marcado o no (2026-11-28): del POS y del historial de Control Print (traído con
+/// <c>importar-historial-control-print</c>), cada origen aparte.
+/// </summary>
+/// <param name="PrecioCentavos">Lo que costaba imprimirlas (sin el servicio).</param>
+/// <param name="Marcados">De esas, cuántas se marcaron como servicio (solo las del POS).</param>
+public sealed record ReconocidosPorTipoDto(string Servicio, string Origen, int Trabajos, int Caras, long PrecioCentavos, long? CostoCentavos, int Marcados);
 
 /// <summary>Las palabras de «Impresiones por período»: las mismas en la pantalla y en el Excel.</summary>
 public static class TextosDeImpresionesPorPeriodo
 {
+    /// <summary>Lo que hay que saber de los servicios (2026-11-28).</summary>
+    public const string ComoCuentanLosServicios = "Los servicios se cobran como impresiones (en el ticket, el corte y eleventa): lo que se cobró ya "
+        + "está en las demás hojas. «Imprimirlo» es su precio de impresión; «Por el servicio», lo que se cobró de más.";
+
+    public const string ComoSeReconocen = "Por el nombre del documento (la CURP, el recibo de CFE, el acta, la constancia del SAT, la vigencia del IMSS, "
+        + "las citas), de 5 caras o menos, marcado o no. Lo de Control Print viene de su historial; en los días en que los dos miraban la misma "
+        + "cola, una impresión puede estar en los dos.";
+
     public static string Motivo(MotivoNoVendida motivo) => motivo switch
     {
         MotivoNoVendida.NoEraLoQueQueria => "No era lo que quería",

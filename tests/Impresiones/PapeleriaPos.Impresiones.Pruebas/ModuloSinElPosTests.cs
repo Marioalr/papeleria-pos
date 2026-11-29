@@ -35,9 +35,10 @@ public sealed class ModuloSinElPosTests : IAsyncLifetime
     {
         await using var db = _base.Contexto();
 
-        // Y lo que la caja cobró de la cola de Control Print (2026-10-25), que allá sigue «por cobrar», las cotizaciones (2026-11-08) y los llenados de papel (2026-11-28).
-        Assert.Equal(["ConfiguracionesImpresion", "CotizacionesImpresion", "HistorialCostosImpresion", "Impresoras", "LecturasImpresora",
-                "LlenadosPapel", "TrabajosControlPrintCobrados", "TrabajosImpresion"],
+        // Y lo que la caja cobró de la cola de Control Print (2026-10-25), que allá sigue «por cobrar», las cotizaciones (2026-11-08), los llenados de papel
+        // y los servicios con el historial de Control Print (2026-11-28).
+        Assert.Equal(["ConfiguracionesImpresion", "CotizacionesImpresion", "HistorialControlPrint", "HistorialCostosImpresion", "Impresoras", "LecturasImpresora",
+                "LlenadosPapel", "ServiciosDeImpresion", "TrabajosControlPrintCobrados", "TrabajosImpresion"],
             db.Model.GetEntityTypes().Select(t => t.GetTableName()).Order());
         // Las llaves foráneas hacia sucursales, cajas y ventas las pone el POS encima.
         Assert.Empty(db.Model.GetEntityTypes().SelectMany(t => t.GetForeignKeys()));

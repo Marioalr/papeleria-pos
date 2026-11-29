@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using PapeleriaPos.Impresiones;
 using PapeleriaPos.Nucleo.Catalogo;
 using PapeleriaPos.Nucleo.Turnos;
+using PapeleriaPos.Nucleo.Usuarios;
 using PapeleriaPos.Nucleo.Ventas;
 
 namespace PapeleriaPos.Datos.Configuracion;
@@ -65,4 +66,20 @@ internal sealed class LlenadoPapelConfiguracion : IEntityTypeConfiguration<Llena
         b.HasOne<Sucursal>().WithMany().HasForeignKey(l => l.SucursalId);
         b.HasOne<Impresora>().WithMany().HasForeignKey(l => l.ImpresoraId);
     }
+}
+
+/// <summary>Las impresiones marcadas como servicio (2026-11-28): de una sucursal, marcadas por un usuario.</summary>
+internal sealed class ServicioDeImpresionConfiguracion : IEntityTypeConfiguration<ServicioDeImpresion>
+{
+    public void Configure(EntityTypeBuilder<ServicioDeImpresion> b)
+    {
+        b.HasOne<Sucursal>().WithMany().HasForeignKey(x => x.SucursalId);
+        b.HasOne<Usuario>().WithMany().HasForeignKey(x => x.UsuarioId);
+    }
+}
+
+/// <summary>Lo que imprimió la tienda en Control Print, traído para consultar (2026-11-28).</summary>
+internal sealed class TrabajoHistorialControlPrintConfiguracion : IEntityTypeConfiguration<TrabajoHistorialControlPrint>
+{
+    public void Configure(EntityTypeBuilder<TrabajoHistorialControlPrint> b) => b.HasOne<Sucursal>().WithMany().HasForeignKey(x => x.SucursalId);
 }

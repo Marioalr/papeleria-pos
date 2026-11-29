@@ -39,6 +39,46 @@ else if (_noVendida is { } marcada)
         <button class="boton principal" disabled="@_ocupado" @onclick="MarcarNoVendidaAsync">Marcar no vendida</button>
     </div>
 }
+else if (_servicio is { } paraServicio)
+{
+    @* Marcar como servicio (2026-11-28; docs/propuestas/servicios-en-las-impresiones.md): solo para medir. Se sigue cobrando en «Impresiones»,
+       con lo que se cobró. Todo con el teclado: Enter en «¿Cuánto se cobró?» guarda, Esc regresa a las tarjetas. *@
+    var primera = paraServicio.Impresiones[0];
+    <p id="imp-servicio-titulo">Marcar como <strong>servicio</strong>: «@primera.Documento»@(paraServicio.Impresiones.Count > 1 ? $" y {paraServicio.Impresiones.Count - 1} más" : "")
+        (imprimirlas: @Formato.Dinero(paraServicio.PrecioImpresion)).</p>
+    <p class="nota">Se cobra en «Impresiones», como siempre: solo se anota qué servicio fue y cuánto se cobró, para saberlo después.</p>
+    <div class="dos-columnas">
+        <label>Qué servicio
+            <select id="imp-servicio-tipo" data-esc data-solo-flechas value="@_servicioClave" @onchange="CambiarServicio" @onkeydown="AlTeclearServicioAsync">
+                @foreach (var opcion in _opcionesServicio)
+                {
+                    <option value="@opcion.Clave">@opcion.Nombre@(opcion.PrecioCentavos is { } p ? $" ({Formato.Dinero(p)})" : "")</option>
+                }
+            </select>
+        </label>
+        <label>¿Cuánto se cobró? (todo, con la impresión)
+            <input id="imp-servicio-cobrado" data-esc inputmode="decimal" autocomplete="off" value="@_servicioCobrado"
+                   @oninput="EscribirCobradoDelServicio" @onkeydown="AlTeclearServicioAsync" />
+        </label>
+        <label>Nota @(_servicioClave == ServiciosReconocidos.Otro.Clave ? "(qué se hizo)" : "(opcional)")
+            <input id="imp-servicio-nota" data-esc maxlength="@ServicioDeImpresion.LargoNota" autocomplete="off" value="@_servicioNota"
+                   @oninput="EscribirNotaDelServicio" @onkeydown="AlTeclearServicioAsync" />
+        </label>
+    </div>
+    @if (_error is not null)
+    {
+        <p class="error">@_error</p>
+    }
+    <div class="vn-panel-ayuda"><span><kbd>Enter</kbd> guardar</span><span><kbd>Tab</kbd> otro campo</span><span><kbd>Esc</kbd> regresar</span></div>
+    <div class="acciones">
+        <button id="imp-servicio-volver" class="boton" @onclick="CerrarServicioAsync">Volver</button>
+        @if (paraServicio.Antes is { } antes)
+        {
+            <button id="imp-servicio-quitar" class="boton" disabled="@_ocupado" @onclick="() => QuitarServicioAsync(antes)">Quitar el servicio</button>
+        }
+        <button id="imp-servicio-guardar" class="boton principal" disabled="@_ocupado" @onclick="GuardarServicioAsync">Guardar</button>
+    </div>
+}
 else if (_delContador is { } tarjetaDelContador)
 {
     @* Una tarjeta «Copias o celular» (2026-11-08): partirla o corregirla, o «Ya se cobró como copias». *@
@@ -213,7 +253,13 @@ else
                                     }
                                     <span class="imp-chip">@t.Hora</span>
                                     <span class="imp-chip" title="@t.QuienTitulo">@t.Quien</span>
-                                    @if (t.Servicio is { } servicio)
+                                    @if (t.DelModulo?.Servicio is { } marcado)
+                                    {
+                                        @* Marcada como servicio (2026-11-28): solo para medir, se cobra en «Impresiones». *@
+                                        <span class="imp-chip servicio marcado"
+                                              title="@TituloDelServicio(marcado)">@ChipDelServicio(marcado)</span>
+                                    }
+                                    else if (t.Servicio is { } servicio)
                                     {
                                         @* Solo sugiere (el dueño, 2026-11-28: «importante no marcarlas en automático»). *@
                                         <span class="imp-chip servicio" title="Por su nombre parece @servicio.Nombre: un servicio, no solo una impresión">¿@servicio.Nombre?</span>
@@ -400,11 +446,13 @@ else
     }
     @if (_lotes.Count > 0)
     {
-        <div class="vn-panel-ayuda"><span><kbd>↑</kbd> <kbd>↓</kbd> pasar</span><span><kbd>Espacio</kbd> elegir</span><span><kbd>Ctrl+Espacio</kbd> ver en grande</span><span><kbd>Enter</kbd> agregar al ticket</span><span><kbd>Esc</kbd> cerrar</span></div>
+        <div class="vn-panel-ayuda"><span><kbd>↑</kbd> <kbd>↓</kbd> pasar</span><span><kbd>Espacio</kbd> elegir</span><span><kbd>Ctrl+Espacio</kbd> ver en grande</span><span><kbd>S</kbd> servicio</span><span><kbd>Enter</kbd> agregar al ticket</span><span><kbd>Esc</kbd> cerrar</span></div>
     }
     <div class="acciones">
         <span class="total-elegido">@CuantasElegidas elegidas · @Formato.Dinero(TotalElegido)</span>
         <button class="boton" @onclick="AbrirCopiasAsync">Copias del panel</button>
+        <button id="imp-servicio" class="boton" title="Marcar las elegidas como un servicio (S en una tarjeta)" disabled="@(ElegidasParaServicio.Count == 0)"
+                @onclick="() => AbrirServicioAsync(null)">Servicio</button>
         <button class="boton principal" disabled="@(CuantasElegidas == 0 && EnElTicket.Count + EnElTicketControlPrint.Count == 0)" @onclick="AgregarAsync">Agregar al ticket</button>
     </div>
 }
@@ -470,6 +518,7 @@ else
             DeControlPrint is { } cp ? $"#{cp.Id} {cp.Id}" : null, Titulo, Resumen, Hora, Quien, QuienTitulo, Formato.Dinero(PrecioCentavos),
             DelModulo?.Impresora ?? DeControlPrint?.Impresora, DelModulo?.Nota, RevisarHojas,
             DelModulo is { Tipo: not TipoTrabajoImpresion.Impresion } ? null : ServiciosReconocidos.De(Titulo, DelModulo?.Caras)?.Nombre,
+            DelModulo?.Servicio?.Nombre, DelModulo?.Servicio?.Nota,
         }.Where(s => !string.IsNullOrWhiteSpace(s))));
     }
 
@@ -540,7 +589,7 @@ else
         if (Grande == _grande || _trabajos is null)
             return;
         _grande = Grande;
-        (_noVendida, _delContador, _copias) = (null, null, false);
+        (_noVendida, _delContador, _copias, _servicio) = (null, null, false, null);
         (_enfocarBusqueda, _yaEnfocada) = (_grande, _grande);
         if (!_grande)
             _buscar = "";
@@ -588,7 +637,7 @@ else
 
     private async Task RevisarAsync()
     {
-        if (_trabajos is null || _noVendida is not null || _copias || _ocupado || _delContador is not null)
+        if (_trabajos is null || _noVendida is not null || _copias || _ocupado || _delContador is not null || _servicio is not null)
             return;
         try
         {
@@ -800,14 +849,21 @@ else
     protected override async Task OnAfterRenderAsync(bool primera)
     {
         // Al agrandar (2026-11-26), el cursor en la barra para buscar.
-        if (_enfocarBusqueda && Grande && _trabajos is not null && _noVendida is null && !_copias && _delContador is null)
+        if (_enfocarBusqueda && Grande && _trabajos is not null && _noVendida is null && !_copias && _delContador is null && _servicio is null)
         {
             _enfocarBusqueda = false;
             await (_modulo ??= new ModuloCaja(Js)).EnfocarAsync("#imp-buscar");
             return;
         }
         // Al abrir, el cursor en la primera tarjeta (la más nueva): Enter la agrega, Espacio la elige.
-        if (_yaEnfocada || _noVendida is not null || _copias || _visibles.Count == 0)
+        if (_enfocarServicio && _servicio is not null)
+        {
+            _enfocarServicio = false;
+            await (_modulo ??= new ModuloCaja(Js)).EnfocarAsync(_opcionesServicio.FirstOrDefault(o => o.Clave == _servicioClave)?.PrecioCentavos is null
+                && _servicio.Antes is null && _servicioClave != ServiciosReconocidos.Otro.Clave ? "#imp-servicio-tipo" : "#imp-servicio-cobrado");
+            return;
+        }
+        if (_yaEnfocada || _noVendida is not null || _copias || _servicio is not null || _visibles.Count == 0)
             return;
         _yaEnfocada = true;
         await EnfocarAsync(_visibles[0].Trabajos[0]);
@@ -843,6 +899,9 @@ else
                 break;
             case " " or "Spacebar":
                 Alternar(t);
+                break;
+            case "s" or "S" when !e.CtrlKey && !e.AltKey && !e.MetaKey:
+                await AbrirServicioAsync(t);
                 break;
             case "Enter":
                 _vistazo = null;
@@ -915,6 +974,184 @@ else
         {
             _ocupado = false;
         }
+    }
+
+    // ── Marcar como servicio (2026-11-28) ────────────────────────────────────
+
+    /// <summary>Las impresiones del cuadro «Servicio» y el servicio que ya tenían (para cambiarlo o quitarlo).</summary>
+    private sealed record ParaServicio(List<ImpresionPorCobrarDto> Impresiones, ServicioDeImpresionDto? Antes)
+    {
+        public long PrecioImpresion => Impresiones.Sum(i => i.Servicio?.PrecioImpresionCentavos ?? i.PrecioCentavos);
+    }
+
+    private ParaServicio? _servicio;
+    private List<OpcionServicioDto> _opcionesServicio = [];
+    private string _servicioClave = "";
+    private string _servicioCobrado = "";
+    private string _servicioNota = "";
+    private bool _enfocarServicio;
+
+    /// <summary>Se marcan las del módulo que se cobran aquí, salvo las «Copias o celular» (cambian mientras la impresora cuenta).</summary>
+    private static bool SeMarcaComoServicio(Tarjeta t) => t.DelModulo is { Tipo: not TipoTrabajoImpresion.Contador };
+
+    private List<ImpresionPorCobrarDto> ElegidasParaServicio =>
+        [.. _visibles.SelectMany(l => l.Trabajos).Where(t => Elegida(t) && SeMarcaComoServicio(t) && SeCobraAqui(t)).Select(t => t.DelModulo!)];
+
+    /// <summary>
+    /// Abre el cuadro para la tarjeta del cursor (S) o para las elegidas (el botón). Si la del cursor está elegida, van todas las elegidas; si ya
+    /// tiene servicio, también las demás de ese servicio.
+    /// </summary>
+    private async Task AbrirServicioAsync(Tarjeta? delCursor)
+    {
+        _error = null;
+        if (delCursor is { DeControlPrint: not null })
+        {
+            _error = "Las de Control Print solo se leen: no se marcan como servicio aquí.";
+            return;
+        }
+        if (delCursor is not null && (!SeMarcaComoServicio(delCursor) || !SeCobraAqui(delCursor)))
+        {
+            _error = "Una tarjeta «Copias o celular» no se marca como servicio: pártela antes.";
+            return;
+        }
+        var elegidas = ElegidasParaServicio;
+        var impresiones = delCursor is null ? elegidas : Elegida(delCursor) ? elegidas : [delCursor.DelModulo!];
+        if (impresiones.Count == 0)
+            return;
+        var antes = impresiones.Select(i => i.Servicio).FirstOrDefault(x => x is not null);
+        if (antes is not null)
+            impresiones = [.. impresiones.Concat((_trabajos ?? []).Where(t => t.Servicio?.Id == antes.Id)).DistinctBy(t => t.Id)];
+        try
+        {
+            if (_opcionesServicio.Count == 0)
+                _opcionesServicio = await Cliente.ServiciosDeImpresionAsync(Caja.SucursalId);
+        }
+        catch (ErrorCaja ex)
+        {
+            _error = ex.Message;
+            return;
+        }
+        if (_opcionesServicio.Count == 0)
+            return;
+        // Lo que ya tenía, o lo que sugiere el nombre de la primera; si no, el primero de la lista (se elige con las flechas).
+        var sugerido = impresiones.Select(i => i.Tipo == TipoTrabajoImpresion.Impresion ? ServiciosReconocidos.De(i.Documento, i.Caras) : null)
+            .OfType<ServicioReconocido>().FirstOrDefault();
+        _servicioClave = antes?.Clave ?? sugerido?.Clave ?? ServiciosReconocidos.Otro.Clave;
+        _servicioNota = antes?.Nota ?? "";
+        var precio = antes?.CobradoCentavos ?? _opcionesServicio.FirstOrDefault(o => o.Clave == _servicioClave)?.PrecioCentavos;
+        _servicioCobrado = precio is { } p ? (p / 100m).ToString("0.##", CultureInfo.InvariantCulture) : "";
+        (_servicio, _vistazo, _enfocarServicio) = (new ParaServicio(impresiones, antes), null, true);
+    }
+
+    /// <summary>Otro servicio: si lo cobrado era el precio del anterior (o nada), se pone el del nuevo.</summary>
+    private void CambiarServicio(ChangeEventArgs e)
+    {
+        var anterior = _opcionesServicio.FirstOrDefault(o => o.Clave == _servicioClave)?.PrecioCentavos;
+        _servicioClave = e.Value?.ToString() ?? ServiciosReconocidos.Otro.Clave;
+        var escrito = Formato.LeerPesos(_servicioCobrado);
+        if (string.IsNullOrWhiteSpace(_servicioCobrado) || escrito == anterior)
+            _servicioCobrado = _opcionesServicio.FirstOrDefault(o => o.Clave == _servicioClave)?.PrecioCentavos is { } p
+                ? (p / 100m).ToString("0.##", CultureInfo.InvariantCulture) : "";
+    }
+
+    private void EscribirCobradoDelServicio(ChangeEventArgs e) => _servicioCobrado = e.Value?.ToString() ?? "";
+
+    private void EscribirNotaDelServicio(ChangeEventArgs e) => _servicioNota = e.Value?.ToString() ?? "";
+
+    private static string ChipDelServicio(ServicioDeImpresionDto s) =>
+        s.Impresiones > 1 ? $"{s.Nombre} · {Formato.Dinero(s.CobradoCentavos)}" : s.Nombre;
+
+    private static string TituloDelServicio(ServicioDeImpresionDto s) =>
+        $"Marcada como servicio{(s.Nota is { } n ? $" ({n})" : "")}: se cobró {Formato.Dinero(s.CobradoCentavos)}"
+        + (s.Impresiones > 1 ? $" entre {s.Impresiones} impresiones" : "")
+        + $"; imprimirla: {Formato.Dinero(s.PrecioImpresionCentavos)}. Va en «Impresiones», como siempre.";
+
+    private async Task AlTeclearServicioAsync(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape")
+            await CerrarServicioAsync();
+        else if (e.Key == "Enter")
+            await GuardarServicioAsync();
+    }
+
+    private async Task CerrarServicioAsync()
+    {
+        var primera = _servicio?.Impresiones.FirstOrDefault()?.Id;
+        (_servicio, _error) = (null, null);
+        await VolverALaTarjetaAsync(primera);
+    }
+
+    /// <summary>El cursor vuelve a la tarjeta de esa impresión (si sigue en la lista), para seguir con el teclado.</summary>
+    private async Task VolverALaTarjetaAsync(Guid? impresion)
+    {
+        if (impresion is { } id && _visibles.SelectMany(l => l.Trabajos).FirstOrDefault(t => t.DelModulo?.Id == id) is { } tarjeta)
+        {
+            StateHasChanged();
+            await Task.Yield();
+            await EnfocarAsync(tarjeta);
+        }
+    }
+
+    private async Task GuardarServicioAsync()
+    {
+        if (_servicio is not { } para || _ocupado)
+            return;
+        _error = null;
+        if (Formato.LeerPesos(_servicioCobrado) is not { } cobrado || cobrado <= 0)
+        {
+            _error = Formato.ProblemaDePesos(_servicioCobrado) ?? "Escribe cuánto se cobró.";
+            return;
+        }
+        _ocupado = true;
+        try
+        {
+            var ids = para.Impresiones.Select(i => i.Id).ToList();
+            await Cliente.MarcarServicioAsync(Caja.SucursalId,
+                new SolicitudServicioImpresion(Sesion.UsuarioId, ids, _servicioClave, _servicioNota, cobrado));
+            // Quedan elegidas, para agregarlas al ticket con Enter.
+            _elegidos.UnionWith(ids);
+            await TerminarServicioAsync(ids);
+        }
+        catch (ErrorCaja ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _ocupado = false;
+        }
+    }
+
+    private async Task QuitarServicioAsync(ServicioDeImpresionDto antes)
+    {
+        _error = null;
+        _ocupado = true;
+        try
+        {
+            await Cliente.QuitarServicioAsync(Caja.SucursalId, antes.Id);
+            await TerminarServicioAsync(_servicio!.Impresiones.Select(i => i.Id).ToList());
+        }
+        catch (ErrorCaja ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _ocupado = false;
+        }
+    }
+
+    /// <summary>Vuelve a las tarjetas con lo de ahora. Si alguna ya estaba en el ticket, el ticket se pone al día (su precio cambió).</summary>
+    private async Task TerminarServicioAsync(List<Guid> ids)
+    {
+        // La primera se toma antes de soltar el cuadro (revisión del PR #242: el cursor se perdía al guardar o quitar el servicio).
+        var primera = ids.Count > 0 ? ids[0] : (Guid?)null;
+        (_servicio, _error) = (null, null);
+        await CargarAsync();
+        if (ids.Any(EnElTicket.Contains))
+            await AgregarAsync();
+        else
+            await VolverALaTarjetaAsync(primera);
     }
 
     // ── Cobrar solo lo que salió ─────────────────────────────────────────────
