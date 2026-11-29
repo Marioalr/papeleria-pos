@@ -4513,6 +4513,34 @@ namespace PapeleriaPos.Datos.Migraciones
                     b.ToTable("TurnosEnEleventa", (string)null);
                 });
 
+            modelBuilder.Entity("PapeleriaPos.Nucleo.Ventas.TurnoPropioDeEleventa", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("CajaEleventa")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime?>("CerradoUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("FondoCentavos")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime>("InicioUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("TurnoEleventa")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CajaEleventa", "CerradoUtc");
+
+                    b.ToTable("TurnosPropiosDeEleventa", (string)null);
+                });
+
             modelBuilder.Entity("PapeleriaPos.Nucleo.Ventas.Venta", b =>
                 {
                     b.Property<Guid>("Id")

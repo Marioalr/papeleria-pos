@@ -60,10 +60,11 @@ public static class CorteEnElPiloto
     private const string InicioDeLaCajaNoExiste = "Eleventa no tiene la caja ";
 
     /// <summary>
-    /// Lo que no es un rechazo de eleventa sino una espera: falta que abran el turno allá, o el número de caja está mal. Se manda solo en
-    /// cuanto se arregle; dejarlo por revisar sería de más.
+    /// Lo que no es un rechazo de eleventa sino una espera: falta que abran el turno allá, o el número de caja está mal, o (con turno
+    /// propio) la caja de eleventa tiene un turno que no es de esta caja. Se manda solo en cuanto se arregle; dejarlo por revisar sería de más.
     /// </summary>
-    public static bool EsEspera(string mensaje) => mensaje == AbreLaCajaEnEleventa || mensaje.StartsWith(InicioDeLaCajaNoExiste, StringComparison.Ordinal);
+    public static bool EsEspera(string mensaje) => mensaje == AbreLaCajaEnEleventa || mensaje.StartsWith(InicioDeLaCajaNoExiste, StringComparison.Ordinal)
+        || TurnoPropioEnEleventa.EsEspera(mensaje);
 
     /// <summary>Por qué lo que va a eleventa espera en la bandeja: allá no hay turno abierto para esta caja.</summary>
     public const string AbreLaCajaEnEleventa =

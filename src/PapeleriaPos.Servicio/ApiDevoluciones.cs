@@ -18,7 +18,8 @@ public static class ApiDevoluciones
 
         // En el piloto con eleventa dice también si el ticket no se devuelve aquí, para que la ventana no lo ofrezca (el de otro
         // turno de eleventa se devuelve allá), y solo ofrece cancelar el del mismo día (CorteEnElPiloto: el turno de esta caja
-        // no se cierra aquí). Lo que se le haya devuelto en eleventa entra antes (DevolucionesConEleventa).
+        // no se cierra aquí). Lo que se le haya devuelto en eleventa entra antes (DevolucionesConEleventa). Con turno propio
+        // (2026-11-28) el turno se cierra aquí: se cancela en el mismo turno, como siempre, y lo de las devoluciones sigue igual.
         api.MapGet("/sucursales/{sucursalId:guid}/ventas/folio/{folio}", async (Guid sucursalId, string folio, Guid? cajaId, PosDbContext db, OpcionesEleventa eleventa,
             EnvioVentasEleventa envios) =>
         {
@@ -26,7 +27,7 @@ public static class ApiDevoluciones
             if (venta is null)
                 return Results.NotFound(new ErrorDto($"No existe el ticket «{folio}»."));
             string? deOtroTurno = null;
-            if (eleventa.CorteEnEleventa)
+            if (eleventa.DevolucionesDeIdaYVuelta)
             {
                 // Lo que se le devolvió en eleventa entra antes, y la venta se vuelve a leer: pudo cambiar.
                 deOtroTurno = await RevisarEnEleventaAsync(db, venta.Id, eleventa, envios, cajaId, soloRevisar: true);
@@ -126,13 +127,16 @@ public static class ApiDevoluciones
     private static async Task<string?> RevisarEnEleventaAsync(PosDbContext db, Guid ventaId, OpcionesEleventa opciones, EnvioVentasEleventa envios,
         Guid? cajaDelPos, bool soloRevisar = false)
     {
-        if (!opciones.CorteEnEleventa || await opciones.ParaEscribirAsync(db, cajaDelPos) is not { } destino)
+        // También con turno propio (OpcionesEleventa.DevolucionesDeIdaYVuelta): el turno de ahora es el que el puente abrió en su caja de allá.
+        if (!opciones.DevolucionesDeIdaYVuelta || await opciones.ParaEscribirAsync(db, cajaDelPos) is not { } destino)
             return null;
+        // Con turno propio eleventa no está abierto en esta caja: lo que no se devuelve aquí se devuelve en la caja donde esté abierto.
+        string Dicho(string porque) => opciones.ConTurnoPropio ? porque.Replace(DevolucionesConEleventa.AbiertoEnEstaCaja, DevolucionesConEleventa.AbiertoEnOtraCaja) : porque;
         // De otra caja del POS, con otra caja de eleventa: no hace falta preguntarle a eleventa.
         var cajaDeLaVenta = await db.Ventas.AsNoTracking().Where(v => v.Id == ventaId).Select(v => (Guid?)v.CajaId).FirstOrDefaultAsync();
         if (cajaDelPos is not null && cajaDeLaVenta != cajaDelPos
             && (await opciones.ParaEscribirAsync(db, cajaDeLaVenta))?.Caja.CajaId != destino.Caja.CajaId)
-            return soloRevisar ? DevolucionesConEleventa.DeOtraCaja : throw new InvalidOperationException(DevolucionesConEleventa.DeOtraCaja);
+            return soloRevisar ? Dicho(DevolucionesConEleventa.DeOtraCaja) : throw new InvalidOperationException(Dicho(DevolucionesConEleventa.DeOtraCaja));
         // Con el puente detenido (eleventa se restauró) sus números ya no dicen qué es de quién: se deja pasar.
         DevolucionesConEleventa.VistaEnVivo? vista = null;
         using (var candado = await RestauracionDeEleventa.DetencionAsync(db) is null ? await envios.IntentarCandadoAsync(DevolucionesConEleventa.EsperaEnVivo) : null)
@@ -145,8 +149,8 @@ public static class ApiDevoluciones
             ? vistaEnVivo.DelTurno ? null : DevolucionesConEleventa.DeOtroTurno
             : await DevolucionesConEleventa.DeOtroTurnoAsync(db, ventaId);
         if (!soloRevisar && (await DevolucionesConEleventa.PorQueNoSeDevuelveAsync(db, ventaId) ?? deOtroTurno) is { } porque)
-            throw new InvalidOperationException(porque);
-        return deOtroTurno;
+            throw new InvalidOperationException(Dicho(porque));
+        return deOtroTurno is null ? null : Dicho(deOtroTurno);
     }
 
     private static async Task<ComprobanteDevolucionDto> ComprobanteAsync(PosDbContext db, Devolucion d, OpcionesTicket opciones)

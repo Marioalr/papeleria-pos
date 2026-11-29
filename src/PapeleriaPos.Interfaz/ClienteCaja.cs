@@ -1848,20 +1848,27 @@ public sealed partial class ClienteCaja(HttpClient http, ConexionCaja conexion, 
     /// devuelve en efectivo. Sin conexión, lo último que se supo (la contingencia lo guarda). Solo para convivir con
     /// eleventa: se quita al dejarlo.
     /// </summary>
-    public async Task<bool> PilotoEleventaAsync()
+    public async Task<bool> PilotoEleventaAsync() => (await PilotoYCorteAsync()).Piloto;
+
+    /// <summary>
+    /// <see cref="PilotoEleventaAsync"/> y, además, si el corte de esta caja se hace en eleventa: en el piloto, salvo que la caja lleve
+    /// allá su propio turno (<see cref="EstadoServicioDto.TurnoPropioEleventa"/>, 2026-11-28); entonces se hace aquí.
+    /// </summary>
+    public async Task<(bool Piloto, bool CorteEnEleventa)> PilotoYCorteAsync()
     {
         if (contingencia is { EnLinea: false })
-            return contingencia.PilotoEleventa;
+            return (contingencia.PilotoEleventa, contingencia.CorteEnEleventa);
         try
         {
-            var piloto = (await _http.GetAsync<EstadoServicioDto>("api/estado"))?.PilotoEleventa == true;
+            var estado = await _http.GetAsync<EstadoServicioDto>("api/estado");
+            var (piloto, turnoPropio) = (estado?.PilotoEleventa == true, estado?.TurnoPropioEleventa == true);
             if (contingencia is not null)
-                await contingencia.RecordarPilotoEleventaAsync(piloto);
-            return piloto;
+                await contingencia.RecordarPilotoEleventaAsync(piloto, turnoPropio);
+            return (piloto, piloto && !turnoPropio);
         }
         catch (ErrorCaja) when (contingencia is not null)
         {
-            return contingencia.PilotoEleventa;
+            return (contingencia.PilotoEleventa, contingencia.CorteEnEleventa);
         }
     }
 

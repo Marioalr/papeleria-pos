@@ -17,7 +17,7 @@
 <div class="vn-corte vn-salir">
     <p class="vn-salir-turno" id="salir-turno">Turno de @Turno.Cajero@(string.IsNullOrEmpty(Caja) ? "" : $" · {Caja}") · desde @Desde(Turno.AbiertoLocal)</p>
 
-    @if (PilotoEleventa && _resultado is null)
+    @if (CorteEnEleventa && _resultado is null)
     {
         <div class="vn-corte-turno">
             <div class="vn-alerta" id="salir-piloto"><Ico Nombre="info" /><div><span>@PilotoConEleventa.CorteAlCerrar(Servicios.GetService<Contingencia>()?.FaltanEnEleventa ?? 0)</span></div></div>
@@ -271,6 +271,11 @@
     /// </summary>
     [CascadingParameter(Name = PilotoConEleventa.Cascada)] public bool PilotoEleventa { get; set; }
 
+    /// <summary>En el piloto, la caja lleva en eleventa su propio turno (2026-11-28): el corte se hace aquí, como siempre.</summary>
+    [CascadingParameter(Name = PilotoConEleventa.CascadaTurnoPropio)] public bool TurnoPropioEleventa { get; set; }
+
+    private bool CorteEnEleventa => PilotoEleventa && !TurnoPropioEleventa;
+
     private CorteInformativoDto? _informativo;
     private CorteDto? _resultado;
     private string _contado = "";
@@ -371,7 +376,7 @@
                 _enfocar = null;
                 await _campoPin.FocusAsync();
             }
-            else if (_informativo is { PuedeCortar: true } && !PilotoEleventa)
+            else if (_informativo is { PuedeCortar: true } && !CorteEnEleventa)
             {
                 _enfocar = null;
                 await _campo.FocusAsync();
