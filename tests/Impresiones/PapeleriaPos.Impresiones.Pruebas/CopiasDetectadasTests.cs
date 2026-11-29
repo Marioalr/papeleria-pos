@@ -67,13 +67,13 @@ public sealed class CopiasDetectadasTests : IAsyncLifetime
     [Fact]
     public void Las_copias_solo_valen_si_la_tabla_cuadra_con_el_contador()
     {
-        // Como en la WF-6590 de la tienda a las 19:26: impresas, copiadas, la tercera y la cuarta función.
-        Assert.Equal((26707L, 1415L), PrinterStatusReader.CopiasSiCuadran(80116, 32778, [53381, 26707, 0, 28], [31339, 1415, 0, 24]));
+        // Como la tabla de una WF-6590 (números inventados): impresas, copiadas, la tercera y la cuarta función; suman el contador.
+        Assert.Equal((2000L, 150L), PrinterStatusReader.CopiasSiCuadran(6010, 2160, [4000, 2000, 0, 10], [2000, 150, 0, 10]));
         // El color que no cuadra: las copias sí, su color no.
-        Assert.Equal((26707L, null), PrinterStatusReader.CopiasSiCuadran(80116, 32000, [53381, 26707, 0, 28], [31339, 1415, 0, 24]));
+        Assert.Equal((2000L, null), PrinterStatusReader.CopiasSiCuadran(6010, 2100, [4000, 2000, 0, 10], [2000, 150, 0, 10]));
         // Las caras que no suman el contador (otro firmware), o una tabla a medias: nada.
-        Assert.Equal((null, null), PrinterStatusReader.CopiasSiCuadran(80117, 32778, [53381, 26707, 0, 28], [31339, 1415, 0, 24]));
-        Assert.Equal((null, null), PrinterStatusReader.CopiasSiCuadran(80116, 32778, [53381, 26707], []));
+        Assert.Equal((null, null), PrinterStatusReader.CopiasSiCuadran(6011, 2160, [4000, 2000, 0, 10], [2000, 150, 0, 10]));
+        Assert.Equal((null, null), PrinterStatusReader.CopiasSiCuadran(6010, 2160, [4000, 2000], []));
         Assert.Equal((null, null), PrinterStatusReader.CopiasSiCuadran(null, null, [1, 2, 3, 4], []));
     }
 
