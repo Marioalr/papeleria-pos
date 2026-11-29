@@ -75,6 +75,12 @@ public sealed record AjustesDelContador
     }
 }
 
+/// <summary>Las copias del panel que contó la impresora (2026-11-28): su «PC», para distinguirlas de las registradas a mano en una caja.</summary>
+public static class CopiasDetectadas
+{
+    public const string Pc = "panel de la impresora";
+}
+
 /// <summary>
 /// Lo que la tarjeta «Copias o celular» guarda de su contador (en <see cref="TrabajoImpresion.DetalleJson"/>): las caras que se le
 /// cuentan (las que nadie registró) y cuántas a color, si la impresora lo dice.
@@ -163,10 +169,11 @@ public static class ConciliacionDelContador
     /// <summary>
     /// Revisa una impresora: <paramref name="lecturas"/> con su contador, <paramref name="registrados"/> y <paramref name="tarjetas"/> desde
     /// <paramref name="desdeUtc"/>. Con <paramref name="consumir"/> (unas copias que se acaban de registrar), solo encoge, hasta esas caras y
-    /// sin esperar la pausa.
+    /// sin esperar la pausa. <paramref name="asentar"/> es lo que se espera además de la pausa (por omisión, <see cref="AjustesDelContador.Asentar"/>,
+    /// para lo que mide tarde el agente de una PC; las copias del panel no esperan a nadie: cero).
     /// </summary>
     public static Resultado Revisar(IEnumerable<Lectura> lecturas, IEnumerable<Registrado> registrados, IEnumerable<Tarjeta> tarjetas,
-        DateTime desdeUtc, DateTime ahoraUtc, TimeSpan pausa, Consumir? consumir = null)
+        DateTime desdeUtc, DateTime ahoraUtc, TimeSpan pausa, Consumir? consumir = null, TimeSpan? asentar = null)
     {
         var puntos = lecturas.Where(l => l.TomadaUtc >= desdeUtc).OrderBy(l => l.TomadaUtc).ToList();
         if (puntos.Count == 0)
@@ -204,7 +211,7 @@ public static class ConciliacionDelContador
             : null;
 
         var ultimaActividad = r.Count > 0 && r.Max(x => x.Utc) > ultimoAumento ? r.Max(x => x.Utc) : ultimoAumento;
-        var espera = pausa + AjustesDelContador.Asentar;
+        var espera = pausa + (asentar ?? AjustesDelContador.Asentar);
         var cerrada = aumentos.Count == 0 || tramo[^1].TomadaUtc - ultimoAumento >= pausa;
         var lista = cerrada && ahoraUtc - ultimaActividad >= espera;
         var activa = !lista && ahoraUtc - ultimaActividad < espera + TimeSpan.FromMinutes(1);

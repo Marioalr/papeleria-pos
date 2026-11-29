@@ -3160,6 +3160,15 @@ Decidido por el dueño: **un solo atajo** (`Ctrl+Alt+H`) abre un **panel de herr
 herramienta (J juntar, F quitar fondo, y las que vengan), porque aprenderse un atajo por herramienta no es posible.
 Reemplaza al `Ctrl+Alt+J` de juntar. Siguen abiertas: el atajo, las medidas para documentos y el tono de azul.
 
+### 2026-11-28: las copias del panel, contadas por la impresora
+
+El dueño: «solo la detección de copias, para poder agregarlas al ticket similar a una impresión». La WF-6590 cuenta aparte las caras
+copiadas (su tabla por función, medida en la tienda el 2026-11-28): el POS las lee con el contador y lo que nadie registró sale en F2 como
+«Copias del panel», en la línea «Copias»; lo impreso sin registrar queda en «Celular o sin registrar». Si salieron del alimentador trasero
+(donde cambia el papel todo el día) piden revisar el papel. Con Control Print también salen. **Por revisar:** que salgan con Control Print
+en la caja 2 (las copias que se cobran a mano en eleventa en la caja principal también saldrían ahí por cobrar) y los grupos seguidos de la
+hora pico, que se miden un fin de semana. [Cómo](impresion.md#celular-y-copias-sin-registrar-las-tarjetas-copias-o-celular).
+
 ### 2026-11-29: minimizar la ventanita de juntar
 
 Pedido del dueño: minimizar fácil la ventanita de juntar imágenes para seguir en el POS u otro programa sin perder lo que lleva.

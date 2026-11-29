@@ -333,6 +333,31 @@ el contador de la impresora. Ahora eso sale en F2 para cobrarse.
   pausa que cierra una tarjeta; y lo del día: ««Copias o celular» hoy: 12 caras en tarjetas (8 cobradas, 2 por cobrar y 2 no vendidas)»,
   junto a lo que contó la impresora y lo registrado (desde las PC y en copias).
 
+**Las copias del panel, contadas por la impresora (2026-11-28)**
+
+El dueño: «solo la detección de copias, para poder agregarlas al ticket similar a una impresión». La medición del 2026-11-28 en la WF-6590
+de la matriz (su revisión está fuera del repositorio: son datos de la tienda) encontró que su tabla de caras **por función**
+(`1248.1.2.2.27.6.1`, privada de Epson) separa las copiadas de las impresas, y que sus filas suman exacto el contador de caras.
+
+- **Se lee con el contador** (en cada lectura y cada 10 s mientras se mueve): las caras copiadas y cuántas a color, y las hojas que ha
+  tomado cada entrada de papel. Solo valen si las cuatro filas suman el contador (y las de color, el color del ST2); si no cuadran (otro
+  firmware, otra impresora), todo sigue como antes, con el contador solo.
+- **Dos cuentas en lugar de una.** Las copias, contra las registradas a mano: lo de más sale en F2 como **«Copias del panel · 3 caras
+  (B/N)»**, por cobrar, y se cobra en la línea **«Copias»** (en el piloto, COP), como las registradas. Lo impreso (el total menos las
+  copias), contra lo de las PC: lo que sobra sigue en su tarjeta, ahora **«Celular o sin registrar»**, porque ya no lleva copias.
+- **Sin esperar a nadie:** ninguna PC manda copias, así que salen en cuanto pasa la pausa (60 s sin caras nuevas), sin el medio minuto
+  más que espera lo de las PC.
+- **El mismo precio estimado** que las tarjetas: carta, papel normal y la tinta por cara de la impresora.
+- **El papel:** la charola de 500 casi nunca cambia de papel, pero en el alimentador trasero entra de todo (oficio, fotográfico, opalina,
+  vinil; el dueño). Si en esas horas el alimentador trasero tomó hojas, la tarjeta dice «Salieron del alimentador trasero: revisa el
+  papel (el precio es de carta, papel normal)».
+- **Las registradas a mano** (el botón «Copias del panel» de F2) encogen las que contó la impresora, como encogían las tarjetas: no se
+  cobran dos veces.
+- **Con Control Print** (la caja 2 del piloto) también salen: las copias del panel no las registra nadie. Lo impreso sigue sin tarjeta en
+  las impresoras que comparte con él.
+- **Lo que falta** (por medir un fin de semana, con la guía «medir-grupos-de-copias», fuera del repositorio): dos clientes seguidos en la hora pico
+  salen en la misma tarjeta si no hay una pausa entre ellos. La idea es que el contador del escáner los separe.
+
 **Cuáles las tienen**
 
 - **Las WF-6590: puestas** (su contador y su color/B/N se vieron en la tienda con Control Print). **La L5590: quitadas** hasta confirmar su
