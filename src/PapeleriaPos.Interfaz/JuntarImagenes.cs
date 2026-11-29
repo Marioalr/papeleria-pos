@@ -11,7 +11,11 @@ public sealed record ImagenEnLaVentanita(string Miniatura, string Grande, int An
 
 /// <summary>Una imagen en el orden que se dejó en la ventanita, con su giro (0, 90, 180 o 270, a la derecha).</summary>
 /// <param name="Indice">Su lugar en <see cref="IJuntarImagenes.Imagenes"/>.</param>
-public sealed record ImagenOrdenada(int Indice, int Giro);
+/// <param name="SinFondo">Con la tecla F: va sin fondo (la de <see cref="IJuntarImagenes.QuitarFondoAsync"/>).</param>
+public sealed record ImagenOrdenada(int Indice, int Giro, bool SinFondo = false);
+
+/// <summary>Lo que contestó «Quitar fondo» para una imagen juntada: su vista sin fondo, o por qué no se pudo.</summary>
+public sealed record FondoDeUnaJuntada(ImagenEnLaVentanita? Vista, string? Problema);
 
 /// <summary>
 /// Lo que la ventanita de «Juntar imágenes para Word» (docs/propuestas/juntar-imagenes.md) le pide a la caja de Windows: lo juntado, y
@@ -36,6 +40,12 @@ public interface IJuntarImagenes
     Task CopiarAsync(IReadOnlyList<ImagenOrdenada> orden, AjustesDeJuntarImagenes ajustes);
 
     Task AbrirEnWordAsync(IReadOnlyList<ImagenOrdenada> orden, AjustesDeJuntarImagenes ajustes);
+
+    /// <summary>
+    /// La tecla F en una miniatura (docs/propuestas/quitar-fondo-interfaz.md, «Dentro de juntar»): le quita el fondo a esa imagen con el
+    /// último fondo que se usó en «Quitar fondo». La caja la guarda; al copiar va sin fondo la que tenga <see cref="ImagenOrdenada.SinFondo"/>.
+    /// </summary>
+    Task<FondoDeUnaJuntada> QuitarFondoAsync(int indice);
 
     /// <summary>Cierra la ventanita y sigue juntando sobre las mismas.</summary>
     void JuntarMas(IReadOnlyList<ImagenOrdenada> orden, AjustesDeJuntarImagenes ajustes);
@@ -113,6 +123,7 @@ public sealed class JuntaDeImagenes
     private readonly List<ImagenJuntada> _imagenes = [];
     private readonly List<ImagenEnLaVentanita?> _vistas = [];
     private readonly HashSet<string> _huellas = [];
+    private readonly Dictionary<int, (ImagenJuntada Imagen, ImagenEnLaVentanita Vista)> _sinFondo = [];
 
     public JuntaDeImagenes(AjustesDeJuntarImagenes ajustes) => Ajustes = ajustes;
 
@@ -193,13 +204,34 @@ public sealed class JuntaDeImagenes
             return _vistas[indice] ??= vista;
     }
 
+    /// <summary>La imagen <paramref name="indice"/> sin fondo (el PNG que dio «Quitar fondo»): se guarda con sus vistas, para la ventanita.</summary>
+    public ImagenEnLaVentanita? PonerSinFondo(int indice, byte[] png)
+    {
+        if (indice < 0 || indice >= _imagenes.Count || ImagenesJuntadas.Preparar(png) is not { } imagen)
+            return null;
+        var vista = new ImagenEnLaVentanita(
+            "data:image/jpeg;base64," + Convert.ToBase64String(ImagenesJuntadas.Miniatura(imagen)),
+            "data:image/jpeg;base64," + Convert.ToBase64String(ImagenesJuntadas.Miniatura(imagen, 480)),
+            imagen.AnchoPx, imagen.AltoPx);
+        lock (_sinFondo)
+            _sinFondo[indice] = (imagen, vista);
+        return vista;
+    }
+
+    /// <summary>La que va a Word: sin fondo si así se dejó y ya está hecha; si no, la que llegó.</summary>
+    private ImagenJuntada Original(ImagenOrdenada o)
+    {
+        lock (_sinFondo)
+            return o.SinFondo && _sinFondo.TryGetValue(o.Indice, out var sin) ? sin.Imagen : _imagenes[o.Indice];
+    }
+
     /// <summary>
     /// El bloque RTF para Word en el orden de la ventanita, con sus giros y en gris si se pidió; con la hoja para «Abrir en Word». Null si el
     /// número de los ajustes no sirve. Desde aquí cuentan los 15 minutos para borrarlas.
     /// </summary>
     public string? ParaWord(IReadOnlyList<ImagenOrdenada> orden, AjustesDeJuntarImagenes ajustes, bool conHoja, DateTimeOffset ahora)
     {
-        var finales = orden.Select(o => ImagenesJuntadas.ComoVa(_imagenes[o.Indice], o.Giro, ajustes.BlancoYNegro)).ToList();
+        var finales = orden.Select(o => ImagenesJuntadas.ComoVa(Original(o), o.Giro, ajustes.BlancoYNegro)).ToList();
         if (ajustes.Acomodar(finales.Select(f => new ImagenPorAcomodar(f.AnchoPx, f.AltoPx)).ToList()) is not { } acomodo)
             return null;
         (Orden, Ajustes, Estado, UltimoMovimiento) = (orden, ajustes, EstadoDeLaJunta.Copiadas, ahora);
@@ -229,6 +261,8 @@ public sealed class JuntaDeImagenes
         lock (_vistas)
             _vistas.Clear();
         _huellas.Clear();
+        lock (_sinFondo)
+            _sinFondo.Clear();
         (Repetidas, Orden, Estado) = (0, null, EstadoDeLaJunta.Nada);
     }
 
