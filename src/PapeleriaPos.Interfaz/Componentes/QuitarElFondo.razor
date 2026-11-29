@@ -1,7 +1,7 @@
 @* «Quitar fondo» (docs/propuestas/quitar-fondo.md y quitar-fondo-interfaz.md): la ventanita que se abre desde el panel de herramientas
    (Ctrl+Alt+H, F) con la imagen copiada. Abre con la foto ya procesándose y el cursor en «Copiar»: lo de todos los días es Enter. Todo
    con el teclado: Alt+B, Alt+Z, Alt+T y Alt+O el fondo; + y − el borde; Alt+S la orilla; Alt+M el tamaño (con una medida, las flechas
-   mueven el recorte, Alt+↑/↓ lo agrandan o achican e Inicio lo regresa); Alt+C las copias; Ctrl+O abre en Word; Esc cierra. Las teclas
+   mueven el recorte, Alt+↑/↓ lo agrandan o achican e Inicio lo regresa); Alt+C las fotos de la tira (6 de entrada con una medida); Ctrl+O abre en Word; Esc cierra. Las teclas
    las atrapa fondo.js y llegan a TeclaAsync, para que el navegador no haga lo suyo con ellas. *@
 @using System.Globalization
 @using PapeleriaPos.Nucleo.Imagenes
@@ -107,9 +107,10 @@
                 </div>
             </div>
             <div class="qf-fila">
-                <div class="jn-et">Copias</div>
+                <div class="jn-et">Tira</div>
                 <div class="jn-linea">
-                    <input id="qf-copias" class="jn-chico" inputmode="numeric" autocomplete="off" aria-label="Copias" value="@_ajustes.Copias" @oninput="AlEscribirLasCopiasAsync" />
+                    <input id="qf-copias" class="jn-chico" inputmode="numeric" autocomplete="off" aria-label="Fotos en la tira" value="@_ajustes.Copias" @oninput="AlEscribirLasCopiasAsync" />
+                    <span class="jn-suave">@(_ajustes.Copias == 1 ? "foto" : "fotos, una al lado de la otra")</span>
                     <kbd>Alt+C</kbd>
                 </div>
             </div>
@@ -224,14 +225,17 @@
             if (_ajustes.Copias > 1)
             {
                 var (w, h) = _recorte is { } rr ? (rr.Ancho, rr.Alto) : (Trabajo.AnchoPx, Trabajo.AltoPx);
-                var (porRenglon, hojas) = TrabajoDeFondo.Acomodo((int)Math.Round(w), (int)Math.Round(h), _ajustes);
+                var (porRenglon, renglones, hojas) = TrabajoDeFondo.Acomodo((int)Math.Round(w), (int)Math.Round(h), _ajustes);
                 if (porRenglon > 0)
-                    yield return ($"{_ajustes.Copias} copias: {porRenglon} por renglón, {(hojas == 1 ? "1 hoja" : $"{hojas} hojas")}, con líneas de corte.", false, "qf-copias-aviso");
+                    yield return (renglones == 1
+                        ? $"Tira de {_ajustes.Copias}: todas en un renglón, con líneas de corte."
+                        : $"Tira de {_ajustes.Copias}: no caben en un renglón; van {porRenglon} por renglón en {renglones} renglones{(hojas > 1 ? $" ({hojas} hojas)" : "")}, con líneas de corte.",
+                        false, "qf-copias-aviso");
             }
         }
     }
 
-    private string TextoDeCopiar => _ajustes.Copias > 1 ? $"Copiar las {_ajustes.Copias} para Word" : "Copiar para Word";
+    private string TextoDeCopiar => _ajustes.Copias > 1 ? $"Copiar la tira de {_ajustes.Copias} para Word" : "Copiar para Word";
 
     private string TextoDelBorde => _ajustes.Borde switch
     {
@@ -255,6 +259,8 @@
     protected override void OnInitialized()
     {
         _ajustes = Fondo.Ajustes;
+        // La tira no se recuerda: con medida empieza en 6, la foto entera en 1.
+        _ajustes = _ajustes.ConCopias(_ajustes.MedidaElegida is null ? 1 : AjustesDeQuitarFondo.FotosDeLaTira);
         _ = AlTerminarAsync();
     }
 
@@ -396,7 +402,13 @@
             return;
         }
         _recorte = null;
+        var antes = _ajustes.MedidaElegida;
         _ajustes = _ajustes with { Medida = valor == FotoEntera ? null : valor };
+        // De la foto entera a una medida, la tira de siempre; de regreso, una sola.
+        if (antes is null && _ajustes.MedidaElegida is not null)
+            _ajustes = _ajustes.ConCopias(AjustesDeQuitarFondo.FotosDeLaTira);
+        else if (_ajustes.MedidaElegida is null)
+            _ajustes = _ajustes.ConCopias(1);
         PonerElRecorte();
         StateHasChanged();
     }

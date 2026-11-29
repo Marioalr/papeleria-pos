@@ -1080,6 +1080,14 @@ public sealed class EnvioVentasEleventa(
                         break;
                     }
                     cierraElPropio = await TurnoPropioEnEleventa.SeCierraAsync(db, envio.Id, ct);
+                    // Un turno de aquí que no escribió nada en el turno del puente (venía de antes de prender el turno propio): lo que le
+                    // faltó o le sobró no es de ese turno de eleventa. No se le anota; el corte de aquí lo conserva.
+                    if (diferencia != 0 && !await TurnoPropioEnEleventa.EscribioEnElAsync(db, propio, turno.Id, ct))
+                    {
+                        log.LogInformation("Turno propio · el corte del turno {Turno} no anota en eleventa su diferencia ({Centavos} centavos): no escribió nada en el turno del puente",
+                            turno.Id, diferencia);
+                        diferencia = 0;
+                    }
                     corte = new CorteDelPos(cierraElPropio, await db.Usuarios.AsNoTracking().Where(u => u.Id == turno.CajeroId).Select(u => u.Nombre).FirstOrDefaultAsync(ct),
                         HoraMexico.ALocal(turno.AbiertoUtc));
                 }

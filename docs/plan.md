@@ -2231,6 +2231,22 @@ Sigue a la entrega 1 (panel de herramientas y quitar fondo; propuesta en `docs/p
 - La foto entera va a 9 cm de alto.
 - `Shift+F` dentro de juntar (abrir la ventanita de quitar fondo con una sola imagen) queda para después.
 
+### 2026-11-29: quitar fondo, orilla más precisa y tira de fotos
+
+El dueño probó la herramienta con una foto real: va por buen camino, pero el pelo salía borroso y con un halo claro. Además pidió la **tira de fotos**: las fotos de la medida, una al lado de la otra en Word, 6 de entrada y que se pueda cambiar en el momento.
+- **La orilla se afina con los colores de la foto** (`OrillaFina`). En la orilla que el modelo deja a medias, cada píxel se compara con el color de la persona cerca y con el de la pared cerca: un mechón oscuro sobre pared clara queda de persona, y la pared entre mechones queda de fondo.
+  - Donde persona y pared se parecen de color, o la pared tiene textura (granito, ladrillo), se deja lo del modelo.
+  - Lo que el modelo da por persona segura no se agujera, y lo que da por fondo seguro no se vuelve persona.
+  - Trabaja a lo más a 1200 px y solo en el rectángulo de la orilla: unos 130 MB más y medio segundo más.
+- **Probado y descartado:**
+  - **BiRefNet lite** deja la orilla más limpia, pero usó casi 13 GB de memoria y 5 a 7 s por foto en la PC de desarrollo. No cabe en las cajas.
+  - **MODNet a 768 y 1024 px** toma pedazos de pared por persona.
+  - **Un filtro guiado** casi no cambiaba la máscara.
+- **La tira:**
+  - Con una medida empieza en 6 fotos; la foto entera, en 1.
+  - Se cambia en la ventanita con `Alt+C` y no se recuerda: la siguiente foto vuelve a empezar en 6.
+  - Las fotos van pegadas, sin separación y con su línea de corte. Así caben las 6 infantiles en un renglón de carta con los márgenes de Word. Si no caben, la ventanita dice en cuántos renglones van.
+
 ## Decidido mientras el dueño no estaba (2026-10-17)
 
 El dueño (2026-10-17): «te quedarás un buen rato trabajando solo; si tienes preguntas, haz una sugerencia recomendada y
@@ -3141,6 +3157,13 @@ El dueño pidió elegir el papel correcto de cada impresión en F2 (P en la tarj
 la Configuración, con el que se cobra lo que no dice su papel o trae uno que no está en la lista. También, que «Elegir» el producto de un
 papel ponga el cursor en el cuadro para buscar, y que el doble clic en una tarjeta de F2 la agregue al ticket. [Cómo](impresion.md#el-papel-por-omisión-y-el-de-cada-impresión-2026-11-29). **Por
 revisar** (decidido sin él): que una tarjeta del contador que se encoge con lo que llega tarde vuelva a carta normal.
+
+### 2026-11-29: cotizar con el cuadro del driver de Epson (estudio)
+
+El dueño pidió estudiar si Cotizar puede usar las Preferencias de impresión del propio driver de Epson (póster en 4 o 9 hojas, varias páginas
+por hoja; quien imprime ya lo conoce). Sí, en la caja de Windows (`DocumentProperties`, sin imprimir): lo común ya se sabe leer; el póster
+va en la parte privada de Epson y hay que medirlo en la tienda, lo que también arreglaría cobrar lo impreso en póster.
+[Propuesta](propuestas/cotizar-con-el-driver.md), por decidir.
 
 ### 2026-11-28: el «!» de los avisos y las hojas en la charola
 

@@ -274,6 +274,38 @@ public sealed class TurnoPropioTests : IDisposable
     }
 
     [FactConFirebird]
+    public async Task El_corte_de_un_turno_que_no_escribio_en_el_turno_del_puente_no_le_anota_lo_que_le_falto()
+    {
+        var (e, _) = await TiendaAsync();
+        await using var __ = e;
+        await using var servicio = await ServicioDePrueba.CrearAsync(ConTurnoPropio(e.Servidor, leer: true));
+        var a = await AbrirAsync(servicio, await MapearAsync(servicio));
+        // Otro turno de aquí que no llega a cobrar nada (como el que venía de antes de prender el turno propio; matriz, 2026-11-29).
+        var b = await OtraCajaAsync(servicio, a);
+        await EsperarPrimeraLecturaAsync(a);
+        await CobrarAsync(a);
+        Assert.Equal(0, (await MandarAsync(a)).PorRevisar);
+        var turno = Assert.Single(await AnotadosAsync(servicio)).TurnoEleventa!.Value;
+
+        // Su corte, con $200 de menos (fondo 200, contó 0): aquí queda su diferencia; en eleventa no se anota nada ni se cierra el turno.
+        var corteB = await Leer<CorteDto>(await CorteZAsync(b, 0));
+        Assert.Equal(-20000, corteB.DiferenciaCentavos);
+        var envios = await MandarAsync(a);
+        Assert.Equal((0, 0), (envios.Pendientes, envios.PorRevisar));
+        Assert.Equal(0, Convert.ToInt32(await e.ValorAsync("SELECT COUNT(*) FROM CORTE_MOVIMIENTOS WHERE ID_TURNO = @t", ("t", turno))));
+        var abierto = await TurnoDeEleventaAsync(e, turno);
+        Assert.Equal(((object?)null, 0m), (abierto["TERMINO_EN"], Convert.ToDecimal(abierto["ACUMULADO_SALIDAS"])));
+
+        // El del turno que sí vendió (le faltaron $25: fondo 500 + 9, contó 484) sí se anota, y como es el último, cierra el de eleventa.
+        var corteA = await Leer<CorteDto>(await CorteZAsync(a, 48400));
+        Assert.Equal(-2500, corteA.DiferenciaCentavos);
+        Assert.Equal(0, (await MandarAsync(a)).PorRevisar);
+        var cerrado = await TurnoDeEleventaAsync(e, turno);
+        Assert.NotNull(cerrado["TERMINO_EN"]);
+        Assert.Equal((25m, 500m + 9m - 25m), (Convert.ToDecimal(cerrado["ACUMULADO_SALIDAS"]), Convert.ToDecimal(cerrado["EFECTIVO_AL_CIERRE"])));
+    }
+
+    [FactConFirebird]
     public async Task Lo_que_cobra_el_celular_va_al_mismo_turno_y_no_lo_retiene_y_despues_del_corte_le_dice_que_no_hay_turno()
     {
         var (e, _) = await TiendaAsync();

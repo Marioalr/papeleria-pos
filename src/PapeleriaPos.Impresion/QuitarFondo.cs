@@ -28,6 +28,9 @@ public sealed class QuitarFondo : IDisposable
 
     public bool HayModelo => File.Exists(_ruta);
 
+    /// <summary>Afinar la orilla con la foto (<see cref="OrillaFina"/>); se apaga solo para comparar en las pruebas.</summary>
+    internal bool AfinarLaOrilla { get; set; } = true;
+
     /// <summary>
     /// La foto (los bytes que llegaron) con su máscara. Null si no es una imagen. Lanza <see cref="InvalidOperationException"/> si el modelo
     /// no está o no carga.
@@ -104,6 +107,7 @@ public sealed class QuitarFondo : IDisposable
     /// <summary>El tamaño con que entra al modelo: el lado corto a 512 y los dos en múltiplos de 32 (sin agrandar las chicas).</summary>
     internal static (int Ancho, int Alto) TamanoParaElModelo(int ancho, int alto)
     {
+        // Más grande no ayuda: probado el 2026-11-29 a 768 y 1024, el modelo toma pedazos de pared por persona.
         var factor = Math.Min(1.0, (double)LadoDelModelo / Math.Min(ancho, alto));
         static int Redondear(double lado) => Math.Max(Multiplo, (int)Math.Round(lado / Multiplo) * Multiplo);
         return (Redondear(ancho * factor), Redondear(alto * factor));
@@ -151,7 +155,10 @@ public sealed class QuitarFondo : IDisposable
         chicaAlfa.CopyTo(mascaraChica.GetPixelSpan());
         using var grande = new SKBitmap(new SKImageInfo(foto.Width, foto.Height, SKColorType.Gray8, SKAlphaType.Opaque));
         mascaraChica.ScalePixels(grande, new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.None));
-        return grande.GetPixelSpan().ToArray();
+        var alfa = grande.GetPixelSpan().ToArray();
+        if (AfinarLaOrilla)
+            OrillaFina.Afinar(foto, alfa);
+        return alfa;
     }
 
     /// <summary>
@@ -533,6 +540,8 @@ internal static class Fondo
         }
         return (r, g, b, peso);
     }
+
+    internal static void CajaPublica(float[] plano, int w, int h, int radio) => Caja(plano, w, h, radio);
 
     private static void Caja(float[] plano, int w, int h, int radio)
     {

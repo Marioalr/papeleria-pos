@@ -246,20 +246,37 @@ public class QuitarElFondoTests
     }
 
     [Fact]
-    public async Task Las_copias_dicen_como_se_acomodan()
+    public async Task Con_medida_la_tira_empieza_en_6_una_al_lado_de_la_otra_y_se_cambia_al_momento()
     {
-        await using var a = await AbrirAsync(Lista(ajustes: new AjustesDeQuitarFondo { Medida = "Infantil" }));
+        // Aunque la vez pasada se copió una sola: la tira no se recuerda.
+        await using var a = await AbrirAsync(Lista(ajustes: new AjustesDeQuitarFondo { Medida = "Infantil", Copias = 1 }));
         await EsperarVistaAsync(a);
         Assert.NotNull(a.Ventanita.RecorteActual);
+        Assert.Equal(AjustesDeQuitarFondo.FotosDeLaTira, a.Ventanita.Ajustes.Copias);
+        Assert.Equal("Tira de 6: todas en un renglón, con líneas de corte.", (await a.Pantalla.PorIdAsync("qf-copias-aviso")).Texto.Trim());
+        Assert.Contains("Copiar la tira de 6 para Word", await a.Pantalla.TextoAsync());
+
         await a.TeclaAsync("c", alt: true);
         Assert.Equal("#qf-copias", a.UltimoFoco);
-        await a.Pantalla.EscribirAsync("qf-copias", "6");
-        Assert.Equal(6, a.Ventanita.Ajustes.Copias);
-        Assert.Matches(@"^6 copias: 5 por renglón, 1 hoja, con líneas de corte\.$", (await a.Pantalla.PorIdAsync("qf-copias-aviso")).Texto.Trim());
-        Assert.Contains("Copiar las 6 para Word", await a.Pantalla.TextoAsync());
+        await a.Pantalla.EscribirAsync("qf-copias", "8");
+        Assert.Equal(8, a.Ventanita.Ajustes.Copias);
+        Assert.Equal("Tira de 8: no caben en un renglón; van 6 por renglón en 2 renglones, con líneas de corte.",
+            (await a.Pantalla.PorIdAsync("qf-copias-aviso")).Texto.Trim());
         // Enter en el campo copia.
         await a.TeclaAsync("Enter", donde: "campo");
-        Assert.Equal(6, Assert.Single(a.Fondo.Pedidos).Ajustes!.Copias);
+        Assert.Equal(8, Assert.Single(a.Fondo.Pedidos).Ajustes!.Copias);
+    }
+
+    [Fact]
+    public async Task La_foto_entera_va_sola_y_al_escoger_una_medida_sale_la_tira()
+    {
+        await using var a = await AbrirAsync(Lista(ajustes: new AjustesDeQuitarFondo { Copias = 4 }));
+        await EsperarVistaAsync(a);
+        Assert.Equal(1, a.Ventanita.Ajustes.Copias);
+        await ElegirAsync(a, "qf-medida", "Infantil");
+        Assert.Equal(AjustesDeQuitarFondo.FotosDeLaTira, a.Ventanita.Ajustes.Copias);
+        await ElegirAsync(a, "qf-medida", "");
+        Assert.Equal(1, a.Ventanita.Ajustes.Copias);
     }
 
     [Fact]
@@ -328,7 +345,8 @@ public class QuitarElFondoTests
         Assert.Equal(6, Regex.Matches(rtf, @"\\pict").Count);
         Assert.Equal(6, Regex.Matches(rtf, @"\\chbrdr").Count);
         Assert.Contains($@"\picw200\pich240\picwgoal{DocumentoParaWord.Tw(2.5)}\pichgoal{DocumentoParaWord.Tw(3)}", rtf);
-        // En carta (15.59 cm útiles): 5 por renglón.
-        Assert.Equal((5, 1), TrabajoDeFondo.Acomodo(200, 240, ajustes));
+        // Pegadas, sin separación: las 6 infantiles caben en un renglón de carta (15.59 cm útiles).
+        Assert.Equal((6, 1, 1), TrabajoDeFondo.Acomodo(200, 240, ajustes));
+        Assert.Single(Regex.Matches(rtf, @"\\par\b"));
     }
 }

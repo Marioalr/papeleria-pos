@@ -114,6 +114,6 @@ public class RecorteDeDocumentoTests
         Assert.Null((a with { Medida = "No existe" }).MedidaElegida);
         Assert.Equal(AjustesDeQuitarFondo.CopiasMaximas, a.ConCopias(99).Copias);
         Assert.Equal(1, a.ConCopias(0).Copias);
-        Assert.Equal("fondo blanco, Credencial · 3.5 × 4.5 cm, 6 copias", a.ConCopias(6).Resumen());
+        Assert.Equal("fondo blanco, Credencial · 3.5 × 4.5 cm, tira de 6", a.ConCopias(6).Resumen());
     }
 }
