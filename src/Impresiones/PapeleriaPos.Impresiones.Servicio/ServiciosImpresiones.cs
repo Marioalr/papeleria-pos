@@ -26,6 +26,8 @@ public static class ServiciosImpresiones
         servicios.TryAddSingleton(TimeProvider.System);
         servicios.TryAddSingleton<ILectorImpresora, LectorImpresora>();
         servicios.AddSingleton<VigilanciaImpresora>();
+        // Lo que llevan los tickets del celular (2026-11-28): solo para marcarlo en F2.
+        servicios.AddSingleton<ImpresionesEnElCelular>();
         if (configuracion.GetValue("Impresora:Vigilar", true))
             servicios.AddHostedService(proveedor => proveedor.GetRequiredService<VigilanciaImpresora>());
 

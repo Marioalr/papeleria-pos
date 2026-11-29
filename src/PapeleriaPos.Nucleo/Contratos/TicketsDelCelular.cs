@@ -33,7 +33,10 @@ public static class ArticuloComunDelCelular
 
 /// <param name="Id">Lo pone el celular, uno por ticket: si la respuesta no llega y lo manda otra vez, la caja no lo recibe dos veces.</param>
 /// <param name="Destino">La caja a la que va.</param>
-public sealed record SolicitudMandarTicket(Guid Id, Guid Destino, IReadOnlyList<RenglonMandado> Renglones);
+/// <param name="Impresiones">Las impresiones del módulo que lleva (2026-11-28): la caja las pone en su ticket como si se eligieran en F2.</param>
+/// <param name="ImpresionesControlPrint">Las tarjetas de Control Print (con el precio que vio el celular): la caja las revisa al cobrar.</param>
+public sealed record SolicitudMandarTicket(Guid Id, Guid Destino, IReadOnlyList<RenglonMandado> Renglones, IReadOnlyList<Guid>? Impresiones = null,
+    IReadOnlyList<ImpresionDeControlPrintSolicitada>? ImpresionesControlPrint = null);
 
 /// <summary>Lo que contesta el servicio al mandar: a qué caja llegó, con cuántos artículos y el total con los precios del servicio.</summary>
 /// <param name="Recibido">
@@ -56,8 +59,11 @@ public sealed record CajaParaMandarDto(
 
 /// <summary>Un ticket que espera a que la caja lo recoja: las líneas como las arma la caja (sin precios) y sus productos.</summary>
 /// <param name="De">El nombre de la caja que lo mandó («Celular de Luis»): sale en su ficha de la espera.</param>
+/// <param name="Impresiones">Las impresiones del módulo que lleva (2026-11-28): la caja las busca en lo que falta cobrar y las pone en su ticket.</param>
+/// <param name="ImpresionesControlPrint">Las tarjetas de Control Print que lleva (sus números).</param>
 public sealed record TicketRecibidoDto(
-    Guid Id, string De, DateTime MandadoUtc, IReadOnlyList<LineaSolicitada> Lineas, IReadOnlyList<ProductoVentaDto> Productos, long TotalCentavos);
+    Guid Id, string De, DateTime MandadoUtc, IReadOnlyList<LineaSolicitada> Lineas, IReadOnlyList<ProductoVentaDto> Productos, long TotalCentavos,
+    IReadOnlyList<Guid>? Impresiones = null, IReadOnlyList<long>? ImpresionesControlPrint = null);
 
 /// <summary>Los que la caja ya guardó en su espera: el servicio deja de dárselos y le contesta al celular.</summary>
 public sealed record SolicitudRecibidos(IReadOnlyList<Guid> Ids);

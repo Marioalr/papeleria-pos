@@ -49,7 +49,9 @@ public static class ApiTicketsDelCelular
         });
 
         api.MapPost("/cajas/{cajaId:guid}/mandar", async (Guid cajaId, SolicitudMandarTicket s, HttpContext http, PosDbContext db,
-            CatalogoEnMemoria catalogo, BuzonDeTickets buzon, TimeProvider reloj, IConfiguration configuracion, CancellationToken ct) =>
+            CatalogoEnMemoria catalogo, BuzonDeTickets buzon, TimeProvider reloj, IConfiguration configuracion, OpcionesEleventa opcionesEleventa,
+            PapeleriaPos.Impresiones.Servicio.ControlPrintEnElServicio controlPrint, PapeleriaPos.Impresiones.Servicio.ImpresionesEnElCelular enElCelular,
+            CancellationToken ct) =>
         {
             // Solo con la llave del que lo manda: su nombre sale en la ficha de la caja.
             if (!http.Items.TryGetValue(SeguridadCajas.CajaDeLaLlave, out var deLaLlave) || deLaLlave is not Guid)
@@ -61,11 +63,13 @@ public static class ApiTicketsDelCelular
             {
                 if (await db.Ventas.AnyAsync(v => v.Id == s.Id, ct))
                     throw new RechazoConCodigo("Ese ticket ya se cobró en la caja.", "ya-cobrado", StatusCodes.Status409Conflict);
-                envio = await ArmarAsync(cajaId, s, db, catalogo, reloj, ct);
+                envio = await ArmarAsync(cajaId, s, db, catalogo, reloj, ct, opcionesEleventa, controlPrint);
                 if (!buzon.Como(envio.Destino).Recibe)
                     throw new RechazoConCodigo($"La {envio.Respuesta.Caja} no tiene la venta abierta (o está apagada): que entren a vender ahí y vuelve a mandarlo.",
                         "caja-no-recibe", StatusCodes.Status409Conflict);
                 buzon.Poner(envio);
+                // Lo que lleva, marcado en F2 (2026-11-28): solo avisa.
+                enElCelular.Poner(s.Id, envio.Ticket.De, envio.Ticket.Impresiones ?? [], envio.Ticket.ImpresionesControlPrint ?? []);
             }
             else if (envio.Origen != cajaId)
                 throw new RechazoConCodigo("Ese ticket es de otro celular.", "otro-celular", StatusCodes.Status409Conflict);
@@ -83,7 +87,7 @@ public static class ApiTicketsDelCelular
                 // Lo recogió y no alcanzó a decir que lo guardó: puede que sí esté. Mandarlo otra vez no lo duplica.
                 return envio.Respuesta with { Recibido = false };
             }
-        });
+        }).ConCambiosDeImpresiones();
 
         // La caja con la venta abierta pregunta por los suyos (cada 2 s): dice quién atiende y cuántos esperan.
         api.MapGet("/cajas/{cajaId:guid}/recibidos", (Guid cajaId, BuzonDeTickets buzon, int esperan = 0, Guid? atiende = null) =>
@@ -106,23 +110,38 @@ public static class ApiTicketsDelCelular
     /// total con los precios y promociones de hoy.
     /// </summary>
     internal static async Task<BuzonDeTickets.Envio> ArmarAsync(Guid origen, SolicitudMandarTicket s, PosDbContext db, CatalogoEnMemoria catalogo,
-        TimeProvider reloj, CancellationToken ct)
+        TimeProvider reloj, CancellationToken ct, OpcionesEleventa? opcionesEleventa = null,
+        PapeleriaPos.Impresiones.Servicio.ControlPrintEnElServicio? controlPrint = null)
     {
         if (s.Id == Guid.Empty)
             throw new RechazoConCodigo("El ticket no trae su número: actualiza la app.", "sin-id");
         var de = await db.Cajas.AsNoTracking().SingleOrDefaultAsync(c => c.Id == origen, ct)
             ?? throw new RechazoConCodigo("Este celular ya no está dado de alta.", "caja-sin-alta", StatusCodes.Status401Unauthorized);
-        var renglones = await RenglonesAsync(de.SucursalId, s.Renglones, db, catalogo, ct);
+        var conImpresiones = s.Impresiones is { Count: > 0 } || s.ImpresionesControlPrint is { Count: > 0 };
+        if (conImpresiones && (controlPrint is null || opcionesEleventa is null))
+            throw new InvalidOperationException("Para mandar impresiones hace falta Control Print y eleventa en el servicio.");
+        var renglones = await RenglonesAsync(de.SucursalId, s.Renglones, db, catalogo, ct, puedeIrVacio: conImpresiones);
         var destino = await db.Cajas.Where(c => c.Id == s.Destino && c.Activa).Select(c => new { c.Id, c.Nombre, c.SucursalId }).SingleOrDefaultAsync(ct);
         if (destino is null || destino.Id == origen || destino.SucursalId != de.SucursalId)
             throw new RechazoConCodigo("Esa caja ya no está en la tienda: elige otra.", "otra-caja-destino");
 
         var venta = await CalcularAsync(de, renglones, db, catalogo, reloj, ct);
-        var lineas = venta.Lineas.Select(l => l.VarianteId is null
+        // Las impresiones (2026-11-28): en el total, y a la caja solo sus números (las pone en su ticket como si se eligieran en F2).
+        List<Guid> delModulo = [];
+        List<long> deControlPrint = [];
+        if (conImpresiones)
+        {
+            var (modulo, cp) = await ApiImpresionesDelCelular.CargarAsync(db, controlPrint!, de.SucursalId, s.Impresiones, s.ImpresionesControlPrint,
+                paraCobrar: false, ct);
+            await ApiCaja.FijarImpresionesAsync(db, catalogo, opcionesEleventa!, venta, de.SucursalId, modulo, cp);
+            (delModulo, deControlPrint) = ([.. modulo.Select(t => t.Id)], [.. cp.Select(t => t.Id)]);
+        }
+        var lineas = venta.Lineas.Where(l => !l.EsImpresiones).Select(l => l.VarianteId is null
             ? new LineaSolicitada(null, null, l.Cantidad.Milesimas, l.Descripcion, l.PrecioCentavos)
             : new LineaSolicitada(l.VarianteId, l.PresentacionId, l.Cantidad.Milesimas)).ToList();
-        var ticket = new TicketRecibidoDto(s.Id, de.Nombre, reloj.GetUtcNow().UtcDateTime, lineas, [.. renglones.Productos.Values], venta.TotalCentavos);
-        var respuesta = new TicketMandadoDto(s.Id, destino.Id, destino.Nombre, lineas.Count, venta.NumeroDeArticulos, venta.TotalCentavos, true);
+        var ticket = new TicketRecibidoDto(s.Id, de.Nombre, reloj.GetUtcNow().UtcDateTime, lineas, [.. renglones.Productos.Values], venta.TotalCentavos,
+            delModulo.Count > 0 ? delModulo : null, deControlPrint.Count > 0 ? deControlPrint : null);
+        var respuesta = new TicketMandadoDto(s.Id, destino.Id, destino.Nombre, venta.Lineas.Count, venta.NumeroDeArticulos, venta.TotalCentavos, true);
         return new BuzonDeTickets.Envio(ticket, origen, destino.Id, respuesta);
     }
 
@@ -134,10 +153,11 @@ public static class ApiTicketsDelCelular
     /// código, con la regla de los códigos) o el artículo común, con su descripción y su precio. Lo mismo al mandar, cotizar y cobrar.
     /// </summary>
     internal static async Task<RenglonesDelCelular> RenglonesAsync(Guid sucursalId, IReadOnlyList<RenglonMandado>? renglones, PosDbContext db,
-        CatalogoEnMemoria catalogo, CancellationToken ct)
+        CatalogoEnMemoria catalogo, CancellationToken ct, bool puedeIrVacio = false)
     {
+        // Solo con impresiones (2026-11-28) un ticket puede no llevar renglones.
         if (renglones is not { Count: > 0 })
-            throw new RechazoConCodigo("El ticket está vacío.", "vacio");
+            return puedeIrVacio ? new RenglonesDelCelular([], []) : throw new RechazoConCodigo("El ticket está vacío.", "vacio");
         if (renglones.Count > MaximoRenglones)
             throw new RechazoConCodigo($"El ticket trae {renglones.Count} renglones; van hasta {MaximoRenglones}: pártelo en dos.", "demasiados");
         var lineas = new List<LineaSolicitada>();
