@@ -143,7 +143,7 @@ public sealed class EsperaConNombreTests : IDisposable
         Assert.Contains("elegida", uno.Clase);
         Assert.DoesNotContain("elegida", dos.Clase);
         Assert.Matches(@"^Señora azul \d\d:\d\d · 1 producto \$", PantallaSinNavegador.Limpio(uno.Texto));
-        Assert.Matches(@"^Ticket de las \d\d:\d\d \d\d:\d\d · 2 productos \$", PantallaSinNavegador.Limpio(dos.Texto));
+        Assert.Matches(@"^Ticket \d+ \d\d:\d\d · 2 productos \$", PantallaSinNavegador.Limpio(dos.Texto));
         Assert.Contains("Tickets en espera (2)", await Texto(v));
         Assert.Contains("Enter retomar", await Texto(v));
         Assert.Contains("Esc cerrar", await Texto(v));
@@ -246,7 +246,7 @@ public sealed class EsperaConNombreTests : IDisposable
         Assert.Contains("Se borró el ticket en espera «Beto»", await Texto(v));
         Assert.Contains("Tickets en espera (2)", await Texto(v));
         Assert.StartsWith("Ana ", PantallaSinNavegador.Limpio((await v.Pantalla.PorIdAsync("elegir-espera-0")).Texto));
-        Assert.StartsWith("Ticket de las ", PantallaSinNavegador.Limpio((await v.Pantalla.PorIdAsync("elegir-espera-1")).Texto));
+        Assert.Matches(@"^Ticket \d+ ", PantallaSinNavegador.Limpio((await v.Pantalla.PorIdAsync("elegir-espera-1")).Texto));
         Assert.Contains("elegida", (await v.Pantalla.PorIdAsync("elegir-espera-1")).Clase);
         // El que se atiende sigue igual.
         Assert.Contains(b.Descripcion, Assert.Single(await VentaConCopia.RenglonesAsync(v.Pantalla)));
@@ -379,5 +379,44 @@ public sealed class EsperaConNombreTests : IDisposable
         await v.Pantalla.Dispatcher.InvokeAsync(() => v.Venta.Escribiendo("/"));
         Assert.Contains("Ventas del día Ctrl+H", await Texto(v));
         Assert.Empty(v.Pantalla.Errores);
+    }
+
+    /// <summary>
+    /// El contador «Ticket N» arriba a la izquierda (dueño, 2026-11-29), y el ticket en espera sin nombre sale con ese número, en gris; el
+    /// campo del nombre lo trae de muestra. Con un nombre propio, sale el nombre, sin gris.
+    /// </summary>
+    [Fact]
+    public async Task El_contador_dice_el_numero_y_la_espera_sin_nombre_lo_lleva_en_gris()
+    {
+        await using var servicio = await ServicioDePrueba.CrearAsync();
+        await using var v = await VentaConCopia.AbrirAsync(servicio, _baseLocal);
+        var (a, b) = v.DosDeLaCopia();
+        async Task<string> Contador() => PantallaSinNavegador.Limpio((await v.Pantalla.PorIdAsync("ticket-numero")).Texto);
+
+        Assert.Equal("Ticket 1", await Contador());
+        await v.EscanearAsync(a.Codigo!);
+        await Tecla(v, "F6");
+        Assert.Equal("Ticket 1", (await v.Pantalla.PorIdAsync("nombre-espera")).Atributos["placeholder"]?.ToString());
+        await Tecla(v, "Escape");
+        Assert.Equal("Ticket 2", await Contador());
+        var sinNombre = Assert.Single(await Fichas(v));
+        Assert.StartsWith("Ticket 1 · $", PantallaSinNavegador.Limpio(sinNombre.Texto));
+        Assert.Contains((await v.Pantalla.LeerAsync()).Elementos, e => e.Clase == "vn-sin-nombre" && PantallaSinNavegador.Limpio(e.Texto) == "Ticket 1");
+
+        // El segundo, con nombre: sale el nombre, sin gris.
+        await v.EscanearAsync(b.Codigo!);
+        await Tecla(v, "F6");
+        await v.Pantalla.EscribirAsync("nombre-espera", "Beto");
+        await v.Pantalla.TeclaAsync("nombre-espera", "Enter");
+        Assert.Equal("Ticket 3", await Contador());
+        var fichas = await Fichas(v);
+        Assert.Equal(2, fichas.Count);
+        Assert.Contains(fichas, f => PantallaSinNavegador.Limpio(f.Texto).StartsWith("Beto · $", StringComparison.Ordinal));
+        Assert.DoesNotContain((await v.Pantalla.LeerAsync()).Elementos, e => e.Clase == "vn-sin-nombre" && PantallaSinNavegador.Limpio(e.Texto) == "Beto");
+
+        // Al retomar el de Beto, el contador lo dice con su nombre.
+        await Tecla(v, "F5");
+        await v.Pantalla.TeclaAsync("elegir-espera-1", "Enter");
+        Assert.Equal("Ticket 2 · Beto", await Contador());
     }
 }

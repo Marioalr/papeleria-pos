@@ -28,6 +28,18 @@ public sealed class CobroConPlazoTests : IDisposable
         ("Eleventa:Clave", "masterkey"), ("Eleventa:Caja", "4"), ("Eleventa:Cajero", "7"), ("Eleventa:SegundosEntreEnvios", "3600"),
     ];
 
+    /// <summary>
+    /// El texto de la pantalla sin el contador de arriba («Ticket 2», 2026-11-29): ese es el número del ticket en la caja, no el folio
+    /// con que salió el cobro.
+    /// </summary>
+    private static async Task<string> SinElContadorAsync(VentaConCopia v)
+    {
+        var contador = PantallaSinNavegador.Limpio((await v.Pantalla.PorIdAsync("ticket-numero")).Texto);
+        var texto = await v.Pantalla.TextoAsync();
+        var donde = texto.IndexOf(contador, StringComparison.Ordinal);
+        return donde < 0 ? texto : texto.Remove(donde, contador.Length);
+    }
+
     [Fact]
     public async Task El_cobro_que_no_llega_a_tiempo_va_a_la_bandeja_con_el_mismo_Id_y_queda_una_venta()
     {
@@ -44,7 +56,7 @@ public sealed class CobroConPlazoTests : IDisposable
         await v.EscanearAsync(producto.Codigo!);
         await v.Pantalla.OprimirAsync(await v.Pantalla.BotonAsync("Cobrar exacto"));
         await v.Pantalla.EsperarAsync(t => t.Contains("Cobrado"), "el cobro con la copia");
-        var folio = Regex.Match(await v.Pantalla.TextoAsync(), @"Ticket\s+((?:[A-Z]+-)?\d+)\b").Groups[1].Value;
+        var folio = Regex.Match(await SinElContadorAsync(v), @"Ticket\s+((?:[A-Z]+-)?\d+)\b").Groups[1].Value;
 
         // Se hizo con la copia: a la bandeja, y la red quedó lenta (el cajero ya esperó; lo siguiente no lo espera).
         Assert.Equal(1, v.Red.Cuantas("/api/ventas"));
@@ -69,7 +81,7 @@ public sealed class CobroConPlazoTests : IDisposable
         Assert.Equal(corteEnLaCaja.Ventas, despues.Ventas);
         Assert.Equal(corteEnLaCaja.EsperadoCentavos, despues.EsperadoCentavos);
         // La pantalla sigue con un solo ticket, el de ese folio.
-        var texto = await v.Pantalla.TextoAsync();
+        var texto = await SinElContadorAsync(v);
         Assert.Single(Regex.Matches(texto, @"Ticket\s+(?:[A-Z]+-)?\d+\b"));
         Assert.Equal(folio, Regex.Match(texto, @"Ticket\s+((?:[A-Z]+-)?\d+)\b").Groups[1].Value);
         Assert.Empty(v.Pantalla.Errores);
