@@ -27,6 +27,25 @@ public static class ModeloImpresiones
             // Lo de cada impresora (2026-11-03): su contador contra lo registrado y su calibración. Sin llave foránea: agregarla en SQLite
             // rehace la tabla de los trabajos (con sus miniaturas), y las impresoras no se borran, se dan de baja.
             b.HasIndex(t => new { t.ImpresoraId, t.ImpresoUtc });
+            // Su servicio (2026-11-28), sin llave foránea por lo mismo.
+            b.HasIndex(t => t.ServicioId);
+        });
+        // Las impresiones marcadas como servicio (2026-11-28): solo para medir; se cobran como impresiones.
+        modelo.Entity<ServicioDeImpresion>(b =>
+        {
+            b.ToTable("ServiciosDeImpresion");
+            b.Property(x => x.Clave).HasMaxLength(40);
+            b.Property(x => x.Nombre).HasMaxLength(80);
+            b.Property(x => x.Nota).HasMaxLength(ServicioDeImpresion.LargoNota);
+            b.Property(x => x.Sugerido).HasMaxLength(40);
+            b.HasIndex(x => new { x.SucursalId, x.MarcadoUtc });
+        });
+        // Lo que imprimió la tienda en Control Print, traído solo para consultar (2026-11-28).
+        modelo.Entity<TrabajoHistorialControlPrint>(b =>
+        {
+            b.ToTable("HistorialControlPrint");
+            b.HasIndex(x => new { x.SucursalId, x.TrabajoId, x.DetectadoUtc }).IsUnique();
+            b.HasIndex(x => new { x.SucursalId, x.DetectadoUtc });
         });
         modelo.Entity<ConfiguracionImpresion>(b =>
         {

@@ -173,7 +173,7 @@ public sealed class RegistroImpresiones(DbContext db, IPosParaImpresiones pos)
                     PrecioCentavos = t.PrecioCentavos, PrecioCompletoCentavos = t.PrecioCompletoCentavos, DetalleJson = t.DetalleJson, Cobro = t.Cobro,
                     VentaId = t.VentaId, CobroUtc = t.CobroUtc, MotivoNoVendida = t.MotivoNoVendida, NotaNoVendida = t.NotaNoVendida, MarcoId = t.MarcoId,
                     CotizacionId = t.CotizacionId, PrecioCotizadoCentavos = t.PrecioCotizadoCentavos, PrecioImpresoCentavos = t.PrecioImpresoCentavos,
-                    CobraLoCotizado = t.CobraLoCotizado,
+                    CobraLoCotizado = t.CobraLoCotizado, ServicioId = t.ServicioId, PrecioSinServicioCentavos = t.PrecioSinServicioCentavos,
                     Miniatura = t.Miniatura != null ? Array.Empty<byte>() : null,
                 }).ToListAsync(ct);
 
@@ -189,10 +189,12 @@ public sealed class RegistroImpresiones(DbContext db, IPosParaImpresiones pos)
     public async Task<(int Cuantos, long Firma)> CuantosPorCobrarAsync(Guid sucursalId, CancellationToken ct = default)
     {
         var porCobrar = await Trabajos.AsNoTracking().Where(t => t.SucursalId == sucursalId && t.Cobro == EstadoCobroImpresion.PorCobrar)
-            .Select(t => new { t.Id, t.PrecioCentavos, t.CarasContadas }).ToListAsync(ct);
+            .Select(t => new { t.Id, t.PrecioCentavos, t.CarasContadas, t.ServicioId }).ToListAsync(ct);
         var firma = 17L;
+        // Con su servicio (2026-11-28): marcarla o quitarlo cambia la firma aunque el precio quede igual.
         foreach (var t in porCobrar.OrderBy(t => t.Id))
-            firma = unchecked(firma * 31 + t.Id.GetHashCode() * 7 + t.PrecioCentavos.GetHashCode() * 3 + (t.CarasContadas ?? -1));
+            firma = unchecked(firma * 31 + t.Id.GetHashCode() * 7 + t.PrecioCentavos.GetHashCode() * 3 + (t.CarasContadas ?? -1)
+                + (t.ServicioId?.GetHashCode() ?? 0) * 5);
         return (porCobrar.Count, firma);
     }
 

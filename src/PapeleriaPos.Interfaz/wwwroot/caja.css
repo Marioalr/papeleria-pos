@@ -2306,3 +2306,5 @@ img.vn-foto { display: block; object-fit: contain; }
     .vn-ficha.llego, .vn-mas-espera > .vn-boton.llego { animation: none; box-shadow: 0 0 0 3px var(--vn-aviso-borde); }
     .vn-llegada { animation: none; }
 }
+/* Marcada como servicio (2026-11-28): solo para medir. */
+.vn-panel .imp-chip.servicio.marcado { color: #fff; background: #5b3fb0; border-color: #5b3fb0; }

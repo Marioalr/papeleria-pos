@@ -29,6 +29,7 @@ return args switch
     ["pin-usuario", .. var resto] => await PinUsuarioAsync(resto),
     ["preparar-caja", .. var resto] => await PrepararCajaAsync(resto),
     ["importar-control-print", .. var resto] => await ImportarControlPrintAsync(resto),
+    ["importar-historial-control-print", .. var resto] => await ImportarHistorialControlPrintAsync(resto),
     ["recopilar-control-print", .. var resto] => await RecopilarControlPrintAsync(resto),
     ["diagnosticar-impresoras", .. var resto] => await DiagnosticarImpresorasAsync(resto),
     ["analizar-control-print", .. var resto] => await AnalizarControlPrintAsync(resto),
@@ -117,6 +118,13 @@ static int Ayuda()
               Copia la configuración de costos de Control Print (tinta, papel, márgenes, calibración) a todas las
               sucursales, y la IP de su impresora si hay una sola sucursal. Sus trabajos no se importan. Por
               omisión lee la base de Control Print de esta PC.
+
+          importar-historial-control-print --base pos.db [--carpeta <recopilación>] [--sucursal <clave>]
+              Trae a la base del POS los trabajos de una recopilación de Control Print (la más nueva, si no se dice cuál), solo
+              para consultar: el concentrado de lo que imprimió la tienda, con los servicios que se reconocen por el nombre (la
+              CURP, el recibo de CFE…), en el Excel de Reportes › Impresiones por período. Nunca salen en F2 ni se cobran, y
+              Control Print no se toca. Se puede correr otra vez con una recopilación más nueva: lo que ya estaba se pone al día.
+              Con el servicio del POS detenido (escribe en su base).
 
           recopilar-control-print --servidor <IP o nombre> [--puerto 47815] [--salida <carpeta>] [--desde AAAA-MM-DD]
                                   [--miniaturas] [--huella <SHA-256 del certificado>]
@@ -1226,6 +1234,49 @@ static async Task<int> ImportarControlPrintAsync(string[] args)
             Console.WriteLine("Hay varias sucursales: escribe la IP de la impresora en Configuración → Impresoras e impresiones de la que la tiene.");
         }
     }
+    return 0;
+}
+
+/// <summary>
+/// importar-historial-control-print (2026-11-28; docs/propuestas/servicios-en-las-impresiones.md): lo de una recopilación de Control Print, a la
+/// base del POS, solo para consultar. Lo hace HistorialDeControlPrint, del módulo.
+/// </summary>
+static async Task<int> ImportarHistorialControlPrintAsync(string[] args)
+{
+    var ruta = Opcion(args, "--base") ?? "pos.db";
+    var carpeta = Opcion(args, "--carpeta") ?? UltimaRecopilacion(OpcionesRecopilacion.SalidaPorOmision);
+    if (carpeta is null)
+    {
+        Console.Error.WriteLine($"No hay recopilaciones en {OpcionesRecopilacion.SalidaPorOmision}: corre antes recopilar-control-print, o di cuál con --carpeta.");
+        return 1;
+    }
+    var archivo = File.Exists(carpeta) ? carpeta : Path.Combine(carpeta, "control-print.db");
+    if (!File.Exists(ruta) || !File.Exists(archivo))
+    {
+        Console.Error.WriteLine($"No existe {(File.Exists(ruta) ? archivo : ruta)}.");
+        return 1;
+    }
+    var trabajos = HistorialDeControlPrint.Leer(archivo);
+    await using var db = new PosDbContext(BaseDeDatos.Opciones($"Data Source={ruta}"));
+    await BaseDeDatos.PrepararAsync(db);
+    var clave = Opcion(args, "--sucursal");
+    var sucursales = await db.Sucursales.AsNoTracking().OrderBy(x => x.Clave).ToListAsync();
+    if (clave is null && sucursales.Count > 1)
+    {
+        Console.Error.WriteLine("Hay varias sucursales: di de cuál con --sucursal <clave> (la de Control Print es la matriz).");
+        return 1;
+    }
+    var sucursal = clave is null ? sucursales.FirstOrDefault() : sucursales.FirstOrDefault(x => string.Equals(x.Clave, clave, StringComparison.OrdinalIgnoreCase));
+    if (sucursal is null)
+    {
+        Console.Error.WriteLine(clave is null ? "Esa base no tiene sucursales." : $"Esa base no tiene la sucursal «{clave}».");
+        return 1;
+    }
+    var r = await HistorialDeControlPrint.GuardarAsync(db, sucursal.Id, trabajos, DateTime.UtcNow);
+    var dias = r.DesdeUtc is { } desde && r.HastaUtc is { } hasta
+        ? $", del {HoraMexico.ALocal(desde):yyyy-MM-dd} al {HoraMexico.ALocal(hasta):yyyy-MM-dd}" : "";
+    Console.WriteLine($"Historial de Control Print en {sucursal.Nombre}: {r.Nuevos:N0} nuevos y {r.AlDia:N0} puestos al día{dias}.");
+    Console.WriteLine("Se ven en el Excel de Reportes › Impresiones por período (hoja «Servicios reconocidos»).");
     return 0;
 }
 
