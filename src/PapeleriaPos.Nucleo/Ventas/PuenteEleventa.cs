@@ -39,6 +39,32 @@ public class TurnoEnEleventa
 }
 
 /// <summary>
+/// El turno que el puente abrió en la caja de eleventa del POS (el turno propio, decisión del dueño del 2026-11-28): todas las cajas
+/// del POS escriben en él, aunque cada una tenga aquí su propio turno. Con esto el puente reconoce su turno (por su <c>TURNOS.ID</c> o,
+/// si no alcanzó a anotarlo, por la hora que decidió antes de abrirlo) y no escribe en uno que no abrió él. Se cierra con el corte Z
+/// del último turno del POS que quede abierto.
+/// </summary>
+public class TurnoPropioDeEleventa
+{
+    public Guid Id { get; set; } = Ids.Nuevo();
+
+    /// <summary><c>CAJAS.ID</c> en eleventa: la caja del POS allá.</summary>
+    public int CajaEleventa { get; set; }
+
+    /// <summary><c>TURNOS.INICIO_EN</c>: lo decide el puente y se guarda aquí antes de abrir el turno allá.</summary>
+    public DateTime InicioUtc { get; set; }
+
+    /// <summary><c>TURNOS.DINERO_INICIAL</c>: el fondo del turno del POS que lo abrió.</summary>
+    public long FondoCentavos { get; set; }
+
+    /// <summary><c>TURNOS.ID</c> en eleventa; vacío mientras no se abre allá (o no se alcanzó a anotar).</summary>
+    public int? TurnoEleventa { get; set; }
+
+    /// <summary>Cuándo lo cerró el puente (o se vio cerrado allá); vacío mientras sigue abierto. Uno solo abierto por caja de eleventa.</summary>
+    public DateTime? CerradoUtc { get; set; }
+}
+
+/// <summary>
 /// Otro ticket de eleventa con el mismo folio que una venta de la caja 2 (eleventa toma el último más uno, sin candado:
 /// dos cajas que cobran casi al mismo tiempo lo repiten). Lo encuentra la revisión tardía, cuando el ticket de la caja 2
 /// ya pudo salir impreso con ese folio: no se cambia, sus reimpresiones salen con el de la caja y, al escribir el folio

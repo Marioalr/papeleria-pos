@@ -281,6 +281,28 @@ public sealed class SalirTests
     }
 
     [Fact]
+    public async Task Con_turno_propio_en_eleventa_salir_si_tiene_el_corte_aunque_la_caja_siga_en_el_piloto()
+    {
+        await using var servicio = await ServicioDePrueba.CrearAsync();
+        var c = await PrepararAsync(servicio);
+        var turno = await c.Cliente.AbrirTurnoAsync(c.Datos.Id, c.Cajero.UsuarioId, 50000);
+        var p = new PantallaSinNavegador(c.Servicios);
+        await using var _ = p;
+        // Como la pone la venta con Eleventa:TurnoPropio (2026-11-28): en el piloto (solo efectivo), pero el corte se hace aquí.
+        await p.AbrirAsync<CorteEnElPilotoDePrueba>(new()
+        {
+            [nameof(CorteEnElPilotoDePrueba.Turno)] = turno,
+            [nameof(CorteEnElPilotoDePrueba.Sesion)] = c.Cajero,
+            [nameof(CorteEnElPilotoDePrueba.TurnoPropio)] = true,
+        });
+        // El corte de siempre, con su campo (se llega con el teclado: el cursor cae en él) y sin el aviso de que se hace en eleventa.
+        await p.EsperarElementoAsync("corte-contado");
+        Assert.DoesNotContain((await p.LeerAsync()).Elementos, e => e.Id == "salir-piloto");
+        Assert.DoesNotContain(PilotoConEleventa.CorteEnEleventa, await p.TextoAsync());
+        Assert.Empty(p.Errores);
+    }
+
+    [Fact]
     public async Task Sin_turno_reportes_sin_abrir_turno_para_quien_los_ve()
     {
         await using var servicio = await ServicioDePrueba.CrearAsync();
@@ -322,6 +344,9 @@ public sealed class CorteEnElPilotoDePrueba : ComponentBase
     [Parameter] public TurnoDto Turno { get; set; } = null!;
     [Parameter] public SesionDto Sesion { get; set; } = null!;
 
+    /// <summary>Con <c>Eleventa:TurnoPropio</c>: la venta pone también la cascada de que el corte se hace aquí.</summary>
+    [Parameter] public bool TurnoPropio { get; set; }
+
     protected override void BuildRenderTree(Microsoft.AspNetCore.Components.Rendering.RenderTreeBuilder builder)
     {
         builder.OpenComponent<CascadingValue<bool>>(0);
@@ -329,9 +354,16 @@ public sealed class CorteEnElPilotoDePrueba : ComponentBase
         builder.AddAttribute(2, "Value", true);
         builder.AddAttribute(3, "ChildContent", (RenderFragment)(adentro =>
         {
-            adentro.OpenComponent<CorteCaja>(0);
-            adentro.AddAttribute(1, nameof(CorteCaja.Turno), Turno);
-            adentro.AddAttribute(2, nameof(CorteCaja.Sesion), Sesion);
+            adentro.OpenComponent<CascadingValue<bool>>(0);
+            adentro.AddAttribute(1, "Name", PilotoConEleventa.CascadaTurnoPropio);
+            adentro.AddAttribute(2, "Value", TurnoPropio);
+            adentro.AddAttribute(3, "ChildContent", (RenderFragment)(corte =>
+            {
+                corte.OpenComponent<CorteCaja>(0);
+                corte.AddAttribute(1, nameof(CorteCaja.Turno), Turno);
+                corte.AddAttribute(2, nameof(CorteCaja.Sesion), Sesion);
+                corte.CloseComponent();
+            }));
             adentro.CloseComponent();
         }));
         builder.CloseComponent();
