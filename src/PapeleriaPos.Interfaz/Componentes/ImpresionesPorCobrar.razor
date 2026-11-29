@@ -213,6 +213,11 @@ else
                                     }
                                     <span class="imp-chip">@t.Hora</span>
                                     <span class="imp-chip" title="@t.QuienTitulo">@t.Quien</span>
+                                    @if (t.Servicio is { } servicio)
+                                    {
+                                        @* Solo sugiere (el dueño, 2026-11-28: «importante no marcarlas en automático»). *@
+                                        <span class="imp-chip servicio" title="Por su nombre parece @servicio.Nombre: un servicio, no solo una impresión">¿@servicio.Nombre?</span>
+                                    }
                                     @if (t.DeControlPrint is { } deControlPrint)
                                     {
                                         @if (deControlPrint.Especial is { } paraQuien)
@@ -437,6 +442,13 @@ else
         string Clave, DateTime DetectadoUtc, string Titulo, string Resumen, string Hora, string Quien, string QuienTitulo, long PrecioCentavos,
         long? CostoCentavos, string? RevisarHojas, string? Miniatura, ImpresionPorCobrarDto? DelModulo, TrabajoControlPrintDto? DeControlPrint)
     {
+        /// <summary>
+        /// El servicio que parece por su nombre (la CURP, el recibo de CFE; 2026-11-28): solo se sugiere, nunca se marca solo. Las copias del
+        /// panel y lo del contador no tienen nombre de documento.
+        /// </summary>
+        public ServicioReconocido? Servicio { get; } = DelModulo is { Tipo: not TipoTrabajoImpresion.Impresion } ? null
+            : ServiciosReconocidos.De(Titulo, DelModulo?.Caras);
+
         /// <summary>«#1234 Tesis.pdf» (con el número de Control Print) o solo el documento: el nombre del vistazo.</summary>
         public string TituloConNumero => DeControlPrint is { } cp ? $"#{cp.Id} {Titulo}" : Titulo;
 
@@ -452,6 +464,7 @@ else
         {
             DeControlPrint is { } cp ? $"#{cp.Id} {cp.Id}" : null, Titulo, Resumen, Hora, Quien, QuienTitulo, Formato.Dinero(PrecioCentavos),
             DelModulo?.Impresora ?? DeControlPrint?.Impresora, DelModulo?.Nota, RevisarHojas,
+            DelModulo is { Tipo: not TipoTrabajoImpresion.Impresion } ? null : ServiciosReconocidos.De(Titulo, DelModulo?.Caras)?.Nombre,
         }.Where(s => !string.IsNullOrWhiteSpace(s))));
     }
 
