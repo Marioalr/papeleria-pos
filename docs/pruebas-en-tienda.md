@@ -1906,8 +1906,13 @@ herramienta guarda la hora y lo que escribas de cada acción.
 1. En la caja 2, en una terminal (`cmd`), en la carpeta del `.exe`:
 
    ```
-   PapeleriaPos.Herramientas.exe diagnosticar-impresoras --ip <IP de la WF-6590 1> --ip <IP de la WF-6590 2> --ip <IP de la L5590> --antes-y-despues --vigilar-ipp
+   PapeleriaPos.Herramientas.exe diagnosticar-impresoras --ip <IP de la WF-6590 1> --ip <IP de la WF-6590 2> --ip <IP de la L5590> --antes-y-despues --vigilar-ipp --vigilar-estado
    ```
+
+   Con `--vigilar-estado` (2026-11-28) lee además cada segundo el contador, el estado y el panel de cada impresora, su «st» y su escáner
+   (eSCL), y anota con su hora lo que cambia (`vigilancia-estado.txt` en cada acción): así se ve cuándo empieza y termina cada copia, para
+   separar las copias y sus grupos aunque vayan seguidos. Las acciones para eso, en `Documentos/TPV/medir-copias-2026-11-28.md` (fuera del
+   repositorio): una copia de 1 original, de 3 copias, 3 originales por el ADF, a color, dos copias seguidas y una copia seguida del celular.
 
    (desde la PC de desarrollo: `dotnet run --project src/PapeleriaPos.Herramientas -- diagnosticar-impresoras … --antes-y-despues
    --vigilar-ipp`). Primero toma una foto de cada una y dice qué contesta (SNMP, «st», IPP, eSCL, Web Config). Una que diga «no

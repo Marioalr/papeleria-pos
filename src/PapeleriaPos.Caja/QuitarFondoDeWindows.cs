@@ -110,7 +110,7 @@ internal sealed class QuitarFondoDeWindows : IQuitarElFondo, IDisposable
         }
         _registro.Anotar($"Quitar fondo: se copió para Word una foto de {trabajo.AnchoPx}×{trabajo.AltoPx} ({ajustes.Resumen()}).");
         _juntar.Avisar(ContadorDeImagenes.Color.Verde, "Listo: pega en Word con Ctrl+V",
-            ajustes.Copias > 1 ? $"{ajustes.Copias} copias, con líneas de corte" : ajustes.MedidaElegida?.Texto ?? "Sin fondo", dura: TimeSpan.FromSeconds(8));
+            ajustes.Copias > 1 ? $"Tira de {ajustes.Copias}, con líneas de corte" : ajustes.MedidaElegida?.Texto ?? "Sin fondo", dura: TimeSpan.FromSeconds(8));
     }).Task;
 
     public Task AbrirEnWordAsync(AjustesDeQuitarFondo ajustes, Recorte? recorte) => _hilo.InvokeAsync(() =>
@@ -215,8 +215,8 @@ internal sealed class QuitarFondoDeWindows : IQuitarElFondo, IDisposable
 
     private void Guardar(AjustesDeQuitarFondo ajustes)
     {
-        // El borde es de cada foto: se recuerdan el fondo y la orilla.
-        Ajustes = ajustes with { Borde = 0 };
+        // El borde y la tira son de cada foto: se recuerdan el fondo, la orilla y las medidas.
+        Ajustes = ajustes with { Borde = 0, Copias = 1 };
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(_archivoDeAjustes)!);
