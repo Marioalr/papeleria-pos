@@ -3120,6 +3120,15 @@ Decidido por el dueño: **un solo atajo** (`Ctrl+Alt+H`) abre un **panel de herr
 herramienta (J juntar, F quitar fondo, y las que vengan), porque aprenderse un atajo por herramienta no es posible.
 Reemplaza al `Ctrl+Alt+J` de juntar. Siguen abiertas: el atajo, las medidas para documentos y el tono de azul.
 
+### 2026-11-28: marcar impresiones como servicio
+
+El dueño pidió reconocer la CURP, el acta y el recibo y **sugerir** marcarlas como servicio (nunca en automático), y un botón para
+marcar cualquier impresión como servicio con lo que se cobró. Antes, una propuesta de cómo manejar los servicios:
+[servicios en las impresiones](propuestas/servicios-en-las-impresiones.md). Con los datos de Control Print, por el nombre se reconocen
+562 de 3,438 trabajos (404 CURP en 55 días, contra 133 vendidas con su producto en el año: se cobran como impresiones). Hecho, sin
+cambiar el cobro: el reconocedor y la sugerencia en F2 («¿CURP?»). **Por decidir con el dueño:** las 8 decisiones de la propuesta (la
+recomendada: la impresión con su servicio, sin producto «Servicio» en el ticket y sin contador de tiempo).
+
 ## Recomendaciones
 
 Lo que se propuso y el dueño dejó para después. Se retoma cuando toque, sin volver a preguntar lo que ya se contestó.
