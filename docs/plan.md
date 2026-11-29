@@ -2231,6 +2231,15 @@ Sigue a la entrega 1 (panel de herramientas y quitar fondo; propuesta en `docs/p
 - La foto entera va a 9 cm de alto.
 - `Shift+F` dentro de juntar (abrir la ventanita de quitar fondo con una sola imagen) queda para después.
 
+### 2026-11-29: recorte automático de capturas (estudio)
+
+El dueño pidió estudiar el recorte automático de capturas de pantalla de los clientes, y cómo corregirlo sin estorbar el flujo
+en Word. La propuesta: detectar las capturas por su proporción y quitar las barras y el fondo alrededor. El recorte va con
+`\piccrop*` del RTF, que guarda la imagen completa: si sale mal, se corrige en Word con Recortar o Restablecer imagen, sin
+regresar al POS. Por pedido del dueño es una herramienta propia, «Capturas» (C en el panel), porque quien manda capturas manda solo capturas. Es juntar con el recorte puesto, y `X` quita o pone el recorte de una.
+El prototipo acierta con capturas sintéticas. Falta probar en el Word de la caja y con capturas reales.
+[Propuesta](propuestas/recorte-de-capturas.md), por decidir.
+
 ### 2026-11-29: quitar fondo, orilla más precisa y tira de fotos
 
 El dueño probó la herramienta con una foto real: va por buen camino, pero el pelo salía borroso y con un halo claro. Además pidió la **tira de fotos**: las fotos de la medida, una al lado de la otra en Word, 6 de entrada y que se pueda cambiar en el momento.
