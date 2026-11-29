@@ -234,6 +234,17 @@ public sealed class LectorImpresora(string host, HttpClient http, TimeProvider r
         ("1.3.6.1.2.1.43.16.5.1.2.1.2", "panel 2"),
         ("1.3.6.1.2.1.43.8.2.1.10.1.1", "bandeja 1"),
         ("1.3.6.1.2.1.43.8.2.1.10.1.2", "bandeja 2"),
+        // Los de Epson que separan copias de impresiones (la medición del 2026-11-28 en la WF-6590): caras por función y su color, hojas de
+        // cada entrada de papel (manual, alimentador trasero, charola 1) y escaneos (cristal y, por confirmar, el ADF).
+        ("1.3.6.1.4.1.1248.1.2.2.27.6.1.4.1.1.1", "caras impresas"),
+        ("1.3.6.1.4.1.1248.1.2.2.27.6.1.4.1.1.2", "caras copiadas"),
+        ("1.3.6.1.4.1.1248.1.2.2.27.6.1.5.1.1.1", "caras impresas a color"),
+        ("1.3.6.1.4.1.1248.1.2.2.27.6.1.5.1.1.2", "caras copiadas a color"),
+        ("1.3.6.1.4.1.1248.1.2.2.23.1.1.4.1.1", "hojas entrada 1"),
+        ("1.3.6.1.4.1.1248.1.2.2.23.1.1.4.1.2", "hojas entrada 2"),
+        ("1.3.6.1.4.1.1248.1.2.2.23.1.1.4.1.3", "hojas entrada 3"),
+        ("1.3.6.1.4.1.1248.1.4.2.6.1.1.4.1.3", "escaneos cristal"),
+        ("1.3.6.1.4.1.1248.1.4.2.6.1.1.4.1.4", "escaneos ADF"),
     ];
 
     /// <summary>

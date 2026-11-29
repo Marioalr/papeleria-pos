@@ -229,7 +229,12 @@ public sealed class AntesYDespues(IReadOnlyList<LectorImpresora> lectores, strin
                 }
                 ultimoError = null;
             }
-            catch (Exception ex) when (!ct.IsCancellationRequested)
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                // Enter a media pregunta (revisión del PR #239): la acción terminó; lo visto hasta aquí se queda.
+                break;
+            }
+            catch (Exception ex)
             {
                 if (ultimoError != ex.Message)
                 {
@@ -253,15 +258,20 @@ public sealed class AntesYDespues(IReadOnlyList<LectorImpresora> lectores, strin
     /// El estado de una impresora cada segundo mientras se hace la acción: lo que cambia (y lo que aparece o desaparece) se anota con su hora.
     /// La primera lectura es la base y no se anota.
     /// </summary>
+    /// <summary>Lo más que espera cada lectura del estado; pasado eso, la siguiente.</summary>
+    internal static TimeSpan LimiteDeLaLectura { get; set; } = TimeSpan.FromSeconds(10);
+
     private async Task VigilarEstadoAsync(LectorImpresora lector, List<EstadoVisto> estados, CancellationToken ct)
     {
         SortedDictionary<string, string>? anterior = null;
+        var sinContestar = false;
         while (!ct.IsCancellationRequested)
         {
             try
             {
+                // Hasta 10 s por lectura (revisión del PR #239): SNMP callado (v2c y v1, dos intentos de 1.5 s) no deja sin leer a eSCL.
                 using var limite = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                limite.CancelAfter(TimeSpan.FromSeconds(4));
+                limite.CancelAfter(LimiteDeLaLectura);
                 var ahora = await lector.EstadoAsync(limite.Token);
                 var hora = reloj.GetLocalNow();
                 if (anterior is not null && ahora.Count > 0)
@@ -281,10 +291,27 @@ public sealed class AntesYDespues(IReadOnlyList<LectorImpresora> lectores, strin
                 }
                 if (ahora.Count > 0)
                     anterior = ahora;
+                if (ahora.Count > 0 && sinContestar)
+                {
+                    sinContestar = false;
+                    lock (salida)
+                        salida.WriteLine($"  {hora:HH:mm:ss} {lector.Host}: contesta otra vez.");
+                }
             }
-            catch (Exception) when (!ct.IsCancellationRequested)
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
-                // Una lectura que no salió (la impresora ocupada): la siguiente.
+                // Enter a media lectura (revisión del PR #239): la acción terminó; lo visto hasta aquí se queda.
+                break;
+            }
+            catch (Exception)
+            {
+                // Una lectura que no salió (la impresora ocupada): la siguiente. Se dice una vez, como en IPP.
+                if (!sinContestar)
+                {
+                    sinContestar = true;
+                    lock (salida)
+                        salida.WriteLine($"  {reloj.GetLocalNow():HH:mm:ss} {lector.Host}: no contestó el estado; se sigue intentando.");
+                }
             }
             try
             {

@@ -167,8 +167,13 @@ public class AntesYDespuesImpresorasTests
         /// <summary>El estado del escáner en eSCL (Idle, Processing…).</summary>
         public string EstadoEscaner { get; set; } = "Idle";
 
+        /// <summary>Cuánto tarda en contestar (una impresora ocupada): lo que se le pregunta mientras, se queda esperando.</summary>
+        public TimeSpan Tarda { get; set; }
+
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
+            if (Tarda > TimeSpan.Zero)
+                await Task.Delay(Tarda, ct);
             var uri = request.RequestUri!;
             lock (Pedidos)
                 Pedidos.Add($"{request.Method} {uri}");
@@ -648,6 +653,57 @@ public class AntesYDespuesImpresorasTests
             Assert.Contains("127.0.0.1: escl State: Idle → Processing", resumen);
             Assert.Empty(agente.NoPermitido);
             Assert.Empty(http.NoPermitido);
+        }
+        finally
+        {
+            Directory.Delete(carpeta, recursive: true);
+        }
+    }
+
+    /// <summary>
+    /// Enter a media lectura (revisión del PR #239): con las dos vigilancias, la impresora tarda en contestar justo cuando se da Enter. La acción
+    /// se guarda igual: su foto de después, su vigilancia-estado.txt y su renglón en resumen.md.
+    /// </summary>
+    [Fact]
+    public async Task Enter_a_media_lectura_no_pierde_la_accion()
+    {
+        using var agente = WF6590();
+        agente.Poner(LectorImpresora.EpsonSt, 0x04, St2(25059, 39654));
+        var http = new ImpresoraHttp("127.0.0.1");
+        using var cliente = new HttpClient(http);
+        var carpeta = Path.Combine(Path.GetTempPath(), "antes-y-despues-" + Guid.NewGuid().ToString("N"));
+        var salida = new StringWriter();
+        var sesion = new AntesYDespues([new LectorImpresora("127.0.0.1", cliente, TimeProvider.System, Opciones(agente))], carpeta,
+            TextWriter.Synchronized(salida), TimeProvider.System,
+            new OpcionesAntesYDespues { VigilarEstado = true, VigilarIpp = true, PausaVigilancia = TimeSpan.FromMilliseconds(20), Espera = TimeSpan.Zero });
+        var renglones = new Queue<Func<Task<string?>>>(
+        [
+            () => Task.FromResult<string?>("wf1 copia lenta"),
+            async () =>
+            {
+                // Que la primera lectura (la base) termine antes de que se mueva el contador.
+                await Task.Delay(600);
+                agente.Numero(Contador, 64714);
+                await Task.Delay(600);
+                // La impresora se tarda: las dos vigilancias se quedan a media pregunta (eSCL y Get-Jobs) y entonces se da Enter.
+                http.Tarda = TimeSpan.FromSeconds(30);
+                await Task.Delay(300);
+                http.Tarda = TimeSpan.Zero;
+                return "";
+            },
+            () => Task.FromResult<string?>("salir"),
+        ]);
+        try
+        {
+            await sesion.EjecutarAsync(_ => renglones.Dequeue()(), CancellationToken.None);
+
+            var accion = Assert.Single(sesion.Acciones);
+            Assert.NotNull(accion.Estados);
+            var archivos = Directory.EnumerateFiles(Path.Combine(carpeta, "01-wf1-copia-lenta")).Select(Path.GetFileName).ToList();
+            Assert.Contains("vigilancia-estado.txt", archivos);
+            Assert.Contains("01-wf1-copia-lenta", string.Join(",", Directory.EnumerateDirectories(carpeta).Select(Path.GetFileName)));
+            Assert.Contains("wf1 copia lenta", await File.ReadAllTextAsync(Path.Combine(carpeta, "resumen.md")));
+            Assert.Empty(agente.NoPermitido);
         }
         finally
         {
