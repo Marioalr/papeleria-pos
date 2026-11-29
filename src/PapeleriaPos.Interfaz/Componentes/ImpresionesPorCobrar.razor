@@ -227,7 +227,12 @@ else
                                     }
                                     else if (t.DelModulo is { } delModulo)
                                     {
-                                        @if (delModulo.Tipo == TipoTrabajoImpresion.Copia)
+                                        @if (delModulo.Tipo == TipoTrabajoImpresion.Copia && delModulo.Pc == CopiasDetectadas.Pc)
+                                        {
+                                            @* Las contó la impresora (2026-11-28): nadie las registró a mano. *@
+                                            <span class="imp-chip aqui" title="Copias hechas en el panel: las contó la impresora y nadie las registró">Copias del panel</span>
+                                        }
+                                        else if (delModulo.Tipo == TipoTrabajoImpresion.Copia)
                                         {
                                             <span class="imp-chip aqui" title="Copias del panel registradas en esta caja">Copias del panel</span>
                                         }
