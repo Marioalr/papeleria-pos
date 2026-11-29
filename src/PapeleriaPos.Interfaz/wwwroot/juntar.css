@@ -79,3 +79,11 @@ kbd { font: 600 11px/1 var(--vn-f-codigo); padding: 3px 5px 2px; border: 1px sol
 .jn-grande figcaption { font-size: 13px; color: var(--vn-suave); margin-top: 6px; }
 .jn-sf { position: absolute; left: 2px; bottom: 2px; background: var(--vn-tinta); color: #fff; font-size: 9.5px; line-height: 1; padding: 2px 3px; border-radius: 4px; }
 .jn-quitando { left: auto; right: 2px; top: 2px; bottom: auto; background: var(--vn-aviso); }
+
+/* «Capturas»: la tijerita de la recortada, y en grande la completa con el recorte punteado. */
+.jn-rc { position: absolute; right: 2px; top: 2px; background: var(--vn-tinta); color: #fff; font-size: 10px; line-height: 1; padding: 2px 3px; border-radius: 4px; }
+.jn-con-recorte { position: relative; display: inline-block; }
+.jn-con-recorte img { display: block; width: auto; height: min(70vh, 640px); }
+.jn-con-recorte i { position: absolute; border: 2px dashed #e62828; box-shadow: 0 0 0 9999px rgba(0,0,0,.35); }
+.jn-con-recorte { overflow: hidden; }
+.jn-con-recorte.jn-quitado i { box-shadow: none; opacity: .6; }

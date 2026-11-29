@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using System.Windows.Interop;
 using PapeleriaPos.Impresion;
 using PapeleriaPos.Interfaz;
+using PapeleriaPos.Nucleo.Imagenes;
 
 namespace PapeleriaPos.Caja;
 
@@ -81,27 +82,41 @@ internal sealed class HerramientasDeWindows : IDisposable
         byte[]? miniatura = null;
         var (ancho, alto) = (0, 0);
         if (imagen is not null && QuitarFondo.Ver(imagen) is { } vista)
+        {
             (miniatura, ancho, alto) = vista;
+            // Una captura de celular: la miniatura enseña de una vez lo que dejaría el recorte (docs/propuestas/recorte-de-capturas.md).
+            if (CapturasDePantalla.PareceCaptura(ancho, alto) && ImagenesJuntadas.Preparar(imagen) is { } juntada)
+            {
+                copiado = LoCopiado.Captura;
+                if (ImagenesJuntadas.RecorteDeCaptura(juntada) is { } recorte)
+                    miniatura = ImagenesJuntadas.Miniatura(juntada, FotoSinFondo.LadoDeLaVista, marcar: recorte.Rectangulo);
+            }
+        }
         else if (imagen is not null)
             copiado = LoCopiado.Otro;
-        var lista = HerramientasDelPanel.Lista(_juntar.Estado, _juntar.Juntadas, copiado, _juntar.VentanitaAbierta);
-        _panel = new PanelDeHerramientas(lista, HerramientasDelPanel.ElegidaAlAbrir(lista, _ultima), HerramientasDelPanel.TextoDelPortapapeles(copiado, ancho, alto), miniatura);
+        var lista = HerramientasDelPanel.Lista(_juntar.Estado, _juntar.Juntadas, copiado, _juntar.VentanitaAbierta, _juntar.SonCapturas);
+        _panel = new PanelDeHerramientas(lista, HerramientasDelPanel.ElegidaAlAbrir(lista, _ultima, copiado), HerramientasDelPanel.TextoDelPortapapeles(copiado, ancho, alto), miniatura);
         _panel.Closed += (_, _) =>
         {
             var escogida = _panel?.Escogida;
             _panel = null;
-            Hacer(escogida, imagen, antes);
+            Hacer(escogida, imagen, antes, copiado);
         };
         _panel.Show();
     }
 
-    private void Hacer(HerramientaDelPanel? herramienta, byte[]? imagen, IntPtr antes)
+    private void Hacer(HerramientaDelPanel? herramienta, byte[]? imagen, IntPtr antes, LoCopiado copiado)
     {
         switch (herramienta?.Id)
         {
             case HerramientasDelPanel.Juntar:
                 Recordar(HerramientasDelPanel.Juntar);
                 _juntar.EmpezarDesdeElPanel();
+                Regresar(antes);
+                break;
+            case HerramientasDelPanel.Capturas:
+                Recordar(HerramientasDelPanel.Capturas);
+                _juntar.EmpezarCapturasDesdeElPanel(copiado == LoCopiado.Captura ? imagen : null);
                 Regresar(antes);
                 break;
             case HerramientasDelPanel.Terminar or HerramientasDelPanel.VerJuntadas:

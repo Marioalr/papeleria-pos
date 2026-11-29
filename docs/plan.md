@@ -3157,6 +3157,21 @@ Pedido del dueño: minimizar fácil la ventanita de juntar imágenes para seguir
 `Alt+M` o el botón «Minimizar» (o el de la ventana) la dejan tal como está: orden, giros, sin fondo, tamaño y hoja. Mientras está
 minimizada, el contador dice cuántas esperan; un clic en él, o `Ctrl+Alt+H` y V, la regresa. Minimizada no se borra a los 15 minutos.
 
+### 2026-11-29: herramienta «Capturas» (entregas 1 y 2 de la propuesta)
+
+El dueño pidió empezar ya, sin esperar la prueba del sábado; [la propuesta](propuestas/recorte-de-capturas.md) va en el PR #252.
+- **C en el panel:** «Capturas de pantalla». Si lo copiado parece captura, sale elegida, la miniatura enseña el recorte punteado y esa
+  captura entra como la primera.
+- **Es juntar con el recorte puesto:** cada captura se recorta al llegar, con `CapturasDePantalla` en Nucleo, el mismo algoritmo y umbrales
+  que el prototipo, sobre una copia de 1200 px.
+- **La ventanita:** ✂ en las recortadas, `X` quita o pone el recorte, y `Espacio` la enseña completa con el recorte punteado.
+- **Sus ajustes van aparte:** de fábrica, Por hoja con 3.
+- **En Word:** va la imagen completa con `\piccrop*`; se corrige con Recortar o Restablecer imagen.
+- **Juntar imágenes no recorta.**
+
+**Falta probarlo en la tienda:** que el Word de la caja respete `\piccrop` (`propuestas/recorte-de-capturas/prueba-en-word.rtf`) y capturas
+reales.
+
 ### 2026-11-29: juntar imágenes, hoja completa, por hoja y márgenes con nombre
 
 Pedido del dueño. Son dos funciones distintas:

@@ -7,12 +7,25 @@ namespace PapeleriaPos.Interfaz;
 /// <summary>Una imagen juntada, como se enseña en la ventanita: su miniatura (solo para la pantalla) y sus píxeles.</summary>
 /// <param name="Miniatura">Un <c>data:</c> con el JPEG chico (112 px).</param>
 /// <param name="Grande">Otro de 480 px, para verla grande con Espacio.</param>
-public sealed record ImagenEnLaVentanita(string Miniatura, string Grande, int AnchoPx, int AltoPx);
+/// <param name="Recorte">En «Capturas»: lo que deja el recorte automático, en píxeles de la imagen (null si no se recorta).</param>
+/// <param name="MiniaturaRecortada">La miniatura de solo lo que deja el recorte.</param>
+/// <param name="Quitado">Qué quitó el recorte («barras de arriba, fondo alrededor»).</param>
+public sealed record ImagenEnLaVentanita(string Miniatura, string Grande, int AnchoPx, int AltoPx, RectanguloPx? Recorte = null,
+    string? MiniaturaRecortada = null, string? Quitado = null)
+{
+    /// <summary>Las medidas como se ve: las de lo recortado, si se deja el recorte.</summary>
+    public (int AnchoPx, int AltoPx) Medidas(bool recortada) => recortada && Recorte is { } r ? (r.Ancho, r.Alto) : (AnchoPx, AltoPx);
+}
 
 /// <summary>Una imagen en el orden que se dejó en la ventanita, con su giro (0, 90, 180 o 270, a la derecha).</summary>
 /// <param name="Indice">Su lugar en <see cref="IJuntarImagenes.Imagenes"/>.</param>
 /// <param name="SinFondo">Con la tecla F: va sin fondo (la de <see cref="IJuntarImagenes.QuitarFondoAsync"/>).</param>
-public sealed record ImagenOrdenada(int Indice, int Giro, bool SinFondo = false);
+/// <param name="SinRecorte">En «Capturas», con la tecla X: va completa, sin el recorte automático.</param>
+public sealed record ImagenOrdenada(int Indice, int Giro, bool SinFondo = false, bool SinRecorte = false)
+{
+    /// <summary>Si va con el recorte automático (en «Capturas»; la que va sin fondo va completa).</summary>
+    public bool Recortada(ImagenEnLaVentanita vista) => vista.Recorte is not null && !SinRecorte && !SinFondo;
+}
 
 /// <summary>Lo que contestó «Quitar fondo» para una imagen juntada: su vista sin fondo, o por qué no se pudo.</summary>
 public sealed record FondoDeUnaJuntada(ImagenEnLaVentanita? Vista, string? Problema);
@@ -27,6 +40,12 @@ public interface IJuntarImagenes
 
     /// <summary>Las que se copiaron dos veces y se contaron una.</summary>
     int Repetidas { get; }
+
+    /// <summary>
+    /// La herramienta «Capturas» (docs/propuestas/recorte-de-capturas.md): la misma ventanita, con el recorte automático en cada captura y la
+    /// tecla X para quitarlo o ponerlo.
+    /// </summary>
+    bool SonCapturas { get; }
 
     /// <summary>El orden de la vez pasada, si se siguió juntando: la ventanita abre igual, con las nuevas al final.</summary>
     IReadOnlyList<ImagenOrdenada>? Orden { get; }
@@ -133,6 +152,7 @@ public sealed class JuntaDeImagenes
     private readonly List<ImagenEnLaVentanita?> _vistas = [];
     private readonly HashSet<string> _huellas = [];
     private readonly Dictionary<int, (ImagenJuntada Imagen, ImagenEnLaVentanita Vista)> _sinFondo = [];
+    private readonly Dictionary<int, RecorteDeCaptura?> _recortes = [];
 
     public JuntaDeImagenes(AjustesDeJuntarImagenes ajustes) => Ajustes = ajustes;
 
@@ -144,17 +164,38 @@ public sealed class JuntaDeImagenes
 
     public IReadOnlyList<ImagenOrdenada>? Orden { get; private set; }
 
+    /// <summary>«Capturas»: cada una lleva el recorte automático (se calcula con su vista, aparte).</summary>
+    public bool SonCapturas { get; private set; }
+
     public AjustesDeJuntarImagenes Ajustes { get; private set; }
 
     /// <summary>La última vez que pasó algo (se copió una imagen, se cerró la ventanita): de ahí cuentan los 15 minutos.</summary>
     public DateTimeOffset UltimoMovimiento { get; private set; }
 
-    /// <summary>Empieza de cero: lo de antes se borra.</summary>
-    public void Empezar(DateTimeOffset ahora)
+    /// <summary>Empieza de cero: lo de antes se borra. Con <paramref name="capturas"/>, es la herramienta «Capturas», con sus ajustes.</summary>
+    public void Empezar(DateTimeOffset ahora, bool capturas = false, AjustesDeJuntarImagenes? ajustes = null)
     {
         Borrar();
+        SonCapturas = capturas;
+        if (ajustes is not null)
+            Ajustes = ajustes;
         Estado = EstadoDeLaJunta.Juntando;
         UltimoMovimiento = ahora;
+    }
+
+    /// <summary>El recorte automático de una (en «Capturas»; se calcula una vez). Null si no se recorta.</summary>
+    public RecorteDeCaptura? Recorte(int indice)
+    {
+        if (!SonCapturas)
+            return null;
+        lock (_recortes)
+        {
+            if (_recortes.TryGetValue(indice, out var hecho))
+                return hecho;
+        }
+        var recorte = ImagenesJuntadas.RecorteDeCaptura(_imagenes[indice]);
+        lock (_recortes)
+            return _recortes.TryAdd(indice, recorte) ? recorte : _recortes[indice];
     }
 
     /// <summary>Sigue juntando sobre las mismas (desde la ventanita, «Juntar más»).</summary>
@@ -208,10 +249,14 @@ public sealed class JuntaDeImagenes
                 return hecha;
         }
         var imagen = _imagenes[indice];
+        var recorte = Recorte(indice);
         var vista = new ImagenEnLaVentanita(
             "data:image/jpeg;base64," + Convert.ToBase64String(ImagenesJuntadas.Miniatura(imagen)),
             "data:image/jpeg;base64," + Convert.ToBase64String(ImagenesJuntadas.Miniatura(imagen, 480)),
-            imagen.AnchoPx, imagen.AltoPx);
+            imagen.AnchoPx, imagen.AltoPx,
+            recorte?.Rectangulo,
+            recorte is null ? null : "data:image/jpeg;base64," + Convert.ToBase64String(ImagenesJuntadas.Miniatura(imagen, solo: recorte.Rectangulo)),
+            recorte?.Resumen);
         lock (_vistas)
             return _vistas[indice] ??= vista;
     }
@@ -244,14 +289,23 @@ public sealed class JuntaDeImagenes
     public string? ParaWord(IReadOnlyList<ImagenOrdenada> orden, AjustesDeJuntarImagenes ajustes, bool conHoja, DateTimeOffset ahora)
     {
         // El acomodo, con las medidas como se ven (con el giro del cajero); en «Por hoja» puede girar alguna más.
+        // En «Capturas», lo que deja el recorte (la que va sin fondo o con X, completa).
         var originales = orden.Select(Original).ToList();
-        var comoSeVen = originales.Select((im, i) => orden[i].Giro % 180 == 0 ? new ImagenPorAcomodar(im.AnchoPx, im.AltoPx) : new ImagenPorAcomodar(im.AltoPx, im.AnchoPx)).ToList();
+        var recortes = orden.Select(o => o.SinRecorte || o.SinFondo ? null : Recorte(o.Indice)?.Rectangulo).ToList();
+        var comoSeVen = originales.Select((im, i) =>
+        {
+            var (w, h) = recortes[i] is { } r ? (r.Ancho, r.Alto) : (im.AnchoPx, im.AltoPx);
+            return orden[i].Giro % 180 == 0 ? new ImagenPorAcomodar(w, h) : new ImagenPorAcomodar(h, w);
+        }).ToList();
         if (ajustes.Acomodar(comoSeVen) is not { } acomodo)
             return null;
-        var finales = originales.Select((im, i) =>
-            ImagenesJuntadas.ComoVa(im, orden[i].Giro + (acomodo.Piezas[i].Girada ? 90 : 0), ajustes.BlancoYNegro)).ToList();
+        var giros = orden.Select((o, i) => o.Giro + (acomodo.Piezas[i].Girada ? 90 : 0)).ToList();
+        var finales = originales.Select((im, i) => ImagenesJuntadas.ComoVa(im, giros[i], ajustes.BlancoYNegro)).ToList();
+        // El recorte se calculó en la imagen derecha: se gira con ella.
+        var recortesFinales = recortes.Select((r, i) => r?.Girado(giros[i], originales[i].AnchoPx, originales[i].AltoPx)).ToList();
         (Orden, Ajustes, Estado, UltimoMovimiento) = (orden, ajustes, EstadoDeLaJunta.Copiadas, ahora);
-        return DocumentoParaWord.Rtf(finales, acomodo, ajustes.Separacion, ajustes.LineasDeCorte, conHoja ? ajustes.Hoja : null);
+        return DocumentoParaWord.Rtf(finales, acomodo, ajustes.Separacion, ajustes.LineasDeCorte, conHoja ? ajustes.Hoja : null,
+            recortesFinales.Any(r => r is not null) ? recortesFinales : null);
     }
 
     /// <summary>La ventanita se cerró sin copiar ni cancelar (con la × de la ventana): lo juntado se guarda un rato, como al copiar.</summary>
@@ -280,12 +334,14 @@ public sealed class JuntaDeImagenes
         _huellas.Clear();
         lock (_sinFondo)
             _sinFondo.Clear();
+        lock (_recortes)
+            _recortes.Clear();
         (Repetidas, Orden, Estado) = (0, null, EstadoDeLaJunta.Nada);
     }
 
     /// <summary>Para el registro de la caja: cuántas y cómo, nada de lo que muestran.</summary>
-    public static string Resumen(int cuantas, AjustesDeJuntarImagenes ajustes) =>
-        $"{cuantas} {(cuantas == 1 ? "imagen" : "imágenes")} · " + ajustes.Modo switch
+    public static string Resumen(int cuantas, AjustesDeJuntarImagenes ajustes, bool capturas = false) =>
+        $"{cuantas} {(capturas ? (cuantas == 1 ? "captura" : "capturas") : cuantas == 1 ? "imagen" : "imágenes")} · " + ajustes.Modo switch
         {
             ModoDelTamano.Ancho => $"ancho {ajustes.Ancho.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture)} cm",
             ModoDelTamano.EnHojas => $"en {ajustes.Hojas} {(ajustes.Hojas == 1 ? "hoja" : "hojas")}{(ajustes.HojaCompleta ? ", hoja completa" : "")}",

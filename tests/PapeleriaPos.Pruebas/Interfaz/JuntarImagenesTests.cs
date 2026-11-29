@@ -15,9 +15,10 @@ public class JuntarImagenesTests
 {
     private sealed class JuntadasDePrueba(params (int Ancho, int Alto)[] medidas) : IJuntarImagenes
     {
-        public IReadOnlyList<ImagenEnLaVentanita> Imagenes { get; } =
+        public IReadOnlyList<ImagenEnLaVentanita> Imagenes { get; init; } =
             medidas.Select(m => new ImagenEnLaVentanita("data:image/jpeg;base64,", "data:image/jpeg;base64,", m.Ancho, m.Alto)).ToList();
         public int Repetidas { get; init; }
+        public bool SonCapturas { get; init; }
         public IReadOnlyList<ImagenOrdenada>? Orden { get; init; }
         public AjustesDeJuntarImagenes Ajustes { get; init; } = new();
         public bool HayWord { get; init; } = true;
@@ -384,5 +385,71 @@ public class JuntarImagenesTests
         await a.Pantalla.OprimirAsync(await a.Pantalla.PorIdAsync("jn-guardar-margen"));
         Assert.Equal("Escribe un nombre para guardarlos", (await a.Pantalla.PorIdAsync("jn-aviso-margenes")).Texto);
         Assert.Empty(a.Juntadas.Pedidos);
+    }
+
+    private static JuntadasDePrueba Capturas3() => new()
+    {
+        SonCapturas = true,
+        Imagenes =
+        [
+            new("data:image/jpeg;base64,completa", "data:image/jpeg;base64,grande", 1080, 2400, new RectanguloPx(40, 500, 1000, 1300),
+                "data:image/jpeg;base64,recortada", "barras de arriba, fondo alrededor"),
+            new("data:image/jpeg;base64,completa", "data:image/jpeg;base64,grande", 1080, 2400, new RectanguloPx(0, 200, 1080, 1900),
+                "data:image/jpeg;base64,recortada", "barras de arriba"),
+            // Una que no parecía captura: va como llegó.
+            new("data:image/jpeg;base64,foto", "data:image/jpeg;base64,foto", 1600, 1200),
+        ],
+    };
+
+    [Fact]
+    public async Task En_capturas_las_miniaturas_van_recortadas_y_X_quita_o_pone_el_recorte()
+    {
+        await using var a = await AbrirAsync(Capturas3());
+        Assert.Equal("Capturas", (await a.Pantalla.PorIdAsync("jn-titulo")).Texto);
+        Assert.Equal("3 capturas · 2 recortadas", (await a.Pantalla.PorIdAsync("jn-cuenta")).Texto);
+        var texto = await a.Pantalla.TextoAsync();
+        Assert.Contains("✂", texto);
+        Assert.Contains("X quitar o poner el recorte", texto);
+
+        // X en la primera: va completa; otra X, recortada otra vez; Ctrl+Z deshace.
+        await a.MiniaturaAsync("x");
+        Assert.True(a.Ventanita.Orden[0].SinRecorte);
+        Assert.Equal("3 capturas · 1 recortada", (await a.Pantalla.PorIdAsync("jn-cuenta")).Texto);
+        await a.MiniaturaAsync("X");
+        Assert.False(a.Ventanita.Orden[0].SinRecorte);
+        await a.MiniaturaAsync("x");
+        await a.MiniaturaAsync("z", ctrl: true);
+        Assert.False(a.Ventanita.Orden[0].SinRecorte);
+
+        // En la que no se recortó, X no hace nada.
+        await a.MiniaturaAsync("End");
+        await a.MiniaturaAsync("x");
+        Assert.False(a.Ventanita.Orden[2].SinRecorte);
+
+        await a.MiniaturaAsync("Home");
+        await a.MiniaturaAsync("x");
+        await a.TeclaAsync("Enter");
+        var copia = Assert.Single(a.Juntadas.Pedidos);
+        Assert.Equal([true, false, false], copia.Orden.Select(o => o.SinRecorte));
+    }
+
+    [Fact]
+    public async Task En_grande_se_ve_la_captura_completa_con_el_recorte_punteado()
+    {
+        await using var a = await AbrirAsync(Capturas3());
+        await a.MiniaturaAsync(" ");
+        var recorte = await a.Pantalla.PorIdAsync("jn-recorte");
+        Assert.Contains("top:20.83%", recorte.Atributos["style"]?.ToString());
+        Assert.Contains("se quitan barras de arriba, fondo alrededor (X para dejarla completa)", await a.Pantalla.TextoAsync());
+    }
+
+    [Fact]
+    public async Task Fuera_de_capturas_X_no_hace_nada()
+    {
+        await using var a = await AbrirAsync(Capturas(2));
+        await a.MiniaturaAsync("x");
+        Assert.All(a.Ventanita.Orden, o => Assert.False(o.SinRecorte));
+        Assert.Equal("Juntar imágenes", (await a.Pantalla.PorIdAsync("jn-titulo")).Texto);
+        Assert.DoesNotContain("recorte", await a.Pantalla.TextoAsync());
     }
 }

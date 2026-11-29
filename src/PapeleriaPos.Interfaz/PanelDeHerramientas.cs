@@ -6,6 +6,9 @@ public enum LoCopiado
     Nada,
     Imagen,
 
+    /// <summary>Una imagen con proporción de pantalla de celular (docs/propuestas/recorte-de-capturas.md).</summary>
+    Captura,
+
     /// <summary>Un texto, un archivo que no es imagen.</summary>
     Otro,
 }
@@ -20,7 +23,8 @@ public sealed record HerramientaDelPanel(string Id, string Tecla, string Nombre,
 /// </summary>
 public static class HerramientasDelPanel
 {
-    public const string Juntar = "juntar", Terminar = "terminar", CancelarJunta = "cancelar-junta", VerJuntadas = "ver-juntadas", Fondo = "fondo";
+    public const string Juntar = "juntar", Terminar = "terminar", CancelarJunta = "cancelar-junta", VerJuntadas = "ver-juntadas", Fondo = "fondo",
+        Capturas = "capturas";
 
     /// <summary>El atajo, como se escribe en los avisos.</summary>
     public const string Atajo = "Ctrl+Alt+H";
@@ -29,8 +33,14 @@ public static class HerramientasDelPanel
     /// La ventanita de juntar sigue abierta (minimizada o detrás): solo se ofrece regresar a ella, sin «empezar de nuevo», que borraría lo
     /// que lleva.
     /// </param>
-    public static IReadOnlyList<HerramientaDelPanel> Lista(EstadoDeLaJunta junta, int juntadas, LoCopiado copiado, bool ventanitaAbierta = false)
+    /// <param name="sonCapturas">Lo que se junta (o se juntó) es de «Capturas»: los textos dicen capturas.</param>
+    public static IReadOnlyList<HerramientaDelPanel> Lista(EstadoDeLaJunta junta, int juntadas, LoCopiado copiado, bool ventanitaAbierta = false,
+        bool sonCapturas = false)
     {
+        string Cuantas(int n) => sonCapturas ? (n == 1 ? "1 captura" : $"{n} capturas") : HerramientasDelPanel.Cuantas(n);
+        var capturas = copiado == LoCopiado.Captura
+            ? new HerramientaDelPanel(Capturas, "C", "Capturas de pantalla", "Empieza con la que copiaste; las barras y el fondo se recortan solos")
+            : new HerramientaDelPanel(Capturas, "C", "Capturas de pantalla", "Junta capturas del celular y las recorta solas");
         var lista = new List<HerramientaDelPanel>();
         switch (junta)
         {
@@ -46,12 +56,14 @@ public static class HerramientasDelPanel
             case EstadoDeLaJunta.Juntadas or EstadoDeLaJunta.Copiadas when juntadas > 0:
                 lista.Add(new(VerJuntadas, "V", $"Ver las juntadas · {Cuantas(juntadas)}", "La ventanita de hace un rato, para copiarlas otra vez"));
                 lista.Add(new(Juntar, "J", "Juntar imágenes para Word", "Empieza de nuevo: las de hace un rato se borran"));
+                lista.Add(capturas with { Ayuda = "Empieza de nuevo: las de hace un rato se borran" });
                 break;
             default:
                 lista.Add(new(Juntar, "J", "Juntar imágenes para Word", "Copia varias en WhatsApp y pégalas juntas"));
+                lista.Add(capturas);
                 break;
         }
-        lista.Add(copiado == LoCopiado.Imagen
+        lista.Add(copiado is LoCopiado.Imagen or LoCopiado.Captura
             ? new(Fondo, "F", "Quitar fondo", "A la imagen copiada: fondo blanco para documentos")
             : new(Fondo, "F", "Quitar fondo", "Copia una foto en WhatsApp primero", Apagada: true));
         return lista;
@@ -61,11 +73,15 @@ public static class HerramientasDelPanel
     /// La que sale elegida al abrir: terminar, si se está juntando (así se termina con el atajo y Enter); si no, la última que se usó en
     /// esta caja, si se puede; si no, la primera que se pueda.
     /// </summary>
-    public static int ElegidaAlAbrir(IReadOnlyList<HerramientaDelPanel> lista, string? ultima)
+    /// <param name="copiado">Con una captura copiada sale elegida «Capturas», aunque la última haya sido otra.</param>
+    public static int ElegidaAlAbrir(IReadOnlyList<HerramientaDelPanel> lista, string? ultima, LoCopiado copiado = LoCopiado.Nada)
     {
         var terminar = Indice(lista, h => h.Id == Terminar);
         if (terminar >= 0)
             return terminar;
+        var capturas = Indice(lista, h => h.Id == Capturas && !h.Apagada);
+        if (copiado == LoCopiado.Captura && capturas >= 0)
+            return capturas;
         var esa = Indice(lista, h => h.Id == ultima && !h.Apagada);
         if (esa >= 0)
             return esa;
@@ -107,6 +123,7 @@ public static class HerramientasDelPanel
     public static string TextoDelPortapapeles(LoCopiado copiado, int anchoPx = 0, int altoPx = 0) => copiado switch
     {
         LoCopiado.Imagen when anchoPx > 0 => $"Imagen · {anchoPx} × {altoPx}",
+        LoCopiado.Captura => $"Captura de pantalla · {anchoPx} × {altoPx}",
         LoCopiado.Imagen => "Imagen",
         LoCopiado.Otro => "Texto u otra cosa (no es imagen)",
         _ => "Nada",
