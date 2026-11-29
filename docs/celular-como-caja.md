@@ -650,8 +650,8 @@ Todo con la llave (`X-Caja-Llave`) y el id del celular en la ruta. **El celular 
 ```json
 {"firma": 8812345,
  "deLaSucursal": [{"id": "…", "documento": "Tesis.pdf", "pc": "CAJA2", "fechaLocal": "2026-11-28T17:05:00", "paginas": 12, "caras": 12,
-                   "color": false, "tamano": "Carta", "precioCentavos": 2400, "atendio": "Ana", "costo": null, "tipo": "Impresion",
-                   "carasContadas": null, "precioSoloLoQueSalioCentavos": null, "impresora": "WF-6590 2", "estado": "Impreso",
+                   "color": false, "tamano": "Carta", "precioCentavos": 2400, "atendio": "Ana", "costo": null, "tipo": 0,
+                   "carasContadas": null, "precioSoloLoQueSalioCentavos": null, "impresora": "WF-6590 2", "estado": 0,
                    "conMiniatura": true, "enTicketDe": null, "…": "…"}],
  "controlPrint": {"configurado": true, "contesta": true, "aviso": null, "version": 77,
                   "trabajos": [{"id": 2481, "titulo": "Constancia.pdf", "resumen": "1 pág × 1 · B/N · Carta", "precioCentavos": 800,
@@ -659,8 +659,11 @@ Todo con la llave (`X-Caja-Llave`) y el id del celular en la ruta. **El celular 
 ```
 
 - Son las mismas tarjetas que F2 (`ImpresionPorCobrarDto` y `ColaControlPrintDto`), con `costo` y `costoCentavos` siempre vacíos.
+- **`tipo` y `estado` llegan como número**, como los demás enum del servicio (la `forma` del cobro, por ejemplo):
+  - `tipo`: 0 una impresión de una PC, 1 copias del panel, 2 una tarjeta «Copias o celular» del contador;
+  - `estado`: 0 impreso, 1 terminó con error (la impresora lo detuvo).
 - **Lo que no se cobra:** una de Control Print con `revisarHojas` (la impresora contó menos hojas) se enseña apagada con ese texto, como en
-  F2. Una del módulo con `estado: "TerminoConError"` o con `carasContadas` menor que `caras` sí se cobra (completa); «cobrar solo lo que
+  F2. Una del módulo con `estado: 1` (terminó con error) o con `carasContadas` menor que `caras` sí se cobra (completa); «cobrar solo lo que
   salió» es de la caja.
 - `enTicketDe`: el celular en cuyo ticket va (de este o de otro celular); vacío si en ninguno. Solo avisa.
 - Con `?firma=` igual a la de ahora, **204**: no cambió nada (tampoco las marcas). `GET /api/cajas/{id}/impresiones/cuantas` da
@@ -682,7 +685,9 @@ puede ir vacío:
   La línea trae `"impresiones": true` (y `articuloComun: false`); la respuesta, `impresionesCentavos` (ya dentro del total). Las de Control
   Print se cotizan con lo que ya se leyó de su cola (rápido). **Con el `id` del ticket**, F2 las marca «en el ticket de» este celular por 2
   horas (cotizar otra vez sin ellas, o cobrarlo, quita la marca); sin `id`, no se marcan.
-- **Cobrar:** las mismas revisiones que la caja; con `totalVisto` se nota si el precio cambió. Si algo cambió, **no se cobra nada**:
+- **Cobrar:** las mismas revisiones que la caja; con `totalVisto` se nota si el precio cambió. Si algo cambió, **no se cobra nada**.
+  **Cotizar contesta los mismos 409** si una ya no está por cobrar (para no enseñar un total que no se va a poder cobrar). Al cotizar, las de
+  Control Print se revisan con lo que ya se leyó de su cola, sin preguntarle otra vez (su 409 `control-print` llega sin `precios`):
   - 409 `impresiones` (`{"mensaje", "quitar": ["<id>"], "codigo": "impresiones"}`): una del módulo ya no está por cobrar (se cobró en otro
     ticket, se marcó no vendida, ya no existe). Se quitan las de `quitar` y se cobra otra vez con el mismo `id`.
   - 409 `control-print` (`ControlPrintAlCobrarDto`: `{"mensaje", "quitar": [2481], "precios": [{"id", "precioCentavos"}], "codigo":
