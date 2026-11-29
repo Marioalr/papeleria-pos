@@ -1537,6 +1537,17 @@ public sealed partial class ClienteCaja(HttpClient http, ConexionCaja conexion, 
     public Task NoVendidaAsync(Guid trabajoId, SolicitudNoVendida solicitud) =>
         ConRespaldoAsync(() => _http.PostAsync<object>($"api/impresiones/{trabajoId}/no-vendida", solicitud, sinRespuesta: true));
 
+    // Marcar como servicio (2026-11-28): solo para medir; se cobran como impresiones.
+
+    public Task<List<OpcionServicioDto>> ServiciosDeImpresionAsync(Guid sucursalId) =>
+        ConRespaldoAsync(async () => await _http.GetAsync<List<OpcionServicioDto>>($"api/sucursales/{sucursalId}/impresiones/servicios") ?? []);
+
+    public Task<List<ImpresionPorCobrarDto>> MarcarServicioAsync(Guid sucursalId, SolicitudServicioImpresion solicitud) =>
+        ConRespaldoAsync(async () => await _http.PostAsync<List<ImpresionPorCobrarDto>>($"api/sucursales/{sucursalId}/impresiones/servicio", solicitud) ?? []);
+
+    public Task QuitarServicioAsync(Guid sucursalId, Guid servicioId) =>
+        ConRespaldoAsync(() => _http.PostAsync<object>($"api/sucursales/{sucursalId}/impresiones/servicio/{servicioId}/quitar", null, sinRespuesta: true));
+
     public Task<ImpresionPorCobrarDto> SoloLoQueSalioAsync(Guid trabajoId, SolicitudSoloLoQueSalio solicitud) =>
         ConRespaldoAsync(() => _http.PostAsync<ImpresionPorCobrarDto>($"api/impresiones/{trabajoId}/solo-lo-que-salio", solicitud));
 

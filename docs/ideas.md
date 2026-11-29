@@ -142,6 +142,6 @@ arregla la red local ([notas](notas.md#red-de-la-tienda)), porque un respaldo pu
   de la luz es costo. El desglose del IVA de cada venta ya se guarda; con contador, revisar con él qué más necesita
   (por ejemplo, el IVA de cada compra) y si el IVA de las compras deja de ser costo.
 - Leer la foto de una lista escolar y convertirla en pedido.
-- Detector de documentos comunes (CURP, recibo de luz) que sugiere el servicio a cobrar. Empezado el 2026-11-28: F2 lo sugiere; cómo se cobra, en la [propuesta](propuestas/servicios-en-las-impresiones.md).
+- Detector de documentos comunes (CURP, recibo de luz) que sugiere el servicio a cobrar. Hecho el 2026-11-28 para medir (F2 lo sugiere y se marca con S; se cobra como impresiones): [propuesta](propuestas/servicios-en-las-impresiones.md).
 - Trámites desde el POS (CURP, cita de verificación, IMSS): cuáles convienen y cómo, en [trámites](tramites.md).
 - Plantillas de listas por escuela y grado para la temporada de regreso a clases.

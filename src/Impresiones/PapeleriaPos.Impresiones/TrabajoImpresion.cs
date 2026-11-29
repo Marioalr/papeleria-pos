@@ -159,6 +159,40 @@ public class TrabajoImpresion
     public bool CobraLoCotizado { get; set; }
 
     /// <summary>
+    /// El servicio en que se marcó (2026-11-28; docs/propuestas/servicios-en-las-impresiones.md): una CURP, un recibo, «otro servicio». Solo
+    /// para medir: se cobra en la línea «Impresiones» como siempre, con lo que se cobró por el servicio en <see cref="PrecioCentavos"/>.
+    /// </summary>
+    public Guid? ServicioId { get; set; }
+
+    /// <summary>El precio de la impresión antes de marcarla como servicio: vuelve si se quita el servicio.</summary>
+    public long? PrecioSinServicioCentavos { get; set; }
+
+    /// <summary>El precio de la impresión, sin el servicio (lo que se cobraría solo por imprimirla).</summary>
+    public long PrecioDeLaImpresionCentavos => PrecioSinServicioCentavos ?? PrecioCentavos;
+
+    public const string ConServicio = "Tiene un servicio marcado: quítalo antes (S en F2).";
+
+    /// <summary>Se marca como (parte de) un servicio: se cobra <paramref name="precioCentavos"/>, su parte de lo que se cobró.</summary>
+    public void MarcarServicio(Guid servicioId, long precioCentavos)
+    {
+        if (Cobro != EstadoCobroImpresion.PorCobrar)
+            throw new InvalidOperationException($"«{Documento}» ya no está por cobrar.");
+        if (Tipo == TipoTrabajoImpresion.Contador)
+            throw new InvalidOperationException("Una tarjeta «Copias o celular» cambia mientras la impresora cuenta: pártela antes de marcarla como servicio.");
+        if (ServicioId is null)
+            PrecioSinServicioCentavos = PrecioCentavos;
+        (ServicioId, PrecioCentavos) = (servicioId, precioCentavos);
+    }
+
+    /// <summary>Deja de ser servicio: vuelve el precio de la impresión.</summary>
+    public void QuitarServicio()
+    {
+        if (ServicioId is null)
+            return;
+        (PrecioCentavos, ServicioId, PrecioSinServicioCentavos) = (PrecioDeLaImpresionCentavos, null, null);
+    }
+
+    /// <summary>
     /// Es la impresión de una cotización: se guarda lo cotizado y lo impreso, y se cobra lo cotizado si <paramref name="cobrarLoCotizado"/>
     /// (salió igual y su precio está cerca: <see cref="LoCotizado.SeCobraSinPreguntar"/>).
     /// </summary>
@@ -175,6 +209,8 @@ public class TrabajoImpresion
             throw new InvalidOperationException($"«{Documento}» ya no está por cobrar.");
         if (CotizacionId is null)
             throw new InvalidOperationException($"«{Documento}» no se cotizó.");
+        if (ServicioId is not null)
+            throw new InvalidOperationException(ConServicio);
         if (PrecioCompletoCentavos is not null)
             throw new InvalidOperationException("Ya se cobra solo lo que salió.");
         ElegirLoCotizado(loCotizado);
@@ -222,6 +258,8 @@ public class TrabajoImpresion
                 : "La impresora contó todas las caras de este trabajo.");
         if (PrecioCompletoCentavos is not null)
             throw new InvalidOperationException("Ya se cobra solo lo que salió.");
+        if (ServicioId is not null)
+            throw new InvalidOperationException(ConServicio);
         (PrecioCompletoCentavos, PrecioCentavos) = (PrecioCentavos, Math.Min(precioCentavos, PrecioCentavos));
     }
 
@@ -232,6 +270,8 @@ public class TrabajoImpresion
     {
         if (Cobro != EstadoCobroImpresion.PorCobrar)
             throw new InvalidOperationException($"«{Documento}» ya no está por cobrar.");
+        if (ServicioId is not null)
+            throw new InvalidOperationException(ConServicio);
         if (motivo == Impresiones.MotivoNoVendida.Otro && string.IsNullOrWhiteSpace(nota))
             throw new ArgumentException("Con «otro», escribe qué pasó.");
         (Cobro, MotivoNoVendida, NotaNoVendida, MarcoId, CobroUtc) = (EstadoCobroImpresion.NoVendida, motivo, nota?.Trim(), usuarioId, ahoraUtc);
