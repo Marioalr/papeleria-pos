@@ -138,7 +138,12 @@ public sealed class TarjetasDelContador(DbContext db, IPosParaImpresiones pos)
         // La impresora cuenta las copias aparte (la WF-6590, 2026-11-28): dos cuentas. Las impresiones, con lo suyo (el total menos las copias)
         // contra lo de las PC, en las tarjetas «Copias o celular»; las copias, contra las registradas a mano, en tarjetas de copias del panel. Las
         // lecturas de antes de contarlas aparte no entran: el salto parecería un contador que bajó y se vuelve a contar desde ahí.
-        var aparte = leidas.Count > 0 && leidas[^1].Copias is not null;
+        // Si alguna lectura del día trae las copias (o ya hay copias detectadas), se cuentan aparte: una lectura que llegó sin ellas (una hoja que
+        // salió a media lectura, un paquete perdido) no vuelve al camino de antes, que sumaría todas las copias del día a «Copias o celular» (revisión
+        // del PR #243). Si la última es de esas, esta vez no se concilia: con la siguiente lectura buena.
+        var aparte = leidas.Any(l => l.Copias is not null) || detectadas.Count > 0;
+        if (aparte && leidas.Count > 0 && leidas[^1].Copias is null && consumir is null)
+            return true;
         var activa = false;
         if (!aparte)
         {

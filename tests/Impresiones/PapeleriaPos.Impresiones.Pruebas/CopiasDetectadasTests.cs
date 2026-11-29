@@ -146,6 +146,31 @@ public sealed class CopiasDetectadasTests : IAsyncLifetime
         Assert.Equal(2, trabajo.Caras);
     }
 
+    /// <summary>
+    /// Una lectura sin copias en un día que ya las tenía (revisión del PR #243: una hoja a media lectura, un paquete perdido): no vuelve al camino de
+    /// antes, que sacaría «Copias o celular» con todas las copias del día. Se salta, y con la siguiente buena todo sigue igual.
+    /// </summary>
+    [Fact]
+    public async Task Una_lectura_sin_copias_en_medio_o_al_final_no_saca_las_copias_del_dia()
+    {
+        var wf = await ImpresoraAsync();
+        await LeerAsync(wf, 1000, 300);
+        await LeerAsync(wf, 1004, 304);
+        await LeerAsync(wf, 1004, 304, despuesDe: 70);
+        Assert.Equal(4, Assert.Single(await DeLaImpresoraAsync(), TarjetasDelContador.Detectadas).Caras);
+
+        // Al final, sin copias, y pasada la pausa y lo que se espera a las PC: nada nuevo.
+        await LeerAsync(wf, 1004, null, despuesDe: 60);
+        await LeerAsync(wf, 1004, null, despuesDe: 60);
+        Assert.DoesNotContain(await DeLaImpresoraAsync(), t => t.Tipo == TipoTrabajoImpresion.Contador);
+        // En medio: lo que siga se cuenta bien con la siguiente buena (2 copias más).
+        await LeerAsync(wf, 1006, 306);
+        await LeerAsync(wf, 1006, 306, despuesDe: 70);
+        var trabajos = await DeLaImpresoraAsync();
+        Assert.Equal([4, 2], trabajos.Where(TarjetasDelContador.Detectadas).Select(t => t.Caras));
+        Assert.DoesNotContain(trabajos, t => t.Tipo == TipoTrabajoImpresion.Contador);
+    }
+
     [Fact]
     public async Task Sin_la_tabla_de_copias_todo_sigue_como_antes()
     {

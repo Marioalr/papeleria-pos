@@ -198,9 +198,15 @@ public sealed partial class PrinterStatusReader(string host)
         {
             if (life is not null)
             {
+                // El contador otra vez, pegado a las filas (revisión del PR #243): si salió una hoja entre la primera lectura y estas, no cuadran
+                // con el de esta lectura: sin copias esta vez (la conciliación se salta una lectura así y espera la siguiente).
                 var caras = await FilasAsync(CarasPorFuncionOid, 4, ct);
-                var deColor = color is not null && caras.Count == 4 ? await FilasAsync(ColorPorFuncionOid, 4, ct) : [];
-                (copias, copiasColor) = CopiasSiCuadran(life, color, caras, deColor);
+                var otraVez = await SnmpClient.GetAsync(Host, LifeCountOid, ct: ct);
+                if (otraVez.IsError || otraVez.AsInteger() == life)
+                {
+                    var deColor = color is not null && caras.Count == 4 ? await FilasAsync(ColorPorFuncionOid, 4, ct) : [];
+                    (copias, copiasColor) = CopiasSiCuadran(life, color, caras, deColor);
+                }
             }
             var entradas = await FilasAsync(HojasPorEntradaOid, 3, ct);
             if (entradas.Count > 0)

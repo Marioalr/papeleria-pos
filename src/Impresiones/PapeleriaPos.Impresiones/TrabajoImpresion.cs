@@ -312,7 +312,7 @@ public class LecturaImpresora
     /// <summary>De las copias, a color.</summary>
     public long? ContadorCopiasColor { get; set; }
 
-    /// <summary>Las hojas de cada entrada de papel, como texto: «1:95 2:15298 3:58879» (2026-11-28; vacío si no lo dice).</summary>
+    /// <summary>Las hojas de cada entrada de papel, como texto: «1:10 2:300 3:5000» (2026-11-28; vacío si no lo dice).</summary>
     public string? Hojas { get; set; }
 
     public static string? HojasComoTexto(IReadOnlyDictionary<int, long>? hojas) =>
