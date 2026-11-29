@@ -572,7 +572,7 @@ else
         if (Grande == _grande || _trabajos is null)
             return;
         _grande = Grande;
-        (_noVendida, _delContador, _copias) = (null, null, false);
+        (_noVendida, _delContador, _copias, _servicio) = (null, null, false, null);
         (_enfocarBusqueda, _yaEnfocada) = (_grande, _grande);
         if (!_grande)
             _buscar = "";
@@ -832,7 +832,7 @@ else
     protected override async Task OnAfterRenderAsync(bool primera)
     {
         // Al agrandar (2026-11-26), el cursor en la barra para buscar.
-        if (_enfocarBusqueda && Grande && _trabajos is not null && _noVendida is null && !_copias && _delContador is null)
+        if (_enfocarBusqueda && Grande && _trabajos is not null && _noVendida is null && !_copias && _delContador is null && _servicio is null)
         {
             _enfocarBusqueda = false;
             await (_modulo ??= new ModuloCaja(Js)).EnfocarAsync("#imp-buscar");
