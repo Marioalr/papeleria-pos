@@ -122,6 +122,7 @@ según los permisos de quien entró.
 | `/` | La lista de todas las acciones que tiene ese usuario, con su tecla; lo que pide autorización lleva candado y el nombre de quien autoriza |
 | Un código que no existe | Lo dice bajo el cuadro, en rojo, y ofrece lo que sus permisos dejan: darlo de alta ahí o venderlo como artículo común. Aunque sigan otros escaneos, se recuerda bajo el cuadro y en el cobro («… no se agregó»), sin impedir cobrar |
 | `+` / `−` con el cuadro vacío | Cambia la cantidad del artículo seleccionado; ↑ ↓ eligen otro; Supr lo quita |
+| `5++`, `2--`, `40**` (2026-11-29) | Para el renglón elegido, al apretar el segundo signo y sin Enter: suma 5, le quita 2, lo deja en 40. Con un signo y Enter, igual. Con `$` es un importe: `$20**` lo deja en lo que alcanza con $20 y `$20*código` agrega lo que alcanza. Mientras el cuadro tiene un número, la línea de abajo dice qué hace cada signo ([propuesta](propuestas/cantidades-en-la-venta.md)) |
 
 - **El lector se reconoce por su ritmo:** teclea más rápido que una persona y termina en Enter. Mientras llega una
   ráfaga así no se abren resultados, para que la lista no parpadee en cada escaneo. Si el lector escribe en «Pagó

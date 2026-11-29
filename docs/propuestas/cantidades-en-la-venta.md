@@ -1,7 +1,7 @@
 # La cantidad en la venta: primero el producto, luego cuántos
 
-> **Propuesta del 2026-11-29, decidida por el dueño ese mismo día (abajo, «Lo que se decidió»).** Se implementa con su visto
-> bueno.
+> **Propuesta del 2026-11-29, decidida por el dueño ese mismo día (abajo, «Lo que se decidió») y hecha en el PR #250.** Falta
+> probarla en la caja de Windows, con el teclado numérico y el lector.
 >
 > Qué se pidió (dueño, 2026-11-29): que cambiar la cantidad sea tan cómodo como en eleventa, donde un producto a granel abre
 > una ventanita para escribir cuánto. Sobre todo para «agrégale medio más» y para poner 30 o 40 piezas sin dejar apretado
@@ -75,7 +75,11 @@ El dueño: «permitirlo, pero creo que nunca se ha usado». Va donde va una cant
 - `$20*listón 1`: agrega lo que alcanza con $20.
 - Se redondea hacia abajo a lo que el producto acepta (tres decimales en lo de granel; piezas enteras en lo de pieza) y la línea
   de abajo dice cuánto queda y en cuánto sale: «$20 → 2.857 m de Listón 1.0 · $19.99».
-- No se enseña en la línea de ayuda, para no llenarla: va en la ayuda de la búsqueda y en el ticket vacío.
+- Si el renglón tiene mayoreo, se parte de su precio de ahora y se baja hasta que el importe no pase: nunca se cobra más de lo
+  dicho.
+- `$20*código` con un producto que esta caja todavía no tiene en su copia (dado de alta en otra caja hace un momento) no se agrega:
+  su precio no se sabe a tiempo. Lo dice: «escanéalo y luego escribe el importe con `**`».
+- En la línea de ayuda sale solo cuando el cuadro empieza con `$`, para no llenarla; también va en la ayuda de la búsqueda.
 
 ## Lo que no cambia
 

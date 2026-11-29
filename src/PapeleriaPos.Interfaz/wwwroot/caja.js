@@ -291,6 +291,24 @@ function enterDeLaCaptura(campo, texto, hora, delLector, cuando = null, leido = 
     return 'captura';
 }
 
+// El signo doble (dueño, 2026-11-29; docs/propuestas/cantidades-en-la-venta.md): con «5+», «2-», «40*» o «$20*» en el cuadro, el mismo
+// signo otra vez es para el renglón elegido, al momento y sin Enter: se manda como su Enter («5++»). El primero solo avisa (la línea bajo
+// el cuadro) y se corrige con Retroceso. Solo a mano y con el cursor al final: el lector nunca teclea dos signos tras un número.
+const CON_SU_SIGNO = /^\s*\$?\s*[0-9.,]*[0-9][0-9.,]*\s*([+\-*])\s*$/;
+
+function signoDoble(e, campo) {
+    const tecla = e.key;
+    if ((tecla !== '+' && tecla !== '-' && tecla !== '*') || e.ctrlKey || e.altKey || e.metaKey) return false;
+    if (campo.selectionStart !== campo.value.length || campo.selectionEnd !== campo.value.length) return false;
+    const signo = CON_SU_SIGNO.exec(campo.value);
+    if (signo === null || signo[1] !== tecla) return false;
+    e.preventDefault();
+    e.stopPropagation();
+    rafagaDeCaptura = null;
+    enterDeLaCaptura(campo, campo.value.trimEnd() + tecla, e.timeStamp, false, horaDe(e));
+    return true;
+}
+
 function yaEscritoQueNoSirve(texto, leido) {
     const antes = texto.slice(0, Math.max(0, texto.length - leido.length));
     return antes.trim() !== '' && !/^\s*[0-9][0-9.,]*\s*\*\s*$/.test(antes) && !/^[0-9.,\s]*$/.test(antes);
@@ -732,6 +750,7 @@ function alPresionar(e) {
             return;
         }
     }
+    if (!hayVentana && esCaptura(campo) && signoDoble(e, campo)) return;
     if (tecla === 'Enter' && (!hayVentana || hayPanel) && esCaptura(campo)) {
         e.preventDefault();
         e.stopPropagation();
