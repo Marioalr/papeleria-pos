@@ -43,13 +43,20 @@ internal sealed class JuntarImagenesDeWindows : IJuntarImagenes, IDisposable
 
     private readonly Dictionary<int, Task<ImagenEnLaVentanita>> _vistas = [];
 
+    /// <summary>Cada herramienta abre como la dejaron: juntar y «Capturas» (docs/propuestas/recorte-de-capturas.md) guardan sus ajustes aparte.</summary>
+    private AjustesDeJuntarImagenes _ajustesDeJuntar, _ajustesDeCapturas;
+
+    /// <summary>Lo de fábrica de «Capturas»: son altas y angostas, 3 por hoja una al lado de la otra (por revisar con el dueño).</summary>
+    internal static AjustesDeJuntarImagenes CapturasDeFabrica => new() { Modo = ModoDelTamano.PorHoja, PorHoja = 3 };
+
     public JuntarImagenesDeWindows(RegistroDiario registro, string carpetaDeLaCaja)
     {
         _registro = registro;
         _hilo = Dispatcher.CurrentDispatcher;
         _archivoDeAjustes = Path.Combine(carpetaDeLaCaja, "juntar-imagenes.json");
-        var (ajustes, lugar) = LeerAjustes();
+        var (ajustes, deCapturas, lugar) = LeerAjustes();
         _junta = new JuntaDeImagenes(ajustes);
+        (_ajustesDeJuntar, _ajustesDeCapturas) = (ajustes, deCapturas);
         _lugarDelContador = lugar;
         _reloj = new DispatcherTimer(TimeSpan.FromSeconds(20), DispatcherPriority.Background, (_, _) => Revisar(), _hilo);
     }
@@ -102,6 +109,22 @@ internal sealed class JuntarImagenesDeWindows : IJuntarImagenes, IDisposable
     /// <summary>Desde el panel, «Juntar imágenes»: empieza de cero.</summary>
     public void EmpezarDesdeElPanel() => Empezar();
 
+    /// <summary>
+    /// Desde el panel, «Capturas»: empieza a juntar con el recorte automático, con la captura que estaba copiada (si había) como la primera.
+    /// </summary>
+    public void EmpezarCapturasDesdeElPanel(byte[]? primera)
+    {
+        Empezar(capturas: true);
+        if (primera is null || _junta.Agregar(primera, DateTimeOffset.Now) != LoQueSeCopio.Nueva)
+            return;
+        PrepararVista(0);
+        Juntando(destello: true);
+        _ = MiniaturaAlContadorAsync(0);
+    }
+
+    /// <summary>Lo que se junta es de «Capturas» (para el panel).</summary>
+    public bool SonCapturas => _junta.SonCapturas;
+
     /// <summary>Desde el panel (o un clic en el contador): termina de juntar, o vuelve a abrir lo de hace un rato.</summary>
     public void TerminarOVer() => Atajo();
 
@@ -135,7 +158,7 @@ internal sealed class JuntarImagenesDeWindows : IJuntarImagenes, IDisposable
             CerrarVentanita();
             return;
         }
-        _registro.Anotar($"Juntar imágenes: se copiaron para Word {JuntaDeImagenes.Resumen(orden.Count, ajustes)}.");
+        _registro.Anotar($"Juntar imágenes: se copiaron para Word {JuntaDeImagenes.Resumen(orden.Count, ajustes, _junta.SonCapturas)}.");
         CerrarVentanita();
         Contador().Mostrar(ContadorDeImagenes.Color.Verde, $"{Cuantas(orden.Count)} {(orden.Count == 1 ? "lista" : "listas")}", "Pégalas en Word con Ctrl+V",
             dura: TimeSpan.FromSeconds(10));
@@ -154,7 +177,7 @@ internal sealed class JuntarImagenesDeWindows : IJuntarImagenes, IDisposable
             var archivo = Path.Combine(CarpetaTemporal, $"Juntar imágenes {DateTime.Now:HHmmss}.rtf");
             File.WriteAllBytes(archivo, DocumentoParaWord.Bytes(rtf));
             Process.Start(new ProcessStartInfo(word, $"\"{archivo}\"") { UseShellExecute = false });
-            _registro.Anotar($"Juntar imágenes: se abrieron en Word {JuntaDeImagenes.Resumen(orden.Count, ajustes)}.");
+            _registro.Anotar($"Juntar imágenes: se abrieron en Word {JuntaDeImagenes.Resumen(orden.Count, ajustes, _junta.SonCapturas)}.");
             Contador().Mostrar(ContadorDeImagenes.Color.Verde, "Abriendo Word…", "Con la hoja y los márgenes puestos", dura: TimeSpan.FromSeconds(6));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
@@ -253,12 +276,13 @@ internal sealed class JuntarImagenesDeWindows : IJuntarImagenes, IDisposable
         }
     }
 
-    private void Empezar()
+    private void Empezar(bool capturas = false)
     {
         // Por si acaso: una ventanita de lo de antes no se queda abierta con las imágenes nuevas.
         CerrarVentanita();
         Borrar();
-        _junta.Empezar(DateTimeOffset.Now);
+        Apartar();
+        _junta.Empezar(DateTimeOffset.Now, capturas, capturas ? _ajustesDeCapturas : _ajustesDeJuntar);
         EmpezarAEscuchar();
         Contador().SinMiniatura();
         Juntando(destello: false);
@@ -266,7 +290,9 @@ internal sealed class JuntarImagenesDeWindows : IJuntarImagenes, IDisposable
     }
 
     private void Juntando(bool destello, byte[]? miniatura = null) =>
-        Contador().Mostrar(ContadorDeImagenes.Color.Azul, $"Juntando imágenes · {_junta.Imagenes.Count}", ParaTerminar, miniatura, destello: destello);
+        Contador().Mostrar(ContadorDeImagenes.Color.Azul, $"{QueSeJunta} · {_junta.Imagenes.Count}", ParaTerminar, miniatura, destello: destello);
+
+    private string QueSeJunta => _junta.SonCapturas ? "Juntando capturas" : "Juntando imágenes";
 
     private void EmpezarAEscuchar()
     {
@@ -330,7 +356,7 @@ internal sealed class JuntarImagenesDeWindows : IJuntarImagenes, IDisposable
             PrepararVista(i);
         // Las miniaturas se hicieron mientras se juntaba; las que falten se esperan aquí (unos instantes con muchas).
         Imagenes = Task.WhenAll(Enumerable.Range(0, cuantas).Select(i => _vistas[i])).GetAwaiter().GetResult();
-        _ventanita = new VentanitaDeHerramienta("Juntar imágenes", "juntar.html", typeof(Interfaz.Componentes.JuntarImagenes), 840, 600, servicios =>
+        _ventanita = new VentanitaDeHerramienta(_junta.SonCapturas ? "Capturas" : "Juntar imágenes", "juntar.html", typeof(Interfaz.Componentes.JuntarImagenes), 840, 600, servicios =>
         {
             servicios.AddSingleton<IJuntarImagenes>(this);
             servicios.AddSingleton(_registro);
@@ -391,11 +417,13 @@ internal sealed class JuntarImagenesDeWindows : IJuntarImagenes, IDisposable
         try
         {
             var vista = await _vistas[indice];
-            var jpeg = Convert.FromBase64String(vista.Miniatura[(vista.Miniatura.IndexOf(',') + 1)..]);
+            // En «Capturas», ya recortada: así se ve de reojo si va bien.
+            var miniatura = vista.MiniaturaRecortada ?? vista.Miniatura;
+            var jpeg = Convert.FromBase64String(miniatura[(miniatura.IndexOf(',') + 1)..]);
             await _hilo.InvokeAsync(() =>
             {
                 if (_junta.Estado == EstadoDeLaJunta.Juntando && _junta.Imagenes.Count - 1 == indice)
-                    Contador().Mostrar(ContadorDeImagenes.Color.Azul, $"Juntando imágenes · {_junta.Imagenes.Count}", ParaTerminar, jpeg);
+                    Contador().Mostrar(ContadorDeImagenes.Color.Azul, $"{QueSeJunta} · {_junta.Imagenes.Count}", ParaTerminar, jpeg);
             });
         }
         catch (Exception ex) when (ex is InvalidOperationException or FormatException or ArgumentOutOfRangeException)
@@ -487,7 +515,16 @@ internal sealed class JuntarImagenesDeWindows : IJuntarImagenes, IDisposable
 
     // ── Lo que se recuerda en esta caja ──
 
-    private sealed record Guardado(AjustesDeJuntarImagenes? Ajustes, double? ContadorX, double? ContadorY);
+    private sealed record Guardado(AjustesDeJuntarImagenes? Ajustes, double? ContadorX, double? ContadorY, AjustesDeJuntarImagenes? AjustesDeCapturas = null);
+
+    /// <summary>Los ajustes de lo que se está juntando, a su lugar (juntar o «Capturas»).</summary>
+    private void Apartar()
+    {
+        if (_junta.SonCapturas)
+            _ajustesDeCapturas = _junta.Ajustes;
+        else
+            _ajustesDeJuntar = _junta.Ajustes;
+    }
 
     private static readonly JsonSerializerOptions Json = new()
     {
@@ -495,18 +532,18 @@ internal sealed class JuntarImagenesDeWindows : IJuntarImagenes, IDisposable
         Converters = { new JsonStringEnumConverter() },
     };
 
-    private (AjustesDeJuntarImagenes, Point?) LeerAjustes()
+    private (AjustesDeJuntarImagenes, AjustesDeJuntarImagenes, Point?) LeerAjustes()
     {
         try
         {
             if (File.Exists(_archivoDeAjustes) && JsonSerializer.Deserialize<Guardado>(File.ReadAllText(_archivoDeAjustes), Json) is { } g)
-                return (g.Ajustes ?? new(), g.ContadorX is { } x && g.ContadorY is { } y ? new Point(x, y) : null);
+                return (g.Ajustes ?? new(), g.AjustesDeCapturas ?? CapturasDeFabrica, g.ContadorX is { } x && g.ContadorY is { } y ? new Point(x, y) : null);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
             _registro.Anotar($"Juntar imágenes: no se pudieron leer los ajustes ({ex.GetType().Name}); se usan los de siempre.");
         }
-        return (new(), null);
+        return (new(), CapturasDeFabrica, null);
     }
 
     private void GuardarAjustes()
@@ -514,7 +551,8 @@ internal sealed class JuntarImagenesDeWindows : IJuntarImagenes, IDisposable
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(_archivoDeAjustes)!);
-            File.WriteAllText(_archivoDeAjustes, JsonSerializer.Serialize(new Guardado(_junta.Ajustes, _lugarDelContador?.X, _lugarDelContador?.Y), Json));
+            Apartar();
+            File.WriteAllText(_archivoDeAjustes, JsonSerializer.Serialize(new Guardado(_ajustesDeJuntar, _lugarDelContador?.X, _lugarDelContador?.Y, _ajustesDeCapturas), Json));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

@@ -9,10 +9,11 @@ namespace PapeleriaPos.Pruebas.Interfaz;
 public class PanelDeHerramientasTests
 {
     [Fact]
-    public void Sin_junta_salen_juntar_y_quitar_fondo_con_su_letra()
+    public void Sin_junta_salen_juntar_capturas_y_quitar_fondo_con_su_letra()
     {
         var lista = HerramientasDelPanel.Lista(EstadoDeLaJunta.Nada, 0, LoCopiado.Imagen);
-        Assert.Equal([("J", HerramientasDelPanel.Juntar), ("F", HerramientasDelPanel.Fondo)], lista.Select(h => (h.Tecla, h.Id)));
+        Assert.Equal([("J", HerramientasDelPanel.Juntar), ("C", HerramientasDelPanel.Capturas), ("F", HerramientasDelPanel.Fondo)],
+            lista.Select(h => (h.Tecla, h.Id)));
         Assert.All(lista, h => Assert.False(h.Apagada));
     }
 
@@ -37,7 +38,7 @@ public class PanelDeHerramientasTests
         Assert.Equal(HerramientasDelPanel.Juntar, HerramientasDelPanel.PorTecla(lista, "J", 1)?.Id);
         Assert.Null(HerramientasDelPanel.PorTecla(lista, "Q", 0));
         // Enter: la elegida.
-        Assert.Equal(HerramientasDelPanel.Fondo, HerramientasDelPanel.PorTecla(lista, "Enter", 1)?.Id);
+        Assert.Equal(HerramientasDelPanel.Fondo, HerramientasDelPanel.PorTecla(lista, "Enter", 2)?.Id);
     }
 
     [Fact]
@@ -60,7 +61,7 @@ public class PanelDeHerramientasTests
     public void Con_lo_juntado_de_hace_un_rato_se_puede_ver_o_empezar_de_nuevo()
     {
         var lista = HerramientasDelPanel.Lista(EstadoDeLaJunta.Copiadas, 3, LoCopiado.Nada);
-        Assert.Equal([HerramientasDelPanel.VerJuntadas, HerramientasDelPanel.Juntar, HerramientasDelPanel.Fondo], lista.Select(h => h.Id));
+        Assert.Equal([HerramientasDelPanel.VerJuntadas, HerramientasDelPanel.Juntar, HerramientasDelPanel.Capturas, HerramientasDelPanel.Fondo], lista.Select(h => h.Id));
         Assert.Equal("Ver las juntadas · 3 imágenes", lista[0].Nombre);
         Assert.Equal(HerramientasDelPanel.VerJuntadas, HerramientasDelPanel.PorTecla(lista, "v", 0)?.Id);
     }
@@ -69,7 +70,8 @@ public class PanelDeHerramientasTests
     public void Al_abrir_sale_elegida_la_ultima_que_se_uso_si_se_puede()
     {
         var conImagen = HerramientasDelPanel.Lista(EstadoDeLaJunta.Nada, 0, LoCopiado.Imagen);
-        Assert.Equal(1, HerramientasDelPanel.ElegidaAlAbrir(conImagen, HerramientasDelPanel.Fondo));
+        Assert.Equal(2, HerramientasDelPanel.ElegidaAlAbrir(conImagen, HerramientasDelPanel.Fondo));
+        Assert.Equal(1, HerramientasDelPanel.ElegidaAlAbrir(conImagen, HerramientasDelPanel.Capturas));
         Assert.Equal(0, HerramientasDelPanel.ElegidaAlAbrir(conImagen, HerramientasDelPanel.Juntar));
         Assert.Equal(0, HerramientasDelPanel.ElegidaAlAbrir(conImagen, null));
         // Quitar fondo apagada (sin imagen): sale juntar.
@@ -104,5 +106,27 @@ public class PanelDeHerramientasTests
         var elegida = HerramientasDelPanel.ElegidaAlAbrir(lista, HerramientasDelPanel.Juntar);
         Assert.Equal(HerramientasDelPanel.VerJuntadas, lista[elegida].Id);
         Assert.Null(HerramientasDelPanel.PorTecla(lista, "J", elegida));
+    }
+
+    [Fact]
+    public void Con_una_captura_copiada_sale_elegida_capturas_y_dice_que_es_captura()
+    {
+        var lista = HerramientasDelPanel.Lista(EstadoDeLaJunta.Nada, 0, LoCopiado.Captura);
+        Assert.Equal([HerramientasDelPanel.Juntar, HerramientasDelPanel.Capturas, HerramientasDelPanel.Fondo], lista.Select(h => h.Id));
+        Assert.False(lista[2].Apagada);
+        Assert.StartsWith("Empieza con la que copiaste", lista[1].Ayuda);
+        Assert.Equal(1, HerramientasDelPanel.ElegidaAlAbrir(lista, HerramientasDelPanel.Juntar, LoCopiado.Captura));
+        Assert.Equal(HerramientasDelPanel.Capturas, HerramientasDelPanel.PorTecla(lista, "c", 0)?.Id);
+        Assert.Equal("Captura de pantalla · 1080 × 2400", HerramientasDelPanel.TextoDelPortapapeles(LoCopiado.Captura, 1080, 2400));
+        // Con una foto, la de siempre.
+        var conFoto = HerramientasDelPanel.Lista(EstadoDeLaJunta.Nada, 0, LoCopiado.Imagen);
+        Assert.Equal(0, HerramientasDelPanel.ElegidaAlAbrir(conFoto, HerramientasDelPanel.Juntar, LoCopiado.Imagen));
+    }
+
+    [Fact]
+    public void Juntando_capturas_los_textos_dicen_capturas()
+    {
+        var lista = HerramientasDelPanel.Lista(EstadoDeLaJunta.Juntando, 3, LoCopiado.Nada, sonCapturas: true);
+        Assert.Equal("Terminar de juntar · 3 capturas", lista[0].Nombre);
     }
 }

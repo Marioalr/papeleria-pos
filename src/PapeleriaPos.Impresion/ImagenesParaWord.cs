@@ -78,21 +78,72 @@ public static class ImagenesJuntadas
         return Dibujar(leida, origen, gris) with { Huella = imagen.Huella };
     }
 
-    /// <summary>Una miniatura JPEG para la pantalla (nunca va a Word): a lo más <paramref name="lado"/> píxeles por lado, sobre blanco.</summary>
-    public static byte[] Miniatura(ImagenJuntada imagen, int lado = 112)
+    /// <summary>
+    /// Una miniatura JPEG para la pantalla (nunca va a Word): a lo más <paramref name="lado"/> píxeles por lado, sobre blanco. Con
+    /// <paramref name="solo"/>, solo ese pedazo (la captura ya recortada); con <paramref name="marcar"/>, la imagen completa con ese
+    /// rectángulo en línea punteada (lo que va a dejar el recorte).
+    /// </summary>
+    public static byte[] Miniatura(ImagenJuntada imagen, int lado = 112, RectanguloPx? solo = null, RectanguloPx? marcar = null)
     {
         using var leida = SKBitmap.Decode(imagen.Datos) ?? throw new InvalidOperationException("La imagen ya no se pudo leer.");
-        var factor = Math.Min(1.0, (double)lado / Math.Max(leida.Width, leida.Height));
-        var info = new SKImageInfo(Math.Max(1, (int)Math.Round(leida.Width * factor)), Math.Max(1, (int)Math.Round(leida.Height * factor)));
+        var origen = solo is { } s ? new SKRect(s.X, s.Y, s.X + s.Ancho, s.Y + s.Alto) : new SKRect(0, 0, leida.Width, leida.Height);
+        var factor = Math.Min(1.0, lado / Math.Max(origen.Width, origen.Height));
+        var info = new SKImageInfo(Math.Max(1, (int)Math.Round(origen.Width * factor)), Math.Max(1, (int)Math.Round(origen.Height * factor)));
         using var chica = new SKBitmap(info);
         using (var lienzo = new SKCanvas(chica))
         {
             lienzo.Clear(SKColors.White);
             using var imagenSk = SKImage.FromBitmap(leida);
-            lienzo.DrawImage(imagenSk, new SKRect(0, 0, info.Width, info.Height), new SKSamplingOptions(SKCubicResampler.Mitchell));
+            lienzo.DrawImage(imagenSk, origen, new SKRect(0, 0, info.Width, info.Height), new SKSamplingOptions(SKCubicResampler.Mitchell));
+            if (marcar is { } m)
+            {
+                // Lo que se quita, oscurecido, y la orilla del recorte punteada.
+                var dentro = new SKRect((float)(m.X * factor), (float)(m.Y * factor), (float)((m.X + m.Ancho) * factor), (float)((m.Y + m.Alto) * factor));
+                using var sombra = new SKPaint { Color = new SKColor(0, 0, 0, 110) };
+                lienzo.Save();
+                lienzo.ClipRect(dentro, SKClipOperation.Difference);
+                lienzo.DrawRect(new SKRect(0, 0, info.Width, info.Height), sombra);
+                lienzo.Restore();
+                using var linea = new SKPaint
+                {
+                    Color = new SKColor(230, 40, 40),
+                    Style = SKPaintStyle.Stroke,
+                    StrokeWidth = Math.Max(2, info.Width / 60f),
+                    PathEffect = SKPathEffect.CreateDash([6, 4], 0),
+                };
+                lienzo.DrawRect(dentro, linea);
+            }
         }
         using var jpeg = SKImage.FromBitmap(chica).Encode(SKEncodedImageFormat.Jpeg, 75);
         return jpeg.ToArray();
+    }
+
+    /// <summary>A lo más este alto (o ancho) se busca el recorte de una captura: los umbrales están pensados para eso y es rápido.</summary>
+    public const int LadoParaElRecorte = 1200;
+
+    /// <summary>
+    /// El recorte automático de una captura de celular (docs/propuestas/recorte-de-capturas.md), en píxeles de la imagen. Null si no parece
+    /// captura o no hay nada que quitar.
+    /// </summary>
+    public static RecorteDeCaptura? RecorteDeCaptura(ImagenJuntada imagen)
+    {
+        if (!CapturasDePantalla.PareceCaptura(imagen.AnchoPx, imagen.AltoPx))
+            return null;
+        using var leida = SKBitmap.Decode(imagen.Datos);
+        if (leida is null)
+            return null;
+        var factor = Math.Min(1.0, (double)LadoParaElRecorte / Math.Max(leida.Width, leida.Height));
+        int w = Math.Max(1, (int)Math.Round(leida.Width * factor)), h = Math.Max(1, (int)Math.Round(leida.Height * factor));
+        using var chica = new SKBitmap(new SKImageInfo(w, h, SKColorType.Rgba8888, SKAlphaType.Unpremul));
+        using (var lienzo = new SKCanvas(chica))
+        {
+            lienzo.Clear(SKColors.White);
+            using var imagenSk = SKImage.FromBitmap(leida);
+            lienzo.DrawImage(imagenSk, new SKRect(0, 0, w, h), new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear));
+        }
+        if (CapturasDePantalla.Calcular(chica.GetPixelSpan(), w, h) is not { } recorte)
+            return null;
+        return recorte with { Rectangulo = CapturasDePantalla.Escalar(recorte.Rectangulo, w, h, leida.Width, leida.Height) };
     }
 
     /// <summary>Endereza o gira, y pasa a gris si se pide; en PNG, del mismo tamaño en píxeles.</summary>
@@ -142,7 +193,13 @@ public static class DocumentoParaWord
 
     /// <param name="imagenes">Como van (ya giradas y en gris si se pidió), en el orden de <paramref name="acomodo"/>.</param>
     /// <param name="hoja">Para «Abrir en Word»: el tamaño de la hoja y sus márgenes. Null al copiar (se pega donde está el cursor).</param>
-    public static string Rtf(IReadOnlyList<ImagenJuntada> imagenes, Acomodo acomodo, double separacion, bool lineasDeCorte, Hoja? hoja)
+    /// <param name="recortes">
+    /// Por imagen (en el orden de <paramref name="imagenes"/>), lo que se deja de ella, o null para toda. Va con el recorte de Word
+    /// (<c>\piccrop…</c>): la imagen completa queda dentro y en Word se le regresa lo recortado con Recortar o Restablecer imagen
+    /// (docs/propuestas/recorte-de-capturas.md). Las medidas del acomodo son las de lo que se deja.
+    /// </param>
+    public static string Rtf(IReadOnlyList<ImagenJuntada> imagenes, Acomodo acomodo, double separacion, bool lineasDeCorte, Hoja? hoja,
+        IReadOnlyList<RectanguloPx?>? recortes = null)
     {
         var rtf = new StringBuilder();
         rtf.Append(@"{\rtf1\ansi\ansicpg1252\deff0{\fonttbl{\f0\fswiss Calibri;}}{\colortbl;\red154\green163\blue173;}");
@@ -175,8 +232,18 @@ public static class DocumentoParaWord
                 if (lineasDeCorte)
                     rtf.Append(@"{\chbrdr\brdrs\brdrw5\brdrcf1 ");
                 rtf.Append(imagen.Formato == FormatoDeImagen.Png ? @"{\pict\pngblip" : @"{\pict\jpegblip");
-                rtf.Append(CultureInfo.InvariantCulture,
-                    $@"\picw{imagen.AnchoPx}\pich{imagen.AltoPx}\picwgoal{Tw(pieza.Ancho)}\pichgoal{Tw(pieza.Alto)}");
+                if (recortes?[pieza.Indice] is { } r && r.RecortaAlgo(imagen.AnchoPx, imagen.AltoPx))
+                {
+                    // Lo recortado se mide en twips del tamaño completo: cm por píxel de lo que se deja.
+                    double sx = pieza.Ancho / r.Ancho, sy = pieza.Alto / r.Alto;
+                    int izq = Tw(r.X * sx), der = Tw((imagen.AnchoPx - r.X - r.Ancho) * sx), arr = Tw(r.Y * sy), aba = Tw((imagen.AltoPx - r.Y - r.Alto) * sy);
+                    rtf.Append(CultureInfo.InvariantCulture,
+                        $@"\picw{imagen.AnchoPx}\pich{imagen.AltoPx}\picwgoal{Tw(pieza.Ancho) + izq + der}\pichgoal{Tw(pieza.Alto) + arr + aba}");
+                    rtf.Append(CultureInfo.InvariantCulture, $@"\piccropl{izq}\piccropr{der}\piccropt{arr}\piccropb{aba}");
+                }
+                else
+                    rtf.Append(CultureInfo.InvariantCulture,
+                        $@"\picw{imagen.AnchoPx}\pich{imagen.AltoPx}\picwgoal{Tw(pieza.Ancho)}\pichgoal{Tw(pieza.Alto)}");
                 rtf.Append('\n');
                 Hex(rtf, imagen.Datos);
                 rtf.Append('}');

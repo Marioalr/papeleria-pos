@@ -143,4 +143,46 @@ public class JuntaDeImagenesTests
         junta.Dejar(Ahora.AddMinutes(30));
         Assert.False(junta.Vencida(Ahora.AddMinutes(31)));
     }
+
+    [Fact]
+    public void En_capturas_cada_captura_lleva_su_recorte_y_en_word_va_con_piccrop()
+    {
+        var junta = new JuntaDeImagenes(new AjustesDeJuntarImagenes());
+        junta.Empezar(Ahora, capturas: true, new AjustesDeJuntarImagenes { Modo = ModoDelTamano.Ancho, Ancho = 6 });
+        Assert.True(junta.SonCapturas);
+        Assert.Equal(6, junta.Ajustes.Ancho);
+        var (captura, _) = CapturasDePrueba.Captura(CapturasDePrueba.Caso.VisorDePdf);
+        junta.Agregar(captura, Ahora);
+        junta.Agregar(ImagenesDePrueba.Foto(1600, 1200), Ahora);
+        Assert.True(junta.Terminar(Ahora));
+        var vista = junta.Vista(0);
+        Assert.NotNull(vista.Recorte);
+        Assert.NotNull(vista.MiniaturaRecortada);
+        Assert.Contains("fondo alrededor", vista.Quitado);
+        Assert.Null(junta.Vista(1).Recorte);
+
+        var rtf = junta.ParaWord([new ImagenOrdenada(0, 0), new ImagenOrdenada(1, 0)], junta.Ajustes, conHoja: false, Ahora)!;
+        Assert.Single(Regex.Matches(rtf, @"\\piccropl"));
+        // Con X va completa.
+        var completa = junta.ParaWord([new ImagenOrdenada(0, 0, SinRecorte: true)], junta.Ajustes, conHoja: false, Ahora)!;
+        Assert.DoesNotContain(@"\piccrop", completa);
+        // Girada a la derecha, el recorte se gira con ella: lo que se quitaba arriba se quita a la derecha.
+        double Parte(string rtf, string cual, string goal) =>
+            double.Parse(Regex.Match(rtf, $@"\\{cual}(\d+)").Groups[1].Value) / double.Parse(Regex.Match(rtf, $@"\\{goal}(\d+)").Groups[1].Value);
+        var derecha = junta.ParaWord([new ImagenOrdenada(0, 0)], junta.Ajustes, conHoja: false, Ahora)!;
+        var girada = junta.ParaWord([new ImagenOrdenada(0, 90)], junta.Ajustes, conHoja: false, Ahora)!;
+        Assert.Equal(Parte(derecha, "piccropt", "pichgoal"), Parte(girada, "piccropr", "picwgoal"), 2);
+        Assert.Equal(Parte(derecha, "piccropb", "pichgoal"), Parte(girada, "piccropl", "picwgoal"), 2);
+    }
+
+    [Fact]
+    public void Juntar_imagenes_no_recorta_aunque_sean_capturas()
+    {
+        var junta = new JuntaDeImagenes(new AjustesDeJuntarImagenes());
+        junta.Empezar(Ahora);
+        junta.Agregar(CapturasDePrueba.Captura(CapturasDePrueba.Caso.Chat).Jpeg, Ahora);
+        Assert.True(junta.Terminar(Ahora));
+        Assert.Null(junta.Vista(0).Recorte);
+        Assert.DoesNotContain(@"\piccrop", junta.ParaWord([new ImagenOrdenada(0, 0)], junta.Ajustes, false, Ahora));
+    }
 }

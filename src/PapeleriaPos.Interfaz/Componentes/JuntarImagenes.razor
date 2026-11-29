@@ -2,7 +2,8 @@
    juntar. Lo de todos los días: el cursor ya está en el número, se escribe el alto y Enter copia. Todo con el teclado: Alt+A, Alt+N,
    Alt+H y Alt+P (por hoja) cambian el modo, Alt+C hoja completa
    y Alt+G girar; en las miniaturas, flechas, Alt+flechas, Supr, R, Ctrl+Z y Espacio; Ctrl+O abre en Word; Alt+M minimiza (sin perder nada); Esc cancela (pregunta
-   si hay más de 3). Las teclas las atrapa juntar.js y llegan a TeclaAsync, para que el navegador no haga lo suyo con ellas. *@
+   si hay más de 3). En «Capturas» (docs/propuestas/recorte-de-capturas.md) es la misma, con el recorte automático en cada captura: X en una
+   miniatura lo quita o lo pone, y Espacio enseña la completa con el recorte punteado. Las teclas las atrapa juntar.js y llegan a TeclaAsync, para que el navegador no haga lo suyo con ellas. *@
 @using System.Globalization
 @using PapeleriaPos.Nucleo.Imagenes
 @implements IAsyncDisposable
@@ -11,7 +12,7 @@
 
 <div class="jn" role="dialog" aria-labelledby="jn-titulo">
     <header class="jn-cabeza">
-        <h1 id="jn-titulo">Juntar imágenes</h1>
+        <h1 id="jn-titulo">@(Juntar.SonCapturas ? "Capturas" : "Juntar imágenes")</h1>
         <span id="jn-cuenta">@Cuenta</span>
     </header>
     <div class="jn-cuerpo">
@@ -156,11 +157,16 @@
                         var o = _orden[i];
                         var imagen = Vista(o);
                         var pieza = _acomodo?.Piezas[i];
-                        <div class="@(i == _foco ? "jn-mi jn-foco" : "jn-mi")" role="option" aria-selected="@(i == _foco ? "true" : "false")"
-                             aria-label="@($"Imagen {i + 1} de {_orden.Count}, {imagen.AnchoPx} por {imagen.AltoPx}{(pieza is { Borrosa: true } ? ", se verá borrosa" : "")}")"
+                        var recortada = o.Recortada(imagen);
+                        <div class="@(i == _foco ? "jn-mi jn-foco" : "jn-mi")" role="option" aria-selected="@(i == _foco ? "true" : "false")" id="@($"jn-mi-{i}")"
+                             aria-label="@($"{(Juntar.SonCapturas ? "Captura" : "Imagen")} {i + 1} de {_orden.Count}, {imagen.AnchoPx} por {imagen.AltoPx}{(recortada ? ", recortada" : "")}{(pieza is { Borrosa: true } ? ", se verá borrosa" : "")}")"
                              @onclick="() => _foco = lugar">
-                            <img alt="" src="@imagen.Miniatura" class="@(_ajustes.BlancoYNegro ? "jn-gris" : null)" style="@($"transform: rotate({o.Giro}deg)")" />
+                            <img alt="" src="@(recortada ? imagen.MiniaturaRecortada : imagen.Miniatura)" class="@(_ajustes.BlancoYNegro ? "jn-gris" : null)" style="@($"transform: rotate({o.Giro}deg)")" />
                             <span class="jn-n">@(i + 1)</span>
+                            @if (recortada)
+                            {
+                                <span class="jn-rc" title="@($"Recortada: {imagen.Quitado}")">✂</span>
+                            }
                             @if (o.SinFondo)
                             {
                                 <span class="jn-sf" title="Sin fondo">sin fondo</span>
@@ -176,7 +182,7 @@
                         </div>
                     }
                 </div>
-                <p class="jn-ayuda"><kbd>←</kbd><kbd>→</kbd> moverse · <kbd>Alt</kbd>+<kbd>←</kbd><kbd>→</kbd> cambiar de lugar · <kbd>Supr</kbd> quitar · <kbd>R</kbd> girar · <kbd>F</kbd> quitar fondo · <kbd>Ctrl</kbd>+<kbd>Z</kbd> deshacer · <kbd>Espacio</kbd> ver grande</p>
+                <p class="jn-ayuda"><kbd>←</kbd><kbd>→</kbd> moverse · <kbd>Alt</kbd>+<kbd>←</kbd><kbd>→</kbd> cambiar de lugar · <kbd>Supr</kbd> quitar · <kbd>R</kbd> girar · <kbd>F</kbd> quitar fondo · @if (Juntar.SonCapturas) {<text><kbd>X</kbd> quitar o poner el recorte · </text>}<kbd>Ctrl</kbd>+<kbd>Z</kbd> deshacer · <kbd>Espacio</kbd> ver grande</p>
                 @if (_problemaDelFondo is { } problema)
                 {
                     <div class="jn-aviso" id="jn-problema-fondo" role="alert">@problema</div>
@@ -212,10 +218,22 @@
 @if (_grande is { } g && g < _orden.Count)
 {
     var imagen = Vista(_orden[g]);
+    var conRecorte = imagen.Recorte is not null && !_orden[g].SinFondo;
     <div class="jn-grande" id="jn-grande">
         <figure>
-            <img alt="" src="@imagen.Grande" style="@($"transform: rotate({_orden[g].Giro}deg)")" />
-            <figcaption>Imagen @(g + 1) de @_orden.Count · @imagen.AnchoPx × @imagen.AltoPx píxeles · Espacio o Esc para cerrar</figcaption>
+            @if (conRecorte && imagen.Recorte is { } r)
+            {
+                @* La captura completa, con lo que deja el recorte punteado (y lo que quita, oscuro si está puesto). *@
+                <span class="@(_orden[g].SinRecorte ? "jn-con-recorte jn-quitado" : "jn-con-recorte")" style="@($"transform: rotate({_orden[g].Giro}deg)")">
+                    <img alt="" src="@imagen.Grande" />
+                    <i id="jn-recorte" style="@Lugar(100.0 * r.X / imagen.AnchoPx, 100.0 * r.Y / imagen.AltoPx, 100.0 * r.Ancho / imagen.AnchoPx, 100.0 * r.Alto / imagen.AltoPx, "%")"></i>
+                </span>
+            }
+            else
+            {
+                <img alt="" src="@imagen.Grande" style="@($"transform: rotate({_orden[g].Giro}deg)")" />
+            }
+            <figcaption>@(Juntar.SonCapturas ? "Captura" : "Imagen") @(g + 1) de @_orden.Count · @imagen.AnchoPx × @imagen.AltoPx píxeles@(conRecorte ? (_orden[g].SinRecorte ? " · va completa (X para recortarla)" : $" · se quitan {imagen.Quitado} (X para dejarla completa)") : "") · Espacio o Esc para cerrar</figcaption>
         </figure>
     </div>
 }
@@ -406,6 +424,12 @@
             await PedirCancelarAsync();
             return;
         }
+        if (donde == "miniaturas" && tecla is "x" or "X" && !alt && !ctrl && Juntar.SonCapturas)
+        {
+            AlternarRecorte();
+            StateHasChanged();
+            return;
+        }
         if (donde == "miniaturas" && tecla is "f" or "F" && !alt && !ctrl)
         {
             await QuitarFondoAsync();
@@ -477,10 +501,25 @@
 
     private void Guardar() => _deshacer.Push(_orden.ToList());
 
+    /// <summary>X en una miniatura de «Capturas»: le quita el recorte automático (va completa) o se lo regresa. Se deshace con Ctrl+Z.</summary>
+    private void AlternarRecorte()
+    {
+        if (_orden.Count == 0 || Vista(_orden[_foco]).Recorte is null)
+            return;
+        Guardar();
+        _orden[_foco] = _orden[_foco] with { SinRecorte = !_orden[_foco].SinRecorte };
+        Recalcular();
+    }
+
     private void Recalcular()
     {
-        var imagenes = _orden.Select(o => Juntar.Imagenes[o.Indice]).Select((im, i) =>
-            _orden[i].Giro % 180 == 0 ? new ImagenPorAcomodar(im.AnchoPx, im.AltoPx) : new ImagenPorAcomodar(im.AltoPx, im.AnchoPx)).ToList();
+        // Con las medidas como se ven: las de lo recortado, en «Capturas».
+        var imagenes = _orden.Select((o, i) =>
+        {
+            var vista = Vista(o);
+            var (w, h) = vista.Medidas(o.Recortada(vista));
+            return o.Giro % 180 == 0 ? new ImagenPorAcomodar(w, h) : new ImagenPorAcomodar(h, w);
+        }).ToList();
         _acomodo = LeerNumero(_texto) is { } valor ? _ajustes.ConValor(valor).Acomodar(imagenes) : null;
         _giradas = _acomodo?.Piezas.Count(p => p.Girada) ?? 0;
     }
@@ -639,7 +678,10 @@
     {
         get
         {
-            var texto = Plural(_orden.Count, "imagen", "imágenes");
+            var texto = Juntar.SonCapturas ? Plural(_orden.Count, "captura", "capturas") : Plural(_orden.Count, "imagen", "imágenes");
+            var recortadas = _orden.Count(o => o.Recortada(Vista(o)));
+            if (recortadas > 0)
+                texto += $" · {Plural(recortadas, "recortada", "recortadas")}";
             if (_orden.Count < Juntar.Imagenes.Count)
                 texto += $" · {Plural(Juntar.Imagenes.Count - _orden.Count, "quitada", "quitadas")}";
             if (Juntar.Repetidas > 0)
@@ -734,6 +776,9 @@
 
     private static string Lugar(double x, double y, double ancho, double alto) =>
         string.Create(CultureInfo.InvariantCulture, $"left:{x:0.#}px;top:{y:0.#}px;width:{Math.Max(1, ancho - 1):0.#}px;height:{Math.Max(1, alto - 1):0.#}px");
+
+    private static string Lugar(double x, double y, double ancho, double alto, string unidad) =>
+        string.Create(CultureInfo.InvariantCulture, $"left:{x:0.##}{unidad};top:{y:0.##}{unidad};width:{ancho:0.##}{unidad};height:{alto:0.##}{unidad}");
 
     public ValueTask DisposeAsync()
     {
