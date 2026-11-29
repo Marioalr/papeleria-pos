@@ -51,6 +51,8 @@ public class JuntarImagenesTests
         public void Cancelar() => Pedidos.Add(("cancelar", [], null));
 
         public void Minimizar() => Pedidos.Add(("minimizar", [], null));
+
+        public void Recordar(AjustesDeJuntarImagenes ajustes) => Pedidos.Add(("recordar", [], ajustes));
     }
 
     private sealed record Abierta(PantallaSinNavegador Pantalla, JuntarImagenes Ventanita, JuntadasDePrueba Juntadas, PaginaQueContesta Pagina) : IAsyncDisposable
@@ -297,5 +299,68 @@ public class JuntarImagenesTests
         await a.MiniaturaAsync("f");
         Assert.False(a.Ventanita.Orden[1].SinFondo);
         Assert.Equal("Imagen 2: no encontré a una persona.", (await a.Pantalla.PorIdAsync("jn-problema-fondo")).Texto.Trim());
+    }
+
+    [Fact]
+    public async Task Alt_P_pone_cuantas_por_hoja_y_Alt_G_quita_el_giro()
+    {
+        await using var a = await AbrirAsync(new JuntadasDePrueba((2000, 1000), (1000, 2000), (2000, 1000)));
+        await a.TeclaAsync("p", alt: true);
+        Assert.Equal(ModoDelTamano.PorHoja, a.Ventanita.Ajustes.Modo);
+        Assert.Equal("#jn-num", a.UltimoFoco);
+        Assert.Equal("1", (await a.Pantalla.PorIdAsync("jn-num")).Valor);
+        Assert.Equal("Una por hoja, a hoja completa · 3 hojas · 2 se giran para ocupar más", a.Ventanita.Resultado);
+
+        await a.Pantalla.EscribirAsync("jn-num", "3");
+        Assert.StartsWith("3 por hoja, lo más grandes que caben · 1 hoja", a.Ventanita.Resultado);
+        await a.TeclaAsync("g", alt: true);
+        Assert.False(a.Ventanita.Ajustes.Girar);
+        Assert.DoesNotContain("se gira", a.Ventanita.Resultado);
+
+        await a.TeclaAsync("Enter");
+        var copia = Assert.Single(a.Juntadas.Pedidos);
+        Assert.Equal(("copiar", ModoDelTamano.PorHoja, 3, false), (copia.Que, copia.Ajustes!.Modo, copia.Ajustes.PorHoja, copia.Ajustes.Girar));
+    }
+
+    [Fact]
+    public async Task En_hojas_con_Alt_C_las_reparte_a_hoja_completa()
+    {
+        await using var a = await AbrirAsync(new JuntadasDePrueba((2000, 1000), (1000, 2000), (2000, 1000)));
+        await a.TeclaAsync("h", alt: true);
+        await a.Pantalla.EscribirAsync("jn-num", "2");
+        Assert.Matches(@"^Salen de [\d.]+ cm de alto · ", a.Ventanita.Resultado);
+        await a.TeclaAsync("c", alt: true);
+        Assert.True(a.Ventanita.Ajustes.HojaCompleta);
+        Assert.Equal("Repartidas en 2 hojas, cada una lo más grande que cabe · 1 se gira para ocupar más", a.Ventanita.Resultado);
+        await a.Pantalla.PorIdAsync("jn-girar");
+        // En los otros modos, Alt+C no hace nada.
+        await a.TeclaAsync("a", alt: true);
+        await a.TeclaAsync("c", alt: true);
+        Assert.True(a.Ventanita.Ajustes.HojaCompleta);
+    }
+
+    [Fact]
+    public async Task Los_margenes_se_eligen_de_la_lista_y_se_guardan_con_nombre_con_Enter()
+    {
+        await using var a = await AbrirAsync(Capturas(2));
+        Assert.Equal("Normal", (await a.Pantalla.PorIdAsync("jn-margenes-lista")).Valor);
+        await a.Pantalla.DispararAsync(await a.Pantalla.PorIdAsync("jn-margenes-lista"), "onchange", new ChangeEventArgs { Value = "Estrecho" });
+        Assert.Equal(1.27, a.Ventanita.Ajustes.MargenArriba, 6);
+
+        await a.Pantalla.OprimirAsync(await a.Pantalla.PorIdAsync("jn-cambiar-margenes"));
+        Assert.Equal("Estrecho", (await a.Pantalla.PorIdAsync("jn-nombre-margenes")).Valor);
+        await a.Pantalla.EscribirAsync("jn-m-arriba", "0.8");
+        Assert.Contains("Márgenes a mano", await a.Pantalla.TextoAsync());
+        await a.Pantalla.EscribirAsync("jn-nombre-margenes", "Credencial");
+        // Enter en el nombre guarda (no copia), y se recuerda de una vez.
+        await a.TeclaAsync("Enter", donde: "nombre-margenes");
+        var recordar = Assert.Single(a.Juntadas.Pedidos);
+        Assert.Equal("recordar", recordar.Que);
+        Assert.Equal(["Normal", "Estrecho", "Credencial"], recordar.Ajustes!.MargenesGuardados.Select(m => m.Nombre));
+        Assert.Equal("Credencial", (await a.Pantalla.PorIdAsync("jn-margenes-lista")).Valor);
+
+        await a.Pantalla.OprimirAsync(await a.Pantalla.PorIdAsync("jn-borrar-margen"));
+        Assert.DoesNotContain(a.Ventanita.Ajustes.MargenesGuardados, m => m.Nombre == "Credencial");
+        Assert.Equal(2, a.Juntadas.Pedidos.Count);
     }
 }

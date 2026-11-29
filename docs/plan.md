@@ -3157,6 +3157,19 @@ Pedido del dueño: minimizar fácil la ventanita de juntar imágenes para seguir
 `Alt+M` o el botón «Minimizar» (o el de la ventana) la dejan tal como está: orden, giros, sin fondo, tamaño y hoja. Mientras está
 minimizada, el contador dice cuántas esperan; un clic en él, o `Ctrl+Alt+H` y V, la regresa. Minimizada no se borra a los 15 minutos.
 
+### 2026-11-29: juntar imágenes, hoja completa, por hoja y márgenes con nombre
+
+Pedido del dueño. Son dos funciones distintas:
+- **En hojas** reparte todas las imágenes en N hojas. Ahora tiene la casilla **Hoja completa** (`Alt+C`): se reparten parejas
+  (7 en 3 hojas son 3, 2 y 2) y cada una ocupa lo más que deja su lugar.
+- **Por hoja** (`Alt+P`), la pestaña nueva, pone N imágenes en cada hoja; 1 es la hoja completa.
+
+En las dos, la cuadrícula es la que deja más área, igual en todas las hojas. Con **Girar** (`Alt+G`, prendida de fábrica), la que sale más
+grande girada se gira, por ejemplo una foto acostada en una hoja vertical. En Word, cada hoja empieza con salto de página.
+
+**Márgenes con nombre:** se eligen de una lista junto a la hoja. Los de fábrica son Normal (2.5 y 3 cm, como Word) y Estrecho (1.27 cm).
+En «Cambiar» se guardan los de ahora con un nombre (Enter) o se borran; se recuerdan en la caja de una vez, aunque no se copie.
+
 ### 2026-11-29: cotizar con el cuadro del driver de Epson (estudio)
 
 El dueño pidió estudiar si Cotizar puede usar las Preferencias de impresión del propio driver de Epson (póster en 4 o 9 hojas, varias páginas

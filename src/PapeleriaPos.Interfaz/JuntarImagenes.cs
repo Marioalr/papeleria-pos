@@ -58,6 +58,9 @@ public interface IJuntarImagenes
     /// un clic en el contador o con el panel (el dueño, 2026-11-29).
     /// </summary>
     void Minimizar();
+
+    /// <summary>Al guardar o borrar unos márgenes con nombre: se recuerdan ya, aunque luego no se copie.</summary>
+    void Recordar(AjustesDeJuntarImagenes ajustes);
 }
 
 /// <summary>juntar.js: las teclas de la ventanita (sin que el navegador haga lo suyo con ellas) y poner el cursor en el número.</summary>
@@ -162,6 +165,9 @@ public sealed class JuntaDeImagenes
         UltimoMovimiento = ahora;
     }
 
+    /// <summary>Solo los ajustes (los márgenes con nombre): lo juntado sigue igual.</summary>
+    public void Recordar(AjustesDeJuntarImagenes ajustes) => Ajustes = ajustes;
+
     /// <summary>Lo que se copió: una imagen (los bytes del PNG, del JPEG o del archivo, tal cual) entra si no estaba.</summary>
     public LoQueSeCopio Agregar(byte[] datos, DateTimeOffset ahora)
     {
@@ -237,9 +243,13 @@ public sealed class JuntaDeImagenes
     /// </summary>
     public string? ParaWord(IReadOnlyList<ImagenOrdenada> orden, AjustesDeJuntarImagenes ajustes, bool conHoja, DateTimeOffset ahora)
     {
-        var finales = orden.Select(o => ImagenesJuntadas.ComoVa(Original(o), o.Giro, ajustes.BlancoYNegro)).ToList();
-        if (ajustes.Acomodar(finales.Select(f => new ImagenPorAcomodar(f.AnchoPx, f.AltoPx)).ToList()) is not { } acomodo)
+        // El acomodo, con las medidas como se ven (con el giro del cajero); en «Por hoja» puede girar alguna más.
+        var originales = orden.Select(Original).ToList();
+        var comoSeVen = originales.Select((im, i) => orden[i].Giro % 180 == 0 ? new ImagenPorAcomodar(im.AnchoPx, im.AltoPx) : new ImagenPorAcomodar(im.AltoPx, im.AnchoPx)).ToList();
+        if (ajustes.Acomodar(comoSeVen) is not { } acomodo)
             return null;
+        var finales = originales.Select((im, i) =>
+            ImagenesJuntadas.ComoVa(im, orden[i].Giro + (acomodo.Piezas[i].Girada ? 90 : 0), ajustes.BlancoYNegro)).ToList();
         (Orden, Ajustes, Estado, UltimoMovimiento) = (orden, ajustes, EstadoDeLaJunta.Copiadas, ahora);
         return DocumentoParaWord.Rtf(finales, acomodo, ajustes.Separacion, ajustes.LineasDeCorte, conHoja ? ajustes.Hoja : null);
     }
@@ -277,7 +287,8 @@ public sealed class JuntaDeImagenes
         $"{cuantas} {(cuantas == 1 ? "imagen" : "imágenes")} · " + ajustes.Modo switch
         {
             ModoDelTamano.Ancho => $"ancho {ajustes.Ancho.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture)} cm",
-            ModoDelTamano.EnHojas => $"en {ajustes.Hojas} {(ajustes.Hojas == 1 ? "hoja" : "hojas")}",
+            ModoDelTamano.EnHojas => $"en {ajustes.Hojas} {(ajustes.Hojas == 1 ? "hoja" : "hojas")}{(ajustes.HojaCompleta ? ", hoja completa" : "")}",
+            ModoDelTamano.PorHoja => $"{ajustes.PorHoja} por hoja{(ajustes.Girar ? "" : ", sin girar")}",
             _ => $"alto {ajustes.Alto.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture)} cm",
         };
 }

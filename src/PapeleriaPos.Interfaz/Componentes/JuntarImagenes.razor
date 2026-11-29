@@ -1,6 +1,7 @@
 @* «Juntar imágenes para Word» (docs/propuestas/juntar-imagenes.md y juntar-imagenes-interfaz.md): la ventanita que se abre al terminar de
-   juntar. Lo de todos los días: el cursor ya está en el número, se escribe el alto y Enter copia. Todo con el teclado: Alt+A, Alt+N y
-   Alt+H cambian el modo; en las miniaturas, flechas, Alt+flechas, Supr, R, Ctrl+Z y Espacio; Ctrl+O abre en Word; Alt+M minimiza (sin perder nada); Esc cancela (pregunta
+   juntar. Lo de todos los días: el cursor ya está en el número, se escribe el alto y Enter copia. Todo con el teclado: Alt+A, Alt+N,
+   Alt+H y Alt+P (por hoja) cambian el modo, Alt+C hoja completa
+   y Alt+G girar; en las miniaturas, flechas, Alt+flechas, Supr, R, Ctrl+Z y Espacio; Ctrl+O abre en Word; Alt+M minimiza (sin perder nada); Esc cancela (pregunta
    si hay más de 3). Las teclas las atrapa juntar.js y llegan a TeclaAsync, para que el navegador no haga lo suyo con ellas. *@
 @using System.Globalization
 @using PapeleriaPos.Nucleo.Imagenes
@@ -30,6 +31,14 @@
                         <input id="jn-num" type="text" inputmode="decimal" autocomplete="off" value="@_texto" @oninput="AlEscribir" />
                         <span id="jn-unidad">@Unidad</span>
                     </label>
+                    @if (_ajustes.Modo == ModoDelTamano.EnHojas)
+                    {
+                        <label><input type="checkbox" id="jn-completa" checked="@_ajustes.HojaCompleta" @onchange="e => Cambiar(_ajustes with { HojaCompleta = e.Value is true })" /> Hoja completa <kbd>Alt+C</kbd></label>
+                    }
+                    @if (UsaGiro)
+                    {
+                        <label><input type="checkbox" id="jn-girar" checked="@_ajustes.Girar" @onchange="e => Cambiar(_ajustes with { Girar = e.Value is true })" /> Girar para ocupar más <kbd>Alt+G</kbd></label>
+                    }
                 </div>
                 <p id="jn-resultado" class="@(_acomodo is null || _acomodo.NoCaben ? "jn-resultado jn-mal" : "jn-resultado")">@Resultado</p>
             </div>
@@ -47,8 +56,18 @@
                         <option value="v">Vertical</option>
                         <option value="h">Horizontal</option>
                     </select>
+                    <select id="jn-margenes-lista" aria-label="Márgenes" value="@(_ajustes.MargenesElegidos?.Nombre ?? "")" @onchange="AlElegirMargenes">
+                        @if (_ajustes.MargenesElegidos is null)
+                        {
+                            <option value="">Márgenes a mano</option>
+                        }
+                        @foreach (var m in _ajustes.MargenesGuardados)
+                        {
+                            <option value="@m.Nombre">Márgenes @m.Nombre</option>
+                        }
+                    </select>
                     <span class="jn-suave" id="jn-margenes-texto">@TextoDeMargenes</span>
-                    <button type="button" class="jn-enlace" id="jn-cambiar-margenes" aria-expanded="@(_verMargenes ? "true" : "false")" @onclick="() => _verMargenes = !_verMargenes">Cambiar</button>
+                    <button type="button" class="jn-enlace" id="jn-cambiar-margenes" aria-expanded="@(_verMargenes ? "true" : "false")" @onclick="AlternarMargenes">Cambiar</button>
                 </div>
                 @if (_verMargenes)
                 {
@@ -57,6 +76,15 @@
                         <label>Abajo <input class="jn-chico" id="jn-m-abajo" inputmode="decimal" value="@Cm(_ajustes.MargenAbajo)" @oninput="e => Margen(e, v => _ajustes with { MargenAbajo = v })" /></label>
                         <label>Izquierda <input class="jn-chico" id="jn-m-izquierda" inputmode="decimal" value="@Cm(_ajustes.MargenIzquierda)" @oninput="e => Margen(e, v => _ajustes with { MargenIzquierda = v })" /></label>
                         <label>Derecha <input class="jn-chico" id="jn-m-derecha" inputmode="decimal" value="@Cm(_ajustes.MargenDerecha)" @oninput="e => Margen(e, v => _ajustes with { MargenDerecha = v })" /></label>
+                    </div>
+                    <div class="jn-linea" id="jn-guardar-margenes">
+                        <label>Guardar como <input id="jn-nombre-margenes" autocomplete="off" maxlength="@AjustesDeJuntarImagenes.LargoDelNombre" placeholder="Normal, Estrecho…"
+                                                   value="@_nombreDeMargenes" @oninput="e => _nombreDeMargenes = e.Value?.ToString() ?? string.Empty" /></label>
+                        <button type="button" class="jn-boton" id="jn-guardar-margen" @onclick="GuardarMargenes">Guardar <kbd>Enter</kbd></button>
+                        @if (_ajustes.MargenesElegidos is { } elegidos)
+                        {
+                            <button type="button" class="jn-enlace" id="jn-borrar-margen" @onclick="() => BorrarMargenes(elegidos.Nombre)">Borrar «@elegidos.Nombre»</button>
+                        }
                     </div>
                 }
                 <div class="jn-linea">
@@ -197,6 +225,7 @@
         (ModoDelTamano.Alto, "Alto", "Alt+A"),
         (ModoDelTamano.Ancho, "Ancho", "Alt+N"),
         (ModoDelTamano.EnHojas, "En hojas", "Alt+H"),
+        (ModoDelTamano.PorHoja, "Por hoja", "Alt+P"),
     ];
 
     private AjustesDeJuntarImagenes _ajustes = new();
@@ -207,6 +236,10 @@
     private int _foco;
     private int? _grande;
     private bool _verMargenes;
+    private string _nombreDeMargenes = "";
+
+    /// <summary>En «Por hoja» con «Girar», cuántas se giran solas para salir más grandes.</summary>
+    private int _giradas;
     private bool _preguntando;
     private bool _ocupada;
     private DotNetObjectReference<JuntarImagenes>? _referencia;
@@ -321,9 +354,36 @@
                 await NoCancelarAsync();
             return;
         }
-        if (alt && !ctrl && tecla.ToLowerInvariant() is "a" or "n" or "h")
+        if (alt && !ctrl && tecla.ToLowerInvariant() is "a" or "n" or "h" or "p")
         {
-            await CambiarModoAsync(tecla.ToLowerInvariant() switch { "a" => ModoDelTamano.Alto, "n" => ModoDelTamano.Ancho, _ => ModoDelTamano.EnHojas });
+            await CambiarModoAsync(tecla.ToLowerInvariant() switch
+            {
+                "a" => ModoDelTamano.Alto,
+                "n" => ModoDelTamano.Ancho,
+                "p" => ModoDelTamano.PorHoja,
+                _ => ModoDelTamano.EnHojas,
+            });
+            return;
+        }
+        if (alt && !ctrl && tecla.ToLowerInvariant() == "g")
+        {
+            if (UsaGiro)
+                Cambiar(_ajustes with { Girar = !_ajustes.Girar });
+            StateHasChanged();
+            return;
+        }
+        if (alt && !ctrl && tecla.ToLowerInvariant() == "c")
+        {
+            if (_ajustes.Modo == ModoDelTamano.EnHojas)
+                Cambiar(_ajustes with { HojaCompleta = !_ajustes.HojaCompleta });
+            StateHasChanged();
+            return;
+        }
+        // Enter en el nombre de los márgenes los guarda (no copia).
+        if (donde == "nombre-margenes" && tecla == "Enter")
+        {
+            GuardarMargenes();
+            StateHasChanged();
             return;
         }
         if (alt && !ctrl && tecla.ToLowerInvariant() == "m")
@@ -417,6 +477,7 @@
         var imagenes = _orden.Select(o => Juntar.Imagenes[o.Indice]).Select((im, i) =>
             _orden[i].Giro % 180 == 0 ? new ImagenPorAcomodar(im.AnchoPx, im.AltoPx) : new ImagenPorAcomodar(im.AltoPx, im.AnchoPx)).ToList();
         _acomodo = LeerNumero(_texto) is { } valor ? _ajustes.ConValor(valor).Acomodar(imagenes) : null;
+        _giradas = _acomodo?.Piezas.Count(p => p.Girada) ?? 0;
     }
 
     private void AlEscribir(ChangeEventArgs e)
@@ -440,6 +501,37 @@
     }
 
     private void AlCambiarLaOrientacion(ChangeEventArgs e) => Cambiar(_ajustes with { Horizontal = e.Value?.ToString() == "h" });
+
+    private void AlternarMargenes()
+    {
+        _verMargenes = !_verMargenes;
+        if (_verMargenes)
+            _nombreDeMargenes = _ajustes.MargenesElegidos?.Nombre ?? "";
+    }
+
+    private void AlElegirMargenes(ChangeEventArgs e)
+    {
+        var nombre = e.Value?.ToString();
+        if (_ajustes.MargenesGuardados.FirstOrDefault(m => m.Nombre == nombre) is { } m)
+        {
+            Cambiar(_ajustes.ConMargenes(m));
+            _nombreDeMargenes = m.Nombre;
+        }
+    }
+
+    private void GuardarMargenes()
+    {
+        var antes = _ajustes;
+        _ajustes = _ajustes.GuardarMargenes(_nombreDeMargenes);
+        if (!ReferenceEquals(antes, _ajustes))
+            Juntar.Recordar(_ajustes);
+    }
+
+    private void BorrarMargenes(string nombre)
+    {
+        _ajustes = _ajustes.BorrarMargenes(nombre);
+        Juntar.Recordar(_ajustes);
+    }
 
     private void Margen(ChangeEventArgs e, Func<double, AjustesDeJuntarImagenes> con)
     {
@@ -544,14 +636,25 @@
         }
     }
 
+    /// <summary>Donde cada una ocupa lo más que puede, y entonces girarla puede servir.</summary>
+    private bool UsaGiro => _ajustes.Modo == ModoDelTamano.PorHoja || (_ajustes.Modo == ModoDelTamano.EnHojas && _ajustes.HojaCompleta);
+
+    private string Giradas => _giradas > 0 ? $" · {Plural(_giradas, "se gira", "se giran")} para ocupar más" : "";
+
     private string EtiquetaDelNumero => _ajustes.Modo switch
     {
         ModoDelTamano.Ancho => "Ancho en centímetros",
         ModoDelTamano.EnHojas => "En cuántas hojas",
+        ModoDelTamano.PorHoja => "Cuántas imágenes por hoja",
         _ => "Alto en centímetros",
     };
 
-    private string Unidad => _ajustes.Modo == ModoDelTamano.EnHojas ? (_texto.Trim() == "1" ? "hoja" : "hojas") : "cm";
+    private string Unidad => _ajustes.Modo switch
+    {
+        ModoDelTamano.EnHojas => _texto.Trim() == "1" ? "hoja" : "hojas",
+        ModoDelTamano.PorHoja => "por hoja",
+        _ => "cm",
+    };
 
     internal string Resultado
     {
@@ -561,6 +664,11 @@
                 return "No quedó ninguna imagen: Ctrl+Z para deshacer o Juntar más.";
             if (_acomodo is not { } a)
                 return "Escribe un número";
+            if (_ajustes.Modo == ModoDelTamano.PorHoja)
+                return $"{(_ajustes.PorHoja == 1 ? "Una por hoja, a hoja completa" : $"{_ajustes.PorHoja} por hoja, lo más grandes que caben")} · {Plural(a.Hojas, "hoja", "hojas")}"
+                    + Giradas;
+            if (_ajustes.Modo == ModoDelTamano.EnHojas && _ajustes.HojaCompleta)
+                return $"Repartidas en {Plural(a.Hojas, "hoja", "hojas")}, cada una lo más grande que cabe" + Giradas;
             if (_ajustes.Modo == ModoDelTamano.EnHojas)
                 return a.NoCaben
                     ? $"No caben en {Plural(_ajustes.Hojas, "hoja", "hojas")}: salen {a.Hojas}, aun de {Numero(a.AltoCalculado ?? 0)} cm"

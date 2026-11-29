@@ -7,6 +7,7 @@ export function preparar(ventanita) {
     document.addEventListener('keydown', e => {
         const activo = document.activeElement;
         const donde = activo?.id === 'jn-miniaturas' ? 'miniaturas'
+            : activo?.id === 'jn-nombre-margenes' ? 'nombre-margenes'
             : activo?.tagName === 'BUTTON' ? 'boton'
             : activo?.tagName === 'SELECT' ? 'lista' : '';
         const k = e.key;
@@ -19,11 +20,11 @@ export function preparar(ventanita) {
         else if (preguntando)
             nuestra = k === 'Enter' || k === 'Escape';
         else
-            nuestra = (e.altKey && !e.ctrlKey && ['a', 'n', 'h', 'm'].includes(letra))
+            nuestra = (e.altKey && !e.ctrlKey && ['a', 'n', 'h', 'p', 'c', 'g', 'm'].includes(letra))
                 || (e.ctrlKey && !e.altKey && letra === 'o')
                 || k === 'Escape'
                 || (donde === 'miniaturas' && (enLasMiniaturas.includes(k) || ((letra === 'r' || letra === 'f') && !e.ctrlKey && !e.altKey) || (letra === 'z' && e.ctrlKey)))
-                || (k === 'Enter' && donde === '');
+                || (k === 'Enter' && (donde === '' || donde === 'nombre-margenes'));
         if (!nuestra) {
             // Con una imagen en grande, nada más se mueve detrás.
             if (grande && k !== 'Tab')

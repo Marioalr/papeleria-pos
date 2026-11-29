@@ -147,4 +147,108 @@ public class AcomodoDeImagenesTests
         Assert.Equal(6, (ajustes with { Modo = ModoDelTamano.Alto }).Valor);
         Assert.Equal(2, ajustes.Valor);
     }
+
+    // ── Por hoja (el dueño, 2026-11-29) ──
+
+    private static void DentroDeLaHoja(Acomodo a, Hoja hoja) => Assert.All(a.Piezas, p =>
+    {
+        Assert.True(p.X + p.Ancho <= hoja.AnchoUtil + 1e-6, $"La {p.Indice} se sale a lo ancho");
+        Assert.True(p.Y + p.Alto <= hoja.AltoUtil + 1e-6, $"La {p.Indice} se sale a lo alto");
+    });
+
+    [Fact]
+    public void Una_por_hoja_es_la_hoja_completa_y_la_acostada_se_gira()
+    {
+        var a = AcomodoDeImagenes.Acomodar([new(2000, 1000), new(1000, 2000)], Carta, ModoDelTamano.PorHoja, 1, 0.3, girar: true)!;
+        Assert.Equal(2, a.Hojas);
+        Assert.True(a.SaltoEnCadaHoja);
+        Assert.Equal([1, 2], a.Piezas.Select(p => p.HojaNumero));
+        // La acostada, girada: de pie ocupa todo lo alto (menos la holgura del renglón).
+        Assert.True(a.Piezas[0].Girada);
+        Assert.Equal(Carta.AltoUtil - AcomodoDeImagenes.HolguraPorRenglon, a.Piezas[0].Alto, 6);
+        Assert.Equal(a.Piezas[0].Alto / 2, a.Piezas[0].Ancho, 6);
+        Assert.False(a.Piezas[1].Girada);
+        DentroDeLaHoja(a, Carta);
+    }
+
+    [Fact]
+    public void Sin_girar_la_acostada_ocupa_lo_ancho()
+    {
+        var a = AcomodoDeImagenes.Acomodar([new(2000, 1000)], Carta, ModoDelTamano.PorHoja, 1, 0.3, girar: false)!;
+        Assert.False(a.Piezas[0].Girada);
+        Assert.Equal(Carta.AnchoUtil, a.Piezas[0].Ancho, 6);
+        Assert.Equal(Carta.AnchoUtil / 2, a.Piezas[0].Alto, 6);
+    }
+
+    [Fact]
+    public void Tres_por_hoja_salen_del_mismo_tamano_en_cada_hoja_y_caben()
+    {
+        var a = AcomodoDeImagenes.Acomodar(Iguales(7, 1000, 1500), Carta, ModoDelTamano.PorHoja, 3, 0.3, girar: true)!;
+        Assert.Equal(3, a.Hojas);
+        Assert.Equal([3, 3, 1], a.Piezas.GroupBy(p => p.HojaNumero).Select(g => g.Count()));
+        Assert.All(a.Piezas, p => Assert.Equal(a.Piezas[0].Alto, p.Alto, 6));
+        // De pie, en dos columnas, salen más grandes que acostadas una abajo de otra.
+        Assert.All(a.Piezas, p => Assert.False(p.Girada));
+        Assert.True(a.Piezas[0].Alto > 10);
+        DentroDeLaHoja(a, Carta);
+        // Los renglones van seguidos, y cada hoja empieza renglón.
+        Assert.Equal(Enumerable.Range(0, a.Renglones().Count), a.Renglones().Select(r => r[0].Renglon));
+    }
+
+    [Fact]
+    public void Tres_acostadas_por_hoja_van_una_abajo_de_otra_sin_girar()
+    {
+        var a = AcomodoDeImagenes.Acomodar(Iguales(3, 1600, 900), Carta, ModoDelTamano.PorHoja, 3, 0.3, girar: true)!;
+        Assert.Equal(1, a.Hojas);
+        Assert.Equal(3, a.Renglones().Count);
+        Assert.All(a.Piezas, p => Assert.False(p.Girada));
+        DentroDeLaHoja(a, Carta);
+    }
+
+    [Fact]
+    public void En_hojas_a_hoja_completa_las_reparte_parejas_y_ocupan_lo_mas()
+    {
+        var imagenes = Iguales(7, 1000, 1500);
+        var a = AcomodoDeImagenes.Acomodar(imagenes, Carta, ModoDelTamano.EnHojas, 3, 0.3, girar: true, hojaCompleta: true)!;
+        Assert.Equal(3, a.Hojas);
+        Assert.True(a.SaltoEnCadaHoja);
+        Assert.Equal([3, 2, 2], a.Piezas.GroupBy(p => p.HojaNumero).Select(g => g.Count()));
+        DentroDeLaHoja(a, Carta);
+        // Más grandes que todas del mismo alto en renglones.
+        var normal = AcomodoDeImagenes.Acomodar(imagenes, Carta, ModoDelTamano.EnHojas, 3, 0.3)!;
+        Assert.True(a.Piezas[0].Alto >= normal.AltoCalculado);
+        // Más hojas que imágenes: una por hoja.
+        Assert.Equal(2, AcomodoDeImagenes.Acomodar(Iguales(2, 1000, 1500), Carta, ModoDelTamano.EnHojas, 5, 0.3, true, true)!.Hojas);
+    }
+
+    [Fact]
+    public void Por_hoja_guarda_su_numero_aparte()
+    {
+        var ajustes = (new AjustesDeJuntarImagenes() with { Modo = ModoDelTamano.PorHoja }).ConValor(3.4);
+        Assert.Equal(3, ajustes.PorHoja);
+        Assert.Equal(3, ajustes.Valor);
+        Assert.Equal(5, ajustes.Alto);
+        Assert.True(ajustes.Girar);
+    }
+
+    [Fact]
+    public void Los_margenes_con_nombre_se_eligen_se_guardan_y_se_borran()
+    {
+        var ajustes = new AjustesDeJuntarImagenes();
+        Assert.Equal("Normal", ajustes.MargenesElegidos?.Nombre);
+        var estrecho = ajustes.ConMargenes(ajustes.MargenesGuardados.Single(m => m.Nombre == "Estrecho"));
+        Assert.Equal(1.27, estrecho.Hoja.Arriba, 6);
+        Assert.Equal("Estrecho", estrecho.MargenesElegidos?.Nombre);
+
+        var mios = (ajustes with { MargenArriba = 1, MargenAbajo = 1, MargenIzquierda = 2, MargenDerecha = 2 }).GuardarMargenes("  Mío ");
+        Assert.Equal(["Normal", "Estrecho", "Mío"], mios.MargenesGuardados.Select(m => m.Nombre));
+        Assert.Equal("Mío", mios.MargenesElegidos?.Nombre);
+        // Con el mismo nombre (sin importar mayúsculas) se cambia, no se repite.
+        var cambiados = (mios with { MargenArriba = 0.5 }).GuardarMargenes("mío");
+        Assert.Equal(3, cambiados.MargenesGuardados.Count);
+        Assert.Equal(0.5, cambiados.MargenesGuardados[2].Arriba, 6);
+        Assert.Same(mios, mios.GuardarMargenes("   "));
+        Assert.Equal(["Normal", "Estrecho"], cambiados.BorrarMargenes("Mío").MargenesGuardados.Select(m => m.Nombre));
+        Assert.Null((ajustes with { MargenArriba = 4 }).MargenesElegidos);
+    }
 }

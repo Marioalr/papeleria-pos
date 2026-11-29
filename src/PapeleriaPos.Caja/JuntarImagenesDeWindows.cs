@@ -193,6 +193,12 @@ internal sealed class JuntarImagenesDeWindows : IJuntarImagenes, IDisposable
         Contador().AlVencerse = () => Contador().Esconder();
     });
 
+    public void Recordar(AjustesDeJuntarImagenes ajustes) => _hilo.Invoke(() =>
+    {
+        _junta.Recordar(ajustes);
+        GuardarAjustes();
+    });
+
     public void Minimizar() => _hilo.BeginInvoke(DispatcherPriority.Background, () =>
     {
         if (_ventanita is { } ventanita)

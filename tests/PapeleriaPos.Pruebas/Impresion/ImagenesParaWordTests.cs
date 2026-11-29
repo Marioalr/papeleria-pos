@@ -136,4 +136,18 @@ public class ImagenesParaWordTests
         Assert.Contains(@"{\chbrdr\brdrs\brdrw5\brdrcf1 {\pict", rtf);
         Assert.All(DocumentoParaWord.Bytes(rtf), b => Assert.True(b < 128));
     }
+
+    [Fact]
+    public void Por_hoja_cada_hoja_empieza_con_salto_de_pagina()
+    {
+        var imagen = ImagenesJuntadas.Preparar(ImagenesDePrueba.Foto(400, 600))!;
+        var imagenes = Enumerable.Repeat(imagen, 5).ToList();
+        var acomodo = AcomodoDeImagenes.Acomodar(imagenes.Select(i => i.ParaAcomodar(0)).ToList(), Hoja.Carta, ModoDelTamano.PorHoja, 2, 0.3, girar: true)!;
+        var rtf = DocumentoParaWord.Rtf(imagenes, acomodo, 0.3, lineasDeCorte: false, Hoja.Carta);
+        Assert.Equal(3, acomodo.Hojas);
+        Assert.Equal(2, Regex.Matches(rtf, @"\\pagebb").Count);
+        // Los otros modos no llevan saltos.
+        var enAlto = AcomodoDeImagenes.Acomodar(imagenes.Select(i => i.ParaAcomodar(0)).ToList(), Hoja.Carta, ModoDelTamano.Alto, 12, 0.3)!;
+        Assert.DoesNotContain(@"\pagebb", DocumentoParaWord.Rtf(imagenes, enAlto, 0.3, false, Hoja.Carta));
+    }
 }

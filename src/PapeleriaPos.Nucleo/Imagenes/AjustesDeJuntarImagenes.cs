@@ -2,6 +2,9 @@ using System.Text.Json.Serialization;
 
 namespace PapeleriaPos.Nucleo.Imagenes;
 
+/// <summary>Unos márgenes que el dueño guardó con nombre («Normal», «Estrecho»), en cm.</summary>
+public sealed record MargenesConNombre(string Nombre, double Arriba, double Abajo, double Izquierda, double Derecha);
+
 /// <summary>
 /// Lo que la ventanita de «Juntar imágenes para Word» recuerda en cada caja: la siguiente vez abre igual. Cada modo guarda su número
 /// (cambiar de Alto a En hojas y regresar no pierde los 5 cm).
@@ -22,15 +25,72 @@ public sealed record AjustesDeJuntarImagenes
     public bool LineasDeCorte { get; init; }
     public bool BlancoYNegro { get; init; }
 
+    /// <summary>En «Por hoja»: cuántas en cada hoja (1, la hoja completa).</summary>
+    public int PorHoja { get; init; } = 1;
+
+    /// <summary>En «Por hoja» y en hoja completa: girar las que así salen más grandes (una foto acostada en una hoja vertical).</summary>
+    public bool Girar { get; init; } = true;
+
+    /// <summary>En «En hojas»: repartidas en las hojas, cada una lo más grande que cabe (en vez de todas del mismo alto).</summary>
+    public bool HojaCompleta { get; init; }
+
+    /// <summary>Los márgenes con nombre de esta caja (el dueño, 2026-11-29): se eligen de una lista y se guardan o borran ahí mismo.</summary>
+    public IReadOnlyList<MargenesConNombre> MargenesGuardados { get; init; } = MargenesDeFabrica;
+
+    /// <summary>Los de Word en español: Normal (2.5 arriba y abajo, 3 a los lados) y Estrecho (1.27 en todos).</summary>
+    public static readonly IReadOnlyList<MargenesConNombre> MargenesDeFabrica =
+    [
+        new("Normal", 2.5, 2.5, 3, 3),
+        new("Estrecho", 1.27, 1.27, 1.27, 1.27),
+    ];
+
+    public const int MaximoDeMargenesGuardados = 12;
+
+    public const int LargoDelNombre = 30;
+
+    /// <summary>Los guardados que son justo los de ahora (al décimo de milímetro), si hay.</summary>
+    [JsonIgnore]
+    public MargenesConNombre? MargenesElegidos => MargenesGuardados.FirstOrDefault(m =>
+        Igual(m.Arriba, MargenArriba) && Igual(m.Abajo, MargenAbajo) && Igual(m.Izquierda, MargenIzquierda) && Igual(m.Derecha, MargenDerecha));
+
+    private static bool Igual(double a, double b) => Math.Abs(a - b) < 0.005;
+
+    public AjustesDeJuntarImagenes ConMargenes(MargenesConNombre m) =>
+        this with { MargenArriba = m.Arriba, MargenAbajo = m.Abajo, MargenIzquierda = m.Izquierda, MargenDerecha = m.Derecha };
+
+    /// <summary>Guarda los márgenes de ahora con <paramref name="nombre"/>; si ya hay uno con ese nombre, lo cambia. Sin nombre, nada.</summary>
+    public AjustesDeJuntarImagenes GuardarMargenes(string? nombre)
+    {
+        var limpio = (nombre ?? "").Trim();
+        if (limpio.Length == 0)
+            return this;
+        if (limpio.Length > LargoDelNombre)
+            limpio = limpio[..LargoDelNombre].TrimEnd();
+        var nuevo = new MargenesConNombre(limpio, MargenArriba, MargenAbajo, MargenIzquierda, MargenDerecha);
+        var lista = MargenesGuardados.ToList();
+        var donde = lista.FindIndex(m => string.Equals(m.Nombre, limpio, StringComparison.CurrentCultureIgnoreCase));
+        if (donde >= 0)
+            lista[donde] = nuevo;
+        else if (lista.Count < MaximoDeMargenesGuardados)
+            lista.Add(nuevo);
+        else
+            return this;
+        return this with { MargenesGuardados = lista };
+    }
+
+    public AjustesDeJuntarImagenes BorrarMargenes(string nombre) =>
+        this with { MargenesGuardados = MargenesGuardados.Where(m => !string.Equals(m.Nombre, nombre, StringComparison.CurrentCultureIgnoreCase)).ToList() };
+
     [JsonIgnore]
     public Hoja Hoja => Imagenes.Hoja.De(Tamano, Horizontal, MargenArriba, MargenAbajo, MargenIzquierda, MargenDerecha);
 
-    /// <summary>El número del modo de ahora: cm en Alto y Ancho, hojas en En hojas.</summary>
+    /// <summary>El número del modo de ahora: cm en Alto y Ancho, hojas en En hojas, imágenes en Por hoja.</summary>
     [JsonIgnore]
     public double Valor => Modo switch
     {
         ModoDelTamano.Ancho => Ancho,
         ModoDelTamano.EnHojas => Hojas,
+        ModoDelTamano.PorHoja => PorHoja,
         _ => Alto,
     };
 
@@ -38,9 +98,10 @@ public sealed record AjustesDeJuntarImagenes
     {
         ModoDelTamano.Ancho => this with { Ancho = valor },
         ModoDelTamano.EnHojas => this with { Hojas = Math.Max(1, (int)Math.Round(valor, MidpointRounding.AwayFromZero)) },
+        ModoDelTamano.PorHoja => this with { PorHoja = Math.Max(1, (int)Math.Round(valor, MidpointRounding.AwayFromZero)) },
         _ => this with { Alto = valor },
     };
 
     public Acomodo? Acomodar(IReadOnlyList<ImagenPorAcomodar> imagenes) =>
-        AcomodoDeImagenes.Acomodar(imagenes, Hoja, Modo, Valor, Separacion);
+        AcomodoDeImagenes.Acomodar(imagenes, Hoja, Modo, Valor, Separacion, Girar, HojaCompleta);
 }

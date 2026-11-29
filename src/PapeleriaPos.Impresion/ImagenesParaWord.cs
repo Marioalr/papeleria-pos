@@ -159,9 +159,13 @@ public static class DocumentoParaWord
         rtf.Append('\n');
         var sepTw = Tw(Math.Max(0, separacion));
         var ensanchado = Math.Max(0, sepTw - AnchoDelEspacio);
+        var hojaAnterior = 1;
         foreach (var renglon in acomodo.Renglones())
         {
-            rtf.Append(CultureInfo.InvariantCulture, $@"\pard\plain\ql\li0\ri0\fi0\sb0\sa{sepTw}\sl0\f0\fs2 ");
+            // «Por hoja»: cada hoja empieza en su página, aunque las primeras de la siguiente cupieran abajo.
+            var salto = acomodo.SaltoEnCadaHoja && renglon[0].HojaNumero != hojaAnterior ? @"\pagebb" : "";
+            hojaAnterior = renglon[0].HojaNumero;
+            rtf.Append(CultureInfo.InvariantCulture, $@"\pard\plain\ql\li0\ri0\fi0\sb0\sa{sepTw}{salto}\sl0\f0\fs2 ");
             for (var i = 0; i < renglon.Count; i++)
             {
                 if (i > 0)
