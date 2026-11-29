@@ -100,6 +100,9 @@ public static class ApiImpresiones
                 await ImpresionesDelPos.Impresora(db).NombresAsync(trabajo.SucursalId));
         });
 
+        // Cambiar el precio a mano (2026-11-29): Ctrl+E en F2.
+        api.MapearPrecioDeImpresiones();
+
         // ── Las tarjetas «Copias o celular» (2026-11-08): lo que contó una impresora y nadie registró ──
 
         // Partirla (cuántas fueron copias del panel y cuántas se cobran como del celular) o corregir cuántas se cobran. Regresa lo que queda
@@ -495,12 +498,13 @@ public static class ApiImpresiones
         ?? throw new InvalidOperationException($"La sucursal no tiene la impresora {numero}.");
 
     /// <summary>El costo, la ganancia y el margen de las impresiones: solo con «Ver costos, utilidad y margen» (al migrar, el dueño).</summary>
-    private static Task<bool> VeCostoAsync(PosDbContext db, Guid usuarioId) =>
+    internal static Task<bool> VeCostoAsync(PosDbContext db, Guid usuarioId) =>
         new ServicioControl(db).PuedeAsync(usuarioId, AccionControlada.VerUtilidad);
 
-    private static async Task<Dictionary<Guid, string>> NombresAsync(PosDbContext db, IEnumerable<TrabajoImpresion> trabajos)
+    internal static async Task<Dictionary<Guid, string>> NombresAsync(PosDbContext db, IEnumerable<TrabajoImpresion> trabajos)
     {
-        var ids = trabajos.Where(t => t.AtendioId != null).Select(t => t.AtendioId!.Value).Distinct().ToList();
+        // También quien cambió el precio (2026-11-29).
+        var ids = trabajos.SelectMany(t => new[] { t.AtendioId, t.PrecioCambiadoPorId }).OfType<Guid>().Distinct().ToList();
         return await db.Usuarios.Where(u => ids.Contains(u.Id)).ToDictionaryAsync(u => u.Id, u => u.Nombre);
     }
 
@@ -515,13 +519,14 @@ public static class ApiImpresiones
             throw new InvalidOperationException("Los costos vienen de Control Print: la calibración de esta impresora se aplica allá, como los costos.");
     }
 
-    private static ImpresionPorCobrarDto PorCobrar(TrabajoImpresion t, Dictionary<Guid, string> nombres, bool veCosto, CostSettings costos,
+    internal static ImpresionPorCobrarDto PorCobrar(TrabajoImpresion t, Dictionary<Guid, string> nombres, bool veCosto, CostSettings costos,
         Func<Guid?, string?> impresoras) =>
         new(t.Id, t.Documento, t.Pc, HoraMexico.ALocal(t.ImpresoUtc), t.Paginas, t.Caras, t.Color, t.Tamano, t.PrecioCentavos,
             t.AtendioId is { } a ? nombres.GetValueOrDefault(a) : null, null, t.Nota,
             veCosto ? RegistroImpresiones.Costo(t) : null, t.Tipo, t.CarasContadas, RegistroImpresiones.PrecioSoloLoQueSalio(t, costos),
             t.PrecioCompletoCentavos, impresoras(t.ImpresoraId), t.Estado, t.Medido, t.Copias, t.CarasColor, t.TipoPapel, t.Duplex,
-            t.Miniatura is not null, TarjetasDelContador.Dto(t), t.PrecioCotizadoCentavos, t.PrecioImpresoCentavos, t.CobraLoCotizado);
+            t.Miniatura is not null, TarjetasDelContador.Dto(t), t.PrecioCotizadoCentavos, t.PrecioImpresoCentavos, t.CobraLoCotizado,
+            PrecioCambiado: ApiPrecioDeImpresiones.Dto(t, nombres));
 
     /// <summary>
     /// Cuántas faltan por cobrar y la firma de cada lista, sin las listas. Las firmas cambian también con las marcas de los tickets del

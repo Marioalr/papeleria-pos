@@ -128,7 +128,7 @@ public sealed class ImpresionesPorPeriodoEnLaCajaTests(ServicioDePrueba servicio
         var archivo = Assert.Single(c.Guardado.Guardados);
         Assert.Equal(($"Impresiones {Hoy:yyyy-MM-dd}.xlsx", ArchivosDeReportes.TipoExcel), (archivo.Nombre, archivo.Tipo));
         using var libro = new XLWorkbook(new MemoryStream(archivo.Datos));
-        Assert.Equal(["Resumen", "Por día", "Por quién atendió", "Por PC", "Por impresora", "No vendidas", "Hojas que faltaron", "Impresiones"],
+        Assert.Equal(["Resumen", "Por día", "Por quién atendió", "Por PC", "Por impresora", "No vendidas", "Hojas que faltaron", "Precios cambiados", "Impresiones"],
             libro.Worksheets.Select(h => h.Name));
         var impresiones = libro.Worksheet("Impresiones").Table("TablaImpresiones");
         Assert.Contains("Costo", impresiones.Fields.Select(f => f.Name));

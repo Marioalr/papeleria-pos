@@ -384,8 +384,8 @@ y en la caja principal no se instala nada sin el visto bueno del dueño. Aquí e
 | Avisar que se imprimió | Una notificación de Windows con el precio | El chip «Impresiones por cobrar» arriba y F2; sin notificación |
 | La cola por cobrar | Tarjetas con miniatura, número, título, resumen y chips, en lotes («Cobrar 3 · $25») | F2, con las mismas tarjetas y lotes |
 | Cobrar | «Cobrado» en Control Print y, aparte, IMP a mano en eleventa | En la misma venta: en el piloto llega a eleventa como IMP o COP, sin escribirlo |
-| Precio especial | Con el nombre del cliente (Ctrl+E) y su propio margen | No hay |
-| Otro precio | El administrador lo escribe | No hay (las copias del panel sí aceptan otro monto) |
+| Precio especial | Con el nombre del cliente (Ctrl+E) y su propio margen | No hay: vuelve con los clientes registrados, después del piloto ([Recomendaciones](plan.md#recomendaciones)) |
+| Otro precio | El administrador lo escribe | **Ctrl+E en F2** (2026-11-29), con «Cambiar un precio en la venta» en el nivel de cada quien, también para un lote; nunca debajo del costo ([propuesta](propuestas/cambiar-precio-de-una-impresion.md)) |
 | No vendida | Con motivo | Igual |
 | Atasco o cancelación | El contador dice cuántas caras salieron; «cobrar lo que salió» | Igual |
 | Nombrar y buscar | Etiqueta («Juan, tarea»), búsqueda, otro día, «No vendidas», «Especiales» | F2 solo enseña lo que falta cobrar; lo de un día, en la Configuración |

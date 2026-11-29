@@ -1568,6 +1568,14 @@ public sealed partial class ClienteCaja(HttpClient http, ConexionCaja conexion, 
     public Task<ImpresionPorCobrarDto> CobrarCotizadoAsync(Guid trabajoId, SolicitudCobroCotizado solicitud) =>
         ConRespaldoAsync(() => _http.PostAsync<ImpresionPorCobrarDto>($"api/impresiones/{trabajoId}/cotizado", solicitud));
 
+    /// <summary>Cambiar el precio de impresiones por cobrar (Ctrl+E en F2, 2026-11-29): lo que se cobra entre todas.</summary>
+    public Task<List<ImpresionPorCobrarDto>> CambiarPrecioImpresionesAsync(Guid sucursalId, SolicitudPrecioImpresiones solicitud) =>
+        ConRespaldoAsync(() => _http.PostAsync<List<ImpresionPorCobrarDto>>($"api/sucursales/{sucursalId}/impresiones/precio", solicitud));
+
+    /// <summary>Que vuelvan al precio que tenían antes del cambio.</summary>
+    public Task<List<ImpresionPorCobrarDto>> VolverAlPrecioImpresionesAsync(Guid sucursalId, SolicitudVolverAlPrecio solicitud) =>
+        ConRespaldoAsync(() => _http.PostAsync<List<ImpresionPorCobrarDto>>($"api/sucursales/{sucursalId}/impresiones/precio/volver", solicitud));
+
     public Task<CotizacionDto> CotizarAsync(SolicitudCotizacion solicitud) =>
         ConRespaldoAsync(() => _http.PostAsync<CotizacionDto>("api/impresiones/cotizar", solicitud));
 

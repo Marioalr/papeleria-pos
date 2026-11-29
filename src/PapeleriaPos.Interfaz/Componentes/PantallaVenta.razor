@@ -3365,6 +3365,12 @@
     /// <summary>F2 agrandado (2026-11-26): casi toda la pantalla, todas las que faltan y la barra para buscar.</summary>
     private bool _impresionesGrande;
 
+    /// <summary>F2 abierto: Ctrl+E le cambia el precio a la tarjeta del cursor (2026-11-29).</summary>
+    private ImpresionesPorCobrar? _impresionesPorCobrar;
+
+    /// <summary>Desde Ctrl+E en la línea «Impresiones» (2026-11-29): F2 abre con el cursor en la primera de esa línea y lo dice.</summary>
+    private (Guid? Cursor, string? Aviso) _impresionesDesdeElTicket;
+
     /// <summary>
     /// El renglón de la ventana del precio, del descuento o del mayoreo, desde que se abre hasta que se cierra: lo que se
     /// escribe en ella va a ese renglón aunque mientras tanto llegue un «buscando…» o se toque otra fila.
@@ -4602,7 +4608,8 @@
             // Lo que había en el cuadro, caja.js ya lo vació: es la cantidad («5» e Ins) o el código.
             case "Insert": await AbrirVariosAsync(texto); break;
             case "Ctrl+P": await Abrir(Ventanas.Comun); break;
-            case "Ctrl+E" or "Ctrl+D": await AbrirDescuento(); break;
+            case "Ctrl+E": await CtrlEAsync(); break;
+            case "Ctrl+D": await AbrirDescuento(); break;
             case "Ctrl+L": await Abrir(Ventanas.ElegirCliente); break;
             case "Ctrl+B": await Abrir(Ventanas.Abono); break;
             case "Ctrl+H": await Abrir(Ventanas.VentasDelDia); break;
@@ -4726,6 +4733,12 @@
         // escribir, y su tecla no es la de quitarlo.
         if (!VaEnPanel)
             return false;
+        // Ctrl+E con F2 abierto (2026-11-29): el precio de la tarjeta del cursor, no «Precio y descuento».
+        if (tecla == "Ctrl+E" && _ventana == Ventanas.Impresiones && _impresionesPorCobrar is { } f2)
+        {
+            await f2.CambiarPrecioDelCursorAsync();
+            return false;
+        }
         if (PanelDeLaTecla(tecla) == _ventana)
         {
             await Cerrar();
@@ -6320,6 +6333,26 @@
     /// </summary>
     private Task AbrirDescuento() => Abrir(Ventanas.Descuento, LineaSeleccionada);
 
+    /// <summary>Lo que dice F2 cuando se abre con Ctrl+E desde la línea «Impresiones» del ticket.</summary>
+    public const string PrecioDeImpresionesEnF2 = "El precio de una impresión se cambia aquí: Ctrl+E en su tarjeta (o en las elegidas, para el total).";
+
+    /// <summary>
+    /// Ctrl+E (2026-11-29): sobre la línea «Impresiones» (o «Copias»), F2 con el cursor en la primera de esa línea, porque el precio de cada
+    /// impresión se cambia ahí; sobre otra, «Precio y descuento», como siempre. Ctrl+D sigue abriendo el descuento.
+    /// </summary>
+    private async Task CtrlEAsync()
+    {
+        if (LineaSeleccionada is { EsImpresiones: true } linea
+            && Actual.Impresiones.FirstOrDefault(i => (i.Tipo == TipoTrabajoImpresion.Copia) == linea.EsCopias) is { } primera)
+        {
+            // Después de abrir: abrir deja lo de la ventana de antes (y con eso, este aviso).
+            await Abrir(Ventanas.Impresiones);
+            _impresionesDesdeElTicket = (primera.Id, PrecioDeImpresionesEnF2);
+            return;
+        }
+        await AbrirDescuento();
+    }
+
     private async Task DescuentoAplicadoAsync(string aviso)
     {
         await Cerrar();
@@ -6870,7 +6903,8 @@
                     <ImpresionesPorCobrar Caja="Caja" Sesion="Sesion" EnElTicket="@Actual.Impresiones.Select(i => i.Id).ToList()"
                                           EnElTicketControlPrint="@Actual.ImpresionesControlPrint.Select(t => t.Id).ToList()"
                                           TicketControlPrint="@Actual.ImpresionesControlPrint.ToList()" AlAgregar="ImpresionesElegidasAsync"
-                                          Grande="_impresionesGrande" />
+                                          Grande="_impresionesGrande" @ref="_impresionesPorCobrar"
+                                          CursorEn="_impresionesDesdeElTicket.Cursor" Aviso="@_impresionesDesdeElTicket.Aviso" />
                 </ChildContent>
             </Ventana>
             break;
@@ -7515,8 +7549,9 @@
     /// <summary>Lo que la ventana deja a medias al cerrarla o al cambiarla por otra.</summary>
     private void DejarVentana()
     {
-        // F2 vuelve a abrir en su tamaño de siempre (2026-11-26).
+        // F2 vuelve a abrir en su tamaño de siempre (2026-11-26), sin el aviso de Ctrl+E.
         _impresionesGrande = false;
+        _impresionesDesdeElTicket = (null, null);
         // Si Ctrl+L se queda a medio camino (pidiendo la autorización del costo), el ticket regresa a como estaba.
         if (_ventana == Ventanas.ElegirCliente)
             _elegirCliente?.Cancelar();

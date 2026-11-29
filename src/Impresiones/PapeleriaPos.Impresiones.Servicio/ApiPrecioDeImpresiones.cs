@@ -1,0 +1,88 @@
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Routing;
+using PapeleriaPos.Datos;
+using PapeleriaPos.Impresiones.Contratos;
+using PapeleriaPos.Impresiones.Datos;
+using PapeleriaPos.Nucleo;
+using PapeleriaPos.Nucleo.Control;
+
+namespace PapeleriaPos.Impresiones.Servicio;
+
+/// <summary>
+/// Cambiar a mano el precio de impresiones por cobrar (2026-11-29, aprobado por el dueño; docs/propuestas/cambiar-precio-de-una-impresion.md).
+/// Con el permiso de siempre, «Cambiar un precio en la venta», en el nivel que tenga cada quien: en «Puede», sin motivo ni autorización; en
+/// «Con autorización», con ella y con el motivo (el dueño: «para quien puede nunca es obligatorio, con autorización sí»); en «No», no. Nunca
+/// debajo de lo que cuesta imprimirla. Queda en la bitácora como el cambio de precio de un renglón, y se guarda junto con el cambio.
+/// </summary>
+public static class ApiPrecioDeImpresiones
+{
+    public static RouteGroupBuilder MapearPrecioDeImpresiones(this RouteGroupBuilder api)
+    {
+        // Lo que se cobra entre todas las elegidas (con una, su precio). Regresa las tarjetas como las ve F2.
+        api.MapPost("/sucursales/{sucursalId:guid}/impresiones/precio", async (Guid sucursalId, SolicitudPrecioImpresiones s, PosDbContext db) =>
+        {
+            var precio = new PrecioDeImpresiones(db, ImpresionesDelPos.Pos(db));
+            var trabajos = await precio.LeerAsync(sucursalId, s.Impresiones);
+            var antes = trabajos.Sum(t => t.PrecioCentavos);
+            await RequerirAsync(db, sucursalId, s.UsuarioId, s.CajaId, s.PrecioCentavos, Detalle(trabajos, antes, s.PrecioCentavos), s.Nota,
+                s.AutorizacionId);
+            return await TarjetasAsync(db, s.UsuarioId, await precio.CambiarAsync(trabajos, s.PrecioCentavos, s.UsuarioId, s.Nota));
+        });
+
+        // Que vuelvan al precio que tenían antes del cambio, con el mismo permiso.
+        api.MapPost("/sucursales/{sucursalId:guid}/impresiones/precio/volver", async (Guid sucursalId, SolicitudVolverAlPrecio s, PosDbContext db) =>
+        {
+            var precio = new PrecioDeImpresiones(db, ImpresionesDelPos.Pos(db));
+            var trabajos = (await precio.LeerAsync(sucursalId, s.Impresiones)).Where(t => t.PrecioCambiado).ToList();
+            if (trabajos.Count == 0)
+                throw new InvalidOperationException("Ninguna tiene el precio cambiado.");
+            var ahora = trabajos.Sum(t => t.PrecioCentavos);
+            var vuelve = trabajos.Sum(t => t.PrecioAntesDelCambioCentavos!.Value);
+            await RequerirAsync(db, sucursalId, s.UsuarioId, s.CajaId, vuelve, Detalle(trabajos, ahora, vuelve) + " (vuelve al de antes)", s.Nota,
+                s.AutorizacionId);
+            return await TarjetasAsync(db, s.UsuarioId, await precio.VolverAsync(trabajos));
+        });
+        return api;
+    }
+
+    /// <summary>
+    /// El permiso, en el nivel de quien lo hace, y su renglón en la bitácora (sin guardar: se guarda con el cambio). Con autorización, el
+    /// motivo es obligatorio.
+    /// </summary>
+    private static async Task RequerirAsync(
+        PosDbContext db, Guid sucursalId, Guid usuarioId, Guid? cajaId, long monto, string detalle, string? nota, Guid? autorizacionId)
+    {
+        var control = new ServicioControl(db);
+        var decision = await control.EvaluarAsync(usuarioId, sucursalId, AccionControlada.CambiarPrecio, monto);
+        if (decision.Nivel == NivelPermiso.RequiereAutorizacion && string.IsNullOrWhiteSpace(nota))
+            throw new ArgumentException(TextosDelPrecio.FaltaElMotivo);
+        await control.RequerirAsync(usuarioId, sucursalId, cajaId, AccionControlada.CambiarPrecio, monto, detalle, autorizacionId, nota);
+    }
+
+    /// <summary>«Precio de «Tesis.pdf»: $145.00 → $85.00», como el de un renglón de la venta; con varias, cuántas y la primera.</summary>
+    public static string Detalle(IReadOnlyList<TrabajoImpresion> trabajos, long antes, long despues)
+    {
+        var que = trabajos.Count == 1 ? $"«{trabajos[0].Documento}»"
+            : $"{trabajos.Count} impresiones («{trabajos[0].Documento}» y {trabajos.Count - 1} más)";
+        return $"Precio de {que}: {AlertasTelegram.Dinero(antes)} → {AlertasTelegram.Dinero(despues)}";
+    }
+
+    /// <summary>El cambio de una impresión como lo ve F2; vacío si no tiene.</summary>
+    public static PrecioCambiadoDto? Dto(TrabajoImpresion t, IReadOnlyDictionary<Guid, string> nombres) =>
+        t.PrecioAntesDelCambioCentavos is { } antes
+            ? new PrecioCambiadoDto(antes, t.PrecioCambiadoPorId is { } por ? nombres.GetValueOrDefault(por) : null,
+                HoraMexico.ALocal(t.PrecioCambiadoUtc ?? default), t.NotaDelPrecio)
+            : null;
+
+    private static async Task<List<ImpresionPorCobrarDto>> TarjetasAsync(PosDbContext db, Guid usuarioId, List<TrabajoImpresion> trabajos)
+    {
+        if (trabajos.Count == 0)
+            return [];
+        var sucursal = trabajos[0].SucursalId;
+        var nombres = await ApiImpresiones.NombresAsync(db, trabajos);
+        var veCosto = await ApiImpresiones.VeCostoAsync(db, usuarioId);
+        var costos = await ImpresionesDelPos.Registro(db).CostosAsync(sucursal);
+        var impresoras = await ImpresionesDelPos.Impresora(db).NombresAsync(sucursal);
+        return [.. trabajos.Select(t => ApiImpresiones.PorCobrar(t, nombres, veCosto, costos, impresoras))];
+    }
+}

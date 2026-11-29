@@ -39,6 +39,50 @@ else if (_noVendida is { } marcada)
         <button class="boton principal" disabled="@_ocupado" @onclick="MarcarNoVendidaAsync">Marcar no vendida</button>
     </div>
 }
+else if (_precio is { } paraPrecio)
+{
+    @* Cambiar el precio (2026-11-29, aprobado por el dueño; docs/propuestas/cambiar-precio-de-una-impresion.md): Ctrl+E en una tarjeta, o en
+       las elegidas (el lote: lo que se escribe es el total, repartido). Con «Cambiar un precio en la venta»: en «Puede», sin motivo; en «Con
+       autorización», con el motivo y la autorización. Nunca debajo de lo que cuesta imprimirla. Enter guarda, Esc regresa. *@
+    @if (_autorizarPrecio is { } pendiente)
+    {
+        <AutorizarAccion Accion="AccionControlada.CambiarPrecio" Detalle="@pendiente.Detalle" MontoCentavos="pendiente.Monto" Caja="Caja" Sesion="Sesion"
+                         AlAutorizar="a => PrecioAutorizadoAsync(pendiente, a.Id)" AlCancelar="() => _autorizarPrecio = null" />
+    }
+    else
+    {
+        var primeraPrecio = paraPrecio.Impresiones[0];
+        <p id="imp-precio-titulo">Cambiar el precio: «@primeraPrecio.Documento»@(paraPrecio.Impresiones.Count > 1 ? $" y {paraPrecio.Impresiones.Count - 1} más" : "")
+            · ahora @Formato.Dinero(paraPrecio.Ahora)@(paraPrecio.HayCambiadas ? $" (antes del cambio: {Formato.Dinero(paraPrecio.Antes)})" : "").</p>
+        <div class="dos-columnas">
+            <label>@(paraPrecio.Impresiones.Count > 1 ? $"¿En cuánto quedan las {paraPrecio.Impresiones.Count}?" : "¿En cuánto queda?")
+                <input id="imp-precio-valor" data-esc data-numero inputmode="decimal" autocomplete="off" value="@_precioValor"
+                       @oninput="e => _precioValor = e.Value?.ToString() ?? string.Empty" @onkeydown="AlTeclearPrecioAsync" />
+            </label>
+            <label>@(_precioConAutorizacion ? "Motivo (lo lee quien autoriza)" : "Nota (opcional)")
+                <input id="imp-precio-nota" data-esc maxlength="@TrabajoImpresion.LargoNotaDelPrecio" autocomplete="off" value="@_precioNota"
+                       @oninput="e => _precioNota = e.Value?.ToString() ?? string.Empty" @onkeydown="AlTeclearPrecioAsync" />
+            </label>
+        </div>
+        @if (paraPrecio.Impresiones.Count > 1)
+        {
+            <p class="nota">Se reparte entre ellas en proporción a su precio; la suma es lo que escribas.</p>
+        }
+        @if (_error is not null)
+        {
+            <p class="error">@_error</p>
+        }
+        <div class="vn-panel-ayuda"><span><kbd>Enter</kbd> guardar</span><span><kbd>Tab</kbd> otro campo</span><span><kbd>Esc</kbd> regresar</span></div>
+        <div class="acciones">
+            <button id="imp-precio-regresar" class="boton" @onclick="CerrarPrecioAsync">Volver</button>
+            @if (paraPrecio.HayCambiadas)
+            {
+                <button id="imp-precio-de-antes" class="boton" disabled="@_ocupado" @onclick="VolverAlPrecioAsync">Volver al de antes (@Formato.Dinero(paraPrecio.Antes))</button>
+            }
+            <button id="imp-precio-guardar" class="boton principal" disabled="@_ocupado" @onclick="GuardarPrecioAsync">Guardar</button>
+        </div>
+    }
+}
 else if (_delContador is { } tarjetaDelContador)
 {
     @* Una tarjeta «Copias o celular» (2026-11-08): partirla o corregirla, o «Ya se cobró como copias». *@
@@ -102,6 +146,11 @@ else
         <button id="imp-cotizar" class="vn-boton chico" title="@CotizarTitulo" aria-label="Cotizar un PDF (Ctrl+Q)"
                 onclick="document.getElementById('pdf-cotizar')?.click()">Cotizar</button>
     </div>
+    @if (Aviso is { Length: > 0 } aviso)
+    {
+        @* Ctrl+E en la línea «Impresiones» del ticket (2026-11-29): el precio de cada una se cambia aquí. *@
+        <p class="imp-ayuda" id="imp-aviso">@aviso</p>
+    }
     @if (_cola is { Configurado: true } cola)
     {
         @* Lo que el cajero tiene que saber de Control Print, dicho una vez (el dueño, 2026-10-25: el POS nunca le escribe). *@
@@ -183,7 +232,7 @@ else
                         var clase = "imp-tarjeta" + (Elegida(t) ? " elegida" : "") + (t.DeControlPrint is null ? " de-aqui con-x" : "")
                                     + (SeCobraAqui(t) ? "" : " no-aqui") + (t.EnTicketDe is null ? "" : " en-celular");
                         <div class="@clase" @key="t.Clave" id="@IdDe(t)" tabindex="0" data-tarjeta @onclick="() => Alternar(tarjeta)"
-                             @onkeydown="e => AlTeclearAsync(e, tarjeta)"
+                             @onkeydown="e => AlTeclearAsync(e, tarjeta)" @onfocus="() => _cursor = tarjeta.Clave"
                              role="checkbox" aria-checked="@(Elegida(t) ? "true" : "false")" aria-disabled="@(SeCobraAqui(t) ? "false" : "true")"
                              aria-label="@t.Etiqueta">
                             <span class="imp-mini">
@@ -257,6 +306,11 @@ else
                                         {
                                             @* Con más de una impresora en la sucursal (2026-11-03): de cuál salió, para ir por las hojas. *@
                                             <span class="imp-chip impresora" title="Salió de la impresora @impresora">@impresora</span>
+                                        }
+                                        @if (delModulo.PrecioCambiado is { } cambiado)
+                                        {
+                                            @* El precio cambiado a mano (2026-11-29, Ctrl+E). *@
+                                            <span class="imp-chip precio-cambiado" title="@TituloDelPrecio(cambiado)">Precio cambiado</span>
                                         }
                                         @if (delModulo.CotizadoCentavos is { } cotizado)
                                         {
@@ -333,6 +387,10 @@ else
                             </span>
                             <span class="imp-precio">
                                 <strong>@Formato.Dinero(t.PrecioCentavos)</strong>
+                                @if (t.DelModulo?.PrecioCambiado is { } cambio)
+                                {
+                                    <small>era @Formato.Dinero(cambio.AntesCentavos)@(cambio.Por is { } por ? $" · {por}" : "")</small>
+                                }
                                 @if (t.DelModulo?.PrecioCompletoCentavos is { } completo)
                                 {
                                     <small>@(t.DelModulo.Tipo == TipoTrabajoImpresion.Copia ? "sugerido" : "completo") @Formato.Dinero(completo)</small>
@@ -395,7 +453,7 @@ else
     }
     @if (_lotes.Count > 0)
     {
-        <div class="vn-panel-ayuda"><span><kbd>↑</kbd> <kbd>↓</kbd> pasar</span><span><kbd>Espacio</kbd> elegir</span><span><kbd>Ctrl+Espacio</kbd> ver en grande</span><span><kbd>Enter</kbd> agregar al ticket</span><span><kbd>Esc</kbd> cerrar</span></div>
+        <div class="vn-panel-ayuda"><span><kbd>↑</kbd> <kbd>↓</kbd> pasar</span><span><kbd>Espacio</kbd> elegir</span><span><kbd>Ctrl+Espacio</kbd> ver en grande</span><span><kbd>Ctrl+E</kbd> precio</span><span><kbd>Enter</kbd> agregar al ticket</span><span><kbd>Esc</kbd> cerrar</span></div>
     }
     <div class="acciones">
         <span class="total-elegido">@CuantasElegidas elegidas · @Formato.Dinero(TotalElegido)</span>
@@ -433,6 +491,12 @@ else
     /// La vista grande (2026-11-26, el botón «Agrandar» del panel): todas las que faltan, no solo las más nuevas, y la barra para buscar.
     /// </summary>
     [Parameter] public bool Grande { get; set; }
+
+    /// <summary>La impresión donde abre el cursor (Ctrl+E en la línea «Impresiones» del ticket, 2026-11-29); vacía, la más nueva.</summary>
+    [Parameter] public Guid? CursorEn { get; set; }
+
+    /// <summary>Un aviso arriba de las tarjetas (el de Ctrl+E desde el ticket).</summary>
+    [Parameter] public string? Aviso { get; set; }
 
     /// <summary>Cada cuánto se pregunta si cambió algo mientras F2 está abierto.</summary>
     public static readonly TimeSpan CadaCuanto = TimeSpan.FromSeconds(5);
@@ -535,7 +599,7 @@ else
         if (Grande == _grande || _trabajos is null)
             return;
         _grande = Grande;
-        (_noVendida, _delContador, _copias) = (null, null, false);
+        (_noVendida, _delContador, _copias, _precio) = (null, null, false, null);
         (_enfocarBusqueda, _yaEnfocada) = (_grande, _grande);
         if (!_grande)
             _buscar = "";
@@ -583,7 +647,7 @@ else
 
     private async Task RevisarAsync()
     {
-        if (_trabajos is null || _noVendida is not null || _copias || _ocupado || _delContador is not null)
+        if (_trabajos is null || _noVendida is not null || _copias || _ocupado || _delContador is not null || _precio is not null)
             return;
         try
         {
@@ -795,17 +859,25 @@ else
     protected override async Task OnAfterRenderAsync(bool primera)
     {
         // Al agrandar (2026-11-26), el cursor en la barra para buscar.
-        if (_enfocarBusqueda && Grande && _trabajos is not null && _noVendida is null && !_copias && _delContador is null)
+        if (_enfocarBusqueda && Grande && _trabajos is not null && _noVendida is null && !_copias && _delContador is null && _precio is null)
         {
             _enfocarBusqueda = false;
             await (_modulo ??= new ModuloCaja(Js)).EnfocarAsync("#imp-buscar");
             return;
         }
-        // Al abrir, el cursor en la primera tarjeta (la más nueva): Enter la agrega, Espacio la elige.
-        if (_yaEnfocada || _noVendida is not null || _copias || _visibles.Count == 0)
+        if (_enfocarPrecio && _precio is not null && _autorizarPrecio is null)
+        {
+            _enfocarPrecio = false;
+            await (_modulo ??= new ModuloCaja(Js)).EnfocarAsync("#imp-precio-valor");
+            return;
+        }
+        // Al abrir, el cursor en la primera tarjeta (la más nueva): Enter la agrega, Espacio la elige. Desde Ctrl+E en el ticket, en la de esa
+        // línea.
+        if (_yaEnfocada || _noVendida is not null || _copias || _precio is not null || _visibles.Count == 0)
             return;
         _yaEnfocada = true;
-        await EnfocarAsync(_visibles[0].Trabajos[0]);
+        var todasLasVisibles = _visibles.SelectMany(l => l.Trabajos).ToList();
+        await EnfocarAsync(todasLasVisibles.FirstOrDefault(t => CursorEn is { } id && t.DelModulo?.Id == id) ?? todasLasVisibles[0]);
     }
 
     /// <summary>↑ ↓ pasan a la de al lado; Espacio la elige o la quita; Enter agrega al ticket (sin nada elegido, esta).</summary>
@@ -815,6 +887,14 @@ else
         if (e.Key is " " or "Spacebar" && e.CtrlKey && !e.AltKey && !e.ShiftKey && !e.MetaKey)
         {
             _vistazo = _vistazo is null ? t.Clave : null;
+            return;
+        }
+        _cursor = t.Clave;
+        // Ctrl+E (2026-11-29): el precio de esta tarjeta, o el de las elegidas si está elegida. En la caja, caja.js la manda a la pantalla de
+        // venta, que llama a CambiarPrecioDelCursorAsync.
+        if (e.Key is "e" or "E" && e.CtrlKey && !e.AltKey && !e.MetaKey)
+        {
+            await AbrirPrecioAsync(t);
             return;
         }
         switch (e.Key)
@@ -909,6 +989,214 @@ else
         finally
         {
             _ocupado = false;
+        }
+    }
+
+    // ── Cambiar el precio (Ctrl+E, 2026-11-29) ──────────────────────────────
+
+    /// <summary>Las impresiones del cuadro «Cambiar el precio».</summary>
+    private sealed record ParaPrecio(List<ImpresionPorCobrarDto> Impresiones)
+    {
+        public long Ahora => Impresiones.Sum(i => i.PrecioCentavos);
+        public long Antes => Impresiones.Sum(i => i.PrecioCambiado?.AntesCentavos ?? i.PrecioCentavos);
+        public bool HayCambiadas => Impresiones.Any(i => i.PrecioCambiado is not null);
+    }
+
+    /// <summary>Lo que espera la autorización: el precio nuevo (o volver al de antes), con su detalle para quien autoriza.</summary>
+    private sealed record PrecioPorAutorizar(string Detalle, long Monto, bool Volver);
+
+    private ParaPrecio? _precio;
+    private PrecioPorAutorizar? _autorizarPrecio;
+    private string _precioValor = "";
+    private string _precioNota = "";
+    private bool _precioConAutorizacion;
+    private bool _enfocarPrecio;
+
+    /// <summary>La tarjeta que tiene el cursor (su clave): Ctrl+E le cambia el precio.</summary>
+    private string? _cursor;
+
+    /// <summary>Se cambia el precio de las del módulo, salvo las «Copias o celular» (cambian mientras la impresora cuenta).</summary>
+    private static bool SeLeCambiaElPrecio(Tarjeta t) => t.DelModulo is { Tipo: not TipoTrabajoImpresion.Contador };
+
+    /// <summary>Ctrl+E con F2 abierto (la pantalla de venta lo manda aquí): el precio de la tarjeta del cursor.</summary>
+    public async Task CambiarPrecioDelCursorAsync()
+    {
+        if (_precio is not null || _noVendida is not null || _copias || _delContador is not null || _trabajos is null)
+            return;
+        var todas = _visibles.SelectMany(l => l.Trabajos).ToList();
+        var tarjeta = todas.FirstOrDefault(t => t.Clave == _cursor) ?? todas.FirstOrDefault();
+        if (tarjeta is not null)
+            await AbrirPrecioAsync(tarjeta);
+        StateHasChanged();
+    }
+
+    /// <summary>
+    /// Abre el cuadro para la tarjeta del cursor; si está elegida, para todas las elegidas que se pueden cambiar (el lote). Antes revisa el permiso:
+    /// sin él, lo dice y no abre (o puede o no puede: que entre quien puede).
+    /// </summary>
+    private async Task AbrirPrecioAsync(Tarjeta delCursor)
+    {
+        _error = null;
+        if (delCursor.DeControlPrint is not null)
+        {
+            _error = "Las de Control Print solo se leen: su precio no se cambia aquí.";
+            return;
+        }
+        if (!SeLeCambiaElPrecio(delCursor))
+        {
+            _error = TextosDelPrecio.ContadorSinPrecio;
+            return;
+        }
+        List<ImpresionPorCobrarDto> impresiones = Elegida(delCursor)
+            ? [.. _lotes.SelectMany(l => l.Trabajos).Where(t => Elegida(t) && SeLeCambiaElPrecio(t)).Select(t => t.DelModulo!)]
+            : [delCursor.DelModulo!];
+        try
+        {
+            var decision = await Cliente.PermisoAsync(new SolicitudPermiso(Sesion.UsuarioId, Caja.SucursalId, AccionControlada.CambiarPrecio,
+                impresiones.Sum(i => i.PrecioCentavos)));
+            if (decision.Nivel == NivelPermiso.NoPermitido)
+            {
+                _error = Permisos.SinPermiso(AccionControlada.CambiarPrecio);
+                return;
+            }
+            _precioConAutorizacion = decision.Nivel == NivelPermiso.RequiereAutorizacion;
+        }
+        catch (ErrorCaja ex)
+        {
+            _error = ex.Message;
+            return;
+        }
+        _precio = new ParaPrecio(impresiones);
+        _precioValor = (_precio.Ahora / 100m).ToString("0.##", CultureInfo.InvariantCulture);
+        (_precioNota, _autorizarPrecio, _vistazo, _enfocarPrecio) = ("", null, null, true);
+    }
+
+    private static string TituloDelPrecio(PrecioCambiadoDto c) =>
+        $"Precio cambiado a mano{(c.Por is { } por ? $" por {por}" : "")} el {c.CuandoLocal:dd/MM HH:mm}; era {Formato.Dinero(c.AntesCentavos)}"
+        + (c.Nota is { } nota ? $". {nota}" : "");
+
+    private async Task AlTeclearPrecioAsync(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape")
+            await CerrarPrecioAsync();
+        else if (e.Key == "Enter")
+            await GuardarPrecioAsync();
+    }
+
+    private async Task CerrarPrecioAsync()
+    {
+        var primera = _precio?.Impresiones.FirstOrDefault();
+        (_precio, _autorizarPrecio, _error) = (null, null, null);
+        // El cursor vuelve a su tarjeta.
+        if (primera is not null && _visibles.SelectMany(l => l.Trabajos).FirstOrDefault(t => t.DelModulo?.Id == primera.Id) is { } tarjeta)
+        {
+            StateHasChanged();
+            await Task.Yield();
+            await EnfocarAsync(tarjeta);
+        }
+    }
+
+    private Task GuardarPrecioAsync()
+    {
+        if (_precio is not { } para || _ocupado)
+            return Task.CompletedTask;
+        _error = null;
+        if (Formato.LeerPesos(_precioValor) is not { } precio || precio <= 0)
+        {
+            _error = Formato.ProblemaDePesos(_precioValor) ?? "Escribe en cuánto queda (más de $0: para no cobrarla, márcala como no vendida).";
+            return Task.CompletedTask;
+        }
+        var que = para.Impresiones.Count == 1 ? $"«{para.Impresiones[0].Documento}»" : $"{para.Impresiones.Count} impresiones";
+        return PedirPrecioAsync(new PrecioPorAutorizar($"Precio de {que}: {Formato.Dinero(para.Ahora)} → {Formato.Dinero(precio)}", precio, Volver: false));
+    }
+
+    private Task VolverAlPrecioAsync()
+    {
+        if (_precio is not { HayCambiadas: true } para || _ocupado)
+            return Task.CompletedTask;
+        _error = null;
+        var que = para.Impresiones.Count == 1 ? $"«{para.Impresiones[0].Documento}»" : $"{para.Impresiones.Count} impresiones";
+        return PedirPrecioAsync(new PrecioPorAutorizar($"Precio de {que}: vuelve a {Formato.Dinero(para.Antes)} (era {Formato.Dinero(para.Ahora)})",
+            para.Antes, Volver: true));
+    }
+
+    /// <summary>
+    /// Con «Puede», se guarda ya. Con autorización (el dueño: «con autorización sí es obligatorio» el motivo), primero el motivo y luego quien
+    /// autoriza. Sin el permiso, lo dice.
+    /// </summary>
+    private async Task PedirPrecioAsync(PrecioPorAutorizar pedido)
+    {
+        _ocupado = true;
+        try
+        {
+            var decision = await Cliente.PermisoAsync(new SolicitudPermiso(Sesion.UsuarioId, Caja.SucursalId, AccionControlada.CambiarPrecio, pedido.Monto));
+            switch (decision.Nivel)
+            {
+                case NivelPermiso.Permitido:
+                    await MandarPrecioAsync(pedido, null);
+                    break;
+                case NivelPermiso.RequiereAutorizacion when string.IsNullOrWhiteSpace(_precioNota):
+                    _precioConAutorizacion = true;
+                    _error = TextosDelPrecio.FaltaElMotivo;
+                    break;
+                case NivelPermiso.RequiereAutorizacion:
+                    _autorizarPrecio = pedido;
+                    break;
+                default:
+                    _error = Permisos.SinPermiso(AccionControlada.CambiarPrecio);
+                    break;
+            }
+        }
+        catch (ErrorCaja ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _ocupado = false;
+        }
+    }
+
+    private async Task PrecioAutorizadoAsync(PrecioPorAutorizar pedido, Guid autorizacionId)
+    {
+        _autorizarPrecio = null;
+        _ocupado = true;
+        try
+        {
+            await MandarPrecioAsync(pedido, autorizacionId);
+        }
+        catch (ErrorCaja ex)
+        {
+            _error = ex.Message;
+            _enfocarPrecio = true;
+        }
+        finally
+        {
+            _ocupado = false;
+        }
+    }
+
+    private async Task MandarPrecioAsync(PrecioPorAutorizar pedido, Guid? autorizacionId)
+    {
+        var ids = _precio!.Impresiones.Select(i => i.Id).ToList();
+        var nota = string.IsNullOrWhiteSpace(_precioNota) ? null : _precioNota.Trim();
+        if (pedido.Volver)
+            await Cliente.VolverAlPrecioImpresionesAsync(Caja.SucursalId, new SolicitudVolverAlPrecio(Sesion.UsuarioId, ids, nota, autorizacionId, Caja.Id));
+        else
+            await Cliente.CambiarPrecioImpresionesAsync(Caja.SucursalId,
+                new SolicitudPrecioImpresiones(Sesion.UsuarioId, ids, pedido.Monto, nota, autorizacionId, Caja.Id));
+        // Quedan elegidas, para agregarlas al ticket con Enter. El cuadro se cierra con las tarjetas ya al día (no un momento con el precio de antes).
+        _elegidos.UnionWith(ids);
+        await CargarAsync();
+        _precio = null;
+        // Si alguna ya estaba en el ticket, el ticket se pone al día (su precio cambió).
+        if (ids.Any(EnElTicket.Contains))
+            await AgregarAsync();
+        else if (_visibles.SelectMany(l => l.Trabajos).FirstOrDefault(t => t.DelModulo?.Id == ids[0]) is { } tarjeta)
+        {
+            StateHasChanged();
+            await Task.Yield();
+            await EnfocarAsync(tarjeta);
         }
     }
 
