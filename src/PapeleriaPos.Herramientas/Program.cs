@@ -160,7 +160,7 @@ static int Ayuda()
               Documentos\TPV\impresoras-diagnostico en Windows), en una carpeta con la fecha: son datos de la tienda (las series),
               no van al repositorio. No cambia nada en las impresoras ni manda nada a imprimir.
 
-          diagnosticar-impresoras --ip <IP> [--ip <IP>…] --antes-y-despues [--vigilar-ipp] [--espera 5] [--salida <carpeta>]
+          diagnosticar-impresoras --ip <IP> [--ip <IP>…] --antes-y-despues [--vigilar-ipp] [--vigilar-estado] [--espera 5] [--salida <carpeta>]
               Antes y después: qué cambia en cada impresora al imprimir desde un celular, sacar una copia o escanear. Toma una foto
               de cada impresora; pide «Escribe qué vas a hacer (p. ej. "copia color panel") y Enter», toma la foto de antes, espera a
               que hagas eso y oprimas Enter otra vez, espera --espera segundos (por omisión 5, para que suban los contadores) y toma
@@ -169,7 +169,9 @@ static int Ayuda()
               Epson (1.3.6.1.4.1.1248, sin su intérprete de comandos) y el del PWG (1.3.6.1.4.1.2699), y el sistema; el «st» de
               Epson (color y B/N); IPP Get-Printer-Attributes y Get-Jobs (ipps://<IP>:631/ipp/print, o ipp://); eSCL
               (ScannerCapabilities y ScannerStatus; un 404 también se anota) y las páginas de Web Config sin contraseña, con sus
-              números. Con --vigilar-ipp pregunta Get-Jobs cada segundo mientras haces la acción y anota cada trabajo que ve. Deja
+              números. Con --vigilar-ipp pregunta Get-Jobs cada segundo mientras haces la acción y anota cada trabajo que ve; con
+              --vigilar-estado lee cada segundo el contador, el estado y el panel de la impresora, su «st» y su escáner (eSCL), y
+              anota con su hora lo que cambia (para ver cuándo empieza y termina cada copia). Deja
               una carpeta <fecha>-antes-y-despues en --salida (la misma de arriba) con las fotos tal cual, lo que cambió y
               resumen.md, que se reescribe tras cada acción. Los nombres de documentos y de quien imprime (IPP) se guardan
               enmascarados (3 letras, la extensión y cuántas letras tenía). No cambia nada en las impresoras ni manda nada a imprimir.
@@ -1450,7 +1452,10 @@ static async Task<int> AntesYDespuesAsync(List<string> ips, string raiz, string[
     {
         var lectores = ips.Zip(clientes, (ip, http) => new PapeleriaPos.Herramientas.Impresoras.LectorImpresora(ip, http, TimeProvider.System)).ToList();
         var sesion = new PapeleriaPos.Herramientas.Impresoras.AntesYDespues(lectores, carpeta, Console.Out, TimeProvider.System,
-            new PapeleriaPos.Herramientas.Impresoras.OpcionesAntesYDespues { VigilarIpp = args.Contains("--vigilar-ipp"), Espera = espera });
+            new PapeleriaPos.Herramientas.Impresoras.OpcionesAntesYDespues
+            {
+                VigilarIpp = args.Contains("--vigilar-ipp"), VigilarEstado = args.Contains("--vigilar-estado"), Espera = espera,
+            });
         // Console.ReadLine no se deja cancelar: se espera en otro hilo y Ctrl+C deja de esperarlo.
         return await sesion.EjecutarAsync(ct => Task.Run(Console.ReadLine, CancellationToken.None).WaitAsync(ct), detener.Token);
     }

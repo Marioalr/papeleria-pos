@@ -164,8 +164,16 @@ public class AntesYDespuesImpresorasTests
         public int CopiasPanel { get; set; } = 120;
         public int Escaneos { get; set; } = 40;
 
+        /// <summary>El estado del escáner en eSCL (Idle, Processing…).</summary>
+        public string EstadoEscaner { get; set; } = "Idle";
+
+        /// <summary>Cuánto tarda en contestar (una impresora ocupada): lo que se le pregunta mientras, se queda esperando.</summary>
+        public TimeSpan Tarda { get; set; }
+
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
+            if (Tarda > TimeSpan.Zero)
+                await Task.Delay(Tarda, ct);
             var uri = request.RequestUri!;
             lock (Pedidos)
                 Pedidos.Add($"{request.Method} {uri}");
@@ -192,7 +200,7 @@ public class AntesYDespuesImpresorasTests
             return uri.AbsolutePath switch
             {
                 "/eSCL/ScannerCapabilities" when !SinEscl => Texto("<?xml version='1.0'?><scan:ScannerCapabilities xmlns:scan='http://schemas.hp.com/imaging/escl/2011/05/03' xmlns:pwg='http://www.pwg.org/schemas/2010/12/sm'><pwg:Version>2.6</pwg:Version><pwg:MakeAndModel>EPSON L5590 Series</pwg:MakeAndModel></scan:ScannerCapabilities>"),
-                "/eSCL/ScannerStatus" when !SinEscl => Texto($"<?xml version='1.0'?><scan:ScannerStatus xmlns:scan='http://schemas.hp.com/imaging/escl/2011/05/03' xmlns:pwg='http://www.pwg.org/schemas/2010/12/sm'><pwg:State>Idle</pwg:State><scan:Jobs>{string.Concat(Enumerable.Range(1, Escaneos - 40).Select(i => $"<scan:JobInfo><pwg:JobUuid>uuid-{i}</pwg:JobUuid><scan:Age>{i * 7}</scan:Age><pwg:ImagesCompleted>3</pwg:ImagesCompleted><pwg:JobState>Completed</pwg:JobState></scan:JobInfo>"))}</scan:Jobs></scan:ScannerStatus>"),
+                "/eSCL/ScannerStatus" when !SinEscl => Texto($"<?xml version='1.0'?><scan:ScannerStatus xmlns:scan='http://schemas.hp.com/imaging/escl/2011/05/03' xmlns:pwg='http://www.pwg.org/schemas/2010/12/sm'><pwg:State>{EstadoEscaner}</pwg:State><scan:Jobs>{string.Concat(Enumerable.Range(1, Escaneos - 40).Select(i => $"<scan:JobInfo><pwg:JobUuid>uuid-{i}</pwg:JobUuid><scan:Age>{i * 7}</scan:Age><pwg:ImagesCompleted>3</pwg:ImagesCompleted><pwg:JobState>Completed</pwg:JobState></scan:JobInfo>"))}</scan:Jobs></scan:ScannerStatus>"),
                 "/" or "/PRESENTATION/HTML/TOP/INDEX.HTML" => Texto("<html><body><h1>EPSON WF-6590 Series</h1><p>Dirección IP</p><p>192.0.2.21</p></body></html>"),
                 "/PRESENTATION/HTML/TOP/PRTINFO.HTML" => Texto($"<html><body><table><tr><td>Copias</td><td>{CopiasPanel:N0}</td></tr><tr><td>Escaneos: {Escaneos}</td></tr></table>"
                     + "<img class='color' src='../../IMAGE/Ink_Waste.PNG' height='4' style=''></body></html>"),
@@ -584,6 +592,118 @@ public class AntesYDespuesImpresorasTests
             Assert.Empty(agente.NoPermitido);
             Assert.Empty(apagadaSnmp.NoPermitido);
             Assert.Empty(http.NoPermitido);
+        }
+        finally
+        {
+            Directory.Delete(carpeta, recursive: true);
+        }
+    }
+
+    /// <summary>
+    /// --vigilar-estado (2026-11-28, para separar las copias y sus grupos): mientras se hace la acción, cada segundo el contador, el estado de la
+    /// impresora, su «st» y su escáner, con la hora de cada cambio. Solo GET: el agente falso no anota nada más.
+    /// </summary>
+    [Fact]
+    public async Task Vigilando_el_estado_se_ve_cuando_escanea_y_cuando_cuenta_cada_cara()
+    {
+        using var agente = WF6590();
+        agente.Poner(LectorImpresora.EpsonSt, 0x04, St2(25059, 39654));
+        var http = new ImpresoraHttp("127.0.0.1");
+        using var cliente = new HttpClient(http);
+        var carpeta = Path.Combine(Path.GetTempPath(), "antes-y-despues-" + Guid.NewGuid().ToString("N"));
+        var sesion = new AntesYDespues([new LectorImpresora("127.0.0.1", cliente, TimeProvider.System, Opciones(agente))], carpeta,
+            TextWriter.Synchronized(new StringWriter()), TimeProvider.System,
+            new OpcionesAntesYDespues { VigilarEstado = true, PausaVigilancia = TimeSpan.FromMilliseconds(50), Espera = TimeSpan.Zero });
+        var renglones = new Queue<Func<Task<string?>>>(
+        [
+            () => Task.FromResult<string?>("wf1 copia bn 1 original"),
+            async () =>
+            {
+                // La copia: primero escanea el original, luego imprime (sube el contador y el B/N) y el escáner vuelve a estar libre.
+                await Task.Delay(300);
+                http.EstadoEscaner = "Processing";
+                await Task.Delay(300);
+                agente.Numero("1.3.6.1.2.1.25.3.5.1.1.1", 4, 0x02);
+                agente.Numero(Contador, 64714);
+                agente.Poner(LectorImpresora.EpsonSt, 0x04, St2(25059, 39655));
+                await Task.Delay(300);
+                http.EstadoEscaner = "Idle";
+                agente.Numero("1.3.6.1.2.1.25.3.5.1.1.1", 3, 0x02);
+                await Task.Delay(300);
+                return "";
+            },
+            () => Task.FromResult<string?>("salir"),
+        ]);
+        try
+        {
+            await sesion.EjecutarAsync(_ => renglones.Dequeue()(), CancellationToken.None);
+
+            var estados = Assert.Single(sesion.Acciones).Estados!;
+            var textos = estados.Select(e => e.Texto).ToList();
+            Assert.Contains("escl State: Idle → Processing", textos);
+            Assert.Contains("escl State: Processing → Idle", textos);
+            Assert.Contains("snmp contador: 64713 → 64714", textos);
+            Assert.Contains("st2 B/N: 39654 → 39655", textos);
+            Assert.Contains("snmp hrPrinterStatus: 3 → 4", textos);
+            // En orden: primero escanea, después cuenta la cara.
+            Assert.True(estados.First(e => e.Texto == "escl State: Idle → Processing").Hora <= estados.First(e => e.Clave == "snmp contador").Hora);
+            Assert.Contains("vigilancia-estado.txt", string.Join(",", Directory.EnumerateFiles(Path.Combine(carpeta, "01-wf1-copia-bn-1-original")).Select(Path.GetFileName)));
+            var resumen = await File.ReadAllTextAsync(Path.Combine(carpeta, "resumen.md"));
+            Assert.Contains("### El estado, segundo a segundo, durante la acción", resumen);
+            Assert.Contains("127.0.0.1: escl State: Idle → Processing", resumen);
+            Assert.Empty(agente.NoPermitido);
+            Assert.Empty(http.NoPermitido);
+        }
+        finally
+        {
+            Directory.Delete(carpeta, recursive: true);
+        }
+    }
+
+    /// <summary>
+    /// Enter a media lectura (revisión del PR #239): con las dos vigilancias, la impresora tarda en contestar justo cuando se da Enter. La acción
+    /// se guarda igual: su foto de después, su vigilancia-estado.txt y su renglón en resumen.md.
+    /// </summary>
+    [Fact]
+    public async Task Enter_a_media_lectura_no_pierde_la_accion()
+    {
+        using var agente = WF6590();
+        agente.Poner(LectorImpresora.EpsonSt, 0x04, St2(25059, 39654));
+        var http = new ImpresoraHttp("127.0.0.1");
+        using var cliente = new HttpClient(http);
+        var carpeta = Path.Combine(Path.GetTempPath(), "antes-y-despues-" + Guid.NewGuid().ToString("N"));
+        var salida = new StringWriter();
+        var sesion = new AntesYDespues([new LectorImpresora("127.0.0.1", cliente, TimeProvider.System, Opciones(agente))], carpeta,
+            TextWriter.Synchronized(salida), TimeProvider.System,
+            new OpcionesAntesYDespues { VigilarEstado = true, VigilarIpp = true, PausaVigilancia = TimeSpan.FromMilliseconds(20), Espera = TimeSpan.Zero });
+        var renglones = new Queue<Func<Task<string?>>>(
+        [
+            () => Task.FromResult<string?>("wf1 copia lenta"),
+            async () =>
+            {
+                // Que la primera lectura (la base) termine antes de que se mueva el contador.
+                await Task.Delay(600);
+                agente.Numero(Contador, 64714);
+                await Task.Delay(600);
+                // La impresora se tarda: las dos vigilancias se quedan a media pregunta (eSCL y Get-Jobs) y entonces se da Enter.
+                http.Tarda = TimeSpan.FromSeconds(30);
+                await Task.Delay(300);
+                http.Tarda = TimeSpan.Zero;
+                return "";
+            },
+            () => Task.FromResult<string?>("salir"),
+        ]);
+        try
+        {
+            await sesion.EjecutarAsync(_ => renglones.Dequeue()(), CancellationToken.None);
+
+            var accion = Assert.Single(sesion.Acciones);
+            Assert.NotNull(accion.Estados);
+            var archivos = Directory.EnumerateFiles(Path.Combine(carpeta, "01-wf1-copia-lenta")).Select(Path.GetFileName).ToList();
+            Assert.Contains("vigilancia-estado.txt", archivos);
+            Assert.Contains("01-wf1-copia-lenta", string.Join(",", Directory.EnumerateDirectories(carpeta).Select(Path.GetFileName)));
+            Assert.Contains("wf1 copia lenta", await File.ReadAllTextAsync(Path.Combine(carpeta, "resumen.md")));
+            Assert.Empty(agente.NoPermitido);
         }
         finally
         {
