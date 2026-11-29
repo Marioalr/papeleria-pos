@@ -2030,6 +2030,27 @@ tienda imprime en «Normal (colores vivos)» o en «Alta», esa era la causa pri
 de la tienda, se nota en la corrección. Si un PDF se aleja mucho más que los otros (el formulario, el CMYK), se anota: es algo del motor
 de PDF de Windows que la corrección no arregla.
 
+## Cotizar con el cuadro del driver y medir el póster (2026-11-29)
+
+[La propuesta](propuestas/cotizar-con-el-driver.md). En una caja de Windows con la cola de la WF-6590 en caja.json:
+
+1. Cotizar un PDF (Ctrl+Q). «Papel» trae la lista de la Configuración; elige cartulina y el precio cambia.
+2. «Opciones del driver…» abre las Preferencias de impresión de Epson. Elige doble cara y 4 páginas por hoja y da Aceptar: la pantalla
+   dice «Del driver: …» y el precio cambia. Abre otra vez y da Cancelar: nada cambia. Anota si el cuadro tardó en abrir (en la caja 2).
+3. **Medir el póster, sin imprimir:**
+   `PapeleriaPos.Herramientas.exe diagnosticar-driver --cola "<la cola de la WF-6590>"`. Por cada opción, escribe su nombre, elígela en
+   el cuadro (solo esa) y da Aceptar:
+   - 2 por hoja;
+   - 4 por hoja;
+   - póster 2×2;
+   - póster 3×3;
+   - póster 2×1 y 4×4, si los trae;
+   - doble cara;
+   - cartulina;
+   - calidad alta.
+
+   «salir» termina. Trae la carpeta `<fecha>-driver` (son datos de la tienda: no van al repositorio).
+
 ## El ticket limpio y sus ajustes
 
 Preparado el 2026-11-21 ([lo que cambió](fase-1-caja.md#limpio-y-configurable-dueño-2026-11-21)). En la caja 2, con la POS-8360 por

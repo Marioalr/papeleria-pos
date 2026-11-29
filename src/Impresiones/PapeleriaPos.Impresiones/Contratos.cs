@@ -370,7 +370,8 @@ public sealed record CostosImpresionDto(
 public sealed record PapelPorOmisionDto(string Tamano, string Grupo);
 
 /// <summary>Un papel de la lista, para cambiar el de una impresión en F2 (2026-11-29): sin costos, para cualquier cajero.</summary>
-public sealed record PapelParaElegirDto(string Tamano, string Grupo, string Nombre, bool PorOmision);
+/// <param name="TipoPapel">El tipo de papel (de Windows) con que se cotiza este papel: el primero de su grupo («Cartulina» → ThickPaper).</param>
+public sealed record PapelParaElegirDto(string Tamano, string Grupo, string Nombre, bool PorOmision, string? TipoPapel = null);
 
 /// <summary>Cambiar el papel de una impresión por cobrar (2026-11-29): un renglón de la lista de papeles.</summary>
 public sealed record SolicitudPapelImpresion(Guid UsuarioId, string Tamano, string Grupo);

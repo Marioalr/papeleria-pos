@@ -235,7 +235,8 @@ public sealed class RegistroImpresiones(DbContext db, IPosParaImpresiones pos)
     {
         var costos = await CostosAsync(sucursalId, ct);
         var porOmision = costos.DefaultPaperRow;
-        return [.. costos.Papers.Select(p => new PapelParaElegirDto(p.Size.ToString(), p.Group, $"{p.Size} · {p.Group}", ReferenceEquals(p, porOmision)))];
+        return [.. costos.Papers.Select(p => new PapelParaElegirDto(p.Size.ToString(), p.Group, $"{p.Size} · {p.Group}", ReferenceEquals(p, porOmision),
+            costos.MediaOfGroup(p.Group)?.Key))];
     }
 
     /// <summary>

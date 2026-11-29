@@ -32,6 +32,7 @@ return args switch
     ["importar-control-print", .. var resto] => await ImportarControlPrintAsync(resto),
     ["recopilar-control-print", .. var resto] => await RecopilarControlPrintAsync(resto),
     ["diagnosticar-impresoras", .. var resto] => await DiagnosticarImpresorasAsync(resto),
+    ["diagnosticar-driver", .. var resto] => DiagnosticarDriver(resto),
     ["analizar-control-print", .. var resto] => await AnalizarControlPrintAsync(resto),
     ["aplicar-depuracion", .. var resto] => await AplicarDepuracionAsync(resto),
     ["preparar-prueba", .. var resto] => await PrepararPruebaAsync(resto),
@@ -150,6 +151,13 @@ static int Ayuda()
               scripts/ventas-impresiones-eleventa.sql), lo cobrado en eleventa. Sin documentos, notas ni nombres de clientes. Por omisión toma la
               recopilación más nueva de ~/.cache/control-print-datos (Documentos\TPV\control-print-datos en Windows) y deja el
               informe junto a ella (analisis.md): son datos de la tienda, no van al repositorio.
+
+          diagnosticar-driver --cola "<nombre de la cola>" [--salida <carpeta>]
+              Solo en Windows. Dónde guarda el driver cada opción de sus Preferencias de impresión (el póster, las páginas por hoja):
+              guarda lo que tiene la cola y luego, por cada opción que escribas, abre el cuadro del driver; la eliges ahí y das
+              Aceptar. Guarda lo que regresa (el DEVMODE y su PrintTicket) y dice qué cambió contra lo de la cola. «salir» termina.
+              No imprime ni cambia lo guardado de la impresora. Deja una carpeta <fecha>-driver en --salida (la de
+              diagnosticar-impresoras) con resumen.md: son datos de la tienda, no van al repositorio.
 
           diagnosticar-impresoras --ip <IP> [--ip <IP>…] [--salida <carpeta>]
               Para el fin de semana en la tienda: lee por la red cada impresora de inyección (las dos WF-6590 y la L5590), SOLO
@@ -1359,6 +1367,65 @@ static string? UltimaRecopilacion(string raiz) =>
         ? Directory.GetDirectories(raiz).Where(c => File.Exists(Path.Combine(c, "control-print.db")))
             .OrderByDescending(c => Path.GetFileName(c), StringComparer.Ordinal).FirstOrDefault()
         : null;
+
+/// <summary>
+/// diagnosticar-driver (2026-11-29; docs/propuestas/cotizar-con-el-driver.md): el cuadro del driver de una cola, una y otra vez, y qué cambia.
+/// Lo hace DiagnosticoDelDriver; el cuadro, PreferenciasDelDriver, en un hilo STA (el del cuadro), con la consola como dueña.
+/// </summary>
+static int DiagnosticarDriver(string[] args)
+{
+    if (!OperatingSystem.IsWindows())
+    {
+        Console.Error.WriteLine("diagnosticar-driver es para Windows: abre el cuadro del driver de una impresora de esa PC.");
+        return 2;
+    }
+    if (Opcion(args, "--cola") is not { Length: > 0 } cola)
+    {
+        Console.Error.WriteLine("Di qué cola: --cola \"<nombre>\" (como sale en Configuración › Impresoras y escáneres de Windows).");
+        return 2;
+    }
+    var raiz = Opcion(args, "--salida")
+        ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Documents", "TPV", "impresoras-diagnostico");
+    var carpeta = Path.Combine(raiz, DateTime.Now.ToString("yyyy-MM-dd-HHmm", CultureInfo.InvariantCulture) + "-driver");
+    return CorrerDiagnosticoDelDriver(cola, carpeta);
+}
+
+[System.Runtime.Versioning.SupportedOSPlatform("windows")]
+static int CorrerDiagnosticoDelDriver(string cola, string carpeta)
+{
+    var codigo = 0;
+    var hilo = new Thread(() =>
+    {
+        try
+        {
+            var consola = GetConsoleWindow();
+            // Las lambdas no heredan el «solo Windows» de esta función (CA1416): quien la llama ya revisó que es Windows.
+#pragma warning disable CA1416
+            var diagnostico = new PapeleriaPos.Herramientas.Impresoras.DiagnosticoDelDriver(cola, carpeta, Console.Out,
+                inicial => PapeleriaPos.Impresiones.Medicion.PreferenciasDelDriver.Abrir(consola, cola, inicial),
+                dm => PapeleriaPos.Impresiones.Medicion.PreferenciasDelDriver.PrintTicket(cola, dm),
+                () => PapeleriaPos.Impresiones.Medicion.PreferenciasDelDriver.DeLaCola(cola));
+#pragma warning restore CA1416
+            diagnostico.EjecutarAsync(pregunta =>
+            {
+                Console.Write(pregunta);
+                return Task.FromResult(Console.ReadLine());
+            }).GetAwaiter().GetResult();
+        }
+        catch (InvalidOperationException ex)
+        {
+            Console.Error.WriteLine(ex.Message);
+            codigo = 1;
+        }
+    });
+    hilo.SetApartmentState(ApartmentState.STA);
+    hilo.Start();
+    hilo.Join();
+    return codigo;
+}
+
+[System.Runtime.InteropServices.DllImport("kernel32.dll")]
+static extern IntPtr GetConsoleWindow();
 
 /// <summary>
 /// diagnosticar-impresoras (docs/pruebas-en-tienda.md, «Varias impresoras y Control Print en la caja principal»): lo que contesta cada
