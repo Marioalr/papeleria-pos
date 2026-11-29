@@ -1252,4 +1252,58 @@ console.log('ok 26: Ctrl+Espacio y Esc con el vistazo de una impresión en F2');
 }
 console.log('ok 27: el «!» de los avisos con Alt+A y sus teclas');
 
+// 28) El signo doble (dueño, 2026-11-29): con «5+» en el cuadro, otro «+» va a la venta como su Enter («5++»), al momento, y el cuadro
+// se vacía; lo mismo «2--», «40**» y «$20**». El primer signo se escribe. Lo que no es un número y su signo («LI+S22», «3*cuad»)
+// sigue escribiéndose, y con una ventana abierta no se atrapa.
+{
+    caja.ventanaAbierta(false);
+    caja.paginaAbierta(false);
+    const aMano = (texto, desde) => {
+        let hora = desde;
+        for (const c of texto) {
+            if (!tecla(captura, c, hora)) captura.value += c;
+            captura.selectionStart = captura.selectionEnd = captura.value.length;
+            hora += 150;
+        }
+        return hora;
+    };
+    for (const [escrito, mandado] of [['5++', '5++'], ['2--', '2--'], ['40**', '40**'], ['$20**', '$20**'], ['.5++', '.5++']]) {
+        captura.value = '';
+        captura.selectionStart = captura.selectionEnd = 0;
+        const n = llamadas.length;
+        aMano(escrito, 150000);
+        assert.deepEqual(ultima().slice(0, 2), ['Escaneado', mandado], escrito);
+        assert.equal(llamadas.filter((l, i) => i >= n && l[0] === 'Escaneado').length, 1, escrito);
+        assert.equal(captura.value, '', escrito);
+    }
+    // «5+» y luego «-»: no es el mismo signo, se escribe (la pantalla lo dirá al Enter).
+    captura.value = '';
+    captura.selectionStart = captura.selectionEnd = 0;
+    let n = llamadas.length;
+    aMano('5+-', 151000);
+    assert.equal(captura.value, '5+-');
+    assert.equal(llamadas.slice(n).filter(l => l[0] === 'Escaneado').length, 0);
+    // Un código con «+» o el «3*» antes del código no se mandan solos.
+    for (const escrito of ['LI+S22', '3*cuad']) {
+        captura.value = '';
+        captura.selectionStart = captura.selectionEnd = 0;
+        n = llamadas.length;
+        aMano(escrito, 152000);
+        assert.equal(captura.value, escrito);
+        assert.equal(llamadas.slice(n).filter(l => l[0] === 'Escaneado').length, 0, escrito);
+    }
+    // Con el cursor a media palabra no es el final: se escribe.
+    captura.value = '5+';
+    captura.selectionStart = captura.selectionEnd = 1;
+    assert.equal(tecla(captura, '+', 153000), false);
+    // Con una ventana abierta, tampoco.
+    caja.ventanaAbierta(true);
+    captura.value = '5+';
+    captura.selectionStart = captura.selectionEnd = 2;
+    assert.equal(tecla(captura, '+', 154000), false);
+    caja.ventanaAbierta(false);
+    captura.value = '';
+}
+console.log('ok 28: el signo doble manda «5++», «2--», «40**» y «$20**» sin Enter');
+
 console.log('todo ok');
