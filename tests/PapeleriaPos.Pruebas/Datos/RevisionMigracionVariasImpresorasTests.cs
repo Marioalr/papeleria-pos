@@ -108,9 +108,11 @@ public sealed class RevisionMigracionVariasImpresorasTests : IDisposable
         db.GetService<IMigrator>().Migrate();
 
         // Nada de lo que tenía cambió: precios, costos, cobros, miniaturas y el historial.
-        // (Sin lo que agregaron las migraciones de después: lo cotizado de cada impresión, 2026-11-08, y su servicio, 2026-11-28.)
+        // (Sin lo que agregaron las migraciones de después: lo cotizado de cada impresión, 2026-11-08, su servicio, 2026-11-28, y su precio
+        // cambiado, 2026-11-29.)
         Assert.Equal(trabajos, Tabla(db, "TrabajosImpresion", "ImpresoraId", "CobraLoCotizado", "CotizacionId", "PrecioCotizadoCentavos",
-            "PrecioImpresoCentavos", "ServicioId", "PrecioSinServicioCentavos"));
+            "PrecioImpresoCentavos", "ServicioId", "PrecioSinServicioCentavos", "PrecioAntesDelCambioCentavos", "PrecioCambiadoPorId",
+            "PrecioCambiadoUtc", "NotaDelPrecio"));
         Assert.Equal(costos, Tabla(db, "ConfiguracionesImpresion"));
         Assert.Equal(historial, Tabla(db, "HistorialCostosImpresion", "ImpresoraId"));
         Assert.Equal(["ok"], Filas(db, "PRAGMA integrity_check"));

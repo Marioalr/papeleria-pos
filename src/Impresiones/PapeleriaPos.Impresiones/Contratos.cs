@@ -61,7 +61,26 @@ public sealed record ImpresionPorCobrarDto(
     long? PrecioCompletoCentavos = null, string? Impresora = null, EstadoTrabajo Estado = EstadoTrabajo.Impreso, bool Medido = true,
     int Copias = 1, int? CarasColor = null, string? TipoPapel = null, bool Duplex = false, bool ConMiniatura = false,
     TarjetaDelContadorDto? Contador = null, long? CotizadoCentavos = null, long? ImpresoCentavos = null, bool CobraLoCotizado = false,
-    ServicioDeImpresionDto? Servicio = null, string? EnTicketDe = null, int? Hojas = null);
+    ServicioDeImpresionDto? Servicio = null, string? EnTicketDe = null, int? Hojas = null,
+    PrecioCambiadoDto? PrecioCambiado = null);
+
+/// <summary>
+/// El precio cambiado a mano de una impresión (2026-11-29, Ctrl+E en F2; docs/propuestas/cambiar-precio-de-una-impresion.md): el que tenía,
+/// quién lo cambió, cuándo y la nota. El de ahora es el <see cref="ImpresionPorCobrarDto.PrecioCentavos"/>.
+/// </summary>
+public sealed record PrecioCambiadoDto(long AntesCentavos, string? Por, DateTime CuandoLocal, string? Nota);
+
+/// <summary>
+/// Cambiar el precio de una o varias impresiones por cobrar (2026-11-29): <paramref name="PrecioCentavos"/> es lo que se cobra entre todas
+/// (con varias, se reparte en proporción a lo que tenía cada una). Con «Cambiar un precio en la venta» en «Puede», sin nota ni autorización;
+/// en «Con autorización», con la autorización y el motivo en <paramref name="Nota"/>.
+/// </summary>
+public sealed record SolicitudPrecioImpresiones(
+    Guid UsuarioId, IReadOnlyList<Guid> Impresiones, long PrecioCentavos, string? Nota = null, Guid? AutorizacionId = null, Guid? CajaId = null);
+
+/// <summary>Que vuelvan al precio que tenían antes del cambio (2026-11-29), con el mismo permiso.</summary>
+public sealed record SolicitudVolverAlPrecio(
+    Guid UsuarioId, IReadOnlyList<Guid> Impresiones, string? Nota = null, Guid? AutorizacionId = null, Guid? CajaId = null);
 
 /// <summary>
 /// El servicio en que se marcó una impresión (2026-11-28): solo para medir, se cobra como impresión. <see cref="ImpresionPorCobrarDto.PrecioCentavos"/>
@@ -626,7 +645,8 @@ public sealed record ImpresionesPorPeriodoDto(
     IReadOnlyList<ResumenImpresionesDto> PorImpresora, IReadOnlyList<ResumenImpresionesDto> PorTipo,
     IReadOnlyList<NoVendidasPorMotivoDto> NoVendidas, IReadOnlyList<HojasQueFaltaronDto> Faltaron, IReadOnlyList<TrabajoDelPeriodoDto> Trabajos,
     IReadOnlyList<ServicioDelPeriodoDto>? Servicios = null, IReadOnlyList<ServiciosPorTipoDto>? ServiciosPorTipo = null,
-    IReadOnlyList<ReconocidosPorTipoDto>? Reconocidos = null);
+    IReadOnlyList<ReconocidosPorTipoDto>? Reconocidos = null,
+    IReadOnlyList<PrecioCambiadoDelPeriodoDto>? PreciosCambiados = null);
 
 /// <summary>
 /// Un servicio marcado en F2 (2026-11-28), con lo que se cobró y cómo eran sus documentos: para ver en unos meses cuántos se hicieron, cuánto se
@@ -650,6 +670,17 @@ public sealed record ServiciosPorTipoDto(string Servicio, int Servicios, int Imp
 /// <param name="PrecioCentavos">Lo que costaba imprimirlas (sin el servicio).</param>
 /// <param name="Marcados">De esas, cuántas se marcaron como servicio (solo las del POS).</param>
 public sealed record ReconocidosPorTipoDto(string Servicio, string Origen, int Trabajos, int Caras, long PrecioCentavos, long? CostoCentavos, int Marcados);
+
+/// <summary>
+/// Una impresión con el precio cambiado a mano (2026-11-29, Ctrl+E en F2): lo que tenía, lo que se cobra, quién lo cambió y cuándo. Es lo que
+/// el reporte de Control Print tenía «por tipo de precio».
+/// </summary>
+public sealed record PrecioCambiadoDelPeriodoDto(
+    Guid Id, DateTime FechaLocal, string Documento, string Pc, string? Atendio, string? Cambio, DateTime? CuandoLocal, long AntesCentavos,
+    long PrecioCentavos, string? Nota, EstadoCobroImpresion Cobro)
+{
+    public long DiferenciaCentavos => PrecioCentavos - AntesCentavos;
+}
 
 /// <summary>Las palabras de «Impresiones por período»: las mismas en la pantalla y en el Excel.</summary>
 public static class TextosDeImpresionesPorPeriodo
