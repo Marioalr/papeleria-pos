@@ -509,6 +509,54 @@ nada de eleventa:** solo se mira.
   lo que dijo Acerca de › Lector de tres códigos (sus bytes y con qué terminaron), lo que pasó en el 4.1 a 4.3 con eleventa, y
   si algún código entró dos veces, a medias o no entró.
 
+### El lector pasado de puerto COM a teclado (2026-11-27)
+
+El dueño cambió un lector que entraba como «Dispositivo serie USB (COM3)» a «Dispositivo de teclado HID». El cambio quedó
+guardado en el lector (sigue como teclado al desconectarlo y conectarlo) y eleventa agrega el producto al escanear, sin Enter.
+La nota del dueño no dice en qué PC está: el que estaba por COM era el de la caja 2
+([arriba](#el-lector-de-la-caja-2-por-puerto-com-piloto-alfa)).
+
+**Lo que cambia en esa PC:**
+
+- **En eleventa:** ya no va marcado «Utilizo un lector de código de barras serial»: entra como teclado.
+- **En la caja del POS:** el renglón `"Lector"` de `C:\ProgramData\PapeleriaPos\Caja\caja.json` vuelve a `"Lector": null`
+  (como teclado). Si se deja con `"Puerto": "COM3"`, ese puerto ya no existe y arriba dice «Lector sin conectar». Un instalador
+  nuevo en esa PC se contesta «Como teclado».
+- **Ya no hay que decidir quién tiene el lector:** como teclado, el código le llega a la ventana que está al frente, sea
+  eleventa o el POS. Lo de «eleventa se queda con el puerto» (pasos 4 y 5 de arriba) deja de aplicar en esa PC.
+- **Falta probarlo en el POS** con ese lector: escanear en la venta y, si algo entra raro, `scripts\probar-lector.cmd` dice
+  si la caja lo reconoce como lector por su ritmo.
+
+**El lector:** omnidireccional de escritorio, 1D y 2D, genérico, sin marca. Por USB se llama `USBScn Module`: `VID_0218` y
+`PID_0212` por COM (controlador `usbser`), `PID_0210` como teclado. Contesta al protocolo serie de los módulos de la familia
+GM65 (9600 baudios, 8N1); no se encontró el manual de este modelo. El modo de salida está en el registro `0x000D`: traía `0xA3`
+(los dos bits bajos en `11`, COM por USB) y quedó en `0xA1` (`01`, teclado por USB). El significado de esos bits sale del
+protocolo GM65 y el lector lo confirmó al comportarse así.
+
+**Cómo se hizo,** con eleventa y la caja del POS cerrados (el puerto lo abre un solo programa):
+
+1. Leer el registro por COM3: se manda `7E 00 07 01 00 0D 01 AB CD` y contesta `02 00 00 01 A3 B6 B8`.
+2. Escribir el valor y guardar **en un solo envío.** Por separado no sirve: al escribir, el lector se reinicia como teclado
+   antes de recibir el guardado, y al reconectarlo vuelve a COM3. Juntos no contesta (se reinicia), pero sí guarda.
+
+Para repetirlo en otro lector igual que siga por COM (cambiar `COM3` si es otro puerto), en PowerShell:
+
+```powershell
+$p = New-Object System.IO.Ports.SerialPort 'COM3',9600,'None',8,'One'
+$p.DtrEnable = $true; $p.RtsEnable = $true
+$p.Open()
+[byte[]]$cmd = 0x7E,0x00,0x08,0x01,0x00,0x0D,0xA1,0xAB,0xCD,   # escribir 0xA1 en 0x000D
+               0x7E,0x00,0x09,0x01,0x00,0x00,0x00,0xDE,0xC8    # guardar
+$p.Write($cmd, 0, $cmd.Length)
+Start-Sleep -Milliseconds 700
+try { $p.Close() } catch {}
+```
+
+**Para regresar a COM:** como teclado ya no hay puerto serie, así que no se puede con comandos. Habría que escanear el código
+de configuración «USB Virtual COM» de un manual de la familia GM65 (por ejemplo, el
+[de Waveshare](https://files.waveshare.com/upload/7/74/Barcode_Scanner_Module_%28B%29_Setup_Manual-EN.pdf)); no se probó que
+este lector acepte esos códigos.
+
 ### Control Print en la caja 2: sus tarjetas y la cola de la caja 2
 
 Desde el 2026-10-25 la caja 2 enseña en F2 la cola «por cobrar» de Control Print de la caja principal y mide lo que se
@@ -1347,6 +1395,57 @@ apagar el puente, restaurar un respaldo) se hace en la principal: ahí viven el 
 la caja 2 queda solo la caja. Y una versión nueva se pone con su instalador en las dos PC, primero en la principal (ahí, en «La base
 de la tienda», como viene: «La base de la tienda se queda en esta PC»).
 
+### El turno propio del POS en eleventa
+
+Desde el 2026-11-28 ([por qué](migracion-eleventa.md#el-turno-propio-2026-11-28)): eleventa escribe sus acumulados desde su memoria
+y borra del corte lo que el POS sume en su mismo turno. El POS pasa a escribir en **su propia caja de eleventa, en su propio turno**,
+y su corte se hace en el POS. Un sábado o domingo, con el dueño, en la principal (ahí está el servicio). Antes de lo primero, que
+el respaldo de eleventa del día ya esté hecho.
+
+1. **Elegir la caja.** Una de eleventa que ninguna PC use: en la matriz, la 4 («Cajero3»). No la de un eleventa que se abre: con
+   esa, el POS no escribe (lo dice el chip).
+2. **Que no quede nada pendiente del modo anterior:** en `http://localhost:5080/api/eleventa/envios`, `"pendientes": 0`. Lo mejor es
+   hacerlo sin turno abierto en el POS (después del corte de eleventa de ese día, o antes de abrir en la mañana).
+3. **Cerrar el turno viejo de esa caja** (la 4 trae uno abierto desde agosto), en PowerShell, en la carpeta de las herramientas:
+
+   ```
+   .\PapeleriaPos.Herramientas.exe cerrar-turno-eleventa --servidor 127.0.0.1 --ruta "C:\...\PDVDATA.FDB" --usuario SYSDBA --caja 4
+   ```
+
+   Pide la clave de Firebird sin que se vea (nunca va en la línea). Enseña el turno abierto de esa caja (cuándo se abrió, de quién,
+   cuántas ventas tiene) y pide escribir `CERRAR 4`. Si dice que a esa caja «entraron hoy en eleventa», no lo cierra: esa caja la
+   está usando un eleventa, y hay que elegir otra. Si dice que no tiene turno abierto, no hay nada que hacer.
+4. **`servicio.json`** (`C:\ProgramData\PapeleriaPos\servicio.json`, como administrador), dentro de `"Eleventa"`: `"Caja": 4` y
+   `"TurnoPropio": true`. `"Cajas"`, si está, se quita (con turno propio no se usa: todas las cajas del POS escriben como la 4).
+   Después, `Restart-Service PapeleriaPos`.
+5. **Qué mirar al arrancar:** `…/api/eleventa/envios` dice `"activo": true`, `destino` con `caja 4` y `"problema": null`;
+   `…/api/estado` dice `"pilotoEleventa": true` y `"turnoPropioEleventa": true`.
+6. **Primer cobro,** en efectivo, en cualquier caja del POS: sale con el folio de eleventa. En eleventa (desde otra caja, en
+   «Ventas del día» eligiendo la caja «Cajero3», o en el corte de esa caja) aparece el ticket, y la caja 4 tiene un turno nuevo,
+   abierto a esa hora. El turno de la caja 1 (el del eleventa de la principal) no cambia: lo que ahí se venda en eleventa ya no
+   borra nada del POS.
+7. **El corte Z, en el POS** (Ctrl+S › el efectivo contado y el PIN): ya no dice «el corte se hace en eleventa». Con dos cajas del
+   POS abiertas, el corte de la primera deja el turno de eleventa abierto (solo anota lo que faltó o sobró); el de la última lo
+   cierra. En eleventa, en el historial de cortes de la caja «Cajero3», ese turno queda cerrado, con lo vendido por el POS y su
+   efectivo al cierre. `…/api/eleventa/envios` vuelve a `"pendientes": 0`.
+8. **Al día siguiente,** el primer cobro abre otro turno en la caja 4, solo.
+
+**Si el chip «Eleventa» dice «En eleventa la caja 4 tiene un turno abierto que no es de esta caja…»:** el POS no le está
+escribiendo nada a eleventa (sigue vendiendo; lo cobrado espera en la bandeja). O alguien abrió eleventa en esa caja, o quedó un
+turno viejo: se cierra eleventa ahí, o el turno con el paso 3, y lo que esperaba entra solo. Si dice «…se usó hace poco…», a esa
+caja entró un eleventa en los últimos 7 días: no es una caja libre; se avisa y se elige otra.
+
+**Si dice «En eleventa la caja 4 es la del POS y alguien entró a eleventa ahí…»:** alguien abrió eleventa como esa caja con el
+turno del POS abierto, y ese eleventa borraría del turno lo que cobra el POS. El POS deja de escribirle (sigue vendiendo; lo
+cobrado espera) y tampoco cierra ese turno. No se quita solo: se cierra eleventa en esa caja, se avisa, y se pasa el POS a otra
+caja libre o se regresa (abajo). Con la caja 4, que no es de ninguna PC, no debería pasar.
+
+**Para regresar:** `"TurnoPropio": false` (y la `Caja` de antes) y `Restart-Service PapeleriaPos`, sin turno abierto en el POS y con
+`"pendientes": 0`. El turno que el puente haya dejado abierto en la caja 4 se cierra con el paso 3.
+
+**Las cajas (la ventana) también se actualizan:** una caja con una versión de antes sigue diciendo «el corte se hace en eleventa» y
+no ofrece el corte, aunque el servicio ya lo acepte.
+
 ### Si algo falla en la mudanza
 
 Mientras se resuelve, las dos cajas venden en eleventa. Al avisar, se manda lo que dice «Cómo quedó»; abajo dice dónde quedó el
@@ -1835,8 +1934,13 @@ Las acciones, primero en la **WF-6590 1** (la que ya lee el POS), luego en la **
 | 7 | `wf1 escaneo cristal panel` | Un escaneo desde el panel, con la hoja en el cristal, a la memoria USB o a la PC (lo que se use en la tienda) |
 | 8 | `wf1 escaneo smart panel` | Un escaneo desde Smart Panel al celular, con la hoja en el cristal |
 | 9 | `wf1 escaneo adf 3 hojas` | Un escaneo de 3 hojas por el alimentador (ADF), desde el panel |
+| 10 ★ | `wf1 charola con 20 hojas` | Dejar unas 20 hojas en la charola (contadas) y mandar 1 hoja B/N desde la caja 2: ¿cambia `prtInputCurrentLevel` (1.3.6.1.2.1.43.8.2.1.10) o solo dice -3? ([las hojas en la charola](impresion.md#las-hojas-en-la-charola)) |
+| 11 ★ | `wf1 sin papel` | Sacar todas las hojas de la charola y mandar 1 hoja: Enter **cuando la impresora diga que no tiene papel** (sin cancelar en el panel). ¿El ST2 trae el error 0x06 en su campo 0x02? ¿Alguna bandeja dice 0? Después, volver a poner las hojas y dejar que salga |
+| 12 | `wf1 alimentador sin papel` | Lo mismo con el alimentador trasero vacío y una hoja que vaya ahí (oficio, o «Alimentador trasero» en el driver), si la tienda lo usa |
 
-(En la L5590 y la WF-6590 2, lo mismo con `l5590 …` y `wf2 …`.) La impresión desde la PC va primero a propósito: si sus contadores
+(En la L5590 y la WF-6590 2, lo mismo con `l5590 …` y `wf2 …`; la 10 y la 11 también en la L5590, que solo tiene una bandeja.) Con el
+POS en esa caja, después de la 11 el «!» de arriba debe decir «sin papel» (urgente) en esa impresora a la siguiente lectura (5 min o
+«Leer ahora»), y al anotar el llenado (Alt+A, Enter en el aviso, «La llené», Enter) debe quitarse. La impresión desde la PC va primero a propósito: si sus contadores
 suben como se espera, lo demás se lee contra ella. Los escaneos van al final para que una hoja impresa a medias no se confunda con
 un escaneo.
 
