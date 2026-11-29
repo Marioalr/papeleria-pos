@@ -49,6 +49,8 @@ public class JuntarImagenesTests
         }
 
         public void Cancelar() => Pedidos.Add(("cancelar", [], null));
+
+        public void Minimizar() => Pedidos.Add(("minimizar", [], null));
     }
 
     private sealed record Abierta(PantallaSinNavegador Pantalla, JuntarImagenes Ventanita, JuntadasDePrueba Juntadas, PaginaQueContesta Pagina) : IAsyncDisposable
@@ -243,6 +245,19 @@ public class JuntarImagenesTests
         Assert.Contains("4 imágenes · 1 repetida", await a.Pantalla.TextoAsync());
         await a.Pantalla.OprimirAsync(await a.Pantalla.PorIdAsync("jn-mas"));
         Assert.Equal("mas", Assert.Single(a.Juntadas.Pedidos).Que);
+    }
+
+    [Fact]
+    public async Task Alt_M_y_el_boton_minimizan_sin_copiar_ni_borrar()
+    {
+        await using var a = await AbrirAsync(Capturas(5));
+        await a.MiniaturaAsync("Delete");
+        await a.TeclaAsync("m", alt: true);
+        await a.Pantalla.OprimirAsync(await a.Pantalla.PorIdAsync("jn-minimizar"));
+        Assert.Equal(["minimizar", "minimizar"], a.Juntadas.Pedidos.Select(p => p.Que));
+        // Lo que se movió sigue en la ventanita, para cuando regrese.
+        Assert.Equal(4, a.Ventanita.Orden.Count);
+        Assert.Contains("Alt+M", await a.Pantalla.TextoAsync());
     }
 
     [Theory]

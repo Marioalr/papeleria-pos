@@ -52,6 +52,12 @@ public interface IJuntarImagenes
 
     /// <summary>Cierra y borra lo juntado.</summary>
     void Cancelar();
+
+    /// <summary>
+    /// Alt+M: la ventanita se minimiza tal como está (orden, giros, sin fondo, tamaño), para seguir en el POS o en otro programa; regresa con
+    /// un clic en el contador o con el panel (el dueño, 2026-11-29).
+    /// </summary>
+    void Minimizar();
 }
 
 /// <summary>juntar.js: las teclas de la ventanita (sin que el navegador haga lo suyo con ellas) y poner el cursor en el número.</summary>

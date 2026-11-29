@@ -1,6 +1,6 @@
 @* «Juntar imágenes para Word» (docs/propuestas/juntar-imagenes.md y juntar-imagenes-interfaz.md): la ventanita que se abre al terminar de
    juntar. Lo de todos los días: el cursor ya está en el número, se escribe el alto y Enter copia. Todo con el teclado: Alt+A, Alt+N y
-   Alt+H cambian el modo; en las miniaturas, flechas, Alt+flechas, Supr, R, Ctrl+Z y Espacio; Ctrl+O abre en Word; Esc cancela (pregunta
+   Alt+H cambian el modo; en las miniaturas, flechas, Alt+flechas, Supr, R, Ctrl+Z y Espacio; Ctrl+O abre en Word; Alt+M minimiza (sin perder nada); Esc cancela (pregunta
    si hay más de 3). Las teclas las atrapa juntar.js y llegan a TeclaAsync, para que el navegador no haga lo suyo con ellas. *@
 @using System.Globalization
 @using PapeleriaPos.Nucleo.Imagenes
@@ -166,6 +166,7 @@
             <button type="button" class="jn-boton jn-primario" id="jn-copiar" disabled="@(_acomodo is null)" @onclick="CopiarAsync">@TextoDeCopiar <kbd>Enter</kbd></button>
             <button type="button" class="jn-boton" id="jn-abrir" disabled="@(_acomodo is null || !Juntar.HayWord)" title="@(Juntar.HayWord ? null : "No encontré Word en esta PC")" @onclick="AbrirEnWordAsync">Abrir en Word <kbd>Ctrl+O</kbd></button>
             <button type="button" class="jn-boton" id="jn-mas" @onclick="JuntarMas">Juntar más</button>
+            <button type="button" class="jn-boton" id="jn-minimizar" title="Se queda como está; regresa con un clic en el contador" @onclick="Minimizar">Minimizar <kbd>Alt+M</kbd></button>
             <span class="jn-espacio"></span>
             @if (!Juntar.HayWord)
             {
@@ -323,6 +324,11 @@
         if (alt && !ctrl && tecla.ToLowerInvariant() is "a" or "n" or "h")
         {
             await CambiarModoAsync(tecla.ToLowerInvariant() switch { "a" => ModoDelTamano.Alto, "n" => ModoDelTamano.Ancho, _ => ModoDelTamano.EnHojas });
+            return;
+        }
+        if (alt && !ctrl && tecla.ToLowerInvariant() == "m")
+        {
+            Minimizar();
             return;
         }
         if (ctrl && !alt && tecla.ToLowerInvariant() == "o")
@@ -520,6 +526,8 @@
     }
 
     private void Cancelar() => Juntar.Cancelar();
+
+    private void Minimizar() => Juntar.Minimizar();
 
     // ── Textos ──
 

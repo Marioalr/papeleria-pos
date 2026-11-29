@@ -19,7 +19,7 @@ export function preparar(ventanita) {
         else if (preguntando)
             nuestra = k === 'Enter' || k === 'Escape';
         else
-            nuestra = (e.altKey && !e.ctrlKey && ['a', 'n', 'h'].includes(letra))
+            nuestra = (e.altKey && !e.ctrlKey && ['a', 'n', 'h', 'm'].includes(letra))
                 || (e.ctrlKey && !e.altKey && letra === 'o')
                 || k === 'Escape'
                 || (donde === 'miniaturas' && (enLasMiniaturas.includes(k) || ((letra === 'r' || letra === 'f') && !e.ctrlKey && !e.altKey) || (letra === 'z' && e.ctrlKey)))

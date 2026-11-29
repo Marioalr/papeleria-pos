@@ -3151,6 +3151,12 @@ Decidido por el dueño: **un solo atajo** (`Ctrl+Alt+H`) abre un **panel de herr
 herramienta (J juntar, F quitar fondo, y las que vengan), porque aprenderse un atajo por herramienta no es posible.
 Reemplaza al `Ctrl+Alt+J` de juntar. Siguen abiertas: el atajo, las medidas para documentos y el tono de azul.
 
+### 2026-11-29: minimizar la ventanita de juntar
+
+Pedido del dueño: minimizar fácil la ventanita de juntar imágenes para seguir en el POS u otro programa sin perder lo que lleva.
+`Alt+M` o el botón «Minimizar» (o el de la ventana) la dejan tal como está: orden, giros, sin fondo, tamaño y hoja. Mientras está
+minimizada, el contador dice cuántas esperan; un clic en él, o `Ctrl+Alt+H` y V, la regresa. Minimizada no se borra a los 15 minutos.
+
 ### 2026-11-29: cotizar con el cuadro del driver de Epson (estudio)
 
 El dueño pidió estudiar si Cotizar puede usar las Preferencias de impresión del propio driver de Epson (póster en 4 o 9 hojas, varias páginas

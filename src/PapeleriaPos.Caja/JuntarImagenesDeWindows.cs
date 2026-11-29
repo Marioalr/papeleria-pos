@@ -193,6 +193,12 @@ internal sealed class JuntarImagenesDeWindows : IJuntarImagenes, IDisposable
         Contador().AlVencerse = () => Contador().Esconder();
     });
 
+    public void Minimizar() => _hilo.BeginInvoke(DispatcherPriority.Background, () =>
+    {
+        if (_ventanita is { } ventanita)
+            ventanita.WindowState = WindowState.Minimized;
+    });
+
     // ── El portapapeles ──
 
     private IntPtr AlRecibir(IntPtr hwnd, int mensaje, IntPtr wParam, IntPtr lParam, ref bool atendido)
@@ -227,7 +233,10 @@ internal sealed class JuntarImagenesDeWindows : IJuntarImagenes, IDisposable
                 AbrirVentanita();
                 break;
             case EstadoDeLaJunta.Juntadas or EstadoDeLaJunta.Copiadas:
-                _ventanita!.Activate();
+                // Minimizada (Alt+M, el botón de la ventana): regresa como estaba.
+                if (_ventanita!.WindowState == WindowState.Minimized)
+                    _ventanita.WindowState = WindowState.Normal;
+                _ventanita.Activate();
                 break;
             default:
                 Empezar();
@@ -316,12 +325,32 @@ internal sealed class JuntarImagenesDeWindows : IJuntarImagenes, IDisposable
             servicios.AddSingleton(_registro);
             servicios.AddScoped<ModuloJuntar>();
         });
-        _ventanita.Closed += (_, _) =>
+        var esta = _ventanita;
+        // Minimizada sigue viva con todo lo que se movió en ella; el contador queda a la vista para regresar con un clic.
+        esta.StateChanged += (_, _) =>
         {
-            _ventanita = null;
+            if (_ventanita != esta)
+                return;
+            if (esta.WindowState == WindowState.Minimized)
+            {
+                var n = _junta.Imagenes.Count;
+                Contador().Mostrar(ContadorDeImagenes.Color.Azul, $"{Cuantas(n)} {(n == 1 ? "espera" : "esperan")} en Juntar",
+                    $"Clic aquí o {HerramientasDelPanel.Atajo} para volver");
+                Contador().AlVencerse = null;
+            }
+            else
+                Contador().Esconder();
+        };
+        esta.Closed += (_, _) =>
+        {
+            if (_ventanita == esta)
+                _ventanita = null;
+            // Cerrada desde la barra de tareas estando minimizada: el contador ya no tiene a dónde regresar.
+            if (esta.WindowState == WindowState.Minimized)
+                Contador().Esconder();
             _junta.Dejar(DateTimeOffset.Now);
         };
-        _ventanita.Show();
+        esta.Show();
     }
 
     /// <summary>
