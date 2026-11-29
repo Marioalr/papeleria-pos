@@ -230,6 +230,90 @@ public sealed class RegistroImpresiones(DbContext db, IPosParaImpresiones pos)
         return Math.Min(Centavos(precio), t.PrecioCentavos);
     }
 
+    // ── El papel de una impresión (2026-11-29) ───────────────────────────────
+
+    /// <summary>Los papeles de la lista de la sucursal, para elegir el de una impresión en F2.</summary>
+    public async Task<List<PapelParaElegirDto>> PapelesAsync(Guid sucursalId, CancellationToken ct = default)
+    {
+        var costos = await CostosAsync(sucursalId, ct);
+        var porOmision = costos.DefaultPaperRow;
+        return [.. costos.Papers.Select(p => new PapelParaElegirDto(p.Size.ToString(), p.Group, $"{p.Size} · {p.Group}", ReferenceEquals(p, porOmision)))];
+    }
+
+    /// <summary>
+    /// Cambia el papel de una impresión por cobrar (el dueño, 2026-11-29: «si detectó cartulina pero no fue así, rápidamente elijo el papel
+    /// correcto»): se vuelve a calcular con ese papel (su precio por hoja, su margen y la tinta de ese tipo), con la tinta que se midió de cada
+    /// página y los costos de su impresora. Las copias y las tarjetas del contador, con su tinta estimada. No se cambia lo cotizado, lo de «solo
+    /// lo que salió» ni lo de un trámite.
+    /// </summary>
+    public async Task<TrabajoImpresion> CambiarPapelAsync(Guid trabajoId, SolicitudPapelImpresion s, CancellationToken ct = default)
+    {
+        var trabajo = await Trabajos.FindAsync([trabajoId], ct) ?? throw new InvalidOperationException("La impresión no existe.");
+        if (trabajo.Cobro != EstadoCobroImpresion.PorCobrar)
+            throw new InvalidOperationException($"«{trabajo.Documento}» ya no está por cobrar.");
+        if (trabajo.CotizacionId is not null)
+            throw new InvalidOperationException("Se cotizó antes de imprimirla: se cobra lo cotizado o lo que salió, con su papel.");
+        if (trabajo.PrecioCompletoCentavos is not null)
+            throw new InvalidOperationException("Ya se cobra solo lo que salió: márcala de nuevo desde el principio si el papel era otro.");
+        // Con un servicio marcado, su precio es lo que se cobró por el servicio: cambiar el papel lo borraría (al juntar con el #242).
+        if (trabajo.ServicioId is not null)
+            throw new InvalidOperationException(TrabajoImpresion.ConServicio);
+        var impresoras = new ServicioImpresora(db, pos);
+        var impresora = trabajo.ImpresoraId is { } id ? await impresoras.PorIdAsync(id, ct) : null;
+        var costos = impresora is null ? await CostosAsync(trabajo.SucursalId, ct) : await impresoras.CostosAsync(impresora, ct: ct);
+        var papel = costos.Papers.FirstOrDefault(p => p.Size.ToString() == s.Tamano && p.Group == s.Grupo)
+            ?? throw new ArgumentException($"No hay papel {s.Tamano} «{s.Grupo}» en la Configuración.");
+        var media = costos.MediaOfGroup(papel.Group) ?? throw new ArgumentException($"No hay un tipo de papel del grupo «{papel.Group}».");
+        var (ancho, alto, nombre) = QuoteCalculator.Dimensions(papel.Size);
+        JobAnalysis analisis;
+        if (trabajo.Tipo == TipoTrabajoImpresion.Impresion && LeerDetalle(trabajo.DetalleJson) is { } detalle)
+            analisis = Analisis(detalle.Ajustes with { TipoPapel = media.Key, Tamano = nombre, AnchoMm = ancho, AltoMm = alto }, detalle.Paginas, trabajo.Medido,
+                trabajo.Nota);
+        else
+        {
+            // Lo estimado (copias, tarjetas del contador): sus caras, B/N y a color, con 5 % de tinta por cara.
+            var area = Area(ancho, alto);
+            var caras = Math.Max(1, trabajo.Caras);
+            var color = Math.Clamp(trabajo.CarasColor, 0, caras);
+            var paginas = Enumerable.Repeat(PageCoverage.Estimated(area, false, new AnalysisOptions().FallbackCoverage), caras - color)
+                .Concat(Enumerable.Repeat(PageCoverage.Estimated(area, true, new AnalysisOptions().FallbackCoverage), color)).ToList();
+            analisis = new JobAnalysis(new JobSettings
+            {
+                Color = color > 0, Duplex = trabajo.Duplex, MediaType = media.Key, MediaWidthMm = ancho, MediaHeightMm = alto, MediaSizeName = nombre,
+            }, paginas, AnalysisLevel.Estimated, null, null, TimeSpan.Zero);
+        }
+        var costo = CostCalculator.Calculate(analisis, costos);
+        var antes = $"{trabajo.Tamano} · {trabajo.TipoPapel}";
+        (trabajo.Tamano, trabajo.TipoPapel, trabajo.Hojas) = (costo.PaperSize.ToString(), costo.MediaName, costo.Sheets);
+        trabajo.CostoTintaCentavos = Centavos(costo.InkCost);
+        trabajo.CostoPapelCentavos = Centavos(costo.PaperCost);
+        trabajo.CostoOtrosCentavos = Centavos(costo.MaintenanceCost + costo.PowerCost + costo.ExtrasCost + costo.DepreciationCost);
+        trabajo.CostoCentavos = Centavos(costo.Total);
+        (trabajo.TintaC, trabajo.TintaM, trabajo.TintaY, trabajo.TintaK) = (costo.InkC, costo.InkM, costo.InkY, costo.InkK);
+        trabajo.MargenPorcentaje = costo.MarginPercent;
+        trabajo.PrecioCentavos = Centavos(costo.Price);
+        var texto = $"Papel cambiado en F2 (antes: {antes}).";
+        if (trabajo.Nota?.Contains("Papel cambiado en F2") != true)
+            trabajo.Nota = string.IsNullOrWhiteSpace(trabajo.Nota) ? texto : $"{trabajo.Nota} {texto}";
+        await db.SaveChangesAsync(ct);
+        return trabajo;
+    }
+
+    private sealed record DetalleGuardado(AjustesTrabajoDto Ajustes, List<CoberturaPaginaDto> Paginas);
+
+    private static DetalleGuardado? LeerDetalle(string? json)
+    {
+        try
+        {
+            return string.IsNullOrWhiteSpace(json) ? null
+                : JsonSerializer.Deserialize<DetalleGuardado>(json, CostSettings.Json) is { Ajustes: not null, Paginas.Count: > 0 } d ? d : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
     // ── Cotizar y copias ─────────────────────────────────────────────────────
 
     /// <summary>Tamaños que se cotizan y se copian (los del papel que se vende).</summary>

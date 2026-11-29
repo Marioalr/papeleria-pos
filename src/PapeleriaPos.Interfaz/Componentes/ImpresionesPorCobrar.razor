@@ -79,6 +79,32 @@ else if (_servicio is { } paraServicio)
         <button id="imp-servicio-guardar" class="boton principal" disabled="@_ocupado" @onclick="GuardarServicioAsync">Guardar</button>
     </div>
 }
+else if (_papel is { } paraPapel)
+{
+    @* El papel de esta impresión (el dueño, 2026-11-29: «si detectó cartulina pero no fue así, rápidamente elijo el papel correcto»). Se
+       vuelve a calcular su precio con ese papel. Enter guarda, Esc regresa. *@
+    <p id="imp-papel-titulo">El papel de «@paraPapel.Documento»: hoy dice <strong>@paraPapel.Tamano · @(paraPapel.TipoPapel ?? "sin tipo")</strong>
+        (@Formato.Dinero(paraPapel.PrecioCentavos)).</p>
+    <label>Papel
+        <select id="imp-papel-elegir" data-esc data-solo-flechas value="@_papelElegido" @onchange="e => _papelElegido = e.Value?.ToString() ?? string.Empty"
+                @onkeydown="AlTeclearPapelAsync">
+            @foreach (var opcion in _papeles)
+            {
+                <option value="@Clave(opcion)">@opcion.Nombre@(opcion.PorOmision ? " (por omisión)" : "")</option>
+            }
+        </select>
+    </label>
+    <p class="nota">Se vuelve a calcular su precio con ese papel (su precio por hoja, su margen y la tinta de ese tipo).</p>
+    @if (_error is not null)
+    {
+        <p class="error">@_error</p>
+    }
+    <div class="vn-panel-ayuda"><span><kbd>↑</kbd> <kbd>↓</kbd> elegir</span><span><kbd>Enter</kbd> guardar</span><span><kbd>Esc</kbd> regresar</span></div>
+    <div class="acciones">
+        <button id="imp-papel-volver" class="boton" @onclick="CerrarPapelAsync">Volver</button>
+        <button id="imp-papel-guardar" class="boton principal" disabled="@_ocupado" @onclick="GuardarPapelAsync">Cambiar el papel</button>
+    </div>
+}
 else if (_delContador is { } tarjetaDelContador)
 {
     @* Una tarjeta «Copias o celular» (2026-11-08): partirla o corregirla, o «Ya se cobró como copias». *@
@@ -222,7 +248,7 @@ else
                         var tarjeta = t;
                         var clase = "imp-tarjeta" + (Elegida(t) ? " elegida" : "") + (t.DeControlPrint is null ? " de-aqui con-x" : "")
                                     + (SeCobraAqui(t) ? "" : " no-aqui") + (t.EnTicketDe is null ? "" : " en-celular");
-                        <div class="@clase" @key="t.Clave" id="@IdDe(t)" tabindex="0" data-tarjeta @onclick="() => Alternar(tarjeta)"
+                        <div class="@clase" @key="t.Clave" id="@IdDe(t)" tabindex="0" data-tarjeta @onclick="() => Alternar(tarjeta)" @ondblclick="() => DobleClicAsync(tarjeta)"
                              @onkeydown="e => AlTeclearAsync(e, tarjeta)"
                              role="checkbox" aria-checked="@(Elegida(t) ? "true" : "false")" aria-disabled="@(SeCobraAqui(t) ? "false" : "true")"
                              aria-label="@t.Etiqueta">
@@ -372,6 +398,12 @@ else
                                                 Cobrar lo que salió (@Formato.Dinero(parcial))
                                             </button>
                                         }
+                                        @if (paraAcciones is { CotizadoCentavos: null, PrecioCompletoCentavos: null, Servicio: null })
+                                        {
+                                            @* El papel de esta impresión (2026-11-29): también con P en la tarjeta. *@
+                                            <button id="@($"imp-papel-{paraAcciones.Id:N}")" class="boton chico" disabled="@_ocupado" @onclick:stopPropagation="true"
+                                                    title="Elegir el papel correcto (P): se vuelve a calcular su precio" @onclick="() => AbrirPapelAsync(paraAcciones)">Papel</button>
+                                        }
                                         @if (paraAcciones.Tipo == TipoTrabajoImpresion.Contador)
                                         {
                                             <button class="boton chico" disabled="@_ocupado" @onclick:stopPropagation="true"
@@ -446,7 +478,7 @@ else
     }
     @if (_lotes.Count > 0)
     {
-        <div class="vn-panel-ayuda"><span><kbd>↑</kbd> <kbd>↓</kbd> pasar</span><span><kbd>Espacio</kbd> elegir</span><span><kbd>Ctrl+Espacio</kbd> ver en grande</span><span><kbd>S</kbd> servicio</span><span><kbd>Enter</kbd> agregar al ticket</span><span><kbd>Esc</kbd> cerrar</span></div>
+        <div class="vn-panel-ayuda"><span><kbd>↑</kbd> <kbd>↓</kbd> pasar</span><span><kbd>Espacio</kbd> elegir</span><span><kbd>Ctrl+Espacio</kbd> ver en grande</span><span><kbd>S</kbd> servicio</span><span><kbd>P</kbd> papel</span><span><kbd>Enter</kbd> agregar al ticket</span><span><kbd>Esc</kbd> cerrar</span></div>
     }
     <div class="acciones">
         <span class="total-elegido">@CuantasElegidas elegidas · @Formato.Dinero(TotalElegido)</span>
@@ -589,7 +621,7 @@ else
         if (Grande == _grande || _trabajos is null)
             return;
         _grande = Grande;
-        (_noVendida, _delContador, _copias, _servicio) = (null, null, false, null);
+        (_noVendida, _delContador, _copias, _servicio, _papel) = (null, null, false, null, null);
         (_enfocarBusqueda, _yaEnfocada) = (_grande, _grande);
         if (!_grande)
             _buscar = "";
@@ -637,7 +669,7 @@ else
 
     private async Task RevisarAsync()
     {
-        if (_trabajos is null || _noVendida is not null || _copias || _ocupado || _delContador is not null || _servicio is not null)
+        if (_trabajos is null || _noVendida is not null || _copias || _ocupado || _delContador is not null || _servicio is not null || _papel is not null)
             return;
         try
         {
@@ -863,10 +895,30 @@ else
                 && _servicio.Antes is null && _servicioClave != ServiciosReconocidos.Otro.Clave ? "#imp-servicio-tipo" : "#imp-servicio-cobrado");
             return;
         }
-        if (_yaEnfocada || _noVendida is not null || _copias || _servicio is not null || _visibles.Count == 0)
+        if (_enfocarPapel && _papel is not null)
+        {
+            _enfocarPapel = false;
+            await (_modulo ??= new ModuloCaja(Js)).EnfocarAsync("#imp-papel-elegir");
+            return;
+        }
+        if (_yaEnfocada || _noVendida is not null || _copias || _servicio is not null || _papel is not null || _visibles.Count == 0)
             return;
         _yaEnfocada = true;
         await EnfocarAsync(_visibles[0].Trabajos[0]);
+    }
+
+    /// <summary>
+    /// Doble clic en una tarjeta (el dueño, 2026-11-29): la agrega al ticket, con las demás que estén elegidas, como Enter. Sus dos clics ya la
+    /// eligieron y la quitaron: aquí se deja elegida.
+    /// </summary>
+    private async Task DobleClicAsync(Tarjeta t)
+    {
+        if (_ocupado || !SeCobraAqui(t))
+            return;
+        _vistazo = null;
+        if (!Elegida(t))
+            Alternar(t);
+        await AgregarAsync();
     }
 
     /// <summary>↑ ↓ pasan a la de al lado; Espacio la elige o la quita; Enter agrega al ticket (sin nada elegido, esta).</summary>
@@ -902,6 +954,13 @@ else
                 break;
             case "s" or "S" when !e.CtrlKey && !e.AltKey && !e.MetaKey:
                 await AbrirServicioAsync(t);
+                break;
+            case "p" or "P" when !e.CtrlKey && !e.AltKey && !e.MetaKey && t.DelModulo is { CotizadoCentavos: null, PrecioCompletoCentavos: null } deAqui:
+                // Con un servicio marcado, el papel no se cambia: su precio es lo que se cobró por el servicio.
+                if (deAqui.Servicio is not null)
+                    _error = TrabajoImpresion.ConServicio;
+                else
+                    await AbrirPapelAsync(deAqui);
                 break;
             case "Enter":
                 _vistazo = null;
@@ -1152,6 +1211,87 @@ else
             await AgregarAsync();
         else
             await VolverALaTarjetaAsync(primera);
+    }
+
+    // ── El papel de una impresión (2026-11-29) ───────────────────────────────
+
+    private ImpresionPorCobrarDto? _papel;
+    private List<PapelParaElegirDto> _papeles = [];
+    private string _papelElegido = "";
+    private bool _enfocarPapel;
+
+    private static string Clave(PapelParaElegirDto p) => $"{p.Tamano}|{p.Grupo}";
+
+    private async Task AbrirPapelAsync(ImpresionPorCobrarDto impresion)
+    {
+        _error = null;
+        try
+        {
+            _papeles = await Cliente.PapelesDeImpresionAsync(Caja.SucursalId);
+        }
+        catch (ErrorCaja ex)
+        {
+            _error = ex.Message;
+            return;
+        }
+        if (_papeles.Count == 0)
+        {
+            _error = "No hay papeles en la Configuración.";
+            return;
+        }
+        // Empieza en el de su tamaño (el primero de él), o en el papel por omisión.
+        var inicial = _papeles.FirstOrDefault(p => p.Tamano == impresion.Tamano) ?? _papeles.FirstOrDefault(p => p.PorOmision) ?? _papeles[0];
+        (_papel, _papelElegido, _vistazo, _enfocarPapel) = (impresion, Clave(inicial), null, true);
+    }
+
+    private async Task AlTeclearPapelAsync(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape")
+            await CerrarPapelAsync();
+        else if (e.Key == "Enter")
+            await GuardarPapelAsync();
+    }
+
+    private async Task CerrarPapelAsync()
+    {
+        var de = _papel;
+        (_papel, _error) = (null, null);
+        if (de is not null && _visibles.SelectMany(l => l.Trabajos).FirstOrDefault(t => t.DelModulo?.Id == de.Id) is { } tarjeta)
+        {
+            StateHasChanged();
+            await Task.Yield();
+            await EnfocarAsync(tarjeta);
+        }
+    }
+
+    private async Task GuardarPapelAsync()
+    {
+        if (_papel is not { } impresion || _ocupado || _papelElegido.Split('|') is not [var tamano, var grupo])
+            return;
+        _error = null;
+        _ocupado = true;
+        try
+        {
+            await Cliente.CambiarPapelAsync(impresion.Id, new SolicitudPapelImpresion(Sesion.UsuarioId, tamano, grupo));
+            _papel = null;
+            await CargarAsync();
+            // Si ya estaba en el ticket, el ticket se pone al día (su precio cambió).
+            if (EnElTicket.Contains(impresion.Id))
+                await AgregarAsync();
+            else
+            {
+                _papel = impresion;
+                await CerrarPapelAsync();
+            }
+        }
+        catch (ErrorCaja ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _ocupado = false;
+        }
     }
 
     // ── Cobrar solo lo que salió ─────────────────────────────────────────────

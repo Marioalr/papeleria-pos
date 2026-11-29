@@ -3160,6 +3160,13 @@ Decidido por el dueño: **un solo atajo** (`Ctrl+Alt+H`) abre un **panel de herr
 herramienta (J juntar, F quitar fondo, y las que vengan), porque aprenderse un atajo por herramienta no es posible.
 Reemplaza al `Ctrl+Alt+J` de juntar. Siguen abiertas: el atajo, las medidas para documentos y el tono de azul.
 
+### 2026-11-29: el papel por omisión y el de cada impresión
+
+El dueño pidió elegir el papel correcto de cada impresión en F2 (P en la tarjeta: se vuelve a calcular su precio) y un papel por omisión en
+la Configuración, con el que se cobra lo que no dice su papel o trae uno que no está en la lista. También, que «Elegir» el producto de un
+papel ponga el cursor en el cuadro para buscar, y que el doble clic en una tarjeta de F2 la agregue al ticket. [Cómo](impresion.md#el-papel-por-omisión-y-el-de-cada-impresión-2026-11-29). **Por
+revisar** (decidido sin él): que una tarjeta del contador que se encoge con lo que llega tarde vuelva a carta normal.
+
 ### 2026-11-28: las copias del panel, contadas por la impresora
 
 El dueño: «solo la detección de copias, para poder agregarlas al ticket similar a una impresión». La WF-6590 cuenta aparte las caras
