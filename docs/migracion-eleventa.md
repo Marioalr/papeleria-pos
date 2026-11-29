@@ -1372,6 +1372,16 @@ Con `Eleventa:Escribir` y `Eleventa:TurnoPropio` (`TurnoPropioEnEleventa`, tabla
   (visto en la matriz el 2026-11-28: salir de la caja 2 sin cerrar turno y volver a entrar), y el puente deja ahí la hora de inicio
   de su turno al abrirlo. Con su turno abierto, si esa hora es posterior, alguien entró a eleventa en esa caja: no se escribe ni se
   cierra nada y lo cobrado espera («…alguien entró a eleventa ahí…»). No se levanta solo.
+- **Probado en la base real** (matriz, 2026-11-29, con el 1.0.97 y la caja 4): el puente abrió su turno con el primer cobro; con
+  ventas alternadas, el turno del POS y el del eleventa de la principal conservaron cada uno lo suyo; los cobros de la caja 2 («Otra
+  caja») y del celular cayeron en el mismo turno; el ajuste de un conteo del celular quedó como uno hecho a mano, y eleventa vendió
+  ese producto partiendo de la existencia ajustada, sin reiniciarse; el corte Z del POS cerró el turno. En eleventa, las ventas de esa
+  caja se ven como las de cualquier caja suya.
+- **El corte de un turno de aquí que no escribió en el turno del puente no le anota su diferencia.** Ese día se cortó también un
+  turno del POS que venía del modo compartido (del día anterior), y su faltante de $375 quedó como salida en el turno nuevo de
+  eleventa, que cerró con efectivo negativo. Desde entonces, lo que faltó o sobró solo se anota si alguna venta, movimiento o
+  devolución de ese turno llegó a eleventa desde que el puente anotó su turno; si no, queda solo en el corte de aquí. Aun así, el
+  cambio de modo se hace sin turno abierto en el POS.
 - **Lo que se vio al cerrar un turno en eleventa** (matriz, 2026-11-28, turnos 1019 y 1020 de la caja 2): solo `TERMINO_EN` y
   `EFECTIVO_AL_CIERRE` en `TURNOS`, y se borra su ticket abierto; `ID_OPERACION_FIN` queda vacío y `CORTE_OPERACIONES` no cambia.
   Es lo que escribe el puente. Al abrir, eleventa reutiliza el renglón del día de esa caja en `CORTE_OPERACIONES`, pone `INICIO_EN`
