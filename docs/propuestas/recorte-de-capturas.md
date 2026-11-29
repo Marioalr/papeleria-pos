@@ -89,48 +89,61 @@ Por eso conviene que el recorte se pueda deshacer (§2) y que sea fácil apagarl
 
 ---
 
-## 4. Cómo se usaría
+## 4. Cómo se usaría: una herramienta «Capturas»
 
-### Una sola captura: desde el panel, sin ventanita
+**El cambio que pidió el dueño (2026-11-29):** una herramienta propia para capturas, no el recorte dentro de juntar. Quien
+manda capturas casi siempre manda **solo capturas**. Juntar imágenes se queda como está, sin recorte.
+
+«Capturas» es **juntar, con el recorte puesto**: el mismo ir copiando en WhatsApp, el mismo contador y la misma ventanita con
+tamaños, hojas y Word, más lo propio de las capturas. Por dentro reusa `JuntaDeImagenes` y la ventanita de juntar, así que lo
+nuevo es poco.
+
+### El flujo
 
 ```
- En WhatsApp: clic derecho › Copiar          Ctrl+Alt+H
+ En WhatsApp: clic derecho › Copiar (la primera captura)      Ctrl+Alt+H
  ┌ Herramientas ───────────────────────────────────── Esc ┐
  │  EN EL PORTAPAPELES  [miniatura con el recorte en      │
  │                       línea punteada]  Captura 1080×2400│
  │                                                         │
- │  ▸ R  Recortar captura         quita barras y fondo     │
+ │  ▸ C  Capturas de pantalla     junta y recorta solas    │
  │    J  Juntar imágenes para Word                         │
  │    F  Quitar fondo                                      │
  └─────────────────────────────────────────────────────────┘
- R  →  contador: «Captura recortada · pega en Word con Ctrl+V»   →   Ctrl+V en Word
+ C  →  empieza con la que estaba copiada                     contador: «Capturas · 1»
+ Copiar, copiar, copiar…                                     contador: «Capturas · 7» con la última ya recortada
+ Ctrl+Alt+H, Enter  →  la ventanita de capturas  →  Enter copia  →  Ctrl+V en Word
 ```
 
-- El panel ya enseña la miniatura de lo copiado (`HerramientasDeWindows.AbrirElPanel`). Ahora también **dibuja el recorte**
-  encima, así que se ve antes de escoger.
-- Si lo copiado parece captura, **R sale elegida** y basta con Enter. Así queda en `Ctrl+Alt+H`, `Enter`, `Ctrl+V`.
-- No abre ventanita. Copia el RTF con la imagen completa y su recorte, y el PNG recortado.
-- Si salió mal: se corrige en Word (§2).
+- **En el panel:**
+  - Si lo copiado parece captura, **C sale elegida** y la miniatura enseña el recorte punteado. Así se ve qué tan bien
+    va a salir antes de empezar.
+  - **La captura que ya estaba copiada entra como la primera.** No hay que volver a copiarla.
+  - Mientras se juntan capturas, el panel ofrece lo mismo que con juntar: Enter termina y Supr cancela.
+- **Al copiar cada una:** se recorta en segundo plano, como hoy se hacen las miniaturas. El contador enseña la miniatura ya
+  recortada, para ver de reojo si va bien.
+- **Si se copia algo que no parece captura** (una foto de cámara): entra sin recortar y la ventanita lo dice. No se pierde.
 
-### Al juntar: cada captura se recorta al copiarla
+### La ventanita de capturas
 
-- Mientras se junta, cada captura se recorta al llegar, en segundo plano como las miniaturas de hoy. El contador ya enseña la
-  miniatura recortada.
-- En la ventanita de juntar:
-  - las miniaturas recortadas llevan una tijerita ✂;
-  - **`X`** en una miniatura quita o pone su recorte, igual que `F` con el fondo;
-  - **`Espacio`** (verla grande) enseña la captura completa con el recorte punteado;
-  - la casilla **«Recortar capturas» (`Alt+R`)** apaga o prende el recorte de todas.
-- El tamaño (alto, ancho, en hojas, por hoja) se calcula con lo recortado, que es lo que se ve.
-- En Word se corrige igual (§2). Una imagen a la que se le regresa lo recortado crece y puede mover el acomodo, como cuando hoy
-  se agranda una a mano.
+La de juntar (tamaño, hoja, márgenes con nombre, Por hoja, Word), con el título «Capturas» y además:
+- cada miniatura ya va recortada, con una tijerita ✂;
+- **`X`** en una miniatura le quita o le pone el recorte, igual que `F` con el fondo;
+- **`Espacio`** (verla grande) enseña la captura completa con el recorte punteado.
 
-### Lo que se recuerda
+Las capturas son altas y angostas, así que lo de fábrica es **Por hoja**, con 3 por hoja una al lado de la otra. Es por revisar
+con el dueño. Los ajustes se recuerdan aparte de los de juntar (`capturas.json`), para que cada herramienta abra como la dejaron.
 
-- La casilla «Recortar capturas» se recuerda en la caja (en `juntar-imagenes.json`).
-- El panel no tiene ajustes: R es recortar y ya.
+### Una sola captura
 
----
+Con la herramienta, son `Ctrl+Alt+H`, `C`, `Ctrl+Alt+H`, `Enter`, `Enter` y `Ctrl+V` en Word. Si en la tienda resulta que una
+sola llega seguido, se agrega en el panel **«Recortar solo esta» (`Mayús+C`)**: la copia recortada para Word sin ventanita.
+Queda para después, por si hace falta.
+
+### Corregir
+
+- **En la ventanita, antes de copiar:** `X` por cada captura.
+- **En Word, ya pegada:** Recortar o Restablecer imagen, porque la imagen completa va dentro (§2).
 
 ## 5. Cuidados
 
@@ -141,7 +154,7 @@ Por eso conviene que el recorte se pueda deshacer (§2) y que sea fácil apagarl
   «captura de 1080×2400: barras y fondo», sin la imagen.
 - **Imágenes sin achicar.** Se recorta, pero no se cambia la resolución ni el formato (memoria del dueño). Dentro del RTF va
   la imagen tal como llegó.
-- **Solo teclado.** R, X, Espacio, `Alt+R`; nada pide el mouse. En Word, «Recortar» y «Restablecer imagen» sí se usan con el
+- **Solo teclado.** C, X, Espacio; nada pide el mouse. En Word, «Recortar» y «Restablecer imagen» sí se usan con el
   mouse, como hoy.
 
 ---
@@ -151,13 +164,15 @@ Por eso conviene que el recorte se pueda deshacer (§2) y que sea fácil apagarl
 1. **El detector y el recorte en el RTF.**
    - `RecorteDeCaptura` en Nucleo: el cálculo, con pruebas de capturas sintéticas como las del prototipo.
    - `\piccrop*` en `DocumentoParaWord`.
-   - R en el panel, con el recorte dibujado en la miniatura.
    - Antes de empezar, confirmar en la tienda la prueba de Word (§2).
-2. **Dentro de juntar:** el recorte al llegar, la ✂, `X`, `Espacio` con el recorte punteado y la casilla `Alt+R`.
-3. **Si hace falta, después:** mover una orilla con el teclado en la vista grande. Se haría solo si en la tienda resulta que
-   corregir en Word estorba.
-
----
+2. **La herramienta «Capturas»:**
+   - C en el panel, con el recorte dibujado en la miniatura;
+   - juntar con recorte y la primera ya copiada;
+   - la ventanita con ✂, `X` y `Espacio`;
+   - sus propios ajustes.
+3. **Si hace falta, después:**
+   - «Recortar solo esta» (`Mayús+C`);
+   - mover una orilla con el teclado en la vista grande, si corregir en Word estorba.
 
 ## 7. Por comprobar en la tienda (sábado o domingo)
 
@@ -171,5 +186,5 @@ Por eso conviene que el recorte se pueda deshacer (§2) y que sea fácil apagarl
 
 - **En un chat se deja el mensaje, no la conversación.** Si casi siempre se quiere el chat completo, se apaga el paso 3 cuando
   hay encabezado de WhatsApp.
-- **Recortar viene prendido** al juntar, porque se corrige fácil. Si sale mal seguido, se deja apagado de fábrica.
-- **R es la letra:** «recortar» y está libre en el panel.
+- **C es la letra** («capturas»). Está libre en el panel; R ya gira dentro de las ventanitas.
+- **De fábrica, 3 por hoja.** En carta con márgenes normales caben 3 capturas de pie, de unos 5 cm de ancho cada una.
