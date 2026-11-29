@@ -60,6 +60,13 @@ public static class RevisionEnVivo
                 lineas.Add($"· Eleventa recalculó PORCENTAJE_GANANCIA del producto {string.Join(", ", recalculados)}: lo hace a veces su ventana «Ajustar»; "
                     + "es esperado y el POS no lo escribe.");
             }
+            // Cada entrada a eleventa cambia CAJAS.ULTIMO_INGRESO y un renglón de CONFIGURACION (visto en la tienda el 2026-11-28 y el
+            // 29): si en ese rato alguien entró a eleventa, no es del cierre ni del ajuste.
+            if (otras.Contains("CONFIGURACION") && f.Cambiados("CAJAS").Any(c => c.Antes["ULTIMO_INGRESO"] != c.Despues["ULTIMO_INGRESO"]))
+            {
+                otras.Remove("CONFIGURACION");
+                lineas.Add("· En el mismo rato alguien entró a eleventa (cambió CAJAS.ULTIMO_INGRESO y, con él, CONFIGURACION): es esperado y el POS no lo escribe.");
+            }
             if (otras.Count > 0)
                 lineas.Add($"✗ Eleventa también tocó {string.Join(", ", otras)}, que {(deLaCaja ? "la caja 2" : "el POS")} no escribe: hay que ver qué es.");
         }
