@@ -300,6 +300,7 @@ app.MapearApiCobroDelCelular();
 app.MapearApiImpresionesDelCelular();
 app.MapearApiImpresionDelCelular();
 app.MapearApiTelegram();
+app.MapearApiAvisos();
 app.MapGroup("/api").ConErrores().SoloSuCaja().MapearApiImpresiones();
 app.MapearApiRed();
 app.MapearApiDescuentos();

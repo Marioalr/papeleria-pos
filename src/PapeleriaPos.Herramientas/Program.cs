@@ -26,6 +26,7 @@ return args switch
     ["sincronizar-eleventa", .. var resto] => await SincronizarEleventaAsync(resto),
     ["observar-eleventa", .. var resto] => await ObservarEleventaAsync(resto),
     ["probar-envio-eleventa", .. var resto] => await ProbarEnvioEleventaAsync(resto),
+    ["cerrar-turno-eleventa", .. var resto] => await CerrarTurnoEleventaAsync(resto),
     ["pin-usuario", .. var resto] => await PinUsuarioAsync(resto),
     ["preparar-caja", .. var resto] => await PrepararCajaAsync(resto),
     ["importar-control-print", .. var resto] => await ImportarControlPrintAsync(resto),
@@ -104,6 +105,13 @@ static int Ayuda()
               lleva su signo (12:-3 le quita 3 al producto 12; 12:0.5 le suma medio) y nunca es el total. Se puede
               repetir. --hora fija la hora del ajuste, que es su marca: repetir el mismo ajuste con la misma hora no
               lo escribe otra vez.
+
+          cerrar-turno-eleventa --servidor <PC> --ruta <C:\...\PDVDATA.FDB> [--puerto 3050] --usuario <usuario> --caja <ID>
+              Para el turno propio de la caja nueva (Eleventa:TurnoPropio): cierra el turno que quedó abierto en una caja de
+              eleventa que nadie usa, que es la que se le da a la caja nueva. Enseña el turno (cuándo se abrió, de quién,
+              cuántas ventas tiene), pide escribir «CERRAR <ID>» y lo cierra como lo cierra eleventa, sin diferencia. Se
+              niega si a esa caja entraron hoy en eleventa (puede estar abierto ahí). La clave de Firebird se pide al
+              correrlo (o va en la variable ELEVENTA_CLAVE), nunca en la línea. Antes, un respaldo de eleventa.
 
           sincronizar-eleventa --base pos.db [--simular]
                                (--fdb PDVDATA.FDB [--firebird32 <carpeta>] [--firebird64 <carpeta>]
@@ -632,6 +640,64 @@ static async Task<int> ObservarEleventaAsync(string[] args)
         var nombre = $"{HoraMexico.ALocal(actual.TomadaUtc):yyyy-MM-dd HH-mm-ss} {numero:00}{(nota.Length > 0 ? " " + string.Concat(nota.Where(c => !Path.GetInvalidFileNameChars().Contains(c))) : "")}.txt";
         await File.WriteAllTextAsync(Path.Combine(carpeta, nombre), $"{nota}\n{HoraMexico.ALocal(anterior.TomadaUtc):HH:mm:ss} → {HoraMexico.ALocal(actual.TomadaUtc):HH:mm:ss}\n\n{diferencia}");
         anterior = actual;
+    }
+}
+
+static async Task<int> CerrarTurnoEleventaAsync(string[] args)
+{
+    if (Opcion(args, "--servidor") is not { } servidor || Opcion(args, "--ruta") is not { } ruta || Opcion(args, "--usuario") is not { } usuario
+        || !int.TryParse(Opcion(args, "--caja"), NumberStyles.None, CultureInfo.InvariantCulture, out var caja))
+    {
+        Console.Error.WriteLine("Indica --servidor, --ruta y --usuario del Firebird de eleventa, y --caja (el ID de la caja en eleventa).");
+        return 1;
+    }
+    if ((Environment.GetEnvironmentVariable("ELEVENTA_CLAVE") is { Length: > 0 } variable ? variable : PedirClave()) is not { } clave)
+    {
+        Console.Error.WriteLine("Falta la clave del Firebird de eleventa.");
+        return 1;
+    }
+    var destino = new ServidorEleventa(servidor, ruta, usuario, clave, int.Parse(Opcion(args, "--puerto") ?? "3050", CultureInfo.InvariantCulture));
+    try
+    {
+        await using var conexion = new FirebirdSql.Data.FirebirdClient.FbConnection(destino.Cadena());
+        await conexion.OpenAsync();
+        var visto = await TurnoViejoDeEleventa.VerAsync(conexion, caja);
+        if (visto is { TurnoId: { } turno })
+        {
+            Console.WriteLine($"Caja {visto.CajaId} («{visto.Caja}») de eleventa en {destino}");
+            Console.WriteLine($"  Última vez que entraron a ella en eleventa: {(visto.UltimoIngreso is { } ingreso ? ingreso.ToString("dd/MM/yyyy HH:mm") : "nunca")}");
+            Console.WriteLine($"  Turno abierto: el {turno}, desde el {visto.Inicio:dd/MM/yyyy HH:mm}, de {visto.Cajero ?? "—"}");
+            Console.WriteLine($"  Ventas en ese turno: {visto.Ventas} ({visto.Vendido:C})");
+            if (visto.ArticulosSinCobrar > 0)
+                Console.WriteLine($"  Tiene {visto.ArticulosSinCobrar} {(visto.ArticulosSinCobrar == 1 ? "artículo escaneado" : "artículos escaneados")} sin cobrar: se borran al cerrar.");
+        }
+        if (TurnoViejoDeEleventa.PorQueNo(visto, caja, DateTime.Now) is { } porque)
+        {
+            Console.Error.WriteLine(porque);
+            return 1;
+        }
+        var confirmacion = TurnoViejoDeEleventa.Confirmacion(caja);
+        Console.WriteLine();
+        Console.WriteLine("Se va a cerrar ese turno en eleventa, como lo cierra su corte y sin diferencia. No se deshace.");
+        Console.Write($"Para cerrarlo escribe {confirmacion} y Enter (cualquier otra cosa lo deja como está): ");
+        if (Console.ReadLine()?.Trim() != confirmacion)
+        {
+            Console.WriteLine("No se cerró nada.");
+            return 1;
+        }
+        var cierre = await TurnoViejoDeEleventa.CerrarAsync(conexion, visto!, DateTime.Now);
+        Console.WriteLine(cierre.TurnoId is { } cerrado ? $"Listo: el turno {cerrado} de la caja {caja} quedó cerrado en eleventa." : "Ya no había turno abierto: no se cerró nada.");
+        return 0;
+    }
+    catch (System.Data.Common.DbException ex)
+    {
+        Console.Error.WriteLine(LectorEleventa.ExplicarEnConsola(ex, destino));
+        return 1;
+    }
+    catch (InvalidOperationException ex)
+    {
+        Console.Error.WriteLine(ex.Message);
+        return 1;
     }
 }
 

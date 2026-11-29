@@ -51,6 +51,46 @@ public sealed class F2GrandeTests(ServicioConVariasImpresoras servicio) : IClass
     }
 
     [Fact]
+    public async Task Agrandar_con_el_motivo_abierto_agranda_la_lista_y_no_el_motivo()
+    {
+        // El dueño (2026-11-28): con la × de una tarjeta se abría el motivo de «No vendida», y «Agrandar» agrandaba el motivo.
+        var (http, caja, _, _) = await ApiDeImpresoras.AbrirAsync(servicio.Fabrica);
+        var trabajo = ApiDeImpresoras.Trabajo(caja, "Se arrepintió.pdf", 1, DateTime.UtcNow, null);
+        await ApiDeImpresoras.Leer<object>(await http.PostAsJsonAsync("api/impresiones", trabajo));
+
+        var (_, servicios, cliente) = Caja(caja);
+        await using var _s = servicios;
+        var sesion = await cliente.EntrarAsync("cajero", "1111");
+        await using var p = new PantallaSinNavegador(servicios);
+        var f2 = await p.AbrirAsync<ImpresionesPorCobrar>(new() { [nameof(ImpresionesPorCobrar.Caja)] = caja, [nameof(ImpresionesPorCobrar.Sesion)] = sesion });
+        await p.EsperarAsync(t => t.Contains("Se arrepintió.pdf"), "la tarjeta");
+        await p.OprimirAsync(await p.PorIdAsync($"no-vendida-{trabajo.Id:N}"));
+        Assert.Contains("Marcar como no vendida", PantallaSinNavegador.Limpio(await p.TextoAsync()));
+
+        // «Agrandar» (lo que hace la venta: le cambia Grande).
+        Task Grande(bool grande) => p.Dispatcher.InvokeAsync(() => f2.SetParametersAsync(Microsoft.AspNetCore.Components.ParameterView.FromDictionary(
+            new Dictionary<string, object?>
+            {
+                [nameof(ImpresionesPorCobrar.Caja)] = caja, [nameof(ImpresionesPorCobrar.Sesion)] = sesion, [nameof(ImpresionesPorCobrar.Grande)] = grande,
+            })));
+        await Grande(true);
+        await p.EsperarElementoAsync("imp-buscar");
+        var texto = PantallaSinNavegador.Limpio(await p.TextoAsync());
+        Assert.DoesNotContain("Marcar como no vendida", texto);
+        Assert.Contains("Se arrepintió.pdf", texto);
+        // La tarjeta sigue por cobrar: el motivo se dejó sin marcar.
+        Assert.Contains(await cliente.ImpresionesPorCobrarAsync(caja.SucursalId, sesion.UsuarioId), t => t.Id == trabajo.Id);
+
+        // Y al reducir, con el motivo abierto otra vez: la lista de siempre.
+        await p.OprimirAsync(await p.PorIdAsync($"no-vendida-{trabajo.Id:N}"));
+        Assert.Contains("Marcar como no vendida", PantallaSinNavegador.Limpio(await p.TextoAsync()));
+        await Grande(false);
+        await p.EsperarAsync(t => t.Contains("Se arrepintió.pdf") && !t.Contains("Marcar como no vendida"), "la lista de siempre");
+        Assert.DoesNotContain((await p.LeerAsync()).Elementos, e => e.Id == "imp-buscar");
+        Assert.Empty(p.Errores);
+    }
+
+    [Fact]
     public async Task La_vista_grande_trae_todas_y_busca_sin_acentos()
     {
         var (http, caja, _, _) = await ApiDeImpresoras.AbrirAsync(servicio.Fabrica);

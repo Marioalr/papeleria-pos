@@ -3095,6 +3095,74 @@ y [celular-como-caja](celular-como-caja.md#con-mandar-los-conteos-a-eleventa-el-
 | Probado | La suite con el Firebird de prueba, de punta a punta; y contra una copia de una base real en la PC de desarrollo (20 productos, todo en ✓ con `observar-eleventa`) | Hecho |
 | Sin probar | En la tienda, contra la copia de ensayo y con el eleventa abierto (entrega 4); la red caída a media bandeja con ajustes | Por probar |
 
+### 2026-11-28: juntar imágenes para Word
+
+El dueño pidió una herramienta **dentro del POS** (nada de scripts sueltos) para el trabajo de recibir decenas de imágenes
+por WhatsApp y acomodarlas en Word. [Propuesta](propuestas/juntar-imagenes.md), [interfaz](propuestas/juntar-imagenes-interfaz.md)
+y [maqueta](propuestas/juntar-imagenes-maqueta.html). En corto: `Ctrl+Alt+J` en cualquier programa empieza a juntar, cada
+imagen que se copie en la app de WhatsApp entra sola, `Ctrl+Alt+J` otra vez abre una ventanita con el tamaño (alto, ancho
+o «en N hojas») y `Enter` deja todas en el portapapeles para pegarlas en Word ya con su tamaño.
+
+Decidido por el dueño: el flujo con Word (no imprimir desde el POS, que queda para después); las imágenes van **tal como
+llegaron**, sin achicar ni recomprimir; el contador arriba a la derecha, sin sonido; la ventanita se cierra sola al
+copiar; en las cajas se usa la app oficial de WhatsApp para Windows. Siguen abiertas las preguntas del final de la
+propuesta (el alto más común, el Word de cada PC, los márgenes, las líneas de corte, el atajo).
+
+### 2026-11-28: quitar el fondo de fotos y panel de herramientas
+
+Segundo módulo de imágenes, pedido por el dueño: quitar el fondo de fotos de personas (casi siempre selfies que llegan
+por WhatsApp) para documentos, con el mismo flujo de copiar en WhatsApp y pegar en Word.
+[Propuesta](propuestas/quitar-fondo.md), [interfaz](propuestas/quitar-fondo-interfaz.md) y
+[maqueta](propuestas/quitar-fondo-maqueta.html). Todo corre en la caja, sin internet, con el modelo MODNet (Apache 2.0,
+26 MB) en ONNX Runtime; RMBG de BRIA se descartó por su licencia no comercial.
+
+Decidido por el dueño: **un solo atajo** (`Ctrl+Alt+H`) abre un **panel de herramientas** con una letra visible por
+herramienta (J juntar, F quitar fondo, y las que vengan), porque aprenderse un atajo por herramienta no es posible.
+Reemplaza al `Ctrl+Alt+J` de juntar. Siguen abiertas: el atajo, las medidas para documentos y el tono de azul.
+
+### 2026-11-28: el «!» de los avisos y las hojas en la charola
+
+El primer encargo de esta vuelta del módulo de impresión: un «!» arriba de la caja con los avisos de cada módulo (un registro genérico,
+porque Telegram está en pausa) y su primer aviso, las hojas que se acaban. Lo encontrado y cómo quedó: [las hojas en la
+charola](impresion.md#las-hojas-en-la-charola) y [los avisos de arriba](impresion.md#los-avisos-de-arriba-de-la-caja). Lo marcado «por
+revisar» se decidió sin el dueño.
+
+| Qué | Qué quedó | Estado |
+|---|---|---|
+| El registro de avisos | Del POS (`IAvisos`, `RegistroAvisos`, la tabla `Avisos`): cada módulo pone y quita los suyos por clave, con de quién es, el nivel, el texto, desde cuándo y su acción. No viaja a la copia de las cajas | Hecho |
+| El «!» | Entre «Configuración» y el punto verde. Atenuado y sin cuenta sin nada que atender; ámbar con cuenta; rojo con algo urgente. Encima, clic o **Alt+A**; ↑ ↓ Inicio Fin, Enter, Esc y Tab | Hecho; el atajo (Alt+A) y cómo se ve sin avisos: por revisar |
+| ¿La impresora dice cuántas hojas le quedan? | No, por lo que se sabe: Control Print nunca lo leyó (2,581 lecturas sin nada del papel) y las Epson de inyección solo saben si hay. Se lee igual (Printer-MIB y el «sin papel» del ST2) y se usa si lo dice | Por verificar en la tienda, con las acciones «sin papel» del antes y después |
+| El cálculo | Se anota cada llenado desde el «!» (hojas o «La llené», charola y tamaño); se restan las hojas de lo que sale de esa charola; se avisa con lo que se imprime a esas horas: las próximas 2 h, o hasta el final de la hora pico si empieza en menos de 3 h; urgente si no alcanza para media hora o dice «sin papel» | Hecho; los umbrales: por revisar |
+| Las charolas | WF-6590: charola de 500 y alimentador trasero de 80 (de inicio, con oficio); L5590: bandeja de 100. A cada charola van los trabajos del tamaño de su último llenado | Hecho; las opcionales de 500 no están: por revisar si la tienda las tiene |
+| En la base | Una migración (`AvisosYPapel`): `Avisos` y `LlenadosPapel` | Hecho |
+| «Cotizar» en F2 | El dueño (2026-11-28) no lo encontraba (solo estaba en Ctrl+Q y en «/»): un botón «Cotizar» arriba de F2, que abre el mismo selector del PDF; se llega con Tab | Hecho |
+| «Agrandar» con el motivo abierto | Con la × de una tarjeta abierta (el motivo de «No vendida»), «Agrandar» agrandaba el motivo: ahora regresa a la lista y agranda la lista (también con las copias o una tarjeta del contador abiertas, y al reducir). El motivo se deja sin marcar | Hecho |
+| La calibración a mano | El dueño (2026-11-28: «solo a mano», sin archivo): en Configuración › Impresoras e impresiones, «Escribir a mano» en la calibración de cada impresora: la corrección del negro, cian, magenta y amarillo (de 0.2 a 6, como la calibración confiable) y las caras por caja de mantenimiento. Enter de campo en campo y guarda en el último, Esc cancela; solo con «Configurar la impresora», a la bitácora. Con Control Print, la 1 se sigue calibrando allá. Para la WF-6590 que leía Control Print, lo que midió (datos del 2026-11-20): negro 0.529, cian 3.995, magenta 3.108, amarillo 1.684, caja 35,878 caras | Hecho; escribirla en la tienda: del dueño |
+| Sin probar | En Windows y en la tienda: la ventana de la caja con Alt+A, el selector del PDF desde «Cotizar», y lo que dicen de verdad las tres impresoras sin papel | Por probar |
+
+### 2026-11-28: el turno propio del POS en eleventa
+
+Lo que se vio en la tienda con la base real: eleventa escribe los acumulados de su turno desde su memoria, así que cada venta suya
+borra del corte lo que el POS sumó en el mismo turno. Decisión del dueño: el POS escribe en su propia caja de eleventa, en un turno
+que abre y cierra el puente, y su corte se hace en el POS. Con `Eleventa:TurnoPropio`, apagado por omisión. El detalle:
+[migracion-eleventa](migracion-eleventa.md#el-turno-propio-2026-11-28); cómo prenderlo: [guía](pruebas-en-tienda.md#el-turno-propio-del-pos-en-eleventa).
+Lo marcado «por revisar» se decidió sin el dueño.
+
+| Qué | Qué quedó | Estado |
+|---|---|---|
+| La opción | `Eleventa:TurnoPropio`. Apagada, todo como antes (el turno compartido y el corte en eleventa) | Hecho |
+| Una caja y un turno para todo el POS | Todas las cajas del servicio escriben como `Eleventa:Caja`, en el turno del puente; `Eleventa:Cajas` no se usa (se avisa). El fondo del turno de eleventa es el del turno del POS que lo abre | Hecho; el fondo de las demás cajas no va a eleventa: por revisar |
+| La guarda | Solo se escribe en el turno que abrió el puente (anotado en la base del POS: su hora antes de abrirlo, su número después). Con un turno ajeno abierto en esa caja, o en una caja a la que eleventa entró en los últimos 7 días, no se escribe y lo cobrado espera | Hecho; los 7 días: por revisar |
+| Eleventa abierto en la caja del POS | Cada entrada a eleventa cambia `CAJAS.ULTIMO_INGRESO` aunque el turno siga abierto (visto en la matriz el 2026-11-28, caja 2). Con el turno del puente abierto, si esa hora ya no es la que dejó el puente al abrirlo, no se escribe ni se cierra nada y lo cobrado espera («…alguien entró a eleventa ahí…») | Hecho; no se levanta solo: se cierra eleventa ahí y se cambia de caja o se apaga `TurnoPropio`. Por revisar |
+| El corte | El corte Z de cada caja, aquí. Anota en eleventa lo que faltó o sobró y cierra el turno de eleventa cuando ya no queda ningún turno del POS abierto ni nada por mandar. Aviso en el chip si lleva más de 36 horas abierto | Hecho; las 36 horas: por revisar |
+| El celular | No tiene turno en el servicio (lo que cobra entra en el de una caja): no retiene el turno de eleventa, y después del corte el servicio le contesta 409 `sin-turno`, como siempre. No se programó «cerrar el turno del celular desde el POS»: no hay turno que cerrar | Por revisar con el dueño (él habla de un turno del celular) |
+| La caja | Separa «solo efectivo» (sigue) de «el corte se hace en eleventa» (ya no): corte, aviso de retiro y cancelar en el mismo turno, como siempre; también sin conexión. Una caja de antes sigue sin ofrecer el corte | Hecho |
+| Devolver y cancelar | Aquí, solo lo del turno de eleventa que sigue abierto (el del puente); lo anterior, en eleventa. El corte del día se cierra aquí | Decidido por lo más seguro; por revisar |
+| El turno viejo de la caja elegida | `cerrar-turno-eleventa` en las herramientas: lo enseña, pide escribir «CERRAR n» y lo cierra; se niega si a esa caja entraron hoy | Hecho |
+| El cambio de un modo al otro | Sin turno abierto en el POS y sin pendientes. Un turno del POS que venía del modo compartido sigue con su adopción anotada y ese día se ve como «del piloto» en el corte del día | Por revisar |
+| En la base | Una migración: la tabla `TurnosPropiosDeEleventa` | Hecho |
+| Sin probar | En la tienda, contra la base real y con eleventa abierto en la caja 1; qué enseña eleventa de un turno abierto por el puente en una caja sin PC | Por probar |
+
 ### 2026-11-28: las impresiones por cobrar en el celular
 
 Encargo de la app Android (0.5.6, el botón «↖ Impresiones», apagado): el celular lee lo que falta cobrar (sin costos) y lo lleva al cotizar,
@@ -3147,6 +3215,7 @@ Lo que se propuso y el dueño dejó para después. Se retoma cuando toque, sin v
 | **Los errores crudos que quedan:** `ConfigurarCaja` (dar de alta y crear la tienda), `PantallaCaja` al arrancar, `Cotizar` al leer el PDF y los respaldos del servicio (`TareasDeFondo`, `RestauracionDeRespaldos`) todavía enseñan el mensaje de Windows | Los ve quien instala o administra, y ahí el motivo ayuda; los de la cajera ya están (auditoría, 2026-11-06) | Pospuesto |
 | **Juntar los colores repetidos de `caja.css` en un solo bloque** | Es mantenimiento, y sin ver la pantalla no conviene mover la cascada (auditoría, 2026-11-06) | Pospuesto |
 | **Que el agente de Control Print feche con la hora de envío y no suba lo de más de un día** | Lo que ya había salido cuando el agente lo vio por primera vez (se imprimió con la caja cerrada) va con la hora en que entró a la cola: queda en su día en F2, en el desglose y contra el contador. Lo de más de un día no se sube, se quita de la cola como lo mandado y deja una línea en el registro de la caja, sin el nombre del documento (`TrabajoDeLaCola`). Lo que el agente vio en la cola antes de salir va como siempre. El paso de la guía queda de respaldo (auditoría, 2026-11-06) | Hecho 2026-11-09, por revisar |
+| **Pasar al «!» lo que hoy avisa por otro lado:** las hojas que faltaron, solo en la caja que imprimió (el aviso ya puede ser de una caja); «Control Print no contesta» y «Cobradas dos veces», y lo del puente con eleventa (su chip), como avisos de su módulo; y los avisos de la tinta, que hoy van a Telegram en pausa | El registro genérico ya está (2026-11-28) y el primero es el papel; mover los demás cambia pantallas que funcionan y sus pruebas, así que se dejó para cuando el dueño vea el «!» en la tienda | Recomendado, sin hacer (2026-11-28) |
 | **Decirle a cada PC qué impresora es cada cola sin editar `caja.json`:** que el instalador (o la Configuración de esa caja) pregunte las colas que imprime y el número de su impresora | Hoy «Agregar una impresora» dice que falta y se escribe `ColasImpresion` a mano en cada PC; lo anotó la revisión de #155 en la pantalla (2026-11-08). Es del instalador, que se arma solo cuando el dueño lo pide | Recomendado, sin hacer |
 | **F2 sin nada elegido se deja con otra tecla, y F2 otra vez agrega el lote más nuevo** | Lo propone la auditoría (2026-11-04) para cobrar más rápido; toca las reglas de los paneles de la venta (`PanelesQueSeDejan`). Con la revisión de #155 F2 ya se usa con el teclado (Enter agrega) | Pospuesto |
 | **«Cobradas dos veces» hasta «Entendido» o hasta devolver la venta,** como la copia tardía de un trámite | Hoy se ve un mes; quedarse hasta que alguien lo vea pide un campo nuevo (auditoría, 2026-11-04) | Pospuesto |

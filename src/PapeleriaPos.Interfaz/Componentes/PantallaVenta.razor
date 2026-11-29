@@ -50,6 +50,8 @@
             }
         </nav>
         <span class="espacio"></span>
+        @* El «!» de los avisos de cada módulo (2026-11-28): entre «Configuración» y el punto verde de la conexión; Alt+A lo abre. *@
+        <AvisosArriba Caja="Caja" Sesion="Sesion" />
         @* Los chips, juntos: si arriba no cabe todo, son lo único que se encoge, en el orden de caja.css (.vn-chips); la caja,
            las pestañas y quien vende siempre se ven completos. *@
         <div class="vn-chips">
@@ -840,6 +842,7 @@
         @* Productos, Inventario, Clientes o Reportes, con lo que se recuerda de cada uno (la búsqueda, el elegido, las etiquetas, el periodo). *@
         <div class="vn-pagina">
             <CascadingValue Name="@PilotoConEleventa.Cascada" Value="_pilotoEleventa">
+                <CascadingValue Name="@PilotoConEleventa.CascadaTurnoPropio" Value="_turnoPropioEleventa">
                 <CascadingValue Name="PermisosDeSesion" Value="PermisosEnCascada">
                     @* Si falla, queda el renglón y F1 regresa a la venta con su ticket; antes se llevaba toda la venta. *@
                     <AlgoFallo @key="_pagina" Parte="esta página">
@@ -864,6 +867,7 @@
                             break;
                     }
                     </AlgoFallo>
+                </CascadingValue>
                 </CascadingValue>
             </CascadingValue>
         </div>
@@ -1021,7 +1025,7 @@
     /// </summary>
     public async Task RevisarElTurnoAsync()
     {
-        if (_seFue || !_pilotoEleventa || _turnoCerrado || _turnoYaNoEs || _contingencia is { EnLinea: false })
+        if (_seFue || !CorteEnEleventa || _turnoCerrado || _turnoYaNoEs || _contingencia is { EnLinea: false })
             return;
         if (!await Cliente.TurnoYaNoEsAsync(Caja.Id, Turno.Id) || _seFue)
             return;
@@ -1546,6 +1550,15 @@
     /// </summary>
     private bool _pilotoEleventa;
 
+    /// <summary>
+    /// En el piloto, la caja lleva en eleventa su propia caja y su propio turno (<c>Eleventa:TurnoPropio</c>, 2026-11-28): el corte se
+    /// hace aquí. Las ventanas lo reciben en cascada (<see cref="PilotoConEleventa.CascadaTurnoPropio"/>).
+    /// </summary>
+    private bool _turnoPropioEleventa;
+
+    /// <summary>El corte de esta caja se hace en eleventa: el piloto de un mismo turno. Lo de solo efectivo va con <see cref="_pilotoEleventa"/>.</summary>
+    private bool CorteEnEleventa => _pilotoEleventa && !_turnoPropioEleventa;
+
     private Contingencia? _contingencia;
 
     private async Task CargarPilotoEleventaAsync()
@@ -1558,7 +1571,8 @@
             _contingencia.Cambio += AlCambiarContingencia;
         try
         {
-            _pilotoEleventa = await Cliente.PilotoEleventaAsync();
+            var (piloto, corteEnEleventa) = await Cliente.PilotoYCorteAsync();
+            (_pilotoEleventa, _turnoPropioEleventa) = (piloto, piloto && !corteEnEleventa);
         }
         catch (ErrorCaja)
         {
@@ -1571,10 +1585,10 @@
     {
         if (_contingencia is not { } contingencia)
             return;
-        if (contingencia.PilotoEleventa != _pilotoEleventa)
+        if (contingencia.PilotoEleventa != _pilotoEleventa || contingencia.TurnoPropioEleventa != _turnoPropioEleventa)
             _ = InvokeAsync(() =>
             {
-                _pilotoEleventa = contingencia.PilotoEleventa;
+                (_pilotoEleventa, _turnoPropioEleventa) = (contingencia.PilotoEleventa, contingencia.TurnoPropioEleventa);
                 StateHasChanged();
             });
         if (_rapidosPorCargar && !_cargandoRapidos && contingencia.EnLinea)
@@ -6653,9 +6667,10 @@
     /// <summary>
     /// El aviso de retiro, si el efectivo llegó al límite. En el piloto con eleventa no sale (se quita al dejarlo): el
     /// cajón es de las dos y el turno de esta caja no se cierra aquí (su corte se hace en eleventa), así que lo esperado
-    /// suma días y no dice cuánto hay; y un retiro iría a eleventa como salida y movería su corte.
+    /// suma días y no dice cuánto hay; y un retiro iría a eleventa como salida y movería su corte. Con turno propio (2026-11-28) sí
+    /// sale: el cajón y el turno son de esta caja, y la salida va a su turno de eleventa.
     /// </summary>
-    private EfectivoCajaDto? Retiro => !_pilotoEleventa && _efectivo is { PideRetiro: true } efectivo ? efectivo : null;
+    private EfectivoCajaDto? Retiro => !CorteEnEleventa && _efectivo is { PideRetiro: true } efectivo ? efectivo : null;
 
     private async Task MovimientoRegistrado(ComprobanteMovimientoDto comprobante)
     {
@@ -6684,7 +6699,7 @@
     private async Task RevisarEfectivoAsync()
     {
         // El piloto con eleventa: sin aviso de retiro (Retiro), y no se calcula lo esperado de un turno que suma días.
-        if (_pilotoEleventa)
+        if (CorteEnEleventa)
         {
             _efectivo = null;
             StateHasChanged();
@@ -6706,6 +6721,7 @@
     /// La ventana abierta. Lo de la venta va como panel a la derecha (VaEnPanel), sin tapar el ticket; lo demás va encima.
     /// </summary>
     private RenderFragment ContenidoDeVentana => @<CascadingValue Name="@PilotoConEleventa.Cascada" Value="_pilotoEleventa">
+    <CascadingValue Name="@PilotoConEleventa.CascadaTurnoPropio" Value="_turnoPropioEleventa">
     @switch (_ventana)
     {
         case Ventanas.AutorizarCredito when _creditoPorAutorizar is { } exceso && Actual.Cliente is { } fiado:
@@ -6782,7 +6798,7 @@
                 @* En el piloto con eleventa, CorteCaja solo dice que el corte se hace en eleventa: aquí no se cierra el turno.
                    Los tickets en espera son de la caja, no del turno (como en el prototipo): el corte no los borra y vuelven en
                    el siguiente turno. Sin base local (el navegador) no se guardan: ahí sí se pierden. *@
-                @if (!_pilotoEleventa && !_turnoCerrado && _tickets.Count(t => t.Venta.Lineas.Count > 0) is var sinCobrar and > 0)
+                @if (!CorteEnEleventa && !_turnoCerrado && _tickets.Count(t => t.Venta.Lineas.Count > 0) is var sinCobrar and > 0)
                 {
                     @if (Cliente.GuardaEspera)
                     {
@@ -6820,7 +6836,7 @@
                         {
                             @* La × de la ventana de Windows solo minimiza: la caja se cierra aquí (2026-11-07). «Minimizar» va arriba. *@
                             <button class="vn-boton" id="salir-cerrar-caja" @onclick="ventanaSalir.Cerrar">Cerrar la caja</button>
-                            <small>@(_pilotoEleventa ? "El corte se hace en eleventa." : "El turno sigue abierto: ciérralo antes, si ya terminó el día.")</small>
+                            <small>@(CorteEnEleventa ? "El corte se hace en eleventa." : "El turno sigue abierto: ciérralo antes, si ya terminó el día.")</small>
                         }
                         <span class="espacio"></span>
                         <button class="vn-boton" id="salir-volver" @onclick="Cerrar">Volver a la venta <kbd>Esc</kbd></button>
@@ -6911,6 +6927,7 @@
             </Ventana>
             break;
     }
+    </CascadingValue>
     </CascadingValue>;
 
     // ── Lo que se señala: el mostrador y la temporada (Ctrl+M, entrega 13) ──

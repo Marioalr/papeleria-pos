@@ -253,6 +253,12 @@ public partial class MainWindow : Window
                 tienda: true);
         var proveedor = servicios.BuildServiceProvider();
         Vista.Services = proveedor;
+        // «Juntar imágenes para Word» (2026-11-28, docs/propuestas/juntar-imagenes.md): Ctrl+Alt+J en cualquier programa. Sus ajustes, junto a
+        // la configuración de la caja.
+        var juntar = new JuntarImagenesDeWindows(registro,
+            prueba is null ? Path.GetDirectoryName(ConfiguracionCaja.BaseLocal)! : ServicioDePrueba.CarpetaDatos(configuracion));
+        SourceInitialized += (_, _) => juntar.Iniciar();
+        Closed += (_, _) => juntar.Dispose();
         var tiempos = proveedor.GetRequiredService<TiemposDeLaCaja>();
         tiempos.Iniciar();
         // Al cerrar la caja, lo de la hora que iba y lo del turno hasta ahora.
@@ -487,7 +493,7 @@ public partial class MainWindow : Window
         Closing += (_, e) =>
         {
             // Si ya se decidió no cerrar (quedaba algo por imprimir), no hace falta recordarlo.
-            if (!e.Cancel && contingencia.PilotoEleventa)
+            if (!e.Cancel && contingencia.CorteEnEleventa)
                 MessageBox.Show(this, PilotoConEleventa.CorteAlCerrar(contingencia.FaltanEnEleventa), Title, MessageBoxButton.OK,
                     contingencia.FaltanEnEleventa > 0 ? MessageBoxImage.Warning : MessageBoxImage.Information);
         };

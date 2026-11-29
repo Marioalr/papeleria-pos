@@ -38,6 +38,16 @@
   // el número que diga el dueño, en "Caja" (arriba) o aquí, con la clave "Principal" (no lleva letra: sus folios salen sin ella). Al mudar la base a otra PC con el instalador, "Cajas" lo
   // escribe el instalador con los números que cada caja tenía en la PC de antes: no se copia a mano.
   //
+  // El turno propio (2026-11-28; docs/pruebas-en-tienda.md, «El turno propio del POS en eleventa»): dentro de "Eleventa",
+  //
+  //   "TurnoPropio": true
+  //
+  // hace que el POS escriba en su propia caja de eleventa ("Caja": una de CAJAS que ninguna PC use; en la matriz, la 4) y en su propio
+  // turno, que abre y cierra él: el corte se hace en el POS (el corte Z), no en eleventa. Todas las cajas del POS escriben como esa
+  // caja, y "Cajas" no se usa (se quita). Sin esto (false, como viene), el POS vende en el turno que eleventa tenga abierto y su corte
+  // se hace en eleventa: así, cada venta de eleventa borra de su corte lo que sumó el POS. Si esa caja trae un turno viejo abierto, se
+  // cierra antes con PapeleriaPos.Herramientas.exe cerrar-turno-eleventa.
+  //
   // El registro del servicio (registros\servicio-AAAA-MM-DD.log, junto a la base) se guarda 30 días; "Registro": { "Dias": 30 }
   // lo cambia.
 }

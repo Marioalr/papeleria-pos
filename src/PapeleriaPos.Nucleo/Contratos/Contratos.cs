@@ -743,7 +743,8 @@ public sealed record BitacoraDto(DateTime FechaLocal, string? Usuario, AccionCon
 /// <param name="VersionCredito">Cambia con cada fiado, abono o cambio de crédito: la caja vuelve a pedir los saldos.</param>
 /// <param name="PilotoEleventa">
 /// El piloto con eleventa: el servicio manda sus ventas a eleventa (<c>Eleventa:Escribir</c>), la caja solo cobra y
-/// devuelve en efectivo y su corte se hace en eleventa (2026-10-12). Solo para convivir con eleventa: se quita al dejarlo.
+/// devuelve en efectivo y su corte se hace en eleventa (2026-10-12), salvo con <paramref name="TurnoPropioEleventa"/>. Solo para
+/// convivir con eleventa: se quita al dejarlo.
 /// </param>
 /// <param name="AvisoBase">
 /// La base contra apagones (entrega 10): el servicio se apagó de golpe y la base no pasó la revisión al arrancar. La caja
@@ -781,10 +782,16 @@ public sealed record BitacoraDto(DateTime FechaLocal, string? Usuario, AccionCon
 /// Esta PC es una caja de eleventa (<c>Eleventa:Caja</c>) y no le manda nada (<c>Eleventa:Escribir</c> apagado, como después del ensayo): lo
 /// que se venda aquí no llega allá (auditoría, 2026-11-04). La franja lo dice y no detiene el cobro. Solo para convivir con eleventa.
 /// </param>
+/// <param name="TurnoPropioEleventa">
+/// Con <see cref="PilotoEleventa"/>: la caja escribe en eleventa en su propia caja y su propio turno (<c>Eleventa:TurnoPropio</c>, 2026-11-28),
+/// así que su corte se hace aquí (el corte Z) y no en eleventa. Lo de solo efectivo sigue con <see cref="PilotoEleventa"/>. Falso en un
+/// servicio de antes: el corte se hace en eleventa, como hasta ahora. Solo para convivir con eleventa: se quita al dejarlo.
+/// </param>
 public sealed record EstadoServicioDto(
     string Servicio, string Version, IReadOnlyList<string> Sucursales, long VersionDatos = 0, bool Prueba = false, long VersionCredito = 0,
     bool PilotoEleventa = false, string? AvisoBase = null, long? VersionExistencias = null, Guid? Base = null, int? FormatoCopia = null,
-    RedDeLaPrincipalDto? Red = null, bool TiendaNueva = false, bool UnaSolaCaja = false, string? AvisoRespaldos = null, string? AvisoEleventa = null);
+    RedDeLaPrincipalDto? Red = null, bool TiendaNueva = false, bool UnaSolaCaja = false, string? AvisoRespaldos = null, string? AvisoEleventa = null,
+    bool TurnoPropioEleventa = false);
 
 /// <summary>Cómo ve la red la caja principal: lo revisa sola cada medio minuto (docs/arquitectura.md, «La red de la matriz»).</summary>
 /// <param name="Internet">Si contesta algo de internet; vacío: todavía no se sabe.</param>

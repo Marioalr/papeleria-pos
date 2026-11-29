@@ -24,6 +24,16 @@ internal sealed class TurnoEnEleventaConfiguracion : IEntityTypeConfiguration<Tu
     }
 }
 
+internal sealed class TurnoPropioDeEleventaConfiguracion : IEntityTypeConfiguration<TurnoPropioDeEleventa>
+{
+    public void Configure(EntityTypeBuilder<TurnoPropioDeEleventa> b)
+    {
+        b.ToTable("TurnosPropiosDeEleventa");
+        // El puente busca el que sigue abierto de su caja de eleventa.
+        b.HasIndex(t => new { t.CajaEleventa, t.CerradoUtc });
+    }
+}
+
 internal sealed class FolioRepetidoEnEleventaConfiguracion : IEntityTypeConfiguration<FolioRepetidoEnEleventa>
 {
     public void Configure(EntityTypeBuilder<FolioRepetidoEnEleventa> b)

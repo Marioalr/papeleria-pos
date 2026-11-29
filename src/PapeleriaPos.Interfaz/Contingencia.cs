@@ -321,6 +321,7 @@ public sealed class Contingencia
         _saldos = LeerAlAbrir<SaldosCreditoDto>("saldos");
         _sinConfirmar = (LeerAlAbrir<Dictionary<Guid, bool>>(ClaveSinConfirmar) ?? []).ToImmutableDictionary();
         PilotoEleventa = LeerAlAbrir<bool?>(ClavePilotoEleventa) ?? false;
+        TurnoPropioEleventa = LeerAlAbrir<bool?>(ClaveTurnoPropioEleventa) ?? false;
         _turnoSinAlta = LeerAlAbrir<TurnoSinDarDeAlta>(ClaveTurnoSinAlta);
         (Pendientes, ConError, UltimoError, ImpresionesPorSubir) = almacen.Contar();
         // La copia trae miles de productos: leerla y armar sus índices ya no detiene la ventana al abrir (entrega 5). Lo que
@@ -688,14 +689,34 @@ public sealed class Contingencia
     /// </summary>
     public bool PilotoEleventa { get; private set; }
 
-    /// <summary>Lo que dijo el servicio del piloto con eleventa; se guarda solo si cambió.</summary>
-    public async Task RecordarPilotoEleventaAsync(bool piloto)
+    private const string ClaveTurnoPropioEleventa = "turno-propio-eleventa";
+
+    /// <summary>
+    /// En el piloto, la caja tiene en eleventa su propia caja y su propio turno (<c>Eleventa:TurnoPropio</c>, 2026-11-28): su corte se
+    /// hace aquí. Se guarda como <see cref="PilotoEleventa"/>, para que sin conexión (también si la caja arranca sin ella) el corte Z se
+    /// siga pudiendo hacer aquí. Falso con un servicio de antes. Solo para convivir con eleventa: se quita al dejarlo.
+    /// </summary>
+    public bool TurnoPropioEleventa { get; private set; }
+
+    /// <summary>
+    /// El corte de esta caja se hace en eleventa (<see cref="PilotoConEleventa.CorteEnEleventa"/>): en el piloto, salvo con turno
+    /// propio. Lo de solo efectivo va con <see cref="PilotoEleventa"/>.
+    /// </summary>
+    public bool CorteEnEleventa => PilotoEleventa && !TurnoPropioEleventa;
+
+    /// <summary>Lo que dijo el servicio del piloto con eleventa (y de si la caja lleva ahí su propio turno); se guarda solo si cambió.</summary>
+    public async Task RecordarPilotoEleventaAsync(bool piloto, bool turnoPropio = false)
     {
-        if (piloto == PilotoEleventa)
+        turnoPropio &= piloto;
+        if (piloto == PilotoEleventa && turnoPropio == TurnoPropioEleventa)
             return;
-        PilotoEleventa = piloto;
+        var (cambioElPiloto, cambioElTurno) = (piloto != PilotoEleventa, turnoPropio != TurnoPropioEleventa);
+        (PilotoEleventa, TurnoPropioEleventa) = (piloto, turnoPropio);
         Cambio?.Invoke();
-        await _almacen.EscribirAsync(l => l.Guardar(ClavePilotoEleventa, piloto), "el piloto con eleventa");
+        if (cambioElPiloto)
+            await _almacen.EscribirAsync(l => l.Guardar(ClavePilotoEleventa, piloto), "el piloto con eleventa");
+        if (cambioElTurno)
+            await _almacen.EscribirAsync(l => l.Guardar(ClaveTurnoPropioEleventa, turnoPropio), "el turno propio en eleventa");
     }
 
     private DateTime Ahora => _reloj.GetUtcNow().UtcDateTime;
@@ -848,7 +869,7 @@ public sealed class Contingencia
             Cambio?.Invoke();
         }
         _redDeLaCaja?.Latido(tardo, _red.Estado, estado?.Red);
-        await RecordarPilotoEleventaAsync(estado?.PilotoEleventa == true);
+        await RecordarPilotoEleventaAsync(estado?.PilotoEleventa == true, estado?.TurnoPropioEleventa == true);
         if (estado?.AvisoBase != AvisoBase)
         {
             AvisoBase = estado?.AvisoBase;
@@ -1009,7 +1030,7 @@ public sealed class Contingencia
             var hora = sinAlta.Turno.AbiertoLocal.ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture);
             return $"Se restauró un respaldo de antes del turno de las {hora}: la caja principal no lo tiene y no lo pudo volver a dar de alta "
                 + $"(«{sinAlta.Porque.TrimEnd('.')}»). "
-                + (PilotoEleventa
+                + (CorteEnEleventa
                     ? $"En el piloto ese otro turno lo cierra el corte de eleventa: en cuanto la caja principal lo lea, el de las {hora} se da de alta solo y sube lo que se cobró en él."
                     : $"Haz el corte Z de ese otro turno (el de antes del respaldo): después, el de las {hora} se da de alta solo y sube lo que se cobró en él.");
         }
@@ -1916,8 +1937,8 @@ public sealed class Contingencia
     public CorteDto CorteZ(Guid turnoId, SolicitudCorteZ s)
     {
         // El piloto con eleventa: el corte de esta caja se hace en eleventa, también sin conexión (al subir, el servicio ya
-        // no lo podría rechazar: ya pasó).
-        if (PilotoEleventa)
+        // no lo podría rechazar: ya pasó). Con turno propio (2026-11-28) se hace aquí, con o sin conexión.
+        if (CorteEnEleventa)
             throw new InvalidOperationException(PilotoConEleventa.CorteEnEleventa);
         var turno = TurnoRequerido(turnoId);
         if (!PuedeCortar(turno, s.UsuarioId))
