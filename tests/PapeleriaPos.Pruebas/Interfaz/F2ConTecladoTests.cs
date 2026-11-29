@@ -62,6 +62,12 @@ public sealed class F2ConTecladoTests(ServicioConVariasImpresoras servicio) : IC
         // Con el driver en color pero sin tinta de color: B/N.
         Assert.DoesNotContain("· Color", texto);
         Assert.Contains("Dúplex", texto);
+        // «Cotizar» arriba (2026-11-28): un botón de verdad (se llega con Tab; Enter o Espacio lo oprimen) que abre, en el mismo clic, el
+        // selector del PDF de Ctrl+Q.
+        var cotizar = await p.PorIdAsync("imp-cotizar");
+        Assert.Equal(("button", "Cotizar"), (cotizar.Etiqueta, PantallaSinNavegador.Limpio(cotizar.Texto)));
+        Assert.Equal("document.getElementById('pdf-cotizar')?.click()", cotizar.Atributos["onclick"]?.ToString());
+        Assert.Equal("Cotizar un PDF (Ctrl+Q)", cotizar.Atributos["aria-label"]?.ToString());
         // La miniatura de la de antes llega sola, pedida aparte.
         await CajaConVariasImpresoras.EsperarAsync(async () => (await p.LeerAsync()).Elementos.Any(e => e.Etiqueta == "img"
             && e.Atributos.GetValueOrDefault("src") is string src && src.EndsWith(miniatura, StringComparison.Ordinal)), "la miniatura");

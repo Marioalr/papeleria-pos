@@ -1782,7 +1782,41 @@ else
                         {
                             <button class="vn-boton chico" disabled="@(_ocupado || _aplicando)" @onclick="() => _porAplicar = impresora.Numero">Aplicar la corrección</button>
                         }
+                        @if (!CalibraEnControlPrint(impresora) && !ConLoDeSiempre && _aMano != impresora.Numero)
+                        {
+                            @* A mano (el dueño, 2026-11-28): para no esperar a que se junten los datos, por ejemplo con la que midió Control Print. *@
+                            <button class="vn-boton chico" id="@($"cal-mano-{impresora.Numero}")" disabled="@(_ocupado || _aplicando)"
+                                    @onclick="() => AbrirAMano(impresora, cal)">Escribir a mano</button>
+                        }
                     </div>
+                    @if (_aMano == impresora.Numero)
+                    {
+                        var numero = impresora.Numero;
+                        var conCaja = PerfilesImpresora.De(impresora.Perfil).ConCajaDeMantenimiento || cal.PaginasPorCaja is not null;
+                        <div class="vn-cfg-antes" role="group" aria-label="La calibración escrita a mano">
+                            <p class="nota">
+                                La corrección de cada tinta: lo que se multiplica la tinta que mide el POS (1 es sin corregir; de 0.2 a 6). Por ejemplo, la que
+                                midió Control Print en su impresora. Enter pasa al siguiente y en el último guarda; Esc deja todo como estaba. Después se puede
+                                aplicar lo que mida el POS encima.
+                            </p>
+                            <div class="vn-cfg-mano">
+                                @foreach (var (clave, nombre) in CamposAMano(conCaja))
+                                {
+                                    var k = clave;
+                                    <label>@nombre
+                                        <input id="@($"cal-mano-{k}-{numero}")" inputmode="decimal" autocomplete="off" data-esc data-numero
+                                               value="@_aManoValores.GetValueOrDefault(k)" @oninput="e => EscribirAMano(k, e.Value)"
+                                               @onkeydown="e => TeclaAManoAsync(e, numero, k, conCaja)" />
+                                    </label>
+                                }
+                            </div>
+                            <div class="vn-botonera">
+                                <button class="vn-boton chico primario" id="@($"cal-mano-guardar-{numero}")" disabled="@(_ocupado || _aplicando)"
+                                        @onclick="() => GuardarAManoAsync(numero, conCaja)">Guardar</button>
+                                <button class="vn-boton chico" disabled="@(_ocupado || _aplicando)" @onclick="() => CancelarAManoAsync(numero)">Cancelar</button>
+                            </div>
+                        </div>
+                    }
                 }
 
                 @if (Varias && !_deAntes)
@@ -2010,6 +2044,102 @@ else
     private Task LeerAsync(int numero) => HacerAsync(async () => Poner(ConLoDeSiempre
         ? DeAntes(await Cliente.LeerImpresoraAsync(Caja.SucursalId))
         : await Cliente.LeerImpresoraAsync(Caja.SucursalId, numero)));
+
+    // ── La calibración a mano (2026-11-28) ──────────────────────────────────
+
+    /// <summary>La impresora cuya calibración se está escribiendo a mano; vacío: ninguna.</summary>
+    private int? _aMano;
+
+    /// <summary>Lo escrito en cada campo: «k», «c», «m», «y» y «caja».</summary>
+    private readonly Dictionary<string, string> _aManoValores = [];
+
+    private static IEnumerable<(string Clave, string Nombre)> CamposAMano(bool conCaja)
+    {
+        yield return ("k", "Negro");
+        yield return ("c", "Cian");
+        yield return ("m", "Magenta");
+        yield return ("y", "Amarillo");
+        if (conCaja)
+            yield return ("caja", "Caras por caja de mantenimiento");
+    }
+
+    private void EscribirAMano(string campo, object? valor) => _aManoValores[campo] = valor?.ToString() ?? "";
+
+    /// <summary>Abre los campos con lo que tiene puesto hoy, con el cursor en el negro.</summary>
+    private async Task AbrirAMano(ImpresoraDto impresora, CalibracionDto cal)
+    {
+        string Actual(string canal) => (cal.Canales.FirstOrDefault(c => c.Canal == canal)?.Actual ?? 1.0).ToString("0.###", CultureInfo.InvariantCulture);
+        _aManoValores.Clear();
+        (_aManoValores["k"], _aManoValores["c"], _aManoValores["m"], _aManoValores["y"]) = (Actual("Negro"), Actual("Cian"), Actual("Magenta"), Actual("Amarillo"));
+        _aManoValores["caja"] = cal.PaginasPorCajaActual.ToString(CultureInfo.InvariantCulture);
+        (_aMano, _porAplicar, _error) = (impresora.Numero, null, null);
+        StateHasChanged();
+        await (_modulo ??= new ModuloCaja(Js)).EnfocarAsync($"#cal-mano-k-{impresora.Numero}");
+    }
+
+    /// <summary>Enter pasa al siguiente campo y en el último guarda; Esc lo deja todo como estaba.</summary>
+    private async Task TeclaAManoAsync(KeyboardEventArgs e, int numero, string campo, bool conCaja)
+    {
+        if (e.Key == "Escape")
+        {
+            await CancelarAManoAsync(numero);
+            return;
+        }
+        if (e.Key != "Enter")
+            return;
+        var campos = CamposAMano(conCaja).Select(c => c.Clave).ToList();
+        var i = campos.IndexOf(campo);
+        if (i < campos.Count - 1)
+            await (_modulo ??= new ModuloCaja(Js)).EnfocarAsync($"#cal-mano-{campos[i + 1]}-{numero}");
+        else
+            await GuardarAManoAsync(numero, conCaja);
+    }
+
+    private async Task CancelarAManoAsync(int numero)
+    {
+        _aMano = null;
+        StateHasChanged();
+        await (_modulo ??= new ModuloCaja(Js)).EnfocarAsync($"#cal-mano-{numero}");
+    }
+
+    private async Task GuardarAManoAsync(int numero, bool conCaja)
+    {
+        if (_aplicando)
+            return;
+        double Factor(string clave, string nombre) =>
+            double.TryParse((_aManoValores.GetValueOrDefault(clave) ?? "").Trim().Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out var f)
+                ? f
+                : throw new ArgumentException($"Escribe la corrección del {nombre} como 0.53 (1: sin corregir).");
+        double k, c, m, y;
+        int? caja = null;
+        try
+        {
+            (k, c, m, y) = (Factor("k", "negro"), Factor("c", "cian"), Factor("m", "magenta"), Factor("y", "amarillo"));
+            if (conCaja && (_aManoValores.GetValueOrDefault("caja") ?? "").Trim().Replace(",", "") is { Length: > 0 } texto)
+                caja = int.TryParse(texto, NumberStyles.None, CultureInfo.InvariantCulture, out var p) ? p
+                    : throw new ArgumentException("Escribe las caras por caja de mantenimiento con número entero (por ejemplo, 35878).");
+        }
+        catch (ArgumentException ex)
+        {
+            _error = ex.Message;
+            return;
+        }
+        _aplicando = true;
+        try
+        {
+            if (await HacerAsync(Campo(Calibracion, numero), async () => _calibraciones[numero] =
+                    await Cliente.PonerCalibracionAsync(Caja.SucursalId, numero, new SolicitudCalibracionAMano(Sesion.UsuarioId, k, c, m, y, caja))))
+            {
+                (_aMano, _avisoTexto) = (null, "Calibración guardada: las impresiones nuevas de esa impresora ya salen con ella.");
+                StateHasChanged();
+                await (_modulo ??= new ModuloCaja(Js)).EnfocarAsync($"#cal-mano-{numero}");
+            }
+        }
+        finally
+        {
+            _aplicando = false;
+        }
+    }
 
     private async Task AplicarCalibracionAsync(int numero)
     {

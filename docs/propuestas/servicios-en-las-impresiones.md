@@ -26,14 +26,14 @@ departamentos del 24 de octubre):
 
 | | Control Print (55 días) | eleventa (un año) |
 |---|---|---|
-| CURP | **404** impresiones; precio de la impresión: mediana **$3** | 133 vendidas con el producto CURP ($10): **$1,330** |
-| Recibo de CFE | 108 | 175 con RECIBO ($15): $2,625 |
-| Acta de nacimiento | 5 | 161 con ACTA ($150; su costo, $100, es lo que cuesta sacarla): $24,150 |
+| CURP | **404** impresiones; precio de la impresión: mediana **$3** | 133 vendidas con el producto CURP ($10) |
+| Recibo de CFE | 108 | 175 con RECIBO ($15) |
+| Acta de nacimiento | 5 | 161 con ACTA ($150; lleva el costo de sacarla) |
 | Constancia del SAT | 18 | — (sin producto) |
 | Cita (verificación y otras) | 17 | «CITA D» |
 | Vigencia del IMSS | 10 | — |
-| «Servicios» (el genérico) | — | $453 |
-| Impresiones (IMP) | 3,438 en total | **$237,521** |
+| «Servicios» (el genérico) | — | casi nada |
+| Impresiones (IMP) | 3,438 en total | el producto que más vende de la tienda, por mucho |
 
 - **Los servicios se cobran como impresiones:** en 55 días salieron 404 CURP, pero en todo el año solo se vendieron 133 con su
   producto. Es lo que dijo el dueño: «hoy casi todos los servicios solo se venden como impresiones». En el cruce del 2026-11-20 IMP

@@ -55,7 +55,7 @@
     else if (_turno.CajeroId != _sesion.UsuarioId)
     {
         @* Un turno por cajero: si entra otro, primero el corte del que sale, ahí mismo y sin volver a pedir el PIN. *@
-        <TurnoDeOtro Caja="_caja" Turno="_turno" Sesion="_sesion" Piloto="PilotoEleventa" AlVolver="Salir" AlTerminarCorte="CorteTerminado"
+        <TurnoDeOtro Caja="_caja" Turno="_turno" Sesion="_sesion" Piloto="CorteEnEleventa" AlVolver="Salir" AlTerminarCorte="CorteTerminado"
                      AlAdministrar="@(PuedeAdministrar ? EventCallback.Factory.Create(this, () => Administrar(Pagina.Inventario)) : default)"
                      AlReportes="@(VeReportes ? EventCallback.Factory.Create(this, () => Administrar(Pagina.Reportes)) : default)" />
     }
@@ -298,7 +298,7 @@
         Conexion.UsuarioEnCaja = null;
         (_administrar, _configuracionAbierta) = (false, null);
         // El piloto con eleventa: el turno sigue abierto aquí, y su corte se hace en eleventa.
-        _recordarCorte = _turno is not null && PilotoEleventa;
+        _recordarCorte = _turno is not null && CorteEnEleventa;
         // El lado de la entrada dice el turno abierto: al día, por si se cerró con el corte antes de «Volver».
         try
         {
@@ -320,9 +320,10 @@
     /// 2026-10-12). En la ventana de Windows lo dice la contingencia, que lo vuelve a saber en cada latido y lo recuerda
     /// sin conexión; en el navegador, que no la tiene, se pregunta al entrar.
     /// </summary>
-    private bool _pilotoEleventa;
+    private bool _corteEnEleventa;
 
-    private bool PilotoEleventa => Servicios.GetService<Contingencia>()?.PilotoEleventa ?? _pilotoEleventa;
+    /// <summary>Con turno propio (<c>Eleventa:TurnoPropio</c>, 2026-11-28) el corte se hace aquí aunque la caja siga en el piloto.</summary>
+    private bool CorteEnEleventa => Servicios.GetService<Contingencia>()?.CorteEnEleventa ?? _corteEnEleventa;
 
     /// <summary>Al salir con el turno abierto: el aviso, en «¿Quién atiende?», sin un paso aparte (las fichas y el PIN sirven desde el primer momento).</summary>
     private bool _recordarCorte;
@@ -333,7 +334,7 @@
             return;
         try
         {
-            _pilotoEleventa = await Cliente.PilotoEleventaAsync();
+            _corteEnEleventa = (await Cliente.PilotoYCorteAsync()).CorteEnEleventa;
         }
         catch (ErrorCaja)
         {

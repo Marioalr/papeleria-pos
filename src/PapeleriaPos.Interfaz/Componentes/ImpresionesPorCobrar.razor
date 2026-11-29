@@ -95,6 +95,13 @@ else if (_copias)
 }
 else
 {
+    @* Cotizar un PDF desde aquí (2026-11-28, el dueño: «no logré verlo de forma intuitiva»): abre el mismo selector que Ctrl+Q, directo en
+       el clic (el navegador solo abre el selector de archivos con un clic o una tecla de verdad). Se llega con Tab; Enter o Espacio lo
+       oprimen. Al elegir el PDF, F2 se cambia por «Cotizar PDF». *@
+    <div class="imp-acciones">
+        <button id="imp-cotizar" class="vn-boton chico" title="@CotizarTitulo" aria-label="Cotizar un PDF (Ctrl+Q)"
+                onclick="document.getElementById('pdf-cotizar')?.click()">Cotizar</button>
+    </div>
     @if (_cola is { Configurado: true } cola)
     {
         @* Lo que el cajero tiene que saber de Control Print, dicho una vez (el dueño, 2026-10-25: el POS nunca le escribe). *@
@@ -390,6 +397,9 @@ else
 }
 
 @code {
+    /// <summary>El title de «Cotizar» (con C#, el botón es un elemento y no un pedazo de HTML fijo: las pruebas lo encuentran).</summary>
+    private const string CotizarTitulo = "Cotizar un PDF antes de imprimirlo (Ctrl+Q)";
+
     [Parameter, EditorRequired] public CajaDto Caja { get; set; } = null!;
     [Parameter, EditorRequired] public SesionDto Sesion { get; set; } = null!;
 
@@ -504,13 +514,16 @@ else
 
     /// <summary>
     /// «Agrandar» o «Reducir» (2026-11-26): la grande lee todas y pone el cursor en la barra para buscar; la de siempre vuelve a las más
-    /// nuevas, sin lo que se buscaba, con el cursor en la primera tarjeta.
+    /// nuevas, sin lo que se buscaba, con el cursor en la primera tarjeta. Siempre es la lista de impresiones la que cambia (el dueño,
+    /// 2026-11-28): con el motivo de «No vendida», una tarjeta del contador o las copias abiertas, se regresa a la lista, como con «Volver»,
+    /// y esa se agranda (antes se agrandaba el motivo).
     /// </summary>
     protected override async Task OnParametersSetAsync()
     {
         if (Grande == _grande || _trabajos is null)
             return;
         _grande = Grande;
+        (_noVendida, _delContador, _copias) = (null, null, false);
         (_enfocarBusqueda, _yaEnfocada) = (_grande, _grande);
         if (!_grande)
             _buscar = "";

@@ -16,7 +16,7 @@ public sealed class ServiciosReconocidosTests
     [InlineData("CURP (1) (16).pdf", "curp")]
     [InlineData("recibo_cfe (7).pdf", "recibo-cfe")]
     [InlineData("recibo_cfe noviembre.pdf", "recibo-cfe")]
-    [InlineData("actanacimiento_2054701982.pdf", "acta")]
+    [InlineData("actanacimiento_1234567890.pdf", "acta")]
     [InlineData(UnaCurp + "_nacimiento.pdf", "acta")]
     [InlineData("Acta de Nacimiento de Juan Pérez.pdf", "acta")]
     [InlineData("idcgeneraconstancia.jsf", "constancia-sat")]
@@ -24,10 +24,10 @@ public sealed class ServiciosReconocidosTests
     [InlineData("Constancia de Situación Fiscal.pdf", "constancia-sat")]
     [InlineData("CSF_GOMA800101AB1.pdf", "constancia-sat")]
     [InlineData("reportevigenciaderechos (8).pdf", "vigencia-imss")]
-    [InlineData("comprobanteVigenciaDerechos03146762418.pdf", "vigencia-imss")]
+    [InlineData("comprobanteVigenciaDerechos01234567890.pdf", "vigencia-imss")]
     [InlineData("acusecita (1).pdf", "cita")]
-    [InlineData("cita_verificacion_0000060d112c3200.pdf", "cita")]
-    [InlineData("Gmail - Citas en linea folio 363bb53.pdf", "cita")]
+    [InlineData("cita_verificacion_0000012345abcdef.pdf", "cita")]
+    [InlineData("Gmail - Citas en linea folio 123abc4.pdf", "cita")]
     public void Reconoce_los_del_Estado_por_su_nombre(string documento, string clave) =>
         Assert.Equal(clave, ServiciosReconocidos.De(documento, 1)?.Clave);
 

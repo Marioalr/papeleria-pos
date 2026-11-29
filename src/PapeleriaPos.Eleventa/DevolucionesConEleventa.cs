@@ -51,6 +51,12 @@ public sealed record TurnoDelPuente(int CajaId, int? TurnoId)
 {
     /// <summary>Si el ticket es de este turno de la caja 2: el puente sabe escribir su devolución.</summary>
     public bool Tiene(TicketLeido t) => t.CajaId == CajaId && t.TurnoId is { } turno && turno == TurnoId;
+
+    /// <summary>
+    /// Con turno propio (<see cref="TurnoPropioEnEleventa"/>) la caja del puente es solo de la caja nueva y eleventa no está abierto en
+    /// ella: lo que no se devuelve aquí se devuelve en eleventa, en la caja donde esté abierto.
+    /// </summary>
+    public bool TurnoPropio { get; init; }
 }
 
 /// <summary>
@@ -106,6 +112,12 @@ public static class DevolucionesConEleventa
     /// eleventa esa devolución (docs/pruebas-en-tienda.md). Se devuelve en eleventa, que sigue abierto en la caja 2, y su
     /// devolución llega a la venta de aquí sola con la lectura.
     /// </summary>
+    /// <summary>Lo que dicen <see cref="DeOtroTurno"/> y <see cref="DeOtraCaja"/> de dónde está eleventa: en el piloto de un mismo turno, en la misma caja.</summary>
+    public const string AbiertoEnEstaCaja = "(está abierto en esta caja)";
+
+    /// <summary>Con turno propio (<see cref="TurnoPropioEnEleventa"/>) eleventa no está abierto en la caja nueva: se devuelve en la caja donde sí.</summary>
+    public const string AbiertoEnOtraCaja = "(en la caja donde está abierto)";
+
     public const string DeOtroTurno =
         "Este ticket es de otro turno: devuélvelo en eleventa (está abierto en esta caja). La devolución llega aquí sola con la lectura.";
 
@@ -122,9 +134,10 @@ public static class DevolucionesConEleventa
     /// eleventa. No es una venta de la caja 2: aquí no llega nada (cuarta revisión: no se dice que llega).
     /// </summary>
     public static string DeOtroTurnoEnEleventa(TicketLeido t, TurnoDelPuente puente) =>
-        t.CajaId == puente.CajaId
+        (t.CajaId == puente.CajaId
             ? "Este ticket es de otro turno de eleventa: devuélvelo en eleventa (está abierto en esta caja)."
-            : $"Este ticket es de otra caja de eleventa ({t.Caja}): devuélvelo en eleventa (está abierto en esta caja).";
+            : $"Este ticket es de otra caja de eleventa ({t.Caja}): devuélvelo en eleventa (está abierto en esta caja).")
+        .Replace(AbiertoEnEstaCaja, puente.TurnoPropio ? AbiertoEnOtraCaja : AbiertoEnEstaCaja);
     public const string CanceladoEnEleventa = "Ese ticket está cancelado en eleventa.";
     public const string Vencido = "El ticket tiene más de 7 días: ya no admite devoluciones.";
 
