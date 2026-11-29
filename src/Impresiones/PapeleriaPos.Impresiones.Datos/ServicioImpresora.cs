@@ -675,6 +675,46 @@ public sealed class ServicioImpresora(DbContext db, IPosParaImpresiones pos)
         }
         cal.Enabled = true;
         cal.UpdatedUtc = Ahora;
+        await GuardarCalibracionAsync(impresora, cal, caja, ct);
+        return await CalibracionAsync(impresora, ct);
+    }
+
+    /// <summary>Lo más chico y lo más grande que se puede escribir a mano en un factor: los de la calibración confiable.</summary>
+    public const double FactorAManoMinimo = Calibrator.MinReliable, FactorAManoMaximo = Calibrator.MaxReliable;
+
+    /// <summary>Lo que se puede escribir a mano en las caras de una caja de mantenimiento.</summary>
+    public const int PaginasPorCajaMinimo = 1_000, PaginasPorCajaMaximo = 500_000;
+
+    /// <summary>
+    /// La calibración escrita a mano (el dueño, 2026-11-28: para no esperar a que el POS junte sus datos; por ejemplo, la que midió Control
+    /// Print): los cuatro factores y, si se dan, las caras por caja de mantenimiento. Se guarda como «Aplicar» (la 1 en los costos de la
+    /// sucursal, las demás en lo suyo) y la medición sigue igual: el factor que se mide es la tinta real entre la del modelo, sin el que está
+    /// puesto, así que después se puede aplicar lo medido encima. Quien llama ya revisó «Configurar la impresora».
+    /// </summary>
+    public async Task<CalibracionDto> PonerCalibracionAsync(Impresora impresora, double k, double c, double m, double y, int? paginasPorCaja,
+        CancellationToken ct = default)
+    {
+        if (Propios(impresora)?.Consumibles is { } suyos && !CostosDeImpresora.Completos(suyos))
+            throw new InvalidOperationException($"A la {impresora.Nombre} le faltan los precios de su tinta: escríbelos en los costos antes de calibrarla.");
+        foreach (var (nombre, valor) in new[] { ("negro", k), ("cian", c), ("magenta", m), ("amarillo", y) })
+            if (!double.IsFinite(valor) || valor < FactorAManoMinimo || valor > FactorAManoMaximo)
+                throw new InvalidOperationException($"La corrección del {nombre} va de {FactorAManoMinimo:0.0} a {FactorAManoMaximo:0} (1 es sin corregir).");
+        if (paginasPorCaja is { } p && (p < PaginasPorCajaMinimo || p > PaginasPorCajaMaximo))
+            throw new InvalidOperationException($"Las caras por caja de mantenimiento van de {PaginasPorCajaMinimo:N0} a {PaginasPorCajaMaximo:N0}.");
+        if (paginasPorCaja is not null && !PerfilesImpresora.De(impresora.Perfil).ConCajaDeMantenimiento && Propios(impresora)?.Consumibles?.Maintenance is null)
+            throw new InvalidOperationException($"La {impresora.Nombre} no tiene caja de mantenimiento en sus costos.");
+        var (_, costos) = await CalcularCalibracionAsync(impresora, ct);
+        var cal = costos.Calibration;
+        (cal.K, cal.C, cal.M, cal.Y) = (Math.Round(k, 3), Math.Round(c, 3), Math.Round(m, 3), Math.Round(y, 3));
+        cal.Enabled = true;
+        cal.UpdatedUtc = Ahora;
+        await GuardarCalibracionAsync(impresora, cal, paginasPorCaja, ct);
+        return await CalibracionAsync(impresora, ct);
+    }
+
+    /// <summary>La 1 (con los cartuchos de la sucursal) en los costos de la sucursal; las demás, en lo suyo, con lo de antes en el historial.</summary>
+    private async Task GuardarCalibracionAsync(Impresora impresora, CalibrationSettings cal, int? caja, CancellationToken ct)
+    {
         var propios = Propios(impresora);
         if (impresora.CalibraEnLaSucursal(propios))
         {
@@ -692,7 +732,6 @@ public sealed class ServicioImpresora(DbContext db, IPosParaImpresiones pos)
             await GuardarPropiosAsync(impresora, nuevos, "Calibración", ct);
             await db.SaveChangesAsync(ct);
         }
-        return await CalibracionAsync(impresora, ct);
     }
 
     private static string Calidad(CalibrationQuality q) => q switch
