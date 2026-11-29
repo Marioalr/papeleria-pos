@@ -2056,6 +2056,18 @@ de PDF de Windows que la corrección no arregla.
 
    «salir» termina. Trae la carpeta `<fecha>-driver` (son datos de la tienda: no van al repositorio).
 
+## Marcar impresiones como servicio (2026-11-28)
+
+Solo para medir: se siguen cobrando en «Impresiones» ([propuesta](propuestas/servicios-en-las-impresiones.md)).
+
+1. Imprime una CURP de prueba (un PDF que se llame `curp_….pdf`) desde la caja 2: en F2 sale con «¿CURP?».
+2. Con el cursor en su tarjeta, **S**: el cuadro viene con «CURP» y el precio de su producto (si está en el catálogo). Enter guarda;
+   la tarjeta dice «CURP» y su precio cambia. Revisa que la S no se vaya a la barra para buscar en la vista grande (F2 › Agrandar).
+3. Cóbrala: el ticket dice «Impresiones» con lo que se cobró, y en eleventa entra como IMP.
+4. **El historial de Control Print**, con el servicio del POS detenido:
+   `PapeleriaPos.Herramientas.exe importar-historial-control-print --base <base del POS> --carpeta <recopilación>`. Dice cuántos trajo.
+   Luego, Reportes › Impresiones por período › Excel: la hoja «Servicios reconocidos» trae lo de Control Print.
+
 ## El ticket limpio y sus ajustes
 
 Preparado el 2026-11-21 ([lo que cambió](fase-1-caja.md#limpio-y-configurable-dueño-2026-11-21)). En la caja 2, con la POS-8360 por

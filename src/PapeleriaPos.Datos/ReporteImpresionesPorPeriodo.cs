@@ -58,7 +58,7 @@ public sealed class ReporteImpresionesPorPeriodo(PosDbContext db)
                 .OrderBy(t => t.ImpresoUtc)
                 .Select(t => new Leido(t.Id, t.ImpresoUtc, t.Tipo, t.Documento, t.Pc, t.ImpresoraId, t.AtendioId, t.Paginas, t.Copias, t.Caras,
                     t.CarasColor, t.Hojas, t.CarasContadas, t.Tamano, t.TipoPapel, t.Cobro, t.MotivoNoVendida, t.PrecioCentavos, t.PrecioCompletoCentavos,
-                    t.CostoCentavos))
+                    t.CostoCentavos, t.ServicioId, t.PrecioSinServicioCentavos))
                 .ToListAsync(ct);
             if (conTrabajos && trabajos.Count > MaximoTrabajosEnExcel)
                 throw new ArgumentException(
@@ -85,12 +85,70 @@ public sealed class ReporteImpresionesPorPeriodo(PosDbContext db)
                     Quien(t), t.Paginas, t.Copias, t.Caras, t.CarasColor, t.Hojas, t.CarasContadas, t.Tamano, t.TipoPapel, t.Cobro, t.Motivo,
                     t.PrecioCentavos, veCosto ? t.CostoCentavos : null)).ToList()
                 : [];
+            var (servicios, porTipo) = await ServiciosAsync(trabajos, Quien, veCosto, ct);
+            var reconocidos = await ReconocidosAsync(sucursal, desdeUtc, hastaUtc, trabajos, veCosto, ct);
             return new ImpresionesPorPeriodoDto(primero, ultimo, hoy, veCosto, piloto, Sumar(null, null, trabajos, veCosto), dias,
                 Grupos(trabajos, Quien, veCosto), Grupos(trabajos, t => t.Pc, veCosto),
                 Grupos(trabajos, t => impresora(t.ImpresoraId) ?? "—", veCosto),
                 trabajos.GroupBy(t => t.Tipo).OrderBy(g => g.Key).Select(g => Sumar(TextosDeImpresionesPorPeriodo.Tipo(g.Key), null, g, veCosto)).ToList(),
-                noVendidas, faltaron, detalle);
+                noVendidas, faltaron, detalle, servicios, porTipo, reconocidos);
         }, ct);
+    }
+
+    public const string DelPos = "POS";
+    public const string DeControlPrint = "Control Print";
+
+    /// <summary>
+    /// Los servicios marcados en F2 cuyas impresiones salieron esos días (2026-11-28), y cuántos de cada tipo. Un servicio con impresiones de
+    /// dos días cuenta en el de la primera.
+    /// </summary>
+    private async Task<(List<ServicioDelPeriodoDto>, List<ServiciosPorTipoDto>)> ServiciosAsync(List<Leido> trabajos, Func<Leido, string> quien, bool veCosto,
+        CancellationToken ct)
+    {
+        var deServicio = trabajos.Where(t => t.ServicioId != null).GroupBy(t => t.ServicioId!.Value).ToDictionary(g => g.Key, g => g.ToList());
+        if (deServicio.Count == 0)
+            return ([], []);
+        var ids = deServicio.Keys.ToList();
+        var marcados = await db.Set<ServicioDeImpresion>().AsNoTracking().Where(x => ids.Contains(x.Id)).ToListAsync(ct);
+        var lista = marcados.Select(x =>
+        {
+            var suyas = deServicio[x.Id].OrderBy(t => t.ImpresoUtc).ToList();
+            return new ServicioDelPeriodoDto(x.Id, HoraMexico.ALocal(x.MarcadoUtc), HoraMexico.ALocal(suyas[0].ImpresoUtc), x.Nombre, x.Nota,
+                x.Sugerido is { } s ? ServiciosReconocidos.PorClave(s)?.Nombre ?? s : null, suyas.Count, suyas.Sum(t => t.Paginas), suyas.Sum(t => t.Caras),
+                suyas.Sum(t => t.CarasColor), x.CobradoCentavos, x.PrecioImpresionCentavos, veCosto ? suyas.Sum(t => t.CostoCentavos) : null,
+                string.Join(" · ", suyas.Select(t => t.Documento)), string.Join(", ", suyas.Select(t => t.Pc).Distinct()), quien(suyas[0]), suyas[0].Cobro);
+        }).OrderBy(x => x.ImpresoLocal).ToList();
+        var porTipo = lista.GroupBy(x => x.Servicio)
+            .Select(g => new ServiciosPorTipoDto(g.Key, g.Count(), g.Sum(x => x.Impresiones), g.Sum(x => x.Caras), g.Sum(x => x.CobradoCentavos),
+                g.Sum(x => x.PrecioImpresionCentavos), veCosto ? g.Sum(x => x.CostoCentavos ?? 0) : null))
+            .OrderByDescending(x => x.CobradoCentavos).ThenBy(x => x.Servicio, StringComparer.CurrentCulture).ToList();
+        return (lista, porTipo);
+    }
+
+    /// <summary>
+    /// Lo que se reconoce por el nombre esos días, marcado o no (2026-11-28): lo del POS y lo del historial de Control Print, cada uno aparte (en
+    /// los días en que los dos miraban la misma cola, una impresión puede estar en los dos).
+    /// </summary>
+    private async Task<List<ReconocidosPorTipoDto>> ReconocidosAsync(Guid sucursal, DateTime desdeUtc, DateTime hastaUtc, List<Leido> trabajos, bool veCosto,
+        CancellationToken ct)
+    {
+        var delPos = trabajos.Where(t => t.Tipo == TipoTrabajoImpresion.Impresion)
+            .Select(t => (Servicio: ServiciosReconocidos.De(t.Documento, t.Caras), t.Caras, Precio: t.PrecioSinServicioCentavos ?? t.PrecioCentavos,
+                Costo: t.CostoCentavos, Marcado: t.ServicioId != null))
+            .Where(x => x.Servicio is not null).ToList();
+        var historial = await db.Set<TrabajoHistorialControlPrint>().AsNoTracking()
+            .Where(h => h.SucursalId == sucursal && h.DetectadoUtc >= desdeUtc && h.DetectadoUtc < hastaUtc && h.Estado != "Cancelado")
+            .Select(h => new { h.Documento, h.Caras, h.PrecioCentavos, h.CostoCentavos }).ToListAsync(ct);
+        var deControlPrint = historial.Select(h => (Servicio: ServiciosReconocidos.De(h.Documento, h.Caras), h.Caras, Precio: h.PrecioCentavos,
+                Costo: h.CostoCentavos, Marcado: false))
+            .Where(x => x.Servicio is not null).ToList();
+        return
+        [
+            .. new[] { (Origen: DelPos, Lista: delPos), (Origen: DeControlPrint, Lista: deControlPrint) }
+                .SelectMany(o => o.Lista.GroupBy(x => x.Servicio!).Select(g => new ReconocidosPorTipoDto(g.Key.Nombre, o.Origen, g.Count(), g.Sum(x => x.Caras),
+                    g.Sum(x => x.Precio), veCosto ? g.Sum(x => x.Costo) : null, g.Count(x => x.Marcado))))
+                .OrderBy(r => r.Origen == DelPos ? 0 : 1).ThenByDescending(r => r.Trabajos),
+        ];
     }
 
     /// <summary>Los días que se piden, revisados como en las ventas por período (los mismos avisos).</summary>
@@ -166,5 +224,5 @@ public sealed class ReporteImpresionesPorPeriodo(PosDbContext db)
     private sealed record Leido(
         Guid Id, DateTime ImpresoUtc, TipoTrabajoImpresion Tipo, string Documento, string Pc, Guid? ImpresoraId, Guid? AtendioId, int Paginas, int Copias,
         int Caras, int CarasColor, int Hojas, int? CarasContadas, string Tamano, string TipoPapel, EstadoCobroImpresion Cobro, MotivoNoVendida? Motivo,
-        long PrecioCentavos, long? PrecioCompletoCentavos, long CostoCentavos);
+        long PrecioCentavos, long? PrecioCompletoCentavos, long CostoCentavos, Guid? ServicioId, long? PrecioSinServicioCentavos);
 }

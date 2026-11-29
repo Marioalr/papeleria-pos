@@ -2306,6 +2306,8 @@ img.vn-foto { display: block; object-fit: contain; }
     .vn-ficha.llego, .vn-mas-espera > .vn-boton.llego { animation: none; box-shadow: 0 0 0 3px var(--vn-aviso-borde); }
     .vn-llegada { animation: none; }
 }
+/* Marcada como servicio (2026-11-28): solo para medir. */
+.vn-panel .imp-chip.servicio.marcado { color: #fff; background: #5b3fb0; border-color: #5b3fb0; }
 
 /* El «!» de los avisos (2026-11-28), arriba entre «Configuración» y el punto verde. Sin avisos que atender se queda atenuado y sin cuenta;
    con alguno de atención, ámbar con su cuenta; con uno urgente, rojo. Se abre al ponerse encima, con un clic o con Alt+A. */
