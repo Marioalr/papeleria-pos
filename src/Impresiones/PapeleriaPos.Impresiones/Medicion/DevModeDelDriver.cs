@@ -29,7 +29,7 @@ public static class DevModeDelDriver
             ? Encoding.Unicode.GetString(dm, at, caracteres * 2).Split('\0')[0] : "";
         var tamano = (ushort)S(Size);
         return new Publico(Texto(Nombre, 32), S(PaperSize), S(PaperLength), S(PaperWidth), S(Copies), S(PrintQuality), S(ColorCampo), S(Duplex),
-            Texto(FormName, 32), tamano > Nup ? I(Nup) : 0, tamano > MediaType ? I(MediaType) : 0, S(Orientacion), S(Scale), tamano,
+            Texto(FormName, 32), tamano >= Nup + 4 ? I(Nup) : 0, tamano >= MediaType + 4 ? I(MediaType) : 0, S(Orientacion), S(Scale), tamano,
             (ushort)S(DriverExtra));
     }
 
@@ -107,7 +107,8 @@ public static class DevModeDelDriver
 public static class DevModeConCampos
 {
     private const int DmFields = 72, PaperSize = 78, Copies = 86, ColorCampo = 92, Duplex = 94;
-    private const int DmPaperSize = 0x2, DmCopies = 0x100, DmColor = 0x800, DmDuplex = 0x1000;
+    private const int DmPaperSize = 0x2, DmPaperLength = 0x4, DmPaperWidth = 0x8, DmCopies = 0x100, DmColor = 0x800, DmDuplex = 0x1000,
+        DmFormName = 0x10000;
 
     /// <summary>El código de Windows de cada tamaño: carta 1, oficio (legal) 5, A4 9.</summary>
     public static short? CodigoDeTamano(PaperSize tamano) => tamano switch
@@ -136,7 +137,11 @@ public static class DevModeConCampos
         if (dobleCara is { } dc)
             S(Duplex, (short)(dc ? 2 : 1), DmDuplex);
         if (tamano is { } t && CodigoDeTamano(t) is { } codigo)
+        {
             S(PaperSize, codigo, DmPaperSize);
+            // Que el largo, el ancho y el nombre de la forma de antes no manden sobre el tamaño (revisión del PR #249).
+            campos &= ~(DmPaperLength | DmPaperWidth | DmFormName);
+        }
         System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(copia.AsSpan(DmFields), campos);
         return copia;
     }

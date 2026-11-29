@@ -64,6 +64,10 @@ public sealed class DevModeDelDriverTests
         Assert.Equal(DevModeDelDriver.Privada(antes), DevModeDelDriver.Privada(puesto));
         // Dice qué campos trae (dmFields): copias, color, doble cara y tamaño.
         Assert.Equal(0x100 | 0x800 | 0x1000 | 0x2, BinaryPrimitives.ReadInt32LittleEndian(puesto.AsSpan(72)) & (0x100 | 0x800 | 0x1000 | 0x2));
+        // El largo, el ancho y la forma de antes ya no mandan sobre el tamaño (revisión del PR #249).
+        var conForma = (byte[])antes.Clone();
+        BinaryPrimitives.WriteInt32LittleEndian(conForma.AsSpan(72), 0x4 | 0x8 | 0x10000);
+        Assert.Equal(0, BinaryPrimitives.ReadInt32LittleEndian(DevModeConCampos.Poner(conForma, tamano: PaperSize.Carta).AsSpan(72)) & (0x4 | 0x8 | 0x10000));
         // El de antes no cambia.
         Assert.Equal(1, DevModeDelDriver.LeerPublico(antes)!.Copias);
     }

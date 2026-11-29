@@ -14,7 +14,11 @@ namespace PapeleriaPos.Caja;
 /// agente lee cada impresión (<see cref="PrintTicketReader"/>). La última elección de cada cola se recuerda mientras la caja está abierta, para
 /// que el cuadro abra como se dejó.
 /// </summary>
-public sealed class OpcionesDelDriverDeWindows(Window ventana, IReadOnlyList<ColaVigilada> colas) : IOpcionesDelDriver
+/// <param name="alCerrar">
+/// Al cerrar el cuadro (con Aceptar o Cancelar): el teclado regresa a la caja, como en los otros cuadros de Windows (WebView2 no siempre lo
+/// recupera solo; revisión del PR #249).
+/// </param>
+public sealed class OpcionesDelDriverDeWindows(Window ventana, IReadOnlyList<ColaVigilada> colas, Action? alCerrar = null) : IOpcionesDelDriver
 {
     private readonly ConcurrentDictionary<string, byte[]> _ultimo = new(StringComparer.OrdinalIgnoreCase);
 
@@ -33,15 +37,24 @@ public sealed class OpcionesDelDriverDeWindows(Window ventana, IReadOnlyList<Col
         // El cuadro es de la ventana: se abre en su hilo y la caja espera a que se cierre.
         return await ventana.Dispatcher.InvokeAsync(() =>
         {
-            var dueno = new WindowInteropHelper(ventana).Handle;
-            var inicial = _ultimo.TryGetValue(cola, out var antes) ? antes : PreferenciasDelDriver.DeLaCola(cola);
-            inicial = DevModeConCampos.Poner(inicial, actuales.Copies, actuales.Color, actuales.Duplex,
-                CostCalculator.Classify(actuales.MediaWidthMm, actuales.MediaHeightMm));
-            if (PreferenciasDelDriver.Abrir(dueno, cola, inicial) is not { } elegido)
-                return null;
-            _ultimo[cola] = elegido;
-            using var lector = new PrintTicketReader(cola);
-            return new LoDelDriver(lector.Read(elegido), elegido, cola);
+            try
+            {
+                var dueno = new WindowInteropHelper(ventana).Handle;
+                var inicial = _ultimo.TryGetValue(cola, out var antes) ? antes : PreferenciasDelDriver.DeLaCola(cola);
+                inicial = DevModeConCampos.Poner(inicial, actuales.Copies, actuales.Color, actuales.Duplex,
+                    CostCalculator.Classify(actuales.MediaWidthMm, actuales.MediaHeightMm));
+                if (PreferenciasDelDriver.Abrir(dueno, cola, inicial) is not { } elegido)
+                    return null;
+                // Solo se recuerda uno que cuadra (su tamaño público más el privado caben en lo que regresó; revisión del PR #249).
+                if (DevModeDelDriver.LeerPublico(elegido) is { } p && p.TamanoPublico + p.TamanoPrivado <= elegido.Length)
+                    _ultimo[cola] = elegido;
+                using var lector = new PrintTicketReader(cola);
+                return new LoDelDriver(lector.Read(elegido), elegido, cola);
+            }
+            finally
+            {
+                alCerrar?.Invoke();
+            }
         });
     }
 }

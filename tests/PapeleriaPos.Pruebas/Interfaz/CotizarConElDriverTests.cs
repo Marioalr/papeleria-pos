@@ -134,4 +134,44 @@ public sealed class CotizarConElDriverTests(ServicioConVariasImpresoras servicio
         await q.EsperarElementoAsync("cotizar-precio");
         Assert.DoesNotContain((await q.LeerAsync()).Elementos, e => e.Id == "cotizar-driver");
     }
+
+    /// <summary>
+    /// Lo de la revisión del PR #249: sin el PrintTicket solo se toma lo público (el papel y la calidad se quedan, no regresan a normal); unas
+    /// páginas por hoja que no se cotizan se dicen; y al cerrar el cuadro el cursor vuelve al botón.
+    /// </summary>
+    [Fact]
+    public async Task Sin_PrintTicket_se_queda_el_papel_y_el_cursor_vuelve_al_boton()
+    {
+        var (_, caja, _, _) = await ApiDeImpresoras.AbrirAsync(servicio.Fabrica);
+        var driver = new DriverFalso(new JobSettings
+        {
+            MediaType = "Plain", Quality = "Standard", MediaSizeName = "NorthAmericaLetter", MediaWidthMm = 215.9, MediaHeightMm = 279.4, Color = false,
+            Duplex = true, Copies = 1, PagesPerSheet = 8, FromPrintTicket = false,
+        });
+        var pagina = new PaginaQueContesta();
+        var conexion = new ConexionCaja { Servicio = new Uri("http://localhost/"), CajaId = caja.Id };
+        await using var servicios = new ServiceCollection().AddSingleton(conexion).AddSingleton(new ClienteCaja(servicio.Fabrica.CreateClient(), conexion))
+            .AddSingleton<IJSRuntime>(pagina).AddScoped<ModuloCaja>()
+            .AddSingleton<IMedidorPdf>(new MedidorFalso()).AddSingleton<IOpcionesDelDriver>(driver).BuildServiceProvider();
+        var sesion = await servicios.GetRequiredService<ClienteCaja>().EntrarAsync("cajero", "1111");
+        await using var p = new PantallaSinNavegador(servicios);
+        await p.AbrirAsync<Cotizar>(new()
+        {
+            [nameof(Cotizar.Caja)] = caja, [nameof(Cotizar.Sesion)] = sesion, [nameof(Cotizar.Archivo)] = new ArchivoFalso(),
+        });
+        await p.DispararAsync(await p.EsperarElementoAsync("cotizar-papel"), "onchange", new ChangeEventArgs { Value = "Carta|ThickPaper" });
+        await p.EsperarAsync(t => t.Contains("cartulina"), "la cotización en cartulina");
+
+        await p.OprimirAsync(await p.PorIdAsync("cotizar-driver"));
+        var nota = PantallaSinNavegador.Limpio((await p.EsperarElementoAsync("cotizar-del-driver")).Texto);
+        Assert.Contains("el papel, la calidad y las páginas por hoja (el driver no dio su PrintTicket)", nota);
+        // La cartulina se quedó: la cotización sigue en cartulina, ahora a doble cara.
+        Assert.Contains("cartulina", PantallaSinNavegador.Limpio((await p.PorIdAsync("cotizar-precio")).Texto));
+        await CajaConVariasImpresoras.EsperarAsync(() => Task.FromResult(pagina.Llamadas.Any(l => l.Funcion == "enfocar" && Equals(l.Argumentos?[0], "#cotizar-driver"))),
+            "el cursor en el botón");
+        // Cambiar algo a mano quita la nota del driver.
+        await p.DispararAsync(await p.PorIdAsync("cotizar-papel"), "onchange", new ChangeEventArgs { Value = "Carta|Plain" });
+        await CajaConVariasImpresoras.EsperarAsync(async () => (await p.LeerAsync()).Elementos.All(e => e.Id != "cotizar-del-driver"), "que se quite la nota");
+        Assert.Empty(p.Errores);
+    }
 }
