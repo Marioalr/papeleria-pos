@@ -287,6 +287,15 @@ namespace PapeleriaPos.Datos.Migraciones
                     b.Property<long?>("ContadorColor")
                         .HasColumnType("INTEGER");
 
+                    b.Property<long?>("ContadorCopias")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long?>("ContadorCopiasColor")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Hojas")
+                        .HasColumnType("TEXT");
+
                     b.Property<Guid?>("ImpresoraId")
                         .HasColumnType("TEXT");
 

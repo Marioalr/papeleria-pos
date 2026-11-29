@@ -461,6 +461,7 @@ public sealed class ServicioImpresora(DbContext db, IPosParaImpresiones pos)
         {
             SucursalId = impresora.SucursalId, ImpresoraId = impresora.Id, TomadaUtc = s.TakenUtc, TintaK = s.InkK, TintaC = s.InkC, TintaM = s.InkM,
             TintaY = s.InkY, Mantenimiento = s.Maintenance, Contador = s.LifeCount, ContadorColor = s.ColorCount, ContadorBN = s.MonoCount, Serie = s.Serial,
+            ContadorCopias = s.CopyCount, ContadorCopiasColor = s.CopyColorCount, Hojas = LecturaImpresora.HojasComoTexto(s.SheetsByInput),
         };
         Lecturas.Add(lectura);
 

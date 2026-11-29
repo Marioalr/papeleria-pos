@@ -93,4 +93,16 @@ public class PanelDeHerramientasTests
         Assert.Equal("Nada", HerramientasDelPanel.TextoDelPortapapeles(LoCopiado.Nada));
         Assert.StartsWith("Texto", HerramientasDelPanel.TextoDelPortapapeles(LoCopiado.Otro));
     }
+
+    [Fact]
+    public void Con_la_ventanita_minimizada_solo_se_puede_regresar_y_sale_elegido()
+    {
+        // Con «juntar» como la última usada: antes, Enter empezaba de nuevo y borraba lo juntado.
+        var lista = HerramientasDelPanel.Lista(EstadoDeLaJunta.Juntadas, 4, LoCopiado.Nada, ventanitaAbierta: true);
+        Assert.Equal([HerramientasDelPanel.VerJuntadas, HerramientasDelPanel.Fondo], lista.Select(h => h.Id));
+        Assert.Equal("Regresar a las juntadas · 4 imágenes", lista[0].Nombre);
+        var elegida = HerramientasDelPanel.ElegidaAlAbrir(lista, HerramientasDelPanel.Juntar);
+        Assert.Equal(HerramientasDelPanel.VerJuntadas, lista[elegida].Id);
+        Assert.Null(HerramientasDelPanel.PorTecla(lista, "J", elegida));
+    }
 }

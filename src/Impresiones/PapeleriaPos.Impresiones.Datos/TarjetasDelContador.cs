@@ -25,6 +25,18 @@ public sealed class TarjetasDelContador(DbContext db, IPosParaImpresiones pos)
     /// <summary>Su «PC»: va en el renglón del ticket («Impresión de celular o copias»).</summary>
     public const string Pc = "celular o copias";
 
+    /// <summary>
+    /// La «PC» de las copias que contó la impresora (2026-11-28): son de su panel, no de una caja. Las copias registradas a mano llevan el nombre de
+    /// su caja.
+    /// </summary>
+    public const string PcCopias = CopiasDetectadas.Pc;
+
+    /// <summary>La nota de unas copias que tomaron hojas del alimentador trasero, donde entra de todo (oficio, fotográfico, opalina, vinil).</summary>
+    public const string RevisaElPapel = "Salieron del alimentador trasero: revisa el papel (el precio es de carta, papel normal).";
+
+    /// <summary>Si unas copias del panel las contó la impresora (no se registraron a mano).</summary>
+    public static bool Detectadas(TrabajoImpresion t) => t.Tipo == TipoTrabajoImpresion.Copia && t.Pc == PcCopias;
+
     /// <summary>Lo que dice la nota de una impresión que llegó cuando sus caras ya estaban en una tarjeta cobrada.</summary>
     public const string YaContada = "La impresora ya contó sus caras en «Copias o celular»";
 
@@ -73,10 +85,13 @@ public sealed class TarjetasDelContador(DbContext db, IPosParaImpresiones pos)
             await db.SaveChangesAsync(ct);
             return false;
         }
-        if (!ajustes.Activas || conControlPrint && LaCompartenConControlPrint(impresora))
+        if (!ajustes.Activas)
             return false;
+        // Con Control Print, lo que imprimen sus PC lo registra él: no hay tarjetas «Copias o celular». Las copias del panel no las registra
+        // nadie (2026-11-28): esas sí salen, si la impresora las cuenta aparte.
+        var soloCopias = conControlPrint && LaCompartenConControlPrint(impresora);
         // La hora de la lectura (la de la vigilancia), para que la pausa se mida con el mismo reloj que las lecturas.
-        return await ConciliarAsync(impresora, ajustes, actual, null, actual?.TakenUtc ?? Ahora, ct);
+        return await ConciliarAsync(impresora, ajustes, actual, null, actual?.TakenUtc ?? Ahora, ct, soloCopias);
     }
 
     /// <summary>
@@ -105,15 +120,60 @@ public sealed class TarjetasDelContador(DbContext db, IPosParaImpresiones pos)
         return ajustes.DesdeUtc is { } desde && desde > inicioDelDia ? desde : inicioDelDia;
     }
 
+    /// <summary>Una lectura guardada, con lo que dice de las copias y de las hojas.</summary>
+    private sealed record Leida(DateTime TomadaUtc, long Contador, long? Color, string? Serie, long? Copias, long? CopiasColor, string? Hojas);
+
     private async Task<bool> ConciliarAsync(Impresora impresora, AjustesDelContador ajustes, PrinterStatus? actual, Consumir? consumir, DateTime ahora,
-        CancellationToken ct)
+        CancellationToken ct, bool soloCopias = false)
     {
         var desde = Desde(ajustes, ahora);
-        var lecturas = await Lecturas.AsNoTracking().Where(l => l.ImpresoraId == impresora.Id && l.TomadaUtc >= desde && l.Contador != null)
-            .OrderBy(l => l.TomadaUtc).Select(l => new Lectura(l.TomadaUtc, l.Contador!.Value, l.ContadorColor, l.Serie)).ToListAsync(ct);
-        if (actual is { LifeCount: { } contador } && (lecturas.Count == 0 || actual.TakenUtc > lecturas[^1].TomadaUtc))
-            lecturas.Add(new Lectura(actual.TakenUtc, contador, actual.ColorCount, actual.Serial));
-        var (registrados, impresas, tarjetas) = await LoDeLaImpresoraAsync(impresora, desde, ct);
+        var leidas = await Lecturas.AsNoTracking().Where(l => l.ImpresoraId == impresora.Id && l.TomadaUtc >= desde && l.Contador != null)
+            .OrderBy(l => l.TomadaUtc)
+            .Select(l => new Leida(l.TomadaUtc, l.Contador!.Value, l.ContadorColor, l.Serie, l.ContadorCopias, l.ContadorCopiasColor, l.Hojas))
+            .ToListAsync(ct);
+        if (actual is { LifeCount: { } contador } && (leidas.Count == 0 || actual.TakenUtc > leidas[^1].TomadaUtc))
+            leidas.Add(new Leida(actual.TakenUtc, contador, actual.ColorCount, actual.Serial, actual.CopyCount, actual.CopyColorCount,
+                LecturaImpresora.HojasComoTexto(actual.SheetsByInput)));
+        var (registrados, copiasAMano, impresas, tarjetas, detectadas) = await LoDeLaImpresoraAsync(impresora, desde, ct);
+        // La impresora cuenta las copias aparte (la WF-6590, 2026-11-28): dos cuentas. Las impresiones, con lo suyo (el total menos las copias)
+        // contra lo de las PC, en las tarjetas «Copias o celular»; las copias, contra las registradas a mano, en tarjetas de copias del panel. Las
+        // lecturas de antes de contarlas aparte no entran: el salto parecería un contador que bajó y se vuelve a contar desde ahí.
+        // Si alguna lectura del día trae las copias (o ya hay copias detectadas), se cuentan aparte: una lectura que llegó sin ellas (una hoja que
+        // salió a media lectura, un paquete perdido) no vuelve al camino de antes, que sumaría todas las copias del día a «Copias o celular» (revisión
+        // del PR #243). Si la última es de esas, esta vez no se concilia: con la siguiente lectura buena.
+        var aparte = leidas.Any(l => l.Copias is not null) || detectadas.Count > 0;
+        if (aparte && leidas.Count > 0 && leidas[^1].Copias is null && consumir is null)
+            return true;
+        var activa = false;
+        if (!aparte)
+        {
+            if (soloCopias)
+                return false;
+            var lecturas = leidas.Select(l => new Lectura(l.TomadaUtc, l.Contador, l.Color, l.Serie)).ToList();
+            activa = await ConciliarTarjetasAsync(impresora, ajustes, lecturas, [.. registrados, .. copiasAMano], impresas, tarjetas, consumir, desde, ahora, ct);
+        }
+        else
+        {
+            var conCopias = leidas.Where(l => l.Copias is not null).ToList();
+            if (!soloCopias && consumir is null)
+            {
+                var deImpresion = conCopias.Select(l => new Lectura(l.TomadaUtc, l.Contador - l.Copias!.Value,
+                    l.Color is { } c && l.CopiasColor is { } cc ? c - cc : null, l.Serie)).ToList();
+                activa = await ConciliarTarjetasAsync(impresora, ajustes, deImpresion, registrados, impresas, tarjetas, null, desde, ahora, ct);
+            }
+            var deCopias = conCopias.Select(l => new Lectura(l.TomadaUtc, l.Copias!.Value, l.CopiasColor, l.Serie)).ToList();
+            activa |= await ConciliarCopiasAsync(impresora, ajustes, deCopias, conCopias, copiasAMano, detectadas, consumir, desde, ahora, ct);
+        }
+        if (db.ChangeTracker.HasChanges())
+            await db.SaveChangesAsync(ct);
+        return activa;
+    }
+
+    /// <summary>Las tarjetas «Copias o celular»: lo que contó la impresora (o sus impresiones, si cuenta las copias aparte) contra lo registrado.</summary>
+    private async Task<bool> ConciliarTarjetasAsync(Impresora impresora, AjustesDelContador ajustes, List<Lectura> lecturas, List<Registrado> registrados,
+        List<Impresa> impresas, List<(Tarjeta Tarjeta, DetalleDelContador? Detalle)> tarjetas, Consumir? consumir, DateTime desde, DateTime ahora,
+        CancellationToken ct)
+    {
         var r = Revisar(lecturas, registrados, tarjetas.Select(t => t.Tarjeta), desde, ahora, ajustes.Pausa, consumir);
         if (r.Nueva is { } nueva)
             await PonerNuevaAsync(impresora, ajustes, nueva, Conocidos(impresas, nueva.DesdeUtc, nueva.HastaUtc), ct);
@@ -124,10 +184,39 @@ public sealed class TarjetasDelContador(DbContext db, IPosParaImpresiones pos)
         }
         if (r.Sobran > 0 && consumir is null)
             await AvisarLasYaContadasAsync(impresas, tarjetas.Where(t => !t.Tarjeta.PorCobrar).ToList(), ct);
-        if (db.ChangeTracker.HasChanges())
-            await db.SaveChangesAsync(ct);
         return r.Activa;
     }
+
+    /// <summary>
+    /// Las copias del panel que contó la impresora (2026-11-28): sus caras copiadas contra las copias registradas a mano y las que ya están en
+    /// tarjetas de copias. Lo de más sale como unas copias por cobrar (en la línea «Copias», como las registradas); si después se registran a mano,
+    /// se encogen. No esperan a nadie: ninguna PC las manda.
+    /// </summary>
+    private async Task<bool> ConciliarCopiasAsync(Impresora impresora, AjustesDelContador ajustes, List<Lectura> lecturas, List<Leida> leidas,
+        List<Registrado> aMano, List<Tarjeta> detectadas, Consumir? consumir, DateTime desde, DateTime ahora, CancellationToken ct)
+    {
+        var r = Revisar(lecturas, aMano, detectadas, desde, ahora, ajustes.Pausa, consumir, asentar: TimeSpan.Zero);
+        if (r.Nueva is { } nueva)
+            await PonerCopiasAsync(impresora, ajustes, nueva, DelTrasero(leidas, nueva.DesdeUtc, nueva.HastaUtc), ct);
+        foreach (var cambio in r.Encoger)
+            await EncogerAsync(impresora, cambio, [], ct);
+        return r.Activa;
+    }
+
+    /// <summary>
+    /// Si en esas horas tomó hojas el alimentador trasero (la entrada 2 de la WF-6590), donde entra de todo; la charola casi nunca cambia de papel
+    /// (el dueño, 2026-11-28).
+    /// </summary>
+    private static bool DelTrasero(List<Leida> leidas, DateTime desde, DateTime hasta)
+    {
+        var antes = leidas.LastOrDefault(l => l.TomadaUtc <= desde && l.Hojas is not null);
+        var despues = leidas.LastOrDefault(l => l.TomadaUtc <= hasta && l.Hojas is not null);
+        return antes is not null && despues is not null
+            && LecturaImpresora.HojasDe(despues.Hojas).GetValueOrDefault(EntradaTrasera) > LecturaImpresora.HojasDe(antes.Hojas).GetValueOrDefault(EntradaTrasera);
+    }
+
+    /// <summary>La entrada del alimentador trasero en la WF-6590 (prtInputDescription «Rear Auto Sheet Feeder»).</summary>
+    public const int EntradaTrasera = 2;
 
     /// <summary>Una impresión de una PC: si sigue por cobrar y a qué hora salió.</summary>
     private sealed record Impresa(Guid Id, DateTime Utc, bool PorCobrar);
@@ -137,18 +226,21 @@ public sealed class TarjetasDelContador(DbContext db, IPosParaImpresiones pos)
         [.. impresas.Where(i => i.Utc >= desde - DetalleDelContador.Margen && i.Utc <= hasta + DetalleDelContador.Margen).Select(i => i.Id)];
 
     /// <summary>Lo registrado en la impresora, sus impresiones de las PC y sus tarjetas, desde esa hora.</summary>
-    private async Task<(List<Registrado> Registrados, List<Impresa> Impresas, List<(Tarjeta Tarjeta, DetalleDelContador? Detalle)> Tarjetas)>
+    private async Task<(List<Registrado> Registrados, List<Registrado> CopiasAMano, List<Impresa> Impresas,
+        List<(Tarjeta Tarjeta, DetalleDelContador? Detalle)> Tarjetas, List<Tarjeta> Detectadas)>
         LoDeLaImpresoraAsync(Impresora impresora, DateTime desde, CancellationToken ct)
     {
         var trabajos = await new ServicioImpresora(db, pos).TrabajosDe(impresora).Where(t => t.ImpresoUtc > desde)
             .Select(t => new
             {
-                t.Id, t.Tipo, t.ImpresoUtc, t.EnviadoUtc, t.Caras, t.CarasColor, t.CarasContadas, t.Estado, t.Cobro,
-                Detalle = t.Tipo == TipoTrabajoImpresion.Contador ? t.DetalleJson : null,
+                t.Id, t.Tipo, t.ImpresoUtc, t.EnviadoUtc, t.Caras, t.CarasColor, t.CarasContadas, t.Estado, t.Cobro, t.Pc,
+                Detalle = t.Tipo == TipoTrabajoImpresion.Contador || t.Pc == PcCopias ? t.DetalleJson : null,
             }).ToListAsync(ct);
         var registrados = new List<Registrado>();
+        var copiasAMano = new List<Registrado>();
         var impresas = new List<Impresa>();
         var tarjetas = new List<(Tarjeta, DetalleDelContador?)>();
+        var detectadas = new List<Tarjeta>();
         foreach (var t in trabajos)
         {
             switch (t.Tipo)
@@ -158,8 +250,12 @@ public sealed class TarjetasDelContador(DbContext db, IPosParaImpresiones pos)
                     registrados.Add(new Registrado(t.ImpresoUtc, salieron, Math.Min(t.CarasColor, salieron)));
                     impresas.Add(new Impresa(t.Id, t.ImpresoUtc, t.Cobro == EstadoCobroImpresion.PorCobrar));
                     break;
+                case TipoTrabajoImpresion.Copia when t.Pc == PcCopias:
+                    detectadas.Add(new Tarjeta(t.Id, t.EnviadoUtc ?? t.ImpresoUtc, t.ImpresoUtc, t.CarasContadas ?? t.Caras,
+                        DetalleDelContador.Leer(t.Detalle)?.ContadasColor, t.Cobro == EstadoCobroImpresion.PorCobrar));
+                    break;
                 case TipoTrabajoImpresion.Copia:
-                    registrados.Add(new Registrado(t.ImpresoUtc, t.Caras, t.CarasColor));
+                    copiasAMano.Add(new Registrado(t.ImpresoUtc, t.Caras, t.CarasColor));
                     break;
                 case TipoTrabajoImpresion.Contador:
                     var detalle = DetalleDelContador.Leer(t.Detalle);
@@ -168,7 +264,7 @@ public sealed class TarjetasDelContador(DbContext db, IPosParaImpresiones pos)
                     break;
             }
         }
-        return (registrados, impresas, tarjetas);
+        return (registrados, copiasAMano, impresas, tarjetas, detectadas);
     }
 
     private async Task PonerNuevaAsync(Impresora impresora, AjustesDelContador ajustes, Nueva nueva, List<Guid> conocidos, CancellationToken ct)
@@ -187,9 +283,27 @@ public sealed class TarjetasDelContador(DbContext db, IPosParaImpresiones pos)
         Trabajos.Add(tarjeta);
     }
 
+    /// <summary>Unas copias del panel que contó la impresora: por cobrar, en la línea «Copias», con el precio estimado de las tarjetas.</summary>
+    private async Task PonerCopiasAsync(Impresora impresora, AjustesDelContador ajustes, Nueva nueva, bool delTrasero, CancellationToken ct)
+    {
+        if (await pos.CajaPrincipalAsync(impresora.SucursalId, ct) is not { } caja)
+            return;
+        var copias = new TrabajoImpresion
+        {
+            SucursalId = impresora.SucursalId, ImpresoraId = impresora.Id, Tipo = TipoTrabajoImpresion.Copia, CajaId = caja.Id, Pc = PcCopias,
+            Cola = impresora.Nombre, Documento = "", ImpresoUtc = nueva.HastaUtc, EnviadoUtc = nueva.DesdeUtc, Estado = EstadoTrabajo.Impreso,
+            Tamano = "", TipoPapel = "", Calidad = "Standard", Medido = false, Cobro = EstadoCobroImpresion.PorCobrar,
+            Nota = delTrasero ? RevisaElPapel : null,
+            DetalleJson = new DetalleDelContador(nueva.Caras, nueva.Color, nueva.DesdeUtc, ajustes.CoberturaBN, ajustes.CoberturaColor).Escribir(),
+        };
+        await PonerAsync(copias, impresora, nueva.Caras, nueva.Color, nueva.Caras, nueva.Color ?? 0, ct);
+        Trabajos.Add(copias);
+    }
+
     private async Task EncogerAsync(Impresora impresora, Cambio cambio, List<Guid> conocidos, CancellationToken ct)
     {
-        if (await Trabajos.FindAsync([cambio.Id], ct) is not { Cobro: EstadoCobroImpresion.PorCobrar, Tipo: TipoTrabajoImpresion.Contador } tarjeta)
+        if (await Trabajos.FindAsync([cambio.Id], ct) is not { Cobro: EstadoCobroImpresion.PorCobrar } tarjeta
+            || tarjeta.Tipo != TipoTrabajoImpresion.Contador && !Detectadas(tarjeta))
             return;
         if (cambio.Contadas <= 0)
         {
@@ -248,18 +362,34 @@ public sealed class TarjetasDelContador(DbContext db, IPosParaImpresiones pos)
         (tarjeta.TintaC, tarjeta.TintaM, tarjeta.TintaY, tarjeta.TintaK) = (gasto.InkC, gasto.InkM, gasto.InkY, gasto.InkK);
         tarjeta.MargenPorcentaje = cobro.MarginPercent;
         tarjeta.PrecioCentavos = caras == 0 ? 0 : Centavos(cobro.Price);
-        tarjeta.Documento = Documento(contadas, contadasColor, caras, carasColor);
+        tarjeta.Documento = Detectadas(tarjeta) ? DocumentoDeCopias(caras, carasColor)
+            : Documento(contadas, contadasColor, caras, carasColor, SinCopias(impresora, tarjeta));
+    }
+
+    /// <summary>
+    /// Si la tarjeta ya no lleva copias: la impresora las cuenta aparte (su última lectura antes de la tarjeta las traía). Entonces dice «Celular o
+    /// sin registrar» en lugar de «Copias o celular».
+    /// </summary>
+    private bool SinCopias(Impresora impresora, TrabajoImpresion tarjeta) =>
+        Lecturas.AsNoTracking().Where(l => l.ImpresoraId == impresora.Id && l.TomadaUtc <= tarjeta.ImpresoUtc).OrderByDescending(l => l.TomadaUtc)
+            .Select(l => l.ContadorCopias).FirstOrDefault() is not null;
+
+    /// <summary>«Copias del panel · 3 caras (B/N)»: las que contó la impresora (2026-11-28).</summary>
+    public static string DocumentoDeCopias(int caras, int carasColor)
+    {
+        var color = carasColor == 0 ? "B/N" : carasColor == caras ? "color" : $"{caras - carasColor} B/N, {carasColor} color";
+        return $"Copias del panel · {caras} {(caras == 1 ? "cara" : "caras")} ({color})";
     }
 
     /// <summary>«Copias o celular · 12 caras (10 B/N, 2 color)»; si se cobran menos, «Copias o celular · 4 de 6 caras (B/N)».</summary>
-    public static string Documento(int contadas, int? contadasColor, int caras, int carasColor)
+    public static string Documento(int contadas, int? contadasColor, int caras, int carasColor, bool sinCopias = false)
     {
         var cuantas = caras == contadas ? $"{caras} {(caras == 1 ? "cara" : "caras")}" : $"{caras} de {contadas} caras";
         var color = contadasColor is null && carasColor == 0 ? "color sin saber"
             : carasColor == 0 ? "B/N"
             : carasColor == caras ? "color"
             : $"{caras - carasColor} B/N, {carasColor} color";
-        return $"Copias o celular · {cuantas} ({color})";
+        return $"{(sinCopias ? "Celular o sin registrar" : "Copias o celular")} · {cuantas} ({color})";
     }
 
     private static CostBreakdown Calcular(int caras, int color, DetalleDelContador detalle, CostSettings costos)

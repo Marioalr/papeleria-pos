@@ -136,4 +136,38 @@ public class ImagenesParaWordTests
         Assert.Contains(@"{\chbrdr\brdrs\brdrw5\brdrcf1 {\pict", rtf);
         Assert.All(DocumentoParaWord.Bytes(rtf), b => Assert.True(b < 128));
     }
+
+    [Fact]
+    public void Por_hoja_cada_hoja_empieza_con_salto_de_pagina()
+    {
+        var imagen = ImagenesJuntadas.Preparar(ImagenesDePrueba.Foto(400, 600))!;
+        var imagenes = Enumerable.Repeat(imagen, 5).ToList();
+        var acomodo = AcomodoDeImagenes.Acomodar(imagenes.Select(i => i.ParaAcomodar(0)).ToList(), Hoja.Carta, ModoDelTamano.PorHoja, 2, 0.3, girar: true)!;
+        var rtf = DocumentoParaWord.Rtf(imagenes, acomodo, 0.3, lineasDeCorte: false, Hoja.Carta);
+        Assert.Equal(3, acomodo.Hojas);
+        Assert.Equal(2, Regex.Matches(rtf, @"\\pagebb").Count);
+        // Los otros modos no llevan saltos.
+        var enAlto = AcomodoDeImagenes.Acomodar(imagenes.Select(i => i.ParaAcomodar(0)).ToList(), Hoja.Carta, ModoDelTamano.Alto, 12, 0.3)!;
+        Assert.DoesNotContain(@"\pagebb", DocumentoParaWord.Rtf(imagenes, enAlto, 0.3, false, Hoja.Carta));
+    }
+
+    [Theory]
+    [InlineData(0.0, 4)]
+    [InlineData(0.3, 4)]
+    [InlineData(0.0, 6)]
+    [InlineData(0.3, 9)]
+    public void Por_hoja_cada_renglon_cabe_en_lo_ancho_de_la_hoja_en_twips(double separacion, int porHoja)
+    {
+        var imagen = ImagenesJuntadas.Preparar(ImagenesDePrueba.Foto(300, 450))!;
+        var imagenes = Enumerable.Repeat(imagen, porHoja).ToList();
+        var acomodo = AcomodoDeImagenes.Acomodar(imagenes.Select(i => i.ParaAcomodar(0)).ToList(), Hoja.Carta, ModoDelTamano.PorHoja, porHoja, separacion, girar: true)!;
+        var rtf = DocumentoParaWord.Rtf(imagenes, acomodo, separacion, lineasDeCorte: true, Hoja.Carta);
+        var utilTw = (int)Math.Round(Hoja.Carta.AnchoUtil * 1440 / 2.54);
+        foreach (var parrafo in rtf.Split("\\par\n").Where(p => p.Contains("\\pict")))
+        {
+            var anchos = Regex.Matches(parrafo, @"\\picwgoal(\d+)").Sum(m => int.Parse(m.Groups[1].Value));
+            var espacios = Regex.Matches(parrafo, @"\\expndtw(\d+)").Sum(m => int.Parse(m.Groups[1].Value) + 5);
+            Assert.True(anchos + espacios <= utilTw, $"El renglón mide {anchos + espacios} twips y la hoja deja {utilTw}");
+        }
+    }
 }

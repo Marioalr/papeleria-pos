@@ -84,7 +84,7 @@ internal sealed class HerramientasDeWindows : IDisposable
             (miniatura, ancho, alto) = vista;
         else if (imagen is not null)
             copiado = LoCopiado.Otro;
-        var lista = HerramientasDelPanel.Lista(_juntar.Estado, _juntar.Juntadas, copiado);
+        var lista = HerramientasDelPanel.Lista(_juntar.Estado, _juntar.Juntadas, copiado, _juntar.VentanitaAbierta);
         _panel = new PanelDeHerramientas(lista, HerramientasDelPanel.ElegidaAlAbrir(lista, _ultima), HerramientasDelPanel.TextoDelPortapapeles(copiado, ancho, alto), miniatura);
         _panel.Closed += (_, _) =>
         {

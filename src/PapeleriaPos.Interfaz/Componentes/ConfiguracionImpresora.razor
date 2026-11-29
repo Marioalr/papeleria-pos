@@ -1668,10 +1668,11 @@ else
                                 <strong>Tarjetas «Copias o celular»</strong>
                                 <small>
                                     Lo que cuenta la impresora y nadie registró (lo impreso desde un celular, las copias que no se anotaron) sale solo en F2,
-                                    con el precio estimado.
+                                    con el precio estimado. Si la impresora cuenta las copias aparte (la WF-6590), salen como «Copias del panel», en su línea.
                                     @if (conControlPrint)
                                     {
-                                        <span>Con Control Print en la caja principal no se ponen en esta impresora: lo que se imprime allá saldría como sin registrar.</span>
+                                        <span>Con Control Print en la caja principal no se ponen en esta impresora: lo que se imprime allá saldría como sin registrar.
+                                            Las copias del panel sí salen, si las cuenta aparte: esas no las registra nadie.</span>
                                     }
                                     else if (impresora.Perfil == PerfilImpresora.L5590)
                                     {
@@ -1685,7 +1686,7 @@ else
                                 }
                             </div>
                             <span class="vn-ajuste-ctl">
-                                <span class="vn-ajuste-dice">@(conControlPrint ? "No se ponen" : ajustes.Activas ? "Puestas" : "Quitadas")</span>
+                                <span class="vn-ajuste-dice">@(conControlPrint ? ajustes.Activas ? "Solo las copias" : "No se ponen" : ajustes.Activas ? "Puestas" : "Quitadas")</span>
                                 <button id="@Campo(ContadorActivas, impresora.Numero)" class="vn-boton chico" disabled="@(_ocupado || conControlPrint)"
                                         @onclick="() => CambiarContadorAsync(impresora.Numero, Campo(ContadorActivas, impresora.Numero), a => a with { Activas = !a.Activas })">
                                     @(ajustes.Activas ? "Quitarlas" : "Ponerlas")
