@@ -200,7 +200,8 @@ else
                    que se cobran (el dueño, 2026-11-16). *@
                 <thead><tr><th>Papel</th><th class="num">Precio del paquete</th><th class="num">Hojas del paquete</th><th class="num">Por hoja</th>
                     <th class="num" title="Vacío: el margen del papel de abajo (o el de todo)">Margen</th><th class="num" title="Lo que se cobra por el papel de cada hoja, con su margen">Cobra por hoja</th>
-                    <th>Producto del inventario</th></tr></thead>
+                    <th>Producto del inventario</th>
+                    <th title="Con este se cobra lo que no dice su papel o trae uno que no está en la lista">Por omisión</th></tr></thead>
                 <tbody>
                     @for (var i = 0; i < c.Papeles.Count; i++)
                     {
@@ -215,6 +216,7 @@ else
                             <td class="num">@Campo(fila, "margen", $"costo-papel-margen-{i}", $"Margen del papel {nombre}", papel.Margen is { } margenDelPapel ? Porcentaje(margenDelPapel) : "", "decimal", despues: "%", marcador: "El general")</td>
                             <td class="num">@Campo(fila, "objetivo", $"costo-papel-objetivo-{i}", $"Lo que se cobra por hoja del papel {nombre}", CobraPorHoja(papel) is { } cobra ? Dinero(cobra) : "", "decimal", antes: "$", marcador: "—")</td>
                             <td>@ProductoDelPapel(i, papel)</td>
+                            <td>@PorOmision(i, papel, c)</td>
                         </tr>
                     }
                 </tbody>
@@ -872,12 +874,14 @@ else
         else if (_buscandoProducto is { } buscando && buscando.Papel == i)
         {
             <span class="vn-papel-producto">
-                <input id="costo-papel-buscar-@i" autocomplete="off" placeholder="Busca el producto…" value="@buscando.Texto" @oninput="e => BuscarProductoAsync(i, e.Value as string)" />
+                @* data-esc: Esc es del campo (cancela la búsqueda), no cierra la Configuración. *@
+                <input id="costo-papel-buscar-@i" autocomplete="off" placeholder="Busca el producto…" value="@buscando.Texto" data-esc
+                       @oninput="e => BuscarProductoAsync(i, e.Value as string)" @onkeydown="e => AlTeclearBusquedaAsync(e, i)" />
                 @foreach (var r in buscando.Encontrados)
                 {
                     <button class="vn-boton chico" @onclick="() => ElegirProductoAsync(i, r.VarianteId.ToString(), r.Descripcion, r.PrecioCentavos)">@r.Descripcion</button>
                 }
-                <button class="vn-boton chico" @onclick="() => _buscandoProducto = null">Cancelar</button>
+                <button class="vn-boton chico" @onclick="() => CancelarBusqueda(i)">Cancelar</button>
             </span>
         }
         else
@@ -886,7 +890,7 @@ else
                 <span>@(papel.VarianteId is null ? "Ninguno" : papel.Producto ?? "Elegido")</span>
                 @if (puede)
                 {
-                    <button id="costo-papel-elegir-@i" class="vn-boton chico" @onclick="() => _buscandoProducto = (i, string.Empty, [])">@(papel.VarianteId is null ? "Elegir" : "Cambiar")</button>
+                    <button id="costo-papel-elegir-@i" class="vn-boton chico" @onclick="() => AbrirBusqueda(i)">@(papel.VarianteId is null ? "Elegir" : "Cambiar")</button>
                     @if (papel.VarianteId is not null)
                     {
                         <button class="vn-boton chico" @onclick="() => ElegirProductoAsync(i, null)">Quitar</button>
@@ -895,6 +899,44 @@ else
             </span>
         }
     };
+
+    /// <summary>Lo que se enfoca después de dibujar (el cuadro para buscar, o el botón «Elegir» al cancelar), con el teclado (2026-11-29).</summary>
+    private string? _enfocarPapel;
+
+    /// <summary>«Elegir»: el cursor se va solo al cuadro para buscar (el dueño, 2026-11-29: había que darle clic para empezar a escribir).</summary>
+    private void AbrirBusqueda(int i) => (_buscandoProducto, _enfocarPapel) = ((i, string.Empty, []), $"#costo-papel-buscar-{i}");
+
+    private void CancelarBusqueda(int i) => (_buscandoProducto, _enfocarPapel) = (null, $"#costo-papel-elegir-{i}");
+
+    /// <summary>Esc cancela (el cursor vuelve a «Elegir»); Enter elige el primero que encontró.</summary>
+    private async Task AlTeclearBusquedaAsync(KeyboardEventArgs e, int i)
+    {
+        if (e.Key == "Escape")
+            CancelarBusqueda(i);
+        else if (e.Key == "Enter" && _buscandoProducto is { Encontrados: [var primero, ..] } buscando && buscando.Papel == i)
+            await ElegirProductoAsync(i, primero.VarianteId.ToString(), primero.Descripcion, primero.PrecioCentavos);
+    }
+
+    /// <summary>
+    /// El papel por omisión (el dueño, 2026-11-29): con él se cobra una impresión que no dice su papel o trae uno que no está en la lista. Uno solo;
+    /// otro clic en el elegido lo quita.
+    /// </summary>
+    private RenderFragment PorOmision(int i, PapelCostoDto papel, CostosImpresionDto c) => __builder =>
+    {
+        var esEste = c.PapelPorOmision is { } d && d.Tamano == papel.Tamano && d.Grupo == papel.Grupo;
+        if (_costos?.PuedeCambiar == true)
+        {
+            <button id="costo-papel-omision-@i" class="vn-boton chico @(esEste ? "on" : "")" aria-pressed="@(esEste ? "true" : "false")" disabled="@_ocupado"
+                    title="@(esEste ? "Es el papel por omisión: otro clic lo quita" : $"Usar el papel {NombrePapel(papel)} por omisión")"
+                    @onclick="() => PonerPorOmisionAsync(esEste ? null : new PapelPorOmisionDto(papel.Tamano, papel.Grupo))">@(esEste ? "✓ Por omisión" : "Usar")</button>
+        }
+        else if (esEste)
+        {
+            <span>✓ Por omisión</span>
+        }
+    };
+
+    private Task PonerPorOmisionAsync(PapelPorOmisionDto? papel) => HacerAsync(() => GuardarCostosAsync(c => c with { PapelPorOmision = papel }));
 
     private async Task BuscarProductoAsync(int i, string? texto)
     {
@@ -1239,6 +1281,11 @@ else
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
+        if (!Cerrado && _enfocarPapel is { } papel)
+        {
+            _enfocarPapel = null;
+            await (_modulo ??= new ModuloCaja(Js)).EnfocarAsync(papel);
+        }
         if (Cerrado || _seguir is not { } seguir)
             return;
         _seguir = null;

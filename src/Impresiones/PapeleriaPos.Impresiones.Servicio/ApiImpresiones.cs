@@ -91,6 +91,18 @@ public static class ApiImpresiones
             return Results.NoContent();
         });
 
+        // El papel de una impresión (2026-11-29): los de la lista, y cambiarlo (se vuelve a calcular su precio). Para cualquier cajero, como «no
+        // vendida»; el costo de lo que regresa, solo con el permiso.
+        api.MapGet("/sucursales/{sucursalId:guid}/impresiones/papeles", (Guid sucursalId, PosDbContext db) =>
+            ImpresionesDelPos.Registro(db).PapelesAsync(sucursalId));
+        api.MapPost("/impresiones/{id:guid}/papel", async (Guid id, SolicitudPapelImpresion s, PosDbContext db) =>
+        {
+            var registro = ImpresionesDelPos.Registro(db);
+            var trabajo = await registro.CambiarPapelAsync(id, s);
+            return PorCobrar(trabajo, await NombresAsync(db, [trabajo]), await VeCostoAsync(db, s.UsuarioId), await registro.CostosAsync(trabajo.SucursalId),
+                await ImpresionesDelPos.Impresora(db).NombresAsync(trabajo.SucursalId));
+        });
+
         // Con un atasco o una cancelación que contó la impresora: se cobra solo lo que salió.
         api.MapPost("/impresiones/{id:guid}/solo-lo-que-salio", async (Guid id, SolicitudSoloLoQueSalio s, PosDbContext db) =>
         {

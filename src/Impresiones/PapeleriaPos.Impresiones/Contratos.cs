@@ -361,7 +361,19 @@ public sealed record DiferenciaCurvasDto(
 public sealed record CostosImpresionDto(
     IReadOnlyList<CartuchoCostoDto> Cartuchos, IReadOnlyList<PapelCostoDto> Papeles, decimal CajaMantenimiento, MargenDeImpresiones Margen,
     decimal MargenUnico, IReadOnlyList<TramoMargenDto> TramosPorTrabajo, IReadOnlyList<TramoMargenDto> TramosPorHoja, decimal CobroMinimo,
-    bool MinimoATodos, decimal RedondeoA, decimal? MargenPapel = null, CurvasMargenDto? Curvas = null);
+    bool MinimoATodos, decimal RedondeoA, decimal? MargenPapel = null, CurvasMargenDto? Curvas = null, PapelPorOmisionDto? PapelPorOmision = null);
+
+/// <summary>
+/// El papel por omisión (2026-11-29): un renglón de los papeles (su tamaño y su grupo). Con él se cobra lo que no dice su papel o trae uno que no
+/// está en la lista.
+/// </summary>
+public sealed record PapelPorOmisionDto(string Tamano, string Grupo);
+
+/// <summary>Un papel de la lista, para cambiar el de una impresión en F2 (2026-11-29): sin costos, para cualquier cajero.</summary>
+public sealed record PapelParaElegirDto(string Tamano, string Grupo, string Nombre, bool PorOmision);
+
+/// <summary>Cambiar el papel de una impresión por cobrar (2026-11-29): un renglón de la lista de papeles.</summary>
+public sealed record SolicitudPapelImpresion(Guid UsuarioId, string Tamano, string Grupo);
 
 /// <summary>
 /// Los costos de la sucursal para Configuración › Impresoras e impresiones: solo para quien tiene «Ver costos, utilidad y margen» (lo

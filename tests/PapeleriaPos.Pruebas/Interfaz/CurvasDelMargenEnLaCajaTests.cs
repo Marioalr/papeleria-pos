@@ -103,6 +103,68 @@ public sealed class CurvasDelMargenEnLaCajaTests
         Assert.Empty(p.Errores);
     }
     /// <summary>
+    /// Sin un departamento de papel, el producto del papel se busca (el dueño, 2026-11-29): «Elegir» pone el cursor en el cuadro para buscar, Enter
+    /// elige el primero que encontró y Esc cancela con el cursor de vuelta en «Elegir». Todo con el teclado.
+    /// </summary>
+    [Fact]
+    public async Task Elegir_el_producto_del_papel_pone_el_cursor_en_buscar()
+    {
+        await using var propio = await ServicioDePrueba.CrearAsync();
+        var caja = (await propio.Fabrica.CreateClient().GetFromJsonAsync<List<CajaDto>>("api/cajas"))!.Single();
+        var conexion = new ConexionCaja { Servicio = new Uri("http://localhost/"), CajaId = caja.Id };
+        var pagina = new PaginaQueContesta();
+        await using var servicios = Servicios(conexion, propio.Fabrica.CreateClient(), pagina);
+        var cliente = servicios.GetRequiredService<ClienteCaja>();
+        var dueno = await cliente.EntrarAsync("dueno", "3333");
+        // Una tienda sin departamento de papel (la de la prueba trae uno): ahí el producto se busca en todo el catálogo.
+        await using (var db = propio.Base())
+        {
+            foreach (var d in db.Departamentos.AsEnumerable().Where(d => PapeleriaPos.Datos.RegistroCatalogo.EsDePapel(d.Nombre)))
+                d.Nombre = $"Antes {d.Nombre}";
+            await db.SaveChangesAsync();
+        }
+        var departamentos = await cliente.DarDeAltaDepartamentoAsync(new SolicitudDepartamento(dueno.UsuarioId, caja.SucursalId, "Oficina de prueba"));
+        var oficina = departamentos.Departamentos.Single(d => d.Nombre == "Oficina de prueba");
+        await cliente.GuardarProductoAsync(new SolicitudGuardarProducto(dueno.UsuarioId, caja.SucursalId,
+            new FichaProductoDto(null, "Hoja zeta de prueba", oficina.Id, null, PapeleriaPos.Nucleo.Catalogo.TipoProducto.Mercancia, PapeleriaPos.Nucleo.Catalogo.Impuesto.Iva16, null, true, false,
+                [new VarianteFichaDto(null, "", PapeleriaPos.Nucleo.Catalogo.UnidadBase.Pieza, true, [new PresentacionFichaDto(null, "Hoja", 1000, true, [])], [new PrecioFichaDto(null, 1000, 100)])])));
+        async Task<CostosImpresionDto> Costos() => (await cliente.CostosImpresionAsync(caja.SucursalId, dueno.UsuarioId))!.Costos;
+        var p = new PantallaSinNavegador(servicios);
+        await using var _ = p;
+        await p.AbrirAsync<ConfiguracionImpresora>(new() { [nameof(ConfiguracionImpresora.Caja)] = caja, [nameof(ConfiguracionImpresora.Sesion)] = dueno });
+        var carta = (await Costos()).Papeles.ToList().FindIndex(x => x.Tamano == "Carta" && x.Grupo == "Normal");
+
+        // «Elegir»: el cursor, en el cuadro para buscar.
+        await p.OprimirAsync(await p.EsperarElementoAsync($"costo-papel-elegir-{carta}"));
+        await p.EsperarElementoAsync($"costo-papel-buscar-{carta}");
+        await HastaQue(() => Task.FromResult(pagina.Llamadas.ToList()),
+            l => l.Any(x => x.Funcion == "enfocar" && Equals(x.Argumentos?[0], $"#costo-papel-buscar-{carta}")));
+
+        // Esc: se cancela y el cursor vuelve a «Elegir».
+        await p.TeclaAsync($"costo-papel-buscar-{carta}", "Escape");
+        await p.EsperarElementoAsync($"costo-papel-elegir-{carta}");
+        await HastaQue(() => Task.FromResult(pagina.Llamadas.ToList()),
+            l => l.Any(x => x.Funcion == "enfocar" && Equals(x.Argumentos?[0], $"#costo-papel-elegir-{carta}")));
+
+        // Otra vez, ahora escribiendo: Enter elige el primero que encontró.
+        await p.OprimirAsync(await p.PorIdAsync($"costo-papel-elegir-{carta}"));
+        await p.EscribirAsync($"costo-papel-buscar-{carta}", "hoja zeta");
+        await p.EsperarAsync(t => t.Contains("Hoja zeta de prueba"), "lo que encontró");
+        await p.TeclaAsync($"costo-papel-buscar-{carta}", "Enter");
+        var costos = await HastaQue(Costos, c => c.Papeles[carta].VarianteId is not null);
+        Assert.Contains("Hoja zeta de prueba", costos.Papeles[carta].Producto);
+
+        // El papel por omisión (2026-11-29): «Usar» lo elige; otro clic lo quita.
+        await p.OprimirAsync(await p.PorIdAsync($"costo-papel-omision-{carta}"));
+        costos = await HastaQue(Costos, c => c.PapelPorOmision is not null);
+        Assert.Equal(new PapelPorOmisionDto("Carta", "Normal"), costos.PapelPorOmision);
+        await p.EsperarAsync(t => t.Contains("✓ Por omisión"), "el elegido");
+        await p.OprimirAsync(await p.PorIdAsync($"costo-papel-omision-{carta}"));
+        await HastaQue(Costos, c => c.PapelPorOmision is null);
+        Assert.Empty(p.Errores);
+    }
+
+    /// <summary>
     /// Cada papel con su margen y su producto (el dueño, 2026-11-16): el margen se escribe como «Cobra por hoja» y se guarda como %; con
     /// un departamento de papel, solo se eligen sus productos.
     /// </summary>

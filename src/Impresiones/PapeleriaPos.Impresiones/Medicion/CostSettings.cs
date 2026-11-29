@@ -139,6 +139,12 @@ public sealed class CostSettings
         new() { Size = PaperSize.Carta, Group = "Cartulina", PackSheets = 100 },
     ];
 
+    /// <summary>
+    /// El papel por omisión (agregado en el POS, 2026-11-29): con el que se cobra una impresión que no dice su papel, trae uno que no se conoce o
+    /// uno que no está en <see cref="Papers"/>. Vacío: como antes (carta normal sin tipo; sin precio, el de carta del mismo grupo por área).
+    /// </summary>
+    public PaperDefault? DefaultPaper { get; set; }
+
     public MaintenanceBox Maintenance { get; set; } = new();
     public PowerSettings Power { get; set; } = new();
     public PrinterDepreciation Depreciation { get; set; } = new();
@@ -186,6 +192,12 @@ public sealed class CostSettings
         return PaperFor(size, group);
     }
 
+    /// <summary>El renglón del papel por omisión, si se eligió y sigue en la lista.</summary>
+    public PaperPrice? DefaultPaperRow => DefaultPaper is { } d ? PaperFor(d.Size, d.Group) : null;
+
+    /// <summary>El primer tipo de papel de un grupo (el que se pone al elegir ese papel): «Cartulina» → ThickPaper.</summary>
+    public MediaSetting? MediaOfGroup(string group) => Media.FirstOrDefault(m => m.Group == group);
+
     public MediaSetting MediaFor(string key) =>
         Media.FirstOrDefault(m => string.Equals(m.Key, key, StringComparison.OrdinalIgnoreCase))
         ?? new MediaSetting { Key = key, Name = key, Group = "Normal", InkFactor = 1.0 };
@@ -230,6 +242,9 @@ public sealed class MarginTier
 }
 
 public enum PaperSize { Carta, Oficio, A4, Otro }
+
+/// <summary>El papel por omisión: su tamaño y su grupo, como un renglón de <see cref="CostSettings.Papers"/>.</summary>
+public sealed record PaperDefault(PaperSize Size, string Group);
 
 public sealed class InkCartridge
 {

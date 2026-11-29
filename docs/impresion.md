@@ -409,6 +409,24 @@ El factor sigue entrando poco a poco: pesa completo a los 20 puntos. Control Pri
 negro sale en ×0.53, como si la impresora armara el negro de un documento a color con tinta de color. Si es así, el modelo reparte mal la
 tinta entre colores, aunque el total con la calibración ya sale bien.
 
+### El papel: por omisión y el de cada impresión (2026-11-29)
+
+El dueño: «un botón rápido de agregar papel» en cada impresión («si detectó cartulina pero no fue así, rápidamente elijo el papel
+correcto») y «un papel por defecto en configuración, ese papel se elige si no se especifica o no está configurado».
+
+- **El papel por omisión:** en Configuración › Impresoras e impresiones, la tabla de los papeles trae la columna «Por omisión»: «Usar»
+  elige ese papel; otro clic lo quita. Con él se cobra una impresión que no dice su papel, que trae un tipo que no se conoce o un papel que
+  no está en la lista (un oficio cartulina, por ejemplo); el cálculo lo dice en sus avisos. Sin elegir uno, todo sigue como antes. Va en
+  los costos de la sucursal (y a la bitácora, sin montos). Con Control Print en la caja 2 los costos vienen de allá: ahí no se elige.
+- **El papel de una impresión, en F2:** con el cursor en la tarjeta, **P** (o su botón «Papel») abre la lista de los papeles. Enter
+  cambia el papel y su precio se vuelve a calcular: el precio por hoja, el margen del papel y la tinta de ese tipo, con la tinta que se
+  midió de cada página y los costos de su impresora. Las copias y las tarjetas del contador, con su tinta estimada. La impresión dice en
+  su nota «Papel cambiado en F2 (antes: Carta · Cartulina)». Esc regresa sin cambiar nada. Si ya estaba en el ticket, el ticket se pone
+  al día. No se cambia lo cotizado, lo de «solo lo que salió» ni lo ya cobrado.
+- **Doble clic en una tarjeta de F2** la agrega al ticket (con las demás que estén elegidas), como Enter.
+- **Elegir el producto de un papel** (la misma tabla, sin un departamento de papel): «Elegir» pone el cursor en el cuadro para buscar;
+  Enter elige el primero que encontró y Esc cancela.
+
 ### La calibración escrita a mano
 
 El dueño (2026-11-28): para no esperar a que el POS junte sus propios datos (al menos 10 puntos por tinta), la calibración de cada impresora
