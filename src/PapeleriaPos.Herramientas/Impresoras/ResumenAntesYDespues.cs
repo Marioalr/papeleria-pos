@@ -102,6 +102,16 @@ public static class ResumenAntesYDespues
                 foreach (var v in a.Vigilados)
                     t.AppendLine(CultureInfo.InvariantCulture, $"- {v.Hora:HH:mm:ss} {v.Host}, trabajo {v.Id}: {v.Texto}");
             }
+            if (a.Estados is { Count: > 0 } estados)
+            {
+                t.AppendLine();
+                t.AppendLine("### El estado, segundo a segundo, durante la acción");
+                t.AppendLine();
+                foreach (var e in estados.Take(200))
+                    t.AppendLine(CultureInfo.InvariantCulture, $"- {e.Hora:HH:mm:ss.f} {e.Host}: {e.Texto}");
+                if (estados.Count > 200)
+                    t.AppendLine(CultureInfo.InvariantCulture, $"- … y {estados.Count - 200} más en `{a.Carpeta}/vigilancia-estado.txt`.");
+            }
         }
         return t.ToString();
     }

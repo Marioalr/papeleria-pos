@@ -253,12 +253,12 @@ public partial class MainWindow : Window
                 tienda: true);
         var proveedor = servicios.BuildServiceProvider();
         Vista.Services = proveedor;
-        // «Juntar imágenes para Word» (2026-11-28, docs/propuestas/juntar-imagenes.md): Ctrl+Alt+J en cualquier programa. Sus ajustes, junto a
-        // la configuración de la caja.
-        var juntar = new JuntarImagenesDeWindows(registro,
+        // El panel de herramientas (2026-11-28, docs/propuestas/quitar-fondo-interfaz.md): Ctrl+Alt+H en cualquier programa, y ahí juntar
+        // imágenes para Word o quitar el fondo de una foto. Sus ajustes, junto a la configuración de la caja.
+        var herramientas = new HerramientasDeWindows(registro,
             prueba is null ? Path.GetDirectoryName(ConfiguracionCaja.BaseLocal)! : ServicioDePrueba.CarpetaDatos(configuracion));
-        SourceInitialized += (_, _) => juntar.Iniciar();
-        Closed += (_, _) => juntar.Dispose();
+        SourceInitialized += (_, _) => herramientas.Iniciar();
+        Closed += (_, _) => herramientas.Dispose();
         var tiempos = proveedor.GetRequiredService<TiemposDeLaCaja>();
         tiempos.Iniciar();
         // Al cerrar la caja, lo de la hora que iba y lo del turno hasta ahora.

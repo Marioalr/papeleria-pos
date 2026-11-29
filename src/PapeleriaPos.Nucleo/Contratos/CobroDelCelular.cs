@@ -31,15 +31,25 @@ namespace PapeleriaPos.Nucleo.Contratos;
 /// Si su ticket sale en la impresora de la caja donde entra (paso 11): <c>true</c>, sí; <c>false</c>, no; vacío (una app de antes), lo
 /// que diga «Imprimir lo que cobra el celular» de Configuración › Ticket. Al cotizar no se usa.
 /// </param>
+/// <param name="Impresiones">
+/// Las impresiones del módulo que lleva el ticket (2026-11-28; de <c>GET /api/cajas/{id}/impresiones</c>): van en su línea «Impresiones» (las
+/// copias del panel en «Copias»), al precio del servicio, sin redondear. Al cobrar, si alguna ya no está por cobrar, 409 <c>impresiones</c>.
+/// </param>
+/// <param name="ImpresionesControlPrint">
+/// Las tarjetas de Control Print, con el precio que vio el celular (como <c>SolicitudCobro</c>): al cobrar se revisan allá; si cambió algo,
+/// 409 <c>control-print</c>.
+/// </param>
 public sealed record SolicitudCobroDelCelular(
     Guid Id, IReadOnlyList<RenglonMandado> Renglones, IReadOnlyList<CobroSolicitado>? Cobros = null, Guid? Caja = null, Guid? CajeroId = null,
-    long? TotalVisto = null, bool? Imprimir = null);
+    long? TotalVisto = null, bool? Imprimir = null, IReadOnlyList<Guid>? Impresiones = null,
+    IReadOnlyList<ImpresionDeControlPrintSolicitada>? ImpresionesControlPrint = null);
 
 /// <summary>Un renglón del ticket como lo cobra el servicio: con su precio, su importe y su promoción o su mayoreo.</summary>
 /// <param name="ArticuloComun">Sin variante: descripción y precio a mano, sin inventario.</param>
+/// <param name="Impresiones">La línea «Impresiones» o «Copias» (2026-11-28): no es artículo común ni se redondea.</param>
 public sealed record RenglonCotizadoDto(
     Guid? VarianteId, Guid? PresentacionId, string Descripcion, long CantidadMilesimas, long PrecioCentavos, long ImporteCentavos,
-    long AhorroMayoreoCentavos, long AhorroPromocionCentavos, string? Promocion, bool ArticuloComun);
+    long AhorroMayoreoCentavos, long AhorroPromocionCentavos, string? Promocion, bool ArticuloComun, bool Impresiones = false);
 
 /// <summary>Con los cobros que se mandaron: lo que se cobra en efectivo (ya redondeado al peso), lo que falta o el cambio.</summary>
 /// <param name="SinEfectivoCentavos">Lo de tarjeta y transferencia: exacto.</param>
@@ -57,9 +67,10 @@ public sealed record PagoCotizadoDto(
 /// <param name="EfectivoCentavos">Lo que se cobra si todo es en efectivo: el total al peso (fase 3).</param>
 /// <param name="RedondeoCentavos"><paramref name="EfectivoCentavos"/> menos <paramref name="TotalCentavos"/>.</param>
 /// <param name="Pago">Solo si se mandaron cobros.</param>
+/// <param name="ImpresionesCentavos">Lo de las impresiones y las copias (2026-11-28), ya dentro del total.</param>
 public sealed record CotizacionDelCelularDto(
     IReadOnlyList<RenglonCotizadoDto> Lineas, int Renglones, decimal Articulos, long TotalCentavos, long EfectivoCentavos, long RedondeoCentavos,
-    PagoCotizadoDto? Pago);
+    PagoCotizadoDto? Pago, long ImpresionesCentavos = 0);
 
 /// <summary><c>POST /api/cajas/{id}/cobrar</c>: la venta cobrada, con su folio y el cambio.</summary>
 /// <param name="Folio">El del POS, de la serie de la caja donde entró (como cualquier venta en línea de esa caja).</param>

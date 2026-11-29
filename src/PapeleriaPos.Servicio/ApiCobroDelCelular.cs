@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using PapeleriaPos.Datos;
 using PapeleriaPos.Eleventa;
+using PapeleriaPos.Impresiones.Servicio;
 using PapeleriaPos.Nucleo.Contratos;
 using PapeleriaPos.Nucleo.Control;
 using PapeleriaPos.Nucleo.Turnos;
@@ -26,21 +27,32 @@ public static class ApiCobroDelCelular
 
         // Lo que costaría el ticket (con los cobros, si vienen: cuánto falta o el cambio), sin cobrar nada.
         api.MapPost("/cajas/{cajaId:guid}/cotizar", async (Guid cajaId, SolicitudCobroDelCelular s, HttpContext http, PosDbContext db,
-            CatalogoEnMemoria catalogo, OpcionesEleventa opcionesEleventa, TimeProvider reloj, CancellationToken ct) =>
+            CatalogoEnMemoria catalogo, OpcionesEleventa opcionesEleventa, ControlPrintEnElServicio controlPrint, ImpresionesEnElCelular enElCelular,
+            TimeProvider reloj, CancellationToken ct) =>
         {
             var celular = await ElCelularAsync(http, cajaId, db, ct);
-            var renglones = await ApiTicketsDelCelular.RenglonesAsync(celular.SucursalId, s.Renglones, db, catalogo, ct);
+            var conImpresiones = s.Impresiones is { Count: > 0 } || s.ImpresionesControlPrint is { Count: > 0 };
+            var renglones = await ApiTicketsDelCelular.RenglonesAsync(celular.SucursalId, s.Renglones, db, catalogo, ct, puedeIrVacio: conImpresiones);
             if (s.Cobros is { Count: > 0 } cobros)
                 RevisarFormas(cobros, opcionesEleventa.SoloEfectivo);
             var venta = await ApiTicketsDelCelular.CalcularAsync(celular, renglones, db, catalogo, reloj, ct);
+            // Las impresiones (2026-11-28): en su línea, al precio del servicio y sin redondear, como la caja. Las de Control Print, con lo que ya
+            // se leyó de su cola (al cobrar se revisan allá). Con el Id del ticket, F2 las marca «en el ticket de» este celular.
+            var (delModulo, deControlPrint) = await ApiImpresionesDelCelular.CargarAsync(db, controlPrint, celular.SucursalId, s.Impresiones,
+                s.ImpresionesControlPrint, paraCobrar: false, ct);
+            await ApiCaja.FijarImpresionesAsync(db, catalogo, opcionesEleventa, venta, celular.SucursalId, delModulo, deControlPrint);
+            if (s.Id != Guid.Empty)
+                enElCelular.Poner(s.Id, celular.Nombre, [.. delModulo.Select(t => t.Id)], [.. deControlPrint.Select(t => t.Id)]);
             var todoEnEfectivo = venta.Efectivo(0);
             return new CotizacionDelCelularDto(Lineas(venta), venta.Lineas.Count, venta.NumeroDeArticulos, venta.TotalCentavos,
-                todoEnEfectivo.ACobrarCentavos, todoEnEfectivo.RedondeoCentavos, s.Cobros is { Count: > 0 } ? Pago(venta, s.Cobros) : null);
-        });
+                todoEnEfectivo.ACobrarCentavos, todoEnEfectivo.RedondeoCentavos, s.Cobros is { Count: > 0 } ? Pago(venta, s.Cobros) : null,
+                venta.Lineas.Where(l => l.EsImpresiones).Sum(l => l.ImporteCentavos));
+        }).ConCambiosDeImpresiones();
 
         api.MapPost("/cajas/{cajaId:guid}/cobrar", async (Guid cajaId, SolicitudCobroDelCelular s, HttpContext http, PosDbContext db,
             CatalogoEnMemoria catalogo, IOptions<OpcionesTicket> ticket, EnvioVentasEleventa eleventa, OpcionesEleventa opcionesEleventa,
-            BuzonDeTickets buzon, ImpresionDelCelular impresion, TimeProvider reloj, ILoggerFactory registros, CancellationToken ct) =>
+            BuzonDeTickets buzon, ImpresionDelCelular impresion, ControlPrintEnElServicio controlPrint, ImpresionesEnElCelular enElCelular,
+            TimeProvider reloj, ILoggerFactory registros, CancellationToken ct) =>
         {
             var celular = await ElCelularAsync(http, cajaId, db, ct);
             if (s.Id == Guid.Empty)
@@ -54,13 +66,19 @@ public static class ApiCobroDelCelular
                 return await RespuestaAsync(db, cobrada, ticket.Value, yaCobrada: true, await ImprimirAsync(impresion, registros, imprimir,
                     () => impresion.OtraVezAlCobrarAsync(db, cobrada, celular, s.CajeroId ?? cobrada.CajeroId, ticket.Value, ct)));
 
-            var renglones = await ApiTicketsDelCelular.RenglonesAsync(celular.SucursalId, s.Renglones, db, catalogo, ct);
+            var conImpresiones = s.Impresiones is { Count: > 0 } || s.ImpresionesControlPrint is { Count: > 0 };
+            var renglones = await ApiTicketsDelCelular.RenglonesAsync(celular.SucursalId, s.Renglones, db, catalogo, ct, puedeIrVacio: conImpresiones);
             if (s.Cobros is not { Count: > 0 } cobros)
                 throw new RechazoConCodigo("Falta cómo paga: efectivo, tarjeta o transferencia.", "sin-cobro");
             RevisarFormas(cobros, opcionesEleventa.SoloEfectivo);
             var (caja, turno) = await DondeEntraAsync(db, celular, s.Caja, ct);
             var cajeroId = await CajeroAsync(db, s.CajeroId, turno, caja.SucursalId, ct);
             var venta = await ApiTicketsDelCelular.CalcularAsync(caja, renglones, db, catalogo, reloj, ct, turno.Id, cajeroId, s.Id);
+            // Las impresiones (2026-11-28), con las mismas revisiones que la caja: las del módulo, que sigan por cobrar (otra vez dentro del
+            // candado del cobro); las de Control Print, revisadas allá. Si algo cambió, 409 y no se cobra nada (ConCambiosDeImpresiones).
+            var (delModulo, deControlPrint) = await ApiImpresionesDelCelular.CargarAsync(db, controlPrint, caja.SucursalId, s.Impresiones,
+                s.ImpresionesControlPrint, paraCobrar: true, ct);
+            await ApiCaja.FijarImpresionesAsync(db, catalogo, opcionesEleventa, venta, caja.SucursalId, delModulo, deControlPrint);
             if (s.TotalVisto is { } visto && visto != venta.TotalCentavos)
                 throw new RechazoConCodigo($"El total cambió: ahora es {AlertasTelegram.Dinero(venta.TotalCentavos)} (el celular decía "
                     + $"{AlertasTelegram.Dinero(visto)}). Revísalo con el cliente y vuelve a cobrar.", "total-distinto", StatusCodes.Status409Conflict);
@@ -86,17 +104,24 @@ public static class ApiCobroDelCelular
             await eleventa.EncolarAsync(db, venta);
             try
             {
-                await new RegistroCaja(db).CobrarAsync(venta, cobros, ct);
+                await new RegistroCaja(db).CobrarAsync(venta, cobros, ct, impresiones: delModulo, deControlPrint: deControlPrint);
             }
             catch (Exception ex) when (ex is DbUpdateException or InvalidOperationException)
             {
                 // El mismo Id llegó dos veces a la vez: queda una, y se contesta esa.
                 if (await ApiCaja.YaCobradaAsync(db, venta.Id) is not { } yaCobrada)
+                {
+                    // Otro ticket cobró al mismo tiempo la misma tarjeta de Control Print: este no se cobra.
+                    if (ex is DbUpdateException { InnerException.Message: var detalle } && detalle.Contains("TrabajosControlPrintCobrados", StringComparison.Ordinal))
+                        throw new ControlPrintCambio(new ControlPrintAlCobrarDto("Una de las impresiones de Control Print se acaba de cobrar en otro ticket: "
+                            + "quítala y cobra otra vez.", [.. deControlPrint.Select(t => t.Id)], []));
                     throw;
+                }
                 return await RespuestaAsync(db, yaCobrada, ticket.Value, yaCobrada: true, await ImprimirAsync(impresion, registros, imprimir,
                     () => impresion.OtraVezAlCobrarAsync(db, yaCobrada, celular, cajeroId, ticket.Value, ct)));
             }
             // En el piloto, como la caja: el folio de eleventa si contesta a tiempo; si no, va en la vuelta de la bandeja.
+            enElCelular.Soltar(s.Id);
             var conEleventa = await eleventa.MandarAlCobrarAsync(venta.Id, venta.FolioTexto);
             await ApiCaja.TomarElFolioDeEleventaAsync(db, venta, conEleventa?.Folio);
             registros.CreateLogger("PapeleriaPos.Servicio.Celular").LogInformation(
@@ -106,7 +131,7 @@ public static class ApiCobroDelCelular
             // cambia el cobro.
             return await RespuestaAsync(db, venta, ticket.Value, yaCobrada: false, await ImprimirAsync(impresion, registros, imprimir,
                 () => impresion.ImprimirAsync(db, venta, celular, cajeroId, ticket.Value, alCobrar: true, ct: ct)));
-        });
+        }).ConCambiosDeImpresiones();
     }
 
     /// <summary>
@@ -222,7 +247,7 @@ public static class ApiCobroDelCelular
 
     private static List<RenglonCotizadoDto> Lineas(Venta venta) =>
         [.. venta.Lineas.Select(l => new RenglonCotizadoDto(l.VarianteId, l.PresentacionId, l.Descripcion, l.Cantidad.Milesimas, l.PrecioCentavos,
-            l.ImporteCentavos, l.AhorroMayoreoCentavos, l.AhorroPromocionCentavos, l.Promocion, l.VarianteId is null))];
+            l.ImporteCentavos, l.AhorroMayoreoCentavos, l.AhorroPromocionCentavos, l.Promocion, l.VarianteId is null && !l.EsImpresiones, l.EsImpresiones))];
 
     private static async Task<CobroDelCelularDto> RespuestaAsync(PosDbContext db, Venta venta, OpcionesTicket opciones, bool yaCobrada,
         ImpresionDelCelularDto impresion)

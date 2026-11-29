@@ -62,6 +62,28 @@ public class JuntaDeImagenesTests
     }
 
     [Fact]
+    public void La_que_va_sin_fondo_se_cambia_por_su_png_al_copiar()
+    {
+        var junta = new JuntaDeImagenes(new AjustesDeJuntarImagenes());
+        junta.Empezar(Ahora);
+        junta.Agregar(ImagenesDePrueba.Foto(400, 800), Ahora); // JPEG
+        Assert.True(junta.Terminar(Ahora));
+        var sinFondo = ImagenesDePrueba.Foto(400, 800, SKEncodedImageFormat.Png);
+        Assert.NotNull(junta.PonerSinFondo(0, sinFondo));
+        Assert.Null(junta.PonerSinFondo(5, sinFondo));
+
+        var ajustes = new AjustesDeJuntarImagenes { Alto = 4 };
+        Assert.Contains(@"\jpegblip", junta.ParaWord([new ImagenOrdenada(0, 0)], ajustes, false, Ahora));
+        Assert.Contains(@"\pngblip", junta.ParaWord([new ImagenOrdenada(0, 0, SinFondo: true)], ajustes, false, Ahora));
+        junta.Borrar();
+        junta.Empezar(Ahora);
+        junta.Agregar(ImagenesDePrueba.Foto(400, 800), Ahora);
+        junta.Terminar(Ahora);
+        // Lo de antes se borró: sin su PNG, va la que llegó.
+        Assert.Contains(@"\jpegblip", junta.ParaWord([new ImagenOrdenada(0, 0, SinFondo: true)], ajustes, false, Ahora));
+    }
+
+    [Fact]
     public void Se_vence_a_los_15_minutos_sin_copiar_o_despues_de_copiar()
     {
         var junta = new JuntaDeImagenes(new AjustesDeJuntarImagenes());

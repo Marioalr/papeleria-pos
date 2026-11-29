@@ -569,6 +569,8 @@ Print ([analizarlos](#analizarlos)).
   Saber si fue el celular (IPP) queda para después de probarlo en la tienda.
 - **Documentos comunes (CURP, recibo de luz):** «Servicios» ya cobra la CURP con su trámite (#152). El detector serviría para lo que
   el cliente trae hecho: reconocerlo por el nombre o el texto y sugerir el cargo, sin guardar sus datos ni su miniatura.
+  **Empezado el 2026-11-28:** F2 sugiere el servicio por el nombre («¿CURP?», `ServiciosReconocidos`); cómo se marca y se cobra, en la
+  [propuesta](propuestas/servicios-en-las-impresiones.md), por decidir.
 - **Pedidos:** lo impreso desde un pedido lleva su folio («P-0123 · …»), se liga solo y no guarda miniatura.
 - **El precio de cada impresora:** la L5590 gasta menos tinta; el mismo documento sale al precio que dan sus costos y sus márgenes
   ([decisión 2](#decisiones-para-el-dueño-control-print), del dueño).

@@ -155,7 +155,7 @@ public sealed class TarjetasDelContadorTests : IAsyncLifetime
         await using (var db = _base.Contexto())
         {
             var cobrar = await _base.EnLaVenta(db).ParaCobrarAsync(PosDePrueba.Sucursal, [despues.Id]);
-            _base.EnLaVenta(db).Cobrar(cobrar, Guid.NewGuid(), Ahora);
+            await _base.EnLaVenta(db).CobrarAsync(cobrar, Guid.NewGuid(), Ahora);
             await db.SaveChangesAsync();
         }
         TrabajoImpresion tarde;

@@ -6,6 +6,12 @@
 
   <ItemGroup>
     <PackageReference Include="SkiaSharp" Version="4.153.1" />
+    <!-- «Quitar fondo» (docs/propuestas/quitar-fondo.md): el modelo corre en la caja, en el procesador, sin internet. -->
+    <PackageReference Include="Microsoft.ML.OnnxRuntime" Version="1.31.1" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="PapeleriaPos.Pruebas" />
   </ItemGroup>
 
   <PropertyGroup>
@@ -13,5 +19,39 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
   </PropertyGroup>
+
+  <!-- El modelo de «Quitar fondo»: MODNet (retratos; Apache 2.0, https://github.com/ZHKKKe/MODNet), en ONNX (Xenova/modnet en Hugging
+       Face, revisión fija). No va en el repo (26 MB): se baja una vez al compilar a una carpeta de caché, se revisa su huella SHA-256 y
+       se copia junto al programa (Modelos/modnet.onnx), también al publicar el instalador. Sin internet y sin caché, la compilación
+       sigue con un aviso y la herramienta dice que no pudo cargar el modelo. -->
+  <PropertyGroup>
+    <ModeloFondoUrl>https://huggingface.co/Xenova/modnet/resolve/fa2fa546052fba4c08921230a26cc69a333fca12/onnx/model.onnx</ModeloFondoUrl>
+    <ModeloFondoHuella>07C308CF0FC7E6E8B2065A12ED7FC07E1DE8FEBB7DC7839D7B7F15DD66584DF9</ModeloFondoHuella>
+    <ModeloFondoCache Condition="'$(ModeloFondoCache)' == '' and '$(LOCALAPPDATA)' != ''">$(LOCALAPPDATA)\PapeleriaPos\modelos</ModeloFondoCache>
+    <ModeloFondoCache Condition="'$(ModeloFondoCache)' == ''">$([System.Environment]::GetFolderPath(SpecialFolder.UserProfile))/.cache/papeleria-pos/modelos</ModeloFondoCache>
+    <ModeloFondoArchivo>$(ModeloFondoCache)/modnet-fa2fa546.onnx</ModeloFondoArchivo>
+  </PropertyGroup>
+
+  <Target Name="BajarModeloDeFondo" Condition="!Exists('$(ModeloFondoArchivo)')">
+    <MakeDir Directories="$(ModeloFondoCache)" />
+    <DownloadFile SourceUrl="$(ModeloFondoUrl)" DestinationFolder="$(ModeloFondoCache)" DestinationFileName="modnet-descargando.onnx" Retries="2" ContinueOnError="true" />
+    <GetFileHash Files="$(ModeloFondoCache)/modnet-descargando.onnx" Algorithm="SHA256" Condition="Exists('$(ModeloFondoCache)/modnet-descargando.onnx')" ContinueOnError="true">
+      <Output TaskParameter="Hash" PropertyName="_HuellaBajada" />
+    </GetFileHash>
+    <Copy SourceFiles="$(ModeloFondoCache)/modnet-descargando.onnx" DestinationFiles="$(ModeloFondoArchivo)" Condition="'$(_HuellaBajada)' == '$(ModeloFondoHuella)'" />
+    <Delete Files="$(ModeloFondoCache)/modnet-descargando.onnx" />
+    <Warning Condition="!Exists('$(ModeloFondoArchivo)')" Text="No se pudo bajar el modelo de «Quitar fondo» ($(ModeloFondoUrl)); la caja dirá que no pudo cargarlo." />
+  </Target>
+
+  <ItemGroup>
+    <None Include="Modelos\modnet-licencia.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <!-- En un target (no al evaluar el proyecto): la primera vez el archivo apenas se bajó. -->
+  <Target Name="IncluirModeloDeFondo" BeforeTargets="AssignTargetPaths" DependsOnTargets="BajarModeloDeFondo">
+    <ItemGroup Condition="Exists('$(ModeloFondoArchivo)')">
+      <None Include="$(ModeloFondoArchivo)" Link="Modelos/modnet.onnx" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    </ItemGroup>
+  </Target>
 
 </Project>

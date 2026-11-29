@@ -2216,6 +2216,37 @@ acotó la 1.ª fase del modo servidor y se eligió su infraestructura ([central]
 - **Cuándo retomarla:** cuando el dueño decida pasar la sucursal 2 (o la 3.ª) al POS, unos 6 meses antes de esa fecha;
   mientras, la sucursal 2 abre con eleventa ([señales](notas.md#para-retomar-la-multisucursal)).
 
+### 2026-11-28: quitar fondo, entrega 2 (medidas, copias y la F en juntar)
+
+Sigue a la entrega 1 (panel de herramientas y quitar fondo; propuesta en `docs/propuestas/quitar-fondo.md`, en otro PR). En la ventanita:
+- **Tamaño** (`Alt+M`): «Foto entera» o una medida. Con medida, el recorte sale centrado en la cara. La cabeza se encuentra con la misma máscara de la persona: se ensancha, se angosta en el cuello y se vuelve a ensanchar en los hombros. Las flechas mueven el recorte, `Alt+↑`/`↓` lo agrandan o achican, e `Inicio` lo regresa a donde estaba.
+- **El recorte nunca se sale de abajo ni de los lados.** Solo de arriba, si la cabeza está pegada al borde, y ese aire se rellena con el fondo. Avisa si a esa medida se verá borrosa (menos de 150 ppp).
+- **«Editar medidas…»:** nombre, ancho y alto, todo con teclado. Para quitar una medida se borra su nombre.
+- **Copias** (`Alt+C`): van acomodadas en la hoja con líneas de corte, y la ventanita dice cuántas caben por renglón.
+- **En la ventanita de juntar, `F`** sobre una miniatura le quita el fondo a esa imagen, con el último fondo que se usó. Otra `F` lo regresa.
+
+**Decidido, por revisar con el dueño:**
+- Las medidas de fábrica: Infantil 2.5 × 3 cm y Credencial 3.5 × 4.5 cm. Él las cambia con «Editar medidas…».
+- En el recorte, la cabeza ocupa el 58 % del alto, con un 10 % de aire arriba.
+- La foto entera va a 9 cm de alto.
+- `Shift+F` dentro de juntar (abrir la ventanita de quitar fondo con una sola imagen) queda para después.
+
+### 2026-11-29: quitar fondo, orilla más precisa y tira de fotos
+
+El dueño probó la herramienta con una foto real: va por buen camino, pero el pelo salía borroso y con un halo claro. Además pidió la **tira de fotos**: las fotos de la medida, una al lado de la otra en Word, 6 de entrada y que se pueda cambiar en el momento.
+- **La orilla se afina con los colores de la foto** (`OrillaFina`). En la orilla que el modelo deja a medias, cada píxel se compara con el color de la persona cerca y con el de la pared cerca: un mechón oscuro sobre pared clara queda de persona, y la pared entre mechones queda de fondo.
+  - Donde persona y pared se parecen de color, o la pared tiene textura (granito, ladrillo), se deja lo del modelo.
+  - Lo que el modelo da por persona segura no se agujera, y lo que da por fondo seguro no se vuelve persona.
+  - Trabaja a lo más a 1200 px y solo en el rectángulo de la orilla: unos 130 MB más y medio segundo más.
+- **Probado y descartado:**
+  - **BiRefNet lite** deja la orilla más limpia, pero usó casi 13 GB de memoria y 5 a 7 s por foto en la PC de desarrollo. No cabe en las cajas.
+  - **MODNet a 768 y 1024 px** toma pedazos de pared por persona.
+  - **Un filtro guiado** casi no cambiaba la máscara.
+- **La tira:**
+  - Con una medida empieza en 6 fotos; la foto entera, en 1.
+  - Se cambia en la ventanita con `Alt+C` y no se recuerda: la siguiente foto vuelve a empezar en 6.
+  - Las fotos van pegadas, sin separación y con su línea de corte. Así caben las 6 infantiles en un renglón de carta con los márgenes de Word. Si no caben, la ventanita dice en cuántos renglones van.
+
 ## Decidido mientras el dueño no estaba (2026-10-17)
 
 El dueño (2026-10-17): «te quedarás un buen rato trabajando solo; si tienes preguntas, haz una sugerencia recomendada y
@@ -3129,6 +3160,13 @@ copiadas (su tabla por función, medida en la tienda el 2026-11-28): el POS las 
 en la caja 2 (las copias que se cobran a mano en eleventa en la caja principal también saldrían ahí por cobrar) y los grupos seguidos de la
 hora pico, que se miden un fin de semana. [Cómo](impresion.md#celular-y-copias-sin-registrar-las-tarjetas-copias-o-celular).
 
+### 2026-11-29: cotizar con el cuadro del driver de Epson (estudio)
+
+El dueño pidió estudiar si Cotizar puede usar las Preferencias de impresión del propio driver de Epson (póster en 4 o 9 hojas, varias páginas
+por hoja; quien imprime ya lo conoce). Sí, en la caja de Windows (`DocumentProperties`, sin imprimir): lo común ya se sabe leer; el póster
+va en la parte privada de Epson y hay que medirlo en la tienda, lo que también arreglaría cobrar lo impreso en póster.
+[Propuesta](propuestas/cotizar-con-el-driver.md), por decidir.
+
 ### 2026-11-28: el «!» de los avisos y las hojas en la charola
 
 El primer encargo de esta vuelta del módulo de impresión: un «!» arriba de la caja con los avisos de cada módulo (un registro genérico,
@@ -3172,6 +3210,30 @@ Lo marcado «por revisar» se decidió sin el dueño.
 | En la base | Una migración: la tabla `TurnosPropiosDeEleventa` | Hecho |
 | Sin probar | En la tienda, contra la base real y con eleventa abierto en la caja 1; qué enseña eleventa de un turno abierto por el puente en una caja sin PC | Por probar |
 
+### 2026-11-28: marcar impresiones como servicio
+
+El dueño pidió reconocer la CURP, el acta y el recibo y **sugerir** marcarlas como servicio (nunca en automático), y un botón para
+marcar cualquier impresión como servicio con lo que se cobró. Antes, una propuesta de cómo manejar los servicios:
+[servicios en las impresiones](propuestas/servicios-en-las-impresiones.md). Con los datos de Control Print, por el nombre se reconocen
+562 de 3,438 trabajos (404 CURP en 55 días, contra 133 vendidas con su producto en el año: se cobran como impresiones). Hecho, sin
+cambiar el cobro: el reconocedor y la sugerencia en F2 («¿CURP?»). **Por decidir con el dueño:** las 7 decisiones de la propuesta (la
+recomendada: la impresión con su servicio, sin producto «Servicio» en el ticket). Descartado por ahora: el temporizador (el dueño). Pospuesto:
+borrar la miniatura de lo reconocido, para una sección propia de los datos de los clientes.
+
+### 2026-11-28: las impresiones por cobrar en el celular
+
+Encargo de la app Android (0.5.6, el botón «↖ Impresiones», apagado): el celular lee lo que falta cobrar (sin costos) y lo lleva al cotizar,
+cobrar y mandar ([paso 13](celular-como-caja.md#13-las-impresiones-por-cobrar-en-el-celular-2026-11-28)).
+
+| Qué | Qué quedó | Estado |
+|---|---|---|
+| Leer | `GET /api/cajas/{id}/impresiones` (las de F2, sin costos, con firma y 204), `…/cuantas`, las miniaturas y `…/estado` | Hecho |
+| Llevarlas | `impresiones` e `impresionesControlPrint` en cotizar, cobrar y mandar; su línea sin redondear; 409 `impresiones` y `control-print` | Hecho |
+| La que lleva un ticket del celular | El dueño: **solo se marca** (gris y «En el ticket de Celular de …» en F2) y se elige igual; la app avisa lo que ya se cobró (`…/estado`). La marca vive en memoria, 2 h | Hecho; lo que dura la marca: por revisar |
+| El cobro doble | El dueño: «sí, ahora». La impresión se marca cobrada dentro del candado del cobro, solo si sigue por cobrar (caja y celular) | Hecho |
+| «No vendida» y «Cobrar lo que salió» desde el celular | El dueño: no, solo en la caja | Decidido |
+| Sin probar | En Windows y con la app de verdad (su prueba contra el servicio, como `ContarContraElPosTest`) | Por probar |
+
 ## Recomendaciones
 
 Lo que se propuso y el dueño dejó para después. Se retoma cuando toque, sin volver a preguntar lo que ya se contestó.
@@ -3188,6 +3250,8 @@ Lo que se propuso y el dueño dejó para después. Se retoma cuando toque, sin v
 | **El código de Control Print en el registro de Windows:** que solo lo puedan leer el servicio y los administradores (ahora va en la clave del servicio, `HKLM\SYSTEM\CurrentControlSet\Services\PapeleriaPos`, valor `Environment`) | La revisión del PR #146 sospecha que los usuarios locales de la caja 2 lo pueden leer; es el mismo caso que la clave de eleventa (`Eleventa__Clave`), así que se arreglarían juntas | Por revisar (2026-10-29) |
 | **Que el servicio no cree una tienda nueva si tiene respaldos de una tienda:** que `/api/alta/tienda-nueva` se rechace mientras su carpeta de respaldos tenga un respaldo con una tienda, y mande a «Restaurar un respaldo» (con la base vacía, el script `restaurar.ps1` de «Si la base se daña»). Reinstalar a propósito con «Borrar también los datos» tiene que seguir funcionando: esa opción se lleva también la carpeta de respaldos | Una caja ya dada de alta ya no crea la tienda si su caja principal amanece con la base vacía, pero la caja del navegador (la de desarrollo, en la PC del servicio, que nunca se da de alta; decisión de la instalación desde cero) todavía puede: abriendo a propósito http://localhost:5080 en esa PC se crearía otra tienda encima de una base que se movió o se borró, y después la caja de Windows se daría de alta con ella. No se cambió (segunda revisión independiente, 2026-10-31): hace falta abrir el navegador a propósito, y la idea toca cómo se reconoce un respaldo | Por decidir con el dueño (2026-10-31) |
 | **Los costos de «Agregar inventario» fuera de la bitácora:** que el renglón diga qué se agregó y que cambió el costo, sin el monto («Costo: $X → $Y» y su monto), como ya los costos de las impresiones | La bitácora la lee quien tiene «Consultar la bitácora» (el encargado, de inicio) aunque no tenga «Ver costos, utilidad y margen»: los costos de los productos se leen ahí. La revisión independiente del 2026-10-31 lo encontró con los de las impresiones, que ya no llevan montos; este se dejó como estaba para no cambiar hoy lo de inventario | Por decidir con el dueño |
+| **Borrar la miniatura de una CURP o un acta reconocida como servicio:** hoy se guarda como la de cualquier impresión, con los datos del cliente | Lo propuso la [propuesta de servicios](propuestas/servicios-en-las-impresiones.md); el dueño lo deja para una sección propia de los datos de los clientes, de alcance más grande | Pospuesto (dueño, 2026-11-28) |
+| **Medir el tiempo de los servicios** (un temporizador, o los minutos tomados solos de la primera a la última hoja) | Para saber si un servicio se cobra por debajo de lo que se lleva de atención | Descartado por ahora (dueño, 2026-11-28) |
 | **Medir la memoria de las miniaturas de Control Print en la caja 2:** el servicio guarda hasta 300 y la caja hasta 400, por cuántas son y no por cuánto pesan | Son chicas (las de Control Print), pero en la caja 2, con pocos recursos, hay que ver cuánto ocupan en un día de mucho trabajo antes de dejarlas así ([lo que se revisa en la tienda](pruebas-en-tienda.md#control-print-en-la-caja-2-sus-tarjetas-y-la-cola-de-la-caja-2)) | Por medir en la tienda (2026-10-29) |
 | **Juntar en una sola instrucción las lecturas y escrituras de cada venta a eleventa:** hoy son 191 viajes con 3 renglones y 317 con 10 (eran 241 y 514); juntas serían unos 40–50 | Con un Wi-Fi de 10 ms, una venta de 3 renglones sigue pasando de los 2 s y sale con el folio de la caja. Primero medir el ping real de la caja 2 y probar con Firebird 2.0.1 (auditoría, 2026-11-04) | Después del ensayo |
 | **Decir cuál fila de eleventa detiene la lectura:** una sola fila rara la detiene toda, y el chip avisa a los 15 minutos, pero no dice qué producto es | Saltarla podría tomarse como producto borrado, y no es un cambio chico. La base real no tiene ninguna (auditoría, 2026-11-04) | Pospuesto |
