@@ -17,10 +17,18 @@ public static class BaseDeDatos
     /// (<see cref="MigracionPermisos"/>: la primera vez, los roles de antes; después, nada o casi nada), y le pone su identidad si le
     /// falta y hay una sola sucursal (<see cref="IdentidadDeLaInstalacion.ReponerAsync"/>). Devuelve el aviso si no se supo de qué
     /// sucursal es.
+    /// <para>
+    /// Detener el servicio (<paramref name="ct"/>) no corta una migración ya empezada: algunas corren fuera de una transacción
+    /// (<c>PRAGMA foreign_keys=0</c>, como <c>RecibirConFactura</c>) y, cortadas a la mitad, dejaban la base sin poder arrancar
+    /// («duplicate column name»; el CI del instalador, 2026-11-30, PR #269). Si ya se pidió detenerse, no empieza; si se pide
+    /// mientras migra, termina y después se detiene.
+    /// </para>
     /// </summary>
     public static async Task<string?> PrepararAsync(PosDbContext db, CancellationToken ct = default)
     {
-        await db.Database.MigrateAsync(ct);
+        ct.ThrowIfCancellationRequested();
+        await db.Database.MigrateAsync(CancellationToken.None);
+        ct.ThrowIfCancellationRequested();
         await db.Database.ExecuteSqlRawAsync("PRAGMA journal_mode=WAL;", ct);
         await MigracionPermisos.AplicarAsync(db, ct);
         return await IdentidadDeLaInstalacion.ReponerAsync(db, ct);

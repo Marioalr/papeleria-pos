@@ -290,6 +290,28 @@ function Esperar-Estado([int]$segundos) {
     $null
 }
 
+# Reinicia el servicio para que lea otra vez servicio.json y sus variables, pero no antes de que conteste: recien instalado, migra la base al
+# arrancar y no contesta hasta terminar. Un reinicio a la mitad dejaba la base a medio migrar y ya no arrancaba («duplicate column name»; el
+# CI de instalador-en-windows, 2026-11-30, PR #269): instalar-servicio.ps1 lo arranca y el paso revisar lo reiniciaba unos 5 s despues. El
+# servicio tampoco deja que detenerlo corte una migracion (BaseDeDatos.PrepararAsync); esto es para no pedirlo a la mitad. Si en 2 minutos no
+# contesta (se cae al arrancar, o la base es muy grande), se dice y se reinicia de todos modos. Detenido, no se espera. Dice si lo reinicio.
+function Reiniciar-Servicio {
+    $servicioAhora = Get-Service -Name $nombre -ErrorAction SilentlyContinue
+    if ($servicioAhora -and $servicioAhora.Status -in @('Running', 'StartPending') -and -not (Leer-Estado)) {
+        Escribir '  Se espera a que el servicio conteste antes de reiniciarlo (al arrancar prepara la base y no se le debe cortar)...'
+        if (-not (Esperar-Estado 120)) {
+            Escribir '  El servicio no contesto en 2 minutos: se reinicia de todos modos (si estaba migrando la base, termina antes de detenerse).'
+        }
+    }
+    try {
+        Restart-Service -Name $nombre -Force -ErrorAction Stop
+        $true
+    } catch {
+        Escribir "  No se pudo reiniciar: $(Mensaje $_)"
+        $false
+    }
+}
+
 # ══ La mudanza de la base a otra PC ══
 
 # ── Lo que comparten sus pasos ──
@@ -895,7 +917,7 @@ function Mudanza-Cerrar-La-Traida($estado) {
     # Si no la tomo (no se pudo reiniciar, o una corrida que repite no reinicio), se reinicia una vez; si aun asi no, no se da por traida.
     if (-not $porque -and ([string]$nota['eleventa-escribir']).Trim() -in @('si', 'true') -and $estado.pilotoEleventa -ne $true) {
         Escribir 'Mudanza: en servicio.json el puente con eleventa escribe, pero el servicio de esta PC no tomo esa configuracion: se reinicia.'
-        try { Restart-Service -Name $nombre -Force -ErrorAction Stop } catch { Escribir "  No se pudo reiniciar: $(Mensaje $_)" }
+        Reiniciar-Servicio | Out-Null
         $estado = Esperar-Estado 120
         if (-not $estado) {
             # El paso revisar ya habia anotado que contesta (antes de este reinicio): ya no es cierto, y «Como quedo» no debe decir las dos.
@@ -1647,7 +1669,7 @@ function Revisar {
     if ($Reiniciar) {
         # Lee servicio.json y sus variables (la clave, el codigo) al arrancar.
         Escribir 'Reiniciando el servicio...'
-        try { Restart-Service -Name $nombre -Force -ErrorAction Stop } catch { Escribir "  No se pudo reiniciar: $($_.Exception.Message)" }
+        Reiniciar-Servicio | Out-Null
     }
     # Detenido, por ejemplo tras varios arranques fallidos: «Como quedo» manda a correr esto otra vez. Deshabilitado no se toca: asi lo deja
     # actualizar.ps1 cuando no pudo regresar solo, para que nada toque la base hasta regresarla a mano.
