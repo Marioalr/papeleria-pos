@@ -780,6 +780,9 @@ button.vn-chip-estado:hover { border-color: var(--vn-tinta-medio); }
 
 /* Rápidos y tickets en espera, en una sola fila */
 .vn-barra { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-height: 32px; }
+.vn-ticket-numero { font-size: 13px; font-weight: 600; white-space: nowrap; margin-right: 6px; }
+/* Un ticket en espera sin nombre propio: su número, en gris (2026-11-29). */
+.vn-sin-nombre { color: var(--vn-tenue); font-weight: inherit; }
 .vn-rapidos { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; flex: 0 1 auto; min-width: 0; }
 .vn-tit { font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--vn-tenue); margin-right: 2px; white-space: nowrap; }
 .vn-rapido { display: inline-flex; align-items: center; gap: 5px; font: inherit; font-size: 13px; color: var(--vn-texto); border: 1px solid var(--vn-linea); background: var(--vn-hoja); border-radius: 999px; padding: 3px 8px 3px 4px; cursor: pointer; white-space: nowrap; }

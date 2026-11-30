@@ -389,6 +389,8 @@
                 </div>
             }
             <div class="vn-barra">
+                @* El número del ticket en pantalla (dueño, 2026-11-29): el mismo con que sale en la espera si no se le pone nombre. *@
+                <span class="vn-ticket-numero" id="ticket-numero" title="El ticket que estás cobrando: con este número sale en la espera si no le pones nombre">Ticket @Actual.Numero@(Actual.Nombre is { } nombreActual ? $" · {nombreActual}" : "")</span>
                 @if (_rapidos.Count > 0)
                 {
                     <span class="vn-rapidos">
@@ -419,13 +421,13 @@
                         @if (enEspera == _nombrando)
                         {
                             <span @key="enEspera" class="vn-ficha nombrando"><Ico Nombre="@IconoEspera(enEspera)" /><input id="nombre-espera" data-nombre-espera maxlength="@TicketsEnEspera.MaximoNombre"
-                                   aria-label="Nombre del ticket en espera" placeholder="Nombre…" autocomplete="off" value="@_nombreEscrito"
+                                   aria-label="Nombre del ticket en espera" placeholder="Ticket @enEspera.Numero" autocomplete="off" value="@_nombreEscrito"
                                    @oninput="e => _nombreEscrito = e.Value?.ToString() ?? string.Empty" @onkeydown="TeclaDelNombre" @onblur="NombreDejado" />
                                 · @Formato.Dinero(enEspera.Venta.TotalCentavos)</span>
                         }
                         else
                         {
-                            <button @key="enEspera" class="@(enEspera.Resaltada ? "vn-ficha llego" : "vn-ficha")" title="@TituloEspera(enEspera, k == 0)" @onclick="AlRetomar(enEspera)"><Ico Nombre="@IconoEspera(enEspera)" /><span class="vn-ficha-nombre"><span>@Etiqueta(enEspera)</span></span> · @Formato.Dinero(enEspera.Venta.TotalCentavos)</button>
+                            <button @key="enEspera" class="@(enEspera.Resaltada ? "vn-ficha llego" : "vn-ficha")" title="@TituloEspera(enEspera, k == 0)" @onclick="AlRetomar(enEspera)"><Ico Nombre="@IconoEspera(enEspera)" /><span class="vn-ficha-nombre"><span class="@ClaseDeLaEtiqueta(enEspera)">@Etiqueta(enEspera)</span></span> · @Formato.Dinero(enEspera.Venta.TotalCentavos)</button>
                         }
                     }
                     @if (esperan.Count > fichas.Count)
@@ -448,7 +450,7 @@
                                         {
                                             <button class="vn-fila-espera" role="menuitem" title="@TituloEspera(enEspera, false)" @onclick="AlRetomar(enEspera)">
                                                 <Ico Nombre="@IconoEspera(enEspera)" />
-                                                <span><strong>@Etiqueta(enEspera)</strong><small>@ArticulosTexto(enEspera.Venta)</small></span>
+                                                <span><strong class="@ClaseDeLaEtiqueta(enEspera)">@Etiqueta(enEspera)</strong><small>@ArticulosTexto(enEspera.Venta)</small></span>
                                                 <em>@Formato.Dinero(enEspera.Venta.TotalCentavos)</em>
                                             </button>
                                         }
@@ -2213,12 +2215,18 @@
     private static string Desde(TicketAbierto ticket) => HoraMexico.ALocal(ticket.Venta.CreadaUtc).ToString("HH:mm");
 
     private static string TituloEspera(TicketAbierto ticket, bool primero) =>
-        (ticket.Nombre is { } nombre ? $"«{nombre}», " : "")
+        (ticket.Nombre is { } nombre ? $"«{nombre}», " : $"Ticket {ticket.Numero}, ")
         + (ticket.MandadoPor is { } de ? $"lo mandó {de} a las {Desde(ticket)}" : $"en espera desde las {Desde(ticket)}")
         + $", {ArticulosTexto(ticket.Venta)}. Retomar{(primero ? " (F5)" : "")}: el ticket actual pasa a la espera";
 
-    /// <summary>Lo que dice su ficha: el nombre que se le puso (F6); si no, quién lo mandó, si llegó de un celular; si no, la hora.</summary>
-    private static string Etiqueta(TicketAbierto ticket) => ticket.Nombre ?? ticket.MandadoPor ?? Desde(ticket);
+    /// <summary>
+    /// Lo que dice su ficha: el nombre que se le puso (F6); si no, quién lo mandó, si llegó de un celular; si no, su número, en gris
+    /// («Ticket 3», dueño, 2026-11-29; antes, la hora, que sigue en su globito).
+    /// </summary>
+    private static string Etiqueta(TicketAbierto ticket) => ticket.Nombre ?? ticket.MandadoPor ?? $"Ticket {ticket.Numero}";
+
+    /// <summary>En gris el que no tiene nombre propio: solo lleva su número.</summary>
+    private static string? ClaseDeLaEtiqueta(TicketAbierto ticket) => ticket.Nombre is null && ticket.MandadoPor is null ? "vn-sin-nombre" : null;
 
     private static string IconoEspera(TicketAbierto ticket) => ticket.MandadoPor is null ? "pausa" : "celular";
 
@@ -2469,7 +2477,7 @@
                                 @onclick="() => ClicEnElMenuAsync(ticket)" @onkeydown="e => TeclaEnElMenu(e, ticket)" @onkeydown:preventDefault>
                             <Ico Nombre="@IconoEspera(ticket)" />
                             <span>
-                                <strong>@(ticket.Nombre ?? ticket.MandadoPor ?? $"Ticket de las {Desde(ticket)}")</strong>
+                                <strong class="@ClaseDeLaEtiqueta(ticket)">@Etiqueta(ticket)</strong>
                                 @if (borrando)
                                 {
                                     <small class="vn-elegir-pregunta" role="alert">¿Borrar este ticket? Enter lo borra · Esc no</small>
