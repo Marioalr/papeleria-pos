@@ -58,6 +58,9 @@ Idea del dueño (2026-11-29): «una especie de confirmación, y sirve para no ca
   con `+` y `−` solos. La línea de abajo dice cuál es antes del segundo signo.
 - **Con un signo solo y Enter** (`5+`, `40*`), también se aplica: Enter confirma igual que el segundo signo. `40*` y Enter ya
   hacía eso y lo sigue haciendo.
+- **Al cobrar con un signo a medias** (`5+`, `2-` o `$20*` en el cuadro; dueño, 2026-11-29): F12, Enter en «Pagó con» y el botón
+  de cobrar no lo aplican, porque el primer signo solo avisa, y tampoco se detienen por él: se borra y se cobra lo que había.
+  `40*` sí se aplica antes de cobrar, como siempre.
 - **Fracciones** donde el producto las acepta: `.5++`, `0.25++`, `1,5**`. En algo por pieza (`.5++` en un cuaderno) no se
   aplica y lo dice bajo el cuadro: «Los cuadernos se venden por pieza». Lo escrito se queda, para corregirlo.
 - **Al bajar de cero** se quita el renglón, como hoy con `−`. Con el permiso de quitar en No, `--` no baja nada y lo dice,

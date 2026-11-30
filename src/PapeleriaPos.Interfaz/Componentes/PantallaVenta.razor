@@ -4242,6 +4242,13 @@
         }
     }
 
+    /// <summary>
+    /// «5+», «2-», «$20*»: un número con su primer signo, que solo avisa (dueño, 2026-11-29); al cobrar no se aplica ni detiene el cobro.
+    /// «40*» no: con Enter, F12 o el botón deja el renglón en 40, como siempre.
+    /// </summary>
+    private static bool SignoAMedias(string texto) =>
+        CantidadAlRenglon.Leer(texto) is { Dobles: false } pedido && (pedido.Operacion != OperacionCantidad.Poner || pedido.EnPesos);
+
     /// <summary>«$20» → 2000 centavos: un importe como se escribe una cantidad, con «$» delante; null si no lo es.</summary>
     private static long? PesosEscritos(string texto) =>
         texto.Trim() is ['$', .. var resto] && CantidadEscrita(resto.Trim()) is { } pesos ? (long)Math.Round(pesos * 100, MidpointRounding.AwayFromZero) : null;
@@ -4573,6 +4580,13 @@
             MoverResultado(tecla == "ArrowUp" ? -1 : 1);
             StateHasChanged();
             return;
+        }
+        // «5+» o «2-» a medias en el cuadro (dueño, 2026-11-29): el primer signo solo avisa. El cobro no lo aplica ni se detiene por él:
+        // se borra y se cobra como con el cuadro vacío.
+        if (tecla is "F12-pago" or "F12" or "Enter-cobro" or "F1-cobro" or "F2-cobro" && texto is not null && SignoAMedias(texto))
+        {
+            VaciarCaptura();
+            texto = "";
         }
         // F12 con algo escrito y sin Enter: primero lo de Enter; si no, se cobraría sin ello. Si el cursor ya estaba en el cobro, esta tecla no
         // cobra un total que nadie ha visto: el panel enseña el nuevo, o lo que no entró, y la siguiente cobra.
@@ -4906,7 +4920,14 @@
     /// <summary>El botón de cobrar: como Enter en «Pagó con», también con lo que se quedó escrito en el cuadro (<see cref="TeclaAsync"/>).</summary>
     private async Task CobrarConElBotonAsync()
     {
-        if (await LoEscritoEnElCuadroAsync() is not { Length: > 0 } escrito || RechazadoEnElCuadro is not null)
+        var enElCuadro = await LoEscritoEnElCuadroAsync();
+        // «5+» a medias no se aplica al cobrar (dueño, 2026-11-29): se borra y se cobra.
+        if (enElCuadro is not null && SignoAMedias(enElCuadro))
+        {
+            VaciarCaptura();
+            enElCuadro = null;
+        }
+        if (enElCuadro is not { Length: > 0 } escrito || RechazadoEnElCuadro is not null)
         {
             await CobrarEnPanelAsync();
             return;

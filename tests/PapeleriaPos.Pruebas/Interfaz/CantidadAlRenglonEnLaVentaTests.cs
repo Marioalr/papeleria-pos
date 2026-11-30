@@ -179,4 +179,28 @@ public sealed class CantidadAlRenglonEnLaVentaTests(ServicioDePrueba servicio) :
         Assert.Equal("99--", EnElCuadro(pagina));
         Assert.Empty(v.Pantalla.Errores);
     }
+
+    /// <summary>
+    /// «5+» a medias al cobrar (dueño, 2026-11-29): el primer signo solo avisa, así que el cobro no lo aplica y tampoco se detiene: se borra
+    /// y se cobra lo que había. «40*» y Enter siguen dejando el renglón en 40 antes de cobrar, como siempre.
+    /// </summary>
+    [Fact]
+    public async Task Al_cobrar_un_signo_a_medias_no_se_aplica_ni_detiene_el_cobro()
+    {
+        await using var v = await VentaConCopia.AbrirAsync(servicio, _baseLocal);
+        var (a, _) = v.DosDeLaCopia();
+
+        await v.EscanearAsync(a.Codigo!);
+        await v.Pantalla.Dispatcher.InvokeAsync(() => v.Venta.Tecla("F12-pago", ""));
+        await v.Pantalla.Dispatcher.InvokeAsync(() => v.Venta.Tecla("Enter-cobro", "5+"));
+        await v.Pantalla.EsperarAsync(t => t.Contains("Cobrado"), "el cobro");
+
+        await using var db = servicio.Base();
+        // La última que se cobró (las pruebas de esta clase van una tras otra).
+        var venta = await Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.FirstAsync(
+            Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.Include(db.Ventas.Where(x => x.PagadaUtc != null), x => x.Lineas)
+                .OrderByDescending(x => x.PagadaUtc));
+        Assert.Equal(1m, Assert.Single(venta.Lineas).Cantidad.EnUnidades);
+        Assert.Empty(v.Pantalla.Errores);
+    }
 }
