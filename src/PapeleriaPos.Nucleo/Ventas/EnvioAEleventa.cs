@@ -56,6 +56,15 @@ public enum TipoEnvioEleventa
     /// inventario (<see cref="EnvioAEleventa.ConteoRenglonId"/>). No lleva turno ni depende de nada más de la bandeja.
     /// </summary>
     AjusteDeConteo,
+
+    /// <summary>
+    /// Un producto del catálogo cuando el POS manda en el catálogo (docs/propuestas/central-catalogo-unico.md, paso A3): pone en
+    /// eleventa lo que dice aquí la variante (<see cref="EnvioAEleventa.VarianteId"/>) al momento de mandarlo, no lo que decía al
+    /// entrar a la bandeja. Si allá no está, la da de alta; si está, le cambia el nombre, el departamento, el precio, el mayoreo y el
+    /// costo; si aquí ya no se vende, la da de baja. Por eso no se repite: mandarlo dos veces deja lo mismo. No lleva turno ni
+    /// depende de nada más de la bandeja.
+    /// </summary>
+    Producto,
 }
 
 /// <summary>
@@ -86,6 +95,9 @@ public class EnvioAEleventa
 
     /// <summary>El renglón del conteo del celular cuya diferencia va a eleventa como ajuste (<see cref="TipoEnvioEleventa.AjusteDeConteo"/>).</summary>
     public Guid? ConteoRenglonId { get; set; }
+
+    /// <summary>La variante del catálogo que se pone al día en eleventa (<see cref="TipoEnvioEleventa.Producto"/>).</summary>
+    public Guid? VarianteId { get; set; }
 
     /// <summary>
     /// A nombre de quién va en eleventa (2026-10-25): el <c>USUARIOS.ID</c> de eleventa de quien lo hizo aquí
@@ -125,7 +137,7 @@ public class EnvioAEleventa
     /// <summary>
     /// Lo que quedó en eleventa: <c>DEVOLUCIONES.ID</c> de una cancelación o devolución (también la de un ticket de
     /// eleventa), <c>CORTE_MOVIMIENTOS.ID</c> de una entrada o salida, <c>TURNOS.ID</c> de un cierre,
-    /// <c>INVENTARIO_AJUSTES.ID</c> del ajuste de un conteo.
+    /// <c>INVENTARIO_AJUSTES.ID</c> del ajuste de un conteo, <c>PRODUCTOS.ID</c> de un producto.
     /// </summary>
     public int? IdEleventa { get; set; }
 }
