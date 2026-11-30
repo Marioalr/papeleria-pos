@@ -110,6 +110,9 @@ corregir y el kardex del POS queda siendo la verdad sin que nadie lo declare.
 Cuando se decida, con la sucursal 2 ya enlazada al central:
 
 1. Su base del POS se siembra con el catálogo maestro (mismos identificadores que la matriz).
+   Hace falta una operación que hoy no existe: **«esta base ahora es de la sucursal X»**. La identidad de la instalación
+   (paso 1 de la 6.1) nunca cambia una vez puesta, así que una base sembrada con la de la matriz diría que es la matriz.
+   Al unirse, la base recibe su propia sucursal y una época nueva.
 2. Se empareja con **su** eleventa por código, nunca por número interno, y se guarda el emparejado en su base. Ese
    emparejado es de cada sucursal y no viaja: cada tienda sabe a qué fila de su propio eleventa corresponde cada producto.
 3. Sale un informe de lo que no casó limpio, para decidir a mano:
