@@ -33,7 +33,8 @@ distintos por sucursal; las existencias siempre son de cada una.
    campos están con candado en F3.
 7. **El puente todavía no sabe escribir productos en eleventa.** Manda ventas, cancelaciones, devoluciones, cortes,
    movimientos y ajustes de conteo. Un producto dado de alta en el POS se vende allá como artículo común. Ya estaba
-   decidido (2026-11-28) que el puente aprenda a crear productos; falta observar en la tienda cómo lo hace eleventa.
+   decidido (2026-11-28) que el puente aprenda a crear productos, y cómo lo hace eleventa ya se observó en la tienda
+   (dueño, 2026-11-30).
 8. **Lo que el POS tiene y eleventa no** no se pierde ni se toca al leer: departamentos nuevos, mínimos y máximos,
    marcas, presentaciones y códigos extra, escalas de mayoreo, fotos, sinónimos, exhibidores y las decisiones de la
    depuración. Todo eso vive en la base de la matriz, que es la que se ha trabajado.
@@ -70,8 +71,9 @@ lo rechazado queda por revisar): alta, cambio de nombre, de código, de departam
 baja. Al crear un producto allá se guarda el número que eleventa le dio, y desde ahí sus ventas y conteos dejan de ir
 como artículo común.
 
-- **Requisito:** observar en la tienda, un fin de semana, cómo hace eleventa el alta, la edición y la baja (con y sin
-  existencia, a granel, con mayoreo, código repetido). Estaba pendiente desde el 28 de noviembre. Sin eso no se escribe.
+- **Ya observado en la tienda** (dueño, 2026-11-30): cómo hace eleventa el alta, la edición y la baja de un producto.
+  El cambio de nombre y de departamento se observaron el 27 de noviembre (solo tocan `PRODUCTOS`). Lo observado se
+  junta en `docs/migracion-eleventa.md` al programar este paso, que ya no espera nada de la tienda.
 - **Qué baja y qué no (por revisar):** una fila de eleventa por cada pieza que se vende sola, con su código principal y
   su precio. Una presentación con código propio (la caja de 12) baja como otro producto de eleventa. Un segundo código
   de la misma pieza no tiene dónde ir: eleventa guarda uno solo, así que en una caja de eleventa ese segundo código no
@@ -178,7 +180,7 @@ dejaron para la 6.2:
 **A. El POS manda en el catálogo** (no necesita el central; puede empezar ya):
 
 1. El interruptor por sucursal y separar los candados de catálogo de los de inventario.
-2. Observar en la tienda el alta, la edición y la baja de un producto en eleventa (fin de semana, con el dueño).
+2. Juntar en los documentos lo ya observado en la tienda del alta, la edición y la baja de un producto en eleventa.
 3. El puente escribe el catálogo en eleventa.
 4. La lectura en modo «el POS manda»: no pisa, adopta altas hechas allá y avisa diferencias.
 5. Encender en la matriz, cuando el dueño lo decida.
