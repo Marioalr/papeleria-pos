@@ -3,6 +3,7 @@ using PapeleriaPos.Datos;
 using PapeleriaPos.Nucleo;
 using PapeleriaPos.Nucleo.Catalogo;
 using PapeleriaPos.Nucleo.Contratos;
+using PapeleriaPos.Nucleo.Control;
 using PapeleriaPos.Servicio.Excel;
 
 namespace PapeleriaPos.Servicio;
@@ -47,6 +48,14 @@ public static class ApiCatalogo
 
         // El papel de las impresiones (2026-11-16): con departamentos de papel, solo sus productos.
         api.MapGet("/papeles", (PosDbContext db) => new RegistroCatalogo(db).PapelesAsync());
+
+        // Lo que cuesta el producto de un papel (2026-11-30), para precargar el precio del paquete al elegirlo: solo con «Ver costos, utilidad y
+        // margen», como los costos de las impresiones.
+        api.MapGet("/papeles/{varianteId:guid}/costo", async (Guid varianteId, Guid sucursalId, Guid usuarioId, PosDbContext db) =>
+        {
+            await new ServicioControl(db).ExigirParaVerAsync(usuarioId, sucursalId, AccionControlada.VerUtilidad);
+            return await new RegistroCatalogo(db).CostoDelPapelAsync(varianteId, sucursalId);
+        });
 
         // El piloto con eleventa (su lectura prendida): lo que dicen Productos e Inventario; vacíos, fuera del piloto.
         api.MapGet("/piloto", (OpcionesEleventa eleventa) => eleventa.Activo

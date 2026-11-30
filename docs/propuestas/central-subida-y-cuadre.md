@@ -154,6 +154,9 @@ El cuadre es también la red de seguridad de los disparadores: lo que se les esc
   fuera de los respaldos) y el central guarda solo su huella. La llave nunca va a un archivo de texto, a la línea de
   órdenes ni a un registro.
 - Cada petición lleva la llave; el central solo deja a cada sucursal escribir en su réplica.
+- **La época cambia una sola vez por restauración** (visto al revisar el paso 1): si el último paso de restaurar falla y se
+  repite al arrancar, no debe salir otra época, porque cada época nueva es apartar la réplica y subir todo. Y si una base
+  tiene sucursal pero no identidad, la tienda no sube: primero se fija.
 - **Sin confianza local en el central.** En modo central no existe el paso sin llave desde la misma PC, ni la página de
   la caja. Así el «hueco del proxy» de la lista vieja no llega a existir allá.
 
@@ -227,6 +230,8 @@ Revisada la lista vieja contra el código de hoy:
 6. **El cuadre** y la resubida de lo que no coincida.
 7. **El simulador con central:** dos sucursales simuladas y las [fallas a provocar](../prueba-sucursales-linux.md#fallas-a-provocar)
    (central apagado, tienda sin internet un día, corte a media subida, reenvío repetido, respaldo viejo restaurado).
+   Las dos bases ficticias necesitan **semillas distintas**: con la misma, los datos ficticios dan el mismo
+   identificador de sucursal (visto al revisar el paso 1).
 8. **El servidor de verdad:** guion, Oracle, NetBird, Litestream, Healthchecks y una restauración completa ensayada.
 9. **Encender en la matriz,** un fin de semana, con el dueño.
 
