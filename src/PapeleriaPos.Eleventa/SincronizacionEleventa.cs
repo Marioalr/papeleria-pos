@@ -101,6 +101,16 @@ public static class SincronizacionEleventa
     public const string AvisoJuntada = "Producto juntado con otro en la depuración: no se toca";
     public const string AvisoAgrupado = "Producto con varias variantes aquí: su nombre no se cambia desde eleventa";
     public const string AvisoDesaparecido = "Producto que ya no está en eleventa: quedó inactivo";
+
+    /// <summary>Con el POS mandando en el catálogo: algo de un producto se cambió en eleventa y no se toma (el puente le vuelve a poner lo de aquí).</summary>
+    public const string AvisoCambiadoEnEleventa =
+        "El POS manda en el catálogo: en eleventa cambiaron el nombre, el precio, el departamento o la baja de un producto. No se tomó: se le vuelve a poner lo de aquí";
+
+    /// <summary>Con el POS mandando: alguien dio de alta un producto en eleventa (por costumbre) y se tomó aquí como alta normal.</summary>
+    public const string AvisoAdoptado = "El POS manda en el catálogo: un producto dado de alta en eleventa se tomó aquí. Revísalo en F3";
+
+    /// <summary>Con el POS mandando: un producto dado de alta en eleventa con el código de uno de aquí que todavía no llegaba allá: se juntaron.</summary>
+    public const string AvisoEmparejado = "El POS manda en el catálogo: un producto dado de alta en eleventa tenía el código de uno de aquí: se tomaron por el mismo";
     public const string AvisoPrecioCero = "Producto nuevo de eleventa sin precio";
     public const string AvisoMayoreoNuevo = "Producto nuevo de eleventa con mayoreo (F11): revisar en F3 desde cuántas piezas";
     public const string MotivoMayoreoNuevo = "Nuevo en eleventa: todavía no hay ventas con F11 para saber desde cuántas piezas";
@@ -127,6 +137,13 @@ public static class SincronizacionEleventa
         // La de esta instalación (el servidor central, paso 1), no la primera: eleventa es de la tienda de esta PC.
         var sucursalId = await IdentidadDeLaInstalacion.SucursalRequeridaAsync(db, ct);
         var sucursal = await db.Sucursales.SingleAsync(s => s.Id == sucursalId, ct);
+        // El POS manda en el catálogo (central-catalogo-unico.md, decisión 4, paso A4): la lectura sigue, pero del catálogo no escribe nada
+        // encima. Lo distinto vuelve a la bandeja (el puente le pone a eleventa lo de aquí), lo dado de alta allá se toma como alta normal y
+        // los departamentos se emparejan por nombre. Lo que no es catálogo (existencias, folios, turnos, devoluciones, usuarios) sigue igual.
+        var posManda = await TrastiendaEnElPiloto.ElPosMandaAsync(db, sucursal.Id, ct);
+        var aMandar = new HashSet<Guid>();
+        // Lo que cambió aquí y todavía no llega allá: que eleventa tenga lo de antes no es un cambio hecho allá.
+        var porMandar = posManda ? await CatalogoParaEleventa.PorMandarAsync(db, ct) : [];
         // Los folios de la caja siguen a eleventa (2026-11-27): el siguiente va después del último que usó eleventa, aunque el puente no
         // escriba (lo que vende eleventa en sus cajas también cuenta).
         if (e.UltimoFolio is { } ultimoFolio)
@@ -237,7 +254,20 @@ public static class SincronizacionEleventa
                 // Lo borrado antes de que existiera aquí no se da de alta.
                 if (fila.Eliminado)
                     continue;
+                // Con el POS mandando, el código de uno de aquí que todavía no está en eleventa: es el mismo (su alta se cruzó con la de allá).
+                if (posManda && esDueno && porCodigo.TryGetValue(codigo, out var deAqui) && bases.Values.FirstOrDefault(b => b.Id == deAqui.PresentacionId) is { } suBase
+                    && variantes.TryGetValue(suBase.VarianteId, out var sinEleventa) && !varianteDe.ContainsValue(sinEleventa.Id))
+                {
+                    Mapear(nameof(Variante), fila.Id.ToString(), sinEleventa.Id);
+                    varianteDe[fila.Id] = sinEleventa.Id;
+                    activas[fila.Id] = sinEleventa;
+                    aMandar.Add(sinEleventa.Id);
+                    r.Avisar(AvisoEmparejado);
+                    continue;
+                }
                 variante = Alta(fila, unidad, DepartamentoDe(fila.DepartamentoId), esDueno ? codigo : null);
+                if (posManda)
+                    r.Avisar(AvisoAdoptado);
                 activas[fila.Id] = variante;
                 r.Nuevos++;
                 continue;
@@ -248,6 +278,15 @@ public static class SincronizacionEleventa
                 continue;
             }
             activas[fila.Id] = variante;
+            if (posManda)
+            {
+                if (!porMandar.Contains(variante.Id) && DistintoEnEleventa(fila, producto, variante))
+                {
+                    aMandar.Add(variante.Id);
+                    r.Avisar(AvisoCambiadoEnEleventa);
+                }
+                continue;
+            }
 
             // Si la depuración ya juntó varias variantes en un producto, el producto no es de una sola fila de eleventa.
             var unica = porProducto.GetValueOrDefault(producto.Id) == 1;
@@ -337,6 +376,13 @@ public static class SincronizacionEleventa
         {
             if (enEleventa.Contains(idEleventa) || !variantes.TryGetValue(varianteId, out var variante) || !variante.Activa || variante.JuntadaEnId is not null)
                 continue;
+            // Con el POS mandando no se desactiva: el puente lo vuelve a dar de alta allá.
+            if (posManda)
+            {
+                if (aMandar.Add(variante.Id) && !porMandar.Contains(variante.Id))
+                    r.Avisar(AvisoCambiadoEnEleventa);
+                continue;
+            }
             variante.Activa = false;
             if (productos.TryGetValue(variante.ProductoId, out var producto) && porProducto.GetValueOrDefault(producto.Id) == 1)
                 producto.Activo = false;
@@ -344,7 +390,26 @@ public static class SincronizacionEleventa
             r.Avisar(AvisoDesaparecido);
         }
 
-        Promociones(db, e, r, activas, duenoDelCodigo, precioDe, mapeos, Mapear, escalaDelF11);
+        // Las promociones por cantidad de eleventa son del catálogo: con el POS mandando, no se toman.
+        if (!posManda)
+            Promociones(db, e, r, activas, duenoDelCodigo, precioDe, mapeos, Mapear, escalaDelF11);
+        else
+        {
+            // Los departamentos de aquí que todavía no tienen el suyo allá: el de eleventa que se llama igual (alguien lo dio de alta allá
+            // con ese nombre, como pide el aviso). Sus productos vuelven a la bandeja y el aviso se quita.
+            foreach (var departamento in departamentos.Values.Where(d => !deptoDe.ContainsValue(d.Id)).ToList())
+            {
+                if (e.Departamentos.Where(d => !deptoDe.ContainsKey(d.Id.ToString()) && Departamento.MismoNombre(d.Nombre, departamento.Nombre))
+                        .OrderBy(d => d.Id).FirstOrDefault() is not { } suyo)
+                    continue;
+                deptoDe[suyo.Id.ToString()] = departamento.Id;
+                Mapear(nameof(Departamento), suyo.Id.ToString(), departamento.Id);
+                aMandar.UnionWith(variantes.Values.Where(v => productos.TryGetValue(v.ProductoId, out var p) && p.DepartamentoId == departamento.Id).Select(v => v.Id));
+                await new RegistroAvisos(db).QuitarAsync(sucursal.Id, Nucleo.Avisos.ModulosDeAvisos.Eleventa.Clave,
+                    $"{CatalogoParaEleventa.ClaveDelDepartamento}{departamento.Id}", ct: ct);
+            }
+            await CatalogoParaEleventa.PonerAsync(db, aMandar, ahoraUtc, ct);
+        }
         // Los mínimos y máximos de eleventa ya están aquí: la importación final no los vuelve a poner (revisión del PR #139).
         if (!mapeos.Any(m => m.Entidad == ReglasEleventa.EntidadMinimosTraidos))
             Mapear(ReglasEleventa.EntidadMinimosTraidos, ReglasEleventa.IdMinimosTraidos, Guid.Empty);
@@ -397,6 +462,28 @@ public static class SincronizacionEleventa
             if (bases.GetValueOrDefault(variante.Id) is { Nombre: nameof(UnidadBase.Pieza) } presentacionBase)
                 presentacionBase.Nombre = ReglasEleventa.NombreDeLaPresentacion(unidad);
             return true;
+        }
+
+        // Con el POS mandando: lo que el puente le pone a eleventa (CatalogoParaEleventa.ArmarAsync) y allá está distinto: el nombre, si se
+        // vende, el precio o el departamento (si ya se emparejó). El costo y el mayoreo no se comparan: eleventa guarda otra cosa aquí.
+        bool DistintoEnEleventa(FilaProducto fila, Producto producto, Variante variante)
+        {
+            // Lo que no es mercancía no va a eleventa.
+            if (producto.Tipo != TipoProducto.Mercancia)
+                return false;
+            var activo = producto.Activo && variante.Activa;
+            if (activo == fila.Eliminado)
+                return true;
+            if (!activo)
+                return false;
+            var nombre = string.IsNullOrWhiteSpace(variante.Descripcion) ? producto.Nombre.Trim() : $"{producto.Nombre.Trim()} {variante.Descripcion.Trim()}";
+            if (!string.Equals(nombre.Length > 255 ? nombre[..255] : nombre, fila.Descripcion.Trim(), StringComparison.Ordinal))
+                return true;
+            if (precioDe[variante.Id].FirstOrDefault(p => p.CantidadMinima == Cantidad.Unidades(1)) is { } menudeo
+                && menudeo.PrecioCentavos != ReglasEleventa.Centavos(fila.Precio))
+                return true;
+            var suyo = deptoDe.Where(d => d.Value == producto.DepartamentoId).Select(d => d.Key).FirstOrDefault();
+            return suyo is not null && fila.DepartamentoId?.ToString() != suyo;
         }
 
         Variante Alta(FilaProducto fila, UnidadBase unidad, Guid departamentoId, string? codigo)

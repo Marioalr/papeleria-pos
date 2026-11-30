@@ -183,7 +183,10 @@ dejaron para la 6.2:
 
 ## Pasos
 
-**A. El POS manda en el catálogo** (no necesita el central; puede empezar ya):
+**A. El POS manda en el catálogo** (no necesita el central; puede empezar ya). Los pasos 1 a 4 están programados (2026-11-30, cuatro
+PR en serie; ver `docs/migracion-eleventa.md`, «El catálogo, mandado a eleventa»). Crear un departamento en eleventa no se observó: el
+puente no los crea, avisa cuál falta para darlo de alta allá con el mismo nombre (por plantear al dueño, para observarlo un fin de
+semana):
 
 1. El interruptor por sucursal y separar los candados de catálogo de los de inventario.
 2. Juntar en los documentos lo ya observado en la tienda del alta, la edición y la baja de un producto en eleventa.

@@ -1488,8 +1488,9 @@ Cuando la sucursal de esta instalación (`IdentidadDeLaInstalacion`, la de su el
 caja le escribe a eleventa (`Eleventa:Escribir`), el puente pone en eleventa lo que se cambia aquí, por la misma bandeja que las
 ventas. Cómo lo hace eleventa está en «Cómo da de alta, edita y elimina eleventa un producto». **Con el interruptor apagado, que es como
 llega, nada de esto pasa** (una consulta por vuelta y nada más). **Además, sin la opción de la PC** `Eleventa:CatalogoDesdeElPos`
-(apagada de fábrica) **o mientras falte algo para poder encenderlo** (`CatalogoParaEleventa.FaltaParaEncender`: la lectura nueva del A4 y
-un ensayo en seco de la primera vez), la bandeja no pone nada del catálogo aunque alguien prenda el interruptor a mano en la base.
+(apagada de fábrica) **o mientras falte algo para poder encenderlo** (`CatalogoParaEleventa.FaltaParaEncender`), la bandeja no pone nada
+del catálogo aunque alguien prenda el interruptor a mano en la base. Lo prende **el dueño** en Configuración › «Quién manda en el
+catálogo», que solo se ve con la opción de la PC, después de ver el ensayo en seco y confirmar la advertencia (abajo).
 
 **Qué entra a la bandeja** (`CatalogoParaEleventa.EncolarAsync`, al empezar cada vuelta):
 
@@ -1538,6 +1539,19 @@ primera vez) avanzan en la misma transacción. La primera vez entran todas las v
   revisar. Una venta con un producto
   cuya alta todavía no llega espera a la vuelta: así no va como artículo común. El corte Z del turno propio no espera al catálogo.
 - **Lo que no se hace todavía:** está en la propuesta del catálogo único, «Pendientes del paso A3».
+
+**La lectura con el POS mandando** (paso A4, `SincronizacionEleventa.AplicarAsync`). Sigue leyendo cada pocos minutos, pero del
+catálogo no escribe nada encima:
+
+| Lo que encuentra | Qué hace |
+|---|---|
+| Un producto que el POS ya tiene, con otro nombre, otro precio, otro departamento (ya emparejado), eliminado allá o que ya no viene | No lo toma. Vuelve a la bandeja (el puente le pone lo de aquí) y avisa «en eleventa cambiaron…». Lo que se cambió aquí y todavía no llega allá (en la bandeja, o cambiado después de la última vez que se puso en ella) no cuenta: es lo de aquí que va en camino |
+| Un producto nuevo en eleventa (alguien lo dio de alta allá por costumbre) | Se toma aquí como alta normal, con su existencia, y avisa. Si su código es de uno de aquí que todavía no llegaba allá (las dos altas se cruzaron), es el mismo: se emparejan y avisa |
+| Un departamento de allá que se llama como uno de aquí sin emparejar | Se emparejan; sus productos vuelven a la bandeja y se quita el aviso de que faltaba |
+| Las promociones por cantidad, el mayoreo (F11), el costo, la unidad, el código | No se toman ni se comparan (el costo y el mayoreo guardan allá otra cosa que aquí; el código no se cambia) |
+
+Lo que no es catálogo se lee igual: existencias, folios, turnos, devoluciones y usuarios. Por revisar (decisión 4 del catálogo único):
+un cambio hecho en eleventa no se toma; la alternativa es ofrecer «tomar el de eleventa» en el aviso.
 
 ### El turno propio (2026-11-28)
 

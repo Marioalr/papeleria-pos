@@ -42,6 +42,13 @@ public sealed partial class ClienteCaja
         await _http.GetAsync<List<ConteoEnEleventaDto>>($"api/cajas/{cajaId}/conteos-en-eleventa", espera: TimeSpan.FromSeconds(5)) ?? [];
 
     /// <summary>«Mandar los conteos a eleventa» (Configuración › Inventario): cómo está, y si esta tienda convive con eleventa.</summary>
+    /// <summary>«Quién manda en el catálogo» de la sucursal de esta caja (central-catalogo-unico.md, decisión 2).</summary>
+    public Task<QuienMandaEnElCatalogoDto> QuienMandaEnElCatalogoAsync(Guid cajaId) =>
+        ConRespaldoAsync(async () => (await _http.GetAsync<QuienMandaEnElCatalogoDto>($"api/cajas/{cajaId}/configuracion/catalogo"))!);
+
+    public Task<QuienMandaEnElCatalogoDto> GuardarQuienMandaEnElCatalogoAsync(Guid cajaId, SolicitudQuienMandaEnElCatalogo solicitud) =>
+        ConRespaldoAsync(() => _http.PutAsync<QuienMandaEnElCatalogoDto>($"api/cajas/{cajaId}/configuracion/catalogo", solicitud));
+
     public Task<MandarConteosDto> MandarConteosAsync(Guid cajaId) =>
         ConRespaldoAsync(async () => (await _http.GetAsync<MandarConteosDto>($"api/cajas/{cajaId}/configuracion/mandar-conteos"))!);
 

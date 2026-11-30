@@ -86,3 +86,12 @@ public sealed record PendientesInventarioDto(
 /// <param name="Productos">De los productos de eleventa, lo que pone la lectura no se cambia aquí (la ficha dice qué).</param>
 /// <param name="Inventario">Las tareas que mueven existencias no se ofrecen: el inventario se lleva en eleventa.</param>
 public sealed record TrastiendaEnElPilotoDto(string? Productos, string? Inventario);
+
+/// <summary>
+/// «Quién manda en el catálogo» de la sucursal (central-catalogo-unico.md, decisión 2): solo en el piloto con eleventa (su lectura).
+/// </summary>
+/// <param name="ElPosManda">Prendido: el catálogo se edita aquí y el puente lo escribe en eleventa. Apagado: manda eleventa.</param>
+/// <param name="PuenteEscribe">Si esta caja le escribe a eleventa: sin eso, lo de aquí no llegaría allá y no se puede prender.</param>
+public sealed record QuienMandaEnElCatalogoDto(bool EnElPiloto, bool ElPosManda, bool PuenteEscribe);
+
+public sealed record SolicitudQuienMandaEnElCatalogo(Guid UsuarioId, bool ElPosManda);

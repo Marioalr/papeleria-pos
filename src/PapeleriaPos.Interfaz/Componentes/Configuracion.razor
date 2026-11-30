@@ -200,6 +200,9 @@
 
     /// <summary>«Mandar los conteos a eleventa»: solo se ve en el piloto con eleventa.</summary>
     private MandarConteosDto? _mandarConteos;
+
+    /// <summary>«Quién manda en el catálogo»: solo se ve en el piloto con eleventa.</summary>
+    private QuienMandaEnElCatalogoDto? _catalogo;
     private string? _errorTienda;
     private string? _errorTicket;
     private string? _errorMargenes;
@@ -260,6 +263,9 @@
                 : Task.CompletedTask,
             Sesion.Puede(AccionControlada.ConfigurarTienda)
                 ? CargarAsync(async () => _mandarConteos = await Cliente.MandarConteosAsync(Caja.Id), _ => { })
+                : Task.CompletedTask,
+            Sesion.Puede(AccionControlada.ConfigurarTienda)
+                ? CargarAsync(async () => _catalogo = await Cliente.QuienMandaEnElCatalogoAsync(Caja.Id), _ => { })
                 : Task.CompletedTask,
             CargarAsync(async () => _versionPrincipal = (_principal = await Cliente.EstadoDeLaPrincipalAsync())?.Version, _ => { }),
             Sesion.Puede(AccionControlada.ConfigurarTienda)
@@ -761,6 +767,17 @@
                     Ve = () => Sesion.Puede(AccionControlada.ConfigurarTienda) && _mandarConteos is { EnElPiloto: true },
                     Palabras = "conteo celular eleventa ajuste inventario existencias mandar escribir contar",
                     Control = ControlMandarConteos,
+                },
+                // central-catalogo-unico.md, decisión 2 (pasos A1 y A4): solo en el piloto con eleventa. Lo prende el dueño cuando decida.
+                new(QuienMandaCatalogo, "Quién manda en el catálogo")
+                {
+                    Ayuda = "«El POS manda»: los productos (alta, nombre, código, precio, mayoreo, costo y baja) se editan aquí, el puente se los "
+                        + "escribe a eleventa y la lectura ya no los cambia; lo que alguien cambie en eleventa se avisa y se le vuelve a poner lo de "
+                        + "aquí. «Eleventa manda», como siempre: se editan en eleventa y llegan con su lectura. El inventario no cambia con esto.",
+                    Permiso = AccionControlada.ConfigurarTienda,
+                    Ve = () => Sesion.Puede(AccionControlada.ConfigurarTienda) && _catalogo is { EnElPiloto: true },
+                    Palabras = "catalogo productos eleventa manda precios altas editar puente",
+                    Control = ControlQuienMandaCatalogo,
                 },
             ],
         },
@@ -1281,6 +1298,52 @@
     {
         if (_mandarConteos?.Mandar != mandar)
             _mandarConteos = await Cliente.GuardarMandarConteosAsync(Caja.Id, new SolicitudMandarConteos(Sesion.UsuarioId, mandar));
+    });
+
+    // ── «Quién manda en el catálogo» (central-catalogo-unico.md, decisión 2) ──
+
+    /// <summary>El renglón de «Quién manda en el catálogo»: ahí se dice si no se pudo guardar.</summary>
+    private const string QuienMandaCatalogo = "catalogo-manda";
+
+    /// <summary>Como «Mandar los conteos a eleventa»: un segmento; Tab llega, Enter o Espacio eligen y las flechas pasan al de al lado.</summary>
+    private RenderFragment ControlQuienMandaCatalogo =>
+        @<text>
+            <span class="vn-segmento" role="radiogroup" aria-label="Quién manda en el catálogo">
+                @foreach (var (pos, nombre) in new[] { (false, "Eleventa manda"), (true, "El POS manda") })
+                {
+                    var esta = pos;
+                    var elegida = _catalogo?.ElPosManda == esta;
+                    <button id="@($"aj-{QuienMandaCatalogo}-{(esta ? "pos" : "eleventa")}")" role="radio" aria-checked="@(elegida ? "true" : "false")"
+                            class="@(elegida ? "on x" : null)" disabled="@(!Sesion.Puede(AccionControlada.ConfigurarTienda))"
+                            @onclick="() => GuardarQuienMandaAsync(esta)"
+                            @onkeydown="e => FlechaEnQuienMandaAsync(e, esta)">@nombre</button>
+                }
+            </span>
+            @if (_catalogo is { PuenteEscribe: false })
+            {
+                <small id="aj-@QuienMandaCatalogo-sin-puente" class="error">Esta caja no le escribe a eleventa: «El POS manda» necesita que el puente escriba.</small>
+            }
+        </text>;
+
+    /// <summary>← y Inicio, «Eleventa manda»; → y Fin, «El POS manda»: lo eligen y le pasan el cursor. Tab sale del grupo.</summary>
+    private async Task FlechaEnQuienMandaAsync(KeyboardEventArgs e, bool esta)
+    {
+        bool? destino = e.Key switch
+        {
+            "ArrowRight" or "ArrowDown" or "End" => true,
+            "ArrowLeft" or "ArrowUp" or "Home" => false,
+            _ => null,
+        };
+        if (destino is not { } pos || pos == esta)
+            return;
+        await Js.EnfocarAsync($"#aj-{QuienMandaCatalogo}-{(pos ? "pos" : "eleventa")}");
+        await GuardarQuienMandaAsync(pos);
+    }
+
+    private Task GuardarQuienMandaAsync(bool pos) => HacerAsync(QuienMandaCatalogo, async () =>
+    {
+        if (_catalogo?.ElPosManda != pos)
+            _catalogo = await Cliente.GuardarQuienMandaEnElCatalogoAsync(Caja.Id, new SolicitudQuienMandaEnElCatalogo(Sesion.UsuarioId, pos));
     });
 
     // ── «Al cobrar» ──────────────────────────────────────────────────────────

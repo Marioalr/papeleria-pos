@@ -163,6 +163,40 @@ public static class CatalogoParaEleventa
         return porMandar;
     }
 
+    /// <summary>Las variantes que cambiaron aquí después de esas marcas: su producto, ella, sus presentaciones, códigos y precios generales, o su costo.</summary>
+    private static async Task<HashSet<Guid>> CambiadasAsync(PosDbContext db, long version, long desde, DateTime costosDesde, CancellationToken ct)
+    {
+        var cambiadas = new HashSet<Guid>();
+        if (version > desde)
+        {
+            cambiadas.UnionWith(await db.Variantes.AsNoTracking().Where(v => v.Version > desde).Select(v => v.Id).ToListAsync(ct));
+            cambiadas.UnionWith(await db.Variantes.AsNoTracking().Where(v => db.Productos.Any(p => p.Id == v.ProductoId && p.Version > desde))
+                .Select(v => v.Id).ToListAsync(ct));
+            cambiadas.UnionWith(await db.Presentaciones.AsNoTracking().Where(p => p.Version > desde).Select(p => p.VarianteId).ToListAsync(ct));
+            cambiadas.UnionWith(await db.CodigosBarras.AsNoTracking().Where(c => c.Version > desde).Select(c => c.Presentacion!.VarianteId).ToListAsync(ct));
+            cambiadas.UnionWith(await db.Precios.AsNoTracking().Where(p => p.Version > desde && p.SucursalId == null).Select(p => p.VarianteId).ToListAsync(ct));
+            cambiadas.UnionWith(await db.Borrados.AsNoTracking().Where(b => b.Version > desde && b.VarianteId != null).Select(b => b.VarianteId!.Value).ToListAsync(ct));
+        }
+        cambiadas.UnionWith(await db.CostosCapturados.AsNoTracking().Where(c => c.FechaUtc > costosDesde).Select(c => c.VarianteId).ToListAsync(ct));
+        return cambiadas;
+    }
+
+    /// <summary>
+    /// Lo que va camino a eleventa: lo que espera en la bandeja y lo que cambió aquí después de la última vez que se puso en ella. Para
+    /// la lectura con el POS mandando: que eleventa todavía tenga lo de antes de esos no es un cambio hecho allá.
+    /// </summary>
+    public static async Task<HashSet<Guid>> PorMandarAsync(PosDbContext db, CancellationToken ct = default)
+    {
+        var version = await db.Secuencias.AsNoTracking().Where(s => s.Nombre == Secuencia.Catalogo).Select(s => s.Valor).FirstOrDefaultAsync(ct);
+        var desde = await db.Secuencias.AsNoTracking().Where(s => s.Nombre == Hasta).Select(s => s.Valor).FirstOrDefaultAsync(ct);
+        var costos = await db.Secuencias.AsNoTracking().Where(s => s.Nombre == CostosHasta).Select(s => s.Valor).FirstOrDefaultAsync(ct);
+        var porMandar = await CambiadasAsync(db, version, desde, new DateTime(costos, DateTimeKind.Utc), ct);
+        porMandar.UnionWith(await db.EnviosAEleventa.AsNoTracking()
+            .Where(e => e.Tipo == TipoEnvioEleventa.Producto && e.Estado == EstadoEnvioEleventa.Pendiente && e.VarianteId != null)
+            .Select(e => e.VarianteId!.Value).ToListAsync(ct));
+        return porMandar;
+    }
+
     /// <summary>Pone en la bandeja esas variantes (solo las de mercancía que no esperan ya); no guarda. Regresa cuántas entraron.</summary>
     public static async Task<int> PonerAsync(PosDbContext db, IReadOnlyCollection<Guid> variantes, DateTime ahoraUtc, CancellationToken ct)
     {

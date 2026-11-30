@@ -302,6 +302,39 @@ public sealed class QuienMandaEnElCatalogoTests(ServicioDePrueba servicio) : ICl
         finally
         {
             await ElPosMandaAsync(c.Sucursal, false);
+    [Fact]
+    public async Task Lo_prende_quien_configura_la_tienda_solo_en_el_piloto_y_con_el_puente_escribiendo()
+    {
+        var fuera = await PrepararAsync(servicio.Fabrica.CreateClient());
+        var caja = (await fuera.Http.GetFromJsonAsync<List<CajaDto>>("api/cajas"))!.Single();
+        var ruta = $"api/cajas/{caja.Id}/configuracion/catalogo";
+        var dueno = await Leer<SesionDto>(await fuera.Http.PostAsJsonAsync("api/sesion", new SolicitudEntrada("dueno", "3333")));
+
+        Assert.Equal(new QuienMandaEnElCatalogoDto(false, false, false), await fuera.Http.GetFromJsonAsync<QuienMandaEnElCatalogoDto>(ruta));
+        Assert.Contains("no lee eleventa", await RechazoAsync(await fuera.Http.PutAsJsonAsync(ruta, new SolicitudQuienMandaEnElCatalogo(dueno.UsuarioId, true))));
+
+        // Solo leyendo eleventa (sin el puente escribiendo), no se prende: lo de aquí no llegaría allá.
+        await using var soloLee = Piloto();
+        var http = soloLee.CreateClient();
+        Assert.Contains("no le escribe a eleventa", await RechazoAsync(await http.PutAsJsonAsync(ruta, new SolicitudQuienMandaEnElCatalogo(dueno.UsuarioId, true))));
+
+        await using var piloto = servicio.Fabrica.WithWebHostBuilder(b => b.UseSetting("Eleventa:Activo", "true").UseSetting("Eleventa:Escribir", "true"));
+        var conPuente = piloto.CreateClient();
+        var encargado = await Leer<SesionDto>(await conPuente.PostAsJsonAsync("api/sesion", new SolicitudEntrada("encargado", "2222")));
+        Assert.Equal(HttpStatusCode.Forbidden, (await conPuente.PutAsJsonAsync(ruta, new SolicitudQuienMandaEnElCatalogo(encargado.UsuarioId, true))).StatusCode);
+        try
+        {
+            Assert.Equal(new QuienMandaEnElCatalogoDto(true, true, true),
+                await Leer<QuienMandaEnElCatalogoDto>(await conPuente.PutAsJsonAsync(ruta, new SolicitudQuienMandaEnElCatalogo(dueno.UsuarioId, true))));
+            Assert.Equal(new TrastiendaEnElPilotoDto(null, TrastiendaEnElPiloto.InventarioEnEleventa),
+                await conPuente.GetFromJsonAsync<TrastiendaEnElPilotoDto>($"api/catalogo/piloto?sucursalId={caja.SucursalId}"));
+            await using var db = servicio.Base();
+            Assert.True(await db.Bitacora.AnyAsync(b => b.Detalle.StartsWith("Prendió «El POS manda en el catálogo»")));
+        }
+        finally
+        {
+            // Apagarlo no pide el puente.
+            Assert.False((await Leer<QuienMandaEnElCatalogoDto>(await http.PutAsJsonAsync(ruta, new SolicitudQuienMandaEnElCatalogo(dueno.UsuarioId, false)))).ElPosManda);
         }
     }
 }
