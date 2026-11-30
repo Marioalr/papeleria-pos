@@ -151,11 +151,46 @@ function Copiar-Carpeta([string]$origen, [string]$destino) {
     Get-ChildItem -LiteralPath $origen -Force | Copy-Item -Destination $destino -Recurse -Force
 }
 
-# Cambiar el nombre de una carpeta. Unos intentos: el antivirus puede tener abierto un momento un archivo recién copiado.
+# Lo que se espera a que se suelte una carpeta antes de cambiarle el nombre (Mover-Carpeta). Tienda, 2026-11-30: al actualizar desde
+# la caja (Configuración › Actualización), 5 s no alcanzaron. Los procesos de la ventana (msedgewebview2) tardan unos segundos en
+# terminar después de que se cierra la caja.
+$SegundosParaSoltarUnaCarpeta = 30
+
+# Los programas que corren desde esa carpeta o tienen cargado algo de ella. Uno que solo la tiene como su carpeta actual (lo que pasó en
+# la tienda) no sale aquí: Windows no lo dice sin leer la memoria de cada proceso. Por eso el mensaje dice también qué suele tenerla.
+function Quien-Tiene-La-Carpeta([string]$carpeta) {
+    $dentro = $carpeta.TrimEnd('\') + '\'
+    $nombres = foreach ($proceso in @(Get-Process -ErrorAction SilentlyContinue)) {
+        try {
+            $rutas = @($proceso.Path) + @($proceso.Modules | ForEach-Object { $_.FileName })
+            if (@($rutas | Where-Object { $_ -and $_.StartsWith($dentro, [StringComparison]::OrdinalIgnoreCase) }).Count -gt 0) {
+                "$($proceso.ProcessName) ($($proceso.Id))"
+            }
+        } catch { }
+    }
+    @($nombres | Sort-Object -Unique)
+}
+
+# Cambiar el nombre de una carpeta. Se espera a que se suelte: el antivirus puede tener abierto un momento un archivo recién copiado, y
+# Windows no deja cambiarle el nombre mientras algún programa la tenga abierta o sea su carpeta actual. Si no se suelta, se dice cuál
+# es, quién la tiene (si se sabe) y qué hacer.
 function Mover-Carpeta([string]$desde, [string]$hacia) {
+    $limite = (Get-Date).AddSeconds($SegundosParaSoltarUnaCarpeta)
     for ($intento = 1; ; $intento++) {
-        try { Move-Item -LiteralPath $desde -Destination $hacia; return }
-        catch { if ($intento -ge 5) { throw }; Start-Sleep -Seconds 1 }
+        try { Move-Item -LiteralPath $desde -Destination $hacia -ErrorAction Stop; return }
+        catch {
+            $porque = Mensaje $_
+            if ((Get-Date) -lt $limite) {
+                if ($intento -eq 3) { Escribir "  La carpeta $desde esta ocupada: se espera hasta $SegundosParaSoltarUnaCarpeta s a que se suelte..." }
+                Start-Sleep -Seconds 1
+                continue
+            }
+            $quien = @(Quien-Tiene-La-Carpeta $desde)
+            $quienLaTiene = if ($quien.Count -gt 0) { " La tiene: $($quien -join ', ')." } else { '' }
+            throw ("no se pudo cambiar de nombre la carpeta $desde despues de $SegundosParaSoltarUnaCarpeta s ($porque).$quienLaTiene " +
+                'Cierra lo que la tenga abierta (la caja, Word, el Explorador de archivos o una ventana de PowerShell en esa carpeta) y vuelve ' +
+                'a correr el instalador; si se actualizo desde la caja, corre el instalador desde el Explorador de archivos con la caja cerrada')
+        }
     }
 }
 
