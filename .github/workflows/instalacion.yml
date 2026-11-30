@@ -193,50 +193,35 @@ jobs:
           Que ((Respaldos).Count -eq 3) 'quedo el respaldo de este intento'
 
       # Tienda, 2026-11-30: al actualizar desde la caja, el instalador heredó la carpeta de la caja como su carpeta actual y Windows no
-      # dejó cambiarle el nombre (5 s no alcanzaron). Un programa con esa carpeta como carpeta actual la tiene hasta que actualizar.ps1
-      # dice que espera; entonces se cierra y la actualización sigue.
+      # dejó cambiarle el nombre. Antes de detener el servicio, actualizar.ps1 revisa que se deje y, si está ocupada, espera hasta 30 s.
+      # Aquí un programa la tiene como carpeta actual hasta que actualizar.ps1 dice que espera; entonces se cierra y la actualización sigue.
       - name: Con la carpeta de la caja ocupada un momento - espera y sigue
         run: |
           . .github\instalacion\ayudas.ps1
           $carpetaCaja = Join-Path $Programa 'Caja'
-          $ocupa = Start-Process -FilePath $ProgramaQueTermina -ArgumentList '600' -WorkingDirectory $carpetaCaja -PassThru -WindowStyle Hidden
-          # Lo cierra en cuanto el registro de actualizar.ps1 dice que la carpeta está ocupada (Start-Job: otra ventana de PowerShell).
-          $vigia = Start-Job -ArgumentList $Actualizaciones, $ocupa.Id -ScriptBlock {
-            param($actualizaciones, $id)
-            $limite = (Get-Date).AddMinutes(8)
-            while ((Get-Date) -lt $limite) {
-              foreach ($registro in @(Get-ChildItem -LiteralPath $actualizaciones -Recurse -Filter actualizar.log -ErrorAction SilentlyContinue)) {
-                if ((Get-Content -LiteralPath $registro.FullName -Raw -ErrorAction SilentlyContinue) -match 'esta ocupada') {
-                  Start-Sleep -Seconds 3
-                  Stop-Process -Id $id -Force
-                  return 'la solto'
-                }
-              }
-              Start-Sleep -Milliseconds 500
-            }
-            Stop-Process -Id $id -Force -ErrorAction SilentlyContinue
-            'no vio que actualizar.ps1 esperara'
+          $ocupa = Ocupar-Carpeta $carpetaCaja
+          try {
+            $r = Correr-Y-Al-Ver (Join-Path $Paquetes 'v2\actualizar.ps1') @('-Forzar') 'esta ocupada' { Start-Sleep -Seconds 3; Stop-Process -Id $ocupa.Id -Force }
+          } finally {
+            Stop-Process -Id $ocupa.Id -Force -ErrorAction SilentlyContinue
           }
-          $r = Correr (Join-Path $Paquetes 'v2\actualizar.ps1') @('-Forzar')
-          $vigia | Wait-Job -Timeout 60 | Out-Null
-          $vio = Receive-Job $vigia
-          Stop-Process -Id $ocupa.Id -Force -ErrorAction SilentlyContinue
-          Que ($vio -eq 'la solto') "la carpeta estuvo ocupada hasta que actualizar.ps1 dijo que esperaba ($vio)"
-          Que ($r.Texto -match 'esta ocupada: se espera hasta 30 s') 'y lo dijo en pantalla'
+          Que $r.Vio 'la carpeta estuvo ocupada hasta que actualizar.ps1 dijo que esperaba'
           Que ($r.Codigo -eq 0) 'actualizar.ps1 termino bien'
           Que ($r.Texto -match 'Actualizado de 1\.0\.2 a 1\.0\.2') 'dice: Actualizado de 1.0.2 a 1.0.2'
           Que ($null -ne (Esperar-Version '1.0.2' 30)) 'api/estado contesta con la 1.0.2'
           Que (-not (Test-Path "$carpetaCaja.anterior") -and -not (Test-Path "$carpetaCaja.nuevo")) 'sin restos de la carpeta de antes ni de la nueva'
           Que (Marca revisar) 'la marca sigue en la base'
 
-      # Si no se suelta en 30 s: regresa a la de antes y dice qué carpeta, quién la tiene (aquí un programa que corre desde ella) y qué hacer.
-      - name: Con la carpeta de la caja ocupada todo el rato - regresa y dice cual y que hacer
+      # Si no se suelta: no se cambia nada (ni se detiene el servicio), y lo que enseña el instalador dice qué carpeta, quién la tiene y
+      # qué hacer. Primero un programa que corre desde la carpeta (se sabe cuál); después uno que solo la tiene como carpeta actual (no).
+      - name: Con la carpeta de la caja ocupada todo el rato - no cambia nada y dice cual, quien y que hacer
         run: |
           . .github\instalacion\ayudas.ps1
           $carpetaCaja = Join-Path $Programa 'Caja'
+          $respaldos = (Respaldos).Count
           $exe = Join-Path $carpetaCaja 'ocupando-la-caja.exe'
           Copy-Item -LiteralPath $ProgramaQueTermina -Destination $exe -Force
-          $ocupa = Start-Process -FilePath $exe -ArgumentList '600' -WorkingDirectory $carpetaCaja -PassThru -WindowStyle Hidden
+          $ocupa = Ocupar-Carpeta $carpetaCaja $exe
           try {
             $r = Correr (Join-Path $Paquetes 'v2\actualizar.ps1') @('-Forzar')
           } finally {
@@ -244,18 +229,55 @@ jobs:
             $ocupa.WaitForExit(10000) | Out-Null
             Remove-Item -LiteralPath $exe -Force -ErrorAction SilentlyContinue
           }
-          # Lo que llega a la pantalla del instalador: los últimos 3 renglones.
           $ensena = Lo-Que-Ensena-El-Instalador $r
           Write-Host "  El instalador ensenaria: $ensena"
+          Que ($r.Codigo -eq 1) 'actualizar.ps1 no siguio (codigo 1)'
+          Que ($ensena -match [regex]::Escape("la carpeta $carpetaCaja siguio ocupada 30 s")) 'lo que ensena el instalador dice que carpeta'
+          Que ($ensena -match 'La tiene: ocupando-la-caja\.exe') 'quien la tiene'
+          Que ($ensena -match 'Explorador de archivos') 'que hacer'
+          Que ($ensena -match 'No se cambio nada') 'y que no se cambio nada'
+          Que (-not ($r.Texto -match 'Deteniendo el servicio')) 'no detuvo el servicio'
+          Que ((Respaldos).Count -eq $respaldos) 'ni hizo respaldo'
+          Que ((Get-Service -Name PapeleriaPos).Status -eq 'Running' -and $null -ne (Esperar-Version '1.0.2' 10)) 'el servicio siguio contestando con la 1.0.2'
+          Que (-not (Test-Path "$carpetaCaja.anterior") -and (Test-Path $ExeCaja)) 'la carpeta de la caja sigue en su lugar'
+
+          $ocupa = Ocupar-Carpeta $carpetaCaja
+          try {
+            $r = Correr (Join-Path $Paquetes 'v2\actualizar.ps1') @('-Forzar')
+          } finally {
+            Stop-Process -Id $ocupa.Id -Force -ErrorAction SilentlyContinue
+            $ocupa.WaitForExit(10000) | Out-Null
+          }
+          $ensena = Lo-Que-Ensena-El-Instalador $r
+          Write-Host "  El instalador ensenaria: $ensena"
+          Que ($r.Codigo -eq 1) 'solo como carpeta actual: actualizar.ps1 no siguio (codigo 1)'
+          Que ($ensena -match 'siguio ocupada 30 s' -and $ensena -notmatch 'La tiene:') 'dice que carpeta, sin inventar quien'
+          Que ($ensena -match 'como el mismo instalador si se abrio desde la caja') 'y que puede ser el instalador abierto desde la caja'
+          Que ((Respaldos).Count -eq $respaldos) 'sin respaldo'
+          Que ($null -ne (Esperar-Version '1.0.2' 10)) 'el servicio siguio contestando'
+
+      # Si se ocupa después de la revisión, ya con el servicio nuevo puesto: regresa a la de antes, sin restos, y lo último que dice (lo
+      # que enseña el instalador) es por qué.
+      - name: Con la carpeta de la caja ocupada a media actualizacion - regresa, sin restos, y dice por que al final
+        run: |
+          . .github\instalacion\ayudas.ps1
+          $carpetaCaja = Join-Path $Programa 'Caja'
+          $global:ocupa = $null
+          try {
+            $r = Correr-Y-Al-Ver (Join-Path $Paquetes 'v2\actualizar.ps1') @('-Forzar') 'Deteniendo el servicio' { $global:ocupa = Ocupar-Carpeta $carpetaCaja }
+          } finally {
+            if ($global:ocupa) { Stop-Process -Id $global:ocupa.Id -Force -ErrorAction SilentlyContinue; $global:ocupa.WaitForExit(10000) | Out-Null }
+          }
+          $ensena = Lo-Que-Ensena-El-Instalador $r
+          Write-Host "  El instalador ensenaria: $ensena"
+          Que $r.Vio 'se ocupo la carpeta al detener el servicio'
           Que ($r.Codigo -eq 1) 'actualizar.ps1 dice que no quedo (codigo 1)'
-          Que ($ensena -match 'Se regreso a la version 1\.0\.2') 'lo que ensena el instalador dice que regreso a la 1.0.2'
-          Que ($ensena -match [regex]::Escape("no se pudo cambiar de nombre la carpeta $carpetaCaja despues de 30 s")) 'que carpeta no se pudo mover'
-          Que ($ensena -match "La tiene: ocupando-la-caja \($($ocupa.Id)\)") 'que programa la tiene'
-          Que ($ensena -match 'Explorador de archivos') 'y que hacer'
+          Que ($ensena -match 'Se regreso a la version 1\.0\.2') 'lo que ensena el instalador dice que regreso'
+          Que ($ensena -match [regex]::Escape("la carpeta $carpetaCaja siguio ocupada 30 s") -and $ensena -match 'Explorador de archivos') 'y por que, con que hacer'
+          Que (-not (Test-Path "$carpetaCaja.anterior") -and -not (Test-Path "$carpetaCaja.nuevo")) 'sin restos de la carpeta de antes ni de la nueva'
           $estado = Esperar-Version '1.0.2' 60
           Que ($null -ne $estado -and $estado.pilotoEleventa) 'api/estado contesta con la 1.0.2 y lee servicio.json'
-          Que ((Version-De $ExeCaja) -eq '1.0.2') 'la caja sigue en la 1.0.2'
-          Que ((Version-De $ExeServicio) -eq '1.0.2') 'y el servicio'
+          Que ((Version-De $ExeCaja) -eq '1.0.2' -and (Version-De $ExeServicio) -eq '1.0.2') 'la caja y el servicio siguen en la 1.0.2'
           Que (Marca revisar) 'la marca sigue en la base'
           Que ((Huella-De-ServicioJson) -eq (Get-Content -LiteralPath $HuellaServicioJson)) 'servicio.json quedo igual'
 

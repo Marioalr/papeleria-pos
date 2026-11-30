@@ -3249,12 +3249,33 @@ end;
 
 { ── Lo que llama Inno ── }
 
+{ Si la carpeta actual de este proceso está dentro de la del programa (C:\Program Files\PapeleriaPos). Pasa cuando lo abre una caja de
+  antes del arreglo (Configuración › Actualización, tienda, 2026-11-30): mientras el instalador viva, Windows no deja cambiarle el nombre a
+  la carpeta de la caja, y actualizar.ps1 no puede poner la nueva. }
+function AbiertoDesdeLaCarpetaDelPrograma: Boolean;
+var
+  Programa, Actual: String;
+begin
+  Programa := Uppercase(AddBackslash(ExpandConstant('{commonpf64}\PapeleriaPos')));
+  Actual := Uppercase(AddBackslash(GetCurrentDir));
+  Result := Pos(Programa, Actual) = 1;
+  if Result then
+    Log('La carpeta actual del instalador es ' + GetCurrentDir + ': está dentro de la del programa.');
+end;
+
 function InitializeSetup: Boolean;
 var
   Codigo: Integer;
   Archivo, Instalada: String;
 begin
   Result := True;
+  if AbiertoDesdeLaCarpetaDelPrograma then
+  begin
+    Avisar('Este instalador se abrió desde la caja (o desde una ventana parada en la carpeta del programa), y así Windows no deja poner la '
+      + 'caja nueva. No se cambió nada. Cierra la caja y abre el instalador desde el Explorador de archivos: está en ' + ExpandConstant('{src}') + '.', mbError);
+    Result := False;
+    Exit;
+  end;
   { Antes de que Inno cree su SetupMutex: si ya está, es otra copia (en esta cuenta o en otra). }
   if CheckForMutexes(MutexDelInstalador) then
   begin
@@ -3758,7 +3779,7 @@ begin
     Registro := ExpandConstant('{commonappdata}\PapeleriaPos\instalador\desinstalar-') + GetDateTimeString('yyyy/mm/dd_hh:nn:ss', '-', '.') + '.log';
   Archivo := ExpandConstant('{tmp}\quitar.txt');
   if not Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'), '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "'
-    + ExpandConstant('{app}\instalador\instalar-pc.ps1') + '" -Paso quitar -Registro "' + Registro + '" -Resultado "' + Archivo + '"' + Mas, ExpandConstant('{tmp}'),
+    + ExpandConstant('{app}\instalador\instalar-pc.ps1') + '" -Paso quitar -Registro "' + Registro + '" -Resultado "' + Archivo + '"' + Mas, '',
     SW_HIDE, ewWaitUntilTerminated, Codigo) then
     Codigo := -1;
   Log('instalar-pc.ps1 -Paso quitar terminó con ' + IntToStr(Codigo));

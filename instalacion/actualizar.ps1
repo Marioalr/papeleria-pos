@@ -151,46 +151,76 @@ function Copiar-Carpeta([string]$origen, [string]$destino) {
     Get-ChildItem -LiteralPath $origen -Force | Copy-Item -Destination $destino -Recurse -Force
 }
 
-# Lo que se espera a que se suelte una carpeta antes de cambiarle el nombre (Mover-Carpeta). Tienda, 2026-11-30: al actualizar desde
-# la caja (Configuración › Actualización), 5 s no alcanzaron. Los procesos de la ventana (msedgewebview2) tardan unos segundos en
-# terminar después de que se cierra la caja.
+# Lo que se espera a que se suelte una carpeta ocupada antes de cambiarle el nombre (Mover-Carpeta). Antes eran 5 s. Lo que tenía abierto
+# algo de la caja (el antivirus, o un programa que la caja abrió) puede tardar unos segundos en soltarlo.
 $SegundosParaSoltarUnaCarpeta = 30
 
-# Los programas que corren desde esa carpeta o tienen cargado algo de ella. Uno que solo la tiene como su carpeta actual (lo que pasó en
-# la tienda) no sale aquí: Windows no lo dice sin leer la memoria de cada proceso. Por eso el mensaje dice también qué suele tenerla.
+# Los errores de Windows que dicen que algo tiene la carpeta (o un archivo de ella): acceso denegado (5), compartida (32) o bloqueada (33).
+# Con otro error (la de destino ya existe, no está la de origen) no se espera.
+function Esta-Ocupada([System.Management.Automation.ErrorRecord]$registro) {
+    $ex = $registro.Exception
+    while ($ex.InnerException) { $ex = $ex.InnerException }
+    ($ex -is [System.UnauthorizedAccessException]) -or (($ex -is [System.IO.IOException]) -and (($ex.HResult -band 0xFFFF) -in @(5, 32, 33)))
+}
+
+# Los programas que corren desde esa carpeta o tienen cargado algo de ella, con el nombre que da Windows (su descripción) o el del .exe.
+# Uno que solo la tiene como su carpeta actual (lo que pasó en la tienda el 2026-11-30, con el instalador abierto desde la caja) no sale:
+# Windows no lo dice sin leer la memoria de cada proceso. A lo más 10 s.
 function Quien-Tiene-La-Carpeta([string]$carpeta) {
     $dentro = $carpeta.TrimEnd('\') + '\'
+    $limite = (Get-Date).AddSeconds(10)
     $nombres = foreach ($proceso in @(Get-Process -ErrorAction SilentlyContinue)) {
+        if ((Get-Date) -gt $limite) { break }
         try {
             $rutas = @($proceso.Path) + @($proceso.Modules | ForEach-Object { $_.FileName })
             if (@($rutas | Where-Object { $_ -and $_.StartsWith($dentro, [StringComparison]::OrdinalIgnoreCase) }).Count -gt 0) {
-                "$($proceso.ProcessName) ($($proceso.Id))"
+                $descripcion = "$($proceso.Description)".Trim()
+                if ($descripcion) { "$descripcion ($($proceso.ProcessName).exe)" } else { "$($proceso.ProcessName).exe" }
             }
         } catch { }
     }
     @($nombres | Sort-Object -Unique)
 }
 
-# Cambiar el nombre de una carpeta. Se espera a que se suelte: el antivirus puede tener abierto un momento un archivo recién copiado, y
-# Windows no deja cambiarle el nombre mientras algún programa la tenga abierta o sea su carpeta actual. Si no se suelta, se dice cuál
-# es, quién la tiene (si se sabe) y qué hacer.
+# Cambiar el nombre de una carpeta. Si está ocupada, se espera a que se suelte; si no se suelta, el error dice cuál es, quién la tiene (si
+# se sabe) y qué hacer. Ese error es lo que llega a la pantalla del instalador (Regresar y Terminar lo dicen al final).
 function Mover-Carpeta([string]$desde, [string]$hacia) {
     $limite = (Get-Date).AddSeconds($SegundosParaSoltarUnaCarpeta)
     for ($intento = 1; ; $intento++) {
         try { Move-Item -LiteralPath $desde -Destination $hacia -ErrorAction Stop; return }
         catch {
             $porque = Mensaje $_
+            if (-not (Esta-Ocupada $_)) { throw "no se pudo cambiar de nombre la carpeta $desde ($porque)" }
             if ((Get-Date) -lt $limite) {
+                # Va al registro (actualizar.log); el instalador ensena lo que dijo el script hasta que termina.
                 if ($intento -eq 3) { Escribir "  La carpeta $desde esta ocupada: se espera hasta $SegundosParaSoltarUnaCarpeta s a que se suelte..." }
                 Start-Sleep -Seconds 1
                 continue
             }
             $quien = @(Quien-Tiene-La-Carpeta $desde)
-            $quienLaTiene = if ($quien.Count -gt 0) { " La tiene: $($quien -join ', ')." } else { '' }
-            throw ("no se pudo cambiar de nombre la carpeta $desde despues de $SegundosParaSoltarUnaCarpeta s ($porque).$quienLaTiene " +
-                'Cierra lo que la tenga abierta (la caja, Word, el Explorador de archivos o una ventana de PowerShell en esa carpeta) y vuelve ' +
-                'a correr el instalador; si se actualizo desde la caja, corre el instalador desde el Explorador de archivos con la caja cerrada')
+            $quienLaTiene = if ($quien.Count -gt 0) { "La tiene: $($quien -join ', ')." } else {
+                'No se sabe que programa: puede ser uno que la tiene como su carpeta actual, como el mismo instalador si se abrio desde la caja.' }
+            throw ("la carpeta $desde siguio ocupada $SegundosParaSoltarUnaCarpeta s ($porque). $quienLaTiene " +
+                'Cierra la caja y lo que tenga abierta esa carpeta (Word, el Explorador de archivos o una ventana de PowerShell en ella) y ' +
+                'abre el instalador desde el Explorador de archivos')
         }
+    }
+}
+
+# Antes de detener el servicio: que la carpeta de la caja se deje cambiar de nombre (y se regresa en seguida). Si no, no se cambia nada y
+# las otras cajas y el celular siguen con su servicio. Se prueba con el nombre .anterior: si no se pudiera regresar, Limpiar-Restos la
+# recupera la siguiente vez.
+function Revisar-Que-Se-Mueve([string]$carpeta) {
+    $anterior = "$carpeta.anterior"
+    Borrar-Carpeta $anterior
+    try { Mover-Carpeta $carpeta $anterior }
+    catch { Terminar "No se puede poner la caja nueva: $(Mensaje $_)." }
+    try { Mover-Carpeta $anterior $carpeta }
+    catch {
+        Escribir "La carpeta de la caja quedo como $anterior y no se pudo regresar a su lugar: $(Mensaje $_)." 'Red'
+        # Con 1, no con 2: el servicio no se tocó y no hay nada que regresar a mano (instalar-pc.ps1 lee 2 como «no pudo regresar solo»).
+        Escribir 'El servicio no se toco. Al volver a correr el instalador (o actualizar.ps1), la carpeta de la caja se recupera sola.' 'Red'
+        exit 1
     }
 }
 
@@ -203,9 +233,18 @@ function Reemplazar-Carpeta([string]$destino, [string]$origen, [string]$Marca = 
     Borrar-Carpeta $nueva
     Borrar-Carpeta $anterior
     Copiar-Carpeta $origen $nueva
-    if (Test-Path -LiteralPath $destino) { Mover-Carpeta $destino $anterior }
+    if (Test-Path -LiteralPath $destino) {
+        try { Mover-Carpeta $destino $anterior }
+        catch { try { Borrar-Carpeta $nueva } catch { }; throw }
+    }
     if ($Marca) { $script:cambiado[$Marca] = $true }
-    Mover-Carpeta $nueva $destino
+    try { Mover-Carpeta $nueva $destino }
+    catch {
+        # La de antes regresa a su lugar y la nueva se borra: que no queden restos. Lo demás lo hace quien llamó (Regresar).
+        if (-not (Test-Path -LiteralPath $destino) -and (Test-Path -LiteralPath $anterior)) { try { Move-Item -LiteralPath $anterior -Destination $destino } catch { } }
+        try { Borrar-Carpeta $nueva } catch { }
+        throw
+    }
     try { Borrar-Carpeta $anterior } catch { Escribir "  (No se pudo borrar $anterior; se borra la siguiente vez.)" }
 }
 
@@ -641,7 +680,10 @@ if ($libre -lt $necesario + 500MB) {
 
 # ══ 3. La caja ══
 
-if ($cajaInstalada) { Cerrar-Caja }
+if ($cajaInstalada) {
+    Cerrar-Caja
+    Revisar-Que-Se-Mueve $carpetaCaja
+}
 
 # ══ 4. a 8.: del respaldo a revisar que contesta (en una función: si se interrumpe a la mitad, el final del script lo atiende) ══
 
