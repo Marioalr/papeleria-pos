@@ -1252,4 +1252,83 @@ console.log('ok 26: Ctrl+Espacio y Esc con el vistazo de una impresión en F2');
 }
 console.log('ok 27: el «!» de los avisos con Alt+A y sus teclas');
 
+// 28) El signo doble (dueño, 2026-11-29): con «5+» en el cuadro, otro «+» se escribe y, si no llega nada más en RAFAGA_MS, va a la venta
+// como su Enter («5++») y el cuadro se vacía; lo mismo «2--», «40**» y «$20**». Lo que no es un número y su signo («AB+C12», «3*cuad»)
+// no se manda, ni a media ráfaga del lector («12--345», revisión del PR #254), ni si tras el signo llega un escaneo que empieza con él,
+// ni con el cursor a media palabra o una ventana abierta.
+{
+    caja.ventanaAbierta(false);
+    caja.paginaAbierta(false);
+    const espera = () => new Promise(listo => setTimeoutDeNode(listo, 80));
+    const aMano = (texto, desde, paso = 150) => {
+        let hora = desde;
+        for (const c of texto) {
+            if (!tecla(captura, c, hora)) captura.value += c;
+            captura.selectionStart = captura.selectionEnd = captura.value.length;
+            hora += paso;
+        }
+        return hora;
+    };
+    const desdeCero = () => {
+        captura.value = '';
+        captura.selectionStart = captura.selectionEnd = 0;
+        return llamadas.length;
+    };
+    const mandados = n => llamadas.slice(n).filter(l => l[0] === 'Escaneado');
+    for (const escrito of ['5++', '2--', '40**', '$20**', '.5++']) {
+        const n = desdeCero();
+        aMano(escrito, 150000);
+        await espera();
+        assert.deepEqual(mandados(n).map(l => l[1]), [escrito], escrito);
+        assert.equal(captura.value, '', escrito);
+    }
+    // «5+» y luego «-»: no es el mismo signo, se escribe (la pantalla lo dirá al Enter).
+    let n = desdeCero();
+    aMano('5+-', 151000);
+    await espera();
+    assert.equal(captura.value, '5+-');
+    assert.equal(mandados(n).length, 0);
+    // Un código con «+» o el «3*» antes del código no se mandan solos.
+    for (const escrito of ['AB+C12', '3*cuad']) {
+        n = desdeCero();
+        aMano(escrito, 152000);
+        await espera();
+        assert.equal(captura.value, escrito);
+        assert.equal(mandados(n).length, 0, escrito);
+    }
+    // El lector («12--345», cada 5 ms): todo es el código, y su Enter lo manda entero.
+    n = desdeCero();
+    let hora = aMano('12--345', 153000, 5);
+    await espera();
+    assert.equal(captura.value, '12--345');
+    assert.equal(mandados(n).length, 0);
+    tecla(captura, 'Enter', hora);
+    assert.deepEqual(ultima().slice(0, 2), ['Escaneado', '12--345']);
+    // «5+» a mano y luego un escaneo que empieza con «+»: no se manda «5++»; el escaneo se queda entero.
+    n = desdeCero();
+    hora = aMano('5+', 154000);
+    aMano('+7501', hora + 500, 5);
+    await espera();
+    assert.equal(captura.value, '5++7501');
+    assert.equal(mandados(n).length, 0);
+    // Con el cursor a media palabra no es el final: no se manda.
+    n = desdeCero();
+    captura.value = '5+';
+    captura.selectionStart = captura.selectionEnd = 1;
+    tecla(captura, '+', 155000);
+    await espera();
+    assert.equal(mandados(n).length, 0);
+    // Con una ventana abierta, tampoco.
+    caja.ventanaAbierta(true);
+    n = desdeCero();
+    captura.value = '5+';
+    captura.selectionStart = captura.selectionEnd = 2;
+    tecla(captura, '+', 156000);
+    await espera();
+    assert.equal(mandados(n).length, 0);
+    caja.ventanaAbierta(false);
+    captura.value = '';
+}
+console.log('ok 28: el signo doble manda «5++», «2--», «40**» y «$20**» sin Enter, nunca a media ráfaga');
+
 console.log('todo ok');

@@ -291,6 +291,37 @@ function enterDeLaCaptura(campo, texto, hora, delLector, cuando = null, leido = 
     return 'captura';
 }
 
+// El signo doble (dueño, 2026-11-29; docs/propuestas/cantidades-en-la-venta.md): con «5+», «2-», «40*» o «$20*» en el cuadro, el mismo
+// signo otra vez es para el renglón elegido, sin Enter: se manda como su Enter («5++»). El primero solo avisa (la línea bajo el cuadro) y
+// se corrige con Retroceso. Solo a mano y con el cursor al final (revisión del PR #254): dentro de una ráfaga del lector («12--345») es
+// parte del código, y el segundo signo se escribe y espera RAFAGA_MS: si llega otra tecla (un escaneo que empieza con «+»), era el
+// principio de un código y se queda escrito, entero.
+const CON_SU_SIGNO = /^\s*\$?\s*[0-9.,]*[0-9][0-9.,]*\s*([+\-*])\s*$/;
+let signoEnEspera = null;
+
+function signoDoble(e, campo) {
+    const tecla = e.key;
+    if ((tecla !== '+' && tecla !== '-' && tecla !== '*') || e.ctrlKey || e.altKey || e.metaKey) return false;
+    if (campo.selectionStart !== campo.value.length || campo.selectionEnd !== campo.value.length) return false;
+    const signo = CON_SU_SIGNO.exec(campo.value);
+    if (signo === null || signo[1] !== tecla) return false;
+    // El primer signo y este, seguidos como los teclea el lector: es un código.
+    const r = rafagaDeCaptura;
+    if (r !== null && r.campo === campo && r.texto.length >= 2) return false;
+    const esperado = campo.value.trimEnd() + tecla;
+    const hora = e.timeStamp;
+    const cuando = horaDe(e);
+    clearTimeout(signoEnEspera);
+    signoEnEspera = setTimeout(() => {
+        signoEnEspera = null;
+        if (hayVentana || campo.value.trimEnd() !== esperado) return;
+        rafagaDeCaptura = null;
+        enterDeLaCaptura(campo, esperado, hora, false, cuando);
+    }, RAFAGA_MS);
+    // El signo se escribe como cualquier tecla: si no llega nada más, se manda.
+    return false;
+}
+
 function yaEscritoQueNoSirve(texto, leido) {
     const antes = texto.slice(0, Math.max(0, texto.length - leido.length));
     return antes.trim() !== '' && !/^\s*[0-9][0-9.,]*\s*\*\s*$/.test(antes) && !/^[0-9.,\s]*$/.test(antes);
@@ -732,6 +763,7 @@ function alPresionar(e) {
             return;
         }
     }
+    if (!hayVentana && esCaptura(campo)) signoDoble(e, campo);
     if (tecla === 'Enter' && (!hayVentana || hayPanel) && esCaptura(campo)) {
         e.preventDefault();
         e.stopPropagation();

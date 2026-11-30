@@ -316,7 +316,7 @@
                             {
                                 <span><kbd>→</kbd> desplegar · <kbd>←</kbd> cerrar</span>
                             }
-                            <span><kbd>Enter</kbd> agregar</span><span><kbd>Ctrl+Enter</kbd> apartar otro</span><span><kbd>Ctrl+Espacio</kbd> foto</span><span><kbd>Esc</kbd> cerrar</span><span><kbd>3*</kbd> antes del texto = cantidad</span>
+                            <span><kbd>Enter</kbd> agregar</span><span><kbd>Ctrl+Enter</kbd> apartar otro</span><span><kbd>Ctrl+Espacio</kbd> foto</span><span><kbd>Esc</kbd> cerrar</span><span><kbd>3*</kbd> antes del texto = cantidad</span><span><kbd>$20*</kbd> lo que alcanza</span>
                         </div>
                     </div>
                 }
@@ -326,8 +326,14 @@
                     <div class="vn-resultados">@Apartados()</div>
                 }
             </div>
-            <div class="vn-aviso @(_mensaje is null ? (_noSeAgrego.Count > 0 ? "error" : EntroTexto is null ? "info" : "") : _mensajeEsError ? "error" : "")">
-                @if (_mensaje is not null)
+            <div class="vn-aviso @(_mensaje is null && PistaDeCantidad is not null ? "info" : _mensaje is null ? (_noSeAgrego.Count > 0 ? "error" : EntroTexto is null ? "info" : "") : _mensajeEsError ? "error" : "")">
+                @if (_mensaje is null && PistaDeCantidad is { } pista)
+                {
+                    @* Un número en el cuadro (dueño, 2026-11-29): qué se puede hacer con él, mientras se escribe. Un aviso, primero. *@
+                    <Ico Nombre="info" />
+                    <span id="pista-cantidad">@pista</span>
+                }
+                else if (_mensaje is not null)
                 {
                     <span>@_mensaje</span>
                     @* Un código que no existe: lo que sus permisos le dejan (docs/propuesta-interfaz.md, «El cuadro de captura»). *@
@@ -481,6 +487,7 @@
                             <li><code>cuaderno estrella</code></li><li>busca por nombre o código; Enter agrega el primero</li>
                             <li><code>12*7501234567890</code></li><li>doce de una vez</li>
                             <li><code>20</code> y <kbd>Alt+1</kbd></li><li>veinte del primer rápido</li>
+                            <li><code>5++</code></li><li>cinco más al renglón elegido; <code>2--</code> le quita, <code>40**</code> lo deja en 40</li>
                             <li><code>@(_pilotoEleventa ? "/dev" : "-118")</code></li><li>@(_pilotoEleventa ? "devolver o cancelar, con su folio" : "el folio: devolver o cancelar")</li>
                             <li><code>/</code></li><li>todas las acciones que tienes</li>
                         </ul>
@@ -3446,8 +3453,8 @@
     public void LectorRecibido(long id) => _lectorPorPuerto?.Recibido(id);
 
     /// <summary>«5*»: solo la cantidad, para lo último que se escaneó.</summary>
-    private static bool EsCantidadSola(string texto) =>
-        texto.Trim() is { Length: > 1 } t && t[^1] == '*' && t.IndexOf('*') == t.Length - 1;
+    private static bool EsCantidadSola(string texto, bool delLector = false) =>
+        (texto.Trim() is { Length: > 1 } t && t[^1] == '*' && t.IndexOf('*') == t.Length - 1) || (!delLector && CantidadAlRenglon.Leer(texto) is not null);
 
     protected override async Task OnAfterRenderAsync(bool primera)
     {
@@ -3631,7 +3638,8 @@
                 var (cantidadEnFamilia, buscadoEnFamilia) = (SepararCantidad(texto).Cantidad, _textoBuscado);
                 CerrarResultados();
                 _captura.Texto = "";
-                await _captura.EnTurnoAsync(() => MedidoAsync(() => AgregarResultadoAsync(elegidoEnFamilia, cantidadEnFamilia, buscadoEnFamilia, enFamilia.Count), hora));
+                var pesosEnFamilia = PesosDe(texto);
+                await _captura.EnTurnoAsync(() => MedidoAsync(() => AgregarResultadoAsync(elegidoEnFamilia, cantidadEnFamilia, buscadoEnFamilia, enFamilia.Count, pesosEnFamilia), hora));
                 StateHasChanged();
                 return;
             }
@@ -3653,18 +3661,19 @@
             CerrarResultados();
             // caja.js ya vació el cuadro: el nombre buscado no se queda como la cantidad de lo que sigue (F11, un rápido).
             _captura.Texto = "";
-            await _captura.EnTurnoAsync(() => MedidoAsync(() => AgregarResultadoAsync(elegido, cantidad, buscado, resultados.Count), hora));
+            var pesosEscritos = PesosDe(texto);
+            await _captura.EnTurnoAsync(() => MedidoAsync(() => AgregarResultadoAsync(elegido, cantidad, buscado, resultados.Count, pesosEscritos), hora));
             StateHasChanged();
             return;
         }
         // «5*» es para lo último que se escaneó: si el lector por puerto ya leyó un código que todavía no llega, primero ese, para
         // que «5*» se forme detrás de él (con el teclado, el escaneo siempre llega antes; revisión del PR #142). Lo que empezó a
         // leer después del Enter no: es lo siguiente, y «5*» no es para él (segunda revisión).
-        if (EsCantidadSola(texto))
+        if (EsCantidadSola(texto, delLector))
             await _captura.EsperarLoDeFueraAsync(HoraDeLaTecla(cuando));
         CerrarResultados();
         _captura.Texto = texto;
-        var escaneo = AgregarCodigoAsync(hora, despuesDe);
+        var escaneo = AgregarCodigoAsync(hora, despuesDe, delLector);
         // Casi siempre ya terminó (el código está en la copia): se pinta una sola vez (entrega 5, parte 3). Si espera algo (un
         // nombre o un folio con la red, o un escaneo de antes), se pinta ya lo que hay y otra vez al terminar.
         if (!escaneo.IsCompleted)
@@ -3759,7 +3768,11 @@
 
     private async Task EscribiendoAsync(string texto)
     {
+        var pistaAntes = PistaDeCantidad;
         _captura.Texto = texto;
+        // Un número, o su primer signo («5+»): la línea bajo el cuadro dice qué hace con él (dueño, 2026-11-29).
+        if (PistaDeCantidad != pistaAntes)
+            StateHasChanged();
         // Se sigue escribiendo: la foto en grande era un vistazo, se cierra.
         if (_fotoGrande is not null)
         {
@@ -4164,6 +4177,9 @@
     private string _textoBuscado = "";
     private string[] _partesBuscadas = [];
     private Cantidad _cantidadBuscada = Cantidad.Piezas(1);
+
+    /// <summary>«$20*listón»: el importe que se escribió antes del texto buscado, en centavos (dueño, 2026-11-29).</summary>
+    private long? _pesosBuscados;
     private int _indiceResultado;
 
     /// <summary>Se movió con ↑ ↓: Enter agrega el elegido y no busca el texto como código.</summary>
@@ -4179,15 +4195,74 @@
     private static decimal? CantidadEscrita(string texto) =>
         Formato.LeerCantidad(texto) is { } n && n is > 0 and <= MostradorEnPantalla.CantidadMaxima ? n : null;
 
-    /// <summary>«3*cuad» → 3 y «cuad»: lo de antes del asterisco es la cantidad; si pasa del tope no lo es, y al dar Enter se dice.</summary>
+    /// <summary>
+    /// «3*cuad» → 3 y «cuad»: lo de antes del asterisco es la cantidad; si pasa del tope no lo es, y al dar Enter se dice. Con un
+    /// importe («$20*listón») la cantidad es uno, y el importe sale de <see cref="PesosDe"/>.
+    /// </summary>
     private static (Cantidad Cantidad, string Texto) SepararCantidad(string texto)
     {
         texto = texto.Trim();
         var asterisco = texto.IndexOf('*');
+        if (asterisco > 0 && PesosEscritos(texto[..asterisco]) is not null)
+            return (Cantidad.Piezas(1), texto[(asterisco + 1)..].Trim());
         return asterisco > 0 && CantidadEscrita(texto[..asterisco]) is { } n
             ? (Cantidad.Unidades(Math.Round(n, 3)), texto[(asterisco + 1)..].Trim())
             : (Cantidad.Piezas(1), texto);
     }
+
+    /// <summary>
+    /// Lo que dice la línea bajo el cuadro mientras tiene solo un número («40», «$20») o el número y su primer signo («5+»; dueño,
+    /// 2026-11-29): qué hace cada tecla con él, y con «5+», cómo va a quedar el renglón elegido. Un código largo del lector no es
+    /// una cantidad (pasa del tope): no dice nada.
+    /// </summary>
+    private string? PistaDeCantidad
+    {
+        get
+        {
+            if (_ventana != Ventanas.Ninguna || _pagina != Pagina.Venta || CantidadAlRenglon.EnCurso(_captura.Texto) is not var (numero, enPesos, signo)
+                || CantidadEscrita(numero) is not { } n)
+                return null;
+            var renglon = _seleccion >= 0 && _seleccion < Actual.Venta.Lineas.Count ? Actual.Venta.Lineas[_seleccion] : null;
+            var cuanto = enPesos ? $"${numero}" : numero;
+            if (renglon is null)
+                return signo is null && !enPesos
+                    ? $"{cuanto} → Enter busca el código {numero} · Alt+1 a Alt+6, un rápido · * y escanea: {numero} de eso"
+                    : "Elige un renglón (↑ ↓) para cambiar su cantidad, o escribe qué: «*» y el código o el nombre.";
+            if (renglon.EsImpresiones)
+                return $"{cuanto} → Enter busca el código {numero} · Alt+1 a Alt+6, un rápido · las impresiones se eligen con F2";
+            if (renglon.VarianteId is null)
+                return $"{cuanto} → Enter busca el código {numero} · Alt+1 a Alt+6, un rápido · el artículo común no cambia de cantidad";
+            var nombre = renglon.Descripcion;
+            var ahora = renglon.Cantidad.EnUnidades;
+            return (signo, enPesos) switch
+            {
+                (null, false) => $"{cuanto} → ++ suma a «{nombre}» · -- le quita · ** lo deja en {numero} · Alt+1 a Alt+6, un rápido · Enter busca el código {numero}",
+                (null, true) => $"{cuanto} → ** deja «{nombre}» en lo que alcanza · ++ le suma lo de {cuanto} · -- le quita · o * y qué",
+                ('+', false) => $"Otro +: «{nombre}» {Formato.Numero(ahora)} → {Formato.Numero(ahora + n)} · Retroceso si no era",
+                ('-', false) => ahora - n > 0
+                    ? $"Otro -: «{nombre}» {Formato.Numero(ahora)} → {Formato.Numero(ahora - n)} · Retroceso si no era"
+                    : $"Otro -: se quita «{nombre}» · Retroceso si no era",
+                ('*', false) => $"Otro * o Enter: «{nombre}» queda en {numero} · o escanea o escribe qué: {numero} de eso",
+                ('+', true) => $"Otro +: le suma a «{nombre}» lo que alcanza con {cuanto} · Retroceso si no era",
+                ('-', true) => $"Otro -: le quita a «{nombre}» lo de {cuanto} · Retroceso si no era",
+                _ => $"Otro * o Enter: «{nombre}» queda en lo que alcanza con {cuanto} · o escribe qué",
+            };
+        }
+    }
+
+    /// <summary>
+    /// «5+», «2-», «$20*»: un número con su primer signo, que solo avisa (dueño, 2026-11-29); al cobrar no se aplica ni detiene el cobro.
+    /// «40*» no: con Enter, F12 o el botón deja el renglón en 40, como siempre.
+    /// </summary>
+    private static bool SignoAMedias(string texto) =>
+        CantidadAlRenglon.Leer(texto) is { Dobles: false } pedido && (pedido.Operacion != OperacionCantidad.Poner || pedido.EnPesos);
+
+    /// <summary>«$20» → 2000 centavos: un importe como se escribe una cantidad, con «$» delante; null si no lo es.</summary>
+    private static long? PesosEscritos(string texto) =>
+        texto.Trim() is ['$', .. var resto] && CantidadEscrita(resto.Trim()) is { } pesos ? (long)Math.Round(pesos * 100, MidpointRounding.AwayFromZero) : null;
+
+    /// <summary>El importe de «$20*listón» (en centavos); null si lo escrito no empieza con uno.</summary>
+    private static long? PesosDe(string texto) => texto.IndexOf('*') is > 0 and var asterisco ? PesosEscritos(texto[..asterisco]) : null;
 
     /// <summary>Un nombre (o un código corto con letras), no un código del lector ni un folio.</summary>
     private static bool EsTextoDeBusqueda(string texto) => texto.Length >= 2 && texto.Any(char.IsLetter) && !FolioTicket.IsMatch(texto);
@@ -4224,7 +4299,7 @@
             var resultados = Cliente.BuscarEnLaCopia(resto, ParaFamilias) ?? await Cliente.BuscarAsync(resto, Caja.SucursalId, Caja.Id, ParaFamilias);
             if (secuencia != _secuenciaBusqueda)
                 return;
-            (_resultados, _textoBuscado, _cantidadBuscada, _indiceResultado, _navegado) = (resultados, resto, cantidad, 0, false);
+            (_resultados, _textoBuscado, _cantidadBuscada, _pesosBuscados, _indiceResultado, _navegado) = (resultados, resto, cantidad, PesosDe(texto), 0, false);
             _partesBuscadas = Texto.Normalizar(resto).Split(' ', StringSplitOptions.RemoveEmptyEntries);
             Agrupar();
         }
@@ -4260,25 +4335,26 @@
     {
         if (_resultados is not { } resultados || DeLaLista(renglon, valor) is not { } elegido)
             return;
-        var (cantidad, buscado) = (_cantidadBuscada, _textoBuscado);
+        var (cantidad, buscado, pesos) = (_cantidadBuscada, _textoBuscado, _pesosBuscados);
         CerrarResultados();
         VaciarCaptura();
         _enfocar = "#codigo";
-        await _captura.EnTurnoAsync(() => AgregarResultadoAsync(elegido, cantidad, buscado, resultados.Count));
+        await _captura.EnTurnoAsync(() => AgregarResultadoAsync(elegido, cantidad, buscado, resultados.Count, pesos));
     }
 
     /// <summary>
     /// Agrega lo elegido y anota qué se eligió con ese texto: la próxima vez, en esta caja, sale primero. Fuera de la cola
     /// de escaneos, quien llama lo forma en ella (<see cref="CapturaCodigo.EnTurnoAsync"/>); dentro, se llama directo.
     /// </summary>
-    private async Task AgregarResultadoAsync(ResultadoBusquedaDto resultado, Cantidad cantidad, string buscado, int resultados)
+    /// <param name="pesos">«$20*listón»: lo que alcanza con ese importe, en centavos (<see cref="Agregar"/>).</param>
+    private async Task AgregarResultadoAsync(ResultadoBusquedaDto resultado, Cantidad cantidad, string buscado, int resultados, long? pesos = null)
     {
         _ = Cliente.RegistrarBusquedaAsync(new SolicitudBusqueda(Caja.Id, buscado, resultados, resultado.VarianteId));
         try
         {
             // Como un escaneo: de la copia de esta caja, sin la red (entrega 5); sin copia, del servicio.
             if ((Cliente.Foto?.PorVariante(resultado.VarianteId) ?? await Cliente.PorVarianteAsync(resultado.VarianteId, Caja.SucursalId)) is { } producto)
-                Agregar(producto, null, cantidad);
+                Agregar(producto, null, cantidad, pesos);
             else
                 Avisar("Ese producto ya no está en el catálogo.");
         }
@@ -4293,7 +4369,7 @@
     /// vendido); si es una familia, lo mismo que su renglón en la lista: lo escrito, lo elegido antes o su más vendido. Si no
     /// sale nada, lo dice y lo anota, para darlo de alta o hacerlo sinónimo después.
     /// </summary>
-    private async Task AgregarPrimeroAsync(string texto, Cantidad cantidad)
+    private async Task AgregarPrimeroAsync(string texto, Cantidad cantidad, long? pesos = null)
     {
         var resultados = Cliente.BuscarEnLaCopia(texto, ParaFamilias) ?? await Cliente.BuscarAsync(texto, Caja.SucursalId, Caja.Id, ParaFamilias);
         if (resultados.Count == 0)
@@ -4303,7 +4379,7 @@
             return;
         }
         var primero = AgruparLoBuscado(resultados, texto).Renglones[0].Elegido;
-        await AgregarResultadoAsync(primero, cantidad, texto, resultados.Count);
+        await AgregarResultadoAsync(primero, cantidad, texto, resultados.Count, pesos);
     }
 
     private static string ExistenciaTexto(decimal? existencia) => existencia switch
@@ -4512,6 +4588,13 @@
             MoverResultado(tecla == "ArrowUp" ? -1 : 1);
             StateHasChanged();
             return;
+        }
+        // «5+» o «2-» a medias en el cuadro (dueño, 2026-11-29): el primer signo solo avisa. El cobro no lo aplica ni se detiene por él:
+        // se borra y se cobra como con el cuadro vacío.
+        if (tecla is "F12-pago" or "F12" or "Enter-cobro" or "F1-cobro" or "F2-cobro" && texto is not null && SignoAMedias(texto))
+        {
+            VaciarCaptura();
+            texto = "";
         }
         // F12 con algo escrito y sin Enter: primero lo de Enter; si no, se cobraría sin ello. Si el cursor ya estaba en el cobro, esta tecla no
         // cobra un total que nadie ha visto: el panel enseña el nuevo, o lo que no entró, y la siguiente cobra.
@@ -4845,7 +4928,14 @@
     /// <summary>El botón de cobrar: como Enter en «Pagó con», también con lo que se quedó escrito en el cuadro (<see cref="TeclaAsync"/>).</summary>
     private async Task CobrarConElBotonAsync()
     {
-        if (await LoEscritoEnElCuadroAsync() is not { Length: > 0 } escrito || RechazadoEnElCuadro is not null)
+        var enElCuadro = await LoEscritoEnElCuadroAsync();
+        // «5+» a medias no se aplica al cobrar (dueño, 2026-11-29): se borra y se cobra.
+        if (enElCuadro is not null && SignoAMedias(enElCuadro))
+        {
+            VaciarCaptura();
+            enElCuadro = null;
+        }
+        if (enElCuadro is not { Length: > 0 } escrito || RechazadoEnElCuadro is not null)
         {
             await CobrarEnPanelAsync();
             return;
@@ -4864,12 +4954,13 @@
     /// Lo que se quita antes (el mostrador, el abono): el escaneo ya tiene su lugar en la cola, y entra cuando eso terminó. Así F6 o el
     /// cobro que lleguen mientras se quita lo esperan (como en «Varios», revisión del PR #133; segunda revisión del PR #142).
     /// </param>
-    private Task AgregarCodigoAsync(double? hora = null, Task? despuesDe = null) => _captura.EnterAsync(despuesDe is null
-        ? texto => MedidoAsync(() => ProcesarCodigoAsync(texto), hora)
+    /// <param name="delLector">Lo leyó el lector: siempre es un código, nunca la cantidad del renglón («123-» de un Code 39).</param>
+    private Task AgregarCodigoAsync(double? hora = null, Task? despuesDe = null, bool delLector = false) => _captura.EnterAsync(despuesDe is null
+        ? texto => MedidoAsync(() => ProcesarCodigoAsync(texto, delLector), hora)
         : async texto =>
         {
             await despuesDe;
-            await MedidoAsync(() => ProcesarCodigoAsync(texto), hora);
+            await MedidoAsync(() => ProcesarCodigoAsync(texto, delLector), hora);
         });
 
     /// <summary>
@@ -4878,7 +4969,7 @@
     /// red no entra en el escaneo. Lo que no está en la copia entra como «buscando…» y se le pregunta a la caja principal en
     /// segundo plano. Sin copia (el navegador sin base local), se pregunta como antes.
     /// </summary>
-    private async Task ProcesarCodigoAsync(string texto)
+    private async Task ProcesarCodigoAsync(string texto, bool delLector = false)
     {
         // Se volvió a mandar: ya no se recuerda, y si otra vez no entra se dice otra vez.
         _noSeAgrego.RemoveAll(pendiente => (CodigoConCantidad(pendiente) ?? pendiente.Trim()) == (CodigoConCantidad(texto) ?? texto.Trim()));
@@ -4888,8 +4979,38 @@
             return;
         }
 
+        // El signo doble (dueño, 2026-11-29): «5++», «2--», «40**», «$20**», para el renglón elegido; con un signo y Enter, igual.
+        // Lo que leyó el lector, o un código que existe en la copia, es un código aunque tenga esa forma (revisión del PR #254).
+        if (!delLector && CantidadAlRenglon.Leer(texto) is { } alRenglon && Cliente.Foto?.PorCodigo(texto.Trim()) is null)
+        {
+            _captura.Texto = "";
+            // Es para lo último que se escaneó, aunque siga «buscando…»: primero llega (o sale) su línea.
+            await _captura.EsperarEnVueloAsync();
+            if (_ultimoNoEntro is { } noEntro)
+            {
+                Avisar($"«{noEntro}» no entró: esa cantidad no se aplicó.");
+                return;
+            }
+            await AlRenglonAsync(alRenglon, texto);
+            return;
+        }
+
         var cantidad = Cantidad.Piezas(1);
+        long? pesos = null;
         var asterisco = texto.IndexOf('*');
+        // «$20*listón 1»: lo que alcanza con $20 (dueño, 2026-11-29). Entra con uno y se ajusta al agregarse.
+        if (asterisco > 0 && texto[..asterisco].TrimStart().StartsWith('$'))
+        {
+            if (PesosEscritos(texto[..asterisco]) is not { } conPesos)
+            {
+                var numero = texto[..asterisco].Trim().TrimStart('$').Trim();
+                await CantidadRechazadaAsync(texto, numero, NoEsCantidad(numero));
+                return;
+            }
+            pesos = conPesos;
+            texto = texto[(asterisco + 1)..].Trim();
+            asterisco = -1;
+        }
         if (asterisco > 0)
         {
             // Con la regla de los números del POS: «1,000*» son mil y «2,5*» no se adivina (antes eran 25; revisión del PR #138).
@@ -4918,13 +5039,21 @@
         if (Cliente.Foto is { } foto)
         {
             if (foto.PorCodigo(texto) is { } enLaCopia)
-                Agregar(enLaCopia, null, cantidad);
+                Agregar(enLaCopia, null, cantidad, pesos);
             else if (!PareceNombre(texto))
+            {
+                // Lo que no está en la copia llega después, con su «buscando…»: con «$» no se sabe su precio a tiempo.
+                if (pesos is not null)
+                {
+                    Avisar($"«{texto}» no está en esta caja todavía: escanéalo y luego escribe el importe con «**» ($20**).");
+                    return;
+                }
                 BuscarEnLaPrincipal(texto, cantidad);
+            }
             else if (!texto.Contains(' ') && await CodigoSinNumerosAsync(texto) is { } nuevo)
-                Agregar(nuevo, null, cantidad);
+                Agregar(nuevo, null, cantidad, pesos);
             else
-                await AgregarNombreAsync(texto, cantidad);
+                await AgregarNombreAsync(texto, cantidad, pesos);
             return;
         }
 
@@ -4934,7 +5063,7 @@
             if (producto is null && PareceNombre(texto))
             {
                 // El nombre se busca aquí mismo: Enter agrega el primero de la lista («3*cuad» también).
-                await AgregarPrimeroAsync(texto, cantidad);
+                await AgregarPrimeroAsync(texto, cantidad, pesos);
                 return;
             }
             if (producto is null)
@@ -4942,7 +5071,7 @@
                 NoExiste(texto, cantidad);
                 return;
             }
-            Agregar(producto, null, cantidad);
+            Agregar(producto, null, cantidad, pesos);
         }
         catch (ErrorCaja ex)
         {
@@ -4969,11 +5098,11 @@
     }
 
     /// <summary>Un nombre y Enter: se busca (en la copia de esta caja; sin ella, en el servicio) y se agrega el primero.</summary>
-    private async Task AgregarNombreAsync(string texto, Cantidad cantidad)
+    private async Task AgregarNombreAsync(string texto, Cantidad cantidad, long? pesos = null)
     {
         try
         {
-            await AgregarPrimeroAsync(texto, cantidad);
+            await AgregarPrimeroAsync(texto, cantidad, pesos);
         }
         catch (ErrorCaja ex)
         {
@@ -5159,14 +5288,38 @@
         ticket.PrimerArticulo ??= System.Diagnostics.Stopwatch.GetTimestamp();
     }
 
-    private void Agregar(ProductoVentaDto producto, Guid? presentacionId, Cantidad cantidad)
+    /// <param name="pesos">
+    /// «$20*listón» (dueño, 2026-11-29): entra con <paramref name="cantidad"/> y queda en lo que alcanza con ese importe, en centavos;
+    /// si ya estaba en el ticket, se le suma lo que alcanza. Si no alcanza ni para uno, no entra y lo dice.
+    /// </param>
+    private void Agregar(ProductoVentaDto producto, Guid? presentacionId, Cantidad cantidad, long? pesos = null)
     {
         // Ya empezó el siguiente cliente: el cambio del anterior deja el panel.
         (_cobrado, _avisoDelCobro) = (null, null);
         Empezado(Actual);
         try
         {
-            var linea = Actual.Venta.AgregarProducto(producto.ParaVenta(), producto.PresentacionModelo(presentacionId), cantidad, producto.PreciosModelo());
+            var presentacion = producto.PresentacionModelo(presentacionId);
+            var yaEstaba = Actual.Venta.Lineas.FirstOrDefault(l => l.VarianteId == producto.VarianteId && l.PresentacionId == presentacion.Id && !l.EsImpresiones);
+            var (cantidadAntes, importeAntes) = yaEstaba is null ? (Cantidad.Cero, 0L) : (yaEstaba.Cantidad, yaEstaba.ImporteCentavos);
+            var linea = Actual.Venta.AgregarProducto(producto.ParaVenta(), presentacion, cantidad, producto.PreciosModelo());
+            if (pesos is { } importe)
+            {
+                var precios = producto.PreciosModelo();
+                if (Actual.Venta.CantidadPorImporte(linea, presentacion, precios, importeAntes + importe) is { } alcanza && alcanza > cantidadAntes)
+                    Actual.Venta.CambiarCantidad(linea, alcanza, presentacion, precios);
+                else
+                {
+                    // Lo de antes se queda como estaba: entró con uno solo para saber su precio.
+                    if (yaEstaba is null)
+                        Actual.Venta.QuitarLinea(linea);
+                    else
+                        Actual.Venta.CambiarCantidad(linea, cantidadAntes, presentacion, precios);
+                    NoEntro(producto.Codigo ?? producto.Descripcion);
+                    Avisar($"Con {Formato.Dinero(importe)} no alcanza ni para uno de «{producto.Descripcion}».");
+                    return;
+                }
+            }
             DescuentoDelCliente(linea);
             Actual.Calculada(linea, producto);
             _seleccion = Actual.Venta.Lineas.IndexOf(linea);
@@ -5456,6 +5609,86 @@
     private static string MayoreoTexto(VentaLinea linea, ProductoVentaDto? producto) =>
         linea.MayoreoDeCliente ? "Mayoreo de cliente"
             : $"Mayoreo desde {ArmadoTicket.MayoreoTexto(linea.MayoreoDesde!.Value, linea.Unidad, producto?.PresentacionModelo(linea.PresentacionId).EsBase ?? true)}";
+
+    /// <summary>
+    /// «5++», «2--», «40**», «$20**» (y con un signo y Enter) para el renglón elegido (dueño, 2026-11-29). Con las reglas de siempre:
+    /// bajar pide el permiso de quitar y queda en la bitácora; de cero para abajo se quita el renglón; una fracción en algo por pieza
+    /// no se toma. Lo que no se tomó regresa al cuadro, para corregirlo.
+    /// </summary>
+    private async Task AlRenglonAsync(CantidadAlRenglon pedido, string escrito)
+    {
+        if (CantidadEscrita(pedido.Numero) is not { } numero)
+        {
+            await CantidadRechazadaAsync(escrito, pedido.Numero, NoEsCantidad(pedido.Numero));
+            return;
+        }
+        if (_seleccion < 0 || _seleccion >= Actual.Venta.Lineas.Count)
+        {
+            Avisar("Selecciona un renglón (flechas) para cambiar su cantidad.");
+            await RegresarAlCuadroAsync(escrito);
+            return;
+        }
+        var linea = Actual.Venta.Lineas[_seleccion];
+        // Las impresiones (F2) y el artículo común no cambian así: con «99--» se quitaban sus trabajos (revisión del PR #254).
+        if (linea.EsImpresiones || linea.VarianteId is not { } varianteId || !Actual.Productos.TryGetValue(varianteId, out var producto))
+        {
+            // Los mismos avisos que al cambiar la cantidad.
+            await FijarCantidadSeleccion(linea.Cantidad);
+            await RegresarAlCuadroAsync(escrito);
+            return;
+        }
+        var antes = linea.Cantidad;
+        Cantidad nueva;
+        if (pedido.EnPesos)
+        {
+            var centavos = (long)Math.Round(numero * 100, MidpointRounding.AwayFromZero);
+            var objetivo = pedido.Operacion switch
+            {
+                OperacionCantidad.Sumar => linea.ImporteCentavos + centavos,
+                OperacionCantidad.Quitar => linea.ImporteCentavos - centavos,
+                _ => centavos,
+            };
+            if (objetivo <= 0 && pedido.Operacion == OperacionCantidad.Quitar)
+            {
+                await BorrarSeleccion();
+                return;
+            }
+            if (Actual.Venta.CantidadPorImporte(linea, producto.PresentacionModelo(linea.PresentacionId), producto.PreciosModelo(), objetivo) is not { } alcanza)
+            {
+                Avisar($"Con {Formato.Dinero(objetivo)} no alcanza ni para uno de «{linea.Descripcion}».");
+                await RegresarAlCuadroAsync(escrito);
+                return;
+            }
+            nueva = alcanza;
+        }
+        else
+        {
+            var n = Cantidad.Unidades(Math.Round(numero, 3));
+            nueva = pedido.Operacion switch
+            {
+                OperacionCantidad.Sumar => antes + n,
+                OperacionCantidad.Quitar => antes - n,
+                _ => n,
+            };
+            if (!nueva.EsPositiva)
+            {
+                await BorrarSeleccion();
+                return;
+            }
+        }
+        if (nueva == antes)
+        {
+            Avisar($"«{linea.Descripcion}» ya tiene {Formato.Numero(antes.EnUnidades)}.", error: false);
+            return;
+        }
+        if (!await FijarCantidadSeleccion(nueva))
+        {
+            await RegresarAlCuadroAsync(escrito);
+            return;
+        }
+        // Lo dice la línea de lo que entró («✓ … · 6 × $10.00»), como al escanear.
+        Entro(linea);
+    }
 
     /// <summary>Si se cambió la cantidad; si no, ya avisó por qué.</summary>
     private async Task<bool> FijarCantidadSeleccion(Cantidad cantidad)

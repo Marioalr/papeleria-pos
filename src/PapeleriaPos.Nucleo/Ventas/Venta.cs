@@ -189,6 +189,39 @@ public class Venta
     }
 
     /// <summary>
+    /// Lo que alcanza con un importe («$20 de listón», dueño, 2026-11-29): la cantidad más grande de la línea cuyo importe no pasa
+    /// de <paramref name="objetivoCentavos"/>, con su precio, mayoreo y descuento, de pieza en pieza (por pieza) o de milésima en
+    /// milésima. Se parte del precio de ahora y se baja si al cambiar la cantidad cambia el precio (sale del mayoreo). La línea
+    /// queda como estaba. Null si no alcanza ni para lo mínimo.
+    /// </summary>
+    public Cantidad? CantidadPorImporte(VentaLinea linea, Presentacion presentacion, IReadOnlyList<Precio> precios, long objetivoCentavos)
+    {
+        if (objetivoCentavos <= 0 || linea.PrecioCentavos <= 0)
+            return null;
+        var paso = linea.Unidad == UnidadBase.Pieza ? Cantidad.Escala : 1;
+        long Abajo(long milesimas) => milesimas - milesimas % paso;
+        long Alcanza(long precio) => Abajo((long)Int128.Min((Int128)objetivoCentavos * Cantidad.Escala / precio, long.MaxValue / 2));
+        var antes = linea.Cantidad;
+        try
+        {
+            var milesimas = Alcanza(linea.PrecioCentavos);
+            for (var vuelta = 0; vuelta < 8 && milesimas > 0; vuelta++)
+            {
+                var cantidad = new Cantidad(milesimas);
+                CambiarCantidad(linea, cantidad, presentacion, precios);
+                if (linea.ImporteCentavos <= objetivoCentavos)
+                    return cantidad;
+                milesimas = Math.Min(milesimas - paso, Alcanza(Math.Max(1, linea.PrecioCentavos)));
+            }
+            return null;
+        }
+        finally
+        {
+            CambiarCantidad(linea, antes, presentacion, precios);
+        }
+    }
+
+    /// <summary>
     /// El descuento del cliente registrado entró o salió de un renglón (o cambió): se vuelve a decidir si le conviene más la
     /// promoción (fase 3), con el producto con que se calculó su precio. Falso si no hace falta o no se puede (un precio cambiado,
     /// la promoción con que ya se cobró, una venta sin promociones): entonces el descuento va sobre el importe de antes.
