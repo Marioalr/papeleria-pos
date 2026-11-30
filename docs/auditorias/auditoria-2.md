@@ -46,6 +46,48 @@
 - **Cuidar el gasto.** La auditoría 1 se cortó la primera vez por lanzar demasiados buscadores a esfuerzo máximo. Esta va
   por áreas, con pocos agentes por área y verificación de cada hallazgo antes de darlo por bueno.
 
+## Dónde se corre y con qué
+
+En dos partes, porque cada lugar ve cosas que el otro no:
+
+| | Parte A: en la PC de desarrollo | Parte B: en la sucursal 2, un fin de semana |
+|---|---|---|
+| Qué es | Casi toda la auditoría: leer el código de los dos repositorios, correr las suites, el simulador de cajas, el puente contra copias de eleventa | Lo que solo se ve en Windows, con el equipo y la red de verdad |
+| Áreas | 3, 4, 6, 7, 8 y 9 completas; de la 1, 2 y 5, lo que se deduce del código | 1 y 2 (el foco y la postura con mouse y teclado, con Word y WhatsApp abiertos), los tiempos y la memoria en esa PC, y la 5 con el celular en el Wi-Fi de la tienda |
+| Por qué ahí | Están los dos repositorios, las suites, el Firebird de prueba y las copias; se puede forzar la concurrencia con muchas cajas simuladas y repetirla; no toca la tienda | Esa PC tiene eleventa y el POS como se usan: es donde se nota un foco perdido, un atajo que no llega o una espera que en desarrollo no existe |
+| Quién | Los agentes | El dueño, con una lista de pasos que sale de la parte A; los agentes leen lo que regrese |
+
+**La parte B no es correr la auditoría en la caja.** Es producción: no se instala nada sin aprobación, no se corre nada
+pesado con la tienda abierta, y todo lo que escribe (el simulador, las ventas de prueba) va a **una base de prueba
+aparte**, con el puente apagado en esa instancia. Nunca contra la base real ni contra el eleventa real.
+
+**La versión.** Se audita un commit de `main` (el que ya tenga los pasos A1 a A4 del catálogo) y en la sucursal 2 se
+instala **el instalador y las herramientas armados de ese mismo commit**, para que lo que se vea en pantalla sea el
+código que se leyó. El informe anota el commit y los números de versión. La app del celular, igual: la de la cabeza
+auditada de su repositorio.
+
+**La segunda caja.** No hace falta para la auditoría: las carreras entre cajas (folios repetidos, bloqueos, el
+inventario) se buscan mejor en desarrollo, con varias cajas simuladas a la vez contra el servicio real, que con dos
+personas tecleando. Lo único que una segunda PC de verdad agrega es **ver el paso de 1 a 2 PC** en la red de la tienda
+(dar de alta la segunda caja, que encuentre a la principal, su letra y sus folios). Para eso basta llevar un fin de
+semana una laptop con Windows como caja 2 temporal; es opcional. El celular sí se usa, y alcanza para el área 5.
+
+**Lo que hace falta en la PC de la sucursal 2 para la parte B:**
+
+- El instalador y el paquete de herramientas del commit auditado (trae `simular-cajas`, `preparar-prueba` y
+  `observar-eleventa`).
+- Una base de prueba en esa PC (`preparar-prueba`), para medir y vender de mentiras sin tocar la real.
+- Lo que ya trae Windows: el Administrador de tareas y el Monitor de rendimiento (memoria, manejadores y objetos GDI
+  del servicio, de la caja y de su WebView), y la grabación de pantalla (`Win+Alt+R`) para que quien audita vea dónde
+  quedó el foco.
+- Si la PC conserva el SDK de .NET de cuando se desarrolló en ella: `dotnet-counters` y `dotnet-dump`, para la memoria
+  del servicio tras un día de trabajo. Si no los tiene, no se instalan: basta el Monitor de rendimiento.
+- Word, WhatsApp de escritorio y el lector, que ya están: son el flujo que se observa.
+- El celular con la app de la versión auditada, en el Wi-Fi de la tienda.
+
+No hace falta instalar ahí nada de inteligencia artificial ni dar acceso remoto a esa PC: lo que regresa son archivos
+(mediciones, grabaciones, lo que diga `observar-eleventa`), que se quedan fuera del repositorio.
+
 ## Áreas a auditar
 
 ### 1. Experiencia de uso, foco y flujo de trabajo (escritorio)
