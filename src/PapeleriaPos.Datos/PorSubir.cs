@@ -18,6 +18,11 @@ public class PorSubir
     /// <summary>
     /// El número de cambio: solo crece, en toda la vida de la base, aunque la bandeja se vacíe (SQLite lo lleva en
     /// <c>sqlite_sequence</c>, por el AUTOINCREMENT). Si retrocede es que se restauró un respaldo viejo: el central lo nota.
+    /// <para>
+    /// Cuidado con una migración futura que rehaga esta tabla (SQLite la copia a una nueva para muchos cambios): si la bandeja
+    /// está vacía, la nueva arranca su <c>sqlite_sequence</c> en 0 y el número retrocede, como si fuera un respaldo viejo. Esa
+    /// migración tiene que copiar también el número (<c>UPDATE sqlite_sequence</c>) o avisarle al central.
+    /// </para>
     /// </summary>
     public long Cambio { get; set; }
 

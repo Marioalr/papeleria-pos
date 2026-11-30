@@ -250,7 +250,7 @@ public partial class BandejaDelCentralTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Antes_de_migrar_se_quitan_para_no_estorbarle_a_la_migracion()
+    public async Task Antes_de_migrar_se_quitan_y_despues_vuelven_y_marcan_lo_que_escribe_la_preparacion()
     {
         await using var conexion = new SqliteConnection("Data Source=:memory:");
         await conexion.OpenAsync();
@@ -261,9 +261,38 @@ public partial class BandejaDelCentralTests : IAsyncLifetime
         await db.Database.ExecuteSqlRawAsync(
             "CREATE TRIGGER \"PorSubir_Marcas_cambio\" AFTER UPDATE OF \"Nombre\" ON \"Marcas\" BEGIN SELECT NEW.\"Nombre\"; END");
 
+        // Como la preparan el servicio y las Herramientas (revisión del PR #269).
         await BaseDeDatos.PrepararAsync(db);
 
         Assert.Empty(await db.Database.GetPendingMigrationsAsync());
+        // Estaba encendida: vuelve, ya como la pide esta versión, antes de que MigracionPermisos escriba los permisos de defecto.
+        Assert.Equal(BandejaDelCentral.Disparadores(db.Model), await BandejaDelCentral.EnLaBaseAsync(db));
+        Assert.NotEmpty(await db.PermisosUsuario.ToListAsync());
+        Assert.Equal(await db.PermisosUsuario.CountAsync(), await db.PorSubir.CountAsync(m => m.Tabla == "PermisosUsuario"));
+    }
+
+    [Fact]
+    public async Task Apagada_migrar_no_la_enciende()
+    {
+        await using var conexion = new SqliteConnection("Data Source=:memory:");
+        await conexion.OpenAsync();
+        await using var db = new PosDbContext(new DbContextOptionsBuilder<PosDbContext>().UseSqlite(conexion).Options);
+        await db.GetService<IMigrator>().MigrateAsync(db.Database.GetMigrations().ToList()[^2]);
+
+        await BaseDeDatos.PrepararAsync(db);
+
         Assert.Empty(await BandejaDelCentral.EnLaBaseAsync(db));
+        Assert.Empty(await db.PorSubir.ToListAsync());
+    }
+
+    [Fact]
+    public async Task Encendida_y_sin_migraciones_pendientes_preparar_la_deja_igual()
+    {
+        await EncenderAsync();
+        await using var db = _base.Contexto();
+
+        await BaseDeDatos.PrepararAsync(db);
+
+        Assert.Equal(BandejaDelCentral.Disparadores(db.Model), await BandejaDelCentral.EnLaBaseAsync(db));
     }
 }

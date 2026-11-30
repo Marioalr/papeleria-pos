@@ -21,10 +21,15 @@ public static class BaseDeDatos
     public static async Task<string?> PrepararAsync(PosDbContext db, CancellationToken ct = default)
     {
         // Los disparadores de la bandeja del central estorban a una migración (SQLite no quita una columna que un disparador
-        // nombra): se quitan antes y el servicio los vuelve a poner después (BandejaDelCentral.AplicarAsync).
+        // nombra): se quitan antes y, si estaban, se reponen justo después, ya como los pide esta versión. Así lo que escribe
+        // lo de abajo (MigracionPermisos) y quien prepare la base sin el servicio (las Herramientas) también queda marcado
+        // (revisión del PR #269). El servicio después los pone o los quita según Central:Bandeja.
+        var reponer = false;
         if ((await db.Database.GetPendingMigrationsAsync(ct)).Any())
-            await BandejaDelCentral.AplicarAsync(db, encendida: false, ct);
+            reponer = (await BandejaDelCentral.AplicarAsync(db, encendida: false, ct)).Quitados > 0;
         await db.Database.MigrateAsync(ct);
+        if (reponer)
+            await BandejaDelCentral.AplicarAsync(db, encendida: true, ct);
         await db.Database.ExecuteSqlRawAsync("PRAGMA journal_mode=WAL;", ct);
         await MigracionPermisos.AplicarAsync(db, ct);
         return await IdentidadDeLaInstalacion.ReponerAsync(db, ct);
