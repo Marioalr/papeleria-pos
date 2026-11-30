@@ -92,6 +92,12 @@ public class TrabajoImpresion
     /// </summary>
     public int? NumeroDelDia { get; set; }
 
+    /// <summary>
+    /// Cómo se nombra una impresión en un texto que se guarda (la bitácora, una autorización): «Impresión N», nunca el nombre del
+    /// documento, que no sube al central. Sin número todavía (escrita por fuera de EF, hasta que arranque el servicio), «una impresión».
+    /// </summary>
+    public static string NombreEnTexto(int? numeroDelDia) => numeroDelDia is { } n ? $"«Impresión {n}»" : "una impresión";
+
     public string? UsuarioWindows { get; set; }
     public DateTime ImpresoUtc { get; set; }
 

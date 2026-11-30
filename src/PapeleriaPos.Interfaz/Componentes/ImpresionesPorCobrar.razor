@@ -1551,16 +1551,23 @@ else
             _error = Formato.ProblemaDePesos(_precioValor) ?? "Escribe en cuánto queda (más de $0: para no cobrarla, márcala como no vendida).";
             return Task.CompletedTask;
         }
-        var que = para.Impresiones.Count == 1 ? $"«{para.Impresiones[0].Documento}»" : $"{para.Impresiones.Count} impresiones";
+        var que = DetalleDe(para);
         return PedirPrecioAsync(new PrecioPorAutorizar($"Precio de {que}: {Formato.Dinero(para.Ahora)} → {Formato.Dinero(precio)}", precio, Volver: false));
     }
+
+    /// <summary>
+    /// Cuál, en el detalle de la autorización: con su número del día, no con el nombre del documento (la autorización sube al
+    /// central y el nombre no; quien autoriza lo ve en la tarjeta).
+    /// </summary>
+    private static string DetalleDe(ParaPrecio para) =>
+        para.Impresiones.Count == 1 ? TrabajoImpresion.NombreEnTexto(para.Impresiones[0].NumeroDelDia) : $"{para.Impresiones.Count} impresiones";
 
     private Task VolverAlPrecioAsync()
     {
         if (_precio is not { HayCambiadas: true } para || _ocupado)
             return Task.CompletedTask;
         _error = null;
-        var que = para.Impresiones.Count == 1 ? $"«{para.Impresiones[0].Documento}»" : $"{para.Impresiones.Count} impresiones";
+        var que = DetalleDe(para);
         return PedirPrecioAsync(new PrecioPorAutorizar($"Precio de {que}: vuelve a {Formato.Dinero(para.Antes)} (era {Formato.Dinero(para.Ahora)})",
             para.Antes, Volver: true));
     }

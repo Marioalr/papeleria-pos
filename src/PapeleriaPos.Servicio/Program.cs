@@ -233,11 +233,17 @@ builder.Services.Insert(0, ServiceDescriptor.Singleton<IHostedService>(proveedor
     var db = alcance.ServiceProvider.GetRequiredService<PosDbContext>();
     await revision.PrepararAsync(db, ct);
     // La bandeja de lo que sube al central (docs/propuestas/central-subida-y-cuadre.md, paso 3): sus disparadores, después de migrar.
-    // Apagada mientras no haya central (Central:Bandeja); apagarla los quita.
-    var (puestos, quitados) = await BandejaDelCentral.AplicarAsync(db, proveedor.GetRequiredService<IConfiguration>().GetValue("Central:Bandeja", false), ct);
-    if (puestos + quitados > 0)
-        proveedor.GetRequiredService<ILogger<PreparacionAlArrancar>>().LogInformation(
-            "Bandeja del central: {Puestos} disparadores puestos y {Quitados} quitados.", puestos, quitados);
+    // Apagada mientras no haya central (Central:Bandeja) y siempre en el modo de prueba, cuya base no es la de la tienda. Apagarla
+    // los quita; si había, se avisa: lo que se escriba mientras no se marca. Antes de regresar una migración a mano, se apaga.
+    var bandeja = proveedor.GetRequiredService<IConfiguration>().GetValue("Central:Bandeja", false) && !prueba.Activo;
+    var (puestos, quitados) = await BandejaDelCentral.AplicarAsync(db, bandeja, ct);
+    var registroDeLaBandeja = proveedor.GetRequiredService<ILogger<PreparacionAlArrancar>>();
+    if (!bandeja && quitados > 0)
+        registroDeLaBandeja.LogWarning(
+            "Bandeja del central apagada: se quitaron sus {Quitados} disparadores. Lo ya marcado se queda; lo que se escriba mientras no se marca.",
+            quitados);
+    else if (puestos + quitados > 0)
+        registroDeLaBandeja.LogInformation("Bandeja del central: {Puestos} disparadores puestos y {Quitados} quitados.", puestos, quitados);
     // La caja de esta PC es la principal: sin letra (los folios sin letra, 2026-11-22). Si no se puede, sigue: sus folios en línea salen
     // sin letra de todos modos; solo lo que cobre sin conexión llevaría la suya.
     try

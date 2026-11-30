@@ -57,6 +57,7 @@ public sealed record CostoImpresionDto(long TintaCentavos, long PapelCentavos, l
 /// <param name="Medido">Medido página por página; si no, su costo es estimado por páginas.</param>
 /// <param name="CarasColor">Las caras con tinta de color: con el driver en color, una hoja de texto es B/N.</param>
 /// <param name="ConMiniatura">Si tiene miniatura: F2 la pide por su Id al mostrarla (GET /impresiones/{id}/miniatura).</param>
+/// <param name="NumeroDelDia">Su «Impresión N» (paso 3b): con él la nombra lo que se guarda, como la autorización de un precio.</param>
 public sealed record ImpresionPorCobrarDto(
     Guid Id, string Documento, string Pc, DateTime FechaLocal, int Paginas, int Caras, bool Color, string Tamano, long PrecioCentavos,
     string? Atendio, string? MiniaturaBase64, string? Nota, CostoImpresionDto? Costo = null,
@@ -65,7 +66,7 @@ public sealed record ImpresionPorCobrarDto(
     int Copias = 1, int? CarasColor = null, string? TipoPapel = null, bool Duplex = false, bool ConMiniatura = false,
     TarjetaDelContadorDto? Contador = null, long? CotizadoCentavos = null, long? ImpresoCentavos = null, bool CobraLoCotizado = false,
     ServicioDeImpresionDto? Servicio = null, string? EnTicketDe = null, int? Hojas = null,
-    PrecioCambiadoDto? PrecioCambiado = null);
+    PrecioCambiadoDto? PrecioCambiado = null, int? NumeroDelDia = null);
 
 /// <summary>
 /// El precio cambiado a mano de una impresión (2026-11-29, Ctrl+E en F2; docs/propuestas/cambiar-precio-de-una-impresion.md): el que tenía,

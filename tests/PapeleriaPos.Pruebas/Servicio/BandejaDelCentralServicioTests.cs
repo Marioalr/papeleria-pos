@@ -30,6 +30,15 @@ public sealed class BandejaDelCentralServicioTests(ServicioDePrueba servicio) : 
         Assert.Empty(await BandejaDelCentral.EnLaBaseAsync(db));
     }
 
+    /// <summary>La base del modo de prueba no es la de la tienda: aunque la configuración la encienda, la bandeja va apagada.</summary>
+    [Fact]
+    public async Task En_el_modo_de_prueba_va_apagada_aunque_se_encienda()
+    {
+        await using var deLaPrueba = await ServicioDePrueba.CrearAsync(("Central:Bandeja", "true"), ("Prueba:Activa", "true"));
+        using var alcance = deLaPrueba.Fabrica.Services.CreateScope();
+        Assert.Empty(await BandejaDelCentral.EnLaBaseAsync(alcance.ServiceProvider.GetRequiredService<PosDbContext>()));
+    }
+
     [Fact]
     public async Task Encendida_la_venta_cobrada_queda_marcada_con_su_cobro_y_sus_renglones()
     {
