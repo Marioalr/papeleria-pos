@@ -170,6 +170,15 @@ public class TrabajoImpresion
     // El precio cambiado a mano (2026-11-29, docs/propuestas/cambiar-precio-de-una-impresion.md): Ctrl+E en F2, con «Cambiar un precio en la
     // venta». <see cref="PrecioCentavos"/> es el nuevo; aquí queda el de antes, quién y cuándo.
 
+    // El papel del inventario en que salió (2026-11-30, P en F2): <see cref="TipoPapel"/> sigue siendo el del driver, con el que se midió la
+    // tinta; este es el papel que de verdad se usó, el que se cobra y el que baja del inventario al cobrar.
+
+    /// <summary>El producto del inventario del papel que se usó (su variante, por hoja); vacío: el del papel de la Configuración.</summary>
+    public Guid? PapelVarianteId { get; set; }
+
+    /// <summary>El nombre de ese producto como se eligió.</summary>
+    public string? PapelProducto { get; set; }
+
     /// <summary>El precio que tenía antes del cambio (el calculado, el cotizado o el de solo lo que salió); vacío si no se cambió.</summary>
     public long? PrecioAntesDelCambioCentavos { get; set; }
 
@@ -440,3 +449,9 @@ public class LecturaImpresora
         return hojas;
     }
 }
+
+/// <summary>
+/// Un papel del inventario para una impresión (2026-11-30, P en F2): su variante (por hoja), su nombre, lo que paga el cliente por hoja (su
+/// precio de menudeo) y lo que cuesta la hoja (su último costo; vacío si no se sabe).
+/// </summary>
+public sealed record PapelDelInventario(Guid VarianteId, string Nombre, long PrecioHojaCentavos, long? CostoHojaCentavos);

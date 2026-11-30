@@ -675,6 +675,12 @@ namespace PapeleriaPos.Datos.Migraciones
                     b.Property<int>("Paginas")
                         .HasColumnType("INTEGER");
 
+                    b.Property<string>("PapelProducto")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid?>("PapelVarianteId")
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("Pc")
                         .IsRequired()
                         .HasColumnType("TEXT");

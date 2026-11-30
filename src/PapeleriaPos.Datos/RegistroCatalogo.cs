@@ -103,6 +103,23 @@ public sealed class RegistroCatalogo(PosDbContext db, bool lecturaDeEleventa = f
             precios);
     }
 
+    /// <summary>
+    /// Un papel del inventario para una impresión (P en F2, 2026-11-30): su nombre, su precio de menudeo por hoja y su último costo. Con departamentos
+    /// de papel, solo uno de ellos; sin ellos (todavía no se limpian), cualquier producto activo. Vacío si no se puede elegir.
+    /// </summary>
+    public async Task<Impresiones.PapelDelInventario?> PapelAsync(Guid varianteId, CancellationToken ct = default)
+    {
+        if (await db.Variantes.AsNoTracking().Include(v => v.Producto).SingleOrDefaultAsync(v => v.Id == varianteId, ct) is not
+            { Activa: true, JuntadaEnId: null, Producto.Activo: true } variante)
+            return null;
+        var dePapel = (await db.Departamentos.AsNoTracking().Where(d => d.Activo).ToListAsync(ct)).Where(d => EsDePapel(d.Nombre)).Select(d => d.Id).ToList();
+        if (dePapel.Count > 0 && !dePapel.Contains(variante.Producto!.DepartamentoId))
+            return null;
+        var precio = (await db.Precios.AsNoTracking().Where(x => x.VarianteId == varianteId).ToListAsync(ct)).Where(EsMenudeo).Select(x => x.PrecioCentavos)
+            .FirstOrDefault();
+        return new(variante.Id, Nombre(variante.Producto!, variante), precio, await UltimosCostos.DeAsync(db, varianteId, ct));
+    }
+
     public async Task<OpcionesCatalogoDto> OpcionesAsync(CancellationToken ct = default)
     {
         var departamentos = (await db.Departamentos.AsNoTracking().ToListAsync(ct)).OrderBy(d => d.Nombre, StringComparer.CurrentCultureIgnoreCase).ToList();

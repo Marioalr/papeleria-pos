@@ -62,7 +62,8 @@ public sealed record ImpresionPorCobrarDto(
     int Copias = 1, int? CarasColor = null, string? TipoPapel = null, bool Duplex = false, bool ConMiniatura = false,
     TarjetaDelContadorDto? Contador = null, long? CotizadoCentavos = null, long? ImpresoCentavos = null, bool CobraLoCotizado = false,
     ServicioDeImpresionDto? Servicio = null, string? EnTicketDe = null, int? Hojas = null,
-    PrecioCambiadoDto? PrecioCambiado = null);
+    PrecioCambiadoDto? PrecioCambiado = null, string? PapelProducto = null,
+    Guid? PapelVarianteId = null);
 
 /// <summary>
 /// El precio cambiado a mano de una impresión (2026-11-29, Ctrl+E en F2; docs/propuestas/cambiar-precio-de-una-impresion.md): el que tenía,
@@ -411,8 +412,11 @@ public sealed record PapelPorOmisionDto(string Tamano, string Grupo);
 public sealed record PapelParaElegirDto(string Tamano, string Grupo, string Nombre, bool PorOmision, string? TipoPapel = null,
     long? CobraPorHojaCentavos = null);
 
-/// <summary>Cambiar el papel de una impresión por cobrar (2026-11-29): un renglón de la lista de papeles.</summary>
-public sealed record SolicitudPapelImpresion(Guid UsuarioId, string Tamano, string Grupo);
+/// <summary>
+/// El papel del inventario en que de verdad salió una impresión (P en F2, 2026-11-30): su variante. La tinta no cambia; cambia lo que se cobra de
+/// papel (su precio de menudeo por hoja) y lo que baja del inventario al cobrar.
+/// </summary>
+public sealed record SolicitudPapelImpresion(Guid UsuarioId, Guid VarianteId);
 
 /// <summary>
 /// Los costos de la sucursal para Configuración › Impresoras e impresiones: solo para quien tiene «Ver costos, utilidad y margen» (lo

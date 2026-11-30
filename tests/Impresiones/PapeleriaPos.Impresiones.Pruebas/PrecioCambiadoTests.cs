@@ -151,7 +151,7 @@ public sealed class PrecioCambiadoTests : IAsyncLifetime
         await precio.CambiarAsync(leidos, calculado + 300, Ana, null);
 
         var papel = await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            _base.Registro(db).CambiarPapelAsync(trabajo.Id, new SolicitudPapelImpresion(Ana, "Carta", "Normal")));
+            _base.Registro(db).CambiarPapelAsync(trabajo.Id, new PapelDelInventario(Guid.NewGuid(), "Bond", 100, 50)));
         Assert.Equal(TrabajoImpresion.ConPrecioCambiado, papel.Message);
 
         await new RegistroServiciosDeImpresion(db, _base.Pos).MarcarAsync(PosDePrueba.Sucursal,

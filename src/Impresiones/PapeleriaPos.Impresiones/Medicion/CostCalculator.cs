@@ -82,6 +82,9 @@ public static class CostCalculator
 
         var size = Classify(s.MediaWidthMm, s.MediaHeightMm);
         var media = cfg.MediaFor(s.MediaType);
+        // La tinta es la del tipo de papel con que se mandó (el del driver): con ese la puso la impresora. El papel por omisión solo cambia lo
+        // que se cobra de papel, nunca la tinta (el dueño, 2026-11-30: «se debe tomar la tinta medida»).
+        var deLaTinta = media;
         // El papel por omisión (2026-11-29): sin papel, con uno que no se conoce o con uno que no está en la lista, se cobra con ese.
         if (cfg.DefaultPaperRow is { } porOmision)
         {
@@ -92,7 +95,7 @@ public static class CostCalculator
                 (size, media) = (porOmision.Size, cfg.MediaOfGroup(porOmision.Group) ?? media);
             }
         }
-        double factor = cfg.QualityFactor(s.Quality) * media.InkFactor * cfg.CleaningFactor;
+        double factor = cfg.QualityFactor(s.Quality) * deLaTinta.InkFactor * cfg.CleaningFactor;
 
         // Tinta en in² cubiertas: cobertura × área; con N páginas por hoja cada página se reduce 1/N.
         double c = 0, m = 0, y = 0, k = 0;
