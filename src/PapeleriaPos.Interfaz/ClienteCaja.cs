@@ -968,7 +968,6 @@ public sealed partial class ClienteCaja(HttpClient http, ConexionCaja conexion, 
     public Task<List<SinonimoDto>> QuitarSinonimoAsync(Guid id, SolicitudQuitarSinonimo solicitud) =>
         ConRespaldoAsync(() => _http.PostAsync<List<SinonimoDto>>($"api/catalogo/sinonimos/{id}/quitar", solicitud));
 
-    /// <summary>Lo que se puede elegir como el papel de las impresiones (Configuración › Impresoras e impresiones).</summary>
     /// <summary>Lo que cuesta el producto de un papel (2026-11-30); vacío con un servicio de antes.</summary>
     public async Task<CostoDelPapelDto?> CostoDelPapelAsync(Guid varianteId, Guid sucursalId, Guid usuarioId)
     {
@@ -982,6 +981,7 @@ public sealed partial class ClienteCaja(HttpClient http, ConexionCaja conexion, 
         }
     }
 
+    /// <summary>Lo que se puede elegir como el papel de las impresiones (Configuración › Impresoras e impresiones).</summary>
     public Task<PapelesDelInventarioDto> PapelesDelInventarioAsync() =>
         ConRespaldoAsync(async () => (await _http.GetAsync<PapelesDelInventarioDto>("api/catalogo/papeles"))!);
 

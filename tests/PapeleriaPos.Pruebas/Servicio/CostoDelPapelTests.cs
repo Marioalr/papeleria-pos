@@ -33,6 +33,6 @@ public sealed class CostoDelPapelTests
 
         var costo = (await http.GetFromJsonAsync<CostoDelPapelDto>(Ruta(dueno)))!;
         Assert.Equal((18m, "su último costo con Papelera de prueba"), (costo.CostoPorUnidadCentavos, costo.DeDonde));
-        Assert.NotEqual(HttpStatusCode.OK, (await http.GetAsync(Ruta(cajero))).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await http.GetAsync(Ruta(cajero))).StatusCode);
     }
 }

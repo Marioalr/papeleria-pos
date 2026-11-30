@@ -982,7 +982,7 @@ else
             if (id is not null && costo is { CostoPorUnidadCentavos: { } porUnidad and > 0 })
                 (nuevo, delCosto) = ConCostoDelProducto(nuevo, porUnidad, costo.DeDonde, nombre ?? "el producto");
             if (id is not null && precioCentavos is { } precio)
-                (nuevo, aviso) = ConPrecioDelProducto(nuevo, PrecioDelProducto(papel.VarianteId), precio, nombre ?? "el producto");
+                (nuevo, aviso) = ConPrecioDelProducto(nuevo, papel, PrecioDelProducto(papel.VarianteId), precio, nombre ?? "el producto");
             aviso = delCosto is null ? aviso : aviso is null ? delCosto : $"{delCosto} {aviso}";
             return c with { Papeles = Cambiar(c.Papeles, i, nuevo) };
         }));
@@ -1016,8 +1016,13 @@ else
             $"Se tomó {deDonde ?? "el costo"} de «{producto}»: {porHoja} la hoja ({paquete.ToString("$#,##0.00", Formato.Mexico)} el paquete de {hojas:N0}).");
     }
 
-    /// <summary>El papel con el precio del producto como lo que se cobra por hoja (de ahí su margen), si toca; y qué se hizo.</summary>
-    private static (PapelCostoDto Papel, string Aviso) ConPrecioDelProducto(PapelCostoDto papel, long? precioDeAntes, long precioCentavos, string producto)
+    /// <summary>
+    /// El papel con el precio del producto como lo que se cobra por hoja (de ahí su margen), si toca; y qué se hizo. Si el margen venía del
+    /// producto de antes se decide con <paramref name="antes"/>, el papel con su costo de antes: con el costo recién precargado casi nunca
+    /// cuadraría, y se quedaría el margen viejo sobre el costo nuevo (revisión del PR #259).
+    /// </summary>
+    private static (PapelCostoDto Papel, string Aviso) ConPrecioDelProducto(PapelCostoDto papel, PapelCostoDto antes, long? precioDeAntes, long precioCentavos,
+        string producto)
     {
         var nombre = NombrePapel(papel);
         var cobra = precioCentavos / 100m;
@@ -1028,7 +1033,7 @@ else
         if (cobra < porHoja)
             return (papel, $"«{producto}» se vende a {dinero}, menos de lo que cuesta la hoja de papel {nombre} "
                 + $"({porHoja.ToString("$#,##0.00##", Formato.Mexico)}): no se tomó su precio.");
-        if (papel.Margen is not null && (precioDeAntes is not { } antes || CobraPorHoja(papel) != antes / 100m))
+        if (papel.Margen is not null && (precioDeAntes is not { } cobrabaAntes || CobraPorHoja(antes) != cobrabaAntes / 100m))
             return (papel, $"Se quedó el margen del papel {nombre} ({Porcentaje(papel.Margen.Value)} %, cobra "
                 + $"{CobraPorHoja(papel)?.ToString("$#,##0.00##", Formato.Mexico)} por hoja); «{producto}» se vende a {dinero}.");
         var margen = Math.Round((cobra / porHoja - 1) * 100m, 2);
