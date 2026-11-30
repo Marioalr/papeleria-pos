@@ -40,6 +40,29 @@ public static class IdentidadDeLaInstalacion
         db.Instalacion.Add(new EstaInstalacion { SucursalId = sucursalId, EpocaDesdeUtc = db.Reloj.GetUtcNow().UtcDateTime });
     }
 
+    /// <summary>
+    /// Al preparar la base (<see cref="BaseDeDatos.PrepararAsync"/>): si tiene sucursal y le falta la fila (un respaldo o una base de antes
+    /// que nadie le puso), se la pone si hay una sola sucursal, y la guarda. Con varias no se adivina: devuelve el aviso
+    /// (<see cref="SinSucursal"/>). Sin sucursales (la tienda nueva) o con la fila, nada (revisión del PR #265).
+    /// </summary>
+    public static async Task<string?> ReponerAsync(PosDbContext db, CancellationToken ct = default)
+    {
+        if (await db.Instalacion.AnyAsync(ct))
+            return null;
+        var unas = await db.Sucursales.AsNoTracking().Select(s => s.Id).Take(2).ToListAsync(ct);
+        switch (unas.Count)
+        {
+            case 0:
+                return null;
+            case 1:
+                await FijarAsync(db, unas[0], ct);
+                await db.SaveChangesAsync(ct);
+                return null;
+            default:
+                return SinSucursal;
+        }
+    }
+
     /// <summary>La época de esta base; nada si la base todavía no dice de qué sucursal es.</summary>
     public static async Task<Guid?> EpocaAsync(PosDbContext db, CancellationToken ct = default) =>
         await db.Instalacion.AsNoTracking().Select(i => (Guid?)i.Epoca).SingleOrDefaultAsync(ct);

@@ -1387,6 +1387,13 @@ static async Task<int> AnalizarControlPrintAsync(string[] args)
         await using var db = new PosDbContext(BaseDeDatos.Opciones($"Data Source={ruta};Mode=ReadOnly;Pooling=False"));
         var clave = Opcion(args, "--sucursal");
         var sucursales = await db.Sucursales.AsNoTracking().OrderBy(x => x.Clave).ToListAsync();
+        // Como en cargar-control-print: con varias no se toma la primera (revisión del PR #265). La base va de solo lectura y puede ser de
+        // antes de la fila de la instalación, por eso se pide la clave.
+        if (clave is null && sucursales.Count > 1)
+        {
+            Console.Error.WriteLine("Hay varias sucursales: di de cuál con --sucursal <clave> (la de Control Print es la matriz).");
+            return 1;
+        }
         var sucursal = clave is null ? sucursales.FirstOrDefault() : sucursales.FirstOrDefault(x => string.Equals(x.Clave, clave, StringComparison.OrdinalIgnoreCase));
         if (sucursal is null)
         {
