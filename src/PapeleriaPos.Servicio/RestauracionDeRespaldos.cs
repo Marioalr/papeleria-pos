@@ -363,6 +363,14 @@ public sealed class RestauracionDeRespaldos(
                 if (marcados > 0)
                     log.LogWarning("Lo pendiente del puente con eleventa que regresó con el respaldo ({Marcados}) quedó como «ya se intentó»: antes de "
                         + "mandarlo, descartarlo o dejarlo por revisar se busca en eleventa, por si ya había llegado.", marcados);
+                // Un respaldo regresa la base en el tiempo: otra época, para que el central no mezcle lo de antes con lo de ahora (el
+                // servidor central, paso 1). La mudanza es la misma base en otra PC: conserva la suya. Si algo falla después y se repite,
+                // sale otra época más, sin daño.
+                if (DeQuienSeMudo(pedido) is null)
+                {
+                    await IdentidadDeLaInstalacion.NuevaEpocaAsync(db, ct);
+                    await db.SaveChangesAsync(ct);
+                }
                 // La mudanza de la base de otra PC (el instalador, 2026-11-11) dice de quién es, y no que el servicio no arrancaba.
                 await AnotarAsync(db, pedido, (DeQuienSeMudo(pedido) is { } equipo ? $"Se mudó aquí la base de {equipo} (respaldo {pedido.Archivo})"
                     : pedido.PorElScript ? $"Con restaurar.ps1 (el servicio no arrancaba) se restauró {Descripcion(pedido)}"
@@ -794,8 +802,8 @@ public sealed class RestauracionDeRespaldos(
 
     /// <summary>
     /// A la bitácora de la base que quedó, una vez (con el Id del pedido): con quien lo pidió y su caja si están en esa base (un
-    /// respaldo de antes de darlos de alta no los tiene). Lo de restaurar.ps1 no trae sucursal: va a la primera (la tienda tiene
-    /// una); lo de una mudanza tampoco (nadie de esta base la pidió). Sin sucursal, solo queda en el registro.
+    /// respaldo de antes de darlos de alta no los tiene). Lo de restaurar.ps1 no trae sucursal: va a la de esta instalación
+    /// (<see cref="IdentidadDeLaInstalacion"/>); lo de una mudanza tampoco (nadie de esta base la pidió). Sin sucursal, solo queda en el registro.
     /// </summary>
     private async Task AnotarAsync(PosDbContext db, PedidoDeRestauracion pedido, string detalle, CancellationToken ct)
     {
@@ -803,7 +811,7 @@ public sealed class RestauracionDeRespaldos(
             return;
         var sinQuienLoPidiera = pedido.PorElScript || DeQuienSeMudo(pedido) is not null;
         var sucursal = await db.Sucursales.AnyAsync(s => s.Id == pedido.SucursalId, ct) ? pedido.SucursalId
-            : sinQuienLoPidiera ? await db.Sucursales.OrderBy(s => s.Nombre).Select(s => (Guid?)s.Id).FirstOrDefaultAsync(ct)
+            : sinQuienLoPidiera ? await IdentidadDeLaInstalacion.SucursalAsync(db, ct)
             : null;
         if (sucursal is not { } sucursalId)
         {

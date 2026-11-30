@@ -229,7 +229,8 @@ Revisada la lista vieja contra el código de hoy:
 
 ## Pasos (cada uno, un PR chico)
 
-1. **Identidad de la instalación** y quitar los supuestos de «primera sucursal».
+1. **Identidad de la instalación** y quitar los supuestos de «primera sucursal». **Hecho** (PR #265, 2026-11-30): la fila
+   `Instalacion` con la sucursal y la época, que cambia al restaurar un respaldo y se conserva al mudar de PC.
 2. **Linux:** carpeta de datos, publicación ARM en el flujo, arranque en modo central vacío. La suite ya corre en Linux.
 3. **La bandeja:** `PorSubir`, los disparadores y la clasificación de tablas, apagada. Medir su costo con el simulador.
 4. **El central recibe:** `central.db`, enlace de sucursal, réplica, aplicador, cuarentena, época y versiones.

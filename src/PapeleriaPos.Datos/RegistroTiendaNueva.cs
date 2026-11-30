@@ -53,6 +53,8 @@ public sealed class RegistroTiendaNueva(PosDbContext db)
 
         var sucursal = new Sucursal { Clave = TiendaNueva.Clave, Nombre = nombreSucursal };
         db.Sucursales.Add(sucursal);
+        // Esta base es de esa sucursal (el servidor central, paso 1): la que crea la tienda es la PC del servicio.
+        await IdentidadDeLaInstalacion.FijarAsync(db, sucursal.Id, ct);
         var ticket = new ConfiguracionTicket { SucursalId = sucursal.Id };
         ticket.CambiarTextos(encabezado, pie);
         db.ConfiguracionesTicket.Add(ticket);

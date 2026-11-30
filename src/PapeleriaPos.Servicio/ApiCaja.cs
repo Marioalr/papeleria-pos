@@ -32,12 +32,17 @@ public static class ApiCaja
     {
         var api = app.MapGroup("/api").ConErrores().SoloSuCaja();
 
+        // Primero las de la sucursal de esta instalación (el servidor central, paso 1): quien toma la primera (el conteo del celular)
+        // toma una de aquí, la principal (sus folios no llevan letra) antes que las demás.
         api.MapGet("/cajas", async (PosDbContext db) =>
-            await (from c in db.Cajas
-                   join s in db.Sucursales on c.SucursalId equals s.Id
-                   where c.Activa
-                   orderby c.Serie
-                   select new CajaDto(c.Id, c.Nombre, c.Serie, s.Id, s.Nombre, c.Equipo)).ToListAsync());
+        {
+            var propia = await IdentidadDeLaInstalacion.SucursalAsync(db);
+            return await (from c in db.Cajas
+                          join s in db.Sucursales on c.SucursalId equals s.Id
+                          where c.Activa
+                          orderby c.SucursalId == propia descending, c.Serie
+                          select new CajaDto(c.Id, c.Nombre, c.Serie, s.Id, s.Nombre, c.Equipo)).ToListAsync();
+        });
 
         // Entrar escribiendo el usuario (el celular, desde la red de la tienda). A quien está dado de baja o todavía no tiene PIN se le
         // dice lo mismo que a un usuario que no existe (revisión del PR #144): escribiendo usuarios no se sabe quién es de la tienda.

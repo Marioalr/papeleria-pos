@@ -116,7 +116,7 @@ public sealed class IntentosPorAparato(IServiceScopeFactory alcances, ILogger<In
         {
             using var alcance = alcances.CreateScope();
             if (alcance.ServiceProvider.GetService<PosDbContext>() is not { } db
-                || await db.Sucursales.Select(s => (Guid?)s.Id).FirstOrDefaultAsync() is not { } sucursal)
+                || await IdentidadDeLaInstalacion.SucursalAsync(db) is not { } sucursal)
                 return;
             new ServicioControl(db).Registrar(sucursal, null, null, AccionControlada.AdministrarCajas,
                 $"Demasiados PIN malos desde el aparato {aparato} (el último, con el usuario «{escrito}»): espera {espera.TotalMinutes:0} minutos",

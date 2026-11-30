@@ -109,7 +109,7 @@ public static class PinUsuario
     {
         var primero = !usuario.TienePin;
         usuario.EstablecerPin(pin);
-        var sucursalId = usuario.SucursalId ?? await db.Sucursales.OrderBy(s => s.Clave != "M").ThenBy(s => s.Nombre).Select(s => (Guid?)s.Id).FirstOrDefaultAsync(ct);
+        var sucursalId = usuario.SucursalId ?? await IdentidadDeLaInstalacion.SucursalAsync(db, ct);
         if (sucursalId is { } sucursal)
             new ServicioControl(db).Registrar(sucursal, null, null, AccionControlada.EditarReglas,
                 $"{(primero ? "Se le puso PIN" : "Se le cambió el PIN")} a {usuario.Nombre} con pin-usuario (en la PC del servicio)");
