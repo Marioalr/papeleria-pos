@@ -2054,7 +2054,18 @@ de PDF de Windows que la corrección no arregla.
    - cartulina;
    - calidad alta.
 
-   «salir» termina. Trae la carpeta `<fecha>-driver` (son datos de la tienda: no van al repositorio).
+   «salir» termina. Trae la carpeta `<fecha>-driver` (son datos de la tienda: no van al repositorio). **Hecho el 2026-11-30.**
+
+### El póster, cotizado y cobrado (2026-11-30)
+
+[Lo medido](propuestas/cotizar-con-el-driver.md#el-póster-medido-2026-11-30). En la caja con la cola de la WF-6590, con un paquete de
+este commit o posterior:
+
+1. Cotizar un PDF de una página. «Opciones del driver…» → «Póster» 2×2 → Aceptar: dice «póster 2×2 (4 hojas por página)» y «4 caras
+   en 4 hojas». En «Póster», elige «No»: vuelve a 1 hoja.
+2. Imprime ese PDF con póster 2×2 (B/N, desde Edge o Acrobat). En F2, su tarjeta dice «Póster 2×2: cada página sale en 4 hojas.» y
+   cobra 4 hojas. Si se cotizó así, se liga a lo cotizado.
+3. Espera a que la verificación de hojas pase (unos minutos): la tarjeta no debe marcar caras de más.
 
 ## Marcar impresiones como servicio (2026-11-28)
 

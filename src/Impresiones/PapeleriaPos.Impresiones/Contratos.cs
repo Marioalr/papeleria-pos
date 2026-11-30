@@ -8,9 +8,12 @@ namespace PapeleriaPos.Impresiones.Contratos;
 // ── Impresiones (entrega 5) ─────────────────────────────────────────────────
 
 /// <summary>Los ajustes con que salió un trabajo (del PrintTicket de Windows).</summary>
+/// <param name="HojasDelPoster">
+/// Con el «Póster» del driver (2026-11-30), las hojas en que sale cada página (2×2 son 4); 1 sin póster. Una caja de antes no lo manda: 1.
+/// </param>
 public sealed record AjustesTrabajoDto(
     string Calidad, string TipoPapel, string Tamano, double AnchoMm, double AltoMm, bool Color, bool Duplex, int Copias, int PaginasPorHoja,
-    bool DelPrintTicket);
+    bool DelPrintTicket, int HojasDelPoster = 1);
 
 /// <summary>Cobertura de tinta de una página (fracciones 0..1) y su área en pulgadas cuadradas.</summary>
 /// <param name="AnchoPulg">Al cotizar (2026-11-08), el tamaño de la página del PDF: se ajusta a la hoja como al imprimirla. El agente no lo manda.</param>
@@ -126,9 +129,10 @@ public sealed record AjustesHabitualesDto(int Impresora, OpcionesCotizacionDto O
 
 /// <param name="Tamano">Carta, Oficio o A4.</param>
 /// <param name="Rango">Páginas a imprimir ("1-3, 5"); vacío, todas.</param>
+/// <param name="HojasDelPoster">Con póster (2026-11-30): las hojas de cada página (2, 4, 9 o 16); 1 sin póster.</param>
 public sealed record OpcionesCotizacionDto(
     string TipoPapel = "Plain", string Tamano = "Carta", bool Color = true, string Calidad = "Standard", bool Duplex = false, int Copias = 1,
-    int PaginasPorHoja = 1, string? Rango = null);
+    int PaginasPorHoja = 1, string? Rango = null, int HojasDelPoster = 1);
 
 /// <summary>Cotizar un PDF: la caja lo midió y la caja principal le pone precio, igual que a una impresión.</summary>
 /// <param name="UsuarioId">Quien cotiza: si tiene «Ver costos, utilidad y margen», la respuesta trae el costo.</param>
