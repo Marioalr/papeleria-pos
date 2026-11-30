@@ -1,0 +1,259 @@
+# Central, entrega 6.1: subida y cuadre (diseño)
+
+> **Propuesta, sin programar** (2026-11-30). El dueño dio por iniciada la fase dos del piloto y pidió retomar el
+> [central](../servidor-remoto.md), empezando por el diseño. Este documento baja a detalle los «arreglos previos» y la
+> entrega 6.1 de esa propuesta, contra el código de `main` de hoy (`5b3f98b4`). Lo marcado **por revisar** lo decidí yo
+> y espera al dueño.
+
+## Qué entrega la 6.1
+
+La caja principal de cada sucursal sube al central todo lo suyo, en segundos cuando hay internet, sin duplicar y sin
+perder nada si no lo hay. El central guarda una **réplica** de cada sucursal y comprueba cada día que sea igual al
+original. Todavía **no** baja nada a las tiendas (eso es la 6.2) y todavía no hay panel (6.3): al cerrar la 6.1 la
+réplica se consulta con herramientas, y lo que el dueño gana ya es un respaldo vivo fuera de la tienda.
+
+Nada de esto toca la venta: si el central o el internet fallan, la tienda ni se entera.
+
+## Lo que encontré en el código y cambia el diseño
+
+1. **Cada sucursal tiene hoy su propio catálogo.** En el piloto el catálogo lo lee el puente de cada eleventa, y la
+   importación crea identificadores nuevos: el mismo lápiz tiene un Id en la matriz y otro en la sucursal 2. Además las
+   dos nacen con la clave «M», y hay llaves únicas que chocarían al juntarlas (usuario, código de barras, marca,
+   sinónimos, los permisos por defecto).
+2. **Lo de la sucursal no es solo-agregar.** La venta se cancela, el cobro se verifica, el turno se cierra, la compra
+   cambia de estado, y los renglones de compras, órdenes, traspasos y trabajos de impresión se borran físicamente.
+3. **No todo pasa por el guardado normal.** El cobro de impresiones, las miniaturas, los folios y la reconstrucción de
+   existencias escriben con SQL directo: una bandeja alimentada solo desde `SaveChanges` no los vería.
+4. **Guardar una fila ajena con el `PosDbContext` de siempre la altera:** le pone versión y fecha del central, escribe
+   historial de precios, puede encolar avisos y truena con lo protegido como solo-agregar.
+5. **Son 100 tablas y cada semana nace alguna.** Un diseño que pida código por tabla se queda atrás solo.
+6. **Ya hay dos moldes buenos:** la bandeja del puente (`EnviosAEleventa`: se escribe con el dato, anota el intento
+   antes de mandar, distingue «sin red» de «rechazado») y la de contingencia de las cajas (Id puesto donde nace el
+   dato, reenviar no duplica).
+7. **De la lista vieja de arreglos previos, varios ya están hechos:** los borrados del catálogo ya dejan rastro
+   (`Borrados`), el historial de precios ya lleva versión, los intentos de PIN ya no suben la versión y la llave del
+   servicio ya funciona fuera de Windows.
+
+## Las decisiones
+
+### 1. Una réplica por sucursal, no una sola base (por revisar)
+
+El central guarda `sucursales/<id>/replica.db`: la misma estructura que `pos.db`, con las filas de esa sucursal tal
+cual, su catálogo incluido. Aparte, un `central.db` chico con lo propio del central.
+
+- **Por qué:** con catálogos distintos (hallazgo 1) una sola base obligaría a unificarlos antes de subir la primera
+  venta, y esa unificación es la 6.2 y depende de dejar eleventa. Con réplicas separadas no choca ninguna llave, las
+  referencias (venta → variante → usuario) quedan completas, y los reportes que ya existen corren sobre la réplica sin
+  cambios: el panel de la 6.3 reutiliza las pantallas de hoy apuntando a otra base.
+- **Lo que cuesta:** «ventas de las dos sucursales» se suma entre réplicas en vez de en una consulta. Con 2 sucursales
+  (3 en un par de años) es trivial. Comparar un mismo producto entre sucursales se hace por código de barras mientras
+  no exista el catálogo maestro.
+- **Lo que cambia de la propuesta:** `servidor-remoto.md` hablaba de un solo `central.db` con todo; pasa a ser
+  `central.db` más una réplica por sucursal. Litestream respalda todas.
+
+### 2. Se replica por fila y de forma genérica
+
+No hay código por documento. Para cada tabla que viaja, lo que sube es la fila como está en ese momento, por nombre de
+columna; si la fila ya no existe, sube «se borró». El central la pone o la quita en la réplica.
+
+- Mandar el **estado actual** y no el cambio hace que reenviar sea inocuo y que una fila que cambió cinco veces sin
+  internet suba una sola vez.
+- Una tabla nueva viaja sola. Una prueba automática exige que cada entidad del modelo esté clasificada («viaja» o «no
+  viaja»), como ya se hace con `LoQueLlevaLaCopia`: quien agregue una tabla tiene que decidirlo o la suite no pasa.
+
+**No viajan:** las colas y marcas locales (`Secuencias`, `EnviosAEleventa` y lo demás del puente, `MensajesTelegram`,
+`Avisos`, `Busquedas`) y lo de Telegram.
+
+**No viajan nunca, por seguridad o privacidad (por revisar):**
+
+| Qué | Por qué |
+|---|---|
+| El PIN de los usuarios (su huella) y los intentos fallidos | Un secreto no sale de la tienda mientras el central no lo necesite; en la 6.2 se decide cómo bajan los usuarios |
+| La huella de la llave de cada caja | Igual |
+| La miniatura de los trabajos de impresión | Es la imagen del documento de un cliente |
+| El código de conexión de Control Print y cualquier token | Secretos |
+| Las fotos de los productos | Pesan y no hacen falta para ver ventas y cortes; se revisa en la 6.3 |
+
+### 3. La bandeja la llenan disparadores de la base
+
+Una tabla nueva, `PorSubir`, con una fila por cada fila pendiente: tabla, llave y un número de cambio que solo crece.
+La llenan **disparadores de SQLite** (uno por tabla que viaja, para alta, cambio y borrado), que el servicio crea al
+arrancar a partir del modelo, después de migrar.
+
+- **Por qué disparadores y no el guardado de EF:** ven también el SQL directo (hallazgo 3), escriben en la misma
+  transacción que el dato (no puede haber venta cobrada sin su marca) y no obligan a tocar ningún `Registro*`.
+- **Si la fila ya estaba pendiente,** solo se le sube el número: la bandeja no crece con los cambios repetidos.
+- **Cuidados:** una migración que rehace una tabla se lleva sus disparadores, así que se recrean en cada arranque y una
+  prueba compara los que hay contra el modelo. Una importación grande marca muchas filas; solo es trabajo de subida.
+- **Hay que medirlo antes de encenderlo:** el cobro tiene meta de 500 ms y escanear, de 100 ms. Se mide con el
+  simulador de cajas, con y sin disparadores, en el día pico. Si el costo se nota, el plan B es marcar desde
+  `SaveChanges` más marcas a mano en las cinco escrituras directas.
+- Apagada por omisión: sin central configurado no hay disparadores ni bandeja.
+
+### 4. El envío
+
+Un trabajador en el servicio de la principal, calcado del que manda a eleventa:
+
+1. Toma lo pendiente en orden de número de cambio, por lotes (unas 500 filas, comprimidas).
+2. Lee cada fila como está y arma el lote con: sucursal, época, de qué número a qué número, versión del protocolo y
+   versión de la estructura de la base.
+3. El central lo aplica en una sola transacción y contesta hasta qué número tiene. Solo entonces la principal borra
+   esas marcas (si la fila volvió a cambiar mientras tanto, su número ya es mayor y se queda).
+4. **Sin red:** espera y reintenta sola, con pausas que crecen hasta unos minutos. Nunca se rinde y nunca avisa en la
+   caja: no es asunto del cajero.
+5. **Rechazo del central** (no de la red): el lote va a cuarentena allá, el envío de esa sucursal se detiene y se ve en
+   el estado. No se salta lotes: el orden importa.
+
+Se despierta al haber algo nuevo; con internet, una venta está en el central en segundos.
+
+**Época.** Cada base lleva un identificador de época. Si la tienda restaura un respaldo viejo, sus números de cambio
+retroceden: el central lo nota (le llega un número menor al que ya confirmó), aparta la réplica que tenía y la tienda
+sube todo otra vez con época nueva. Nada se mezcla ni se pisa en silencio. Mudar la base a otra PC conserva la época.
+
+**Versiones distintas.** El central se actualiza primero. Si una tienda llega con una estructura más nueva que la del
+central, el central contesta «todavía no» y la tienda guarda lo suyo hasta que el central se actualice; no se pierde
+nada. Una columna que el central no conoce nunca se descarta callada.
+
+**Primera subida.** Al enlazar, se marca todo y sube por el mismo camino. Con un año de ventas son cientos de miles de
+filas: hay que medir cuánto tarda con la base ficticia. Si pasa de un par de horas, el plan B es sembrar la réplica con
+un respaldo y subir solo lo posterior. El historial importado de eleventa sube al final y no detiene lo del día.
+
+### 5. La réplica en el central
+
+- Se escribe **sin** pasar por las reglas del `PosDbContext` (hallazgo 4): un aplicador propio pone la fila tal cual,
+  con su versión y sus fechas de origen, sin historial, sin avisos y sin revisar solo-agregar.
+- Las referencias entre filas se comprueban al cerrar cada lote, no fila por fila, para no depender del orden dentro
+  del lote.
+- La réplica es de solo lectura para todo lo demás. Nadie la edita: si algo está mal, se corrige en la tienda y sube.
+- Su estructura la migra el central con las mismas migraciones del POS.
+
+### 6. El cuadre diario
+
+Dos comprobaciones, las dos automáticas:
+
+- **Que la réplica es igual al original.** La tienda manda, al cerrar el día y cada cierto tiempo, un resumen por
+  tabla: cuántas filas y una suma de comprobación. El central calcula lo mismo sobre la réplica. Si una tabla no
+  coincide, la tienda vuelve a marcar esa tabla y sube de nuevo; si tras eso sigue sin coincidir, queda como
+  **diferencia** visible y avisa.
+- **Que el día cuadra como negocio.** Sobre la réplica corre el mismo cálculo del corte del día que usa la tienda;
+  ventas, cobros, movimientos y cortes deben dar lo mismo que allá. Esto es lo que después enseña el panel.
+
+El cuadre es también la red de seguridad de los disparadores: lo que se les escapara, aparece aquí.
+
+### 7. Identidad y llaves
+
+- **Esta instalación sabe qué sucursal es.** Hoy no existe ese dato: unos 10 lugares del servicio toman «la primera
+  sucursal». Se guarda en la base (una fila única: sucursal de esta instalación y época) y esos lugares la usan. El más
+  serio es la lectura de eleventa (`SincronizacionEleventa.cs:127`).
+- **Enlazar una sucursal.** En el central se genera un código de un solo uso (en la 6.1, con un comando; en la 6.3,
+  desde el panel). En la principal, Configuración pide la dirección del central y ese código, con permiso de dueño. El
+  central devuelve la llave de la sucursal una sola vez; se guarda como la llave del servicio (cifrada por Windows,
+  fuera de los respaldos) y el central guarda solo su huella. La llave nunca va a un archivo de texto, a la línea de
+  órdenes ni a un registro.
+- Cada petición lleva la llave; el central solo deja a cada sucursal escribir en su réplica.
+- **Sin confianza local en el central.** En modo central no existe el paso sin llave desde la misma PC, ni la página de
+  la caja. Así el «hueco del proxy» de la lista vieja no llega a existir allá.
+
+### 8. Por dónde viaja (por revisar)
+
+Por NetBird, como el panel: el central no abre ningún puerto a internet y solo escucha en su dirección de la red
+privada. NetBird ya cifra el tramo.
+
+- **Lo que implica:** NetBird instalado en la caja principal de cada sucursal. Es instalar algo en una PC de la tienda:
+  necesita el visto bueno del dueño y se hace en fin de semana.
+- **Si NetBird se cae** (tiene mantenimientos semanales), la subida espera y se pone al día sola.
+- **Más adelante,** si se quiere que la subida no dependa de NetBird, el central se expone por HTTPS con Caddy; no
+  cambia nada del protocolo.
+
+### 9. El modo central
+
+El mismo programa del servicio, con `Modo: Central` en su configuración. Arranca solo lo suyo: recibir, las réplicas,
+el cuadre y el latido. No arranca la venta, el puente de eleventa, Telegram, la vigilancia de impresoras, el
+descubrimiento en la red ni Control Print.
+
+Para que corra en la nube (Linux, ARM de 64 bits):
+
+- **Carpeta de datos:** fuera de Windows, `/var/lib/papeleriapos` por omisión. Hoy cae en `/usr/share` y no arranca.
+- **Publicación** `linux-arm64` en el flujo del instalador, además de la de Windows.
+- **Lo nativo:** el servicio arrastra SkiaSharp (logo, fotos) y el quitafondos con su modelo de 26 MB. El central de la
+  6.1 no usa ninguno: se dejan fuera de su publicación o se comprueba que traen su parte para ARM. Por verificar.
+- **Restaurar** hoy reinicia el servicio «a la Windows»; en el central la restauración es otra (abajo).
+- Un guion de instalación en el repositorio (`instalacion/central/`): usuario sin privilegios, servicio del sistema que
+  se levanta solo, cortafuegos, NetBird, Litestream y el latido. Sin ningún secreto dentro: los pide al correrlo.
+
+### 10. Respaldo y vigilancia del central
+
+- **Litestream** copia de continuo `central.db` y cada réplica a Backblaze B2. El servidor es desechable.
+- **Restaurar el central** = máquina nueva, guion, bajar de B2. Y si B2 también fallara, cada tienda puede volver a
+  subir todo: las réplicas se reconstruyen desde su origen.
+- **Healthchecks.io:** el central reporta su latido, y por cada sucursal reporta «la última vez que supe de ella».
+  Avisa por correo si el central calla o si una principal no sube en horario.
+
+### 11. Lo que se ve en la tienda
+
+Una sola tarjeta en Configuración, «Central»: enlazada o no, cuánto falta por subir, cuándo fue la última subida y, si
+la hay, la diferencia del último cuadre. Toda con teclado. Nada en la pantalla de venta.
+
+## Arreglos previos: lo que de verdad hace falta antes
+
+Revisada la lista vieja contra el código de hoy:
+
+| Arreglo | Estado hoy | Cuándo |
+|---|---|---|
+| Identidad fija de la instalación; quitar «primera sucursal» (unos 10 lugares del servicio) | No existe | **Antes de la 6.1** |
+| Carpeta de datos en Linux, publicación ARM, servicio del sistema | No existe | **Antes de la 6.1** |
+| Guardar filas recibidas sin efectos (avisos, historial, versión) | No existe; lo resuelve el aplicador de la réplica | **En la 6.1** |
+| Hueco de confianza local frente a un proxy | Acotado en la tienda; en el central no aplica | **En la 6.1** (modo central) |
+| Clave «M» repetida en las dos sucursales | Sigue | 6.2 (con réplicas separadas no choca) |
+| Llaves únicas que chocan (usuario, código, marca, sinónimo, permisos por defecto) | Siguen | 6.2 |
+| Prefijo de sucursal en los códigos internos | No hay | 6.2 |
+| Borrados sin rastro | Ya dejan rastro, salvo ligas con proveedor | 6.2, lo que falta |
+| Autor y sucursal de origen en el historial de precios | Tiene versión; falta autor | 6.2 |
+| Intentos de PIN fuera de la fila del usuario | Ya no suben versión; siguen en la fila | 6.2 |
+| Un usuario de otra sucursal puede entrar y autorizar | Sigue | 6.2 (solo importa con usuarios compartidos) |
+| Las dos trampas del precio por sucursal | Confirmadas; ningún código crea aún un precio por sucursal | 6.2, con pruebas antes |
+| Días de descanso | No existen (solo hora de apertura y cierre) | Cuando haga falta; no toca la sincronización |
+
+## Pasos (cada uno, un PR chico)
+
+1. **Identidad de la instalación** y quitar los supuestos de «primera sucursal».
+2. **Linux:** carpeta de datos, publicación ARM en el flujo, arranque en modo central vacío. La suite ya corre en Linux.
+3. **La bandeja:** `PorSubir`, los disparadores y la clasificación de tablas, apagada. Medir su costo con el simulador.
+4. **El central recibe:** `central.db`, enlace de sucursal, réplica, aplicador, cuarentena, época y versiones.
+5. **La tienda manda:** el trabajador de subida y la tarjeta «Central» en Configuración.
+6. **El cuadre** y la resubida de lo que no coincida.
+7. **El simulador con central:** dos sucursales simuladas y las [fallas a provocar](../prueba-sucursales-linux.md#fallas-a-provocar)
+   (central apagado, tienda sin internet un día, corte a media subida, reenvío repetido, respaldo viejo restaurado).
+8. **El servidor de verdad:** guion, Oracle, NetBird, Litestream, Healthchecks y una restauración completa ensayada.
+9. **Encender en la matriz,** un fin de semana, con el dueño.
+
+Los pasos 1 a 7 no necesitan ninguna cuenta ni tocar la tienda. Para el 8 el dueño crea las cuentas (Oracle con su
+tarjeta, NetBird, Backblaze, Healthchecks); se le da la guía cuando toque.
+
+## Cómo se sabe que salió bien
+
+- Ninguna fila perdida ni duplicada: el cuadre de cada día en cero diferencias durante el ensayo.
+- Una venta llega al central en menos de 2 minutos con internet; tras 8 horas sin conexión se pone al día en menos de
+  2 minutos, y tras 3 días en menos de 5.
+- El cobro y el escaneo no se hacen más lentos de forma medible con la bandeja encendida.
+- Con el central apagado una noche entera, la tienda vende igual y al volver sube sola.
+- El central reconstruido desde cero (máquina nueva más B2) en menos de 30 minutos.
+
+## Fuera de la 6.1
+
+Bajar catálogo, precios, usuarios o actualizaciones (6.2); el panel (6.3); traspasos en línea y compras repartidas
+(6.4); la sucursal 2, que sigue con eleventa: mientras tanto la segunda sucursal del ensayo es simulada.
+
+## Respuestas del dueño (2026-11-30)
+
+- Hay tarjeta para Oracle. El panel empieza solo por NetBird y se prueba.
+- El encargado y sus permisos, y la fecha, cajas y horario de la sucursal 2, no se deciden ahora: son configuración.
+- Cambia precios de su sucursal quien tenga el permiso. La mercancía se recibe donde esté autorizado.
+- No se devuelve en una sucursal lo comprado en la otra.
+- La prueba en una máquina propia con Linux no hace falta: se ensaya directo en Oracle, con datos ficticios.
+
+## Por revisar con el dueño
+
+1. Una réplica por sucursal en vez de una sola base (decisión 1).
+2. Lo que no sube nunca: PIN, miniaturas de documentos de clientes, fotos de productos (decisión 2).
+3. Instalar NetBird en la caja principal para que la subida viaje por ahí (decisión 8).
