@@ -71,7 +71,12 @@ columna; si la fila ya no existe, sube «se borró». El central la pone o la qu
 | El PIN de los usuarios (su huella) y los intentos fallidos | Un secreto no sale de la tienda mientras el central no lo necesite; en la 6.2 se decide cómo bajan los usuarios |
 | La huella de la llave de cada caja | Igual |
 | La miniatura de los trabajos de impresión | Es la imagen del documento de un cliente |
+| El nombre del documento de cada impresión (también el del historial de Control Print) | Puede decir de quién es o qué es. En su lugar sube «Impresión 1», «Impresión 2»…, numeradas en el orden del día (dueño, 2026-11-30) |
 | El código de conexión de Control Print y cualquier token | Secretos |
+
+**De cada impresión sube todo lo demás** (dueño, 2026-11-30): si está cobrada o no, la hora, las hojas y caras, la tinta
+de cada una y lo que se cobró. Solo cambia el nombre. El número es estable: la misma impresión lleva siempre el mismo,
+aunque vuelva a subir. El nombre verdadero se queda en la tienda.
 
 **Las fotos de los productos sí viajan,** como cualquier otra fila (dueño, 2026-11-30). Ya se guardan chicas dentro de
 la base (un JPEG de unos 15 KB por producto) y en esta fase solo las tienen los productos de temporada, unas 100: es
@@ -269,5 +274,6 @@ Bajar catálogo, precios, usuarios o actualizaciones (6.2); el panel (6.3); tras
    uno de su eleventa), quién manda sobre el catálogo mientras eleventa siga en uso, y las llaves que chocan.
 2. **No suben nunca** el PIN ni las miniaturas de documentos de clientes (decisión 2): «no hace falta tenerlos arriba».
    Las fotos de productos sí suben.
+   Tampoco el nombre del documento de cada impresión: sube como «Impresión 1, 2, 3…», con todo lo demás de la impresión.
 3. **NetBird en la caja principal** (decisión 8): sí; se puede instalar en cualquier momento, en la matriz y en la
    sucursal 2.
