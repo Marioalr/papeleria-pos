@@ -183,8 +183,8 @@ public sealed class ConfiguracionDeLaPcTests : IDisposable
         static IConfiguration Con(params (string Clave, string Valor)[] valores) =>
             new ConfigurationBuilder().AddInMemoryCollection(valores.Select(v => KeyValuePair.Create(v.Clave, (string?)v.Valor))).Build();
 
-        Assert.Equal(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "PapeleriaPos", "servicio.json"),
-            RutasServicio.ConfiguracionDeLaPc(Con()));
+        // En la carpeta de datos: ProgramData en Windows, /var/lib/papeleriapos fuera de él (ModoCentralTests).
+        Assert.Equal(Path.Combine(RutasServicio.CarpetaDeDatosPorOmision, "servicio.json"), RutasServicio.ConfiguracionDeLaPc(Con()));
         Assert.Null(RutasServicio.ConfiguracionDeLaPc(Con(("Prueba:Activa", "true"))));
         Assert.Null(RutasServicio.ConfiguracionDeLaPc(Con(("Prueba:Activa", "true"), ("ConfiguracionDeLaPc", "/otra/servicio.json"))));
         Assert.Equal("/otra/servicio.json", RutasServicio.ConfiguracionDeLaPc(Con(("ConfiguracionDeLaPc", "/otra/servicio.json"))));

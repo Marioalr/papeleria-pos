@@ -5,7 +5,8 @@
 > - el papel de la lista de la Configuración, como en F2;
 > - la herramienta `diagnosticar-driver`.
 >
-> El póster sigue sin leerse: falta medirlo en la tienda con la herramienta. [Lo que ya está](#lo-que-ya-está-2026-11-29).
+> **El póster ya se lee (2026-11-30):** se midió en la tienda con la herramienta. Se cotiza y se cobra al imprimir, cada página en sus hojas.
+> [El póster, medido](#el-póster-medido-2026-11-30) · [Lo que ya está](#lo-que-ya-está-2026-11-29).
 >
 > **Estudio del 2026-11-29, para revisar con el dueño.** Él pidió estudiar si «Cotizar» puede usar el cuadro de configuración del propio
 > driver de Epson (las «Preferencias de impresión»). Ahí hay funciones que también habría que cotizar, como una impresión en 9 hojas o en
@@ -110,6 +111,40 @@ otro.
   - lo que regresa (DEVMODE y PrintTicket) va a una carpeta con resumen.md: qué campos públicos, qué bytes privados y qué renglones del
     PrintTicket cambiaron contra lo de la cola.
 - **Lo que falta:**
-  - correr la medición en la tienda;
-  - con lo que salga, leer el póster: cotizarlo (cada página en 2, 4, 9 o 16 hojas) y cobrarlo al imprimir;
+  - ~~correr la medición en la tienda~~ (2026-11-30);
+  - ~~con lo que salga, leer el póster: cotizarlo y cobrarlo al imprimir~~ (2026-11-30, abajo);
   - más adelante, «Imprimir lo cotizado».
+
+## El póster, medido (2026-11-30)
+
+El dueño corrió `diagnosticar-driver` en la WF-6590 (16 opciones) e imprimió un póster 2×2 en B/N. El dueño: «no solo en cotizar, si no
+estoy mal imprimir tampoco lo registraba».
+
+**Lo que se vio:**
+
+- Ni el PrintTicket ni la parte pública del DEVMODE dicen póster. El PrintTicket lo da como «1 página por hoja», y el spool trae una página.
+- Solo lo dice la parte privada de Epson (3,704 bytes; lleva su tamaño al principio y «EPSON WF-6590 Series» en 0x3C):
+
+  | Byte (privado) | Qué es | Valores |
+  |---|---|---|
+  | 0x0509, parte baja | Diseño | 0 normal · 1 varias por hoja · 4 póster. La doble cara prende la parte alta (0x30) |
+  | 0x0528–0x0529, con signo | Tamaño del póster | −1 2×2 (4 hojas) · −2 3×3 (9) · −3 4×4 (16) · −4 2×1 (2) |
+  | 0x0524 | Páginas por hoja | 2 o 4 (esto sí lo dice el PrintTicket) |
+  | 0x007C | Calidad | 1 borrador · 2 normal · 3 alta · 4 la más alta |
+
+- Lo demás sale en lo público: doble cara (`dmDuplex`) y cartulina (`dmMediaType` 387).
+- El póster 2×2 impreso movió **+4** un contador privado de Epson (`1.3.6.1.4.1.1248.1.2.2.23.1.1.4.1.3`). El contador de caras que lee
+  el módulo no se había movido a los 31 segundos: la toma fue corta.
+
+**Lo que se hizo:**
+
+- `DevModeDelDriver.HojasDelPoster` lee esos dos bytes, y solo del driver de la WF-6590. Con otro modelo, sin medir, regresa 1 y se
+  cobra como antes.
+- **Al imprimir:** el agente lo manda (`HojasDelPoster` en los ajustes; una caja de antes no lo manda y vale 1). Cada página cuenta
+  como tantas caras y hojas como su póster, cada una con la tinta medida de su página (la imagen crece a la hoja). Con póster no cuentan
+  las páginas por hoja. F2 dice «Póster 2×2: cada página sale en 4 hojas.».
+- **Al cotizar:** se toma del cuadro del driver, y «Póster» se puede elegir a mano (No, 2×1, 2×2, 3×3, 4×4). Póster y páginas por hoja
+  se excluyen.
+- **Lo cotizado contra lo impreso:** ahora se comparan las caras cotizadas. Antes se sacaban de las páginas por hoja, y un póster nunca
+  salía «igual».
+- **Sin medir todavía:** cuánto se enciman las orillas (márgenes o líneas de corte). Hoy cada hoja lleva la tinta completa de su página.
