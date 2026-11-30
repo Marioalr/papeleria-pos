@@ -50,7 +50,10 @@ public static class DevModeDelDriver
     /// </summary>
     public static int HojasDelPoster(byte[]? dm)
     {
-        if (dm is null || Privada(dm) is not { Length: >= PosterTamano + 2 } privada
+        // El tamaño de la parte privada y la versión del driver, los que se midieron (revisión del PR #264): con otro driver (una
+        // actualización de Epson), sin leer hasta volver a medir con diagnosticar-driver.
+        if (dm is null || dm.Length < DriverVersion + 2 || BinaryPrimitives.ReadUInt16LittleEndian(dm.AsSpan(DriverVersion)) != VersionMedida
+            || Privada(dm) is not { Length: TamanoMedido } privada
             || BinaryPrimitives.ReadInt32LittleEndian(privada) != privada.Length
             || !Encoding.Unicode.GetString(privada, ModeloEpson, ModeloWf6590.Length * 2).Equals(ModeloWf6590, StringComparison.Ordinal)
             || (privada[Diseno] & 0x0F) != DisenoPoster)
@@ -75,8 +78,33 @@ public static class DevModeDelDriver
         _ => null,
     };
 
-    // La parte privada del driver de la WF-6590 (medida el 2026-11-30).
-    private const int ModeloEpson = 0x3C, Diseno = 0x0509, DisenoPoster = 4, PosterTamano = 0x0528;
+    /// <summary>
+    /// El mismo DEVMODE sin el póster (revisión del PR #264): Cotizar recuerda lo último elegido en el cuadro de cada cola, y el siguiente PDF
+    /// abría con el póster puesto. Lo demás (calidad, papel) se queda. Sin póster, el mismo.
+    /// </summary>
+    public static byte[] SinPoster(byte[] dm)
+    {
+        if (HojasDelPoster(dm) == 1 || LeerPublico(dm) is not { } p)
+            return dm;
+        var copia = (byte[])dm.Clone();
+        var privada = copia.AsSpan(p.TamanoPublico, p.TamanoPrivado);
+        privada[Diseno] = (byte)(privada[Diseno] & 0xF0);
+        BinaryPrimitives.WriteInt16LittleEndian(privada[PosterTamano..], 0);
+        return copia;
+    }
+
+    /// <summary>
+    /// Las páginas del documento con póster (revisión del PR #264): si el spool no da sus páginas y lo impreso cuenta hojas, serían las hojas,
+    /// y se multiplicarían otra vez por el póster. Sin póster, como siempre: lo más de las dos.
+    /// </summary>
+    public static int PaginasDelDocumento(int totalDelSpool, int impresas, int hojasDelPoster) =>
+        hojasDelPoster <= 1 ? Math.Max(totalDelSpool, impresas)
+            : totalDelSpool > 0 ? totalDelSpool
+            : Math.Max(1, (impresas + hojasDelPoster - 1) / hojasDelPoster);
+
+    // La parte privada del driver de la WF-6590 (medida el 2026-11-30): versión 0x0200, 3704 bytes.
+    private const int ModeloEpson = 0x3C, Diseno = 0x0509, DisenoPoster = 4, PosterTamano = 0x0528, DriverVersion = 66, TamanoMedido = 3704;
+    private const ushort VersionMedida = 0x0200;
     private const string ModeloWf6590 = "EPSON WF-6590";
 
     /// <summary>

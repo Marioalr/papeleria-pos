@@ -2067,6 +2067,22 @@ este commit o posterior:
    cobra 4 hojas. Si se cotizó así, se liga a lo cotizado.
 3. Espera a que la verificación de hojas pase (unos minutos): la tarjeta no debe marcar caras de más.
 
+**La revisión del PR #264, para el fin de semana** (en la cola de la WF-6590; anota qué cobra F2 y qué cuenta la impresora en cada una):
+
+1. Cotizar un póster 2×2 de una página: «4 caras en 4 hojas».
+2. Imprimirlo desde Edge o Acrobat, y otra vez desde Word: las dos cobran 4 hojas y la nota dice «Póster 2×2».
+3. Repetir con 2×1, 3×3 y 4×4, y uno con 2 copias (2×2 × 2 = 8 hojas).
+4. Póster con doble cara marcada: ¿salen las hojas a una cara? El POS cobra una cara por hoja; si salen a dos, avísame.
+5. Un documento de 2 páginas en póster 2×2: 8 hojas.
+6. Con el póster puesto en el cuadro, imprimir algo normal después (sin póster): que no se cobre como póster. En Cotizar, el siguiente PDF
+   abre sin póster.
+7. Póster desde otra caja (la caja 2) y en la L5590: en la L5590 no se lee (Cotizar avisa «solo se midió en la WF-6590»); anota cuántas
+   hojas cobra.
+8. Mirar las orillas de cada pedazo: si se enciman o hay líneas o márgenes de corte (no se cobra tinta de más por eso).
+9. Si en el driver se quita algún pedazo del póster, la verificación dirá que faltaron caras: la nota lo explica.
+10. Correr `diagnosticar-driver` en cada caja con la cola de la WF-6590 y traer las carpetas: si el driver de alguna es otra versión (no la
+    0x0200) o su parte privada no mide 3,704 bytes, el póster no se lee ahí hasta medirlo.
+
 ## Marcar impresiones como servicio (2026-11-28)
 
 Solo para medir: se siguen cobrando en «Impresiones» ([propuesta](propuestas/servicios-en-las-impresiones.md)).

@@ -26,10 +26,12 @@ public sealed class PosterDelDriverTests : IAsyncLifetime
     /// Un DEVMODE como el de la WF-6590 de la tienda: 220 bytes públicos y 3704 privados, con su tamaño al principio y el modelo en 0x3C; el
     /// diseño en 0x0509 y el tamaño del póster en 0x0528 (los bytes que cambiaron en la medición).
     /// </summary>
-    private static byte[] DevMode(byte diseno = 0, short poster = 0, string modelo = "EPSON WF-6590 Series", int privado = 3704)
+    private static byte[] DevMode(byte diseno = 0, short poster = 0, string modelo = "EPSON WF-6590 Series", int privado = 3704,
+        ushort version = 0x0200)
     {
         var dm = new byte[220 + privado];
         Encoding.Unicode.GetBytes("Impresora").CopyTo(dm, 0);
+        BinaryPrimitives.WriteUInt16LittleEndian(dm.AsSpan(66), version);
         BinaryPrimitives.WriteUInt16LittleEndian(dm.AsSpan(68), 220);
         BinaryPrimitives.WriteUInt16LittleEndian(dm.AsSpan(70), (ushort)privado);
         var p = dm.AsSpan(220);
@@ -60,6 +62,9 @@ public sealed class PosterDelDriverTests : IAsyncLifetime
     {
         Assert.Equal(1, DevModeDelDriver.HojasDelPoster(DevMode(4, -1, modelo: "EPSON L3250 Series")));
         Assert.Equal(1, DevModeDelDriver.HojasDelPoster(DevMode(4, -1, privado: 16)));
+        // Otro tamaño de la parte privada u otra versión del driver (una actualización de Epson): sin leer hasta medirlo otra vez.
+        Assert.Equal(1, DevModeDelDriver.HojasDelPoster(DevMode(4, -1, privado: 3800)));
+        Assert.Equal(1, DevModeDelDriver.HojasDelPoster(DevMode(4, -1, version: 0x0300)));
         Assert.Equal(1, DevModeDelDriver.HojasDelPoster(null));
         Assert.Equal(1, DevModeDelDriver.HojasDelPoster(new byte[100]));
         Assert.Equal(("2×2", (string?)null), (DevModeDelDriver.NombreDelPoster(4), DevModeDelDriver.NombreDelPoster(1)));
@@ -144,6 +149,64 @@ public sealed class PosterDelDriverTests : IAsyncLifetime
         Assert.Equal((4, cartel.Id, true), cotizaciones.Single(c => c.Documento == "Cartel.pdf") is var c1 ? (c1.Caras, c1.TrabajoId, c1.MismosAjustes)
             : default);
         Assert.Equal((volante.Id, false), cotizaciones.Single(c => c.Documento == "Volante.pdf") is var c2 ? (c2.TrabajoId, c2.MismosAjustes) : default);
+    }
+
+    /// <summary>Lo que recuerda el cuadro del driver va sin el póster (revisión del PR #264): el siguiente PDF no abre con él. Lo demás igual.</summary>
+    [Fact]
+    public void Lo_que_se_recuerda_del_cuadro_va_sin_el_poster()
+    {
+        var con = DevMode(0x34, -2);
+        con[220 + 0x100] = 7; // otra opción cualquiera
+        var sin = DevModeDelDriver.SinPoster(con);
+        Assert.Equal(9, DevModeDelDriver.HojasDelPoster(con));
+        Assert.Equal(1, DevModeDelDriver.HojasDelPoster(sin));
+        Assert.Equal((0x30, 7), (sin[220 + 0x0509], sin[220 + 0x100]));
+        var normal = DevMode();
+        Assert.Same(normal, DevModeDelDriver.SinPoster(normal));
+    }
+
+    /// <summary>Con póster, las páginas del documento son las del spool; si no las da, las impresas entre las hojas de cada una (revisión del PR #264).</summary>
+    [Theory]
+    [InlineData(1, 4, 4, 1)]
+    [InlineData(0, 4, 4, 1)]
+    [InlineData(0, 8, 4, 2)]
+    [InlineData(0, 0, 9, 1)]
+    [InlineData(2, 5, 1, 5)]
+    [InlineData(3, 0, 1, 3)]
+    public void Las_paginas_del_documento_con_poster(int total, int impresas, int poster, int paginas) =>
+        Assert.Equal(paginas, DevModeDelDriver.PaginasDelDocumento(total, impresas, poster));
+
+    /// <summary>Póster y doble cara: a una cara (cada hoja es un pedazo del cartel; revisión del PR #264). En B/N, la tinta es el gris por hoja.</summary>
+    [Fact]
+    public void Con_doble_cara_va_a_una_cara_y_en_BN_lleva_su_gris()
+    {
+        var cfg = Costos(ScalingMode.ByJobCost);
+        JobAnalysis Con(bool duplex, bool color, int poster) => new(new JobSettings { PosterSheets = poster, Duplex = duplex, Color = color },
+            [Foto], AnalysisLevel.Measured, null, null, TimeSpan.Zero);
+        var duplex = CostCalculator.Calculate(Con(duplex: true, color: true, poster: 4), cfg);
+        Assert.Equal((4, 4), (duplex.Sides, duplex.Sheets));
+        var bn = CostCalculator.Calculate(Con(duplex: false, color: false, poster: 4), cfg);
+        var unaBn = CostCalculator.Calculate(Con(duplex: false, color: false, poster: 1), cfg);
+        Assert.Equal((0, 0.0, 4 * unaBn.InkK), (bn.ColorSides, bn.InkC, bn.InkK));
+    }
+
+    /// <summary>Al registrar, solo las hojas que da el driver (2, 4, 9, 16); otra cosa es sin póster (revisión del PR #264). Y con póster, P cobra sus hojas.</summary>
+    [Fact]
+    public async Task Al_registrar_se_acota_y_P_cobra_las_hojas_del_poster()
+    {
+        await using var db = _base.Contexto();
+        var registro = _base.Registro(db);
+        await registro.GuardarCostosAsync(PosDePrueba.Sucursal, Costos(ScalingMode.ByJobCost));
+        var caja = _base.Pos.NuevaCaja("Caja 2");
+        var raro = await registro.RegistrarAsync(Impreso(caja, "Raro.pdf", Ahora, poster: 7));
+        Assert.Equal((1, 1), (raro.Caras, raro.Hojas));
+        Assert.DoesNotContain("Póster", raro.Nota ?? "");
+
+        var cartel = await registro.RegistrarAsync(Impreso(caja, "Cartel grande.pdf", Ahora, poster: 9));
+        Assert.Equal(9, cartel.Hojas);
+        // P recalcula con lo guardado del trabajo: el póster se queda (9 hojas de cartulina a $1).
+        var enCartulina = await registro.CambiarPapelAsync(cartel.Id, new SolicitudPapelImpresion(Guid.Empty, "Carta", "Cartulina"));
+        Assert.Equal((9, 900L), (enCartulina.Hojas, enCartulina.CostoPapelCentavos));
     }
 
     /// <summary>Una caja de antes no manda las hojas del póster: el JSON sin el campo se lee como sin póster.</summary>

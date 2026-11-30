@@ -112,6 +112,11 @@ else
                         <option value="16">4×4 (16 hojas)</option>
                     </select>
                 </label>
+                @if (Poster > 1 && PosterSinMedir)
+                {
+                    @* Revisión del PR #264: el póster solo se midió en la WF-6590. *@
+                    <p id="cotizar-poster-sin-medir" class="nota">El póster solo se midió en la WF-6590: en esta impresora revisa en su driver cuántas hojas salen.</p>
+                }
                 <label class="en-linea opcion"><input type="checkbox" @bind="Duplex" @bind:after="CambioAManoAsync" /> Doble cara</label>
                 @if (_driver?.Hay(Impresora) == true)
                 {
@@ -488,6 +493,8 @@ else
     /// </summary>
     private void PonerLoHabitual(bool documentoConColor = true)
     {
+        // Sin lo habitual también: el póster de antes no se queda (revisión del PR #264).
+        Poster = 1;
         var numero = Impresora ?? _opciones?.ImpresoraDeLaCaja;
         var habitual = _opciones?.Habituales?.FirstOrDefault(h => h.Impresora == numero) ?? _opciones?.Habituales?.FirstOrDefault();
         if (habitual is null)
@@ -653,6 +660,10 @@ else
         }
         StateHasChanged();
     }
+
+    /// <summary>La impresora elegida no es una WF-6590 (la del póster medido).</summary>
+    private bool PosterSinMedir =>
+        _impresoras.FirstOrDefault(i => i.Numero == (Impresora ?? _opciones?.ImpresoraDeLaCaja)) is { } elegida && elegida.Perfil != PerfilImpresora.WF6590;
 
     private string PosterTexto(string antes) =>
         DevModeDelDriver.NombreDelPoster(Poster) is { } p ? $"{antes}póster {p} ({Poster} hojas por página)" : "";

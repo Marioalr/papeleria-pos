@@ -47,7 +47,7 @@ public sealed class OpcionesDelDriverDeWindows(Window ventana, IReadOnlyList<Col
                     return null;
                 // Solo se recuerda uno que cuadra (su tamaño público más el privado caben en lo que regresó; revisión del PR #249).
                 if (DevModeDelDriver.LeerPublico(elegido) is { } p && p.TamanoPublico + p.TamanoPrivado <= elegido.Length)
-                    _ultimo[cola] = elegido;
+                    _ultimo[cola] = DevModeDelDriver.SinPoster(elegido);
                 using var lector = new PrintTicketReader(cola);
                 return new LoDelDriver(lector.Read(elegido), elegido, cola);
             }

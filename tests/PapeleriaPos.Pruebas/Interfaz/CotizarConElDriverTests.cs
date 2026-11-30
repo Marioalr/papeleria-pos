@@ -136,6 +136,12 @@ public sealed class CotizarConElDriverTests(ServicioConVariasImpresoras servicio
         await p.DispararAsync(porHoja, "onchange", new ChangeEventArgs { Value = "4" });
         await p.EsperarAsync(t => t.Contains("1 cara en 1 hoja"), "4 por hoja sin póster");
         Assert.Equal("1", (await p.PorIdAsync("cotizar-poster")).Valor);
+
+        // Y al revés: póster a mano quita las páginas por hoja (PosterAManoAsync).
+        await p.DispararAsync(await p.PorIdAsync("cotizar-poster"), "onchange", new ChangeEventArgs { Value = "9" });
+        await p.EsperarAsync(t => t.Contains("18 caras en 18 hojas"), "3×3 a mano");
+        porHoja = (await p.LeerAsync()).Elementos.First(e => e.Etiqueta == "select" && e.Texto.Contains("4 por hoja"));
+        Assert.Equal("1", porHoja.Valor);
         Assert.Empty(p.Errores);
     }
 
