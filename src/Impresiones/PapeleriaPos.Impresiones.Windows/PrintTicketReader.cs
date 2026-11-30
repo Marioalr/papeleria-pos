@@ -28,14 +28,18 @@ public sealed class PrintTicketReader : IDisposable
             using var converter = new PrintTicketConverter(queueName, PrintTicketConverter.MaxPrintSchemaVersion);
             var ticket = converter.ConvertDevModeToPrintTicket(devMode);
             using var s = ticket.GetXmlStream();
-            return Parse(new StreamReader(s).ReadToEnd(), FromDevMode(devMode));
+            return ConPoster(Parse(new StreamReader(s).ReadToEnd(), FromDevMode(devMode)), devMode);
         }
         catch (Exception ex)
         {
             System.Diagnostics.Trace.TraceWarning($"PrintTicket no disponible para '{queueName}', se usa el DEVMODE público: {ex.Message}");
-            return FromDevMode(devMode);
+            return ConPoster(FromDevMode(devMode), devMode);
         }
     }
+
+    /// <summary>El póster del driver (2026-11-30): solo lo dice su parte privada; con él no hay N por hoja.</summary>
+    public static JobSettings ConPoster(JobSettings s, byte[] devMode) =>
+        DevModeDelDriver.HojasDelPoster(devMode) is > 1 and var hojas ? s with { PosterSheets = hojas, PagesPerSheet = 1 } : s;
 
     /// <summary>Interpreta un PrintTicket XML; los valores ausentes se toman de <paramref name="fallback"/>.</summary>
     public static JobSettings Parse(string xml, JobSettings? fallback = null)

@@ -8,7 +8,7 @@ using PapeleriaPos.Nucleo.Ventas;
 namespace PapeleriaPos.Herramientas;
 
 /// <summary>
-/// Deja una base lista para probar la caja: la "Caja 1" (serie A) en la primera sucursal y, si no hay usuarios,
+/// Deja una base lista para probar la caja: la "Caja 1" (serie A) en la sucursal de esta base y, si no hay usuarios,
 /// tres usuarios de prueba. Solo para bases de prueba (ficticia o copia importada), nunca para la de la tienda.
 /// </summary>
 public static class PreparacionCaja
@@ -29,8 +29,10 @@ public static class PreparacionCaja
     public static async Task<List<string>> PrepararAsync(PosDbContext db, CancellationToken ct = default)
     {
         var hecho = new List<string>();
-        var sucursal = await db.Sucursales.OrderBy(s => s.Clave).FirstOrDefaultAsync(ct)
-            ?? throw new InvalidOperationException("La base no tiene sucursales: primero genera o importa datos.");
+        if (!await db.Sucursales.AnyAsync(ct))
+            throw new InvalidOperationException("La base no tiene sucursales: primero genera o importa datos.");
+        var sucursalId = await IdentidadDeLaInstalacion.SucursalRequeridaAsync(db, ct);
+        var sucursal = await db.Sucursales.SingleAsync(s => s.Id == sucursalId, ct);
 
         if (!await db.Cajas.AnyAsync(c => c.SucursalId == sucursal.Id, ct))
         {

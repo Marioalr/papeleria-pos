@@ -55,6 +55,10 @@ public class PosDbContext(DbContextOptions<PosDbContext> options) : DbContext(op
     public DbSet<CorteConteo> CortesConteo => Set<CorteConteo>();
     public DbSet<ConfiguracionTicket> ConfiguracionesTicket => Set<ConfiguracionTicket>();
     public DbSet<ConfiguracionSucursal> ConfiguracionesSucursal => Set<ConfiguracionSucursal>();
+
+    /// <summary>Quién es esta instalación: una sola fila, con su sucursal y su época (<see cref="IdentidadDeLaInstalacion"/>).</summary>
+    public DbSet<EstaInstalacion> Instalacion => Set<EstaInstalacion>();
+
     /// <summary>De antes de la entrega 1: solo la lee la migración a <see cref="PermisosUsuario"/> (<see cref="MigracionPermisos"/>).</summary>
     public DbSet<ReglaPermiso> ReglasPermiso => Set<ReglaPermiso>();
     public DbSet<PermisoUsuario> PermisosUsuario => Set<PermisoUsuario>();

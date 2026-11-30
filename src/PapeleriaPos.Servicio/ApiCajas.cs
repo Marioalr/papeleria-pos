@@ -60,9 +60,14 @@ public static partial class ApiCajas
             var sucursales = await db.Sucursales.OrderBy(x => x.Nombre).ToListAsync();
             if (sucursales.Count == 0)
                 throw new RechazoConCodigo(TiendaNueva.TerminaEnLaPrincipal, TiendaNueva.CodigoTerminaEnLaPrincipal, StatusCodes.Status409Conflict);
-            await IdentificarPorAparatoAsync(new ServicioControl(db), intentos, http, s.Usuario, s.Pin, sucursales[0].Id);
+            // El permiso y la bitácora, en la sucursal de esta instalación (el servidor central, paso 1), no en la primera. Va primero en
+            // la lista: es la que la caja que se da de alta propone. Primero se identifica a quien llama, aunque la base no diga de qué
+            // sucursal es (con varias y sin la fila, lo que el arranque avisa): entonces el renglón va a la primera por nombre, y la
+            // lista sale sin una primero (revisión del PR #265).
+            var propia = await IdentidadDeLaInstalacion.SucursalAsync(db);
+            await IdentificarPorAparatoAsync(new ServicioControl(db), intentos, http, s.Usuario, s.Pin, propia ?? sucursales[0].Id);
             var cajas = await db.Cajas.Where(c => c.Activa).OrderBy(c => c.Serie).ToListAsync();
-            return sucursales.Select(x => new SucursalAltaDto(x.Id, x.Nombre,
+            return sucursales.OrderByDescending(x => x.Id == propia).Select(x => new SucursalAltaDto(x.Id, x.Nombre,
                 cajas.Where(c => c.SucursalId == x.Id).Select(c => new CajaAltaDto(c.Id, c.Nombre, c.Serie, c.Equipo)).ToList())).ToList();
         });
 

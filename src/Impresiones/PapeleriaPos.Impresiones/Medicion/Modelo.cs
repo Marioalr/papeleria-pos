@@ -21,6 +21,12 @@ public sealed record JobSettings
     public int Copies { get; init; } = 1;
     public int PagesPerSheet { get; init; } = 1;
 
+    /// <summary>
+    /// Con el «Póster» del driver (2026-11-30): las hojas en que sale cada página (2×2 son 4); 1 sin póster. Cada una lleva la tinta de su
+    /// página (la imagen crece al tamaño de la hoja). Ver <see cref="DevModeDelDriver.HojasDelPoster"/>.
+    /// </summary>
+    public int PosterSheets { get; init; } = 1;
+
     /// <summary>Indica si los datos vinieron del PrintTicket (true) o del DEVMODE público (false).</summary>
     public bool FromPrintTicket { get; init; }
 }

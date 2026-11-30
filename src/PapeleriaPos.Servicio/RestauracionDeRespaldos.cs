@@ -363,6 +363,12 @@ public sealed class RestauracionDeRespaldos(
                 if (marcados > 0)
                     log.LogWarning("Lo pendiente del puente con eleventa que regresó con el respaldo ({Marcados}) quedó como «ya se intentó»: antes de "
                         + "mandarlo, descartarlo o dejarlo por revisar se busca en eleventa, por si ya había llegado.", marcados);
+                // Un respaldo regresa la base en el tiempo: otra época, para que el central no mezcle lo de antes con lo de ahora (el
+                // servidor central, paso 1). La mudanza es la misma base en otra PC: conserva la suya. Una sola vez por pedido: se
+                // guarda junto con su renglón de la bitácora (que va con el Id del pedido), y si ese renglón ya está no se cambia otra
+                // vez; así, si no se pudo quitar el pedido, el siguiente arranque no saca otra época (revisión del PR #265).
+                if (DeQuienSeMudo(pedido) is null && !await db.Bitacora.AnyAsync(b => b.Id == pedido.Id, ct))
+                    await IdentidadDeLaInstalacion.NuevaEpocaAsync(db, ct);
                 // La mudanza de la base de otra PC (el instalador, 2026-11-11) dice de quién es, y no que el servicio no arrancaba.
                 await AnotarAsync(db, pedido, (DeQuienSeMudo(pedido) is { } equipo ? $"Se mudó aquí la base de {equipo} (respaldo {pedido.Archivo})"
                     : pedido.PorElScript ? $"Con restaurar.ps1 (el servicio no arrancaba) se restauró {Descripcion(pedido)}"
@@ -794,20 +800,21 @@ public sealed class RestauracionDeRespaldos(
 
     /// <summary>
     /// A la bitácora de la base que quedó, una vez (con el Id del pedido): con quien lo pidió y su caja si están en esa base (un
-    /// respaldo de antes de darlos de alta no los tiene). Lo de restaurar.ps1 no trae sucursal: va a la primera (la tienda tiene
-    /// una); lo de una mudanza tampoco (nadie de esta base la pidió). Sin sucursal, solo queda en el registro.
+    /// respaldo de antes de darlos de alta no los tiene). Lo de restaurar.ps1 no trae sucursal: va a la de esta instalación
+    /// (<see cref="IdentidadDeLaInstalacion"/>); lo de una mudanza tampoco (nadie de esta base la pidió), ni un respaldo sin la sucursal de quien
+    /// lo pidió. Sin sucursal, solo queda en el registro. Guarda en el mismo paso lo que ya estaba cambiado (la época nueva).
     /// </summary>
     private async Task AnotarAsync(PosDbContext db, PedidoDeRestauracion pedido, string detalle, CancellationToken ct)
     {
         if (await db.Bitacora.AnyAsync(b => b.Id == pedido.Id, ct))
             return;
-        var sinQuienLoPidiera = pedido.PorElScript || DeQuienSeMudo(pedido) is not null;
+        // La sucursal de quien lo pidió; si el respaldo no la tiene (o lo pidió el script o la mudanza), la de esta instalación.
         var sucursal = await db.Sucursales.AnyAsync(s => s.Id == pedido.SucursalId, ct) ? pedido.SucursalId
-            : sinQuienLoPidiera ? await db.Sucursales.OrderBy(s => s.Nombre).Select(s => (Guid?)s.Id).FirstOrDefaultAsync(ct)
-            : null;
+            : await IdentidadDeLaInstalacion.SucursalAsync(db, ct);
         if (sucursal is not { } sucursalId)
         {
-            log.LogWarning("La base no tiene la sucursal de quien pidió restaurar: no se anota en la bitácora. {Detalle}", detalle);
+            log.LogWarning("La base no dice de qué sucursal es: no se anota en la bitácora. {Detalle}", detalle);
+            await db.SaveChangesAsync(ct);
             return;
         }
         var usuario = await db.Usuarios.AnyAsync(u => u.Id == pedido.UsuarioId, ct) ? pedido.UsuarioId : (Guid?)null;

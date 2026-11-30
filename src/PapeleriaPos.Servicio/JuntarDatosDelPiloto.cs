@@ -130,7 +130,7 @@ public static class JuntarDatosDelPiloto
     public static bool EsLaBaseEnUso(string ruta)
     {
         var completa = Path.GetFullPath(ruta);
-        var enUso = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "PapeleriaPos", "pos.db");
+        var enUso = Path.Combine(RutasServicio.CarpetaDeDatosPorOmision, "pos.db");
         return string.Equals(completa, Path.GetFullPath(enUso), OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)
                || File.Exists(completa + ".en-uso");
     }

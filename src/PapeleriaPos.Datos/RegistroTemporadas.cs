@@ -26,11 +26,16 @@ namespace PapeleriaPos.Datos;
 /// </list>
 /// En el piloto con eleventa (<paramref name="lecturaDeEleventa"/>), los precios de lo de eleventa se cambian allá y llegan
 /// con su lectura (aquí solo se confirman como están), y lo que sobró no se cuenta aquí: el inventario se lleva en eleventa.
-/// El resumen sí: lo que bajó la existencia con la lectura de eleventa cuenta como vendido en la caja principal.
+/// El resumen sí: lo que bajó la existencia con la lectura de eleventa cuenta como vendido en la caja principal. Lo de los precios
+/// es el candado del catálogo (<paramref name="catalogoDeEleventa"/>, que sin decirlo es el mismo): se suelta cuando el POS manda
+/// en el catálogo; lo de contar sigue con la lectura.
 /// </summary>
 /// <param name="reloj">La hora de la tienda para saber qué temporada sigue (la del servicio; las pruebas la fijan). Sin él, la de la base.</param>
-public sealed class RegistroTemporadas(PosDbContext db, bool lecturaDeEleventa = false, TimeProvider? reloj = null)
+public sealed class RegistroTemporadas(PosDbContext db, bool lecturaDeEleventa = false, TimeProvider? reloj = null, bool? catalogoDeEleventa = null)
 {
+    /// <summary>El candado del catálogo: los precios de lo de eleventa no se cambian aquí.</summary>
+    private bool CatalogoDeEleventa => catalogoDeEleventa ?? lecturaDeEleventa;
+
     /// <summary>
     /// Como anota sus ajustes la lectura de eleventa en el kardex (SincronizacionEleventa.Documento, en el puente, que Datos no
     /// conoce; una prueba revisa que sean el mismo): en el piloto, lo que baja con ella es lo que vendió la caja principal.
@@ -106,7 +111,7 @@ public sealed class RegistroTemporadas(PosDbContext db, bool lecturaDeEleventa =
         var variantes = await new RegistroEtiquetas(db).VariantesAsync(ids, tracking: false, ct);
         var precios = (await db.Precios.AsNoTracking().Where(p => ids.Contains(p.VarianteId)).ToListAsync(ct)).ToLookup(p => p.VarianteId);
         var conFoto = (await db.FotosProducto.AsNoTracking().Where(f => ids.Contains(f.VarianteId)).Select(f => f.VarianteId).ToListAsync(ct)).ToHashSet();
-        var deEleventa = lecturaDeEleventa ? await TrastiendaEnElPiloto.DeEleventaAsync(db, ids, ct) : [];
+        var deEleventa = CatalogoDeEleventa ? await TrastiendaEnElPiloto.DeEleventaAsync(db, ids, ct) : [];
         var deEntonces = await PreciosDeEntoncesAsync(ids, anterior, sucursalId, ct);
         var costos = veCostos ? await CostosDeHoyAsync(ids, sucursalId, ct) : [];
         var general = AlertasTelegram.Configuracion(db, sucursalId).MargenMinimoCentesimas;
@@ -176,7 +181,7 @@ public sealed class RegistroTemporadas(PosDbContext db, bool lecturaDeEleventa =
         var ids = s.Precios.Select(p => p.VarianteId).ToList();
         var variantes = await new RegistroEtiquetas(db).VariantesAsync(ids, tracking: true, ct);
         var precios = (await db.Precios.Where(p => ids.Contains(p.VarianteId)).ToListAsync(ct)).ToLookup(p => p.VarianteId);
-        var deEleventa = lecturaDeEleventa ? await TrastiendaEnElPiloto.DeEleventaAsync(db, ids, ct) : [];
+        var deEleventa = CatalogoDeEleventa ? await TrastiendaEnElPiloto.DeEleventaAsync(db, ids, ct) : [];
 
         var cambios = new List<(Variante Variante, Precio? Menudeo, long Antes, long Nuevo)>();
         var problemas = new List<string>();

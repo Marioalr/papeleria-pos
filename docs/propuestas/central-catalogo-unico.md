@@ -110,6 +110,9 @@ corregir y el kardex del POS queda siendo la verdad sin que nadie lo declare.
 Cuando se decida, con la sucursal 2 ya enlazada al central:
 
 1. Su base del POS se siembra con el catálogo maestro (mismos identificadores que la matriz).
+   Hace falta una operación que hoy no existe: **«esta base ahora es de la sucursal X»**. La identidad de la instalación
+   (paso 1 de la 6.1) nunca cambia una vez puesta, así que una base sembrada con la de la matriz diría que es la matriz.
+   Al unirse, la base recibe su propia sucursal y una época nueva.
 2. Se empareja con **su** eleventa por código, nunca por número interno, y se guarda el emparejado en su base. Ese
    emparejado es de cada sucursal y no viaja: cada tienda sabe a qué fila de su propio eleventa corresponde cada producto.
 3. Sale un informe de lo que no casó limpio, para decidir a mano:
@@ -136,6 +139,9 @@ Sin medir, por el ritmo de altas de la matriz: son decenas de productos, no mile
   la 6.1 ya subió. Las réplicas por sucursal siguen para lo de cada tienda (ventas, cortes, existencias).
 - **Baja por número de versión,** que ahora lo pone el central: cada sucursal dice «tengo hasta la versión N» y recibe
   lo posterior, altas, cambios y borrados (que ya dejan rastro). De noche las cajas se apagan; al encender se pone al día.
+- **Sin eco:** la bandeja de la 6.1 marca todo lo que cambia en la base, también lo que llega del central, y eso
+  volvería a subir. Al aplicar lo recibido, los disparadores de la bandeja se pausan para esas filas (una marca en la
+  base que el disparador consulta); visto al revisar el paso 3 de la 6.1, que no lo trae y donde agregarlo es barato.
 - **Al recibir,** la sucursal guarda la fila sin duplicar historial ni avisos, pero sí avanza su versión local, que es
   la que usan sus cajas para bajar la copia. Son dos números distintos: hasta dónde voy con el central, y qué le toca
   bajar a mis cajas.
