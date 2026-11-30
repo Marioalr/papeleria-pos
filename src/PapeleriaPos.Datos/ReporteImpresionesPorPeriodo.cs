@@ -58,7 +58,8 @@ public sealed class ReporteImpresionesPorPeriodo(PosDbContext db)
                 .OrderBy(t => t.ImpresoUtc)
                 .Select(t => new Leido(t.Id, t.ImpresoUtc, t.Tipo, t.Documento, t.Pc, t.ImpresoraId, t.AtendioId, t.Paginas, t.Copias, t.Caras,
                     t.CarasColor, t.Hojas, t.CarasContadas, t.Tamano, t.TipoPapel, t.Cobro, t.MotivoNoVendida, t.PrecioCentavos, t.PrecioCompletoCentavos,
-                    t.CostoCentavos, t.ServicioId, t.PrecioSinServicioCentavos))
+                    t.CostoCentavos, t.ServicioId, t.PrecioSinServicioCentavos, t.PrecioAntesDelCambioCentavos, t.PrecioCambiadoPorId, t.PrecioCambiadoUtc,
+                    t.NotaDelPrecio))
                 .ToListAsync(ct);
             if (conTrabajos && trabajos.Count > MaximoTrabajosEnExcel)
                 throw new ArgumentException(
@@ -87,11 +88,17 @@ public sealed class ReporteImpresionesPorPeriodo(PosDbContext db)
                 : [];
             var (servicios, porTipo) = await ServiciosAsync(trabajos, Quien, veCosto, ct);
             var reconocidos = await ReconocidosAsync(sucursal, desdeUtc, hastaUtc, trabajos, veCosto, ct);
+            // Los precios cambiados a mano (2026-11-29), con quién los cambió.
+            var cambiados = trabajos.Where(t => t.PrecioAntes is not null)
+                .Select(t => new PrecioCambiadoDelPeriodoDto(t.Id, HoraMexico.ALocal(t.ImpresoUtc), t.Documento, t.Pc, Quien(t),
+                    t.CambioId is { } c ? atendio.GetValueOrDefault(c) : null, t.CambioUtc is { } u ? HoraMexico.ALocal(u) : null, t.PrecioAntes!.Value,
+                    t.PrecioCentavos, t.NotaDelPrecio, t.Cobro))
+                .ToList();
             return new ImpresionesPorPeriodoDto(primero, ultimo, hoy, veCosto, piloto, Sumar(null, null, trabajos, veCosto), dias,
                 Grupos(trabajos, Quien, veCosto), Grupos(trabajos, t => t.Pc, veCosto),
                 Grupos(trabajos, t => impresora(t.ImpresoraId) ?? "—", veCosto),
                 trabajos.GroupBy(t => t.Tipo).OrderBy(g => g.Key).Select(g => Sumar(TextosDeImpresionesPorPeriodo.Tipo(g.Key), null, g, veCosto)).ToList(),
-                noVendidas, faltaron, detalle, servicios, porTipo, reconocidos);
+                noVendidas, faltaron, detalle, servicios, porTipo, reconocidos, cambiados);
         }, ct);
     }
 
@@ -203,7 +210,7 @@ public sealed class ReporteImpresionesPorPeriodo(PosDbContext db)
 
     private async Task<Dictionary<Guid, string>> NombresAsync(List<Leido> trabajos, CancellationToken ct)
     {
-        var ids = trabajos.Where(t => t.AtendioId != null).Select(t => t.AtendioId!.Value).Distinct().ToList();
+        var ids = trabajos.SelectMany(t => new[] { t.AtendioId, t.CambioId }).OfType<Guid>().Distinct().ToList();
         return ids.Count == 0 ? [] : await db.Usuarios.AsNoTracking().Where(u => ids.Contains(u.Id)).ToDictionaryAsync(u => u.Id, u => u.Nombre, ct);
     }
 
@@ -224,5 +231,6 @@ public sealed class ReporteImpresionesPorPeriodo(PosDbContext db)
     private sealed record Leido(
         Guid Id, DateTime ImpresoUtc, TipoTrabajoImpresion Tipo, string Documento, string Pc, Guid? ImpresoraId, Guid? AtendioId, int Paginas, int Copias,
         int Caras, int CarasColor, int Hojas, int? CarasContadas, string Tamano, string TipoPapel, EstadoCobroImpresion Cobro, MotivoNoVendida? Motivo,
-        long PrecioCentavos, long? PrecioCompletoCentavos, long CostoCentavos, Guid? ServicioId, long? PrecioSinServicioCentavos);
+        long PrecioCentavos, long? PrecioCompletoCentavos, long CostoCentavos, Guid? ServicioId, long? PrecioSinServicioCentavos, long? PrecioAntes,
+        Guid? CambioId, DateTime? CambioUtc, string? NotaDelPrecio);
 }

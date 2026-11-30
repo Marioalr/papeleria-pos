@@ -174,6 +174,9 @@ public sealed class RegistroImpresiones(DbContext db, IPosParaImpresiones pos)
                     VentaId = t.VentaId, CobroUtc = t.CobroUtc, MotivoNoVendida = t.MotivoNoVendida, NotaNoVendida = t.NotaNoVendida, MarcoId = t.MarcoId,
                     CotizacionId = t.CotizacionId, PrecioCotizadoCentavos = t.PrecioCotizadoCentavos, PrecioImpresoCentavos = t.PrecioImpresoCentavos,
                     CobraLoCotizado = t.CobraLoCotizado, ServicioId = t.ServicioId, PrecioSinServicioCentavos = t.PrecioSinServicioCentavos,
+                    // El precio cambiado a mano (2026-11-29).
+                    PrecioAntesDelCambioCentavos = t.PrecioAntesDelCambioCentavos, PrecioCambiadoPorId = t.PrecioCambiadoPorId,
+                    PrecioCambiadoUtc = t.PrecioCambiadoUtc, NotaDelPrecio = t.NotaDelPrecio,
                     Miniatura = t.Miniatura != null ? Array.Empty<byte>() : null,
                 }).ToListAsync(ct);
 
@@ -221,7 +224,8 @@ public sealed class RegistroImpresiones(DbContext db, IPosParaImpresiones pos)
     /// </summary>
     public static long? PrecioSoloLoQueSalio(TrabajoImpresion t, CostSettings cfg)
     {
-        if (!t.FaltaronCaras || t.CarasContadas is not ({ } contadas and > 0) || t.PrecioCompletoCentavos is not null || t.CostoCentavos <= 0)
+        if (!t.FaltaronCaras || t.CarasContadas is not ({ } contadas and > 0) || t.PrecioCompletoCentavos is not null || t.CostoCentavos <= 0
+            || t.PrecioCambiado)
             return null;
         var precio = CostCalculator.PriceFor(t.CostoCentavos / 100m, t.MargenPorcentaje, cfg.RoundTo, t.CostoPapelCentavos / 100m,
             cfg.PaperOfJob(t.Tamano, t.TipoPapel)?.MarginPercent ?? cfg.PaperMarginPercent);
@@ -261,6 +265,9 @@ public sealed class RegistroImpresiones(DbContext db, IPosParaImpresiones pos)
         // Con un servicio marcado, su precio es lo que se cobró por el servicio: cambiar el papel lo borraría (al juntar con el #242).
         if (trabajo.ServicioId is not null)
             throw new InvalidOperationException(TrabajoImpresion.ConServicio);
+        // Con el precio cambiado a mano, recalcular lo borraría (2026-11-29).
+        if (trabajo.PrecioCambiado)
+            throw new InvalidOperationException(TrabajoImpresion.ConPrecioCambiado);
         var impresoras = new ServicioImpresora(db, pos);
         var impresora = trabajo.ImpresoraId is { } id ? await impresoras.PorIdAsync(id, ct) : null;
         var costos = impresora is null ? await CostosAsync(trabajo.SucursalId, ct) : await impresoras.CostosAsync(impresora, ct: ct);

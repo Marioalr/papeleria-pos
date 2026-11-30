@@ -41,6 +41,15 @@ public enum TipoTrabajoImpresion
     Contador,
 }
 
+/// <summary>Lo que se dice al cambiar el precio de una impresión (2026-11-29): igual en el servicio y en F2.</summary>
+public static class TextosDelPrecio
+{
+    public const string ContadorSinPrecio = "Una tarjeta «Copias o celular» cambia mientras la impresora cuenta: pártela antes de cambiarle el precio.";
+
+    /// <summary>Con autorización, el motivo es obligatorio (el dueño, 2026-11-29); para quien puede, nunca.</summary>
+    public const string FaltaElMotivo = "Escribe el motivo: lo lee quien autoriza.";
+}
+
 public enum MotivoNoVendida
 {
     NoEraLoQueQueria,
@@ -158,6 +167,61 @@ public class TrabajoImpresion
     /// <summary>Se cobra lo cotizado (<see cref="PrecioCentavos"/> es lo cotizado); si no, lo impreso.</summary>
     public bool CobraLoCotizado { get; set; }
 
+    // El precio cambiado a mano (2026-11-29, docs/propuestas/cambiar-precio-de-una-impresion.md): Ctrl+E en F2, con «Cambiar un precio en la
+    // venta». <see cref="PrecioCentavos"/> es el nuevo; aquí queda el de antes, quién y cuándo.
+
+    /// <summary>El precio que tenía antes del cambio (el calculado, el cotizado o el de solo lo que salió); vacío si no se cambió.</summary>
+    public long? PrecioAntesDelCambioCentavos { get; set; }
+
+    /// <summary>Quién lo cambió (el usuario de la sesión).</summary>
+    public Guid? PrecioCambiadoPorId { get; set; }
+
+    public DateTime? PrecioCambiadoUtc { get; set; }
+
+    /// <summary>La nota del cambio: opcional para quien puede, el motivo para quien lo cambia con autorización.</summary>
+    public string? NotaDelPrecio { get; set; }
+
+    public bool PrecioCambiado => PrecioAntesDelCambioCentavos is not null;
+
+    public const string ConPrecioCambiado = "Tiene el precio cambiado: vuelve al de antes (Ctrl+E) para cambiar lo que se cobra.";
+
+    /// <summary>
+    /// Se cobra <paramref name="precioCentavos"/> en lugar de lo que tenía. Cambiarlo otra vez guarda el de antes del primer cambio. Las
+    /// tarjetas «Copias o celular» no (cambian mientras la impresora cuenta), ni lo que ya no está por cobrar. Que no quede debajo del costo lo
+    /// revisa quien llama (<see cref="DebajoDelCosto"/>).
+    /// </summary>
+    public void CambiarPrecio(long precioCentavos, Guid usuarioId, DateTime ahoraUtc, string? nota)
+    {
+        if (Cobro != EstadoCobroImpresion.PorCobrar)
+            throw new InvalidOperationException($"«{Documento}» ya no está por cobrar.");
+        if (Tipo == TipoTrabajoImpresion.Contador)
+            throw new InvalidOperationException(TextosDelPrecio.ContadorSinPrecio);
+        // Con un servicio marcado, su precio es lo que se cobró por el servicio: se cambia ahí (S).
+        if (ServicioId is not null)
+            throw new InvalidOperationException(ConServicio);
+        if (precioCentavos <= 0)
+            throw new ArgumentException("El precio tiene que ser más de $0: para no cobrarla, márcala como no vendida.");
+        PrecioAntesDelCambioCentavos ??= PrecioCentavos;
+        (PrecioCentavos, PrecioCambiadoPorId, PrecioCambiadoUtc) = (precioCentavos, usuarioId, ahoraUtc);
+        NotaDelPrecio = string.IsNullOrWhiteSpace(nota) ? null : nota.Trim()[..Math.Min(nota.Trim().Length, LargoNotaDelPrecio)];
+    }
+
+    /// <summary>Lo más que lleva la nota del precio.</summary>
+    public const int LargoNotaDelPrecio = 80;
+
+    /// <summary>Vuelve al precio que tenía antes del cambio.</summary>
+    public void VolverAlPrecioDeAntes()
+    {
+        if (Cobro != EstadoCobroImpresion.PorCobrar)
+            throw new InvalidOperationException($"«{Documento}» ya no está por cobrar.");
+        if (PrecioAntesDelCambioCentavos is not { } antes)
+            return;
+        (PrecioCentavos, PrecioAntesDelCambioCentavos, PrecioCambiadoPorId, PrecioCambiadoUtc, NotaDelPrecio) = (antes, null, null, null, null);
+    }
+
+    /// <summary>Si ese precio queda debajo de lo que cuesta imprimirla (el dueño, 2026-11-29: «se revisa y nunca se permite»).</summary>
+    public bool DebajoDelCosto(long precioCentavos) => precioCentavos < CostoCentavos;
+
     /// <summary>
     /// El servicio en que se marcó (2026-11-28; docs/propuestas/servicios-en-las-impresiones.md): una CURP, un recibo, «otro servicio». Solo
     /// para medir: se cobra en la línea «Impresiones» como siempre, con lo que se cobró por el servicio en <see cref="PrecioCentavos"/>.
@@ -179,8 +243,10 @@ public class TrabajoImpresion
             throw new InvalidOperationException($"«{Documento}» ya no está por cobrar.");
         if (Tipo == TipoTrabajoImpresion.Contador)
             throw new InvalidOperationException("Una tarjeta «Copias o celular» cambia mientras la impresora cuenta: pártela antes de marcarla como servicio.");
+        // Con el precio cambiado a mano (2026-11-29), lo que costaba imprimirla es el de antes del cambio; el cambio se deja.
         if (ServicioId is null)
-            PrecioSinServicioCentavos = PrecioCentavos;
+            PrecioSinServicioCentavos = PrecioAntesDelCambioCentavos ?? PrecioCentavos;
+        (PrecioAntesDelCambioCentavos, PrecioCambiadoPorId, PrecioCambiadoUtc, NotaDelPrecio) = (null, null, null, null);
         (ServicioId, PrecioCentavos) = (servicioId, precioCentavos);
     }
 
@@ -213,6 +279,8 @@ public class TrabajoImpresion
             throw new InvalidOperationException(ConServicio);
         if (PrecioCompletoCentavos is not null)
             throw new InvalidOperationException("Ya se cobra solo lo que salió.");
+        if (PrecioCambiado)
+            throw new InvalidOperationException(ConPrecioCambiado);
         ElegirLoCotizado(loCotizado);
     }
 
@@ -260,6 +328,8 @@ public class TrabajoImpresion
             throw new InvalidOperationException("Ya se cobra solo lo que salió.");
         if (ServicioId is not null)
             throw new InvalidOperationException(ConServicio);
+        if (PrecioCambiado)
+            throw new InvalidOperationException(ConPrecioCambiado);
         (PrecioCompletoCentavos, PrecioCentavos) = (PrecioCentavos, Math.Min(precioCentavos, PrecioCentavos));
     }
 

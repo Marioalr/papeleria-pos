@@ -1,0 +1,217 @@
+# Central, entrega 6.2: un solo catálogo (diseño)
+
+> **Propuesta, sin programar** (2026-11-30). El dueño aprobó la [réplica por sucursal](central-subida-y-cuadre.md) como
+> punto de partida, con una condición: unir las sucursales en un solo catálogo es la razón de ser del central y es lo
+> primero que se resuelve después de la subida. Y aclaró cómo se deja eleventa: **no habrá día D**. Eleventa se deja
+> poco a poco; un día el POS será el único que se usa y la base de eleventa seguirá recibiendo datos. Por eso **en
+> cualquier momento el POS pasa a ser quien manda en el catálogo.** Lo marcado **por revisar** lo decidí yo.
+
+## Qué entrega
+
+Un catálogo, con los mismos productos y los mismos identificadores en las dos sucursales: lo que se da de alta o se
+corrige en una aparece en la otra, y «el mismo lápiz» es el mismo en los reportes de las dos. Los precios pueden ser
+distintos por sucursal; las existencias siempre son de cada una.
+
+## Lo que encontré y cambia el diseño
+
+1. **Los dos catálogos nacieron iguales.** La base de eleventa de la sucursal 2 se sacó de la de la matriz el
+   2026-10-24: ese día coincidían todos los productos, campo por campo, y también departamentos y usuarios. Lo que haya
+   cambiado son cinco semanas de altas y correcciones en cada tienda. Unirlos no es emparejar dos catálogos ajenos: es
+   reconciliar una copia con su original.
+2. **El código es la llave de un producto en eleventa, y sirve para emparejar.** El número interno (`ID`) no: las dos
+   tiendas siguieron numerando desde el mismo punto, así que el mismo número ya nombra productos distintos en cada
+   una. **Nunca se empareja por ID entre sucursales.**
+3. **La mayoría de los códigos son de barras del fabricante,** y casan solos. El resto son códigos inventados en la
+   tienda: una alta nueva con código inventado puede no casar, o peor, casar con otro producto. Son pocos, pero se
+   revisan a mano.
+4. **El nombre solo no identifica:** hay productos con el mismo nombre, otro código y otro precio, y muchos nombres
+   tienen otro casi igual (colores y medidas).
+5. **Hoy un solo interruptor hace todo.** `Eleventa:Activo`, en la configuración de la PC, decide a la vez leer el
+   catálogo, seguir las existencias, seguir usuarios y turnos, y bloquear la trastienda del POS. No se puede decir «el
+   POS manda en el catálogo» sin soltar también lo demás.
+6. **La lectura pisa lo que se edite en el POS** (nombre, código, precio, costo, mayoreo, activo). Por eso hoy esos
+   campos están con candado en F3.
+7. **El puente todavía no sabe escribir productos en eleventa.** Manda ventas, cancelaciones, devoluciones, cortes,
+   movimientos y ajustes de conteo. Un producto dado de alta en el POS se vende allá como artículo común. Ya estaba
+   decidido (2026-11-28) que el puente aprenda a crear productos, y cómo lo hace eleventa ya se observó en la tienda
+   (dueño, 2026-11-30).
+8. **Lo que el POS tiene y eleventa no** no se pierde ni se toca al leer: departamentos nuevos, mínimos y máximos,
+   marcas, presentaciones y códigos extra, escalas de mayoreo, fotos, sinónimos, exhibidores y las decisiones de la
+   depuración. Todo eso vive en la base de la matriz, que es la que se ha trabajado.
+9. **Los documentos viejos suponen un día de corte** (depuración, conteo físico de todo, importación final, arranque).
+   Ya no aplica y hay que reescribirlos.
+
+## Las decisiones
+
+### 1. El catálogo maestro es el de la matriz
+
+Es el que tiene todo el trabajo hecho (hallazgo 8). El POS de la sucursal 2 solo se ha usado para ensayos, sin una sola
+escritura real: no hay nada suyo que conservar. Cuando la sucursal 2 se una, su base se **siembra** con el catálogo
+maestro, con los mismos identificadores, y lo que su eleventa tenga distinto se reconcilia (decisión 6).
+
+### 2. «Quién manda en el catálogo» es un interruptor propio, por sucursal y en la base
+
+Se separa de `Eleventa:Activo` en dos preguntas distintas:
+
+| Pregunta | Mientras eleventa manda | Cuando el POS manda |
+|---|---|---|
+| **El catálogo** (nombre, código, departamento, precio, mayoreo, costo, alta y baja) | Se edita en eleventa; la lectura lo trae y F3 tiene candado | Se edita en el POS; el puente lo escribe en eleventa; F3 sin candado |
+| **Las existencias** | Las de eleventa; el POS las sigue | No cambia con este interruptor (decisión 5) |
+
+- Vive en la base, por sucursal, para que viaje con el central y se vea en el panel. Lo cambia el dueño.
+- Encenderlo **no necesita el central**: la matriz puede pasar a «el POS manda» en cuanto el puente sepa escribir
+  productos, antes o después de la 6.1. Esa es la parte que cumple «en cualquier momento».
+- **Se puede regresar:** como el puente mantiene eleventa al día, volver a «eleventa manda» no pierde nada de lo que
+  eleventa sabe guardar. Lo que eleventa no sabe guardar (variantes, presentaciones, fotos) nunca vino de allá y se queda.
+
+### 3. Con el POS mandando, el puente mantiene eleventa al día
+
+Tipos nuevos en la misma bandeja de envíos, con el mismo cuidado que una venta (se anota con el cambio, no se repite,
+lo rechazado queda por revisar): alta, cambio de nombre, de código, de departamento, de precio, de mayoreo, de costo y
+baja. Al crear un producto allá se guarda el número que eleventa le dio, y desde ahí sus ventas y conteos dejan de ir
+como artículo común.
+
+- **Ya observado en la tienda** (dueño, 2026-11-30): cómo hace eleventa el alta, la edición y la baja de un producto.
+  El cambio de nombre y de departamento se observaron el 27 de noviembre (solo tocan `PRODUCTOS`). Lo observado se
+  junta en `docs/migracion-eleventa.md` al programar este paso, que ya no espera nada de la tienda.
+- **Qué baja y qué no (por revisar):** una fila de eleventa por cada pieza que se vende sola, con su código principal y
+  su precio. Una presentación con código propio (la caja de 12) baja como otro producto de eleventa. Un segundo código
+  de la misma pieza no tiene dónde ir: eleventa guarda uno solo, así que en una caja de eleventa ese segundo código no
+  cobraría. Tampoco bajan las promociones del POS que eleventa no conoce (3×2, porcentajes): siguen apagadas mientras
+  alguna caja cobre con eleventa, para que las dos cajas no cobren distinto.
+- **Cambiar un código es delicado** porque en eleventa es la llave del producto: se observa aparte antes de permitirlo.
+
+### 4. Con el POS mandando, la lectura deja de pisar
+
+Sigue leyendo cada pocos minutos, pero del catálogo ya no escribe nada encima. Lo que encuentre distinto:
+
+- **Un producto nuevo en eleventa** (alguien lo dio de alta allá por costumbre): se adopta en el POS como alta normal y
+  se avisa. Dejarlo fuera rompería sus ventas y sus existencias.
+- **Un cambio hecho en eleventa** a algo que ya manda el POS: no se toma; se avisa «en eleventa cambiaron…» y el puente
+  vuelve a escribir lo del POS. Por revisar: la alternativa es ofrecer «tomar el de eleventa» en el aviso.
+
+Lo que no es catálogo se sigue leyendo igual: existencias, folios, turnos y devoluciones.
+
+### 5. Las existencias no necesitan día D
+
+Hoy la existencia del POS es la de eleventa más lo que va en camino, y cada lectura corrige la diferencia. Eso no hay
+que cambiarlo con un corte: mientras alguna caja venda con eleventa, la lectura sigue corrigiendo; conforme las cajas
+pasan al POS, las correcciones se hacen menos; cuando ya nadie vende en eleventa, la lectura no encuentra nada que
+corregir y el kardex del POS queda siendo la verdad sin que nadie lo declare.
+
+- Los candados de inventario del POS (ajustes, mermas, compras, conteos) son un segundo interruptor, también por
+  sucursal, que se suelta cuando el dueño lo decida. No es parte de la 6.2.
+- La «importación final» deja de ser un paso del arranque: queda como una herramienta que trae el historial de ventas
+  de eleventa y se puede correr las veces que haga falta.
+- El conteo físico de todo, de un jalón, ya no es requisito: se cuenta por partes con el conteo cíclico.
+
+### 6. Unir a la sucursal 2
+
+Cuando se decida, con la sucursal 2 ya enlazada al central:
+
+1. Su base del POS se siembra con el catálogo maestro (mismos identificadores que la matriz).
+2. Se empareja con **su** eleventa por código, nunca por número interno, y se guarda el emparejado en su base. Ese
+   emparejado es de cada sucursal y no viaja: cada tienda sabe a qué fila de su propio eleventa corresponde cada producto.
+3. Sale un informe de lo que no casó limpio, para decidir a mano:
+
+| Caso | Qué se propone |
+|---|---|
+| Mismo código, mismo producto, **precio distinto** | Gana el de la matriz («iguales el primer día», dueño) y la lista queda para revisar; el que se quiera conservar se guarda como precio de la sucursal 2 |
+| Mismo código, **nombre claramente distinto** | No se empareja solo: puede ser el mismo código inventado para dos productos. Se decide uno por uno |
+| **Solo en la sucursal 2** | Se da de alta en el catálogo maestro, tras revisar que no sea un gemelo con otro código |
+| **Solo en la matriz** | Nada: ya está en el maestro. En el eleventa de la sucursal 2 lo crea el puente la primera vez que haga falta |
+
+4. Desde ahí la sucursal 2 queda como la matriz: recibe el catálogo del central y su puente mantiene su eleventa.
+
+La sucursal 2 puede seguir vendiendo solo con eleventa todo el tiempo que quiera: unirla al catálogo no la obliga a
+cambiar de caja.
+
+**Hay que medir la divergencia real antes.** Solo tengo las dos fotos del 24 de octubre, que son iguales. Con una
+copia reciente de cada eleventa el informe sale en minutos (la herramienta ya está hecha, fuera del repositorio).
+Sin medir, por el ritmo de altas de la matriz: son decenas de productos, no miles.
+
+### 7. Dónde vive el catálogo maestro y cómo baja
+
+- **Vive en el central,** en una base propia de catálogo. Nace promoviendo el catálogo de la réplica de la matriz, que
+  la 6.1 ya subió. Las réplicas por sucursal siguen para lo de cada tienda (ventas, cortes, existencias).
+- **Baja por número de versión,** que ahora lo pone el central: cada sucursal dice «tengo hasta la versión N» y recibe
+  lo posterior, altas, cambios y borrados (que ya dejan rastro). De noche las cajas se apagan; al encender se pone al día.
+- **Al recibir,** la sucursal guarda la fila sin duplicar historial ni avisos, pero sí avanza su versión local, que es
+  la que usan sus cajas para bajar la copia. Son dos números distintos: hasta dónde voy con el central, y qué le toca
+  bajar a mis cajas.
+- **Las ediciones** se hacen en cualquier caja con permiso, como hoy. Con conexión suben al central y bajan a todas en
+  segundos. Sin conexión el cambio vale en esa tienda y sube como propuesta: si nadie tocó ese dato entra; si alguien
+  lo tocó gana el de mayor rango, nunca la hora del reloj, y al otro se le avisa. (Regla que ya estaba decidida.)
+
+### 8. Qué es de todos y qué es de cada sucursal
+
+| De todos (catálogo maestro) | De cada sucursal |
+|---|---|
+| Producto, variante, presentaciones, códigos, departamento, marca | Existencias y kardex |
+| Precio base y escalas de mayoreo | Precio de la sucursal, cuando difiere del base |
+| Fotos, sinónimos, promociones | Exhibidores y lugares de la tienda |
+| Proveedores y sus ligas | A qué fila de su eleventa corresponde cada producto |
+| Usuarios y sus permisos | El PIN de cada usuario (por revisar, abajo) |
+
+- **Mínimos y máximos:** por revisar si son de todos o por sucursal; hoy hay un solo juego. Propongo por sucursal, que
+  es como se surte.
+- **El PIN no sube nunca** (decidido en la 6.1). Entonces un usuario que trabaje en las dos sucursales llega a la otra
+  sin PIN y lo pone ahí la primera vez, con autorización. Por revisar: es lo más seguro, pero son dos PIN que recordar
+  o poner iguales a mano.
+
+### 9. Arreglos que esta entrega sí necesita
+
+De la lista de [arreglos previos](central-subida-y-cuadre.md#arreglos-previos-lo-que-de-verdad-hace-falta-antes) que se
+dejaron para la 6.2:
+
+- **Las dos trampas del precio por sucursal,** con pruebas antes de que exista el primero: hoy el precio propio de una
+  presentación le gana a la escala de la sucursal, y el ajuste de margen en compras revisa el precio de la sucursal
+  pero cambia el base. Ningún código crea todavía un precio por sucursal.
+- **Precio de mi sucursal en F3,** con su permiso aparte (dueño: lo cambia quien tenga el permiso).
+- **Códigos internos:** hoy las dos tiendas generarían los mismos. Llevan la sucursal dentro del código.
+- **La clave «M»** repetida: la sucursal 2 recibe la suya al unirse.
+- **Un usuario de otra sucursal** hoy puede entrar y autorizar con conexión: se limita a su sucursal, salvo los que
+  son de todas.
+- **Autor y sucursal de origen** en el historial de precios y en los borrados.
+- **Intentos de PIN** fuera de la fila del usuario, para que no viajen.
+
+## Pasos
+
+**A. El POS manda en el catálogo** (no necesita el central; puede empezar ya):
+
+1. El interruptor por sucursal y separar los candados de catálogo de los de inventario.
+2. Juntar en los documentos lo ya observado en la tienda del alta, la edición y la baja de un producto en eleventa.
+3. El puente escribe el catálogo en eleventa.
+4. La lectura en modo «el POS manda»: no pisa, adopta altas hechas allá y avisa diferencias.
+5. Encender en la matriz, cuando el dueño lo decida.
+
+**B. Un solo catálogo** (necesita la 6.1 funcionando):
+
+6. Los arreglos de la decisión 9.
+7. El catálogo maestro en el central y la clasificación «de todos / de cada sucursal», con su prueba.
+8. La bajada por versión y el guardado sin efectos dobles.
+9. Las ediciones suben al central; sin conexión, como propuesta.
+10. Unir una sucursal: sembrar, emparejar por código y el informe de diferencias. Se ensaya con el simulador y con las
+    copias de las dos bases.
+11. Unir a la sucursal 2 de verdad, un fin de semana.
+
+Y reescribir los documentos que suponen un día de corte: el arranque en `migracion-eleventa.md`, y lo que le
+corresponde en `plan.md` y `paridad-eleventa.md`.
+
+## Cómo se sabe que salió bien
+
+- Un producto dado de alta en la matriz se puede vender en la sucursal 2 en menos de 2 minutos, y aparece también en
+  el eleventa de las dos.
+- Un cambio de precio base llega a las dos; uno de sucursal, solo a la suya.
+- Tras unir a la sucursal 2, ningún producto quedó duplicado ni emparejado con otro: el informe de diferencias en
+  cero pendientes.
+- Con el POS mandando y eleventa todavía cobrando en una caja, las dos cajas cobran lo mismo por el mismo producto.
+- Regresar el interruptor a «eleventa manda» no pierde ningún dato.
+
+## Por revisar con el dueño
+
+1. Qué baja a eleventa y qué no: el segundo código de una pieza no cobraría en una caja de eleventa (decisión 3).
+2. Un cambio hecho directo en eleventa cuando ya manda el POS: no se toma y se avisa (decisión 4).
+3. El PIN por sucursal para quien trabaje en las dos (decisión 8).
+4. Mínimos y máximos por sucursal (decisión 8).
+5. Traer una copia reciente del eleventa de cada tienda para medir cuánto se han separado los catálogos (decisión 6).

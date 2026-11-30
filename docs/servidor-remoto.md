@@ -16,9 +16,11 @@
 > - **Integración IoT:** contador de personas, detector de presencia y demás ideas IoT **tampoco entran** en la primera
 >   fase con servidor.
 >
-> **Estado del desarrollo:** la multisucursal sigue **pospuesta** frente al piloto de una sucursal
-> ([plan](plan.md#varias-sucursales-pospuesto); [notas](notas.md#aplica-ya-con-una-sola-sucursal)). Esta propuesta deja
-> cerrada la arquitectura y la nube de la 1.ª fase del servidor para cuando se retome.
+> **Estado del desarrollo (2026-11-30):** el dueño dio por iniciada la fase dos del piloto y **retomó el central**,
+> empezando por el diseño de la entrega 6.1 ([subida y cuadre](propuestas/central-subida-y-cuadre.md)); todavía no hay
+> nada programado. Ese diseño cambia un punto de esta propuesta: el central guarda **una réplica por sucursal** además de
+> `central.db`, porque hoy cada sucursal tiene su propio catálogo. La [prueba en una máquina propia](prueba-sucursales-linux.md)
+> ya no hace falta: se ensaya directo en Oracle, con datos ficticios.
 
 ## Lo que pide el dueño para la 1.ª fase del servidor
 
@@ -160,14 +162,18 @@ Fuera: Healthchecks.io vigila latido del central y de cada caja principal
 
 ## Preguntas
 
-- [ ] Confirmar quién será el encargado con poder de decisión en cada sucursal y qué permisos/umbrales exactos tendrá
-      (descuentos, devoluciones, mermas, corte del día, modificar traspasos, ver costos/utilidad).
-- [ ] ¿Se accede al panel del dueño solo por NetBird ($0, sin dominio) o con dominio propio / `duckdns.org` para abrirlo
-      desde cualquier navegador con passkey?
-- [ ] Confirmar tarjeta física disponible para activar el modo PAYG en Oracle Cloud (con alerta en $1 USD).
-- [ ] ¿Cuándo pasa la sucursal 2 de eleventa al POS y con cuántas cajas? ¿Qué horario y días de descanso tiene cada una?
-- [ ] Precios: ¿el encargado de cada sucursal puede cambiar precios de su sucursal o solo el dueño? ¿Se permite cambiar
-      sin internet?
-- [ ] Mercancía: ¿dónde llegan hoy las compras? ¿Habrá entrega directa a la sucursal 2? En una compra repartida, ¿el
-      reparto se decide al pedir o al recibir? En un traspaso con faltante, ¿quién responde?
-- [ ] ¿Se puede devolver en una sucursal lo comprado en la otra? ¿El descuento de un cliente registrado vale en las dos?
+Contestadas por el dueño el 2026-11-30 (el detalle de la entrega 6.1 está en su
+[diseño](propuestas/central-subida-y-cuadre.md)):
+
+- [x] Encargado de cada sucursal y sus permisos: no se decide ahora; se configura cuando haga falta.
+- [x] Panel del dueño: se empieza solo por NetBird y se prueba; el dominio queda para después.
+- [x] Tarjeta física para el modo PAYG de Oracle Cloud: sí hay.
+- [x] Cuándo pasa la sucursal 2 al POS, con cuántas cajas y qué horario: no se decide ahora; debe quedar configurable.
+- [x] Precios: cambia los de su sucursal quien tenga el permiso.
+- [x] Mercancía: se recibe donde esté autorizado (un permiso por sucursal, no una regla fija).
+- [x] No se devuelve en una sucursal lo comprado en la otra.
+
+Siguen abiertas, para la entrega 6.4:
+
+- [ ] En una compra repartida, ¿el reparto se decide al pedir o al recibir? En un traspaso con faltante, ¿quién responde?
+- [ ] ¿El descuento de un cliente registrado vale en las dos sucursales?
