@@ -1,0 +1,193 @@
+# Auditoría 2: una sucursal, de punta a punta (solicitud)
+
+> **Solicitud, sin ejecutar** (2026-11-30). Este documento dice qué se audita, con qué reglas y cómo se entrega. La
+> auditoría todavía no se corre y no se toca código.
+>
+> **Numeración.** Es la segunda del repositorio. La **auditoría 1** es «la auditoría antes de cerrar el piloto»
+> (2026-11-03 a 2026-11-07, PR #156): sus decisiones están en [el plan](../plan.md#2026-11-04-la-auditoría-antes-de-cerrar-el-piloto)
+> y lo que dejó pospuesto, en la tabla de recomendaciones del mismo plan. No tenía número; desde esta se numeran.
+>
+> **Cuándo se corre.** Cuando esté en `main` la parte que completa el puente: que el POS mande en el catálogo y lo
+> escriba en eleventa ([catálogo único](../propuestas/central-catalogo-unico.md), pasos A1 a A4). Se audita ese `main`,
+> y el informe dice sobre qué commit se hizo, de este repositorio y del de la app.
+
+## Alcance
+
+- **Una sola sucursal a la vez.** Vale igual para la matriz y para la sucursal 2. **No** se evalúa el modo servidor ni
+  la lógica de varias sucursales: quedan fuera el modo central, la bandeja de subida, la identidad de la instalación,
+  la réplica y los diseños de [`servidor-remoto.md`](../servidor-remoto.md) y de `docs/propuestas/central-*.md`. Si
+  ese código rompe algo de una sucursal con todo lo del central **apagado**, eso sí es hallazgo.
+- **Topología.** Una sucursal trabaja con **1 o 2 cajas en PC más 1 o 2 celulares** con la app (Kotlin). Una sucursal
+  de 1 PC debe poder pasar a 2 PC **en cualquier momento, sin fricción ni fallos de concurrencia**.
+- **Con eleventa y sin él.** Hoy la tienda convive con eleventa por el puente y lo irá dejando poco a poco, sin día de
+  corte. Se audita la sucursal en los tres estados: eleventa manda, el POS manda en el catálogo, y sin eleventa.
+- **Los dos repositorios:** este (`Marioalr/papeleria-pos`: servicio, caja de Windows, interfaz, puente e impresiones) y
+  el de la app (`Marioalr/papeleria-pos-android`).
+
+## Reglas de ejecución
+
+- **Solo lectura.** La auditoría no modifica código, no abre PR con arreglos y no cambia ninguna configuración. Los
+  arreglos son otra etapa, que el dueño autoriza después de leer el informe.
+- **Nada se da por hecho sin abrir el archivo.** Cada hallazgo cita archivo y línea del commit auditado, y dice si se
+  **comprobó** (se leyó el código, se corrió una prueba, se midió) o si es **inferencia**. Un comportamiento que solo se
+  supone no entra como hallazgo: entra como pregunta.
+- **Lo que solo se ve en Windows o en un celular se dice así.** La ventana de la caja, el foco real del WebView y la app
+  en un teléfono no se pueden ver desde la máquina de desarrollo: lo que no se pudo ver va a una lista de «por comprobar
+  en la tienda», con el paso a paso para que el dueño lo mire un fin de semana.
+- **Sin la tienda.** No hay conexión a ningún equipo de la tienda ni a sus bases. Se trabaja con la base ficticia, el
+  simulador de cajas (`simular-cajas`) y, para el puente, copias locales de eleventa (nunca la de referencia).
+- **Sin datos reales.** Al repositorio y al informe no entran códigos de producto, importes de ventas, contadores,
+  series, direcciones ni nombres reales. Ningún PIN, llave ni clave en archivos, comandos o registros.
+- **Medir, no opinar, donde se pueda.** Rendimiento y memoria llevan número, cómo se midió y en qué máquina. Las
+  suites se corren como las corre el CI; una prueba inestable se reporta, no se reintenta hasta que pase.
+- **Las reglas del proyecto son parte del criterio:** todo con teclado; F12 confirma el cobro, sin tope de cambio ni
+  segundo Enter; los permisos de Administración son solo Puede o No; primero lo que eleventa ya hace; arreglos con el
+  equipo que ya hay, sin listas de compras.
+- **Cuidar el gasto.** La auditoría 1 se cortó la primera vez por lanzar demasiados buscadores a esfuerzo máximo. Esta va
+  por áreas, con pocos agentes por área y verificación de cada hallazgo antes de darlo por bueno.
+
+## Áreas a auditar
+
+### 1. Experiencia de uso, foco y flujo de trabajo (escritorio)
+
+- **Operación 100 % con teclado, sin perder el cursor.** El POS se opera completo sin mouse. Con `Tab` y las demás
+  teclas, el orden es lógico y predecible, y el indicador de foco es inequívoco: se sabe al instante dónde está el
+  cursor sin buscarlo. Pantalla por pantalla y cuadro por cuadro: venta, F2, cobro, corte, Productos (F3), Inventario
+  (F4), Clientes, Reportes, Configuración y Administración; qué pasa con el foco al abrir y al cerrar cada panel, tras
+  un error, tras un aviso y tras un cuadro nativo de Windows (guardar, imprimir, el del driver).
+- **Transición híbrida: mano derecha en el mouse, izquierda en el teclado.** El mouse se usa al intercalar con lo de
+  fuera: trámites del estado, Word y WhatsApp (contestar, copiar imágenes, enviar o imprimir archivos recibidos). Al
+  terminar de imprimir o copiar, el operador queda con la derecha en el mouse y la izquierda en el teclado.
+- **Entrar y salir del POS en esa postura.** Contando lo que ya resuelven las herramientas de `Ctrl+Alt+H`: si al
+  volver con un clic o con un atajo de mano izquierda el foco cae directo donde se necesita, sin clics de más ni
+  estados muertos (la ventana al frente pero sin recibir teclas, un panel abierto que se traga el primer Enter, el
+  foco en el fondo de la página). Qué atajos se alcanzan con la izquierda sola y cuáles obligan a soltar el mouse.
+
+Dónde mirar: `src/PapeleriaPos.Interfaz/wwwroot/caja.js` y `caja.css`, `Componentes/PantallaVenta.razor`,
+`src/PapeleriaPos.Caja/` (`MainWindow.xaml.cs`, `PanelDeHerramientas.cs` y las herramientas), y
+[`caja-y-control.md`](../caja-y-control.md).
+
+### 2. Experiencia visual en horas pico
+
+En hora pico se copian varias imágenes, se imprimen varios documentos y se agregan varios productos en poco tiempo.
+
+- Si de un vistazo se sabe: **qué ya entró al ticket, qué documentos ya se imprimieron y cuáles faltan.**
+- Si la pantalla **previene cobros dobles y artículos faltantes** al alternar rápido entre Word o WhatsApp y el POS:
+  una impresión cobrada dos veces, una que nunca se cobró, un producto escaneado que no entró, un ticket en espera
+  olvidado, dos tickets abiertos del mismo cliente.
+- Jerarquía y densidad a 1366×768: qué compite por la atención, qué aviso tapa a otro, qué estado solo se nota por un
+  color o por un texto chico.
+
+Dónde mirar: la venta y F2 (`ImpresionesPorCobrar.razor`), los chips y avisos de la franja, los tickets en espera, y
+[`pruebas-en-tienda.md`](../pruebas-en-tienda.md).
+
+### 3. Bugs, fallos, integridad de datos y fugas de memoria
+
+- **Causas de caídas, congelamientos y cierres inesperados,** y fugas de memoria o de recursos: hilos, temporizadores,
+  conexiones, manejadores de archivo, suscripciones de eventos, circuitos de Blazor, memoria gráfica del WebView,
+  imágenes y PDF en memoria. En el servicio, en la caja de Windows y en la página del celular.
+- **Integridad ante fallos:** que no se pierda un ticket en curso con un cierre abrupto o un corte de luz (caja y
+  servicio), y que registrar la venta y descontar el inventario sea atómico: o todo o nada, también con el puente y
+  con las impresiones dentro de la venta.
+- **Concurrencia local que escala (de 1 a 2 o más PC, más la app, a la vez):** bloqueos de la base, folios de ticket
+  repetidos, carreras en el inventario y en el cobro de una misma impresión, y los conflictos al **sumar una segunda PC
+  a una sucursal que trabajaba con una sola** (alta de la caja, letra y folios, turnos, la copia local, contingencia,
+  la «única caja»). Y el camino de regreso: quitar una PC.
+
+Dónde mirar: `RegistroCaja.cs`, `ApiCaja.cs`, `ApiContingencia.cs`, `AlmacenLocal.cs`, `Contingencia.cs`, `ApiCajas.cs`,
+`BaseContraApagones.cs`, el puente (`src/PapeleriaPos.Eleventa/`, `EnvioVentasEleventa.cs`) y el simulador
+(`src/PapeleriaPos.Herramientas/Simulador/`). Revisar también lo que la auditoría 1 dejó **pospuesto** en el plan.
+
+### 4. Optimización y rendimiento
+
+Cuellos de botella que se puedan quitar para ahorrar recursos y acelerar lo que se repite en hora pico: consultas (las
+que traen de más, las que se repiten por petición, índices que faltan), algoritmos, scripts de la página, lo que se
+vuelve a pintar sin necesidad y los procesos de fondo (lectura de eleventa, respaldos, vigilancia de impresoras,
+avisos). Con las metas que ya existen: escanear en menos de 100 ms, buscar en menos de 300 ms, cobrar en menos de
+500 ms, y el servicio en menos de 300 MB sin crecer de un día a otro. Cada propuesta, con lo que se gana y lo que cuesta.
+
+### 5. La app en Kotlin
+
+En sus dos papeles reales:
+
+1. **Caja adicional en hora pico.** Con las PC ocupadas, alguien de total confianza cobra en el celular: velocidad y
+   estabilidad.
+2. **Movilidad en la tienda.** Conteos de inventario a distancia y escaneo rápido de productos grandes, estorbosos o
+   lejos de la caja, sin llevarlos al mostrador: sacar el celular de la bolsa, escanear y listo.
+
+Y además: estabilidad en la red local y reconexión; el ciclo de vida (sacarla del bolsillo, bloquear y desbloquear,
+cambiar de app, que Android mate el proceso) **sin perder el carrito ni el conteo**; y la ergonomía para usarla aprisa
+con una mano. Qué pasa con dos celulares a la vez, y con el celular y una PC sobre el mismo ticket o el mismo producto.
+
+Dónde mirar: el repositorio de la app (`app/`, `pos/`, `escaner/`, `nucleo/` y su `docs/`) y, de este lado,
+`ApiCobroDelCelular.cs`, `ApiConteosDelCelular.cs`, `SesionesCelular.cs` y [`celular-como-caja.md`](../celular-como-caja.md).
+
+### 6. Seguridad (preparación para el modo servidor)
+
+Es el único punto que mira hacia el modo servidor, **sin evaluar lo ya hecho para el servidor**.
+
+- Vulnerabilidades que ya están en el código de una sucursal, escritorio y app, y que **dañarían al servidor o se
+  podrían explotar al conectarse a internet:** inyección (SQL, comandos, HTML en la página, rutas de archivo),
+  validación de entradas, manejo de secretos y credenciales, deserialización, permisos locales de archivos y del
+  servicio, tráfico sin cifrar, lo que pasa sin llave desde la misma PC, sesiones y llaves de cajas y celulares,
+  archivos que llegan de fuera (PDF, imágenes, Excel, CFDI, el archivo de traspaso), y dependencias con fallos conocidos.
+- **Sin el factor humano:** lo que haga el cajero se cubrirá después en los manuales. Aquí solo la defensa técnica.
+
+Dónde mirar: `SeguridadCajas.cs`, `LlaveDelServicio.cs`, `ApiCajas.cs`, `IntentosPorAparato.cs`, los scripts de
+`instalacion/`, y en la app, dónde guarda su llave y cómo habla con la caja principal.
+
+### 7. Propuestas de funciones nuevas
+
+**Entre 5 y 10, no más,** de alto impacto, que agilicen el flujo descrito en las áreas 1 y 2 **sin desviar ni retrasar
+el paso a varias sucursales.** Cada una con: qué problema quita, a quién le ahorra qué, cuánto trabajo es (chico,
+mediano o grande) y qué toca del código. Ordenadas por impacto.
+
+### 8. Módulo de impresiones y costeo real
+
+- **Integridad de los trabajos:** que un documento mandado a imprimir **no pueda perderse ni duplicarse** en ninguna
+  circunstancia, y que el estado de cada trabajo refleje siempre lo que pasó físicamente (salió, salió a medias, no
+  salió, se cobró, no se vendió), con la impresora apagada, sin papel, con la PC reiniciada o con dos PC imprimiendo a
+  la vez.
+- **Cálculo y cotizaciones realistas:** que las fórmulas de costo y de cotización sean precisas y reflejen el costo
+  real de operar (tinta por color, papel, mantenimiento, luz, depreciación, margen, mínimo y redondeo).
+- **Trazabilidad de consumibles y desgaste,** sin saltos ni pérdida de datos:
+  - cambios de cartucho o de tinta y de caja de mantenimiento;
+  - cambios de precio de los consumibles **sin corromper lo histórico**;
+  - variaciones del rendimiento real por el desgaste del equipo;
+  - el costo y el consumo de las limpiezas de cabezales, periódicas o extraordinarias.
+
+Dónde mirar: `src/Impresiones/` (`Medicion/CostCalculator.cs`, `Datos/TarjetasDelContador.cs`, las lecturas de la
+impresora), `ImpresionesPorCobrar.razor`, `ConfiguracionImpresora.razor` e [`impresion.md`](../impresion.md).
+
+### 9. Permisos, inmutabilidad y control contra la merma
+
+- **Cumplimiento estricto, sin atajos:** que ningún permiso configurado se pueda saltar, ni por la pantalla, ni por un
+  atajo de teclado, ni llamando directo al servicio, ni en la base. Acción por acción de `AccionControlada`.
+- **Diseño de roles y autonomía:** permisos que faltan, que sobran o que están mal agrupados, con ajustes para que el
+  día fluya **sin pedirle al dueño a cada rato.**
+- **Inmutabilidad de cortes y reportes:** que un corte de caja o un reporte ya emitido no se pueda alterar ni borrar, o
+  que toda corrección deje un rastro que tampoco se pueda borrar.
+- **Robo hormiga:** qué controles técnicos da hoy el POS y cuáles faltan para prevenir la merma o notar de inmediato
+  una diferencia de inventario, pensados para trabajar junto con los manuales y procedimientos que vendrán.
+- **Propuesta para lo que se vende por metro:** un diseño práctico dentro del POS para auditar y controlar el
+  inventario de productos por metro (son varios y no es viable medirlos en cada conteo): formas ágiles de verificar y
+  de notar faltantes.
+
+Dónde mirar: `src/PapeleriaPos.Nucleo/Control/Permisos.cs`, `ServicioControl.cs`, la bitácora (`ConsultaBitacora.razor`),
+`CorteCaja.razor`, `HistorialCortes.razor`, `RegistroCorteDelDia.cs`, los conteos (`ConteoDelDia`, `ConteoCompleto`,
+los del celular) y [`inventario.md`](../inventario.md).
+
+## Entregable
+
+Un informe en `docs/auditorias/auditoria-2-informe.md`, en un PR de solo documentos:
+
+1. **Resumen de una página:** lo más grave primero, y qué se recomienda arreglar antes de seguir con varias sucursales.
+2. **Hallazgos por área,** cada uno con: gravedad (**crítico**: se pierde dinero, datos o una venta; **alto**: detiene
+   o engaña al cajero; **medio**; **bajo**), archivo y línea, cómo se reproduce o por qué se sabe, si está comprobado o
+   es inferencia, y el arreglo que se propone con su tamaño.
+3. **Lo que no se pudo ver** y hay que mirar en la tienda, con su paso a paso.
+4. **Las propuestas** del área 7 y la de productos por metro del área 9.
+5. **Decisiones que le tocan al dueño,** en una lista corta, cada una con su recomendación.
+6. **Lo medido:** tiempos y memoria, con el método.
+
+Los arreglos no van en ese PR. Después de leerlo, el dueño dice cuáles se hacen y en qué orden.
