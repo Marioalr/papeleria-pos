@@ -42,7 +42,7 @@ El central guarda `sucursales/<id>/replica.db`: la misma estructura que `pos.db`
 cual, su catálogo incluido. Aparte, un `central.db` chico con lo propio del central.
 
 - **Por qué:** con catálogos distintos (hallazgo 1) una sola base obligaría a unificarlos antes de subir la primera
-  venta, y esa unificación es la 6.2 y depende de dejar eleventa. Con réplicas separadas no choca ninguna llave, las
+  venta, y esa unificación es la 6.2 ([un solo catálogo](central-catalogo-unico.md)). Con réplicas separadas no choca ninguna llave, las
   referencias (venta → variante → usuario) quedan completas, y los reportes que ya existen corren sobre la réplica sin
   cambios: el panel de la 6.3 reutiliza las pantallas de hoy apuntando a otra base.
 - **Lo que cuesta:** «ventas de las dos sucursales» se suma entre réplicas en vez de en una consulta. Con 2 sucursales
@@ -259,7 +259,7 @@ Bajar catálogo, precios, usuarios o actualizaciones (6.2); el panel (6.3); tras
 
 1. **Una réplica por sucursal** (decisión 1): sí, **como punto de partida**. Unir las sucursales en un solo catálogo es
    la razón principal de que exista el central, así que es **lo primero que se resuelve después de la subida**: el
-   diseño del catálogo único (la 6.2) se escribe mientras se construye la 6.1, y ningún paso de la 6.1 debe estorbarlo.
+   [diseño del catálogo único](central-catalogo-unico.md) (la 6.2) ya está escrito, y ningún paso de la 6.1 debe estorbarlo.
    Lo que hay que resolver ahí: emparejar los productos de las dos sucursales (hoy con identificadores distintos, cada
    uno de su eleventa), quién manda sobre el catálogo mientras eleventa siga en uso, y las llaves que chocan.
 2. **No suben nunca** el PIN ni las miniaturas de documentos de clientes (decisión 2): «no hace falta tenerlos arriba».
