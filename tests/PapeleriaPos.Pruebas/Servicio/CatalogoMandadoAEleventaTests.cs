@@ -25,7 +25,10 @@ public sealed class CatalogoMandadoAEleventaTests
         var servicio = await ServicioDePrueba.CrearAsync(Ajustes(e.Servidor));
         var caja = await AbrirAsync(servicio, await MapearAsync(servicio));
         await using var db = servicio.Base();
-        db.ConfiguracionesSucursal.Add(new ConfiguracionSucursal { SucursalId = caja.Datos.SucursalId, ElPosMandaEnElCatalogo = posManda });
+        if (await db.ConfiguracionesSucursal.SingleOrDefaultAsync(x => x.SucursalId == caja.Datos.SucursalId) is { } ya)
+            ya.ElPosMandaEnElCatalogo = posManda;
+        else
+            db.ConfiguracionesSucursal.Add(new ConfiguracionSucursal { SucursalId = caja.Datos.SucursalId, ElPosMandaEnElCatalogo = posManda });
         await db.SaveChangesAsync();
         return (e, servicio, caja);
     }
