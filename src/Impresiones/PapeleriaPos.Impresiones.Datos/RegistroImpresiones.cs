@@ -279,23 +279,37 @@ public sealed class RegistroImpresiones(DbContext db, IPosParaImpresiones pos)
         var costos = impresora is null ? await CostosAsync(trabajo.SucursalId, ct) : await impresoras.CostosAsync(impresora, ct: ct);
 
         var hojas = Math.Max(1, trabajo.Hojas > 0 ? trabajo.Hojas : trabajo.Caras);
-        var costoHoja = papel.CostoHojaCentavos is { } c and > 0 ? c : papel.PrecioHojaCentavos;
-        var costoPapel = hojas * costoHoja;
-        // Lo que se cobra de papel es su precio de menudeo: el margen del papel es el que lleva de su costo a ese precio.
-        var margenPapel = (decimal)papel.PrecioHojaCentavos / costoHoja * 100m - 100m;
-        var costo = trabajo.CostoTintaCentavos + trabajo.CostoOtrosCentavos + costoPapel;
-        var precio = CostCalculator.PriceFor(costo / 100m, trabajo.MargenPorcentaje, costos.RoundTo, costoPapel / 100m, margenPapel);
-        if ((costos.MinimumApplies == MinimumScope.AllJobs || trabajo.Caras == 1) && precio < costos.MinimumPrice)
-            precio = costos.MinimumPrice;
+        var (costoPapel, costo, precio) = ConPapel(trabajo.CostoTintaCentavos, trabajo.CostoOtrosCentavos, hojas, trabajo.Caras, trabajo.MargenPorcentaje,
+            papel, costos);
 
         var antes = trabajo.PapelProducto ?? $"{trabajo.Tamano} · {trabajo.TipoPapel}";
         (trabajo.PapelVarianteId, trabajo.PapelProducto) = (papel.VarianteId, papel.Nombre);
-        (trabajo.CostoPapelCentavos, trabajo.CostoCentavos, trabajo.PrecioCentavos) = (costoPapel, costo, Centavos(precio));
+        (trabajo.PapelPrecioHojaCentavos, trabajo.PapelCostoHojaCentavos) = (papel.PrecioHojaCentavos, papel.CostoHojaCentavos);
+        (trabajo.CostoPapelCentavos, trabajo.CostoCentavos, trabajo.PrecioCentavos) = (costoPapel, costo, precio);
         var texto = $"Papel cambiado en F2 (antes: {antes}).";
         if (trabajo.Nota?.Contains("Papel cambiado en F2") != true)
             trabajo.Nota = string.IsNullOrWhiteSpace(trabajo.Nota) ? texto : $"{trabajo.Nota} {texto}";
         await db.SaveChangesAsync(ct);
         return trabajo;
+    }
+
+    /// <summary>
+    /// El costo y el precio con un papel del inventario: la tinta y lo demás como estaban, el papel por hoja (su último costo, o su precio si
+    /// no se sabe), con el margen del papel que lleva de su costo a su precio de menudeo, y el mínimo. Lo usan P en F2 y las tarjetas del
+    /// contador y de copias al rehacerse (<see cref="TarjetasDelContador"/>).
+    /// </summary>
+    public static (long CostoPapel, long Costo, long Precio) ConPapel(long tinta, long otros, int hojas, int caras, decimal margen,
+        PapelDelInventario papel, CostSettings costos)
+    {
+        var costoHoja = papel.CostoHojaCentavos is { } c and > 0 ? c : papel.PrecioHojaCentavos;
+        var costoPapel = hojas * costoHoja;
+        // Lo que se cobra de papel es su precio de menudeo: el margen del papel es el que lleva de su costo a ese precio.
+        var margenPapel = (decimal)papel.PrecioHojaCentavos / costoHoja * 100m - 100m;
+        var costo = tinta + otros + costoPapel;
+        var precio = CostCalculator.PriceFor(costo / 100m, margen, costos.RoundTo, costoPapel / 100m, margenPapel);
+        if ((costos.MinimumApplies == MinimumScope.AllJobs || caras == 1) && precio < costos.MinimumPrice)
+            precio = costos.MinimumPrice;
+        return (costoPapel, costo, Centavos(precio));
     }
 
     // ── Cotizar y copias ─────────────────────────────────────────────────────

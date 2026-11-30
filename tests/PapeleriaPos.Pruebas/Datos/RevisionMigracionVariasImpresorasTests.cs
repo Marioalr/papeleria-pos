@@ -112,7 +112,7 @@ public sealed class RevisionMigracionVariasImpresorasTests : IDisposable
         // cambiado, 2026-11-29.)
         Assert.Equal(trabajos, Tabla(db, "TrabajosImpresion", "ImpresoraId", "CobraLoCotizado", "CotizacionId", "PrecioCotizadoCentavos",
             "PrecioImpresoCentavos", "ServicioId", "PrecioSinServicioCentavos", "PrecioAntesDelCambioCentavos", "PrecioCambiadoPorId",
-            "PrecioCambiadoUtc", "NotaDelPrecio", "PapelVarianteId", "PapelProducto"));
+            "PrecioCambiadoUtc", "NotaDelPrecio", "PapelVarianteId", "PapelProducto", "PapelPrecioHojaCentavos", "PapelCostoHojaCentavos"));
         Assert.Equal(costos, Tabla(db, "ConfiguracionesImpresion"));
         Assert.Equal(historial, Tabla(db, "HistorialCostosImpresion", "ImpresoraId"));
         Assert.Equal(["ok"], Filas(db, "PRAGMA integrity_check"));

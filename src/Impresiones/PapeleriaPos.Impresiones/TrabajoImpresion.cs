@@ -179,6 +179,19 @@ public class TrabajoImpresion
     /// <summary>El nombre de ese producto como se eligió.</summary>
     public string? PapelProducto { get; set; }
 
+    /// <summary>
+    /// Lo que pagaba el cliente por hoja de ese papel y lo que costaba la hoja al elegirlo: con ellos se vuelve a poner cuando una tarjeta del
+    /// contador o de copias se rehace (crece, se encoge o se le restan copias; revisión del PR #258).
+    /// </summary>
+    public long? PapelPrecioHojaCentavos { get; set; }
+
+    public long? PapelCostoHojaCentavos { get; set; }
+
+    /// <summary>El papel del inventario que se eligió, con lo de entonces; vacío si es el de la Configuración.</summary>
+    public PapelDelInventario? PapelElegido => PapelVarianteId is { } id && PapelPrecioHojaCentavos is { } precio
+        ? new PapelDelInventario(id, PapelProducto ?? "", precio, PapelCostoHojaCentavos)
+        : null;
+
     /// <summary>El precio que tenía antes del cambio (el calculado, el cotizado o el de solo lo que salió); vacío si no se cambió.</summary>
     public long? PrecioAntesDelCambioCentavos { get; set; }
 

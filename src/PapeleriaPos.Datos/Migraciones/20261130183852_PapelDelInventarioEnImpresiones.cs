@@ -11,6 +11,18 @@ namespace PapeleriaPos.Datos.Migraciones
         /// <inheritdoc />
         protected override void Up(MigrationBuilder migrationBuilder)
         {
+            migrationBuilder.AddColumn<long>(
+                name: "PapelCostoHojaCentavos",
+                table: "TrabajosImpresion",
+                type: "INTEGER",
+                nullable: true);
+
+            migrationBuilder.AddColumn<long>(
+                name: "PapelPrecioHojaCentavos",
+                table: "TrabajosImpresion",
+                type: "INTEGER",
+                nullable: true);
+
             migrationBuilder.AddColumn<string>(
                 name: "PapelProducto",
                 table: "TrabajosImpresion",
@@ -28,6 +40,8 @@ namespace PapeleriaPos.Datos.Migraciones
         protected override void Down(MigrationBuilder migrationBuilder)
         {
             // SQLite no las quita con DropColumn (pide rehacer la tabla, con sus miniaturas): como en «CotizacionesGuardadas».
+            migrationBuilder.Sql("ALTER TABLE \"TrabajosImpresion\" DROP COLUMN \"PapelCostoHojaCentavos\";");
+            migrationBuilder.Sql("ALTER TABLE \"TrabajosImpresion\" DROP COLUMN \"PapelPrecioHojaCentavos\";");
             migrationBuilder.Sql("ALTER TABLE \"TrabajosImpresion\" DROP COLUMN \"PapelProducto\";");
             migrationBuilder.Sql("ALTER TABLE \"TrabajosImpresion\" DROP COLUMN \"PapelVarianteId\";");
         }
