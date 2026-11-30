@@ -85,6 +85,13 @@ public class TrabajoImpresion
     public required string Cola { get; set; }
     public long SpoolId { get; set; }
     public required string Documento { get; set; }
+
+    /// <summary>
+    /// «Impresión N» en el central (paso 3b): el consecutivo del día de su <see cref="ImpresoUtc"/> (hora de México) en la sucursal.
+    /// Se fija al registrarla y ya no cambia; una que llega tarde toma el que sigue. El nombre del documento no sube.
+    /// </summary>
+    public int? NumeroDelDia { get; set; }
+
     public string? UsuarioWindows { get; set; }
     public DateTime ImpresoUtc { get; set; }
 

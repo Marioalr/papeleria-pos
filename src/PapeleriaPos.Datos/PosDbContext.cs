@@ -189,6 +189,13 @@ public class PosDbContext(DbContextOptions<PosDbContext> options) : DbContext(op
             versiones.Variantes(Presentaciones.AsNoTracking().Where(p => porLeer.Contains(p.Id)).Select(p => new { p.Id, p.VarianteId })
                 .AsEnumerable().Select(p => (p.Id, p.VarianteId)));
         using var propia = Database.CurrentTransaction is null ? Database.BeginTransaction() : null;
+        if (versiones.PorNumerar.Count > 0)
+            // Lo mismo que el guardado asíncrono, sin esperar: cada paso ya terminó al regresar.
+            NumeroDelDia.NumerarAsync(versiones.PorNumerar, t => NumeroDelDia.YaNumeradosAsync(this, t, default), nombre =>
+            {
+                using var comando = ComandoParaSubir(nombre);
+                return Task.FromResult(Convert.ToInt64(comando.ExecuteScalar()));
+            }).GetAwaiter().GetResult();
         SinDetectar(() => SubirVersiones(versiones, nombre =>
         {
             using var comando = ComandoParaSubir(nombre);
@@ -226,6 +233,13 @@ public class PosDbContext(DbContextOptions<PosDbContext> options) : DbContext(op
             await using var comando = ComandoParaSubir(nombre);
             subidas[nombre] = Convert.ToInt64(await comando.ExecuteScalarAsync(cancellationToken));
         }
+        // El número del día de las impresiones nuevas, ya con el candado de escritura: dos cajas a la vez no repiten número.
+        if (versiones.PorNumerar.Count > 0)
+            await NumeroDelDia.NumerarAsync(versiones.PorNumerar, t => NumeroDelDia.YaNumeradosAsync(this, t, cancellationToken), async nombre =>
+            {
+                await using var comando = ComandoParaSubir(nombre);
+                return Convert.ToInt64(await comando.ExecuteScalarAsync(cancellationToken));
+            });
         SinDetectar(() => SubirVersiones(versiones, nombre => subidas[nombre]));
         var cambios = await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
         if (propia is not null)
@@ -273,6 +287,13 @@ public class PosDbContext(DbContextOptions<PosDbContext> options) : DbContext(op
     /// cambio sin su versión. Antes la del catálogo se leía antes de la transacción y dos guardados juntos podían quedar con
     /// la misma; con los cambios de la copia, el segundo no le llegaría a una caja que ya pidió esa versión.
     /// </summary>
+    /// <summary>Sube un contador en la transacción abierta y dice cuánto quedó (<see cref="ComandoParaSubir"/>).</summary>
+    internal async Task<long> SubirContadorAsync(string nombre, CancellationToken ct)
+    {
+        await using var comando = ComandoParaSubir(nombre);
+        return Convert.ToInt64(await comando.ExecuteScalarAsync(ct));
+    }
+
     private System.Data.Common.DbCommand ComandoParaSubir(string nombre)
     {
         var comando = Database.GetDbConnection().CreateCommand();
@@ -305,7 +326,10 @@ public class PosDbContext(DbContextOptions<PosDbContext> options) : DbContext(op
 
         public bool Credito { get; init; }
 
-        public bool Alguna => DeLaCopia.Count > 0 || Existencias.Count > 0 || Credito;
+        /// <summary>Las impresiones nuevas que llevan su número del día (<see cref="NumeroDelDia"/>).</summary>
+        public List<NumeroDelDia.PorNumerar> PorNumerar { get; } = [];
+
+        public bool Alguna => DeLaCopia.Count > 0 || Existencias.Count > 0 || Credito || PorNumerar.Count > 0;
 
         public IEnumerable<string> PorSubir =>
             new[] { (DeLaCopia.Count > 0, Secuencia.Catalogo), (Existencias.Count > 0, Secuencia.Existencias), (Credito, Secuencia.Credito) }
@@ -359,6 +383,7 @@ public class PosDbContext(DbContextOptions<PosDbContext> options) : DbContext(op
             entrada.Entity.ModificadoUtc = ahora;
         versiones.Existencias.AddRange(ChangeTracker.Entries<Existencia>()
             .Where(e => e.State == EntityState.Added || e.State == EntityState.Modified && e.Property(x => x.Cantidad).IsModified));
+        versiones.PorNumerar.AddRange(NumeroDelDia.Buscar(ChangeTracker));
         return versiones;
     }
 
