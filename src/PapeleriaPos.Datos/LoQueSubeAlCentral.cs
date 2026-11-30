@@ -96,8 +96,8 @@ public static class LoQueSubeAlCentral
         // La huella de la llave de cada caja.
         [typeof(Caja)] = [nameof(Caja.LlaveHuella)],
         // La miniatura de un trabajo de impresión es la imagen del documento de un cliente, y el nombre del documento es el
-        // del archivo del cliente (dueño, 2026-11-30): no suben. En su lugar el central lo llama «Impresión N»
-        // (ImpresionDelDia). Todo lo demás sí: el cobro, las horas, las hojas, las caras, la tinta de cada color, el costo y el
+        // del archivo del cliente (dueño, 2026-11-30): no suben. En su lugar el central lo llamará «Impresión N», con el
+        // consecutivo del día en la sucursal que se fija al registrarla y ya no cambia (paso 3b). Todo lo demás sí: el cobro, las horas, las hojas, las caras, la tinta de cada color, el costo y el
         // precio. Los *Json de estas tablas guardan ajustes, cobertura y costos, no nombres (revisado el 2026-11-30).
         [typeof(TrabajoImpresion)] = [nameof(TrabajoImpresion.Miniatura), nameof(TrabajoImpresion.Documento)],
         [typeof(TrabajoHistorialControlPrint)] = [nameof(TrabajoHistorialControlPrint.Documento)],
