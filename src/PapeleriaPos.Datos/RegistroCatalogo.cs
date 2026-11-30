@@ -15,11 +15,17 @@ namespace PapeleriaPos.Datos;
 /// Los cambios de precio quedan en el historial (lo escribe la base) y en la bitácora.
 /// <para>
 /// Con <paramref name="lecturaDeEleventa"/> (el piloto con eleventa, con su lectura prendida), de los productos de eleventa
-/// no se cambia lo que pone la lectura (<see cref="TrastiendaEnElPiloto"/>): la ficha lo dice y al guardar se revisa.
+/// no se cambia lo que pone la lectura (<see cref="TrastiendaEnElPiloto"/>): la ficha lo dice y al guardar se revisa. Ese es el
+/// candado del catálogo (<paramref name="catalogoDeEleventa"/>, que sin decirlo es el mismo): se suelta cuando el POS manda en el
+/// catálogo (<see cref="TrastiendaEnElPiloto.CatalogoEnEleventaAsync"/>). Lo que se escribe en «¿Cuántas hay?» al dar de alta
+/// sigue el del inventario, con la lectura.
 /// </para>
 /// </summary>
-public sealed class RegistroCatalogo(PosDbContext db, bool lecturaDeEleventa = false)
+public sealed class RegistroCatalogo(PosDbContext db, bool lecturaDeEleventa = false, bool? catalogoDeEleventa = null)
 {
+    /// <summary>El candado del catálogo: lo de eleventa no se cambia aquí.</summary>
+    private bool CatalogoDeEleventa => catalogoDeEleventa ?? lecturaDeEleventa;
+
     private const string SecuenciaCodigoInterno = "codigo-interno";
     private static readonly Cantidad Una = Cantidad.Unidades(1);
 
@@ -163,7 +169,7 @@ public sealed class RegistroCatalogo(PosDbContext db, bool lecturaDeEleventa = f
         var proveedores = conCostos
             ? (await db.ProveedoresVariantes.AsNoTracking().Include(x => x.Proveedor).Where(x => ids.Contains(x.VarianteId)).ToListAsync(ct)).ToLookup(x => x.VarianteId)
             : null;
-        var deEleventa = lecturaDeEleventa ? await TrastiendaEnElPiloto.DeEleventaAsync(db, ids, ct) : new HashSet<Guid>();
+        var deEleventa = CatalogoDeEleventa ? await TrastiendaEnElPiloto.DeEleventaAsync(db, ids, ct) : new HashSet<Guid>();
         var ultimos = conCostos ? await UltimosCostos.DeAsync(db, ids, ct) : [];
         var promociones = await TrastiendaEnElPiloto.PromocionesAsync(db, deEleventa.SelectMany(v => precios[v]).Select(x => x.Id), ct);
         bool PoneLaLectura(Precio x) => deEleventa.Contains(x.VarianteId) && (EsMenudeo(x) || promociones.Contains(x.Id));
@@ -434,7 +440,7 @@ public sealed class RegistroCatalogo(PosDbContext db, bool lecturaDeEleventa = f
         // que se cambie a él o se reactive en él. El que ya estaba ahí se sigue guardando mientras no cambie de departamento.
         if (!departamento.Activo && f.Activo && (producto is null || producto.DepartamentoId != departamento.Id || !producto.Activo))
             throw new InvalidOperationException($"El departamento «{departamento.Nombre}» está desactivado: elige otro.");
-        if (lecturaDeEleventa && producto is not null && await CambiaLoDeEleventaAsync(producto, f, ct))
+        if (CatalogoDeEleventa && producto is not null && await CambiaLoDeEleventaAsync(producto, f, ct))
             throw new InvalidOperationException(TrastiendaEnElPiloto.ProductosEnEleventa);
         if (producto is null)
         {
@@ -453,7 +459,7 @@ public sealed class RegistroCatalogo(PosDbContext db, bool lecturaDeEleventa = f
 
         var cambios = new List<string>();
         var costosDeAhora = await UltimosCostos.DeAsync(db, f.Variantes.Where(v => v.Id is not null).Select(v => v.Id!.Value).ToList(), ct);
-        var deEleventaAhora = lecturaDeEleventa && producto.Variantes.Count > 0
+        var deEleventaAhora = CatalogoDeEleventa && producto.Variantes.Count > 0
             ? await TrastiendaEnElPiloto.DeEleventaAsync(db, producto.Variantes.Select(v => v.Id).ToList(), ct) : [];
         bool? veCostos = null;
         var guardadas = new List<(VarianteFichaDto Ficha, Variante Variante)>();
@@ -535,7 +541,7 @@ public sealed class RegistroCatalogo(PosDbContext db, bool lecturaDeEleventa = f
         var control = new ServicioControl(db);
         if ((await control.EvaluarAsync(s.UsuarioId, s.SucursalId, AccionControlada.EditarCatalogo, ct: ct)).Nivel != NivelPermiso.Permitido)
             throw new PermisoRequerido(AccionControlada.EditarCatalogo, NivelPermiso.NoPermitido, "Los precios los cambian el dueño y el encargado.");
-        if (lecturaDeEleventa && (await TrastiendaEnElPiloto.DeEleventaAsync(db, [s.VarianteId], ct)).Count > 0)
+        if (CatalogoDeEleventa && (await TrastiendaEnElPiloto.DeEleventaAsync(db, [s.VarianteId], ct)).Count > 0)
             throw new InvalidOperationException(TrastiendaEnElPiloto.ProductosEnEleventa);
         if (s.PrecioCentavos <= 0)
             throw new ArgumentException("Escribe el precio.");

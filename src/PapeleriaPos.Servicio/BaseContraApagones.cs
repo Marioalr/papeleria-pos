@@ -240,7 +240,8 @@ public sealed class RevisionAlArrancar(
         }
         try
         {
-            await BaseDeDatos.PrepararAsync(db, ct);
+            if (await BaseDeDatos.PrepararAsync(db, ct) is { } sinIdentidad)
+                log.LogWarning("{Aviso}", sinIdentidad);
         }
         catch (SqliteException ex) when (BaseDanada)
         {

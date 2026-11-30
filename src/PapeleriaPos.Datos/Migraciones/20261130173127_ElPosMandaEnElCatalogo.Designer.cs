@@ -11,8 +11,8 @@ using PapeleriaPos.Datos;
 namespace PapeleriaPos.Datos.Migraciones
 {
     [DbContext(typeof(PosDbContext))]
-    [Migration("20261130183852_PapelDelInventarioEnImpresiones")]
-    partial class PapelDelInventarioEnImpresiones
+    [Migration("20261130173127_ElPosMandaEnElCatalogo")]
+    partial class ElPosMandaEnElCatalogo
     {
         /// <inheritdoc />
         protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -677,18 +677,6 @@ namespace PapeleriaPos.Datos.Migraciones
 
                     b.Property<int>("Paginas")
                         .HasColumnType("INTEGER");
-
-                    b.Property<long?>("PapelCostoHojaCentavos")
-                        .HasColumnType("INTEGER");
-
-                    b.Property<long?>("PapelPrecioHojaCentavos")
-                        .HasColumnType("INTEGER");
-
-                    b.Property<string>("PapelProducto")
-                        .HasColumnType("TEXT");
-
-                    b.Property<Guid?>("PapelVarianteId")
-                        .HasColumnType("TEXT");
 
                     b.Property<string>("Pc")
                         .IsRequired()
@@ -2194,6 +2182,9 @@ namespace PapeleriaPos.Datos.Migraciones
                     b.Property<string>("Direccion")
                         .HasMaxLength(120)
                         .HasColumnType("TEXT");
+
+                    b.Property<bool>("ElPosMandaEnElCatalogo")
+                        .HasColumnType("INTEGER");
 
                     b.Property<int>("EtiquetasAjusteXDecimas")
                         .HasColumnType("INTEGER");

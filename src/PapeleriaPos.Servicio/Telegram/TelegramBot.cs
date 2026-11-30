@@ -56,7 +56,7 @@ public sealed class TelegramBot : ITelegram
             return token;
         var archivo = configuracion["Telegram:ArchivoToken"] is { Length: > 0 } ruta
             ? ruta
-            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "PapeleriaPos", "telegram-token.txt");
+            : Path.Combine(RutasServicio.CarpetaDeDatos(configuracion), "telegram-token.txt");
         return File.Exists(archivo) ? File.ReadAllText(archivo).Trim() : null;
     }
 

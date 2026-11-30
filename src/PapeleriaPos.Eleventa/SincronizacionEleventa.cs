@@ -124,7 +124,9 @@ public static class SincronizacionEleventa
         EnviosEnCurso.Vigilancia? mandados = null, CancellationToken ct = default)
     {
         var r = new ResultadoSincronizacion();
-        var sucursal = await db.Sucursales.OrderBy(s => s.Clave != "M").ThenBy(s => s.Nombre).FirstAsync(ct);
+        // La de esta instalación (el servidor central, paso 1), no la primera: eleventa es de la tienda de esta PC.
+        var sucursalId = await IdentidadDeLaInstalacion.SucursalRequeridaAsync(db, ct);
+        var sucursal = await db.Sucursales.SingleAsync(s => s.Id == sucursalId, ct);
         // Los folios de la caja siguen a eleventa (2026-11-27): el siguiente va después del último que usó eleventa, aunque el puente no
         // escriba (lo que vende eleventa en sus cajas también cuenta).
         if (e.UltimoFolio is { } ultimoFolio)

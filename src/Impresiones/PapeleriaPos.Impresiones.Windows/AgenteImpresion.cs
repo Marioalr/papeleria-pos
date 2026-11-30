@@ -243,7 +243,7 @@ public sealed class AgenteImpresion(string cola, Func<TrabajoMedidoDto, Task> ma
             IdFijo(Environment.MachineName, cola, job.JobId, job.SubmittedUtc), Guid.Empty, null, Environment.MachineName, cola, job.JobId,
             job.Document, job.UserName, impresoUtc, conError ? EstadoTrabajo.TerminoConError : EstadoTrabajo.Impreso,
             new AjustesTrabajoDto(s.Quality, s.MediaType, s.MediaSizeName, s.MediaWidthMm, s.MediaHeightMm, s.Color, s.Duplex, s.Copies,
-                s.PagesPerSheet, s.FromPrintTicket),
+                s.PagesPerSheet, s.FromPrintTicket, s.PosterSheets),
             a.Pages.Select(p => new CoberturaPaginaDto(p.C, p.M, p.Y, p.K, p.Gray, p.AreaSqIn, p.HasColor)).ToList(),
             a.Level == AnalysisLevel.Measured,
             conError ? "Terminó con error en la impresora (atasco o cancelación)." : a.Note,

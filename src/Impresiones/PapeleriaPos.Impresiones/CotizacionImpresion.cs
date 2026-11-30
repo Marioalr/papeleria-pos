@@ -148,12 +148,13 @@ public static class LoCotizado
         && MismoDocumento(c.Documento, t.Documento);
 
     /// <summary>
-    /// Salió igual que lo cotizado: las mismas páginas, copias, doble cara, páginas por hoja, tamaño, papel y calidad, y el mismo color (un
-    /// documento sin color da lo mismo en color que en B/N: la impresora lo saca solo con negro).
+    /// Salió igual que lo cotizado: las mismas páginas, copias, doble cara, caras (las de las páginas por hoja o del póster), tamaño, papel y
+    /// calidad, y el mismo color (un documento sin color da lo mismo en color que en B/N: la impresora lo saca solo con negro). Las caras son
+    /// las que se cotizaron (2026-11-30: antes se sacaban de las páginas por hoja, y un póster nunca salía igual).
     /// </summary>
     public static bool MismosAjustes(CotizacionImpresion c, TrabajoImpresion t) =>
         t.Paginas == c.Paginas && t.Copias == c.Copias && t.Duplex == c.Duplex
-        && t.Caras == (c.Paginas + c.PaginasPorHoja - 1) / Math.Max(1, c.PaginasPorHoja) * c.Copias
+        && t.Caras == c.Caras
         && string.Equals(t.Tamano, c.Tamano, StringComparison.OrdinalIgnoreCase)
         && string.Equals(t.TipoPapel, c.TipoPapel, StringComparison.OrdinalIgnoreCase)
         && string.Equals(t.Calidad, c.Calidad, StringComparison.OrdinalIgnoreCase)

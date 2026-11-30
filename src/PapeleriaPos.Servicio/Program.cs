@@ -31,6 +31,12 @@ var builder = WebApplication.CreateBuilder(new WebApplicationOptions
 // toca. Manda sobre appsettings.json; las variables de entorno y la línea de órdenes, sobre ella (la clave de eleventa va solo en
 // una variable de entorno).
 ConfiguracionDeLaPc.Agregar(builder.Configuration, RutasServicio.ConfiguracionDeLaPc(builder.Configuration), args);
+// El servidor central («Modo»: «Central», en la nube): solo lo suyo, sin nada de lo de la tienda que sigue abajo (ModoCentral).
+if (ModoCentral.Activo(builder.Configuration))
+{
+    await ModoCentral.Armar(builder).RunAsync();
+    return 0;
+}
 // Ponerle o cambiarle el PIN a alguien (pin-usuario, revisión del PR #144): el mismo programa, sin arrancar el servicio, con la
 // base de su configuración. Es lo que queda instalado en la caja 2 para cuando al dueño se le olvide el suyo.
 if (args is [PinUsuario.Verbo, .. var pinUsuario])

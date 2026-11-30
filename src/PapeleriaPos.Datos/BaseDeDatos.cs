@@ -14,13 +14,16 @@ public static class BaseDeDatos
 
     /// <summary>
     /// Aplica las migraciones pendientes, deja la base en modo WAL y pasa a los permisos por usuario lo que falte
-    /// (<see cref="MigracionPermisos"/>: la primera vez, los roles de antes; después, nada o casi nada).
+    /// (<see cref="MigracionPermisos"/>: la primera vez, los roles de antes; después, nada o casi nada), y le pone su identidad si le
+    /// falta y hay una sola sucursal (<see cref="IdentidadDeLaInstalacion.ReponerAsync"/>). Devuelve el aviso si no se supo de qué
+    /// sucursal es.
     /// </summary>
-    public static async Task PrepararAsync(PosDbContext db, CancellationToken ct = default)
+    public static async Task<string?> PrepararAsync(PosDbContext db, CancellationToken ct = default)
     {
         await db.Database.MigrateAsync(ct);
         await db.Database.ExecuteSqlRawAsync("PRAGMA journal_mode=WAL;", ct);
         await MigracionPermisos.AplicarAsync(db, ct);
+        return await IdentidadDeLaInstalacion.ReponerAsync(db, ct);
     }
 
     /// <summary>

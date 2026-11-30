@@ -80,6 +80,14 @@ public sealed class OpcionesEleventa
     /// </summary>
     public bool Piloto => Activo || Escribir;
 
+    /// <summary>
+    /// El candado del catálogo en esa sucursal (docs/propuestas/central-catalogo-unico.md, decisión 2): con la lectura prendida
+    /// (<see cref="Activo"/>), mientras la sucursal no diga que el POS manda en el catálogo. Los candados del inventario siguen con
+    /// <see cref="Activo"/>. Solo para convivir con eleventa: se quita al dejarlo.
+    /// </summary>
+    public Task<bool> CatalogoEnEleventaAsync(PosDbContext db, Guid sucursalId, CancellationToken ct = default) =>
+        TrastiendaEnElPiloto.CatalogoEnEleventaAsync(db, sucursalId, Activo, ct);
+
     /// <summary>La caja de eleventa como la que vende esta caja (<c>CAJAS.ID</c>).</summary>
     public int? Caja { get; set; }
 

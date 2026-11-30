@@ -74,9 +74,11 @@ public static class CostCalculator
         var s = analysis.Settings;
         var warnings = new List<string>();
         int copies = Math.Max(1, s.Copies);
-        int nup = Math.Max(1, s.PagesPerSheet);
+        // Con póster (2026-11-30), cada página sale en varias hojas y no hay N por hoja.
+        int poster = Math.Max(1, s.PosterSheets);
+        int nup = poster > 1 ? 1 : Math.Max(1, s.PagesPerSheet);
         int logical = analysis.Pages.Count;
-        int sidesPerCopy = (logical + nup - 1) / nup;
+        int sidesPerCopy = poster > 1 ? logical * poster : (logical + nup - 1) / nup;
         int sheetsPerCopy = s.Duplex ? (sidesPerCopy + 1) / 2 : sidesPerCopy;
         int sides = sidesPerCopy * copies, sheets = sheetsPerCopy * copies;
 
@@ -97,7 +99,8 @@ public static class CostCalculator
         }
         double factor = cfg.QualityFactor(s.Quality) * deLaTinta.InkFactor * cfg.CleaningFactor;
 
-        // Tinta en in² cubiertas: cobertura × área; con N páginas por hoja cada página se reduce 1/N.
+        // Tinta en in² cubiertas: cobertura × área; con N páginas por hoja cada página se reduce 1/N; con póster, cada una de sus hojas lleva
+        // la cobertura de la página (la imagen crece a la hoja).
         double c = 0, m = 0, y = 0, k = 0;
         foreach (var p in analysis.Pages)
         {
@@ -110,12 +113,12 @@ public static class CostCalculator
                 k += p.Gray * p.AreaSqIn;
             }
         }
-        double scale = copies * factor / nup;
+        double scale = copies * factor * poster / nup;
         c *= scale; m *= scale; y *= scale; k *= scale;
 
         // Caras a color: páginas con color (en modo color) reducidas por N por hoja, por copia.
         int colorPages = s.Color ? analysis.Pages.Count(p => p.HasColor) : 0;
-        int colorSides = Math.Min(sides, (colorPages + nup - 1) / nup * copies);
+        int colorSides = Math.Min(sides, (colorPages + nup - 1) / nup * poster * copies);
 
         var cal = cfg.Calibration;
         decimal Ink(InkChannel ch, double sqIn)
@@ -165,7 +168,7 @@ public static class CostCalculator
             Warnings = warnings,
         };
         if (cfg.Scaling == ScalingMode.ByCurves && sidesPerCopy > 0)
-            return WithCurves(result, analysis, cfg, nup, sidesPerCopy);
+            return WithCurves(result, analysis, cfg, nup, sidesPerCopy, poster);
         var (margin, tier) = cfg.MarginFor(result.Total, sides);
         decimal price = PriceFor(result.Total, margin, cfg.RoundTo, result.PaperCost, result.PaperMarginPercent);
         return Finish(result, cfg, margin, tier, price);
@@ -209,7 +212,7 @@ public static class CostCalculator
     /// papel (una hoja a doble cara se reparte entre sus dos caras), la caja, la luz, la depreciación y los extras por página o por hoja. Los
     /// extras por trabajo llevan el margen promedio de las caras. El papel con margen propio lo sigue llevando; luego, redondeo y mínimo.
     /// </summary>
-    static CostBreakdown WithCurves(CostBreakdown result, JobAnalysis analysis, CostSettings cfg, int nup, int sidesPerCopy)
+    static CostBreakdown WithCurves(CostBreakdown result, JobAnalysis analysis, CostSettings cfg, int nup, int sidesPerCopy, int poster = 1)
     {
         var s = analysis.Settings;
         var pages = analysis.Pages;
@@ -240,13 +243,14 @@ public static class CostCalculator
         var margins = new List<decimal>(sidesPerCopy);
         for (int side = 0; side < sidesPerCopy; side++)
         {
-            int first = side * nup, last = Math.Min(pages.Count, first + nup);
+            // Con póster, cada cara es una de las hojas de su página: su cobertura y su parte de la tinta.
+            int first = poster > 1 ? side / poster : side * nup, last = poster > 1 ? first + 1 : Math.Min(pages.Count, first + nup);
             decimal coverage = SideCoverage(pages.Skip(first).Take(last - first), s.Color, nup);
             decimal margin = (MarginCurves.Evaluate(cfg.Curves.ByCoverage, coverage) ?? cfg.MarginPercent) * factor / 100m;
             decimal ink = 0;
             for (int i = first; i < last; i++)
             {
-                ink += PageInk(i);
+                ink += PageInk(i) / poster;
                 pageMargins[i] = margin;
             }
             decimal cost = ink + perSide;

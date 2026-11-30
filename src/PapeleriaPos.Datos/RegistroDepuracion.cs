@@ -322,7 +322,7 @@ public sealed class RegistroDepuracion(PosDbContext db, bool lecturaDeEleventa =
     /// </summary>
     public async Task<(int Aplicadas, List<string> Omitidas)> RepetirAsync(IReadOnlyList<DecisionDepuracion> decisiones, CancellationToken ct = default)
     {
-        var sucursalId = await db.Sucursales.Select(s => s.Id).FirstAsync(ct);
+        var sucursalId = await IdentidadDeLaInstalacion.SucursalRequeridaAsync(db, ct);
         var aplicadas = 0;
         var omitidas = new List<string>();
         // Del mayoreo de un producto vale lo último que se decidió.

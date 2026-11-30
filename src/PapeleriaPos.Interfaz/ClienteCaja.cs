@@ -1067,8 +1067,10 @@ public sealed partial class ClienteCaja(HttpClient http, ConexionCaja conexion, 
     /// En el piloto con eleventa (con su lectura prendida), lo que dicen Productos e Inventario: de los productos de eleventa
     /// no se cambia lo que pone la lectura, y no se ofrece lo que mueve existencias. Vacíos, fuera del piloto.
     /// </summary>
-    public Task<TrastiendaEnElPilotoDto> TrastiendaEnElPilotoAsync() =>
-        ConRespaldoAsync(async () => (await _http.GetAsync<TrastiendaEnElPilotoDto>("api/catalogo/piloto"))!);
+    /// <summary>Con la sucursal, lo de Productos dice si el POS manda en su catálogo (central-catalogo-unico.md, decisión 2).</summary>
+    public Task<TrastiendaEnElPilotoDto> TrastiendaEnElPilotoAsync(Guid? sucursalId = null) =>
+        ConRespaldoAsync(async () => (await _http.GetAsync<TrastiendaEnElPilotoDto>(
+            sucursalId is { } id ? $"api/catalogo/piloto?sucursalId={id}" : "api/catalogo/piloto"))!);
 
     // ── Cambiar precios de varios a la vez (Productos › Cambiar precios, solo con la caja principal) ──
 
