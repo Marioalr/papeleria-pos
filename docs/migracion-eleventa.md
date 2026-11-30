@@ -930,7 +930,7 @@ vacío; ninguna tabla tiene una llave foránea a `PRODUCTOS`.
 | **Alta sin inventario** | Solo `PRODUCTOS`, con `USA_INVENTARIO` `f`: sin balance, recibo ni kardex |
 | **Cambiar el nombre** | Solo `PRODUCTOS.DESCRIPCION` |
 | **Cambiar el departamento** | Solo `PRODUCTOS.DEPT` |
-| **Cambiar precio, mayoreo o costo** | Solo esas columnas de `PRODUCTOS` (con sus `*_FINAL`, abajo) |
+| **Cambiar precio, mayoreo o costo** | **No se observó.** Por la copia: esas columnas de `PRODUCTOS` (con sus `*_FINAL`, abajo) y, en `PVENTA_ANTERIOR`, `PMAYOREO_ANTERIOR` y `PCOSTO_ANTERIOR`, lo que tenía antes la que cambió (2 de cada 10 productos traen alguno, y cada uno por su lado) |
 | **«Cambiar a kit»** (lo que la tienda usa para pasar de granel a pieza) | No lo marca como kit (`ES_KIT` sigue en `f`): solo `TVENTA` de `D` a `U` y `MEDIDA_ID` de 3 (metro) a 1 (pieza) |
 | **Eliminar** | No borra la fila: a `CODIGO` le agrega un guion y una cola al azar, y llena `ELIMINADO_EN`. El código queda libre para otro producto |
 
@@ -966,8 +966,13 @@ también avanzó uno, quizá por otra caja: el alta no escribió ningún ticket.
 
 **Eliminar.** El código queda de 20 letras: el de antes, un guion y lo que falte de una cola al azar (así están los 15
 eliminados de la copia). Eleventa no deja eliminar un producto **que esté agregado a la venta que alguna caja tiene en
-pantalla** (confirmado por el dueño el 2026-11-30): hay que esperar a que esa caja cobre o lo quite. La otra caja de eleventa
+pantalla** (confirmado por el dueño el 2026-11-30): hay que esperar a que esa caja cobre o lo quite. La venta en pantalla está
+en la base: es el ticket de esa caja con `ESTA_ABIERTO` `t` (la copia trae uno, vacío, por caja), y sus artículos en
+`VENTATICKETS_ARTICULOS`, que guardan el **código** del producto (`PRODUCTO_CODIGO`), no su `ID`. La otra caja de eleventa
 deja de verlo en cuanto se elimina.
+
+**El código en las ventas.** Como los artículos de un ticket guardan el código y no el número, cambiarle el código a un
+producto deja sus ventas viejas con el de antes. Cambiar el código no se ha observado.
 
 **Lo que ve la otra caja.** Un producto **nuevo** lo encuentra de inmediato la otra caja de eleventa, sin reiniciar (el
 dueño, 2026-11-30); uno eliminado deja de salir. O sea, eleventa busca en la base y no en una copia en memoria: lo que escriba
