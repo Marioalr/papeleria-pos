@@ -3445,8 +3445,8 @@
     public void LectorRecibido(long id) => _lectorPorPuerto?.Recibido(id);
 
     /// <summary>«5*»: solo la cantidad, para lo último que se escaneó.</summary>
-    private static bool EsCantidadSola(string texto) =>
-        (texto.Trim() is { Length: > 1 } t && t[^1] == '*' && t.IndexOf('*') == t.Length - 1) || CantidadAlRenglon.Leer(texto) is not null;
+    private static bool EsCantidadSola(string texto, bool delLector = false) =>
+        (texto.Trim() is { Length: > 1 } t && t[^1] == '*' && t.IndexOf('*') == t.Length - 1) || (!delLector && CantidadAlRenglon.Leer(texto) is not null);
 
     protected override async Task OnAfterRenderAsync(bool primera)
     {
@@ -3661,11 +3661,11 @@
         // «5*» es para lo último que se escaneó: si el lector por puerto ya leyó un código que todavía no llega, primero ese, para
         // que «5*» se forme detrás de él (con el teclado, el escaneo siempre llega antes; revisión del PR #142). Lo que empezó a
         // leer después del Enter no: es lo siguiente, y «5*» no es para él (segunda revisión).
-        if (EsCantidadSola(texto))
+        if (EsCantidadSola(texto, delLector))
             await _captura.EsperarLoDeFueraAsync(HoraDeLaTecla(cuando));
         CerrarResultados();
         _captura.Texto = texto;
-        var escaneo = AgregarCodigoAsync(hora, despuesDe);
+        var escaneo = AgregarCodigoAsync(hora, despuesDe, delLector);
         // Casi siempre ya terminó (el código está en la copia): se pinta una sola vez (entrega 5, parte 3). Si espera algo (un
         // nombre o un folio con la red, o un escaneo de antes), se pinta ya lo que hay y otra vez al terminar.
         if (!escaneo.IsCompleted)
@@ -4220,6 +4220,10 @@
                 return signo is null && !enPesos
                     ? $"{cuanto} → Enter busca el código {numero} · Alt+1 a Alt+6, un rápido · * y escanea: {numero} de eso"
                     : "Elige un renglón (↑ ↓) para cambiar su cantidad, o escribe qué: «*» y el código o el nombre.";
+            if (renglon.EsImpresiones)
+                return $"{cuanto} → Enter busca el código {numero} · Alt+1 a Alt+6, un rápido · las impresiones se eligen con F2";
+            if (renglon.VarianteId is null)
+                return $"{cuanto} → Enter busca el código {numero} · Alt+1 a Alt+6, un rápido · el artículo común no cambia de cantidad";
             var nombre = renglon.Descripcion;
             var ahora = renglon.Cantidad.EnUnidades;
             return (signo, enPesos) switch
@@ -4921,12 +4925,13 @@
     /// Lo que se quita antes (el mostrador, el abono): el escaneo ya tiene su lugar en la cola, y entra cuando eso terminó. Así F6 o el
     /// cobro que lleguen mientras se quita lo esperan (como en «Varios», revisión del PR #133; segunda revisión del PR #142).
     /// </param>
-    private Task AgregarCodigoAsync(double? hora = null, Task? despuesDe = null) => _captura.EnterAsync(despuesDe is null
-        ? texto => MedidoAsync(() => ProcesarCodigoAsync(texto), hora)
+    /// <param name="delLector">Lo leyó el lector: siempre es un código, nunca la cantidad del renglón («123-» de un Code 39).</param>
+    private Task AgregarCodigoAsync(double? hora = null, Task? despuesDe = null, bool delLector = false) => _captura.EnterAsync(despuesDe is null
+        ? texto => MedidoAsync(() => ProcesarCodigoAsync(texto, delLector), hora)
         : async texto =>
         {
             await despuesDe;
-            await MedidoAsync(() => ProcesarCodigoAsync(texto), hora);
+            await MedidoAsync(() => ProcesarCodigoAsync(texto, delLector), hora);
         });
 
     /// <summary>
@@ -4935,7 +4940,7 @@
     /// red no entra en el escaneo. Lo que no está en la copia entra como «buscando…» y se le pregunta a la caja principal en
     /// segundo plano. Sin copia (el navegador sin base local), se pregunta como antes.
     /// </summary>
-    private async Task ProcesarCodigoAsync(string texto)
+    private async Task ProcesarCodigoAsync(string texto, bool delLector = false)
     {
         // Se volvió a mandar: ya no se recuerda, y si otra vez no entra se dice otra vez.
         _noSeAgrego.RemoveAll(pendiente => (CodigoConCantidad(pendiente) ?? pendiente.Trim()) == (CodigoConCantidad(texto) ?? texto.Trim()));
@@ -4946,7 +4951,8 @@
         }
 
         // El signo doble (dueño, 2026-11-29): «5++», «2--», «40**», «$20**», para el renglón elegido; con un signo y Enter, igual.
-        if (CantidadAlRenglon.Leer(texto) is { } alRenglon)
+        // Lo que leyó el lector, o un código que existe en la copia, es un código aunque tenga esa forma (revisión del PR #254).
+        if (!delLector && CantidadAlRenglon.Leer(texto) is { } alRenglon && Cliente.Foto?.PorCodigo(texto.Trim()) is null)
         {
             _captura.Texto = "";
             // Es para lo último que se escaneó, aunque siga «buscando…»: primero llega (o sale) su línea.
@@ -5594,16 +5600,18 @@
             return;
         }
         var linea = Actual.Venta.Lineas[_seleccion];
+        // Las impresiones (F2) y el artículo común no cambian así: con «99--» se quitaban sus trabajos (revisión del PR #254).
+        if (linea.EsImpresiones || linea.VarianteId is not { } varianteId || !Actual.Productos.TryGetValue(varianteId, out var producto))
+        {
+            // Los mismos avisos que al cambiar la cantidad.
+            await FijarCantidadSeleccion(linea.Cantidad);
+            await RegresarAlCuadroAsync(escrito);
+            return;
+        }
         var antes = linea.Cantidad;
         Cantidad nueva;
         if (pedido.EnPesos)
         {
-            if (linea.EsImpresiones || linea.VarianteId is not { } varianteId || !Actual.Productos.TryGetValue(varianteId, out var producto))
-            {
-                // Los mismos avisos que al cambiar la cantidad.
-                await FijarCantidadSeleccion(linea.Cantidad);
-                return;
-            }
             var centavos = (long)Math.Round(numero * 100, MidpointRounding.AwayFromZero);
             var objetivo = pedido.Operacion switch
             {

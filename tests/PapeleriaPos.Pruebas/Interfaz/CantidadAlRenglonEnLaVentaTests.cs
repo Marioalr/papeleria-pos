@@ -146,4 +146,37 @@ public sealed class CantidadAlRenglonEnLaVentaTests(ServicioDePrueba servicio) :
         await EscribiendoAsync(v, "7501234567890");
         Assert.DoesNotContain("Enter busca el código", await AvisoAsync(v));
     }
+
+    /// <summary>
+    /// Revisión del PR #254: lo que leyó el lector («123-», un Code 39 de proveedor) es un código, nunca la cantidad; y el artículo común
+    /// no cambia de cantidad así: «99--» no lo quita, lo dice, y lo escrito regresa al cuadro.
+    /// </summary>
+    [Fact]
+    public async Task Lo_del_lector_es_codigo_y_el_articulo_comun_no_se_quita_con_menos_menos()
+    {
+        var pagina = new PaginaQueContesta();
+        await using var v = await VentaConCopia.AbrirAsync(servicio, _baseLocal, pagina: pagina);
+        var (a, _) = v.DosDeLaCopia();
+
+        await v.EscanearAsync(a.Codigo!);
+        await v.Pantalla.Dispatcher.InvokeAsync(() => v.Venta.Escaneado("3--", delLector: true));
+        Assert.StartsWith($"1 {a.Descripcion}", (await VentaConCopia.RenglonesAsync(v.Pantalla))[0]);
+        // Se buscó como código (no está en la copia): que termine de buscarlo, y no entra.
+        for (var vuelta = 0; vuelta < 100 && (await VentaConCopia.RenglonesAsync(v.Pantalla)).Any(r => r.Contains("Buscando", StringComparison.Ordinal)); vuelta++)
+            await Task.Delay(50);
+        Assert.Single(await VentaConCopia.RenglonesAsync(v.Pantalla));
+
+        await v.Pantalla.Dispatcher.InvokeAsync(() => v.Venta.Tecla("Ctrl+P", "recuerdo"));
+        await v.Pantalla.EsperarElementoAsync("comun-descripcion");
+        await v.Pantalla.EscribirAsync("comun-precio", "5");
+        await v.Pantalla.TeclaAsync("comun-precio", "Enter");
+        var antes = await VentaConCopia.RenglonesAsync(v.Pantalla);
+        Assert.Contains(antes, r => r.Contains("recuerdo", StringComparison.OrdinalIgnoreCase));
+
+        await v.EscanearAsync("99--");
+        Assert.Equal(antes, await VentaConCopia.RenglonesAsync(v.Pantalla));
+        Assert.Contains("artículo común no se cambia", await AvisoAsync(v));
+        Assert.Equal("99--", EnElCuadro(pagina));
+        Assert.Empty(v.Pantalla.Errores);
+    }
 }

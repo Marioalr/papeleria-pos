@@ -54,7 +54,7 @@ public class CantidadPorImporteTests
     [InlineData("12")]
     [InlineData("7501234567890")]
     [InlineData("++")]
-    [InlineData("LI+S22")]
+    [InlineData("AB+C12")]
     [InlineData("-118")]
     [InlineData("B-000118")]
     [InlineData("40*7501234567890")]
