@@ -2081,7 +2081,12 @@ este commit o posterior:
 8. Mirar las orillas de cada pedazo: si se enciman o hay líneas o márgenes de corte (no se cobra tinta de más por eso).
 9. Si en el driver se quita algún pedazo del póster, la verificación dirá que faltaron caras: la nota lo explica.
 10. Correr `diagnosticar-driver` en cada caja con la cola de la WF-6590 y traer las carpetas: si el driver de alguna es otra versión (no la
-    0x0200) o su parte privada no mide 3,704 bytes, el póster no se lee ahí hasta medirlo.
+    0x0200, que se midió en una sola PC) o su parte privada no mide 3,704 bytes, el póster no se lee ahí hasta medirlo.
+11. Un póster en una cola que no conserva los documentos (el trabajo sale «estimado»): anota cuántas hojas cobra F2 y qué páginas dice. No
+    se ha medido qué cuentan `TotalPages` y `PagesPrinted` con póster; si cuentan páginas y no hojas, se cobraría de menos.
+12. Un póster y luego P en F2 (otro papel): sigue en las mismas hojas.
+13. En Cotizar, con un póster puesto, reabrir el cuadro del driver en el mismo PDF para cambiar otra cosa: el póster sigue.
+14. Desde Word (el DEVMODE va dentro del documento): un póster 2×2 se cobra en 4 hojas.
 
 ## Marcar impresiones como servicio (2026-11-28)
 

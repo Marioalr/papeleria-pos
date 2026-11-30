@@ -41,8 +41,9 @@ public sealed class OpcionesDelDriverDeWindows(Window ventana, IReadOnlyList<Col
             {
                 var dueno = new WindowInteropHelper(ventana).Handle;
                 var inicial = _ultimo.TryGetValue(cola, out var antes) ? antes : PreferenciasDelDriver.DeLaCola(cola);
+                // Con el póster de la pantalla (revisión del PR #272): lo recordado va sin él, y reabrir el cuadro en el mismo PDF lo quitaba.
                 inicial = DevModeConCampos.Poner(inicial, actuales.Copies, actuales.Color, actuales.Duplex,
-                    CostCalculator.Classify(actuales.MediaWidthMm, actuales.MediaHeightMm));
+                    CostCalculator.Classify(actuales.MediaWidthMm, actuales.MediaHeightMm), actuales.PosterSheets);
                 if (PreferenciasDelDriver.Abrir(dueno, cola, inicial) is not { } elegido)
                     return null;
                 // Solo se recuerda uno que cuadra (su tamaño público más el privado caben en lo que regresó; revisión del PR #249).

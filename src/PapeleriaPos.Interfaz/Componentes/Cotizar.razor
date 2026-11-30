@@ -349,7 +349,7 @@ else
             var actuales = new JobSettings
             {
                 Quality = Calidad, MediaType = TipoPapel, MediaSizeName = nombre, MediaWidthMm = ancho, MediaHeightMm = alto, Color = Color, Duplex = Duplex,
-                Copies = Copias, PagesPerSheet = PaginasPorHoja,
+                Copies = Copias, PagesPerSheet = PaginasPorHoja, PosterSheets = Poster,
             };
             if (await _driver.ElegirAsync(Impresora, actuales) is not { } elegido)
                 return;
@@ -540,14 +540,16 @@ else
             ? g.ImpresoCentavos is { } impreso && impreso != g.PrecioCentavos ? $"Impresa (calculó {Formato.Dinero(impreso)})" : "Impresa"
             : g.ValeHastaLocal >= HoraMexico.ALocal(DateTime.UtcNow) ? $"Vale hasta el {g.ValeHastaLocal.ToString("dd/MM", Formato.Mexico)}" : "Venció";
 
-    private Task OtroPdfAsync(InputFileChangeEventArgs e) => MedirAsync(e.File);
+    /// <summary>«Otro PDF» (interno: las pruebas lo eligen como el selector).</summary>
+    internal Task OtroPdfAsync(InputFileChangeEventArgs e) => MedirAsync(e.File);
 
     private async Task MedirAsync(IBrowserFile archivo)
     {
         _midiendo?.Cancel();
         var cts = _midiendo = new CancellationTokenSource();
         (_paginas, _cotizacion, _miniatura, _error, _aviso, _parcial, _delDriver) = (null, null, null, null, null, null, null);
-        // Otro PDF, otra cotización.
+        // Otro PDF, otra cotización, y sin el póster del anterior (revisión del PR #272: sin «lo habitual» se quedaba).
+        Poster = 1;
         _id = Guid.NewGuid();
         _nombre = archivo.Name;
         _resumen = "";

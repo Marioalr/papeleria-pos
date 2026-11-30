@@ -165,6 +165,19 @@ public sealed class PosterDelDriverTests : IAsyncLifetime
         Assert.Same(normal, DevModeDelDriver.SinPoster(normal));
     }
 
+    /// <summary>Abrir el cuadro con el póster de la pantalla (revisión del PR #272): se pone y se quita; con otro driver, no se toca.</summary>
+    [Fact]
+    public void El_cuadro_abre_con_el_poster_de_la_pantalla()
+    {
+        foreach (var hojas in new[] { 2, 4, 9, 16 })
+            Assert.Equal(hojas, DevModeDelDriver.HojasDelPoster(DevModeConCampos.Poner(DevMode(0x30), hojasDelPoster: hojas)));
+        var conDobleCara = DevModeConCampos.Poner(DevMode(0x30), hojasDelPoster: 9);
+        Assert.Equal(0x34, conDobleCara[220 + 0x0509]);
+        Assert.Equal(1, DevModeDelDriver.HojasDelPoster(DevModeConCampos.Poner(DevMode(4, -1), hojasDelPoster: 1)));
+        var otro = DevMode(modelo: "EPSON L3250 Series");
+        Assert.Equal(otro, DevModeConCampos.Poner(otro, hojasDelPoster: 4));
+    }
+
     /// <summary>Con póster, las páginas del documento son las del spool; si no las da, las impresas entre las hojas de cada una (revisión del PR #264).</summary>
     [Theory]
     [InlineData(1, 4, 4, 1)]

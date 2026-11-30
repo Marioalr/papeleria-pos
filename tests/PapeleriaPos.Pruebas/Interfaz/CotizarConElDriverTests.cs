@@ -117,7 +117,7 @@ public sealed class CotizarConElDriverTests(ServicioConVariasImpresoras servicio
             .AddSingleton<IMedidorPdf>(new MedidorFalso()).AddSingleton<IOpcionesDelDriver>(driver).BuildServiceProvider();
         var sesion = await servicios.GetRequiredService<ClienteCaja>().EntrarAsync("cajero", "1111");
         await using var p = new PantallaSinNavegador(servicios);
-        await p.AbrirAsync<Cotizar>(new()
+        var cotizar = await p.AbrirAsync<Cotizar>(new()
         {
             [nameof(Cotizar.Caja)] = caja, [nameof(Cotizar.Sesion)] = sesion, [nameof(Cotizar.Archivo)] = new ArchivoFalso(),
         });
@@ -130,6 +130,10 @@ public sealed class CotizarConElDriverTests(ServicioConVariasImpresoras servicio
         // 2 páginas en póster 2×2: 8 hojas.
         await p.EsperarAsync(t => t.Contains("8 caras en 8 hojas"), "el póster cotizado");
         Assert.Equal("4", (await p.PorIdAsync("cotizar-poster")).Valor);
+        // Reabrir el cuadro en el mismo PDF: abre con el póster de la pantalla (revisión del PR #272: lo quitaba).
+        await p.OprimirAsync(await p.PorIdAsync("cotizar-driver"));
+        await p.EsperarAsync(t => t.Contains("8 caras en 8 hojas"), "el póster otra vez");
+        Assert.Equal(4, driver.ConQueAbrio!.PosterSheets);
 
         // A mano: 4 por hoja quita el póster.
         var porHoja = (await p.LeerAsync()).Elementos.First(e => e.Etiqueta == "select" && e.Texto.Contains("4 por hoja"));
@@ -142,6 +146,12 @@ public sealed class CotizarConElDriverTests(ServicioConVariasImpresoras servicio
         await p.EsperarAsync(t => t.Contains("18 caras en 18 hojas"), "3×3 a mano");
         porHoja = (await p.LeerAsync()).Elementos.First(e => e.Etiqueta == "select" && e.Texto.Contains("4 por hoja"));
         Assert.Equal("1", porHoja.Valor);
+
+        // Otro PDF (sin «lo habitual» en este servicio): abre sin el póster del anterior (revisión del PR #272).
+        await p.Dispatcher.InvokeAsync(() => EventCallback.Factory.Create<InputFileChangeEventArgs>(cotizar, cotizar.OtroPdfAsync)
+            .InvokeAsync(new InputFileChangeEventArgs([new ArchivoFalso()])));
+        await p.EsperarAsync(t => t.Contains("2 caras en 2 hojas"), "el otro PDF sin póster");
+        Assert.Equal("1", (await p.PorIdAsync("cotizar-poster")).Valor);
         Assert.Empty(p.Errores);
     }
 
