@@ -42,6 +42,44 @@ function Correr([string]$script, [string[]]$argumentos = @()) {
     [pscustomobject]@{ Codigo = $codigo; Texto = ($salida -join "`n") }
 }
 
+# Como Correr, pero leyendo lo que escribe mientras corre: en cuanto dice $Cuando, corre $Accion (una vez). Para ocupar o soltar una carpeta
+# justo en ese momento de actualizar.ps1.
+function Correr-Y-Al-Ver([string]$script, [string[]]$argumentos, [string]$Cuando, [scriptblock]$Accion) {
+    $salida = Join-Path $env:RUNNER_TEMP ('salida-{0}.txt' -f [guid]::NewGuid())
+    $errores = "$salida.err"
+    Write-Host ">>> $script $($argumentos -join ' ') (al ver «$Cuando», lo de este paso)" -ForegroundColor Cyan
+    $proceso = Start-Process -FilePath powershell.exe -ArgumentList (@('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$script`"") + $argumentos) `
+        -RedirectStandardOutput $salida -RedirectStandardError $errores -NoNewWindow -PassThru
+    # En Windows PowerShell, sin pedir antes su Handle, ExitCode sale vacío al terminar.
+    $null = $proceso.Handle
+    $vio = $false
+    while (-not $proceso.HasExited) {
+        if (-not $vio -and ((Get-Content -LiteralPath $salida -Raw -ErrorAction SilentlyContinue) -match [regex]::Escape($Cuando))) {
+            & $Accion
+            $vio = $true
+        }
+        Start-Sleep -Milliseconds 300
+    }
+    $proceso.WaitForExit()
+    $lineas = @(Get-Content -LiteralPath $salida -ErrorAction SilentlyContinue) + @(Get-Content -LiteralPath $errores -ErrorAction SilentlyContinue)
+    foreach ($linea in $lineas) { Write-Host "    $linea" }
+    Write-Host "<<< salio con el codigo $($proceso.ExitCode) (vio «$Cuando»: $vio)" -ForegroundColor Cyan
+    [pscustomobject]@{ Codigo = $proceso.ExitCode; Texto = ($lineas -join "`n"); Vio = $vio }
+}
+
+# Lo que el instalador enseña de lo que dijo actualizar.ps1: sus últimos 3 renglones con algo (instalar-pc.ps1, Lo-Que-Dijo).
+function Lo-Que-Ensena-El-Instalador($corrida) {
+    $lineas = @(($corrida.Texto -split "`r?`n") | Where-Object { $_ -and $_.Trim() -and $_ -notmatch '^\s*(Esperando|Reiniciando)' } | ForEach-Object { $_.Trim() })
+    ($lineas | Select-Object -Last 3) -join ' '
+}
+
+# Un programa que se queda con esa carpeta como su carpeta actual (como el instalador abierto desde una caja de antes), hasta cerrarlo.
+function Ocupar-Carpeta([string]$carpeta, [string]$exe = $ProgramaQueTermina) {
+    $proceso = Start-Process -FilePath $exe -ArgumentList '600' -WorkingDirectory $carpeta -PassThru -WindowStyle Hidden
+    $null = $proceso.Handle
+    $proceso
+}
+
 function Que([bool]$condicion, [string]$que) {
     if ($condicion) {
         Write-Host "  bien: $que" -ForegroundColor Green
