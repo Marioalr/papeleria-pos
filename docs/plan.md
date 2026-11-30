@@ -3526,9 +3526,10 @@ Piloto con dos cajas ([ver arriba](#para-el-piloto-con-dos-cajas)):
 
 Varias sucursales ([pospuesto](#varias-sucursales-pospuesto)):
 
-- [ ] Retomar la [propuesta del central](servidor-remoto.md) (Oracle Cloud Always Free PAYG) y la [prueba en
-  Linux](prueba-sucursales-linux.md) cuando el dueño decida iniciar el modo servidor/multisucursal, y contestar sus
-  preguntas
+- [x] Retomar la [propuesta del central](servidor-remoto.md) (Oracle Cloud Always Free PAYG): el dueño la retomó el
+  2026-11-30 y contestó sus preguntas; la prueba en una máquina propia ya no hace falta
+- [ ] Revisar con el dueño el [diseño de la entrega 6.1](propuestas/central-subida-y-cuadre.md) (subida y cuadre), sin
+  programar todavía
 - [ ] Cerrar la [evaluación del bot de Telegram](evaluacion-telegram.md) para una fase posterior (fuera de la 1.ª fase del
   servidor)
 
