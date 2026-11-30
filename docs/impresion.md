@@ -519,8 +519,10 @@ tiene «Ver reportes de ventas»; el costo, la utilidad y la pérdida, solo con 
 - **Cobrar mientras la caja principal venda con eleventa:** ya no hace falta «Cobrada en eleventa». Control Print se desinstala en la
   segunda fase del piloto, cuando el POS se instale en la caja principal (que sigue mandando a eleventa), y desde ahí las impresiones se
   cobran en el ticket del POS ([decisión 1](#decisiones-para-el-dueño-control-print), del dueño).
-- **El mosaico no se detecta** (el dueño, 2026-11-08): si una hoja se manda imprimir en 4 hojas (el póster o mosaico del driver), se
-  cuenta 1 y se cobra 1. Pasa en Control Print y en el módulo: el spool trae una sola página lógica y el driver la parte al imprimir.
+- ~~**El mosaico no se detecta**~~ **Ya se detecta en la WF-6590 (2026-11-30):** se lee de la parte privada del driver, medida en la
+  tienda, y cada página se cobra en sus hojas ([el póster, medido](propuestas/cotizar-con-el-driver.md#el-póster-medido-2026-11-30)).
+  Con otro modelo de Epson sigue sin detectarse hasta medirlo. Lo de antes (el dueño, 2026-11-08): si una hoja se manda imprimir en 4
+  hojas (el póster o mosaico del driver), se cuenta 1 y se cobra 1. Pasa en Control Print y en el módulo: el spool trae una sola página lógica y el driver la parte al imprimir.
   Pistas: el contador de la impresora sí cuenta las caras que salieron (la verificación de hojas puede marcar el trabajo con caras de
   más, como hoy marca las que faltan), y el DEVMODE del driver de Epson quizá dice que está en modo póster (hay que ver en Windows qué
   campo cambia). Por ahora no se detecta.

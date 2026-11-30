@@ -42,6 +42,44 @@ public static class DevModeDelDriver
     }
 
     /// <summary>
+    /// Las hojas en que sale cada página con el «Póster» del driver de Epson (medido en la tienda el 2026-11-30 con diagnosticar-driver, en la
+    /// WF-6590): 2×1 son 2, 2×2 son 4, 3×3 son 9 y 4×4 son 16; sin póster, 1. Ni el PrintTicket ni la parte pública lo dicen: solo la parte
+    /// privada (la de esa WF-6590, que lleva su tamaño al principio y su modelo en 0x3C). El diseño está en 0x0509 (su parte baja: 1 es N por
+    /// hoja, 4 es póster; la doble cara prende la alta) y el tamaño del póster en 0x0528, con signo (−1 2×2, −2 3×3, −3 4×4, −4 2×1). De otro
+    /// driver u otro modelo (sin medir) siempre 1: se cobra como antes.
+    /// </summary>
+    public static int HojasDelPoster(byte[]? dm)
+    {
+        if (dm is null || Privada(dm) is not { Length: >= PosterTamano + 2 } privada
+            || BinaryPrimitives.ReadInt32LittleEndian(privada) != privada.Length
+            || !Encoding.Unicode.GetString(privada, ModeloEpson, ModeloWf6590.Length * 2).Equals(ModeloWf6590, StringComparison.Ordinal)
+            || (privada[Diseno] & 0x0F) != DisenoPoster)
+            return 1;
+        return BinaryPrimitives.ReadInt16LittleEndian(privada.AsSpan(PosterTamano)) switch
+        {
+            -1 => 4,
+            -2 => 9,
+            -3 => 16,
+            -4 => 2,
+            _ => 1,
+        };
+    }
+
+    /// <summary>Cómo se dice un póster de esas hojas («2×2»); vacío sin póster.</summary>
+    public static string? NombreDelPoster(int hojas) => hojas switch
+    {
+        2 => "2×1",
+        4 => "2×2",
+        9 => "3×3",
+        16 => "4×4",
+        _ => null,
+    };
+
+    // La parte privada del driver de la WF-6590 (medida el 2026-11-30).
+    private const int ModeloEpson = 0x3C, Diseno = 0x0509, DisenoPoster = 4, PosterTamano = 0x0528;
+    private const string ModeloWf6590 = "EPSON WF-6590";
+
+    /// <summary>
     /// Qué cambió de <paramref name="antes"/> a <paramref name="despues"/>: los campos públicos («Copias: 1 → 2») y, de la parte privada, cada
     /// tramo de bytes distintos («privado 0x01A4–0x01A7: 00 00 00 00 → 02 00 00 00»). Para ver en la tienda dónde guarda Epson el póster.
     /// </summary>

@@ -3216,7 +3216,9 @@ El dueño pidió estudiar si Cotizar puede usar las Preferencias de impresión d
 por hoja; quien imprime ya lo conoce). Sí, en la caja de Windows (`DocumentProperties`, sin imprimir): lo común ya se sabe leer; el póster
 va en la parte privada de Epson y hay que medirlo en la tienda, lo que también arreglaría cobrar lo impreso en póster.
 [Propuesta](propuestas/cotizar-con-el-driver.md). **Hecho el mismo día** (el dueño): en Cotizar, «Opciones del driver…» y el papel de la lista
-de la Configuración (como en F2); `diagnosticar-driver` para medir el póster en la tienda. Falta la medición y, con ella, leer el póster.
+de la Configuración (como en F2); `diagnosticar-driver` para medir el póster en la tienda. **2026-11-30:** medido en la tienda; el póster
+se lee de la parte privada de la WF-6590 y se cotiza y se cobra al imprimir, cada página en sus hojas
+([el póster, medido](propuestas/cotizar-con-el-driver.md#el-póster-medido-2026-11-30)).
 
 ### 2026-11-28: el «!» de los avisos y las hojas en la charola
 
