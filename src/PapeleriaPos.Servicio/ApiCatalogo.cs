@@ -49,8 +49,12 @@ public static class ApiCatalogo
         api.MapGet("/papeles", (PosDbContext db) => new RegistroCatalogo(db).PapelesAsync());
 
         // El piloto con eleventa (su lectura prendida): lo que dicen Productos e Inventario; vacíos, fuera del piloto.
-        api.MapGet("/piloto", (OpcionesEleventa eleventa) => eleventa.Activo
-            ? new TrastiendaEnElPilotoDto(TrastiendaEnElPiloto.ProductosEnEleventa, TrastiendaEnElPiloto.InventarioEnEleventa)
+        // Lo de Productos depende de la sucursal (central-catalogo-unico.md, decisión 2): sin candado cuando el POS manda en el
+        // catálogo. Sin decir la sucursal (una caja de antes), como siempre.
+        api.MapGet("/piloto", async (Guid? sucursalId, PosDbContext db, OpcionesEleventa eleventa) => eleventa.Activo
+            ? new TrastiendaEnElPilotoDto(
+                sucursalId is { } id && !await eleventa.CatalogoEnEleventaAsync(db, id) ? null : TrastiendaEnElPiloto.ProductosEnEleventa,
+                TrastiendaEnElPiloto.InventarioEnEleventa)
             : new TrastiendaEnElPilotoDto(null, null));
 
         // Productos › Departamentos: todos, con cuántos productos activos tiene cada uno. Los da de alta, les cambia el nombre,
@@ -80,7 +84,7 @@ public static class ApiCatalogo
         // la lectura en los productos de eleventa: eso no se cambia aquí (TrastiendaEnElPiloto).
         api.MapGet("/productos/{productoId:guid}", async (Guid productoId, Guid sucursalId, Guid usuarioId, PosDbContext db, OpcionesEleventa eleventa) =>
         {
-            var registro = new RegistroCatalogo(db, eleventa.Activo);
+            var registro = new RegistroCatalogo(db, eleventa.Activo, await eleventa.CatalogoEnEleventaAsync(db, sucursalId));
             return await registro.FichaAsync(productoId, sucursalId, await registro.VeCostosAsync(usuarioId)) is { } ficha
                 ? Results.Ok(ficha)
                 : Results.NotFound(new ErrorDto("El producto ya no existe."));
@@ -108,7 +112,7 @@ public static class ApiCatalogo
 
         api.MapPost("/productos", async (SolicitudGuardarProducto s, PosDbContext db, OpcionesEleventa eleventa) =>
         {
-            var registro = new RegistroCatalogo(db, eleventa.Activo);
+            var registro = new RegistroCatalogo(db, eleventa.Activo, await eleventa.CatalogoEnEleventaAsync(db, s.SucursalId));
             var id = await registro.GuardarAsync(s);
             return await registro.FichaAsync(id, s.SucursalId, await registro.VeCostosAsync(s.UsuarioId));
         });
@@ -127,11 +131,11 @@ public static class ApiCatalogo
         // Cómo quedan, sin cambiar nada, y aplicarlo: lo hace quien entró con «Productos, precios y etiquetas»; el margen solo
         // va para quien ve la utilidad. Al aplicar se vuelve a calcular: si algo cambió desde la vista, no se aplica. En el
         // piloto con eleventa, el menudeo y las promociones de los productos de eleventa no cambian aquí.
-        api.MapPost("/precios-de-varios/vista", (SolicitudPreciosDeVarios s, PosDbContext db, OpcionesEleventa eleventa) =>
-            new RegistroPreciosDeVarios(db, eleventa.Activo).VistaAsync(s));
+        api.MapPost("/precios-de-varios/vista", async (SolicitudPreciosDeVarios s, PosDbContext db, OpcionesEleventa eleventa) =>
+            await new RegistroPreciosDeVarios(db, await eleventa.CatalogoEnEleventaAsync(db, s.SucursalId)).VistaAsync(s));
 
-        api.MapPost("/precios-de-varios", (SolicitudPreciosDeVarios s, PosDbContext db, OpcionesEleventa eleventa) =>
-            new RegistroPreciosDeVarios(db, eleventa.Activo).AplicarAsync(s));
+        api.MapPost("/precios-de-varios", async (SolicitudPreciosDeVarios s, PosDbContext db, OpcionesEleventa eleventa) =>
+            await new RegistroPreciosDeVarios(db, await eleventa.CatalogoEnEleventaAsync(db, s.SucursalId)).AplicarAsync(s));
 
         // ── Productos en Excel (2026-10-22): exportar la lista con sus filtros, e importarla ya cambiada ──
 
@@ -153,12 +157,12 @@ public static class ApiCatalogo
         // aplicar se vuelve a calcular con el mismo archivo: si algo cambió desde la vista, no se aplica. En el piloto con eleventa
         // no se importa (las altas y los precios se hacen allá).
         // El cuerpo no pasa de lo que ocupa en base64 el Excel más grande que se acepta (como las fotos).
-        api.MapPost("/importar/vista", (SolicitudImportarProductos s, PosDbContext db, OpcionesEleventa eleventa) =>
-            new RegistroProductosEnExcel(db, eleventa.Activo).VistaAsync(s, () => LibroDe(s)))
+        api.MapPost("/importar/vista", async (SolicitudImportarProductos s, PosDbContext db, OpcionesEleventa eleventa) =>
+            await new RegistroProductosEnExcel(db, await eleventa.CatalogoEnEleventaAsync(db, s.SucursalId)).VistaAsync(s, () => LibroDe(s)))
             .WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(CuerpoMaximo));
 
-        api.MapPost("/importar", (SolicitudImportarProductos s, PosDbContext db, OpcionesEleventa eleventa) =>
-            new RegistroProductosEnExcel(db, eleventa.Activo).AplicarAsync(s, () => LibroDe(s)))
+        api.MapPost("/importar", async (SolicitudImportarProductos s, PosDbContext db, OpcionesEleventa eleventa) =>
+            await new RegistroProductosEnExcel(db, await eleventa.CatalogoEnEleventaAsync(db, s.SucursalId)).AplicarAsync(s, () => LibroDe(s)))
             .WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(CuerpoMaximo));
 
         // ── Depuración ───────────────────────────────────────────────────────
@@ -166,19 +170,19 @@ public static class ApiCatalogo
         // En el piloto con eleventa, lo de eleventa no se da de baja, no se junta ni se le cambia la unidad aquí.
         api.MapPost("/depuracion/baja", async (SolicitudBaja s, PosDbContext db, OpcionesEleventa eleventa) =>
         {
-            await new RegistroDepuracion(db, eleventa.Activo).DarDeBajaAsync(s.UsuarioId, s.SucursalId, s.VarianteId);
+            await new RegistroDepuracion(db, await eleventa.CatalogoEnEleventaAsync(db, s.SucursalId)).DarDeBajaAsync(s.UsuarioId, s.SucursalId, s.VarianteId);
             return Results.NoContent();
         });
 
         api.MapPost("/depuracion/juntar", async (SolicitudJuntar s, PosDbContext db, OpcionesEleventa eleventa) =>
         {
-            await new RegistroDepuracion(db, eleventa.Activo).JuntarAsync(s.UsuarioId, s.SucursalId, s.OrigenId, s.DestinoId);
+            await new RegistroDepuracion(db, await eleventa.CatalogoEnEleventaAsync(db, s.SucursalId)).JuntarAsync(s.UsuarioId, s.SucursalId, s.OrigenId, s.DestinoId);
             return Results.NoContent();
         });
 
         api.MapPost("/depuracion/unidad", async (SolicitudCambiarUnidad s, PosDbContext db, OpcionesEleventa eleventa) =>
         {
-            await new RegistroDepuracion(db, eleventa.Activo).CambiarUnidadAsync(s.UsuarioId, s.SucursalId, s.VarianteId, s.Unidad, s.FactorMilesimas, s.PrecioCentavos);
+            await new RegistroDepuracion(db, await eleventa.CatalogoEnEleventaAsync(db, s.SucursalId)).CambiarUnidadAsync(s.UsuarioId, s.SucursalId, s.VarianteId, s.Unidad, s.FactorMilesimas, s.PrecioCentavos);
             return Results.NoContent();
         });
 
