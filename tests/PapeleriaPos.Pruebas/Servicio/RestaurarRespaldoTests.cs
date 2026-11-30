@@ -250,6 +250,13 @@ public sealed class RestaurarRespaldoTests
     {
         await using var p = await PrincipalQueSeRestaura.CrearAsync();
         var (dueno, caja, sucursal) = await QuienAsync(p);
+        Guid epoca;
+        await using (var db = p.Servicio.Base())
+        {
+            await IdentidadDeLaInstalacion.FijarAsync(db, sucursal);
+            await db.SaveChangesAsync();
+            epoca = (await IdentidadDeLaInstalacion.EpocaAsync(db))!.Value;
+        }
         ArchivosDePrueba.SoltarBase(p.Ruta);
         await MarcarAsync(p.Ruta, "antes del respaldo");
         var archivo = p.Respaldar(Hace(30), "z-0930");
@@ -304,6 +311,88 @@ public sealed class RestaurarRespaldoTests
         var anotada = await base_.Bitacora.AsNoTracking().SingleAsync(b => b.Detalle.StartsWith("Restauró el respaldo"));
         Assert.Equal((dueno, caja, AccionControlada.ConfigurarTienda, ResultadoBitacora.Hecho), (anotada.UsuarioId!.Value, anotada.CajaId!.Value, anotada.Accion, anotada.Resultado));
         Assert.Contains($"(corte z). La base de antes quedó en {deAntes}", anotada.Detalle);
+        // El respaldo regresó la base en el tiempo: otra época, de la misma sucursal (el servidor central, paso 1).
+        var nueva = await IdentidadDeLaInstalacion.EpocaAsync(base_);
+        Assert.NotNull(nueva);
+        Assert.NotEqual(epoca, nueva);
+        Assert.Equal(sucursal, await IdentidadDeLaInstalacion.SucursalAsync(base_));
+    }
+
+    /// <summary>
+    /// Si no se pudo quitar el pedido (o algo falló después), el siguiente arranque lo vuelve a terminar: no saca otra época, porque con el
+    /// central cada época nueva aparta la réplica y sube todo otra vez (revisión del PR #265).
+    /// </summary>
+    [Fact]
+    public async Task Con_el_pedido_sin_quitar_el_siguiente_arranque_no_saca_otra_epoca()
+    {
+        await using var p = await PrincipalQueSeRestaura.CrearAsync();
+        var (dueno, caja, sucursal) = await QuienAsync(p);
+        ArchivosDePrueba.SoltarBase(p.Ruta);
+        var archivo = p.Respaldar(Hace(30), "z-0930");
+        Restauracion(p).Pedir(archivo, dueno, caja, sucursal, reinicioAutomatico: true);
+        var primero = Restauracion(p);
+        primero.SiSePidio();
+        // El pedido como queda ya puesto, antes de que se quite: así lo encuentra el arranque si no se pudo borrar.
+        var pedido = await File.ReadAllTextAsync(p.Ruta + ".restaurar");
+
+        Guid? epoca;
+        await using (var db = new PosDbContext(BaseDeDatos.Opciones($"Data Source={p.Ruta};Pooling=False")))
+        {
+            await BaseDeDatos.PrepararAsync(db);
+            Assert.True(await primero.DespuesDeMigrarAsync(db));
+            epoca = await IdentidadDeLaInstalacion.EpocaAsync(db);
+        }
+        Assert.NotNull(epoca);
+        await File.WriteAllTextAsync(p.Ruta + ".restaurar", pedido);
+
+        var otraVez = Restauracion(p);
+        otraVez.SiSePidio();
+        await using (var db = new PosDbContext(BaseDeDatos.Opciones($"Data Source={p.Ruta};Pooling=False")))
+        {
+            await BaseDeDatos.PrepararAsync(db);
+            await otraVez.DespuesDeMigrarAsync(db);
+            Assert.Equal(epoca, await IdentidadDeLaInstalacion.EpocaAsync(db));
+            Assert.Single(await db.Bitacora.AsNoTracking().Where(b => b.Detalle.StartsWith("Restauró el respaldo")).ToListAsync());
+        }
+        Assert.False(File.Exists(p.Ruta + ".restaurar"));
+    }
+
+    /// <summary>
+    /// Un respaldo de antes de la fila de la instalación: al migrarlo, la migración se la pone (la sucursal de su caja principal) y, ya
+    /// restaurado, otra época. Lo anotado va a esa sucursal.
+    /// </summary>
+    [Fact]
+    public async Task Un_respaldo_de_antes_de_la_identidad_queda_con_su_sucursal_y_una_epoca()
+    {
+        await using var p = await PrincipalQueSeRestaura.CrearAsync();
+        var (dueno, caja, sucursal) = await QuienAsync(p);
+        ArchivosDePrueba.SoltarBase(p.Ruta);
+        var archivo = p.Respaldar(Hace(30), "z-0930");
+        // Como lo dejaba la versión de antes: sin la tabla ni su migración.
+        await using (var viejo = new SqliteConnection($"Data Source={Path.Combine(p.CarpetaRespaldos, archivo)};Pooling=False"))
+        {
+            await viejo.OpenAsync();
+            await using var comando = viejo.CreateCommand();
+            comando.CommandText = """
+                DROP TABLE "Instalacion";
+                DELETE FROM "__EFMigrationsHistory" WHERE "MigrationId" LIKE '%_IdentidadDeLaInstalacion';
+                PRAGMA journal_mode=DELETE;
+                """;
+            await comando.ExecuteNonQueryAsync();
+        }
+
+        var alArrancar = Restauracion(p);
+        alArrancar.Pedir(archivo, dueno, caja, sucursal, reinicioAutomatico: true);
+        alArrancar = Restauracion(p);
+        alArrancar.SiSePidio();
+        Assert.Null(alArrancar.Ultima!.Fallo);
+        await using var db = new PosDbContext(BaseDeDatos.Opciones($"Data Source={p.Ruta};Pooling=False"));
+        Assert.Null(await BaseDeDatos.PrepararAsync(db));
+        Assert.True(await alArrancar.DespuesDeMigrarAsync(db));
+
+        var fila = await db.Instalacion.AsNoTracking().SingleAsync();
+        Assert.Equal(sucursal, fila.SucursalId);
+        Assert.Equal(sucursal, (await db.Bitacora.AsNoTracking().SingleAsync(b => b.Detalle.StartsWith("Restauró el respaldo"))).SucursalId);
     }
 
     [Fact]

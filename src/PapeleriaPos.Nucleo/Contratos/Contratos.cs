@@ -1206,6 +1206,14 @@ public sealed record OpcionCatalogoDto(Guid Id, string Nombre);
 public sealed record PapelesDelInventarioDto(IReadOnlyList<string> Departamentos, IReadOnlyList<OpcionCatalogoDto> Variantes,
     IReadOnlyDictionary<Guid, long>? Precios = null);
 
+/// <summary>
+/// Lo que cuesta el producto de un papel (el dueño, 2026-11-30: al elegirlo en la Configuración, que se precarguen sus costos): por unidad (la
+/// hoja), su costo promedio en la sucursal o, sin existencia, su último costo de compra. Solo para quien tiene «Ver costos, utilidad y margen».
+/// </summary>
+/// <param name="CostoPorUnidadCentavos">Centavos por unidad base, sin redondear; vacío si no se sabe.</param>
+/// <param name="DeDonde">«su costo promedio» o «su último costo con Papelera X»; vacío si no se sabe.</param>
+public sealed record CostoDelPapelDto(decimal? CostoPorUnidadCentavos, string? DeDonde);
+
 /// <param name="Departamentos">Los activos: los únicos que se ofrecen (al filtrar la lista, en la ficha, en el alta rápida y en las compras).</param>
 /// <param name="Desactivados">
 /// Los desactivados (Productos › Departamentos), solo para decir el de un producto que se quedó en uno: no se ofrecen.

@@ -454,6 +454,10 @@ correcto») y «un papel por defecto en configuración, ese papel se elige si no
   hojas), cada cara y cada copia, como las variantes de un producto en la venta; ← lo cierra. Es el promedio: cada página lleva su tinta.
   Las de Control Print no lo traen (no dicen sus hojas). Las listas de papel de F2 y Cotizar dicen lo que se cobra por la hoja de cada
   papel («Carta · Cartulina · $22.50 la hoja»), si tiene margen propio o el del papel general.
+- **Al elegir el producto de un papel se precarga su costo** (el dueño, 2026-11-30): su costo promedio en la sucursal o, sin existencia, su
+  último costo de compra, por hoja, llena el precio del paquete (con sus hojas; sin ellas, 500). Luego, como antes, su precio de venta da el
+  margen. La Configuración dice qué tomó («Se tomó su costo promedio de «Hoja bond»: $0.16 la hoja ($80.00 el paquete de 500).»). El costo
+  solo lo da el servicio a quien tiene «Ver costos, utilidad y margen».
 - **Elegir el producto de un papel** (la misma tabla, sin un departamento de papel): «Elegir» pone el cursor en el cuadro para buscar;
   Enter elige el primero que encontró y Esc cancela.
 

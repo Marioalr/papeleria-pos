@@ -466,7 +466,7 @@ static async Task<int> ImportacionFinalAsync(string ruta, DatosEleventa eleventa
     Console.WriteLine("Comparando con lo que ya tiene la base…");
     await using var db = new PosDbContext(BaseDeDatos.Opciones($"Data Source={ruta}"));
     await BaseDeDatos.PrepararAsync(db);
-    var sucursalId = await db.Sucursales.OrderBy(s => s.Clave != "M").ThenBy(s => s.Nombre).Select(s => s.Id).FirstAsync();
+    var sucursalId = await IdentidadDeLaInstalacion.SucursalRequeridaAsync(db);
     string? pin = null;
     if (duenio is not null && await UsuariosDeLaTienda.TieneDuenioAsync(db))
     {
@@ -1387,6 +1387,13 @@ static async Task<int> AnalizarControlPrintAsync(string[] args)
         await using var db = new PosDbContext(BaseDeDatos.Opciones($"Data Source={ruta};Mode=ReadOnly;Pooling=False"));
         var clave = Opcion(args, "--sucursal");
         var sucursales = await db.Sucursales.AsNoTracking().OrderBy(x => x.Clave).ToListAsync();
+        // Como en cargar-control-print: con varias no se toma la primera (revisión del PR #265). La base va de solo lectura y puede ser de
+        // antes de la fila de la instalación, por eso se pide la clave.
+        if (clave is null && sucursales.Count > 1)
+        {
+            Console.Error.WriteLine("Hay varias sucursales: di de cuál con --sucursal <clave> (la de Control Print es la matriz).");
+            return 1;
+        }
         var sucursal = clave is null ? sucursales.FirstOrDefault() : sucursales.FirstOrDefault(x => string.Equals(x.Clave, clave, StringComparison.OrdinalIgnoreCase));
         if (sucursal is null)
         {

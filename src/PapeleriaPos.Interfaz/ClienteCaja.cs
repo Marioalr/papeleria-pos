@@ -968,6 +968,19 @@ public sealed partial class ClienteCaja(HttpClient http, ConexionCaja conexion, 
     public Task<List<SinonimoDto>> QuitarSinonimoAsync(Guid id, SolicitudQuitarSinonimo solicitud) =>
         ConRespaldoAsync(() => _http.PostAsync<List<SinonimoDto>>($"api/catalogo/sinonimos/{id}/quitar", solicitud));
 
+    /// <summary>Lo que cuesta el producto de un papel (2026-11-30); vacío con un servicio de antes.</summary>
+    public async Task<CostoDelPapelDto?> CostoDelPapelAsync(Guid varianteId, Guid sucursalId, Guid usuarioId)
+    {
+        try
+        {
+            return await ConRespaldoAsync(() => _http.GetAsync<CostoDelPapelDto>($"api/catalogo/papeles/{varianteId}/costo?sucursalId={sucursalId}&usuarioId={usuarioId}"));
+        }
+        catch (ErrorCaja)
+        {
+            return null;
+        }
+    }
+
     /// <summary>Lo que se puede elegir como el papel de las impresiones (Configuración › Impresoras e impresiones).</summary>
     public Task<PapelesDelInventarioDto> PapelesDelInventarioAsync() =>
         ConRespaldoAsync(async () => (await _http.GetAsync<PapelesDelInventarioDto>("api/catalogo/papeles"))!);
@@ -1054,8 +1067,10 @@ public sealed partial class ClienteCaja(HttpClient http, ConexionCaja conexion, 
     /// En el piloto con eleventa (con su lectura prendida), lo que dicen Productos e Inventario: de los productos de eleventa
     /// no se cambia lo que pone la lectura, y no se ofrece lo que mueve existencias. Vacíos, fuera del piloto.
     /// </summary>
-    public Task<TrastiendaEnElPilotoDto> TrastiendaEnElPilotoAsync() =>
-        ConRespaldoAsync(async () => (await _http.GetAsync<TrastiendaEnElPilotoDto>("api/catalogo/piloto"))!);
+    /// <summary>Con la sucursal, lo de Productos dice si el POS manda en su catálogo (central-catalogo-unico.md, decisión 2).</summary>
+    public Task<TrastiendaEnElPilotoDto> TrastiendaEnElPilotoAsync(Guid? sucursalId = null) =>
+        ConRespaldoAsync(async () => (await _http.GetAsync<TrastiendaEnElPilotoDto>(
+            sucursalId is { } id ? $"api/catalogo/piloto?sucursalId={id}" : "api/catalogo/piloto"))!);
 
     // ── Cambiar precios de varios a la vez (Productos › Cambiar precios, solo con la caja principal) ──
 

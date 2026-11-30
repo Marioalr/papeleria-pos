@@ -346,7 +346,7 @@
     {
         try
         {
-            _piloto = (await Cliente.TrastiendaEnElPilotoAsync()).Productos;
+            _piloto = (await Cliente.TrastiendaEnElPilotoAsync(Caja.SucursalId)).Productos;
         }
         catch (ErrorCaja)
         {

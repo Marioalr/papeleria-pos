@@ -280,7 +280,7 @@ public sealed class ServicioControl(PosDbContext db)
     /// del PIN ocupa un solo procesador aunque lleguen muchos, y no le quita tiempo al cobro. El intento se guarda antes de cualquier
     /// renglón, para que un error del renglón no lo deshaga. Al bloquearse la cuenta queda un renglón, una sola vez cada bloqueo.
     /// </summary>
-    /// <param name="sucursalId">La del renglón; vacío: la del usuario o, si es de todas (el dueño), la primera.</param>
+    /// <param name="sucursalId">La del renglón; vacío: la del usuario o, si es de todas (el dueño), la de esta instalación.</param>
     public async Task<(Usuario? Usuario, ResultadoPin? Resultado)> VerificarPinAsync(Expression<Func<Usuario, bool>> quien, string pin, Guid? sucursalId = null,
         CancellationToken ct = default)
     {
@@ -296,7 +296,7 @@ public sealed class ServicioControl(PosDbContext db)
             var resultado = usuario.VerificarPin(pin, Ahora);
             await db.SaveChangesAsync(ct);
             if (resultado == ResultadoPin.Bloqueado && !yaBloqueado
-                && (sucursalId ?? usuario.SucursalId ?? await db.Sucursales.Select(s => (Guid?)s.Id).FirstOrDefaultAsync(ct)) is { } sucursal)
+                && (sucursalId ?? usuario.SucursalId ?? await IdentidadDeLaInstalacion.SucursalAsync(db, ct)) is { } sucursal)
             {
                 Registrar(sucursal, null, usuario.Id, AccionControlada.EditarReglas, $"Demasiados PIN incorrectos: {usuario.Nombre} espera unos minutos para entrar",
                     resultado: ResultadoBitacora.Negado);
