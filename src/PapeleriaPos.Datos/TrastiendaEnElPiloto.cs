@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using PapeleriaPos.Nucleo;
 using PapeleriaPos.Nucleo.Catalogo;
+using PapeleriaPos.Nucleo.Configuracion;
 using PapeleriaPos.Nucleo.Control;
 
 namespace PapeleriaPos.Datos;
@@ -30,6 +31,9 @@ namespace PapeleriaPos.Datos;
 /// </list>
 /// Quien no tiene el permiso de algo oye lo del permiso, como siempre: esto es para quien sí lo tiene. Solo sirve para
 /// convivir con eleventa: se quita al dejarlo.
+/// <para>Son dos candados (docs/propuestas/central-catalogo-unico.md, decisión 2): el del catálogo (el primer punto) se suelta
+/// cuando la sucursal dice que el POS manda en el catálogo (<see cref="ConfiguracionSucursal.ElPosMandaEnElCatalogo"/>,
+/// <see cref="CatalogoEnEleventaAsync"/>); el del inventario (el tercero) sigue con la lectura prendida.</para>
 /// </summary>
 public static class TrastiendaEnElPiloto
 {
@@ -44,6 +48,17 @@ public static class TrastiendaEnElPiloto
     private const string Eleventa = "eleventa";
 
     private const string Promocion = "Promocion";
+
+    /// <summary>
+    /// El candado del catálogo en esta sucursal: la lectura de eleventa prendida (<paramref name="lecturaDeEleventa"/>) y la sucursal
+    /// sin «el POS manda en el catálogo». Sin la lectura no se pregunta nada a la base: fuera del piloto todo sigue como siempre.
+    /// </summary>
+    public static async Task<bool> CatalogoEnEleventaAsync(PosDbContext db, Guid sucursalId, bool lecturaDeEleventa, CancellationToken ct = default) =>
+        lecturaDeEleventa && !await ElPosMandaAsync(db, sucursalId, ct);
+
+    /// <summary>Si la sucursal dice que el POS manda en el catálogo (<see cref="ConfiguracionSucursal.ElPosMandaEnElCatalogo"/>).</summary>
+    public static Task<bool> ElPosMandaAsync(PosDbContext db, Guid sucursalId, CancellationToken ct = default) =>
+        db.ConfiguracionesSucursal.AsNoTracking().Where(c => c.SucursalId == sucursalId).Select(c => c.ElPosMandaEnElCatalogo).FirstOrDefaultAsync(ct);
 
     /// <summary>De estas variantes, las que vienen de eleventa: las que la lectura pone al día.</summary>
     public static async Task<HashSet<Guid>> DeEleventaAsync(PosDbContext db, IEnumerable<Guid> variantes, CancellationToken ct = default)
