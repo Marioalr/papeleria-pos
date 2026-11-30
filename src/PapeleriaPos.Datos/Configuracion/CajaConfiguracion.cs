@@ -126,6 +126,8 @@ internal sealed class EnvioAEleventaConfiguracion : IEntityTypeConfiguration<Env
         // Un producto del catálogo, cuando el POS manda en él: uno pendiente por variante (lo cuida quien lo pone en la bandeja).
         b.HasOne<Variante>().WithMany().HasForeignKey(e => e.VarianteId);
         b.HasIndex(e => e.VarianteId);
+        b.HasOne<Departamento>().WithMany().HasForeignKey(e => e.DepartamentoId);
+        b.HasIndex(e => e.DepartamentoId);
         // La bandeja se recorre por estado y en orden; una devolución busca el ticket por el folio de eleventa.
         b.HasIndex(e => new { e.Estado, e.CreadoUtc });
         b.HasIndex(e => e.FolioEleventa);

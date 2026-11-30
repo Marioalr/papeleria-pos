@@ -191,6 +191,23 @@ dejaron para la 6.2:
 4. La lectura en modo «el POS manda»: no pisa, adopta altas hechas allá y avisa diferencias.
 5. Encender en la matriz, cuando el dueño lo decida.
 
+**Pendientes del paso A3** (2026-11-30, de su revisión; ver `docs/migracion-eleventa.md`, «El catálogo, mandado a eleventa»):
+
+- **Cambiar un código** desde el POS: hoy no se escribe allá (queda por revisar). Para hacerlo: `UPDATE CODIGO` con el mismo `ID`
+  (visto el 27), rechazar un código repetido, esperar a que no esté en un ticket abierto, y decidir qué pasa con lo que guarda el código
+  como texto (los artículos de los tickets, las devoluciones, el kardex viejo y `PROMOCIONES_POR_CANTIDAD.PRODUCTO_CODIGO`).
+- **El costo de una recepción en eleventa (F4) contra el que manda el POS:** se decide con la lectura (A4).
+- **Lo que no viaja:** los segundos códigos de una pieza, las presentaciones con código propio, el cambio de unidad de lo que ya está, el
+  mínimo y el máximo, las promociones, el precio propio de una sucursal y los servicios.
+- **Un tope por vuelta** para la primera pasada (miles de envíos): hoy los cambios van después de las ventas, pero la vuelta no se corta.
+- **Lo que Firebird rechaza** sin ser un choque conocido queda pendiente y se reintenta para siempre.
+- **Un alta reintentada después de cambiarle el nombre aquí** choca con la que ya quedó allá (mismo código, otro nombre): queda por revisar.
+- `PVENTA` = `PFINAL` solo vale sin impuestos (la tienda no desglosa IVA).
+- `INVENTARIO_APARTADO` no se consulta antes de una baja.
+
+**Para poder encender** (`CatalogoParaEleventa.FaltaParaEncender`): que la lectura deje de pisar el catálogo (A4). Mientras falte algo
+de esa lista, la bandeja no pone nada del catálogo y la pantalla no deja prender el interruptor.
+
 **B. Un solo catálogo** (necesita la 6.1 funcionando):
 
 6. Los arreglos de la decisión 9.

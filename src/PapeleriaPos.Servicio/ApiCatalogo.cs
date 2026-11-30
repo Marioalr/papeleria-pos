@@ -176,22 +176,23 @@ public static class ApiCatalogo
 
         // ── Depuración ───────────────────────────────────────────────────────
 
-        // En el piloto con eleventa, lo de eleventa no se da de baja, no se junta ni se le cambia la unidad aquí.
+        // En el piloto con eleventa, lo de eleventa no se da de baja, no se junta ni se le cambia la unidad aquí, mande quien mande en el
+        // catálogo: los tres mueven existencias (la baja las deja en cero, juntar las pasa a otro, la unidad las convierte), y eso es de eleventa.
         api.MapPost("/depuracion/baja", async (SolicitudBaja s, PosDbContext db, OpcionesEleventa eleventa) =>
         {
-            await new RegistroDepuracion(db, await eleventa.CatalogoEnEleventaAsync(db, s.SucursalId)).DarDeBajaAsync(s.UsuarioId, s.SucursalId, s.VarianteId);
+            await new RegistroDepuracion(db, eleventa.Activo).DarDeBajaAsync(s.UsuarioId, s.SucursalId, s.VarianteId);
             return Results.NoContent();
         });
 
         api.MapPost("/depuracion/juntar", async (SolicitudJuntar s, PosDbContext db, OpcionesEleventa eleventa) =>
         {
-            await new RegistroDepuracion(db, await eleventa.CatalogoEnEleventaAsync(db, s.SucursalId)).JuntarAsync(s.UsuarioId, s.SucursalId, s.OrigenId, s.DestinoId);
+            await new RegistroDepuracion(db, eleventa.Activo).JuntarAsync(s.UsuarioId, s.SucursalId, s.OrigenId, s.DestinoId);
             return Results.NoContent();
         });
 
         api.MapPost("/depuracion/unidad", async (SolicitudCambiarUnidad s, PosDbContext db, OpcionesEleventa eleventa) =>
         {
-            await new RegistroDepuracion(db, await eleventa.CatalogoEnEleventaAsync(db, s.SucursalId)).CambiarUnidadAsync(s.UsuarioId, s.SucursalId, s.VarianteId, s.Unidad, s.FactorMilesimas, s.PrecioCentavos);
+            await new RegistroDepuracion(db, eleventa.Activo).CambiarUnidadAsync(s.UsuarioId, s.SucursalId, s.VarianteId, s.Unidad, s.FactorMilesimas, s.PrecioCentavos);
             return Results.NoContent();
         });
 

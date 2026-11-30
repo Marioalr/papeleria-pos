@@ -26,6 +26,10 @@ public class ProductoEnEleventaTests
         // El contador de eleventa no empieza en cero, y un producto ya ocupa el siguiente número.
         await e.EjecutarAsync("SET GENERATOR GEN_PRODUCTOS_ID TO 10");
         await e.ProductoAsync(11, "GOMA-B", "Goma blanca", depto: 5, costo: 2, precio: 5, existencia: 3);
+        // UMEDIDA no dice nada en eleventa (un número de la memoria del programa): el alta toma el del producto más reciente.
+        await e.EjecutarAsync("UPDATE PRODUCTOS SET UMEDIDA = 987654 WHERE ID = 11");
+        // Un departamento borrado allá, como lo deja eleventa: no cuenta.
+        await e.EjecutarAsync("INSERT INTO DEPARTAMENTOS (ID, NOMBRE, ACTIVO) VALUES (7, 'Arte', '0')");
         await e.EjecutarAsync("SET GENERATOR GEN_INVENTARIO_RECIBOS_ID TO 4740");
         return e;
     }
@@ -48,14 +52,18 @@ public class ProductoEnEleventaTests
         Assert.True(r.Alta);
         Assert.Equal(12, r.ProductoId);
         Assert.Equal(5, r.Departamento);
-        Assert.False(r.FaltaElDepartamento);
+        Assert.Null(r.FaltaElDepartamento);
+        Assert.False(r.DepartamentoCreado);
         var p = (await e.FilasAsync("SELECT * FROM PRODUCTOS WHERE ID = 12")).Single();
         Assert.Equal(("7501234567895", "Lápiz HB", "U", 1, 5), ((string)p["CODIGO"]!, (string)p["DESCRIPCION"]!, (string)p["TVENTA"]!, Convert.ToInt32(p["MEDIDA_ID"]),
             Convert.ToInt32(p["DEPT"])));
         Assert.Equal([8.5, 8.5, 7, 7, 4.25], new[] { "PVENTA", "PFINAL", "MAYOREO", "PMAYOREOFINAL", "PCOSTO" }.Select(c => Convert.ToDouble(p[c])));
         Assert.Equal([0d, 0, 0, 0, 0], new[] { "PVENTA_ANTERIOR", "PCOSTO_ANTERIOR", "PMAYOREO_ANTERIOR", "DINVMINIMO", "DINVMAXIMO" }.Select(c => Convert.ToDouble(p[c])));
         Assert.Equal(("", -1, "f", "t"), ((string)p["IMPUESTOS"]!, Convert.ToInt32(p["PROVID"]), (string)p["ES_KIT"]!, (string)p["USA_INVENTARIO"]!));
-        Assert.Equal(Cuando.Date, p["CHECADO_EN"]);
+        // Como el alta vista el 30: CHECADO_EN vacío; UMEDIDA el de allá; PORCENTAJE_GANANCIA el que calcula eleventa en F4.
+        Assert.Null(p["CHECADO_EN"]);
+        Assert.Equal(987654, Convert.ToInt32(p["UMEDIDA"]));
+        Assert.Equal(100m, Convert.ToDecimal(p["PORCENTAJE_GANANCIA"]));
         Assert.Null(p["ELIMINADO_EN"]);
 
         // El recibo «Alta inicial de producto»: folio igual a su número, un renglón y su kardex, todo en cero, a nombre de la caja.
@@ -106,21 +114,54 @@ public class ProductoEnEleventaTests
     }
 
     [FactConFirebird]
-    public async Task Sin_su_departamento_alla_el_alta_va_sin_departamento_y_lo_dice()
+    public async Task El_departamento_que_falta_se_crea_como_en_eleventa_y_uno_largo_no()
     {
         await using var e = await TiendaAsync();
 
-        var r = await EnvioEleventa.PonerProductoAsync(e.Conexion, Caja, Nuevo(depto: "Arte y manualidades"));
-        // El departamento de aquí se llama casi igual que uno de allá (mayúsculas, espacios): es ese.
+        // «Arte» está borrado allá: no cuenta, y «Arte» se crea otra vez (el contador y un renglón, nada más, como lo vio el dueño).
+        var arte = await EnvioEleventa.PonerProductoAsync(e.Conexion, Caja, Nuevo(depto: "Arte"));
+        // Otra vez el mismo nombre (un reintento, otro producto): es el que se creó, no otro.
+        var otraVez = await EnvioEleventa.PonerProductoAsync(e.Conexion, Caja, Nuevo(codigo: "LAP-3", nombre: "Lápiz 3B", depto: "  ARTE "));
+        // El de aquí se llama casi igual que uno de allá (mayúsculas, espacios): es ese.
         var parecido = await EnvioEleventa.PonerProductoAsync(e.Conexion, Caja, Nuevo(codigo: "LAP-2", nombre: "Lápiz 2B", depto: "  escolar "));
+        // Uno de 20 letras cabe; uno de 21 no se crea ni se corta: el producto va sin departamento y se dice por qué.
+        var veinte = await EnvioEleventa.PonerProductoAsync(e.Conexion, Caja, Nuevo(codigo: "LAP-4", nombre: "Lápiz 4B", depto: new string('a', 20)));
+        var largo = await EnvioEleventa.PonerProductoAsync(e.Conexion, Caja, Nuevo(codigo: "LAP-5", nombre: "Lápiz 5B", depto: new string('b', 21)));
 
-        Assert.True(r.FaltaElDepartamento);
-        Assert.Null(r.Departamento);
-        Assert.Equal(2, Convert.ToInt32(await e.ValorAsync("SELECT DEPT FROM PRODUCTOS WHERE ID = @id", ("id", r.ProductoId))));
-        Assert.Equal(6, parecido.Departamento);
-        Assert.Equal(6, Convert.ToInt32(await e.ValorAsync("SELECT DEPT FROM PRODUCTOS WHERE ID = @id", ("id", parecido.ProductoId))));
-        // No se crea ningún departamento: eso no se ha observado.
-        Assert.Equal(4, Convert.ToInt32(await e.ValorAsync("SELECT COUNT(*) FROM DEPARTAMENTOS")));
+        Assert.Equal(((int?)10, true, (string?)null), (arte.Departamento, arte.DepartamentoCreado, arte.FaltaElDepartamento));
+        var creado = (await e.FilasAsync("SELECT * FROM DEPARTAMENTOS WHERE ID = 10")).Single();
+        Assert.Equal(("Arte", 0, "1"), ((string)creado["NOMBRE"]!, Convert.ToInt32(creado["PORCENTAJE_IMPUESTO"]), ((string)creado["ACTIVO"]!).Trim()));
+        Assert.Equal(((int?)10, false), (otraVez.Departamento, otraVez.DepartamentoCreado));
+        Assert.Equal(((int?)6, false), (parecido.Departamento, parecido.DepartamentoCreado));
+        Assert.Equal(((int?)11, true), (veinte.Departamento, veinte.DepartamentoCreado));
+        Assert.Null(largo.Departamento);
+        Assert.Contains("más de 20 letras", largo.FaltaElDepartamento);
+        Assert.Equal(2, Convert.ToInt32(await e.ValorAsync("SELECT DEPT FROM PRODUCTOS WHERE ID = @id", ("id", largo.ProductoId))));
+        Assert.Equal(7, Convert.ToInt32(await e.ValorAsync("SELECT COUNT(*) FROM DEPARTAMENTOS")));
+        Assert.Equal(11L, Convert.ToInt64(await e.ValorAsync("SELECT GEN_ID(GEN_DEPARTAMENTOS_ID, 0) FROM RDB$DATABASE")));
+    }
+
+    [FactConFirebird]
+    public async Task El_departamento_emparejado_se_renombra_o_se_borra_como_en_eleventa()
+    {
+        await using var e = await TiendaAsync();
+        var cuando = new DateTime(2026, 3, 9, 12, 1, 54);
+
+        var renombrado = await EnvioEleventa.PonerDepartamentoAsync(e.Conexion, Caja, new DepartamentoParaEleventa(6, "Útiles escolares"), cuando);
+        var igual = await EnvioEleventa.PonerDepartamentoAsync(e.Conexion, Caja, new DepartamentoParaEleventa(6, "Útiles escolares"), cuando);
+        var largo = await Assert.ThrowsAsync<ChoqueConEleventa>(() =>
+            EnvioEleventa.PonerDepartamentoAsync(e.Conexion, Caja, new DepartamentoParaEleventa(6, new string('c', 21)), cuando));
+        var borrado = await EnvioEleventa.PonerDepartamentoAsync(e.Conexion, Caja, new DepartamentoParaEleventa(5, "Papelería", Activo: false), cuando);
+
+        Assert.Single(renombrado);
+        Assert.Empty(igual);
+        Assert.Contains("más de 20 letras", largo.Message);
+        Assert.Equal("Útiles escolares", await e.ValorAsync("SELECT NOMBRE FROM DEPARTAMENTOS WHERE ID = 6"));
+        Assert.Single(borrado);
+        var papeleria = (await e.FilasAsync("SELECT NOMBRE, ACTIVO FROM DEPARTAMENTOS WHERE ID = 5")).Single();
+        Assert.Equal(("Papelería Eliminado 09/03/2026 12:01:54", "0"), ((string)papeleria["NOMBRE"]!, ((string)papeleria["ACTIVO"]!).Trim()));
+        // Sus productos pasan al «- Sin Departamento -», buscado por su nombre.
+        Assert.Equal([2, 2], (await e.FilasAsync("SELECT DEPT FROM PRODUCTOS WHERE ID IN (10, 11) ORDER BY ID")).Select(f => Convert.ToInt32(f["DEPT"])));
     }
 
     [FactConFirebird]
@@ -133,10 +174,10 @@ public class ProductoEnEleventaTests
         {
             Nombre = "Cuaderno profesional raya", Departamento = new DepartamentoParaEleventa(null, "Escolar"), Precio = 32.5m, Mayoreo = 28,
         });
-        // Sin costo conocido aquí, el de eleventa no se toca.
+        // Sin costo ni mayoreo conocidos aquí, los de eleventa no se tocan.
         var sinCosto = await EnvioEleventa.PonerProductoAsync(e.Conexion, Caja, Cuaderno() with
         {
-            Nombre = "Cuaderno profesional raya", Departamento = new DepartamentoParaEleventa(6, "Escolar"), Precio = 32.5m, Mayoreo = 28, Costo = null,
+            Nombre = "Cuaderno profesional raya", Departamento = new DepartamentoParaEleventa(6, "Escolar"), Precio = 32.5m, Mayoreo = null, Costo = null,
         });
 
         Assert.Empty(igual.Cambios);
@@ -162,17 +203,33 @@ public class ProductoEnEleventaTests
     }
 
     [FactConFirebird]
-    public async Task El_codigo_que_aqui_ya_no_tiene_no_se_cambia_alla_y_se_avisa()
+    public async Task Con_un_codigo_que_aqui_ya_no_tiene_no_se_escribe_nada()
     {
         await using var e = await TiendaAsync();
 
-        var otro = await EnvioEleventa.PonerProductoAsync(e.Conexion, Caja, Cuaderno() with { Codigos = ["CUAD-NUEVO"], Precio = 31 });
-        var conElDeAlla = await EnvioEleventa.PonerProductoAsync(e.Conexion, Caja, Cuaderno() with { Codigos = ["CUAD-NUEVO", "CUAD-PRO"] });
+        var otro = await Assert.ThrowsAsync<ChoqueConEleventa>(() =>
+            EnvioEleventa.PonerProductoAsync(e.Conexion, Caja, Cuaderno() with { Codigos = ["CUAD-NUEVO"], Nombre = "Otro nombre", Precio = 31 }));
+        var conElDeAlla = await EnvioEleventa.PonerProductoAsync(e.Conexion, Caja, Cuaderno() with { Codigos = ["CUAD-NUEVO", "CUAD-PRO"], Precio = 31 });
 
-        Assert.Equal("CUAD-PRO", otro.CodigoDistinto);
-        Assert.Null(conElDeAlla.CodigoDistinto);
-        Assert.Equal("CUAD-PRO", await e.ValorAsync("SELECT CODIGO FROM PRODUCTOS WHERE ID = 10"));
-        Assert.Equal(30d, Convert.ToDouble(await e.ValorAsync("SELECT PFINAL FROM PRODUCTOS WHERE ID = 10")));
+        Assert.Contains("CUAD-PRO", otro.Message);
+        Assert.Single(conElDeAlla.Cambios);
+        Assert.Equal(("CUAD-PRO", "Cuaderno profesional"), ((string)(await e.ValorAsync("SELECT CODIGO FROM PRODUCTOS WHERE ID = 10"))!,
+            (string)(await e.ValorAsync("SELECT DESCRIPCION FROM PRODUCTOS WHERE ID = 10"))!));
+    }
+
+    [FactConFirebird]
+    public async Task Sin_mayoreo_alla_y_sin_mayoreo_aqui_es_lo_mismo()
+    {
+        await using var e = await TiendaAsync();
+        // El cuaderno no tiene mayoreo allá (el mismo menudeo); la goma tampoco (cero).
+
+        var cuaderno = await EnvioEleventa.PonerProductoAsync(e.Conexion, Caja, Cuaderno() with { Mayoreo = 30 });
+        var goma = await EnvioEleventa.PonerProductoAsync(e.Conexion, Caja,
+            new ProductoParaEleventa(11, ["GOMA-B"], "Goma blanca", new DepartamentoParaEleventa(5, "Papelería"), false, 1, 5, Mayoreo: 5, Costo: 2, true, false, Cuando));
+
+        Assert.Empty(cuaderno.Cambios);
+        Assert.Empty(goma.Cambios);
+        Assert.Equal(0d, Convert.ToDouble(await e.ValorAsync("SELECT PMAYOREOFINAL FROM PRODUCTOS WHERE ID = 11")));
     }
 
     [FactConFirebird]
@@ -185,6 +242,14 @@ public class ProductoEnEleventaTests
             INSERT INTO VENTATICKETS_ARTICULOS (ID, TICKET_ID, PRODUCTO_CODIGO, PRODUCTO_NOMBRE, CANTIDAD) VALUES (1, 500, 'CUAD-PRO', 'Cuaderno profesional', 1)
             """);
         var baja = Cuaderno() with { DarDeBaja = true };
+
+        // Con existencia, eleventa no deja eliminar: queda por revisar, y no se ajusta solo.
+        var conExistencia = await Assert.ThrowsAsync<ChoqueConEleventa>(() => EnvioEleventa.PonerProductoAsync(e.Conexion, Caja, baja));
+        Assert.Contains("Ajústala a 0", conExistencia.Message);
+        Assert.Equal(12d, Convert.ToDouble(await e.ValorAsync("SELECT CANTIDAD_ACTUAL FROM INVENTARIO_BALANCES WHERE PRODUCTO_ID = 10")));
+        Assert.Equal(0, Convert.ToInt32(await e.ValorAsync("SELECT COUNT(*) FROM INVENTARIO_AJUSTES")));
+        // Ya en cero (un ajuste en eleventa).
+        await e.EjecutarAsync("UPDATE INVENTARIO_BALANCES SET CANTIDAD_ACTUAL = 0 WHERE PRODUCTO_ID = 10");
 
         var enPantalla = await Assert.ThrowsAsync<ProductoEnUnaVentaAbierta>(() => EnvioEleventa.PonerProductoAsync(e.Conexion, Caja, baja));
         Assert.Contains("caja 4", enPantalla.Message);

@@ -16,10 +16,11 @@ public sealed record ProductoArmado(ProductoParaEleventa? Producto, string? PorR
 /// <summary>
 /// El catálogo hacia eleventa cuando el POS manda en él (docs/propuestas/central-catalogo-unico.md, decisión 3 y paso A3;
 /// docs/migracion-eleventa.md, «El catálogo, mandado a eleventa»): cada variante que cambió aquí va en la bandeja
-/// (<see cref="TipoEnvioEleventa.Producto"/>) y el puente la pone en eleventa con
-/// <see cref="EnvioEleventa.PonerProductoAsync(FirebirdSql.Data.FirebirdClient.FbConnection, CajaEnEleventa, ProductoParaEleventa, CancellationToken)"/>.
-/// Aquí está lo que une las dos puntas: qué entra a la bandeja, cómo se arma el producto con lo que dice el POS al mandarlo, y qué
-/// se guarda al entrar (su <c>PRODUCTOS.ID</c>, el departamento emparejado). Solo sirve para convivir con eleventa: se quita al dejarlo.
+/// (<see cref="TipoEnvioEleventa.Producto"/>), y cada departamento emparejado que cambió (<see cref="TipoEnvioEleventa.Departamento"/>), y el
+/// puente los pone en eleventa con <see cref="EnvioEleventa.PonerProductoAsync(FirebirdSql.Data.FirebirdClient.FbConnection, CajaEnEleventa, ProductoParaEleventa, CancellationToken)"/>
+/// y <see cref="EnvioEleventa.PonerDepartamentoAsync"/>. Aquí está lo que une las dos puntas: qué entra a la bandeja, cómo se arma con lo
+/// que dice el POS al mandarlo, y qué se guarda al entrar (su <c>PRODUCTOS.ID</c>, el departamento emparejado). Todo es de la sucursal de
+/// esta instalación (<see cref="IdentidadDeLaInstalacion"/>), que es la de su eleventa. Solo sirve para convivir con eleventa: se quita al dejarlo.
 /// </summary>
 public static class CatalogoParaEleventa
 {
@@ -29,22 +30,36 @@ public static class CatalogoParaEleventa
     /// <summary>Hasta qué hora (en ticks, UTC) ya se pusieron en la bandeja los costos capturados.</summary>
     public const string CostosHasta = "costos-a-eleventa";
 
+    /// <summary>
+    /// Hasta qué hora (en ticks, UTC) ya se pusieron en la bandeja los departamentos: no llevan la versión del catálogo (no van en la copia
+    /// de las cajas), así que se siguen por la hora de su último cambio.
+    /// </summary>
+    public const string DepartamentosHasta = "departamentos-a-eleventa";
+
     /// <summary>Lo que dice la bandeja de un producto que espera porque el POS ya no manda en el catálogo.</summary>
     public const string Apagado = "El POS ya no manda en el catálogo: este producto no se le escribe a eleventa mientras siga así.";
+
+    /// <summary>
+    /// Lo que todavía falta para poder prender «el POS manda en el catálogo»: mientras haya algo, la bandeja no pone nada del catálogo
+    /// (aunque alguien prenda el interruptor a mano en la base) y la pantalla no deja prenderlo. Cada paso que lo resuelve lo quita.
+    /// </summary>
+    public static IReadOnlyList<string> FaltaParaEncender { get; } =
+    [
+        "La lectura de eleventa todavía le pone al POS lo de eleventa y pisaría lo que se cambie aquí (paso A4 del catálogo único).",
+    ];
 
     private const string Origen = SincronizacionEleventa.Origen;
     private static readonly Cantidad Una = Cantidad.Unidades(1);
 
-    /// <summary>Si alguna sucursal dice que el POS manda en el catálogo: entonces el catálogo baja a eleventa.</summary>
-    public static Task<bool> ElPosMandaAsync(PosDbContext db, CancellationToken ct = default) =>
-        db.ConfiguracionesSucursal.AsNoTracking().AnyAsync(c => c.ElPosMandaEnElCatalogo, ct);
+    /// <summary>Si en la sucursal de esta instalación el POS manda en el catálogo: entonces el catálogo baja a eleventa.</summary>
+    public static Task<bool> ElPosMandaAsync(PosDbContext db, CancellationToken ct = default) => TrastiendaEnElPiloto.ElPosMandaAquiAsync(db, ct);
 
     /// <summary>
     /// Pone en la bandeja cada variante de mercancía que cambió desde la última vez: su producto, ella, sus presentaciones y códigos,
     /// sus precios generales (por la versión del catálogo, que sube con cada cambio, venga de donde venga: F3, «Cambiar precios»,
-    /// Excel, las temporadas, la depuración) y su costo capturado. La primera vez, todas. Una variante que ya espera en la bandeja no
-    /// entra otra vez: lo que se manda es lo que dice el POS al mandarlo. Las marcas avanzan en la misma transacción: nada se queda
-    /// fuera aunque se apague la PC. Regresa cuántas entraron.
+    /// Excel —también sus altas—, las temporadas) y su costo capturado; y cada departamento ya emparejado que cambió. La primera vez,
+    /// todas. Una variante que ya espera en la bandeja no entra otra vez: lo que se manda es lo que dice el POS al mandarlo. Las marcas
+    /// avanzan en la misma transacción: nada se queda fuera aunque se apague la PC. Regresa cuántas entraron.
     /// </summary>
     public static async Task<int> EncolarAsync(PosDbContext db, DateTime ahoraUtc, CancellationToken ct = default)
     {
@@ -55,6 +70,46 @@ public static class CatalogoParaEleventa
         var desde = marca.Valor;
         var costosDesde = new DateTime(costos.Valor, DateTimeKind.Utc);
 
+        var cambiadas = await CambiadasAsync(db, version, desde, costosDesde, ct);
+        var ultimoCosto = await db.CostosCapturados.AsNoTracking().MaxAsync(c => (DateTime?)c.FechaUtc, ct);
+
+        var entraron = await PonerAsync(db, cambiadas, ahoraUtc, ct);
+        var departamentos = await MarcaAsync(db, DepartamentosHasta, ct);
+        var (deptos, ultimoDepto) = await PonerDepartamentosAsync(db, new DateTime(departamentos.Valor, DateTimeKind.Utc), ahoraUtc, ct);
+        entraron += deptos;
+        if (ultimoDepto is { } d && d.Ticks > departamentos.Valor)
+            departamentos.Valor = d.Ticks;
+        marca.Valor = Math.Max(desde, version);
+        if (ultimoCosto is { } u && u > costosDesde)
+            costos.Valor = u.Ticks;
+        await db.SaveChangesAsync(ct);
+        if (transaccion is not null)
+            await transaccion.CommitAsync(ct);
+        return entraron;
+    }
+
+    /// <summary>Los departamentos emparejados con uno de eleventa que cambiaron después de la marca (nombre o si se usan): a la bandeja.</summary>
+    private static async Task<(int Entraron, DateTime? Ultimo)> PonerDepartamentosAsync(PosDbContext db, DateTime desde, DateTime ahoraUtc, CancellationToken ct)
+    {
+        var emparejados = await db.MapeosImportacion.AsNoTracking().Where(m => m.Origen == Origen && m.Entidad == nameof(Departamento))
+            .Select(m => m.IdNuevo).ToListAsync(ct);
+        var ultimo = await db.Departamentos.AsNoTracking().MaxAsync(d => (DateTime?)d.ModificadoUtc, ct);
+        var cambiados = await db.Departamentos.AsNoTracking().Where(d => d.ModificadoUtc > desde && emparejados.Contains(d.Id)).Select(d => d.Id).ToListAsync(ct);
+        var esperan = (await db.EnviosAEleventa.AsNoTracking()
+            .Where(e => e.Tipo == TipoEnvioEleventa.Departamento && e.Estado == EstadoEnvioEleventa.Pendiente && e.DepartamentoId != null)
+            .Select(e => e.DepartamentoId!.Value).ToListAsync(ct)).ToHashSet();
+        var entraron = 0;
+        foreach (var id in cambiados.Where(d => !esperan.Contains(d)))
+        {
+            db.EnviosAEleventa.Add(new EnvioAEleventa { Tipo = TipoEnvioEleventa.Departamento, DepartamentoId = id, CreadoUtc = ahoraUtc });
+            entraron++;
+        }
+        return (entraron, ultimo);
+    }
+
+    /// <summary>Las variantes que cambiaron aquí después de esas marcas: su producto, ella, sus presentaciones, códigos y precios generales, o su costo.</summary>
+    private static async Task<HashSet<Guid>> CambiadasAsync(PosDbContext db, long version, long desde, DateTime costosDesde, CancellationToken ct)
+    {
         var cambiadas = new HashSet<Guid>();
         if (version > desde)
         {
@@ -67,20 +122,27 @@ public static class CatalogoParaEleventa
             cambiadas.UnionWith(await db.Borrados.AsNoTracking().Where(b => b.Version > desde && b.VarianteId != null).Select(b => b.VarianteId!.Value).ToListAsync(ct));
         }
         cambiadas.UnionWith(await db.CostosCapturados.AsNoTracking().Where(c => c.FechaUtc > costosDesde).Select(c => c.VarianteId).ToListAsync(ct));
-        var ultimoCosto = await db.CostosCapturados.AsNoTracking().MaxAsync(c => (DateTime?)c.FechaUtc, ct);
+        return cambiadas;
+    }
 
-        var entraron = await PonerAsync(db, cambiadas, ahoraUtc, ct);
-        marca.Valor = Math.Max(desde, version);
-        if (ultimoCosto is { } u && u > costosDesde)
-            costos.Valor = u.Ticks;
-        await db.SaveChangesAsync(ct);
-        if (transaccion is not null)
-            await transaccion.CommitAsync(ct);
-        return entraron;
+    /// <summary>
+    /// Lo que va camino a eleventa: lo que espera en la bandeja y lo que cambió aquí después de la última vez que se puso en ella. Para
+    /// la lectura con el POS mandando: que eleventa todavía tenga lo de antes de esos no es un cambio hecho allá.
+    /// </summary>
+    public static async Task<HashSet<Guid>> PorMandarAsync(PosDbContext db, CancellationToken ct = default)
+    {
+        var version = await db.Secuencias.AsNoTracking().Where(s => s.Nombre == Secuencia.Catalogo).Select(s => s.Valor).FirstOrDefaultAsync(ct);
+        var desde = await db.Secuencias.AsNoTracking().Where(s => s.Nombre == Hasta).Select(s => s.Valor).FirstOrDefaultAsync(ct);
+        var costos = await db.Secuencias.AsNoTracking().Where(s => s.Nombre == CostosHasta).Select(s => s.Valor).FirstOrDefaultAsync(ct);
+        var porMandar = await CambiadasAsync(db, version, desde, new DateTime(costos, DateTimeKind.Utc), ct);
+        porMandar.UnionWith(await db.EnviosAEleventa.AsNoTracking()
+            .Where(e => e.Tipo == TipoEnvioEleventa.Producto && e.Estado == EstadoEnvioEleventa.Pendiente && e.VarianteId != null)
+            .Select(e => e.VarianteId!.Value).ToListAsync(ct));
+        return porMandar;
     }
 
     /// <summary>Pone en la bandeja esas variantes (solo las de mercancía que no esperan ya); no guarda. Regresa cuántas entraron.</summary>
-    private static async Task<int> PonerAsync(PosDbContext db, IReadOnlyCollection<Guid> variantes, DateTime ahoraUtc, CancellationToken ct)
+    public static async Task<int> PonerAsync(PosDbContext db, IReadOnlyCollection<Guid> variantes, DateTime ahoraUtc, CancellationToken ct)
     {
         if (variantes.Count == 0)
             return 0;
@@ -118,15 +180,23 @@ public static class CatalogoParaEleventa
 
     /// <summary>El <c>PRODUCTOS.ID</c> de eleventa de una variante (si la depuración juntó dos, el primero que se dio de alta allá).</summary>
     public static async Task<int?> ProductoDeEleventaAsync(PosDbContext db, Guid varianteId, CancellationToken ct = default) =>
-        (await db.MapeosImportacion.AsNoTracking().Where(m => m.Origen == Origen && m.Entidad == nameof(Variante) && m.IdNuevo == varianteId)
-            .Select(m => m.IdOrigen).ToListAsync(ct))
-        .Select(i => int.TryParse(i, CultureInfo.InvariantCulture, out var n) ? n : (int?)null).OfType<int>().Order().Cast<int?>().FirstOrDefault();
+        Primero(await db.MapeosImportacion.AsNoTracking().Where(m => m.Origen == Origen && m.Entidad == nameof(Variante) && m.IdNuevo == varianteId)
+            .Select(m => m.IdOrigen).ToListAsync(ct));
+
+    /// <summary>El <c>DEPARTAMENTOS.ID</c> de eleventa con que se emparejó un departamento de aquí.</summary>
+    public static async Task<int?> DepartamentoDeEleventaAsync(PosDbContext db, Guid departamentoId, CancellationToken ct = default) =>
+        Primero(await db.MapeosImportacion.AsNoTracking().Where(m => m.Origen == Origen && m.Entidad == nameof(Departamento) && m.IdNuevo == departamentoId)
+            .Select(m => m.IdOrigen).ToListAsync(ct));
+
+    private static int? Primero(IEnumerable<string> ids) =>
+        ids.Select(i => int.TryParse(i, CultureInfo.InvariantCulture, out var n) ? n : (int?)null).OfType<int>().Order().Cast<int?>().FirstOrDefault();
 
     /// <summary>
     /// El producto como debe quedar en eleventa, con lo que dice el POS ahora: el nombre (con la variante, si la tiene), los códigos de
     /// la pieza (los de fábrica primero), el departamento, la unidad, el menudeo general, el mayoreo del F11 (la escala que se
-    /// emparejó con el de eleventa; sin ella, sin mayoreo) y el último costo. Si ya no se vende (el producto o la variante
-    /// desactivados, o juntada con otra en la depuración), la baja; si además allá no está, nada.
+    /// emparejó con el de eleventa; sin ella, vacío: no se toca) y el último costo. Si ya no se vende (el producto o la variante
+    /// desactivados), la baja; si además allá no está, nada. Lo juntado en la depuración no se toca en eleventa: juntar mueve existencias,
+    /// y eso sigue siendo de eleventa.
     /// </summary>
     public static async Task<ProductoArmado> ArmarAsync(PosDbContext db, Guid varianteId, DateTime ahoraUtc, CancellationToken ct = default)
     {
@@ -136,12 +206,11 @@ public static class CatalogoParaEleventa
             return new(null, "El producto ya no existe aquí.", Descartada: true);
         if (producto.Tipo != TipoProducto.Mercancia)
             return new(null, "No es mercancía: no va a eleventa.", Descartada: true);
+        if (v.JuntadaEnId is not null)
+            return new(null, "Se juntó con otro en la depuración: en eleventa no se toca.", Descartada: true);
         var enEleventa = await ProductoDeEleventaAsync(db, varianteId, ct);
         var nombre = string.IsNullOrWhiteSpace(v.Descripcion) ? producto.Nombre.Trim() : $"{producto.Nombre.Trim()} {v.Descripcion.Trim()}";
-        var departamento = await db.Departamentos.AsNoTracking().Where(d => d.Id == producto.DepartamentoId).Select(d => d.Nombre).FirstOrDefaultAsync(ct) ?? "";
-        var deptoEleventa = (await db.MapeosImportacion.AsNoTracking()
-                .Where(m => m.Origen == Origen && m.Entidad == nameof(Departamento) && m.IdNuevo == producto.DepartamentoId).Select(m => m.IdOrigen).ToListAsync(ct))
-            .Select(i => int.TryParse(i, CultureInfo.InvariantCulture, out var n) ? n : (int?)null).OfType<int>().Order().Cast<int?>().FirstOrDefault();
+        var depto = await DepartamentoAsync(db, producto.DepartamentoId, ct);
         var codigos = v.Presentaciones.Where(p => p.EsBase).SelectMany(p => p.Codigos)
             .OrderBy(c => c.Origen != OrigenCodigo.Fabrica).ThenBy(c => c.Codigo, StringComparer.Ordinal).Select(c => c.Codigo).ToList();
         var cuando = HoraMexico.ALocal(ahoraUtc);
@@ -153,25 +222,31 @@ public static class CatalogoParaEleventa
             UnidadBase.PiezaAGranel => (true, 1),
             _ => (false, 1),
         };
-        var depto = new DepartamentoParaEleventa(deptoEleventa, departamento);
 
-        if (!producto.Activo || !v.Activa || v.JuntadaEnId is not null)
+        if (!producto.Activo || !v.Activa)
             return enEleventa is { } aBorrar
-                ? new(new ProductoParaEleventa(aBorrar, codigos, nombre, depto, aGranel, medida, 0, 0, null, true, DarDeBaja: true, cuando), null)
+                ? new(new ProductoParaEleventa(aBorrar, codigos, nombre, depto, aGranel, medida, 0, null, null, true, DarDeBaja: true, cuando), null)
                 : new(null, "Ya no se vende y eleventa no lo tiene.", Descartada: true);
 
         var precios = await db.Precios.AsNoTracking().Where(p => p.VarianteId == varianteId && p.SucursalId == null && p.PresentacionId == null).ToListAsync(ct);
         if (precios.FirstOrDefault(p => p.CantidadMinima == Una) is not { } menudeo)
             return new(null, $"«{nombre}» no tiene precio por pieza: ponle uno en F3 y se manda solo.");
-        var mayoreo = await MayoreoAsync(db, varianteId, precios, ct) ?? menudeo.PrecioCentavos;
+        var mayoreo = await MayoreoAsync(db, varianteId, precios, ct);
         var costo = await UltimosCostos.DeAsync(db, varianteId, ct);
         return new(new ProductoParaEleventa(enEleventa, codigos, nombre, depto, aGranel, medida, menudeo.PrecioCentavos / 100m, mayoreo / 100m,
             costo is { } c ? c / 100m : null, UsaInventario: true, DarDeBaja: false, cuando), null);
     }
 
+    /// <summary>Un departamento de aquí como lo necesita el puente: su emparejado allá, su nombre y si se usa.</summary>
+    public static async Task<DepartamentoParaEleventa> DepartamentoAsync(PosDbContext db, Guid departamentoId, CancellationToken ct = default)
+    {
+        var d = await db.Departamentos.AsNoTracking().Where(x => x.Id == departamentoId).Select(x => new { x.Nombre, x.Activo }).FirstOrDefaultAsync(ct);
+        return new DepartamentoParaEleventa(await DepartamentoDeEleventaAsync(db, departamentoId, ct), d?.Nombre ?? "", d?.Activo ?? false);
+    }
+
     /// <summary>
     /// El precio de la escala que hace de mayoreo (F11) en eleventa: la última que se emparejó con él desde que lo tiene (como la
-    /// lectura, «Mayoreo por revisar»). Sin ella, vacío: sin mayoreo.
+    /// lectura, «Mayoreo por revisar»). Sin ella, vacío: no se sabe, y el de eleventa no se toca.
     /// </summary>
     private static async Task<long?> MayoreoAsync(PosDbContext db, Guid varianteId, IReadOnlyList<Precio> precios, CancellationToken ct)
     {
@@ -182,66 +257,70 @@ public static class CatalogoParaEleventa
     }
 
     /// <summary>
-    /// Lo que se guarda aquí cuando el producto entró: su <c>PRODUCTOS.ID</c> si se dio de alta (desde ahí sus ventas y sus conteos
-    /// ya no van como artículo común) y el departamento emparejado; si es la primera vez que se empareja ese departamento, sus demás
-    /// productos van a la bandeja (los que se mandaron antes se quedaron en el que tenían). Regresa lo que hay que revisar, si algo.
+    /// Lo que se guarda aquí cuando el producto entró: su <c>PRODUCTOS.ID</c> si se dio de alta (desde ahí sus ventas y sus conteos ya no
+    /// van como artículo común) y el departamento emparejado; si es la primera vez que se empareja ese departamento, sus demás productos
+    /// van a la bandeja. Un número de allá que ya está emparejado con otra cosa de aquí no se empareja dos veces: queda por revisar.
+    /// Regresa lo que hay que revisar, si algo.
     /// </summary>
     public static async Task<string?> AlEntrarAsync(PosDbContext db, EnvioAEleventa envio, ProductoEnEleventa r, DateTime ahoraUtc, CancellationToken ct = default)
     {
         var varianteId = envio.VarianteId!.Value;
         envio.IdEleventa = r.ProductoId;
+        string? porRevisar = null;
         if (r.Alta)
         {
-            // Lo que tenía antes (un producto que se eliminó allá) ya no es suyo: las ventas usarían el más viejo.
-            var viejos = await db.MapeosImportacion.Where(m => m.Origen == Origen && m.Entidad == nameof(Variante) && m.IdNuevo == varianteId).ToListAsync(ct);
-            db.MapeosImportacion.RemoveRange(viejos.Where(m => m.IdOrigen != r.ProductoId.ToString(CultureInfo.InvariantCulture)));
-            if (!viejos.Any(m => m.IdOrigen == r.ProductoId.ToString(CultureInfo.InvariantCulture)))
-                db.MapeosImportacion.Add(new MapeoImportacion
-                {
-                    Origen = Origen, Entidad = nameof(Variante), IdOrigen = r.ProductoId.ToString(CultureInfo.InvariantCulture), IdNuevo = varianteId,
-                });
+            var idOrigen = r.ProductoId.ToString(CultureInfo.InvariantCulture);
+            var deOtro = await db.MapeosImportacion.FirstOrDefaultAsync(m => m.Origen == Origen && m.Entidad == nameof(Variante) && m.IdOrigen == idOrigen, ct);
+            if (deOtro is not null && deOtro.IdNuevo != varianteId)
+                porRevisar = $"El producto {r.ProductoId} de eleventa ya está emparejado con otro producto de aquí: no se emparejó dos veces. Revisa cuál es.";
+            else
+            {
+                // Lo que tenía antes (un producto que se eliminó allá) ya no es suyo: las ventas usarían el más viejo.
+                db.MapeosImportacion.RemoveRange(await db.MapeosImportacion
+                    .Where(m => m.Origen == Origen && m.Entidad == nameof(Variante) && m.IdNuevo == varianteId && m.IdOrigen != idOrigen).ToListAsync(ct));
+                if (deOtro is null)
+                    db.MapeosImportacion.Add(new MapeoImportacion { Origen = Origen, Entidad = nameof(Variante), IdOrigen = idOrigen, IdNuevo = varianteId });
+            }
         }
         var departamentoId = await db.Variantes.AsNoTracking().Where(v => v.Id == varianteId).Select(v => v.Producto!.DepartamentoId).FirstOrDefaultAsync(ct);
         if (r.Departamento is { } depto && departamentoId != Guid.Empty
-            && !await db.MapeosImportacion.AnyAsync(m => m.Origen == Origen && m.Entidad == nameof(Departamento) && m.IdNuevo == departamentoId, ct))
+            && await DepartamentoDeEleventaAsync(db, departamentoId, ct) != depto)
         {
-            db.MapeosImportacion.Add(new MapeoImportacion
+            // Uno de aquí con uno de allá: el índice no deja dos de aquí con el mismo de allá, y el de antes (borrado allá) se reemplaza.
+            var idOrigen = depto.ToString(CultureInfo.InvariantCulture);
+            if (!await db.MapeosImportacion.AnyAsync(m => m.Origen == Origen && m.Entidad == nameof(Departamento) && m.IdOrigen == idOrigen, ct))
             {
-                Origen = Origen, Entidad = nameof(Departamento), IdOrigen = depto.ToString(CultureInfo.InvariantCulture), IdNuevo = departamentoId,
-            });
-            await PonerAsync(db, await db.Variantes.AsNoTracking().Where(v => v.Producto!.DepartamentoId == departamentoId && v.Id != varianteId)
-                .Select(v => v.Id).ToListAsync(ct), ahoraUtc, ct);
-        }
-        // Allá no hay ese departamento: un aviso por departamento (no uno por producto), que se quita cuando se empareja.
-        var avisos = new RegistroAvisos(db);
-        var sucursales = await db.ConfiguracionesSucursal.AsNoTracking().Where(c => c.ElPosMandaEnElCatalogo).Select(c => c.SucursalId).ToListAsync(ct);
-        var clave = $"{ClaveDelDepartamento}{departamentoId}";
-        foreach (var sucursal in sucursales)
-        {
-            if (r.FaltaElDepartamento)
-            {
-                var nombre = await db.Departamentos.AsNoTracking().Where(d => d.Id == departamentoId).Select(d => d.Nombre).FirstOrDefaultAsync(ct);
-                await avisos.PonerAsync(new AvisoNuevo(sucursal, ModulosDeAvisos.Eleventa.Clave, clave, NivelAviso.Atencion,
-                    $"Falta en eleventa el departamento «{nombre}»",
-                    "El POS manda en el catálogo y sus productos van a eleventa, pero allá no hay un departamento con ese nombre: se quedan en el que tenían "
-                    + "(los nuevos, sin departamento). Dalo de alta en eleventa con el mismo nombre."), ct);
+                db.MapeosImportacion.RemoveRange(await db.MapeosImportacion
+                    .Where(m => m.Origen == Origen && m.Entidad == nameof(Departamento) && m.IdNuevo == departamentoId).ToListAsync(ct));
+                db.MapeosImportacion.Add(new MapeoImportacion { Origen = Origen, Entidad = nameof(Departamento), IdOrigen = idOrigen, IdNuevo = departamentoId });
+                await PonerAsync(db, await db.Variantes.AsNoTracking().Where(v => v.Producto!.DepartamentoId == departamentoId && v.Id != varianteId)
+                    .Select(v => v.Id).ToListAsync(ct), ahoraUtc, ct);
             }
+        }
+        // Allá no se pudo poner su departamento: un aviso por departamento (no uno por producto), que se quita cuando ya está.
+        if (await IdentidadDeLaInstalacion.SucursalAsync(db, ct) is { } sucursal)
+        {
+            var avisos = new RegistroAvisos(db);
+            var clave = $"{ClaveDelDepartamento}{departamentoId}";
+            if (r.FaltaElDepartamento is { } porque)
+                await avisos.PonerAsync(new AvisoNuevo(sucursal, ModulosDeAvisos.Eleventa.Clave, clave, NivelAviso.Atencion,
+                    "Un departamento no se pudo poner en eleventa",
+                    $"{porque} Mientras, sus productos se quedan en eleventa en el departamento que tenían (los nuevos, sin departamento)."), ct);
             else if (r.Departamento is not null)
                 await avisos.QuitarAsync(sucursal, ModulosDeAvisos.Eleventa.Clave, clave, ct: ct);
         }
-        return r.CodigoDistinto is { } codigo
-            ? $"En eleventa sigue con el código {codigo}, que aquí ya no tiene: el código no se cambia desde aquí (allá es la llave del producto). "
-                + "Cámbialo en eleventa o regrésalo aquí."
-            : null;
+        return porRevisar;
     }
 
-    /// <summary>La clave de los avisos de un departamento que falta en eleventa: le sigue el ID del departamento de aquí.</summary>
+    /// <summary>La clave de los avisos de un departamento que no se pudo poner en eleventa: le sigue el ID del departamento de aquí.</summary>
     public const string ClaveDelDepartamento = "catalogo-departamento:";
 
-    /// <summary>Cómo se lee en la bandeja y en el registro: «Producto «Lápiz HB»».</summary>
-    public static async Task<string> QueEsAsync(PosDbContext db, Guid? varianteId, CancellationToken ct = default)
+    /// <summary>Cómo se lee en la bandeja y en el registro: «Producto «Lápiz HB»», «Departamento «Escolar»».</summary>
+    public static async Task<string> QueEsAsync(PosDbContext db, EnvioAEleventa envio, CancellationToken ct = default)
     {
-        var v = await db.Variantes.AsNoTracking().Where(x => x.Id == varianteId).Select(x => new { x.Descripcion, x.Producto!.Nombre }).FirstOrDefaultAsync(ct);
+        if (envio.Tipo == TipoEnvioEleventa.Departamento)
+            return $"Departamento «{await db.Departamentos.AsNoTracking().Where(d => d.Id == envio.DepartamentoId).Select(d => d.Nombre).FirstOrDefaultAsync(ct)}»";
+        var v = await db.Variantes.AsNoTracking().Where(x => x.Id == envio.VarianteId).Select(x => new { x.Descripcion, x.Producto!.Nombre }).FirstOrDefaultAsync(ct);
         return v is null ? "Producto del catálogo" : $"Producto «{(string.IsNullOrWhiteSpace(v.Descripcion) ? v.Nombre : $"{v.Nombre} {v.Descripcion}")}»";
     }
 }

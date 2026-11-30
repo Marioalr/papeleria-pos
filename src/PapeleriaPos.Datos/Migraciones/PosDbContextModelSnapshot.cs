@@ -4535,6 +4535,9 @@ namespace PapeleriaPos.Datos.Migraciones
                     b.Property<DateTime>("CreadoUtc")
                         .HasColumnType("TEXT");
 
+                    b.Property<Guid?>("DepartamentoId")
+                        .HasColumnType("TEXT");
+
                     b.Property<Guid?>("DevolucionDeEleventaId")
                         .HasColumnType("TEXT");
 
@@ -4596,6 +4599,8 @@ namespace PapeleriaPos.Datos.Migraciones
 
                     b.HasIndex("ConteoRenglonId")
                         .IsUnique();
+
+                    b.HasIndex("DepartamentoId");
 
                     b.HasIndex("DevolucionDeEleventaId")
                         .IsUnique();
@@ -6269,6 +6274,11 @@ namespace PapeleriaPos.Datos.Migraciones
                     b.HasOne("PapeleriaPos.Nucleo.Inventario.ConteoDelCelularRenglon", null)
                         .WithMany()
                         .HasForeignKey("ConteoRenglonId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("PapeleriaPos.Nucleo.Catalogo.Departamento", null)
+                        .WithMany()
+                        .HasForeignKey("DepartamentoId")
                         .OnDelete(DeleteBehavior.Restrict);
 
                     b.HasOne("PapeleriaPos.Nucleo.Ventas.DevolucionDeEleventa", null)

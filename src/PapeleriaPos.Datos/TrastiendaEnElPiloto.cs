@@ -53,8 +53,16 @@ public static class TrastiendaEnElPiloto
     /// El candado del catálogo en esta sucursal: la lectura de eleventa prendida (<paramref name="lecturaDeEleventa"/>) y la sucursal
     /// sin «el POS manda en el catálogo». Sin la lectura no se pregunta nada a la base: fuera del piloto todo sigue como siempre.
     /// </summary>
+    /// <remarks>
+    /// Es el de la sucursal de esta instalación (<see cref="IdentidadDeLaInstalacion"/>), que es la de su eleventa, no el de la sucursal que
+    /// dice la solicitud; si la instalación todavía no sabe la suya, el de la que se pidió.
+    /// </remarks>
     public static async Task<bool> CatalogoEnEleventaAsync(PosDbContext db, Guid sucursalId, bool lecturaDeEleventa, CancellationToken ct = default) =>
-        lecturaDeEleventa && !await ElPosMandaAsync(db, sucursalId, ct);
+        lecturaDeEleventa && !await ElPosMandaAsync(db, await IdentidadDeLaInstalacion.SucursalAsync(db, ct) ?? sucursalId, ct);
+
+    /// <summary>Si en la sucursal de esta instalación manda el POS en el catálogo; si la instalación no sabe la suya, no.</summary>
+    public static async Task<bool> ElPosMandaAquiAsync(PosDbContext db, CancellationToken ct = default) =>
+        await IdentidadDeLaInstalacion.SucursalAsync(db, ct) is { } suya && await ElPosMandaAsync(db, suya, ct);
 
     /// <summary>Si la sucursal dice que el POS manda en el catálogo (<see cref="ConfiguracionSucursal.ElPosMandaEnElCatalogo"/>).</summary>
     public static Task<bool> ElPosMandaAsync(PosDbContext db, Guid sucursalId, CancellationToken ct = default) =>

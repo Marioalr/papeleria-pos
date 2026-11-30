@@ -65,6 +65,12 @@ public enum TipoEnvioEleventa
     /// depende de nada más de la bandeja.
     /// </summary>
     Producto,
+
+    /// <summary>
+    /// Un departamento ya emparejado con uno de eleventa, cuando el POS manda en el catálogo: su nombre, o el borrado suave si aquí se
+    /// desactivó (<see cref="EnvioAEleventa.DepartamentoId"/>). Crear uno que falta allá va con el primer producto que lo necesita.
+    /// </summary>
+    Departamento,
 }
 
 /// <summary>
@@ -98,6 +104,9 @@ public class EnvioAEleventa
 
     /// <summary>La variante del catálogo que se pone al día en eleventa (<see cref="TipoEnvioEleventa.Producto"/>).</summary>
     public Guid? VarianteId { get; set; }
+
+    /// <summary>El departamento que se pone al día en eleventa (<see cref="TipoEnvioEleventa.Departamento"/>).</summary>
+    public Guid? DepartamentoId { get; set; }
 
     /// <summary>
     /// A nombre de quién va en eleventa (2026-10-25): el <c>USUARIOS.ID</c> de eleventa de quien lo hizo aquí
@@ -137,7 +146,7 @@ public class EnvioAEleventa
     /// <summary>
     /// Lo que quedó en eleventa: <c>DEVOLUCIONES.ID</c> de una cancelación o devolución (también la de un ticket de
     /// eleventa), <c>CORTE_MOVIMIENTOS.ID</c> de una entrada o salida, <c>TURNOS.ID</c> de un cierre,
-    /// <c>INVENTARIO_AJUSTES.ID</c> del ajuste de un conteo, <c>PRODUCTOS.ID</c> de un producto.
+    /// <c>INVENTARIO_AJUSTES.ID</c> del ajuste de un conteo, <c>PRODUCTOS.ID</c> de un producto, <c>DEPARTAMENTOS.ID</c> de un departamento.
     /// </summary>
     public int? IdEleventa { get; set; }
 }

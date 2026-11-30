@@ -63,6 +63,18 @@ public sealed class CatalogoMandadoAEleventaTests
         await using var __ = servicio;
 
         var lapiz = await AltaAsync(c, "LAP-NUEVO", "Lápiz bicolor", 850);
+        if (CatalogoParaEleventa.FaltaParaEncender.Count > 0)
+        {
+            // Todavía falta para poder encender (la lectura nueva, A4): aunque el interruptor esté prendido en la base, nada del catálogo va.
+            await Leer<TicketDto>(await c.Http.PostAsJsonAsync("api/ventas", new SolicitudCobro(c.Datos.Id, c.Turno.Id, c.Sesion.UsuarioId,
+                [new LineaSolicitada(lapiz.Variantes[0].Id!.Value, null, 1000)], [new CobroSolicitado(FormaPago.Efectivo, 10000)])));
+            await EnEleventaDespuesAsync(c, () => e.ValorAsync("SELECT COUNT(*) FROM VENTATICKETS_ARTICULOS WHERE PRODUCTO_NOMBRE LIKE 'L%pi%bicolor%'"),
+                n => Convert.ToInt32(n) > 0);
+            Assert.Null(await EnEleventaAsync(e, "LAP-NUEVO"));
+            await using var db = servicio.Base();
+            Assert.False(await db.EnviosAEleventa.AnyAsync(x => x.Tipo == TipoEnvioEleventa.Producto));
+            return;
+        }
         var fila = await EnEleventaDespuesAsync(c, () => EnEleventaAsync(e, "LAP-NUEVO"), f => f is not null);
         var envios = await MandarAsync(c);
 

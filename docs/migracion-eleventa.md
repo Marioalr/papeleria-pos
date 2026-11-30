@@ -1347,45 +1347,54 @@ puente: vive en `PapeleriaPos.Eleventa` y en tablas del puente, y se quita al de
 
 ### El catálogo, mandado a eleventa (el catálogo único, paso A3)
 
-Cuando la sucursal dice que **el POS manda en el catálogo** (`ConfiguracionesSucursal.ElPosMandaEnElCatalogo`, paso A1;
-[catálogo único](propuestas/central-catalogo-unico.md), decisión 3) y la caja le escribe a eleventa (`Eleventa:Escribir`), el puente
-pone en eleventa lo que se cambia aquí, por la misma bandeja que las ventas. Cómo lo hace eleventa está en «Cómo da de alta, edita y
-elimina eleventa un producto». **Con el interruptor apagado, que es como llega, nada de esto pasa** (una consulta por vuelta y nada
-más). Todavía no hay cómo prenderlo: falta que la lectura deje de pisar lo del POS (paso A4).
+Cuando la sucursal de esta instalación (`IdentidadDeLaInstalacion`, la de su eleventa) dice que **el POS manda en el catálogo**
+(`ConfiguracionesSucursal.ElPosMandaEnElCatalogo`, paso A1; [catálogo único](propuestas/central-catalogo-unico.md), decisión 3) y la
+caja le escribe a eleventa (`Eleventa:Escribir`), el puente pone en eleventa lo que se cambia aquí, por la misma bandeja que las
+ventas. Cómo lo hace eleventa está en «Cómo da de alta, edita y elimina eleventa un producto». **Con el interruptor apagado, que es como
+llega, nada de esto pasa** (una consulta por vuelta y nada más). **Y mientras falte algo para poder encenderlo**
+(`CatalogoParaEleventa.FaltaParaEncender`; en este paso, la lectura nueva del A4), la bandeja no pone nada del catálogo aunque alguien
+prenda el interruptor a mano en la base.
 
-**Qué entra a la bandeja** (`CatalogoParaEleventa.EncolarAsync`, al empezar cada vuelta): cada variante de **mercancía** cuyo
-producto, ella, sus presentaciones, sus códigos o sus precios generales cambiaron desde la última vez (por la versión del catálogo,
-que sube con cualquier cambio, venga de F3, «Cambiar precios», Excel, las temporadas o la depuración) o a la que se le capturó un
-costo. Las marcas (`Secuencias`: `catalogo-a-eleventa`, `costos-a-eleventa`) avanzan en la misma transacción. La primera vez entran
-todas: así llegan las altas que se hicieron aquí antes y los departamentos repartidos desde el 2026-11-07. Un envío por variante
-(`TipoEnvioEleventa.Producto`, con `VarianteId`), uno pendiente a la vez. Los servicios y los cobros de terceros no van.
+**Qué entra a la bandeja** (`CatalogoParaEleventa.EncolarAsync`, al empezar cada vuelta):
+
+- cada variante de **mercancía** cuyo producto, ella, sus presentaciones, sus códigos o sus precios generales cambiaron desde la última
+  vez (por la versión del catálogo, que sube con cualquier cambio, venga de F3, «Cambiar precios», Excel —también sus altas—, las
+  temporadas o la lectura), o a la que se le capturó un costo: un envío `Producto` por variante, uno pendiente a la vez;
+- cada departamento **ya emparejado** que cambió de nombre o se desactivó (por la hora de su cambio: los departamentos no van en la copia
+  de las cajas y no llevan la versión): un envío `Departamento`.
+
+Las marcas (`Secuencias`: `catalogo-a-eleventa`, `costos-a-eleventa`, `departamentos-a-eleventa`) avanzan en la misma transacción. La
+primera vez entran todas las variantes: así llegan las altas que se hicieron aquí antes y los departamentos repartidos desde el
+2026-11-07. Los servicios y los cobros de terceros no van.
 
 **Qué se manda: lo que dice el POS al mandarlo, no al entrar.** Por eso no se repite: mandarlo dos veces deja lo mismo.
 
 | Aquí | En eleventa |
 |---|---|
-| Sin su `PRODUCTOS.ID` (lo dado de alta aquí) | **Alta** (`EnvioEleventa.PonerProductoAsync`): la fila de `PRODUCTOS` y el recibo «Alta inicial de producto» en cero, a nombre de la caja y el cajero de la configuración. La existencia sigue siendo de eleventa: no se escribe ninguna. Su `PRODUCTOS.ID` se guarda como su mapeo y **desde ahí sus ventas y sus conteos ya no van como artículo común**. Si eleventa ya tiene ese código con el mismo nombre, es el que dejó un intento que se cortó: se toma. Con otro nombre, o un código de más de 20, o sin código, queda por revisar |
-| Con su `PRODUCTOS.ID` | **Solo lo que cambió**: nombre, departamento, precio (`PVENTA` y `PFINAL`), mayoreo (`MAYOREO` y `PMAYOREOFINAL`) y costo, con lo de antes en `*_ANTERIOR`. Sin costo conocido aquí, el de eleventa no se toca |
-| Ya no se vende (el producto o la variante desactivados, o juntada en la depuración) | **Baja** como la de eleventa (código con cola, `ELIMINADO_EN`). Si está en la venta en pantalla de una caja de eleventa, espera y se reintenta en cada vuelta. Si eleventa no lo tenía, no se manda |
+| Sin su `PRODUCTOS.ID` (lo dado de alta aquí) | **Alta** (`EnvioEleventa.PonerProductoAsync`) como la vista el 30: la fila de `PRODUCTOS` (`CHECADO_EN` vacío; `UMEDIDA`, la del producto más reciente de allá; `PORCENTAJE_GANANCIA`, el que calcula eleventa en F4) y el recibo «Alta inicial de producto» en cero, a nombre de la caja y el cajero de la configuración. La existencia sigue siendo de eleventa: no se escribe ninguna. Su `PRODUCTOS.ID` se guarda como su mapeo y **desde ahí sus ventas y sus conteos ya no van como artículo común**. Si eleventa ya tiene ese código con el mismo nombre, es el que dejó un intento que se cortó: se toma. Con otro nombre, un código de más de 20 o sin código, queda por revisar |
+| Con su `PRODUCTOS.ID` | **Solo lo que cambió**: nombre, departamento, precio (`PVENTA` y `PFINAL`), mayoreo (`MAYOREO` y `PMAYOREOFINAL`) y costo, con lo de antes en `*_ANTERIOR`, como eleventa. Sin costo o sin mayoreo conocidos aquí, los de eleventa no se tocan |
+| Con su `PRODUCTOS.ID`, pero allá con un código que aquí ya no tiene | **Nada**: queda por revisar (el código es la llave allá y sus ventas lo guardan como texto) |
+| Ya no se vende (el producto o la variante desactivados) | **Baja** como la de eleventa (código con cola, `ELIMINADO_EN`). Con existencia distinta de 0 allá no se elimina (eleventa tampoco): queda por revisar para ajustarla a 0; nada se ajusta solo. Si está en la venta en pantalla de una caja, espera y se reintenta. Si eleventa no lo tenía, no se manda |
+| Juntada con otra en la depuración | Nada: juntar mueve existencias, y eso sigue siendo de eleventa |
 | Se reactiva después de la baja | Alta otra vez (otro `PRODUCTOS.ID`); el mapeo viejo se quita |
 
-- **El nombre:** el del producto, más el de la variante si tiene. **Los códigos:** los de la pieza; el alta lleva el primero de
-  fábrica. Si eleventa tiene un código que aquí ya no está, **no se cambia allá** (es su llave, y las ventas viejas lo guardan como
-  texto; no se ha observado cómo lo cambia eleventa): se escribe lo demás y queda por revisar para cambiarlo en eleventa.
-- **El mayoreo (F11):** el precio de la escala que la lectura emparejó con el F11 de eleventa («Mayoreo por revisar»); sin ella,
-  sin mayoreo (el mismo menudeo, como lo deja eleventa). Las demás escalas del POS no tienen dónde ir en eleventa.
-- **El departamento:** el emparejado (mapeo `Departamento`) o el de eleventa que se llama igual (sin mayúsculas, acentos ni
-  espacios de más), y queda emparejado; la primera vez, los demás productos de ese departamento vuelven a la bandeja. **Si eleventa
-  no tiene uno con ese nombre, no se crea** (crear un departamento no se ha observado): el producto se queda en el que tenía (un
-  alta, en el «sin departamento» de eleventa) y sale un aviso por departamento, «Falta en eleventa el departamento…», para darlo de
-  alta allá con el mismo nombre. Se quita cuando se empareja. Por ahora, emparejarlo después pide volver a guardar alguno de sus
-  productos; la lectura del paso A4 lo hará sola.
-- **El orden:** en cada vuelta van primero las altas, luego lo demás de la bandeja (ventas, devoluciones…) y al final los cambios a
-  productos que eleventa ya tiene: la primera vez entran todos (unos 3,000 en la matriz) y no deben atrasar las ventas. Una venta con un
-  producto cuya alta todavía no llega espera a la vuelta: así no va como artículo común.
-- **Lo que no se hace todavía:** si eleventa se restaura a un respaldo, un alta perdida no se detecta al reanudar (la lectura del
-  A4 encontrará la diferencia); las promociones del POS no bajan (siguen apagadas con la lectura prendida); el mínimo y el máximo no
-  se mandan.
+- **El nombre:** el del producto, más el de la variante si tiene. **Los códigos:** los de la pieza; el alta lleva el primero de fábrica.
+- **El mayoreo (F11):** el precio de la escala que la lectura emparejó con el F11 de eleventa («Mayoreo por revisar»); sin ella, no se
+  sabe y no se toca. «Sin mayoreo» (cero o el mismo menudeo) vale igual en los dos lados.
+- **El departamento:** el emparejado si sigue activo allá, o el activo que se llama igual (sin mayúsculas, acentos ni espacios de más);
+  si no hay, **se crea como lo crea eleventa** (el contador y un renglón con `PORCENTAJE_IMPUESTO` 0 y `ACTIVO` 1), en la misma
+  transacción que el producto, y queda emparejado; la primera vez, los demás productos de ese departamento vuelven a la bandeja. Un
+  departamento borrado allá no cuenta. **Un nombre de más de 20 letras no se crea ni se corta** (eleventa lo cortaría, y los nombres los
+  decide el dueño): el producto se queda en el que tenía (un alta, en el «sin departamento» de eleventa) y sale un aviso por
+  departamento. El emparejado es un dato (el mapeo `Departamento`), no una regla: se puede cargar.
+- **Un departamento emparejado** que cambia de nombre aquí se renombra allá (solo `NOMBRE`); uno que se desactiva aquí se borra como lo
+  borra eleventa (`NOMBRE` «… Eliminado dd/mm/aaaa hh:mm:ss», `ACTIVO` 0) y sus productos de allá pasan al «sin departamento».
+- **En el POS, con el POS mandando:** F3 no da de baja un producto o una variante con existencia distinta de 0: pide ajustarla a 0
+  primero (en eleventa o con un conteo). La depuración (dar de baja, juntar, cambiar la unidad) sigue con el candado del inventario.
+- **El orden:** en cada vuelta van primero los departamentos y las altas, luego lo demás de la bandeja (ventas, devoluciones…) y al final
+  los cambios a productos que eleventa ya tiene: la primera vez entran todos y no deben atrasar las ventas. Una venta con un producto
+  cuya alta todavía no llega espera a la vuelta: así no va como artículo común. El corte Z del turno propio no espera al catálogo.
+- **Lo que no se hace todavía:** está en la propuesta del catálogo único, «Pendientes del paso A3».
 
 ### El turno propio (2026-11-28)
 

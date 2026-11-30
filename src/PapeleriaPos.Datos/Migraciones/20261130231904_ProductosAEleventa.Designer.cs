@@ -11,7 +11,7 @@ using PapeleriaPos.Datos;
 namespace PapeleriaPos.Datos.Migraciones
 {
     [DbContext(typeof(PosDbContext))]
-    [Migration("20261130200133_ProductosAEleventa")]
+    [Migration("20261130231904_ProductosAEleventa")]
     partial class ProductosAEleventa
     {
         /// <inheritdoc />
@@ -4538,6 +4538,9 @@ namespace PapeleriaPos.Datos.Migraciones
                     b.Property<DateTime>("CreadoUtc")
                         .HasColumnType("TEXT");
 
+                    b.Property<Guid?>("DepartamentoId")
+                        .HasColumnType("TEXT");
+
                     b.Property<Guid?>("DevolucionDeEleventaId")
                         .HasColumnType("TEXT");
 
@@ -4599,6 +4602,8 @@ namespace PapeleriaPos.Datos.Migraciones
 
                     b.HasIndex("ConteoRenglonId")
                         .IsUnique();
+
+                    b.HasIndex("DepartamentoId");
 
                     b.HasIndex("DevolucionDeEleventaId")
                         .IsUnique();
@@ -6272,6 +6277,11 @@ namespace PapeleriaPos.Datos.Migraciones
                     b.HasOne("PapeleriaPos.Nucleo.Inventario.ConteoDelCelularRenglon", null)
                         .WithMany()
                         .HasForeignKey("ConteoRenglonId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("PapeleriaPos.Nucleo.Catalogo.Departamento", null)
+                        .WithMany()
+                        .HasForeignKey("DepartamentoId")
                         .OnDelete(DeleteBehavior.Restrict);
 
                     b.HasOne("PapeleriaPos.Nucleo.Ventas.DevolucionDeEleventa", null)
