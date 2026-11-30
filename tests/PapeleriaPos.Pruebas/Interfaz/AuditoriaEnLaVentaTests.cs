@@ -396,6 +396,34 @@ public sealed class AuditoriaEnLaVentaTests : IDisposable
         Assert.Contains((await v.Pantalla.LeerAsync()).Elementos, e => e.Clase?.Contains("vn-panel") == true);
     }
 
+    /// <summary>
+    /// «Cotizar» en F2 (2026-11-30, el dueño): al elegir el documento salía «Primero termina aquí con Enter…» y se quedaba en F2. F2 se cambia
+    /// por «Cotizar PDF»; con otro panel que espera su Enter (el artículo común con algo escrito) sigue sin dejarse.
+    /// </summary>
+    [Fact]
+    public async Task Elegir_el_PDF_desde_Cotizar_de_F2_abre_Cotizar_PDF()
+    {
+        await using var servicio = await ServicioDePrueba.CrearAsync();
+        await using var v = await VentaConCopia.AbrirAsync(servicio, _baseLocal);
+        var elegido = typeof(PantallaVenta).GetMethod("PdfElegidoAsync", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+        Task ElegirAsync() => v.Pantalla.Dispatcher.InvokeAsync(() => (Task)elegido.Invoke(v.Venta,
+            [new Microsoft.AspNetCore.Components.Forms.InputFileChangeEventArgs([new ArchivoDelNavegadorDePrueba("Tarea.pdf", "%PDF-1.4"u8.ToArray())])])!);
+
+        await Tecla(v, "F2", "");
+        await v.Pantalla.EsperarAsync(t => t.Contains("Impresiones"), "F2");
+        await ElegirAsync();
+        await v.Pantalla.EsperarAsync(t => t.Contains("Cotizar PDF"), "Cotizar PDF");
+        Assert.DoesNotContain("Primero termina aquí", await Texto(v));
+
+        // Con el artículo común a medias, no.
+        await Tecla(v, "Escape", "");
+        await Tecla(v, "Ctrl+P", "");
+        await v.Pantalla.EsperarElementoAsync("comun-precio");
+        await v.Pantalla.EscribirAsync("comun-precio", "35");
+        await ElegirAsync();
+        Assert.Contains("Primero termina aquí", await Texto(v));
+    }
+
     [Fact]
     public async Task Un_escaneo_con_un_panel_que_espera_su_enter_no_entra_y_se_recuerda()
     {
