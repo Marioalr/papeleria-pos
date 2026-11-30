@@ -31,9 +31,15 @@ var builder = WebApplication.CreateBuilder(new WebApplicationOptions
 // toca. Manda sobre appsettings.json; las variables de entorno y la línea de órdenes, sobre ella (la clave de eleventa va solo en
 // una variable de entorno).
 ConfiguracionDeLaPc.Agregar(builder.Configuration, RutasServicio.ConfiguracionDeLaPc(builder.Configuration), args);
-// El servidor central («Modo»: «Central», en la nube): solo lo suyo, sin nada de lo de la tienda que sigue abajo (ModoCentral).
+// El servidor central («Modo»: «Central», en la nube): solo lo suyo, sin nada de lo de la tienda que sigue abajo (ModoCentral). Un «Modo»
+// desconocido no arranca; los verbos de la tienda, en el central, no hacen nada (no arranca el servidor en su lugar).
 if (ModoCentral.Activo(builder.Configuration))
 {
+    if (args is [PinUsuario.Verbo or MudanzaDeLaBase.Verbo, ..])
+    {
+        await Console.Error.WriteLineAsync(ModoCentral.SinVerbosDeLaTienda(args[0]));
+        return 2;
+    }
     await ModoCentral.Armar(builder).RunAsync();
     return 0;
 }

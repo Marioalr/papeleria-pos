@@ -186,10 +186,21 @@ descubrimiento en la red ni Control Print.
 
 Para que corra en la nube (Linux, ARM de 64 bits):
 
-- **Carpeta de datos:** fuera de Windows, `/var/lib/papeleriapos` por omisión. Hoy cae en `/usr/share` y no arranca.
+- **Carpeta de datos:** fuera de Windows, `/var/lib/papeleriapos` por omisión (antes caía en `/usr/share` y no arrancaba).
 - **Publicación** `linux-arm64` en el flujo del instalador, además de la de Windows.
 - **Lo nativo:** el servicio arrastra SkiaSharp (logo, fotos) y el quitafondos con su modelo de 26 MB. El central de la
-  6.1 no usa ninguno: se dejan fuera de su publicación o se comprueba que traen su parte para ARM. Por verificar.
+  6.1 no usa ninguno. **Verificado (paso 2):** OnnxRuntime trae su parte para ARM; SkiaSharp no trae la de Linux (faltaría
+  `SkiaSharp.NativeAssets.Linux`). El central no carga ninguno, y su publicación va sin el modelo ni OnnxRuntime.
+- **Lo que quedó para después del paso 2:**
+  - *Antes del paso 4:* `LlaveDelServicio` cifra con DPAPI, que no existe en Linux. Si el central necesita llave propia,
+    va por otro camino. Pruebas de ese paso: las rutas exactas (ya está la de hoy), y que con llave, desde la misma
+    máquina y sin llave, contesten 401.
+  - *Antes del paso 5:* `Central:Urls` (dónde escucha el central) y `Central:Bandeja` (en la tienda) comparten sección
+    con sentidos distintos. Decidir los nombres.
+  - *Antes del paso 8:* la publicación ARM solo se revisa con `file` y nunca se ha ejecutado (ver si hay un runner ARM).
+    El programa fija `es-MX`, así que la autocontenida necesita `libicu`, y el guion la instala o la comprueba. La unidad
+    de systemd: `Type=simple` (no usa `UseSystemd`), `Environment=Modo=Central` (que no dependa de servicio.json, que es
+    opcional), `StateDirectory=papeleriapos` y `StateDirectoryMode=0700`.
 - **Restaurar** hoy reinicia el servicio «a la Windows»; en el central la restauración es otra (abajo).
 - Un guion de instalación en el repositorio (`instalacion/central/`): usuario sin privilegios, servicio del sistema que
   se levanta solo, cortafuegos, NetBird, Litestream y el latido. Sin ningún secreto dentro: los pide al correrlo.
@@ -232,6 +243,10 @@ Revisada la lista vieja contra el código de hoy:
 1. **Identidad de la instalación** y quitar los supuestos de «primera sucursal». **Hecho** (PR #265, 2026-11-30): la fila
    `Instalacion` con la sucursal y la época, que cambia al restaurar un respaldo y se conserva al mudar de PC.
 2. **Linux:** carpeta de datos, publicación ARM en el flujo, arranque en modo central vacío. La suite ya corre en Linux.
+   **Hecho** (PR #263, 2026-11-30): `/var/lib/papeleriapos` en 0700; `Modo: Central` solo contesta
+   `/api/central/estado`; un `Modo` desconocido no arranca; `Central:Urls` no acepta `*`, `+`, `0.0.0.0` ni `[::]`; el
+   trabajo `central-linux` de «Instalador de prueba» publica `linux-arm64` sin lo de la tienda. Queda pendiente
+   (abajo, en «El modo central»).
 3. **La bandeja:** `PorSubir`, los disparadores y la clasificación de tablas, apagada. Medir su costo con el simulador.
 4. **El central recibe:** `central.db`, enlace de sucursal, réplica, aplicador, cuarentena, época y versiones.
 5. **La tienda manda:** el trabajador de subida y la tarjeta «Central» en Configuración.
