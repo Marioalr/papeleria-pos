@@ -466,7 +466,7 @@ static async Task<int> ImportacionFinalAsync(string ruta, DatosEleventa eleventa
     Console.WriteLine("Comparando con lo que ya tiene la base…");
     await using var db = new PosDbContext(BaseDeDatos.Opciones($"Data Source={ruta}"));
     await BaseDeDatos.PrepararAsync(db);
-    var sucursalId = await db.Sucursales.OrderBy(s => s.Clave != "M").ThenBy(s => s.Nombre).Select(s => s.Id).FirstAsync();
+    var sucursalId = await IdentidadDeLaInstalacion.SucursalRequeridaAsync(db);
     string? pin = null;
     if (duenio is not null && await UsuariosDeLaTienda.TieneDuenioAsync(db))
     {

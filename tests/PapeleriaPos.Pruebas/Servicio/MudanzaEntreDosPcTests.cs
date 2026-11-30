@@ -212,9 +212,12 @@ public sealed class MudanzaEntreDosPcTests : IDisposable
         await using var p = await PrincipalQueSeRestaura.CrearAsync();
         var ventas = await DosVentasAsync(p);
         await p.DetenerAsync();
-        Guid pendiente, yaIntentada;
+        Guid pendiente, yaIntentada, epoca;
         await using (var db = p.Servicio.Base())
         {
+            await IdentidadDeLaInstalacion.FijarAsync(db, await db.Sucursales.Select(s => s.Id).SingleAsync());
+            await db.SaveChangesAsync();
+            epoca = (await IdentidadDeLaInstalacion.EpocaAsync(db))!.Value;
             var (uno, otro) = (new EnvioAEleventa { Tipo = TipoEnvioEleventa.Venta, VentaId = ventas[0], CreadoUtc = DateTime.UtcNow },
                 new EnvioAEleventa { Tipo = TipoEnvioEleventa.Venta, VentaId = ventas[1], CreadoUtc = DateTime.UtcNow, Intentos = 3 });
             db.EnviosAEleventa.AddRange(uno, otro);
@@ -233,6 +236,8 @@ public sealed class MudanzaEntreDosPcTests : IDisposable
             (anotada.UsuarioId, anotada.CajaId, anotada.SucursalId, anotada.Resultado));
         var envios = await base_.EnviosAEleventa.AsNoTracking().ToDictionaryAsync(e => e.Id, e => e.Intentos);
         Assert.Equal((1, 3), (envios[pendiente], envios[yaIntentada]));
+        // La misma base en otra PC: la misma época (el servidor central, paso 1).
+        Assert.Equal(epoca, await IdentidadDeLaInstalacion.EpocaAsync(base_));
     }
 
     /// <summary>

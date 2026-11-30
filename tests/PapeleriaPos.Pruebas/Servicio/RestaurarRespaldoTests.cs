@@ -250,6 +250,13 @@ public sealed class RestaurarRespaldoTests
     {
         await using var p = await PrincipalQueSeRestaura.CrearAsync();
         var (dueno, caja, sucursal) = await QuienAsync(p);
+        Guid epoca;
+        await using (var db = p.Servicio.Base())
+        {
+            await IdentidadDeLaInstalacion.FijarAsync(db, sucursal);
+            await db.SaveChangesAsync();
+            epoca = (await IdentidadDeLaInstalacion.EpocaAsync(db))!.Value;
+        }
         ArchivosDePrueba.SoltarBase(p.Ruta);
         await MarcarAsync(p.Ruta, "antes del respaldo");
         var archivo = p.Respaldar(Hace(30), "z-0930");
@@ -304,6 +311,11 @@ public sealed class RestaurarRespaldoTests
         var anotada = await base_.Bitacora.AsNoTracking().SingleAsync(b => b.Detalle.StartsWith("Restauró el respaldo"));
         Assert.Equal((dueno, caja, AccionControlada.ConfigurarTienda, ResultadoBitacora.Hecho), (anotada.UsuarioId!.Value, anotada.CajaId!.Value, anotada.Accion, anotada.Resultado));
         Assert.Contains($"(corte z). La base de antes quedó en {deAntes}", anotada.Detalle);
+        // El respaldo regresó la base en el tiempo: otra época, de la misma sucursal (el servidor central, paso 1).
+        var nueva = await IdentidadDeLaInstalacion.EpocaAsync(base_);
+        Assert.NotNull(nueva);
+        Assert.NotEqual(epoca, nueva);
+        Assert.Equal(sucursal, await IdentidadDeLaInstalacion.SucursalAsync(base_));
     }
 
     [Fact]

@@ -461,3 +461,15 @@ internal sealed class MayoreoPorRevisarConfiguracion : IEntityTypeConfiguration<
         b.HasIndex(m => m.VarianteId);
     }
 }
+
+internal sealed class InstalacionConfiguracion : IEntityTypeConfiguration<EstaInstalacion>
+{
+    public void Configure(EntityTypeBuilder<EstaInstalacion> b)
+    {
+        // Una sola fila: la base no deja guardar otra (IdentidadDeLaInstalacion).
+        b.ToTable("Instalacion", t => t.HasCheckConstraint("CK_Instalacion_Unica", $"\"Id\" = {EstaInstalacion.Unica}"));
+        b.HasKey(i => i.Id);
+        b.Property(i => i.Id).ValueGeneratedNever();
+        b.HasOne<Sucursal>().WithMany().HasForeignKey(i => i.SucursalId);
+    }
+}
