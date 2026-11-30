@@ -22,6 +22,7 @@ internal static class ExcelDeImpresiones
     public const string HojaServicios = "Servicios";
     public const string HojaServiciosPorTipo = "Servicios por tipo";
     public const string HojaReconocidos = "Servicios reconocidos";
+    public const string HojaPreciosCambiados = "Precios cambiados";
 
     public static byte[] Armar(ImpresionesPorPeriodoDto d, QuienExporta quien, CancellationToken ct = default)
     {
@@ -41,6 +42,7 @@ internal static class ExcelDeImpresiones
         ct.ThrowIfCancellationRequested();
         NoVendidas(libro.AddWorksheet(HojaNoVendidas), d, quien, titulo, notas);
         Faltaron(libro.AddWorksheet(HojaFaltaron), d, quien, titulo, notas);
+        PreciosCambiados(libro.AddWorksheet(HojaPreciosCambiados), d, quien, titulo, notas);
         ct.ThrowIfCancellationRequested();
         Impresiones(libro.AddWorksheet(HojaImpresiones), d, quien, titulo, notas);
         ct.ThrowIfCancellationRequested();
@@ -193,6 +195,48 @@ internal static class ExcelDeImpresiones
             reconocidos.Insert(5, new("Costo", x => x.CostoCentavos, FormatoCelda.Dinero, 12));
         LibroExcel.Tabla(hoja, fila, "TablaReconocidos", reconocidos, d.Reconocidos ?? [], "Nada se reconoce por el nombre en esos días.");
     }
+
+    /// <summary>
+    /// Los precios cambiados a mano (2026-11-29): primero cuántos cambió cada quien y cuánto de más o de menos, luego cada uno, con lo que tenía,
+    /// lo que se cobra y su nota.
+    /// </summary>
+    private static void PreciosCambiados(IXLWorksheet hoja, ImpresionesPorPeriodoDto d, QuienExporta quien, string titulo, List<string?> notas)
+    {
+        var cambiados = d.PreciosCambiados ?? [];
+        var fila = LibroExcel.Encabezado(hoja, quien, $"{titulo}, los precios cambiados",
+            [.. notas, "Cambiados a mano con Ctrl+E en F2. «De más» y «de menos» son contra el precio que tenían (el calculado, el cotizado o el de solo lo que salió)."]);
+        var porQuien = cambiados.GroupBy(c => c.Cambio ?? ReporteDeQuien)
+            .Select(g => new CambiosPorQuien(g.Key, g.Count(), g.Where(c => c.DiferenciaCentavos > 0).Sum(c => c.DiferenciaCentavos),
+                -g.Where(c => c.DiferenciaCentavos < 0).Sum(c => c.DiferenciaCentavos)))
+            .OrderByDescending(c => c.Cambios).ThenBy(c => c.Quien, StringComparer.CurrentCulture).ToList();
+        fila = LibroExcel.Tabla(hoja, fila, "TablaPreciosPorQuien",
+        [
+            new("Lo cambió", c => c.Quien, Ancho: 18),
+            new("Impresiones", c => c.Cambios, FormatoCelda.Entero, 12),
+            new("De más", c => c.DeMasCentavos, FormatoCelda.Dinero, 12),
+            new("De menos", c => c.DeMenosCentavos, FormatoCelda.Dinero, 12),
+        ], porQuien, "No se cambió el precio de ninguna en esos días.", congelar: false);
+        if (cambiados.Count == 0)
+            return;
+        LibroExcel.Tabla(hoja, fila + 2, "TablaPreciosCambiados",
+        [
+            new("Fecha y hora", c => c.FechaLocal, FormatoCelda.FechaYHora, 17),
+            new("Documento", c => c.Documento, Ancho: 36),
+            new("PC", c => c.Pc, Ancho: 14),
+            new("Atendió", c => c.Atendio, Ancho: 18),
+            new("Lo cambió", c => c.Cambio, Ancho: 18),
+            new("Cuándo", c => c.CuandoLocal, FormatoCelda.FechaYHora, 17),
+            new("Precio de antes", c => c.AntesCentavos, FormatoCelda.Dinero, 12),
+            new("Precio", c => c.PrecioCentavos, FormatoCelda.Dinero, 12),
+            new("Diferencia", c => c.DiferenciaCentavos, FormatoCelda.Dinero, 12),
+            new("Nota", c => c.Nota, Ancho: 30),
+            new("Cobro", c => TextosDeImpresionesPorPeriodo.Cobro(c.Cobro), Ancho: 13),
+        ], cambiados, "", congelar: false);
+    }
+
+    private const string ReporteDeQuien = "Sin nombre";
+
+    private sealed record CambiosPorQuien(string Quien, int Cambios, long DeMasCentavos, long DeMenosCentavos);
 
     private static void Impresiones(IXLWorksheet hoja, ImpresionesPorPeriodoDto d, QuienExporta quien, string titulo, List<string?> notas)
     {

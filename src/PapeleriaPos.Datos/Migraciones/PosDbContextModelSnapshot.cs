@@ -666,6 +666,9 @@ namespace PapeleriaPos.Datos.Migraciones
                     b.Property<string>("Nota")
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("NotaDelPrecio")
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("NotaNoVendida")
                         .HasColumnType("TEXT");
 
@@ -674,6 +677,15 @@ namespace PapeleriaPos.Datos.Migraciones
 
                     b.Property<string>("Pc")
                         .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<long?>("PrecioAntesDelCambioCentavos")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<Guid?>("PrecioCambiadoPorId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("PrecioCambiadoUtc")
                         .HasColumnType("TEXT");
 
                     b.Property<long>("PrecioCentavos")
