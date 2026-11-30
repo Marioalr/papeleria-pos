@@ -11,7 +11,7 @@ using PapeleriaPos.Datos;
 namespace PapeleriaPos.Datos.Migraciones
 {
     [DbContext(typeof(PosDbContext))]
-    [Migration("20261130174811_ProductosAEleventa")]
+    [Migration("20261130200133_ProductosAEleventa")]
     partial class ProductosAEleventa
     {
         /// <inheritdoc />
@@ -2317,6 +2317,30 @@ namespace PapeleriaPos.Datos.Migraciones
                     b.HasKey("SucursalId");
 
                     b.ToTable("ConfiguracionesTicket", (string)null);
+                });
+
+            modelBuilder.Entity("PapeleriaPos.Nucleo.Configuracion.EstaInstalacion", b =>
+                {
+                    b.Property<int>("Id")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<Guid>("Epoca")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("EpocaDesdeUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("SucursalId")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("SucursalId");
+
+                    b.ToTable("Instalacion", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_Instalacion_Unica", "\"Id\" = 1");
+                        });
                 });
 
             modelBuilder.Entity("PapeleriaPos.Nucleo.Control.Autorizacion", b =>
@@ -5465,6 +5489,15 @@ namespace PapeleriaPos.Datos.Migraciones
                 });
 
             modelBuilder.Entity("PapeleriaPos.Nucleo.Configuracion.ConfiguracionTicket", b =>
+                {
+                    b.HasOne("PapeleriaPos.Nucleo.Catalogo.Sucursal", null)
+                        .WithMany()
+                        .HasForeignKey("SucursalId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("PapeleriaPos.Nucleo.Configuracion.EstaInstalacion", b =>
                 {
                     b.HasOne("PapeleriaPos.Nucleo.Catalogo.Sucursal", null)
                         .WithMany()
