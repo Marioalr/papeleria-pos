@@ -2,8 +2,8 @@
 
 > **Propuesta, sin programar** (2026-11-30). El dueño dio por iniciada la fase dos del piloto y pidió retomar el
 > [central](../servidor-remoto.md), empezando por el diseño. Este documento baja a detalle los «arreglos previos» y la
-> entrega 6.1 de esa propuesta, contra el código de `main` de hoy (`5b3f98b4`). Lo marcado **por revisar** lo decidí yo
-> y espera al dueño.
+> entrega 6.1 de esa propuesta, contra el código de `main` de hoy (`5b3f98b4`). El dueño aprobó sus decisiones el mismo
+> día ([al final](#aprobado-por-el-dueño-2026-11-30)).
 
 ## Qué entrega la 6.1
 
@@ -36,7 +36,7 @@ Nada de esto toca la venta: si el central o el internet fallan, la tienda ni se 
 
 ## Las decisiones
 
-### 1. Una réplica por sucursal, no una sola base (por revisar)
+### 1. Una réplica por sucursal, no una sola base (aprobado como punto de partida)
 
 El central guarda `sucursales/<id>/replica.db`: la misma estructura que `pos.db`, con las filas de esa sucursal tal
 cual, su catálogo incluido. Aparte, un `central.db` chico con lo propio del central.
@@ -64,7 +64,7 @@ columna; si la fila ya no existe, sube «se borró». El central la pone o la qu
 **No viajan:** las colas y marcas locales (`Secuencias`, `EnviosAEleventa` y lo demás del puente, `MensajesTelegram`,
 `Avisos`, `Busquedas`) y lo de Telegram.
 
-**No viajan nunca, por seguridad o privacidad (por revisar):**
+**No viajan nunca, por seguridad o privacidad (aprobado):**
 
 | Qué | Por qué |
 |---|---|
@@ -157,13 +157,13 @@ El cuadre es también la red de seguridad de los disparadores: lo que se les esc
 - **Sin confianza local en el central.** En modo central no existe el paso sin llave desde la misma PC, ni la página de
   la caja. Así el «hueco del proxy» de la lista vieja no llega a existir allá.
 
-### 8. Por dónde viaja (por revisar)
+### 8. Por dónde viaja (aprobado)
 
 Por NetBird, como el panel: el central no abre ningún puerto a internet y solo escucha en su dirección de la red
 privada. NetBird ya cifra el tramo.
 
-- **Lo que implica:** NetBird instalado en la caja principal de cada sucursal. Es instalar algo en una PC de la tienda:
-  necesita el visto bueno del dueño y se hace en fin de semana.
+- **Lo que implica:** NetBird instalado en la caja principal de cada sucursal. El dueño ya lo aprobó para la matriz y
+  la sucursal 2, en cualquier momento.
 - **Si NetBird se cae** (tiene mantenimientos semanales), la subida espera y se pone al día sola.
 - **Más adelante,** si se quiere que la subida no dependa de NetBird, el central se expone por HTTPS con Caddy; no
   cambia nada del protocolo.
@@ -255,8 +255,14 @@ Bajar catálogo, precios, usuarios o actualizaciones (6.2); el panel (6.3); tras
 - No se devuelve en una sucursal lo comprado en la otra.
 - La prueba en una máquina propia con Linux no hace falta: se ensaya directo en Oracle, con datos ficticios.
 
-## Por revisar con el dueño
+## Aprobado por el dueño (2026-11-30)
 
-1. Una réplica por sucursal en vez de una sola base (decisión 1).
-2. Lo que no sube nunca: el PIN y las miniaturas de documentos de clientes (decisión 2).
-3. Instalar NetBird en la caja principal para que la subida viaje por ahí (decisión 8).
+1. **Una réplica por sucursal** (decisión 1): sí, **como punto de partida**. Unir las sucursales en un solo catálogo es
+   la razón principal de que exista el central, así que es **lo primero que se resuelve después de la subida**: el
+   diseño del catálogo único (la 6.2) se escribe mientras se construye la 6.1, y ningún paso de la 6.1 debe estorbarlo.
+   Lo que hay que resolver ahí: emparejar los productos de las dos sucursales (hoy con identificadores distintos, cada
+   uno de su eleventa), quién manda sobre el catálogo mientras eleventa siga en uso, y las llaves que chocan.
+2. **No suben nunca** el PIN ni las miniaturas de documentos de clientes (decisión 2): «no hace falta tenerlos arriba».
+   Las fotos de productos sí suben.
+3. **NetBird en la caja principal** (decisión 8): sí; se puede instalar en cualquier momento, en la matriz y en la
+   sucursal 2.
