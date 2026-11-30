@@ -1,5 +1,6 @@
 using System.Net.Http.Json;
 using Microsoft.EntityFrameworkCore;
+using PapeleriaPos.Datos;
 using PapeleriaPos.Eleventa;
 using PapeleriaPos.Nucleo;
 using PapeleriaPos.Nucleo.Catalogo;
@@ -29,6 +30,10 @@ public sealed class CatalogoMandadoAEleventaTests
             ya.ElPosMandaEnElCatalogo = posManda;
         else
             db.ConfiguracionesSucursal.Add(new ConfiguracionSucursal { SucursalId = caja.Datos.SucursalId, ElPosMandaEnElCatalogo = posManda });
+        // La primera pasada (todo el catálogo sembrado, unas 1,400 variantes) ya se hizo: lo prueba CatalogoParaEleventaTests. Aquí solo lo nuevo.
+        var version = await db.Secuencias.Where(x => x.Nombre == Secuencia.Catalogo).Select(x => x.Valor).SingleAsync();
+        db.Secuencias.AddRange(new Secuencia { Nombre = CatalogoParaEleventa.Hasta, Valor = version },
+            new Secuencia { Nombre = CatalogoParaEleventa.CostosHasta, Valor = DateTime.UtcNow.Ticks });
         await db.SaveChangesAsync();
         return (e, servicio, caja);
     }
@@ -58,10 +63,9 @@ public sealed class CatalogoMandadoAEleventaTests
         await using var __ = servicio;
 
         var lapiz = await AltaAsync(c, "LAP-NUEVO", "Lápiz bicolor", 850);
+        var fila = await EnEleventaDespuesAsync(c, () => EnEleventaAsync(e, "LAP-NUEVO"), f => f is not null);
         var envios = await MandarAsync(c);
 
-        var fila = await EnEleventaAsync(e, "LAP-NUEVO");
-        Assert.NotNull(fila);
         Assert.Equal(("Lápiz bicolor", 8.5), ((string)fila["DESCRIPCION"]!, Convert.ToDouble(fila["PFINAL"])));
         var id = Convert.ToInt32(fila["ID"]);
         Assert.Equal(id, await LeerIdAsync(servicio, lapiz.Variantes[0].Id!.Value));
@@ -70,7 +74,8 @@ public sealed class CatalogoMandadoAEleventaTests
         // Su venta ya va con su producto, no como artículo común.
         await Leer<TicketDto>(await c.Http.PostAsJsonAsync("api/ventas", new SolicitudCobro(c.Datos.Id, c.Turno.Id, c.Sesion.UsuarioId,
             [new LineaSolicitada(lapiz.Variantes[0].Id!.Value, null, 2000)], [new CobroSolicitado(FormaPago.Efectivo, 10000)])));
-        await MandarAsync(c);
+        await EnEleventaDespuesAsync(c, () => e.ValorAsync("SELECT COUNT(*) FROM VENTATICKETS_ARTICULOS WHERE PRODUCTO_NOMBRE LIKE 'L%pi%bicolor%'"),
+            n => Convert.ToInt32(n) > 0);
         Assert.Equal(1, Convert.ToInt32(await e.ValorAsync("SELECT COUNT(*) FROM VENTATICKETS_ARTICULOS WHERE PRODUCTO_CODIGO = 'LAP-NUEVO'")));
 
         // El precio y el nombre cambian aquí y llegan allá.
@@ -80,16 +85,14 @@ public sealed class CatalogoMandadoAEleventaTests
         {
             Nombre = "Lápiz bicolor rojo/azul", Variantes = [ficha.Variantes[0] with { Precios = [new PrecioFichaDto(null, 1000, 900)] }],
         }));
-        await MandarAsync(c);
-        fila = await EnEleventaAsync(e, "LAP-NUEVO");
+        fila = await EnEleventaDespuesAsync(c, () => EnEleventaAsync(e, "LAP-NUEVO"), f => f?["DESCRIPCION"] is "Lápiz bicolor rojo/azul");
         Assert.Equal(("Lápiz bicolor rojo/azul", 9d, 8.5), ((string)fila!["DESCRIPCION"]!, Convert.ToDouble(fila["PFINAL"]), Convert.ToDouble(fila["PVENTA_ANTERIOR"])));
 
         // Se deja de vender: allá se elimina como lo hace eleventa.
         ficha = await Leer<FichaProductoDto>(await c.Http.GetAsync(
             $"api/catalogo/productos/{lapiz.Id}?sucursalId={c.Datos.SucursalId}&usuarioId={c.Encargado.UsuarioId}"));
         await Leer<FichaProductoDto>(await GuardarAsync(c, ficha with { Activo = false }));
-        await MandarAsync(c);
-        Assert.Null(await EnEleventaAsync(e, "LAP-NUEVO"));
+        Assert.Null(await EnEleventaDespuesAsync(c, () => EnEleventaAsync(e, "LAP-NUEVO"), f => f is null));
         Assert.NotNull(await e.ValorAsync("SELECT ELIMINADO_EN FROM PRODUCTOS WHERE ID = @id", ("id", id)));
     }
 
@@ -102,10 +105,11 @@ public sealed class CatalogoMandadoAEleventaTests
         var antes = Convert.ToInt32(await e.ValorAsync("SELECT COUNT(*) FROM PRODUCTOS"));
 
         var lapiz = await AltaAsync(c, "LAP-APAGADO", "Lápiz sin mandar", 850);
-        await MandarAsync(c);
         await Leer<TicketDto>(await c.Http.PostAsJsonAsync("api/ventas", new SolicitudCobro(c.Datos.Id, c.Turno.Id, c.Sesion.UsuarioId,
             [new LineaSolicitada(lapiz.Variantes[0].Id!.Value, null, 1000)], [new CobroSolicitado(FormaPago.Efectivo, 10000)])));
-        await MandarAsync(c);
+        // La venta llega (la vuelta ya pasó, y con ella la parte del catálogo, que no puso nada).
+        await EnEleventaDespuesAsync(c, () => e.ValorAsync("SELECT COUNT(*) FROM VENTATICKETS_ARTICULOS WHERE PRODUCTO_NOMBRE = 'Lápiz sin mandar'"),
+            n => Convert.ToInt32(n) > 0);
 
         Assert.Equal(antes, Convert.ToInt32(await e.ValorAsync("SELECT COUNT(*) FROM PRODUCTOS")));
         Assert.Null(await LeerIdAsync(servicio, lapiz.Variantes[0].Id!.Value));
@@ -115,6 +119,15 @@ public sealed class CatalogoMandadoAEleventaTests
         Assert.Equal(0, Convert.ToInt32(await e.ValorAsync("SELECT COUNT(*) FROM VENTATICKETS_ARTICULOS WHERE PRODUCTO_CODIGO = 'LAP-APAGADO'")));
         Assert.Equal(1, Convert.ToInt32(await e.ValorAsync("SELECT COUNT(*) FROM VENTATICKETS_ARTICULOS WHERE PRODUCTO_NOMBRE = 'Lápiz sin mandar'")));
     }
+
+    /// <summary>Pide la vuelta de la bandeja hasta que en eleventa se vea lo esperado (o se acabe el minuto de <see cref="EsperarAsync"/>).</summary>
+    private static Task<T> EnEleventaDespuesAsync<T>(Caja c, Func<Task<T>> leer, Func<T, bool> listo) =>
+        EsperarAsync(async () =>
+        {
+            await c.Http.PostAsync("api/eleventa/enviar", null);
+            await Task.Delay(200);
+            return await leer();
+        }, listo);
 
     private static async Task<int?> LeerIdAsync(ServicioDePrueba servicio, Guid variante)
     {

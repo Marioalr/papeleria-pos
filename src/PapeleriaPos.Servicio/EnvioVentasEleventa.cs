@@ -753,10 +753,11 @@ public sealed class EnvioVentasEleventa(
             if (await RestauracionDeEleventa.DetencionAsync(db, ct) is not null)
                 return;
             pendientes = [];
-            // El catálogo primero (central-catalogo-unico.md, paso A3): lo que cambió aquí entra a la bandeja, y un producto nuevo llega a
-            // eleventa antes que sus ventas, que así ya no van como artículo común.
-            foreach (var e in (await db.EnviosAEleventa.AsNoTracking().Where(e => e.Estado == EstadoEnvioEleventa.Pendiente).OrderBy(e => e.CreadoUtc).ToListAsync(ct))
-                         .OrderBy(e => e.Tipo != TipoEnvioEleventa.Producto))
+            // El catálogo (central-catalogo-unico.md, paso A3): un producto nuevo llega a eleventa antes que lo demás, así sus ventas ya no van
+            // como artículo común; los cambios a lo que eleventa ya tiene van al final, para no atrasar las ventas (la primera vez son todos).
+            var todos = await db.EnviosAEleventa.AsNoTracking().Where(e => e.Estado == EstadoEnvioEleventa.Pendiente).OrderBy(e => e.CreadoUtc).ToListAsync(ct);
+            var yaEstan = await ConEleventaAsync(db, todos, ct);
+            foreach (var e in todos.OrderBy(e => e.Tipo != TipoEnvioEleventa.Producto ? 1 : yaEstan.Contains(e.VarianteId!.Value) ? 2 : 0))
                 pendientes.Add(new EnPendiente(e.Id, e.Tipo, e.VentaId, await CajaDeLaFilaAsync(db, e, ct)));
         }
         var hoy = Hoy();
@@ -797,6 +798,17 @@ public sealed class EnvioVentasEleventa(
         }
     }
 
+    /// <summary>De los productos del catálogo en la bandeja, los que eleventa ya tiene (su mapeo): sus cambios no detienen nada.</summary>
+    private static async Task<HashSet<Guid>> ConEleventaAsync(PosDbContext db, IEnumerable<EnvioAEleventa> envios, CancellationToken ct)
+    {
+        var variantes = envios.Where(e => e.Tipo == TipoEnvioEleventa.Producto && e.VarianteId is not null).Select(e => e.VarianteId!.Value).ToHashSet();
+        if (variantes.Count == 0)
+            return [];
+        var mapeadas = await db.MapeosImportacion.AsNoTracking().Where(m => m.Origen == SincronizacionEleventa.Origen && m.Entidad == nameof(Nucleo.Catalogo.Variante))
+            .Select(m => m.IdNuevo).Distinct().ToListAsync(ct);
+        return mapeadas.Where(variantes.Contains).ToHashSet();
+    }
+
     /// <param name="Caja">La caja del POS en cuya fila va (<see cref="CajaDeLaFilaAsync"/>).</param>
     private sealed record EnPendiente(Guid Id, TipoEnvioEleventa Tipo, Guid? VentaId, Guid Caja);
 
@@ -816,11 +828,12 @@ public sealed class EnvioVentasEleventa(
     /// <summary>Si en la bandeja hay algo pendiente de esa misma caja del POS de antes que eso: va primero.</summary>
     private static async Task<bool> HayAlgoAntesAsync(PosDbContext db, EnvioAEleventa envio, CancellationToken ct)
     {
-        // Un producto de la venta que todavía no llega a eleventa (el POS manda en el catálogo): va primero, en la vuelta, para que la venta
-        // no vaya como artículo común.
+        // Un producto de la venta que todavía no está en eleventa (el POS manda en el catálogo; su alta espera en la bandeja): va primero, en la
+        // vuelta, para que la venta no vaya como artículo común. Un cambio a uno que eleventa ya tiene no la detiene.
         if (envio is { Tipo: TipoEnvioEleventa.Venta, VentaId: { } ventaId }
             && await db.EnviosAEleventa.AsNoTracking().AnyAsync(e => e.Tipo == TipoEnvioEleventa.Producto && e.Estado == EstadoEnvioEleventa.Pendiente
-                && db.VentasLineas.Any(l => l.VentaId == ventaId && l.VarianteId == e.VarianteId), ct))
+                && db.VentasLineas.Any(l => l.VentaId == ventaId && l.VarianteId == e.VarianteId)
+                && !db.MapeosImportacion.Any(m => m.Origen == SincronizacionEleventa.Origen && m.Entidad == "Variante" && m.IdNuevo == e.VarianteId), ct))
             return true;
         var caja = await CajaDeLaFilaAsync(db, envio, ct);
         foreach (var antes in await db.EnviosAEleventa.AsNoTracking()

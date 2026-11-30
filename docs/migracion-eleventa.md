@@ -1380,8 +1380,9 @@ todas: así llegan las altas que se hicieron aquí antes y los departamentos rep
   alta, en el «sin departamento» de eleventa) y sale un aviso por departamento, «Falta en eleventa el departamento…», para darlo de
   alta allá con el mismo nombre. Se quita cuando se empareja. Por ahora, emparejarlo después pide volver a guardar alguno de sus
   productos; la lectura del paso A4 lo hará sola.
-- **El orden:** en cada vuelta, el catálogo va primero, y una venta con un producto que todavía no llega espera a la vuelta: así no
-  va como artículo común.
+- **El orden:** en cada vuelta van primero las altas, luego lo demás de la bandeja (ventas, devoluciones…) y al final los cambios a
+  productos que eleventa ya tiene: la primera vez entran todos (unos 3,000 en la matriz) y no deben atrasar las ventas. Una venta con un
+  producto cuya alta todavía no llega espera a la vuelta: así no va como artículo común.
 - **Lo que no se hace todavía:** si eleventa se restaura a un respaldo, un alta perdida no se detecta al reanudar (la lectura del
   A4 encontrará la diferencia); las promociones del POS no bajan (siguen apagadas con la lectura prendida); el mínimo y el máximo no
   se mandan.
