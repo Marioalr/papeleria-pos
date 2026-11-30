@@ -55,7 +55,7 @@ En dos partes, porque cada lugar ve cosas que el otro no:
 | Qué es | Casi toda la auditoría: leer el código de los dos repositorios, correr las suites, el simulador de cajas, el puente contra copias de eleventa | Lo que solo se ve en Windows, con el equipo y la red de verdad |
 | Áreas | 3, 4, 6, 7, 8 y 9 completas; de la 1, 2 y 5, lo que se deduce del código | 1 y 2 (el foco y la postura con mouse y teclado, con Word y WhatsApp abiertos), los tiempos y la memoria en esa PC, y la 5 con el celular en el Wi-Fi de la tienda |
 | Por qué ahí | Están los dos repositorios, las suites, el Firebird de prueba y las copias; se puede forzar la concurrencia con muchas cajas simuladas y repetirla; no toca la tienda | Esa PC tiene eleventa y el POS como se usan: es donde se nota un foco perdido, un atajo que no llega o una espera que en desarrollo no existe |
-| Quién | Los agentes | El dueño, con una lista de pasos que sale de la parte A; los agentes leen lo que regrese |
+| Quién | Los agentes | El dueño con una sesión de Claude en esa PC, siguiendo la lista de pasos que sale de la parte A |
 
 **La parte B no es correr la auditoría en la caja.** Es producción: no se instala nada sin aprobación, no se corre nada
 pesado con la tienda abierta, y todo lo que escribe (el simulador, las ventas de prueba) va a **una base de prueba
@@ -80,13 +80,18 @@ semana una laptop con Windows como caja 2 temporal; es opcional. El celular sí 
 - Lo que ya trae Windows: el Administrador de tareas y el Monitor de rendimiento (memoria, manejadores y objetos GDI
   del servicio, de la caja y de su WebView), y la grabación de pantalla (`Win+Alt+R`) para que quien audita vea dónde
   quedó el foco.
-- Si la PC conserva el SDK de .NET de cuando se desarrolló en ella: `dotnet-counters` y `dotnet-dump`, para la memoria
-  del servicio tras un día de trabajo. Si no los tiene, no se instalan: basta el Monitor de rendimiento.
+- Del SDK de .NET que ya tiene: `dotnet-counters` y `dotnet-dump`, para la memoria del servicio tras un día de trabajo.
+- De las herramientas de Android que ya tiene: `adb logcat`, para ver qué hace la app al bloquear, cambiar de app o
+  perder la red.
 - Word, WhatsApp de escritorio y el lector, que ya están: son el flujo que se observa.
 - El celular con la app de la versión auditada, en el Wi-Fi de la tienda.
 
-No hace falta instalar ahí nada de inteligencia artificial ni dar acceso remoto a esa PC: lo que regresa son archivos
-(mediciones, grabaciones, lo que diga `observar-eleventa`), que se quedan fuera del repositorio.
+Esa PC conserva de cuando se desarrolló en ella (dueño, 2026-11-30): Claude, el SDK de .NET, las herramientas de
+Android y una copia del repositorio, muy atrasada. Así que la parte B la puede llevar ahí mismo una sesión de Claude, un
+fin de semana y con el dueño presente, en vez de una lista de pasos a mano. Antes de empezar: poner el repositorio en el
+commit auditado (sin compilar ni instalar desde él: se instala el instalador de ese commit) y trabajar solo contra la
+base de prueba. Lo que salga (mediciones, grabaciones, lo que diga `observar-eleventa`) se queda fuera del repositorio.
+No hace falta acceso remoto a esa PC.
 
 ## Áreas a auditar
 
