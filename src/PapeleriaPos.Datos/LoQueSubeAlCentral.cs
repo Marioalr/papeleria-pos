@@ -75,6 +75,8 @@ public static class LoQueSubeAlCentral
         // Contadores de esta base: los folios y las versiones de la copia de las cajas. Lo quitado de esa copia (Borrados) es
         // para las cajas de la sucursal; al central el borrado le llega por la bandeja. Y la bandeja misma.
         typeof(Secuencia), typeof(Borrado), typeof(PorSubir),
+        // La identidad de esta instalación (paso 1): es de esta base, no de la tienda. Su época va en el encabezado de cada lote.
+        typeof(EstaInstalacion),
         // La bandeja del puente con eleventa y sus marcas: el estado del puente en esta PC, no lo que pasó en la tienda.
         typeof(EnvioAEleventa), typeof(BaseDeLaBandeja), typeof(DetencionDelPuente), typeof(FolioRepetidoEnEleventa),
         // Telegram (en pausa): sus chats, sus códigos de vinculación, sus mensajes y lo que se pidió por él.
