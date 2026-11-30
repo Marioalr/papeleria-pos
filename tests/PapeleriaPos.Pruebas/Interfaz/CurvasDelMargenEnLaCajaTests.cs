@@ -125,9 +125,18 @@ public sealed class CurvasDelMargenEnLaCajaTests
         }
         var departamentos = await cliente.DarDeAltaDepartamentoAsync(new SolicitudDepartamento(dueno.UsuarioId, caja.SucursalId, "Oficina de prueba"));
         var oficina = departamentos.Departamentos.Single(d => d.Nombre == "Oficina de prueba");
-        await cliente.GuardarProductoAsync(new SolicitudGuardarProducto(dueno.UsuarioId, caja.SucursalId,
+        var hojaZeta = await cliente.GuardarProductoAsync(new SolicitudGuardarProducto(dueno.UsuarioId, caja.SucursalId,
             new FichaProductoDto(null, "Hoja zeta de prueba", oficina.Id, null, PapeleriaPos.Nucleo.Catalogo.TipoProducto.Mercancia, PapeleriaPos.Nucleo.Catalogo.Impuesto.Iva16, null, true, false,
                 [new VarianteFichaDto(null, "", PapeleriaPos.Nucleo.Catalogo.UnidadBase.Pieza, true, [new PresentacionFichaDto(null, "Hoja", 1000, true, [])], [new PrecioFichaDto(null, 1000, 100)])])));
+        // Su costo (2026-11-30): 500 hojas en existencia que costaron $80 (16 centavos la hoja).
+        await using (var db = propio.Base())
+        {
+            db.Existencias.Add(new PapeleriaPos.Nucleo.Inventario.Existencia
+            {
+                SucursalId = caja.SucursalId, VarianteId = hojaZeta.Variantes.Single().Id!.Value, Cantidad = PapeleriaPos.Nucleo.Cantidad.Piezas(500), CostoCentavos = 8000,
+            });
+            await db.SaveChangesAsync();
+        }
         async Task<CostosImpresionDto> Costos() => (await cliente.CostosImpresionAsync(caja.SucursalId, dueno.UsuarioId))!.Costos;
         var p = new PantallaSinNavegador(servicios);
         await using var _ = p;
@@ -153,6 +162,9 @@ public sealed class CurvasDelMargenEnLaCajaTests
         await p.TeclaAsync($"costo-papel-buscar-{carta}", "Enter");
         var costos = await HastaQue(Costos, c => c.Papeles[carta].VarianteId is not null);
         Assert.Contains("Hoja zeta de prueba", costos.Papeles[carta].Producto);
+        // Su costo se precargó (el dueño, 2026-11-30): $0.16 la hoja, $80 el paquete de 500; y lo dice.
+        Assert.Equal((80m, 500), (costos.Papeles[carta].PrecioPaquete, costos.Papeles[carta].HojasPaquete));
+        await p.EsperarAsync(t => t.Contains("Se tomó su costo promedio de «Hoja zeta de prueba»: $0.16 la hoja ($80.00 el paquete de 500)."), "lo que se tomó");
 
         // El papel por omisión (2026-11-29): «Usar» lo elige; otro clic lo quita.
         await p.OprimirAsync(await p.PorIdAsync($"costo-papel-omision-{carta}"));

@@ -3160,6 +3160,12 @@ Decidido por el dueño: **un solo atajo** (`Ctrl+Alt+H`) abre un **panel de herr
 herramienta (J juntar, F quitar fondo, y las que vengan), porque aprenderse un atajo por herramienta no es posible.
 Reemplaza al `Ctrl+Alt+J` de juntar. Siguen abiertas: el atajo, las medidas para documentos y el tono de azul.
 
+### 2026-11-30: el costo del producto de un papel, precargado
+
+El dueño: al elegir el producto de un papel en la Configuración, que se precargue su información de costos (antes solo se tomaba su precio
+de venta para el margen). Ahora su costo promedio en la sucursal, o su último costo de compra, llena el precio del paquete, y su precio de
+venta da el margen. [Cómo](impresion.md#el-papel-por-omisión-y-el-de-cada-impresión-2026-11-29).
+
 ### 2026-11-29: el papel por omisión y el de cada impresión
 
 El dueño pidió elegir el papel correcto de cada impresión en F2 (P en la tarjeta: se vuelve a calcular su precio) y un papel por omisión en
