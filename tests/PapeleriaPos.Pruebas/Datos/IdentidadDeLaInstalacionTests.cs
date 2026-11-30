@@ -17,7 +17,7 @@ namespace PapeleriaPos.Pruebas.Datos;
 /// </summary>
 public sealed class IdentidadDeLaInstalacionTests
 {
-    private const string Anterior = "20261129215219_CopiasDetectadas";
+    private const string Anterior = "20261130145335_PrecioCambiadoDeImpresiones";
     private const string Fecha = "'2026-11-01 12:00:00'";
 
     private static string Id() => Guid.NewGuid().ToString().ToUpperInvariant();
