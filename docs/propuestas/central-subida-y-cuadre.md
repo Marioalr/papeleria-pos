@@ -72,7 +72,10 @@ columna; si la fila ya no existe, sube «se borró». El central la pone o la qu
 | La huella de la llave de cada caja | Igual |
 | La miniatura de los trabajos de impresión | Es la imagen del documento de un cliente |
 | El código de conexión de Control Print y cualquier token | Secretos |
-| Las fotos de los productos | Pesan y no hacen falta para ver ventas y cortes; se revisa en la 6.3 |
+
+**No viajan todavía (por revisar):** las fotos de los productos. No es por seguridad: pesan mucho más que todo lo demás
+junto y para ver ventas y cortes no hacen falta. Suben cuando sirvan de algo: en la 6.2 (el catálogo maestro las reparte a
+las sucursales) o en la 6.3 (el panel las enseña), lo que llegue primero.
 
 ### 3. La bandeja la llenan disparadores de la base
 
@@ -255,5 +258,6 @@ Bajar catálogo, precios, usuarios o actualizaciones (6.2); el panel (6.3); tras
 ## Por revisar con el dueño
 
 1. Una réplica por sucursal en vez de una sola base (decisión 1).
-2. Lo que no sube nunca: PIN, miniaturas de documentos de clientes, fotos de productos (decisión 2).
+2. Lo que no sube nunca (PIN, miniaturas de documentos de clientes) y lo que no sube todavía (fotos de productos)
+   (decisión 2).
 3. Instalar NetBird en la caja principal para que la subida viaje por ahí (decisión 8).
