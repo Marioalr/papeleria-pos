@@ -16,7 +16,7 @@ export function preparar(ventanita) {
         const preguntando = document.getElementById('jn-si-borrar') !== null;
         let nuestra;
         if (grande)
-            nuestra = k === 'Escape' || k === ' ';
+            nuestra = k === 'Escape' || k === ' ' || (letra === 'x' && !e.ctrlKey && !e.altKey);
         else if (preguntando)
             nuestra = k === 'Enter' || k === 'Escape';
         else

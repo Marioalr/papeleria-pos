@@ -154,6 +154,12 @@ public sealed class JuntaDeImagenes
     private readonly Dictionary<int, (ImagenJuntada Imagen, ImagenEnLaVentanita Vista)> _sinFondo = [];
     private readonly Dictionary<int, RecorteDeCaptura?> _recortes = [];
 
+    /// <summary>
+    /// Sube cada que se borra lo juntado. Las vistas y los recortes se calculan aparte: uno que empezó con lo de antes no se guarda en lo
+    /// nuevo (cancelar y empezar otra mientras se calculaba dejaba su recorte en la primera de la nueva).
+    /// </summary>
+    private int _generacion;
+
     public JuntaDeImagenes(AjustesDeJuntarImagenes ajustes) => Ajustes = ajustes;
 
     public EstadoDeLaJunta Estado { get; private set; }
@@ -188,14 +194,24 @@ public sealed class JuntaDeImagenes
     {
         if (!SonCapturas)
             return null;
+        int generacion;
+        ImagenJuntada imagen;
         lock (_recortes)
         {
             if (_recortes.TryGetValue(indice, out var hecho))
                 return hecho;
+            generacion = _generacion;
+            if (indice >= _imagenes.Count)
+                return null;
+            imagen = _imagenes[indice];
         }
-        var recorte = ImagenesJuntadas.RecorteDeCaptura(_imagenes[indice]);
+        var recorte = ImagenesJuntadas.RecorteDeCaptura(imagen);
         lock (_recortes)
+        {
+            if (generacion != _generacion)
+                return recorte;
             return _recortes.TryAdd(indice, recorte) ? recorte : _recortes[indice];
+        }
     }
 
     /// <summary>Sigue juntando sobre las mismas (desde la ventanita, «Juntar más»).</summary>
@@ -243,10 +259,12 @@ public sealed class JuntaDeImagenes
     /// <summary>La miniatura y la vista grande de una (se hacen una vez; pueden hacerse aparte, mientras se sigue juntando).</summary>
     public ImagenEnLaVentanita Vista(int indice)
     {
+        int generacion;
         lock (_vistas)
         {
             if (_vistas[indice] is { } hecha)
                 return hecha;
+            generacion = Volatile.Read(ref _generacion);
         }
         var imagen = _imagenes[indice];
         var recorte = Recorte(indice);
@@ -258,7 +276,7 @@ public sealed class JuntaDeImagenes
             recorte is null ? null : "data:image/jpeg;base64," + Convert.ToBase64String(ImagenesJuntadas.Miniatura(imagen, solo: recorte.Rectangulo)),
             recorte?.Resumen);
         lock (_vistas)
-            return _vistas[indice] ??= vista;
+            return generacion == Volatile.Read(ref _generacion) && indice < _vistas.Count ? _vistas[indice] ??= vista : vista;
     }
 
     /// <summary>La imagen <paramref name="indice"/> sin fondo (el PNG que dio «Quitar fondo»): se guarda con sus vistas, para la ventanita.</summary>
@@ -335,7 +353,10 @@ public sealed class JuntaDeImagenes
         lock (_sinFondo)
             _sinFondo.Clear();
         lock (_recortes)
+        {
             _recortes.Clear();
+            Interlocked.Increment(ref _generacion);
+        }
         (Repetidas, Orden, Estado) = (0, null, EstadoDeLaJunta.Nada);
     }
 

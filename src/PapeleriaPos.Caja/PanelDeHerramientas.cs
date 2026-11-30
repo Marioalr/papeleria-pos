@@ -58,7 +58,7 @@ internal sealed class PanelDeHerramientas : Window
         };
         DockPanel.SetDock(etiqueta, Dock.Left);
         arriba.Children.Add(etiqueta);
-        var mini = new Border
+        var mini = _mini = new Border
         {
             Width = 40,
             Height = 40,
@@ -196,14 +196,29 @@ internal sealed class PanelDeHerramientas : Window
         Close();
     }
 
-    private static BitmapImage? Leer(byte[] datos)
+    private Border? _mini;
+
+    /// <summary>
+    /// Cambia la miniatura cuando ya está abierto: la de una captura, con el recorte punteado (se calcula aparte, para no detener el panel).
+    /// Más alta, para que se alcance a ver la captura entera.
+    /// </summary>
+    public void PonerMiniatura(byte[] jpeg)
+    {
+        if (_mini is null || Leer(jpeg, ancho: 120) is not { } imagen)
+            return;
+        _mini.Width = 44;
+        _mini.Height = 92;
+        _mini.Child = new Image { Source = imagen, Stretch = Stretch.Uniform };
+    }
+
+    private static BitmapImage? Leer(byte[] datos, int ancho = 80)
     {
         try
         {
             var imagen = new BitmapImage();
             imagen.BeginInit();
             imagen.CacheOption = BitmapCacheOption.OnLoad;
-            imagen.DecodePixelWidth = 80;
+            imagen.DecodePixelWidth = ancho;
             imagen.StreamSource = new MemoryStream(datos);
             imagen.EndInit();
             imagen.Freeze();

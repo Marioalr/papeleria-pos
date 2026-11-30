@@ -389,7 +389,7 @@ internal sealed class JuntarImagenesDeWindows : IJuntarImagenes, IDisposable
     private void Esperan()
     {
         var n = _junta.Imagenes.Count;
-        Contador().Mostrar(ContadorDeImagenes.Color.Azul, $"{Cuantas(n)} {(n == 1 ? "espera" : "esperan")} en Juntar",
+        Contador().Mostrar(ContadorDeImagenes.Color.Azul, $"{Cuantas(n)} {(n == 1 ? "espera" : "esperan")} en {(_junta.SonCapturas ? "Capturas" : "Juntar")}",
             $"Clic aquí o {HerramientasDelPanel.Atajo} y V para volver");
         Contador().AlVencerse = null;
     }
@@ -478,7 +478,7 @@ internal sealed class JuntarImagenesDeWindows : IJuntarImagenes, IDisposable
         GuardarAjustes();
     }, _lugarDelContador);
 
-    private static string Cuantas(int n) => n == 1 ? "1 imagen" : $"{n} imágenes";
+    private string Cuantas(int n) => _junta.SonCapturas ? (n == 1 ? "1 captura" : $"{n} capturas") : n == 1 ? "1 imagen" : $"{n} imágenes";
 
     // ── Word ──
 
@@ -518,12 +518,13 @@ internal sealed class JuntarImagenesDeWindows : IJuntarImagenes, IDisposable
     private sealed record Guardado(AjustesDeJuntarImagenes? Ajustes, double? ContadorX, double? ContadorY, AjustesDeJuntarImagenes? AjustesDeCapturas = null);
 
     /// <summary>Los ajustes de lo que se está juntando, a su lugar (juntar o «Capturas»).</summary>
+    /// <remarks>Los márgenes con nombre son de la caja, no de cada herramienta: los que se guardan en una salen en la otra.</remarks>
     private void Apartar()
     {
         if (_junta.SonCapturas)
-            _ajustesDeCapturas = _junta.Ajustes;
+            (_ajustesDeCapturas, _ajustesDeJuntar) = (_junta.Ajustes, _ajustesDeJuntar with { MargenesGuardados = _junta.Ajustes.MargenesGuardados });
         else
-            _ajustesDeJuntar = _junta.Ajustes;
+            (_ajustesDeJuntar, _ajustesDeCapturas) = (_junta.Ajustes, _ajustesDeCapturas with { MargenesGuardados = _junta.Ajustes.MargenesGuardados });
     }
 
     private static readonly JsonSerializerOptions Json = new()

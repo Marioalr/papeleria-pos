@@ -23,6 +23,12 @@ public static class CapturasDePrueba
 
         /// <summary>Un chat de WhatsApp con un mensaje con imagen.</summary>
         Chat,
+
+        /// <summary>Una que el cliente ya recortó: solo texto sobre blanco, de orilla a orilla, sin barras.</summary>
+        YaRecortada,
+
+        /// <summary>Una foto alta (no captura) con textura en todos lados: pasto, una pared.</summary>
+        FotoAltaConTextura,
     }
 
     /// <summary>La captura en JPEG de calidad 75 (como las manda WhatsApp), y el rectángulo que importa.</summary>
@@ -73,6 +79,28 @@ public static class CapturasDePrueba
                     Letras(c, azar, 80, foto.Y + 60, w - 80, foto.Y + foto.Alto - 60, 50, new SKColor(70, 60, 50));
                     BarraDeAbajo(c, w, h, 100, SKColors.Black, new SKColor(200, 200, 200), botones: false);
                     importa = foto;
+                    break;
+                }
+                case Caso.YaRecortada:
+                {
+                    c.Clear(SKColors.White);
+                    Letras(c, azar, 20, 12, w - 20, h - 12, 44, new SKColor(30, 30, 30));
+                    // De lado a lado arriba y abajo, para saber que no se comió nada.
+                    Rect(c, 20, 6, w - 20, 9, new SKColor(120, 120, 120));
+                    Rect(c, 20, h - 9, w - 20, h - 6, new SKColor(120, 120, 120));
+                    importa = new RectanguloPx(20, 6, w - 40, h - 12);
+                    break;
+                }
+                case Caso.FotoAltaConTextura:
+                {
+                    var px = mapa.GetPixels();
+                    for (var y = 0; y < h; y++)
+                        for (var x = 0; x < w; x++)
+                        {
+                            var v = (byte)(60 + azar.Next(0, 140));
+                            mapa.SetPixel(x, y, new SKColor((byte)(v / 2), v, (byte)(v / 3)));
+                        }
+                    importa = new RectanguloPx(0, 0, w, h);
                     break;
                 }
                 default:

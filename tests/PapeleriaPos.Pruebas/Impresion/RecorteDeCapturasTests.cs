@@ -33,6 +33,24 @@ public class RecorteDeCapturasTests(ITestOutputHelper salida)
     }
 
     [Fact]
+    public void Una_captura_ya_recortada_no_pierde_ni_el_primer_ni_el_ultimo_renglon()
+    {
+        var (jpeg, importa) = CapturasDePrueba.Captura(CapturasDePrueba.Caso.YaRecortada);
+        var recorte = ImagenesJuntadas.RecorteDeCaptura(ImagenesJuntadas.Preparar(jpeg)!);
+        // Puede quitar el blanco de la orilla, nada más.
+        if (recorte is not null)
+            Assert.True(CapturasDePrueba.Contiene(recorte.Rectangulo, importa), $"Se comió parte: {recorte.Rectangulo} ({recorte.Resumen})");
+    }
+
+    [Fact]
+    public void Una_foto_alta_con_textura_no_se_toca()
+    {
+        var (jpeg, _) = CapturasDePrueba.Captura(CapturasDePrueba.Caso.FotoAltaConTextura);
+        var recorte = ImagenesJuntadas.RecorteDeCaptura(ImagenesJuntadas.Preparar(jpeg)!);
+        Assert.Null(recorte);
+    }
+
+    [Fact]
     public void Una_foto_de_camara_no_se_toca()
     {
         Assert.Null(ImagenesJuntadas.RecorteDeCaptura(ImagenesJuntadas.Preparar(ImagenesDePrueba.Foto(1600, 1200))!));
@@ -72,6 +90,25 @@ public class RecorteDeCapturasTests(ITestOutputHelper salida)
         Assert.Equal(DocumentoParaWord.Tw(acomodo.Piezas[0].Alto), V(4) - V(7) - V(8));
         // Y lo recortado, en proporción con los píxeles.
         Assert.Equal(recorte.Y / (double)imagen.AltoPx, V(7) / (double)V(4), 2);
+    }
+
+    [Fact]
+    public void Con_un_recorte_fuerte_la_imagen_completa_no_pasa_del_tope_de_Word()
+    {
+        // Una captura muy larga de la que se deja un pedazo chico, a 15 cm: completa mediría más de un metro.
+        var imagen = ImagenesJuntadas.Preparar(ImagenesDePrueba.Foto(1000, 8000, SkiaSharp.SKEncodedImageFormat.Png))!;
+        var recorte = new RectanguloPx(0, 3500, 1000, 1000);
+        var acomodo = AcomodoDeImagenes.Acomodar([new ImagenPorAcomodar(1000, 1000)], Hoja.Carta, ModoDelTamano.Ancho, 15, 0.3)!;
+        var rtf = DocumentoParaWord.Rtf([imagen], acomodo, 0.3, false, null, recortes: [recorte]);
+        var m = Regex.Match(rtf, @"\\pngblip\\picw(\d+)\\pich(\d+)\\picwgoal(\d+)\\pichgoal(\d+)\\piccropl(\d+)\\piccropr(\d+)\\piccropt(\d+)\\piccropb(\d+)");
+        Assert.True(m.Success);
+        int V(int g) => int.Parse(m.Groups[g].Value);
+        Assert.True(V(4) <= DocumentoParaWord.TopeDeWord, $"pichgoal {V(4)}");
+        Assert.True(V(2) < 8000);
+        // Lo que se ve sigue siendo de 15 × 15 cm, con lo de alrededor todavía recortable en Word.
+        Assert.Equal(DocumentoParaWord.Tw(15), V(3) - V(5) - V(6));
+        Assert.InRange(V(4) - V(7) - V(8), DocumentoParaWord.Tw(15) - 1, DocumentoParaWord.Tw(15) + 1);
+        Assert.True(V(7) > 0 && V(8) > 0);
     }
 
     [Fact]

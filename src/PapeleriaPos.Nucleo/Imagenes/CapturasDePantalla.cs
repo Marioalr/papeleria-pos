@@ -58,11 +58,15 @@ public static class CapturasDePantalla
         // Por renglón: su color promedio y qué tanto tiene de dibujo (letras, íconos): el % de píxeles con un salto fuerte de color.
         var color = new float[h * 3];
         var dibujo = new float[h];
+        // Y cuánto de ese dibujo cae en el centro (del 30 al 70 % de lo ancho): la barra de estado tiene la hora a la izquierda y los
+        // íconos a la derecha, y nada en medio; un renglón de texto, sí.
+        var enMedio = new float[h];
+        int medio0 = (int)(w * 0.3), medio1 = (int)(w * 0.7);
         for (var y = 0; y < h; y++)
         {
             var renglon = rgba.Slice(y * w * 4, w * 4);
             float r = 0, g = 0, b = 0;
-            var saltos = 0;
+            int saltos = 0, saltosEnMedio = 0;
             for (var x = 0; x < w; x++)
             {
                 int i = x * 4;
@@ -70,10 +74,15 @@ public static class CapturasDePantalla
                 g += renglon[i + 1];
                 b += renglon[i + 2];
                 if (x > 0 && Math.Abs(renglon[i] - renglon[i - 4]) + Math.Abs(renglon[i + 1] - renglon[i - 3]) + Math.Abs(renglon[i + 2] - renglon[i - 2]) > 60)
+                {
                     saltos++;
+                    if (x >= medio0 && x < medio1)
+                        saltosEnMedio++;
+                }
             }
             (color[y * 3], color[y * 3 + 1], color[y * 3 + 2]) = (r / w, g / w, b / w);
             dibujo[y] = saltos * 100f / w;
+            enMedio[y] = saltosEnMedio * 100f / w;
         }
 
         // El borde entre dos franjas parejas de distinto color (una barra y lo que sigue): arriba y abajo de él, k renglones sin dibujo y
@@ -131,8 +140,13 @@ public static class CapturasDePantalla
                 var fin = primera;
                 while (fin + 1 < limite && (dibujo[fin + 1] > hayDibujo || MaximoDibujo(fin + 2, fin + 6) > hayDibujo))
                     fin++;
-                corteArriba = fin + (int)(h * 0.004);
-                quitado.Add("barra de estado");
+                // Solo si parece barra de estado: nada en medio (la hora a un lado, los íconos al otro) y debajo un hueco parejo. Sin
+                // esto, una captura que el cliente ya recortó perdía su primer renglón, y una foto alta con textura, un 6 % de arriba.
+                if (MaximoEnMedio(primera, fin + 1) <= 0.05f && fin + 1 + k <= h && MaximoDibujo(fin + 1, fin + 1 + k) <= hayDibujo)
+                {
+                    corteArriba = fin + (int)(h * 0.004);
+                    quitado.Add("barra de estado");
+                }
             }
         }
         // Abajo: igual, con la barra de botones o la rayita, y la caja de escribir del chat.
@@ -144,12 +158,24 @@ public static class CapturasDePantalla
             for (var y = (int)(h * 0.93); y < h; y++)
                 if (dibujo[y] > hayDibujo)
                 {
-                    corteAbajo = y - (int)(h * 0.004);
-                    quitado.Add("barra de abajo");
+                    // Solo si parece barra de abajo: poco dibujo (la rayita, tres botones; un renglón de texto tiene mucho más) y un
+                    // hueco parejo arriba de ella.
+                    if (MaximoDibujo(y, h) <= 1.5f && y - k >= 0 && MaximoDibujo(y - k, y) <= hayDibujo)
+                    {
+                        corteAbajo = y - (int)(h * 0.004);
+                        quitado.Add("barra de abajo");
+                    }
                     break;
                 }
         }
         int y0 = Math.Clamp(corteArriba ?? 0, 0, h - 1), y1 = Math.Clamp(corteAbajo ?? h, y0 + 1, h);
+        float MaximoEnMedio(int desde, int hasta)
+        {
+            var m = 0f;
+            for (var y = Math.Max(0, desde); y < Math.Min(h, hasta); y++)
+                m = Math.Max(m, enMedio[y]);
+            return m;
+        }
         float MaximoDibujo(int desde, int hasta)
         {
             var m = 0f;
