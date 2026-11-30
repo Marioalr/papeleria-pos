@@ -22,7 +22,7 @@ namespace PapeleriaPos.Datos;
 /// pedirle nada a cada una.
 /// <para>
 /// De lo que viaja, unas columnas no suben nunca, por seguridad o privacidad (<see cref="NoSuben"/>, aprobado por el dueño el
-/// 2026-11-30): ni el PIN, ni la llave de cada caja, ni la miniatura del documento de un cliente. Las fotos de los productos sí.
+/// 2026-11-30): ni el PIN, ni la llave de cada caja, ni la miniatura ni el nombre del documento de un cliente. Las fotos de los productos sí.
 /// </para>
 /// </summary>
 public static class LoQueSubeAlCentral
@@ -95,8 +95,14 @@ public static class LoQueSubeAlCentral
         [typeof(Usuario)] = [nameof(Usuario.PinHash), nameof(Usuario.IntentosFallidos), nameof(Usuario.BloqueadoHastaUtc)],
         // La huella de la llave de cada caja.
         [typeof(Caja)] = [nameof(Caja.LlaveHuella)],
-        // La miniatura de un trabajo de impresión es la imagen del documento de un cliente.
-        [typeof(TrabajoImpresion)] = [nameof(TrabajoImpresion.Miniatura)],
+        // La miniatura de un trabajo de impresión es la imagen del documento de un cliente, y el nombre del documento es el
+        // del archivo del cliente (dueño, 2026-11-30): no suben. En su lugar el central lo llama «Impresión N»
+        // (ImpresionDelDia). Todo lo demás sí: el cobro, las horas, las hojas, las caras, la tinta de cada color, el costo y el
+        // precio. Los *Json de estas tablas guardan ajustes, cobertura y costos, no nombres (revisado el 2026-11-30).
+        [typeof(TrabajoImpresion)] = [nameof(TrabajoImpresion.Miniatura), nameof(TrabajoImpresion.Documento)],
+        [typeof(TrabajoHistorialControlPrint)] = [nameof(TrabajoHistorialControlPrint.Documento)],
+        [typeof(TrabajoControlPrintCobrado)] = [nameof(TrabajoControlPrintCobrado.Documento)],
+        [typeof(CotizacionImpresion)] = [nameof(CotizacionImpresion.Documento)],
     };
 
     /// <summary>Las entidades que suben.</summary>
