@@ -78,7 +78,10 @@
 
     protected override Task OnInitializedAsync() => IniciarAsync();
 
-    /// <summary>La sucursal es la de la caja principal: la de esta PC.</summary>
+    /// <summary>
+    /// La sucursal es la de esta instalación: sin caja propia, la primera de la lista, que trae primero las de esta sucursal y de ellas
+    /// la principal (el servidor central, paso 1; antes, la primera por serie de cualquier sucursal).
+    /// </summary>
     private async Task IniciarAsync()
     {
         _error = null;

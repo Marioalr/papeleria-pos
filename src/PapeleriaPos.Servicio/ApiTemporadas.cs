@@ -21,11 +21,11 @@ public static class ApiTemporadas
             new RegistroTemporadas(db, eleventa.Activo, reloj).ListarAsync(sucursalId));
 
         // El costo, el margen y el sugerido solo van para quien ve la utilidad (el servicio lo revisa con quien pide).
-        api.MapGet("/temporadas/{id:guid}/empezar", (Guid id, Guid sucursalId, Guid usuarioId, PosDbContext db, OpcionesEleventa eleventa, TimeProvider reloj) =>
-            new RegistroTemporadas(db, eleventa.Activo, reloj).ParaEmpezarAsync(id, sucursalId, usuarioId));
+        api.MapGet("/temporadas/{id:guid}/empezar", async (Guid id, Guid sucursalId, Guid usuarioId, PosDbContext db, OpcionesEleventa eleventa, TimeProvider reloj) =>
+            await new RegistroTemporadas(db, eleventa.Activo, reloj, await eleventa.CatalogoEnEleventaAsync(db, sucursalId)).ParaEmpezarAsync(id, sucursalId, usuarioId));
 
-        api.MapPost("/temporadas/{id:guid}/precios", (Guid id, SolicitudConfirmarPrecios s, PosDbContext db, OpcionesEleventa eleventa, TimeProvider reloj) =>
-            new RegistroTemporadas(db, eleventa.Activo, reloj).ConfirmarPreciosAsync(id, s));
+        api.MapPost("/temporadas/{id:guid}/precios", async (Guid id, SolicitudConfirmarPrecios s, PosDbContext db, OpcionesEleventa eleventa, TimeProvider reloj) =>
+            await new RegistroTemporadas(db, eleventa.Activo, reloj, await eleventa.CatalogoEnEleventaAsync(db, s.SucursalId)).ConfirmarPreciosAsync(id, s));
 
         // La hoja la arma y la imprime la caja; aquí se le da código a lo que no tiene, por eso es un POST.
         api.MapPost("/temporadas/{id:guid}/hoja", (Guid id, SolicitudHojaDeTemporada s, PosDbContext db, OpcionesEleventa eleventa, TimeProvider reloj) =>

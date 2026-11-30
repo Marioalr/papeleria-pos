@@ -97,6 +97,15 @@ public class ConfiguracionSucursal : IVersionado
     /// </summary>
     public bool MandarConteosAEleventa { get; set; }
 
+    /// <summary>
+    /// «Quién manda en el catálogo» (docs/propuestas/central-catalogo-unico.md, decisión 2): solo cuenta en el piloto con eleventa, con
+    /// su lectura prendida (<c>Eleventa:Activo</c>). Apagado (como llega), manda eleventa: el nombre, los códigos de la pieza, el precio
+    /// de menudeo, el costo, si se vende y la baja de un producto de eleventa se hacen allá y la lectura los trae; aquí tienen candado.
+    /// Prendido, manda el POS: esos candados se sueltan. Los del inventario no: siguen con <c>Eleventa:Activo</c> (decisión 5). Es de
+    /// la sucursal y vive en la base, aparte de la configuración de la PC, para que viaje con el central.
+    /// </summary>
+    public bool ElPosMandaEnElCatalogo { get; set; }
+
     // ── Venta (rediseño, entrega 0) ──
 
     /// <summary>

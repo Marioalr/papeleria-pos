@@ -15,6 +15,8 @@ public sealed record QuoteOptions
     public bool Duplex { get; init; }
     public int Copies { get; init; } = 1;
     public int PagesPerSheet { get; init; } = 1;
+    /// <summary>Con póster (2026-11-30): las hojas de cada página; 1 sin póster.</summary>
+    public int PosterSheets { get; init; } = 1;
     /// <summary>Páginas a imprimir ("1-3, 5"); vacío = todas.</summary>
     public string? PageRange { get; init; }
 
@@ -66,7 +68,8 @@ public static class QuoteCalculator
             Quality = o.Quality,
             Duplex = o.Duplex,
             Copies = Math.Max(1, o.Copies),
-            PagesPerSheet = Math.Max(1, o.PagesPerSheet),
+            PagesPerSheet = o.PosterSheets > 1 ? 1 : Math.Max(1, o.PagesPerSheet),
+            PosterSheets = Math.Max(1, o.PosterSheets),
         };
     }
 

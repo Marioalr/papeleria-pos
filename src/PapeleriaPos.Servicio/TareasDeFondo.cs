@@ -29,15 +29,29 @@ public static class RutasServicio
             return null;
         if (configuracion["ConfiguracionDeLaPc"] is { } ruta)
             return ruta.Length > 0 ? ruta : null;
-        return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "PapeleriaPos", "servicio.json");
+        return Path.Combine(CarpetaDeDatos(configuracion), "servicio.json");
     }
 
-    /// <summary>Sin configurar, la base va en ProgramData: como servicio de Windows no hay "carpeta actual" útil.</summary>
+    /// <summary>
+    /// La carpeta de datos de esta instalación: la base, servicio.json, la llave, los registros y los respaldos. En Windows,
+    /// <c>C:\ProgramData\PapeleriaPos</c>; fuera de Windows (el central, en Linux), <c>/var/lib/papeleriapos</c>: la carpeta
+    /// «de todos» de .NET ahí es <c>/usr/share</c>, que es de solo lectura para el servicio y no arrancaba. «Datos:Carpeta» la cambia
+    /// (las pruebas).
+    /// </summary>
+    public static string CarpetaDeDatos(IConfiguration configuracion) =>
+        configuracion["Datos:Carpeta"] is { Length: > 0 } carpeta ? carpeta : CarpetaDeDatosPorOmision;
+
+    /// <summary>La de <see cref="CarpetaDeDatos"/> sin configurar.</summary>
+    public static string CarpetaDeDatosPorOmision => OperatingSystem.IsWindows()
+        ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "PapeleriaPos")
+        : "/var/lib/papeleriapos";
+
+    /// <summary>Sin configurar, la base va en la carpeta de datos (<see cref="CarpetaDeDatos"/>): como servicio no hay "carpeta actual" útil.</summary>
     public static string CadenaConexion(IConfiguration configuracion)
     {
         if (configuracion.GetConnectionString("Pos") is { Length: > 0 } cadena)
             return cadena;
-        var carpeta = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "PapeleriaPos");
+        var carpeta = CarpetaDeDatos(configuracion);
         Directory.CreateDirectory(carpeta);
         return $"Data Source={Path.Combine(carpeta, "pos.db")}";
     }

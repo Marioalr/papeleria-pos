@@ -17,6 +17,10 @@ public static class GuardadoLote
         db.ChangeTracker.AutoDetectChangesEnabled = false;
 
         db.AddRange(datos.Sucursales);
+        // La base que se importa es la de la matriz (el servidor central, paso 1): esta instalación es de ella. La importación final
+        // no trae sucursal (la base ya la tenía).
+        if (datos.Matriz is { } matriz && datos.Sucursales.Contains(matriz))
+            await IdentidadDeLaInstalacion.FijarAsync(db, matriz.Id, ct);
         db.AddRange(datos.Departamentos);
         db.AddRange(datos.Marcas);
         db.AddRange(datos.Proveedores);

@@ -80,7 +80,7 @@ public static class ApiCompras
         // piloto con eleventa, el de un producto de eleventa se cambia allá.
         api.MapPost("/catalogo/precio-menudeo", async (SolicitudPrecioMenudeo s, PosDbContext db, OpcionesEleventa eleventa) =>
         {
-            await new RegistroCatalogo(db, eleventa.Activo).CambiarMenudeoAsync(s);
+            await new RegistroCatalogo(db, eleventa.Activo, await eleventa.CatalogoEnEleventaAsync(db, s.SucursalId)).CambiarMenudeoAsync(s);
             return Results.NoContent();
         });
 

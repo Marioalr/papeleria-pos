@@ -164,7 +164,7 @@ public static class ImportacionFinal
                 throw new InvalidOperationException(CopiaVieja(ultimaCopia, ultimaAqui));
         }
         var sucursalId = deEleventa.Select(v => (Guid?)v.SucursalId).FirstOrDefault()
-            ?? await db.Sucursales.OrderBy(s => s.Clave != "M").ThenBy(s => s.Nombre).Select(s => s.Id).FirstAsync(ct);
+            ?? await IdentidadDeLaInstalacion.SucursalRequeridaAsync(db, ct);
 
         var lote = new ResultadoImportacion();
         var variante = await VariantesAsync(db, e, mapeos, lote, r, ct);

@@ -122,7 +122,8 @@ public static class PreparacionPrueba
     /// </summary>
     private static async Task<List<string>> PreciosDeLosRapidosAsync(PosDbContext db, CancellationToken ct)
     {
-        var sucursal = await db.Sucursales.OrderBy(s => s.Clave).FirstAsync(ct);
+        var sucursalId = await IdentidadDeLaInstalacion.SucursalRequeridaAsync(db, ct);
+        var sucursal = await db.Sucursales.SingleAsync(s => s.Id == sucursalId, ct);
         var rapidos = (await db.ConfiguracionesSucursal.FindAsync([sucursal.Id], ct))?.Rapidos ?? [];
         var puestos = new List<string>();
         foreach (var (nombre, centavos) in PreciosDeLosRapidos)

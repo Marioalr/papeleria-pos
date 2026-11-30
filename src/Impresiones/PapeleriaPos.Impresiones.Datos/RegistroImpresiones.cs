@@ -114,7 +114,7 @@ public sealed class RegistroImpresiones(DbContext db, IPosParaImpresiones pos)
             ImpresoUtc = t.ImpresoUtc, EnviadoUtc = t.EnviadoUtc, Estado = t.Estado, Tipo = TipoTrabajoImpresion.Impresion,
             Paginas = costo.LogicalPages, Copias = costo.Copies, Caras = costo.Sides, CarasColor = costo.ColorSides, Hojas = costo.Sheets,
             Color = t.Ajustes.Color, Duplex = t.Ajustes.Duplex, Tamano = costo.PaperSize.ToString(), TipoPapel = costo.MediaName,
-            Calidad = t.Ajustes.Calidad, Medido = t.Medido, Nota = nota is null ? t.Nota : string.IsNullOrWhiteSpace(t.Nota) ? nota : $"{t.Nota} {nota}",
+            Calidad = t.Ajustes.Calidad, Medido = t.Medido, Nota = Juntar(Juntar(t.Nota, NotaDelPoster(t.Ajustes)), nota),
             Miniatura = tramite is null && !TrabajoDeTramite.SeLlamaComoUnTramite(t.Documento) && t.MiniaturaBase64 is { Length: > 0 } m
                 ? Convert.FromBase64String(m) : null,
             CostoTintaCentavos = Centavos(costo.InkCost), CostoPapelCentavos = Centavos(costo.PaperCost),
@@ -133,6 +133,12 @@ public sealed class RegistroImpresiones(DbContext db, IPosParaImpresiones pos)
         return trabajo;
     }
 
+    /// <summary>Con póster (2026-11-30), que se vea en F2 por qué son más hojas.</summary>
+    public static string? NotaDelPoster(AjustesTrabajoDto a) =>
+        DevModeDelDriver.NombreDelPoster(a.HojasDelPoster) is { } poster ? $"Póster {poster}: cada página sale en {a.HojasDelPoster} hojas." : null;
+
+    private static string? Juntar(string? a, string? b) => string.IsNullOrWhiteSpace(a) ? b : string.IsNullOrWhiteSpace(b) ? a : $"{a} {b}";
+
     /// <summary>Lo que midió el agente, en los términos del cálculo de Control Print.</summary>
     public static JobAnalysis Analisis(TrabajoMedidoDto t) => Analisis(t.Ajustes, t.Paginas, t.Medido, t.Nota);
 
@@ -142,6 +148,7 @@ public sealed class RegistroImpresiones(DbContext db, IPosParaImpresiones pos)
         {
             Quality = a.Calidad, MediaType = a.TipoPapel, MediaSizeName = a.Tamano, MediaWidthMm = a.AnchoMm, MediaHeightMm = a.AltoMm,
             Color = a.Color, Duplex = a.Duplex, Copies = a.Copias, PagesPerSheet = a.PaginasPorHoja, FromPrintTicket = a.DelPrintTicket,
+            PosterSheets = Math.Max(1, a.HojasDelPoster),
         };
         var paginas = paginasMedidas.Select(p => new PageCoverage(p.C, p.M, p.Y, p.K, p.Gris, p.AreaPulg2, p.ConColor)).ToList();
         return new JobAnalysis(ajustes, paginas, medido ? AnalysisLevel.Measured : AnalysisLevel.Estimated, null, nota, TimeSpan.Zero);
