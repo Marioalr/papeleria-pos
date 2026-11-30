@@ -20,6 +20,10 @@ public static class BaseDeDatos
     /// </summary>
     public static async Task<string?> PrepararAsync(PosDbContext db, CancellationToken ct = default)
     {
+        // Los disparadores de la bandeja del central estorban a una migración (SQLite no quita una columna que un disparador
+        // nombra): se quitan antes y el servicio los vuelve a poner después (BandejaDelCentral.AplicarAsync).
+        if ((await db.Database.GetPendingMigrationsAsync(ct)).Any())
+            await BandejaDelCentral.AplicarAsync(db, encendida: false, ct);
         await db.Database.MigrateAsync(ct);
         await db.Database.ExecuteSqlRawAsync("PRAGMA journal_mode=WAL;", ct);
         await MigracionPermisos.AplicarAsync(db, ct);
