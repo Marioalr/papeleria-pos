@@ -80,7 +80,8 @@ public static class BandejaDelCentral
         var quitados = 0;
         foreach (var nombre in hay.Where(d => !queVan.TryGetValue(d.Key, out var sql) || sql != d.Value).Select(d => d.Key))
         {
-            await db.Database.ExecuteSqlRawAsync($"DROP TRIGGER \"{nombre}\"", ct);
+            // El nombre sale de sqlite_master (con el prefijo de la bandeja); se escapa igual, como cualquier identificador.
+            await db.Database.ExecuteSqlRawAsync("DROP TRIGGER \"" + nombre.Replace("\"", "\"\"") + "\"", ct);
             quitados++;
         }
         var puestos = 0;
