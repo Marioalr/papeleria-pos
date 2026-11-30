@@ -308,9 +308,9 @@ la caja principal por la red, como lo abre una caja de eleventa, y se pone al d�
 Productos, la depuración, «Cambiar precios», «Productos en Excel» y los precios de las temporadas) y el del inventario (lo de
 Inventario y contar lo que sobró de una temporada). El del catálogo se suelta cuando la sucursal dice que **el POS manda en el
 catálogo** (`ConfiguracionesSucursal.ElPosMandaEnElCatalogo`, en la base y no en la configuración de la PC); el del inventario
-sigue con `Eleventa:Activo`. Apagado, que es como llega, todo queda como arriba. Todavía no hay cómo prenderlo: espera a que el
-puente escriba el catálogo en eleventa y la lectura deje de pisarlo (pasos A3 y A4). Las promociones del POS siguen apagadas
-con la lectura prendida, mande quien mande.
+sigue con `Eleventa:Activo`. Apagado, que es como llega, todo queda como arriba. Se prende en Configuración › «Quién manda en el
+catálogo» ([abajo](#el-catálogo-mandado-a-eleventa-el-catálogo-único-paso-a3)). Las promociones del POS siguen apagadas con la
+lectura prendida, mande quien mande.
 
 Se configura en el servicio de la caja 2, sección `Eleventa`. Los datos reales van en la configuración de esa PC,
 `C:\ProgramData\PapeleriaPos\servicio.json`, nunca aquí ni en el `appsettings.json` del programa, que se reemplaza al
