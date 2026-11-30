@@ -219,4 +219,23 @@ public sealed class LecturaConElPosMandandoTests : IAsyncDisposable
         Assert.Equal(("Goma blanca Pelikan", 950L), (goma.Producto!.Nombre, await MenudeoAsync(db, goma.Id)));
         Assert.Empty(await db.EnviosAEleventa.ToListAsync());
     }
+
+    [Fact]
+    public async Task Al_dejar_de_mandar_lo_pendiente_se_descarta_y_al_volver_entra_todo()
+    {
+        await ImportadaAsync(Datos([Producto(1, "A1", "Goma blanca"), Producto(2, "B2", "Lápiz")]));
+        await using var db = _base!.Contexto();
+        var goma = await VarianteAsync(db, "A1");
+        (await db.Precios.SingleAsync(p => p.VarianteId == goma.Id)).PrecioCentavos = 1700;
+        await db.SaveChangesAsync();
+        Assert.Equal(1, await CatalogoParaEleventa.EncolarAsync(db, Ahora));
+
+        await CatalogoParaEleventa.SoltarAsync(db);
+        await db.SaveChangesAsync();
+
+        Assert.Empty(await EnLaBandejaAsync(db));
+        Assert.Equal(EstadoEnvioEleventa.Descartada, (await db.EnviosAEleventa.SingleAsync(e => e.VarianteId == goma.Id && e.Estado != EstadoEnvioEleventa.Enviada)).Estado);
+        // Se prende otra vez: la primera pasada, con todo.
+        Assert.Equal(2, await CatalogoParaEleventa.EncolarAsync(db, Ahora));
+    }
 }

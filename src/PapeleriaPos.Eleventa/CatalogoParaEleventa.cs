@@ -225,6 +225,17 @@ public static class CatalogoParaEleventa
         return entraron;
     }
 
+    /// <summary>
+    /// Al dejar de mandar el POS en el catálogo: lo que esperaba en la bandeja se descarta y las marcas se quitan, así la próxima vez que se
+    /// prenda entra todo otra vez. No guarda.
+    /// </summary>
+    public static async Task SoltarAsync(PosDbContext db, CancellationToken ct = default)
+    {
+        foreach (var envio in await db.EnviosAEleventa.Where(e => e.Tipo == TipoEnvioEleventa.Producto && e.Estado == EstadoEnvioEleventa.Pendiente).ToListAsync(ct))
+            (envio.Estado, envio.Error) = (EstadoEnvioEleventa.Descartada, Apagado);
+        db.Secuencias.RemoveRange(await db.Secuencias.Where(s => s.Nombre == Hasta || s.Nombre == CostosHasta).ToListAsync(ct));
+    }
+
     private static async Task<Secuencia> MarcaAsync(PosDbContext db, string nombre, CancellationToken ct)
     {
         if (await db.Secuencias.FindAsync([nombre], ct) is { } ya)

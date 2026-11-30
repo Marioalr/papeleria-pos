@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using PapeleriaPos.Datos;
+using PapeleriaPos.Eleventa;
 using PapeleriaPos.Impresion;
 using PapeleriaPos.Nucleo.Configuracion;
 using PapeleriaPos.Nucleo.Contratos;
@@ -163,6 +164,10 @@ public static class ApiConfiguracion
                 if (s.ElPosManda && !eleventa.Escribir)
                     throw new InvalidOperationException("Esta caja no le escribe a eleventa: lo que se cambie aquí no llegaría allá. Prende el puente antes.");
                 configuracion.ElPosMandaEnElCatalogo = s.ElPosManda;
+                // Al apagarlo, lo del catálogo que esperaba en la bandeja ya no se manda, y las marcas se reinician: si se vuelve a prender,
+                // eleventa pudo cambiar mientras tanto y se le pone todo lo de aquí otra vez (CatalogoParaEleventa.EncolarAsync, la primera vez).
+                if (!s.ElPosManda)
+                    await CatalogoParaEleventa.SoltarAsync(db);
                 control.Registrar(caja.SucursalId, caja.Id, s.UsuarioId, AccionControlada.ConfigurarTienda,
                     s.ElPosManda ? "Prendió «El POS manda en el catálogo»: los productos se editan aquí y el puente los escribe en eleventa"
                         : "Apagó «El POS manda en el catálogo»: los productos se vuelven a editar en eleventa");
