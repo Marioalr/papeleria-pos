@@ -28,18 +28,15 @@ $CodigoNormal = 'ABCDEFGHJKLMNPQR'
 function Argumento([string]$texto) { '"' + $texto + '"' }
 
 # El instalador sin preguntar, con sus respuestas como /CLAVE=valor y los secretos en las variables de entorno de su proceso (nunca en la
-# linea de ordenes). Devuelve su codigo de salida y su registro (/LOG). -Carpeta: su carpeta actual (la de la caja, como la abria una caja de
-# antes del arreglo del 2026-11-30); sin ella, la de este paso.
-function Instalar([string]$nombre, [string[]]$parametros = @(), [hashtable]$secretos = @{}, [string]$Carpeta = '') {
+# linea de ordenes). Devuelve su codigo de salida y su registro (/LOG).
+function Instalar([string]$nombre, [string[]]$parametros = @(), [hashtable]$secretos = @{}) {
     New-Item -ItemType Directory -Force -Path $RegistrosDelInstalador | Out-Null
     $registro = Join-Path $RegistrosDelInstalador "$nombre.log"
     $argumentos = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', (Argumento "/LOG=$registro")) + @($parametros | ForEach-Object { Argumento $_ })
     Write-Host ">>> $(Split-Path -Leaf $Instalador) $($argumentos -join ' ')" -ForegroundColor Cyan
     foreach ($clave in $secretos.Keys) { [Environment]::SetEnvironmentVariable($clave, $secretos[$clave], 'Process') }
     try {
-        $donde = @{}
-        if ($Carpeta) { $donde.WorkingDirectory = $Carpeta }
-        $proceso = Start-Process -FilePath $Instalador -ArgumentList $argumentos -Wait -PassThru @donde
+        $proceso = Start-Process -FilePath $Instalador -ArgumentList $argumentos -Wait -PassThru
     } finally {
         foreach ($clave in $secretos.Keys) { [Environment]::SetEnvironmentVariable($clave, $null, 'Process') }
     }

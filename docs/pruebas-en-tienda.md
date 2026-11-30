@@ -1644,8 +1644,7 @@ un rato tranquilo y, mientras, se cobra en el eleventa que sigue abierto en esa 
 - **Si dice que se regresó a la versión de antes:** la caja 2 quedó como estaba, con su base, y se sigue vendiendo. El arreglo
   no quedó: se trae `actualizar.log` (al final dice dónde está) para revisarlo entre semana.
 - **Si dice que se abrió la caja o que algo tiene abierta una carpeta del programa** y regresó a la de antes: no se perdió nada. Antes de
-  detener el servicio revisa la carpeta de la caja y, si está ocupada, espera hasta 30 s; el mensaje dice qué carpeta era y, si lo sabe,
-  qué programa la tiene. Cerrar
+  rendirse espera hasta 30 s a que se suelte, y el mensaje dice qué carpeta era y, si lo sabe, qué programa la tiene. Cerrar
   la caja, y las ventanas del Explorador, de Word o de PowerShell paradas en `C:\Program Files\PapeleriaPos`, y correr `actualizar.ps1` otra vez.
 - **Si dice que no pudo regresar solo:** no vender en la caja 2 (sí en eleventa) y avisar. Lo de antes está completo en la
   carpeta del respaldo que dice (`C:\ProgramData\PapeleriaPos\actualizaciones\<fecha>-<versión>`). Para regresarlo a mano,
@@ -1663,35 +1662,25 @@ un rato tranquilo y, mientras, se cobra en el eleventa que sigue abierto en esa 
 
 **Solo un fin de semana y con el dueño.** La primera vez que se usó en la tienda (2026-11-30, caja principal, de la 1.0.97 a la 1.0.101)
 el instalador regresó solo a la 1.0.97: «no se pudieron poner los programas nuevos (El proceso no puede obtener acceso al archivo…)». La
-caja abría el instalador con la carpeta de la caja como su carpeta actual, y mientras el instalador vivía Windows no dejaba cambiarle el
-nombre. Desde el arreglo:
+caja abría el instalador con la carpeta de la caja como su carpeta actual y Windows no dejaba cambiarle el nombre. Desde el arreglo, el
+instalador se abre en la carpeta donde se bajó y `actualizar.ps1` espera hasta 30 s a que se suelte la carpeta; si no, dice cuál es y
+qué hacer.
 
-- la caja abre el instalador en la carpeta donde lo bajó, y Word y Edge en la temporal;
-- el instalador abierto desde la carpeta del programa (por una caja de antes) avisa y no empieza: «Cierra la caja y abre el instalador
-  desde el Explorador de archivos»;
-- `actualizar.ps1` revisa que la carpeta de la caja se deje mover **antes** de detener el servicio (si está ocupada espera hasta 30 s); si
-  no, no cambia nada, y el instalador dice qué carpeta, qué programa la tiene (si lo sabe) y qué hacer.
-
-El arreglo está en la caja que abre el instalador. Una caja de antes (la 1.0.101, por ejemplo) lo vuelve a abrir mal. Por eso:
+El arreglo está en la caja que abre el instalador, no en el instalador que se baja: una caja de antes (la 1.0.101, por ejemplo) lo
+vuelve a abrir mal, y el instalador se queda con la carpeta todo el rato. Por eso:
 
 0. **La primera vez, desde el Explorador de archivos:** con la caja cerrada, correr el instalador de `main` posterior al arreglo
    (bajado de GitHub en esa PC o en una memoria USB). Termina con la versión nueva.
-1. **Antes del paso 0, a propósito, desde la caja de antes:** Configuración › Actualización con esa caja vieja. El instalador debe decir que
-   se abrió desde la caja, que no se cambió nada y que se abra desde el Explorador. Anota el texto. La caja vuelve a abrir igual.
-2. **Ya con la versión nueva, desde el POS:** Configuración › Actualización busca, baja el instalador de la siguiente versión y lo abre con
-   sus páginas. Revisa que digan lo de esta PC y sigue hasta «Instalar». La caja se cierra sola (con sus avisos si queda algo por mandar o
-   imprimir).
-   - **Sale bien si** termina con la versión nueva y vuelve a abrir la caja: Configuración › Acerca de dice la versión nueva y regresan
-     los tickets en espera.
-   - Abre `actualizar.log` de esa actualización (`C:\ProgramData\PapeleriaPos\actualizaciones\<fecha>-<versión>`) y anota si dice «esta
-     ocupada: se espera…» y cuánto tardó en seguir. Así se sabe si la caja tarda en soltar su carpeta al cerrarse.
-   - **Si no se actualiza:** no se perdió nada. La pantalla del instalador debe decir qué carpeta, qué programa la tiene (o que no se
-     sabe) y qué hacer: anótalo tal cual. Cierra lo que diga (Word, una ventana del Explorador o de PowerShell en esa carpeta) y vuelve a
-     correr el instalador **desde el Explorador de archivos** con la caja cerrada (el que bajó la caja está en `%TEMP%\PapeleriaPos-Prueba`:
-     se escribe así en la barra del Explorador). Se trae `actualizar.log` para revisarlo entre semana.
-3. **Con Word abierto:** la siguiente vez, antes de actualizar desde el POS, abre Word con «Juntar imágenes» (después del paso 0) y déjalo
-   abierto. Debe actualizar igual: Word ya no se queda con la carpeta de la caja.
-4. **Trámites:** en el panel de trámites, «Abrir en el navegador» debe seguir abriendo la página en Edge (ahora Edge se abre en la carpeta temporal).
+1. En la caja, Configuración › Actualización: busca, baja el instalador y lo abre con sus páginas. Revisa que digan lo de esta PC y
+   sigue hasta «Instalar». La caja se cierra sola (con sus avisos si queda algo por mandar o imprimir).
+2. **Sale bien si** termina con la versión nueva y vuelve a abrir la caja: Configuración › Acerca de dice la versión nueva y regresan
+   los tickets en espera.
+3. **Si regresa a la versión de antes:** no se perdió nada, como en la tienda el 30. Anota lo que dice la pantalla del instalador: al
+   final debe decir por qué no quedó, con la carpeta, el programa que la tiene (si lo sabe) y qué hacer. Cierra lo que diga (Word, una ventana del Explorador o de PowerShell en esa carpeta) y vuelve a
+   correr el instalador **desde el Explorador de archivos** con la caja cerrada (el que bajó la caja está en `%TEMP%\PapeleriaPos-Prueba`:
+   se escribe así en la barra del Explorador). Se trae `actualizar.log` para revisarlo entre semana.
+4. Con la siguiente versión, lo mismo pero con Word abierto desde «Juntar imágenes» (abierto después del paso 0): debe actualizar igual,
+   porque Word ya no se queda con la carpeta de la caja.
 
 ## Cargar los mínimos y los departamentos nuevos
 
