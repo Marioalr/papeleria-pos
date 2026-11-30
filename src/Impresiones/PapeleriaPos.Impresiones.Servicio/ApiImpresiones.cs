@@ -115,9 +115,11 @@ public static class ApiImpresiones
         api.MapPost("/impresiones/{id:guid}/papel", async (Guid id, SolicitudPapelImpresion s, PosDbContext db) =>
         {
             var registro = ImpresionesDelPos.Registro(db);
-            var papel = await new RegistroCatalogo(db).PapelAsync(s.VarianteId)
-                ?? throw new ArgumentException("Ese producto no es un papel del inventario (o ya no está activo).");
-            var trabajo = await registro.CambiarPapelAsync(id, papel);
+            // Sin producto: vuelve al papel de la Configuración (revisión del PR #258).
+            var trabajo = s.VarianteId == Guid.Empty
+                ? await registro.VolverAlPapelDeLaConfiguracionAsync(id)
+                : await registro.CambiarPapelAsync(id, await new RegistroCatalogo(db).PapelAsync(s.VarianteId)
+                    ?? throw new ArgumentException("Ese producto no es un papel del inventario (o ya no está activo)."));
             return PorCobrar(trabajo, await NombresAsync(db, [trabajo]), await VeCostoAsync(db, s.UsuarioId), await registro.CostosAsync(trabajo.SucursalId),
                 await ImpresionesDelPos.Impresora(db).NombresAsync(trabajo.SucursalId));
         });

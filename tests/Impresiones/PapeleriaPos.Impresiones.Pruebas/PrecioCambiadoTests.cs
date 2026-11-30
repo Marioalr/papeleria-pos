@@ -116,6 +116,15 @@ public sealed class PrecioCambiadoTests : IAsyncLifetime
         var ex = Assert.Throws<InvalidOperationException>(() => trabajo.CobrarSoloLoQueSalio(100));
         Assert.Equal(TrabajoImpresion.ConPrecioCambiado, ex.Message);
 
+        // Lo cotizado tampoco (revisión del PR #257: la prueba decía «lo cotizado» y no lo probaba).
+        var cotizada = new TrabajoImpresion
+        {
+            Tipo = TipoTrabajoImpresion.Impresion, Documento = "Cotizada.pdf", Pc = "", Cola = "", Tamano = "Carta", TipoPapel = "Normal",
+            Calidad = "Normal", DetalleJson = "{}", PrecioCentavos = 900, PrecioCotizadoCentavos = 800, PrecioImpresoCentavos = 900, CotizacionId = Guid.NewGuid(),
+        };
+        cotizada.CambiarPrecio(1000, Ana, Ahora, null);
+        Assert.Equal(TrabajoImpresion.ConPrecioCambiado, Assert.Throws<InvalidOperationException>(() => cotizada.CobrarLoCotizado(true)).Message);
+
         // Cobrada, ni se lee para cambiarla ni vuelve.
         trabajo.Cobrar(Guid.NewGuid(), Ahora);
         await db.SaveChangesAsync();
