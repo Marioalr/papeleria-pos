@@ -302,6 +302,9 @@ public sealed class QuienMandaEnElCatalogoTests(ServicioDePrueba servicio) : ICl
         finally
         {
             await ElPosMandaAsync(c.Sucursal, false);
+        }
+    }
+
     [Fact]
     public async Task Lo_prende_quien_configura_la_tienda_solo_en_el_piloto_y_con_el_puente_escribiendo()
     {

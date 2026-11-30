@@ -399,7 +399,7 @@ public static class SincronizacionEleventa
             // con ese nombre, como pide el aviso). Sus productos vuelven a la bandeja y el aviso se quita.
             foreach (var departamento in departamentos.Values.Where(d => !deptoDe.ContainsValue(d.Id)).ToList())
             {
-                if (e.Departamentos.Where(d => !deptoDe.ContainsKey(d.Id.ToString()) && Departamento.MismoNombre(d.Nombre, departamento.Nombre))
+                if (e.Departamentos.Where(d => d.Activo && !deptoDe.ContainsKey(d.Id.ToString()) && Departamento.MismoNombre(d.Nombre, departamento.Nombre))
                         .OrderBy(d => d.Id).FirstOrDefault() is not { } suyo)
                     continue;
                 deptoDe[suyo.Id.ToString()] = departamento.Id;

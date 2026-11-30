@@ -235,7 +235,7 @@ public sealed class LecturaConElPosMandandoTests : IAsyncDisposable
 
         Assert.Empty(await EnLaBandejaAsync(db));
         Assert.Equal(EstadoEnvioEleventa.Descartada, (await db.EnviosAEleventa.SingleAsync(e => e.VarianteId == goma.Id && e.Estado != EstadoEnvioEleventa.Enviada)).Estado);
-        // Se prende otra vez: la primera pasada, con todo.
-        Assert.Equal(2, await CatalogoParaEleventa.EncolarAsync(db, Ahora));
+        // Se prende otra vez: la primera pasada, con todo (los dos productos y los dos departamentos emparejados).
+        Assert.Equal(4, await CatalogoParaEleventa.EncolarAsync(db, Ahora));
     }
 }
