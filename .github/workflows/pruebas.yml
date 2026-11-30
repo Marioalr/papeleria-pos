@@ -59,7 +59,8 @@ jobs:
     # Con los trámites, la instalación desde cero y el instalador (2026-11-03), la suite en Windows pasa de 27 minutos: 30 ya no alcanzaban.
     # Con la mudanza (2026-11-13) pasa de 40: con 45 se cortó a la mitad de las pruebas, sin ninguna falla. Y según el runner, el paso
     # de las pruebas va de 28 a 50 minutos (corridas del 9 al 13 de noviembre): con 60 quedaba justa.
-    timeout-minutes: 75
+    # El 2026-11-30 el trabajo completo ya tarda de 69 a 73 minutos y con 75 se canceló dos veces sin ninguna falla.
+    timeout-minutes: 110
     steps:
       - uses: actions/checkout@v4
 
@@ -75,7 +76,8 @@ jobs:
     if: ${{ !cancelled() && needs.cambios.outputs.codigo != 'false' }}
     runs-on: ubuntu-latest
     # Con la mudanza (2026-11-13) tardó hasta 39 de sus 45 minutos, y después se sumó la prueba de punta a punta.
-    timeout-minutes: 60
+    # El 2026-11-30 llegó a 54 minutos.
+    timeout-minutes: 80
     steps:
       - uses: actions/checkout@v4
 
