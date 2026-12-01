@@ -12,7 +12,8 @@
     2. Revisa antes de tocar nada: que el servicio conteste, que la base no tenga el aviso de dañada, que el appsettings.json del
        programa no traiga ajustes propios de esta PC (esos van en C:\ProgramData\PapeleriaPos\servicio.json) y que haya espacio.
     3. Pide cerrar la caja (la venta que se está atendiendo se perdería) y espera a que se cierre; a la fuerza solo si se
-       confirma o con -Forzar.
+       confirma o con -Forzar. Después revisa que la carpeta de la caja se deje cambiar de nombre (si está ocupada, espera hasta
+       30 s): si no, termina sin cambiar nada y dice qué carpeta, quién la tiene (si se sabe) y qué hacer.
     4. Detiene el servicio con calma (90 s; si no, a la fuerza) y lo deja deshabilitado mientras cambia: así Windows no lo vuelve
        a arrancar a la mitad.
     5. Respalda en C:\ProgramData\PapeleriaPos\actualizaciones\<fecha>-<versión de antes>: la base (pos.db con su -wal, su -shm y
@@ -80,8 +81,19 @@ function Escribir([string]$texto = '', [string]$color = '') {
     if ($script:bitacora) { [IO.File]::AppendAllText($script:bitacora, $linea + "`r`n", $utf8) } else { $script:pendiente.Add($linea) }
 }
 
-# Sale sin haber cambiado nada (una revisión, o se canceló).
+# Sale sin haber cambiado nada (una revisión, o se canceló). Lo que dijo queda en actualizaciones\no-se-actualizo.log (el de la vez anterior
+# se reemplaza): la carpeta de la actualización aún no existe y el instalador enseña solo los últimos 3 renglones. En una PC sin nada de
+# Papelería POS no se crea nada.
 function Terminar([string]$porque, [int]$codigo = 1) {
+    if (-not $script:bitacora -and (Test-Path -LiteralPath $datos)) {
+        try {
+            New-Item -ItemType Directory -Force -Path $actualizaciones | Out-Null
+            $registro = Join-Path $actualizaciones 'no-se-actualizo.log'
+            [IO.File]::WriteAllLines($registro, $script:pendiente, $utf8)
+            $script:bitacora = $registro
+            Escribir "El registro: $registro."
+        } catch { }
+    }
     Escribir $porque 'Red'
     Escribir 'No se cambio nada.'
     exit $codigo

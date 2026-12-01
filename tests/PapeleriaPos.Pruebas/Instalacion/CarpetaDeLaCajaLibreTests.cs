@@ -62,6 +62,24 @@ public sealed class CarpetaDeLaCajaLibreTests
         Assert.Contains("Pos(Programa, Actual) = 1", asistente);
         Assert.Contains("GetCurrentDir", asistente);
         Assert.Contains("abre el instalador desde el Explorador de archivos", asistente);
+        // Dónde buscarlo, como se escribe en la barra del Explorador ({src} sería una ruta escondida de AppData), y que sea donde lo baja la caja.
+        Assert.Contains("%TEMP%\\PapeleriaPos-Prueba (escríbelo así en la barra del Explorador)", asistente);
+        Assert.Contains("Path.Combine(Path.GetTempPath(), \"PapeleriaPos-Prueba\")",
+            File.ReadAllText(Path.Combine(Raiz, "src", "PapeleriaPos.Caja", "EquipoPrueba.cs")));
+    }
+
+    [Fact]
+    public void Lo_que_corre_el_asistente_no_corre_en_la_carpeta_del_programa()
+    {
+        // Exec(programa, parámetros, carpeta, …): la carpeta es {tmp} o '' (en Inno, '' es la carpeta de Windows, no la del que lo abrió).
+        // Nunca la del programa: mientras algo corre ahí, actualizar.ps1 no le puede cambiar el nombre.
+        // Del texto tal cual: ContratoDelInstaladorTests.Codigo quita lo que va entre llaves, y con eso el '{tmp}'.
+        var asistente = ContratoDelInstaladorTests.Leer("instalacion", "papeleria-pos.iss");
+        var llamadas = Regex.Matches(asistente[asistente.IndexOf("[Code]", StringComparison.Ordinal)..], @"\bExec\((?:[^;]*?)\bSW_HIDE\b", RegexOptions.Singleline);
+        Assert.True(llamadas.Count >= 5, $"Solo se encontraron {llamadas.Count} Exec en el asistente");
+        ContratoDelInstaladorTests.Faltan(llamadas
+            .Where(m => !Regex.IsMatch(m.Value, @",\s*(?:ExpandConstant\('\{tmp\}'\)|'')\s*,\s*SW_HIDE$"))
+            .Select(m => m.Value.Split('\n')[0].Trim()));
     }
 
     [Fact]
@@ -100,6 +118,22 @@ public sealed class CarpetaDeLaCajaLibreTests
         Assert.Contains("Mover-Carpeta $carpeta $anterior", funcion);
         Assert.Contains("catch { Terminar \"No se puede poner la caja nueva: $(Mensaje $_).\" }", funcion);
         Assert.Contains("Mover-Carpeta $anterior $carpeta", funcion);
+    }
+
+    [Fact]
+    public void Si_no_cambio_nada_deja_su_registro_y_el_porque_al_final()
+    {
+        // La carpeta de la actualización (con su actualizar.log) aún no existe: lo que dijo va a actualizaciones\no-se-actualizo.log. Y el
+        // instalador enseña solo los últimos 3 renglones: el registro va antes del porqué.
+        var terminar = ContratoDelInstaladorTests.SinComentarios(
+            ContratoDelInstaladorTests.FuncionDelScript(ContratoDelInstaladorTests.Leer("instalacion", "actualizar.ps1"), "Terminar"));
+        Assert.Contains("Join-Path $actualizaciones 'no-se-actualizo.log'", terminar);
+        Assert.Contains("WriteAllLines($registro, $script:pendiente, $utf8)", terminar);
+        Assert.Contains("Test-Path -LiteralPath $datos", terminar);
+        var registro = terminar.IndexOf("Escribir \"El registro: $registro.\"", StringComparison.Ordinal);
+        Assert.True(registro >= 0, "Terminar no dice dónde quedó el registro");
+        Assert.True(registro < terminar.IndexOf("Escribir $porque 'Red'", StringComparison.Ordinal), "El registro va antes del porqué");
+        Assert.EndsWith("Escribir 'No se cambio nada.'", terminar[..terminar.IndexOf("exit $codigo", StringComparison.Ordinal)].TrimEnd());
     }
 
     [Fact]

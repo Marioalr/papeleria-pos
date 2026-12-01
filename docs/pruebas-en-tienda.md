@@ -1677,7 +1677,8 @@ El arreglo está en la caja que abre el instalador. Una caja de antes (la 1.0.10
 0. **La primera vez, desde el Explorador de archivos:** con la caja cerrada, correr el instalador de `main` posterior al arreglo
    (bajado de GitHub en esa PC o en una memoria USB). Termina con la versión nueva.
 1. **Antes del paso 0, a propósito, desde la caja de antes:** Configuración › Actualización con esa caja vieja. El instalador debe decir que
-   se abrió desde la caja, que no se cambió nada y que se abra desde el Explorador. Anota el texto. La caja vuelve a abrir igual.
+   se abrió desde la caja, que no se cambió nada y que se abra desde el Explorador. Anota el texto exacto. La caja se cierra sola al abrir
+   el instalador y nadie la vuelve a abrir: anota si quedó cerrada y **vuelve a abrir la caja a mano** antes de seguir.
 2. **Ya con la versión nueva, desde el POS:** Configuración › Actualización busca, baja el instalador de la siguiente versión y lo abre con
    sus páginas. Revisa que digan lo de esta PC y sigue hasta «Instalar». La caja se cierra sola (con sus avisos si queda algo por mandar o
    imprimir).
@@ -1688,10 +1689,28 @@ El arreglo está en la caja que abre el instalador. Una caja de antes (la 1.0.10
    - **Si no se actualiza:** no se perdió nada. La pantalla del instalador debe decir qué carpeta, qué programa la tiene (o que no se
      sabe) y qué hacer: anótalo tal cual. Cierra lo que diga (Word, una ventana del Explorador o de PowerShell en esa carpeta) y vuelve a
      correr el instalador **desde el Explorador de archivos** con la caja cerrada (el que bajó la caja está en `%TEMP%\PapeleriaPos-Prueba`:
-     se escribe así en la barra del Explorador). Se trae `actualizar.log` para revisarlo entre semana.
+     se escribe así en la barra del Explorador). Si no pasó de la revisión de la carpeta, el mensaje completo está en
+     `C:\ProgramData\PapeleriaPos\actualizaciones\no-se-actualizo.log`; si ya había empezado, en el `actualizar.log` de esa actualización.
+     Se trae el que sea para revisarlo entre semana.
 3. **Con Word abierto:** la siguiente vez, antes de actualizar desde el POS, abre Word con «Juntar imágenes» (después del paso 0) y déjalo
    abierto. Debe actualizar igual: Word ya no se queda con la carpeta de la caja.
 4. **Trámites:** en el panel de trámites, «Abrir en el navegador» debe seguir abriendo la página en Edge (ahora Edge se abre en la carpeta temporal).
+
+**Lo que falta (para después):**
+
+- Con la actualización en silencio (`/SILENT`, la que no enseña páginas), el aviso de «se abrió desde la caja» solo queda en el registro
+  del instalador: en la pantalla no se ve nada.
+- Si la revisión de la carpeta le cambia el nombre a la de la caja y después no la puede regresar, la siguiente corrida la recupera
+  (Limpiar-Restos). Pero en una «Otra caja» sin servicio, el instalador podría verla como no instalada y ponerla desde cero.
+- Solo se revisa la carpeta de la caja, no la del servicio.
+- Una carpeta actual escrita en nombre corto (8.3, `PROGRA~1`) no se reconoce como la del programa.
+- El límite de 10 s para saber quién tiene la carpeta no corta una sola lectura lenta de los módulos de un proceso.
+- Pruebas que faltan:
+  - el instalador con páginas abierto por una caja de antes, con el permiso de administrador;
+  - un error que no es de carpeta ocupada sale sin esperar;
+  - falla el segundo movimiento de `Reemplazar-Carpeta` (`.nuevo` a su lugar);
+  - falla el regreso en la revisión de la carpeta;
+  - el límite de 10 s.
 
 ## Cargar los mínimos y los departamentos nuevos
 

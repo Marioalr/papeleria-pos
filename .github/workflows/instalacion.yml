@@ -238,6 +238,9 @@ jobs:
           Que ($ensena -match 'No se cambio nada') 'y que no se cambio nada'
           Que (-not ($r.Texto -match 'Deteniendo el servicio')) 'no detuvo el servicio'
           Que ((Respaldos).Count -eq $respaldos) 'ni hizo respaldo'
+          $registro = Join-Path $Actualizaciones 'no-se-actualizo.log'
+          Que ((Test-Path -LiteralPath $registro) -and ((Get-Content -LiteralPath $registro -Raw) -match 'siguio ocupada 30 s')) 'lo que dijo quedo en no-se-actualizo.log'
+          Que ($ensena -match [regex]::Escape("El registro: $registro")) 'y la pantalla dice donde'
           Que ((Get-Service -Name PapeleriaPos).Status -eq 'Running' -and $null -ne (Esperar-Version '1.0.2' 10)) 'el servicio siguio contestando con la 1.0.2'
           Que (-not (Test-Path "$carpetaCaja.anterior") -and (Test-Path $ExeCaja)) 'la carpeta de la caja sigue en su lugar'
 
@@ -732,7 +735,7 @@ jobs:
         if: failure()
         run: |
           $actualizaciones = Join-Path $env:ProgramData 'PapeleriaPos\actualizaciones'
-          foreach ($registro in @(Get-ChildItem -LiteralPath $actualizaciones -Recurse -Filter 'actualizar.log' -ErrorAction SilentlyContinue)) {
+          foreach ($registro in @(Get-ChildItem -LiteralPath $actualizaciones -Recurse -Include 'actualizar.log', 'no-se-actualizo.log' -ErrorAction SilentlyContinue)) {
             Write-Host "===== $($registro.FullName)"
             Get-Content -LiteralPath $registro.FullName
           }

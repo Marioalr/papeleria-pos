@@ -3272,7 +3272,8 @@ begin
   if AbiertoDesdeLaCarpetaDelPrograma then
   begin
     Avisar('Este instalador se abrió desde la caja (o desde una ventana parada en la carpeta del programa), y así Windows no deja poner la '
-      + 'caja nueva. No se cambió nada. Cierra la caja y abre el instalador desde el Explorador de archivos: está en ' + ExpandConstant('{src}') + '.', mbError);
+      + 'caja nueva. No se cambió nada. Cierra la caja y abre el instalador desde el Explorador de archivos: el que bajó la caja está en '
+      + '%TEMP%\PapeleriaPos-Prueba (escríbelo así en la barra del Explorador).', mbError);
     Result := False;
     Exit;
   end;
