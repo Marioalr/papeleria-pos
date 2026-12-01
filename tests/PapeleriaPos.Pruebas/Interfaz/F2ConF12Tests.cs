@@ -69,6 +69,12 @@ public sealed class F2ConF12Tests(ServicioDePrueba servicio) : IClassFixture<Ser
         Assert.Contains(porCobrar, t => t.Id == vieja.Id);
         Assert.Contains(porCobrar, t => t.Id == nueva.Id);
 
+        // Ctrl+E es para las dos, como antes de F12 (con #273: solo si se eligieron aquí); Esc regresa.
+        await TeclaAsync(v, "Ctrl+E");
+        Assert.Contains("y 1 más", PantallaSinNavegador.Limpio((await v.Pantalla.EsperarElementoAsync("imp-precio-titulo")).Texto));
+        await v.Pantalla.TeclaAsync("imp-precio-valor", "Escape");
+        await v.Pantalla.EsperarElementoAsync(tarjetaVieja);
+
         // Enter ya las agrega, las dos.
         await v.Pantalla.TeclaAsync(tarjetaVieja, "Enter");
         await v.Pantalla.EsperarAsync(t => !t.Contains("elegidas ·"), "F2 cerrado");

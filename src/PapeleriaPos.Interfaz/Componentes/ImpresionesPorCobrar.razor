@@ -758,6 +758,8 @@ else
             _elegidos.UnionWith(volver.Elegidas);
             _elegidosControlPrint.UnionWith(volver.ElegidasControlPrint);
             _buscar = volver.Buscar;
+            // Lo que regresa se eligió aquí (no venía del ticket): Ctrl+E es para el lote, como antes de F12 (#273).
+            _eligioConEspacio = volver.Elegidas.Count + volver.ElegidasControlPrint.Count > 0;
         }
         foreach (var t in TicketControlPrint)
             _vistasControlPrint[t.Id] = t;
