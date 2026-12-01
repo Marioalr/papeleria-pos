@@ -79,7 +79,10 @@ public static class IdentidadDeLaInstalacion
     public static async Task<Guid?> EpocaAsync(PosDbContext db, CancellationToken ct = default) =>
         await db.Instalacion.AsNoTracking().Select(i => (Guid?)i.Epoca).SingleOrDefaultAsync(ct);
 
-    /// <summary>Otra época, al restaurar un respaldo (no al mudar la base de PC). Sin la fila, nada. Quien llama guarda.</summary>
+    /// <summary>
+    /// Otra época, al restaurar un respaldo (no al mudar la base de PC). Sin la fila, nada. Quien llama guarda. La subida completa al
+    /// central también cambia la época (<see cref="BandejaDelCentral.EmpezarSubidaCompletaAsync"/>).
+    /// </summary>
     public static async Task NuevaEpocaAsync(PosDbContext db, CancellationToken ct = default)
     {
         if (await db.Instalacion.SingleOrDefaultAsync(ct) is { } fila)

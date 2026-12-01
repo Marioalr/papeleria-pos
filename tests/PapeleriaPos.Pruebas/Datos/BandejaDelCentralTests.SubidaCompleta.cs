@@ -229,4 +229,64 @@ public partial class BandejaDelCentralTests
             ArchivosDePrueba.BorrarBase(ruta);
         }
     }
+
+    /// <summary>
+    /// Si lo que se aplica del central confirma la transacción, la fila del eco se habría confirmado con ella: se quita igual y truena
+    /// (revisión del #296).
+    /// </summary>
+    [Fact]
+    public async Task Si_lo_que_se_aplica_confirma_la_transaccion_la_fila_del_eco_no_se_queda()
+    {
+        await EncenderLaAsync();
+        await using (var db = _base.Contexto())
+        {
+            // La de quien llama (con una propia, confirmarla dos veces ya truena sola).
+            await using var deQuienLlama = await db.Database.BeginTransactionAsync();
+            await Assert.ThrowsAsync<InvalidOperationException>(() => BandejaDelCentral.SinMarcarAsync(db, async () =>
+            {
+                db.Marcas.Add(new Marca { Nombre = "Del central" });
+                await db.SaveChangesAsync();
+                await deQuienLlama.CommitAsync();
+            }));
+        }
+        await using (var db = _base.Contexto())
+        {
+            Assert.False(await db.Secuencias.AnyAsync(s => s.Nombre == SinMarcar));
+            db.Marcas.Add(new Marca { Nombre = "De la tienda" });
+            await db.SaveChangesAsync();
+        }
+        Assert.Single(await MarcasAsync());
+    }
+
+    /// <summary>Una fila del eco que se quedó confirmada la quita EncenderAsync, y como nada se marcaba, pide subir todo.</summary>
+    [Fact]
+    public async Task Encenderla_quita_la_fila_del_eco_que_se_quedo_y_olvida_la_subida_completa()
+    {
+        await ConSucursalAsync();
+        await EncenderLaAsync();
+        await SubirTodoAsync();
+        await using (var db = _base.Contexto())
+            await db.Database.ExecuteSqlRawAsync($"INSERT INTO \"Secuencias\" (\"Nombre\", \"Valor\") VALUES ('{SinMarcar}', 0)");
+
+        await EncenderLaAsync();
+
+        await using (var db = _base.Contexto())
+            Assert.False(await db.Secuencias.AnyAsync(s => s.Nombre == SinMarcar));
+        Assert.Equal(QueSeEnvia.SubirTodo, (await QueSeEnviaAsync()).Que);
+    }
+
+    /// <summary>Empezar la subida completa no guarda lo que el contexto tenga pendiente (revisión del #296).</summary>
+    [Fact]
+    public async Task Empezar_la_subida_completa_no_guarda_lo_pendiente_del_contexto()
+    {
+        await ConSucursalAsync();
+        await EncenderLaAsync();
+        await using (var db = _base.Contexto())
+        {
+            db.Marcas.Add(new Marca { Nombre = "Pendiente" });
+            await BandejaDelCentral.EmpezarSubidaCompletaAsync(db);
+        }
+        await using (var db = _base.Contexto())
+            Assert.False(await db.Marcas.AnyAsync(m => m.Nombre == "Pendiente"));
+    }
 }

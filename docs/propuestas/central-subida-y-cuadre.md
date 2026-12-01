@@ -76,7 +76,7 @@ columna; si la fila ya no existe, sube «se borró». El central la pone o la qu
   del spool o el nombre). El agente de la tienda (1.0.101) todavía manda el mensaje: el servidor lo quita al registrarla, y
   lo ya guardado se limpia una vez (`NotaDelAgente`), dejando lo que el servidor agregó después.
 - **El canario** (`CanarioDelDocumentoTests` y el de Control Print) pasa unas impresiones con un nombre corto que no se
-  repite por todo lo que les puede pasar y lo busca en cada columna TEXT que sube. Hoy no prueba las tarjetas del
+  repite (siete letras ASCII: System.Text.Json escapa lo demás en los JSON que suben) por todo lo que les puede pasar y lo busca en cada columna TEXT que sube. Hoy no prueba las tarjetas del
   contador (no llevan el nombre de ningún documento) ni un escalón de precio por hojas (no existe todavía).
 - **El número del día y su día** (paso 3b, revisión del PR #286): cada impresión guarda su número (`NumeroDelDia`) y el
   día del contador que se lo dio (`DiaDelNumero`); el central lee los dos y no recalcula el día de la hora. Son tres
@@ -151,6 +151,23 @@ arrancar a partir del modelo, después de migrar.
 
 ### 4. El envío
 
+**Para el paso 5** (revisión del #296), con lo que ya dejó la bandeja (`QueSeEnviaAsync`, `EmpezarSubidaCompletaAsync`,
+`ConfirmadoAsync` y `SinMarcarAsync`):
+
+- **Medir `EmpezarSubidaCompletaAsync`** sobre una copia de la base real: cuánto tarda, cuánto crece el WAL y cuánto esperan las
+  cajas (`busy_timeout` es de 5 s). Si pasa de 2 o 3 s, hacerla antes de que Kestrel escuche, o por tabla en transacciones
+  separadas.
+- **No empezarla dos veces:** un candado contra llamarla con otra subida completa en camino.
+- **Leer la cabecera (la época) en la misma lectura que el lote,** para que un lote no salga con la época de otro.
+- **No enviar con una restauración pendiente.**
+- **Las réplicas apartadas:** un límite o un aviso en el central, y un Warning en la tienda al empezar una subida completa
+  (cada una aparta una réplica).
+- **Con solo algunos disparadores faltando,** `EncenderAsync` los repone sin olvidar la subida completa: decidir si eso basta o
+  también es un hueco.
+- **Medir el `WHEN NOT EXISTS` de los disparadores** en el simulador de cajas, con lo demás del paso 3.
+- **Pruebas que faltan:** una subida completa cortada a la mitad, un `PrepararAsync` real con una migración pendiente y los
+  disparadores puestos, y `SinMarcarAsync` con una transacción de quien llama.
+
 Un trabajador en el servicio de la principal, calcado del que manda a eleventa:
 
 1. Toma lo pendiente en orden de número de cambio, por lotes (unas 500 filas, comprimidas).
@@ -168,6 +185,8 @@ Se despierta al haber algo nuevo; con internet, una venta está en el central en
 **Época.** Cada base lleva un identificador de época. Si la tienda restaura un respaldo viejo, sus números de cambio
 retroceden: el central lo nota (le llega un número menor al que ya confirmó), aparta la réplica que tenía y la tienda
 sube todo otra vez con época nueva. Nada se mezcla ni se pisa en silencio. Mudar la base a otra PC conserva la época.
+La época también cambia en cada subida completa (revisión del #287): la primera vez que se enciende la bandeja y cada vez
+que estuvo apagada. Así el central aparta la réplica de antes y no se queda con filas que se borraron sin marcarse.
 
 **Versiones distintas.** El central se actualiza primero. Si una tienda llega con una estructura más nueva que la del
 central, el central contesta «todavía no» y la tienda guarda lo suyo hasta que el central se actualice; no se pierde
@@ -210,7 +229,7 @@ El cuadre es también la red de seguridad de los disparadores: lo que se les esc
   fuera de los respaldos) y el central guarda solo su huella. La llave nunca va a un archivo de texto, a la línea de
   órdenes ni a un registro.
 - Cada petición lleva la llave; el central solo deja a cada sucursal escribir en su réplica.
-- **La época cambia una sola vez por restauración** (visto al revisar el paso 1): si el último paso de restaurar falla y se
+- **La época cambia una sola vez por restauración** (visto al revisar el paso 1; también cambia en cada subida completa): si el último paso de restaurar falla y se
   repite al arrancar, no debe salir otra época, porque cada época nueva es apartar la réplica y subir todo. Y si una base
   tiene sucursal pero no identidad, la tienda no sube: primero se fija.
 - **Sin confianza local en el central.** En modo central no existe el paso sin llave desde la misma PC, ni la página de

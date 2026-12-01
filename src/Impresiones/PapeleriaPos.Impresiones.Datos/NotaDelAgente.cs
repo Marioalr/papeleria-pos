@@ -9,8 +9,8 @@ namespace PapeleriaPos.Impresiones.Datos;
 /// la manda un agente de ahora, con un texto fijo. Va al registrar lo que manda el agente y una vez sobre lo ya guardado.
 /// <para>
 /// En lo guardado, la parte del agente va al principio y después, separadas por un espacio, las que agrega el servidor (el póster, la
-/// impresora, el papel cambiado en F2, las de las tarjetas del contador): esas se quedan. El mensaje termina donde empieza la primera
-/// de ellas, o al final.
+/// impresora, el papel cambiado en F2, las de las tarjetas del contador): esas se quedan, si llegan completas hasta el final. Si no, no
+/// se queda nada más que el texto fijo.
 /// </para>
 /// </summary>
 public static partial class NotaDelAgente
@@ -20,8 +20,21 @@ public static partial class NotaDelAgente
 
     private const string NoSeLeyo = "No se pudo leer el contenido";
 
-    /// <summary>Lo que el servidor agrega a la nota del agente: donde empieza lo primero de esto, terminó el mensaje.</summary>
-    [GeneratedRegex(@" (?:Póster |La caja dijo que salió de la impresora |Papel cambiado en F2 |La impresora ya contó sus caras |Se pasaron de la |Con \d+ caras? más que contó )")]
+    /// <summary>
+    /// Lo que el servidor agrega a la nota del agente, cada frase completa como la escribe (revisión del #296): el póster, la impresora que
+    /// no existe o está de baja, el papel cambiado en F2, la tarjeta del contador que ya la contó y las de «Copias o celular». Lo que sigue
+    /// al mensaje se queda solo si es una o varias de estas, completas y hasta el final: un documento que se llame «… Póster final.pdf»
+    /// dentro del mensaje no se confunde con la nota del póster.
+    /// </summary>
+    private const string Frase =
+        @"Póster [^:]+: cada página sale en \d+ hojas\."
+        + @"|La caja dijo que salió de la impresora \d+(?: \([^)]*\))?, que (?:está dada de baja|no existe en la sucursal): se anotó en la \d+ \([^)]*\)\."
+        + @"|Papel cambiado en F2 \(antes: .*?\)\."
+        + @"|La impresora ya contó sus caras en «Copias o celular» de las \d{2}:\d{2}, que ya no está por cobrar: revisa que no se cobre dos veces\."
+        + @"|Se pasaron de la .+? a la .+? \(tarjeta «Copias o celular» de las \d{2}:\d{2}\)\."
+        + @"|Con \d+ caras? más que contó la impresora \(tarjeta «Copias o celular» de las \d{2}:\d{2}\)\.";
+
+    [GeneratedRegex(@"\A(?:" + Frase + @")(?: (?:" + Frase + @"))*\z", RegexOptions.Singleline)]
     private static partial Regex LoQueAgregaElServidor();
 
     /// <summary>La nota sin el mensaje de la excepción que mandaba un agente de antes; las de ahora y las demás, igual.</summary>
@@ -37,8 +50,11 @@ public static partial class NotaDelAgente
             (fijo, desde) = (NoSeLeyo + ".", NoSeLeyo.Length + 2);
         else
             return nota;
-        var resto = LoQueAgregaElServidor().Match(nota, desde) is { Success: true } r ? nota[r.Index..] : "";
-        return fijo + resto;
+        // Lo de después del mensaje: desde el primer espacio tras el que todo lo que sigue son frases completas del servidor; si no hay, nada.
+        for (var i = nota.IndexOf(' ', desde); i >= 0; i = nota.IndexOf(' ', i + 1))
+            if (LoQueAgregaElServidor().IsMatch(nota.AsSpan(i + 1)))
+                return fijo + nota[i..];
+        return fijo;
     }
 
     /// <summary>Si la nota trae el mensaje de un agente de antes (para buscar lo guardado).</summary>

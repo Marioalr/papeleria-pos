@@ -172,8 +172,12 @@ public sealed class CanarioDelDocumentoTests(ServicioConVariasImpresoras servici
     }
 }
 
-/// <summary>Un nombre corto que no se repite: «Ñ» y tres letras que no salen en un Guid ni en un número.</summary>
+/// <summary>
+/// Un nombre corto que no se repite: siete letras de la G a la Z, que no salen en un Guid ni en un número. Solo ASCII (revisión del
+/// #296): System.Text.Json escapa lo demás (una «Ñ» queda como \u00D1), y el canario no se encontraría en DetalleJson y los otros JSON
+/// que suben.
+/// </summary>
 internal static class Canario
 {
-    public static string Nuevo() => "Ñ" + string.Concat(Enumerable.Range(0, 3).Select(_ => (char)('G' + Random.Shared.Next(20))));
+    public static string Nuevo() => string.Concat(Enumerable.Range(0, 7).Select(_ => (char)('G' + Random.Shared.Next(20))));
 }

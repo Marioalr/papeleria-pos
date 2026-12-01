@@ -15,15 +15,16 @@ public class EstaInstalacion
     public Guid SucursalId { get; set; }
 
     /// <summary>
-    /// Cambia al restaurar un respaldo (sus cambios regresan en el tiempo): el central ve una época nueva y no mezcla lo de antes con
-    /// lo de ahora. Mudar la base a otra PC la conserva.
+    /// Cambia al restaurar un respaldo (sus cambios regresan en el tiempo) y en cada subida completa al central (lo que no se marcó
+    /// mientras la bandeja estaba apagada; revisión del #287): el central ve una época nueva, aparta la réplica de la anterior y no
+    /// mezcla lo de antes con lo de ahora. Mudar la base a otra PC la conserva.
     /// </summary>
     public Guid Epoca { get; set; } = Guid.NewGuid();
 
     /// <summary>Desde cuándo va esta época.</summary>
     public DateTime EpocaDesdeUtc { get; set; }
 
-    /// <summary>Empieza otra época (al restaurar un respaldo).</summary>
+    /// <summary>Empieza otra época (al restaurar un respaldo; la subida completa la cambia con SQL, sin pasar por aquí).</summary>
     public void NuevaEpoca(DateTime ahoraUtc)
     {
         Epoca = Guid.NewGuid();

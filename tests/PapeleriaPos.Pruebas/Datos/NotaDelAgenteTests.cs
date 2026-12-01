@@ -26,6 +26,14 @@ public sealed class NotaDelAgenteTests : IAsyncLifetime
         "Página 3 estimada: no se pudo medir. Póster 2x2: cada página sale en 4 hojas.")]
     [InlineData("No se pudo leer el contenido: " + Spool + " Papel cambiado en F2 (antes: Carta · Bond). Con 2 caras más que contó la impresora (tarjeta «Copias o celular» de las 10:00).",
         "No se pudo leer el contenido. Papel cambiado en F2 (antes: Carta · Bond). Con 2 caras más que contó la impresora (tarjeta «Copias o celular» de las 10:00).")]
+    // Un mensaje con un documento que se llama como lo que agrega el servidor: de eso no se queda nada (revisión del #296).
+    [InlineData(@"Página 3 estimada: Could not find file 'C:\spool\Tesis Póster final.pdf'.", "Página 3 estimada: no se pudo medir.")]
+    [InlineData(@"No se pudo leer el contenido: Access to 'C:\spool\Papel cambiado en F2 (antes: nada).pdf' is denied.", "No se pudo leer el contenido.")]
+    [InlineData(@"No se pudo leer el contenido: Access to 'C:\spool\Papel cambiado en F2 (antes: nada).pdf' is denied. Póster 2x2: cada página sale en 4 hojas.",
+        "No se pudo leer el contenido. Póster 2x2: cada página sale en 4 hojas.")]
+    [InlineData("Página 1 estimada: Mi Póster 2x2: cada página sale en 4 hojas. de la tienda.pdf", "Página 1 estimada: no se pudo medir.")]
+    [InlineData("Página 1 estimada: x La caja dijo que salió de la impresora 7, que no existe en la sucursal: se anotó en la 1 (WF-6590).",
+        "Página 1 estimada: no se pudo medir. La caja dijo que salió de la impresora 7, que no existe en la sucursal: se anotó en la 1 (WF-6590).")]
     // Las de un agente de ahora y las demás, igual.
     [InlineData("Página 3 estimada: no se pudo medir (IOException).", "Página 3 estimada: no se pudo medir (IOException).")]
     [InlineData("No se pudo leer el contenido (IOException).", "No se pudo leer el contenido (IOException).")]
