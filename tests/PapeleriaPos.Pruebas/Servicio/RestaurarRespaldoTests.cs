@@ -388,11 +388,44 @@ public sealed class RestaurarRespaldoTests
         Assert.Null(alArrancar.Ultima!.Fallo);
         await using var db = new PosDbContext(BaseDeDatos.Opciones($"Data Source={p.Ruta};Pooling=False"));
         Assert.Null(await BaseDeDatos.PrepararAsync(db));
+        // La migración le puso una; al terminar de restaurar, otra.
+        var deLaMigracion = await IdentidadDeLaInstalacion.EpocaAsync(db);
+        Assert.NotNull(deLaMigracion);
         Assert.True(await alArrancar.DespuesDeMigrarAsync(db));
 
         var fila = await db.Instalacion.AsNoTracking().SingleAsync();
         Assert.Equal(sucursal, fila.SucursalId);
+        Assert.NotEqual(deLaMigracion, fila.Epoca);
+        Assert.Equal(4, fila.Epoca.Version);
         Assert.Equal(sucursal, (await db.Bitacora.AsNoTracking().SingleAsync(b => b.Detalle.StartsWith("Restauró el respaldo"))).SucursalId);
+    }
+
+    /// <summary>
+    /// El respaldo no tiene la sucursal de quien lo pidió (se dio de alta después): se anota en la de esta instalación, con la época nueva
+    /// en el mismo guardado. Antes no quedaba renglón, y sin él la época se habría vuelto a cambiar en cada arranque.
+    /// </summary>
+    [Fact]
+    public async Task Sin_la_sucursal_de_quien_lo_pidio_se_anota_en_la_de_esta_instalacion()
+    {
+        await using var p = await PrincipalQueSeRestaura.CrearAsync();
+        var (dueno, caja, sucursal) = await QuienAsync(p);
+        Guid epoca;
+        await using (var db = p.Servicio.Base())
+            epoca = (await IdentidadDeLaInstalacion.EpocaAsync(db))!.Value;
+        ArchivosDePrueba.SoltarBase(p.Ruta);
+        var archivo = p.Respaldar(Hace(30), "z-0930");
+        var deOtra = Guid.NewGuid();
+
+        Restauracion(p).Pedir(archivo, dueno, caja, deOtra, reinicioAutomatico: true);
+        var alArrancar = Restauracion(p);
+        alArrancar.SiSePidio();
+        await using var base_ = new PosDbContext(BaseDeDatos.Opciones($"Data Source={p.Ruta};Pooling=False"));
+        await BaseDeDatos.PrepararAsync(base_);
+        Assert.True(await alArrancar.DespuesDeMigrarAsync(base_));
+
+        var anotada = await base_.Bitacora.AsNoTracking().SingleAsync(b => b.Detalle.StartsWith("Restauró el respaldo"));
+        Assert.Equal((sucursal, dueno), (anotada.SucursalId, anotada.UsuarioId!.Value));
+        Assert.NotEqual(epoca, await IdentidadDeLaInstalacion.EpocaAsync(base_));
     }
 
     [Fact]

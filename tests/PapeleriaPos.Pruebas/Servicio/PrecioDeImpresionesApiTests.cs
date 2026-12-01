@@ -130,6 +130,17 @@ public sealed class PrecioDeImpresionesApiTests(ServicioConVariasImpresoras serv
         Assert.Equal(2, enElReporte.Count);
         Assert.All(enElReporte, c => Assert.Equal((dueno.Nombre, "todo en $50"), (c.Cambio, c.Nota)));
         Assert.Equal(5000 - antes, enElReporte.Sum(c => c.DiferenciaCentavos));
+
+        // Y en el Excel, en su hoja (revisión del PR #257: la prueba decía «el Excel» y solo revisaba el reporte).
+        var excel = await http.GetAsync($"api/cajas/{caja.Id}/reportes/impresiones/excel?usuarioId={dueno.UsuarioId}");
+        Assert.True(excel.IsSuccessStatusCode, await excel.Content.ReadAsStringAsync());
+        using var libro = new ClosedXML.Excel.XLWorkbook(new MemoryStream(await excel.Content.ReadAsByteArrayAsync()));
+        var renglones = libro.Worksheet(PapeleriaPos.Servicio.Excel.ExcelDeImpresiones.HojaPreciosCambiados).Table("TablaPreciosCambiados").DataRange.Rows()
+            .Where(r => r.Field("Documento").GetString().StartsWith("Lote ", StringComparison.Ordinal) && r.Field("Nota").GetString() == "todo en $50")
+            .ToList();
+        Assert.Equal(2, renglones.Count);
+        Assert.All(renglones, r => Assert.Equal(dueno.Nombre, r.Field("Lo cambió").GetString()));
+        Assert.Equal((5000 - antes) / 100m, renglones.Sum(r => r.Field("Diferencia").GetValue<decimal>()));
     }
 
     private static async Task<List<ImpresionPorCobrarDto>> PorCobrarAsync(HttpClient http, CajaDto caja, SesionDto quien) =>

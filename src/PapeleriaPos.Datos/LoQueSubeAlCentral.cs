@@ -253,7 +253,7 @@ public static class LoQueSubeAlCentral
             "Cobro", "CobroUtc", "Cola", "Color", "Copias", "CostoCentavos", "CostoOtrosCentavos", "CostoPapelCentavos",
             "CostoTintaCentavos", "CotizacionId", "DetalleJson", "Duplex", "EnviadoUtc", "Estado", "Hojas", "ImpresoUtc", "ImpresoraId",
             "MarcoId", "MargenPorcentaje", "Medido", "MotivoNoVendida", "Nota", "NotaDelPrecio", "NotaNoVendida", "NumeroDelDia",
-            "Paginas", "Pc", "PrecioAntesDelCambioCentavos", "PrecioCambiadoPorId", "PrecioCambiadoUtc", "PrecioCentavos",
+            "Paginas", "PapelCostoHojaCentavos", "PapelPrecioHojaCentavos", "PapelProducto", "PapelVarianteId", "Pc", "PrecioAntesDelCambioCentavos", "PrecioCambiadoPorId", "PrecioCambiadoUtc", "PrecioCentavos",
             "PrecioCompletoCentavos", "PrecioCotizadoCentavos", "PrecioImpresoCentavos", "PrecioSinServicioCentavos", "ServicioId",
             "SpoolId", "SucursalId", "Tamano", "TintaC", "TintaK", "TintaM", "TintaY", "Tipo", "TipoPapel", "UsuarioWindows", "VentaId"],
         [typeof(Traspaso)] = ["Id", "Archivo", "CerradoUtc", "CerroId", "CreadoUtc", "Estado", "Huella", "MarcadoUtc", "MarcoId",

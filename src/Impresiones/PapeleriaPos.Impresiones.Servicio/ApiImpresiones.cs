@@ -111,10 +111,15 @@ public static class ApiImpresiones
         // vendida»; el costo de lo que regresa, solo con el permiso.
         api.MapGet("/sucursales/{sucursalId:guid}/impresiones/papeles", (Guid sucursalId, PosDbContext db) =>
             ImpresionesDelPos.Registro(db).PapelesAsync(sucursalId));
+        // El papel es uno del inventario (2026-11-30): de los departamentos de papel, o cualquiera si todavía no hay.
         api.MapPost("/impresiones/{id:guid}/papel", async (Guid id, SolicitudPapelImpresion s, PosDbContext db) =>
         {
             var registro = ImpresionesDelPos.Registro(db);
-            var trabajo = await registro.CambiarPapelAsync(id, s);
+            // Sin producto: vuelve al papel de la Configuración (revisión del PR #258).
+            var trabajo = s.VarianteId == Guid.Empty
+                ? await registro.VolverAlPapelDeLaConfiguracionAsync(id)
+                : await registro.CambiarPapelAsync(id, await new RegistroCatalogo(db).PapelAsync(s.VarianteId)
+                    ?? throw new ArgumentException("Ese producto no es un papel del inventario (o ya no está activo)."));
             return PorCobrar(trabajo, await NombresAsync(db, [trabajo]), await VeCostoAsync(db, s.UsuarioId), await registro.CostosAsync(trabajo.SucursalId),
                 await ImpresionesDelPos.Impresora(db).NombresAsync(trabajo.SucursalId));
         });
@@ -579,7 +584,8 @@ public static class ApiImpresiones
             veCosto ? RegistroImpresiones.Costo(t) : null, t.Tipo, t.CarasContadas, RegistroImpresiones.PrecioSoloLoQueSalio(t, costos),
             t.PrecioCompletoCentavos, impresoras(t.ImpresoraId), t.Estado, t.Medido, t.Copias, t.CarasColor, t.TipoPapel, t.Duplex,
             t.Miniatura is not null, TarjetasDelContador.Dto(t), t.PrecioCotizadoCentavos, t.PrecioImpresoCentavos, t.CobraLoCotizado,
-            servicios?.Invoke(t), null, t.Hojas, ApiPrecioDeImpresiones.Dto(t, nombres), t.NumeroDelDia);
+            servicios?.Invoke(t), null, t.Hojas, ApiPrecioDeImpresiones.Dto(t, nombres), t.NumeroDelDia, t.PapelProducto,
+            t.PapelVarianteId);
 
     /// <summary>
     /// Cuántas faltan por cobrar y la firma de cada lista, sin las listas. Las firmas cambian también con las marcas de los tickets del

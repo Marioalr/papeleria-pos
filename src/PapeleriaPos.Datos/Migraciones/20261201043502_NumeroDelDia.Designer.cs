@@ -11,7 +11,7 @@ using PapeleriaPos.Datos;
 namespace PapeleriaPos.Datos.Migraciones
 {
     [DbContext(typeof(PosDbContext))]
-    [Migration("20261130200421_NumeroDelDia")]
+    [Migration("20261201043502_NumeroDelDia")]
     partial class NumeroDelDia
     {
         /// <inheritdoc />
@@ -712,6 +712,18 @@ namespace PapeleriaPos.Datos.Migraciones
 
                     b.Property<int>("Paginas")
                         .HasColumnType("INTEGER");
+
+                    b.Property<long?>("PapelCostoHojaCentavos")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long?>("PapelPrecioHojaCentavos")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("PapelProducto")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid?>("PapelVarianteId")
+                        .HasColumnType("TEXT");
 
                     b.Property<string>("Pc")
                         .IsRequired()

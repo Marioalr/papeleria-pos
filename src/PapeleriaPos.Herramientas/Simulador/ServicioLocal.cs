@@ -247,7 +247,7 @@ public static class BaseDePrueba
         salida.WriteLine($"Copiando el catálogo hasta {catalogoPor} veces…");
         await using (var db = new PosDbContext(BaseDeDatos.Opciones($"Data Source={ruta};Pooling=False")))
         {
-            await BaseDeDatos.PrepararAsync(db, ct);
+            await BaseDeLasHerramientas.PrepararAsync(db, salida, ct);
             await MultiplicarCatalogoAsync(db, catalogoPor, ct);
         }
         return $"{descripcion}, con el catálogo copiado {catalogoPor} veces (del tamaño del de la tienda, sin existencias ni ventas en las copias)";
@@ -279,12 +279,12 @@ public static class BaseDePrueba
         var cierre = new DateTimeOffset(HoraMexico.AUtc(opciones.UltimoDia.ToDateTime(new TimeOnly(22, 0))));
         await using (var db = new PosDbContext(BaseDeDatos.Opciones($"Data Source={ruta};Pooling=False")) { Reloj = new RelojFijo(cierre) })
         {
-            await BaseDeDatos.PrepararAsync(db, ct);
+            await BaseDeLasHerramientas.PrepararAsync(db, salida, ct);
             await GuardadoLote.GuardarAsync(datos, db, ct);
         }
         await using (var db = new PosDbContext(BaseDeDatos.Opciones($"Data Source={ruta};Pooling=False")))
         {
-            await BaseDeDatos.PrepararAsync(db, ct);
+            await BaseDeLasHerramientas.PrepararAsync(db, salida, ct);
             await PreparacionPrueba.PrepararAsync(db, Path.Combine(carpeta, "ejemplos"), ct);
         }
         return $"la papelería ficticia de un año (semilla {opciones.Semilla}), con la caja, los usuarios y los clientes de la prueba";

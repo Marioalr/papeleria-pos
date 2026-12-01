@@ -79,11 +79,16 @@ public static class CostCalculator
         int nup = poster > 1 ? 1 : Math.Max(1, s.PagesPerSheet);
         int logical = analysis.Pages.Count;
         int sidesPerCopy = poster > 1 ? logical * poster : (logical + nup - 1) / nup;
-        int sheetsPerCopy = s.Duplex ? (sidesPerCopy + 1) / 2 : sidesPerCopy;
+        // Con póster, a una cara aunque diga doble cara (revisión del PR #264): cada hoja es un pedazo del cartel. Cobrar la mitad del papel sería
+        // perder; si en la tienda sale a dos caras, se ve en «pruebas en tienda».
+        int sheetsPerCopy = s.Duplex && poster == 1 ? (sidesPerCopy + 1) / 2 : sidesPerCopy;
         int sides = sidesPerCopy * copies, sheets = sheetsPerCopy * copies;
 
         var size = Classify(s.MediaWidthMm, s.MediaHeightMm);
         var media = cfg.MediaFor(s.MediaType);
+        // La tinta es la del tipo de papel con que se mandó (el del driver): con ese la puso la impresora. El papel por omisión solo cambia lo
+        // que se cobra de papel, nunca la tinta (el dueño, 2026-11-30: «se debe tomar la tinta medida»).
+        var deLaTinta = media;
         // El papel por omisión (2026-11-29): sin papel, con uno que no se conoce o con uno que no está en la lista, se cobra con ese.
         if (cfg.DefaultPaperRow is { } porOmision)
         {
@@ -94,7 +99,7 @@ public static class CostCalculator
                 (size, media) = (porOmision.Size, cfg.MediaOfGroup(porOmision.Group) ?? media);
             }
         }
-        double factor = cfg.QualityFactor(s.Quality) * media.InkFactor * cfg.CleaningFactor;
+        double factor = cfg.QualityFactor(s.Quality) * deLaTinta.InkFactor * cfg.CleaningFactor;
 
         // Tinta en in² cubiertas: cobertura × área; con N páginas por hoja cada página se reduce 1/N; con póster, cada una de sus hojas lleva
         // la cobertura de la página (la imagen crece a la hoja).

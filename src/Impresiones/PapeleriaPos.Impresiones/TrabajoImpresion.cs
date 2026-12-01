@@ -47,7 +47,7 @@ public static class TextosDelPrecio
     public const string ContadorSinPrecio = "Una tarjeta «Copias o celular» cambia mientras la impresora cuenta: pártela antes de cambiarle el precio.";
 
     /// <summary>Con autorización, el motivo es obligatorio (el dueño, 2026-11-29); para quien puede, nunca.</summary>
-    public const string FaltaElMotivo = "Escribe el motivo: lo lee quien autoriza.";
+    public const string FaltaElMotivo = "Escribe el motivo del cambio de precio.";
 }
 
 public enum MotivoNoVendida
@@ -182,6 +182,28 @@ public class TrabajoImpresion
 
     // El precio cambiado a mano (2026-11-29, docs/propuestas/cambiar-precio-de-una-impresion.md): Ctrl+E en F2, con «Cambiar un precio en la
     // venta». <see cref="PrecioCentavos"/> es el nuevo; aquí queda el de antes, quién y cuándo.
+
+    // El papel del inventario en que salió (2026-11-30, P en F2): <see cref="TipoPapel"/> sigue siendo el del driver, con el que se midió la
+    // tinta; este es el papel que de verdad se usó, el que se cobra y el que baja del inventario al cobrar.
+
+    /// <summary>El producto del inventario del papel que se usó (su variante, por hoja); vacío: el del papel de la Configuración.</summary>
+    public Guid? PapelVarianteId { get; set; }
+
+    /// <summary>El nombre de ese producto como se eligió.</summary>
+    public string? PapelProducto { get; set; }
+
+    /// <summary>
+    /// Lo que pagaba el cliente por hoja de ese papel y lo que costaba la hoja al elegirlo: con ellos se vuelve a poner cuando una tarjeta del
+    /// contador o de copias se rehace (crece, se encoge o se le restan copias; revisión del PR #258).
+    /// </summary>
+    public long? PapelPrecioHojaCentavos { get; set; }
+
+    public long? PapelCostoHojaCentavos { get; set; }
+
+    /// <summary>El papel del inventario que se eligió, con lo de entonces; vacío si es el de la Configuración.</summary>
+    public PapelDelInventario? PapelElegido => PapelVarianteId is { } id && PapelPrecioHojaCentavos is { } precio
+        ? new PapelDelInventario(id, PapelProducto ?? "", precio, PapelCostoHojaCentavos)
+        : null;
 
     /// <summary>El precio que tenía antes del cambio (el calculado, el cotizado o el de solo lo que salió); vacío si no se cambió.</summary>
     public long? PrecioAntesDelCambioCentavos { get; set; }
@@ -453,3 +475,9 @@ public class LecturaImpresora
         return hojas;
     }
 }
+
+/// <summary>
+/// Un papel del inventario para una impresión (2026-11-30, P en F2): su variante (por hoja), su nombre, lo que paga el cliente por hoja (su
+/// precio de menudeo) y lo que cuesta la hoja (su último costo; vacío si no se sabe).
+/// </summary>
+public sealed record PapelDelInventario(Guid VarianteId, string Nombre, long PrecioHojaCentavos, long? CostoHojaCentavos);

@@ -247,7 +247,9 @@ Revisada la lista vieja contra el código de hoy:
 2. **Linux:** carpeta de datos, publicación ARM en el flujo, arranque en modo central vacío. La suite ya corre en Linux.
 3. **La bandeja:** `PorSubir`, los disparadores y la clasificación de tablas, apagada. Medir su costo con el simulador.
 4. **El central recibe:** `central.db`, enlace de sucursal, réplica, aplicador, cuarentena, época y versiones.
-5. **La tienda manda:** el trabajador de subida y la tarjeta «Central» en Configuración.
+5. **La tienda manda:** el trabajador de subida y la tarjeta «Central» en Configuración. No sube mientras exista el pedido de
+   restauración (`pos.db.restaurar`, `RestauracionDeRespaldos.Pedido`): si al restaurar no se pudo guardar su renglón de la
+   bitácora, la base sigue con la época del respaldo hasta el siguiente arranque, que la cambia (revisión del PR #268).
 6. **El cuadre** y la resubida de lo que no coincida.
 7. **El simulador con central:** dos sucursales simuladas y las [fallas a provocar](../prueba-sucursales-linux.md#fallas-a-provocar)
    (central apagado, tienda sin internet un día, corte a media subida, reenvío repetido, respaldo viejo restaurado).
