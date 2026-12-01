@@ -139,7 +139,10 @@ public sealed class ContratoDeSubidaTests
 
         // Un JSON cortado dentro de un gzip sano.
         var json = await ContratoDeSubida.DescomprimirAsync(new MemoryStream(cuerpo));
-        Assert.Throws<LoteIlegible>(() => ContratoDeSubida.LeerLote(json[..(json.Length - 10)]));
+        // Con un motivo fijo: lo que dijo el lector de JSON (que puede traer pedazos del lote) va dentro, para el registro.
+        var ilegible = Assert.Throws<LoteIlegible>(() => ContratoDeSubida.LeerLote(json[..(json.Length - 10)]));
+        Assert.Equal("El lote no es un JSON del contrato.", ilegible.Message);
+        Assert.IsAssignableFrom<JsonException>(ilegible.InnerException);
     }
 
     [Fact]
@@ -154,6 +157,11 @@ public sealed class ContratoDeSubidaTests
 
         Assert.Equal(new CabeceraDelLote(2, Sucursal, Epoca, "29991231000000_DelFuturo", 10, 20), cabecera);
         Assert.Throws<LoteIlegible>(() => ContratoDeSubida.LeerLote(json));
+        // Una estructura que no es el Id de una migración (muy larga, con saltos de línea) no se lee ni para la cuarentena.
+        Assert.Throws<LoteInvalido>(() => ContratoDeSubida.LeerCabecera(Encoding.UTF8.GetBytes(
+            $"{{\"protocolo\":1,\"sucursal\":\"{Sucursal}\",\"epoca\":\"{Epoca}\",\"estructura\":\"{new string('9', 5000)}\",\"desde\":0,\"hasta\":0}}")));
+        Assert.Throws<LoteInvalido>(() => ContratoDeSubida.LeerCabecera(Encoding.UTF8.GetBytes(
+            $"{{\"protocolo\":1,\"sucursal\":\"{Sucursal}\",\"epoca\":\"{Epoca}\",\"estructura\":\"20261201043502_A\\nB\",\"desde\":0,\"hasta\":0}}")));
         // Sin cabecera, nada.
         Assert.Throws<LoteIlegible>(() => ContratoDeSubida.LeerCabecera("{\"protocolo\":1,\"desde\":0,\"hasta\":0}"u8.ToArray()));
         Assert.Throws<LoteIlegible>(() => ContratoDeSubida.LeerCabecera("[]"u8.ToArray()));
@@ -166,7 +174,17 @@ public sealed class ContratoDeSubidaTests
         { "vacío", Lote(desde: 4, hasta: 4) },
         { "dos veces", Lote([new TablaDelLote("Marcas", ["Id"], []), new TablaDelLote("Marcas", ["Id"], [])]) },
         { "dos veces", Lote([new TablaDelLote("Marcas", ["Id", "Id"], [])]) },
-        { "sin nombre", Lote([new TablaDelLote("Marcas", ["Id", " "], [])]) },
+        { "forma del contrato", Lote([new TablaDelLote("Marcas", ["Id", " "], [])]) },
+        // Nombres con comillas, SQL o saltos de línea, y muy largos: no se buscan ni se repiten en ningún mensaje.
+        { "forma del contrato", Lote([new TablaDelLote("Marcas\"; DROP TABLE \"Ventas", ["Id"], [])]) },
+        { "forma del contrato", Lote([new TablaDelLote("Marcas", ["Id", "Nombre\" = 'x' --"], [])]) },
+        { "forma del contrato", Lote([new TablaDelLote("Marcas\nOtra", ["Id"], [])]) },
+        { "forma del contrato", Lote([new TablaDelLote(new string('M', 129), ["Id"], [])]) },
+        { "forma del contrato", Lote(borrados: [new BorradoDelLote("Marcas'", [ValorDeFila.Texto("A")])]) },
+        { "lo más son 200", Lote([new TablaDelLote("Marcas", [.. Enumerable.Range(0, 201).Select(i => $"C{i}")], [])]) },
+        { "lo más son 200", Lote([.. Enumerable.Range(0, 201).Select(i => new TablaDelLote($"T{i}", ["Id"], []))]) },
+        { "Id de una migración", Lote() with { Estructura = "Migración cualquiera" } },
+        { "Id de una migración", Lote() with { Estructura = "20261201043502_" + new string('A', 200) } },
         { "un valor por columna", Lote([new TablaDelLote("Marcas", ["Id", "Nombre"], [[ValorDeFila.Texto("A")]])]) },
         { "llave completa", Lote(borrados: [new BorradoDelLote("Marcas", [])]) },
         { "llave completa", Lote(borrados: [new BorradoDelLote("Existencias", [ValorDeFila.Texto("A"), ValorDeFila.Nulo])]) },
