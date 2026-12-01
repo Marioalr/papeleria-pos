@@ -47,6 +47,29 @@ namespace PapeleriaPos.Datos.Migraciones
                     b.ToTable("Borrados", (string)null);
                 });
 
+            modelBuilder.Entity("PapeleriaPos.Datos.PorSubir", b =>
+                {
+                    b.Property<long>("Cambio")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasAnnotation("Sqlite:Autoincrement", true);
+
+                    b.Property<string>("Llave")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Tabla")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Cambio");
+
+                    b.HasIndex("Tabla", "Llave")
+                        .IsUnique();
+
+                    b.ToTable("PorSubir", (string)null);
+                });
+
             modelBuilder.Entity("PapeleriaPos.Datos.Secuencia", b =>
                 {
                     b.Property<string>("Nombre")
