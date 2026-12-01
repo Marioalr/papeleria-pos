@@ -102,7 +102,8 @@ public sealed class RegistroImpresiones(DbContext db, IPosParaImpresiones pos)
                 $"Impresora que no se usa\nLa {caja.Nombre} manda trabajos de la impresora {numero}, que no existe en la sucursal o está dada de baja: se "
                 + $"anotan en la {impresora.Numero} ({impresora.Nombre}). Revisa «ColasImpresion» en su caja.json.",
                 $"impresora:no-existe:{caja.Id:N}:{numero}");
-        var costo = CostCalculator.Calculate(Analisis(t), await impresoras.CostosAsync(impresora, costos, ct));
+        var deLaImpresora = await impresoras.CostosAsync(impresora, costos, ct);
+        var costo = CostCalculator.Calculate(Analisis(t), deLaImpresora);
         var tramite = t.Tramite;
         var incluido = tramite is { CopiasExtra: false };
 
@@ -114,7 +115,7 @@ public sealed class RegistroImpresiones(DbContext db, IPosParaImpresiones pos)
             ImpresoUtc = t.ImpresoUtc, EnviadoUtc = t.EnviadoUtc, Estado = t.Estado, Tipo = TipoTrabajoImpresion.Impresion,
             Paginas = costo.LogicalPages, Copias = costo.Copies, Caras = costo.Sides, CarasColor = costo.ColorSides, Hojas = costo.Sheets,
             Color = t.Ajustes.Color, Duplex = t.Ajustes.Duplex, Tamano = costo.PaperSize.ToString(), TipoPapel = costo.MediaName,
-            Calidad = t.Ajustes.Calidad, Medido = t.Medido, Nota = Juntar(Juntar(t.Nota, NotaDelPoster(t.Ajustes)), nota),
+            Calidad = t.Ajustes.Calidad, Medido = t.Medido, Nota = Juntar(Juntar(Juntar(t.Nota, NotaDelPoster(t.Ajustes)), NotaDelMinimoPorHoja(costo, deLaImpresora)), nota),
             Miniatura = tramite is null && !TrabajoDeTramite.SeLlamaComoUnTramite(t.Documento) && t.MiniaturaBase64 is { Length: > 0 } m
                 ? Convert.FromBase64String(m) : null,
             CostoTintaCentavos = Centavos(costo.InkCost), CostoPapelCentavos = Centavos(costo.PaperCost),
@@ -136,6 +137,12 @@ public sealed class RegistroImpresiones(DbContext db, IPosParaImpresiones pos)
     /// <summary>Con póster (2026-11-30), que se vea en F2 por qué son más hojas.</summary>
     public static string? NotaDelPoster(AjustesTrabajoDto a) =>
         DevModeDelDriver.NombreDelPoster(a.HojasDelPoster) is { } poster ? $"Póster {poster}: cada página sale en {a.HojasDelPoster} hojas." : null;
+
+    /// <summary>Con el mínimo de hojas (2026-11-30), que F2 diga por qué cuesta eso: «Mínimo por hoja: 3 × $2.00».</summary>
+    public static string? NotaDelMinimoPorHoja(CostBreakdown costo, CostSettings cfg) =>
+        costo.MinimumPerSheet
+            ? $"Mínimo por hoja: {costo.Sheets} × ${cfg.MinimumPrice.ToString("#,##0.00", System.Globalization.CultureInfo.InvariantCulture)}."
+            : null;
 
     private static string? Juntar(string? a, string? b) => string.IsNullOrWhiteSpace(a) ? b : string.IsNullOrWhiteSpace(b) ? a : $"{a} {b}";
 
@@ -240,13 +247,8 @@ public sealed class RegistroImpresiones(DbContext db, IPosParaImpresiones pos)
         // Nunca baja (2026-11-30): el cobro mínimo vale para todo trabajo.
         if (precio < cfg.MinimumPrice)
             precio = cfg.MinimumPrice;
-        // El mínimo de hojas (2026-11-30), con las hojas que salieron (en dúplex, dos caras por hoja). Su tope: el precio del trabajo completo
-        // llevado a ese mínimo de hojas (revisión de #283: sin él, 12 hojas a $7 de las que salieron 9 casi no bajaban).
-        var hojas = Math.Max(1, t.Hojas);
-        var conElMinimo = hojas > cfg.MinimumSheets && cfg.MinimumSheets > 0
-            ? Math.Ceiling(t.PrecioCentavos * (decimal)cfg.MinimumSheets / hojas) / 100m
-            : t.PrecioCentavos / 100m;
-        precio = Math.Max(precio, cfg.MinimumForSheets(t.Duplex ? (contadas + 1) / 2 : contadas, conElMinimo));
+        // El mínimo de hojas (2026-11-30), con las hojas que salieron: en dúplex, dos caras por hoja.
+        precio = Math.Max(precio, cfg.MinimumForSheets(t.Duplex ? (contadas + 1) / 2 : contadas));
         return Math.Min(Centavos(precio), t.PrecioCentavos);
     }
 

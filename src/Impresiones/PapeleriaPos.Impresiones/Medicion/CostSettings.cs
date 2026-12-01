@@ -34,15 +34,11 @@ public sealed class CostSettings
     public int MinimumSheets { get; set; }
 
     /// <summary>
-    /// Lo mínimo que se cobra por <paramref name="sheets"/> hojas con <see cref="MinimumSheets"/>; 0 si no aplica. Con tope (el dueño,
-    /// 2026-11-30: imprimir menos nunca cuesta más): nunca más de <paramref name="priceWithMinimumSheets"/>, lo que costaría el mismo trabajo con
-    /// <see cref="MinimumSheets"/> hojas, para que imprimir menos nunca cueste más. Sin el tope, con $2 y 10: 9 hojas $18 y 10 hojas $6,
-    /// y hasta 32 hojas salían más baratas que 9.
+    /// Lo mínimo que se cobra por <paramref name="sheets"/> hojas con <see cref="MinimumSheets"/>; 0 si no aplica. Como lo dijo el dueño, sin
+    /// tope: el salto en <see cref="MinimumSheets"/> (con $2 y 10, 9 hojas por lo menos $18 y 10 hojas lo de siempre) está por decidir
+    /// (2026-11-30: la regla tal cual, con tope, o sin umbral).
     /// </summary>
-    public decimal MinimumForSheets(int sheets, decimal priceWithMinimumSheets) =>
-        MinimumSheets <= 0 || sheets <= 0 || sheets >= MinimumSheets || priceWithMinimumSheets <= 0
-            ? 0
-            : Math.Min(MinimumPrice * sheets, priceWithMinimumSheets);
+    public decimal MinimumForSheets(int sheets) => MinimumSheets > 0 && sheets > 0 && sheets < MinimumSheets ? MinimumPrice * sheets : 0;
 
     /// <summary>Escalado automático del margen (mayoreo).</summary>
     public ScalingMode Scaling { get; set; } = ScalingMode.ByJobCost;

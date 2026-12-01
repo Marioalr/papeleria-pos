@@ -173,6 +173,28 @@ public sealed class CostosImpresionApiTests(ServicioDePrueba servicio) : IClassF
         Assert.Equal((long)Math.Round(esperado * 100, MidpointRounding.AwayFromZero), cobrado.GetProperty("precioCentavos").GetInt64());
     }
 
+    /// <summary>
+    /// El mínimo de hojas (2026-11-30) por la API: se guarda, y una caja de antes, que no manda el campo (vacío en el JSON), no lo borra.
+    /// </summary>
+    [Fact]
+    public async Task El_minimo_de_hojas_se_guarda_y_una_caja_de_antes_no_lo_borra()
+    {
+        var (http, caja, dueno, _, _) = await AbrirAsync();
+        var antes = (await Leer<EstadoCostosImpresionDto>(await http.GetAsync($"{Ruta(caja)}?usuarioId={dueno.UsuarioId}"))).Costos;
+        var con10 = await http.PutAsJsonAsync(Ruta(caja), new SolicitudCostosImpresion(dueno.UsuarioId, antes with { MinimoDeHojas = 10 }));
+        Assert.True(con10.IsSuccessStatusCode, await con10.Content.ReadAsStringAsync());
+        Assert.Equal(10, (await Leer<EstadoCostosImpresionDto>(await http.GetAsync($"{Ruta(caja)}?usuarioId={dueno.UsuarioId}"))).Costos.MinimoDeHojas);
+
+        // Como la manda una caja de antes: sin «minimoDeHojas».
+        var json = System.Text.Json.Nodes.JsonNode.Parse(JsonSerializer.Serialize(
+            new SolicitudCostosImpresion(dueno.UsuarioId, antes with { CobroMinimo = 3 }), new JsonSerializerOptions(JsonSerializerDefaults.Web)))!;
+        json["costos"]!.AsObject().Remove("minimoDeHojas");
+        var deAntes = await http.PutAsync(Ruta(caja), new StringContent(json.ToJsonString(), System.Text.Encoding.UTF8, "application/json"));
+        Assert.True(deAntes.IsSuccessStatusCode, await deAntes.Content.ReadAsStringAsync());
+        var despues = (await Leer<EstadoCostosImpresionDto>(await http.GetAsync($"{Ruta(caja)}?usuarioId={dueno.UsuarioId}"))).Costos;
+        Assert.Equal((3m, 10), (despues.CobroMinimo, despues.MinimoDeHojas));
+    }
+
     [Fact]
     public async Task Lo_que_no_sirve_se_dice_y_no_se_guarda()
     {

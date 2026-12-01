@@ -979,24 +979,21 @@ Sin documentos, notas ni nombres de clientes: los trabajos van por su número y 
 El dueño (2026-11-30): «si pongo 10 hojas, siempre que se impriman menos de 10 hojas, sin importar que tengan una milésima de tinta,
 cobrará 2 × las hojas impresas». Se escribe en Configuración › Impresoras, junto al cobro mínimo (de 0 a 500; 0, sin él, como llega).
 
-- Con menos hojas que el mínimo, el precio es **por lo menos** el cobro mínimo por cada hoja impresa. Si por la tinta sale más, lo de
-  siempre: nunca baja.
-- **Su tope** (decidido por el dueño el 2026-11-30: imprimir menos nunca cuesta más): nunca más de lo que costaría el mismo trabajo con
-  el mínimo de hojas (el más chico que llega a ellas con sus páginas repetidas: en dúplex, 19 páginas para 10 hojas). Sin el tope, con $2
-  y 10, 9 hojas costaban $18 y 10 hojas $6, y hasta 32 hojas salían más baratas que 9: quien lo notara imprimiría una hoja en blanco de
-  más. El precio especial lleva el suyo: el especial del mismo trabajo con el mínimo de hojas.
-- **Pendiente con el dueño** (barrido del 2026-11-30): con el mínimo, el mismo documento puede salir más caro en dúplex que en simple
-  (5 páginas: $4 en 5 hojas, $6 en 3 hojas), porque el piso es por hoja y el tope del dúplex es su trabajo de 10 hojas.
-- Son **hojas**, no caras: en dúplex, dos caras por hoja; con póster, las hojas del póster. Una hoja en dúplex con «solo a lo de una
-  cara» ahora lleva el mínimo (antes, con dos caras, no).
+- Con menos hojas que el mínimo, el precio es **por lo menos** el cobro mínimo por cada hoja impresa (5 hojas en simple, $10; 3 hojas en
+  dúplex, $6). Si por la tinta sale más, lo de siempre: nunca baja.
+- **Por decidir con el dueño: el salto en el mínimo de hojas.** Con $2 y 10, 9 hojas cuestan por lo menos $18 y 10 hojas lo de siempre
+  (quizá $6). Las opciones: (1) la regla tal cual, con su salto en N; (2) un tope: nunca más de lo que costaría el mismo trabajo con N
+  hojas (casi anula el mínimo, y el mismo documento sale más caro en dúplex que en simple); (3) sin umbral: el cobro mínimo por hoja
+  siempre. Mientras decide, la regla tal cual.
+- Son **hojas**, no caras: en dúplex, dos caras por hoja; con póster, las hojas del póster; con 2 por hoja, las hojas que salen.
 - Va al registrar, al cotizar, en las tarjetas del contador, en el precio especial con mínimo y en «solo lo que salió» (con las hojas que
-  salieron; su tope, el trabajo completo llevado al mínimo de hojas).
+  salieron, y nunca más que el trabajo completo).
+- **F2 dice por qué cuesta eso:** la tarjeta trae «Mínimo por hoja: 3 × $2.00.», como la del póster.
 - **Lo que ya está por cobrar y lo cotizado antes** se vuelven a calcular con el de hoy cuando se recalculan: conviene prenderlo con la
   lista de por cobrar limpia.
 - **Con Control Print configurado**, sus costos reemplazan todos los de la sucursal: el mínimo de hojas se borra y no se puede
   cambiar (como el resto de los costos). En la tienda ya no hay Control Print.
-- Pendientes con el dueño: si las tarjetas «Copias o celular» lo llevan, y una nota en F2 y en el ticket («Mínimo por hoja: 3 × $2.00»),
-  como la del póster.
+- Pendiente con el dueño: si las tarjetas «Copias o celular» lo llevan.
 
 ## El precio nunca baja al crecer el trabajo
 
@@ -1009,5 +1006,6 @@ cada modo del margen) encontró dos escalones que ya estaban, y se quitan sin qu
   tramo baja el margen de todo el trabajo. El tramo se queda, pero el precio no baja de lo que cobra el trabajo más grande del tramo
   de antes.
 - Lo ya registrado o cobrado no cambia: la regla vale para lo que se calcula de aquí en adelante.
-- `PrecioNuncaBajaTests` lo revisa con cada modo, los dos alcances del mínimo, con y sin el mínimo de hojas, y el precio especial.
+- `PrecioNuncaBajaTests` lo revisa con cada modo, los dos alcances del mínimo y el precio especial, sin el mínimo de hojas (su salto
+  está por decidir, arriba).
 

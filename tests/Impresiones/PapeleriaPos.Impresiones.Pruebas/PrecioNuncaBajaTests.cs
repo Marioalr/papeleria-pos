@@ -6,7 +6,8 @@ namespace PapeleriaPos.Impresiones.Pruebas;
 /// La regla del dueño (2026-11-30): el precio de una impresión nunca baja al crecer el trabajo. El barrido de ese día encontró dos escalones
 /// que ya estaban: con el cobro mínimo «solo a lo de una cara», 1 página $2 y 2 páginas $1; y por tramos del costo del trabajo, 24 páginas
 /// de mucha tinta $196 y 25 páginas $184. De 1 a 40 páginas, con poca, media y mucha tinta, en simple y dúplex, con cada modo del margen,
-/// los dos alcances del mínimo, con y sin el mínimo de hojas, con el papel en $0 y a $0.20; y el precio especial.
+/// los dos alcances del mínimo, con el papel en $0 y a $0.20; y el precio especial. Sin el mínimo de hojas: su salto en N hojas está por
+/// decidir con el dueño (la regla tal cual, con tope, o sin umbral).
 /// </summary>
 public sealed class PrecioNuncaBajaTests
 {
@@ -30,7 +31,7 @@ public sealed class PrecioNuncaBajaTests
         var escalones = new List<string>();
         foreach (var papel in new[] { 0m, 0.20m })
             foreach (var alcance in new[] { MinimumScope.SinglePage, MinimumScope.AllJobs })
-                foreach (var minimoDeHojas in new[] { 0, 10 })
+                foreach (var minimoDeHojas in new[] { 0 })
                 {
                     var cfg = new CostSettings { Scaling = modo, MinimumApplies = alcance, MinimumSheets = minimoDeHojas };
                     foreach (var p in cfg.Papers)

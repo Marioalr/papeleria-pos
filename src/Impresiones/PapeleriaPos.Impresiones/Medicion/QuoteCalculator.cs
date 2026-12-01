@@ -74,18 +74,6 @@ public static class QuoteCalculator
     }
 
     /// <summary>
-    /// El precio especial del mismo trabajo con el mínimo de hojas, el tope del mínimo por hoja del especial (barrido del 2026-11-30: con su
-    /// precio calculado de tope, 9 hojas especiales costaban más que 10). Vacío si el mínimo de hojas no aplica.
-    /// </summary>
-    static decimal? SpecialWithMinimumSheets(JobAnalysis analysis, CostBreakdown cost, CostSettings cfg)
-    {
-        if (cfg.MinimumSheets <= 0 || cost.Sheets <= 0 || cost.Sheets >= cfg.MinimumSheets)
-            return null;
-        var n = CostCalculator.WithMinimumSheets(analysis, cfg, cost.Sheets);
-        return CostCalculator.SpecialPrice(n.Total, n.PaperCost, n.Sides, n.Price, cfg, n.PaperMarginPercent);
-    }
-
-    /// <summary>
     /// Cotiza un documento medido, con el mismo cálculo que una impresión (<see cref="CostCalculator.Calculate"/>). <paramref name="measured"/>
     /// es la cobertura de cada página del documento (fracción de la página). Al imprimir, el programa (Acrobat, Edge, Chrome) ajusta cada
     /// página al área imprimible de la hoja («Ajustar», girándola si va acostada): la tinta de la página es su cobertura por el área que ocupa
@@ -104,8 +92,7 @@ public static class QuoteCalculator
         var analysis = new JobAnalysis(settings, coverage, AnalysisLevel.Measured, null, null, TimeSpan.Zero);
         var cost = CostCalculator.Calculate(analysis, cfg);
         var perPage = PageCosts.Compute(cost, settings, coverage);
-        decimal special = CostCalculator.SpecialPrice(cost.Total, cost.PaperCost, cost.Sides, cost.Price, cfg, cost.PaperMarginPercent, cost.Sheets,
-            SpecialWithMinimumSheets(analysis, cost, cfg));
+        decimal special = CostCalculator.SpecialPrice(cost.Total, cost.PaperCost, cost.Sides, cost.Price, cfg, cost.PaperMarginPercent, cost.Sheets);
         // El costo de la tinta es proporcional a la cobertura: sin la corrección es el mismo dividido entre ella.
         return new QuoteResult(settings, pages, cost, perPage, special) { UncorrectedInkCost = cost.InkCost / (decimal)factor };
     }
