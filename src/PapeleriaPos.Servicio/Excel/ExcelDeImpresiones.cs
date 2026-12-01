@@ -118,6 +118,7 @@ internal static class ExcelDeImpresiones
         [
             new("Fecha y hora", f => f.FechaLocal, FormatoCelda.FechaYHora, 17),
             new("Documento", f => f.Documento, Ancho: 36),
+            new("Impresión del día", f => f.NumeroDelDia, FormatoCelda.Entero, 10),
             new("PC", f => f.Pc, Ancho: 14),
             new("Impresora", f => f.Impresora, Ancho: 16),
             new("Atendió", f => f.Atendio, Ancho: 18),
@@ -222,6 +223,7 @@ internal static class ExcelDeImpresiones
         [
             new("Fecha y hora", c => c.FechaLocal, FormatoCelda.FechaYHora, 17),
             new("Documento", c => c.Documento, Ancho: 36),
+            new("Impresión del día", c => c.NumeroDelDia, FormatoCelda.Entero, 10),
             new("PC", c => c.Pc, Ancho: 14),
             new("Atendió", c => c.Atendio, Ancho: 18),
             new("Lo cambió", c => c.Cambio, Ancho: 18),
@@ -246,6 +248,7 @@ internal static class ExcelDeImpresiones
             new("Fecha y hora", t => t.FechaLocal, FormatoCelda.FechaYHora, 17),
             new("Tipo", t => TextosDeImpresionesPorPeriodo.Tipo(t.Tipo), Ancho: 18),
             new("Documento", t => t.Documento, Ancho: 36),
+            new("Impresión del día", t => t.NumeroDelDia, FormatoCelda.Entero, 10),
             new("PC", t => t.Pc, Ancho: 14),
             new("Impresora", t => t.Impresora, Ancho: 16),
             new("Atendió", t => t.Atendio, Ancho: 18),

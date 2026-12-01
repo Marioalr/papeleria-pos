@@ -395,17 +395,22 @@ public sealed record DiferenciaCurvasDto(
 /// la depreciación, los tipos de papel…) se queda como está.
 /// </summary>
 /// <param name="MargenUnico">El de <see cref="MargenDeImpresiones.Unico"/>, en porcentaje: precio = costo × (1 + margen).</param>
-/// <param name="MinimoATodos">El cobro mínimo vale para todo trabajo; si no, solo para los de una cara.</param>
+/// <param name="MinimoATodos">Sin efecto desde el #283 (el cobro mínimo vale para todo trabajo); ya no está en la Configuración.</param>
 /// <param name="RedondeoA">El precio se redondea hacia arriba a este múltiplo (1: pesos cerrados); 0, al centavo.</param>
 /// <param name="MargenPapel">
 /// El margen propio del papel, en porcentaje (el papel suele llevar menos que la tinta); vacío, el mismo margen que lo demás
 /// (revisión del 2026-10-31: se usaba al calcular, pero no se veía).
 /// </param>
 /// <param name="Curvas">Las curvas del margen (2026-11-08); vacías al pedir un cambio (una caja de antes), se quedan como están.</param>
+/// <param name="MinimoDePaginas">
+/// Con menos páginas (caras impresas), ninguna página debajo del cobro mínimo (2026-11-30; por páginas desde el 2026-12-01); 0, sin él. Vacío al pedir un cambio (una caja de
+/// antes): se queda como está.
+/// </param>
 public sealed record CostosImpresionDto(
     IReadOnlyList<CartuchoCostoDto> Cartuchos, IReadOnlyList<PapelCostoDto> Papeles, decimal CajaMantenimiento, MargenDeImpresiones Margen,
     decimal MargenUnico, IReadOnlyList<TramoMargenDto> TramosPorTrabajo, IReadOnlyList<TramoMargenDto> TramosPorHoja, decimal CobroMinimo,
-    bool MinimoATodos, decimal RedondeoA, decimal? MargenPapel = null, CurvasMargenDto? Curvas = null, PapelPorOmisionDto? PapelPorOmision = null);
+    bool MinimoATodos, decimal RedondeoA, decimal? MargenPapel = null, CurvasMargenDto? Curvas = null, PapelPorOmisionDto? PapelPorOmision = null,
+    int? MinimoDePaginas = null);
 
 /// <summary>
 /// El papel por omisión (2026-11-29): un renglón de los papeles (su tamaño y su grupo). Con él se cobra lo que no dice su papel o trae uno que no
@@ -636,7 +641,7 @@ public sealed record NoVendidasPorMotivoDto(MotivoNoVendida Motivo, int Cuantas,
 /// <param name="SoloLoQueSalio">Se decidió cobrar solo lo que salió (su precio ya es ese).</param>
 public sealed record HojasQueFaltaronDto(
     Guid Id, DateTime FechaLocal, string Documento, string Pc, string? Impresora, string? Atendio, int Caras, int CarasContadas,
-    EstadoCobroImpresion Cobro, bool SoloLoQueSalio, long PrecioCentavos);
+    EstadoCobroImpresion Cobro, bool SoloLoQueSalio, long PrecioCentavos, int? NumeroDelDia = null);
 
 /// <summary>
 /// Cada impresión de esos días, para el Excel (sin la miniatura): el detalle de los totales, como el reporte de Control Print.
@@ -644,7 +649,7 @@ public sealed record HojasQueFaltaronDto(
 public sealed record TrabajoDelPeriodoDto(
     Guid Id, DateTime FechaLocal, TipoTrabajoImpresion Tipo, string Documento, string Pc, string? Impresora, string? Atendio, int Paginas,
     int Copias, int Caras, int CarasColor, int Hojas, int? CarasContadas, string Tamano, string TipoPapel, EstadoCobroImpresion Cobro,
-    MotivoNoVendida? Motivo, long PrecioCentavos, long? CostoCentavos);
+    MotivoNoVendida? Motivo, long PrecioCentavos, long? CostoCentavos, int? NumeroDelDia = null);
 
 /// <summary>
 /// Reportes › Impresiones por período (2026-11-20): lo que se imprimió de un día a otro, en la sucursal, con su cobro; por día,
@@ -692,7 +697,7 @@ public sealed record ReconocidosPorTipoDto(string Servicio, string Origen, int T
 /// </summary>
 public sealed record PrecioCambiadoDelPeriodoDto(
     Guid Id, DateTime FechaLocal, string Documento, string Pc, string? Atendio, string? Cambio, DateTime? CuandoLocal, long AntesCentavos,
-    long PrecioCentavos, string? Nota, EstadoCobroImpresion Cobro)
+    long PrecioCentavos, string? Nota, EstadoCobroImpresion Cobro, int? NumeroDelDia = null)
 {
     public long DiferenciaCentavos => PrecioCentavos - AntesCentavos;
 }

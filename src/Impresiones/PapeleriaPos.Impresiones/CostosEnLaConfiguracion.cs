@@ -18,6 +18,7 @@ public static class CostosEnLaConfiguracion
     public const decimal PrecioMaximo = 100_000m;
     public const int RendimientoMaximo = 1_000_000;
     public const int HojasMaximas = 100_000;
+    public const int MinimoDePaginasMaximo = 500;
     public const decimal MargenMaximo = 1_000m;
     public const decimal RedondeoMaximo = 100m;
 
@@ -32,7 +33,7 @@ public static class CostosEnLaConfiguracion
         c.Maintenance.BoxPrice,
         Modo(c.Scaling), c.MarginPercent, Tramos(c.JobCostTiers), Tramos(c.SheetCostTiers), c.MinimumPrice, c.MinimumApplies == MinimumScope.AllJobs,
         c.RoundTo, c.PaperMarginPercent, Curvas(c.Curves),
-        c.DefaultPaperRow is { } d ? new PapelPorOmisionDto(d.Size.ToString(), d.Group) : null);
+        c.DefaultPaperRow is { } d ? new PapelPorOmisionDto(d.Size.ToString(), d.Group) : null, c.MinimumPages);
 
     private static MargenDeImpresiones Modo(ScalingMode modo) => modo switch
     {
@@ -179,6 +180,12 @@ public static class CostosEnLaConfiguracion
         Revisar(pedidos.CobroMinimo, 0, PrecioMaximo, "El cobro mínimo");
         c.MinimumPrice = pedidos.CobroMinimo;
         c.MinimumApplies = pedidos.MinimoATodos ? MinimumScope.AllJobs : MinimumScope.SinglePage;
+        if (pedidos.MinimoDePaginas is { } minimoDePaginas)
+        {
+            if (minimoDePaginas is < 0 or > MinimoDePaginasMaximo)
+                throw new ArgumentException($"El mínimo de páginas va de 0 a {Entero(MinimoDePaginasMaximo)} páginas.");
+            c.MinimumPages = minimoDePaginas;
+        }
         Revisar(pedidos.RedondeoA, 0, RedondeoMaximo, "El redondeo");
         c.RoundTo = pedidos.RedondeoA;
         // El papel por omisión (2026-11-29): uno de la lista, o ninguno.
@@ -227,7 +234,7 @@ public static class CostosEnLaConfiguracion
         Si("la curva del margen por la tinta de cada cara", TextoCurva(antes.Curves.ByCoverage), TextoCurva(despues.Curves.ByCoverage));
         Si("la curva del margen por las caras del trabajo", TextoCurva(antes.Curves.BySides), TextoCurva(despues.Curves.BySides));
         Si("el cobro mínimo", antes.MinimumPrice, despues.MinimumPrice);
-        Si("a qué se cobra el mínimo", antes.MinimumApplies, despues.MinimumApplies);
+        Si("el mínimo de páginas", antes.MinimumPages, despues.MinimumPages);
         Si("el redondeo", antes.RoundTo, despues.RoundTo);
         Si("el papel por omisión", antes.DefaultPaper, despues.DefaultPaper);
         return cambios;

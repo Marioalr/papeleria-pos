@@ -59,7 +59,7 @@ public sealed class ReporteImpresionesPorPeriodo(PosDbContext db)
                 .Select(t => new Leido(t.Id, t.ImpresoUtc, t.Tipo, t.Documento, t.Pc, t.ImpresoraId, t.AtendioId, t.Paginas, t.Copias, t.Caras,
                     t.CarasColor, t.Hojas, t.CarasContadas, t.Tamano, t.PapelProducto ?? t.TipoPapel, t.Cobro, t.MotivoNoVendida, t.PrecioCentavos, t.PrecioCompletoCentavos,
                     t.CostoCentavos, t.ServicioId, t.PrecioSinServicioCentavos, t.PrecioAntesDelCambioCentavos, t.PrecioCambiadoPorId, t.PrecioCambiadoUtc,
-                    t.NotaDelPrecio))
+                    t.NotaDelPrecio, t.NumeroDelDia))
                 .ToListAsync(ct);
             if (conTrabajos && trabajos.Count > MaximoTrabajosEnExcel)
                 throw new ArgumentException(
@@ -79,12 +79,12 @@ public sealed class ReporteImpresionesPorPeriodo(PosDbContext db)
             // Solo lo que salió de una PC: en la tarjeta del contador, sus caras contadas son las que se le cuentan, no una falta.
             var faltaron = trabajos.Where(t => t.Tipo == TipoTrabajoImpresion.Impresion && t.CarasContadas is { } c && c < t.Caras)
                 .Select(t => new HojasQueFaltaronDto(t.Id, HoraMexico.ALocal(t.ImpresoUtc), t.Documento, t.Pc, impresora(t.ImpresoraId), Quien(t), t.Caras,
-                    t.CarasContadas!.Value, t.Cobro, t.PrecioCompletoCentavos is not null, t.PrecioCentavos))
+                    t.CarasContadas!.Value, t.Cobro, t.PrecioCompletoCentavos is not null, t.PrecioCentavos, t.NumeroDelDia))
                 .ToList();
             var detalle = conTrabajos
                 ? trabajos.Select(t => new TrabajoDelPeriodoDto(t.Id, HoraMexico.ALocal(t.ImpresoUtc), t.Tipo, t.Documento, t.Pc, impresora(t.ImpresoraId),
                     Quien(t), t.Paginas, t.Copias, t.Caras, t.CarasColor, t.Hojas, t.CarasContadas, t.Tamano, t.TipoPapel, t.Cobro, t.Motivo,
-                    t.PrecioCentavos, veCosto ? t.CostoCentavos : null)).ToList()
+                    t.PrecioCentavos, veCosto ? t.CostoCentavos : null, t.NumeroDelDia)).ToList()
                 : [];
             var (servicios, porTipo) = await ServiciosAsync(trabajos, Quien, veCosto, ct);
             var reconocidos = await ReconocidosAsync(sucursal, desdeUtc, hastaUtc, trabajos, veCosto, ct);
@@ -92,7 +92,7 @@ public sealed class ReporteImpresionesPorPeriodo(PosDbContext db)
             var cambiados = trabajos.Where(t => t.PrecioAntes is not null)
                 .Select(t => new PrecioCambiadoDelPeriodoDto(t.Id, HoraMexico.ALocal(t.ImpresoUtc), t.Documento, t.Pc, Quien(t),
                     t.CambioId is { } c ? atendio.GetValueOrDefault(c) : null, t.CambioUtc is { } u ? HoraMexico.ALocal(u) : null, t.PrecioAntes!.Value,
-                    t.PrecioCentavos, t.NotaDelPrecio, t.Cobro))
+                    t.PrecioCentavos, t.NotaDelPrecio, t.Cobro, t.NumeroDelDia))
                 .ToList();
             return new ImpresionesPorPeriodoDto(primero, ultimo, hoy, veCosto, piloto, Sumar(null, null, trabajos, veCosto), dias,
                 Grupos(trabajos, Quien, veCosto), Grupos(trabajos, t => t.Pc, veCosto),
@@ -232,5 +232,5 @@ public sealed class ReporteImpresionesPorPeriodo(PosDbContext db)
         Guid Id, DateTime ImpresoUtc, TipoTrabajoImpresion Tipo, string Documento, string Pc, Guid? ImpresoraId, Guid? AtendioId, int Paginas, int Copias,
         int Caras, int CarasColor, int Hojas, int? CarasContadas, string Tamano, string TipoPapel, EstadoCobroImpresion Cobro, MotivoNoVendida? Motivo,
         long PrecioCentavos, long? PrecioCompletoCentavos, long CostoCentavos, Guid? ServicioId, long? PrecioSinServicioCentavos, long? PrecioAntes,
-        Guid? CambioId, DateTime? CambioUtc, string? NotaDelPrecio);
+        Guid? CambioId, DateTime? CambioUtc, string? NotaDelPrecio, int? NumeroDelDia);
 }

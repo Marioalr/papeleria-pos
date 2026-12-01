@@ -7,8 +7,9 @@ namespace PapeleriaPos.Pruebas.Instalacion;
 /// a la de antes porque actualizar.ps1 no pudo cambiarle el nombre a la carpeta de la caja: «El proceso no puede obtener acceso al
 /// archivo porque está siendo utilizado en otro proceso». El acceso directo abre la caja con su carpeta como carpeta actual, y lo que
 /// la caja abre la hereda (el instalador, Word, Edge); mientras uno de ellos viva, Windows no deja cambiarle el nombre. La caja es de
-/// WPF y aquí no se compila: se revisa su código. Que actualizar.ps1 espere y lo diga se prueba de verdad en Windows
-/// (.github/workflows/instalacion.yml, «Con la carpeta de la caja ocupada»).
+/// WPF y aquí no se compila: se revisa su código. Que actualizar.ps1 espere, no cambie nada y lo diga se prueba de verdad en Windows
+/// (.github/workflows/instalacion.yml, «Con la carpeta de la caja ocupada…»), y el instalador abierto desde la carpeta de la caja, en
+/// .github/workflows/prueba.yml («Abierto desde la carpeta de la caja»).
 /// </summary>
 public sealed class CarpetaDeLaCajaLibreTests
 {
@@ -50,20 +51,39 @@ public sealed class CarpetaDeLaCajaLibreTests
     }
 
     [Fact]
-    public void El_asistente_corre_todo_desde_su_carpeta_temporal()
+    public void El_instalador_abierto_desde_la_carpeta_del_programa_no_empieza()
     {
-        // Exec(programa, parámetros, carpeta, …): con '' hereda la del que lo abrió, que puede ser la de la caja.
+        // Una caja de antes del arreglo lo sigue abriendo con su carpeta como carpeta actual: avisa antes de cambiar nada.
+        var inicio = ContratoDelInstaladorTests.FuncionDelAsistente("InitializeSetup");
+        var revisar = inicio.IndexOf("if AbiertoDesdeLaCarpetaDelPrograma then", StringComparison.Ordinal);
+        Assert.True(revisar >= 0, "InitializeSetup no revisa la carpeta actual");
+        Assert.True(revisar < inicio.IndexOf("ExtractTemporaryFile", StringComparison.Ordinal), "Revisa después de empezar a hacer cosas");
+        var asistente = ContratoDelInstaladorTests.Leer("instalacion", "papeleria-pos.iss");
+        Assert.Contains("Pos(Programa, Actual) = 1", asistente);
+        Assert.Contains("GetCurrentDir", asistente);
+        Assert.Contains("abre el instalador desde el Explorador de archivos", asistente);
+        // Dónde buscarlo, como se escribe en la barra del Explorador ({src} sería una ruta escondida de AppData), y que sea donde lo baja la caja.
+        Assert.Contains("%TEMP%\\PapeleriaPos-Prueba (escríbelo así en la barra del Explorador)", asistente);
+        Assert.Contains("Path.Combine(Path.GetTempPath(), \"PapeleriaPos-Prueba\")",
+            File.ReadAllText(Path.Combine(Raiz, "src", "PapeleriaPos.Caja", "EquipoPrueba.cs")));
+    }
+
+    [Fact]
+    public void Lo_que_corre_el_asistente_no_corre_en_la_carpeta_del_programa()
+    {
+        // Exec(programa, parámetros, carpeta, …): la carpeta es {tmp} o '' (en Inno, '' es la carpeta de Windows, no la del que lo abrió).
+        // Nunca la del programa: mientras algo corre ahí, actualizar.ps1 no le puede cambiar el nombre.
         // Del texto tal cual: ContratoDelInstaladorTests.Codigo quita lo que va entre llaves, y con eso el '{tmp}'.
         var asistente = ContratoDelInstaladorTests.Leer("instalacion", "papeleria-pos.iss");
         var llamadas = Regex.Matches(asistente[asistente.IndexOf("[Code]", StringComparison.Ordinal)..], @"\bExec\((?:[^;]*?)\bSW_HIDE\b", RegexOptions.Singleline);
         Assert.True(llamadas.Count >= 5, $"Solo se encontraron {llamadas.Count} Exec en el asistente");
         ContratoDelInstaladorTests.Faltan(llamadas
-            .Where(m => !Regex.IsMatch(m.Value, @"ExpandConstant\('\{tmp\}'\),\s*SW_HIDE"))
+            .Where(m => !Regex.IsMatch(m.Value, @",\s*(?:ExpandConstant\('\{tmp\}'\)|'')\s*,\s*SW_HIDE$"))
             .Select(m => m.Value.Split('\n')[0].Trim()));
     }
 
     [Fact]
-    public void Actualizar_espera_a_que_se_suelte_la_carpeta_y_dice_cual_es_y_que_hacer()
+    public void Actualizar_espera_solo_si_esta_ocupada_y_dice_cual_quien_y_que_hacer()
     {
         var script = ContratoDelInstaladorTests.Leer("instalacion", "actualizar.ps1");
         var segundos = Regex.Match(script, @"^\$SegundosParaSoltarUnaCarpeta = (\d+)\s*$", RegexOptions.Multiline);
@@ -73,20 +93,82 @@ public sealed class CarpetaDeLaCajaLibreTests
         var mover = ContratoDelInstaladorTests.SinComentarios(ContratoDelInstaladorTests.FuncionDelScript(script, "Mover-Carpeta"));
         Assert.Contains("(Get-Date).AddSeconds($SegundosParaSoltarUnaCarpeta)", mover);
         Assert.Contains("-ErrorAction Stop", mover);
-        // El error dice la carpeta, quién la tiene (si se sabe) y qué hacer; Regresar lo repite en su último renglón, que es lo que llega a
-        // la pantalla del instalador (Lo_ultimo_que_dice_actualizar_al_regresar_es_por_que).
-        Assert.Contains("no se pudo cambiar de nombre la carpeta $desde", mover);
+        // Otro error (ya existe la de destino, no está la de origen) no espera.
+        Assert.True(mover.IndexOf("if (-not (Esta-Ocupada $_)) { throw", StringComparison.Ordinal) < mover.IndexOf("Start-Sleep", StringComparison.Ordinal));
+        Assert.Contains("@(5, 32, 33)", ContratoDelInstaladorTests.FuncionDelScript(script, "Esta-Ocupada"));
+        Assert.Contains("la carpeta $desde siguio ocupada", mover);
         Assert.Contains("Quien-Tiene-La-Carpeta $desde", mover);
+        Assert.Contains("como el mismo instalador si se abrio desde la caja", mover);
         Assert.Contains("Explorador de archivos", mover);
         Assert.DoesNotContain("$intento -ge 5", mover);
         // Lo que escribe va sin acentos, como todo lo que dice actualizar.ps1.
         Assert.DoesNotMatch("[áéíóúñ]", mover);
+        Assert.Contains("AddSeconds(10)", ContratoDelInstaladorTests.FuncionDelScript(script, "Quien-Tiene-La-Carpeta"));
+    }
+
+    [Fact]
+    public void Actualizar_revisa_la_carpeta_de_la_caja_antes_de_detener_el_servicio()
+    {
+        // En Windows el repositorio sale con CRLF: se compara con LF. Lo que corre en orden es el cuerpo del script (fuera de las funciones):
+        // ahí la revisión va justo después de cerrar la caja y antes de llamar a Actualizar, que es la que detiene el servicio.
+        var script = ContratoDelInstaladorTests.SinComentarios(ContratoDelInstaladorTests.Leer("instalacion", "actualizar.ps1").Replace("\r\n", "\n"));
+        var cuerpo = CuerpoDelScript(script);
+        var revisar = Regex.Match(cuerpo, @"^if \(\$cajaInstalada\) \{\n    Cerrar-Caja\n    Revisar-Que-Se-Mueve \$carpetaCaja\n\}", RegexOptions.Multiline);
+        Assert.True(revisar.Success, "El cuerpo del script no cierra la caja y en seguida revisa su carpeta");
+        var actualizar = Regex.Match(cuerpo, @"^try \{\n    Actualizar\n\}", RegexOptions.Multiline);
+        Assert.True(actualizar.Success, "El cuerpo del script no llama a Actualizar");
+        Assert.True(revisar.Index < actualizar.Index, "Se revisa después de llamar a Actualizar");
+        var antes = cuerpo[..revisar.Index];
+        Assert.DoesNotContain("Detener-Servicio", antes);
+        Assert.DoesNotContain("Stop-Service", antes);
+        Assert.Contains("Detener-Servicio", ContratoDelInstaladorTests.FuncionDelScript(script, "Actualizar"));
+        // Si no se deja, Terminar: «No se cambio nada», sin vuelta atrás. Se prueba con .anterior, que Limpiar-Restos recupera.
+        var funcion = ContratoDelInstaladorTests.FuncionDelScript(script, "Revisar-Que-Se-Mueve");
+        Assert.Contains("Mover-Carpeta $carpeta $anterior", funcion);
+        Assert.Contains("catch { Terminar \"No se puede poner la caja nueva: $(Mensaje $_).\" }", funcion);
+        Assert.Contains("Mover-Carpeta $anterior $carpeta", funcion);
+    }
+
+    /// <summary>El script sin sus funciones: lo que corre en orden. Cada «function» va de su «{» al que lo cierra.</summary>
+    private static string CuerpoDelScript(string script)
+    {
+        var cuerpo = new System.Text.StringBuilder();
+        var i = 0;
+        foreach (Match f in Regex.Matches(script, "^function ", RegexOptions.Multiline))
+        {
+            if (f.Index < i) continue;
+            cuerpo.Append(script, i, f.Index - i);
+            var j = script.IndexOf('{', f.Index);
+            for (var nivel = 0; ; j++)
+            {
+                if (script[j] == '{') nivel++;
+                else if (script[j] == '}' && --nivel == 0) break;
+            }
+            i = j + 1;
+        }
+        return cuerpo.Append(script, i, script.Length - i).ToString();
+    }
+
+    [Fact]
+    public void Si_no_cambio_nada_deja_su_registro_y_el_porque_al_final()
+    {
+        // La carpeta de la actualización (con su actualizar.log) aún no existe: lo que dijo va a actualizaciones\no-se-actualizo.log. Y el
+        // instalador enseña solo los últimos 3 renglones: el registro va antes del porqué.
+        var terminar = ContratoDelInstaladorTests.SinComentarios(
+            ContratoDelInstaladorTests.FuncionDelScript(ContratoDelInstaladorTests.Leer("instalacion", "actualizar.ps1"), "Terminar"));
+        Assert.Contains("Join-Path $actualizaciones 'no-se-actualizo.log'", terminar);
+        Assert.Contains("WriteAllLines($registro, $script:pendiente, $utf8)", terminar);
+        Assert.Contains("Test-Path -LiteralPath $datos", terminar);
+        var registro = terminar.IndexOf("Escribir \"El registro: $registro.\"", StringComparison.Ordinal);
+        Assert.True(registro >= 0, "Terminar no dice dónde quedó el registro");
+        Assert.True(registro < terminar.IndexOf("Escribir $porque 'Red'", StringComparison.Ordinal), "El registro va antes del porqué");
+        Assert.EndsWith("Escribir 'No se cambio nada.'", terminar[..terminar.IndexOf("exit $codigo", StringComparison.Ordinal)].TrimEnd());
     }
 
     [Fact]
     public void Lo_ultimo_que_dice_actualizar_al_regresar_es_por_que()
     {
-        // El instalador enseña solo los últimos 3 renglones (instalar-pc.ps1, Lo-Que-Dijo): el porqué va en el último, no al principio.
+        // El instalador enseña los últimos 3 renglones (instalar-pc.ps1, Lo-Que-Dijo): el porqué va en el último, y no al principio.
         Assert.Contains("($lineas | Select-Object -Last $cuantos)", ContratoDelInstaladorTests.Leer("instalacion", "instalar-pc.ps1"));
         var regresar = ContratoDelInstaladorTests.SinComentarios(
             ContratoDelInstaladorTests.FuncionDelScript(ContratoDelInstaladorTests.Leer("instalacion", "actualizar.ps1"), "Regresar"));
@@ -95,5 +177,14 @@ public sealed class CarpetaDeLaCajaLibreTests
             var antes = regresar[..regresar.IndexOf(salida, StringComparison.Ordinal)].TrimEnd();
             Assert.EndsWith("Escribir \"La version nueva no quedo porque $porque.\"", antes);
         }
+    }
+
+    [Fact]
+    public void Reemplazar_no_deja_restos_si_no_se_pudo()
+    {
+        var reemplazar = ContratoDelInstaladorTests.SinComentarios(
+            ContratoDelInstaladorTests.FuncionDelScript(ContratoDelInstaladorTests.Leer("instalacion", "actualizar.ps1"), "Reemplazar-Carpeta"));
+        Assert.Contains("catch { try { Borrar-Carpeta $nueva } catch { }; throw }", reemplazar);
+        Assert.Contains("try { Move-Item -LiteralPath $anterior -Destination $destino } catch { }", reemplazar);
     }
 }

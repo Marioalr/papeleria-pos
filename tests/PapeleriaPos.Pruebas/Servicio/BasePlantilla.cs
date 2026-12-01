@@ -4,10 +4,15 @@ using PapeleriaPos.Datos;
 namespace PapeleriaPos.Pruebas.Servicio;
 
 /// <summary>
-/// Una base ya migrada (<see cref="BaseDeDatos.PrepararAsync"/> sobre un archivo nuevo, sin tienda) que cada
-/// <see cref="ServicioDePrueba"/> copia en lugar de migrar la suya desde cero: son más de 90 migraciones por prueba, cada una
-/// con su escritura en disco, y en el CI de Windows el paso de las pruebas ya no cabía en su límite (#289). Se arma una vez
-/// por corrida; <see cref="BasePlantillaTests"/> revisa que quede igual que una migrada en ese momento.
+/// Una base con solo las migraciones aplicadas que cada <see cref="ServicioDePrueba"/> copia en lugar de migrar la suya desde
+/// cero: son más de 90 migraciones por prueba, cada una con su escritura en disco, y en el CI de Windows el paso de las pruebas
+/// ya no cabía en su límite (#289). Se arma una vez por corrida; <see cref="BasePlantillaTests"/> revisa que quede igual que una
+/// migrada en ese momento.
+/// <para>
+/// Solo las migraciones, sin <see cref="BaseDeDatos.PrepararAsync"/>: lo que este agrega (los permisos de defecto, con sus Id;
+/// la secuencia de versiones; la identidad de la instalación) es de cada base, y cada copia lo genera al prepararse. Hecho en la
+/// plantilla, todas las copias compartían los mismos Id.
+/// </para>
 /// </summary>
 internal static class BasePlantilla
 {
@@ -22,8 +27,8 @@ internal static class BasePlantilla
         var armando = Path.Combine(Path.GetTempPath(), $"pos-plantilla-{Guid.NewGuid():N}-armando.db");
         await using (var db = new PosDbContext(BaseDeDatos.Opciones($"Data Source={armando};Pooling=False")))
         {
-            await BaseDeDatos.PrepararAsync(db);
-            // Un solo archivo, sin -wal ni -shm que copiar: quien la copia vuelve a pasar por PrepararAsync (que la pone en WAL).
+            await db.Database.MigrateAsync();
+            // Un solo archivo, sin -wal ni -shm que copiar: quien la copia pasa por PrepararAsync (que la pone en WAL).
             await db.Database.ExecuteSqlRawAsync($"VACUUM INTO '{ruta.Replace("'", "''")}'");
         }
         ArchivosDePrueba.BorrarBase(armando);

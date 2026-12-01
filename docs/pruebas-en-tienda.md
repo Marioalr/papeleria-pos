@@ -1644,7 +1644,8 @@ un rato tranquilo y, mientras, se cobra en el eleventa que sigue abierto en esa 
 - **Si dice que se regresó a la versión de antes:** la caja 2 quedó como estaba, con su base, y se sigue vendiendo. El arreglo
   no quedó: se trae `actualizar.log` (al final dice dónde está) para revisarlo entre semana.
 - **Si dice que se abrió la caja o que algo tiene abierta una carpeta del programa** y regresó a la de antes: no se perdió nada. Antes de
-  rendirse espera hasta 30 s a que se suelte, y el mensaje dice qué carpeta era y, si lo sabe, qué programa la tiene. Cerrar
+  detener el servicio revisa la carpeta de la caja y, si está ocupada, espera hasta 30 s; el mensaje dice qué carpeta era y, si lo sabe,
+  qué programa la tiene. Cerrar
   la caja, y las ventanas del Explorador, de Word o de PowerShell paradas en `C:\Program Files\PapeleriaPos`, y correr `actualizar.ps1` otra vez.
 - **Si dice que no pudo regresar solo:** no vender en la caja 2 (sí en eleventa) y avisar. Lo de antes está completo en la
   carpeta del respaldo que dice (`C:\ProgramData\PapeleriaPos\actualizaciones\<fecha>-<versión>`). Para regresarlo a mano,
@@ -1662,25 +1663,54 @@ un rato tranquilo y, mientras, se cobra en el eleventa que sigue abierto en esa 
 
 **Solo un fin de semana y con el dueño.** La primera vez que se usó en la tienda (2026-11-30, caja principal, de la 1.0.97 a la 1.0.101)
 el instalador regresó solo a la 1.0.97: «no se pudieron poner los programas nuevos (El proceso no puede obtener acceso al archivo…)». La
-caja abría el instalador con la carpeta de la caja como su carpeta actual y Windows no dejaba cambiarle el nombre. Desde el arreglo, el
-instalador se abre en la carpeta donde se bajó y `actualizar.ps1` espera hasta 30 s a que se suelte la carpeta; si no, dice cuál es y
-qué hacer.
+caja abría el instalador con la carpeta de la caja como su carpeta actual, y mientras el instalador vivía Windows no dejaba cambiarle el
+nombre. Desde el arreglo:
 
-El arreglo está en la caja que abre el instalador, no en el instalador que se baja: una caja de antes (la 1.0.101, por ejemplo) lo
-vuelve a abrir mal, y el instalador se queda con la carpeta todo el rato. Por eso:
+- la caja abre el instalador en la carpeta donde lo bajó, y Word y Edge en la temporal;
+- el instalador abierto desde la carpeta del programa (por una caja de antes) avisa y no empieza: «Cierra la caja y abre el instalador
+  desde el Explorador de archivos»;
+- `actualizar.ps1` revisa que la carpeta de la caja se deje mover **antes** de detener el servicio (si está ocupada espera hasta 30 s); si
+  no, no cambia nada, y el instalador dice qué carpeta, qué programa la tiene (si lo sabe) y qué hacer.
+
+El arreglo está en la caja que abre el instalador. Una caja de antes (la 1.0.101, por ejemplo) lo vuelve a abrir mal. Por eso:
 
 0. **La primera vez, desde el Explorador de archivos:** con la caja cerrada, correr el instalador de `main` posterior al arreglo
    (bajado de GitHub en esa PC o en una memoria USB). Termina con la versión nueva.
-1. En la caja, Configuración › Actualización: busca, baja el instalador y lo abre con sus páginas. Revisa que digan lo de esta PC y
-   sigue hasta «Instalar». La caja se cierra sola (con sus avisos si queda algo por mandar o imprimir).
-2. **Sale bien si** termina con la versión nueva y vuelve a abrir la caja: Configuración › Acerca de dice la versión nueva y regresan
-   los tickets en espera.
-3. **Si regresa a la versión de antes:** no se perdió nada, como en la tienda el 30. Anota lo que dice la pantalla del instalador: al
-   final debe decir por qué no quedó, con la carpeta, el programa que la tiene (si lo sabe) y qué hacer. Cierra lo que diga (Word, una ventana del Explorador o de PowerShell en esa carpeta) y vuelve a
-   correr el instalador **desde el Explorador de archivos** con la caja cerrada (el que bajó la caja está en `%TEMP%\PapeleriaPos-Prueba`:
-   se escribe así en la barra del Explorador). Se trae `actualizar.log` para revisarlo entre semana.
-4. Con la siguiente versión, lo mismo pero con Word abierto desde «Juntar imágenes» (abierto después del paso 0): debe actualizar igual,
-   porque Word ya no se queda con la carpeta de la caja.
+1. **Antes del paso 0, a propósito, desde la caja de antes:** Configuración › Actualización con esa caja vieja. El instalador debe decir que
+   se abrió desde la caja, que no se cambió nada y que se abra desde el Explorador. Anota el texto exacto. La caja se cierra sola al abrir
+   el instalador y nadie la vuelve a abrir: anota si quedó cerrada y **vuelve a abrir la caja a mano** antes de seguir.
+2. **Ya con la versión nueva, desde el POS:** Configuración › Actualización busca, baja el instalador de la siguiente versión y lo abre con
+   sus páginas. Revisa que digan lo de esta PC y sigue hasta «Instalar». La caja se cierra sola (con sus avisos si queda algo por mandar o
+   imprimir).
+   - **Sale bien si** termina con la versión nueva y vuelve a abrir la caja: Configuración › Acerca de dice la versión nueva y regresan
+     los tickets en espera.
+   - Abre `actualizar.log` de esa actualización (`C:\ProgramData\PapeleriaPos\actualizaciones\<fecha>-<versión>`) y anota si dice «esta
+     ocupada: se espera…» y cuánto tardó en seguir. Así se sabe si la caja tarda en soltar su carpeta al cerrarse.
+   - **Si no se actualiza:** no se perdió nada. La pantalla del instalador debe decir qué carpeta, qué programa la tiene (o que no se
+     sabe) y qué hacer: anótalo tal cual. Cierra lo que diga (Word, una ventana del Explorador o de PowerShell en esa carpeta) y vuelve a
+     correr el instalador **desde el Explorador de archivos** con la caja cerrada (el que bajó la caja está en `%TEMP%\PapeleriaPos-Prueba`:
+     se escribe así en la barra del Explorador). Si no pasó de la revisión de la carpeta, el mensaje completo está en
+     `C:\ProgramData\PapeleriaPos\actualizaciones\no-se-actualizo.log`; si ya había empezado, en el `actualizar.log` de esa actualización.
+     Se trae el que sea para revisarlo entre semana.
+3. **Con Word abierto:** la siguiente vez, antes de actualizar desde el POS, abre Word con «Juntar imágenes» (después del paso 0) y déjalo
+   abierto. Debe actualizar igual: Word ya no se queda con la carpeta de la caja.
+4. **Trámites:** en el panel de trámites, «Abrir en el navegador» debe seguir abriendo la página en Edge (ahora Edge se abre en la carpeta temporal).
+
+**Lo que falta (para después):**
+
+- Con la actualización en silencio (`/SILENT`, la que no enseña páginas), el aviso de «se abrió desde la caja» solo queda en el registro
+  del instalador: en la pantalla no se ve nada.
+- Si la revisión de la carpeta le cambia el nombre a la de la caja y después no la puede regresar, la siguiente corrida la recupera
+  (Limpiar-Restos). Pero en una «Otra caja» sin servicio, el instalador podría verla como no instalada y ponerla desde cero.
+- Solo se revisa la carpeta de la caja, no la del servicio.
+- Una carpeta actual escrita en nombre corto (8.3, `PROGRA~1`) no se reconoce como la del programa.
+- El límite de 10 s para saber quién tiene la carpeta no corta una sola lectura lenta de los módulos de un proceso.
+- Pruebas que faltan:
+  - el instalador con páginas abierto por una caja de antes, con el permiso de administrador;
+  - un error que no es de carpeta ocupada sale sin esperar;
+  - falla el segundo movimiento de `Reemplazar-Carpeta` (`.nuevo` a su lugar);
+  - falla el regreso en la revisión de la carpeta;
+  - el límite de 10 s.
 
 ## Cargar los mínimos y los departamentos nuevos
 
@@ -2143,6 +2173,19 @@ Con la cola grande (lo que haya por cobrar), en la caja principal y en la caja 2
 9. **Dos cajas, la misma tarjeta:** elígela en las dos y cóbrala en una; en la otra, al cobrar, no se cobra dos veces.
 10. **«La lista cambió» con 100 tarjetas:** imprime algo con F2 cerrado y, al abrir, Enter enseguida: ¿se ve el aviso o queda
     abajo de la lista?
+
+## El mínimo de páginas y «nunca baja» (2026-11-30, PR #283)
+
+1. **El mínimo de páginas:** en Configuración › Impresoras, pon 10 en «Mínimo de páginas» (ya no está «A qué se cobra el mínimo»).
+   Imprime 3 páginas de texto: F2 dice «Mínimo por página: 3 × $2.00.» y cobra $6; las mismas 3 a doble cara, también $6. Imprime 9 y
+   10 páginas: 9 sale más caro que 10 (lo decidió el dueño; el cajero lo arregla con Ctrl+E). Imprime 4 páginas de texto y una foto:
+   las 4 a $2 cada una más lo de la foto.
+2. **Con más tinta no baja (curvas):** cotiza o imprime el mismo documento con un poco más de tinta donde la curva por tinta baja de
+   golpe: el de más tinta no debe salir más barato; el detalle del margen dice «al precio de menos tinta» donde se emparejó.
+3. **Nunca baja al cambiar de tramo (solo con el margen por tramos):** en la tabla de los tramos, la columna «Al cambiar de tramo» dice dónde cae cada cambio en pesos.
+   Imprime dos trabajos casi iguales, uno a cada lado de un cambio de tramo (por ejemplo, el mismo documento con una página más, o con
+   un poco más de tinta): el de más no debe salir más barato.
+4. Revisa si algún cambio de tramo cae entre $15 y $50 (dice «cae entre $15 y $50»; la columna es aproximada): dile al dueño cuál.
 
 ## El ticket limpio y sus ajustes
 

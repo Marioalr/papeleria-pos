@@ -104,6 +104,60 @@ public static class BandejaDelCentral
     }
 
     /// <summary>
+    /// La marca de que la bandeja se apagó (en <see cref="Secuencia"/>, que no sube): su valor es el último cambio marcado antes de
+    /// apagarla. Mientras estuvo apagada no se marcó nada, así que lo de después de ese cambio no se sabe: hay que volver a subir
+    /// todo (paso 5). Solo quien hace esa subida completa la quita (<see cref="QuitarLaMarcaDeApagadaAsync"/>).
+    /// </summary>
+    public const string ApagadaEn = "bandeja:apagada-en";
+
+    /// <summary>
+    /// Apaga la bandeja (quita sus disparadores) y, si estaba puesta, deja la marca persistente de que se apagó en el cambio N
+    /// (revisión del PR #286, punto 9): un aviso en el registro se pierde, la marca no. Si ya había una, se queda la primera. Al
+    /// migrar no se usa esto: ahí se quitan y se ponen en el mismo arranque, sin escrituras de la tienda en medio.
+    /// </summary>
+    public static async Task<(int Puestos, int Quitados)> ApagarAsync(PosDbContext db, CancellationToken ct = default)
+    {
+        await using var transaccion = db.Database.CurrentTransaction is null ? await db.Database.BeginTransactionAsync(ct) : null;
+        var resultado = await AplicarAsync(db, encendida: false, ct);
+        if (resultado.Quitados > 0 && !await db.Secuencias.AnyAsync(s => s.Nombre == ApagadaEn, ct))
+        {
+            db.Secuencias.Add(new Secuencia { Nombre = ApagadaEn, Valor = await UltimoCambioAsync(db, ct) });
+            await db.SaveChangesAsync(ct);
+        }
+        if (transaccion is not null)
+            await transaccion.CommitAsync(ct);
+        return resultado;
+    }
+
+    /// <summary>El último cambio que se marcó en la bandeja (el contador de <see cref="PorSubir"/>, aunque ya se hayan subido y quitado).</summary>
+    private static async Task<long> UltimoCambioAsync(PosDbContext db, CancellationToken ct)
+    {
+        const string ultimo = "SELECT coalesce((SELECT \"seq\" FROM \"sqlite_sequence\" WHERE \"name\" = '" + Tabla + "'), 0) AS \"Value\"";
+        return await db.Database.SqlQueryRaw<long>(ultimo).SingleAsync(ct);
+    }
+
+    /// <summary>Si se apagó, el cambio en que se apagó (<see cref="ApagadaEn"/>); vacío si nunca, o si ya se volvió a subir todo.</summary>
+    public static async Task<long?> ApagadaEnAsync(PosDbContext db, CancellationToken ct = default) =>
+        await db.Secuencias.Where(s => s.Nombre == ApagadaEn).Select(s => (long?)s.Valor).SingleOrDefaultAsync(ct);
+
+    /// <summary>Quita la marca de apagada: solo después de volver a subir todo al central (paso 5).</summary>
+    public static Task QuitarLaMarcaDeApagadaAsync(PosDbContext db, CancellationToken ct = default) =>
+        db.Secuencias.Where(s => s.Nombre == ApagadaEn).ExecuteDeleteAsync(ct);
+
+    /// <summary>
+    /// Por qué no se manda nada al central, o vacío si se puede. Quien envía (paso 5) lo pregunta antes de cada lote:
+    /// <list type="bullet">
+    /// <item>En el modo de prueba nunca: su base no es la de la tienda, y una base copiada se lleva lo que tenía en la bandeja.</item>
+    /// <item>Si se apagó (<see cref="ApagadaEn"/>), el envío normal no: primero se vuelve a subir todo.</item>
+    /// </list>
+    /// </summary>
+    public static async Task<string?> PorQueNoSeEnviaAsync(PosDbContext db, bool modoPrueba, CancellationToken ct = default) =>
+        modoPrueba ? "Modo de prueba: su base no es la de la tienda y nada sube al central."
+        : await ApagadaEnAsync(db, ct) is { } cambio
+            ? $"La bandeja se apagó después del cambio {cambio}: lo que se escribió mientras no se marcó. Hay que volver a subir todo."
+            : null;
+
+    /// <summary>
     /// Quita la bandeja de una copia de la base que no es la de la tienda (la del simulador): sin sus disparadores y sin lo
     /// pendiente, para que nada de esa copia suba aunque alguien la encienda ahí. El respaldo no: restaurarlo es volver a ese punto.
     /// </summary>

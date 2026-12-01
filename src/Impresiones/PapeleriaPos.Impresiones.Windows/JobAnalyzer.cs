@@ -66,7 +66,9 @@ public static class JobAnalyzer
             catch (Exception ex)
             {
                 pages.Add(PageCoverage.Estimated(AreaSqIn(settings), settings.Color, options.FallbackCoverage));
-                note = $"Página {pages.Count} estimada: {ex.Message}";
+                // Texto fijo: el mensaje de la excepción puede traer la ruta del spool o el nombre del documento, y la nota del trabajo
+                // sube al central (revisión del PR #286). El tipo basta para saber qué falló.
+                note = $"Página {pages.Count} estimada: no se pudo medir ({ex.GetType().Name}).";
             }
         }
 
