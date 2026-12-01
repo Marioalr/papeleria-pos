@@ -351,6 +351,14 @@ public sealed partial class ClienteCaja(HttpClient http, ConexionCaja conexion, 
     public Task<List<Rapido>> GuardarRapidosAsync(Guid cajaId, SolicitudRapidos solicitud) =>
         ConRespaldoAsync(() => _http.PutAsync<List<Rapido>>($"api/cajas/{cajaId}/configuracion/rapidos", solicitud));
 
+    /// <summary>El rastreo de copias de la sucursal (docs/propuestas/cuenta-de-copias.md).</summary>
+    public async Task<RastreoDeCopiasDto> RastreoDeCopiasAsync(Guid sucursalId) =>
+        await ConRespaldoAsync(() => _http.GetAsync<RastreoDeCopiasDto>($"api/sucursales/{sucursalId}/rastreo-de-copias"))
+        ?? new RastreoDeCopiasDto(false, []);
+
+    public Task<RastreoDeCopiasDto> GuardarRastreoDeCopiasAsync(Guid cajaId, SolicitudRastreoDeCopias solicitud) =>
+        ConRespaldoAsync(() => _http.PutAsync<RastreoDeCopiasDto>($"api/cajas/{cajaId}/configuracion/rastreo-de-copias", solicitud));
+
     /// <summary>La cuenta del turno (guarda un corte parcial). La pantalla no la enseña antes de cerrar: ver <see cref="CorteInformativoAsync"/>.</summary>
     public Task<CorteDto> CorteXAsync(Guid turnoId, Guid usuarioId) =>
         ConRespaldoAsync(() => _http.PostAsync<CorteDto>($"api/turnos/{turnoId}/corte-x?usuarioId={usuarioId}", null), l => l.CorteX(turnoId, usuarioId));

@@ -380,6 +380,82 @@ de la matriz (su revisión está fuera del repositorio: son datos de la tienda) 
 - **El dúplex:** cada cara cuenta; el papel se estima a una cara por hoja.
 - **Escaneos:** no mueven el contador; se cobran a mano.
 
+## La bitácora de copias y de lo impreso sin PC (paso 1)
+
+Viene de la propuesta [cuenta-de-copias](propuestas/cuenta-de-copias.md). En hora pico la impresora no se detiene, y las tarjetas «Copias del
+panel» juntan clientes. Además de lo aprobado en la propuesta, el dueño decidió el 2026-12-01:
+
+- **«Rastreo de copias» es una opción de cada sucursal,** apagada al llegar. La idea era empezar por la sucursal 2 (una impresora, sin picos),
+  pero la bitácora compara con lo cobrado **en el POS**. En la sucursal 2 el POS solo lee (no escribe) y todo se cobra en eleventa, así que
+  ahí no hay copias cobradas que comparar: medir en la sucursal 2 necesita que el POS cobre ahí (la primera escritura real, decisión del dueño).
+  Si no, se empieza en la matriz cuando el POS cobre ahí. Un día sin ventas del POS, la bitácora lo dice («Esta sucursal no cobró en el POS ese
+  día: no hay copias cobradas que comparar») en vez de enseñar todo como «posible sin cobrar».
+- **Nada fijo:** qué productos son copias, sus precios y los rápidos son de cada sucursal. Una sucursal nueva empieza apagada y vacía.
+- **Copias por pieza:** en la sucursal donde se mida, Alt+1 apunta a un producto «Copia» por pieza. El cajero escribe cuántas copias sacó y Alt+1; a
+  eleventa sigue llegando como COP por el monto.
+- La Epson no tiene códigos por usuario, y una impresora por cajero no sirve en hora pico. Por eso, en la matriz se cuadra con el informe por
+  tienda y por hora, sin saber quién sacó cada copia.
+
+**Qué hace este paso.** Solo muestra: no toca el inventario, los costos ni las tarjetas.
+
+- **Configuración › Venta y cobro › Rastreo de copias.** La casilla «Armar la bitácora de copias en esta sucursal» y los productos que son
+  copias (hasta 10, del catálogo). Lo cambia quien tiene «Configuración de la tienda» y queda en la bitácora.
+  Los productos de copias van por pieza: uno a granel por monto (como COP en eleventa) contaría el monto entre su precio, no copias.
+- **Reportes › Impresiones por período**, sección «Bitácora de copias», y su hoja en el Excel. Por día y por hora, para toda la sucursal
+  (`BitacoraDeCopias`, `BitacoraDeCopiasDelPeriodo`):
+
+  | Columna | Qué es |
+  |---|---|
+  | Contó la impresora | Lo que contaron sus impresoras, caras |
+  | Caras copiadas | De eso, las copias del panel (y cuántas a color), según la tabla por función (#243) |
+  | Impreso, desde las PC, impreso sin PC | Lo contado menos las copias, lo que mandaron los agentes (lo que contó la impresora de cada trabajo, si se sabe) y la diferencia |
+  | Copias cobradas | Piezas: las ventas de los productos de copias, menos lo devuelto, a la hora del cobro, y las copias de F2 cobradas, a la hora en que salieron |
+  | Tarjetas cobradas | Caras de las tarjetas del contador cobradas. La columna vive mientras haya tarjetas: se va con ellas en el paso 2 |
+  | Servicios | Los productos de tipo servicio vendidos, sin los de copias ni los de por monto |
+  | Por monto | Los productos que se cobran por importe (en el piloto, IMP o COP vendidos a mano, sin las líneas que arma F2): no dicen cuántas copias fueron |
+  | Cobraban | Quién vendió en esa hora y, con «(en turno)», quien solo tenía el turno abierto. No dice quién sacó las copias |
+
+  También trae lo cobrado por producto, por servicio y por cajero (solo lo cobrado: la impresora no sabe quién la usó).
+- **El corte del día** trae un renglón de toda la tienda (no de esa caja): «En toda la tienda hoy, hasta ahora: caras copiadas N · copias
+  cobradas M · impreso sin PC K caras», con el aviso de «no cobra en el POS» y las notas del día si las hay. No se guarda al cerrar el día: el de
+  un día pasado se calcula al verlo, con lo que la base tiene hoy, y dice «(calculado ahora)».
+
+**Reglas.**
+
+- **Caras contra piezas:** lo contado son caras (una copia a doble cara cuenta 2) y lo cobrado son piezas (se cobra 1).
+- **Sin dato, no cero:** una impresora que no separa las copias (sin la tabla por función, o si no cuadra) deja «sin dato» en esa hora. Lo
+  mismo el color de las copias si no se sabe. Su total contado sí cuenta.
+- **Una impresora que dio la tabla por función** alguna vez solo cuenta entre sus lecturas con la tabla (como las tarjetas del contador): una
+  lectura que llegó sin ella no deja la hora ni el día sin dato.
+- **Lo contado entre dos lecturas** va a la hora de la segunda. Si entre ellas pasaron más de 70 minutos, esa hora lo dice: «Incluye lo de las
+  9:10 a las 11:40, sin lectura»; las horas de en medio con cobros dicen que lo suyo cayó en la siguiente, y una hora con cobros en la que no se
+  leyó ninguna impresora lo dice también.
+- **Nunca inventa:** con otra serie, un contador que bajó o un salto imposible, ese tramo no se cuenta, la hora lo dice y sus copias quedan
+  «sin dato» (no en cero).
+- **Lo que no se pudo contar no se estima** (revisión del #300): una hora sin lectura o con un tramo que no se contó, y el día que la tiene, no
+  tienen «posible sin cobrar», no se marcan «Fuera de lo normal» y no entran a lo normal. Lo dicen en sus notas.
+- **Lo que mandaron las PC** es lo que contó la impresora de cada trabajo; si no se sabe, sus caras solo si salió (uno cancelado no cuenta).
+- **Impreso sin PC nunca es negativo:** si una hora da menos, es 0 con la nota «La impresora contó N menos de lo que mandaron las PC en esta
+  hora». El total del día lo absorbe.
+- **Solo las ventas del POS:** lo cobrado en una caja de eleventa no llega aquí.
+
+**Para leerla** (el dueño, 2026-12-01; detalle en [la propuesta](propuestas/cuenta-de-copias.md#para-leerla-el-dueño-2026-12-01)):
+
+- «Cómo leer esta tabla», plegada en el reporte y en la hoja «Cómo leer la bitácora» del Excel: los tres casos y los cuidados
+  (`TextosDeLaBitacora`).
+- «Posible sin cobrar (aprox.)», por hora y por día: las caras copiadas menos las caras de lo cobrado. Las de F2 llevan sus caras; una pieza
+  de un producto cuenta una cara. Si no se puede estimar, dice por qué. Un negativo (se cobró más de lo contado) lo dice en sus notas. Al lado,
+  quién vendió y quién tenía el turno («Cobraban»: no dice quién sacó las copias; un turno de más de un día solo si vendió).
+- Lo normal, de los 28 días de antes (con al menos 7 días que se pudieron estimar y con copias; si no, «todavía sin historial (N de 7 días…)»).
+  Lo que pasa de ahí: «Fuera de lo normal: …».
+
+**Lo que sigue (paso 2, otro PR, cuando el dueño lo confirme):**
+
+- apagar las tarjetas en las impresoras de la matriz (el interruptor ya existe);
+- el costo de lo «sin trabajo» por el contador;
+- la salida «Papel del contador» por día e impresora. El día en que se actualice, las tarjetas que queden por cobrar todavía descuentan su
+  carta: ese día «Papel del contador» empieza al día siguiente, o resta las caras de esas tarjetas, para no duplicar.
+
 ## Dónde vive el código
 
 El dueño pidió (2026-10-14) separar el núcleo de Control Print, sin retirarlo, para seguir trabajando su lógica sin

@@ -407,7 +407,7 @@ public sealed record CorteDelDiaDto(
     int Devoluciones, long DevolucionesCentavos, int Cancelaciones, long CancelacionesCentavos, int Abonos, long AbonosCentavos,
     long ImpresionesCentavos, IReadOnlyList<string> PorQueNoSeCierra, IReadOnlyList<string> Avisos, bool Piloto, CierreDelDiaDto? Cierre,
     UtilidadDelDiaDto? Utilidad = null, bool DeOtroDia = false, VentasPorDepartamentoDto? PorDepartamento = null,
-    int TransferenciasRechazadas = 0, long TransferenciasRechazadasCentavos = 0);
+    int TransferenciasRechazadas = 0, long TransferenciasRechazadasCentavos = 0, string? Copias = null);
 
 /// <param name="Tickets">Los de ese día (de un turno que viene de otro día, solo los de hoy), como lo vendido y las formas de pago.</param>
 /// <param name="EsperadoCentavos">El efectivo que debería haber en todo el turno: el de su corte o, si sigue abierto, el de ahora. Vacío en el piloto.</param>
@@ -612,6 +612,16 @@ public sealed record SolicitudConfiguracionSucursal(Guid UsuarioId, Configuracio
 /// <summary>Los rápidos de la venta en su orden (Alt+1 a Alt+6), como deben quedar. Los cambia quien tiene «Configuración de la tienda».</summary>
 /// <param name="UsuarioId">Quien entró a la caja.</param>
 public sealed record SolicitudRapidos(Guid UsuarioId, IReadOnlyList<Rapido> Rapidos);
+
+/// <summary>
+/// «Rastreo de copias» de la sucursal (docs/propuestas/cuenta-de-copias.md, paso 1): si se arma la bitácora de copias y qué productos son copias
+/// (sus ventas cuentan como copias cobradas, por pieza).
+/// </summary>
+public sealed record RastreoDeCopiasDto(bool Encendido, IReadOnlyList<Guid> Productos);
+
+/// <summary>El rastreo de copias como debe quedar. Lo cambia quien tiene «Configuración de la tienda».</summary>
+/// <param name="UsuarioId">Quien entró a la caja.</param>
+public sealed record SolicitudRastreoDeCopias(Guid UsuarioId, bool Encendido, IReadOnlyList<Guid> Productos);
 
 /// <summary>El comprobante que se imprime al sacar efectivo de la caja.</summary>
 public sealed record ComprobanteMovimientoDto(
