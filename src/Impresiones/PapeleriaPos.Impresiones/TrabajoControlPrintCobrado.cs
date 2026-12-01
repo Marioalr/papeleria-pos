@@ -26,6 +26,13 @@ public class TrabajoControlPrintCobrado
     /// <summary>Como se veía al cobrarlo: la etiqueta o el documento.</summary>
     public required string Documento { get; set; }
 
+    /// <summary>
+    /// «Impresión N» en el central (paso 3b): el del mismo trabajo en el historial de Control Print, si ya está; si no, el
+    /// siguiente del día de su <see cref="DetectadoUtc"/> en la sucursal. Se fija al registrarlo y ya no cambia.
+    /// </summary>
+    public int? NumeroDelDia { get; set; }
+
+
     /// <summary>La PC desde la que se imprimió.</summary>
     public required string Pc { get; set; }
 

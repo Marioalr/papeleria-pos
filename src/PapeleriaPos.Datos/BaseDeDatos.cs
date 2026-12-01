@@ -42,6 +42,8 @@ public static class BaseDeDatos
         if (reponer)
             await BandejaDelCentral.AplicarAsync(db, encendida: true, CancellationToken.None);
         ct.ThrowIfCancellationRequested();
+        // Las impresiones de antes de su número del día lo reciben una vez (paso 3b); después, nada que hacer.
+        await NumeroDelDia.NumerarLasQueFaltanAsync(db, ct);
         await db.Database.ExecuteSqlRawAsync("PRAGMA journal_mode=WAL;", ct);
         await MigracionPermisos.AplicarAsync(db, ct);
         return await IdentidadDeLaInstalacion.ReponerAsync(db, ct);

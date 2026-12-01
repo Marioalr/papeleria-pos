@@ -96,6 +96,34 @@ public static class BandejaDelCentral
         return (puestos, quitados);
     }
 
+    /// <summary>
+    /// Quita la bandeja de una copia de la base que no es la de la tienda (la del simulador): sin sus disparadores y sin lo
+    /// pendiente, para que nada de esa copia suba aunque alguien la encienda ahí. El respaldo no: restaurarlo es volver a ese punto.
+    /// </summary>
+    public static void QuitarDeUnaCopia(System.Data.Common.DbConnection copia)
+    {
+        var nombres = new List<string>();
+        using (var lee = copia.CreateCommand())
+        {
+            lee.CommandText = "SELECT \"name\" FROM \"sqlite_master\" WHERE \"type\" = 'trigger' AND \"name\" LIKE 'PorSubir\\_%' ESCAPE '\\'";
+            using var lector = lee.ExecuteReader();
+            while (lector.Read())
+                nombres.Add(lector.GetString(0));
+        }
+        using var comando = copia.CreateCommand();
+        foreach (var nombre in nombres)
+        {
+            comando.CommandText = $"DROP TRIGGER \"{nombre.Replace("\"", "\"\"")}\"";
+            comando.ExecuteNonQuery();
+        }
+        comando.CommandText = $"SELECT count(*) FROM \"sqlite_master\" WHERE \"type\" = 'table' AND \"name\" = '{Tabla}'";
+        if (Convert.ToInt64(comando.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture) > 0)
+        {
+            comando.CommandText = $"DELETE FROM \"{Tabla}\"";
+            comando.ExecuteNonQuery();
+        }
+    }
+
     /// <summary>Los disparadores de la bandeja que tiene la base, por nombre (para las pruebas y el estado).</summary>
     public static async Task<IReadOnlyDictionary<string, string>> EnLaBaseAsync(PosDbContext db, CancellationToken ct = default) =>
         (await db.Database.SqlQueryRaw<DisparadorEnLaBase>(

@@ -1,8 +1,10 @@
 # Recibir mercancía en el POS con eleventa activo
 
-> **Propuesta, sin programar** (2026-11-30). Lo pidió el dueño como prioridad: recibir la mercancía (F4) **solo en el POS**
-> mientras eleventa sigue activo, y que la existencia y el costo bajen a eleventa por el puente. Será de lo primero que se
-> adopte por completo, al menos con el mayor proveedor. Lo marcado **por revisar** lo decidí yo.
+> **Aprobada por el dueño** (2026-11-30, PR #280: «Las recomendaciones me parecen bien»). **R1 hecha** (el puente:
+> [cómo quedó](../migracion-eleventa.md#recibir-mercancía-cómo-lo-escribe-el-puente-r1)); faltan R2, R3 y R4. Lo pidió el
+> dueño como prioridad: recibir la mercancía (F4) **solo en el POS** mientras eleventa sigue activo, y que la existencia y
+> el costo bajen a eleventa por el puente. Será de lo primero que se adopte por completo, al menos con el mayor proveedor.
+> Lo marcado **por revisar** lo decidí yo; lo que contestó el dueño está [al final](#respuestas-del-dueño-2026-11-30).
 
 Los ejemplos son inventados. Aquí no va ningún nombre, folio, monto ni cantidad de la base de la tienda.
 
@@ -60,7 +62,7 @@ día.
 
 ## Qué se abre en el POS
 
-**El interruptor** (por revisar): `ConfiguracionesSucursal.RecibirEnElPos`, como «Mandar los conteos a eleventa»: en
+**El interruptor** (decidido por el dueño): `ConfiguracionesSucursal.RecibirEnElPos`, como «Mandar los conteos a eleventa»: en
 Configuración › Inventario, solo en el piloto, con «Configuración de la tienda», con el teclado y a la bitácora. **Apagado
 de fábrica.** Con la lectura prendida, recibir se abre solo si están las tres cosas: `Eleventa:Activo`, `Eleventa:Escribir`
 y el interruptor. Si falta una, todo sigue como hoy. Se revisa otra vez al mandar cada recepción: apagado con algo en la
@@ -106,8 +108,8 @@ nota. Si dos renglones son del mismo producto, se juntan antes (la cantidad se s
 **Una sola transacción para toda la recepción** (todo o nada), de las mismas de las ventas (foto fija, sin esperar
 candados), en este orden:
 
-1. **La huella:** si eleventa se restauró, no escribe. El contador `GEN_INVENTARIO_RECIBOS_ID` ya entra a la huella con
-   A3 (#275).
+1. **La huella:** si eleventa se restauró, no escribe. R1 (#288) agrega el contador `GEN_INVENTARIO_RECIBOS_ID` a la
+   huella. Que la huella vigile las recepciones del POS (su `Mayor` y el caso de un recibo que ya no está) va en R2.
 2. **La marca, para no repetir:** si ya hay un recibo con `RECIBIDO_EN` = la marca y un renglón de ese producto con esa
    cantidad, para el primer producto de la recepción, ya entró: se buscan los demás, se regresan sus `ID` y no se escribe
    nada. Si aparecen unos sí y otros no, es un error que se queda por revisar (no puede pasar: van en una transacción).
@@ -166,9 +168,10 @@ una copia y enseña qué cambió. `observar-eleventa` aprende a revisar cada rec
 - **El costo en eleventa lo calcula el puente con los números de eleventa,** en la misma transacción: su existencia y su
   `PCOSTO` de ese momento. No se manda el costo promedio del POS: la existencia de los dos puede diferir unos minutos, y
   así eleventa queda como si su F4 lo hubiera hecho. En el POS el costo es el suyo, como hoy.
-- **El precio no cambia al recibir** (por revisar). El POS ya lo hace así: sugiere precio si el margen queda bajo y avisa.
-  Mientras eleventa mande en el catálogo, el precio se sigue cambiando en la ventana de productos de eleventa (no en su F4),
-  y la lectura lo trae. Con el POS mandando en el catálogo, se cambia en F3 y lo baja A3. Cambiar precio y mayoreo en la
+- **El precio no cambia al recibir** hasta R4. El POS ya lo hace así: sugiere precio si el margen queda bajo y avisa.
+  El dueño prende «el POS manda en el catálogo» junto con recibir en el POS (decidido), así que el precio se cambia en F3
+  y lo baja A3; si en algún momento estuviera prendido solo recibir, el precio se cambia en la ventana de productos de
+  eleventa (no en su F4) y la lectura lo trae. Cambiar precio y mayoreo en la
   misma pantalla de recibir, como el F4 de eleventa, es la entrega R4, inmediata después de R2, y solo con el POS mandando
   en el catálogo: así la lectura nunca regresa un precio recién puesto.
 - **`PORCENTAJE_GANANCIA`** se escribe porque F4 lo escribe. No se usa en el POS.
@@ -203,9 +206,12 @@ capturar y se duplicaría. Por eso:
 - **Tres salidas, cada una con una tecla:** **Reintentar** (vuelve a la bandeja con la misma marca; lo normal tras un
   choque o un producto que ya se arregló en eleventa); **«Ya la capturé en eleventa»** (deja de contarla: la existencia
   sigue a eleventa, que ya la tiene); y **«No va a eleventa»** (deja de contarla y el POS baja a lo de eleventa en la
-  siguiente lectura; pide confirmar y lo anota en la bitácora). Las dos últimas, con el permiso de capturar costos.
+  siguiente lectura; pide confirmar y lo anota en la bitácora). Las dos últimas, con el permiso «Recibir con factura:
+  modificar lo que llegó» (`ModificarRecepcionConFactura`, Puede/No; por revisar): no hay uno exacto, y es el de
+  inventario más cercano, porque decide qué pasa con lo que llegó. No el de capturar costos: no tiene que ver con el costo.
 - **Un producto que eleventa borró** no se arregla reintentando: el aviso lo dice, y la salida es quitarlo de la
-  recepción (ese renglón queda solo en el POS) y reintentar lo demás.
+  recepción (ese renglón queda solo en el POS) y reintentar lo demás. Quitarlo queda en la bitácora (qué producto, de qué
+  recepción, quién y por qué), con el mismo permiso.
 
 - **El kardex del conteo** (`KardexDeEleventa`): hoy toma todo renglón con `RECIBO_INVENTARIO_ID` como algo que eleventa
   sumó. Los recibos que escribió el POS (por su `ID`) dejan de contar, como ya pasa con sus ajustes.
@@ -251,14 +257,14 @@ catálogo hasta que se fusionen. Lo que esta propuesta necesita de ahí:
    `AjustesDeConteosAsync`). Es poco y va en mi segundo PR, después de #275 y #278.
 2. **El esquema de prueba y la huella:** #275 ya agrega `INVENTARIO_RECIBOS`, su detalle y el contador. Mis PR salen de
    `main` después de que entre #275.
-3. **Una pregunta para A3 (por revisar con esa sesión):** el envío de un producto escribe `PCOSTO` con el último costo
+3. **Lo que se le pidió a A3 (confirmado por la revisión el 2026-11-30):** el envío de un producto escribe `PCOSTO` con el último costo
    del POS (`UltimosCostos`) y llena `PCOSTO_ANTERIOR`. Con eleventa en «Costo Promedio», eso pisa el promedio que dejó la
    recepción cada vez que el producto cambie por otra cosa (un nombre, un precio). Propongo que A3 escriba el costo solo
    en el alta y cuando se capture un costo a mano (`CostosCapturados`), no en cada envío del producto.
 
 ## Lo que falta observar (sábado o domingo, contra una copia o con el producto de prueba)
 
-En la matriz, con `observar-eleventa`, unos 15 minutos y con un producto de prueba:
+En la matriz, con `observar-eleventa`, unos 25 minutos y con un producto de prueba (el dueño, con el paso a paso de la sesión de revisión):
 
 1. **F4 con existencia y otro costo,** después de cambiar el costo a mano en la ventana del producto: confirma el
    promedio y si parte de `PCOSTO` (lo más probable) o del último `COSTO_DESPUES` del kardex. Si no se cambia el costo a
@@ -273,6 +279,14 @@ En la matriz, con `observar-eleventa`, unos 15 minutos y con un producto de prue
    opciones ofrece, para saber qué texto guarda la otra.
 7. **Los costos en cero,** con el producto de prueba: F4 con costo capturado 0; F4 de un producto con costo 0 y
    existencia; y F4 de un producto con precio 0. Qué queda en `PCOSTO`, `COSTO_DESPUES` y `PORCENTAJE_GANANCIA`.
+8. **El redondeo de `COSTO_DESPUES`** (por revisar hasta verlo): R1 lo redondea a tres decimales desde el promedio sin
+   redondear, no desde `PCOSTO` ya a cuatro (cambia solo cuando el cuarto decimal es 5, como 2.45945… → 2.459 o 2.460). Un F4
+   cuyo promedio caiga así lo dice. También el de `PCOSTO` (cuatro decimales) y de dónde parte el promedio: si F4 usa el
+   `PCOSTO` guardado o el `COSTO_DESPUES` del último movimiento.
+9. **La ganancia con `PVENTA` o con `PFINAL`:** con un producto cuyo precio con impuesto sea distinto del precio sin
+   impuesto, cuál de los dos usa F4 para `PORCENTAJE_GANANCIA` (R1 usa `PVENTA`).
+10. **F4 de un producto que no usa inventario y de un kit** (`USA_INVENTARIO` y `ES_KIT`): si eleventa los deja recibir y
+    qué escribe. Hasta verlo, R2 los rechaza (por revisar).
 
 Nada de esto detiene la entrega R1: el puente se programa con lo deducido y las pruebas lo fijan; la observación lo
 confirma antes de prender el interruptor en la tienda.
@@ -314,8 +328,9 @@ Firebird en local.
 
 ## Las entregas, en orden
 
-- **R1. El puente aprende a recibir.** `EnvioEleventa.Recepciones.cs`, `probar-envio-eleventa --recepcion`, lo de
-  `observar-eleventa` y sus pruebas. Sale de `main` después de #275. No abre nada en el POS.
+- **R1. El puente aprende a recibir. Hecha** (2026-11-30): `EnvioEleventa.Recepciones.cs`, `probar-envio-eleventa
+  --recepcion` y sus pruebas. No necesitó #275 (sus pruebas completan el esquema de prueba si le falta algo). No abre nada en
+  el POS. Pasa a R3: que `observar-eleventa` revise cada recibo contra lo que escribiría el POS, y probarla contra una copia.
 - **R2. El POS recibe con eleventa activo.** El interruptor, el candado abierto para las tres formas, el tipo de envío,
   `RecepcionesParaEleventa`, la lectura (después de #275 y #278), el kardex del conteo, la restauración, la pantalla de la
   bandeja y la documentación en `migracion-eleventa.md`.
@@ -324,21 +339,40 @@ Firebird en local.
   R2 y de A4 (#278), no a «Recomendaciones»: F4 pasa solo al POS y no debe hacer falta abrir eleventa para cambiar un
   precio al recibir. Funciona con el POS mandando en el catálogo (el precio nuevo es un cambio de catálogo y lo baja A3).
 
-## Preguntas para el dueño
+### Lo que pidió la revisión de R1 (#288) para R2
 
-El dueño ya dijo (2026-11-30) que F3 y F4 pasan pronto solo al POS y nunca se modifican a la par, con un interruptor
-que advierte y deja el riesgo a quien lo prende. Las preguntas van con eso; la 2 y la 4 las lleva la sesión de revisión.
+- **La huella vigila las recepciones:** `HuellaAsync` llena `Mayores["GEN_INVENTARIO_RECIBOS_ID"]` con el recibo más alto
+  que conoce el POS (los suyos y las «Alta inicial» de #275, que usan el mismo contador), y `PerdidosAsync` sabe de
+  recepciones: un recibo del POS que ya no está (como el caso `SigueAhi` de las ventas).
+- **La marca es única:** hoy un recibo se reconoce por `RECIBIDO_EN` + producto + cantidad, sin caja ni usuario. Dos
+  recepciones del POS en el mismo segundo (A = {X: 5, Y: 3} y B = {X: 5}) harían que B se tomara por A y se perdiera sin
+  aviso. `RecepcionesParaEleventa` lleva un índice único sobre la marca, o la segunda se corre un segundo. Con prueba.
+- **La hora local:** `RecibirAsync` revisa el `Kind` de `MarcaLocal` y la convierte con `HoraMexico.ALocal`. Con prueba.
+- **Los errores que la bandeja distingue:** `ArgumentException` (cantidad ≤ 0, costo < 0, lista vacía) es un error del
+  POS, no de eleventa; una `FbException` después de los cinco intentos se reintenta más tarde, no queda por revisar; y la
+  violación del UNIQUE (`PRODUCTO_ID`) de `INVENTARIO_BALANCES` cuando dos transacciones crean el mismo renglón de
+  existencia entra a los choques.
+- **`USA_INVENTARIO` y `ES_KIT`:** se rechazan (por revisar) hasta observar qué hace F4 (punto 10).
+- **`BuscarRecepcionAsync`** regresa (producto, recibo), no solo los recibos. El aviso de un producto que falta lleva su
+  nombre si se conoce y no dice «se borró allá» de uno que nunca existió.
+- **Los folios no se queman en cada reintento:** hoy el `GEN_ID` va dentro del ciclo y un reintento gasta folios. Primero
+  todos los `UPDATE` y al final los recibos.
+- **La herramienta** (`probar-envio-eleventa --recepcion`) atrapa también los demás errores y no regresa 0 si no escribió.
+- **Pruebas que faltan:** `COSTO_DESPUES` y `PCOSTO` como quedan guardados (con sus decimales, no solo lo que regresa el
+  puente); la marca con un producto juntado, repetida; dos recepciones en el mismo segundo; un reintento cuando cambió
+  `PCOSTO`; la cancelación; una recepción de unos 30 productos; y la herramienta.
+- **En R3:** confirmar contra la copia que `inventarios.metodo_costo` vive en `CAJA_ID` −1.
 
-1. **¿Un solo interruptor por sucursal para las tres formas de recibir** (agregar inventario, a ciegas y con factura),
-   apagado de fábrica, que lo prende usted y advierte al prenderlo que lo recibido aquí no se captura en eleventa?
-   *Recomiendo que sí.* Empezar con el mayor proveedor es costumbre, no otro interruptor: lo que se reciba en eleventa
-   sigue llegando con la lectura.
-2. **El método de costo de eleventa está en «Costo Promedio»** (la historia muestra que alguna vez estuvo en «último
-   costo»). ¿Se queda así? *Recomiendo que sí:* el POS también usa costo promedio, y el puente escribe lo mismo que haría
-   el F4 de eleventa.
-3. **El precio al recibir llega en R4, justo después de recibir (R2) y del interruptor del catálogo (A4).** ¿Prende usted
-   «el POS manda en el catálogo» cuando empiece a recibir en el POS, para que el precio también se cambie aquí? *Recomiendo
-   que sí, juntos:* así F3 y F4 quedan los dos en el POS desde el primer día. Si se prende solo recibir, durante esos días
-   el precio se cambia en la ventana de productos de eleventa (no en su F4).
-4. **Un fin de semana, unos 15 minutos** para la observación de arriba con el producto de prueba. *Recomiendo el próximo,*
-   antes de prender el interruptor.
+## Respuestas del dueño (2026-11-30)
+
+Contestó las cuatro en el PR #280: «Las recomendaciones me parecen bien».
+
+1. **Un solo interruptor por sucursal** para las tres formas de recibir (agregar inventario, a ciegas y con factura),
+   apagado de fábrica, que lo prende el dueño y que advierte al prenderlo que lo recibido en el POS no se captura en
+   eleventa. Empezar con el mayor proveedor es costumbre, no otro interruptor.
+2. **Eleventa se queda en «Costo Promedio».** El puente escribe lo mismo que haría su F4 y no escribe con otro método.
+3. **«El POS manda en el catálogo» se prende junto con recibir en el POS,** cuando #275 tenga sus correcciones. El precio
+   al recibir llega en R4, justo después de R2 y de A4.
+4. **La observación la hace el dueño en la tienda,** con el paso a paso que le dio la sesión de revisión (unos 25
+   minutos). Hasta entonces, lo que depende de ella sigue por revisar: el redondeo de `COSTO_DESPUES`, la existencia
+   negativa y los costos en cero.
