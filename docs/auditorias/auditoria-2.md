@@ -233,6 +233,17 @@ impresora), `ImpresionesPorCobrar.razor`, `ConfiguracionImpresora.razor` e [`imp
   que toda corrección deje un rastro que tampoco se pueda borrar.
 - **Robo hormiga:** qué controles técnicos da hoy el POS y cuáles faltan para prevenir la merma o notar de inmediato
   una diferencia de inventario, pensados para trabajar junto con los manuales y procedimientos que vendrán.
+- **Que el corte cuadre sin que falte dinero a escondidas.** Ponerse en el lugar de un cajero que quiere quedarse con
+  efectivo sin que el corte, los reportes ni el inventario lo delaten, y recorrer cada camino que el POS le deja: cobrar
+  sin registrar la venta; borrar o dejar morir un ticket en espera ya cobrado; cancelar o devolver después de cobrar;
+  bajar un precio a mano o dar un descuento y cobrar el precio completo; registrar menos piezas de las entregadas;
+  marcar una impresión como «no vendida», como servicio o con otro precio; copias e impresiones que salen de la
+  impresora y nadie cobra; lo que se escribe a mano por monto (la línea de impresiones, el artículo común); entradas,
+  salidas y retiros de efectivo; abrir el cajón sin venta; cambiar la forma de pago; el corte a ciegas y sus
+  diferencias; lo que se hace sin conexión o desde el celular; y lo que se cobra en eleventa mientras conviven. De cada
+  camino: si hoy se puede, con qué permiso, **qué rastro deja y quién lo vería y cuándo** (el corte, un aviso, un
+  reporte que nadie abre, nada), y qué control barato lo cerraría o lo haría visible en el corte del día. Es defensa
+  técnica: lo que toque a los procedimientos se anota para los manuales.
 - **Propuesta para lo que se vende por metro:** un diseño práctico dentro del POS para auditar y controlar el
   inventario de productos por metro (son varios y no es viable medirlos en cada conteo): formas ágiles de verificar y
   de notar faltantes.
