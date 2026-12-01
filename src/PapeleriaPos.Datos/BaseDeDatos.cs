@@ -17,10 +17,31 @@ public static class BaseDeDatos
     /// (<see cref="MigracionPermisos"/>: la primera vez, los roles de antes; después, nada o casi nada), y le pone su identidad si le
     /// falta y hay una sola sucursal (<see cref="IdentidadDeLaInstalacion.ReponerAsync"/>). Devuelve el aviso si no se supo de qué
     /// sucursal es.
+    /// <para>
+    /// Pedir que el servicio se detenga (<paramref name="ct"/>) no cancela una migración ya empezada (con los disparadores de la
+    /// bandeja que se quitan antes y se reponen después): algunas corren fuera de una
+    /// transacción (<c>PRAGMA foreign_keys=0</c>, como <c>RecibirConFactura</c>) y, cortadas a la mitad, dejaban la base sin poder
+    /// arrancar («duplicate column name»; el CI del instalador, 2026-11-30, PR #269). Si ya se pidió detenerse, no empieza. Esto no
+    /// garantiza que termine: Windows da el servicio por detenido al pasar el plazo de apagado del host y el proceso puede cerrarse
+    /// a la fuerza. Por eso instalar-pc.ps1 no lo reinicia mientras no conteste (Reiniciar-Servicio).
+    /// </para>
     /// </summary>
     public static async Task<string?> PrepararAsync(PosDbContext db, CancellationToken ct = default)
     {
-        await db.Database.MigrateAsync(ct);
+        ct.ThrowIfCancellationRequested();
+        // Los disparadores de la bandeja del central estorban a una migración (SQLite no quita una columna que un disparador
+        // nombra): se quitan antes y, si estaban, se reponen justo después, ya como los pide esta versión. Así lo que escribe
+        // lo de abajo (MigracionPermisos) y quien prepare la base sin el servicio (las Herramientas) también queda marcado
+        // (revisión del PR #269). El servicio después los pone o los quita según Central:Bandeja.
+        // Quitarlos, migrar y reponerlos no se cancela (revisión del #285): detenerse entre migrar y reponer dejaba la base sin
+        // disparadores con la bandeja encendida, y lo que se cambiara después ya no subía, sin que nada lo dijera.
+        var reponer = false;
+        if ((await db.Database.GetPendingMigrationsAsync(CancellationToken.None)).Any())
+            reponer = (await BandejaDelCentral.AplicarAsync(db, encendida: false, CancellationToken.None)).Quitados > 0;
+        await db.Database.MigrateAsync(CancellationToken.None);
+        if (reponer)
+            await BandejaDelCentral.AplicarAsync(db, encendida: true, CancellationToken.None);
+        ct.ThrowIfCancellationRequested();
         await db.Database.ExecuteSqlRawAsync("PRAGMA journal_mode=WAL;", ct);
         await MigracionPermisos.AplicarAsync(db, ct);
         return await IdentidadDeLaInstalacion.ReponerAsync(db, ct);

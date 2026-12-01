@@ -24,6 +24,13 @@ public static class ApiPrecioDeImpresiones
             var precio = new PrecioDeImpresiones(db, ImpresionesDelPos.Pos(db));
             var trabajos = await precio.LeerAsync(sucursalId, s.Impresiones);
             var antes = trabajos.Sum(t => t.PrecioCentavos);
+            // El reparto y el costo antes que el permiso (revisión del PR #257): no se autoriza un precio que luego no se puede.
+            PrecioDeImpresiones.Revisar(trabajos, s.PrecioCentavos);
+            if (s.SoloRevisar)
+            {
+                await RevisarElMotivoAsync(db, sucursalId, s.UsuarioId, s.PrecioCentavos, s.Nota);
+                return await TarjetasAsync(db, s.UsuarioId, trabajos);
+            }
             await RequerirAsync(db, sucursalId, s.UsuarioId, s.CajaId, s.PrecioCentavos, Detalle(trabajos, antes, s.PrecioCentavos), s.Nota,
                 s.AutorizacionId);
             return await TarjetasAsync(db, s.UsuarioId, await precio.CambiarAsync(trabajos, s.PrecioCentavos, s.UsuarioId, s.Nota));
@@ -52,11 +59,16 @@ public static class ApiPrecioDeImpresiones
     private static async Task RequerirAsync(
         PosDbContext db, Guid sucursalId, Guid usuarioId, Guid? cajaId, long monto, string detalle, string? nota, Guid? autorizacionId)
     {
-        var control = new ServicioControl(db);
-        var decision = await control.EvaluarAsync(usuarioId, sucursalId, AccionControlada.CambiarPrecio, monto);
-        if (decision.Nivel == NivelPermiso.RequiereAutorizacion && string.IsNullOrWhiteSpace(nota))
+        await RevisarElMotivoAsync(db, sucursalId, usuarioId, monto, nota);
+        await new ServicioControl(db).RequerirAsync(usuarioId, sucursalId, cajaId, AccionControlada.CambiarPrecio, monto, detalle, autorizacionId, nota);
+    }
+
+    /// <summary>El motivo, si lo lleva: con autorización, o si el permiso lo pide aunque sea «Puede» (revisión del PR #257).</summary>
+    private static async Task RevisarElMotivoAsync(PosDbContext db, Guid sucursalId, Guid usuarioId, long monto, string? nota)
+    {
+        var decision = await new ServicioControl(db).EvaluarAsync(usuarioId, sucursalId, AccionControlada.CambiarPrecio, monto);
+        if ((decision.Nivel == NivelPermiso.RequiereAutorizacion || decision.PideMotivo) && string.IsNullOrWhiteSpace(nota))
             throw new ArgumentException(TextosDelPrecio.FaltaElMotivo);
-        await control.RequerirAsync(usuarioId, sucursalId, cajaId, AccionControlada.CambiarPrecio, monto, detalle, autorizacionId, nota);
     }
 
     /// <summary>«Precio de «Tesis.pdf»: $145.00 → $85.00», como el de un renglón de la venta; con varias, cuántas y la primera.</summary>

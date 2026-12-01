@@ -57,7 +57,7 @@ public sealed class ReporteImpresionesPorPeriodo(PosDbContext db)
                 .Where(t => t.SucursalId == sucursal && t.ImpresoUtc >= desdeUtc && t.ImpresoUtc < hastaUtc)
                 .OrderBy(t => t.ImpresoUtc)
                 .Select(t => new Leido(t.Id, t.ImpresoUtc, t.Tipo, t.Documento, t.Pc, t.ImpresoraId, t.AtendioId, t.Paginas, t.Copias, t.Caras,
-                    t.CarasColor, t.Hojas, t.CarasContadas, t.Tamano, t.TipoPapel, t.Cobro, t.MotivoNoVendida, t.PrecioCentavos, t.PrecioCompletoCentavos,
+                    t.CarasColor, t.Hojas, t.CarasContadas, t.Tamano, t.PapelProducto ?? t.TipoPapel, t.Cobro, t.MotivoNoVendida, t.PrecioCentavos, t.PrecioCompletoCentavos,
                     t.CostoCentavos, t.ServicioId, t.PrecioSinServicioCentavos, t.PrecioAntesDelCambioCentavos, t.PrecioCambiadoPorId, t.PrecioCambiadoUtc,
                     t.NotaDelPrecio))
                 .ToListAsync(ct);
