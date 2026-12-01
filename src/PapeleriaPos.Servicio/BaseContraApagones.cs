@@ -250,9 +250,10 @@ public sealed class RevisionAlArrancar(
             await AvisarSinColaAsync(db, ct);
             throw;
         }
-        catch (SqliteException ex)
+        catch (Exception ex) when (ex is SqliteException or DbUpdateException { InnerException: SqliteException })
         {
-            // Sin marca de apagón: lo normal es el disco lleno (migrar y abrir escriben). No se pide restaurar: la base puede estar sana.
+            // Sin marca de apagón: lo normal es el disco lleno (migrar y abrir escriben; reponer la fila de la instalación guarda con EF Core,
+            // que lo envuelve en DbUpdateException; si otro proceso la puso a la vez, eso ya no llega aquí: revisión del PR #268). No se pide restaurar: la base puede estar sana.
             log.LogCritical(ex, "No se pudo preparar la base y el servicio no arranca; Windows lo vuelve a intentar. Si el disco está lleno, libera espacio y arranca solo: "
                 + "no hace falta restaurar.");
             throw;

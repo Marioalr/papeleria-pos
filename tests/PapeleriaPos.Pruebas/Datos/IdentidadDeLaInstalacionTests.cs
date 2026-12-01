@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
 using PapeleriaPos.Datos;
 using PapeleriaPos.Eleventa;
+using PapeleriaPos.Herramientas;
 using PapeleriaPos.Herramientas.Eleventa;
 using PapeleriaPos.Herramientas.Ficticios;
 using PapeleriaPos.Herramientas.Importacion;
@@ -264,6 +265,65 @@ public sealed class IdentidadDeLaInstalacionTests
             Assert.Equal(IdentidadDeLaInstalacion.SinSucursal, await BaseDeDatos.PrepararAsync(db));
             Assert.False(await db.Instalacion.AnyAsync());
         }
+    }
+
+    /// <summary>
+    /// Dos procesos a la vez (el servicio y una herramienta): el otro la pone entre la revisión y el guardado. Reponerla no truena: ya
+    /// está, con la del otro (revisión del PR #268).
+    /// </summary>
+    [Fact]
+    public async Task Reponer_la_fila_a_la_vez_que_otro_proceso_se_queda_con_la_suya()
+    {
+        await using var b = await BaseEnMemoria.CrearAsync();
+        var una = new Sucursal { Clave = "M", Nombre = "Matriz" };
+        await using (var db = b.Contexto())
+        {
+            db.Sucursales.Add(una);
+            await db.SaveChangesAsync();
+        }
+        var delOtro = Guid.NewGuid();
+        await using (var db = b.Contexto())
+        {
+            db.SavingChanges += (_, _) =>
+            {
+                using var otro = b.Contexto();
+                otro.Instalacion.Add(new EstaInstalacion { SucursalId = una.Id, Epoca = delOtro });
+                otro.SaveChanges();
+            };
+            Assert.Null(await IdentidadDeLaInstalacion.ReponerAsync(db));
+            Assert.Empty(db.ChangeTracker.Entries<EstaInstalacion>());
+        }
+        await using (var db = b.Contexto())
+            Assert.Equal(delOtro, (await db.Instalacion.AsNoTracking().SingleAsync()).Epoca);
+    }
+
+    // ── Las herramientas ─────────────────────────────────────────────────────
+
+    /// <summary>
+    /// analizar-control-print y cargar-control-print: con varias sucursales, sin --sucursal no se toma la primera; y lo que avisa preparar la
+    /// base se dice.
+    /// </summary>
+    [Fact]
+    public async Task Las_herramientas_piden_la_sucursal_si_hay_varias_y_dicen_el_aviso()
+    {
+        await using var b = await BaseEnMemoria.CrearAsync();
+        await using var db = b.Contexto();
+        Assert.Equal((null, "Esa base no tiene sucursales."), await BaseDeLasHerramientas.SucursalAsync(db, null));
+        var matriz = new Sucursal { Clave = "M", Nombre = "Matriz" };
+        db.Sucursales.Add(matriz);
+        await db.SaveChangesAsync();
+        Assert.Equal(matriz.Id, (await BaseDeLasHerramientas.SucursalAsync(db, null)).Sucursal!.Id);
+
+        db.Sucursales.Add(new Sucursal { Clave = "A", Nombre = "Aaa" });
+        await db.SaveChangesAsync();
+        await db.Instalacion.ExecuteDeleteAsync();
+        Assert.Equal((null, BaseDeLasHerramientas.VariasSucursales), await BaseDeLasHerramientas.SucursalAsync(db, null));
+        Assert.Equal(matriz.Id, (await BaseDeLasHerramientas.SucursalAsync(db, "m")).Sucursal!.Id);
+        Assert.Equal((null, "Esa base no tiene la sucursal «X»."), await BaseDeLasHerramientas.SucursalAsync(db, "X"));
+
+        var errores = new StringWriter();
+        await BaseDeLasHerramientas.PrepararAsync(db, errores);
+        Assert.Equal($"Aviso: {IdentidadDeLaInstalacion.SinSucursal}", errores.ToString().Trim());
     }
 
     // ── Las importaciones la dejan ───────────────────────────────────────────
