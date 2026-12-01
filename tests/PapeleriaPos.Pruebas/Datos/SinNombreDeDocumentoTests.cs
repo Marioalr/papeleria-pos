@@ -182,4 +182,29 @@ public sealed class SinNombreDeDocumentoTests : IAsyncLifetime
             ArchivosDePrueba.BorrarBase(ruta);
         }
     }
+
+    /// <summary>
+    /// En lo que manda la caja solo cuenta una impresión por cobrar (revisión del #287): una ya cobrada que se llame como un producto no
+    /// toca la autorización del precio de ese producto.
+    /// </summary>
+    [Fact]
+    public async Task Lo_que_manda_la_caja_solo_se_compara_con_las_impresiones_por_cobrar()
+    {
+        var porCobrar = Trabajo("Tesis.pdf");
+        var cobrada = Trabajo("Pluma azul");
+        cobrada.Cobro = EstadoCobroImpresion.Cobrada;
+        await using (var db = _base.Contexto())
+        {
+            db.AddRange(porCobrar, cobrada);
+            await db.SaveChangesAsync();
+        }
+
+        await using (var db = _base.Contexto())
+        {
+            Assert.Equal("Precio de «Pluma azul»: $12.00 → $10.00",
+                await SinNombreDeDocumento.LimpiarAsync(db, _matriz, AccionControlada.CambiarPrecio, "Precio de «Pluma azul»: $12.00 → $10.00"));
+            Assert.Equal($"Precio de «Impresión {porCobrar.NumeroDelDia}»: $10.00 → $8.00",
+                await SinNombreDeDocumento.LimpiarAsync(db, _matriz, AccionControlada.CambiarPrecio, "Precio de «Tesis.pdf»: $10.00 → $8.00"));
+        }
+    }
 }
