@@ -138,9 +138,13 @@ public sealed class PrecioDeImpresionesEnLaVentaTests(ServicioDePrueba servicio)
 
         await TeclaAsync(v, "F2");
         await v.Pantalla.EsperarElementoAsync(tarjeta);
-        // La tarjeta muestra su «Impresión N» (revisión del PR #286), el mismo nombre que ve quien autoriza.
-        Assert.Matches(@"Impresión \d+", PantallaSinNavegador.Limpio((await v.Pantalla.LeerAsync()).Elementos
-            .Single(e => e.Etiqueta == "span" && e.Atributos.GetValueOrDefault("class") as string == "imp-numero").Texto));
+        // La tarjeta muestra su «Impresión N» (revisión del PR #286), el mismo nombre que ve quien autoriza. Las de otras pruebas
+        // también están en F2: se busca en la suya.
+        var dueno = await ApiDeImpresoras.Leer<SesionDto>(await http.PostAsJsonAsync("api/sesion", new SolicitudEntrada("dueno", "3333")));
+        var porCobrarUrl = $"api/sucursales/{caja.SucursalId}/impresiones/por-cobrar?usuarioId={dueno.UsuarioId}";
+        var numero = (await http.GetFromJsonAsync<List<ImpresionPorCobrarDto>>(porCobrarUrl))!.Single(t => t.Id == trabajo.Id).NumeroDelDia;
+        Assert.NotNull(numero);
+        Assert.Contains($"Impresión {numero}", PantallaSinNavegador.Limpio((await v.Pantalla.PorIdAsync(tarjeta)).Texto));
         await v.Pantalla.DispararAsync(await v.Pantalla.PorIdAsync(tarjeta), "onkeydown", new KeyboardEventArgs { Key = "e", CtrlKey = true });
         await v.Pantalla.EsperarElementoAsync("imp-precio-valor");
         Assert.Contains("Motivo (lo lee quien autoriza)", PantallaSinNavegador.Limpio(await v.Pantalla.TextoAsync()));
@@ -159,13 +163,8 @@ public sealed class PrecioDeImpresionesEnLaVentaTests(ServicioDePrueba servicio)
         await v.Pantalla.TeclaAsync("imp-precio-nota", "Enter");
         await v.Pantalla.EsperarAsync(t => t.Contains("Lo autoriza") || t.Contains("requiere autorización"), "quien autoriza otra vez");
         // Nada cambió todavía.
-        var dueno = await ApiDeImpresoras.Leer<SesionDto>(await http.PostAsJsonAsync("api/sesion", new SolicitudEntrada("dueno", "3333")));
-        var porCobrar = (await http.GetFromJsonAsync<List<ImpresionPorCobrarDto>>(
-            $"api/sucursales/{caja.SucursalId}/impresiones/por-cobrar?usuarioId={dueno.UsuarioId}"))!;
-        Assert.Null(porCobrar.Single(t => t.Id == trabajo.Id).PrecioCambiado);
+        Assert.Null((await http.GetFromJsonAsync<List<ImpresionPorCobrarDto>>(porCobrarUrl))!.Single(t => t.Id == trabajo.Id).PrecioCambiado);
         // Lo que se autoriza (y sube al central con la autorización) la nombra por su número del día, no por el documento.
-        var numero = porCobrar.Single(t => t.Id == trabajo.Id).NumeroDelDia;
-        Assert.NotNull(numero);
         Assert.Contains($"Precio de «Impresión {numero}»:", PantallaSinNavegador.Limpio(await v.Pantalla.TextoAsync()));
         Assert.Empty(v.Pantalla.Errores);
     }
