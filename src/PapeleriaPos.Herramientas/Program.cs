@@ -99,7 +99,8 @@ static int Ayuda()
 
           probar-envio-eleventa --ruta <copia.fdb> [--puerto 3050] --usuario <usuario> --caja <ID> --cajero <ID>
                                 (--articulo <ID de eleventa>:<cantidad> [--comun <nombre>:<importe>] [--pago <pesos>]
-                                 | --ajuste <ID de eleventa>:<diferencia> [--hora <aaaa-mm-ddThh:mm:ss>])
+                                 | --ajuste <ID de eleventa>:<diferencia> [--hora <aaaa-mm-ddThh:mm:ss>]
+                                 | --recepcion <ID de eleventa>:<cantidad>:<costo> [--hora <aaaa-mm-ddThh:mm:ss>])
               Manda una venta de prueba a una copia de eleventa como la mandará la caja 2 del piloto (paso 3) y dice
               qué cambió en la base, como observar-eleventa. Solo contra un Firebird en esta misma PC, nunca contra la
               caja principal ni contra la base en uso (PDVDATA.FDB): la copia lleva otro nombre. --articulo y --comun se pueden repetir; el artículo va al precio de eleventa.
@@ -107,6 +108,9 @@ static int Ayuda()
               lleva su signo (12:-3 le quita 3 al producto 12; 12:0.5 le suma medio) y nunca es el total. Se puede
               repetir. --hora fija la hora del ajuste, que es su marca: repetir el mismo ajuste con la misma hora no
               lo escribe otra vez.
+              Con --recepcion escribe una recepción de mercancía como el F4 de eleventa: un recibo por producto, su kardex,
+              la existencia y el costo promedio (12:10:13.10 recibe 10 del producto 12 a $13.10). Se puede repetir: todos van
+              en una sola recepción, toda o nada. --hora fija su marca: repetirla con la misma hora no la escribe otra vez.
 
           cerrar-turno-eleventa --servidor <PC> --ruta <C:\...\PDVDATA.FDB> [--puerto 3050] --usuario <usuario> --caja <ID>
               Para el turno propio de la caja nueva (Eleventa:TurnoPropio): cierra el turno que quedó abierto en una caja de
@@ -763,6 +767,20 @@ static async Task<int> ProbarEnvioEleventaAsync(string[] args)
         }
         ajustes.Add((productoId, cuanto));
     }
+    var recibidos = new List<RenglonParaRecibir>();
+    for (var i = 0; i < args.Length - 1; i++)
+    {
+        if (args[i] != "--recepcion")
+            continue;
+        if (args[i + 1].Split(':') is not [var producto, var cantidad, var costo] || !int.TryParse(producto, CultureInfo.InvariantCulture, out var productoId)
+            || !decimal.TryParse(cantidad, NumberStyles.Number, CultureInfo.InvariantCulture, out var cuantos) || cuantos <= 0
+            || !decimal.TryParse(costo, NumberStyles.Number, CultureInfo.InvariantCulture, out var aCuanto) || aCuanto < 0)
+        {
+            Console.Error.WriteLine($"--recepcion {args[i + 1]}: se escribe <ID de eleventa>:<cantidad>:<costo>, la cantidad positiva (12:10:13.10, 12:0.5:2.40).");
+            return 1;
+        }
+        recibidos.Add(new RenglonParaRecibir(productoId, cuantos, aCuanto));
+    }
     DateTime? horaDelAjuste = null;
     if (Opcion(args, "--hora") is { } hora)
     {
@@ -798,10 +816,20 @@ static async Task<int> ProbarEnvioEleventaAsync(string[] args)
                 articulos.Add(new ArticuloParaEleventa(null, nombre, 1, decimal.Parse(importe, CultureInfo.InvariantCulture)));
         }
     }
-    if (articulos.Count == 0 && ajustes.Count == 0)
+    if (articulos.Count == 0 && ajustes.Count == 0 && recibidos.Count == 0)
     {
-        Console.Error.WriteLine("Indica al menos un --articulo <ID>:<cantidad>, un --comun <nombre>:<importe> o un --ajuste <ID>:<diferencia>.");
+        Console.Error.WriteLine("Indica al menos un --articulo <ID>:<cantidad>, un --comun <nombre>:<importe>, un --ajuste <ID>:<diferencia> "
+            + "o una --recepcion <ID>:<cantidad>:<costo>.");
         return 1;
+    }
+    if (recibidos.Count > 0)
+    {
+        if (articulos.Count > 0 || ajustes.Count > 0)
+        {
+            Console.Error.WriteLine("Una recepción sola, sin venta ni ajustes: así se ve qué cambió.");
+            return 1;
+        }
+        return await ProbarRecepcionAsync(servidor, new CajaEnEleventa(cajaId, cajeroId), recibidos, horaDelAjuste);
     }
     if (ajustes.Count > 0)
     {
@@ -859,6 +887,32 @@ static async Task<int> ProbarAjustesAsync(ServidorEleventa servidor, CajaEnEleve
     Console.WriteLine(ComparacionEleventa.Comparar(antes, despues));
     if (RevisionEnVivo.Revisar(antes, despues) is { Count: > 0 } revision)
         Console.WriteLine($"Comparado con un ajuste hecho en eleventa (✓ igual, ✗ distinto, · no se ve):\n{string.Join('\n', revision)}");
+    return 0;
+}
+
+/// <summary>
+/// La recepción de <c>probar-envio-eleventa --recepcion</c>: toda en una transacción, como la mandará el POS, y al final qué cambió en
+/// la copia.
+/// </summary>
+static async Task<int> ProbarRecepcionAsync(ServidorEleventa servidor, CajaEnEleventa caja, List<RenglonParaRecibir> renglones, DateTime? hora)
+{
+    var antes = await FotoEleventa.TomarAsync(servidor);
+    var reloj = System.Diagnostics.Stopwatch.StartNew();
+    try
+    {
+        var r = await EnvioEleventa.RecibirAsync(servidor, caja, new RecepcionParaEleventa(hora ?? DateTime.Now, renglones));
+        Console.WriteLine(r.YaEstaba
+            ? $"La recepción ya estaba (recibos {string.Join(", ", r.Renglones.Select(x => x.ReciboId))}, misma hora y mismas cantidades): no se escribió otra vez."
+            : $"Recibida en {reloj.Elapsed.TotalMilliseconds:N0} ms:");
+        foreach (var x in r.Renglones.Where(_ => !r.YaEstaba))
+            Console.WriteLine($"  producto {x.ProductoId}, recibo {x.ReciboId}: había {x.Habia:0.####}, quedó en {x.Quedo:0.####}, costo {x.CostoDespues:0.####}");
+    }
+    catch (ChoqueConEleventa ex)
+    {
+        Console.Error.WriteLine($"La recepción no se escribió: {ex.Message}");
+    }
+    Console.WriteLine();
+    Console.WriteLine(ComparacionEleventa.Comparar(antes, await FotoEleventa.TomarAsync(servidor)));
     return 0;
 }
 
