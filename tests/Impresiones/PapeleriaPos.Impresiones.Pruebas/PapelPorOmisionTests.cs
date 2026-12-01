@@ -44,6 +44,15 @@ public sealed class PapelPorOmisionTests : IAsyncLifetime
         var desconocido = CostCalculator.Calculate(Hoja("PapelRaro"), conCartulina);
         Assert.Equal((1.00m, "Cartulina"), (desconocido.PaperCost, desconocido.PaperGroup));
         Assert.Contains(desconocido.Warnings, w => w.Contains("papel por omisión"));
+        // La tinta no cambia con el papel por omisión (el dueño, 2026-11-30: «se debe tomar la tinta medida»): es la del tipo que mandó el driver.
+        // Con un fotográfico por omisión (su tinta es 1.5 veces la normal), un tipo desconocido cobra el papel fotográfico, pero su tinta sigue igual.
+        var conFoto = Costos(new PaperDefault(PaperSize.Carta, "Fotográfico brillante"));
+        conFoto.Papers.Add(new PaperPrice { Size = PaperSize.Carta, Group = "Fotográfico brillante", PackPrice = 100m, PackSheets = 20 });
+        var sinPorOmision = CostCalculator.Calculate(Hoja("PapelRaro"), Costos());
+        var conFotoPorOmision = CostCalculator.Calculate(Hoja("PapelRaro"), conFoto);
+        Assert.Equal("Fotográfico brillante", conFotoPorOmision.PaperGroup);
+        Assert.NotEqual(sinPorOmision.InkFactor, CostCalculator.Calculate(Hoja("EpsonPhotoPaperGlossy"), conFoto).InkFactor);
+        Assert.Equal((sinPorOmision.InkFactor, sinPorOmision.InkCost), (conFotoPorOmision.InkFactor, conFotoPorOmision.InkCost));
         // Uno que sí está en la lista: el suyo.
         Assert.Equal(0.20m, CostCalculator.Calculate(Hoja("Plain"), conCartulina).PaperCost);
         // Oficio normal no está en la lista: el papel por omisión.
@@ -66,16 +75,24 @@ public sealed class PapelPorOmisionTests : IAsyncLifetime
         Assert.Throws<ArgumentException>(() => CostosEnLaConfiguracion.Aplicar(antes, CostosEnLaConfiguracion.De(antes) with { PapelPorOmision = new("A4", "Vinil") }));
     }
 
+    private static readonly Guid Opalina = Guid.NewGuid();
+
+    /// <summary>Una opalina del inventario: la hoja cuesta 80 centavos y se vende en $1.50.</summary>
+    private static PapelDelInventario PapelOpalina(long? costo = 80) => new(Opalina, "Opalina carta 225 g", 150, costo);
+
+    /// <summary>
+    /// El papel del inventario en que salió (P en F2, 2026-11-30): la tinta medida no cambia (ni el tipo del driver); cambia el papel, que cuesta lo
+    /// de su hoja y se cobra a su precio de menudeo, y queda el producto para el inventario.
+    /// </summary>
     [Fact]
-    public async Task El_papel_de_una_impresion_se_cambia_y_se_vuelve_a_calcular()
+    public async Task El_papel_de_una_impresion_es_uno_del_inventario_y_la_tinta_no_cambia()
     {
         var caja = _base.Pos.NuevaCaja("CAJA1");
         await using (var db = _base.Contexto())
         {
             var registro = _base.Registro(db);
             var costos = await registro.CostosAsync(PosDePrueba.Sucursal);
-            costos.PaperFor(PaperSize.Carta, "Normal")!.PackPrice = 100;
-            costos.PaperFor(PaperSize.Carta, "Cartulina")!.PackPrice = 300;
+            (costos.MarginPercent, costos.RoundTo, costos.MinimumPrice, costos.PaperMarginPercent) = (100, 0, 0, null);
             await registro.GuardarCostosAsync(PosDePrueba.Sucursal, costos);
         }
         var ahora = _base.Pos.Hora.Ahora.UtcDateTime;
@@ -87,52 +104,58 @@ public sealed class PapelPorOmisionTests : IAsyncLifetime
         await using (var db = _base.Contexto())
             trabajo = await _base.Registro(db).RegistrarAsync(medido);
         Assert.Equal("Cartulina", trabajo.TipoPapel);
+        var (tinta, otros) = (trabajo.CostoTintaCentavos, trabajo.CostoOtrosCentavos);
 
-        // No era cartulina: papel normal. Menos papel, mismo trabajo (2 caras, su tinta).
         TrabajoImpresion cambiado;
         await using (var db = _base.Contexto())
-            cambiado = await _base.Registro(db).CambiarPapelAsync(trabajo.Id, new SolicitudPapelImpresion(Guid.NewGuid(), "Carta", "Normal"));
-        Assert.Equal(("Papel normal", 2), (cambiado.TipoPapel, cambiado.Caras));
-        Assert.True(cambiado.CostoPapelCentavos < trabajo.CostoPapelCentavos);
-        Assert.True(cambiado.PrecioCentavos < trabajo.PrecioCentavos);
+            cambiado = await _base.Registro(db).CambiarPapelAsync(trabajo.Id, PapelOpalina());
+        // La tinta y lo demás, igual; el tipo del driver, igual.
+        Assert.Equal((tinta, otros, "Cartulina", 2), (cambiado.CostoTintaCentavos, cambiado.CostoOtrosCentavos, cambiado.TipoPapel, cambiado.Hojas));
+        // El papel: 2 hojas a 80 centavos; se cobra a $1.50 cada una, y lo demás con su margen (100 %).
+        Assert.Equal((160L, tinta + otros + 160), (cambiado.CostoPapelCentavos, cambiado.CostoCentavos));
+        Assert.Equal((tinta + otros) * 2 + 300, cambiado.PrecioCentavos, tolerance: 1);
+        Assert.Equal((Opalina, "Opalina carta 225 g"), (cambiado.PapelVarianteId!.Value, cambiado.PapelProducto));
         Assert.Contains("Papel cambiado en F2 (antes: Carta · Cartulina)", cambiado.Nota);
 
-        // Uno que no está en la lista, no; y ya cobrada, tampoco.
+        // Sin costo conocido, la hoja cuesta su precio. Sin precio, no se puede.
+        await using (var db = _base.Contexto())
+            Assert.Equal(300, (await _base.Registro(db).CambiarPapelAsync(trabajo.Id, PapelOpalina(costo: null))).CostoPapelCentavos);
         await using (var db = _base.Contexto())
             await Assert.ThrowsAsync<ArgumentException>(() =>
-                _base.Registro(db).CambiarPapelAsync(trabajo.Id, new SolicitudPapelImpresion(Guid.NewGuid(), "A4", "Vinil")));
+                _base.Registro(db).CambiarPapelAsync(trabajo.Id, PapelOpalina() with { PrecioHojaCentavos = 0 }));
+
+        // Al cobrar, baja ese producto del inventario.
+        await using (var db = _base.Contexto())
+        {
+            var usado = Assert.Single(await _base.EnLaVenta(db).PapelUsadoAsync(PosDePrueba.Sucursal,
+                [await db.Set<TrabajoImpresion>().SingleAsync(t => t.Id == trabajo.Id)]));
+            Assert.Equal((Opalina, 2), (usado.VarianteId, usado.Hojas));
+        }
+
+        // Ya cobrada, no.
         await using (var db = _base.Contexto())
         {
             (await db.Set<TrabajoImpresion>().SingleAsync(t => t.Id == trabajo.Id)).Cobrar(Guid.NewGuid(), ahora);
             await db.SaveChangesAsync();
         }
         await using (var db = _base.Contexto())
-            await Assert.ThrowsAsync<InvalidOperationException>(() =>
-                _base.Registro(db).CambiarPapelAsync(trabajo.Id, new SolicitudPapelImpresion(Guid.NewGuid(), "Carta", "Cartulina")));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => _base.Registro(db).CambiarPapelAsync(trabajo.Id, PapelOpalina()));
     }
 
     [Fact]
-    public async Task Unas_copias_tambien_cambian_de_papel()
+    public async Task Unas_copias_tambien_cambian_de_papel_con_su_tinta_estimada()
     {
         var caja = _base.Pos.NuevaCaja("CAJA1");
         TrabajoImpresion copias;
         await using (var db = _base.Contexto())
-        {
-            var registro = _base.Registro(db);
-            var costos = await registro.CostosAsync(PosDePrueba.Sucursal);
-            costos.PaperFor(PaperSize.Carta, "Normal")!.PackPrice = 100;
-            costos.PaperFor(PaperSize.Carta, "Cartulina")!.PackPrice = 300;
-            await registro.GuardarCostosAsync(PosDePrueba.Sucursal, costos);
-            copias = await registro.RegistrarCopiasAsync(new SolicitudCopias(Guid.NewGuid(), caja.Id, null, 4, false, "Carta", false, null, null));
-        }
+            copias = await _base.Registro(db).RegistrarCopiasAsync(new SolicitudCopias(Guid.NewGuid(), caja.Id, null, 4, false, "Carta", false, null, null));
         TrabajoImpresion cambiadas;
         await using (var db = _base.Contexto())
-            cambiadas = await _base.Registro(db).CambiarPapelAsync(copias.Id, new SolicitudPapelImpresion(Guid.NewGuid(), "Carta", "Cartulina"));
-        Assert.Equal(("Cartulina", 4), (cambiadas.TipoPapel, cambiadas.Caras));
-        Assert.True(cambiadas.CostoPapelCentavos > copias.CostoPapelCentavos);
+            cambiadas = await _base.Registro(db).CambiarPapelAsync(copias.Id, PapelOpalina());
+        Assert.Equal((copias.CostoTintaCentavos, 4 * 80L, "Opalina carta 225 g"), (cambiadas.CostoTintaCentavos, cambiadas.CostoPapelCentavos, cambiadas.PapelProducto));
     }
 
-    /// <summary>S y P en F2 (al juntar con el #242): con un servicio marcado, el papel no se cambia (borraría lo que se cobró por el servicio).</summary>
+    /// <summary>S y P en F2: con un servicio marcado, el papel no se cambia (borraría lo que se cobró por el servicio).</summary>
     [Fact]
     public async Task Con_un_servicio_marcado_no_se_cambia_el_papel()
     {
@@ -149,8 +172,7 @@ public sealed class PapelPorOmisionTests : IAsyncLifetime
                 new SolicitudServicioImpresion(Guid.NewGuid(), [trabajo.Id], "curp", null, 1000));
         await using (var db = _base.Contexto())
         {
-            var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
-                _base.Registro(db).CambiarPapelAsync(trabajo.Id, new SolicitudPapelImpresion(Guid.NewGuid(), "Carta", "Cartulina")));
+            var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => _base.Registro(db).CambiarPapelAsync(trabajo.Id, PapelOpalina()));
             Assert.Equal(TrabajoImpresion.ConServicio, ex.Message);
         }
         await using (var db = _base.Contexto())

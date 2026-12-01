@@ -97,7 +97,8 @@ servicio (S, del #242) y se ve el vistazo (Ctrl+Espacio).
    - «Tesis.pdf · 12 caras · calculado $145»;
    - **«¿En cuánto queda?»**, con el precio de ahora escrito y seleccionado: se escribe encima;
    - «Nota (opcional)».
-3. **Enter** guarda, y el cursor vuelve a la misma tarjeta, sin elegirla. **Esc** regresa sin cambiar nada.
+3. **Enter** guarda, y el cursor vuelve a la misma tarjeta, que queda elegida para agregarla al ticket con Enter (revisión del PR #257: así
+   lo hace F2). **Esc** regresa sin cambiar nada.
 4. Con el precio ya cambiado, el cuadro trae **«Volver al de antes»**. Se llega con Tab y Enter.
 
 **Varias a la vez (el lote):** con varias elegidas (Espacio), Ctrl+E pregunta **«¿En cuánto quedan las N?»**, el total. Se reparte

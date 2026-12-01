@@ -132,7 +132,8 @@ public sealed class PrecioDeImpresionesEnLaVentaTests(ServicioDePrueba servicio)
         var caja = (await http.GetFromJsonAsync<List<CajaDto>>("api/cajas"))!.First();
         var trabajo = ApiDeImpresoras.Trabajo(caja, "Motivo en F2 de prueba.pdf", 2, DateTime.UtcNow, null);
         await ApiDeImpresoras.Leer<object>(await http.PostAsJsonAsync("api/impresiones", trabajo));
-        await using var v = await VentaConCopia.AbrirAsync(servicio, _baseLocal, quien: ("cajero", "1111"));
+        var pagina = new PaginaQueContesta();
+        await using var v = await VentaConCopia.AbrirAsync(servicio, _baseLocal, quien: ("cajero", "1111"), pagina: pagina);
         var tarjeta = $"imp-m{trabajo.Id:N}";
 
         await TeclaAsync(v, "F2");
@@ -146,11 +147,63 @@ public sealed class PrecioDeImpresionesEnLaVentaTests(ServicioDePrueba servicio)
         await v.Pantalla.EscribirAsync("imp-precio-nota", "papel opalina");
         await v.Pantalla.TeclaAsync("imp-precio-nota", "Enter");
         await v.Pantalla.EsperarAsync(t => t.Contains("Lo autoriza") || t.Contains("requiere autorización"), "quien autoriza");
+        // Cancelar regresa al cuadro con el cursor en el precio (revisión del PR #257: se perdía el foco).
+        var cancelar = (await v.Pantalla.LeerAsync()).Elementos.First(e => e.Etiqueta == "button" && PantallaSinNavegador.Limpio(e.Texto) == "Cancelar");
+        await v.Pantalla.OprimirAsync(cancelar);
+        await v.Pantalla.EsperarElementoAsync("imp-precio-valor");
+        await VentaConCopia.EsperarAsync(() => pagina.Llamadas.LastOrDefault(l => l.Funcion == "enfocar").Argumentos?[0] as string == "#imp-precio-valor",
+            "el cursor en el precio");
+        await v.Pantalla.TeclaAsync("imp-precio-nota", "Enter");
+        await v.Pantalla.EsperarAsync(t => t.Contains("Lo autoriza") || t.Contains("requiere autorización"), "quien autoriza otra vez");
         // Nada cambió todavía.
         var dueno = await ApiDeImpresoras.Leer<SesionDto>(await http.PostAsJsonAsync("api/sesion", new SolicitudEntrada("dueno", "3333")));
         var porCobrar = (await http.GetFromJsonAsync<List<ImpresionPorCobrarDto>>(
             $"api/sucursales/{caja.SucursalId}/impresiones/por-cobrar?usuarioId={dueno.UsuarioId}"))!;
         Assert.Null(porCobrar.Single(t => t.Id == trabajo.Id).PrecioCambiado);
+        Assert.Empty(v.Pantalla.Errores);
+    }
+
+    /// <summary>
+    /// Revisión del PR #257: desde el ticket, Ctrl+E es para la de la línea (antes cambiaba el lote de todo lo del ticket); para el total hay
+    /// que elegirlas con Espacio. Con el cuadro de S abierto, Ctrl+E no abre el del precio detrás.
+    /// </summary>
+    [Fact]
+    public async Task Desde_el_ticket_Ctrl_E_es_para_una_y_con_S_abierto_no_abre_el_precio()
+    {
+        var http = servicio.Fabrica.CreateClient();
+        var caja = (await http.GetFromJsonAsync<List<CajaDto>>("api/cajas"))!.First();
+        var una = ApiDeImpresoras.Trabajo(caja, "Una del ticket de prueba.pdf", 2, DateTime.UtcNow, null);
+        var otra = ApiDeImpresoras.Trabajo(caja, "Otra del ticket de prueba.pdf", 3, DateTime.UtcNow, null);
+        await ApiDeImpresoras.Leer<object>(await http.PostAsJsonAsync("api/impresiones", una));
+        await ApiDeImpresoras.Leer<object>(await http.PostAsJsonAsync("api/impresiones", otra));
+        await using var v = await VentaConCopia.AbrirAsync(servicio, _baseLocal, quien: ("dueno", "3333"));
+        var (tarjetaUna, tarjetaOtra) = ($"imp-m{una.Id:N}", $"imp-m{otra.Id:N}");
+
+        // Las dos al ticket.
+        await TeclaAsync(v, "F2");
+        await v.Pantalla.EsperarElementoAsync(tarjetaUna);
+        await v.Pantalla.TeclaAsync(tarjetaUna, " ");
+        await v.Pantalla.TeclaAsync(tarjetaOtra, " ");
+        await v.Pantalla.TeclaAsync(tarjetaOtra, "Enter");
+        await EsperarSinF2Async(v);
+
+        // Ctrl+E en la línea y luego en F2: el cuadro es de una sola.
+        await TeclaAsync(v, "Ctrl+E");
+        await v.Pantalla.EsperarElementoAsync("imp-aviso");
+        await TeclaAsync(v, "Ctrl+E");
+        await v.Pantalla.EsperarElementoAsync("imp-precio-valor");
+        var titulo = PantallaSinNavegador.Limpio((await v.Pantalla.PorIdAsync("imp-precio-titulo")).Texto);
+        Assert.DoesNotContain("más", titulo);
+        Assert.Contains("¿En cuánto queda?", PantallaSinNavegador.Limpio(await v.Pantalla.TextoAsync()));
+        await v.Pantalla.TeclaAsync("imp-precio-valor", "Escape");
+
+        // Con S abierto, Ctrl+E no hace nada.
+        var tarjeta = await v.Pantalla.EsperarElementoAsync(tarjetaUna);
+        await v.Pantalla.TeclaAsync(tarjetaUna, "s");
+        await v.Pantalla.EsperarAsync(t => t.Contains("servicio", StringComparison.OrdinalIgnoreCase) && !t.Contains("¿En cuánto queda?"), "el cuadro de S");
+        await TeclaAsync(v, "Ctrl+E");
+        await Task.Delay(200);
+        Assert.DoesNotContain((await v.Pantalla.LeerAsync()).Elementos, e => e.Id == "imp-precio-valor");
         Assert.Empty(v.Pantalla.Errores);
     }
 
