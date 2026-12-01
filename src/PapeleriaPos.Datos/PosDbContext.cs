@@ -189,6 +189,26 @@ public class PosDbContext(DbContextOptions<PosDbContext> options) : DbContext(op
             versiones.Variantes(Presentaciones.AsNoTracking().Where(p => porLeer.Contains(p.Id)).Select(p => new { p.Id, p.VarianteId })
                 .AsEnumerable().Select(p => (p.Id, p.VarianteId)));
         using var propia = Database.CurrentTransaction is null ? Database.BeginTransaction() : null;
+        try
+        {
+            return GuardarConVersiones(versiones, propia, acceptAllChangesOnSuccess);
+        }
+        catch
+        {
+            NumeroDelDia.Deshacer(versiones.PorNumerar);
+            throw;
+        }
+    }
+
+    private int GuardarConVersiones(VersionesPorSubir versiones, IDbContextTransaction? propia, bool acceptAllChangesOnSuccess)
+    {
+        if (versiones.PorNumerar.Count > 0)
+            // Lo mismo que el guardado asíncrono, sin esperar: cada paso ya terminó al regresar.
+            NumeroDelDia.NumerarAsync(versiones.PorNumerar, t => NumeroDelDia.YaNumeradosAsync(this, t, default), nombre =>
+            {
+                using var comando = ComandoParaSubir(nombre);
+                return Task.FromResult(Convert.ToInt64(comando.ExecuteScalar()));
+            }).GetAwaiter().GetResult();
         SinDetectar(() => SubirVersiones(versiones, nombre =>
         {
             using var comando = ComandoParaSubir(nombre);
@@ -220,12 +240,34 @@ public class PosDbContext(DbContextOptions<PosDbContext> options) : DbContext(op
             versiones.Variantes((await Presentaciones.AsNoTracking().Where(p => porLeer.Contains(p.Id)).Select(p => new { p.Id, p.VarianteId })
                 .ToListAsync(cancellationToken)).Select(p => (p.Id, p.VarianteId)));
         await using var propia = Database.CurrentTransaction is null ? await Database.BeginTransactionAsync(cancellationToken) : null;
+        try
+        {
+            return await GuardarConVersionesAsync(versiones, propia, acceptAllChangesOnSuccess, cancellationToken);
+        }
+        catch
+        {
+            // La transacción regresa los contadores: el número que se puso ya no vale (un reintento lo repetiría).
+            NumeroDelDia.Deshacer(versiones.PorNumerar);
+            throw;
+        }
+    }
+
+    private async Task<int> GuardarConVersionesAsync(VersionesPorSubir versiones, IDbContextTransaction? propia, bool acceptAllChangesOnSuccess,
+        CancellationToken cancellationToken)
+    {
         var subidas = new Dictionary<string, long>();
         foreach (var nombre in versiones.PorSubir)
         {
             await using var comando = ComandoParaSubir(nombre);
             subidas[nombre] = Convert.ToInt64(await comando.ExecuteScalarAsync(cancellationToken));
         }
+        // El número del día de las impresiones nuevas, ya con el candado de escritura: dos cajas a la vez no repiten número.
+        if (versiones.PorNumerar.Count > 0)
+            await NumeroDelDia.NumerarAsync(versiones.PorNumerar, t => NumeroDelDia.YaNumeradosAsync(this, t, cancellationToken), async nombre =>
+            {
+                await using var comando = ComandoParaSubir(nombre);
+                return Convert.ToInt64(await comando.ExecuteScalarAsync(cancellationToken));
+            });
         SinDetectar(() => SubirVersiones(versiones, nombre => subidas[nombre]));
         var cambios = await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
         if (propia is not null)
@@ -267,6 +309,13 @@ public class PosDbContext(DbContextOptions<PosDbContext> options) : DbContext(op
         }
     }
 
+    /// <summary>Sube un contador en la transacción abierta y dice cuánto quedó (<see cref="ComandoParaSubir"/>).</summary>
+    internal async Task<long> SubirContadorAsync(string nombre, CancellationToken ct)
+    {
+        await using var comando = ComandoParaSubir(nombre);
+        return Convert.ToInt64(await comando.ExecuteScalarAsync(ct));
+    }
+
     /// <summary>
     /// Sube un contador de versión en la base, en la transacción abierta (que tiene el candado de escritura), y regresa el
     /// valor que quedó (<see cref="Secuencia.Subir"/>): dos cambios a la vez dan dos versiones distintas, y ninguna caja ve un
@@ -305,7 +354,10 @@ public class PosDbContext(DbContextOptions<PosDbContext> options) : DbContext(op
 
         public bool Credito { get; init; }
 
-        public bool Alguna => DeLaCopia.Count > 0 || Existencias.Count > 0 || Credito;
+        /// <summary>Las impresiones nuevas que llevan su número del día (<see cref="NumeroDelDia"/>).</summary>
+        public List<NumeroDelDia.PorNumerar> PorNumerar { get; } = [];
+
+        public bool Alguna => DeLaCopia.Count > 0 || Existencias.Count > 0 || Credito || PorNumerar.Count > 0;
 
         public IEnumerable<string> PorSubir =>
             new[] { (DeLaCopia.Count > 0, Secuencia.Catalogo), (Existencias.Count > 0, Secuencia.Existencias), (Credito, Secuencia.Credito) }
@@ -359,6 +411,7 @@ public class PosDbContext(DbContextOptions<PosDbContext> options) : DbContext(op
             entrada.Entity.ModificadoUtc = ahora;
         versiones.Existencias.AddRange(ChangeTracker.Entries<Existencia>()
             .Where(e => e.State == EntityState.Added || e.State == EntityState.Modified && e.Property(x => x.Cantidad).IsModified));
+        versiones.PorNumerar.AddRange(NumeroDelDia.Buscar(ChangeTracker));
         return versiones;
     }
 

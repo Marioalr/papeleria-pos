@@ -584,7 +584,7 @@ public static class ApiImpresiones
             veCosto ? RegistroImpresiones.Costo(t) : null, t.Tipo, t.CarasContadas, RegistroImpresiones.PrecioSoloLoQueSalio(t, costos),
             t.PrecioCompletoCentavos, impresoras(t.ImpresoraId), t.Estado, t.Medido, t.Copias, t.CarasColor, t.TipoPapel, t.Duplex,
             t.Miniatura is not null, TarjetasDelContador.Dto(t), t.PrecioCotizadoCentavos, t.PrecioImpresoCentavos, t.CobraLoCotizado,
-            servicios?.Invoke(t), null, t.Hojas, ApiPrecioDeImpresiones.Dto(t, nombres), t.PapelProducto,
+            servicios?.Invoke(t), null, t.Hojas, ApiPrecioDeImpresiones.Dto(t, nombres), t.NumeroDelDia, t.PapelProducto,
             t.PapelVarianteId);
 
     /// <summary>

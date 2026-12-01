@@ -60,6 +60,11 @@ columna; si la fila ya no existe, sube «se borró». El central la pone o la qu
   internet suba una sola vez.
 - Una tabla nueva viaja sola. Una prueba automática exige que cada entidad del modelo esté clasificada («viaja» o «no
   viaja»), como ya se hace con `LoQueLlevaLaCopia`: quien agregue una tabla tiene que decidirlo o la suite no pasa.
+- **Una columna nueva no sube sola** (segunda revisión del PR #269): de cada tabla que viaja, `LoQueSubeAlCentral` lista
+  una por una las columnas que suben, y las que no, con su porqué. Una columna que no está en ninguna de las dos listas no
+  sube, y la prueba no pasa hasta clasificarla.
+- **Ningún texto que se guarde lleva el nombre del documento de una impresión:** la bitácora y las autorizaciones suben,
+  así que el cambio de precio de una impresión la nombra «Impresión N».
 
 **No viajan:** las colas y marcas locales (`Secuencias`, `EnviosAEleventa` y lo demás del puente, `MensajesTelegram`,
 `Avisos`, `Busquedas`) y lo de Telegram.
@@ -98,7 +103,15 @@ arrancar a partir del modelo, después de migrar.
 - **Hay que medirlo antes de encenderlo:** el cobro tiene meta de 500 ms y escanear, de 100 ms. Se mide con el
   simulador de cajas, con y sin disparadores, en el día pico. Si el costo se nota, el plan B es marcar desde
   `SaveChanges` más marcas a mano en las cinco escrituras directas.
-- Apagada por omisión: sin central configurado no hay disparadores ni bandeja.
+- Apagada por omisión: sin central configurado no hay disparadores ni bandeja. En el modo de prueba también va apagada.
+- **Apagarla** (`Central:Bandeja` en `false`) quita los disparadores al arrancar y lo deja como aviso en el registro del
+  servicio. Lo ya marcado se queda, pero lo que se escriba mientras está apagada no se marca: al encenderla otra vez
+  hay que resubirlo todo (pendiente para el paso 5).
+- **Antes de regresar una migración, se apaga.** Con los disparadores puestos, rehacer una tabla al regresar truena
+  («no such table: main.PorSubir»). Nada en el servicio regresa migraciones; esto es para quien lo haga a mano.
+- **Una copia de la base se lleva la bandeja tal cual** (los disparadores y lo pendiente). El respaldo antes de importar
+  la quiere así, porque restaurarlo es volver a ese punto, y la época de la instalación (paso 1) le dice al central que es
+  otra historia. La copia que arma el simulador para probar quita la bandeja, para que nada de ahí suba.
 
 ### 4. El envío
 

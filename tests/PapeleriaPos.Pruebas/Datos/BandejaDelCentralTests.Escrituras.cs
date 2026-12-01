@@ -68,15 +68,17 @@ public partial class BandejaDelCentralTests
     /// <summary>
     /// <c>INSERT OR REPLACE</c> (o <c>REPLACE INTO</c>) borra la fila que choca sin disparar su baja (SQLite solo la dispara con
     /// <c>recursive_triggers</c>): si el choque es por un índice único que no es la llave, la fila de la otra llave se perdería
-    /// en el central. En lo que escribe la base del POS no se usa; para lo mismo, <c>ON CONFLICT … DO UPDATE</c>.
+    /// en el central. En lo que escribe la base del POS no se usa; para lo mismo, <c>ON CONFLICT … DO UPDATE</c>. Con las
+    /// impresiones también; <c>ArchivoRecopilacion</c> no, porque escribe en su propio archivo (<c>control-print.db</c>), no en la base.
     /// </summary>
     [Fact]
     public void En_lo_que_escribe_la_base_del_POS_no_hay_INSERT_OR_REPLACE()
     {
         var raiz = ServicioJsonTests.RaizDelRepositorio();
-        var encontrados = new[] { "PapeleriaPos.Datos", "PapeleriaPos.Servicio", "PapeleriaPos.Herramientas" }
+        var encontrados = new[] { "PapeleriaPos.Datos", "PapeleriaPos.Servicio", "PapeleriaPos.Herramientas", "Impresiones" }
             .SelectMany(p => Directory.EnumerateFiles(Path.Combine(raiz, "src", p), "*.cs", SearchOption.AllDirectories))
             .Where(f => !f.Split(Path.DirectorySeparatorChar).Any(d => d is "bin" or "obj" or "Migraciones"))
+            .Where(f => Path.GetFileName(f) != "ArchivoRecopilacion.cs")
             .SelectMany(f => File.ReadLines(f).Select((renglon, i) => (f, i, renglon)))
             .Where(x => !x.renglon.TrimStart().StartsWith("//", StringComparison.Ordinal) && Reemplazar().IsMatch(x.renglon))
             .Select(x => $"{Path.GetRelativePath(raiz, x.f)}:{x.i + 1}")

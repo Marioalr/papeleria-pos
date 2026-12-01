@@ -160,6 +160,10 @@ public sealed class PrecioDeImpresionesEnLaVentaTests(ServicioDePrueba servicio)
         var porCobrar = (await http.GetFromJsonAsync<List<ImpresionPorCobrarDto>>(
             $"api/sucursales/{caja.SucursalId}/impresiones/por-cobrar?usuarioId={dueno.UsuarioId}"))!;
         Assert.Null(porCobrar.Single(t => t.Id == trabajo.Id).PrecioCambiado);
+        // Lo que se autoriza (y sube al central con la autorización) la nombra por su número del día, no por el documento.
+        var numero = porCobrar.Single(t => t.Id == trabajo.Id).NumeroDelDia;
+        Assert.NotNull(numero);
+        Assert.Contains($"Precio de «Impresión {numero}»:", PantallaSinNavegador.Limpio(await v.Pantalla.TextoAsync()));
         Assert.Empty(v.Pantalla.Errores);
     }
 
