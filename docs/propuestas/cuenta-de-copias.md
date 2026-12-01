@@ -163,6 +163,37 @@ descuenta su papel del inventario (carta, una hoja por cara). Sin tarjetas, eso 
 3. **El papel por el contador:** descontarlo (recomendado) o no.
 4. Si Copia color lleva su rápido.
 
+## Para leerla (el dueño, 2026-12-01)
+
+El dueño quiere distinguir tres casos el día que la abra, sin reglas nuevas en la venta. Van en el paso 1:
+
+1. **«Cómo leer esta tabla»**, en el reporte y en una hoja del Excel:
+   - **Copias que se sacaron y no se registraron** (se olvidaron, o se cobraron y no se anotaron): aquí, más caras copiadas que copias cobradas.
+   - **Dinero que no llegó al cajón:** no aquí, en el corte de caja.
+   - **Un descuido o algo a propósito:** en cómo se repite con los días. Un descuido es poco, suelto y se va; algo a propósito se repite, en el
+     mismo turno y en cantidades parecidas.
+   - Los cuidados, una línea cada uno:
+     - caras contra piezas (doble cara);
+     - IMP a mano sin cantidad;
+     - la caja de eleventa no cuenta;
+     - lo que la impresora imprime sola en «impreso sin PC»;
+     - horas sin lectura;
+     - por hora es aproximado.
+2. **«Posible sin cobrar (aprox.)», por hora y por día:**
+   - Son las caras copiadas menos las caras de lo cobrado. Las copias de F2 llevan sus caras, a doble cara o no; las de un producto cuentan
+     una cara por pieza.
+   - Si no se puede estimar, lo dice en vez de inventar: «Sin dato» si una impresora no separa las copias, o «No se estima: hay $X cobrados
+     por monto» si hay IMP o COP a mano.
+   - Al lado, **quién cobraba** en esa hora: los turnos abiertos y quien vendió.
+3. **Lo normal:**
+   - De los 28 días de antes de la misma sucursal: del 10 % más bajo al 10 % más alto de «posible sin cobrar», por hora y por día.
+   - Hacen falta 7 días con copias; antes dice «todavía sin historial».
+   - Lo que pasa de ahí se dice con texto: «Fuera de lo normal: 9 caras posibles sin cobrar, y lo usual en una hora es de 0 a 3».
+   - Dónde se mide primero: la bitácora compara con lo cobrado **en el POS**. En la sucursal 2 el POS solo lee y todo se cobra en eleventa,
+     así que ahí hace falta que el POS cobre (la primera escritura real, decisión del dueño); si no, se empieza en la matriz cuando el POS
+     cobre ahí. Un día sin ventas del POS, la bitácora dice «Esta sucursal no cobró en el POS ese día: no hay copias cobradas que comparar»
+     en vez de enseñar todo como «posible sin cobrar».
+
 ## Qué se construye, en orden (se aprueba por pasos)
 
 1. **La bitácora** (solo para el dueño, en el reporte y el corte). Solo muestra: no quita nada, no toca el inventario ni los costos (las

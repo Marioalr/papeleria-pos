@@ -236,6 +236,14 @@ internal sealed class ConfiguracionSucursalConfiguracion : IEntityTypeConfigurat
                 (x, y) => x == null ? y == null : y != null && x.SequenceEqual(y),
                 l => l == null ? 0 : l.Aggregate(0, (h, r) => HashCode.Combine(h, r)),
                 l => l == null ? null : l.ToList()));
+        // Los productos de copias del rastreo, también como JSON.
+        b.Property(c => c.ProductosDeCopias).HasConversion(
+            r => r == null ? null : JsonSerializer.Serialize(r, JsonOpciones),
+            j => j == null ? null : JsonSerializer.Deserialize<List<Guid>>(j, JsonOpciones),
+            new Microsoft.EntityFrameworkCore.ChangeTracking.ValueComparer<List<Guid>?>(
+                (x, y) => x == null ? y == null : y != null && x.SequenceEqual(y),
+                l => l == null ? 0 : l.Aggregate(0, (h, r) => HashCode.Combine(h, r)),
+                l => l == null ? null : l.ToList()));
     }
 
     private static readonly JsonSerializerOptions JsonOpciones = new(JsonSerializerDefaults.Web);
