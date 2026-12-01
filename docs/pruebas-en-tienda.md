@@ -1643,8 +1643,9 @@ un rato tranquilo y, mientras, se cobra en el eleventa que sigue abierto en esa 
     nuevos del puente: su configuración sigue. Con el puente apagado no se vende: la franja dice «Esta caja no le manda a eleventa».
 - **Si dice que se regresó a la versión de antes:** la caja 2 quedó como estaba, con su base, y se sigue vendiendo. El arreglo
   no quedó: se trae `actualizar.log` (al final dice dónde está) para revisarlo entre semana.
-- **Si dice que se abrió la caja o que algo tiene abierta una carpeta del programa** y regresó a la de antes: no se perdió nada. Cerrar
-  la caja, y las ventanas del Explorador o de PowerShell paradas en `C:\Program Files\PapeleriaPos`, y correr `actualizar.ps1` otra vez.
+- **Si dice que se abrió la caja o que algo tiene abierta una carpeta del programa** y regresó a la de antes: no se perdió nada. Antes de
+  rendirse espera hasta 30 s a que se suelte, y el mensaje dice qué carpeta era y, si lo sabe, qué programa la tiene. Cerrar
+  la caja, y las ventanas del Explorador, de Word o de PowerShell paradas en `C:\Program Files\PapeleriaPos`, y correr `actualizar.ps1` otra vez.
 - **Si dice que no pudo regresar solo:** no vender en la caja 2 (sí en eleventa) y avisar. Lo de antes está completo en la
   carpeta del respaldo que dice (`C:\ProgramData\PapeleriaPos\actualizaciones\<fecha>-<versión>`). Para regresarlo a mano,
   en PowerShell como administrador: `Stop-Service PapeleriaPos`; copiar lo de `base\` a `C:\ProgramData\PapeleriaPos`
@@ -1656,6 +1657,30 @@ un rato tranquilo y, mientras, se cobra en el eleventa que sigue abierto en esa 
   del servicio) y lo de la caja (su alta, su copia y los tickets en espera, en `C:\ProgramData\PapeleriaPos\Caja`).
 - **Otras veces:** con la misma versión no hace nada, y una anterior solo la pone con `-Forzar`. La primera vez, sin el
   servicio en esa PC, se instala con `servicio\instalar-servicio.ps1` y `caja\instalar-caja.ps1` del mismo paquete.
+
+## Actualizar desde el POS (Configuración › Actualización)
+
+**Solo un fin de semana y con el dueño.** La primera vez que se usó en la tienda (2026-11-30, caja principal, de la 1.0.97 a la 1.0.101)
+el instalador regresó solo a la 1.0.97: «no se pudieron poner los programas nuevos (El proceso no puede obtener acceso al archivo…)». La
+caja abría el instalador con la carpeta de la caja como su carpeta actual y Windows no dejaba cambiarle el nombre. Desde el arreglo, el
+instalador se abre en la carpeta donde se bajó y `actualizar.ps1` espera hasta 30 s a que se suelte la carpeta; si no, dice cuál es y
+qué hacer.
+
+El arreglo está en la caja que abre el instalador, no en el instalador que se baja: una caja de antes (la 1.0.101, por ejemplo) lo
+vuelve a abrir mal, y el instalador se queda con la carpeta todo el rato. Por eso:
+
+0. **La primera vez, desde el Explorador de archivos:** con la caja cerrada, correr el instalador de `main` posterior al arreglo
+   (bajado de GitHub en esa PC o en una memoria USB). Termina con la versión nueva.
+1. En la caja, Configuración › Actualización: busca, baja el instalador y lo abre con sus páginas. Revisa que digan lo de esta PC y
+   sigue hasta «Instalar». La caja se cierra sola (con sus avisos si queda algo por mandar o imprimir).
+2. **Sale bien si** termina con la versión nueva y vuelve a abrir la caja: Configuración › Acerca de dice la versión nueva y regresan
+   los tickets en espera.
+3. **Si regresa a la versión de antes:** no se perdió nada, como en la tienda el 30. Anota lo que dice la pantalla del instalador: al
+   final debe decir por qué no quedó, con la carpeta, el programa que la tiene (si lo sabe) y qué hacer. Cierra lo que diga (Word, una ventana del Explorador o de PowerShell en esa carpeta) y vuelve a
+   correr el instalador **desde el Explorador de archivos** con la caja cerrada (el que bajó la caja está en `%TEMP%\PapeleriaPos-Prueba`:
+   se escribe así en la barra del Explorador). Se trae `actualizar.log` para revisarlo entre semana.
+4. Con la siguiente versión, lo mismo pero con Word abierto desde «Juntar imágenes» (abierto después del paso 0): debe actualizar igual,
+   porque Word ya no se queda con la carpeta de la caja.
 
 ## Cargar los mínimos y los departamentos nuevos
 
