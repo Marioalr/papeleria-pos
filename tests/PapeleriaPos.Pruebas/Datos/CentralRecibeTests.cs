@@ -880,7 +880,7 @@ public sealed class CentralRecibeTests
         // El central arranca otra vez.
         var replicas = new ReplicasDelCentral(central.Carpeta, central.Reloj, CentralDePrueba.CopiarPlantillaAsync);
         var problemas = await replicas.PrepararLasQueHayAsync();
-        Assert.Equal([danada, noEsSqlite], problemas.Select(p => p.Sucursal).Order());
+        Assert.Equal(new[] { danada, noEsSqlite }.Order(), problemas.Select(p => p.Sucursal).Order());
         Assert.False(File.Exists(central.Replicas.RutaDe(noEsSqlite)));
         Assert.Equal(1, replicas.Apartadas(noEsSqlite));
 
