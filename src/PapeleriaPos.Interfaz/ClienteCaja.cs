@@ -1633,6 +1633,47 @@ public sealed partial class ClienteCaja(HttpClient http, ConexionCaja conexion, 
     public Task<ResumenPorCobrarDto> ResumenPorCobrarAsync(Guid sucursalId) =>
         ConRespaldoAsync(async () => (await _http.GetAsync<ResumenPorCobrarDto>($"api/sucursales/{sucursalId}/impresiones/por-cobrar/cuantas"))!);
 
+    /// <summary>
+    /// Lo último que leyó F2 (2026-11-30): F2 se crea de nuevo cada vez que se abre, y con 100 por cobrar leer y dibujar todo de nuevo
+    /// tardaba casi un segundo en la tienda («Cargando…»). Con esto F2 abre al instante con lo que ya tenía y confirma por detrás.
+    /// </summary>
+    /// <param name="Firma">La firma de la sucursal cuando se leyó: si el servicio da otra, la lista ya no es la de ahora.</param>
+    /// <param name="DeLaSucursal">Cuántas faltaban (la lista trae hasta 200).</param>
+    public sealed record ListaDeF2(Guid SucursalId, Guid UsuarioId, bool Todas, List<ImpresionPorCobrarDto> Trabajos, ColaControlPrintDto? Cola,
+        long Firma, int DeLaSucursal);
+
+    /// <summary>La última lista de F2. Es de un usuario (el costo solo va a quien lo ve): con otra sesión no se usa.</summary>
+    public ListaDeF2? UltimaListaDeF2 { get; set; }
+
+    private int _poniendoAlDiaF2;
+
+    /// <summary>
+    /// Con F2 cerrado (lo llama el chip de arriba al contar, después de cobrar y al cerrar F2): si la firma cambió, se vuelve a leer la
+    /// lista guardada, para que F2 abra con lo de ahora. Sin lista guardada (F2 no se ha abierto) no lee nada: la caja 2 tiene pocos
+    /// recursos.
+    /// </summary>
+    public async Task PonerAlDiaListaDeF2Async(Guid sucursalId, ResumenPorCobrarDto resumen)
+    {
+        if (UltimaListaDeF2 is not { } antes || antes.SucursalId != sucursalId || antes.Firma == resumen.FirmaDeLaSucursal
+            || Interlocked.Exchange(ref _poniendoAlDiaF2, 1) == 1)
+            return;
+        try
+        {
+            var trabajos = await ImpresionesPorCobrarAsync(antes.SucursalId, antes.UsuarioId, antes.Todas);
+            // Si F2 la cambió mientras tanto, se queda la de F2.
+            if (ReferenceEquals(UltimaListaDeF2, antes))
+                UltimaListaDeF2 = antes with { Trabajos = trabajos, Firma = resumen.FirmaDeLaSucursal, DeLaSucursal = resumen.DeLaSucursal };
+        }
+        catch (ErrorCaja)
+        {
+            // Sin la caja principal: F2 la confirma al abrir.
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _poniendoAlDiaF2, 0);
+        }
+    }
+
     private readonly ConcurrentDictionary<long, string> _miniaturasControlPrint = new();
 
     /// <summary>
