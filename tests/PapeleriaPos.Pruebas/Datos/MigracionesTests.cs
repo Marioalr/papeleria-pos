@@ -19,7 +19,21 @@ public class MigracionesTests
         using var db = new PosDbContext(BaseDeDatos.Opciones("Data Source=:memory:"));
 
         Assert.False(db.Database.HasPendingModelChanges(),
-            "El modelo cambió y falta su migración: dotnet ef migrations add <Nombre> -p src/PapeleriaPos.Datos -s src/PapeleriaPos.Datos -o Migraciones");
+            "El modelo cambió y falta su migración: dotnet ef migrations add <Nombre> --context PosDbContext -p src/PapeleriaPos.Datos -s src/PapeleriaPos.Datos -o Migraciones");
+    }
+
+    /// <summary>Lo mismo con central.db, que tiene su contexto y sus migraciones aparte (paso 4 del central).</summary>
+    [Fact]
+    public void El_modelo_del_central_no_tiene_cambios_sin_su_migracion()
+    {
+        using var db = new PapeleriaPos.Datos.Central.CentralDbContext(
+            new DbContextOptionsBuilder<PapeleriaPos.Datos.Central.CentralDbContext>().UseSqlite("Data Source=:memory:").Options);
+
+        Assert.False(db.Database.HasPendingModelChanges(),
+            "El modelo de central.db cambió y falta su migración: dotnet ef migrations add <Nombre> --context CentralDbContext -p src/PapeleriaPos.Datos -s src/PapeleriaPos.Datos -o Central/Migraciones");
+        // Y ninguna de sus migraciones es del POS, ni al revés.
+        using var pos = new PosDbContext(BaseDeDatos.Opciones("Data Source=:memory:"));
+        Assert.Empty(db.Database.GetMigrations().Intersect(pos.Database.GetMigrations()));
     }
 
     /// <summary>La última migración de main antes de juntar las ramas del 16 y 17 de octubre de 2026.</summary>
