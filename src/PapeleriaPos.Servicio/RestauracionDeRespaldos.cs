@@ -802,7 +802,7 @@ public sealed class RestauracionDeRespaldos(
     /// A la bitácora de la base que quedó, una vez (con el Id del pedido): con quien lo pidió y su caja si están en esa base (un
     /// respaldo de antes de darlos de alta no los tiene). Lo de restaurar.ps1 no trae sucursal: va a la de esta instalación
     /// (<see cref="IdentidadDeLaInstalacion"/>); lo de una mudanza tampoco (nadie de esta base la pidió), ni un respaldo sin la sucursal de quien
-    /// lo pidió. Sin sucursal, solo queda en el registro. Guarda en el mismo paso lo que ya estaba cambiado (la época nueva).
+    /// lo pidió. Sin sucursal, solo queda en el registro. El renglón se guarda en el mismo paso que la época nueva, si se cambió.
     /// </summary>
     private async Task AnotarAsync(PosDbContext db, PedidoDeRestauracion pedido, string detalle, CancellationToken ct)
     {
@@ -813,8 +813,8 @@ public sealed class RestauracionDeRespaldos(
             : await IdentidadDeLaInstalacion.SucursalAsync(db, ct);
         if (sucursal is not { } sucursalId)
         {
+            // Sin sucursal tampoco hay fila de la instalación (si la hubiera, diría la suya): no hay época nueva que guardar.
             log.LogWarning("La base no dice de qué sucursal es: no se anota en la bitácora. {Detalle}", detalle);
-            await db.SaveChangesAsync(ct);
             return;
         }
         var usuario = await db.Usuarios.AnyAsync(u => u.Id == pedido.UsuarioId, ct) ? pedido.UsuarioId : (Guid?)null;
