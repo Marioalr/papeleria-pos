@@ -1135,7 +1135,7 @@
     /// con Enter o se cierran con Esc o con su misma tecla, como dice la propuesta («Cada uno con sus campos y Enter para
     /// terminar»). Con otra tecla lo escrito se perdería sin decirlo y, con F12, se cobraría sin ello: Ins, «Engargolado»
     /// $35 y F12 por costumbre en lugar de Enter dejaría el cursor en «Pagó con» con el total de antes. Un panel nuevo no
-    /// se deja hasta agregarlo aquí.
+    /// se deja hasta agregarlo aquí. F2 tiene su F12 aparte (2026-11-30): va al cobro sin las elegidas y vuelve al cobrar.
     /// </summary>
     private static readonly HashSet<Ventanas> PanelesQueSeDejan =
     [
@@ -2246,6 +2246,8 @@
             return;
         }
         var apartado = Actual;
+        // A la espera: F2 ya no vuelve solo al cobrarlo después.
+        _volverAF2 = null;
         NuevoTicket();
         EmpezarNombre(apartado);
         Avisar($"Ticket en espera. Escribe su nombre (hasta {TicketsEnEspera.MaximoNombre} letras) y Enter, o Esc para dejarlo sin nombre; F5 lo retoma.",
@@ -3097,9 +3099,17 @@
                     : new CobroSolicitado(otra.Forma, monto, otra.Referencia.Trim().Length == 0 ? null : otra.Referencia.Trim()));
         if (EnEfectivo.ACobrarCentavos > 0)
             cobros.Add(new CobroSolicitado(FormaPago.Efectivo, Recibido));
+        var aCobrar = Actual;
         // Si se cobró, el ticket nuevo ya dejó el cobro en blanco.
         if (await CobrarAsync(cobros, autorizacionCredito, apartado) is { } error)
             NoSeCobro(error);
+        // Se vino de F2 con F12 (2026-11-30): regresa a F2 como estaba, con el cursor en su tarjeta.
+        else if (_volverAF2 is { } volver && ReferenceEquals(volver.Ticket, aCobrar) && _ventana == Ventanas.Ninguna && !_seFue)
+        {
+            // Ya es el ticket del siguiente cliente: F2 vuelve en él, como se dejó.
+            _volverAF2 = volver with { Ticket = Actual };
+            await Abrir(Ventanas.Impresiones);
+        }
         else
             _enfocar = "#codigo";
     }
@@ -3385,6 +3395,18 @@
 
     /// <summary>Desde Ctrl+E en la línea «Impresiones» (2026-11-29): F2 abre con el cursor en la primera de esa línea y lo dice.</summary>
     private (Guid? Cursor, string? Aviso) _impresionesDesdeElTicket;
+
+    /// <summary>
+    /// F12 con F2 abierto (el dueño, 2026-11-30: llegan a comprar mientras se eligen impresiones): el ticket que se fue a cobrar y cómo
+    /// estaba F2. Al cobrar ese ticket, F2 vuelve como estaba; si antes se abre F2 con su tecla, también.
+    /// </summary>
+    private (TicketAbierto Ticket, ImpresionesPorCobrar.ComoSeDejo ComoSeDejo, bool Grande)? _volverAF2;
+
+    /// <summary>Lo que toma F2 al abrirse después de F12 (vacío las demás veces).</summary>
+    private ImpresionesPorCobrar.ComoSeDejo? _f2Vuelve;
+
+    /// <summary>F12 en F2 con el ticket vacío: no hay nada que cobrar.</summary>
+    public const string F12SinNadaQueCobrar = "El ticket está vacío: Enter agrega la impresión al ticket.";
 
     /// <summary>
     /// El renglón de la ventana del precio, del descuento o del mayoreo, desde que se abre hasta que se cierra: lo que se
@@ -4719,6 +4741,8 @@
                 break;
             case "Escape":
                 _cobrado = null;
+                // Se sale del cobro sin cobrar: F2 ya no vuelve solo (revisión de #282: horas después, al cobrar, salía de pronto).
+                _volverAF2 = null;
                 // Desde el cuadro de captura, caja.js ya lo vació: vaciarlo otra vez desde aquí borraría lo que se
                 // empezó a escribir enseguida.
                 if (texto is not null && !cuadroSinVaciar)
@@ -4834,6 +4858,26 @@
         {
             await Cerrar();
             return false;
+        }
+        // F12 con F2 abierto (el dueño, 2026-11-30): al cobro del ticket, sin agregar las elegidas; al cobrarlo, F2 vuelve como estaba. Con
+        // algo a medias dentro de F2 (el motivo de «No vendida», el papel, el precio…), primero se termina, como antes.
+        if (tecla == "F12" && _ventana == Ventanas.Impresiones && _impresionesPorCobrar is { } f2DeAqui)
+        {
+            if (f2DeAqui.ComoSeDeja() is not { } comoSeDejo)
+            {
+                await RegresarLoEscritoAsync(tecla, desdeLaCaptura);
+                AvisarEnElPanel(PorQueNoSeDeja ?? "Primero termina aquí con Enter (o su botón), o Esc para regresar a la venta.");
+                return false;
+            }
+            if (Actual.Venta.Lineas.Count == 0)
+            {
+                AvisarEnElPanel(F12SinNadaQueCobrar);
+                return false;
+            }
+            _volverAF2 = (Actual, comoSeDejo, _impresionesGrande);
+            await QuitarVentanaAsync();
+            _enPago = false;
+            return true;
         }
         // Una autorización a mitad del cobro, o un panel con campos: espera su Enter o Esc, y lo dice.
         if (PorQueNoSeDeja is { } espera)
@@ -7147,7 +7191,7 @@
                                           EnElTicketControlPrint="@Actual.ImpresionesControlPrint.Select(t => t.Id).ToList()"
                                           TicketControlPrint="@Actual.ImpresionesControlPrint.ToList()" AlAgregar="ImpresionesElegidasAsync"
                                           Grande="_impresionesGrande" @ref="_impresionesPorCobrar"
-                                          CursorEn="_impresionesDesdeElTicket.Cursor" Aviso="@_impresionesDesdeElTicket.Aviso" />
+                                          CursorEn="_impresionesDesdeElTicket.Cursor" Aviso="@_impresionesDesdeElTicket.Aviso" Volver="_f2Vuelve" />
                 </ChildContent>
             </Ventana>
             break;
@@ -7757,6 +7801,16 @@
         _ventana = ventana;
         _lineaDeLaVentana = linea;
         _avisoDelPanel = null;
+        // Después de F12 (2026-11-30): F2 como se dejó, solo con el ticket con el que se fue (revisión de #282: con otro cliente salían
+        // elegidas las del anterior).
+        if (ventana == Ventanas.Impresiones && _volverAF2 is { } volver)
+        {
+            _volverAF2 = null;
+            if (ReferenceEquals(volver.Ticket, Actual))
+                (_f2Vuelve, _impresionesGrande) = (volver.ComoSeDejo, volver.Grande);
+            if (ReferenceEquals(volver.Ticket, Actual) && _impresionesDesdeElTicket.Cursor is null)
+                _impresionesDesdeElTicket = (volver.ComoSeDejo.Cursor, null);
+        }
         await AvisarTeclasAsync();
         StateHasChanged();
     }
@@ -7795,6 +7849,7 @@
         // F2 vuelve a abrir en su tamaño de siempre (2026-11-26), sin el aviso de Ctrl+E.
         _impresionesGrande = false;
         _impresionesDesdeElTicket = (null, null);
+        _f2Vuelve = null;
         // Si Ctrl+L se queda a medio camino (pidiendo la autorización del costo), el ticket regresa a como estaba.
         if (_ventana == Ventanas.ElegirCliente)
             _elegirCliente?.Cancelar();

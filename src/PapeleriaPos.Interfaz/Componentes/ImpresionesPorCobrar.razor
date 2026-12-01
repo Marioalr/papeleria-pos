@@ -8,7 +8,10 @@
    vez. Con el teclado (revisión de #155): el cursor abre en la primera tarjeta, ↑ ↓ pasan, Espacio elige y Enter agrega al ticket (sin
    nada elegido, la que tiene el cursor); un escaneo con el cursor en una tarjeta va al cuadro de captura, como con F2 abierto.
    El dueño (2026-11-26): «No vendida» es una × arriba a la derecha de la tarjeta, y «Agrandar» (junto a la × del panel) abre F2 en casi
-   toda la pantalla con todas las que faltan (no solo las 200 más nuevas) y una barra para buscar, sin acentos ni mayúsculas. *@
+   toda la pantalla con todas las que faltan (no solo las 200 más nuevas) y una barra para buscar, sin acentos ni mayúsculas.
+   Al instante (el dueño, 2026-11-30: con 105 por cobrar, «Cargando…» casi un segundo): abre con la última lista (ClienteCaja.UltimaListaDeF2,
+   que el chip de arriba pone al día con F2 cerrado) y la confirma por detrás; hasta confirmarla, agregar al ticket espera, y si cambió no
+   agrega y lo dice. *@
 @implements IAsyncDisposable
 @inject ClienteCaja Cliente
 @inject IJSRuntime Js
@@ -589,16 +592,20 @@ else
     {
         <p class="imp-ayuda">Las de Control Print que ya estaban en el ticket se quedan en él, con lo último que se leyó.</p>
     }
+    @if (_confirmando)
+    {
+        <p class="imp-ayuda" id="imp-confirmando" role="status">@Confirmando</p>
+    }
     @if (_error is not null)
     {
         <p class="error">@_error</p>
     }
     @if (_lotes.Count > 0)
     {
-        <div class="vn-panel-ayuda"><span><kbd>↑</kbd> <kbd>↓</kbd> pasar</span><span><kbd>Espacio</kbd> elegir</span><span><kbd>Ctrl+Espacio</kbd> ver en grande</span><span><kbd>→</kbd> precio por hoja</span><span><kbd>S</kbd> servicio</span><span><kbd>P</kbd> papel</span><span><kbd>Ctrl+E</kbd> precio</span><span><kbd>Enter</kbd> agregar al ticket</span><span><kbd>Esc</kbd> cerrar</span></div>
+        <div class="vn-panel-ayuda"><span><kbd>↑</kbd> <kbd>↓</kbd> pasar</span><span><kbd>Espacio</kbd> elegir</span><span><kbd>Ctrl+Espacio</kbd> ver en grande</span><span><kbd>→</kbd> precio por hoja</span><span><kbd>S</kbd> servicio</span><span><kbd>P</kbd> papel</span><span><kbd>Ctrl+E</kbd> precio</span><span><kbd>Enter</kbd> agregar al ticket</span><span><kbd>F12</kbd> cobrar el ticket y volver</span><span><kbd>Esc</kbd> cerrar</span></div>
     }
     <div class="acciones">
-        <span class="total-elegido">@CuantasElegidas elegidas · @Formato.Dinero(TotalElegido)</span>
+        <span class="total-elegido">@CuantasElegidas elegidas · @Formato.Dinero(TotalElegido)@(PaginasElegidas switch { 0 => "", 1 => " · 1 pág", var n => $" · {n} págs" })</span>
         <button class="boton" @onclick="AbrirCopiasAsync">Copias del panel</button>
         <button id="imp-servicio" class="boton" title="Marcar las elegidas como un servicio (S en una tarjeta)" disabled="@(ElegidasParaServicio.Count == 0)"
                 @onclick="() => AbrirServicioAsync(null)">Servicio</button>
@@ -641,6 +648,25 @@ else
 
     /// <summary>Un aviso arriba de las tarjetas (el de Ctrl+E desde el ticket).</summary>
     [Parameter] public string? Aviso { get; set; }
+
+    /// <summary>Al volver después de F12 (2026-11-30): lo que estaba elegido y lo que se buscaba, como se dejó.</summary>
+    [Parameter] public ComoSeDejo? Volver { get; set; }
+
+    /// <summary>Lo que F2 tenía al irse con F12 al cobro: las elegidas que no iban en el ticket, el cursor y lo que se buscaba.</summary>
+    public sealed record ComoSeDejo(IReadOnlyCollection<Guid> Elegidas, IReadOnlyCollection<long> ElegidasControlPrint, Guid? Cursor, string Buscar);
+
+    /// <summary>
+    /// F12 con F2 abierto (el dueño, 2026-11-30): se va al cobro sin agregar las elegidas y se vuelve aquí al cobrar. Solo desde la lista:
+    /// con el motivo de «No vendida», el papel, el precio, el servicio, las copias o lo del contador abiertos, primero se termina (vacío).
+    /// </summary>
+    public ComoSeDejo? ComoSeDeja()
+    {
+        if (_trabajos is null || _noVendida is not null || _copias || _ocupado || _delContador is not null || _servicio is not null || _papel is not null
+            || _precio is not null)
+            return null;
+        var cursor = _lotes.SelectMany(l => l.Trabajos).FirstOrDefault(t => t.Clave == _cursor)?.DelModulo?.Id;
+        return new ComoSeDejo(_elegidos.Except(EnElTicket).ToList(), _elegidosControlPrint.Except(EnElTicketControlPrint).ToList(), cursor, _buscar);
+    }
 
     /// <summary>Cada cuánto se pregunta si cambió algo mientras F2 está abierto.</summary>
     public static readonly TimeSpan CadaCuanto = TimeSpan.FromSeconds(5);
@@ -723,17 +749,153 @@ else
 
     private long TotalElegido => _lotes.Sum(l => l.Trabajos.Where(Elegida).Sum(t => t.PrecioCentavos));
 
+    /// <summary>
+    /// Las páginas impresas de las elegidas (el dueño, 2026-11-30: «las páginas que van sumando»): las caras de cada una, con sus copias.
+    /// Las de Control Print no las traen.
+    /// </summary>
+    private int PaginasElegidas => _lotes.Sum(l => l.Trabajos.Where(Elegida).Sum(t => t.DelModulo?.Caras ?? 0));
+
     protected override async Task OnInitializedAsync()
     {
         // Antes de esperar nada: al cerrar F2 se desecha, y su Token ya no se puede pedir (el ciclo tronaría, sin nadie que lo espere).
         var alto = _alto.Token;
         _elegidos.UnionWith(EnElTicket);
         _elegidosControlPrint.UnionWith(EnElTicketControlPrint);
+        if (Volver is { } volver)
+        {
+            _elegidos.UnionWith(volver.Elegidas);
+            _elegidosControlPrint.UnionWith(volver.ElegidasControlPrint);
+            _buscar = volver.Buscar;
+            // Lo que regresa se eligió aquí (no venía del ticket): Ctrl+E es para el lote, como antes de F12 (#273).
+            _eligioConEspacio = volver.Elegidas.Count + volver.ElegidasControlPrint.Count > 0;
+        }
         foreach (var t in TicketControlPrint)
             _vistasControlPrint[t.Id] = t;
         (_grande, _enfocarBusqueda) = (Grande, Grande);
+        if (Cliente.UltimaListaDeF2 is { } ultima && ultima.SucursalId == Caja.SucursalId && ultima.UsuarioId == Sesion.UsuarioId
+            && ultima.Todas == _grande)
+        {
+            // Con lo que ya tenía (2026-11-30): se ve al instante y se confirma por detrás. Hasta confirmarla nada entra al ticket.
+            (_trabajos, _cola, _firmaDelModulo) = (ultima.Trabajos, ultima.Cola, ultima.Firma);
+            _masDelModulo = Math.Max(0, ultima.DeLaSucursal - _trabajos.Count);
+            _elegidos.IntersectWith(_trabajos.Select(t => t.Id).Concat(EnElTicket));
+            Armar();
+            // Las miniaturas que falten (una impresa con F2 cerrado), como al leer la lista (revisión de #282).
+            _ = MiniaturasAsync();
+            _ = VigilarAsync(alto);
+            _confirmacion = ConfirmarAlAbrirAsync();
+            await _confirmacion;
+            return;
+        }
         await CargarAsync();
         _ = VigilarAsync(alto);
+    }
+
+    /// <summary>
+    /// Mientras se confirma la lista con la que abrió F2: al terminar, si sigue igual. Una impresión nueva (la del cliente que está
+    /// enfrente) pudo llegar después de guardarla: Enter no debe agregar la de arriba de antes.
+    /// </summary>
+    private Task<Confirmacion>? _confirmacion;
+
+    /// <summary>Cómo salió la confirmación de la lista con la que abrió F2.</summary>
+    private enum Confirmacion { Igual, Cambio, SinRed }
+
+    /// <summary>La confirmación no tuvo red: el siguiente Enter vuelve a preguntar antes de agregar.</summary>
+    private bool _reconfirmar;
+
+    /// <summary>Mientras Enter espera la confirmación: lo dice, y un segundo Enter no hace nada.</summary>
+    private bool _confirmando;
+
+    private async Task<Confirmacion> ConfirmarAlAbrirAsync()
+    {
+        // Primero se dibuja lo que había.
+        await Task.Yield();
+        var antes = LoQueSeVe();
+        switch (await RevisarAsync())
+        {
+            case null:
+                return Confirmacion.SinRed;
+            case false:
+                return Confirmacion.Igual;
+        }
+        if (LoQueSeVe() == antes)
+            return Confirmacion.Igual;
+        // Cambió lo que se ve: el cursor vuelve a la primera (o a la de Ctrl+E), como al abrir.
+        if (!_grande)
+        {
+            _yaEnfocada = false;
+            StateHasChanged();
+        }
+        return Confirmacion.Cambio;
+    }
+
+    /// <summary>
+    /// Las tarjetas y sus precios: si al confirmar quedan iguales, la lista con la que abrió era la de ahora (aunque la firma cambiara, por
+    /// ejemplo por lo que se acaba de cobrar aquí, que ya se quitó de la guardada).
+    /// </summary>
+    private string LoQueSeVe() => string.Join(",", (_trabajos ?? []).Select(t => $"m{t.Id:N}:{t.PrecioCentavos}").Order()
+        .Concat((_cola?.Trabajos ?? []).Select(t => $"c{t.Id}:{t.PrecioCentavos}").Order()));
+
+    /// <summary>
+    /// Antes de agregar al ticket: espera a que se confirme la lista con la que abrió. Si cambió, no agrega (lo que se tenía enfrente ya no
+    /// era lo de ahora) y lo dice; la siguiente vez sí.
+    /// </summary>
+    private async Task<bool> ListaConfirmadaAsync()
+    {
+        // La última vez no hubo red: se vuelve a preguntar ahora.
+        if (_reconfirmar)
+            (_reconfirmar, _confirmacion) = (false, ConfirmarAlAbrirAsync());
+        if (_confirmacion is not { } confirmacion)
+            return true;
+        // Un segundo Enter mientras se espera: nada (el primero agrega).
+        if (_confirmando)
+            return false;
+        _confirmando = !confirmacion.IsCompleted;
+        Confirmacion como;
+        try
+        {
+            if (_confirmando)
+                StateHasChanged();
+            como = await confirmacion;
+        }
+        finally
+        {
+            _confirmando = false;
+        }
+        // Se cerró F2 mientras tanto (Esc, F12): nada entra al ticket, que ya puede ser el de otro cliente (revisión de #282).
+        if (_alto.IsCancellationRequested)
+            return false;
+        // Otra lectura (CargarAsync) ya la dio por buena mientras se esperaba.
+        if (!ReferenceEquals(_confirmacion, confirmacion))
+            return _confirmacion is null;
+        switch (como)
+        {
+            case Confirmacion.Igual:
+                _confirmacion = null;
+                return true;
+            case Confirmacion.Cambio:
+                _confirmacion = null;
+                _error = ListaCambio;
+                return false;
+            default:
+                // Sin la caja principal no se sabe si sigue igual: no se agrega lo guardado; el siguiente Enter vuelve a preguntar.
+                (_confirmacion, _reconfirmar) = (null, true);
+                _error = SinConfirmar;
+                return false;
+        }
+    }
+
+    public const string ListaCambio = "La lista cambió al abrir F2: revisa y vuelve a dar Enter.";
+
+    public const string SinConfirmar = "No se pudo confirmar la lista con la caja principal: espera a que vuelva y da Enter otra vez.";
+
+    public const string Confirmando = "Confirmando la lista…";
+
+    /// <summary>Lo que se leyó, para la próxima vez que se abra F2.</summary>
+    private void Guardar()
+    {
+        if (_trabajos is not null && _firmaDelModulo is { } firma)
+            Cliente.UltimaListaDeF2 = new(Caja.SucursalId, Sesion.UsuarioId, _grande, _trabajos, _cola, firma, _masDelModulo + _trabajos.Count);
     }
 
     /// <summary>
@@ -767,6 +929,9 @@ else
             _masDelModulo = Math.Max(0, resumen.DeLaSucursal - trabajos.Count);
             _elegidos.IntersectWith(_trabajos.Select(t => t.Id).Concat(EnElTicket));
             Armar();
+            Guardar();
+            // Recién leída: ya está confirmada (revisión de #282: después de un servicio, el papel o el precio, AgregarAsync no agregaba).
+            (_confirmacion, _reconfirmar) = (null, false);
         }
         catch (ErrorCaja ex)
         {
@@ -785,7 +950,7 @@ else
         try
         {
             while (await reloj.WaitForNextTickAsync(alto))
-                await InvokeAsync(RevisarAsync);
+                await InvokeAsync(() => RevisarAsync());
         }
         catch (OperationCanceledException)
         {
@@ -793,11 +958,12 @@ else
         }
     }
 
-    private async Task RevisarAsync()
+    /// <summary>Si cambió algo, lo vuelve a leer y lo pinta; regresa si cambió, o vacío si no se pudo preguntar (sin la caja principal).</summary>
+    private async Task<bool?> RevisarAsync()
     {
         if (_trabajos is null || _noVendida is not null || _copias || _ocupado || _delContador is not null || _servicio is not null || _papel is not null
             || _precio is not null)
-            return;
+            return false;
         try
         {
             var resumen = await Cliente.ResumenPorCobrarAsync(Caja.SucursalId);
@@ -813,14 +979,18 @@ else
                 (_cola, cambio) = (cola, true);
             _firmaDelModulo = resumen.FirmaDeLaSucursal;
             if (!cambio)
-                return;
+                return false;
+            _elegidos.IntersectWith(_trabajos.Select(t => t.Id).Concat(EnElTicket));
             Armar();
+            Guardar();
             StateHasChanged();
             _ = MiniaturasAsync();
+            return true;
         }
         catch (ErrorCaja)
         {
             // Sin la caja principal un momento: se queda lo que se ve y se vuelve a preguntar.
+            return null;
         }
     }
 
@@ -1000,7 +1170,13 @@ else
     /// Las elegidas al ticket. Con Control Print sin contestar, sus tarjetas elegidas (las del ticket, con lo último que se leyó) se quedan:
     /// al cobrar se revisan contra Control Print, como siempre.
     /// </summary>
-    private Task AgregarAsync() => AlAgregar.InvokeAsync(new Elegidas(
+    private async Task AgregarAsync()
+    {
+        if (await ListaConfirmadaAsync())
+            await AgregarSinConfirmarAsync();
+    }
+
+    private Task AgregarSinConfirmarAsync() => AlAgregar.InvokeAsync(new Elegidas(
         _trabajos!.Where(t => _elegidos.Contains(t.Id)).ToList(),
         _cola is { Configurado: true, Contesta: not true }
             ? _elegidosControlPrint.Select(id => _vistasControlPrint.GetValueOrDefault(id)).OfType<TrabajoControlPrintDto>().ToList()
@@ -1056,7 +1232,7 @@ else
     /// </summary>
     private async Task DobleClicAsync(Tarjeta t)
     {
-        if (_ocupado || !SeCobraAqui(t))
+        if (_ocupado || !SeCobraAqui(t) || !await ListaConfirmadaAsync())
             return;
         _vistazo = null;
         if (!Elegida(t))
@@ -1122,6 +1298,8 @@ else
                     await AbrirPapelAsync(deAqui);
                 break;
             case "Enter":
+                if (!await ListaConfirmadaAsync())
+                    break;
                 _vistazo = null;
                 if (CuantasElegidas == 0 && SeCobraAqui(t))
                     Alternar(t);
