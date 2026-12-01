@@ -18,6 +18,14 @@ public static class ContratoDeSubida
     /// </summary>
     public const int Protocolo = 1;
 
+    /// <summary>
+    /// La estructura más vieja de una tienda que el central todavía lee (el Id de una migración del POS). Un lote de una tienda más vieja
+    /// no se aplica: se rechaza con «actualiza la tienda». Sube cuando una migración quita o renombra una columna o una tabla que viaja:
+    /// lo de antes de esa migración ya no cae donde debe (docs/propuestas/central-subida-y-cuadre.md, «Lo que aplica el central»). Una
+    /// prueba del repositorio lo exige.
+    /// </summary>
+    public const string EstructuraMinima = "20261201043502_NumeroDelDia";
+
     /// <summary>Donde la tienda pide su llave con el código de un solo uso. Es la única ruta del central que no pide llave.</summary>
     public const string RutaDelEnlace = "/api/central/enlace";
 
@@ -253,8 +261,8 @@ public enum ResultadoDelLote
     Aceptado,
 
     /// <summary>
-    /// Ya lo tenía (su <c>Hasta</c> no pasa de donde va el central): no lo volvió a aplicar. Para la tienda vale lo mismo que
-    /// <see cref="Aceptado"/>. HTTP 200.
+    /// Ya lo tenía (su <c>Hasta</c> no pasa de donde va el central): no lo volvió a aplicar. <see cref="RespuestaDelLote.Hasta"/> es
+    /// dónde va el central, que puede ser más que el <c>Hasta</c> del lote: la tienda borra sus marcas hasta ese número. HTTP 200.
     /// </summary>
     Repetido,
 
@@ -265,14 +273,16 @@ public enum ResultadoDelLote
     Hueco,
 
     /// <summary>
-    /// Trae algo que este central todavía no conoce (una estructura o un protocolo más nuevos, una tabla que no existe): lo guardó tal
-    /// cual, aparte, y lo aplica cuando se actualice. No se pierde. La tienda deja de mandar esa sucursal hasta que pase. HTTP 202.
+    /// Trae algo que este central todavía no conoce (una estructura o un protocolo más nuevos, una tabla que no existe): no aplicó nada
+    /// ni guardó el cuerpo; anotó que la sucursal espera a que se actualice. No se pierde: la tienda no borra sus marcas, deja de
+    /// mandar y reintenta cada tanto. HTTP 202.
     /// </summary>
     Cuarentena,
 
     /// <summary>
-    /// No se puede aplicar nunca así (no se lee, pasa los límites, su forma no sirve, es de una época ya apartada): no lo guardó. La tienda
-    /// se detiene y lo dice en su estado. HTTP 400, 413 o 422.
+    /// No se puede aplicar así (no se lee, pasa los límites, su forma no sirve, es de una época ya apartada, o la tienda es más vieja que
+    /// <see cref="ContratoDeSubida.EstructuraMinima"/> y tiene que actualizarse): no lo guardó. La tienda no borra sus marcas, se detiene y
+    /// lo dice en su estado. HTTP 400, 413 o 422.
     /// </summary>
     Rechazado,
 }
