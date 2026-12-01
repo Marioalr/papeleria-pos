@@ -52,6 +52,13 @@ public static class NumeroDelDia
     /// </summary>
     public static async Task<int> NumerarLasQueFaltanAsync(PosDbContext db, CancellationToken ct = default)
     {
+        // Primero sin candado: casi siempre no falta ninguna y el arranque no aparta la base para escribir.
+        if (!await FaltaAlgunaAsync(db, ct))
+            return 0;
+
+        // Ya con el candado de escritura (SQLite: BEGIN IMMEDIATE), se vuelve a leer: si el servicio y Herramientas numeran a la
+        // vez, el segundo espera y ve lo que dejó el primero, en vez de numerar otra vez las mismas filas.
+        await using var transaccion = db.Database.CurrentTransaction is null ? await db.Database.BeginTransactionAsync(ct) : null;
         var trabajos = await db.Set<TrabajoImpresion>().Where(t => t.NumeroDelDia == null)
             .Select(t => new Falta(t.Id, t.SucursalId, t.ImpresoUtc, null)).ToListAsync(ct);
         var historial = await db.Set<TrabajoHistorialControlPrint>().Where(t => t.NumeroDelDia == null)
@@ -63,7 +70,6 @@ public static class NumeroDelDia
         if (trabajos.Count + historial.Count + cobrados.Count + cotizaciones.Count == 0)
             return 0;
 
-        await using var transaccion = db.Database.CurrentTransaction is null ? await db.Database.BeginTransactionAsync(ct) : null;
         var deControlPrint = historial.Concat(cobrados).Select(f => (f.SucursalId, f.TrabajoControlPrint!.Value)).Distinct().ToList();
         var conocidos = deControlPrint.Count > 0 ? await YaNumeradosAsync(db, deControlPrint, ct) : [];
 
@@ -82,7 +88,8 @@ public static class NumeroDelDia
                     if (f.TrabajoControlPrint is { } nuevo)
                         conocidos[new(contador, nuevo)] = numero;
                 }
-                await db.Set<T>().Where(t => EF.Property<Guid>(t, "Id") == f.Id)
+                // Solo si sigue sin número: lo leído arriba ya fue con el candado, esto es para no pisar nunca uno puesto.
+                await db.Set<T>().Where(t => EF.Property<Guid>(t, "Id") == f.Id && EF.Property<int?>(t, nameof(TrabajoImpresion.NumeroDelDia)) == null)
                     .ExecuteUpdateAsync(u => u.SetProperty(t => EF.Property<int?>(t, nameof(TrabajoImpresion.NumeroDelDia)), numero), ct);
             }
         }
@@ -96,6 +103,13 @@ public static class NumeroDelDia
             await transaccion.CommitAsync(ct);
         return trabajos.Count + historial.Count + cobrados.Count + cotizaciones.Count;
     }
+
+    /// <summary>Si alguna de las cuatro tablas tiene filas sin número.</summary>
+    private static async Task<bool> FaltaAlgunaAsync(PosDbContext db, CancellationToken ct) =>
+        await db.Set<TrabajoImpresion>().AnyAsync(t => t.NumeroDelDia == null, ct)
+        || await db.Set<TrabajoHistorialControlPrint>().AnyAsync(t => t.NumeroDelDia == null, ct)
+        || await db.Set<TrabajoControlPrintCobrado>().AnyAsync(t => t.NumeroDelDia == null, ct)
+        || await db.Set<CotizacionImpresion>().AnyAsync(t => t.NumeroDelDia == null, ct);
 
     private sealed record Falta(Guid Id, Guid SucursalId, DateTime Utc, long? TrabajoControlPrint);
 
@@ -118,6 +132,16 @@ public static class NumeroDelDia
         foreach (var t in historial.Concat(cobrados))
             conocidos.TryAdd(new(Contador("controlprint", t.SucursalId, t.DetectadoUtc), t.TrabajoId), t.NumeroDelDia!.Value);
         return conocidos;
+    }
+
+    /// <summary>
+    /// Si el guardado falla, la transacción regresa los contadores, así que las filas vuelven a quedar sin número: un reintento
+    /// toma uno nuevo en vez de repetir el que se regresó.
+    /// </summary>
+    internal static void Deshacer(List<PorNumerar> filas)
+    {
+        foreach (var fila in filas)
+            fila.Entrada.Property(nameof(TrabajoImpresion.NumeroDelDia)).CurrentValue = null;
     }
 
     /// <summary>Las filas nuevas sin número de este guardado (no lee la base).</summary>

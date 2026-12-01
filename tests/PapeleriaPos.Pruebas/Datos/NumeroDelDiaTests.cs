@@ -161,5 +161,86 @@ public sealed class NumeroDelDiaTests : IAsyncLifetime
         Assert.Equal(5, await NumeroAsync<TrabajoImpresion>(nueva.Id));
     }
 
+    /// <summary>
+    /// Un guardado que falla regresa los contadores con su transacción, y la fila vuelve a quedar sin número (revisión del PR #286):
+    /// si se quedara con el suyo, el reintento lo guardaría y la siguiente impresión repetiría ese mismo número.
+    /// </summary>
+    [Fact]
+    public async Task Un_guardado_que_falla_no_se_queda_con_el_numero()
+    {
+        var falla = new FallaUnaVez();
+        var trabajo = Trabajo(El30(9));
+        await using (var db = _base.Contexto(falla))
+        {
+            db.Add(trabajo);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => db.SaveChangesAsync());
+            Assert.Null(trabajo.NumeroDelDia);
+            await db.SaveChangesAsync();
+        }
+        var siguiente = Trabajo(El30(10));
+        await Guardar(siguiente);
+
+        Assert.Equal(1, await NumeroAsync<TrabajoImpresion>(trabajo.Id));
+        Assert.Equal(2, await NumeroAsync<TrabajoImpresion>(siguiente.Id));
+    }
+
+    private sealed class FallaUnaVez : Microsoft.EntityFrameworkCore.Diagnostics.SaveChangesInterceptor
+    {
+        private bool _fallo;
+
+        public override ValueTask<Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<int>> SavingChangesAsync(
+            Microsoft.EntityFrameworkCore.Diagnostics.DbContextEventData eventData, Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<int> result,
+            CancellationToken cancellationToken = default)
+        {
+            if (!_fallo)
+            {
+                _fallo = true;
+                throw new InvalidOperationException("Falla de prueba.");
+            }
+            return base.SavingChangesAsync(eventData, result, cancellationToken);
+        }
+    }
+
+    /// <summary>
+    /// El servicio y Herramientas pueden numerar las de antes a la vez, en dos conexiones a la misma base (revisión del PR #286):
+    /// el segundo espera el candado y ya no encuentra ninguna sin número, así que nadie numera dos veces.
+    /// </summary>
+    [Fact]
+    public async Task Dos_que_numeran_las_de_antes_a_la_vez_no_las_numeran_dos_veces()
+    {
+        var ruta = Path.Combine(Path.GetTempPath(), $"numero-del-dia-{Guid.NewGuid():N}.db");
+        var cadena = $"Data Source={ruta}";
+        try
+        {
+            await using (var db = new PosDbContext(BaseDeDatos.Opciones(cadena)))
+            {
+                await BaseDeDatos.PrepararAsync(db);
+                await db.Database.OpenConnectionAsync();
+                await db.Database.ExecuteSqlRawAsync("PRAGMA foreign_keys = OFF");
+                db.AddRange(Enumerable.Range(0, 40).Select(i => Trabajo(El30(8, i))));
+                await db.SaveChangesAsync();
+                await db.Set<TrabajoImpresion>().ExecuteUpdateAsync(u => u.SetProperty(t => t.NumeroDelDia, (int?)null));
+                await db.Database.ExecuteSqlRawAsync("DELETE FROM \"Secuencias\" WHERE \"Nombre\" LIKE 'impresion:%'");
+            }
+
+            async Task<int> NumerarAsync()
+            {
+                await using var db = new PosDbContext(BaseDeDatos.Opciones(cadena));
+                return await NumeroDelDia.NumerarLasQueFaltanAsync(db);
+            }
+            var numeradas = await Task.WhenAll(Task.Run(NumerarAsync), Task.Run(NumerarAsync), Task.Run(NumerarAsync));
+
+            Assert.Equal(40, numeradas.Sum());
+            await using var lectura = new PosDbContext(BaseDeDatos.Opciones(cadena));
+            var numeros = await lectura.Set<TrabajoImpresion>().Select(t => t.NumeroDelDia).ToListAsync();
+            Assert.Equal(Enumerable.Range(1, 40).Select(n => (int?)n), numeros.Order());
+            Assert.Equal(40, await lectura.Secuencias.Where(s => s.Nombre.StartsWith("impresion:")).Select(s => s.Valor).SingleAsync());
+        }
+        finally
+        {
+            ArchivosDePrueba.BorrarBase(ruta);
+        }
+    }
+
     private static string Texto(Guid id) => id.ToString().ToUpperInvariant();
 }
