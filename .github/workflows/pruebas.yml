@@ -68,8 +68,20 @@ jobs:
         with:
           dotnet-version: '10.0.x'
 
+      # El tiempo de cada prueba, en un .trx por proyecto (2026-12-01: con la bandeja del central, #269, el paso pasó de 55-65 a 95-105
+      # minutos solo en Windows, y la salida normal no dice qué pruebas tardan). Se guarda unos días para comparar corridas.
       - name: Pruebas
-        run: dotnet test -c Release
+        run: dotnet test -c Release --logger trx --results-directory resultados-pruebas
+
+      - name: Guardar los tiempos de las pruebas
+        # También si se pasa del límite: es cuando más hace falta saber qué tardó.
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tiempos-windows
+          path: resultados-pruebas/*.trx
+          retention-days: 5
+          if-no-files-found: ignore
 
   linux:
     needs: cambios
@@ -86,7 +98,17 @@ jobs:
           dotnet-version: '10.0.x'
 
       - name: Pruebas
-        run: dotnet test tests/PapeleriaPos.Pruebas -c Release
+        run: dotnet test tests/PapeleriaPos.Pruebas -c Release --logger trx --results-directory resultados-pruebas
 
       - name: Pruebas del módulo de impresión
-        run: dotnet test tests/Impresiones/PapeleriaPos.Impresiones.Pruebas -c Release
+        run: dotnet test tests/Impresiones/PapeleriaPos.Impresiones.Pruebas -c Release --logger trx --results-directory resultados-pruebas
+
+      - name: Guardar los tiempos de las pruebas
+        # También si se pasa del límite: es cuando más hace falta saber qué tardó.
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tiempos-linux
+          path: resultados-pruebas/*.trx
+          retention-days: 5
+          if-no-files-found: ignore
