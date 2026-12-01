@@ -71,9 +71,16 @@ public static class BandejaDelCentral
     /// Deja los disparadores de la bandeja como dice el modelo: encendida, pone los que falten o hayan cambiado y quita los que
     /// sobren; apagada, quita todos. Va al arrancar, después de migrar, en una sola transacción. Lo ya marcado se queda: apagarla
     /// no pierde lo que faltaba subir. Devuelve cuántos puso y cuántos quitó.
+    /// <para>
+    /// Apagada (como viene) y sin ninguno en la base, que es lo común, no abre transacción: solo lee <c>sqlite_master</c>. Va en cada
+    /// arranque del servicio y antes de cada migración, y en el CI de Windows el paso de las pruebas pasó de 55-65 a 95-105 minutos
+    /// con la bandeja (#269), solo en Windows y sin pruebas nuevas que tarden.
+    /// </para>
     /// </summary>
     public static async Task<(int Puestos, int Quitados)> AplicarAsync(PosDbContext db, bool encendida, CancellationToken ct = default)
     {
+        if (!encendida && db.Database.CurrentTransaction is null && (await EnLaBaseAsync(db, ct)).Count == 0)
+            return (0, 0);
         var queVan = encendida ? Disparadores(db.Model) : new Dictionary<string, string>();
         await using var transaccion = db.Database.CurrentTransaction is null ? await db.Database.BeginTransactionAsync(ct) : null;
         var hay = await EnLaBaseAsync(db, ct);
