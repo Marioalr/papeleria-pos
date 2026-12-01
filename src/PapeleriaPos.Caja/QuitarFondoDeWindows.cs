@@ -124,7 +124,7 @@ internal sealed class QuitarFondoDeWindows : IQuitarElFondo, IDisposable
             Directory.CreateDirectory(JuntarImagenesDeWindows.CarpetaTemporal);
             var archivo = Path.Combine(JuntarImagenesDeWindows.CarpetaTemporal, $"Sin fondo {DateTime.Now:HHmmss}.rtf");
             File.WriteAllBytes(archivo, DocumentoParaWord.Bytes(TrabajoDeFondo.ParaWord(png, ajustes, new AjustesDeJuntarImagenes().Hoja)));
-            Process.Start(new ProcessStartInfo(word, $"\"{archivo}\"") { UseShellExecute = false });
+            Process.Start(new ProcessStartInfo(word, $"\"{archivo}\"") { UseShellExecute = false, WorkingDirectory = JuntarImagenesDeWindows.CarpetaTemporal });
             _registro.Anotar($"Quitar fondo: se abrió en Word una foto de {trabajo.AnchoPx}×{trabajo.AltoPx} ({ajustes.Resumen()}).");
             _juntar.Avisar(ContadorDeImagenes.Color.Verde, "Abriendo Word…", "Con la foto sin fondo");
         }
