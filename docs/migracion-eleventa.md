@@ -1009,6 +1009,51 @@ de una tabla vieja que no se usa).
 | **Borrar** | Borrado suave: `NOMBRE` pasa a «<nombre> Eliminado dd/mm/aaaa hh:mm:ss» y `ACTIVO` a 0. Si tiene productos, eleventa lo deja y **sus productos pasan al departamento «- Sin Departamento -»** (su `ID` se busca por el nombre, no se fija) | Visto (27 y 30) |
 | **La otra caja** ve el departamento nuevo de inmediato | | El dueño (30) |
 
+### Recibir mercancía: cómo lo escribe el puente (R1)
+
+2026-11-30, la entrega R1 de [recibir mercancía con eleventa](propuestas/recibir-mercancia-con-eleventa.md): el puente ya sabe
+escribir una recepción como el F4 de eleventa. **Todavía nadie la llama**: el POS sigue con el candado de compras en el piloto
+hasta R2. La usan las pruebas y `probar-envio-eleventa --recepcion`, contra copias.
+
+**Qué escribe** `EnvioEleventa.RecibirAsync` (`EnvioEleventa.Recepciones.cs`), toda la recepción en una sola transacción corta
+(foto fija, sin esperar candados); de cada producto, en el orden en que llegó:
+
+| Tabla | Qué queda |
+|---|---|
+| `INVENTARIO_RECIBOS` | Un recibo por producto: `ID` de `GEN_INVENTARIO_RECIBOS_ID`, `FOLIO` = `ID`, `RECIBIDO_EN` = la marca al segundo, la caja y el cajero de la configuración (`Eleventa:Caja`, `Eleventa:Cajero`), `ALMACEN_ID` 1 |
+| `INVENTARIO_RECIBOS_DETALLE` | Su único renglón: `SECUENCIA` 1, la cantidad y el costo de la nota |
+| `INVENTARIO_HISTORIAL` | «Recepción de inventario #folio», `CANTIDAD_ANTERIOR` = lo que había, la cantidad en positivo, `COSTO_UNITARIO` = el de la nota, `COSTO_DESPUES` = el promedio a tres decimales |
+| `INVENTARIO_BALANCES` | Lo que había **más** lo recibido (sin renglón, se crea) |
+| `PRODUCTOS` | `PCOSTO` = el promedio a cuatro decimales y `PORCENTAJE_GANANCIA` = (`PVENTA` − `PCOSTO`) / `PCOSTO` × 100 a tres. Nada más: ni `PCOSTO_ANTERIOR`, ni el precio, ni el mayoreo |
+
+El promedio: con existencia, (lo que había × `PCOSTO` + lo recibido × el costo de la nota) / el total; sin existencia, el de la nota. Se
+calcula con los números de eleventa en esa misma transacción. El mismo producto dos veces se junta en un recibo (la cantidad se suma
+y el costo se pondera).
+
+**Antes de escribir,** en la misma transacción, y si algo falla no se escribe nada (`ChoqueConEleventa`, queda por revisar):
+
+1. La huella: el contador de los recibos ya es uno de los que sabe revisar (`RestauracionDeEleventa`).
+2. La marca: si ya están los recibos de **todos** sus productos con esa hora y esas cantidades, ya entró y regresa los mismos sin
+   escribir. Si están unos sí y otros no, no fue el POS (lo escribe todo junto): por revisar. `BuscarRecepcionAsync` lo busca sin escribir.
+3. El método de costo de eleventa (`CONFIGURACION`, `inventarios.metodo_costo`) tiene que ser «Costo Promedio»; otro valor, o
+   ninguno, no se escribe.
+4. Todos los productos existen sin borrar y **sin existencia negativa** (no se sabe qué hace F4 con ella): dice todo lo que falta de
+   una vez.
+
+Con el costo o el precio en cero `PORCENTAJE_GANANCIA` se deja como estaba (no se sabe qué escribe eleventa: está en la lista de
+observar); el costo sí se escribe. Si una caja de eleventa mueve alguna de esas existencias en ese instante, Firebird rechaza la
+escritura y se reintenta hasta cinco veces, como con las ventas.
+
+**Se probó así** (`RecepcionEnEleventaTests`, con el Firebird de prueba): campo por campo contra lo visto el 30 (sin existencia, 1 a
+$4: costo 4, ganancia 200, `PCOSTO_ANTERIOR`, precio y mayoreo sin tocar, solo los dos contadores); el promedio con sus decimales,
+también a granel; varios productos y el mismo producto dos veces; repetirla no duplica; parte de la marca ya en eleventa; producto
+borrado, inexistente o con existencia negativa en medio de otros; otro método de costo o ninguno; un fallo justo antes de confirmar y
+un choque con otra caja no dejan nada; eleventa vende a media escritura (con el intermediario de red, protocolo 10) y la recepción
+parte de la existencia nueva; eleventa restaurada; los costos en cero y el producto sin renglón de existencia.
+
+**Lo que falta:** probarla contra una copia de la base real y la observación de un fin de semana (los dos, en R3), y que
+`observar-eleventa` revise cada recibo nuevo contra lo que escribiría el POS (hoy enseña qué cambió, sin compararlo).
+
 ### Los usuarios de eleventa y a nombre de quién va cada cosa (el piloto alfa)
 
 **Decidido por el dueño (2026-10-25, al aprobar el piloto alfa):** traer los usuarios de eleventa, solo su número y su

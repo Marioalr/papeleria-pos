@@ -67,6 +67,8 @@ public static class RestauracionDeEleventa
         ["GEN_CORTE_MOVIMIENTOS_ID"] = "las entradas y salidas",
         // Los ajustes de inventario de los conteos del celular (EnvioEleventa.AjustarInventarioAsync).
         ["GEN_INVENTARIO_AJUSTES_ID"] = "los ajustes de inventario",
+        // Las recepciones de mercancía del POS (EnvioEleventa.RecibirAsync): un recibo por producto.
+        ["GEN_INVENTARIO_RECIBOS_ID"] = "las recepciones de inventario",
     };
 
     /// <summary>Cuántas pruebas de cada tipo se escriben (si faltan cien tickets, basta con decir unos y cuántos).</summary>
