@@ -190,6 +190,12 @@ Es el único punto que mira hacia el modo servidor, **sin evaluar lo ya hecho pa
   servicio, tráfico sin cifrar, lo que pasa sin llave desde la misma PC, sesiones y llaves de cajas y celulares,
   archivos que llegan de fuera (PDF, imágenes, Excel, CFDI, el archivo de traspaso), y dependencias con fallos conocidos.
 - **Sin el factor humano:** lo que haga el cajero se cubrirá después en los manuales. Aquí solo la defensa técnica.
+- **Datos reales en el repositorio.** La regla es que nunca entran ([plan](../plan.md)): ni códigos o nombres de productos,
+  importes, contadores, folios, series, direcciones, nombres de personas o de equipos, ni precios, costos o márgenes de la
+  tienda. Revisar que se cumple en los dos repositorios, **también en su historia** (commits viejos, no solo los archivos de
+  hoy), en las pruebas, los documentos, los ejemplos y las descripciones de los PR. Lo que se encuentre se reporta con el
+  archivo o el commit y de qué tipo es, **sin copiar el dato al informe**, y con la propuesta para quitarlo (del archivo, y de
+  la historia si hace falta). Al menos dos veces llegó a subirse algo así y se corrigió en el momento.
 
 Dónde mirar: `SeguridadCajas.cs`, `LlaveDelServicio.cs`, `ApiCajas.cs`, `IntentosPorAparato.cs`, los scripts de
 `instalacion/`, y en la app, dónde guarda su llave y cómo habla con la caja principal.
