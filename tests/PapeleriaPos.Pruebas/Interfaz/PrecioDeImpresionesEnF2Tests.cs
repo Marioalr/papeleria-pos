@@ -138,6 +138,9 @@ public sealed class PrecioDeImpresionesEnLaVentaTests(ServicioDePrueba servicio)
 
         await TeclaAsync(v, "F2");
         await v.Pantalla.EsperarElementoAsync(tarjeta);
+        // La tarjeta muestra su «Impresión N» (revisión del PR #286), el mismo nombre que ve quien autoriza.
+        Assert.Matches(@"Impresión \d+", PantallaSinNavegador.Limpio((await v.Pantalla.LeerAsync()).Elementos
+            .Single(e => e.Etiqueta == "span" && e.Atributos.GetValueOrDefault("class") as string == "imp-numero").Texto));
         await v.Pantalla.DispararAsync(await v.Pantalla.PorIdAsync(tarjeta), "onkeydown", new KeyboardEventArgs { Key = "e", CtrlKey = true });
         await v.Pantalla.EsperarElementoAsync("imp-precio-valor");
         Assert.Contains("Motivo (lo lee quien autoriza)", PantallaSinNavegador.Limpio(await v.Pantalla.TextoAsync()));

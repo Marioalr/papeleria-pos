@@ -347,6 +347,11 @@ else
                                     {
                                         <span class="imp-numero">#@cp.Id</span>
                                     }
+                                    else if (t.NumeroDelDia is { } n)
+                                    {
+                                        @* Su «Impresión N» (revisión del PR #286): así la nombran la bitácora y las autorizaciones. *@
+                                        <span class="imp-numero" title="Así se nombra en la bitácora y en las autorizaciones">Impresión @n</span>
+                                    }
                                     <strong title="@t.Titulo">@t.Titulo</strong>
                                 </span>
                                 <span class="imp-resumen">@t.Resumen</span>
@@ -654,6 +659,9 @@ else
 
         /// <summary>«#1234 Tesis.pdf» (con el número de Control Print) o solo el documento: el nombre del vistazo.</summary>
         public string TituloConNumero => DeControlPrint is { } cp ? $"#{cp.Id} {Titulo}" : Titulo;
+
+        /// <summary>Su «Impresión N» del día (paso 3b), la de las tarjetas del módulo; vacío si todavía no tiene.</summary>
+        public int? NumeroDelDia => DelModulo?.NumeroDelDia;
 
         /// <summary>El celular en cuyo ticket va (2026-11-28); vacío si en ninguno.</summary>
         public string? EnTicketDe => DelModulo?.EnTicketDe ?? DeControlPrint?.EnTicketDe;

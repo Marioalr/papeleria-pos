@@ -636,7 +636,7 @@ public sealed record NoVendidasPorMotivoDto(MotivoNoVendida Motivo, int Cuantas,
 /// <param name="SoloLoQueSalio">Se decidió cobrar solo lo que salió (su precio ya es ese).</param>
 public sealed record HojasQueFaltaronDto(
     Guid Id, DateTime FechaLocal, string Documento, string Pc, string? Impresora, string? Atendio, int Caras, int CarasContadas,
-    EstadoCobroImpresion Cobro, bool SoloLoQueSalio, long PrecioCentavos);
+    EstadoCobroImpresion Cobro, bool SoloLoQueSalio, long PrecioCentavos, int? NumeroDelDia = null);
 
 /// <summary>
 /// Cada impresión de esos días, para el Excel (sin la miniatura): el detalle de los totales, como el reporte de Control Print.
@@ -644,7 +644,7 @@ public sealed record HojasQueFaltaronDto(
 public sealed record TrabajoDelPeriodoDto(
     Guid Id, DateTime FechaLocal, TipoTrabajoImpresion Tipo, string Documento, string Pc, string? Impresora, string? Atendio, int Paginas,
     int Copias, int Caras, int CarasColor, int Hojas, int? CarasContadas, string Tamano, string TipoPapel, EstadoCobroImpresion Cobro,
-    MotivoNoVendida? Motivo, long PrecioCentavos, long? CostoCentavos);
+    MotivoNoVendida? Motivo, long PrecioCentavos, long? CostoCentavos, int? NumeroDelDia = null);
 
 /// <summary>
 /// Reportes › Impresiones por período (2026-11-20): lo que se imprimió de un día a otro, en la sucursal, con su cobro; por día,
@@ -692,7 +692,7 @@ public sealed record ReconocidosPorTipoDto(string Servicio, string Origen, int T
 /// </summary>
 public sealed record PrecioCambiadoDelPeriodoDto(
     Guid Id, DateTime FechaLocal, string Documento, string Pc, string? Atendio, string? Cambio, DateTime? CuandoLocal, long AntesCentavos,
-    long PrecioCentavos, string? Nota, EstadoCobroImpresion Cobro)
+    long PrecioCentavos, string? Nota, EstadoCobroImpresion Cobro, int? NumeroDelDia = null)
 {
     public long DiferenciaCentavos => PrecioCentavos - AntesCentavos;
 }
