@@ -115,7 +115,8 @@ public sealed class RegistroImpresiones(DbContext db, IPosParaImpresiones pos)
             ImpresoUtc = t.ImpresoUtc, EnviadoUtc = t.EnviadoUtc, Estado = t.Estado, Tipo = TipoTrabajoImpresion.Impresion,
             Paginas = costo.LogicalPages, Copias = costo.Copies, Caras = costo.Sides, CarasColor = costo.ColorSides, Hojas = costo.Sheets,
             Color = t.Ajustes.Color, Duplex = t.Ajustes.Duplex, Tamano = costo.PaperSize.ToString(), TipoPapel = costo.MediaName,
-            Calidad = t.Ajustes.Calidad, Medido = t.Medido, Nota = Juntar(Juntar(Juntar(t.Nota, NotaDelPoster(t.Ajustes)), NotaDelMinimoPorPagina(costo, deLaImpresora)), nota),
+            Calidad = t.Ajustes.Calidad, Medido = t.Medido,
+            Nota = Juntar(Juntar(Juntar(NotaDelAgente.SinElMensajeDelError(t.Nota), NotaDelPoster(t.Ajustes)), NotaDelMinimoPorPagina(costo, deLaImpresora)), nota),
             Miniatura = tramite is null && !TrabajoDeTramite.SeLlamaComoUnTramite(t.Documento) && t.MiniaturaBase64 is { Length: > 0 } m
                 ? Convert.FromBase64String(m) : null,
             CostoTintaCentavos = Centavos(costo.InkCost), CostoPapelCentavos = Centavos(costo.PaperCost),
