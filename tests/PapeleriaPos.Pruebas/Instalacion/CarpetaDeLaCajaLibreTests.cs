@@ -1,4 +1,4 @@
-using System.Text.RegularExpressions;
+﻿using System.Text.RegularExpressions;
 
 namespace PapeleriaPos.Pruebas.Instalacion;
 
@@ -109,15 +109,44 @@ public sealed class CarpetaDeLaCajaLibreTests
     [Fact]
     public void Actualizar_revisa_la_carpeta_de_la_caja_antes_de_detener_el_servicio()
     {
-        var script = ContratoDelInstaladorTests.SinComentarios(ContratoDelInstaladorTests.Leer("instalacion", "actualizar.ps1"));
-        var revisar = script.IndexOf("    Revisar-Que-Se-Mueve $carpetaCaja", StringComparison.Ordinal);
-        Assert.True(revisar > script.IndexOf("    Cerrar-Caja\n", StringComparison.Ordinal), "Se revisa antes de cerrar la caja");
-        Assert.True(revisar < script.IndexOf("Detener-Servicio\n            Escribir 'Respaldando", StringComparison.Ordinal), "Se revisa después de detener el servicio");
+        // En Windows el repositorio sale con CRLF: se compara con LF. Lo que corre en orden es el cuerpo del script (fuera de las funciones):
+        // ahí la revisión va justo después de cerrar la caja y antes de llamar a Actualizar, que es la que detiene el servicio.
+        var script = ContratoDelInstaladorTests.SinComentarios(ContratoDelInstaladorTests.Leer("instalacion", "actualizar.ps1").Replace("\r\n", "\n"));
+        var cuerpo = CuerpoDelScript(script);
+        var revisar = Regex.Match(cuerpo, @"^if \(\$cajaInstalada\) \{\n    Cerrar-Caja\n    Revisar-Que-Se-Mueve \$carpetaCaja\n\}", RegexOptions.Multiline);
+        Assert.True(revisar.Success, "El cuerpo del script no cierra la caja y en seguida revisa su carpeta");
+        var actualizar = Regex.Match(cuerpo, @"^try \{\n    Actualizar\n\}", RegexOptions.Multiline);
+        Assert.True(actualizar.Success, "El cuerpo del script no llama a Actualizar");
+        Assert.True(revisar.Index < actualizar.Index, "Se revisa después de llamar a Actualizar");
+        var antes = cuerpo[..revisar.Index];
+        Assert.DoesNotContain("Detener-Servicio", antes);
+        Assert.DoesNotContain("Stop-Service", antes);
+        Assert.Contains("Detener-Servicio", ContratoDelInstaladorTests.FuncionDelScript(script, "Actualizar"));
         // Si no se deja, Terminar: «No se cambio nada», sin vuelta atrás. Se prueba con .anterior, que Limpiar-Restos recupera.
         var funcion = ContratoDelInstaladorTests.FuncionDelScript(script, "Revisar-Que-Se-Mueve");
         Assert.Contains("Mover-Carpeta $carpeta $anterior", funcion);
         Assert.Contains("catch { Terminar \"No se puede poner la caja nueva: $(Mensaje $_).\" }", funcion);
         Assert.Contains("Mover-Carpeta $anterior $carpeta", funcion);
+    }
+
+    /// <summary>El script sin sus funciones: lo que corre en orden. Cada «function» va de su «{» al que lo cierra.</summary>
+    private static string CuerpoDelScript(string script)
+    {
+        var cuerpo = new System.Text.StringBuilder();
+        var i = 0;
+        foreach (Match f in Regex.Matches(script, "^function ", RegexOptions.Multiline))
+        {
+            if (f.Index < i) continue;
+            cuerpo.Append(script, i, f.Index - i);
+            var j = script.IndexOf('{', f.Index);
+            for (var nivel = 0; ; j++)
+            {
+                if (script[j] == '{') nivel++;
+                else if (script[j] == '}' && --nivel == 0) break;
+            }
+            i = j + 1;
+        }
+        return cuerpo.Append(script, i, script.Length - i).ToString();
     }
 
     [Fact]
