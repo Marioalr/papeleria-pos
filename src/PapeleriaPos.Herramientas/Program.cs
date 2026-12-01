@@ -371,7 +371,7 @@ static async Task<int> ImportarEleventaAsync(string[] args)
 
     await using (var db = new PosDbContext(BaseDeDatos.Opciones($"Data Source={salida}")))
     {
-        await BaseDeDatos.PrepararAsync(db);
+        await BaseDeLasHerramientas.PrepararAsync(db);
         await GuardadoLote.GuardarAsync(datos, db);
     }
     // Los usuarios: los de eleventa sin PIN y el dueño con todos los permisos y su PIN (en otro contexto: el del lote no sigue cambios).
@@ -449,7 +449,7 @@ static async Task<int> PinUsuarioAsync(string[] args)
         return 1;
     }
     await using var db = new PosDbContext(BaseDeDatos.Opciones($"Data Source={ruta}"));
-    await BaseDeDatos.PrepararAsync(db);
+    await BaseDeLasHerramientas.PrepararAsync(db);
     return await PinUsuario.PonerAsync(db, buscado, PinUsuario.Leer, PinUsuario.Intentos, Console.Out, Console.Error);
 }
 
@@ -465,7 +465,7 @@ static async Task<int> ImportacionFinalAsync(string ruta, DatosEleventa eleventa
         Console.WriteLine($"Copia de la base antes de importar: {CopiarAntesDeImportar(ruta)}");
     Console.WriteLine("Comparando con lo que ya tiene la base…");
     await using var db = new PosDbContext(BaseDeDatos.Opciones($"Data Source={ruta}"));
-    await BaseDeDatos.PrepararAsync(db);
+    await BaseDeLasHerramientas.PrepararAsync(db);
     var sucursalId = await IdentidadDeLaInstalacion.SucursalRequeridaAsync(db);
     string? pin = null;
     if (duenio is not null && await UsuariosDeLaTienda.TieneDuenioAsync(db))
@@ -591,7 +591,7 @@ static async Task<int> SincronizarEleventaAsync(string[] args)
 
     var simular = args.Contains("--simular");
     await using var db = new PosDbContext(BaseDeDatos.Opciones($"Data Source={ruta}"));
-    await BaseDeDatos.PrepararAsync(db);
+    await BaseDeLasHerramientas.PrepararAsync(db);
     await using var transaccion = await db.Database.BeginTransactionAsync();
     var resultado = await SincronizacionEleventa.AplicarAsync(db, eleventa, DateTime.UtcNow);
     if (simular)
@@ -876,7 +876,7 @@ static async Task<int> PrepararPruebaAsync(string[] args)
         return resultado;
     await using (var db = new PosDbContext(BaseDeDatos.Opciones($"Data Source={salida}")))
     {
-        await BaseDeDatos.PrepararAsync(db);
+        await BaseDeLasHerramientas.PrepararAsync(db);
         foreach (var hecho in await PreparacionPrueba.PrepararAsync(db, ejemplos))
             Console.WriteLine($"Creado: {hecho}");
         // Un solo archivo, sin el diario WAL aparte: el instalador lo copia tal cual.
@@ -895,7 +895,7 @@ static async Task<int> PrepararCajaAsync(string[] args)
         return 1;
     }
     await using var db = new PosDbContext(BaseDeDatos.Opciones($"Data Source={ruta}"));
-    await BaseDeDatos.PrepararAsync(db);
+    await BaseDeLasHerramientas.PrepararAsync(db);
     var hecho = await PreparacionCaja.PrepararAsync(db);
     Console.WriteLine(hecho.Count == 0 ? "La base ya tenía caja y usuarios." : string.Join(Environment.NewLine, hecho.Select(h => $"Creado: {h}")));
     return 0;
@@ -929,7 +929,7 @@ static async Task<int> DiagnosticoAsync(string[] args)
     DatosDiagnostico datos;
     await using (var db = new PosDbContext(BaseDeDatos.Opciones($"Data Source={ruta}")))
     {
-        await BaseDeDatos.PrepararAsync(db);
+        await BaseDeLasHerramientas.PrepararAsync(db);
         datos = await DatosDiagnostico.CargarAsync(db);
     }
     if (Opcion(args, "--desde") is { } desde)
@@ -976,7 +976,7 @@ static async Task<int> GenerarFicticiosAsync(string[] args)
     var cierre = new DateTimeOffset(HoraMexico.AUtc(opciones.UltimoDia.ToDateTime(new TimeOnly(22, 0))));
     await using (var db = new PosDbContext(BaseDeDatos.Opciones($"Data Source={salida}")) { Reloj = new RelojFijo(cierre) })
     {
-        await BaseDeDatos.PrepararAsync(db);
+        await BaseDeLasHerramientas.PrepararAsync(db);
         await GuardadoLote.GuardarAsync(datos, db);
     }
 
@@ -1285,7 +1285,7 @@ static async Task<int> ImportarControlPrintAsync(string[] args)
     }
     var costos = ImportacionControlPrint.LeerCostos(origen);
     await using var db = new PosDbContext(BaseDeDatos.Opciones($"Data Source={ruta}"));
-    await BaseDeDatos.PrepararAsync(db);
+    await BaseDeLasHerramientas.PrepararAsync(db);
     var registro = ImpresionesDelPos.Registro(db);
     var sucursales = await db.Sucursales.ToListAsync();
     foreach (var sucursal in sucursales)
@@ -1334,18 +1334,12 @@ static async Task<int> ImportarHistorialControlPrintAsync(string[] args)
     }
     var trabajos = HistorialDeControlPrint.Leer(archivo);
     await using var db = new PosDbContext(BaseDeDatos.Opciones($"Data Source={ruta}"));
-    await BaseDeDatos.PrepararAsync(db);
+    await BaseDeLasHerramientas.PrepararAsync(db);
     var clave = Opcion(args, "--sucursal");
-    var sucursales = await db.Sucursales.AsNoTracking().OrderBy(x => x.Clave).ToListAsync();
-    if (clave is null && sucursales.Count > 1)
-    {
-        Console.Error.WriteLine("Hay varias sucursales: di de cuál con --sucursal <clave> (la de Control Print es la matriz).");
-        return 1;
-    }
-    var sucursal = clave is null ? sucursales.FirstOrDefault() : sucursales.FirstOrDefault(x => string.Equals(x.Clave, clave, StringComparison.OrdinalIgnoreCase));
+    var (sucursal, error) = await BaseDeLasHerramientas.SucursalAsync(db, clave);
     if (sucursal is null)
     {
-        Console.Error.WriteLine(clave is null ? "Esa base no tiene sucursales." : $"Esa base no tiene la sucursal «{clave}».");
+        Console.Error.WriteLine(error);
         return 1;
     }
     var r = await HistorialDeControlPrint.GuardarAsync(db, sucursal.Id, trabajos, DateTime.UtcNow);
@@ -1386,18 +1380,12 @@ static async Task<int> AnalizarControlPrintAsync(string[] args)
         // Solo se leen los costos: la base se abre de solo lectura.
         await using var db = new PosDbContext(BaseDeDatos.Opciones($"Data Source={ruta};Mode=ReadOnly;Pooling=False"));
         var clave = Opcion(args, "--sucursal");
-        var sucursales = await db.Sucursales.AsNoTracking().OrderBy(x => x.Clave).ToListAsync();
         // Como en cargar-control-print: con varias no se toma la primera (revisión del PR #265). La base va de solo lectura y puede ser de
         // antes de la fila de la instalación, por eso se pide la clave.
-        if (clave is null && sucursales.Count > 1)
-        {
-            Console.Error.WriteLine("Hay varias sucursales: di de cuál con --sucursal <clave> (la de Control Print es la matriz).");
-            return 1;
-        }
-        var sucursal = clave is null ? sucursales.FirstOrDefault() : sucursales.FirstOrDefault(x => string.Equals(x.Clave, clave, StringComparison.OrdinalIgnoreCase));
+        var (sucursal, error) = await BaseDeLasHerramientas.SucursalAsync(db, clave);
         if (sucursal is null)
         {
-            Console.Error.WriteLine(clave is null ? "Esa base no tiene sucursales." : $"Esa base no tiene la sucursal «{clave}».");
+            Console.Error.WriteLine(error);
             return 1;
         }
         delPos = await ImpresionesDelPos.Registro(db).CostosAsync(sucursal.Id);
@@ -1653,7 +1641,7 @@ static async Task<int> AplicarDepuracionAsync(string[] args)
     await using (var anterior = new PosDbContext(BaseDeDatos.Opciones($"Data Source={desde};Mode=ReadOnly")))
         decisiones = await anterior.DecisionesDepuracion.AsNoTracking().ToListAsync();
     await using var db = new PosDbContext(BaseDeDatos.Opciones($"Data Source={destino}"));
-    await BaseDeDatos.PrepararAsync(db);
+    await BaseDeLasHerramientas.PrepararAsync(db);
     var (aplicadas, omitidas) = await new RegistroDepuracion(db).RepetirAsync(decisiones);
     Console.WriteLine($"Decisiones aplicadas: {aplicadas} de {decisiones.Count}.");
     foreach (var o in omitidas)
