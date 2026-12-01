@@ -228,7 +228,7 @@ static int Ayuda()
           simular-cajas (--servicio <url> | --iniciar-servicio <PapeleriaPos.Servicio.exe o .dll> [--base prueba.db])
                         [--cajas 2] [--tickets 120] [--minutos 10] [--caida 30s@50%] [--caida-caja <n>] [--salida informe.md]
                         [--semilla 2026] [--donde "PC de desarrollo"] [--pid <proceso del servicio>] [--nucleos <n>] [--catalogo-por <n>]
-                        [--dueno usuario:PIN] [--cajero usuario:PIN] [--encargado usuario:PIN]
+                        [--dueno usuario:PIN] [--cajero usuario:PIN] [--encargado usuario:PIN] [--bandeja-central]
               El día pico con varias cajas (docs/prueba-sucursales-linux.md): da de alta las cajas con el PIN del dueño (o usa
               las que ya había: «Caja simulada 1», «2»…) y cada una vende sus --tickets como la caja de verdad, sin la pantalla:
               con su copia del catálogo, su contingencia y su base local en una carpeta temporal, en --minutos (0: sin esperas).
@@ -241,6 +241,8 @@ static int Ayuda()
               parecerse a la caja principal en una PC con muchos), y con --catalogo-por 4 su catálogo es del tamaño del de la
               tienda (cada producto 4 veces). Con --servicio, solo uno de prueba (su api/estado lo dice):
               nunca el de la tienda ni uno en el piloto con eleventa. Los usuarios, por omisión, los de la base de prueba.
+              Con --bandeja-central (y --iniciar-servicio), el servicio lleva encendida la bandeja de lo que sube al central, para
+              medir lo que cuesta en el cobro y el escaneo; el informe dice al final cuánto quedó por subir.
               Sale con 0 si cuadra, 1 si no cuadra o algo falló, 2 si no pudo empezar. scripts\simular-dia-pico.cmd lo abre.
         """);
     return 1;
@@ -1209,8 +1211,11 @@ static async Task<int> SimularCajasAsync(string[] args)
                 nucleos = n;
                 descripcion += $"; el servicio, con {n} {(n == 1 ? "núcleo" : "núcleos")} de esta PC (su afinidad y DOTNET_PROCESSOR_COUNT), para parecerse a la caja principal";
             }
+            var bandeja = args.Contains("--bandeja-central");
+            if (bandeja)
+                descripcion += "; con la bandeja del central encendida (sus disparadores)";
             Console.WriteLine("Arrancando el servicio…");
-            propio = await ServicioLocal.IniciarAsync(ejecutable, baseDeDatos, carpeta, nucleos);
+            propio = await ServicioLocal.IniciarAsync(ejecutable, baseDeDatos, carpeta, nucleos, bandeja);
             servicio = propio.Url;
         }
         System.Diagnostics.Process? proceso = propio?.Proceso;
@@ -1237,6 +1242,14 @@ static async Task<int> SimularCajasAsync(string[] args)
         var comando = "simular-cajas " + string.Join(' ', args.Select((a, i) =>
             i > 0 && args[i - 1] is "--dueno" or "--cajero" or "--encargado" ? a.Split(':')[0] + ":****" : a.Contains(' ') ? $"\"{a}\"" : a));
         var informe = Informe.Markdown(resultado, comando);
+        if (baseDeDatos is not null && args.Contains("--bandeja-central"))
+        {
+            await using var db = new PosDbContext(BaseDeDatos.Opciones($"Data Source={baseDeDatos};Pooling=False"));
+            var porTabla = await db.PorSubir.GroupBy(p => p.Tabla).Select(g => new { Tabla = g.Key, Filas = g.Count() })
+                .OrderByDescending(t => t.Filas).ToListAsync();
+            informe += $"\n## Bandeja del central\n\nAl terminar, {porTabla.Sum(t => t.Filas):N0} filas por subir: "
+                + string.Join(", ", porTabla.Select(t => $"{t.Tabla} {t.Filas:N0}")) + ".\n";
+        }
         Console.WriteLine();
         Console.WriteLine(informe);
         if (Opcion(args, "--salida") is { } salida)

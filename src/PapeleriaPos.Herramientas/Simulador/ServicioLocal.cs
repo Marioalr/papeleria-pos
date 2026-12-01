@@ -41,7 +41,9 @@ public sealed class ServicioLocal : IAsyncDisposable
     /// afinidad) y .NET cree que son todos los que hay (DOTNET_PROCESSOR_COUNT; el recolector de memoria del servidor arma un
     /// montón por núcleo). Cada núcleo sigue siendo el de esta PC. Vacío: los de esta PC.
     /// </param>
-    public static async Task<ServicioLocal> IniciarAsync(string ejecutable, string baseDeDatos, string carpeta, int? nucleos = null, CancellationToken ct = default)
+    /// <param name="bandejaDelCentral">Con la bandeja de lo que sube al central encendida (sus disparadores), para medir lo que cuesta.</param>
+    public static async Task<ServicioLocal> IniciarAsync(string ejecutable, string baseDeDatos, string carpeta, int? nucleos = null,
+        bool bandejaDelCentral = false, CancellationToken ct = default)
     {
         var ruta = Path.GetFullPath(ejecutable);
         if (!File.Exists(ruta))
@@ -68,6 +70,8 @@ public sealed class ServicioLocal : IAsyncDisposable
                      "--Impresora:Vigilar=false", $"--Respaldos:Carpeta={Path.Combine(Path.GetFullPath(carpeta), "respaldos")}",
                  })
             info.ArgumentList.Add(argumento);
+        if (bandejaDelCentral)
+            info.ArgumentList.Add("--Central:Bandeja=true");
         info.Environment["ASPNETCORE_ENVIRONMENT"] = "Production";
         if (nucleos is { } cuantos)
             info.Environment["DOTNET_PROCESSOR_COUNT"] = cuantos.ToString(System.Globalization.CultureInfo.InvariantCulture);
