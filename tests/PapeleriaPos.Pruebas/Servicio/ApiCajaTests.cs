@@ -116,6 +116,9 @@ public sealed class ServicioDePrueba : IAsyncLifetime, IAsyncDisposable
     /// </summary>
     public async Task InitializeAsync()
     {
+        // Una base nueva sale de la plantilla ya migrada (BasePlantilla, #289); una que la prueba ya dejó en su carpeta se queda.
+        if (!File.Exists(_ruta))
+            await BasePlantilla.CopiarAAsync(_ruta);
         await using (var db = new PosDbContext(BaseDeDatos.Opciones(ArchivosDePrueba.Cadena(_ruta))))
         {
             await BaseDeDatos.PrepararAsync(db);
