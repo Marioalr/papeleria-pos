@@ -217,8 +217,8 @@ public sealed class PosterDelDriverTests : IAsyncLifetime
 
         var cartel = await registro.RegistrarAsync(Impreso(caja, "Cartel grande.pdf", Ahora, poster: 9));
         Assert.Equal(9, cartel.Hojas);
-        // P recalcula con lo guardado del trabajo: el póster se queda (9 hojas de cartulina a $1).
-        var enCartulina = await registro.CambiarPapelAsync(cartel.Id, new SolicitudPapelImpresion(Guid.Empty, "Carta", "Cartulina"));
+        // P usa las Hojas del trabajo, que ya traen el póster: 9 hojas de cartulina a $1.
+        var enCartulina = await registro.CambiarPapelAsync(cartel.Id, new PapelDelInventario(Guid.NewGuid(), "Cartulina carta", 100, 100));
         Assert.Equal((9, 900L), (enCartulina.Hojas, enCartulina.CostoPapelCentavos));
     }
 

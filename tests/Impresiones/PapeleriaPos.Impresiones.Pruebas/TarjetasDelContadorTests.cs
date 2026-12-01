@@ -171,6 +171,36 @@ public sealed class TarjetasDelContadorTests : IAsyncLifetime
         Assert.Equal(EstadoCobroImpresion.Cobrada, Assert.Single(await TarjetasAsync()).Cobro);
     }
 
+    /// <summary>
+    /// El papel elegido con P se queda cuando la tarjeta se rehace (revisión del PR #258): antes decía el papel elegido y lo descontaba al cobrar,
+    /// pero el costo y el precio volvían al papel de la Configuración.
+    /// </summary>
+    [Fact]
+    public async Task El_papel_elegido_con_P_se_queda_al_encogerse_la_tarjeta()
+    {
+        var wf = await ImpresoraAsync();
+        await LeerAsync(wf, 1000, 400);
+        await LeerAsync(wf, 1005, 400);
+        var cuando = Ahora;
+        await CerrarAsync(wf, 1005, 400);
+        var tarjeta = Assert.Single(await TarjetasAsync());
+        var opalina = new PapelDelInventario(Guid.NewGuid(), "Opalina carta 225 g", 150, 80);
+        await using (var db = _base.Contexto())
+            await _base.Registro(db).CambiarPapelAsync(tarjeta.Id, opalina);
+
+        // Llega tarde lo de una PC: la tarjeta se encoge a 2 caras, con la opalina.
+        await using (var db = _base.Contexto())
+            await _base.Registro(db).RegistrarAsync(Trabajo(wf, 3, cuando.AddSeconds(-5)));
+        await CerrarAsync(wf, 1005, 400);
+        var encogida = Assert.Single(await TarjetasAsync());
+        Assert.Equal((2, opalina.VarianteId, "Opalina carta 225 g", 2 * 80L),
+            (encogida.Caras, encogida.PapelVarianteId!.Value, encogida.PapelProducto, encogida.CostoPapelCentavos));
+        Assert.Equal(encogida.CostoTintaCentavos + encogida.CostoOtrosCentavos + 2 * 80, encogida.CostoCentavos);
+        // El mismo precio que si se eligiera la opalina ya encogida.
+        await using (var db = _base.Contexto())
+            Assert.Equal(encogida.PrecioCentavos, (await _base.Registro(db).CambiarPapelAsync(encogida.Id, opalina)).PrecioCentavos);
+    }
+
     [Fact]
     public async Task Las_copias_que_se_registran_se_toman_de_la_tarjeta_y_no_se_cobran_dos_veces()
     {
