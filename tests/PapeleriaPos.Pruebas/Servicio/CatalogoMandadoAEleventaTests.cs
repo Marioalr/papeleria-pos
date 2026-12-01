@@ -141,14 +141,23 @@ public sealed class CatalogoMandadoAEleventaTests
         Assert.Equal(1, Convert.ToInt32(await e.ValorAsync("SELECT COUNT(*) FROM VENTATICKETS_ARTICULOS WHERE PRODUCTO_NOMBRE = 'Lápiz sin mandar'")));
     }
 
-    /// <summary>Pide la vuelta de la bandeja hasta que en eleventa se vea lo esperado (o se acabe el minuto de <see cref="EsperarAsync"/>).</summary>
-    private static Task<T> EnEleventaDespuesAsync<T>(Caja c, Func<Task<T>> leer, Func<T, bool> listo) =>
-        EsperarAsync(async () =>
+    /// <summary>
+    /// Pide la vuelta de la bandeja hasta que en eleventa se vea lo esperado, hasta tres minutos: cada paso (alta, cambio, baja) pasa por
+    /// una vuelta y una conexión al Firebird de prueba, y con las dos suites a la vez el minuto de <see cref="EsperarAsync"/> no alcanzaba.
+    /// </summary>
+    private static async Task<T> EnEleventaDespuesAsync<T>(Caja c, Func<Task<T>> leer, Func<T, bool> listo)
+    {
+        var limite = DateTime.UtcNow.AddMinutes(3);
+        while (true)
         {
             await c.Http.PostAsync("api/eleventa/enviar", null);
             await Task.Delay(200);
-            return await leer();
-        }, listo);
+            var valor = await leer();
+            if (listo(valor) || DateTime.UtcNow > limite)
+                return valor;
+            await Task.Delay(100);
+        }
+    }
 
     [FactConFirebird]
     public async Task Con_la_guarda_de_fabrica_nada_del_catalogo_va_aunque_el_pos_mande()
