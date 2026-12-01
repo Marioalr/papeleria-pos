@@ -321,7 +321,7 @@ else
                     var tramos = porTrabajo ? m.TramosPorTrabajo : m.TramosPorHoja;
                     <table class="vn-cfg-tabla vn-costos">
                         <thead><tr><th>@(porTrabajo ? "Desde un costo del trabajo de" : "Desde un costo por hoja de")</th><th class="num">Margen</th>
-                            <th title="Por revisar con el dueño (2026-11-30)">Al cambiar de tramo</th></tr></thead>
+                            <th>Al cambiar de tramo (aproximado, por revisar)</th></tr></thead>
                         <tbody>
                             @for (var i = 0; i < tramos.Count; i++)
                             {
@@ -332,7 +332,7 @@ else
                                     <td class="num">@Campo(fila, "margen", $"costo-tramo-margen-{i}", "Margen del tramo", Porcentaje(tramos[i].Margen), "decimal", despues: "%", puede: PuedeMargenes)</td>
                                     @if (CambioDeTramo(tramos, i, porTrabajo) is { } cambio)
                                     {
-                                        <td id="@($"costo-tramo-cambio-{i}")" class="@(cambio.EnRango ? "aviso" : null)">@cambio.Texto</td>
+                                        <td id="@($"costo-tramo-cambio-{i}")">@cambio.Texto@(cambio.EnRango ? " · cae entre $15 y $50" : "")</td>
                                     }
                                     else
                                     {

@@ -2132,7 +2132,7 @@ Solo para medir: se siguen cobrando en «Impresiones» ([propuesta](propuestas/s
 2. **Nunca baja al cambiar de tramo:** en la tabla de los tramos, la columna «Al cambiar de tramo» dice dónde cae cada cambio en pesos.
    Imprime dos trabajos casi iguales, uno a cada lado de un cambio de tramo (por ejemplo, el mismo documento con una página más, o con
    un poco más de tinta): el de más no debe salir más barato.
-3. Revisa si algún cambio de tramo cae entre $15 y $50 (sale marcado): dile al dueño cuál.
+3. Revisa si algún cambio de tramo cae entre $15 y $50 (dice «cae entre $15 y $50»; la columna es aproximada): dile al dueño cuál.
 
 ## El ticket limpio y sus ajustes
 

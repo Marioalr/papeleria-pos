@@ -1023,12 +1023,15 @@ cada modo del margen) encontró dos escalones que ya estaban, y se quitan sin qu
   tinta $7 y 68 % $6).
 - Lo que se recalcula sin las páginas lleva los mismos pisos (`CostCalculator.PriceWithFloors`): P con un papel del inventario, volver al
   papel de la Configuración, las tarjetas del contador con papel elegido y «solo lo que salió» (que pone o quita «Mínimo por hoja…»).
-- Lo ya registrado o cobrado no cambia: la regla vale para lo que se calcula de aquí en adelante.
+- Lo ya registrado o cobrado no cambia: la regla vale para lo que se calcula de aquí en adelante. **Ojo:** una impresión que ya estaba
+  por cobrar antes de este cambio, si se le cambia el papel con P o se cobra «solo lo que salió», se recalcula con los pisos nuevos (el
+  del tramo, el cobro mínimo para todo y el mínimo de hojas), así que su precio puede subir.
 - **Pregunta al dueño:** el ajuste «a qué se cobra el mínimo» quedó sin efecto (sigue en pantalla y se guarda): con «a lo de una cara»,
   todo trabajo de 2 o más caras que salía debajo del mínimo ahora paga el mínimo. Si se quita o se deja, lo dice él.
 - **Para después:** la columna «Al cambiar de tramo» usa una cuenta aparte (sin margen de papel ni redondeo) y con un tramo corto da datos
-  falsos (con 0→100 %, 100→80 % y 105→60 %: dice «$189 hasta $118.13», y lo real es $200 parejo hasta $125); su marca de $15 a $50 es la
-  clase «aviso», verde y sin texto: que use el cálculo real y lo diga con texto, o quitarla. Las curvas (por tinta y caras) no llevan
+  falsos (con 0→100 %, 100→80 % y 105→60 %: dice «$189 hasta $118.13», y lo real es $200 parejo hasta $125). En pantalla dice
+  «aproximado, por revisar» y la marca de $15 a $50 va con texto («cae entre $15 y $50»); falta que use el cálculo real
+  (`PriceWithFloors`) o quitarla, según lo que diga el dueño. Las curvas (por tinta y caras) no llevan
   piso. Los tramos no se validan para que el margen baje. Control Print no conserva el mínimo de hojas.
 - `PrecioNuncaBajaTests` lo revisa con cada modo, los dos alcances del mínimo y el precio especial, con más páginas (de 1 a 40) y con
   más tinta (de 1 % a 100 %), sin el mínimo de hojas (su salto es decisión del dueño, arriba).
