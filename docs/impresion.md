@@ -1010,7 +1010,9 @@ a doble cara o no». Se escribe en Configuración › Impresoras, junto al cobro
   lista de por cobrar limpia.
 - **Con Control Print configurado**, sus costos reemplazan todos los de la sucursal: el mínimo de páginas se borra y no se puede
   cambiar (como el resto de los costos). En la tienda ya no hay Control Print.
-- Pendiente con el dueño: si las tarjetas «Copias o celular» lo llevan.
+- **Las tarjetas «Copias o celular» del contador también lo llevan:** se calculan con el mismo `CostCalculator.Calculate`
+  (`TarjetasDelContador`), así que con menos páginas que el mínimo cada página va al cobro mínimo, con su salto en N. Si deben llevarlo
+  se le pregunta al dueño; hasta que conteste, se queda así.
 
 ## El precio nunca baja al crecer el trabajo
 
@@ -1032,18 +1034,26 @@ cada modo del margen) encontró dos escalones que ya estaban, y se quitan sin qu
 - Lo ya registrado o cobrado no cambia: la regla vale para lo que se calcula de aquí en adelante. **Ojo:** una impresión que ya estaba
   por cobrar antes de este cambio, si se le cambia el papel con P o se cobra «solo lo que salió», se recalcula con los pisos nuevos (el
   del tramo, el cobro mínimo para todo y el mínimo de páginas), así que su precio puede subir.
-- **Con las curvas** (como cobra la tienda), el dueño (2026-12-01): «el motivo principal […] es evitar cobrar menos por más tinta […] que
-  al menos cueste lo mismo que costaría un trabajo con apenas unos puntos menos de tinta». Con su curva por tinta (5 % → 370 %, 25 % → 300,
-  30 % → 250, 50 % → 175, 100 % → 50, 200 % → 30), entre 25 y 30 % y entre 75 y 100 % de tinta el margen baja más rápido de lo que sube el
-  costo (con los costos de fábrica, 100 páginas al 75 % unos $450 y al 100 % unos $429). Ahora **cada cara cobra por lo menos lo que
+- **Con las curvas**, el dueño (2026-12-01): «el motivo principal […] es evitar cobrar menos por más tinta […] que al menos cueste lo
+  mismo que costaría un trabajo con apenas unos puntos menos de tinta». Una curva por tinta que baja de golpe hace que más tinta cobre
+  menos: con una de ejemplo (5 % → 250 %, 20 % → 230, 25 % → 220, 30 % → 170, 50 % → 130, 100 % → 35, 200 % → 25), los costos de fábrica
+  y papel a $0.20, 100 páginas al 25 % salían en $322.02 y al 30 % en $307.34; al 75 % en $405.77 y al 100 % en $403.15. Ahora **cada cara cobra por lo menos lo que
   cobraría con menos tinta** (la misma mezcla de colores, de 1 en 1 %): en esos trechos el precio se queda parejo hasta que la curva lo
   alcanza; donde la curva no baja, todo igual. El detalle del margen lo dice («N caras al precio de menos tinta»). Por páginas, el
-  descuento de la curva por caras se queda: el dueño lo da a propósito en trabajos grandes. `CurvasNuncaBajanTests` lo revisa.
+  descuento de la curva por caras se queda: el dueño lo da a propósito en trabajos grandes. `CurvasNuncaBajanTests` lo revisa con esa curva de ejemplo
+  (con ella, al 30 % ya sale $322.02 y al 100 % $407.39).
 - **Para después:** la columna «Al cambiar de tramo» usa una cuenta aparte (sin margen de papel ni redondeo) y con un tramo corto da datos
   falsos (con 0→100 %, 100→80 % y 105→60 %: dice «$189 hasta $118.13», y lo real es $200 parejo hasta $125). En pantalla dice
   «aproximado, por revisar» y la marca de $15 a $50 va con texto («cae entre $15 y $50»); falta que use el cálculo real
   (`PriceWithFloors`) o quitarla, según lo que diga el dueño. La curva por caras no lleva piso (con más
   páginas baja, a propósito). Los tramos no se validan para que el margen baje. Control Print no conserva el mínimo de páginas.
+- **Para después (tercera revisión del #283):**
+  - `PageCosts.Compute` y el probador de curvas usan `PageMargins` sin los pisos (por tinta y por página): el precio por página puede no
+    sumar el total. Falta la prueba de que cuadren.
+  - El piso por tinta recorre la tinta de 1 en 1 %: con un punto de la curva en un % con decimales puede quedar una bajada de centavos
+    dentro de ese 1 %. Y llena el margen de 1 a 400 % en cada cálculo; basta hasta la tinta más alta del trabajo.
+  - El precio especial con curvas lleva el mínimo de páginas al total, no página por página.
+  - `MinimumApplies` y `MinimoATodos` (sin efecto) se quitan en una limpieza.
 - `PrecioNuncaBajaTests` lo revisa con cada modo, los dos alcances del mínimo y el precio especial, con más páginas (de 1 a 40) y con
   más tinta (de 1 % a 100 %), sin el mínimo de páginas (su salto es decisión del dueño, arriba).
 

@@ -251,4 +251,25 @@ public sealed class MinimoDePaginasTests : IAsyncLifetime
         Assert.Null(RegistroImpresiones.ConNotaDelMinimo("Mínimo por página: 3 × $2.00.", null, cfg));
         Assert.Equal("Mínimo por página: 2 × $2.00.", RegistroImpresiones.ConNotaDelMinimo(null, 2, cfg));
     }
+
+    /// <summary>
+    /// Los costos guardados con «A todo» (o «A lo de una cara») se siguen leyendo; el ajuste ya no está en la Configuración ni cambia el precio
+    /// (el mínimo vale para todo desde el #283).
+    /// </summary>
+    [Fact]
+    public void Un_json_de_antes_con_MinimumApplies_se_lee_y_no_cambia_el_precio()
+    {
+        var aTodo = System.Text.Json.JsonSerializer.Deserialize<CostSettings>("""{ "MinimumApplies": "AllJobs", "MinimumPrice": 2, "Scaling": "None" }""",
+            CostSettings.Json)!;
+        var aUnaCara = System.Text.Json.JsonSerializer.Deserialize<CostSettings>("""{ "MinimumApplies": "SinglePage", "MinimumPrice": 2, "Scaling": "None" }""",
+            CostSettings.Json)!;
+        Assert.Equal((MinimumScope.AllJobs, 2m, 0), (aTodo.MinimumApplies, aTodo.MinimumPrice, aTodo.MinimumPages));
+        Assert.True(CostosEnLaConfiguracion.De(aTodo).MinimoATodos);
+        foreach (var (paginas, duplex) in new[] { (1, false), (2, false), (2, true), (5, true) })
+        {
+            var (a, b) = (Calcular(aTodo, paginas, Casi, duplex), Calcular(aUnaCara, paginas, Casi, duplex));
+            Assert.Equal((a.Price, a.MinimumApplied), (b.Price, b.MinimumApplied));
+            Assert.True(a.Price >= 2m);
+        }
+    }
 }

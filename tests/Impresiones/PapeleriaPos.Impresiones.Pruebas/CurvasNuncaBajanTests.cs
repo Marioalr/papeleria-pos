@@ -3,18 +3,17 @@ using PapeleriaPos.Impresiones.Medicion;
 namespace PapeleriaPos.Impresiones.Pruebas;
 
 /// <summary>
-/// Con las curvas (como cobra la tienda), el dueño (2026-12-01): un trabajo debe costar «al menos lo mismo que costaría un trabajo con apenas
-/// unos puntos menos de tinta». Con su curva por tinta (5 % → 370 … 200 % → 30), entre 25 y 30 % y entre 75 y 100 % de tinta el margen baja más
-/// rápido de lo que sube el costo: 100 páginas al 100 % salían en unos $429 y al 75 % en unos $450. Ahora cada cara cobra por lo menos lo que
+/// Con las curvas, el dueño (2026-12-01): un trabajo debe costar «al menos lo mismo que costaría un trabajo con apenas unos puntos menos de
+/// tinta». Con una curva por tinta que baja de golpe (inventada para la prueba, <see cref="CurvaConBajadas"/>), entre 25 y 30 % y entre 75 y
+/// 100 % de tinta el margen baja más rápido de lo que sube el costo, y más tinta cobraba menos. Ahora cada cara cobra por lo menos lo que
 /// cobraría con menos tinta. Y con el mínimo de páginas, ninguna página debajo del cobro mínimo, aunque otra del trabajo lleve mucha tinta.
 /// </summary>
 public sealed class CurvasNuncaBajanTests
 {
-    /// <summary>La curva por tinta de la tienda (foto del dueño, 2026-12-01).</summary>
-    private static List<CurvePoint> CurvaDeLaTienda() =>
+    /// <summary>Una curva por tinta inventada, con dos trechos donde el margen baja de golpe (25 → 30 % y 50 → 100 %).</summary>
+    private static List<CurvePoint> CurvaConBajadas() =>
     [
-        new(5, 370), new(10, 350), new(15, 330), new(20, 315), new(25, 300), new(30, 250), new(35, 225), new(40, 200), new(45, 190), new(50, 175),
-        new(100, 50), new(200, 30),
+        new(5, 250), new(20, 230), new(25, 220), new(30, 170), new(50, 130), new(100, 35), new(200, 25),
     ];
 
     /// <summary>Sin redondeo ni cobro mínimo, para ver los centavos; papel a $0.20, con o sin margen propio.</summary>
@@ -24,7 +23,7 @@ public sealed class CurvasNuncaBajanTests
         {
             Scaling = ScalingMode.ByCurves, RoundTo = redondeo, MinimumPrice = minimo, MinimumPages = minimoDePaginas, Extras = [],
         };
-        c.Curves.ByCoverage = CurvaDeLaTienda();
+        c.Curves.ByCoverage = CurvaConBajadas();
         foreach (var p in c.Papers)
             (p.PackPrice, p.MarginPercent) = (p.PackSheets * 0.20m, margenPapel);
         return c;
@@ -64,7 +63,7 @@ public sealed class CurvasNuncaBajanTests
 
     /// <summary>Los dos trechos que encontró el barrido: el precio se queda parejo hasta que la curva lo alcanza.</summary>
     [Fact]
-    public void Los_trechos_de_la_curva_de_la_tienda_se_quedan_parejos()
+    public void Los_trechos_donde_la_curva_baja_se_quedan_parejos()
     {
         var cfg = Costos();
         var (a75, a100) = (Calcular(cfg, 100, BN(75)), Calcular(cfg, 100, BN(100)));
@@ -101,12 +100,66 @@ public sealed class CurvasNuncaBajanTests
         var fotoSola = Calcular(Costos(), 1, foto).Price;
         Assert.True(fotoSola > 2m);
         Assert.Equal(Math.Round(8m + fotoSola, 2), Math.Round(trabajo.Price, 2));
-        // Sin la regla por página salía menos: lo calculado ya pasaba de $10.
+        // Con el piso solo en el total salía menos: lo más alto entre lo calculado y $2 × 5.
         var sinMinimo = Calcular(Costos(), [texto, texto, texto, texto, foto]).Price;
-        Assert.True(sinMinimo > 10m && sinMinimo < trabajo.Price, $"Sin el mínimo ${sinMinimo}, con él ${trabajo.Price}.");
+        Assert.True(Math.Max(sinMinimo, 10m) < trabajo.Price, $"Sin el mínimo ${sinMinimo}, con él ${trabajo.Price}.");
 
         // Con 10 páginas o más, nada.
         var diez = Enumerable.Repeat(texto, 9).Append(foto).ToList();
         Assert.Equal(Calcular(Costos(minimo: 2), diez).Price, Calcular(conMinimo, diez).Price);
     }
+
+    /// <summary>
+    /// Con la curva de fábrica, que no baja de golpe, el piso por tinta nunca entra: el precio es el de antes (la misma cuenta que main), en
+    /// B/N y en color, con pocas y con muchas caras (factor por caras distinto de 100 %).
+    /// </summary>
+    [Fact]
+    public void Con_la_curva_de_fabrica_queda_igual_que_antes()
+    {
+        var cfg = new CostSettings { Scaling = ScalingMode.ByCurves };
+        foreach (var paginas in new[] { 1, 5, 300 })
+        {
+            for (var tinta = 1; tinta <= 100; tinta++)
+                Assert.DoesNotContain("menos tinta", Calcular(cfg, paginas, BN(tinta)).MarginTier);
+            for (var tinta = 1; tinta <= 400; tinta += 3)
+                Assert.DoesNotContain("menos tinta", Calcular(cfg, paginas, Color(tinta)).MarginTier);
+        }
+    }
+
+    /// <summary>
+    /// El piso por tinta con 2 por hoja, copias, páginas mezcladas (texto y una que crece), una mezcla de colores desigual y un factor por
+    /// caras de 60 %: con más tinta, el precio nunca baja.
+    /// </summary>
+    [Fact]
+    public void Con_mas_tinta_nunca_baja_en_cada_forma_del_trabajo()
+    {
+        var cfg = Costos();
+        var conFactor = Costos();
+        conFactor.Curves.BySides = [new(1, 60)];
+        var casos = new (string Nombre, CostSettings Cfg, Func<int, CostBreakdown> Precio, int Tope)[]
+        {
+            ("2 por hoja", cfg, t => Calcular2(cfg, new JobSettings { PagesPerSheet = 2 }, Enumerable.Repeat(BN(t), 4)), 100),
+            ("3 copias", cfg, t => Calcular2(cfg, new JobSettings { Copies = 3 }, Enumerable.Repeat(BN(t), 2)), 100),
+            ("mezcladas", cfg, t => Calcular2(cfg, new JobSettings(), [BN(5), BN(5), BN(t)]), 100),
+            ("CMYK desigual", cfg, t => Calcular2(cfg, new JobSettings { Color = true },
+                [new PageCoverage(t * 0.006, t * 0.003, t * 0.001, 0, t / 100.0, 93.5, true)]), 400),
+            ("factor 60 %", conFactor, t => Calcular(conFactor, 3, BN(t)), 100),
+        };
+        var bajas = new List<string>();
+        foreach (var (nombre, _, precio, tope) in casos)
+        {
+            decimal antes = 0;
+            for (var tinta = 1; tinta <= tope; tinta++)
+            {
+                var ahora = precio(tinta).Price;
+                if (ahora < antes)
+                    bajas.Add($"{nombre}: {tinta - 1} % ${antes} y {tinta} % ${ahora}");
+                antes = ahora;
+            }
+        }
+        Assert.True(bajas.Count == 0, $"{bajas.Count} bajadas:\n" + string.Join("\n", bajas.Take(10)));
+    }
+
+    private static CostBreakdown Calcular2(CostSettings cfg, JobSettings ajustes, IEnumerable<PageCoverage> paginas) =>
+        CostCalculator.Calculate(new JobAnalysis(ajustes, paginas.ToList(), AnalysisLevel.Measured, null, null, TimeSpan.Zero), cfg);
 }
