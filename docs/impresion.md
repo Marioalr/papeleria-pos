@@ -443,12 +443,21 @@ correcto») y «un papel por defecto en configuración, ese papel se elige si no
   elige ese papel; otro clic lo quita. Con él se cobra una impresión que no dice su papel, que trae un tipo que no se conoce o un papel que
   no está en la lista (un oficio cartulina, por ejemplo); el cálculo lo dice en sus avisos. Sin elegir uno, todo sigue como antes. Va en
   los costos de la sucursal (y a la bitácora, sin montos). Con Control Print en la caja 2 los costos vienen de allá: ahí no se elige.
-- **El papel de una impresión, en F2:** con el cursor en la tarjeta, **P** (o su botón «Papel») abre la lista de los papeles. Enter
-  cambia el papel y su precio se vuelve a calcular: el precio por hoja, el margen del papel y la tinta de ese tipo, con la tinta que se
-  midió de cada página y los costos de su impresora. Las copias y las tarjetas del contador, con su tinta estimada. La impresión dice en
-  su nota «Papel cambiado en F2 (antes: Carta · Cartulina)». Esc regresa sin cambiar nada. Si ya estaba en el ticket, el ticket se pone
-  al día. No se cambia lo cotizado, lo de «solo lo que salió», lo ya cobrado ni lo marcado como servicio (su precio es lo que se cobró
-  por el servicio: hay que quitarlo antes, con S).
+- **El papel de una impresión, en F2** (2026-11-29; del inventario desde el 2026-11-30, el dueño: «debería poder seleccionarse un papel del
+  inventario»): con el cursor en la tarjeta, **P** (o su botón «Papel») abre los papeles del inventario, los productos de los departamentos
+  que empiezan con «Papel», con su precio por hoja. Sin departamento de papel todavía, se busca en el catálogo. Enter cambia el papel:
+  - **la tinta no cambia** (el dueño, 2026-11-30: «se debe tomar la tinta medida»): la puso la impresora con el tipo de papel del driver, que
+    se queda en la impresión;
+  - el papel cuesta lo de la hoja de ese producto (su último costo; si no se sabe, su precio) y se cobra a su precio de menudeo por hoja; lo
+    demás lleva el margen de la impresión, su redondeo y el cobro mínimo;
+  - al cobrar, baja ese producto del inventario (antes, el del papel de la Configuración);
+  - la tarjeta dice el papel elegido, y su nota «Papel cambiado en F2 (antes: Carta · Cartulina)».
+
+  Esc regresa sin cambiar nada. Si ya estaba en el ticket, el ticket se pone al día. No se cambia lo cotizado, lo de «solo lo que salió», lo
+  ya cobrado, lo marcado como servicio ni lo que tiene el precio cambiado. Cotizar sí elige el tipo de papel, porque ahí se simula lo que el
+  driver mandaría.
+- **El papel por omisión no cambia la tinta** (2026-11-30): cuando se cobra con él, solo cambia el papel que se cobra; la tinta es la del tipo
+  que mandó el driver.
 - **Doble clic en una tarjeta de F2** la agrega al ticket (con las demás que estén elegidas), como Enter.
 - **Su precio por hoja:** la flecha de la tarjeta (o → con el cursor en ella) despliega abajo cuánto sale cada hoja (el total entre sus
   hojas), cada cara y cada copia, como las variantes de un producto en la venta; ← lo cierra. Es el promedio: cada página lleva su tinta.

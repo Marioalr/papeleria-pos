@@ -81,20 +81,43 @@ else if (_servicio is { } paraServicio)
 }
 else if (_papel is { } paraPapel)
 {
-    @* El papel de esta impresión (el dueño, 2026-11-29: «si detectó cartulina pero no fue así, rápidamente elijo el papel correcto»). Se
-       vuelve a calcular su precio con ese papel. Enter guarda, Esc regresa. *@
-    <p id="imp-papel-titulo">El papel de «@paraPapel.Documento»: hoy dice <strong>@paraPapel.Tamano · @(paraPapel.TipoPapel ?? "sin tipo")</strong>
+    @* El papel en que de verdad salió (el dueño, 2026-11-29: «si detectó cartulina pero no fue así, rápidamente elijo el papel correcto»;
+       2026-11-30: «debería poder seleccionarse un papel del inventario»). La tinta no cambia: la que se midió. Cambia lo que se cobra de papel
+       (su precio por hoja del inventario) y, al cobrar, baja ese producto. Enter guarda, Esc regresa. *@
+    <p id="imp-papel-titulo">El papel de «@paraPapel.Documento»: hoy <strong>@(paraPapel.PapelProducto ?? $"{paraPapel.Tamano} · {paraPapel.TipoPapel ?? "sin tipo"}")</strong>
         (@Formato.Dinero(paraPapel.PrecioCentavos)).</p>
-    <label>Papel
-        <select id="imp-papel-elegir" data-esc data-solo-flechas value="@_papelElegido" @onchange="e => _papelElegido = e.Value?.ToString() ?? string.Empty"
-                @onkeydown="AlTeclearPapelAsync">
-            @foreach (var opcion in _papeles)
+    @if (_papelesDelInventario is { Departamentos.Count: > 0 } papeles)
+    {
+        <label>Papel del inventario
+            <select id="imp-papel-elegir" data-esc data-solo-flechas value="@_papelElegido" @onchange="e => _papelElegido = e.Value?.ToString() ?? string.Empty"
+                    @onkeydown="AlTeclearPapelAsync">
+                @foreach (var v in papeles.Variantes)
+                {
+                    <option value="@v.Id">@v.Nombre@(papeles.Precios?.GetValueOrDefault(v.Id) is { } p and > 0 ? $" · {Formato.Dinero(p)} la hoja" : "")</option>
+                }
+            </select>
+        </label>
+    }
+    else
+    {
+        @* Sin departamentos de papel (todavía no se limpian): se busca en todo el catálogo, como al elegir el producto de un papel. *@
+        <label>Busca el papel en el inventario
+            <input id="imp-papel-buscar" data-esc autocomplete="off" placeholder="Opalina, cartulina, fotográfico…" value="@_papelBuscar"
+                   @oninput="e => BuscarPapelAsync(e.Value?.ToString())" @onkeydown="AlTeclearPapelAsync" />
+        </label>
+        @* ↑ ↓ desde la búsqueda pasan por los resultados (revisión del PR #258: eran botones sin flechas); el elegido va resaltado. *@
+        <div class="imp-acciones" role="listbox">
+            @foreach (var r in _papelEncontrados)
             {
-                <option value="@Clave(opcion)">@opcion.Nombre@(opcion.CobraPorHojaCentavos is { } cobra ? $" · {Formato.Dinero(cobra)} la hoja" : "")@(opcion.PorOmision ? " (por omisión)" : "")</option>
+                var encontrado = r;
+                <button class="boton chico @(encontrado.VarianteId.ToString() == _papelElegido ? "principal" : "")" role="option"
+                        aria-selected="@(encontrado.VarianteId.ToString() == _papelElegido ? "true" : "false")" @onclick="() => ElegirPapelAsync(encontrado.VarianteId)">
+                    @encontrado.Descripcion · @Formato.Dinero(encontrado.PrecioCentavos)
+                </button>
             }
-        </select>
-    </label>
-    <p class="nota">Se vuelve a calcular su precio con ese papel (su precio por hoja, su margen y la tinta de ese tipo).</p>
+        </div>
+    }
+    <p class="nota">La tinta no cambia: es la que se midió. Cambia lo que se cobra de papel (su precio por hoja en el inventario) y, al cobrar, baja de su existencia.</p>
     @if (_error is not null)
     {
         <p class="error">@_error</p>
@@ -102,6 +125,11 @@ else if (_papel is { } paraPapel)
     <div class="vn-panel-ayuda"><span><kbd>↑</kbd> <kbd>↓</kbd> elegir</span><span><kbd>Enter</kbd> guardar</span><span><kbd>Esc</kbd> regresar</span></div>
     <div class="acciones">
         <button id="imp-papel-volver" class="boton" @onclick="CerrarPapelAsync">Volver</button>
+        @if (paraPapel.PapelProducto is not null)
+        {
+            @* Revisión del PR #258: no se podía regresar al papel de la Configuración. *@
+            <button id="imp-papel-configuracion" class="boton" disabled="@_ocupado" @onclick="PapelDeLaConfiguracionAsync">Papel de la Configuración (@paraPapel.Tamano · @(paraPapel.TipoPapel ?? "sin tipo"))</button>
+        }
         <button id="imp-papel-guardar" class="boton principal" disabled="@_ocupado" @onclick="GuardarPapelAsync">Cambiar el papel</button>
     </div>
 }
@@ -113,7 +141,7 @@ else if (_precio is { } paraPrecio)
     @if (_autorizarPrecio is { } pendiente)
     {
         <AutorizarAccion Accion="AccionControlada.CambiarPrecio" Detalle="@pendiente.Detalle" MontoCentavos="pendiente.Monto" Caja="Caja" Sesion="Sesion"
-                         AlAutorizar="a => PrecioAutorizadoAsync(pendiente, a.Id)" AlCancelar="() => _autorizarPrecio = null" />
+                         AlAutorizar="a => PrecioAutorizadoAsync(pendiente, a.Id)" AlCancelar="CancelarAutorizacionDelPrecio" />
     }
     else
     {
@@ -125,7 +153,7 @@ else if (_precio is { } paraPrecio)
                 <input id="imp-precio-valor" data-esc data-numero inputmode="decimal" autocomplete="off" value="@_precioValor"
                        @oninput="e => _precioValor = e.Value?.ToString() ?? string.Empty" @onkeydown="AlTeclearPrecioAsync" />
             </label>
-            <label>@(_precioConAutorizacion ? "Motivo (lo lee quien autoriza)" : "Nota (opcional)")
+            <label>@(_precioConAutorizacion ? "Motivo (lo lee quien autoriza)" : _precioPideMotivo ? "Motivo" : "Nota (opcional)")
                 <input id="imp-precio-nota" data-esc maxlength="@TrabajoImpresion.LargoNotaDelPrecio" autocomplete="off" value="@_precioNota"
                        @oninput="e => _precioNota = e.Value?.ToString() ?? string.Empty" @onkeydown="AlTeclearPrecioAsync" />
             </label>
@@ -133,6 +161,11 @@ else if (_precio is { } paraPrecio)
         @if (paraPrecio.Impresiones.Count > 1)
         {
             <p class="nota">Se reparte entre ellas en proporción a su precio; la suma es lo que escribas.</p>
+        }
+        @if (paraPrecio.Fuera > 0)
+        {
+            @* Revisión del PR #257: antes se dejaban fuera sin decirlo. *@
+            <p id="imp-precio-fuera" class="nota">No entran @(paraPrecio.Fuera == 1 ? "1 elegida" : $"{paraPrecio.Fuera} elegidas"): las de Control Print y las «Copias o celular» no cambian de precio aquí.</p>
         }
         @if (_error is not null)
         {
@@ -937,7 +970,14 @@ else
         }
         else if (!_elegidos.Remove(t.DelModulo!.Id))
             _elegidos.Add(t.DelModulo.Id);
+        _eligioConEspacio = true;
     }
+
+    /// <summary>
+    /// Si en esta vez se eligió alguna con Espacio (revisión del PR #257): al abrir F2 desde el ticket, lo del ticket ya viene elegido, y Ctrl+E
+    /// cambiaba siempre el lote. Sin elegir nada, Ctrl+E es solo para la del cursor.
+    /// </summary>
+    private bool _eligioConEspacio;
 
     /// <summary>«Elegir N»: todo el lote; si ya estaba todo, «Quitar» lo deja sin ninguna.</summary>
     private void AlternarLote(LoteDeImpresiones<Tarjeta> lote)
@@ -985,7 +1025,7 @@ else
         if (_enfocarPapel && _papel is not null)
         {
             _enfocarPapel = false;
-            await (_modulo ??= new ModuloCaja(Js)).EnfocarAsync("#imp-papel-elegir");
+            await (_modulo ??= new ModuloCaja(Js)).EnfocarAsync(_papelesDelInventario is { Departamentos.Count: > 0 } ? "#imp-papel-elegir" : "#imp-papel-buscar");
             return;
         }
         if (_enfocarPrecio && _precio is not null && _autorizarPrecio is null)
@@ -1118,8 +1158,9 @@ else
             (t.CarasColor is { } color ? color > 0 : t.Color) ? "Color" : "B/N",
             t.Tamano,
         };
-        if (!string.IsNullOrWhiteSpace(t.TipoPapel))
-            partes.Add(t.TipoPapel.Trim());
+        // El papel del inventario en que salió (P, 2026-11-30); si no, el tipo del driver.
+        if (!string.IsNullOrWhiteSpace(t.PapelProducto ?? t.TipoPapel))
+            partes.Add((t.PapelProducto ?? t.TipoPapel).Trim());
         if (t.Duplex)
             partes.Add("Dúplex");
         return string.Join(" · ", partes);
@@ -1324,43 +1365,115 @@ else
             await VolverALaTarjetaAsync(primera);
     }
 
-    // ── El papel de una impresión (2026-11-29) ───────────────────────────────
+    // ── El papel de una impresión (2026-11-29; del inventario, 2026-11-30) ──
 
     private ImpresionPorCobrarDto? _papel;
-    private List<PapelParaElegirDto> _papeles = [];
+    private PapelesDelInventarioDto? _papelesDelInventario;
     private string _papelElegido = "";
+    private string _papelBuscar = "";
+    private List<ResultadoBusquedaDto> _papelEncontrados = [];
     private bool _enfocarPapel;
-
-    private static string Clave(PapelParaElegirDto p) => $"{p.Tamano}|{p.Grupo}";
 
     private async Task AbrirPapelAsync(ImpresionPorCobrarDto impresion)
     {
         _error = null;
         try
         {
-            _papeles = await Cliente.PapelesDeImpresionAsync(Caja.SucursalId);
+            _papelesDelInventario = await Cliente.PapelesDelInventarioAsync();
         }
         catch (ErrorCaja ex)
         {
             _error = ex.Message;
             return;
         }
-        if (_papeles.Count == 0)
+        // Empieza en el que ya tenía elegido, o en el primero de la lista.
+        _papelElegido = _papelesDelInventario.Variantes.FirstOrDefault(v => v.Id == impresion.PapelVarianteId)?.Id.ToString()
+            ?? _papelesDelInventario.Variantes.FirstOrDefault()?.Id.ToString() ?? "";
+        (_papelBuscar, _papelEncontrados, _papelBuscadoCon) = ("", [], "");
+        (_papel, _vistazo, _enfocarPapel) = (impresion, null, true);
+    }
+
+    /// <summary>Sin departamentos de papel: lo que se escribe busca en el catálogo (desde 2 letras), como en la Configuración.</summary>
+    private async Task BuscarPapelAsync(string? texto)
+    {
+        _papelBuscar = texto ?? "";
+        if (_papelBuscar.Trim().Length < 2)
         {
-            _error = "No hay papeles en la Configuración.";
+            (_papelEncontrados, _papelElegido) = ([], "");
             return;
         }
-        // Empieza en el de su tamaño (el primero de él), o en el papel por omisión.
-        var inicial = _papeles.FirstOrDefault(p => p.Tamano == impresion.Tamano) ?? _papeles.FirstOrDefault(p => p.PorOmision) ?? _papeles[0];
-        (_papel, _papelElegido, _vistazo, _enfocarPapel) = (impresion, Clave(inicial), null, true);
+        try
+        {
+            var encontrados = await Cliente.BuscarAsync(_papelBuscar.Trim(), Caja.SucursalId, maximo: 8);
+            if (_papelBuscar == texto)
+                (_papelEncontrados, _papelElegido, _papelBuscadoCon) = (encontrados, encontrados.FirstOrDefault()?.VarianteId.ToString() ?? "",
+                    _papelBuscar.Trim());
+        }
+        catch (ErrorCaja ex)
+        {
+            _error = ex.Message;
+        }
+    }
+
+    /// <summary>Lo que se buscó para los resultados que se ven: si lo escrito ya es otro, Enter busca antes de guardar.</summary>
+    private string _papelBuscadoCon = "";
+
+    private async Task ElegirPapelAsync(Guid varianteId)
+    {
+        _papelElegido = varianteId.ToString();
+        await GuardarPapelAsync();
     }
 
     private async Task AlTeclearPapelAsync(KeyboardEventArgs e)
     {
         if (e.Key == "Escape")
             await CerrarPapelAsync();
+        else if (e.Key is "ArrowDown" or "ArrowUp" && _papelesDelInventario is not { Departamentos.Count: > 0 } && _papelEncontrados.Count > 0)
+        {
+            var i = _papelEncontrados.FindIndex(r => r.VarianteId.ToString() == _papelElegido);
+            i = Math.Clamp(i + (e.Key == "ArrowDown" ? 1 : -1), 0, _papelEncontrados.Count - 1);
+            _papelElegido = _papelEncontrados[i].VarianteId.ToString();
+        }
         else if (e.Key == "Enter")
+        {
+            // Un Enter rápido guardaba el de la búsqueda anterior (revisión del PR #258): primero los resultados de lo escrito.
+            if (_papelesDelInventario is not { Departamentos.Count: > 0 } && _papelBuscar.Trim() != _papelBuscadoCon)
+            {
+                await BuscarPapelAsync(_papelBuscar);
+                if (_papelBuscar.Trim() != _papelBuscadoCon)
+                    return;
+            }
             await GuardarPapelAsync();
+        }
+    }
+
+    private async Task PapelDeLaConfiguracionAsync()
+    {
+        if (_papel is not { } impresion || _ocupado)
+            return;
+        _error = null;
+        _ocupado = true;
+        try
+        {
+            await Cliente.CambiarPapelAsync(impresion.Id, new SolicitudPapelImpresion(Sesion.UsuarioId, Guid.Empty));
+            _papel = null;
+            await CargarAsync();
+            if (EnElTicket.Contains(impresion.Id))
+                await AgregarAsync();
+            else
+            {
+                _papel = impresion;
+                await CerrarPapelAsync();
+            }
+        }
+        catch (ErrorCaja ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _ocupado = false;
+        }
     }
 
     private async Task CerrarPapelAsync()
@@ -1377,13 +1490,18 @@ else
 
     private async Task GuardarPapelAsync()
     {
-        if (_papel is not { } impresion || _ocupado || _papelElegido.Split('|') is not [var tamano, var grupo])
+        if (_papel is not { } impresion || _ocupado)
             return;
+        if (!Guid.TryParse(_papelElegido, out var varianteId))
+        {
+            _error = "Elige el papel.";
+            return;
+        }
         _error = null;
         _ocupado = true;
         try
         {
-            await Cliente.CambiarPapelAsync(impresion.Id, new SolicitudPapelImpresion(Sesion.UsuarioId, tamano, grupo));
+            await Cliente.CambiarPapelAsync(impresion.Id, new SolicitudPapelImpresion(Sesion.UsuarioId, varianteId));
             _papel = null;
             await CargarAsync();
             // Si ya estaba en el ticket, el ticket se pone al día (su precio cambió).
@@ -1434,7 +1552,8 @@ else
     // ── Cambiar el precio (Ctrl+E, 2026-11-29) ──────────────────────────────
 
     /// <summary>Las impresiones del cuadro «Cambiar el precio».</summary>
-    private sealed record ParaPrecio(List<ImpresionPorCobrarDto> Impresiones)
+    /// <param name="Fuera">Las elegidas que no entran (de Control Print o «Copias o celular»): se dice.</param>
+    private sealed record ParaPrecio(List<ImpresionPorCobrarDto> Impresiones, int Fuera = 0)
     {
         public long Ahora => Impresiones.Sum(i => i.PrecioCentavos);
         public long Antes => Impresiones.Sum(i => i.PrecioCambiado?.AntesCentavos ?? i.PrecioCentavos);
@@ -1449,6 +1568,8 @@ else
     private string _precioValor = "";
     private string _precioNota = "";
     private bool _precioConAutorizacion;
+    /// <summary>El permiso pide motivo aunque sea «Puede» (revisión del PR #257: el servicio lo exigía y F2 decía «opcional»).</summary>
+    private bool _precioPideMotivo;
     private bool _enfocarPrecio;
 
     /// <summary>La tarjeta que tiene el cursor (su clave): Ctrl+E le cambia el precio.</summary>
@@ -1460,7 +1581,9 @@ else
     /// <summary>Ctrl+E con F2 abierto (la pantalla de venta lo manda aquí): el precio de la tarjeta del cursor.</summary>
     public async Task CambiarPrecioDelCursorAsync()
     {
-        if (_precio is not null || _noVendida is not null || _copias || _delContador is not null || _trabajos is null)
+        // Con el cuadro de S o de P abierto, no (revisión del PR #257: el del precio quedaba detrás, con datos viejos).
+        if (_precio is not null || _noVendida is not null || _copias || _delContador is not null || _servicio is not null || _papel is not null
+            || _trabajos is null)
             return;
         var todas = _visibles.SelectMany(l => l.Trabajos).ToList();
         var tarjeta = todas.FirstOrDefault(t => t.Clave == _cursor) ?? todas.FirstOrDefault();
@@ -1492,9 +1615,15 @@ else
             await AbrirServicioAsync(delCursor);
             return;
         }
-        List<ImpresionPorCobrarDto> impresiones = Elegida(delCursor)
-            ? [.. _lotes.SelectMany(l => l.Trabajos).Where(t => Elegida(t) && SeLeCambiaElPrecio(t)).Select(t => t.DelModulo!)]
-            : [delCursor.DelModulo!];
+        var elegidas = Elegida(delCursor) && _eligioConEspacio ? _lotes.SelectMany(l => l.Trabajos).Where(Elegida).ToList() : [delCursor];
+        // Una del lote con servicio: se dice cuál (revisión del PR #257: se rechazaba todo sin decirlo).
+        if (elegidas.Count > 1 && elegidas.FirstOrDefault(t => t.DelModulo?.Servicio is not null) is { } conServicio)
+        {
+            _error = $"«{conServicio.DelModulo!.Documento}» tiene un servicio marcado: quítala del lote (Espacio) o quítale el servicio (S).";
+            return;
+        }
+        List<ImpresionPorCobrarDto> impresiones = [.. elegidas.Where(SeLeCambiaElPrecio).Select(t => t.DelModulo!)];
+        var fuera = elegidas.Count - impresiones.Count;
         try
         {
             var decision = await Cliente.PermisoAsync(new SolicitudPermiso(Sesion.UsuarioId, Caja.SucursalId, AccionControlada.CambiarPrecio,
@@ -1505,13 +1634,14 @@ else
                 return;
             }
             _precioConAutorizacion = decision.Nivel == NivelPermiso.RequiereAutorizacion;
+            _precioPideMotivo = decision.PideMotivo;
         }
         catch (ErrorCaja ex)
         {
             _error = ex.Message;
             return;
         }
-        _precio = new ParaPrecio(impresiones);
+        _precio = new ParaPrecio(impresiones, fuera);
         _precioValor = (_precio.Ahora / 100m).ToString("0.##", CultureInfo.InvariantCulture);
         (_precioNota, _autorizarPrecio, _vistazo, _enfocarPrecio) = ("", null, null, true);
     }
@@ -1575,8 +1705,12 @@ else
         try
         {
             var decision = await Cliente.PermisoAsync(new SolicitudPermiso(Sesion.UsuarioId, Caja.SucursalId, AccionControlada.CambiarPrecio, pedido.Monto));
+            _precioPideMotivo = decision.PideMotivo;
             switch (decision.Nivel)
             {
+                case NivelPermiso.Permitido when decision.PideMotivo && string.IsNullOrWhiteSpace(_precioNota):
+                    _error = TextosDelPrecio.FaltaElMotivo;
+                    break;
                 case NivelPermiso.Permitido:
                     await MandarPrecioAsync(pedido, null);
                     break;
@@ -1585,6 +1719,10 @@ else
                     _error = TextosDelPrecio.FaltaElMotivo;
                     break;
                 case NivelPermiso.RequiereAutorizacion:
+                    // Antes del PIN, que se pueda (revisión del PR #257: el dueño autorizaba y luego salía «debajo de lo que cuesta»).
+                    if (!pedido.Volver)
+                        await Cliente.CambiarPrecioImpresionesAsync(Caja.SucursalId, new SolicitudPrecioImpresiones(Sesion.UsuarioId,
+                            [.. _precio!.Impresiones.Select(i => i.Id)], pedido.Monto, _precioNota.Trim(), SoloRevisar: true));
                     _autorizarPrecio = pedido;
                     break;
                 default:
@@ -1601,6 +1739,9 @@ else
             _ocupado = false;
         }
     }
+
+    /// <summary>Cancelar la autorización regresa al cuadro, con el cursor en el precio (revisión del PR #257: se perdía el foco).</summary>
+    private void CancelarAutorizacionDelPrecio() => (_autorizarPrecio, _enfocarPrecio) = (null, true);
 
     private async Task PrecioAutorizadoAsync(PrecioPorAutorizar pedido, Guid autorizacionId)
     {

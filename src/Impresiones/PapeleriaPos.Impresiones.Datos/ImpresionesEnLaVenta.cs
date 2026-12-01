@@ -90,11 +90,16 @@ public sealed class ImpresionesEnLaVenta(DbContext db, IPosParaImpresiones pos)
         if (lista.Count == 0)
             return [];
         var costos = await new RegistroImpresiones(db, pos).CostosAsync(sucursalId, ct);
+        // El papel del inventario que se eligió en F2 (2026-11-30); si no, el producto del papel de la Configuración.
         return lista
-            .Select(t => (Papel: costos.PaperOfJob(t.Tamano, t.TipoPapel), t.Hojas))
-            .Where(x => x.Papel?.VarianteId is not null)
-            .GroupBy(x => x.Papel!.VarianteId!.Value)
-            .Select(g => new PapelUsado(g.Key, g.First().Papel!.Producto ?? $"{g.First().Papel!.Size} {g.First().Papel!.Group}", g.Sum(x => x.Hojas)))
+            .Select(t => t.PapelVarianteId is { } elegido
+                ? (VarianteId: (Guid?)elegido, Nombre: t.PapelProducto ?? "Papel elegido", t.Hojas)
+                : costos.PaperOfJob(t.Tamano, t.TipoPapel) is { VarianteId: { } suyo } p
+                    ? (suyo, p.Producto ?? $"{p.Size} {p.Group}", t.Hojas)
+                    : (null, "", t.Hojas))
+            .Where(x => x.VarianteId is not null)
+            .GroupBy(x => x.VarianteId!.Value)
+            .Select(g => new PapelUsado(g.Key, g.First().Nombre, g.Sum(x => x.Hojas)))
             .ToList();
     }
 
