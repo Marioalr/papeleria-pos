@@ -2188,7 +2188,12 @@ Primero en la sucursal 2 (una impresora), como el dueño:
    «Servicios».
 5. **El corte del día:** el renglón «En toda la tienda hoy, hasta ahora: …» con los mismos números del reporte.
 6. **Excel:** la hoja «Bitácora de copias», con las horas, los días y lo cobrado por producto, servicio y cajero.
-7. Apagar la casilla: la sección y el renglón del corte desaparecen.
+7. **Cómo leer:** abrir «Cómo leer esta tabla» con el teclado (Tab y Enter): los tres casos y los cuidados. En el Excel, la hoja «Cómo leer la
+   bitácora».
+8. **Posible sin cobrar:** sacar 3 copias sin cobrarlas: en esa hora, «≈ 3», con quien cobraba al lado. Con un IMP a mano en esa hora, dice
+   que no se estima. Las primeras semanas dice «todavía sin historial»; después, lo normal, y una hora con más de lo usual dice «Fuera de lo
+   normal».
+9. Apagar la casilla: la sección y el renglón del corte desaparecen.
 
 ## El ticket limpio y sus ajustes
 

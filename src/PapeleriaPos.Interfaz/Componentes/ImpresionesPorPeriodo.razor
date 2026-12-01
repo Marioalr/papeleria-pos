@@ -184,6 +184,22 @@
     {
         static string Caras(long? n) => n is { } x ? Formato.Numero(x) : "sin dato";
         <h3 class="vn-sub-titulo">Bitácora de copias</h3>
+        <details class="vn-detalle" id="ipp-bitacora-como-leer">
+            <summary>@TextosDeLaBitacora.Titulo</summary>
+            <ul>
+                @foreach (var (caso, donde) in TextosDeLaBitacora.Casos)
+                {
+                    <li><strong>@caso.</strong> @donde</li>
+                }
+            </ul>
+            <ul>
+                @foreach (var cuidado in TextosDeLaBitacora.Cuidados)
+                {
+                    <li>@cuidado</li>
+                }
+            </ul>
+        </details>
+        <p class="nota" id="ipp-bitacora-normal">@(b.NormalPorDia is { } nd ? $"{TextosDeLaBitacora.Normal(nd, "un día")} {(b.NormalPorHora is { } nh ? TextosDeLaBitacora.Normal(nh, "una hora") : "")}" : TextosDeLaBitacora.SinHistorial)</p>
         <p class="nota">Lo contado son caras (una copia a doble cara cuenta 2); lo cobrado, piezas (se cobra 1). Solo las ventas del POS@(piloto ? ": las copias cobradas en eleventa no se cuentan aquí" : "").@(b.SinProductosDeCopias ? " La sucursal no ha dicho qué productos son copias (Configuración › Venta y cobro › Rastreo de copias): solo cuentan las de F2." : "")</p>
         @if (b.Horas.Count == 0)
         {
@@ -197,7 +213,8 @@
             <table class="vn-tabla" id="@id">
                 <thead>
                     <tr><th>@(porDia ? "Día" : "Hora")</th><th class="num">Contó la impresora</th><th class="num">Caras copiadas</th><th class="num">Copias cobradas</th>
-                        <th class="num">Impreso sin PC</th><th class="num">Tarjetas cobradas</th><th class="num">Servicios</th><th class="num">Por monto</th><th>Notas</th></tr>
+                        <th class="num">Posible sin cobrar (aprox.)</th><th class="num">Impreso sin PC</th><th class="num">Tarjetas cobradas</th><th class="num">Servicios</th>
+                        <th class="num">Por monto</th><th>Cobraban</th><th>Notas</th></tr>
                 </thead>
                 <tbody>
                     @foreach (var h in filas)
@@ -207,11 +224,19 @@
                             <td class="num">@Formato.Numero(h.Contado)</td>
                             <td class="num">@Caras(h.CarasCopiadas)@(h.CarasCopiadasColor is > 0 ? $" ({Formato.Numero(h.CarasCopiadasColor.Value)} color)" : "")</td>
                             <td class="num">@h.CopiasCobradas.ToString("#,##0.###", CultureInfo.GetCultureInfo("es-MX"))</td>
+                            <td class="num">@(h.PosibleSinCobrar is { } posible ? $"≈ {Formato.Numero(posible)}" : "—")</td>
                             <td class="num">@Caras(h.SinPc)</td>
                             <td class="num">@Formato.Numero(h.TarjetasCobradas)</td>
                             <td class="num">@h.ServiciosVendidos.ToString("#,##0.###", CultureInfo.GetCultureInfo("es-MX"))</td>
                             <td class="num">@Formato.Dinero(h.PorMontoCentavos)</td>
-                            <td>@string.Join(" ", h.Notas)</td>
+                            <td>@string.Join(", ", h.Cobraban ?? [])</td>
+                            <td>
+                                @if (h.FueraDeLoNormal is { } fuera)
+                                {
+                                    <strong>@fuera</strong>
+                                }
+                                @string.Join(" ", new[] { h.SinEstimar }.Concat(h.Notas).OfType<string>())
+                            </td>
                         </tr>
                     }
                 </tbody>

@@ -673,9 +673,16 @@ public sealed record ImpresionesPorPeriodoDto(
 /// <param name="Servicios">Los servicios vendidos en el período, cuántos de cada uno.</param>
 /// <param name="PorCajero">Lo cobrado por cada cajero (lo contado no tiene cajero: la impresora no sabe quién la usó).</param>
 /// <param name="SinProductosDeCopias">La sucursal no ha dicho qué productos son copias: solo cuentan las copias de F2.</param>
+/// <param name="NormalPorHora">
+/// Lo usual de «posible sin cobrar» en una hora, de las semanas de antes en esta sucursal; vacío: «todavía sin historial».
+/// </param>
+/// <param name="NormalPorDia">Lo usual en un día, igual.</param>
 public sealed record BitacoraDeCopiasDto(IReadOnlyList<HoraDeLaBitacoraDto> Horas, IReadOnlyList<HoraDeLaBitacoraDto> Dias,
     IReadOnlyList<CobradoEnLaBitacoraDto> Productos, IReadOnlyList<CobradoEnLaBitacoraDto> Servicios, IReadOnlyList<CobradoEnLaBitacoraDto> PorCajero,
-    bool SinProductosDeCopias);
+    bool SinProductosDeCopias, RangoDeLaBitacoraDto? NormalPorHora = null, RangoDeLaBitacoraDto? NormalPorDia = null);
+
+/// <summary>Lo usual de «posible sin cobrar» (de <paramref name="Desde"/> a <paramref name="Hasta"/> caras), de <paramref name="Dias"/> días de historial.</summary>
+public sealed record RangoDeLaBitacoraDto(long Desde, long Hasta, int Dias);
 
 /// <summary>
 /// Una hora (o un día) de la bitácora. Lo contado son <b>caras</b> (una copia a doble cara cuenta 2); lo cobrado, <b>piezas</b> (se cobra 1).
@@ -692,8 +699,47 @@ public sealed record BitacoraDeCopiasDto(IReadOnlyList<HoraDeLaBitacoraDto> Hora
 /// <param name="TarjetasCobradas">Caras de las tarjetas «Copias o celular» o «Celular o sin registrar» cobradas (mientras haya tarjetas).</param>
 /// <param name="ServiciosVendidos">Cuántos servicios se vendieron.</param>
 /// <param name="PorMontoCentavos">Lo cobrado por monto (IMP o COP a mano, en el piloto): no dice cuántas copias fueron.</param>
+/// <param name="PosibleSinCobrar">
+/// Aproximado: caras copiadas menos las caras de las copias cobradas (las de F2 con sus caras, a doble cara o no; las de un producto, una cara cada
+/// pieza). Vacío si no se puede estimar (<paramref name="SinEstimar"/> dice por qué). Negativo: se cobró más de lo que se contó en esa hora.
+/// </param>
+/// <param name="Cobraban">Quién cobraba en esa hora: los turnos abiertos y quien vendió.</param>
+/// <param name="FueraDeLoNormal">Si «posible sin cobrar» pasa de lo usual, dicho con texto.</param>
 public sealed record HoraDeLaBitacoraDto(DateTime Inicio, long Contado, long? CarasCopiadas, long? CarasCopiadasColor, long? Impreso, long DesdePc,
-    long? SinPc, decimal CopiasCobradas, long TarjetasCobradas, decimal ServiciosVendidos, long PorMontoCentavos, IReadOnlyList<string> Notas);
+    long? SinPc, decimal CopiasCobradas, long TarjetasCobradas, decimal ServiciosVendidos, long PorMontoCentavos, IReadOnlyList<string> Notas,
+    long? PosibleSinCobrar = null, string? SinEstimar = null, IReadOnlyList<string>? Cobraban = null, string? FueraDeLoNormal = null);
+
+/// <summary>
+/// Cómo leer la bitácora de copias (el dueño, 2026-12-01): en el reporte y en una hoja del Excel. Distingue tres casos y dice lo que la tabla no
+/// sabe.
+/// </summary>
+public static class TextosDeLaBitacora
+{
+    public const string Titulo = "Cómo leer esta tabla";
+
+    public static readonly IReadOnlyList<(string Caso, string Donde)> Casos =
+    [
+        ("Copias que se sacaron y no se registraron (se olvidaron, o se cobraron y no se anotaron)",
+            "Aquí: más caras copiadas que copias cobradas. La columna «Posible sin cobrar» lo estima por hora."),
+        ("Dinero que no llegó al cajón", "No aquí: en el corte de caja (lo cobrado contra lo contado del efectivo)."),
+        ("Un descuido o algo a propósito",
+            "En cómo se repite con los días. Un descuido es poco, suelto y se va. Algo a propósito se repite, en el mismo turno y en cantidades parecidas."),
+    ];
+
+    public static readonly IReadOnlyList<string> Cuidados =
+    [
+        "Caras contra piezas: una copia a doble cara son 2 caras y se cobra 1 pieza. Las copias de F2 llevan sus caras; las de un producto cuentan una cara cada una.",
+        "IMP o COP a mano no dicen cuántas copias fueron: en esa hora no se estima «Posible sin cobrar».",
+        "Lo cobrado en una caja de eleventa (la caja 2 del piloto) no está aquí.",
+        "«Impreso sin PC» incluye lo que la impresora imprime sola (la hoja de prueba de inyectores, un reporte) y lo que llega tarde de una PC sin red.",
+        "Horas sin lectura: lo contado cae en la hora de la siguiente lectura, y la fila lo dice.",
+        "Por hora es aproximado: una copia se cobra antes o después de sacarla. El total del día es más seguro.",
+    ];
+
+    public const string SinHistorial = "Lo normal: todavía sin historial (hacen falta unas semanas con el rastreo).";
+
+    public static string Normal(RangoDeLaBitacoraDto r, string en) => $"Lo normal en {en}: de {r.Desde} a {r.Hasta} caras ({r.Dias} días de historial).";
+}
 
 /// <summary>Un renglón de lo cobrado en la bitácora: un producto, un servicio o un cajero, con cuánto (piezas) y su importe.</summary>
 public sealed record CobradoEnLaBitacoraDto(string Nombre, decimal Cantidad, long ImporteCentavos);

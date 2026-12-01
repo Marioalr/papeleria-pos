@@ -41,6 +41,9 @@ public sealed class BitacoraDeCopiasApiTests(ServicioConVariasImpresoras servici
         using var libro = new ClosedXML.Excel.XLWorkbook(new MemoryStream(await excel.Content.ReadAsByteArrayAsync()));
         var hoja = libro.Worksheet(PapeleriaPos.Servicio.Excel.ExcelDeImpresiones.HojaBitacora);
         Assert.True(hoja.Table("TablaBitacora").DataRange.Rows().Sum(r => r.Field("Desde las PC").GetDouble()) >= 4);
+        var comoLeer = libro.Worksheet(PapeleriaPos.Servicio.Excel.ExcelDeImpresiones.HojaComoLeerLaBitacora);
+        Assert.Contains(comoLeer.CellsUsed(), c => c.GetString() == TextosDeLaBitacora.SinHistorial);
+        Assert.Contains(comoLeer.CellsUsed(), c => c.GetString().StartsWith("Dinero que no llegó al cajón", StringComparison.Ordinal));
 
         // Se apaga igual.
         await ApiDeImpresoras.Leer<RastreoDeCopiasDto>(await http.PutAsJsonAsync($"api/cajas/{caja.Id}/configuracion/rastreo-de-copias",

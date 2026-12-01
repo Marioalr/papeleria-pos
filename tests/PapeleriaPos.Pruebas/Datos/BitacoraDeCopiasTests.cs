@@ -61,10 +61,10 @@ public sealed class BitacoraDeCopiasTests
         return t;
     }
 
-    private static async Task<ImpresionesPorPeriodoDto> ReporteAsync(TiendaDeReportes t)
+    private static async Task<ImpresionesPorPeriodoDto> ReporteAsync(TiendaDeReportes t, bool cuadernoPorMonto = true)
     {
         await using var db = t.Contexto();
-        return await new ReporteImpresionesPorPeriodo(db).ArmarAsync(t.Caja.Id, t.Luis.Id, Hoy, Hoy, porMonto: [t.Cuaderno.Variante.Id]);
+        return await new ReporteImpresionesPorPeriodo(db).ArmarAsync(t.Caja.Id, t.Luis.Id, Hoy, Hoy, porMonto: cuadernoPorMonto ? [t.Cuaderno.Variante.Id] : []);
     }
 
     [Fact]
@@ -93,6 +93,55 @@ public sealed class BitacoraDeCopiasTests
         Assert.Contains(b.PorCajero, c => c.Nombre == "Ana" && c.Cantidad == 4 && c.ImporteCentavos == 8000);
         Assert.Contains(b.PorCajero, c => c.Nombre == ReporteImpresionesPorPeriodo.SinSesion && c.Cantidad == 5);
         Assert.False(b.SinProductosDeCopias);
+
+        // Para leerla: a las 9 no se estima (hay por monto, sin cantidad); a las 10, 5 caras copiadas y nada cobrado. Cobraba Ana (su turno).
+        Assert.Null(nueve.PosibleSinCobrar);
+        Assert.StartsWith("No se estima: hay $80.00 cobrados por monto", nueve.SinEstimar);
+        Assert.Equal((5L, (string?)null), (diez.PosibleSinCobrar, diez.SinEstimar));
+        Assert.Equal(["Ana"], nueve.Cobraban!);
+        Assert.Null(b.NormalPorDia);
+        Assert.Null(nueve.FueraDeLoNormal);
+    }
+
+    [Fact]
+    public async Task Sin_por_monto_estima_las_caras_sin_cobrar_con_las_de_F2_y_una_cara_por_pieza()
+    {
+        await using var t = await TiendaAsync();
+
+        var nueve = Assert.Single((await ReporteAsync(t, cuadernoPorMonto: false)).Bitacora!.Horas, h => h.Inicio.Hour == 9);
+
+        // 20 caras copiadas − (4 piezas + 5 caras de F2).
+        Assert.Equal(11L, nueve.PosibleSinCobrar);
+    }
+
+    [Fact]
+    public async Task Lo_usual_sale_de_las_semanas_de_antes_y_lo_que_pasa_de_ahi_se_dice_con_texto()
+    {
+        await using var t = await TiendaAsync();
+        await using (var db = t.Contexto())
+        {
+            // Ocho días de antes, cada uno con 2 copias sin cobrar a las 9.
+            var wf = await db.Set<Impresora>().SingleAsync();
+            for (var k = 0; k < 8; k++)
+            {
+                var dia = 13 + k;
+                foreach (var (minuto, mas) in new[] { (0, 0), (30, 2) })
+                    db.Set<LecturaImpresora>().Add(new LecturaImpresora
+                    {
+                        SucursalId = t.Matriz.Id, ImpresoraId = wf.Id, TomadaUtc = TiendaDeReportes.A(2026, 10, dia, 9, minuto), Contador = 500 + 2 * k + mas,
+                        ContadorCopias = 200 + 2 * k + mas, ContadorCopiasColor = 0, Serie = "X1",
+                    });
+            }
+            await db.SaveChangesAsync();
+        }
+
+        var b = (await ReporteAsync(t, cuadernoPorMonto: false)).Bitacora!;
+
+        Assert.Equal(new RangoDeLaBitacoraDto(2, 2, 8), b.NormalPorDia);
+        Assert.Equal(new RangoDeLaBitacoraDto(2, 2, 8), b.NormalPorHora);
+        var diez = Assert.Single(b.Horas, h => h.Inicio.Hour == 10);
+        Assert.Equal("Fuera de lo normal: 5 caras posibles sin cobrar, y lo usual en una hora es de 2 a 2.", diez.FueraDeLoNormal);
+        Assert.StartsWith("Fuera de lo normal:", Assert.Single(b.Dias).FueraDeLoNormal);
     }
 
     [Fact]

@@ -24,6 +24,7 @@ internal static class ExcelDeImpresiones
     public const string HojaReconocidos = "Servicios reconocidos";
     public const string HojaPreciosCambiados = "Precios cambiados";
     public const string HojaBitacora = "Bitácora de copias";
+    public const string HojaComoLeerLaBitacora = "Cómo leer la bitácora";
 
     public static byte[] Armar(ImpresionesPorPeriodoDto d, QuienExporta quien, CancellationToken ct = default)
     {
@@ -49,7 +50,10 @@ internal static class ExcelDeImpresiones
         ct.ThrowIfCancellationRequested();
         Servicios(libro, d, quien, titulo, notas);
         if (d.Bitacora is { } bitacora)
+        {
             Bitacora(libro.AddWorksheet(HojaBitacora), bitacora, d, quien, titulo);
+            ComoLeer(libro.AddWorksheet(HojaComoLeerLaBitacora), bitacora, quien, titulo);
+        }
         return LibroExcel.Bytes(libro);
     }
 
@@ -77,10 +81,13 @@ internal static class ExcelDeImpresiones
             new("Desde las PC", h => h.DesdePc, FormatoCelda.Entero, 11),
             new("Impreso sin PC", h => h.SinPc, FormatoCelda.Entero, 11),
             new("Copias cobradas", h => h.CopiasCobradas, FormatoCelda.Cantidad, 12),
+            new("Posible sin cobrar (aprox.)", h => h.PosibleSinCobrar, FormatoCelda.Entero, 13),
             new("Tarjetas cobradas (caras)", h => h.TarjetasCobradas, FormatoCelda.Entero, 13),
             new("Servicios vendidos", h => h.ServiciosVendidos, FormatoCelda.Cantidad, 12),
             new("Cobrado por monto", h => h.PorMontoCentavos, FormatoCelda.Dinero, 13),
-            new("Notas", h => string.Join(" ", h.Notas), Ancho: 50),
+            new("Cobraban", h => string.Join(", ", h.Cobraban ?? []), Ancho: 24),
+            new("Fuera de lo normal", h => h.FueraDeLoNormal, Ancho: 40),
+            new("Notas", h => string.Join(" ", new[] { h.SinEstimar }.Concat(h.Notas).OfType<string>()), Ancho: 50),
         ];
         var ultima = LibroExcel.Tabla(hoja, fila, "TablaBitacoraPorDia", Columnas(true), b.Dias, "Nada contado ni cobrado en esos días.");
         ultima = LibroExcel.Tabla(hoja, ultima + 2, "TablaBitacora", Columnas(false), b.Horas, "Nada contado ni cobrado en esos días.", congelar: false);
@@ -98,6 +105,31 @@ internal static class ExcelDeImpresiones
             new("Copias cobradas", c => c.Cantidad, FormatoCelda.Cantidad, 12),
             new("Cobrado por monto", c => c.ImporteCentavos, FormatoCelda.Dinero, 13),
         ], b.PorCajero, "Nadie cobró copias.", congelar: false);
+    }
+
+    /// <summary>Cómo leer la bitácora (el dueño, 2026-12-01): los tres casos, dónde se ve cada uno, los cuidados y lo usual.</summary>
+    private static void ComoLeer(IXLWorksheet hoja, BitacoraDeCopiasDto b, QuienExporta quien, string titulo)
+    {
+        var fila = LibroExcel.Encabezado(hoja, quien, $"{titulo}, {TextosDeLaBitacora.Titulo.ToLowerInvariant()}", []);
+        hoja.Column(1).Width = 60;
+        hoja.Column(2).Width = 90;
+        foreach (var (caso, donde) in TextosDeLaBitacora.Casos)
+        {
+            hoja.Cell(fila, 1).Value = caso;
+            hoja.Cell(fila, 2).Value = donde;
+            hoja.Row(fila).Style.Alignment.SetWrapText();
+            fila++;
+        }
+        fila++;
+        foreach (var cuidado in TextosDeLaBitacora.Cuidados)
+        {
+            hoja.Cell(fila, 1).Value = cuidado;
+            fila++;
+        }
+        fila++;
+        hoja.Cell(fila, 1).Value = b.NormalPorDia is { } nd
+            ? $"{TextosDeLaBitacora.Normal(nd, "un día")} {(b.NormalPorHora is { } nh ? TextosDeLaBitacora.Normal(nh, "una hora") : "")}"
+            : TextosDeLaBitacora.SinHistorial;
     }
 
     /// <summary>Las columnas de cada grupo: lo que se imprimió, su cobro y, con el permiso, su costo y su utilidad.</summary>

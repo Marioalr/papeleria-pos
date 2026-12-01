@@ -426,6 +426,14 @@ panel» juntan clientes. Además de lo aprobado en la propuesta, el dueño decid
   hora». El total del día lo absorbe.
 - **Solo las ventas del POS:** lo cobrado en una caja de eleventa no llega aquí.
 
+**Para leerla** (el dueño, 2026-12-01; detalle en [la propuesta](propuestas/cuenta-de-copias.md#para-leerla-el-dueño-2026-12-01)):
+
+- «Cómo leer esta tabla», plegada en el reporte y en la hoja «Cómo leer la bitácora» del Excel: los tres casos y los cuidados
+  (`TextosDeLaBitacora`).
+- «Posible sin cobrar (aprox.)», por hora y por día: las caras copiadas menos las caras de lo cobrado. Las de F2 llevan sus caras; una pieza
+  de un producto cuenta una cara. Si no se puede estimar, dice por qué. Al lado, quién cobraba.
+- Lo normal, de los 28 días de antes (con al menos 7 con copias; si no, «todavía sin historial»). Lo que pasa de ahí: «Fuera de lo normal: …».
+
 **Lo que sigue (paso 2, otro PR, cuando el dueño lo confirme):**
 
 - apagar las tarjetas en las impresoras de la matriz (el interruptor ya existe);

@@ -193,7 +193,7 @@ public sealed class RegistroCorteDelDia(PosDbContext db)
     /// </summary>
     private async Task<string?> CopiasAsync(Guid sucursalId, DateTime desde, DateTime hasta, bool deOtroDia, CancellationToken ct)
     {
-        if (await new BitacoraDeCopiasDelPeriodo(db).ArmarAsync(sucursalId, desde, hasta, [], ct) is not { } bitacora)
+        if (await new BitacoraDeCopiasDelPeriodo(db).ArmarAsync(sucursalId, desde, hasta, [], ct, conHistorial: false) is not { } bitacora)
             return null;
         var dia = bitacora.Dias.Count == 0 ? null : bitacora.Dias[^1];
         string Caras(long? n) => n is { } x ? x.ToString("N0", Formato) : "sin dato";

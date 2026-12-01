@@ -19,21 +19,90 @@ namespace PapeleriaPos.Datos;
 /// <item>Servicios vendidos: los productos de tipo servicio, sin los de copias ni los de por monto.</item>
 /// <item>Solo las ventas del POS: lo cobrado en una caja de eleventa no llega aquí.</item>
 /// </list>
+/// Para leerla (el dueño, 2026-12-01): «posible sin cobrar» por hora (aproximado), quién cobraba en esa hora y lo usual de las semanas de antes,
+/// con lo que pasa de ahí dicho con texto (<see cref="TextosDeLaBitacora"/>).
 /// </summary>
 public sealed class BitacoraDeCopiasDelPeriodo(PosDbContext db)
 {
+    /// <summary>Lo usual sale de estos días de antes.</summary>
+    public const int DiasDeHistorial = 28;
+
+    /// <summary>Con menos días con copias que esto en el historial, todavía no se dice qué es lo usual.</summary>
+    public const int DiasParaLoUsual = 7;
+
     /// <summary>
     /// La de <paramref name="sucursal"/> de <paramref name="desdeUtc"/> a <paramref name="hastaUtc"/>; vacía si la sucursal no tiene el rastreo
-    /// encendido. <paramref name="porMonto"/>: los productos que se cobran por monto (en el piloto, los de IMP y COP).
+    /// encendido. <paramref name="porMonto"/>: los productos que se cobran por monto (en el piloto, los de IMP y COP). Sin
+    /// <paramref name="conHistorial"/> (el corte), sin lo usual.
     /// </summary>
     public async Task<BitacoraDeCopiasDto?> ArmarAsync(Guid sucursal, DateTime desdeUtc, DateTime hastaUtc, IReadOnlyCollection<Guid> porMonto,
-        CancellationToken ct = default)
+        CancellationToken ct = default, bool conHistorial = true)
     {
         var configuracion = await db.ConfiguracionesSucursal.AsNoTracking().SingleOrDefaultAsync(c => c.SucursalId == sucursal, ct);
         if (configuracion is not { RastreoDeCopias: true })
             return null;
         var deCopias = (configuracion.ProductosDeCopias ?? []).ToHashSet();
 
+        var (horas, dias, cobradas) = await FilasAsync(sucursal, desdeUtc, hastaUtc, deCopias, porMonto, conNombres: true, ct);
+
+        RangoDeLaBitacoraDto? porHora = null, porDia = null;
+        if (conHistorial)
+        {
+            var (antes, diasAntes, _) = await FilasAsync(sucursal, desdeUtc.AddDays(-DiasDeHistorial), desdeUtc, deCopias, porMonto, conNombres: false, ct);
+            var conCopias = diasAntes.Where(d => d.PosibleSinCobrar is not null && (d.CarasCopiadas > 0 || d.CopiasCobradas > 0)).ToList();
+            if (conCopias.Count >= DiasParaLoUsual)
+            {
+                porDia = Rango(conCopias.Select(d => d.PosibleSinCobrar!.Value), conCopias.Count);
+                porHora = Rango(antes.Where(h => h.PosibleSinCobrar is not null && (h.CarasCopiadas > 0 || h.CopiasCobradas > 0))
+                    .Select(h => h.PosibleSinCobrar!.Value), conCopias.Count);
+            }
+            HoraDeLaBitacoraDto Marcar(HoraDeLaBitacoraDto h, RangoDeLaBitacoraDto? r, string en) =>
+                r is not null && h.PosibleSinCobrar is { } p && p > r.Hasta
+                    ? h with { FueraDeLoNormal = $"Fuera de lo normal: {p} caras posibles sin cobrar, y lo usual en {en} es de {r.Desde} a {r.Hasta}." }
+                    : h;
+            horas = horas.Select(h => Marcar(h, porHora, "una hora")).ToList();
+            dias = dias.Select(d => Marcar(d, porDia, "un día")).ToList();
+        }
+
+        var productos = cobradas.Where(c => c.Tipo is Cobro.Copias or Cobro.PorMonto)
+            .GroupBy(c => c.Tipo == Cobro.PorMonto ? $"{c.Nombre} (por monto)" : c.Nombre)
+            .Select(g => new CobradoEnLaBitacoraDto(g.Key, g.Sum(c => c.Cantidad), g.Sum(c => c.ImporteCentavos)))
+            .OrderByDescending(c => c.ImporteCentavos).ToList();
+        var servicios = cobradas.Where(c => c.Tipo == Cobro.Servicio).GroupBy(c => c.Nombre)
+            .Select(g => new CobradoEnLaBitacoraDto(g.Key, g.Sum(c => c.Cantidad), g.Sum(c => c.ImporteCentavos)))
+            .OrderByDescending(c => c.Cantidad).ThenBy(c => c.Nombre, StringComparer.CurrentCulture).ToList();
+        var nombres = await NombresAsync(cobradas.Select(c => c.CajeroId).OfType<Guid>(), ct);
+        var porCajero = cobradas.Where(c => c.Tipo is Cobro.Copias or Cobro.PorMonto)
+            .GroupBy(c => Nombre(nombres, c.CajeroId))
+            .Select(g => new CobradoEnLaBitacoraDto(g.Key, g.Where(c => c.Tipo == Cobro.Copias).Sum(c => c.Cantidad),
+                g.Where(c => c.Tipo == Cobro.PorMonto).Sum(c => c.ImporteCentavos)))
+            .OrderBy(c => c.Nombre, StringComparer.CurrentCulture).ToList();
+        return new BitacoraDeCopiasDto(horas, dias, productos, servicios, porCajero, deCopias.Count == 0, porHora, porDia);
+    }
+
+    /// <summary>De lo usual: del 10 % más bajo al 10 % más alto (lo raro de cada lado no cuenta).</summary>
+    private static RangoDeLaBitacoraDto Rango(IEnumerable<long> valores, int dias)
+    {
+        var orden = valores.Order().ToList();
+        if (orden.Count == 0)
+            return new RangoDeLaBitacoraDto(0, 0, dias);
+        long En(double p) => orden[(int)Math.Clamp(Math.Round(p * (orden.Count - 1)), 0, orden.Count - 1)];
+        return new RangoDeLaBitacoraDto(En(0.1), En(0.9), dias);
+    }
+
+    private static string Nombre(Dictionary<Guid, string> nombres, Guid? id) =>
+        id is { } i ? nombres.GetValueOrDefault(i) ?? ReporteImpresionesPorPeriodo.SinSesion : ReporteImpresionesPorPeriodo.SinSesion;
+
+    private async Task<Dictionary<Guid, string>> NombresAsync(IEnumerable<Guid> ids, CancellationToken ct)
+    {
+        var lista = ids.Distinct().ToList();
+        return lista.Count == 0 ? [] : await db.Usuarios.AsNoTracking().Where(u => lista.Contains(u.Id)).ToDictionaryAsync(u => u.Id, u => u.Nombre, ct);
+    }
+
+    /// <summary>Cada hora y cada día de esas horas, con lo cobrado al lado; y lo cobrado, para los totales.</summary>
+    private async Task<(List<HoraDeLaBitacoraDto> Horas, List<HoraDeLaBitacoraDto> Dias, List<Cobrado> Cobradas)> FilasAsync(Guid sucursal,
+        DateTime desdeUtc, DateTime hastaUtc, HashSet<Guid> deCopias, IReadOnlyCollection<Guid> porMonto, bool conNombres, CancellationToken ct)
+    {
         var horas = BitacoraDeCopias.Armar(await LecturasAsync(sucursal, desdeUtc, hastaUtc, ct), await DeLasPcAsync(sucursal, desdeUtc, hastaUtc, ct),
             desdeUtc, hastaUtc, HoraMexico.ALocal);
 
@@ -54,56 +123,75 @@ public sealed class BitacoraDeCopiasDelPeriodo(PosDbContext db)
                 : porMonto.Contains(l.VarianteId!.Value) ? Cobro.PorMonto
                 : l.Tipo == TipoProducto.Servicio ? Cobro.Servicio
                 : Cobro.Otro;
-            return new Cobrado(l.PagadaUtc!.Value, l.CajeroId, tipo, l.Descripcion, cantidad, importe);
+            // Una pieza de un producto de copias cuenta una cara (no se sabe si fue a doble cara).
+            return new Cobrado(l.PagadaUtc!.Value, l.CajeroId, tipo, l.Descripcion, cantidad, importe, tipo == Cobro.Copias ? cantidad : 0);
         }).Where(c => c.Tipo != Cobro.Otro).ToList();
+        // Quién vendió algo de cualquier cosa en esa hora (para «quién cobraba»).
+        var vendieron = await db.Ventas.AsNoTracking()
+            .Where(v => v.SucursalId == sucursal && v.Estado == EstadoVenta.Pagada && v.PagadaUtc >= desdeUtc && v.PagadaUtc < hastaUtc)
+            .Select(v => new { v.PagadaUtc, v.CajeroId }).ToListAsync(ct);
 
-        // Las copias de F2 cobradas (registradas o contadas por la impresora) y las tarjetas del contador cobradas, a la hora en que salieron.
+        // Las copias de F2 cobradas (registradas o contadas por la impresora), con sus caras, y las tarjetas del contador cobradas.
         var deF2 = await db.Set<TrabajoImpresion>().AsNoTracking()
             .Where(t => t.SucursalId == sucursal && t.ImpresoUtc >= desdeUtc && t.ImpresoUtc < hastaUtc && t.Cobro == EstadoCobroImpresion.Cobrada
                         && (t.Tipo == TipoTrabajoImpresion.Copia || t.Tipo == TipoTrabajoImpresion.Contador))
             .Select(t => new { t.ImpresoUtc, t.Tipo, t.Paginas, t.Caras, t.AtendioId, t.PrecioCentavos })
             .ToListAsync(ct);
         cobradas.AddRange(deF2.Where(t => t.Tipo == TipoTrabajoImpresion.Copia)
-            .Select(t => new Cobrado(t.ImpresoUtc, t.AtendioId, Cobro.Copias, "Copias de F2", t.Paginas, t.PrecioCentavos)));
-        var tarjetas = deF2.Where(t => t.Tipo == TipoTrabajoImpresion.Contador).Select(t => (t.ImpresoUtc, (long)t.Caras)).ToList();
+            .Select(t => new Cobrado(t.ImpresoUtc, t.AtendioId, Cobro.Copias, "Copias de F2", t.Paginas, t.PrecioCentavos, t.Caras)));
+        var tarjetas = deF2.Where(t => t.Tipo == TipoTrabajoImpresion.Contador).Select(t => (Utc: t.ImpresoUtc, Caras: (long)t.Caras)).ToList();
 
-        DateTime Hora(DateTime utc)
+        var turnos = conNombres
+            ? await db.Turnos.AsNoTracking()
+                .Where(t => t.SucursalId == sucursal && t.AbiertoUtc < hastaUtc && (t.CerradoUtc == null || t.CerradoUtc > desdeUtc))
+                .Select(t => new { t.AbiertoUtc, t.CerradoUtc, t.CajeroId }).ToListAsync(ct)
+            : [];
+        var nombres = conNombres ? await NombresAsync(turnos.Select(t => t.CajeroId).Concat(vendieron.Select(v => v.CajeroId)), ct) : [];
+
+        static DateTime Hora(DateTime utc)
         {
             var local = HoraMexico.ALocal(utc);
             return new DateTime(local.Year, local.Month, local.Day, local.Hour, 0, 0, local.Kind);
         }
         var porHora = horas.ToDictionary(h => h.Inicio);
-        foreach (var inicio in cobradas.Select(c => Hora(c.Utc)).Concat(tarjetas.Select(t => Hora(t.ImpresoUtc))).Distinct())
+        foreach (var inicio in cobradas.Select(c => Hora(c.Utc)).Concat(tarjetas.Select(t => Hora(t.Utc))).Distinct())
             porHora.TryAdd(inicio, new BitacoraDeCopias.Hora(inicio, 0, 0, 0, 0, 0, 0, []));
 
-        HoraDeLaBitacoraDto Dto(BitacoraDeCopias.Hora h, Func<DateTime, bool> deEsta) => new(h.Inicio, h.Contado, h.Copiadas, h.CopiadasColor, h.Impreso,
-            h.DesdePc, h.SinPc,
-            cobradas.Where(c => c.Tipo == Cobro.Copias && deEsta(c.Utc)).Sum(c => c.Cantidad),
-            tarjetas.Where(t => deEsta(t.ImpresoUtc)).Sum(t => t.Item2),
-            cobradas.Where(c => c.Tipo == Cobro.Servicio && deEsta(c.Utc)).Sum(c => c.Cantidad),
-            cobradas.Where(c => c.Tipo == Cobro.PorMonto && deEsta(c.Utc)).Sum(c => c.ImporteCentavos),
-            h.Notas);
+        HoraDeLaBitacoraDto Dto(BitacoraDeCopias.Hora h, Func<DateTime, bool> deEsta, IReadOnlyList<string>? cobraban)
+        {
+            var suyas = cobradas.Where(c => deEsta(c.Utc)).ToList();
+            var porMontoCentavos = suyas.Where(c => c.Tipo == Cobro.PorMonto).Sum(c => c.ImporteCentavos);
+            var carasCobradas = suyas.Where(c => c.Tipo == Cobro.Copias).Sum(c => c.Caras);
+            long? posible = null;
+            string? sinEstimar = null;
+            if (h.Copiadas is not { } copiadas)
+                sinEstimar = "Sin dato: una impresora no separa las copias.";
+            else if (porMontoCentavos > 0)
+                sinEstimar = $"No se estima: hay {porMontoCentavos / 100m:$#,##0.00} cobrados por monto (IMP o COP a mano), sin cuántas copias.";
+            else
+                posible = copiadas - (long)Math.Round(carasCobradas);
+            return new HoraDeLaBitacoraDto(h.Inicio, h.Contado, h.Copiadas, h.CopiadasColor, h.Impreso, h.DesdePc, h.SinPc,
+                suyas.Where(c => c.Tipo == Cobro.Copias).Sum(c => c.Cantidad),
+                tarjetas.Where(t => deEsta(t.Utc)).Sum(t => t.Caras),
+                suyas.Where(c => c.Tipo == Cobro.Servicio).Sum(c => c.Cantidad),
+                porMontoCentavos, h.Notas, posible, sinEstimar, cobraban);
+        }
+        IReadOnlyList<string>? Cobraban(DateTime inicioLocal, DateTime finLocal)
+        {
+            if (!conNombres)
+                return null;
+            var (desde, hasta) = (HoraMexico.AUtc(inicioLocal), HoraMexico.AUtc(finLocal));
+            return turnos.Where(t => t.AbiertoUtc < hasta && (t.CerradoUtc == null || t.CerradoUtc > desde)).Select(t => t.CajeroId)
+                .Concat(vendieron.Where(v => v.PagadaUtc >= desde && v.PagadaUtc < hasta).Select(v => v.CajeroId))
+                .Distinct().Select(id => Nombre(nombres, id)).Order(StringComparer.CurrentCulture).ToList();
+        }
 
         var lasHoras = porHora.Values.OrderBy(h => h.Inicio).ToList();
-        var listaHoras = lasHoras.Select(h => Dto(h, utc => Hora(utc) == h.Inicio)).ToList();
+        var filas = lasHoras.Select(h => Dto(h, utc => Hora(utc) == h.Inicio, Cobraban(h.Inicio, h.Inicio.AddHours(1)))).ToList();
         var dias = lasHoras.GroupBy(h => h.Inicio.Date).OrderBy(g => g.Key)
-            .Select(g => Dto(BitacoraDeCopias.Total(g.Key, g.ToList()), utc => HoraMexico.ALocal(utc).Date == g.Key)).ToList();
-
-        var productos = cobradas.Where(c => c.Tipo is Cobro.Copias or Cobro.PorMonto)
-            .GroupBy(c => c.Tipo == Cobro.PorMonto ? $"{c.Nombre} (por monto)" : c.Nombre)
-            .Select(g => new CobradoEnLaBitacoraDto(g.Key, g.Sum(c => c.Cantidad), g.Sum(c => c.ImporteCentavos)))
-            .OrderByDescending(c => c.ImporteCentavos).ToList();
-        var servicios = cobradas.Where(c => c.Tipo == Cobro.Servicio).GroupBy(c => c.Nombre)
-            .Select(g => new CobradoEnLaBitacoraDto(g.Key, g.Sum(c => c.Cantidad), g.Sum(c => c.ImporteCentavos)))
-            .OrderByDescending(c => c.Cantidad).ThenBy(c => c.Nombre, StringComparer.CurrentCulture).ToList();
-        var ids = cobradas.Where(c => c.Tipo is Cobro.Copias or Cobro.PorMonto).Select(c => c.CajeroId).OfType<Guid>().Distinct().ToList();
-        var nombres = ids.Count == 0 ? [] : await db.Usuarios.AsNoTracking().Where(u => ids.Contains(u.Id)).ToDictionaryAsync(u => u.Id, u => u.Nombre, ct);
-        var porCajero = cobradas.Where(c => c.Tipo is Cobro.Copias or Cobro.PorMonto)
-            .GroupBy(c => c.CajeroId is { } id ? nombres.GetValueOrDefault(id) ?? ReporteImpresionesPorPeriodo.SinSesion : ReporteImpresionesPorPeriodo.SinSesion)
-            .Select(g => new CobradoEnLaBitacoraDto(g.Key, g.Where(c => c.Tipo == Cobro.Copias).Sum(c => c.Cantidad),
-                g.Where(c => c.Tipo == Cobro.PorMonto).Sum(c => c.ImporteCentavos)))
-            .OrderBy(c => c.Nombre, StringComparer.CurrentCulture).ToList();
-        return new BitacoraDeCopiasDto(listaHoras, dias, productos, servicios, porCajero, deCopias.Count == 0);
+            .Select(g => Dto(BitacoraDeCopias.Total(g.Key, g.ToList()), utc => HoraMexico.ALocal(utc).Date == g.Key, Cobraban(g.Key, g.Key.AddDays(1))))
+            .ToList();
+        return (filas, dias, cobradas);
     }
 
     /// <summary>
@@ -141,5 +229,6 @@ public sealed class BitacoraDeCopiasDelPeriodo(PosDbContext db)
 
     private enum Cobro { Copias, PorMonto, Servicio, Otro }
 
-    private sealed record Cobrado(DateTime Utc, Guid? CajeroId, Cobro Tipo, string Nombre, decimal Cantidad, long ImporteCentavos);
+    /// <param name="Caras">Para «posible sin cobrar»: las caras de lo cobrado de copias (una por pieza de un producto; las suyas en F2).</param>
+    private sealed record Cobrado(DateTime Utc, Guid? CajeroId, Cobro Tipo, string Nombre, decimal Cantidad, long ImporteCentavos, decimal Caras);
 }
