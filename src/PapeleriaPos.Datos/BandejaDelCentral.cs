@@ -1,5 +1,7 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Metadata;
+using Microsoft.Extensions.Logging;
 
 namespace PapeleriaPos.Datos;
 
@@ -32,6 +34,7 @@ public static class BandejaDelCentral
     /// <item><c>_baja</c>: la fila borrada (sube «se borró»).</item>
     /// <item><c>_llave</c>: si le cambiaran la llave (nada lo hace hoy), la de antes sube como borrada.</item>
     /// </list>
+    /// Ninguno marca mientras exista la fila <see cref="SinMarcar"/> (lo que se aplica del central, sin eco).
     /// Cada marca quita la que hubiera de esa fila y pone una nueva con el siguiente número: así una fila que cambia cinco
     /// veces espera una sola vez. Es un borrar y agregar, no un <c>INSERT OR REPLACE</c>: un <c>INSERT OR IGNORE</c> de quien
     /// escribe cambiaría el REPLACE de adentro por IGNORE y la marca se quedaría con el número viejo.
@@ -53,13 +56,13 @@ public static class BandejaDelCentral
             string Lista(IEnumerable<string> cuales) => string.Join(", ", cuales.Select(c => $"\"{c}\""));
 
             disparadores[$"{Prefijo}{tabla}_alta"] =
-                $"CREATE TRIGGER \"{Prefijo}{tabla}_alta\" AFTER INSERT ON \"{tabla}\" BEGIN {Marcar("NEW")}END";
+                $"CREATE TRIGGER \"{Prefijo}{tabla}_alta\" AFTER INSERT ON \"{tabla}\" WHEN {Marcando} BEGIN {Marcar("NEW")}END";
             disparadores[$"{Prefijo}{tabla}_cambio"] =
-                $"CREATE TRIGGER \"{Prefijo}{tabla}_cambio\" AFTER UPDATE OF {Lista(columnas)} ON \"{tabla}\" WHEN {Distinta(columnas)} BEGIN {Marcar("NEW")}END";
+                $"CREATE TRIGGER \"{Prefijo}{tabla}_cambio\" AFTER UPDATE OF {Lista(columnas)} ON \"{tabla}\" WHEN ({Distinta(columnas)}) AND {Marcando} BEGIN {Marcar("NEW")}END";
             disparadores[$"{Prefijo}{tabla}_baja"] =
-                $"CREATE TRIGGER \"{Prefijo}{tabla}_baja\" AFTER DELETE ON \"{tabla}\" BEGIN {Marcar("OLD")}END";
+                $"CREATE TRIGGER \"{Prefijo}{tabla}_baja\" AFTER DELETE ON \"{tabla}\" WHEN {Marcando} BEGIN {Marcar("OLD")}END";
             disparadores[$"{Prefijo}{tabla}_llave"] =
-                $"CREATE TRIGGER \"{Prefijo}{tabla}_llave\" AFTER UPDATE OF {Lista(llave)} ON \"{tabla}\" WHEN {Distinta(llave)} BEGIN {Marcar("OLD")}END";
+                $"CREATE TRIGGER \"{Prefijo}{tabla}_llave\" AFTER UPDATE OF {Lista(llave)} ON \"{tabla}\" WHEN ({Distinta(llave)}) AND {Marcando} BEGIN {Marcar("OLD")}END";
         }
         return disparadores;
     }
@@ -103,31 +106,136 @@ public static class BandejaDelCentral
         return (puestos, quitados);
     }
 
-    /// <summary>
-    /// La marca de que la bandeja se apagó (en <see cref="Secuencia"/>, que no sube): su valor es el último cambio marcado antes de
-    /// apagarla. Mientras estuvo apagada no se marcó nada, así que lo de después de ese cambio no se sabe: hay que volver a subir
-    /// todo (paso 5). Solo quien hace esa subida completa la quita (<see cref="QuitarLaMarcaDeApagadaAsync"/>).
-    /// </summary>
-    public const string ApagadaEn = "bandeja:apagada-en";
+    // ── La subida completa: la marca que dice que el central tiene todo (revisión del #287) ──────────────────────────────
 
     /// <summary>
-    /// Apaga la bandeja (quita sus disparadores) y, si estaba puesta, deja la marca persistente de que se apagó en el cambio N
-    /// (revisión del PR #286, punto 9): un aviso en el registro se pierde, la marca no. Si ya había una, se queda la primera. Al
-    /// migrar no se usa esto: ahí se quitan y se ponen en el mismo arranque, sin escrituras de la tienda en medio.
+    /// La marca de que el central ya tiene todo lo de esta base en una época (en <see cref="Secuencia"/>, que no sube): su nombre lleva
+    /// la época (la de <see cref="IdentidadDeLaInstalacion.EpocaAsync"/>, la misma del encabezado de cada lote) y su valor es el
+    /// <c>hasta</c> con que el central lo confirmó. Es positiva: sin ella no se manda lo marcado, se empieza por subir todo. Así una
+    /// tienda que enciende la bandeja por primera vez, o una base de otra época (un respaldo restaurado), no sube solo lo de después.
+    /// </summary>
+    public const string SubidaCompleta = "bandeja:subida-completa:";
+
+    /// <summary>
+    /// La subida completa que está en camino: <see cref="EmpezarSubidaCompletaAsync"/> marcó todo en una época nueva y su valor es
+    /// el último cambio que marcó. Cuando el central contesta un <c>hasta</c> que llega ahí (<see cref="ConfirmadoAsync"/>), pasa a
+    /// ser <see cref="SubidaCompleta"/>.
+    /// </summary>
+    public const string SubiendoTodo = "bandeja:subiendo-todo:";
+
+    /// <summary>
+    /// Mientras esta fila existe, los disparadores no marcan (<see cref="SinMarcarAsync"/>): lo que la tienda aplica de lo que le
+    /// manda el central no se le regresa (el eco).
+    /// </summary>
+    public const string SinMarcar = "bandeja:sin-marcar";
+
+    /// <summary>
+    /// Enciende la bandeja (pone sus disparadores). Si la base no tenía ninguno, estuvo apagada o nunca se encendió: lo que se
+    /// escribió mientras no se marcó, así que se olvida la subida completa y el envío empieza otra vez por subir todo (el hueco al
+    /// apagarla y encenderla). Igual si encuentra confirmada la fila <see cref="SinMarcar"/>, que quita. Al migrar no pasa por aquí:
+    /// <see cref="BaseDeDatos.PrepararAsync"/> los quita y los repone en el mismo arranque, sin escrituras de la tienda en medio.
+    /// </summary>
+    public static async Task<(int Puestos, int Quitados)> EncenderAsync(PosDbContext db, CancellationToken ct = default)
+    {
+        await using var transaccion = db.Database.CurrentTransaction is null ? await db.Database.BeginTransactionAsync(ct) : null;
+        // La fila del eco nunca se confirma; si una se quedó (un error de quien aplica lo del central), nada se marcaba mientras: es un
+        // hueco, como apagarla.
+        var seQuedo = await db.Database.ExecuteSqlRawAsync(QuitarSinMarcar, ct) > 0;
+        if (seQuedo)
+            db.GetService<ILoggerFactory>().CreateLogger(typeof(BandejaDelCentral).FullName!).LogWarning(
+                "Bandeja del central: se quitó la fila «{Fila}» que se quedó confirmada; mientras estuvo nada se marcaba, así que hay que volver a subir todo.",
+                SinMarcar);
+        if (seQuedo || (await EnLaBaseAsync(db, ct)).Count == 0)
+            await OlvidarLaSubidaCompletaAsync(db, ct);
+        var resultado = await AplicarAsync(db, encendida: true, ct);
+        if (transaccion is not null)
+            await transaccion.CommitAsync(ct);
+        return resultado;
+    }
+
+    /// <summary>
+    /// Apaga la bandeja (quita sus disparadores). Si estaban puestos, se olvida la subida completa: lo que se escriba mientras no se
+    /// marca, así que al encenderla hay que volver a subir todo. Lo ya marcado se queda.
     /// </summary>
     public static async Task<(int Puestos, int Quitados)> ApagarAsync(PosDbContext db, CancellationToken ct = default)
     {
         await using var transaccion = db.Database.CurrentTransaction is null ? await db.Database.BeginTransactionAsync(ct) : null;
         var resultado = await AplicarAsync(db, encendida: false, ct);
-        if (resultado.Quitados > 0 && !await db.Secuencias.AnyAsync(s => s.Nombre == ApagadaEn, ct))
-        {
-            db.Secuencias.Add(new Secuencia { Nombre = ApagadaEn, Valor = await UltimoCambioAsync(db, ct) });
-            await db.SaveChangesAsync(ct);
-        }
+        if (resultado.Quitados > 0)
+            await OlvidarLaSubidaCompletaAsync(db, ct);
         if (transaccion is not null)
             await transaccion.CommitAsync(ct);
         return resultado;
     }
+
+    /// <summary>Quita las marcas de la subida completa y de la que está en camino (y la de «apagada» de antes del #287).</summary>
+    private static Task<int> OlvidarLaSubidaCompletaAsync(PosDbContext db, CancellationToken ct) =>
+        db.Secuencias.Where(s => s.Nombre.StartsWith(SubidaCompleta) || s.Nombre.StartsWith(SubiendoTodo) || s.Nombre == "bandeja:apagada-en")
+            .ExecuteDeleteAsync(ct);
+
+    /// <summary>
+    /// Empieza la subida completa (paso 5): en una transacción, una época nueva (el central aparta la réplica de la anterior y
+    /// empieza otra desde 0, así que también se van las filas que se borraron mientras no se marcaba), se vacía la bandeja y se
+    /// marca cada fila de cada tabla que viaja. Devuelve la época y el último cambio marcado: la subida acaba cuando el central
+    /// contesta un <c>hasta</c> que llega ahí. Con la bandeja apagada no se puede: lo de después no se marcaría. Todo con SQL, sin
+    /// <c>SaveChanges</c>: no guarda nada que el contexto tenga pendiente (revisión del #296).
+    /// </summary>
+    public static async Task<(Guid Epoca, long Hasta)> EmpezarSubidaCompletaAsync(PosDbContext db, CancellationToken ct = default)
+    {
+        await using var transaccion = db.Database.CurrentTransaction is null ? await db.Database.BeginTransactionAsync(ct) : null;
+        if ((await EnLaBaseAsync(db, ct)).Count == 0)
+            throw new InvalidOperationException("La bandeja del central está apagada: no se puede subir todo.");
+        var epoca = Guid.NewGuid();
+        var ahora = db.Reloj.GetUtcNow().UtcDateTime;
+        if (await db.Instalacion.ExecuteUpdateAsync(u => u.SetProperty(i => i.Epoca, epoca).SetProperty(i => i.EpocaDesdeUtc, ahora), ct) == 0)
+            throw new InvalidOperationException("La base todavía no dice de qué sucursal es: no tiene época.");
+        await OlvidarLaSubidaCompletaAsync(db, ct);
+        await db.PorSubir.ExecuteDeleteAsync(ct);
+        foreach (var entidad in db.Model.GetEntityTypes().Where(e => LoQueSubeAlCentral.Viaja(e.ClrType)).OrderBy(e => e.GetTableName(), StringComparer.Ordinal))
+        {
+            var tabla = entidad.GetTableName()!;
+            var llave = entidad.FindPrimaryKey()!.Properties.Select(p => p.GetColumnName());
+            // Los nombres salen del modelo, no de afuera.
+            var marcar = $"INSERT INTO \"{Tabla}\" (\"Tabla\", \"Llave\") SELECT '{tabla}', {Llave("t", llave)} FROM \"{tabla}\" AS t";
+            await db.Database.ExecuteSqlRawAsync(marcar, ct);
+        }
+        var hasta = await UltimoCambioAsync(db, ct);
+        await PonerMarcaAsync(db, SubiendoTodo + Nombre(epoca), hasta, ct);
+        if (transaccion is not null)
+            await transaccion.CommitAsync(ct);
+        return (epoca, hasta);
+    }
+
+    /// <summary>
+    /// Lo que contestó el central de un lote de esa época, con su <c>hasta</c> (dónde va el central). Si es la subida completa en
+    /// camino y ya llegó a su último cambio, queda la marca de <see cref="SubidaCompleta"/>. Devuelve si se completó con esta.
+    /// </summary>
+    public static async Task<bool> ConfirmadoAsync(PosDbContext db, Guid epoca, long hasta, CancellationToken ct = default)
+    {
+        var enCamino = SubiendoTodo + Nombre(epoca);
+        // Lo común (cada lote, sin subida completa en camino) solo lee: no toma el candado de escribir.
+        if (!await db.Secuencias.AnyAsync(s => s.Nombre == enCamino && s.Valor <= hasta, ct))
+            return false;
+        await using var transaccion = db.Database.CurrentTransaction is null ? await db.Database.BeginTransactionAsync(ct) : null;
+        if (await db.Secuencias.Where(s => s.Nombre == enCamino && s.Valor <= hasta).ExecuteDeleteAsync(ct) == 0)
+            return false;
+        await PonerMarcaAsync(db, SubidaCompleta + Nombre(epoca), hasta, ct);
+        if (transaccion is not null)
+            await transaccion.CommitAsync(ct);
+        return true;
+    }
+
+    /// <summary>Pone una marca en <see cref="Secuencia"/> con SQL (sin <c>SaveChanges</c>), o le cambia el valor si ya estaba.</summary>
+    private static Task PonerMarcaAsync(PosDbContext db, string nombre, long valor, CancellationToken ct) =>
+        db.Database.ExecuteSqlAsync($"INSERT INTO \"Secuencias\" (\"Nombre\", \"Valor\") VALUES ({nombre}, {valor}) ON CONFLICT (\"Nombre\") DO UPDATE SET \"Valor\" = excluded.\"Valor\"", ct);
+
+    /// <summary>El <c>hasta</c> con que el central confirmó la subida completa de la época de hoy; vacío si no la tiene.</summary>
+    public static async Task<long?> SubidaCompletaAsync(PosDbContext db, CancellationToken ct = default) =>
+        await IdentidadDeLaInstalacion.EpocaAsync(db, ct) is { } epoca
+            ? await db.Secuencias.Where(s => s.Nombre == SubidaCompleta + Nombre(epoca)).Select(s => (long?)s.Valor).SingleOrDefaultAsync(ct)
+            : null;
+
+    private static string Nombre(Guid epoca) => epoca.ToString("D");
 
     /// <summary>El último cambio que se marcó en la bandeja (el contador de <see cref="PorSubir"/>, aunque ya se hayan subido y quitado).</summary>
     private static async Task<long> UltimoCambioAsync(PosDbContext db, CancellationToken ct)
@@ -136,26 +244,75 @@ public static class BandejaDelCentral
         return await db.Database.SqlQueryRaw<long>(ultimo).SingleAsync(ct);
     }
 
-    /// <summary>Si se apagó, el cambio en que se apagó (<see cref="ApagadaEn"/>); vacío si nunca, o si ya se volvió a subir todo.</summary>
-    public static async Task<long?> ApagadaEnAsync(PosDbContext db, CancellationToken ct = default) =>
-        await db.Secuencias.Where(s => s.Nombre == ApagadaEn).Select(s => (long?)s.Valor).SingleOrDefaultAsync(ct);
-
-    /// <summary>Quita la marca de apagada: solo después de volver a subir todo al central (paso 5).</summary>
-    public static Task QuitarLaMarcaDeApagadaAsync(PosDbContext db, CancellationToken ct = default) =>
-        db.Secuencias.Where(s => s.Nombre == ApagadaEn).ExecuteDeleteAsync(ct);
+    /// <summary>Lo que hace quien envía (paso 5) antes de cada lote.</summary>
+    public enum QueSeEnvia
+    {
+        /// <summary>Nada: el modo de prueba, la bandeja apagada o una base sin sucursal.</summary>
+        Nada,
+        /// <summary>Primero subir todo (<see cref="EmpezarSubidaCompletaAsync"/>): el central no lo tiene en esta época.</summary>
+        SubirTodo,
+        /// <summary>Lo marcado en la bandeja: la subida completa ya se hizo o va en camino.</summary>
+        LoMarcado,
+    }
 
     /// <summary>
-    /// Por qué no se manda nada al central, o vacío si se puede. Quien envía (paso 5) lo pregunta antes de cada lote:
+    /// Qué se manda al central y, si no es lo marcado, por qué. Se niega por omisión:
     /// <list type="bullet">
-    /// <item>En el modo de prueba nunca: su base no es la de la tienda, y una base copiada se lleva lo que tenía en la bandeja.</item>
-    /// <item>Si se apagó (<see cref="ApagadaEn"/>), el envío normal no: primero se vuelve a subir todo.</item>
+    /// <item>En el modo de prueba nada: su base no es la de la tienda, y una base copiada se lleva lo que tenía en la bandeja.</item>
+    /// <item>Con la bandeja apagada nada: lo que se escribe no se marca.</item>
+    /// <item>Sin la marca de la subida completa de esta época (ni una en camino), primero se sube todo.</item>
     /// </list>
     /// </summary>
-    public static async Task<string?> PorQueNoSeEnviaAsync(PosDbContext db, bool modoPrueba, CancellationToken ct = default) =>
-        modoPrueba ? "Modo de prueba: su base no es la de la tienda y nada sube al central."
-        : await ApagadaEnAsync(db, ct) is { } cambio
-            ? $"La bandeja se apagó después del cambio {cambio}: lo que se escribió mientras no se marcó. Hay que volver a subir todo."
-            : null;
+    public static async Task<(QueSeEnvia Que, string? PorQue)> QueSeEnviaAsync(PosDbContext db, bool modoPrueba, CancellationToken ct = default)
+    {
+        if (modoPrueba)
+            return (QueSeEnvia.Nada, "Modo de prueba: su base no es la de la tienda y nada sube al central.");
+        if ((await EnLaBaseAsync(db, ct)).Count == 0)
+            return (QueSeEnvia.Nada, "La bandeja del central está apagada: lo que se escribe no se marca.");
+        if (await IdentidadDeLaInstalacion.EpocaAsync(db, ct) is not { } epoca)
+            return (QueSeEnvia.Nada, "La base todavía no dice de qué sucursal es.");
+        var (completa, enCamino) = (SubidaCompleta + Nombre(epoca), SubiendoTodo + Nombre(epoca));
+        return await db.Secuencias.AnyAsync(s => s.Nombre == completa || s.Nombre == enCamino, ct)
+            ? (QueSeEnvia.LoMarcado, null)
+            : (QueSeEnvia.SubirTodo, "El central no tiene todo lo de esta época (la bandeja se encendió por primera vez, estuvo apagada o la base es de otra época): primero se sube todo.");
+    }
+
+    /// <summary>
+    /// Aplica lo que llega del central sin marcarlo (el eco): pone <see cref="SinMarcar"/> dentro de la transacción, corre
+    /// <paramref name="aplicar"/> y la quita antes de confirmar. Con SQLite solo escribe una conexión a la vez y la fila no se
+    /// confirma nunca, así que solo lo de <paramref name="aplicar"/> deja de marcarse: lo que escriba la tienda espera el candado y
+    /// sí se marca. Si algo falla, la transacción se deshace con la fila. Abre la transacción si no hay una.
+    /// <para>
+    /// La fila no se puede quedar (revisión del #296): si se quedara, nada de la tienda se marcaría. Se quita siempre, aunque
+    /// <paramref name="aplicar"/> falle; si <paramref name="aplicar"/> confirmó o cambió la transacción (y con ella la fila), se quita
+    /// igual y truena; y <see cref="EncenderAsync"/> la quita si la encuentra.
+    /// </para>
+    /// </summary>
+    public static async Task SinMarcarAsync(PosDbContext db, Func<Task> aplicar, CancellationToken ct = default)
+    {
+        await using var propia = db.Database.CurrentTransaction is null ? await db.Database.BeginTransactionAsync(ct) : null;
+        var transaccion = db.Database.CurrentTransaction;
+        try
+        {
+            await db.Database.ExecuteSqlRawAsync(PonerSinMarcar, ct);
+            await aplicar();
+        }
+        finally
+        {
+            await db.Database.ExecuteSqlRawAsync(QuitarSinMarcar, CancellationToken.None);
+        }
+        if (!ReferenceEquals(db.Database.CurrentTransaction, transaccion))
+            throw new InvalidOperationException(
+                "Lo que se aplicó del central cambió la transacción: lo de en medio pudo quedar sin marcar. La fila «" + SinMarcar + "» ya se quitó.");
+        if (propia is not null)
+            await propia.CommitAsync(ct);
+    }
+
+    private const string PonerSinMarcar = "INSERT INTO \"Secuencias\" (\"Nombre\", \"Valor\") VALUES ('" + SinMarcar + "', 0)";
+    private const string QuitarSinMarcar = "DELETE FROM \"Secuencias\" WHERE \"Nombre\" = '" + SinMarcar + "'";
+
+    /// <summary>La condición de cada disparador: no marca mientras exista <see cref="SinMarcar"/>.</summary>
+    private const string Marcando = "NOT EXISTS (SELECT 1 FROM \"Secuencias\" WHERE \"Nombre\" = '" + SinMarcar + "')";
 
     /// <summary>
     /// Quita la bandeja de una copia de la base que no es la de la tienda (la del simulador): sin sus disparadores y sin lo

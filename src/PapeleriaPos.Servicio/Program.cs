@@ -258,19 +258,18 @@ builder.Services.Insert(0, ServiceDescriptor.Singleton<IHostedService>(proveedor
     // Apagada mientras no haya central (Central:Bandeja) y siempre en el modo de prueba, cuya base no es la de la tienda. Apagarla
     // los quita; si había, se avisa: lo que se escriba mientras no se marca. Antes de regresar una migración a mano, se apaga.
     var bandeja = proveedor.GetRequiredService<IConfiguration>().GetValue("Central:Bandeja", false) && !prueba.Activo;
-    // Apagarla con disparadores puestos deja además la marca «se apagó en el cambio N» (BandejaDelCentral.ApagadaEn): el envío no
-    // sigue hasta volver a subir todo.
-    var (puestos, quitados) = bandeja ? await BandejaDelCentral.AplicarAsync(db, encendida: true, ct) : await BandejaDelCentral.ApagarAsync(db, ct);
+    // Apagarla con disparadores puestos, o encenderla sin ninguno puesto, olvida la subida completa (BandejaDelCentral.SubidaCompleta):
+    // lo que se escribió mientras no se marcaba, así que el envío empieza otra vez por subir todo.
+    var (puestos, quitados) = bandeja ? await BandejaDelCentral.EncenderAsync(db, ct) : await BandejaDelCentral.ApagarAsync(db, ct);
     var registroDeLaBandeja = proveedor.GetRequiredService<ILogger<PreparacionAlArrancar>>();
     if (!bandeja && quitados > 0)
         registroDeLaBandeja.LogWarning(
             "Bandeja del central apagada: se quitaron sus {Quitados} disparadores. Lo ya marcado se queda; lo que se escriba mientras no se marca, "
-            + "y quedó la marca de que hay que volver a subir todo.", quitados);
+            + "así que al encenderla hay que volver a subir todo.", quitados);
     else if (puestos + quitados > 0)
         registroDeLaBandeja.LogInformation("Bandeja del central: {Puestos} disparadores puestos y {Quitados} quitados.", puestos, quitados);
-    if (bandeja && await BandejaDelCentral.ApagadaEnAsync(db, ct) is { } apagadaEn)
-        registroDeLaBandeja.LogWarning(
-            "La bandeja del central estuvo apagada después del cambio {Cambio}: no se manda nada hasta volver a subir todo.", apagadaEn);
+    if (bandeja && await BandejaDelCentral.QueSeEnviaAsync(db, modoPrueba: false, ct) is (not BandejaDelCentral.QueSeEnvia.LoMarcado, { } porQue))
+        registroDeLaBandeja.LogInformation("Bandeja del central: {PorQue}", porQue);
     // La caja de esta PC es la principal: sin letra (los folios sin letra, 2026-11-22). Si no se puede, sigue: sus folios en línea salen
     // sin letra de todos modos; solo lo que cobre sin conexión llevaría la suya.
     try
