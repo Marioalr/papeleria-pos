@@ -349,8 +349,10 @@ public sealed class RegistroImpresiones(DbContext db, IPosParaImpresiones pos)
         var costoPapel = Centavos(hojas * porHoja);
         var costo = trabajo.CostoTintaCentavos + trabajo.CostoOtrosCentavos + costoPapel;
         var precio = CostCalculator.PriceFor(costo / 100m, trabajo.MargenPorcentaje, costos.RoundTo, costoPapel / 100m, costos.PaperMarginFor(tamano, grupo));
-        if ((costos.MinimumApplies == MinimumScope.AllJobs || trabajo.Caras == 1) && precio < costos.MinimumPrice)
+        // Nunca baja (2026-11-30): el cobro mínimo vale para todo trabajo; y el mínimo de hojas, con sus hojas.
+        if (precio < costos.MinimumPrice)
             precio = costos.MinimumPrice;
+        precio = Math.Max(precio, costos.MinimumForSheets(hojas));
         (trabajo.PapelVarianteId, trabajo.PapelProducto, trabajo.PapelPrecioHojaCentavos, trabajo.PapelCostoHojaCentavos) = (null, null, null, null);
         (trabajo.CostoPapelCentavos, trabajo.CostoCentavos, trabajo.PrecioCentavos) = (costoPapel, costo, Centavos(precio));
         // La nota del cambio ya no aplica.
@@ -406,8 +408,10 @@ public sealed class RegistroImpresiones(DbContext db, IPosParaImpresiones pos)
         var margenPapel = (decimal)papel.PrecioHojaCentavos / costoHoja * 100m - 100m;
         var costo = tinta + otros + costoPapel;
         var precio = CostCalculator.PriceFor(costo / 100m, margen, costos.RoundTo, costoPapel / 100m, margenPapel);
-        if ((costos.MinimumApplies == MinimumScope.AllJobs || caras == 1) && precio < costos.MinimumPrice)
+        // Nunca baja (2026-11-30): el cobro mínimo vale para todo trabajo; y el mínimo de hojas, con sus hojas.
+        if (precio < costos.MinimumPrice)
             precio = costos.MinimumPrice;
+        precio = Math.Max(precio, costos.MinimumForSheets(hojas));
         return (costoPapel, costo, Centavos(precio));
     }
 

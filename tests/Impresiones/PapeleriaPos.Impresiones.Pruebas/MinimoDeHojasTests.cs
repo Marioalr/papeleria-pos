@@ -167,4 +167,33 @@ public sealed class MinimoDeHojasTests : IAsyncLifetime
         // F2 dice por qué cuesta eso (revisión de #283).
         Assert.Equal((600L, "Mínimo por hoja: 3 × $2.00."), (trabajo.PrecioCentavos, trabajo.Nota));
     }
+
+    /// <summary>
+    /// Con P (el papel del inventario, #258/#273) y al volver al de la Configuración, el mínimo de hojas se queda: 3 hojas a $6 no bajan
+    /// (esas dos rutas tenían su propia copia del cobro mínimo).
+    /// </summary>
+    [Fact]
+    public async Task Con_P_y_al_volver_al_papel_de_la_configuracion_no_baja()
+    {
+        var caja = _base.Pos.NuevaCaja("Caja 1");
+        await using var db = _base.Contexto();
+        var registro = _base.Registro(db);
+        var costos = await registro.CostosAsync(PosDePrueba.Sucursal);
+        await registro.GuardarCostosAsync(PosDePrueba.Sucursal,
+            CostosEnLaConfiguracion.Aplicar(costos, CostosEnLaConfiguracion.De(costos) with { CobroMinimo = 2, MinimoDeHojas = 10 }));
+        var medido = new TrabajoMedidoDto(Guid.NewGuid(), caja.Id, null, "PC-PRUEBA", "WF-6590", 7, "Tres con P.pdf", "cajero", Ahora, EstadoTrabajo.Impreso,
+            new AjustesTrabajoDto("Standard", "Plain", "NorthAmericaLetter", 215.9, 279.4, false, false, 1, 1, true),
+            Enumerable.Range(0, 3).Select(_ => new CoberturaPaginaDto(0, 0, 0, 0.001, 0.001, 93.5, false)).ToList(), true, null, null, Ahora.AddSeconds(-20));
+        var trabajo = await registro.RegistrarAsync(medido);
+        Assert.Equal(600L, trabajo.PrecioCentavos);
+
+        // Un papel barato del inventario: $0.10 la hoja, cuesta $0.05.
+        var conP = await registro.CambiarPapelAsync(trabajo.Id, new PapelDelInventario(Guid.NewGuid(), "Bond económico", 10, 5));
+        Assert.Equal(600L, conP.PrecioCentavos);
+        var vuelto = await registro.VolverAlPapelDeLaConfiguracionAsync(trabajo.Id);
+        Assert.Equal(600L, vuelto.PrecioCentavos);
+        // Y la regla sola: 3 hojas, por lo menos $6.
+        var (_, _, precio) = RegistroImpresiones.ConPapel(1, 1, 3, 3, 100, new PapelDelInventario(Guid.NewGuid(), "Bond", 10, 5), Costos(10));
+        Assert.Equal(600L, precio);
+    }
 }
