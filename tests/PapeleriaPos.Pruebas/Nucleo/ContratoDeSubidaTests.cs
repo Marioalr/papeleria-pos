@@ -179,6 +179,10 @@ public sealed class ContratoDeSubidaTests
         { "forma del contrato", Lote([new TablaDelLote("Marcas\"; DROP TABLE \"Ventas", ["Id"], [])]) },
         { "forma del contrato", Lote([new TablaDelLote("Marcas", ["Id", "Nombre\" = 'x' --"], [])]) },
         { "forma del contrato", Lote([new TablaDelLote("Marcas\nOtra", ["Id"], [])]) },
+        // Un salto de línea al final tampoco ($ lo aceptaría; \z no).
+        { "forma del contrato", Lote([new TablaDelLote("Marcas\n", ["Id"], [])]) },
+        { "forma del contrato", Lote([new TablaDelLote("Marcas", ["Id", "Nombre\n"], [])]) },
+        { "Id de una migración", Lote() with { Estructura = "20261201043502_NumeroDelDia\n" } },
         { "forma del contrato", Lote([new TablaDelLote(new string('M', 129), ["Id"], [])]) },
         { "forma del contrato", Lote(borrados: [new BorradoDelLote("Marcas'", [ValorDeFila.Texto("A")])]) },
         { "lo más son 200", Lote([new TablaDelLote("Marcas", [.. Enumerable.Range(0, 201).Select(i => $"C{i}")], [])]) },

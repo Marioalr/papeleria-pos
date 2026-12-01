@@ -26,8 +26,14 @@ public static class ContratoDeSubida
     /// </summary>
     public const string EstructuraMinima = "20261201043502_NumeroDelDia";
 
-    /// <summary>Donde la tienda pide su llave con el código de un solo uso. Es la única ruta del central que no pide llave.</summary>
+    /// <summary>
+    /// Donde la tienda pide su llave con el código de un solo uso: no pide llave, pide el código. La otra que no pide llave es
+    /// <see cref="RutaDelEstado"/>.
+    /// </summary>
     public const string RutaDelEnlace = "/api/central/enlace";
+
+    /// <summary>El estado del central, sin llave ni código: solo el modo y la versión del programa.</summary>
+    public const string RutaDelEstado = "/api/central/estado";
 
     /// <summary>Donde la tienda manda cada lote, con su llave.</summary>
     public const string RutaDeLotes = "/api/central/lotes";
@@ -35,7 +41,7 @@ public static class ContratoDeSubida
     /// <summary>Cómo va la llave en cada petición: <c>Authorization: Bearer &lt;llave&gt;</c>.</summary>
     public const string EsquemaDeLaLlave = "Bearer";
 
-    /// <summary>El cuerpo de un lote va comprimido: <c>Content-Encoding: gzip</c>, con JSON adentro.</summary>
+    /// <summary>El cuerpo de un lote va comprimido: <c>Content-Encoding: gzip</c>, con JSON adentro. Sin ese encabezado, 400.</summary>
     public const string Compresion = "gzip";
 
     /// <summary>Lo más que pesa un lote comprimido. La fila más grande de hoy (un documento de compra de 10 MB) cabe.</summary>
@@ -59,6 +65,9 @@ public static class ContratoDeSubida
     /// <summary>Lo más que pesa un pedido de enlace.</summary>
     public const int BytesDelEnlaceMaximos = 4 * 1024;
 
+    /// <summary>Lo más que mide el nombre de una sucursal en el enlace (sin saltos de línea ni otros caracteres de control).</summary>
+    public const int NombreDeSucursalMaximo = 100;
+
     /// <summary>Lo más de tablas en un lote (el modelo tiene unas 100).</summary>
     public const int TablasMaximas = 200;
 
@@ -69,14 +78,14 @@ public static class ContratoDeSubida
     /// Cómo es el nombre de una tabla o una columna en un lote: letras sin acento, números y guion bajo, empezando con letra o guion bajo,
     /// de 1 a 128. Un nombre con comillas, espacios, saltos de línea o SQL no se lee: el lote se rechaza sin buscarlo en el modelo.
     /// </summary>
-    public static readonly System.Text.RegularExpressions.Regex Nombre = new("^[A-Za-z_][A-Za-z0-9_]{0,127}$",
+    public static readonly System.Text.RegularExpressions.Regex Nombre = new(@"^[A-Za-z_][A-Za-z0-9_]{0,127}\z",
         System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
     /// <summary>
     /// Cómo es la estructura de un lote: el Id de una migración de EF (14 dígitos de la fecha, guion bajo y su nombre), de a lo más
     /// 150 caracteres.
     /// </summary>
-    public static readonly System.Text.RegularExpressions.Regex FormaDeLaEstructura = new("^[0-9]{14}_[A-Za-z0-9_]{1,135}$",
+    public static readonly System.Text.RegularExpressions.Regex FormaDeLaEstructura = new(@"^[0-9]{14}_[A-Za-z0-9_]{1,135}\z",
         System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
     /// <summary>
@@ -131,7 +140,8 @@ public static class ContratoDeSubida
 
     /// <summary>
     /// La cabecera del lote (<see cref="CabeceraDelLote"/>), aunque el resto venga en un protocolo que este programa no entiende: con ella
-    /// se guarda un lote en cuarentena. Si ni la cabecera se lee, <see cref="LoteIlegible"/>.
+    /// el central anota qué lote espera en cuarentena (sin guardarlo). Si ni la cabecera se lee, <see cref="LoteIlegible"/>; si la estructura
+    /// no tiene la forma de un Id de migración, <see cref="LoteInvalido"/>.
     /// </summary>
     public static CabeceraDelLote LeerCabecera(byte[] json)
     {
@@ -153,8 +163,8 @@ public static class ContratoDeSubida
     }
 
     /// <summary>
-    /// El lote completo, ya revisada su forma (<see cref="LoteDeSubida.RevisarForma"/>). Solo para <see cref="Protocolo"/>: uno más nuevo
-    /// se guarda sin leerlo así. Si el JSON no se lee, <see cref="LoteIlegible"/>; si se lee pero su forma no sirve,
+    /// El lote completo, ya revisada su forma (<see cref="LoteDeSubida.RevisarForma"/>). Solo para <see cref="Protocolo"/>: de uno más
+    /// nuevo se lee solo la cabecera (cuarentena). Si el JSON no se lee, <see cref="LoteIlegible"/>; si se lee pero su forma no sirve,
     /// <see cref="LoteInvalido"/>.
     /// </summary>
     public static LoteDeSubida LeerLote(byte[] json)
@@ -306,28 +316,31 @@ public enum ResultadoDelLote
     Hueco,
 
     /// <summary>
-    /// Trae algo que este central todavía no conoce (una estructura o un protocolo más nuevos, una tabla que no existe): no aplicó nada
-    /// ni guardó el cuerpo; anotó que la sucursal espera a que se actualice. No se pierde: la tienda no borra sus marcas, deja de
+    /// Trae algo que este central todavía no conoce (una estructura que no está entre sus migraciones, un protocolo más nuevo, una tabla
+    /// que no existe): no aplicó nada ni guardó el cuerpo; anotó que la sucursal espera a que se actualice. No se pierde: la tienda no borra sus marcas, deja de
     /// mandar y reintenta cada tanto. HTTP 202.
     /// </summary>
     Cuarentena,
 
     /// <summary>
-    /// No se puede aplicar así (no se lee, pasa los límites, su forma no sirve, es de una época ya apartada, o la tienda es más vieja que
-    /// <see cref="ContratoDeSubida.EstructuraMinima"/> y tiene que actualizarse): no lo guardó. La tienda no borra sus marcas, se detiene y
-    /// lo dice en su estado. HTTP 400, 413 o 422.
+    /// No se puede aplicar así: no se lee (o no viene con gzip), pasa los límites, su forma no sirve, un valor no es del tipo de su columna
+    /// (o es nulo donde no puede), falla una restricción de la base al escribir, es de una época ya apartada, o la tienda es más vieja que
+    /// <see cref="ContratoDeSubida.EstructuraMinima"/> y tiene que actualizarse. No aplicó nada ni lo guardó, y <see cref="RespuestaDelLote.Hasta"/>
+    /// es siempre 0. La tienda no borra sus marcas, se detiene y lo dice en su estado. HTTP 400, 413 o 422.
     /// </summary>
     Rechazado,
 }
 
 /// <summary>
-/// Lo que contesta el central a un lote. Las respuestas que no son sobre el lote (401 sin llave o con una que no es, 403 si el lote es de
-/// otra sucursal, 429 por ir muy rápido y 503 si el central no puede ahora, como sin espacio en disco) llevan solo
-/// <see cref="ErrorDelCentral"/>: la tienda reintenta después las 429 y 503 (con <c>Retry-After</c>), y con 401 o 403 se detiene.
+/// Lo que contesta el central a un lote. Las respuestas que no son sobre el lote llevan solo <see cref="ErrorDelCentral"/>: 401 sin llave o
+/// con una que no es; 403 si el lote es de otra sucursal; 429 por ir muy rápido (por llave, o por dirección con llaves que no sirven, o con
+/// otro lote de esa llave a medias); y 503 si el central no puede ahora: sin espacio en disco, con el tope de réplicas apartadas de la
+/// sucursal, una época nueva a menos de 10 minutos de la anterior, o su réplica dañada. La tienda reintenta después las 429 y 503 (con
+/// <c>Retry-After</c>), y con 401 o 403 se detiene.
 /// </summary>
 /// <param name="Hasta">
 /// Hasta dónde tiene el central de esa sucursal y época, después de este lote. En un <see cref="ResultadoDelLote.Hueco"/>, desde dónde
-/// volver a mandar.
+/// volver a mandar. En <see cref="ResultadoDelLote.Rechazado"/>, siempre 0.
 /// </param>
 /// <param name="Motivo">Por qué, en palabras, si no se aceptó.</param>
 public sealed record RespuestaDelLote(ResultadoDelLote Resultado, long Hasta, string? Motivo = null);
@@ -341,7 +354,10 @@ public sealed record ErrorDelCentral(string Motivo);
 /// </summary>
 /// <param name="Codigo">El código, como lo tecleó quien lo enlaza (sin importar guiones, espacios ni mayúsculas).</param>
 /// <param name="Sucursal">La sucursal de esa base (<c>EstaInstalacion.SucursalId</c>).</param>
-/// <param name="Nombre">El nombre de la sucursal, para reconocerla en el central.</param>
+/// <param name="Nombre">
+/// El nombre de la sucursal, para reconocerla en el central: hasta <see cref="ContratoDeSubida.NombreDeSucursalMaximo"/> caracteres, sin
+/// caracteres de control.
+/// </param>
 public sealed record PedidoDeEnlace(int Protocolo, string Codigo, Guid Sucursal, string Nombre);
 
 /// <summary>
