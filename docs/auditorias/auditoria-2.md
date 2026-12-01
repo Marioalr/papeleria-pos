@@ -31,9 +31,13 @@
 - **Nada se da por hecho sin abrir el archivo.** Cada hallazgo cita archivo y línea del commit auditado, y dice si se
   **comprobó** (se leyó el código, se corrió una prueba, se midió) o si es **inferencia**. Un comportamiento que solo se
   supone no entra como hallazgo: entra como pregunta.
-- **Lo que solo se ve en Windows o en un celular se dice así.** La ventana de la caja, el foco real del WebView y la app
-  en un teléfono no se pueden ver desde la máquina de desarrollo: lo que no se pudo ver va a una lista de «por comprobar
-  en la tienda», con el paso a paso para que el dueño lo mire un fin de semana.
+- **Lo que solo se ve en Windows se dice así.** La ventana de la caja y el foco real del WebView no se pueden ver desde
+  la máquina de desarrollo: lo que no se pudo ver va a una lista de «por comprobar en la tienda», con el paso a paso
+  para que el dueño lo mire un fin de semana.
+- **El celular sí se ve desde la máquina de desarrollo.** Ahí mismo se corrió la suite de pruebas de la app, con el
+  celular conectado. El agente que audita la app **pide expresamente** al dueño lo que necesita en cada momento
+  («conecta el celular», «desbloquéalo», «acepta la depuración», «abre la app») y espera a que esté hecho; no da nada
+  por visto si no lo pidió y lo vio. Nunca desinstala la app ni borra sus datos.
 - **Sin la tienda.** No hay conexión a ningún equipo de la tienda ni a sus bases. Se trabaja con la base ficticia, el
   simulador de cajas (`simular-cajas`) y, para el puente, copias locales de eleventa (nunca la de referencia).
 - **Sin datos reales.** Al repositorio y al informe no entran códigos de producto, importes de ventas, contadores,
@@ -53,9 +57,9 @@ En dos partes, porque cada lugar ve cosas que el otro no:
 | | Parte A: en la PC de desarrollo | Parte B: en la sucursal 2, un fin de semana |
 |---|---|---|
 | Qué es | Casi toda la auditoría: leer el código de los dos repositorios, correr las suites, el simulador de cajas, el puente contra copias de eleventa | Lo que solo se ve en Windows, con el equipo y la red de verdad |
-| Áreas | 3, 4, 6, 7, 8 y 9 completas; de la 1, 2 y 5, lo que se deduce del código | 1 y 2 (el foco y la postura con mouse y teclado, con Word y WhatsApp abiertos), los tiempos y la memoria en esa PC, y la 5 con el celular en el Wi-Fi de la tienda |
-| Por qué ahí | Están los dos repositorios, las suites, el Firebird de prueba y las copias; se puede forzar la concurrencia con muchas cajas simuladas y repetirla; no toca la tienda | Esa PC tiene eleventa y el POS como se usan: es donde se nota un foco perdido, un atajo que no llega o una espera que en desarrollo no existe |
-| Quién | Los agentes | El dueño con una sesión de Claude en esa PC, siguiendo la lista de pasos que sale de la parte A |
+| Áreas | 3, 4, 5, 6, 7, 8 y 9 completas (la 5, con el celular conectado a esta PC); de la 1 y la 2, lo que se deduce del código | 1 y 2 (el foco y la postura con mouse y teclado, con Word y WhatsApp abiertos), los tiempos y la memoria en esa PC, y de la 5 solo lo que depende de la red de la tienda (alcance del Wi-Fi, reconexión al caminar por la tienda) |
+| Por qué ahí | Están los dos repositorios, las suites, el Firebird de prueba, las copias y las herramientas de Android con las que ya se probó la app en el celular; se puede forzar la concurrencia con muchas cajas simuladas y repetirla; no toca la tienda | Esa PC tiene eleventa y el POS como se usan: es donde se nota un foco perdido, un atajo que no llega o una espera que en desarrollo no existe |
+| Quién | Los agentes; para la app, el dueño conecta y desbloquea el celular cuando el agente se lo pide | El dueño con una sesión de Claude en esa PC, siguiendo la lista de pasos que sale de la parte A |
 
 **La parte B no es correr la auditoría en la caja.** Es producción: no se instala nada sin aprobación, no se corre nada
 pesado con la tienda abierta, y todo lo que escribe (el simulador, las ventas de prueba) va a **una base de prueba
@@ -70,7 +74,8 @@ auditada de su repositorio.
 inventario) se buscan mejor en desarrollo, con varias cajas simuladas a la vez contra el servicio real, que con dos
 personas tecleando. Lo único que una segunda PC de verdad agrega es **ver el paso de 1 a 2 PC** en la red de la tienda
 (dar de alta la segunda caja, que encuentre a la principal, su letra y sus folios). Para eso basta llevar un fin de
-semana una laptop con Windows como caja 2 temporal; es opcional. El celular sí se usa, y alcanza para el área 5.
+semana una laptop con Windows como caja 2 temporal; es opcional. El celular se audita en desarrollo (área 5); en la
+tienda solo se mira cómo se porta con su Wi-Fi.
 
 **Lo que hace falta en la PC de la sucursal 2 para la parte B:**
 
@@ -81,8 +86,8 @@ semana una laptop con Windows como caja 2 temporal; es opcional. El celular sí 
   del servicio, de la caja y de su WebView), y la grabación de pantalla (`Win+Alt+R`) para que quien audita vea dónde
   quedó el foco.
 - Del SDK de .NET que ya tiene: `dotnet-counters` y `dotnet-dump`, para la memoria del servicio tras un día de trabajo.
-- De las herramientas de Android que ya tiene: `adb logcat`, para ver qué hace la app al bloquear, cambiar de app o
-  perder la red.
+- De las herramientas de Android que ya tiene: `adb logcat`, para ver qué hace la app al perder y recuperar la red de
+  la tienda. Lo demás de la app (bloquear, cambiar de app, que Android mate el proceso) ya se vio en desarrollo.
 - Word, WhatsApp de escritorio y el lector, que ya están: son el flujo que se observa.
 - El celular con la app de la versión auditada, en el Wi-Fi de la tienda.
 
@@ -166,6 +171,12 @@ Y además: estabilidad en la red local y reconexión; el ciclo de vida (sacarla 
 cambiar de app, que Android mate el proceso) **sin perder el carrito ni el conteo**; y la ergonomía para usarla aprisa
 con una mano. Qué pasa con dos celulares a la vez, y con el celular y una PC sobre el mismo ticket o el mismo producto.
 
+**Quién la audita.** El orquestador le encarga esta área a **la sesión que desarrolló la app**: conoce el código, ya
+tiene armado el camino para compilar, instalar y probar en el celular desde la PC de desarrollo, y sabe qué pedirle al
+dueño. Para que no se califique sola, cada hallazgo y cada «está bien» de esta área lleva su evidencia (archivo y línea,
+la prueba que corrió, lo que se vio en el celular), y el orquestador manda a otro agente a verificar los hallazgos
+críticos y altos antes de darlos por buenos. Sigue siendo solo lectura: esa sesión no arregla nada durante la auditoría.
+
 Dónde mirar: el repositorio de la app (`app/`, `pos/`, `escaner/`, `nucleo/` y su `docs/`) y, de este lado,
 `ApiCobroDelCelular.cs`, `ApiConteosDelCelular.cs`, `SesionesCelular.cs` y [`celular-como-caja.md`](../celular-como-caja.md).
 
@@ -238,3 +249,20 @@ Un informe en `docs/auditorias/auditoria-2-informe.md`, en un PR de solo documen
 6. **Lo medido:** tiempos y memoria, con el método.
 
 Los arreglos no van en ese PR. Después de leerlo, el dueño dice cuáles se hacen y en qué orden.
+
+## Resolución y revisión final
+
+Esto es la etapa de después del informe, cuando el dueño ya dijo qué se arregla.
+
+- **Cada punto lo revisa quien lo resolvió.** El agente que arregla un hallazgo comprueba él mismo que quedó resuelto
+  (la prueba que antes fallaba, la medición repetida, el paso a paso en pantalla o en el celular) y lo deja anotado en
+  su PR con el número del hallazgo. No hay una revisión intermedia del orquestador punto por punto.
+- **El orquestador hace una sola revisión, al final.** Cuando ya no queda nada en curso, recorre el informe hallazgo
+  por hallazgo y dice de cada uno: **cubierto** (con el PR y la evidencia), **cubierto a medias**, **sin cubrir**, o
+  **fuera** (el dueño pidió expresamente no corregirlo; esos no cuentan en contra).
+- **Entrega una puntuación final de 0 a 100,** que refleja qué tan confiable es la resolución: no cuántos puntos se
+  tocaron, sino cuánto se puede confiar en que lo arreglado quedó arreglado. Pesa más lo crítico y lo alto que lo medio
+  y lo bajo; un punto «resuelto» sin evidencia, o cuya evidencia el orquestador no pudo repetir, cuenta como a medias; lo
+  que solo se puede comprobar en la tienda y aún no se comprobó se dice aparte y baja la puntuación hasta que se vea.
+  La puntuación va con su desglose (cuántos de cada gravedad en cada estado) y con la lista de lo que falta.
+- **Dónde queda:** en `docs/auditorias/auditoria-2-revision.md`, en un PR de solo documentos.

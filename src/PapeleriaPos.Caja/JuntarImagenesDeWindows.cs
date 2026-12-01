@@ -176,7 +176,7 @@ internal sealed class JuntarImagenesDeWindows : IJuntarImagenes, IDisposable
             Directory.CreateDirectory(CarpetaTemporal);
             var archivo = Path.Combine(CarpetaTemporal, $"Juntar imágenes {DateTime.Now:HHmmss}.rtf");
             File.WriteAllBytes(archivo, DocumentoParaWord.Bytes(rtf));
-            Process.Start(new ProcessStartInfo(word, $"\"{archivo}\"") { UseShellExecute = false });
+            Process.Start(new ProcessStartInfo(word, $"\"{archivo}\"") { UseShellExecute = false, WorkingDirectory = CarpetaTemporal });
             _registro.Anotar($"Juntar imágenes: se abrieron en Word {JuntaDeImagenes.Resumen(orden.Count, ajustes, _junta.SonCapturas)}.");
             Contador().Mostrar(ContadorDeImagenes.Color.Verde, "Abriendo Word…", "Con la hoja y los márgenes puestos", dura: TimeSpan.FromSeconds(6));
         }

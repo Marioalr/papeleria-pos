@@ -47,12 +47,22 @@ internal sealed class EquipoPrueba(string carpetaDatos, bool enSilencio = true) 
 
     public string CarpetaDescargas => Path.Combine(Path.GetTempPath(), "PapeleriaPos-Prueba");
 
+    /// <summary>
+    /// En la carpeta del instalador, no en la de la caja: el acceso directo abre la caja con su carpeta como carpeta actual, y lo que abre la
+    /// caja la hereda. Mientras el instalador (o algo que él abra) la tenga, Windows no deja cambiarle el nombre y actualizar.ps1 no puede
+    /// poner la caja nueva: así falló la primera actualización desde la caja en la tienda (2026-11-30, de la 1.0.97 a la 1.0.101).
+    /// </summary>
+    internal static ProcessStartInfo ComoAbrir(string instalador, bool enSilencio) =>
+        new(instalador, enSilencio ? "/SILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS" : "")
+        {
+            UseShellExecute = true, WorkingDirectory = Path.GetDirectoryName(Path.GetFullPath(instalador)) ?? Path.GetTempPath(),
+        };
+
     public void Instalar(string instalador)
     {
         try
         {
-            Process.Start(new ProcessStartInfo(instalador, enSilencio ? "/SILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS" : "")
-                { UseShellExecute = true });
+            Process.Start(ComoAbrir(instalador, enSilencio));
             // El de la tienda no sigue hasta que la caja se cierre («Listo para instalar» lo pide): se cierra como siempre (con sus avisos,
             // si queda algo por mandar o imprimir). Si después no se da el permiso o se cancela, se vuelve a abrir: nada cambió.
             if (!enSilencio)
