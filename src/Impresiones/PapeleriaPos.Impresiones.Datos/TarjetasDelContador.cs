@@ -364,6 +364,17 @@ public sealed class TarjetasDelContador(DbContext db, IPosParaImpresiones pos)
         tarjeta.PrecioCentavos = caras == 0 ? 0 : Centavos(cobro.Price);
         tarjeta.Documento = Detectadas(tarjeta) ? DocumentoDeCopias(caras, carasColor)
             : Documento(contadas, contadasColor, caras, carasColor, SinCopias(impresora, tarjeta));
+        // El papel elegido con P se queda (revisión del PR #258): el costo con lo que contó la impresora y el precio con lo que se cobra, con
+        // ese papel; si no, decía el papel elegido, descontaba ese producto y cobraba el de la Configuración.
+        if (tarjeta.PapelElegido is { } papel)
+        {
+            var conGasto = RegistroImpresiones.ConPapel(tarjeta.CostoTintaCentavos, tarjeta.CostoOtrosCentavos, contadas, contadas, gasto.MarginPercent,
+                papel, costos);
+            (tarjeta.CostoPapelCentavos, tarjeta.CostoCentavos) = (conGasto.CostoPapel, conGasto.Costo);
+            tarjeta.PrecioCentavos = caras == 0 ? 0 : RegistroImpresiones.ConPapel(Centavos(cobro.InkCost),
+                Centavos(cobro.MaintenanceCost + cobro.PowerCost + cobro.ExtrasCost + cobro.DepreciationCost), caras, caras, cobro.MarginPercent, papel,
+                costos).Precio;
+        }
     }
 
     /// <summary>
