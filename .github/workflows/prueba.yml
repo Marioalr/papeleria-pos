@@ -28,6 +28,9 @@ on:
       - 'src/**/*Mudanza*/**'
       - 'src/PapeleriaPos.Servicio/Program.cs'
       - 'src/PapeleriaPos.Servicio/RestauracionDeRespaldos.cs'
+      # El servidor central (trabajo «central-linux», revisión del PR #276): su arranque y su prueba.
+      - 'src/PapeleriaPos.Servicio/ModoCentral.cs'
+      - 'scripts/probar-central.sh'
 
 jobs:
   instalador:
@@ -121,10 +124,10 @@ jobs:
   # Linux ARM de 64 bits (Oracle Cloud, VM.Standard.A1.Flex) con .NET adentro, del mismo commit y con la misma versión. Revisa que todo
   # lo nativo que lleva sea de ARM (OnnxRuntime trae el suyo; SkiaSharp no trae el de Linux, y el central no lo carga), le quita lo que es
   # solo de la tienda (el modelo de «Quitar fondo», OnnxRuntime, wwwroot y los scripts de Windows) y arranca la publicación de linux-x64,
-  # recortada igual, en «Modo» «Central» con scripts/probar-central.sh. La de ARM no corre en esta máquina: solo se revisa con «file»;
-  # correrá en Oracle (paso 8). Fuera de un PR deja PapeleriaPos-Central-linux-arm64-1.0.<corrida> como artefacto. En un PR del central
-  # no corre por sí solo (armaría también los instaladores de Windows): el modo central lo prueban en cada PR las pruebas del POS
-  # (ModoCentralTests).
+  # recortada igual, en «PapeleriaPos:Modo» «Central» con scripts/probar-central.sh. La de ARM no corre en esta máquina: solo se revisa con «file»;
+  # correrá en Oracle (paso 8). Fuera de un PR deja PapeleriaPos-Central-linux-arm64-1.0.<corrida> como artefacto. En un PR corre si
+  # cambia ModoCentral.cs o probar-central.sh (con los instaladores de Windows, que comparten el flujo); el modo central también lo
+  # prueban en cada PR las pruebas del POS (ModoCentralTests).
   central-linux:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -159,6 +162,7 @@ jobs:
           for rid in linux-arm64 linux-x64; do
             (cd "publicar/central-$rid" && rm -rf Modelos wwwroot ./*.ps1 libonnxruntime*.so plantilla-servicio.json appsettings.Development.json)
           done
+          if ls publicar/central-*/libonnxruntime*.so publicar/central-*/Modelos 2>/dev/null; then echo "mal: quedó algo de la tienda"; exit 1; fi
           du -sh publicar/central-*
 
       - name: Arranca en modo central, vacío

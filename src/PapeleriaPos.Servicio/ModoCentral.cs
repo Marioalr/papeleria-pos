@@ -1,3 +1,4 @@
+using System.Net;
 using System.Reflection;
 using Microsoft.AspNetCore.Http;
 
@@ -5,8 +6,8 @@ namespace PapeleriaPos.Servicio;
 
 /// <summary>
 /// El servidor central (docs/propuestas/central-subida-y-cuadre.md, «El modo central»): el mismo programa del servicio, con
-/// <c>"Modo": "Central"</c> en su configuración (servicio.json, en la carpeta de datos; o la variable de entorno <c>Modo</c>). Corre en
-/// la nube, en Linux ARM de 64 bits.
+/// <c>"PapeleriaPos": { "Modo": "Central" }</c> en su configuración (servicio.json, en la carpeta de datos; o la variable de entorno
+/// <c>PapeleriaPos__Modo</c>). Corre en la nube, en Linux ARM de 64 bits.
 /// <para>
 /// Arranca solo lo suyo. Hoy (paso 2) no hay nada suyo todavía: contesta su estado y nada más. No arranca la venta, el puente de
 /// eleventa, Telegram, la vigilancia de impresoras ni de la red, el descubrimiento en la red ni Control Print; no abre la base de una
@@ -20,7 +21,13 @@ namespace PapeleriaPos.Servicio;
 /// </summary>
 public static class ModoCentral
 {
-    /// <summary>El valor de «Modo» que lo prende (sin importar mayúsculas).</summary>
+    /// <summary>
+    /// La clave del modo: con su sección propia, no «Modo» a secas, que leería también una variable de entorno «Modo» (o «MODO») de la
+    /// máquina que nada tiene que ver, y detendría la tienda (revisión del PR #276).
+    /// </summary>
+    public const string Clave = "PapeleriaPos:Modo";
+
+    /// <summary>El valor de <see cref="Clave"/> que lo prende (sin importar mayúsculas).</summary>
     public const string Nombre = "Central";
 
     /// <summary>Donde escucha si no se configura «Central:Urls»: solo en la misma máquina.</summary>
@@ -30,19 +37,19 @@ public static class ModoCentral
     public const string Tienda = "Tienda";
 
     /// <summary>
-    /// Si «Modo» es «Central». Sin «Modo», o con «Tienda», es la tienda, como siempre. Cualquier otro valor («Centrl») no arranca
-    /// (revisión del PR #263): un central con su «Modo» mal escrito arrancaría como tienda, con su base, el 5080 abierto a toda la red y
-    /// la confianza local. Por lo mismo, el servicio del sistema del central (paso 8) pone <c>Modo=Central</c> en su propio entorno, no
-    /// solo en servicio.json, que es opcional.
+    /// Si <see cref="Clave"/> es «Central». Sin ella, o con «Tienda», es la tienda, como siempre. Cualquier otro valor («Centrl») no
+    /// arranca (revisión del PR #263): un central con su modo mal escrito arrancaría como tienda, con su base, el 5080 abierto a toda la
+    /// red y la confianza local. Por lo mismo, el servicio del sistema del central (paso 8) pone <c>PapeleriaPos__Modo=Central</c> en su
+    /// propio entorno, no solo en servicio.json, que es opcional.
     /// </summary>
-    public static bool Activo(IConfiguration configuracion) => configuracion["Modo"] switch
+    public static bool Activo(IConfiguration configuracion) => configuracion[Clave] switch
     {
         null or "" => false,
         var modo when string.Equals(modo, Nombre, StringComparison.OrdinalIgnoreCase) => true,
         var modo when string.Equals(modo, Tienda, StringComparison.OrdinalIgnoreCase) => false,
         var modo => throw new InvalidOperationException(
-            $"«Modo» dice «{modo}»: solo puede ser «{Nombre}» (el servidor central) o «{Tienda}» (o no estar). Corrígelo en servicio.json o en la "
-            + "variable de entorno Modo; así no arranca."),
+            $"«{Clave}» dice «{modo}»: solo puede ser «{Nombre}» (el servidor central) o «{Tienda}» (o no estar). Corrígelo en servicio.json o "
+            + "en la variable de entorno PapeleriaPos__Modo; así no arranca."),
     };
 
     /// <summary>
@@ -50,13 +57,17 @@ public static class ModoCentral
     /// tienda, y en lugar de hacerlo arrancaría el servidor.
     /// </summary>
     public static string SinVerbosDeLaTienda(string verbo) =>
-        $"«{verbo}» es de la tienda y este es el servidor central («Modo»: «{Nombre}»): no tiene la base de una tienda. No se hizo nada.";
+        $"«{verbo}» es de la tienda y este es el servidor central («{Clave}»: «{Nombre}»): no tiene la base de una tienda. No se hizo nada.";
 
     /// <summary>Arma el central con lo que ya trae <paramref name="builder"/> (appsettings.json, servicio.json, el entorno).</summary>
     public static WebApplication Armar(WebApplicationBuilder builder)
     {
-        var urls = builder.Configuration["Central:Urls"] is { Length: > 0 } propias ? propias : UrlsPorOmision;
-        RevisarUrls(urls);
+        var urls = RevisarUrls(builder.Configuration["Central:Urls"] is { Length: > 0 } propias ? propias : UrlsPorOmision);
+        // Con «Kestrel:Endpoints» configurado, Kestrel no usa UseUrls (ni avisa): escucharía donde digan esos, sin revisar.
+        if (builder.Configuration.GetSection("Kestrel:Endpoints").GetChildren().Any())
+            throw new InvalidOperationException(
+                "En el central no se usa «Kestrel:Endpoints»: Kestrel ignoraría «Central:Urls». Quítalo y pon la dirección en «Central:Urls»; "
+                + "así no arranca.");
         builder.WebHost.UseUrls(urls);
         // Como servicio de Windows también arranca (las pruebas en Windows). En Linux lo levanta systemd (paso 8, instalacion/central/)
         // como un proceso simple: sin UseSystemd, la unidad es Type=simple.
@@ -73,11 +84,14 @@ public static class ModoCentral
 
     /// <summary>
     /// Las direcciones de «Central:Urls» (separadas por «;») tienen que ser una dirección concreta: la de NetBird o localhost
-    /// (docs/propuestas/central-subida-y-cuadre.md, «Por dónde viaja»). Con «*», «+», 0.0.0.0 o [::] escucharía en todas las redes de la
-    /// máquina, también en la que da a internet: así no arranca.
+    /// (docs/propuestas/central-subida-y-cuadre.md, «Por dónde viaja»). Es una lista blanca (revisión del PR #276): «localhost» o una IP
+    /// que no sea la de «todas» (0.0.0.0, [::], ni la IPv4 de todas dentro de IPv6). Kestrel abre en todas las redes de la máquina cualquier
+    /// otra cosa, también un nombre de máquina («http://central:5080») o «*»; así no arranca. Devuelve la lista limpia, la que se le pasa a
+    /// Kestrel.
     /// </summary>
-    public static void RevisarUrls(string urls)
+    public static string RevisarUrls(string urls)
     {
+        var limpias = new List<string>();
         foreach (var url in urls.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
             BindingAddress direccion;
@@ -89,11 +103,26 @@ public static class ModoCentral
             {
                 throw new InvalidOperationException($"«Central:Urls» tiene «{url}», que no es una dirección: {ex.Message}", ex);
             }
-            if (direccion.Host.Trim('[', ']') is "" or "*" or "+" or "0.0.0.0" or "::" or "::0")
+            if (!EsConcreta(direccion.Host))
                 throw new InvalidOperationException(
-                    $"«Central:Urls» tiene «{url}», que escucha en todas las redes de la máquina. El central escucha solo en su dirección de "
-                    + "NetBird (por ejemplo http://100.64.0.10:5080) o en localhost; así no arranca.");
+                    $"«Central:Urls» tiene «{url}», que no es una dirección concreta: Kestrel escucharía en todas las redes de la máquina. El "
+                    + "central escucha solo en su dirección de NetBird (por ejemplo http://100.64.0.10:5080) o en localhost; así no arranca.");
+            limpias.Add(url);
         }
+        if (limpias.Count == 0)
+            throw new InvalidOperationException("«Central:Urls» no tiene ninguna dirección; así no arranca.");
+        return string.Join(';', limpias);
+    }
+
+    private static bool EsConcreta(string host)
+    {
+        if (string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase))
+            return true;
+        if (!IPAddress.TryParse(host.Trim('[', ']'), out var ip))
+            return false;
+        if (ip.IsIPv4MappedToIPv6)
+            ip = ip.MapToIPv4();
+        return !ip.Equals(IPAddress.Any) && !ip.Equals(IPAddress.IPv6Any);
     }
 
     /// <summary>
