@@ -185,10 +185,10 @@ Se despierta al haber algo nuevo; con internet, una venta está en el central en
 **Época.** Cada base lleva un identificador de época. Si la tienda restaura un respaldo viejo, sus números de cambio
 retroceden: el central lo nota (le llega un número menor al que ya confirmó), aparta la réplica que tenía y la tienda
 sube todo otra vez con época nueva. Nada se mezcla ni se pisa en silencio. Mudar la base a otra PC conserva la época.
-La época también cambia en cada subida completa (revisión del #287; `EmpezarSubidaCompletaAsync`, #296): la primera vez
-que se enciende la bandeja, cada vez que estuvo apagada, y en una base de otra época. Así el central aparta la réplica de
-antes y no se queda con filas que se borraron sin marcarse. Cada una aparta una réplica entera en el central, con su
-aviso para el dueño, el tope de 5 y 10 minutos entre una y otra ([abajo](#lo-que-contesta-el-central)).
+La época también cambia en cada subida completa (revisión del #287): la primera vez que se enciende la bandeja y cada vez
+que estuvo apagada. Así el central aparta la réplica de antes y no se queda con filas que se borraron sin marcarse.
+En el central, cada una aparta una réplica entera, con un aviso para el dueño: hasta 5 apartadas por sucursal y al menos
+10 minutos entre una época y otra; más allá, contesta 503 ([abajo](#lo-que-contesta-el-central)).
 
 **Versiones distintas.** El central se actualiza primero. Si una tienda llega con una estructura que el central no conoce
 (una que no está entre sus migraciones), el central contesta «todavía no» y la tienda guarda lo suyo hasta que el central se actualice; no se pierde
