@@ -372,7 +372,8 @@ public sealed class ContratoDelInstaladorTests
     /// <summary>
     /// instalar-pc.ps1 no reinicia el servicio sin antes esperar a que conteste (CI del instalador, 2026-11-30, PR #269): recién instalado,
     /// migra la base nueva antes de contestar, y el reinicio del paso revisar, unos 5 s después de arrancarlo, la dejaba a medio migrar. Todo
-    /// reinicio pasa por Reiniciar-Servicio, y ahí se espera a api/estado antes de Restart-Service.
+    /// reinicio pasa por Reiniciar-Servicio, y ahí se espera a api/estado antes de Restart-Service; si sigue corriendo sin contestar, no se
+    /// reinicia (revisión del #285: Windows no espera la migración al detener el servicio).
     /// </summary>
     [Fact]
     public void Instalar_pc_no_reinicia_el_servicio_antes_de_que_conteste()
@@ -384,8 +385,15 @@ public sealed class ContratoDelInstaladorTests
         var espera = reiniciar.IndexOf("Esperar-Estado", StringComparison.Ordinal);
         Assert.True(espera >= 0 && espera < reiniciar.IndexOf("Restart-Service", StringComparison.Ordinal),
             "Reiniciar-Servicio tiene que esperar a que el servicio conteste antes de reiniciarlo.");
-        Assert.Contains("Reiniciar-Servicio", FuncionDelScript(script, "Revisar"));
-        Assert.Contains("Reiniciar-Servicio", FuncionDelScript(script, "Mudanza-Cerrar-La-Traida"));
+        // Si sigue corriendo sin contestar, no se reinicia: se regresa antes de Restart-Service y quien lo pidió no lo espera.
+        var preparando = reiniciar.IndexOf("return 'preparando'", StringComparison.Ordinal);
+        Assert.True(preparando > espera && preparando < reiniciar.IndexOf("Restart-Service", StringComparison.Ordinal),
+            "Reiniciar-Servicio no debe reiniciar con -Force un servicio que sigue preparando la base.");
+        Assert.Contains("Sigue-Corriendo", reiniciar);
+        var revisar = FuncionDelScript(script, "Revisar");
+        Assert.Contains("$comoReinicio = Reiniciar-Servicio", revisar);
+        Assert.Contains("$comoReinicio -eq 'preparando'", revisar);
+        Assert.Contains("(Reiniciar-Servicio) -eq 'preparando'", FuncionDelScript(script, "Mudanza-Cerrar-La-Traida"));
     }
 
     /// <summary>

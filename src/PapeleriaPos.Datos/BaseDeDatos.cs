@@ -18,10 +18,11 @@ public static class BaseDeDatos
     /// falta y hay una sola sucursal (<see cref="IdentidadDeLaInstalacion.ReponerAsync"/>). Devuelve el aviso si no se supo de qué
     /// sucursal es.
     /// <para>
-    /// Detener el servicio (<paramref name="ct"/>) no corta una migración ya empezada: algunas corren fuera de una transacción
-    /// (<c>PRAGMA foreign_keys=0</c>, como <c>RecibirConFactura</c>) y, cortadas a la mitad, dejaban la base sin poder arrancar
-    /// («duplicate column name»; el CI del instalador, 2026-11-30, PR #269). Si ya se pidió detenerse, no empieza; si se pide
-    /// mientras migra, termina y después se detiene.
+    /// Pedir que el servicio se detenga (<paramref name="ct"/>) no cancela una migración ya empezada: algunas corren fuera de una
+    /// transacción (<c>PRAGMA foreign_keys=0</c>, como <c>RecibirConFactura</c>) y, cortadas a la mitad, dejaban la base sin poder
+    /// arrancar («duplicate column name»; el CI del instalador, 2026-11-30, PR #269). Si ya se pidió detenerse, no empieza. Esto no
+    /// garantiza que termine: Windows da el servicio por detenido al pasar el plazo de apagado del host y el proceso puede cerrarse
+    /// a la fuerza. Por eso instalar-pc.ps1 no lo reinicia mientras no conteste (Reiniciar-Servicio).
     /// </para>
     /// </summary>
     public static async Task<string?> PrepararAsync(PosDbContext db, CancellationToken ct = default)

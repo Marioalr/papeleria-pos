@@ -290,25 +290,36 @@ function Esperar-Estado([int]$segundos) {
     $null
 }
 
-# Reinicia el servicio para que lea otra vez servicio.json y sus variables, pero no antes de que conteste: recien instalado, migra la base al
-# arrancar y no contesta hasta terminar. Un reinicio a la mitad dejaba la base a medio migrar y ya no arrancaba («duplicate column name»; el
-# CI de instalador-en-windows, 2026-11-30, PR #269): instalar-servicio.ps1 lo arranca y el paso revisar lo reiniciaba unos 5 s despues. El
-# servicio tampoco deja que detenerlo corte una migracion (BaseDeDatos.PrepararAsync); esto es para no pedirlo a la mitad. Si en 2 minutos no
-# contesta (se cae al arrancar, o la base es muy grande), se dice y se reinicia de todos modos. Detenido, no se espera. Dice si lo reinicio.
-function Reiniciar-Servicio {
+# El servicio esta en ejecucion (o arrancando) y su proceso sigue vivo.
+function Sigue-Corriendo {
     $servicioAhora = Get-Service -Name $nombre -ErrorAction SilentlyContinue
-    if ($servicioAhora -and $servicioAhora.Status -in @('Running', 'StartPending') -and -not (Leer-Estado)) {
-        Escribir '  Se espera a que el servicio conteste antes de reiniciarlo (al arrancar prepara la base y no se le debe cortar)...'
-        if (-not (Esperar-Estado 120)) {
-            Escribir '  El servicio no contesto en 2 minutos: se reinicia de todos modos (si estaba migrando la base, termina antes de detenerse).'
+    if (-not $servicioAhora -or $servicioAhora.Status -notin @('Running', 'StartPending')) { return $false }
+    $idProceso = (Get-CimInstance -ClassName Win32_Service -Filter "Name='$nombre'").ProcessId
+    $idProceso -gt 0 -and [bool](Get-Process -Id $idProceso -ErrorAction SilentlyContinue)
+}
+
+# Reinicia el servicio para que lea otra vez servicio.json y sus variables, pero no mientras prepara la base: recien instalado (o
+# actualizado) migra al arrancar y no contesta api/estado hasta terminar. Un reinicio a la mitad dejaba la base a medio migrar y ya no
+# arrancaba («duplicate column name»; el CI de instalador-en-windows, 2026-11-30, PR #269): instalar-servicio.ps1 lo arranca y el paso
+# revisar lo reiniciaba unos 5 s despues. El servicio no cancela una migracion empezada (BaseDeDatos.PrepararAsync), pero eso no la
+# protege de un reinicio: Windows lo da por detenido al pasar el plazo de apagado del host (30 s) aunque siga migrando, y no hay nada que
+# impida cerrar su proceso. Por eso se espera a que conteste, hasta 10 minutos; si aun no contesta y sigue corriendo, no se toca y se dice
+# que vuelva a correr el instalador cuando conteste. Detenido, o ya sin su proceso, se reinicia sin esperar.
+# Devuelve 'reiniciado', 'preparando' (no se reinicio, para no cortarlo) o 'fallo'.
+function Reiniciar-Servicio {
+    if ((Sigue-Corriendo) -and -not (Leer-Estado)) {
+        Escribir '  Se espera a que el servicio conteste antes de reiniciarlo (al arrancar prepara la base y no se le debe cortar; hasta 10 minutos)...'
+        if (-not (Esperar-Estado 600) -and (Sigue-Corriendo)) {
+            Escribir '  El servicio sigue preparando la base (no contesto en 10 minutos): no se reinicia, para no cortarlo.'
+            return 'preparando'
         }
     }
     try {
         Restart-Service -Name $nombre -Force -ErrorAction Stop
-        $true
+        'reiniciado'
     } catch {
         Escribir "  No se pudo reiniciar: $(Mensaje $_)"
-        $false
+        'fallo'
     }
 }
 
@@ -917,8 +928,7 @@ function Mudanza-Cerrar-La-Traida($estado) {
     # Si no la tomo (no se pudo reiniciar, o una corrida que repite no reinicio), se reinicia una vez; si aun asi no, no se da por traida.
     if (-not $porque -and ([string]$nota['eleventa-escribir']).Trim() -in @('si', 'true') -and $estado.pilotoEleventa -ne $true) {
         Escribir 'Mudanza: en servicio.json el puente con eleventa escribe, pero el servicio de esta PC no tomo esa configuracion: se reinicia.'
-        Reiniciar-Servicio | Out-Null
-        $estado = Esperar-Estado 120
+        $estado = if ((Reiniciar-Servicio) -eq 'preparando') { $null } else { Esperar-Estado 120 }
         if (-not $estado) {
             # El paso revisar ya habia anotado que contesta (antes de este reinicio): ya no es cierto, y «Como quedo» no debe decir las dos.
             Quitar-Resultado 'servicio'
@@ -1669,7 +1679,7 @@ function Revisar {
     if ($Reiniciar) {
         # Lee servicio.json y sus variables (la clave, el codigo) al arrancar.
         Escribir 'Reiniciando el servicio...'
-        Reiniciar-Servicio | Out-Null
+        $comoReinicio = Reiniciar-Servicio
     }
     # Detenido, por ejemplo tras varios arranques fallidos: «Como quedo» manda a correr esto otra vez. Deshabilitado no se toca: asi lo deja
     # actualizar.ps1 cuando no pudo regresar solo, para que nada toque la base hasta regresarla a mano.
@@ -1679,11 +1689,15 @@ function Revisar {
         Escribir 'El servicio estaba detenido: se arranca.'
         try { Start-Service -Name $nombre -ErrorAction Stop } catch { Escribir "  No se pudo arrancar: $($_.Exception.Message)" }
     }
-    $estado = if ($deshabilitado) { $null } else { Esperar-Estado 120 }
+    # Sin reiniciar porque seguia preparando la base: no se le espera mas, ni cuenta que conteste despues (no leyo servicio.json).
+    $preparando = $Reiniciar -and $comoReinicio -eq 'preparando'
+    $estado = if ($deshabilitado -or $preparando) { $null } else { Esperar-Estado 120 }
     if (-not $estado) {
         Resultado 'servicio' 'no-contesta'
         $mensajeDelServicio = 'El servicio no contesto en 2 minutos: revisa en Servicios (services.msc) que «Papeleria POS» este en ejecucion.'
-        if ($deshabilitado -and $r['mudanza'] -eq 'traer') {
+        if ($preparando) {
+            $mensajeDelServicio = 'El servicio sigue preparando la base (no contesto en 10 minutos) y no se reinicio, para no cortarlo: vuelve a correr el instalador aqui cuando conteste.'
+        } elseif ($deshabilitado -and $r['mudanza'] -eq 'traer') {
             # Al traer la base, lo deja deshabilitado restaurar.ps1 cuando la base quedo a medio mover: no fue una actualizacion, y lo que
             # sigue no es actualizar ni repetirlo aqui, sino regresar (primero aqui y despues en la otra PC, como dice la guia).
             $mensajeDelServicio = '«Papeleria POS» esta deshabilitado en Servicios: al traer la base de la otra PC, la de esta PC quedo a medio mover. No abras la caja de esta PC ni arranques el servicio: se regresa como dice el instructivo («Si algo falla en la mudanza»), primero se desinstala aqui y despues se cancela la mudanza en la otra PC, nunca al reves.'
@@ -1693,7 +1707,7 @@ function Revisar {
         Resultado 'servicio-mensaje' $mensajeDelServicio
         Resultado 'eleventa' $(if ($r['eleventa'] -eq 'si') { 'no-contesta' } else { 'no-aplica' })
         Resultado 'controlprint' $(if ($r['controlprint'] -eq 'si') { 'no-contesta' } else { 'no-aplica' })
-        Escribir 'El servicio no contesto en 2 minutos.'
+        Escribir $(if ($preparando) { 'El servicio sigue preparando la base: no se reinicio.' } else { 'El servicio no contesto en 2 minutos.' })
         # Si en el paso instalar se trajo la base de otra PC: quedo a medias, y se dice.
         if ($r['mudanza'] -eq 'traer') { Mudanza-Cerrar-La-Traida $null }
         Terminar 0
