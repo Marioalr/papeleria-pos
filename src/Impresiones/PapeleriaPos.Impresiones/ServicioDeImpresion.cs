@@ -77,6 +77,13 @@ public class TrabajoHistorialControlPrint
     public DateTime DetectadoUtc { get; set; }
 
     public required string Documento { get; set; }
+
+    /// <summary>
+    /// «Impresión N» en el central (paso 3b): el consecutivo del día en la sucursal de los trabajos de Control Print, el mismo que
+    /// el de su cobro (<see cref="TrabajoControlPrintCobrado.NumeroDelDia"/>). Se fija al registrarlo y ya no cambia.
+    /// </summary>
+    public int? NumeroDelDia { get; set; }
+
     public required string Pc { get; set; }
 
     /// <summary>La cola de Windows en que se imprimió.</summary>

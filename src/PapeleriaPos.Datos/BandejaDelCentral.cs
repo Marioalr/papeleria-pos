@@ -71,9 +71,16 @@ public static class BandejaDelCentral
     /// Deja los disparadores de la bandeja como dice el modelo: encendida, pone los que falten o hayan cambiado y quita los que
     /// sobren; apagada, quita todos. Va al arrancar, después de migrar, en una sola transacción. Lo ya marcado se queda: apagarla
     /// no pierde lo que faltaba subir. Devuelve cuántos puso y cuántos quitó.
+    /// <para>
+    /// Apagada (como viene) y sin ninguno en la base, que es lo común, no abre transacción: solo lee <c>sqlite_master</c>. Va en cada
+    /// arranque del servicio y antes de cada migración, y en el CI de Windows el paso de las pruebas pasó de 55-65 a 95-105 minutos
+    /// con la bandeja (#269), solo en Windows y sin pruebas nuevas que tarden.
+    /// </para>
     /// </summary>
     public static async Task<(int Puestos, int Quitados)> AplicarAsync(PosDbContext db, bool encendida, CancellationToken ct = default)
     {
+        if (!encendida && db.Database.CurrentTransaction is null && (await EnLaBaseAsync(db, ct)).Count == 0)
+            return (0, 0);
         var queVan = encendida ? Disparadores(db.Model) : new Dictionary<string, string>();
         await using var transaccion = db.Database.CurrentTransaction is null ? await db.Database.BeginTransactionAsync(ct) : null;
         var hay = await EnLaBaseAsync(db, ct);
@@ -94,6 +101,34 @@ public static class BandejaDelCentral
         if (transaccion is not null)
             await transaccion.CommitAsync(ct);
         return (puestos, quitados);
+    }
+
+    /// <summary>
+    /// Quita la bandeja de una copia de la base que no es la de la tienda (la del simulador): sin sus disparadores y sin lo
+    /// pendiente, para que nada de esa copia suba aunque alguien la encienda ahí. El respaldo no: restaurarlo es volver a ese punto.
+    /// </summary>
+    public static void QuitarDeUnaCopia(System.Data.Common.DbConnection copia)
+    {
+        var nombres = new List<string>();
+        using (var lee = copia.CreateCommand())
+        {
+            lee.CommandText = "SELECT \"name\" FROM \"sqlite_master\" WHERE \"type\" = 'trigger' AND \"name\" LIKE 'PorSubir\\_%' ESCAPE '\\'";
+            using var lector = lee.ExecuteReader();
+            while (lector.Read())
+                nombres.Add(lector.GetString(0));
+        }
+        using var comando = copia.CreateCommand();
+        foreach (var nombre in nombres)
+        {
+            comando.CommandText = $"DROP TRIGGER \"{nombre.Replace("\"", "\"\"")}\"";
+            comando.ExecuteNonQuery();
+        }
+        comando.CommandText = $"SELECT count(*) FROM \"sqlite_master\" WHERE \"type\" = 'table' AND \"name\" = '{Tabla}'";
+        if (Convert.ToInt64(comando.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture) > 0)
+        {
+            comando.CommandText = $"DELETE FROM \"{Tabla}\"";
+            comando.ExecuteNonQuery();
+        }
     }
 
     /// <summary>Los disparadores de la bandeja que tiene la base, por nombre (para las pruebas y el estado).</summary>

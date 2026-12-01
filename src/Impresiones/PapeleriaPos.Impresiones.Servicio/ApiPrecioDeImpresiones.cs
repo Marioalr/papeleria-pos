@@ -71,11 +71,14 @@ public static class ApiPrecioDeImpresiones
             throw new ArgumentException(TextosDelPrecio.FaltaElMotivo);
     }
 
-    /// <summary>«Precio de «Tesis.pdf»: $145.00 → $85.00», como el de un renglón de la venta; con varias, cuántas y la primera.</summary>
+    /// <summary>
+    /// «Precio de «Impresión 3»: $145.00 → $85.00», como el de un renglón de la venta; con varias, cuántas y la primera. Con su número
+    /// del día y no con el nombre del documento: la bitácora sube al central y el nombre no (revisión del PR #269).
+    /// </summary>
     public static string Detalle(IReadOnlyList<TrabajoImpresion> trabajos, long antes, long despues)
     {
-        var que = trabajos.Count == 1 ? $"«{trabajos[0].Documento}»"
-            : $"{trabajos.Count} impresiones («{trabajos[0].Documento}» y {trabajos.Count - 1} más)";
+        var primera = TrabajoImpresion.NombreEnTexto(trabajos[0].NumeroDelDia);
+        var que = trabajos.Count == 1 ? primera : $"{trabajos.Count} impresiones ({primera} y {trabajos.Count - 1} más)";
         return $"Precio de {que}: {AlertasTelegram.Dinero(antes)} → {AlertasTelegram.Dinero(despues)}";
     }
 

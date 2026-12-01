@@ -156,6 +156,9 @@ namespace PapeleriaPos.Datos.Migraciones
                     b.Property<DateTime>("ModificadaUtc")
                         .HasColumnType("TEXT");
 
+                    b.Property<int?>("NumeroDelDia")
+                        .HasColumnType("INTEGER");
+
                     b.Property<int>("Paginas")
                         .HasColumnType("INTEGER");
 
@@ -475,6 +478,9 @@ namespace PapeleriaPos.Datos.Migraciones
                     b.Property<DateTime?>("LiberadoUtc")
                         .HasColumnType("TEXT");
 
+                    b.Property<int?>("NumeroDelDia")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("Pc")
                         .IsRequired()
                         .HasColumnType("TEXT");
@@ -550,6 +556,9 @@ namespace PapeleriaPos.Datos.Migraciones
 
                     b.Property<DateTime>("ImportadoUtc")
                         .HasColumnType("TEXT");
+
+                    b.Property<int?>("NumeroDelDia")
+                        .HasColumnType("INTEGER");
 
                     b.Property<int>("Paginas")
                         .HasColumnType("INTEGER");
@@ -694,6 +703,9 @@ namespace PapeleriaPos.Datos.Migraciones
 
                     b.Property<string>("NotaNoVendida")
                         .HasColumnType("TEXT");
+
+                    b.Property<int?>("NumeroDelDia")
+                        .HasColumnType("INTEGER");
 
                     b.Property<int>("Paginas")
                         .HasColumnType("INTEGER");
