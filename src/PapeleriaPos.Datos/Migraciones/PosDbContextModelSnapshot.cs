@@ -2308,8 +2308,14 @@ namespace PapeleriaPos.Datos.Migraciones
                         .HasMaxLength(60)
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("ProductosDeCopias")
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("Rapidos")
                         .HasColumnType("TEXT");
+
+                    b.Property<bool>("RastreoDeCopias")
+                        .HasColumnType("INTEGER");
 
                     b.Property<int>("SugeridoCoberturaDias")
                         .HasColumnType("INTEGER")

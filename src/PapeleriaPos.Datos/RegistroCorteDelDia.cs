@@ -183,8 +183,25 @@ public sealed class RegistroCorteDelDia(PosDbContext db)
             deClientes.Count, deClientes.Sum(a => a.Forma == FormaPago.Efectivo ? a.MontoCentavos + a.RedondeoCentavos : a.MontoCentavos),
             vigentesDelDia.SelectMany(v => v.Lineas).Where(l => l.EsImpresiones).Sum(l => l.ImporteCentavos),
             porQueNo, avisos, piloto, cerrado, utilidad, deOtroDia, ventasPorDepartamento,
-            cobrosRechazados.Count + abonosRechazados.Count, cobrosRechazados.Sum(c => c.MontoCentavos) + abonosRechazados.Sum(a => a.MontoCentavos));
+            cobrosRechazados.Count + abonosRechazados.Count, cobrosRechazados.Sum(c => c.MontoCentavos) + abonosRechazados.Sum(a => a.MontoCentavos),
+            await CopiasAsync(sucursalId, desde, hasta, deOtroDia, ct));
     }
+
+    /// <summary>
+    /// Con «Rastreo de copias» encendido (docs/propuestas/cuenta-de-copias.md): el renglón de la bitácora del día, de toda la tienda (la
+    /// impresora no sabe de cajas). Vacío si está apagado.
+    /// </summary>
+    private async Task<string?> CopiasAsync(Guid sucursalId, DateTime desde, DateTime hasta, bool deOtroDia, CancellationToken ct)
+    {
+        if (await new BitacoraDeCopiasDelPeriodo(db).ArmarAsync(sucursalId, desde, hasta, [], ct) is not { } bitacora)
+            return null;
+        var dia = bitacora.Dias.Count == 0 ? null : bitacora.Dias[^1];
+        string Caras(long? n) => n is { } x ? x.ToString("N0", Formato) : "sin dato";
+        return $"{(deOtroDia ? "En toda la tienda ese día" : "En toda la tienda hoy, hasta ahora")}: caras copiadas {Caras(dia is null ? 0 : dia.CarasCopiadas)} · "
+               + $"copias cobradas {(dia?.CopiasCobradas ?? 0).ToString("#,##0.###", Formato)} · impreso sin PC {Caras(dia is null ? 0 : dia.SinPc)} caras";
+    }
+
+    private static readonly System.Globalization.CultureInfo Formato = System.Globalization.CultureInfo.GetCultureInfo("es-MX");
 
     /// <summary>
     /// El recordatorio de cerrar el día (2026-10-17, docs/propuesta-interfaz.md «Corte»): desde la hora de cierre de la

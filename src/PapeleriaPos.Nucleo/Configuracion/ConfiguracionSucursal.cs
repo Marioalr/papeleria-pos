@@ -106,6 +106,19 @@ public class ConfiguracionSucursal : IVersionado
     /// </summary>
     public bool ElPosMandaEnElCatalogo { get; set; }
 
+    /// <summary>
+    /// «Rastreo de copias» (docs/propuestas/cuenta-de-copias.md, paso 1; el dueño, 2026-12-01): la bitácora de lo que contaron las impresoras
+    /// contra lo que se cobró, en Reportes › Impresiones por período y en el corte. Apagado al llegar: cada sucursal lo enciende (se empezó
+    /// por la sucursal 2, con una impresora). Solo muestra: no toca el inventario ni los costos.
+    /// </summary>
+    public bool RastreoDeCopias { get; set; }
+
+    /// <summary>
+    /// Los productos (variantes) que son copias en esta sucursal: sus ventas cuentan como copias cobradas, por cantidad (piezas). Los pone el
+    /// dueño (el de Alt+1, por ejemplo); ninguno viene de fábrica ni de otra sucursal. Vacío: solo cuentan las copias registradas en F2.
+    /// </summary>
+    public List<Guid>? ProductosDeCopias { get; set; }
+
     // ── Venta (rediseño, entrega 0) ──
 
     /// <summary>

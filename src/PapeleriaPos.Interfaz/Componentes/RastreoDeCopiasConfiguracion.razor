@@ -1,0 +1,135 @@
+@* Configuración › Venta y cobro › Rastreo de copias (docs/propuestas/cuenta-de-copias.md, paso 1; el dueño, 2026-12-01): si se arma la
+   bitácora de lo que contaron las impresoras contra lo que se cobró (Reportes › Impresiones por período y el corte del día), y qué productos
+   son copias en esta sucursal (sus ventas cuentan como copias cobradas, por pieza). Apagado al llegar; cada sucursal lo suyo. Solo muestra: no
+   toca el inventario, los costos ni las tarjetas. Se guarda al momento con «Configuración de la tienda». *@
+@inherits GuardadoAlMomento
+@inject ClienteCaja Cliente
+
+@if (_rastreo is null)
+{
+    <p class="@(_errorCarga is null ? "vn-cfg-nota" : "vn-cfg-error")">@(_errorCarga ?? "Cargando…")</p>
+}
+else
+{
+    <label class="en-linea opcion">
+        <input id="rastreo-copias" type="checkbox" checked="@_rastreo.Encendido" disabled="@(!Puede || _ocupado)"
+               @onchange="e => CambiarAsync(r => r with { Encendido = e.Value is true })" />
+        Armar la bitácora de copias en esta sucursal
+    </label>
+    <p class="vn-cfg-nota">Productos que son copias (sus ventas cuentan como copias cobradas, por pieza):</p>
+    @if (_rastreo.Productos.Count == 0)
+    {
+        <p class="vn-cfg-nota">Ninguno: solo cuentan las copias cobradas en F2.</p>
+    }
+    else
+    {
+        <table class="vn-cfg-tabla">
+            <tbody>
+                @for (var i = 0; i < _rastreo.Productos.Count; i++)
+                {
+                    var id = _rastreo.Productos[i];
+                    <tr>
+                        <td>@(_productos.GetValueOrDefault(id)?.Descripcion ?? "Ya no está en el catálogo: quítalo")</td>
+                        <td class="num">
+                            @if (Puede)
+                            {
+                                <button class="vn-boton chico" disabled="@_ocupado" aria-label="@($"Quitar {_productos.GetValueOrDefault(id)?.Descripcion}")"
+                                        @onclick="() => CambiarAsync(r => r with { Productos = [.. r.Productos.Where(p => p != id)] })">Quitar</button>
+                            }
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    }
+    @if (ErrorDe(Renglon) is { } error)
+    {
+        <p class="vn-cfg-error" role="alert">@error</p>
+    }
+    @if (Puede)
+    {
+        @if (_agregando)
+        {
+            <div class="vn-cfg-antes vn-cfg-buscar">
+                <p class="vn-cfg-nota">Busca el producto de copias (↓ y Enter, o un clic):</p>
+                <BuscarProducto SucursalId="Caja.SucursalId" AlElegir="AgregarAsync" />
+                <div class="vn-botonera"><button class="vn-boton chico" @onclick="() => _agregando = false">Cancelar</button></div>
+            </div>
+        }
+        else
+        {
+            <div class="vn-botonera"><button id="rastreo-agregar" class="vn-boton chico" disabled="@_ocupado" @onclick="() => _agregando = true"><Ico Nombre="mas" />Agregar un producto de copias</button></div>
+        }
+    }
+}
+
+@code {
+    [Parameter, EditorRequired] public CajaDto Caja { get; set; } = null!;
+
+    /// <summary>Quien entró: lo cambia con «Configuración de la tienda».</summary>
+    [Parameter, EditorRequired] public SesionDto Sesion { get; set; } = null!;
+
+    [Parameter] public EventCallback AlGuardar { get; set; }
+
+    [Parameter] public EventCallback<string> AlNoGuardar { get; set; }
+
+    public const string Renglon = "rastreo-copias";
+
+    private RastreoDeCopiasDto? _rastreo;
+    private readonly Dictionary<Guid, ProductoVentaDto?> _productos = [];
+    private string? _errorCarga;
+    private bool _agregando;
+    private bool _ocupado;
+
+    private bool Puede => Sesion.Puede(AccionControlada.ConfigurarTienda);
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            _rastreo = await Cliente.RastreoDeCopiasAsync(Caja.SucursalId);
+            await ProductosAsync();
+        }
+        catch (ErrorCaja ex)
+        {
+            _errorCarga = ex.Message;
+        }
+    }
+
+    protected override Task AlGuardarAsync() => AlGuardar.InvokeAsync();
+
+    protected override Task NoSeGuardoAlCerrarAsync(IReadOnlyList<string> errores) => AlNoGuardar.InvokeAsync(string.Join(" ", errores));
+
+    private async Task ProductosAsync()
+    {
+        foreach (var id in _rastreo!.Productos.Where(id => !_productos.ContainsKey(id)).ToList())
+            _productos[id] = await Cliente.PorVarianteAsync(id, Caja.SucursalId);
+    }
+
+    /// <summary>De uno en uno: lo que llega mientras tanto (un doble clic) no se hace.</summary>
+    private async Task<bool> CambiarAsync(Func<RastreoDeCopiasDto, RastreoDeCopiasDto> cambio)
+    {
+        if (_ocupado)
+            return false;
+        _ocupado = true;
+        try
+        {
+            return await HacerAsync(Renglon, async () =>
+            {
+                var nuevo = cambio(_rastreo!);
+                _rastreo = await Cliente.GuardarRastreoDeCopiasAsync(Caja.Id, new SolicitudRastreoDeCopias(Sesion.UsuarioId, nuevo.Encendido, nuevo.Productos));
+                await ProductosAsync();
+            });
+        }
+        finally
+        {
+            _ocupado = false;
+        }
+    }
+
+    private async Task AgregarAsync(Guid varianteId)
+    {
+        if (await CambiarAsync(r => r with { Productos = [.. r.Productos.Where(p => p != varianteId), varianteId] }))
+            _agregando = false;
+    }
+}

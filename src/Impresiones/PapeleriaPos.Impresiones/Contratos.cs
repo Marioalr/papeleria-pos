@@ -661,7 +661,42 @@ public sealed record ImpresionesPorPeriodoDto(
     IReadOnlyList<NoVendidasPorMotivoDto> NoVendidas, IReadOnlyList<HojasQueFaltaronDto> Faltaron, IReadOnlyList<TrabajoDelPeriodoDto> Trabajos,
     IReadOnlyList<ServicioDelPeriodoDto>? Servicios = null, IReadOnlyList<ServiciosPorTipoDto>? ServiciosPorTipo = null,
     IReadOnlyList<ReconocidosPorTipoDto>? Reconocidos = null,
-    IReadOnlyList<PrecioCambiadoDelPeriodoDto>? PreciosCambiados = null);
+    IReadOnlyList<PrecioCambiadoDelPeriodoDto>? PreciosCambiados = null, BitacoraDeCopiasDto? Bitacora = null);
+
+/// <summary>
+/// La bitácora de copias y de lo impreso sin PC (docs/propuestas/cuenta-de-copias.md, paso 1): solo con «Rastreo de copias» encendido en la
+/// sucursal. Por hora y por día, lo que contaron las impresoras de toda la sucursal al lado de lo que se cobró. Solo muestra.
+/// </summary>
+/// <param name="Horas">Cada hora con algo, en orden.</param>
+/// <param name="Dias">El total de cada día.</param>
+/// <param name="Productos">Lo cobrado de cada producto de copias y lo cobrado por monto (IMP o COP a mano, en el piloto), en el período.</param>
+/// <param name="Servicios">Los servicios vendidos en el período, cuántos de cada uno.</param>
+/// <param name="PorCajero">Lo cobrado por cada cajero (lo contado no tiene cajero: la impresora no sabe quién la usó).</param>
+/// <param name="SinProductosDeCopias">La sucursal no ha dicho qué productos son copias: solo cuentan las copias de F2.</param>
+public sealed record BitacoraDeCopiasDto(IReadOnlyList<HoraDeLaBitacoraDto> Horas, IReadOnlyList<HoraDeLaBitacoraDto> Dias,
+    IReadOnlyList<CobradoEnLaBitacoraDto> Productos, IReadOnlyList<CobradoEnLaBitacoraDto> Servicios, IReadOnlyList<CobradoEnLaBitacoraDto> PorCajero,
+    bool SinProductosDeCopias);
+
+/// <summary>
+/// Una hora (o un día) de la bitácora. Lo contado son <b>caras</b> (una copia a doble cara cuenta 2); lo cobrado, <b>piezas</b> (se cobra 1).
+/// Vacíos: «sin dato» (una impresora que no separa las copias, o no dice cuáles a color).
+/// </summary>
+/// <param name="Inicio">La hora (o el día, a las 0:00), hora de la tienda.</param>
+/// <param name="Contado">Lo que contaron las impresoras.</param>
+/// <param name="CarasCopiadas">De eso, las copias del panel.</param>
+/// <param name="CarasCopiadasColor">De las copias, a color.</param>
+/// <param name="Impreso">Lo contado menos las copias.</param>
+/// <param name="DesdePc">Lo que mandaron las PC (lo que contó la impresora de cada trabajo, si se sabe).</param>
+/// <param name="SinPc">Lo impreso menos lo de las PC (nunca negativo: lo dice en sus notas).</param>
+/// <param name="CopiasCobradas">Piezas: las ventas de los productos de copias de la sucursal y las copias cobradas de F2.</param>
+/// <param name="TarjetasCobradas">Caras de las tarjetas «Copias o celular» o «Celular o sin registrar» cobradas (mientras haya tarjetas).</param>
+/// <param name="ServiciosVendidos">Cuántos servicios se vendieron.</param>
+/// <param name="PorMontoCentavos">Lo cobrado por monto (IMP o COP a mano, en el piloto): no dice cuántas copias fueron.</param>
+public sealed record HoraDeLaBitacoraDto(DateTime Inicio, long Contado, long? CarasCopiadas, long? CarasCopiadasColor, long? Impreso, long DesdePc,
+    long? SinPc, decimal CopiasCobradas, long TarjetasCobradas, decimal ServiciosVendidos, long PorMontoCentavos, IReadOnlyList<string> Notas);
+
+/// <summary>Un renglón de lo cobrado en la bitácora: un producto, un servicio o un cajero, con cuánto (piezas) y su importe.</summary>
+public sealed record CobradoEnLaBitacoraDto(string Nombre, decimal Cantidad, long ImporteCentavos);
 
 /// <summary>
 /// Un servicio marcado en F2 (2026-11-28), con lo que se cobró y cómo eran sus documentos: para ver en unos meses cuántos se hicieron, cuánto se

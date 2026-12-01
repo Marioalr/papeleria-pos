@@ -32,6 +32,11 @@
         <tr><td>Cancelaciones@(d.Cancelaciones > 0 ? $" ({d.Cancelaciones})" : "")</td><td class="num">@Formato.Dinero(d.CancelacionesCentavos)</td></tr>
         <tr><td>Fiado a clientes · abonos recibidos@(d.Abonos > 0 ? $" ({d.Abonos})" : "")</td><td class="num">@Formato.Dinero(d.FiadoCentavos) · @Formato.Dinero(d.AbonosCentavos)</td></tr>
         <tr><td>Impresiones cobradas</td><td class="num">@Formato.Dinero(d.ImpresionesCentavos)</td></tr>
+        @if (d.Copias is { } copias)
+        {
+            @* La bitácora de copias (docs/propuestas/cuenta-de-copias.md), con «Rastreo de copias» encendido: de toda la tienda. *@
+            <tr id="corte-copias"><td colspan="2">@copias</td></tr>
+        }
     </tbody>
 </table>
 

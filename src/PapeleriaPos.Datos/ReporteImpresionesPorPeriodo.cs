@@ -37,8 +37,12 @@ public sealed class ReporteImpresionesPorPeriodo(PosDbContext db)
     /// cada impresión (para el Excel).
     /// </summary>
     /// <param name="piloto">El piloto con eleventa: solo se dice (lo de la principal sigue en Control Print).</param>
+    /// <param name="porMonto">
+    /// Para la bitácora de copias: los productos con que se cobran las impresiones y las copias por monto (en el piloto, IMP y COP).
+    /// </param>
     public async Task<ImpresionesPorPeriodoDto> ArmarAsync(
-        Guid cajaId, Guid usuarioId, DateOnly? desde, DateOnly? hasta, bool piloto = false, bool conTrabajos = false, CancellationToken ct = default)
+        Guid cajaId, Guid usuarioId, DateOnly? desde, DateOnly? hasta, bool piloto = false, bool conTrabajos = false, CancellationToken ct = default,
+        IReadOnlyCollection<Guid>? porMonto = null)
     {
         var caja = await db.Cajas.AsNoTracking().SingleOrDefaultAsync(c => c.Id == cajaId, ct) ?? throw new InvalidOperationException("La caja no existe.");
         var sucursal = caja.SucursalId;
@@ -94,11 +98,12 @@ public sealed class ReporteImpresionesPorPeriodo(PosDbContext db)
                     t.CambioId is { } c ? atendio.GetValueOrDefault(c) : null, t.CambioUtc is { } u ? HoraMexico.ALocal(u) : null, t.PrecioAntes!.Value,
                     t.PrecioCentavos, t.NotaDelPrecio, t.Cobro, t.NumeroDelDia))
                 .ToList();
+            var bitacora = await new BitacoraDeCopiasDelPeriodo(db).ArmarAsync(sucursal, desdeUtc, hastaUtc, porMonto ?? [], ct);
             return new ImpresionesPorPeriodoDto(primero, ultimo, hoy, veCosto, piloto, Sumar(null, null, trabajos, veCosto), dias,
                 Grupos(trabajos, Quien, veCosto), Grupos(trabajos, t => t.Pc, veCosto),
                 Grupos(trabajos, t => impresora(t.ImpresoraId) ?? "—", veCosto),
                 trabajos.GroupBy(t => t.Tipo).OrderBy(g => g.Key).Select(g => Sumar(TextosDeImpresionesPorPeriodo.Tipo(g.Key), null, g, veCosto)).ToList(),
-                noVendidas, faltaron, detalle, servicios, porTipo, reconocidos, cambiados);
+                noVendidas, faltaron, detalle, servicios, porTipo, reconocidos, cambiados, bitacora);
         }, ct);
     }
 

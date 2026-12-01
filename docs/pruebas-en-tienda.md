@@ -2174,6 +2174,22 @@ Con la cola grande (lo que haya por cobrar), en la caja principal y en la caja 2
 10. **«La lista cambió» con 100 tarjetas:** imprime algo con F2 cerrado y, al abrir, Enter enseguida: ¿se ve el aviso o queda
     abajo de la lista?
 
+## La bitácora de copias (2026-12-01, paso 1)
+
+Primero en la sucursal 2 (una impresora), como el dueño:
+
+1. **Configuración › Venta y cobro › Rastreo de copias**, con el teclado: Tab a la casilla, Espacio para encenderla. «Agregar un producto
+   de copias», buscar el producto «Copia» por pieza (el de Alt+1), ↓ y Enter.
+2. **Alt+1 a ese producto:** en Rápidos, que Alt+1 venda la «Copia» por pieza. Probar «5» y Alt+1: el ticket dice 5 piezas, con su precio y
+   su mayoreo.
+3. **Una mañana de prueba:** anotar a mano a qué hora se sacaron copias y cuántas. Luego, Reportes › Impresiones por período › Bitácora de
+   copias: que «Caras copiadas» y «Copias cobradas» cuadren por hora (a doble cara, las caras son el doble).
+4. **Lo impreso sin PC:** un acta desde el celular a doble cara: 2 caras en «Impreso sin PC», a la hora en que salió, y un ACTA en
+   «Servicios».
+5. **El corte del día:** el renglón «En toda la tienda hoy, hasta ahora: …» con los mismos números del reporte.
+6. **Excel:** la hoja «Bitácora de copias», con las horas, los días y lo cobrado por producto, servicio y cajero.
+7. Apagar la casilla: la sección y el renglón del corte desaparecen.
+
 ## El ticket limpio y sus ajustes
 
 Preparado el 2026-11-21 ([lo que cambió](fase-1-caja.md#limpio-y-configurable-dueño-2026-11-21)). En la caja 2, con la POS-8360 por

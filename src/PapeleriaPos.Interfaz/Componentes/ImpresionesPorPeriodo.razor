@@ -142,6 +142,10 @@
                         @Tabla("ipp-por-dia", null, d.Dias, d.VeCosto)
                     }
                 }
+                @if (d.Bitacora is { } b)
+                {
+                    @Bitacora(b, d.Piloto)
+                }
             </div>
             @* Los totales de todos esos días, siempre a la vista. *@
             <div class="vn-por-periodo-totales" id="ipp-totales">
@@ -171,6 +175,62 @@
 </div>
 
 @code {
+    /// <summary>
+    /// La bitácora de copias (docs/propuestas/cuenta-de-copias.md, paso 1), con «Rastreo de copias» encendido: por hora y por día, lo que
+    /// contaron las impresoras de toda la sucursal al lado de lo que se cobró. Las caras no son piezas: una copia a doble cara cuenta 2 y se
+    /// cobra 1.
+    /// </summary>
+    private static RenderFragment Bitacora(BitacoraDeCopiasDto b, bool piloto) => __builder =>
+    {
+        static string Caras(long? n) => n is { } x ? Formato.Numero(x) : "sin dato";
+        <h3 class="vn-sub-titulo">Bitácora de copias</h3>
+        <p class="nota">Lo contado son caras (una copia a doble cara cuenta 2); lo cobrado, piezas (se cobra 1). Solo las ventas del POS@(piloto ? ": las copias cobradas en eleventa no se cuentan aquí" : "").@(b.SinProductosDeCopias ? " La sucursal no ha dicho qué productos son copias (Configuración › Venta y cobro › Rastreo de copias): solo cuentan las de F2." : "")</p>
+        @if (b.Horas.Count == 0)
+        {
+            <p class="nota" id="ipp-bitacora-vacia">Nada contado ni cobrado en esos días.</p>
+            return;
+        }
+        foreach (var (id, filas, porDia) in new[] { ("ipp-bitacora-dias", b.Dias, true), ("ipp-bitacora", b.Horas, false) })
+        {
+            if (porDia && b.Dias.Count < 2)
+                continue;
+            <table class="vn-tabla" id="@id">
+                <thead>
+                    <tr><th>@(porDia ? "Día" : "Hora")</th><th class="num">Contó la impresora</th><th class="num">Caras copiadas</th><th class="num">Copias cobradas</th>
+                        <th class="num">Impreso sin PC</th><th class="num">Tarjetas cobradas</th><th class="num">Servicios</th><th class="num">Por monto</th><th>Notas</th></tr>
+                </thead>
+                <tbody>
+                    @foreach (var h in filas)
+                    {
+                        <tr @key="h.Inicio">
+                            <td class="cuando">@h.Inicio.ToString(porDia ? "dd/MM/yyyy" : "dd/MM HH:00", CultureInfo.InvariantCulture)</td>
+                            <td class="num">@Formato.Numero(h.Contado)</td>
+                            <td class="num">@Caras(h.CarasCopiadas)@(h.CarasCopiadasColor is > 0 ? $" ({Formato.Numero(h.CarasCopiadasColor.Value)} color)" : "")</td>
+                            <td class="num">@h.CopiasCobradas.ToString("#,##0.###", CultureInfo.GetCultureInfo("es-MX"))</td>
+                            <td class="num">@Caras(h.SinPc)</td>
+                            <td class="num">@Formato.Numero(h.TarjetasCobradas)</td>
+                            <td class="num">@h.ServiciosVendidos.ToString("#,##0.###", CultureInfo.GetCultureInfo("es-MX"))</td>
+                            <td class="num">@Formato.Dinero(h.PorMontoCentavos)</td>
+                            <td>@string.Join(" ", h.Notas)</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        }
+        @if (b.Productos.Count > 0 || b.Servicios.Count > 0)
+        {
+            <table class="vn-tabla" id="ipp-bitacora-cobrado">
+                <thead><tr><th>Cobrado</th><th class="num">Cuántos</th><th class="num">Importe</th></tr></thead>
+                <tbody>
+                    @foreach (var c in b.Productos.Concat(b.Servicios))
+                    {
+                        <tr><td>@c.Nombre</td><td class="num">@c.Cantidad.ToString("#,##0.###", CultureInfo.GetCultureInfo("es-MX"))</td><td class="num">@Formato.Dinero(c.ImporteCentavos)</td></tr>
+                    }
+                </tbody>
+            </table>
+        }
+    };
+
     [Parameter, EditorRequired] public CajaDto Caja { get; set; } = null!;
 
     /// <summary>Quien entró: el servicio revisa que tenga «Ver reportes de ventas» (y, para el costo, que lo vea).</summary>

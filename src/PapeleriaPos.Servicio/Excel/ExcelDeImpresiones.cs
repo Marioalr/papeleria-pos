@@ -23,6 +23,7 @@ internal static class ExcelDeImpresiones
     public const string HojaServiciosPorTipo = "Servicios por tipo";
     public const string HojaReconocidos = "Servicios reconocidos";
     public const string HojaPreciosCambiados = "Precios cambiados";
+    public const string HojaBitacora = "Bitácora de copias";
 
     public static byte[] Armar(ImpresionesPorPeriodoDto d, QuienExporta quien, CancellationToken ct = default)
     {
@@ -47,7 +48,56 @@ internal static class ExcelDeImpresiones
         Impresiones(libro.AddWorksheet(HojaImpresiones), d, quien, titulo, notas);
         ct.ThrowIfCancellationRequested();
         Servicios(libro, d, quien, titulo, notas);
+        if (d.Bitacora is { } bitacora)
+            Bitacora(libro.AddWorksheet(HojaBitacora), bitacora, d, quien, titulo);
         return LibroExcel.Bytes(libro);
+    }
+
+    /// <summary>
+    /// La bitácora de copias (docs/propuestas/cuenta-de-copias.md, paso 1), con «Rastreo de copias» encendido: cada hora, el total de cada día y lo
+    /// cobrado por producto, servicio y cajero. Lo contado son caras; lo cobrado, piezas.
+    /// </summary>
+    private static void Bitacora(IXLWorksheet hoja, BitacoraDeCopiasDto b, ImpresionesPorPeriodoDto d, QuienExporta quien, string titulo)
+    {
+        List<string?> notas =
+        [
+            "Lo contado son caras (una copia a doble cara cuenta 2); lo cobrado, piezas (se cobra 1). Vacío: sin dato (la impresora no separa las copias).",
+            d.Piloto ? "Solo las ventas del POS: las copias cobradas en eleventa no se cuentan aquí." : "Solo las ventas del POS.",
+            b.SinProductosDeCopias ? "La sucursal no ha dicho qué productos son copias: solo cuentan las de F2." : null,
+            "Lo contado no tiene cajero (la impresora no sabe quién la usó): por cajero, solo lo cobrado.",
+        ];
+        var fila = LibroExcel.Encabezado(hoja, quien, $"{titulo}, bitácora de copias", notas);
+        List<Columna<HoraDeLaBitacoraDto>> Columnas(bool porDia) =>
+        [
+            porDia ? new("Día", h => DateOnly.FromDateTime(h.Inicio), FormatoCelda.Fecha, 13) : new("Hora", h => h.Inicio, FormatoCelda.FechaYHora, 17),
+            new("Contó la impresora", h => h.Contado, FormatoCelda.Entero, 12),
+            new("Caras copiadas", h => h.CarasCopiadas, FormatoCelda.Entero, 12),
+            new("De ellas, a color", h => h.CarasCopiadasColor, FormatoCelda.Entero, 12),
+            new("Impreso", h => h.Impreso, FormatoCelda.Entero, 10),
+            new("Desde las PC", h => h.DesdePc, FormatoCelda.Entero, 11),
+            new("Impreso sin PC", h => h.SinPc, FormatoCelda.Entero, 11),
+            new("Copias cobradas", h => h.CopiasCobradas, FormatoCelda.Cantidad, 12),
+            new("Tarjetas cobradas (caras)", h => h.TarjetasCobradas, FormatoCelda.Entero, 13),
+            new("Servicios vendidos", h => h.ServiciosVendidos, FormatoCelda.Cantidad, 12),
+            new("Cobrado por monto", h => h.PorMontoCentavos, FormatoCelda.Dinero, 13),
+            new("Notas", h => string.Join(" ", h.Notas), Ancho: 50),
+        ];
+        var ultima = LibroExcel.Tabla(hoja, fila, "TablaBitacoraPorDia", Columnas(true), b.Dias, "Nada contado ni cobrado en esos días.");
+        ultima = LibroExcel.Tabla(hoja, ultima + 2, "TablaBitacora", Columnas(false), b.Horas, "Nada contado ni cobrado en esos días.", congelar: false);
+        List<Columna<CobradoEnLaBitacoraDto>> cobrado =
+        [
+            new("Producto, servicio o cajero", c => c.Nombre, Ancho: 30),
+            new("Cuántos", c => c.Cantidad, FormatoCelda.Cantidad, 11),
+            new("Importe", c => c.ImporteCentavos, FormatoCelda.Dinero, 13),
+        ];
+        ultima = LibroExcel.Tabla(hoja, ultima + 2, "TablaBitacoraProductos", cobrado, b.Productos, "Sin copias ni cobros por monto.", congelar: false);
+        ultima = LibroExcel.Tabla(hoja, ultima + 2, "TablaBitacoraServicios", cobrado, b.Servicios, "Sin servicios vendidos.", congelar: false);
+        LibroExcel.Tabla(hoja, ultima + 2, "TablaBitacoraPorCajero",
+        [
+            new("Cajero", c => c.Nombre, Ancho: 30),
+            new("Copias cobradas", c => c.Cantidad, FormatoCelda.Cantidad, 12),
+            new("Cobrado por monto", c => c.ImporteCentavos, FormatoCelda.Dinero, 13),
+        ], b.PorCajero, "Nadie cobró copias.", congelar: false);
     }
 
     /// <summary>Las columnas de cada grupo: lo que se imprimió, su cobro y, con el permiso, su costo y su utilidad.</summary>
