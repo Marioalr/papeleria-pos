@@ -53,18 +53,37 @@ public static class ApiReportes
         });
 
         // Impresiones por período (2026-11-20): lo que se imprimió esos días (sin fechas: hoy) y cómo quedó su cobro, en grupos.
-        api.MapGet("/cajas/{cajaId:guid}/reportes/impresiones", (Guid cajaId, Guid usuarioId, DateOnly? desde, DateOnly? hasta, PosDbContext db,
-            OpcionesEleventa opcionesEleventa, CancellationToken ct) =>
-            new ReporteImpresionesPorPeriodo(db).ArmarAsync(cajaId, usuarioId, desde, hasta, opcionesEleventa.Piloto, ct: ct));
+        api.MapGet("/cajas/{cajaId:guid}/reportes/impresiones", async (Guid cajaId, Guid usuarioId, DateOnly? desde, DateOnly? hasta, PosDbContext db,
+            OpcionesEleventa opcionesEleventa, CatalogoEnMemoria catalogo, CancellationToken ct) =>
+            await new ReporteImpresionesPorPeriodo(db).ArmarAsync(cajaId, usuarioId, desde, hasta, opcionesEleventa.Piloto, ct: ct,
+                porMonto: c => PorMontoAsync(db, catalogo, opcionesEleventa, cajaId, c)));
 
         // Lo mismo en Excel, con cada impresión.
         api.MapGet("/cajas/{cajaId:guid}/reportes/impresiones/excel", async (Guid cajaId, Guid usuarioId, DateOnly? desde, DateOnly? hasta, PosDbContext db,
-            OpcionesEleventa opcionesEleventa, CancellationToken ct) =>
+            OpcionesEleventa opcionesEleventa, CatalogoEnMemoria catalogo, CancellationToken ct) =>
         {
-            var impresiones = await new ReporteImpresionesPorPeriodo(db).ArmarAsync(cajaId, usuarioId, desde, hasta, opcionesEleventa.Piloto, conTrabajos: true, ct);
+            var impresiones = await new ReporteImpresionesPorPeriodo(db).ArmarAsync(cajaId, usuarioId, desde, hasta, opcionesEleventa.Piloto, conTrabajos: true, ct,
+                c => PorMontoAsync(db, catalogo, opcionesEleventa, cajaId, c));
             var quien = await QuienExporta.DeAsync(db, await SucursalDeAsync(db, cajaId), usuarioId, ct);
             return Excel(ExcelDeImpresiones.Armar(impresiones, quien, ct), ArchivosDeReportes.ImpresionesPorPeriodo(impresiones.Desde, impresiones.Hasta));
         });
+    }
+
+    /// <summary>
+    /// Para la bitácora de copias: los productos con que se cobran las impresiones y las copias por monto. Solo en el piloto (IMP y COP, por su
+    /// código); fuera de él, ninguno.
+    /// </summary>
+    internal static async Task<IReadOnlyCollection<Guid>> PorMontoAsync(PosDbContext db, CatalogoEnMemoria catalogo, OpcionesEleventa opciones, Guid cajaId,
+        CancellationToken ct)
+    {
+        if (!opciones.Piloto)
+            return [];
+        var sucursal = await SucursalDeAsync(db, cajaId);
+        var ids = new List<Guid>();
+        foreach (var codigo in new[] { opciones.ProductoImpresiones, opciones.ProductoCopias })
+            if (!string.IsNullOrWhiteSpace(codigo) && await catalogo.PorCodigoAsync(db, codigo.Trim(), sucursal, ct) is { } producto)
+                ids.Add(producto.VarianteId);
+        return ids;
     }
 
     private static PeriodoReporte Periodo(string? periodo)

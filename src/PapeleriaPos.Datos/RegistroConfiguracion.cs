@@ -145,6 +145,46 @@ public sealed class RegistroConfiguracion(PosDbContext db)
         return limpio.Length <= largo ? limpio : throw new ArgumentException($"{que} va hasta {largo} caracteres.");
     }
 
+    /// <summary>Lo más que se marca como productos de copias.</summary>
+    public const int ProductosDeCopiasMaximo = 10;
+
+    /// <summary>El rastreo de copias de la sucursal (apagado y sin productos, si nunca se ha tocado).</summary>
+    public async Task<RastreoDeCopiasDto> RastreoDeCopiasAsync(Guid sucursalId, CancellationToken ct = default)
+    {
+        var c = await db.ConfiguracionesSucursal.AsNoTracking().SingleOrDefaultAsync(x => x.SucursalId == sucursalId, ct);
+        return new RastreoDeCopiasDto(c?.RastreoDeCopias ?? false, c?.ProductosDeCopias ?? []);
+    }
+
+    /// <summary>
+    /// «Rastreo de copias» (docs/propuestas/cuenta-de-copias.md, paso 1): encendido o apagado, y los productos que son copias en esta sucursal (los
+    /// del catálogo, vigentes, sin repetir). Solo cambia lo que muestran los reportes y el corte; queda en la bitácora.
+    /// </summary>
+    public async Task<RastreoDeCopiasDto> GuardarRastreoDeCopiasAsync(Guid cajaId, SolicitudRastreoDeCopias s, CancellationToken ct = default)
+    {
+        var caja = await CajaAsync(cajaId, ct);
+        var control = new ServicioControl(db);
+        await control.ExigirDeLaSesionAsync(s.UsuarioId, caja.SucursalId, caja.Id, AccionControlada.ConfigurarTienda, ct);
+        var pedidos = (s.Productos ?? []).Distinct().ToList();
+        if (pedidos.Count > ProductosDeCopiasMaximo)
+            throw new ArgumentException($"Van hasta {ProductosDeCopiasMaximo} productos de copias.");
+        var vigentes = await db.Variantes.AsNoTracking().Where(v => pedidos.Contains(v.Id) && v.Activa && v.Producto!.Activo)
+            .Select(v => new { v.Id, Nombre = v.Producto!.Nombre }).ToListAsync(ct);
+        // Cualquiera que no esté vigente (también un Guid vacío) se rechaza: si no, tronaría al escribir la bitácora.
+        if (pedidos.Any(id => vigentes.All(v => v.Id != id)))
+            throw new ArgumentException("Uno de los productos de copias ya no está en el catálogo: quítalo o elige otro.");
+        var c = await ParaCambiarAsync(caja.SucursalId, ct);
+        var antes = c.ProductosDeCopias ?? [];
+        if (c.RastreoDeCopias != s.Encendido || !antes.SequenceEqual(pedidos))
+        {
+            (c.RastreoDeCopias, c.ProductosDeCopias) = (s.Encendido, pedidos);
+            var productos = pedidos.Count == 0 ? "ninguno" : string.Join(", ", pedidos.Select(id => vigentes.First(v => v.Id == id).Nombre));
+            control.Registrar(caja.SucursalId, caja.Id, s.UsuarioId, AccionControlada.ConfigurarTienda,
+                $"Rastreo de copias: {(s.Encendido ? "encendido" : "apagado")}; productos de copias: {productos}");
+            await db.SaveChangesAsync(ct);
+        }
+        return new RastreoDeCopiasDto(c.RastreoDeCopias, c.ProductosDeCopias ?? []);
+    }
+
     private async Task<List<Rapido>> ValidarAsync(IReadOnlyList<Rapido> pedidos, CancellationToken ct)
     {
         if (pedidos.Count > Rapido.Maximo)

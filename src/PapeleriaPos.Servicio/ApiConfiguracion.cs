@@ -23,6 +23,9 @@ public static class ApiConfiguracion
         // Tienda, Venta y cobro y Efectivo y corte: el nombre de la entrada, las fichas de la espera, el fondo sugerido…
         sucursales.MapGet("/configuracion", (Guid sucursalId, PosDbContext db) => new RegistroConfiguracion(db).LeerAsync(sucursalId));
 
+        // Rastreo de copias (docs/propuestas/cuenta-de-copias.md, paso 1).
+        sucursales.MapGet("/rastreo-de-copias", (Guid sucursalId, PosDbContext db) => new RegistroConfiguracion(db).RastreoDeCopiasAsync(sucursalId));
+
         sucursales.MapGet("/ticket", async (Guid sucursalId, PosDbContext db, IOptions<OpcionesTicket> opciones) =>
             Dto(await ConfiguracionAsync(db, sucursalId, opciones.Value)));
 
@@ -33,6 +36,9 @@ public static class ApiConfiguracion
         api.MapPut("", (Guid cajaId, SolicitudConfiguracionSucursal s, PosDbContext db) => new RegistroConfiguracion(db).GuardarAsync(cajaId, s));
 
         api.MapPut("/rapidos", (Guid cajaId, SolicitudRapidos s, PosDbContext db) => new RegistroConfiguracion(db).GuardarRapidosAsync(cajaId, s));
+
+        api.MapPut("/rastreo-de-copias", (Guid cajaId, SolicitudRastreoDeCopias s, PosDbContext db) =>
+            new RegistroConfiguracion(db).GuardarRastreoDeCopiasAsync(cajaId, s));
 
         // Con «Configurar el ticket».
         api.MapPut("/ticket/textos", async (Guid cajaId, SolicitudTextosTicket s, PosDbContext db, IOptions<OpcionesTicket> opciones) =>

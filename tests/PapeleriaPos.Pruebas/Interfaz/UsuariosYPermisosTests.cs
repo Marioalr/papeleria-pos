@@ -28,15 +28,31 @@ public sealed class UsuariosYPermisosTests(ServicioDePrueba servicio) : IClassFi
     /// <summary>Sin navegador: lo que la pantalla le pida a la página (subir un logotipo, el foco) no hace nada.</summary>
     private sealed class SinNavegador : Microsoft.JSInterop.IJSRuntime
     {
-        public ValueTask<TValue> InvokeAsync<TValue>(string identifier, object?[]? args) => ValueTask.FromResult(default(TValue)!);
+        /// <summary>Lo que la pantalla le pidió a la página, en orden: el nombre y el primer argumento.</summary>
+        public List<(string Que, object? Con)> Pedidos { get; } = [];
+
+        public ValueTask<TValue> InvokeAsync<TValue>(string identifier, object?[]? args)
+        {
+            Pedidos.Add((identifier, args is { Length: > 0 } ? args[0] : null));
+            return ValueTask.FromResult(default(TValue)!);
+        }
 
         public ValueTask<TValue> InvokeAsync<TValue>(string identifier, CancellationToken cancellationToken, object?[]? args) =>
-            ValueTask.FromResult(default(TValue)!);
+            InvokeAsync<TValue>(identifier, args);
     }
 
-    private sealed class Pantalla(IServiceProvider servicios) : Renderer(servicios, NullLoggerFactory.Instance)
+    private sealed class Pantalla : Renderer
     {
         private int _raiz;
+
+        /// <summary>Con el contexto de la página: los @ref de la pantalla llevan su Id y FocusAsync llega a <see cref="SinNavegador"/>.</summary>
+        public Pantalla(IServiceProvider servicios) : base(servicios, NullLoggerFactory.Instance)
+        {
+            Servicios = servicios;
+            ElementReferenceContext = new WebElementReferenceContext(servicios.GetRequiredService<Microsoft.JSInterop.IJSRuntime>());
+        }
+
+        public IServiceProvider Servicios { get; }
 
         public override Dispatcher Dispatcher { get; } = Dispatcher.CreateDefault();
 
@@ -341,5 +357,29 @@ public sealed class UsuariosYPermisosTests(ServicioDePrueba servicio) : IClassFi
         var fichas = (await http.GetFromJsonAsync<List<FichaUsuarioDto>>($"api/cajas/{caja.Id}/usuarios"))!;
         Assert.True((await http.PostAsJsonAsync($"api/cajas/{caja.Id}/sesion",
             new SolicitudEntradaFicha(fichas.Single(f => f.Nombre == "Rita Eleventa").UsuarioId, "2468"))).IsSuccessStatusCode);
+    }
+
+    /// <summary>
+    /// Solo teclado (dueño, 2026-12-01): al abrir «Ponerle PIN» o «Nuevo usuario», el cursor va solo a su primer campo, sin tener que
+    /// darle clic.
+    /// </summary>
+    [Fact]
+    public async Task Al_abrir_el_pin_o_el_usuario_nuevo_el_cursor_va_a_su_primer_campo()
+    {
+        var (p, _, _) = await AbrirAsync("dueno", "3333");
+        var pagina = (SinNavegador)p.Servicios.GetRequiredService<Microsoft.JSInterop.IJSRuntime>();
+        const string Enfocar = "Blazor._internal.domWrapper.focus";
+
+        await p.OprimirAsync(DeLaLista(p, "Nuevo usuario").Clic);
+        Assert.Single(pagina.Pedidos, x => x.Que == Enfocar);
+
+        await p.OprimirAsync(DeLaLista(p, "Dueño de prueba").Clic);
+        pagina.Pedidos.Clear();
+        await p.OprimirAsync(Boton(p, "Cambiar PIN").Clic);
+        Assert.Single(pagina.Pedidos, x => x.Que == Enfocar);
+
+        // Escribir en el campo vuelve a dibujar la pantalla, pero el cursor no salta otra vez.
+        await p.CambiarAsync(p.Controles().First(c => c.Elemento == "input").Cambio, "12");
+        Assert.Single(pagina.Pedidos, x => x.Que == Enfocar);
     }
 }

@@ -2187,6 +2187,33 @@ Con la cola grande (lo que haya por cobrar), en la caja principal y en la caja 2
    un poco más de tinta): el de más no debe salir más barato.
 4. Revisa si algún cambio de tramo cae entre $15 y $50 (dice «cae entre $15 y $50»; la columna es aproximada): dile al dueño cuál.
 
+## La bitácora de copias (2026-12-01, paso 1)
+
+Donde el POS ya cobre (la bitácora compara con lo cobrado en el POS). En la sucursal 2, solo cuando el POS cobre ahí, la primera escritura
+real que decide el dueño; mientras solo lea, la bitácora dice «Esta sucursal no cobra en el POS (solo lee y cobra en eleventa): no hay
+copias cobradas que comparar. La bitácora sirve cuando el POS cobra.»:
+
+1. **Configuración › Venta y cobro › Rastreo de copias**, con el teclado: Tab a la casilla, Espacio para encenderla. «Agregar un producto
+   de copias», buscar el producto «Copia» por pieza (el de Alt+1), ↓ y Enter: el cursor vuelve a «Agregar». Otra vez «Agregar» y Esc: se
+   cierra la búsqueda. Tab a «Quitar», Enter: el cursor pasa al siguiente «Quitar» (o a «Agregar»).
+2. **Alt+1 a ese producto:** en Rápidos, que Alt+1 venda la «Copia» por pieza. Probar «5» y Alt+1: el ticket dice 5 piezas, con su precio y
+   su mayoreo.
+3. **Una mañana de prueba:** anotar a mano a qué hora se sacaron copias y cuántas. Luego, Reportes › Impresiones por período › Bitácora de
+   copias: que «Caras copiadas» y «Copias cobradas» cuadren por hora (a doble cara, las caras son el doble).
+4. **Lo impreso sin PC:** un acta desde el celular a doble cara: 2 caras en «Impreso sin PC», a la hora en que salió, y un ACTA en
+   «Servicios».
+5. **El corte del día:** el renglón «En toda la tienda hoy, hasta ahora: …» con los mismos números del reporte. El de un día pasado dice
+   «(calculado ahora)»: no se guarda al cerrar.
+6. **Excel:** la hoja «Bitácora de copias», con las horas, los días y lo cobrado por producto, servicio y cajero.
+7. **Cómo leer:** abrir «Cómo leer esta tabla» con el teclado (Tab y Enter): los tres casos y los cuidados. En el Excel, la hoja «Cómo leer la
+   bitácora».
+8. **Posible sin cobrar:** sacar 3 copias sin cobrarlas: en esa hora, «≈ 3», con quien vendió al lado (quien solo tenía el turno abierto,
+   con «(en turno)»). Con un IMP a mano en esa hora, dice que no se estima. Las primeras semanas dice «todavía sin historial (N de 7 días que se
+   pudieron estimar…)»; después, lo normal, y una hora con más de lo usual dice «Fuera de lo normal».
+9. **Sin lectura:** cerrar la caja principal una hora y media con copias en medio: la hora de la siguiente lectura dice «Incluye lo de las …,
+   sin lectura» y «No se estima»; ni esa hora ni el día salen «Fuera de lo normal».
+10. Apagar la casilla: la sección y el renglón del corte desaparecen.
+
 ## El ticket limpio y sus ajustes
 
 Preparado el 2026-11-21 ([lo que cambió](fase-1-caja.md#limpio-y-configurable-dueño-2026-11-21)). En la caja 2, con la POS-8360 por

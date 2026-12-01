@@ -544,6 +544,13 @@
                     Palabras = "Alt copia CURP botones servicios",
                     Bloque = @<RapidosConfiguracion Caja="Caja" Sesion="Sesion" AlGuardar="RapidosGuardadosAsync" AlNoGuardar="NoGuardadoAsync" />,
                 },
+                new("rastreo-copias", "Rastreo de copias")
+                {
+                    Ayuda = "La bitácora de lo que contaron las impresoras contra lo que se cobró, por hora, en Reportes › Impresiones por período y en el corte del día. Solo muestra. Apagado al llegar.",
+                    Permiso = AccionControlada.ConfigurarTienda,
+                    Palabras = "copias bitacora contador cuadrar impresoras cop",
+                    Bloque = @<RastreoDeCopiasConfiguracion Caja="Caja" Sesion="Sesion" AlGuardar="MarcarGuardado" AlNoGuardar="NoGuardadoAsync" />,
+                },
                 new("sinonimos", "Sinónimos de la búsqueda")
                 {
                     Ayuda = "Lo que la gente pide con otro nombre: al escribir una palabra en la caja también sale lo que se llama con otra.",

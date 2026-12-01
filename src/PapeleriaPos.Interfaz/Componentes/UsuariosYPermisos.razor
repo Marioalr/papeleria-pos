@@ -56,7 +56,7 @@
                     <div class="vn-permisos-cab"><h3>Nuevo usuario</h3></div>
                     <p class="vn-usuarios-nota">Empieza con los permisos por defecto y entra en esta caja con su ficha y su PIN de @FichasEntrada.CifrasPin cifras.</p>
                     <div class="vn-usuarios-forma">
-                        <label>Nombre <input id="usuario-nombre" maxlength="@FichasEntrada.LargoNombre" autocomplete="off" @bind="_nombre" /></label>
+                        <label>Nombre <input id="usuario-nombre" @ref="_campoNombre" maxlength="@FichasEntrada.LargoNombre" autocomplete="off" @bind="_nombre" /></label>
                         <label>PIN (@FichasEntrada.CifrasPin cifras) <input type="password" inputmode="numeric" maxlength="@FichasEntrada.CifrasPin" autocomplete="off" @bind="_pin1" /></label>
                         <label>El PIN otra vez <input type="password" inputmode="numeric" maxlength="@FichasEntrada.CifrasPin" autocomplete="off" @bind="_pin2" /></label>
                     </div>
@@ -96,7 +96,7 @@
                     @if (_vista == Vista.Pin && elegido is not null)
                     {
                         <div class="vn-usuarios-forma">
-                            <label>PIN nuevo de @elegido.Nombre <input id="usuario-pin" type="password" inputmode="numeric" maxlength="@FichasEntrada.CifrasPin" autocomplete="off" @bind="_pin1" /></label>
+                            <label>PIN nuevo de @elegido.Nombre <input id="usuario-pin" @ref="_campoPin" type="password" inputmode="numeric" maxlength="@FichasEntrada.CifrasPin" autocomplete="off" @bind="_pin1" /></label>
                             <label>El PIN otra vez <input type="password" inputmode="numeric" maxlength="@FichasEntrada.CifrasPin" autocomplete="off" @bind="_pin2" /></label>
                         </div>
                         <div class="vn-botonera">
@@ -206,6 +206,12 @@
     /// <summary>Sube con cada guardado: los campos del límite vuelven a enseñar lo guardado (también si no se pudo guardar).</summary>
     private int _vuelta;
 
+    private ElementReference _campoNombre;
+    private ElementReference _campoPin;
+
+    /// <summary>Al abrir «Nuevo usuario» o «Ponerle/Cambiar PIN», el cursor va solo a su primer campo (solo teclado, 2026-12-01).</summary>
+    private Vista? _enfocar;
+
     private UsuarioYPermisosDto? Elegido => _datos?.Usuarios.FirstOrDefault(u => u.Id == _elegido);
 
     protected override async Task OnInitializedAsync()
@@ -238,13 +244,23 @@
     private void AbrirNuevo()
     {
         Elegir(_elegido);
-        _vista = Vista.Nuevo;
+        _enfocar = _vista = Vista.Nuevo;
     }
 
     private void AbrirPin()
     {
         Elegir(_elegido);
-        _vista = Vista.Pin;
+        _enfocar = _vista = Vista.Pin;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool primera)
+    {
+        if (_enfocar is not { } vista || vista != _vista)
+            return;
+        _enfocar = null;
+        var campo = vista == Vista.Pin ? _campoPin : _campoNombre;
+        if (campo.Context is not null)
+            await campo.FocusAsync();
     }
 
     /// <summary>Cada cambio: al servicio, que regresa la lista completa; aquí se enseña con la hora en que quedó.</summary>
