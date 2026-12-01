@@ -60,7 +60,9 @@ jobs:
     # Con la mudanza (2026-11-13) pasa de 40: con 45 se cortó a la mitad de las pruebas, sin ninguna falla. Y según el runner, el paso
     # de las pruebas va de 28 a 50 minutos (corridas del 9 al 13 de noviembre): con 60 quedaba justa.
     # El 2026-11-30 el trabajo completo ya tarda de 69 a 73 minutos y con 75 se canceló dos veces sin ninguna falla.
-    timeout-minutes: 110
+    # Parche del 2026-12-01: desde la bandeja del central (#269) tarda de 90 a 110 y se cortó en varios PR sin ninguna falla. Se sube
+    # mientras el #289 mide por clase y quita la causa; cuando baje, este límite regresa a 110.
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
 
