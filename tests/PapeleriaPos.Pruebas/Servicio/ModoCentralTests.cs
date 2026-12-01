@@ -214,8 +214,8 @@ public sealed class ModoCentralTests : IDisposable
             Assert.NotEqual(HttpStatusCode.NotFound, (await cliente.GetAsync(ruta)).StatusCode);
         // Ni las del central (paso 4): la tienda no recibe lotes ni enlaza.
         foreach (var ruta in new[] { PapeleriaPos.Nucleo.Central.ContratoDeSubida.RutaDeLotes, PapeleriaPos.Nucleo.Central.ContratoDeSubida.RutaDelEnlace })
-            // La página de la caja atrapa cualquier GET, así que un POST ahí es 405; lo que importa es que nadie lo atiende.
-            Assert.Contains((await cliente.PostAsync(ruta, new StringContent("{}"))).StatusCode, new[] { HttpStatusCode.NotFound, HttpStatusCode.MethodNotAllowed });
+            // La página de la caja atrapa cualquier GET, así que un POST ahí es 405 (y no 404): nadie lo atiende.
+            Assert.Equal(HttpStatusCode.MethodNotAllowed, (await cliente.PostAsync(ruta, new StringContent("{}"))).StatusCode);
     }
 
     [Fact]

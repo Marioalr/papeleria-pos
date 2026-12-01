@@ -102,6 +102,16 @@ public sealed class ReceptorDeLotes(string carpeta, ReplicasDelCentral replicas,
                     cabecera.Sucursal, cabecera.Desde, cabecera.Hasta, ex.Message);
                 return Rechazado(422, "Un valor del lote no cumple una restricción de la base (un nulo donde no puede ir, por ejemplo): no se aplicó nada.");
             }
+            catch (ReplicaDanada ex)
+            {
+                await using var central = new CentralDbContext(CentralDbContext.Opciones(carpeta));
+                var sucursal = await central.Sucursales.SingleAsync(s => s.Id == ex.Sucursal, CancellationToken.None);
+                Avisar(central, ex.Sucursal, MotivosDeAviso.ReplicaDanada,
+                    $"La réplica de la sucursal «{sucursal.Nombre}» está dañada y no recibe lotes hasta que alguien la revise: {ex.Message}");
+                await central.SaveChangesAsync(CancellationToken.None);
+                return new RecepcionDelLote(503, new ErrorDelCentral("La réplica de esta sucursal está dañada en el central: se vuelve a intentar después."),
+                    ReintentarSinEspacio);
+            }
             catch (IOException ex) when (EsDiscoLleno(ex))
             {
                 registro.LogError("Sin espacio en el disco para el lote de {Sucursal} ({Desde}–{Hasta}): no se aplicó nada.",
@@ -188,7 +198,7 @@ public sealed class ReceptorDeLotes(string carpeta, ReplicasDelCentral replicas,
                 }
                 if (replicas.Apartadas(sucursal.Id) >= ApartadasMaximas)
                 {
-                    Avisar(central, sucursal.Id, $"La sucursal «{sucursal.Nombre}» quiere empezar una época nueva, pero ya tiene {ApartadasMaximas} "
+                    Avisar(central, sucursal.Id, MotivosDeAviso.TopeDeApartadas, $"La sucursal «{sucursal.Nombre}» quiere empezar una época nueva, pero ya tiene {ApartadasMaximas} "
                         + $"réplicas apartadas en {Path.Combine(replicas.CarpetaDe(sucursal.Id), ReplicasDelCentral.CarpetaApartadas)}: no se aparta "
                         + "otra. Borra a mano las que ya no sirvan; mientras, su subida espera.");
                     await central.SaveChangesAsync(ct);
@@ -197,9 +207,10 @@ public sealed class ReceptorDeLotes(string carpeta, ReplicasDelCentral replicas,
                         ReintentarSinEspacio);
                 }
                 central.EpocasApartadas.Add(new EpocaApartada { Epoca = anterior, SucursalId = sucursal.Id, ApartadaUtc = ahora });
-                Avisar(central, sucursal.Id, $"La sucursal «{sucursal.Nombre}» empezó una época nueva el "
+                await ResolverAsync(central, sucursal.Id, MotivosDeAviso.TopeDeApartadas, ct);
+                Avisar(central, sucursal.Id, null, $"La sucursal «{sucursal.Nombre}» empezó una época nueva el "
                     + $"{Nucleo.HoraMexico.ALocal(ahora):yyyy-MM-dd HH:mm} (restauró un respaldo o volvió a subir todo): su réplica de antes se apartó.");
-                AvisarDelDisco(central);
+                await AvisarDelDiscoAsync(central, ct);
             }
             sucursal.Epoca = lote.Epoca;
             sucursal.EpocaDesdeUtc = ahora;
@@ -244,17 +255,16 @@ public sealed class ReceptorDeLotes(string carpeta, ReplicasDelCentral replicas,
             await avanzar.ExecuteNonQueryAsync(ct);
         }
         await transaccion.CommitAsync(ct);
+        _opciones.AlConfirmar?.Invoke();
+        // Ya confirmado en la réplica: lo que sigue (el registro, las filas quitadas, la espera) no se cancela aunque la petición se corte.
 
         var descartadas = plan.Descartadas.SelectMany(d => d.Value.Select(c => $"«{d.Key}.{c}»")).ToList();
         if (descartadas.Count > 0)
             registro.LogWarning("Lote de {Sucursal} ({Desde}–{Hasta}): se descartaron {Cuantas} columnas o tablas que no suben al central ({Cuales}).",
                 lote.Sucursal, lote.Desde, lote.Hasta, descartadas.Count,
                 string.Join(", ", descartadas.Take(DescartadasNombradas)) + (descartadas.Count > DescartadasNombradas ? ", …" : ""));
-        // Una fila quitada por chocar que el mismo lote vuelve a poner no se perdió; las demás quedan para el cuadre.
-        var enElLote = plan.Filas
-            .SelectMany(f => f.Filas.Select(fila => Llave(f.Tabla.Nombre, f.Tabla.Llave.Select(c => fila[f.Posiciones.First(p => p.Columna == c).Posicion]))))
-            .ToHashSet(StringComparer.Ordinal);
-        foreach (var quitada in quitadas.Where(q => !enElLote.Contains(Llave(q.Tabla, q.Llave))))
+        // Las quitadas por chocar que no están al final del lote (el aplicador ya descartó las que el lote volvió a poner): para el cuadre.
+        foreach (var quitada in quitadas)
         {
             central.FilasQuitadas.Add(new FilaQuitadaPorChoque
             {
@@ -265,13 +275,11 @@ public sealed class ReceptorDeLotes(string carpeta, ReplicasDelCentral replicas,
                 + "nuevo viene después. Queda en central.db para el cuadre.", lote.Sucursal, lote.Desde, lote.Hasta, quitada.ToString());
         }
         YaNoEspera(sucursal);
-        await central.SaveChangesAsync(ct);
+        await central.SaveChangesAsync(CancellationToken.None);
         registro.LogInformation("Lote de {Sucursal} aplicado: {Filas} filas y borrados, de {Desde} a {Hasta}.",
             lote.Sucursal, plan.CuantasFilas, lote.Desde, lote.Hasta);
         return new RecepcionDelLote(200, new RespuestaDelLote(ResultadoDelLote.Aceptado, lote.Hasta));
     }
-
-    private static string Llave(string tabla, IEnumerable<ValorDeFila> llave) => tabla + "\n" + JsonSerializer.Serialize(llave, ContratoDeSubida.Json);
 
     /// <summary>Hasta dónde va la réplica (la de la época vigente).</summary>
     private static async Task<long> HastaAsync(SqliteConnection conexion, SqliteTransaction transaccion, CancellationToken ct)
@@ -321,19 +329,43 @@ public sealed class ReceptorDeLotes(string carpeta, ReplicasDelCentral replicas,
         return await HastaAsync(conexion, transaccion, ct);
     }
 
-    /// <summary>Un aviso para el dueño, en central.db y en el registro.</summary>
-    private void Avisar(CentralDbContext central, Guid? sucursal, string texto)
+    /// <summary>
+    /// Un aviso para el dueño, en central.db y en el registro. Con <paramref name="motivo"/> (algo que dura), uno solo por sucursal y motivo
+    /// mientras siga: si ya hay uno sin resolver, se le pone la fecha nueva y se le suma a su cuenta.
+    /// </summary>
+    private void Avisar(CentralDbContext central, Guid? sucursal, string? motivo, string texto)
     {
-        central.Avisos.Add(new AvisoDelCentral { SucursalId = sucursal, FechaUtc = reloj.GetUtcNow().UtcDateTime, Texto = texto });
+        var ahora = reloj.GetUtcNow().UtcDateTime;
+        var vigente = motivo is null ? null
+            : central.Avisos.Local.FirstOrDefault(a => a.SucursalId == sucursal && a.Motivo == motivo && a.ResueltoUtc == null)
+              ?? central.Avisos.FirstOrDefault(a => a.SucursalId == sucursal && a.Motivo == motivo && a.ResueltoUtc == null);
+        if (vigente is not null)
+        {
+            vigente.Veces++;
+            vigente.UltimaUtc = ahora;
+            vigente.Texto = texto;
+            return;
+        }
+        central.Avisos.Add(new AvisoDelCentral { SucursalId = sucursal, FechaUtc = ahora, UltimaUtc = ahora, Texto = texto, Motivo = motivo });
         registro.LogWarning("Aviso para el dueño: {Aviso}", texto);
     }
 
-    /// <summary>Las réplicas apartadas no se borran solas: con poco disco, se avisa cada vez que se aparta otra.</summary>
-    private void AvisarDelDisco(CentralDbContext central)
+    /// <summary>Lo que avisaba ya no pasa: el aviso queda resuelto, y si vuelve a pasar es otro.</summary>
+    private async Task ResolverAsync(CentralDbContext central, Guid? sucursal, string motivo, CancellationToken ct)
+    {
+        foreach (var aviso in await central.Avisos.Where(a => a.SucursalId == sucursal && a.Motivo == motivo && a.ResueltoUtc == null).ToListAsync(ct))
+            aviso.ResueltoUtc = reloj.GetUtcNow().UtcDateTime;
+    }
+
+    /// <summary>Las réplicas apartadas no se borran solas: con poco disco, se avisa (uno mientras dure) cada vez que se aparta otra.</summary>
+    private async Task AvisarDelDiscoAsync(CentralDbContext central, CancellationToken ct)
     {
         var libre = _opciones.EspacioLibre?.Invoke() ?? new DriveInfo(Path.GetFullPath(carpeta)).AvailableFreeSpace;
         if (libre < EspacioSinAviso)
-            Avisar(central, null, $"Quedan {libre / 1024 / 1024} MB libres en el disco del central. Las réplicas apartadas no se borran solas.");
+            Avisar(central, null, MotivosDeAviso.PocoDisco,
+                $"Quedan {libre / 1024 / 1024} MB libres en el disco del central. Las réplicas apartadas no se borran solas.");
+        else
+            await ResolverAsync(central, null, MotivosDeAviso.PocoDisco, ct);
     }
 
     /// <summary>Un lote que no se lee: el motivo fijo a la tienda, y lo que dijo el lector (que puede traer pedazos del lote) al registro.</summary>
@@ -371,4 +403,7 @@ public sealed class OpcionesDelReceptor
 
     /// <summary>Cuánto espacio libre hay en el disco del central; por omisión, el de verdad.</summary>
     public Func<long>? EspacioLibre { get; init; }
+
+    /// <summary>Se llama justo después de confirmar el lote en la réplica (las pruebas cortan la petición ahí).</summary>
+    public Action? AlConfirmar { get; init; }
 }

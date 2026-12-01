@@ -26,6 +26,12 @@ namespace PapeleriaPos.Datos.Central.Migraciones
                     b.Property<DateTime>("FechaUtc")
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("Motivo")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("ResueltoUtc")
+                        .HasColumnType("TEXT");
+
                     b.Property<Guid?>("SucursalId")
                         .HasColumnType("TEXT");
 
@@ -33,9 +39,17 @@ namespace PapeleriaPos.Datos.Central.Migraciones
                         .IsRequired()
                         .HasColumnType("TEXT");
 
+                    b.Property<DateTime>("UltimaUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Veces")
+                        .HasColumnType("INTEGER");
+
                     b.HasKey("Id");
 
                     b.HasIndex("FechaUtc");
+
+                    b.HasIndex("SucursalId", "Motivo", "ResueltoUtc");
 
                     b.ToTable("Avisos", (string)null);
                 });
@@ -85,6 +99,9 @@ namespace PapeleriaPos.Datos.Central.Migraciones
                         .HasColumnType("TEXT");
 
                     b.Property<DateTime>("ApartadaUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("BorradaUtc")
                         .HasColumnType("TEXT");
 
                     b.Property<string>("Carpeta")

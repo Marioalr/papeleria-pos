@@ -46,11 +46,15 @@ if (ModoCentral.Activo(builder.Configuration))
     // Cómo va cada sucursal y los avisos para el dueño (una época nueva, réplicas apartadas, poco disco): hasta que exista el panel (6.3).
     if (args is [PapeleriaPos.Servicio.Central.AvisosDelCentralEnLaConsola.Verbo])
         return await PapeleriaPos.Servicio.Central.AvisosDelCentralEnLaConsola.CorrerAsync(builder.Configuration, Console.Out);
+    // Las réplicas apartadas: listarlas y borrar una a mano, con confirmación. Nunca se borran solas.
+    if (args is [PapeleriaPos.Servicio.Central.ApartadasEnLaConsola.Verbo, .. var apartadas])
+        return await PapeleriaPos.Servicio.Central.ApartadasEnLaConsola.CorrerAsync(builder.Configuration, apartadas, Console.In, Console.Out, Console.Error);
     await ModoCentral.Armar(builder).RunAsync();
     return 0;
 }
 // Y el del central, en la tienda, tampoco arranca el servicio en su lugar.
-if (args is [PapeleriaPos.Datos.Central.EnlaceDeSucursales.Verbo or PapeleriaPos.Servicio.Central.AvisosDelCentralEnLaConsola.Verbo, ..])
+if (args is [PapeleriaPos.Datos.Central.EnlaceDeSucursales.Verbo or PapeleriaPos.Servicio.Central.AvisosDelCentralEnLaConsola.Verbo
+        or PapeleriaPos.Servicio.Central.ApartadasEnLaConsola.Verbo, ..])
 {
     await Console.Error.WriteLineAsync(PapeleriaPos.Servicio.Central.CodigoDeEnlaceDelCentral.SinVerboEnLaTienda);
     return 2;

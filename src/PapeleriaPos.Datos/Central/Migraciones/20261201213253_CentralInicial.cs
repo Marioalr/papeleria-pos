@@ -19,7 +19,11 @@ namespace PapeleriaPos.Datos.Central.Migraciones
                         .Annotation("Sqlite:Autoincrement", true),
                     SucursalId = table.Column<Guid>(type: "TEXT", nullable: true),
                     FechaUtc = table.Column<DateTime>(type: "TEXT", nullable: false),
-                    Texto = table.Column<string>(type: "TEXT", nullable: false)
+                    Texto = table.Column<string>(type: "TEXT", nullable: false),
+                    Motivo = table.Column<string>(type: "TEXT", nullable: true),
+                    Veces = table.Column<int>(type: "INTEGER", nullable: false),
+                    UltimaUtc = table.Column<DateTime>(type: "TEXT", nullable: false),
+                    ResueltoUtc = table.Column<DateTime>(type: "TEXT", nullable: true)
                 },
                 constraints: table =>
                 {
@@ -52,7 +56,8 @@ namespace PapeleriaPos.Datos.Central.Migraciones
                     Epoca = table.Column<Guid>(type: "TEXT", nullable: false),
                     SucursalId = table.Column<Guid>(type: "TEXT", nullable: false),
                     ApartadaUtc = table.Column<DateTime>(type: "TEXT", nullable: false),
-                    Carpeta = table.Column<string>(type: "TEXT", nullable: true)
+                    Carpeta = table.Column<string>(type: "TEXT", nullable: true),
+                    BorradaUtc = table.Column<DateTime>(type: "TEXT", nullable: true)
                 },
                 constraints: table =>
                 {
@@ -101,6 +106,11 @@ namespace PapeleriaPos.Datos.Central.Migraciones
                 name: "IX_Avisos_FechaUtc",
                 table: "Avisos",
                 column: "FechaUtc");
+
+            migrationBuilder.CreateIndex(
+                name: "IX_Avisos_SucursalId_Motivo_ResueltoUtc",
+                table: "Avisos",
+                columns: new[] { "SucursalId", "Motivo", "ResueltoUtc" });
 
             migrationBuilder.CreateIndex(
                 name: "IX_Codigos_Huella",

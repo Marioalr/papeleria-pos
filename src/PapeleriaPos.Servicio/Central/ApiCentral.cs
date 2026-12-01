@@ -102,12 +102,30 @@ public static class ApiCentral
                         $"Falta la llave de la sucursal («Authorization: {ContratoDeSubida.EsquemaDeLaLlave} …») o no es la de ninguna.")
                     : Demasiadas(contexto);
             }
-            var cuerpo = await LeerAsync(contexto.Request, ContratoDeSubida.BytesComprimidosMaximos, contexto.RequestAborted);
-            if (cuerpo is null)
-                return Results.Json(new RespuestaDelLote(ResultadoDelLote.Rechazado, 0,
-                        $"El lote comprimido pasa de {ContratoDeSubida.BytesComprimidosMaximos / 1024 / 1024} MB: se manda en lotes más chicos."),
-                    ContratoDeSubida.Json, statusCode: StatusCodes.Status413PayloadTooLarge);
-            var recepcion = await receptor.RecibirAsync(sucursal, cuerpo, contexto.RequestAborted);
+            // De cada llave, un lote a la vez desde antes de leer el cuerpo: la tienda manda uno y espera. Otro a la par no ocupa memoria.
+            var enCurso = fallidas.EnCurso.GetOrAdd(sucursal, _ => new SemaphoreSlim(1, 1));
+            if (!await enCurso.WaitAsync(0))
+            {
+                contexto.Response.Headers.RetryAfter = "5";
+                return Error(StatusCodes.Status429TooManyRequests, "Ya hay un lote de esta sucursal a medias: se manda el siguiente al terminar.");
+            }
+            RecepcionDelLote recepcion;
+            try
+            {
+                if (!string.Equals(contexto.Request.Headers.ContentEncoding.ToString().Trim(), ContratoDeSubida.Compresion, StringComparison.OrdinalIgnoreCase))
+                    return Results.Json(new RespuestaDelLote(ResultadoDelLote.Rechazado, 0, "El lote va comprimido con gzip («Content-Encoding: gzip»)."),
+                        ContratoDeSubida.Json, statusCode: StatusCodes.Status400BadRequest);
+                var cuerpo = await LeerAsync(contexto.Request, ContratoDeSubida.BytesComprimidosMaximos, contexto.RequestAborted);
+                if (cuerpo is null)
+                    return Results.Json(new RespuestaDelLote(ResultadoDelLote.Rechazado, 0,
+                            $"El lote comprimido pasa de {ContratoDeSubida.BytesComprimidosMaximos / 1024 / 1024} MB: se manda en lotes más chicos."),
+                        ContratoDeSubida.Json, statusCode: StatusCodes.Status413PayloadTooLarge);
+                recepcion = await receptor.RecibirAsync(sucursal, cuerpo, contexto.RequestAborted);
+            }
+            finally
+            {
+                enCurso.Release();
+            }
             if (recepcion.ReintentarEn is { } despues)
                 contexto.Response.Headers.RetryAfter = ((int)despues.TotalSeconds).ToString(CultureInfo.InvariantCulture);
             return recepcion.Respuesta switch
@@ -155,8 +173,11 @@ public static class ApiCentral
     }
 }
 
-/// <summary>El tope de peticiones sin una llave que sirva, por dirección.</summary>
+/// <summary>El tope de peticiones sin una llave que sirva, por dirección; y qué sucursales tienen un lote a medias.</summary>
 public sealed class LlavesQueNoSirven(PartitionedRateLimiter<string> limitador)
 {
     public PartitionedRateLimiter<string> Limitador { get; } = limitador;
+
+    /// <summary>Un lote a la vez por sucursal, desde antes de leer su cuerpo.</summary>
+    public System.Collections.Concurrent.ConcurrentDictionary<Guid, SemaphoreSlim> EnCurso { get; } = new();
 }

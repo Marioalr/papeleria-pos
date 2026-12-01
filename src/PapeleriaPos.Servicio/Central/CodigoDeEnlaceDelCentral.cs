@@ -51,5 +51,5 @@ public static class CodigoDeEnlaceDelCentral
 
     /// <summary>Lo que dice la tienda si se le pide el verbo del central: no arranca el servicio en su lugar.</summary>
     public static string SinVerboEnLaTienda =>
-        $"«{EnlaceDeSucursales.Verbo}» y «{AvisosDelCentralEnLaConsola.Verbo}» son del servidor central («{ModoCentral.Clave}»: «{ModoCentral.Nombre}») y esta es la tienda. No se hizo nada.";
+        $"«{EnlaceDeSucursales.Verbo}», «{AvisosDelCentralEnLaConsola.Verbo}» y «{ApartadasEnLaConsola.Verbo}» son del servidor central («{ModoCentral.Clave}»: «{ModoCentral.Nombre}») y esta es la tienda. No se hizo nada.";
 }

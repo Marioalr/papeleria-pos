@@ -12,6 +12,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using PapeleriaPos.Datos.Central;
 using PapeleriaPos.Nucleo.Central;
+using Microsoft.EntityFrameworkCore;
 using PapeleriaPos.Pruebas.Datos;
 using PapeleriaPos.Servicio;
 using PapeleriaPos.Servicio.Central;
@@ -31,7 +32,9 @@ public sealed partial class CentralRecibeApiTests : IDisposable
     public void Dispose() => ArchivosDePrueba.BorrarCarpeta(_carpeta);
 
     /// <summary>El central de verdad, con todo lo que llega como si viniera de la misma máquina (127.0.0.1).</summary>
-    private FabricaDePrueba Central(params (string Clave, string Valor)[] ajustes) => new(b =>
+    private FabricaDePrueba Central(params (string Clave, string Valor)[] ajustes) => Central(null, ajustes);
+
+    private FabricaDePrueba Central(Action<IServiceCollection>? servicios, params (string Clave, string Valor)[] ajustes) => new(b =>
     {
         b.UseSetting(ModoCentral.Clave, "Central");
         b.UseSetting("Datos:Carpeta", _carpeta);
@@ -43,6 +46,7 @@ public sealed partial class CentralRecibeApiTests : IDisposable
             s.AddSingleton(new ReplicasDelCentral(_carpeta, migrarNueva: CentralDePrueba.CopiarPlantillaAsync));
             s.AddSingleton<ILoggerProvider>(_registro);
             s.AddSingleton<IStartupFilter>(new DesdeLaMismaMaquina());
+            servicios?.Invoke(s);
         });
     });
 
@@ -234,6 +238,98 @@ public sealed partial class CentralRecibeApiTests : IDisposable
         Assert.Equal("60", cuarta.Headers.RetryAfter?.ToString());
         // Desde esa dirección espera el minuto, aunque la siguiente traiga la buena.
         Assert.Equal(HttpStatusCode.TooManyRequests, (await MandarAsync(cliente, $"Bearer {llave}", cuerpo)).StatusCode);
+    }
+
+    [Fact]
+    public async Task Sin_gzip_no_entra()
+    {
+        await using var fabrica = Central();
+        using var cliente = fabrica.CreateClient();
+        var sucursal = Guid.NewGuid();
+        var llave = await LlaveAsync(cliente, await CodigoAsync(), sucursal);
+        var cuerpo = ContratoDeSubida.Comprimir(Lote(sucursal, Guid.NewGuid(), 0, 1, "Papelería"));
+
+        // Sin «Content-Encoding: gzip»: 400 sin leerlo.
+        var sinGzip = new HttpRequestMessage(HttpMethod.Post, ContratoDeSubida.RutaDeLotes) { Content = new ByteArrayContent(cuerpo) };
+        sinGzip.Headers.TryAddWithoutValidation("Authorization", $"Bearer {llave}");
+        var respuesta = await cliente.SendAsync(sinGzip);
+        Assert.Equal((HttpStatusCode.BadRequest, ResultadoDelLote.Rechazado), (respuesta.StatusCode, (await RespuestaAsync(respuesta)).Resultado));
+
+        // Con él, sí.
+        Assert.Equal(HttpStatusCode.OK, (await MandarAsync(cliente, llave, Lote(sucursal, Guid.NewGuid(), 0, 1, "Papelería"))).StatusCode);
+    }
+
+    [Fact]
+    public async Task Con_otro_lote_de_la_misma_llave_a_medias_contesta_429()
+    {
+        // El primero se queda a la mitad de aplicarse; el segundo, de la misma llave, no se lee: 429.
+        var soltar = new TaskCompletionSource();
+        var detenido = new TaskCompletionSource();
+        await using var fabrica = Central(servicios: s =>
+        {
+            s.RemoveAll<OpcionesDelReceptor>();
+            s.AddSingleton(new OpcionesDelReceptor
+            {
+                AlAplicarFila = _ =>
+                {
+                    detenido.TrySetResult();
+                    soltar.Task.Wait(TimeSpan.FromSeconds(30));
+                },
+            });
+        });
+        using var cliente = fabrica.CreateClient();
+        var sucursal = Guid.NewGuid();
+        var llave = await LlaveAsync(cliente, await CodigoAsync(), sucursal);
+        var epoca = Guid.NewGuid();
+
+        var primero = MandarAsync(cliente, llave, Lote(sucursal, epoca, 0, 1, "Primero"));
+        await detenido.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        var segundo = await MandarAsync(cliente, llave, Lote(sucursal, epoca, 1, 2, "Segundo"));
+        Assert.Equal(HttpStatusCode.TooManyRequests, segundo.StatusCode);
+        Assert.NotNull(segundo.Headers.RetryAfter);
+        soltar.SetResult();
+        Assert.Equal(HttpStatusCode.OK, (await primero).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await MandarAsync(cliente, llave, Lote(sucursal, epoca, 1, 2, "Segundo"))).StatusCode);
+    }
+
+    [Fact]
+    public async Task Las_replicas_apartadas_se_borran_solo_a_mano_y_con_confirmacion()
+    {
+        await using var central = await PapeleriaPos.Pruebas.Datos.CentralDePrueba.CrearAsync();
+        var sucursal = await central.SucursalAsync();
+        var (vieja, nueva) = (Guid.NewGuid(), Guid.NewGuid());
+        LoteDeSubida LoteDe(Guid epoca, long desde) => new(ContratoDeSubida.Protocolo, sucursal, epoca, CentralDePrueba.Estructura, desde, desde + 1,
+            [new TablaDelLote("Departamentos", ["Id", "Nombre"], [[ValorDeFila.Texto(Guid.NewGuid().ToString().ToUpperInvariant()), ValorDeFila.Texto("D")]])], []);
+        await central.RecibirAsync(sucursal, LoteDe(vieja, 0));
+        central.Reloj.Avanzar(ReceptorDeLotes.EntreEpocas);
+        await central.RecibirAsync(sucursal, LoteDe(nueva, 0));
+        var configuracion = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["Datos:Carpeta"] = central.Carpeta }).Build();
+        async Task<(int Codigo, string Salida)> CorrerAsync(string confirmacion, params string[] argumentos)
+        {
+            var (salida, errores) = (new StringWriter(), new StringWriter());
+            var codigo = await ApartadasEnLaConsola.CorrerAsync(configuracion, argumentos, new StringReader(confirmacion), salida, errores);
+            return (codigo, salida + errores.ToString());
+        }
+
+        var lista = await CorrerAsync("");
+        Assert.Equal(0, lista.Codigo);
+        Assert.Contains(vieja.ToString("D"), lista.Salida, StringComparison.Ordinal);
+        // Sin confirmar bien, nada.
+        Assert.Equal(1, (await CorrerAsync("otra cosa", ApartadasEnLaConsola.OpcionBorrar, sucursal.ToString(), vieja.ToString("D"))).Codigo);
+        Assert.Equal(1, central.Replicas.Apartadas(sucursal));
+        Assert.Equal(1, (await CorrerAsync("..", ApartadasEnLaConsola.OpcionBorrar, sucursal.ToString(), "..")).Codigo);
+
+        Assert.Equal(0, (await CorrerAsync(vieja.ToString("D"), ApartadasEnLaConsola.OpcionBorrar, sucursal.ToString(), vieja.ToString("D"))).Codigo);
+
+        Assert.Equal(0, central.Replicas.Apartadas(sucursal));
+        await using (var db = central.Base())
+        {
+            var epoca = await db.EpocasApartadas.SingleAsync();
+            Assert.Equal((vieja, (string?)null), (epoca.Epoca, epoca.Carpeta));
+            Assert.NotNull(epoca.BorradaUtc);
+        }
+        // Un lote tarde de esa época se sigue rechazando.
+        Assert.Equal(422, (await central.RecibirAsync(sucursal, LoteDe(vieja, 1))).Http);
     }
 
     [Fact]

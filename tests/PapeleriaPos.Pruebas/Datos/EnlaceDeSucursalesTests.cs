@@ -61,6 +61,16 @@ public sealed class EnlaceDeSucursalesTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task El_nombre_de_la_sucursal_va_en_una_linea_y_con_limite()
+    {
+        var (codigo, _) = await _enlace.GenerarCodigoAsync();
+        Assert.IsType<ResultadoDelEnlace.Invalido>(await _enlace.EnlazarAsync(codigo, Guid.NewGuid(), "Matriz\nAviso falso"));
+        Assert.IsType<ResultadoDelEnlace.Invalido>(await _enlace.EnlazarAsync(codigo, Guid.NewGuid(), new string('M', 101)));
+        // El código no se gastó.
+        Assert.IsType<ResultadoDelEnlace.Enlazada>(await _enlace.EnlazarAsync(codigo, Guid.NewGuid(), new string('M', 100)));
+    }
+
+    [Fact]
     public async Task Un_codigo_vencido_no_sirve()
     {
         var (codigo, _) = await _enlace.GenerarCodigoAsync();

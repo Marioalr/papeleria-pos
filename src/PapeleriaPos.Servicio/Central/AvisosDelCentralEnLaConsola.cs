@@ -34,10 +34,12 @@ public static class AvisosDelCentralEnLaConsola
             if (s.EsperaDesdeUtc is { } desde)
                 await salida.WriteLineAsync($"  Espera a que se actualice el central desde {Hora(desde)} ({s.EsperaLote}): {s.EsperaMotivo}");
         }
-        var avisos = await db.Avisos.OrderByDescending(a => a.FechaUtc).ThenByDescending(a => a.Id).Take(Cuantos).ToListAsync();
+        var avisos = await db.Avisos.OrderByDescending(a => a.UltimaUtc).ThenByDescending(a => a.Id).Take(Cuantos).ToListAsync();
         await salida.WriteLineAsync(avisos.Count == 0 ? "Sin avisos." : $"Avisos (los {Cuantos} más nuevos, en hora del centro de México):");
         foreach (var a in avisos)
-            await salida.WriteLineAsync($"- {Hora(a.FechaUtc)}: {a.Texto}");
+            await salida.WriteLineAsync($"- {Hora(a.FechaUtc)}"
+                + (a.Veces > 1 ? $" (y {a.Veces - 1} veces más, la última {Hora(a.UltimaUtc)})" : "")
+                + (a.ResueltoUtc is { } resuelto ? $" [ya no pasa desde {Hora(resuelto)}]" : "") + $": {a.Texto}");
         return 0;
     }
 }

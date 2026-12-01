@@ -37,6 +37,7 @@ public sealed class ReplicasDelCentral
     private readonly TimeProvider _reloj;
     private readonly Func<string, CancellationToken, Task> _migrarNueva;
     private readonly ConcurrentDictionary<string, bool> _revisadas = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, string> _danadas = new(StringComparer.Ordinal);
     private readonly SemaphoreSlim _plantilla = new(1, 1);
 
     /// <param name="carpeta">La carpeta de datos del central.</param>
@@ -98,24 +99,46 @@ public sealed class ReplicasDelCentral
 
     /// <summary>
     /// Al arrancar el central, antes de atender: pone al día cada réplica vigente (<see cref="PrepararAsync"/>). Las apartadas no se tocan.
-    /// Devuelve cuántas revisó.
+    /// Una que no se puede no detiene a las demás: si no es SQLite, se aparta (la sucursal vuelve a subir); si está dañada, se queda y su
+    /// sucursal recibe 503 (<see cref="ReplicaDanada"/>) hasta que alguien la revise. Devuelve lo que no se pudo, por sucursal, en palabras.
     /// </summary>
-    public async Task<int> PrepararLasQueHayAsync(CancellationToken ct = default)
+    public async Task<IReadOnlyList<(Guid Sucursal, string Problema)>> PrepararLasQueHayAsync(CancellationToken ct = default)
     {
+        var problemas = new List<(Guid, string)>();
         var sucursales = Path.Combine(_carpeta, CarpetaSucursales);
         if (!Directory.Exists(sucursales))
-            return 0;
-        var cuantas = 0;
+            return problemas;
         foreach (var carpeta in Directory.GetDirectories(sucursales))
         {
             var ruta = Path.Combine(carpeta, Archivo);
-            if (!File.Exists(ruta))
+            if (!File.Exists(ruta) || !Guid.TryParse(Path.GetFileName(carpeta), out var sucursal))
                 continue;
-            await PrepararAsync(ruta, ct);
-            _revisadas[ruta] = true;
-            cuantas++;
+            if (!EsSqlite(ruta))
+            {
+                var apartada = Apartar(sucursal, Guid.Empty);
+                problemas.Add((sucursal, $"Su réplica no era una base de SQLite: se apartó en {apartada}. La sucursal vuelve a subir todo."));
+                continue;
+            }
+            try
+            {
+                await PrepararAsync(ruta, ct);
+                _revisadas[ruta] = true;
+            }
+            catch (Exception ex) when (ex is SqliteException or IOException or InvalidOperationException)
+            {
+                _danadas[ruta] = ex.Message;
+                problemas.Add((sucursal, $"Su réplica ({ruta}) no se pudo poner al día: {ex.Message} Sus lotes reciben 503 hasta que se revise."));
+            }
         }
-        return cuantas;
+        return problemas;
+    }
+
+    /// <summary>Si el archivo empieza como una base de SQLite («SQLite format 3»). Uno vacío o de otra cosa, no.</summary>
+    public static bool EsSqlite(string ruta)
+    {
+        Span<byte> cabecera = stackalloc byte[16];
+        using var archivo = File.OpenRead(ruta);
+        return archivo.ReadAtLeast(cabecera, 16, throwOnEndOfStream: false) == 16 && cabecera.SequenceEqual("SQLite format 3\0"u8);
     }
 
     /// <summary>
@@ -207,6 +230,9 @@ public sealed class ReplicasDelCentral
         var ruta = RutaDe(sucursal);
         if (!File.Exists(ruta))
             return null;
+        // Un archivo que no es SQLite no es una réplica: se aparta como cualquier otra.
+        if (!EsSqlite(ruta))
+            return Guid.Empty;
         await using var conexion = await AbrirAsync(sucursal, ct);
         await using var comando = conexion.CreateCommand();
         comando.CommandText = $"SELECT \"Epoca\" FROM \"{TablaRecibido}\" WHERE \"Id\" = 1";
@@ -245,7 +271,33 @@ public sealed class ReplicasDelCentral
             if (File.Exists(ruta + compania))
                 File.Move(ruta + compania, Path.Combine(destino, Archivo + compania));
         _revisadas.TryRemove(ruta, out _);
+        _danadas.TryRemove(ruta, out _);
         return Path.GetRelativePath(_carpeta, destino);
+    }
+
+    /// <summary>Las réplicas apartadas de una sucursal: su carpeta (relativa a la carpeta de datos), cuándo se apartó y cuánto pesa.</summary>
+    public IReadOnlyList<(string Carpeta, DateTime ApartadaUtc, long Bytes)> ListarApartadas(Guid sucursal)
+    {
+        var apartadas = Path.Combine(CarpetaDe(sucursal), CarpetaApartadas);
+        if (!Directory.Exists(apartadas))
+            return [];
+        return Directory.GetDirectories(apartadas).Select(d => (Path.GetRelativePath(_carpeta, d), Directory.GetCreationTimeUtc(d),
+                Directory.EnumerateFiles(d).Sum(f => new FileInfo(f).Length)))
+            .OrderBy(a => a.Item2).ToList();
+    }
+
+    /// <summary>
+    /// Borra la carpeta de una réplica apartada (a mano, con <c>central-apartadas --borrar</c>; nunca sola). Solo una que esté dentro de
+    /// <c>apartadas</c> de esa sucursal. Devuelve si había algo que borrar.
+    /// </summary>
+    public bool BorrarApartada(Guid sucursal, string nombre)
+    {
+        var apartadas = Path.GetFullPath(Path.Combine(CarpetaDe(sucursal), CarpetaApartadas));
+        var carpeta = Path.GetFullPath(Path.Combine(apartadas, nombre));
+        if (Path.GetDirectoryName(carpeta) != apartadas || !Directory.Exists(carpeta))
+            return false;
+        Directory.Delete(carpeta, recursive: true);
+        return true;
     }
 
     /// <summary>
@@ -255,9 +307,19 @@ public sealed class ReplicasDelCentral
     public async Task<SqliteConnection> AbrirAsync(Guid sucursal, CancellationToken ct)
     {
         var ruta = RutaDe(sucursal);
+        if (_danadas.TryGetValue(ruta, out var problema))
+            throw new ReplicaDanada(sucursal, problema);
         if (!_revisadas.ContainsKey(ruta))
         {
-            await PrepararAsync(ruta, ct);
+            try
+            {
+                await PrepararAsync(ruta, ct);
+            }
+            catch (Exception ex) when (ex is SqliteException or IOException or InvalidOperationException)
+            {
+                _danadas[ruta] = ex.Message;
+                throw new ReplicaDanada(sucursal, ex.Message);
+            }
             _revisadas[ruta] = true;
         }
         var abierta = new SqliteConnection(Cadena(ruta));
@@ -280,6 +342,13 @@ public sealed class ReplicasDelCentral
             if (File.Exists(ruta + compania))
                 File.Delete(ruta + compania);
     }
+}
+
+/// <summary>Una réplica que no se pudo poner al día (dañada): su sucursal recibe 503 hasta que alguien la revise; las demás siguen.</summary>
+public sealed class ReplicaDanada(Guid sucursal, string problema)
+    : Exception($"La réplica de la sucursal {sucursal} está dañada: {problema}")
+{
+    public Guid Sucursal { get; } = sucursal;
 }
 
 /// <summary>

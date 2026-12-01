@@ -1,6 +1,7 @@
 using System.Net;
 using System.Reflection;
 using Microsoft.AspNetCore.Http;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using PapeleriaPos.Datos.Central;
 using PapeleriaPos.Nucleo.Central;
@@ -88,8 +89,11 @@ public static class ModoCentral
         CentralDbContext.PrepararAsync(carpeta).GetAwaiter().GetResult();
 
         // Las réplicas que ya hay, al día antes de atender (el central se actualiza antes que las tiendas): sin cancelarse a la mitad.
+        // Una dañada no detiene a las demás: queda como aviso para el dueño y su sucursal recibe 503 mientras tanto.
         var replicas = new ReplicasDelCentral(carpeta);
-        replicas.PrepararLasQueHayAsync().GetAwaiter().GetResult();
+        var problemas = replicas.PrepararLasQueHayAsync().GetAwaiter().GetResult();
+        if (problemas.Count > 0)
+            AvisarAlArrancarAsync(carpeta, problemas).GetAwaiter().GetResult();
 
         builder.Services.TryAddSingleton(TimeProvider.System);
         builder.Services.TryAddSingleton(replicas);
@@ -101,10 +105,35 @@ public static class ModoCentral
 
         var app = builder.Build();
         app.Logger.LogInformation("Papelería POS {Version} en modo central, escuchando en {Urls}; datos en {Carpeta}.", Version, urls, carpeta);
+        foreach (var (sucursal, problema) in problemas)
+            app.Logger.LogWarning("Réplica de la sucursal {Sucursal}: {Problema}", sucursal, problema);
         app.UseRateLimiter();
         app.MapGet("/api/central/estado", () => new EstadoDelCentral(Nombre, Version));
         ApiCentral.Mapear(app);
         return app;
+    }
+
+    /// <summary>Lo que no se pudo con las réplicas al arrancar, como aviso para el dueño (uno por sucursal mientras dure).</summary>
+    private static async Task AvisarAlArrancarAsync(string carpeta, IReadOnlyList<(Guid Sucursal, string Problema)> problemas)
+    {
+        await using var db = new CentralDbContext(CentralDbContext.Opciones(carpeta));
+        var ahora = DateTime.UtcNow;
+        foreach (var (sucursal, problema) in problemas)
+        {
+            if (await db.Avisos.FirstOrDefaultAsync(a => a.SucursalId == sucursal && a.Motivo == MotivosDeAviso.ReplicaDanada && a.ResueltoUtc == null)
+                is { } vigente)
+            {
+                vigente.Veces++;
+                vigente.UltimaUtc = ahora;
+                vigente.Texto = problema;
+            }
+            else
+                db.Avisos.Add(new AvisoDelCentral
+                {
+                    SucursalId = sucursal, FechaUtc = ahora, UltimaUtc = ahora, Texto = problema, Motivo = MotivosDeAviso.ReplicaDanada,
+                });
+        }
+        await db.SaveChangesAsync();
     }
 
     /// <summary>

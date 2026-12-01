@@ -114,7 +114,7 @@ public static class AplicadorDeLotes
 
     /// <summary>
     /// Aplica el plan en la transacción que se le da (la misma donde va «hasta dónde voy»). Devuelve las filas que se quitaron por chocar
-    /// en un valor único con una del lote. <paramref name="alAplicarFila"/> es para las pruebas (un corte a la mitad): se llama después de
+    /// en un valor único con una del lote y que, al terminar el lote, no están (el lote no las volvió a poner). <paramref name="alAplicarFila"/> es para las pruebas (un corte a la mitad): se llama después de
     /// cada borrado y cada fila, con cuántas lleva.
     /// </summary>
     public static async Task<IReadOnlyList<FilaQuitada>> AplicarAsync(SqliteConnection conexion, SqliteTransaction transaccion, PlanDelLote plan,
@@ -165,7 +165,7 @@ public static class AplicadorDeLotes
                 {
                     // La sentencia que falla se deshace sola; la transacción sigue. Se quita la que choca y se pone otra vez.
                     var antes = quitadas.Count;
-                    await QuitarLasQueChocanAsync(conexion, transaccion, tabla, posiciones, fila, quitadas, ct);
+                    await QuitarLasQueChocanAsync(conexion, transaccion, tabla, posiciones, fila, ex.Message, quitadas, ct);
                     if (quitadas.Count == antes)
                         throw;
                     await poner.ExecuteNonQueryAsync(ct);
@@ -173,29 +173,52 @@ public static class AplicadorDeLotes
                 alAplicarFila?.Invoke(++aplicadas);
             }
         }
-        return quitadas;
+        // Una quitada que el mismo lote volvió a poner (con otro valor, más adelante) no se perdió: solo cuentan las que no están al final.
+        var faltan = new List<FilaQuitada>();
+        var vistas = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var quitada in quitadas)
+        {
+            if (!vistas.Add(quitada.Tabla + "\n" + System.Text.Json.JsonSerializer.Serialize(quitada.Llave, ContratoDeSubida.Json)))
+                continue;
+            var tabla = Tablas.Value[quitada.Tabla];
+            await using var existe = conexion.CreateCommand();
+            existe.Transaction = transaccion;
+            existe.CommandText = $"SELECT count(*) FROM \"{tabla.Nombre}\" WHERE " + string.Join(" AND ", tabla.Llave.Select((c, i) => $"\"{c}\" = $k{i}"));
+            for (var i = 0; i < quitada.Llave.Count; i++)
+                existe.Parameters.AddWithValue($"$k{i}", quitada.Llave[i].ParaSqlite);
+            if ((long)(await existe.ExecuteScalarAsync(ct))! == 0)
+                faltan.Add(quitada);
+        }
+        return faltan;
     }
 
     /// <summary>
-    /// Quita las filas que tienen, en un índice único, los mismos valores que <paramref name="fila"/> (con el filtro del índice, si tiene).
-    /// Solo mira los índices cuyas columnas vienen en el lote: los de columnas que no suben se quedan con nulo (una prueba lo exige).
+    /// Quita las filas que chocan con <paramref name="fila"/> en un índice único: el que dice SQLite que chocó (si se puede leer de su
+    /// mensaje) o, si no, cualquiera. Solo por un índice cuyas columnas vienen en el lote (los de columnas que no suben se quedan con nulo:
+    /// una prueba lo exige) y, si el índice tiene filtro, solo si la fila que llega lo cumple: una fila que el índice no cubre no choca
+    /// con nadie (un permiso de un usuario no quita al permiso por omisión de la misma acción).
     /// </summary>
     private static async Task QuitarLasQueChocanAsync(SqliteConnection conexion, SqliteTransaction transaccion, TablaDeLaReplica tabla,
-        IReadOnlyList<(string Columna, int Posicion)> posiciones, IReadOnlyList<ValorDeFila> fila, List<FilaQuitada> quitadas, CancellationToken ct)
+        IReadOnlyList<(string Columna, int Posicion)> posiciones, IReadOnlyList<ValorDeFila> fila, string mensaje, List<FilaQuitada> quitadas,
+        CancellationToken ct)
     {
+        ValorDeFila Valor(string columna) => fila[posiciones.First(p => p.Columna == columna).Posicion];
         bool Viene(string columna) => posiciones.Any(p => p.Columna == columna);
-        foreach (var unico in tabla.Unicos.Where(u => u.Columnas.All(Viene)))
+        var queChoco = IndiceQueChoco(tabla, mensaje);
+        foreach (var unico in tabla.Unicos.Where(u => u.Columnas.All(Viene) && (queChoco is null || ReferenceEquals(u, queChoco))))
         {
+            if (unico.Filtro is { } filtro && !await CumpleElFiltroAsync(conexion, transaccion, tabla, posiciones, fila, filtro, ct))
+                continue;
             await using var buscar = conexion.CreateCommand();
             buscar.Transaction = transaccion;
             buscar.CommandText = $"SELECT {string.Join(", ", tabla.Llave.Select(c => $"\"{c}\""))} FROM \"{tabla.Nombre}\" WHERE "
                 + string.Join(" AND ", unico.Columnas.Select((c, i) => $"\"{c}\" = $u{i}"))
                 + " AND NOT (" + string.Join(" AND ", tabla.Llave.Select((c, i) => $"\"{c}\" = $k{i}")) + ")"
-                + (unico.Filtro is { } filtro ? $" AND ({filtro})" : "");
+                + (unico.Filtro is { } suyo ? $" AND ({suyo})" : "");
             for (var i = 0; i < unico.Columnas.Count; i++)
-                buscar.Parameters.AddWithValue($"$u{i}", fila[posiciones.First(p => p.Columna == unico.Columnas[i]).Posicion].ParaSqlite);
+                buscar.Parameters.AddWithValue($"$u{i}", Valor(unico.Columnas[i]).ParaSqlite);
             for (var i = 0; i < tabla.Llave.Count; i++)
-                buscar.Parameters.AddWithValue($"$k{i}", fila[posiciones.First(p => p.Columna == tabla.Llave[i]).Posicion].ParaSqlite);
+                buscar.Parameters.AddWithValue($"$k{i}", Valor(tabla.Llave[i]).ParaSqlite);
             var llaves = new List<IReadOnlyList<ValorDeFila>>();
             await using (var lector = await buscar.ExecuteReaderAsync(ct))
                 while (await lector.ReadAsync(ct))
@@ -211,6 +234,41 @@ public static class AplicadorDeLotes
                 quitadas.Add(new FilaQuitada(tabla.Nombre, llave, unico.Columnas));
             }
         }
+    }
+
+    /// <summary>
+    /// El índice que chocó, según el mensaje de SQLite («UNIQUE constraint failed: Tabla.ColA, Tabla.ColB»), o nada si no se puede saber
+    /// (otro mensaje, o dos índices con las mismas columnas).
+    /// </summary>
+    private static IndiceUnico? IndiceQueChoco(TablaDeLaReplica tabla, string mensaje)
+    {
+        const string Prefijo = "UNIQUE constraint failed: ";
+        var inicio = mensaje.IndexOf(Prefijo, StringComparison.Ordinal);
+        if (inicio < 0)
+            return null;
+        var columnas = mensaje[(inicio + Prefijo.Length)..].Split(',', StringSplitOptions.TrimEntries)
+            .Select(c => c.StartsWith(tabla.Nombre + ".", StringComparison.Ordinal) ? c[(tabla.Nombre.Length + 1)..] : c.TrimEnd('\'', '.'))
+            .ToHashSet(StringComparer.Ordinal);
+        var candidatos = tabla.Unicos.Where(u => u.Columnas.ToHashSet(StringComparer.Ordinal).SetEquals(columnas)).ToList();
+        return candidatos.Count == 1 ? candidatos[0] : null;
+    }
+
+    /// <summary>
+    /// Si la fila que llega cumple el filtro de un índice (<c>"UsuarioId" IS NULL</c>): se evalúa sobre sus propios valores. Si el filtro
+    /// nombra una columna que no viene en el lote, no se sabe: se toma como que no lo cumple (no se quita nada por él).
+    /// </summary>
+    private static async Task<bool> CumpleElFiltroAsync(SqliteConnection conexion, SqliteTransaction transaccion, TablaDeLaReplica tabla,
+        IReadOnlyList<(string Columna, int Posicion)> posiciones, IReadOnlyList<ValorDeFila> fila, string filtro, CancellationToken ct)
+    {
+        if (tabla.Tipos.Keys.Any(c => filtro.Contains($"\"{c}\"", StringComparison.Ordinal) && !posiciones.Any(p => p.Columna == c)))
+            return false;
+        await using var evaluar = conexion.CreateCommand();
+        evaluar.Transaction = transaccion;
+        evaluar.CommandText = "SELECT count(*) FROM (SELECT "
+            + string.Join(", ", posiciones.Select((p, i) => $"$f{i} AS \"{p.Columna}\"")) + $") WHERE ({filtro})";
+        for (var i = 0; i < posiciones.Count; i++)
+            evaluar.Parameters.AddWithValue($"$f{i}", fila[posiciones[i].Posicion].ParaSqlite);
+        return (long)(await evaluar.ExecuteScalarAsync(ct))! > 0;
     }
 
     /// <summary>Lo que hace falta saber de una tabla del modelo para escribirle sin EF.</summary>

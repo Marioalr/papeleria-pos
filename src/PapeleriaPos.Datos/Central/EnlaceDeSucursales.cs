@@ -59,6 +59,9 @@ public sealed class EnlaceDeSucursales(string carpeta, TimeProvider reloj)
     {
         if (sucursal == Guid.Empty || string.IsNullOrWhiteSpace(nombre))
             return new ResultadoDelEnlace.Invalido("Faltan la sucursal o su nombre.");
+        if (nombre.Length > Nucleo.Central.ContratoDeSubida.NombreDeSucursalMaximo || nombre.Any(char.IsControl))
+            return new ResultadoDelEnlace.Invalido(
+                $"El nombre de la sucursal va en una línea, de hasta {Nucleo.Central.ContratoDeSubida.NombreDeSucursalMaximo} caracteres.");
         await UnoALaVez.WaitAsync(ct);
         try
         {

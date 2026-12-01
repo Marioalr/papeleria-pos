@@ -306,10 +306,16 @@ public sealed class CentralRecibeTests
         }
         Assert.Equal(ReceptorDeLotes.ApartadasMaximas, central.Replicas.Apartadas(sucursal));
 
-        // Con el tope, la siguiente no aparta otra: espera a que el dueño borre alguna, y lo avisa.
+        // Con el tope, la siguiente no aparta otra: espera a que el dueño borre alguna, y lo avisa. Cada reintento actualiza ese mismo
+        // aviso, no escribe otro.
         central.Reloj.Avanzar(ReceptorDeLotes.EntreEpocas);
         var conTope = await EpocaNuevaAsync("Con tope");
         Assert.Equal(503, conTope.Http);
+        for (var reintento = 0; reintento < 3; reintento++)
+        {
+            central.Reloj.Avanzar(TimeSpan.FromMinutes(5));
+            Assert.Equal(503, (await EpocaNuevaAsync("Reintento")).Http);
+        }
         Assert.Equal(ReceptorDeLotes.ApartadasMaximas, central.Replicas.Apartadas(sucursal));
         Assert.Equal($"Época {ReceptorDeLotes.ApartadasMaximas}", await central.LeerAsync(sucursal, "SELECT \"Nombre\" FROM \"Departamentos\""));
         await using (var db = central.Base())
@@ -318,11 +324,16 @@ public sealed class CentralRecibeTests
             Assert.Equal(ReceptorDeLotes.ApartadasMaximas, avisos.Count(a => a.Contains("empezó una época nueva", StringComparison.Ordinal)));
             Assert.Single(avisos, a => a.Contains("Quedan 100 MB libres", StringComparison.Ordinal));
             Assert.Single(avisos, a => a.Contains($"ya tiene {ReceptorDeLotes.ApartadasMaximas} réplicas apartadas", StringComparison.Ordinal));
+            var tope = await db.Avisos.SingleAsync(a => a.Motivo == MotivosDeAviso.TopeDeApartadas);
+            Assert.Equal((4, central.Reloj.AhoraUtc, (DateTime?)null), (tope.Veces, tope.UltimaUtc, tope.ResueltoUtc));
         }
 
         // Borrada una a mano, sigue.
         Directory.Delete(Directory.GetDirectories(Path.Combine(central.Replicas.CarpetaDe(sucursal), ReplicasDelCentral.CarpetaApartadas))[0], recursive: true);
         Assert.Equal(ResultadoDelLote.Aceptado, Respuesta(await EpocaNuevaAsync("Después de borrar")).Resultado);
+        // Ya no pasa: el aviso queda resuelto.
+        await using (var db = central.Base())
+            Assert.NotNull((await db.Avisos.SingleAsync(a => a.Motivo == MotivosDeAviso.TopeDeApartadas)).ResueltoUtc);
     }
 
     [Fact]
@@ -733,7 +744,7 @@ public sealed class CentralRecibeTests
         // Ya pedido detenerse antes de empezar, no empieza.
         await Assert.ThrowsAsync<OperationCanceledException>(() => ReplicasDelCentral.PrepararAsync(ruta, detener.Token));
         // Y al arrancar el central se ponen al día todas las que hay.
-        Assert.Equal(1, await new ReplicasDelCentral(central.Carpeta).PrepararLasQueHayAsync());
+        Assert.Empty(await new ReplicasDelCentral(central.Carpeta).PrepararLasQueHayAsync());
     }
 
     [Fact]
@@ -755,6 +766,165 @@ public sealed class CentralRecibeTests
             Assert.Equal(Carpeta, File.GetUnixFileMode(carpeta));
         foreach (var archivo in new[] { Path.Combine(central.Carpeta, CentralDbContext.Archivo), central.Replicas.RutaDe(sucursal) })
             Assert.Equal(Base, File.GetUnixFileMode(archivo));
+    }
+
+    // La acción es un enum: se guarda como texto.
+    private static TablaDelLote Permisos(params (Guid Id, Guid? Usuario, string Accion)[] permisos) => new("PermisosUsuario", ["Id", "UsuarioId", "Accion"],
+        [.. permisos.Select(p => (IReadOnlyList<ValorDeFila>)[ValorDeFila.Texto(Id(p.Id)), p.Usuario is { } u ? ValorDeFila.Texto(Id(u)) : ValorDeFila.Nulo,
+            ValorDeFila.Texto(p.Accion)])]);
+
+    [Fact]
+    public async Task Un_choque_quita_solo_por_el_indice_que_choco_y_si_la_fila_que_llega_cumple_su_filtro()
+    {
+        // PermisosUsuario: único (UsuarioId, Accion), y único (Accion) solo para los de defecto (UsuarioId nulo).
+        await using var central = await CentralDePrueba.CrearAsync();
+        var sucursal = await central.SucursalAsync();
+        var (epoca, usuario, defecto, delUsuario) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        await central.RecibirAsync(sucursal, Lote(sucursal, epoca, 0, 2, [Permisos((defecto, null, "Descuento"), (delUsuario, usuario, "Descuento"))]));
+
+        // El permiso del usuario para la acción llega con otro Id (la tienda lo borró y lo volvió a crear): choca en (UsuarioId, Accion)
+        // con el de antes, y solo ese se quita; el de defecto de la acción no lo cubre ese choque y se queda.
+        var otro = Guid.NewGuid();
+        Assert.Equal(ResultadoDelLote.Aceptado, Respuesta(await central.RecibirAsync(sucursal, Lote(sucursal, epoca, 2, 3, [Permisos((otro, usuario, "Descuento"))]))).Resultado);
+        Assert.Equal(1L, await central.LeerAsync(sucursal, $"SELECT count(*) FROM \"PermisosUsuario\" WHERE \"Id\" = '{Id(defecto)}'"));
+        Assert.Equal(0L, await central.LeerAsync(sucursal, $"SELECT count(*) FROM \"PermisosUsuario\" WHERE \"Id\" = '{Id(delUsuario)}'"));
+
+        // Un de defecto nuevo para la acción sí cumple el filtro: quita al de defecto de antes, y no al del usuario.
+        var otroDefecto = Guid.NewGuid();
+        Assert.Equal(ResultadoDelLote.Aceptado, Respuesta(await central.RecibirAsync(sucursal, Lote(sucursal, epoca, 3, 4, [Permisos((otroDefecto, null, "Descuento"))]))).Resultado);
+        Assert.Equal(0L, await central.LeerAsync(sucursal, $"SELECT count(*) FROM \"PermisosUsuario\" WHERE \"Id\" = '{Id(defecto)}'"));
+        Assert.Equal(1L, await central.LeerAsync(sucursal, $"SELECT count(*) FROM \"PermisosUsuario\" WHERE \"Id\" = '{Id(otro)}'"));
+        await using var db = central.Base();
+        Assert.Equal([Id(delUsuario), Id(defecto)], (await db.FilasQuitadas.OrderBy(f => f.Id).ToListAsync()).Select(f => System.Text.Json.JsonSerializer.Deserialize<string[]>(f.Llave)![0]));
+    }
+
+    [Fact]
+    public async Task Una_fila_quitada_que_el_lote_trae_antes_de_quien_la_quita_queda_registrada()
+    {
+        // B con el código y después A con el mismo: B está en el lote, pero al final no existe. Lo que cuenta es si está al final.
+        await using var central = await CentralDePrueba.CrearAsync();
+        var sucursal = await central.SucursalAsync();
+        var (b, a) = (Guid.NewGuid(), Guid.NewGuid());
+        const string Codigo = "7501111111111";
+        var recepcion = await central.RecibirAsync(sucursal, Lote(sucursal, Guid.NewGuid(), 0, 2,
+        [
+            new TablaDelLote("CodigosBarras", ["Id", "Codigo", "PresentacionId"],
+            [
+                [ValorDeFila.Texto(Id(b)), ValorDeFila.Texto(Codigo), ValorDeFila.Texto(Id(Guid.NewGuid()))],
+                [ValorDeFila.Texto(Id(a)), ValorDeFila.Texto(Codigo), ValorDeFila.Texto(Id(Guid.NewGuid()))],
+            ]),
+        ]));
+
+        Assert.Equal(ResultadoDelLote.Aceptado, Respuesta(recepcion).Resultado);
+        Assert.Equal(Id(a), await central.LeerAsync(sucursal, "SELECT \"Id\" FROM \"CodigosBarras\""));
+        await using var db = central.Base();
+        Assert.Equal($"[\"{Id(b)}\"]", (await db.FilasQuitadas.SingleAsync()).Llave);
+    }
+
+    [Fact]
+    public async Task Lo_que_sigue_al_confirmar_no_se_cancela_aunque_se_corte_la_peticion()
+    {
+        using var corte = new CancellationTokenSource();
+        await using var central = await CentralDePrueba.CrearAsync(new OpcionesDelReceptor { AlConfirmar = corte.Cancel });
+        var sucursal = await central.SucursalAsync();
+        var (epoca, viejo, nuevo) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        TablaDelLote Codigo(Guid id) => new("CodigosBarras", ["Id", "Codigo", "PresentacionId"],
+            [[ValorDeFila.Texto(Id(id)), ValorDeFila.Texto("7502222222222"), ValorDeFila.Texto(Id(Guid.NewGuid()))]]);
+        await central.ReceptorCon(null).RecibirAsync(sucursal, ContratoDeSubida.Comprimir(Lote(sucursal, epoca, 0, 1, [Codigo(viejo)])));
+        // Esperando a que se actualice el central (una tabla que no conoce).
+        await central.ReceptorCon(null).RecibirAsync(sucursal, ContratoDeSubida.Comprimir(Lote(sucursal, epoca, 1, 2,
+            [new TablaDelLote("TablaDelFuturo", ["Id"], [[ValorDeFila.Entero(1)]])])));
+
+        var recepcion = await central.Receptor.RecibirAsync(sucursal, ContratoDeSubida.Comprimir(Lote(sucursal, epoca, 1, 2, [Codigo(nuevo)])), corte.Token);
+
+        Assert.Equal(new RespuestaDelLote(ResultadoDelLote.Aceptado, 2), Respuesta(recepcion));
+        Assert.True(corte.IsCancellationRequested);
+        await using var db = central.Base();
+        Assert.Single(await db.FilasQuitadas.ToListAsync());
+        Assert.Null((await db.Sucursales.SingleAsync()).EsperaDesdeUtc);
+    }
+
+    [Fact]
+    public async Task Una_tienda_entre_la_minima_y_la_de_hoy_sube_sin_las_columnas_nuevas()
+    {
+        await using var central = await CentralDePrueba.CrearAsync();
+        var sucursal = await central.SucursalAsync();
+        var trabajo = Guid.NewGuid();
+        Assert.NotEqual(ContratoDeSubida.EstructuraMinima, CentralDePrueba.Estructura);
+
+        // Con la estructura mínima no existía DiaDelNumero: la fila llega sin ella y queda nula.
+        var recepcion = await central.RecibirAsync(sucursal, Lote(sucursal, Guid.NewGuid(), 0, 1,
+            [new TablaDelLote("TrabajosImpresion", ["Id", "Hojas", "NumeroDelDia"], [[ValorDeFila.Texto(Id(trabajo)), ValorDeFila.Entero(3), ValorDeFila.Entero(12)]])],
+            estructura: ContratoDeSubida.EstructuraMinima));
+
+        Assert.Equal(ResultadoDelLote.Aceptado, Respuesta(recepcion).Resultado);
+        Assert.Equal(12L, await central.LeerAsync(sucursal, "SELECT \"NumeroDelDia\" FROM \"TrabajosImpresion\""));
+        Assert.Equal(DBNull.Value, await central.LeerAsync(sucursal, "SELECT \"DiaDelNumero\" FROM \"TrabajosImpresion\""));
+    }
+
+    [Fact]
+    public async Task Una_replica_danada_o_que_no_es_SQLite_al_arrancar_no_detiene_a_las_demas()
+    {
+        await using var central = await CentralDePrueba.CrearAsync();
+        var (sana, danada, noEsSqlite) = (await central.SucursalAsync(), await central.SucursalAsync(), await central.SucursalAsync());
+        var epoca = Guid.NewGuid();
+        foreach (var sucursal in new[] { sana, danada, noEsSqlite })
+            await central.RecibirAsync(sucursal, Lote(sucursal, epoca, 0, 1, [Deptos(Depto(Guid.NewGuid(), "Papelería"))]));
+        // Una con la cabecera de SQLite y basura después; otra que ni es SQLite.
+        var ruta = central.Replicas.RutaDe(danada);
+        foreach (var compania in new[] { "-wal", "-shm" })
+            File.Delete(ruta + compania);
+        await File.WriteAllBytesAsync(ruta, [.. "SQLite format 3\0"u8.ToArray(), .. Enumerable.Repeat((byte)0x5A, 8192)]);
+        await File.WriteAllTextAsync(central.Replicas.RutaDe(noEsSqlite), "esto no es una base");
+
+        // El central arranca otra vez.
+        var replicas = new ReplicasDelCentral(central.Carpeta, central.Reloj, CentralDePrueba.CopiarPlantillaAsync);
+        var problemas = await replicas.PrepararLasQueHayAsync();
+        Assert.Equal([danada, noEsSqlite], problemas.Select(p => p.Sucursal).Order());
+        Assert.False(File.Exists(central.Replicas.RutaDe(noEsSqlite)));
+        Assert.Equal(1, replicas.Apartadas(noEsSqlite));
+
+        var receptor = new ReceptorDeLotes(central.Carpeta, replicas, central.Reloj,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<ReceptorDeLotes>.Instance);
+        Task<RecepcionDelLote> SubirAsync(Guid sucursal, long desde) =>
+            receptor.RecibirAsync(sucursal, ContratoDeSubida.Comprimir(Lote(sucursal, epoca, desde, desde + 1, [Deptos(Depto(Guid.NewGuid(), "Otro"))])));
+        Assert.Equal(ResultadoDelLote.Aceptado, Respuesta(await SubirAsync(sana, 1)).Resultado);
+        // La dañada: 503 y un solo aviso, aunque reintente.
+        Assert.Equal(503, (await SubirAsync(danada, 1)).Http);
+        Assert.Equal(503, (await SubirAsync(danada, 1)).Http);
+        // La que no era SQLite se apartó: vuelve a empezar (su réplica nueva va en 0).
+        Assert.Equal((409, 0L), ((await SubirAsync(noEsSqlite, 1)).Http, Respuesta(await SubirAsync(noEsSqlite, 1)).Hasta));
+        await using var db = central.Base();
+        var aviso = await db.Avisos.SingleAsync(a => a.Motivo == MotivosDeAviso.ReplicaDanada);
+        Assert.Equal((danada, 2), (aviso.SucursalId, aviso.Veces));
+    }
+
+    [Fact]
+    public async Task La_plantilla_del_central_se_rehace_cuando_trae_migraciones_nuevas()
+    {
+        var carpeta = Path.Combine(Path.GetTempPath(), $"pos-plantilla-central-{Guid.NewGuid():N}");
+        try
+        {
+            Directory.CreateDirectory(carpeta);
+            var replicas = new ReplicasDelCentral(carpeta);
+            await replicas.CrearAsync(Guid.NewGuid(), Guid.NewGuid(), CancellationToken.None);
+            var plantilla = Path.Combine(carpeta, ReplicasDelCentral.ArchivoPlantilla);
+            Assert.True(File.Exists(plantilla));
+            // Como si fuera de una versión anterior del programa: le falta la última migración.
+            await using (var db = new PosDbContext(BaseDeDatos.Opciones(ReplicasDelCentral.Cadena(plantilla))))
+                await db.GetService<Microsoft.EntityFrameworkCore.Migrations.IMigrator>().MigrateAsync(db.Database.GetMigrations().ToList()[^2]);
+
+            var otra = Guid.NewGuid();
+            await replicas.CrearAsync(otra, Guid.NewGuid(), CancellationToken.None);
+
+            foreach (var ruta in new[] { plantilla, replicas.RutaDe(otra) })
+                await using (var db = new PosDbContext(BaseDeDatos.Opciones(ReplicasDelCentral.Cadena(ruta))))
+                    Assert.Empty(await db.Database.GetPendingMigrationsAsync());
+        }
+        finally
+        {
+            ArchivosDePrueba.BorrarCarpeta(carpeta);
+        }
     }
 
     private static byte[] Comprimir(string json)

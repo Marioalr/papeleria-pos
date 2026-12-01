@@ -34,9 +34,15 @@ public class CentralDbContext(DbContextOptions<CentralDbContext> options) : DbCo
     /// <summary>Crea o migra <c>central.db</c> y la deja en WAL. Va al arrancar el central y antes de generar un código.</summary>
     public static async Task PrepararAsync(string carpeta, CancellationToken ct = default)
     {
+        // Como la base de la tienda: el candado de una migración que se cortó se quita, y se migra solo si falta algo, sin cancelarse.
+        var archivo = Path.Combine(carpeta, Archivo);
+        if (File.Exists(archivo))
+            BaseDeDatos.QuitarCandadoDeMigraciones($"Data Source={archivo};Pooling=False");
+        ct.ThrowIfCancellationRequested();
         await using var db = new CentralDbContext(Opciones(carpeta));
-        await db.Database.MigrateAsync(ct);
-        await db.Database.ExecuteSqlRawAsync("PRAGMA journal_mode=WAL;", ct);
+        if ((await db.Database.GetPendingMigrationsAsync(CancellationToken.None)).Any())
+            await db.Database.MigrateAsync(CancellationToken.None);
+        await db.Database.ExecuteSqlRawAsync("PRAGMA journal_mode=WAL;", CancellationToken.None);
         PermisosDelCentral.Base(Path.Combine(carpeta, Archivo));
     }
 
@@ -80,6 +86,7 @@ public class CentralDbContext(DbContextOptions<CentralDbContext> options) : DbCo
             e.HasKey(a => a.Id);
             e.Property(a => a.Texto).IsRequired();
             e.HasIndex(a => a.FechaUtc);
+            e.HasIndex(a => new { a.SucursalId, a.Motivo, a.ResueltoUtc });
         });
     }
 }
@@ -178,8 +185,14 @@ public class EpocaApartada
 
     public DateTime ApartadaUtc { get; set; }
 
-    /// <summary>Dónde quedó su réplica, relativo a la carpeta de datos (nula si no llegó a tener).</summary>
+    /// <summary>Dónde quedó su réplica, relativo a la carpeta de datos (nula si no llegó a tener, o si ya se borró).</summary>
     public string? Carpeta { get; set; }
+
+    /// <summary>
+    /// Cuándo se borró a mano su réplica (<c>central-apartadas --borrar</c>). La época sigue aquí: un lote tarde de ella se sigue
+    /// rechazando.
+    /// </summary>
+    public DateTime? BorradaUtc { get; set; }
 }
 
 /// <summary>
@@ -193,9 +206,33 @@ public class AvisoDelCentral
     /// <summary>La sucursal de la que habla, si es de una.</summary>
     public Guid? SucursalId { get; set; }
 
+    /// <summary>Cuándo se avisó la primera vez.</summary>
     public DateTime FechaUtc { get; set; }
 
     public required string Texto { get; set; }
+
+    /// <summary>
+    /// De qué es, si es de algo que dura (<see cref="MotivosDeAviso"/>): mientras siga, cada vez que pasa otra vez se actualiza este mismo
+    /// aviso (<see cref="UltimaUtc"/> y <see cref="Veces"/>) en lugar de escribir otro. Nulo para lo que pasa una vez (una época nueva).
+    /// </summary>
+    public string? Motivo { get; set; }
+
+    /// <summary>Cuántas veces ha pasado mientras dura.</summary>
+    public int Veces { get; set; } = 1;
+
+    /// <summary>La última vez que pasó.</summary>
+    public DateTime UltimaUtc { get; set; }
+
+    /// <summary>Cuándo dejó de pasar (se apartó una réplica, hay disco otra vez): el siguiente es un aviso nuevo.</summary>
+    public DateTime? ResueltoUtc { get; set; }
+}
+
+/// <summary>Los motivos de los avisos que duran (<see cref="AvisoDelCentral.Motivo"/>).</summary>
+public static class MotivosDeAviso
+{
+    public const string TopeDeApartadas = "tope-de-apartadas";
+    public const string PocoDisco = "poco-disco";
+    public const string ReplicaDanada = "replica-danada";
 }
 
 /// <summary>Para <c>dotnet ef migrations add … --context CentralDbContext</c>: no se conecta a ninguna base real.</summary>

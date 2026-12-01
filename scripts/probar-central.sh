@@ -129,6 +129,9 @@ avisos=$(PapeleriaPos__Modo=Central Datos__Carpeta="$datos" "$publicado/Papeleri
 grep -q "Matriz ($sucursal)" <<<"$avisos" || { echo "$avisos"; echo "mal: central-avisos no muestra la sucursal enlazada"; exit 1; }
 if grep -q -F -- "$llave" <<<"$avisos"; then echo "mal: central-avisos muestra la llave"; exit 1; fi
 echo "bien: central-avisos muestra la sucursal, sin su llave"
+apartadas=$(PapeleriaPos__Modo=Central Datos__Carpeta="$datos" "$publicado/PapeleriaPos.Servicio" central-apartadas)
+grep -q 'No hay réplicas apartadas' <<<"$apartadas" || { echo "$apartadas"; echo "mal: central-apartadas no dice que no hay"; exit 1; }
+echo "bien: central-apartadas lista (ninguna todavía)"
 
 # Y en la tienda, el verbo del central no hace nada (no arranca el servicio en su lugar).
 codigo=0
