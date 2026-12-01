@@ -106,9 +106,14 @@ public sealed class EnlaceDeSucursales(string carpeta, TimeProvider reloj)
     {
         if (string.IsNullOrWhiteSpace(llave) || llave.Length > 100)
             return null;
-        var huella = Huella(llave);
+        var huella = Encoding.ASCII.GetBytes(Huella(llave));
         await using var db = new CentralDbContext(CentralDbContext.Opciones(carpeta));
-        return await db.Sucursales.Where(s => s.HuellaDeLlave == huella).Select(s => (Guid?)s.Id).FirstOrDefaultAsync(ct);
+        // Son pocas sucursales: se comparan todas, en tiempo constante, en lugar de buscar la huella en la base.
+        Guid? deLaLlave = null;
+        foreach (var (id, suya) in await db.Sucursales.Select(s => new ValueTuple<Guid, string>(s.Id, s.HuellaDeLlave)).ToListAsync(ct))
+            if (CryptographicOperations.FixedTimeEquals(huella, Encoding.ASCII.GetBytes(suya)))
+                deLaLlave = id;
+        return deLaLlave;
     }
 
     /// <summary>Un código como lo tecleó alguien: sin guiones ni espacios, en mayúsculas.</summary>

@@ -23,6 +23,9 @@ public sealed class ReplicasDelCentral
     /// <summary>El archivo de la réplica vigente de una sucursal.</summary>
     public const string Archivo = "replica.db";
 
+    /// <summary>La carpeta, junto a la réplica vigente, de las de épocas anteriores (una carpeta por época). No se borran solas.</summary>
+    public const string CarpetaApartadas = "apartadas";
+
     private readonly string _carpeta;
     private readonly Func<string, CancellationToken, Task> _migrarNueva;
     private readonly ConcurrentDictionary<string, bool> _revisadas = new(StringComparer.Ordinal);
@@ -43,7 +46,10 @@ public sealed class ReplicasDelCentral
     /// <summary>La réplica vigente de una sucursal.</summary>
     public string RutaDe(Guid sucursal) => Path.Combine(CarpetaDe(sucursal), Archivo);
 
-    /// <summary>La cadena de conexión de una réplica: sin pool (se aparta moviendo el archivo) y sin exigir referencias al escribir.</summary>
+    /// <summary>
+    /// La cadena de conexión de una réplica: sin pool (se aparta moviendo el archivo) y sin referencias (<c>Foreign Keys=False</c>, que
+    /// pone <c>PRAGMA foreign_keys=OFF</c> al abrir): las referencias no se exigen al aplicar, y un borrado no se lleva a nadie más.
+    /// </summary>
     public static string Cadena(string ruta) =>
         new SqliteConnectionStringBuilder { DataSource = ruta, Pooling = false, ForeignKeys = false }.ToString();
 
@@ -118,7 +124,7 @@ public sealed class ReplicasDelCentral
         var ruta = RutaDe(sucursal);
         if (!File.Exists(ruta))
             return null;
-        var destino = Path.Combine(CarpetaDe(sucursal), "apartadas", epoca.ToString("D"));
+        var destino = Path.Combine(CarpetaDe(sucursal), CarpetaApartadas, epoca.ToString("D"));
         if (Directory.Exists(destino))
             destino += "-" + DateTime.UtcNow.ToString("yyyyMMddHHmmssfff", CultureInfo.InvariantCulture);
         Directory.CreateDirectory(destino);

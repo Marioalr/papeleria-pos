@@ -43,11 +43,14 @@ if (ModoCentral.Activo(builder.Configuration))
     // El código para enlazar una sucursal (paso 4): solo en la máquina del central, con el usuario del servicio; no hay ruta para generarlo.
     if (args is [PapeleriaPos.Datos.Central.EnlaceDeSucursales.Verbo, .. var codigoDeEnlace])
         return await PapeleriaPos.Servicio.Central.CodigoDeEnlaceDelCentral.CorrerAsync(builder.Configuration, codigoDeEnlace, Console.Out, Console.Error);
+    // Cómo va cada sucursal y los avisos para el dueño (una época nueva, réplicas apartadas, poco disco): hasta que exista el panel (6.3).
+    if (args is [PapeleriaPos.Servicio.Central.AvisosDelCentralEnLaConsola.Verbo])
+        return await PapeleriaPos.Servicio.Central.AvisosDelCentralEnLaConsola.CorrerAsync(builder.Configuration, Console.Out);
     await ModoCentral.Armar(builder).RunAsync();
     return 0;
 }
 // Y el del central, en la tienda, tampoco arranca el servicio en su lugar.
-if (args is [PapeleriaPos.Datos.Central.EnlaceDeSucursales.Verbo, ..])
+if (args is [PapeleriaPos.Datos.Central.EnlaceDeSucursales.Verbo or PapeleriaPos.Servicio.Central.AvisosDelCentralEnLaConsola.Verbo, ..])
 {
     await Console.Error.WriteLineAsync(PapeleriaPos.Servicio.Central.CodigoDeEnlaceDelCentral.SinVerboEnLaTienda);
     return 2;

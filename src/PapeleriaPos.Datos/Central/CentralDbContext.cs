@@ -6,7 +6,7 @@ namespace PapeleriaPos.Datos.Central;
 /// <summary>
 /// <c>central.db</c>: lo propio del central (docs/propuestas/central-subida-y-cuadre.md, «Los archivos del central»), con su contexto y
 /// sus migraciones (<c>Central/Migraciones</c>), aparte del <see cref="PosDbContext"/> de las tiendas: las sucursales enlazadas con la
-/// huella de su llave, los códigos de enlace, las épocas apartadas y la cuarentena. Las filas de cada sucursal no van aquí: van en su
+/// huella de su llave (y si esperan a que se actualice el central), los códigos de enlace, las épocas apartadas y los avisos para el dueño. Las filas de cada sucursal no van aquí: van en su
 /// réplica (<see cref="ReplicasDelCentral"/>).
 /// <para>
 /// Para una migración nueva: <c>dotnet ef migrations add Nombre --project src/PapeleriaPos.Datos --context CentralDbContext
@@ -21,7 +21,7 @@ public class CentralDbContext(DbContextOptions<CentralDbContext> options) : DbCo
     public DbSet<SucursalEnlazada> Sucursales => Set<SucursalEnlazada>();
     public DbSet<CodigoDeEnlace> Codigos => Set<CodigoDeEnlace>();
     public DbSet<EpocaApartada> EpocasApartadas => Set<EpocaApartada>();
-    public DbSet<LoteEnCuarentena> Cuarentena => Set<LoteEnCuarentena>();
+    public DbSet<AvisoDelCentral> Avisos => Set<AvisoDelCentral>();
 
     /// <summary>
     /// Las opciones para <c>central.db</c> en <paramref name="carpeta"/>. Sin pool: cada operación abre y cierra, y la carpeta se puede
@@ -65,15 +65,12 @@ public class CentralDbContext(DbContextOptions<CentralDbContext> options) : DbCo
             e.Property(a => a.Epoca).ValueGeneratedNever();
             e.HasIndex(a => a.SucursalId);
         });
-        modelBuilder.Entity<LoteEnCuarentena>(e =>
+        modelBuilder.Entity<AvisoDelCentral>(e =>
         {
-            e.ToTable("Cuarentena");
-            e.HasKey(l => l.Id);
-            e.Property(l => l.Estructura).IsRequired();
-            e.Property(l => l.Motivo).IsRequired();
-            e.Property(l => l.Archivo).IsRequired();
-            e.Property(l => l.Huella).IsRequired();
-            e.HasIndex(l => new { l.SucursalId, l.Huella }).IsUnique();
+            e.ToTable("Avisos");
+            e.HasKey(a => a.Id);
+            e.Property(a => a.Texto).IsRequired();
+            e.HasIndex(a => a.FechaUtc);
         });
     }
 }
@@ -97,6 +94,21 @@ public class SucursalEnlazada
 
     /// <summary>Cuándo llegó su último lote, el que sea.</summary>
     public DateTime? UltimoLoteUtc { get; set; }
+
+    /// <summary>
+    /// Desde cuándo espera a que se actualice el central (cuarentena): mandó algo que este central no conoce. Se quita cuando le acepta
+    /// un lote. No se guarda el lote: la tienda no borra sus marcas y lo vuelve a mandar.
+    /// </summary>
+    public DateTime? EsperaDesdeUtc { get; set; }
+
+    /// <summary>Por qué espera (la estructura, el protocolo o las tablas que el central no conoce).</summary>
+    public string? EsperaMotivo { get; set; }
+
+    /// <summary>
+    /// Cuántas filas se han quitado de su réplica por chocar en un valor único con una que llegó (un código de barras que pasó de un
+    /// producto a otro). Cada una queda en el registro; si un duplicado de verdad se perdiera, el cuadre lo encuentra y esto lo dice.
+    /// </summary>
+    public long FilasQuitadasPorChoque { get; set; }
 }
 
 /// <summary>Un código de un solo uso para enlazar una sucursal: de él, solo la huella.</summary>
@@ -137,39 +149,20 @@ public class EpocaApartada
     public string? Carpeta { get; set; }
 }
 
-/// <summary>Un lote que el central todavía no puede aplicar: se guardó tal cual y espera a que se actualice.</summary>
-public class LoteEnCuarentena
+/// <summary>
+/// Un aviso para el dueño (una sucursal que empezó una época nueva, muchas réplicas apartadas, poco disco). Se ve con
+/// <c>central-avisos</c> en la máquina del central y, desde la 6.3, en el panel. Sin secretos ni datos de las filas.
+/// </summary>
+public class AvisoDelCentral
 {
     public int Id { get; set; }
 
-    public Guid SucursalId { get; set; }
+    /// <summary>La sucursal de la que habla, si es de una.</summary>
+    public Guid? SucursalId { get; set; }
 
-    public Guid Epoca { get; set; }
+    public DateTime FechaUtc { get; set; }
 
-    public int Protocolo { get; set; }
-
-    public required string Estructura { get; set; }
-
-    public long Desde { get; set; }
-
-    public long Hasta { get; set; }
-
-    /// <summary>Por qué no se aplicó.</summary>
-    public required string Motivo { get; set; }
-
-    /// <summary>El archivo con el cuerpo tal como llegó (gzip), relativo a la carpeta de datos.</summary>
-    public required string Archivo { get; set; }
-
-    /// <summary>La huella del cuerpo (SHA-256): el mismo lote dos veces se guarda una.</summary>
-    public required string Huella { get; set; }
-
-    public DateTime RecibidoUtc { get; set; }
-
-    /// <summary>Cuándo se resolvió al arrancar el central actualizado; nula mientras espera.</summary>
-    public DateTime? ResueltoUtc { get; set; }
-
-    /// <summary>Cómo se resolvió (aceptado, repetido o rechazado, con su motivo).</summary>
-    public string? Resultado { get; set; }
+    public required string Texto { get; set; }
 }
 
 /// <summary>Para <c>dotnet ef migrations add … --context CentralDbContext</c>: no se conecta a ninguna base real.</summary>

@@ -445,7 +445,7 @@ Revisada la lista vieja contra el código de hoy:
 4. **El central recibe:** `central.db`, enlace de sucursal, réplica, aplicador, cuarentena, época y versiones. Primero
    [el contrato](#el-contrato-de-la-subida-paso-4), en un PR aparte. **Hecho** (PR #292, el contrato, y #293, 2026-12-01):
    `CentralDbContext` con sus migraciones, `ReplicasDelCentral`, `AplicadorDeLotes`, `ReceptorDeLotes`, `EnlaceDeSucursales`
-   y el verbo `central-codigo`; `scripts/probar-central.sh` enlaza y sube un lote con el central publicado.
+   y los verbos `central-codigo` y `central-avisos`; `scripts/probar-central.sh` enlaza y sube un lote con el central publicado.
 5. **La tienda manda:** el trabajador de subida y la tarjeta «Central» en Configuración. No sube mientras exista el pedido de
    restauración (`pos.db.restaurar`, `RestauracionDeRespaldos.Pedido`): si al restaurar no se pudo guardar su renglón de la
    bitácora, la base sigue con la época del respaldo hasta el siguiente arranque, que la cambia (revisión del PR #268).

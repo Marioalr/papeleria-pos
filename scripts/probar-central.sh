@@ -3,7 +3,8 @@
 # «PapeleriaPos:Modo» en «Central» contesta su estado, no contesta nada de la tienda, no carga lo nativo del servicio (SkiaSharp, OnnxRuntime), y
 # deja en su carpeta de datos, en 0700, solo central.db. Los verbos de la tienda no hacen nada en él, y con «PapeleriaPos:Modo» mal escrito no
 # arranca. Y recibe (paso 4): sin llave contesta 401 también desde la misma máquina; con un código de «central-codigo» una sucursal se enlaza,
-# sube un lote y el mismo lote otra vez sale repetido; la llave y el código no quedan en el registro ni en central.db. Lo corre el flujo «Instalador de prueba» con la publicación linux-x64 (la de
+# sube un lote y el mismo lote otra vez sale repetido; la llave y el código no quedan en el registro ni en central.db; central-avisos
+# muestra la sucursal. Lo corre el flujo «Instalador de prueba» con la publicación linux-x64 (la de
 # linux-arm64 no corre en su máquina); en Linux también se corre a mano:
 #
 #   dotnet publish src/PapeleriaPos.Servicio -c Release -r linux-x64 --self-contained -p:EnableWindowsTargeting=true -o /tmp/central
@@ -123,10 +124,16 @@ done
 echo "bien: ni la llave ni el código quedan en el registro ni en central.db"
 [[ "$(stat -c %a "$datos")" == 700 ]] || { echo "mal: la carpeta de datos dejó de estar en 0700"; exit 1; }
 
+# Cómo va cada sucursal, en la máquina del central: la que se enlazó, sin su llave.
+avisos=$(PapeleriaPos__Modo=Central Datos__Carpeta="$datos" "$publicado/PapeleriaPos.Servicio" central-avisos)
+grep -q "Matriz ($sucursal)" <<<"$avisos" || { echo "$avisos"; echo "mal: central-avisos no muestra la sucursal enlazada"; exit 1; }
+if grep -q -F -- "$llave" <<<"$avisos"; then echo "mal: central-avisos muestra la llave"; exit 1; fi
+echo "bien: central-avisos muestra la sucursal, sin su llave"
+
 # Y en la tienda, el verbo del central no hace nada (no arranca el servicio en su lugar).
 codigo=0
 Datos__Carpeta="$trabajo/tienda" timeout 20 "$publicado/PapeleriaPos.Servicio" central-codigo >"$trabajo/tienda.log" 2>&1 || codigo=$?
-[[ $codigo == 2 ]] && grep -q 'es del servidor central' "$trabajo/tienda.log" \
+[[ $codigo == 2 ]] && grep -q 'son del servidor central' "$trabajo/tienda.log" \
   || { cat "$trabajo/tienda.log"; echo "mal: «central-codigo» en la tienda salió con $codigo"; exit 1; }
 [[ ! -e "$trabajo/tienda" ]] || { echo "mal: «central-codigo» en la tienda dejó algo en su carpeta"; exit 1; }
 echo "bien: central-codigo no hace nada en la tienda"

@@ -54,13 +54,13 @@ public sealed class ModoCentralTests : IDisposable
         await using var fabrica = Central();
         _ = fabrica.Server;
 
-        // Ni eleventa, Telegram, impresoras, red, descubrimiento, respaldos ni Control Print: ningún trabajo de fondo del POS. Solo el suyo:
-        // los lotes en cuarentena, al arrancar (paso 4).
+        // Ni eleventa, Telegram, impresoras, red, descubrimiento, respaldos ni Control Print: ningún trabajo de fondo del POS (ni uno suyo:
+        // el paso 4 solo contesta).
         var propios = fabrica.Services.GetServices<IHostedService>()
             .Select(s => s.GetType())
             .Where(t => t.Assembly.GetName().Name?.StartsWith("PapeleriaPos", StringComparison.Ordinal) == true)
             .Select(t => t.FullName);
-        Assert.Equal([typeof(PapeleriaPos.Servicio.Central.CuarentenaAlArrancar).FullName], propios);
+        Assert.Empty(propios);
         // Ni la base de una tienda: no se registra, y en la carpeta de datos queda solo central.db (paso 4; las réplicas, hasta que suba
         // una sucursal), solo para el usuario del servicio.
         Assert.Null(fabrica.Services.GetService<PosDbContext>());

@@ -93,7 +93,6 @@ public static class ModoCentral
         builder.Services.AddSingleton(p => new EnlaceDeSucursales(carpeta, p.GetRequiredService<TimeProvider>()));
         builder.Services.AddSingleton(p => new ReceptorDeLotes(carpeta, p.GetRequiredService<ReplicasDelCentral>(),
             p.GetRequiredService<TimeProvider>(), p.GetRequiredService<ILogger<ReceptorDeLotes>>(), p.GetRequiredService<OpcionesDelReceptor>()));
-        builder.Services.AddHostedService<CuarentenaAlArrancar>();
         ApiCentral.AgregarLimites(builder.Services, builder.Configuration);
 
         var app = builder.Build();

@@ -12,6 +12,21 @@ namespace PapeleriaPos.Datos.Central.Migraciones
         protected override void Up(MigrationBuilder migrationBuilder)
         {
             migrationBuilder.CreateTable(
+                name: "Avisos",
+                columns: table => new
+                {
+                    Id = table.Column<int>(type: "INTEGER", nullable: false)
+                        .Annotation("Sqlite:Autoincrement", true),
+                    SucursalId = table.Column<Guid>(type: "TEXT", nullable: true),
+                    FechaUtc = table.Column<DateTime>(type: "TEXT", nullable: false),
+                    Texto = table.Column<string>(type: "TEXT", nullable: false)
+                },
+                constraints: table =>
+                {
+                    table.PrimaryKey("PK_Avisos", x => x.Id);
+                });
+
+            migrationBuilder.CreateTable(
                 name: "Codigos",
                 columns: table => new
                 {
@@ -28,30 +43,6 @@ namespace PapeleriaPos.Datos.Central.Migraciones
                 constraints: table =>
                 {
                     table.PrimaryKey("PK_Codigos", x => x.Id);
-                });
-
-            migrationBuilder.CreateTable(
-                name: "Cuarentena",
-                columns: table => new
-                {
-                    Id = table.Column<int>(type: "INTEGER", nullable: false)
-                        .Annotation("Sqlite:Autoincrement", true),
-                    SucursalId = table.Column<Guid>(type: "TEXT", nullable: false),
-                    Epoca = table.Column<Guid>(type: "TEXT", nullable: false),
-                    Protocolo = table.Column<int>(type: "INTEGER", nullable: false),
-                    Estructura = table.Column<string>(type: "TEXT", nullable: false),
-                    Desde = table.Column<long>(type: "INTEGER", nullable: false),
-                    Hasta = table.Column<long>(type: "INTEGER", nullable: false),
-                    Motivo = table.Column<string>(type: "TEXT", nullable: false),
-                    Archivo = table.Column<string>(type: "TEXT", nullable: false),
-                    Huella = table.Column<string>(type: "TEXT", nullable: false),
-                    RecibidoUtc = table.Column<DateTime>(type: "TEXT", nullable: false),
-                    ResueltoUtc = table.Column<DateTime>(type: "TEXT", nullable: true),
-                    Resultado = table.Column<string>(type: "TEXT", nullable: true)
-                },
-                constraints: table =>
-                {
-                    table.PrimaryKey("PK_Cuarentena", x => x.Id);
                 });
 
             migrationBuilder.CreateTable(
@@ -77,7 +68,10 @@ namespace PapeleriaPos.Datos.Central.Migraciones
                     HuellaDeLlave = table.Column<string>(type: "TEXT", nullable: false),
                     EnlazadaUtc = table.Column<DateTime>(type: "TEXT", nullable: false),
                     Epoca = table.Column<Guid>(type: "TEXT", nullable: true),
-                    UltimoLoteUtc = table.Column<DateTime>(type: "TEXT", nullable: true)
+                    UltimoLoteUtc = table.Column<DateTime>(type: "TEXT", nullable: true),
+                    EsperaDesdeUtc = table.Column<DateTime>(type: "TEXT", nullable: true),
+                    EsperaMotivo = table.Column<string>(type: "TEXT", nullable: true),
+                    FilasQuitadasPorChoque = table.Column<long>(type: "INTEGER", nullable: false)
                 },
                 constraints: table =>
                 {
@@ -85,15 +79,14 @@ namespace PapeleriaPos.Datos.Central.Migraciones
                 });
 
             migrationBuilder.CreateIndex(
+                name: "IX_Avisos_FechaUtc",
+                table: "Avisos",
+                column: "FechaUtc");
+
+            migrationBuilder.CreateIndex(
                 name: "IX_Codigos_Huella",
                 table: "Codigos",
                 column: "Huella",
-                unique: true);
-
-            migrationBuilder.CreateIndex(
-                name: "IX_Cuarentena_SucursalId_Huella",
-                table: "Cuarentena",
-                columns: new[] { "SucursalId", "Huella" },
                 unique: true);
 
             migrationBuilder.CreateIndex(
@@ -112,10 +105,10 @@ namespace PapeleriaPos.Datos.Central.Migraciones
         protected override void Down(MigrationBuilder migrationBuilder)
         {
             migrationBuilder.DropTable(
-                name: "Codigos");
+                name: "Avisos");
 
             migrationBuilder.DropTable(
-                name: "Cuarentena");
+                name: "Codigos");
 
             migrationBuilder.DropTable(
                 name: "EpocasApartadas");

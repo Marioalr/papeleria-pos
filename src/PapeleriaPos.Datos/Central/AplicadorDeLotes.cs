@@ -10,8 +10,11 @@ namespace PapeleriaPos.Datos.Central;
 /// Pone un lote en una réplica (docs/propuestas/central-subida-y-cuadre.md, «Lo que aplica el central»), con la lista de este programa y
 /// no con la de la tienda: solo las tablas que viajan (<see cref="LoQueSubeAlCentral.Viaja"/>) y de ellas solo las columnas que suben
 /// (<see cref="LoQueSubeAlCentral.Sube"/>). Escribe con SQL, sin el <see cref="PosDbContext"/>: sin versión ni fechas del central, sin
-/// historial y sin avisos. Primero los borrados y después cada fila completa (<c>INSERT OR REPLACE</c>): lo que no sube queda vacío, y
-/// una fila que choca con otra por un valor único la quita (el estado nuevo de esa otra viene en este lote o en uno siguiente).
+/// historial y sin avisos. Primero los borrados y después cada fila (<c>INSERT … ON CONFLICT (llave) DO UPDATE</c>, nunca
+/// <c>INSERT OR REPLACE</c>, que borra y agrega): lo que no sube queda vacío al agregarla y no se toca al cambiarla. Una fila que choca
+/// con otra por un valor único la quita (el estado nuevo de esa otra viene en este lote o en uno siguiente), y lo dice
+/// (<see cref="FilaQuitada"/>). La conexión va sin referencias (<c>foreign_keys=OFF</c>) y la réplica sin disparadores: un borrado no
+/// se lleva a nadie más.
 /// </summary>
 public static class AplicadorDeLotes
 {
@@ -102,14 +105,19 @@ public static class AplicadorDeLotes
             descartadas.ToDictionary(d => d.Key, d => (IReadOnlyList<string>)d.Value.ToList(), StringComparer.Ordinal));
     }
 
+    /// <summary>SQLITE_CONSTRAINT_UNIQUE: la fila choca con otra en un índice único.</summary>
+    private const int ChoqueUnico = 2067;
+
     /// <summary>
-    /// Aplica el plan en la transacción que se le da (la misma donde va «hasta dónde voy»). <paramref name="alAplicarFila"/> es para las
-    /// pruebas (un corte a la mitad): se llama después de cada borrado y cada fila, con cuántas lleva.
+    /// Aplica el plan en la transacción que se le da (la misma donde va «hasta dónde voy»). Devuelve las filas que se quitaron por chocar
+    /// en un valor único con una del lote. <paramref name="alAplicarFila"/> es para las pruebas (un corte a la mitad): se llama después de
+    /// cada borrado y cada fila, con cuántas lleva.
     /// </summary>
-    public static async Task AplicarAsync(SqliteConnection conexion, SqliteTransaction transaccion, PlanDelLote plan,
+    public static async Task<IReadOnlyList<FilaQuitada>> AplicarAsync(SqliteConnection conexion, SqliteTransaction transaccion, PlanDelLote plan,
         Action<int>? alAplicarFila = null, CancellationToken ct = default)
     {
         var aplicadas = 0;
+        var quitadas = new List<FilaQuitada>();
         foreach (var grupo in plan.Borrados.GroupBy(b => b.Tabla))
         {
             await using var borrar = conexion.CreateCommand();
@@ -132,18 +140,71 @@ public static class AplicadorDeLotes
             // tienda más vieja todavía no tiene.
             var vienen = posiciones.Select(p => p.Columna).ToHashSet(StringComparer.Ordinal);
             var vacias = tabla.Vacias.Where(v => !vienen.Contains(v.Key)).ToList();
+            var cambian = posiciones.Where(p => !tabla.Llave.Contains(p.Columna)).ToList();
             await using var poner = conexion.CreateCommand();
             poner.Transaction = transaccion;
-            poner.CommandText = $"INSERT OR REPLACE INTO \"{tabla.Nombre}\" ("
+            poner.CommandText = $"INSERT INTO \"{tabla.Nombre}\" ("
                 + string.Join(", ", posiciones.Select(p => $"\"{p.Columna}\"").Concat(vacias.Select(v => $"\"{v.Key}\""))) + ") VALUES ("
-                + string.Join(", ", posiciones.Select((_, i) => $"$v{i}").Concat(vacias.Select(v => v.Value))) + ")";
+                + string.Join(", ", posiciones.Select((_, i) => $"$v{i}").Concat(vacias.Select(v => v.Value))) + ") "
+                + $"ON CONFLICT ({string.Join(", ", tabla.Llave.Select(c => $"\"{c}\""))}) "
+                + (cambian.Count == 0 ? "DO NOTHING" : "DO UPDATE SET " + string.Join(", ", cambian.Select(p => $"\"{p.Columna}\" = excluded.\"{p.Columna}\"")));
             var parametros = posiciones.Select((_, i) => poner.Parameters.Add(new SqliteParameter($"$v{i}", null))).ToList();
             foreach (var fila in filas)
             {
                 for (var i = 0; i < posiciones.Count; i++)
                     parametros[i].Value = fila[posiciones[i].Posicion].ParaSqlite;
-                await poner.ExecuteNonQueryAsync(ct);
+                try
+                {
+                    await poner.ExecuteNonQueryAsync(ct);
+                }
+                catch (SqliteException ex) when (ex.SqliteExtendedErrorCode == ChoqueUnico)
+                {
+                    // La sentencia que falla se deshace sola; la transacción sigue. Se quita la que choca y se pone otra vez.
+                    var antes = quitadas.Count;
+                    await QuitarLasQueChocanAsync(conexion, transaccion, tabla, posiciones, fila, quitadas, ct);
+                    if (quitadas.Count == antes)
+                        throw;
+                    await poner.ExecuteNonQueryAsync(ct);
+                }
                 alAplicarFila?.Invoke(++aplicadas);
+            }
+        }
+        return quitadas;
+    }
+
+    /// <summary>
+    /// Quita las filas que tienen, en un índice único, los mismos valores que <paramref name="fila"/> (con el filtro del índice, si tiene).
+    /// Solo mira los índices cuyas columnas vienen en el lote: los de columnas que no suben se quedan con nulo (una prueba lo exige).
+    /// </summary>
+    private static async Task QuitarLasQueChocanAsync(SqliteConnection conexion, SqliteTransaction transaccion, TablaDeLaReplica tabla,
+        IReadOnlyList<(string Columna, int Posicion)> posiciones, IReadOnlyList<ValorDeFila> fila, List<FilaQuitada> quitadas, CancellationToken ct)
+    {
+        bool Viene(string columna) => posiciones.Any(p => p.Columna == columna);
+        foreach (var unico in tabla.Unicos.Where(u => u.Columnas.All(Viene)))
+        {
+            await using var buscar = conexion.CreateCommand();
+            buscar.Transaction = transaccion;
+            buscar.CommandText = $"SELECT {string.Join(", ", tabla.Llave.Select(c => $"\"{c}\""))} FROM \"{tabla.Nombre}\" WHERE "
+                + string.Join(" AND ", unico.Columnas.Select((c, i) => $"\"{c}\" = $u{i}"))
+                + " AND NOT (" + string.Join(" AND ", tabla.Llave.Select((c, i) => $"\"{c}\" = $k{i}")) + ")"
+                + (unico.Filtro is { } filtro ? $" AND ({filtro})" : "");
+            for (var i = 0; i < unico.Columnas.Count; i++)
+                buscar.Parameters.AddWithValue($"$u{i}", fila[posiciones.First(p => p.Columna == unico.Columnas[i]).Posicion].ParaSqlite);
+            for (var i = 0; i < tabla.Llave.Count; i++)
+                buscar.Parameters.AddWithValue($"$k{i}", fila[posiciones.First(p => p.Columna == tabla.Llave[i]).Posicion].ParaSqlite);
+            var llaves = new List<IReadOnlyList<ValorDeFila>>();
+            await using (var lector = await buscar.ExecuteReaderAsync(ct))
+                while (await lector.ReadAsync(ct))
+                    llaves.Add(Enumerable.Range(0, tabla.Llave.Count).Select(i => ValorDeFila.DeSqlite(lector.GetValue(i))).ToList());
+            foreach (var llave in llaves)
+            {
+                await using var quitar = conexion.CreateCommand();
+                quitar.Transaction = transaccion;
+                quitar.CommandText = $"DELETE FROM \"{tabla.Nombre}\" WHERE " + string.Join(" AND ", tabla.Llave.Select((c, i) => $"\"{c}\" = $k{i}"));
+                for (var i = 0; i < llave.Count; i++)
+                    quitar.Parameters.AddWithValue($"$k{i}", llave[i].ParaSqlite);
+                await quitar.ExecuteNonQueryAsync(ct);
+                quitadas.Add(new FilaQuitada(tabla.Nombre, llave, unico.Columnas));
             }
         }
     }
@@ -163,7 +224,13 @@ public static class AplicadorDeLotes
             Suben.UnionWith(Llave);
             Vacias = propiedades.Where(p => !p.IsNullable && !Llave.Contains(p.GetColumnName()))
                 .ToDictionary(p => p.GetColumnName(), Vacio, StringComparer.Ordinal);
+            Unicos = entidad.GetIndexes().Where(i => i.IsUnique)
+                .Select(i => new IndiceUnico(i.Properties.Select(p => p.GetColumnName()).ToList(), i.GetFilter()))
+                .ToList();
         }
+
+        /// <summary>Los índices únicos de la tabla (sin la llave primaria), con su filtro si lo tienen.</summary>
+        public IReadOnlyList<IndiceUnico> Unicos { get; }
 
         public string Nombre { get; }
 
@@ -207,6 +274,17 @@ public static class AplicadorDeLotes
                 : null;
         }
     }
+}
+
+/// <summary>Un índice único de una tabla: sus columnas y su filtro (<c>WHERE</c> de SQL), si tiene.</summary>
+public sealed record IndiceUnico(IReadOnlyList<string> Columnas, string? Filtro);
+
+/// <summary>Una fila que se quitó de la réplica por chocar en un valor único con una del lote: su tabla, su llave y el índice.</summary>
+public sealed record FilaQuitada(string Tabla, IReadOnlyList<ValorDeFila> Llave, IReadOnlyList<string> Columnas)
+{
+    /// <summary>Para el registro: la tabla, la llave y las columnas del índice; nunca los valores de la fila.</summary>
+    public override string ToString() =>
+        $"«{Tabla}» {System.Text.Json.JsonSerializer.Serialize(Llave, ContratoDeSubida.Json)} (por {string.Join(", ", Columnas)})";
 }
 
 /// <summary>Las filas de una tabla que se ponen: qué columnas del lote van (con su posición en cada fila) y las filas.</summary>

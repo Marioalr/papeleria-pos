@@ -11,7 +11,7 @@ using PapeleriaPos.Datos.Central;
 namespace PapeleriaPos.Datos.Central.Migraciones
 {
     [DbContext(typeof(CentralDbContext))]
-    [Migration("20261201170736_CentralInicial")]
+    [Migration("20261201184255_CentralInicial")]
     partial class CentralInicial
     {
         /// <inheritdoc />
@@ -19,6 +19,29 @@ namespace PapeleriaPos.Datos.Central.Migraciones
         {
 #pragma warning disable 612, 618
             modelBuilder.HasAnnotation("ProductVersion", "10.0.13");
+
+            modelBuilder.Entity("PapeleriaPos.Datos.Central.AvisoDelCentral", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime>("FechaUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid?>("SucursalId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Texto")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("FechaUtc");
+
+                    b.ToTable("Avisos", (string)null);
+                });
 
             modelBuilder.Entity("PapeleriaPos.Datos.Central.CodigoDeEnlace", b =>
                 {
@@ -77,60 +100,6 @@ namespace PapeleriaPos.Datos.Central.Migraciones
                     b.ToTable("EpocasApartadas", (string)null);
                 });
 
-            modelBuilder.Entity("PapeleriaPos.Datos.Central.LoteEnCuarentena", b =>
-                {
-                    b.Property<int>("Id")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("INTEGER");
-
-                    b.Property<string>("Archivo")
-                        .IsRequired()
-                        .HasColumnType("TEXT");
-
-                    b.Property<long>("Desde")
-                        .HasColumnType("INTEGER");
-
-                    b.Property<Guid>("Epoca")
-                        .HasColumnType("TEXT");
-
-                    b.Property<string>("Estructura")
-                        .IsRequired()
-                        .HasColumnType("TEXT");
-
-                    b.Property<long>("Hasta")
-                        .HasColumnType("INTEGER");
-
-                    b.Property<string>("Huella")
-                        .IsRequired()
-                        .HasColumnType("TEXT");
-
-                    b.Property<string>("Motivo")
-                        .IsRequired()
-                        .HasColumnType("TEXT");
-
-                    b.Property<int>("Protocolo")
-                        .HasColumnType("INTEGER");
-
-                    b.Property<DateTime>("RecibidoUtc")
-                        .HasColumnType("TEXT");
-
-                    b.Property<DateTime?>("ResueltoUtc")
-                        .HasColumnType("TEXT");
-
-                    b.Property<string>("Resultado")
-                        .HasColumnType("TEXT");
-
-                    b.Property<Guid>("SucursalId")
-                        .HasColumnType("TEXT");
-
-                    b.HasKey("Id");
-
-                    b.HasIndex("SucursalId", "Huella")
-                        .IsUnique();
-
-                    b.ToTable("Cuarentena", (string)null);
-                });
-
             modelBuilder.Entity("PapeleriaPos.Datos.Central.SucursalEnlazada", b =>
                 {
                     b.Property<Guid>("Id")
@@ -141,6 +110,15 @@ namespace PapeleriaPos.Datos.Central.Migraciones
 
                     b.Property<Guid?>("Epoca")
                         .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("EsperaDesdeUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("EsperaMotivo")
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("FilasQuitadasPorChoque")
+                        .HasColumnType("INTEGER");
 
                     b.Property<string>("HuellaDeLlave")
                         .IsRequired()
