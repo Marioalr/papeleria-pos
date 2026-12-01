@@ -398,7 +398,7 @@ Las tablas del módulo (`TrabajosImpresion`, `ConfiguracionesImpresion`, `Impres
 
    ```
    dotnet tool restore
-   dotnet ef migrations add <Nombre> -p src/PapeleriaPos.Datos -s src/PapeleriaPos.Datos -o Migraciones
+   dotnet ef migrations add <Nombre> --context PosDbContext -p src/PapeleriaPos.Datos -s src/PapeleriaPos.Datos -o Migraciones
    ```
 
 4. Revisa que la migración solo toque las tablas del módulo. La primera que se haga después de separarlo también

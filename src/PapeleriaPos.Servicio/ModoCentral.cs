@@ -1,6 +1,10 @@
 using System.Net;
 using System.Reflection;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using PapeleriaPos.Datos.Central;
+using PapeleriaPos.Nucleo.Central;
+using PapeleriaPos.Servicio.Central;
 
 namespace PapeleriaPos.Servicio;
 
@@ -9,10 +13,12 @@ namespace PapeleriaPos.Servicio;
 /// <c>"PapeleriaPos": { "Modo": "Central" }</c> en su configuración (servicio.json, en la carpeta de datos; o la variable de entorno
 /// <c>PapeleriaPos__Modo</c>). Corre en la nube, en Linux ARM de 64 bits.
 /// <para>
-/// Arranca solo lo suyo. Hoy (paso 2) no hay nada suyo todavía: contesta su estado y nada más. No arranca la venta, el puente de
-/// eleventa, Telegram, la vigilancia de impresoras ni de la red, el descubrimiento en la red ni Control Print; no abre la base de una
-/// tienda (ni la crea, ni la migra) y no hace respaldos. Tampoco hay confianza local: ni el paso sin llave desde la misma PC ni la página
-/// de la caja. Y no carga lo nativo del servicio (SkiaSharp para el logo y las fotos, OnnxRuntime para quitar el fondo).
+/// Arranca solo lo suyo: su estado, el enlace de las sucursales y los lotes que suben (paso 4, <see cref="Central.ApiCentral"/>), con
+/// <c>central.db</c> y una réplica por sucursal en su carpeta de datos. No arranca la venta, el puente de eleventa, Telegram, la vigilancia
+/// de impresoras ni de la red, el descubrimiento en la red ni Control Print; no abre la base de una tienda como tal (las réplicas solo se
+/// migran: nada de lo que la tienda corre al preparar su base) y no hace respaldos. Tampoco hay confianza local: ni el paso sin llave
+/// desde la misma PC ni la página de la caja. Y no carga lo nativo del servicio (SkiaSharp para el logo y las fotos, OnnxRuntime para
+/// quitar el fondo); el de SQLite sí, para sus bases.
 /// </para>
 /// <para>
 /// Escucha solo en <c>Central:Urls</c> (por omisión, <c>http://localhost:5080</c>), no en el <c>Urls</c> de appsettings.json, que en la
@@ -73,12 +79,28 @@ public static class ModoCentral
         // como un proceso simple: sin UseSystemd, la unidad es Type=simple.
         builder.Host.UseWindowsService(o => o.ServiceName = "PapeleriaPos");
 
+        // El lote más grande que se acepta (el contrato): Kestrel corta antes lo que pase de ahí. La ruta lo vuelve a revisar al leer.
+        builder.WebHost.ConfigureKestrel(o => o.Limits.MaxRequestBodySize = ContratoDeSubida.BytesComprimidosMaximos);
+
         var carpeta = RutasServicio.CarpetaDeDatos(builder.Configuration);
         PrepararCarpeta(carpeta);
+        // central.db, con su contexto y sus migraciones (no las de la tienda). Si no se puede, no arranca.
+        CentralDbContext.PrepararAsync(carpeta).GetAwaiter().GetResult();
+
+        builder.Services.TryAddSingleton(TimeProvider.System);
+        builder.Services.TryAddSingleton(new ReplicasDelCentral(carpeta));
+        builder.Services.TryAddSingleton(new OpcionesDelReceptor());
+        builder.Services.AddSingleton(p => new EnlaceDeSucursales(carpeta, p.GetRequiredService<TimeProvider>()));
+        builder.Services.AddSingleton(p => new ReceptorDeLotes(carpeta, p.GetRequiredService<ReplicasDelCentral>(),
+            p.GetRequiredService<TimeProvider>(), p.GetRequiredService<ILogger<ReceptorDeLotes>>(), p.GetRequiredService<OpcionesDelReceptor>()));
+        builder.Services.AddHostedService<CuarentenaAlArrancar>();
+        ApiCentral.AgregarLimites(builder.Services, builder.Configuration);
 
         var app = builder.Build();
         app.Logger.LogInformation("Papelería POS {Version} en modo central, escuchando en {Urls}; datos en {Carpeta}.", Version, urls, carpeta);
+        app.UseRateLimiter();
         app.MapGet("/api/central/estado", () => new EstadoDelCentral(Nombre, Version));
+        ApiCentral.Mapear(app);
         return app;
     }
 
@@ -126,7 +148,7 @@ public static class ModoCentral
     }
 
     /// <summary>
-    /// La carpeta de datos: lo de los pasos siguientes (central.db) va ahí. Fuera de Windows queda solo para el usuario del servicio
+    /// La carpeta de datos: central.db y las réplicas de las sucursales van ahí. Fuera de Windows queda solo para el usuario del servicio
     /// (0700; en systemd, StateDirectory=papeleriapos con StateDirectoryMode=0700). Y se prueba escribiendo de verdad: si no se puede, no
     /// arranca y dice por qué, en lugar de arrancar y fallar después.
     /// </summary>

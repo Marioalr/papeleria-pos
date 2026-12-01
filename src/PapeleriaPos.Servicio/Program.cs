@@ -40,8 +40,17 @@ if (ModoCentral.Activo(builder.Configuration))
         await Console.Error.WriteLineAsync(ModoCentral.SinVerbosDeLaTienda(args[0]));
         return 2;
     }
+    // El código para enlazar una sucursal (paso 4): solo en la máquina del central, con el usuario del servicio; no hay ruta para generarlo.
+    if (args is [PapeleriaPos.Datos.Central.EnlaceDeSucursales.Verbo, .. var codigoDeEnlace])
+        return await PapeleriaPos.Servicio.Central.CodigoDeEnlaceDelCentral.CorrerAsync(builder.Configuration, codigoDeEnlace, Console.Out, Console.Error);
     await ModoCentral.Armar(builder).RunAsync();
     return 0;
+}
+// Y el del central, en la tienda, tampoco arranca el servicio en su lugar.
+if (args is [PapeleriaPos.Datos.Central.EnlaceDeSucursales.Verbo, ..])
+{
+    await Console.Error.WriteLineAsync(PapeleriaPos.Servicio.Central.CodigoDeEnlaceDelCentral.SinVerboEnLaTienda);
+    return 2;
 }
 // Ponerle o cambiarle el PIN a alguien (pin-usuario, revisión del PR #144): el mismo programa, sin arrancar el servicio, con la
 // base de su configuración. Es lo que queda instalado en la caja 2 para cuando al dueño se le olvide el suyo.

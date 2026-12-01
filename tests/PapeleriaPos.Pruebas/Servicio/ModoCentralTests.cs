@@ -54,17 +54,19 @@ public sealed class ModoCentralTests : IDisposable
         await using var fabrica = Central();
         _ = fabrica.Server;
 
-        // Ni eleventa, Telegram, impresoras, red, descubrimiento, respaldos ni Control Print: ningún trabajo de fondo del POS.
+        // Ni eleventa, Telegram, impresoras, red, descubrimiento, respaldos ni Control Print: ningún trabajo de fondo del POS. Solo el suyo:
+        // los lotes en cuarentena, al arrancar (paso 4).
         var propios = fabrica.Services.GetServices<IHostedService>()
             .Select(s => s.GetType())
             .Where(t => t.Assembly.GetName().Name?.StartsWith("PapeleriaPos", StringComparison.Ordinal) == true)
             .Select(t => t.FullName);
-        Assert.Empty(propios);
-        // Ni la base de una tienda: no se registra, y en la carpeta de datos no queda nada (la crea, vacía, para lo que sigue), solo para
-        // el usuario del servicio.
+        Assert.Equal([typeof(PapeleriaPos.Servicio.Central.CuarentenaAlArrancar).FullName], propios);
+        // Ni la base de una tienda: no se registra, y en la carpeta de datos queda solo central.db (paso 4; las réplicas, hasta que suba
+        // una sucursal), solo para el usuario del servicio.
         Assert.Null(fabrica.Services.GetService<PosDbContext>());
         Assert.True(Directory.Exists(_carpeta));
-        Assert.Empty(Directory.EnumerateFileSystemEntries(_carpeta));
+        Assert.Equal([PapeleriaPos.Datos.Central.CentralDbContext.Archivo],
+            Directory.EnumerateFileSystemEntries(_carpeta).Select(Path.GetFileName).Where(a => !a!.EndsWith("-wal", StringComparison.Ordinal) && !a.EndsWith("-shm", StringComparison.Ordinal)));
         if (!OperatingSystem.IsWindows())
             Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute, File.GetUnixFileMode(_carpeta));
     }
@@ -80,7 +82,8 @@ public sealed class ModoCentralTests : IDisposable
             .OfType<RouteEndpoint>()
             .Select(e => e.RoutePattern.RawText)
             .Order();
-        Assert.Equal(["/api/central/estado"], rutas);
+        // Paso 4: el enlace (con el código) y los lotes (con la llave), y nada más (CentralRecibeApiTests).
+        Assert.Equal(["/api/central/enlace", "/api/central/estado", "/api/central/lotes"], rutas);
     }
 
     [Theory]

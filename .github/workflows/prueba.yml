@@ -28,8 +28,11 @@ on:
       - 'src/**/*Mudanza*/**'
       - 'src/PapeleriaPos.Servicio/Program.cs'
       - 'src/PapeleriaPos.Servicio/RestauracionDeRespaldos.cs'
-      # El servidor central (trabajo «central-linux», revisión del PR #276): su arranque y su prueba.
+      # El servidor central (trabajo «central-linux», revisión del PR #276): su arranque y su prueba. Desde el paso 4, también lo que recibe.
       - 'src/PapeleriaPos.Servicio/ModoCentral.cs'
+      - 'src/PapeleriaPos.Servicio/Central/**'
+      - 'src/PapeleriaPos.Datos/Central/**'
+      - 'src/PapeleriaPos.Nucleo/Central/**'
       - 'scripts/probar-central.sh'
 
 jobs:
@@ -165,7 +168,7 @@ jobs:
           if ls publicar/central-*/libonnxruntime*.so publicar/central-*/Modelos 2>/dev/null; then echo "mal: quedó algo de la tienda"; exit 1; fi
           du -sh publicar/central-*
 
-      - name: Arranca en modo central, vacío
+      - name: Arranca en modo central y recibe un lote
         run: scripts/probar-central.sh publicar/central-linux-x64
 
       - uses: actions/upload-artifact@v4
