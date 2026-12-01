@@ -387,4 +387,35 @@ public sealed class TarjetasDelContadorTests : IAsyncLifetime
                 dia.SinTarjeta));
         }
     }
+
+    /// <summary>
+    /// Con el mínimo de páginas (#283), las tarjetas «Copias o celular» lo llevan: pasan por el mismo cálculo. 3 caras de texto, $6; 9 caras,
+    /// $18, más que 10 (el salto en N, decisión del dueño). Si deben llevarlo se le pregunta al dueño (docs/impresion.md).
+    /// </summary>
+    [Fact]
+    public async Task Con_el_minimo_de_paginas_la_tarjeta_lo_lleva_con_su_salto()
+    {
+        await using (var db = _base.Contexto())
+        {
+            var registro = _base.Registro(db);
+            var costos = await registro.CostosAsync(PosDePrueba.Sucursal);
+            (costos.MinimumPrice, costos.MinimumPages) = (2m, 10);
+            await registro.GuardarCostosAsync(PosDePrueba.Sucursal, costos);
+        }
+        var wf = await ImpresoraAsync();
+        await LeerAsync(wf, 1000, 400);
+        long Precio(List<TrabajoImpresion> tarjetas, int caras) => tarjetas.Single(t => t.Caras == caras).PrecioCentavos;
+
+        await LeerAsync(wf, 1003, 400);
+        await CerrarAsync(wf, 1003, 400);
+        Assert.Equal(600L, Precio(await TarjetasAsync(), 3));
+
+        await LeerAsync(wf, 1012, 400);
+        await CerrarAsync(wf, 1012, 400);
+        await LeerAsync(wf, 1022, 400);
+        await CerrarAsync(wf, 1022, 400);
+        var tarjetas = await TarjetasAsync();
+        Assert.Equal(1800L, Precio(tarjetas, 9));
+        Assert.True(Precio(tarjetas, 10) < 1800L, $"10 caras ${Precio(tarjetas, 10) / 100m}.");
+    }
 }
