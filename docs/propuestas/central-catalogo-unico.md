@@ -204,9 +204,20 @@ dejaron para la 6.2:
 - **Un alta reintentada después de cambiarle el nombre aquí** choca con la que ya quedó allá (mismo código, otro nombre): queda por revisar.
 - `PVENTA` = `PFINAL` solo vale sin impuestos (la tienda no desglosa IVA).
 - `INVENTARIO_APARTADO` no se consulta antes de una baja.
+- **Un mayoreo quitado aquí no viaja:** el F11 de eleventa no tiene «desde cuántas piezas»; si aquí se quita la escala emparejada con él,
+  no se sabe qué mayoreo poner y el de eleventa no se toca (es intencional; por revisar con el dueño).
+- **El código de eleventa en otra presentación de aquí** (no en la pieza): queda por revisar para siempre, porque solo se comparan los
+  códigos de la pieza.
+- **Un código de más de 20 letras** o un producto por kilo quedan por revisar.
+- El aviso de un departamento que no cabe en 20 letras es uno por departamento; el nombre se corrige aquí (los nombres salen de la
+  propuesta de departamentos del dueño).
 
-**Para poder encender** (`CatalogoParaEleventa.FaltaParaEncender`): que la lectura deje de pisar el catálogo (A4). Mientras falte algo
-de esa lista, la bandeja no pone nada del catálogo y la pantalla no deja prender el interruptor.
+**Para poder encender:**
+
+- La opción de la PC `Eleventa:CatalogoDesdeElPos`, apagada de fábrica: sin ella, la bandeja no pone nada del catálogo.
+- `CatalogoParaEleventa.FaltaParaEncender` vacío: que la lectura deje de pisar el catálogo (A4) y **un ensayo en seco de la primera vez**
+  (la lista, de solo lectura, de lo que cambiaría en eleventa) para que el dueño lo vea antes. Mientras falte algo, la bandeja no pone nada
+  del catálogo aunque alguien prenda el interruptor a mano.
 
 **B. Un solo catálogo** (necesita la 6.1 funcionando):
 

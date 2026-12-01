@@ -163,6 +163,10 @@ public sealed class QuienMandaEnElCatalogoTests(ServicioDePrueba servicio) : ICl
             // La depuración mueve existencias (la baja las deja en cero, juntar las pasa a otro): sigue con el candado de eleventa.
             Assert.Equal(TrastiendaEnElPiloto.ProductosEnEleventa, await RechazoAsync(await c.Http.PostAsJsonAsync("api/catalogo/depuracion/baja",
                 new SolicitudBaja(c.Encargado.UsuarioId, c.Sucursal, otra.Variantes[0].Id!.Value))));
+            Assert.Equal(TrastiendaEnElPiloto.ProductosEnEleventa, await RechazoAsync(await c.Http.PostAsJsonAsync("api/catalogo/depuracion/juntar",
+                new SolicitudJuntar(c.Encargado.UsuarioId, c.Sucursal, otra.Variantes[0].Id!.Value, variante))));
+            Assert.Equal(TrastiendaEnElPiloto.ProductosEnEleventa, await RechazoAsync(await c.Http.PostAsJsonAsync("api/catalogo/depuracion/unidad",
+                new SolicitudCambiarUnidad(c.Encargado.UsuarioId, c.Sucursal, variante, UnidadBase.Metro, null, 500))));
 
             // El inventario sigue en eleventa: eso es otro interruptor (decisión 5).
             Assert.Equal(TrastiendaEnElPiloto.InventarioEnEleventa, await RechazoAsync(await AjusteAsync(c, variante)));

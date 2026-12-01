@@ -36,11 +36,11 @@ public class ProductoEnEleventaTests
 
     private static ProductoParaEleventa Nuevo(string codigo = "7501234567895", string nombre = "Lápiz HB", string depto = "Papelería") =>
         new(null, [codigo], nombre, new DepartamentoParaEleventa(null, depto), AGranel: false, Medida: 1, Precio: 8.5m, Mayoreo: 7m, Costo: 4.25m,
-            UsaInventario: true, DarDeBaja: false, Cuando);
+            CostoAMano: null, UsaInventario: true, DarDeBaja: false, Cuando);
 
     private static ProductoParaEleventa Cuaderno() =>
-        new(10, ["CUAD-PRO"], "Cuaderno profesional", new DepartamentoParaEleventa(5, "Papelería"), false, 1, Precio: 30, Mayoreo: 30, Costo: 18.4m,
-            UsaInventario: true, DarDeBaja: false, Cuando);
+        new(10, ["CUAD-PRO"], "Cuaderno profesional", new DepartamentoParaEleventa(5, "Papelería"), false, 1, Precio: 30, Mayoreo: 30, Costo: null,
+            CostoAMano: null, UsaInventario: true, DarDeBaja: false, Cuando);
 
     [FactConFirebird]
     public async Task El_alta_queda_como_la_de_eleventa_con_su_recibo_en_cero()
@@ -118,8 +118,9 @@ public class ProductoEnEleventaTests
     {
         await using var e = await TiendaAsync();
 
-        // «Arte» está borrado allá: no cuenta, y «Arte» se crea otra vez (el contador y un renglón, nada más, como lo vio el dueño).
-        var arte = await EnvioEleventa.PonerProductoAsync(e.Conexion, Caja, Nuevo(depto: "Arte"));
+        // «Arte» está emparejado con el 7, que está borrado allá: no cuenta, y «Arte» se crea otra vez (el contador y un renglón, nada más,
+        // como lo vio el dueño).
+        var arte = await EnvioEleventa.PonerProductoAsync(e.Conexion, Caja, Nuevo() with { Departamento = new DepartamentoParaEleventa(7, "Arte") });
         // Otra vez el mismo nombre (un reintento, otro producto): es el que se creó, no otro.
         var otraVez = await EnvioEleventa.PonerProductoAsync(e.Conexion, Caja, Nuevo(codigo: "LAP-3", nombre: "Lápiz 3B", depto: "  ARTE "));
         // El de aquí se llama casi igual que uno de allá (mayúsculas, espacios): es ese.
@@ -174,10 +175,11 @@ public class ProductoEnEleventaTests
         {
             Nombre = "Cuaderno profesional raya", Departamento = new DepartamentoParaEleventa(null, "Escolar"), Precio = 32.5m, Mayoreo = 28,
         });
-        // Sin costo ni mayoreo conocidos aquí, los de eleventa no se tocan.
+        // Sin costo capturado a mano ni mayoreo decidido aquí, los de eleventa no se tocan (aunque el último costo de aquí sea otro: el de
+        // eleventa lo deja su recepción de mercancía).
         var sinCosto = await EnvioEleventa.PonerProductoAsync(e.Conexion, Caja, Cuaderno() with
         {
-            Nombre = "Cuaderno profesional raya", Departamento = new DepartamentoParaEleventa(6, "Escolar"), Precio = 32.5m, Mayoreo = null, Costo = null,
+            Nombre = "Cuaderno profesional raya", Departamento = new DepartamentoParaEleventa(6, "Escolar"), Precio = 32.5m, Mayoreo = null, Costo = 25,
         });
 
         Assert.Empty(igual.Cambios);
@@ -192,7 +194,7 @@ public class ProductoEnEleventaTests
 
         var costo = await EnvioEleventa.PonerProductoAsync(e.Conexion, Caja, Cuaderno() with
         {
-            Nombre = "Cuaderno profesional raya", Departamento = new DepartamentoParaEleventa(6, "Escolar"), Precio = 32.5m, Mayoreo = 28, Costo = 19,
+            Nombre = "Cuaderno profesional raya", Departamento = new DepartamentoParaEleventa(6, "Escolar"), Precio = 32.5m, Mayoreo = 28, CostoAMano = 19,
         });
         Assert.Single(costo.Cambios);
         Assert.Equal((19d, 18.4), (Math.Round(Convert.ToDouble(await e.ValorAsync("SELECT PCOSTO FROM PRODUCTOS WHERE ID = 10")), 2),
@@ -225,7 +227,7 @@ public class ProductoEnEleventaTests
 
         var cuaderno = await EnvioEleventa.PonerProductoAsync(e.Conexion, Caja, Cuaderno() with { Mayoreo = 30 });
         var goma = await EnvioEleventa.PonerProductoAsync(e.Conexion, Caja,
-            new ProductoParaEleventa(11, ["GOMA-B"], "Goma blanca", new DepartamentoParaEleventa(5, "Papelería"), false, 1, 5, Mayoreo: 5, Costo: 2, true, false, Cuando));
+            new ProductoParaEleventa(11, ["GOMA-B"], "Goma blanca", new DepartamentoParaEleventa(5, "Papelería"), false, 1, 5, Mayoreo: 5, Costo: null, CostoAMano: null, true, false, Cuando));
 
         Assert.Empty(cuaderno.Cambios);
         Assert.Empty(goma.Cambios);

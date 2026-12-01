@@ -8,6 +8,8 @@ using PapeleriaPos.Nucleo.Configuracion;
 using PapeleriaPos.Nucleo.Contratos;
 using PapeleriaPos.Nucleo.Ventas;
 using PapeleriaPos.Pruebas.Eleventa;
+using PapeleriaPos.Servicio;
+using Microsoft.Extensions.DependencyInjection;
 using static PapeleriaPos.Pruebas.Servicio.PilotoDePrueba;
 
 namespace PapeleriaPos.Pruebas.Servicio;
@@ -20,10 +22,19 @@ namespace PapeleriaPos.Pruebas.Servicio;
 /// </summary>
 public sealed class CatalogoMandadoAEleventaTests
 {
-    private static async Task<(EleventaDePrueba E, ServicioDePrueba Servicio, Caja Caja)> TiendaAsync(bool posManda)
+    /// <param name="guardaResuelta">
+    /// La opción de la PC prendida y nada pendiente para encender (<see cref="RequisitosDelCatalogo"/>): para probar el camino de la bandeja.
+    /// Sin ella, como de fábrica.
+    /// </param>
+    private static async Task<(EleventaDePrueba E, ServicioDePrueba Servicio, Caja Caja)> TiendaAsync(bool posManda, bool guardaResuelta = true)
     {
         var (e, _) = await EleventaAsync();
-        var servicio = await ServicioDePrueba.CrearAsync(Ajustes(e.Servidor));
+        await e.EjecutarAsync("INSERT INTO DEPARTAMENTOS (ID, NOMBRE) VALUES (2, '- Sin Departamento -')");
+        var servicio = await ServicioDePrueba.CrearAsync(s =>
+        {
+            if (guardaResuelta)
+                s.AddSingleton(new RequisitosDelCatalogo([]));
+        }, [.. Ajustes(e.Servidor), ("Eleventa:CatalogoDesdeElPos", guardaResuelta ? "true" : "false")]);
         var caja = await AbrirAsync(servicio, await MapearAsync(servicio));
         await using var db = servicio.Base();
         if (await db.ConfiguracionesSucursal.SingleOrDefaultAsync(x => x.SucursalId == caja.Datos.SucursalId) is { } ya)
@@ -33,14 +44,16 @@ public sealed class CatalogoMandadoAEleventaTests
         // La primera pasada (todo el catálogo sembrado, unas 1,400 variantes) ya se hizo: lo prueba CatalogoParaEleventaTests. Aquí solo lo nuevo.
         var version = await db.Secuencias.Where(x => x.Nombre == Secuencia.Catalogo).Select(x => x.Valor).SingleAsync();
         db.Secuencias.AddRange(new Secuencia { Nombre = CatalogoParaEleventa.Hasta, Valor = version },
-            new Secuencia { Nombre = CatalogoParaEleventa.CostosHasta, Valor = DateTime.UtcNow.Ticks });
+            new Secuencia { Nombre = CatalogoParaEleventa.CostosHasta, Valor = DateTime.UtcNow.Ticks },
+            new Secuencia { Nombre = CatalogoParaEleventa.Encendido, Valor = DateTime.UtcNow.Ticks },
+            new Secuencia { Nombre = CatalogoParaEleventa.DepartamentosHasta, Valor = DateTime.UtcNow.Ticks });
         await db.SaveChangesAsync();
         return (e, servicio, caja);
     }
 
-    private static async Task<FichaProductoDto> AltaAsync(Caja c, string codigo, string nombre, long precio)
+    private static async Task<FichaProductoDto> AltaAsync(Caja c, string codigo, string nombre, long precio, Guid? enDepartamento = null)
     {
-        var departamento = (await c.Http.GetFromJsonAsync<OpcionesCatalogoDto>("api/catalogo/opciones"))!.Departamentos[0].Id;
+        var departamento = enDepartamento ?? (await c.Http.GetFromJsonAsync<OpcionesCatalogoDto>("api/catalogo/opciones"))!.Departamentos[0].Id;
         return await Leer<FichaProductoDto>(await c.Http.PostAsJsonAsync("api/catalogo/productos", new SolicitudGuardarProducto(c.Encargado.UsuarioId,
             c.Datos.SucursalId, new FichaProductoDto(null, nombre, departamento, null, TipoProducto.Mercancia, Impuesto.Iva16, null, true, false,
             [
@@ -63,18 +76,6 @@ public sealed class CatalogoMandadoAEleventaTests
         await using var __ = servicio;
 
         var lapiz = await AltaAsync(c, "LAP-NUEVO", "Lápiz bicolor", 850);
-        if (CatalogoParaEleventa.FaltaParaEncender.Count > 0)
-        {
-            // Todavía falta para poder encender (la lectura nueva, A4): aunque el interruptor esté prendido en la base, nada del catálogo va.
-            await Leer<TicketDto>(await c.Http.PostAsJsonAsync("api/ventas", new SolicitudCobro(c.Datos.Id, c.Turno.Id, c.Sesion.UsuarioId,
-                [new LineaSolicitada(lapiz.Variantes[0].Id!.Value, null, 1000)], [new CobroSolicitado(FormaPago.Efectivo, 10000)])));
-            await EnEleventaDespuesAsync(c, () => e.ValorAsync("SELECT COUNT(*) FROM VENTATICKETS_ARTICULOS WHERE PRODUCTO_NOMBRE LIKE 'L%pi%bicolor%'"),
-                n => Convert.ToInt32(n) > 0);
-            Assert.Null(await EnEleventaAsync(e, "LAP-NUEVO"));
-            await using var db = servicio.Base();
-            Assert.False(await db.EnviosAEleventa.AnyAsync(x => x.Tipo == TipoEnvioEleventa.Producto));
-            return;
-        }
         var fila = await EnEleventaDespuesAsync(c, () => EnEleventaAsync(e, "LAP-NUEVO"), f => f is not null);
         var envios = await MandarAsync(c);
 
@@ -100,10 +101,18 @@ public sealed class CatalogoMandadoAEleventaTests
         fila = await EnEleventaDespuesAsync(c, () => EnEleventaAsync(e, "LAP-NUEVO"), f => f?["DESCRIPCION"] is "Lápiz bicolor rojo/azul");
         Assert.Equal(("Lápiz bicolor rojo/azul", 9d, 8.5), ((string)fila!["DESCRIPCION"]!, Convert.ToDouble(fila["PFINAL"]), Convert.ToDouble(fila["PVENTA_ANTERIOR"])));
 
-        // Se deja de vender: allá se elimina como lo hace eleventa.
+        // Se deja de vender. Con existencia allá (se vendieron dos: −2), eleventa no lo elimina y el puente tampoco: queda por revisar.
         ficha = await Leer<FichaProductoDto>(await c.Http.GetAsync(
             $"api/catalogo/productos/{lapiz.Id}?sucursalId={c.Datos.SucursalId}&usuarioId={c.Encargado.UsuarioId}"));
-        await Leer<FichaProductoDto>(await GuardarAsync(c, ficha with { Activo = false }));
+        var inactivo = await Leer<FichaProductoDto>(await GuardarAsync(c, ficha with { Activo = false }));
+        var porRevisar = await EnEleventaDespuesAsync(c, async () => (await EnviosAsync(c)).PorAtender,
+            x => x.Any(p => p.Tipo == TipoEnvioEleventa.Producto && p.Estado == EstadoEnvioEleventa.PorRevisar && p.Error!.Contains("Ajústala a 0")));
+        Assert.Contains(porRevisar, p => p.Error?.Contains("Ajústala a 0") == true);
+        Assert.NotNull(await EnEleventaAsync(e, "LAP-NUEVO"));
+
+        // Ya ajustada a 0 en eleventa, la siguiente vez que se manda (aquí, otro cambio del POS) se elimina como lo hace eleventa.
+        await e.EjecutarAsync("UPDATE INVENTARIO_BALANCES SET CANTIDAD_ACTUAL = 0 WHERE PRODUCTO_ID = @id", ("id", id));
+        await Leer<FichaProductoDto>(await GuardarAsync(c, inactivo with { Nombre = "Lápiz bicolor (ya no)" }));
         Assert.Null(await EnEleventaDespuesAsync(c, () => EnEleventaAsync(e, "LAP-NUEVO"), f => f is null));
         Assert.NotNull(await e.ValorAsync("SELECT ELIMINADO_EN FROM PRODUCTOS WHERE ID = @id", ("id", id)));
     }
@@ -140,6 +149,91 @@ public sealed class CatalogoMandadoAEleventaTests
             await Task.Delay(200);
             return await leer();
         }, listo);
+
+    [FactConFirebird]
+    public async Task Con_la_guarda_de_fabrica_nada_del_catalogo_va_aunque_el_pos_mande()
+    {
+        var (e, servicio, c) = await TiendaAsync(posManda: true, guardaResuelta: false);
+        await using var _ = e;
+        await using var __ = servicio;
+
+        var lapiz = await AltaAsync(c, "LAP-GUARDA", "Lápiz con guarda", 850);
+        await Leer<TicketDto>(await c.Http.PostAsJsonAsync("api/ventas", new SolicitudCobro(c.Datos.Id, c.Turno.Id, c.Sesion.UsuarioId,
+            [new LineaSolicitada(lapiz.Variantes[0].Id!.Value, null, 1000)], [new CobroSolicitado(FormaPago.Efectivo, 10000)])));
+        await EnEleventaDespuesAsync(c, () => e.ValorAsync("SELECT COUNT(*) FROM VENTATICKETS_ARTICULOS WHERE PRODUCTO_NOMBRE = 'Lápiz con guarda'"),
+            n => Convert.ToInt32(n) > 0);
+
+        Assert.Null(await EnEleventaAsync(e, "LAP-GUARDA"));
+        await using var db = servicio.Base();
+        Assert.False(await db.EnviosAEleventa.AnyAsync(x => x.Tipo == TipoEnvioEleventa.Producto));
+    }
+
+    [FactConFirebird]
+    public async Task El_departamento_se_crea_se_renombra_y_se_borra_despues_de_sus_productos()
+    {
+        var (e, servicio, c) = await TiendaAsync(posManda: true);
+        await using var _ = e;
+        await using var __ = servicio;
+        var arte = await Leer<DepartamentosDto>(await c.Http.PostAsJsonAsync("api/catalogo/departamentos",
+            new SolicitudDepartamento(c.Encargado.UsuarioId, c.Datos.SucursalId, "Arte")));
+        var arteId = arte.Departamentos.Single(d => d.Nombre == "Arte").Id;
+        var lapiz = await AltaAsync(c, "LAP-ARTE", "Lápiz de arte", 850, arteId);
+
+        // El alta crea el departamento allá, como eleventa, y lo empareja.
+        var fila = await EnEleventaDespuesAsync(c, () => EnEleventaAsync(e, "LAP-ARTE"), f => f is not null);
+        var deptoAlla = Convert.ToInt32(fila!["DEPT"]);
+        Assert.Equal("Arte", await e.ValorAsync("SELECT NOMBRE FROM DEPARTAMENTOS WHERE ID = @id", ("id", deptoAlla)));
+
+        // Se renombra aquí: allá también.
+        await Leer<DepartamentosDto>(await c.Http.PutAsJsonAsync($"api/catalogo/departamentos/{arteId}/nombre",
+            new SolicitudDepartamento(c.Encargado.UsuarioId, c.Datos.SucursalId, "Arte fino")));
+        await EnEleventaDespuesAsync(c, () => e.ValorAsync("SELECT NOMBRE FROM DEPARTAMENTOS WHERE ID = @id", ("id", deptoAlla)), n => (string?)n == "Arte fino");
+
+        // Se desactiva aquí, pasando su producto a otro: el producto cambia allá antes de que el departamento se borre.
+        var otro = (await Leer<DepartamentosDto>(await c.Http.PostAsJsonAsync("api/catalogo/departamentos",
+            new SolicitudDepartamento(c.Encargado.UsuarioId, c.Datos.SucursalId, "Pinceles")))).Departamentos.Single(d => d.Nombre == "Pinceles").Id;
+        await Leer<DepartamentosDto>(await c.Http.PostAsJsonAsync($"api/catalogo/departamentos/{arteId}/desactivar",
+            new SolicitudDesactivarDepartamento(c.Encargado.UsuarioId, c.Datos.SucursalId, otro)));
+        var borrado = await EnEleventaDespuesAsync(c, async () => (await e.FilasAsync("SELECT NOMBRE, ACTIVO FROM DEPARTAMENTOS WHERE ID = @id", ("id", deptoAlla))).Single(),
+            f => ((string)f["ACTIVO"]!).Trim() == "0");
+        Assert.StartsWith("Arte fino Eliminado ", (string)borrado["NOMBRE"]!);
+        Assert.Equal("Pinceles", await e.ValorAsync("SELECT d.NOMBRE FROM PRODUCTOS p JOIN DEPARTAMENTOS d ON d.ID = p.DEPT WHERE p.CODIGO = 'LAP-ARTE'"));
+        Assert.NotNull(lapiz.Id);
+    }
+
+    [FactConFirebird]
+    public async Task La_baja_espera_a_la_venta_en_pantalla_y_con_otro_codigo_alla_queda_por_revisar()
+    {
+        var (e, servicio, c) = await TiendaAsync(posManda: true);
+        await using var _ = e;
+        await using var __ = servicio;
+        var goma = await AltaAsync(c, "GOMA-PANT", "Goma en pantalla", 500);
+        var cinta = await AltaAsync(c, "CINTA-1", "Cinta", 1500);
+        await EnEleventaDespuesAsync(c, () => EnEleventaAsync(e, "CINTA-1"), f => f is not null);
+        await EnEleventaDespuesAsync(c, () => EnEleventaAsync(e, "GOMA-PANT"), f => f is not null);
+        // La caja 4 de eleventa tiene la goma en su venta en pantalla; y a la cinta le cambiaron el código allá.
+        var turno = Convert.ToInt32(await e.ValorAsync("SELECT FIRST 1 ID FROM VENTATICKETS WHERE ESTA_ABIERTO = 't' ORDER BY ID DESC"));
+        await e.EjecutarAsync("INSERT INTO VENTATICKETS_ARTICULOS (ID, TICKET_ID, PRODUCTO_CODIGO, PRODUCTO_NOMBRE, CANTIDAD) VALUES (9001, @t, 'GOMA-PANT', 'Goma', 1)",
+            ("t", turno));
+        await e.EjecutarAsync("UPDATE PRODUCTOS SET CODIGO = 'CINTA-OTRO' WHERE CODIGO = 'CINTA-1'");
+
+        await Leer<FichaProductoDto>(await GuardarAsync(c, (await FichaAsync(c, goma)) with { Activo = false }));
+        await Leer<FichaProductoDto>(await GuardarAsync(c, (await FichaAsync(c, cinta)) with { Nombre = "Cinta canela" }));
+        var estado = await EnEleventaDespuesAsync(c, () => EnviosAsync(c), x => x.PorAtender.Any(p => p.Estado == EstadoEnvioEleventa.PorRevisar)
+            && x.PorAtender.Any(p => p.Error?.Contains("pantalla") == true));
+
+        Assert.Contains(estado.PorAtender, p => p.Estado == EstadoEnvioEleventa.Pendiente && p.Error!.Contains("pantalla"));
+        Assert.Contains(estado.PorAtender, p => p.Estado == EstadoEnvioEleventa.PorRevisar && p.Error!.Contains("CINTA-OTRO"));
+        Assert.Equal("Cinta", ((string)(await EnEleventaAsync(e, "CINTA-OTRO"))!["DESCRIPCION"]!).Trim());
+        Assert.NotNull(await EnEleventaAsync(e, "GOMA-PANT"));
+
+        // La caja cobró: la baja entra en la siguiente vuelta.
+        await e.EjecutarAsync("DELETE FROM VENTATICKETS_ARTICULOS WHERE ID = 9001");
+        Assert.Null(await EnEleventaDespuesAsync(c, () => EnEleventaAsync(e, "GOMA-PANT"), f => f is null));
+    }
+
+    private static async Task<FichaProductoDto> FichaAsync(Caja c, FichaProductoDto producto) =>
+        await Leer<FichaProductoDto>(await c.Http.GetAsync($"api/catalogo/productos/{producto.Id}?sucursalId={c.Datos.SucursalId}&usuarioId={c.Encargado.UsuarioId}"));
 
     private static async Task<int?> LeerIdAsync(ServicioDePrueba servicio, Guid variante)
     {

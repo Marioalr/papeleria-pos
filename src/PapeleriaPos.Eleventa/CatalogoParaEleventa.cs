@@ -27,8 +27,14 @@ public static class CatalogoParaEleventa
     /// <summary>Hasta qué versión del catálogo ya se puso en la bandeja (<see cref="Secuencia.Catalogo"/>).</summary>
     public const string Hasta = "catalogo-a-eleventa";
 
-    /// <summary>Hasta qué hora (en ticks, UTC) ya se pusieron en la bandeja los costos capturados.</summary>
+    /// <summary>
+    /// Hasta qué hora (en ticks, UTC) ya se pusieron en la bandeja los costos capturados a mano. Nace al encender: un costo capturado antes
+    /// no cuenta (el costo de lo que ya está en eleventa es de eleventa, que con «Costo Promedio» lo recalcula al recibir mercancía).
+    /// </summary>
     public const string CostosHasta = "costos-a-eleventa";
+
+    /// <summary>Cuándo (en ticks, UTC) se puso el catálogo en la bandeja por primera vez: desde ahí manda el POS.</summary>
+    public const string Encendido = "catalogo-encendido";
 
     /// <summary>
     /// Hasta qué hora (en ticks, UTC) ya se pusieron en la bandeja los departamentos: no llevan la versión del catálogo (no van en la copia
@@ -36,16 +42,21 @@ public static class CatalogoParaEleventa
     /// </summary>
     public const string DepartamentosHasta = "departamentos-a-eleventa";
 
+    /// <summary>Lo que dice la bandeja de un departamento que se borra y espera a que lleguen los productos que tenía.</summary>
+    public const string BorradoEspera = "Espera a que lleguen a eleventa los productos que están en la bandeja: luego se borra.";
+
     /// <summary>Lo que dice la bandeja de un producto que espera porque el POS ya no manda en el catálogo.</summary>
     public const string Apagado = "El POS ya no manda en el catálogo: este producto no se le escribe a eleventa mientras siga así.";
 
     /// <summary>
     /// Lo que todavía falta para poder prender «el POS manda en el catálogo»: mientras haya algo, la bandeja no pone nada del catálogo
-    /// (aunque alguien prenda el interruptor a mano en la base) y la pantalla no deja prenderlo. Cada paso que lo resuelve lo quita.
+    /// (aunque alguien prenda el interruptor a mano en la base). Además hace falta la opción de la PC (<c>Eleventa:CatalogoDesdeElPos</c>,
+    /// apagada de fábrica). Cada paso que lo resuelve lo quita (central-catalogo-unico.md, «Para poder encender»).
     /// </summary>
     public static IReadOnlyList<string> FaltaParaEncender { get; } =
     [
         "La lectura de eleventa todavía le pone al POS lo de eleventa y pisaría lo que se cambie aquí (paso A4 del catálogo único).",
+        "Falta un ensayo en seco de la primera vez: la lista, de solo lectura, de lo que cambiaría en eleventa al prenderlo.",
     ];
 
     private const string Origen = SincronizacionEleventa.Origen;
@@ -67,6 +78,10 @@ public static class CatalogoParaEleventa
         var version = await db.Secuencias.AsNoTracking().Where(s => s.Nombre == Secuencia.Catalogo).Select(s => s.Valor).FirstOrDefaultAsync(ct);
         var marca = await MarcaAsync(db, Hasta, ct);
         var costos = await MarcaAsync(db, CostosHasta, ct);
+        var encendido = await MarcaAsync(db, Encendido, ct);
+        // La primera vez: desde aquí cuentan los costos capturados a mano y los departamentos que se desactiven.
+        if (encendido.Valor == 0)
+            (encendido.Valor, costos.Valor) = (ahoraUtc.Ticks, Math.Max(costos.Valor, ahoraUtc.Ticks));
         var desde = marca.Valor;
         var costosDesde = new DateTime(costos.Valor, DateTimeKind.Utc);
 
@@ -75,7 +90,8 @@ public static class CatalogoParaEleventa
 
         var entraron = await PonerAsync(db, cambiadas, ahoraUtc, ct);
         var departamentos = await MarcaAsync(db, DepartamentosHasta, ct);
-        var (deptos, ultimoDepto) = await PonerDepartamentosAsync(db, new DateTime(departamentos.Valor, DateTimeKind.Utc), ahoraUtc, ct);
+        var (deptos, ultimoDepto) = await PonerDepartamentosAsync(db, new DateTime(departamentos.Valor, DateTimeKind.Utc),
+            new DateTime(encendido.Valor, DateTimeKind.Utc), ahoraUtc, ct);
         entraron += deptos;
         if (ultimoDepto is { } d && d.Ticks > departamentos.Valor)
             departamentos.Valor = d.Ticks;
@@ -89,12 +105,18 @@ public static class CatalogoParaEleventa
     }
 
     /// <summary>Los departamentos emparejados con uno de eleventa que cambiaron después de la marca (nombre o si se usan): a la bandeja.</summary>
-    private static async Task<(int Entraron, DateTime? Ultimo)> PonerDepartamentosAsync(PosDbContext db, DateTime desde, DateTime ahoraUtc, CancellationToken ct)
+    /// <remarks>
+    /// Uno desactivado aquí solo entra si se desactivó después de encender: los que ya estaban desactivados no se borran en eleventa (los
+    /// departamentos se manejan desde el central, dueño).
+    /// </remarks>
+    private static async Task<(int Entraron, DateTime? Ultimo)> PonerDepartamentosAsync(PosDbContext db, DateTime desde, DateTime encendidoUtc, DateTime ahoraUtc,
+        CancellationToken ct)
     {
         var emparejados = await db.MapeosImportacion.AsNoTracking().Where(m => m.Origen == Origen && m.Entidad == nameof(Departamento))
             .Select(m => m.IdNuevo).ToListAsync(ct);
         var ultimo = await db.Departamentos.AsNoTracking().MaxAsync(d => (DateTime?)d.ModificadoUtc, ct);
-        var cambiados = await db.Departamentos.AsNoTracking().Where(d => d.ModificadoUtc > desde && emparejados.Contains(d.Id)).Select(d => d.Id).ToListAsync(ct);
+        var cambiados = await db.Departamentos.AsNoTracking()
+            .Where(d => d.ModificadoUtc > desde && emparejados.Contains(d.Id) && (d.Activo || d.ModificadoUtc > encendidoUtc)).Select(d => d.Id).ToListAsync(ct);
         var esperan = (await db.EnviosAEleventa.AsNoTracking()
             .Where(e => e.Tipo == TipoEnvioEleventa.Departamento && e.Estado == EstadoEnvioEleventa.Pendiente && e.DepartamentoId != null)
             .Select(e => e.DepartamentoId!.Value).ToListAsync(ct)).ToHashSet();
@@ -214,10 +236,12 @@ public static class CatalogoParaEleventa
         var codigos = v.Presentaciones.Where(p => p.EsBase).SelectMany(p => p.Codigos)
             .OrderBy(c => c.Origen != OrigenCodigo.Fabrica).ThenBy(c => c.Codigo, StringComparer.Ordinal).Select(c => c.Codigo).ToList();
         var cuando = HoraMexico.ALocal(ahoraUtc);
+        // El kilo (MEDIDA_ID 4) está desactivado en eleventa y no se ha observado un alta con él: no se manda.
+        if (v.UnidadBase == UnidadBase.Kilogramo)
+            return new(null, $"«{nombre}» se vende por kilo, que en eleventa está desactivado: no se le manda. Revisa su unidad (la depuración).");
         var (aGranel, medida) = v.UnidadBase switch
         {
             UnidadBase.Metro => (true, 3),
-            UnidadBase.Kilogramo => (true, 4),
             UnidadBase.Litro => (true, 5),
             UnidadBase.PiezaAGranel => (true, 1),
             _ => (false, 1),
@@ -225,16 +249,33 @@ public static class CatalogoParaEleventa
 
         if (!producto.Activo || !v.Activa)
             return enEleventa is { } aBorrar
-                ? new(new ProductoParaEleventa(aBorrar, codigos, nombre, depto, aGranel, medida, 0, null, null, true, DarDeBaja: true, cuando), null)
+                ? new(new ProductoParaEleventa(aBorrar, codigos, nombre, depto, aGranel, medida, 0, null, null, null, true, DarDeBaja: true, cuando), null)
                 : new(null, "Ya no se vende y eleventa no lo tiene.", Descartada: true);
 
         var precios = await db.Precios.AsNoTracking().Where(p => p.VarianteId == varianteId && p.SucursalId == null && p.PresentacionId == null).ToListAsync(ct);
         if (precios.FirstOrDefault(p => p.CantidadMinima == Una) is not { } menudeo)
             return new(null, $"«{nombre}» no tiene precio por pieza: ponle uno en F3 y se manda solo.");
         var mayoreo = await MayoreoAsync(db, varianteId, precios, ct);
-        var costo = await UltimosCostos.DeAsync(db, varianteId, ct);
+        // El costo: el último de aquí solo para un alta. De lo que ya está allá, solo uno capturado a mano después de lo último que se le mandó
+        // (y de encender): el de eleventa lo deja su recepción de mercancía (con «Costo Promedio», el promedio) y no se pisa.
+        var costo = enEleventa is null ? await UltimosCostos.DeAsync(db, varianteId, ct) : null;
+        var aMano = enEleventa is null ? null : await CostoAManoAsync(db, varianteId, ct);
         return new(new ProductoParaEleventa(enEleventa, codigos, nombre, depto, aGranel, medida, menudeo.PrecioCentavos / 100m, mayoreo / 100m,
-            costo is { } c ? c / 100m : null, UsaInventario: true, DarDeBaja: false, cuando), null);
+            costo is { } c ? c / 100m : null, aMano is { } m ? m / 100m : null, UsaInventario: true, DarDeBaja: false, cuando), null);
+    }
+
+    /// <summary>
+    /// El último costo capturado a mano de la variante (F3) después de lo último que se le mandó a eleventa y de encender; vacío si no hay.
+    /// </summary>
+    private static async Task<long?> CostoAManoAsync(PosDbContext db, Guid varianteId, CancellationToken ct)
+    {
+        var encendido = await db.Secuencias.AsNoTracking().Where(s => s.Nombre == Encendido).Select(s => s.Valor).FirstOrDefaultAsync(ct);
+        var ultimoEnvio = await db.EnviosAEleventa.AsNoTracking()
+            .Where(e => e.Tipo == TipoEnvioEleventa.Producto && e.VarianteId == varianteId && e.Estado == EstadoEnvioEleventa.Enviada)
+            .MaxAsync(e => e.EnviadaUtc, ct);
+        var desde = new DateTime(Math.Max(encendido, ultimoEnvio?.Ticks ?? 0), DateTimeKind.Utc);
+        return await db.CostosCapturados.AsNoTracking().Where(c => c.VarianteId == varianteId && c.FechaUtc > desde)
+            .OrderByDescending(c => c.FechaUtc).Select(c => (long?)c.CostoUnitarioCentavos).FirstOrDefaultAsync(ct);
     }
 
     /// <summary>Un departamento de aquí como lo necesita el puente: su emparejado allá, su nombre y si se usa.</summary>
@@ -310,6 +351,23 @@ public static class CatalogoParaEleventa
                 await avisos.QuitarAsync(sucursal, ModulosDeAvisos.Eleventa.Clave, clave, ct: ct);
         }
         return porRevisar;
+    }
+
+    /// <summary>
+    /// Después de mandar un departamento: si quedó por revisar porque su nombre no cabe en eleventa (o por otra cosa), el aviso de ese
+    /// departamento; si entró, se quita.
+    /// </summary>
+    public static async Task AlQuedarDepartamentoAsync(PosDbContext db, EnvioAEleventa envio, CancellationToken ct = default)
+    {
+        if (await IdentidadDeLaInstalacion.SucursalAsync(db, ct) is not { } sucursal || envio.DepartamentoId is not { } departamentoId)
+            return;
+        var avisos = new RegistroAvisos(db);
+        var clave = $"{ClaveDelDepartamento}{departamentoId}";
+        if (envio.Estado == EstadoEnvioEleventa.PorRevisar)
+            await avisos.PonerAsync(new AvisoNuevo(sucursal, ModulosDeAvisos.Eleventa.Clave, clave, NivelAviso.Atencion,
+                "Un departamento no se pudo poner en eleventa", envio.Error ?? ""), ct);
+        else if (envio.Estado == EstadoEnvioEleventa.Enviada)
+            await avisos.QuitarAsync(sucursal, ModulosDeAvisos.Eleventa.Clave, clave, ct: ct);
     }
 
     /// <summary>La clave de los avisos de un departamento que no se pudo poner en eleventa: le sigue el ID del departamento de aquí.</summary>

@@ -28,11 +28,16 @@ namespace PapeleriaPos.Eleventa;
 /// El precio de mayoreo (F11); vacío si aquí no se sabe (no se ha emparejado ninguna escala con él): no se toca el de eleventa, y un
 /// alta va sin mayoreo (el mismo menudeo, como lo deja eleventa).
 /// </param>
-/// <param name="Costo">El último costo; vacío si aquí no se sabe: no se toca el de eleventa (un alta lo lleva en cero).</param>
+/// <param name="Costo">El último costo de aquí, solo para un alta (vacío, en cero).</param>
+/// <param name="CostoAMano">
+/// De uno que ya está: el costo capturado a mano aquí después de lo último que se le mandó. Solo con él se escribe <c>PCOSTO</c> (y su
+/// <c>PCOSTO_ANTERIOR</c>, como lo deja eleventa al cambiar el costo a mano: visto el 30). Vacío, no se toca: el de eleventa lo deja su
+/// recepción de mercancía (con «Costo Promedio», el promedio, sin tocar <c>PCOSTO_ANTERIOR</c>).
+/// </param>
 /// <param name="DarDeBaja">Aquí ya no se vende: si está en eleventa, se elimina como lo hace eleventa.</param>
 /// <param name="CuandoLocal">La hora del alta o la baja (la de la PC del servicio, hora de México).</param>
 public sealed record ProductoParaEleventa(int? ProductoId, IReadOnlyList<string> Codigos, string Nombre, DepartamentoParaEleventa Departamento,
-    bool AGranel, int Medida, decimal Precio, decimal? Mayoreo, decimal? Costo, bool UsaInventario, bool DarDeBaja, DateTime CuandoLocal);
+    bool AGranel, int Medida, decimal Precio, decimal? Mayoreo, decimal? Costo, decimal? CostoAMano, bool UsaInventario, bool DarDeBaja, DateTime CuandoLocal);
 
 /// <param name="Id">El <c>DEPARTAMENTOS.ID</c> con que ya se emparejó; vacío, se busca por su nombre.</param>
 /// <param name="Activo">Aquí se usa; desactivado, en eleventa se borra como allá (<see cref="EnvioEleventa.PonerDepartamentoAsync"/>).</param>
@@ -148,7 +153,11 @@ public static partial class EnvioEleventa
             return (null, false, "El departamento no tiene nombre.");
         if (nombre.Length > LargoDelDepartamento)
             return (null, false, $"El departamento «{nombre}» tiene más de {LargoDelDepartamento} letras: eleventa lo cortaría. Ponle un nombre más corto aquí.");
-        var nuevo = await sql.NuevoIdAsync("GEN_DEPARTAMENTOS_ID");
+        // El ID del contador, como el disparador, sin pisar uno que ya exista (si alguien escribió uno a mano más alto).
+        int nuevo;
+        do
+            nuevo = await sql.NuevoIdAsync("GEN_DEPARTAMENTOS_ID");
+        while (await sql.ValorAsync("SELECT 1 FROM DEPARTAMENTOS WHERE ID = @id", [("id", nuevo)]) is not null);
         await sql.EjecutarAsync("INSERT INTO DEPARTAMENTOS (ID, NOMBRE, PORCENTAJE_IMPUESTO, ACTIVO) VALUES (@id, @nombre, 0, '1')", [("id", nuevo), ("nombre", nombre)]);
         return (nuevo, true, null);
     }
@@ -180,12 +189,13 @@ public static partial class EnvioEleventa
             id = await sql.NuevoIdAsync("GEN_PRODUCTOS_ID");
         while (await sql.ValorAsync("SELECT 1 FROM PRODUCTOS WHERE ID = @id", [("id", id)]) is not null);
         var cuando = AlSegundo(p.CuandoLocal);
-        var depto = departamento ?? await SinDepartamentoAsync(sql);
+        var depto = departamento ?? await SinDepartamentoDelCatalogoAsync(sql);
         var costo = p.Costo ?? 0;
         var mayoreo = p.Mayoreo ?? p.Precio;
         // Como el alta de eleventa (vista el 28 y el 30): PFINAL igual a PVENTA, MAYOREO igual a PMAYOREOFINAL, IMPUESTOS vacío, lo de antes
         // en cero, PROVID −1, CHECADO_EN vacío. UMEDIDA no dice nada (un número de la memoria del programa): el del producto más reciente de
-        // allá. PORCENTAJE_GANANCIA del alta tampoco es el margen: se escribe el que calcula eleventa al recibir mercancía (F4).
+        // allá. PORCENTAJE_GANANCIA del alta tampoco es el margen (lo visto el 30 no sigue ninguna fórmula): se escribe, por decisión y no
+        // por lo observado, el que calcula eleventa al recibir mercancía (F4).
         var umedida = await sql.ValorAsync("SELECT FIRST 1 UMEDIDA FROM PRODUCTOS WHERE UMEDIDA IS NOT NULL ORDER BY ID DESC", []) ?? 0;
         var ganancia = costo > 0 ? Math.Round((p.Precio - costo) / costo * 100, 3) : 0;
         await sql.EjecutarAsync("""
@@ -257,7 +267,7 @@ public static partial class EnvioEleventa
             valores.AddRange([("mayoreo", (double)mayoreo), ("mayoreoAntes", (double)f.MayoreoBase)]);
             cambios.Add($"mayoreo {Pesos(f.Mayoreo)} → {Pesos(mayoreo)}");
         }
-        if (p.Costo is { } costo && Distinto(f.Costo, costo))
+        if (p.CostoAMano is { } costo && Distinto(f.Costo, costo))
         {
             columnas.Add("PCOSTO = @costo, PCOSTO_ANTERIOR = @costoAntes");
             valores.AddRange([("costo", (double)costo), ("costoAntes", (double)f.Costo)]);
@@ -324,9 +334,9 @@ public static partial class EnvioEleventa
                 var antes = fila[0] is string n ? n.Trim() : "";
                 if (!d.Activo)
                 {
-                    var sin = await SinDepartamentoAsync(sql);
+                    var sin = await SinDepartamentoDelCatalogoAsync(sql);
                     await sql.EjecutarAsync("UPDATE DEPARTAMENTOS SET NOMBRE = @nombre, ACTIVO = '0' WHERE ID = @id",
-                        [("nombre", Recortar($"{antes} Eliminado {AlSegundo(cuandoLocal):dd/MM/yyyy HH:mm:ss}", 255)), ("id", id)]);
+                        [("nombre", Recortar($"{antes} Eliminado {AlSegundo(cuandoLocal).ToString("dd/MM/yyyy HH:mm:ss", CultureInfo.InvariantCulture)}", 255)), ("id", id)]);
                     var movidos = await sql.EjecutarAsync("UPDATE PRODUCTOS SET DEPT = @sin WHERE DEPT = @id", [("sin", sin), ("id", id)]);
                     cambios.Add($"borrado (sus {movidos} productos pasaron al departamento {sin})");
                 }
@@ -346,6 +356,20 @@ public static partial class EnvioEleventa
             await tx.CommitAsync(ct);
             return (IReadOnlyList<string>)cambios;
         }, ct);
+
+    /// <summary>
+    /// El «- Sin Departamento -» de eleventa, activo, buscado por su nombre (no se fija su número). Si no hay, no se escribe: lo del catálogo
+    /// no cae en el de los artículos comunes.
+    /// </summary>
+    private static async Task<int> SinDepartamentoDelCatalogoAsync(Sql sql)
+    {
+        foreach (var fila in await sql.FilasAsync("SELECT ID, NOMBRE, ACTIVO FROM DEPARTAMENTOS ORDER BY ID", []))
+        {
+            if (fila[1] is string nombre && ReglasEleventa.EsSinDepartamento(nombre) && Activo(fila[2]))
+                return Convert.ToInt32(fila[0]);
+        }
+        throw new ChoqueConEleventa("En eleventa no hay un «- Sin Departamento -» activo: no se escribió. Revísalo en eleventa.");
+    }
 
     /// <summary>
     /// El código de un producto eliminado, como lo deja eleventa: el de antes, un guion y una cola al azar. En lo observado quedó de 20

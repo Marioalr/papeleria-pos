@@ -82,7 +82,8 @@ public class CatalogoParaEleventaTests
             Assert.Equal(c.Azul.Id, (await BandejaAsync(db)).Single(e => e.Estado == EstadoEnvioEleventa.Pendiente).VarianteId);
 
             (await db.EnviosAEleventa.SingleAsync(e => e.Estado == EstadoEnvioEleventa.Pendiente)).Estado = EstadoEnvioEleventa.Enviada;
-            db.CostosCapturados.Add(new CostoCapturado { VarianteId = otra, CostoUnitarioCentavos = 500, UsuarioId = Encargado.Id, FechaUtc = Ahora });
+            // Un costo capturado a mano después de encender (los de antes no cuentan: la marca nace al encender).
+            db.CostosCapturados.Add(new CostoCapturado { VarianteId = otra, CostoUnitarioCentavos = 500, UsuarioId = Encargado.Id, FechaUtc = Ahora.AddMinutes(1) });
             await db.SaveChangesAsync();
             Assert.Equal(1, await CatalogoParaEleventa.EncolarAsync(db, Ahora));
             Assert.Equal(otra, (await BandejaAsync(db)).Single(e => e.Estado == EstadoEnvioEleventa.Pendiente).VarianteId);
@@ -99,6 +100,7 @@ public class CatalogoParaEleventaTests
         // Sin el F11 emparejado, ni el costo, vacíos: los de eleventa no se tocan (un alta va sin mayoreo).
         var sinMayoreo = (await CatalogoParaEleventa.ArmarAsync(db, c.Azul.Id, Ahora)).Producto!;
         Assert.Equal(((decimal?)null, (decimal?)null, (int?)null), (sinMayoreo.Mayoreo, sinMayoreo.Costo, sinMayoreo.ProductoId));
+        Assert.Null(sinMayoreo.CostoAMano);
 
         // Un producto de eleventa (su número 345), con su departamento emparejado y el F11 emparejado con la escala de 12.
         db.MapeosImportacion.AddRange(
@@ -120,7 +122,17 @@ public class CatalogoParaEleventaTests
         // El de fábrica primero: es el que lleva un alta.
         Assert.Equal(["7501234567890", "PLU-AZ"], p.Codigos);
         Assert.Equal(new DepartamentoParaEleventa(5, "Escritura", Activo: true), p.Departamento);
-        Assert.Equal((false, 1, 12m, (decimal?)10m, (decimal?)6.4m, true, false), (p.AGranel, p.Medida, p.Precio, p.Mayoreo, p.Costo, p.UsaInventario, p.DarDeBaja));
+        // Ya está en eleventa: el costo solo va si se capturó a mano después de lo último que se le mandó (y de encender).
+        Assert.Equal((false, 1, 12m, (decimal?)10m, (decimal?)null, (decimal?)6.4m, true, false),
+            (p.AGranel, p.Medida, p.Precio, p.Mayoreo, p.Costo, p.CostoAMano, p.UsaInventario, p.DarDeBaja));
+
+        // Ya se le mandó después de ese costo: ya no va.
+        db.EnviosAEleventa.Add(new EnvioAEleventa
+        {
+            Tipo = TipoEnvioEleventa.Producto, VarianteId = c.Azul.Id, CreadoUtc = Ahora, Estado = EstadoEnvioEleventa.Enviada, EnviadaUtc = Ahora.AddMinutes(1),
+        });
+        await db.SaveChangesAsync();
+        Assert.Null((await CatalogoParaEleventa.ArmarAsync(db, c.Azul.Id, Ahora)).Producto!.CostoAMano);
     }
 
     [Fact]
@@ -268,7 +280,7 @@ public class CatalogoParaEleventaTests
         await using var db = b.Contexto();
         db.MapeosImportacion.Add(new MapeoImportacion { Origen = "eleventa", Entidad = nameof(Departamento), IdOrigen = "5", IdNuevo = c.Escritura.Id });
         await db.SaveChangesAsync();
-        await CatalogoParaEleventa.EncolarAsync(db, Ahora);
+        await CatalogoParaEleventa.EncolarAsync(db, b.Reloj.GetUtcNow().UtcDateTime);
         foreach (var e in await db.EnviosAEleventa.ToListAsync())
             e.Estado = EstadoEnvioEleventa.Enviada;
         await db.SaveChangesAsync();
@@ -277,10 +289,18 @@ public class CatalogoParaEleventaTests
         (await db.Departamentos.SingleAsync(d => d.Id == c.Escritura.Id)).Nombre = "Escritura fina";
         await db.SaveChangesAsync();
 
-        Assert.Equal(1, await CatalogoParaEleventa.EncolarAsync(db, Ahora));
+        Assert.Equal(1, await CatalogoParaEleventa.EncolarAsync(db, b.Reloj.GetUtcNow().UtcDateTime));
         var envio = await db.EnviosAEleventa.SingleAsync(e => e.Estado == EstadoEnvioEleventa.Pendiente);
         Assert.Equal((TipoEnvioEleventa.Departamento, c.Escritura.Id), (envio.Tipo, envio.DepartamentoId!.Value));
         Assert.Equal(new DepartamentoParaEleventa(5, "Escritura fina"), await CatalogoParaEleventa.DepartamentoAsync(db, c.Escritura.Id));
+
+        // Desactivado después de encender, entra (para borrarlo allá); los que ya lo estaban al encender, no.
+        foreach (var e in await db.EnviosAEleventa.ToListAsync())
+            e.Estado = EstadoEnvioEleventa.Enviada;
+        b.Reloj.Ahora = b.Reloj.Ahora.AddMinutes(1);
+        (await db.Departamentos.SingleAsync(d => d.Id == c.Escritura.Id)).Activo = false;
+        await db.SaveChangesAsync();
+        Assert.Equal(1, await CatalogoParaEleventa.EncolarAsync(db, b.Reloj.GetUtcNow().UtcDateTime));
     }
 
     [Fact]
@@ -343,6 +363,41 @@ public class CatalogoParaEleventaTests
         Assert.Equal(3001, entraron);
         Assert.Equal(0, await CatalogoParaEleventa.EncolarAsync(lectura, Ahora));
         Assert.True(tardo < TimeSpan.FromMinutes(1), $"Tardó {tardo}.");
+    }
+
+    [Fact]
+    public async Task El_kilo_queda_por_revisar()
+    {
+        var (b, c) = await TiendaAsync();
+        await using var _ = b;
+        await using var db = b.Contexto();
+        (await db.Variantes.SingleAsync(v => v.Id == c.Azul.Id)).UnidadBase = UnidadBase.Kilogramo;
+        await db.SaveChangesAsync();
+
+        var armado = await CatalogoParaEleventa.ArmarAsync(db, c.Azul.Id, Ahora);
+
+        Assert.Null(armado.Producto);
+        Assert.False(armado.Descartada);
+        Assert.Contains("kilo", armado.PorRevisar);
+    }
+
+    [Fact]
+    public async Task La_primera_vez_no_se_borran_los_departamentos_que_ya_estaban_desactivados()
+    {
+        var (b, c) = await TiendaAsync();
+        await using var _ = b;
+        await using var db = b.Contexto();
+        var viejo = new Departamento { Nombre = "Viejo", Activo = false };
+        db.Departamentos.Add(viejo);
+        db.MapeosImportacion.AddRange(new MapeoImportacion { Origen = "eleventa", Entidad = nameof(Departamento), IdOrigen = "5", IdNuevo = c.Escritura.Id },
+            new MapeoImportacion { Origen = "eleventa", Entidad = nameof(Departamento), IdOrigen = "8", IdNuevo = viejo.Id });
+        await db.SaveChangesAsync();
+        b.Reloj.Ahora = b.Reloj.Ahora.AddMinutes(1);
+
+        await CatalogoParaEleventa.EncolarAsync(db, b.Reloj.GetUtcNow().UtcDateTime);
+
+        var deptos = await db.EnviosAEleventa.Where(e => e.Tipo == TipoEnvioEleventa.Departamento).Select(e => e.DepartamentoId).ToListAsync();
+        Assert.Equal([c.Escritura.Id], deptos.OfType<Guid>());
     }
 
     [Fact]

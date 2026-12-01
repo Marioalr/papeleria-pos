@@ -593,13 +593,6 @@ public sealed class RegistroCatalogo(PosDbContext db, bool lecturaDeEleventa = f
         _ => "pieza",
     };
 
-    /// <summary>
-    /// En el piloto con eleventa, si la ficha cambia algo que pone la lectura en un producto de eleventa: el nombre y si se vende
-    /// (si es una sola variante de eleventa); de cada variante de eleventa, si está activa, cuál es su presentación base y los
-    /// códigos que ya tiene (se pueden agregar otros) y sus precios de eleventa (el de menudeo y las promociones). Lo demás sí:
-    /// el departamento, el mínimo y el máximo de inventario y la unidad (2026-11-07: la base de aquí manda en ellos), las escalas
-    /// del F11 o de F3, las otras presentaciones, la marca, el tipo y las variantes nuevas.
-    /// </summary>
     /// <summary>Lo que el POS manda dar de baja en eleventa con existencia distinta de cero.</summary>
     public const string BajaConExistencia = "tiene existencia: eleventa no da de baja un producto con existencia. Primero ajústala a 0 "
         + "(en eleventa, Inventario › Ajustes, o con un conteo del celular) y después desactívalo.";
@@ -620,6 +613,13 @@ public sealed class RegistroCatalogo(PosDbContext db, bool lecturaDeEleventa = f
         }
     }
 
+    /// <summary>
+    /// En el piloto con eleventa, si la ficha cambia algo que pone la lectura en un producto de eleventa: el nombre y si se vende
+    /// (si es una sola variante de eleventa); de cada variante de eleventa, si está activa, cuál es su presentación base y los
+    /// códigos que ya tiene (se pueden agregar otros) y sus precios de eleventa (el de menudeo y las promociones). Lo demás sí:
+    /// el departamento, el mínimo y el máximo de inventario y la unidad (2026-11-07: la base de aquí manda en ellos), las escalas
+    /// del F11 o de F3, las otras presentaciones, la marca, el tipo y las variantes nuevas.
+    /// </summary>
     private async Task<bool> CambiaLoDeEleventaAsync(Producto producto, FichaProductoDto f, CancellationToken ct)
     {
         var deEleventa = await TrastiendaEnElPiloto.DeEleventaAsync(db, producto.Variantes.Select(v => v.Id), ct);
