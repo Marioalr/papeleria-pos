@@ -232,6 +232,12 @@ builder.Services.Insert(0, ServiceDescriptor.Singleton<IHostedService>(proveedor
     using var alcance = proveedor.CreateScope();
     var db = alcance.ServiceProvider.GetRequiredService<PosDbContext>();
     await revision.PrepararAsync(db, ct);
+    // La bandeja de lo que sube al central (docs/propuestas/central-subida-y-cuadre.md, paso 3): sus disparadores, después de migrar.
+    // Apagada mientras no haya central (Central:Bandeja); apagarla los quita.
+    var (puestos, quitados) = await BandejaDelCentral.AplicarAsync(db, proveedor.GetRequiredService<IConfiguration>().GetValue("Central:Bandeja", false), ct);
+    if (puestos + quitados > 0)
+        proveedor.GetRequiredService<ILogger<PreparacionAlArrancar>>().LogInformation(
+            "Bandeja del central: {Puestos} disparadores puestos y {Quitados} quitados.", puestos, quitados);
     // La caja de esta PC es la principal: sin letra (los folios sin letra, 2026-11-22). Si no se puede, sigue: sus folios en línea salen
     // sin letra de todos modos; solo lo que cobre sin conexión llevaría la suya.
     try
