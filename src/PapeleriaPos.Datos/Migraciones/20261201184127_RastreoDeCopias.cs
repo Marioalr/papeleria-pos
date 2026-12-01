@@ -27,13 +27,9 @@ namespace PapeleriaPos.Datos.Migraciones
         /// <inheritdoc />
         protected override void Down(MigrationBuilder migrationBuilder)
         {
-            migrationBuilder.DropColumn(
-                name: "ProductosDeCopias",
-                table: "ConfiguracionesSucursal");
-
-            migrationBuilder.DropColumn(
-                name: "RastreoDeCopias",
-                table: "ConfiguracionesSucursal");
+            // Sin rehacer la tabla (como «El POS manda en el catálogo»): rehecha con el modelo de antes perdería los valores por omisión.
+            migrationBuilder.Sql("""ALTER TABLE "ConfiguracionesSucursal" DROP COLUMN "RastreoDeCopias";""");
+            migrationBuilder.Sql("""ALTER TABLE "ConfiguracionesSucursal" DROP COLUMN "ProductosDeCopias";""");
         }
     }
 }
