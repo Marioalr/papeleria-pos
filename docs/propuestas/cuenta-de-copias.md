@@ -18,7 +18,8 @@
 - **Cobrar es lo de hoy:** un número y Alt+1 son esas copias; IMP sigue como está (#242).
 - **Se quitan las tarjetas «Copias del panel» y «Celular o sin registrar»**, en un paso aparte y solo después de que el dueño vea la bitácora
   unos días contra la realidad.
-- **El papel y el costo de lo que no está en un trabajo** salen del contador, para que no se pierda el costeo al quitar las tarjetas.
+- **El papel y el costo de lo que no está en un trabajo** salen del contador cuando se quiten las tarjetas, para que no se pierda el
+  costeo. Antes, la bitácora solo muestra.
 - **Los escalones de copias** son el mayoreo que el dueño pone en el producto, como en eleventa.
 
 ## El hueco de control (decisión del dueño)
@@ -27,8 +28,9 @@
 cajero ya no tiene enfrente lo que salió sin cobrarse. Es justo lo que se gana (nada que atender en hora pico) y lo que se pierde (el
 aviso en el momento). Para que no quede escondido:
 
-- **El corte del día trae una línea:** «Caras copiadas: N · Copias cobradas: M · Impreso sin PC: K caras», aunque el cajero no vea la
-  bitácora durante el día.
+- **El corte del día trae una línea:** «En toda la tienda hoy, hasta ahora: caras copiadas N · copias cobradas M · impreso sin PC K
+  caras», aunque el cajero no vea la bitácora durante el día. Son los números de toda la tienda (la impresora no sabe de cajas), no los
+  de la caja del corte, y el renglón lo dice.
 - Lo que quede sin cobrar al cierre sale en ese corte y en el reporte de ese día (si el corte es al otro día, en el del día anterior).
 
 Es decisión del dueño aceptar este cambio; la propuesta no lo da por hecho.
@@ -66,22 +68,38 @@ Una tabla por día, con una fila por hora (y el total del día), para toda la ti
   calcula al verla, esa hora se corrige sola cuando llegan. Lo que la impresora imprime sola (la hoja de prueba de inyectores, un reporte)
   sí queda como impreso sin PC: el dueño lo lee así. El POS no sabe cuándo el agente de una PC dejó de medir (no hay latido por agente;
   solo el de la caja), así que no lo puede marcar.
+- **Horas sin lectura:** si el POS estuvo apagado o la impresora fuera de alcance, lo que contó en ese tiempo cae en la hora de la
+  siguiente lectura. Esa fila lo dice: «incluye lo de las 9:10 a las 11:40, sin lectura».
+- **Nunca negativo sin explicación:** de cada trabajo de una PC se usa lo que contó la impresora cuando existe (un atasco cuenta menos de lo
+  que se mandó), y si no, sus caras. Aun así, «Impreso sin PC» puede dar negativo (un trabajo cuyas caras la impresora contó en otra hora,
+  o una lectura perdida). Entonces se muestra 0 con la nota «la impresora contó N menos de lo que mandaron las PC en esta hora», y el total
+  del día lo absorbe.
 - **Nunca inventa:** las mismas reglas de hoy para el contador (otra serie, contador que baja, saltos imposibles); esa hora dice que no
   se pudo contar.
 
 ## El papel y el costo (para no perder el costeo)
 
 Hoy cada tarjeta lleva su costo (las caras que contó la impresora, como carta, con la tinta estimada de la impresora) y, al cobrarse,
-descuenta su papel del inventario (carta, una hoja por cara). Sin tarjetas, eso tiene que salir de otro lado:
+descuenta su papel del inventario (carta, una hoja por cara). Sin tarjetas, eso tiene que salir de otro lado.
 
-- **Lo «sin trabajo»:** las caras que contó la impresora y no están en ningún trabajo registrado (impresiones de las PC, copias
-  registradas en F2, trabajos del POS). Son las copias cobradas con el rápido, lo impreso sin PC y lo que nadie cobró.
+- **En el paso 1, la bitácora solo muestra.** Mientras haya tarjetas, ellas siguen llevando el costo y descontando la carta, como hoy. La
+  bitácora no toca el inventario ni agrega costos: así no hay doble descuento. El costo y el papel por el contador empiezan en el paso 2,
+  junto con quitar las tarjetas.
+- **Lo «sin trabajo» (desde el paso 2):** las caras que contó la impresora y no están en ningún trabajo registrado (impresiones de las PC,
+  copias registradas en F2, trabajos del POS). Son las copias cobradas con el rápido, lo impreso sin PC y lo que nadie cobró.
 - **Su costo:** caras sin trabajo × el costo de una cara como hoy lo estima la tarjeta (carta, la tinta por cara de la impresora, B/N y
   color aparte). En «Impresiones por período» sale como una fila propia, «Por el contador (sin trabajo)», con costo y sin precio: lo
   cobrado de esas copias está en la venta de su producto.
-- **Su papel:** una salida del inventario por día y por impresora, «Papel del contador», como carta y una hoja por cara (lo mismo que
-  hacen hoy las tarjetas; la impresora no dice si fue a doble cara). Se hace al cerrar el día, con lo que quedó sin trabajo. El papel en
-  la charola (el estimado de la Configuración) también lo resta, para que no avise tarde.
+- **Su papel:** una sola salida del inventario por día y por impresora, «Papel del contador», como carta y una hoja por cara (lo mismo que
+  hacen hoy las tarjetas; la impresora no dice si fue a doble cara). El estimado del papel en la charola también lo resta, para que no
+  avise tarde.
+- **Cuándo se hace, y lo que llega después:** el día es el día del calendario de la tienda, no el corte (el corte puede ser al otro día o
+  no hacerse). La salida de un día se pone con la primera lectura del día siguiente y se recalcula cada vez que llega un trabajo de ese
+  día (una caja sin red sube después los suyos, que traen su propio papel): se ajusta por la diferencia, en la misma salida, y nunca hay
+  dos salidas del mismo día e impresora.
+- **Vender el producto de copias no descuenta carta por sí mismo:** ni por su inventario ni como kit con carta. Si lo hiciera, la carta
+  saldría dos veces (por la venta y por el contador). El producto de copias tiene que ser un servicio o una mercancía sin inventario; el
+  paso 2 lo revisa en el catálogo y la Configuración avisa si uno de copias descuenta carta.
 - **Decisión, con su efecto:** es una regla general (lo que la impresora contó y nadie registró gasta carta), no una por producto. Si el
   dueño prefiere no descontar papel por el contador, el inventario de carta queda más alto que el real por todas las copias, y el aviso
   de la charola, tarde. Se recomienda descontarlo.
@@ -147,9 +165,9 @@ descuenta su papel del inventario (carta, una hoja por cara). Sin tarjetas, eso 
 
 ## Qué se construye, en orden (se aprueba por pasos)
 
-1. **La bitácora** (solo para el dueño, en el reporte y el corte), con el costo y el papel de lo sin trabajo. No quita nada: las tarjetas
-   siguen, y se puede comparar unos días la bitácora contra ellas y contra la realidad. Un PR.
-2. **Quitar las tarjetas,** cuando el dueño lo confirme después de ver el paso 1. Otro PR.
+1. **La bitácora** (solo para el dueño, en el reporte y el corte). Solo muestra: no quita nada, no toca el inventario ni los costos (las
+   tarjetas los siguen llevando). Se puede comparar unos días la bitácora contra ellas y contra la realidad. Un PR.
+2. **Quitar las tarjetas, con el costo y el papel por el contador,** cuando el dueño lo confirme después de ver el paso 1. Otro PR.
 3. **Los precios de mayoreo de las copias,** según la respuesta (con la opción 1, solo los pone el dueño en el producto: no hay código).
 
 Cada paso con sus pruebas, y su sección en docs/pruebas-en-tienda.md.
