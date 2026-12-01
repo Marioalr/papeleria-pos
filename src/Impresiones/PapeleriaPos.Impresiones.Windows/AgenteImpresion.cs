@@ -223,7 +223,7 @@ public sealed class AgenteImpresion(string cola, Func<TrabajoMedidoDto, Task> ma
         }
         catch (Exception ex)
         {
-            return JobAnalyzer.Estimate(ajustes, paginas, _opciones, $"No se pudo leer el contenido: {ex.Message}");
+            return JobAnalyzer.Estimate(ajustes, paginas, _opciones, $"No se pudo leer el contenido ({ex.GetType().Name}).");
         }
     }
 

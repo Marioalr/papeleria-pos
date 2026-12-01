@@ -7,7 +7,7 @@ namespace PapeleriaPos.Pruebas.Servicio;
 
 /// <summary>
 /// La plantilla que copian las pruebas del servicio (<see cref="BasePlantilla"/>) es la base que deja una migración desde cero,
-/// y preparar una base ya al día no escribe (#289).
+/// sin nada que sea de cada base, y preparar una base ya al día no toma el candado de las migraciones (#289).
 /// </summary>
 public sealed class BasePlantillaTests : IDisposable
 {
@@ -30,21 +30,77 @@ public sealed class BasePlantillaTests : IDisposable
             .ToListAsync(),
          (await db.Database.GetAppliedMigrationsAsync()).ToList());
 
+    /// <summary>Cada fila de cada tabla (con todas sus columnas, como texto), en orden: para comparar dos bases.</summary>
+    private static async Task<List<string>> FilasAsync(PosDbContext db)
+    {
+        var conexion = db.Database.GetDbConnection();
+        await db.Database.OpenConnectionAsync();
+        var tablas = new List<string>();
+        await using (var comando = conexion.CreateCommand())
+        {
+            comando.CommandText = "SELECT \"name\" FROM \"sqlite_master\" WHERE \"type\" = 'table' ORDER BY \"name\"";
+            await using var lector = await comando.ExecuteReaderAsync();
+            while (await lector.ReadAsync())
+                tablas.Add(lector.GetString(0));
+        }
+        var filas = new List<string>();
+        foreach (var tabla in tablas)
+        {
+            await using var comando = conexion.CreateCommand();
+            comando.CommandText = $"SELECT * FROM \"{tabla.Replace("\"", "\"\"")}\"";
+            await using var lector = await comando.ExecuteReaderAsync();
+            var deLaTabla = new List<string>();
+            while (await lector.ReadAsync())
+                deLaTabla.Add(tabla + ": " + string.Join(" | ", Enumerable.Range(0, lector.FieldCount).Select(i => Convert.ToString(lector.GetValue(i)))));
+            filas.AddRange(deLaTabla.Order(StringComparer.Ordinal));
+        }
+        return filas;
+    }
+
     [Fact]
     public async Task La_plantilla_es_la_base_migrada_desde_cero()
     {
         await BasePlantilla.CopiarAAsync(_copia);
         await using var copia = Abrir(_copia);
-        await BaseDeDatos.PrepararAsync(copia);
         await using var nueva = Abrir(_nueva);
-        await BaseDeDatos.PrepararAsync(nueva);
+        await nueva.Database.MigrateAsync();
 
+        // Tal como sale de la plantilla: lo mismo que solo migrar, fila por fila.
+        Assert.Equal(await FilasAsync(nueva), await FilasAsync(copia));
+
+        await BaseDeDatos.PrepararAsync(copia);
+        await BaseDeDatos.PrepararAsync(nueva);
         var (esquemaCopia, migracionesCopia) = await DescribirAsync(copia);
         var (esquemaNueva, migracionesNueva) = await DescribirAsync(nueva);
 
         Assert.Empty(await copia.Database.GetPendingMigrationsAsync());
         Assert.Equal(migracionesNueva, migracionesCopia);
         Assert.Equal(esquemaNueva, esquemaCopia);
+    }
+
+    /// <summary>
+    /// La plantilla no trae nada que sea de cada base (revisión del #289): sin identidad de la instalación, sin secuencias, sin
+    /// permisos ni marcas. Cada copia los genera al prepararse, y dos copias no comparten los Id de sus permisos.
+    /// </summary>
+    [Fact]
+    public async Task La_plantilla_no_trae_lo_que_es_de_cada_base()
+    {
+        await BasePlantilla.CopiarAAsync(_copia);
+        await BasePlantilla.CopiarAAsync(_nueva);
+        await using var una = Abrir(_copia);
+        await using var otra = Abrir(_nueva);
+
+        Assert.False(await una.Instalacion.AnyAsync());
+        Assert.False(await una.Secuencias.AnyAsync());
+        Assert.False(await una.PermisosUsuario.AnyAsync());
+        Assert.False(await una.PorSubir.AnyAsync());
+
+        await BaseDeDatos.PrepararAsync(una);
+        await BaseDeDatos.PrepararAsync(otra);
+        var deUna = await una.PermisosUsuario.Select(p => p.Id).ToListAsync();
+        var deOtra = await otra.PermisosUsuario.Select(p => p.Id).ToListAsync();
+        Assert.NotEmpty(deUna);
+        Assert.Empty(deUna.Intersect(deOtra));
     }
 
     /// <summary>Todo lo que manda a la base: EF toma su candado con un INSERT que lee «changes()» (lector) y lo suelta con DELETE.</summary>

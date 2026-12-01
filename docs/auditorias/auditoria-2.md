@@ -190,6 +190,12 @@ Es el único punto que mira hacia el modo servidor, **sin evaluar lo ya hecho pa
   servicio, tráfico sin cifrar, lo que pasa sin llave desde la misma PC, sesiones y llaves de cajas y celulares,
   archivos que llegan de fuera (PDF, imágenes, Excel, CFDI, el archivo de traspaso), y dependencias con fallos conocidos.
 - **Sin el factor humano:** lo que haga el cajero se cubrirá después en los manuales. Aquí solo la defensa técnica.
+- **Datos reales en el repositorio.** La regla es que nunca entran ([plan](../plan.md)): ni códigos o nombres de productos,
+  importes, contadores, folios, series, direcciones, nombres de personas o de equipos, ni precios, costos o márgenes de la
+  tienda. Revisar que se cumple en los dos repositorios, **también en su historia** (commits viejos, no solo los archivos de
+  hoy), en las pruebas, los documentos, los ejemplos y las descripciones de los PR. Lo que se encuentre se reporta con el
+  archivo o el commit y de qué tipo es, **sin copiar el dato al informe**, y con la propuesta para quitarlo (del archivo, y de
+  la historia si hace falta). Ya pasó más de una vez que algo así llegó a subirse a una rama; no se ha revisado si algo quedó en la historia.
 
 Dónde mirar: `SeguridadCajas.cs`, `LlaveDelServicio.cs`, `ApiCajas.cs`, `IntentosPorAparato.cs`, los scripts de
 `instalacion/`, y en la app, dónde guarda su llave y cómo habla con la caja principal.
@@ -227,6 +233,17 @@ impresora), `ImpresionesPorCobrar.razor`, `ConfiguracionImpresora.razor` e [`imp
   que toda corrección deje un rastro que tampoco se pueda borrar.
 - **Robo hormiga:** qué controles técnicos da hoy el POS y cuáles faltan para prevenir la merma o notar de inmediato
   una diferencia de inventario, pensados para trabajar junto con los manuales y procedimientos que vendrán.
+- **Que el corte cuadre sin que falte dinero a escondidas.** Ponerse en el lugar de un cajero que quiere quedarse con
+  efectivo sin que el corte, los reportes ni el inventario lo delaten, y recorrer cada camino que el POS le deja: cobrar
+  sin registrar la venta; borrar o dejar morir un ticket en espera ya cobrado; cancelar o devolver después de cobrar;
+  bajar un precio a mano o dar un descuento y cobrar el precio completo; registrar menos piezas de las entregadas;
+  marcar una impresión como «no vendida», como servicio o con otro precio; copias e impresiones que salen de la
+  impresora y nadie cobra; lo que se escribe a mano por monto (la línea de impresiones, el artículo común); entradas,
+  salidas y retiros de efectivo; abrir el cajón sin venta; cambiar la forma de pago; el corte a ciegas y sus
+  diferencias; lo que se hace sin conexión o desde el celular; y lo que se cobra en eleventa mientras conviven. De cada
+  camino: si hoy se puede, con qué permiso, **qué rastro deja y quién lo vería y cuándo** (el corte, un aviso, un
+  reporte que nadie abre, nada), y qué control barato lo cerraría o lo haría visible en el corte del día. Es defensa
+  técnica: lo que toque a los procedimientos se anota para los manuales.
 - **Propuesta para lo que se vende por metro:** un diseño práctico dentro del POS para auditar y controlar el
   inventario de productos por metro (son varios y no es viable medirlos en cada conteo): formas ágiles de verificar y
   de notar faltantes.
@@ -234,6 +251,38 @@ impresora), `ImpresionesPorCobrar.razor`, `ConfiguracionImpresora.razor` e [`imp
 Dónde mirar: `src/PapeleriaPos.Nucleo/Control/Permisos.cs`, `ServicioControl.cs`, la bitácora (`ConsultaBitacora.razor`),
 `CorteCaja.razor`, `HistorialCortes.razor`, `RegistroCorteDelDia.cs`, los conteos (`ConteoDelDia`, `ConteoCompleto`,
 los del celular) y [`inventario.md`](../inventario.md).
+
+### 10. El cajero recién contratado (curva de aprendizaje)
+
+Qué pasa el primer día de un cajero nuevo, que nunca vio el POS ni eleventa.
+
+- **Quien lo revisa no conoce el sistema.** Lo hace un agente aparte, que empieza de cero: no lee el código, los
+  documentos del repositorio ni los demás hallazgos antes de usarlo. Solo tiene la aplicación corriendo, con los
+  permisos de un cajero y datos inventados, y lo que la pantalla le diga. Cuando se atore, primero anota dónde y por qué,
+  y solo después puede consultar la ayuda que tendría un cajero (la de la propia pantalla y los manuales para cajeros,
+  si existen).
+- **Si es fácil de aprender.** Recorre lo que le toca a un cajero, en el orden de un día: abrir el turno, vender (por
+  código, por nombre, a granel, artículo común), cobrar con cada forma de pago, dar cambio, dejar y retomar un ticket en
+  espera, cancelar y devolver, cobrar impresiones y copias (F2, IMP, el rápido de copias), entradas y salidas de
+  efectivo, consultar un precio o una existencia, atender un aviso, y el corte. De cada tarea: si la encontró sin que
+  nadie le dijera, cuántos intentos le tomó, qué lo confundió (una palabra, una tecla, un aviso, un estado que no se
+  nota) y si supo que la había terminado bien.
+- **Qué conocimientos mínimos pide.** Lo que hay que saber antes de sentarse: leer y escribir, el teclado (las teclas
+  de función, `Tab`, `Esc`, `Alt`), nociones de Windows, de dinero y de cambio, palabras del oficio o del propio POS que
+  nadie nacido fuera de la tienda entendería. Y lo que hay que memorizar porque la pantalla no lo dice: qué atajos no
+  están a la vista, qué solo se sabe porque alguien lo contó.
+- **Si logrará usar todo lo que le toca, o si algo le costará siempre.** Separar tres cosas: lo que se aprende en la
+  primera hora, lo que toma unos días de práctica, y lo que seguirá costando aunque pase el tiempo porque es raro,
+  tiene muchos pasos, depende de recordar algo o castiga el error (lo que se hace una vez al mes, lo que solo pasa
+  cuando algo falla: la impresora atascada, la caja sin red, un cobro que no pasó). De esto último, qué lo haría fácil:
+  un texto en la pantalla, un nombre más claro, menos pasos, o una hoja de ayuda junto a la caja.
+- **El error del novato.** Qué equivocaciones comete alguien nuevo sin darse cuenta (cobrar de menos, un ticket
+  olvidado, una impresión sin cobrar, cerrar algo sin guardar), si la pantalla se lo avisa y si puede deshacerlo solo
+  o necesita al dueño.
+- **Lo mismo, en corto, para el celular,** con lo que le toca a quien cobra o cuenta inventario con él.
+
+Esta área se revisa **antes** de que ese agente conozca el resto de la auditoría: una vez que alguien sabe cómo
+funciona, ya no puede verlo como nuevo. Sus notas van tal cual, en el orden en que se topó con cada cosa.
 
 ## Entregable
 
@@ -247,6 +296,8 @@ Un informe en `docs/auditorias/auditoria-2-informe.md`, en un PR de solo documen
 4. **Las propuestas** del área 7 y la de productos por metro del área 9.
 5. **Decisiones que le tocan al dueño,** en una lista corta, cada una con su recomendación.
 6. **Lo medido:** tiempos y memoria, con el método.
+7. **La curva de aprendizaje** del área 10: una tabla por tarea del cajero (primera hora, unos días, siempre cuesta),
+   los conocimientos mínimos, y lo que convendría poner en un manual o en una hoja junto a la caja.
 
 Los arreglos no van en ese PR. Después de leerlo, el dueño dice cuáles se hacen y en qué orden.
 

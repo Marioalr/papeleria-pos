@@ -400,4 +400,30 @@ public sealed class CurvasDelMargenEnLaCajaTests
         Assert.Equal("50", await Valor("curva-caras-x-1"));
         Assert.Empty(p.Errores);
     }
+    /// <summary>El mínimo de páginas (el dueño, 2026-11-30): se escribe junto al cobro mínimo, con el teclado, y se guarda con Enter.</summary>
+    [Fact]
+    public async Task El_minimo_de_paginas_se_escribe_y_se_guarda_con_Enter()
+    {
+        await using var propio = await ServicioDePrueba.CrearAsync();
+        var caja = (await propio.Fabrica.CreateClient().GetFromJsonAsync<List<CajaDto>>("api/cajas"))!.Single();
+        var conexion = new ConexionCaja { Servicio = new Uri("http://localhost/"), CajaId = caja.Id };
+        await using var servicios = Servicios(conexion, propio.Fabrica.CreateClient());
+        var cliente = servicios.GetRequiredService<ClienteCaja>();
+        var dueno = await cliente.EntrarAsync("dueno", "3333");
+        async Task<CostosImpresionDto> Costos() => (await cliente.CostosImpresionAsync(caja.SucursalId, dueno.UsuarioId))!.Costos;
+        var p = new PantallaSinNavegador(servicios);
+        await using var _ = p;
+        await p.AbrirAsync<ConfiguracionImpresora>(new() { [nameof(ConfiguracionImpresora.Caja)] = caja, [nameof(ConfiguracionImpresora.Sesion)] = dueno });
+
+        var campo = await p.EsperarElementoAsync("costo-minimo-paginas");
+        Assert.Equal("0", campo.Valor);
+        var texto = PantallaSinNavegador.Limpio(await p.TextoAsync());
+        Assert.Contains("Mínimo de páginas", texto);
+        // «A qué se cobra el mínimo» ya no está: el mínimo vale para todo (el dueño, 2026-12-01).
+        Assert.DoesNotContain("A lo de una cara", texto);
+        await p.EscribirAsync("costo-minimo-paginas", "10");
+        await p.TeclaAsync("costo-minimo-paginas", "Enter");
+        Assert.Equal(10, (await HastaQue(Costos, c => c.MinimoDePaginas == 10)).MinimoDePaginas);
+        Assert.Empty(p.Errores);
+    }
 }

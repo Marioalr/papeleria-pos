@@ -112,7 +112,14 @@
                                 {
                                     <tr @key="f.Id">
                                         <td class="cuando">@f.FechaLocal.ToString("dd/MM/yyyy HH:mm", CultureInfo.InvariantCulture)</td>
-                                        <td>@f.Documento</td>
+                                        <td>
+                                            @f.Documento
+                                            @if (f.NumeroDelDia is { } n)
+                                            {
+                                                @* Su «Impresión N» (revisión del PR #286): así la nombran la bitácora y las autorizaciones. *@
+                                                <small class="vn-renglon-sub">Impresión @n</small>
+                                            }
+                                        </td>
                                         <td>@f.Pc</td>
                                         <td>@f.Atendio</td>
                                         <td class="num">@f.CarasContadas de @f.Caras</td>

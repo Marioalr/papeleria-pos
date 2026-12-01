@@ -20,6 +20,12 @@ dotnet build
 dotnet test
 ```
 
+Las pruebas del servicio (`ServicioDePrueba`) no migran su base desde cero: copian una plantilla con solo las migraciones,
+que se arma una vez por corrida (`BasePlantilla`, #289), y cada copia se prepara como al arrancar (permisos, identidad). Casi
+ninguna pasa ya por las más de 90 migraciones en un arranque real; eso lo cubren las de `BaseEnMemoria` (migra en cada
+prueba), `BasePlantillaTests` (la plantilla es igual, fila por fila, a una base recién migrada) y el trabajo
+«instalador-en-windows» (instala y arranca el servicio con una base nueva).
+
 Base con una papelería inventada (catálogo, un año de ventas y existencias), para probar sin datos reales:
 
 ```

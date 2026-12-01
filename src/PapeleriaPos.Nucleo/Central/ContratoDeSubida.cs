@@ -59,6 +59,26 @@ public static class ContratoDeSubida
     /// <summary>Lo más que pesa un pedido de enlace.</summary>
     public const int BytesDelEnlaceMaximos = 4 * 1024;
 
+    /// <summary>Lo más de tablas en un lote (el modelo tiene unas 100).</summary>
+    public const int TablasMaximas = 200;
+
+    /// <summary>Lo más de columnas de una tabla en un lote (la más ancha tiene unas 70).</summary>
+    public const int ColumnasMaximas = 200;
+
+    /// <summary>
+    /// Cómo es el nombre de una tabla o una columna en un lote: letras sin acento, números y guion bajo, empezando con letra o guion bajo,
+    /// de 1 a 128. Un nombre con comillas, espacios, saltos de línea o SQL no se lee: el lote se rechaza sin buscarlo en el modelo.
+    /// </summary>
+    public static readonly System.Text.RegularExpressions.Regex Nombre = new("^[A-Za-z_][A-Za-z0-9_]{0,127}$",
+        System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// Cómo es la estructura de un lote: el Id de una migración de EF (14 dígitos de la fecha, guion bajo y su nombre), de a lo más
+    /// 150 caracteres.
+    /// </summary>
+    public static readonly System.Text.RegularExpressions.Regex FormaDeLaEstructura = new("^[0-9]{14}_[A-Za-z0-9_]{1,135}$",
+        System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
     /// <summary>
     /// Cuántos lotes por minuto acepta el central de una sucursal; con más contesta 429 y <c>Retry-After</c>. La tienda manda uno a la vez
     /// y espera la respuesta: a 500 filas son 60 000 filas por minuto.
@@ -105,7 +125,7 @@ public static class ContratoDeSubida
         }
         catch (InvalidDataException ex)
         {
-            throw new LoteIlegible($"El lote no es gzip, o viene cortado: {ex.Message}", ex);
+            throw new LoteIlegible("El lote no es gzip, o viene cortado.", ex);
         }
     }
 
@@ -122,11 +142,13 @@ public static class ContratoDeSubida
         }
         catch (JsonException ex)
         {
-            throw new LoteIlegible($"El lote no es un JSON que se pueda leer: {ex.Message}", ex);
+            throw new LoteIlegible("El lote no es un JSON del contrato.", ex);
         }
         if (cabecera is null || cabecera.Protocolo <= 0 || cabecera.Sucursal == Guid.Empty || cabecera.Epoca == Guid.Empty
             || string.IsNullOrWhiteSpace(cabecera.Estructura))
             throw new LoteIlegible("Al lote le falta su cabecera: protocolo, sucursal, época y estructura.");
+        if (!FormaDeLaEstructura.IsMatch(cabecera.Estructura))
+            throw new LoteInvalido("La estructura del lote no es el Id de una migración (14 dígitos, guion bajo y su nombre).");
         return cabecera;
     }
 
@@ -144,7 +166,7 @@ public static class ContratoDeSubida
         }
         catch (JsonException ex)
         {
-            throw new LoteIlegible($"El lote no es un JSON que se pueda leer: {ex.Message}", ex);
+            throw new LoteIlegible("El lote no es un JSON del contrato.", ex);
         }
         if (lote is null)
             throw new LoteIlegible("El lote viene vacío.");
@@ -217,11 +239,22 @@ public sealed record LoteDeSubida(
             throw new LoteInvalido($"El lote trae {CuantasFilas} filas y borrados: lo más son {ContratoDeSubida.FilasMaximas}.");
         if (CuantasFilas > 0 && Hasta == Desde)
             throw new LoteInvalido("El lote trae filas pero su tramo está vacío (desde y hasta son iguales).");
+        if (!ContratoDeSubida.FormaDeLaEstructura.IsMatch(Estructura))
+            throw new LoteInvalido("La estructura del lote no es el Id de una migración (14 dígitos, guion bajo y su nombre).");
+        if (Tablas.Count > ContratoDeSubida.TablasMaximas)
+            throw new LoteInvalido($"El lote trae {Tablas.Count} tablas: lo más son {ContratoDeSubida.TablasMaximas}.");
+        // Los nombres, antes de usarlos en un mensaje: solo los que tienen la forma del contrato.
+        if (Tablas.Any(t => t?.Tabla is null || !ContratoDeSubida.Nombre.IsMatch(t.Tabla))
+            || Tablas.Any(t => t?.Columnas is { } columnas && columnas.Any(c => c is null || !ContratoDeSubida.Nombre.IsMatch(c)))
+            || Borrados.Any(b => b?.Tabla is null || !ContratoDeSubida.Nombre.IsMatch(b.Tabla)))
+            throw new LoteInvalido("Un nombre de tabla o de columna del lote no tiene la forma del contrato (letras, números y guion bajo, hasta 128).");
         var tablas = new HashSet<string>(StringComparer.Ordinal);
         foreach (var tabla in Tablas)
         {
             if (tabla is null || string.IsNullOrWhiteSpace(tabla.Tabla) || tabla.Columnas is null || tabla.Filas is null)
                 throw new LoteInvalido("Una tabla del lote viene sin nombre, sin columnas o sin filas.");
+            if (tabla.Columnas.Count > ContratoDeSubida.ColumnasMaximas)
+                throw new LoteInvalido($"La tabla «{tabla.Tabla}» trae {tabla.Columnas.Count} columnas: lo más son {ContratoDeSubida.ColumnasMaximas}.");
             if (!tablas.Add(tabla.Tabla))
                 throw new LoteInvalido($"La tabla «{tabla.Tabla}» viene dos veces en el lote.");
             if (tabla.Columnas.Count == 0 || tabla.Columnas.Any(string.IsNullOrWhiteSpace))

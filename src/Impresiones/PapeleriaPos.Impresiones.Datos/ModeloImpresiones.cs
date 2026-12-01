@@ -29,6 +29,8 @@ public static class ModeloImpresiones
             b.HasIndex(t => new { t.ImpresoraId, t.ImpresoUtc });
             // Su servicio (2026-11-28), sin llave foránea por lo mismo.
             b.HasIndex(t => t.ServicioId);
+            // Las que faltan por numerar (revisión del PR #286): el arranque las busca cada vez y casi nunca hay; el índice solo lleva esas.
+            b.HasIndex(t => t.DiaDelNumero).HasFilter("\"DiaDelNumero\" IS NULL").HasDatabaseName("IX_TrabajosImpresion_SinNumero");
         });
         // Las impresiones marcadas como servicio (2026-11-28): solo para medir; se cobran como impresiones.
         modelo.Entity<ServicioDeImpresion>(b =>
@@ -46,6 +48,8 @@ public static class ModeloImpresiones
             b.ToTable("HistorialControlPrint");
             b.HasIndex(x => new { x.SucursalId, x.TrabajoId, x.DetectadoUtc }).IsUnique();
             b.HasIndex(x => new { x.SucursalId, x.DetectadoUtc });
+            // Las que faltan por numerar (revisión del PR #286): el arranque las busca cada vez y casi nunca hay; el índice solo lleva esas.
+            b.HasIndex(x => x.DiaDelNumero).HasFilter("\"DiaDelNumero\" IS NULL").HasDatabaseName("IX_HistorialControlPrint_SinNumero");
         });
         modelo.Entity<ConfiguracionImpresion>(b =>
         {
@@ -78,6 +82,8 @@ public static class ModeloImpresiones
             // Uno cobrado a la vez: el mismo trabajo no queda dos veces cobrado sin liberar (dos tickets que lo llevan a la vez).
             b.HasIndex(c => new { c.SucursalId, c.TrabajoId, c.DetectadoUtc }).IsUnique().HasFilter("\"LiberadoUtc\" IS NULL")
                 .HasDatabaseName("IX_TrabajosControlPrintCobrados_Vigente");
+            // Las que faltan por numerar (revisión del PR #286): el arranque las busca cada vez y casi nunca hay; el índice solo lleva esas.
+            b.HasIndex(c => c.DiaDelNumero).HasFilter("\"DiaDelNumero\" IS NULL").HasDatabaseName("IX_TrabajosControlPrintCobrados_SinNumero");
         });
         // Las cotizaciones guardadas (2026-11-08): las vigentes de la sucursal, para ligarlas a lo que se imprime; y la de cada trabajo.
         modelo.Entity<CotizacionImpresion>(b =>
@@ -87,6 +93,8 @@ public static class ModeloImpresiones
             b.Property(c => c.TintaImpresa).HasPrecision(18, 6);
             b.HasIndex(c => new { c.SucursalId, c.VenceUtc });
             b.HasIndex(c => c.TrabajoId);
+            // Las que faltan por numerar (revisión del PR #286): el arranque las busca cada vez y casi nunca hay; el índice solo lleva esas.
+            b.HasIndex(c => c.DiaDelNumero).HasFilter("\"DiaDelNumero\" IS NULL").HasDatabaseName("IX_CotizacionesImpresion_SinNumero");
         });
         // Cuántas hojas se pusieron en cada charola (2026-11-28): el último de cada impresora y charola es el que cuenta.
         modelo.Entity<LlenadoPapel>(b =>
