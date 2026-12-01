@@ -213,7 +213,7 @@ public sealed class AgenteImpresion(string cola, Func<TrabajoMedidoDto, Task> ma
     private JobAnalysis Medir(SpoolJob job, bool leerContenido)
     {
         var ajustes = _tickets!.Read(job.DevMode);
-        var paginas = Math.Max(job.TotalPages, job.PagesPrinted);
+        var paginas = DevModeDelDriver.PaginasDelDocumento(job.TotalPages, job.PagesPrinted, ajustes.PosterSheets);
         if (!leerContenido)
             return JobAnalyzer.Estimate(ajustes, paginas, _opciones, "La cola no conserva documentos impresos: costo estimado por páginas.");
         try

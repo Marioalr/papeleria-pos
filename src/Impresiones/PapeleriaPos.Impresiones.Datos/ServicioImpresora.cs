@@ -527,7 +527,10 @@ public sealed class ServicioImpresora(DbContext db, IPosParaImpresiones pos)
             if (trabajo.FaltaronCaras)
                 pos.Avisar(trabajo.SucursalId, AvisoImpresiones.HojasFaltantes,
                     $"Impresión incompleta · {trabajo.Pc}\n«{trabajo.Documento}»: {cual} contó {trabajo.CarasContadas} de {trabajo.Caras} caras. "
-                    + "Puede ser un atasco o una cancelación en el panel.",
+                    + (trabajo.Nota?.Contains("Póster", StringComparison.Ordinal) == true
+                        // Revisión del PR #264: en el póster, el driver deja no imprimir algunos pedazos.
+                        ? "Es un póster: puede que en el driver se quitaran algunos pedazos, o un atasco o una cancelación en el panel."
+                        : "Puede ser un atasco o una cancelación en el panel."),
                     $"hojas:{trabajo.Id}");
         }
         await db.SaveChangesAsync(ct);

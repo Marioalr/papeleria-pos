@@ -3758,7 +3758,7 @@ begin
     Registro := ExpandConstant('{commonappdata}\PapeleriaPos\instalador\desinstalar-') + GetDateTimeString('yyyy/mm/dd_hh:nn:ss', '-', '.') + '.log';
   Archivo := ExpandConstant('{tmp}\quitar.txt');
   if not Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'), '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "'
-    + ExpandConstant('{app}\instalador\instalar-pc.ps1') + '" -Paso quitar -Registro "' + Registro + '" -Resultado "' + Archivo + '"' + Mas, '',
+    + ExpandConstant('{app}\instalador\instalar-pc.ps1') + '" -Paso quitar -Registro "' + Registro + '" -Resultado "' + Archivo + '"' + Mas, ExpandConstant('{tmp}'),
     SW_HIDE, ewWaitUntilTerminated, Codigo) then
     Codigo := -1;
   Log('instalar-pc.ps1 -Paso quitar terminó con ' + IntToStr(Codigo));
