@@ -2,6 +2,8 @@ using System.Data.Common;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
 using PapeleriaPos.Datos;
 
 namespace PapeleriaPos.Pruebas.Datos;
@@ -71,6 +73,32 @@ public sealed class MigrarSinCortarseTests
         await using var otraVez = new PosDbContext(new DbContextOptionsBuilder<PosDbContext>().UseSqlite(conexion).Options);
         await BaseDeDatos.PrepararAsync(otraVez);
         Assert.Empty(await otraVez.Database.GetPendingMigrationsAsync());
+    }
+
+    /// <summary>
+    /// Con la bandeja del central encendida, detenerse a media migración no deja la base sin sus disparadores (revisión del #285): se
+    /// quitan antes de migrar y, si el stop cortaba entre migrar y reponerlos, lo que se cambiara después ya no subía al central.
+    /// </summary>
+    [Fact]
+    public async Task Detenerse_a_media_migracion_con_la_bandeja_encendida_la_deja_con_sus_disparadores()
+    {
+        using var conexion = new SqliteConnection("Data Source=:memory:");
+        conexion.Open();
+        using var detener = new CancellationTokenSource();
+        var interceptor = new DetenerAMitad(detener);
+        await using var db = new PosDbContext(new DbContextOptionsBuilder<PosDbContext>().UseSqlite(conexion).AddInterceptors(interceptor).Options);
+        // La base de antes de RecibirConFactura, con la bandeja encendida (uno de sus disparadores, que nombra una columna).
+        var migraciones = db.Database.GetMigrations().ToList();
+        var antes = migraciones[migraciones.FindIndex(m => m.EndsWith("_RecibirConFactura", StringComparison.Ordinal)) - 1];
+        await db.GetService<IMigrator>().MigrateAsync(antes);
+        await db.Database.ExecuteSqlRawAsync(
+            "CREATE TRIGGER \"PorSubir_Marcas_cambio\" AFTER UPDATE OF \"Nombre\" ON \"Marcas\" BEGIN SELECT NEW.\"Nombre\"; END");
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => BaseDeDatos.PrepararAsync(db, detener.Token));
+
+        Assert.True(interceptor.Pidio, "La prueba no llegó a pedir detenerse a mitad de RecibirConFactura: cambió su SQL.");
+        Assert.Empty(await db.Database.GetPendingMigrationsAsync());
+        Assert.Equal(BandejaDelCentral.Disparadores(db.Model), await BandejaDelCentral.EnLaBaseAsync(db));
     }
 
     [Fact]

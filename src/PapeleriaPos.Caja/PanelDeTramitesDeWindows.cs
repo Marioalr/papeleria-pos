@@ -416,12 +416,13 @@ public sealed class PanelDeTramitesDeWindows(
     {
         try
         {
+            // Ni Edge ni lo que abra la dirección se quedan con la carpeta de la caja como carpeta actual (EquipoPrueba.ComoAbrir).
             // InPrivate: sin historial ni autollenado, como se recomienda mientras no hay panel (docs/tramites.md, «Mientras tanto»).
-            Process.Start(new ProcessStartInfo("msedge.exe", $"--inprivate {direccion.AbsoluteUri}") { UseShellExecute = true });
+            Process.Start(new ProcessStartInfo("msedge.exe", $"--inprivate {direccion.AbsoluteUri}") { UseShellExecute = true, WorkingDirectory = Path.GetTempPath() });
         }
         catch (Win32Exception)
         {
-            Process.Start(new ProcessStartInfo(direccion.AbsoluteUri) { UseShellExecute = true });
+            Process.Start(new ProcessStartInfo(direccion.AbsoluteUri) { UseShellExecute = true, WorkingDirectory = Path.GetTempPath() });
         }
     }
 

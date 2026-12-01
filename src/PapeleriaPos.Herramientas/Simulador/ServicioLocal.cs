@@ -41,7 +41,9 @@ public sealed class ServicioLocal : IAsyncDisposable
     /// afinidad) y .NET cree que son todos los que hay (DOTNET_PROCESSOR_COUNT; el recolector de memoria del servidor arma un
     /// montón por núcleo). Cada núcleo sigue siendo el de esta PC. Vacío: los de esta PC.
     /// </param>
-    public static async Task<ServicioLocal> IniciarAsync(string ejecutable, string baseDeDatos, string carpeta, int? nucleos = null, CancellationToken ct = default)
+    /// <param name="bandejaDelCentral">Con la bandeja de lo que sube al central encendida (sus disparadores), para medir lo que cuesta.</param>
+    public static async Task<ServicioLocal> IniciarAsync(string ejecutable, string baseDeDatos, string carpeta, int? nucleos = null,
+        bool bandejaDelCentral = false, CancellationToken ct = default)
     {
         var ruta = Path.GetFullPath(ejecutable);
         if (!File.Exists(ruta))
@@ -68,6 +70,8 @@ public sealed class ServicioLocal : IAsyncDisposable
                      "--Impresora:Vigilar=false", $"--Respaldos:Carpeta={Path.Combine(Path.GetFullPath(carpeta), "respaldos")}",
                  })
             info.ArgumentList.Add(argumento);
+        if (bandejaDelCentral)
+            info.ArgumentList.Add("--Central:Bandeja=true");
         info.Environment["ASPNETCORE_ENVIRONMENT"] = "Production";
         if (nucleos is { } cuantos)
             info.Environment["DOTNET_PROCESSOR_COUNT"] = cuantos.ToString(System.Globalization.CultureInfo.InvariantCulture);
@@ -243,7 +247,7 @@ public static class BaseDePrueba
         salida.WriteLine($"Copiando el catálogo hasta {catalogoPor} veces…");
         await using (var db = new PosDbContext(BaseDeDatos.Opciones($"Data Source={ruta};Pooling=False")))
         {
-            await BaseDeDatos.PrepararAsync(db, ct);
+            await BaseDeLasHerramientas.PrepararAsync(db, salida, ct);
             await MultiplicarCatalogoAsync(db, catalogoPor, ct);
         }
         return $"{descripcion}, con el catálogo copiado {catalogoPor} veces (del tamaño del de la tienda, sin existencias ni ventas en las copias)";
@@ -273,12 +277,12 @@ public static class BaseDePrueba
         var cierre = new DateTimeOffset(HoraMexico.AUtc(opciones.UltimoDia.ToDateTime(new TimeOnly(22, 0))));
         await using (var db = new PosDbContext(BaseDeDatos.Opciones($"Data Source={ruta};Pooling=False")) { Reloj = new RelojFijo(cierre) })
         {
-            await BaseDeDatos.PrepararAsync(db, ct);
+            await BaseDeLasHerramientas.PrepararAsync(db, salida, ct);
             await GuardadoLote.GuardarAsync(datos, db, ct);
         }
         await using (var db = new PosDbContext(BaseDeDatos.Opciones($"Data Source={ruta};Pooling=False")))
         {
-            await BaseDeDatos.PrepararAsync(db, ct);
+            await BaseDeLasHerramientas.PrepararAsync(db, salida, ct);
             await PreparacionPrueba.PrepararAsync(db, Path.Combine(carpeta, "ejemplos"), ct);
         }
         return $"la papelería ficticia de un año (semilla {opciones.Semilla}), con la caja, los usuarios y los clientes de la prueba";

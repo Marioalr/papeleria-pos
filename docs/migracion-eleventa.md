@@ -918,6 +918,97 @@ estado del renglón (`Eleventa`) gana `Pendiente`, `Enviado` y `PorRevisar`.
   la marca evita el duplicado), y lo que sí se probó es el reintento después de un corte.
 - **No se ha visto en la tienda** (la entrega 4): contra `PDVDATA-ENSAYO.FDB`, con el eleventa de ensayo abierto.
 
+### Cómo da de alta, edita y elimina eleventa un producto (el catálogo único)
+
+Para que el POS pueda mandar en el catálogo ([catálogo único](propuestas/central-catalogo-unico.md), decisión 3): el puente
+le va a escribir a eleventa las altas, los cambios y las bajas de los productos y de los departamentos que se hagan en el POS.
+Aquí está cómo lo hace eleventa. **Lo vio el dueño en la matriz, con la base real,** con `observar-eleventa` (que solo lee):
+el 27 de noviembre (nombre, departamento y código de un producto; crear, renombrar y borrar un departamento), el 28 (alta,
+alta a granel, sin inventario, «Cambiar a kit», eliminar) y el 30 (alta, precio, mayoreo, costo, agregar existencia, crear y
+borrar un departamento, eliminar un producto con existencia). Algunas cosas se completaron revisando una copia de la base de la
+matriz del 2026-10-24, de solo lectura. Cada renglón dice de dónde sale: **visto** en la tienda o **deducido** de la copia. Los
+ejemplos son inventados. **Ya no falta nada por observar para la parte A.**
+
+**Las llaves.** En `PRODUCTOS` la llave primaria es **el código** (`CODIGO`, de hasta 50 letras): eleventa no acepta un código
+repetido (visto). El `ID` lo pone el disparador con `GEN_PRODUCTOS_ID` si viene vacío. Ninguna tabla tiene una llave foránea a
+`PRODUCTOS`. Unas tablas apuntan al producto por su **código** y otras por su **`ID`** (deducido de la copia, columna por columna):
+
+| Por el código (texto) | Por el `ID` |
+|---|---|
+| `VENTATICKETS_ARTICULOS.PRODUCTO_CODIGO` (los artículos de cada ticket, también los de la venta en pantalla) | `INVENTARIO_BALANCES.PRODUCTO_ID` (la existencia) |
+| `DEVOLUCIONES_ARTICULOS.CODIGO_PRODUCTO` | `INVENTARIO_HISTORIAL.PRODUCTO_ID` (el kardex) |
+| `HISTORIAL_INVENTARIO.CODIGO_PRODUCTO` (el kardex viejo; en la copia tiene renglones) | `INVENTARIO_AJUSTES.PRODUCTO_ID` |
+| `PROMOCIONES_POR_CANTIDAD.PRODUCTO_CODIGO` | `INVENTARIO_RECIBOS_DETALLE.PRODUCTO_ID` |
+| `VENTAS`, `PRODUCTOS_CFDI`, `PRODUCTOS_UDF_RECARGAS`, `PRODUCTOS_UDF_SERVICIOS` (`PRODUCTO_CODIGO`; vacías en la copia) | `INVENTARIO_APARTADO.PRODUCTO_ID`, `ARTICULO_COMPONENTES` y `PRODUCTO_COMPONENTES` (vacías en la copia) |
+| `LISTA_DE_COMPRA` y `ARTICULOS_DE_OC` (las dos: `CODIGO_PRODUCTO` y `ID_PRODUCTO`; vacías en la copia) | |
+
+Por eso **cambiarle el código a un producto deja sus ventas, devoluciones, kardex viejo y promociones con el de antes**: la
+existencia y el kardex nuevo lo siguen (van por `ID`), lo demás no.
+
+| Caso | Qué escribe eleventa | De dónde |
+|---|---|---|
+| **Alta**, con inventario y sin existencia | `PRODUCTOS` (abajo); `INVENTARIO_BALANCES` en 0; un recibo «Alta inicial de producto» (abajo) | Visto (28 y 30) |
+| **Alta a granel** con existencia | Lo mismo, con `TVENTA` `D` y su medida (`MEDIDA_ID` 3, metro, en lo observado); el balance, el recibo y el kardex con la existencia | Visto (28) |
+| **Alta sin inventario** | Solo `PRODUCTOS`, con `USA_INVENTARIO` `f`: sin balance, recibo ni kardex | Visto (28) |
+| **Cambiar el nombre** | Solo `PRODUCTOS.DESCRIPCION` | Visto (27) |
+| **Cambiar el departamento** | Solo `PRODUCTOS.DEPT` | Visto (27 y 30) |
+| **Cambiar el código** | Cambia `PRODUCTOS.CODIGO` y conserva el `ID` (lo demás sigue con el código de antes: arriba) | Visto (27) |
+| **Cambiar solo el precio** | `PVENTA` y `PFINAL` al nuevo, `PVENTA_ANTERIOR` al de antes. Nada fuera de `PRODUCTOS` | Visto (30) |
+| **Cambiar solo el mayoreo** | `MAYOREO` y `PMAYOREOFINAL` al nuevo, `PMAYOREO_ANTERIOR` al de antes | Visto (30) |
+| **Cambiar solo el costo** | `PCOSTO` al nuevo, `PCOSTO_ANTERIOR` al de antes. No recalcula `PORCENTAJE_GANANCIA` | Visto (30) |
+| **Precio y costo a la vez** | Los dos, cada uno con su `*_ANTERIOR` | Visto (30) |
+| **Agregar existencia (F4) cambiando costo, precio y mayoreo** | Un recibo «Recepción de inventario #folio» (como el de abajo, uno por producto) con su renglón, kardex y balance; en `PRODUCTOS` el precio y el mayoreo con su `PVENTA_ANTERIOR`, `PMAYOREO_ANTERIOR` y `*FINAL`, y el costo en `PCOSTO` **sin tocar `PCOSTO_ANTERIOR`**; y aquí sí recalcula `PORCENTAJE_GANANCIA` = (precio − costo) / costo × 100 | Visto (30). Que el costo nuevo es el **costo promedio** con lo que había (opción `inventarios.metodo_costo` de eleventa, en «Costo Promedio») y que el porcentaje usa ese promedio: deducido de la copia ([recibir mercancía con eleventa](propuestas/recibir-mercancia-con-eleventa.md#lo-que-hace-eleventa-en-f4)) |
+| **«Cambiar a kit»** (lo que la tienda usa para pasar de granel a pieza) | No lo marca como kit (`ES_KIT` sigue en `f`): solo `TVENTA` de `D` a `U` y `MEDIDA_ID` de 3 (metro) a 1 (pieza) | Visto (28) |
+| **Eliminar** | No borra la fila: a `CODIGO` le agrega un guion y una cola al azar, y llena `ELIMINADO_EN`. El código queda libre para otro producto | Visto (28 y 30) |
+| **Eliminar uno con existencia** | **No lo deja.** Primero se ajusta la existencia a 0 (un ajuste normal) y luego sí se elimina | Visto (30) |
+| **Eliminar uno que está en la venta en pantalla de una caja** | No lo deja: hay que esperar a que esa caja cobre o lo quite | El dueño (30) |
+
+La primera vez que se modifica un producto desde la ventana de Modificar, eleventa además llena `CHECADO_EN` con la fecha (visto
+el 30); el 27 se vio también que rellena `PROVID` en −1 si está vacío. No es parte del cambio.
+
+**La fila de `PRODUCTOS` en un alta** (vista el 28 y el 30):
+
+- `CODIGO`, `DESCRIPCION`, `DEPT` (el `ID` de `DEPARTAMENTOS`);
+- `TVENTA` `U` y `MEDIDA_ID` 1 por pieza; a granel, `D` y su medida (`MEDIDAS`: 1 pieza, 3 metro, 5 litro; el 4, kilo, está
+  desactivado). La pieza a granel (las impresiones) es `D` con 1;
+- `PCOSTO` (el costo); `PVENTA` y `PFINAL` iguales (el precio; aquí no se desglosa IVA: `IMPUESTOS` va vacío, nunca nulo);
+  `MAYOREO` y `PMAYOREOFINAL` iguales (el precio de mayoreo; sin mayoreo, el mismo precio de menudeo: así está la mayoría
+  de la copia);
+- `PVENTA_ANTERIOR`, `PCOSTO_ANTERIOR` y `PMAYOREO_ANTERIOR` en 0; `ES_KIT` `f`; `USA_INVENTARIO` `t`;
+- `DINVMINIMO` y `DINVMAXIMO` en 0 si no se escriben; `PROVID` −1;
+- `CHECADO_EN` vacío en el alta (visto el 30; el 28, en un alta por pieza, salió con la fecha);
+- `UMEDIDA` y `PORCENTAJE_GANANCIA` no dicen nada útil: `UMEDIDA` trae un número grande sin relación con la unidad ni con la
+  medida, distinto entre productos (parece un resto de la memoria del programa), y `PORCENTAJE_GANANCIA` en el alta no es el
+  margen (solo F4 lo recalcula con la fórmula de arriba).
+
+**El recibo «Alta inicial de producto»** (visto el 28 y el 30; todos los recibos de alta de la copia tienen esa forma):
+
+| Tabla | Qué queda |
+|---|---|
+| `INVENTARIO_RECIBOS` | `ID` del contador `GEN_INVENTARIO_RECIBOS_ID` (lo pone el disparador); `FOLIO` igual al `ID`; `RECIBIDO_EN` al segundo; `CAJA_ID`, `USUARIO_ID`; `ALMACEN_ID` 1; sin `ORDEN_DE_COMPRA_ID` |
+| `INVENTARIO_RECIBOS_DETALLE` | Un renglón: `INVENTARIO_RECIBO_ID`, `SECUENCIA` 1, `PRODUCTO_ID`, `CANTIDAD_RECIBIDA` = la existencia inicial (0 si no se escribió), `COSTO_UNITARIO` = el costo |
+| `INVENTARIO_HISTORIAL` (el kardex) | `RECIBO_INVENTARIO_ID`; `DESCRIPCION` «Alta inicial de producto»; `CANTIDAD_ANTERIOR` 0; `CANTIDAD` = la existencia inicial; `COSTO_UNITARIO` y `COSTO_DESPUES` = el costo; la misma hora, caja y usuario; `VENTA_POR_KIT` `f`; `ALMACEN_ID` 1 |
+| `INVENTARIO_BALANCES` | `CANTIDAD_ACTUAL` = la existencia inicial, `ALMACEN_ID` 1 |
+
+El 28, el contador de los tickets también avanzó uno, quizá por otra caja: el alta no escribió ningún ticket (el 30 no pasó).
+
+**Eliminar** (visto el 28 y el 30). Al código se le agrega un guion y una cola al azar; en lo observado quedó de 20 letras en total
+(deducido de pocos casos: no hay que contar con un largo fijo). La venta en pantalla de cada caja está en la base: es su ticket
+con `ESTA_ABIERTO` `t` (la copia trae uno, vacío, por caja), y sus artículos guardan el código: por eso eleventa sabe que no puede
+eliminar lo que está ahí. La otra caja de eleventa deja de ver un producto eliminado; uno **nuevo** lo encuentra de inmediato, sin
+reiniciar (el dueño, 2026-11-30): eleventa busca en la base y no en una copia en memoria.
+
+**Los departamentos** (`DEPARTAMENTOS`: `ID`, `NOMBRE`, `ACTIVO` de una letra, `PORCENTAJE_IMPUESTO`; ni el nombre es único ni hay
+llaves foráneas: `PRODUCTOS.DEPT` y los acumulados del corte por departamento solo guardan el número. `DEPTS` y `GEN_DEPTS_ID` son
+de una tabla vieja que no se usa).
+
+| Caso | Qué escribe eleventa | De dónde |
+|---|---|---|
+| **Crear** | `GEN_DEPARTAMENTOS_ID` + 1 y un renglón con `NOMBRE`, `PORCENTAJE_IMPUESTO` 0 y `ACTIVO` 1. Nada más. **El nombre se corta a 20 letras** (se escribió uno más largo) | Visto (27 y 30) |
+| **Renombrar** | Solo `NOMBRE` | Visto (27) |
+| **Borrar** | Borrado suave: `NOMBRE` pasa a «<nombre> Eliminado dd/mm/aaaa hh:mm:ss» y `ACTIVO` a 0. Si tiene productos, eleventa lo deja y **sus productos pasan al departamento «- Sin Departamento -»** (su `ID` se busca por el nombre, no se fija) | Visto (27 y 30) |
+| **La otra caja** ve el departamento nuevo de inmediato | | El dueño (30) |
+
 ### Los usuarios de eleventa y a nombre de quién va cada cosa (el piloto alfa)
 
 **Decidido por el dueño (2026-10-25, al aprobar el piloto alfa):** traer los usuarios de eleventa, solo su número y su
