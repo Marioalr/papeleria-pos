@@ -385,9 +385,13 @@ de la matriz (su revisión está fuera del repositorio: son datos de la tienda) 
 Viene de la propuesta [cuenta-de-copias](propuestas/cuenta-de-copias.md). En hora pico la impresora no se detiene, y las tarjetas «Copias del
 panel» juntan clientes. Además de lo aprobado en la propuesta, el dueño decidió el 2026-12-01:
 
-- **«Rastreo de copias» es una opción de cada sucursal,** apagada al llegar. Se empieza por la sucursal 2 (una impresora, sin picos) para medir.
+- **«Rastreo de copias» es una opción de cada sucursal,** apagada al llegar. La idea era empezar por la sucursal 2 (una impresora, sin picos),
+  pero la bitácora compara con lo cobrado **en el POS**. En la sucursal 2 el POS solo lee (no escribe) y todo se cobra en eleventa, así que
+  ahí no hay copias cobradas que comparar: medir en la sucursal 2 necesita que el POS cobre ahí (la primera escritura real, decisión del dueño).
+  Si no, se empieza en la matriz cuando el POS cobre ahí. Un día sin ventas del POS, la bitácora lo dice («Esta sucursal no cobró en el POS ese
+  día: no hay copias cobradas que comparar») en vez de enseñar todo como «posible sin cobrar».
 - **Nada fijo:** qué productos son copias, sus precios y los rápidos son de cada sucursal. Una sucursal nueva empieza apagada y vacía.
-- **Copias por pieza:** en la sucursal 2, Alt+1 apunta a un producto «Copia» por pieza. El cajero escribe cuántas copias sacó y Alt+1; a
+- **Copias por pieza:** en la sucursal donde se mida, Alt+1 apunta a un producto «Copia» por pieza. El cajero escribe cuántas copias sacó y Alt+1; a
   eleventa sigue llegando como COP por el monto.
 - La Epson no tiene códigos por usuario, y una impresora por cajero no sirve en hora pico. Por eso, en la matriz se cuadra con el informe por
   tienda y por hora, sin saber quién sacó cada copia.

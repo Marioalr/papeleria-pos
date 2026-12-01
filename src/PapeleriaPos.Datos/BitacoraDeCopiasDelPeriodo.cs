@@ -77,7 +77,8 @@ public sealed class BitacoraDeCopiasDelPeriodo(PosDbContext db)
             .Select(g => new CobradoEnLaBitacoraDto(g.Key, g.Where(c => c.Tipo == Cobro.Copias).Sum(c => c.Cantidad),
                 g.Where(c => c.Tipo == Cobro.PorMonto).Sum(c => c.ImporteCentavos)))
             .OrderBy(c => c.Nombre, StringComparer.CurrentCulture).ToList();
-        return new BitacoraDeCopiasDto(horas, dias, productos, servicios, porCajero, deCopias.Count == 0, porHora, porDia);
+        return new BitacoraDeCopiasDto(horas, dias, productos, servicios, porCajero, deCopias.Count == 0, porHora, porDia,
+            SinVentasDelPos: dias.Count > 0 && dias.All(d => d.SinEstimar == TextosDeLaBitacora.SinVentasDelPos));
     }
 
     /// <summary>De lo usual: del 10 % más bajo al 10 % más alto (lo raro de cada lado no cuenta).</summary>
@@ -157,6 +158,10 @@ public sealed class BitacoraDeCopiasDelPeriodo(PosDbContext db)
         foreach (var inicio in cobradas.Select(c => Hora(c.Utc)).Concat(tarjetas.Select(t => Hora(t.Utc))).Distinct())
             porHora.TryAdd(inicio, new BitacoraDeCopias.Hora(inicio, 0, 0, 0, 0, 0, 0, []));
 
+        // Los días en que la sucursal no cobró nada en el POS (la sucursal 2 mientras solo lee, o un día que todo fue a eleventa): no hay copias
+        // cobradas que comparar, y todo saldría «posible sin cobrar».
+        var diasConVentas = vendieron.Select(v => HoraMexico.ALocal(v.PagadaUtc!.Value).Date).ToHashSet();
+
         HoraDeLaBitacoraDto Dto(BitacoraDeCopias.Hora h, Func<DateTime, bool> deEsta, IReadOnlyList<string>? cobraban)
         {
             var suyas = cobradas.Where(c => deEsta(c.Utc)).ToList();
@@ -164,12 +169,14 @@ public sealed class BitacoraDeCopiasDelPeriodo(PosDbContext db)
             var carasCobradas = suyas.Where(c => c.Tipo == Cobro.Copias).Sum(c => c.Caras);
             long? posible = null;
             string? sinEstimar = null;
-            if (h.Copiadas is not { } copiadas)
+            if (!diasConVentas.Contains(h.Inicio.Date))
+                sinEstimar = TextosDeLaBitacora.SinVentasDelPos;
+            else if (h.Copiadas is not { } copiadas)
                 sinEstimar = "Sin dato: una impresora no separa las copias.";
             else if (porMontoCentavos > 0)
                 sinEstimar = $"No se estima: hay {porMontoCentavos / 100m:$#,##0.00} cobrados por monto (IMP o COP a mano), sin cuántas copias.";
             else
-                posible = copiadas - (long)Math.Round(carasCobradas);
+                posible = h.Copiadas.Value - (long)Math.Round(carasCobradas);
             return new HoraDeLaBitacoraDto(h.Inicio, h.Contado, h.Copiadas, h.CopiadasColor, h.Impreso, h.DesdePc, h.SinPc,
                 suyas.Where(c => c.Tipo == Cobro.Copias).Sum(c => c.Cantidad),
                 tarjetas.Where(t => deEsta(t.Utc)).Sum(t => t.Caras),

@@ -677,9 +677,12 @@ public sealed record ImpresionesPorPeriodoDto(
 /// Lo usual de «posible sin cobrar» en una hora, de las semanas de antes en esta sucursal; vacío: «todavía sin historial».
 /// </param>
 /// <param name="NormalPorDia">Lo usual en un día, igual.</param>
+/// <param name="SinVentasDelPos">
+/// Ningún día del período se cobró en el POS (la sucursal solo lee y cobra en eleventa): no hay copias cobradas que comparar.
+/// </param>
 public sealed record BitacoraDeCopiasDto(IReadOnlyList<HoraDeLaBitacoraDto> Horas, IReadOnlyList<HoraDeLaBitacoraDto> Dias,
     IReadOnlyList<CobradoEnLaBitacoraDto> Productos, IReadOnlyList<CobradoEnLaBitacoraDto> Servicios, IReadOnlyList<CobradoEnLaBitacoraDto> PorCajero,
-    bool SinProductosDeCopias, RangoDeLaBitacoraDto? NormalPorHora = null, RangoDeLaBitacoraDto? NormalPorDia = null);
+    bool SinProductosDeCopias, RangoDeLaBitacoraDto? NormalPorHora = null, RangoDeLaBitacoraDto? NormalPorDia = null, bool SinVentasDelPos = false);
 
 /// <summary>Lo usual de «posible sin cobrar» (de <paramref name="Desde"/> a <paramref name="Hasta"/> caras), de <paramref name="Dias"/> días de historial.</summary>
 public sealed record RangoDeLaBitacoraDto(long Desde, long Hasta, int Dias);
@@ -735,6 +738,13 @@ public static class TextosDeLaBitacora
         "Horas sin lectura: lo contado cae en la hora de la siguiente lectura, y la fila lo dice.",
         "Por hora es aproximado: una copia se cobra antes o después de sacarla. El total del día es más seguro.",
     ];
+
+    /// <summary>Un día sin ventas del POS en la sucursal (solo lee y cobra en eleventa).</summary>
+    public const string SinVentasDelPos = "Esta sucursal no cobró en el POS ese día: no hay copias cobradas que comparar.";
+
+    /// <summary>Todo el período sin ventas del POS.</summary>
+    public const string SinVentasDelPosEnElPeriodo =
+        "Esta sucursal no cobra en el POS (solo lee y cobra en eleventa): no hay copias cobradas que comparar. La bitácora sirve cuando el POS cobra.";
 
     public const string SinHistorial = "Lo normal: todavía sin historial (hacen falta unas semanas con el rastreo).";
 

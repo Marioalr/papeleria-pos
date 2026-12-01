@@ -184,6 +184,10 @@
     {
         static string Caras(long? n) => n is { } x ? Formato.Numero(x) : "sin dato";
         <h3 class="vn-sub-titulo">Bitácora de copias</h3>
+        @if (b.SinVentasDelPos)
+        {
+            <div class="vn-alerta" role="status" id="ipp-bitacora-sin-ventas"><Ico Nombre="alerta" /><div><span>@TextosDeLaBitacora.SinVentasDelPosEnElPeriodo</span></div></div>
+        }
         <details class="vn-detalle" id="ipp-bitacora-como-leer">
             <summary>@TextosDeLaBitacora.Titulo</summary>
             <ul>

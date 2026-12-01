@@ -25,7 +25,7 @@ public sealed class BitacoraDeCopiasTests
     /// (5) a las 9:30; una tarjeta del contador de 3 caras cobrada a las 10:10. A las 9:45 Ana vende 4 plumas (el producto de copias de la prueba),
     /// un engargolado (un servicio) y 2 cuadernos (el de por monto de la prueba).
     /// </summary>
-    private static async Task<TiendaDeReportes> TiendaAsync(bool rastreo = true)
+    private static async Task<TiendaDeReportes> TiendaAsync(bool rastreo = true, bool vender = true)
     {
         var t = await TiendaDeReportes.CrearAsync(Ahora);
         await using (var db = t.Contexto())
@@ -56,8 +56,11 @@ public sealed class BitacoraDeCopiasTests
             (configuracion.RastreoDeCopias, configuracion.ProductosDeCopias) = (rastreo, [t.Pluma.Variante.Id]);
             await db.SaveChangesAsync();
         }
-        var turno = await t.TurnoAsync(t.Ana, A(8));
-        await t.VenderAsync(turno, A(9, 45), [(t.Pluma, 4), (t.Engargolado, 1), (t.Cuaderno, 2)]);
+        if (vender)
+        {
+            var turno = await t.TurnoAsync(t.Ana, A(8));
+            await t.VenderAsync(turno, A(9, 45), [(t.Pluma, 4), (t.Engargolado, 1), (t.Cuaderno, 2)]);
+        }
         return t;
     }
 
@@ -134,6 +137,12 @@ public sealed class BitacoraDeCopiasTests
             }
             await db.SaveChangesAsync();
         }
+        // Esos días se cobró algo en el POS (si no, no hay con qué comparar).
+        for (var k = 0; k < 8; k++)
+        {
+            var turno = await t.TurnoAsync(t.Beto, TiendaDeReportes.A(2026, 10, 13 + k, 8), TiendaDeReportes.A(2026, 10, 13 + k, 20));
+            await t.VenderAsync(turno, TiendaDeReportes.A(2026, 10, 13 + k, 12), [(t.Goma, 1)]);
+        }
 
         var b = (await ReporteAsync(t, cuadernoPorMonto: false)).Bitacora!;
 
@@ -191,5 +200,28 @@ public sealed class BitacoraDeCopiasTests
         Assert.Contains(await db.Bitacora.Select(b => b.Detalle).ToListAsync(), d => d == "Rastreo de copias: encendido; productos de copias: Goma blanca");
         await Assert.ThrowsAsync<ArgumentException>(() =>
             registro.GuardarRastreoDeCopiasAsync(t.Caja.Id, new SolicitudRastreoDeCopias(t.Luis.Id, true, [Guid.NewGuid()])));
+    }
+
+    /// <summary>
+    /// Una sucursal que no cobra en el POS (la sucursal 2 mientras solo lee y cobra en eleventa): no hay copias cobradas que comparar. Lo dice, en
+    /// vez de enseñar todo lo copiado como «posible sin cobrar».
+    /// </summary>
+    [Fact]
+    public async Task Sin_ventas_del_POS_no_hay_con_que_comparar_y_lo_dice()
+    {
+        await using var t = await TiendaAsync(vender: false);
+        await using (var db = t.Contexto())
+        {
+            // Sin las copias de F2 tampoco (en esa sucursal no se cobra nada en el POS).
+            db.Set<TrabajoImpresion>().RemoveRange(db.Set<TrabajoImpresion>().Where(x => x.Tipo != TipoTrabajoImpresion.Impresion));
+            await db.SaveChangesAsync();
+        }
+
+        var b = (await ReporteAsync(t)).Bitacora!;
+
+        Assert.True(b.SinVentasDelPos);
+        Assert.All(b.Horas.Concat(b.Dias), h => Assert.Equal((null, TextosDeLaBitacora.SinVentasDelPos), (h.PosibleSinCobrar, h.SinEstimar)));
+        // Lo contado sí se ve.
+        Assert.Equal(25L, Assert.Single(b.Dias).CarasCopiadas);
     }
 }

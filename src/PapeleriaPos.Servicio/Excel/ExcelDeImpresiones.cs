@@ -68,6 +68,7 @@ internal static class ExcelDeImpresiones
             "Lo contado son caras (una copia a doble cara cuenta 2); lo cobrado, piezas (se cobra 1). Vacío: sin dato (la impresora no separa las copias).",
             d.Piloto ? "Solo las ventas del POS: las copias cobradas en eleventa no se cuentan aquí." : "Solo las ventas del POS.",
             b.SinProductosDeCopias ? "La sucursal no ha dicho qué productos son copias: solo cuentan las de F2." : null,
+            b.SinVentasDelPos ? TextosDeLaBitacora.SinVentasDelPosEnElPeriodo : null,
             "Lo contado no tiene cajero (la impresora no sabe quién la usó): por cajero, solo lo cobrado.",
         ];
         var fila = LibroExcel.Encabezado(hoja, quien, $"{titulo}, bitácora de copias", notas);

@@ -189,7 +189,10 @@ El dueño quiere distinguir tres casos el día que la abra, sin reglas nuevas en
    - De los 28 días de antes de la misma sucursal: del 10 % más bajo al 10 % más alto de «posible sin cobrar», por hora y por día.
    - Hacen falta 7 días con copias; antes dice «todavía sin historial».
    - Lo que pasa de ahí se dice con texto: «Fuera de lo normal: 9 caras posibles sin cobrar, y lo usual en una hora es de 0 a 3».
-   - Se mide primero en la sucursal 2.
+   - Dónde se mide primero: la bitácora compara con lo cobrado **en el POS**. En la sucursal 2 el POS solo lee y todo se cobra en eleventa,
+     así que ahí hace falta que el POS cobre (la primera escritura real, decisión del dueño); si no, se empieza en la matriz cuando el POS
+     cobre ahí. Un día sin ventas del POS, la bitácora dice «Esta sucursal no cobró en el POS ese día: no hay copias cobradas que comparar»
+     en vez de enseñar todo como «posible sin cobrar».
 
 ## Qué se construye, en orden (se aprueba por pasos)
 

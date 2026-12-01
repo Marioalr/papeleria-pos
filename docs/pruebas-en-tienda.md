@@ -2176,7 +2176,8 @@ Con la cola grande (lo que haya por cobrar), en la caja principal y en la caja 2
 
 ## La bitácora de copias (2026-12-01, paso 1)
 
-Primero en la sucursal 2 (una impresora), como el dueño:
+Donde el POS ya cobre (la bitácora compara con lo cobrado en el POS). En la sucursal 2, solo cuando el POS cobre ahí, la primera escritura
+real que decide el dueño; mientras solo lea, la bitácora dice «Esta sucursal no cobra en el POS: no hay copias cobradas que comparar»:
 
 1. **Configuración › Venta y cobro › Rastreo de copias**, con el teclado: Tab a la casilla, Espacio para encenderla. «Agregar un producto
    de copias», buscar el producto «Copia» por pieza (el de Alt+1), ↓ y Enter.

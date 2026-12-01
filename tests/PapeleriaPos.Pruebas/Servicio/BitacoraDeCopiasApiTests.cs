@@ -34,6 +34,8 @@ public sealed class BitacoraDeCopiasApiTests(ServicioConVariasImpresoras servici
         await ApiDeImpresoras.Leer<object>(await http.PostAsJsonAsync("api/impresiones", tesis));
         var bitacora = (await ApiDeImpresoras.Leer<ImpresionesPorPeriodoDto>(await http.GetAsync(reporte))).Bitacora!;
         Assert.True(bitacora.SinProductosDeCopias);
+        // El servicio de prueba no ha cobrado nada hoy: no hay con qué comparar.
+        Assert.True(bitacora.SinVentasDelPos);
         Assert.True(bitacora.Horas.Sum(h => h.DesdePc) >= 4);
 
         var excel = await http.GetAsync($"api/cajas/{caja.Id}/reportes/impresiones/excel?usuarioId={dueno.UsuarioId}");
