@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using PapeleriaPos.Datos;
 using PapeleriaPos.Impresiones;
+using PapeleriaPos.Nucleo.Contratos;
 using PapeleriaPos.Nucleo.Control;
 
 namespace PapeleriaPos.Pruebas.Datos;
@@ -108,6 +109,77 @@ public sealed class SinNombreDeDocumentoTests : IAsyncLifetime
                 await db.Bitacora.Select(b => b.Detalle).SingleAsync());
             Assert.Equal("Precio de «Pluma azul»: $12.00 → $10.00",
                 await SinNombreDeDocumento.LimpiarAsync(db, _matriz, AccionControlada.CambiarPrecio, "Precio de «Pluma azul»: $12.00 → $10.00"));
+        }
+    }
+
+    /// <summary>
+    /// Lo que llega de contingencia con su venta es el precio de un producto: no se toca, aunque se llame como un documento (revisión
+    /// del #287). Sin venta, sí se limpia.
+    /// </summary>
+    [Fact]
+    public async Task Lo_de_contingencia_con_su_venta_no_se_toca()
+    {
+        var tesis = Trabajo("Tesis.pdf");
+        await using (var db = _base.Contexto())
+        {
+            db.Add(tesis);
+            await db.SaveChangesAsync();
+        }
+        const string Detalle = "Precio de «Tesis.pdf»: $10.00 → $8.00";
+        BitacoraContingenciaDto Renglon(Guid? venta) => new(Guid.NewGuid(), _matriz, Guid.NewGuid(), null, AccionControlada.CambiarPrecio, Detalle,
+            200, null, ResultadoBitacora.Hecho, DateTime.UtcNow, venta);
+        var (conVenta, sinVenta) = (Renglon(Guid.NewGuid()), Renglon(null));
+
+        await using (var db = _base.Contexto())
+        {
+            await new ServicioControl(db).RegistrarDeContingenciaAsync(conVenta);
+            await new ServicioControl(db).RegistrarDeContingenciaAsync(sinVenta);
+        }
+
+        await using (var db = _base.Contexto())
+        {
+            Assert.Equal(Detalle, await db.Bitacora.Where(b => b.Id == conVenta.Id).Select(b => b.Detalle).SingleAsync());
+            Assert.Equal($"Precio de «Impresión {tesis.NumeroDelDia}»: $10.00 → $8.00",
+                await db.Bitacora.Where(b => b.Id == sinVenta.Id).Select(b => b.Detalle).SingleAsync());
+        }
+    }
+
+    /// <summary>
+    /// El servicio y las Herramientas pueden preparar la base a la vez: la marca se vuelve a leer dentro de la transacción, así que solo
+    /// uno limpia y nadie choca al agregarla (revisión del #287).
+    /// </summary>
+    [Fact]
+    public async Task Dos_que_limpian_a_la_vez_no_chocan()
+    {
+        var ruta = Path.Combine(Path.GetTempPath(), $"sin-nombre-{Guid.NewGuid():N}.db");
+        var cadena = $"Data Source={ruta}";
+        try
+        {
+            await using (var db = new PosDbContext(BaseDeDatos.Opciones(cadena)))
+            {
+                await BaseDeDatos.PrepararAsync(db);
+                await db.Database.OpenConnectionAsync();
+                await db.Database.ExecuteSqlRawAsync("PRAGMA foreign_keys = OFF");
+                db.Add(Trabajo("Tesis.pdf"));
+                db.Bitacora.Add(Renglon("Precio de «Tesis.pdf»: $10.00 → $8.00"));
+                await db.SaveChangesAsync();
+                await db.Secuencias.Where(x => x.Nombre == "limpieza:documento-en-textos").ExecuteDeleteAsync();
+            }
+
+            async Task<int> LimpiarAsync()
+            {
+                await using var db = new PosDbContext(BaseDeDatos.Opciones(cadena));
+                return await SinNombreDeDocumento.LimpiarLoGuardadoAsync(db);
+            }
+            var cambiados = await Task.WhenAll(Task.Run(LimpiarAsync), Task.Run(LimpiarAsync), Task.Run(LimpiarAsync));
+
+            Assert.Equal(1, cambiados.Sum());
+            await using var lectura = new PosDbContext(BaseDeDatos.Opciones(cadena));
+            Assert.Equal(1, await lectura.Secuencias.CountAsync(x => x.Nombre == "limpieza:documento-en-textos"));
+        }
+        finally
+        {
+            ArchivosDePrueba.BorrarBase(ruta);
         }
     }
 }

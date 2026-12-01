@@ -6,13 +6,14 @@ using PapeleriaPos.Impresiones;
 using PapeleriaPos.Impresiones.Contratos;
 using PapeleriaPos.Nucleo.Contratos;
 using PapeleriaPos.Nucleo.Control;
+using PapeleriaPos.Nucleo.Telegram;
 using PapeleriaPos.Nucleo.Ventas;
 
 namespace PapeleriaPos.Pruebas.Servicio;
 
 /// <summary>
 /// El canario (revisión del PR #286, punto 7): una impresión con un nombre que no se repite pasa por todo lo que le puede pasar
-/// (cotizarla, cambiarle el precio con autorización y con una negada, no vendida, servicio, cobrarla y devolverla), con lo que
+/// (cotizarla, cambiarle el precio con autorización y con una negada, pedirla por Telegram, no vendida, servicio, cobrarla y devolverla), con lo que
 /// mandaría una caja de antes (el detalle de la autorización con el nombre). Después, el nombre no aparece en ninguna columna de
 /// texto que sube al central (<see cref="LoQueSubeAlCentral.Sube"/>). Una columna o un texto nuevo que lo lleve hace fallar esta
 /// prueba.
@@ -68,6 +69,28 @@ public sealed class CanarioDelDocumentoTests(ServicioConVariasImpresoras servici
             var linea = await db.VentasLineas.Where(l => l.VentaId == ticket.VentaId && l.Descripcion == "Impresiones").SingleAsync();
             await ApiDeImpresoras.Leer<object>(await http.PostAsJsonAsync($"api/ventas/{ticket.VentaId}/devoluciones",
                 new SolicitudDevolucion(dueno.UsuarioId, caja.Id, "Salió mal", [new LineaDevolucionSolicitada(linea.Id, linea.Cantidad.Milesimas)])));
+        }
+
+        // Por Telegram (en pausa, pero el código está): la caja de antes manda el mismo detalle; una se aprueba y otra se rechaza.
+        await using (var db = servicio.Base())
+        {
+            var chat = new ChatTelegram { UsuarioId = dueno.UsuarioId, ChatId = 8_286_287, VinculadoUtc = DateTime.UtcNow };
+            db.ChatsTelegram.Add(chat);
+            await db.SaveChangesAsync();
+            try
+            {
+                var telegram = new ServicioTelegram(db);
+                foreach (var aprobar in new[] { true, false })
+                {
+                    var solicitud = await telegram.PedirAsync(AccionControlada.CambiarPrecio, caja.SucursalId, caja.Id, cajero.UsuarioId, nuevo, detalleDeAntes);
+                    await telegram.ResponderAsync(solicitud.Id, chat.ChatId, aprobar);
+                }
+            }
+            finally
+            {
+                chat.Activo = false;
+                await db.SaveChangesAsync();
+            }
         }
 
         await using (var db = servicio.Base())

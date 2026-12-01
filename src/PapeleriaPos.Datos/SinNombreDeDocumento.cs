@@ -49,6 +49,10 @@ public static partial class SinNombreDeDocumento
         if (await db.Secuencias.AnyAsync(s => s.Nombre == Limpiado, ct))
             return 0;
         await using var transaccion = db.Database.CurrentTransaction is null ? await db.Database.BeginTransactionAsync(ct) : null;
+        // Otra vez ya dentro (BEGIN IMMEDIATE): el servicio y las Herramientas pueden preparar la base a la vez, y el segundo
+        // chocaría al agregar la marca (revisión del #287, como en NumeroDelDia.NumerarLasQueFaltanAsync).
+        if (await db.Secuencias.AnyAsync(s => s.Nombre == Limpiado, ct))
+            return 0;
         var bitacora = await db.Bitacora.AsNoTracking()
             .Where(b => b.Accion == AccionControlada.CambiarPrecio && b.VentaId == null && b.Detalle.Contains("«"))
             .Select(b => new Texto(b.Id, b.SucursalId, b.Detalle)).ToListAsync(ct);

@@ -174,7 +174,8 @@ public sealed class ServicioControl(PosDbContext db)
         db.Bitacora.Add(new Bitacora
         {
             Id = b.Id, SucursalId = b.SucursalId, CajaId = b.CajaId, UsuarioId = b.UsuarioId, Accion = b.Accion,
-            Detalle = await SinNombreDeDocumento.LimpiarAsync(db, b.SucursalId, b.Accion, b.Detalle, ct),
+            // Con su venta es el precio de un producto, no una impresión (como en LimpiarLoGuardadoAsync).
+            Detalle = b.VentaId is null ? await SinNombreDeDocumento.LimpiarAsync(db, b.SucursalId, b.Accion, b.Detalle, ct) : b.Detalle,
             MontoCentavos = b.MontoCentavos, VentaId = b.VentaId, AutorizoId = b.AutorizoId, Resultado = b.Resultado, FechaUtc = b.FechaUtc,
             EnContingencia = true,
         });
