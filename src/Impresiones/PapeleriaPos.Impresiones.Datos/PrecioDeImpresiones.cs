@@ -37,17 +37,39 @@ public sealed class PrecioDeImpresiones(DbContext db, IPosParaImpresiones pos)
     public async Task<List<TrabajoImpresion>> CambiarAsync(
         IReadOnlyList<TrabajoImpresion> trabajos, long totalCentavos, Guid usuarioId, string? nota, CancellationToken ct = default)
     {
-        if (totalCentavos <= 0)
-            throw new ArgumentException("El precio tiene que ser más de $0: para no cobrarla, márcala como no vendida.");
-        var partes = Repartir([.. trabajos.Select(t => t.PrecioCentavos)], totalCentavos);
-        if (trabajos.Where((t, i) => t.DebajoDelCosto(partes[i])).Any())
-            throw new InvalidOperationException(trabajos.Count == 1 ? DebajoDelCosto
-                : "Repartido entre ellas, alguna queda debajo de lo que cuesta imprimirla: no se puede.");
+        var partes = Revisar(trabajos, totalCentavos);
         var ahora = Ahora;
         for (var i = 0; i < trabajos.Count; i++)
             trabajos[i].CambiarPrecio(partes[i], usuarioId, ahora, nota);
-        await db.SaveChangesAsync(ct);
+        await RegistroImpresiones.GuardarSiSiguenPorCobrarAsync(db, trabajos, ct);
         return [.. trabajos];
+    }
+
+    /// <summary>
+    /// Lo que se le cobraría a cada una con <paramref name="totalCentavos"/> entre todas, si se puede; si no, por qué (revisión del PR #257: dice
+    /// cuál). Sin guardar ni pedir el permiso: la API lo revisa antes de pedirlo, y F2 antes de pedir el PIN.
+    /// </summary>
+    public static long[] Revisar(IReadOnlyList<TrabajoImpresion> trabajos, long totalCentavos)
+    {
+        if (totalCentavos <= 0)
+            throw new ArgumentException("El precio tiene que ser más de $0: para no cobrarla, márcala como no vendida.");
+        var varias = trabajos.Count > 1;
+        if (trabajos.FirstOrDefault(t => t.ServicioId is not null) is { } conServicio)
+            throw new InvalidOperationException(varias
+                ? $"«{conServicio.Documento}» tiene un servicio marcado: quítalo antes (S en F2) o déjala fuera."
+                : TrabajoImpresion.ConServicio);
+        if (trabajos.FirstOrDefault(t => t.Tipo == TipoTrabajoImpresion.Contador) is { } tarjeta)
+            throw new InvalidOperationException(varias ? $"«{tarjeta.Documento}»: {TextosDelPrecio.ContadorSinPrecio}" : TextosDelPrecio.ContadorSinPrecio);
+        var partes = Repartir([.. trabajos.Select(t => t.PrecioCentavos)], totalCentavos);
+        if (varias && Array.IndexOf(partes, 0L) is >= 0 and var sinNada)
+            throw new InvalidOperationException(
+                $"Repartido entre las {trabajos.Count}, a «{trabajos[sinNada].Documento}» no le toca nada: escribe más o cámbiala aparte.");
+        for (var i = 0; i < trabajos.Count; i++)
+            if (trabajos[i].DebajoDelCosto(partes[i]))
+                throw new InvalidOperationException(varias
+                    ? $"Repartido entre ellas, «{trabajos[i].Documento}» queda debajo de lo que cuesta imprimirla: no se puede."
+                    : DebajoDelCosto);
+        return partes;
     }
 
     /// <summary>Vuelven al precio que tenían antes del cambio. Guarda.</summary>
@@ -55,7 +77,7 @@ public sealed class PrecioDeImpresiones(DbContext db, IPosParaImpresiones pos)
     {
         foreach (var t in trabajos)
             t.VolverAlPrecioDeAntes();
-        await db.SaveChangesAsync(ct);
+        await RegistroImpresiones.GuardarSiSiguenPorCobrarAsync(db, trabajos, ct);
         return [.. trabajos];
     }
 

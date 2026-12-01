@@ -202,12 +202,12 @@ public sealed class RegistroImpresiones(DbContext db, IPosParaImpresiones pos)
     public async Task<(int Cuantos, long Firma)> CuantosPorCobrarAsync(Guid sucursalId, CancellationToken ct = default)
     {
         var porCobrar = await Trabajos.AsNoTracking().Where(t => t.SucursalId == sucursalId && t.Cobro == EstadoCobroImpresion.PorCobrar)
-            .Select(t => new { t.Id, t.PrecioCentavos, t.CarasContadas, t.ServicioId }).ToListAsync(ct);
+            .Select(t => new { t.Id, t.PrecioCentavos, t.CarasContadas, t.ServicioId, t.PapelVarianteId }).ToListAsync(ct);
         var firma = 17L;
         // Con su servicio (2026-11-28): marcarla o quitarlo cambia la firma aunque el precio quede igual.
         foreach (var t in porCobrar.OrderBy(t => t.Id))
             firma = unchecked(firma * 31 + t.Id.GetHashCode() * 7 + t.PrecioCentavos.GetHashCode() * 3 + (t.CarasContadas ?? -1)
-                + (t.ServicioId?.GetHashCode() ?? 0) * 5);
+                + (t.ServicioId?.GetHashCode() ?? 0) * 5 + (t.PapelVarianteId?.GetHashCode() ?? 0) * 11);
         return (porCobrar.Count, firma);
     }
 
@@ -282,9 +282,11 @@ public sealed class RegistroImpresiones(DbContext db, IPosParaImpresiones pos)
             throw new InvalidOperationException(TrabajoImpresion.ConPrecioCambiado);
         if (papel.PrecioHojaCentavos <= 0)
             throw new ArgumentException($"«{papel.Nombre}» no tiene precio en el inventario: ponle su precio por hoja antes.");
-        var impresoras = new ServicioImpresora(db, pos);
-        var impresora = trabajo.ImpresoraId is { } id ? await impresoras.PorIdAsync(id, ct) : null;
-        var costos = impresora is null ? await CostosAsync(trabajo.SucursalId, ct) : await impresoras.CostosAsync(impresora, ct: ct);
+        // A medias, la tinta y lo demás ya se escalaron a lo que salió, pero el papel sería el de todas las hojas: quedaba más barato (revisión
+        // del PR #258). Se resuelve antes con «solo lo que salió» o «no vendida».
+        if (trabajo.FaltaronCaras && trabajo.Tipo != TipoTrabajoImpresion.Contador)
+            throw new InvalidOperationException(SalioAMedias(trabajo));
+        var costos = await CostosDelTrabajoAsync(trabajo, ct);
 
         var hojas = Math.Max(1, trabajo.Hojas > 0 ? trabajo.Hojas : trabajo.Caras);
         var (costoPapel, costo, precio) = ConPapel(trabajo.CostoTintaCentavos, trabajo.CostoOtrosCentavos, hojas, trabajo.Caras, trabajo.MargenPorcentaje,
@@ -297,8 +299,87 @@ public sealed class RegistroImpresiones(DbContext db, IPosParaImpresiones pos)
         var texto = $"Papel cambiado en F2 (antes: {antes}).";
         if (trabajo.Nota?.Contains("Papel cambiado en F2") != true)
             trabajo.Nota = string.IsNullOrWhiteSpace(trabajo.Nota) ? texto : $"{trabajo.Nota} {texto}";
-        await db.SaveChangesAsync(ct);
+        // Si otra caja la cobró entre leerla y guardar, no se guarda (revisión del PR #258).
+        await GuardarSiSiguenPorCobrarAsync(db, [trabajo], ct);
         return trabajo;
+    }
+
+    public static string SalioAMedias(TrabajoImpresion t) =>
+        $"Salió a medias (la impresora contó {t.CarasContadas} de {t.Caras} caras): cobra solo lo que salió o márcala como no vendida; el papel no se "
+        + "cambia en una impresión incompleta.";
+
+    private async Task<CostSettings> CostosDelTrabajoAsync(TrabajoImpresion trabajo, CancellationToken ct)
+    {
+        var impresoras = new ServicioImpresora(db, pos);
+        var impresora = trabajo.ImpresoraId is { } id ? await impresoras.PorIdAsync(id, ct) : null;
+        return impresora is null ? await CostosAsync(trabajo.SucursalId, ct) : await impresoras.CostosAsync(impresora, ct: ct);
+    }
+
+    /// <summary>
+    /// Que vuelva al papel de la Configuración (revisión del PR #258: no se podía): sin producto del inventario, con el precio por hoja de su
+    /// tamaño y tipo en la Configuración y su margen de papel; la tinta y lo demás no cambian. Al cobrar, baja el producto de ese papel de la
+    /// Configuración (si tiene). Guarda.
+    /// </summary>
+    public async Task<TrabajoImpresion> VolverAlPapelDeLaConfiguracionAsync(Guid trabajoId, CancellationToken ct = default)
+    {
+        var trabajo = await Trabajos.FindAsync([trabajoId], ct) ?? throw new InvalidOperationException("La impresión no existe.");
+        if (trabajo.Cobro != EstadoCobroImpresion.PorCobrar)
+            throw new InvalidOperationException($"«{trabajo.Documento}» ya no está por cobrar.");
+        if (trabajo.PapelVarianteId is null)
+            return trabajo;
+        if (trabajo.ServicioId is not null)
+            throw new InvalidOperationException(TrabajoImpresion.ConServicio);
+        if (trabajo.PrecioCambiado)
+            throw new InvalidOperationException(TrabajoImpresion.ConPrecioCambiado);
+        var costos = await CostosDelTrabajoAsync(trabajo, ct);
+        var tamano = Tamano(trabajo.Tamano);
+        var grupo = costos.Media.FirstOrDefault(m => string.Equals(m.Name, trabajo.TipoPapel, StringComparison.OrdinalIgnoreCase))?.Group ?? "Normal";
+        var porHoja = costos.PaperFor(tamano, grupo)?.PricePerSheet ?? 0;
+        var hojas = Math.Max(1, trabajo.Hojas > 0 ? trabajo.Hojas : trabajo.Caras);
+        var costoPapel = Centavos(hojas * porHoja);
+        var costo = trabajo.CostoTintaCentavos + trabajo.CostoOtrosCentavos + costoPapel;
+        var precio = CostCalculator.PriceFor(costo / 100m, trabajo.MargenPorcentaje, costos.RoundTo, costoPapel / 100m, costos.PaperMarginFor(tamano, grupo));
+        if ((costos.MinimumApplies == MinimumScope.AllJobs || trabajo.Caras == 1) && precio < costos.MinimumPrice)
+            precio = costos.MinimumPrice;
+        (trabajo.PapelVarianteId, trabajo.PapelProducto, trabajo.PapelPrecioHojaCentavos, trabajo.PapelCostoHojaCentavos) = (null, null, null, null);
+        (trabajo.CostoPapelCentavos, trabajo.CostoCentavos, trabajo.PrecioCentavos) = (costoPapel, costo, Centavos(precio));
+        // La nota del cambio ya no aplica.
+        if (trabajo.Nota is { } nota && nota.IndexOf("Papel cambiado en F2", StringComparison.Ordinal) is >= 0 and var i
+            && nota.IndexOf(").", i, StringComparison.Ordinal) is >= 0 and var fin)
+            trabajo.Nota = (nota[..i] + nota[(fin + 2)..]).Trim() is { Length: > 0 } queda ? queda.Replace("  ", " ") : null;
+        await GuardarSiSiguenPorCobrarAsync(db, [trabajo], ct);
+        return trabajo;
+    }
+
+    /// <summary>
+    /// Guarda lo cambiado en <paramref name="trabajos"/> solo si todas siguen por cobrar (revisión del PR #257: otra caja pudo cobrarlas entre
+    /// leerlas y guardar, y el cambio se escribía igual). Primero las aparta con una escritura condicionada: en SQLite nadie más escribe hasta
+    /// terminar, así que el cobro de otra caja espera o ya pasó. Si alguna ya no está por cobrar, no se guarda nada y lo dice.
+    /// </summary>
+    public static async Task GuardarSiSiguenPorCobrarAsync(DbContext db, IEnumerable<TrabajoImpresion> trabajos, CancellationToken ct = default)
+    {
+        var ids = trabajos.Select(t => t.Id).Distinct().ToList();
+        var propia = db.Database.CurrentTransaction is null ? await db.Database.BeginTransactionAsync(ct) : null;
+        try
+        {
+            var siguen = await db.Set<TrabajoImpresion>().Where(t => ids.Contains(t.Id) && t.Cobro == EstadoCobroImpresion.PorCobrar)
+                .ExecuteUpdateAsync(s => s.SetProperty(t => t.Cobro, t => t.Cobro), ct);
+            if (siguen != ids.Count)
+            {
+                var cual = await db.Set<TrabajoImpresion>().AsNoTracking().Where(t => ids.Contains(t.Id) && t.Cobro != EstadoCobroImpresion.PorCobrar)
+                    .Select(t => t.Documento).FirstOrDefaultAsync(ct);
+                throw new InvalidOperationException($"«{cual ?? "Una de ellas"}» ya no está por cobrar (se cobró en otra caja o se marcó no vendida): "
+                    + "no se cambió nada.");
+            }
+            await db.SaveChangesAsync(ct);
+            if (propia is not null)
+                await propia.CommitAsync(ct);
+        }
+        finally
+        {
+            if (propia is not null)
+                await propia.DisposeAsync();
+        }
     }
 
     /// <summary>

@@ -73,6 +73,13 @@ public sealed class PapelEnF2Tests(ServicioConVariasImpresoras servicio) : IClas
         var despues = Base(trabajo.Id)!;
         Assert.Equal((tintaAntes, antes.TipoPapel, (Guid?)opalina.Id), (despues.Tinta, despues.TipoPapel, despues.PapelVarianteId));
         await p.EsperarAsync(t => t.Contains("Opalina F2 de prueba"), "el papel en la tarjeta");
+
+        // Y de regreso al papel de la Configuración (revisión del PR #258: no se podía): con su precio de antes.
+        await p.TeclaAsync(tarjeta, "P");
+        await p.OprimirAsync(await p.EsperarElementoAsync("imp-papel-configuracion"));
+        await CajaConVariasImpresoras.EsperarAsync(async () => (await Leida()) is { PapelProducto: null } t && t.PrecioCentavos == antes.PrecioCentavos,
+            "el papel de la Configuración");
+        Assert.Null(Base(trabajo.Id)!.PapelVarianteId);
         Assert.Empty(p.Errores);
     }
 

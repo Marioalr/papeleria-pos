@@ -47,7 +47,7 @@ public static class TextosDelPrecio
     public const string ContadorSinPrecio = "Una tarjeta «Copias o celular» cambia mientras la impresora cuenta: pártela antes de cambiarle el precio.";
 
     /// <summary>Con autorización, el motivo es obligatorio (el dueño, 2026-11-29); para quien puede, nunca.</summary>
-    public const string FaltaElMotivo = "Escribe el motivo: lo lee quien autoriza.";
+    public const string FaltaElMotivo = "Escribe el motivo del cambio de precio.";
 }
 
 public enum MotivoNoVendida
