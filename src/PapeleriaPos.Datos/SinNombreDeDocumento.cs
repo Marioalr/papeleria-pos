@@ -18,15 +18,15 @@ namespace PapeleriaPos.Datos;
 /// limpia una sola vez, al preparar la base.</item>
 /// </list>
 /// Se distingue del cambio de precio de un producto (con el mismo formato, «Precio de «Pluma azul»: …») porque lo entrecomillado es
-/// el documento de una impresión de esa sucursal: en lo que manda la caja, de una por cobrar, que es a la que se le cambia el precio
-/// (revisión del #287: una impresión ya cobrada que se llame como un producto no toca la autorización del precio de ese producto). En
-/// la bitácora, además, el de un producto lleva su venta.
+/// el documento de una impresión de esa sucursal: en la autorización que pide la caja, de una por cobrar, que es a la que se le cambia
+/// el precio (revisión del #287: una impresión ya cobrada que se llame como un producto no toca la autorización del precio de ese
+/// producto); en lo de contingencia y lo ya guardado, de cualquiera. En la bitácora, además, el de un producto lleva su venta.
 /// <para>
 /// Lo que se escapa, a sabiendas:
 /// <list type="bullet">
 /// <item>Un nombre con « o » (lo entrecomillado ya no es el nombre completo).</item>
-/// <item>En lo que manda la caja, una impresión que ya no está por cobrar cuando llega la autorización (se cobró o se borró en
-/// medio). En lo ya guardado, una impresión borrada.</item>
+/// <item>En la autorización, una impresión que ya no está por cobrar cuando llega (se cobró o se borró en medio). En lo de
+/// contingencia y lo ya guardado, una impresión borrada.</item>
 /// </list>
 /// Cuando cambia algo, lo dice en el registro (sin el nombre).
 /// </para>
@@ -44,16 +44,19 @@ public static partial class SinNombreDeDocumento
 
     /// <summary>
     /// El detalle de una acción que manda la caja, sin el nombre de ningún documento de la sucursal: «Tesis.pdf» pasa a ser «Impresión N»
-    /// si es de una sola impresión con número, o «una impresión». Solo el cambio de precio nombra una impresión.
+    /// si es de una sola impresión con número, o «una impresión». Solo el cambio de precio nombra una impresión. Con
+    /// <paramref name="soloPorCobrar"/> (lo que pide la caja ahora: una autorización, por PIN o por Telegram) solo cuentan las impresiones
+    /// por cobrar; lo de contingencia llega después, cuando la impresión ya se pudo cobrar sin conexión, y cuentan todas.
     /// </summary>
-    public static async Task<string> LimpiarAsync(PosDbContext db, Guid sucursalId, AccionControlada accion, string detalle, CancellationToken ct = default)
+    public static async Task<string> LimpiarAsync(PosDbContext db, Guid sucursalId, AccionControlada accion, string detalle, CancellationToken ct = default,
+        bool soloPorCobrar = true)
     {
         if (accion != AccionControlada.CambiarPrecio)
             return detalle;
         var nombres = Nombres(detalle);
         if (nombres.Count == 0)
             return detalle;
-        var limpio = Reemplazar(detalle, await DocumentosAsync(db, [sucursalId], nombres, soloPorCobrar: true, ct), sucursalId);
+        var limpio = Reemplazar(detalle, await DocumentosAsync(db, [sucursalId], nombres, soloPorCobrar, ct), sucursalId);
         if (limpio != detalle)
             Registro(db).LogInformation("Se quitó el nombre de un documento del detalle de {Accion} que mandó una caja de la sucursal {Sucursal}.",
                 accion, sucursalId);

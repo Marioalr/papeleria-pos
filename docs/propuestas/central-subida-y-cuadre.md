@@ -65,9 +65,19 @@ columna; si la fila ya no existe, sube «se borró». El central la pone o la qu
   sube, y la prueba no pasa hasta clasificarla.
 - **Ningún texto que se guarde lleva el nombre del documento de una impresión:** la bitácora y las autorizaciones suben,
   así que el cambio de precio de una impresión la nombra «Impresión N». Lo que manda una caja de antes (el detalle de una
-  autorización, la bitácora sin conexión) lo limpia el servicio al llegar, y lo que guardó una versión entre el #257 y la
-  del #286 se limpia una vez al preparar la base (`SinNombreDeDocumento`). La nota de una impresión que no se pudo medir
-  es un texto fijo, sin el mensaje de la excepción (podía traer la ruta del spool).
+  autorización, por PIN o por Telegram, y la bitácora sin conexión) lo limpia el servicio al llegar, y lo que guardó una
+  versión entre el #257 y la del #286 se limpia una vez al preparar la base (`SinNombreDeDocumento`). En la autorización
+  solo cuentan las impresiones por cobrar (las que pueden cambiar de precio): así no se toca la del precio de un producto
+  que se llame como una impresión ya cobrada. En lo de contingencia, que llega cuando la impresión ya se pudo cobrar, y en
+  lo guardado, cuentan todas. Cuando cambia algo, lo dice en el registro, sin el nombre.
+  - Lo que se escapa, a sabiendas: un nombre con « o », y una impresión que ya no está (en la autorización, también una que
+    se cobró en medio).
+- **La nota de una impresión que no se pudo medir** es un texto fijo, sin el mensaje de la excepción (podía traer la ruta
+  del spool o el nombre). El agente de la tienda (1.0.101) todavía manda el mensaje: el servidor lo quita al registrarla, y
+  lo ya guardado se limpia una vez (`NotaDelAgente`), dejando lo que el servidor agregó después.
+- **El canario** (`CanarioDelDocumentoTests` y el de Control Print) pasa unas impresiones con un nombre corto que no se
+  repite por todo lo que les puede pasar y lo busca en cada columna TEXT que sube. Hoy no prueba las tarjetas del
+  contador (no llevan el nombre de ningún documento) ni un escalón de precio por hojas (no existe todavía).
 - **El número del día y su día** (paso 3b, revisión del PR #286): cada impresión guarda su número (`NumeroDelDia`) y el
   día del contador que se lo dio (`DiaDelNumero`); el central lee los dos y no recalcula el día de la hora. Son tres
   contadores, y cada uno se nombra por su tipo: «Impresión N» (las cajas), «Control Print N» y «Cotización N». El «#1234»
@@ -112,12 +122,27 @@ arrancar a partir del modelo, después de migrar.
   simulador de cajas, con y sin disparadores, en el día pico. Si el costo se nota, el plan B es marcar desde
   `SaveChanges` más marcas a mano en las cinco escrituras directas.
 - Apagada por omisión: sin central configurado no hay disparadores ni bandeja. En el modo de prueba también va apagada.
-- **Apagarla** (`Central:Bandeja` en `false`) quita los disparadores al arrancar, lo deja como aviso en el registro del
-  servicio y deja una marca que no se pierde (`BandejaDelCentral.ApagadaEn`): «se apagó en el cambio N». Lo ya marcado se
-  queda, pero lo que se escriba mientras está apagada no se marca. Mientras esté la marca, el envío no sigue
-  (`PorQueNoSeEnviaAsync`): primero se vuelve a subir todo y solo eso la quita (paso 5). Quitarlos y ponerlos al migrar,
-  en el mismo arranque, no es apagarla.
-- **En el modo de prueba nunca se envía** (`PorQueNoSeEnviaAsync`), aunque su base copiada traiga lo que tenía en la bandeja.
+- **La subida completa, con una marca positiva** (revisión del #287). Lo marcado solo se manda si el central ya tiene todo
+  lo de esta base en su época: la marca `bandeja:subida-completa:<época>` (en `Secuencias`, que no sube) guarda el `hasta`
+  con que el central lo confirmó. Se niega por omisión (`BandejaDelCentral.QueSeEnviaAsync`):
+  - en el modo de prueba, nada, aunque su base copiada traiga lo que tenía en la bandeja;
+  - con la bandeja apagada, nada: lo que se escribe no se marca;
+  - sin la marca de esta época, primero se sube todo. Pasa la primera vez que se enciende, después de apagarla y en una base
+    de otra época (un respaldo restaurado).
+- **Subir todo** (`EmpezarSubidaCompletaAsync`), en una transacción:
+  - pide una época nueva, así que el central aparta la réplica anterior y empieza otra desde 0, y se van también las filas
+    que se borraron mientras no se marcaba;
+  - vacía la bandeja y marca cada fila de cada tabla que viaja;
+  - deja la marca «en camino» con el último cambio que marcó. Mientras va en camino, se manda lo marcado como siempre.
+  - Cuando el central contesta un `hasta` que llega a ese cambio (`ConfirmadoAsync`), queda la marca de la subida completa.
+- **El hueco al apagarla y encenderla.** Apagarla (`Central:Bandeja` en `false`) quita los disparadores al arrancar y lo
+  avisa en el registro. Lo ya marcado se queda, pero lo que se escriba mientras está apagada no se marca. Por eso apagarla
+  olvida la subida completa, y encenderla sin ningún disparador puesto también, aunque los haya quitado otro (`EncenderAsync`).
+  Quitarlos y ponerlos al migrar, en el mismo arranque, no es apagarla.
+- **El eco.** Lo que la tienda aplica de lo que le manda el central va dentro de `SinMarcarAsync`, que pone la fila
+  `bandeja:sin-marcar` en `Secuencias` dentro de la transacción y la quita antes de confirmar. Cada disparador lleva
+  `WHEN NOT EXISTS` de esa fila. Con SQLite solo escribe una conexión a la vez y la fila nunca se confirma, así que solo deja
+  de marcar lo de quien aplica: lo que escribe la tienda a la vez espera el candado y sí se marca.
 - **Antes de regresar una migración, se apaga.** Con los disparadores puestos, rehacer una tabla al regresar truena
   («no such table: main.PorSubir»). Nada en el servicio regresa migraciones; esto es para quien lo haga a mano.
 - **Una copia de la base se lleva la bandeja tal cual** (los disparadores y lo pendiente). El respaldo antes de importar
