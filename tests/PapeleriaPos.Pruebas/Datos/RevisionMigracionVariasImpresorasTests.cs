@@ -112,7 +112,7 @@ public sealed class RevisionMigracionVariasImpresorasTests : IDisposable
         // cambiado, 2026-11-29, su papel del inventario y su número del día, 2026-11-30.)
         Assert.Equal(trabajos, Tabla(db, "TrabajosImpresion", "ImpresoraId", "CobraLoCotizado", "CotizacionId", "PrecioCotizadoCentavos",
             "PrecioImpresoCentavos", "ServicioId", "PrecioSinServicioCentavos", "PrecioAntesDelCambioCentavos", "PrecioCambiadoPorId",
-            "PrecioCambiadoUtc", "NotaDelPrecio", "NumeroDelDia", "PapelVarianteId", "PapelProducto", "PapelPrecioHojaCentavos",
+            "PrecioCambiadoUtc", "NotaDelPrecio", "NumeroDelDia", "DiaDelNumero", "PapelVarianteId", "PapelProducto", "PapelPrecioHojaCentavos",
             "PapelCostoHojaCentavos"));
         Assert.Equal(costos, Tabla(db, "ConfiguracionesImpresion"));
         Assert.Equal(historial, Tabla(db, "HistorialCostosImpresion", "ImpresoraId"));

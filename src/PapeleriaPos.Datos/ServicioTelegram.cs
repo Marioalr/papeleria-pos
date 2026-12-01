@@ -59,6 +59,8 @@ public sealed class ServicioTelegram(PosDbContext db)
     public async Task<SolicitudRemota> PedirAsync(
         AccionControlada accion, Guid sucursalId, Guid? cajaId, Guid solicitanteId, long? monto, string detalle, CancellationToken ct = default)
     {
+        // El detalle lo arma la caja: una de antes nombra el documento, y aprobada o rechazada pasa a lo que sube (revisión del #287).
+        detalle = await SinNombreDeDocumento.LimpiarAsync(db, sucursalId, accion, detalle, ct);
         var chats = AlertasTelegram.Chats(db);
         if (chats.Count == 0)
             throw new InvalidOperationException("El dueño todavía no vincula su Telegram (Configuración → Telegram).");
