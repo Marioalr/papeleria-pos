@@ -64,7 +64,15 @@ columna; si la fila ya no existe, sube «se borró». El central la pone o la qu
   una por una las columnas que suben, y las que no, con su porqué. Una columna que no está en ninguna de las dos listas no
   sube, y la prueba no pasa hasta clasificarla.
 - **Ningún texto que se guarde lleva el nombre del documento de una impresión:** la bitácora y las autorizaciones suben,
-  así que el cambio de precio de una impresión la nombra «Impresión N».
+  así que el cambio de precio de una impresión la nombra «Impresión N». Lo que manda una caja de antes (el detalle de una
+  autorización, la bitácora sin conexión) lo limpia el servicio al llegar, y lo que guardó una versión entre el #257 y la
+  del #286 se limpia una vez al preparar la base (`SinNombreDeDocumento`). La nota de una impresión que no se pudo medir
+  es un texto fijo, sin el mensaje de la excepción (podía traer la ruta del spool).
+- **El número del día y su día** (paso 3b, revisión del PR #286): cada impresión guarda su número (`NumeroDelDia`) y el
+  día del contador que se lo dio (`DiaDelNumero`); el central lee los dos y no recalcula el día de la hora. Son tres
+  contadores, y cada uno se nombra por su tipo: «Impresión N» (las cajas), «Control Print N» y «Cotización N». El «#1234»
+  de la línea «Impresiones» de la venta es el número de Control Print, otra cosa. Puede haber huecos (una tarjeta que se
+  borra al encogerse, un guardado que falla después de numerar): el cuadre no supone números seguidos.
 
 **No viajan:** las colas y marcas locales (`Secuencias`, `EnviosAEleventa` y lo demás del puente, `MensajesTelegram`,
 `Avisos`, `Busquedas`) y lo de Telegram.
@@ -104,9 +112,12 @@ arrancar a partir del modelo, después de migrar.
   simulador de cajas, con y sin disparadores, en el día pico. Si el costo se nota, el plan B es marcar desde
   `SaveChanges` más marcas a mano en las cinco escrituras directas.
 - Apagada por omisión: sin central configurado no hay disparadores ni bandeja. En el modo de prueba también va apagada.
-- **Apagarla** (`Central:Bandeja` en `false`) quita los disparadores al arrancar y lo deja como aviso en el registro del
-  servicio. Lo ya marcado se queda, pero lo que se escriba mientras está apagada no se marca: al encenderla otra vez
-  hay que resubirlo todo (pendiente para el paso 5).
+- **Apagarla** (`Central:Bandeja` en `false`) quita los disparadores al arrancar, lo deja como aviso en el registro del
+  servicio y deja una marca que no se pierde (`BandejaDelCentral.ApagadaEn`): «se apagó en el cambio N». Lo ya marcado se
+  queda, pero lo que se escriba mientras está apagada no se marca. Mientras esté la marca, el envío no sigue
+  (`PorQueNoSeEnviaAsync`): primero se vuelve a subir todo y solo eso la quita (paso 5). Quitarlos y ponerlos al migrar,
+  en el mismo arranque, no es apagarla.
+- **En el modo de prueba nunca se envía** (`PorQueNoSeEnviaAsync`), aunque su base copiada traiga lo que tenía en la bandeja.
 - **Antes de regresar una migración, se apaga.** Con los disparadores puestos, rehacer una tabla al regresar truena
   («no such table: main.PorSubir»). Nada en el servicio regresa migraciones; esto es para quien lo haga a mano.
 - **Una copia de la base se lleva la bandeja tal cual** (los disparadores y lo pendiente). El respaldo antes de importar
