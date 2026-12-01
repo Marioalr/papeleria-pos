@@ -223,7 +223,8 @@ public static partial class EnvioEleventa
             }
             var nombre = p[0] is string descripcion ? descripcion.Trim() : "";
             var balance = await sql.FilaAsync("SELECT CANTIDAD_ACTUAL FROM INVENTARIO_BALANCES WHERE PRODUCTO_ID = @p", [("p", r.ProductoId)]);
-            var habia = Cantidad(balance?[0]);
+            // Al milésimo, como la lectura: un granel que eleventa deja en −0.00000001 por el FLOAT es 0, no una existencia negativa.
+            var habia = Math.Round(Cantidad(balance?[0]), 3, MidpointRounding.AwayFromZero);
             // Promediar con una existencia negativa da un costo sin sentido, y no se sabe qué hace F4 (se observa): por revisar.
             if (habia < 0)
                 problemas.Add($"eleventa tiene {habia:0.###} de «{nombre}» (existencia negativa)");

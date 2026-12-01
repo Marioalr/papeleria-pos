@@ -65,15 +65,15 @@ public class RecepcionEnEleventaTests
         await e.EjecutarAsync("INSERT INTO USUARIOS (ID, NOMBRE_COMPLETO, USUARIO) VALUES (7, 'Ana Ruiz', 'cajera2')");
         foreach (var (id, nombre) in new[] { (5, "Papelería"), (9, EnvioEleventa.DepartamentoComunes) })
             await e.EjecutarAsync("INSERT INTO DEPARTAMENTOS (ID, NOMBRE) VALUES (@id, @nombre)", ("id", id), ("nombre", nombre));
-        // Como el de prueba del 30: sin existencia, costo 8, precio 12, mayoreo 10, y su costo anterior de un cambio a mano.
-        await e.ProductoAsync(10, "PRUEBA", "Producto de prueba", depto: 5, costo: 8, precio: 12, existencia: 0);
-        await e.EjecutarAsync("UPDATE PRODUCTOS SET MAYOREO = 10, PMAYOREOFINAL = 10, PCOSTO_ANTERIOR = 7, PVENTA_ANTERIOR = 15, PMAYOREO_ANTERIOR = 8, "
-            + "PORCENTAJE_GANANCIA = 20 WHERE ID = 10");
+        // Un producto inventado sin existencia, con mayoreo y con sus anteriores de un cambio a mano.
+        await e.ProductoAsync(10, "PRUEBA", "Producto de prueba", depto: 5, costo: 9, precio: 15, existencia: 0);
+        await e.EjecutarAsync("UPDATE PRODUCTOS SET MAYOREO = 13, PMAYOREOFINAL = 13, PCOSTO_ANTERIOR = 6, PVENTA_ANTERIOR = 16, PMAYOREO_ANTERIOR = 11, "
+            + "PORCENTAJE_GANANCIA = 30 WHERE ID = 10");
         await e.ProductoAsync(11, "CUAD-PRO", "Cuaderno profesional", depto: 5, costo: 12.5, precio: 20, existencia: 4);
         await e.ProductoAsync(12, "LIST-MT", "Listón por metro", depto: 5, costo: 2.5, precio: 6, existencia: 1.1, tipoVenta: 'D');
         await e.ProductoAsync(13, "LAP-HB", "Lápiz HB", depto: 5, costo: 0, precio: 4, existencia: 3);
         // Lo que ya traía la base: el contador de eleventa no empieza en cero.
-        await e.EjecutarAsync("SET GENERATOR GEN_INVENTARIO_RECIBOS_ID TO 5974");
+        await e.EjecutarAsync("SET GENERATOR GEN_INVENTARIO_RECIBOS_ID TO 830");
         return e;
     }
 
@@ -101,37 +101,37 @@ public class RecepcionEnEleventaTests
         await using var e = await TiendaAsync();
         var historial = Convert.ToInt64(await e.ValorAsync("SELECT GEN_ID(GEN_INVENTARIO_HISTORIAL_ID, 0) FROM RDB$DATABASE"));
 
-        // Como el 30 en la matriz: no había ninguno, llega 1 a $4. La hora llega con milésimas y se guarda al segundo.
-        var r = await EnvioEleventa.RecibirAsync(e.Conexion, Caja, new RecepcionParaEleventa(Marca.AddMilliseconds(430), [new(10, 1, 4)]));
+        // No había ninguno y llegan 3 a $5. La hora llega con milésimas y se guarda al segundo.
+        var r = await EnvioEleventa.RecibirAsync(e.Conexion, Caja, new RecepcionParaEleventa(Marca.AddMilliseconds(430), [new(10, 3, 5)]));
 
-        Assert.Equal(new RecepcionEnEleventa(YaEstaba: false, [new RenglonRecibidoEnEleventa(10, 5975, Habia: 0, Quedo: 1, CostoDespues: 4)]), r,
+        Assert.Equal(new RecepcionEnEleventa(YaEstaba: false, [new RenglonRecibidoEnEleventa(10, 831, Habia: 0, Quedo: 3, CostoDespues: 5)]), r,
             new RecepcionIgual());
         var recibo = (await e.FilasAsync("SELECT * FROM INVENTARIO_RECIBOS")).Single();
-        Assert.Equal((5975, 5975, Marca, 4, 7, 1), (Convert.ToInt32(recibo["ID"]), Convert.ToInt32(recibo["FOLIO"]), (DateTime)recibo["RECIBIDO_EN"]!,
+        Assert.Equal((831, 831, Marca, 4, 7, 1), (Convert.ToInt32(recibo["ID"]), Convert.ToInt32(recibo["FOLIO"]), (DateTime)recibo["RECIBIDO_EN"]!,
             Convert.ToInt32(recibo["CAJA_ID"]), Convert.ToInt32(recibo["USUARIO_ID"]), Convert.ToInt32(recibo["ALMACEN_ID"])));
         Assert.Null(recibo["ORDEN_DE_COMPRA_ID"]);
 
         var d = (await e.FilasAsync("SELECT * FROM INVENTARIO_RECIBOS_DETALLE")).Single();
-        Assert.Equal((5975, 1, 10, 1d, 4f), (Convert.ToInt32(d["INVENTARIO_RECIBO_ID"]), Convert.ToInt32(d["SECUENCIA"]), Convert.ToInt32(d["PRODUCTO_ID"]),
+        Assert.Equal((831, 1, 10, 3d, 5f), (Convert.ToInt32(d["INVENTARIO_RECIBO_ID"]), Convert.ToInt32(d["SECUENCIA"]), Convert.ToInt32(d["PRODUCTO_ID"]),
             Doble(d["CANTIDAD_RECIBIDA"]), Convert.ToSingle(d["COSTO_UNITARIO"])));
 
         var h = (await e.FilasAsync("SELECT * FROM INVENTARIO_HISTORIAL")).Single();
-        Assert.Equal((5975, 10, Marca, "Recepción de inventario #5975", 4, 7, "f", 1), (Convert.ToInt32(h["RECIBO_INVENTARIO_ID"]),
+        Assert.Equal((831, 10, Marca, "Recepción de inventario #831", 4, 7, "f", 1), (Convert.ToInt32(h["RECIBO_INVENTARIO_ID"]),
             Convert.ToInt32(h["PRODUCTO_ID"]), (DateTime)h["CUANDO_FUE"]!, (string)h["DESCRIPCION"]!, Convert.ToInt32(h["CAJA_ID"]),
             Convert.ToInt32(h["USUARIO_ID"]), (string)h["VENTA_POR_KIT"]!, Convert.ToInt32(h["ALMACEN_ID"])));
-        Assert.Equal((0, 1), (Doble(h["CANTIDAD_ANTERIOR"]), Doble(h["CANTIDAD"])));
-        Assert.Equal((4f, 4f), (Convert.ToSingle(h["COSTO_UNITARIO"]), Convert.ToSingle(h["COSTO_DESPUES"])));
+        Assert.Equal((0, 3), (Doble(h["CANTIDAD_ANTERIOR"]), Doble(h["CANTIDAD"])));
+        Assert.Equal((5f, 5f), (Convert.ToSingle(h["COSTO_UNITARIO"]), Convert.ToSingle(h["COSTO_DESPUES"])));
         Assert.Equal((null, null, null), (h["VENTA_ID"], h["AJUSTE_ID"], h["TRANSFERENCIA_ID"]));
-        Assert.Equal(1, await ExistenciaAsync(e, 10));
+        Assert.Equal(3, await ExistenciaAsync(e, 10));
 
-        // En PRODUCTOS, como el 30: el costo nuevo y la ganancia recalculada ((12 − 4) / 4 × 100). PCOSTO_ANTERIOR no se toca, ni el
+        // En PRODUCTOS, como F4: el costo nuevo y la ganancia recalculada ((15 − 5) / 5 × 100). PCOSTO_ANTERIOR no se toca, ni el
         // precio, ni el mayoreo, ni sus anteriores.
         var p = await ProductoAsync(e, 10);
-        Assert.Equal((4f, 200.000m), (Convert.ToSingle(p["PCOSTO"]), (decimal)p["PORCENTAJE_GANANCIA"]!));
-        Assert.Equal((7f, 12f, 12f, 15f, 10f, 10f, 8f), (Convert.ToSingle(p["PCOSTO_ANTERIOR"]), Convert.ToSingle(p["PVENTA"]), Convert.ToSingle(p["PFINAL"]),
+        Assert.Equal((5f, 200.000m), (Convert.ToSingle(p["PCOSTO"]), (decimal)p["PORCENTAJE_GANANCIA"]!));
+        Assert.Equal((6f, 15f, 15f, 16f, 13f, 13f, 11f), (Convert.ToSingle(p["PCOSTO_ANTERIOR"]), Convert.ToSingle(p["PVENTA"]), Convert.ToSingle(p["PFINAL"]),
             Convert.ToSingle(p["PVENTA_ANTERIOR"]), Convert.ToSingle(p["MAYOREO"]), Convert.ToSingle(p["PMAYOREOFINAL"]), Convert.ToSingle(p["PMAYOREO_ANTERIOR"])));
         // Solo avanzan los dos contadores de una recepción, uno cada uno; no toca turnos ni tickets.
-        Assert.Equal((5975L, historial + 1), (await ContadorAsync(e),
+        Assert.Equal((831L, historial + 1), (await ContadorAsync(e),
             Convert.ToInt64(await e.ValorAsync("SELECT GEN_ID(GEN_INVENTARIO_HISTORIAL_ID, 0) FROM RDB$DATABASE"))));
         Assert.Equal((0, 0), (Convert.ToInt32(await e.ValorAsync("SELECT COUNT(*) FROM TURNOS")), Convert.ToInt32(await e.ValorAsync("SELECT COUNT(*) FROM VENTATICKETS"))));
     }
@@ -171,7 +171,7 @@ public class RecepcionEnEleventaTests
         var r = await EnvioEleventa.RecibirAsync(e.Conexion, Caja, Recepcion(new(11, 6, 12), new RenglonParaRecibir(10, 2, 5), new RenglonParaRecibir(11, 4, 13), new RenglonParaRecibir(12, 3, 2.6m)));
 
         Assert.False(r.YaEstaba);
-        Assert.Equal([(11, 5975), (10, 5976), (12, 5977)], r.Renglones.Select(x => (x.ProductoId, x.ReciboId)));
+        Assert.Equal([(11, 831), (10, 832), (12, 833)], r.Renglones.Select(x => (x.ProductoId, x.ReciboId)));
         Assert.Equal((3, 3, 3), await CuantosAsync(e));
         // Cada recibo con su único renglón, su folio igual al ID y la misma hora.
         var recibos = await e.FilasAsync("SELECT r.ID, r.FOLIO, r.RECIBIDO_EN, d.PRODUCTO_ID, d.SECUENCIA, d.CANTIDAD_RECIBIDA, d.COSTO_UNITARIO "
@@ -200,10 +200,10 @@ public class RecepcionEnEleventaTests
         Assert.Equal(primera.Renglones, otraVez.Renglones, new RenglonIgual());
         Assert.Equal((2, 2, 2), await CuantosAsync(e));
         Assert.Equal((14, 1.4), (await ExistenciaAsync(e, 11), Math.Round(await ExistenciaAsync(e, 12), 4)));
-        Assert.Equal(5976L, await ContadorAsync(e));
+        Assert.Equal(832L, await ContadorAsync(e));
 
         // Buscarla sin escribir: está por su marca; con otra hora u otra cantidad, no.
-        Assert.Equal(new[] { 5975, 5976 }, (await EnvioEleventa.BuscarRecepcionAsync(e.Servidor, recepcion))!);
+        Assert.Equal(new[] { 831, 832 }, (await EnvioEleventa.BuscarRecepcionAsync(e.Servidor, recepcion))!);
         Assert.Null(await EnvioEleventa.BuscarRecepcionAsync(e.Servidor, recepcion with { MarcaLocal = Marca.AddSeconds(1) }));
         Assert.Null(await EnvioEleventa.BuscarRecepcionAsync(e.Servidor, Recepcion(new(11, 9, 13.1m))));
 
@@ -220,7 +220,7 @@ public class RecepcionEnEleventaTests
         await EnvioEleventa.RecibirAsync(e.Conexion, Caja, Recepcion(new(11, 10, 13.1m)));
 
         var choque = await Assert.ThrowsAsync<ChoqueConEleventa>(() => EnvioEleventa.RecibirAsync(e.Conexion, Caja, Recepcion(new(11, 10, 13.1m), new RenglonParaRecibir(12, 1, 2.4m))));
-        Assert.Contains("ya está una parte de esta recepción (recibos 5975) y faltan los productos 12", choque.Message);
+        Assert.Contains("ya está una parte de esta recepción (recibos 831) y faltan los productos 12", choque.Message);
         Assert.Equal((1, 1, 1), await CuantosAsync(e));
         Assert.Equal(1.1, Math.Round(await ExistenciaAsync(e, 12), 4));
         await Assert.ThrowsAsync<ChoqueConEleventa>(() => EnvioEleventa.BuscarRecepcionAsync(e.Servidor, Recepcion(new(11, 10, 13.1m), new RenglonParaRecibir(12, 1, 2.4m))));
@@ -240,8 +240,22 @@ public class RecepcionEnEleventaTests
         Assert.Contains("eleventa ya no tiene el producto 12 (se borró allá)", choque.Message);
         Assert.Contains("eleventa ya no tiene el producto 99", choque.Message);
         Assert.Contains("eleventa tiene -2 de «Lápiz HB» (existencia negativa)", choque.Message);
-        Assert.Equal(((0, 0, 0), 4d, 5974L), (await CuantosAsync(e), await ExistenciaAsync(e, 11), await ContadorAsync(e)));
+        Assert.Equal(((0, 0, 0), 4d, 830L), (await CuantosAsync(e), await ExistenciaAsync(e, 11), await ContadorAsync(e)));
         Assert.Equal(12.5f, Convert.ToSingle((await ProductoAsync(e, 11))["PCOSTO"]));
+    }
+
+    [FactConFirebird]
+    public async Task Un_residuo_del_FLOAT_por_debajo_del_milesimo_cuenta_como_cero_y_no_como_negativo()
+    {
+        await using var e = await TiendaAsync();
+        // Lo que deja un granel después de vender todo por pedazos: casi cero, del lado negativo.
+        await e.EjecutarAsync("UPDATE INVENTARIO_BALANCES SET CANTIDAD_ACTUAL = -0.00000001 WHERE PRODUCTO_ID = 12");
+
+        var r = await EnvioEleventa.RecibirAsync(e.Conexion, Caja, Recepcion(new(12, 2.5m, 3.2m)));
+
+        // Como si no hubiera nada: el costo es el de la nota, no un promedio con el residuo.
+        Assert.Equal(new RenglonRecibidoEnEleventa(12, 831, Habia: 0, Quedo: 2.5m, CostoDespues: 3.2m), r.Renglones.Single());
+        Assert.Equal((2.5, 3.2f), (Math.Round(await ExistenciaAsync(e, 12), 4), Convert.ToSingle((await ProductoAsync(e, 12))["PCOSTO"])));
     }
 
     [FactConFirebird]
@@ -329,12 +343,12 @@ public class RecepcionEnEleventaTests
         await e.EjecutarAsync("DELETE FROM INVENTARIO_HISTORIAL");
         await e.EjecutarAsync("DELETE FROM INVENTARIO_RECIBOS_DETALLE");
         await e.EjecutarAsync("DELETE FROM INVENTARIO_RECIBOS");
-        await e.EjecutarAsync("SET GENERATOR GEN_INVENTARIO_RECIBOS_ID TO 5974");
+        await e.EjecutarAsync("SET GENERATOR GEN_INVENTARIO_RECIBOS_ID TO 830");
 
         var restaurada = await Assert.ThrowsAsync<EleventaRestaurada>(
             () => EnvioEleventa.RecibirAsync(e.Conexion, conHuella, Recepcion(new(10, 1, 4)) with { MarcaLocal = Marca.AddMinutes(1) }));
 
-        Assert.Equal(["los números de las recepciones de inventario regresaron: eleventa va en el 5974 y ya le había dado el 5975 a la caja 2"],
+        Assert.Equal(["los números de las recepciones de inventario regresaron: eleventa va en el 830 y ya le había dado el 831 a la caja 2"],
             restaurada.Restauracion.Pruebas);
         Assert.Equal((0, 0, 0), await CuantosAsync(e));
     }
@@ -404,7 +418,7 @@ public class RecepcionEnEleventaTests
     [Fact]
     public void La_ganancia_es_la_de_F4_a_tres_decimales_y_sin_costo_o_sin_precio_no_se_calcula()
     {
-        Assert.Equal(200.000m, EnvioEleventa.PorcentajeDeGanancia(12, 4));
+        Assert.Equal(200.000m, EnvioEleventa.PorcentajeDeGanancia(15, 5));
         Assert.Equal(54.696m, EnvioEleventa.PorcentajeDeGanancia(20, 12.9286m));
         Assert.Null(EnvioEleventa.PorcentajeDeGanancia(12, 0));
         Assert.Null(EnvioEleventa.PorcentajeDeGanancia(0, 4));

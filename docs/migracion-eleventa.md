@@ -1044,8 +1044,8 @@ Con el costo o el precio en cero `PORCENTAJE_GANANCIA` se deja como estaba (no s
 observar); el costo sí se escribe. Si una caja de eleventa mueve alguna de esas existencias en ese instante, Firebird rechaza la
 escritura y se reintenta hasta cinco veces, como con las ventas.
 
-**Se probó así** (`RecepcionEnEleventaTests`, con el Firebird de prueba): campo por campo contra lo visto el 30 (sin existencia, 1 a
-$4: costo 4, ganancia 200, `PCOSTO_ANTERIOR`, precio y mayoreo sin tocar, solo los dos contadores); el promedio con sus decimales,
+**Se probó así** (`RecepcionEnEleventaTests`, con el Firebird de prueba): campo por campo contra lo visto el 30 (con un producto inventado
+sin existencia: el costo nuevo, la ganancia recalculada, `PCOSTO_ANTERIOR`, precio y mayoreo sin tocar, solo los dos contadores); el promedio con sus decimales,
 también a granel; varios productos y el mismo producto dos veces; repetirla no duplica; parte de la marca ya en eleventa; producto
 borrado, inexistente o con existencia negativa en medio de otros; otro método de costo o ninguno; un fallo justo antes de confirmar y
 un choque con otra caja no dejan nada; eleventa vende a media escritura (con el intermediario de red, protocolo 10) y la recepción

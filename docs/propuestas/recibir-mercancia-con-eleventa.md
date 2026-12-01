@@ -108,8 +108,8 @@ nota. Si dos renglones son del mismo producto, se juntan antes (la cantidad se s
 **Una sola transacción para toda la recepción** (todo o nada), de las mismas de las ventas (foto fija, sin esperar
 candados), en este orden:
 
-1. **La huella:** si eleventa se restauró, no escribe. El contador `GEN_INVENTARIO_RECIBOS_ID` ya entra a la huella con
-   A3 (#275).
+1. **La huella:** si eleventa se restauró, no escribe. R1 (#288) agrega el contador `GEN_INVENTARIO_RECIBOS_ID` a la
+   huella. Que la huella vigile las recepciones del POS (su `Mayor` y el caso de un recibo que ya no está) va en R2.
 2. **La marca, para no repetir:** si ya hay un recibo con `RECIBIDO_EN` = la marca y un renglón de ese producto con esa
    cantidad, para el primer producto de la recepción, ya entró: se buscan los demás, se regresan sus `ID` y no se escribe
    nada. Si aparecen unos sí y otros no, es un error que se queda por revisar (no puede pasar: van en una transacción).
@@ -281,7 +281,12 @@ En la matriz, con `observar-eleventa`, unos 25 minutos y con un producto de prue
    existencia; y F4 de un producto con precio 0. Qué queda en `PCOSTO`, `COSTO_DESPUES` y `PORCENTAJE_GANANCIA`.
 8. **El redondeo de `COSTO_DESPUES`** (por revisar hasta verlo): R1 lo redondea a tres decimales desde el promedio sin
    redondear, no desde `PCOSTO` ya a cuatro (cambia solo cuando el cuarto decimal es 5, como 2.45945… → 2.459 o 2.460). Un F4
-   cuyo promedio caiga así lo dice.
+   cuyo promedio caiga así lo dice. También el de `PCOSTO` (cuatro decimales) y de dónde parte el promedio: si F4 usa el
+   `PCOSTO` guardado o el `COSTO_DESPUES` del último movimiento.
+9. **La ganancia con `PVENTA` o con `PFINAL`:** con un producto cuyo precio con impuesto sea distinto del precio sin
+   impuesto, cuál de los dos usa F4 para `PORCENTAJE_GANANCIA` (R1 usa `PVENTA`).
+10. **F4 de un producto que no usa inventario y de un kit** (`USA_INVENTARIO` y `ES_KIT`): si eleventa los deja recibir y
+    qué escribe. Hasta verlo, R2 los rechaza (por revisar).
 
 Nada de esto detiene la entrega R1: el puente se programa con lo deducido y las pruebas lo fijan; la observación lo
 confirma antes de prender el interruptor en la tienda.
@@ -333,6 +338,30 @@ Firebird en local.
 - **R4. Cambiar precio y mayoreo al recibir,** como el F4 de eleventa, en las tres formas de recibir. Va justo después de
   R2 y de A4 (#278), no a «Recomendaciones»: F4 pasa solo al POS y no debe hacer falta abrir eleventa para cambiar un
   precio al recibir. Funciona con el POS mandando en el catálogo (el precio nuevo es un cambio de catálogo y lo baja A3).
+
+### Lo que pidió la revisión de R1 (#288) para R2
+
+- **La huella vigila las recepciones:** `HuellaAsync` llena `Mayores["GEN_INVENTARIO_RECIBOS_ID"]` con el recibo más alto
+  que conoce el POS (los suyos y las «Alta inicial» de #275, que usan el mismo contador), y `PerdidosAsync` sabe de
+  recepciones: un recibo del POS que ya no está (como el caso `SigueAhi` de las ventas).
+- **La marca es única:** hoy un recibo se reconoce por `RECIBIDO_EN` + producto + cantidad, sin caja ni usuario. Dos
+  recepciones del POS en el mismo segundo (A = {X: 5, Y: 3} y B = {X: 5}) harían que B se tomara por A y se perdiera sin
+  aviso. `RecepcionesParaEleventa` lleva un índice único sobre la marca, o la segunda se corre un segundo. Con prueba.
+- **La hora local:** `RecibirAsync` revisa el `Kind` de `MarcaLocal` y la convierte con `HoraMexico.ALocal`. Con prueba.
+- **Los errores que la bandeja distingue:** `ArgumentException` (cantidad ≤ 0, costo < 0, lista vacía) es un error del
+  POS, no de eleventa; una `FbException` después de los cinco intentos se reintenta más tarde, no queda por revisar; y la
+  violación del UNIQUE (`PRODUCTO_ID`) de `INVENTARIO_BALANCES` cuando dos transacciones crean el mismo renglón de
+  existencia entra a los choques.
+- **`USA_INVENTARIO` y `ES_KIT`:** se rechazan (por revisar) hasta observar qué hace F4 (punto 10).
+- **`BuscarRecepcionAsync`** regresa (producto, recibo), no solo los recibos. El aviso de un producto que falta lleva su
+  nombre si se conoce y no dice «se borró allá» de uno que nunca existió.
+- **Los folios no se queman en cada reintento:** hoy el `GEN_ID` va dentro del ciclo y un reintento gasta folios. Primero
+  todos los `UPDATE` y al final los recibos.
+- **La herramienta** (`probar-envio-eleventa --recepcion`) atrapa también los demás errores y no regresa 0 si no escribió.
+- **Pruebas que faltan:** `COSTO_DESPUES` y `PCOSTO` como quedan guardados (con sus decimales, no solo lo que regresa el
+  puente); la marca con un producto juntado, repetida; dos recepciones en el mismo segundo; un reintento cuando cambió
+  `PCOSTO`; la cancelación; una recepción de unos 30 productos; y la herramienta.
+- **En R3:** confirmar contra la copia que `inventarios.metodo_costo` vive en `CAJA_ID` −1.
 
 ## Respuestas del dueño (2026-11-30)
 
