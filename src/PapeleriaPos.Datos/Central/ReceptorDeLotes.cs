@@ -275,6 +275,8 @@ public sealed class ReceptorDeLotes(string carpeta, ReplicasDelCentral replicas,
                 + "nuevo viene después. Queda en central.db para el cuadre.", lote.Sucursal, lote.Desde, lote.Hasta, quitada.ToString());
         }
         YaNoEspera(sucursal);
+        // Su réplica ya recibe: si estaba dañada (y alguien la arregló o la quitó), ese aviso queda resuelto.
+        await ResolverAsync(central, sucursal.Id, MotivosDeAviso.ReplicaDanada, CancellationToken.None);
         await central.SaveChangesAsync(CancellationToken.None);
         registro.LogInformation("Lote de {Sucursal} aplicado: {Filas} filas y borrados, de {Desde} a {Hasta}.",
             lote.Sucursal, plan.CuantasFilas, lote.Desde, lote.Hasta);
