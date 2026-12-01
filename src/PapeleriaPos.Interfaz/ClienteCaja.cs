@@ -616,7 +616,16 @@ public sealed partial class ClienteCaja(HttpClient http, ConexionCaja conexion, 
     /// pudo conectar, no llegó: sin conexión, lo que diga la copia.
     /// </para>
     /// </summary>
-    public Task<TicketDto> CobrarAsync(SolicitudCobro solicitud, bool soloEnLinea = false)
+    public async Task<TicketDto> CobrarAsync(SolicitudCobro solicitud, bool soloEnLinea = false)
+    {
+        var ticket = await CobrarSinLaListaDeF2Async(solicitud, soloEnLinea);
+        // Lo cobrado aquí ya no está por cobrar (2026-11-30): F2 no abre con ello.
+        if (solicitud.Impresiones is { Count: > 0 } || solicitud.ImpresionesControlPrint is { Count: > 0 })
+            QuitarDeLaListaDeF2(solicitud.Impresiones ?? [], (solicitud.ImpresionesControlPrint ?? []).Select(t => t.Id).ToList());
+        return ticket;
+    }
+
+    private Task<TicketDto> CobrarSinLaListaDeF2Async(SolicitudCobro solicitud, bool soloEnLinea)
     {
         solicitud = solicitud with { VentaId = solicitud.VentaId ?? Ids.Nuevo(), DiaPromociones = solicitud.DiaPromociones ?? DiaPromociones };
         var ventaId = solicitud.VentaId.Value;
@@ -1646,6 +1655,19 @@ public sealed partial class ClienteCaja(HttpClient http, ConexionCaja conexion, 
     public ListaDeF2? UltimaListaDeF2 { get; set; }
 
     private int _poniendoAlDiaF2;
+
+    /// <summary>Lo que se acaba de cobrar en esta caja sale de la lista guardada de F2 (su firma se queda: F2 la confirma igual).</summary>
+    private void QuitarDeLaListaDeF2(IReadOnlyCollection<Guid> delModulo, IReadOnlyCollection<long> deControlPrint)
+    {
+        if (UltimaListaDeF2 is not { } antes)
+            return;
+        UltimaListaDeF2 = antes with
+        {
+            Trabajos = antes.Trabajos.Where(t => !delModulo.Contains(t.Id)).ToList(),
+            Cola = antes.Cola is { } cola ? cola with { Trabajos = cola.Trabajos.Where(t => !deControlPrint.Contains(t.Id)).ToList() } : null,
+            DeLaSucursal = Math.Max(0, antes.DeLaSucursal - antes.Trabajos.Count(t => delModulo.Contains(t.Id))),
+        };
+    }
 
     /// <summary>
     /// Con F2 cerrado (lo llama el chip de arriba al contar, después de cobrar y al cerrar F2): si la firma cambió, se vuelve a leer la

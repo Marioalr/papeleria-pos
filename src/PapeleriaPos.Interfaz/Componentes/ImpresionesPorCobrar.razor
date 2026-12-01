@@ -752,8 +752,24 @@ else
     {
         // Primero se dibuja lo que había.
         await Task.Yield();
-        return !await RevisarAsync(alAbrir: true);
+        var antes = LoQueSeVe();
+        if (!await RevisarAsync() || LoQueSeVe() == antes)
+            return true;
+        // Cambió lo que se ve: el cursor vuelve a la primera (o a la de Ctrl+E), como al abrir.
+        if (!_grande)
+        {
+            _yaEnfocada = false;
+            StateHasChanged();
+        }
+        return false;
     }
+
+    /// <summary>
+    /// Las tarjetas y sus precios: si al confirmar quedan iguales, la lista con la que abrió era la de ahora (aunque la firma cambiara, por
+    /// ejemplo por lo que se acaba de cobrar aquí, que ya se quitó de la guardada).
+    /// </summary>
+    private string LoQueSeVe() => string.Join(",", (_trabajos ?? []).Select(t => $"m{t.Id:N}:{t.PrecioCentavos}").Order()
+        .Concat((_cola?.Trabajos ?? []).Select(t => $"c{t.Id}:{t.PrecioCentavos}").Order()));
 
     /// <summary>
     /// Antes de agregar al ticket: espera a que se confirme la lista con la que abrió. Si cambió, no agrega (lo que se tenía enfrente ya no
@@ -838,7 +854,7 @@ else
     }
 
     /// <summary>Si cambió algo, lo vuelve a leer y lo pinta; regresa si cambió.</summary>
-    private async Task<bool> RevisarAsync(bool alAbrir = false)
+    private async Task<bool> RevisarAsync()
     {
         if (_trabajos is null || _noVendida is not null || _copias || _ocupado || _delContador is not null || _servicio is not null || _papel is not null
             || _precio is not null)
@@ -862,9 +878,6 @@ else
             _elegidos.IntersectWith(_trabajos.Select(t => t.Id).Concat(EnElTicket));
             Armar();
             Guardar();
-            // Al confirmar la lista con la que abrió: el cursor vuelve a la primera (o a la de Ctrl+E), como al abrir.
-            if (alAbrir && !_grande)
-                _yaEnfocada = false;
             StateHasChanged();
             _ = MiniaturasAsync();
             return true;
