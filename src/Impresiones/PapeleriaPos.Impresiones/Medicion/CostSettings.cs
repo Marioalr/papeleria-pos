@@ -35,8 +35,8 @@ public sealed class CostSettings
 
     /// <summary>
     /// Lo mínimo que se cobra por <paramref name="sheets"/> hojas con <see cref="MinimumSheets"/>; 0 si no aplica. Como lo dijo el dueño, sin
-    /// tope: el salto en <see cref="MinimumSheets"/> (con $2 y 10, 9 hojas por lo menos $18 y 10 hojas lo de siempre) está por decidir
-    /// (2026-11-30: la regla tal cual, con tope, o sin umbral).
+    /// tope: el salto en <see cref="MinimumSheets"/> (con $2 y 10, 9 hojas por lo menos $18 y 10 hojas lo de siempre) es decisión suya
+    /// (2026-11-30: «es preferible el salto hacia arriba»).
     /// </summary>
     public decimal MinimumForSheets(int sheets) => MinimumSheets > 0 && sheets > 0 && sheets < MinimumSheets ? MinimumPrice * sheets : 0;
 

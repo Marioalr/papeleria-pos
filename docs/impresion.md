@@ -1018,7 +1018,18 @@ cada modo del margen) encontró dos escalones que ya estaban, y se quitan sin qu
   de tramo baja el margen de todo el trabajo; y con más tinta pasaba igual (el dueño lo vio: «la que tenía un poco más salía más
   barata»; por el costo de cada hoja, una página de color al 67 % de tinta $6 y al 68 % $5). El tramo se queda, pero el precio se queda
   en lo más alto del tramo de antes hasta que el nuevo lo alcanza, con más páginas o con más tinta.
+- Con margen de papel (general o por papel), el piso toma lo más alto que pudo cobrar el tramo de antes: con un margen de papel mayor que el
+  del tramo, todo su papel; si no, nada. Antes se escalaba el papel y, con más tinta, el piso bajaba (papel a $0.20 con 400 %: 67 % de
+  tinta $7 y 68 % $6).
+- Lo que se recalcula sin las páginas lleva los mismos pisos (`CostCalculator.PriceWithFloors`): P con un papel del inventario, volver al
+  papel de la Configuración, las tarjetas del contador con papel elegido y «solo lo que salió» (que pone o quita «Mínimo por hoja…»).
 - Lo ya registrado o cobrado no cambia: la regla vale para lo que se calcula de aquí en adelante.
+- **Pregunta al dueño:** el ajuste «a qué se cobra el mínimo» quedó sin efecto (sigue en pantalla y se guarda): con «a lo de una cara»,
+  todo trabajo de 2 o más caras que salía debajo del mínimo ahora paga el mínimo. Si se quita o se deja, lo dice él.
+- **Para después:** la columna «Al cambiar de tramo» usa una cuenta aparte (sin margen de papel ni redondeo) y con un tramo corto da datos
+  falsos (con 0→100 %, 100→80 % y 105→60 %: dice «$189 hasta $118.13», y lo real es $200 parejo hasta $125); su marca de $15 a $50 es la
+  clase «aviso», verde y sin texto: que use el cálculo real y lo diga con texto, o quitarla. Las curvas (por tinta y caras) no llevan
+  piso. Los tramos no se validan para que el margen baje. Control Print no conserva el mínimo de hojas.
 - `PrecioNuncaBajaTests` lo revisa con cada modo, los dos alcances del mínimo y el precio especial, con más páginas (de 1 a 40) y con
   más tinta (de 1 % a 100 %), sin el mínimo de hojas (su salto es decisión del dueño, arriba).
 

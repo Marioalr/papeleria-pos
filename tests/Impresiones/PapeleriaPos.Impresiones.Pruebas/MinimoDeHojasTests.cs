@@ -193,7 +193,61 @@ public sealed class MinimoDeHojasTests : IAsyncLifetime
         var vuelto = await registro.VolverAlPapelDeLaConfiguracionAsync(trabajo.Id);
         Assert.Equal(600L, vuelto.PrecioCentavos);
         // Y la regla sola: 3 hojas, por lo menos $6.
-        var (_, _, precio) = RegistroImpresiones.ConPapel(1, 1, 3, 3, 100, new PapelDelInventario(Guid.NewGuid(), "Bond", 10, 5), Costos(10));
+        var (_, _, precio, _) = RegistroImpresiones.ConPapel(1, 1, 3, 3, 100, new PapelDelInventario(Guid.NewGuid(), "Bond", 10, 5), Costos(10));
         Assert.Equal(600L, precio);
+    }
+
+    /// <summary>
+    /// En el trecho parejo de un cambio de tramo («nunca baja»), lo que se recalcula sin las páginas tampoco baja (segunda revisión del #283):
+    /// con P (un papel del inventario del mismo precio), al volver al de la Configuración y en «solo lo que salió». De fábrica, de $100 de
+    /// costo pasa de 100 % a 80 %: un trabajo de $101 cobra $200 (no $182).
+    /// </summary>
+    [Fact]
+    public async Task En_el_trecho_parejo_P_volver_y_solo_lo_que_salio_no_bajan()
+    {
+        var porTramos = new CostSettings { Scaling = ScalingMode.ByJobCost };
+        var papel = new PapelDelInventario(Guid.NewGuid(), "Bond", 1, 1);
+        // La regla sola: $101 de costo al 80 % daría $182; con el piso del tramo, $200.
+        Assert.Equal(20000L, RegistroImpresiones.ConPapel(10100, 0, 1, 1, 80, papel, porTramos).Precio);
+        var salio = new TrabajoImpresion
+        {
+            Tipo = TipoTrabajoImpresion.Impresion, Documento = "Atasco grande.pdf", Pc = "", Cola = "", Tamano = "Carta", TipoPapel = "Normal",
+            Calidad = "Normal", DetalleJson = "{}", Caras = 30, Paginas = 30, Hojas = 30, CarasContadas = 29, CostoCentavos = 10100, MargenPorcentaje = 80,
+            PrecioCentavos = 25000,
+        };
+        Assert.Equal(20000L, RegistroImpresiones.PrecioSoloLoQueSalio(salio, porTramos));
+
+        // Registrado en el trecho parejo: con P y al volver, no baja.
+        var caja = _base.Pos.NuevaCaja("Caja 1");
+        await using var db = _base.Contexto();
+        var registro = _base.Registro(db);
+        var costos = await registro.CostosAsync(PosDePrueba.Sucursal);
+        Assert.Equal(ScalingMode.ByJobCost, costos.Scaling);
+        TrabajoMedidoDto Medido(int paginas) => new(Guid.NewGuid(), caja.Id, null, "PC-PRUEBA", "WF-6590", 7, $"Parejo {paginas}.pdf", "cajero", Ahora,
+            EstadoTrabajo.Impreso, new AjustesTrabajoDto("Standard", "Plain", "NorthAmericaLetter", 215.9, 279.4, true, false, 1, 1, true),
+            Enumerable.Range(0, paginas).Select(_ => new CoberturaPaginaDto(0.3, 0.3, 0.3, 0.2, 0.5, 93.5, true)).ToList(), true, null, null,
+            Ahora.AddSeconds(-20));
+        var paginasEnElTrecho = Enumerable.Range(1, 200).First(n =>
+        {
+            var c = CostCalculator.Calculate(RegistroImpresiones.Analisis(Medido(n)), costos);
+            return c.MarginPercent < 100 && c.Price > CostCalculator.PriceFor(c.Total, c.MarginPercent, costos.RoundTo, c.PaperCost, c.PaperMarginPercent);
+        });
+        var trabajo = await registro.RegistrarAsync(Medido(paginasEnElTrecho));
+        var registrado = trabajo.PrecioCentavos;
+        var conP = await registro.CambiarPapelAsync(trabajo.Id, papel);
+        Assert.True(conP.PrecioCentavos >= registrado, $"Con P bajó de {registrado} a {conP.PrecioCentavos}.");
+        var vuelto = await registro.VolverAlPapelDeLaConfiguracionAsync(trabajo.Id);
+        Assert.Equal(registrado, vuelto.PrecioCentavos);
+    }
+
+    /// <summary>La nota del mínimo por hoja se pone o se quita al recalcular (P, volver, «solo lo que salió»), sin tocar lo demás de la nota.</summary>
+    [Fact]
+    public void La_nota_del_minimo_por_hoja_se_pone_o_se_quita()
+    {
+        var cfg = Costos(10);
+        Assert.Equal("Póster 2×2. Mínimo por hoja: 4 × $2.00.", RegistroImpresiones.ConNotaDelMinimo("Póster 2×2. Mínimo por hoja: 3 × $2.00.", 4, cfg));
+        Assert.Equal("Póster 2×2.", RegistroImpresiones.ConNotaDelMinimo("Póster 2×2. Mínimo por hoja: 3 × $2.00.", null, cfg));
+        Assert.Null(RegistroImpresiones.ConNotaDelMinimo("Mínimo por hoja: 3 × $2.00.", null, cfg));
+        Assert.Equal("Mínimo por hoja: 2 × $2.00.", RegistroImpresiones.ConNotaDelMinimo(null, 2, cfg));
     }
 }

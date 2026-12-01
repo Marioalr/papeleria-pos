@@ -140,9 +140,7 @@ public sealed class RegistroImpresiones(DbContext db, IPosParaImpresiones pos)
 
     /// <summary>Con el mínimo de hojas (2026-11-30), que F2 diga por qué cuesta eso: «Mínimo por hoja: 3 × $2.00».</summary>
     public static string? NotaDelMinimoPorHoja(CostBreakdown costo, CostSettings cfg) =>
-        costo.MinimumPerSheet
-            ? $"Mínimo por hoja: {costo.Sheets} × ${cfg.MinimumPrice.ToString("#,##0.00", System.Globalization.CultureInfo.InvariantCulture)}."
-            : null;
+        costo.MinimumPerSheet ? MinimoPorHoja(costo.Sheets, cfg) : null;
 
     private static string? Juntar(string? a, string? b) => string.IsNullOrWhiteSpace(a) ? b : string.IsNullOrWhiteSpace(b) ? a : $"{a} {b}";
 
@@ -230,7 +228,12 @@ public sealed class RegistroImpresiones(DbContext db, IPosParaImpresiones pos)
     public async Task<TrabajoImpresion> SoloLoQueSalioAsync(Guid trabajoId, CancellationToken ct = default)
     {
         var trabajo = await Trabajos.FindAsync([trabajoId], ct) ?? throw new InvalidOperationException("La impresión no existe.");
-        trabajo.CobrarSoloLoQueSalio(PrecioSoloLoQueSalio(trabajo, await CostosAsync(trabajo.SucursalId, ct)) ?? 0);
+        var costos = await CostosAsync(trabajo.SucursalId, ct);
+        var (precio, minimoPorHoja) = SoloLoQueSalio(trabajo, costos);
+        trabajo.CobrarSoloLoQueSalio(precio ?? 0);
+        // La nota del mínimo por hoja, con las hojas que salieron (segunda revisión del #283).
+        if (precio is not null)
+            trabajo.Nota = ConNotaDelMinimo(trabajo.Nota, minimoPorHoja, costos);
         await db.SaveChangesAsync(ct);
         return trabajo;
     }
@@ -239,20 +242,34 @@ public sealed class RegistroImpresiones(DbContext db, IPosParaImpresiones pos)
     /// Precio de solo lo que salió: el costo ya ajustado a las caras que contó la impresora, con el margen del trabajo,
     /// redondeo y cobro mínimo; nunca más que el trabajo completo. Vacío si no aplica (salió completo o nada).
     /// </summary>
-    public static long? PrecioSoloLoQueSalio(TrabajoImpresion t, CostSettings cfg)
+    public static long? PrecioSoloLoQueSalio(TrabajoImpresion t, CostSettings cfg) => SoloLoQueSalio(t, cfg).Precio;
+
+    /// <summary>
+    /// <see cref="PrecioSoloLoQueSalio"/> con todos los pisos (el del tramo, el cobro mínimo y el mínimo de hojas con las hojas que salieron:
+    /// en dúplex, dos caras por hoja), y las hojas si lo que se cobra es el mínimo por hoja.
+    /// </summary>
+    private static (long? Precio, int? MinimoPorHoja) SoloLoQueSalio(TrabajoImpresion t, CostSettings cfg)
     {
         if (!t.FaltaronCaras || t.CarasContadas is not ({ } contadas and > 0) || t.PrecioCompletoCentavos is not null || t.CostoCentavos <= 0
             || t.PrecioCambiado)
-            return null;
-        var precio = CostCalculator.PriceFor(t.CostoCentavos / 100m, t.MargenPorcentaje, cfg.RoundTo, t.CostoPapelCentavos / 100m,
+            return (null, null);
+        var hojas = t.Duplex ? (contadas + 1) / 2 : contadas;
+        var conPisos = CostCalculator.PriceWithFloors(t.CostoCentavos / 100m, t.CostoPapelCentavos / 100m, contadas, hojas, t.MargenPorcentaje, cfg,
             cfg.PaperOfJob(t.Tamano, t.TipoPapel)?.MarginPercent ?? cfg.PaperMarginPercent);
-        // Nunca baja (2026-11-30): el cobro mínimo vale para todo trabajo.
-        if (precio < cfg.MinimumPrice)
-            precio = cfg.MinimumPrice;
-        // El mínimo de hojas (2026-11-30), con las hojas que salieron: en dúplex, dos caras por hoja.
-        precio = Math.Max(precio, cfg.MinimumForSheets(t.Duplex ? (contadas + 1) / 2 : contadas));
-        return Math.Min(Centavos(precio), t.PrecioCentavos);
+        var precio = Centavos(conPisos.Price);
+        return precio < t.PrecioCentavos ? (precio, conPisos.MinimumPerSheet ? hojas : null) : (t.PrecioCentavos, null);
     }
+
+    /// <summary>La nota con «Mínimo por hoja: N × $X.» puesta (con <paramref name="hojas"/>) o quitada (sin ellas).</summary>
+    public static string? ConNotaDelMinimo(string? nota, int? hojas, CostSettings cfg)
+    {
+        var sin = string.IsNullOrWhiteSpace(nota) ? null
+            : System.Text.RegularExpressions.Regex.Replace(nota, @"\s*Mínimo por hoja: \d+ × \$[\d,.]+\.", "").Trim() is { Length: > 0 } queda ? queda : null;
+        return hojas is { } h ? Juntar(sin, MinimoPorHoja(h, cfg)) : sin;
+    }
+
+    private static string MinimoPorHoja(int hojas, CostSettings cfg) =>
+        $"Mínimo por hoja: {hojas} × ${cfg.MinimumPrice.ToString("#,##0.00", System.Globalization.CultureInfo.InvariantCulture)}.";
 
     // ── El papel de una impresión (2026-11-29) ───────────────────────────────
 
@@ -299,8 +316,9 @@ public sealed class RegistroImpresiones(DbContext db, IPosParaImpresiones pos)
         var costos = await CostosDelTrabajoAsync(trabajo, ct);
 
         var hojas = Math.Max(1, trabajo.Hojas > 0 ? trabajo.Hojas : trabajo.Caras);
-        var (costoPapel, costo, precio) = ConPapel(trabajo.CostoTintaCentavos, trabajo.CostoOtrosCentavos, hojas, trabajo.Caras, trabajo.MargenPorcentaje,
-            papel, costos);
+        var (costoPapel, costo, precio, minimoPorHoja) = ConPapel(trabajo.CostoTintaCentavos, trabajo.CostoOtrosCentavos, hojas, trabajo.Caras,
+            trabajo.MargenPorcentaje, papel, costos);
+        trabajo.Nota = ConNotaDelMinimo(trabajo.Nota, minimoPorHoja ? hojas : null, costos);
 
         var antes = trabajo.PapelProducto ?? $"{trabajo.Tamano} · {trabajo.TipoPapel}";
         (trabajo.PapelVarianteId, trabajo.PapelProducto) = (papel.VarianteId, papel.Nombre);
@@ -348,11 +366,11 @@ public sealed class RegistroImpresiones(DbContext db, IPosParaImpresiones pos)
         var hojas = Math.Max(1, trabajo.Hojas > 0 ? trabajo.Hojas : trabajo.Caras);
         var costoPapel = Centavos(hojas * porHoja);
         var costo = trabajo.CostoTintaCentavos + trabajo.CostoOtrosCentavos + costoPapel;
-        var precio = CostCalculator.PriceFor(costo / 100m, trabajo.MargenPorcentaje, costos.RoundTo, costoPapel / 100m, costos.PaperMarginFor(tamano, grupo));
-        // Nunca baja (2026-11-30): el cobro mínimo vale para todo trabajo; y el mínimo de hojas, con sus hojas.
-        if (precio < costos.MinimumPrice)
-            precio = costos.MinimumPrice;
-        precio = Math.Max(precio, costos.MinimumForSheets(hojas));
+        // Con todos los pisos: el del tramo, el cobro mínimo y el mínimo de hojas (segunda revisión del #283).
+        var conPisos = CostCalculator.PriceWithFloors(costo / 100m, costoPapel / 100m, trabajo.Caras, hojas, trabajo.MargenPorcentaje, costos,
+            costos.PaperMarginFor(tamano, grupo));
+        var precio = conPisos.Price;
+        trabajo.Nota = ConNotaDelMinimo(trabajo.Nota, conPisos.MinimumPerSheet ? hojas : null, costos);
         (trabajo.PapelVarianteId, trabajo.PapelProducto, trabajo.PapelPrecioHojaCentavos, trabajo.PapelCostoHojaCentavos) = (null, null, null, null);
         (trabajo.CostoPapelCentavos, trabajo.CostoCentavos, trabajo.PrecioCentavos) = (costoPapel, costo, Centavos(precio));
         // La nota del cambio ya no aplica.
@@ -399,7 +417,7 @@ public sealed class RegistroImpresiones(DbContext db, IPosParaImpresiones pos)
     /// no se sabe), con el margen del papel que lleva de su costo a su precio de menudeo, y el mínimo. Lo usan P en F2 y las tarjetas del
     /// contador y de copias al rehacerse (<see cref="TarjetasDelContador"/>).
     /// </summary>
-    public static (long CostoPapel, long Costo, long Precio) ConPapel(long tinta, long otros, int hojas, int caras, decimal margen,
+    public static (long CostoPapel, long Costo, long Precio, bool MinimoPorHoja) ConPapel(long tinta, long otros, int hojas, int caras, decimal margen,
         PapelDelInventario papel, CostSettings costos)
     {
         var costoHoja = papel.CostoHojaCentavos is { } c and > 0 ? c : papel.PrecioHojaCentavos;
@@ -407,12 +425,9 @@ public sealed class RegistroImpresiones(DbContext db, IPosParaImpresiones pos)
         // Lo que se cobra de papel es su precio de menudeo: el margen del papel es el que lleva de su costo a ese precio.
         var margenPapel = (decimal)papel.PrecioHojaCentavos / costoHoja * 100m - 100m;
         var costo = tinta + otros + costoPapel;
-        var precio = CostCalculator.PriceFor(costo / 100m, margen, costos.RoundTo, costoPapel / 100m, margenPapel);
-        // Nunca baja (2026-11-30): el cobro mínimo vale para todo trabajo; y el mínimo de hojas, con sus hojas.
-        if (precio < costos.MinimumPrice)
-            precio = costos.MinimumPrice;
-        precio = Math.Max(precio, costos.MinimumForSheets(hojas));
-        return (costoPapel, costo, Centavos(precio));
+        // Con todos los pisos: el del tramo, el cobro mínimo y el mínimo de hojas (segunda revisión del #283).
+        var conPisos = CostCalculator.PriceWithFloors(costo / 100m, costoPapel / 100m, caras, hojas, margen, costos, margenPapel);
+        return (costoPapel, costo, Centavos(conPisos.Price), conPisos.MinimumPerSheet);
     }
 
     // ── Cotizar y copias ─────────────────────────────────────────────────────

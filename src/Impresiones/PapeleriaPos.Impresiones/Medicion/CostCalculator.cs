@@ -178,43 +178,70 @@ public static class CostCalculator
         // Nunca baja (el dueño, 2026-11-30): por tramos (del costo del trabajo o de cada hoja), al pasar a un tramo con menos margen, por lo
         // menos lo que cobra el trabajo más grande del tramo de antes, con más páginas o con más tinta (24 págs $196 y 25 págs $184).
         if (cfg.Scaling is ScalingMode.ByJobCost or ScalingMode.BySheetCost)
-            price = Math.Max(price, TierFloor(result, cfg, sides));
+            price = Math.Max(price, TierFloor(result.Total, result.PaperCost, result.PaperMarginPercent, sides, cfg));
         return Finish(result, cfg, margin, tier, price);
     }
 
     /// <summary>
     /// Lo que cobra el trabajo más grande de cada tramo de antes: su costo es el inicio del tramo siguiente (por el costo de cada hoja, ese
-    /// inicio por sus caras), con la misma parte de papel. Así un trabajo que cruza a un tramo con menos margen, con más páginas o con más
-    /// tinta, nunca cuesta menos que uno más chico: se queda en lo más alto del tramo de antes hasta que el nuevo lo alcanza.
+    /// inicio por sus caras). Así un trabajo que cruza a un tramo con menos margen, con más páginas o con más tinta, nunca cuesta menos que uno
+    /// más chico: se queda en lo más alto del tramo de antes hasta que el nuevo lo alcanza. Del papel, lo más alto que pudo cobrar ese trabajo:
+    /// con un margen de papel mayor que el del tramo, todo su papel (hasta ese costo); si no, nada. Escalarlo al trabajo (como antes) hacía que
+    /// el piso bajara con más tinta cuando el papel tiene margen propio (segunda revisión del #283: 67 % de tinta $7 y 68 % $6).
     /// </summary>
-    static decimal TierFloor(CostBreakdown result, CostSettings cfg, int sides)
+    static decimal TierFloor(decimal total, decimal paperCost, decimal? paperMarginPercent, int sides, CostSettings cfg)
     {
         var (tiers, perSide) = cfg.Scaling == ScalingMode.BySheetCost ? (cfg.SheetCostTiers, Math.Max(1, sides)) : (cfg.JobCostTiers, 1);
-        if (result.Total <= 0 || tiers is not { Count: > 1 })
+        if (total <= 0 || tiers is not { Count: > 1 })
             return 0;
         var ordered = tiers.OrderBy(t => t.From).ToList();
         decimal floor = 0;
-        for (int j = 1; j < ordered.Count && ordered[j].From * perSide <= result.Total; j++)
+        for (int j = 1; j < ordered.Count && ordered[j].From * perSide <= total; j++)
         {
             decimal cost = ordered[j].From * perSide;
             if (cost <= 0) continue;
-            decimal paper = result.PaperCost * cost / result.Total;
-            floor = Math.Max(floor, PriceFor(cost, ordered[j - 1].Margin, cfg.RoundTo, paper, result.PaperMarginPercent));
+            decimal before = ordered[j - 1].Margin;
+            decimal paper = paperMarginPercent is { } pm && pm > before ? Math.Min(Math.Max(0, paperCost), cost) : 0;
+            floor = Math.Max(floor, PriceFor(cost, before, cfg.RoundTo, paper, paperMarginPercent));
         }
         return floor;
+    }
+
+    /// <summary>El precio con sus pisos: si salió del cobro mínimo y si del mínimo de hojas.</summary>
+    public sealed record FlooredPrice(decimal Price, bool MinimumApplied, bool MinimumPerSheet);
+
+    /// <summary>
+    /// El precio de un costo ya calculado con todos los pisos (segunda revisión del #283): el del tramo («nunca baja»), el cobro mínimo y el
+    /// mínimo de hojas. Para lo que se recalcula sin el análisis de las páginas: P con un papel del inventario, volver al papel de la
+    /// Configuración, las tarjetas del contador con papel elegido y «solo lo que salió».
+    /// </summary>
+    public static FlooredPrice PriceWithFloors(decimal total, decimal paperCost, int sides, int sheets, decimal margin, CostSettings cfg,
+        decimal? paperMarginPercent)
+    {
+        decimal price = PriceFor(total, margin, cfg.RoundTo, paperCost, paperMarginPercent);
+        if (cfg.Scaling is ScalingMode.ByJobCost or ScalingMode.BySheetCost)
+            price = Math.Max(price, TierFloor(total, paperCost, paperMarginPercent, sides, cfg));
+        var (floored, minimum, perSheet) = Floors(total, sheets, price, cfg);
+        return new FlooredPrice(floored, minimum, perSheet);
+    }
+
+    /// <summary>El cobro mínimo (para todo trabajo: nunca baja) y el mínimo de hojas.</summary>
+    static (decimal Price, bool Minimum, bool PerSheet) Floors(decimal total, int sheets, decimal price, CostSettings cfg)
+    {
+        bool minimum = total > 0 && price < cfg.MinimumPrice;
+        if (minimum) price = cfg.MinimumPrice;
+        bool perSheet = total > 0 && cfg.MinimumForSheets(sheets) is > 0 and var porHojas && price < porHojas;
+        if (perSheet)
+            (price, minimum) = (cfg.MinimumForSheets(sheets), true);
+        return (price, minimum, perSheet);
     }
 
     static CostBreakdown Finish(CostBreakdown result, CostSettings cfg, decimal margin, string? tier, decimal price)
     {
         // Nunca baja (el dueño, 2026-11-30): con «solo a lo de una cara», 1 página costaba $2 y 2 páginas $1. Un trabajo de más caras no
-        // cuesta menos que el de una: el cobro mínimo vale para todos (el ajuste ya no cambia el piso).
-        bool minimumApplies = true;
-        bool minimum = minimumApplies && result.Total > 0 && price < cfg.MinimumPrice;
-        if (minimum) price = cfg.MinimumPrice;
-        // Menos hojas que el mínimo de hojas: por lo menos el cobro mínimo por cada una (2026-11-30).
-        bool perSheet = result.Total > 0 && cfg.MinimumForSheets(result.Sheets) is > 0 and var porHojas && price < porHojas;
-        if (perSheet)
-            (price, minimum) = (cfg.MinimumForSheets(result.Sheets), true);
+        // cuesta menos que el de una: el cobro mínimo vale para todos (el ajuste ya no cambia el piso). Y el mínimo de hojas.
+        bool minimum, perSheet;
+        (price, minimum, perSheet) = Floors(result.Total, result.Sheets, price, cfg);
         return result with
         {
             MarginPercent = margin,
