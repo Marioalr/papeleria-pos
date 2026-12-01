@@ -1,0 +1,113 @@
+using Microsoft.EntityFrameworkCore;
+using PapeleriaPos.Datos;
+using PapeleriaPos.Impresiones;
+using PapeleriaPos.Nucleo.Control;
+
+namespace PapeleriaPos.Pruebas.Datos;
+
+/// <summary>
+/// El nombre del documento no queda en la bitácora ni en las autorizaciones (revisión del PR #286, puntos 4 y 5): lo que guardó una
+/// versión de antes se limpia una vez, y lo que manda una caja de antes se limpia al llegar. El cambio de precio de un producto, con
+/// el mismo formato, no se toca.
+/// </summary>
+public sealed class SinNombreDeDocumentoTests : IAsyncLifetime
+{
+    private BaseEnMemoria _base = null!;
+    private readonly Guid _matriz = Guid.NewGuid();
+    private readonly Guid _otra = Guid.NewGuid();
+
+    public async Task InitializeAsync()
+    {
+        _base = await BaseEnMemoria.CrearAsync();
+        await using var db = _base.Contexto();
+        await db.Database.ExecuteSqlRawAsync("PRAGMA foreign_keys = OFF");
+    }
+
+    public async Task DisposeAsync() => await _base.DisposeAsync();
+
+    private TrabajoImpresion Trabajo(string documento, Guid? sucursal = null) => new()
+    {
+        SucursalId = sucursal ?? _matriz, CajaId = Guid.NewGuid(), Pc = "CAJA1", Cola = "Cola", Documento = documento,
+        ImpresoUtc = new DateTime(2026, 11, 30, 18, 0, 0, DateTimeKind.Utc), Tamano = "Carta", TipoPapel = "Bond", Calidad = "Normal", DetalleJson = "{}",
+    };
+
+    private Bitacora Renglon(string detalle, Guid? ventaId = null, AccionControlada accion = AccionControlada.CambiarPrecio) => new()
+    {
+        SucursalId = _matriz, Accion = accion, Detalle = detalle, VentaId = ventaId, FechaUtc = DateTime.UtcNow,
+    };
+
+    [Fact]
+    public async Task Lo_que_guardo_una_version_de_antes_se_limpia_una_vez_y_lo_de_un_producto_no()
+    {
+        var tesis = Trabajo("Tesis.pdf");
+        var dosVeces = new[] { Trabajo("Recibo CFE.pdf"), Trabajo("Recibo CFE.pdf") };
+        var deOtra = Trabajo("Pluma azul", _otra);
+        await using (var db = _base.Contexto())
+        {
+            db.AddRange([tesis, .. dosVeces, deOtra]);
+            await db.SaveChangesAsync();
+            db.Bitacora.AddRange(
+                Renglon("Precio de «Tesis.pdf»: $10.00 → $8.00. Motivo: cliente frecuente"),
+                Renglon("Autorización negada: Precio de «Tesis.pdf»: $10.00 → $8.00"),
+                Renglon("Precio de 2 impresiones («Recibo CFE.pdf» y 1 más): $20.00 → $15.00"),
+                // Un producto: con su venta, o de un nombre que en esta sucursal no es un documento.
+                Renglon("Precio de «Tesis.pdf»: $10.00 → $8.00", ventaId: Guid.NewGuid()),
+                Renglon("Precio de «Pluma azul»: $12.00 → $10.00"),
+                Renglon("Descuento de «Tesis.pdf»", accion: AccionControlada.Descuento));
+            db.Autorizaciones.Add(new Autorizacion
+            {
+                Accion = AccionControlada.CambiarPrecio, SucursalId = _matriz, Detalle = "Precio de «Tesis.pdf»: $10.00 → $8.00",
+                CreadaUtc = DateTime.UtcNow, VenceUtc = DateTime.UtcNow,
+            });
+            await db.SaveChangesAsync();
+            // Como una base que viene de una versión de antes: la limpieza no ha corrido (la base nueva ya la trae hecha).
+            await db.Secuencias.Where(s => s.Nombre == "limpieza:documento-en-textos").ExecuteDeleteAsync();
+        }
+
+        await using (var db = _base.Contexto())
+        {
+            Assert.Equal(4, await SinNombreDeDocumento.LimpiarLoGuardadoAsync(db));
+            Assert.Equal(0, await SinNombreDeDocumento.LimpiarLoGuardadoAsync(db));
+        }
+
+        await using (var db = _base.Contexto())
+        {
+            var n = tesis.NumeroDelDia;
+            Assert.NotNull(n);
+            Assert.Equal(
+            [
+                $"Autorización negada: Precio de «Impresión {n}»: $10.00 → $8.00",
+                "Descuento de «Tesis.pdf»",
+                "Precio de 2 impresiones (una impresión y 1 más): $20.00 → $15.00",
+                $"Precio de «Impresión {n}»: $10.00 → $8.00. Motivo: cliente frecuente",
+                "Precio de «Pluma azul»: $12.00 → $10.00",
+                "Precio de «Tesis.pdf»: $10.00 → $8.00",
+            ], (await db.Bitacora.Select(b => b.Detalle).ToListAsync()).Order(StringComparer.Ordinal));
+            Assert.Equal($"Precio de «Impresión {n}»: $10.00 → $8.00", await db.Autorizaciones.Select(a => a.Detalle).SingleAsync());
+        }
+    }
+
+    /// <summary>Una caja de antes manda el detalle con el nombre: la autorización negada se guarda ya sin él.</summary>
+    [Fact]
+    public async Task Lo_que_manda_una_caja_de_antes_se_guarda_sin_el_nombre()
+    {
+        var tesis = Trabajo("Tesis.pdf");
+        await using (var db = _base.Contexto())
+        {
+            db.Add(tesis);
+            await db.SaveChangesAsync();
+        }
+
+        await using (var db = _base.Contexto())
+            await Assert.ThrowsAsync<InvalidOperationException>(() => new ServicioControl(db).AutorizarAsync(AccionControlada.CambiarPrecio, _matriz, null,
+                Guid.NewGuid(), "nadie", "0000", 200, "Precio de «Tesis.pdf»: $10.00 → $8.00"));
+
+        await using (var db = _base.Contexto())
+        {
+            Assert.Equal($"Autorización negada: Precio de «Impresión {tesis.NumeroDelDia}»: $10.00 → $8.00",
+                await db.Bitacora.Select(b => b.Detalle).SingleAsync());
+            Assert.Equal("Precio de «Pluma azul»: $12.00 → $10.00",
+                await SinNombreDeDocumento.LimpiarAsync(db, _matriz, AccionControlada.CambiarPrecio, "Precio de «Pluma azul»: $12.00 → $10.00"));
+        }
+    }
+}

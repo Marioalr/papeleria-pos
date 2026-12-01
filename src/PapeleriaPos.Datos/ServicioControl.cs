@@ -92,6 +92,8 @@ public sealed class ServicioControl(PosDbContext db)
         AccionControlada accion, Guid sucursalId, Guid? cajaId, Guid solicitanteId, string usuario, string pin, long? monto, string detalle,
         CancellationToken ct = default)
     {
+        // El detalle lo arma la caja, y una de antes todavía nombra el documento: aquí se quita (revisión del PR #286).
+        detalle = await SinNombreDeDocumento.LimpiarAsync(db, sucursalId, accion, detalle, ct);
         var nombre = usuario.Trim().ToLower();
         var (autorizador, resultado) = await VerificarPinAsync(u => u.NombreUsuario == nombre, pin, sucursalId, ct);
         var puede = resultado == ResultadoPin.Correcto && Permisos.PuedeAutorizar(await PermisosAsync(autorizador!.Id, ct), accion, monto);
@@ -171,7 +173,8 @@ public sealed class ServicioControl(PosDbContext db)
             return;
         db.Bitacora.Add(new Bitacora
         {
-            Id = b.Id, SucursalId = b.SucursalId, CajaId = b.CajaId, UsuarioId = b.UsuarioId, Accion = b.Accion, Detalle = b.Detalle,
+            Id = b.Id, SucursalId = b.SucursalId, CajaId = b.CajaId, UsuarioId = b.UsuarioId, Accion = b.Accion,
+            Detalle = await SinNombreDeDocumento.LimpiarAsync(db, b.SucursalId, b.Accion, b.Detalle, ct),
             MontoCentavos = b.MontoCentavos, VentaId = b.VentaId, AutorizoId = b.AutorizoId, Resultado = b.Resultado, FechaUtc = b.FechaUtc,
             EnContingencia = true,
         });
