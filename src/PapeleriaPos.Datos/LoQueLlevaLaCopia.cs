@@ -52,7 +52,7 @@ public static class LoQueLlevaLaCopia
             nameof(ConfiguracionSucursal.EtiquetasAjusteXDecimas), nameof(ConfiguracionSucursal.EtiquetasAjusteYDecimas),
             nameof(ConfiguracionSucursal.SugeridoCoberturaDias), nameof(ConfiguracionSucursal.SugeridoColchonDias),
             nameof(ConfiguracionSucursal.AdministrarMinimos), nameof(ConfiguracionSucursal.MandarConteosAEleventa),
-            nameof(ConfiguracionSucursal.ElPosMandaEnElCatalogo),
+            nameof(ConfiguracionSucursal.ElPosMandaEnElCatalogo), nameof(ConfiguracionSucursal.RastreoDeCopias), nameof(ConfiguracionSucursal.ProductosDeCopias),
         ],
     };
 
