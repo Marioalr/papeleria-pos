@@ -49,6 +49,8 @@ public static class BaseDeDatos
         await NumeroDelDia.NumerarLasQueFaltanAsync(db, ct);
         // Lo que una versión de antes guardó con el nombre del documento, una sola vez y ya con los números (revisión del PR #286).
         await SinNombreDeDocumento.LimpiarLoGuardadoAsync(db, ct);
+        // Y las notas que guardó un agente de antes con el mensaje del error (revisión del #287).
+        await SinNombreDeDocumento.LimpiarLasNotasAsync(db, ct);
         await db.Database.ExecuteSqlRawAsync("PRAGMA journal_mode=WAL;", ct);
         await MigracionPermisos.AplicarAsync(db, ct);
         return await IdentidadDeLaInstalacion.ReponerAsync(db, ct);

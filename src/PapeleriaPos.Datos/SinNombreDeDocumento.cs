@@ -1,6 +1,9 @@
 using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.Extensions.Logging;
 using PapeleriaPos.Impresiones;
+using PapeleriaPos.Impresiones.Datos;
 using PapeleriaPos.Nucleo.Control;
 
 namespace PapeleriaPos.Datos;
@@ -15,12 +18,26 @@ namespace PapeleriaPos.Datos;
 /// limpia una sola vez, al preparar la base.</item>
 /// </list>
 /// Se distingue del cambio de precio de un producto (con el mismo formato, «Precio de «Pluma azul»: …») porque lo entrecomillado es
-/// el documento de una impresión de esa sucursal. En la bitácora, además, el de un producto lleva su venta.
+/// el documento de una impresión de esa sucursal: en lo que manda la caja, de una por cobrar, que es a la que se le cambia el precio
+/// (revisión del #287: una impresión ya cobrada que se llame como un producto no toca la autorización del precio de ese producto). En
+/// la bitácora, además, el de un producto lleva su venta.
+/// <para>
+/// Lo que se escapa, a sabiendas:
+/// <list type="bullet">
+/// <item>Un nombre con « o » (lo entrecomillado ya no es el nombre completo).</item>
+/// <item>En lo que manda la caja, una impresión que ya no está por cobrar cuando llega la autorización (se cobró o se borró en
+/// medio). En lo ya guardado, una impresión borrada.</item>
+/// </list>
+/// Cuando cambia algo, lo dice en el registro (sin el nombre).
+/// </para>
 /// </summary>
 public static partial class SinNombreDeDocumento
 {
     /// <summary>La marca de que lo guardado ya se limpió (en <see cref="Secuencia"/>, que no sube).</summary>
     internal const string Limpiado = "limpieza:documento-en-textos";
+
+    /// <summary>La marca de que las notas de las impresiones ya se limpiaron (<see cref="LimpiarLasNotasAsync"/>).</summary>
+    internal const string NotasLimpiadas = "limpieza:nota-del-agente";
 
     [GeneratedRegex("«([^«»]+)»")]
     private static partial Regex Entrecomillado();
@@ -36,8 +53,15 @@ public static partial class SinNombreDeDocumento
         var nombres = Nombres(detalle);
         if (nombres.Count == 0)
             return detalle;
-        return Reemplazar(detalle, await DocumentosAsync(db, [sucursalId], nombres, ct), sucursalId);
+        var limpio = Reemplazar(detalle, await DocumentosAsync(db, [sucursalId], nombres, soloPorCobrar: true, ct), sucursalId);
+        if (limpio != detalle)
+            Registro(db).LogInformation("Se quitó el nombre de un documento del detalle de {Accion} que mandó una caja de la sucursal {Sucursal}.",
+                accion, sucursalId);
+        return limpio;
     }
+
+    private static ILogger Registro(PosDbContext db) =>
+        db.GetService<ILoggerFactory>().CreateLogger(typeof(SinNombreDeDocumento).FullName!);
 
     /// <summary>
     /// Limpia una sola vez lo que ya estaba guardado: la bitácora (sin venta) y las autorizaciones de un cambio de precio que nombran el
@@ -63,7 +87,8 @@ public static partial class SinNombreDeDocumento
         var nombres = bitacora.Concat(autorizaciones).SelectMany(t => Nombres(t.Detalle)).ToHashSet();
         if (nombres.Count > 0)
         {
-            var documentos = await DocumentosAsync(db, bitacora.Concat(autorizaciones).Select(t => t.SucursalId).Distinct().ToList(), nombres, ct);
+            var documentos = await DocumentosAsync(db, bitacora.Concat(autorizaciones).Select(t => t.SucursalId).Distinct().ToList(), nombres,
+                soloPorCobrar: false, ct);
             foreach (var t in bitacora)
                 if (Reemplazar(t.Detalle, documentos, t.SucursalId) is var limpio && limpio != t.Detalle)
                 {
@@ -81,24 +106,66 @@ public static partial class SinNombreDeDocumento
         await db.SaveChangesAsync(ct);
         if (transaccion is not null)
             await transaccion.CommitAsync(ct);
+        if (cambiados > 0)
+            Registro(db).LogInformation("Se quitó el nombre del documento de {Cambiados} textos de la bitácora y las autorizaciones que guardó una versión de antes.",
+                cambiados);
         return cambiados;
+    }
+
+    /// <summary>
+    /// Limpia una sola vez las notas de las impresiones que guardó un agente de antes con el mensaje de la excepción
+    /// (<see cref="NotaDelAgente"/>, revisión del #287): la tienda tiene el agente de antes, así que ya hay. Como
+    /// <see cref="LimpiarLoGuardadoAsync"/>: con SQL directo y la marca en <see cref="Secuencia"/>, que se vuelve a leer ya dentro de
+    /// la transacción. Devuelve cuántas cambió.
+    /// </summary>
+    public static async Task<int> LimpiarLasNotasAsync(PosDbContext db, CancellationToken ct = default)
+    {
+        if (await db.Secuencias.AnyAsync(s => s.Nombre == NotasLimpiadas, ct))
+            return 0;
+        await using var transaccion = db.Database.CurrentTransaction is null ? await db.Database.BeginTransactionAsync(ct) : null;
+        if (await db.Secuencias.AnyAsync(s => s.Nombre == NotasLimpiadas, ct))
+            return 0;
+        var notas = await db.Set<TrabajoImpresion>().AsNoTracking()
+            .Where(t => t.Nota != null && (EF.Functions.Like(t.Nota, "Página % estimada: %") || EF.Functions.Like(t.Nota, "No se pudo leer el contenido: %")))
+            .Select(t => new { t.Id, t.Nota }).ToListAsync(ct);
+        var cambiadas = 0;
+        foreach (var t in notas)
+            if (NotaDelAgente.SinElMensajeDelError(t.Nota) is var limpia && limpia != t.Nota)
+            {
+                await db.Set<TrabajoImpresion>().Where(x => x.Id == t.Id).ExecuteUpdateAsync(u => u.SetProperty(x => x.Nota, limpia), ct);
+                cambiadas++;
+            }
+        db.Secuencias.Add(new Secuencia { Nombre = NotasLimpiadas, Valor = cambiadas });
+        await db.SaveChangesAsync(ct);
+        if (transaccion is not null)
+            await transaccion.CommitAsync(ct);
+        if (cambiadas > 0)
+            Registro(db).LogInformation("Se quitó el mensaje del error de {Cambiadas} notas de impresiones que guardó un agente de antes.", cambiadas);
+        return cambiadas;
     }
 
     private sealed record Texto(Guid Id, Guid SucursalId, string Detalle);
 
     private static HashSet<string> Nombres(string texto) => Entrecomillado().Matches(texto).Select(m => m.Groups[1].Value).ToHashSet();
 
-    /// <summary>De cada sucursal, sus documentos con esos nombres y los números del día que llevan (vacío si ninguno tiene).</summary>
+    /// <summary>
+    /// De cada sucursal, sus documentos con esos nombres y los números del día que llevan (vacío si ninguno tiene). Solo por cobrar: las
+    /// impresiones a las que se les puede cambiar el precio, sin cotizaciones.
+    /// </summary>
     private static async Task<Dictionary<(Guid Sucursal, string Documento), List<int>>> DocumentosAsync(
-        PosDbContext db, IReadOnlyCollection<Guid> sucursales, IReadOnlyCollection<string> nombres, CancellationToken ct)
+        PosDbContext db, IReadOnlyCollection<Guid> sucursales, IReadOnlyCollection<string> nombres, bool soloPorCobrar, CancellationToken ct)
     {
-        var trabajos = await db.Set<TrabajoImpresion>().AsNoTracking()
+        var documentos = (await db.Set<TrabajoImpresion>().AsNoTracking()
             .Where(t => sucursales.Contains(t.SucursalId) && nombres.Contains(t.Documento))
-            .Select(t => new { t.SucursalId, t.Documento, t.NumeroDelDia }).ToListAsync(ct);
-        var cotizaciones = await db.Set<CotizacionImpresion>().AsNoTracking()
-            .Where(c => sucursales.Contains(c.SucursalId) && nombres.Contains(c.Documento))
-            .Select(c => new { c.SucursalId, c.Documento, NumeroDelDia = (int?)null }).ToListAsync(ct);
-        return trabajos.Concat(cotizaciones).GroupBy(t => (t.SucursalId, t.Documento))
+            .Where(t => !soloPorCobrar || t.Cobro == EstadoCobroImpresion.PorCobrar)
+            .Select(t => new { t.SucursalId, t.Documento, t.NumeroDelDia }).ToListAsync(ct))
+            .Select(t => (t.SucursalId, t.Documento, t.NumeroDelDia)).ToList();
+        if (!soloPorCobrar)
+            documentos.AddRange((await db.Set<CotizacionImpresion>().AsNoTracking()
+                .Where(c => sucursales.Contains(c.SucursalId) && nombres.Contains(c.Documento))
+                .Select(c => new { c.SucursalId, c.Documento }).ToListAsync(ct))
+                .Select(c => (c.SucursalId, c.Documento, (int?)null)));
+        return documentos.GroupBy(t => (t.SucursalId, t.Documento))
             .ToDictionary(g => g.Key, g => g.Where(t => t.NumeroDelDia is not null).Select(t => t.NumeroDelDia!.Value).Distinct().ToList());
     }
 
