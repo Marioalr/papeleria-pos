@@ -195,7 +195,7 @@ Es el único punto que mira hacia el modo servidor, **sin evaluar lo ya hecho pa
   tienda. Revisar que se cumple en los dos repositorios, **también en su historia** (commits viejos, no solo los archivos de
   hoy), en las pruebas, los documentos, los ejemplos y las descripciones de los PR. Lo que se encuentre se reporta con el
   archivo o el commit y de qué tipo es, **sin copiar el dato al informe**, y con la propuesta para quitarlo (del archivo, y de
-  la historia si hace falta). Al menos dos veces llegó a subirse algo así y se corrigió en el momento.
+  la historia si hace falta). Ya pasó más de una vez que algo así llegó a subirse a una rama; no se ha revisado si algo quedó en la historia.
 
 Dónde mirar: `SeguridadCajas.cs`, `LlaveDelServicio.cs`, `ApiCajas.cs`, `IntentosPorAparato.cs`, los scripts de
 `instalacion/`, y en la app, dónde guarda su llave y cómo habla con la caja principal.
