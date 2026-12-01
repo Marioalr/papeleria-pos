@@ -981,10 +981,13 @@ cobrará 2 × las hojas impresas». Se escribe en Configuración › Impresoras,
 
 - Con menos hojas que el mínimo, el precio es **por lo menos** el cobro mínimo por cada hoja impresa (5 hojas en simple, $10; 3 hojas en
   dúplex, $6). Si por la tinta sale más, lo de siempre: nunca baja.
-- **Por decidir con el dueño: el salto en el mínimo de hojas.** Con $2 y 10, 9 hojas cuestan por lo menos $18 y 10 hojas lo de siempre
-  (quizá $6). Las opciones: (1) la regla tal cual, con su salto en N; (2) un tope: nunca más de lo que costaría el mismo trabajo con N
-  hojas (casi anula el mínimo, y el mismo documento sale más caro en dúplex que en simple); (3) sin umbral: el cobro mínimo por hoja
-  siempre. Mientras decide, la regla tal cual.
+- **El salto en N es decisión del dueño** (2026-11-30): «es preferible el salto hacia arriba (la hoja 9 más cara que la 10), debido a los
+  márgenes en ese rango de hojas prácticamente nunca pasará, y con una breve instrucción al cajero se soluciona». Con $2 y 10, 9 hojas
+  cuestan por lo menos $18 y 10 hojas lo de siempre. Lo mismo en dúplex (18 páginas en 9 hojas, más caras que 19 en 10) y en el precio
+  especial con mínimo; y el mismo documento puede salir más caro en dúplex que en simple. No llevan tope: son la misma regla. La regla de
+  «nunca baja» (abajo) no se aplica al mínimo de hojas.
+- **Para el cajero:** con menos hojas que el mínimo se cobra el cobro mínimo por hoja, así que 9 hojas pueden costar más que 10. Si el
+  cliente lo nota, el precio se cambia a mano en F2 con Ctrl+E.
 - Son **hojas**, no caras: en dúplex, dos caras por hoja; con póster, las hojas del póster; con 2 por hoja, las hojas que salen.
 - Va al registrar, al cotizar, en las tarjetas del contador, en el precio especial con mínimo y en «solo lo que salió» (con las hojas que
   salieron, y nunca más que el trabajo completo).
@@ -1002,10 +1005,11 @@ cada modo del margen) encontró dos escalones que ya estaban, y se quitan sin qu
 
 - **El cobro mínimo «solo a lo de una cara»:** 1 página costaba $2 y 2 páginas $1. Ahora el cobro mínimo vale para todo trabajo; con la
   regla, «A lo de una cara» y «A todo» quedan igual (el ajuste se queda en la Configuración hasta que el dueño diga si se quita).
-- **Por tramos del costo del trabajo (el mayoreo):** 24 páginas de mucha tinta costaban $196 y 25 páginas $184, porque al cruzar de
-  tramo baja el margen de todo el trabajo. El tramo se queda, pero el precio no baja de lo que cobra el trabajo más grande del tramo
-  de antes.
+- **Por tramos (del costo del trabajo o de cada hoja):** 24 páginas de mucha tinta costaban $196 y 25 páginas $184, porque al cruzar
+  de tramo baja el margen de todo el trabajo; y con más tinta pasaba igual (el dueño lo vio: «la que tenía un poco más salía más
+  barata»; por el costo de cada hoja, una página de color al 67 % de tinta $6 y al 68 % $5). El tramo se queda, pero el precio se queda
+  en lo más alto del tramo de antes hasta que el nuevo lo alcanza, con más páginas o con más tinta.
 - Lo ya registrado o cobrado no cambia: la regla vale para lo que se calcula de aquí en adelante.
-- `PrecioNuncaBajaTests` lo revisa con cada modo, los dos alcances del mínimo y el precio especial, sin el mínimo de hojas (su salto
-  está por decidir, arriba).
+- `PrecioNuncaBajaTests` lo revisa con cada modo, los dos alcances del mínimo y el precio especial, con más páginas (de 1 a 40) y con
+  más tinta (de 1 % a 100 %), sin el mínimo de hojas (su salto es decisión del dueño, arriba).
 

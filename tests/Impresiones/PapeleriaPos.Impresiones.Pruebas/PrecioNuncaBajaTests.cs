@@ -73,4 +73,36 @@ public sealed class PrecioNuncaBajaTests
         // El tramo se queda: el margen sí baja (lo que cambia es el piso).
         Assert.True(precios[cruce].MarginPercent < precios[cruce - 1].MarginPercent);
     }
+
+    /// <summary>
+    /// Con más tinta tampoco baja (el dueño, 2026-11-30: «dos impresiones casi con la misma tinta y la que tenía un poco más salía más
+    /// barata»): con las mismas páginas, la tinta sube de 1 % a 100 % en pasos chicos, en simple y dúplex, con cada modo del margen.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(Modos))]
+    public void Con_mas_tinta_el_precio_nunca_baja(ScalingMode modo)
+    {
+        var escalones = new List<string>();
+        foreach (var papel in new[] { 0m, 0.20m })
+            foreach (var paginas in new[] { 1, 3, 10, 25, 60 })
+                foreach (var color in new[] { false, true })
+                    foreach (var duplex in new[] { false, true })
+                    {
+                        var cfg = new CostSettings { Scaling = modo };
+                        foreach (var p in cfg.Papers)
+                            p.PackPrice = p.PackSheets * papel;
+                        decimal? antes = null;
+                        double tintaAntes = 0;
+                        for (var t = 0.01; t <= 1.0; t += 0.01)
+                        {
+                            var cobertura = color ? new PageCoverage(t / 3, t / 3, t / 3, t / 4, t, 1, true) : new PageCoverage(0, 0, 0, t, t, 1, false);
+                            var precio = Cotizar(cfg, paginas, cobertura, duplex).Cost.Price;
+                            if (antes is { } a && precio < a)
+                                escalones.Add($"papel ${papel}, {paginas} págs, {(color ? "color" : "B/N")}, {(duplex ? "dúplex" : "simple")}: "
+                                    + $"tinta {tintaAntes:P0} ${a} y {t:P0} ${precio}");
+                            (antes, tintaAntes) = (precio, t);
+                        }
+                    }
+        Assert.True(escalones.Count == 0, $"{escalones.Count} escalones con {modo}:\n" + string.Join("\n", escalones.Take(10)));
+    }
 }

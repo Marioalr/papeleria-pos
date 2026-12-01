@@ -172,26 +172,28 @@ public static class CostCalculator
             return WithCurves(result, analysis, cfg, nup, sidesPerCopy, poster);
         var (margin, tier) = cfg.MarginFor(result.Total, sides);
         decimal price = PriceFor(result.Total, margin, cfg.RoundTo, result.PaperCost, result.PaperMarginPercent);
-        // Nunca baja (el dueño, 2026-11-30): por tramos del costo del trabajo, al pasar a un tramo con menos margen, por lo menos lo que cobra
-        // el trabajo más grande del tramo de antes (24 págs $196 y 25 págs $184).
-        if (cfg.Scaling == ScalingMode.ByJobCost)
-            price = Math.Max(price, TierFloor(result, cfg));
+        // Nunca baja (el dueño, 2026-11-30): por tramos (del costo del trabajo o de cada hoja), al pasar a un tramo con menos margen, por lo
+        // menos lo que cobra el trabajo más grande del tramo de antes, con más páginas o con más tinta (24 págs $196 y 25 págs $184).
+        if (cfg.Scaling is ScalingMode.ByJobCost or ScalingMode.BySheetCost)
+            price = Math.Max(price, TierFloor(result, cfg, sides));
         return Finish(result, cfg, margin, tier, price);
     }
 
     /// <summary>
-    /// Lo que cobra el trabajo más grande de cada tramo de antes (por tramos del costo del trabajo): su costo es el inicio del tramo siguiente,
-    /// con la misma parte de papel. Así un trabajo que cruza a un tramo con menos margen nunca cuesta menos que uno más chico.
+    /// Lo que cobra el trabajo más grande de cada tramo de antes: su costo es el inicio del tramo siguiente (por el costo de cada hoja, ese
+    /// inicio por sus caras), con la misma parte de papel. Así un trabajo que cruza a un tramo con menos margen, con más páginas o con más
+    /// tinta, nunca cuesta menos que uno más chico: se queda en lo más alto del tramo de antes hasta que el nuevo lo alcanza.
     /// </summary>
-    static decimal TierFloor(CostBreakdown result, CostSettings cfg)
+    static decimal TierFloor(CostBreakdown result, CostSettings cfg, int sides)
     {
-        if (result.Total <= 0 || cfg.JobCostTiers is not { Count: > 1 })
+        var (tiers, perSide) = cfg.Scaling == ScalingMode.BySheetCost ? (cfg.SheetCostTiers, Math.Max(1, sides)) : (cfg.JobCostTiers, 1);
+        if (result.Total <= 0 || tiers is not { Count: > 1 })
             return 0;
-        var ordered = cfg.JobCostTiers.OrderBy(t => t.From).ToList();
+        var ordered = tiers.OrderBy(t => t.From).ToList();
         decimal floor = 0;
-        for (int j = 1; j < ordered.Count && ordered[j].From <= result.Total; j++)
+        for (int j = 1; j < ordered.Count && ordered[j].From * perSide <= result.Total; j++)
         {
-            decimal cost = ordered[j].From;
+            decimal cost = ordered[j].From * perSide;
             if (cost <= 0) continue;
             decimal paper = result.PaperCost * cost / result.Total;
             floor = Math.Max(floor, PriceFor(cost, ordered[j - 1].Margin, cfg.RoundTo, paper, result.PaperMarginPercent));

@@ -35,10 +35,7 @@ public sealed class MinimoDeHojasTests : IAsyncLifetime
         CostCalculator.Calculate(new JobAnalysis(new JobSettings { Color = false, Duplex = duplex, Copies = copias, PagesPerSheet = porHoja, PosterSheets = poster },
             Enumerable.Repeat(cobertura, paginas).ToList(), AnalysisLevel.Measured, null, null, TimeSpan.Zero), cfg);
 
-    /// <summary>
-    /// La regla tal cual (el dueño, 2026-11-30): debajo de N hojas, por lo menos $2 por hoja. El salto en N (9 hojas $18, 10 hojas lo de
-    /// siempre) está por decidir con el dueño: estas pruebas no lo fijan.
-    /// </summary>
+    /// <summary>La regla tal cual (el dueño, 2026-11-30): debajo de N hojas, por lo menos $2 por hoja.</summary>
     [Fact]
     public void Con_menos_hojas_cobra_el_minimo_por_cada_hoja()
     {
@@ -69,6 +66,33 @@ public sealed class MinimoDeHojasTests : IAsyncLifetime
             cfg.Scaling = modo;
             Assert.Equal(6m, Calcular(cfg, 3, Casi).Price);
         }
+    }
+
+    /// <summary>
+    /// El salto en N es decisión del dueño (2026-11-30): «es preferible el salto hacia arriba (la hoja 9 más cara que la 10), debido a los
+    /// márgenes en ese rango de hojas prácticamente nunca pasará, y con una breve instrucción al cajero se soluciona». Sin tope: 9 hojas
+    /// cuestan por lo menos $18 y 10 hojas lo de siempre. Lo mismo en dúplex (18 páginas en 9 hojas contra 19 en 10) y con el precio
+    /// especial: son la misma regla, no se les pone tope.
+    /// </summary>
+    [Fact]
+    public void El_salto_en_el_minimo_de_hojas_es_decision_del_dueno()
+    {
+        var cfg = Costos(10);
+        var (nueve, diez) = (Calcular(cfg, 9, Casi), Calcular(cfg, 10, Casi));
+        Assert.Equal((18m, true), (nueve.Price, nueve.MinimumPerSheet));
+        Assert.Equal((Calcular(Costos(0), 10, Casi).Price, false), (diez.Price, diez.MinimumPerSheet));
+        Assert.True(nueve.Price > diez.Price, $"9 hojas ${nueve.Price} y 10 hojas ${diez.Price}.");
+
+        // Dúplex: 18 páginas son 9 hojas ($18); 19 páginas son 10 hojas (lo de siempre).
+        var (dieciocho, diecinueve) = (Calcular(cfg, 18, Casi, duplex: true), Calcular(cfg, 19, Casi, duplex: true));
+        Assert.Equal((9, 18m, 10), (dieciocho.Sheets, dieciocho.Price, diecinueve.Sheets));
+        Assert.True(dieciocho.Price > diecinueve.Price);
+
+        // El precio especial con el mínimo, igual: 9 hojas $18; 10 hojas, su especial.
+        cfg.Special.ApplyMinimum = true;
+        var (especialNueve, especialDiez) = (Cotizar(cfg, 9, Casi).SpecialPrice, Cotizar(cfg, 10, Casi).SpecialPrice);
+        Assert.Equal(18m, especialNueve);
+        Assert.True(especialNueve > especialDiez);
     }
 
     /// <summary>Cotizar da lo mismo que imprimir: el mismo cálculo.</summary>
