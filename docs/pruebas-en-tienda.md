@@ -2125,6 +2125,25 @@ Solo para medir: se siguen cobrando en «Impresiones» ([propuesta](propuestas/s
    `PapeleriaPos.Herramientas.exe importar-historial-control-print --base <base del POS> --carpeta <recopilación>`. Dice cuántos trajo.
    Luego, Reportes › Impresiones por período › Excel: la hoja «Servicios reconocidos» trae lo de Control Print.
 
+## F2 al instante, sus páginas y F12 desde F2 (2026-11-30, PR #282)
+
+Con la cola grande (lo que haya por cobrar), en la caja principal y en la caja 2:
+
+1. **Al instante:** abre F2, ciérralo y vuelve a abrirlo: no sale «Cargando…» (la primera vez después de abrir el POS, sí).
+2. **La miniatura:** con F2 cerrado, imprime algo; espera el chip de arriba y abre F2: la tarjeta nueva trae su miniatura.
+3. **Enter y Esc rápido, desde la caja 2:** abre F2, Enter y enseguida Esc. No debe entrar nada al ticket. Si tarda, debe decir
+   «Confirmando la lista…».
+4. **Sin red:** desconecta la caja 2 y abre F2: sale la lista de antes; Enter dice que no se pudo confirmar y no agrega nada.
+5. **Las páginas:** elige dos o tres con Espacio: el pie suma sus páginas («… · 5 págs»).
+6. **F12 desde F2:** con F2 abierto y algo elegido, escanea un producto, F12 y cobra. Revisa:
+   - que F2 vuelva con lo elegido y el cursor donde estaba;
+   - si al volver se ve el cambio que hay que entregar («Entrega de cambio»).
+7. **F12 y Esc:** F12 desde F2, Esc en el cobro, otro cliente, F2: no sale lo elegido de antes.
+8. **F2 dentro del cobro:** con el cursor en «Pagó con», F2 es vender sin ticket (no abre F2): que eso siga igual.
+9. **Dos cajas, la misma tarjeta:** elígela en las dos y cóbrala en una; en la otra, al cobrar, no se cobra dos veces.
+10. **«La lista cambió» con 100 tarjetas:** imprime algo con F2 cerrado y, al abrir, Enter enseguida: ¿se ve el aviso o queda
+    abajo de la lista?
+
 ## El mínimo de páginas y «nunca baja» (2026-11-30, PR #283)
 
 1. **El mínimo de páginas:** en Configuración › Impresoras, pon 10 en «Mínimo de páginas» (ya no está «A qué se cobra el mínimo»).

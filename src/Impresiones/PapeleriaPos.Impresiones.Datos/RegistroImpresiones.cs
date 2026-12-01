@@ -177,8 +177,8 @@ public sealed class RegistroImpresiones(DbContext db, IPosParaImpresiones pos)
             .Select(t => new TrabajoImpresion
                 {
                     Id = t.Id, SucursalId = t.SucursalId, ImpresoraId = t.ImpresoraId, Tipo = t.Tipo, CajaId = t.CajaId, AtendioId = t.AtendioId, Pc = t.Pc,
-                    Cola = t.Cola, SpoolId = t.SpoolId, Documento = t.Documento, UsuarioWindows = t.UsuarioWindows, ImpresoUtc = t.ImpresoUtc,
-                    EnviadoUtc = t.EnviadoUtc, Estado = t.Estado, Paginas = t.Paginas, Copias = t.Copias, Caras = t.Caras, CarasColor = t.CarasColor,
+                    Cola = t.Cola, SpoolId = t.SpoolId, Documento = t.Documento, NumeroDelDia = t.NumeroDelDia, UsuarioWindows = t.UsuarioWindows,
+                    ImpresoUtc = t.ImpresoUtc, EnviadoUtc = t.EnviadoUtc, Estado = t.Estado, Paginas = t.Paginas, Copias = t.Copias, Caras = t.Caras, CarasColor = t.CarasColor,
                     Hojas = t.Hojas, Color = t.Color, Duplex = t.Duplex, Tamano = t.Tamano, TipoPapel = t.TipoPapel, Calidad = t.Calidad,
                     Medido = t.Medido, Nota = t.Nota, TintaC = t.TintaC, TintaM = t.TintaM, TintaY = t.TintaY, TintaK = t.TintaK,
                     CarasContadas = t.CarasContadas, CostoTintaCentavos = t.CostoTintaCentavos, CostoPapelCentavos = t.CostoPapelCentavos,

@@ -39,6 +39,10 @@ public class CotizacionImpresion
     /// <summary>El nombre del archivo, tal cual se eligió: con él se reconoce al imprimirlo. Nada más del documento.</summary>
     public required string Documento { get; set; }
 
+    /// <summary>«Cotización N» en el central (paso 3b): el consecutivo del día de su <see cref="CreadaUtc"/> en la sucursal.</summary>
+    public int? NumeroDelDia { get; set; }
+
+
     /// <summary>Páginas del documento completo.</summary>
     public int PaginasDocumento { get; set; }
 

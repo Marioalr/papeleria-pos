@@ -271,6 +271,8 @@
                 ? "Control Print no contesta: revisa que la caja principal esté prendida y que Control Print esté abierto."
                 : null;
             _cobradasDosVeces = resumen.CobradasDosVeces is { Count: > 0 } dosVeces ? dosVeces : null;
+            // Que F2 abra con lo de ahora (2026-11-30).
+            _ = Cliente.PonerAlDiaListaDeF2Async(Caja.SucursalId, resumen);
         }
         catch (ErrorCaja)
         {

@@ -36,9 +36,14 @@ public sealed class PrecioDeImpresionesApiTests(ServicioConVariasImpresoras serv
 
         await using (var db = servicio.Base())
         {
-            var registro = await db.Bitacora.AsNoTracking().Where(b => b.Accion == AccionControlada.CambiarPrecio && b.Detalle.Contains("Tesis de prueba.pdf"))
-                .SingleAsync();
-            Assert.Equal($"Precio de «Tesis de prueba.pdf»: {Dinero(calculado)} → {Dinero(calculado + 2000)}", registro.Detalle);
+            // Con su «Impresión N», no con el nombre del documento: la bitácora sube al central y el nombre no (revisión del PR #269).
+            var numero = await db.Set<TrabajoImpresion>().Where(t => t.Id == tesis.Id).Select(t => t.NumeroDelDia).SingleAsync();
+            Assert.NotNull(numero);
+            Assert.Equal(numero, enF2.NumeroDelDia);
+            var registro = await db.Bitacora.AsNoTracking()
+                .Where(b => b.Accion == AccionControlada.CambiarPrecio && b.Detalle.StartsWith($"Precio de «Impresión {numero}»:")).SingleAsync();
+            Assert.Equal($"Precio de «Impresión {numero}»: {Dinero(calculado)} → {Dinero(calculado + 2000)}", registro.Detalle);
+            Assert.DoesNotContain(await db.Bitacora.AsNoTracking().Select(b => b.Detalle).ToListAsync(), d => d.Contains("Tesis de prueba"));
             Assert.Equal((dueno.UsuarioId, ResultadoBitacora.Hecho), (registro.UsuarioId!.Value, registro.Resultado));
         }
 
@@ -78,7 +83,7 @@ public sealed class PrecioDeImpresionesApiTests(ServicioConVariasImpresoras serv
         await using (var db = servicio.Base())
         {
             var registro = await db.Bitacora.AsNoTracking()
-                .Where(b => b.Accion == AccionControlada.CambiarPrecio && b.Detalle.Contains("Una hoja de prueba.pdf")).SingleAsync();
+                .Where(b => b.Accion == AccionControlada.CambiarPrecio && b.Detalle.StartsWith($"Precio de «Impresión {antes.NumeroDelDia}»:")).SingleAsync();
             Assert.Equal(ResultadoBitacora.Autorizado, registro.Resultado);
             Assert.EndsWith("Motivo: papel opalina", registro.Detalle);
         }
@@ -115,7 +120,8 @@ public sealed class PrecioDeImpresionesApiTests(ServicioConVariasImpresoras serv
         Assert.Equal(antes, cambiadas.Sum(t => t.PrecioCambiado!.AntesCentavos));
         await using (var db = servicio.Base())
             Assert.Contains(await db.Bitacora.AsNoTracking().Where(b => b.Accion == AccionControlada.CambiarPrecio).Select(b => b.Detalle).ToListAsync(),
-                d => d.StartsWith("Precio de 2 impresiones («Lote A de prueba.pdf» y 1 más)", StringComparison.Ordinal));
+                d => d.StartsWith("Precio de 2 impresiones («Impresión ", StringComparison.Ordinal) && d.Contains("» y 1 más)", StringComparison.Ordinal)
+                    && !d.Contains("Lote", StringComparison.Ordinal));
 
         // «Impresiones por período»: cada una, con el de antes y quién lo cambió.
         var reporte = await ApiDeImpresoras.Leer<ImpresionesPorPeriodoDto>(

@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -10,7 +11,7 @@ using PapeleriaPos.Servicio;
 namespace PapeleriaPos.Pruebas.Servicio;
 
 /// <summary>
-/// El servidor central, paso 2 (docs/propuestas/central-subida-y-cuadre.md, «Pasos»): con «Modo»: «Central» el servicio arranca vacío,
+/// El servidor central, paso 2 (docs/propuestas/central-subida-y-cuadre.md, «Pasos»): con «PapeleriaPos:Modo»: «Central» el servicio arranca vacío,
 /// sin nada de la tienda, y su carpeta de datos fuera de Windows ya no es /usr/share.
 /// </summary>
 public sealed class ModoCentralTests : IDisposable
@@ -29,7 +30,7 @@ public sealed class ModoCentralTests : IDisposable
 
     private FabricaDePrueba Central() => new(b =>
     {
-        b.UseSetting("Modo", "central");
+        b.UseSetting(ModoCentral.Clave, "central");
         b.UseSetting("Datos:Carpeta", _carpeta);
     });
 
@@ -59,17 +60,148 @@ public sealed class ModoCentralTests : IDisposable
             .Where(t => t.Assembly.GetName().Name?.StartsWith("PapeleriaPos", StringComparison.Ordinal) == true)
             .Select(t => t.FullName);
         Assert.Empty(propios);
-        // Ni la base de una tienda: no se registra, y en la carpeta de datos no queda nada (la crea, vacía, para lo que sigue).
+        // Ni la base de una tienda: no se registra, y en la carpeta de datos no queda nada (la crea, vacía, para lo que sigue), solo para
+        // el usuario del servicio.
         Assert.Null(fabrica.Services.GetService<PosDbContext>());
         Assert.True(Directory.Exists(_carpeta));
         Assert.Empty(Directory.EnumerateFileSystemEntries(_carpeta));
+        if (!OperatingSystem.IsWindows())
+            Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute, File.GetUnixFileMode(_carpeta));
+    }
+
+    [Fact]
+    public async Task Sus_rutas_son_exactamente_las_suyas()
+    {
+        await using var fabrica = Central();
+        _ = fabrica.Server;
+
+        var rutas = fabrica.Services.GetServices<EndpointDataSource>()
+            .SelectMany(d => d.Endpoints)
+            .OfType<RouteEndpoint>()
+            .Select(e => e.RoutePattern.RawText)
+            .Order();
+        Assert.Equal(["/api/central/estado"], rutas);
+    }
+
+    [Theory]
+    [InlineData("Centrl")]
+    [InlineData("central ")]
+    [InlineData("Sucursal")]
+    public async Task Un_modo_mal_escrito_no_arranca(string modo)
+    {
+        var configuracion = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { [ModoCentral.Clave] = modo }).Build();
+        var error = Assert.Throws<InvalidOperationException>(() => ModoCentral.Activo(configuracion));
+        Assert.Contains($"«{modo}»", error.Message, StringComparison.Ordinal);
+
+        // Ni como tienda: el servicio de verdad no arranca, y en su carpeta no crea ninguna base.
+        await using var fabrica = new FabricaDePrueba(b =>
+        {
+            b.UseSetting(ModoCentral.Clave, modo);
+            b.UseSetting("Datos:Carpeta", _carpeta);
+        });
+        var alArrancar = Assert.ThrowsAny<Exception>(() => fabrica.Server);
+        Assert.Contains($"«{ModoCentral.Clave}»", alArrancar.GetBaseException().Message, StringComparison.Ordinal);
+        Assert.False(Directory.Exists(_carpeta) && Directory.EnumerateFiles(_carpeta, "pos.db*").Any());
+    }
+
+    [Theory]
+    [InlineData("http://*:5080")]
+    [InlineData("http://+:5080")]
+    [InlineData("http://0.0.0.0:5080")]
+    [InlineData("http://[::]:5080")]
+    [InlineData("http://localhost:5080;http://*:5081")]
+    // Lo que no es localhost ni una IP, Kestrel lo abre en todas las redes (revisión del PR #276).
+    [InlineData("http://central:5080")]
+    [InlineData("http://0:5080")]
+    [InlineData("http://[0:0:0:0:0:0:0:0]:5080")]
+    [InlineData("http://[::ffff:0.0.0.0]:5080")]
+    [InlineData(";")]
+    public void No_escucha_en_todas_las_redes(string urls)
+    {
+        var error = Assert.Throws<InvalidOperationException>(() => ModoCentral.RevisarUrls(urls));
+        Assert.Contains("«Central:Urls»", error.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(ModoCentral.UrlsPorOmision, ModoCentral.UrlsPorOmision)]
+    [InlineData("http://LOCALHOST:5080", "http://LOCALHOST:5080")]
+    [InlineData("http://100.64.0.10:5080", "http://100.64.0.10:5080")]
+    [InlineData(" http://127.0.0.1:5080 ;; http://[fd00::1]:5080 ", "http://127.0.0.1:5080;http://[fd00::1]:5080")]
+    public void Escucha_en_una_direccion_concreta(string urls, string limpias) => Assert.Equal(limpias, ModoCentral.RevisarUrls(urls));
+
+    [Fact]
+    public async Task Con_Kestrel_Endpoints_no_arranca()
+    {
+        // Kestrel:Endpoints manda sobre UseUrls sin avisar: escucharía donde diga, sin la revisión de Central:Urls.
+        await using var fabrica = new FabricaDePrueba(b =>
+        {
+            b.UseSetting(ModoCentral.Clave, "Central");
+            b.UseSetting("Datos:Carpeta", _carpeta);
+            b.UseSetting("Kestrel:Endpoints:Todo:Url", "http://*:5080");
+        });
+        var error = Assert.ThrowsAny<Exception>(() => fabrica.Server);
+        Assert.Contains("Kestrel:Endpoints", error.GetBaseException().Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void La_carpeta_que_ya_existe_abierta_queda_solo_para_el_usuario()
+    {
+        if (OperatingSystem.IsWindows())
+            return;
+        Directory.CreateDirectory(_carpeta);
+        File.SetUnixFileMode(_carpeta, (UnixFileMode)Convert.ToInt32("755", 8));
+
+        ModoCentral.PrepararCarpeta(_carpeta);
+
+        Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute, File.GetUnixFileMode(_carpeta));
+        Assert.Empty(Directory.EnumerateFileSystemEntries(_carpeta));
+    }
+
+    [Fact]
+    public async Task Con_el_appsettings_de_siempre_no_abre_el_5080_a_toda_la_red()
+    {
+        // appsettings.json trae «Urls»: «http://*:5080» para la tienda; el central no lo toma.
+        Assert.Contains("\"http://*:5080\"", File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "appsettings.json")), StringComparison.Ordinal);
+        await using var fabrica = Central();
+        Assert.Equal(ModoCentral.UrlsPorOmision, fabrica.Services.GetRequiredService<IConfiguration>()[WebHostDefaults.ServerUrlsKey]);
+    }
+
+    [Fact]
+    public void Sin_poder_escribir_en_su_carpeta_no_arranca()
+    {
+        // Solo fuera de Windows y sin ser root (root escribe donde sea).
+        if (OperatingSystem.IsWindows() || Environment.UserName == "root")
+            return;
+        var padre = Path.GetDirectoryName(_carpeta)!;
+        Directory.CreateDirectory(padre);
+        File.SetUnixFileMode(padre, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+        try
+        {
+            var error = Assert.Throws<InvalidOperationException>(() => ModoCentral.PrepararCarpeta(_carpeta));
+            Assert.Contains("0700", error.Message, StringComparison.Ordinal);
+
+            // Y si ya existe pero no se puede escribir en ella, tampoco.
+            File.SetUnixFileMode(padre, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            Directory.CreateDirectory(_carpeta);
+            File.SetUnixFileMode(_carpeta, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+            File.SetUnixFileMode(padre, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+            Assert.Throws<InvalidOperationException>(() => ModoCentral.PrepararCarpeta(Path.Combine(_carpeta, "adentro")));
+        }
+        finally
+        {
+            File.SetUnixFileMode(padre, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            if (Directory.Exists(_carpeta))
+                File.SetUnixFileMode(_carpeta, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
     }
 
     [Fact]
     public async Task Sin_el_modo_arranca_la_tienda_como_siempre()
     {
-        var sinModo = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["Modo"] = "" }).Build();
-        Assert.False(ModoCentral.Activo(sinModo));
+        foreach (var modo in new[] { "", "Tienda", "tienda" })
+            Assert.False(ModoCentral.Activo(new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { [ModoCentral.Clave] = modo }).Build()));
+        // Un «Modo» a secas (una variable de entorno de la máquina que nada tiene que ver) no es el del POS: ni lo prende ni detiene la tienda.
+        Assert.False(ModoCentral.Activo(new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["Modo"] = "Otro" }).Build()));
         Assert.False(ModoCentral.Activo(new ConfigurationBuilder().Build()));
 
         await using var servicio = await ServicioDePrueba.CrearAsync();

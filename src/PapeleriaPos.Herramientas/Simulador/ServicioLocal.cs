@@ -267,6 +267,8 @@ public static class BaseDePrueba
                 origen.Open();
                 destino.Open();
                 origen.BackupDatabase(destino);
+                // La copia no es la tienda: lo pendiente de subir al central y sus disparadores se quedan en la de verdad.
+                BandejaDelCentral.QuitarDeUnaCopia(destino);
             }
             return $"una copia de {Path.GetFullPath(inicial)}";
         }

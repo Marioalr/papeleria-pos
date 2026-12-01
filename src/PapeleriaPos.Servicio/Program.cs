@@ -31,9 +31,15 @@ var builder = WebApplication.CreateBuilder(new WebApplicationOptions
 // toca. Manda sobre appsettings.json; las variables de entorno y la línea de órdenes, sobre ella (la clave de eleventa va solo en
 // una variable de entorno).
 ConfiguracionDeLaPc.Agregar(builder.Configuration, RutasServicio.ConfiguracionDeLaPc(builder.Configuration), args);
-// El servidor central («Modo»: «Central», en la nube): solo lo suyo, sin nada de lo de la tienda que sigue abajo (ModoCentral).
+// El servidor central («PapeleriaPos:Modo»: «Central», en la nube): solo lo suyo, sin nada de lo de la tienda que sigue abajo (ModoCentral). Un modo
+// desconocido no arranca; los verbos de la tienda, en el central, no hacen nada (no arranca el servidor en su lugar).
 if (ModoCentral.Activo(builder.Configuration))
 {
+    if (args is [PinUsuario.Verbo or MudanzaDeLaBase.Verbo, ..])
+    {
+        await Console.Error.WriteLineAsync(ModoCentral.SinVerbosDeLaTienda(args[0]));
+        return 2;
+    }
     await ModoCentral.Armar(builder).RunAsync();
     return 0;
 }
@@ -233,11 +239,17 @@ builder.Services.Insert(0, ServiceDescriptor.Singleton<IHostedService>(proveedor
     var db = alcance.ServiceProvider.GetRequiredService<PosDbContext>();
     await revision.PrepararAsync(db, ct);
     // La bandeja de lo que sube al central (docs/propuestas/central-subida-y-cuadre.md, paso 3): sus disparadores, después de migrar.
-    // Apagada mientras no haya central (Central:Bandeja); apagarla los quita.
-    var (puestos, quitados) = await BandejaDelCentral.AplicarAsync(db, proveedor.GetRequiredService<IConfiguration>().GetValue("Central:Bandeja", false), ct);
-    if (puestos + quitados > 0)
-        proveedor.GetRequiredService<ILogger<PreparacionAlArrancar>>().LogInformation(
-            "Bandeja del central: {Puestos} disparadores puestos y {Quitados} quitados.", puestos, quitados);
+    // Apagada mientras no haya central (Central:Bandeja) y siempre en el modo de prueba, cuya base no es la de la tienda. Apagarla
+    // los quita; si había, se avisa: lo que se escriba mientras no se marca. Antes de regresar una migración a mano, se apaga.
+    var bandeja = proveedor.GetRequiredService<IConfiguration>().GetValue("Central:Bandeja", false) && !prueba.Activo;
+    var (puestos, quitados) = await BandejaDelCentral.AplicarAsync(db, bandeja, ct);
+    var registroDeLaBandeja = proveedor.GetRequiredService<ILogger<PreparacionAlArrancar>>();
+    if (!bandeja && quitados > 0)
+        registroDeLaBandeja.LogWarning(
+            "Bandeja del central apagada: se quitaron sus {Quitados} disparadores. Lo ya marcado se queda; lo que se escriba mientras no se marca.",
+            quitados);
+    else if (puestos + quitados > 0)
+        registroDeLaBandeja.LogInformation("Bandeja del central: {Puestos} disparadores puestos y {Quitados} quitados.", puestos, quitados);
     // La caja de esta PC es la principal: sin letra (los folios sin letra, 2026-11-22). Si no se puede, sigue: sus folios en línea salen
     // sin letra de todos modos; solo lo que cobre sin conexión llevaría la suya.
     try

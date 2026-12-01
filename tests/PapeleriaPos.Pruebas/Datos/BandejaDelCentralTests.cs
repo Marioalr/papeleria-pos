@@ -96,9 +96,19 @@ public partial class BandejaDelCentralTests : IAsyncLifetime
         "LigasProveedor.Clave", // el código o la descripción del proveedor con que se liga un renglón de su factura
         "ServiciosDeImpresion.Clave", // «curp», «recibo-cfe»: qué servicio es
         "Traspasos.Huella", // el SHA-256 del archivo del traspaso, para comparar las dos sucursales
+        // Datos de personas y archivos (segunda revisión del PR #269). El nombre y la nota de cada tabla los decide la lista de
+        // columnas de LoQueSubeAlCentral, que pide clasificar cada columna nueva.
+        "Compras.Documento", // el folio de la factura o la nota del proveedor
+        "ComprasDocumentos.RfcEmisor", "Proveedores.Rfc", "Proveedores.Telefono", // del proveedor, un negocio
+        "ConfiguracionesSucursal.Direccion", "ConfiguracionesSucursal.Telefono", // los de la sucursal, los del ticket
+        "Traspasos.Archivo", // el nombre del archivo del traspaso entre sucursales, que arma el POS
+        "ClientesRegistrados.Telefono", // el del cliente con crédito: el central lo necesita para el crédito entre sucursales (por revisar con el dueño)
+        "Cajas.Equipo", "TrabajosImpresion.Pc", "TrabajosImpresion.UsuarioWindows", "HistorialControlPrint.Pc",
+        "TrabajosControlPrintCobrados.Pc", // de la tienda, no del cliente (dueño, 2026-11-30: suben por ahora)
     ];
 
-    [GeneratedRegex("Pin|Hash|Huella|Llave|Token|Secret|Contrasena|Password|Clave|Miniatura|Imagen", RegexOptions.IgnoreCase)]
+    [GeneratedRegex("Pin|Hash|Huella|Llave|Token|Secret|Contrasena|Password|Clave|Miniatura|Imagen|^Documento$|^Archivo$|Telefono|Correo|Email|Rfc|Direccion|^Pc$|Equipo|UsuarioWindows",
+        RegexOptions.IgnoreCase)]
     private static partial Regex PareceSecreto();
 
     [Fact]
