@@ -394,22 +394,22 @@ public sealed record DiferenciaCurvasDto(
 /// la depreciación, los tipos de papel…) se queda como está.
 /// </summary>
 /// <param name="MargenUnico">El de <see cref="MargenDeImpresiones.Unico"/>, en porcentaje: precio = costo × (1 + margen).</param>
-/// <param name="MinimoATodos">El cobro mínimo vale para todo trabajo; si no, solo para los de una cara.</param>
+/// <param name="MinimoATodos">Sin efecto desde el #283 (el cobro mínimo vale para todo trabajo); ya no está en la Configuración.</param>
 /// <param name="RedondeoA">El precio se redondea hacia arriba a este múltiplo (1: pesos cerrados); 0, al centavo.</param>
 /// <param name="MargenPapel">
 /// El margen propio del papel, en porcentaje (el papel suele llevar menos que la tinta); vacío, el mismo margen que lo demás
 /// (revisión del 2026-10-31: se usaba al calcular, pero no se veía).
 /// </param>
 /// <param name="Curvas">Las curvas del margen (2026-11-08); vacías al pedir un cambio (una caja de antes), se quedan como están.</param>
-/// <param name="MinimoDeHojas">
-/// Con menos hojas, por lo menos el cobro mínimo por cada hoja impresa (2026-11-30); 0, sin él. Vacío al pedir un cambio (una caja de
+/// <param name="MinimoDePaginas">
+/// Con menos páginas (caras impresas), ninguna página debajo del cobro mínimo (2026-11-30; por páginas desde el 2026-12-01); 0, sin él. Vacío al pedir un cambio (una caja de
 /// antes): se queda como está.
 /// </param>
 public sealed record CostosImpresionDto(
     IReadOnlyList<CartuchoCostoDto> Cartuchos, IReadOnlyList<PapelCostoDto> Papeles, decimal CajaMantenimiento, MargenDeImpresiones Margen,
     decimal MargenUnico, IReadOnlyList<TramoMargenDto> TramosPorTrabajo, IReadOnlyList<TramoMargenDto> TramosPorHoja, decimal CobroMinimo,
     bool MinimoATodos, decimal RedondeoA, decimal? MargenPapel = null, CurvasMargenDto? Curvas = null, PapelPorOmisionDto? PapelPorOmision = null,
-    int? MinimoDeHojas = null);
+    int? MinimoDePaginas = null);
 
 /// <summary>
 /// El papel por omisión (2026-11-29): un renglón de los papeles (su tamaño y su grupo). Con él se cobra lo que no dice su papel o trae uno que no

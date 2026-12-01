@@ -7,7 +7,7 @@ namespace PapeleriaPos.Impresiones.Pruebas;
 /// que ya estaban: con el cobro mínimo «solo a lo de una cara», 1 página $2 y 2 páginas $1; y por tramos del costo del trabajo, 24 páginas
 /// de mucha tinta $196 y 25 páginas $184. De 1 a 40 páginas, con poca, media y mucha tinta, en simple y dúplex, con cada modo del margen,
 /// los dos alcances del mínimo, con el papel en $0 y a $0.20, con y sin margen de papel (general y por papel); y el precio especial. Sin el
-/// mínimo de hojas: su salto en N hojas es decisión del dueño («es preferible el salto hacia arriba»).
+/// mínimo de páginas: su salto en N hojas es decisión del dueño («es preferible el salto hacia arriba»).
 /// </summary>
 public sealed class PrecioNuncaBajaTests
 {

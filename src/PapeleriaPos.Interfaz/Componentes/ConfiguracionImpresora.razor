@@ -350,31 +350,22 @@ else
                 <div class="vn-ajuste">
                     <div class="vn-ajuste-txt">
                         <strong>Cobro mínimo</strong>
-                        <small>Si el precio sale menor, se cobra este.</small>
+                        <small>Si el precio sale menor, se cobra este (a todo trabajo).</small>
                         <span class="vn-ajuste-meta">Toda la tienda</span>
                         @AvisoDe(FilaMinimo)
                     </div>
                     <div class="vn-ajuste-ctl">
                         @Campo(FilaMinimo, "minimo", "costo-minimo", "Cobro mínimo", Dinero(c.CobroMinimo), "decimal", antes: "$")
-                        <span class="vn-segmento" role="radiogroup" aria-label="A qué se cobra el mínimo">
-                            @foreach (var (todos, texto) in new[] { (false, "A lo de una cara"), (true, "A todo") })
-                            {
-                                var aTodo = todos;
-                                var elegido = c.MinimoATodos == aTodo;
-                                <button role="radio" aria-checked="@(elegido ? "true" : "false")" class="@(elegido ? "on x" : null)" disabled="@(!costos.PuedeCambiar)"
-                                        @onclick="() => ElegirAsync(x => x with { MinimoATodos = aTodo })">@texto</button>
-                            }
-                        </span>
                     </div>
                 </div>
                 <div class="vn-ajuste">
                     <div class="vn-ajuste-txt">
-                        <strong>Mínimo de hojas</strong>
-                        <small>Con menos hojas, por lo menos el cobro mínimo por cada hoja impresa, aunque lleve poca tinta. 0: sin él.</small>
+                        <strong>Mínimo de páginas</strong>
+                        <small>Con menos páginas (caras impresas, a doble cara o no), ninguna página cuesta menos que el cobro mínimo, aunque lleve poca tinta. 0: sin él.</small>
                         <span class="vn-ajuste-meta">Toda la tienda</span>
-                        @AvisoDe(FilaMinimoDeHojas)
+                        @AvisoDe(FilaMinimoDePaginas)
                     </div>
-                    @Campo(FilaMinimoDeHojas, "hojas", "costo-minimo-hojas", "Mínimo de hojas", Entero(c.MinimoDeHojas ?? 0), "numeric", despues: "hojas")
+                    @Campo(FilaMinimoDePaginas, "paginas", "costo-minimo-paginas", "Mínimo de páginas", Entero(c.MinimoDePaginas ?? 0), "numeric", despues: "páginas")
                 </div>
                 <div class="vn-ajuste">
                     <div class="vn-ajuste-txt">
@@ -746,7 +737,7 @@ else
     }
 
     /// <summary>
-    /// Lo que se elige (el margen, a qué se cobra el mínimo): al momento, en su turno, después de lo escrito en los renglones. Si un renglón
+    /// Lo que se elige (el margen): al momento, en su turno, después de lo escrito en los renglones. Si un renglón
     /// no se pudo guardar, no se cambia nada más hasta corregirlo: un tramo con su porqué no se queda escondido al cambiar el margen.
     /// </summary>
     private async Task ElegirAsync(Func<CostosImpresionDto, CostosImpresionDto> cambio)
@@ -1418,8 +1409,8 @@ else
 
     private Fila FilaMinimo { get; } = new("minimo", (c, escrito) => c with { CobroMinimo = Pesos(escrito["minimo"], "El cobro mínimo") });
 
-    /// <summary>El mínimo de hojas (el dueño, 2026-11-30).</summary>
-    private Fila FilaMinimoDeHojas { get; } = new("minimo-hojas", (c, escrito) => c with { MinimoDeHojas = Entero(escrito["hojas"], "el mínimo de hojas") });
+    /// <summary>El mínimo de páginas (el dueño, 2026-11-30).</summary>
+    private Fila FilaMinimoDePaginas { get; } = new("minimo-paginas", (c, escrito) => c with { MinimoDePaginas = Entero(escrito["paginas"], "el mínimo de páginas") });
 
     private Fila FilaRedondeo { get; } = new("redondeo", (c, escrito) => c with { RedondeoA = Pesos(escrito["redondeo"], "El redondeo") });
 
