@@ -35,12 +35,15 @@ public static class BaseDeDatos
         // (revisión del PR #269). El servicio después los pone o los quita según Central:Bandeja.
         // Quitarlos, migrar y reponerlos no se cancela (revisión del #285): detenerse entre migrar y reponer dejaba la base sin
         // disparadores con la bandeja encendida, y lo que se cambiara después ya no subía, sin que nada lo dijera.
-        var reponer = false;
+        // Sin migraciones pendientes no se llama a MigrateAsync: aun sin nada que hacer toma y suelta su candado
+        // (__EFMigrationsLock), dos escrituras con synchronous=FULL en cada arranque (#289).
         if ((await db.Database.GetPendingMigrationsAsync(CancellationToken.None)).Any())
-            reponer = (await BandejaDelCentral.AplicarAsync(db, encendida: false, CancellationToken.None)).Quitados > 0;
-        await db.Database.MigrateAsync(CancellationToken.None);
-        if (reponer)
-            await BandejaDelCentral.AplicarAsync(db, encendida: true, CancellationToken.None);
+        {
+            var reponer = (await BandejaDelCentral.AplicarAsync(db, encendida: false, CancellationToken.None)).Quitados > 0;
+            await db.Database.MigrateAsync(CancellationToken.None);
+            if (reponer)
+                await BandejaDelCentral.AplicarAsync(db, encendida: true, CancellationToken.None);
+        }
         ct.ThrowIfCancellationRequested();
         await db.Database.ExecuteSqlRawAsync("PRAGMA journal_mode=WAL;", ct);
         await MigracionPermisos.AplicarAsync(db, ct);
