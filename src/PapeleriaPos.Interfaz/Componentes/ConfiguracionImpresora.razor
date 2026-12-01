@@ -320,7 +320,8 @@ else
                     var porTrabajo = m.Margen == MargenDeImpresiones.PorCostoDelTrabajo;
                     var tramos = porTrabajo ? m.TramosPorTrabajo : m.TramosPorHoja;
                     <table class="vn-cfg-tabla vn-costos">
-                        <thead><tr><th>@(porTrabajo ? "Desde un costo del trabajo de" : "Desde un costo por hoja de")</th><th class="num">Margen</th></tr></thead>
+                        <thead><tr><th>@(porTrabajo ? "Desde un costo del trabajo de" : "Desde un costo por hoja de")</th><th class="num">Margen</th>
+                            <th title="Por revisar con el dueño (2026-11-30)">Al cambiar de tramo</th></tr></thead>
                         <tbody>
                             @for (var i = 0; i < tramos.Count; i++)
                             {
@@ -329,6 +330,14 @@ else
                                 <tr @key="fila.Id">
                                     <td>@Campo(fila, "desde", $"costo-tramo-desde-{i}", "Desde", Dinero(tramos[i].Desde), "decimal", antes: "$", puede: PuedeMargenes)</td>
                                     <td class="num">@Campo(fila, "margen", $"costo-tramo-margen-{i}", "Margen del tramo", Porcentaje(tramos[i].Margen), "decimal", despues: "%", puede: PuedeMargenes)</td>
+                                    @if (CambioDeTramo(tramos, i, porTrabajo) is { } cambio)
+                                    {
+                                        <td id="@($"costo-tramo-cambio-{i}")" class="@(cambio.EnRango ? "aviso" : null)">@cambio.Texto</td>
+                                    }
+                                    else
+                                    {
+                                        <td></td>
+                                    }
                                 </tr>
                             }
                         </tbody>
@@ -768,6 +777,26 @@ else
     private static string NombrePapel(PapelCostoDto p) => p.Grupo == "Normal" ? $"{p.Tamano} normal" : $"{p.Tamano} · {p.Grupo}";
 
     private static string Dinero(decimal valor) => valor.ToString("#,##0.00##", Formato.Mexico);
+
+    /// <summary>
+    /// Dónde cae, en pesos, el cambio al tramo <paramref name="i"/> y el trecho parejo que deja la regla de «nunca baja» (2026-11-30; por
+    /// revisar con el dueño: le preocupa un salto entre $15 y $50). Al cruzar a un tramo con menos margen, el precio se queda en lo que cobra
+    /// el más grande del tramo de antes (el costo de este tramo con el margen de antes) hasta que el costo llega a donde el margen nuevo lo
+    /// alcanza. Sin el margen del papel ni el redondeo: es para ubicarlo. Vacío en el primero o si el margen no baja.
+    /// </summary>
+    internal static (string Texto, bool EnRango)? CambioDeTramo(IReadOnlyList<TramoMargenDto> tramos, int i, bool porTrabajo)
+    {
+        var ordenados = tramos.OrderBy(t => t.Desde).ToList();
+        var posicion = ordenados.IndexOf(tramos[i]);
+        if (posicion <= 0 || ordenados[posicion].Desde <= 0 || ordenados[posicion].Margen >= ordenados[posicion - 1].Margen)
+            return null;
+        var (desde, antes, ahora) = (ordenados[posicion].Desde, ordenados[posicion - 1].Margen, ordenados[posicion].Margen);
+        var precio = desde * (1 + antes / 100m);
+        var hasta = desde * (1 + antes / 100m) / (1 + ahora / 100m);
+        var porHoja = porTrabajo ? "" : " por hoja";
+        return ($"Cobra ${Dinero(Math.Round(precio, 2))}{porHoja} parejo hasta un costo de ${Dinero(Math.Round(hasta, 2))}{porHoja}",
+            porTrabajo && precio is >= 15m and <= 50m);
+    }
 
     private static string Entero(int valor) => valor.ToString("#,##0", Formato.Mexico);
 

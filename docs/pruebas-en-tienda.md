@@ -2125,6 +2125,15 @@ Solo para medir: se siguen cobrando en «Impresiones» ([propuesta](propuestas/s
    `PapeleriaPos.Herramientas.exe importar-historial-control-print --base <base del POS> --carpeta <recopilación>`. Dice cuántos trajo.
    Luego, Reportes › Impresiones por período › Excel: la hoja «Servicios reconocidos» trae lo de Control Print.
 
+## El mínimo de hojas y «nunca baja» (2026-11-30, PR #283)
+
+1. **El mínimo de hojas:** en Configuración › Impresoras, pon 10 en «Mínimo de hojas». Imprime 3 hojas de texto: F2 dice «Mínimo por
+   hoja: 3 × $2.00.» y cobra $6. Imprime 9 y 10 hojas: 9 sale más caro que 10 (lo decidió el dueño; el cajero lo arregla con Ctrl+E).
+2. **Nunca baja al cambiar de tramo:** en la tabla de los tramos, la columna «Al cambiar de tramo» dice dónde cae cada cambio en pesos.
+   Imprime dos trabajos casi iguales, uno a cada lado de un cambio de tramo (por ejemplo, el mismo documento con una página más, o con
+   un poco más de tinta): el de más no debe salir más barato.
+3. Revisa si algún cambio de tramo cae entre $15 y $50 (sale marcado): dile al dueño cuál.
+
 ## El ticket limpio y sus ajustes
 
 Preparado el 2026-11-21 ([lo que cambió](fase-1-caja.md#limpio-y-configurable-dueño-2026-11-21)). En la caja 2, con la POS-8360 por
