@@ -34,8 +34,8 @@ public sealed class CostSettings
     public int MinimumSheets { get; set; }
 
     /// <summary>
-    /// Lo mínimo que se cobra por <paramref name="sheets"/> hojas con <see cref="MinimumSheets"/>; 0 si no aplica. Con tope (revisión de
-    /// #283, por revisar con el dueño): nunca más de <paramref name="priceWithMinimumSheets"/>, lo que costaría el mismo trabajo con
+    /// Lo mínimo que se cobra por <paramref name="sheets"/> hojas con <see cref="MinimumSheets"/>; 0 si no aplica. Con tope (el dueño,
+    /// 2026-11-30: imprimir menos nunca cuesta más): nunca más de <paramref name="priceWithMinimumSheets"/>, lo que costaría el mismo trabajo con
     /// <see cref="MinimumSheets"/> hojas, para que imprimir menos nunca cueste más. Sin el tope, con $2 y 10: 9 hojas $18 y 10 hojas $6,
     /// y hasta 32 hojas salían más baratas que 9.
     /// </summary>

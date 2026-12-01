@@ -81,16 +81,18 @@ public static class CostCalculator
     }
 
     /// <summary>
-    /// El mismo trabajo con <see cref="CostSettings.MinimumSheets"/> hojas: sus páginas repetidas, una copia, sin el mínimo de hojas. Su
-    /// precio es el tope del mínimo por hoja.
+    /// El mismo trabajo con <see cref="CostSettings.MinimumSheets"/> hojas: el más chico que llega a ellas con sus páginas repetidas, una
+    /// copia, sin el mínimo de hojas (en dúplex, 19 páginas y no 20 para 10 hojas: si no, 9 hojas costaban más que 10). Su precio es el tope
+    /// del mínimo por hoja.
     /// </summary>
-    static CostBreakdown WithMinimumSheets(JobAnalysis analysis, CostSettings cfg, int sheets)
+    internal static CostBreakdown WithMinimumSheets(JobAnalysis analysis, CostSettings cfg, int sheets)
     {
         var pages = analysis.Pages.Count == 0 ? [] : Enumerable.Range(0, analysis.Pages.Count * Math.Max(1, analysis.Settings.Copies))
             .Select(i => analysis.Pages[i % analysis.Pages.Count]).ToList();
         if (pages.Count == 0)
             return CalculateWithoutMinimumSheets(analysis, cfg);
-        int logical = (int)Math.Ceiling((decimal)pages.Count * cfg.MinimumSheets / sheets);
+        // Desde abajo: la primera cantidad de páginas que llega al mínimo de hojas.
+        int logical = Math.Max(1, pages.Count * (cfg.MinimumSheets - 1) / sheets);
         CostBreakdown scaled;
         do
         {
@@ -98,7 +100,7 @@ public static class CostCalculator
             scaled = CalculateWithoutMinimumSheets(analysis with { Settings = analysis.Settings with { Copies = 1 }, Pages = repeated }, cfg);
             logical++;
         }
-        while (scaled.Sheets < cfg.MinimumSheets && logical < pages.Count * cfg.MinimumSheets * 4);
+        while (scaled.Sheets < cfg.MinimumSheets && logical <= pages.Count * cfg.MinimumSheets * 4);
         return scaled;
     }
 
@@ -203,12 +205,38 @@ public static class CostCalculator
             return WithCurves(result, analysis, cfg, nup, sidesPerCopy, poster);
         var (margin, tier) = cfg.MarginFor(result.Total, sides);
         decimal price = PriceFor(result.Total, margin, cfg.RoundTo, result.PaperCost, result.PaperMarginPercent);
+        // Nunca baja (el dueño, 2026-11-30): por tramos del costo del trabajo, al pasar a un tramo con menos margen, por lo menos lo que cobra
+        // el trabajo más grande del tramo de antes (24 págs $196 y 25 págs $184).
+        if (cfg.Scaling == ScalingMode.ByJobCost)
+            price = Math.Max(price, TierFloor(result, cfg));
         return Finish(result, cfg, margin, tier, price);
+    }
+
+    /// <summary>
+    /// Lo que cobra el trabajo más grande de cada tramo de antes (por tramos del costo del trabajo): su costo es el inicio del tramo siguiente,
+    /// con la misma parte de papel. Así un trabajo que cruza a un tramo con menos margen nunca cuesta menos que uno más chico.
+    /// </summary>
+    static decimal TierFloor(CostBreakdown result, CostSettings cfg)
+    {
+        if (result.Total <= 0 || cfg.JobCostTiers is not { Count: > 1 })
+            return 0;
+        var ordered = cfg.JobCostTiers.OrderBy(t => t.From).ToList();
+        decimal floor = 0;
+        for (int j = 1; j < ordered.Count && ordered[j].From <= result.Total; j++)
+        {
+            decimal cost = ordered[j].From;
+            if (cost <= 0) continue;
+            decimal paper = result.PaperCost * cost / result.Total;
+            floor = Math.Max(floor, PriceFor(cost, ordered[j - 1].Margin, cfg.RoundTo, paper, result.PaperMarginPercent));
+        }
+        return floor;
     }
 
     static CostBreakdown Finish(CostBreakdown result, CostSettings cfg, decimal margin, string? tier, decimal price)
     {
-        bool minimumApplies = cfg.MinimumApplies == MinimumScope.AllJobs || result.Sides == 1;
+        // Nunca baja (el dueño, 2026-11-30): con «solo a lo de una cara», 1 página costaba $2 y 2 páginas $1. Un trabajo de más caras no
+        // cuesta menos que el de una: el cobro mínimo vale para todos (el ajuste ya no cambia el piso).
+        bool minimumApplies = true;
         bool minimum = minimumApplies && result.Total > 0 && price < cfg.MinimumPrice;
         if (minimum) price = cfg.MinimumPrice;
         return result with
@@ -329,15 +357,18 @@ public static class CostCalculator
     /// Precio especial de un trabajo: su costo con el margen especial (y el cobro mínimo si la regla lo pide),
     /// nunca más alto que su precio calculado normal. El papel con margen propio usa el menor de los dos.
     /// </summary>
+    /// <param name="specialWithMinimumSheets">
+    /// El precio especial del mismo trabajo con el mínimo de hojas (el tope de su mínimo por hoja); vacío, el precio calculado.
+    /// </param>
     public static decimal SpecialPrice(decimal cost, decimal paperCost, int sides, decimal calculatedPrice, CostSettings cfg, decimal? paperMarginPercent = null,
-        int sheets = 0)
+        int sheets = 0, decimal? specialWithMinimumSheets = null)
     {
         decimal special = cfg.Special.MarginPercent;
         decimal? paperMargin = (paperMarginPercent ?? cfg.PaperMarginPercent) is { } pm ? Math.Min(pm, special) : null;
         decimal price = PriceFor(cost, special, cfg.RoundTo, paperCost, paperMargin);
-        bool minimumApplies = cfg.MinimumApplies == MinimumScope.AllJobs || sides == 1;
-        if (cfg.Special.ApplyMinimum && minimumApplies && cost > 0 && price < cfg.MinimumPrice) price = cfg.MinimumPrice;
-        if (cfg.Special.ApplyMinimum && cost > 0) price = Math.Max(price, cfg.MinimumForSheets(sheets, calculatedPrice));
+        // Nunca baja (2026-11-30): el cobro mínimo vale para todo trabajo, como en el precio de siempre.
+        if (cfg.Special.ApplyMinimum && cost > 0 && price < cfg.MinimumPrice) price = cfg.MinimumPrice;
+        if (cfg.Special.ApplyMinimum && cost > 0) price = Math.Max(price, cfg.MinimumForSheets(sheets, specialWithMinimumSheets ?? calculatedPrice));
         return Math.Min(price, calculatedPrice);
     }
 

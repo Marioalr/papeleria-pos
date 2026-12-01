@@ -23,6 +23,12 @@ public sealed class MinimoDeHojasTests : IAsyncLifetime
 
     private static readonly PageCoverage Foto = new(0.6, 0.6, 0.6, 0.3, 0.8, 93.5, true);
 
+    private static readonly PageCoverage Media = new(0, 0, 0, 0.10, 0.10, 93.5, false);
+
+    private static QuoteResult Cotizar(CostSettings cfg, int paginas, PageCoverage cobertura, bool duplex) =>
+        QuoteCalculator.Calculate(Enumerable.Repeat(cobertura with { AreaSqIn = 1 }, paginas).ToList(),
+            new QuoteOptions { Color = false, Duplex = duplex }, cfg);
+
     private static CostSettings Costos(int minimoDeHojas) => new() { MinimumPrice = 2m, MinimumSheets = minimoDeHojas, Scaling = ScalingMode.None };
 
     private static CostBreakdown Calcular(CostSettings cfg, int paginas, PageCoverage cobertura, bool duplex = false, int copias = 1) =>
@@ -59,22 +65,56 @@ public sealed class MinimoDeHojasTests : IAsyncLifetime
     }
 
     /// <summary>
-    /// El escalón (revisión de #283): sin tope, 9 hojas costaban $18 y 10 hojas $6. Con el tope, imprimir menos nunca cuesta más: 9 ≤ 10 ≤ 11,
-    /// y lo mismo de 1 a 15, con poca tinta, con el papel a $0.20, por curvas y por tramos.
+    /// El escalón (el dueño, 2026-11-30: «imprimir menos nunca cuesta más»): sin tope, 9 hojas costaban $18 y 10 hojas $6. De 1 a N + 2 hojas
+    /// (y hasta 24 páginas, para el dúplex), el precio no baja al agregar páginas: margen único, por tramos y por curvas, con el papel en $0 y
+    /// a $0.20, poca y media tinta, simple y dúplex. Y el precio especial (al cotizar), igual.
     /// </summary>
     [Fact]
     public void Imprimir_menos_nunca_cuesta_mas()
     {
-        var conCurvas = ConPapel(Costos(10), 0.20m);
-        conCurvas.Scaling = ScalingMode.ByCurves;
-        var porTramos = ConPapel(Costos(10), 0.20m);
-        porTramos.Scaling = ScalingMode.ByJobCost;
-        foreach (var cfg in new[] { Costos(10), ConPapel(Costos(10), 0.20m), conCurvas, porTramos })
+        var configuraciones = new List<(string, CostSettings)>();
+        foreach (var papel in new[] { 0m, 0.20m })
+            foreach (var modo in new[] { ScalingMode.None, ScalingMode.ByJobCost, ScalingMode.ByCurves })
+            {
+                var cfg = ConPapel(Costos(10), papel);
+                cfg.Scaling = modo;
+                configuraciones.Add(($"{modo}, papel ${papel}", cfg));
+            }
+        foreach (var (nombre, cfg) in configuraciones)
+            foreach (var (tinta, cobertura) in new[] { ("poca", Casi), ("media", Media) })
+                foreach (var duplex in new[] { false, true })
+                {
+                    var precios = Enumerable.Range(1, 24).Select(n => Calcular(cfg, n, cobertura, duplex).Price).ToList();
+                    var especiales = Enumerable.Range(1, 24).Select(n => Cotizar(cfg, n, cobertura, duplex).SpecialPrice).ToList();
+                    for (var n = 1; n < precios.Count; n++)
+                    {
+                        Assert.True(precios[n - 1] <= precios[n],
+                            $"{nombre}, {tinta}, {(duplex ? "dúplex" : "simple")}: {n} págs ${precios[n - 1]} y {n + 1} págs ${precios[n]}.");
+                        Assert.True(especiales[n - 1] <= especiales[n],
+                            $"Especial, {nombre}, {tinta}, {(duplex ? "dúplex" : "simple")}: {n} págs ${especiales[n - 1]} y {n + 1} págs ${especiales[n]}.");
+                    }
+                }
+        // Lo que pidió el dueño, con los de fábrica: 9 ≤ 10 ≤ 11 hojas.
+        var simple = Enumerable.Range(9, 3).Select(n => Calcular(Costos(10), n, Casi).Price).ToList();
+        Assert.True(simple[0] <= simple[1] && simple[1] <= simple[2], $"9, 10 y 11 hojas: {string.Join(", ", simple)}.");
+    }
+
+    /// <summary>«Solo lo que salió» (el dueño, 2026-11-30): de un trabajo de 12 hojas, que salgan más nunca cuesta menos, en simple y en dúplex.</summary>
+    [Fact]
+    public void Solo_lo_que_salio_tampoco_baja_al_salir_mas()
+    {
+        foreach (var duplex in new[] { false, true })
         {
-            var precios = Enumerable.Range(1, 15).Select(n => Calcular(cfg, n, Casi).Price).ToList();
-            Assert.True(precios[8] <= precios[9] && precios[9] <= precios[10], $"9, 10 y 11 hojas: {precios[8]}, {precios[9]}, {precios[10]}.");
+            var caras = duplex ? 24 : 12;
+            var precios = Enumerable.Range(1, caras).Select(contadas => RegistroImpresiones.PrecioSoloLoQueSalio(new TrabajoImpresion
+            {
+                Tipo = TipoTrabajoImpresion.Impresion, Documento = "Doce.pdf", Pc = "", Cola = "", Tamano = "Carta", TipoPapel = "Normal",
+                Calidad = "Normal", DetalleJson = "{}", Caras = caras, Paginas = caras, Hojas = 12, Duplex = duplex, CarasContadas = contadas,
+                // Como lo deja la verificación: el costo, a lo que salió; el trabajo completo, $3.50 de costo al 100 % ($7).
+                CostoCentavos = 350 * contadas / caras, MargenPorcentaje = 100, PrecioCentavos = 700,
+            }, Costos(10)) ?? 700).ToList();
             for (var n = 1; n < precios.Count; n++)
-                Assert.True(precios[n - 1] <= precios[n], $"{n} hojas ({precios[n - 1]}) costaban más que {n + 1} ({precios[n]}).");
+                Assert.True(precios[n - 1] <= precios[n], $"{(duplex ? "Dúplex" : "Simple")}: salieron {n} caras ${precios[n - 1]} y {n + 1} caras ${precios[n]}.");
         }
     }
 

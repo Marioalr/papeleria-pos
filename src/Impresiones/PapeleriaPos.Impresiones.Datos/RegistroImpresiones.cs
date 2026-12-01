@@ -237,7 +237,8 @@ public sealed class RegistroImpresiones(DbContext db, IPosParaImpresiones pos)
             return null;
         var precio = CostCalculator.PriceFor(t.CostoCentavos / 100m, t.MargenPorcentaje, cfg.RoundTo, t.CostoPapelCentavos / 100m,
             cfg.PaperOfJob(t.Tamano, t.TipoPapel)?.MarginPercent ?? cfg.PaperMarginPercent);
-        if ((cfg.MinimumApplies == MinimumScope.AllJobs || contadas == 1) && precio < cfg.MinimumPrice)
+        // Nunca baja (2026-11-30): el cobro mínimo vale para todo trabajo.
+        if (precio < cfg.MinimumPrice)
             precio = cfg.MinimumPrice;
         // El mínimo de hojas (2026-11-30), con las hojas que salieron (en dúplex, dos caras por hoja). Su tope: el precio del trabajo completo
         // llevado a ese mínimo de hojas (revisión de #283: sin él, 12 hojas a $7 de las que salieron 9 casi no bajaban).

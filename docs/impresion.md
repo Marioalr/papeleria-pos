@@ -981,9 +981,12 @@ cobrará 2 × las hojas impresas». Se escribe en Configuración › Impresoras,
 
 - Con menos hojas que el mínimo, el precio es **por lo menos** el cobro mínimo por cada hoja impresa. Si por la tinta sale más, lo de
   siempre: nunca baja.
-- **Su tope** (revisión del PR #283, **por revisar con el dueño**): nunca más de lo que costaría el mismo trabajo con el mínimo de hojas
-  (sus páginas repetidas hasta llegar a esas hojas). Sin el tope, con $2 y 10, 9 hojas costaban $18 y 10 hojas $6, y hasta 32 hojas
-  salían más baratas que 9: quien lo notara imprimiría una hoja en blanco de más. Con el tope, imprimir menos nunca cuesta más.
+- **Su tope** (decidido por el dueño el 2026-11-30: imprimir menos nunca cuesta más): nunca más de lo que costaría el mismo trabajo con
+  el mínimo de hojas (el más chico que llega a ellas con sus páginas repetidas: en dúplex, 19 páginas para 10 hojas). Sin el tope, con $2
+  y 10, 9 hojas costaban $18 y 10 hojas $6, y hasta 32 hojas salían más baratas que 9: quien lo notara imprimiría una hoja en blanco de
+  más. El precio especial lleva el suyo: el especial del mismo trabajo con el mínimo de hojas.
+- **Pendiente con el dueño** (barrido del 2026-11-30): con el mínimo, el mismo documento puede salir más caro en dúplex que en simple
+  (5 páginas: $4 en 5 hojas, $6 en 3 hojas), porque el piso es por hoja y el tope del dúplex es su trabajo de 10 hojas.
 - Son **hojas**, no caras: en dúplex, dos caras por hoja; con póster, las hojas del póster. Una hoja en dúplex con «solo a lo de una
   cara» ahora lleva el mínimo (antes, con dos caras, no).
 - Va al registrar, al cotizar, en las tarjetas del contador, en el precio especial con mínimo y en «solo lo que salió» (con las hojas que
@@ -994,3 +997,17 @@ cobrará 2 × las hojas impresas». Se escribe en Configuración › Impresoras,
   cambiar (como el resto de los costos). En la tienda ya no hay Control Print.
 - Pendientes con el dueño: si las tarjetas «Copias o celular» lo llevan, y una nota en F2 y en el ticket («Mínimo por hoja: 3 × $2.00»),
   como la del póster.
+
+## El precio nunca baja al crecer el trabajo
+
+El dueño (2026-11-30): «que pongan la regla de nunca baja». Un barrido (de 1 a 40 páginas, poca, media y mucha tinta, simple y dúplex,
+cada modo del margen) encontró dos escalones que ya estaban, y se quitan sin quitar los tramos:
+
+- **El cobro mínimo «solo a lo de una cara»:** 1 página costaba $2 y 2 páginas $1. Ahora el cobro mínimo vale para todo trabajo; con la
+  regla, «A lo de una cara» y «A todo» quedan igual (el ajuste se queda en la Configuración hasta que el dueño diga si se quita).
+- **Por tramos del costo del trabajo (el mayoreo):** 24 páginas de mucha tinta costaban $196 y 25 páginas $184, porque al cruzar de
+  tramo baja el margen de todo el trabajo. El tramo se queda, pero el precio no baja de lo que cobra el trabajo más grande del tramo
+  de antes.
+- Lo ya registrado o cobrado no cambia: la regla vale para lo que se calcula de aquí en adelante.
+- `PrecioNuncaBajaTests` lo revisa con cada modo, los dos alcances del mínimo, con y sin el mínimo de hojas, y el precio especial.
+
