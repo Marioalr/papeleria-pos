@@ -95,8 +95,9 @@ descuenta su papel del inventario (carta, una hoja por cara). Sin tarjetas, eso 
 ## Los escalones de copias
 
 - **El mayoreo que el dueño pone en el producto** de copias, como cualquier producto con mayoreo del catálogo y como en eleventa.
-- **Pregunta al dueño (el «parejo»).** Con números inventados: si el producto costara $3 por pieza y $2 desde 11, 10 copias costarían
-  $30 y 11 copias $22. El dueño había elegido «parejo» (que se quede en $30 hasta que $2 × copias lo alcance, a las 15), pero eso es una
+- **Pregunta al dueño (el «parejo»).** Con números inventados (no son los de la tienda): si el producto costara $5 por pieza y $4 desde 11,
+  10 copias costarían $50 y 11 copias $44. El dueño había elegido «parejo» (que se quede en $50 hasta que $4 × copias lo pase, a las 13),
+  pero eso es una
   regla propia. Opciones:
   1. **El mayoreo de siempre** (sin regla nueva): como cualquier producto del catálogo con mayoreo, y como lo hace eleventa con ese mismo
      producto.
