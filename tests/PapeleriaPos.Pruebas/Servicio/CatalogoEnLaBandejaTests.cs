@@ -56,9 +56,9 @@ public sealed class CatalogoEnLaBandejaTests
     public async Task Con_la_opcion_y_sin_nada_pendiente_entra_el_catalogo() => Assert.True(await ProductosEnLaBandejaAsync(opcion: true, sinRequisitos: true) > 0);
 
     [Fact]
-    public void De_fabrica_la_opcion_esta_apagada_y_falta_algo_para_encender()
+    public void De_fabrica_la_opcion_esta_apagada_y_con_el_a4_ya_no_falta_nada_para_encender()
     {
         Assert.False(new OpcionesEleventa().CatalogoDesdeElPos);
-        Assert.NotEmpty(RequisitosDelCatalogo.DelCodigo.Faltan);
+        Assert.Empty(RequisitosDelCatalogo.DelCodigo.Faltan);
     }
 }
