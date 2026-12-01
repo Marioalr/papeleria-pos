@@ -11,7 +11,7 @@ using PapeleriaPos.Datos;
 namespace PapeleriaPos.Datos.Migraciones
 {
     [DbContext(typeof(PosDbContext))]
-    [Migration("20261130231904_ProductosAEleventa")]
+    [Migration("20261201035624_ProductosAEleventa")]
     partial class ProductosAEleventa
     {
         /// <inheritdoc />
@@ -48,6 +48,29 @@ namespace PapeleriaPos.Datos.Migraciones
                     b.HasIndex("Version");
 
                     b.ToTable("Borrados", (string)null);
+                });
+
+            modelBuilder.Entity("PapeleriaPos.Datos.PorSubir", b =>
+                {
+                    b.Property<long>("Cambio")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasAnnotation("Sqlite:Autoincrement", true);
+
+                    b.Property<string>("Llave")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Tabla")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Cambio");
+
+                    b.HasIndex("Tabla", "Llave")
+                        .IsUnique();
+
+                    b.ToTable("PorSubir", (string)null);
                 });
 
             modelBuilder.Entity("PapeleriaPos.Datos.Secuencia", b =>

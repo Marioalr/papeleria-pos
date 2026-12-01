@@ -12,7 +12,7 @@ namespace PapeleriaPos.Datos.Migraciones
         protected override void Up(MigrationBuilder migrationBuilder)
         {
             // El catálogo hacia eleventa cuando el POS manda en él (docs/propuestas/central-catalogo-unico.md, paso A3): la variante o el
-            // departamento que un envío de tipo «Producto» o «Departamento» pone al día allá.
+            // departamento que un envío de tipo «Producto» o «Departamento» pone al día allá. Va encima de BandejaDelCentral.
             migrationBuilder.AddColumn<Guid>(
                 name: "DepartamentoId",
                 table: "EnviosAEleventa",
