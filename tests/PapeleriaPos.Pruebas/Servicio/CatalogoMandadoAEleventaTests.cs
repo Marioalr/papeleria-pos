@@ -219,11 +219,16 @@ public sealed class CatalogoMandadoAEleventaTests
 
         await Leer<FichaProductoDto>(await GuardarAsync(c, (await FichaAsync(c, goma)) with { Activo = false }));
         await Leer<FichaProductoDto>(await GuardarAsync(c, (await FichaAsync(c, cinta)) with { Nombre = "Cinta canela" }));
-        var estado = await EnEleventaDespuesAsync(c, () => EnviosAsync(c), x => x.PorAtender.Any(p => p.Estado == EstadoEnvioEleventa.PorRevisar)
-            && x.PorAtender.Any(p => p.Error?.Contains("pantalla") == true));
+        // De la base y por variante: la lista de la bandeja en la API se corta en 100.
+        var (gomaId, cintaId) = (goma.Variantes[0].Id!.Value, cinta.Variantes[0].Id!.Value);
+        var envios = await EnEleventaDespuesAsync(c, async () =>
+        {
+            await using var db = servicio.Base();
+            return await db.EnviosAEleventa.AsNoTracking().Where(x => x.VarianteId == gomaId || x.VarianteId == cintaId).ToListAsync();
+        }, x => x.Any(p => p.VarianteId == cintaId && p.Estado == EstadoEnvioEleventa.PorRevisar)
+            && x.Any(p => p.VarianteId == gomaId && p.Estado == EstadoEnvioEleventa.Pendiente && p.Error?.Contains("pantalla") == true));
 
-        Assert.Contains(estado.PorAtender, p => p.Estado == EstadoEnvioEleventa.Pendiente && p.Error!.Contains("pantalla"));
-        Assert.Contains(estado.PorAtender, p => p.Estado == EstadoEnvioEleventa.PorRevisar && p.Error!.Contains("CINTA-OTRO"));
+        Assert.Contains(envios, p => p.VarianteId == cintaId && p.Estado == EstadoEnvioEleventa.PorRevisar && p.Error!.Contains("CINTA-OTRO"));
         Assert.Equal("Cinta", ((string)(await EnEleventaAsync(e, "CINTA-OTRO"))!["DESCRIPCION"]!).Trim());
         Assert.NotNull(await EnEleventaAsync(e, "GOMA-PANT"));
 

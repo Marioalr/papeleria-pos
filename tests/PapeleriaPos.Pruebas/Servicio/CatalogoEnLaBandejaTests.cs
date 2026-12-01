@@ -21,8 +21,7 @@ public sealed class CatalogoEnLaBandejaTests
         var ajustes = Ajustes().Append(("Eleventa:CatalogoDesdeElPos", opcion ? "true" : "false")).ToArray();
         await using var servicio = await ServicioDePrueba.CrearAsync(s =>
         {
-            if (sinRequisitos)
-                s.AddSingleton(new RequisitosDelCatalogo([]));
+            s.AddSingleton(new RequisitosDelCatalogo(sinRequisitos ? [] : ["Algo por hacer antes de encender"]));
         }, ajustes);
         await using (var db = servicio.Base())
         {
