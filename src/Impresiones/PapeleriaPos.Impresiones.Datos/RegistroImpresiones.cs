@@ -148,7 +148,8 @@ public sealed class RegistroImpresiones(DbContext db, IPosParaImpresiones pos)
         {
             Quality = a.Calidad, MediaType = a.TipoPapel, MediaSizeName = a.Tamano, MediaWidthMm = a.AnchoMm, MediaHeightMm = a.AltoMm,
             Color = a.Color, Duplex = a.Duplex, Copies = a.Copias, PagesPerSheet = a.PaginasPorHoja, FromPrintTicket = a.DelPrintTicket,
-            PosterSheets = Math.Max(1, a.HojasDelPoster),
+            // Solo los que da el driver (revisión del PR #264), como Cotizar.
+            PosterSheets = a.HojasDelPoster is 2 or 4 or 9 or 16 ? a.HojasDelPoster : 1,
         };
         var paginas = paginasMedidas.Select(p => new PageCoverage(p.C, p.M, p.Y, p.K, p.Gris, p.AreaPulg2, p.ConColor)).ToList();
         return new JobAnalysis(ajustes, paginas, medido ? AnalysisLevel.Measured : AnalysisLevel.Estimated, null, nota, TimeSpan.Zero);
