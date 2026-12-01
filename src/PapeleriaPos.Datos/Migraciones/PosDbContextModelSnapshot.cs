@@ -4570,6 +4570,9 @@ namespace PapeleriaPos.Datos.Migraciones
                     b.Property<DateTime>("CreadoUtc")
                         .HasColumnType("TEXT");
 
+                    b.Property<Guid?>("DepartamentoId")
+                        .HasColumnType("TEXT");
+
                     b.Property<Guid?>("DevolucionDeEleventaId")
                         .HasColumnType("TEXT");
 
@@ -4621,6 +4624,9 @@ namespace PapeleriaPos.Datos.Migraciones
                     b.Property<DateTime?>("UltimoIntentoUtc")
                         .HasColumnType("TEXT");
 
+                    b.Property<Guid?>("VarianteId")
+                        .HasColumnType("TEXT");
+
                     b.Property<Guid?>("VentaId")
                         .HasColumnType("TEXT");
 
@@ -4628,6 +4634,8 @@ namespace PapeleriaPos.Datos.Migraciones
 
                     b.HasIndex("ConteoRenglonId")
                         .IsUnique();
+
+                    b.HasIndex("DepartamentoId");
 
                     b.HasIndex("DevolucionDeEleventaId")
                         .IsUnique();
@@ -4642,6 +4650,8 @@ namespace PapeleriaPos.Datos.Migraciones
 
                     b.HasIndex("TurnoId")
                         .IsUnique();
+
+                    b.HasIndex("VarianteId");
 
                     b.HasIndex("VentaId")
                         .IsUnique()
@@ -6301,6 +6311,11 @@ namespace PapeleriaPos.Datos.Migraciones
                         .HasForeignKey("ConteoRenglonId")
                         .OnDelete(DeleteBehavior.Restrict);
 
+                    b.HasOne("PapeleriaPos.Nucleo.Catalogo.Departamento", null)
+                        .WithMany()
+                        .HasForeignKey("DepartamentoId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("PapeleriaPos.Nucleo.Ventas.DevolucionDeEleventa", null)
                         .WithMany()
                         .HasForeignKey("DevolucionDeEleventaId")
@@ -6319,6 +6334,11 @@ namespace PapeleriaPos.Datos.Migraciones
                     b.HasOne("PapeleriaPos.Nucleo.Turnos.Turno", null)
                         .WithMany()
                         .HasForeignKey("TurnoId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("PapeleriaPos.Nucleo.Catalogo.Variante", null)
+                        .WithMany()
+                        .HasForeignKey("VarianteId")
                         .OnDelete(DeleteBehavior.Restrict);
 
                     b.HasOne("PapeleriaPos.Nucleo.Ventas.Venta", null)
