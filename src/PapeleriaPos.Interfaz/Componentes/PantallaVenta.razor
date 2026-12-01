@@ -2246,6 +2246,8 @@
             return;
         }
         var apartado = Actual;
+        // A la espera: F2 ya no vuelve solo al cobrarlo después.
+        _volverAF2 = null;
         NuevoTicket();
         EmpezarNombre(apartado);
         Avisar($"Ticket en espera. Escribe su nombre (hasta {TicketsEnEspera.MaximoNombre} letras) y Enter, o Esc para dejarlo sin nombre; F5 lo retoma.",
@@ -3103,7 +3105,11 @@
             NoSeCobro(error);
         // Se vino de F2 con F12 (2026-11-30): regresa a F2 como estaba, con el cursor en su tarjeta.
         else if (_volverAF2 is { } volver && ReferenceEquals(volver.Ticket, aCobrar) && _ventana == Ventanas.Ninguna && !_seFue)
+        {
+            // Ya es el ticket del siguiente cliente: F2 vuelve en él, como se dejó.
+            _volverAF2 = volver with { Ticket = Actual };
             await Abrir(Ventanas.Impresiones);
+        }
         else
             _enfocar = "#codigo";
     }
@@ -4735,6 +4741,8 @@
                 break;
             case "Escape":
                 _cobrado = null;
+                // Se sale del cobro sin cobrar: F2 ya no vuelve solo (revisión de #282: horas después, al cobrar, salía de pronto).
+                _volverAF2 = null;
                 // Desde el cuadro de captura, caja.js ya lo vació: vaciarlo otra vez desde aquí borraría lo que se
                 // empezó a escribir enseguida.
                 if (texto is not null && !cuadroSinVaciar)
@@ -7793,12 +7801,14 @@
         _ventana = ventana;
         _lineaDeLaVentana = linea;
         _avisoDelPanel = null;
-        // Después de F12 (2026-11-30): F2 como se dejó.
+        // Después de F12 (2026-11-30): F2 como se dejó, solo con el ticket con el que se fue (revisión de #282: con otro cliente salían
+        // elegidas las del anterior).
         if (ventana == Ventanas.Impresiones && _volverAF2 is { } volver)
         {
             _volverAF2 = null;
-            (_f2Vuelve, _impresionesGrande) = (volver.ComoSeDejo, volver.Grande);
-            if (_impresionesDesdeElTicket.Cursor is null)
+            if (ReferenceEquals(volver.Ticket, Actual))
+                (_f2Vuelve, _impresionesGrande) = (volver.ComoSeDejo, volver.Grande);
+            if (ReferenceEquals(volver.Ticket, Actual) && _impresionesDesdeElTicket.Cursor is null)
                 _impresionesDesdeElTicket = (volver.ComoSeDejo.Cursor, null);
         }
         await AvisarTeclasAsync();

@@ -101,4 +101,46 @@ public sealed class F2ConF12Tests(ServicioDePrueba servicio) : IClassFixture<Ser
         Assert.Contains("Marcar como no vendida", texto);
         Assert.Empty(v.Pantalla.Errores);
     }
+    /// <summary>
+    /// 3 (revisión de #282): F12 desde F2 y Esc en el cobro, o el ticket a la espera: F2 ya no vuelve con lo elegido para otro cliente, ni
+    /// sale solo al cobrar ese ticket después.
+    /// </summary>
+    [Theory]
+    [InlineData("Escape")]
+    [InlineData("F6")]
+    public async Task Si_no_se_cobra_ese_ticket_F2_no_vuelve_con_lo_de_antes(string tecla)
+    {
+        var (vieja, _) = await DosImpresionesAsync($"Sin volver {tecla}");
+        await using var v = await VentaConCopia.AbrirAsync(servicio, _baseLocal);
+        var (a, b) = v.DosDeLaCopia();
+        var tarjeta = $"imp-m{vieja.Id:N}";
+
+        await TeclaAsync(v, "F2");
+        await v.Pantalla.EsperarElementoAsync(tarjeta);
+        await v.Pantalla.TeclaAsync(tarjeta, " ");
+        await v.EscanearAsync(a.Codigo!);
+        await CajaConVariasImpresoras.EsperarAsync(async () => (await VentaConCopia.RenglonesAsync(v.Pantalla)).Count == 1, "el producto en el ticket");
+        await TeclaAsync(v, "F12");
+        await TeclaAsync(v, tecla);
+        if (tecla == "Escape")
+        {
+            // Sigue el mismo ticket: se cobra con el botón y F2 no sale solo.
+            await v.Pantalla.OprimirAsync(await v.Pantalla.BotonAsync("Cobrar exacto")).WaitAsync(TimeSpan.FromSeconds(20));
+            await v.Pantalla.EsperarAsync(t => t.Contains("cobrada"), "el cobro");
+            Assert.DoesNotContain((await v.Pantalla.LeerAsync()).Elementos, e => e.Id == "imp-agrandar");
+        }
+        else
+        {
+            // Otro cliente, otro ticket.
+            await v.EscanearAsync(b.Codigo!);
+            await CajaConVariasImpresoras.EsperarAsync(async () => (await VentaConCopia.RenglonesAsync(v.Pantalla)).Count == 1, "el otro ticket");
+        }
+
+        // F2 con su tecla: sin las elegidas de antes.
+        await TeclaAsync(v, "F2");
+        await v.Pantalla.EsperarElementoAsync(tarjeta);
+        Assert.Equal("false", (await v.Pantalla.PorIdAsync(tarjeta)).Atributos["aria-checked"]);
+        Assert.Contains("0 elegidas", await Texto(v));
+        Assert.Empty(v.Pantalla.Errores);
+    }
 }

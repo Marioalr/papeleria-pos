@@ -554,6 +554,10 @@ else
     {
         <p class="imp-ayuda">Las de Control Print que ya estaban en el ticket se quedan en él, con lo último que se leyó.</p>
     }
+    @if (_confirmando)
+    {
+        <p class="imp-ayuda" id="imp-confirmando" role="status">@Confirmando</p>
+    }
     @if (_error is not null)
     {
         <p class="error">@_error</p>
@@ -733,6 +737,8 @@ else
             _masDelModulo = Math.Max(0, ultima.DeLaSucursal - _trabajos.Count);
             _elegidos.IntersectWith(_trabajos.Select(t => t.Id).Concat(EnElTicket));
             Armar();
+            // Las miniaturas que falten (una impresa con F2 cerrado), como al leer la lista (revisión de #282).
+            _ = MiniaturasAsync();
             _ = VigilarAsync(alto);
             _confirmacion = ConfirmarAlAbrirAsync();
             await _confirmacion;
@@ -746,22 +752,38 @@ else
     /// Mientras se confirma la lista con la que abrió F2: al terminar, si sigue igual. Una impresión nueva (la del cliente que está
     /// enfrente) pudo llegar después de guardarla: Enter no debe agregar la de arriba de antes.
     /// </summary>
-    private Task<bool>? _confirmacion;
+    private Task<Confirmacion>? _confirmacion;
 
-    private async Task<bool> ConfirmarAlAbrirAsync()
+    /// <summary>Cómo salió la confirmación de la lista con la que abrió F2.</summary>
+    private enum Confirmacion { Igual, Cambio, SinRed }
+
+    /// <summary>La confirmación no tuvo red: el siguiente Enter vuelve a preguntar antes de agregar.</summary>
+    private bool _reconfirmar;
+
+    /// <summary>Mientras Enter espera la confirmación: lo dice, y un segundo Enter no hace nada.</summary>
+    private bool _confirmando;
+
+    private async Task<Confirmacion> ConfirmarAlAbrirAsync()
     {
         // Primero se dibuja lo que había.
         await Task.Yield();
         var antes = LoQueSeVe();
-        if (!await RevisarAsync() || LoQueSeVe() == antes)
-            return true;
+        switch (await RevisarAsync())
+        {
+            case null:
+                return Confirmacion.SinRed;
+            case false:
+                return Confirmacion.Igual;
+        }
+        if (LoQueSeVe() == antes)
+            return Confirmacion.Igual;
         // Cambió lo que se ve: el cursor vuelve a la primera (o a la de Ctrl+E), como al abrir.
         if (!_grande)
         {
             _yaEnfocada = false;
             StateHasChanged();
         }
-        return false;
+        return Confirmacion.Cambio;
     }
 
     /// <summary>
@@ -777,16 +799,54 @@ else
     /// </summary>
     private async Task<bool> ListaConfirmadaAsync()
     {
+        // La última vez no hubo red: se vuelve a preguntar ahora.
+        if (_reconfirmar)
+            (_reconfirmar, _confirmacion) = (false, ConfirmarAlAbrirAsync());
         if (_confirmacion is not { } confirmacion)
             return true;
-        var igual = await confirmacion;
-        _confirmacion = null;
-        if (!igual)
-            _error = ListaCambio;
-        return igual;
+        // Un segundo Enter mientras se espera: nada (el primero agrega).
+        if (_confirmando)
+            return false;
+        _confirmando = !confirmacion.IsCompleted;
+        Confirmacion como;
+        try
+        {
+            if (_confirmando)
+                StateHasChanged();
+            como = await confirmacion;
+        }
+        finally
+        {
+            _confirmando = false;
+        }
+        // Se cerró F2 mientras tanto (Esc, F12): nada entra al ticket, que ya puede ser el de otro cliente (revisión de #282).
+        if (_alto.IsCancellationRequested)
+            return false;
+        // Otra lectura (CargarAsync) ya la dio por buena mientras se esperaba.
+        if (!ReferenceEquals(_confirmacion, confirmacion))
+            return _confirmacion is null;
+        switch (como)
+        {
+            case Confirmacion.Igual:
+                _confirmacion = null;
+                return true;
+            case Confirmacion.Cambio:
+                _confirmacion = null;
+                _error = ListaCambio;
+                return false;
+            default:
+                // Sin la caja principal no se sabe si sigue igual: no se agrega lo guardado; el siguiente Enter vuelve a preguntar.
+                (_confirmacion, _reconfirmar) = (null, true);
+                _error = SinConfirmar;
+                return false;
+        }
     }
 
     public const string ListaCambio = "La lista cambió al abrir F2: revisa y vuelve a dar Enter.";
+
+    public const string SinConfirmar = "No se pudo confirmar la lista con la caja principal: espera a que vuelva y da Enter otra vez.";
+
+    public const string Confirmando = "Confirmando la lista…";
 
     /// <summary>Lo que se leyó, para la próxima vez que se abra F2.</summary>
     private void Guardar()
@@ -827,6 +887,8 @@ else
             _elegidos.IntersectWith(_trabajos.Select(t => t.Id).Concat(EnElTicket));
             Armar();
             Guardar();
+            // Recién leída: ya está confirmada (revisión de #282: después de un servicio, el papel o el precio, AgregarAsync no agregaba).
+            (_confirmacion, _reconfirmar) = (null, false);
         }
         catch (ErrorCaja ex)
         {
@@ -853,8 +915,8 @@ else
         }
     }
 
-    /// <summary>Si cambió algo, lo vuelve a leer y lo pinta; regresa si cambió.</summary>
-    private async Task<bool> RevisarAsync()
+    /// <summary>Si cambió algo, lo vuelve a leer y lo pinta; regresa si cambió, o vacío si no se pudo preguntar (sin la caja principal).</summary>
+    private async Task<bool?> RevisarAsync()
     {
         if (_trabajos is null || _noVendida is not null || _copias || _ocupado || _delContador is not null || _servicio is not null || _papel is not null
             || _precio is not null)
@@ -885,7 +947,7 @@ else
         catch (ErrorCaja)
         {
             // Sin la caja principal un momento: se queda lo que se ve y se vuelve a preguntar.
-            return false;
+            return null;
         }
     }
 
