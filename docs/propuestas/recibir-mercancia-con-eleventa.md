@@ -27,7 +27,7 @@ Los ajustes, las mermas y los conteos siguen cerrados: es un candado aparte (dec
 
 Lo **visto** es de la observación del dueño en la matriz (2026-11-30, un producto de prueba, ya en
 [migracion-eleventa.md](../migracion-eleventa.md#cómo-da-de-alta-edita-y-elimina-eleventa-un-producto-el-catálogo-único)).
-Lo **deducido** sale de la copia de la matriz del 2026-10-24, de solo lectura (unos 3,700 recibos «Recepción de
+Lo **deducido** sale de la copia de la matriz del 2026-10-24, de solo lectura (todos sus recibos «Recepción de
 inventario»).
 
 | Tabla | Qué queda | De dónde |
@@ -42,21 +42,21 @@ Tres cosas que no estaban escritas y cambian el diseño:
 
 1. **El costo nuevo es el costo promedio, no el de la nota.** En la copia, cuando ya había existencia, `COSTO_DESPUES` es
    `(lo que había × costo de antes + lo recibido × costo capturado) / (lo que había + lo recibido)`; con cero (o nada)
-   antes, es el capturado. Y `PRODUCTOS.PCOSTO` queda en ese promedio: en los 24 productos cuya última recepción movió el
-   promedio, `PCOSTO` es el promedio en los 24. Ejemplo inventado: había 2 a $10.00, llegan 3 a $11.00 → `PCOSTO` $10.60.
-   Es una opción de eleventa: `CONFIGURACION` tiene `inventarios.metodo_costo` = «Costo Promedio» (en la matriz y en la
-   sucursal 2). La historia muestra que estuvo en «último costo» de agosto de 2025 a julio de 2026 (`COSTO_DESPUES` =
-   el capturado) y en promedio antes y desde el 22 de agosto de 2026.
-2. **F4 no toca `PCOSTO_ANTERIOR`.** En lo visto el 30 el costo bajó y `PCOSTO_ANTERIOR` se quedó como estaba; en la copia,
-   de 61 productos cuya última recepción cambió el costo, 52 tienen `PCOSTO_ANTERIOR` en 0 y solo 3 lo tienen en el costo
-   de antes. Cambiar el costo en la ventana del producto sí lo llena (visto el 30). El precio y el mayoreo sí llevan su
-   `*_ANTERIOR`.
+   antes, es el capturado. Y `PRODUCTOS.PCOSTO` queda en ese promedio: en todos los productos de la copia cuya última
+   recepción movió el promedio, `PCOSTO` es el promedio. Ejemplo inventado: había 2 a $10.00, llegan 3 a $11.00 →
+   `PCOSTO` $10.60. Es una opción de eleventa: `CONFIGURACION` tiene `inventarios.metodo_costo` = «Costo Promedio» (en la
+   matriz y en la sucursal 2). La historia muestra que el método cambió alguna vez: hay temporadas en que `COSTO_DESPUES`
+   es siempre el capturado («último costo»).
+2. **F4 no toca `PCOSTO_ANTERIOR`.** Visto el 30: el costo bajó y `PCOSTO_ANTERIOR` se quedó como estaba. En la copia lo
+   confirma la mayoría de los productos cuya última recepción cambió el costo: tienen `PCOSTO_ANTERIOR` en 0, no en el
+   costo de antes. Cambiar el costo en la ventana del producto sí lo llena (visto el 30). El precio y el mayoreo sí llevan
+   su `*_ANTERIOR`.
 3. **`PORCENTAJE_GANANCIA` = (`PVENTA` − `PCOSTO`) / `PCOSTO` × 100 con el promedio,** a tres decimales. El promedio se
-   guarda en `PCOSTO` a cuatro decimales y en `COSTO_DESPUES` a tres (deducido de 24 casos, todos cuadran).
+   guarda en `PCOSTO` a cuatro decimales y en `COSTO_DESPUES` a tres (deducido: cuadra en todos los casos de la copia).
 
-Otros detalles de la copia: en unos 90 recibos el kardex quedó un segundo después de `RECIBIDO_EN` (eleventa tardó en
-guardar); no hay recepciones sobre existencia negativa (solo un producto la tiene en negativo); dos recepciones en fracción;
-y unos 86 casos del mismo producto recibido dos veces el mismo día.
+Otros detalles de la copia: a veces el kardex quedó un segundo después de `RECIBIDO_EN` (eleventa tardó en guardar); no
+hay recepciones sobre existencia negativa; hay pocas en fracción; y es común recibir el mismo producto dos veces el mismo
+día.
 
 ## Qué se abre en el POS
 
@@ -64,7 +64,9 @@ y unos 86 casos del mismo producto recibido dos veces el mismo día.
 Configuración › Inventario, solo en el piloto, con «Configuración de la tienda», con el teclado y a la bitácora. **Apagado
 de fábrica.** Con la lectura prendida, recibir se abre solo si están las tres cosas: `Eleventa:Activo`, `Eleventa:Escribir`
 y el interruptor. Si falta una, todo sigue como hoy. Se revisa otra vez al mandar cada recepción: apagado con algo en la
-bandeja, eso espera.
+bandeja, eso espera. **La sucursal es la de esta instalación** (`IdentidadDeLaInstalacion`): el interruptor se guarda y
+se lee en la fila de esa sucursal, y quien lo consulte (la pantalla, los registros, la bandeja) nunca toma «alguna» o «la
+primera» sucursal. Sin identidad, no se abre (el error de `SinSucursal`).
 
 **Con el interruptor prendido:**
 
@@ -73,7 +75,7 @@ bandeja, eso espera.
 | «Agregar inventario» | Se ofrece como fuera del piloto. Cada entrada es una recepción |
 | «Recibir mercancía» a ciegas | Se abre, se cuenta y se cierra como fuera del piloto. Al cerrar, una recepción con lo contado |
 | «Recibir con factura» | Al recibirla mueve existencias (`moverExistencias: true`). Una recepción con lo que llegó |
-| «¿Cuántas hay?» al dar de alta | Solo con el POS mandando en el catálogo (el producto tiene que existir en eleventa): va después de su alta |
+| «¿Cuántas hay?» al dar de alta | Solo con el POS mandando en el catálogo (el producto tiene que existir en eleventa). Ver abajo, «El alta con existencia» |
 | Ajustes, mermas, abrir un paquete, conteo del día, conteo completo | **Siguen cerrados.** Los conteos del celular siguen con su propio interruptor |
 
 En el POS todo queda como hoy fuera del piloto: el kardex de tipo compra con el costo de la nota, el costo promedio de
@@ -83,6 +85,12 @@ aquí, el último costo con el proveedor, las diferencias para reclamar, la bit�
 POS. Su existencia ya vive solo aquí (la lectura no la toca), así que no queda nada a medias; el comentario de
 `TrastiendaEnElPiloto` que dice lo contrario se corrige. Con el POS mandando en el catálogo, un producto cuya alta en
 eleventa todavía está en la bandeja hace esperar a la recepción hasta que entre (por revisar).
+
+**El alta con existencia.** Hoy el alta de A3 (#275) escribe en eleventa el balance en 0 y el recibo «Alta inicial» en
+cero. Lo que se escriba en «¿Cuántas hay?» va **solo** como una recepción aparte, que espera a que el alta entre (necesita
+el `PRODUCTOS.ID`); el alta sigue en 0. Así nunca entra dos veces (la existencia inicial en el alta y además el recibo).
+Si A3 llegara a mandar la existencia inicial en el alta, «¿Cuántas hay?» deja de crear la recepción; se fija con una
+prueba que cuenta la existencia de eleventa después de los dos envíos.
 
 **No impide el F4 de eleventa.** Para la existencia no hay choque: lo que se reciba allá llega con la lectura como hoy. El
 único riesgo es capturar **la misma** entrega en los dos lados (se duplica). Por eso el aviso al prenderlo dice «lo que
@@ -104,6 +112,14 @@ candados), en este orden:
    cantidad, para el primer producto de la recepción, ya entró: se buscan los demás, se regresan sus `ID` y no se escribe
    nada. Si aparecen unos sí y otros no, es un error que se queda por revisar (no puede pasar: van en una transacción).
    Quien manda fija la marca una vez y nunca pone dos recepciones del POS con el mismo producto en el mismo segundo.
+   - **La marca solo se usa después de un corte.** Al confirmar, el POS guarda los `ID` de eleventa de cada renglón; desde
+     ahí la recepción está enviada y no se vuelve a buscar por la marca. La marca solo decide cuando el intento anterior no
+     regresó respuesta (se cortó la red al confirmar, se reinició el servicio, se restauró un respaldo del POS).
+   - **El hueco:** si en eleventa alguien recibe con F4 **el mismo producto, la misma cantidad y en el mismo segundo** que
+     el intento que se cortó, el reintento lo toma por suyo y no escribe: en eleventa queda una entrega en lugar de dos. Es
+     el mismo hueco que los ajustes de los conteos, y solo puede pasar en la ventana de un corte. No se cierra; lo
+     reduce que la marca de toda la recepción la busque por **todos** sus productos (con varios productos no puede
+     coincidir por casualidad) y que el aviso al prender el interruptor diga que lo recibido aquí no se captura allá.
 3. **El método de costo:** se lee `inventarios.metodo_costo`. «Costo Promedio» → el promedio de arriba. Otro valor → no
    escribe y queda por revisar con su texto, hasta observarlo (por revisar: el comportamiento de «último costo» se deduce
    de la copia, pero no se sabe qué texto guarda).
@@ -115,12 +131,29 @@ candados), en este orden:
    si no tenía), y en `PRODUCTOS` solo `PCOSTO` (a cuatro decimales) y `PORCENTAJE_GANANCIA` con el `PVENTA` que tenga
    eleventa. **No toca** `PCOSTO_ANTERIOR`, `PVENTA`, `MAYOREO` ni sus `*_ANTERIOR` (el precio: abajo).
 
+**Los casos raros del costo** (por revisar; lo que no se sabe va a la lista de observar):
+
+| Caso | Qué hace el puente |
+|---|---|
+| Existencia negativa en eleventa antes de recibir | **No escribe** y la recepción queda por revisar («eleventa tiene −2 de …»), hasta observar qué hace F4 (punto 3 de la lista). Promediar con una cantidad negativa da un costo sin sentido |
+| `PCOSTO` en 0 antes de recibir, con existencia | El promedio sale con lo que había a costo 0, como lo calcularía eleventa (se observa, punto 7). `COSTO_DESPUES` y `PCOSTO` = ese promedio |
+| Costo capturado en 0 (regalo, muestra) | Se escribe 0 en el detalle y se promedia con 0, como haría F4 (se observa, punto 7). En R2 se revisa si el POS deja cerrar una nota con un renglón en 0 y se fija con una prueba |
+| `PCOSTO` nuevo en 0 (lo que queda tras los dos de arriba) | `PORCENTAJE_GANANCIA` no se puede dividir: se deja como estaba hasta observar qué escribe eleventa (punto 7) |
+| `PVENTA` en 0 | La fórmula da −100: se escribe así si lo observado lo confirma; mientras, se deja como estaba |
+
 A nombre de la caja y del cajero de eleventa de la configuración de la caja (`Eleventa:Caja`, `Eleventa:Cajero`), como los
 ajustes: en eleventa no queda quién recibió (por revisar, igual que en los conteos). Regresa el `ID` de cada recibo (su
 folio), si ya estaba, lo que había y lo que quedó.
 
 - **Si eleventa vende mientras tanto,** Firebird rechaza la escritura y se reintenta hasta cinco veces con la existencia
   nueva, como con las ventas y los ajustes. Si sigue chocando, sale el error y no queda nada escrito.
+- **El riesgo de la transacción grande:** una factura de unos 30 productos choca si eleventa vende **cualquiera** de ellos
+  mientras se escribe, y un choque repite todo. A la hora de más venta cinco intentos pueden no alcanzar. Se mide en el
+  ensayo (R3): la transacción completa contra la copia con ventas de eleventa simuladas cada pocos segundos sobre productos
+  de la factura. Si no alcanza, se parte **por producto**: una transacción corta por producto, y el «todo o nada» se
+  sostiene con la marca: la recepción queda enviada solo cuando todos sus productos tienen su `ID`; si se corta a media,
+  el reintento salta los que ya están (por su marca) y escribe los que faltan; y la lectura trata como «en camino» a toda
+  la recepción mientras no esté completa. Lo decido con la medición y lo anoto aquí.
 - **Las fracciones y el `FLOAT`:** las cuentas con el número como se ve, igual que los ajustes.
 - **El tamaño:** una factura grande son unas 30 piezas; la transacción escribe unos 120 renglones. Los ajustes tardaron
   unos 25 ms cada uno en la copia; se mide.
@@ -136,9 +169,14 @@ una copia y enseña qué cambió. `observar-eleventa` aprende a revisar cada rec
 - **El precio no cambia al recibir** (por revisar). El POS ya lo hace así: sugiere precio si el margen queda bajo y avisa.
   Mientras eleventa mande en el catálogo, el precio se sigue cambiando en la ventana de productos de eleventa (no en su F4),
   y la lectura lo trae. Con el POS mandando en el catálogo, se cambia en F3 y lo baja A3. Cambiar precio y mayoreo en la
-  misma pantalla de recibir, como el F4 de eleventa, va en una entrega aparte y solo con el POS mandando en el catálogo:
-  así la lectura nunca regresa un precio recién puesto.
+  misma pantalla de recibir, como el F4 de eleventa, es la entrega R4, inmediata después de R2, y solo con el POS mandando
+  en el catálogo: así la lectura nunca regresa un precio recién puesto.
 - **`PORCENTAJE_GANANCIA`** se escribe porque F4 lo escribe. No se usa en el POS.
+- **Los dos costos se separan y no se comparan.** El POS sigue con su costo promedio de su kardex y eleventa con el suyo;
+  pueden diferir unos centavos (existencias de minutos distintos, redondeos de eleventa). Cada sistema usa el suyo: en el
+  POS, la utilidad de las ventas, el margen bajo de la compra, lo que vale el inventario y los reportes usan el costo del
+  POS; en eleventa, sus reportes usan `PCOSTO`. La lectura sigue trayendo `PCOSTO` como el último costo del proveedor
+  «eleventa» (como hoy), que solo se usa donde ya se usaba. Nada compara los dos ni avisa si difieren: no es un error.
 
 ## La existencia del POS y la lectura
 
@@ -151,7 +189,23 @@ Igual que los conteos del celular. Al cerrar la compra, la existencia del POS su
 | Va en camino y no se sabe si entró | 5 o 17 | 17 | No ajusta ese producto esa vez («en camino») |
 | Ya entró | 17 | 17 | Sin diferencia: ningún movimiento |
 | Eleventa vendió 2 mientras tanto | 15 | 17 → 15 | Su ajuste de siempre (−2) |
-| Quedó por revisar | 5 | 17 → 5 en la siguiente lectura | Deja de contarla; la existencia vuelve a seguir a eleventa. Se captura en eleventa a mano o se reintenta |
+| Quedó por revisar | 5 | 17 | **La sigue contando** como «sin llegar» (+12): la mercancía ya está en el anaquel. Deja de contarla solo cuando alguien decide (abajo) |
+
+**Una recepción por revisar** (por revisar; distinto de los conteos, donde la existencia del POS regresa). Si el POS
+bajara a lo de eleventa (17 → 5) con la mercancía ya acomodada, la caja vendería «sin existencia» o alguien la volvería a
+capturar y se duplicaría. Por eso:
+
+- **La existencia del POS se queda** con lo recibido mientras siga por revisar, y el kardex de la compra no se toca: la
+  compra está cerrada y su movimiento de compra es el documento. Eleventa queda corto hasta que se resuelva.
+- **Un aviso que no se va solo:** en Inventario (F4), arriba de las tarjetas, y en la bandeja: «La compra C-0042 de
+  «Proveedor» no entró a eleventa: Lápiz HB, Cuaderno… (eleventa ya no tiene «Lápiz HB»)». Dice qué recepción, qué
+  productos y por qué. Sigue ahí hasta resolverla, también tras reiniciar.
+- **Tres salidas, cada una con una tecla:** **Reintentar** (vuelve a la bandeja con la misma marca; lo normal tras un
+  choque o un producto que ya se arregló en eleventa); **«Ya la capturé en eleventa»** (deja de contarla: la existencia
+  sigue a eleventa, que ya la tiene); y **«No va a eleventa»** (deja de contarla y el POS baja a lo de eleventa en la
+  siguiente lectura; pide confirmar y lo anota en la bitácora). Las dos últimas, con el permiso de capturar costos.
+- **Un producto que eleventa borró** no se arregla reintentando: el aviso lo dice, y la salida es quitarlo de la
+  recepción (ese renglón queda solo en el POS) y reintentar lo demás.
 
 - **El kardex del conteo** (`KardexDeEleventa`): hoy toma todo renglón con `RECIBO_INVENTARIO_ID` como algo que eleventa
   sumó. Los recibos que escribió el POS (por su `ID`) dejan de contar, como ya pasa con sus ajustes.
@@ -163,8 +217,30 @@ Igual que los conteos del celular. Al cerrar la compra, la existencia del POS su
 `TipoEnvioEleventa.Recepcion`, con el `CompraId` o el `Id` de la entrada de «Agregar inventario». Va con lo demás: el mismo
 candado, el respaldo del día, los reintentos y la huella. Como los ajustes, **no espera detrás de las ventas ni las
 detiene** (no lleva turno ni ticket). «Dejar por revisar» busca antes en eleventa por la marca; «Ya lo anoté en eleventa»
-la deja capturada. En la base del POS: la columna del interruptor, la del envío, y en la recepción su marca y el `ID` de
-eleventa de cada renglón (para la marca, el kardex del conteo y la restauración).
+la deja capturada. En la base del POS: la columna del interruptor, la del envío, y una tabla con la marca y el `ID` de
+eleventa de cada renglón (para la marca, el kardex del conteo y la restauración; abajo, «El servidor central»).
+
+**No detiene el cierre del turno propio.** Hoy `TurnoPropioEnEleventa.SeCierraAsync` solo deja fuera de «lo que falta por
+mandar» a `AjusteDeConteo`: una recepción pendiente haría esperar al corte Z para cerrar el turno del puente, aunque no
+lleva turno. Se agrega `Recepcion` a esa excepción (mejor: una lista de los tipos sin turno, para no olvidar el
+siguiente). Prueba: una recepción pendiente (sin red con eleventa) y el corte Z del último turno cierra el turno de
+eleventa.
+
+## El servidor central
+
+Una columna nueva en una tabla que viaja sube sola (revisión de #269): en `LoQueSubeAlCentral` se clasifica la tabla
+(`Viajan` o `NoViajan`) y de las que viajan solo se quitan columnas por seguridad o privacidad (`NoSuben`). `Compra`,
+`CompraRenglon`, `EntradaInventario` y `ConfiguracionSucursal` viajan; `EnvioAEleventa` no. Por eso lo del puente **no va
+en columnas de las compras**:
+
+| Qué | Dónde | Sube |
+|---|---|---|
+| El interruptor `RecibirEnElPos` | `ConfiguracionesSucursal` | Sí, con su fila, como `MandarConteosAEleventa`: es configuración de la sucursal y el panel la enseña |
+| A qué compra o entrada pertenece el envío | `EnviosAEleventa` (columnas nuevas) | No: la tabla ya está en `NoViajan` |
+| La marca y el `ID` de eleventa de cada renglón | **Una tabla propia** (`RecepcionesEnEleventa`: el envío, la variante, el producto de eleventa, la marca, el recibo), en `NoViajan` | No: es la cola del puente y el emparejado con el eleventa de esa sucursal, que no viaja (catálogo único, decisión 6) |
+
+La prueba de #269 (toda entidad clasificada) obliga a ponerla en la lista en el mismo PR (R2). Si #269 cambia antes de
+fusionarse, se sigue lo que diga su lista.
 
 ## Coordinación con el catálogo (A3 #275 y A4 #278)
 
@@ -195,6 +271,8 @@ En la matriz, con `observar-eleventa`, unos 15 minutos y con un producto de prue
    kardex y su reporte de movimientos, y si la otra caja ve la existencia y el costo nuevos sin reiniciar.
 6. **Solo leer** (sin cambiarla) la opción del método de costo en la configuración de eleventa: cómo se llama y qué otras
    opciones ofrece, para saber qué texto guarda la otra.
+7. **Los costos en cero,** con el producto de prueba: F4 con costo capturado 0; F4 de un producto con costo 0 y
+   existencia; y F4 de un producto con precio 0. Qué queda en `PCOSTO`, `COSTO_DESPUES` y `PORCENTAJE_GANANCIA`.
 
 Nada de esto detiene la entrega R1: el puente se programa con lo deducido y las pruebas lo fijan; la observación lo
 confirma antes de prender el interruptor en la tienda.
@@ -212,17 +290,26 @@ confirma antes de prender el interruptor en la tienda.
   no dejan nada; repetirla con la misma marca no duplica y regresa los mismos `ID`; dos productos iguales se juntan.
 - Eleventa vende a media escritura (con el intermediario de red) y la recepción parte de la existencia nueva; eleventa
   restaurada no escribe.
+- Los casos raros del costo de su tabla: existencia negativa no escribe; costo 0, `PCOSTO` 0 y `PVENTA` 0 como diga lo
+  observado.
+- La marca después de un corte: el intento confirma pero la respuesta se pierde, y el reintento regresa los mismos `ID`
+  sin escribir; con los `ID` ya guardados no se busca por la marca.
 
 **Del servicio, de punta a punta** (`RecepcionMandadaAEleventaTests`): cerrar una compra a ciegas, recibir una factura y
 agregar inventario con el interruptor prendido, y ver en eleventa cada recibo; la lectura siguiente no la deshace ni la
-duplica (pendiente, en camino, ya entró, eleventa vende en medio); por revisar regresa la existencia; un producto solo del
-POS entra solo aquí; el kardex del conteo no cuenta los recibos del POS; el interruptor apagado, apagado con algo en la
-bandeja y el puente sin escribir no escriben nada; los ajustes y las mermas siguen cerrados.
+duplica (pendiente, en camino, ya entró, eleventa vende en medio); **por revisar conserva la existencia del POS** a lo
+largo de varias lecturas, con el aviso, y cada salida (reintentar, «ya la capturé», «no va a eleventa») hace lo suyo; un
+producto solo del POS entra solo aquí; el kardex del conteo no cuenta los recibos del POS; **una recepción pendiente no
+detiene el cierre del turno propio** con el corte Z; el alta con «¿Cuántas hay?» deja en eleventa la existencia una sola
+vez; el interruptor se lee de la sucursal de la instalación (con dos sucursales en la base, la otra no lo prende); el
+interruptor apagado, apagado con algo en la bandeja y el puente sin escribir no escriben nada; los ajustes y las mermas
+siguen cerrados; la tabla nueva está en `NoViajan`.
 
 **La pantalla, solo con el teclado:** el interruptor en Configuración, y las tres formas de recibir en el piloto.
 
 **Contra una copia de la base real,** en la PC de desarrollo, con el servicio completo: una factura de unos 30 productos,
-`observar-eleventa` en ✓ y el tiempo de la transacción. Las dos suites con carga como el CI (`taskset -c 0-3`) y las de
+`observar-eleventa` en ✓ y el tiempo de la transacción; y la misma factura con ventas de eleventa simuladas sobre sus
+productos, para decidir si la transacción se parte por producto (arriba). Las dos suites con carga como el CI (`taskset -c 0-3`) y las de
 Firebird en local.
 
 ## Las entregas, en orden
@@ -233,18 +320,25 @@ Firebird en local.
   `RecepcionesParaEleventa`, la lectura (después de #275 y #278), el kardex del conteo, la restauración, la pantalla de la
   bandeja y la documentación en `migracion-eleventa.md`.
 - **R3. Ensayo** contra la copia en la PC de desarrollo, y la observación de arriba un sábado o domingo.
-- **Después (va a «Recomendaciones» del plan):** cambiar precio y mayoreo al recibir, con el POS mandando en el catálogo.
+- **R4. Cambiar precio y mayoreo al recibir,** como el F4 de eleventa, en las tres formas de recibir. Va justo después de
+  R2 y de A4 (#278), no a «Recomendaciones»: F4 pasa solo al POS y no debe hacer falta abrir eleventa para cambiar un
+  precio al recibir. Funciona con el POS mandando en el catálogo (el precio nuevo es un cambio de catálogo y lo baja A3).
 
 ## Preguntas para el dueño
 
+El dueño ya dijo (2026-11-30) que F3 y F4 pasan pronto solo al POS y nunca se modifican a la par, con un interruptor
+que advierte y deja el riesgo a quien lo prende. Las preguntas van con eso; la 2 y la 4 las lleva la sesión de revisión.
+
 1. **¿Un solo interruptor por sucursal para las tres formas de recibir** (agregar inventario, a ciegas y con factura),
-   apagado de fábrica y que lo prende usted? *Recomiendo que sí.* Empezar con el mayor proveedor es costumbre, no otro
-   interruptor: lo que se reciba en eleventa sigue llegando con la lectura.
-2. **El método de costo de eleventa está en «Costo Promedio»** (desde agosto de 2026; antes estuvo un año en «último
+   apagado de fábrica, que lo prende usted y advierte al prenderlo que lo recibido aquí no se captura en eleventa?
+   *Recomiendo que sí.* Empezar con el mayor proveedor es costumbre, no otro interruptor: lo que se reciba en eleventa
+   sigue llegando con la lectura.
+2. **El método de costo de eleventa está en «Costo Promedio»** (la historia muestra que alguna vez estuvo en «último
    costo»). ¿Se queda así? *Recomiendo que sí:* el POS también usa costo promedio, y el puente escribe lo mismo que haría
    el F4 de eleventa.
-3. **El precio al recibir:** mientras eleventa mande en el catálogo, ¿está bien cambiarlo en la ventana de productos de
-   eleventa (no en su F4) y que la recepción del POS solo mande existencia y costo? *Recomiendo que sí;* cambiarlo en la
-   misma pantalla de recibir llega con «el POS manda en el catálogo».
+3. **El precio al recibir llega en R4, justo después de recibir (R2) y del interruptor del catálogo (A4).** ¿Prende usted
+   «el POS manda en el catálogo» cuando empiece a recibir en el POS, para que el precio también se cambie aquí? *Recomiendo
+   que sí, juntos:* así F3 y F4 quedan los dos en el POS desde el primer día. Si se prende solo recibir, durante esos días
+   el precio se cambia en la ventana de productos de eleventa (no en su F4).
 4. **Un fin de semana, unos 15 minutos** para la observación de arriba con el producto de prueba. *Recomiendo el próximo,*
    antes de prender el interruptor.
