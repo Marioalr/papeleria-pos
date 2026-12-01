@@ -2180,6 +2180,9 @@ namespace PapeleriaPos.Datos.Migraciones
                         .HasMaxLength(120)
                         .HasColumnType("TEXT");
 
+                    b.Property<bool>("ElPosMandaEnElCatalogo")
+                        .HasColumnType("INTEGER");
+
                     b.Property<int>("EtiquetasAjusteXDecimas")
                         .HasColumnType("INTEGER");
 

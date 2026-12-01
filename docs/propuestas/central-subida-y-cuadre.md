@@ -71,7 +71,14 @@ columna; si la fila ya no existe, sube «se borró». El central la pone o la qu
 | El PIN de los usuarios (su huella) y los intentos fallidos | Un secreto no sale de la tienda mientras el central no lo necesite; en la 6.2 se decide cómo bajan los usuarios |
 | La huella de la llave de cada caja | Igual |
 | La miniatura de los trabajos de impresión | Es la imagen del documento de un cliente |
+| El nombre del documento de cada impresión (también el del historial de Control Print) | Puede decir de quién es o qué es. En su lugar sube «Impresión 1», «Impresión 2»…, numeradas en el día (dueño, 2026-11-30) |
 | El código de conexión de Control Print y cualquier token | Secretos |
+
+**De cada impresión sube todo lo demás** (dueño, 2026-11-30): si está cobrada o no, la hora, las hojas y caras, la tinta
+de cada una y lo que se cobró. Solo cambia el nombre. El número **se fija cuando la impresión se registra en la tienda y ya
+no cambia** (por revisar): es el consecutivo del día en esa sucursal, guardado en la impresión. Una que llega tarde toma
+el número que sigue, aunque su hora sea anterior; calcularlo cada vez por la hora recorrería los números de ese día. Así
+la tienda y el central dicen el mismo número de la misma impresión. El nombre verdadero se queda en la tienda.
 
 **Las fotos de los productos sí viajan,** como cualquier otra fila (dueño, 2026-11-30). Ya se guardan chicas dentro de
 la base (un JPEG de unos 15 KB por producto) y en esta fase solo las tienen los productos de temporada, unas 100: es
@@ -154,6 +161,9 @@ El cuadre es también la red de seguridad de los disparadores: lo que se les esc
   fuera de los respaldos) y el central guarda solo su huella. La llave nunca va a un archivo de texto, a la línea de
   órdenes ni a un registro.
 - Cada petición lleva la llave; el central solo deja a cada sucursal escribir en su réplica.
+- **La época cambia una sola vez por restauración** (visto al revisar el paso 1): si el último paso de restaurar falla y se
+  repite al arrancar, no debe salir otra época, porque cada época nueva es apartar la réplica y subir todo. Y si una base
+  tiene sucursal pero no identidad, la tienda no sube: primero se fija.
 - **Sin confianza local en el central.** En modo central no existe el paso sin llave desde la misma PC, ni la página de
   la caja. Así el «hueco del proxy» de la lista vieja no llega a existir allá.
 
@@ -230,6 +240,8 @@ Revisada la lista vieja contra el código de hoy:
 6. **El cuadre** y la resubida de lo que no coincida.
 7. **El simulador con central:** dos sucursales simuladas y las [fallas a provocar](../prueba-sucursales-linux.md#fallas-a-provocar)
    (central apagado, tienda sin internet un día, corte a media subida, reenvío repetido, respaldo viejo restaurado).
+   Las dos bases ficticias necesitan **semillas distintas**: con la misma, los datos ficticios dan el mismo
+   identificador de sucursal (visto al revisar el paso 1).
 8. **El servidor de verdad:** guion, Oracle, NetBird, Litestream, Healthchecks y una restauración completa ensayada.
 9. **Encender en la matriz,** un fin de semana, con el dueño.
 
@@ -267,5 +279,6 @@ Bajar catálogo, precios, usuarios o actualizaciones (6.2); el panel (6.3); tras
    uno de su eleventa), quién manda sobre el catálogo mientras eleventa siga en uso, y las llaves que chocan.
 2. **No suben nunca** el PIN ni las miniaturas de documentos de clientes (decisión 2): «no hace falta tenerlos arriba».
    Las fotos de productos sí suben.
+   Tampoco el nombre del documento de cada impresión: sube como «Impresión 1, 2, 3…», con todo lo demás de la impresión.
 3. **NetBird en la caja principal** (decisión 8): sí; se puede instalar en cualquier momento, en la matriz y en la
    sucursal 2.

@@ -42,6 +42,12 @@ function Correr([string]$script, [string[]]$argumentos = @()) {
     [pscustomobject]@{ Codigo = $codigo; Texto = ($salida -join "`n") }
 }
 
+# Lo que el instalador enseña de lo que dijo un script: sus últimos 3 renglones con algo (instalar-pc.ps1, Lo-Que-Dijo).
+function Lo-Que-Ensena-El-Instalador($corrida) {
+    $lineas = @(($corrida.Texto -split "`r?`n") | Where-Object { $_ -and $_.Trim() -and $_ -notmatch '^\s*(Esperando|Reiniciando)' } | ForEach-Object { $_.Trim() })
+    ($lineas | Select-Object -Last 3) -join ' '
+}
+
 function Que([bool]$condicion, [string]$que) {
     if ($condicion) {
         Write-Host "  bien: $que" -ForegroundColor Green

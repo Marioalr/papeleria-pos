@@ -454,6 +454,10 @@ correcto») y «un papel por defecto en configuración, ese papel se elige si no
   hojas), cada cara y cada copia, como las variantes de un producto en la venta; ← lo cierra. Es el promedio: cada página lleva su tinta.
   Las de Control Print no lo traen (no dicen sus hojas). Las listas de papel de F2 y Cotizar dicen lo que se cobra por la hoja de cada
   papel («Carta · Cartulina · $22.50 la hoja»), si tiene margen propio o el del papel general.
+- **Al elegir el producto de un papel se precarga su costo** (el dueño, 2026-11-30): su costo promedio en la sucursal o, sin existencia, su
+  último costo de compra, por hoja, llena el precio del paquete (con sus hojas; sin ellas, 500). Luego, como antes, su precio de venta da el
+  margen. La Configuración dice qué tomó («Se tomó su costo promedio de «Hoja bond»: $0.16 la hoja ($80.00 el paquete de 500).»). El costo
+  solo lo da el servicio a quien tiene «Ver costos, utilidad y margen».
 - **Elegir el producto de un papel** (la misma tabla, sin un departamento de papel): «Elegir» pone el cursor en el cuadro para buscar;
   Enter elige el primero que encontró y Esc cancela.
 
@@ -519,8 +523,10 @@ tiene «Ver reportes de ventas»; el costo, la utilidad y la pérdida, solo con 
 - **Cobrar mientras la caja principal venda con eleventa:** ya no hace falta «Cobrada en eleventa». Control Print se desinstala en la
   segunda fase del piloto, cuando el POS se instale en la caja principal (que sigue mandando a eleventa), y desde ahí las impresiones se
   cobran en el ticket del POS ([decisión 1](#decisiones-para-el-dueño-control-print), del dueño).
-- **El mosaico no se detecta** (el dueño, 2026-11-08): si una hoja se manda imprimir en 4 hojas (el póster o mosaico del driver), se
-  cuenta 1 y se cobra 1. Pasa en Control Print y en el módulo: el spool trae una sola página lógica y el driver la parte al imprimir.
+- ~~**El mosaico no se detecta**~~ **Ya se detecta en la WF-6590 (2026-11-30):** se lee de la parte privada del driver, medida en la
+  tienda, y cada página se cobra en sus hojas ([el póster, medido](propuestas/cotizar-con-el-driver.md#el-póster-medido-2026-11-30)).
+  Con otro modelo de Epson sigue sin detectarse hasta medirlo. Lo de antes (el dueño, 2026-11-08): si una hoja se manda imprimir en 4
+  hojas (el póster o mosaico del driver), se cuenta 1 y se cobra 1. Pasa en Control Print y en el módulo: el spool trae una sola página lógica y el driver la parte al imprimir.
   Pistas: el contador de la impresora sí cuenta las caras que salieron (la verificación de hojas puede marcar el trabajo con caras de
   más, como hoy marca las que faltan), y el DEVMODE del driver de Epson quizá dice que está en modo póster (hay que ver en Windows qué
   campo cambia). Por ahora no se detecta.

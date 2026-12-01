@@ -48,6 +48,7 @@ public sealed class RegistroCotizaciones(DbContext db, IPosParaImpresiones pos)
             MediaType = o.TipoPapel, Size = RegistroImpresiones.Tamano(o.Tamano), Color = o.Color, Quality = o.Calidad, Duplex = o.Duplex,
             Copies = o.Copias is >= 1 and <= 9999 ? o.Copias : throw new ArgumentException("Escribe cuántas copias (de 1 a 9,999)."),
             PagesPerSheet = o.PaginasPorHoja is 1 or 2 or 4 or 6 or 9 or 16 ? o.PaginasPorHoja : 1, PageRange = o.Rango, CorrectionFactor = factor,
+            PosterSheets = o.HojasDelPoster is 2 or 4 or 9 or 16 ? o.HojasDelPoster : 1,
         };
         var medidas = s.Paginas.Select(p => new PageCoverage(p.C, p.M, p.Y, p.K, p.Gris, p.AreaPulg2, p.ConColor)
         {

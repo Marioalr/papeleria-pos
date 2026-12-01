@@ -91,7 +91,7 @@ else
                     </select>
                 </label>
                 <label>Páginas por hoja
-                    <select @bind="PaginasPorHoja" @bind:after="CambioAManoAsync">
+                    <select @bind="PaginasPorHoja" @bind:after="PorHojaAManoAsync">
                         <option value="1">1 (normal)</option>
                         <option value="2">2 por hoja</option>
                         <option value="4">4 por hoja</option>
@@ -102,6 +102,21 @@ else
                         }
                     </select>
                 </label>
+                @* El póster del driver de Epson (2026-11-30, medido en la tienda): cada página sale en varias hojas. *@
+                <label>Póster
+                    <select id="cotizar-poster" @bind="Poster" @bind:after="PosterAManoAsync">
+                        <option value="1">No</option>
+                        <option value="2">2×1 (2 hojas)</option>
+                        <option value="4">2×2 (4 hojas)</option>
+                        <option value="9">3×3 (9 hojas)</option>
+                        <option value="16">4×4 (16 hojas)</option>
+                    </select>
+                </label>
+                @if (Poster > 1 && PosterSinMedir)
+                {
+                    @* Revisión del PR #264: el póster solo se midió en la WF-6590. *@
+                    <p id="cotizar-poster-sin-medir" class="nota">El póster solo se midió en la WF-6590: en esta impresora revisa en su driver cuántas hojas salen.</p>
+                }
                 <label class="en-linea opcion"><input type="checkbox" @bind="Duplex" @bind:after="CambioAManoAsync" /> Doble cara</label>
                 @if (_driver?.Hay(Impresora) == true)
                 {
@@ -274,6 +289,8 @@ else
     private string TipoPapel { get; set; } = "Plain";
     private string Calidad { get; set; } = "Standard";
     private int PaginasPorHoja { get; set; } = 1;
+    /// <summary>Las hojas de cada página con póster (2, 4, 9 o 16); 1 sin póster.</summary>
+    private int Poster { get; set; } = 1;
     private bool Duplex { get; set; }
 
     /// <summary>Las impresoras activas de la sucursal (2026-11-03): con más de una, se elige en cuál se imprimiría.</summary>
@@ -318,7 +335,7 @@ else
     /// <summary>
     /// El cuadro del driver: se abre con lo de la pantalla (tamaño, color, doble cara, copias) y lo elegido ahí se cotiza: tamaño, papel, calidad,
     /// color, doble cara, copias y páginas por hoja. Lo que el POS no conoce (un papel o una calidad del driver que no están en la lista) se
-    /// dice y se deja como estaba. El póster todavía no se lee (falta medirlo en la tienda con diagnosticar-driver).
+    /// dice y se deja como estaba. El póster (2026-11-30) se lee de la parte privada del driver de la WF-6590, medida en la tienda.
     /// </summary>
     private async Task OpcionesDelDriverAsync()
     {
@@ -332,7 +349,7 @@ else
             var actuales = new JobSettings
             {
                 Quality = Calidad, MediaType = TipoPapel, MediaSizeName = nombre, MediaWidthMm = ancho, MediaHeightMm = alto, Color = Color, Duplex = Duplex,
-                Copies = Copias, PagesPerSheet = PaginasPorHoja,
+                Copies = Copias, PagesPerSheet = PaginasPorHoja, PosterSheets = Poster,
             };
             if (await _driver.ElegirAsync(Impresora, actuales) is not { } elegido)
                 return;
@@ -356,6 +373,21 @@ else
     }
 
     private bool _enfocarDriver;
+
+    /// <summary>Póster y páginas por hoja no van juntos: elegir uno quita el otro.</summary>
+    private Task PosterAManoAsync()
+    {
+        if (Poster > 1)
+            PaginasPorHoja = 1;
+        return CambioAManoAsync();
+    }
+
+    private Task PorHojaAManoAsync()
+    {
+        if (PaginasPorHoja > 1)
+            Poster = 1;
+        return CambioAManoAsync();
+    }
 
     /// <summary>Una opción cambiada a mano: ya no es lo del driver (revisión del PR #249: la nota se quedaba vieja).</summary>
     private Task CambioAManoAsync()
@@ -402,10 +434,15 @@ else
             else
                 no.Add($"{s.PagesPerSheet} páginas por hoja (se cotizan 1, 2, 4, 6, 9 o 16)");
         }
+        // El póster sale de la parte privada del DEVMODE, con o sin PrintTicket.
+        Poster = s.PosterSheets is 2 or 4 or 9 or 16 ? s.PosterSheets : 1;
+        if (Poster > 1)
+            PaginasPorHoja = 1;
         (Color, Duplex, Copias) = (s.Color, s.Duplex, Math.Max(1, s.Copies));
         var tomado = $"Del driver: {Tamano.ToLowerInvariant()}, {NombreDelTipo(TipoPapel).ToLowerInvariant()}, calidad "
             + $"{(_opciones?.Calidades.FirstOrDefault(c => c.Clave == Calidad)?.Nombre ?? Calidad).ToLowerInvariant()}{(Color ? "" : ", blanco y negro")}"
-            + $"{(Duplex ? ", doble cara" : "")}{(PaginasPorHoja > 1 ? $", {PaginasPorHoja} páginas por hoja" : "")}{(Copias > 1 ? $", {Copias} copias" : "")}.";
+            + $"{(Duplex ? ", doble cara" : "")}{(PaginasPorHoja > 1 ? $", {PaginasPorHoja} páginas por hoja" : "")}{PosterTexto(", ")}"
+            + $"{(Copias > 1 ? $", {Copias} copias" : "")}.";
         return no.Count == 0 ? tomado : $"{tomado} No se tomó: {string.Join("; ", no)} (se dejó como estaba).";
     }
 
@@ -456,6 +493,8 @@ else
     /// </summary>
     private void PonerLoHabitual(bool documentoConColor = true)
     {
+        // Sin lo habitual también: el póster de antes no se queda (revisión del PR #264).
+        Poster = 1;
         var numero = Impresora ?? _opciones?.ImpresoraDeLaCaja;
         var habitual = _opciones?.Habituales?.FirstOrDefault(h => h.Impresora == numero) ?? _opciones?.Habituales?.FirstOrDefault();
         if (habitual is null)
@@ -464,7 +503,7 @@ else
             return;
         }
         var o = habitual.Opciones;
-        (TipoPapel, Tamano, Calidad, Duplex, PaginasPorHoja) = (o.TipoPapel, o.Tamano, o.Calidad, o.Duplex, o.PaginasPorHoja);
+        (TipoPapel, Tamano, Calidad, Duplex, PaginasPorHoja, Poster) = (o.TipoPapel, o.Tamano, o.Calidad, o.Duplex, o.PaginasPorHoja, 1);
         // Un documento sin color se cotiza en B/N: la impresora lo saca solo con negro, en color o no.
         Color = o.Color && documentoConColor;
         var calidad = _opciones?.Calidades.FirstOrDefault(c => c.Clave == o.Calidad)?.Nombre ?? o.Calidad;
@@ -501,14 +540,16 @@ else
             ? g.ImpresoCentavos is { } impreso && impreso != g.PrecioCentavos ? $"Impresa (calculó {Formato.Dinero(impreso)})" : "Impresa"
             : g.ValeHastaLocal >= HoraMexico.ALocal(DateTime.UtcNow) ? $"Vale hasta el {g.ValeHastaLocal.ToString("dd/MM", Formato.Mexico)}" : "Venció";
 
-    private Task OtroPdfAsync(InputFileChangeEventArgs e) => MedirAsync(e.File);
+    /// <summary>«Otro PDF» (interno: las pruebas lo eligen como el selector).</summary>
+    internal Task OtroPdfAsync(InputFileChangeEventArgs e) => MedirAsync(e.File);
 
     private async Task MedirAsync(IBrowserFile archivo)
     {
         _midiendo?.Cancel();
         var cts = _midiendo = new CancellationTokenSource();
         (_paginas, _cotizacion, _miniatura, _error, _aviso, _parcial, _delDriver) = (null, null, null, null, null, null, null);
-        // Otro PDF, otra cotización.
+        // Otro PDF, otra cotización, y sin el póster del anterior (revisión del PR #272: sin «lo habitual» se quedaba).
+        Poster = 1;
         _id = Guid.NewGuid();
         _nombre = archivo.Name;
         _resumen = "";
@@ -581,7 +622,7 @@ else
         {
             // Con su Id y el nombre del archivo se guarda (2026-11-08); cada cambio de opciones la vuelve a guardar.
             var cotizacion = await Cliente.CotizarAsync(new SolicitudCotizacion(Caja.SucursalId, Sesion.UsuarioId, _paginas,
-                new OpcionesCotizacionDto(TipoPapel, Tamano, Color, Calidad, Duplex, Copias, PaginasPorHoja, Rango), Impresora, _id, _nombre,
+                new OpcionesCotizacionDto(TipoPapel, Tamano, Color, Calidad, Duplex, Copias, PaginasPorHoja, Rango, Poster), Impresora, _id, _nombre,
                 _paginas.Count, Caja.Id));
             if (pedido == _pedido)
                 _cotizacion = cotizacion;
@@ -607,7 +648,7 @@ else
         try
         {
             var cotizacion = await Cliente.CotizarAsync(new SolicitudCotizacion(Caja.SucursalId, Sesion.UsuarioId, a.Medidas.Select(Dto).ToList(),
-                new OpcionesCotizacionDto(TipoPapel, Tamano, Color, Calidad, Duplex, Copias, PaginasPorHoja), Impresora, CajaId: Caja.Id, Parcial: true));
+                new OpcionesCotizacionDto(TipoPapel, Tamano, Color, Calidad, Duplex, Copias, PaginasPorHoja, HojasDelPoster: Poster), Impresora, CajaId: Caja.Id, Parcial: true));
             if (pedido == _pedido && _midiendo == cts && _paginas is null)
                 (_cotizacion, _parcial) = (cotizacion, a);
         }
@@ -621,6 +662,13 @@ else
         }
         StateHasChanged();
     }
+
+    /// <summary>La impresora elegida no es una WF-6590 (la del póster medido).</summary>
+    private bool PosterSinMedir =>
+        _impresoras.FirstOrDefault(i => i.Numero == (Impresora ?? _opciones?.ImpresoraDeLaCaja)) is { } elegida && elegida.Perfil != PerfilImpresora.WF6590;
+
+    private string PosterTexto(string antes) =>
+        DevModeDelDriver.NombreDelPoster(Poster) is { } p ? $"{antes}póster {p} ({Poster} hojas por página)" : "";
 
     private static CoberturaPaginaDto Dto(PageCoverage p) => new(p.C, p.M, p.Y, p.K, p.Gray, p.AreaSqIn, p.HasColor, p.WidthIn, p.HeightIn);
 
@@ -636,7 +684,7 @@ else
         {
             $"Cotización · {DateTime.Now.ToString("dd/MM/yyyy HH:mm", Formato.Mexico)}",
             $"Documento: {_nombre} ({Detalle(c)})",
-            (Color ? "Color" : "Blanco y negro") + (Duplex ? " · doble cara" : "") + (PaginasPorHoja > 1 ? $" · {PaginasPorHoja} páginas por hoja" : ""),
+            (Color ? "Color" : "Blanco y negro") + (Duplex ? " · doble cara" : "") + (PaginasPorHoja > 1 ? $" · {PaginasPorHoja} páginas por hoja" : "") + PosterTexto(" · "),
         };
         if (!string.IsNullOrWhiteSpace(Rango))
             lineas.Add($"Páginas: {Rango}");

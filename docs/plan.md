@@ -3160,6 +3160,12 @@ Decidido por el dueño: **un solo atajo** (`Ctrl+Alt+H`) abre un **panel de herr
 herramienta (J juntar, F quitar fondo, y las que vengan), porque aprenderse un atajo por herramienta no es posible.
 Reemplaza al `Ctrl+Alt+J` de juntar. Siguen abiertas: el atajo, las medidas para documentos y el tono de azul.
 
+### 2026-11-30: el costo del producto de un papel, precargado
+
+El dueño: al elegir el producto de un papel en la Configuración, que se precargue su información de costos (antes solo se tomaba su precio
+de venta para el margen). Ahora su costo promedio en la sucursal, o su último costo de compra, llena el precio del paquete, y su precio de
+venta da el margen. [Cómo](impresion.md#el-papel-por-omisión-y-el-de-cada-impresión-2026-11-29).
+
 ### 2026-11-29: el papel por omisión y el de cada impresión
 
 El dueño pidió elegir el papel correcto de cada impresión en F2 (P en la tarjeta: se vuelve a calcular su precio) y un papel por omisión en
@@ -3216,7 +3222,9 @@ El dueño pidió estudiar si Cotizar puede usar las Preferencias de impresión d
 por hoja; quien imprime ya lo conoce). Sí, en la caja de Windows (`DocumentProperties`, sin imprimir): lo común ya se sabe leer; el póster
 va en la parte privada de Epson y hay que medirlo en la tienda, lo que también arreglaría cobrar lo impreso en póster.
 [Propuesta](propuestas/cotizar-con-el-driver.md). **Hecho el mismo día** (el dueño): en Cotizar, «Opciones del driver…» y el papel de la lista
-de la Configuración (como en F2); `diagnosticar-driver` para medir el póster en la tienda. Falta la medición y, con ella, leer el póster.
+de la Configuración (como en F2); `diagnosticar-driver` para medir el póster en la tienda. **2026-11-30:** medido en la tienda; el póster
+se lee de la parte privada de la WF-6590 y se cotiza y se cobra al imprimir, cada página en sus hojas
+([el póster, medido](propuestas/cotizar-con-el-driver.md#el-póster-medido-2026-11-30)).
 
 ### 2026-11-28: el «!» de los avisos y las hojas en la charola
 

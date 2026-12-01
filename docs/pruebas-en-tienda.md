@@ -1643,8 +1643,9 @@ un rato tranquilo y, mientras, se cobra en el eleventa que sigue abierto en esa 
     nuevos del puente: su configuración sigue. Con el puente apagado no se vende: la franja dice «Esta caja no le manda a eleventa».
 - **Si dice que se regresó a la versión de antes:** la caja 2 quedó como estaba, con su base, y se sigue vendiendo. El arreglo
   no quedó: se trae `actualizar.log` (al final dice dónde está) para revisarlo entre semana.
-- **Si dice que se abrió la caja o que algo tiene abierta una carpeta del programa** y regresó a la de antes: no se perdió nada. Cerrar
-  la caja, y las ventanas del Explorador o de PowerShell paradas en `C:\Program Files\PapeleriaPos`, y correr `actualizar.ps1` otra vez.
+- **Si dice que se abrió la caja o que algo tiene abierta una carpeta del programa** y regresó a la de antes: no se perdió nada. Antes de
+  rendirse espera hasta 30 s a que se suelte, y el mensaje dice qué carpeta era y, si lo sabe, qué programa la tiene. Cerrar
+  la caja, y las ventanas del Explorador, de Word o de PowerShell paradas en `C:\Program Files\PapeleriaPos`, y correr `actualizar.ps1` otra vez.
 - **Si dice que no pudo regresar solo:** no vender en la caja 2 (sí en eleventa) y avisar. Lo de antes está completo en la
   carpeta del respaldo que dice (`C:\ProgramData\PapeleriaPos\actualizaciones\<fecha>-<versión>`). Para regresarlo a mano,
   en PowerShell como administrador: `Stop-Service PapeleriaPos`; copiar lo de `base\` a `C:\ProgramData\PapeleriaPos`
@@ -1656,6 +1657,30 @@ un rato tranquilo y, mientras, se cobra en el eleventa que sigue abierto en esa 
   del servicio) y lo de la caja (su alta, su copia y los tickets en espera, en `C:\ProgramData\PapeleriaPos\Caja`).
 - **Otras veces:** con la misma versión no hace nada, y una anterior solo la pone con `-Forzar`. La primera vez, sin el
   servicio en esa PC, se instala con `servicio\instalar-servicio.ps1` y `caja\instalar-caja.ps1` del mismo paquete.
+
+## Actualizar desde el POS (Configuración › Actualización)
+
+**Solo un fin de semana y con el dueño.** La primera vez que se usó en la tienda (2026-11-30, caja principal, de la 1.0.97 a la 1.0.101)
+el instalador regresó solo a la 1.0.97: «no se pudieron poner los programas nuevos (El proceso no puede obtener acceso al archivo…)». La
+caja abría el instalador con la carpeta de la caja como su carpeta actual y Windows no dejaba cambiarle el nombre. Desde el arreglo, el
+instalador se abre en la carpeta donde se bajó y `actualizar.ps1` espera hasta 30 s a que se suelte la carpeta; si no, dice cuál es y
+qué hacer.
+
+El arreglo está en la caja que abre el instalador, no en el instalador que se baja: una caja de antes (la 1.0.101, por ejemplo) lo
+vuelve a abrir mal, y el instalador se queda con la carpeta todo el rato. Por eso:
+
+0. **La primera vez, desde el Explorador de archivos:** con la caja cerrada, correr el instalador de `main` posterior al arreglo
+   (bajado de GitHub en esa PC o en una memoria USB). Termina con la versión nueva.
+1. En la caja, Configuración › Actualización: busca, baja el instalador y lo abre con sus páginas. Revisa que digan lo de esta PC y
+   sigue hasta «Instalar». La caja se cierra sola (con sus avisos si queda algo por mandar o imprimir).
+2. **Sale bien si** termina con la versión nueva y vuelve a abrir la caja: Configuración › Acerca de dice la versión nueva y regresan
+   los tickets en espera.
+3. **Si regresa a la versión de antes:** no se perdió nada, como en la tienda el 30. Anota lo que dice la pantalla del instalador: al
+   final debe decir por qué no quedó, con la carpeta, el programa que la tiene (si lo sabe) y qué hacer. Cierra lo que diga (Word, una ventana del Explorador o de PowerShell en esa carpeta) y vuelve a
+   correr el instalador **desde el Explorador de archivos** con la caja cerrada (el que bajó la caja está en `%TEMP%\PapeleriaPos-Prueba`:
+   se escribe así en la barra del Explorador). Se trae `actualizar.log` para revisarlo entre semana.
+4. Con la siguiente versión, lo mismo pero con Word abierto desde «Juntar imágenes» (abierto después del paso 0): debe actualizar igual,
+   porque Word ya no se queda con la carpeta de la caja.
 
 ## Cargar los mínimos y los departamentos nuevos
 
@@ -2054,7 +2079,39 @@ de PDF de Windows que la corrección no arregla.
    - cartulina;
    - calidad alta.
 
-   «salir» termina. Trae la carpeta `<fecha>-driver` (son datos de la tienda: no van al repositorio).
+   «salir» termina. Trae la carpeta `<fecha>-driver` (son datos de la tienda: no van al repositorio). **Hecho el 2026-11-30.**
+
+### El póster, cotizado y cobrado (2026-11-30)
+
+[Lo medido](propuestas/cotizar-con-el-driver.md#el-póster-medido-2026-11-30). En la caja con la cola de la WF-6590, con un paquete de
+este commit o posterior:
+
+1. Cotizar un PDF de una página. «Opciones del driver…» → «Póster» 2×2 → Aceptar: dice «póster 2×2 (4 hojas por página)» y «4 caras
+   en 4 hojas». En «Póster», elige «No»: vuelve a 1 hoja.
+2. Imprime ese PDF con póster 2×2 (B/N, desde Edge o Acrobat). En F2, su tarjeta dice «Póster 2×2: cada página sale en 4 hojas.» y
+   cobra 4 hojas. Si se cotizó así, se liga a lo cotizado.
+3. Espera a que la verificación de hojas pase (unos minutos): la tarjeta no debe marcar caras de más.
+
+**La revisión del PR #264, para el fin de semana** (en la cola de la WF-6590; anota qué cobra F2 y qué cuenta la impresora en cada una):
+
+1. Cotizar un póster 2×2 de una página: «4 caras en 4 hojas».
+2. Imprimirlo desde Edge o Acrobat, y otra vez desde Word: las dos cobran 4 hojas y la nota dice «Póster 2×2».
+3. Repetir con 2×1, 3×3 y 4×4, y uno con 2 copias (2×2 × 2 = 8 hojas).
+4. Póster con doble cara marcada: ¿salen las hojas a una cara? El POS cobra una cara por hoja; si salen a dos, avísame.
+5. Un documento de 2 páginas en póster 2×2: 8 hojas.
+6. Con el póster puesto en el cuadro, imprimir algo normal después (sin póster): que no se cobre como póster. En Cotizar, el siguiente PDF
+   abre sin póster.
+7. Póster desde otra caja (la caja 2) y en la L5590: en la L5590 no se lee (Cotizar avisa «solo se midió en la WF-6590»); anota cuántas
+   hojas cobra.
+8. Mirar las orillas de cada pedazo: si se enciman o hay líneas o márgenes de corte (no se cobra tinta de más por eso).
+9. Si en el driver se quita algún pedazo del póster, la verificación dirá que faltaron caras: la nota lo explica.
+10. Correr `diagnosticar-driver` en cada caja con la cola de la WF-6590 y traer las carpetas: si el driver de alguna es otra versión (no la
+    0x0200, que se midió en una sola PC) o su parte privada no mide 3,704 bytes, el póster no se lee ahí hasta medirlo.
+11. Un póster en una cola que no conserva los documentos (el trabajo sale «estimado»): anota cuántas hojas cobra F2 y qué páginas dice. No
+    se ha medido qué cuentan `TotalPages` y `PagesPrinted` con póster; si cuentan páginas y no hojas, se cobraría de menos.
+12. Un póster y luego P en F2 (otro papel): sigue en las mismas hojas.
+13. En Cotizar, con un póster puesto, reabrir el cuadro del driver en el mismo PDF para cambiar otra cosa: el póster sigue.
+14. Desde Word (el DEVMODE va dentro del documento): un póster 2×2 se cobra en 4 hojas.
 
 ## Marcar impresiones como servicio (2026-11-28)
 

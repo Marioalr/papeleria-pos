@@ -42,6 +42,95 @@ public static class DevModeDelDriver
     }
 
     /// <summary>
+    /// Las hojas en que sale cada página con el «Póster» del driver de Epson (medido en la tienda el 2026-11-30 con diagnosticar-driver, en la
+    /// WF-6590): 2×1 son 2, 2×2 son 4, 3×3 son 9 y 4×4 son 16; sin póster, 1. Ni el PrintTicket ni la parte pública lo dicen: solo la parte
+    /// privada (la de esa WF-6590, que lleva su tamaño al principio y su modelo en 0x3C). El diseño está en 0x0509 (su parte baja: 1 es N por
+    /// hoja, 4 es póster; la doble cara prende la alta) y el tamaño del póster en 0x0528, con signo (−1 2×2, −2 3×3, −3 4×4, −4 2×1). De otro
+    /// driver u otro modelo (sin medir) siempre 1: se cobra como antes.
+    /// </summary>
+    public static int HojasDelPoster(byte[]? dm)
+    {
+        if (!EsDelDriverMedido(dm) || Privada(dm!) is not { } privada || (privada[Diseno] & 0x0F) != DisenoPoster)
+            return 1;
+        return BinaryPrimitives.ReadInt16LittleEndian(privada.AsSpan(PosterTamano)) switch
+        {
+            -1 => 4,
+            -2 => 9,
+            -3 => 16,
+            -4 => 2,
+            _ => 1,
+        };
+    }
+
+    /// <summary>
+    /// El DEVMODE es del driver que se midió (revisión del PR #264): la versión 0x0200, la parte privada de 3704 bytes con su tamaño al
+    /// principio y el modelo de la WF-6590. Con otro driver (una actualización de Epson), el póster no se lee ni se pone hasta volver a medir
+    /// con diagnosticar-driver.
+    /// </summary>
+    public static bool EsDelDriverMedido(byte[]? dm) =>
+        dm is not null && dm.Length >= DriverVersion + 2 && BinaryPrimitives.ReadUInt16LittleEndian(dm.AsSpan(DriverVersion)) == VersionMedida
+        && Privada(dm) is { Length: TamanoMedido } privada
+        && BinaryPrimitives.ReadInt32LittleEndian(privada) == privada.Length
+        && Encoding.Unicode.GetString(privada, ModeloEpson, ModeloWf6590.Length * 2).Equals(ModeloWf6590, StringComparison.Ordinal);
+
+    /// <summary>
+    /// El DEVMODE con ese póster (2, 4, 9 o 16 hojas) o sin él (1), para abrir el cuadro como está la pantalla (revisión del PR #272). Solo con
+    /// el driver medido; si no, el mismo.
+    /// </summary>
+    public static byte[] ConPoster(byte[] dm, int hojas)
+    {
+        short? tamano = hojas switch { 4 => -1, 9 => -2, 16 => -3, 2 => -4, _ => null };
+        if (tamano is null)
+            return SinPoster(dm);
+        if (!EsDelDriverMedido(dm) || LeerPublico(dm) is not { } p)
+            return dm;
+        var copia = (byte[])dm.Clone();
+        var privada = copia.AsSpan(p.TamanoPublico, p.TamanoPrivado);
+        privada[Diseno] = (byte)((privada[Diseno] & 0xF0) | DisenoPoster);
+        BinaryPrimitives.WriteInt16LittleEndian(privada[PosterTamano..], tamano.Value);
+        return copia;
+    }
+
+    /// <summary>Cómo se dice un póster de esas hojas («2×2»); vacío sin póster.</summary>
+    public static string? NombreDelPoster(int hojas) => hojas switch
+    {
+        2 => "2×1",
+        4 => "2×2",
+        9 => "3×3",
+        16 => "4×4",
+        _ => null,
+    };
+
+    /// <summary>
+    /// El mismo DEVMODE sin el póster (revisión del PR #264): Cotizar recuerda lo último elegido en el cuadro de cada cola, y el siguiente PDF
+    /// abría con el póster puesto. Lo demás (calidad, papel) se queda. Sin póster, el mismo.
+    /// </summary>
+    public static byte[] SinPoster(byte[] dm)
+    {
+        if (HojasDelPoster(dm) == 1 || LeerPublico(dm) is not { } p)
+            return dm;
+        var copia = (byte[])dm.Clone();
+        var privada = copia.AsSpan(p.TamanoPublico, p.TamanoPrivado);
+        privada[Diseno] = (byte)(privada[Diseno] & 0xF0);
+        BinaryPrimitives.WriteInt16LittleEndian(privada[PosterTamano..], 0);
+        return copia;
+    }
+
+    /// <summary>
+    /// Las páginas del documento con póster (revisión del PR #264): si el spool no da sus páginas y lo impreso cuenta hojas, serían las hojas,
+    /// y se multiplicarían otra vez por el póster. Sin póster, como siempre: lo más de las dos.
+    /// </summary>
+    public static int PaginasDelDocumento(int totalDelSpool, int impresas, int hojasDelPoster) =>
+        hojasDelPoster <= 1 ? Math.Max(totalDelSpool, impresas)
+            : totalDelSpool > 0 ? totalDelSpool
+            : Math.Max(1, (impresas + hojasDelPoster - 1) / hojasDelPoster);
+
+    // La parte privada del driver de la WF-6590 (medida el 2026-11-30): versión 0x0200, 3704 bytes.
+    private const int ModeloEpson = 0x3C, Diseno = 0x0509, DisenoPoster = 4, PosterTamano = 0x0528, DriverVersion = 66, TamanoMedido = 3704;
+    private const ushort VersionMedida = 0x0200;
+    private const string ModeloWf6590 = "EPSON WF-6590";
+
+    /// <summary>
     /// Qué cambió de <paramref name="antes"/> a <paramref name="despues"/>: los campos públicos («Copias: 1 → 2») y, de la parte privada, cada
     /// tramo de bytes distintos («privado 0x01A4–0x01A7: 00 00 00 00 → 02 00 00 00»). Para ver en la tienda dónde guarda Epson el póster.
     /// </summary>
@@ -119,8 +208,11 @@ public static class DevModeConCampos
         _ => null,
     };
 
-    public static byte[] Poner(byte[] dm, int? copias = null, bool? color = null, bool? dobleCara = null, PaperSize? tamano = null)
+    public static byte[] Poner(byte[] dm, int? copias = null, bool? color = null, bool? dobleCara = null, PaperSize? tamano = null,
+        int? hojasDelPoster = null)
     {
+        if (hojasDelPoster is { } hojas)
+            dm = DevModeDelDriver.ConPoster(dm, hojas);
         if (DevModeDelDriver.LeerPublico(dm) is null || dm.Length < Duplex + 2)
             return dm;
         var copia = (byte[])dm.Clone();

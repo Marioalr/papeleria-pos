@@ -98,6 +98,63 @@ public sealed class CotizarConElDriverTests(ServicioConVariasImpresoras servicio
         Assert.Empty(p.Errores);
     }
 
+    /// <summary>
+    /// El póster del driver (2026-11-30, medido en la tienda): se toma del cuadro y cada página se cotiza en sus hojas; en la pantalla se cambia
+    /// con «Póster», y elegir páginas por hoja lo quita.
+    /// </summary>
+    [Fact]
+    public async Task El_poster_del_driver_se_cotiza_en_sus_hojas()
+    {
+        var (_, caja, _, _) = await ApiDeImpresoras.AbrirAsync(servicio.Fabrica);
+        var driver = new DriverFalso(new JobSettings
+        {
+            Quality = "Standard", MediaType = "Plain", MediaSizeName = "NorthAmericaLetter", MediaWidthMm = 215.9, MediaHeightMm = 279.4, Color = false,
+            PosterSheets = 4, FromPrintTicket = true,
+        });
+        var conexion = new ConexionCaja { Servicio = new Uri("http://localhost/"), CajaId = caja.Id };
+        await using var servicios = new ServiceCollection().AddSingleton(conexion).AddSingleton(new ClienteCaja(servicio.Fabrica.CreateClient(), conexion))
+            .AddSingleton<IJSRuntime>(new PaginaQueContesta()).AddScoped<ModuloCaja>()
+            .AddSingleton<IMedidorPdf>(new MedidorFalso()).AddSingleton<IOpcionesDelDriver>(driver).BuildServiceProvider();
+        var sesion = await servicios.GetRequiredService<ClienteCaja>().EntrarAsync("cajero", "1111");
+        await using var p = new PantallaSinNavegador(servicios);
+        var cotizar = await p.AbrirAsync<Cotizar>(new()
+        {
+            [nameof(Cotizar.Caja)] = caja, [nameof(Cotizar.Sesion)] = sesion, [nameof(Cotizar.Archivo)] = new ArchivoFalso(),
+        });
+        await p.EsperarElementoAsync("cotizar-precio");
+        await p.EsperarAsync(t => t.Contains("2 caras en 2 hojas"), "sin póster");
+
+        await p.OprimirAsync(await p.PorIdAsync("cotizar-driver"));
+        await p.EsperarElementoAsync("cotizar-del-driver");
+        Assert.Contains("póster 2×2 (4 hojas por página)", PantallaSinNavegador.Limpio(await p.TextoAsync()));
+        // 2 páginas en póster 2×2: 8 hojas.
+        await p.EsperarAsync(t => t.Contains("8 caras en 8 hojas"), "el póster cotizado");
+        Assert.Equal("4", (await p.PorIdAsync("cotizar-poster")).Valor);
+        // Reabrir el cuadro en el mismo PDF: abre con el póster de la pantalla (revisión del PR #272: lo quitaba).
+        await p.OprimirAsync(await p.PorIdAsync("cotizar-driver"));
+        await p.EsperarAsync(t => t.Contains("8 caras en 8 hojas"), "el póster otra vez");
+        Assert.Equal(4, driver.ConQueAbrio!.PosterSheets);
+
+        // A mano: 4 por hoja quita el póster.
+        var porHoja = (await p.LeerAsync()).Elementos.First(e => e.Etiqueta == "select" && e.Texto.Contains("4 por hoja"));
+        await p.DispararAsync(porHoja, "onchange", new ChangeEventArgs { Value = "4" });
+        await p.EsperarAsync(t => t.Contains("1 cara en 1 hoja"), "4 por hoja sin póster");
+        Assert.Equal("1", (await p.PorIdAsync("cotizar-poster")).Valor);
+
+        // Y al revés: póster a mano quita las páginas por hoja (PosterAManoAsync).
+        await p.DispararAsync(await p.PorIdAsync("cotizar-poster"), "onchange", new ChangeEventArgs { Value = "9" });
+        await p.EsperarAsync(t => t.Contains("18 caras en 18 hojas"), "3×3 a mano");
+        porHoja = (await p.LeerAsync()).Elementos.First(e => e.Etiqueta == "select" && e.Texto.Contains("4 por hoja"));
+        Assert.Equal("1", porHoja.Valor);
+
+        // Otro PDF (sin «lo habitual» en este servicio): abre sin el póster del anterior (revisión del PR #272).
+        await p.Dispatcher.InvokeAsync(() => EventCallback.Factory.Create<InputFileChangeEventArgs>(cotizar, cotizar.OtroPdfAsync)
+            .InvokeAsync(new InputFileChangeEventArgs([new ArchivoFalso()])));
+        await p.EsperarAsync(t => t.Contains("2 caras en 2 hojas"), "el otro PDF sin póster");
+        Assert.Equal("1", (await p.PorIdAsync("cotizar-poster")).Valor);
+        Assert.Empty(p.Errores);
+    }
+
     [Fact]
     public async Task Cancelar_el_cuadro_no_cambia_nada_y_sin_el_cuadro_no_sale_el_boton()
     {
