@@ -29,19 +29,27 @@ public sealed class MinimoDeHojasTests : IAsyncLifetime
         CostCalculator.Calculate(new JobAnalysis(new JobSettings { Color = false, Duplex = duplex, Copies = copias },
             Enumerable.Repeat(cobertura, paginas).ToList(), AnalysisLevel.Measured, null, null, TimeSpan.Zero), cfg);
 
+    /// <summary>Lo esperado con el tope: por lo menos $2 por hoja, pero nunca más que <paramref name="conDiez"/> (el mismo trabajo con 10 hojas).</summary>
+    private static decimal Esperado(decimal normal, int hojas, decimal conDiez) =>
+        hojas >= 10 ? normal : Math.Max(normal, Math.Min(2m * hojas, conDiez));
+
+    private static decimal ConDiez(PageCoverage cobertura) => Calcular(Costos(0), 10, cobertura).Price;
+
     [Fact]
-    public void Con_menos_hojas_cobra_el_minimo_por_cada_hoja()
+    public void Con_menos_hojas_cobra_el_minimo_por_cada_hoja_con_su_tope()
     {
         var sinMinimo = Calcular(Costos(0), 3, Casi);
         Assert.True(sinMinimo.Price < 6m, $"Sin el mínimo de hojas salía {sinMinimo.Price}.");
 
-        // 3 hojas con el mínimo de 10: $2 × 3.
+        // 3 hojas con el mínimo de 10: sube hacia $2 × 3, hasta lo que costaría con 10 hojas.
         var tres = Calcular(Costos(10), 3, Casi);
-        Assert.Equal((6m, true), (tres.Price, tres.MinimumApplied));
-        // 3 págs × 3 copias: 9 hojas, $18.
-        Assert.Equal(18m, Calcular(Costos(10), 3, Casi, copias: 3).Price);
-        // Dúplex: son hojas, no caras. 4 páginas en 2 hojas: $4.
-        Assert.Equal(4m, Calcular(Costos(10), 4, Casi, duplex: true).Price);
+        Assert.Equal((Esperado(sinMinimo.Price, 3, ConDiez(Casi)), true), (tres.Price, tres.MinimumApplied));
+        Assert.True(tres.Price > sinMinimo.Price);
+        // 3 págs × 3 copias: 9 hojas.
+        Assert.Equal(Esperado(Calcular(Costos(0), 3, Casi, copias: 3).Price, 9, ConDiez(Casi)), Calcular(Costos(10), 3, Casi, copias: 3).Price);
+        // Dúplex: son hojas, no caras. 4 páginas en 2 hojas; su tope, 20 páginas en 10 hojas.
+        Assert.Equal(Esperado(Calcular(Costos(0), 4, Casi, duplex: true).Price, 2, Calcular(Costos(0), 20, Casi, duplex: true).Price),
+            Calcular(Costos(10), 4, Casi, duplex: true).Price);
         // 10 hojas o más: como siempre.
         Assert.Equal(Calcular(Costos(0), 10, Casi).Price, Calcular(Costos(10), 10, Casi).Price);
         // Con mucha tinta sale más: no baja.
@@ -50,23 +58,73 @@ public sealed class MinimoDeHojasTests : IAsyncLifetime
         Assert.Equal(foto.Price, Calcular(Costos(10), 2, Foto).Price);
     }
 
+    /// <summary>
+    /// El escalón (revisión de #283): sin tope, 9 hojas costaban $18 y 10 hojas $6. Con el tope, imprimir menos nunca cuesta más: 9 ≤ 10 ≤ 11,
+    /// y lo mismo de 1 a 15, con poca tinta, con el papel a $0.20, por curvas y por tramos.
+    /// </summary>
+    [Fact]
+    public void Imprimir_menos_nunca_cuesta_mas()
+    {
+        var conCurvas = ConPapel(Costos(10), 0.20m);
+        conCurvas.Scaling = ScalingMode.ByCurves;
+        var porTramos = ConPapel(Costos(10), 0.20m);
+        porTramos.Scaling = ScalingMode.ByJobCost;
+        foreach (var cfg in new[] { Costos(10), ConPapel(Costos(10), 0.20m), conCurvas, porTramos })
+        {
+            var precios = Enumerable.Range(1, 15).Select(n => Calcular(cfg, n, Casi).Price).ToList();
+            Assert.True(precios[8] <= precios[9] && precios[9] <= precios[10], $"9, 10 y 11 hojas: {precios[8]}, {precios[9]}, {precios[10]}.");
+            for (var n = 1; n < precios.Count; n++)
+                Assert.True(precios[n - 1] <= precios[n], $"{n} hojas ({precios[n - 1]}) costaban más que {n + 1} ({precios[n]}).");
+        }
+    }
+
+    /// <summary>Con 0 (como llega), todo igual que sin el mínimo de hojas: el precio y si se cobró el mínimo.</summary>
+    [Fact]
+    public void Con_cero_es_igual_que_antes()
+    {
+        var antes = new CostSettings { MinimumPrice = 2m, Scaling = ScalingMode.None };
+        Assert.Equal(0, antes.MinimumSheets);
+        foreach (var (paginas, cobertura, duplex) in new[] { (1, Casi, false), (3, Casi, false), (4, Casi, true), (2, Foto, false), (12, Casi, false) })
+        {
+            var a = Calcular(antes, paginas, cobertura, duplex);
+            var b = Calcular(Costos(0), paginas, cobertura, duplex);
+            Assert.Equal((a.Price, a.MinimumApplied), (b.Price, b.MinimumApplied));
+        }
+        Assert.Equal(0m, Costos(0).MinimumForSheets(3, 1m));
+    }
+
+    private static CostSettings ConPapel(CostSettings cfg, decimal porHoja)
+    {
+        foreach (var p in cfg.Papers)
+            p.PackPrice = p.PackSheets * porHoja;
+        return cfg;
+    }
+
     [Fact]
     public void El_precio_especial_con_minimo_y_solo_lo_que_salio_tambien_lo_llevan()
     {
         var cfg = Costos(10);
         cfg.Special.ApplyMinimum = true;
         var tres = Calcular(cfg, 3, Casi);
-        Assert.Equal(6m, CostCalculator.SpecialPrice(tres.Total, tres.PaperCost, tres.Sides, tres.Price, cfg, tres.PaperMarginPercent, tres.Sheets));
+        var especial = CostCalculator.SpecialPrice(tres.Total, tres.PaperCost, tres.Sides, tres.Price, cfg, tres.PaperMarginPercent, tres.Sheets);
+        Assert.Equal(tres.Price, especial);
         cfg.Special.ApplyMinimum = false;
-        Assert.True(CostCalculator.SpecialPrice(tres.Total, tres.PaperCost, tres.Sides, tres.Price, cfg, tres.PaperMarginPercent, tres.Sheets) < 6m);
+        Assert.True(CostCalculator.SpecialPrice(tres.Total, tres.PaperCost, tres.Sides, tres.Price, cfg, tres.PaperMarginPercent, tres.Sheets) < especial);
 
-        // De 5 hojas salieron 2: por lo menos $4 (y nunca más que las 5).
+        // De 5 hojas ($10) salieron 2: por lo menos $2 × 2 (y nunca más que las 5).
         var t = new TrabajoImpresion
         {
             Tipo = TipoTrabajoImpresion.Impresion, Documento = "Atasco.pdf", Pc = "", Cola = "", Tamano = "Carta", TipoPapel = "Normal",
             Calidad = "Normal", DetalleJson = "{}", Caras = 5, Paginas = 5, CarasContadas = 2, CostoCentavos = 20, PrecioCentavos = 1000,
         };
         Assert.Equal(400L, RegistroImpresiones.PrecioSoloLoQueSalio(t, cfg));
+        // 12 hojas a $7 y salieron 9 (revisión de #283): el tope es el trabajo llevado a 10 hojas ($5.84), no los $7 de todas.
+        var doce = new TrabajoImpresion
+        {
+            Tipo = TipoTrabajoImpresion.Impresion, Documento = "Doce.pdf", Pc = "", Cola = "", Tamano = "Carta", TipoPapel = "Normal",
+            Calidad = "Normal", DetalleJson = "{}", Caras = 12, Paginas = 12, Hojas = 12, CarasContadas = 9, CostoCentavos = 50, PrecioCentavos = 700,
+        };
+        Assert.Equal(584L, RegistroImpresiones.PrecioSoloLoQueSalio(doce, cfg));
     }
 
     [Fact]
@@ -83,11 +141,20 @@ public sealed class MinimoDeHojasTests : IAsyncLifetime
         // Una caja de antes no lo manda: se queda como está.
         Assert.Equal(7, CostosEnLaConfiguracion.Aplicar(new CostSettings { MinimumSheets = 7 }, pedidos with { MinimoDeHojas = null }).MinimumSheets);
         Assert.Throws<ArgumentException>(() => CostosEnLaConfiguracion.Aplicar(costos, pedidos with { MinimoDeHojas = -1 }));
+        // Hasta 500 hojas (revisión de #283).
+        Assert.Throws<ArgumentException>(() => CostosEnLaConfiguracion.Aplicar(costos, pedidos with { MinimoDeHojas = 501 }));
 
-        var medido = new TrabajoMedidoDto(Guid.NewGuid(), caja.Id, null, "PC-PRUEBA", "WF-6590", 7, "Tres hojas.pdf", "cajero", Ahora, EstadoTrabajo.Impreso,
-            new AjustesTrabajoDto("Standard", "Plain", "NorthAmericaLetter", 215.9, 279.4, false, false, 1, 1, true),
+        TrabajoMedidoDto Tres(string documento) => new(Guid.NewGuid(), caja.Id, null, "PC-PRUEBA", "WF-6590", 7, documento, "cajero", Ahora,
+            EstadoTrabajo.Impreso, new AjustesTrabajoDto("Standard", "Plain", "NorthAmericaLetter", 215.9, 279.4, false, false, 1, 1, true),
             Enumerable.Range(0, 3).Select(_ => new CoberturaPaginaDto(0, 0, 0, 0.001, 0.001, 93.5, false)).ToList(), true, null, null, Ahora.AddSeconds(-20));
-        var trabajo = await registro.RegistrarAsync(medido);
-        Assert.Equal(600L, trabajo.PrecioCentavos);
+        var conMinimo = await registro.RegistrarAsync(Tres("Tres hojas.pdf"));
+        await registro.GuardarCostosAsync(PosDePrueba.Sucursal, CostosEnLaConfiguracion.Aplicar(costos, pedidos with { MinimoDeHojas = 0 }));
+        var sinMinimo = await registro.RegistrarAsync(Tres("Tres hojas sin mínimo.pdf"));
+        var diez = await registro.RegistrarAsync(Tres("Diez hojas.pdf") with
+        {
+            Paginas = Enumerable.Range(0, 10).Select(_ => new CoberturaPaginaDto(0, 0, 0, 0.001, 0.001, 93.5, false)).ToList(),
+        });
+        Assert.Equal((long)(Esperado(sinMinimo.PrecioCentavos / 100m, 3, diez.PrecioCentavos / 100m) * 100), conMinimo.PrecioCentavos);
+        Assert.True(conMinimo.PrecioCentavos > sinMinimo.PrecioCentavos);
     }
 }

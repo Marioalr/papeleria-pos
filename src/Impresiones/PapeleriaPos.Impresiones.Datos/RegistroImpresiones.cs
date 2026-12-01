@@ -239,8 +239,13 @@ public sealed class RegistroImpresiones(DbContext db, IPosParaImpresiones pos)
             cfg.PaperOfJob(t.Tamano, t.TipoPapel)?.MarginPercent ?? cfg.PaperMarginPercent);
         if ((cfg.MinimumApplies == MinimumScope.AllJobs || contadas == 1) && precio < cfg.MinimumPrice)
             precio = cfg.MinimumPrice;
-        // El mínimo de hojas (2026-11-30), con las hojas que salieron: en dúplex, dos caras por hoja.
-        precio = Math.Max(precio, cfg.MinimumForSheets(t.Duplex ? (contadas + 1) / 2 : contadas));
+        // El mínimo de hojas (2026-11-30), con las hojas que salieron (en dúplex, dos caras por hoja). Su tope: el precio del trabajo completo
+        // llevado a ese mínimo de hojas (revisión de #283: sin él, 12 hojas a $7 de las que salieron 9 casi no bajaban).
+        var hojas = Math.Max(1, t.Hojas);
+        var conElMinimo = hojas > cfg.MinimumSheets && cfg.MinimumSheets > 0
+            ? Math.Ceiling(t.PrecioCentavos * (decimal)cfg.MinimumSheets / hojas) / 100m
+            : t.PrecioCentavos / 100m;
+        precio = Math.Max(precio, cfg.MinimumForSheets(t.Duplex ? (contadas + 1) / 2 : contadas, conElMinimo));
         return Math.Min(Centavos(precio), t.PrecioCentavos);
     }
 

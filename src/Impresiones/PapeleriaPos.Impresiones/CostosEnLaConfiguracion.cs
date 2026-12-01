@@ -18,6 +18,7 @@ public static class CostosEnLaConfiguracion
     public const decimal PrecioMaximo = 100_000m;
     public const int RendimientoMaximo = 1_000_000;
     public const int HojasMaximas = 100_000;
+    public const int MinimoDeHojasMaximo = 500;
     public const decimal MargenMaximo = 1_000m;
     public const decimal RedondeoMaximo = 100m;
 
@@ -181,8 +182,8 @@ public static class CostosEnLaConfiguracion
         c.MinimumApplies = pedidos.MinimoATodos ? MinimumScope.AllJobs : MinimumScope.SinglePage;
         if (pedidos.MinimoDeHojas is { } minimoDeHojas)
         {
-            if (minimoDeHojas is < 0 or > HojasMaximas)
-                throw new ArgumentException($"El mínimo de hojas va de 0 a {Entero(HojasMaximas)} hojas.");
+            if (minimoDeHojas is < 0 or > MinimoDeHojasMaximo)
+                throw new ArgumentException($"El mínimo de hojas va de 0 a {Entero(MinimoDeHojasMaximo)} hojas.");
             c.MinimumSheets = minimoDeHojas;
         }
         Revisar(pedidos.RedondeoA, 0, RedondeoMaximo, "El redondeo");

@@ -71,6 +71,39 @@ public static class CostCalculator
 {
     public static CostBreakdown Calculate(JobAnalysis analysis, CostSettings cfg)
     {
+        var result = CalculateWithoutMinimumSheets(analysis, cfg);
+        // Menos hojas que el mínimo de hojas (2026-11-30): por lo menos el cobro mínimo por cada una, hasta lo que costaría el mismo trabajo
+        // con ese mínimo de hojas (revisión de #283: imprimir menos nunca cuesta más).
+        if (cfg.MinimumSheets > 0 && result.Sheets > 0 && result.Sheets < cfg.MinimumSheets && result.Total > 0
+            && cfg.MinimumForSheets(result.Sheets, WithMinimumSheets(analysis, cfg, result.Sheets).Price) is > 0 and var floor && result.Price < floor)
+            return result with { Price = floor, MinimumApplied = true };
+        return result;
+    }
+
+    /// <summary>
+    /// El mismo trabajo con <see cref="CostSettings.MinimumSheets"/> hojas: sus páginas repetidas, una copia, sin el mínimo de hojas. Su
+    /// precio es el tope del mínimo por hoja.
+    /// </summary>
+    static CostBreakdown WithMinimumSheets(JobAnalysis analysis, CostSettings cfg, int sheets)
+    {
+        var pages = analysis.Pages.Count == 0 ? [] : Enumerable.Range(0, analysis.Pages.Count * Math.Max(1, analysis.Settings.Copies))
+            .Select(i => analysis.Pages[i % analysis.Pages.Count]).ToList();
+        if (pages.Count == 0)
+            return CalculateWithoutMinimumSheets(analysis, cfg);
+        int logical = (int)Math.Ceiling((decimal)pages.Count * cfg.MinimumSheets / sheets);
+        CostBreakdown scaled;
+        do
+        {
+            var repeated = Enumerable.Range(0, logical).Select(i => pages[i % pages.Count]).ToList();
+            scaled = CalculateWithoutMinimumSheets(analysis with { Settings = analysis.Settings with { Copies = 1 }, Pages = repeated }, cfg);
+            logical++;
+        }
+        while (scaled.Sheets < cfg.MinimumSheets && logical < pages.Count * cfg.MinimumSheets * 4);
+        return scaled;
+    }
+
+    static CostBreakdown CalculateWithoutMinimumSheets(JobAnalysis analysis, CostSettings cfg)
+    {
         var s = analysis.Settings;
         var warnings = new List<string>();
         int copies = Math.Max(1, s.Copies);
@@ -178,9 +211,6 @@ public static class CostCalculator
         bool minimumApplies = cfg.MinimumApplies == MinimumScope.AllJobs || result.Sides == 1;
         bool minimum = minimumApplies && result.Total > 0 && price < cfg.MinimumPrice;
         if (minimum) price = cfg.MinimumPrice;
-        // Menos hojas que el mínimo de hojas: por lo menos el cobro mínimo por cada una (2026-11-30).
-        if (result.Total > 0 && cfg.MinimumForSheets(result.Sheets) is > 0 and var porHojas && price < porHojas)
-            (price, minimum) = (porHojas, true);
         return result with
         {
             MarginPercent = margin,
@@ -307,7 +337,7 @@ public static class CostCalculator
         decimal price = PriceFor(cost, special, cfg.RoundTo, paperCost, paperMargin);
         bool minimumApplies = cfg.MinimumApplies == MinimumScope.AllJobs || sides == 1;
         if (cfg.Special.ApplyMinimum && minimumApplies && cost > 0 && price < cfg.MinimumPrice) price = cfg.MinimumPrice;
-        if (cfg.Special.ApplyMinimum && cost > 0) price = Math.Max(price, cfg.MinimumForSheets(sheets));
+        if (cfg.Special.ApplyMinimum && cost > 0) price = Math.Max(price, cfg.MinimumForSheets(sheets, calculatedPrice));
         return Math.Min(price, calculatedPrice);
     }
 

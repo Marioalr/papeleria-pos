@@ -48,8 +48,7 @@ Desde el 2026-10-31 (la instalación desde cero) los costos de cada sucursal se 
 impresiones, en español: cada cartucho (su precio y lo que rinde), el papel de cada tamaño y tipo (lo que cuesta el paquete y sus
 hojas, con el precio por hoja que sale), la caja de mantenimiento, el margen (uno para todo, por tramos del costo del trabajo o de
 cada hoja, como el mayoreo de Control Print, o [por curvas](#las-curvas-del-margen) desde el 2026-11-08), el margen del papel (vacío: el mismo que lo demás), el cobro mínimo (para todo o solo
-para lo de una cara), el mínimo de hojas (2026-11-30: con menos hojas, por lo menos el cobro mínimo por cada hoja impresa aunque lleve
-poca tinta; con 10 y $2, 3 hojas son por lo menos $6; 0, sin él) y el redondeo. Lo demás (la calibración, la luz, la depreciación, los tipos de papel) se queda como está. Antes
+para lo de una cara), el [mínimo de hojas](#el-mínimo-de-hojas) (2026-11-30) y el redondeo. Lo demás (la calibración, la luz, la depreciación, los tipos de papel) se queda como está. Antes
 nada en el POS los cambiaba: eran los de Control Print (la caja 2) o los de fábrica, con el papel en cero.
 
 - **Quién:** los ve quien tiene «Ver costos, utilidad y margen» y los cambia quien además tiene «Configurar la impresora»; lo revisa
@@ -974,3 +973,24 @@ dotnet run --project src/PapeleriaPos.Herramientas -- analizar-control-print [--
 
 Sin documentos, notas ni nombres de clientes: los trabajos van por su número y su día. Por omisión toma la recopilación más nueva de
 `~/.cache/control-print-datos` (en Windows, `Documentos\TPV\control-print-datos`).
+
+## El mínimo de hojas
+
+El dueño (2026-11-30): «si pongo 10 hojas, siempre que se impriman menos de 10 hojas, sin importar que tengan una milésima de tinta,
+cobrará 2 × las hojas impresas». Se escribe en Configuración › Impresoras, junto al cobro mínimo (de 0 a 500; 0, sin él, como llega).
+
+- Con menos hojas que el mínimo, el precio es **por lo menos** el cobro mínimo por cada hoja impresa. Si por la tinta sale más, lo de
+  siempre: nunca baja.
+- **Su tope** (revisión del PR #283, **por revisar con el dueño**): nunca más de lo que costaría el mismo trabajo con el mínimo de hojas
+  (sus páginas repetidas hasta llegar a esas hojas). Sin el tope, con $2 y 10, 9 hojas costaban $18 y 10 hojas $6, y hasta 32 hojas
+  salían más baratas que 9: quien lo notara imprimiría una hoja en blanco de más. Con el tope, imprimir menos nunca cuesta más.
+- Son **hojas**, no caras: en dúplex, dos caras por hoja; con póster, las hojas del póster. Una hoja en dúplex con «solo a lo de una
+  cara» ahora lleva el mínimo (antes, con dos caras, no).
+- Va al registrar, al cotizar, en las tarjetas del contador, en el precio especial con mínimo y en «solo lo que salió» (con las hojas que
+  salieron; su tope, el trabajo completo llevado al mínimo de hojas).
+- **Lo que ya está por cobrar y lo cotizado antes** se vuelven a calcular con el de hoy cuando se recalculan: conviene prenderlo con la
+  lista de por cobrar limpia.
+- **Con Control Print configurado**, sus costos reemplazan todos los de la sucursal: el mínimo de hojas se borra y no se puede
+  cambiar (como el resto de los costos). En la tienda ya no hay Control Print.
+- Pendientes con el dueño: si las tarjetas «Copias o celular» lo llevan, y una nota en F2 y en el ticket («Mínimo por hoja: 3 × $2.00»),
+  como la del póster.
