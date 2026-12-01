@@ -84,6 +84,12 @@ public class TrabajoHistorialControlPrint
     /// </summary>
     public int? NumeroDelDia { get; set; }
 
+    /// <summary>
+    /// El día (hora de México) del contador que dio <see cref="NumeroDelDia"/>: se guarda con él para que el central no lo vuelva a
+    /// calcular de la hora (revisión del PR #286). Vacío mientras no tiene número.
+    /// </summary>
+    public DateOnly? DiaDelNumero { get; set; }
+
     public required string Pc { get; set; }
 
     /// <summary>La cola de Windows en que se imprimió.</summary>

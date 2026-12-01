@@ -23,6 +23,10 @@ namespace PapeleriaPos.Datos;
 /// por el día de <see cref="CotizacionImpresion.CreadaUtc"/>.</item>
 /// </list>
 /// Las filas de antes de la migración <c>NumeroDelDia</c> lo recibieron una sola vez, en orden de hora y luego de llave.
+/// <para>Para el central (revisión del PR #286): el día del contador se guarda con el número (<c>DiaDelNumero</c>) y no se recalcula
+/// de la hora; cada contador se nombra por su tipo (<see cref="Impresion"/>, <see cref="ControlPrint"/>, <see cref="Cotizacion"/>); y
+/// puede haber huecos (una tarjeta que se borra al encogerse, un guardado que falla después de numerar), así que el cuadre no
+/// supone números seguidos.</para>
 /// </summary>
 public static class NumeroDelDia
 {
@@ -32,11 +36,24 @@ public static class NumeroDelDia
     /// <summary>Cómo se llama en el central una cotización: «Cotización 3».</summary>
     public static string Cotizacion(int numero) => $"Cotización {numero}";
 
+    /// <summary>
+    /// Cómo se llama en el central un trabajo de Control Print: «Control Print 3». Su contador va aparte del de las cajas, así que no
+    /// se llama «Impresión N»: el mismo día hay una «Impresión 3» y un «Control Print 3». Tampoco es el «#1234» de la línea de la
+    /// venta, que es el número de Control Print (revisión del PR #286).
+    /// </summary>
+    public static string ControlPrint(int numero) => $"Control Print {numero}";
+
     /// <summary>El contador de un día: <c>{tipo}:{sucursal}:{aaaammdd}</c>, con el día de México.</summary>
-    public static string Contador(string tipo, Guid sucursalId, DateTime utc) => $"{tipo}:{sucursalId}:{HoraMexico.ALocal(utc):yyyyMMdd}";
+    public static string Contador(string tipo, Guid sucursalId, DateTime utc) => $"{tipo}:{sucursalId}:{Dia(utc):yyyyMMdd}";
+
+    /// <summary>
+    /// El día (hora de México) del contador: se guarda con el número (<c>DiaDelNumero</c>), y el central lo lee de ahí en vez de
+    /// recalcularlo de la hora.
+    /// </summary>
+    public static DateOnly Dia(DateTime utc) => DateOnly.FromDateTime(HoraMexico.ALocal(utc));
 
     /// <summary>Una fila nueva sin número: a qué contador le toca y, si es de Control Print, su trabajo allá.</summary>
-    internal sealed record PorNumerar(EntityEntry Entrada, string Contador, Guid SucursalId, long? TrabajoControlPrint);
+    internal sealed record PorNumerar(EntityEntry Entrada, string Contador, DateOnly Dia, Guid SucursalId, long? TrabajoControlPrint);
 
     /// <summary>
     /// Un trabajo de Control Print: su número allá y su contador (sucursal y día). Con el día, porque un Control Print que se
@@ -59,18 +76,20 @@ public static class NumeroDelDia
         // Ya con el candado de escritura (SQLite: BEGIN IMMEDIATE), se vuelve a leer: si el servicio y Herramientas numeran a la
         // vez, el segundo espera y ve lo que dejó el primero, en vez de numerar otra vez las mismas filas.
         await using var transaccion = db.Database.CurrentTransaction is null ? await db.Database.BeginTransactionAsync(ct) : null;
-        var trabajos = await db.Set<TrabajoImpresion>().Where(t => t.NumeroDelDia == null)
-            .Select(t => new Falta(t.Id, t.SucursalId, t.ImpresoUtc, null)).ToListAsync(ct);
-        var historial = await db.Set<TrabajoHistorialControlPrint>().Where(t => t.NumeroDelDia == null)
-            .Select(t => new Falta(t.Id, t.SucursalId, t.DetectadoUtc, t.TrabajoId)).ToListAsync(ct);
-        var cobrados = await db.Set<TrabajoControlPrintCobrado>().Where(t => t.NumeroDelDia == null)
-            .Select(t => new Falta(t.Id, t.SucursalId, t.DetectadoUtc, t.TrabajoId)).ToListAsync(ct);
-        var cotizaciones = await db.Set<CotizacionImpresion>().Where(t => t.NumeroDelDia == null)
-            .Select(t => new Falta(t.Id, t.SucursalId, t.CreadaUtc, null)).ToListAsync(ct);
+        // Sin día: las que no tienen número, y las que lo recibieron antes de que el día se guardara (migración DiaDelNumero).
+        var trabajos = await db.Set<TrabajoImpresion>().Where(t => t.DiaDelNumero == null)
+            .Select(t => new Falta(t.Id, t.SucursalId, t.ImpresoUtc, null, t.NumeroDelDia)).ToListAsync(ct);
+        var historial = await db.Set<TrabajoHistorialControlPrint>().Where(t => t.DiaDelNumero == null)
+            .Select(t => new Falta(t.Id, t.SucursalId, t.DetectadoUtc, t.TrabajoId, t.NumeroDelDia)).ToListAsync(ct);
+        var cobrados = await db.Set<TrabajoControlPrintCobrado>().Where(t => t.DiaDelNumero == null)
+            .Select(t => new Falta(t.Id, t.SucursalId, t.DetectadoUtc, t.TrabajoId, t.NumeroDelDia)).ToListAsync(ct);
+        var cotizaciones = await db.Set<CotizacionImpresion>().Where(t => t.DiaDelNumero == null)
+            .Select(t => new Falta(t.Id, t.SucursalId, t.CreadaUtc, null, t.NumeroDelDia)).ToListAsync(ct);
         if (trabajos.Count + historial.Count + cobrados.Count + cotizaciones.Count == 0)
             return 0;
 
-        var deControlPrint = historial.Concat(cobrados).Select(f => (f.SucursalId, f.TrabajoControlPrint!.Value)).Distinct().ToList();
+        var deControlPrint = historial.Concat(cobrados).Where(f => f.Numero is null).Select(f => (f.SucursalId, f.TrabajoControlPrint!.Value))
+            .Distinct().ToList();
         var conocidos = deControlPrint.Count > 0 ? await YaNumeradosAsync(db, deControlPrint, ct) : [];
 
         async Task Numerar<T>(List<Falta> faltan, string tipo) where T : class
@@ -78,6 +97,14 @@ public static class NumeroDelDia
             // En orden de hora y luego de llave como la guarda la base (el Guid en mayúsculas).
             foreach (var f in faltan.OrderBy(f => f.Utc).ThenBy(f => f.Id.ToString().ToUpperInvariant(), StringComparer.Ordinal))
             {
+                var dia = Dia(f.Utc);
+                if (f.Numero is not null)
+                {
+                    // Ya tenía número (de antes de guardar el día): solo su día, el mismo con el que se numeró.
+                    await db.Set<T>().Where(t => EF.Property<Guid>(t, "Id") == f.Id && EF.Property<DateOnly?>(t, nameof(TrabajoImpresion.DiaDelNumero)) == null)
+                        .ExecuteUpdateAsync(u => u.SetProperty(t => EF.Property<DateOnly?>(t, nameof(TrabajoImpresion.DiaDelNumero)), dia), ct);
+                    continue;
+                }
                 var contador = Contador(tipo, f.SucursalId, f.Utc);
                 int numero;
                 if (f.TrabajoControlPrint is { } trabajo && conocidos.TryGetValue(new(contador, trabajo), out var conocido))
@@ -90,7 +117,8 @@ public static class NumeroDelDia
                 }
                 // Solo si sigue sin número: lo leído arriba ya fue con el candado, esto es para no pisar nunca uno puesto.
                 await db.Set<T>().Where(t => EF.Property<Guid>(t, "Id") == f.Id && EF.Property<int?>(t, nameof(TrabajoImpresion.NumeroDelDia)) == null)
-                    .ExecuteUpdateAsync(u => u.SetProperty(t => EF.Property<int?>(t, nameof(TrabajoImpresion.NumeroDelDia)), numero), ct);
+                    .ExecuteUpdateAsync(u => u.SetProperty(t => EF.Property<int?>(t, nameof(TrabajoImpresion.NumeroDelDia)), numero)
+                        .SetProperty(t => EF.Property<DateOnly?>(t, nameof(TrabajoImpresion.DiaDelNumero)), dia), ct);
             }
         }
 
@@ -104,14 +132,17 @@ public static class NumeroDelDia
         return trabajos.Count + historial.Count + cobrados.Count + cotizaciones.Count;
     }
 
-    /// <summary>Si alguna de las cuatro tablas tiene filas sin número.</summary>
+    /// <summary>
+    /// Si alguna de las cuatro tablas tiene filas sin día (y así sin número), con el índice parcial de cada una (<c>IX_…_SinNumero</c>):
+    /// sin recorrer la tabla en cada arranque.
+    /// </summary>
     private static async Task<bool> FaltaAlgunaAsync(PosDbContext db, CancellationToken ct) =>
-        await db.Set<TrabajoImpresion>().AnyAsync(t => t.NumeroDelDia == null, ct)
-        || await db.Set<TrabajoHistorialControlPrint>().AnyAsync(t => t.NumeroDelDia == null, ct)
-        || await db.Set<TrabajoControlPrintCobrado>().AnyAsync(t => t.NumeroDelDia == null, ct)
-        || await db.Set<CotizacionImpresion>().AnyAsync(t => t.NumeroDelDia == null, ct);
+        await db.Set<TrabajoImpresion>().AnyAsync(t => t.DiaDelNumero == null, ct)
+        || await db.Set<TrabajoHistorialControlPrint>().AnyAsync(t => t.DiaDelNumero == null, ct)
+        || await db.Set<TrabajoControlPrintCobrado>().AnyAsync(t => t.DiaDelNumero == null, ct)
+        || await db.Set<CotizacionImpresion>().AnyAsync(t => t.DiaDelNumero == null, ct);
 
-    private sealed record Falta(Guid Id, Guid SucursalId, DateTime Utc, long? TrabajoControlPrint);
+    private sealed record Falta(Guid Id, Guid SucursalId, DateTime Utc, long? TrabajoControlPrint, int? Numero);
 
     /// <summary>
     /// Los números que ya tienen en la base esos trabajos de Control Print, en el historial o cobrados (para que el otro copie el
@@ -141,7 +172,10 @@ public static class NumeroDelDia
     internal static void Deshacer(List<PorNumerar> filas)
     {
         foreach (var fila in filas)
+        {
             fila.Entrada.Property(nameof(TrabajoImpresion.NumeroDelDia)).CurrentValue = null;
+            fila.Entrada.Property(nameof(TrabajoImpresion.DiaDelNumero)).CurrentValue = null;
+        }
     }
 
     /// <summary>Las filas nuevas sin número de este guardado (no lee la base).</summary>
@@ -149,13 +183,13 @@ public static class NumeroDelDia
     {
         var lista = new List<PorNumerar>();
         foreach (var e in cambios.Entries<TrabajoImpresion>().Where(e => e.State == EntityState.Added && e.Entity.NumeroDelDia is null))
-            lista.Add(new(e, Contador("impresion", e.Entity.SucursalId, e.Entity.ImpresoUtc), e.Entity.SucursalId, null));
+            lista.Add(new(e, Contador("impresion", e.Entity.SucursalId, e.Entity.ImpresoUtc), Dia(e.Entity.ImpresoUtc), e.Entity.SucursalId, null));
         foreach (var e in cambios.Entries<TrabajoHistorialControlPrint>().Where(e => e.State == EntityState.Added && e.Entity.NumeroDelDia is null))
-            lista.Add(new(e, Contador("controlprint", e.Entity.SucursalId, e.Entity.DetectadoUtc), e.Entity.SucursalId, e.Entity.TrabajoId));
+            lista.Add(new(e, Contador("controlprint", e.Entity.SucursalId, e.Entity.DetectadoUtc), Dia(e.Entity.DetectadoUtc), e.Entity.SucursalId, e.Entity.TrabajoId));
         foreach (var e in cambios.Entries<TrabajoControlPrintCobrado>().Where(e => e.State == EntityState.Added && e.Entity.NumeroDelDia is null))
-            lista.Add(new(e, Contador("controlprint", e.Entity.SucursalId, e.Entity.DetectadoUtc), e.Entity.SucursalId, e.Entity.TrabajoId));
+            lista.Add(new(e, Contador("controlprint", e.Entity.SucursalId, e.Entity.DetectadoUtc), Dia(e.Entity.DetectadoUtc), e.Entity.SucursalId, e.Entity.TrabajoId));
         foreach (var e in cambios.Entries<CotizacionImpresion>().Where(e => e.State == EntityState.Added && e.Entity.NumeroDelDia is null))
-            lista.Add(new(e, Contador("cotizacion", e.Entity.SucursalId, e.Entity.CreadaUtc), e.Entity.SucursalId, null));
+            lista.Add(new(e, Contador("cotizacion", e.Entity.SucursalId, e.Entity.CreadaUtc), Dia(e.Entity.CreadaUtc), e.Entity.SucursalId, null));
         return lista;
     }
 
@@ -181,6 +215,7 @@ public static class NumeroDelDia
                     conocidos[new(fila.Contador, nuevo)] = numero;
             }
             fila.Entrada.Property(nameof(TrabajoImpresion.NumeroDelDia)).CurrentValue = numero;
+            fila.Entrada.Property(nameof(TrabajoImpresion.DiaDelNumero)).CurrentValue = fila.Dia;
         }
     }
 }

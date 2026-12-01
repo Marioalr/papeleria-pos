@@ -42,6 +42,12 @@ public class CotizacionImpresion
     /// <summary>«Cotización N» en el central (paso 3b): el consecutivo del día de su <see cref="CreadaUtc"/> en la sucursal.</summary>
     public int? NumeroDelDia { get; set; }
 
+    /// <summary>
+    /// El día (hora de México) del contador que dio <see cref="NumeroDelDia"/>: se guarda con él para que el central no lo vuelva a
+    /// calcular de la hora (revisión del PR #286). Vacío mientras no tiene número.
+    /// </summary>
+    public DateOnly? DiaDelNumero { get; set; }
+
 
     /// <summary>Páginas del documento completo.</summary>
     public int PaginasDocumento { get; set; }
