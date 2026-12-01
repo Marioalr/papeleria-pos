@@ -140,7 +140,7 @@ public sealed class NumeroDelDiaTests : IAsyncLifetime
         await Guardar(primera, empateA, empateB, ultima);
         await using (var db = _base.Contexto())
         {
-            await db.Set<TrabajoImpresion>().ExecuteUpdateAsync(u => u.SetProperty(t => t.NumeroDelDia, (int?)null));
+            await db.Set<TrabajoImpresion>().ExecuteUpdateAsync(u => u.SetProperty(t => t.NumeroDelDia, (int?)null).SetProperty(t => t.DiaDelNumero, (DateOnly?)null));
             await db.Database.ExecuteSqlRawAsync("DELETE FROM \"Secuencias\" WHERE \"Nombre\" LIKE 'impresion:%'");
         }
 
@@ -219,7 +219,7 @@ public sealed class NumeroDelDiaTests : IAsyncLifetime
                 await db.Database.ExecuteSqlRawAsync("PRAGMA foreign_keys = OFF");
                 db.AddRange(Enumerable.Range(0, 40).Select(i => Trabajo(El30(8, i))));
                 await db.SaveChangesAsync();
-                await db.Set<TrabajoImpresion>().ExecuteUpdateAsync(u => u.SetProperty(t => t.NumeroDelDia, (int?)null));
+                await db.Set<TrabajoImpresion>().ExecuteUpdateAsync(u => u.SetProperty(t => t.NumeroDelDia, (int?)null).SetProperty(t => t.DiaDelNumero, (DateOnly?)null));
                 await db.Database.ExecuteSqlRawAsync("DELETE FROM \"Secuencias\" WHERE \"Nombre\" LIKE 'impresion:%'");
             }
 
@@ -240,6 +240,57 @@ public sealed class NumeroDelDiaTests : IAsyncLifetime
         {
             ArchivosDePrueba.BorrarBase(ruta);
         }
+    }
+
+    /// <summary>
+    /// El día del contador se guarda con el número (revisión del PR #286): el central no lo recalcula de la hora. Las que ya tenían
+    /// número de antes de guardar el día lo reciben una vez, sin cambiar su número ni subir el contador.
+    /// </summary>
+    [Fact]
+    public async Task El_dia_se_guarda_con_el_numero_y_las_de_antes_lo_reciben_sin_cambiar_de_numero()
+    {
+        // 23:30 del 30 en México: ya es el 1 en UTC, y su día sigue siendo el 30. La otra ya es del 1 en México.
+        var noche = Trabajo(El30(23, 30));
+        var otra = Trabajo(El30(24));
+        await Guardar(noche, otra);
+        await using (var db = _base.Contexto())
+        {
+            var dias = await db.Set<TrabajoImpresion>().OrderBy(t => t.ImpresoUtc).Select(t => new { t.NumeroDelDia, t.DiaDelNumero }).ToListAsync();
+            Assert.Equal([new { NumeroDelDia = (int?)1, DiaDelNumero = (DateOnly?)new DateOnly(2026, 11, 30) },
+                new { NumeroDelDia = (int?)1, DiaDelNumero = (DateOnly?)new DateOnly(2026, 12, 1) }], dias);
+            // Como las deja la migración DiaDelNumero: con número y sin día.
+            await db.Set<TrabajoImpresion>().ExecuteUpdateAsync(u => u.SetProperty(t => t.DiaDelNumero, (DateOnly?)null));
+        }
+
+        await using (var db = _base.Contexto())
+            Assert.Equal(2, await NumeroDelDia.NumerarLasQueFaltanAsync(db));
+
+        Assert.Equal(1, await NumeroAsync<TrabajoImpresion>(noche.Id));
+        await using (var db = _base.Contexto())
+        {
+            Assert.Equal(new DateOnly(2026, 11, 30), await db.Set<TrabajoImpresion>().Where(t => t.Id == noche.Id).Select(t => t.DiaDelNumero).SingleAsync());
+            Assert.Equal(1, await db.Secuencias.Where(s => s.Nombre == NumeroDelDia.Contador("impresion", _matriz, noche.ImpresoUtc)).Select(s => s.Valor).SingleAsync());
+        }
+    }
+
+    /// <summary>Lo que el arranque busca cada vez va por el índice parcial de las que faltan, no recorre las tablas (revisión del PR #286).</summary>
+    [Theory]
+    [InlineData("TrabajosImpresion")]
+    [InlineData("HistorialControlPrint")]
+    [InlineData("TrabajosControlPrintCobrados")]
+    [InlineData("CotizacionesImpresion")]
+    public async Task Las_que_faltan_se_buscan_por_su_indice(string tabla)
+    {
+        await using var db = _base.Contexto();
+        var conexion = db.Database.GetDbConnection();
+        await db.Database.OpenConnectionAsync();
+        await using var comando = conexion.CreateCommand();
+        comando.CommandText = $"EXPLAIN QUERY PLAN SELECT 1 FROM \"{tabla}\" WHERE \"DiaDelNumero\" IS NULL LIMIT 1";
+        await using var lector = await comando.ExecuteReaderAsync();
+        var plan = new List<string>();
+        while (await lector.ReadAsync())
+            plan.Add(lector.GetString(3));
+        Assert.Contains(plan, p => p.Contains($"IX_{tabla}_SinNumero", StringComparison.Ordinal));
     }
 
     private static string Texto(Guid id) => id.ToString().ToUpperInvariant();

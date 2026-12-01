@@ -1,3 +1,4 @@
+using Microsoft.EntityFrameworkCore;
 using PapeleriaPos.Datos;
 using PapeleriaPos.Impresiones;
 using PapeleriaPos.Impresiones.Contratos;
@@ -122,6 +123,10 @@ public sealed class ImpresionesPorPeriodoTests
         Assert.Equal(("Cartel.pdf", "CAJA2", "L5590", "Beto", 6, 4, EstadoCobroImpresion.PorCobrar, false, 3000L),
             (falta.Documento, falta.Pc, falta.Impresora, falta.Atendio, falta.Caras, falta.CarasContadas, falta.Cobro, falta.SoloLoQueSalio, falta.PrecioCentavos));
         Assert.Equal(new DateTime(2026, 10, 21, 10, 0, 0), falta.FechaLocal);
+        // Con su «Impresión N» (revisión del PR #286), el que guardó al registrarse.
+        await using var db = t.Base.Contexto();
+        Assert.Equal(await db.Set<TrabajoImpresion>().Where(x => x.Id == falta.Id).Select(x => x.NumeroDelDia).SingleAsync(), falta.NumeroDelDia);
+        Assert.NotNull(falta.NumeroDelDia);
     }
 
     [Fact]
@@ -142,6 +147,7 @@ public sealed class ImpresionesPorPeriodoTests
         Assert.Equal(6, d.Trabajos.Count);
         Assert.Equal(d.Trabajos.OrderBy(x => x.FechaLocal).Select(x => x.Id), d.Trabajos.Select(x => x.Id));
         Assert.All(d.Trabajos, x => Assert.Null(x.CostoCentavos));
+        Assert.All(d.Trabajos, x => Assert.NotNull(x.NumeroDelDia));
         Assert.Equal(("Copias del panel", ReporteImpresionesPorPeriodo.SinSesion),
             (TextosDeImpresionesPorPeriodo.Tipo(d.Trabajos[3].Tipo), d.Trabajos[3].Atendio));
     }

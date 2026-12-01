@@ -131,6 +131,9 @@ namespace PapeleriaPos.Datos.Migraciones
                     b.Property<DateTime>("CreadaUtc")
                         .HasColumnType("TEXT");
 
+                    b.Property<DateOnly?>("DiaDelNumero")
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("Documento")
                         .IsRequired()
                         .HasColumnType("TEXT");
@@ -206,6 +209,10 @@ namespace PapeleriaPos.Datos.Migraciones
                         .HasColumnType("TEXT");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("DiaDelNumero")
+                        .HasDatabaseName("IX_CotizacionesImpresion_SinNumero")
+                        .HasFilter("\"DiaDelNumero\" IS NULL");
 
                     b.HasIndex("TrabajoId");
 
@@ -468,6 +475,9 @@ namespace PapeleriaPos.Datos.Migraciones
                     b.Property<DateTime>("DetectadoUtc")
                         .HasColumnType("TEXT");
 
+                    b.Property<DateOnly?>("DiaDelNumero")
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("Documento")
                         .IsRequired()
                         .HasColumnType("TEXT");
@@ -505,6 +515,10 @@ namespace PapeleriaPos.Datos.Migraciones
 
                     b.HasKey("Id");
 
+                    b.HasIndex("DiaDelNumero")
+                        .HasDatabaseName("IX_TrabajosControlPrintCobrados_SinNumero")
+                        .HasFilter("\"DiaDelNumero\" IS NULL");
+
                     b.HasIndex("VentaId");
 
                     b.HasIndex("SucursalId", "TrabajoId", "DetectadoUtc")
@@ -541,6 +555,9 @@ namespace PapeleriaPos.Datos.Migraciones
                         .HasColumnType("INTEGER");
 
                     b.Property<DateTime>("DetectadoUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateOnly?>("DiaDelNumero")
                         .HasColumnType("TEXT");
 
                     b.Property<string>("Documento")
@@ -583,6 +600,10 @@ namespace PapeleriaPos.Datos.Migraciones
                         .HasColumnType("INTEGER");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("DiaDelNumero")
+                        .HasDatabaseName("IX_HistorialControlPrint_SinNumero")
+                        .HasFilter("\"DiaDelNumero\" IS NULL");
 
                     b.HasIndex("SucursalId", "DetectadoUtc");
 
@@ -654,6 +675,9 @@ namespace PapeleriaPos.Datos.Migraciones
 
                     b.Property<string>("DetalleJson")
                         .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateOnly?>("DiaDelNumero")
                         .HasColumnType("TEXT");
 
                     b.Property<string>("Documento")
@@ -792,6 +816,10 @@ namespace PapeleriaPos.Datos.Migraciones
                     b.HasKey("Id");
 
                     b.HasIndex("CajaId");
+
+                    b.HasIndex("DiaDelNumero")
+                        .HasDatabaseName("IX_TrabajosImpresion_SinNumero")
+                        .HasFilter("\"DiaDelNumero\" IS NULL");
 
                     b.HasIndex("ServicioId");
 
