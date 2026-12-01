@@ -2174,6 +2174,19 @@ Con la cola grande (lo que haya por cobrar), en la caja principal y en la caja 2
 10. **«La lista cambió» con 100 tarjetas:** imprime algo con F2 cerrado y, al abrir, Enter enseguida: ¿se ve el aviso o queda
     abajo de la lista?
 
+## El mínimo de páginas y «nunca baja» (2026-11-30, PR #283)
+
+1. **El mínimo de páginas:** en Configuración › Impresoras, pon 10 en «Mínimo de páginas» (ya no está «A qué se cobra el mínimo»).
+   Imprime 3 páginas de texto: F2 dice «Mínimo por página: 3 × $2.00.» y cobra $6; las mismas 3 a doble cara, también $6. Imprime 9 y
+   10 páginas: 9 sale más caro que 10 (lo decidió el dueño; el cajero lo arregla con Ctrl+E). Imprime 4 páginas de texto y una foto:
+   las 4 a $2 cada una más lo de la foto.
+2. **Con más tinta no baja (curvas):** cotiza o imprime el mismo documento con un poco más de tinta donde la curva por tinta baja de
+   golpe: el de más tinta no debe salir más barato; el detalle del margen dice «al precio de menos tinta» donde se emparejó.
+3. **Nunca baja al cambiar de tramo (solo con el margen por tramos):** en la tabla de los tramos, la columna «Al cambiar de tramo» dice dónde cae cada cambio en pesos.
+   Imprime dos trabajos casi iguales, uno a cada lado de un cambio de tramo (por ejemplo, el mismo documento con una página más, o con
+   un poco más de tinta): el de más no debe salir más barato.
+4. Revisa si algún cambio de tramo cae entre $15 y $50 (dice «cae entre $15 y $50»; la columna es aproximada): dile al dueño cuál.
+
 ## La bitácora de copias (2026-12-01, paso 1)
 
 Donde el POS ya cobre (la bitácora compara con lo cobrado en el POS). En la sucursal 2, solo cuando el POS cobre ahí, la primera escritura

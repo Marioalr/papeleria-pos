@@ -24,8 +24,28 @@ public sealed class CostSettings
     /// <summary>Cobro mínimo: si el precio calculado es menor, se cobra este monto.</summary>
     public decimal MinimumPrice { get; set; } = 2m;
 
-    /// <summary>A qué trabajos aplica el cobro mínimo.</summary>
+    /// <summary>
+    /// Sin efecto desde el #283: el cobro mínimo vale para todo trabajo (el dueño, 2026-12-01: «ninguna página cuesta menos de $2, sin importar
+    /// si son a doble cara o no»). Ya no está en la Configuración; se queda para leer los costos guardados.
+    /// </summary>
     public MinimumScope MinimumApplies { get; set; } = MinimumScope.SinglePage;
+
+    /// <summary>
+    /// Mínimo de páginas (el dueño, 2026-11-30; por páginas desde el 2026-12-01): en un trabajo de menos páginas (caras impresas, con sus
+    /// copias), ninguna página cuesta menos de <see cref="MinimumPrice"/>, «sin importar si son a doble cara o no», aunque lleve casi nada de
+    /// tinta. Con 10 y $2: 3 páginas, por lo menos $6. 0: sin él.
+    /// </summary>
+    public int MinimumPages { get; set; }
+
+    /// <summary>
+    /// Lo mínimo que se cobra por <paramref name="pages"/> páginas (caras impresas) con <see cref="MinimumPages"/>; 0 si no aplica. Como lo dijo
+    /// el dueño, sin tope: el salto en <see cref="MinimumPages"/> (con $2 y 10, 9 páginas por lo menos $18 y 10 páginas lo de siempre) es
+    /// decisión suya (2026-11-30: «es preferible el salto hacia arriba»).
+    /// </summary>
+    public decimal MinimumForPages(int pages) => MinimumPages > 0 && pages > 0 && pages < MinimumPages ? MinimumPrice * pages : 0;
+
+    /// <summary>Si en un trabajo de <paramref name="pages"/> páginas cada página lleva el cobro mínimo (<see cref="MinimumPages"/>).</summary>
+    public bool EachPageHasMinimum(int pages) => MinimumForPages(pages) > 0;
 
     /// <summary>Escalado automático del margen (mayoreo).</summary>
     public ScalingMode Scaling { get; set; } = ScalingMode.ByJobCost;
