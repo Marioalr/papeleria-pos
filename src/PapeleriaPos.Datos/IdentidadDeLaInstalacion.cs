@@ -56,7 +56,19 @@ public static class IdentidadDeLaInstalacion
                 return null;
             case 1:
                 await FijarAsync(db, unas[0], ct);
-                await db.SaveChangesAsync(ct);
+                try
+                {
+                    await db.SaveChangesAsync(ct);
+                }
+                catch (DbUpdateException)
+                {
+                    // Otro proceso la puso entre la revisión y el guardado (el servicio y una herramienta a la vez): ya está, con la suya.
+                    // Si no es eso (el disco lleno), el error sigue.
+                    foreach (var puesta in db.ChangeTracker.Entries<EstaInstalacion>().ToList())
+                        puesta.State = EntityState.Detached;
+                    if (!await db.Instalacion.AsNoTracking().AnyAsync(ct))
+                        throw;
+                }
                 return null;
             default:
                 return SinSucursal;
