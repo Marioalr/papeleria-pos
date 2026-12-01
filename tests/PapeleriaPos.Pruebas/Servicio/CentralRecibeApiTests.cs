@@ -40,7 +40,7 @@ public sealed partial class CentralRecibeApiTests : IDisposable
         b.ConfigureTestServices(s =>
         {
             s.RemoveAll<ReplicasDelCentral>();
-            s.AddSingleton(new ReplicasDelCentral(_carpeta, CentralDePrueba.CopiarPlantillaAsync));
+            s.AddSingleton(new ReplicasDelCentral(_carpeta, migrarNueva: CentralDePrueba.CopiarPlantillaAsync));
             s.AddSingleton<ILoggerProvider>(_registro);
             s.AddSingleton<IStartupFilter>(new DesdeLaMismaMaquina());
         });
@@ -215,6 +215,25 @@ public sealed partial class CentralRecibeApiTests : IDisposable
         Assert.Equal(HttpStatusCode.Unauthorized, (await EnlazarAsync(cliente, "AAAA-AAAA-AAAA", Guid.NewGuid())).StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, (await EnlazarAsync(cliente, "AAAA-AAAA-AAAA", Guid.NewGuid())).StatusCode);
         Assert.Equal(HttpStatusCode.TooManyRequests, (await EnlazarAsync(cliente, await CodigoAsync(), Guid.NewGuid())).StatusCode);
+    }
+
+    [Fact]
+    public async Task Muchas_llaves_que_no_sirven_desde_una_direccion_contestan_429()
+    {
+        // El tope por llave no alcanza a quien prueba una distinta cada vez: por dirección, las que no sirven.
+        await using var fabrica = Central(("Central:FallidosPorMinuto", "3"));
+        using var cliente = fabrica.CreateClient();
+        var sucursal = Guid.NewGuid();
+        var llave = await LlaveAsync(cliente, await CodigoAsync(), sucursal);
+        var cuerpo = ContratoDeSubida.Comprimir(Lote(sucursal, Guid.NewGuid(), 0, 1, "Papelería"));
+
+        for (var i = 0; i < 3; i++)
+            Assert.Equal(HttpStatusCode.Unauthorized, (await MandarAsync(cliente, $"Bearer otra-{i}", cuerpo)).StatusCode);
+        var cuarta = await MandarAsync(cliente, "Bearer otra-mas", cuerpo);
+        Assert.Equal(HttpStatusCode.TooManyRequests, cuarta.StatusCode);
+        Assert.Equal("60", cuarta.Headers.RetryAfter?.ToString());
+        // Desde esa dirección espera el minuto, aunque la siguiente traiga la buena.
+        Assert.Equal(HttpStatusCode.TooManyRequests, (await MandarAsync(cliente, $"Bearer {llave}", cuerpo)).StatusCode);
     }
 
     [Fact]

@@ -11,7 +11,7 @@ using PapeleriaPos.Datos.Central;
 namespace PapeleriaPos.Datos.Central.Migraciones
 {
     [DbContext(typeof(CentralDbContext))]
-    [Migration("20261201184255_CentralInicial")]
+    [Migration("20261201194331_CentralInicial")]
     partial class CentralInicial
     {
         /// <inheritdoc />
@@ -81,6 +81,9 @@ namespace PapeleriaPos.Datos.Central.Migraciones
 
             modelBuilder.Entity("PapeleriaPos.Datos.Central.EpocaApartada", b =>
                 {
+                    b.Property<Guid>("SucursalId")
+                        .HasColumnType("TEXT");
+
                     b.Property<Guid>("Epoca")
                         .HasColumnType("TEXT");
 
@@ -90,14 +93,39 @@ namespace PapeleriaPos.Datos.Central.Migraciones
                     b.Property<string>("Carpeta")
                         .HasColumnType("TEXT");
 
+                    b.HasKey("SucursalId", "Epoca");
+
+                    b.ToTable("EpocasApartadas", (string)null);
+                });
+
+            modelBuilder.Entity("PapeleriaPos.Datos.Central.FilaQuitadaPorChoque", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<Guid>("Epoca")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("FechaUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Llave")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
                     b.Property<Guid>("SucursalId")
                         .HasColumnType("TEXT");
 
-                    b.HasKey("Epoca");
+                    b.Property<string>("Tabla")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
 
                     b.HasIndex("SucursalId");
 
-                    b.ToTable("EpocasApartadas", (string)null);
+                    b.ToTable("FilasQuitadas", (string)null);
                 });
 
             modelBuilder.Entity("PapeleriaPos.Datos.Central.SucursalEnlazada", b =>
@@ -111,14 +139,20 @@ namespace PapeleriaPos.Datos.Central.Migraciones
                     b.Property<Guid?>("Epoca")
                         .HasColumnType("TEXT");
 
+                    b.Property<DateTime?>("EpocaDesdeUtc")
+                        .HasColumnType("TEXT");
+
                     b.Property<DateTime?>("EsperaDesdeUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("EsperaHuella")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("EsperaLote")
                         .HasColumnType("TEXT");
 
                     b.Property<string>("EsperaMotivo")
                         .HasColumnType("TEXT");
-
-                    b.Property<long>("FilasQuitadasPorChoque")
-                        .HasColumnType("INTEGER");
 
                     b.Property<string>("HuellaDeLlave")
                         .IsRequired()

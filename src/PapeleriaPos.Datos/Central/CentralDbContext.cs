@@ -22,6 +22,7 @@ public class CentralDbContext(DbContextOptions<CentralDbContext> options) : DbCo
     public DbSet<CodigoDeEnlace> Codigos => Set<CodigoDeEnlace>();
     public DbSet<EpocaApartada> EpocasApartadas => Set<EpocaApartada>();
     public DbSet<AvisoDelCentral> Avisos => Set<AvisoDelCentral>();
+    public DbSet<FilaQuitadaPorChoque> FilasQuitadas => Set<FilaQuitadaPorChoque>();
 
     /// <summary>
     /// Las opciones para <c>central.db</c> en <paramref name="carpeta"/>. Sin pool: cada operación abre y cierra, y la carpeta se puede
@@ -36,6 +37,7 @@ public class CentralDbContext(DbContextOptions<CentralDbContext> options) : DbCo
         await using var db = new CentralDbContext(Opciones(carpeta));
         await db.Database.MigrateAsync(ct);
         await db.Database.ExecuteSqlRawAsync("PRAGMA journal_mode=WAL;", ct);
+        PermisosDelCentral.Base(Path.Combine(carpeta, Archivo));
     }
 
     protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder) => optionsBuilder.AddInterceptors(AjustesAlAbrir.Instancia);
@@ -61,9 +63,16 @@ public class CentralDbContext(DbContextOptions<CentralDbContext> options) : DbCo
         modelBuilder.Entity<EpocaApartada>(e =>
         {
             e.ToTable("EpocasApartadas");
-            e.HasKey(a => a.Epoca);
-            e.Property(a => a.Epoca).ValueGeneratedNever();
-            e.HasIndex(a => a.SucursalId);
+            // Por sucursal: dos sucursales con la misma época (una copia de la base de otra) no se estorban.
+            e.HasKey(a => new { a.SucursalId, a.Epoca });
+        });
+        modelBuilder.Entity<FilaQuitadaPorChoque>(e =>
+        {
+            e.ToTable("FilasQuitadas");
+            e.HasKey(f => f.Id);
+            e.Property(f => f.Tabla).IsRequired();
+            e.Property(f => f.Llave).IsRequired();
+            e.HasIndex(f => f.SucursalId);
         });
         modelBuilder.Entity<AvisoDelCentral>(e =>
         {
@@ -104,11 +113,35 @@ public class SucursalEnlazada
     /// <summary>Por qué espera (la estructura, el protocolo o las tablas que el central no conoce).</summary>
     public string? EsperaMotivo { get; set; }
 
-    /// <summary>
-    /// Cuántas filas se han quitado de su réplica por chocar en un valor único con una que llegó (un código de barras que pasó de un
-    /// producto a otro). Cada una queda en el registro; si un duplicado de verdad se perdiera, el cuadre lo encuentra y esto lo dice.
-    /// </summary>
-    public long FilasQuitadasPorChoque { get; set; }
+    /// <summary>La cabecera del lote que espera: su época, su tramo y su estructura (el cuerpo no se guarda).</summary>
+    public string? EsperaLote { get; set; }
+
+    /// <summary>La huella (SHA-256) del cuerpo del lote que espera: para saber si la tienda manda el mismo.</summary>
+    public string? EsperaHuella { get; set; }
+
+    /// <summary>Desde cuándo va su época vigente: entre dos épocas nuevas pasan al menos unos minutos.</summary>
+    public DateTime? EpocaDesdeUtc { get; set; }
+}
+
+/// <summary>
+/// Una fila que se quitó de una réplica por chocar en un valor único con una que llegó en un lote, y que ese lote no traía (un código de
+/// barras que pasó de un producto a otro, y el cambio del primero todavía no llega). Para el cuadre: si no vuelve, ahí se ve. Solo la
+/// tabla y la llave; nunca los valores de la fila.
+/// </summary>
+public class FilaQuitadaPorChoque
+{
+    public int Id { get; set; }
+
+    public Guid SucursalId { get; set; }
+
+    public Guid Epoca { get; set; }
+
+    public required string Tabla { get; set; }
+
+    /// <summary>La llave, como arreglo JSON (la forma de <c>PorSubir.Llave</c>).</summary>
+    public required string Llave { get; set; }
+
+    public DateTime FechaUtc { get; set; }
 }
 
 /// <summary>Un código de un solo uso para enlazar una sucursal: de él, solo la huella.</summary>

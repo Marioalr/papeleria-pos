@@ -56,7 +56,24 @@ namespace PapeleriaPos.Datos.Central.Migraciones
                 },
                 constraints: table =>
                 {
-                    table.PrimaryKey("PK_EpocasApartadas", x => x.Epoca);
+                    table.PrimaryKey("PK_EpocasApartadas", x => new { x.SucursalId, x.Epoca });
+                });
+
+            migrationBuilder.CreateTable(
+                name: "FilasQuitadas",
+                columns: table => new
+                {
+                    Id = table.Column<int>(type: "INTEGER", nullable: false)
+                        .Annotation("Sqlite:Autoincrement", true),
+                    SucursalId = table.Column<Guid>(type: "TEXT", nullable: false),
+                    Epoca = table.Column<Guid>(type: "TEXT", nullable: false),
+                    Tabla = table.Column<string>(type: "TEXT", nullable: false),
+                    Llave = table.Column<string>(type: "TEXT", nullable: false),
+                    FechaUtc = table.Column<DateTime>(type: "TEXT", nullable: false)
+                },
+                constraints: table =>
+                {
+                    table.PrimaryKey("PK_FilasQuitadas", x => x.Id);
                 });
 
             migrationBuilder.CreateTable(
@@ -71,7 +88,9 @@ namespace PapeleriaPos.Datos.Central.Migraciones
                     UltimoLoteUtc = table.Column<DateTime>(type: "TEXT", nullable: true),
                     EsperaDesdeUtc = table.Column<DateTime>(type: "TEXT", nullable: true),
                     EsperaMotivo = table.Column<string>(type: "TEXT", nullable: true),
-                    FilasQuitadasPorChoque = table.Column<long>(type: "INTEGER", nullable: false)
+                    EsperaLote = table.Column<string>(type: "TEXT", nullable: true),
+                    EsperaHuella = table.Column<string>(type: "TEXT", nullable: true),
+                    EpocaDesdeUtc = table.Column<DateTime>(type: "TEXT", nullable: true)
                 },
                 constraints: table =>
                 {
@@ -90,8 +109,8 @@ namespace PapeleriaPos.Datos.Central.Migraciones
                 unique: true);
 
             migrationBuilder.CreateIndex(
-                name: "IX_EpocasApartadas_SucursalId",
-                table: "EpocasApartadas",
+                name: "IX_FilasQuitadas_SucursalId",
+                table: "FilasQuitadas",
                 column: "SucursalId");
 
             migrationBuilder.CreateIndex(
@@ -112,6 +131,9 @@ namespace PapeleriaPos.Datos.Central.Migraciones
 
             migrationBuilder.DropTable(
                 name: "EpocasApartadas");
+
+            migrationBuilder.DropTable(
+                name: "FilasQuitadas");
 
             migrationBuilder.DropTable(
                 name: "Sucursales");

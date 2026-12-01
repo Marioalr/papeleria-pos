@@ -87,8 +87,12 @@ public static class ModoCentral
         // central.db, con su contexto y sus migraciones (no las de la tienda). Si no se puede, no arranca.
         CentralDbContext.PrepararAsync(carpeta).GetAwaiter().GetResult();
 
+        // Las réplicas que ya hay, al día antes de atender (el central se actualiza antes que las tiendas): sin cancelarse a la mitad.
+        var replicas = new ReplicasDelCentral(carpeta);
+        replicas.PrepararLasQueHayAsync().GetAwaiter().GetResult();
+
         builder.Services.TryAddSingleton(TimeProvider.System);
-        builder.Services.TryAddSingleton(new ReplicasDelCentral(carpeta));
+        builder.Services.TryAddSingleton(replicas);
         builder.Services.TryAddSingleton(new OpcionesDelReceptor());
         builder.Services.AddSingleton(p => new EnlaceDeSucursales(carpeta, p.GetRequiredService<TimeProvider>()));
         builder.Services.AddSingleton(p => new ReceptorDeLotes(carpeta, p.GetRequiredService<ReplicasDelCentral>(),

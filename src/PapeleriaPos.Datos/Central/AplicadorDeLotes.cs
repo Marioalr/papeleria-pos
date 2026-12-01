@@ -67,6 +67,8 @@ public static class AplicadorDeLotes
             }
             if (borrado.Llave.Count != tabla.Llave.Count)
                 throw new LoteInvalido($"Un borrado de «{borrado.Tabla}» trae {borrado.Llave.Count} valores de llave; son {tabla.Llave.Count}.");
+            for (var i = 0; i < tabla.Llave.Count; i++)
+                tabla.RevisarTipo(tabla.Llave[i], borrado.Llave[i]);
             UnaVez(borrado.Tabla, borrado.Llave);
             borrados.Add((tabla, borrado.Llave));
         }
@@ -93,6 +95,8 @@ public static class AplicadorDeLotes
                 throw new LoteInvalido($"Las filas de «{delLote.Tabla}» no traen su llave completa ({string.Join(", ", tabla.Llave)}).");
             foreach (var fila in delLote.Filas)
             {
+                foreach (var (columna, posicion) in posiciones)
+                    tabla.RevisarTipo(columna, fila[posicion]);
                 var valoresDeLlave = llave.Select(i => fila[posiciones[i].Posicion]).ToList();
                 if (valoresDeLlave.Any(v => v.EsNulo))
                     throw new LoteInvalido($"Una fila de «{delLote.Tabla}» trae su llave vacía.");
@@ -224,9 +228,38 @@ public static class AplicadorDeLotes
             Suben.UnionWith(Llave);
             Vacias = propiedades.Where(p => !p.IsNullable && !Llave.Contains(p.GetColumnName()))
                 .ToDictionary(p => p.GetColumnName(), Vacio, StringComparer.Ordinal);
+            Tipos = propiedades.ToDictionary(p => p.GetColumnName(), p => (TipoDe(p), p.IsNullable && !Llave.Contains(p.GetColumnName())),
+                StringComparer.Ordinal);
             Unicos = entidad.GetIndexes().Where(i => i.IsUnique)
                 .Select(i => new IndiceUnico(i.Properties.Select(p => p.GetColumnName()).ToList(), i.GetFilter()))
                 .ToList();
+        }
+
+        /// <summary>De cada columna, el tipo con que SQLite guarda sus valores (su afinidad) y si puede ser nula.</summary>
+        public IReadOnlyDictionary<string, (Type Tipo, bool Nula)> Tipos { get; }
+
+        /// <summary>
+        /// Que un valor sea del tipo de su columna en el modelo de este central: entero, real, texto o bytes, y nulo solo donde se puede. Si
+        /// no, <see cref="LoteInvalido"/> y el lote no se aplica.
+        /// </summary>
+        public void RevisarTipo(string columna, ValorDeFila valor)
+        {
+            var (tipo, nula) = Tipos[columna];
+            if (valor.EsNulo ? !nula : valor.Valor!.GetType() != tipo)
+                throw new LoteInvalido($"Un valor de «{Nombre}.{columna}» no es del tipo de su columna "
+                    + $"({(tipo == typeof(long) ? "entero" : tipo == typeof(double) ? "real" : tipo == typeof(byte[]) ? "bytes" : "texto")}"
+                    + $"{(nula ? "" : ", sin nulos")}): no se aplicó nada.");
+        }
+
+        /// <summary>El tipo de .NET con que llega un valor de SQLite para la afinidad de la columna (INTEGER, REAL, TEXT o BLOB).</summary>
+        private static Type TipoDe(IProperty propiedad)
+        {
+            var guardado = propiedad.GetRelationalTypeMapping().StoreType.ToUpperInvariant();
+            return guardado.Contains("INT", StringComparison.Ordinal) ? typeof(long)
+                : guardado.Contains("REAL", StringComparison.Ordinal) || guardado.Contains("FLOA", StringComparison.Ordinal)
+                    || guardado.Contains("DOUB", StringComparison.Ordinal) ? typeof(double)
+                : guardado.Contains("BLOB", StringComparison.Ordinal) ? typeof(byte[])
+                : typeof(string);
         }
 
         /// <summary>Los índices únicos de la tabla (sin la llave primaria), con su filtro si lo tienen.</summary>

@@ -20,11 +20,21 @@ public static class ApiCentral
     private const string PoliticaDeLotes = "central-lotes";
     private const string PoliticaDelEnlace = "central-enlace";
 
-    /// <summary>Los topes por minuto (configurables para las pruebas: «Central:LotesPorMinuto» y «Central:EnlacesPorMinuto»).</summary>
+    /// <summary>Las peticiones sin una llave que sirva que se aceptan por minuto de una misma dirección; con más, 429.</summary>
+    public const int FallidosPorMinuto = 20;
+
+    /// <summary>
+    /// Los topes por minuto (configurables para las pruebas: «Central:LotesPorMinuto», «Central:EnlacesPorMinuto» y
+    /// «Central:FallidosPorMinuto»).
+    /// </summary>
     public static void AgregarLimites(IServiceCollection servicios, IConfiguration configuracion)
     {
         var lotes = configuracion.GetValue("Central:LotesPorMinuto", ContratoDeSubida.LotesPorMinuto);
         var enlaces = configuracion.GetValue("Central:EnlacesPorMinuto", ContratoDeSubida.EnlacesPorMinuto);
+        var fallidos = configuracion.GetValue("Central:FallidosPorMinuto", FallidosPorMinuto);
+        // Las llaves que no sirven, por dirección: el tope por llave no alcanza a quien prueba una distinta cada vez.
+        servicios.AddSingleton(new LlavesQueNoSirven(PartitionedRateLimiter.Create<string, string>(
+            direccion => RateLimitPartition.GetFixedWindowLimiter(direccion, _ => Ventana(fallidos)))));
         servicios.AddRateLimiter(o =>
         {
             o.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
@@ -78,11 +88,20 @@ public static class ApiCentral
             };
         }).RequireRateLimiting(PoliticaDelEnlace);
 
-        app.MapPost(ContratoDeSubida.RutaDeLotes, async (HttpContext contexto, EnlaceDeSucursales enlace, ReceptorDeLotes receptor) =>
+        app.MapPost(ContratoDeSubida.RutaDeLotes, async (HttpContext contexto, EnlaceDeSucursales enlace, ReceptorDeLotes receptor,
+            LlavesQueNoSirven fallidas) =>
         {
+            var direccion = contexto.Connection.RemoteIpAddress?.ToString() ?? "";
+            if (fallidas.Limitador.GetStatistics(direccion) is { CurrentAvailablePermits: 0 })
+                return Demasiadas(contexto);
             if (await SucursalDeLaPeticionAsync(contexto, enlace) is not { } sucursal)
-                return Error(StatusCodes.Status401Unauthorized,
-                    $"Falta la llave de la sucursal («Authorization: {ContratoDeSubida.EsquemaDeLaLlave} …») o no es la de ninguna.");
+            {
+                using var intento = fallidas.Limitador.AttemptAcquire(direccion);
+                return intento.IsAcquired
+                    ? Error(StatusCodes.Status401Unauthorized,
+                        $"Falta la llave de la sucursal («Authorization: {ContratoDeSubida.EsquemaDeLaLlave} …») o no es la de ninguna.")
+                    : Demasiadas(contexto);
+            }
             var cuerpo = await LeerAsync(contexto.Request, ContratoDeSubida.BytesComprimidosMaximos, contexto.RequestAborted);
             if (cuerpo is null)
                 return Results.Json(new RespuestaDelLote(ResultadoDelLote.Rechazado, 0,
@@ -128,4 +147,16 @@ public static class ApiCentral
     }
 
     private static IResult Error(int http, string motivo) => Results.Json(new ErrorDelCentral(motivo), ContratoDeSubida.Json, statusCode: http);
+
+    private static IResult Demasiadas(HttpContext contexto)
+    {
+        contexto.Response.Headers.RetryAfter = "60";
+        return Error(StatusCodes.Status429TooManyRequests, "Demasiadas peticiones sin una llave que sirva desde esta dirección: se vuelve a intentar después.");
+    }
+}
+
+/// <summary>El tope de peticiones sin una llave que sirva, por dirección.</summary>
+public sealed class LlavesQueNoSirven(PartitionedRateLimiter<string> limitador)
+{
+    public PartitionedRateLimiter<string> Limitador { get; } = limitador;
 }

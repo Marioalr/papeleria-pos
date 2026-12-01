@@ -56,7 +56,7 @@ internal sealed class CentralDePrueba : IAsyncDisposable
         var central = new CentralDePrueba();
         Directory.CreateDirectory(central.Carpeta);
         await CentralDbContext.PrepararAsync(central.Carpeta);
-        central.Replicas = new ReplicasDelCentral(central.Carpeta, migrarNueva ?? CopiarPlantillaAsync);
+        central.Replicas = new ReplicasDelCentral(central.Carpeta, central.Reloj, migrarNueva ?? CopiarPlantillaAsync);
         central.Receptor = central.ReceptorCon(opciones);
         return central;
     }

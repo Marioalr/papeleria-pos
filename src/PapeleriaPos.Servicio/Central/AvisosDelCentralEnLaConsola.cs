@@ -28,10 +28,11 @@ public static class AvisosDelCentralEnLaConsola
         await salida.WriteLineAsync(sucursales.Count == 0 ? "Ninguna sucursal enlazada." : "Sucursales:");
         foreach (var s in sucursales)
         {
-            await salida.WriteLineAsync($"- {s.Nombre} ({s.Id}): época {s.Epoca?.ToString() ?? "ninguna"}, último lote {Hora(s.UltimoLoteUtc)}, "
-                + $"{s.FilasQuitadasPorChoque} filas quitadas por chocar.");
+            var quitadas = await db.FilasQuitadas.CountAsync(f => f.SucursalId == s.Id);
+            await salida.WriteLineAsync($"- {s.Nombre} ({s.Id}): época {s.Epoca?.ToString() ?? "ninguna"} desde {Hora(s.EpocaDesdeUtc)}, "
+                + $"último lote {Hora(s.UltimoLoteUtc)}, {quitadas} filas quitadas por chocar.");
             if (s.EsperaDesdeUtc is { } desde)
-                await salida.WriteLineAsync($"  Espera a que se actualice el central desde {Hora(desde)}: {s.EsperaMotivo}");
+                await salida.WriteLineAsync($"  Espera a que se actualice el central desde {Hora(desde)} ({s.EsperaLote}): {s.EsperaMotivo}");
         }
         var avisos = await db.Avisos.OrderByDescending(a => a.FechaUtc).ThenByDescending(a => a.Id).Take(Cuantos).ToListAsync();
         await salida.WriteLineAsync(avisos.Count == 0 ? "Sin avisos." : $"Avisos (los {Cuantos} más nuevos, en hora del centro de México):");
