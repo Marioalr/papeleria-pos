@@ -147,8 +147,8 @@ sube todo otra vez con época nueva. Nada se mezcla ni se pisa en silencio. Muda
 bandeja, cada vez que se apaga y se vuelve a encender, y en una base de otra época. Cada una aparta una réplica entera en el
 central ([abajo](#lo-que-contesta-el-central)).
 
-**Versiones distintas.** El central se actualiza primero. Si una tienda llega con una estructura más nueva que la del
-central, el central contesta «todavía no» y la tienda guarda lo suyo hasta que el central se actualice; no se pierde
+**Versiones distintas.** El central se actualiza primero. Si una tienda llega con una estructura que el central no conoce
+(una que no está entre sus migraciones), el central contesta «todavía no» y la tienda guarda lo suyo hasta que el central se actualice; no se pierde
 nada. Una columna que el central no conoce nunca se descarta callada.
 
 **Primera subida.** Al enlazar, se marca todo y sube por el mismo camino. Con un año de ventas son cientos de miles de
@@ -261,7 +261,8 @@ protocolo (hoy, 1).
 
 ### El lote
 
-`POST /api/central/lotes`, con `Authorization: Bearer <llave>` y `Content-Encoding: gzip`: un JSON comprimido.
+`POST /api/central/lotes`, con `Authorization: Bearer <llave>` y `Content-Encoding: gzip`: un JSON comprimido. Sin ese
+encabezado, el central contesta 400 sin leer el cuerpo.
 
 ```json
 {
@@ -306,7 +307,7 @@ protocolo (hoy, 1).
 | Aceptado | 200 | `desde` ≤ donde va el central < `hasta` | Borra sus marcas hasta `hasta` |
 | Repetido | 200 | `hasta` ≤ donde va el central: ya lo tiene, no lo vuelve a aplicar | Borra sus marcas hasta el `hasta` de la respuesta |
 | Hueco | 409 | `desde` pasa de donde va el central, o es una época nueva que no empieza en 0 | Vuelve a mandar desde el `hasta` de la respuesta |
-| Cuarentena | 202 | Protocolo o estructura más nuevos que los del central, o una tabla que no conoce | No borra nada; deja de mandar esa sucursal y reintenta cada tanto |
+| Cuarentena | 202 | Un protocolo más nuevo que el del central, una estructura desconocida (no está entre sus migraciones) o una tabla que no conoce | No borra nada; deja de mandar esa sucursal y reintenta cada tanto |
 | Rechazado | 400, 413, 422 | No se lee (gzip o JSON rotos o cortados), pasa los límites, su forma no sirve, un valor no es del tipo de su columna (o es nulo donde no puede), es de una época ya apartada, o la tienda es más vieja de lo que el central lee | No borra nada; se detiene y lo dice en su estado |
 
 Cada respuesta lleva el resultado, `hasta` y, si no se aceptó, el motivo en palabras. `hasta` es dónde va el central en
@@ -317,26 +318,31 @@ Las que no son sobre el lote llevan solo el motivo:
 - **401** sin llave o con una que no es, también desde la misma máquina. Más de 20 en un minuto desde una misma dirección
   se contestan **429**.
 - **403** si el lote es de otra sucursal.
-- **429** por ir muy rápido (120 lotes por minuto por llave).
-- **503** si el central no puede ahora: sin espacio en disco, la sucursal ya tiene 5 réplicas apartadas, o empezó otra
-  época hace menos de 10 minutos (abajo).
+- **429** por ir muy rápido: 120 lotes por minuto por llave, o con otro lote de la misma llave todavía a medias (la tienda
+  manda uno a la vez).
+- **503** si el central no puede ahora: sin espacio en disco, la sucursal ya tiene 5 réplicas apartadas, empezó otra
+  época hace menos de 10 minutos (abajo), o su réplica está dañada (las demás sucursales siguen).
 
 Con 429 y 503 la tienda reintenta después (`Retry-After`), como sin red. La tienda solo borra marcas con «aceptado» o
 «repetido»; con cualquier otra respuesta, o sin respuesta, se quedan.
 
 **En qué orden revisa el central** (lo primero que falla es lo que contesta):
-1. La llave (401) y el tope de peticiones (429).
-2. El tamaño del cuerpo (413), ya con el candado de esa sucursal: se descomprime un lote a la vez por sucursal.
-3. Que se lea la cabecera (400) y que la estructura tenga la forma de un Id de migración (422).
-4. Que el lote sea de la sucursal de la llave (403).
-5. Un protocolo más nuevo o una estructura que no conoce: cuarentena. Una estructura más vieja que la mínima: rechazado.
-6. La forma del lote (400 o 422) y una tabla que no conoce: cuarentena.
-7. Contra el modelo: llave completa, filas sin repetir, tipos (422).
-8. La época: apartada (422); nueva que no empieza en 0 (hueco); nueva con 5 apartadas o muy seguida (503).
-9. El orden: hueco, repetido o aceptado. Si al escribir falla una restricción de la base (un nulo donde no puede ir), se
+1. La llave (401) y los topes de peticiones (429).
+2. Que no haya otro lote de esa llave a medias (429): de cada llave, uno a la vez desde antes de leer el cuerpo.
+3. `Content-Encoding: gzip` (400) y el tamaño del cuerpo comprimido (413), al leerlo y antes de descomprimir.
+4. Lo descomprimido (413), con el candado de la sucursal: de cada una, un lote a la vez en memoria.
+5. Que se lea la cabecera (400) y que la estructura tenga la forma de un Id de migración (422).
+6. Que el lote sea de la sucursal de la llave (403).
+7. Un protocolo más nuevo o una estructura desconocida: cuarentena. Una estructura más vieja que la mínima: rechazado.
+8. La forma del lote (400 o 422) y una tabla que no conoce: cuarentena.
+9. Contra el modelo: llave completa, filas sin repetir, tipos (422).
+10. La época: apartada (422); nueva que no empieza en 0 (hueco); nueva con 5 apartadas o muy seguida (503).
+11. La réplica: dañada (503 y un aviso; no detiene a las demás sucursales).
+12. El orden: hueco, repetido o aceptado. Si al escribir falla una restricción de la base (un nulo donde no puede ir), se
    deshace el lote entero y se contesta rechazado (422), no un error 500 que la tienda repetiría para siempre.
 
-`GET /api/central/estado` es la única ruta sin llave ni código, y contesta solo el modo y la versión del programa.
+`GET /api/central/estado` es la única ruta sin llave ni código (`ContratoDeSubida.RutaDelEstado`), y contesta solo el modo y la
+versión del programa.
 
 - **En «repetido», `hasta` es dónde va el central,** que puede ser más que el `hasta` del lote (otro lote ya llegó más
   lejos). La tienda borra sus marcas hasta ese número: una marca que sigue en su bandeja con un número menor no cambió
@@ -353,8 +359,12 @@ Con 429 y 503 la tienda reintenta después (`Retry-After`), como sin red. La tie
   época nueva el día D». Pasa al restaurar un respaldo y en cada subida completa (#296): apagar y encender la bandeja aparta
   una réplica entera.
 - **Las réplicas apartadas no se borran solas, y tienen tope:** hasta 5 por sucursal. Con 5, una época nueva no aparta
-  otra: contesta 503, deja un aviso y espera a que alguien borre a mano las que ya no sirvan. Con menos de 2 GB libres en
-  el disco, también avisa cada vez que aparta una.
+  otra: contesta 503, deja **un** aviso y espera a que alguien borre a mano las que ya no sirvan. Ese aviso es uno por
+  sucursal y motivo mientras dure: cada reintento de la tienda le pone la fecha nueva y le suma a su cuenta, en lugar de
+  escribir otro. Con menos de 2 GB libres en el disco, también avisa (igual, uno mientras dure).
+- **Borrar una apartada es a mano y explícito:** `central-apartadas` las lista; `central-apartadas --borrar <sucursal>
+  <época>` pide confirmarlo (escribir la época otra vez) y borra la carpeta y su renglón en `central.db`. Nunca se borra
+  nada solo.
 - **Entre dos épocas nuevas de una sucursal pasan al menos 10 minutos.** Una más seguida contesta 503 con el tiempo que
   falta, sin apartar nada: una tienda que reinicia su subida completa una y otra vez no llena el disco.
 - Los avisos se ven en la máquina del central con `central-avisos` y, desde la 6.3, en el panel.
@@ -371,8 +381,8 @@ Con 429 y 503 la tienda reintenta después (`Retry-After`), como sin red. La tie
   migraciones o un protocolo más nuevo. No aplica nada ni guarda el cuerpo ni ningún archivo: la tienda no borra sus marcas
   hasta que un lote se acepta, así que el lote no se pierde. El central anota en `central.db` que la sucursal espera a que
   se actualice, con la cabecera del lote (época, tramo y estructura), el motivo y la huella del cuerpo; queda también en el
-  registro, y se quita cuando le acepta un lote. La tienda reintenta
-  cada tanto; con el central ya actualizado, el mismo lote entra.
+  registro, y se quita cuando le acepta un lote o le contesta «repetido». La tienda reintenta cada tanto; con el central ya
+  actualizado, el mismo lote entra.
 - **El central se actualiza antes que las tiendas.** Una tienda más vieja sube igual mientras su estructura no sea más
   vieja que la **estructura mínima** que el central todavía lee (`ContratoDeSubida.EstructuraMinima`): lo que el central
   tenga de más queda en la réplica con su valor por omisión. Pero si una migración del central quitó o renombró una columna
@@ -406,7 +416,10 @@ Con 429 y 503 la tienda reintenta después (`Retry-After`), como sin red. La tie
 - **Las réplicas se migran al arrancar el central,** antes de atender, como la base de la tienda: primero se quitan los
   disparadores que trajera, después el candado de una migración cortada (`QuitarCandadoDeMigraciones`) y luego se migra,
   sin cancelarse a la mitad. Una réplica nueva sale de una plantilla ya migrada en la carpeta del central
-  (`plantilla-replica.db`), que se rehace cuando el programa trae migraciones nuevas.
+  (`plantilla-replica.db`), que se rehace cuando el programa trae migraciones nuevas. Una réplica dañada (o un archivo que no
+  es SQLite) no detiene el arranque: se aparta como cualquier otra si no es SQLite, o queda con un aviso y su sucursal recibe
+  503 mientras tanto; las demás siguen. `central.db` se migra solo si le falta algo, y antes se le quita el candado de una
+  migración cortada.
 
 ### Límites
 
@@ -432,7 +445,8 @@ Con 429 y 503 la tienda reintenta después (`Retry-After`), como sin red. La tie
 - **El código se genera en el central, en su máquina:** `PapeleriaPos.Servicio central-codigo` (con el usuario del servicio,
   que es el dueño de la carpeta de datos). No hay ruta para generarlo. Son 12 letras y números, sin los que se
   confunden (ni 0 ni O, ni 1 ni I): `K7QM-2XRA-9HTC`. Es de un solo uso y vence a los 30 minutos.
-- La tienda manda `POST /api/central/enlace` con el protocolo, el código, su sucursal y su nombre. El central contesta la
+- La tienda manda `POST /api/central/enlace` con el protocolo, el código, su sucursal y su nombre (hasta 100 caracteres, sin
+  saltos de línea ni otros caracteres de control). El central contesta la
   llave de esa sucursal, **una sola vez**: 32 bytes al azar en Base64url.
 - **`central.db` guarda solo la huella** (SHA-256) de cada llave y de cada código, nunca el valor. Sin DPAPI: en el central
   no hay nada que descifrar. Ni la llave ni el código van a ningún registro.
@@ -463,7 +477,15 @@ Con 429 y 503 la tienda reintenta después (`Retry-After`), como sin red. La tie
   llegaban. Las dos quedan distintas hasta que el cuadre (paso 6) lo encuentre y la tienda vuelva a subir esa tabla.
   **Decidido, por revisar con el dueño (para el paso 5):** cada migración declara qué tablas que viajan toca con datos (una
   lista por Id de migración, casi siempre vacía); una prueba exige la declaración de cada migración nueva, y al migrar con
-  la bandeja encendida la tienda marca completas esas tablas.
+  la bandeja encendida la tienda marca completas esas tablas. Todavía no hay ni la lista ni la prueba.
+
+### Para el paso 5
+
+- **La tienda revisa los tipos antes de mandar,** con la misma tabla que el central (entero, real, texto o bytes según la
+  columna del modelo): un lote con un valor de otro tipo se rechaza entero y la subida se detiene. Antes, medir `typeof()`
+  de cada columna que viaja en una copia de la base real, para saber si hay valores guardados con otro tipo.
+- **`EstructuraMinimaTests` también debe ver** un cambio de tipo de columna (`AlterColumn`) y un índice único nuevo en una
+  tabla que viaja: los dos pueden dejar a una tienda vieja subiendo algo que el central ya no acepta.
 
 ## Arreglos previos: lo que de verdad hace falta antes
 
