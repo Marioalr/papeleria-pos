@@ -396,6 +396,7 @@ panel» juntan clientes. Además de lo aprobado en la propuesta, el dueño decid
 
 - **Configuración › Venta y cobro › Rastreo de copias.** La casilla «Armar la bitácora de copias en esta sucursal» y los productos que son
   copias (hasta 10, del catálogo). Lo cambia quien tiene «Configuración de la tienda» y queda en la bitácora.
+  Los productos de copias van por pieza: uno a granel por monto (como COP en eleventa) contaría el monto entre su precio, no copias.
 - **Reportes › Impresiones por período**, sección «Bitácora de copias», y su hoja en el Excel. Por día y por hora, para toda la sucursal
   (`BitacoraDeCopias`, `BitacoraDeCopiasDelPeriodo`):
 
