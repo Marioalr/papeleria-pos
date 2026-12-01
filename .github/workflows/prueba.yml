@@ -329,6 +329,23 @@ jobs:
           Que ($null -ne (Esperar-Version $VersionDelInstalador 60)) 'el servicio contesta'
           Sin-Secretos @($ClaveFalsa, $CodigoNormal, $CodigoFalso)
 
+      # Tienda, 2026-11-30: la caja de antes abria el instalador con su carpeta como carpeta actual y no se podia poner la caja nueva.
+      - name: Abierto desde la carpeta de la caja - avisa y no cambia nada
+        run: |
+          . .github\instalacion\ayudas.ps1
+          . .github\instalacion\instalador.ps1
+          $antes = (Get-Item -LiteralPath $ExeCaja).LastWriteTimeUtc
+          $resultadoAntes = if (Test-Path -LiteralPath $ResultadoDelInstalador) { Get-Content -LiteralPath $ResultadoDelInstalador -Raw } else { '' }
+          $r = Instalar 'desde-la-caja' @('/ROL=unica') -Carpeta (Split-Path -Parent $ExeCaja)
+          Que ($r.Codigo -eq 1) "no empieza (termino con $($r.Codigo))"
+          $registro = Get-Content -LiteralPath $r.Registro -Raw
+          Que ($registro -match 'se abri. desde la caja') 'su registro dice por que'
+          Que ($registro -match 'Explorador de archivos') 'y que hacer'
+          Que ((Get-Item -LiteralPath $ExeCaja).LastWriteTimeUtc -eq $antes) 'la caja no se toco'
+          $resultadoDespues = if (Test-Path -LiteralPath $ResultadoDelInstalador) { Get-Content -LiteralPath $ResultadoDelInstalador -Raw } else { '' }
+          Que ($resultadoDespues -eq $resultadoAntes) 'ni resultado.txt: no corrio ningun paso'
+          Que ($null -ne (Esperar-Version $VersionDelInstalador 30)) 'el servicio sigue contestando'
+
       - name: Desinstalar - la base, los respaldos y la configuracion se quedan
         run: |
           . .github\instalacion\ayudas.ps1
