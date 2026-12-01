@@ -1550,8 +1550,27 @@ catálogo no escribe nada encima:
 | Un departamento de allá que se llama como uno de aquí sin emparejar | Se emparejan; sus productos vuelven a la bandeja y se quita el aviso de que faltaba |
 | Las promociones por cantidad, el mayoreo (F11), el costo, la unidad, el código | No se toman ni se comparan (el costo y el mayoreo guardan allá otra cosa que aquí; el código no se cambia) |
 
+- **Lo que el puente dejó por revisar** (otro código allá, una baja con existencia, cinco rechazos) no vuelve a la bandeja ni avisa en
+  cada lectura: ya está a la vista en la bandeja. Se arregla allá o aquí, y se reintenta desde ahí.
+- **Un código que ya existe allá con otro nombre** (sin quitar mayúsculas, acentos ni espacios de más) no se empareja ni se toma: avisa
+  «mismo código, otro nombre». Así un código reusado allá no se lleva el producto de aquí.
+- Solo cuentan los **departamentos activos** de allá.
+
 Lo que no es catálogo se lee igual: existencias, folios, turnos, devoluciones y usuarios. Por revisar (decisión 4 del catálogo único):
 un cambio hecho en eleventa no se toma; la alternativa es ofrecer «tomar el de eleventa» en el aviso.
+
+**El interruptor** (Configuración › «Quién manda en el catálogo», `GET/PUT api/cajas/{id}/configuracion/catalogo`), de la sucursal de
+la instalación. Solo se ve con la opción de la PC y en el piloto, y lo cambia el dueño («Configuración de la tienda»). Se maneja solo con
+teclado: las flechas mueven el foco, Enter o Espacio eligen.
+
+- **Al pedir prenderlo, el ensayo en seco** (sale junto a la confirmación; `GET …/catalogo/ensayo`, `CatalogoParaEleventa.EnsayoAsync`): lee eleventa y arma lo que se
+  mandaría, sin escribir nada ni poner nada en la bandeja. Dice cuántas altas, cambios, bajas, por revisar y departamentos nuevos, con
+  unos ejemplos.
+- **Prenderlo pide confirmar** la advertencia: «Mientras esté encendido, en eleventa no se modifican productos, precios ni departamentos
+  ni se recibe mercancía: el POS lo pisa». Enter confirma, Escape cancela. No se prende sin `Eleventa:Escribir` ni mientras falte algo
+  de `FaltaParaEncender`. La bitácora guarda quién y la advertencia.
+- **Apagarlo con cosas del catálogo en la bandeja** avisa cuántas son y pide confirmarlo otra vez: se descartan (productos y
+  departamentos) y las marcas se quitan; si se vuelve a prender, entra todo otra vez. La bitácora dice cuántos se descartaron.
 
 ### El turno propio (2026-11-28)
 
