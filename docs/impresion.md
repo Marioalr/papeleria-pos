@@ -47,8 +47,8 @@ principal](#reemplazar-a-control-print-en-la-caja-principal).
 Desde el 2026-10-31 (la instalación desde cero) los costos de cada sucursal se ven y se cambian en Configuración › Impresoras e
 impresiones, en español: cada cartucho (su precio y lo que rinde), el papel de cada tamaño y tipo (lo que cuesta el paquete y sus
 hojas, con el precio por hoja que sale), la caja de mantenimiento, el margen (uno para todo, por tramos del costo del trabajo o de
-cada hoja, como el mayoreo de Control Print, o [por curvas](#las-curvas-del-margen) desde el 2026-11-08), el margen del papel (vacío: el mismo que lo demás), el cobro mínimo (para todo o solo
-para lo de una cara) y el redondeo. Lo demás (la calibración, la luz, la depreciación, los tipos de papel) se queda como está. Antes
+cada hoja, como el mayoreo de Control Print, o [por curvas](#las-curvas-del-margen) desde el 2026-11-08), el margen del papel (vacío: el mismo que lo demás), el cobro mínimo (a todo trabajo desde el
+#283), el [mínimo de páginas](#el-mínimo-de-páginas) (2026-11-30) y el redondeo. Lo demás (la calibración, la luz, la depreciación, los tipos de papel) se queda como está. Antes
 nada en el POS los cambiaba: eran los de Control Print (la caja 2) o los de fábrica, con el papel en cero.
 
 - **Quién:** los ve quien tiene «Ver costos, utilidad y margen» y los cambia quien además tiene «Configurar la impresora»; lo revisa
@@ -982,3 +982,78 @@ dotnet run --project src/PapeleriaPos.Herramientas -- analizar-control-print [--
 
 Sin documentos, notas ni nombres de clientes: los trabajos van por su número y su día. Por omisión toma la recopilación más nueva de
 `~/.cache/control-print-datos` (en Windows, `Documentos\TPV\control-print-datos`).
+
+## El mínimo de páginas
+
+El dueño (2026-11-30): «si pongo 10 hojas, siempre que se impriman menos de 10 hojas, sin importar que tengan una milésima de tinta,
+cobrará 2 × las hojas impresas». El 2026-12-01 lo precisó: «a menos de 10 páginas ninguna página cuesta menos de $2, sin importar si son
+a doble cara o no». Se escribe en Configuración › Impresoras, junto al cobro mínimo (de 0 a 500; 0, sin él, como llega).
+
+- Con menos páginas que el mínimo, **ninguna página cuesta menos que el cobro mínimo**: 5 páginas de texto, $10, en simple o en dúplex
+  (antes de esta precisión contaba hojas: 5 páginas en dúplex, 3 hojas, $6). Si por la tinta sale más, lo de siempre: nunca baja.
+- **Página por página** (con las curvas, como cobra la tienda): 4 páginas de texto y una foto son 4 × $2 más la foto, no «$10 o lo
+  calculado». Con un margen para todo o por tramos no hay precio por página: ahí es el total, por lo menos $2 × páginas.
+- Son **páginas impresas** (caras, con sus copias): 3 páginas × 3 copias son 9; con 2 por hoja, cada cara cuenta una; con póster, cada
+  hoja del póster.
+- **El salto en N es decisión del dueño** (2026-11-30): «es preferible el salto hacia arriba (la hoja 9 más cara que la 10), debido a los
+  márgenes en ese rango de hojas prácticamente nunca pasará, y con una breve instrucción al cajero se soluciona». Con $2 y 10, 9 páginas
+  cuestan por lo menos $18 y 10 páginas lo de siempre; igual en dúplex y en el precio especial con mínimo. No llevan tope: son la misma
+  regla. La regla de «nunca baja» (abajo) no se aplica al mínimo de páginas.
+- **Para el cajero:** con menos páginas que el mínimo se cobra el cobro mínimo por página, así que 9 páginas pueden costar más que 10. Si
+  el cliente lo nota, el precio se cambia a mano en F2 con Ctrl+E.
+- Va al registrar, al cotizar, en las tarjetas del contador, en el precio especial con mínimo y en «solo lo que salió» (con las páginas
+  que salieron, y nunca más que el trabajo completo). Lo que se recalcula sin las páginas (P, volver al papel, «solo lo que salió») parte
+  del margen promedio del trabajo, que ya trae la subida de cada página, y lleva el piso del total.
+- **F2 dice por qué cuesta eso:** cuando todo el trabajo queda en el mínimo, la tarjeta trae «Mínimo por página: 3 × $2.00.», como la
+  del póster.
+- **Lo que ya está por cobrar y lo cotizado antes** se vuelven a calcular con el de hoy cuando se recalculan: conviene prenderlo con la
+  lista de por cobrar limpia.
+- **Con Control Print configurado**, sus costos reemplazan todos los de la sucursal: el mínimo de páginas se borra y no se puede
+  cambiar (como el resto de los costos). En la tienda ya no hay Control Print.
+- **Las tarjetas «Copias o celular» del contador también lo llevan:** se calculan con el mismo `CostCalculator.Calculate`
+  (`TarjetasDelContador`), así que con menos páginas que el mínimo cada página va al cobro mínimo, con su salto en N. Si deben llevarlo
+  se le pregunta al dueño; hasta que conteste, se queda así.
+
+## El precio nunca baja al crecer el trabajo
+
+El dueño (2026-11-30): «que pongan la regla de nunca baja». Un barrido (de 1 a 40 páginas, poca, media y mucha tinta, simple y dúplex,
+cada modo del margen) encontró dos escalones que ya estaban, y se quitan sin quitar los tramos:
+
+- **El cobro mínimo «solo a lo de una cara»:** 1 página costaba $2 y 2 páginas $1. Ahora el cobro mínimo vale para todo trabajo. El
+  ajuste «a qué se cobra el mínimo» se quitó de la Configuración (el dueño, 2026-12-01: «ninguna página cuesta menos de $2, sin
+  importar si son a doble cara o no»); lo guardado se queda sin efecto.
+- **Por tramos (del costo del trabajo o de cada hoja):** 24 páginas de mucha tinta costaban $196 y 25 páginas $184, porque al cruzar
+  de tramo baja el margen de todo el trabajo; y con más tinta pasaba igual (el dueño lo vio: «la que tenía un poco más salía más
+  barata»; por el costo de cada hoja, una página de color al 67 % de tinta $6 y al 68 % $5). El tramo se queda, pero el precio se queda
+  en lo más alto del tramo de antes hasta que el nuevo lo alcanza, con más páginas o con más tinta.
+- Con margen de papel (general o por papel), el piso toma lo más alto que pudo cobrar el tramo de antes: con un margen de papel mayor que el
+  del tramo, todo su papel; si no, nada. Antes se escalaba el papel y, con más tinta, el piso bajaba (papel a $0.20 con 400 %: 67 % de
+  tinta $7 y 68 % $6).
+- Lo que se recalcula sin las páginas lleva los mismos pisos (`CostCalculator.PriceWithFloors`): P con un papel del inventario, volver al
+  papel de la Configuración, las tarjetas del contador con papel elegido y «solo lo que salió» (que pone o quita «Mínimo por página…»).
+- Lo ya registrado o cobrado no cambia: la regla vale para lo que se calcula de aquí en adelante. **Ojo:** una impresión que ya estaba
+  por cobrar antes de este cambio, si se le cambia el papel con P o se cobra «solo lo que salió», se recalcula con los pisos nuevos (el
+  del tramo, el cobro mínimo para todo y el mínimo de páginas), así que su precio puede subir.
+- **Con las curvas**, el dueño (2026-12-01): «el motivo principal […] es evitar cobrar menos por más tinta […] que al menos cueste lo
+  mismo que costaría un trabajo con apenas unos puntos menos de tinta». Una curva por tinta que baja de golpe hace que más tinta cobre
+  menos: con una de ejemplo (5 % → 250 %, 20 % → 230, 25 % → 220, 30 % → 170, 50 % → 130, 100 % → 35, 200 % → 25), los costos de fábrica
+  y papel a $0.20, 100 páginas al 25 % salían en $322.02 y al 30 % en $307.34; al 75 % en $405.77 y al 100 % en $403.15. Ahora **cada cara cobra por lo menos lo que
+  cobraría con menos tinta** (la misma mezcla de colores, de 1 en 1 %): en esos trechos el precio se queda parejo hasta que la curva lo
+  alcanza; donde la curva no baja, todo igual. El detalle del margen lo dice («N caras al precio de menos tinta»). Por páginas, el
+  descuento de la curva por caras se queda: el dueño lo da a propósito en trabajos grandes. `CurvasNuncaBajanTests` lo revisa con esa curva de ejemplo
+  (con ella, al 30 % ya sale $322.02 y al 100 % $407.39).
+- **Para después:** la columna «Al cambiar de tramo» usa una cuenta aparte (sin margen de papel ni redondeo) y con un tramo corto da datos
+  falsos (con 0→100 %, 100→80 % y 105→60 %: dice «$189 hasta $118.13», y lo real es $200 parejo hasta $125). En pantalla dice
+  «aproximado, por revisar» y la marca de $15 a $50 va con texto («cae entre $15 y $50»); falta que use el cálculo real
+  (`PriceWithFloors`) o quitarla, según lo que diga el dueño. La curva por caras no lleva piso (con más
+  páginas baja, a propósito). Los tramos no se validan para que el margen baje. Control Print no conserva el mínimo de páginas.
+- **Para después (tercera revisión del #283):**
+  - `PageCosts.Compute` y el probador de curvas usan `PageMargins` sin los pisos (por tinta y por página): el precio por página puede no
+    sumar el total. Falta la prueba de que cuadren.
+  - El piso por tinta recorre la tinta de 1 en 1 %: con un punto de la curva en un % con decimales puede quedar una bajada de centavos
+    dentro de ese 1 %. Y llena el margen de 1 a 400 % en cada cálculo; basta hasta la tinta más alta del trabajo.
+  - El precio especial con curvas lleva el mínimo de páginas al total, no página por página.
+  - `MinimumApplies` y `MinimoATodos` (sin efecto) se quitan en una limpieza.
+- `PrecioNuncaBajaTests` lo revisa con cada modo, los dos alcances del mínimo y el precio especial, con más páginas (de 1 a 40) y con
+  más tinta (de 1 % a 100 %), sin el mínimo de páginas (su salto es decisión del dueño, arriba).
+
