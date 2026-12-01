@@ -1,67 +1,232 @@
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using PapeleriaPos.Datos;
 using PapeleriaPos.Nucleo.Catalogo;
+using static PapeleriaPos.Datos.BandejaDelCentral;
 
 namespace PapeleriaPos.Pruebas.Datos;
 
 /// <summary>
-/// Apagar la bandeja deja una marca que no se pierde (revisión del PR #286, punto 9): «se apagó en el cambio N». Mientras está, y
-/// siempre en el modo de prueba, no se manda nada al central.
+/// La subida completa, el hueco y el eco (revisión del #287). Lo marcado se manda solo con la marca positiva de que el central ya
+/// tiene todo en esta época; sin ella (la primera vez, después de apagarla o en otra época) primero se sube todo. Lo que se aplica del
+/// central no se marca.
 /// </summary>
 public partial class BandejaDelCentralTests
 {
-    [Fact]
-    public async Task Apagarla_con_disparadores_deja_la_marca_del_cambio_en_que_se_apago_y_no_se_envia()
+    private async Task ConSucursalAsync()
     {
-        await EncenderAsync();
+        await using var db = _base.Contexto();
+        await IdentidadDeLaInstalacion.FijarAsync(db, _catalogo.Matriz.Id);
+        await db.SaveChangesAsync();
+    }
+
+    private async Task<(QueSeEnvia Que, string? PorQue)> QueSeEnviaAsync(bool modoPrueba = false)
+    {
+        await using var db = _base.Contexto();
+        return await BandejaDelCentral.QueSeEnviaAsync(db, modoPrueba);
+    }
+
+    private async Task<(int Puestos, int Quitados)> EncenderLaAsync()
+    {
+        await using var db = _base.Contexto();
+        return await BandejaDelCentral.EncenderAsync(db);
+    }
+
+    [Fact]
+    public async Task Se_niega_por_omision_en_el_modo_de_prueba_apagada_y_sin_la_subida_completa()
+    {
+        await ConSucursalAsync();
+        Assert.Equal(QueSeEnvia.Nada, (await QueSeEnviaAsync()).Que);
+        await EncenderLaAsync();
+        // Encendida por primera vez: el central no tiene nada.
+        var (que, porQue) = await QueSeEnviaAsync();
+        Assert.Equal(QueSeEnvia.SubirTodo, que);
+        Assert.Contains("primero se sube todo", porQue);
+        Assert.Equal(QueSeEnvia.Nada, (await QueSeEnviaAsync(modoPrueba: true)).Que);
+    }
+
+    [Fact]
+    public async Task La_subida_completa_marca_todo_en_una_epoca_nueva_y_queda_cuando_el_central_llega_a_su_ultimo_cambio()
+    {
+        await ConSucursalAsync();
+        await EncenderLaAsync();
+        Guid antes;
         await using (var db = _base.Contexto())
         {
+            antes = (await IdentidadDeLaInstalacion.EpocaAsync(db))!.Value;
             db.Marcas.Add(new Marca { Nombre = "Pelikan" });
             await db.SaveChangesAsync();
-            Assert.Null(await BandejaDelCentral.PorQueNoSeEnviaAsync(db, modoPrueba: false));
         }
-        long ultimo;
+
+        Guid epoca;
+        long hasta;
         await using (var db = _base.Contexto())
         {
-            ultimo = await db.PorSubir.MaxAsync(p => p.Cambio);
+            (epoca, hasta) = await BandejaDelCentral.EmpezarSubidaCompletaAsync(db);
+            Assert.NotEqual(antes, epoca);
+            Assert.Equal(epoca, await IdentidadDeLaInstalacion.EpocaAsync(db));
+            // Cada fila de cada tabla que viaja, una vez, y nada más.
+            var esperadas = 0L;
+            foreach (var entidad in db.Model.GetEntityTypes().Where(e => LoQueSubeAlCentral.Viaja(e.ClrType)))
+            {
+                var contar = $"SELECT count(*) AS \"Value\" FROM \"{entidad.GetTableName()}\"";
+                esperadas += await db.Database.SqlQueryRaw<long>(contar).SingleAsync();
+            }
+            Assert.True(esperadas > 0);
+            Assert.Equal(esperadas, await db.PorSubir.CountAsync());
+            Assert.Equal(hasta, await db.PorSubir.MaxAsync(p => p.Cambio));
+        }
+        // En camino: se manda lo marcado, aunque todavía no está completa.
+        Assert.Equal(QueSeEnvia.LoMarcado, (await QueSeEnviaAsync()).Que);
+        await using (var db = _base.Contexto())
+        {
+            Assert.Null(await BandejaDelCentral.SubidaCompletaAsync(db));
+            Assert.False(await BandejaDelCentral.ConfirmadoAsync(db, epoca, hasta - 1));
+            Assert.False(await BandejaDelCentral.ConfirmadoAsync(db, antes, hasta));
+            Assert.True(await BandejaDelCentral.ConfirmadoAsync(db, epoca, hasta + 3));
+            Assert.Equal(hasta + 3, await BandejaDelCentral.SubidaCompletaAsync(db));
+            Assert.False(await BandejaDelCentral.ConfirmadoAsync(db, epoca, hasta + 9));
+        }
+        Assert.Equal(QueSeEnvia.LoMarcado, (await QueSeEnviaAsync()).Que);
+    }
+
+    /// <summary>El hueco: apagarla y volver a encenderla olvida la subida completa. Quitarlos y ponerlos para migrar, no.</summary>
+    [Fact]
+    public async Task Apagarla_y_encenderla_olvida_la_subida_completa_y_migrar_no()
+    {
+        await ConSucursalAsync();
+        await EncenderLaAsync();
+        await SubirTodoAsync();
+        await using (var db = _base.Contexto())
+        {
+            await BandejaDelCentral.AplicarAsync(db, encendida: false);
+            await BandejaDelCentral.AplicarAsync(db, encendida: true);
+        }
+        Assert.Equal(QueSeEnvia.LoMarcado, (await QueSeEnviaAsync()).Que);
+        // Encenderla con los disparadores puestos (cada arranque) tampoco.
+        Assert.Equal((0, 0), await EncenderLaAsync());
+        Assert.Equal(QueSeEnvia.LoMarcado, (await QueSeEnviaAsync()).Que);
+
+        await using (var db = _base.Contexto())
             Assert.True((await BandejaDelCentral.ApagarAsync(db)).Quitados > 0);
-        }
+        Assert.Equal(QueSeEnvia.Nada, (await QueSeEnviaAsync()).Que);
+        await EncenderLaAsync();
+        Assert.Equal(QueSeEnvia.SubirTodo, (await QueSeEnviaAsync()).Que);
 
-        // Volver a encenderla no quita la marca, ni apagarla otra vez la mueve.
-        await EncenderAsync();
+        // Si los quitó otro (no el servicio), encenderla lo nota igual.
+        await SubirTodoAsync();
+        await using (var db = _base.Contexto())
+            await BandejaDelCentral.AplicarAsync(db, encendida: false);
+        await EncenderLaAsync();
+        Assert.Equal(QueSeEnvia.SubirTodo, (await QueSeEnviaAsync()).Que);
+    }
+
+    /// <summary>Una base de otra época (un respaldo restaurado) no tiene la subida completa de la suya.</summary>
+    [Fact]
+    public async Task Otra_epoca_empieza_por_subir_todo()
+    {
+        await ConSucursalAsync();
+        await EncenderLaAsync();
+        await SubirTodoAsync();
         await using (var db = _base.Contexto())
         {
-            db.Marcas.Add(new Marca { Nombre = "Azor" });
+            await IdentidadDeLaInstalacion.NuevaEpocaAsync(db);
             await db.SaveChangesAsync();
-            await BandejaDelCentral.ApagarAsync(db);
+        }
+        Assert.Equal(QueSeEnvia.SubirTodo, (await QueSeEnviaAsync()).Que);
+    }
+
+    private async Task SubirTodoAsync()
+    {
+        await using var db = _base.Contexto();
+        var (epoca, hasta) = await BandejaDelCentral.EmpezarSubidaCompletaAsync(db);
+        Assert.True(await BandejaDelCentral.ConfirmadoAsync(db, epoca, hasta));
+    }
+
+    [Fact]
+    public async Task Con_la_bandeja_apagada_no_se_empieza_a_subir_todo()
+    {
+        await ConSucursalAsync();
+        await using var db = _base.Contexto();
+        await Assert.ThrowsAsync<InvalidOperationException>(() => BandejaDelCentral.EmpezarSubidaCompletaAsync(db));
+    }
+
+    /// <summary>El eco: lo que se aplica del central no se marca, y lo de después sí. Si falla, no queda nada a medias.</summary>
+    [Fact]
+    public async Task Lo_que_se_aplica_del_central_no_se_marca()
+    {
+        await EncenderLaAsync();
+        var delCentral = new Marca { Nombre = "Del central" };
+        await using (var db = _base.Contexto())
+        {
+            await BandejaDelCentral.SinMarcarAsync(db, async () =>
+            {
+                db.Marcas.Add(delCentral);
+                await db.SaveChangesAsync();
+            });
+            await Assert.ThrowsAsync<InvalidOperationException>(() => BandejaDelCentral.SinMarcarAsync(db, async () =>
+            {
+                db.Marcas.Add(new Marca { Nombre = "A medias" });
+                await db.SaveChangesAsync();
+                throw new InvalidOperationException("se cortó");
+            }));
         }
         await using (var db = _base.Contexto())
         {
-            Assert.Equal(ultimo, await BandejaDelCentral.ApagadaEnAsync(db));
-            Assert.Contains($"cambio {ultimo}", await BandejaDelCentral.PorQueNoSeEnviaAsync(db, modoPrueba: false));
-            // Solo la subida completa (paso 5) la quita.
-            await BandejaDelCentral.QuitarLaMarcaDeApagadaAsync(db);
-            Assert.Null(await BandejaDelCentral.PorQueNoSeEnviaAsync(db, modoPrueba: false));
+            Assert.Empty(await MarcasAsync());
+            Assert.True(await db.Marcas.AnyAsync(m => m.Id == delCentral.Id));
+            Assert.False(await db.Marcas.AnyAsync(m => m.Nombre == "A medias"));
+            Assert.False(await db.Secuencias.AnyAsync(s => s.Nombre == SinMarcar));
+            db.Marcas.Add(new Marca { Nombre = "De la tienda" });
+            await db.SaveChangesAsync();
         }
+        Assert.Single(await MarcasAsync());
     }
 
+    /// <summary>
+    /// Solo deja de marcar lo que aplica quien recibe: lo que escribe la tienda a la vez espera el candado de SQLite y se marca.
+    /// </summary>
     [Fact]
-    public async Task Apagarla_cuando_no_estaba_puesta_no_deja_marca_y_en_el_modo_de_prueba_no_se_envia()
+    public async Task Lo_que_escribe_la_tienda_mientras_se_aplica_lo_del_central_si_se_marca()
     {
-        await using var db = _base.Contexto();
-        Assert.Equal(0, (await BandejaDelCentral.ApagarAsync(db)).Quitados);
-        Assert.Null(await BandejaDelCentral.ApagadaEnAsync(db));
-        Assert.NotNull(await BandejaDelCentral.PorQueNoSeEnviaAsync(db, modoPrueba: true));
-    }
+        var ruta = Path.Combine(Path.GetTempPath(), $"eco-{Guid.NewGuid():N}.db");
+        var cadena = $"Data Source={ruta}";
+        try
+        {
+            await using (var db = new PosDbContext(BaseDeDatos.Opciones(cadena)))
+            {
+                await BaseDeDatos.PrepararAsync(db);
+                await BandejaDelCentral.EncenderAsync(db);
+            }
+            var tienda = new Marca { Nombre = "De la tienda" };
+            var aplicando = new TaskCompletionSource();
+            Task? escribe = null;
+            await using (var recibe = new PosDbContext(BaseDeDatos.Opciones(cadena)))
+                await BandejaDelCentral.SinMarcarAsync(recibe, async () =>
+                {
+                    recibe.Marcas.Add(new Marca { Nombre = "Del central" });
+                    await recibe.SaveChangesAsync();
+                    escribe = Task.Run(async () =>
+                    {
+                        await using var db = new PosDbContext(BaseDeDatos.Opciones(cadena));
+                        aplicando.SetResult();
+                        db.Marcas.Add(tienda);
+                        await db.SaveChangesAsync();
+                    });
+                    await aplicando.Task;
+                    await Task.Delay(300);
+                    Assert.False(escribe.IsCompleted);
+                });
+            await escribe!;
 
-    /// <summary>Al migrar se quitan y se vuelven a poner en el mismo arranque: eso no es apagarla.</summary>
-    [Fact]
-    public async Task Quitarlos_para_migrar_no_deja_la_marca()
-    {
-        await EncenderAsync();
-        await using var db = _base.Contexto();
-        await BandejaDelCentral.AplicarAsync(db, encendida: false);
-        await BandejaDelCentral.AplicarAsync(db, encendida: true);
-        Assert.Null(await BandejaDelCentral.ApagadaEnAsync(db));
+            await using var lectura = new PosDbContext(BaseDeDatos.Opciones(cadena));
+            var marcadas = await lectura.PorSubir.Where(p => p.Tabla == "Marcas").Select(p => p.Llave).ToListAsync();
+            Assert.Equal([Llave(tienda.Id)], marcadas);
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            ArchivosDePrueba.BorrarBase(ruta);
+        }
     }
 }
