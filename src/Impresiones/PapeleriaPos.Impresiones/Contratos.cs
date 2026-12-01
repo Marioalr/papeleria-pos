@@ -395,10 +395,15 @@ public sealed record DiferenciaCurvasDto(
 /// (revisión del 2026-10-31: se usaba al calcular, pero no se veía).
 /// </param>
 /// <param name="Curvas">Las curvas del margen (2026-11-08); vacías al pedir un cambio (una caja de antes), se quedan como están.</param>
+/// <param name="MinimoDeHojas">
+/// Con menos hojas, por lo menos el cobro mínimo por cada hoja impresa (2026-11-30); 0, sin él. Vacío al pedir un cambio (una caja de
+/// antes): se queda como está.
+/// </param>
 public sealed record CostosImpresionDto(
     IReadOnlyList<CartuchoCostoDto> Cartuchos, IReadOnlyList<PapelCostoDto> Papeles, decimal CajaMantenimiento, MargenDeImpresiones Margen,
     decimal MargenUnico, IReadOnlyList<TramoMargenDto> TramosPorTrabajo, IReadOnlyList<TramoMargenDto> TramosPorHoja, decimal CobroMinimo,
-    bool MinimoATodos, decimal RedondeoA, decimal? MargenPapel = null, CurvasMargenDto? Curvas = null, PapelPorOmisionDto? PapelPorOmision = null);
+    bool MinimoATodos, decimal RedondeoA, decimal? MargenPapel = null, CurvasMargenDto? Curvas = null, PapelPorOmisionDto? PapelPorOmision = null,
+    int? MinimoDeHojas = null);
 
 /// <summary>
 /// El papel por omisión (2026-11-29): un renglón de los papeles (su tamaño y su grupo). Con él se cobra lo que no dice su papel o trae uno que no

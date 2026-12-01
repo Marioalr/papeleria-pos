@@ -32,7 +32,7 @@ public static class CostosEnLaConfiguracion
         c.Maintenance.BoxPrice,
         Modo(c.Scaling), c.MarginPercent, Tramos(c.JobCostTiers), Tramos(c.SheetCostTiers), c.MinimumPrice, c.MinimumApplies == MinimumScope.AllJobs,
         c.RoundTo, c.PaperMarginPercent, Curvas(c.Curves),
-        c.DefaultPaperRow is { } d ? new PapelPorOmisionDto(d.Size.ToString(), d.Group) : null);
+        c.DefaultPaperRow is { } d ? new PapelPorOmisionDto(d.Size.ToString(), d.Group) : null, c.MinimumSheets);
 
     private static MargenDeImpresiones Modo(ScalingMode modo) => modo switch
     {
@@ -179,6 +179,12 @@ public static class CostosEnLaConfiguracion
         Revisar(pedidos.CobroMinimo, 0, PrecioMaximo, "El cobro mínimo");
         c.MinimumPrice = pedidos.CobroMinimo;
         c.MinimumApplies = pedidos.MinimoATodos ? MinimumScope.AllJobs : MinimumScope.SinglePage;
+        if (pedidos.MinimoDeHojas is { } minimoDeHojas)
+        {
+            if (minimoDeHojas is < 0 or > HojasMaximas)
+                throw new ArgumentException($"El mínimo de hojas va de 0 a {Entero(HojasMaximas)} hojas.");
+            c.MinimumSheets = minimoDeHojas;
+        }
         Revisar(pedidos.RedondeoA, 0, RedondeoMaximo, "El redondeo");
         c.RoundTo = pedidos.RedondeoA;
         // El papel por omisión (2026-11-29): uno de la lista, o ninguno.
@@ -228,6 +234,7 @@ public static class CostosEnLaConfiguracion
         Si("la curva del margen por las caras del trabajo", TextoCurva(antes.Curves.BySides), TextoCurva(despues.Curves.BySides));
         Si("el cobro mínimo", antes.MinimumPrice, despues.MinimumPrice);
         Si("a qué se cobra el mínimo", antes.MinimumApplies, despues.MinimumApplies);
+        Si("el mínimo de hojas", antes.MinimumSheets, despues.MinimumSheets);
         Si("el redondeo", antes.RoundTo, despues.RoundTo);
         Si("el papel por omisión", antes.DefaultPaper, despues.DefaultPaper);
         return cambios;

@@ -360,6 +360,15 @@ else
                 </div>
                 <div class="vn-ajuste">
                     <div class="vn-ajuste-txt">
+                        <strong>Mínimo de hojas</strong>
+                        <small>Con menos hojas, por lo menos el cobro mínimo por cada hoja impresa, aunque lleve poca tinta. 0: sin él.</small>
+                        <span class="vn-ajuste-meta">Toda la tienda</span>
+                        @AvisoDe(FilaMinimoDeHojas)
+                    </div>
+                    @Campo(FilaMinimoDeHojas, "hojas", "costo-minimo-hojas", "Mínimo de hojas", Entero(c.MinimoDeHojas ?? 0), "numeric", despues: "hojas")
+                </div>
+                <div class="vn-ajuste">
+                    <div class="vn-ajuste-txt">
                         <strong>Redondear el precio a</strong>
                         <small>Hacia arriba: $1.00 son pesos cerrados; $0, al centavo.</small>
                         <span class="vn-ajuste-meta">Toda la tienda</span>
@@ -1379,6 +1388,9 @@ else
     }
 
     private Fila FilaMinimo { get; } = new("minimo", (c, escrito) => c with { CobroMinimo = Pesos(escrito["minimo"], "El cobro mínimo") });
+
+    /// <summary>El mínimo de hojas (el dueño, 2026-11-30).</summary>
+    private Fila FilaMinimoDeHojas { get; } = new("minimo-hojas", (c, escrito) => c with { MinimoDeHojas = Entero(escrito["hojas"], "el mínimo de hojas") });
 
     private Fila FilaRedondeo { get; } = new("redondeo", (c, escrito) => c with { RedondeoA = Pesos(escrito["redondeo"], "El redondeo") });
 

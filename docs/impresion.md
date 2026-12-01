@@ -48,7 +48,8 @@ Desde el 2026-10-31 (la instalación desde cero) los costos de cada sucursal se 
 impresiones, en español: cada cartucho (su precio y lo que rinde), el papel de cada tamaño y tipo (lo que cuesta el paquete y sus
 hojas, con el precio por hoja que sale), la caja de mantenimiento, el margen (uno para todo, por tramos del costo del trabajo o de
 cada hoja, como el mayoreo de Control Print, o [por curvas](#las-curvas-del-margen) desde el 2026-11-08), el margen del papel (vacío: el mismo que lo demás), el cobro mínimo (para todo o solo
-para lo de una cara) y el redondeo. Lo demás (la calibración, la luz, la depreciación, los tipos de papel) se queda como está. Antes
+para lo de una cara), el mínimo de hojas (2026-11-30: con menos hojas, por lo menos el cobro mínimo por cada hoja impresa aunque lleve
+poca tinta; con 10 y $2, 3 hojas son por lo menos $6; 0, sin él) y el redondeo. Lo demás (la calibración, la luz, la depreciación, los tipos de papel) se queda como está. Antes
 nada en el POS los cambiaba: eran los de Control Print (la caja 2) o los de fábrica, con el papel en cero.
 
 - **Quién:** los ve quien tiene «Ver costos, utilidad y margen» y los cambia quien además tiene «Configurar la impresora»; lo revisa

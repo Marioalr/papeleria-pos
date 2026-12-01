@@ -178,6 +178,9 @@ public static class CostCalculator
         bool minimumApplies = cfg.MinimumApplies == MinimumScope.AllJobs || result.Sides == 1;
         bool minimum = minimumApplies && result.Total > 0 && price < cfg.MinimumPrice;
         if (minimum) price = cfg.MinimumPrice;
+        // Menos hojas que el mínimo de hojas: por lo menos el cobro mínimo por cada una (2026-11-30).
+        if (result.Total > 0 && cfg.MinimumForSheets(result.Sheets) is > 0 and var porHojas && price < porHojas)
+            (price, minimum) = (porHojas, true);
         return result with
         {
             MarginPercent = margin,
@@ -296,13 +299,15 @@ public static class CostCalculator
     /// Precio especial de un trabajo: su costo con el margen especial (y el cobro mínimo si la regla lo pide),
     /// nunca más alto que su precio calculado normal. El papel con margen propio usa el menor de los dos.
     /// </summary>
-    public static decimal SpecialPrice(decimal cost, decimal paperCost, int sides, decimal calculatedPrice, CostSettings cfg, decimal? paperMarginPercent = null)
+    public static decimal SpecialPrice(decimal cost, decimal paperCost, int sides, decimal calculatedPrice, CostSettings cfg, decimal? paperMarginPercent = null,
+        int sheets = 0)
     {
         decimal special = cfg.Special.MarginPercent;
         decimal? paperMargin = (paperMarginPercent ?? cfg.PaperMarginPercent) is { } pm ? Math.Min(pm, special) : null;
         decimal price = PriceFor(cost, special, cfg.RoundTo, paperCost, paperMargin);
         bool minimumApplies = cfg.MinimumApplies == MinimumScope.AllJobs || sides == 1;
         if (cfg.Special.ApplyMinimum && minimumApplies && cost > 0 && price < cfg.MinimumPrice) price = cfg.MinimumPrice;
+        if (cfg.Special.ApplyMinimum && cost > 0) price = Math.Max(price, cfg.MinimumForSheets(sheets));
         return Math.Min(price, calculatedPrice);
     }
 

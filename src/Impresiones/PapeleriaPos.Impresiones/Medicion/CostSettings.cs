@@ -27,6 +27,15 @@ public sealed class CostSettings
     /// <summary>A qué trabajos aplica el cobro mínimo.</summary>
     public MinimumScope MinimumApplies { get; set; } = MinimumScope.SinglePage;
 
+    /// <summary>
+    /// Mínimo de hojas (el dueño, 2026-11-30): un trabajo de menos hojas se cobra por lo menos <see cref="MinimumPrice"/> por cada hoja
+    /// impresa, aunque lleve casi nada de tinta. Con 10 y $2: 3 hojas, por lo menos $6. 0: sin él.
+    /// </summary>
+    public int MinimumSheets { get; set; }
+
+    /// <summary>Lo mínimo que se cobra por <paramref name="sheets"/> hojas con <see cref="MinimumSheets"/>; 0 si no aplica.</summary>
+    public decimal MinimumForSheets(int sheets) => MinimumSheets > 0 && sheets > 0 && sheets < MinimumSheets ? MinimumPrice * sheets : 0;
+
     /// <summary>Escalado automático del margen (mayoreo).</summary>
     public ScalingMode Scaling { get; set; } = ScalingMode.ByJobCost;
 
