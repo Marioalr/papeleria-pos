@@ -19,6 +19,8 @@ public sealed class BitacoraDeCopiasApiTests(ServicioConVariasImpresoras servici
         Assert.False((await http.GetFromJsonAsync<RastreoDeCopiasDto>(ruta))!.Encendido);
         var reporte = $"api/cajas/{caja.Id}/reportes/impresiones?usuarioId={dueno.UsuarioId}";
         Assert.Null((await ApiDeImpresoras.Leer<ImpresionesPorPeriodoDto>(await http.GetAsync(reporte))).Bitacora);
+        // Apagado, el Excel queda como antes: sin las hojas de la bitácora.
+        Assert.False(await TieneLaBitacoraAsync(http, caja.Id, dueno.UsuarioId));
 
         // Un cajero no lo cambia.
         var negado = await http.PutAsJsonAsync($"api/cajas/{caja.Id}/configuracion/rastreo-de-copias", new SolicitudRastreoDeCopias(cajero.UsuarioId, true, []));
@@ -44,12 +46,47 @@ public sealed class BitacoraDeCopiasApiTests(ServicioConVariasImpresoras servici
         var hoja = libro.Worksheet(PapeleriaPos.Servicio.Excel.ExcelDeImpresiones.HojaBitacora);
         Assert.True(hoja.Table("TablaBitacora").DataRange.Rows().Sum(r => r.Field("Desde las PC").GetDouble()) >= 4);
         var comoLeer = libro.Worksheet(PapeleriaPos.Servicio.Excel.ExcelDeImpresiones.HojaComoLeerLaBitacora);
-        Assert.Contains(comoLeer.CellsUsed(), c => c.GetString() == TextosDeLaBitacora.SinHistorial);
+        Assert.Contains(comoLeer.CellsUsed(), c => c.GetString() == TextosDeLaBitacora.SinHistorial(0));
+        Assert.Contains(comoLeer.CellsUsed(), c => c.GetString() == TextosDeLaBitacora.Cobraban);
         Assert.Contains(comoLeer.CellsUsed(), c => c.GetString().StartsWith("Dinero que no llegó al cajón", StringComparison.Ordinal));
 
         // Se apaga igual.
         await ApiDeImpresoras.Leer<RastreoDeCopiasDto>(await http.PutAsJsonAsync($"api/cajas/{caja.Id}/configuracion/rastreo-de-copias",
             new SolicitudRastreoDeCopias(dueno.UsuarioId, false, [])));
         Assert.Null((await ApiDeImpresoras.Leer<ImpresionesPorPeriodoDto>(await http.GetAsync(reporte))).Bitacora);
+        Assert.False(await TieneLaBitacoraAsync(http, caja.Id, dueno.UsuarioId));
+    }
+
+    [Fact]
+    public async Task Sin_ver_reportes_no_se_ve_la_bitacora_ni_su_Excel()
+    {
+        var (http, caja, cajero, dueno) = await ApiDeImpresoras.AbrirAsync(servicio.Fabrica);
+        await ApiDeImpresoras.Leer<RastreoDeCopiasDto>(await http.PutAsJsonAsync($"api/cajas/{caja.Id}/configuracion/rastreo-de-copias",
+            new SolicitudRastreoDeCopias(dueno.UsuarioId, true, [])));
+        try
+        {
+            foreach (var ruta in new[] { "reportes/impresiones", "reportes/impresiones/excel" })
+            {
+                var negado = await http.GetAsync($"api/cajas/{caja.Id}/{ruta}?usuarioId={cajero.UsuarioId}");
+                Assert.False(negado.IsSuccessStatusCode, ruta);
+                Assert.NotEqual(HttpStatusCode.InternalServerError, negado.StatusCode);
+            }
+        }
+        finally
+        {
+            await ApiDeImpresoras.Leer<RastreoDeCopiasDto>(await http.PutAsJsonAsync($"api/cajas/{caja.Id}/configuracion/rastreo-de-copias",
+                new SolicitudRastreoDeCopias(dueno.UsuarioId, false, [])));
+        }
+    }
+
+    private static async Task<bool> TieneLaBitacoraAsync(HttpClient http, Guid cajaId, Guid usuarioId)
+    {
+        var excel = await http.GetAsync($"api/cajas/{cajaId}/reportes/impresiones/excel?usuarioId={usuarioId}");
+        Assert.True(excel.IsSuccessStatusCode, await excel.Content.ReadAsStringAsync());
+        using var libro = new ClosedXML.Excel.XLWorkbook(new MemoryStream(await excel.Content.ReadAsByteArrayAsync()));
+        var hojas = libro.Worksheets.Select(h => h.Name).ToList();
+        Assert.Equal(hojas.Contains(PapeleriaPos.Servicio.Excel.ExcelDeImpresiones.HojaBitacora),
+            hojas.Contains(PapeleriaPos.Servicio.Excel.ExcelDeImpresiones.HojaComoLeerLaBitacora));
+        return hojas.Contains(PapeleriaPos.Servicio.Excel.ExcelDeImpresiones.HojaBitacora);
     }
 }

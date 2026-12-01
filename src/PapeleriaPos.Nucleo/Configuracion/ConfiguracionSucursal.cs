@@ -108,8 +108,9 @@ public class ConfiguracionSucursal : IVersionado
 
     /// <summary>
     /// «Rastreo de copias» (docs/propuestas/cuenta-de-copias.md, paso 1; el dueño, 2026-12-01): la bitácora de lo que contaron las impresoras
-    /// contra lo que se cobró, en Reportes › Impresiones por período y en el corte. Apagado al llegar: cada sucursal lo enciende (se empezó
-    /// por la sucursal 2, con una impresora). Solo muestra: no toca el inventario ni los costos.
+    /// contra lo que se cobró, en Reportes › Impresiones por período y en el corte. Apagado al llegar: cada sucursal lo enciende (se empieza
+    /// por la matriz; una sucursal que solo lee y cobra en eleventa no tiene con qué comparar hasta que el POS cobre ahí, docs/impresion.md).
+    /// Solo muestra: no toca el inventario ni los costos.
     /// </summary>
     public bool RastreoDeCopias { get; set; }
 

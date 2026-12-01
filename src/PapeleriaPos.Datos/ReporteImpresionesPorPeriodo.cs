@@ -38,11 +38,12 @@ public sealed class ReporteImpresionesPorPeriodo(PosDbContext db)
     /// </summary>
     /// <param name="piloto">El piloto con eleventa: solo se dice (lo de la principal sigue en Control Print).</param>
     /// <param name="porMonto">
-    /// Para la bitácora de copias: los productos con que se cobran las impresiones y las copias por monto (en el piloto, IMP y COP).
+    /// Para la bitácora de copias: los productos con que se cobran las impresiones y las copias por monto (en el piloto, IMP y COP). Solo se piden
+    /// si la sucursal tiene el rastreo de copias encendido.
     /// </param>
     public async Task<ImpresionesPorPeriodoDto> ArmarAsync(
         Guid cajaId, Guid usuarioId, DateOnly? desde, DateOnly? hasta, bool piloto = false, bool conTrabajos = false, CancellationToken ct = default,
-        IReadOnlyCollection<Guid>? porMonto = null)
+        Func<CancellationToken, Task<IReadOnlyCollection<Guid>>>? porMonto = null)
     {
         var caja = await db.Cajas.AsNoTracking().SingleOrDefaultAsync(c => c.Id == cajaId, ct) ?? throw new InvalidOperationException("La caja no existe.");
         var sucursal = caja.SucursalId;
@@ -98,7 +99,7 @@ public sealed class ReporteImpresionesPorPeriodo(PosDbContext db)
                     t.CambioId is { } c ? atendio.GetValueOrDefault(c) : null, t.CambioUtc is { } u ? HoraMexico.ALocal(u) : null, t.PrecioAntes!.Value,
                     t.PrecioCentavos, t.NotaDelPrecio, t.Cobro, t.NumeroDelDia))
                 .ToList();
-            var bitacora = await new BitacoraDeCopiasDelPeriodo(db).ArmarAsync(sucursal, desdeUtc, hastaUtc, porMonto ?? [], ct);
+            var bitacora = await new BitacoraDeCopiasDelPeriodo(db).ArmarAsync(sucursal, desdeUtc, hastaUtc, porMonto, ct);
             return new ImpresionesPorPeriodoDto(primero, ultimo, hoy, veCosto, piloto, Sumar(null, null, trabajos, veCosto), dias,
                 Grupos(trabajos, Quien, veCosto), Grupos(trabajos, t => t.Pc, veCosto),
                 Grupos(trabajos, t => impresora(t.ImpresoraId) ?? "—", veCosto),

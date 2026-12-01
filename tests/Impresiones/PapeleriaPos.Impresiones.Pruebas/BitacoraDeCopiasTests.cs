@@ -49,6 +49,21 @@ public sealed class BitacoraDeCopiasTests
         var hora = Assert.Single(horas);
         Assert.Equal((A(11), 100L, 60L), (hora.Inicio, hora.Contado, hora.Copiadas!.Value));
         Assert.Contains("Incluye lo de las 9:10 a las 11:40, sin lectura.", hora.Notas);
+        // Es un hueco: esa hora no se compara con lo cobrado.
+        Assert.Equal(["Incluye lo de las 9:10 a las 11:40, sin lectura."], hora.Huecos);
+    }
+
+    [Fact]
+    public void Las_horas_dentro_de_un_tramo_sin_lectura_lo_saben_y_las_leidas_tambien()
+    {
+        var r = BitacoraDeCopias.ArmarConLeidas([L(Una, A(9, 10), 1000, 400), L(Una, A(11, 40), 1100, 460), L(Una, A(13, 5), 1100, 460)], [],
+            Dia, Dia.AddDays(1), ALocal);
+
+        // Lo de las 9 y las 10 cayó en las 11; a las 13 se leyó (sin nada contado).
+        Assert.Equal([A(9), A(10)], r.SinLecturaEn.Keys.Order());
+        Assert.Equal("Lo copiado en esta hora cae en la de las 11:40 (sin lectura de las 9:10 a las 11:40).", r.SinLecturaEn[A(10)]);
+        Assert.Equal([A(9), A(11), A(13)], r.Leidas.Order());
+        Assert.Equal(A(11), Assert.Single(r.Horas).Inicio);
     }
 
     [Theory]
@@ -65,8 +80,32 @@ public sealed class BitacoraDeCopiasTests
         };
         var horas = Armar([L(Una, A(9), 1000, 400), b, L(Una, A(9, 10), b.Contador + 4, b.Copias + 2, serie: b.Serie)]);
         var hora = Assert.Single(horas);
-        Assert.Equal((4L, 2L), (hora.Contado, hora.Copiadas!.Value));
+        // Lo del tramo que no se contó no se sabe: las copias de la hora, sin dato (no 2 ni 0).
+        Assert.Equal(4L, hora.Contado);
+        Assert.Null(hora.Copiadas);
+        Assert.Null(hora.Impreso);
         Assert.Contains(hora.Notas, n => n.StartsWith("No se contó de las 9:00 a las 9:05", StringComparison.Ordinal));
+        Assert.Contains(hora.Huecos, n => n.StartsWith("No se contó de las 9:00 a las 9:05", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void El_dia_hereda_los_huecos_de_sus_horas()
+    {
+        var horas = Armar([L(Una, A(9), 1000, 400), L(Una, A(9, 5), 10, 5), L(Una, A(9, 10), 14, 7), L(Una, A(10), 20, 10)]);
+        var dia = BitacoraDeCopias.Total(Dia, horas);
+        Assert.Contains(dia.Huecos, n => n.StartsWith("No se contó de las 9:00 a las 9:05", StringComparison.Ordinal));
+        Assert.Contains(dia.Notas, n => n.StartsWith("No se contó de las 9:00 a las 9:05", StringComparison.Ordinal));
+        Assert.Null(dia.Copiadas);
+    }
+
+    [Fact]
+    public void Una_lectura_sin_la_tabla_de_copias_no_deja_la_hora_ni_el_dia_sin_dato()
+    {
+        // La de las 9:20 llegó sin la tabla (una hoja a media lectura): se cuenta de las 9:00 a las 9:40, como las tarjetas del contador.
+        var horas = Armar([L(Una, A(9), 1000, 400, 0), L(Una, A(9, 20), 1010, null), L(Una, A(9, 40), 1020, 410, 1), L(Una, A(10, 10), 1030, 415, 1)]);
+        var nueve = Assert.Single(horas, h => h.Inicio == A(9));
+        Assert.Equal((20L, 10L, 1L, 10L), (nueve.Contado, nueve.Copiadas!.Value, nueve.CopiadasColor!.Value, nueve.Impreso!.Value));
+        Assert.Equal(15L, BitacoraDeCopias.Total(Dia, horas).Copiadas);
     }
 
     [Fact]

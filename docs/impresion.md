@@ -410,22 +410,31 @@ panel» juntan clientes. Además de lo aprobado en la propuesta, el dueño decid
   | Caras copiadas | De eso, las copias del panel (y cuántas a color), según la tabla por función (#243) |
   | Impreso, desde las PC, impreso sin PC | Lo contado menos las copias, lo que mandaron los agentes (lo que contó la impresora de cada trabajo, si se sabe) y la diferencia |
   | Copias cobradas | Piezas: las ventas de los productos de copias, menos lo devuelto, a la hora del cobro, y las copias de F2 cobradas, a la hora en que salieron |
-  | Tarjetas cobradas | Caras de las tarjetas del contador cobradas, mientras haya tarjetas |
+  | Tarjetas cobradas | Caras de las tarjetas del contador cobradas. La columna vive mientras haya tarjetas: se va con ellas en el paso 2 |
   | Servicios | Los productos de tipo servicio vendidos, sin los de copias ni los de por monto |
-  | Por monto | En el piloto, IMP o COP vendidos a mano (sin las líneas que arma F2): no dicen cuántas copias fueron |
+  | Por monto | Los productos que se cobran por importe (en el piloto, IMP o COP vendidos a mano, sin las líneas que arma F2): no dicen cuántas copias fueron |
+  | Cobraban | Quién vendió en esa hora y, con «(en turno)», quien solo tenía el turno abierto. No dice quién sacó las copias |
 
   También trae lo cobrado por producto, por servicio y por cajero (solo lo cobrado: la impresora no sabe quién la usó).
 - **El corte del día** trae un renglón de toda la tienda (no de esa caja): «En toda la tienda hoy, hasta ahora: caras copiadas N · copias
-  cobradas M · impreso sin PC K caras».
+  cobradas M · impreso sin PC K caras», con el aviso de «no cobra en el POS» y las notas del día si las hay. No se guarda al cerrar el día: el de
+  un día pasado se calcula al verlo, con lo que la base tiene hoy, y dice «(calculado ahora)».
 
 **Reglas.**
 
 - **Caras contra piezas:** lo contado son caras (una copia a doble cara cuenta 2) y lo cobrado son piezas (se cobra 1).
 - **Sin dato, no cero:** una impresora que no separa las copias (sin la tabla por función, o si no cuadra) deja «sin dato» en esa hora. Lo
   mismo el color de las copias si no se sabe. Su total contado sí cuenta.
+- **Una impresora que dio la tabla por función** alguna vez solo cuenta entre sus lecturas con la tabla (como las tarjetas del contador): una
+  lectura que llegó sin ella no deja la hora ni el día sin dato.
 - **Lo contado entre dos lecturas** va a la hora de la segunda. Si entre ellas pasaron más de 70 minutos, esa hora lo dice: «Incluye lo de las
-  9:10 a las 11:40, sin lectura».
-- **Nunca inventa:** con otra serie, un contador que bajó o un salto imposible, ese tramo no se cuenta y la hora lo dice.
+  9:10 a las 11:40, sin lectura»; las horas de en medio con cobros dicen que lo suyo cayó en la siguiente, y una hora con cobros en la que no se
+  leyó ninguna impresora lo dice también.
+- **Nunca inventa:** con otra serie, un contador que bajó o un salto imposible, ese tramo no se cuenta, la hora lo dice y sus copias quedan
+  «sin dato» (no en cero).
+- **Lo que no se pudo contar no se estima** (revisión del #300): una hora sin lectura o con un tramo que no se contó, y el día que la tiene, no
+  tienen «posible sin cobrar», no se marcan «Fuera de lo normal» y no entran a lo normal. Lo dicen en sus notas.
+- **Lo que mandaron las PC** es lo que contó la impresora de cada trabajo; si no se sabe, sus caras solo si salió (uno cancelado no cuenta).
 - **Impreso sin PC nunca es negativo:** si una hora da menos, es 0 con la nota «La impresora contó N menos de lo que mandaron las PC en esta
   hora». El total del día lo absorbe.
 - **Solo las ventas del POS:** lo cobrado en una caja de eleventa no llega aquí.
@@ -435,8 +444,10 @@ panel» juntan clientes. Además de lo aprobado en la propuesta, el dueño decid
 - «Cómo leer esta tabla», plegada en el reporte y en la hoja «Cómo leer la bitácora» del Excel: los tres casos y los cuidados
   (`TextosDeLaBitacora`).
 - «Posible sin cobrar (aprox.)», por hora y por día: las caras copiadas menos las caras de lo cobrado. Las de F2 llevan sus caras; una pieza
-  de un producto cuenta una cara. Si no se puede estimar, dice por qué. Al lado, quién cobraba.
-- Lo normal, de los 28 días de antes (con al menos 7 con copias; si no, «todavía sin historial»). Lo que pasa de ahí: «Fuera de lo normal: …».
+  de un producto cuenta una cara. Si no se puede estimar, dice por qué. Un negativo (se cobró más de lo contado) lo dice en sus notas. Al lado,
+  quién vendió y quién tenía el turno («Cobraban»: no dice quién sacó las copias; un turno de más de un día solo si vendió).
+- Lo normal, de los 28 días de antes (con al menos 7 días que se pudieron estimar y con copias; si no, «todavía sin historial (N de 7 días…)»).
+  Lo que pasa de ahí: «Fuera de lo normal: …».
 
 **Lo que sigue (paso 2, otro PR, cuando el dueño lo confirme):**
 

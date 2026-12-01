@@ -1,9 +1,11 @@
 @* Configuración › Venta y cobro › Rastreo de copias (docs/propuestas/cuenta-de-copias.md, paso 1; el dueño, 2026-12-01): si se arma la
    bitácora de lo que contaron las impresoras contra lo que se cobró (Reportes › Impresiones por período y el corte del día), y qué productos
    son copias en esta sucursal (sus ventas cuentan como copias cobradas, por pieza). Apagado al llegar; cada sucursal lo suyo. Solo muestra: no
-   toca el inventario, los costos ni las tarjetas. Se guarda al momento con «Configuración de la tienda». *@
+   toca el inventario, los costos ni las tarjetas. Se guarda al momento con «Configuración de la tienda». Solo teclado: tras quitar, el foco va
+   al siguiente «Quitar» (o a «Agregar»); tras agregar o cancelar, a «Agregar»; Esc cierra la búsqueda. *@
 @inherits GuardadoAlMomento
 @inject ClienteCaja Cliente
+@inject ModuloCaja Js
 
 @if (_rastreo is null)
 {
@@ -28,13 +30,14 @@ else
                 @for (var i = 0; i < _rastreo.Productos.Count; i++)
                 {
                     var id = _rastreo.Productos[i];
+                    var indice = i;
                     <tr>
                         <td>@(_productos.GetValueOrDefault(id)?.Descripcion ?? "Ya no está en el catálogo: quítalo")</td>
                         <td class="num">
                             @if (Puede)
                             {
-                                <button class="vn-boton chico" disabled="@_ocupado" aria-label="@($"Quitar {_productos.GetValueOrDefault(id)?.Descripcion}")"
-                                        @onclick="() => CambiarAsync(r => r with { Productos = [.. r.Productos.Where(p => p != id)] })">Quitar</button>
+                                <button id="rastreo-quitar-@indice" class="vn-boton chico" disabled="@_ocupado"
+                                        aria-label="@($"Quitar {_productos.GetValueOrDefault(id)?.Descripcion}")" @onclick="() => QuitarAsync(id, indice)">Quitar</button>
                             }
                         </td>
                     </tr>
@@ -50,15 +53,15 @@ else
     {
         @if (_agregando)
         {
-            <div class="vn-cfg-antes vn-cfg-buscar">
-                <p class="vn-cfg-nota">Busca el producto de copias (↓ y Enter, o un clic):</p>
+            <div class="vn-cfg-antes vn-cfg-buscar" id="rastreo-buscar" @onkeydown="AlTeclear">
+                <p class="vn-cfg-nota">Busca el producto de copias (↓ y Enter, o un clic; Esc cancela):</p>
                 <BuscarProducto SucursalId="Caja.SucursalId" AlElegir="AgregarAsync" />
-                <div class="vn-botonera"><button class="vn-boton chico" @onclick="() => _agregando = false">Cancelar</button></div>
+                <div class="vn-botonera"><button id="rastreo-cancelar" class="vn-boton chico" @onclick="Cancelar">Cancelar</button></div>
             </div>
         }
         else
         {
-            <div class="vn-botonera"><button id="rastreo-agregar" class="vn-boton chico" disabled="@_ocupado" @onclick="() => _agregando = true"><Ico Nombre="mas" />Agregar un producto de copias</button></div>
+            <div class="vn-botonera"><button id="rastreo-agregar" class="vn-boton chico" disabled="@_ocupado" @onclick="Agregar"><Ico Nombre="mas" />Agregar un producto de copias</button></div>
         }
     }
 }
@@ -80,6 +83,9 @@ else
     private string? _errorCarga;
     private bool _agregando;
     private bool _ocupado;
+
+    /// <summary>A dónde va el foco en el siguiente pintado (solo teclado).</summary>
+    private string? _enfocar;
 
     private bool Puede => Sesion.Puede(AccionControlada.ConfigurarTienda);
 
@@ -130,6 +136,39 @@ else
     private async Task AgregarAsync(Guid varianteId)
     {
         if (await CambiarAsync(r => r with { Productos = [.. r.Productos.Where(p => p != varianteId), varianteId] }))
-            _agregando = false;
+            Cancelar();
+    }
+
+    private void Agregar()
+    {
+        _agregando = true;
+        _enfocar = "#buscar";
+    }
+
+    private void Cancelar()
+    {
+        _agregando = false;
+        _enfocar = "#rastreo-agregar";
+    }
+
+    private async Task QuitarAsync(Guid id, int indice)
+    {
+        if (await CambiarAsync(r => r with { Productos = [.. r.Productos.Where(p => p != id)] }))
+            _enfocar = _rastreo!.Productos.Count == 0 ? "#rastreo-agregar" : $"#rastreo-quitar-{Math.Min(indice, _rastreo.Productos.Count - 1)}";
+    }
+
+    private void AlTeclear(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape")
+            Cancelar();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (_enfocar is { } selector)
+        {
+            _enfocar = null;
+            await Js.EnfocarAsync(selector);
+        }
     }
 }

@@ -169,7 +169,8 @@ public sealed class RegistroConfiguracion(PosDbContext db)
             throw new ArgumentException($"Van hasta {ProductosDeCopiasMaximo} productos de copias.");
         var vigentes = await db.Variantes.AsNoTracking().Where(v => pedidos.Contains(v.Id) && v.Activa && v.Producto!.Activo)
             .Select(v => new { v.Id, Nombre = v.Producto!.Nombre }).ToListAsync(ct);
-        if (pedidos.FirstOrDefault(id => vigentes.All(v => v.Id != id)) is { } falta && falta != Guid.Empty)
+        // Cualquiera que no esté vigente (también un Guid vacío) se rechaza: si no, tronaría al escribir la bitácora.
+        if (pedidos.Any(id => vigentes.All(v => v.Id != id)))
             throw new ArgumentException("Uno de los productos de copias ya no está en el catálogo: quítalo o elige otro.");
         var c = await ParaCambiarAsync(caja.SucursalId, ct);
         var antes = c.ProductosDeCopias ?? [];

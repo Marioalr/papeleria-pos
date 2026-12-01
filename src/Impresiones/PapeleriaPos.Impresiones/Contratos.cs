@@ -674,7 +674,7 @@ public sealed record ImpresionesPorPeriodoDto(
 /// </summary>
 /// <param name="Horas">Cada hora con algo, en orden.</param>
 /// <param name="Dias">El total de cada día.</param>
-/// <param name="Productos">Lo cobrado de cada producto de copias y lo cobrado por monto (IMP o COP a mano, en el piloto), en el período.</param>
+/// <param name="Productos">Lo cobrado de cada producto de copias y lo cobrado por monto (los productos que se cobran por importe), en el período.</param>
 /// <param name="Servicios">Los servicios vendidos en el período, cuántos de cada uno.</param>
 /// <param name="PorCajero">Lo cobrado por cada cajero (lo contado no tiene cajero: la impresora no sabe quién la usó).</param>
 /// <param name="SinProductosDeCopias">La sucursal no ha dicho qué productos son copias: solo cuentan las copias de F2.</param>
@@ -685,9 +685,20 @@ public sealed record ImpresionesPorPeriodoDto(
 /// <param name="SinVentasDelPos">
 /// Ningún día del período se cobró en el POS (la sucursal solo lee y cobra en eleventa): no hay copias cobradas que comparar.
 /// </param>
+/// <param name="DiasEstimadosDeHistorial">
+/// Cuántos días de las semanas de antes se pudieron estimar (con copias, sin huecos ni cobros por monto): con menos de
+/// <see cref="TextosDeLaBitacora.DiasParaLoUsual"/>, todavía no hay «lo normal».
+/// </param>
 public sealed record BitacoraDeCopiasDto(IReadOnlyList<HoraDeLaBitacoraDto> Horas, IReadOnlyList<HoraDeLaBitacoraDto> Dias,
     IReadOnlyList<CobradoEnLaBitacoraDto> Productos, IReadOnlyList<CobradoEnLaBitacoraDto> Servicios, IReadOnlyList<CobradoEnLaBitacoraDto> PorCajero,
-    bool SinProductosDeCopias, RangoDeLaBitacoraDto? NormalPorHora = null, RangoDeLaBitacoraDto? NormalPorDia = null, bool SinVentasDelPos = false);
+    bool SinProductosDeCopias, RangoDeLaBitacoraDto? NormalPorHora = null, RangoDeLaBitacoraDto? NormalPorDia = null, bool SinVentasDelPos = false,
+    int DiasEstimadosDeHistorial = 0)
+{
+    /// <summary>La línea de «lo normal»: el rango por día y por hora, o lo que falta para tenerlo.</summary>
+    public string LoNormal => NormalPorDia is { } nd
+        ? $"{TextosDeLaBitacora.Normal(nd, "un día")}{(NormalPorHora is { } nh ? " " + TextosDeLaBitacora.Normal(nh, "una hora") : "")}"
+        : TextosDeLaBitacora.SinHistorial(DiasEstimadosDeHistorial);
+}
 
 /// <summary>Lo usual de «posible sin cobrar» (de <paramref name="Desde"/> a <paramref name="Hasta"/> caras), de <paramref name="Dias"/> días de historial.</summary>
 public sealed record RangoDeLaBitacoraDto(long Desde, long Hasta, int Dias);
@@ -706,12 +717,17 @@ public sealed record RangoDeLaBitacoraDto(long Desde, long Hasta, int Dias);
 /// <param name="CopiasCobradas">Piezas: las ventas de los productos de copias de la sucursal y las copias cobradas de F2.</param>
 /// <param name="TarjetasCobradas">Caras de las tarjetas «Copias o celular» o «Celular o sin registrar» cobradas (mientras haya tarjetas).</param>
 /// <param name="ServiciosVendidos">Cuántos servicios se vendieron.</param>
-/// <param name="PorMontoCentavos">Lo cobrado por monto (IMP o COP a mano, en el piloto): no dice cuántas copias fueron.</param>
+/// <param name="PorMontoCentavos">Lo cobrado por monto (los productos que se cobran por importe): no dice cuántas copias fueron.</param>
 /// <param name="PosibleSinCobrar">
 /// Aproximado: caras copiadas menos las caras de las copias cobradas (las de F2 con sus caras, a doble cara o no; las de un producto, una cara cada
-/// pieza). Vacío si no se puede estimar (<paramref name="SinEstimar"/> dice por qué). Negativo: se cobró más de lo que se contó en esa hora.
+/// pieza). Vacío si no se puede estimar (<paramref name="SinEstimar"/> dice por qué): sin ventas del POS, con lo que no se pudo contar (una hora
+/// sin lectura, un tramo que no se contó), sin la tabla de copias o con cobros por monto. Negativo: se cobró más de lo que se contó, y la fila lo
+/// dice en sus notas.
 /// </param>
-/// <param name="Cobraban">Quién cobraba en esa hora: los turnos abiertos y quien vendió.</param>
+/// <param name="Cobraban">
+/// Quién vendió en esa hora y, con «(en turno)», quien solo tenía el turno abierto (un turno de más de un día, solo si vendió). No dice quién sacó
+/// las copias (<see cref="TextosDeLaBitacora.Cobraban"/>).
+/// </param>
 /// <param name="FueraDeLoNormal">Si «posible sin cobrar» pasa de lo usual, dicho con texto.</param>
 public sealed record HoraDeLaBitacoraDto(DateTime Inicio, long Contado, long? CarasCopiadas, long? CarasCopiadasColor, long? Impreso, long DesdePc,
     long? SinPc, decimal CopiasCobradas, long TarjetasCobradas, decimal ServiciosVendidos, long PorMontoCentavos, IReadOnlyList<string> Notas,
@@ -737,12 +753,28 @@ public static class TextosDeLaBitacora
     public static readonly IReadOnlyList<string> Cuidados =
     [
         "Caras contra piezas: una copia a doble cara son 2 caras y se cobra 1 pieza. Las copias de F2 llevan sus caras; las de un producto cuentan una cara cada una.",
-        "IMP o COP a mano no dicen cuántas copias fueron: en esa hora no se estima «Posible sin cobrar».",
-        "Lo cobrado en una caja de eleventa (la caja 2 del piloto) no está aquí.",
+        "Lo cobrado por monto (un producto que se cobra por importe) no dice cuántas copias fueron: en esa hora no se estima «Posible sin cobrar».",
+        "Solo las ventas del POS: lo cobrado en otra caja que no es del POS (eleventa) no está aquí.",
         "«Impreso sin PC» incluye lo que la impresora imprime sola (la hoja de prueba de inyectores, un reporte) y lo que llega tarde de una PC sin red.",
-        "Horas sin lectura: lo contado cae en la hora de la siguiente lectura, y la fila lo dice.",
-        "Por hora es aproximado: una copia se cobra antes o después de sacarla. El total del día es más seguro.",
+        "Horas sin lectura: lo contado cae en la hora de la siguiente lectura, y la fila lo dice. Esas horas, y el día que las tiene, no se estiman ni se comparan con lo normal.",
+        "Un tramo que no se contó (otra serie, el contador bajó o saltó): sus copias quedan «sin dato», no en cero, y la hora no se estima.",
+        "Por hora es aproximado: una copia se cobra antes o después de sacarla. El total del día es más seguro. Un número negativo es eso: se cobró más de lo que se contó en esa hora.",
+        Cobraban,
     ];
+
+    /// <summary>Junto a la columna «Cobraban» (revisión del PR #300): no señala a quien sacó las copias.</summary>
+    public const string Cobraban = "«Cobraban»: quién tenía turno o vendió en esa hora; no dice quién sacó las copias. «(en turno)»: tenía el turno abierto y no vendió en esa hora.";
+
+    /// <summary>Con menos días estimados que esto en las semanas de antes, todavía no se dice qué es lo normal.</summary>
+    public const int DiasParaLoUsual = 7;
+
+    /// <summary>Una hora (o un día) con lo que no se pudo contar: no se estima.</summary>
+    public static string NoSeEstimaPorHuecos(bool dia) =>
+        $"No se estima: {(dia ? "ese día" : "en esta hora")} hay lo que no se pudo contar (ver las notas).";
+
+    /// <summary>Lo cobrado de más que lo contado, dicho.</summary>
+    public static string CobradoDeMas(long caras, bool dia) =>
+        $"Se cobraron {caras} caras más de las que contaron las impresoras {(dia ? "ese día" : "en esta hora")}: copias cobradas antes de sacarlas o sacadas en otra hora.";
 
     /// <summary>Un día sin ventas del POS en la sucursal (solo lee y cobra en eleventa).</summary>
     public const string SinVentasDelPos = "Esta sucursal no cobró en el POS ese día: no hay copias cobradas que comparar.";
@@ -751,9 +783,13 @@ public static class TextosDeLaBitacora
     public const string SinVentasDelPosEnElPeriodo =
         "Esta sucursal no cobra en el POS (solo lee y cobra en eleventa): no hay copias cobradas que comparar. La bitácora sirve cuando el POS cobra.";
 
-    public const string SinHistorial = "Lo normal: todavía sin historial (hacen falta unas semanas con el rastreo).";
+    /// <summary>Sin «lo normal» todavía: cuántos días se pudieron estimar de los que hacen falta.</summary>
+    public static string SinHistorial(int estimados) =>
+        $"Lo normal: todavía sin historial ({estimados} de {DiasParaLoUsual} días que se pudieron estimar en las 4 semanas de antes).";
 
-    public static string Normal(RangoDeLaBitacoraDto r, string en) => $"Lo normal en {en}: de {r.Desde} a {r.Hasta} caras ({r.Dias} días de historial).";
+    public static string Normal(RangoDeLaBitacoraDto r, string en) =>
+        $"Lo normal en {en}: de {r.Desde} a {r.Hasta} caras ({r.Dias} días de historial)."
+        + (r.Desde < 0 ? " Un número negativo: se cobró más de lo que contaron las impresoras (copias cobradas antes de sacarlas o en otra hora)." : "");
 }
 
 /// <summary>Un renglón de lo cobrado en la bitácora: un producto, un servicio o un cajero, con cuánto (piezas) y su importe.</summary>

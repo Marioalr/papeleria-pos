@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using PapeleriaPos.Impresiones.Contratos;
 using PapeleriaPos.Nucleo;
 using PapeleriaPos.Nucleo.Clientes;
 using PapeleriaPos.Nucleo.Contratos;
@@ -189,16 +190,30 @@ public sealed class RegistroCorteDelDia(PosDbContext db)
 
     /// <summary>
     /// Con «Rastreo de copias» encendido (docs/propuestas/cuenta-de-copias.md): el renglón de la bitácora del día, de toda la tienda (la
-    /// impresora no sabe de cajas). Vacío si está apagado.
+    /// impresora no sabe de cajas). Vacío si está apagado. No se guarda al cerrar: el de un día pasado se calcula al verlo (y lo dice), con lo que la
+    /// base tiene hoy de ese día. Hereda el aviso de «no cobra en el POS» y las notas del día (lo que no se pudo contar).
     /// </summary>
     private async Task<string?> CopiasAsync(Guid sucursalId, DateTime desde, DateTime hasta, bool deOtroDia, CancellationToken ct)
     {
-        if (await new BitacoraDeCopiasDelPeriodo(db).ArmarAsync(sucursalId, desde, hasta, [], ct, conHistorial: false) is not { } bitacora)
+        if (await new BitacoraDeCopiasDelPeriodo(db).ArmarAsync(sucursalId, desde, hasta, null, ct, conHistorial: false) is not { } bitacora)
             return null;
+        return RenglonDeCopias(bitacora, deOtroDia);
+    }
+
+    /// <summary>El renglón del corte con la bitácora del día (ver <see cref="CopiasAsync"/>).</summary>
+    internal static string RenglonDeCopias(BitacoraDeCopiasDto bitacora, bool deOtroDia)
+    {
         var dia = bitacora.Dias.Count == 0 ? null : bitacora.Dias[^1];
-        string Caras(long? n) => n is { } x ? x.ToString("N0", Formato) : "sin dato";
-        return $"{(deOtroDia ? "En toda la tienda ese día" : "En toda la tienda hoy, hasta ahora")}: caras copiadas {Caras(dia is null ? 0 : dia.CarasCopiadas)} · "
-               + $"copias cobradas {(dia?.CopiasCobradas ?? 0).ToString("#,##0.###", Formato)} · impreso sin PC {Caras(dia is null ? 0 : dia.SinPc)} caras";
+        string Caras(long? n) => n is { } x ? $"{x.ToString("N0", Formato)} caras" : "sin dato";
+        var renglon = $"{(deOtroDia ? "En toda la tienda ese día (calculado ahora)" : "En toda la tienda hoy, hasta ahora")}: "
+                      + $"caras copiadas {(dia is null ? "0" : dia.CarasCopiadas is { } c ? c.ToString("N0", Formato) : "sin dato")} · "
+                      + $"copias cobradas {(dia?.CopiasCobradas ?? 0).ToString("#,##0.###", Formato)} · impreso sin PC {Caras(dia is null ? 0 : dia.SinPc)}";
+        var notas = new List<string>();
+        if (bitacora.SinVentasDelPos)
+            notas.Add(TextosDeLaBitacora.SinVentasDelPos);
+        if (dia is not null)
+            notas.AddRange(dia.Notas);
+        return notas.Count == 0 ? renglon : $"{renglon}. {string.Join(" ", notas)}";
     }
 
     private static readonly System.Globalization.CultureInfo Formato = System.Globalization.CultureInfo.GetCultureInfo("es-MX");

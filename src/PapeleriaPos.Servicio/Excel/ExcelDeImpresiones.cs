@@ -65,11 +65,12 @@ internal static class ExcelDeImpresiones
     {
         List<string?> notas =
         [
-            "Lo contado son caras (una copia a doble cara cuenta 2); lo cobrado, piezas (se cobra 1). Vacío: sin dato (la impresora no separa las copias).",
+            "Lo contado son caras (una copia a doble cara cuenta 2); lo cobrado, piezas (se cobra 1). Vacío: sin dato (la impresora no separa las copias, o no se pudo contar).",
             d.Piloto ? "Solo las ventas del POS: las copias cobradas en eleventa no se cuentan aquí." : "Solo las ventas del POS.",
             b.SinProductosDeCopias ? "La sucursal no ha dicho qué productos son copias: solo cuentan las de F2." : null,
             b.SinVentasDelPos ? TextosDeLaBitacora.SinVentasDelPosEnElPeriodo : null,
             "Lo contado no tiene cajero (la impresora no sabe quién la usó): por cajero, solo lo cobrado.",
+            TextosDeLaBitacora.Cobraban,
         ];
         var fila = LibroExcel.Encabezado(hoja, quien, $"{titulo}, bitácora de copias", notas);
         List<Columna<HoraDeLaBitacoraDto>> Columnas(bool porDia) =>
@@ -128,9 +129,7 @@ internal static class ExcelDeImpresiones
             fila++;
         }
         fila++;
-        hoja.Cell(fila, 1).Value = b.NormalPorDia is { } nd
-            ? $"{TextosDeLaBitacora.Normal(nd, "un día")} {(b.NormalPorHora is { } nh ? TextosDeLaBitacora.Normal(nh, "una hora") : "")}"
-            : TextosDeLaBitacora.SinHistorial;
+        hoja.Cell(fila, 1).Value = b.LoNormal;
     }
 
     /// <summary>Las columnas de cada grupo: lo que se imprimió, su cobro y, con el permiso, su costo y su utilidad.</summary>

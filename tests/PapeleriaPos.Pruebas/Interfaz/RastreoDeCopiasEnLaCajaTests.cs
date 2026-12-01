@@ -25,12 +25,12 @@ public sealed class RastreoDeCopiasEnLaCajaTests
         }
     }
 
-    private static ServiceProvider Servicios(ConexionCaja conexion, HttpClient http) =>
+    private static ServiceProvider Servicios(ConexionCaja conexion, HttpClient http, PaginaQueContesta? pagina = null) =>
         new ServiceCollection()
             .AddSingleton(conexion)
             .AddSingleton(new ClienteCaja(http, conexion))
             .AddSingleton<IImpresora>(new SinImpresora())
-            .AddSingleton<IJSRuntime>(new PaginaQueContesta())
+            .AddSingleton<IJSRuntime>(pagina ?? new PaginaQueContesta())
             .AddScoped<ModuloCaja>()
             .AddSingleton(new RendimientoCaja())
             .AddSingleton(new InstalacionDeLaCaja(null))
@@ -61,6 +61,46 @@ public sealed class RastreoDeCopiasEnLaCajaTests
 
         await p.OprimirAsync(await p.PorIdAsync("rastreo-agregar"));
         Assert.Contains("Busca el producto de copias", PantallaSinNavegador.Limpio(await p.TextoAsync()));
+        Assert.Empty(p.Errores);
+    }
+
+    /// <summary>Solo teclado (revisión del #300): el foco no se pierde al quitar ni al agregar, y Esc cierra la búsqueda.</summary>
+    [Fact]
+    public async Task Con_el_teclado_el_foco_no_se_pierde_y_Esc_cierra_la_busqueda()
+    {
+        await using var propio = await ServicioDePrueba.CrearAsync();
+        var http = propio.Fabrica.CreateClient();
+        var caja = (await http.GetFromJsonAsync<List<CajaDto>>("api/cajas"))!.Single();
+        var conexion = new ConexionCaja { Servicio = new Uri("http://localhost/"), CajaId = caja.Id };
+        var pagina = new PaginaQueContesta();
+        await using var servicios = Servicios(conexion, propio.Fabrica.CreateClient(), pagina);
+        var cliente = servicios.GetRequiredService<ClienteCaja>();
+        var dueno = await cliente.EntrarAsync("dueno", "3333");
+        var productos = new List<Guid>();
+        foreach (var codigo in (await cliente.CatalogoAsync(caja.SucursalId, null, null, false, false)).Select(c => c.Codigo).OfType<string>().Take(2))
+            productos.Add((await cliente.PorCodigoAsync(codigo, caja.SucursalId))!.VarianteId);
+        Assert.Equal(2, productos.Count);
+        await cliente.GuardarRastreoDeCopiasAsync(caja.Id, new SolicitudRastreoDeCopias(dueno.UsuarioId, true, productos));
+        var p = new PantallaSinNavegador(servicios);
+        await using var _ = p;
+        await p.AbrirAsync<RastreoDeCopiasConfiguracion>(new() { [nameof(RastreoDeCopiasConfiguracion.Caja)] = caja,
+            [nameof(RastreoDeCopiasConfiguracion.Sesion)] = dueno });
+        string? Enfocado() => (string?)pagina.Llamadas.LastOrDefault(l => l.Funcion == "enfocar").Argumentos?[0];
+
+        // «Agregar»: el cursor al cuadro de búsqueda; Esc la cierra y el cursor vuelve a «Agregar».
+        await p.OprimirAsync(await p.EsperarElementoAsync("rastreo-agregar"));
+        Assert.Equal("#buscar", Enfocado());
+        await p.TeclaAsync("rastreo-buscar", "Escape");
+        Assert.DoesNotContain("Busca el producto de copias", PantallaSinNavegador.Limpio(await p.TextoAsync()));
+        Assert.Equal("#rastreo-agregar", Enfocado());
+
+        // Quitar el primero: el cursor al siguiente «Quitar»; quitar el último: a «Agregar».
+        await p.OprimirAsync(await p.PorIdAsync("rastreo-quitar-0"));
+        Assert.Single((await cliente.RastreoDeCopiasAsync(caja.SucursalId)).Productos);
+        Assert.Equal("#rastreo-quitar-0", Enfocado());
+        await p.OprimirAsync(await p.PorIdAsync("rastreo-quitar-0"));
+        Assert.Empty((await cliente.RastreoDeCopiasAsync(caja.SucursalId)).Productos);
+        Assert.Equal("#rastreo-agregar", Enfocado());
         Assert.Empty(p.Errores);
     }
 }

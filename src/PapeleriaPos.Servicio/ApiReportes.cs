@@ -56,14 +56,14 @@ public static class ApiReportes
         api.MapGet("/cajas/{cajaId:guid}/reportes/impresiones", async (Guid cajaId, Guid usuarioId, DateOnly? desde, DateOnly? hasta, PosDbContext db,
             OpcionesEleventa opcionesEleventa, CatalogoEnMemoria catalogo, CancellationToken ct) =>
             await new ReporteImpresionesPorPeriodo(db).ArmarAsync(cajaId, usuarioId, desde, hasta, opcionesEleventa.Piloto, ct: ct,
-                porMonto: await PorMontoAsync(db, catalogo, opcionesEleventa, cajaId, ct)));
+                porMonto: c => PorMontoAsync(db, catalogo, opcionesEleventa, cajaId, c)));
 
         // Lo mismo en Excel, con cada impresión.
         api.MapGet("/cajas/{cajaId:guid}/reportes/impresiones/excel", async (Guid cajaId, Guid usuarioId, DateOnly? desde, DateOnly? hasta, PosDbContext db,
             OpcionesEleventa opcionesEleventa, CatalogoEnMemoria catalogo, CancellationToken ct) =>
         {
             var impresiones = await new ReporteImpresionesPorPeriodo(db).ArmarAsync(cajaId, usuarioId, desde, hasta, opcionesEleventa.Piloto, conTrabajos: true, ct,
-                await PorMontoAsync(db, catalogo, opcionesEleventa, cajaId, ct));
+                c => PorMontoAsync(db, catalogo, opcionesEleventa, cajaId, c));
             var quien = await QuienExporta.DeAsync(db, await SucursalDeAsync(db, cajaId), usuarioId, ct);
             return Excel(ExcelDeImpresiones.Armar(impresiones, quien, ct), ArchivosDeReportes.ImpresionesPorPeriodo(impresiones.Desde, impresiones.Hasta));
         });
