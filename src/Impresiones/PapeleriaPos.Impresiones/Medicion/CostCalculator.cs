@@ -79,7 +79,9 @@ public static class CostCalculator
         int nup = poster > 1 ? 1 : Math.Max(1, s.PagesPerSheet);
         int logical = analysis.Pages.Count;
         int sidesPerCopy = poster > 1 ? logical * poster : (logical + nup - 1) / nup;
-        int sheetsPerCopy = s.Duplex ? (sidesPerCopy + 1) / 2 : sidesPerCopy;
+        // Con póster, a una cara aunque diga doble cara (revisión del PR #264): cada hoja es un pedazo del cartel. Cobrar la mitad del papel sería
+        // perder; si en la tienda sale a dos caras, se ve en «pruebas en tienda».
+        int sheetsPerCopy = s.Duplex && poster == 1 ? (sidesPerCopy + 1) / 2 : sidesPerCopy;
         int sides = sidesPerCopy * copies, sheets = sheetsPerCopy * copies;
 
         var size = Classify(s.MediaWidthMm, s.MediaHeightMm);
