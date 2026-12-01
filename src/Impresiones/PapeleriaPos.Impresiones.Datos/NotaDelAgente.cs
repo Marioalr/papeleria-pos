@@ -21,13 +21,15 @@ public static partial class NotaDelAgente
     private const string NoSeLeyo = "No se pudo leer el contenido";
 
     /// <summary>
-    /// Lo que el servidor agrega a la nota del agente, cada frase completa como la escribe (revisión del #296): el póster, la impresora que
+    /// Lo que el servidor agrega a la nota del agente, cada frase completa como la escribe (revisión del #296): el póster, el mínimo por
+    /// página (#283), la impresora que
     /// no existe o está de baja, el papel cambiado en F2, la tarjeta del contador que ya la contó y las de «Copias o celular». Lo que sigue
     /// al mensaje se queda solo si es una o varias de estas, completas y hasta el final: un documento que se llame «… Póster final.pdf»
     /// dentro del mensaje no se confunde con la nota del póster.
     /// </summary>
     private const string Frase =
         @"Póster [^:]+: cada página sale en \d+ hojas\."
+        + @"|Mínimo por (?:página|hoja): \d+ × \$\d[\d,]*\.\d{2}\."
         + @"|La caja dijo que salió de la impresora \d+(?: \([^)]*\))?, que (?:está dada de baja|no existe en la sucursal): se anotó en la \d+ \([^)]*\)\."
         + @"|Papel cambiado en F2 \(antes: .*?\)\."
         + @"|La impresora ya contó sus caras en «Copias o celular» de las \d{2}:\d{2}, que ya no está por cobrar: revisa que no se cobre dos veces\."

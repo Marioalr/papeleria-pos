@@ -34,6 +34,10 @@ public sealed class NotaDelAgenteTests : IAsyncLifetime
     [InlineData("Página 1 estimada: Mi Póster 2x2: cada página sale en 4 hojas. de la tienda.pdf", "Página 1 estimada: no se pudo medir.")]
     [InlineData("Página 1 estimada: x La caja dijo que salió de la impresora 7, que no existe en la sucursal: se anotó en la 1 (WF-6590).",
         "Página 1 estimada: no se pudo medir. La caja dijo que salió de la impresora 7, que no existe en la sucursal: se anotó en la 1 (WF-6590).")]
+    // El mínimo por página (#283) se queda; dentro del mensaje, no.
+    [InlineData("Página 2 estimada: " + Spool + " Póster 2x2: cada página sale en 4 hojas. Mínimo por página: 3 × $2.00.",
+        "Página 2 estimada: no se pudo medir. Póster 2x2: cada página sale en 4 hojas. Mínimo por página: 3 × $2.00.")]
+    [InlineData(@"Página 2 estimada: Could not find 'C:\spool\Mínimo por página: 3 × $2.00. tesis.pdf'.", "Página 2 estimada: no se pudo medir.")]
     // Las de un agente de ahora y las demás, igual.
     [InlineData("Página 3 estimada: no se pudo medir (IOException).", "Página 3 estimada: no se pudo medir (IOException).")]
     [InlineData("No se pudo leer el contenido (IOException).", "No se pudo leer el contenido (IOException).")]
