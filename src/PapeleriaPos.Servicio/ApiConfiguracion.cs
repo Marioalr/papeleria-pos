@@ -140,14 +140,34 @@ public static class ApiConfiguracion
             return await MandarConteosAsync(db, caja.SucursalId, eleventa);
         });
 
-        // «Quién manda en el catálogo» (central-catalogo-unico.md, decisión 2, pasos A1 y A4): solo en el piloto con eleventa. Prendido, el
-        // catálogo se edita aquí, el puente lo escribe en eleventa y la lectura ya no lo pisa. Apagado de fábrica. Verlo es libre; lo cambia
-        // quien entró con «Configuración de la tienda» (del dueño: Puede/No). Prenderlo pide que esta caja le escriba a eleventa y que no
-        // falte nada de CatalogoParaEleventa.FaltaParaEncender; apagarlo, no. Es de la sucursal de esta instalación.
-        api.MapGet("/catalogo", async (Guid cajaId, PosDbContext db, OpcionesEleventa eleventa) =>
-            await QuienMandaAsync(db, await IdentidadDeLaInstalacion.SucursalAsync(db) ?? (await CajaAsync(db, cajaId)).SucursalId, eleventa));
+        // «Quién manda en el catálogo» (central-catalogo-unico.md, decisión 2, pasos A1 y A4): solo en el piloto con eleventa y con la opción
+        // de esta PC (Eleventa:CatalogoDesdeElPos, apagada de fábrica). Prendido, el catálogo se edita aquí, el puente lo escribe en eleventa y
+        // la lectura ya no lo pisa. Apagado de fábrica. Verlo es libre; lo cambia quien entró con «Configuración de la tienda» (del dueño:
+        // Puede/No). Prenderlo pide la opción de la PC, que esta caja le escriba a eleventa y que no falte nada de lo que falta para encender;
+        // la pantalla antes enseña el ensayo en seco y pide confirmar la advertencia del dueño. Apagarlo con cambios del catálogo esperando
+        // ir a eleventa pide confirmar que se pierden. Es de la sucursal de esta instalación.
+        api.MapGet("/catalogo", async (Guid cajaId, PosDbContext db, OpcionesEleventa eleventa, RequisitosDelCatalogo requisitos) =>
+            await QuienMandaAsync(db, await IdentidadDeLaInstalacion.SucursalAsync(db) ?? (await CajaAsync(db, cajaId)).SucursalId, eleventa, requisitos));
 
-        api.MapPut("/catalogo", async (Guid cajaId, SolicitudQuienMandaEnElCatalogo s, PosDbContext db, OpcionesEleventa eleventa) =>
+        // El ensayo en seco: lo que cambiaría en eleventa la primera vez, leído en vivo, sin escribir nada.
+        api.MapGet("/catalogo/ensayo", async (Guid cajaId, PosDbContext db, OpcionesEleventa eleventa, CancellationToken ct) =>
+        {
+            await CajaAsync(db, cajaId);
+            if (eleventa.Conexion() is not { } servidor)
+                return new EnsayoDelCatalogoDto(0, 0, 0, 0, 0, [], "Esta tienda no lee eleventa.");
+            try
+            {
+                var datos = await PapeleriaPos.Eleventa.LectorEleventa.LeerCatalogoAsync(servidor, ct).WaitAsync(eleventa.EsperaMaxima, ct);
+                var r = await CatalogoParaEleventa.EnsayoAsync(db, datos, ct: ct);
+                return new EnsayoDelCatalogoDto(r.Altas, r.Cambios, r.Bajas, r.PorRevisar, r.DepartamentosNuevos, r.Ejemplos);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                return new EnsayoDelCatalogoDto(0, 0, 0, 0, 0, [], PapeleriaPos.Eleventa.LectorEleventa.Explicar(ex, servidor));
+            }
+        });
+
+        api.MapPut("/catalogo", async (Guid cajaId, SolicitudQuienMandaEnElCatalogo s, PosDbContext db, OpcionesEleventa eleventa, RequisitosDelCatalogo requisitos) =>
         {
             var caja = await CajaAsync(db, cajaId);
             var control = new ServicioControl(db);
@@ -164,22 +184,29 @@ public static class ApiConfiguracion
             }
             if (configuracion.ElPosMandaEnElCatalogo != s.ElPosManda)
             {
+                if (s.ElPosManda && !eleventa.CatalogoDesdeElPos)
+                    throw new InvalidOperationException("Esta PC no tiene prendida la opción del catálogo desde el POS (Eleventa:CatalogoDesdeElPos).");
                 if (s.ElPosManda && !eleventa.Escribir)
                     throw new InvalidOperationException("Esta caja no le escribe a eleventa: lo que se cambie aquí no llegaría allá. Prende el puente antes.");
-                // La guarda (revisión del #267): no se prende mientras falte algo de lo que el puente necesita para mandar en el catálogo.
-                if (s.ElPosManda && CatalogoParaEleventa.FaltaParaEncender.Count > 0)
-                    throw new InvalidOperationException($"Todavía no se puede: {string.Join(" ", CatalogoParaEleventa.FaltaParaEncender)}");
+                // La guarda (revisiones del #267 y #275): no se prende mientras falte algo de lo que el puente necesita para mandar en el catálogo.
+                if (s.ElPosManda && requisitos.Faltan.Count > 0)
+                    throw new InvalidOperationException($"Todavía no se puede: {string.Join(" ", requisitos.Faltan)}");
+                var porMandar = s.ElPosManda ? 0 : await CatalogoParaEleventa.PendientesAsync(db);
+                if (porMandar > 0 && !s.AunqueSePierdan)
+                    throw new InvalidOperationException($"Hay {porMandar} {(porMandar == 1 ? "cambio" : "cambios")} del catálogo esperando ir a eleventa: al apagarlo "
+                        + "se pierden. Espera a que se manden, o confírmalo.");
                 configuracion.ElPosMandaEnElCatalogo = s.ElPosManda;
                 // Al apagarlo, lo del catálogo que esperaba en la bandeja ya no se manda, y las marcas se reinician: si se vuelve a prender,
                 // eleventa pudo cambiar mientras tanto y se le pone todo lo de aquí otra vez (CatalogoParaEleventa.EncolarAsync, la primera vez).
                 if (!s.ElPosManda)
                     await CatalogoParaEleventa.SoltarAsync(db);
                 control.Registrar(caja.SucursalId, caja.Id, s.UsuarioId, AccionControlada.ConfigurarTienda,
-                    s.ElPosManda ? "Prendió «El POS manda en el catálogo»: los productos se editan aquí y el puente los escribe en eleventa"
-                        : "Apagó «El POS manda en el catálogo»: los productos se vuelven a editar en eleventa");
+                    s.ElPosManda ? $"Prendió «El POS manda en el catálogo», con la advertencia: {AdvertenciaDelCatalogo.Texto}"
+                        : "Apagó «El POS manda en el catálogo»: los productos se vuelven a editar en eleventa"
+                          + (porMandar > 0 ? $"; se descartaron {porMandar} cambios del catálogo que esperaban ir a eleventa" : ""));
                 await db.SaveChangesAsync();
             }
-            return await QuienMandaAsync(db, sucursalId, eleventa);
+            return await QuienMandaAsync(db, sucursalId, eleventa, requisitos);
         });
 
         // Cómo sale el ticket (2026-11-21): la letra, los nombres con mayúsculas, qué renglones lleva. Completo, como lo arma la
@@ -294,8 +321,9 @@ public static class ApiConfiguracion
             await db.ConfiguracionesSucursal.AsNoTracking().Where(c => c.SucursalId == sucursalId).Select(c => c.MandarConteosAEleventa).FirstOrDefaultAsync(),
             eleventa.Escribir);
 
-    private static async Task<QuienMandaEnElCatalogoDto> QuienMandaAsync(PosDbContext db, Guid sucursalId, OpcionesEleventa eleventa) =>
-        new(eleventa.Activo, await TrastiendaEnElPiloto.ElPosMandaAsync(db, sucursalId), eleventa.Escribir);
+    private static async Task<QuienMandaEnElCatalogoDto> QuienMandaAsync(PosDbContext db, Guid sucursalId, OpcionesEleventa eleventa, RequisitosDelCatalogo requisitos) =>
+        new(eleventa.Activo, await TrastiendaEnElPiloto.ElPosMandaAsync(db, sucursalId), eleventa.Escribir, eleventa.CatalogoDesdeElPos, requisitos.Faltan,
+            await CatalogoParaEleventa.PendientesAsync(db));
 
     private static async Task<Caja> CajaAsync(PosDbContext db, Guid cajaId) =>
         await db.Cajas.AsNoTracking().SingleOrDefaultAsync(c => c.Id == cajaId) ?? throw new InvalidOperationException("La caja no existe.");

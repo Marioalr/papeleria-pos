@@ -92,6 +92,26 @@ public sealed record TrastiendaEnElPilotoDto(string? Productos, string? Inventar
 /// </summary>
 /// <param name="ElPosManda">Prendido: el catálogo se edita aquí y el puente lo escribe en eleventa. Apagado: manda eleventa.</param>
 /// <param name="PuenteEscribe">Si esta caja le escribe a eleventa: sin eso, lo de aquí no llegaría allá y no se puede prender.</param>
-public sealed record QuienMandaEnElCatalogoDto(bool EnElPiloto, bool ElPosManda, bool PuenteEscribe);
+/// <param name="OpcionDeLaPc">La opción de esta PC (<c>Eleventa:CatalogoDesdeElPos</c>, apagada de fábrica): sin ella el renglón no se ve.</param>
+/// <param name="Faltan">Lo que todavía falta para poder prenderlo; vacío, nada.</param>
+/// <param name="PorMandar">Los cambios del catálogo que esperan ir a eleventa: al apagarlo se descartan.</param>
+public sealed record QuienMandaEnElCatalogoDto(bool EnElPiloto, bool ElPosManda, bool PuenteEscribe, bool OpcionDeLaPc = false,
+    IReadOnlyList<string>? Faltan = null, int PorMandar = 0);
 
-public sealed record SolicitudQuienMandaEnElCatalogo(Guid UsuarioId, bool ElPosManda);
+/// <summary>Lo que se dice al prender «el POS manda en el catálogo» (la advertencia del dueño, 2026-11-30: el riesgo es de quien lo prende).</summary>
+public static class AdvertenciaDelCatalogo
+{
+    public const string Texto =
+        "Mientras esté encendido, en eleventa no se modifican productos, precios ni departamentos ni se recibe mercancía: el POS lo pisa.";
+}
+
+/// <param name="AunqueSePierdan">Al apagarlo con cambios del catálogo esperando ir a eleventa: descartarlos (confirmado en la pantalla).</param>
+public sealed record SolicitudQuienMandaEnElCatalogo(Guid UsuarioId, bool ElPosManda, bool AunqueSePierdan = false);
+
+/// <summary>
+/// El ensayo en seco de prender «el POS manda en el catálogo»: lo que cambiaría en eleventa la primera vez, leído en vivo y sin escribir.
+/// </summary>
+/// <param name="Ejemplos">Unos renglones, para verlos: «Alta: Lápiz HB (7501234567895)», «Precio: Goma $5.00 → $6.00».</param>
+/// <param name="Error">Si no se pudo leer eleventa.</param>
+public sealed record EnsayoDelCatalogoDto(int Altas, int Cambios, int Bajas, int PorRevisar, int DepartamentosNuevos, IReadOnlyList<string> Ejemplos,
+    string? Error = null);

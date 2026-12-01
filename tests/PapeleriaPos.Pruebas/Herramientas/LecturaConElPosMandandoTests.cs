@@ -238,4 +238,84 @@ public sealed class LecturaConElPosMandandoTests : IAsyncDisposable
         // Se prende otra vez: la primera pasada, con todo (los dos productos y los dos departamentos emparejados).
         Assert.Equal(4, await CatalogoParaEleventa.EncolarAsync(db, Ahora));
     }
+
+    [Fact]
+    public async Task Lo_que_quedo_por_revisar_no_se_vuelve_a_poner_ni_avisa_en_cada_lectura()
+    {
+        await ImportadaAsync(Datos([Producto(1, "A1", "Goma blanca", precio: 8)]));
+        await using (var db = _base!.Contexto())
+        {
+            // El puente lo dejó por revisar (allá tiene otro código).
+            db.EnviosAEleventa.Add(new EnvioAEleventa
+            {
+                Tipo = TipoEnvioEleventa.Producto, VarianteId = (await VarianteAsync(db, "A1")).Id, CreadoUtc = Ahora.AddMinutes(1), Estado = EstadoEnvioEleventa.PorRevisar,
+            });
+            await db.SaveChangesAsync();
+        }
+        var distinto = Datos([Producto(1, "A1", "Goma Pelikan", precio: 9)]);
+
+        var primera = await LeerAsync(distinto);
+        var segunda = await LeerAsync(distinto);
+
+        Assert.False(primera.Avisos.ContainsKey(SincronizacionEleventa.AvisoCambiadoEnEleventa));
+        Assert.False(segunda.Avisos.ContainsKey(SincronizacionEleventa.AvisoCambiadoEnEleventa));
+        await using var lectura = _base.Contexto();
+        Assert.Empty(await EnLaBandejaAsync(lectura));
+        Assert.Equal(1, await lectura.EnviosAEleventa.CountAsync(e => e.Estado == EstadoEnvioEleventa.PorRevisar));
+    }
+
+    [Fact]
+    public async Task El_mismo_codigo_con_otro_nombre_no_se_empareja_ni_se_toma()
+    {
+        await ImportadaAsync(Datos([Producto(1, "A1", "Goma blanca")]));
+        await using (var db = _base!.Contexto())
+        {
+            var departamento = await db.Departamentos.FirstAsync();
+            var producto = new Producto { Nombre = "Lápiz bicolor", DepartamentoId = departamento.Id };
+            var variante = new Variante { ProductoId = producto.Id };
+            var pieza = new Presentacion { VarianteId = variante.Id, Nombre = "Pieza", EsBase = true };
+            pieza.Codigos.Add(new CodigoBarras { Codigo = "LAP-BI" });
+            db.AddRange(producto, variante, pieza, new Precio { VarianteId = variante.Id, PrecioCentavos = 850 });
+            await db.SaveChangesAsync();
+        }
+
+        var r = await LeerAsync(Datos([Producto(1, "A1", "Goma blanca"), Producto(8, "LAP-BI", "Cuaderno rayado", precio: 30)]));
+
+        Assert.Equal(0, r.Nuevos);
+        Assert.Equal(1, r.Avisos[SincronizacionEleventa.AvisoMismoCodigoOtroNombre]);
+        await using var lectura = _base.Contexto();
+        Assert.False(await lectura.MapeosImportacion.AnyAsync(m => m.Entidad == nameof(Variante) && m.IdOrigen == "8"));
+        Assert.False(await lectura.Productos.AnyAsync(p => p.Nombre == "Cuaderno rayado"));
+    }
+
+    [Fact]
+    public async Task El_ensayo_en_seco_dice_que_cambiaria_sin_escribir()
+    {
+        await ImportadaAsync(Datos([Producto(1, "A1", "Goma blanca", precio: 8), Producto(2, "B2", "Lápiz", precio: 6), Producto(3, "C3", "Regla", precio: 12)]));
+        await using (var db = _base!.Contexto())
+        {
+            var departamento = await db.Departamentos.FirstAsync();
+            var producto = new Producto { Nombre = "Tijeras", DepartamentoId = departamento.Id };
+            var variante = new Variante { ProductoId = producto.Id };
+            var pieza = new Presentacion { VarianteId = variante.Id, Nombre = "Pieza", EsBase = true };
+            pieza.Codigos.Add(new CodigoBarras { Codigo = "TIJ-1" });
+            db.AddRange(producto, variante, pieza, new Precio { VarianteId = variante.Id, PrecioCentavos = 2500 });
+            (await db.Precios.SingleAsync(p => p.VarianteId == db.CodigosBarras.Where(c => c.Codigo == "A1").Select(c => c.Presentacion!.VarianteId).Single())).PrecioCentavos = 900;
+            (await VarianteAsync(db, "C3")).Producto!.Activo = false;
+            await db.SaveChangesAsync();
+        }
+        var alla = Datos([Producto(1, "A1", "Goma blanca", precio: 8), Producto(2, "B2-OTRO", "Lápiz", precio: 6), Producto(3, "C3", "Regla", precio: 12)]);
+        int envios;
+        await using (var db = _base.Contexto())
+            envios = await db.EnviosAEleventa.CountAsync();
+
+        await using var lectura = _base.Contexto();
+        var r = await CatalogoParaEleventa.EnsayoAsync(lectura, alla);
+
+        Assert.Equal((1, 1, 1, 1), (r.Altas, r.Cambios, r.Bajas, r.PorRevisar));
+        Assert.Contains(r.Ejemplos, x => x.StartsWith("Alta: Tijeras", StringComparison.Ordinal));
+        Assert.Contains(r.Ejemplos, x => x.StartsWith("Cambio: Goma blanca: precio $8.00 → $9.00", StringComparison.Ordinal));
+        Assert.Contains(r.Ejemplos, x => x.Contains("B2-OTRO"));
+        Assert.Equal(envios, await lectura.EnviosAEleventa.CountAsync());
+    }
 }

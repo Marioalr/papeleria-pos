@@ -306,38 +306,63 @@ public sealed class QuienMandaEnElCatalogoTests(ServicioDePrueba servicio) : ICl
     }
 
     [Fact]
-    public async Task Lo_prende_quien_configura_la_tienda_solo_en_el_piloto_y_con_el_puente_escribiendo()
+    public async Task Lo_prende_el_duenio_solo_en_el_piloto_con_la_opcion_de_la_pc_y_el_puente_escribiendo()
     {
         var fuera = await PrepararAsync(servicio.Fabrica.CreateClient());
         var caja = (await fuera.Http.GetFromJsonAsync<List<CajaDto>>("api/cajas"))!.Single();
         var ruta = $"api/cajas/{caja.Id}/configuracion/catalogo";
         var dueno = await Leer<SesionDto>(await fuera.Http.PostAsJsonAsync("api/sesion", new SolicitudEntrada("dueno", "3333")));
+        QuienMandaEnElCatalogoDto Como(HttpClient h) => h.GetFromJsonAsync<QuienMandaEnElCatalogoDto>(ruta).GetAwaiter().GetResult()!;
 
-        Assert.Equal(new QuienMandaEnElCatalogoDto(false, false, false), await fuera.Http.GetFromJsonAsync<QuienMandaEnElCatalogoDto>(ruta));
+        Assert.Equal((false, false, false, false), (Como(fuera.Http).EnElPiloto, Como(fuera.Http).ElPosManda, Como(fuera.Http).PuenteEscribe, Como(fuera.Http).OpcionDeLaPc));
         Assert.Contains("no lee eleventa", await RechazoAsync(await fuera.Http.PutAsJsonAsync(ruta, new SolicitudQuienMandaEnElCatalogo(dueno.UsuarioId, true))));
 
-        // Solo leyendo eleventa (sin el puente escribiendo), no se prende: lo de aquí no llegaría allá.
-        await using var soloLee = Piloto();
+        // Leyendo y escribiendo, pero sin la opción de la PC: no.
+        await using var sinOpcion = servicio.Fabrica.WithWebHostBuilder(b => b.UseSetting("Eleventa:Activo", "true").UseSetting("Eleventa:Escribir", "true"));
+        Assert.Contains("CatalogoDesdeElPos", await RechazoAsync(await sinOpcion.CreateClient().PutAsJsonAsync(ruta, new SolicitudQuienMandaEnElCatalogo(dueno.UsuarioId, true))));
+
+        // Con la opción pero solo leyendo eleventa (sin el puente escribiendo): no, lo de aquí no llegaría allá.
+        await using var soloLee = servicio.Fabrica.WithWebHostBuilder(b => b.UseSetting("Eleventa:Activo", "true").UseSetting("Eleventa:CatalogoDesdeElPos", "true"));
         var http = soloLee.CreateClient();
         Assert.Contains("no le escribe a eleventa", await RechazoAsync(await http.PutAsJsonAsync(ruta, new SolicitudQuienMandaEnElCatalogo(dueno.UsuarioId, true))));
 
-        await using var piloto = servicio.Fabrica.WithWebHostBuilder(b => b.UseSetting("Eleventa:Activo", "true").UseSetting("Eleventa:Escribir", "true"));
+        await using var piloto = servicio.Fabrica.WithWebHostBuilder(b => b.UseSetting("Eleventa:Activo", "true").UseSetting("Eleventa:Escribir", "true")
+            .UseSetting("Eleventa:CatalogoDesdeElPos", "true"));
         var conPuente = piloto.CreateClient();
         var encargado = await Leer<SesionDto>(await conPuente.PostAsJsonAsync("api/sesion", new SolicitudEntrada("encargado", "2222")));
         Assert.Equal(HttpStatusCode.Forbidden, (await conPuente.PutAsJsonAsync(ruta, new SolicitudQuienMandaEnElCatalogo(encargado.UsuarioId, true))).StatusCode);
         try
         {
-            Assert.Equal(new QuienMandaEnElCatalogoDto(true, true, true),
-                await Leer<QuienMandaEnElCatalogoDto>(await conPuente.PutAsJsonAsync(ruta, new SolicitudQuienMandaEnElCatalogo(dueno.UsuarioId, true))));
+            var prendido = await Leer<QuienMandaEnElCatalogoDto>(await conPuente.PutAsJsonAsync(ruta, new SolicitudQuienMandaEnElCatalogo(dueno.UsuarioId, true)));
+            Assert.Equal((true, true, true, true), (prendido.EnElPiloto, prendido.ElPosManda, prendido.PuenteEscribe, prendido.OpcionDeLaPc));
+            Assert.Empty(prendido.Faltan!);
             Assert.Equal(new TrastiendaEnElPilotoDto(null, TrastiendaEnElPiloto.InventarioEnEleventa),
                 await conPuente.GetFromJsonAsync<TrastiendaEnElPilotoDto>($"api/catalogo/piloto?sucursalId={caja.SucursalId}"));
-            await using var db = servicio.Base();
-            Assert.True(await db.Bitacora.AnyAsync(b => b.Detalle.StartsWith("Prendió «El POS manda en el catálogo»")));
+            await using (var db = servicio.Base())
+                Assert.True(await db.Bitacora.AnyAsync(b => b.Detalle == $"Prendió «El POS manda en el catálogo», con la advertencia: {AdvertenciaDelCatalogo.Texto}"
+                    && b.UsuarioId == dueno.UsuarioId));
+
+            // Con cambios del catálogo esperando ir a eleventa, apagarlo pide confirmar que se pierden.
+            await using (var db = servicio.Base())
+            {
+                db.EnviosAEleventa.Add(new PapeleriaPos.Nucleo.Ventas.EnvioAEleventa
+                {
+                    Tipo = PapeleriaPos.Nucleo.Ventas.TipoEnvioEleventa.Producto, VarianteId = await db.Variantes.Select(v => v.Id).FirstAsync(), CreadoUtc = DateTime.UtcNow,
+                });
+                await db.SaveChangesAsync();
+            }
+            Assert.Equal(1, Como(conPuente).PorMandar);
+            Assert.Contains("se pierden", await RechazoAsync(await http.PutAsJsonAsync(ruta, new SolicitudQuienMandaEnElCatalogo(dueno.UsuarioId, false))));
+            Assert.True(Como(conPuente).ElPosManda);
         }
         finally
         {
-            // Apagarlo no pide el puente.
-            Assert.False((await Leer<QuienMandaEnElCatalogoDto>(await http.PutAsJsonAsync(ruta, new SolicitudQuienMandaEnElCatalogo(dueno.UsuarioId, false)))).ElPosManda);
+            // Confirmado, se apaga y lo pendiente se descarta (queda dicho en la bitácora). Apagarlo no pide el puente.
+            Assert.False((await Leer<QuienMandaEnElCatalogoDto>(await http.PutAsJsonAsync(ruta,
+                new SolicitudQuienMandaEnElCatalogo(dueno.UsuarioId, false, AunqueSePierdan: true)))).ElPosManda);
         }
+        await using var lectura = servicio.Base();
+        Assert.True(await lectura.Bitacora.AnyAsync(b => b.Detalle.Contains("se descartaron 1 cambios del catálogo")));
+        Assert.Equal(0, Como(conPuente).PorMandar);
     }
 }

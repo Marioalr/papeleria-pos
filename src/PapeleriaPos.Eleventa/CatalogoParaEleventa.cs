@@ -159,6 +159,109 @@ public static class CatalogoParaEleventa
         return porMandar;
     }
 
+    /// <summary>
+    /// Las variantes cuyo último envío del catálogo quedó por revisar: la lectura no las vuelve a poner en la bandeja ni avisa por ellas (si
+    /// aquí cambian, entran como cualquier cambio). Sin esto, cada lectura crearía otro «por revisar» igual.
+    /// </summary>
+    public static async Task<HashSet<Guid>> PorRevisarAsync(PosDbContext db, CancellationToken ct = default)
+    {
+        var ultimos = await db.EnviosAEleventa.AsNoTracking().Where(e => e.Tipo == TipoEnvioEleventa.Producto && e.VarianteId != null)
+            .GroupBy(e => e.VarianteId!.Value).Select(g => new { Variante = g.Key, Ultimo = g.Max(e => e.CreadoUtc) }).ToListAsync(ct);
+        var porRevisar = await db.EnviosAEleventa.AsNoTracking()
+            .Where(e => e.Tipo == TipoEnvioEleventa.Producto && e.VarianteId != null && e.Estado == EstadoEnvioEleventa.PorRevisar)
+            .Select(e => new { Variante = e.VarianteId!.Value, e.CreadoUtc }).ToListAsync(ct);
+        var ultimoDe = ultimos.ToDictionary(u => u.Variante, u => u.Ultimo);
+        return porRevisar.Where(p => ultimoDe.GetValueOrDefault(p.Variante) == p.CreadoUtc).Select(p => p.Variante).ToHashSet();
+    }
+
+    /// <summary>
+    /// El ensayo en seco de prender «el POS manda»: con lo que eleventa tiene ahora (<paramref name="e"/>, leído en vivo) y lo que dice el
+    /// POS, qué cambiaría la primera vez, sin escribir nada. Cuenta altas, cambios (nombre, precio, departamento), bajas, lo que quedaría por
+    /// revisar (código distinto, kilo, sin precio) y los departamentos que se crearían; con unos ejemplos para verlos.
+    /// </summary>
+    public static async Task<EnsayoDelCatalogo> EnsayoAsync(PosDbContext db, DatosEleventa e, int ejemplos = 40, CancellationToken ct = default)
+    {
+        var productos = await db.Productos.AsNoTracking().Where(p => p.Tipo == TipoProducto.Mercancia).ToDictionaryAsync(p => p.Id, ct);
+        var variantes = await db.Variantes.AsNoTracking().Where(v => v.JuntadaEnId == null && productos.Keys.Contains(v.ProductoId)).ToListAsync(ct);
+        var codigos = (await db.CodigosBarras.AsNoTracking().Where(c => c.Presentacion!.EsBase).Select(c => new { c.Presentacion!.VarianteId, c.Codigo }).ToListAsync(ct))
+            .ToLookup(c => c.VarianteId, c => c.Codigo);
+        var menudeos = (await db.Precios.AsNoTracking().Where(p => p.SucursalId == null && p.PresentacionId == null).ToListAsync(ct))
+            .Where(p => p.CantidadMinima == Una).GroupBy(p => p.VarianteId).ToDictionary(g => g.Key, g => g.First().PrecioCentavos);
+        var mapeos = await db.MapeosImportacion.AsNoTracking().Where(m => m.Origen == Origen && (m.Entidad == nameof(Variante) || m.Entidad == nameof(Departamento)))
+            .ToListAsync(ct);
+        var deEleventa = mapeos.Where(m => m.Entidad == nameof(Variante)).GroupBy(m => m.IdNuevo).ToDictionary(g => g.Key, g => Primero(g.Select(m => m.IdOrigen)));
+        var deptoDe = mapeos.Where(m => m.Entidad == nameof(Departamento)).GroupBy(m => m.IdNuevo).ToDictionary(g => g.Key, g => Primero(g.Select(m => m.IdOrigen)));
+        var departamentos = await db.Departamentos.AsNoTracking().ToDictionaryAsync(d => d.Id, ct);
+        var filas = e.Productos.GroupBy(f => f.Id).ToDictionary(g => g.Key, g => g.First());
+        var activosAlla = e.Departamentos.Where(d => d.Activo).ToList();
+        var r = new EnsayoDelCatalogo();
+        var nuevos = new HashSet<Guid>();
+        void Ejemplo(string texto)
+        {
+            if (r.Ejemplos.Count < ejemplos)
+                r.Ejemplos.Add(texto);
+        }
+        int? DeptoAlla(Guid id)
+        {
+            if (deptoDe.GetValueOrDefault(id) is { } suyo && activosAlla.Any(d => d.Id == suyo))
+                return suyo;
+            return departamentos.TryGetValue(id, out var d) && activosAlla.FirstOrDefault(a => Departamento.MismoNombre(a.Nombre, d.Nombre)) is { } igual ? igual.Id : null;
+        }
+        foreach (var v in variantes.OrderBy(v => productos[v.ProductoId].Nombre, StringComparer.CurrentCulture))
+        {
+            var producto = productos[v.ProductoId];
+            var nombre = string.IsNullOrWhiteSpace(v.Descripcion) ? producto.Nombre.Trim() : $"{producto.Nombre.Trim()} {v.Descripcion.Trim()}";
+            var activo = producto.Activo && v.Activa;
+            var fila = deEleventa.GetValueOrDefault(v.Id) is { } id ? filas.GetValueOrDefault(id) : null;
+            if (!activo)
+            {
+                if (fila is { Eliminado: false })
+                {
+                    r.Bajas++;
+                    Ejemplo($"Baja: {nombre}");
+                }
+                continue;
+            }
+            if (v.UnidadBase == UnidadBase.Kilogramo || !menudeos.ContainsKey(v.Id))
+            {
+                r.PorRevisar++;
+                Ejemplo($"Por revisar: {nombre} ({(v.UnidadBase == UnidadBase.Kilogramo ? "por kilo" : "sin precio por pieza")})");
+                continue;
+            }
+            var depto = DeptoAlla(producto.DepartamentoId);
+            if (depto is null && departamentos.TryGetValue(producto.DepartamentoId, out var dep) && nuevos.Add(dep.Id))
+            {
+                r.DepartamentosNuevos++;
+                Ejemplo(dep.Nombre.Length > EnvioEleventa.LargoDelDepartamento
+                    ? $"Departamento que no cabe en 20 letras (no se crea): {dep.Nombre}" : $"Departamento nuevo: {dep.Nombre}");
+            }
+            if (fila is null || fila.Eliminado)
+            {
+                r.Altas++;
+                Ejemplo($"Alta: {nombre} ({codigos[v.Id].FirstOrDefault() ?? "sin código"})");
+                continue;
+            }
+            if (!codigos[v.Id].Contains(fila.Codigo.Trim(), StringComparer.Ordinal))
+            {
+                r.PorRevisar++;
+                Ejemplo($"Por revisar: {nombre} (en eleventa tiene el código {fila.Codigo.Trim()})");
+                continue;
+            }
+            var que = new List<string>();
+            if (!string.Equals(nombre.Length > 255 ? nombre[..255] : nombre, fila.Descripcion.Trim(), StringComparison.Ordinal))
+                que.Add($"nombre «{fila.Descripcion.Trim()}» → «{nombre}»");
+            if (ReglasEleventa.Centavos(fila.Precio) != menudeos[v.Id])
+                que.Add($"precio {ReglasEleventa.Centavos(fila.Precio) / 100m:$#,##0.00} → {menudeos[v.Id] / 100m:$#,##0.00}");
+            if (depto is { } d && d != fila.DepartamentoId)
+                que.Add("departamento");
+            if (que.Count == 0)
+                continue;
+            r.Cambios++;
+            Ejemplo($"Cambio: {nombre}: {string.Join(", ", que)}");
+        }
+        return r;
+    }
+
     /// <summary>Pone en la bandeja esas variantes (solo las de mercancía que no esperan ya); no guarda. Regresa cuántas entraron.</summary>
     public static async Task<int> PonerAsync(PosDbContext db, IReadOnlyCollection<Guid> variantes, DateTime ahoraUtc, CancellationToken ct)
     {
@@ -186,6 +289,11 @@ public static class CatalogoParaEleventa
         }
         return entraron;
     }
+
+    /// <summary>Cuántos envíos del catálogo (productos y departamentos) esperan ir a eleventa.</summary>
+    public static Task<int> PendientesAsync(PosDbContext db, CancellationToken ct = default) =>
+        db.EnviosAEleventa.AsNoTracking().CountAsync(e => (e.Tipo == TipoEnvioEleventa.Producto || e.Tipo == TipoEnvioEleventa.Departamento)
+            && e.Estado == EstadoEnvioEleventa.Pendiente, ct);
 
     /// <summary>
     /// Al dejar de mandar el POS en el catálogo: lo que esperaba en la bandeja se descarta y las marcas se quitan, así la próxima vez que se
@@ -389,4 +497,15 @@ public static class CatalogoParaEleventa
         var v = await db.Variantes.AsNoTracking().Where(x => x.Id == envio.VarianteId).Select(x => new { x.Descripcion, x.Producto!.Nombre }).FirstOrDefaultAsync(ct);
         return v is null ? "Producto del catálogo" : $"Producto «{(string.IsNullOrWhiteSpace(v.Descripcion) ? v.Nombre : $"{v.Nombre} {v.Descripcion}")}»";
     }
+}
+
+/// <summary>Lo que cambiaría en eleventa al prender «el POS manda» (<see cref="CatalogoParaEleventa.EnsayoAsync"/>).</summary>
+public sealed class EnsayoDelCatalogo
+{
+    public int Altas { get; set; }
+    public int Cambios { get; set; }
+    public int Bajas { get; set; }
+    public int PorRevisar { get; set; }
+    public int DepartamentosNuevos { get; set; }
+    public List<string> Ejemplos { get; } = [];
 }

@@ -109,6 +109,10 @@ public static class SincronizacionEleventa
     /// <summary>Con el POS mandando: alguien dio de alta un producto en eleventa (por costumbre) y se tomó aquí como alta normal.</summary>
     public const string AvisoAdoptado = "El POS manda en el catálogo: un producto dado de alta en eleventa se tomó aquí. Revísalo en F3";
 
+    /// <summary>Con el POS mandando: un alta de eleventa con el código de uno de aquí, pero con otro nombre: ni se empareja ni se toma.</summary>
+    public const string AvisoMismoCodigoOtroNombre =
+        "El POS manda en el catálogo: en eleventa dieron de alta un producto con el código de uno de aquí, pero con otro nombre. No se tomó: revísalo";
+
     /// <summary>Con el POS mandando: un producto dado de alta en eleventa con el código de uno de aquí que todavía no llegaba allá: se juntaron.</summary>
     public const string AvisoEmparejado = "El POS manda en el catálogo: un producto dado de alta en eleventa tenía el código de uno de aquí: se tomaron por el mismo";
     public const string AvisoPrecioCero = "Producto nuevo de eleventa sin precio";
@@ -144,6 +148,9 @@ public static class SincronizacionEleventa
         var aMandar = new HashSet<Guid>();
         // Lo que cambió aquí y todavía no llega allá: que eleventa tenga lo de antes no es un cambio hecho allá.
         var porMandar = posManda ? await CatalogoParaEleventa.PorMandarAsync(db, ct) : [];
+        // Y lo que quedó por revisar desde aquí: no se vuelve a poner ni se avisa en cada lectura (si aquí cambia, entra como cualquier cambio).
+        if (posManda)
+            porMandar.UnionWith(await CatalogoParaEleventa.PorRevisarAsync(db, ct));
         // Los folios de la caja siguen a eleventa (2026-11-27): el siguiente va después del último que usó eleventa, aunque el puente no
         // escriba (lo que vende eleventa en sus cajas también cuenta).
         if (e.UltimoFolio is { } ultimoFolio)
@@ -254,10 +261,18 @@ public static class SincronizacionEleventa
                 // Lo borrado antes de que existiera aquí no se da de alta.
                 if (fila.Eliminado)
                     continue;
-                // Con el POS mandando, el código de uno de aquí que todavía no está en eleventa: es el mismo (su alta se cruzó con la de allá).
+                // Con el POS mandando, el código de uno de aquí que todavía no está en eleventa: si se llama igual (sin acentos ni mayúsculas),
+                // es el mismo (su alta se cruzó con la de allá); con otro nombre, no se empareja ni se toma: queda por revisar (decisión 6).
                 if (posManda && esDueno && porCodigo.TryGetValue(codigo, out var deAqui) && bases.Values.FirstOrDefault(b => b.Id == deAqui.PresentacionId) is { } suBase
-                    && variantes.TryGetValue(suBase.VarianteId, out var sinEleventa) && !varianteDe.ContainsValue(sinEleventa.Id))
+                    && variantes.TryGetValue(suBase.VarianteId, out var sinEleventa) && !varianteDe.ContainsValue(sinEleventa.Id)
+                    && productos.TryGetValue(sinEleventa.ProductoId, out var suProducto))
                 {
+                    var suNombre = string.IsNullOrWhiteSpace(sinEleventa.Descripcion) ? suProducto.Nombre : $"{suProducto.Nombre} {sinEleventa.Descripcion}";
+                    if (Texto.Normalizar(suNombre) != Texto.Normalizar(fila.Descripcion))
+                    {
+                        r.Avisar(AvisoMismoCodigoOtroNombre);
+                        continue;
+                    }
                     Mapear(nameof(Variante), fila.Id.ToString(), sinEleventa.Id);
                     varianteDe[fila.Id] = sinEleventa.Id;
                     activas[fila.Id] = sinEleventa;
@@ -379,7 +394,7 @@ public static class SincronizacionEleventa
             // Con el POS mandando no se desactiva: el puente lo vuelve a dar de alta allá.
             if (posManda)
             {
-                if (aMandar.Add(variante.Id) && !porMandar.Contains(variante.Id))
+                if (!porMandar.Contains(variante.Id) && aMandar.Add(variante.Id))
                     r.Avisar(AvisoCambiadoEnEleventa);
                 continue;
             }

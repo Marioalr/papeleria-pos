@@ -775,7 +775,7 @@
                         + "escribe a eleventa y la lectura ya no los cambia; lo que alguien cambie en eleventa se avisa y se le vuelve a poner lo de "
                         + "aquí. «Eleventa manda», como siempre: se editan en eleventa y llegan con su lectura. El inventario no cambia con esto.",
                     Permiso = AccionControlada.ConfigurarTienda,
-                    Ve = () => Sesion.Puede(AccionControlada.ConfigurarTienda) && _catalogo is { EnElPiloto: true },
+                    Ve = () => Sesion.Puede(AccionControlada.ConfigurarTienda) && _catalogo is { EnElPiloto: true, OpcionDeLaPc: true },
                     Palabras = "catalogo productos eleventa manda precios altas editar puente",
                     Control = ControlQuienMandaCatalogo,
                 },
@@ -1305,7 +1305,17 @@
     /// <summary>El renglón de «Quién manda en el catálogo»: ahí se dice si no se pudo guardar.</summary>
     private const string QuienMandaCatalogo = "catalogo-manda";
 
-    /// <summary>Como «Mandar los conteos a eleventa»: un segmento; Tab llega, Enter o Espacio eligen y las flechas pasan al de al lado.</summary>
+    /// <summary>Lo que se está confirmando: prenderlo (con la advertencia y el ensayo) o apagarlo con cambios esperando. Vacío, nada.</summary>
+    private bool? _confirmarCatalogo;
+
+    /// <summary>El ensayo en seco de prenderlo: lo que cambiaría en eleventa (vacío mientras se lee).</summary>
+    private EnsayoDelCatalogoDto? _ensayo;
+
+    /// <summary>
+    /// Un segmento como «Mandar los conteos a eleventa», pero nada se guarda con las flechas (solo mueven el cursor): elegir con Enter o Espacio
+    /// pide confirmarlo abajo. Prenderlo enseña la advertencia del dueño y el ensayo en seco; apagarlo con cambios del catálogo esperando ir a
+    /// eleventa dice cuántos se pierden. En la confirmación, Enter confirma y Escape cancela.
+    /// </summary>
     private RenderFragment ControlQuienMandaCatalogo =>
         @<text>
             <span class="vn-segmento" role="radiogroup" aria-label="Quién manda en el catálogo">
@@ -1315,7 +1325,7 @@
                     var elegida = _catalogo?.ElPosManda == esta;
                     <button id="@($"aj-{QuienMandaCatalogo}-{(esta ? "pos" : "eleventa")}")" role="radio" aria-checked="@(elegida ? "true" : "false")"
                             class="@(elegida ? "on x" : null)" disabled="@(!Sesion.Puede(AccionControlada.ConfigurarTienda))"
-                            @onclick="() => GuardarQuienMandaAsync(esta)"
+                            @onclick="() => PedirQuienMandaAsync(esta)"
                             @onkeydown="e => FlechaEnQuienMandaAsync(e, esta)">@nombre</button>
                 }
             </span>
@@ -1323,9 +1333,51 @@
             {
                 <small id="aj-@QuienMandaCatalogo-sin-puente" class="error">Esta caja no le escribe a eleventa: «El POS manda» necesita que el puente escriba.</small>
             }
+            @if (_catalogo is { Faltan.Count: > 0 } && !_catalogo.ElPosManda)
+            {
+                <small id="aj-@QuienMandaCatalogo-falta" class="error">Todavía no se puede prender: @string.Join(" ", _catalogo.Faltan)</small>
+            }
+            @if (_confirmarCatalogo is { } prender)
+            {
+                <div id="aj-@QuienMandaCatalogo-confirmar" class="vn-confirmar" role="alertdialog" tabindex="-1" aria-label="Confirmar quién manda en el catálogo"
+                     @onkeydown="TeclaEnLaConfirmacionAsync">
+                    @if (prender)
+                    {
+                        <p id="aj-@QuienMandaCatalogo-advertencia"><b>@AdvertenciaDelCatalogo.Texto</b></p>
+                        @if (_ensayo is null)
+                        {
+                            <p>Leyendo eleventa para ver qué cambiaría…</p>
+                        }
+                        else if (_ensayo.Error is { } error)
+                        {
+                            <p id="aj-@QuienMandaCatalogo-ensayo" class="error">No se pudo leer eleventa: @error</p>
+                        }
+                        else
+                        {
+                            <p id="aj-@QuienMandaCatalogo-ensayo">La primera vez en eleventa: @_ensayo.Altas altas, @_ensayo.Cambios cambios, @_ensayo.Bajas bajas,
+                                @_ensayo.DepartamentosNuevos departamentos nuevos y @_ensayo.PorRevisar por revisar.</p>
+                            @if (_ensayo.Ejemplos.Count > 0)
+                            {
+                                <ul class="vn-ensayo">
+                                    @foreach (var ejemplo in _ensayo.Ejemplos)
+                                    {
+                                        <li>@ejemplo</li>
+                                    }
+                                </ul>
+                            }
+                        }
+                        <small>Enter lo enciende · Escape cancela</small>
+                    }
+                    else
+                    {
+                        <p id="aj-@QuienMandaCatalogo-advertencia"><b>Hay @_catalogo?.PorMandar cambios del catálogo esperando ir a eleventa: al apagarlo se pierden.</b></p>
+                        <small>Enter lo apaga de todos modos · Escape cancela</small>
+                    }
+                </div>
+            }
         </text>;
 
-    /// <summary>← y Inicio, «Eleventa manda»; → y Fin, «El POS manda»: lo eligen y le pasan el cursor. Tab sale del grupo.</summary>
+    /// <summary>← e Inicio, «Eleventa manda»; → y Fin, «El POS manda»: solo pasan el cursor. Tab sale del grupo.</summary>
     private async Task FlechaEnQuienMandaAsync(KeyboardEventArgs e, bool esta)
     {
         bool? destino = e.Key switch
@@ -1337,13 +1389,57 @@
         if (destino is not { } pos || pos == esta)
             return;
         await Js.EnfocarAsync($"#aj-{QuienMandaCatalogo}-{(pos ? "pos" : "eleventa")}");
-        await GuardarQuienMandaAsync(pos);
     }
 
-    private Task GuardarQuienMandaAsync(bool pos) => HacerAsync(QuienMandaCatalogo, async () =>
+    /// <summary>Elegir una opción: si cambia algo, pide confirmarlo (prenderlo siempre; apagarlo solo con cambios esperando).</summary>
+    private async Task PedirQuienMandaAsync(bool pos)
+    {
+        if (_catalogo is null || _catalogo.ElPosManda == pos)
+            return;
+        if (!pos && _catalogo.PorMandar == 0)
+        {
+            await GuardarQuienMandaAsync(false, aunqueSePierdan: false);
+            return;
+        }
+        (_confirmarCatalogo, _ensayo) = (pos, null);
+        StateHasChanged();
+        await Js.EnfocarAsync($"#aj-{QuienMandaCatalogo}-confirmar");
+        if (pos)
+        {
+            try
+            {
+                _ensayo = await Cliente.EnsayoDelCatalogoAsync(Caja.Id);
+            }
+            catch (ErrorCaja ex)
+            {
+                _ensayo = new EnsayoDelCatalogoDto(0, 0, 0, 0, 0, [], ex.Message);
+            }
+            StateHasChanged();
+        }
+    }
+
+    /// <summary>En la confirmación: Enter confirma, Escape cancela (y el cursor regresa a la opción de ahora).</summary>
+    private async Task TeclaEnLaConfirmacionAsync(KeyboardEventArgs e)
+    {
+        if (_confirmarCatalogo is not { } prender)
+            return;
+        if (e.Key == "Escape")
+        {
+            _confirmarCatalogo = null;
+            await Js.EnfocarAsync($"#aj-{QuienMandaCatalogo}-{(_catalogo?.ElPosManda == true ? "pos" : "eleventa")}");
+            return;
+        }
+        if (e.Key != "Enter" || prender && _ensayo is null)
+            return;
+        _confirmarCatalogo = null;
+        await GuardarQuienMandaAsync(prender, aunqueSePierdan: !prender);
+        await Js.EnfocarAsync($"#aj-{QuienMandaCatalogo}-{(_catalogo?.ElPosManda == true ? "pos" : "eleventa")}");
+    }
+
+    private Task GuardarQuienMandaAsync(bool pos, bool aunqueSePierdan) => HacerAsync(QuienMandaCatalogo, async () =>
     {
         if (_catalogo?.ElPosManda != pos)
-            _catalogo = await Cliente.GuardarQuienMandaEnElCatalogoAsync(Caja.Id, new SolicitudQuienMandaEnElCatalogo(Sesion.UsuarioId, pos));
+            _catalogo = await Cliente.GuardarQuienMandaEnElCatalogoAsync(Caja.Id, new SolicitudQuienMandaEnElCatalogo(Sesion.UsuarioId, pos, aunqueSePierdan));
     });
 
     // ── «Al cobrar» ──────────────────────────────────────────────────────────
