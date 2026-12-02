@@ -336,11 +336,14 @@ public sealed class RegistroImpresiones(DbContext db, IPosParaImpresiones pos)
         $"Salió a medias (la impresora contó {t.CarasContadas} de {t.Caras} caras): cobra solo lo que salió o márcala como no vendida; el papel no se "
         + "cambia en una impresión incompleta.";
 
-    private async Task<CostSettings> CostosDelTrabajoAsync(TrabajoImpresion trabajo, CancellationToken ct)
+    private Task<CostSettings> CostosDelTrabajoAsync(TrabajoImpresion trabajo, CancellationToken ct) =>
+        CostosDelTrabajoAsync(trabajo.ImpresoraId, trabajo.SucursalId, ct);
+
+    private async Task<CostSettings> CostosDelTrabajoAsync(Guid? impresoraId, Guid sucursalId, CancellationToken ct)
     {
         var impresoras = new ServicioImpresora(db, pos);
-        var impresora = trabajo.ImpresoraId is { } id ? await impresoras.PorIdAsync(id, ct) : null;
-        return impresora is null ? await CostosAsync(trabajo.SucursalId, ct) : await impresoras.CostosAsync(impresora, ct: ct);
+        var impresora = impresoraId is { } id ? await impresoras.PorIdAsync(id, ct) : null;
+        return impresora is null ? await CostosAsync(sucursalId, ct) : await impresoras.CostosAsync(impresora, ct: ct);
     }
 
     /// <summary>
@@ -728,12 +731,19 @@ public sealed class RegistroImpresiones(DbContext db, IPosParaImpresiones pos)
     /// El desglose de una impresión (→ en F2, 2026-12-02), como el de Control Print: con qué salió y, con <paramref name="conCosto"/>, del costo
     /// al precio renglón por renglón. Lo guardado manda: cada grupo (tinta, papel, lo demás) suma lo que se guardó al imprimirla (o al cambiarle
     /// el papel, o al cobrar solo lo que salió); el cálculo con los costos de hoy solo lo reparte entre sus renglones (cada tinta; la caja de
-    /// mantenimiento, la luz, los extras y la depreciación). Si no se puede volver a calcular (una tarjeta del contador, un detalle viejo), van
-    /// los tres grupos. Vacío si la impresión no existe.
+    /// mantenimiento, la luz, los extras y la depreciación), en centavos y con lo que sobra del redondeo en el mayor, para que sumen exacto
+    /// (revisión del PR #311). Si no se puede volver a calcular (una tarjeta del contador, un detalle que no se lee), van los tres grupos.
+    /// Vacío si la impresión no existe. No lee la miniatura.
     /// </summary>
     public async Task<DesgloseImpresionDto?> DesgloseAsync(Guid trabajoId, bool conCosto, CancellationToken ct = default)
     {
-        if (await Trabajos.AsNoTracking().FirstOrDefaultAsync(t => t.Id == trabajoId, ct) is not { } t)
+        var t = await Trabajos.AsNoTracking().Where(x => x.Id == trabajoId).Select(x => new ParaDesglose(
+                x.SucursalId, x.ImpresoraId, x.Tipo, x.DetalleJson, x.Medido, x.Paginas, x.Color, x.Duplex, x.Tamano, x.Hojas, x.Caras, x.CarasContadas,
+                x.Calidad, x.PapelProducto, x.TipoPapel, x.TintaC, x.TintaM, x.TintaY, x.TintaK, x.CostoTintaCentavos, x.CostoPapelCentavos,
+                x.CostoOtrosCentavos, x.CostoCentavos, x.PrecioCentavos, x.MargenPorcentaje, x.PrecioAntesDelCambioCentavos != null, x.ServicioId != null,
+                x.CobraLoCotizado, x.PrecioCompletoCentavos != null))
+            .FirstOrDefaultAsync(ct);
+        if (t is null)
             return null;
         var hojas = t.Hojas > 0 ? t.Hojas : t.Caras;
         var esContador = t.Tipo == TipoTrabajoImpresion.Contador;
@@ -762,47 +772,72 @@ public sealed class RegistroImpresiones(DbContext db, IPosParaImpresiones pos)
 
         CostBreakdown? c = null;
         if (AnalisisGuardado(t.Tipo, t.DetalleJson, t.Medido, t.Paginas, t.Color, t.Duplex, t.Tamano) is { } analisis)
-            c = CostCalculator.Calculate(analisis, await CostosDelTrabajoAsync(t, ct));
+            c = CostCalculator.Calculate(analisis, await CostosDelTrabajoAsync(t.ImpresoraId, t.SucursalId, ct));
         var renglones = new List<RenglonDesgloseDto>();
-        // Reparte lo guardado de un grupo entre sus renglones, en proporción a lo que da el cálculo de hoy.
-        void Grupo(decimal guardado, string nombreSolo, params (string Nombre, string Detalle, decimal Hoy)[] partes)
+        // Reparte lo guardado de un grupo entre sus renglones, en proporción a lo que da el cálculo de hoy: en centavos, y lo que sobra del
+        // redondeo va al mayor.
+        void Grupo(long guardado, string nombreSolo, params (string Nombre, string Detalle, decimal Hoy)[] partes)
         {
-            var hoy = partes.Sum(p => p.Hoy);
+            var conHoy = partes.Where(p => p.Hoy > 0).ToList();
+            var hoy = conHoy.Sum(p => p.Hoy);
             if (hoy <= 0)
             {
                 if (guardado != 0)
-                    renglones.Add(new(nombreSolo, "", guardado));
+                    renglones.Add(new(nombreSolo, "", guardado / 100m));
                 return;
             }
-            renglones.AddRange(partes.Where(p => p.Hoy > 0).Select(p => new RenglonDesgloseDto(p.Nombre, p.Detalle, guardado * p.Hoy / hoy)));
+            var centavos = conHoy.Select(p => (long)Math.Round(guardado * p.Hoy / hoy, MidpointRounding.AwayFromZero)).ToArray();
+            var mayor = conHoy.FindIndex(p => p.Hoy == conHoy.Max(x => x.Hoy));
+            centavos[mayor] += guardado - centavos.Sum();
+            renglones.AddRange(conHoy.Select((p, k) => new RenglonDesgloseDto(p.Nombre, p.Detalle, centavos[k] / 100m)));
         }
         static string In2(double v, double cal) =>
             v <= 0 ? "" : $"{v:0.##} in²" + (Math.Abs(cal - 1) >= 0.005 ? $" · calibración ×{cal:0.00}" : "");
-        Grupo(t.CostoTintaCentavos / 100m, "Tinta",
+        Grupo(t.CostoTintaCentavos, "Tinta",
             ("Tinta cian", In2(t.TintaC, c?.CalC ?? 1), c?.InkCostC ?? 0), ("Tinta magenta", In2(t.TintaM, c?.CalM ?? 1), c?.InkCostM ?? 0),
             ("Tinta amarilla", In2(t.TintaY, c?.CalY ?? 1), c?.InkCostY ?? 0), ("Tinta negra", In2(t.TintaK, c?.CalK ?? 1), c?.InkCostK ?? 0));
         var papel = $"{hojas} {(hojas == 1 ? "hoja" : "hojas")}" + (t.Tamano is { Length: > 0 } tamano ? $" {tamano.ToLowerInvariant()}" : "")
             + (t.PapelProducto is { Length: > 0 } producto ? $" · {producto}" : "");
         renglones.Add(new("Papel", hojas > 0 ? papel : "", t.CostoPapelCentavos / 100m));
-        var caras = $"{t.Caras} {(t.Caras == 1 ? "cara" : "caras")}";
-        Grupo(t.CostoOtrosCentavos / 100m, "Lo demás (mantenimiento, luz, depreciación)",
+        // Con «solo lo que salió», lo demás va por las caras que contó la impresora (revisión del PR #311).
+        var salieron = t.SoloLoQueSalio && t.CarasContadas is { } contadas ? contadas : t.Caras;
+        var caras = $"{salieron} {(salieron == 1 ? "cara" : "caras")}";
+        Grupo(t.CostoOtrosCentavos, "Lo demás (mantenimiento, luz, depreciación)",
             ("Caja de mantenimiento", caras, c?.MaintenanceCost ?? 0), ("Luz", "", c?.PowerCost ?? 0), ("Extras", "", c?.ExtrasCost ?? 0),
             ("Depreciación de la impresora", caras, c?.DepreciationCost ?? 0));
+        // Tinta, papel y lo demás se guardaron redondeados cada uno, y el costo aparte: lo que les falte para el costo (un centavo) va en el
+        // renglón mayor, para que sumen exacto (revisión del PR #311).
+        if (renglones.Count > 0 && t.CostoCentavos - (long)Math.Round(renglones.Sum(r => r.Pesos) * 100) is var falta and not 0)
+        {
+            var mayor = renglones.FindIndex(r => r.Pesos == renglones.Max(x => x.Pesos));
+            renglones[mayor] = renglones[mayor] with { Pesos = renglones[mayor].Pesos + falta / 100m };
+        }
         renglones.Add(new("Costo", c is null ? "" : $"factor de tinta {c.InkFactor:0.00}", t.CostoCentavos / 100m, true));
-        renglones.Add(new("Ganancia", Margen(t.DetalleJson) ?? $"{t.MargenPorcentaje:0.#} %", (t.PrecioCentavos - t.CostoCentavos) / 100m));
+        var calculado = c is not null && Centavos(c.Price) == t.PrecioCentavos;
         var precio = t switch
         {
             { PrecioCambiado: true } => "cambiado a mano",
-            { ServicioId: not null } => "su parte del servicio",
+            { ConServicio: true } => "su parte del servicio",
             { CobraLoCotizado: true } => "lo cotizado",
-            { PrecioCompletoCentavos: not null } => "solo lo que salió",
-            _ when c is not null && Centavos(c.Price) == t.PrecioCentavos =>
-                c.MinimumPerPage ? "mínimo por página" : c.MinimumApplied ? "cobro mínimo" : "redondeado",
+            { SoloLoQueSalio: true } => "solo lo que salió",
+            _ when calculado => c!.MinimumPerPage ? "mínimo por página" : c.MinimumApplied ? "cobro mínimo" : "redondeado",
             _ => "",
         };
+        // El margen solo si el precio salió de él (revisión del PR #311): a mano, por un servicio, lo cotizado o un mínimo, no.
+        var conSuMargen = t is { PrecioCambiado: false, ConServicio: false, CobraLoCotizado: false }
+            && !(calculado && (c!.MinimumApplied || c.MinimumPerPage));
+        renglones.Add(new("Ganancia", conSuMargen ? Margen(t.DetalleJson) ?? $"{t.MargenPorcentaje:0.#} %" : "",
+            (t.PrecioCentavos - t.CostoCentavos) / 100m));
         renglones.Add(new("Precio", precio, t.PrecioCentavos / 100m, true));
-        return new DesgloseImpresionDto(string.Join(" · ", ajustes), medicion, renglones, c?.Warnings ?? []);
+        return new DesgloseImpresionDto(string.Join(" · ", ajustes), medicion, renglones, c?.Warnings ?? [], ConCostosDeHoy: c is not null);
     }
+
+    /// <summary>Lo que lee el desglose de una impresión (sin su miniatura).</summary>
+    private sealed record ParaDesglose(Guid SucursalId, Guid? ImpresoraId, TipoTrabajoImpresion Tipo, string DetalleJson, bool Medido, int Paginas,
+        bool Color, bool Duplex, string Tamano, int Hojas, int Caras, int? CarasContadas, string Calidad, string? PapelProducto, string TipoPapel,
+        double TintaC, double TintaM, double TintaY, double TintaK, long CostoTintaCentavos, long CostoPapelCentavos, long CostoOtrosCentavos,
+        long CostoCentavos, long PrecioCentavos, decimal MargenPorcentaje, bool PrecioCambiado, bool ConServicio, bool CobraLoCotizado,
+        bool SoloLoQueSalio);
 
     /// <summary>De dónde salió el margen de un trabajo («curva: …», «mayoreo: …»; 2026-11-08), guardado con su detalle; vacío en los de antes.</summary>
     private static string? Margen(string? detalleJson)

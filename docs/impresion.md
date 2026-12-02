@@ -609,7 +609,13 @@ al elegir un trabajo:
   que salió). El cálculo con los costos de hoy solo reparte cada grupo entre sus renglones; si no se puede volver a calcular (las del
   contador), van los grupos.
 - No viene en la lista de F2 (pesaría con 150 por cobrar): se pide al abrir la ficha (`GET api/impresiones/{id}/desglose`) y se guarda
-  mientras F2 esté abierto; si cambia su precio o su papel, se vuelve a pedir.
+  mientras F2 esté abierto; si cambia su precio o su papel (P, Ctrl+E, S, solo lo que salió, o lo trae la vigilancia de otra caja), la
+  ficha abierta pide el nuevo y mientras tanto enseña el último.
+- **Revisión del PR #311:** la ficha lleva el precio de la impresión para todos (tapa el de la tarjeta) y «Revisar hojas»; Esc con la
+  ficha abierta solo la regresa (F2 se queda); los renglones van en centavos y suman exacto el costo (lo que falta del redondeo, en el
+  mayor); la ganancia no dice su margen si el precio no salió de él (a mano, servicio, lo cotizado, un mínimo); y la ficha dice que el
+  reparto, la calibración y el factor de tinta son con los costos de hoy. Con la ficha abierta, Espacio, Enter, S, P y Ctrl+E siguen
+  actuando sobre la tarjeta.
 
 ### Lo que falta o no funciona
 

@@ -65,7 +65,11 @@ public sealed class PapelEnF2Tests(ServicioConVariasImpresoras servicio) : IClas
         await p.EsperarElementoAsync(tarjeta);
         Assert.Equal(antes.PrecioCentavos, (await Leida()).PrecioCentavos);
 
-        // Otra vez, la opalina: Enter la cambia.
+        // Otra vez, la opalina, con su desglose abierto (revisión del PR #311: se quedaba en «Cargando el desglose…»): Enter la cambia.
+        await p.TeclaAsync(tarjeta, "ArrowRight");
+        var ficha = $"imp-por-hoja-m{trabajo.Id:N}";
+        await CajaConVariasImpresoras.EsperarAsync(async () => PantallaSinNavegador.Limpio((await p.PorIdAsync(ficha)).Texto).Contains("Papel normal"),
+            "el desglose con el papel de antes");
         await p.TeclaAsync(tarjeta, "P");
         lista = await p.EsperarElementoAsync("imp-papel-elegir");
         await p.DispararAsync(lista, "onchange", new ChangeEventArgs { Value = opalina.Id.ToString() });
@@ -74,6 +78,12 @@ public sealed class PapelEnF2Tests(ServicioConVariasImpresoras servicio) : IClas
         var despues = Base(trabajo.Id)!;
         Assert.Equal((tintaAntes, antes.TipoPapel, (Guid?)opalina.Id), (despues.Tinta, despues.TipoPapel, despues.PapelVarianteId));
         await p.EsperarAsync(t => t.Contains("Opalina F2 de prueba"), "el papel en la tarjeta");
+        // La ficha abierta pide el desglose nuevo: con la opalina y el precio nuevo.
+        var conOpalina = await Leida();
+        await CajaConVariasImpresoras.EsperarAsync(async () => PantallaSinNavegador.Limpio((await p.PorIdAsync(ficha)).Texto) is var texto
+            && texto.Contains("Opalina F2 de prueba") && texto.Contains(Formato.Dinero(conOpalina.PrecioCentavos)) && !texto.Contains("Cargando"),
+            "el desglose con la opalina");
+        await p.TeclaAsync(tarjeta, "ArrowLeft");
 
         // Y de regreso al papel de la Configuración (revisión del PR #258: no se podía): con su precio de antes.
         await p.TeclaAsync(tarjeta, "P");
@@ -122,6 +132,14 @@ public sealed class PapelEnF2Tests(ServicioConVariasImpresoras servicio) : IClas
         await p.TeclaAsync(tarjeta, "ArrowLeft");
         await CajaConVariasImpresoras.EsperarAsync(async () => (await p.LeerAsync()).Elementos.All(e => e.Id != $"imp-por-hoja-m{trabajo.Id:N}"),
             "que se cierre");
+        // Con la ficha abierta, Espacio sigue eligiéndola (y su precio está en la ficha, revisión del PR #311).
+        await p.TeclaAsync(tarjeta, "ArrowRight");
+        await p.EsperarElementoAsync($"imp-por-hoja-m{trabajo.Id:N}");
+        Assert.Contains(Formato.Dinero(leida.PrecioCentavos), PantallaSinNavegador.Limpio((await p.PorIdAsync($"imp-por-hoja-m{trabajo.Id:N}")).Texto));
+        await p.TeclaAsync(tarjeta, " ");
+        await CajaConVariasImpresoras.EsperarAsync(async () => (await p.PorIdAsync(tarjeta)).Atributos["aria-checked"]?.ToString() == "true", "elegida");
+        await p.TeclaAsync(tarjeta, " ");
+        await p.TeclaAsync(tarjeta, "ArrowLeft");
         // Y la tarjeta regresa deslizándose.
         Assert.Contains("volvio", (await p.PorIdAsync(tarjeta)).Clase);
         Assert.DoesNotContain("desglosada", (await p.PorIdAsync(tarjeta)).Clase);
@@ -153,10 +171,12 @@ public sealed class PapelEnF2Tests(ServicioConVariasImpresoras servicio) : IClas
         decimal Suma(params string[] nombres) => delDueno.Costo.Where(r => nombres.Contains(r.Nombre)).Sum(r => r.Pesos);
         // En blanco y negro, solo la negra.
         Assert.DoesNotContain(delDueno.Costo, r => r.Nombre == "Tinta cian");
-        Assert.Equal(costo.TintaCentavos / 100m, Suma("Tinta negra"));
-        Assert.Equal(costo.PapelCentavos / 100m, Suma("Papel"));
+        // Cada grupo es lo guardado; el que sea mayor puede llevar el centavo que les falte para el costo (revisión del PR #311).
+        Assert.InRange(Suma("Tinta negra") - costo.TintaCentavos / 100m, -0.01m, 0.01m);
+        Assert.InRange(Suma("Papel") - costo.PapelCentavos / 100m, -0.01m, 0.01m);
+        Assert.Equal(costo.TotalCentavos / 100m, delDueno.Costo.TakeWhile(r => r.Nombre != "Costo").Sum(r => r.Pesos));
         Assert.Equal("4 hojas carta", delDueno.Costo.Single(r => r.Nombre == "Papel").Detalle);
-        Assert.Equal(costo.OtrosCentavos / 100m, Math.Round(Suma("Caja de mantenimiento", "Luz", "Extras", "Depreciación de la impresora"), 6));
+        Assert.InRange(Suma("Caja de mantenimiento", "Luz", "Extras", "Depreciación de la impresora") - costo.OtrosCentavos / 100m, -0.01m, 0.01m);
         Assert.Contains(delDueno.Costo, r => r.Nombre == "Caja de mantenimiento" && r.Detalle == "4 caras");
         Assert.Equal(costo.TotalCentavos / 100m, delDueno.Costo.Single(r => r.Nombre == "Costo" && r.Resaltado).Pesos);
         Assert.Equal((leida.PrecioCentavos - costo.TotalCentavos) / 100m, delDueno.Costo.Single(r => r.Nombre == "Ganancia").Pesos);
@@ -182,5 +202,53 @@ public sealed class PapelEnF2Tests(ServicioConVariasImpresoras servicio) : IClas
         Assert.Contains(Formato.Dinero(costo.TotalCentavos), ficha);
         Assert.Contains("Desglose de prueba", ficha);
         Assert.Empty(p.Errores);
+    }
+
+    /// <summary>
+    /// El desglose en los casos de la revisión del PR #311: a color, cada tinta y que los renglones sumen el costo exacto; con el precio
+    /// cambiado a mano, la ganancia sin su margen; con un detalle que no se lee (como las del contador), los tres grupos.
+    /// </summary>
+    [Fact]
+    public async Task El_desglose_a_color_cambiado_a_mano_y_sin_detalle()
+    {
+        var (http, caja, _, dueno) = await ApiDeImpresoras.AbrirAsync(servicio.Fabrica);
+        var base0 = ApiDeImpresoras.Trabajo(caja, "Folleto a color.pdf", 3, DateTime.UtcNow, null);
+        var color = base0 with
+        {
+            Ajustes = base0.Ajustes with { Color = true },
+            Paginas = [.. Enumerable.Range(0, 3).Select(_ => new CoberturaPaginaDto(0.12, 0.09, 0.07, 0.05, 0.02, 93.5, true))],
+        };
+        await ApiDeImpresoras.Leer<object>(await http.PostAsJsonAsync("api/impresiones", color));
+        async Task<DesgloseImpresionDto> Desglose(Guid id) =>
+            await ApiDeImpresoras.Leer<DesgloseImpresionDto>(await http.GetAsync($"api/impresiones/{id}/desglose?usuarioId={dueno.UsuarioId}"));
+        var d = await Desglose(color.Id);
+        Assert.Equal(["Tinta cian", "Tinta magenta", "Tinta amarilla", "Tinta negra"],
+            d.Costo.Select(r => r.Nombre).Where(n => n.StartsWith("Tinta", StringComparison.Ordinal)));
+        var costo = d.Costo.Single(r => r.Nombre == "Costo").Pesos;
+        Assert.Equal(costo, d.Costo.TakeWhile(r => r.Nombre != "Costo").Sum(r => r.Pesos));
+        Assert.All(d.Costo, r => Assert.Equal(r.Pesos, Math.Round(r.Pesos, 2)));
+        Assert.True(d.ConCostosDeHoy);
+        Assert.NotEqual("", d.Costo.Single(r => r.Nombre == "Ganancia").Detalle);
+
+        // Cambiado a mano (el dueño puede sin autorización): la ganancia, sin su margen.
+        await ApiDeImpresoras.Leer<object>(await http.PostAsJsonAsync($"api/sucursales/{caja.SucursalId}/impresiones/precio",
+            new SolicitudPrecioImpresiones(dueno.UsuarioId, [color.Id], 4200, "de prueba", null, caja.Id)));
+        d = await Desglose(color.Id);
+        Assert.Equal(("cambiado a mano", 42m), d.Costo.Single(r => r.Nombre == "Precio") is var precio ? (precio.Detalle, precio.Pesos) : default);
+        Assert.Equal("", d.Costo.Single(r => r.Nombre == "Ganancia").Detalle);
+
+        // Sin detalle que se lea: los grupos, con lo guardado.
+        var sinDetalle = ApiDeImpresoras.Trabajo(caja, "Sin detalle.pdf", 2, DateTime.UtcNow, null);
+        await ApiDeImpresoras.Leer<object>(await http.PostAsJsonAsync("api/impresiones", sinDetalle));
+        using (var db = servicio.Base())
+        {
+            var t = db.Set<PapeleriaPos.Impresiones.TrabajoImpresion>().Single(x => x.Id == sinDetalle.Id);
+            t.DetalleJson = "{roto";
+            db.SaveChanges();
+        }
+        d = await Desglose(sinDetalle.Id);
+        Assert.False(d.ConCostosDeHoy);
+        Assert.Equal(["Tinta", "Papel", "Lo demás (mantenimiento, luz, depreciación)", "Costo", "Ganancia", "Precio"], d.Costo.Select(r => r.Nombre));
+        Assert.Equal(d.Costo.Single(r => r.Nombre == "Costo").Pesos, d.Costo.Take(3).Sum(r => r.Pesos));
     }
 }

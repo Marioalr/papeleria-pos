@@ -79,8 +79,13 @@ public sealed record ImpresionPorCobrarDto(
 /// Del costo al precio, renglón por renglón (cada tinta, el papel, la caja de mantenimiento, la luz, la depreciación, el costo, la ganancia y
 /// el precio). Vacío sin «Ver costos, utilidad y margen» (lo revisa la API).
 /// </param>
-/// <param name="Avisos">Lo que avisó el cálculo; vacío sin el permiso.</param>
-public sealed record DesgloseImpresionDto(string Ajustes, string Medicion, IReadOnlyList<RenglonDesgloseDto> Costo, IReadOnlyList<string> Avisos);
+/// <param name="Avisos">Lo que avisó el cálculo con los costos de hoy; vacío sin el permiso.</param>
+/// <param name="ConCostosDeHoy">
+/// El reparto dentro de cada grupo, la calibración, el factor de tinta y los avisos salen de volver a calcularla con los costos de hoy (los
+/// montos de cada grupo, el costo y el precio son los guardados): F2 lo dice (revisión del PR #311).
+/// </param>
+public sealed record DesgloseImpresionDto(string Ajustes, string Medicion, IReadOnlyList<RenglonDesgloseDto> Costo, IReadOnlyList<string> Avisos,
+    bool ConCostosDeHoy = false);
 
 /// <summary>Un renglón del desglose: «Tinta cian · 1.2 in² · $0.35». <paramref name="Resaltado"/>: el costo y el precio, en negritas.</summary>
 public sealed record RenglonDesgloseDto(string Nombre, string Detalle, decimal Pesos, bool Resaltado = false);

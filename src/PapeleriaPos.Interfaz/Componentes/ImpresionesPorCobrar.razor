@@ -541,10 +541,21 @@ else
                                 </button>
                                 @if (abierto)
                                 {
-                                    var desglose = _desgloses.GetValueOrDefault(ClaveDelDesglose(paraDesglose));
+                                    // Mientras llega el de su precio o papel nuevo, el último que tenía (revisión del PR #311).
+                                    var desglose = _desgloses.GetValueOrDefault(paraDesglose.Id).Desglose;
                                     <span class="imp-desglose" id="@($"imp-por-hoja-{t.Clave}")">
                                         <span class="imp-desglose-titulo">
                                             <strong>@t.TituloConNumero</strong>
+                                            @* Su precio, para todos (revisión del PR #311: la ficha tapa el de la tarjeta), y si hay que revisar sus hojas. *@
+                                            <span class="imp-desglose-precio">@Formato.Dinero(t.PrecioCentavos)</span>
+                                            @if (t.RevisarHojas is { } porRevisar)
+                                            {
+                                                <span class="imp-chip revisar" title="@porRevisar">Revisar hojas</span>
+                                            }
+                                            else if (paraDesglose.Estado == EstadoTrabajo.TerminoConError)
+                                            {
+                                                <span class="imp-chip revisar">Terminó con error</span>
+                                            }
                                             @if (desglose is { Ajustes.Length: > 0 })
                                             {
                                                 <small>@desglose.Ajustes</small>
@@ -561,7 +572,7 @@ else
                                         }
                                         @if (desglose is null)
                                         {
-                                            <small>@(_errorDesglose ?? "Cargando el desglose…")</small>
+                                            <small>@(_erroresDesglose.GetValueOrDefault(paraDesglose.Id) ?? "Cargando el desglose…")</small>
                                         }
                                         else
                                         {
@@ -581,6 +592,11 @@ else
                                                 <small class="imp-desglose-aviso">@delCalculo</small>
                                             }
                                             <small>@desglose.Medicion@(PorHoja(t) is null ? "" : " · el precio por hoja es el promedio: cada página lleva su tinta").</small>
+                                            @if (desglose.ConCostosDeHoy)
+                                            {
+                                                <small>Los montos de cada grupo, el costo y el precio son los suyos; el reparto entre renglones, la calibración y el factor
+                                                    de tinta, con los costos de hoy.</small>
+                                            }
                                         }
                                     </span>
                                 }
@@ -642,7 +658,7 @@ else
     }
     @if (_lotes.Count > 0)
     {
-        <div class="vn-panel-ayuda"><span><kbd>↑</kbd> <kbd>↓</kbd> pasar</span><span><kbd>Espacio</kbd> elegir</span><span><kbd>Ctrl+Espacio</kbd> ver en grande</span><span><kbd>→</kbd> precio por hoja</span><span><kbd>S</kbd> servicio</span><span><kbd>P</kbd> papel</span><span><kbd>Ctrl+E</kbd> precio</span><span><kbd>Enter</kbd> agregar al ticket</span><span><kbd>F12</kbd> cobrar el ticket y volver</span><span><kbd>Esc</kbd> cerrar</span></div>
+        <div class="vn-panel-ayuda"><span><kbd>↑</kbd> <kbd>↓</kbd> pasar</span><span><kbd>Espacio</kbd> elegir</span><span><kbd>Ctrl+Espacio</kbd> ver en grande</span><span><kbd>→</kbd> desglose · <kbd>←</kbd> regresar</span><span><kbd>S</kbd> servicio</span><span><kbd>P</kbd> papel</span><span><kbd>Ctrl+E</kbd> precio</span><span><kbd>Enter</kbd> agregar al ticket</span><span><kbd>F12</kbd> cobrar el ticket y volver</span><span><kbd>Esc</kbd> cerrar</span></div>
     }
     <div class="acciones">
         <span class="total-elegido">@CuantasElegidas elegidas · @Formato.Dinero(TotalElegido)@(PaginasElegidas switch { 0 => "", 1 => " · 1 pág", var n => $" · {n} págs" })</span>
@@ -1053,6 +1069,7 @@ else
     private void Armar()
     {
         _ahoraLocal = HoraMexico.ALocal(DateTime.UtcNow);
+        PedirDesglosesQueCambiaron();
         var tarjetas = new List<Tarjeta>();
         foreach (var t in _trabajos ?? [])
         {
@@ -1789,14 +1806,18 @@ else
     private string? _volvio;
 
     /// <summary>
-    /// Los desgloses ya pedidos (2026-12-02): no vienen en la lista, se piden al abrirlos. Con su precio y su papel en la clave: si cambian
-    /// (Ctrl+E, P, solo lo que salió), se pide de nuevo.
+    /// Los desgloses ya pedidos (2026-12-02), por impresión: no vienen en la lista, se piden al abrirlos. Con la clave de su precio y su papel:
+    /// si cambian (Ctrl+E, P, S, solo lo que salió, o la vigilancia trae el cambio de otra caja), se vuelve a pedir y mientras tanto se ve el
+    /// último (revisión del PR #311).
     /// </summary>
-    private readonly Dictionary<(Guid, long, Guid?), DesgloseImpresionDto> _desgloses = [];
+    private readonly Dictionary<Guid, ((long, Guid?) Clave, DesgloseImpresionDto Desglose)> _desgloses = [];
 
-    private static (Guid, long, Guid?) ClaveDelDesglose(ImpresionPorCobrarDto d) => (d.Id, d.PrecioCentavos, d.PapelVarianteId);
+    private readonly HashSet<(Guid, long, Guid?)> _pidiendoDesglose = [];
 
-    private string? _errorDesglose;
+    /// <summary>El error al pedir el desglose, de cada impresión (revisión del PR #311: era uno para todas).</summary>
+    private readonly Dictionary<Guid, string> _erroresDesglose = [];
+
+    private static (long, Guid?) ClaveDelDesglose(ImpresionPorCobrarDto d) => (d.PrecioCentavos, d.PapelVarianteId);
 
     /// <summary>Abre (desliza) o cierra el desglose de una tarjeta; al abrirlo lo pide si no lo tiene.</summary>
     private async Task AlternarDesgloseAsync(Tarjeta t)
@@ -1808,21 +1829,44 @@ else
         }
         _desglosadas.Add(t.Clave);
         _volvio = null;
-        if (t.DelModulo is not { } d || _desgloses.ContainsKey(ClaveDelDesglose(d)))
+        if (t.DelModulo is { } d)
+            await PedirDesgloseAsync(d);
+    }
+
+    /// <summary>Pide el desglose de una impresión si no lo tiene con su precio y su papel de ahora (y no se está pidiendo ya).</summary>
+    private async Task PedirDesgloseAsync(ImpresionPorCobrarDto d)
+    {
+        var clave = ClaveDelDesglose(d);
+        if (_desgloses.TryGetValue(d.Id, out var tiene) && tiene.Clave == clave || !_pidiendoDesglose.Add((d.Id, clave.Item1, clave.Item2)))
             return;
-        _errorDesglose = null;
+        _erroresDesglose.Remove(d.Id);
         StateHasChanged();
         try
         {
             if (await Cliente.DesgloseImpresionAsync(d.Id, Sesion.UsuarioId) is { } desglose)
-                _desgloses[ClaveDelDesglose(d)] = desglose;
+                _desgloses[d.Id] = (clave, desglose);
             else
-                _errorDesglose = "Esta impresión ya no está: cierra con ← y vuelve a abrir F2.";
+                _erroresDesglose[d.Id] = "Esta impresión ya no está: regresa con ← y vuelve a abrir F2.";
         }
         catch (ErrorCaja ex)
         {
-            _errorDesglose = ex.Message;
+            _erroresDesglose[d.Id] = ex.Message;
         }
+        finally
+        {
+            _pidiendoDesglose.Remove((d.Id, clave.Item1, clave.Item2));
+        }
+        StateHasChanged();
+    }
+
+    /// <summary>Tras volver a leer las impresiones: las fichas abiertas cuyo precio o papel cambió piden su desglose nuevo.</summary>
+    private void PedirDesglosesQueCambiaron()
+    {
+        if (_desglosadas.Count == 0)
+            return;
+        foreach (var d in _trabajos ?? [])
+            if (_desglosadas.Contains($"m{d.Id:N}") && (!_desgloses.TryGetValue(d.Id, out var tiene) || tiene.Clave != ClaveDelDesglose(d)))
+                _ = InvokeAsync(() => PedirDesgloseAsync(d));
     }
 
     /// <summary>Pesos del desglose: con dos decimales; lo de menos de un centavo (la luz), con cuatro, como Control Print.</summary>
