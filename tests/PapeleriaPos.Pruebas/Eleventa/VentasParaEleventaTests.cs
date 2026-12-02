@@ -53,6 +53,27 @@ public class VentasParaEleventaTests
     }
 
     /// <summary>
+    /// Las impresiones llegan a eleventa con el nombre de su producto, IMP (el dueño, 2026-12-02: salía «Impresiones de PRINCIPAL»); solo con
+    /// números de Control Print llevan los suyos. También las que ya esperaban con el nombre de antes.
+    /// </summary>
+    [Theory]
+    [InlineData("Impresiones de PRINCIPAL", false)]
+    [InlineData("Impresiones", false)]
+    [InlineData("Impresión #1234", true)]
+    public void Las_impresiones_van_con_el_nombre_de_IMP_salvo_con_numeros_de_Control_Print(string descripcion, bool propio)
+    {
+        var venta = new Venta { TurnoId = _turno.Id, Serie = "B", CreadaUtc = Cobrada.AddMinutes(-3) };
+        var imp = Ids.Nuevo();
+        venta.FijarImpresiones(1500, 300, descripcion, new ImpresionesComoProducto(imp, null, UnidadBase.PiezaAGranel, 1000, Impuesto.Iva16));
+        venta.Pagar(7, [new CobroSolicitado(FormaPago.Efectivo, 1500)], Cobrada, redondear: false);
+
+        var armada = VentasParaEleventa.Armar(venta, _turno, new Dictionary<Guid, int> { [imp] = 3 }, codigoImpresiones: "IMP").Venta!;
+
+        var renglon = Assert.Single(armada.Articulos);
+        Assert.Equal((3, "IMP", propio), (renglon.ProductoId, renglon.Codigo, renglon.NombrePropio));
+    }
+
+    /// <summary>
     /// Lo cobrado con una escala de mayoreo va marcado, con lo que se ahorró contra el menudeo: en eleventa es el F11
     /// (<c>USA_MAYOREO</c> y el <c>TOTAL_AHORRADO</c> del ticket). Lo de menudeo, sin (2026-10-24).
     /// </summary>

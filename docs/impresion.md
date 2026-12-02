@@ -575,6 +575,23 @@ tiene «Ver reportes de ventas»; el costo, la utilidad y la pérdida, solo con 
 - **Exportar a Excel:** una hoja por tabla y otra con cada impresión de esos días (sin la miniatura), hasta 60,000.
 - **En el piloto,** solo lo que se imprimió desde la caja 2, y lo dice: lo de la principal sigue en Control Print.
 
+### F2 con muchas por cobrar (2026-12-02)
+
+El dueño: con unas 150 por cobrar (las que se cobraron en eleventa), F2 tardaba unos 2 s en abrir y «no vendida», un segundo. En el
+servicio, todo es rápido: la lista de 150 sale en unos 15 ms y «no vendida» en menos de 15 ms. Lo pesado era lo que recibía la pantalla:
+
+- **La miniatura chica en la tarjeta:** la tarjeta la enseña a 46×60 px, pero llevaba la del agente completa (hasta 320 px, en PNG)
+  dos veces, en la imagen y en `data-foto`. Ahora lleva una JPEG de 120 px (unos KB); la completa sigue para el vistazo (Ctrl+Espacio)
+  y para verla en grande con el mouse, que caja.js pide a la venta (`FotoGrande`) solo entonces.
+- **«No vendida» quita la tarjeta al momento**, sin volver a leer toda la lista. Si cambió algo más, la vigilancia de cada 5 s lo trae.
+- **Por medir en la tienda:** cuánto tarda ahora en la PC de la caja (con Windows y WebView2). Aquí F2 abre en 20–50 ms con 150.
+
+### El nombre de las impresiones en eleventa (2026-12-02)
+
+En el piloto la línea iba a eleventa como «Impresiones de PRINCIPAL», con la PC de cada impresión. Ahora va con el nombre de su producto
+(IMP o COP), como la cobra la tienda; el ticket dice «Impresiones». Solo una venta vieja con números de Control Print («#1234») lleva
+todavía los suyos; Control Print ya se desinstaló. Las que ya esperaban con el nombre de antes también van con el del producto.
+
 ### Lo que falta o no funciona
 
 - **Cotizar** («no funciona en lo absoluto», el dueño). Cómo está cada falla de Control Print en el módulo:

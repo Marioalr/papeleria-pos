@@ -419,7 +419,7 @@ public static class ApiCaja
                 : null;
             venta.FijarImpresiones(delModulo.Sum(t => t.PrecioCentavos) + deCp.Sum(t => t.PrecioCentavos),
                 delModulo.Sum(t => t.CostoCentavos) + deCp.Sum(t => t.CostoCentavos),
-                LineaDeImpresiones.Descripcion(deCp.Select(t => t.Id), delModulo.Select(t => t.Pc), conReferencias: opciones.Escribir, copias), comoProducto,
+                LineaDeImpresiones.Descripcion(deCp.Select(t => t.Id), delModulo.Select(t => t.Pc), conReferencias: false, copias), comoProducto,
                 copias);
         }
     }

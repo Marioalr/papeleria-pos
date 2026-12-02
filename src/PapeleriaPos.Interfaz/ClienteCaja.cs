@@ -1763,6 +1763,21 @@ public sealed partial class ClienteCaja(HttpClient http, ConexionCaja conexion, 
     /// <summary>La que ya se pidió, sin pedirla (para pintar sin esperar).</summary>
     public string? MiniaturaImpresionGuardada(Guid id) => _miniaturasDelModulo.GetValueOrDefault(id);
 
+    private readonly ConcurrentDictionary<string, string> _miniaturasChicas = new();
+
+    /// <summary>
+    /// La miniatura achicada para la tarjeta de F2 (<see cref="Interfaz.MiniaturaChica"/>), una vez por tarjeta (<paramref name="clave"/>): F2
+    /// se vuelve a abrir seguido y no la achica cada vez.
+    /// </summary>
+    public string MiniaturaChica(string clave, string completa)
+    {
+        if (_miniaturasChicas.TryGetValue(clave, out var chica))
+            return chica;
+        if (_miniaturasChicas.Count >= 400)
+            _miniaturasChicas.Clear();
+        return _miniaturasChicas[clave] = Interfaz.MiniaturaChica.De(completa);
+    }
+
     // ── La impresora (la lee la caja principal) ──
 
     public Task<EstadoImpresoraDto> ImpresoraAsync(Guid sucursalId) =>

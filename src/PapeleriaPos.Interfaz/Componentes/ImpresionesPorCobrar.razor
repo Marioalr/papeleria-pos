@@ -341,7 +341,9 @@ else
                                 @if (t.Miniatura is { } miniatura)
                                 {
                                     @* Con el mouse encima un rato, sale en grande junto a la tarjeta (data-foto, caja.js, como la foto del producto). *@
-                                    <img src="@miniatura" alt="" data-foto="@miniatura" data-foto-nombre="@t.TituloConNumero" />
+                                    @* La tarjeta lleva la chica; la grande la pide caja.js al pasar el mouse (data-foto="pedir", 2026-12-02: F2 tardaba). *@
+                                    <img src="@Cliente.MiniaturaChica(t.Clave, miniatura)" alt="" data-foto="pedir" data-foto-clave="@t.Clave"
+                                         data-foto-nombre="@t.TituloConNumero" />
                                 }
                             </span>
                             <span class="imp-cuerpo">
@@ -1359,9 +1361,14 @@ else
         try
         {
             await Cliente.NoVendidaAsync(_noVendida!.Id, new SolicitudNoVendida(Sesion.UsuarioId, _motivo, _nota));
-            _elegidos.Remove(_noVendida.Id);
+            // Sale al momento, sin volver a leer todas (2026-12-02, el dueño: con 150 por cobrar tardaba un segundo). Lo demás que haya
+            // cambiado lo trae la vigilancia (RevisarAsync), que ve la firma distinta.
+            var quitada = _noVendida.Id;
+            _elegidos.Remove(quitada);
             (_noVendida, _nota) = (null, "");
-            await CargarAsync();
+            _trabajos = _trabajos?.Where(t => t.Id != quitada).ToList();
+            Armar();
+            Guardar();
         }
         catch (ErrorCaja ex)
         {
