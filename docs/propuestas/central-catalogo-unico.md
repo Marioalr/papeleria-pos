@@ -191,6 +191,35 @@ dejaron para la 6.2:
 4. La lectura en modo «el POS manda»: no pisa, adopta altas hechas allá y avisa diferencias.
 5. Encender en la matriz, cuando el dueño lo decida.
 
+**Pendientes del paso A3** (2026-11-30, de su revisión; ver `docs/migracion-eleventa.md`, «El catálogo, mandado a eleventa»):
+
+- **Cambiar un código** desde el POS: hoy no se escribe allá (queda por revisar). Para hacerlo: `UPDATE CODIGO` con el mismo `ID`
+  (visto el 27), rechazar un código repetido, esperar a que no esté en un ticket abierto, y decidir qué pasa con lo que guarda el código
+  como texto (los artículos de los tickets, las devoluciones, el kardex viejo y `PROMOCIONES_POR_CANTIDAD.PRODUCTO_CODIGO`).
+- **El costo de una recepción en eleventa (F4) no se concilia** (dueño, 2026-11-30): con el interruptor prendido no se recibe mercancía en
+  eleventa, y el riesgo es de quien lo prende (lo dice la advertencia). El POS manda el costo solo en el alta y cuando se captura a mano.
+- **Lo que no viaja:** los segundos códigos de una pieza, las presentaciones con código propio, el cambio de unidad de lo que ya está, el
+  mínimo y el máximo, las promociones, el precio propio de una sucursal y los servicios.
+- **La primera pasada** (miles de envíos) va de a 50 por vuelta y después de las ventas: tarda varias vueltas en vaciarse.
+- **Lo que Firebird rechaza** sin ser un choque conocido se reintenta cinco veces y queda por revisar; no hay pantalla para reintentarlo.
+- **Un alta reintentada después de cambiarle el nombre aquí** choca con la que ya quedó allá (mismo código, otro nombre): queda por revisar.
+- `PVENTA` = `PFINAL` solo vale sin impuestos (la tienda no desglosa IVA).
+- `INVENTARIO_APARTADO` no se consulta antes de una baja.
+- **Un mayoreo quitado aquí no viaja:** el F11 de eleventa no tiene «desde cuántas piezas»; si aquí se quita la escala emparejada con él,
+  no se sabe qué mayoreo poner y el de eleventa no se toca (es intencional; por revisar con el dueño).
+- **El código de eleventa en otra presentación de aquí** (no en la pieza): queda por revisar para siempre, porque solo se comparan los
+  códigos de la pieza.
+- **Un código de más de 20 letras** o un producto por kilo quedan por revisar.
+- El aviso de un departamento que no cabe en 20 letras es uno por departamento; el nombre se corrige aquí (los nombres salen de la
+  propuesta de departamentos del dueño).
+
+**Para poder encender:**
+
+- La opción de la PC `Eleventa:CatalogoDesdeElPos`, apagada de fábrica: sin ella, la bandeja no pone nada del catálogo.
+- `CatalogoParaEleventa.FaltaParaEncender` vacío: que la lectura deje de pisar el catálogo (A4) y **un ensayo en seco de la primera vez**
+  (la lista, de solo lectura, de lo que cambiaría en eleventa) para que el dueño lo vea antes. Mientras falte algo, la bandeja no pone nada
+  del catálogo aunque alguien prenda el interruptor a mano.
+
 **B. Un solo catálogo** (necesita la 6.1 funcionando):
 
 6. Los arreglos de la decisión 9.

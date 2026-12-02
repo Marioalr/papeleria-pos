@@ -209,6 +209,8 @@ public static class JuntarDatosDelPiloto
                     $"Devolución del ticket #{ida.Folio} de eleventa",
                 TipoEnvioEleventa.DevolucionDeEleventa => "Devolución de un ticket de eleventa",
                 TipoEnvioEleventa.AjusteDeConteo => "Ajuste de inventario de un conteo del celular",
+                TipoEnvioEleventa.Producto => "Producto del catálogo",
+                TipoEnvioEleventa.Departamento => "Departamento del catálogo",
                 _ => "Cierre del turno",
             };
             filas.Add(

@@ -20,6 +20,12 @@ public sealed class OpcionesEleventa
     /// <summary>Leer el catálogo cada pocos minutos (paso 1).</summary>
     public bool Activo { get; set; }
 
+    /// <summary>
+    /// Que esta PC deje bajar el catálogo a eleventa cuando la sucursal dice que el POS manda en él (central-catalogo-unico.md, A3): apagada
+    /// de fábrica. La bandeja no pone nada del catálogo sin ella, y la pantalla no deja prender el interruptor. Aparte del interruptor.
+    /// </summary>
+    public bool CatalogoDesdeElPos { get; set; }
+
     /// <summary>Mandar cada venta a eleventa (paso 3). Necesita <see cref="Caja"/> y <see cref="Cajero"/>.</summary>
     public bool Escribir { get; set; }
 
@@ -648,4 +654,13 @@ public static class ApiEleventa
         // Devolver con el folio de eleventa (también un ticket cobrado en eleventa) y lo que quedó por revisar (ApiPuenteEleventa).
         api.MapearPuente();
     }
+}
+
+/// <summary>
+/// Lo que todavía falta para poder prender «el POS manda en el catálogo» (<see cref="PapeleriaPos.Eleventa.CatalogoParaEleventa.FaltaParaEncender"/>):
+/// un servicio, para que las pruebas del camino de la bandeja puedan dar la lista por resuelta.
+/// </summary>
+public sealed record RequisitosDelCatalogo(IReadOnlyList<string> Faltan)
+{
+    public static RequisitosDelCatalogo DelCodigo { get; } = new(PapeleriaPos.Eleventa.CatalogoParaEleventa.FaltaParaEncender);
 }

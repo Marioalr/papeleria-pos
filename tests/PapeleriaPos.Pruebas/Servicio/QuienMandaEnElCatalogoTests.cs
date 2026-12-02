@@ -111,6 +111,18 @@ public sealed class QuienMandaEnElCatalogoTests(ServicioDePrueba servicio) : ICl
         await using var piloto = Piloto();
         var c = await PrepararAsync(piloto.CreateClient());
         await ElPosMandaAsync(c.Sucursal, manda);
+        try
+        {
+            await ApagadoComoHoyAsync(c, goma, variante, nombre);
+        }
+        finally
+        {
+            await ElPosMandaAsync(c.Sucursal, false);
+        }
+    }
+
+    private async Task ApagadoComoHoyAsync(Caja c, FichaProductoDto goma, Guid variante, string nombre)
+    {
 
         var f = await FichaAsync(c, goma);
         Assert.Equal(TrastiendaEnElPiloto.ProductosEnEleventa, f.EnEleventa);
@@ -148,8 +160,13 @@ public sealed class QuienMandaEnElCatalogoTests(ServicioDePrueba servicio) : ICl
             var renombrada = await Leer<FichaProductoDto>(await GuardarAsync(c, Renombrado(f, "Goma renombrada en el POS", 1600)));
             Assert.Equal(("Goma renombrada en el POS", 1600L), (renombrada.Nombre, renombrada.Variantes[0].Precios.Single().PrecioCentavos));
             Assert.Equal(HttpStatusCode.NoContent, (await MenudeoAsync(c, variante, 1700)).StatusCode);
-            Assert.Equal(HttpStatusCode.NoContent, (await c.Http.PostAsJsonAsync("api/catalogo/depuracion/baja",
-                new SolicitudBaja(c.Encargado.UsuarioId, c.Sucursal, otra.Variantes[0].Id!.Value))).StatusCode);
+            // La depuración mueve existencias (la baja las deja en cero, juntar las pasa a otro): sigue con el candado de eleventa.
+            Assert.Equal(TrastiendaEnElPiloto.ProductosEnEleventa, await RechazoAsync(await c.Http.PostAsJsonAsync("api/catalogo/depuracion/baja",
+                new SolicitudBaja(c.Encargado.UsuarioId, c.Sucursal, otra.Variantes[0].Id!.Value))));
+            Assert.Equal(TrastiendaEnElPiloto.ProductosEnEleventa, await RechazoAsync(await c.Http.PostAsJsonAsync("api/catalogo/depuracion/juntar",
+                new SolicitudJuntar(c.Encargado.UsuarioId, c.Sucursal, otra.Variantes[0].Id!.Value, variante))));
+            Assert.Equal(TrastiendaEnElPiloto.ProductosEnEleventa, await RechazoAsync(await c.Http.PostAsJsonAsync("api/catalogo/depuracion/unidad",
+                new SolicitudCambiarUnidad(c.Encargado.UsuarioId, c.Sucursal, variante, UnidadBase.Metro, null, 500))));
 
             // El inventario sigue en eleventa: eso es otro interruptor (decisión 5).
             Assert.Equal(TrastiendaEnElPiloto.InventarioEnEleventa, await RechazoAsync(await AjusteAsync(c, variante)));
@@ -220,5 +237,71 @@ public sealed class QuienMandaEnElCatalogoTests(ServicioDePrueba servicio) : ICl
         }
         await using var db = servicio.Base();
         Assert.Equal(1500L, await db.Precios.Where(p => p.VarianteId == variante).Select(p => p.PrecioCentavos).SingleAsync());
+    }
+
+    [Fact]
+    public async Task Prendido_lo_que_mueve_existencias_sigue_cerrado()
+    {
+        var normal = await PrepararAsync(servicio.Fabrica.CreateClient());
+        var departamento = (await normal.Http.GetFromJsonAsync<OpcionesCatalogoDto>("api/catalogo/opciones"))!.Departamentos[0].Id;
+        await using var piloto = Piloto();
+        var c = await PrepararAsync(piloto.CreateClient());
+        await ElPosMandaAsync(c.Sucursal, true);
+        try
+        {
+            // El alta con «¿Cuántas hay?» entra como un «Agregar inventario»: eso sigue en eleventa.
+            var conHay = await c.Http.PostAsJsonAsync("api/catalogo/productos", new SolicitudGuardarProducto(c.Encargado.UsuarioId, c.Sucursal,
+                new FichaProductoDto(null, "Goma con existencia", departamento, null, TipoProducto.Mercancia, Impuesto.Iva16, null, true, false,
+                [
+                    new VarianteFichaDto(null, "", UnidadBase.Pieza, true,
+                        [new PresentacionFichaDto(null, "Pieza", 1000, true, [new CodigoFichaDto($"QH{Guid.NewGuid():N}"[..16])])],
+                        [new PrecioFichaDto(null, 1000, 1500)], HayMilesimas: 3000),
+                ])));
+            var conteo = await c.Http.PostAsJsonAsync($"api/sucursales/{c.Sucursal}/conteos-completos", new SolicitudAbrirConteo(c.Encargado.UsuarioId, departamento));
+
+            Assert.Equal(TrastiendaEnElPiloto.InventarioEnEleventa, await RechazoAsync(conHay));
+            Assert.Equal(TrastiendaEnElPiloto.InventarioEnEleventa, await RechazoAsync(conteo));
+        }
+        finally
+        {
+            await ElPosMandaAsync(c.Sucursal, false);
+        }
+    }
+
+    [Fact]
+    public async Task Prendido_lo_que_tiene_existencia_no_se_da_de_baja_hasta_ajustarla_a_cero()
+    {
+        var normal = await PrepararAsync(servicio.Fabrica.CreateClient());
+        var goma = await DeEleventaAsync(normal, "Goma con tres piezas");
+        var variante = goma.Variantes[0].Id!.Value;
+        await using (var db = servicio.Base())
+        {
+            if (await db.Existencias.SingleOrDefaultAsync(e => e.SucursalId == normal.Sucursal && e.VarianteId == variante) is { } ya)
+                ya.Cantidad = Cantidad.Piezas(3);
+            else
+                db.Existencias.Add(new Existencia { SucursalId = normal.Sucursal, VarianteId = variante, Cantidad = Cantidad.Piezas(3) });
+            await db.SaveChangesAsync();
+        }
+        await using var piloto = Piloto();
+        var c = await PrepararAsync(piloto.CreateClient());
+        await ElPosMandaAsync(c.Sucursal, true);
+        try
+        {
+            var f = await FichaAsync(c, goma);
+            Assert.EndsWith(RegistroCatalogo.BajaConExistencia, await RechazoAsync(await GuardarAsync(c, f with { Activo = false })));
+            Assert.EndsWith(RegistroCatalogo.BajaConExistencia, await RechazoAsync(await GuardarAsync(c, f with { Variantes = [f.Variantes[0] with { Activa = false }] })));
+
+            // Ya en cero (la lectura trae el ajuste hecho en eleventa), se deja.
+            await using (var db = servicio.Base())
+            {
+                (await db.Existencias.SingleAsync(e => e.SucursalId == c.Sucursal && e.VarianteId == variante)).Cantidad = Cantidad.Cero;
+                await db.SaveChangesAsync();
+            }
+            Assert.False((await Leer<FichaProductoDto>(await GuardarAsync(c, f with { Activo = false }))).Activo);
+        }
+        finally
+        {
+            await ElPosMandaAsync(c.Sucursal, false);
+        }
     }
 }

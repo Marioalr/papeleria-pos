@@ -140,7 +140,9 @@ public static class TurnoPropioEnEleventa
     /// <param name="envioId">El cierre que se manda: lo demás de la bandeja es lo que cuenta.</param>
     public static async Task<bool> SeCierraAsync(PosDbContext db, Guid envioId, CancellationToken ct = default) =>
         !await db.Turnos.AnyAsync(t => t.CerradoUtc == null, ct)
-        && !await db.EnviosAEleventa.AnyAsync(e => e.Id != envioId && e.Estado == EstadoEnvioEleventa.Pendiente && e.Tipo != TipoEnvioEleventa.AjusteDeConteo, ct);
+        && !await db.EnviosAEleventa.AnyAsync(e => e.Id != envioId && e.Estado == EstadoEnvioEleventa.Pendiente && e.Tipo != TipoEnvioEleventa.AjusteDeConteo
+            // El catálogo no lleva turno (central-catalogo-unico.md, A3): lo que espera de él no detiene el corte.
+            && e.Tipo != TipoEnvioEleventa.Producto && e.Tipo != TipoEnvioEleventa.Departamento, ct);
 
     /// <summary>
     /// Si ese turno del POS escribió algo en el turno del puente: alguna venta, movimiento o devolución suya llegó a eleventa desde que

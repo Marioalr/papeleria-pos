@@ -442,6 +442,10 @@ public sealed class RegistroCatalogo(PosDbContext db, bool lecturaDeEleventa = f
             throw new InvalidOperationException($"El departamento «{departamento.Nombre}» está desactivado: elige otro.");
         if (CatalogoDeEleventa && producto is not null && await CambiaLoDeEleventaAsync(producto, f, ct))
             throw new InvalidOperationException(TrastiendaEnElPiloto.ProductosEnEleventa);
+        // Con el POS mandando en el catálogo (central-catalogo-unico.md, A3): como eleventa, lo que tiene existencia no se da de baja; primero
+        // se ajusta a 0 (dueño, 2026-11-30). Nada se ajusta solo.
+        if (lecturaDeEleventa && !CatalogoDeEleventa && producto is not null)
+            await RevisarBajaConExistenciaAsync(producto, f, s.SucursalId, ct);
         if (producto is null)
         {
             producto = new Producto { Nombre = "" };
@@ -605,6 +609,26 @@ public sealed class RegistroCatalogo(PosDbContext db, bool lecturaDeEleventa = f
         UnidadBase.PiezaAGranel => "pieza a granel",
         _ => "pieza",
     };
+
+    /// <summary>Lo que el POS manda dar de baja en eleventa con existencia distinta de cero.</summary>
+    public const string BajaConExistencia = "tiene existencia: eleventa no da de baja un producto con existencia. Primero ajústala a 0 "
+        + "(en eleventa, Inventario › Ajustes, o con un conteo del celular) y después desactívalo.";
+
+    private async Task RevisarBajaConExistenciaAsync(Producto producto, FichaProductoDto f, Guid sucursalId, CancellationToken ct)
+    {
+        var desactivadas = f.Activo
+            ? f.Variantes.Where(v => v.Id is not null && !v.Activa && producto.Variantes.Any(x => x.Id == v.Id && x.Activa)).Select(v => v.Id!.Value).ToList()
+            : producto.Activo ? producto.Variantes.Where(v => v.Activa).Select(v => v.Id).ToList() : [];
+        if (desactivadas.Count == 0)
+            return;
+        var suya = await IdentidadDeLaInstalacion.SucursalAsync(db, ct) ?? sucursalId;
+        var conExistencia = await db.Existencias.AsNoTracking().Where(e => e.SucursalId == suya && desactivadas.Contains(e.VarianteId)).ToListAsync(ct);
+        if (conExistencia.FirstOrDefault(e => e.Cantidad != Cantidad.Cero) is { } una)
+        {
+            var variante = producto.Variantes.First(v => v.Id == una.VarianteId);
+            throw new InvalidOperationException($"«{Nombre(producto, variante)}» {BajaConExistencia}");
+        }
+    }
 
     /// <summary>
     /// En el piloto con eleventa, si la ficha cambia algo que pone la lectura en un producto de eleventa: el nombre y si se vende
