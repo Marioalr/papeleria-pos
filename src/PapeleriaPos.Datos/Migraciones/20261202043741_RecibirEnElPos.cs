@@ -145,9 +145,8 @@ namespace PapeleriaPos.Datos.Migraciones
                 name: "EntradaInventarioId",
                 table: "EnviosAEleventa");
 
-            migrationBuilder.DropColumn(
-                name: "RecibirEnElPos",
-                table: "ConfiguracionesSucursal");
+            // Sin rehacer la tabla (como «El POS manda en el catálogo»): rehecha con el modelo de antes perdería los valores por omisión.
+            migrationBuilder.Sql("""ALTER TABLE "ConfiguracionesSucursal" DROP COLUMN "RecibirEnElPos";""");
         }
     }
 }

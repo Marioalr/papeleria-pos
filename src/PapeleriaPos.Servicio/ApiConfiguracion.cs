@@ -140,6 +140,37 @@ public static class ApiConfiguracion
             return await MandarConteosAsync(db, caja.SucursalId, eleventa);
         });
 
+        // «Recibir mercancía en el POS» (dueño, 2026-11-30; docs/propuestas/recibir-mercancia-con-eleventa.md, R2): solo en el piloto con eleventa.
+        // Prendido, y con el puente escribiendo, las tres formas de recibir se abren aquí y lo recibido va a eleventa como su F4. Apagado de fábrica.
+        // Es de la sucursal de esta instalación (nunca «alguna»): sin su identidad no se prende. Verlo es libre; lo cambia quien entró con
+        // «Configuración de la tienda». Apagarlo con recepciones en la bandeja: esperan ahí hasta prenderlo otra vez o marcarlas a mano.
+        api.MapGet("/recibir-en-el-pos", async (PosDbContext db, OpcionesEleventa eleventa) => await RecibirEnElPosAsync(db, eleventa));
+
+        api.MapPut("/recibir-en-el-pos", async (Guid cajaId, SolicitudRecibirEnElPos s, PosDbContext db, OpcionesEleventa eleventa) =>
+        {
+            var caja = await CajaAsync(db, cajaId);
+            var control = new ServicioControl(db);
+            await control.ExigirDeLaSesionAsync(s.UsuarioId, caja.SucursalId, caja.Id, AccionControlada.ConfigurarTienda);
+            if (!eleventa.Activo)
+                throw new InvalidOperationException("Esta tienda no convive con eleventa: recibir ya se hace aquí.");
+            var sucursal = await IdentidadDeLaInstalacion.SucursalRequeridaAsync(db);
+            var configuracion = await db.ConfiguracionesSucursal.SingleOrDefaultAsync(c => c.SucursalId == sucursal);
+            if (configuracion is null)
+            {
+                configuracion = new ConfiguracionSucursal { SucursalId = sucursal };
+                db.ConfiguracionesSucursal.Add(configuracion);
+            }
+            if (configuracion.RecibirEnElPos != s.Recibir)
+            {
+                configuracion.RecibirEnElPos = s.Recibir;
+                control.Registrar(sucursal, caja.Id, s.UsuarioId, AccionControlada.ConfigurarTienda,
+                    s.Recibir ? "Prendió «Recibir mercancía en el POS»: se recibe aquí y va a eleventa como su F4; lo que se reciba aquí no se captura en eleventa"
+                        : "Apagó «Recibir mercancía en el POS»: recibir vuelve a hacerse en eleventa");
+                await db.SaveChangesAsync();
+            }
+            return await RecibirEnElPosAsync(db, eleventa);
+        });
+
         // «Quién manda en el catálogo» (central-catalogo-unico.md, decisión 2, pasos A1 y A4): solo en el piloto con eleventa y con la opción
         // de esta PC (Eleventa:CatalogoDesdeElPos, apagada de fábrica). Prendido, el catálogo se edita aquí, el puente lo escribe en eleventa y
         // la lectura ya no lo pisa. Apagado de fábrica. Verlo es libre; lo cambia quien entró con «Configuración de la tienda» (del dueño:
@@ -334,6 +365,13 @@ public static class ApiConfiguracion
         new(eleventa.Activo,
             await db.ConfiguracionesSucursal.AsNoTracking().Where(c => c.SucursalId == sucursalId).Select(c => c.MandarConteosAEleventa).FirstOrDefaultAsync(),
             eleventa.Escribir);
+
+    private static async Task<RecibirEnElPosDto> RecibirEnElPosAsync(PosDbContext db, OpcionesEleventa eleventa) =>
+        await IdentidadDeLaInstalacion.SucursalAsync(db) is { } sucursal
+            ? new(eleventa.Activo,
+                await db.ConfiguracionesSucursal.AsNoTracking().Where(c => c.SucursalId == sucursal).Select(c => c.RecibirEnElPos).FirstOrDefaultAsync(),
+                eleventa.Escribir)
+            : new(eleventa.Activo, false, eleventa.Escribir, IdentidadDeLaInstalacion.SinSucursal);
 
     private static async Task<QuienMandaEnElCatalogoDto> QuienMandaAsync(PosDbContext db, Guid sucursalId, OpcionesEleventa eleventa, RequisitosDelCatalogo requisitos)
     {

@@ -60,7 +60,41 @@
                             <li>
                                 <div><strong>@item.Descripcion</strong> · @item.FechaLocal.ToString("dd/MM HH:mm") · @Formato.Dinero(item.TotalCentavos)</div>
                                 <div class="vn-puente-motivo">@item.Motivo</div>
-                                @if (PuedeMarcar && item.EligeAnotacion && _eligiendo == item.EnvioId && _anotaciones is { } anotaciones)
+                                @if (item.Recepcion is { } productos && item.EnvioId is { } recepcion)
+                                {
+                                    @* Una recepción del POS que no entró a eleventa (recibir-mercancia-con-eleventa.md, R2): la existencia de aquí se queda
+                                       con lo recibido hasta que alguien decide. Con «Recibir con factura: modificar lo que llegó». *@
+                                    @if (PuedeRecepcion)
+                                    {
+                                        @if (_confirmando == (recepcion, null))
+                                        {
+                                            <div class="vn-puente-motivo">¿No va a eleventa? Eleventa se queda sin esta mercancía y la existencia de aquí baja a la de eleventa en la siguiente lectura.</div>
+                                            <button class="vn-boton chico" disabled="@_ocupado" @onclick="() => NoVaAsync(recepcion)">Sí, no va a eleventa</button>
+                                            <button class="vn-boton chico" disabled="@_ocupado" @onclick="() => _confirmando = null">Cancelar</button>
+                                        }
+                                        else if (_confirmando is (var enEsta, { } variante) && enEsta == recepcion)
+                                        {
+                                            <div class="vn-puente-motivo">¿Quitar «@productos.FirstOrDefault(x => x.VarianteId == variante)?.Nombre» de la recepción? Se queda solo en el POS y lo demás va al reintentar.</div>
+                                            <button class="vn-boton chico" disabled="@_ocupado" @onclick="() => QuitarAsync(recepcion, variante)">Sí, quitarlo</button>
+                                            <button class="vn-boton chico" disabled="@_ocupado" @onclick="() => _confirmando = null">Cancelar</button>
+                                        }
+                                        else
+                                        {
+                                            <button class="vn-boton chico" disabled="@_ocupado" @onclick="() => ReintentarAsync(recepcion)">Reintentar</button>
+                                            <button class="vn-boton chico" disabled="@_ocupado" @onclick="() => MarcarAsync(revisar)">Ya la capturé en eleventa</button>
+                                            <button class="vn-boton chico" disabled="@_ocupado" @onclick="() => _confirmando = (recepcion, null)">No va a eleventa</button>
+                                            @if (productos.Count > 1)
+                                            {
+                                                @foreach (var producto in productos)
+                                                {
+                                                    var cual = producto.VarianteId;
+                                                    <button class="vn-boton chico" disabled="@_ocupado" title="Si eleventa ya no lo tiene" @onclick="() => _confirmando = (recepcion, cual)">Quitar «@producto.Nombre»</button>
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                else if (PuedeMarcar && item.EligeAnotacion && _eligiendo == item.EnvioId && _anotaciones is { } anotaciones)
                                 {
                                     @* Una devolución de aquí: quien la anotó en eleventa dice cuál es su anotación allá (se ligan). *@
                                     @if (anotaciones.Count == 0)
@@ -267,6 +301,39 @@
             _noSubio = [];
         _baseSinRevisar = Servicios.GetService<Contingencia>()?.BaseSinRevisar;
         StateHasChanged();
+    }
+
+    /// <summary>Quien decide qué pasa con una recepción que no entró: «Recibir con factura: modificar lo que llegó» (Puede/No, por revisar).</summary>
+    private bool PuedeRecepcion => Sesion.Permisos?.Any(x => x.Accion == AccionControlada.ModificarRecepcionConFactura && x.Nivel == NivelPermiso.Permitido) == true;
+
+    /// <summary>Lo que se está confirmando de una recepción: que no va a eleventa (sin variante) o quitarle ese producto.</summary>
+    private (Guid Envio, Guid? Variante)? _confirmando;
+
+    private Task ReintentarAsync(Guid envio) => RecepcionAsync(() => Puente!.ReintentarRecepcionAsync(envio, new SolicitudRevision(Sesion.UsuarioId, null)));
+
+    private Task NoVaAsync(Guid envio) => RecepcionAsync(() => Puente!.NoVaAEleventaAsync(envio, new SolicitudRevision(Sesion.UsuarioId, null)));
+
+    private Task QuitarAsync(Guid envio, Guid variante) =>
+        RecepcionAsync(() => Puente!.QuitarDeLaRecepcionAsync(envio, variante, new SolicitudRevision(Sesion.UsuarioId, "eleventa ya no lo tiene")));
+
+    private async Task RecepcionAsync(Func<Task> hacer)
+    {
+        _error = null;
+        _ocupado = true;
+        try
+        {
+            await hacer();
+            _confirmando = null;
+            await ActualizarAsync();
+        }
+        catch (ErrorCaja ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _ocupado = false;
+        }
     }
 
     private async Task MarcarAsync(PorRevisarEleventaDto item)

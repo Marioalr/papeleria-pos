@@ -31,6 +31,19 @@ public sealed class ClientePuente(HttpClient http, ConexionCaja conexion)
     public Task AnotarAManoAsync(Guid envioId, SolicitudAnotadoAMano solicitud) =>
         _http.PostAsync<object>($"api/eleventa/envios/{envioId}/a-mano", solicitud, sinRespuesta: true);
 
+    /// <summary>
+    /// Una recepción por revisar (recibir-mercancia-con-eleventa.md, R2): reintentarla, decir que no va a eleventa (la existencia de aquí baja a la de
+    /// eleventa) o quitarle un producto que eleventa ya no tiene. Lo hace quien tiene «Recibir con factura: modificar lo que llegó».
+    /// </summary>
+    public Task ReintentarRecepcionAsync(Guid envioId, SolicitudRevision solicitud) =>
+        _http.PostAsync<object>($"api/eleventa/envios/{envioId}/reintentar", solicitud, sinRespuesta: true);
+
+    public Task NoVaAEleventaAsync(Guid envioId, SolicitudRevision solicitud) =>
+        _http.PostAsync<object>($"api/eleventa/envios/{envioId}/no-va", solicitud, sinRespuesta: true);
+
+    public Task QuitarDeLaRecepcionAsync(Guid envioId, Guid varianteId, SolicitudRevision solicitud) =>
+        _http.PostAsync<object>($"api/eleventa/envios/{envioId}/quitar/{varianteId}", solicitud, sinRespuesta: true);
+
     /// <summary>Lo que eleventa rechaza y detiene la bandeja: queda por revisar y lo que sigue pasa. Lo hace quien tiene «Configuración de la tienda».</summary>
     public Task DejarPorRevisarAsync(Guid envioId, SolicitudRevision solicitud) =>
         _http.PostAsync<object>($"api/eleventa/envios/{envioId}/revisar", solicitud, sinRespuesta: true);
