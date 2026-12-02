@@ -569,7 +569,7 @@ else
                                             {
                                                 <span class="imp-chip revisar">Terminó con error</span>
                                             }
-                                            @if (desglose is { Ajustes.Length: > 0 })
+                                            @if (VeCosto && desglose is { Ajustes.Length: > 0 })
                                             {
                                                 <small>@desglose.Ajustes</small>
                                             }
@@ -583,11 +583,12 @@ else
                                                 }
                                             </span>
                                         }
-                                        @if (desglose is null)
+                                        @* Sin «Ver costos, utilidad y margen», solo lo que se cobra: su precio y por hoja (el dueño, 2026-12-02). *@
+                                        @if (VeCosto && (desglose is null || _erroresDesglose.ContainsKey(paraDesglose.Id)))
                                         {
-                                            <small>@(_erroresDesglose.GetValueOrDefault(paraDesglose.Id) ?? "Cargando el desglose…")</small>
+                                            <small class="@(_erroresDesglose.ContainsKey(paraDesglose.Id) ? "imp-desglose-aviso" : null)">@(_erroresDesglose.GetValueOrDefault(paraDesglose.Id).Mensaje ?? "Cargando el desglose…")</small>
                                         }
-                                        else
+                                        @if (VeCosto && desglose is not null)
                                         {
                                             @if (desglose.Costo.Count > 0)
                                             {
@@ -1870,8 +1871,11 @@ else
 
     private readonly HashSet<(Guid, long, Guid?)> _pidiendoDesglose = [];
 
-    /// <summary>El error al pedir el desglose, de cada impresión (revisión del PR #311: era uno para todas).</summary>
-    private readonly Dictionary<Guid, string> _erroresDesglose = [];
+    /// <summary>
+    /// El error al pedir el desglose, de cada impresión (revisión del PR #311: era uno para todas), con la clave con que falló: con la misma no
+    /// se vuelve a pedir al releer (solo al abrir la ficha otra vez), y se queda hasta que llega la respuesta nueva (seguimiento del #311).
+    /// </summary>
+    private readonly Dictionary<Guid, ((long, Guid?) Clave, string Mensaje)> _erroresDesglose = [];
 
     private static (long, Guid?) ClaveDelDesglose(ImpresionPorCobrarDto d) => (d.PrecioCentavos, d.PapelVarianteId);
 
@@ -1885,7 +1889,7 @@ else
         }
         _desglosadas.Add(t.Clave);
         _volvio = null;
-        if (t.DelModulo is { } d)
+        if (t.DelModulo is { } d && VeCosto)
             await PedirDesgloseAsync(d);
     }
 
@@ -1895,18 +1899,20 @@ else
         var clave = ClaveDelDesglose(d);
         if (_desgloses.TryGetValue(d.Id, out var tiene) && tiene.Clave == clave || !_pidiendoDesglose.Add((d.Id, clave.Item1, clave.Item2)))
             return;
-        _erroresDesglose.Remove(d.Id);
         StateHasChanged();
         try
         {
             if (await Cliente.DesgloseImpresionAsync(d.Id, Sesion.UsuarioId) is { } desglose)
+            {
                 _desgloses[d.Id] = (clave, desglose);
+                _erroresDesglose.Remove(d.Id);
+            }
             else
-                _erroresDesglose[d.Id] = "Esta impresión ya no está: regresa con ← y vuelve a abrir F2.";
+                _erroresDesglose[d.Id] = (clave, "Esta impresión ya no está: regresa con ← y vuelve a abrir F2.");
         }
         catch (ErrorCaja ex)
         {
-            _erroresDesglose[d.Id] = ex.Message;
+            _erroresDesglose[d.Id] = (clave, ex.Message);
         }
         finally
         {
@@ -1918,16 +1924,16 @@ else
     /// <summary>Tras volver a leer las impresiones: las fichas abiertas cuyo precio o papel cambió piden su desglose nuevo.</summary>
     private void PedirDesglosesQueCambiaron()
     {
-        if (_desglosadas.Count == 0)
+        if (_desglosadas.Count == 0 || !VeCosto)
             return;
         foreach (var d in _trabajos ?? [])
-            if (_desglosadas.Contains($"m{d.Id:N}") && (!_desgloses.TryGetValue(d.Id, out var tiene) || tiene.Clave != ClaveDelDesglose(d)))
+            if (_desglosadas.Contains($"m{d.Id:N}") && (!_desgloses.TryGetValue(d.Id, out var tiene) || tiene.Clave != ClaveDelDesglose(d))
+                && !(_erroresDesglose.TryGetValue(d.Id, out var fallo) && fallo.Clave == ClaveDelDesglose(d)))
                 _ = InvokeAsync(() => PedirDesgloseAsync(d));
     }
 
-    /// <summary>Pesos del desglose: con dos decimales; lo de menos de un centavo (la luz), con cuatro, como Control Print.</summary>
-    private static string Pesos(decimal pesos) =>
-        pesos != 0 && Math.Abs(pesos) < 0.01m ? pesos.ToString("$0.0000", CultureInfo.InvariantCulture) : Formato.Dinero((long)Math.Round(pesos * 100, MidpointRounding.AwayFromZero));
+    /// <summary>Pesos del desglose: ya vienen en centavos (lo de menos de un centavo no viene).</summary>
+    private static string Pesos(decimal pesos) => Formato.Dinero((long)Math.Round(pesos * 100, MidpointRounding.AwayFromZero));
 
     /// <summary>
     /// Lo que sale cada hoja de una impresión (el total entre sus hojas), y cada cara y cada copia si son otra cosa; vacío si no se sabe (las de
