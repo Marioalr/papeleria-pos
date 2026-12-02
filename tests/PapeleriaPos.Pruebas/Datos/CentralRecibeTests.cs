@@ -894,9 +894,20 @@ public sealed class CentralRecibeTests
         Assert.Equal(503, (await SubirAsync(danada, 1)).Http);
         // La que no era SQLite se apartó: vuelve a empezar (su réplica nueva va en 0).
         Assert.Equal((409, 0L), ((await SubirAsync(noEsSqlite, 1)).Http, Respuesta(await SubirAsync(noEsSqlite, 1)).Hasta));
-        await using var db = central.Base();
-        var aviso = await db.Avisos.SingleAsync(a => a.Motivo == MotivosDeAviso.ReplicaDanada);
-        Assert.Equal((danada, 2), (aviso.SucursalId, aviso.Veces));
+        await using (var db = central.Base())
+        {
+            var aviso = await db.Avisos.SingleAsync(a => a.Motivo == MotivosDeAviso.ReplicaDanada);
+            Assert.Equal((danada, 2, (DateTime?)null), (aviso.SucursalId, aviso.Veces, aviso.ResueltoUtc));
+        }
+
+        // Alguien la quitó a mano y el central arrancó otra vez: con el primer lote aceptado, el aviso queda resuelto.
+        File.Delete(ruta);
+        var arreglado = new ReceptorDeLotes(central.Carpeta, new ReplicasDelCentral(central.Carpeta, central.Reloj, CentralDePrueba.CopiarPlantillaAsync),
+            central.Reloj, Microsoft.Extensions.Logging.Abstractions.NullLogger<ReceptorDeLotes>.Instance);
+        Assert.Equal(ResultadoDelLote.Aceptado, Respuesta(await arreglado.RecibirAsync(danada,
+            ContratoDeSubida.Comprimir(Lote(danada, epoca, 0, 1, [Deptos(Depto(Guid.NewGuid(), "De nuevo"))])))).Resultado);
+        await using (var db = central.Base())
+            Assert.NotNull((await db.Avisos.SingleAsync(a => a.Motivo == MotivosDeAviso.ReplicaDanada)).ResueltoUtc);
     }
 
     [Fact]
