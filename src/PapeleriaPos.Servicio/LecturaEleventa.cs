@@ -675,8 +675,15 @@ public class EnsayoEnVivo(TimeProvider reloj)
     /// <summary>Lo que vale un ensayo leído para prender el interruptor.</summary>
     public static readonly TimeSpan Vigencia = TimeSpan.FromMinutes(15);
 
+    /// <summary>
+    /// Cuánto se espera a una lectura que no termina antes de dejarla (sigue sola: no se cancela) y empezar otra. Sin esto, una lectura
+    /// colgada haría que todos los ensayos se unieran a ella hasta reiniciar el servicio.
+    /// </summary>
+    public static readonly TimeSpan Abandonar = TimeSpan.FromMinutes(5);
+
     private readonly Lock _candado = new();
     private Task<PapeleriaPos.Eleventa.DatosEleventa>? _leyendo;
+    private DateTime _empezoUtc;
     private DateTime? _ultimoUtc;
 
     /// <summary>Cómo se lee eleventa: el catálogo en vivo. Las pruebas ponen una lectura de mentiras.</summary>
@@ -692,8 +699,9 @@ public class EnsayoEnVivo(TimeProvider reloj)
         Task<PapeleriaPos.Eleventa.DatosEleventa> lectura;
         lock (_candado)
         {
-            if (_leyendo is not { IsCompleted: false })
-                _leyendo = Task.Run(() => Leer(servidor, PapeleriaPos.Eleventa.FirebirdSinCancelar.Nunca), CancellationToken.None);
+            var ahora = reloj.GetUtcNow().UtcDateTime;
+            if (_leyendo is not { IsCompleted: false } || ahora - _empezoUtc > Abandonar)
+                (_leyendo, _empezoUtc) = (Task.Run(() => Leer(servidor, PapeleriaPos.Eleventa.FirebirdSinCancelar.Nunca), CancellationToken.None), ahora);
             lectura = _leyendo;
         }
         return lectura.WaitAsync(espera, ct);

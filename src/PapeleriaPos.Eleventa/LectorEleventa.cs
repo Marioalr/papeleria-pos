@@ -303,8 +303,9 @@ public static class LectorEleventa
         new()
         {
             Piloto = piloto is null ? null : await LeerDelPilotoAsync(c, tx, piloto, ct),
+            // ACTIVO vacío es activo (eleventa lo pone en «1» por omisión), como lo lee el puente (EnvioEleventa.Catalogo).
             Departamentos = await Leer(c, tx, "SELECT ID, NOMBRE, ACTIVO FROM DEPARTAMENTOS",
-                r => new FilaDepartamento(Entero(r, 0), Texto(r, 1), Texto(r, 2) is "1" or "t" or "T"), ct),
+                r => new FilaDepartamento(Entero(r, 0), Texto(r, 1), r.IsDBNull(2) || Texto(r, 2) is "1" or "t" or "T"), ct),
             // Todo el catálogo cada vez, y se compara: un cambio solo del mínimo también llega (eleventa no anota cuándo cambió un
             // producto; CHECADO_EN es una fecha sin hora).
             Productos = await Leer(c, tx,
