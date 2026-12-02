@@ -163,12 +163,15 @@ public static class VentasParaEleventa
         // La línea de impresiones (las de la caja 2 y las de Control Print) va como las cobra la tienda: IMP, con la cantidad que se
         // cobró como él (el monto entre su precio) y con qué trabajos son en su nombre (2026-10-25); nunca por revisar por ser de aquí.
         // La de copias del panel, como COP (2026-10-29): la tienda las separa (otro departamento, otro costo).
+        // En eleventa el renglón lleva el nombre de su producto (IMP o COP), como lo cobra la tienda (el dueño, 2026-12-02: salía «Impresiones de
+        // PRINCIPAL»); solo con números de Control Print («#1234») lleva los suyos, que allá seguían «por cobrar». También las que ya esperaban
+        // con el nombre de antes.
         // La de un servicio registrado (2026-12-02), como su producto (RECIBO 1), con el nombre de eleventa: también por su código, si aquí no se
         // sabe su producto allá. Lo cobrado de menos va como su descuento; de más, en su precio usado.
         var articulos = venta.Lineas
             .Select(l => new ArticuloParaEleventa(l.VarianteId is { } v && productoDe.TryGetValue(v, out var id) ? id : null,
                 l.Descripcion, l.CantidadBase.EnUnidades, l.ImporteCentavos / 100m, l.TieneMayoreo, l.AhorroMayoreoCentavos / 100m, Rebajado(l) / 100m,
-                Codigo: Codigo(l, codigoImpresiones, codigoCopias), NombrePropio: l.EsImpresiones))
+                Codigo: Codigo(l, codigoImpresiones, codigoCopias), NombrePropio: l.EsImpresiones && l.Descripcion.Contains('#')))
             .ToList();
         if (articulos.Count == 0)
             return new(null, "No tiene artículos.");

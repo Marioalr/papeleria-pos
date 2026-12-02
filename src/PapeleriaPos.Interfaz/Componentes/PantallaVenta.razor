@@ -3480,6 +3480,17 @@
     [JSInvokable]
     public void LectorRecibido(long id) => _lectorPorPuerto?.Recibido(id);
 
+    /// <summary>
+    /// La miniatura completa de una tarjeta de F2 («m» y su id, o «c» y su número de Control Print), para verla en grande al pasar el mouse: la
+    /// tarjeta lleva solo la chica (2026-12-02, F2 tardaba con muchas por cobrar). Vacío si todavía no se tiene.
+    /// </summary>
+    [JSInvokable]
+    public string? FotoGrande(string clave) =>
+        clave.Length > 1 && clave[0] == 'm' && Guid.TryParseExact(clave[1..], "N", out var id) ? Cliente.MiniaturaImpresionGuardada(id)
+        : clave.Length > 1 && clave[0] == 'c' && long.TryParse(clave[1..], System.Globalization.CultureInfo.InvariantCulture, out var numero)
+            ? Cliente.MiniaturaControlPrintGuardada(numero)
+        : null;
+
     /// <summary>«5*»: solo la cantidad, para lo último que se escaneó.</summary>
     private static bool EsCantidadSola(string texto, bool delLector = false) =>
         (texto.Trim() is { Length: > 1 } t && t[^1] == '*' && t.IndexOf('*') == t.Length - 1) || (!delLector && CantidadAlRenglon.Leer(texto) is not null);

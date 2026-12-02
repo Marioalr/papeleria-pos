@@ -151,7 +151,7 @@ public static class ImpresionesDelTicket
         {
             var (modulo, controlPrint) = DeLaLinea(delModulo, deControlPrint, copias);
             var linea = venta.FijarImpresiones(modulo.Sum(i => i.PrecioCentavos) + controlPrint.Sum(t => t.PrecioCentavos), 0,
-                LineaDeImpresiones.Descripcion(controlPrint.Select(t => t.Id), modulo.Select(i => i.Pc), conReferencias: false, copias), copias: copias);
+                LineaDeImpresiones.Descripcion(controlPrint.Select(t => t.Id), modulo.Select(i => i.Pc), copias), copias: copias);
             primera ??= linea;
         }
         return primera ?? servicios.FirstOrDefault();

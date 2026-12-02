@@ -45,7 +45,8 @@ public sealed class F2GrandeTests(ServicioConVariasImpresoras servicio) : IClass
         await p.OprimirAsync(x);
         Assert.Contains("Marcar como no vendida", PantallaSinNavegador.Limpio(await p.TextoAsync()));
         await p.OprimirAsync(await p.BotonAsync("Marcar no vendida"));
-        await p.EsperarAsync(t => !t.Contains("No la quiso.pdf"), "que se quite la no vendida");
+        // Sale al momento, sin volver a leer la lista (2026-12-02: con 150 por cobrar tardaba un segundo).
+        Assert.DoesNotContain("No la quiso.pdf", await p.TextoAsync());
         Assert.DoesNotContain(await cliente.ImpresionesPorCobrarAsync(caja.SucursalId, sesion.UsuarioId), t => t.Id == trabajo.Id);
         Assert.Empty(p.Errores);
     }

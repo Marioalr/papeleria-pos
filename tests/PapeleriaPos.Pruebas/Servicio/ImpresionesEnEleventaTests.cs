@@ -62,6 +62,33 @@ public sealed class ImpresionesEnEleventaTests
     private static async Task<ColaControlPrintDto> ColaAsync(Caja c) =>
         (await c.Http.GetFromJsonAsync<ColaControlPrintDto>($"api/sucursales/{c.Datos.SucursalId}/impresiones/control-print?usuarioId={c.Sesion.UsuarioId}"))!;
 
+    /// <summary>
+    /// El dueño (2026-12-02): en eleventa salía un renglón largo con las PCs («Impresiones de PRINCIPAL»), porque con <c>Escribir</c> la
+    /// línea decía de dónde venían. Sin números de Control Print, la línea del cobro dice «Impresiones» y va como IMP, también en el piloto.
+    /// Sin Firebird: el eleventa no contesta (la venta queda en su bandeja), lo que se mira es la línea que arma el servicio.
+    /// </summary>
+    [Fact]
+    public async Task En_el_piloto_sin_Control_Print_la_linea_dice_Impresiones_sin_las_PCs()
+    {
+        await using var servicio = await ServicioDePrueba.CrearAsync(Ajustes());
+        var pluma = await MapearAsync(servicio);
+        var imp = await ProductoImpAsync(servicio, idEleventa: 11);
+        var c = await AbrirAsync(servicio, pluma);
+        var deLaCaja2 = Medido(c, "Recibo de luz.pdf");
+        var deEstaCaja = Medido(c, "Tarea.pdf") with { Pc = "PRINCIPAL" };
+        await Leer<object>(await c.Http.PostAsJsonAsync("api/impresiones", deLaCaja2));
+        await Leer<object>(await c.Http.PostAsJsonAsync("api/impresiones", deEstaCaja));
+
+        var ticket = await Leer<TicketDto>(await c.Http.PostAsJsonAsync("api/ventas", new SolicitudCobro(c.Datos.Id, c.Turno.Id, c.Sesion.UsuarioId,
+            [], [new CobroSolicitado(FormaPago.Efectivo, 100000)], VentaId: Guid.NewGuid(), Impresiones: [deLaCaja2.Id, deEstaCaja.Id])));
+
+        var linea = Assert.Single(ticket.Lineas);
+        Assert.Equal(LineaDeImpresiones.Nombre, linea.Descripcion);
+        await using var db = servicio.Base();
+        var guardada = await db.VentasLineas.SingleAsync(l => l.VentaId == ticket.VentaId && l.EsImpresiones);
+        Assert.Equal((LineaDeImpresiones.Nombre, imp), (guardada.Descripcion, guardada.VarianteId!.Value));
+    }
+
     [FactConFirebird]
     public async Task Las_de_Control_Print_y_las_de_la_caja_2_llegan_a_eleventa_como_IMP_con_sus_numeros_y_regresan_igual()
     {
