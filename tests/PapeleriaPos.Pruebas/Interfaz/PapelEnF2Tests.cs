@@ -41,7 +41,8 @@ public sealed class PapelEnF2Tests(ServicioConVariasImpresoras servicio) : IClas
 
         var trabajo = ApiDeImpresoras.Trabajo(caja, "Invitaciones.pdf", 3, DateTime.UtcNow, null);
         await ApiDeImpresoras.Leer<object>(await http.PostAsJsonAsync("api/impresiones", trabajo));
-        var sesion = await cliente.EntrarAsync("cajero", "1111");
+        // El dueño: ve los costos, así que su ficha pide el desglose (y lo vuelve a pedir al cambiar el papel).
+        var sesion = await cliente.EntrarAsync("dueno", "3333");
         await using var p = new PantallaSinNavegador(servicios);
         await p.AbrirAsync<ImpresionesPorCobrar>(new() { [nameof(ImpresionesPorCobrar.Caja)] = caja, [nameof(ImpresionesPorCobrar.Sesion)] = sesion });
         var tarjeta = $"imp-m{trabajo.Id:N}";
@@ -123,10 +124,12 @@ public sealed class PapelEnF2Tests(ServicioConVariasImpresoras servicio) : IClas
         Assert.Equal("false", (await p.PorIdAsync(tarjeta)).Atributos["aria-checked"]);
         // La ficha cubre la tarjeta (caja.css esconde lo demás con «desglosada»).
         Assert.Contains("desglosada", (await p.PorIdAsync(tarjeta)).Clase);
-        await CajaConVariasImpresoras.EsperarAsync(async () => PantallaSinNavegador.Limpio((await p.PorIdAsync($"imp-por-hoja-m{trabajo.Id:N}")).Texto)
-            .Contains("Cobertura medida página por página"), "que llegue el desglose");
+        // Sin «Ver costos, utilidad y margen», solo lo que se cobra (el dueño, 2026-12-02): su precio y por hoja; ni se pide el desglose.
         var sinCosto = PantallaSinNavegador.Limpio((await p.PorIdAsync($"imp-por-hoja-m{trabajo.Id:N}")).Texto);
-        Assert.Contains("Calidad normal", sinCosto);
+        Assert.Contains(Formato.Dinero(leida.PrecioCentavos), sinCosto);
+        Assert.DoesNotContain("Calidad", sinCosto);
+        Assert.DoesNotContain("Cobertura", sinCosto);
+        Assert.DoesNotContain("Cargando", sinCosto);
         Assert.DoesNotContain("Tinta negra", sinCosto);
         Assert.DoesNotContain("Ganancia", sinCosto);
         await p.TeclaAsync(tarjeta, "ArrowLeft");
@@ -227,6 +230,8 @@ public sealed class PapelEnF2Tests(ServicioConVariasImpresoras servicio) : IClas
         var costo = d.Costo.Single(r => r.Nombre == "Costo").Pesos;
         Assert.Equal(costo, d.Costo.TakeWhile(r => r.Nombre != "Costo").Sum(r => r.Pesos));
         Assert.All(d.Costo, r => Assert.Equal(r.Pesos, Math.Round(r.Pesos, 2)));
+        // Lo de menos de un centavo no sale (seguimiento del #311: «$0.00»).
+        Assert.DoesNotContain(d.Costo, r => r.Pesos == 0 && r.Nombre is not ("Papel" or "Ganancia" or "Precio" or "Costo"));
         Assert.True(d.ConCostosDeHoy);
         Assert.NotEqual("", d.Costo.Single(r => r.Nombre == "Ganancia").Detalle);
 
@@ -250,5 +255,43 @@ public sealed class PapelEnF2Tests(ServicioConVariasImpresoras servicio) : IClas
         Assert.False(d.ConCostosDeHoy);
         Assert.Equal(["Tinta", "Papel", "Lo demás (mantenimiento, luz, depreciación)", "Costo", "Ganancia", "Precio"], d.Costo.Select(r => r.Nombre));
         Assert.Equal(d.Costo.Single(r => r.Nombre == "Costo").Pesos, d.Costo.Take(3).Sum(r => r.Pesos));
+    }
+
+    /// <summary>
+    /// Seguimiento del #311: con la ficha abierta, Enter agrega la tarjeta al ticket como siempre; y una impresión marcada como servicio dice
+    /// en su precio «su parte del servicio», con la ganancia sin su margen.
+    /// </summary>
+    [Fact]
+    public async Task Con_la_ficha_abierta_Enter_la_agrega_y_el_servicio_se_dice()
+    {
+        var (http, caja, _, dueno) = await ApiDeImpresoras.AbrirAsync(servicio.Fabrica);
+        var trabajo = ApiDeImpresoras.Trabajo(caja, "Acta de prueba.pdf", 1, DateTime.UtcNow, null);
+        await ApiDeImpresoras.Leer<object>(await http.PostAsJsonAsync("api/impresiones", trabajo));
+        await using var servicios = CajaConVariasImpresoras.Servicios(servicio, caja);
+        var cliente = servicios.GetRequiredService<ClienteCaja>();
+        var sesion = await cliente.EntrarAsync("dueno", "3333");
+        ImpresionesPorCobrar.Elegidas? agregadas = null;
+        await using var p = new PantallaSinNavegador(servicios);
+        await p.AbrirAsync<ImpresionesPorCobrar>(new()
+        {
+            [nameof(ImpresionesPorCobrar.Caja)] = caja, [nameof(ImpresionesPorCobrar.Sesion)] = sesion,
+            [nameof(ImpresionesPorCobrar.AlAgregar)] = EventCallback.Factory.Create<ImpresionesPorCobrar.Elegidas>(this, e => agregadas = e),
+        });
+        var tarjeta = $"imp-m{trabajo.Id:N}";
+        await p.EsperarElementoAsync(tarjeta);
+        await p.TeclaAsync(tarjeta, "ArrowRight");
+        await CajaConVariasImpresoras.EsperarAsync(async () => PantallaSinNavegador.Limpio((await p.PorIdAsync($"imp-por-hoja-m{trabajo.Id:N}")).Texto)
+            .Contains("Ganancia"), "el desglose");
+        await p.TeclaAsync(tarjeta, "Enter");
+        await CajaConVariasImpresoras.EsperarAsync(() => Task.FromResult(agregadas is not null), "que la agregue");
+        Assert.Equal([trabajo.Id], agregadas!.DelModulo.Select(i => i.Id));
+        Assert.Empty(p.Errores);
+
+        // Marcada como servicio (lo que se cobró, $50): su precio es su parte del servicio.
+        await ApiDeImpresoras.Leer<object>(await http.PostAsJsonAsync($"api/sucursales/{caja.SucursalId}/impresiones/servicio",
+            new SolicitudServicioImpresion(dueno.UsuarioId, [trabajo.Id], "otro", "de prueba", 5000)));
+        var d = await ApiDeImpresoras.Leer<DesgloseImpresionDto>(await http.GetAsync($"api/impresiones/{trabajo.Id}/desglose?usuarioId={dueno.UsuarioId}"));
+        Assert.Equal(("su parte del servicio", 50m), d.Costo.Single(r => r.Nombre == "Precio") is var precio ? (precio.Detalle, precio.Pesos) : default);
+        Assert.Equal("", d.Costo.Single(r => r.Nombre == "Ganancia").Detalle);
     }
 }

@@ -789,7 +789,8 @@ public sealed class RegistroImpresiones(DbContext db, IPosParaImpresiones pos)
             var centavos = conHoy.Select(p => (long)Math.Round(guardado * p.Hoy / hoy, MidpointRounding.AwayFromZero)).ToArray();
             var mayor = conHoy.FindIndex(p => p.Hoy == conHoy.Max(x => x.Hoy));
             centavos[mayor] += guardado - centavos.Sum();
-            renglones.AddRange(conHoy.Select((p, k) => new RenglonDesgloseDto(p.Nombre, p.Detalle, centavos[k] / 100m)));
+            // Lo de menos de un centavo (la luz de un trabajo corto) no va: saldría «$0.00» (seguimiento del #311).
+            renglones.AddRange(conHoy.Select((p, k) => new RenglonDesgloseDto(p.Nombre, p.Detalle, centavos[k] / 100m)).Where(r => r.Pesos != 0));
         }
         static string In2(double v, double cal) =>
             v <= 0 ? "" : $"{v:0.##} in²" + (Math.Abs(cal - 1) >= 0.005 ? $" · calibración ×{cal:0.00}" : "");
