@@ -584,6 +584,9 @@ servicio, todo es rápido: la lista de 150 sale en unos 15 ms y «no vendida» e
   dos veces, en la imagen y en `data-foto`. Ahora lleva una JPEG de 120 px (unos KB); la completa sigue para el vistazo (Ctrl+Espacio)
   y para verla en grande con el mouse, que caja.js pide a la venta (`FotoGrande`) solo entonces.
 - **«No vendida» quita la tarjeta al momento**, sin volver a leer toda la lista. Si cambió algo más, la vigilancia de cada 5 s lo trae.
+  El cursor pasa a la tarjeta de al lado (la siguiente; si era la última, la de antes; si ya no hay, la barra para buscar o «Cotizar»), y
+  una lectura que salió antes no la vuelve a traer. Si la caja principal no la acepta, se queda y lo dice.
+- **Si la miniatura no se puede achicar** (una imagen dañada, sin memoria), la tarjeta lleva la que llegó: nunca tumba F2 ni la venta.
 - **Por medir en la tienda:** cuánto tarda ahora en la PC de la caja (con Windows y WebView2). Aquí F2 abre en 20–50 ms con 150.
 
 ### El nombre de las impresiones en eleventa (2026-12-02)

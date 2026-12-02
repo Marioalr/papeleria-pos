@@ -13,12 +13,13 @@ public class LineaDeImpresionesTests
     [Fact]
     public void Dice_cuales_son_con_los_numeros_seguidos_juntos()
     {
-        Assert.Equal("Impresiones", LineaDeImpresiones.Descripcion([], ["CAJA2"], conReferencias: false));
-        Assert.Equal("Impresión #1234", LineaDeImpresiones.Descripcion([1234], [], conReferencias: false));
-        Assert.Equal("Impresiones #1234, #1235 y 1 de CAJA2", LineaDeImpresiones.Descripcion([1235, 1234], ["CAJA2"], conReferencias: true));
+        Assert.Equal("Impresiones", LineaDeImpresiones.Descripcion([], ["CAJA2"]));
+        Assert.Equal("Impresión #1234", LineaDeImpresiones.Descripcion([1234], []));
+        Assert.Equal("Impresiones #1234, #1235 y 1 de CAJA2", LineaDeImpresiones.Descripcion([1235, 1234], ["CAJA2"]));
         Assert.Equal("Impresiones #1234–#1240, #1250",
-            LineaDeImpresiones.Descripcion([.. Enumerable.Range(1234, 7).Select(n => (long)n), 1250], [], conReferencias: false));
-        Assert.Equal("Impresiones de CAJA2 (2)", LineaDeImpresiones.Descripcion([], ["CAJA2", "CAJA2"], conReferencias: true));
+            LineaDeImpresiones.Descripcion([.. Enumerable.Range(1234, 7).Select(n => (long)n), 1250], []));
+        // Sin números de Control Print no dice las PCs, tampoco en el piloto (2026-12-02: en eleventa salía un renglón largo).
+        Assert.Equal("Impresiones", LineaDeImpresiones.Descripcion([], ["CAJA2", "CAJA2"]));
     }
 
     [Fact]
@@ -27,7 +28,7 @@ public class LineaDeImpresionesTests
         // Cuarenta sueltos (de dos en dos) y uno de la caja 2: no caben.
         var numeros = Enumerable.Range(0, 40).Select(i => 2000L + i * 2).ToList();
 
-        var texto = LineaDeImpresiones.Descripcion(numeros, ["CAJA2"], conReferencias: true);
+        var texto = LineaDeImpresiones.Descripcion(numeros, ["CAJA2"]);
 
         Assert.True(texto.Length <= LineaDeImpresiones.Largo, texto);
         Assert.StartsWith("Impresiones #2000, #2002, ", texto);
@@ -40,9 +41,9 @@ public class LineaDeImpresionesTests
     [Fact]
     public void Las_copias_del_panel_van_en_su_propia_linea()
     {
-        Assert.Equal("Copias", LineaDeImpresiones.Descripcion([], ["CAJA2"], conReferencias: false, copias: true));
-        Assert.Equal("Copias #1240", LineaDeImpresiones.Descripcion([1240], [], conReferencias: false, copias: true));
-        Assert.Equal("Copias de CAJA2", LineaDeImpresiones.Descripcion([], ["CAJA2"], conReferencias: true, copias: true));
+        Assert.Equal("Copias", LineaDeImpresiones.Descripcion([], ["CAJA2"], copias: true));
+        Assert.Equal("Copias #1240", LineaDeImpresiones.Descripcion([1240], [], copias: true));
+        Assert.Equal("Copias #1240 y 1 de CAJA2", LineaDeImpresiones.Descripcion([1240], ["CAJA2"], copias: true));
 
         var venta = new Venta { TurnoId = Guid.NewGuid(), Serie = "A" };
         venta.FijarImpresiones(1500, 300);

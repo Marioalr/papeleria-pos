@@ -16,6 +16,8 @@ public static class MiniaturaChica
     /// <summary>Un <c>data:</c> JPEG de a lo más <see cref="Lado"/> px por lado; la misma si no se puede leer (o ya es chica).</summary>
     public static string De(string dataUri)
     {
+        if (string.IsNullOrEmpty(dataUri))
+            return dataUri;
         var coma = dataUri.IndexOf(',', StringComparison.Ordinal);
         if (!dataUri.StartsWith("data:", StringComparison.Ordinal) || coma < 0 || !dataUri.AsSpan(0, coma).EndsWith(";base64", StringComparison.Ordinal))
             return dataUri;
@@ -34,10 +36,12 @@ public static class MiniaturaChica
                 lienzo.DrawImage(imagen, new SKRect(0, 0, info.Width, info.Height), new SKSamplingOptions(SKCubicResampler.Mitchell));
             }
             using var jpeg = chica.Encode(SKEncodedImageFormat.Jpeg, 80);
-            return "data:image/jpeg;base64," + Convert.ToBase64String(jpeg.AsSpan());
+            return jpeg is null || jpeg.Size == 0 ? dataUri : "data:image/jpeg;base64," + Convert.ToBase64String(jpeg.AsSpan());
         }
-        catch (Exception ex) when (ex is FormatException or ArgumentException)
+        catch (Exception)
         {
+            // Se llama al pintar F2 (y la venta): nada de la miniatura la puede tumbar (revisión de #306: una imagen que no se lee, sin
+            // memoria, la librería nativa que no carga). Se queda la que llegó.
             return dataUri;
         }
     }

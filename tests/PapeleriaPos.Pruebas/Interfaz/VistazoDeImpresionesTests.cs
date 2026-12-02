@@ -77,9 +77,10 @@ public sealed class VistazoDeImpresionesTests(ServicioConVariasImpresoras servic
         Assert.StartsWith("data:image/jpeg;base64,", src, StringComparison.Ordinal);
         using (var chica = SkiaSharp.SKBitmap.Decode(Convert.FromBase64String(src[(src.IndexOf(',') + 1)..])))
             Assert.Equal(120, Math.Max(chica.Width, chica.Height));
-        // Antes la tarjeta llevaba la completa dos veces (src y data-foto): con esta, que es casi puro detalle, ya es menos de la décima parte.
-        var completa = Convert.ToBase64String(png).Length * 2;
-        Assert.True(src.Length * 10 < completa, $"La chica pesa {src.Length} y antes iban {completa}.");
+        // Antes la tarjeta llevaba la completa dos veces (src y data-foto); ahora la chica, que pesa menos que una (cuánto menos depende de
+        // cómo comprima el PNG; lo que se fija es su tamaño, 120 px, arriba).
+        var completa = Convert.ToBase64String(png).Length;
+        Assert.True(src.Length < completa, $"La chica pesa {src.Length} y la completa {completa}.");
         Assert.Equal("pedir", mini.Atributos["data-foto"]);
         // La completa sigue a la mano: la que da FotoGrande al mouse, y la del vistazo.
         Assert.Equal($"data:image/png;base64,{Convert.ToBase64String(png)}", cliente.MiniaturaImpresionGuardada(trabajo.Id));
