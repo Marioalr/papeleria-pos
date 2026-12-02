@@ -6,6 +6,7 @@ using PapeleriaPos.Datos.Central;
 using PapeleriaPos.Nucleo;
 using PapeleriaPos.Nucleo.Avisos;
 using PapeleriaPos.Nucleo.Central;
+using PapeleriaPos.Nucleo.Control;
 
 namespace PapeleriaPos.Servicio.Central;
 
@@ -93,6 +94,26 @@ public sealed class SubidaAlCentral(
     /// <summary>Cuando el archivo del enlace está pero no sirve (de otra PC, dañado).</summary>
     public const string EnlaceDanado = "El enlace con el central de esta PC no sirve (¿se copió de otra PC?): hay que enlazarla otra vez, con un código nuevo del central (central-codigo --reenlazar).";
 
+    /// <summary>Cuando la tienda tuvo que empezar sola demasiadas épocas en un día (<see cref="EpocasPropiasPorDia"/>).</summary>
+    public const string MuchasEpocas = "La tienda tuvo que volver a subir todo al central varias veces hoy: algo no cuadra entre la tienda y el central. "
+        + "Avísale a quien lleva el sistema; mientras, lo de la tienda se guarda aquí y no se pierde.";
+
+    /// <summary>
+    /// Cuántas épocas puede empezar la tienda por su cuenta en un día (una copia vieja de la base, un central restaurado, una época que el
+    /// central ya apartó): con una más se detiene, y así un central que contesta mal no la pone a marcar todo una y otra vez en la base de
+    /// la caja. Se cuenta en memoria: reiniciar el servicio empieza de cero.
+    /// </summary>
+    public const int EpocasPropiasPorDia = 3;
+
+    /// <summary>Lo menos entre dos épocas que empieza la tienda por su cuenta: lo mismo que pide el central (<see cref="ReceptorDeLotes.EntreEpocas"/>).</summary>
+    public static readonly TimeSpan EntreEpocasPropias = ReceptorDeLotes.EntreEpocas;
+
+    /// <summary>
+    /// Con tantas vueltas seguidas que fallan igual (el archivo del enlace o el de lo confirmado que no se abren, algo que truena), el aviso
+    /// en la caja; si es al armar un lote, se detiene. Con las pausas que crecen, son unos 25 minutos.
+    /// </summary>
+    public const int FallasParaAvisar = 10;
+
     private static readonly TimeSpan PausaMinima = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan PausaMaxima = TimeSpan.FromMinutes(5);
     private static readonly TimeSpan EsperaMaxima = TimeSpan.FromHours(1);
@@ -101,6 +122,23 @@ public sealed class SubidaAlCentral(
     private TimeSpan _pausa = PausaMinima;
     /// <summary>Si ya se anotó en la base que hay algo por subir (<see cref="LotesDeLaTienda.PendienteDesde"/>): para no escribir en cada vuelta.</summary>
     private bool? _pendienteAnotado;
+    /// <summary>Cuándo empezó la tienda por su cuenta cada época de las últimas 24 horas (<see cref="EpocasPropiasPorDia"/>).</summary>
+    private readonly List<DateTime> _epocasPropias = [];
+    /// <summary>Las vueltas seguidas que fallaron con el mismo tipo de error, y si ya se avisó.</summary>
+    private string? _tipoDeFalla;
+    private int _fallas;
+    private bool _avisoDeFalla;
+    /// <summary>Las veces seguidas que no se pudo armar un lote por algo que no es <see cref="LoteQueNoSeArma"/>.</summary>
+    private int _fallasAlArmar;
+    /// <summary>Las veces seguidas que no se pudo escribir <see cref="ConfirmadoFueraDeLaBase"/>, y si ya se avisó.</summary>
+    private int _fallasAlAnotarFuera;
+    private bool _avisoDeFuera;
+    /// <summary>Si hay aviso de «subiendo todo otra vez» (nulo: no se sabe, al arrancar).</summary>
+    private bool? _avisoDeEpoca;
+    /// <summary>Si en esta vuelta ya se revisó lo de «un día sin subir».</summary>
+    private bool _calladaRevisada;
+    /// <summary>Si ya se vio en esta corrida que la base tiene <see cref="LotesDeLaTienda.FueraEscrito"/>.</summary>
+    private bool _fueraEscritoVisto;
     private volatile EstadoDeLaSubida _estado = new(ComoVaLaSubida.SinEnlace, null, DateTime.UtcNow, null);
 
     /// <summary>Cómo va, para la tarjeta.</summary>
@@ -172,19 +210,94 @@ public sealed class SubidaAlCentral(
         }
     }
 
-    /// <summary>Una vuelta: hace lo que toca y devuelve cuánto esperar para la siguiente (cero: seguir ya).</summary>
+    /// <summary>
+    /// Una vuelta: hace lo que toca y devuelve cuánto esperar para la siguiente (cero: seguir ya). Si algo truena, nunca se queda callada:
+    /// revisa lo de «un día sin subir» y, con <see cref="FallasParaAvisar"/> vueltas seguidas que fallan igual, avisa en la caja.
+    /// </summary>
     internal async Task<TimeSpan> VueltaAsync(CancellationToken ct)
     {
-        EnlaceGuardado? enlazada;
+        _calladaRevisada = false;
+        TimeSpan espera;
         try
         {
-            enlazada = enlace.Leer();
+            espera = await HacerLaVueltaAsync(ct);
         }
-        catch (EnlaceQueNoSeLeyo)
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
-            // Pasajero: no es «sin enlace» (eso apagaría la bandeja). Se vuelve a intentar.
-            return SinConexion("El enlace con el central de esta PC no se pudo abrir ahora: se reintenta solo.");
+            throw;
         }
+        catch (Exception ex)
+        {
+            return await TrasFallarAsync(ex, ct);
+        }
+        (_tipoDeFalla, _fallas) = (null, 0);
+        if (_avisoDeFalla)
+        {
+            await using var alcance = alcances.CreateAsyncScope();
+            await QuitarAvisoAsync(alcance.ServiceProvider.GetRequiredService<PosDbContext>(), "falla", ct);
+            _avisoDeFalla = false;
+        }
+        return espera;
+    }
+
+    /// <summary>
+    /// Una vuelta que falló: se reintenta solo, con pausas que crecen. Antes, lo que haría una vuelta normal para no quedarse callada:
+    /// anota desde cuándo hay algo por subir, revisa lo de «un día sin subir» y, si ya van <see cref="FallasParaAvisar"/> seguidas del mismo
+    /// tipo, avisa en la caja (el archivo del enlace o el de lo confirmado que no se abren, o algo que truena siempre igual).
+    /// </summary>
+    private async Task<TimeSpan> TrasFallarAsync(Exception ex, CancellationToken ct)
+    {
+        var tipo = ex.GetType().FullName;
+        _fallas = tipo == _tipoDeFalla ? _fallas + 1 : 1;
+        _tipoDeFalla = tipo;
+        var (motivo, paraElDueno) = ex switch
+        {
+            // Pasajero: no es «sin enlace» (eso apagaría la bandeja).
+            EnlaceQueNoSeLeyo => ("El enlace con el central de esta PC no se pudo abrir ahora: se reintenta solo.",
+                $"El archivo del enlace con el central ({EnlaceConElCentral.NombreDelArchivo}, junto a la base) no se puede abrir (¿un permiso, el antivirus?): "
+                + "mientras, no se sube nada. Lo de la tienda se guarda aquí y no se pierde; avísale a quien lleva el sistema."),
+            ConfirmadoQueNoSeLeyo => ("Lo que el central ya confirmó no se pudo leer ahora: se reintenta solo.",
+                $"El archivo {ConfirmadoFueraDeLaBase.NombreDelArchivo} (junto a la base) no se puede abrir (¿un permiso, el antivirus?): mientras, no se "
+                + "sube nada. Lo de la tienda se guarda aquí y no se pierde; avísale a quien lleva el sistema."),
+            _ => ("Algo falló al armar o mandar el lote; se reintenta solo.",
+                "Algo en esta PC impide subir al central y se reintenta solo sin lograrlo. Lo de la tienda se guarda aquí y no se pierde; avísale a "
+                + "quien lleva el sistema."),
+        };
+        if (ex is EnlaceQueNoSeLeyo or ConfirmadoQueNoSeLeyo)
+            log.LogWarning("Subida al central: {Motivo} ({Veces} seguidas)", motivo, _fallas);
+        else
+            log.LogError(ex, "Subida al central: algo falló al armar o mandar un lote; se reintenta ({Veces} seguidas).", _fallas);
+        try
+        {
+            await using var alcance = alcances.CreateAsyncScope();
+            var db = alcance.ServiceProvider.GetRequiredService<PosDbContext>();
+            var (enlazada, ilegible) = enlace.LeerSinFallar();
+            if (enlazada is not null || ilegible)
+            {
+                if (await LotesDeLaTienda.HayQueSubirAsync(db, ct))
+                    await AnotarPendienteAsync(db, true, ct);
+                if (!_calladaRevisada)
+                    await RevisarSiEstaCalladaAsync(db, enlazada, ct);
+                if (_fallas >= FallasParaAvisar && !_avisoDeFalla
+                    && (await IdentidadDeLaInstalacion.SucursalAsync(db, ct) ?? enlazada?.Sucursal) is { } sucursal)
+                {
+                    log.LogWarning("Subida al central: {Veces} vueltas seguidas fallan igual ({Tipo}): se avisa en la caja.", _fallas, tipo);
+                    await AvisarAsync(db, sucursal, "falla", "La tienda no puede subir al central", paraElDueno, ct);
+                    _avisoDeFalla = true;
+                }
+            }
+        }
+        catch (Exception otra) when (otra is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            log.LogWarning(otra, "Subida al central: después de fallar, tampoco se pudo revisar si avisar.");
+        }
+        return SinConexion(motivo);
+    }
+
+    private async Task<TimeSpan> HacerLaVueltaAsync(CancellationToken ct)
+    {
+        // Si el archivo está pero no se abre, lanza EnlaceQueNoSeLeyo: lo atiende TrasFallarAsync.
+        var enlazada = enlace.Leer();
         await using var alcance = alcances.CreateAsyncScope();
         var db = alcance.ServiceProvider.GetRequiredService<PosDbContext>();
         if (enlazada is null)
@@ -207,26 +320,29 @@ public sealed class SubidaAlCentral(
         if (await IdentidadDeLaInstalacion.SucursalAsync(db, ct) is { } sucursal && sucursal != enlazada.Sucursal)
             return await DetenerAsync(db, enlazada, "Esta base es de otra sucursal que la del enlace: hay que enlazarla otra vez desde esta base.",
                 $"la base es de la sucursal {sucursal} y el enlace, de {enlazada.Sucursal}", ct);
+        // Lo común: nada nuevo. Una consulta barata, sin abrir una lectura para armar. Si hay algo, se anota desde cuándo ya (lo de «un día
+        // sin subir» cuenta desde ahí, aunque lo que sigue falle).
+        var hay = que == BandejaDelCentral.QueSeEnvia.LoMarcado && await LotesDeLaTienda.HayQueSubirAsync(db, ct);
+        if (hay)
+            await AnotarPendienteAsync(db, true, ct);
         // Antes de mandar nada: si alguien puso encima una copia vieja de la base sin cambiar de época, sus cambios nuevos tomarían números
         // que el central ya tiene, y con su respuesta se borrarían marcas que nunca subieron. Lo de fuera de la base no regresa con la copia.
-        if (que == BandejaDelCentral.QueSeEnvia.LoMarcado && await RegresoAsync(db, ct) is { } regreso)
-        {
-            log.LogWarning("Subida al central: la base regresó en el tiempo ({Regreso}; ¿una copia vieja puesta a mano?). No se borra nada y se sube "
-                + "todo con época nueva.", regreso);
-            return await SubirTodoOtraVezAsync(db, ct);
-        }
+        if (que == BandejaDelCentral.QueSeEnvia.LoMarcado && await RegresoAsync(db, enlazada, ct) is { } regreso)
+            return await SubirTodoOtraVezAsync(db, enlazada, $"la base regresó en el tiempo ({regreso}; ¿una copia vieja puesta a mano?)", ct);
         if (que == BandejaDelCentral.QueSeEnvia.SubirTodo)
         {
             log.LogWarning("Subida al central: se empieza una subida completa, con época nueva. El central aparta la réplica de antes. {PorQue}", porQue);
             await AnotarPendienteAsync(db, true, ct);
+            var anterior = await IdentidadDeLaInstalacion.EpocaAsync(db, ct);
             var (epoca, hasta) = await BandejaDelCentral.EmpezarSubidaCompletaAsync(db, ct);
             log.LogInformation("Subida al central: la subida completa de la época {Epoca} marcó hasta el cambio {Hasta}.", epoca, hasta);
+            // La época nueva, también fuera de la base: la de antes pasa a las que ya pasaron, y una copia vieja con ella se reconoce desde ya.
+            await AnotarFueraAsync(db, enlazada, epoca, 0, ct, anterior);
             return Poner(ComoVaLaSubida.Subiendo, null, TimeSpan.Zero);
         }
-
-        // Lo común: nada nuevo. Una consulta barata, sin abrir una lectura para armar.
-        if (!await LotesDeLaTienda.HayQueSubirAsync(db, ct))
+        if (!hay)
             return await AlDiaAsync(db, ct);
+
         LoteDeSubida? armado;
         try
         {
@@ -236,9 +352,18 @@ public sealed class SubidaAlCentral(
         {
             return await DetenerAsync(db, enlazada, NoSeArma, $"un lote no se pudo armar: {ex.Message}", ct);
         }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // Algo que no se esperaba al armar: se reintenta, pero si sigue igual no se queda dando vueltas.
+            if (++_fallasAlArmar < FallasParaAvisar)
+                throw;
+            _fallasAlArmar = 0;
+            return await DetenerAsync(db, enlazada, NoSeArma,
+                $"un lote no se pudo armar {FallasParaAvisar} veces seguidas ({ex.GetType().Name}: {ex.Message})", ct);
+        }
+        _fallasAlArmar = 0;
         if (armado is not { } lote)
             return await AlDiaAsync(db, ct);
-        await AnotarPendienteAsync(db, true, ct);
         try
         {
             AplicadorDeLotes.Revisar(lote);
@@ -271,28 +396,128 @@ public sealed class SubidaAlCentral(
             return await AtenderAsync(db, enlazada, lote, respuesta, ct);
     }
 
-    /// <summary>Olvida la subida completa (la siguiente vuelta empieza otra, con época nueva) y sigue ya; la tarjeta dice «subiendo».</summary>
-    private async Task<TimeSpan> SubirTodoOtraVezAsync(PosDbContext db, CancellationToken ct)
+    /// <summary>
+    /// La tienda empieza por su cuenta una época nueva (<paramref name="porQue"/>, para el registro y la bitácora): olvida la subida completa
+    /// (la siguiente vuelta empieza otra) y sigue ya; la tarjeta dice «subiendo», queda un renglón en la bitácora y un aviso en la caja hasta
+    /// que termine. Nunca dos a menos de <see cref="EntreEpocasPropias"/>, y con más de <see cref="EpocasPropiasPorDia"/> en un día se detiene.
+    /// </summary>
+    private async Task<TimeSpan> SubirTodoOtraVezAsync(PosDbContext db, EnlaceGuardado enlazada, string porQue, CancellationToken ct)
     {
+        var ahora = reloj.GetUtcNow().UtcDateTime;
+        _epocasPropias.RemoveAll(t => ahora - t >= TimeSpan.FromDays(1));
+        if (_epocasPropias.Count >= EpocasPropiasPorDia)
+            return await DetenerAsync(db, enlazada, MuchasEpocas,
+                $"la tienda ya empezó {_epocasPropias.Count} épocas por su cuenta en un día, y ahora {porQue}", ct);
+        if (_epocasPropias.Count > 0 && ahora - _epocasPropias[^1] is var paso && paso < EntreEpocasPropias)
+        {
+            log.LogWarning("Subida al central: {PorQue}. Hace menos de {Minutos:0} minutos que se subió todo otra vez: se espera.", porQue,
+                EntreEpocasPropias.TotalMinutes);
+            return Poner(ComoVaLaSubida.Esperando, "La tienda vuelve a subir todo en unos minutos.", EntreEpocasPropias - paso);
+        }
+        _epocasPropias.Add(ahora);
+        log.LogWarning("Subida al central: {PorQue}. No se borra nada y se sube todo con época nueva.", porQue);
         await BandejaDelCentral.VolverASubirTodoAsync(db, ct);
+        if (enlace.LeerSinFallar().Enlace == enlazada)
+        {
+            var sucursal = await IdentidadDeLaInstalacion.SucursalAsync(db, ct) ?? enlazada.Sucursal;
+            new ServicioControl(db).Registrar(sucursal, null, null, AccionControlada.ConfigurarTienda,
+                $"Central: la tienda sube todo otra vez, con época nueva: {porQue}.");
+            await AvisarAsync(db, sucursal, "epoca", "La tienda está subiendo todo otra vez al central",
+                "Lo de esta PC no cuadraba con lo que ya tenía el central (¿se puso encima una copia vieja de la base, o se restauró el central?). "
+                + "No se perdió nada: la tienda vuelve a mandar todo y el central guarda aparte lo que tenía. El aviso se quita solo al terminar.", ct);
+            _avisoDeEpoca = true;
+        }
         return Poner(ComoVaLaSubida.Subiendo, null, TimeSpan.Zero);
     }
 
-    /// <summary>Si la base regresó en el tiempo sin cambiar de época, por qué; nada si no.</summary>
-    private async Task<string?> RegresoAsync(PosDbContext db, CancellationToken ct)
+    /// <summary>
+    /// Si la base regresó en el tiempo sin cambiar de época, por qué; nada si no. Compara con lo confirmado fuera de la base
+    /// (<see cref="ConfirmadoFueraDeLaBase"/>), y nunca sigue a ciegas: si ese archivo falta o no se entiende y la base ya lo había escrito
+    /// (<see cref="LotesDeLaTienda.FueraEscrito"/>), alguien lo quitó y cuenta como regreso; si no se puede abrir, lanza y no se manda nada.
+    /// Sin la marca, es la primera vez con esta versión y se crea desde la base. Si el archivo se quedó atrás (se cortó entre la base y él),
+    /// se pone al día.
+    /// </summary>
+    private async Task<string?> RegresoAsync(PosDbContext db, EnlaceGuardado enlazada, CancellationToken ct)
     {
         if (await IdentidadDeLaInstalacion.EpocaAsync(db, ct) is not { } epoca)
             return null;
-        if (fuera.Regreso(epoca, await LotesDeLaTienda.ConfirmadoAsync(db, epoca, ct)) is { } porQue)
+        var confirmado = await LotesDeLaTienda.ConfirmadoAsync(db, epoca, ct);
+        if (fuera.Leer() is not { } leido)
+        {
+            if (await LotesDeLaTienda.FueraEscritoAsync(db, ct))
+                return $"falta {ConfirmadoFueraDeLaBase.NombreDelArchivo} (o no se entiende) y esta base ya lo había escrito";
+            await AnotarFueraAsync(db, enlazada, epoca, confirmado, ct);
+        }
+        else if (fuera.Regreso(epoca, confirmado) is { } porQue)
             return porQue;
+        else if (leido.Epoca != epoca || confirmado > leido.Hasta)
+            await AnotarFueraAsync(db, enlazada, epoca, confirmado, ct);
+        else if (!_fueraEscritoVisto)
+        {
+            // Se cortó entre escribir el archivo y anotar la marca: se anota ahora.
+            if (!await LotesDeLaTienda.FueraEscritoAsync(db, ct))
+                await LotesDeLaTienda.AnotarFueraEscritoAsync(db, ct);
+            _fueraEscritoVisto = true;
+        }
         return await LotesDeLaTienda.RegresoAsync(db, ct) ? "lo confirmado pasa del último cambio que la base ha marcado" : null;
+    }
+
+    /// <summary>
+    /// Anota lo confirmado fuera de la base y, después, la marca de que la base ya lo escribió. Si no se puede escribir, lo dice en el
+    /// registro y sigue (lo de la base ya quedó; el archivo se pone al día en la siguiente revisión); con <see cref="FallasParaAvisar"/>
+    /// seguidas, avisa en la caja.
+    /// </summary>
+    private async Task AnotarFueraAsync(PosDbContext db, EnlaceGuardado enlazada, Guid epoca, long hasta, CancellationToken ct, Guid? anterior = null)
+    {
+        try
+        {
+            fuera.Anotar(epoca, hasta, anterior);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _fallasAlAnotarFuera++;
+            log.LogWarning("Subida al central: no se pudo escribir lo confirmado fuera de la base ({Tipo}, {Veces} seguidas). La subida sigue, sin la "
+                + "protección contra una copia vieja de la base puesta a mano.", ex.GetType().Name, _fallasAlAnotarFuera);
+            if (_fallasAlAnotarFuera >= FallasParaAvisar && !_avisoDeFuera)
+            {
+                await AvisarAsync(db, enlazada, "confirmado", "La tienda sube al central, pero con un problema en esta PC",
+                    $"No se puede escribir {ConfirmadoFueraDeLaBase.NombreDelArchivo} junto a la base (¿un permiso, el antivirus, el disco?). Lo de la "
+                    + "tienda sube y no se pierde, pero sin la protección contra una copia vieja de la base puesta a mano. Avísale a quien lleva el sistema.", ct);
+                _avisoDeFuera = true;
+            }
+            return;
+        }
+        _fallasAlAnotarFuera = 0;
+        if (_avisoDeFuera)
+        {
+            await QuitarAvisoAsync(db, "confirmado", ct);
+            _avisoDeFuera = false;
+        }
+        if (!await LotesDeLaTienda.FueraEscritoAsync(db, ct))
+            await LotesDeLaTienda.AnotarFueraEscritoAsync(db, ct);
+        _fueraEscritoVisto = true;
     }
 
     private async Task<TimeSpan> AlDiaAsync(PosDbContext db, CancellationToken ct)
     {
         await AnotarPendienteAsync(db, false, ct);
         _pausa = PausaMinima;
+        // Al día: si se estaba subiendo todo otra vez, ya terminó.
+        if (_avisoDeEpoca != false)
+        {
+            await QuitarAvisoAsync(db, "epoca", ct);
+            _avisoDeEpoca = false;
+        }
         return Poner(ComoVaLaSubida.AlDia, null, CadaCuanto);
+    }
+
+    /// <summary>Quita un aviso de la subida (<see cref="Avisos"/> más <paramref name="clave"/>) de la sucursal de esta base, si lo hay.</summary>
+    private async Task QuitarAvisoAsync(PosDbContext db, string clave, CancellationToken ct)
+    {
+        if ((await IdentidadDeLaInstalacion.SucursalAsync(db, ct) ?? enlace.LeerSinFallar().Enlace?.Sucursal) is not { } sucursal)
+            return;
+        if (await new RegistroAvisos(db).QuitarAsync(sucursal, ModulosDeAvisos.Central.Clave, Avisos + clave, ct: ct) > 0)
+            await db.SaveChangesAsync(ct);
     }
 
     /// <summary>Anota (o quita) en la base desde cuándo hay algo por subir, solo cuando cambia: no escribe en cada vuelta.</summary>
@@ -322,47 +547,47 @@ public sealed class SubidaAlCentral(
         if (contesto is null)
             return SinConexion($"El central contestó {codigo} sin una respuesta que se entienda: se reintenta solo.");
 
-        var (resultado, hasta, motivoDelCentral) = contesto.Value;
+        var (resultado, hasta, motivoDelCentral, codigoDelCentral) = contesto.Value;
         switch (resultado)
         {
-            case ResultadoDelLote.Aceptado or ResultadoDelLote.Repetido or ResultadoDelLote.Hueco when resultado != ResultadoDelLote.Hueco
-                || hasta >= lote.Desde:
-                // Aceptado o repetido con menos de lo que se mandó no es del contrato: no se borra nada por eso.
-                if (resultado != ResultadoDelLote.Hueco && hasta < lote.Hasta)
-                    return SinConexion($"El central contestó {codigo} con menos de lo que se le mandó: se reintenta solo.");
+            case ResultadoDelLote.Aceptado or ResultadoDelLote.Repetido:
+                // Aceptado o repetido con menos de lo que se mandó, o aceptado con más, no es del contrato: no se borra nada por eso.
+                if (hasta < lote.Hasta || resultado == ResultadoDelLote.Aceptado && hasta > lote.Hasta)
+                    return SinConexion($"El central contestó {codigo} con un «hasta» que no cuadra con lo que se le mandó: se reintenta solo.");
                 switch (await LotesDeLaTienda.AlConfirmarAsync(db, lote.Epoca, hasta, ct))
                 {
                     case LotesDeLaTienda.RegresoEnElTiempo:
-                        log.LogWarning("Subida al central: el central va en el cambio {Hasta}, más de lo que esta base ha marcado (¿una copia vieja puesta "
-                            + "a mano?). No se borra nada y se sube todo con época nueva.", hasta);
-                        return await SubirTodoOtraVezAsync(db, ct);
+                        return await SubirTodoOtraVezAsync(db, enlazada,
+                            $"el central va en el cambio {hasta}, más de lo que esta base ha marcado (¿una copia vieja puesta a mano?)", ct);
                     case LotesDeLaTienda.OtraEpoca:
                         return TimeSpan.Zero;
                 }
-                // También fuera de la base (después de anotarlo en ella): una copia vieja puesta encima no regresa con esto.
-                fuera.Anotar(lote.Epoca, await LotesDeLaTienda.ConfirmadoAsync(db, lote.Epoca, ct));
+                // También fuera de la base (después de anotarlo en ella): una copia vieja puesta encima no regresa con esto. Si no se puede
+                // escribir, la subida sigue (AnotarFueraAsync lo dice y, si sigue así, avisa).
+                await AnotarFueraAsync(db, enlazada, lote.Epoca, await LotesDeLaTienda.ConfirmadoAsync(db, lote.Epoca, ct), ct);
                 _pausa = PausaMinima;
-                if (resultado != ResultadoDelLote.Hueco)
-                {
-                    var ahora = reloj.GetUtcNow().UtcDateTime;
-                    await LotesDeLaTienda.AnotarSubidaAsync(db, ahora, ct);
-                    if (await new RegistroAvisos(db).QuitarAsync(await IdentidadDeLaInstalacion.SucursalAsync(db, ct) ?? enlazada.Sucursal,
-                            ModulosDeAvisos.Central.Clave, Avisos, ct: ct) > 0)
-                        await db.SaveChangesAsync(ct);
-                    _estado = new EstadoDeLaSubida(ComoVaLaSubida.Subiendo, null, _estado.DesdeUtc, ahora);
-                }
+                var ahora = reloj.GetUtcNow().UtcDateTime;
+                await LotesDeLaTienda.AnotarSubidaAsync(db, ahora, ct);
+                // Los avisos de la subida se van con la primera aceptada; menos el de «subiendo todo otra vez» (hasta que termine) y el de
+                // lo confirmado fuera de la base mientras no se pueda escribir.
+                string[] seQuedan = _avisoDeFuera ? [Avisos + "epoca", Avisos + "confirmado"] : [Avisos + "epoca"];
+                if (await new RegistroAvisos(db).QuitarAsync(await IdentidadDeLaInstalacion.SucursalAsync(db, ct) ?? enlazada.Sucursal,
+                        ModulosDeAvisos.Central.Clave, Avisos, seQuedan, ct) > 0)
+                    await db.SaveChangesAsync(ct);
+                _estado = new EstadoDeLaSubida(ComoVaLaSubida.Subiendo, null, _estado.DesdeUtc, ahora);
                 return TimeSpan.Zero;
+            case ResultadoDelLote.Hueco when hasta >= lote.Desde:
+                // El central contesta «hueco» solo cuando le falta algo antes de este lote: uno que no le falta no es del contrato.
+                return SinConexion($"El central contestó {codigo} con un hueco que no cuadra con lo que se le mandó: se reintenta solo.");
             case ResultadoDelLote.Hueco:
-                log.LogWarning("Subida al central: el central va en el cambio {Hasta} y esta base ya le había confirmado hasta {Desde}: "
-                    + "perdió algo que la tienda ya no tiene (¿se restauró el central?). Se sube todo otra vez, con época nueva.", hasta, lote.Desde);
-                return await SubirTodoOtraVezAsync(db, ct);
+                return await SubirTodoOtraVezAsync(db, enlazada, $"el central va en el cambio {hasta} y esta base ya le había confirmado hasta "
+                    + $"{lote.Desde}: perdió algo que la tienda ya no tiene (¿se restauró el central?)", ct);
             case ResultadoDelLote.Cuarentena:
                 return Poner(ComoVaLaSubida.Esperando, motivoDelCentral ?? "El central espera a actualizarse.", EnCuarentena);
-            case ResultadoDelLote.Rechazado when motivoDelCentral == ReceptorDeLotes.DeUnaEpocaApartada:
+            case ResultadoDelLote.Rechazado when codigoDelCentral == ContratoDeSubida.CodigoEpocaApartada:
                 // La base regresó a una época que el central ya apartó (una copia vieja puesta encima): no hay nada que reintentar en ella.
-                log.LogWarning("Subida al central: el central ya apartó la época {Epoca} de esta base (¿una copia vieja puesta a mano?). Se sube todo "
-                    + "con época nueva.", lote.Epoca);
-                return await SubirTodoOtraVezAsync(db, ct);
+                return await SubirTodoOtraVezAsync(db, enlazada,
+                    $"el central ya apartó la época {lote.Epoca} de esta base (¿una copia vieja puesta a mano?)", ct);
             default:
                 return await DetenerAsync(db, enlazada, NoAcepto, $"el central rechazó el lote ({codigo}): {motivoDelCentral}", ct);
         }
@@ -381,7 +606,7 @@ public sealed class SubidaAlCentral(
     }
 
     /// <summary>Lo que el central dice de un lote, solo si trae lo que pide el contrato (el resultado, y el <c>hasta</c> si no es «rechazado»).</summary>
-    private static async Task<(ResultadoDelLote Resultado, long Hasta, string? Motivo)?> LeerRespuestaAsync(HttpResponseMessage respuesta, CancellationToken ct)
+    private static async Task<(ResultadoDelLote Resultado, long Hasta, string? Motivo, string? Codigo)?> LeerRespuestaAsync(HttpResponseMessage respuesta, CancellationToken ct)
     {
         RespuestaLeida? leida;
         try
@@ -395,33 +620,39 @@ public sealed class SubidaAlCentral(
         if (leida is not { Resultado: { } resultado } || !Enum.IsDefined(resultado))
             return null;
         if (leida.Hasta is not { } hasta)
-            return resultado is ResultadoDelLote.Rechazado or ResultadoDelLote.Cuarentena ? (resultado, 0, leida.Motivo) : null;
-        return (resultado, hasta, leida.Motivo);
+            return resultado is ResultadoDelLote.Rechazado or ResultadoDelLote.Cuarentena ? (resultado, 0, leida.Motivo, leida.Codigo) : null;
+        return (resultado, hasta, leida.Motivo, leida.Codigo);
     }
 
     /// <summary>La respuesta del lote como llega, sin suponer nada: lo que falta queda vacío.</summary>
-    private sealed record RespuestaLeida(ResultadoDelLote? Resultado, long? Hasta, string? Motivo);
+    private sealed record RespuestaLeida(ResultadoDelLote? Resultado, long? Hasta, string? Motivo, string? Codigo);
 
     /// <summary>
     /// Con algo por subir desde hace un día sin una subida aceptada (<see cref="Callada"/>; cuenta desde lo más nuevo entre la última subida,
     /// el enlace y desde cuándo hay algo por subir, así que un día cerrado no lo dispara con la primera venta del siguiente), el aviso de
     /// que la tienda no ha subido: la venta sigue, pero va un día sin respaldo fuera. Se quita solo con la siguiente subida aceptada.
     /// </summary>
-    private async Task RevisarSiEstaCalladaAsync(PosDbContext db, EnlaceGuardado enlazada, CancellationToken ct)
+    private async Task RevisarSiEstaCalladaAsync(PosDbContext db, EnlaceGuardado? enlazada, CancellationToken ct)
     {
-        var desde = await LotesDeLaTienda.UltimaSubidaAsync(db, ct) ?? enlazada.EnlazadaUtc;
-        var ahora = reloj.GetUtcNow().UtcDateTime;
+        _calladaRevisada = true;
         // Con la bandeja apagada (Central:Bandeja en false, el modo de prueba) no se espera que suba nada.
         if (await LotesDeLaTienda.PendienteDesdeAsync(db, ct) is not { } pendiente)
             return;
+        var desde = await LotesDeLaTienda.UltimaSubidaAsync(db, ct) ?? enlazada?.EnlazadaUtc ?? pendiente;
+        var ahora = reloj.GetUtcNow().UtcDateTime;
         if (pendiente > desde)
             desde = pendiente;
         if (ahora - desde < Callada || prueba.Activo || (await BandejaDelCentral.EnLaBaseAsync(db, ct)).Count == 0
             || !await LotesDeLaTienda.HayQueSubirAsync(db, ct) && await BandejaDelCentral.SubidaCompletaAsync(db, ct) is not null)
             return;
-        await AvisarAsync(db, enlazada, "callada", $"La tienda lleva más de un día sin subir al central (desde el {HoraMexico.ALocal(desde):dd/MM HH:mm})",
-            "La venta sigue igual, pero lo de la tienda no tiene copia fuera. Revisa que haya internet y que NetBird esté conectado en la caja principal; "
-            + "si sigue igual, avísale a quien lleva el sistema.", ct);
+        var titulo = $"La tienda lleva más de un día sin subir al central (desde el {HoraMexico.ALocal(desde):dd/MM HH:mm})";
+        const string texto = "La venta sigue igual, pero lo de la tienda no tiene copia fuera. Revisa que haya internet y que NetBird esté conectado "
+            + "en la caja principal; si sigue igual, avísale a quien lleva el sistema.";
+        // Con el archivo del enlace que no se abre no se sabe cuál es: se avisa a la sucursal de la base.
+        if (enlazada is not null)
+            await AvisarAsync(db, enlazada, "callada", titulo, texto, ct);
+        else if (await IdentidadDeLaInstalacion.SucursalAsync(db, ct) is { } sucursal)
+            await AvisarAsync(db, sucursal, "callada", titulo, texto, ct);
     }
 
     /// <summary>

@@ -33,6 +33,13 @@ public static class LotesDeLaTienda
     /// </summary>
     public const string PendienteDesde = "bandeja:pendiente-desde";
 
+    /// <summary>
+    /// Que esta base ya escribió lo confirmado también fuera de ella (<c>central.confirmado</c>, en el servicio). Con la marca, si ese archivo
+    /// falta o no se entiende es que alguien lo quitó, y se sube todo con época nueva; sin ella, es la primera vez con esta versión y se crea
+    /// desde la base. Se pone después de escribir el archivo: si se corta en medio, falta la marca y el archivo está, que no hace daño.
+    /// </summary>
+    public const string FueraEscrito = "bandeja:confirmado-fuera";
+
     /// <summary>Lo que se llevaba aparte para cada valor en el tamaño de un lote (comillas, comas, el número de la columna).</summary>
     private const int BytesPorValor = 4;
 
@@ -108,13 +115,12 @@ public static class LotesDeLaTienda
     }
 
     /// <summary>
-    /// Lo que contestó el central a un lote de <paramref name="epoca"/> con su <c>hasta</c> (aceptado, repetido, o un hueco que no
-    /// baja de lo confirmado): si la época sigue siendo la de la base, borra las marcas hasta ahí y lo anota como confirmado; si era la
-    /// subida completa y llegó a su último cambio, queda su marca (<see cref="BandejaDelCentral.ConfirmadoAsync"/>). Una marca que volvió
-    /// a cambiar mientras tanto tiene un número mayor y se queda. Devuelve cuántas marcas borró; <see cref="OtraEpoca"/> si la época ya es
-    /// otra (no borra ni lo anota como confirmado), y <see cref="RegresoEnElTiempo"/> si <paramref name="hasta"/> pasa del último cambio que
-    /// esta base ha marcado (alguien puso encima una copia vieja sin cambiar de época): tampoco borra nada, y quien manda sube todo con
-    /// época nueva.
+    /// Lo que contestó el central a un lote de <paramref name="epoca"/> con su <c>hasta</c> (aceptado o repetido): si la época sigue siendo la
+    /// de la base, borra las marcas hasta ahí y lo anota como confirmado; si era la subida completa y llegó a su último cambio, queda su marca
+    /// (<see cref="BandejaDelCentral.ConfirmadoAsync"/>). Una marca que volvió a cambiar mientras tanto tiene un número mayor y se queda.
+    /// Devuelve cuántas marcas borró; <see cref="OtraEpoca"/> si la época ya es otra (no borra ni lo anota como confirmado), y
+    /// <see cref="RegresoEnElTiempo"/> si <paramref name="hasta"/> pasa del último cambio que esta base ha marcado (alguien puso encima una copia
+    /// vieja sin cambiar de época): tampoco borra nada, y quien manda sube todo con época nueva.
     /// </summary>
     public static async Task<int> AlConfirmarAsync(PosDbContext db, Guid epoca, long hasta, CancellationToken ct = default)
     {
@@ -170,6 +176,15 @@ public static class LotesDeLaTienda
         return db.Database.ExecuteSqlAsync(
             $"INSERT INTO \"Secuencias\" (\"Nombre\", \"Valor\") VALUES ({PendienteDesde}, {segundos}) ON CONFLICT (\"Nombre\") DO NOTHING", ct);
     }
+
+    /// <summary>Si esta base ya escribió lo confirmado fuera de ella (<see cref="FueraEscrito"/>).</summary>
+    public static Task<bool> FueraEscritoAsync(PosDbContext db, CancellationToken ct = default) =>
+        db.Secuencias.AnyAsync(s => s.Nombre == FueraEscrito, ct);
+
+    /// <summary>Anota que esta base ya escribió lo confirmado fuera de ella (<see cref="FueraEscrito"/>); si ya estaba, no cambia nada.</summary>
+    public static Task AnotarFueraEscritoAsync(PosDbContext db, CancellationToken ct = default) =>
+        db.Database.ExecuteSqlAsync(
+            $"INSERT INTO \"Secuencias\" (\"Nombre\", \"Valor\") VALUES ({FueraEscrito}, 1) ON CONFLICT (\"Nombre\") DO NOTHING", ct);
 
     /// <summary>Hasta dónde le confirmó el central a esta base en esa época (0 si nada: al empezar una época).</summary>
     public static async Task<long> ConfirmadoAsync(PosDbContext db, Guid epoca, CancellationToken ct = default) =>

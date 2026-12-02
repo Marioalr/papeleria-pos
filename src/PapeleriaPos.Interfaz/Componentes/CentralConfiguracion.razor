@@ -57,7 +57,7 @@ else
                 de esta tienda (guarda a lo más 5) y pide 10 minutos entre una subida completa y otra.</p>
             <div class="vn-botonera">
                 <button id="central-confirmar" class="vn-boton chico" data-esc disabled="@_ocupado" @onclick="DesenlazarAsync">Sí, desenlazar</button>
-                <button id="central-cancelar" class="vn-boton chico" data-esc @onclick="Cancelar">Cancelar</button>
+                <button id="central-cancelar" class="vn-boton chico" data-esc disabled="@_ocupado" @onclick="Cancelar">Cancelar</button>
             </div>
         </div>
     }
@@ -215,14 +215,19 @@ else
 
     private void AlTeclearConfirmacion(KeyboardEventArgs e)
     {
-        if (e.Key == "Escape")
+        // Mientras se desenlaza no se cancela: ya va en camino (y Escape no llega a la Configuración, por stopPropagation).
+        if (e.Key == "Escape" && !_ocupado)
             Cancelar();
     }
 
     private async Task DesenlazarAsync()
     {
+        if (_ocupado)
+            return;
         _ocupado = true;
         _errorDeAccion = null;
+        // El botón se deshabilita y perdería el foco (al body, donde Escape cierra la Configuración): mientras, lo tiene la confirmación.
+        _enfocar = "#central-confirmacion";
         try
         {
             _estado = await Cliente.DesenlazarCentralAsync(Caja.Id, new SolicitudDelCentral(Sesion.UsuarioId));

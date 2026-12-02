@@ -1164,6 +1164,17 @@ public sealed class ContratoDelInstaladorTests
             Assert.True(File.ReadAllBytes(archivo) is [0xEF, 0xBB, 0xBF, ..], $"{Path.GetFileName(archivo)} va sin BOM");
     }
 
+    [Fact]
+    public void Al_reinstalar_se_apartan_y_regresan_los_archivos_del_central_junto_a_la_base()
+    {
+        // El enlace y lo confirmado fuera de la base van junto a ella (no en sus respaldos): si el instalador no los aparta con la base,
+        // la caja queda sin enlace, o con la base y sin lo de fuera (y entonces sube todo con época nueva).
+        var linea = Assert.Single(ScriptSinComentarios.Split('\n'), l => l.TrimStart().StartsWith("$loQueSeAparta = @(", StringComparison.Ordinal));
+        foreach (var archivo in new[] { PapeleriaPos.Servicio.Central.EnlaceConElCentral.NombreDelArchivo,
+                     PapeleriaPos.Servicio.Central.ConfirmadoFueraDeLaBase.NombreDelArchivo })
+            Assert.Contains($"'{archivo}'", linea);
+    }
+
     /// <summary>Una PC con una impresora y un gbak, para que salgan las claves con número.</summary>
     private sealed class EquipoConUnoDeCada(string raiz) : IEquipo
     {
