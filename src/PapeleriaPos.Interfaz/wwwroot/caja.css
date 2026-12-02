@@ -2363,5 +2363,25 @@ img.vn-foto { display: block; object-fit: contain; }
 .vn-panel .imp-flecha { position: absolute; bottom: 5px; right: 5px; display: grid; place-items: center; width: 22px; height: 22px; padding: 0; color: var(--vn-tenue); background: none; border: 1px solid transparent; border-radius: 6px; cursor: pointer; }
 .vn-panel .imp-flecha:hover, .vn-panel .imp-flecha:focus-visible { color: var(--vn-tinta); background: var(--vn-hoja); border-color: var(--vn-linea); }
 .vn-panel .imp-flecha .ico { width: 13px; height: 13px; }
-.vn-panel .imp-desglose { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 4px; padding: 5px 8px; font-size: 12.5px; background: var(--vn-renglon); border-radius: 6px; }
+/* El desglose (2026-12-02, el dueño: «que la ficha de información cubra todo… se puede deslizar y luego regresar con la otra flecha»): → desliza
+   la ficha sobre toda la tarjeta, como el de Control Print; ← la regresa y la tarjeta vuelve deslizándose desde la izquierda. */
+.vn-panel .imp-tarjeta.desglosada { overflow: hidden; }
+.vn-panel .imp-tarjeta.desglosada > :not(.imp-desglose):not(.imp-flecha) { display: none; }
+.vn-panel .imp-desglose { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 4px; padding: 2px 28px 2px 2px; font-size: 12.5px; animation: imp-entra-desglose .16s ease-out; }
 .vn-panel .imp-desglose small { color: var(--vn-suave); }
+.vn-panel .imp-desglose-titulo { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; }
+.vn-panel .imp-desglose-titulo strong { overflow-wrap: anywhere; }
+.vn-panel .imp-desglose-titulo .imp-desglose-precio { margin-left: auto; font: 700 16px var(--vn-f-cifras); font-variant-numeric: tabular-nums; }
+.vn-panel .imp-por-hoja { display: flex; flex-wrap: wrap; gap: 2px 12px; padding: 4px 8px; background: var(--vn-renglon); border-radius: 6px; }
+.vn-panel .imp-costos { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 10px; row-gap: 1px; padding: 4px 8px; background: var(--vn-renglon); border-radius: 6px; }
+.vn-panel .imp-costos > span { display: contents; }
+.vn-panel .imp-costos small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vn-panel .imp-costos .monto { text-align: right; font-variant-numeric: tabular-nums; }
+.vn-panel .imp-costos .resaltado > span { font-weight: 600; }
+.vn-panel .imp-desglose .imp-desglose-aviso { color: var(--vn-error); }
+.vn-panel .imp-tarjeta.volvio > .imp-mini, .vn-panel .imp-tarjeta.volvio > .imp-cuerpo, .vn-panel .imp-tarjeta.volvio > .imp-precio { animation: imp-vuelve-tarjeta .16s ease-out; }
+@keyframes imp-entra-desglose { from { transform: translateX(40%); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes imp-vuelve-tarjeta { from { transform: translateX(-40%); opacity: 0; } to { transform: none; opacity: 1; } }
+@media (prefers-reduced-motion: reduce) {
+    .vn-panel .imp-desglose, .vn-panel .imp-tarjeta.volvio > * { animation: none; }
+}

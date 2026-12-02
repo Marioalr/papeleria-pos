@@ -1566,6 +1566,10 @@ public sealed partial class ClienteCaja(HttpClient http, ConexionCaja conexion, 
         ConRespaldoAsync(async () => await _http.GetAsync<List<ImpresionPorCobrarDto>>(
             $"api/sucursales/{sucursalId}/impresiones/por-cobrar?usuarioId={usuarioId}{(todas ? "&todas=true" : "")}") ?? []);
 
+    /// <summary>El desglose de una impresión, como el de Control Print (→ en F2, 2026-12-02); vacío si ya no existe.</summary>
+    public Task<DesgloseImpresionDto?> DesgloseImpresionAsync(Guid trabajoId, Guid usuarioId) =>
+        ConRespaldoAsync(() => _http.GetAsync<DesgloseImpresionDto>($"api/impresiones/{trabajoId}/desglose?usuarioId={usuarioId}", noEncontradoEsNulo: true));
+
     public Task NoVendidaAsync(Guid trabajoId, SolicitudNoVendida solicitud) =>
         ConRespaldoAsync(() => _http.PostAsync<object>($"api/impresiones/{trabajoId}/no-vendida", solicitud, sinRespuesta: true));
 

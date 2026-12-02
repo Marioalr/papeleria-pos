@@ -751,6 +751,18 @@ function alPresionar(e) {
             return;
         }
     }
+    // Esc en una tarjeta de F2 con su desglose abierto (→, 2026-12-02; revisión del PR #311): solo lo regresa, con el clic de su flecha;
+    // F2 se queda abierto.
+    if (tecla === 'Escape' && hayVentana && esTarjeta(e.target)) {
+        const conFicha = e.target.closest('.desglosada');
+        const flecha = conFicha?.id?.startsWith('imp-') ? document.getElementById('imp-desglose-' + conFicha.id.slice(4)) : null;
+        if (flecha) {
+            e.preventDefault();
+            e.stopPropagation();
+            flecha.click();
+            return;
+        }
+    }
     if (enterEnUnaSeccion(e)) return;
     // En una tarjeta de F2, Espacio la elige y las flechas pasan a otra (lo hace la pantalla): que no muevan lo de atrás.
     if (hayVentana && esTarjeta(e.target) && (tecla === ' ' || tecla === 'ArrowUp' || tecla === 'ArrowDown')) e.preventDefault();
