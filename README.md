@@ -283,8 +283,10 @@ Migraciones de la base (EF Core):
 
 ```
 dotnet tool restore
-dotnet ef migrations add <Nombre> -p src/PapeleriaPos.Datos -s src/PapeleriaPos.Datos -o Migraciones
+dotnet ef migrations add <Nombre> --context PosDbContext -p src/PapeleriaPos.Datos -s src/PapeleriaPos.Datos -o Migraciones
 ```
+
+Las de `central.db`, la base propia del servidor central, van aparte (`--context CentralDbContext -o Central/Migraciones`).
 
 Los datos reales del negocio (como la base de eleventa) nunca se guardan en el repositorio.
 

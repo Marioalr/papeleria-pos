@@ -187,9 +187,11 @@ retroceden: el central lo nota (le llega un número menor al que ya confirmó), 
 sube todo otra vez con época nueva. Nada se mezcla ni se pisa en silencio. Mudar la base a otra PC conserva la época.
 La época también cambia en cada subida completa (revisión del #287): la primera vez que se enciende la bandeja y cada vez
 que estuvo apagada. Así el central aparta la réplica de antes y no se queda con filas que se borraron sin marcarse.
+En el central, cada una aparta una réplica entera, con un aviso para el dueño: hasta 5 apartadas por sucursal y al menos
+10 minutos entre una época y otra; más allá, contesta 503 ([abajo](#lo-que-contesta-el-central)).
 
-**Versiones distintas.** El central se actualiza primero. Si una tienda llega con una estructura más nueva que la del
-central, el central contesta «todavía no» y la tienda guarda lo suyo hasta que el central se actualice; no se pierde
+**Versiones distintas.** El central se actualiza primero. Si una tienda llega con una estructura que el central no conoce
+(una que no está entre sus migraciones), el central contesta «todavía no» y la tienda guarda lo suyo hasta que el central se actualice; no se pierde
 nada. Una columna que el central no conoce nunca se descarta callada.
 
 **Primera subida.** Al enlazar, se marca todo y sube por el mismo camino. Con un año de ventas son cientos de miles de
@@ -200,8 +202,8 @@ un respaldo y subir solo lo posterior. El historial importado de eleventa sube a
 
 - Se escribe **sin** pasar por las reglas del `PosDbContext` (hallazgo 4): un aplicador propio pone la fila tal cual,
   con su versión y sus fechas de origen, sin historial, sin avisos y sin revisar solo-agregar.
-- Las referencias entre filas se comprueban al cerrar cada lote, no fila por fila, para no depender del orden dentro
-  del lote.
+- Las referencias entre filas no se exigen al aplicar: el corte entre lotes puede dejar un renglón antes que su venta
+  (visto al escribir el contrato, [abajo](#lo-que-aplica-el-central-no-confía-en-la-tienda)). Las revisa el cuadre.
 - La réplica es de solo lectura para todo lo demás. Nadie la edita: si algo está mal, se corrige en la tienda y sube.
 - Su estructura la migra el central con las mismas migraciones del POS.
 
@@ -231,7 +233,8 @@ El cuadre es también la red de seguridad de los disparadores: lo que se les esc
 - Cada petición lleva la llave; el central solo deja a cada sucursal escribir en su réplica.
 - **La época cambia una sola vez por restauración** (visto al revisar el paso 1; también cambia en cada subida completa): si el último paso de restaurar falla y se
   repite al arrancar, no debe salir otra época, porque cada época nueva es apartar la réplica y subir todo. Y si una base
-  tiene sucursal pero no identidad, la tienda no sube: primero se fija.
+  tiene sucursal pero no identidad, la tienda no sube: primero se fija. Además de restaurar, la cambia **cada subida
+  completa** (#296): apagar y encender la bandeja cuesta una réplica apartada en el central.
 - **Sin confianza local en el central.** En modo central no existe el paso sin llave desde la misma PC, ni la página de
   la caja. Así el «hueco del proxy» de la lista vieja no llega a existir allá.
 
@@ -262,7 +265,8 @@ Para que corra en la nube (Linux, ARM de 64 bits):
 - **Lo que quedó para después del paso 2:**
   - *Antes del paso 4:* `LlaveDelServicio` cifra con DPAPI, que no existe en Linux. Si el central necesita llave propia,
     va por otro camino. Pruebas de ese paso: las rutas exactas (ya está la de hoy), y que con llave, desde la misma
-    máquina y sin llave, contesten 401.
+    máquina y sin llave, contesten 401. **Resuelto en [el contrato](#el-enlace):** el central no tiene llave propia ni
+    cifra nada; guarda solo la huella de la llave de cada sucursal.
   - *Antes del paso 5:* `Central:Urls` (dónde escucha el central) y `Central:Bandeja` (en la tienda) comparten sección
     con sentidos distintos. Decidir los nombres. Y `Central:Urls` acepta hoy cualquier IP concreta, también una pública
     y en HTTP: exigir loopback, `100.64.0.0/10` (NetBird) o `fd00::/8`, o al menos avisar.
@@ -290,6 +294,241 @@ Para que corra en la nube (Linux, ARM de 64 bits):
 
 Una sola tarjeta en Configuración, «Central»: enlazada o no, cuánto falta por subir, cuándo fue la última subida y, si
 la hay, la diferencia del último cuadre. Toda con teclado. Nada en la pantalla de venta.
+
+## El contrato de la subida (paso 4)
+
+Lo que se dicen la tienda y el central, escrito antes del código (2026-12-01). Los tipos están en
+`PapeleriaPos.Nucleo.Central` (`ContratoDeSubida`, `LoteDeSubida`, `ValorDeFila`), que usan los dos lados: la tienda arma y
+manda (paso 5) y el central recibe (paso 4). Si algo cambia de forma que el otro lado no lo entienda, sube la versión del
+protocolo (hoy, 1).
+
+### El lote
+
+`POST /api/central/lotes`, con `Authorization: Bearer <llave>` y `Content-Encoding: gzip`: un JSON comprimido. Sin ese
+encabezado, el central contesta 400 sin leer el cuerpo.
+
+```json
+{
+  "protocolo": 1,
+  "sucursal": "5f0c1d2e-3a4b-4c5d-8e6f-708192a3b4c5",
+  "epoca": "0a1b2c3d-4e5f-4061-8273-8495a6b7c8d9",
+  "estructura": "20261201043502_NumeroDelDia",
+  "desde": 1200,
+  "hasta": 1712,
+  "tablas": [
+    { "tabla": "Departamentos", "columnas": ["Id", "Nombre", "Version"],
+      "filas": [["7C9E6679-7425-40DE-944B-E07FC1F90AE7", "Papelería", 3]] }
+  ],
+  "borrados": [
+    { "tabla": "Marcas", "llave": ["0F8FAD5B-D9CB-469F-A165-70867728950E"] }
+  ]
+}
+```
+
+- **La cabecera** dice de quién es (la sucursal de la identidad de la base, que tiene que ser la de su llave), de qué época,
+  de qué estructura (la última migración aplicada en esa base) y qué tramo trae. Sus nombres no cambian entre versiones del
+  protocolo: de un lote más nuevo, el central lee al menos eso.
+- **El tramo:** trae todo lo marcado en la bandeja con número de cambio mayor que `desde` y hasta `hasta`, sin saltarse
+  nada. `desde` es lo último que el central le confirmó a la tienda (0 la primera vez y al empezar una época). Los números
+  de la bandeja no van seguidos (una fila que vuelve a cambiar toma otro), así que el lote no dice cuáles trae, sino el
+  tramo entero. Un lote sin filas, con `desde` igual a `hasta`, sirve para preguntar dónde va el central. De una época que
+  el central no conoce, con `desde` en 0, empieza esa época (aparta la réplica anterior) y contesta «repetido» con 0; con
+  `desde` mayor que 0, contesta «hueco» con 0 y no crea nada.
+- **Las filas,** por tabla: cada una como está ahora en la tienda, con su llave entre sus columnas. Cada valor va con su
+  tipo de SQLite y sin convertir: `null`, entero (`42`), real (siempre con punto o exponente: `42.0`), texto, y los bytes
+  como `{"b64": "…"}`. Un Guid es el texto que guardó la base. Así el cuadre compara lo mismo de los dos lados.
+- **Los borrados:** la tabla y la llave, la de `PorSubir.Llave` tal cual (ya es un arreglo JSON con esa forma).
+- Cada fila (tabla y llave) va una sola vez en el lote, entre las filas o entre los borrados.
+- **Los nombres** de tablas y columnas son letras sin acento, números y guion bajo (hasta 128), y la estructura es el Id de
+  una migración (14 dígitos, guion bajo y su nombre). Un lote con otra cosa (comillas, espacios, saltos de línea, SQL) se
+  rechaza sin buscar el nombre en el modelo ni repetirlo en ningún mensaje. A lo más 200 tablas y 200 columnas por tabla.
+
+### Lo que contesta el central
+
+| Resultado | HTTP | Cuándo | Lo que hace la tienda |
+|---|---|---|---|
+| Aceptado | 200 | `desde` ≤ donde va el central < `hasta` | Borra sus marcas hasta `hasta` |
+| Repetido | 200 | `hasta` ≤ donde va el central: ya lo tiene, no lo vuelve a aplicar | Borra sus marcas hasta el `hasta` de la respuesta |
+| Hueco | 409 | `desde` pasa de donde va el central, o es una época nueva que no empieza en 0 | Vuelve a mandar desde el `hasta` de la respuesta |
+| Cuarentena | 202 | Un protocolo más nuevo que el del central, una estructura desconocida (no está entre sus migraciones) o una tabla que no conoce | No borra nada; deja de mandar esa sucursal y reintenta cada tanto |
+| Rechazado | 400, 413, 422 | No se lee (gzip o JSON rotos o cortados), pasa los límites, su forma no sirve, un valor no es del tipo de su columna (o es nulo donde no puede), es de una época ya apartada, o la tienda es más vieja de lo que el central lee | No borra nada; se detiene y lo dice en su estado |
+
+Cada respuesta lleva el resultado, `hasta` y, si no se aceptó, el motivo en palabras. `hasta` es dónde va el central en
+esa época después del lote; en «rechazado» es **siempre 0** (no dice nada de dónde va). Los motivos son textos fijos: lo
+que dijo el lector de gzip o de JSON (que puede traer pedazos del lote) va solo al registro del central.
+
+Las que no son sobre el lote llevan solo el motivo:
+- **401** sin llave o con una que no es, también desde la misma máquina. Más de 20 en un minuto desde una misma dirección
+  se contestan **429**.
+- **403** si el lote es de otra sucursal.
+- **429** por ir muy rápido: 120 lotes por minuto por llave, o con otro lote de la misma llave todavía a medias (la tienda
+  manda uno a la vez).
+- **503** si el central no puede ahora: sin espacio en disco, la sucursal ya tiene 5 réplicas apartadas, empezó otra
+  época hace menos de 10 minutos (abajo), o su réplica está dañada (las demás sucursales siguen).
+
+Con 429 y 503 la tienda reintenta después (`Retry-After`), como sin red. La tienda solo borra marcas con «aceptado» o
+«repetido»; con cualquier otra respuesta, o sin respuesta, se quedan.
+
+**En qué orden revisa el central** (lo primero que falla es lo que contesta):
+1. La llave (401) y los topes de peticiones (429).
+2. Que no haya otro lote de esa llave a medias (429): de cada llave, uno a la vez desde antes de leer el cuerpo.
+3. `Content-Encoding: gzip` (400) y el tamaño del cuerpo comprimido (413), al leerlo y antes de descomprimir.
+4. Lo descomprimido (413), con el candado de la sucursal: de cada una, un lote a la vez en memoria.
+5. Que se lea la cabecera (400) y que la estructura tenga la forma de un Id de migración (422).
+6. Que el lote sea de la sucursal de la llave (403).
+7. Un protocolo más nuevo o una estructura desconocida: cuarentena. Una estructura más vieja que la mínima: rechazado.
+8. La forma del lote (400 o 422) y una tabla que no conoce: cuarentena.
+9. Contra el modelo: llave completa, filas sin repetir, tipos (422).
+10. La época: apartada (422); nueva que no empieza en 0 (hueco); nueva con 5 apartadas o muy seguida (503).
+11. La réplica: dañada (503 y un aviso; no detiene a las demás sucursales).
+12. El orden: hueco, repetido o aceptado. Si al escribir falla una restricción de la base (un nulo donde no puede ir), se
+   deshace el lote entero y se contesta rechazado (422), no un error 500 que la tienda repetiría para siempre.
+
+`GET /api/central/estado` es la única ruta sin llave ni código (`ContratoDeSubida.RutaDelEstado`), y contesta solo el modo y la
+versión del programa.
+
+- **En «repetido», `hasta` es dónde va el central,** que puede ser más que el `hasta` del lote (otro lote ya llegó más
+  lejos). La tienda borra sus marcas hasta ese número: una marca que sigue en su bandeja con un número menor no cambió
+  desde que subió (si hubiera cambiado, tendría un número nuevo y mayor).
+
+- **Fuera de orden es un hueco:** el central no guarda un lote que llega antes que el anterior. Lo que trae es el estado
+  de sus filas cuando se armó; guardarlo para después podría poner encima un estado más viejo que uno ya aplicado.
+- **Un lote que se encima** con lo que ya tiene el central (`desde` antes de donde va, `hasta` después) se aplica entero:
+  pasa si se perdió una respuesta y la tienda volvió a armar desde lo último confirmado. Como cada fila es su estado
+  actual, aplicarla otra vez no cambia nada.
+- **Una época nueva** que empieza en 0 aparta la réplica de la época anterior (no la mezcla ni la borra) y empieza otra.
+  Un lote de una época ya apartada (de esa sucursal) se rechaza. Se acepta sin preguntar (quien tiene la llave es la tienda
+  misma), pero queda como **aviso para el dueño**, en una fila de `central.db` y en el registro: «la sucursal X empezó una
+  época nueva el día D». Pasa al restaurar un respaldo y en cada subida completa (#296): apagar y encender la bandeja aparta
+  una réplica entera.
+- **Las réplicas apartadas no se borran solas, y tienen tope:** hasta 5 por sucursal. Con 5, una época nueva no aparta
+  otra: contesta 503, deja **un** aviso y espera a que alguien borre a mano las que ya no sirvan. Ese aviso es uno por
+  sucursal y motivo mientras dure: cada reintento de la tienda le pone la fecha nueva y le suma a su cuenta, en lugar de
+  escribir otro. Con menos de 2 GB libres en el disco, también avisa (igual, uno mientras dure).
+- **Borrar una apartada es a mano y explícito:** `central-apartadas` las lista; `central-apartadas --borrar <sucursal>
+  <época>` pide confirmarlo (escribir la época otra vez) y borra la carpeta y su renglón en `central.db`. Nunca se borra
+  nada solo.
+- **Entre dos épocas nuevas de una sucursal pasan al menos 10 minutos.** Una más seguida contesta 503 con el tiempo que
+  falta, sin apartar nada: una tienda que reinicia su subida completa una y otra vez no llena el disco.
+- Los avisos se ven en la máquina del central con `central-avisos` y, desde la 6.3, en el panel.
+
+### Lo que aplica el central: no confía en la tienda
+
+- **Con su propia lista** (`LoQueSubeAlCentral` de su versión): solo las tablas que viajan y solo las columnas que suben.
+  Una columna de más (el `Documento` de una tienda vieja o alterada) **se descarta** y queda en el registro del central en
+  una sola línea por lote («N columnas descartadas», con las primeras por nombre), nunca el valor. Una tabla que conoce y
+  que no viaja, igual.
+- **Cada valor, del tipo de su columna** en el modelo del central: entero, real, texto o bytes, y nulo solo donde la
+  columna lo deja. Uno que no, rechaza el lote entero (422) sin aplicar nada.
+- **Lo que no conoce espera (cuarentena):** una tabla que no existe en su modelo, una estructura que no está entre sus
+  migraciones o un protocolo más nuevo. No aplica nada ni guarda el cuerpo ni ningún archivo: la tienda no borra sus marcas
+  hasta que un lote se acepta, así que el lote no se pierde. El central anota en `central.db` que la sucursal espera a que
+  se actualice, con la cabecera del lote (época, tramo y estructura), el motivo y la huella del cuerpo; queda también en el
+  registro, y se quita cuando le acepta un lote o le contesta «repetido». La tienda reintenta cada tanto; con el central ya
+  actualizado, el mismo lote entra.
+- **El central se actualiza antes que las tiendas.** Una tienda más vieja sube igual mientras su estructura no sea más
+  vieja que la **estructura mínima** que el central todavía lee (`ContratoDeSubida.EstructuraMinima`): lo que el central
+  tenga de más queda en la réplica con su valor por omisión. Pero si una migración del central quitó o renombró una columna
+  (o una tabla) que viaja, lo de una tienda de antes de esa migración ya no cae donde debe: la columna vieja llegaría «de
+  más» y se descartaría callada. Esa migración sube la estructura mínima, y un lote de una tienda más vieja que la mínima no
+  se aplica: se rechaza con «actualiza la tienda» y la tienda no borra sus marcas; al actualizarse, sube con la estructura
+  nueva. Una prueba del repositorio revisa las migraciones posteriores a la mínima: si una quita o renombra una columna o
+  una tabla que viaja, no pasa hasta subir la mínima (o decidir otra cosa).
+- **Pone cada fila tal cual** (`INSERT … ON CONFLICT (llave) DO UPDATE`), sin pasar por el `PosDbContext` (hallazgo 4): sin
+  versión ni fechas del central, sin historial y sin avisos. No usa `INSERT OR REPLACE`: en SQLite reemplazar es borrar y
+  agregar, y con las referencias encendidas borrar una venta se llevaría sus renglones. Además, **la conexión de la
+  réplica va con `PRAGMA foreign_keys=OFF` y la réplica no tiene disparadores**: ni un borrado se lleva a otras filas (cada
+  hija que se borró en la tienda llega con su propio borrado). Una prueba lo revisa: volver a poner una fila madre no borra
+  ni toca a sus hijas. Lo que no sube (el PIN, la miniatura, el nombre del documento) queda vacío al agregar la fila y no se
+  toca al cambiarla. Primero los borrados, después las filas.
+- **Una fila que choca con otra por un valor único** (un código de barras que pasó de un producto a otro): la otra se
+  quita, porque en la tienda ya no lo tiene y su estado nuevo viene en el mismo lote o en uno siguiente. Si viene en el
+  mismo lote, no hay nada que decir. Si no, no pasa callado: queda en el registro del central (la tabla y la llave de la que
+  se quitó, nunca sus valores) y en una fila de `central.db` con la sucursal, la tabla y la llave, para el cuadre. Si un
+  duplicado de verdad se perdiera así, el cuadre lo encuentra ahí.
+- **Las referencias no se exigen al aplicar** (cambia lo que decía la decisión 5). Un renglón de venta puede llegar en un
+  lote y su venta en el siguiente: la venta que cambió después de sus renglones (al cobrarse) tomó un número de cambio
+  mayor, y el corte entre lotes puede caer en medio. Exigirlas al cerrar cada lote detendría la subida en algo normal. La
+  réplica no las revisa al escribir; el cuadre (paso 6) sí.
+- **Todo el lote en una transacción de la réplica,** con «hasta dónde voy» (la tabla `__Recibido` de la réplica) en la
+  misma. Un corte a la mitad (un apagón, el disco lleno) no deja nada a medias: la tienda lo vuelve a mandar.
+- Los lotes de una sucursal se aplican de uno en uno; los de sucursales distintas, a la par.
+- **La réplica no lleva disparadores de la bandeja ni corre nada de la tienda** (ni la numeración de impresiones, ni la
+  limpieza de nombres, ni los permisos de fábrica): se abre migrada y nada más. Si alguna trajera disparadores (una copia
+  de una base de tienda), se le quitan antes de migrarla.
+- **Las réplicas se migran al arrancar el central,** antes de atender, como la base de la tienda: primero se quitan los
+  disparadores que trajera, después el candado de una migración cortada (`QuitarCandadoDeMigraciones`) y luego se migra,
+  sin cancelarse a la mitad. Una réplica nueva sale de una plantilla ya migrada en la carpeta del central
+  (`plantilla-replica.db`), que se rehace cuando el programa trae migraciones nuevas. Una réplica dañada (o un archivo que no
+  es SQLite) no detiene el arranque: se aparta como cualquier otra si no es SQLite, o queda con un aviso y su sucursal recibe
+  503 mientras tanto; las demás siguen. `central.db` se migra solo si le falta algo, y antes se le quita el candado de una
+  migración cortada.
+
+### Límites
+
+- Un lote pesa a lo más 24 MB comprimido y 64 MB descomprimido (al leer se corta ahí: una bomba de gzip no pasa), con
+  5000 filas y borrados. La tienda los arma de 500 filas o 4 MB, lo que llegue primero; una fila más grande va sola. La
+  más grande de hoy es un documento de compra de 10 MB: cabe.
+- **Las columnas de bytes que viajan hoy:**
+
+  | Columna | Lo más que pesa |
+  |---|---|
+  | `FotosProducto.Datos` | Un JPEG de 240 píxeles por lado, unos 20 KB |
+  | `ConfiguracionesTicket.LogoBits` | El logo en un bit por punto, 384 × 240: 11.5 KB |
+  | `ComprasDocumentos.Contenido` | El XML o PDF de una factura de compra: 10 MB (`LectorDocumentos.BytesMaximos`) |
+
+  `TrabajosImpresion.Miniatura` no sube. **Por revisar con el dueño:** que un documento grande suba en su fila solo con su
+  tamaño y su huella, como la miniatura, y los bytes después por un camino aparte. Mientras no conteste, suben en la fila.
+- 120 lotes por minuto por sucursal (la tienda manda uno a la vez y espera); 10 pedidos de enlace por minuto por
+  dirección; 20 peticiones sin una llave que sirva por minuto por dirección; un pedido de enlace pesa a lo más 4 KB.
+- Los nombres, la estructura y el número de tablas y columnas tienen su límite ([arriba](#el-lote)).
+
+### El enlace
+
+- **El código se genera en el central, en su máquina:** `PapeleriaPos.Servicio central-codigo` (con el usuario del servicio,
+  que es el dueño de la carpeta de datos). No hay ruta para generarlo. Son 12 letras y números, sin los que se
+  confunden (ni 0 ni O, ni 1 ni I): `K7QM-2XRA-9HTC`. Es de un solo uso y vence a los 30 minutos.
+- La tienda manda `POST /api/central/enlace` con el protocolo, el código, su sucursal y su nombre (hasta 100 caracteres, sin
+  saltos de línea ni otros caracteres de control). El central contesta la
+  llave de esa sucursal, **una sola vez**: 32 bytes al azar en Base64url.
+- **`central.db` guarda solo la huella** (SHA-256) de cada llave y de cada código, nunca el valor. Sin DPAPI: en el central
+  no hay nada que descifrar. Ni la llave ni el código van a ningún registro.
+- **Intentos:** cada código que no sirve cuenta contra todos los vigentes; al quinto se anulan y hay que generar otro.
+  Las huellas se comparan en tiempo constante.
+- `central-codigo` escribe el código una vez en la terminal de quien lo pidió y nunca en un registro.
+- Una sucursal ya enlazada no se enlaza otra vez con un código normal (409): para cambiarle la llave se genera con
+  `central-codigo --reenlazar <sucursal>`, y la anterior deja de servir. **Eso también resuelve una respuesta perdida:** si
+  el código se gastó pero la llave no llegó a la tienda, se genera uno con `--reenlazar` y se enlaza otra vez.
+- Todas las rutas nuevas piden la llave de su sucursal, también desde la misma máquina; la del enlace pide el código. El
+  central escucha solo en `Central:Urls`, sin TLS propio: va por NetBird.
+
+### Los archivos del central
+
+- `central.db`: lo propio del central, con su contexto y sus migraciones (`CentralDbContext`), aparte del `PosDbContext`:
+  las sucursales enlazadas con la huella de su llave y si esperan a que se actualice el central; los códigos, las épocas
+  apartadas (por sucursal y época), las filas quitadas por chocar y los avisos para el dueño.
+- `plantilla-replica.db`: una réplica vacía ya migrada, de donde sale cada réplica nueva.
+- `sucursales/<id>/replica.db`: un `PosDbContext` migrado con las migraciones de siempre, más `__Recibido`.
+- `sucursales/<id>/apartadas/<época>/replica.db`: la réplica de una época anterior, hasta que alguien la borre a mano.
+- Fuera de Windows, cada carpeta queda en 0700 y cada base en 0600, solo para el usuario del servicio.
+
+### Hallazgos al escribir el contrato
+
+- **Lo que una migración escribe en la tienda no se marca:** para migrar se quitan los disparadores de la bandeja y se
+  reponen después (`BaseDeDatos.PrepararAsync`). Una migración que rellena una columna nueva cambia filas sin marcarlas, y
+  en el central la misma migración ya corrió antes, sobre la réplica, cuando las filas de la tienda vieja todavía no
+  llegaban. Las dos quedan distintas hasta que el cuadre (paso 6) lo encuentre y la tienda vuelva a subir esa tabla.
+  **Decidido, por revisar con el dueño (para el paso 5):** cada migración declara qué tablas que viajan toca con datos (una
+  lista por Id de migración, casi siempre vacía); una prueba exige la declaración de cada migración nueva, y al migrar con
+  la bandeja encendida la tienda marca completas esas tablas. Todavía no hay ni la lista ni la prueba.
+
+### Para el paso 5
+
+- **La tienda revisa los tipos antes de mandar,** con la misma tabla que el central (entero, real, texto o bytes según la
+  columna del modelo): un lote con un valor de otro tipo se rechaza entero y la subida se detiene. Antes, medir `typeof()`
+  de cada columna que viaja en una copia de la base real, para saber si hay valores guardados con otro tipo.
+- **`EstructuraMinimaTests` también debe ver** un cambio de tipo de columna (`AlterColumn`) y un índice único nuevo en una
+  tabla que viaja: los dos pueden dejar a una tienda vieja subiendo algo que el central ya no acepta.
 
 ## Arreglos previos: lo que de verdad hace falta antes
 
@@ -321,7 +560,10 @@ Revisada la lista vieja contra el código de hoy:
    concreta, y `Kestrel:Endpoints` no se deja; el trabajo `central-linux` de «Instalador de prueba» publica `linux-arm64` sin lo de la tienda. Queda pendiente
    (abajo, en «El modo central»).
 3. **La bandeja:** `PorSubir`, los disparadores y la clasificación de tablas, apagada. Medir su costo con el simulador.
-4. **El central recibe:** `central.db`, enlace de sucursal, réplica, aplicador, cuarentena, época y versiones.
+4. **El central recibe:** `central.db`, enlace de sucursal, réplica, aplicador, cuarentena, época y versiones. Primero
+   [el contrato](#el-contrato-de-la-subida-paso-4), en un PR aparte. **Hecho** (PR #292, el contrato, y #293, 2026-12-01):
+   `CentralDbContext` con sus migraciones, `ReplicasDelCentral`, `AplicadorDeLotes`, `ReceptorDeLotes`, `EnlaceDeSucursales`
+   y los verbos `central-codigo` y `central-avisos`; `scripts/probar-central.sh` enlaza y sube un lote con el central publicado.
 5. **La tienda manda:** el trabajador de subida y la tarjeta «Central» en Configuración. No sube mientras exista el pedido de
    restauración (`pos.db.restaurar`, `RestauracionDeRespaldos.Pedido`): si al restaurar no se pudo guardar su renglón de la
    bitácora, la base sigue con la época del respaldo hasta el siguiente arranque, que la cambia (revisión del PR #268).
