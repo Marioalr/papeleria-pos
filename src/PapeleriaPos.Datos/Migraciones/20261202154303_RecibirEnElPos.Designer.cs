@@ -11,7 +11,7 @@ using PapeleriaPos.Datos;
 namespace PapeleriaPos.Datos.Migraciones
 {
     [DbContext(typeof(PosDbContext))]
-    [Migration("20261202143904_RecibirEnElPos")]
+    [Migration("20261202154303_RecibirEnElPos")]
     partial class RecibirEnElPos
     {
         /// <inheritdoc />
@@ -4668,6 +4668,9 @@ namespace PapeleriaPos.Datos.Migraciones
 
                     b.Property<DateTime?>("PorRevisarUtc")
                         .HasColumnType("TEXT");
+
+                    b.Property<int>("Rechazos")
+                        .HasColumnType("INTEGER");
 
                     b.Property<int?>("TicketEleventa")
                         .HasColumnType("INTEGER");
