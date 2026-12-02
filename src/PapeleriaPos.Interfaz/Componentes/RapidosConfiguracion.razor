@@ -1,7 +1,8 @@
 @* Configuración › Venta y cobro › Rápidos (docs/propuesta-interfaz.md «Rápidos»): lo que no tiene código de barras y se
    vende todo el día, hasta 6, en la fila bajo el cuadro de captura con Alt+1 a Alt+6. Cada uno con su nombre (el de su
    botón), el producto o servicio que vende y cuántos (la CURP vende 10 impresiones); se suben, se bajan, se quitan y se
-   agregan buscando el producto. Se guarda al momento con «Configuración de la tienda» de quien entró, y la venta los toma
+   agregan buscando el producto. «Cambiar» le pone otro producto a un rápido sin quitarlo (2026-12-02): conserva su tecla, su
+   nombre y cuántos. Se guarda al momento con «Configuración de la tienda» de quien entró, y la venta los toma
    en cuanto se guardan. *@
 @using PapeleriaPos.Nucleo.Configuracion
 @inherits GuardadoAlMomento
@@ -53,6 +54,9 @@ else
                                             @onclick="() => MoverAsync(indice, -1)"><Ico Nombre="arriba" /></button>
                                     <button class="vn-boton chico" title="Bajar: la tecla de después" aria-label="Bajar" disabled="@(i == _rapidos.Count - 1 || _ocupado)"
                                             @onclick="() => MoverAsync(indice, 1)"><Ico Nombre="abajo" /></button>
+                                    <button id="@($"rapido-cambiar-{i}")" class="vn-boton chico" title="Ponerle otro producto, sin quitarlo"
+                                            aria-label="@($"Cambiar lo que vende Alt+{i + 1}")" disabled="@_ocupado"
+                                            @onclick="() => AbrirBusqueda(indice)">Cambiar</button>
                                     <button class="vn-boton chico" disabled="@_ocupado" @onclick="() => QuitarAsync(indice)">Quitar</button>
                                 </span>
                             }
@@ -68,17 +72,25 @@ else
     }
     @if (Puede)
     {
-        @if (_agregando)
+        @if (_cambiando is { } cual && cual < _rapidos.Count)
         {
             <div class="vn-cfg-antes vn-cfg-buscar">
-                <p class="vn-cfg-nota">Busca el producto o servicio que vende el rápido nuevo (↓ y Enter, o un clic):</p>
-                <BuscarProducto SucursalId="Caja.SucursalId" AlElegir="AgregarAsync" />
-                <div class="vn-botonera"><button class="vn-boton chico" @onclick="() => _agregando = false">Cancelar</button></div>
+                <p class="vn-cfg-nota">Busca lo que venderá Alt+@(cual + 1) «@_rapidos[cual].Nombre» (↓ y Enter, o un clic; Escape cancela):</p>
+                <BuscarProducto SucursalId="Caja.SucursalId" AlElegir="v => CambiarProductoAsync(cual, v)" AlEscape="CerrarBusqueda" />
+                <div class="vn-botonera"><button class="vn-boton chico" @onclick="CerrarBusqueda">Cancelar</button></div>
+            </div>
+        }
+        else if (_agregando)
+        {
+            <div class="vn-cfg-antes vn-cfg-buscar">
+                <p class="vn-cfg-nota">Busca el producto o servicio que vende el rápido nuevo (↓ y Enter, o un clic; Escape cancela):</p>
+                <BuscarProducto SucursalId="Caja.SucursalId" AlElegir="AgregarAsync" AlEscape="CerrarBusqueda" />
+                <div class="vn-botonera"><button class="vn-boton chico" @onclick="CerrarBusqueda">Cancelar</button></div>
             </div>
         }
         else if (_rapidos.Count < Rapido.Maximo)
         {
-            <div class="vn-botonera"><button class="vn-boton chico" disabled="@_ocupado" @onclick="() => _agregando = true"><Ico Nombre="mas" />Agregar un rápido</button></div>
+            <div class="vn-botonera"><button class="vn-boton chico" disabled="@_ocupado" @onclick="AbrirAgregar"><Ico Nombre="mas" />Agregar un rápido</button></div>
         }
         else
         {
@@ -106,6 +118,9 @@ else
     private readonly Dictionary<Guid, ProductoVentaDto?> _productos = [];
     private string? _errorCarga;
     private bool _agregando;
+
+    /// <summary>El rápido al que se le busca otro producto con «Cambiar».</summary>
+    private int? _cambiando;
 
     /// <summary>Mientras se mueve, se quita o se agrega uno: los renglones van por su lugar, y un doble clic quitaría dos.</summary>
     private bool _ocupado;
@@ -181,6 +196,41 @@ else
         {
             _ocupado = false;
         }
+    }
+
+    private void AbrirAgregar()
+    {
+        _cambiando = null;
+        _agregando = true;
+    }
+
+    private void AbrirBusqueda(int indice)
+    {
+        _agregando = false;
+        _cambiando = indice;
+    }
+
+    /// <summary>«Cancelar» o Escape en la búsqueda: se cierra sin cerrar la Configuración.</summary>
+    private void CerrarBusqueda()
+    {
+        _agregando = false;
+        _cambiando = null;
+    }
+
+    /// <summary>
+    /// «Cambiar»: el elegido en la búsqueda pasa a ser lo que vende ese rápido, con su misma tecla, su nombre y cuántos
+    /// (antes había que quitarlo y volverlo a agregar, y quedaba al final).
+    /// </summary>
+    private async Task CambiarProductoAsync(int indice, Guid varianteId)
+    {
+        var cambiado = await UnaVezAsync(async () =>
+        {
+            var producto = await Cliente.PorVarianteAsync(varianteId, Caja.SucursalId) ?? throw new ArgumentException("Ese producto ya no está en el catálogo.");
+            _productos[varianteId] = producto;
+            await GuardarAsync(l => l.Select((r, k) => k == indice ? r with { VarianteId = varianteId } : r).ToList());
+        });
+        if (cambiado)
+            _cambiando = null;
     }
 
     /// <summary>El elegido en la búsqueda, al final, con el nombre del producto (recortado para el botón) y de uno en uno.</summary>

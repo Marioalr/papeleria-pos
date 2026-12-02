@@ -636,6 +636,51 @@ public sealed class ConfiguracionTests(ServicioDePrueba servicio) : IClassFixtur
     }
 
     [Fact]
+    public async Task A_un_rapido_se_le_cambia_lo_que_vende_sin_quitarlo()
+    {
+        await using var a = await AbrirAsync("dueno", "3333");
+        var url = $"api/sucursales/{a.Caja.SucursalId}/rapidos";
+        var antes = (await a.Http.GetFromJsonAsync<List<Rapido>>(url))!;
+        await GrupoAsync(a.Pantalla, "Venta y cobro");
+        await a.Pantalla.EsperarAsync(t => t.Contains("Alt+2"), "los rápidos");
+        try
+        {
+            // «Cambiar» en Alt+1 abre la búsqueda; Escape la cierra sin cerrar la Configuración ni tocar nada.
+            await a.Pantalla.OprimirAsync(await a.Pantalla.PorIdAsync("rapido-cambiar-0"));
+            await a.Pantalla.EsperarElementoAsync("buscar");
+            await a.Pantalla.TeclaAsync("buscar", "Escape");
+            await a.Pantalla.EsperarAsync(t => !t.Contains("Busca lo que venderá"), "la búsqueda cerrada");
+            Assert.DoesNotContain((await a.Pantalla.LeerAsync()).Elementos, e => e.Id == "buscar");
+            Assert.NotNull(await a.Pantalla.PorIdAsync("rapido-nombre-0"));
+            Assert.Equal(antes, (await a.Http.GetFromJsonAsync<List<Rapido>>(url))!);
+
+            // Con el teclado: buscar, ↓ y Enter. Alt+1 vende lo elegido, con su misma tecla, su nombre y cuántos.
+            await a.Pantalla.OprimirAsync(await a.Pantalla.PorIdAsync("rapido-cambiar-0"));
+            await a.Pantalla.EsperarElementoAsync("buscar");
+            await a.Pantalla.EscribirAsync("buscar", "CURP");
+            await a.Pantalla.EsperarElementoAsync("resultado-0");
+            await a.Pantalla.TeclaAsync("buscar", "ArrowDown");
+            await a.Pantalla.TeclaAsync("buscar", "Enter");
+            await a.Pantalla.EsperarAsync(t => !t.Contains("Busca lo que venderá"), "el rápido cambiado");
+
+            var despues = (await a.Http.GetFromJsonAsync<List<Rapido>>(url))!;
+            Assert.Equal(antes.Count, despues.Count);
+            Assert.NotEqual(antes[0].VarianteId, despues[0].VarianteId);
+            Assert.Equal(antes[0] with { VarianteId = despues[0].VarianteId }, despues[0]);
+            var vende = await a.Http.GetFromJsonAsync<ProductoVentaDto>($"api/productos/{despues[0].VarianteId}?sucursalId={a.Caja.SucursalId}");
+            Assert.Contains("CURP", vende!.Descripcion, StringComparison.OrdinalIgnoreCase);
+            Assert.Equal(antes[1], despues[1]);
+            Assert.DoesNotContain((await a.Pantalla.LeerAsync()).Elementos, e => e.Id == "buscar");
+            Assert.Empty(a.Pantalla.Errores);
+        }
+        finally
+        {
+            var dueno = await DuenoAsync(a.Http);
+            (await a.Http.PutAsJsonAsync($"api/cajas/{a.Caja.Id}/configuracion/rapidos", new SolicitudRapidos(dueno.UsuarioId, antes))).EnsureSuccessStatusCode();
+        }
+    }
+
+    [Fact]
     public async Task El_margen_y_lo_que_cubre_el_sugerido_se_cambian_en_inventario()
     {
         await using var a = await AbrirAsync("dueno", "3333");
