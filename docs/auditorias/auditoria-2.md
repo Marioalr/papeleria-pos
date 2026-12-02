@@ -57,7 +57,7 @@ En dos partes, porque cada lugar ve cosas que el otro no:
 | | Parte A: en la PC de desarrollo | Parte B: en la sucursal 2, un fin de semana |
 |---|---|---|
 | Qué es | Casi toda la auditoría: leer el código de los dos repositorios, correr las suites, el simulador de cajas, el puente contra copias de eleventa | Lo que solo se ve en Windows, con el equipo y la red de verdad |
-| Áreas | 3, 4, 5, 6, 7, 8 y 9 completas (la 5, con el celular conectado a esta PC); de la 1 y la 2, lo que se deduce del código | 1 y 2 (el foco y la postura con mouse y teclado, con Word y WhatsApp abiertos), los tiempos y la memoria en esa PC, y de la 5 solo lo que depende de la red de la tienda (alcance del Wi-Fi, reconexión al caminar por la tienda) |
+| Áreas | 3, 4, 5, 6, 7, 8, 9 y 11 completas (la 5, con el celular conectado a esta PC; la 11, contra copias locales de eleventa); de la 1 y la 2, lo que se deduce del código | 1 y 2 (el foco y la postura con mouse y teclado, con Word y WhatsApp abiertos), los tiempos y la memoria en esa PC, y de la 5 solo lo que depende de la red de la tienda (alcance del Wi-Fi, reconexión al caminar por la tienda) |
 | Por qué ahí | Están los dos repositorios, las suites, el Firebird de prueba, las copias y las herramientas de Android con las que ya se probó la app en el celular; se puede forzar la concurrencia con muchas cajas simuladas y repetirla; no toca la tienda | Esa PC tiene eleventa y el POS como se usan: es donde se nota un foco perdido, un atajo que no llega o una espera que en desarrollo no existe |
 | Quién | Los agentes; para la app, el dueño conecta y desbloquea el celular cuando el agente se lo pide | El dueño con una sesión de Claude en esa PC, siguiendo la lista de pasos que sale de la parte A |
 
@@ -284,6 +284,60 @@ Qué pasa el primer día de un cajero nuevo, que nunca vio el POS ni eleventa.
 Esta área se revisa **antes** de que ese agente conozca el resto de la auditoría: una vez que alguien sabe cómo
 funciona, ya no puede verlo como nuevo. Sus notas van tal cual, en el orden en que se topó con cada cosa.
 
+### 11. El puente con eleventa, por si la convivencia se alarga
+
+La tienda deja eleventa poco a poco y **no hay fecha definitiva de cierre: puede alargarse meses.** Mientras tanto el
+puente es lo que mantiene iguales a los dos programas, así que se audita aparte y pensando en que dure.
+
+**Se empieza por investigar eleventa 5,** antes de abrir el código del puente:
+
+- **El inventario de sus funciones.** Todo lo que eleventa 5 hace, módulo por módulo (ventas y cobro, formas de pago,
+  crédito y clientes, productos, departamentos, kits y paquetes, promociones y mayoreo, inventario, recibir mercancía,
+  ajustes, kardex, compras y proveedores, cortes y turnos, entradas y salidas de efectivo, cajeros y sus permisos,
+  reportes, facturación, respaldos, varias cajas, y lo que traiga que aquí no se haya visto). Las fuentes, en este
+  orden: la ayuda y los manuales oficiales de eleventa **consultados ese día** (anotando la dirección y la fecha, y la
+  versión y edición que tiene la tienda), la estructura de una copia local de su base (tablas, columnas, disparadores y
+  generadores, que dicen qué guarda cada función), y lo ya observado con `observar-eleventa`.
+- **Cuáles usa la tienda.** De cada función, si la tienda la usa de verdad, por lo que se ve en la copia (si sus tablas
+  tienen movimiento y de cuándo) y por lo que el dueño ya dijo en los documentos. Sin traer cifras: basta «se usa a
+  diario», «se usó alguna vez», «nunca». Lo que no se pueda saber así va a la lista de preguntas para el dueño.
+- **Qué pasa hoy con cada una mientras conviven.** Una tabla, función por función: si el POS ya la hace; si el puente
+  la lleva de eleventa al POS, del POS a eleventa, en los dos sentidos o en ninguno; y **qué pasa hoy si alguien la hace
+  en eleventa** (o en el POS) con los dos abiertos: llega al otro lado, se pierde, se duplica, o los deja distintos sin
+  que nadie lo note. En los tres estados del alcance: eleventa manda, el POS manda en el catálogo, y sin eleventa.
+- **Cuáles conviene agregar al puente.** Con esa tabla, la lista corta de lo que vale la pena llevar por el puente si la
+  convivencia se alarga, ordenada por lo que evita (dinero o existencias que no cuadran, trabajo doble del cajero, algo
+  que hoy obliga a seguir abriendo eleventa). Cada una con: en qué sentido viaja, qué tablas de eleventa toca, cuánto
+  trabajo es (chico, mediano o grande), su riesgo, y **qué habría que observar antes en la tienda** con
+  `observar-eleventa`. Y al revés: lo que **no** conviene agregar, porque sale más barato dejar de hacerlo en eleventa.
+  Sigue la regla del proyecto: primero lo que eleventa ya hace.
+
+**Después, el puente que ya existe, visto a meses de uso:**
+
+- **Que no se degrade con el tiempo:** lo que crece sin tope (la bandeja de salida, lo «por revisar», los mapeos, los
+  avisos, el kardex que se relee), los tiempos de la lectura y de cada envío con el historial de un año, y lo que se
+  acumula si nadie atiende lo «por revisar» durante semanas.
+- **Que los dos sigan iguales:** cada camino por el que el POS y eleventa pueden quedar distintos sin aviso
+  (existencias, costos, precios, ventas, cortes, turnos), cómo se notaría y cómo se repara. Si hace falta una
+  comparación periódica de punta a punta que diga «están iguales» o qué difiere.
+- **Lo que cambia por fuera:** una actualización de eleventa que cambie su base, un respaldo restaurado en eleventa o en
+  el POS, eleventa cerrado o su servidor apagado por días, el reloj de la PC mal puesto, una caja nueva o una que se
+  quita, y que alguien edite a mano algo en eleventa que el POS cree suyo.
+- **Los interruptores:** cada opción que decide quién manda (escribir, los conteos, el catálogo, recibir mercancía),
+  qué pasa al prender y al apagar cada una con cosas pendientes, en qué orden se pueden prender, y que el camino de
+  regreso a «solo eleventa» siga abierto en cualquier momento sin perder nada.
+- **El día en que se deje eleventa:** qué queda dependiendo de él (folios, turnos, mapeos, la huella de la base) y qué
+  habría que hacer ese día. No se diseña el cierre; se anota lo que hoy lo estorbaría.
+
+Con las reglas de siempre para eleventa: solo copias locales, nunca la de referencia ni la de la tienda; nada de
+restaurarlas con `gbak` 2.5; la clave de Firebird nunca en archivos, comandos ni registros; y ningún dato real al
+repositorio ni al informe.
+
+Dónde mirar: `src/PapeleriaPos.Eleventa/`, `EnvioVentasEleventa.cs`, `LecturaEleventa.cs`, `ApiPuenteEleventa.cs`,
+`PuenteEleventa.razor`, [`migracion-eleventa.md`](../migracion-eleventa.md),
+[el catálogo único](../propuestas/central-catalogo-unico.md) y
+[recibir mercancía](../propuestas/recibir-mercancia-con-eleventa.md).
+
 ## Entregable
 
 Un informe en `docs/auditorias/auditoria-2-informe.md`, en un PR de solo documentos:
@@ -298,6 +352,9 @@ Un informe en `docs/auditorias/auditoria-2-informe.md`, en un PR de solo documen
 6. **Lo medido:** tiempos y memoria, con el método.
 7. **La curva de aprendizaje** del área 10: una tabla por tarea del cajero (primera hora, unos días, siempre cuesta),
    los conocimientos mínimos, y lo que convendría poner en un manual o en una hoja junto a la caja.
+8. **El puente** del área 11: la tabla de las funciones de eleventa 5 (si la tienda la usa, quién la hace hoy y qué
+   pasa mientras conviven), con sus fuentes y su fecha, y la lista ordenada de lo que conviene agregar al puente y de
+   lo que no.
 
 Los arreglos no van en ese PR. Después de leerlo, el dueño dice cuáles se hacen y en qué orden.
 
