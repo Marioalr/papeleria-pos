@@ -6,7 +6,7 @@
 @inject ClienteCaja Cliente
 @inject ModuloCaja Js
 
-<input id="buscar" data-escaneo class="buscar-texto" placeholder="Nombre, código o marca…" autocomplete="off"
+<input id="buscar" data-escaneo data-esc="@(AlEscape.HasDelegate ? "" : null)" class="buscar-texto" placeholder="Nombre, código o marca…" autocomplete="off"
        @bind="_texto" @bind:event="oninput" @bind:after="Programar" @onkeydown="AlTeclear" />
 
 <div class="resultados">
@@ -35,6 +35,9 @@
 
     /// <summary>Con lo que ya estaba escrito en el código (F10 en «Agregar inventario», 2026-11-21): se busca al abrir.</summary>
     [Parameter] public string? TextoInicial { get; set; }
+
+    /// <summary>Con esto, Escape es de quien la abrió (cancela la búsqueda) y no cierra la pantalla: Configuración › Rápidos, 2026-12-02.</summary>
+    [Parameter] public EventCallback AlEscape { get; set; }
 
     private string _texto = "";
     private List<ResultadoBusquedaDto> _resultados = [];
@@ -101,6 +104,9 @@
     {
         switch (e.Key)
         {
+            case "Escape" when AlEscape.HasDelegate:
+                await AlEscape.InvokeAsync();
+                break;
             case "ArrowDown" when _resultados.Count > 0:
                 _seleccion = Math.Min(_seleccion + 1, _resultados.Count - 1);
                 await Js.MostrarAsync($"#resultado-{_seleccion}");
