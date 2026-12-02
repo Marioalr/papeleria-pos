@@ -7,6 +7,7 @@ using PapeleriaPos.Nucleo.Configuracion;
 using PapeleriaPos.Nucleo.Contratos;
 using PapeleriaPos.Nucleo.Control;
 using PapeleriaPos.Nucleo.Turnos;
+using PapeleriaPos.Nucleo.Ventas;
 
 namespace PapeleriaPos.Servicio;
 
@@ -163,9 +164,11 @@ public static class ApiConfiguracion
             if (configuracion.RecibirEnElPos != s.Recibir)
             {
                 configuracion.RecibirEnElPos = s.Recibir;
+                var sinMandar = await RecepcionesSinMandarAsync(db);
                 control.Registrar(sucursal, caja.Id, s.UsuarioId, AccionControlada.ConfigurarTienda,
                     s.Recibir ? "Prendió «Recibir mercancía en el POS»: se recibe aquí y va a eleventa como su F4; lo que se reciba aquí no se captura en eleventa"
-                        : "Apagó «Recibir mercancía en el POS»: recibir vuelve a hacerse en eleventa");
+                        : "Apagó «Recibir mercancía en el POS»: recibir vuelve a hacerse en eleventa"
+                          + (sinMandar > 0 ? $"; quedan {sinMandar} {(sinMandar == 1 ? "recepción" : "recepciones")} sin mandar en la bandeja" : ""));
                 await db.SaveChangesAsync();
             }
             return await RecibirEnElPosAsync(db, eleventa);
@@ -370,8 +373,11 @@ public static class ApiConfiguracion
         await IdentidadDeLaInstalacion.SucursalAsync(db) is { } sucursal
             ? new(eleventa.Activo,
                 await db.ConfiguracionesSucursal.AsNoTracking().Where(c => c.SucursalId == sucursal).Select(c => c.RecibirEnElPos).FirstOrDefaultAsync(),
-                eleventa.Escribir)
+                eleventa.Escribir, null, await RecepcionesSinMandarAsync(db))
             : new(eleventa.Activo, false, eleventa.Escribir, IdentidadDeLaInstalacion.SinSucursal);
+
+    private static Task<int> RecepcionesSinMandarAsync(PosDbContext db) =>
+        db.EnviosAEleventa.CountAsync(e => e.Tipo == TipoEnvioEleventa.Recepcion && e.Estado == EstadoEnvioEleventa.Pendiente);
 
     private static async Task<QuienMandaEnElCatalogoDto> QuienMandaAsync(PosDbContext db, Guid sucursalId, OpcionesEleventa eleventa, RequisitosDelCatalogo requisitos)
     {

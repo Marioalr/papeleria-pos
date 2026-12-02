@@ -37,6 +37,12 @@ public class RecepcionEleventaRenglon
     public int? ReciboEleventa { get; set; }
 
     /// <summary>
+    /// Eleventa no lo tomó porque ya no tiene el producto (lo borró, o nunca lo tuvo): solo este renglón se puede quitar de la recepción. Se
+    /// anota cuando eleventa la rechaza por eso y se borra si la vuelve a tomar.
+    /// </summary>
+    public bool NoEstaEnEleventa { get; set; }
+
+    /// <summary>
     /// Se quitó de la recepción (eleventa ya no tiene el producto): no va a eleventa y se queda solo en el POS. Quién y por qué, también en la
     /// bitácora.
     /// </summary>

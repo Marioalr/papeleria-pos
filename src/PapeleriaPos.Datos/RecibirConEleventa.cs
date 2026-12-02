@@ -20,14 +20,12 @@ public static class RecibirConEleventa
         + " Para recibir aquí, prende «Recibir mercancía en el POS» en Configuración › Inventario (con el puente escribiendo en eleventa).";
 
     /// <summary>
-    /// Si en la sucursal de esta instalación está prendido «Recibir mercancía en el POS». Sin la identidad de la instalación no se sabe cuál es: el
-    /// error de siempre (<see cref="IdentidadDeLaInstalacion.SinSucursal"/>). Nunca toma «alguna» sucursal.
+    /// Si en la sucursal de esta instalación está prendido «Recibir mercancía en el POS». Sin la identidad de la instalación no se sabe cuál es:
+    /// apagado (revisión de #305: nunca truena por eso, ni toma «alguna» sucursal).
     /// </summary>
-    public static async Task<bool> PrendidoAsync(PosDbContext db, CancellationToken ct = default)
-    {
-        var sucursal = await IdentidadDeLaInstalacion.SucursalRequeridaAsync(db, ct);
-        return await db.ConfiguracionesSucursal.AsNoTracking().Where(c => c.SucursalId == sucursal).Select(c => c.RecibirEnElPos).FirstOrDefaultAsync(ct);
-    }
+    public static async Task<bool> PrendidoAsync(PosDbContext db, CancellationToken ct = default) =>
+        await IdentidadDeLaInstalacion.SucursalAsync(db, ct) is { } sucursal
+        && await db.ConfiguracionesSucursal.AsNoTracking().Where(c => c.SucursalId == sucursal).Select(c => c.RecibirEnElPos).FirstOrDefaultAsync(ct);
 
     /// <summary>
     /// Si aquí se recibe: fuera del piloto, siempre (como siempre, sin preguntar nada a la base); con la lectura de eleventa prendida, solo con el
@@ -53,8 +51,8 @@ public static class RecibirConEleventa
     /// <summary>El candado de recibir: va después de revisar el permiso, que manda primero.</summary>
     public static async Task RevisarAsync(PosDbContext db, bool lecturaDeEleventa, bool escribe, CancellationToken ct = default)
     {
-        if (!await SeRecibeAquiAsync(db, lecturaDeEleventa, escribe, ct))
-            throw new InvalidOperationException(lecturaDeEleventa && !escribe ? TrastiendaEnElPiloto.InventarioEnEleventa : Cerrado);
+        if (await PorQueNoAsync(db, lecturaDeEleventa, escribe, ct) is { } porque)
+            throw new InvalidOperationException(porque);
     }
 
     /// <summary>Lo que llegó de una variante, como entró al kardex de aquí: en su unidad base, y lo que vale.</summary>
@@ -87,7 +85,8 @@ public static class RecibirConEleventa
 
         var envio = new EnvioAEleventa { Tipo = TipoEnvioEleventa.Recepcion, CompraId = compraId, EntradaInventarioId = entradaId, CreadoUtc = ahoraUtc };
         db.EnviosAEleventa.Add(envio);
-        var marca = await MarcaAsync(db, ahoraUtc, ct);
+        var marca = await MarcaAsync(db, ahoraUtc, renglones.Select(r => r.Variante).ToList(),
+            renglones.Where(r => deEleventa.ContainsKey(r.Variante)).Select(r => deEleventa[r.Variante]).ToList(), ct);
         foreach (var r in renglones)
             db.RecepcionesEnEleventa.Add(new RecepcionEleventaRenglon
             {
@@ -98,17 +97,25 @@ public static class RecibirConEleventa
     }
 
     /// <summary>
-    /// La marca de una recepción nueva: la hora al segundo, fijada una sola vez. Nunca la misma que otra recepción del POS: si la última ya va
-    /// en ese segundo (o después, si la hora de la PC regresó), un segundo después de esa. Así eleventa no confunde dos recepciones.
+    /// La marca de una recepción nueva: la hora al segundo, fijada una sola vez. Eleventa reconoce una recepción por su marca, su producto y su
+    /// cantidad: dos recepciones del POS con un mismo producto (o una misma variante) nunca llevan la misma marca. Si ese segundo ya lo usa otra
+    /// con alguno de estos productos, va al siguiente segundo libre. Solo choca con las de ese momento: si la hora de la PC estuvo adelantada un
+    /// día, lo de después no se queda con fecha del futuro (revisión de #305).
     /// </summary>
-    private static async Task<DateTime> MarcaAsync(PosDbContext db, DateTime ahoraUtc, CancellationToken ct)
+    private static async Task<DateTime> MarcaAsync(PosDbContext db, DateTime ahoraUtc, IReadOnlyList<Guid> variantes, IReadOnlyList<int> productos,
+        CancellationToken ct)
     {
         var marca = AlSegundo(ahoraUtc);
-        var ultima = await db.RecepcionesEnEleventa.AsNoTracking().MaxAsync(r => (DateTime?)r.MarcaUtc, ct);
-        var pendiente = db.ChangeTracker.Entries<RecepcionEleventaRenglon>().Select(e => (DateTime?)e.Entity.MarcaUtc).Max();
-        foreach (var ya in new[] { ultima, pendiente })
-            if (ya is { } y && y >= marca)
-                marca = AlSegundo(y).AddSeconds(1);
+        var hasta = marca.AddMinutes(10);
+        var ocupadas = (await db.RecepcionesEnEleventa.AsNoTracking()
+                .Where(r => r.MarcaUtc >= marca && r.MarcaUtc <= hasta
+                    && (variantes.Contains(r.VarianteId) || r.ProductoEleventa != null && productos.Contains(r.ProductoEleventa.Value)))
+                .Select(r => r.MarcaUtc).ToListAsync(ct))
+            .Concat(db.ChangeTracker.Entries<RecepcionEleventaRenglon>().Select(e => e.Entity)
+                .Where(r => variantes.Contains(r.VarianteId) || r.ProductoEleventa is { } p && productos.Contains(p)).Select(r => r.MarcaUtc))
+            .ToHashSet();
+        while (ocupadas.Contains(marca))
+            marca = marca.AddSeconds(1);
         return marca;
     }
 
@@ -123,10 +130,11 @@ public static class RecibirConEleventa
         var mapeos = await db.MapeosImportacion.AsNoTracking()
             .Where(m => m.Origen == TrastiendaEnElPiloto.Eleventa && m.Entidad == nameof(Variante) && ids.Contains(m.IdNuevo))
             .Select(m => new { m.IdNuevo, m.IdOrigen }).ToListAsync(ct);
+        // Si una variante tuviera dos, el menor, como las ventas: siempre el mismo.
         var resultado = new Dictionary<Guid, int>();
         foreach (var m in mapeos)
             if (int.TryParse(m.IdOrigen, NumberStyles.None, CultureInfo.InvariantCulture, out var id))
-                resultado.TryAdd(m.IdNuevo, id);
+                resultado[m.IdNuevo] = resultado.TryGetValue(m.IdNuevo, out var ya) ? Math.Min(ya, id) : id;
         return resultado;
     }
 }

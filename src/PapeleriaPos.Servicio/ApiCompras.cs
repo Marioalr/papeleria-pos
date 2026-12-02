@@ -70,8 +70,13 @@ public static class ApiCompras
         api.MapPost("/compras/{compraId:guid}/renglones/{renglonId:guid}/quitar", (Guid compraId, Guid renglonId, SolicitudCompra s, PosDbContext db) =>
             new RegistroCompras(db).QuitarRenglonAsync(compraId, renglonId, s.UsuarioId));
 
-        api.MapPost("/compras/{compraId:guid}/cerrar", (Guid compraId, SolicitudCompra s, PosDbContext db, OpcionesEleventa eleventa) =>
-            new RegistroCompras(db, eleventa.Activo, eleventa.Escribir).CerrarAsync(compraId, s.UsuarioId));
+        // Con «Recibir mercancía en el POS» lo cerrado va a eleventa: se pide la vuelta ya, antes de que se venda (recibir-mercancia-con-eleventa.md, R2).
+        api.MapPost("/compras/{compraId:guid}/cerrar", async (Guid compraId, SolicitudCompra s, PosDbContext db, OpcionesEleventa eleventa, EnvioVentasEleventa envios) =>
+        {
+            var compra = await new RegistroCompras(db, eleventa.Activo, eleventa.Escribir).CerrarAsync(compraId, s.UsuarioId);
+            envios.Despertar();
+            return compra;
+        });
 
         api.MapPost("/compras/{compraId:guid}/cancelar", (Guid compraId, SolicitudCancelarCompra s, PosDbContext db) =>
             new RegistroCompras(db).CancelarAsync(compraId, s));
@@ -138,8 +143,12 @@ public static class ApiCompras
         api.MapGet("/sucursales/{sucursalId:guid}/inventario/agregar/{varianteId:guid}", (Guid sucursalId, Guid varianteId, Guid usuarioId, PosDbContext db) =>
             new RegistroAgregarInventario(db).ProductoAsync(sucursalId, varianteId, usuarioId));
 
-        api.MapPost("/inventario/agregar", (SolicitudAgregarInventario s, PosDbContext db, OpcionesEleventa eleventa) =>
-            new RegistroAgregarInventario(db, eleventa.Activo, eleventa.Escribir).AgregarAsync(s));
+        api.MapPost("/inventario/agregar", async (SolicitudAgregarInventario s, PosDbContext db, OpcionesEleventa eleventa, EnvioVentasEleventa envios) =>
+        {
+            var agregado = await new RegistroAgregarInventario(db, eleventa.Activo, eleventa.Escribir).AgregarAsync(s);
+            envios.Despertar();
+            return agregado;
+        });
 
         api.MapGet("/sucursales/{sucursalId:guid}/inventario/agregado-hoy", (Guid sucursalId, Guid usuarioId, PosDbContext db) =>
             new RegistroAgregarInventario(db).HoyAsync(sucursalId, usuarioId));

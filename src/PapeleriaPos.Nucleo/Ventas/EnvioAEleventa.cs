@@ -88,8 +88,11 @@ public static class TiposDeEnvioEleventa
     /// Lo que no lleva turno ni ticket en eleventa (un ajuste, el catálogo, una recepción): no espera detrás de lo que detiene a su caja ni
     /// la detiene, no abre el turno del puente, no hace esperar al corte para cerrarlo y va a nombre del cajero de la configuración.
     /// </summary>
-    public static bool SinTurno(this TipoEnvioEleventa tipo) =>
-        tipo is TipoEnvioEleventa.AjusteDeConteo or TipoEnvioEleventa.Producto or TipoEnvioEleventa.Departamento or TipoEnvioEleventa.Recepcion;
+    public static bool SinTurno(this TipoEnvioEleventa tipo) => Todos.Contains(tipo);
+
+    /// <summary>Los de <see cref="SinTurno"/>, como lista: para las consultas a la base.</summary>
+    public static IReadOnlyList<TipoEnvioEleventa> Todos { get; } =
+        [TipoEnvioEleventa.AjusteDeConteo, TipoEnvioEleventa.Producto, TipoEnvioEleventa.Departamento, TipoEnvioEleventa.Recepcion];
 }
 
 /// <summary>

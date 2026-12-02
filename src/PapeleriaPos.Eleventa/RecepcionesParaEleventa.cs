@@ -11,7 +11,8 @@ namespace PapeleriaPos.Eleventa;
 /// <param name="Recepcion">Lo que se escribe: los productos que eleventa tiene, con su marca.</param>
 /// <param name="Espera">No va todavía y no es un error: se dice en la bandeja y se reintenta solo (el alta de un producto que espera).</param>
 /// <param name="Descartada">Ya no queda nada que mandar (todos sus productos se quitaron, o se quedan solo aquí).</param>
-public sealed record RecepcionArmada(RecepcionParaEleventa? Recepcion, string? Espera = null, bool Descartada = false);
+/// <param name="PorRevisar">No va a ir sola: por qué (el alta que esperaba ya no está en la bandeja, o cambió quién manda en el catálogo).</param>
+public sealed record RecepcionArmada(RecepcionParaEleventa? Recepcion, string? Espera = null, bool Descartada = false, string? PorRevisar = null);
 
 /// <summary>
 /// Lo recibido en el POS con «Recibir mercancía en el POS» prendido, hacia eleventa (docs/propuestas/recibir-mercancia-con-eleventa.md, R2): la
@@ -36,6 +37,9 @@ public static class RecepcionesParaEleventa
     /// <summary>Lo que dice una recepción que se perdió en eleventa al restaurar un respaldo.</summary>
     public const string SePerdio = "Eleventa ya no tiene esta recepción: se perdió al restaurar un respaldo. Reintenta para escribirla otra vez, "
         + "o captúrala a mano en eleventa y márcala «Ya la capturé en eleventa».";
+
+    /// <summary>Con qué empieza lo que dice una recepción que espera el alta de un producto.</summary>
+    public const string EsperaElAlta = "Espera a que eleventa tenga ";
 
     /// <summary>El módulo y el principio de la clave del aviso de una recepción por revisar (uno por recepción).</summary>
     public const string ClaveDelAviso = "recepcion-eleventa:";
@@ -64,10 +68,23 @@ public static class RecepcionesParaEleventa
             var ya = await RecibirConEleventa.ProductosDeEleventaAsync(db, sinProducto.Select(r => r.VarianteId), ct);
             foreach (var r in sinProducto.Where(r => ya.ContainsKey(r.VarianteId)))
                 r.ProductoEleventa = ya[r.VarianteId];
-            if (sinProducto.Any(r => r.ProductoEleventa is null) && await TrastiendaEnElPiloto.ElPosMandaAquiAsync(db, ct))
+            var faltan = sinProducto.Where(r => r.ProductoEleventa is null).Select(r => r.VarianteId).ToList();
+            if (faltan.Count > 0)
             {
-                var faltan = await NombresAsync(db, sinProducto.Where(r => r.ProductoEleventa is null).Select(r => r.VarianteId), ct);
-                return new(null, Espera: $"Espera a que eleventa tenga {Lista(faltan)}: su alta va en la bandeja y la recepción va detrás.");
+                var nombres = await NombresAsync(db, faltan, ct);
+                // Su alta tiene que estar esperando en la bandeja; si quedó por revisar o se descartó, la recepción no va a llegar sola (revisión de #305).
+                var enLaBandeja = await db.EnviosAEleventa.AsNoTracking()
+                    .Where(e => e.Tipo == TipoEnvioEleventa.Producto && e.Estado == EstadoEnvioEleventa.Pendiente && e.VarianteId != null && faltan.Contains(e.VarianteId.Value))
+                    .Select(e => e.VarianteId!.Value).Distinct().CountAsync(ct);
+                if (await TrastiendaEnElPiloto.ElPosMandaAquiAsync(db, ct))
+                    return enLaBandeja == faltan.Count
+                        ? new(null, Espera: $"{EsperaElAlta}{Lista(nombres)}: su alta va en la bandeja y la recepción va detrás.")
+                        : new(null, PorRevisar: $"Eleventa no tiene {Lista(nombres)} y su alta ya no está en la bandeja (quedó por revisar o se descartó): "
+                            + "arréglala y reintenta, o quítalo de la recepción.");
+                // Ya no manda el POS en el catálogo: se quedan solo aquí. Salvo si ya se intentó mandar sin ellos no, con ellos: lo que se intentó no cambia.
+                if (envio.Intentos > 0)
+                    return new(null, PorRevisar: $"Cambió quién manda en el catálogo y eleventa no tiene {Lista(nombres)}: lo que ya se intentó mandar "
+                        + "no se cambia solo. Quítalo de la recepción y reintenta, o captúrala a mano en eleventa.");
             }
         }
         var van = renglones.Where(r => r.ProductoEleventa is not null).ToList();
@@ -101,8 +118,11 @@ public static class RecepcionesParaEleventa
                 {
                     var porProducto = recibos.ToDictionary(r => r.ProductoId, r => r.ReciboId);
                     foreach (var r in await db.RecepcionesEnEleventa.Where(r => r.EnvioId == envio.Id && r.QuitadoUtc == null).ToListAsync(ct))
+                    {
                         if (r.ProductoEleventa is { } p && porProducto.TryGetValue(p, out var recibo))
                             r.ReciboEleventa = recibo;
+                        r.NoEstaEnEleventa = false;
+                    }
                 }
                 await avisos.QuitarAsync(sucursal, ModulosDeAvisos.Inventario.Clave, ClaveDelAviso + envio.Id, ct: ct);
                 break;
@@ -119,23 +139,45 @@ public static class RecepcionesParaEleventa
     }
 
     /// <summary>
-    /// Quita un producto de una recepción que no entró (eleventa ya no lo tiene: reintentar no lo arregla): no va a eleventa y se queda solo
-    /// aquí. Lo demás se manda al reintentar. Regresa su nombre, para la bitácora (que anota quien llama, con el permiso y su nota).
+    /// Anota de una recepción que eleventa rechazó cuáles de sus productos ya no tiene (<paramref name="productos"/>, de <see cref="ChoqueConEleventa.SinProducto"/>):
+    /// solo esos se pueden quitar. Sin guardar.
+    /// </summary>
+    public static async Task SinProductoAsync(PosDbContext db, EnvioAEleventa envio, IReadOnlyCollection<int> productos, CancellationToken ct = default)
+    {
+        foreach (var r in await db.RecepcionesEnEleventa.Where(r => r.EnvioId == envio.Id && r.QuitadoUtc == null).ToListAsync(ct))
+            r.NoEstaEnEleventa = r.ProductoEleventa is { } p && productos.Contains(p);
+    }
+
+    /// <summary>Si ese renglón se puede quitar: eleventa ya no tiene su producto, o nunca lo tuvo (su alta no llegó).</summary>
+    private static bool SeQuita(RecepcionEleventaRenglon r) => r.NoEstaEnEleventa || r.ProductoEleventa is null;
+
+    /// <summary>
+    /// Quita un producto de una recepción que no entró porque eleventa ya no lo tiene (reintentar no lo arregla): no va a eleventa y se queda solo
+    /// aquí. Lo demás se manda al reintentar. Solo uno que eleventa ya no tiene, y nunca el último (revisión de #305: quitar uno que eleventa sí
+    /// tiene haría que la lectura bajara la existencia de aquí con la mercancía en el anaquel). Regresa su nombre, para la bitácora (que anota
+    /// quien llama, con el permiso y su nota).
     /// </summary>
     public static async Task<string> QuitarAsync(PosDbContext db, EnvioAEleventa envio, Guid varianteId, Guid usuarioId, DateTime ahoraUtc, CancellationToken ct = default)
     {
-        var renglon = await db.RecepcionesEnEleventa.SingleOrDefaultAsync(r => r.EnvioId == envio.Id && r.VarianteId == varianteId && r.QuitadoUtc == null, ct)
-            ?? throw new InvalidOperationException("Ese producto ya no está en la recepción.");
+        var renglones = await db.RecepcionesEnEleventa.Where(r => r.EnvioId == envio.Id && r.QuitadoUtc == null).ToListAsync(ct);
+        var renglon = renglones.SingleOrDefault(r => r.VarianteId == varianteId) ?? throw new InvalidOperationException("Ese producto ya no está en la recepción.");
+        if (!SeQuita(renglon))
+            throw new InvalidOperationException("Eleventa sí tiene ese producto: no se quita. Reintenta la recepción, o márcala «Ya la capturé en eleventa».");
+        if (renglones.Count == 1)
+            throw new InvalidOperationException("Es el único producto de la recepción: no se quita. Si no va a eleventa, usa «No va a eleventa».");
         (renglon.QuitadoUtc, renglon.QuitoId) = (ahoraUtc, usuarioId);
         return (await NombresAsync(db, [varianteId], ct)).Single();
     }
 
-    /// <summary>Lo que lleva una recepción, para la bandeja: cada producto (sin los quitados), con su variante para poder quitarlo.</summary>
-    public static async Task<List<(Guid Variante, string Nombre)>> ProductosAsync(PosDbContext db, Guid envioId, CancellationToken ct = default)
+    /// <summary>
+    /// Lo que lleva una recepción, para la bandeja: cada producto (sin los quitados), con su variante y si se puede quitar (eleventa ya no lo tiene,
+    /// y no es el último).
+    /// </summary>
+    public static async Task<List<(Guid Variante, string Nombre, bool SeQuita)>> ProductosAsync(PosDbContext db, Guid envioId, CancellationToken ct = default)
     {
-        var variantes = await VariantesAsync(db, envioId, ct);
-        var nombres = await NombresAsync(db, variantes, ct);
-        return variantes.Zip(nombres).Select(x => (x.First, x.Second)).ToList();
+        var renglones = await db.RecepcionesEnEleventa.AsNoTracking().Where(r => r.EnvioId == envioId && r.QuitadoUtc == null).OrderBy(r => r.Id).ToListAsync(ct);
+        var nombres = await NombresAsync(db, renglones.Select(r => r.VarianteId), ct);
+        return renglones.Zip(nombres).Select(x => (x.First.VarianteId, x.Second, SeQuita(x.First) && renglones.Count > 1)).ToList();
     }
 
     private static Task<List<Guid>> VariantesAsync(PosDbContext db, Guid envioId, CancellationToken ct) =>

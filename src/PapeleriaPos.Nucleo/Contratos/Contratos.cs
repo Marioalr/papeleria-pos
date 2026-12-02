@@ -1766,11 +1766,15 @@ public sealed record SolicitudReanudarPuente(Guid UsuarioId, Guid CajaId, string
 /// Una recepción del POS que no entró a eleventa (recibir-mercancia-con-eleventa.md, R2): sus productos, para quitar uno que eleventa ya no tiene.
 /// Sus salidas son otras: reintentar, «Ya la capturé en eleventa» y «No va a eleventa», con «Recibir con factura: modificar lo que llegó».
 /// </param>
+/// <param name="Pendiente">
+/// Una recepción que sigue en la bandeja esperando (el interruptor apagado, el alta de un producto): sin «Reintentar», con las demás salidas.
+/// </param>
 public sealed record PorRevisarEleventaDto(Guid? EnvioId, Guid? VueltaId, string Descripcion, DateTime FechaLocal, long TotalCentavos, string Motivo,
-    bool EligeAnotacion = false, IReadOnlyList<ProductoDeRecepcionDto>? Recepcion = null);
+    bool EligeAnotacion = false, IReadOnlyList<ProductoDeRecepcionDto>? Recepcion = null, bool Pendiente = false);
 
 /// <summary>Un producto de una recepción que no entró a eleventa.</summary>
-public sealed record ProductoDeRecepcionDto(Guid VarianteId, string Nombre);
+/// <param name="SeQuita">Eleventa ya no lo tiene y no es el último: se puede quitar de la recepción.</param>
+public sealed record ProductoDeRecepcionDto(Guid VarianteId, string Nombre, bool SeQuita = false);
 
 /// <summary>
 /// Una devolución o cancelación hecha en eleventa que puede ser la anotación a mano de una devolución de aquí, leída en vivo

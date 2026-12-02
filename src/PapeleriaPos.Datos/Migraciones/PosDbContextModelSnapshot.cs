@@ -4783,6 +4783,9 @@ namespace PapeleriaPos.Datos.Migraciones
                     b.Property<DateTime>("MarcaUtc")
                         .HasColumnType("TEXT");
 
+                    b.Property<bool>("NoEstaEnEleventa")
+                        .HasColumnType("INTEGER");
+
                     b.Property<int?>("ProductoEleventa")
                         .HasColumnType("INTEGER");
 

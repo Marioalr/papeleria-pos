@@ -45,6 +45,7 @@ namespace PapeleriaPos.Datos.Migraciones
                     CostoCentavos = table.Column<long>(type: "INTEGER", nullable: false),
                     MarcaUtc = table.Column<DateTime>(type: "TEXT", nullable: false),
                     ReciboEleventa = table.Column<int>(type: "INTEGER", nullable: true),
+                    NoEstaEnEleventa = table.Column<bool>(type: "INTEGER", nullable: false),
                     QuitadoUtc = table.Column<DateTime>(type: "TEXT", nullable: true),
                     QuitoId = table.Column<Guid>(type: "TEXT", nullable: true)
                 },

@@ -67,7 +67,7 @@ public static partial class EnvioEleventa
     /// <para>
     /// Antes de escribir, en la misma transacción: la huella (<see cref="EleventaRestaurada"/>); la marca (si ya están todos sus
     /// recibos, regresa los mismos sin escribir); que eleventa siga en «Costo Promedio»; y que tenga todos los productos, sin
-    /// borrar, que lleven inventario, que no sean kits y sin existencia negativa. Si algo de eso falla, no se escribe nada
+    /// borrar, que lleven inventario y que no sean kits. Si algo de eso falla, no se escribe nada
     /// (<see cref="ChoqueConEleventa"/>: queda por revisar). Si una caja de eleventa mueve alguna de esas existencias en ese instante, o
     /// crea el renglón de existencia de uno que no lo tenía, se vuelve a leer y a intentar unas veces. Los cambios a lo que ya existe van
     /// primero y los recibos al final: un choque sale antes de tomar folios del contador, que no regresa aunque se deshaga la transacción.
@@ -79,14 +79,16 @@ public static partial class EnvioEleventa
     {
         var renglones = Juntar(recepcion.Renglones);
         var marca = MarcaLocal(recepcion);
-        return await ConReintentosAsync(() => EscribirRecepcionAsync(c, caja, marca, renglones, ct), ct, ChoquesAlRecibir);
+        return await ConReintentosAsync(() => EscribirRecepcionAsync(c, caja, marca, renglones, ct), ct);
     }
 
     /// <summary>
     /// Además de los choques de siempre: dos transacciones crean a la vez el renglón de existencia de un producto que no lo tenía (el
-    /// <c>UNIQUE (PRODUCTO_ID)</c> de <c>INVENTARIO_BALANCES</c>). Al volver a leer, ya lo tiene y se suma a lo que hay.
+    /// <c>UNIQUE (PRODUCTO_ID)</c> de <c>INVENTARIO_BALANCES</c>). Solo ese: el de otra tabla (un recibo con un ID que ya existe) no se arregla
+    /// reintentando y gastaría folios (revisión de #305).
     /// </summary>
-    private static readonly HashSet<int> ChoquesAlRecibir = [335544665 /* unique_key_violation */];
+    private static bool ExistenciaCreadaALaVez(FbException ex) =>
+        ex.Errors.Any(e => e.Number == 335544665 /* unique_key_violation */) && ex.Message.Contains("INVENTARIO_BALANCES", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>La marca en hora local: si quien la arma la manda en UTC, se pasa a la hora de México.</summary>
     private static DateTime MarcaLocal(RecepcionParaEleventa recepcion) =>
@@ -243,18 +245,21 @@ public static partial class EnvioEleventa
         // Todo lo que se va a escribir, leído en la misma foto. Si falta algo, no se escribe nada: se dice todo lo que falta de una vez.
         var productos = new List<ProductoAlRecibir>();
         var problemas = new List<string>();
+        var sinProducto = new List<int>();
         foreach (var r in renglones)
         {
             if (await sql.FilaAsync("SELECT DESCRIPCION, PCOSTO, PVENTA, ELIMINADO_EN, USA_INVENTARIO, ES_KIT FROM PRODUCTOS WHERE ID = @id", [("id", r.ProductoId)])
                 is not { } p)
             {
                 problemas.Add($"eleventa no tiene el producto {r.ProductoId}");
+                sinProducto.Add(r.ProductoId);
                 continue;
             }
             var nombre = p[0] is string descripcion ? descripcion.Trim() : "";
             if (p[3] is not DBNull)
             {
                 problemas.Add($"eleventa borró «{nombre}» (producto {r.ProductoId})");
+                sinProducto.Add(r.ProductoId);
                 continue;
             }
             // F4 de un kit o de un producto que no lleva inventario: no se sabe qué escribe eleventa (se observa). Hasta verlo, por revisar.
@@ -271,13 +276,16 @@ public static partial class EnvioEleventa
             var balance = await sql.FilaAsync("SELECT CANTIDAD_ACTUAL FROM INVENTARIO_BALANCES WHERE PRODUCTO_ID = @p", [("p", r.ProductoId)]);
             // Al milésimo, como la lectura: un granel que eleventa deja en −0.00000001 por el FLOAT es 0, no una existencia negativa.
             var habia = Math.Round(Cantidad(balance?[0]), 3, MidpointRounding.AwayFromZero);
-            // Promediar con una existencia negativa da un costo sin sentido, y no se sabe qué hace F4 (se observa): por revisar.
-            if (habia < 0)
-                problemas.Add($"eleventa tiene {habia:0.###} de «{nombre}» (existencia negativa)");
+            // Con existencia negativa (se vendió antes de que llegara la recepción) se recibe igual: la existencia queda en lo que había más lo
+            // recibido, y el costo es el de la nota, como sin existencia (no hay con qué promediar). Así queda como si la recepción hubiera
+            // llegado antes que la venta. Lo decidí yo (revisión de #305), por revisar hasta observar F4 con existencia negativa (punto 3).
             productos.Add(new ProductoAlRecibir(r, nombre, Cantidad(p[1]), Cantidad(p[2]), habia, balance is not null));
         }
         if (problemas.Count > 0)
-            throw new ChoqueConEleventa($"La recepción no se le puede mandar a eleventa: {string.Join("; ", problemas)}. No se escribió nada.");
+            throw new ChoqueConEleventa($"La recepción no se le puede mandar a eleventa: {string.Join("; ", problemas)}. No se escribió nada.")
+            {
+                SinProducto = sinProducto,
+            };
 
         // Primero lo que ya existe, que es donde puede chocar con una caja de eleventa (la existencia y el producto): así el choque sale
         // antes de tomar folios. El contador no regresa aunque la transacción se deshaga, y cada reintento quemaría unos.

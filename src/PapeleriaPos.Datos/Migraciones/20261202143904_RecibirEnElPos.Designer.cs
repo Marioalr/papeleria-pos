@@ -11,7 +11,7 @@ using PapeleriaPos.Datos;
 namespace PapeleriaPos.Datos.Migraciones
 {
     [DbContext(typeof(PosDbContext))]
-    [Migration("20261202043741_RecibirEnElPos")]
+    [Migration("20261202143904_RecibirEnElPos")]
     partial class RecibirEnElPos
     {
         /// <inheritdoc />
@@ -4782,6 +4782,9 @@ namespace PapeleriaPos.Datos.Migraciones
 
                     b.Property<DateTime>("MarcaUtc")
                         .HasColumnType("TEXT");
+
+                    b.Property<bool>("NoEstaEnEleventa")
+                        .HasColumnType("INTEGER");
 
                     b.Property<int?>("ProductoEleventa")
                         .HasColumnType("INTEGER");

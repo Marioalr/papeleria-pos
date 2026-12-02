@@ -1356,6 +1356,10 @@
             {
                 <small id="aj-@RecibirEnElPos-aviso">Lo que recibas aquí no lo captures en eleventa: se lo escribe el puente.</small>
             }
+            @if (_recibirEnElPos is { Recibir: false, SinMandar: > 0 and var sinMandar })
+            {
+                <small id="aj-@RecibirEnElPos-sin-mandar" class="error">Quedan @sinMandar @(sinMandar == 1 ? "recepción" : "recepciones") sin mandar: esperan en la bandeja. Préndelo para mandarlas, o márcalas en el puente con eleventa («Ya la capturé en eleventa» o «No va a eleventa»).</small>
+            }
         </text>;
 
     /// <summary>← y Inicio, «Apagado»; → y Fin, «Prendido»: lo eligen y le pasan el cursor. Tab sale del grupo.</summary>

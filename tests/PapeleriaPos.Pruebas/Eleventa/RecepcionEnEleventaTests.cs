@@ -202,23 +202,38 @@ public class RecepcionEnEleventaTests
     }
 
     [FactConFirebird]
-    public async Task Un_producto_borrado_o_con_existencia_negativa_detiene_toda_la_recepcion()
+    public async Task Un_producto_borrado_o_que_eleventa_no_tiene_detiene_toda_la_recepcion()
     {
         await using var e = await TiendaAsync();
         await e.EjecutarAsync("UPDATE PRODUCTOS SET ELIMINADO_EN = @cuando WHERE ID = 12", ("cuando", Marca.AddHours(-1)));
-        await e.EjecutarAsync("UPDATE INVENTARIO_BALANCES SET CANTIDAD_ACTUAL = -2 WHERE PRODUCTO_ID = 13");
 
         var choque = await Assert.ThrowsAsync<ChoqueConEleventa>(() => EnvioEleventa.RecibirAsync(e.Conexion, Caja,
             Recepcion(new(11, 10, 13.1m), new RenglonParaRecibir(12, 1, 2.4m), new RenglonParaRecibir(99, 1, 1), new RenglonParaRecibir(13, 5, 1.5m))));
+        // Solo esos dos se pueden quitar de la recepción.
+        Assert.Equal([12, 99], choque.SinProducto);
 
         // Dice todo lo que falta de una vez, y no escribió nada: ni lo que sí se podía.
         // El borrado, con su nombre; el que nunca existió, solo con su número.
         Assert.Contains("eleventa borró «Listón por metro» (producto 12)", choque.Message);
         Assert.Contains("eleventa no tiene el producto 99", choque.Message);
         Assert.DoesNotContain("99 (", choque.Message);
-        Assert.Contains("eleventa tiene -2 de «Lápiz HB» (existencia negativa)", choque.Message);
         Assert.Equal(((0, 0, 0), 4d, 830L), (await CuantosAsync(e), await ExistenciaAsync(e, 11), await ContadorAsync(e)));
         Assert.Equal(12.5f, Convert.ToSingle((await ProductoAsync(e, 11))["PCOSTO"]));
+    }
+
+    [FactConFirebird]
+    public async Task Con_existencia_negativa_se_recibe_igual_con_el_costo_de_la_nota()
+    {
+        await using var e = await TiendaAsync();
+        // Se vendieron 2 lápices antes de que llegara la recepción (revisión de #305): eleventa quedó en −2.
+        await e.EjecutarAsync("UPDATE INVENTARIO_BALANCES SET CANTIDAD_ACTUAL = -2 WHERE PRODUCTO_ID = 13");
+
+        var r = await EnvioEleventa.RecibirAsync(e.Conexion, Caja, Recepcion(new(13, 5, 1.5m)));
+
+        // Queda como si la recepción hubiera llegado antes que la venta: 3, y el costo de la nota (no hay con qué promediar).
+        Assert.Equal(new RenglonRecibidoEnEleventa(13, 831, Habia: -2, Quedo: 3, CostoDespues: 1.5m), r.Renglones.Single());
+        Assert.Equal((3d, 1.5f), (await ExistenciaAsync(e, 13), Convert.ToSingle((await ProductoAsync(e, 13))["PCOSTO"])));
+        Assert.Equal(-2d, Doble(await e.ValorAsync("SELECT CANTIDAD_ANTERIOR FROM INVENTARIO_HISTORIAL WHERE PRODUCTO_ID = 13")));
     }
 
     [FactConFirebird]
@@ -452,15 +467,22 @@ public class RecepcionEnEleventaTests
     }
 
     [FactConFirebird]
-    public async Task Cancelada_antes_de_escribir_no_deja_nada()
+    public async Task Cancelada_mientras_espera_a_una_caja_de_eleventa_no_deja_nada()
     {
         await using var e = await TiendaAsync();
-        using var cancelada = new CancellationTokenSource();
-        await cancelada.CancelAsync();
+        // Una caja de eleventa tiene apartada la existencia del listón: la recepción choca y espera para reintentar; en eso se cancela.
+        await using var otra = new FbConnection(e.Servidor.Cadena());
+        await otra.OpenAsync();
+        await using var cobrando = await otra.BeginTransactionAsync();
+        await using (var resta = new FbCommand("UPDATE INVENTARIO_BALANCES SET CANTIDAD_ACTUAL = CANTIDAD_ACTUAL - 1 WHERE PRODUCTO_ID = 12", otra, cobrando))
+            await resta.ExecuteNonQueryAsync();
+        using var cancelada = new CancellationTokenSource(TimeSpan.FromMilliseconds(300));
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
-            EnvioEleventa.RecibirAsync(e.Servidor, Caja, Recepcion(new(11, 10, 13.1m), new RenglonParaRecibir(12, 1, 2.4m)), cancelada.Token));
+            EnvioEleventa.RecibirAsync(e.Conexion, Caja, Recepcion(new(11, 10, 13.1m), new RenglonParaRecibir(12, 1, 2.4m)), cancelada.Token));
+        await cobrando.RollbackAsync();
 
+        // No quedó nada, ni el cuaderno que ya se había escrito en el intento, ni folios gastados.
         Assert.Equal(((0, 0, 0), 4d, 830L), (await CuantosAsync(e), await ExistenciaAsync(e, 11), await ContadorAsync(e)));
     }
 
