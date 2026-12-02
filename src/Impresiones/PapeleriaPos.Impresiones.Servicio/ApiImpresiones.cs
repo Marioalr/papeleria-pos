@@ -77,6 +77,12 @@ public static class ApiImpresiones
         api.MapGet("/impresiones/{id:guid}/miniatura", async (Guid id, PosDbContext db) =>
             await ImpresionesDelPos.Registro(db).MiniaturaAsync(id) is { Length: > 0 } png ? Results.Bytes(png, "image/png") : Results.NoContent());
 
+        // El desglose de una impresión (→ en F2, 2026-12-02), como el de Control Print: con qué salió para cualquiera; del costo al precio, solo
+        // para quien tiene «Ver costos, utilidad y margen».
+        api.MapGet("/impresiones/{id:guid}/desglose", async (Guid id, Guid usuarioId, PosDbContext db) =>
+            await ImpresionesDelPos.Registro(db).DesgloseAsync(id, await VeCostoAsync(db, usuarioId)) is { } desglose
+                ? Results.Ok(desglose) : Results.NotFound());
+
         // ── Control Print, solo leyendo (las tarjetas de su cola en F2, 2026-10-25) ──
 
         // Su cola por cobrar, sin lo que ya se cobró en esta caja. Con la versión que ya tiene la caja, nada (204): no se vuelve a

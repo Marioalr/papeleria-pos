@@ -70,6 +70,22 @@ public sealed record ImpresionPorCobrarDto(
     Guid? PapelVarianteId = null);
 
 /// <summary>
+/// El desglose de una impresión por cobrar (→ en F2; el dueño, 2026-12-02: «el desglose de una impresión no incluye el mismo que el de
+/// Control Print»): lo que mostraba Control Print al elegir un trabajo. F2 lo pide al abrirlo, no viene en la lista.
+/// </summary>
+/// <param name="Ajustes">Con qué salió: «Calidad Normal · Papel normal · Carta · Dúplex · 3 hojas». Lo ve cualquiera, como en Control Print.</param>
+/// <param name="Medicion">«Cobertura medida página por página», «Estimado por número de páginas»…</param>
+/// <param name="Costo">
+/// Del costo al precio, renglón por renglón (cada tinta, el papel, la caja de mantenimiento, la luz, la depreciación, el costo, la ganancia y
+/// el precio). Vacío sin «Ver costos, utilidad y margen» (lo revisa la API).
+/// </param>
+/// <param name="Avisos">Lo que avisó el cálculo; vacío sin el permiso.</param>
+public sealed record DesgloseImpresionDto(string Ajustes, string Medicion, IReadOnlyList<RenglonDesgloseDto> Costo, IReadOnlyList<string> Avisos);
+
+/// <summary>Un renglón del desglose: «Tinta cian · 1.2 in² · $0.35». <paramref name="Resaltado"/>: el costo y el precio, en negritas.</summary>
+public sealed record RenglonDesgloseDto(string Nombre, string Detalle, decimal Pesos, bool Resaltado = false);
+
+/// <summary>
 /// El precio cambiado a mano de una impresión (2026-11-29, Ctrl+E en F2; docs/propuestas/cambiar-precio-de-una-impresion.md): el que tenía,
 /// quién lo cambió, cuándo y la nota. El de ahora es el <see cref="ImpresionPorCobrarDto.PrecioCentavos"/>.
 /// </summary>

@@ -332,7 +332,8 @@ else
                     {
                         var tarjeta = t;
                         var clase = "imp-tarjeta" + (Elegida(t) ? " elegida" : "") + (t.DeControlPrint is null ? " de-aqui con-x" : "")
-                                    + (SeCobraAqui(t) ? "" : " no-aqui") + (t.EnTicketDe is null ? "" : " en-celular");
+                                    + (SeCobraAqui(t) ? "" : " no-aqui") + (t.EnTicketDe is null ? "" : " en-celular")
+                                    + (_desglosadas.Contains(t.Clave) ? " desglosada" : _volvio == t.Clave ? " volvio" : "");
                         <div class="@clase" @key="t.Clave" id="@IdDe(t)" tabindex="0" data-tarjeta @onclick="() => Alternar(tarjeta)" @ondblclick="() => DobleClicAsync(tarjeta)"
                              @onkeydown="e => AlTeclearAsync(e, tarjeta)" @onfocus="() => _cursor = tarjeta.Clave"
                              role="checkbox" aria-checked="@(Elegida(t) ? "true" : "false")" aria-disabled="@(SeCobraAqui(t) ? "false" : "true")"
@@ -526,24 +527,61 @@ else
                                     <small>costo @Formato.Dinero(costo)</small>
                                 }
                             </span>
-                            @if (Desglose(t) is { } desglose)
+                            @if (t.DelModulo is { } paraDesglose)
                             {
-                                @* Su precio por hoja (el dueño, 2026-11-29: «al lateral, como las variantes de un producto con la flecha al lado»): la flecha
-                                   (o → con el cursor en la tarjeta) lo despliega abajo; ← lo cierra. Ni su clic ni sus teclas eligen la tarjeta. *@
+                                @* Su desglose (el dueño, 2026-11-29: «al lateral, como las variantes de un producto con la flecha al lado»; 2026-12-02: «el
+                                   mismo que el de Control Print… que la ficha cubra todo, se puede deslizar y regresar con la otra flecha»): la flecha (o →
+                                   con el cursor en la tarjeta) desliza la ficha sobre toda la tarjeta; ← (o la flecha) la regresa. Ni su clic ni sus
+                                   teclas eligen la tarjeta. *@
                                 var abierto = _desglosadas.Contains(t.Clave);
-                                <button class="imp-flecha" id="@($"imp-desglose-{t.Clave}")" tabindex="-1" title="@(abierto ? "Cerrar (←)" : "Su precio por hoja (→)")"
-                                        aria-label="@(abierto ? "Cerrar el precio por hoja" : "Ver su precio por hoja")" aria-expanded="@(abierto ? "true" : "false")"
-                                        @onclick:stopPropagation="true" @onclick="() => AlternarDesglose(tarjeta)">
-                                    <Ico Nombre="@(abierto ? "abajo" : "derecha")" />
+                                <button class="imp-flecha" id="@($"imp-desglose-{t.Clave}")" tabindex="-1" title="@(abierto ? "Regresar (←)" : "Su desglose (→)")"
+                                        aria-label="@(abierto ? "Regresar a la tarjeta" : "Ver su desglose")" aria-expanded="@(abierto ? "true" : "false")"
+                                        @onclick:stopPropagation="true" @onclick="() => AlternarDesgloseAsync(tarjeta)">
+                                    <Ico Nombre="@(abierto ? "izquierda" : "derecha")" />
                                 </button>
                                 @if (abierto)
                                 {
+                                    var desglose = _desgloses.GetValueOrDefault(ClaveDelDesglose(paraDesglose));
                                     <span class="imp-desglose" id="@($"imp-por-hoja-{t.Clave}")">
-                                        @foreach (var renglon in desglose)
+                                        <span class="imp-desglose-titulo">
+                                            <strong>@t.TituloConNumero</strong>
+                                            @if (desglose is { Ajustes.Length: > 0 })
+                                            {
+                                                <small>@desglose.Ajustes</small>
+                                            }
+                                        </span>
+                                        @if (PorHoja(t) is { } porHoja)
                                         {
-                                            <span>@renglon</span>
+                                            <span class="imp-por-hoja">
+                                                @foreach (var renglon in porHoja)
+                                                {
+                                                    <span>@renglon</span>
+                                                }
+                                            </span>
                                         }
-                                        <small>Es el promedio: cada página lleva su tinta.</small>
+                                        @if (desglose is null)
+                                        {
+                                            <small>@(_errorDesglose ?? "Cargando el desglose…")</small>
+                                        }
+                                        else
+                                        {
+                                            @if (desglose.Costo.Count > 0)
+                                            {
+                                                <span class="imp-costos">
+                                                    @foreach (var r in desglose.Costo)
+                                                    {
+                                                        <span class="@(r.Resaltado ? "resaltado" : null)">
+                                                            <span>@r.Nombre</span><small>@r.Detalle</small><span class="monto">@Pesos(r.Pesos)</span>
+                                                        </span>
+                                                    }
+                                                </span>
+                                            }
+                                            @foreach (var delCalculo in desglose.Avisos)
+                                            {
+                                                <small class="imp-desglose-aviso">@delCalculo</small>
+                                            }
+                                            <small>@desglose.Medicion@(PorHoja(t) is null ? "" : " · el precio por hoja es el promedio: cada página lleva su tinta").</small>
+                                        }
                                     </span>
                                 }
                             }
@@ -1283,11 +1321,9 @@ else
         }
         switch (e.Key)
         {
-            case "ArrowRight" when Desglose(t) is not null && !_desglosadas.Contains(t.Clave):
-                _desglosadas.Add(t.Clave);
-                break;
+            case "ArrowRight" when t.DelModulo is not null && !_desglosadas.Contains(t.Clave):
             case "ArrowLeft" when _desglosadas.Contains(t.Clave):
-                _desglosadas.Remove(t.Clave);
+                await AlternarDesgloseAsync(t);
                 break;
             case "ArrowDown" or "ArrowUp":
                 var todas = _visibles.SelectMany(l => l.Trabajos).ToList();
@@ -1749,17 +1785,55 @@ else
 
     private readonly HashSet<string> _desglosadas = [];
 
-    private void AlternarDesglose(Tarjeta t)
+    /// <summary>La tarjeta que acaba de regresar de su desglose: se desliza de vuelta (caja.css, «volvio»).</summary>
+    private string? _volvio;
+
+    /// <summary>
+    /// Los desgloses ya pedidos (2026-12-02): no vienen en la lista, se piden al abrirlos. Con su precio y su papel en la clave: si cambian
+    /// (Ctrl+E, P, solo lo que salió), se pide de nuevo.
+    /// </summary>
+    private readonly Dictionary<(Guid, long, Guid?), DesgloseImpresionDto> _desgloses = [];
+
+    private static (Guid, long, Guid?) ClaveDelDesglose(ImpresionPorCobrarDto d) => (d.Id, d.PrecioCentavos, d.PapelVarianteId);
+
+    private string? _errorDesglose;
+
+    /// <summary>Abre (desliza) o cierra el desglose de una tarjeta; al abrirlo lo pide si no lo tiene.</summary>
+    private async Task AlternarDesgloseAsync(Tarjeta t)
     {
-        if (!_desglosadas.Remove(t.Clave))
-            _desglosadas.Add(t.Clave);
+        if (_desglosadas.Remove(t.Clave))
+        {
+            _volvio = t.Clave;
+            return;
+        }
+        _desglosadas.Add(t.Clave);
+        _volvio = null;
+        if (t.DelModulo is not { } d || _desgloses.ContainsKey(ClaveDelDesglose(d)))
+            return;
+        _errorDesglose = null;
+        StateHasChanged();
+        try
+        {
+            if (await Cliente.DesgloseImpresionAsync(d.Id, Sesion.UsuarioId) is { } desglose)
+                _desgloses[ClaveDelDesglose(d)] = desglose;
+            else
+                _errorDesglose = "Esta impresión ya no está: cierra con ← y vuelve a abrir F2.";
+        }
+        catch (ErrorCaja ex)
+        {
+            _errorDesglose = ex.Message;
+        }
     }
+
+    /// <summary>Pesos del desglose: con dos decimales; lo de menos de un centavo (la luz), con cuatro, como Control Print.</summary>
+    private static string Pesos(decimal pesos) =>
+        pesos != 0 && Math.Abs(pesos) < 0.01m ? pesos.ToString("$0.0000", CultureInfo.InvariantCulture) : Formato.Dinero((long)Math.Round(pesos * 100, MidpointRounding.AwayFromZero));
 
     /// <summary>
     /// Lo que sale cada hoja de una impresión (el total entre sus hojas), y cada cara y cada copia si son otra cosa; vacío si no se sabe (las de
     /// Control Print no dicen sus hojas).
     /// </summary>
-    private static List<string>? Desglose(Tarjeta t)
+    private static List<string>? PorHoja(Tarjeta t)
     {
         if (t.DelModulo is not { Hojas: { } hojas and > 0 } d)
             return null;
