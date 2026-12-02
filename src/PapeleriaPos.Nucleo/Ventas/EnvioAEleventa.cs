@@ -121,6 +121,12 @@ public class EnvioAEleventa
     public DateTime CreadoUtc { get; set; }
 
     public int Intentos { get; set; }
+
+    /// <summary>
+    /// Lo del catálogo (producto o departamento): cuántas veces eleventa lo rechazó (no la red, el tiempo, la configuración ni un choque de
+    /// candados). Guardado aquí, para que reiniciar el servicio no vuelva a contar desde cero: al quinto, queda por revisar.
+    /// </summary>
+    public int Rechazos { get; set; }
     public DateTime? UltimoIntentoUtc { get; set; }
 
     /// <summary>Por qué no entró la última vez (o por qué queda por revisar), dicho para la tienda.</summary>

@@ -124,7 +124,12 @@ public static class AdvertenciaDelCatalogo
 }
 
 /// <param name="AunqueSePierdan">Al apagarlo con cambios del catálogo esperando ir a eleventa: descartarlos (confirmado en la pantalla).</param>
-public sealed record SolicitudQuienMandaEnElCatalogo(Guid UsuarioId, bool ElPosManda, bool AunqueSePierdan = false);
+/// <param name="CambiosVistos">
+/// Con <paramref name="AunqueSePierdan"/>: lo que la pantalla decía que se perdía (cambios y productos nuevos). Si ya no es lo de ahora, no
+/// se apaga: se pregunta otra vez.
+/// </param>
+public sealed record SolicitudQuienMandaEnElCatalogo(Guid UsuarioId, bool ElPosManda, bool AunqueSePierdan = false, int? CambiosVistos = null,
+    int? NuevosVistos = null);
 
 /// <summary>
 /// El ensayo en seco de prender «el POS manda en el catálogo»: lo que cambiaría en eleventa la primera vez, leído en vivo y sin escribir.
@@ -132,5 +137,6 @@ public sealed record SolicitudQuienMandaEnElCatalogo(Guid UsuarioId, bool ElPosM
 /// <param name="Ejemplos">Unos renglones, para verlos: «Alta: Lápiz HB (7501234567895)», «Cambio: Goma blanca: precio $5.00 → $6.00».</param>
 /// <param name="Error">Si no se pudo leer eleventa: entonces no se puede prender.</param>
 /// <param name="DepartamentosBorrados">Los departamentos emparejados que se borrarían allá (sus productos, al «- Sin Departamento -»).</param>
+/// <param name="DepartamentosRenombrados">Los departamentos emparejados que la primera pasada renombra allá.</param>
 public sealed record EnsayoDelCatalogoDto(int Altas, int Cambios, int Bajas, int PorRevisar, int DepartamentosNuevos, IReadOnlyList<string> Ejemplos,
-    string? Error = null, int DepartamentosBorrados = 0);
+    string? Error = null, int DepartamentosBorrados = 0, int DepartamentosRenombrados = 0);
