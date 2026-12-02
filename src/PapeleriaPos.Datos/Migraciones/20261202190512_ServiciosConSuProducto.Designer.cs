@@ -11,7 +11,7 @@ using PapeleriaPos.Datos;
 namespace PapeleriaPos.Datos.Migraciones
 {
     [DbContext(typeof(PosDbContext))]
-    [Migration("20261202161028_ServiciosConSuProducto")]
+    [Migration("20261202190512_ServiciosConSuProducto")]
     partial class ServiciosConSuProducto
     {
         /// <inheritdoc />
@@ -2320,6 +2320,9 @@ namespace PapeleriaPos.Datos.Migraciones
                     b.Property<bool>("RastreoDeCopias")
                         .HasColumnType("INTEGER");
 
+                    b.Property<bool>("RecibirEnElPos")
+                        .HasColumnType("INTEGER");
+
                     b.Property<int>("SugeridoCoberturaDias")
                         .HasColumnType("INTEGER")
                         .HasDefaultValue(14);
@@ -4613,6 +4616,9 @@ namespace PapeleriaPos.Datos.Migraciones
                     b.Property<int?>("CajeroEleventa")
                         .HasColumnType("INTEGER");
 
+                    b.Property<Guid?>("CompraId")
+                        .HasColumnType("TEXT");
+
                     b.Property<Guid?>("ConteoRenglonId")
                         .HasColumnType("TEXT");
 
@@ -4626,6 +4632,9 @@ namespace PapeleriaPos.Datos.Migraciones
                         .HasColumnType("TEXT");
 
                     b.Property<Guid?>("DevolucionId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid?>("EntradaInventarioId")
                         .HasColumnType("TEXT");
 
                     b.Property<DateTime?>("EnviadaUtc")
@@ -4684,6 +4693,9 @@ namespace PapeleriaPos.Datos.Migraciones
 
                     b.HasKey("Id");
 
+                    b.HasIndex("CompraId")
+                        .IsUnique();
+
                     b.HasIndex("ConteoRenglonId")
                         .IsUnique();
 
@@ -4693,6 +4705,9 @@ namespace PapeleriaPos.Datos.Migraciones
                         .IsUnique();
 
                     b.HasIndex("DevolucionId")
+                        .IsUnique();
+
+                    b.HasIndex("EntradaInventarioId")
                         .IsUnique();
 
                     b.HasIndex("FolioEleventa");
@@ -4751,6 +4766,59 @@ namespace PapeleriaPos.Datos.Migraciones
                         .IsUnique();
 
                     b.ToTable("FoliosRepetidosEnEleventa", (string)null);
+                });
+
+            modelBuilder.Entity("PapeleriaPos.Nucleo.Ventas.RecepcionEleventaRenglon", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("Cantidad")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("CostoCapturado")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("CostoCentavos")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<Guid>("EnvioId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("MarcaUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("NoEstaEnEleventa")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("ProductoEleventa")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime?>("QuitadoUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid?>("QuitoId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("ReciboEleventa")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<Guid>("VarianteId")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("EnvioId");
+
+                    b.HasIndex("ReciboEleventa");
+
+                    b.HasIndex("VarianteId");
+
+                    b.HasIndex("MarcaUtc", "ProductoEleventa")
+                        .IsUnique();
+
+                    b.ToTable("RecepcionesEnEleventa", (string)null);
                 });
 
             modelBuilder.Entity("PapeleriaPos.Nucleo.Ventas.TurnoEnEleventa", b =>
@@ -6365,6 +6433,11 @@ namespace PapeleriaPos.Datos.Migraciones
 
             modelBuilder.Entity("PapeleriaPos.Nucleo.Ventas.EnvioAEleventa", b =>
                 {
+                    b.HasOne("PapeleriaPos.Nucleo.Inventario.Compra", null)
+                        .WithMany()
+                        .HasForeignKey("CompraId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("PapeleriaPos.Nucleo.Inventario.ConteoDelCelularRenglon", null)
                         .WithMany()
                         .HasForeignKey("ConteoRenglonId")
@@ -6383,6 +6456,11 @@ namespace PapeleriaPos.Datos.Migraciones
                     b.HasOne("PapeleriaPos.Nucleo.Ventas.Devolucion", null)
                         .WithMany()
                         .HasForeignKey("DevolucionId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("PapeleriaPos.Nucleo.Inventario.EntradaInventario", null)
+                        .WithMany()
+                        .HasForeignKey("EntradaInventarioId")
                         .OnDelete(DeleteBehavior.Restrict);
 
                     b.HasOne("PapeleriaPos.Nucleo.Turnos.MovimientoCaja", null)
@@ -6411,6 +6489,21 @@ namespace PapeleriaPos.Datos.Migraciones
                     b.HasOne("PapeleriaPos.Nucleo.Ventas.EnvioAEleventa", null)
                         .WithMany()
                         .HasForeignKey("EnvioId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("PapeleriaPos.Nucleo.Ventas.RecepcionEleventaRenglon", b =>
+                {
+                    b.HasOne("PapeleriaPos.Nucleo.Ventas.EnvioAEleventa", null)
+                        .WithMany()
+                        .HasForeignKey("EnvioId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("PapeleriaPos.Nucleo.Catalogo.Variante", null)
+                        .WithMany()
+                        .HasForeignKey("VarianteId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });
