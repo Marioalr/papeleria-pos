@@ -310,15 +310,43 @@ public sealed class CatalogoMandadoAEleventaTests
             var hasta = rechazos;
             await EsperarAsync(EnvioAsync, x => x?.Intentos >= hasta);
         }
-        // Una vuelta por cada vez que la prueba la pide: cuatro rechazos, y sigue pendiente.
+        // Una vuelta por cada vez que la prueba la pide: cuatro rechazos, guardados en su renglón, y sigue pendiente.
         var envio = (await EnvioAsync())!;
-        Assert.Equal((EstadoEnvioEleventa.Pendiente, EnvioVentasEleventa.RechazosDelCatalogo - 1), (envio.Estado, envio.Intentos));
+        Assert.Equal((EstadoEnvioEleventa.Pendiente, EnvioVentasEleventa.RechazosDelCatalogo - 1, EnvioVentasEleventa.RechazosDelCatalogo - 1),
+            (envio.Estado, envio.Intentos, envio.Rechazos));
         Assert.Null((await c.Http.GetFromJsonAsync<PuenteEleventaDto>("api/eleventa/pantalla"))!.Atorado);
 
         // Al quinto rechazo, por revisar, con lo que dijo eleventa.
         envio = await EnEleventaDespuesAsync(c, EnvioAsync, x => x?.Estado == EstadoEnvioEleventa.PorRevisar);
         Assert.Equal((EstadoEnvioEleventa.PorRevisar, EnvioVentasEleventa.RechazosDelCatalogo), (envio!.Estado, envio.Intentos));
         Assert.Null(await EnEleventaAsync(e, "RECHAZO-1"));
+    }
+
+    [FactConFirebird]
+    public async Task Los_rechazos_de_antes_de_reiniciar_el_servicio_cuentan()
+    {
+        var (e, servicio, c) = await TiendaAsync(posManda: true);
+        await using var _ = e;
+        await using var __ = servicio;
+        await e.EjecutarAsync("ALTER TABLE PRODUCTOS ADD CONSTRAINT CK_DE_LA_PRUEBA CHECK (CODIGO <> 'RECHAZO-2')");
+        var malo = (await AltaAsync(c, "RECHAZO-2", "Lo que eleventa ya rechazó", 850)).Variantes[0].Id!.Value;
+        // Ya en la bandeja, con cuatro rechazos de antes de que se reiniciara el servicio (este servicio no los vio).
+        await using (var db = servicio.Base())
+        {
+            db.EnviosAEleventa.Add(new EnvioAEleventa
+            {
+                Tipo = TipoEnvioEleventa.Producto, VarianteId = malo, CreadoUtc = DateTime.UtcNow, Rechazos = EnvioVentasEleventa.RechazosDelCatalogo - 1,
+            });
+            await db.SaveChangesAsync();
+        }
+
+        // Un rechazo más, el primer intento de este servicio: por revisar.
+        var envio = await EnEleventaDespuesAsync(c, async () =>
+        {
+            await using var db = servicio.Base();
+            return await db.EnviosAEleventa.AsNoTracking().SingleAsync(x => x.VarianteId == malo);
+        }, x => x.Estado == EstadoEnvioEleventa.PorRevisar);
+        Assert.Equal((EstadoEnvioEleventa.PorRevisar, 1, EnvioVentasEleventa.RechazosDelCatalogo), (envio.Estado, envio.Intentos, envio.Rechazos));
     }
 
     [FactConFirebird]

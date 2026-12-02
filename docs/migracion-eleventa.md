@@ -1550,7 +1550,8 @@ primera vez) avanzan en la misma transacción. Al apagar se quitan todas, tambi�
   devoluciones…), luego los cambios a productos que eleventa ya tiene y al final los borrados de departamentos; del catálogo, a lo más 50
   por vuelta (la primera vez entran todos y no deben atrasar las ventas). Lo que eleventa rechaza cinco veces queda por revisar: cuentan
   solo sus rechazos, no las fallas de red, el tiempo, un choque de candados, la configuración (la clave de Firebird, la base que se
-  movió) ni la espera de un turno (`EnvioVentasEleventa.EsRechazoDelCatalogo`). Lo del catálogo no es lo que detiene la bandeja (no sale
+  movió) ni la espera de un turno (`EnvioVentasEleventa.EsRechazoDelCatalogo`). Se cuentan en su renglón de la bandeja
+  (`EnviosAEleventa.Rechazos`): un reinicio del servicio no los pierde. Lo del catálogo no es lo que detiene la bandeja (no sale
   como atorado) ni hace que el cobro deje de esperar a eleventa: sin red, solo lo del catálogo espera un minuto. Si el interruptor sigue
   prendido pero a esta PC le quitaron `Eleventa:CatalogoDesdeElPos` (o vuelve a faltar algo para encender), lo del catálogo espera con su
   propio texto y sale un aviso: no es lo mismo que apagarlo. Una venta con un producto

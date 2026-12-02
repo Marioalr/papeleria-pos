@@ -71,8 +71,6 @@ public sealed class EnvioVentasEleventa(
     private DateTime _sinRedHastaUtc;
     // Lo del catálogo lleva su propia espera sin red: que se le vaya la red a un producto no hace que el cobro deje de esperar a eleventa.
     private DateTime _catalogoSinRedHastaUtc;
-    // Los rechazos de eleventa de cada envío del catálogo (solo los rechazos, no los intentos), en este arranque.
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, int> _rechazosDelCatalogo = new();
     private DateTime? _ultimoEnvioUtc;
     private string? _ultimoError;
     // Por caja del POS: lo último que mandó quedó en el turno de otro cajero.
@@ -1338,8 +1336,6 @@ public sealed class EnvioVentasEleventa(
             // Lo del catálogo no toca lo que dice la bandeja de las ventas (lo atorado, el último error).
             if (!DelCatalogo(envio))
                 (_ultimoError, _rechazado) = (null, null);
-            else
-                _rechazosDelCatalogo.TryRemove(envio.Id, out _);
             // Eleventa contestó, y a tiempo: el cobro puede volver a esperarlo. Si entró después de lo que el cobro espera (un Wi-Fi lento)
             // no: costaría esa espera en cada venta y no una vez por minuto (auditoría, 2026-11-04).
             if (Stopwatch.GetElapsedTime(inicio) < TimeSpan.FromSeconds(opciones.SegundosAlCobrar))
@@ -1425,12 +1421,11 @@ public sealed class EnvioVentasEleventa(
             // Algo del catálogo que eleventa rechaza una y otra vez (no la red, no un choque de candados): por revisar, no para siempre.
             // Solo lo que eleventa rechaza: ni la configuración (la clave de Firebird, la base que se movió) ni la espera de un turno; si no,
             // unos minutos así dejarían por revisar cientos del catálogo (la primera pasada).
-            if (EsRechazoDelCatalogo(ex, buscando) && DelCatalogo(envio) && _rechazosDelCatalogo.AddOrUpdate(envio.Id, 1, (_, n) => n + 1) is var rechazos
-                && rechazos >= RechazosDelCatalogo)
+            // Se cuentan en el renglón de la bandeja: un reinicio del servicio no los pierde.
+            if (EsRechazoDelCatalogo(ex, buscando) && DelCatalogo(envio) && ++envio.Rechazos >= RechazosDelCatalogo)
             {
                 (envio.Estado, envio.PorRevisarPorque, envio.PorRevisarUtc) = (EstadoEnvioEleventa.PorRevisar, MotivoPorRevisar.Otro, reloj.GetUtcNow().UtcDateTime);
-                _rechazosDelCatalogo.TryRemove(envio.Id, out _);
-                resultado = $"por revisar después de {rechazos} rechazos de eleventa: {envio.Error}";
+                resultado = $"por revisar después de {envio.Rechazos} rechazos de eleventa: {envio.Error}";
             }
             // El detalle completo solo de lo inesperado: la red caída, el tiempo o lo que contestó eleventa ya lo dice el renglón.
             detalle = EsDeRed(ex) || ex is FbException ? null : ex;
