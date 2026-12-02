@@ -351,9 +351,13 @@ public enum ResultadoDelLote
 /// <param name="Motivo">Por qué, en palabras, si no se aceptó.</param>
 /// <param name="Codigo">
 /// Para la tienda, qué rechazo es, cuando actúa distinto por él: hoy solo <see cref="ContratoDeSubida.CodigoEpocaApartada"/>. Sin él, el
-/// rechazo la detiene.
+/// rechazo la detiene. Sin código no va en el JSON: las respuestas de siempre no cambian.
 /// </param>
-public sealed record RespuestaDelLote(ResultadoDelLote Resultado, long Hasta, string? Motivo = null, string? Codigo = null);
+public sealed record RespuestaDelLote(
+    ResultadoDelLote Resultado,
+    long Hasta,
+    string? Motivo = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Codigo = null);
 
 /// <summary>Una respuesta del central que no es sobre un lote ni un enlace: solo el motivo, en palabras.</summary>
 public sealed record ErrorDelCentral(string Motivo);
