@@ -829,7 +829,7 @@ static async Task<int> ProbarEnvioEleventaAsync(string[] args)
             Console.Error.WriteLine("Una recepción sola, sin venta ni ajustes: así se ve qué cambió.");
             return 1;
         }
-        return await ProbarRecepcionAsync(servidor, new CajaEnEleventa(cajaId, cajeroId), recibidos, horaDelAjuste);
+        return await PruebaDeRecepcion.CorrerAsync(servidor, new CajaEnEleventa(cajaId, cajeroId), recibidos, horaDelAjuste, Console.Out, Console.Error);
     }
     if (ajustes.Count > 0)
     {
@@ -887,32 +887,6 @@ static async Task<int> ProbarAjustesAsync(ServidorEleventa servidor, CajaEnEleve
     Console.WriteLine(ComparacionEleventa.Comparar(antes, despues));
     if (RevisionEnVivo.Revisar(antes, despues) is { Count: > 0 } revision)
         Console.WriteLine($"Comparado con un ajuste hecho en eleventa (✓ igual, ✗ distinto, · no se ve):\n{string.Join('\n', revision)}");
-    return 0;
-}
-
-/// <summary>
-/// La recepción de <c>probar-envio-eleventa --recepcion</c>: toda en una transacción, como la mandará el POS, y al final qué cambió en
-/// la copia.
-/// </summary>
-static async Task<int> ProbarRecepcionAsync(ServidorEleventa servidor, CajaEnEleventa caja, List<RenglonParaRecibir> renglones, DateTime? hora)
-{
-    var antes = await FotoEleventa.TomarAsync(servidor);
-    var reloj = System.Diagnostics.Stopwatch.StartNew();
-    try
-    {
-        var r = await EnvioEleventa.RecibirAsync(servidor, caja, new RecepcionParaEleventa(hora ?? DateTime.Now, renglones));
-        Console.WriteLine(r.YaEstaba
-            ? $"La recepción ya estaba (recibos {string.Join(", ", r.Renglones.Select(x => x.ReciboId))}, misma hora y mismas cantidades): no se escribió otra vez."
-            : $"Recibida en {reloj.Elapsed.TotalMilliseconds:N0} ms:");
-        foreach (var x in r.Renglones.Where(_ => !r.YaEstaba))
-            Console.WriteLine($"  producto {x.ProductoId}, recibo {x.ReciboId}: había {x.Habia:0.####}, quedó en {x.Quedo:0.####}, costo {x.CostoDespues:0.####}");
-    }
-    catch (ChoqueConEleventa ex)
-    {
-        Console.Error.WriteLine($"La recepción no se escribió: {ex.Message}");
-    }
-    Console.WriteLine();
-    Console.WriteLine(ComparacionEleventa.Comparar(antes, await FotoEleventa.TomarAsync(servidor)));
     return 0;
 }
 

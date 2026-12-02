@@ -1,7 +1,8 @@
 # Recibir mercancía en el POS con eleventa activo
 
 > **Aprobada por el dueño** (2026-11-30, PR #280: «Las recomendaciones me parecen bien»). **R1 hecha** (el puente:
-> [cómo quedó](../migracion-eleventa.md#recibir-mercancía-cómo-lo-escribe-el-puente-r1)); faltan R2, R3 y R4. Lo pidió el
+> [cómo quedó](../migracion-eleventa.md#recibir-mercancía-cómo-lo-escribe-el-puente-r1)) y **R2 hecha** (el POS:
+> [cómo quedó](../migracion-eleventa.md#recibir-mercancía-en-el-pos-r2)); faltan R3 y R4. Lo pidió el
 > dueño como prioridad: recibir la mercancía (F4) **solo en el POS** mientras eleventa sigue activo, y que la existencia y
 > el costo bajen a eleventa por el puente. Será de lo primero que se adopte por completo, al menos con el mayor proveedor.
 > Lo marcado **por revisar** lo decidí yo; lo que contestó el dueño está [al final](#respuestas-del-dueño-2026-11-30).
@@ -137,7 +138,7 @@ candados), en este orden:
 
 | Caso | Qué hace el puente |
 |---|---|
-| Existencia negativa en eleventa antes de recibir | **No escribe** y la recepción queda por revisar («eleventa tiene −2 de …»), hasta observar qué hace F4 (punto 3 de la lista). Promediar con una cantidad negativa da un costo sin sentido |
+| Existencia negativa en eleventa antes de recibir (se vendió antes de que llegara) | **Se recibe** (revisión de #305; por revisar hasta observar F4 así, punto 3): queda lo que había más lo recibido, y el costo es el de la nota, como sin existencia. Con lo que había en 0 o menos, el promedio de antes se pierde; si la nota va a $0, `PCOSTO` queda en 0. Sin costo capturado, `PCOSTO` no se toca |
 | `PCOSTO` en 0 antes de recibir, con existencia | El promedio sale con lo que había a costo 0, como lo calcularía eleventa (se observa, punto 7). `COSTO_DESPUES` y `PCOSTO` = ese promedio |
 | Costo capturado en 0 (regalo, muestra) | Se escribe 0 en el detalle y se promedia con 0, como haría F4 (se observa, punto 7). En R2 se revisa si el POS deja cerrar una nota con un renglón en 0 y se fija con una prueba |
 | `PCOSTO` nuevo en 0 (lo que queda tras los dos de arriba) | `PORCENTAJE_GANANCIA` no se puede dividir: se deja como estaba hasta observar qué escribe eleventa (punto 7) |
@@ -270,7 +271,8 @@ En la matriz, con `observar-eleventa`, unos 25 minutos y con un producto de prue
    promedio y si parte de `PCOSTO` (lo más probable) o del último `COSTO_DESPUES` del kardex. Si no se cambia el costo a
    mano antes, los dos son iguales y no se distingue.
 2. **F4 sin cambiar precio ni mayoreo:** si toca `PVENTA_ANTERIOR`, `PMAYOREO_ANTERIOR` o `CHECADO_EN` de todos modos.
-3. **F4 de un producto con existencia negativa** (con el producto de prueba: vender sin existencia y luego recibir): si
+3. **F4 de un producto con existencia negativa** (desde la revisión de #305 se recibe: lo que había más lo recibido, con el costo de la
+   nota; esto lo confirma) (con el producto de prueba: vender sin existencia y luego recibir): si
    promedia o toma el costo capturado.
 4. **F4 de dos productos seguidos:** confirmar que son dos recibos (la copia dice que sí).
 5. **La primera recepción del puente** contra `PDVDATA-ENSAYO.FDB` con el eleventa de ensayo abierto: cómo la enseña su
@@ -304,8 +306,8 @@ confirma antes de prender el interruptor en la tienda.
   no dejan nada; repetirla con la misma marca no duplica y regresa los mismos `ID`; dos productos iguales se juntan.
 - Eleventa vende a media escritura (con el intermediario de red) y la recepción parte de la existencia nueva; eleventa
   restaurada no escribe.
-- Los casos raros del costo de su tabla: existencia negativa no escribe; costo 0, `PCOSTO` 0 y `PVENTA` 0 como diga lo
-  observado.
+- Los casos raros del costo de su tabla: con existencia negativa se recibe con el costo de la nota (por revisar hasta observarlo); costo 0,
+  `PCOSTO` 0 y `PVENTA` 0 como diga lo observado; sin costo capturado, `PCOSTO` no se toca.
 - La marca después de un corte: el intento confirma pero la respuesta se pierde, y el reintento regresa los mismos `ID`
   sin escribir; con los `ID` ya guardados no se busca por la marca.
 
@@ -331,16 +333,34 @@ Firebird en local.
 - **R1. El puente aprende a recibir. Hecha** (2026-11-30): `EnvioEleventa.Recepciones.cs`, `probar-envio-eleventa
   --recepcion` y sus pruebas. No necesitó #275 (sus pruebas completan el esquema de prueba si le falta algo). No abre nada en
   el POS. Pasa a R3: que `observar-eleventa` revise cada recibo contra lo que escribiría el POS, y probarla contra una copia.
-- **R2. El POS recibe con eleventa activo.** El interruptor, el candado abierto para las tres formas, el tipo de envío,
-  `RecepcionesParaEleventa`, la lectura (después de #275 y #278), el kardex del conteo, la restauración, la pantalla de la
-  bandeja y la documentación en `migracion-eleventa.md`. También quita de `CatalogoParaEleventa.FaltaParaEncender` el «Falta
-  recibir mercancía en el POS (paso R2)» que dejó el #278: encendido, en eleventa ya no se recibe.
+- **R2. El POS recibe con eleventa activo. Hecha** (2026-12-02): el interruptor, el candado abierto para las tres formas, el
+  tipo de envío, `RecepcionesParaEleventa`, la lectura, el kardex del conteo, la restauración, la pantalla de la bandeja y la
+  documentación en `migracion-eleventa.md`, con lo que pidió la revisión de R1 (abajo). Quitar de
+  `CatalogoParaEleventa.FaltaParaEncender` el «Falta recibir mercancía en el POS (paso R2)» va en un commit aparte, después de
+  la corrección del catálogo (N1–N3), como pidió la revisión de #278. Pasan a R3: la compra a ciegas y la factura de punta a
+  punta contra la copia, que las «Alta inicial» de #275 guarden su recibo para que cuenten en la huella, y lo que la revisión de
+  #305 dejó para después (abajo).
+
+### Lo que la revisión de #305 dejó para R3
+
+- **El costo de «Agregar inventario»:** hoy va lo que vale entre cuántos son (a granel puede diferir del capturado al centavo), y
+  quien no ve los costos manda el promedio del POS como si lo hubiera capturado, que mueve `PCOSTO` allá. Pide que el puente acepte
+  «sin costo» (que use el de eleventa); toca el registro del renglón y el puente.
+- **Fijar los renglones en el primer intento:** hoy se vuelven a armar en cada intento; si cambia quién manda en el catálogo después de
+  intentarla, queda por revisar (ya no a medias), pero sin fijarlos.
+- **El aviso arriba de las tarjetas de Inventario:** hoy sale en el «!» de la caja (los avisos), como lo demás; la propuesta decía arriba
+  de las tarjetas. «¿Cuántas hay?» va a eleventa con el interruptor, aunque el POS no mande en el catálogo, si el producto es de
+  eleventa (lo nuevo solo aquí se queda aquí).
+- **Confirmar contra la copia** que `USA_INVENTARIO` y `ES_KIT` solo son «t»/«f».
 - **R3. Ensayo** contra la copia en la PC de desarrollo, y la observación de arriba un sábado o domingo.
 - **R4. Cambiar precio y mayoreo al recibir,** como el F4 de eleventa, en las tres formas de recibir. Va justo después de
   R2 y de A4 (#278), no a «Recomendaciones»: F4 pasa solo al POS y no debe hacer falta abrir eleventa para cambiar un
   precio al recibir. Funciona con el POS mandando en el catálogo (el precio nuevo es un cambio de catálogo y lo baja A3).
 
 ### Lo que pidió la revisión de R1 (#288) para R2
+
+Hecho en R2, salvo lo marcado: las «Alta inicial» no guardan su recibo (es código del catálogo), así que todavía no cuentan en la
+huella; el método de costo en `CAJA_ID` −1 se confirma en R3.
 
 - **La huella vigila las recepciones:** `HuellaAsync` llena `Mayores["GEN_INVENTARIO_RECIBOS_ID"]` con el recibo más alto
   que conoce el POS (los suyos y las «Alta inicial» de #275, que usan el mismo contador), y `PerdidosAsync` sabe de

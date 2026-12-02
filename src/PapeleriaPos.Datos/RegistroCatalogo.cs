@@ -18,10 +18,11 @@ namespace PapeleriaPos.Datos;
 /// no se cambia lo que pone la lectura (<see cref="TrastiendaEnElPiloto"/>): la ficha lo dice y al guardar se revisa. Ese es el
 /// candado del catálogo (<paramref name="catalogoDeEleventa"/>, que sin decirlo es el mismo): se suelta cuando el POS manda en el
 /// catálogo (<see cref="TrastiendaEnElPiloto.CatalogoEnEleventaAsync"/>). Lo que se escribe en «¿Cuántas hay?» al dar de alta
-/// sigue el del inventario, con la lectura.
+/// sigue el del inventario, con la lectura: se abre con «Recibir mercancía en el POS» y el puente escribiendo (<paramref name="aEleventa"/>,
+/// <see cref="RecibirConEleventa"/>).
 /// </para>
 /// </summary>
-public sealed class RegistroCatalogo(PosDbContext db, bool lecturaDeEleventa = false, bool? catalogoDeEleventa = null)
+public sealed class RegistroCatalogo(PosDbContext db, bool lecturaDeEleventa = false, bool? catalogoDeEleventa = null, bool aEleventa = false)
 {
     /// <summary>El candado del catálogo: lo de eleventa no se cambia aquí.</summary>
     private bool CatalogoDeEleventa => catalogoDeEleventa ?? lecturaDeEleventa;
@@ -418,7 +419,7 @@ public sealed class RegistroCatalogo(PosDbContext db, bool lecturaDeEleventa = f
         // «¿Cuántas hay?» del nuevo (2026-11-21, como «Hay» en eleventa): entra como un «Agregar inventario», con su permiso y sin el
         // piloto, en la misma transacción que el alta (se guardan los dos o ninguno). Se revisa antes de guardar nada.
         var conHay = f.Variantes.Where(v => v.HayMilesimas is { } h && h != 0).ToList();
-        var agregar = conHay.Count > 0 ? new RegistroAgregarInventario(db, lecturaDeEleventa) : null;
+        var agregar = conHay.Count > 0 ? new RegistroAgregarInventario(db, lecturaDeEleventa, aEleventa) : null;
         if (agregar is not null)
         {
             if (conHay.Any(v => v.Id is not null))

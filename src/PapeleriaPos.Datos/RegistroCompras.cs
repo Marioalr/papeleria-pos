@@ -19,7 +19,7 @@ namespace PapeleriaPos.Datos;
 /// con eleventa (<paramref name="lecturaDeEleventa"/>) no se abre, no se cuenta lo recibido ni se cierra una compra: el
 /// inventario se lleva en eleventa (<see cref="TrastiendaEnElPiloto"/>). Lo que quedó abierto se consulta y se cancela.
 /// </summary>
-public sealed class RegistroCompras(PosDbContext db, bool lecturaDeEleventa = false)
+public sealed class RegistroCompras(PosDbContext db, bool lecturaDeEleventa = false, bool aEleventa = false)
 {
     /// <summary>Un producto nuevo de la nota necesita departamento: se dan de alta en Productos › Departamentos.</summary>
     public const string SinDepartamentos =
@@ -114,7 +114,7 @@ public sealed class RegistroCompras(PosDbContext db, bool lecturaDeEleventa = fa
     public async Task<CompraDto> AbrirAsync(SolicitudAbrirCompra s, CancellationToken ct = default)
     {
         await RequerirAsync(s.UsuarioId, s.SucursalId, AccionControlada.RecibirMercancia, "No tienes permiso para recibir mercancía.", ct);
-        TrastiendaEnElPiloto.RevisarInventario(lecturaDeEleventa);
+        await RecibirConEleventa.RevisarAsync(db, lecturaDeEleventa, aEleventa, ct);
         if (await db.Proveedores.FindAsync([s.ProveedorId], ct) is not { Activo: true })
             throw new ArgumentException("Elige el proveedor.");
         var compra = new Compra
@@ -132,7 +132,7 @@ public sealed class RegistroCompras(PosDbContext db, bool lecturaDeEleventa = fa
     {
         var compra = await CompraAsync(compraId, ct);
         await RequerirAsync(s.UsuarioId, compra.SucursalId, AccionControlada.RecibirMercancia, "No tienes permiso para recibir mercancía.", ct);
-        TrastiendaEnElPiloto.RevisarInventario(lecturaDeEleventa);
+        await RecibirConEleventa.RevisarAsync(db, lecturaDeEleventa, aEleventa, ct);
         var presentacion = await PresentacionAsync(s.VarianteId, s.PresentacionId, ct);
         var cantidad = new Cantidad(s.CantidadMilesimas);
         if (!presentacion.Variante!.AdmiteCantidad(cantidad.Por(presentacion.Factor)))
@@ -150,7 +150,7 @@ public sealed class RegistroCompras(PosDbContext db, bool lecturaDeEleventa = fa
     {
         var compra = await CompraAsync(compraId, ct);
         await RequerirAsync(s.UsuarioId, compra.SucursalId, AccionControlada.RecibirMercancia, "No tienes permiso para recibir mercancía.", ct);
-        TrastiendaEnElPiloto.RevisarInventario(lecturaDeEleventa);
+        await RecibirConEleventa.RevisarAsync(db, lecturaDeEleventa, aEleventa, ct);
         var cantidad = new Cantidad(s.CantidadMilesimas);
         if (!cantidad.EsEntera)
             throw new ArgumentException("Lo que no está en el catálogo se cuenta en piezas enteras.");
@@ -587,7 +587,7 @@ public sealed class RegistroCompras(PosDbContext db, bool lecturaDeEleventa = fa
     {
         var compra = await CompraAsync(compraId, ct);
         await RequerirCosteoAsync(usuarioId, compra.SucursalId, ct);
-        TrastiendaEnElPiloto.RevisarInventario(lecturaDeEleventa);
+        await RecibirConEleventa.RevisarAsync(db, lecturaDeEleventa, aEleventa, ct);
         await CerrarAsync(compra, usuarioId, AccionControlada.CostearCompra, moverExistencias: true, cajaId: null, ct);
         return (await DetalleAsync(compra.Id, usuarioId, ct))!;
     }
@@ -620,6 +620,7 @@ public sealed class RegistroCompras(PosDbContext db, bool lecturaDeEleventa = fa
         await using var propia = db.Database.CurrentTransaction is null ? await db.Database.BeginTransactionAsync(ct) : null;
         var inventario = new RegistroInventario(db);
         var total = 0L;
+        var recibido = new List<RecibirConEleventa.Recibido>();
         foreach (var c in moverExistencias ? comparacion.Where(c => c.Contado.EsPositiva) : [])
         {
             var variante = variantes[c.VarianteId];
@@ -628,7 +629,12 @@ public sealed class RegistroCompras(PosDbContext db, bool lecturaDeEleventa = fa
             await inventario.AgregarAsync(Kardex.Entrada(compra.SucursalId, variante, TipoMovimiento.Compra, c.Contado, costo, Ahora,
                 documentoTipo: nameof(Compra), documentoId: compra.Id), ct);
             total += costo;
+            // Lo que no venía en la nota entra aquí a su último costo; a eleventa va sin costo capturado.
+            recibido.Add(new(variante, c.Contado, costo, c.Nota.EsPositiva));
         }
+        // En el piloto, con «Recibir mercancía en el POS» (quien llama ya lo revisó): lo que entró al kardex va también a eleventa, como su F4.
+        if (moverExistencias && lecturaDeEleventa)
+            await RecibirConEleventa.EncolarAsync(db, compra.Id, null, recibido, Ahora, ct);
 
         foreach (var c in comparacion.Where(c => c.Nota.EsPositiva))
         {

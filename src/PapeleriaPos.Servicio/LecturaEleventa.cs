@@ -647,6 +647,26 @@ public static class ApiEleventa
             return Results.Ok(await envios.EstadoAsync(db));
         });
 
+        // Una recepción por revisar (recibir-mercancia-con-eleventa.md, R2): reintentarla, decir que no va a eleventa (la existencia de aquí baja
+        // a la de eleventa) o quitarle un producto que eleventa ya no tiene. Con «Recibir con factura: modificar lo que llegó»; a la bitácora.
+        api.MapPost("/envios/{id:guid}/reintentar", async (Guid id, SolicitudRevision s, EnvioVentasEleventa envios, PosDbContext db) =>
+            await envios.ReintentarRecepcionAsync(db, id, s)
+                ? Results.Ok(await envios.EstadoAsync(db))
+                : Results.BadRequest(new ErrorDto("Solo se reintenta una recepción que quedó por revisar.")));
+
+        api.MapPost("/envios/{id:guid}/no-va", async (Guid id, SolicitudRevision s, EnvioVentasEleventa envios, PosDbContext db, LecturaEleventa lectura) =>
+        {
+            if (!await envios.NoVaAEleventaAsync(db, id, s))
+                return Results.BadRequest(new ErrorDto("Solo se deja sin mandar una recepción pendiente o por revisar."));
+            lectura.LeerAhora();
+            return Results.Ok(await envios.EstadoAsync(db));
+        });
+
+        api.MapPost("/envios/{id:guid}/quitar/{varianteId:guid}", async (Guid id, Guid varianteId, SolicitudRevision s, EnvioVentasEleventa envios, PosDbContext db) =>
+            await envios.QuitarDeLaRecepcionAsync(db, id, varianteId, s)
+                ? Results.Ok(await envios.EstadoAsync(db))
+                : Results.BadRequest(new ErrorDto("Solo se le quita un producto a una recepción que quedó por revisar.")));
+
         // Las devoluciones de eleventa que pueden ser la anotación a mano de una devolución de aquí, leídas en vivo: para elegir
         // la suya al marcarla «Ya lo anoté en eleventa».
         api.MapGet("/envios/{id:guid}/anotaciones", async (Guid id, EnvioVentasEleventa envios, PosDbContext db) => await envios.AnotacionesAsync(db, id));

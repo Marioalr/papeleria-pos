@@ -1,5 +1,6 @@
 using FirebirdSql.Data.FirebirdClient;
 using PapeleriaPos.Eleventa;
+using PapeleriaPos.Nucleo;
 using PapeleriaPos.Nucleo.Ventas;
 
 namespace PapeleriaPos.Pruebas.Eleventa;
@@ -16,37 +17,11 @@ public class RecepcionEnEleventaTests
     private static readonly DateTime Marca = new(2026, 3, 9, 12, 0, 5);
 
     /// <summary>
-    /// Lo que el esquema de prueba todavía no trae y una recepción toca: los recibos, las columnas de precios anteriores y ganancia de
-    /// <c>PRODUCTOS</c> y la configuración de eleventa. Si ya están (las trae el esquema compartido), no se tocan.
+    /// Lo que el esquema de prueba compartido no trae y una recepción toca: la configuración de eleventa (de ahí sale el método de costo). Los
+    /// recibos y las columnas de precios anteriores y ganancia ya vienen en él (#275).
     /// </summary>
-    private static async Task CompletarEsquemaAsync(EleventaDePrueba e)
-    {
-        async Task<bool> HayTablaAsync(string tabla) =>
-            Convert.ToInt32(await e.ValorAsync("SELECT COUNT(*) FROM RDB$RELATIONS WHERE RDB$RELATION_NAME = @t", ("t", tabla))) > 0;
-        async Task<bool> HayColumnaAsync(string tabla, string columna) => Convert.ToInt32(await e.ValorAsync(
-            "SELECT COUNT(*) FROM RDB$RELATION_FIELDS WHERE RDB$RELATION_NAME = @t AND RDB$FIELD_NAME = @c", ("t", tabla), ("c", columna))) > 0;
-
-        if (!await HayTablaAsync("INVENTARIO_RECIBOS"))
-            await e.EjecutarAsync("""
-                CREATE TABLE INVENTARIO_RECIBOS (ID TLLAVE NOT NULL, FOLIO TLLAVE NOT NULL, RECIBIDO_EN TFECHAHORA NOT NULL, ORDEN_DE_COMPRA_ID TLLAVE,
-                    CAJA_ID TLLAVE, USUARIO_ID TLLAVE, ALMACEN_ID TLLAVE, PRIMARY KEY (ID))
-                """);
-        if (!await HayTablaAsync("INVENTARIO_RECIBOS_DETALLE"))
-            await e.EjecutarAsync("""
-                CREATE TABLE INVENTARIO_RECIBOS_DETALLE (INVENTARIO_RECIBO_ID TLLAVE NOT NULL, SECUENCIA TLLAVE NOT NULL, PRODUCTO_ID TLLAVE NOT NULL,
-                    CANTIDAD_RECIBIDA TCANTIDAD NOT NULL, COSTO_UNITARIO TMONEDA NOT NULL, CONSTRAINT UNQ1_INVENTARIO_RECIBOS_DETALLE UNIQUE (INVENTARIO_RECIBO_ID, PRODUCTO_ID))
-                """);
-        if (Convert.ToInt32(await e.ValorAsync("SELECT COUNT(*) FROM RDB$GENERATORS WHERE RDB$GENERATOR_NAME = 'GEN_INVENTARIO_RECIBOS_ID'")) == 0)
-            await e.EjecutarAsync("CREATE GENERATOR GEN_INVENTARIO_RECIBOS_ID");
-        foreach (var (columna, tipo) in new[] { ("PORCENTAJE_GANANCIA", "NUMERIC(18, 3) DEFAULT 0"), ("PVENTA_ANTERIOR", "TMONEDA DEFAULT 0"),
-                     ("PCOSTO_ANTERIOR", "TMONEDA DEFAULT 0"), ("PMAYOREO_ANTERIOR", "TMONEDA DEFAULT 0") })
-        {
-            if (!await HayColumnaAsync("PRODUCTOS", columna))
-                await e.EjecutarAsync($"ALTER TABLE PRODUCTOS ADD {columna} {tipo}");
-        }
-        if (!await HayTablaAsync("CONFIGURACION"))
-            await e.EjecutarAsync("CREATE TABLE CONFIGURACION (ID TLLAVE NOT NULL, PARAMETRO TCADENALARGA, CAJA_ID TLLAVE, VALOR BLOB SUB_TYPE 0 SEGMENT SIZE 80, PRIMARY KEY (ID))");
-    }
+    private static Task CompletarEsquemaAsync(EleventaDePrueba e) =>
+        e.EjecutarAsync("CREATE TABLE CONFIGURACION (ID TLLAVE NOT NULL, PARAMETRO TCADENALARGA, CAJA_ID TLLAVE, VALOR BLOB SUB_TYPE 0 SEGMENT SIZE 80, PRIMARY KEY (ID))");
 
     /// <summary>La opción del método de costo, como la guarda eleventa: texto en un BLOB binario, para toda la tienda (<c>CAJA_ID</c> −1).</summary>
     private static Task MetodoDeCostoAsync(EleventaDePrueba e, string? metodo) => metodo is null
@@ -203,7 +178,7 @@ public class RecepcionEnEleventaTests
         Assert.Equal(832L, await ContadorAsync(e));
 
         // Buscarla sin escribir: está por su marca; con otra hora u otra cantidad, no.
-        Assert.Equal(new[] { 831, 832 }, (await EnvioEleventa.BuscarRecepcionAsync(e.Servidor, recepcion))!);
+        Assert.Equal([(11, 831), (12, 832)], (await EnvioEleventa.BuscarRecepcionAsync(e.Servidor, recepcion))!.Select(x => (x.ProductoId, x.ReciboId)));
         Assert.Null(await EnvioEleventa.BuscarRecepcionAsync(e.Servidor, recepcion with { MarcaLocal = Marca.AddSeconds(1) }));
         Assert.Null(await EnvioEleventa.BuscarRecepcionAsync(e.Servidor, Recepcion(new(11, 9, 13.1m))));
 
@@ -227,21 +202,38 @@ public class RecepcionEnEleventaTests
     }
 
     [FactConFirebird]
-    public async Task Un_producto_borrado_o_con_existencia_negativa_detiene_toda_la_recepcion()
+    public async Task Un_producto_borrado_o_que_eleventa_no_tiene_detiene_toda_la_recepcion()
     {
         await using var e = await TiendaAsync();
         await e.EjecutarAsync("UPDATE PRODUCTOS SET ELIMINADO_EN = @cuando WHERE ID = 12", ("cuando", Marca.AddHours(-1)));
-        await e.EjecutarAsync("UPDATE INVENTARIO_BALANCES SET CANTIDAD_ACTUAL = -2 WHERE PRODUCTO_ID = 13");
 
         var choque = await Assert.ThrowsAsync<ChoqueConEleventa>(() => EnvioEleventa.RecibirAsync(e.Conexion, Caja,
             Recepcion(new(11, 10, 13.1m), new RenglonParaRecibir(12, 1, 2.4m), new RenglonParaRecibir(99, 1, 1), new RenglonParaRecibir(13, 5, 1.5m))));
+        // Solo esos dos se pueden quitar de la recepción.
+        Assert.Equal([12, 99], choque.SinProducto);
 
         // Dice todo lo que falta de una vez, y no escribió nada: ni lo que sí se podía.
-        Assert.Contains("eleventa ya no tiene el producto 12 (se borró allá)", choque.Message);
-        Assert.Contains("eleventa ya no tiene el producto 99", choque.Message);
-        Assert.Contains("eleventa tiene -2 de «Lápiz HB» (existencia negativa)", choque.Message);
+        // El borrado, con su nombre; el que nunca existió, solo con su número.
+        Assert.Contains("eleventa borró «Listón por metro» (producto 12)", choque.Message);
+        Assert.Contains("eleventa no tiene el producto 99", choque.Message);
+        Assert.DoesNotContain("99 (", choque.Message);
         Assert.Equal(((0, 0, 0), 4d, 830L), (await CuantosAsync(e), await ExistenciaAsync(e, 11), await ContadorAsync(e)));
         Assert.Equal(12.5f, Convert.ToSingle((await ProductoAsync(e, 11))["PCOSTO"]));
+    }
+
+    [FactConFirebird]
+    public async Task Con_existencia_negativa_se_recibe_igual_con_el_costo_de_la_nota()
+    {
+        await using var e = await TiendaAsync();
+        // Se vendieron 2 lápices antes de que llegara la recepción (revisión de #305): eleventa quedó en −2.
+        await e.EjecutarAsync("UPDATE INVENTARIO_BALANCES SET CANTIDAD_ACTUAL = -2 WHERE PRODUCTO_ID = 13");
+
+        var r = await EnvioEleventa.RecibirAsync(e.Conexion, Caja, Recepcion(new(13, 5, 1.5m)));
+
+        // Queda como si la recepción hubiera llegado antes que la venta: 3, y el costo de la nota (no hay con qué promediar).
+        Assert.Equal(new RenglonRecibidoEnEleventa(13, 831, Habia: -2, Quedo: 3, CostoDespues: 1.5m), r.Renglones.Single());
+        Assert.Equal((3d, 1.5f), (await ExistenciaAsync(e, 13), Convert.ToSingle((await ProductoAsync(e, 13))["PCOSTO"])));
+        Assert.Equal(-2d, Doble(await e.ValorAsync("SELECT CANTIDAD_ANTERIOR FROM INVENTARIO_HISTORIAL WHERE PRODUCTO_ID = 13")));
     }
 
     [FactConFirebird]
@@ -285,6 +277,7 @@ public class RecepcionEnEleventaTests
 
         // Una caja de eleventa tiene apartada la existencia del segundo producto (cobra en ese instante y no ha confirmado): el primero ya
         // se había escrito. Se reintenta y, si sigue, sale el error y no queda nada, tampoco el primero.
+        var contador = await ContadorAsync(e);
         await using (var otra = new FbConnection(e.Servidor.Cadena()))
         {
             await otra.OpenAsync();
@@ -297,6 +290,9 @@ public class RecepcionEnEleventaTests
         }
         Assert.Equal(((0, 0, 0), 4d), (await CuantosAsync(e), await ExistenciaAsync(e, 11)));
         Assert.Equal(12.5f, Convert.ToSingle((await ProductoAsync(e, 11))["PCOSTO"]));
+        // Los cinco intentos chocaron antes de tomar un folio: el contador no avanzó (no regresa aunque se deshaga la transacción; el
+        // intento que se dejó de esperar sí tomó los suyos, porque ya había escrito todo).
+        Assert.Equal(contador, await ContadorAsync(e));
 
         // Al siguiente intento, con la misma marca, entra una sola vez.
         var r = await EnvioEleventa.RecibirAsync(e.Conexion, Caja, recepcion);
@@ -313,7 +309,7 @@ public class RecepcionEnEleventaTests
         await lenta.OpenAsync();
 
         // La recepción ya leyó que había 4 cuadernos y va a escribir; en eso, eleventa cobra 2 y lo confirma.
-        proxy.Disparador = "INSERT INTO INVENTARIO_RECIBOS ";
+        proxy.Disparador = "UPDATE INVENTARIO_BALANCES ";
         var recibiendo = EnvioEleventa.RecibirAsync(lenta, Caja, Recepcion(new(11, 10, 13.1m)));
         for (var i = 0; i < 300 && proxy.Disparador is not null; i++)
             await Task.Delay(100);
@@ -390,6 +386,143 @@ public class RecepcionEnEleventaTests
 
     // Sin Firebird: lo que se revisa antes de escribir y las cuentas.
 
+    [FactConFirebird]
+    public async Task La_marca_en_UTC_se_pasa_a_la_hora_de_Mexico()
+    {
+        await using var e = await TiendaAsync();
+        var enUtc = DateTime.SpecifyKind(HoraMexico.AUtc(Marca), DateTimeKind.Utc);
+
+        var r = await EnvioEleventa.RecibirAsync(e.Conexion, Caja, Recepcion(new(11, 2, 12.5m)) with { MarcaLocal = enUtc });
+
+        Assert.Equal(Marca, (DateTime)(await e.ValorAsync("SELECT RECIBIDO_EN FROM INVENTARIO_RECIBOS WHERE ID = @id", ("id", r.Renglones[0].ReciboId)))!);
+        // La misma recepción con la marca en hora local es la misma: ya estaba.
+        Assert.True((await EnvioEleventa.RecibirAsync(e.Conexion, Caja, Recepcion(new(11, 2, 12.5m)))).YaEstaba);
+        Assert.NotNull(await EnvioEleventa.BuscarRecepcionAsync(e.Servidor, Recepcion(new(11, 2, 12.5m)) with { MarcaLocal = enUtc }));
+    }
+
+    [FactConFirebird]
+    public async Task Un_kit_o_un_producto_que_no_lleva_inventario_en_eleventa_queda_por_revisar()
+    {
+        await using var e = await TiendaAsync();
+        await e.EjecutarAsync("UPDATE PRODUCTOS SET ES_KIT = 't' WHERE ID = 12");
+        await e.EjecutarAsync("UPDATE PRODUCTOS SET USA_INVENTARIO = 'f' WHERE ID = 13");
+
+        var choque = await Assert.ThrowsAsync<ChoqueConEleventa>(() => EnvioEleventa.RecibirAsync(e.Conexion, Caja,
+            Recepcion(new(11, 10, 13.1m), new RenglonParaRecibir(12, 1, 2.4m), new RenglonParaRecibir(13, 5, 1.5m))));
+
+        // No se sabe qué hace F4 con ellos (se observa): no se escribe nada, tampoco el cuaderno.
+        Assert.Contains("«Listón por metro» es un kit en eleventa", choque.Message);
+        Assert.Contains("«Lápiz HB» no lleva inventario en eleventa", choque.Message);
+        Assert.Equal(((0, 0, 0), 830L), (await CuantosAsync(e), await ContadorAsync(e)));
+    }
+
+    [FactConFirebird]
+    public async Task El_costo_queda_guardado_con_los_decimales_de_eleventa()
+    {
+        await using var e = await TiendaAsync();
+
+        // Había 4 a $12.50 y llegan 3 a $12.37: (50 + 37.11) / 7 = 12.444285…
+        var r = await EnvioEleventa.RecibirAsync(e.Conexion, Caja, Recepcion(new(11, 3, 12.37m)));
+
+        // Lo guardado, no solo lo que regresa: PCOSTO a cuatro decimales y COSTO_DESPUES a tres.
+        Assert.Equal(12.444m, r.Renglones[0].CostoDespues);
+        Assert.Equal(12.4443f, Convert.ToSingle((await ProductoAsync(e, 11))["PCOSTO"]));
+        Assert.Equal(12.444f, Convert.ToSingle(await e.ValorAsync("SELECT COSTO_DESPUES FROM INVENTARIO_HISTORIAL WHERE PRODUCTO_ID = 11")));
+        // (20 − 12.4443) / 12.4443 × 100.
+        Assert.Equal(60.716m, (decimal)(await ProductoAsync(e, 11))["PORCENTAJE_GANANCIA"]!);
+    }
+
+    [FactConFirebird]
+    public async Task Repetida_con_un_producto_juntado_se_encuentra_por_su_marca()
+    {
+        await using var e = await TiendaAsync();
+        // El cuaderno en dos renglones de la nota (6 y 4): en eleventa es un recibo de 10.
+        var recepcion = Recepcion(new(11, 6, 12), new RenglonParaRecibir(12, 1, 2.4m), new RenglonParaRecibir(11, 4, 13));
+
+        var primera = await EnvioEleventa.RecibirAsync(e.Conexion, Caja, recepcion);
+        var otraVez = await EnvioEleventa.RecibirAsync(e.Conexion, Caja, recepcion);
+
+        Assert.True(otraVez.YaEstaba);
+        Assert.Equal(primera.Renglones, otraVez.Renglones, new RenglonIgual());
+        Assert.Equal((2, 2, 2), await CuantosAsync(e));
+        Assert.Equal([(11, 831), (12, 832)], (await EnvioEleventa.BuscarRecepcionAsync(e.Servidor, recepcion))!.Select(x => (x.ProductoId, x.ReciboId)));
+    }
+
+    [FactConFirebird]
+    public async Task Repetida_despues_de_que_cambio_el_costo_en_eleventa_no_lo_pisa()
+    {
+        await using var e = await TiendaAsync();
+        var recepcion = Recepcion(new(11, 10, 13.1m));
+        var primera = await EnvioEleventa.RecibirAsync(e.Conexion, Caja, recepcion);
+        // Alguien cambió el costo a mano en eleventa después de que entró, y aquí no se supo que había entrado.
+        await e.EjecutarAsync("UPDATE PRODUCTOS SET PCOSTO = 15 WHERE ID = 11");
+
+        var otraVez = await EnvioEleventa.RecibirAsync(e.Conexion, Caja, recepcion);
+
+        // Ya estaba: no se escribe nada, y lo que regresa es lo que dejó la primera (el kardex), no el costo de ahora.
+        Assert.True(otraVez.YaEstaba);
+        Assert.Equal(primera.Renglones[0].CostoDespues, otraVez.Renglones[0].CostoDespues);
+        Assert.Equal(15f, Convert.ToSingle((await ProductoAsync(e, 11))["PCOSTO"]));
+        Assert.Equal(((1, 1, 1), 14d), (await CuantosAsync(e), await ExistenciaAsync(e, 11)));
+    }
+
+    [FactConFirebird]
+    public async Task Cancelada_mientras_espera_a_una_caja_de_eleventa_no_deja_nada()
+    {
+        await using var e = await TiendaAsync();
+        // Una caja de eleventa tiene apartada la existencia del listón: la recepción choca y espera para reintentar; en eso se cancela.
+        await using var otra = new FbConnection(e.Servidor.Cadena());
+        await otra.OpenAsync();
+        await using var cobrando = await otra.BeginTransactionAsync();
+        await using (var resta = new FbCommand("UPDATE INVENTARIO_BALANCES SET CANTIDAD_ACTUAL = CANTIDAD_ACTUAL - 1 WHERE PRODUCTO_ID = 12", otra, cobrando))
+            await resta.ExecuteNonQueryAsync();
+        using var cancelada = new CancellationTokenSource(TimeSpan.FromMilliseconds(300));
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            EnvioEleventa.RecibirAsync(e.Conexion, Caja, Recepcion(new(11, 10, 13.1m), new RenglonParaRecibir(12, 1, 2.4m)), cancelada.Token));
+        await cobrando.RollbackAsync();
+
+        // No quedó nada, ni el cuaderno que ya se había escrito en el intento, ni folios gastados.
+        Assert.Equal(((0, 0, 0), 4d, 830L), (await CuantosAsync(e), await ExistenciaAsync(e, 11), await ContadorAsync(e)));
+    }
+
+    [FactConFirebird]
+    public async Task Una_factura_de_treinta_productos_entra_completa_en_una_transaccion()
+    {
+        await using var e = await TiendaAsync();
+        for (var id = 100; id < 130; id++)
+            await e.ProductoAsync(id, $"P{id}", $"Producto {id}", depto: 5, costo: 2, precio: 5, existencia: id % 3);
+        var renglones = Enumerable.Range(100, 30).Select(id => new RenglonParaRecibir(id, 1 + id % 4, 2 + id % 5 / 10m)).ToList();
+
+        var r = await EnvioEleventa.RecibirAsync(e.Conexion, Caja, new RecepcionParaEleventa(Marca, renglones));
+
+        Assert.Equal(30, r.Renglones.Count);
+        Assert.Equal((30, 30, 30), await CuantosAsync(e));
+        Assert.Equal(Enumerable.Range(831, 30), r.Renglones.Select(x => x.ReciboId));
+        Assert.All(r.Renglones, x => Assert.Equal(x.ProductoId % 3 + 1 + x.ProductoId % 4, x.Quedo));
+        // Repetida, ya estaba toda.
+        Assert.True((await EnvioEleventa.RecibirAsync(e.Conexion, Caja, new RecepcionParaEleventa(Marca, renglones))).YaEstaba);
+    }
+
+    [FactConFirebird]
+    public async Task Sin_costo_capturado_entra_al_costo_que_eleventa_ya_tiene_y_no_toca_PCOSTO()
+    {
+        await using var e = await TiendaAsync();
+        await e.EjecutarAsync("UPDATE PRODUCTOS SET PORCENTAJE_GANANCIA = 61 WHERE ID = 11");
+
+        // Quien agregó no ve los costos (revisión de #305): el cuaderno (4 a $12.50) y el producto de prueba (sin existencia, a $9).
+        var r = await EnvioEleventa.RecibirAsync(e.Conexion, Caja, Recepcion(new(11, 6, null), new RenglonParaRecibir(10, 2, null)));
+
+        // El recibo y el kardex llevan el costo de eleventa; PCOSTO y la ganancia no cambian, tampoco sin existencia (no se reemplaza).
+        Assert.Equal([12.5m, 9m], r.Renglones.Select(x => x.CostoDespues));
+        Assert.Equal((12.5f, 61.000m), (Convert.ToSingle((await ProductoAsync(e, 11))["PCOSTO"]), (decimal)(await ProductoAsync(e, 11))["PORCENTAJE_GANANCIA"]!));
+        Assert.Equal(9f, Convert.ToSingle((await ProductoAsync(e, 10))["PCOSTO"]));
+        Assert.Equal(12.5f, Convert.ToSingle(await e.ValorAsync("SELECT COSTO_UNITARIO FROM INVENTARIO_RECIBOS_DETALLE WHERE PRODUCTO_ID = 11")));
+        Assert.Equal((10d, 2d), (await ExistenciaAsync(e, 11), await ExistenciaAsync(e, 10)));
+        // Repetida, la encuentra igual.
+        Assert.True((await EnvioEleventa.RecibirAsync(e.Conexion, Caja, Recepcion(new(11, 6, null), new RenglonParaRecibir(10, 2, null)))).YaEstaba);
+    }
+
     [Fact]
     public void Una_recepcion_vacia_o_con_cantidades_o_costos_imposibles_no_se_manda()
     {
@@ -405,6 +538,8 @@ public class RecepcionEnEleventaTests
         var juntos = EnvioEleventa.Juntar([new(11, 6, 2.5m), new(10, 1, 4), new(11, 4, 3)]);
 
         Assert.Equal([new RenglonParaRecibir(11, 10, 2.7m), new RenglonParaRecibir(10, 1, 4)], juntos);
+        // Si uno del mismo producto no trae costo capturado, el producto va sin costo.
+        Assert.Equal([new RenglonParaRecibir(11, 10, null)], EnvioEleventa.Juntar([new(11, 6, 2.5m), new(11, 4, null)]));
     }
 
     [Theory]

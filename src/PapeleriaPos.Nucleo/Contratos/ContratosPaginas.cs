@@ -85,7 +85,11 @@ public sealed record PendientesInventarioDto(
 /// </summary>
 /// <param name="Productos">De los productos de eleventa, lo que pone la lectura no se cambia aquí (la ficha dice qué).</param>
 /// <param name="Inventario">Las tareas que mueven existencias no se ofrecen: el inventario se lleva en eleventa.</param>
-public sealed record TrastiendaEnElPilotoDto(string? Productos, string? Inventario);
+/// <param name="SeRecibeAqui">
+/// Con la lectura prendida, si las tres formas de recibir (agregar inventario, a ciegas y con factura) se hacen aquí: «Recibir mercancía en el
+/// POS» prendido y el puente escribiendo (docs/propuestas/recibir-mercancia-con-eleventa.md, R2). Lo demás que mueve existencias sigue cerrado.
+/// </param>
+public sealed record TrastiendaEnElPilotoDto(string? Productos, string? Inventario, bool SeRecibeAqui = false);
 
 /// <summary>
 /// «Quién manda en el catálogo» de la sucursal (central-catalogo-unico.md, decisión 2): solo en el piloto con eleventa (su lectura).

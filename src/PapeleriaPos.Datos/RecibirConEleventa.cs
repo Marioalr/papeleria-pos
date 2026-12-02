@@ -1,0 +1,145 @@
+using System.Globalization;
+using Microsoft.EntityFrameworkCore;
+using PapeleriaPos.Nucleo;
+using PapeleriaPos.Nucleo.Catalogo;
+using PapeleriaPos.Nucleo.Ventas;
+
+namespace PapeleriaPos.Datos;
+
+/// <summary>
+/// Recibir mercancía en el POS con eleventa activo (docs/propuestas/recibir-mercancia-con-eleventa.md, R2): el interruptor
+/// «Recibir mercancía en el POS» abre aquí las tres formas de recibir (agregar inventario, a ciegas y con factura), que con la lectura de
+/// eleventa prendida tienen el candado del inventario (<see cref="TrastiendaEnElPiloto"/>), y lo recibido entra a la bandeja hacia eleventa
+/// (<see cref="TipoEnvioEleventa.Recepcion"/>) en la misma transacción. Los ajustes, las mermas y los conteos siguen cerrados. Solo sirve para
+/// convivir con eleventa: se quita al dejarlo.
+/// </summary>
+public static class RecibirConEleventa
+{
+    /// <summary>Lo que dice el candado cuando falta el interruptor o el puente no escribe.</summary>
+    public const string Cerrado = TrastiendaEnElPiloto.InventarioEnEleventa
+        + " Para recibir aquí, prende «Recibir mercancía en el POS» en Configuración › Inventario (con el puente escribiendo en eleventa).";
+
+    /// <summary>
+    /// Si en la sucursal de esta instalación está prendido «Recibir mercancía en el POS». Sin la identidad de la instalación no se sabe cuál es:
+    /// apagado (revisión de #305: nunca truena por eso, ni toma «alguna» sucursal).
+    /// </summary>
+    public static async Task<bool> PrendidoAsync(PosDbContext db, CancellationToken ct = default) =>
+        await IdentidadDeLaInstalacion.SucursalAsync(db, ct) is { } sucursal
+        && await db.ConfiguracionesSucursal.AsNoTracking().Where(c => c.SucursalId == sucursal).Select(c => c.RecibirEnElPos).FirstOrDefaultAsync(ct);
+
+    /// <summary>
+    /// Si aquí se recibe: fuera del piloto, siempre (como siempre, sin preguntar nada a la base); con la lectura de eleventa prendida, solo con el
+    /// puente escribiendo (<paramref name="escribe"/>, <c>Eleventa:Escribir</c>) y el interruptor prendido.
+    /// </summary>
+    public static async Task<bool> SeRecibeAquiAsync(PosDbContext db, bool lecturaDeEleventa, bool escribe, CancellationToken ct = default) =>
+        !lecturaDeEleventa || escribe && await PrendidoAsync(db, ct);
+
+    /// <summary>
+    /// Por qué aquí no se recibe, para la pantalla (sin tronar): vacío si se recibe. Sin la identidad de la instalación, su error.
+    /// </summary>
+    public static async Task<string?> PorQueNoAsync(PosDbContext db, bool lecturaDeEleventa, bool escribe, CancellationToken ct = default)
+    {
+        if (!lecturaDeEleventa)
+            return null;
+        if (!escribe)
+            return TrastiendaEnElPiloto.InventarioEnEleventa;
+        if (await IdentidadDeLaInstalacion.SucursalAsync(db, ct) is null)
+            return IdentidadDeLaInstalacion.SinSucursal;
+        return await PrendidoAsync(db, ct) ? null : Cerrado;
+    }
+
+    /// <summary>El candado de recibir: va después de revisar el permiso, que manda primero.</summary>
+    public static async Task RevisarAsync(PosDbContext db, bool lecturaDeEleventa, bool escribe, CancellationToken ct = default)
+    {
+        if (await PorQueNoAsync(db, lecturaDeEleventa, escribe, ct) is { } porque)
+            throw new InvalidOperationException(porque);
+    }
+
+    /// <summary>Lo que llegó de una variante, como entró al kardex de aquí: en su unidad base, y lo que vale.</summary>
+    /// <param name="CostoCapturado">Si el costo lo capturó alguien (la nota, o quien ve los costos); si no, a eleventa va sin costo.</param>
+    public sealed record Recibido(Variante Variante, Cantidad Cantidad, long CostoCentavos, bool CostoCapturado = true);
+
+    /// <summary>
+    /// Pone una recepción en la bandeja hacia eleventa, sin guardar (lo guarda quien llama, con lo que recibió: se guardan los dos o
+    /// ninguno). De cada variante, lo que llegó con su producto de eleventa y la marca de la recepción. Lo que eleventa no tiene se queda solo
+    /// aquí (su existencia ya vive solo aquí), salvo que el POS mande en el catálogo: entonces su alta va a eleventa y la recepción la espera.
+    /// Lo que no lleva inventario no va. Si no queda nada, no entra nada a la bandeja. Regresa el envío, si entró.
+    /// </summary>
+    /// <param name="compraId">La compra cerrada o la factura recibida; o, con <paramref name="entradaId"/>, la entrada de «Agregar inventario».</param>
+    public static async Task<EnvioAEleventa?> EncolarAsync(PosDbContext db, Guid? compraId, Guid? entradaId, IReadOnlyList<Recibido> recibido,
+        DateTime ahoraUtc, CancellationToken ct = default)
+    {
+        if ((compraId is null) == (entradaId is null))
+            throw new ArgumentException("Una recepción es de una compra o de una entrada de «Agregar inventario».");
+        var deEleventa = await ProductosDeEleventaAsync(db, recibido.Select(r => r.Variante.Id), ct);
+        var conAlta = await TrastiendaEnElPiloto.ElPosMandaAquiAsync(db, ct);
+        var productoIds = recibido.Select(r => r.Variante.ProductoId).Distinct().ToList();
+        var productos = await db.Productos.AsNoTracking().Where(p => productoIds.Contains(p.Id)).ToDictionaryAsync(p => p.Id, p => p.LlevaInventario, ct);
+        // Lo de una misma variante (dos presentaciones, dos renglones) va junto; el puente junta además lo del mismo producto de eleventa.
+        var renglones = recibido.Where(r => r.Cantidad.EsPositiva && productos.GetValueOrDefault(r.Variante.ProductoId)
+                && (deEleventa.ContainsKey(r.Variante.Id) || conAlta))
+            .GroupBy(r => r.Variante.Id)
+            .Select(g => new
+            {
+                Variante = g.Key, Cantidad = g.Aggregate(Cantidad.Cero, (s, r) => s + r.Cantidad), Costo = g.Sum(r => r.CostoCentavos),
+                Capturado = g.All(r => r.CostoCapturado),
+            })
+            .ToList();
+        if (renglones.Count == 0)
+            return null;
+
+        var envio = new EnvioAEleventa { Tipo = TipoEnvioEleventa.Recepcion, CompraId = compraId, EntradaInventarioId = entradaId, CreadoUtc = ahoraUtc };
+        db.EnviosAEleventa.Add(envio);
+        var marca = await MarcaAsync(db, ahoraUtc, renglones.Select(r => r.Variante).ToList(),
+            renglones.Where(r => deEleventa.ContainsKey(r.Variante)).Select(r => deEleventa[r.Variante]).ToList(), ct);
+        foreach (var r in renglones)
+            db.RecepcionesEnEleventa.Add(new RecepcionEleventaRenglon
+            {
+                EnvioId = envio.Id, VarianteId = r.Variante, ProductoEleventa = deEleventa.TryGetValue(r.Variante, out var id) ? id : null,
+                Cantidad = r.Cantidad, CostoCentavos = r.Costo, CostoCapturado = r.Capturado, MarcaUtc = marca,
+            });
+        return envio;
+    }
+
+    /// <summary>
+    /// La marca de una recepción nueva: la hora al segundo, fijada una sola vez. Eleventa reconoce una recepción por su marca, su producto y su
+    /// cantidad: dos recepciones del POS con un mismo producto (o una misma variante) nunca llevan la misma marca. Si ese segundo ya lo usa otra
+    /// con alguno de estos productos, va al siguiente segundo libre. Solo choca con las de ese momento: si la hora de la PC estuvo adelantada un
+    /// día, lo de después no se queda con fecha del futuro (revisión de #305).
+    /// </summary>
+    private static async Task<DateTime> MarcaAsync(PosDbContext db, DateTime ahoraUtc, IReadOnlyList<Guid> variantes, IReadOnlyList<int> productos,
+        CancellationToken ct)
+    {
+        var marca = AlSegundo(ahoraUtc);
+        var hasta = marca.AddMinutes(10);
+        var ocupadas = (await db.RecepcionesEnEleventa.AsNoTracking()
+                .Where(r => r.MarcaUtc >= marca && r.MarcaUtc <= hasta
+                    && (variantes.Contains(r.VarianteId) || r.ProductoEleventa != null && productos.Contains(r.ProductoEleventa.Value)))
+                .Select(r => r.MarcaUtc).ToListAsync(ct))
+            .Concat(db.ChangeTracker.Entries<RecepcionEleventaRenglon>().Select(e => e.Entity)
+                .Where(r => variantes.Contains(r.VarianteId) || r.ProductoEleventa is { } p && productos.Contains(p)).Select(r => r.MarcaUtc))
+            .ToHashSet();
+        while (ocupadas.Contains(marca))
+            marca = marca.AddSeconds(1);
+        return marca;
+    }
+
+    private static DateTime AlSegundo(DateTime hora) => new(hora.Ticks - hora.Ticks % TimeSpan.TicksPerSecond, DateTimeKind.Utc);
+
+    /// <summary>De estas variantes, su <c>PRODUCTOS.ID</c> de eleventa (el de la importación o la lectura); las dadas de alta aquí no están.</summary>
+    public static async Task<Dictionary<Guid, int>> ProductosDeEleventaAsync(PosDbContext db, IEnumerable<Guid> variantes, CancellationToken ct = default)
+    {
+        var ids = variantes.Distinct().ToList();
+        if (ids.Count == 0)
+            return [];
+        var mapeos = await db.MapeosImportacion.AsNoTracking()
+            .Where(m => m.Origen == TrastiendaEnElPiloto.Eleventa && m.Entidad == nameof(Variante) && ids.Contains(m.IdNuevo))
+            .Select(m => new { m.IdNuevo, m.IdOrigen }).ToListAsync(ct);
+        // Si una variante tuviera dos, el menor, como las ventas: siempre el mismo.
+        var resultado = new Dictionary<Guid, int>();
+        foreach (var m in mapeos)
+            if (int.TryParse(m.IdOrigen, NumberStyles.None, CultureInfo.InvariantCulture, out var id))
+                resultado[m.IdNuevo] = resultado.TryGetValue(m.IdNuevo, out var ya) ? Math.Min(ya, id) : id;
+        return resultado;
+    }
+}

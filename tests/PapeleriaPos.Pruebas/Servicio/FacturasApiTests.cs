@@ -283,4 +283,69 @@ public sealed class FacturasApiTests(ServicioDePrueba matriz) : IClassFixture<Se
         Assert.EndsWith("(piloto con eleventa: sin mover existencias)",
             (await db.Bitacora.AsNoTracking().SingleAsync(b => b.Detalle.StartsWith("Recibió con la factura"))).Detalle);
     }
+
+    [Fact]
+    public async Task En_el_piloto_con_recibir_en_el_pos_la_factura_mueve_existencias_y_va_a_eleventa()
+    {
+        await using var propio = await ServicioDePrueba.CrearAsync();
+        using var piloto = propio.Fabrica.WithWebHostBuilder(x =>
+        {
+            x.UseSetting("Eleventa:Activo", "true");
+            x.UseSetting("Eleventa:Escribir", "true");
+        });
+        var codigo = CodigoNuevo();
+        var (lapiz, _, _) = await ProductoAsync(await PrepararAsync(propio), "Lápiz del piloto", codigo);
+        // El lápiz es de eleventa (su producto 40), y la sucursal tiene «Recibir mercancía en el POS» prendido (recibir-mercancia-con-eleventa.md, R2).
+        await using (var db = propio.Base())
+        {
+            db.MapeosImportacion.Add(new MapeoImportacion { Origen = "eleventa", Entidad = nameof(Variante), IdOrigen = "40", IdNuevo = lapiz });
+            var sucursal = await IdentidadDeLaInstalacion.SucursalRequeridaAsync(db);
+            if (await db.ConfiguracionesSucursal.SingleOrDefaultAsync(c => c.SucursalId == sucursal) is { } ya)
+                ya.RecibirEnElPos = true;
+            else
+                db.ConfiguracionesSucursal.Add(new PapeleriaPos.Nucleo.Configuracion.ConfiguracionSucursal { SucursalId = sucursal, RecibirEnElPos = true });
+            await db.SaveChangesAsync();
+        }
+        var e = await PrepararAsync(propio, piloto.CreateClient());
+
+        var cargada = await Leer<FacturaDto>(await CargarAsync(e, e.Cajero, CfdiDePrueba.Factura(Guid.NewGuid().ToString(), [new(codigo, "LAPIZ", 12, 3m)])));
+        Assert.Null(cargada.Piloto);
+        var recibida = await Leer<FacturaDto>(await RecibirAsync(e, e.Cajero, cargada.Id, PasoDeRecepcion.Recibir, Como(cargada)));
+
+        // Se recibe como fuera del piloto, y lo que llegó entra a la bandeja hacia eleventa: 12 a $3.48.
+        Assert.Equal((EstadoFactura.Recibida, true), (recibida.Estado, recibida.MovioExistencias));
+        Assert.Equal(14m, (await ExistenciaAsync(e, lapiz)).Cantidad);
+        await using var db2 = propio.Base();
+        var envio = await db2.EnviosAEleventa.AsNoTracking().SingleAsync(x => x.Tipo == PapeleriaPos.Nucleo.Ventas.TipoEnvioEleventa.Recepcion);
+        Assert.Equal(cargada.Id, envio.CompraId);
+        var renglon = await db2.RecepcionesEnEleventa.AsNoTracking().SingleAsync(r => r.EnvioId == envio.Id);
+        Assert.Equal((40, Cantidad.Piezas(12), 4176L), (renglon.ProductoEleventa, renglon.Cantidad, renglon.CostoCentavos));
+    }
+
+    [Fact]
+    public async Task Sin_la_sucursal_de_la_instalacion_la_factura_no_truena_y_es_solo_el_documento()
+    {
+        await using var propio = await ServicioDePrueba.CrearAsync();
+        using var piloto = propio.Fabrica.WithWebHostBuilder(x =>
+        {
+            x.UseSetting("Eleventa:Activo", "true");
+            x.UseSetting("Eleventa:Escribir", "true");
+        });
+        var codigo = CodigoNuevo();
+        await ProductoAsync(await PrepararAsync(propio), "Lápiz sin sucursal", codigo);
+        // Dos sucursales y la instalación sin la suya: no se sabe cuál es (revisión de #305).
+        await using (var db = propio.Base())
+        {
+            db.Sucursales.Add(new Sucursal { Clave = "S2", Nombre = "Sucursal 2" });
+            db.RemoveRange(await db.Set<PapeleriaPos.Nucleo.Configuracion.EstaInstalacion>().ToListAsync());
+            await db.SaveChangesAsync();
+        }
+        var e = await PrepararAsync(propio, piloto.CreateClient());
+
+        var cargada = await Leer<FacturaDto>(await CargarAsync(e, e.Cajero, CfdiDePrueba.Factura(Guid.NewGuid().ToString(), [new(codigo, "LAPIZ", 12, 3m)])));
+
+        Assert.Equal(RegistroFacturas.EnElPiloto, cargada.Piloto);
+        Assert.Equal((EstadoFactura.Recibida, false),
+            (await Leer<FacturaDto>(await RecibirAsync(e, e.Cajero, cargada.Id, PasoDeRecepcion.Recibir, Como(cargada)))) is var r ? (r.Estado, r.MovioExistencias) : default);
+    }
 }
