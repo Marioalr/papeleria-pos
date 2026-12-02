@@ -1188,6 +1188,31 @@ console.log('ok 25: donde no van códigos (la ficha), el del lector va a su cód
 }
 console.log('ok 26: Ctrl+Espacio y Esc con el vistazo de una impresión en F2');
 
+// 26b) El desglose de una impresión en F2 (→, 2026-12-02; revisión del PR #311): con la ficha abierta (la tarjeta «desglosada»), Esc solo la
+// regresa con el clic de su flecha y F2 se queda; cerrada, Esc cierra F2 como siempre.
+{
+    const panelF2 = new HTMLElement({ clases: ['vn-panel'] });
+    const tarjetaF2 = new HTMLElement({ id: 'imp-mabc', dataset: { tarjeta: '' }, clases: ['imp-tarjeta', 'desglosada'], padre: panelF2 });
+    let clics = 0;
+    const flecha = new HTMLElement({ id: 'imp-desglose-mabc', padre: tarjetaF2 });
+    flecha.click = () => { clics++; };
+    documento.elementos['imp-desglose-mabc'] = flecha;
+    caja.ventanaAbierta(true, true, false);
+    tarjetaF2.focus();
+    const antes = llamadas.length;
+    assert.equal(tecla(tarjetaF2, 'Escape', 136000), true);
+    assert.equal(clics, 1);
+    assert.equal(llamadas.length, antes);
+    tarjetaF2.clases = ['imp-tarjeta'];
+    assert.equal(tecla(tarjetaF2, 'Escape', 136100), true);
+    assert.deepEqual(ultima().slice(0, 2), ['Tecla', 'Escape']);
+    assert.equal(clics, 1);
+    delete documento.elementos['imp-desglose-mabc'];
+    caja.ventanaAbierta(false);
+    captura.focus();
+}
+console.log('ok 26b: Esc con el desglose de una impresión abierto en F2 solo lo regresa');
+
 // 27) El «!» de los avisos (2026-11-28): Alt+A lo abre desde el cuadro de captura (un ↓ en el «!», que es lo que lo abre con el cursor en el
 // primer aviso), sin mandar nada a la venta; con una ventana encima, no. Dentro del menú, las flechas, Enter, Esc, Inicio y Fin son del menú
 // (no de la venta) y Enter en un botón del menú no hace además su clic; las F siguen siendo de la venta. Esc cierra y el cursor regresa al

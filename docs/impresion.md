@@ -535,9 +535,9 @@ correcto») y «un papel por defecto en configuración, ese papel se elige si no
 - **El papel por omisión no cambia la tinta** (2026-11-30): cuando se cobra con él, solo cambia el papel que se cobra; la tinta es la del tipo
   que mandó el driver.
 - **Doble clic en una tarjeta de F2** la agrega al ticket (con las demás que estén elegidas), como Enter.
-- **Su precio por hoja:** la flecha de la tarjeta (o → con el cursor en ella) despliega abajo cuánto sale cada hoja (el total entre sus
-  hojas), cada cara y cada copia, como las variantes de un producto en la venta; ← lo cierra. Es el promedio: cada página lleva su tinta.
-  Las de Control Print no lo traen (no dicen sus hojas). Las listas de papel de F2 y Cotizar dicen lo que se cobra por la hoja de cada
+- **Su desglose:** la flecha de la tarjeta (o → con el cursor en ella) desliza sobre toda la tarjeta su ficha (2026-12-02: antes se
+  desplegaba abajo, apretada): cuánto sale cada hoja (el total entre sus hojas), cada cara y cada copia, y el desglose de Control Print;
+  ← (o la flecha) la regresa. El precio por hoja es el promedio: cada página lleva su tinta. Ver «El desglose de una impresión». Las listas de papel de F2 y Cotizar dicen lo que se cobra por la hoja de cada
   papel («Carta · Cartulina · $22.50 la hoja»), si tiene margen propio o el del papel general.
 - **Al elegir el producto de un papel se precarga su costo** (el dueño, 2026-11-30): su costo promedio en la sucursal o, sin existencia, su
   último costo de compra, por hoja, llena el precio del paquete (con sus hojas; sin ellas, 500). Luego, como antes, su precio de venta da el
@@ -594,6 +594,28 @@ servicio, todo es rápido: la lista de 150 sale en unos 15 ms y «no vendida» e
 En el piloto la línea iba a eleventa como «Impresiones de PRINCIPAL», con la PC de cada impresión. Ahora va con el nombre de su producto
 (IMP o COP), como la cobra la tienda; el ticket dice «Impresiones». Solo una venta vieja con números de Control Print («#1234») lleva
 todavía los suyos; Control Print ya se desinstaló. Las que ya esperaban con el nombre de antes también van con el del producto.
+
+### El desglose de una impresión (2026-12-02)
+
+El dueño: «el desglose de una impresión no incluye el mismo que el de Control Print». Ahora la ficha de → trae lo que Control Print mostraba
+al elegir un trabajo:
+
+- **Para cualquiera:** con qué salió («Calidad normal · Papel normal · Carta · Dúplex · 3 hojas»; con P, el papel del inventario) y cómo se
+  midió («Cobertura medida página por página» o «Estimado por número de páginas»; las copias del panel y las del contador lo dicen).
+- **Con «Ver costos, utilidad y margen»** (lo revisa la API): cada tinta (con sus in² y la calibración), el papel, la caja de mantenimiento,
+  la luz, los extras, la depreciación, el costo con el factor de tinta, la ganancia con su margen (o su curva o tramo) y el precio (redondeado,
+  cobro mínimo, mínimo por página, cambiado a mano, lo cotizado…), y los avisos del cálculo.
+- **Lo guardado manda:** cada grupo (tinta, papel, lo demás), el costo y el precio son los de la impresión (con su papel cambiado o solo lo
+  que salió). El cálculo con los costos de hoy solo reparte cada grupo entre sus renglones; si no se puede volver a calcular (las del
+  contador), van los grupos.
+- No viene en la lista de F2 (pesaría con 150 por cobrar): se pide al abrir la ficha (`GET api/impresiones/{id}/desglose`) y se guarda
+  mientras F2 esté abierto; si cambia su precio o su papel (P, Ctrl+E, S, solo lo que salió, o lo trae la vigilancia de otra caja), la
+  ficha abierta pide el nuevo y mientras tanto enseña el último.
+- **Revisión del PR #311:** la ficha lleva el precio de la impresión para todos (tapa el de la tarjeta) y «Revisar hojas»; Esc con la
+  ficha abierta solo la regresa (F2 se queda); los renglones van en centavos y suman exacto el costo (lo que falta del redondeo, en el
+  mayor); la ganancia no dice su margen si el precio no salió de él (a mano, servicio, lo cotizado, un mínimo); y la ficha dice que el
+  reparto, la calibración y el factor de tinta son con los costos de hoy. Con la ficha abierta, Espacio, Enter, S, P y Ctrl+E siguen
+  actuando sobre la tarjeta.
 
 ### Lo que falta o no funciona
 
