@@ -60,7 +60,44 @@
                             <li>
                                 <div><strong>@item.Descripcion</strong> · @item.FechaLocal.ToString("dd/MM HH:mm") · @Formato.Dinero(item.TotalCentavos)</div>
                                 <div class="vn-puente-motivo">@item.Motivo</div>
-                                @if (PuedeMarcar && item.EligeAnotacion && _eligiendo == item.EnvioId && _anotaciones is { } anotaciones)
+                                @if (item.Recepcion is { } productos && item.EnvioId is { } recepcion)
+                                {
+                                    @* Una recepción del POS que no entró a eleventa (recibir-mercancia-con-eleventa.md, R2): la existencia de aquí se queda
+                                       con lo recibido hasta que alguien decide. Con «Recibir con factura: modificar lo que llegó». *@
+                                    @if (PuedeRecepcion)
+                                    {
+                                        @if (_confirmando is { Envio: var enEsta } confirmando && enEsta == recepcion)
+                                        {
+                                            @* La confirmación toma el cursor al abrirse (ella, no su «Sí»): Enter confirma, Escape cancela, y un Enter sostenido
+                                               (el que la abrió) no confirma nada (revisión de #305, como la de «Quién manda en el catálogo»). *@
+                                            <div id="rec-@recepcion-confirmar" class="vn-puente-confirmar" role="alertdialog" tabindex="-1" aria-label="Confirmar"
+                                                 data-esc @onkeydown="e => TeclaEnLaConfirmacionAsync(e, revisar, confirmando)" @onkeydown:stopPropagation>
+                                                <div class="vn-puente-motivo">@PreguntaDe(confirmando, productos)</div>
+                                                @* Enter en uno de sus botones es de ese botón (su clic), no de la confirmación: no le llega (revisión de #305). *@
+                                                <button id="rec-@recepcion-si" class="vn-boton chico" disabled="@_ocupado" @onclick="() => ConfirmarAsync(revisar, confirmando)"
+                                                        @onkeydown="TeclaEnUnBotonAsync" @onkeydown:stopPropagation>@SiDe(confirmando)</button>
+                                                <button id="rec-@recepcion-no" class="vn-boton chico" disabled="@_ocupado" @onclick="CancelarAsync"
+                                                        @onkeydown="TeclaEnUnBotonAsync" @onkeydown:stopPropagation>Cancelar</button>
+                                            </div>
+                                        }
+                                        else
+                                        {
+                                            @if (!item.Pendiente)
+                                            {
+                                                <button id="rec-@recepcion-reintentar" class="vn-boton chico" disabled="@_ocupado" @onclick="() => ReintentarAsync(recepcion)">Reintentar</button>
+                                            }
+                                            <button id="rec-@recepcion-a-mano" class="vn-boton chico" disabled="@_ocupado" @onclick="() => PreguntarAsync(new(recepcion, Salida.AMano, null))">Ya la capturé en eleventa</button>
+                                            <button id="rec-@recepcion-no-va" class="vn-boton chico" disabled="@_ocupado" @onclick="() => PreguntarAsync(new(recepcion, Salida.NoVa, null))">No va a eleventa</button>
+                                            @* Solo lo que eleventa ya no tiene (y nunca el último): quitar algo que sí tiene bajaría la existencia de aquí. *@
+                                            @foreach (var producto in productos.Where(x => x.SeQuita))
+                                            {
+                                                var cual = producto.VarianteId;
+                                                <button id="rec-@recepcion-quitar-@cual" class="vn-boton chico" disabled="@_ocupado" @onclick="() => PreguntarAsync(new(recepcion, Salida.Quitar, cual))">Quitar «@producto.Nombre»</button>
+                                            }
+                                        }
+                                    }
+                                }
+                                else if (PuedeMarcar && item.EligeAnotacion && _eligiendo == item.EnvioId && _anotaciones is { } anotaciones)
                                 {
                                     @* Una devolución de aquí: quien la anotó en eleventa dice cuál es su anotación allá (se ligan). *@
                                     @if (anotaciones.Count == 0)
@@ -267,6 +304,102 @@
             _noSubio = [];
         _baseSinRevisar = Servicios.GetService<Contingencia>()?.BaseSinRevisar;
         StateHasChanged();
+    }
+
+    /// <summary>Quien decide qué pasa con una recepción que no entró: «Recibir con factura: modificar lo que llegó» (Puede/No, por revisar).</summary>
+    private bool PuedeRecepcion => Sesion.Permisos?.Any(x => x.Accion == AccionControlada.ModificarRecepcionConFactura && x.Nivel == NivelPermiso.Permitido) == true;
+
+    /// <summary>Las salidas de una recepción que se confirman antes.</summary>
+    private enum Salida { AMano, NoVa, Quitar }
+
+    /// <param name="Variante">El producto que se quita (solo con <see cref="Salida.Quitar"/>).</param>
+    private sealed record Confirmando(Guid Envio, Salida Salida, Guid? Variante);
+
+    /// <summary>Lo que se está confirmando de una recepción; vacío, nada.</summary>
+    private Confirmando? _confirmando;
+
+    private static string PreguntaDe(Confirmando c, IReadOnlyList<ProductoDeRecepcionDto> productos) => c.Salida switch
+    {
+        Salida.AMano => "¿Ya la capturaste en eleventa (su F4)? Deja de mandarse, y la existencia de aquí sigue a la de eleventa.",
+        Salida.NoVa => "¿No va a eleventa? Eleventa se queda sin esta mercancía y la existencia de aquí baja a la de eleventa en la siguiente lectura.",
+        _ => $"¿Quitar «{productos.FirstOrDefault(x => x.VarianteId == c.Variante)?.Nombre}» de la recepción? Eleventa ya no lo tiene: se queda solo en el POS y lo demás va al reintentar.",
+    };
+
+    private static string SiDe(Confirmando c) => c.Salida switch
+    {
+        Salida.AMano => "Sí, ya la capturé",
+        Salida.NoVa => "Sí, no va a eleventa",
+        _ => "Sí, quitarlo",
+    };
+
+    /// <summary>Le pasa el cursor a ese elemento (si la pantalla tiene con qué: sin él, se sigue con Tab).</summary>
+    private async Task EnfocarAsync(string selector)
+    {
+        if (Servicios.GetService(typeof(ModuloCaja)) is ModuloCaja js)
+            await js.EnfocarAsync(selector);
+    }
+
+    /// <summary>Abre la confirmación y le pasa el cursor a ella (no a su «Sí»: un Enter sostenido no la confirma).</summary>
+    private async Task PreguntarAsync(Confirmando c)
+    {
+        _confirmando = c;
+        StateHasChanged();
+        await EnfocarAsync($"#rec-{c.Envio}-confirmar");
+    }
+
+    /// <summary>Cierra la confirmación sin hacer nada y regresa el cursor a la salida que la abrió.</summary>
+    private async Task CancelarAsync()
+    {
+        if (_confirmando is not { } c)
+            return;
+        _confirmando = null;
+        StateHasChanged();
+        await EnfocarAsync($"#rec-{c.Envio}-{c.Salida switch { Salida.AMano => "a-mano", Salida.NoVa => "no-va", _ => $"quitar-{c.Variante}" }}");
+    }
+
+    /// <summary>En la confirmación: Enter (una tecla nueva, no la sostenida) confirma; Escape cancela.</summary>
+    private Task TeclaEnLaConfirmacionAsync(KeyboardEventArgs e, PorRevisarEleventaDto item, Confirmando c) =>
+        e.Repeat || _ocupado ? Task.CompletedTask
+        : e.Key == "Escape" ? CancelarAsync()
+        : e.Key == "Enter" ? ConfirmarAsync(item, c)
+        : Task.CompletedTask;
+
+    /// <summary>
+    /// En un botón de la confirmación: Enter es suyo (lo hace su clic) y no le llega a la confirmación; Escape cancela, como en ella.
+    /// </summary>
+    private Task TeclaEnUnBotonAsync(KeyboardEventArgs e) =>
+        e.Key == "Escape" && !e.Repeat && !_ocupado ? CancelarAsync() : Task.CompletedTask;
+
+    private Task ConfirmarAsync(PorRevisarEleventaDto item, Confirmando c) => c.Salida switch
+    {
+        Salida.AMano => RecepcionAsync(() => Puente!.AnotarAManoAsync(c.Envio, new SolicitudAnotadoAMano(Sesion.UsuarioId, null))),
+        Salida.NoVa => RecepcionAsync(() => Puente!.NoVaAEleventaAsync(c.Envio, new SolicitudRevision(Sesion.UsuarioId, null))),
+        _ => RecepcionAsync(() => Puente!.QuitarDeLaRecepcionAsync(c.Envio, c.Variante!.Value, new SolicitudRevision(Sesion.UsuarioId, "eleventa ya no lo tiene"))),
+    };
+
+    private Task ReintentarAsync(Guid envio) => RecepcionAsync(() => Puente!.ReintentarRecepcionAsync(envio, new SolicitudRevision(Sesion.UsuarioId, null)));
+
+    private async Task RecepcionAsync(Func<Task> hacer)
+    {
+        // Una sola a la vez: un segundo clic que llega antes de dibujar el botón desactivado no la repite.
+        if (_ocupado)
+            return;
+        _error = null;
+        _ocupado = true;
+        try
+        {
+            await hacer();
+            _confirmando = null;
+            await ActualizarAsync();
+        }
+        catch (ErrorCaja ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _ocupado = false;
+        }
     }
 
     private async Task MarcarAsync(PorRevisarEleventaDto item)

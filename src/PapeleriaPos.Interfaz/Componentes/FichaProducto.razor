@@ -767,7 +767,9 @@ else
             return;
         try
         {
-            _inventarioEnEleventa = (await Cliente.TrastiendaEnElPilotoAsync()).Inventario;
+            // Con «Recibir mercancía en el POS» prendido, «¿Cuántas hay?» sí va (como «Agregar inventario», y a eleventa).
+            var piloto = await Cliente.TrastiendaEnElPilotoAsync();
+            _inventarioEnEleventa = piloto.SeRecibeAqui ? null : piloto.Inventario;
         }
         catch (ErrorCaja)
         {

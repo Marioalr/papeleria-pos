@@ -1012,8 +1012,8 @@ de una tabla vieja que no se usa).
 ### Recibir mercancía: cómo lo escribe el puente (R1)
 
 2026-11-30, la entrega R1 de [recibir mercancía con eleventa](propuestas/recibir-mercancia-con-eleventa.md): el puente ya sabe
-escribir una recepción como el F4 de eleventa. **Todavía nadie la llama**: el POS sigue con el candado de compras en el piloto
-hasta R2. La usan las pruebas y `probar-envio-eleventa --recepcion`, contra copias.
+escribir una recepción como el F4 de eleventa. Desde R2 la llama la bandeja (abajo, «Recibir mercancía en el POS»); también
+`probar-envio-eleventa --recepcion`, contra copias, que sale con 1 si no la escribió.
 
 **Qué escribe** `EnvioEleventa.RecibirAsync` (`EnvioEleventa.Recepciones.cs`), toda la recepción en una sola transacción corta
 (foto fija, sin esperar candados); de cada producto, en el orden en que llegó:
@@ -1037,8 +1037,16 @@ y el costo se pondera).
    escribir. Si están unos sí y otros no, no fue el POS (lo escribe todo junto): por revisar. `BuscarRecepcionAsync` lo busca sin escribir.
 3. El método de costo de eleventa (`CONFIGURACION`, `inventarios.metodo_costo`) tiene que ser «Costo Promedio»; otro valor, o
    ninguno, no se escribe.
-4. Todos los productos existen sin borrar y **sin existencia negativa** (no se sabe qué hace F4 con ella): dice todo lo que falta de
-   una vez.
+4. Todos los productos existen sin borrar, llevan inventario y no son kits (no se sabe qué hace F4 con ellos): dice todo lo que falta
+   de una vez, con el nombre del que se borró. La existencia se lee al milésimo, como la lectura. **Con existencia negativa** (se vendió
+   antes de que llegara la recepción) se recibe igual: queda lo que había más lo recibido, con el costo de la nota (decidido en la
+   revisión de #305, **por revisar** hasta observar F4 así). Con lo que había en 0 o menos, el promedio de antes se pierde, y si la nota
+   va a $0, `PCOSTO` queda en 0. **Sin costo capturado** (quien agregó no ve los costos, o el producto no venía en la nota), el recibo y
+   el kardex llevan el costo que eleventa ya tiene y `PCOSTO` no se toca.
+
+Escribe primero lo que ya existe (la existencia y `PRODUCTOS`) y al final los recibos: un choque con una caja sale antes de tomar
+folios, que no regresan aunque se deshaga la transacción. Dos transacciones que crean a la vez el renglón de existencia
+(`INVENTARIO_BALANCES`, y solo ese) también se reintentan. Una marca en UTC se pasa a la hora de México.
 
 Con el costo o el precio en cero `PORCENTAJE_GANANCIA` se deja como estaba (no se sabe qué escribe eleventa: está en la lista de
 observar); el costo sí se escribe. Si una caja de eleventa mueve alguna de esas existencias en ese instante, Firebird rechaza la
@@ -1047,12 +1055,58 @@ escritura y se reintenta hasta cinco veces, como con las ventas.
 **Se probó así** (`RecepcionEnEleventaTests`, con el Firebird de prueba): campo por campo contra lo visto el 30 (con un producto inventado
 sin existencia: el costo nuevo, la ganancia recalculada, `PCOSTO_ANTERIOR`, precio y mayoreo sin tocar, solo los dos contadores); el promedio con sus decimales,
 también a granel; varios productos y el mismo producto dos veces; repetirla no duplica; parte de la marca ya en eleventa; producto
-borrado, inexistente o con existencia negativa en medio de otros; otro método de costo o ninguno; un fallo justo antes de confirmar y
+borrado o inexistente en medio de otros; la existencia negativa; sin costo capturado; otro método de costo o ninguno; un fallo justo antes de confirmar y
 un choque con otra caja no dejan nada; eleventa vende a media escritura (con el intermediario de red, protocolo 10) y la recepción
 parte de la existencia nueva; eleventa restaurada; los costos en cero y el producto sin renglón de existencia.
 
 **Lo que falta:** probarla contra una copia de la base real y la observación de un fin de semana (los dos, en R3), y que
 `observar-eleventa` revise cada recibo nuevo contra lo que escribiría el POS (hoy enseña qué cambió, sin compararlo).
+
+### Recibir mercancía en el POS (R2)
+
+2026-12-02, la entrega R2 de [recibir mercancía con eleventa](propuestas/recibir-mercancia-con-eleventa.md). **El interruptor**
+«Recibir mercancía en el POS» (Configuración › Inventario, `ConfiguracionesSucursal.RecibirEnElPos`, apagado de fábrica, de la
+sucursal de esta instalación; lo cambia quien tiene «Configuración de la tienda» y queda en la bitácora). Con la lectura prendida,
+recibir se abre solo con el interruptor **y** el puente escribiendo (`Eleventa:Escribir`); sin la identidad de la instalación, no
+(`RecibirConEleventa`). Abre «Agregar inventario» (y «¿Cuántas hay?» al dar de alta), «Recibir mercancía» a ciegas con su cierre en
+«Compras y notas», y «Recibir con factura» moviendo existencias. Los ajustes, las mermas, abrir un paquete y los conteos siguen
+cerrados.
+
+**Al recibir,** en la misma transacción que el kardex de aquí: un envío `Recepcion` en la bandeja (con su compra o su entrada) y, de
+cada variante que entró, un renglón en `RecepcionesEnEleventa` con su producto de eleventa, lo que llegó, lo que vale y la marca de
+la recepción (al segundo; si ese segundo ya lo usa otra recepción del POS con alguno de sus productos, el siguiente libre, y un índice
+único lo cuida; nunca se corre más allá de ese momento). Lo
+dado de alta solo aquí no va (su existencia ya vive solo aquí); con el POS mandando en el catálogo sí va, y la recepción espera a que
+entre su alta. La tabla no viaja al central.
+
+**La bandeja** la manda como los ajustes: sin turno, sin esperar detrás de su caja ni detenerla, a nombre de la caja y del cajero de
+la configuración, y sin detener el cierre del turno propio. Recibir pide la vuelta ya, y una venta con sus productos espera a la
+recepción de antes (va primero): eleventa no vende lo que todavía no recibió. Lo que le pase no cuenta como lo atorado ni como el
+último error de las ventas; rechazada una y otra vez, queda por revisar. El interruptor se revisa otra vez al mandarla: apagado
+(o esperando el alta de un producto) espera, y si ya se había intentado, antes se busca por su marca. Sin su alta en la bandeja, o
+si cambió quién manda en el catálogo después de intentarla, queda por revisar. Cada
+renglón guarda su recibo. Lo que eleventa no toma (un producto borrado, un kit, otro método de costo; rechazada cinco veces) o lo que
+no se puede armar queda **por revisar, sin bajar la existencia de aquí**: la mercancía ya está en el anaquel. Un aviso de
+Inventario dice qué recepción, qué productos y por qué, y no se va solo. En el puente con eleventa, con «Recibir con factura:
+modificar lo que llegó» y a la bitácora: **Reintentar** (con la misma marca), **«Ya la capturé en eleventa»**, **«No va a
+eleventa»** (pide confirmar; si ya se intentó, la busca antes por su marca; «Ya la capturé» también) y **quitar un producto** que eleventa ya no tiene
+(solo ese, nunca el último; pide confirmar; se queda solo aquí). Las confirmaciones toman el cursor y Escape las cancela. Las que
+esperan en la bandeja (el interruptor apagado, el alta) salen ahí con sus salidas, y al apagarlo se dice cuántas quedan.
+
+**La lectura** cuenta la recepción pendiente o por revisar como «lo que esta caja movió y allá no está»; la que va en camino no
+ajusta sus productos. **El kardex del conteo** no cuenta los recibos del POS, por su ID o por su marca (un intento que entró sin
+saberse); de una capturada a mano allá, no se sabe. **La huella** vigila el contador de los recibos con
+los del POS, y al reanudar una recepción que ya no está queda por revisar con su aviso (la existencia de aquí se queda). Las «Alta
+inicial» de un producto del catálogo usan el mismo contador pero su recibo no se guarda aquí: todavía no cuentan en la huella.
+
+**Se probó así:** en la base de aquí (`Datos/RecibirConEleventaTests`), el candado, sin la sucursal, las marcas en el mismo segundo,
+lo dado de alta solo aquí y con el POS mandando (con y sin su alta en la bandeja), el corte y el kardex. Por la API, sin eleventa (en
+el CI: `RecibirEnElPosApiTests`, `FacturasApiTests`), el interruptor y su permiso, apagado, sin escribir, dos sucursales, agregar, la
+compra a ciegas cerrada y la factura recibida, sin identidad, y el permiso de las salidas y lo que no se quita. En la pantalla
+(`RecibirEnElPosEnPantallaTests`), el interruptor y las salidas solo con el teclado. De punta a punta con el Firebird de prueba
+(`RecibirConEleventaApiTests`): agregar → F4 → la lectura no lo deshace ni lo duplica; apagado y sin escribir; por revisar con su aviso
+y «No va a eleventa»; reintentar; quitar un producto; la restauración y reintentar después; eleventa y el POS venden entre recibir y
+mandar; un intento que entró sin saberse; «Ya la capturé»; y el costo en cero. La compra y la factura contra la copia, en R3.
 
 ### Los usuarios de eleventa y a nombre de quién va cada cosa (el piloto alfa)
 

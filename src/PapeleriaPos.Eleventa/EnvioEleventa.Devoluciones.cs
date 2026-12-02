@@ -122,7 +122,7 @@ public static partial class EnvioEleventa
             {
                 return await escribir();
             }
-            catch (FbException ex) when (intento < 5 && ex.Errors.Any(e => Choques.Contains(e.Number)))
+            catch (FbException ex) when (intento < 5 && (ex.Errors.Any(e => Choques.Contains(e.Number)) || ExistenciaCreadaALaVez(ex)))
             {
                 await Task.Delay(200 * intento, ct);
             }

@@ -174,7 +174,7 @@ public static class ConteosParaEleventa
 /// <summary>Lo que eleventa movió de un producto desde que se contó, leído de su kardex.</summary>
 /// <param name="Movido">
 /// La suma, con el signo de la existencia: lo que eleventa vendió resta; lo que le devolvieron o recibió, suma. Sin lo que escribió
-/// el propio POS (sus ventas y devoluciones ya están en el kardex de aquí; sus ajustes de conteos son correcciones, no movimientos).
+/// el propio POS (sus ventas, devoluciones y recepciones ya están en el kardex de aquí; sus ajustes de conteos son correcciones, no movimientos).
 /// </param>
 /// <param name="AjustadoALas">Si alguien lo ajustó a mano en eleventa después de contarlo: cuándo (la hora de eleventa).</param>
 /// <param name="NoSeSabe">Después de contarlo hubo en eleventa un movimiento que el POS no sabe sumar (una transferencia): qué fue.</param>
@@ -185,7 +185,17 @@ public sealed record MovidoEnEleventa(Cantidad Movido, DateTime? AjustadoALas, s
 /// <param name="Tickets">Los <c>VENTATICKETS.ID</c> de las ventas que mandó el puente: sus renglones y los de sus devoluciones.</param>
 /// <param name="Ajustes">Los <c>INVENTARIO_AJUSTES.ID</c> de los conteos que ya mandó.</param>
 /// <param name="Idas">Las devoluciones de aquí de un ticket de eleventa: el ticket y su marca (<c>CUANDO_FUE</c>).</param>
-public sealed record LoDelPosEnElKardex(IReadOnlySet<int> Tickets, IReadOnlySet<int> Ajustes, IReadOnlySet<(int Ticket, DateTime Marca)> Idas);
+/// <param name="Recibos">
+/// Los <c>INVENTARIO_RECIBOS.ID</c> de las recepciones que escribió el POS (recibir-mercancia-con-eleventa.md, R2): ya están en el kardex de aquí
+/// como su compra o su entrada.
+/// </param>
+/// <param name="Marcas">
+/// De las recepciones del POS, cada producto con su marca (<c>CUANDO_FUE</c>, hora local al segundo): un recibo que entró y aquí no se supo (se
+/// perdió la respuesta) todavía no tiene su ID guardado, pero sí su marca (revisión de #305).
+/// </param>
+/// <param name="AMano">Los productos de una recepción del POS que alguien marcó «Ya la capturé en eleventa»: su recibo de allá no se distingue de otro.</param>
+public sealed record LoDelPosEnElKardex(IReadOnlySet<int> Tickets, IReadOnlySet<int> Ajustes, IReadOnlySet<(int Ticket, DateTime Marca)> Idas,
+    IReadOnlySet<int>? Recibos = null, IReadOnlySet<(int Producto, DateTime Marca)>? Marcas = null, IReadOnlySet<int>? AMano = null);
 
 /// <summary>
 /// El kardex de eleventa (<c>INVENTARIO_HISTORIAL</c>) de los productos de un conteo, desde que se contó cada uno (2026-11-27): eleventa
@@ -253,6 +263,9 @@ public static class KardexDeEleventa
 
     private static int? Entero(object valor) => valor is DBNull ? null : Convert.ToInt32(valor, CultureInfo.InvariantCulture);
 
+    /// <summary>Cuántos días atrás una recepción del POS capturada a mano en eleventa puede tener su F4 después de contar.</summary>
+    public const int DiasDeLaCapturaAMano = 7;
+
     /// <summary>Lo que hace falta de la base de aquí para saber qué renglones de los leídos escribió el propio POS.</summary>
     public static async Task<LoDelPosEnElKardex> DelPosAsync(PosDbContext db, Leido leido, CancellationToken ct = default)
     {
@@ -265,8 +278,25 @@ public static class KardexDeEleventa
             .Where(r => r.AjusteEleventa != null && ajustes.Contains(r.AjusteEleventa.Value)).Select(r => r.AjusteEleventa!.Value).ToListAsync(ct);
         var idas = tickets.Count == 0 ? [] : await db.Set<DevolucionDeEleventa>().AsNoTracking().Where(d => tickets.Contains(d.TicketEleventa))
             .Select(d => new { d.TicketEleventa, d.FechaUtc }).ToListAsync(ct);
+        var recibos = leido.Renglones.Where(r => r.Recibo is not null).Select(r => r.Recibo!.Value).Distinct().ToList();
+        var deRecepciones = recibos.Count == 0 ? [] : await db.RecepcionesEnEleventa.AsNoTracking()
+            .Where(r => r.ReciboEleventa != null && recibos.Contains(r.ReciboEleventa.Value)).Select(r => r.ReciboEleventa!.Value).ToListAsync(ct);
+        // Las recepciones del POS de esos productos desde que se contó: por su marca, y las capturadas a mano.
+        var productos = leido.Renglones.Where(r => r.Recibo is not null).Select(r => r.Producto).Distinct().ToList();
+        var desde = leido.Renglones.Count == 0 ? DateTime.MaxValue : HoraMexico.AUtc(leido.Renglones.Min(r => r.Cuando)).AddSeconds(-1);
+        // Las capturadas a mano no se filtran por su marca: el F4 a mano allá llega después (revisión de #305). Solo las de los últimos días: una de
+        // hace semanas se capturó hace semanas, antes de contar.
+        var aMano = desde.AddDays(-DiasDeLaCapturaAMano);
+        var recepciones = productos.Count == 0 ? [] : await (from r in db.RecepcionesEnEleventa.AsNoTracking()
+                                                            join e in db.EnviosAEleventa.AsNoTracking() on r.EnvioId equals e.Id
+                                                            where r.ProductoEleventa != null && productos.Contains(r.ProductoEleventa.Value) && r.QuitadoUtc == null
+                                                                && e.Estado != EstadoEnvioEleventa.Descartada
+                                                                && (r.MarcaUtc >= desde || e.Estado == EstadoEnvioEleventa.AMano && e.CreadoUtc >= aMano)
+                                                            select new { Producto = r.ProductoEleventa!.Value, r.MarcaUtc, e.Estado }).ToListAsync(ct);
         return new LoDelPosEnElKardex(delPuente.ToHashSet(), deConteos.ToHashSet(),
-            idas.Select(i => (i.TicketEleventa, RestauracionDeEleventa.Marca(i.FechaUtc))).ToHashSet());
+            idas.Select(i => (i.TicketEleventa, RestauracionDeEleventa.Marca(i.FechaUtc))).ToHashSet(), deRecepciones.ToHashSet(),
+            recepciones.Where(r => r.Estado != EstadoEnvioEleventa.AMano).Select(r => (r.Producto, AlSegundo(HoraMexico.ALocal(r.MarcaUtc)))).ToHashSet(),
+            recepciones.Where(r => r.Estado == EstadoEnvioEleventa.AMano).Select(r => r.Producto).ToHashSet());
     }
 
     /// <summary>
@@ -295,8 +325,17 @@ public static class KardexDeEleventa
                     if (!delPos.Tickets.Contains(ticket) && !delPos.Idas.Contains((ticket, r.Cuando)))
                         movido -= r.Cantidad;
                 }
-                else if (r.Recibo is not null)
-                    movido += r.Cantidad;
+                else if (r.Recibo is { } recibo)
+                {
+                    // Una recepción de eleventa suma; la que escribió el POS ya está aquí (su compra o su entrada), por su ID o por su marca. Si una
+                    // del POS se capturó a mano allá, su recibo no se distingue de otro: no se sabe.
+                    if (delPos.Recibos?.Contains(recibo) == true || delPos.Marcas?.Contains((producto, r.Cuando)) == true)
+                        continue;
+                    if (delPos.AMano?.Contains(producto) == true)
+                        noSeSabe = "una recepción del POS capturada a mano en eleventa";
+                    else
+                        movido += r.Cantidad;
+                }
                 else
                     noSeSabe = r.Transferencia is not null ? "una transferencia" : "un movimiento que el POS no conoce";
             }
@@ -305,4 +344,6 @@ public static class KardexDeEleventa
         }
         return resultado;
     }
+
+    private static DateTime AlSegundo(DateTime hora) => new(hora.Ticks - hora.Ticks % TimeSpan.TicksPerSecond);
 }

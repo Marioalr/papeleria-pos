@@ -490,4 +490,32 @@ public sealed class ConteoMandadoAEleventaTests
         Assert.Equal("enviado", (await YaNoVaAsync(t, otra)).Renglones[0].Eleventa);
         Assert.Equal((44d, 44m), (await EnEleventaAsync(t, Pluma), await HayAsync(t, Pluma)));
     }
+
+    [FactConFirebird]
+    public async Task Un_ajuste_que_eleventa_rechaza_una_y_otra_vez_queda_por_revisar_y_su_existencia_regresa()
+    {
+        await using var t = await TiendaAsync();
+        // Eleventa rechaza cada ajuste (una columna obligatoria que el POS no conoce): no es la red ni un choque de candados.
+        await t.E.EjecutarAsync("ALTER TABLE INVENTARIO_AJUSTES ADD OBLIGATORIA INTEGER NOT NULL");
+        var lista = await ContarAsync(t, null, (Pluma, 45));
+        await Leer<EstadoConteoDto>(await AceptarAsync(t, lista, (Pluma, 45)));
+        Assert.Equal(45m, await HayAsync(t, Pluma));
+
+        // Ya no cuenta como lo atorado de las ventas (revisión de #305): su salida son los cinco rechazos. Por revisar, y la existencia regresa.
+        for (var vuelta = 0; vuelta < PapeleriaPos.Servicio.EnvioVentasEleventa.RechazosDelCatalogo + 2 && De(t, await DelCelularAsync(t, lista), Pluma).Eleventa == "pendiente"; vuelta++)
+        {
+            int antes;
+            await using (var db = t.Servicio.Base())
+                antes = await db.EnviosAEleventa.AsNoTracking().Where(e => e.Tipo == TipoEnvioEleventa.AjusteDeConteo).Select(e => e.Intentos).SingleAsync();
+            await t.Http.PostAsync("api/eleventa/enviar", null);
+            await EsperarAsync(async () =>
+            {
+                await using var db = t.Servicio.Base();
+                return await db.EnviosAEleventa.AsNoTracking().Where(e => e.Tipo == TipoEnvioEleventa.AjusteDeConteo).SingleAsync();
+            }, e => e.Intentos > antes || e.Estado != EstadoEnvioEleventa.Pendiente);
+        }
+        var renglon = De(t, await DelCelularAsync(t, lista), Pluma);
+        Assert.Equal(("por-revisar", false), (renglon.Eleventa, renglon.Aplicado));
+        Assert.Equal((50m, 0), (await HayAsync(t, Pluma), await AjustesAsync(t)));
+    }
 }

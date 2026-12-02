@@ -19,17 +19,21 @@ public static class ApiFacturas
         var api = app.MapGroup("/api").ConErrores().SoloSuCaja();
 
         api.MapGet("/sucursales/{sucursalId:guid}/facturas", (Guid sucursalId, Guid usuarioId, PosDbContext db, OpcionesEleventa eleventa) =>
-            new RegistroFacturas(db, eleventa.Activo).ListaAsync(sucursalId, usuarioId));
+            new RegistroFacturas(db, eleventa.Activo, eleventa.Escribir).ListaAsync(sucursalId, usuarioId));
 
         api.MapGet("/sucursales/{sucursalId:guid}/facturas/{id:guid}", (Guid sucursalId, Guid id, Guid usuarioId, PosDbContext db, OpcionesEleventa eleventa) =>
-            new RegistroFacturas(db, eleventa.Activo).VerAsync(id, sucursalId, usuarioId));
+            new RegistroFacturas(db, eleventa.Activo, eleventa.Escribir).VerAsync(id, sucursalId, usuarioId));
 
-        api.MapPost("/facturas", (SolicitudImportarFactura s, PosDbContext db, OpcionesEleventa eleventa) => new RegistroFacturas(db, eleventa.Activo).ImportarAsync(s))
+        api.MapPost("/facturas", (SolicitudImportarFactura s, PosDbContext db, OpcionesEleventa eleventa) => new RegistroFacturas(db, eleventa.Activo, eleventa.Escribir).ImportarAsync(s))
             .WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(CuerpoMaximo));
 
         // Lo que se revisó: guardarlo, dejarlo marcado para revisión o recibirla (entra la mercancía).
-        api.MapPost("/facturas/{id:guid}/recibir", (Guid id, SolicitudRecibirFactura s, PosDbContext db, OpcionesEleventa eleventa) =>
-            new RegistroFacturas(db, eleventa.Activo).RecibirAsync(id, s));
+        api.MapPost("/facturas/{id:guid}/recibir", async (Guid id, SolicitudRecibirFactura s, PosDbContext db, OpcionesEleventa eleventa, EnvioVentasEleventa envios) =>
+        {
+            var factura = await new RegistroFacturas(db, eleventa.Activo, eleventa.Escribir).RecibirAsync(id, s);
+            envios.Despertar();
+            return factura;
+        });
 
         api.MapPost("/facturas/{id:guid}/descartar", async (Guid id, SolicitudDeFactura s, PosDbContext db) =>
         {

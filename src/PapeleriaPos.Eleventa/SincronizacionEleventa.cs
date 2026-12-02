@@ -845,6 +845,7 @@ public static class SincronizacionEleventa
             .ToListAsync(ct);
         var bandeja = new Bandeja([], []);
         await AjustesDeConteosAsync(db, bandeja, mandados, rechazados, ct);
+        await RecepcionesAsync(db, bandeja, mandados, rechazados, ct);
         if (envios.Count == 0)
             return bandeja;
 
@@ -901,6 +902,32 @@ public static class SincronizacionEleventa
                 bandeja.EnCamino.Add(a.VarianteId);
             else if (a.Aceptado + a.Desde - a.Sistema is { } diferencia)
                 bandeja.SinLlegar[a.VarianteId] = bandeja.SinLlegar.GetValueOrDefault(a.VarianteId) + diferencia;
+        }
+    }
+
+    /// <summary>
+    /// Lo recibido aquí con «Recibir mercancía en el POS» (<see cref="RecepcionesParaEleventa"/>, recibir-mercancia-con-eleventa.md, R2): al
+    /// recibir, la existencia de aquí ya subió, así que mientras su recepción siga pendiente cuenta como «lo que esta caja movió y allá todavía no
+    /// está», igual que una venta (con el signo contrario). Cuando llega, eleventa ya trae la existencia nueva y no hay diferencia; mientras va en
+    /// camino y no se sabe si entró, esa existencia no se ajusta. A diferencia de un conteo, la que quedó por revisar <b>sigue contando</b>: la
+    /// mercancía ya está en el anaquel y la existencia de aquí no regresa, hasta que alguien decide («Ya la capturé en eleventa» o «No va a
+    /// eleventa»: entonces sigue a eleventa). Lo que se quitó de la recepción se queda solo aquí.
+    /// </summary>
+    private static async Task RecepcionesAsync(PosDbContext db, Bandeja bandeja, IReadOnlySet<Guid> mandados, IReadOnlySet<Guid> rechazados,
+        CancellationToken ct)
+    {
+        var vistos = mandados.ToList();
+        var recibidos = await (from x in db.EnviosAEleventa.AsNoTracking()
+                               join r in db.RecepcionesEnEleventa.AsNoTracking() on x.Id equals r.EnvioId
+                               where x.Tipo == TipoEnvioEleventa.Recepcion && r.QuitadoUtc == null
+                                   && (x.Estado == EstadoEnvioEleventa.Pendiente || x.Estado == EstadoEnvioEleventa.PorRevisar || vistos.Contains(x.Id))
+                               select new { x.Id, x.Estado, x.Intentos, r.VarianteId, r.Cantidad }).ToListAsync(ct);
+        foreach (var r in recibidos)
+        {
+            if (mandados.Contains(r.Id) || r.Estado == EstadoEnvioEleventa.Pendiente && r.Intentos > 0 && !rechazados.Contains(r.Id))
+                bandeja.EnCamino.Add(r.VarianteId);
+            else
+                bandeja.SinLlegar[r.VarianteId] = bandeja.SinLlegar.GetValueOrDefault(r.VarianteId) + r.Cantidad;
         }
     }
 }

@@ -60,10 +60,11 @@ public static class ApiCatalogo
         // El piloto con eleventa (su lectura prendida): lo que dicen Productos e Inventario; vacíos, fuera del piloto.
         // Lo de Productos depende de la sucursal (central-catalogo-unico.md, decisión 2): sin candado cuando el POS manda en el
         // catálogo. Sin decir la sucursal (una caja de antes), como siempre.
+        // Recibir (recibir-mercancia-con-eleventa.md, R2) se abre con «Recibir mercancía en el POS» y el puente escribiendo.
         api.MapGet("/piloto", async (Guid? sucursalId, PosDbContext db, OpcionesEleventa eleventa) => eleventa.Activo
             ? new TrastiendaEnElPilotoDto(
                 sucursalId is { } id && !await eleventa.CatalogoEnEleventaAsync(db, id) ? null : TrastiendaEnElPiloto.ProductosEnEleventa,
-                TrastiendaEnElPiloto.InventarioEnEleventa)
+                TrastiendaEnElPiloto.InventarioEnEleventa, await RecibirConEleventa.PorQueNoAsync(db, lecturaDeEleventa: true, eleventa.Escribir) is null)
             : new TrastiendaEnElPilotoDto(null, null));
 
         // Productos › Departamentos: todos, con cuántos productos activos tiene cada uno. Los da de alta, les cambia el nombre,
@@ -93,7 +94,7 @@ public static class ApiCatalogo
         // la lectura en los productos de eleventa: eso no se cambia aquí (TrastiendaEnElPiloto).
         api.MapGet("/productos/{productoId:guid}", async (Guid productoId, Guid sucursalId, Guid usuarioId, PosDbContext db, OpcionesEleventa eleventa) =>
         {
-            var registro = new RegistroCatalogo(db, eleventa.Activo, await eleventa.CatalogoEnEleventaAsync(db, sucursalId));
+            var registro = new RegistroCatalogo(db, eleventa.Activo, await eleventa.CatalogoEnEleventaAsync(db, sucursalId), eleventa.Escribir);
             return await registro.FichaAsync(productoId, sucursalId, await registro.VeCostosAsync(usuarioId)) is { } ficha
                 ? Results.Ok(ficha)
                 : Results.NotFound(new ErrorDto("El producto ya no existe."));
@@ -119,10 +120,13 @@ public static class ApiCatalogo
         api.MapGet("/variantes/{varianteId:guid}/movimientos", (Guid varianteId, Guid sucursalId, int? maximo, PosDbContext db) =>
             new RegistroCatalogo(db).UltimosMovimientosAsync(varianteId, sucursalId, maximo ?? 8));
 
-        api.MapPost("/productos", async (SolicitudGuardarProducto s, PosDbContext db, OpcionesEleventa eleventa) =>
+        api.MapPost("/productos", async (SolicitudGuardarProducto s, PosDbContext db, OpcionesEleventa eleventa, EnvioVentasEleventa envios) =>
         {
-            var registro = new RegistroCatalogo(db, eleventa.Activo, await eleventa.CatalogoEnEleventaAsync(db, s.SucursalId));
+            var registro = new RegistroCatalogo(db, eleventa.Activo, await eleventa.CatalogoEnEleventaAsync(db, s.SucursalId), eleventa.Escribir);
             var id = await registro.GuardarAsync(s);
+            // «¿Cuántas hay?» con «Recibir mercancía en el POS»: su recepción va a eleventa; la vuelta, ya.
+            if (s.Producto.Variantes.Any(v => v.HayMilesimas is { } h && h != 0))
+                envios.Despertar();
             return await registro.FichaAsync(id, s.SucursalId, await registro.VeCostosAsync(s.UsuarioId));
         });
 

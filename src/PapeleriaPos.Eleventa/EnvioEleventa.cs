@@ -173,6 +173,9 @@ public sealed record TurnoDeEleventa(int Id, DateTime InicioLocal);
 public sealed class ChoqueConEleventa(string mensaje, MotivoPorRevisar motivo = MotivoPorRevisar.Otro) : InvalidOperationException(mensaje)
 {
     public MotivoPorRevisar Motivo { get; } = motivo;
+
+    /// <summary>De una recepción, los <c>PRODUCTOS.ID</c> que eleventa ya no tiene (los borró o nunca los tuvo): solo esos se pueden quitar de ella.</summary>
+    public IReadOnlyList<int> SinProducto { get; init; } = [];
 }
 
 /// <summary>Cómo quedó el folio de un ticket después de revisar que otra caja no lo usó al mismo tiempo.</summary>

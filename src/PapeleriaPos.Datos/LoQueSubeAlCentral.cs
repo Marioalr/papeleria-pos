@@ -79,6 +79,8 @@ public static class LoQueSubeAlCentral
         typeof(EstaInstalacion),
         // La bandeja del puente con eleventa y sus marcas: el estado del puente en esta PC, no lo que pasó en la tienda.
         typeof(EnvioAEleventa), typeof(BaseDeLaBandeja), typeof(DetencionDelPuente), typeof(FolioRepetidoEnEleventa),
+        // Las recepciones que van a eleventa (recibir-mercancia-con-eleventa.md, R2): la cola y el emparejado con el eleventa de esta sucursal.
+        typeof(RecepcionEleventaRenglon),
         // Telegram (en pausa): sus chats, sus códigos de vinculación, sus mensajes y lo que se pidió por él.
         typeof(ChatTelegram), typeof(CodigoVinculacion), typeof(MensajeTelegram), typeof(SolicitudRemota),
         // Los avisos de la caja (el «!»): el estado del momento, que cada módulo pone y quita.
@@ -150,6 +152,7 @@ public static class LoQueSubeAlCentral
             "EtiquetasAjusteXDecimas", "EtiquetasAjusteYDecimas", "EtiquetasFormato", "EtiquetasPropio", "FichasEnEspera",
             "FondoSugeridoCentavos", "HoraApertura", "HoraCierre", "LimiteEfectivoCentavos", "MandarConteosAEleventa",
             "MargenMinimoCentesimas", "MinutosSinConexion", "ModificadoUtc", "NombreTienda", "ProductosDeCopias", "Rapidos", "RastreoDeCopias",
+            "RecibirEnElPos",
             "SugeridoCoberturaDias",
             "SugeridoColchonDias", "Telefono", "UmbralAjusteCentavos", "UmbralCorteCentavos", "UmbralDevolucionCentavos",
             "UmbralSalidaCentavos", "Version"],

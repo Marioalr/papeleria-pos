@@ -60,6 +60,13 @@ public sealed partial class ClienteCaja
     public Task<MandarConteosDto> GuardarMandarConteosAsync(Guid cajaId, SolicitudMandarConteos solicitud) =>
         ConRespaldoAsync(() => _http.PutAsync<MandarConteosDto>($"api/cajas/{cajaId}/configuracion/mandar-conteos", solicitud));
 
+    /// <summary>«Recibir mercancía en el POS» (recibir-mercancia-con-eleventa.md, R2): de la sucursal de esta instalación.</summary>
+    public Task<RecibirEnElPosDto> RecibirEnElPosAsync(Guid cajaId) =>
+        ConRespaldoAsync(async () => (await _http.GetAsync<RecibirEnElPosDto>($"api/cajas/{cajaId}/configuracion/recibir-en-el-pos"))!);
+
+    public Task<RecibirEnElPosDto> GuardarRecibirEnElPosAsync(Guid cajaId, SolicitudRecibirEnElPos solicitud) =>
+        ConRespaldoAsync(() => _http.PutAsync<RecibirEnElPosDto>($"api/cajas/{cajaId}/configuracion/recibir-en-el-pos", solicitud));
+
     public Task<EstadoConteoDto> RechazarConteoAsync(Guid cajaId, Guid conteoId, SolicitudRechazarConteo solicitud) =>
         ConRespaldoAsync(() => _http.PostAsync<EstadoConteoDto>($"api/cajas/{cajaId}/conteos-recibidos/{conteoId}/rechazar", solicitud), plazoDeLaVenta: false);
 }
