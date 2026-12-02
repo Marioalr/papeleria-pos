@@ -330,5 +330,102 @@ public sealed class RecibirConEleventaApiTests
         Assert.Single(await AvisosAsync(t));
         await LeerEleventaAsync(t.Http);
         Assert.Equal(17m, await HayAsync(t, Cuaderno));
+
+        // Reintentarla la escribe otra vez, una sola vez, con la misma marca.
+        await Leer<EstadoEnviosEleventaDto>(await t.Http.PostAsJsonAsync($"api/eleventa/envios/{envio}/reintentar", new SolicitudRevision(t.Dueno.UsuarioId, null)));
+        Assert.Equal(EstadoEnvioEleventa.Enviada, (await EsperarAsync(() => MandarAsync(t, envio), e => e.Estado != EstadoEnvioEleventa.Pendiente)).Estado);
+        Assert.Equal((1, 17d), (await RecibosAsync(t), await EnEleventaAsync(t, Cuaderno)));
+        Assert.Empty(await AvisosAsync(t));
+    }
+
+    [FactConFirebird]
+    public async Task Si_eleventa_y_el_pos_venden_entre_recibir_y_mandar_la_recepcion_entra_igual()
+    {
+        await using var t = await TiendaAsync();
+        // Eleventa vendió una pluma que no tenía (quedó en −1) y la lectura lo trajo.
+        await t.E.EjecutarAsync("UPDATE INVENTARIO_BALANCES SET CANTIDAD_ACTUAL = -1 WHERE PRODUCTO_ID = 10");
+        await LeerEleventaAsync(t.Http);
+        var caja = await AbrirAsync(t.Servicio, t.De(Pluma));
+
+        // Llegan 3 y el POS vende 1 enseguida: la venta espera a la recepción (va primero), y la recepción entra aunque eleventa estuviera en −1.
+        await Leer<AgregadoDto>(await AgregarAsync(t, Pluma, 3, 400));
+        var envio = await UltimaRecepcionAsync(t);
+        await CobrarAsync(caja);
+        await PilotoDePrueba.MandarAsync(caja);
+
+        await using var db = t.Servicio.Base();
+        Assert.Equal(EstadoEnvioEleventa.Enviada, (await db.EnviosAEleventa.AsNoTracking().SingleAsync(e => e.Id == envio)).Estado);
+        Assert.Equal((1, 1d), (await RecibosAsync(t), await EnEleventaAsync(t, Pluma)));
+        Assert.Equal(-1d, Convert.ToDouble(await t.E.ValorAsync("SELECT CANTIDAD_ANTERIOR FROM INVENTARIO_HISTORIAL WHERE RECIBO_INVENTARIO_ID = 831")));
+        await LeerEleventaAsync(t.Http);
+        Assert.Equal(1m, await HayAsync(t, Pluma));
+    }
+
+    [FactConFirebird]
+    public async Task Un_intento_que_entro_sin_saberse_se_encuentra_por_su_marca_aunque_el_interruptor_se_haya_apagado()
+    {
+        await using var t = await TiendaAsync();
+        await InterruptorAsync(t, t.Dueno, false);
+        // Una recepción en la bandeja (como la pone el POS, sin pedir la vuelta) que un intento escribió en eleventa sin que aquí se supiera: sigue
+        // pendiente, con un intento.
+        Guid envio;
+        await using (var db = t.Servicio.Base())
+        {
+            var compra = new PapeleriaPos.Nucleo.Inventario.Compra
+            {
+                SucursalId = t.Caja.SucursalId, ProveedorId = (await db.Proveedores.FirstAsync()).Id, Folio = 901, RecibioId = t.Dueno.UsuarioId,
+                AbiertaUtc = DateTime.UtcNow,
+            };
+            db.Compras.Add(compra);
+            var cuaderno = await db.Variantes.SingleAsync(v => v.Id == t.De(Cuaderno));
+            envio = (await RecibirConEleventa.EncolarAsync(db, compra.Id, null, [new(cuaderno, Cantidad.Piezas(5), 10000)], DateTime.UtcNow))!.Id;
+            await db.SaveChangesAsync();
+            var pendiente = await db.EnviosAEleventa.SingleAsync(e => e.Id == envio);
+            var armada = await RecepcionesParaEleventa.ArmarAsync(db, pendiente);
+            await EnvioEleventa.RecibirAsync(t.E.Servidor, new CajaEnEleventa(1, 7, "10.0.0.10"), armada.Recepcion!);
+            (pendiente.Estado, pendiente.Error, pendiente.Intentos) = (EstadoEnvioEleventa.Pendiente, null, 1);
+            await db.SaveChangesAsync();
+        }
+
+        // Apagado, no se escribe; pero antes de esperar se busca por su marca, y ya estaba: queda como enviada, con su recibo y sin duplicarse.
+        var mandada = await MandarAsync(t, envio);
+        Assert.Equal((EstadoEnvioEleventa.Enviada, 831), (mandada.Estado, mandada.IdEleventa));
+        Assert.Equal((1, 17d), (await RecibosAsync(t), await EnEleventaAsync(t, Cuaderno)));
+        await using var otra = t.Servicio.Base();
+        Assert.Equal(831, (await otra.RecepcionesEnEleventa.AsNoTracking().SingleAsync(r => r.EnvioId == envio)).ReciboEleventa);
+    }
+
+    [FactConFirebird]
+    public async Task Ya_la_capture_en_eleventa_deja_de_mandarla_y_la_existencia_sigue_a_eleventa()
+    {
+        await using var t = await TiendaAsync();
+        await t.E.EjecutarAsync("UPDATE PRODUCTOS SET ES_KIT = 't' WHERE ID = 11");
+        await Leer<AgregadoDto>(await AgregarAsync(t, Cuaderno, 5, 2000));
+        var envio = await UltimaRecepcionAsync(t);
+        Assert.Equal(EstadoEnvioEleventa.PorRevisar, (await MandarAsync(t, envio)).Estado);
+        // Alguien la capturó en el F4 de eleventa.
+        await t.E.EjecutarAsync("UPDATE INVENTARIO_BALANCES SET CANTIDAD_ACTUAL = 17 WHERE PRODUCTO_ID = 11");
+
+        await Leer<EstadoEnviosEleventaDto>(await t.Http.PostAsJsonAsync($"api/eleventa/envios/{envio}/a-mano", new SolicitudAnotadoAMano(t.Dueno.UsuarioId, null)));
+
+        await using (var db = t.Servicio.Base())
+            Assert.Equal(EstadoEnvioEleventa.AMano, (await db.EnviosAEleventa.AsNoTracking().SingleAsync(e => e.Id == envio)).Estado);
+        Assert.Empty(await AvisosAsync(t));
+        await LeerEleventaAsync(t.Http);
+        Assert.Equal((17m, 0), (await HayAsync(t, Cuaderno), await RecibosAsync(t)));
+    }
+
+    [FactConFirebird]
+    public async Task Con_costo_cero_en_la_nota_se_promedia_con_cero_como_F4()
+    {
+        await using var t = await TiendaAsync();
+
+        await Leer<AgregadoDto>(await AgregarAsync(t, Cuaderno, 5, 0));
+        Assert.Equal(EstadoEnvioEleventa.Enviada, (await MandarAsync(t, await UltimaRecepcionAsync(t))).Estado);
+
+        // Un regalo: el detalle a $0 y el costo nuevo (12 × 18.50 + 5 × 0) / 17.
+        Assert.Equal(0f, Convert.ToSingle(await t.E.ValorAsync("SELECT COSTO_UNITARIO FROM INVENTARIO_RECIBOS_DETALLE WHERE INVENTARIO_RECIBO_ID = 831")));
+        Assert.Equal(13.0588f, Convert.ToSingle(await t.E.ValorAsync("SELECT PCOSTO FROM PRODUCTOS WHERE ID = 11")));
+        Assert.Equal(17d, await EnEleventaAsync(t, Cuaderno));
     }
 }

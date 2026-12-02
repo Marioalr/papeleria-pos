@@ -271,7 +271,8 @@ En la matriz, con `observar-eleventa`, unos 25 minutos y con un producto de prue
    promedio y si parte de `PCOSTO` (lo más probable) o del último `COSTO_DESPUES` del kardex. Si no se cambia el costo a
    mano antes, los dos son iguales y no se distingue.
 2. **F4 sin cambiar precio ni mayoreo:** si toca `PVENTA_ANTERIOR`, `PMAYOREO_ANTERIOR` o `CHECADO_EN` de todos modos.
-3. **F4 de un producto con existencia negativa** (con el producto de prueba: vender sin existencia y luego recibir): si
+3. **F4 de un producto con existencia negativa** (desde la revisión de #305 se recibe: lo que había más lo recibido, con el costo de la
+   nota; esto lo confirma) (con el producto de prueba: vender sin existencia y luego recibir): si
    promedia o toma el costo capturado.
 4. **F4 de dos productos seguidos:** confirmar que son dos recibos (la copia dice que sí).
 5. **La primera recepción del puente** contra `PDVDATA-ENSAYO.FDB` con el eleventa de ensayo abierto: cómo la enseña su
@@ -337,7 +338,20 @@ Firebird en local.
   documentación en `migracion-eleventa.md`, con lo que pidió la revisión de R1 (abajo). Quitar de
   `CatalogoParaEleventa.FaltaParaEncender` el «Falta recibir mercancía en el POS (paso R2)» va en un commit aparte, después de
   la corrección del catálogo (N1–N3), como pidió la revisión de #278. Pasan a R3: la compra a ciegas y la factura de punta a
-  punta contra la copia, y que las «Alta inicial» de #275 guarden su recibo para que cuenten en la huella.
+  punta contra la copia, que las «Alta inicial» de #275 guarden su recibo para que cuenten en la huella, y lo que la revisión de
+  #305 dejó para después (abajo).
+
+### Lo que la revisión de #305 dejó para R3
+
+- **El costo de «Agregar inventario»:** hoy va lo que vale entre cuántos son (a granel puede diferir del capturado al centavo), y
+  quien no ve los costos manda el promedio del POS como si lo hubiera capturado, que mueve `PCOSTO` allá. Pide que el puente acepte
+  «sin costo» (que use el de eleventa); toca el registro del renglón y el puente.
+- **Fijar los renglones en el primer intento:** hoy se vuelven a armar en cada intento; si cambia quién manda en el catálogo después de
+  intentarla, queda por revisar (ya no a medias), pero sin fijarlos.
+- **El aviso arriba de las tarjetas de Inventario:** hoy sale en el «!» de la caja (los avisos), como lo demás; la propuesta decía arriba
+  de las tarjetas. «¿Cuántas hay?» va a eleventa con el interruptor, aunque el POS no mande en el catálogo, si el producto es de
+  eleventa (lo nuevo solo aquí se queda aquí).
+- **Confirmar contra la copia** que `USA_INVENTARIO` y `ES_KIT` solo son «t»/«f».
 - **R3. Ensayo** contra la copia en la PC de desarrollo, y la observación de arriba un sábado o domingo.
 - **R4. Cambiar precio y mayoreo al recibir,** como el F4 de eleventa, en las tres formas de recibir. Va justo después de
   R2 y de A4 (#278), no a «Recomendaciones»: F4 pasa solo al POS y no debe hacer falta abrir eleventa para cambiar un
