@@ -860,6 +860,15 @@ public class VentaLinea
     /// </summary>
     public bool EsDeImpresiones => EsImpresiones || ServicioDeImpresiones is not null;
 
+    /// <summary>
+    /// El precio por pieza que se ve en el ticket (en la pantalla y en el impreso): el de la línea, y en la de un servicio registrado, lo que se
+    /// cobró por pieza (revisión del PR #310: «1 Recibo $25.00 … $20.00» no se entendía). Su precio de lista sigue en <see cref="PrecioCentavos"/>,
+    /// para eleventa.
+    /// </summary>
+    public long PrecioEnElTicketCentavos => ServicioDeImpresiones is not null && Cantidad.Milesimas > 0
+        ? Redondeo.Dividir((Int128)ImporteCentavos * Cantidad.Piezas(1).Milesimas, Cantidad.Milesimas)
+        : PrecioCentavos;
+
     /// <summary>Lo que se descontó del importe (ya restado de <see cref="ImporteCentavos"/>).</summary>
     public long DescuentoCentavos { get; set; }
 

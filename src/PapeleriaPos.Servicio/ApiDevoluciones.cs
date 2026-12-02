@@ -163,7 +163,7 @@ public static class ApiDevoluciones
         {
             var linea = venta.Lineas.Single(x => x.Id == l.VentaLineaId);
             var cantidad = new VentaLinea { Descripcion = linea.Descripcion, Unidad = linea.Unidad, Cantidad = l.Cantidad };
-            return new LineaTicketDto(ArmadoTicket.CantidadTexto(cantidad, esBase: true), linea.Descripcion, linea.PrecioCentavos, l.ImporteCentavos);
+            return new LineaTicketDto(ArmadoTicket.CantidadTexto(cantidad, esBase: true), linea.Descripcion, linea.PrecioEnElTicketCentavos, l.ImporteCentavos);
         }).ToList();
         // Lo que se regresa por su medio de pago es la tarjeta y la transferencia; lo fiado baja la cuenta del cliente.
         var cliente = venta.ClienteId is { } clienteId ? (await db.ClientesRegistrados.FindAsync(clienteId))?.Nombre : null;

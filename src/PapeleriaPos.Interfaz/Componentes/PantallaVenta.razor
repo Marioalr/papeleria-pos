@@ -5462,7 +5462,8 @@
             PrecioCambiado: linea.PrecioCambiado,
             Existencia: producto?.Existencia is { } quedan && quedan <= 3 ? quedan <= 0 ? "Sin existencia en el sistema" : quedan == 1 ? "Queda 1" : $"Quedan {Formato.Numero(quedan)}" : null,
             PrecioOriginalCentavos: linea.PrecioOriginalCentavos ?? 0,
-            PrecioCentavos: linea.PrecioCentavos,
+            // La de un servicio, lo que se cobró por pieza (revisión del PR #310).
+            PrecioCentavos: linea.PrecioEnElTicketCentavos,
             ImporteCentavos: linea.ImporteCentavos,
             // Con el mouse en su nombre, un rato, la foto en grande junto al renglón (caja.js; 2026-11-26).
             Foto: producto is not null && !linea.EsDeImpresiones ? Cliente.Fotos.Direccion(producto.VarianteId) : null);

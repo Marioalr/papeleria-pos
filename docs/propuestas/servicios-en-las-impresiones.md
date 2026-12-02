@@ -166,6 +166,22 @@ el que le dio el alta del POS). La constancia del SAT, la vigencia, la cita y «
    su cantidad); «Otro servicio» → todo en IMP; sin el producto → IMP; dos CURP → cantidad 2 sin mayoreo; cobrado de menos y de más;
    devolver cada línea; un ticket en espera con el producto apagado.
 
+**Revisión del PR #310 (2026-12-02):**
+
+- **Se cobra completo.** Un servicio con su producto marcado en varias impresiones (un recibo por los dos lados) va entero en un
+  ticket: en F2, elegir o quitar una de sus impresiones elige o quita todas, y su chip lo dice («· las 2 juntas»). El servicio no
+  cobra ni cotiza un ticket que traiga solo parte de ellas (una caja vieja, el celular): «Recibo de CFE se cobra completo: falta
+  «…» en el ticket. Elígelo en F2 con las demás.» A medias se vendían dos RECIBO por uno. Sin su producto, va en «Impresiones» como
+  cualquiera y no se pide completo.
+- **En el ticket, lo que se cobró por pieza.** La línea guarda su precio de lista (eleventa lo necesita para el descuento), pero la
+  pantalla, el ticket impreso, el de la devolución y el celular enseñan lo cobrado entre las piezas: «1 Recibo de luz $20.00 $20.00».
+- **El papel de una devolución parcial** (la línea del servicio, o «Impresiones» con servicios en su línea) regresa al producto en que
+  quedó el papel, también si se juntó con otro; si el papel de la Configuración cambió desde la venta, regresa la parte de esas
+  impresiones por sus hojas.
+- **Al actualizar:** con la caja ya nueva y el servicio todavía sin actualizar, F2 dice «Se cobra en «Impresiones»» aunque la caja
+  enseñe la línea aparte; el cobro lo hace el servicio, con su versión. Se corrige solo al actualizar el servicio (el instalador
+  actualiza los dos juntos).
+
 **Decidido sin el dueño, por revisar:** en el piloto, «ligado a eleventa» se pide para no mandar un artículo común; el redondeo del
 efectivo no toca la línea del servicio (como «Impresiones»).
 

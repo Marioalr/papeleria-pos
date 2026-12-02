@@ -31,6 +31,17 @@ public sealed class ImpresionesEnLaVenta(DbContext db, IPosParaImpresiones pos)
         return trabajos;
     }
 
+    /// <summary>
+    /// Las impresiones por cobrar de esos servicios que no vienen en el ticket (revisión del PR #310): un servicio con su producto se cobra
+    /// completo; a medias se venderían dos RECIBO por uno.
+    /// </summary>
+    public Task<List<TrabajoImpresion>> DeSusServiciosQueFaltanAsync(IReadOnlyCollection<Guid> servicios, IReadOnlyCollection<Guid> enElTicket,
+        CancellationToken ct = default) =>
+        servicios.Count == 0
+            ? Task.FromResult(new List<TrabajoImpresion>())
+            : Trabajos.Where(t => t.ServicioId != null && servicios.Contains(t.ServicioId.Value) && t.Cobro == EstadoCobroImpresion.PorCobrar
+                && !enElTicket.Contains(t.Id)).ToListAsync(ct);
+
     private static string YaNoTexto(IReadOnlyList<TrabajoImpresion> yaNo) => yaNo.Count == 1
         ? $"«{yaNo[0].Documento}» ya no está por cobrar: quítala del ticket."
         : $"{yaNo.Count} impresiones ya no están por cobrar: quítalas del ticket.";

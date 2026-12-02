@@ -4660,6 +4660,9 @@ namespace PapeleriaPos.Datos.Migraciones
                     b.Property<DateTime?>("PorRevisarUtc")
                         .HasColumnType("TEXT");
 
+                    b.Property<int>("Rechazos")
+                        .HasColumnType("INTEGER");
+
                     b.Property<int?>("TicketEleventa")
                         .HasColumnType("INTEGER");
 

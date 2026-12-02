@@ -246,7 +246,7 @@ public static class ApiCobroDelCelular
     }
 
     private static List<RenglonCotizadoDto> Lineas(Venta venta) =>
-        [.. venta.Lineas.Select(l => new RenglonCotizadoDto(l.VarianteId, l.PresentacionId, l.Descripcion, l.Cantidad.Milesimas, l.PrecioCentavos,
+        [.. venta.Lineas.Select(l => new RenglonCotizadoDto(l.VarianteId, l.PresentacionId, l.Descripcion, l.Cantidad.Milesimas, l.PrecioEnElTicketCentavos,
             l.ImporteCentavos, l.AhorroMayoreoCentavos, l.AhorroPromocionCentavos, l.Promocion, l.VarianteId is null && !l.EsImpresiones, l.EsDeImpresiones))];
 
     private static async Task<CobroDelCelularDto> RespuestaAsync(PosDbContext db, Venta venta, OpcionesTicket opciones, bool yaCobrada,

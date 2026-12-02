@@ -39,6 +39,32 @@ public class ServiciosConSuProductoTests
         Assert.Equal((0, false, 0L), (venta.DescuentoARevisar(null), venta.HayDescuentoSinMotivo, venta.DescuentoCentavos));
     }
 
+    /// <summary>
+    /// Revisión del PR #310: el descuento a todo el ticket y el del cliente registrado (que va igual, con su motivo) no tocan la línea del servicio,
+    /// que vale lo que se cobró. En el ticket dice lo que se cobró por pieza; su lista sigue en la línea, para eleventa.
+    /// </summary>
+    [Theory]
+    [InlineData("Redondeo para el cliente")]
+    [InlineData("Cliente: Escuela")]
+    public void El_descuento_del_ticket_o_del_cliente_no_toca_la_linea_del_servicio(string motivo)
+    {
+        var pluma = new ProductoEnVenta(Ids.Nuevo(), "Pluma punto fino azul", Impuesto.Iva16, UnidadBase.Pieza, true);
+        var pieza = new Presentacion { VarianteId = pluma.VarianteId, Nombre = "Pieza", EsBase = true };
+        var venta = Venta();
+        var dePluma = venta.AgregarProducto(pluma, pieza, Cantidad.Piezas(2), [new Precio { VarianteId = pluma.VarianteId, CantidadMinima = Cantidad.Piezas(1), PrecioCentavos = 1000 }]);
+        var delServicio = Assert.Single(venta.FijarServiciosDeImpresiones([new ServicioEnLaVenta("curp", "CURP impresa", Curp, false, 2, 3301, 70)]));
+
+        venta.DescontarTicket(1000, null, motivo);
+
+        Assert.Equal((200L, 1800L), (dePluma.DescuentoCentavos, dePluma.ImporteCentavos));
+        Assert.Equal((0L, false, 3301L), (delServicio.DescuentoCentavos, delServicio.TieneDescuento, delServicio.ImporteCentavos));
+        Assert.Equal(1800 + 3301, venta.TotalCentavos);
+        Assert.Equal(200, venta.DescuentoCentavos);
+        // En el ticket, $16.51 por pieza (lo cobrado entre 2, redondeado); su lista, $18.00, para eleventa.
+        Assert.Equal((1651L, 1800L), (delServicio.PrecioEnElTicketCentavos, delServicio.PrecioCentavos));
+        Assert.Equal(1000, dePluma.PrecioEnElTicketCentavos);
+    }
+
     [Fact]
     public void Con_mas_de_la_lista_tambien_vale_lo_que_se_cobro()
     {
