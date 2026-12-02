@@ -1,12 +1,13 @@
 @* Configuración › Venta y cobro › Rápidos (docs/propuesta-interfaz.md «Rápidos»): lo que no tiene código de barras y se
    vende todo el día, hasta 6, en la fila bajo el cuadro de captura con Alt+1 a Alt+6. Cada uno con su nombre (el de su
    botón), el producto o servicio que vende y cuántos (la CURP vende 10 impresiones); se suben, se bajan, se quitan y se
-   agregan buscando el producto. «Cambiar» le pone otro producto a un rápido sin quitarlo (2026-12-02): conserva su tecla, su
-   nombre y cuántos. Se guarda al momento con «Configuración de la tienda» de quien entró, y la venta los toma
+   agregan buscando el producto. «Cambiar» le pone otro producto a un rápido sin quitarlo (2026-12-02): conserva su tecla y
+   cuántos, y su nombre si alguien lo escribió (si era el del producto, toma el del nuevo); el cursor queda en ese nombre. Se guarda al momento con «Configuración de la tienda» de quien entró, y la venta los toma
    en cuanto se guardan. *@
 @using PapeleriaPos.Nucleo.Configuracion
 @inherits GuardadoAlMomento
 @inject ClienteCaja Cliente
+@inject ModuloCaja Js
 
 @if (_rapidos is null)
 {
@@ -90,7 +91,7 @@ else
         }
         else if (_rapidos.Count < Rapido.Maximo)
         {
-            <div class="vn-botonera"><button class="vn-boton chico" disabled="@_ocupado" @onclick="AbrirAgregar"><Ico Nombre="mas" />Agregar un rápido</button></div>
+            <div class="vn-botonera"><button id="rapido-agregar" class="vn-boton chico" disabled="@_ocupado" @onclick="AbrirAgregar"><Ico Nombre="mas" />Agregar un rápido</button></div>
         }
         else
         {
@@ -122,6 +123,9 @@ else
     /// <summary>El rápido al que se le busca otro producto con «Cambiar».</summary>
     private int? _cambiando;
 
+    /// <summary>A dónde va el cursor en cuanto se dibuje (al cerrar la búsqueda, el cuadro desaparece).</summary>
+    private string? _enfocar;
+
     /// <summary>Mientras se mueve, se quita o se agrega uno: los renglones van por su lugar, y un doble clic quitaría dos.</summary>
     private bool _ocupado;
 
@@ -138,6 +142,14 @@ else
         {
             _errorCarga = ex.Message;
         }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool primera)
+    {
+        if (_enfocar is not { } selector)
+            return;
+        _enfocar = null;
+        await Js.EnfocarAsync(selector);
     }
 
     protected override Task AlGuardarAsync() => AlGuardar.InvokeAsync();
@@ -170,17 +182,26 @@ else
         return GuardarAsync(l => l.Select((r, k) => k == indice ? r with { Cantidad = cantidad } : r).ToList());
     }
 
-    private Task MoverAsync(int indice, int hacia) => UnaVezAsync(() => GuardarAsync(l =>
+    /// <summary>Mover o quitar cierra la búsqueda de «Cambiar»: su renglón cambiaría de lugar y lo elegido caería en otro.</summary>
+    private Task MoverAsync(int indice, int hacia)
     {
-        (l[indice], l[indice + hacia]) = (l[indice + hacia], l[indice]);
-        return l;
-    }));
+        _cambiando = null;
+        return UnaVezAsync(() => GuardarAsync(l =>
+        {
+            (l[indice], l[indice + hacia]) = (l[indice + hacia], l[indice]);
+            return l;
+        }));
+    }
 
-    private Task QuitarAsync(int indice) => UnaVezAsync(() => GuardarAsync(l =>
+    private Task QuitarAsync(int indice)
     {
-        l.RemoveAt(indice);
-        return l;
-    }));
+        _cambiando = null;
+        return UnaVezAsync(() => GuardarAsync(l =>
+        {
+            l.RemoveAt(indice);
+            return l;
+        }));
+    }
 
     /// <summary>Mover, quitar o agregar, de uno en uno: lo que llega mientras tanto (un doble clic) no se hace.</summary>
     private async Task<bool> UnaVezAsync(Func<Task> cambio)
@@ -210,9 +231,10 @@ else
         _cambiando = indice;
     }
 
-    /// <summary>«Cancelar» o Escape en la búsqueda: se cierra sin cerrar la Configuración.</summary>
+    /// <summary>«Cancelar» o Escape en la búsqueda: se cierra sin cerrar la Configuración, y el cursor regresa al botón que la abrió.</summary>
     private void CerrarBusqueda()
     {
+        _enfocar = _cambiando is { } cual ? $"#rapido-cambiar-{cual}" : "#rapido-agregar";
         _agregando = false;
         _cambiando = null;
     }
@@ -227,10 +249,22 @@ else
         {
             var producto = await Cliente.PorVarianteAsync(varianteId, Caja.SucursalId) ?? throw new ArgumentException("Ese producto ya no está en el catálogo.");
             _productos[varianteId] = producto;
-            await GuardarAsync(l => l.Select((r, k) => k == indice ? r with { VarianteId = varianteId } : r).ToList());
+            await GuardarAsync(l =>
+            {
+                var otros = l.Where((_, k) => k != indice).ToList();
+                var antes = l[indice];
+                // El nombre que se puso solo al agregarlo (el del producto, recortado) sigue al producto; uno escrito a mano se queda.
+                var automatico = _productos.GetValueOrDefault(antes.VarianteId) is { } viejo
+                    && Texto.Normalizar(antes.Nombre) == Texto.Normalizar(NombreLibre(viejo.Descripcion, otros));
+                var nombre = automatico ? NombreLibre(producto.Descripcion, otros) : antes.Nombre;
+                return l.Select((r, k) => k == indice ? r with { Nombre = nombre, VarianteId = varianteId } : r).ToList();
+            });
         });
         if (cambiado)
+        {
             _cambiando = null;
+            _enfocar = $"#rapido-nombre-{indice}";
+        }
     }
 
     /// <summary>El elegido en la búsqueda, al final, con el nombre del producto (recortado para el botón) y de uno en uno.</summary>
@@ -243,7 +277,10 @@ else
             await GuardarAsync(l => [.. l, new Rapido(NombreLibre(producto.Descripcion, l), varianteId)]);
         });
         if (agregado)
+        {
             _agregando = false;
+            _enfocar = $"#rapido-nombre-{_rapidos!.Count - 1}";
+        }
     }
 
     /// <summary>El nombre del producto, cortado en una palabra si no cabe en el botón, y con un número si ya hay uno igual.</summary>

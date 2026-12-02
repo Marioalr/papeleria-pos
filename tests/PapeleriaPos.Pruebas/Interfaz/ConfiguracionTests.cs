@@ -638,14 +638,39 @@ public sealed class ConfiguracionTests(ServicioDePrueba servicio) : IClassFixtur
     [Fact]
     public async Task A_un_rapido_se_le_cambia_lo_que_vende_sin_quitarlo()
     {
-        await using var a = await AbrirAsync("dueno", "3333");
+        var pagina = new PaginaQueContesta();
+        await using var a = await AbrirAsync("dueno", "3333", pagina: pagina);
         var url = $"api/sucursales/{a.Caja.SucursalId}/rapidos";
         var antes = (await a.Http.GetFromJsonAsync<List<Rapido>>(url))!;
         await GrupoAsync(a.Pantalla, "Venta y cobro");
         await a.Pantalla.EsperarAsync(t => t.Contains("Alt+2"), "los rápidos");
+        string? Foco() => pagina.Llamadas.LastOrDefault(l => l.Funcion == "enfocar").Argumentos?.FirstOrDefault()?.ToString();
+        async Task FocoEnAsync(string selector)
+        {
+            var limite = DateTime.UtcNow.AddSeconds(20);
+            while (Foco() != selector)
+            {
+                if (DateTime.UtcNow > limite)
+                    throw new Xunit.Sdk.XunitException($"El cursor no fue a {selector}: está en {Foco() ?? "ningún lado"}.");
+                await Task.Delay(20);
+            }
+        }
+        async Task CambiarAsync(int renglon, string busca)
+        {
+            await a.Pantalla.OprimirAsync(await a.Pantalla.PorIdAsync($"rapido-cambiar-{renglon}"));
+            await a.Pantalla.EsperarElementoAsync("buscar");
+            await a.Pantalla.EscribirAsync("buscar", busca);
+            await a.Pantalla.EsperarElementoAsync("resultado-0");
+            await a.Pantalla.TeclaAsync("buscar", "ArrowDown");
+            await a.Pantalla.TeclaAsync("buscar", "Enter");
+            await a.Pantalla.EsperarAsync(t => !t.Contains("Busca lo que venderá"), "el rápido cambiado");
+        }
+        async Task<string> DescripcionAsync(Guid variante) =>
+            (await a.Http.GetFromJsonAsync<ProductoVentaDto>($"api/productos/{variante}?sucursalId={a.Caja.SucursalId}"))!.Descripcion;
         try
         {
-            // «Cambiar» en Alt+1 abre la búsqueda; Escape la cierra sin cerrar la Configuración ni tocar nada.
+            // «Cambiar» en Alt+1 abre la búsqueda; Escape la cierra sin cerrar la Configuración ni tocar nada, y el cursor
+            // regresa a su «Cambiar».
             await a.Pantalla.OprimirAsync(await a.Pantalla.PorIdAsync("rapido-cambiar-0"));
             await a.Pantalla.EsperarElementoAsync("buscar");
             await a.Pantalla.TeclaAsync("buscar", "Escape");
@@ -653,24 +678,47 @@ public sealed class ConfiguracionTests(ServicioDePrueba servicio) : IClassFixtur
             Assert.DoesNotContain((await a.Pantalla.LeerAsync()).Elementos, e => e.Id == "buscar");
             Assert.NotNull(await a.Pantalla.PorIdAsync("rapido-nombre-0"));
             Assert.Equal(antes, (await a.Http.GetFromJsonAsync<List<Rapido>>(url))!);
+            await FocoEnAsync("#rapido-cambiar-0");
 
-            // Con el teclado: buscar, ↓ y Enter. Alt+1 vende lo elegido, con su misma tecla, su nombre y cuántos.
+            // Con la búsqueda de «Cambiar» abierta, «Bajar» la cierra: lo elegido no cae en otro rápido.
             await a.Pantalla.OprimirAsync(await a.Pantalla.PorIdAsync("rapido-cambiar-0"));
             await a.Pantalla.EsperarElementoAsync("buscar");
-            await a.Pantalla.EscribirAsync("buscar", "CURP");
-            await a.Pantalla.EsperarElementoAsync("resultado-0");
-            await a.Pantalla.TeclaAsync("buscar", "ArrowDown");
-            await a.Pantalla.TeclaAsync("buscar", "Enter");
-            await a.Pantalla.EsperarAsync(t => !t.Contains("Busca lo que venderá"), "el rápido cambiado");
+            await a.Pantalla.OprimirAsync(await a.Pantalla.ElementoAsync(e => e.Atributos.GetValueOrDefault("aria-label") as string == "Bajar", "«Bajar»"));
+            await a.Pantalla.EsperarAsync(t => !t.Contains("Busca lo que venderá"), "la búsqueda cerrada al bajar");
+            Assert.Equal([antes[1], antes[0]], (await a.Http.GetFromJsonAsync<List<Rapido>>(url))!.Take(2));
+            // Bajar otra vez el primero: regresan como estaban.
+            await a.Pantalla.OprimirAsync(await a.Pantalla.ElementoAsync(e => e.Atributos.GetValueOrDefault("aria-label") as string == "Bajar", "«Bajar»"));
+            Assert.Equal(antes, (await a.Http.GetFromJsonAsync<List<Rapido>>(url))!);
 
+            // Un nombre escrito a mano se queda: buscar, ↓ y Enter; Alt+1 vende lo elegido con su tecla, su nombre y cuántos,
+            // y el cursor queda en su nombre.
+            await a.Pantalla.EscribirAsync("rapido-nombre-0", "Mi botón");
+            await a.Pantalla.SalirAsync("rapido-nombre-0");
+            await CambiarAsync(0, "CURP");
             var despues = (await a.Http.GetFromJsonAsync<List<Rapido>>(url))!;
             Assert.Equal(antes.Count, despues.Count);
             Assert.NotEqual(antes[0].VarianteId, despues[0].VarianteId);
-            Assert.Equal(antes[0] with { VarianteId = despues[0].VarianteId }, despues[0]);
-            var vende = await a.Http.GetFromJsonAsync<ProductoVentaDto>($"api/productos/{despues[0].VarianteId}?sucursalId={a.Caja.SucursalId}");
-            Assert.Contains("CURP", vende!.Descripcion, StringComparison.OrdinalIgnoreCase);
+            Assert.Equal(antes[0] with { Nombre = "Mi botón", VarianteId = despues[0].VarianteId }, despues[0]);
+            Assert.Contains("CURP", await DescripcionAsync(despues[0].VarianteId), StringComparison.OrdinalIgnoreCase);
             Assert.Equal(antes[1], despues[1]);
             Assert.DoesNotContain((await a.Pantalla.LeerAsync()).Elementos, e => e.Id == "buscar");
+            await FocoEnAsync("#rapido-nombre-0");
+
+            // Un rápido recién agregado lleva el nombre de su producto: al cambiarlo, toma el del nuevo.
+            await a.Pantalla.OprimirAsync(await a.Pantalla.PorIdAsync("rapido-agregar"));
+            await a.Pantalla.EsperarElementoAsync("buscar");
+            await a.Pantalla.EscribirAsync("buscar", "CURP");
+            await a.Pantalla.EsperarElementoAsync("resultado-0");
+            await a.Pantalla.TeclaAsync("buscar", "Enter");
+            await a.Pantalla.EsperarAsync(t => !t.Contains("Busca el producto o servicio"), "el rápido agregado");
+            var conNuevo = (await a.Http.GetFromJsonAsync<List<Rapido>>(url))!;
+            var ultimo = conNuevo.Count - 1;
+            await FocoEnAsync($"#rapido-nombre-{ultimo}");
+            await CambiarAsync(ultimo, "Copia");
+            var cambiado = (await a.Http.GetFromJsonAsync<List<Rapido>>(url))![ultimo];
+            Assert.NotEqual(conNuevo[ultimo].VarianteId, cambiado.VarianteId);
+            var primeraPalabra = (await DescripcionAsync(cambiado.VarianteId)).Split(' ')[0];
+            Assert.StartsWith(primeraPalabra, cambiado.Nombre, StringComparison.OrdinalIgnoreCase);
             Assert.Empty(a.Pantalla.Errores);
         }
         finally
