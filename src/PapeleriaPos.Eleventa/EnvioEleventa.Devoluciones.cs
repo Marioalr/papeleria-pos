@@ -114,7 +114,8 @@ public static partial class EnvioEleventa
         return await CerrarTurnoAsync(conexion, caja, cerradoLocal, diferencia, ct, corte);
     }
 
-    private static async Task<T> ConReintentosAsync<T>(Func<Task<T>> escribir, CancellationToken ct)
+    /// <param name="ademas">Otros errores de Firebird que en esa escritura también son un choque con otra caja (se vuelve a leer y a intentar).</param>
+    private static async Task<T> ConReintentosAsync<T>(Func<Task<T>> escribir, CancellationToken ct, IReadOnlySet<int>? ademas = null)
     {
         for (var intento = 1; ; intento++)
         {
@@ -122,7 +123,7 @@ public static partial class EnvioEleventa
             {
                 return await escribir();
             }
-            catch (FbException ex) when (intento < 5 && ex.Errors.Any(e => Choques.Contains(e.Number)))
+            catch (FbException ex) when (intento < 5 && ex.Errors.Any(e => Choques.Contains(e.Number) || ademas?.Contains(e.Number) == true))
             {
                 await Task.Delay(200 * intento, ct);
             }

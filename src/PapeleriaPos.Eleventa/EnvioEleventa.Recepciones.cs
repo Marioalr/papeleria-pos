@@ -1,5 +1,6 @@
 using System.Text;
 using FirebirdSql.Data.FirebirdClient;
+using PapeleriaPos.Nucleo;
 using PapeleriaPos.Nucleo.Ventas;
 
 namespace PapeleriaPos.Eleventa;
@@ -15,7 +16,8 @@ public sealed record RenglonParaRecibir(int ProductoId, decimal Cantidad, decima
 /// F4 de eleventa: un recibo por producto (docs/propuestas/recibir-mercancia-con-eleventa.md).
 /// </summary>
 /// <param name="MarcaLocal">
-/// La hora de los recibos en eleventa (<c>RECIBIDO_EN</c> y <c>CUANDO_FUE</c>, hora local, al segundo). También es su marca: quien la
+/// La hora de los recibos en eleventa (<c>RECIBIDO_EN</c> y <c>CUANDO_FUE</c>, hora local, al segundo; si llega en UTC se pasa a la hora de
+/// México). También es su marca: quien la
 /// manda la fija <b>una sola vez</b>, la guarda antes de escribir y la repite igual en cada reintento. Con los productos y sus
 /// cantidades dice si ya entró. Dos recepciones del POS con el mismo producto nunca llevan la misma marca.
 /// </param>
@@ -65,15 +67,30 @@ public static partial class EnvioEleventa
     /// <para>
     /// Antes de escribir, en la misma transacción: la huella (<see cref="EleventaRestaurada"/>); la marca (si ya están todos sus
     /// recibos, regresa los mismos sin escribir); que eleventa siga en «Costo Promedio»; y que tenga todos los productos, sin
-    /// borrar y sin existencia negativa. Si algo de eso falla, no se escribe nada (<see cref="ChoqueConEleventa"/>: queda por
-    /// revisar). Si una caja de eleventa mueve alguna de esas existencias en ese instante, se vuelve a leer y a intentar unas veces.
+    /// borrar, que lleven inventario, que no sean kits y sin existencia negativa. Si algo de eso falla, no se escribe nada
+    /// (<see cref="ChoqueConEleventa"/>: queda por revisar). Si una caja de eleventa mueve alguna de esas existencias en ese instante, o
+    /// crea el renglón de existencia de uno que no lo tenía, se vuelve a leer y a intentar unas veces. Los cambios a lo que ya existe van
+    /// primero y los recibos al final: un choque sale antes de tomar folios del contador, que no regresa aunque se deshaga la transacción.
     /// </para>
     /// </summary>
+    /// <exception cref="ArgumentException">La recepción no trae productos, o trae una cantidad que no es positiva o un costo negativo: es
+    /// un error de quien la armó, no de eleventa.</exception>
     public static async Task<RecepcionEnEleventa> RecibirAsync(FbConnection c, CajaEnEleventa caja, RecepcionParaEleventa recepcion, CancellationToken ct = default)
     {
         var renglones = Juntar(recepcion.Renglones);
-        return await ConReintentosAsync(() => EscribirRecepcionAsync(c, caja, recepcion.MarcaLocal, renglones, ct), ct);
+        var marca = MarcaLocal(recepcion);
+        return await ConReintentosAsync(() => EscribirRecepcionAsync(c, caja, marca, renglones, ct), ct, ChoquesAlRecibir);
     }
+
+    /// <summary>
+    /// Además de los choques de siempre: dos transacciones crean a la vez el renglón de existencia de un producto que no lo tenía (el
+    /// <c>UNIQUE (PRODUCTO_ID)</c> de <c>INVENTARIO_BALANCES</c>). Al volver a leer, ya lo tiene y se suma a lo que hay.
+    /// </summary>
+    private static readonly HashSet<int> ChoquesAlRecibir = [335544665 /* unique_key_violation */];
+
+    /// <summary>La marca en hora local: si quien la arma la manda en UTC, se pasa a la hora de México.</summary>
+    private static DateTime MarcaLocal(RecepcionParaEleventa recepcion) =>
+        recepcion.MarcaLocal.Kind == DateTimeKind.Utc ? HoraMexico.ALocal(recepcion.MarcaLocal) : recepcion.MarcaLocal;
 
     public static async Task<RecepcionEnEleventa> RecibirAsync(ServidorEleventa servidor, CajaEnEleventa caja, RecepcionParaEleventa recepcion, CancellationToken ct = default)
     {
@@ -84,17 +101,17 @@ public static partial class EnvioEleventa
 
     /// <summary>
     /// Los recibos de una recepción que escribió el POS, por su marca, sin escribir nada: para saber si un intento que se cortó
-    /// alcanzó a guardarla. Vacío si no está; si están unos productos sí y otros no, <see cref="ChoqueConEleventa"/>.
+    /// alcanzó a guardarla. De cada producto, su recibo. Vacío si no está; si están unos productos sí y otros no, <see cref="ChoqueConEleventa"/>.
     /// </summary>
-    public static async Task<IReadOnlyList<int>?> BuscarRecepcionAsync(ServidorEleventa servidor, RecepcionParaEleventa recepcion, CancellationToken ct = default)
+    public static async Task<IReadOnlyList<RenglonRecibidoEnEleventa>?> BuscarRecepcionAsync(ServidorEleventa servidor, RecepcionParaEleventa recepcion, CancellationToken ct = default)
     {
         await using var c = new FbConnection(servidor.Cadena());
         await c.OpenAsync(ct);
         await using var tx = await c.BeginTransactionAsync(new FbTransactionOptions { TransactionBehavior = FbTransactionBehavior.Read | FbTransactionBehavior.Concurrency }, ct);
         await using var sql = new Sql(c, tx, ct);
-        var recibos = await RecibosDeLaMarcaAsync(sql, AlSegundo(recepcion.MarcaLocal), Juntar(recepcion.Renglones));
+        var recibos = await RecibosDeLaMarcaAsync(sql, AlSegundo(MarcaLocal(recepcion)), Juntar(recepcion.Renglones));
         await tx.CommitAsync(ct);
-        return recibos?.Select(r => r.ReciboId).ToList();
+        return recibos;
     }
 
     /// <summary>
@@ -185,7 +202,19 @@ public static partial class EnvioEleventa
         };
     }
 
-    private sealed record ProductoAlRecibir(RenglonParaRecibir Renglon, string Nombre, decimal Costo, decimal Precio, decimal Habia, bool ConBalance);
+    private sealed record ProductoAlRecibir(RenglonParaRecibir Renglon, string Nombre, decimal Costo, decimal Precio, decimal Habia, bool ConBalance)
+    {
+        public decimal Queda => Habia + Renglon.Cantidad;
+
+        /// <summary>El costo nuevo, a cuatro decimales (<c>PCOSTO</c>).</summary>
+        public decimal Costo4 => CostoAlRecibir(Habia, Costo, Renglon.Cantidad, Renglon.Costo);
+
+        /// <summary>
+        /// <c>COSTO_DESPUES</c> lo guarda eleventa a tres decimales, del promedio sin redondear: redondear dos veces llevaría 2.45945… a 2.460
+        /// en lugar de 2.459 (por revisar hasta observarlo).
+        /// </summary>
+        public decimal Costo3 => CostoAlRecibir(Habia, Costo, Renglon.Cantidad, Renglon.Costo, decimales: 3);
+    }
 
     private static async Task<RecepcionEnEleventa> EscribirRecepcionAsync(FbConnection c, CajaEnEleventa caja, DateTime marca, List<RenglonParaRecibir> renglones,
         CancellationToken ct)
@@ -216,12 +245,29 @@ public static partial class EnvioEleventa
         var problemas = new List<string>();
         foreach (var r in renglones)
         {
-            if (await sql.FilaAsync("SELECT DESCRIPCION, PCOSTO, PVENTA FROM PRODUCTOS WHERE ID = @id AND ELIMINADO_EN IS NULL", [("id", r.ProductoId)]) is not { } p)
+            if (await sql.FilaAsync("SELECT DESCRIPCION, PCOSTO, PVENTA, ELIMINADO_EN, USA_INVENTARIO, ES_KIT FROM PRODUCTOS WHERE ID = @id", [("id", r.ProductoId)])
+                is not { } p)
             {
-                problemas.Add($"eleventa ya no tiene el producto {r.ProductoId} (se borró allá)");
+                problemas.Add($"eleventa no tiene el producto {r.ProductoId}");
                 continue;
             }
             var nombre = p[0] is string descripcion ? descripcion.Trim() : "";
+            if (p[3] is not DBNull)
+            {
+                problemas.Add($"eleventa borró «{nombre}» (producto {r.ProductoId})");
+                continue;
+            }
+            // F4 de un kit o de un producto que no lleva inventario: no se sabe qué escribe eleventa (se observa). Hasta verlo, por revisar.
+            if (Booleano(p[5]))
+            {
+                problemas.Add($"«{nombre}» es un kit en eleventa");
+                continue;
+            }
+            if (!Booleano(p[4]))
+            {
+                problemas.Add($"«{nombre}» no lleva inventario en eleventa");
+                continue;
+            }
             var balance = await sql.FilaAsync("SELECT CANTIDAD_ACTUAL FROM INVENTARIO_BALANCES WHERE PRODUCTO_ID = @p", [("p", r.ProductoId)]);
             // Al milésimo, como la lectura: un granel que eleventa deja en −0.00000001 por el FLOAT es 0, no una existencia negativa.
             var habia = Math.Round(Cantidad(balance?[0]), 3, MidpointRounding.AwayFromZero);
@@ -233,13 +279,30 @@ public static partial class EnvioEleventa
         if (problemas.Count > 0)
             throw new ChoqueConEleventa($"La recepción no se le puede mandar a eleventa: {string.Join("; ", problemas)}. No se escribió nada.");
 
+        // Primero lo que ya existe, que es donde puede chocar con una caja de eleventa (la existencia y el producto): así el choque sale
+        // antes de tomar folios. El contador no regresa aunque la transacción se deshaga, y cada reintento quemaría unos.
+        foreach (var p in productos)
+        {
+            var r = p.Renglon;
+            // La existencia nueva, con lo leído en esta misma transacción: «lo que hay ahora más lo recibido».
+            if (p.ConBalance)
+                await sql.EjecutarAsync("UPDATE INVENTARIO_BALANCES SET CANTIDAD_ACTUAL = @queda WHERE PRODUCTO_ID = @p", [("p", r.ProductoId), ("queda", (double)p.Queda)]);
+            else
+                await sql.EjecutarAsync("INSERT INTO INVENTARIO_BALANCES (PRODUCTO_ID, CANTIDAD_ACTUAL, ALMACEN_ID) VALUES (@p, @queda, 1)",
+                    [("p", r.ProductoId), ("queda", (double)p.Queda)]);
+            // F4 no toca PCOSTO_ANTERIOR (visto el 30 y en la copia), ni el precio ni el mayoreo si no se cambian.
+            if (PorcentajeDeGanancia(p.Precio, p.Costo4) is { } ganancia)
+                await sql.EjecutarAsync("UPDATE PRODUCTOS SET PCOSTO = @costo, PORCENTAJE_GANANCIA = @ganancia WHERE ID = @p",
+                    [("p", r.ProductoId), ("costo", (double)p.Costo4), ("ganancia", ganancia)]);
+            else
+                await sql.EjecutarAsync("UPDATE PRODUCTOS SET PCOSTO = @costo WHERE ID = @p", [("p", r.ProductoId), ("costo", (double)p.Costo4)]);
+        }
+
+        // Después, los recibos: lo nuevo, que ninguna caja de eleventa tiene apartado.
         var escritos = new List<RenglonRecibidoEnEleventa>();
         foreach (var p in productos)
         {
             var r = p.Renglon;
-            var queda = p.Habia + r.Cantidad;
-            var costo = CostoAlRecibir(p.Habia, p.Costo, r.Cantidad, r.Costo);
-
             // El folio es el ID, y la descripción del kardex lleva el folio: el ID se toma del contador antes de armar el texto.
             var id = await sql.NuevoIdAsync("GEN_INVENTARIO_RECIBOS_ID");
             var descripcion = $"{DescripcionDeLaRecepcion}{id}";
@@ -252,35 +315,22 @@ public static partial class EnvioEleventa
                 VALUES (@id, 1, @p, @cantidad, @costo)
                 """,
                 [("id", id), ("p", r.ProductoId), ("cantidad", (double)r.Cantidad), ("costo", (double)r.Costo)]);
-            // COSTO_DESPUES lo guarda eleventa a tres decimales (PCOSTO, a cuatro).
-            // Del promedio sin redondear: redondear dos veces llevaría 2.45945… a 2.460 en lugar de 2.459.
-            var despues = CostoAlRecibir(p.Habia, p.Costo, r.Cantidad, r.Costo, decimales: 3);
             await sql.EjecutarAsync("""
                 INSERT INTO INVENTARIO_HISTORIAL (PRODUCTO_ID, CUANDO_FUE, CANTIDAD_ANTERIOR, CANTIDAD, DESCRIPCION, COSTO_UNITARIO, COSTO_DESPUES,
                     RECIBO_INVENTARIO_ID, CAJA_ID, VENTA_POR_KIT, USUARIO_ID, ALMACEN_ID)
                 VALUES (@p, @cuando, @antes, @cantidad, @descripcion, @costo, @despues, @id, @caja, 'f', @usuario, 1)
                 """,
                 [("p", r.ProductoId), ("cuando", cuando), ("antes", (double)p.Habia), ("cantidad", (double)r.Cantidad), ("descripcion", descripcion),
-                 ("costo", (double)r.Costo), ("despues", (double)despues), ("id", id), ("caja", caja.CajaId),
+                 ("costo", (double)r.Costo), ("despues", (double)p.Costo3), ("id", id), ("caja", caja.CajaId),
                  ("usuario", caja.CajeroId)]);
-            // La existencia nueva, con lo leído en esta misma transacción: «lo que hay ahora más lo recibido».
-            if (p.ConBalance)
-                await sql.EjecutarAsync("UPDATE INVENTARIO_BALANCES SET CANTIDAD_ACTUAL = @queda WHERE PRODUCTO_ID = @p", [("p", r.ProductoId), ("queda", (double)queda)]);
-            else
-                await sql.EjecutarAsync("INSERT INTO INVENTARIO_BALANCES (PRODUCTO_ID, CANTIDAD_ACTUAL, ALMACEN_ID) VALUES (@p, @queda, 1)",
-                    [("p", r.ProductoId), ("queda", (double)queda)]);
-            // F4 no toca PCOSTO_ANTERIOR (visto el 30 y en la copia), ni el precio ni el mayoreo si no se cambian.
-            if (PorcentajeDeGanancia(p.Precio, costo) is { } ganancia)
-                await sql.EjecutarAsync("UPDATE PRODUCTOS SET PCOSTO = @costo, PORCENTAJE_GANANCIA = @ganancia WHERE ID = @p",
-                    [("p", r.ProductoId), ("costo", (double)costo), ("ganancia", ganancia)]);
-            else
-                await sql.EjecutarAsync("UPDATE PRODUCTOS SET PCOSTO = @costo WHERE ID = @p", [("p", r.ProductoId), ("costo", (double)costo)]);
-
-            escritos.Add(new RenglonRecibidoEnEleventa(r.ProductoId, id, p.Habia, queda, despues));
+            escritos.Add(new RenglonRecibidoEnEleventa(r.ProductoId, id, p.Habia, p.Queda, p.Costo3));
         }
 
         SigueEsperando(caja);
         await tx.CommitAsync(ct);
         return new RecepcionEnEleventa(YaEstaba: false, escritos);
     }
+
+    /// <summary>Un TBOOLEANO de eleventa: «t» o «f».</summary>
+    private static bool Booleano(object? valor) => valor is string texto && texto.Trim().Equals("t", StringComparison.OrdinalIgnoreCase);
 }
