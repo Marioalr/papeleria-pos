@@ -1,10 +1,11 @@
 namespace PapeleriaPos.Nucleo.Ventas;
 
 /// <summary>
-/// Lo que dice la línea de impresiones del ticket (<see cref="Venta.FijarImpresiones"/>). Con trabajos de Control Print, o en el
-/// piloto con eleventa, dice cuáles son (2026-10-25): «Impresión #1234», «Impresiones #1234, #1235 y 1 de CAJA2». Así se ve en el
-/// ticket y en eleventa qué trabajo de Control Print se cobró, que allá sigue «por cobrar» (el POS nunca le escribe). Si no,
-/// «Impresiones», como siempre. Las copias del panel van en su propia línea, «Copias» (2026-10-29).
+/// Lo que dice la línea de impresiones del ticket (<see cref="Venta.FijarImpresiones"/>). Solo con trabajos de Control Print dice cuáles
+/// son (2026-10-25): «Impresión #1234», o mezclados con los del módulo, «Impresiones #1234, #1235 y 1 de CAJA2». Así se ve en el ticket y en
+/// eleventa qué trabajo de Control Print se cobró, que allá sigue «por cobrar» (el POS nunca le escribe). Si no, «Impresiones» (o «Copias»
+/// para las del panel, en su propia línea, 2026-10-29), también en el piloto: antes ahí decía las PCs y en eleventa salía un renglón largo
+/// (el dueño, 2026-12-02); ahora va con el nombre de su producto.
 /// </summary>
 public static class LineaDeImpresiones
 {
@@ -18,14 +19,13 @@ public static class LineaDeImpresiones
 
     /// <param name="controlPrint">Los números de Control Print de la línea.</param>
     /// <param name="pcsDeLasDemas">La PC de cada impresión del módulo de la línea (las de la caja 2, las copias del panel).</param>
-    /// <param name="conReferencias">En el piloto: la línea dice cuáles son aunque no haya de Control Print.</param>
     /// <param name="copias">La línea de las copias del panel («Copias #1240»).</param>
-    public static string Descripcion(IEnumerable<long> controlPrint, IEnumerable<string> pcsDeLasDemas, bool conReferencias, bool copias = false)
+    public static string Descripcion(IEnumerable<long> controlPrint, IEnumerable<string> pcsDeLasDemas, bool copias = false)
     {
         var numeros = controlPrint.Distinct().Order().ToList();
         var demas = pcsDeLasDemas.Select(pc => string.IsNullOrWhiteSpace(pc) ? "esta caja" : pc.Trim()).ToList();
         var nombre = copias ? NombreCopias : Nombre;
-        if (numeros.Count == 0 && (!conReferencias || demas.Count == 0))
+        if (numeros.Count == 0)
             return nombre;
         var titulo = copias ? NombreCopias : numeros.Count + demas.Count == 1 ? "Impresión" : Nombre;
         var donde = string.Join(" y ", demas.Distinct(StringComparer.OrdinalIgnoreCase));
@@ -41,7 +41,7 @@ public static class LineaDeImpresiones
             if (faltan > 0)
                 texto += visibles.Count == 0 ? $" ({faltan + demas.Count})" : $" y {faltan + demas.Count} más";
             else if (demas.Count > 0)
-                texto += numeros.Count > 0 ? $" y {demas.Count} de {donde}" : demas.Count == 1 ? $" de {donde}" : $" de {donde} ({demas.Count})";
+                texto += $" y {demas.Count} de {donde}";
             if (texto.Length <= Largo)
                 return texto;
         }

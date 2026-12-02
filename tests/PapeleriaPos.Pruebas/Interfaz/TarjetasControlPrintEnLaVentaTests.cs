@@ -81,14 +81,17 @@ public sealed class TarjetasControlPrintEnLaVentaTests : IAsyncLifetime
             await Task.Delay(20);
         }
         // Con el mouse encima, caja.js la enseña en grande junto a la tarjeta: lleva su src y su nombre.
-        Assert.Equal(mini.Atributos["src"], mini.Atributos["data-foto"]);
+        // La grande la pide caja.js a la venta con su clave (2026-12-02).
+        Assert.Equal(("pedir", "c1234"), (mini.Atributos["data-foto"], mini.Atributos["data-foto-clave"]));
+        var completa = await v.Pantalla.Dispatcher.InvokeAsync(() => v.Venta.FotoGrande("c1234"));
+        Assert.StartsWith("data:image/png;base64,", completa, StringComparison.Ordinal);
         Assert.Equal("#1234 Tesis.pdf", mini.Atributos["data-foto-nombre"]);
 
         await v.Pantalla.DispararAsync(await v.Pantalla.PorIdAsync("imp-c1234"), "onkeydown", new KeyboardEventArgs { Key = " ", CtrlKey = true });
         var vistazo = await v.Pantalla.PorIdAsync("imp-vistazo");
         Assert.Contains("#1234 Tesis.pdf", PantallaSinNavegador.Limpio(vistazo.Texto));
         var grande = Assert.Single((await v.Pantalla.LeerAsync()).Elementos, e => e.Clase == "imp-vistazo-img");
-        Assert.Equal(mini.Atributos["src"], grande.Atributos["src"]);
+        Assert.Equal(completa, grande.Atributos["src"]);
         // Ctrl+Espacio no la elige.
         Assert.Equal("false", (await v.Pantalla.PorIdAsync("imp-c1234")).Atributos["aria-checked"]);
 

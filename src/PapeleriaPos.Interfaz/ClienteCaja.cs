@@ -1763,6 +1763,27 @@ public sealed partial class ClienteCaja(HttpClient http, ConexionCaja conexion, 
     /// <summary>La que ya se pidió, sin pedirla (para pintar sin esperar).</summary>
     public string? MiniaturaImpresionGuardada(Guid id) => _miniaturasDelModulo.GetValueOrDefault(id);
 
+    private readonly ConcurrentDictionary<string, string> _miniaturasChicas = new();
+
+    /// <summary>
+    /// La miniatura achicada para la tarjeta de F2 (<see cref="Interfaz.MiniaturaChica"/>), una vez por tarjeta (<paramref name="clave"/>): F2
+    /// se vuelve a abrir seguido y no la achica cada vez. Las de tarjetas que ya no están las quita <see cref="OlvidarMiniaturasChicas"/>.
+    /// </summary>
+    public string MiniaturaChica(string clave, string completa) =>
+        _miniaturasChicas.TryGetValue(clave, out var chica) ? chica : _miniaturasChicas[clave] = Interfaz.MiniaturaChica.De(completa);
+
+    /// <summary>
+    /// Al armar las tarjetas de F2: olvida las achicadas de las que ya no están (revisión de #306: antes, al llegar a 400 se borraban
+    /// todas y se volvían a achicar las de la lista, en el hilo de la pantalla).
+    /// </summary>
+    public void OlvidarMiniaturasChicas(IEnumerable<string> vigentes)
+    {
+        var siguen = vigentes.ToHashSet(StringComparer.Ordinal);
+        foreach (var clave in _miniaturasChicas.Keys)
+            if (!siguen.Contains(clave))
+                _miniaturasChicas.TryRemove(clave, out _);
+    }
+
     // ── La impresora (la lee la caja principal) ──
 
     public Task<EstadoImpresoraDto> ImpresoraAsync(Guid sucursalId) =>
