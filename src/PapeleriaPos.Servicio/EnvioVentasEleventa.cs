@@ -312,6 +312,7 @@ public sealed class EnvioVentasEleventa(
             control.Anotar($"Dejó por revisar lo que no pasa solo a eleventa: {dejado?.Descripcion ?? envio.Tipo.ToString()}", dejado?.TotalCentavos);
         }
         await ConteosParaEleventa.AlQuedarAsync(db, envio, reloj.GetUtcNow().UtcDateTime);
+        await RecepcionesParaEleventa.AlQuedarAsync(db, envio, yaEstaba?.Recibos);
         await db.SaveChangesAsync();
         AnotarAMano(dejado?.Descripcion ?? envio.Tipo.ToString(), envio, yaEstaba is null ? "se dejó por revisar" : "iba a dejarse por revisar, pero ya estaba en eleventa: quedó como enviado");
         Despertar();
@@ -337,7 +338,8 @@ public sealed class EnvioVentasEleventa(
     public const string SinEleventaNoSeDeja = "Sin eleventa no se sabe si ya llegó (un intento pudo dejarlo allá): déjalo por revisar cuando conteste.";
 
     /// <summary>Lo que ya dejó en eleventa un intento de algo de la bandeja: su ticket y folio (una venta) o su número (lo demás).</summary>
-    private sealed record YaEnEleventa(int? TicketEleventa, int? FolioEleventa, int? IdEleventa);
+    /// <param name="Recibos">De una recepción, el recibo de cada producto.</param>
+    private sealed record YaEnEleventa(int? TicketEleventa, int? FolioEleventa, int? IdEleventa, IReadOnlyList<RenglonRecibidoEnEleventa>? Recibos = null);
 
     /// <summary>
     /// Si algo de la bandeja ya está en eleventa aunque aquí no se supo (un intento que se cortó después de que eleventa lo
@@ -380,6 +382,11 @@ public sealed class EnvioVentasEleventa(
                 return await EnvioEleventa.BuscarMovimientoAsync(servidor, caja, movimiento.Tipo == Nucleo.Turnos.TipoMovimientoCaja.Entrada,
                     HoraMexico.ALocal(movimiento.FechaUtc), nunca).WaitAsync(opciones.EsperaMaxima) is { } enCaja
                     ? new YaEnEleventa(null, null, enCaja)
+                    : null;
+            case TipoEnvioEleventa.Recepcion:
+                return (await RecepcionesParaEleventa.ArmarAsync(db, envio)).Recepcion is { } recepcion
+                    && await EnvioEleventa.BuscarRecepcionAsync(servidor, recepcion, nunca).WaitAsync(opciones.EsperaMaxima) is { Count: > 0 } recibos
+                    ? new YaEnEleventa(null, null, recibos[0].ReciboId, recibos)
                     : null;
             case TipoEnvioEleventa.AjusteDeConteo:
                 return (await ConteosParaEleventa.ArmarAsync(db, envio.ConteoRenglonId!.Value)).Ajuste is { } ajuste
@@ -443,6 +450,7 @@ public sealed class EnvioVentasEleventa(
         // Antes de guardarlo: una lectura de eleventa a medias no sabe si lo leyó antes o después de que se registrara allá.
         EnCurso.AnotadoAMano(envio.Id);
         await ConteosParaEleventa.AlQuedarAsync(db, envio, reloj.GetUtcNow().UtcDateTime);
+        await RecepcionesParaEleventa.AlQuedarAsync(db, envio, null);
         await db.SaveChangesAsync();
         AnotarAMano(anotado?.Descripcion ?? envio.Tipo.ToString(), envio, $"se anotó a mano en eleventa{anotacion}");
         if (anotacion.Length > 0)
@@ -500,6 +508,99 @@ public sealed class EnvioVentasEleventa(
     }
 
     /// <summary>
+    /// «Reintentar» una recepción que quedó por revisar (recibir-mercancia-con-eleventa.md, R2): lo normal tras un choque, un producto que ya
+    /// se arregló en eleventa o uno que se quitó. Vuelve a la bandeja con la misma marca (si un intento anterior sí entró, la marca lo encuentra y
+    /// no se duplica) y su aviso se quita (vuelve si no entra). Con «Recibir con factura: modificar lo que llegó»; queda en la bitácora.
+    /// </summary>
+    public async Task<bool> ReintentarRecepcionAsync(PosDbContext db, Guid id, SolicitudRevision s)
+    {
+        if (await db.EnviosAEleventa.FindAsync(id) is not { Tipo: TipoEnvioEleventa.Recepcion, Estado: EstadoEnvioEleventa.PorRevisar } envio)
+            return false;
+        var control = await ConPermisoAsync(db, envio, s);
+        using var candado = await IntentarCandadoAsync(opciones.EsperaMaxima * 2) ?? throw new InvalidOperationException(BandejaMandando);
+        await db.Entry(envio).ReloadAsync();
+        if (envio.Estado != EstadoEnvioEleventa.PorRevisar)
+            return false;
+        var que = await RecepcionesParaEleventa.QueEsAsync(db, envio);
+        (envio.Estado, envio.Error, envio.PorRevisarPorque, envio.PorRevisarUtc) = (EstadoEnvioEleventa.Pendiente, null, null, null);
+        control.Anotar($"Reintentó mandar a eleventa: {que}", null);
+        await RecepcionesParaEleventa.AlQuedarAsync(db, envio, null);
+        await db.SaveChangesAsync();
+        AnotarAMano(que, envio, "vuelve a la bandeja");
+        Despertar();
+        return true;
+    }
+
+    /// <summary>
+    /// «No va a eleventa»: una recepción pendiente o por revisar deja de esperar a eleventa, y la existencia de aquí baja a la de eleventa en la
+    /// siguiente lectura (recibir-mercancia-con-eleventa.md, R2). La pantalla pide confirmarlo. Si ya se intentó mandar, antes se busca en eleventa
+    /// por su marca (con el candado de la bandeja): si está, queda como enviada; sin eleventa no se sabe, y no se deja. Con «Recibir con factura:
+    /// modificar lo que llegó»; queda en la bitácora.
+    /// </summary>
+    public async Task<bool> NoVaAEleventaAsync(PosDbContext db, Guid id, SolicitudRevision s)
+    {
+        if (await db.EnviosAEleventa.FindAsync(id) is not { Tipo: TipoEnvioEleventa.Recepcion, Estado: EstadoEnvioEleventa.Pendiente or EstadoEnvioEleventa.PorRevisar } envio)
+            return false;
+        var control = await ConPermisoAsync(db, envio, s);
+        using var candado = await IntentarCandadoAsync(opciones.EsperaMaxima * 2) ?? throw new InvalidOperationException(BandejaMandando);
+        await db.Entry(envio).ReloadAsync();
+        if (envio.Estado is not (EstadoEnvioEleventa.Pendiente or EstadoEnvioEleventa.PorRevisar))
+            return false;
+        var que = await RecepcionesParaEleventa.QueEsAsync(db, envio);
+        YaEnEleventa? yaEstaba = null;
+        if (envio.Intentos > 0)
+        {
+            try
+            {
+                yaEstaba = await YaEstaEnEleventaAsync(db, envio);
+            }
+            catch (Exception ex) when (EsDeRed(ex) || ex is FbException)
+            {
+                throw new InvalidOperationException($"{LectorEleventa.Explicar(ex, _servidor!)} {SinEleventaNoSeDeja}");
+            }
+        }
+        if (yaEstaba is { } ya)
+        {
+            (envio.Estado, envio.EnviadaUtc, envio.Error, envio.IdEleventa) = (EstadoEnvioEleventa.Enviada, reloj.GetUtcNow().UtcDateTime, null, ya.IdEleventa);
+            control.Anotar($"Iba a decir que no va a eleventa {que}, pero ya estaba allá: quedó como enviada", null);
+            await RecepcionesParaEleventa.AlQuedarAsync(db, envio, ya.Recibos);
+        }
+        else
+        {
+            envio.Estado = EstadoEnvioEleventa.Descartada;
+            envio.Error = Recortar($"No va a eleventa (se decidió a mano): la existencia de aquí sigue a la de eleventa desde la siguiente lectura. {envio.Error}".Trim());
+            control.Anotar($"Decidió que no va a eleventa: {que}. La existencia de aquí baja a la de eleventa en la siguiente lectura", null);
+            // Una lectura a medias no sabe si leyó antes o después: esa vez no ajusta sus productos.
+            EnCurso.AnotadoAMano(envio.Id);
+            await RecepcionesParaEleventa.AlQuedarAsync(db, envio, null);
+        }
+        await db.SaveChangesAsync();
+        AnotarAMano(que, envio, yaEstaba is null ? "no va a eleventa" : "iba a quedarse sin mandar, pero ya estaba en eleventa: quedó como enviada");
+        Despertar();
+        return true;
+    }
+
+    /// <summary>
+    /// Quita un producto de una recepción por revisar (eleventa ya no lo tiene: reintentar no lo arregla). Ese producto se queda solo aquí y lo
+    /// demás se manda al reintentar. Queda en la bitácora: qué producto, de qué recepción, quién y por qué (la nota). Con «Recibir con factura:
+    /// modificar lo que llegó».
+    /// </summary>
+    public async Task<bool> QuitarDeLaRecepcionAsync(PosDbContext db, Guid id, Guid varianteId, SolicitudRevision s)
+    {
+        if (await db.EnviosAEleventa.FindAsync(id) is not { Tipo: TipoEnvioEleventa.Recepcion, Estado: EstadoEnvioEleventa.PorRevisar } envio)
+            return false;
+        var control = await ConPermisoAsync(db, envio, s);
+        var que = await RecepcionesParaEleventa.QueEsAsync(db, envio);
+        var nombre = await RecepcionesParaEleventa.QuitarAsync(db, envio, varianteId, s.UsuarioId, reloj.GetUtcNow().UtcDateTime);
+        control.Anotar($"Quitó «{nombre}» de {que}: no va a eleventa y se queda solo en el POS"
+            + (string.IsNullOrWhiteSpace(s.Nota) ? " (eleventa ya no lo tiene)" : ""), null);
+        await RecepcionesParaEleventa.AlQuedarAsync(db, envio, null);
+        await db.SaveChangesAsync();
+        AnotarAMano(que, envio, $"se quitó «{nombre}»");
+        return true;
+    }
+
+    /// <summary>
     /// Las devoluciones de eleventa que pueden ser la anotación a mano de una devolución de aquí, leídas en vivo, para elegir
     /// la suya al marcarla «Ya lo anoté en eleventa». Vacía si todavía no hay ninguna; error si eso no se marca eligiendo o si
     /// eleventa no contesta.
@@ -529,7 +630,8 @@ public sealed class EnvioVentasEleventa(
     private static async Task<Guid?> CajaDelPosAsync(PosDbContext db, EnvioAEleventa envio, CancellationToken ct = default) => envio.Tipo switch
     {
         // Un producto del catálogo no es de ninguna caja: va como la principal (su recibo de alta lleva su caja y su cajero de eleventa).
-        TipoEnvioEleventa.Producto or TipoEnvioEleventa.Departamento => null,
+        // Una recepción tampoco: va como la principal, a nombre de la caja y del cajero de la configuración (como los ajustes).
+        TipoEnvioEleventa.Producto or TipoEnvioEleventa.Departamento or TipoEnvioEleventa.Recepcion => null,
         TipoEnvioEleventa.Cancelacion or TipoEnvioEleventa.Devolucion when envio.DevolucionId is { } devolucion =>
             await db.Devoluciones.AsNoTracking().Where(d => d.Id == devolucion).Select(d => (Guid?)d.CajaId).FirstOrDefaultAsync(ct),
         _ => (await DondeAsync(db, envio)).Caja,
@@ -557,15 +659,25 @@ public sealed class EnvioVentasEleventa(
     {
         var (sucursalId, cajaId) = await DondeAsync(db, envio);
         var control = new ServicioControl(db);
-        await control.ExigirDeLaSesionAsync(s.UsuarioId, sucursalId, cajaId, AccionControlada.ConfigurarTienda);
-        return new HechoAMano(control, sucursalId, cajaId, envio.VentaId, s);
+        var accion = PermisoDe(envio);
+        await control.ExigirDeLaSesionAsync(s.UsuarioId, sucursalId, cajaId, accion);
+        return new HechoAMano(control, sucursalId, cajaId, envio.VentaId, s, accion);
     }
 
-    /// <summary>Lo que se hizo a mano con algo de la bandeja, en la bitácora: quién, dónde, de qué venta, cuánto y su nota.</summary>
-    private sealed class HechoAMano(ServicioControl control, Guid sucursalId, Guid? cajaId, Guid? ventaId, SolicitudRevision s)
+    /// <summary>
+    /// Con qué permiso se decide a mano algo de la bandeja: «Configuración de la tienda»; una recepción, con «Recibir con factura: modificar lo
+    /// que llegó» (recibir-mercancia-con-eleventa.md, R2; Puede/No, por revisar): no hay uno exacto, y es el de inventario más cercano, porque
+    /// decide qué pasa con lo que llegó.
+    /// </summary>
+    public static AccionControlada PermisoDe(EnvioAEleventa envio) =>
+        envio.Tipo == TipoEnvioEleventa.Recepcion ? AccionControlada.ModificarRecepcionConFactura : AccionControlada.ConfigurarTienda;
+
+    /// <summary>Lo que se hizo a mano con algo de la bandeja, en la bitácora: quién, dónde, de qué venta, cuánto, con qué permiso y su nota.</summary>
+    private sealed class HechoAMano(ServicioControl control, Guid sucursalId, Guid? cajaId, Guid? ventaId, SolicitudRevision s,
+        AccionControlada accion = AccionControlada.ConfigurarTienda)
     {
         public void Anotar(string que, long? monto) =>
-            control.Registrar(sucursalId, cajaId, s.UsuarioId, AccionControlada.ConfigurarTienda,
+            control.Registrar(sucursalId, cajaId, s.UsuarioId, accion,
                 que + (string.IsNullOrWhiteSpace(s.Nota) ? "" : $". {s.Nota.Trim()}"), monto, ventaId);
     }
 
@@ -584,6 +696,9 @@ public sealed class EnvioVentasEleventa(
         // Un producto o un departamento del catálogo: la sucursal de esta instalación (la de su eleventa), sin caja.
         if (envio.Tipo is TipoEnvioEleventa.Producto or TipoEnvioEleventa.Departamento)
             return (await IdentidadDeLaInstalacion.SucursalRequeridaAsync(db), null);
+        // Una recepción: la sucursal de su compra o su entrada (la de esta instalación), sin caja.
+        if (envio.Tipo == TipoEnvioEleventa.Recepcion)
+            return (await RecepcionesParaEleventa.SucursalAsync(db, envio) ?? await IdentidadDeLaInstalacion.SucursalRequeridaAsync(db), null);
         // El ajuste de un conteo del celular: la caja donde se aceptó.
         if (envio.ConteoRenglonId is { } renglonId && await ConteosParaEleventa.DondeAsync(db, renglonId) is var (sucursalDelConteo, cajaDelConteo))
             return (sucursalDelConteo, cajaDelConteo);
@@ -628,6 +743,9 @@ public sealed class EnvioVentasEleventa(
         var renglones = await db.ConteosDelCelularRenglones.AsNoTracking().Where(r => renglonIds.Contains(r.Id))
             .Select(r => new { r.Id, r.Descripcion, r.Aceptado, r.Desde, r.Sistema }).ToDictionaryAsync(r => r.Id);
         var conteo = await db.EnviosAEleventa.AsNoTracking().GroupBy(e => e.Estado).Select(g => new { g.Key, Cuantos = g.Count() }).ToListAsync();
+        var recepciones = new Dictionary<Guid, string>();
+        foreach (var e in porAtender.Where(e => e.Tipo == TipoEnvioEleventa.Recepcion))
+            recepciones[e.Id] = await RecepcionesParaEleventa.QueEsAsync(db, e);
 
         EnvioEleventaDto Dto(EnvioAEleventa e)
         {
@@ -653,6 +771,7 @@ public sealed class EnvioVentasEleventa(
                 TipoEnvioEleventa.Producto => (e.VarianteId is { } pv && productos.TryGetValue(pv, out var nombreDelProducto)
                     ? $"Producto «{nombreDelProducto}»" : "Producto del catálogo", e.CreadoUtc, 0L),
                 TipoEnvioEleventa.Departamento => ("Departamento del catálogo", e.CreadoUtc, 0L),
+                TipoEnvioEleventa.Recepcion => (recepciones.GetValueOrDefault(e.Id, "Recepción de mercancía"), e.CreadoUtc, 0L),
                 _ => ("Cierre del turno", e.CreadoUtc, 0L),
             };
             return new EnvioEleventaDto(e.Id, e.Tipo, descripcion, HoraMexico.ALocal(fecha), total, e.Estado, e.Intentos, e.Error, e.FolioEleventa);
@@ -814,9 +933,9 @@ public sealed class EnvioVentasEleventa(
             if (e.Tipo is TipoEnvioEleventa.Producto or TipoEnvioEleventa.Departamento
                 && (++delCatalogo > CatalogoPorVuelta || reloj.GetUtcNow().UtcDateTime < _catalogoSinRedHastaUtc))
                 continue;
-            // El ajuste de un conteo no depende de nada de la bandeja (no lleva turno ni ticket): no espera detrás de lo que detiene a su
-            // caja, ni la detiene si no entra (2026-11-27). Sin red, sí: no entra lo de nadie.
-            var esAjuste = e.Tipo is TipoEnvioEleventa.AjusteDeConteo or TipoEnvioEleventa.Producto or TipoEnvioEleventa.Departamento;
+            // El ajuste de un conteo, el catálogo y una recepción no dependen de nada de la bandeja (no llevan turno ni ticket): no esperan
+            // detrás de lo que detiene a su caja, ni la detienen si no entran (2026-11-27). Sin red, sí: no entra lo de nadie.
+            var esAjuste = e.Tipo.SinTurno();
             var espera = !esAjuste && (detenidas.Contains(e.Caja)
                 || e.Tipo is TipoEnvioEleventa.Cancelacion or TipoEnvioEleventa.Devolucion && e.VentaId is { } suVenta && ventasQueEsperan.Contains(suVenta));
             if (!espera && await UnoAsync(async db => await db.EnviosAEleventa.FindAsync([id], ct) is not { Estado: EstadoEnvioEleventa.Pendiente } envio
@@ -916,7 +1035,7 @@ public sealed class EnvioVentasEleventa(
         var caja = await CajaDeLaFilaAsync(db, envio, ct);
         foreach (var antes in await db.EnviosAEleventa.AsNoTracking()
                      .Where(e => e.Estado == EstadoEnvioEleventa.Pendiente && e.CreadoUtc < envio.CreadoUtc && e.Tipo != TipoEnvioEleventa.AjusteDeConteo
-                         && e.Tipo != TipoEnvioEleventa.Producto && e.Tipo != TipoEnvioEleventa.Departamento)
+                         && e.Tipo != TipoEnvioEleventa.Producto && e.Tipo != TipoEnvioEleventa.Departamento && e.Tipo != TipoEnvioEleventa.Recepcion)
                      .OrderBy(e => e.CreadoUtc).ToListAsync(ct))
             if (await CajaDeLaFilaAsync(db, antes, ct) == caja)
                 return true;
@@ -1050,8 +1169,7 @@ public sealed class EnvioVentasEleventa(
         TurnoPropioDeEleventa? propio = null;
         if (caja.SoloTurnoPropio)
         {
-            propio = envio.Tipo is TipoEnvioEleventa.CierreDeTurno or TipoEnvioEleventa.AjusteDeConteo or TipoEnvioEleventa.Producto
-                or TipoEnvioEleventa.Departamento
+            propio = envio.Tipo == TipoEnvioEleventa.CierreDeTurno || envio.Tipo.SinTurno()
                 ? await TurnoPropioEnEleventa.AbiertoAsync(db, caja.CajaId, ct)
                 : await TurnoPropioEnEleventa.ParaEscribirAsync(db, caja.CajaId, await FondoDelTurnoAsync(db, envio, ct), reloj.GetUtcNow().UtcDateTime, ct);
             if (propio is not null)
@@ -1076,6 +1194,8 @@ public sealed class EnvioVentasEleventa(
         int? folioAnterior = null;
         // Cómo quedó un producto del catálogo en eleventa.
         ProductoEnEleventa? productoPuesto = null;
+        // Los recibos de una recepción.
+        RecepcionEnEleventa? recibida = null;
         switch (envio.Tipo)
         {
             case TipoEnvioEleventa.Venta:
@@ -1179,6 +1299,37 @@ public sealed class EnvioVentasEleventa(
                         var r = await EnvioEleventa.AjustarInventarioAsync(conexion, caja, paraAjustar, escritura);
                         escrito = !r.YaEstaba;
                         envio.IdEleventa = r.AjusteId;
+                        return null;
+                    };
+                break;
+            case TipoEnvioEleventa.Recepcion:
+                // Lo recibido aquí con «Recibir mercancía en el POS»: como el F4 de eleventa, un recibo por producto, todos o ninguno, a nombre de la
+                // caja y del cajero de la configuración (allá no se anota quién recibió). El interruptor se revisa también aquí: apagado, espera.
+                cajero = null;
+                if (!await RecepcionesParaEleventa.SiguePrendidoAsync(db, ct))
+                {
+                    envio.Error = RecepcionesParaEleventa.Apagado;
+                    await db.SaveChangesAsync(ct);
+                    return false;
+                }
+                var armada = await RecepcionesParaEleventa.ArmarAsync(db, envio, ct);
+                if (armada.Espera is { } esperaElAlta)
+                {
+                    envio.Error = Recortar(esperaElAlta);
+                    await db.SaveChangesAsync(ct);
+                    return false;
+                }
+                (porRevisar, descartada) = (armada.Descartada ? "Ya no queda nada de la recepción que vaya a eleventa." : null, armada.Descartada);
+                if (armada.Recepcion is { } paraRecibir)
+                    escribir = async () =>
+                    {
+                        await using var conexion = new FbConnection(servidor.Cadena());
+                        await conexion.OpenAsync(escritura);
+                        if (Volatile.Read(ref perdido) == 1)
+                            return null;
+                        recibida = await EnvioEleventa.RecibirAsync(conexion, caja, paraRecibir, escritura);
+                        escrito = !recibida.YaEstaba;
+                        envio.IdEleventa = recibida.Renglones[0].ReciboId;
                         return null;
                     };
                 break;
@@ -1294,6 +1445,7 @@ public sealed class EnvioVentasEleventa(
             if (!descartada)
                 (envio.PorRevisarPorque, envio.PorRevisarUtc) = (MotivoPorRevisar.Otro, reloj.GetUtcNow().UtcDateTime);
             await ConteosParaEleventa.AlQuedarAsync(db, envio, reloj.GetUtcNow().UtcDateTime, ct);
+            await RecepcionesParaEleventa.AlQuedarAsync(db, envio, null, ct);
             await db.SaveChangesAsync(ct);
             Anotar(descartada ? LogLevel.Information : LogLevel.Warning, que, envio, alCobrar ? "al cobrar, sin mandarla" : "sin mandarla", null,
                 descartada ? $"descartada: {porRevisar ?? "ya no hace falta mandarla"}" : $"por revisar: {porRevisar}");
@@ -1375,6 +1527,16 @@ public sealed class EnvioVentasEleventa(
             _sinRedHastaUtc = default;
             resultado = $"pendiente, se vuelve a intentar: {ex.Message}";
         }
+        catch (ArgumentException ex) when (envio.Tipo == TipoEnvioEleventa.Recepcion)
+        {
+            // La recepción no se puede armar (una cantidad que no es positiva, un costo negativo): es un error de aquí, no de eleventa, y
+            // reintentar no lo arregla. Queda por revisar con el porqué; no se escribió nada.
+            Volatile.Write(ref perdido, 1);
+            (envio.Estado, envio.Error) = (EstadoEnvioEleventa.PorRevisar, Recortar($"El POS no pudo armar la recepción: {ex.Message}"));
+            (envio.PorRevisarPorque, envio.PorRevisarUtc) = (MotivoPorRevisar.Otro, reloj.GetUtcNow().UtcDateTime);
+            EnCurso.Rechazado(envio.Id);
+            (nivel, resultado) = (LogLevel.Warning, $"por revisar: {envio.Error}");
+        }
         catch (ChoqueConEleventa ex)
         {
             // Eleventa ya tiene otra cosa (su turno se cortó, hay dos abiertos, el ticket ya está cancelado…): no es la red y
@@ -1448,6 +1610,8 @@ public sealed class EnvioVentasEleventa(
         // El renglón del conteo queda como quedó su ajuste («ya quedó en eleventa», o «eleventa no lo tomó» y su existencia regresa).
         // Se guarda abajo, junto con el envío.
         await ConteosParaEleventa.AlQuedarAsync(db, envio, reloj.GetUtcNow().UtcDateTime, CancellationToken.None);
+        // Una recepción: sus recibos, o el aviso de Inventario si quedó por revisar.
+        await RecepcionesParaEleventa.AlQuedarAsync(db, envio, recibida?.Renglones, CancellationToken.None);
         // Un departamento: su aviso (un nombre de más de 20 letras no se escribe) se pone o se quita.
         if (envio.Tipo == TipoEnvioEleventa.Departamento)
             await CatalogoParaEleventa.AlQuedarDepartamentoAsync(db, envio, CancellationToken.None);
@@ -1531,8 +1695,8 @@ public sealed class EnvioVentasEleventa(
     /// </summary>
     private static string DeQuien(EnvioAEleventa envio, int? cajero, int cajeroDeLaCaja) =>
         envio.Tipo is TipoEnvioEleventa.MovimientoDeCaja or TipoEnvioEleventa.CierreDeTurno ? ""
-        : envio.Tipo is TipoEnvioEleventa.AjusteDeConteo or TipoEnvioEleventa.Producto or TipoEnvioEleventa.Departamento
-            ? $" · cajero {cajeroDeLaCaja} (el de la configuración: {(envio.Tipo == TipoEnvioEleventa.AjusteDeConteo ? "un conteo" : "el catálogo")} no lleva el nombre de quien lo hizo)"
+        : envio.Tipo.SinTurno()
+            ? $" · cajero {cajeroDeLaCaja} (el de la configuración: {envio.Tipo switch { TipoEnvioEleventa.AjusteDeConteo => "un conteo", TipoEnvioEleventa.Recepcion => "una recepción", _ => "el catálogo" }} no lleva el nombre de quien lo hizo)"
         : $" · cajero {cajero ?? cajeroDeLaCaja}{(cajero is null ? " (el de la configuración)" : "")}";
 
     /// <summary>«412 ms», «1,250 ms».</summary>
@@ -1581,6 +1745,8 @@ public sealed class EnvioVentasEleventa(
                 return await ConteosParaEleventa.QueEsAsync(db, envio.ConteoRenglonId, ct);
             case TipoEnvioEleventa.Producto or TipoEnvioEleventa.Departamento:
                 return await CatalogoParaEleventa.QueEsAsync(db, envio, ct);
+            case TipoEnvioEleventa.Recepcion:
+                return await RecepcionesParaEleventa.QueEsAsync(db, envio, ct);
             default:
                 return "Cierre del turno";
         }
@@ -1599,8 +1765,7 @@ public sealed class EnvioVentasEleventa(
     {
         // Eleventa no anota quién hizo una entrada o salida (CORTE_MOVIMIENTOS no tiene usuario: va con el cajero de su turno).
         // El ajuste de un conteo va siempre a nombre del cajero de la configuración (decisión del dueño, 2026-11-27) y no lleva turno.
-        if (envio.Tipo is TipoEnvioEleventa.MovimientoDeCaja or TipoEnvioEleventa.AjusteDeConteo or TipoEnvioEleventa.Producto
-            or TipoEnvioEleventa.Departamento)
+        if (envio.Tipo == TipoEnvioEleventa.MovimientoDeCaja || envio.Tipo.SinTurno())
             return;
         var usado = envio.CajeroEleventa ?? cajeroDeLaCaja;
         // Con turno propio el turno de allá lo abrió el puente a nombre de quien hizo lo primero, y eleventa no está abierto en esa caja:
@@ -1904,6 +2069,15 @@ public sealed class EnvioVentasEleventa(
                 {
                     envio.Error = ConteosParaEleventa.SePerdio;
                     await ConteosParaEleventa.AlQuedarAsync(db, envio, ahora, ct);
+                }
+                // Una recepción que se perdió: sus recibos ya no son suyos, queda por revisar con su aviso y la existencia de aquí no se toca
+                // (se reintenta con la misma marca, o se captura a mano allá).
+                if (envio.Tipo == TipoEnvioEleventa.Recepcion)
+                {
+                    envio.Error = RecepcionesParaEleventa.SePerdio;
+                    foreach (var r in await db.RecepcionesEnEleventa.Where(r => r.EnvioId == envio.Id).ToListAsync(ct))
+                        r.ReciboEleventa = null;
+                    await RecepcionesParaEleventa.AlQuedarAsync(db, envio, null, ct);
                 }
             }
             db.Set<TurnoEnEleventa>().RemoveRange(sueltos);

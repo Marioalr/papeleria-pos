@@ -115,6 +115,12 @@ public static class RestauracionDeEleventa
             || e.Tipo == TipoEnvioEleventa.DevolucionDeEleventa).MaxAsync(e => e.IdEleventa, ct));
         Mayor("GEN_CORTE_MOVIMIENTOS_ID", await desdeReanudado.Where(e => e.Tipo == TipoEnvioEleventa.MovimientoDeCaja).MaxAsync(e => e.IdEleventa, ct));
         Mayor("GEN_INVENTARIO_AJUSTES_ID", await desdeReanudado.Where(e => e.Tipo == TipoEnvioEleventa.AjusteDeConteo).MaxAsync(e => e.IdEleventa, ct));
+        // Las recepciones (un recibo por producto). Las «Alta inicial» de un producto del catálogo usan el mismo contador, pero su recibo no se
+        // guarda aquí (solo el PRODUCTOS.ID): no cuentan hasta que se guarde (por revisar con el catálogo).
+        Mayor("GEN_INVENTARIO_RECIBOS_ID", await (from e in desdeReanudado
+                                                  join renglon in db.RecepcionesEnEleventa.AsNoTracking() on e.Id equals renglon.EnvioId
+                                                  where e.Tipo == TipoEnvioEleventa.Recepcion
+                                                  select renglon.ReciboEleventa).MaxAsync(ct));
         Mayor("GEN_TURNOS_ID", turnos.Where(t => reanudado is null || t.AdoptadoUtc > reanudado).Select(t => (int?)t.TurnoEleventa).Max());
 
         return new HuellaDelPuente(
@@ -191,7 +197,8 @@ public static class RestauracionDeEleventa
     /// Lo que mandó el puente en los últimos <see cref="Dias"/> días y ya no está en eleventa como lo dejó: la venta, por su
     /// ticket con su folio y su marca; la cancelación y la devolución (también la de un ticket de eleventa), por su
     /// renglón con su ticket y su marca (<c>DEVUELTO_EN</c>); la entrada o salida, por su movimiento con su marca
-    /// (<c>CUANDO_FUE</c>); el ajuste de un conteo del celular, por su renglón de <c>INVENTARIO_AJUSTES</c> con su marca. Un número que ya es de otra cosa también se perdió. Solo lee.
+    /// (<c>CUANDO_FUE</c>); el ajuste de un conteo del celular, por su renglón de <c>INVENTARIO_AJUSTES</c> con su marca; una recepción, por cada
+    /// recibo con su marca y su producto. Un número que ya es de otra cosa también se perdió. Solo lee.
     /// </summary>
     public static async Task<List<EnvioAEleventa>> PerdidosAsync(PosDbContext db, FbConnection c, DateTime ahoraUtc, CancellationToken ct = default)
     {
@@ -227,6 +234,12 @@ public static class RestauracionDeEleventa
         var marcas = await db.ConteosDelCelularRenglones.AsNoTracking().Where(r => renglonIds.Contains(r.Id)).ToDictionaryAsync(r => r.Id, r => r.MarcaUtc, ct);
         var ajustes = await PorIdAsync(c, tx, "SELECT ID, CUANDO_FUE FROM INVENTARIO_AJUSTES",
             enviados.Where(e => e.Tipo == TipoEnvioEleventa.AjusteDeConteo && e.IdEleventa is not null).Select(e => e.IdEleventa!.Value), ct);
+        // Una recepción, por cada uno de sus recibos con su marca (RECIBIDO_EN, al segundo) y su producto: si falta uno, se perdió toda.
+        var recepcionIds = enviados.Where(e => e.Tipo == TipoEnvioEleventa.Recepcion).Select(e => e.Id).ToList();
+        var deRecepciones = (await db.RecepcionesEnEleventa.AsNoTracking().Where(r => recepcionIds.Contains(r.EnvioId) && r.QuitadoUtc == null && r.ProductoEleventa != null)
+            .Select(r => new { r.EnvioId, r.ReciboEleventa, r.ProductoEleventa, r.MarcaUtc }).ToListAsync(ct)).ToLookup(r => r.EnvioId);
+        var recibos = await PorIdAsync(c, tx, "SELECT r.ID, r.RECIBIDO_EN, d.PRODUCTO_ID FROM INVENTARIO_RECIBOS r JOIN INVENTARIO_RECIBOS_DETALLE d ON d.INVENTARIO_RECIBO_ID = r.ID",
+            deRecepciones.SelectMany(g => g).Where(r => r.ReciboEleventa is not null).Select(r => r.ReciboEleventa!.Value), ct, "r.ID");
         await tx.CommitAsync(ct);
 
         bool SigueAhi(EnvioAEleventa e) => e.Tipo switch
@@ -245,6 +258,9 @@ public static class RestauracionDeEleventa
             TipoEnvioEleventa.AjusteDeConteo => e.IdEleventa is { } id && ajustes.TryGetValue(id, out var a)
                 && marcas.TryGetValue(e.ConteoRenglonId!.Value, out var suMarca) && suMarca is { } marcada && a[1] is DateTime cuando
                 && cuando == AlSegundo(HoraMexico.ALocal(marcada)),
+            TipoEnvioEleventa.Recepcion => deRecepciones[e.Id].All(r => r.ReciboEleventa is { } recibo && recibos.TryGetValue(recibo, out var fila)
+                && fila[1] is DateTime recibida && recibida == AlSegundo(HoraMexico.ALocal(r.MarcaUtc))
+                && Convert.ToInt32(fila[2], CultureInfo.InvariantCulture) == r.ProductoEleventa),
             // El cierre del turno no se manda en el piloto (CorteEnElPiloto).
             _ => true,
         };
@@ -266,11 +282,13 @@ public static class RestauracionDeEleventa
 
     private static string Hora(DateTime utc) => HoraMexico.ALocal(utc).ToString("dd/MM HH:mm", CultureInfo.InvariantCulture);
 
-    private static async Task<Dictionary<int, object[]>> PorIdAsync(FbConnection c, FbTransaction tx, string consulta, IEnumerable<int> ids, CancellationToken ct)
+    /// <param name="columna">La columna del ID en la consulta (con su alias, si lleva otra tabla).</param>
+    private static async Task<Dictionary<int, object[]>> PorIdAsync(FbConnection c, FbTransaction tx, string consulta, IEnumerable<int> ids, CancellationToken ct,
+        string columna = "ID")
     {
         var filas = new Dictionary<int, object[]>();
         foreach (var grupo in ListasIn.Grupos(ids))
-            foreach (var fila in await FilasAsync(c, tx, $"{consulta} WHERE ID IN ({grupo})", ct))
+            foreach (var fila in await FilasAsync(c, tx, $"{consulta} WHERE {columna} IN ({grupo})", ct))
                 filas[Convert.ToInt32(fila[0], CultureInfo.InvariantCulture)] = fila;
         return filas;
     }

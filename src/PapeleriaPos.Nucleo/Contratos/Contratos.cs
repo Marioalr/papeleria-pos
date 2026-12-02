@@ -1762,8 +1762,15 @@ public sealed record SolicitudReanudarPuente(Guid UsuarioId, Guid CajaId, string
 /// Una devolución de aquí de un ticket que está en eleventa: al marcarla «Ya lo anoté en eleventa» se elige cuál de las
 /// devoluciones de eleventa de ese ticket es su anotación (<see cref="AnotacionEnEleventaDto"/>).
 /// </param>
+/// <param name="Recepcion">
+/// Una recepción del POS que no entró a eleventa (recibir-mercancia-con-eleventa.md, R2): sus productos, para quitar uno que eleventa ya no tiene.
+/// Sus salidas son otras: reintentar, «Ya la capturé en eleventa» y «No va a eleventa», con «Recibir con factura: modificar lo que llegó».
+/// </param>
 public sealed record PorRevisarEleventaDto(Guid? EnvioId, Guid? VueltaId, string Descripcion, DateTime FechaLocal, long TotalCentavos, string Motivo,
-    bool EligeAnotacion = false);
+    bool EligeAnotacion = false, IReadOnlyList<ProductoDeRecepcionDto>? Recepcion = null);
+
+/// <summary>Un producto de una recepción que no entró a eleventa.</summary>
+public sealed record ProductoDeRecepcionDto(Guid VarianteId, string Nombre);
 
 /// <summary>
 /// Una devolución o cancelación hecha en eleventa que puede ser la anotación a mano de una devolución de aquí, leída en vivo

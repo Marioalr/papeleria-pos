@@ -146,7 +146,11 @@ public static class ApiPuenteEleventa
             // Una devolución de aquí de un ticket que está en eleventa: al marcarla se elige cuál es su anotación allá.
             var eligeAnotacion = e.Tipo is TipoEnvioEleventa.Devolucion or TipoEnvioEleventa.Cancelacion
                 && await db.EnviosAEleventa.FindAsync(e.Id) is { } envio && await DevolucionesConEleventa.PorAnotarAsync(db, envio) is not null;
-            porRevisar.Add(new PorRevisarEleventaDto(e.Id, null, e.Descripcion, e.FechaLocal, e.TotalCentavos, e.Error ?? "", eligeAnotacion));
+            // Una recepción: sus productos, para quitar el que eleventa ya no tiene.
+            var recepcion = e.Tipo == TipoEnvioEleventa.Recepcion
+                ? (await RecepcionesParaEleventa.ProductosAsync(db, e.Id)).Select(p => new ProductoDeRecepcionDto(p.Variante, p.Nombre)).ToList()
+                : null;
+            porRevisar.Add(new PorRevisarEleventaDto(e.Id, null, e.Descripcion, e.FechaLocal, e.TotalCentavos, e.Error ?? "", eligeAnotacion, recepcion));
         }
         var vueltas = await (from v in db.Set<DevolucionDesdeEleventa>().AsNoTracking()
                              join venta in db.Ventas.AsNoTracking() on v.VentaId equals venta.Id
