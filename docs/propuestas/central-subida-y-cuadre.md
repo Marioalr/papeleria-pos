@@ -546,16 +546,23 @@ sobre la original, y aquí no va ningún dato de la tienda, ni cuántos producto
 - **La subida completa** (`EmpezarSubidaCompletaAsync`):
   - marca cientos de miles de filas en 0.25 s;
   - la base crece unos 40 MB (la bandeja con su índice) y el WAL llega a 39 MB;
-  - una caja que escribe a la vez espera a lo más 137 ms (la mediana, 12 ms), muy por debajo de los 5 s de `busy_timeout`.
+  - una caja que escribe a la vez espera a lo más 137 a 190 ms según la corrida (la mediana, 10 a 12 ms), muy por debajo de
+    los 5 s de `busy_timeout`.
 
   Así que se hace con el servicio atendiendo, sin esperar a que Kestrel escuche y sin partirla por tabla. En la PC de la
   tienda (Windows, otro disco) puede tardar varias veces más: se vuelve a medir ahí al encender (paso 9).
 - **Los disparadores,** con el `WHEN NOT EXISTS` del eco y cientos de miles de marcas pendientes: escribir con y sin la bandeja cuesta lo
   mismo dentro del ruido (2.3 a 3.6 ms contra 2.7 a 2.8 ms por escritura confirmada; lo que pesa es escribir en el disco).
-- **Los tipos guardados:** de las 994 columnas que suben, ninguna tiene un valor de otro tipo que el de su columna.
-- **La primera subida, sin la red:** armar, revisar, comprimir y confirmar todos los lotes (13 MB comprimidos) toma 9.2 s. Con
+- **Los tipos guardados:** de las 993 columnas que suben (sin el archivo de las facturas de compra), ninguna tiene un valor de otro
+  tipo que el de su columna.
+- **La primera subida, sin la red:** armar, revisar, comprimir y confirmar todos los lotes (13 MB comprimidos) toma 9.2 s (4.4 s
+  con la lectura diferida de abajo). Con
   la red de la tienda serán minutos, no las «un par de horas» que pedirían sembrar la réplica con un respaldo: el plan B de
   «Primera subida» no hace falta.
+- **Armar un lote no detiene un cobro** (revisión del #304): el lote se lee en una lectura diferida, sin el candado de escribir.
+  Armar un lote toma 3 ms de mediana y a lo más 79 ms: es lo que antes, con `BEGIN IMMEDIATE`, una caja podía esperar por
+  cada lote. Ahora, mientras se arman y confirman todos los lotes de la primera subida, una caja que escribe cada 50 ms espera
+  a lo más 15 ms (la mediana, 8 ms): solo lo de confirmar cada lote, que sí escribe.
 
 ### El enlace en la tienda
 
@@ -568,16 +575,29 @@ sobre la original, y aquí no va ningún dato de la tienda, ni cuántos producto
 - **La dirección** es la del central en NetBird, con su puerto y sin ruta. Va con `http://` solo porque NetBird ya cifra el
   tramo (el dueño decidió que el central se use solo por NetBird): por esa petición viajan el código de un solo uso y la llave
   de la sucursal. Por eso con `http://` solo se acepta una IP de la red privada: la de NetBird (`100.64.0.0/10`), una de las
-  privadas de siempre (`10/8`, `172.16/12`, `192.168/16`, `fd00::/8`) o la de la misma máquina. Un nombre o una IP pública
-  van con `https://` (si algún día el central se expone con Caddy) o no se aceptan.
+  privadas de siempre (`10/8`, `172.16/12`, `192.168/16`, `fc00::/7`) o la de la misma máquina. Un nombre o una IP pública
+  van con `https://` (si algún día el central se expone con Caddy) o no se aceptan. La IP se revisa como la entiende `Uri`
+  (`0x64.0x40.0.1`, `1681915905` o `[::ffff:100.64.0.1]` son `100.64.0.1`), y esa misma es a la que se conecta.
+- **Solo a esa dirección:** el cliente no sigue redirecciones (con un 307 el código o los lotes irían a otra parte) ni usa el proxy
+  del sistema (saldrían de NetBird), y no espera más de 10 segundos a conectar.
+- **Al enlazar,** lo que contesta tiene que ser un central: una página u otro servicio («En <dirección> no hay un central»), una
+  respuesta sin la llave o de otra sucursal no se guardan. En el modo de prueba no se enlaza.
 - **Desenlazar** (con confirmación) borra `central.enlace` y apaga la bandeja. Las marcas pendientes se quedan en la base, pero
   apagarla olvida la subida completa: al **enlazar otra vez** se empieza una época nueva y se sube todo, así que el central
-  aparta la réplica de antes y cuenta para su tope (5 apartadas, 10 minutos entre épocas). La confirmación lo dice. Para
-  cambiar solo la llave estando enlazada, se genera en el central un código con `central-codigo --reenlazar <sucursal>` y se
-  enlaza otra vez: también es una época nueva.
+  aparta la réplica de antes y cuenta para su tope (5 apartadas, 10 minutos entre épocas). Una sucursal que ya estuvo enlazada
+  se enlaza con un código de `central-codigo --reenlazar <sucursal>`. La confirmación dice las tres cosas.
+- **`--reenlazar` no es, por sí solo, una época nueva:** en el central solo cambia la llave de la sucursal (la de antes deja de
+  servir y la tienda se detiene con «hay que enlazarla otra vez»). La época nueva viene de la tienda: en la tarjeta, enlazar otra
+  vez pide desenlazar antes, y desenlazar apaga la bandeja.
 - **Una copia de la base en otra PC no lleva el enlace,** porque DPAPI no la deja leer: ahí no sube nada hasta enlazar. Al
-  mudar la base a otra PC, se enlaza otra vez con `--reenlazar`; la época y lo confirmado viajan en la base, así que la
-  subida sigue donde iba.
+  mudar la base a otra PC, el servicio de la nueva arranca sin enlace y apaga la bandeja, que olvida la subida completa: al
+  enlazarla (con `--reenlazar`) es una época nueva y se sube todo, como al desenlazar. `instalar-pc.ps1` aparta
+  `central.enlace` y `central.confirmado` junto con la base de antes, para que una PC que recibe otra base no suba con la llave
+  de la anterior.
+- **Si `central.enlace` está pero no sirve** (cifrado en otra PC, dañado): cuenta como sin enlace, y la tarjeta y el «!» dicen que
+  hay que enlazar otra vez. **Si está pero ahora no se pudo abrir** (otro lo tiene abierto, un permiso): no cuenta como sin
+  enlace. Al arrancar, los disparadores se dejan como estaban (apagarlos olvidaría la subida completa) y el trabajador lo
+  vuelve a intentar.
 
 ### La bandeja se enciende con el enlace
 
@@ -594,8 +614,9 @@ sobre la original, y aquí no va ningún dato de la tienda, ni cuántos producto
 `SubidaAlCentral`, un trabajo de fondo del servicio de la caja principal, calcado del que manda a eleventa.
 
 - **Cuándo:**
-  - cada 2 segundos revisa, con una consulta barata, si hay algo después de lo confirmado;
-  - al enlazar, en el momento.
+  - cada 2 segundos revisa, con una consulta barata (`HayQueSubirAsync`), si hay algo después de lo confirmado; solo si hay,
+    arma un lote;
+  - al enlazar, en el momento (también si estaba detenida).
 - **Qué manda** (`BandejaDelCentral.QueSeEnviaAsync`):
   - nada en el modo de prueba, con la bandeja apagada o sin enlace;
   - nada mientras exista el pedido de restaurar (`pos.db.restaurar`);
@@ -605,11 +626,14 @@ sobre la original, y aquí no va ningún dato de la tienda, ni cuántos producto
   - no se empieza dos veces: con una en camino, `EmpezarSubidaCompletaAsync` devuelve esa en lugar de pedir otra época;
   - si el central contesta 503 (su tope de 5 apartadas, o menos de 10 minutos desde la anterior), espera lo que diga.
 - **El lote:**
-  - en una sola transacción de lectura, con la misma vista de la base: la época, las marcas después de lo confirmado en orden
-    de cambio, y cada fila como está ahora (o su borrado si ya no está);
+  - en una sola lectura diferida (`BEGIN DEFERRED`, sin el candado de escribir), con la misma vista de la base: la época, las
+    marcas después de lo confirmado en orden de cambio, y cada fila como está ahora (o su borrado si ya no está);
   - hasta 500 filas o 4 MB; una fila más grande va sola;
   - se revisa con la misma regla de tipos del central (`AplicadorDeLotes`). Si algo no cuadra, no se manda: la subida se
-    detiene; la tabla y la columna (nunca el valor) van al registro.
+    detiene; la tabla y la columna (nunca el valor) van al registro;
+  - si no se puede armar (una marca de una tabla que ya no viaja, un real infinito), también se detiene y dice la tabla y la
+    columna, en lugar de reintentar sin fin. Al poner los disparadores se quitan las marcas de las tablas que ya no viajan, y si
+    el disparador de una tabla cambió (otras columnas suben), esa tabla se marca completa.
 - **Lo confirmado** va en `Secuencias` (`bandeja:confirmado:<época>`), que no sube y viaja con la base. Si la época cambió
   entre leer el lote y la respuesta (se restauró un respaldo, se empezó otra subida completa), no se borra nada ni se anota
   como confirmado.
@@ -628,11 +652,21 @@ borraría marcas de cambios que nunca subieron. Para que no pase:
   réplica de antes.
 - **Mientras exista el pedido de restaurar** (`pos.db.restaurar`) no se manda nada: si el último paso de restaurar falla, la
   base sigue con la época del respaldo hasta el siguiente arranque, que la cambia.
-- **Si aun así una base regresa en el tiempo sin cambiar de época** (alguien copia a mano un respaldo viejo encima): lo
-  confirmado de su época, o el `hasta` que contesta el central, pasa del último cambio que la base ha marcado (el contador de
-  `PorSubir`, que solo crece). La tienda lo nota antes de borrar nada, olvida la subida completa y sube todo con época nueva.
-- Lo prueban `SubidaAlCentralRespuestasTests`: un respaldo restaurado (época nueva) y una copia vieja puesta a mano (la misma
-  época), y en los dos casos ninguna marca sin subir se borra.
+- **Si aun así una base regresa en el tiempo sin cambiar de época** (alguien copia a mano un respaldo viejo encima, con el
+  servicio detenido): la base sola no basta para notarlo. Con más cambios nuevos que la ventaja que le llevaba el central, su
+  contador ya pasa de donde va el central, y el primer lote quedaría por debajo de él (el central contestaría «repetido» con su
+  `hasta` y la tienda borraría marcas que nunca subieron) o lo cruzaría (se aplicaría como si nada). Por eso lo confirmado va
+  también **fuera de la base**, en `central.confirmado` (junto a ella y fuera de sus respaldos, escrito de un jalón como el
+  enlace): la época y su último `hasta` confirmado, y las épocas que ya pasaron en esa PC. Se escribe después de anotarlo en la
+  base, así que si algo se corta queda atrás, que nunca da un regreso falso.
+- **Antes de mandar cada lote,** si la base dice menos confirmado que `central.confirmado` en su época, o su época es una que ya
+  pasó, la tienda no manda ni borra nada, olvida la subida completa y sube todo con época nueva. Queda también la revisión de
+  antes: lo confirmado de su época, o el `hasta` que contesta el central, no puede pasar del contador de `PorSubir`.
+- **Si el central contesta que la época ya está apartada** (una copia de una época vieja y sin `central.confirmado`), tampoco
+  hay nada que reintentar en ella: sube todo con época nueva, sin detenerse.
+- Lo prueban `SubidaAlCentralTests` con el central de verdad (una copia de la base puesta encima, con más cambios nuevos que la
+  ventaja del central: un primer lote entero por debajo y uno que la cruza; la réplica queda con lo mismo que la tienda) y
+  `SubidaAlCentralRespuestasTests` (un respaldo restaurado, una copia de la misma época y una de una época que ya pasó).
 
 **Si la subida se detiene, alguien se entera.** «Rechazado», 401 o 403, un tipo que no cuadra o una base de otra sucursal
 detienen toda la subida de la sucursal, y la tarjeta solo la ve quien abre Configuración:
@@ -640,7 +674,9 @@ detienen toda la subida de la sucursal, y la tarjeta solo la ve quien abre Confi
 - **Al detenerse, un aviso** por el puerto genérico de los avisos (el «!» de la caja, módulo «Central», nivel atención; no es
   Telegram), con qué hacer en palabras del dueño. Se quita solo cuando vuelve a subir.
 - **Con un día sin una subida aceptada** y algo por subir (sin red, el central apagado, NetBird caído), otro aviso igual: la
-  venta sigue, pero la tienda lleva un día sin respaldo fuera. También se quita solo.
+  venta sigue, pero la tienda lleva un día sin respaldo fuera. Cuenta desde que hay algo por subir (`bandeja:pendiente-desde`),
+  no desde la última subida: un domingo cerrado no lo dispara con la primera venta del lunes. También se quita solo.
+- **Un aviso ya no vale si se desenlazó** mientras el lote iba en camino: no se pone. Enlazar o desenlazar quita los de antes.
 - **Al reiniciar el servicio se reintenta solo,** sin oprimir nada: la detenida vive en memoria. Si el problema sigue, se
   vuelve a detener y a avisar.
 - **En el central,** «la sucursal X no ha subido nada en N horas» es parte del latido (Healthchecks, paso 8) y del cuadre
@@ -650,26 +686,33 @@ Lo que hace la tienda con cada respuesta:
 
 | Respuesta | Lo que hace la tienda |
 |---|---|
-| Aceptado o repetido (`hasta`) | Borra sus marcas hasta `hasta`, si la época sigue siendo la del lote, y lo anota como confirmado. Si era la subida completa y `hasta` llega a su último cambio, queda su marca (`ConfirmadoAsync`) |
-| Hueco (`hasta`) | Si `hasta` no baja de lo confirmado, borra hasta ahí y sigue. Si baja, el central perdió algo que la tienda ya no tiene (se restauró el central): olvida la subida completa y sube todo con época nueva |
+| Aceptado o repetido (`hasta`, al menos el del lote) | Borra sus marcas hasta `hasta`, si la época sigue siendo la del lote, y lo anota como confirmado (en la base y en `central.confirmado`). Si era la subida completa y `hasta` llega a su último cambio, queda su marca (`ConfirmadoAsync`) |
+| Hueco (`hasta`) | El central tiene menos de lo que la tienda ya le confirmó (se restauró el central, o una época nueva que no empezó en 0): olvida la subida completa y sube todo con época nueva. El central no manda un hueco con `hasta` desde lo confirmado; si llegara, se toma como confirmado hasta ahí |
 | Cuarentena | No borra nada. Reintenta cada 15 minutos; la tarjeta dice que espera a que se actualice el central |
-| Rechazado | No borra nada. Se detiene y avisa; la tarjeta tiene «Reintentar», y al reiniciar el servicio se reintenta solo |
+| Rechazado | No borra nada. Se detiene y avisa; la tarjeta tiene «Reintentar», y al reiniciar el servicio se reintenta solo. Si es por una época ya apartada, sube todo con época nueva |
 | 401 o 403 | Se detiene y avisa: la llave ya no sirve; se enlaza otra vez |
-| 429 o 503 | Espera lo que diga `Retry-After` (hasta una hora) |
-| Sin red, tiempo agotado u otro error | Reintenta con pausas de 5 segundos a 5 minutos. Nunca se rinde ni avisa en la caja |
+| 429 o 503 | Espera lo que diga `Retry-After` (de 5 segundos a una hora; sin él, un minuto) |
+| Algo que no es del contrato | Un cuerpo que no se entiende («{}», vacío, HTML de otro servidor, JSON cortado), un aceptado sin `hasta` o con menos de lo mandado, un 5xx o una redirección: no borra nada ni lo cuenta como subida, y reintenta como sin red |
+| Sin red, tiempo agotado u otro error | Reintenta con pausas de 5 segundos a 5 minutos, que solo vuelven a 5 segundos con una subida aceptada. Nunca se rinde ni avisa en la caja (salvo el aviso de un día) |
 
 ### La tarjeta «Central»
 
 - **Sin enlazar:** la dirección, el código y «Enlazar».
 - **Enlazada:**
   - la dirección;
-  - el estado: al día, subiendo (faltan N), sin conexión desde tal hora, esperando a que se actualice el central, o detenida;
+  - el estado: al día, subiendo (faltan N), sin conexión desde tal hora (con su fecha si no es de hoy), esperando a que se
+    actualice el central, o detenida; recién enlazada, «Revisando…» hasta la primera vuelta;
   - detenida, en palabras del dueño y con qué hacer («hay que enlazarla otra vez», «avísale a quien lleva el sistema; lo de
     la tienda se guarda aquí y no se pierde»), nunca el error tal cual, que va al registro;
   - la última subida aceptada (se guarda en la base: sobrevive a un reinicio);
-  - «Reintentar» si está detenida, y «Desenlazar…», cuya confirmación dice que enlazar otra vez es subir todo.
+  - «Reintentar» si está detenida, y «Desenlazar…», cuya confirmación dice que enlazar otra vez es subir todo, con
+    `--reenlazar` y los 10 minutos.
 - La diferencia del último cuadre llega con el paso 6.
-- Toda con teclado; nada en la pantalla de venta.
+- Toda con teclado; nada en la pantalla de venta:
+  - Enter en la dirección pasa al código, Enter en el código enlaza (dejarlo oprimido no lo repite: el central acepta pocos
+    enlaces por minuto);
+  - Esc en la confirmación la cancela sin cerrar la Configuración (`data-esc` en ella y en sus botones);
+  - si algo falla, el foco se queda en lo que se oprimió y el error se queda hasta la siguiente acción.
 
 ### Migraciones que escriben datos
 
@@ -680,7 +723,8 @@ Resuelve el hallazgo de arriba, como se decidió.
 - **Al migrar con la bandeja encendida,** después de reponer los disparadores, `PrepararAsync` marca completas esas tablas,
   sin quitar las marcas pendientes (un borrado se queda). Con la bandeja apagada no hace falta: encenderla sube todo.
 - **Agregar una columna con su valor por omisión no cuenta:** la réplica corre la misma migración y queda igual.
-- **Hoy** las cinco migraciones después de la de la bandeja van vacías.
+- **Hoy** todas las migraciones después de la de la bandeja van vacías.
+- **Reponer los disparadores y marcar** lo de las migraciones va en una sola transacción.
 
 ### Lo que queda del #296
 
