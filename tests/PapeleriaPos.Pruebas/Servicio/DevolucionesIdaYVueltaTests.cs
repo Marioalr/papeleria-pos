@@ -779,13 +779,17 @@ public sealed class DevolucionesIdaYVueltaTests
         var dueno = await Leer<SesionDto>(await c.Http.PostAsJsonAsync("api/sesion", new SolicitudEntrada("dueno", "3333")));
 
         // Se iba a dejar por revisar (para anotarla a mano): ya estaba allá con su marca, y queda como enviada. Anotarla a
-        // mano la dejaría dos veces en eleventa.
-        await Leer<EstadoEnviosEleventaDto>(await c.Http.PostAsJsonAsync($"api/eleventa/envios/{envio}/revisar", new SolicitudRevision(dueno.UsuarioId, null)));
+        // mano la dejaría dos veces en eleventa. Una vuelta del puente que ya venía en camino se puede dar cuenta primero (ya
+        // no está pendiente): queda igual de enviada, solo que sin el aviso de que se iba a dejar por revisar.
+        var marcada = await c.Http.PostAsJsonAsync($"api/eleventa/envios/{envio}/revisar", new SolicitudRevision(dueno.UsuarioId, null));
+        if (!marcada.IsSuccessStatusCode)
+            Assert.Equal("Solo se deja por revisar lo que está pendiente.", await RechazoAsync(marcada));
 
         await using var db = servicio.Base();
         var revisado = await db.EnviosAEleventa.SingleAsync(x => x.Id == envio);
         Assert.Equal((EstadoEnvioEleventa.Enviada, (int?)enEleventa), (revisado.Estado, revisado.IdEleventa));
-        Assert.True(await db.Bitacora.AnyAsync(b => b.Accion == AccionControlada.ConfigurarTienda && b.Detalle.Contains("pero ya estaba en eleventa: quedó como enviado")));
+        if (marcada.IsSuccessStatusCode)
+            Assert.True(await db.Bitacora.AnyAsync(b => b.Accion == AccionControlada.ConfigurarTienda && b.Detalle.Contains("pero ya estaba en eleventa: quedó como enviado")));
         Assert.Equal(1, Convert.ToInt32(await e.ValorAsync("SELECT COUNT(*) FROM DEVOLUCIONES")));
     }
 
