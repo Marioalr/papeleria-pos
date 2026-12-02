@@ -357,7 +357,8 @@ Cada respuesta lleva el resultado, `hasta` y, si no se aceptó, el motivo en pal
 esa época después del lote; en «rechazado» es **siempre 0** (no dice nada de dónde va). Los motivos son textos fijos: lo
 que dijo el lector de gzip o de JSON (que puede traer pedazos del lote) va solo al registro del central. El rechazo por una
 época ya apartada lleva además `codigo` = `epoca-apartada` (paso 5, tercera revisión): la tienda actúa por el código y el
-motivo queda para personas; un rechazo sin código la detiene.
+motivo queda para personas; un rechazo sin código la detiene. Sin código, `codigo` no va en el JSON: las demás respuestas
+no cambian.
 
 Las que no son sobre el lote llevan solo el motivo:
 - **401** sin llave o con una que no es, también desde la misma máquina. Más de 20 en un minuto desde una misma dirección
