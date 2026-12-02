@@ -126,6 +126,8 @@ public sealed class BitacoraDeCopiasDelPeriodo(PosDbContext db)
                             join v in db.Ventas.AsNoTracking() on l.VentaId equals v.Id
                             where v.SucursalId == sucursal && v.Estado == EstadoVenta.Pagada && v.PagadaUtc >= desdeUtc && v.PagadaUtc < hastaUtc
                                   && l.VarianteId != null && !l.EsImpresiones && !l.EsCopias
+                                  // La de un servicio registrado (2026-12-02) son impresiones de F2, como antes en «Impresiones»: no son copias del panel.
+                                  && l.ServicioDeImpresiones == null
                             join va in db.Variantes.AsNoTracking() on l.VarianteId equals va.Id
                             join p in db.Productos.AsNoTracking() on va.ProductoId equals p.Id
                             where deCopias.Contains(va.Id) || porMonto.Contains(va.Id) || p.Tipo == TipoProducto.Servicio

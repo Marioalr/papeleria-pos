@@ -113,12 +113,32 @@ public sealed class ImpresionesEnLaVenta(DbContext db, IPosParaImpresiones pos)
     /// Lo de una de las dos líneas (2026-10-29): <paramref name="impresiones"/>, los trabajos impresos; <paramref name="copias"/>, las
     /// copias del panel (las del módulo y las de Control Print). Así, devolver la línea de copias no vuelve a ofrecer las impresiones.
     /// </summary>
-    public async Task LiberarAsync(Guid ventaId, bool impresiones, bool copias, CancellationToken ct = default)
+    public Task<List<TrabajoImpresion>> LiberarAsync(Guid ventaId, bool impresiones, bool copias, CancellationToken ct = default) =>
+        LiberarAsync(ventaId, impresiones, copias, [], [], ct);
+
+    /// <summary>
+    /// Como la de arriba, con los servicios registrados que van en su propia línea (2026-12-02): <paramref name="servicios"/>, las claves de los
+    /// servicios cuyos trabajos se liberan; <paramref name="conSuLinea"/>, las que en esa venta no iban en «Impresiones» (devolver «Impresiones»
+    /// no las libera). Regresa los trabajos del módulo que se liberaron (su papel regresa al inventario).
+    /// </summary>
+    public async Task<List<TrabajoImpresion>> LiberarAsync(Guid ventaId, bool impresiones, bool copias, IReadOnlyCollection<string> servicios,
+        IReadOnlyCollection<string> conSuLinea, CancellationToken ct = default)
     {
-        foreach (var trabajo in await Trabajos.Where(t => t.VentaId == ventaId).ToListAsync(ct))
+        var trabajos = await Trabajos.Where(t => t.VentaId == ventaId).ToListAsync(ct);
+        var ids = trabajos.Select(t => t.ServicioId).OfType<Guid>().Distinct().ToList();
+        var claves = ids.Count == 0 ? [] : await db.Set<ServicioDeImpresion>().AsNoTracking().Where(s => ids.Contains(s.Id))
+            .ToDictionaryAsync(s => s.Id, s => s.Clave, ct);
+        var liberados = new List<TrabajoImpresion>();
+        foreach (var trabajo in trabajos)
         {
-            if (trabajo.Tipo == TipoTrabajoImpresion.Copia ? copias : impresiones)
-                trabajo.Liberar();
+            var clave = trabajo.Tipo != TipoTrabajoImpresion.Copia && trabajo.ServicioId is { } id ? claves.GetValueOrDefault(id) : null;
+            var libera = trabajo.Tipo == TipoTrabajoImpresion.Copia ? copias
+                : clave is not null && conSuLinea.Contains(clave) ? servicios.Contains(clave)
+                : impresiones;
+            if (!libera)
+                continue;
+            trabajo.Liberar();
+            liberados.Add(trabajo);
         }
         var ahora = pos.Reloj.GetUtcNow().UtcDateTime;
         foreach (var cobrado in await CobradosDeControlPrint.Where(c => c.VentaId == ventaId && c.LiberadoUtc == null).ToListAsync(ct))
@@ -126,6 +146,7 @@ public sealed class ImpresionesEnLaVenta(DbContext db, IPosParaImpresiones pos)
             if (cobrado.EsCopia ? copias : impresiones)
                 cobrado.LiberadoUtc = ahora;
         }
+        return liberados;
     }
 
     // ── Control Print (solo se lee: 2026-10-25) ──────────────────────────────

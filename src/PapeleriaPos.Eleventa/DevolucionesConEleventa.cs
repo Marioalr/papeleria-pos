@@ -557,7 +557,8 @@ public static class DevolucionesConEleventa
                 return false;
             }
             // Una venta con la existencia en negativo puede traer su costo abajo de cero: la entrada no lo admite y va en cero.
-            entradas.Add((variante, cantidadBase, Math.Max(0, linea.CostoCentavos)));
+            // La de un servicio registrado, sin lo que costaban sus hojas (2026-12-02).
+            entradas.Add((variante, cantidadBase, Math.Max(0, CalculoDevolucion.CostoParaElInventario(vendida, linea))));
         }
         var inventario = new RegistroInventario(db);
         foreach (var (variante, cantidad, costo) in entradas)
@@ -565,8 +566,8 @@ public static class DevolucionesConEleventa
                 documentoTipo: nameof(Devolucion), documentoId: devolucion.Id), ct);
         // Las impresiones vuelven a estar por cobrar si se canceló o se devolvió completa su línea; una parte (eleventa sí la deja)
         // fue lo que se le regresó al cliente, que se quedó con ellas (2026-10-25).
-        if (CalculoDevolucion.ImpresionesQueLibera(venta, devolucion) is var (impresiones, copias) && (impresiones || copias))
-            await ImpresionesDelPos.EnLaVenta(db).LiberarAsync(venta.Id, impresiones, copias, ct);
+        if (CalculoDevolucion.ImpresionesQueLibera(venta, devolucion) is { Alguna: true } libera)
+            await ImpresionesDelPos.EnLaVenta(db).LiberarAsync(venta.Id, libera.Impresiones, libera.Copias, libera.Servicios, libera.ConSuLinea, ct);
         CalculoDevolucion.Aplicar(venta, devolucion);
         db.Devoluciones.Add(devolucion);
         registro.DevolucionId = devolucion.Id;

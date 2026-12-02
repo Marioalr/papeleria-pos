@@ -46,7 +46,7 @@ public static class ApiCobroDelCelular
             var todoEnEfectivo = venta.Efectivo(0);
             return new CotizacionDelCelularDto(Lineas(venta), venta.Lineas.Count, venta.NumeroDeArticulos, venta.TotalCentavos,
                 todoEnEfectivo.ACobrarCentavos, todoEnEfectivo.RedondeoCentavos, s.Cobros is { Count: > 0 } ? Pago(venta, s.Cobros) : null,
-                venta.Lineas.Where(l => l.EsImpresiones).Sum(l => l.ImporteCentavos));
+                venta.Lineas.Where(l => l.EsDeImpresiones).Sum(l => l.ImporteCentavos));
         }).ConCambiosDeImpresiones();
 
         api.MapPost("/cajas/{cajaId:guid}/cobrar", async (Guid cajaId, SolicitudCobroDelCelular s, HttpContext http, PosDbContext db,
@@ -247,7 +247,7 @@ public static class ApiCobroDelCelular
 
     private static List<RenglonCotizadoDto> Lineas(Venta venta) =>
         [.. venta.Lineas.Select(l => new RenglonCotizadoDto(l.VarianteId, l.PresentacionId, l.Descripcion, l.Cantidad.Milesimas, l.PrecioCentavos,
-            l.ImporteCentavos, l.AhorroMayoreoCentavos, l.AhorroPromocionCentavos, l.Promocion, l.VarianteId is null && !l.EsImpresiones, l.EsImpresiones))];
+            l.ImporteCentavos, l.AhorroMayoreoCentavos, l.AhorroPromocionCentavos, l.Promocion, l.VarianteId is null && !l.EsImpresiones, l.EsDeImpresiones))];
 
     private static async Task<CobroDelCelularDto> RespuestaAsync(PosDbContext db, Venta venta, OpcionesTicket opciones, bool yaCobrada,
         ImpresionDelCelularDto impresion)

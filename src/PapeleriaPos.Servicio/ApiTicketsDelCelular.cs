@@ -136,7 +136,8 @@ public static class ApiTicketsDelCelular
             await ApiCaja.FijarImpresionesAsync(db, catalogo, opcionesEleventa!, venta, de.SucursalId, modulo, cp);
             (delModulo, deControlPrint) = ([.. modulo.Select(t => t.Id)], [.. cp.Select(t => t.Id)]);
         }
-        var lineas = venta.Lineas.Where(l => !l.EsImpresiones).Select(l => l.VarianteId is null
+        // Las de impresiones y las de los servicios registrados (2026-12-02) no van: la caja las arma con los números de los trabajos.
+        var lineas = venta.Lineas.Where(l => !l.EsDeImpresiones).Select(l => l.VarianteId is null
             ? new LineaSolicitada(null, null, l.Cantidad.Milesimas, l.Descripcion, l.PrecioCentavos)
             : new LineaSolicitada(l.VarianteId, l.PresentacionId, l.Cantidad.Milesimas)).ToList();
         var ticket = new TicketRecibidoDto(s.Id, de.Nombre, reloj.GetUtcNow().UtcDateTime, lineas, [.. renglones.Productos.Values], venta.TotalCentavos,

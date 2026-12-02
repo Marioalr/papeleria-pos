@@ -310,7 +310,9 @@ public sealed class RegistroCaja(PosDbContext db)
                 var existencia = await inventario.ExistenciaAsync(venta.SucursalId, variante.Id, ct);
                 var salida = Kardex.Salida(venta.SucursalId, variante, TipoMovimiento.Venta, linea.CantidadBase, existencia,
                     ultimosCostos.GetValueOrDefault(variante.Id), ahora, documentoTipo: nameof(Venta), documentoId: venta.Id);
-                linea.CostoCentavos = -salida.CostoCentavos;
+                // La de un servicio registrado (2026-12-02) cuesta lo de su producto más lo que costaba imprimir sus hojas. El reporte de impresiones
+                // por período no lo cuenta dos veces: suma el costo de los trabajos, no el de las líneas; la venta y el corte, el de la línea.
+                linea.CostoCentavos = linea.CostoDeLasHojasCentavos - salida.CostoCentavos;
                 await inventario.AgregarAsync(salida, ct);
             }
 

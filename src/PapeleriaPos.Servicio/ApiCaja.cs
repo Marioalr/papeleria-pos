@@ -405,15 +405,34 @@ public static class ApiCaja
     /// en F2 y las de Control Print de su tipo «copias en el panel»), como las separa la tienda. En el piloto, como las cobra en eleventa:
     /// IMP y COP, con la cantidad = el monto entre su precio.
     /// </summary>
+    /// <para>
+    /// Los servicios registrados (CURP, RECIBO, ACTA; el dueño, 2026-12-02) salen de «Impresiones» y van en su propia línea, con su producto, si
+    /// está en el catálogo (y en el piloto, ligado a eleventa); si no, se quedan en «Impresiones», sin detener la venta
+    /// (<see cref="ServiciosConSuProducto"/>). Aquí se decide: lo que vio la caja es solo cómo se iba a ver, el total es el mismo.
+    /// </para>
     internal static async Task FijarImpresionesAsync(PosDbContext db, CatalogoEnMemoria catalogo, OpcionesEleventa opciones, Venta venta, Guid sucursalId,
         IReadOnlyList<TrabajoImpresion> impresiones, IReadOnlyList<TrabajoControlPrintParaCobrar> deControlPrint)
     {
+        var servicios = await ImpresionesDelPos.Servicios(db).DeAsync(impresiones);
+        var paraRepartir = impresiones.Select(t => new TrabajoParaRepartir(t.Id, t.Tipo == TipoTrabajoImpresion.Copia, t.PrecioCentavos, t.CostoCentavos,
+            t.ServicioId, t.ServicioId is { } id ? servicios.GetValueOrDefault(id)?.Clave : null)).ToList();
+        var productos = new Dictionary<string, ProductoDelServicio?>(StringComparer.OrdinalIgnoreCase);
+        foreach (var codigo in ServiciosConSuProducto.CodigosDe(paraRepartir))
+            productos[codigo] = await ProductosDeLosServicios.ProductoAsync(db, catalogo, opciones, sucursalId, codigo);
+        var reparto = ServiciosConSuProducto.Repartir(paraRepartir, c => productos.GetValueOrDefault(c));
+        var enImpresiones = reparto.EnImpresiones.ToHashSet();
+        impresiones = [.. impresiones.Where(t => enImpresiones.Contains(t.Id))];
+        venta.FijarServiciosDeImpresiones(reparto.Servicios);
         foreach (var copias in new[] { false, true })
         {
             var delModulo = impresiones.Where(t => (t.Tipo == TipoTrabajoImpresion.Copia) == copias).ToList();
             var deCp = deControlPrint.Where(t => t.EsCopia == copias).ToList();
             if (delModulo.Count + deCp.Count == 0)
+            {
+                // Todo lo de la línea se fue a los servicios: se quita, si estaba.
+                venta.FijarImpresiones(0, 0, copias: copias);
                 continue;
+            }
             var comoProducto = opciones.Escribir
                 ? await ImpresionesComoProductoAsync(db, catalogo, sucursalId, copias ? opciones.ProductoCopias : opciones.ProductoImpresiones)
                 : null;

@@ -106,6 +106,8 @@ builder.Services.AddSingleton<LlavesDeCajas>();
 builder.Services.AddDbContext<PosDbContext>((proveedor, o) => o.UseSqlite(cadena)
     .AddInterceptors(new AlGuardarEnLaBase(proveedor.GetRequiredService<VersionesDeLaCopia>())));
 builder.Services.AddSingleton<CatalogoEnMemoria>();
+// El producto de cada servicio registrado (2026-12-02), para que F2 diga si uno marcado se cobrará en «Impresiones».
+builder.Services.AddSingleton<PapeleriaPos.Impresiones.Servicio.IProductosDeLosServicios, ProductosDeLosServicios>();
 // Las fotos de los productos se preparan de una en una: leer una grande ocupa memoria por un momento (entrega 13, parte 2).
 builder.Services.AddSingleton<PreparacionDeFotos>();
 builder.Services.Configure<OpcionesTicket>(builder.Configuration.GetSection("Ticket"));

@@ -52,7 +52,8 @@ public sealed class ServicioSugeridoEnF2Tests(ServicioConVariasImpresoras servic
         // S en la tarjeta: el cuadro, con la CURP ya elegida (la sugerencia).
         await p.TeclaAsync(tarjeta, "s");
         Assert.Equal("curp", (await p.EsperarElementoAsync("imp-servicio-tipo")).Valor);
-        Assert.Contains("Se cobra en «Impresiones», como siempre", PantallaSinNavegador.Limpio(await p.TextoAsync()));
+        // La CURP tiene producto (CURP), pero en esta base no está: se cobrará en «Impresiones», y lo dice (2026-12-02).
+        Assert.Contains("CURP no está en el catálogo: se cobrará en Impresiones.", PantallaSinNavegador.Limpio(await p.TextoAsync()));
         // Sin lo cobrado no se guarda.
         await p.EscribirAsync("imp-servicio-cobrado", "");
         await p.TeclaAsync("imp-servicio-cobrado", "Enter");

@@ -689,7 +689,9 @@ public sealed record ReglaDto(AccionControlada Accion, Rol Rol, NivelPermiso Niv
 /// <c>CalculoDevolucion.ParteDe(..., DevueltoCentavos)</c>, como lo calcula el puente (2026-10-24). Vacío en las ventas de la caja
 /// (y en un servicio de antes): la regla de la caja con lo devuelto.
 /// </param>
-/// <param name="EsImpresiones">La línea de impresiones: se devuelve completa (2026-10-25) y sus trabajos vuelven a estar por cobrar.</param>
+/// <param name="EsImpresiones">
+/// La línea de impresiones o la de un servicio registrado (2026-12-02): se devuelve completa (2026-10-25) y sus trabajos vuelven a estar por cobrar.
+/// </param>
 public sealed record LineaDevolucionDto(
     Guid LineaId, string Descripcion, long CantidadMilesimas, long CantidadDevueltaMilesimas, long ImporteCentavos, bool LlevaInventario,
     long? DevueltoCentavos = null, bool EsImpresiones = false);

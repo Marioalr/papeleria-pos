@@ -288,4 +288,95 @@ public sealed class ImpresionesEnEleventaTests
             Math.Round(Convert.ToDouble(renglon["CANTIDAD"]), 3)));
         Assert.Empty(controlPrint.Escrituras);
     }
+    /// <summary>
+    /// Un recibo marcado como servicio y una impresión suelta (el dueño, 2026-12-02: «solo el recibo y los .6 de imp»): en eleventa, un renglón
+    /// RECIBO 1 por lo que se cobró (de menos, con su descuento) y otro IMP con lo demás. Nada por revisar; devolver el recibo regresa RECIBO.
+    /// </summary>
+    [FactConFirebird]
+    public async Task Un_recibo_marcado_llega_a_eleventa_como_RECIBO_y_lo_demas_como_IMP()
+    {
+        var (e, _) = await EleventaAsync();
+        await using var eleventa = e;
+        await e.ProductoAsync(11, "IMP", "Impresiones", depto: 5, costo: 2, precio: 10, existencia: 500, tipoVenta: 'D');
+        await e.ProductoAsync(13, "RECIBO", "Recibo de luz", depto: 5, costo: 0, precio: 25, existencia: 0);
+        await using var servicio = await ServicioDePrueba.CrearAsync([.. Ajustes(e.Servidor), ("Impresora:Vigilar", "false")]);
+        var pluma = await MapearAsync(servicio);
+        await ProductoImpAsync(servicio, idEleventa: 11);
+        await ServiciosConSuProductoApiTests.ProductoAsync(servicio, "Recibo de luz", "RECIBO", 2500, idEleventa: 13);
+        var c = await AbrirAsync(servicio, pluma);
+        var delRecibo = await ServiciosConSuProductoApiTests.ImprimirAsync(c, "recibo_cfe.pdf");
+        var suelta = await ServiciosConSuProductoApiTests.ImprimirAsync(c, "tarea.docx");
+        await ServiciosConSuProductoApiTests.MarcarAsync(c, "recibo-cfe", 2000, delRecibo.Id);
+
+        var ticket = await Leer<TicketDto>(await c.Http.PostAsJsonAsync("api/ventas", new SolicitudCobro(c.Datos.Id, c.Turno.Id, c.Sesion.UsuarioId,
+            [], [new CobroSolicitado(FormaPago.Efectivo, 10000)], VentaId: Guid.NewGuid(), Impresiones: [delRecibo.Id, suelta.Id])));
+        var envios = await MandarAsync(c);
+
+        Assert.Equal((0, 0), (envios.Pendientes, envios.PorRevisar));
+        int ticketEleventa;
+        await using (var db = servicio.Base())
+            ticketEleventa = (await db.EnviosAEleventa.SingleAsync(x => x.VentaId == ticket.VentaId)).TicketEleventa!.Value;
+        var renglones = (await e.FilasAsync(
+                "SELECT PRODUCTO_CODIGO, PRODUCTO_NOMBRE, CANTIDAD, TOTAL_ARTICULO, PORCENTAJE_DESCUENTO FROM VENTATICKETS_ARTICULOS WHERE TICKET_ID = @t ORDER BY ID",
+                ("t", ticketEleventa)))
+            .ToDictionary(r => ((string)r["PRODUCTO_CODIGO"]!).Trim());
+        Assert.Equal(["IMP", "RECIBO"], renglones.Keys.Order());
+        var recibo = renglones["RECIBO"];
+        Assert.Equal(("Recibo de luz", 1d, 20d, 20d), ((string)recibo["PRODUCTO_NOMBRE"]!, Math.Round(Convert.ToDouble(recibo["CANTIDAD"]), 3),
+            Math.Round(Convert.ToDouble(recibo["TOTAL_ARTICULO"]), 2), Math.Round(Convert.ToDouble(recibo["PORCENTAJE_DESCUENTO"]), 2)));
+        Assert.Equal(ticket.TotalCentavos / 100d,
+            Math.Round(Convert.ToDouble(await e.ValorAsync("SELECT TOTAL FROM VENTATICKETS WHERE ID = @t", ("t", ticketEleventa))), 2));
+
+        // Se devuelve el recibo: a eleventa como RECIBO, y solo su impresión vuelve a estar por cobrar.
+        await using (var db = servicio.Base())
+        {
+            var linea = await db.VentasLineas.SingleAsync(l => l.VentaId == ticket.VentaId && l.ServicioDeImpresiones != null);
+            await Leer<object>(await c.Http.PostAsJsonAsync($"api/ventas/{ticket.VentaId}/devoluciones",
+                new SolicitudDevolucion(c.Sesion.UsuarioId, c.Datos.Id, "No era", [new LineaDevolucionSolicitada(linea.Id, 1000)])));
+        }
+        envios = await MandarAsync(c);
+        Assert.Equal((0, 0), (envios.Pendientes, envios.PorRevisar));
+        var devuelto = (await e.FilasAsync("SELECT CODIGO_PRODUCTO, CANTIDAD_DEVUELTA FROM DEVOLUCIONES_ARTICULOS WHERE TICKET_ID = @t", ("t", ticketEleventa))).Single();
+        Assert.Equal(("RECIBO", 1d), (((string)devuelto["CODIGO_PRODUCTO"]!).Trim(), Math.Round(Convert.ToDouble(devuelto["CANTIDAD_DEVUELTA"]), 3)));
+        var porCobrar = (await c.Http.GetFromJsonAsync<List<ImpresionPorCobrarDto>>(
+            $"api/sucursales/{c.Datos.SucursalId}/impresiones/por-cobrar?usuarioId={c.Sesion.UsuarioId}"))!;
+        Assert.Equal([delRecibo.Id], porCobrar.Select(t => t.Id));
+    }
+
+    /// <summary>
+    /// Cobrado de más que su lista (2026-12-02): eleventa lo toma en su precio usado, sin quedar por revisar, y su corte cuadra con lo que entró.
+    /// </summary>
+    [FactConFirebird]
+    public async Task Un_recibo_cobrado_de_mas_entra_a_eleventa_con_su_precio_usado_y_el_corte_cuadra()
+    {
+        var (e, turno) = await EleventaAsync();
+        await using var eleventa = e;
+        await e.ProductoAsync(13, "RECIBO", "Recibo de luz", depto: 5, costo: 0, precio: 25, existencia: 0);
+        await using var servicio = await ServicioDePrueba.CrearAsync([.. Ajustes(e.Servidor), ("Impresora:Vigilar", "false")]);
+        var pluma = await MapearAsync(servicio);
+        await ServiciosConSuProductoApiTests.ProductoAsync(servicio, "Recibo de luz", "RECIBO", 2500, idEleventa: 13);
+        var c = await AbrirAsync(servicio, pluma);
+        var delRecibo = await ServiciosConSuProductoApiTests.ImprimirAsync(c, "recibo_cfe.pdf");
+        await ServiciosConSuProductoApiTests.MarcarAsync(c, "recibo-cfe", 3000, delRecibo.Id);
+        decimal acumuladoAntes;
+        acumuladoAntes = Convert.ToDecimal(await e.ValorAsync("SELECT ACUMULADO_VENTAS FROM TURNOS WHERE ID = @t", ("t", turno!.Value)));
+
+        var ticket = await Leer<TicketDto>(await c.Http.PostAsJsonAsync("api/ventas", new SolicitudCobro(c.Datos.Id, c.Turno.Id, c.Sesion.UsuarioId,
+            [], [new CobroSolicitado(FormaPago.Efectivo, 3000)], VentaId: Guid.NewGuid(), Impresiones: [delRecibo.Id])));
+        var envios = await MandarAsync(c);
+
+        Assert.Equal(3000, ticket.TotalCentavos);
+        Assert.Equal((0, 0), (envios.Pendientes, envios.PorRevisar));
+        int ticketEleventa;
+        await using (var db = servicio.Base())
+            ticketEleventa = (await db.EnviosAEleventa.SingleAsync(x => x.VentaId == ticket.VentaId)).TicketEleventa!.Value;
+        var renglon = (await e.FilasAsync("SELECT PRODUCTO_CODIGO, CANTIDAD, PRECIO_USADO, TOTAL_ARTICULO, PORCENTAJE_DESCUENTO FROM VENTATICKETS_ARTICULOS WHERE TICKET_ID = @t",
+            ("t", ticketEleventa))).Single();
+        Assert.Equal(("RECIBO", 1d, 30d, 30d, 0d), (((string)renglon["PRODUCTO_CODIGO"]!).Trim(), Math.Round(Convert.ToDouble(renglon["CANTIDAD"]), 3),
+            Math.Round(Convert.ToDouble(renglon["PRECIO_USADO"]), 2), Math.Round(Convert.ToDouble(renglon["TOTAL_ARTICULO"]), 2),
+            Math.Round(Convert.ToDouble(renglon["PORCENTAJE_DESCUENTO"]), 2)));
+        Assert.Equal(30d, Math.Round(Convert.ToDouble(await e.ValorAsync("SELECT TOTAL FROM VENTATICKETS WHERE ID = @t", ("t", ticketEleventa))), 2));
+        // El corte de eleventa: lo vendido sube justo lo que entró a la caja.
+        Assert.Equal(acumuladoAntes + 30m, Convert.ToDecimal(await e.ValorAsync("SELECT ACUMULADO_VENTAS FROM TURNOS WHERE ID = @t", ("t", turno.Value))));
+    }
 }

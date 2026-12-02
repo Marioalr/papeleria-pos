@@ -114,8 +114,9 @@ public class Venta
     public VentaLinea AgregarProducto(ProductoEnVenta producto, Presentacion presentacion, Cantidad cantidad, IReadOnlyList<Precio> precios)
     {
         RequerirEditable();
-        // La línea de impresiones puede ir como ese mismo producto (IMP, en el piloto): esa no se toca, es aparte.
-        var existente = Lineas.FirstOrDefault(l => l.VarianteId == producto.VarianteId && l.PresentacionId == presentacion.Id && !l.EsImpresiones);
+        // La línea de impresiones puede ir como ese mismo producto (IMP, en el piloto): esa no se toca, es aparte. Igual la de un servicio
+        // registrado (RECIBO, 2026-12-02): vale lo que se cobró, y lo que se agrega a mano va en su propia línea.
+        var existente = Lineas.FirstOrDefault(l => l.VarianteId == producto.VarianteId && l.PresentacionId == presentacion.Id && !l.EsDeImpresiones);
         if (existente is not null)
         {
             CambiarCantidad(existente, existente.Cantidad + cantidad, presentacion, precios);
@@ -149,6 +150,8 @@ public class Venta
     public void CambiarCantidad(VentaLinea linea, Cantidad cantidad, Presentacion presentacion, IReadOnlyList<Precio> precios)
     {
         RequerirEditable();
+        if (linea.ServicioDeImpresiones is not null)
+            throw new InvalidOperationException(ServicioSeEligeEnF2);
         if (!cantidad.EsPositiva)
             throw new ArgumentException("La cantidad debe ser positiva.");
         var cantidadBase = cantidad.Por(presentacion.Factor);
@@ -248,7 +251,7 @@ public class Venta
     public void FijarPromocionCobrada(VentaLinea linea, long precioCentavos, Guid promocionId, string promocion, long ahorroCentavos)
     {
         RequerirEditable();
-        if (linea.VarianteId is null || linea.EsImpresiones)
+        if (linea.VarianteId is null || linea.EsDeImpresiones)
             throw new InvalidOperationException("Solo un producto del catálogo lleva promoción.");
         var importe = linea.Cantidad.Importe(precioCentavos);
         if (precioCentavos <= 0 || ahorroCentavos <= 0 || ahorroCentavos >= importe)
@@ -284,7 +287,8 @@ public class Venta
     {
         RequerirEditable();
         MayoreoDeCliente = mayoreo;
-        foreach (var linea in Lineas.Where(l => l.VarianteId is not null && !l.EsImpresiones).ToList())
+        // La línea de un servicio registrado vale lo que se cobró (2026-12-02): ni mayoreo ni promoción.
+        foreach (var linea in Lineas.Where(l => l.VarianteId is not null && !l.EsDeImpresiones).ToList())
         {
             if (catalogo(linea) is { } c)
                 CambiarCantidad(linea, linea.Cantidad, c.Presentacion, c.Precios);
@@ -325,7 +329,7 @@ public class Venta
     public void DescontarLinea(VentaLinea linea, int? centesimas, long? montoCentavos, string? motivo)
     {
         RequerirEditable();
-        if (linea.EsImpresiones)
+        if (linea.EsDeImpresiones)
             throw new InvalidOperationException("Las impresiones no llevan descuento: su precio especial va aparte.");
         if ((centesimas is null) == (montoCentavos is null))
             throw new ArgumentException("El descuento va en porcentaje o en monto.");
@@ -358,7 +362,7 @@ public class Venta
     public void DescontarTicket(int? centesimas, long? montoCentavos, string? motivo)
     {
         RequerirEditable();
-        var lineas = Lineas.Where(l => !l.EsImpresiones).ToList();
+        var lineas = Lineas.Where(l => !l.EsDeImpresiones).ToList();
         if (lineas.Count == 0)
             throw new InvalidOperationException("No hay artículos a los que hacer descuento.");
         if (centesimas is not null)
@@ -447,6 +451,8 @@ public class Venta
             throw new ArgumentException("El precio debe ser mayor a cero.");
         if (linea.VarianteId is null)
             throw new InvalidOperationException("El artículo común ya lleva el precio que se escribió: bórralo y agrégalo de nuevo.");
+        if (linea.ServicioDeImpresiones is not null)
+            throw new InvalidOperationException(ServicioSeEligeEnF2);
         linea.PrecioOriginalCentavos ??= linea.PrecioCentavos;
         linea.PrecioCentavos = precioCentavos;
         linea.AutorizacionPrecioId = autorizacionId;
@@ -475,7 +481,7 @@ public class Venta
         RequerirEditable();
         if (linea.VarianteId is null)
             throw new InvalidOperationException(ComunNoSube);
-        if (linea.EsImpresiones)
+        if (linea.EsDeImpresiones)
             throw new InvalidOperationException("Las impresiones llevan su precio aparte: no se suben aquí.");
         if (importeCentavos <= linea.ImporteSinDescuentoCentavos)
             throw new ArgumentException($"Para subir el precio de «{linea.Descripcion}», el precio final tiene que pasar de {linea.ImporteSinDescuentoCentavos / 100m:C2}.");
@@ -552,6 +558,69 @@ public class Venta
         Lineas.Insert(lugar >= 0 ? lugar : Lineas.Count, linea);
         Recalcular();
         return linea;
+    }
+
+    /// <summary>Lo que dice el ticket si se quiere cambiar la cantidad o el precio de la línea de un servicio registrado.</summary>
+    public const string ServicioSeEligeEnF2 = "El servicio vale lo que se cobró al marcarlo: se cambia en F2.";
+
+    /// <summary>
+    /// Los servicios registrados del ticket (el dueño, 2026-12-02; docs/propuestas/servicios-en-las-impresiones.md): cada uno con su producto
+    /// (CURP, RECIBO, ACTA), en su propia línea, como se cobraban en eleventa. Se arman como la de impresiones, cada vez que cambian los trabajos:
+    /// la de un servicio que ya estaba se queda en su lugar, la que ya no viene se quita y la nueva entra al final.
+    /// <para>
+    /// La línea vale lo que se cobró: cantidad = cuántos servicios, precio = el de lista y el importe = la suma de lo cobrado, más o menos que la
+    /// lista, sin descuento (no pide autorización ni sale en los descuentos del cajero) y sin mayoreo, promoción ni descuento del cliente. Su
+    /// costo empieza con lo que costaba imprimir sus hojas (<see cref="VentaLinea.CostoDeLasHojasCentavos"/>); al cobrar se le suma el del
+    /// kardex si su producto lleva inventario.
+    /// </para>
+    /// </summary>
+    public IReadOnlyList<VentaLinea> FijarServiciosDeImpresiones(IReadOnlyList<ServicioEnLaVenta> servicios)
+    {
+        RequerirEditable();
+        var nuevas = new Dictionary<string, VentaLinea>(StringComparer.Ordinal);
+        foreach (var s in servicios.Where(s => s.Cantidad > 0 && s.ImporteCentavos > 0))
+        {
+            if (nuevas.ContainsKey(s.Clave))
+                throw new ArgumentException($"El servicio «{s.Clave}» va en una sola línea.");
+            var cantidad = Cantidad.Piezas(s.Cantidad);
+            nuevas[s.Clave] = new VentaLinea
+            {
+                VentaId = Id,
+                VarianteId = s.Producto.VarianteId,
+                PresentacionId = s.Producto.PresentacionId,
+                Descripcion = s.Descripcion.Trim(),
+                Impuesto = s.Producto.Impuesto,
+                Unidad = s.Producto.Unidad,
+                LlevaInventario = s.LlevaInventario,
+                Cantidad = cantidad,
+                CantidadBase = cantidad,
+                PrecioCentavos = s.Producto.PrecioUnitarioCentavos,
+                ImporteCentavos = s.ImporteCentavos,
+                CostoCentavos = s.CostoCentavos,
+                CostoDeLasHojasCentavos = s.CostoCentavos,
+                ServicioDeImpresiones = s.Clave,
+            };
+        }
+        var fijadas = new List<VentaLinea>();
+        for (var i = Lineas.Count - 1; i >= 0; i--)
+        {
+            if (Lineas[i].ServicioDeImpresiones is not { } clave)
+                continue;
+            if (nuevas.Remove(clave, out var nueva))
+                fijadas.Add(Lineas[i] = nueva);
+            else
+                Lineas.RemoveAt(i);
+        }
+        foreach (var s in servicios)
+        {
+            if (nuevas.Remove(s.Clave, out var nueva))
+            {
+                Lineas.Add(nueva);
+                fijadas.Add(nueva);
+            }
+        }
+        Recalcular();
+        return fijadas;
     }
 
     /// <summary>Ctrl+P: artículo común, con descripción y precio a mano. No descuenta inventario.</summary>
@@ -648,7 +717,8 @@ public class Venta
         var exacto = Math.Max(0, TotalCentavos - sinEfectivoCentavos);
         if (!redondear || exacto == 0)
             return new EfectivoACobrar(exacto, exacto);
-        var mercancia = Math.Min(exacto, Lineas.Where(l => !l.EsImpresiones).Sum(l => l.ImporteCentavos));
+        // La línea de un servicio registrado tampoco (2026-12-02, decidido sin el dueño, por revisar): se cobra como «Impresiones».
+        var mercancia = Math.Min(exacto, Lineas.Where(l => !l.EsDeImpresiones).Sum(l => l.ImporteCentavos));
         var aCobrar = exacto - mercancia + Redondeo.AlPeso(mercancia);
         return new EfectivoACobrar(exacto, aCobrar == 0 ? 100 : aCobrar);
     }
@@ -706,6 +776,19 @@ public class Venta
 public sealed record ImpresionesComoProducto(Guid VarianteId, Guid? PresentacionId, UnidadBase Unidad, long PrecioUnitarioCentavos,
     Impuesto Impuesto = Impuesto.Iva16);
 
+/// <summary>
+/// Los servicios registrados de una clave en el ticket (2026-12-02): una línea con su producto (<see cref="Venta.FijarServiciosDeImpresiones"/>).
+/// </summary>
+/// <param name="Clave">La del servicio reconocido («recibo-cfe»).</param>
+/// <param name="Descripcion">El nombre del producto («Recibo de luz»).</param>
+/// <param name="Producto">El producto, con su precio de lista de una pieza.</param>
+/// <param name="LlevaInventario">El del producto: la línea sale del inventario como cualquier venta de él.</param>
+/// <param name="Cantidad">Cuántos servicios (dos CURP, 2).</param>
+/// <param name="ImporteCentavos">Lo que se cobró por ellos (la suma de lo que llevan sus trabajos).</param>
+/// <param name="CostoCentavos">Lo que costaba imprimir sus hojas (la suma del costo de sus trabajos).</param>
+public sealed record ServicioEnLaVenta(string Clave, string Descripcion, ImpresionesComoProducto Producto, bool LlevaInventario, int Cantidad,
+    long ImporteCentavos, long CostoCentavos);
+
 public class VentaLinea
 {
     public Guid Id { get; set; } = Ids.Nuevo();
@@ -758,6 +841,24 @@ public class VentaLinea
     /// piloto, a eleventa como COP (las impresiones, como IMP), como las separa la tienda.
     /// </summary>
     public bool EsCopias { get; set; }
+
+    /// <summary>
+    /// La línea de unos servicios registrados (el dueño, 2026-12-02): la clave de su servicio reconocido («recibo-cfe»). Va con su producto
+    /// (RECIBO), como se cobraban en eleventa, y no en «Impresiones»; vacía en las demás (<see cref="Venta.FijarServiciosDeImpresiones"/>).
+    /// </summary>
+    public string? ServicioDeImpresiones { get; set; }
+
+    /// <summary>
+    /// De <see cref="CostoCentavos"/>, lo que costaba imprimir las hojas de la línea de un servicio registrado (2026-12-02); el resto es el del
+    /// kardex de su producto. Así su devolución regresa al inventario solo lo del producto. Cero en las demás.
+    /// </summary>
+    public long CostoDeLasHojasCentavos { get; set; }
+
+    /// <summary>
+    /// La de impresiones o la de un servicio registrado: se arman desde los trabajos (F2), no cambian de cantidad ni de precio, no llevan
+    /// descuento ni mayoreo, el efectivo no las redondea y se devuelven completas.
+    /// </summary>
+    public bool EsDeImpresiones => EsImpresiones || ServicioDeImpresiones is not null;
 
     /// <summary>Lo que se descontó del importe (ya restado de <see cref="ImporteCentavos"/>).</summary>
     public long DescuentoCentavos { get; set; }

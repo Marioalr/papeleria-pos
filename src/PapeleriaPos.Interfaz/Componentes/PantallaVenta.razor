@@ -4256,7 +4256,7 @@
                 return signo is null && !enPesos
                     ? $"{cuanto} → Enter busca el código {numero} · Alt+1 a Alt+6, un rápido · * y escanea: {numero} de eso"
                     : "Elige un renglón (↑ ↓) para cambiar su cantidad, o escribe qué: «*» y el código o el nombre.";
-            if (renglon.EsImpresiones)
+            if (renglon.EsDeImpresiones)
                 return $"{cuanto} → Enter busca el código {numero} · Alt+1 a Alt+6, un rápido · las impresiones se eligen con F2";
             if (renglon.VarianteId is null)
                 return $"{cuanto} → Enter busca el código {numero} · Alt+1 a Alt+6, un rápido · el artículo común no cambia de cantidad";
@@ -5357,7 +5357,7 @@
         try
         {
             var presentacion = producto.PresentacionModelo(presentacionId);
-            var yaEstaba = Actual.Venta.Lineas.FirstOrDefault(l => l.VarianteId == producto.VarianteId && l.PresentacionId == presentacion.Id && !l.EsImpresiones);
+            var yaEstaba = Actual.Venta.Lineas.FirstOrDefault(l => l.VarianteId == producto.VarianteId && l.PresentacionId == presentacion.Id && !l.EsDeImpresiones);
             var (cantidadAntes, importeAntes) = yaEstaba is null ? (Cantidad.Cero, 0L) : (yaEstaba.Cantidad, yaEstaba.ImporteCentavos);
             var linea = Actual.Venta.AgregarProducto(producto.ParaVenta(), presentacion, cantidad, producto.PreciosModelo());
             if (pesos is { } importe)
@@ -5436,9 +5436,11 @@
     {
         var producto = linea.VarianteId is { } v ? Actual.Productos.GetValueOrDefault(v) : null;
         return new FilaTicket.Datos(
-            ConPasos: producto is not null && !linea.EsImpresiones,
+            ConPasos: producto is not null && !linea.EsDeImpresiones,
             Cantidad: linea.Cantidad.EnUnidades,
-            Nombre: linea.EsImpresiones ? ImpresionesDelTicket.Renglon(linea, Actual.Impresiones, Actual.ImpresionesControlPrint) : Descripcion(linea, producto),
+            // La de un servicio registrado (2026-12-02) dice el nombre de su producto («Recibo de luz»), como la vendió.
+            Nombre: linea.EsImpresiones ? ImpresionesDelTicket.Renglon(linea, Actual.Impresiones, Actual.ImpresionesControlPrint, ConSuLinea(Actual.Venta))
+                : linea.ServicioDeImpresiones is not null ? linea.Descripcion : Descripcion(linea, producto),
             Codigo: producto?.Codigo,
             Mayoreo: linea.TieneMayoreo ? $"{MayoreoTexto(linea, producto)} · ahorra {Formato.Dinero(linea.AhorroMayoreoCentavos)}" : null,
             Promocion: linea.TienePromocion ? $"{linea.Promocion} · ahorra {Formato.Dinero(linea.AhorroPromocionCentavos)}" : null,
@@ -5452,14 +5454,14 @@
             PrecioCentavos: linea.PrecioCentavos,
             ImporteCentavos: linea.ImporteCentavos,
             // Con el mouse en su nombre, un rato, la foto en grande junto al renglón (caja.js; 2026-11-26).
-            Foto: producto is not null && !linea.EsImpresiones ? Cliente.Fotos.Direccion(producto.VarianteId) : null);
+            Foto: producto is not null && !linea.EsDeImpresiones ? Cliente.Fotos.Direccion(producto.VarianteId) : null);
     }
 
     /// <summary>Las acciones del renglón elegido, según lo que puede quien entró: lo que no puede no sale.</summary>
     private FilaTicket.AccionesDeFila AccionesDe(VentaLinea linea)
     {
         var producto = linea.VarianteId is { } v ? Actual.Productos.GetValueOrDefault(v) : null;
-        var deProducto = producto is not null && !linea.EsImpresiones;
+        var deProducto = producto is not null && !linea.EsDeImpresiones;
         return new FilaTicket.AccionesDeFila(
             // «Precio y descuento», un solo botón con su ventana (2026-11-22).
             Precio: null,
@@ -5521,10 +5523,18 @@
         var linea = Actual.Venta.Lineas[_seleccion];
         // Queda elegida la que se ve en su lugar (la de abajo, o la de arriba si era la última): con un orden puesto, en la pantalla.
         var lugar = EnLaVista(LineasALaVista());
-        if (linea.EsImpresiones)
+        if (linea.ServicioDeImpresiones is { } clave)
         {
-            // Solo lo de esa línea: las impresiones o las copias del panel (2026-10-29).
-            Actual.Impresiones.RemoveAll(i => (i.Tipo == TipoTrabajoImpresion.Copia) == linea.EsCopias);
+            // La de un servicio registrado (2026-12-02): se quitan del ticket sus trabajos y se vuelve a armar.
+            Actual.Impresiones.RemoveAll(i => i.Tipo != TipoTrabajoImpresion.Copia && i.Servicio?.Clave == clave);
+            FijarImpresiones(Actual);
+        }
+        else if (linea.EsImpresiones)
+        {
+            // Solo lo de esa línea: las impresiones o las copias del panel (2026-10-29). Sin los de un servicio que va en su propia línea.
+            var conSuLinea = ConSuLinea(Actual.Venta);
+            Actual.Impresiones.RemoveAll(i => (i.Tipo == TipoTrabajoImpresion.Copia) == linea.EsCopias
+                && (linea.EsCopias || i.Servicio?.Clave is not { } suya || !conSuLinea.Contains(suya)));
             Actual.ImpresionesControlPrint.RemoveAll(t => t.CopiasEnImpresora == linea.EsCopias);
             Actual.Venta.FijarImpresiones(0, 0, copias: linea.EsCopias);
         }
@@ -5634,7 +5644,7 @@
     /// </summary>
     private async Task MayoreoAsync()
     {
-        if (LineaSeleccionada is not { VarianteId: { } varianteId, EsImpresiones: false } linea || !Actual.Productos.ContainsKey(varianteId))
+        if (LineaSeleccionada is not { VarianteId: { } varianteId, EsDeImpresiones: false } linea || !Actual.Productos.ContainsKey(varianteId))
         {
             Avisar("Selecciona un producto (flechas) para ver su mayoreo.");
             return;
@@ -5687,7 +5697,7 @@
         }
         var linea = Actual.Venta.Lineas[_seleccion];
         // Las impresiones (F2) y el artículo común no cambian así: con «99--» se quitaban sus trabajos (revisión del PR #254).
-        if (linea.EsImpresiones || linea.VarianteId is not { } varianteId || !Actual.Productos.TryGetValue(varianteId, out var producto))
+        if (linea.EsDeImpresiones || linea.VarianteId is not { } varianteId || !Actual.Productos.TryGetValue(varianteId, out var producto))
         {
             // Los mismos avisos que al cambiar la cantidad.
             await FijarCantidadSeleccion(linea.Cantidad);
@@ -5756,7 +5766,7 @@
             return false;
         }
         var linea = Actual.Venta.Lineas[_seleccion];
-        if (linea.EsImpresiones)
+        if (linea.EsDeImpresiones)
         {
             Avisar("Las impresiones se eligen con F2.");
             return false;
@@ -5947,7 +5957,7 @@
                     FiadoSinConfirmar = guardado.FiadoSinConfirmar, MandadoPor = guardado.MandadoPor,
                     Nombre = TicketsEnEspera.NombreRecortado(guardado.Nombre),
                 };
-                var sinEste = TicketsEnEspera.Rearmar(guardado, ticket.Venta);
+                var sinEste = TicketsEnEspera.Rearmar(guardado, ticket.Venta, ProductoDeUnServicio);
                 perdidas += sinEste;
                 // Lo guardado se escribe encima enseguida: lo que no se armó se aparta, como lo que no se lee.
                 sinArmar |= sinEste > 0;
@@ -6032,7 +6042,7 @@
             ticket.ImpresionesControlPrint.AddRange(guardado.ImpresionesControlPrint ?? []);
             try
             {
-                perdidas += TicketsEnEspera.Rearmar(guardado, ticket.Venta);
+                perdidas += TicketsEnEspera.Rearmar(guardado, ticket.Venta, ProductoDeUnServicio);
             }
             catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
             {
@@ -6260,7 +6270,7 @@
         // Las promociones con que cobra la caja principal (fase 3), con su día: el ticket se pone al día con ellas.
         var avisoDeLaFecha = Cliente.PromocionesAlDia(precios);
         // Lo que no cambió ya lo revisó el servicio hasta su versión: sus líneas tienen los precios de ahora.
-        foreach (var linea in venta.Lineas.Where(l => l.VarianteId is { } v && !l.EsImpresiones && !cambiados.Contains(v)))
+        foreach (var linea in venta.Lineas.Where(l => l.VarianteId is { } v && !l.EsDeImpresiones && !cambiados.Contains(v)))
         {
             if (ticket.VersionDe(linea) is not { } version || version < precios.VersionCatalogo)
                 ticket.Versiones[linea] = precios.VersionCatalogo;
@@ -6273,7 +6283,7 @@
         foreach (var producto in precios.Productos)
         {
             Cliente.PreciosAlDia(producto);
-            var lineas = venta.Lineas.Where(l => l.VarianteId == producto.VarianteId && !l.EsImpresiones).ToList();
+            var lineas = venta.Lineas.Where(l => l.VarianteId == producto.VarianteId && !l.EsDeImpresiones).ToList();
             foreach (var linea in lineas)
                 ticket.Versiones.TryAdd(linea, ticket.VersionDe(linea));
             ticket.Productos[producto.VarianteId] = producto;
@@ -6586,9 +6596,23 @@
         if (elegidas.DelModulo.Count > 0 || elegidas.DeControlPrint.Count > 0)
             Empezado(Actual);
         // El costo no viaja a la caja: el servicio pone el de cada trabajo al cobrar.
-        var linea = ImpresionesDelTicket.Fijar(Actual.Venta, Actual.Impresiones, Actual.ImpresionesControlPrint);
+        var linea = FijarImpresiones(Actual);
         _seleccion = linea is null ? Math.Min(_seleccion, Actual.Venta.Lineas.Count - 1) : Actual.Venta.Lineas.IndexOf(linea);
     }
+
+    /// <summary>
+    /// Las líneas de las impresiones del ticket: «Impresiones», «Copias» y la de cada servicio registrado con su producto de la copia del catálogo
+    /// (2026-12-02). Es como se verá: el servicio decide al cobrar (con el mismo total).
+    /// </summary>
+    private VentaLinea? FijarImpresiones(TicketAbierto ticket) =>
+        ImpresionesDelTicket.Fijar(ticket.Venta, ticket.Impresiones, ticket.ImpresionesControlPrint, ProductoDeUnServicio);
+
+    /// <summary>El producto de un servicio registrado (RECIBO) en la copia del catálogo de la caja, con su precio de lista; vacío si no está.</summary>
+    private ProductoDelServicio? ProductoDeUnServicio(string codigo) =>
+        ImpresionesDelTicket.ProductoDelServicio(Cliente.Foto?.PorCodigo(codigo), Caja.SucursalId);
+
+    /// <summary>Las claves de los servicios que en este ticket van en su propia línea (no en «Impresiones»).</summary>
+    private static HashSet<string> ConSuLinea(Venta venta) => [.. venta.Lineas.Select(l => l.ServicioDeImpresiones).OfType<string>()];
 
     /// <summary>
     /// El cobro no se hizo porque algo de Control Print cambió al revisarlo (2026-10-25): lo que ya no se cobra sale del ticket y lo
@@ -6603,7 +6627,7 @@
             if (indice >= 0)
                 ticket.ImpresionesControlPrint[indice] = ticket.ImpresionesControlPrint[indice] with { PrecioCentavos = precio.PrecioCentavos };
         }
-        ImpresionesDelTicket.Fijar(ticket.Venta, ticket.Impresiones, ticket.ImpresionesControlPrint);
+        FijarImpresiones(ticket);
         _seleccion = Math.Min(_seleccion, ticket.Venta.Lineas.Count - 1);
         _avisoDelCobro = cambio.Mensaje;
         _enfocar = ticket.Venta.Lineas.Count == 0 ? null : EnEfectivo.ACobrarCentavos > 0 ? "#pago-nuevo" : "#cobrar-nuevo";
@@ -6627,8 +6651,11 @@
     /// </summary>
     private async Task CtrlEAsync()
     {
-        if (LineaSeleccionada is { EsImpresiones: true } linea
-            && Actual.Impresiones.FirstOrDefault(i => (i.Tipo == TipoTrabajoImpresion.Copia) == linea.EsCopias) is { } primera)
+        // En la de un servicio registrado (2026-12-02), F2 con el cursor en su primer trabajo.
+        if (LineaSeleccionada is { EsDeImpresiones: true } linea
+            && Actual.Impresiones.FirstOrDefault(i => linea.ServicioDeImpresiones is { } clave
+                ? i.Tipo != TipoTrabajoImpresion.Copia && i.Servicio?.Clave == clave
+                : (i.Tipo == TipoTrabajoImpresion.Copia) == linea.EsCopias) is { } primera)
         {
             // Después de abrir: abrir deja lo de la ventana de antes (y con eso, este aviso).
             await Abrir(Ventanas.Impresiones);
@@ -6826,7 +6853,7 @@
 
     private static void DescuentoDelCliente(TicketAbierto ticket, VentaLinea linea)
     {
-        if (ticket.Cliente is { DescuentoCentesimas: > 0 } cliente && !linea.EsImpresiones && linea.DescuentoCentesimas != cliente.DescuentoCentesimas
+        if (ticket.Cliente is { DescuentoCentesimas: > 0 } cliente && !linea.EsDeImpresiones && linea.DescuentoCentesimas != cliente.DescuentoCentesimas
             // Uno a mano en ese renglón se queda (docs/caja-y-control.md): volver a escanearlo no lo reemplaza por el del cliente.
             && (linea.MotivoDescuento is null || linea.DescuentoDeCliente))
             ticket.Venta.DescontarLinea(linea, cliente.DescuentoCentesimas, null, cliente.MotivoDescuento());
@@ -6897,9 +6924,10 @@
         DeDondeLaFoto.Busqueda when _resultados is not null && Seleccionado() is { } resultado =>
             (resultado.Descripcion, Cliente.Fotos.Direccion(resultado.VarianteId)),
         DeDondeLaFoto.Ticket when LineaSeleccionada is { } linea =>
-            linea is { VarianteId: { } varianteId, EsImpresiones: false } && Actual.Productos.GetValueOrDefault(varianteId) is { } producto
+            linea is { VarianteId: { } varianteId, EsDeImpresiones: false } && Actual.Productos.GetValueOrDefault(varianteId) is { } producto
                 ? (Descripcion(linea, producto), Cliente.Fotos.Direccion(varianteId))
-                : (linea.EsImpresiones ? ImpresionesDelTicket.Renglon(linea, Actual.Impresiones, Actual.ImpresionesControlPrint) : linea.Descripcion, null),
+                : (linea.EsImpresiones ? ImpresionesDelTicket.Renglon(linea, Actual.Impresiones, Actual.ImpresionesControlPrint, ConSuLinea(Actual.Venta))
+                    : linea.Descripcion, null),
         _ => null,
     };
 

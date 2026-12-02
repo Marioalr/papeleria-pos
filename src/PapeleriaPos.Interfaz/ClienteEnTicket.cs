@@ -27,7 +27,7 @@ public static class ClienteEnTicket
         venta.ClienteId = nuevo?.Id;
         if (nuevo is null)
             return;
-        if (nuevo.DescuentoCentesimas > 0 && venta.Lineas.Any(l => !l.EsImpresiones))
+        if (nuevo.DescuentoCentesimas > 0 && venta.Lineas.Any(l => !l.EsDeImpresiones))
             venta.DescontarTicket(nuevo.DescuentoCentesimas, null, nuevo.MotivoDescuento());
         // Lo que queda con descuento es el del cliente, ya aprobado; un descuento a mano se volvería a pedir.
         if (venta.DescuentoARevisar(nuevo.DescuentoCentesimas > 0 ? nuevo.DescuentoCentesimas : null) == 0)
@@ -39,7 +39,7 @@ public static class ClienteEnTicket
     {
         if (cliente is not { DescuentoCentesimas: > 0 })
             return;
-        foreach (var linea in venta.Lineas.Where(l => !l.EsImpresiones && !l.TieneDescuento).ToList())
+        foreach (var linea in venta.Lineas.Where(l => !l.EsDeImpresiones && !l.TieneDescuento).ToList())
             venta.DescontarLinea(linea, cliente.DescuentoCentesimas, null, cliente.MotivoDescuento());
     }
 }

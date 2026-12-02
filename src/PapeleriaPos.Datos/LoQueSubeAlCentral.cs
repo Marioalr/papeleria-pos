@@ -278,9 +278,10 @@ public static class LoQueSubeAlCentral
         [typeof(VentaHistoricaLinea)] = ["Id", "Cantidad", "CostoCentavos", "EsArticuloComun", "ImporteCentavos", "PrecioCentavos",
             "VarianteId", "VentaHistoricaId"],
         [typeof(VentaLinea)] = ["Id", "AhorroMayoreoCentavos", "AhorroPromocionCentavos", "AutorizacionPrecioId", "Cantidad",
-            "CantidadBase", "CantidadDevuelta", "CostoCentavos", "Descripcion", "DescuentoCentavos", "DescuentoCentesimas", "EsCopias",
+            "CantidadBase", "CantidadDevuelta", "CostoCentavos", "CostoDeLasHojasCentavos", "Descripcion", "DescuentoCentavos", "DescuentoCentesimas", "EsCopias",
             "EsImpresiones", "ImporteCentavos", "Impuesto", "IvaCentavos", "LlevaInventario", "MayoreoDesde", "MotivoDescuento",
-            "PrecioCentavos", "PrecioOriginalCentavos", "PresentacionId", "Promocion", "PromocionId", "Unidad", "VarianteId", "VentaId"],
+            "PrecioCentavos", "PrecioOriginalCentavos", "PresentacionId", "Promocion", "PromocionId", "ServicioDeImpresiones", "Unidad", "VarianteId",
+            "VentaId"],
     };
 
     /// <summary>Las entidades que suben.</summary>

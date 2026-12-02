@@ -46,7 +46,10 @@ public sealed record SolicitudCobroDelCelular(
 
 /// <summary>Un renglón del ticket como lo cobra el servicio: con su precio, su importe y su promoción o su mayoreo.</summary>
 /// <param name="ArticuloComun">Sin variante: descripción y precio a mano, sin inventario.</param>
-/// <param name="Impresiones">La línea «Impresiones» o «Copias» (2026-11-28): no es artículo común ni se redondea.</param>
+/// <param name="Impresiones">
+/// La línea «Impresiones» o «Copias» (2026-11-28), o la de un servicio registrado con su producto (2026-12-02): no es artículo común ni se
+/// redondea, y sale de los trabajos.
+/// </param>
 public sealed record RenglonCotizadoDto(
     Guid? VarianteId, Guid? PresentacionId, string Descripcion, long CantidadMilesimas, long PrecioCentavos, long ImporteCentavos,
     long AhorroMayoreoCentavos, long AhorroPromocionCentavos, string? Promocion, bool ArticuloComun, bool Impresiones = false);
@@ -67,7 +70,7 @@ public sealed record PagoCotizadoDto(
 /// <param name="EfectivoCentavos">Lo que se cobra si todo es en efectivo: el total al peso (fase 3).</param>
 /// <param name="RedondeoCentavos"><paramref name="EfectivoCentavos"/> menos <paramref name="TotalCentavos"/>.</param>
 /// <param name="Pago">Solo si se mandaron cobros.</param>
-/// <param name="ImpresionesCentavos">Lo de las impresiones y las copias (2026-11-28), ya dentro del total.</param>
+/// <param name="ImpresionesCentavos">Lo de las impresiones y las copias (2026-11-28) y lo de los servicios registrados (2026-12-02), ya dentro del total.</param>
 public sealed record CotizacionDelCelularDto(
     IReadOnlyList<RenglonCotizadoDto> Lineas, int Renglones, decimal Articulos, long TotalCentavos, long EfectivoCentavos, long RedondeoCentavos,
     PagoCotizadoDto? Pago, long ImpresionesCentavos = 0);

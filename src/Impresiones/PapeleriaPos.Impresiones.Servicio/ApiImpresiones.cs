@@ -45,7 +45,7 @@ public static class ApiImpresiones
         // Lo que falta cobrar en la sucursal, de todas las PC y sus impresoras (con más de una, cada tarjeta dice de cuál). El costo solo
         // va a quien tiene «Ver costos, utilidad y margen». Con «todas» (la vista grande de F2, 2026-11-26), sin el tope de las más nuevas.
         api.MapGet("/sucursales/{sucursalId:guid}/impresiones/por-cobrar", async (Guid sucursalId, Guid usuarioId, bool? todas, PosDbContext db,
-            ImpresionesEnElCelular enElCelular) =>
+            ImpresionesEnElCelular enElCelular, HttpContext http) =>
         {
             var registro = ImpresionesDelPos.Registro(db);
             var trabajos = await registro.PorCobrarAsync(sucursalId, todas: todas == true);
@@ -53,17 +53,18 @@ public static class ApiImpresiones
             var veCosto = await VeCostoAsync(db, usuarioId);
             var nombres = await NombresAsync(db, trabajos);
             var impresoras = await ImpresionesDelPos.Impresora(db).NombresAsync(sucursalId);
-            var servicios = await ServiciosAsync(db, trabajos);
+            var servicios = await ServiciosAsync(db, trabajos, ProductosDe(http));
             // Las que lleva un ticket de un celular salen marcadas (2026-11-28): solo avisa, se pueden elegir igual.
             return enElCelular.Marcar(trabajos.Select(t => PorCobrar(t, nombres, veCosto, costos, impresoras, servicios)));
         });
 
         // Marcar como servicio (2026-11-28; docs/propuestas/servicios-en-las-impresiones.md): una o varias impresiones por cobrar, con lo que se
         // cobró. Solo para medir: se siguen cobrando en «Impresiones». Regresa cómo quedaron.
-        api.MapPost("/sucursales/{sucursalId:guid}/impresiones/servicio", async (Guid sucursalId, SolicitudServicioImpresion s, PosDbContext db) =>
+        api.MapPost("/sucursales/{sucursalId:guid}/impresiones/servicio", async (Guid sucursalId, SolicitudServicioImpresion s, PosDbContext db,
+            HttpContext http) =>
         {
             var marcadas = await ImpresionesDelPos.Servicios(db).MarcarAsync(sucursalId, s);
-            return await PorCobrarDeAsync(db, sucursalId, s.UsuarioId, marcadas);
+            return await PorCobrarDeAsync(db, sucursalId, s.UsuarioId, marcadas, ProductosDe(http));
         });
 
         // Quitar el servicio: sus impresiones vuelven a su precio.
@@ -552,26 +553,44 @@ public static class ApiImpresiones
             throw new InvalidOperationException("Los costos vienen de Control Print: la calibración de esta impresora se aplica allá, como los costos.");
     }
 
-    /// <summary>Los servicios de esas impresiones, con cuántas lleva cada uno (para F2, 2026-11-28).</summary>
-    private static async Task<Func<TrabajoImpresion, ServicioDeImpresionDto?>> ServiciosAsync(PosDbContext db, IReadOnlyCollection<TrabajoImpresion> trabajos)
+    /// <summary>El producto de los servicios registrados, si el POS lo da (2026-12-02).</summary>
+    private static IProductosDeLosServicios? ProductosDe(HttpContext http) => http.RequestServices.GetService(typeof(IProductosDeLosServicios)) as IProductosDeLosServicios;
+
+    /// <summary>
+    /// Los servicios de esas impresiones, con cuántas lleva cada uno (para F2, 2026-11-28). Con <paramref name="productos"/>, si un servicio
+    /// registrado ya no tiene su producto para cobrarlo (2026-12-02): la tarjeta dice que se cobrará en «Impresiones».
+    /// </summary>
+    private static async Task<Func<TrabajoImpresion, ServicioDeImpresionDto?>> ServiciosAsync(PosDbContext db, IReadOnlyCollection<TrabajoImpresion> trabajos,
+        IProductosDeLosServicios? productos = null)
     {
         var servicios = await ImpresionesDelPos.Servicios(db).DeAsync(trabajos);
         if (servicios.Count == 0)
             return _ => null;
+        var sinProducto = new HashSet<string>(StringComparer.Ordinal);
+        if (productos is not null && trabajos.FirstOrDefault()?.SucursalId is { } sucursalId)
+        {
+            foreach (var clave in servicios.Values.Select(x => x.Clave).Distinct())
+            {
+                if (ServiciosConSuProducto.Codigo(clave) is { } codigo && !await productos.EstaAsync(db, sucursalId, codigo))
+                    sinProducto.Add(clave);
+            }
+        }
         var ids = servicios.Keys.ToList();
         var cuantas = await db.Set<TrabajoImpresion>().AsNoTracking().Where(t => t.ServicioId != null && ids.Contains(t.ServicioId.Value))
             .GroupBy(t => t.ServicioId!.Value).Select(g => new { g.Key, Cuantas = g.Count() }).ToDictionaryAsync(g => g.Key, g => g.Cuantas);
         return t => t.ServicioId is { } id && servicios.TryGetValue(id, out var x)
-            ? new ServicioDeImpresionDto(x.Id, x.Clave, x.Nombre, x.Nota, x.CobradoCentavos, t.PrecioDeLaImpresionCentavos, cuantas.GetValueOrDefault(id, 1))
+            ? new ServicioDeImpresionDto(x.Id, x.Clave, x.Nombre, x.Nota, x.CobradoCentavos, t.PrecioDeLaImpresionCentavos, cuantas.GetValueOrDefault(id, 1),
+                t.Tipo != TipoTrabajoImpresion.Copia && sinProducto.Contains(x.Clave))
             : null;
     }
 
     /// <summary>Esas impresiones como las ve F2 (con su costo si quien pregunta lo ve).</summary>
-    internal static async Task<List<ImpresionPorCobrarDto>> PorCobrarDeAsync(PosDbContext db, Guid sucursalId, Guid usuarioId, List<TrabajoImpresion> trabajos)
+    internal static async Task<List<ImpresionPorCobrarDto>> PorCobrarDeAsync(PosDbContext db, Guid sucursalId, Guid usuarioId, List<TrabajoImpresion> trabajos,
+        IProductosDeLosServicios? productos = null)
     {
         var costos = await ImpresionesDelPos.Registro(db).CostosAsync(sucursalId);
         var impresoras = await ImpresionesDelPos.Impresora(db).NombresAsync(sucursalId);
-        var servicios = await ServiciosAsync(db, trabajos);
+        var servicios = await ServiciosAsync(db, trabajos, productos);
         var nombres = await NombresAsync(db, trabajos);
         var veCosto = await VeCostoAsync(db, usuarioId);
         return trabajos.Select(t => PorCobrar(t, nombres, veCosto, costos, impresoras, servicios)).ToList();

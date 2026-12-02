@@ -44,12 +44,25 @@ else if (_noVendida is { } marcada)
 }
 else if (_servicio is { } paraServicio)
 {
-    @* Marcar como servicio (2026-11-28; docs/propuestas/servicios-en-las-impresiones.md): solo para medir. Se sigue cobrando en «Impresiones»,
-       con lo que se cobró. Todo con el teclado: Enter en «¿Cuánto se cobró?» guarda, Esc regresa a las tarjetas. *@
+    @* Marcar como servicio (2026-11-28; docs/propuestas/servicios-en-las-impresiones.md), con lo que se cobró. Los registrados (CURP, RECIBO,
+       ACTA) se cobran con su producto, en su propia línea (el dueño, 2026-12-02); los demás, en «Impresiones». Todo con el teclado: Enter en
+       «¿Cuánto se cobró?» guarda, Esc regresa a las tarjetas. *@
     var primera = paraServicio.Impresiones[0];
+    var elegido = _opcionesServicio.FirstOrDefault(o => o.Clave == _servicioClave);
     <p id="imp-servicio-titulo">Marcar como <strong>servicio</strong>: «@primera.Documento»@(paraServicio.Impresiones.Count > 1 ? $" y {paraServicio.Impresiones.Count - 1} más" : "")
         (imprimirlas: @Formato.Dinero(paraServicio.PrecioImpresion)).</p>
-    <p class="nota">Se cobra en «Impresiones», como siempre: solo se anota qué servicio fue y cuánto se cobró, para saberlo después.</p>
+    @if (elegido?.Aviso is { } aviso)
+    {
+        <p id="imp-servicio-sin-producto" class="nota aviso">@aviso</p>
+    }
+    else if (elegido?.Codigo is { } codigo)
+    {
+        <p class="nota">Se cobra como @codigo, en su propia línea, por lo que se cobró.</p>
+    }
+    else
+    {
+        <p class="nota">Se cobra en «Impresiones», como siempre: solo se anota qué servicio fue y cuánto se cobró, para saberlo después.</p>
+    }
     <div class="dos-columnas">
         <label>Qué servicio
             <select id="imp-servicio-tipo" data-esc data-solo-flechas value="@_servicioClave" @onchange="CambiarServicio" @onkeydown="AlTeclearServicioAsync">
@@ -1456,12 +1469,17 @@ else
     private void EscribirNotaDelServicio(ChangeEventArgs e) => _servicioNota = e.Value?.ToString() ?? "";
 
     private static string ChipDelServicio(ServicioDeImpresionDto s) =>
-        s.Impresiones > 1 ? $"{s.Nombre} · {Formato.Dinero(s.CobradoCentavos)}" : s.Nombre;
+        (s.Impresiones > 1 ? $"{s.Nombre} · {Formato.Dinero(s.CobradoCentavos)}" : s.Nombre)
+        // Marcado con su producto, que ya no está (2026-12-02): «RECIBO · se cobrará en Impresiones».
+        + (s.SinSuProducto ? $" · {ServiciosConSuProducto.Codigo(s.Clave)} se cobrará en Impresiones" : "");
 
     private static string TituloDelServicio(ServicioDeImpresionDto s) =>
         $"Marcada como servicio{(s.Nota is { } n ? $" ({n})" : "")}: se cobró {Formato.Dinero(s.CobradoCentavos)}"
         + (s.Impresiones > 1 ? $" entre {s.Impresiones} impresiones" : "")
-        + $"; imprimirla: {Formato.Dinero(s.PrecioImpresionCentavos)}. Va en «Impresiones», como siempre.";
+        + $"; imprimirla: {Formato.Dinero(s.PrecioImpresionCentavos)}. "
+        + (ServiciosConSuProducto.Codigo(s.Clave) is { } codigo
+            ? s.SinSuProducto ? $"{codigo} no está en el catálogo: se cobrará en Impresiones." : $"Va como {codigo}, en su propia línea."
+            : "Va en «Impresiones», como siempre.");
 
     private async Task AlTeclearServicioAsync(KeyboardEventArgs e)
     {

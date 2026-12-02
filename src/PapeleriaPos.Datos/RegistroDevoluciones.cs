@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using PapeleriaPos.Impresiones;
 using PapeleriaPos.Nucleo;
 using PapeleriaPos.Nucleo.Control;
 using PapeleriaPos.Nucleo.Inventario;
@@ -140,7 +141,9 @@ public sealed class RegistroDevoluciones(PosDbContext db)
                 if (!variante.AdmiteCantidad(cantidadBase))
                     throw new ArgumentException($"De «{linea.Descripcion}» se devuelven piezas enteras.");
                 // Un ticket de antes puede traer un costo negativo (el promedio de una existencia con su valor en negativo): entra sin valor.
-                await inventario.AgregarAsync(Kardex.Entrada(venta.SucursalId, variante, TipoMovimiento.Devolucion, cantidadBase, Math.Max(0, d.CostoCentavos), Ahora,
+                // La de un servicio registrado regresa su producto sin lo que costaban sus hojas (2026-12-02): el papel regresa con sus trabajos.
+                await inventario.AgregarAsync(Kardex.Entrada(venta.SucursalId, variante, TipoMovimiento.Devolucion, cantidadBase,
+                    Math.Max(0, CalculoDevolucion.CostoParaElInventario(linea, d)), Ahora,
                     documentoTipo: nameof(Devolucion), documentoId: devolucion.Id), ct);
                 if (!d.RegresaAlInventario)
                 {
@@ -153,12 +156,18 @@ public sealed class RegistroDevoluciones(PosDbContext db)
             // Si se cancela o se devuelve la línea "Impresiones" (siempre completa), esos trabajos vuelven a estar por cobrar; los de
             // Control Print dejan de contar como cobrados aquí y, si allá siguen por cobrar, vuelven a salir en F2.
             // Las copias del panel van en su propia línea (2026-10-29): devolver una completa solo libera lo suyo.
-            if (CalculoDevolucion.ImpresionesQueLibera(venta, devolucion) is var (impresiones, copias) && (impresiones || copias))
+            // Los servicios registrados van en su propia línea (2026-12-02): devolverla libera solo sus trabajos, y «Impresiones», solo los suyos.
+            if (CalculoDevolucion.ImpresionesQueLibera(venta, devolucion) is { Alguna: true } libera)
             {
-                await ImpresionesDelPos.EnLaVenta(db).LiberarAsync(venta.Id, impresiones, copias, ct);
-                // Su papel regresa al inventario (2026-11-16): vuelven a estar por cobrar y, al cobrarlas otra vez, sale de nuevo.
-                if (impresiones)
+                var liberados = await ImpresionesDelPos.EnLaVenta(db).LiberarAsync(venta.Id, libera.Impresiones, libera.Copias, libera.Servicios,
+                    libera.ConSuLinea, ct);
+                // Su papel regresa al inventario (2026-11-16): vuelven a estar por cobrar y, al cobrarlas otra vez, sale de nuevo. Al cancelar
+                // (o en una venta sin servicios en su línea), todo lo que salió con la venta, como siempre; si no, solo el de los liberados.
+                if (devolucion.EsCancelacion || (libera.Impresiones && libera.ConSuLinea.Count == 0))
                     await PapelDeImpresiones.RegresarAsync(db, inventario, venta, devolucion.Id, Ahora, ct);
+                else if (libera.Impresiones || libera.Servicios.Count > 0)
+                    await PapelDeImpresiones.RegresarAsync(db, inventario, venta, devolucion.Id, Ahora, ct,
+                        [.. liberados.Where(t => t.Tipo != TipoTrabajoImpresion.Copia)]);
             }
 
             CalculoDevolucion.Aplicar(venta, devolucion);
