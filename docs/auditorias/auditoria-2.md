@@ -10,6 +10,19 @@
 > **Cuándo se corre.** Cuando esté en `main` la parte que completa el puente: que el POS mande en el catálogo y lo
 > escriba en eleventa ([catálogo único](../propuestas/central-catalogo-unico.md), pasos A1 a A4). Se audita ese `main`,
 > y el informe dice sobre qué commit se hizo, de este repositorio y del de la app.
+>
+> **El commit, precisado (2026-12-02).** A1 a A4 ya están en `main`, pero el interruptor del catálogo no se puede encender
+> mientras falte recibir mercancía en el POS: se audita el `main` que ya traiga recibir mercancía (R2, PR #305), el PR que
+> quita «Falta recibir mercancía (R2)» y los servicios con su producto (PR #310), para que los tres estados del alcance se
+> puedan encender en una instancia de prueba. El paso 5 del central queda fuera si no está fusionado para entonces.
+>
+> **Lo que no depende del commit empieza antes** (cuando el dueño lo ordene): el escaneo de datos reales en la historia, la
+> revisión de documentos y el borrador de la hoja de reglas vigentes (ola 0), el inventario de funciones de eleventa 5
+> (área 11 a), y del área 5 la revisión independiente del código de la app y lo que se corre en el emulador.
+>
+> **Si `main` avanza durante la auditoría:** la ola 0 anota los PR abiertos en ese momento (para que un hallazgo diga «en
+> curso en #N» en vez de repetirlo) y la ola 3 revisa cada hallazgo crítico o alto contra el `main` más reciente («sigue
+> vigente en …» o «ya no aplica desde …»). La auditoría no detiene las fusiones.
 
 ## Alcance
 
@@ -43,6 +56,10 @@
   reales (impresora de tickets, cajón de dinero, lector de códigos) no se pueden ver desde la máquina de desarrollo: lo
   que no se pudo ver va al guion de «por comprobar en la tienda», priorizado y con tiempo estimado, para que el dueño lo
   mire un fin de semana.
+- **El emulador primero, el celular después.** Lo que no depende del aparato (el ciclo de vida, que Android mate el
+  proceso, dos celulares a la vez, una app vieja contra un servicio nuevo, el contrato con la caja) se corre en el
+  emulador de la PC de desarrollo y se etiqueta `comprobado-ejecución (emulador)`. Al celular real le queda la cámara, el
+  uso con una mano, la velocidad real y la red de la tienda.
 - **El celular sí se ve desde la máquina de desarrollo.** Ahí mismo se corrió la suite de pruebas de la app, con el
   celular conectado. El agente que audita la app **pide expresamente** al dueño lo que necesita en cada momento
   («conecta el celular», «desbloquéalo», «acepta la depuración», «abre la app») y espera a que esté hecho; no da nada
@@ -51,11 +68,17 @@
   simulador de cajas (`simular-cajas`) y, para el puente, copias locales de eleventa (nunca la de referencia).
 - **Sin datos reales.** Al repositorio y al informe no entran códigos de producto, importes de ventas, contadores,
   series, direcciones ni nombres reales. Ningún PIN, llave ni clave en archivos, comandos o registros.
-- **Medir, no opinar, donde se pueda.** Rendimiento y memoria llevan número, cómo se midió y en qué máquina. Las
+- **Medir, no opinar, donde se pueda.** Rendimiento y memoria llevan número, cómo se midió y en qué máquina. En la PC de
+  desarrollo otras sesiones corren suites al mismo tiempo: las mediciones del área 4 toman el candado de las suites
+  (`~/.cache/tpv-tools/suite.lock`) mientras miden, usan núcleos que las suites no usan y anotan qué más corría. Las
   suites se corren como las corre el CI; una prueba inestable se reporta, no se reintenta hasta que pase.
 - **Las reglas del proyecto son parte del criterio:** todo con teclado; F12 confirma el cobro, sin tope de cambio ni
   segundo Enter; los permisos de Administración son solo Puede o No; primero lo que eleventa ya hace; arreglos con el
   equipo que ya hay, sin listas de compras.
+- **Windows de verdad sin ir a la tienda.** Las pruebas de Windows del CI (`windows`, `instalador-en-windows`,
+  `mudanza-en-windows`) se pueden correr a mano (`workflow_dispatch`) sobre el commit auditado, y se permiten **ramas
+  desechables** solo para correr sondeos en esos runners: sin PR, sin fusionar y borradas al terminar. Lo que se vea ahí
+  es `comprobado-ejecución (Windows del CI)` y sale de la parte B.
 - **Cuidar el gasto.** La auditoría 1 se cortó la primera vez por lanzar demasiados buscadores a esfuerzo máximo. Esta va
   en olas, con pocos agentes por lote y verificación de cada hallazgo crítico o alto antes de darlo por bueno.
 
@@ -68,6 +91,17 @@ en **cuatro olas** en este orden:
    - Fija los commits exactos de ambos repositorios, corre las suites de pruebas como el CI (anotando tiempos y pruebas
      inestables) y ejecuta un escaneo automatizado por patrones para buscar secretos o datos reales en archivos e
      historia de git (sin leer commits a mano).
+   - **El escaneo cubre más que las ramas:** también las referencias de los PR en GitHub (`refs/pull/*/head`) de los dos
+     repositorios, porque un PR fusionado «aplastado» conserva ahí sus commits originales (casos conocidos: PR #283, #288
+     y #295, a los que se les quitaron datos reales antes de fusionar, y las versiones reescritas de #303 y #304); y los
+     cuerpos y comentarios de los PR (`gh api`). Además de los patrones, usa como diccionario los códigos, nombres y
+     direcciones reales de las copias locales de eleventa, **sin imprimirlos nunca** (solo dónde aparecen). No hace falta
+     descargar un escáner: basta `git grep` sobre todos los commits. Quitar una referencia de PR de GitHub solo lo hace su
+     soporte, a petición: el informe lo dice si hace falta.
+   - **La hoja de reglas vigentes empieza llena** con las decisiones que el dueño ya dio (el plan y sus «Decidido»: cobro
+     sin topes, todo con teclado, permisos Puede/No, pocas reglas por producto, servicios registrados con su producto, la
+     ficha de F2 según «Ver costos», el interruptor del catálogo y su riesgo, existencia negativa al recibir «por
+     revisar»…), y la compuerta solo pregunta lo que de verdad queda en duda.
    - Revisa los documentos en alcance (dejando fuera los del modo central/servidor) buscando **contradicciones entre
      documentos y choques claros entre lo documentado y el código real**. Ignora narrativa histórica ya sustituida; solo
      atiende reglas que afectan cómo opera hoy una sucursal.
@@ -79,6 +113,9 @@ en **cuatro olas** en este orden:
 2. **Ola 1 — Área 10 en aislamiento total (1 agente en blanco).**
    - Puede correr en paralelo con la ola 0 o mientras el dueño contesta las preguntas, porque ese agente **no lee**
      código, documentos, la hoja de reglas vigentes ni ningún resultado de otras áreas.
+   - **El orquestador le deja la instancia lista** (`preparar-prueba`, carpeta y puerto propios, un usuario cajero de
+     prueba) y le pasa solo la dirección y ese usuario. En el navegador usa **solo** capturas, el texto visible, clics y
+     teclas; no el árbol de accesibilidad, el DOM ni JavaScript (el árbol de accesibilidad enseña los `aria-label`).
 3. **Ola 2 — Áreas técnicas en lotes chicos (2 a 3 áreas a la vez).**
    - Cada agente recibe el resumen de la ola 0, la hoja de reglas vigentes confirmada por el dueño y el alcance de su
      área. Las áreas extensas (**3, 9, 11 y 13**) se dividen en **dos sub-alcances explícitos** para no saturar el
@@ -111,6 +148,16 @@ En dos partes, porque cada lugar ve cosas que el otro no:
 | Áreas | **3, 4, 5, 6, 7, 8, 9, 11, 12 y 13 completas** (la 5, con el celular conectado a esta PC; la 11, contra copias locales de eleventa; la 12, probando scripts y restauración en entorno aislado); **10** en navegador contra el servicio local (sin cuadros nativos de Windows); de la **1 y la 2**, lo que se deduce del código | **1 y 2** (foco y postura con mouse y teclado, Word, WhatsApp y periféricos reales: impresora de tickets, cajón y lector), los tiempos y la memoria en esa PC, de la **5** lo que depende del Wi-Fi de la tienda (alcance y reconexión al caminar), de la **10** los pasos que tocan cuadros nativos de Windows, y de la **12** la instalación/actualización real en Windows |
 | Por qué ahí | Están los dos repositorios, las suites, el Firebird de prueba, las copias y las herramientas de Android con las que ya se probó la app en el celular; se puede forzar la concurrencia con muchas cajas simuladas y repetirla; no toca la tienda | Esa PC tiene eleventa, los periféricos y el POS como se usan: es donde se nota un foco perdido, un atajo que no llega, un ticket atorado o una espera que en desarrollo no existe |
 | Quién | Los agentes en 4 olas; el dueño responde la compuerta de la ola 0 y conecta/desbloquea el celular cuando el agente del área 5 se lo pide | El dueño con una sesión de Claude en esa PC, siguiendo el guion priorizado y con tiempo estimado que sale de la parte A |
+
+**Excepción del dueño (2026-12-02): la parte B, el jueves 3 de diciembre.** Por única vez se puede ejecutar entre semana
+en la PC de la sucursal 2, con el dueño presente y con las mismas reglas de producción de abajo. Como la parte A todavía
+no habrá terminado, ese día se sigue una guía general escrita de antemano (fuera del repositorio:
+`Documents/TPV/auditoria-2-parte-b-jueves.md`) con lo que de todos modos solo se ve ahí; lo que la parte A encuentre
+después y necesite la tienda va a un fin de semana posterior.
+
+**El celular.** El dueño lo puede conectar a la PC de desarrollo unas horas (fuera de la red de la tienda) o el jueves a
+la PC de la sucursal 2, en la red de la tienda. En la PC de desarrollo se hace lo del área 5 que no depende de la red de
+la tienda; en la sucursal 2, el alcance del Wi-Fi y la reconexión al caminar.
 
 **La parte B no es correr la auditoría en la caja.** Es producción: no se instala nada sin aprobación, no se corre nada
 pesado con la tienda abierta, y todo lo que escribe (el simulador, las ventas de prueba) va a **una base de prueba
@@ -402,7 +449,8 @@ puente es lo que mantiene iguales a los dos programas, así que se audita aparte
   versión y edición que tiene la tienda), la estructura de una copia local de su base (tablas, columnas, disparadores y
   generadores, que dicen qué guarda cada función), y lo ya observado con `observar-eleventa`.
 - **Cuáles usa la tienda.** De cada función, si la tienda la usa de verdad, por lo que se ve en la copia (si sus tablas
-  tienen movimiento y de cuándo) y por lo que el dueño ya dijo en los documentos. Sin traer cifras: basta «se usa a
+  tienen movimiento y de cuándo) y por lo que el dueño ya dijo en los documentos. El informe pone la fecha de cada copia
+  usada: lo que se diga del uso real vale hasta esa fecha. Sin traer cifras: basta «se usa a
   diario», «se usó alguna vez», «nunca». Lo que no se pueda saber así va a la lista de preguntas para el dueño.
 - **Qué pasa hoy con cada una mientras conviven.** Una tabla, función por función: si el POS ya la hace; si el puente
   la lleva de eleventa al POS, del POS a eleventa, en los dos sentidos o en ninguno; y **qué pasa hoy si alguien la hace
@@ -479,8 +527,9 @@ Flujos con impacto directo en dinero, costos e inventario que ocurren fuera del 
 - **Promociones, escalas de mayoreo, temporadas y abrir paquetes:** redondeos, IVA, descuentos combinados, devolución
   parcial de ventas que llevaron promoción y conversión entre paquete y pieza.
 - **Cuadre de punta a punta entre pantallas y avisos:** confirmar que Ventas del día, Reportes por periodo, Historial de
-  cortes, Valor de inventario y el corte Z muestran exactamente las mismas cifras ante los mismos movimientos, y que las
-  alertas de Telegram reflejan esos datos sin errores ni datos de más.
+  cortes, Valor de inventario y el corte Z muestran exactamente las mismas cifras ante los mismos movimientos, y que los
+  avisos (el puerto genérico de avisos, por donde avisa lo nuevo) reflejan esos datos sin errores ni datos de más.
+  Telegram está en pausa: aquí no se audita como función; en el área 6 sí, como posible fuga de datos.
 
 Dónde mirar: `ApiCredito.cs`, `RegistroCredito.cs`, `Abonar.razor`, `CreditoDelCliente.razor`,
 `CreditoPorRevisar.razor`, `VerificarTransferencias.razor`, `ApiCompras.cs`, `RegistroCompras.cs`, `ApiFacturas.cs`,
