@@ -142,7 +142,8 @@ public class ServiciosConSuProductoTests
 
         var armada = VentasParaEleventa.Armar(venta, turno, new Dictionary<Guid, int> { [Curp.VarianteId] = 33 }, codigoImpresiones: "IMP").Venta!;
 
-        Assert.Equal([(null, "RECIBO", 1m, 20m, 5m, false), (33, "CURP", 2m, 40m, 0m, false), (null, null, 1m, 6m, 0m, true)],
+        // La de «Impresiones» sin números de Control Print lleva el nombre de IMP en eleventa (#306), no el suyo.
+        Assert.Equal([(null, "RECIBO", 1m, 20m, 5m, false), (33, "CURP", 2m, 40m, 0m, false), (null, null, 1m, 6m, 0m, false)],
             armada.Articulos.Select(a => (a.ProductoId, a.Codigo, a.Cantidad, a.Importe, a.Descuento, a.NombrePropio)));
     }
 }
