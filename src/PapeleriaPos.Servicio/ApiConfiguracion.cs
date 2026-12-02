@@ -162,7 +162,8 @@ public static class ApiConfiguracion
                 var datos = await enVivo.LeerAsync(servidor, eleventa.EsperaMaxima, ct);
                 var r = await CatalogoParaEleventa.EnsayoAsync(db, datos, ct: ct);
                 enVivo.Leido();
-                return new EnsayoDelCatalogoDto(r.Altas, r.Cambios, r.Bajas, r.PorRevisar, r.DepartamentosNuevos, r.Ejemplos, DepartamentosBorrados: r.DepartamentosBorrados);
+                return new EnsayoDelCatalogoDto(r.Altas, r.Cambios, r.Bajas, r.PorRevisar, r.DepartamentosNuevos, r.Ejemplos, DepartamentosBorrados: r.DepartamentosBorrados,
+                    DepartamentosRenombrados: r.DepartamentosRenombrados);
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
@@ -171,7 +172,7 @@ public static class ApiConfiguracion
         });
 
         api.MapPut("/catalogo", async (Guid cajaId, SolicitudQuienMandaEnElCatalogo s, PosDbContext db, OpcionesEleventa eleventa, RequisitosDelCatalogo requisitos,
-            EnsayoEnVivo enVivo) =>
+            EnsayoEnVivo enVivo, EnvioVentasEleventa envios) =>
         {
             var caja = await CajaAsync(db, cajaId);
             var control = new ServicioControl(db);
@@ -197,9 +198,15 @@ public static class ApiConfiguracion
                     throw new InvalidOperationException($"Todavía no se puede: {string.Join(" ", requisitos.Faltan)}");
                 // Sin haber visto qué cambiaría en eleventa (el ensayo en seco leyó eleventa hace poco), no se prende.
                 if (s.ElPosManda && !enVivo.Reciente())
-                    throw new InvalidOperationException("Antes de prenderlo hay que ver qué cambiaría en eleventa, y no se pudo leer eleventa: vuelve a intentarlo.");
+                    throw new InvalidOperationException($"Antes de prenderlo hay que ver qué cambiaría en eleventa (un ensayo en seco que haya leído eleventa en los "
+                        + $"últimos {EnsayoEnVivo.Vigencia.TotalMinutes:0} minutos): vuelve a elegirlo para leerlo.");
+                // Al apagar, con la bandeja quieta: que una vuelta no ponga algo del catálogo (ni la marca de encender) justo después de soltarlo.
+                using var candado = s.ElPosManda ? null
+                    : await envios.IntentarCandadoAsync(eleventa.EsperaMaxima * 2) ?? throw new InvalidOperationException(EnvioVentasEleventa.BandejaMandando);
                 var sinMandar = s.ElPosManda ? new CatalogoSinMandar(0, 0) : await CatalogoParaEleventa.PendientesAsync(db);
-                if (sinMandar.Total > 0 && !s.AunqueSePierdan)
+                // Confirmado con lo que se veía: si mientras tanto cambió, se pregunta otra vez con lo de ahora.
+                var visto = s.CambiosVistos is { } cambiosVistos && (cambiosVistos, s.NuevosVistos ?? 0) != (sinMandar.Cambios, sinMandar.Nuevos);
+                if (sinMandar.Total > 0 && (!s.AunqueSePierdan || visto))
                     throw new InvalidOperationException($"{AdvertenciaDelCatalogo.AlApagar(sinMandar.Cambios, sinMandar.Nuevos)} {AdvertenciaDelCatalogo.Confirmalo}");
                 configuracion.ElPosMandaEnElCatalogo = s.ElPosManda;
                 // Al apagarlo, lo del catálogo que esperaba en la bandeja ya no se manda, y las marcas se reinician: si se vuelve a prender,

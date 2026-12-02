@@ -499,8 +499,9 @@ public static class SincronizacionEleventa
                 return true;
             // El mismo que usa el puente (CatalogoParaEleventa.DepartamentoDeEleventaAsync): con dos de allá para uno de aquí, el de número
             // más bajo. Si no, cada lectura vería distinto lo que el puente acaba de poner.
-            var suyo = deptoDe.Where(d => d.Value == producto.DepartamentoId).Select(d => int.TryParse(d.Key, out var n) ? n : (int?)null).OfType<int>()
-                .Order().Cast<int?>().FirstOrDefault();
+            // Si el más bajo se borró allá, el siguiente activo; sin ninguno activo, el puente lo busca por nombre o lo crea: no se compara.
+            var suyo = CatalogoParaEleventa.EmparejadoActivo(deptoDe.Where(d => d.Value == producto.DepartamentoId)
+                .Select(d => int.TryParse(d.Key, out var n) ? n : (int?)null).OfType<int>(), id => deptosDeEleventa.TryGetValue(id, out var f) && f.Activo);
             return suyo is { } numero && fila.DepartamentoId != numero;
         }
 

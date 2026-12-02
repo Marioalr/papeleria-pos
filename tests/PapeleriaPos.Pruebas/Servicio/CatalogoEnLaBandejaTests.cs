@@ -90,4 +90,33 @@ public sealed class CatalogoEnLaBandejaTests
         // Encendido, en eleventa ya no se recibe mercancía y el POS todavía no la recibe: lo quita el paso R2.
         Assert.Contains(RequisitosDelCatalogo.DelCodigo.Faltan, f => f.Contains("paso R2", StringComparison.Ordinal));
     }
+
+    [Fact]
+    public async Task Sin_red_el_catalogo_no_hace_que_el_cobro_deje_de_esperar_a_eleventa()
+    {
+        // Eleventa no contesta (el puerto 1): lo del catálogo falla por la red.
+        var ajustes = Ajustes().Append(("Eleventa:CatalogoDesdeElPos", "true")).ToArray();
+        await using var servicio = await ServicioDePrueba.CrearAsync(s => s.AddSingleton(new RequisitosDelCatalogo([])), ajustes);
+        await using (var db = servicio.Base())
+        {
+            var sucursal = await IdentidadDeLaInstalacion.SucursalRequeridaAsync(db);
+            if (await db.ConfiguracionesSucursal.SingleOrDefaultAsync(c => c.SucursalId == sucursal) is { } ya)
+                ya.ElPosMandaEnElCatalogo = true;
+            else
+                db.ConfiguracionesSucursal.Add(new ConfiguracionSucursal { SucursalId = sucursal, ElPosMandaEnElCatalogo = true });
+            await db.SaveChangesAsync();
+        }
+        var http = servicio.Fabrica.CreateClient();
+        var intento = false;
+        for (var vuelta = 0; vuelta < 20 && !intento; vuelta++)
+        {
+            Assert.Equal(HttpStatusCode.Accepted, (await http.PostAsync("api/eleventa/enviar", null)).StatusCode);
+            await Task.Delay(500);
+            await using var db = servicio.Base();
+            intento = await db.EnviosAEleventa.AnyAsync(e => e.Tipo == TipoEnvioEleventa.Producto && e.Intentos > 0);
+        }
+
+        Assert.True(intento, "lo del catálogo no se intentó");
+        Assert.Equal(default, servicio.Fabrica.Services.GetRequiredService<EnvioVentasEleventa>().SinRedHastaUtc);
+    }
 }

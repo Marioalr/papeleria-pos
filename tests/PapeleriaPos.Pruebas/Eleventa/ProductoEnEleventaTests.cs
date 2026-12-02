@@ -332,4 +332,45 @@ public class ProductoEnEleventaTests
         Assert.True((await EnvioEleventa.PonerProductoAsync(e.Conexion, Caja, Nuevo() with { AGranel = true, Medida = 3 })).Alta);
         Assert.Equal(productos + 1, (await e.FilasAsync("SELECT ID FROM PRODUCTOS")).Count);
     }
+
+    [FactConFirebird]
+    public async Task Los_especiales_de_eleventa_no_se_renombran_ni_se_borran_desde_aqui()
+    {
+        await using var e = await TiendaAsync();
+
+        // «Productos Comunes» renombrado aquí: allá se queda (las ventas con artículo común lo buscan por su nombre).
+        var comunes = await Assert.ThrowsAsync<ChoqueConEleventa>(() => EnvioEleventa.PonerDepartamentoAsync(e.Conexion, Caja, new DepartamentoParaEleventa(9, "Varios"), Cuando));
+        Assert.Contains("especial", comunes.Message);
+        Assert.Equal(EnvioEleventa.DepartamentoComunes, ((string)(await e.ValorAsync("SELECT NOMBRE FROM DEPARTAMENTOS WHERE ID = 9"))!).Trim());
+        // El «Sin departamento» desactivado aquí: el de eleventa sigue activo (de él dependen las bajas y las altas sin departamento).
+        await Assert.ThrowsAsync<ChoqueConEleventa>(() => EnvioEleventa.PonerDepartamentoAsync(e.Conexion, Caja,
+            new DepartamentoParaEleventa(2, "Sin departamento", Activo: false), Cuando));
+        Assert.Equal("1", ((string)(await e.ValorAsync("SELECT ACTIVO FROM DEPARTAMENTOS WHERE ID = 2"))!).Trim());
+        // Sin cambio, nada que decir.
+        Assert.Empty(await EnvioEleventa.PonerDepartamentoAsync(e.Conexion, Caja, new DepartamentoParaEleventa(9, EnvioEleventa.DepartamentoComunes), Cuando));
+    }
+
+    [FactConFirebird]
+    public async Task Con_dos_emparejados_usa_el_mas_bajo_que_siga_activo_alla()
+    {
+        await using var e = await TiendaAsync();
+
+        // El 7 (Arte) se borró allá: el siguiente emparejado, el 6.
+        var r = await EnvioEleventa.PonerProductoAsync(e.Conexion, Caja, Nuevo() with { Departamento = new DepartamentoParaEleventa(7, "Escolar", Emparejados: [7, 6]) });
+
+        Assert.Equal((6, false), (r.Departamento, r.DepartamentoCreado));
+    }
+
+    [FactConFirebird]
+    public async Task Un_departamento_con_activo_vacio_es_activo_para_la_lectura_y_para_el_puente()
+    {
+        await using var e = await TiendaAsync();
+        await e.EjecutarAsync("INSERT INTO DEPARTAMENTOS (ID, NOMBRE, ACTIVO) VALUES (12, 'Regalos', NULL)");
+
+        var leido = await LectorEleventa.LeerCatalogoAsync(e.Conexion);
+        var r = await EnvioEleventa.PonerProductoAsync(e.Conexion, Caja, Nuevo(depto: "Regalos"));
+
+        Assert.True(leido.Departamentos.Single(d => d.Id == 12).Activo);
+        Assert.Equal((12, false), (r.Departamento, r.DepartamentoCreado));
+    }
 }

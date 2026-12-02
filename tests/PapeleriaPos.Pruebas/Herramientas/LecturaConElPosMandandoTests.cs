@@ -408,4 +408,65 @@ public sealed class LecturaConElPosMandandoTests : IAsyncDisposable
         r = await LeerAsync(Datos([Producto(1, "A1", "Goma blanca", departamento: 2)], departamentos: departamentos));
         Assert.Equal(1, r.Avisos[SincronizacionEleventa.AvisoCambiadoEnEleventa]);
     }
+
+    [Fact]
+    public async Task Con_el_mas_bajo_borrado_alla_compara_con_el_siguiente_activo()
+    {
+        await ImportadaAsync(Datos([Producto(1, "A1", "Goma blanca")]));
+        await using (var db = _base!.Contexto())
+        {
+            // Papelería (el 2) también quedó emparejada con el 1, que allá se borró: el puente usa el 2.
+            var papeleria = await db.MapeosImportacion.SingleAsync(m => m.Entidad == nameof(Departamento) && m.IdOrigen == "2");
+            db.MapeosImportacion.Add(new MapeoImportacion { Origen = "eleventa", Entidad = nameof(Departamento), IdOrigen = "1", IdNuevo = papeleria.IdNuevo });
+            await db.SaveChangesAsync();
+        }
+        var departamentos = new List<FilaDepartamento> { new(1, "Papeleria Eliminado 01/12/2026 10:00:00", false), new(2, "Papelería", true), new(5, "Escolar", true) };
+
+        var r = await LeerAsync(Datos([Producto(1, "A1", "Goma blanca", departamento: 2)], departamentos: departamentos));
+
+        Assert.False(r.Avisos.ContainsKey(SincronizacionEleventa.AvisoCambiadoEnEleventa));
+    }
+
+    [Fact]
+    public async Task El_ensayo_cuenta_como_el_puente()
+    {
+        await ImportadaAsync(Datos([Producto(1, "A1", "Goma blanca")]));
+        await using (var db = _base!.Contexto())
+        {
+            var papeleria = await db.Departamentos.SingleAsync(d => d.Nombre == "Papelería");
+            var largo = new Departamento { Nombre = "Arte y manualidades escolares" };
+            db.Departamentos.Add(largo);
+            void Nuevo(string nombre, string? codigo, Guid departamento, UnidadBase unidad = UnidadBase.Pieza)
+            {
+                var producto = new Producto { Nombre = nombre, DepartamentoId = departamento };
+                var variante = new Variante { ProductoId = producto.Id, UnidadBase = unidad };
+                var pieza = new Presentacion { VarianteId = variante.Id, Nombre = "Pieza", EsBase = true };
+                if (codigo is not null)
+                    pieza.Codigos.Add(new CodigoBarras { Codigo = codigo });
+                db.AddRange(producto, variante, pieza, new Precio { VarianteId = variante.Id, PrecioCentavos = 2500 });
+            }
+            Nuevo("Tijeras", null, papeleria.Id);
+            Nuevo("Cinta", "CIN-1", largo.Id);
+            Nuevo("Alcohol", "ALC-1", papeleria.Id, UnidadBase.Litro);
+            // Renombrado aquí (allá sigue «Papelería»), y Escolar desactivado después de encender.
+            papeleria.Nombre = "Papelería fina";
+            (await db.Departamentos.SingleAsync(d => d.Nombre == "Escolar")).Activo = false;
+            await db.SaveChangesAsync();
+        }
+        await using var lectura = _base.Contexto();
+
+        // Sin «- Sin Departamento -» allá: la cinta (su departamento no cabe) no tiene dónde quedar.
+        var sinElSuyo = await CatalogoParaEleventa.EnsayoAsync(lectura, Datos([Producto(1, "A1", "Goma blanca")]));
+        Assert.Equal((0, 1, 1), (sinElSuyo.Altas, sinElSuyo.DepartamentosRenombrados, sinElSuyo.DepartamentosBorrados));
+        // Las tijeras (sin código), el alcohol (alta por litro), el departamento largo y la cinta.
+        Assert.Equal(4, sinElSuyo.PorRevisar);
+        Assert.Contains(sinElSuyo.Ejemplos, x => x.Contains("Tijeras (sin código)"));
+        Assert.Contains(sinElSuyo.Ejemplos, x => x.Contains("Cinta (sin «- Sin Departamento -»"));
+        Assert.Contains(sinElSuyo.Ejemplos, x => x.Contains("Departamento renombrado: «Papelería» → «Papelería fina»"));
+
+        // Con él, la cinta se da de alta (en el «- Sin Departamento -»).
+        var conElSuyo = await CatalogoParaEleventa.EnsayoAsync(lectura, Datos([Producto(1, "A1", "Goma blanca")],
+            departamentos: [new(1, "- Sin Departamento -", true), new(2, "Papelería", true), new(5, "Escolar", true)]));
+        Assert.Equal((1, 3), (conElSuyo.Altas, conElSuyo.PorRevisar));
+    }
 }

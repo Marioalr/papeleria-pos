@@ -583,4 +583,65 @@ public class CatalogoParaEleventaTests
         await db.SaveChangesAsync();
         Assert.Equal(new CatalogoSinMandar(2, 1), await CatalogoParaEleventa.PendientesAsync(db));
     }
+
+    [Fact]
+    public async Task Los_especiales_de_eleventa_no_entran_a_la_bandeja()
+    {
+        var (b, c) = await TiendaAsync();
+        await using var _ = b;
+        await using var db = b.Contexto();
+        var sin = new Departamento { Nombre = "Sin departamento" };
+        var comunes = new Departamento { Nombre = "Productos Comunes" };
+        db.Departamentos.AddRange(sin, comunes);
+        db.MapeosImportacion.AddRange(new MapeoImportacion { Origen = "eleventa", Entidad = nameof(Departamento), IdOrigen = "2", IdNuevo = sin.Id },
+            new MapeoImportacion { Origen = "eleventa", Entidad = nameof(Departamento), IdOrigen = "9", IdNuevo = comunes.Id });
+        await db.SaveChangesAsync();
+        Task<bool> DeEllosAsync() => db.EnviosAEleventa.AnyAsync(e => e.DepartamentoId == sin.Id || e.DepartamentoId == comunes.Id);
+
+        await CatalogoParaEleventa.EncolarAsync(db, b.Reloj.GetUtcNow().UtcDateTime);
+        Assert.False(await DeEllosAsync());
+        // Desactivados aquí: allá no se borran.
+        b.Reloj.Ahora = b.Reloj.Ahora.AddMinutes(1);
+        sin.Activo = comunes.Activo = false;
+        await db.SaveChangesAsync();
+        b.Reloj.Ahora = b.Reloj.Ahora.AddMinutes(1);
+        await CatalogoParaEleventa.EncolarAsync(db, b.Reloj.GetUtcNow().UtcDateTime);
+        Assert.False(await DeEllosAsync());
+    }
+
+    [Fact]
+    public async Task Un_departamento_desactivado_que_se_empareja_al_entrar_un_producto_no_se_borra_despues()
+    {
+        var (b, c) = await TiendaAsync();
+        await using var _ = b;
+        await using var db = b.Contexto();
+        // La pluma se quedó en un departamento que aquí está desactivado; el puente lo encontró allá (o lo creó) al mandarla.
+        var viejo = new Departamento { Nombre = "Viejo", Activo = false };
+        db.Departamentos.Add(viejo);
+        (await db.Productos.SingleAsync(p => p.Id == c.Pluma.Id)).DepartamentoId = viejo.Id;
+        await db.SaveChangesAsync();
+        await CatalogoParaEleventa.EncolarAsync(db, b.Reloj.GetUtcNow().UtcDateTime);
+        var envio = await db.EnviosAEleventa.FirstAsync(e => e.VarianteId == c.Azul.Id);
+        await CatalogoParaEleventa.AlEntrarAsync(db, envio, new ProductoEnEleventa(345, true, false, [], 8), Ahora);
+        foreach (var e in await db.EnviosAEleventa.ToListAsync())
+            e.Estado = EstadoEnvioEleventa.Enviada;
+        await db.SaveChangesAsync();
+        Assert.Equal("8", await db.MapeosImportacion.Where(m => m.Entidad == nameof(Departamento) && m.IdNuevo == viejo.Id).Select(m => m.IdOrigen).SingleAsync());
+
+        // Cualquier cambio después (aquí, su nombre) no lo borra allá: no pasó de activo a desactivado.
+        b.Reloj.Ahora = b.Reloj.Ahora.AddMinutes(1);
+        viejo.Nombre = "Viejo y olvidado";
+        await db.SaveChangesAsync();
+        b.Reloj.Ahora = b.Reloj.Ahora.AddMinutes(1);
+        await CatalogoParaEleventa.EncolarAsync(db, b.Reloj.GetUtcNow().UtcDateTime);
+        Assert.False(await db.EnviosAEleventa.AnyAsync(e => e.DepartamentoId == viejo.Id && e.Estado == EstadoEnvioEleventa.Pendiente));
+    }
+
+    [Fact]
+    public void El_emparejado_es_el_mas_bajo_que_siga_activo_alla()
+    {
+        Assert.Equal(6, CatalogoParaEleventa.EmparejadoActivo([9, 6, 7], id => id != 7));
+        Assert.Equal(9, CatalogoParaEleventa.EmparejadoActivo([9, 6], id => id == 9));
+        Assert.Null(CatalogoParaEleventa.EmparejadoActivo([9, 6], _ => false));
+    }
 }

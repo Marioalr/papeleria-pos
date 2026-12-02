@@ -310,9 +310,9 @@ public sealed class CatalogoMandadoAEleventaTests
             var hasta = rechazos;
             await EsperarAsync(EnvioAsync, x => x?.Intentos >= hasta);
         }
+        // Una vuelta por cada vez que la prueba la pide: cuatro rechazos, y sigue pendiente.
         var envio = (await EnvioAsync())!;
-        if (envio.Intentos < EnvioVentasEleventa.RechazosDelCatalogo)
-            Assert.Equal(EstadoEnvioEleventa.Pendiente, envio.Estado);
+        Assert.Equal((EstadoEnvioEleventa.Pendiente, EnvioVentasEleventa.RechazosDelCatalogo - 1), (envio.Estado, envio.Intentos));
         Assert.Null((await c.Http.GetFromJsonAsync<PuenteEleventaDto>("api/eleventa/pantalla"))!.Atorado);
 
         // Al quinto rechazo, por revisar, con lo que dijo eleventa.

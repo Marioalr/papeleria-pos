@@ -79,4 +79,48 @@ public sealed class EnsayoDelCatalogoTests
 
         Assert.Equal(HttpStatusCode.Forbidden, (await http.GetAsync($"api/cajas/{caja.Id}/configuracion/catalogo/ensayo?usuarioId={cajero.UsuarioId}")).StatusCode);
     }
+
+    [Fact]
+    public async Task Un_ensayo_vale_quince_minutos_y_una_lectura_colgada_se_deja_a_los_cinco()
+    {
+        var reloj = new RelojDePrueba(new DateTime(2026, 12, 5, 18, 0, 0, DateTimeKind.Utc));
+        var lecturas = 0;
+        var colgada = new TaskCompletionSource<DatosEleventa>();
+        var enVivo = new EnsayoEnVivo(reloj)
+        {
+            Leer = (_, _) =>
+            {
+                Interlocked.Increment(ref lecturas);
+                return colgada.Task;
+            },
+        };
+        var servidor = new ServidorEleventa("127.0.0.1", @"C:\eleventa\PDVDATA.FDB", "SYSDBA", "x", 1);
+
+        // La vigencia, con el reloj de la prueba.
+        Assert.False(enVivo.Reciente());
+        enVivo.Leido();
+        reloj.Avanzar(TimeSpan.FromMinutes(14));
+        Assert.True(enVivo.Reciente());
+        reloj.Avanzar(TimeSpan.FromMinutes(2));
+        Assert.False(enVivo.Reciente());
+
+        // Una lectura que no termina: quien llega antes de cinco minutos se une a ella; después, empieza otra (la colgada sigue sola).
+        async Task LeerAsync()
+        {
+            await Assert.ThrowsAsync<TimeoutException>(() => enVivo.LeerAsync(servidor, TimeSpan.FromMilliseconds(100), CancellationToken.None));
+            var limite = DateTime.UtcNow.AddSeconds(10);
+            while (Volatile.Read(ref lecturas) == 0 && DateTime.UtcNow < limite)
+                await Task.Delay(20);
+        }
+        await LeerAsync();
+        reloj.Avanzar(TimeSpan.FromMinutes(4));
+        await LeerAsync();
+        Assert.Equal(1, Volatile.Read(ref lecturas));
+        reloj.Avanzar(TimeSpan.FromMinutes(2));
+        await Assert.ThrowsAsync<TimeoutException>(() => enVivo.LeerAsync(servidor, TimeSpan.FromMilliseconds(100), CancellationToken.None));
+        var hasta = DateTime.UtcNow.AddSeconds(10);
+        while (Volatile.Read(ref lecturas) < 2 && DateTime.UtcNow < hasta)
+            await Task.Delay(20);
+        Assert.Equal(2, Volatile.Read(ref lecturas));
+    }
 }

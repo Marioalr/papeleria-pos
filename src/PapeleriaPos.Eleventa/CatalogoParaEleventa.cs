@@ -74,12 +74,20 @@ public static class CatalogoParaEleventa
     public static IReadOnlyList<string> FaltaParaEncender { get; } =
     [
         // Prendido, la advertencia prohíbe recibir mercancía en eleventa, y el POS todavía no la recibe (el candado de inventario sigue
-        // mientras la lectura está prendida). Lo quita el paso R2 (docs/propuestas/recibir-con-eleventa.md); se confirma con el dueño.
+        // mientras la lectura está prendida). Lo quita el paso R2 (docs/propuestas/recibir-mercancia-con-eleventa.md); se confirma con el dueño.
+        // Condición para quitarlo (segunda revisión del #278): los especiales de eleventa protegidos, la configuración que no cuenta como
+        // rechazo y el departamento desactivado que se empareja sin borrarse (central-catalogo-unico.md, «Pendientes del paso A4»).
         "Falta recibir mercancía en el POS (paso R2): encendido, en eleventa ya no se recibe, y aquí todavía no se puede.",
     ];
 
     private const string Origen = SincronizacionEleventa.Origen;
     private static readonly Cantidad Una = Cantidad.Unidades(1);
+
+    /// <summary>
+    /// Los departamentos especiales de eleventa («- Sin Departamento -» y «Productos Comunes»): de ellos dependen las bajas, las altas sin
+    /// departamento y las ventas con artículo común. Desde aquí no se renombran ni se borran, aunque estén emparejados.
+    /// </summary>
+    public static bool EsEspecial(string nombre) => ReglasEleventa.EsSinDepartamento(nombre) || ReglasEleventa.EsDeComunes(nombre);
 
     /// <summary>Si en la sucursal de esta instalación el POS manda en el catálogo: entonces el catálogo baja a eleventa.</summary>
     public static Task<bool> ElPosMandaAsync(PosDbContext db, CancellationToken ct = default) => TrastiendaEnElPiloto.ElPosMandaAquiAsync(db, ct);
@@ -144,8 +152,9 @@ public static class CatalogoParaEleventa
         // Uno que se volvió a activar: desactivarlo otra vez sí se borra allá.
         db.MapeosImportacion.RemoveRange(sinBorrar.Where(m => activos.Contains(m.IdNuevo)));
         var yaNoSeBorran = sinBorrar.Where(m => !activos.Contains(m.IdNuevo)).Select(m => m.IdNuevo).ToHashSet();
+        // Los especiales de eleventa no se tocan desde aquí (EsEspecial); el puente revisa también su nombre allá.
         var cambiados = (await db.Departamentos.AsNoTracking().Where(d => d.ModificadoUtc > desde && emparejados.Contains(d.Id))
-            .Select(d => new { d.Id, d.Activo }).ToListAsync(ct)).Where(d => d.Activo || !yaNoSeBorran.Contains(d.Id)).ToList();
+            .Select(d => new { d.Id, d.Activo, d.Nombre }).ToListAsync(ct)).Where(d => !EsEspecial(d.Nombre) && (d.Activo || !yaNoSeBorran.Contains(d.Id))).ToList();
         var esperan = (await db.EnviosAEleventa.AsNoTracking()
             .Where(e => e.Tipo == TipoEnvioEleventa.Departamento && e.Estado == EstadoEnvioEleventa.Pendiente && e.DepartamentoId != null)
             .Select(e => e.DepartamentoId!.Value).ToListAsync(ct)).ToHashSet();
@@ -169,6 +178,14 @@ public static class CatalogoParaEleventa
             .Select(m => m.IdNuevo).Distinct().ToListAsync(ct);
         foreach (var id in await db.Departamentos.AsNoTracking().Where(d => !d.Activo && emparejados.Contains(d.Id)).Select(d => d.Id).ToListAsync(ct))
             MarcarSinBorrar(db, id);
+    }
+
+    /// <summary>Como <see cref="MarcarSinBorrar"/>, revisando también la base (fuera de la bandeja: al emparejar un departamento).</summary>
+    private static async Task MarcarSinBorrarAsync(PosDbContext db, Guid departamentoId, CancellationToken ct)
+    {
+        var idOrigen = departamentoId.ToString("N");
+        if (!await db.MapeosImportacion.AnyAsync(m => m.Origen == Origen && m.Entidad == EntidadDepartamentoSinBorrar && m.IdOrigen == idOrigen, ct))
+            MarcarSinBorrar(db, departamentoId);
     }
 
     private static void MarcarSinBorrar(PosDbContext db, Guid departamentoId)
@@ -245,10 +262,13 @@ public static class CatalogoParaEleventa
         var mapeos = await db.MapeosImportacion.AsNoTracking().Where(m => m.Origen == Origen && (m.Entidad == nameof(Variante) || m.Entidad == nameof(Departamento)))
             .ToListAsync(ct);
         var deEleventa = mapeos.Where(m => m.Entidad == nameof(Variante)).GroupBy(m => m.IdNuevo).ToDictionary(g => g.Key, g => Primero(g.Select(m => m.IdOrigen)));
-        var deptoDe = mapeos.Where(m => m.Entidad == nameof(Departamento)).GroupBy(m => m.IdNuevo).ToDictionary(g => g.Key, g => Primero(g.Select(m => m.IdOrigen)));
         var departamentos = await db.Departamentos.AsNoTracking().ToDictionaryAsync(d => d.Id, ct);
         var filas = e.Productos.GroupBy(f => f.Id).ToDictionary(g => g.Key, g => g.First());
         var activosAlla = e.Departamentos.Where(d => d.Activo).ToList();
+        // El emparejado que usa el puente: de los de allá, el activo de número más bajo (EmparejadoActivo).
+        var deptoDe = mapeos.Where(m => m.Entidad == nameof(Departamento)).GroupBy(m => m.IdNuevo)
+            .ToDictionary(g => g.Key, g => EmparejadoActivo(Todos(g.Select(m => m.IdOrigen)), id => activosAlla.Any(a => a.Id == id)));
+        var sinAlla = activosAlla.Any(a => ReglasEleventa.EsSinDepartamento(a.Nombre));
         var r = new EnsayoDelCatalogo();
         var nuevos = new HashSet<Guid>();
         void Ejemplo(string texto)
@@ -260,7 +280,7 @@ public static class CatalogoParaEleventa
         // departamento, o el activo que se llame igual.
         int? DeptoAlla(Guid id)
         {
-            if (deptoDe.GetValueOrDefault(id) is { } suyo && activosAlla.Any(d => d.Id == suyo))
+            if (deptoDe.GetValueOrDefault(id) is { } suyo)
                 return suyo;
             if (!departamentos.TryGetValue(id, out var d))
                 return null;
@@ -275,12 +295,28 @@ public static class CatalogoParaEleventa
         {
             var sinBorrar = (await db.MapeosImportacion.AsNoTracking().Where(m => m.Origen == Origen && m.Entidad == EntidadDepartamentoSinBorrar)
                 .Select(m => m.IdNuevo).ToListAsync(ct)).ToHashSet();
-            foreach (var d in departamentos.Values.Where(d => !d.Activo && !sinBorrar.Contains(d.Id) && deptoDe.GetValueOrDefault(d.Id) is { } suyo
-                         && activosAlla.Any(a => a.Id == suyo)))
+            foreach (var d in departamentos.Values.Where(d => !d.Activo && !sinBorrar.Contains(d.Id) && !EsEspecial(d.Nombre) && deptoDe.GetValueOrDefault(d.Id) is not null))
             {
                 r.DepartamentosBorrados++;
                 Ejemplo($"Departamento borrado: {d.Nombre}");
             }
+        }
+        // Los emparejados que la primera pasada renombra allá (los especiales no se tocan; uno de más de 20 letras queda por revisar).
+        foreach (var d in departamentos.Values.Where(d => d.Activo && !EsEspecial(d.Nombre)).OrderBy(d => d.Nombre, StringComparer.CurrentCulture))
+        {
+            if (deptoDe.GetValueOrDefault(d.Id) is not { } suyo)
+                continue;
+            var alla = activosAlla.First(a => a.Id == suyo);
+            if (EsEspecial(alla.Nombre) || string.Equals(alla.Nombre.Trim(), Departamento.NombreLimpio(d.Nombre), StringComparison.Ordinal))
+                continue;
+            if (Departamento.NombreLimpio(d.Nombre).Length > EnvioEleventa.LargoDelDepartamento)
+            {
+                r.PorRevisar++;
+                Ejemplo($"Por revisar: el departamento «{alla.Nombre.Trim()}» no se renombra a «{d.Nombre}» (más de {EnvioEleventa.LargoDelDepartamento} letras)");
+                continue;
+            }
+            r.DepartamentosRenombrados++;
+            Ejemplo($"Departamento renombrado: «{alla.Nombre.Trim()}» → «{Departamento.NombreLimpio(d.Nombre)}»");
         }
         foreach (var v in variantes.OrderBy(v => productos[v.ProductoId].Nombre, StringComparer.CurrentCulture))
         {
@@ -304,6 +340,13 @@ public static class CatalogoParaEleventa
                 continue;
             }
             var depto = DeptoAlla(producto.DepartamentoId);
+            // Como el puente: lo de aquí sin departamento necesita el «- Sin Departamento -» activo de allá, y sin él no se escribe.
+            if (!sinAlla && departamentos.TryGetValue(producto.DepartamentoId, out var suyoAqui) && ReglasEleventa.EsSinDepartamento(suyoAqui.Nombre))
+            {
+                r.PorRevisar++;
+                Ejemplo($"Por revisar: {nombre} (sin «- Sin Departamento -» activo en eleventa)");
+                continue;
+            }
             if (depto is null && departamentos.TryGetValue(producto.DepartamentoId, out var dep) && nuevos.Add(dep.Id))
             {
                 if (ReglasEleventa.EsSinDepartamento(dep.Nombre))
@@ -327,8 +370,18 @@ public static class CatalogoParaEleventa
                     Ejemplo($"Por revisar: {nombre} (alta a granel por {(v.UnidadBase == UnidadBase.Litro ? "litro" : "pieza")}, sin observar en eleventa)");
                     continue;
                 }
+                // Como el puente: sin código, o con uno que eleventa no vende, no se da de alta; y uno que se queda sin departamento allá
+                // (no cabe, o no hay) va al «- Sin Departamento -».
+                var codigo = codigos[v.Id].FirstOrDefault();
+                if (codigo is null || codigo.Length > EnvioEleventa.LargoDelCodigo || depto is null && !sinAlla)
+                {
+                    r.PorRevisar++;
+                    Ejemplo($"Por revisar: {nombre} ({(codigo is null ? "sin código" : codigo.Length > EnvioEleventa.LargoDelCodigo
+                        ? $"el código {codigo} es de más de {EnvioEleventa.LargoDelCodigo} letras" : "sin «- Sin Departamento -» activo en eleventa")})");
+                    continue;
+                }
                 r.Altas++;
-                Ejemplo($"Alta: {nombre} ({codigos[v.Id].FirstOrDefault() ?? "sin código"})");
+                Ejemplo($"Alta: {nombre} ({codigo})");
                 continue;
             }
             if (!codigos[v.Id].Contains(fila.Codigo.Trim(), StringComparer.Ordinal))
@@ -442,6 +495,17 @@ public static class CatalogoParaEleventa
         Primero(await db.MapeosImportacion.AsNoTracking().Where(m => m.Origen == Origen && m.Entidad == nameof(Departamento) && m.IdNuevo == departamentoId)
             .Select(m => m.IdOrigen).ToListAsync(ct));
 
+    /// <summary>Los números de allá, de menor a mayor.</summary>
+    private static List<int> Todos(IEnumerable<string> ids) =>
+        ids.Select(i => int.TryParse(i, CultureInfo.InvariantCulture, out var n) ? n : (int?)null).OfType<int>().Order().ToList();
+
+    /// <summary>
+    /// De los departamentos de allá emparejados con uno de aquí, el que usan el puente y la lectura: el activo de número más bajo. Si el más
+    /// bajo se borró allá, el siguiente activo; sin ninguno activo, vacío (el puente lo busca por nombre o lo crea).
+    /// </summary>
+    public static int? EmparejadoActivo(IEnumerable<int> emparejados, Func<int, bool> activoAlla) =>
+        emparejados.Order().Cast<int?>().FirstOrDefault(id => activoAlla(id!.Value));
+
     private static int? Primero(IEnumerable<string> ids) =>
         ids.Select(i => int.TryParse(i, CultureInfo.InvariantCulture, out var n) ? n : (int?)null).OfType<int>().Order().Cast<int?>().FirstOrDefault();
 
@@ -520,7 +584,9 @@ public static class CatalogoParaEleventa
     public static async Task<DepartamentoParaEleventa> DepartamentoAsync(PosDbContext db, Guid departamentoId, CancellationToken ct = default)
     {
         var d = await db.Departamentos.AsNoTracking().Where(x => x.Id == departamentoId).Select(x => new { x.Nombre, x.Activo }).FirstOrDefaultAsync(ct);
-        return new DepartamentoParaEleventa(await DepartamentoDeEleventaAsync(db, departamentoId, ct), d?.Nombre ?? "", d?.Activo ?? false);
+        var emparejados = Todos(await db.MapeosImportacion.AsNoTracking().Where(m => m.Origen == Origen && m.Entidad == nameof(Departamento)
+            && m.IdNuevo == departamentoId).Select(m => m.IdOrigen).ToListAsync(ct));
+        return new DepartamentoParaEleventa(emparejados.Count > 0 ? emparejados[0] : null, d?.Nombre ?? "", d?.Activo ?? false, emparejados);
     }
 
     /// <summary>
@@ -572,6 +638,9 @@ public static class CatalogoParaEleventa
                 db.MapeosImportacion.RemoveRange(await db.MapeosImportacion
                     .Where(m => m.Origen == Origen && m.Entidad == nameof(Departamento) && m.IdNuevo == departamentoId).ToListAsync(ct));
                 db.MapeosImportacion.Add(new MapeoImportacion { Origen = Origen, Entidad = nameof(Departamento), IdOrigen = idOrigen, IdNuevo = departamentoId });
+                // Desactivado aquí (un producto que se quedó en él): emparejarlo no es desactivarlo después de encender, y no se borra allá.
+                if (!await db.Departamentos.AsNoTracking().AnyAsync(d => d.Id == departamentoId && d.Activo, ct))
+                    await MarcarSinBorrarAsync(db, departamentoId, ct);
                 await PonerAsync(db, await db.Variantes.AsNoTracking().Where(v => v.Producto!.DepartamentoId == departamentoId && v.Id != varianteId)
                     .Select(v => v.Id).ToListAsync(ct), ahoraUtc, ct);
             }
@@ -653,6 +722,9 @@ public sealed class EnsayoDelCatalogo
 
     /// <summary>Los que se crearían allá (sin los de más de 20 letras, que no se crean: van en <see cref="PorRevisar"/>).</summary>
     public int DepartamentosNuevos { get; set; }
+
+    /// <summary>Los emparejados que la primera pasada renombra allá.</summary>
+    public int DepartamentosRenombrados { get; set; }
 
     /// <summary>Los emparejados que se borrarían allá (con sus productos al «- Sin Departamento -»).</summary>
     public int DepartamentosBorrados { get; set; }

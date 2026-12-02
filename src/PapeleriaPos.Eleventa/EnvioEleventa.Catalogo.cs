@@ -39,9 +39,22 @@ namespace PapeleriaPos.Eleventa;
 public sealed record ProductoParaEleventa(int? ProductoId, IReadOnlyList<string> Codigos, string Nombre, DepartamentoParaEleventa Departamento,
     bool AGranel, int Medida, decimal Precio, decimal? Mayoreo, decimal? Costo, decimal? CostoAMano, bool UsaInventario, bool DarDeBaja, DateTime CuandoLocal);
 
-/// <param name="Id">El <c>DEPARTAMENTOS.ID</c> con que ya se emparejó; vacío, se busca por su nombre.</param>
+/// <param name="Id">El <c>DEPARTAMENTOS.ID</c> con que ya se emparejó (el más bajo); vacío, se busca por su nombre.</param>
 /// <param name="Activo">Aquí se usa; desactivado, en eleventa se borra como allá (<see cref="EnvioEleventa.PonerDepartamentoAsync"/>).</param>
-public sealed record DepartamentoParaEleventa(int? Id, string Nombre, bool Activo = true);
+/// <param name="Emparejados">
+/// Todos los de allá emparejados con él, de menor a mayor: se usa el primero que siga activo allá (como la lectura,
+/// <see cref="CatalogoParaEleventa.EmparejadoActivo"/>). Vacío, solo <paramref name="Id"/>.
+/// </param>
+public sealed record DepartamentoParaEleventa(int? Id, string Nombre, bool Activo = true, IReadOnlyList<int>? Emparejados = null)
+{
+    /// <summary>Los de allá que pueden ser el suyo, de menor a mayor.</summary>
+    public IReadOnlyList<int> Candidatos => Emparejados is { Count: > 0 } todos ? todos : Id is { } id ? [id] : [];
+
+    public bool Equals(DepartamentoParaEleventa? otro) =>
+        otro is not null && Id == otro.Id && Nombre == otro.Nombre && Activo == otro.Activo && Candidatos.SequenceEqual(otro.Candidatos);
+
+    public override int GetHashCode() => HashCode.Combine(Id, Nombre, Activo);
+}
 
 /// <summary>Cómo quedó un producto en eleventa.</summary>
 /// <param name="ProductoId">Su <c>PRODUCTOS.ID</c> (el nuevo, en un alta).</param>
@@ -144,8 +157,8 @@ public static partial class EnvioEleventa
     private static async Task<(int? Id, bool Creado, string? Falta)> DepartamentoAsync(Sql sql, DepartamentoParaEleventa d)
     {
         var activos = (await sql.FilasAsync("SELECT ID, NOMBRE, ACTIVO FROM DEPARTAMENTOS ORDER BY ID", [])).Where(f => Activo(f[2])).ToList();
-        if (d.Id is { } id && activos.Any(f => Convert.ToInt32(f[0]) == id))
-            return (id, false, null);
+        if (CatalogoParaEleventa.EmparejadoActivo(d.Candidatos, id => activos.Any(f => Convert.ToInt32(f[0]) == id)) is { } emparejado)
+            return (emparejado, false, null);
         var nombre = Departamento.NombreLimpio(d.Nombre);
         // El «Sin departamento» de aquí (el que crea la lectura) es el «- Sin Departamento -» de eleventa: no se crea otro junto a él.
         if (ReglasEleventa.EsSinDepartamento(nombre))
@@ -336,9 +349,20 @@ public static partial class EnvioEleventa
             await using var sql = new Sql(c, tx, ct);
             await RevisarHuellaAsync(c, tx, caja, ct);
             var cambios = new List<string>();
-            if (d.Id is { } id && await sql.FilaAsync("SELECT NOMBRE, ACTIVO FROM DEPARTAMENTOS WHERE ID = @id", [("id", id)]) is { } fila && Activo(fila[1]))
+            // El emparejado que sigue activo allá, el de número más bajo (como la lectura).
+            var activos = new List<(int Id, string Nombre)>();
+            foreach (var candidato in d.Candidatos)
+                if (await sql.FilaAsync("SELECT NOMBRE, ACTIVO FROM DEPARTAMENTOS WHERE ID = @id", [("id", candidato)]) is { } f && Activo(f[1]))
+                    activos.Add((candidato, f[0] is string n ? n.Trim() : ""));
+            if (activos.Count > 0)
             {
-                var antes = fila[0] is string n ? n.Trim() : "";
+                var (id, antes) = activos[0];
+                // Los especiales de eleventa (de ellos dependen las bajas, las altas sin departamento y las ventas con artículo común) no se
+                // renombran ni se borran desde aquí, aunque estén emparejados o aquí se llamen de otro modo.
+                if ((CatalogoParaEleventa.EsEspecial(antes) || CatalogoParaEleventa.EsEspecial(d.Nombre))
+                    && (!d.Activo || !string.Equals(antes, Departamento.NombreLimpio(d.Nombre), StringComparison.Ordinal)))
+                    throw new ChoqueConEleventa($"«{antes}» es un departamento especial de eleventa: desde aquí no se renombra ni se borra (de él dependen "
+                        + "las bajas, las altas sin departamento o las ventas con artículo común).");
                 if (!d.Activo)
                 {
                     var sin = await SinDepartamentoDelCatalogoAsync(sql);

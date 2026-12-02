@@ -1372,7 +1372,8 @@
                         else
                         {
                             <p id="aj-@QuienMandaCatalogo-ensayo">La primera vez en eleventa: @_ensayo.Altas altas, @_ensayo.Cambios cambios, @_ensayo.Bajas bajas,
-                                @_ensayo.DepartamentosNuevos departamentos nuevos, @_ensayo.DepartamentosBorrados departamentos borrados y @_ensayo.PorRevisar por revisar.</p>
+                                @_ensayo.DepartamentosNuevos departamentos nuevos, @_ensayo.DepartamentosRenombrados departamentos renombrados,
+                                @_ensayo.DepartamentosBorrados departamentos borrados y @_ensayo.PorRevisar por revisar.</p>
                             @if (_ensayo.Ejemplos.Count > 0)
                             {
                                 <ul class="vn-ensayo">
@@ -1413,6 +1414,12 @@
     {
         if (_catalogo is null || _catalogo.ElPosManda == pos)
             return;
+        // Mientras falte algo para encender no se ofrece: lo dice el renglón, sin leer eleventa ni pedir Enter.
+        if (pos && _catalogo.Faltan is { Count: > 0 } faltan)
+        {
+            Error(QuienMandaCatalogo, $"Todavía no se puede prender: {string.Join(" ", faltan)}");
+            return;
+        }
         if (!pos && _catalogo.PorMandar == 0 && _catalogo.ProductosNuevos == 0)
         {
             await GuardarQuienMandaAsync(false, aunqueSePierdan: false);
@@ -1437,7 +1444,8 @@
     /// <summary>En la confirmación: Enter confirma, Escape cancela (y el cursor regresa a la opción de ahora).</summary>
     private async Task TeclaEnLaConfirmacionAsync(KeyboardEventArgs e)
     {
-        if (_confirmarCatalogo is not { } prender)
+        // Enter sostenido no confirma: solo una tecla nueva (sobre todo al apagar, «Enter lo apaga de todos modos»).
+        if (_confirmarCatalogo is not { } prender || e.Repeat)
             return;
         if (e.Key == "Escape")
         {
@@ -1465,9 +1473,11 @@
                 return;
             try
             {
-                _catalogo = await Cliente.GuardarQuienMandaEnElCatalogoAsync(Caja.Id, new SolicitudQuienMandaEnElCatalogo(Sesion.UsuarioId, pos, aunqueSePierdan));
+                // Al apagarlo confirmado, con lo que decía la pantalla: si ya cambió, el servicio pregunta otra vez.
+                _catalogo = await Cliente.GuardarQuienMandaEnElCatalogoAsync(Caja.Id, new SolicitudQuienMandaEnElCatalogo(Sesion.UsuarioId, pos, aunqueSePierdan,
+                    aunqueSePierdan ? _catalogo?.PorMandar ?? 0 : null, aunqueSePierdan ? _catalogo?.ProductosNuevos ?? 0 : null));
             }
-            catch (ErrorCaja ex) when (!pos && !aunqueSePierdan && ex.Message.Contains(AdvertenciaDelCatalogo.Confirmalo, StringComparison.Ordinal))
+            catch (ErrorCaja ex) when (!pos && ex.Message.Contains(AdvertenciaDelCatalogo.Confirmalo, StringComparison.Ordinal))
             {
                 _catalogo = await Cliente.QuienMandaEnElCatalogoAsync(Caja.Id);
                 pideConfirmar = true;

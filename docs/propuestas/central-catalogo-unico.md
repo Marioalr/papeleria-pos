@@ -226,6 +226,14 @@ PR en serie; ver `docs/migracion-eleventa.md`, «El catálogo, mandado a elevent
 - **Los rechazos del catálogo se cuentan en la memoria del servicio:** si el servicio se reinicia, se vuelven a contar desde cero.
 - **El alta a granel por litro o por pieza a granel** queda por revisar hasta observarla en eleventa.
 - El mayoreo sin decidir ya no es un pendiente: es anulable, no se toca.
+- **Condición para quitar «Falta recibir mercancía en el POS (paso R2)»** de `FaltaParaEncender` (en R2 o en otro PR), de la segunda
+  revisión del #278. Antes tienen que estar:
+  - **N1:** los departamentos especiales de eleventa («- Sin Departamento -» y «Productos Comunes») no se renombran ni se borran desde
+    aquí;
+  - **N2:** un error de configuración o de espera no cuenta como rechazo del catálogo;
+  - **N3:** un departamento desactivado aquí que el puente empareja allá no se borra después.
+
+  Los tres están hechos en el PR que sigue al #278 (`catalogo/departamentos-especiales`).
 
 **Para poder encender:**
 
