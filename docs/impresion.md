@@ -521,7 +521,9 @@ correcto») y «un papel por defecto en configuración, ese papel se elige si no
   los costos de la sucursal (y a la bitácora, sin montos). Con Control Print en la caja 2 los costos vienen de allá: ahí no se elige.
 - **El papel de una impresión, en F2** (2026-11-29; del inventario desde el 2026-11-30, el dueño: «debería poder seleccionarse un papel del
   inventario»): con el cursor en la tarjeta, **P** (o su botón «Papel») abre los papeles del inventario, los productos de los departamentos
-  que empiezan con «Papel», con su precio por hoja. Sin departamento de papel todavía, se busca en el catálogo. Enter cambia el papel:
+  que empiezan con «Papel», con su precio por hoja. **Sin departamento de papel todavía** (el dueño, 2026-12-02: «limitar la tecla P»), solo
+  ofrece los papeles de la Configuración de esa impresora que tienen su producto del inventario, nunca todo el catálogo; si ninguno lo tiene, lo
+  dice y el cursor queda en «Volver» (Esc o Enter regresan). El servicio rechaza otro producto aunque llegue por la API. Enter cambia el papel:
   - **la tinta no cambia** (el dueño, 2026-11-30: «se debe tomar la tinta medida»): la puso la impresora con el tipo de papel del driver, que
     se queda en la impresión;
   - el papel cuesta lo de la hoja de ese producto (su último costo; si no se sabe, su precio) y se cobra a su precio de menudeo por hoja; lo

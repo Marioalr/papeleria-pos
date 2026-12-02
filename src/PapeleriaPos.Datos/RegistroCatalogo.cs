@@ -94,24 +94,49 @@ public sealed class RegistroCatalogo(PosDbContext db, bool lecturaDeEleventa = f
     /// <summary>Lo que se puede elegir como el papel de las impresiones (<see cref="PapelesDelInventarioDto"/>).</summary>
     public async Task<PapelesDelInventarioDto> PapelesAsync(CancellationToken ct = default)
     {
-        var departamentos = (await db.Departamentos.AsNoTracking().Where(d => d.Activo).ToListAsync(ct)).Where(d => EsDePapel(d.Nombre)).ToList();
+        var departamentos = await DepartamentosDePapelAsync(ct);
         if (departamentos.Count == 0)
             return new([], []);
         var ids = departamentos.Select(d => d.Id).ToList();
         var variantes = await db.Variantes.AsNoTracking().Include(v => v.Producto)
             .Where(v => v.Activa && v.JuntadaEnId == null && v.Producto!.Activo && ids.Contains(v.Producto.DepartamentoId)).ToListAsync(ct);
-        var deVariantes = variantes.Select(v => v.Id).ToList();
-        var precios = (await db.Precios.AsNoTracking().Where(x => deVariantes.Contains(x.VarianteId) && x.PresentacionId == null && x.SucursalId == null)
+        return new(departamentos.Select(d => d.Nombre).Order(StringComparer.CurrentCultureIgnoreCase).ToList(), Opciones(variantes),
+            await PreciosDeMenudeoAsync(variantes, ct));
+    }
+
+    /// <summary>
+    /// Para P en F2 sin departamento de papel (el dueño, 2026-12-02: «limitar la tecla P»): solo esos productos (los de los papeles de la
+    /// Configuración), los activos, con su precio de menudeo. Nunca todo el catálogo.
+    /// </summary>
+    public async Task<PapelesDelInventarioDto> PapelesDeLaConfiguracionAsync(IReadOnlyCollection<Guid> productos, CancellationToken ct = default)
+    {
+        var ids = productos.Distinct().ToList();
+        var variantes = ids.Count == 0 ? [] : await db.Variantes.AsNoTracking().Include(v => v.Producto)
+            .Where(v => ids.Contains(v.Id) && v.Activa && v.JuntadaEnId == null && v.Producto!.Activo).ToListAsync(ct);
+        return new([], Opciones(variantes), await PreciosDeMenudeoAsync(variantes, ct), DeLaConfiguracion: true);
+    }
+
+    /// <summary>Si la sucursal ya tiene departamentos de papel (con ellos, P ofrece sus productos; sin ellos, solo los de la Configuración).</summary>
+    public async Task<bool> HayDepartamentoDePapelAsync(CancellationToken ct = default) => (await DepartamentosDePapelAsync(ct)).Count > 0;
+
+    private async Task<List<Departamento>> DepartamentosDePapelAsync(CancellationToken ct) =>
+        (await db.Departamentos.AsNoTracking().Where(d => d.Activo).ToListAsync(ct)).Where(d => EsDePapel(d.Nombre)).ToList();
+
+    private static List<OpcionCatalogoDto> Opciones(IEnumerable<Variante> variantes) =>
+        variantes.Select(v => new OpcionCatalogoDto(v.Id, Nombre(v.Producto!, v))).OrderBy(o => o.Nombre, StringComparer.CurrentCultureIgnoreCase).ToList();
+
+    private async Task<Dictionary<Guid, long>> PreciosDeMenudeoAsync(IEnumerable<Variante> variantes, CancellationToken ct)
+    {
+        var ids = variantes.Select(v => v.Id).ToList();
+        return ids.Count == 0 ? [] : (await db.Precios.AsNoTracking().Where(x => ids.Contains(x.VarianteId) && x.PresentacionId == null && x.SucursalId == null)
                 .ToListAsync(ct))
             .Where(EsMenudeo).GroupBy(x => x.VarianteId).ToDictionary(g => g.Key, g => g.First().PrecioCentavos);
-        return new(departamentos.Select(d => d.Nombre).Order(StringComparer.CurrentCultureIgnoreCase).ToList(),
-            variantes.Select(v => new OpcionCatalogoDto(v.Id, Nombre(v.Producto!, v))).OrderBy(o => o.Nombre, StringComparer.CurrentCultureIgnoreCase).ToList(),
-            precios);
     }
 
     /// <summary>
     /// Un papel del inventario para una impresión (P en F2, 2026-11-30): su nombre, su precio de menudeo por hoja y su último costo. Con departamentos
-    /// de papel, solo uno de ellos; sin ellos (todavía no se limpian), cualquier producto activo. Vacío si no se puede elegir.
+    /// de papel, solo uno de ellos; sin ellos (todavía no se limpian), cualquier producto activo: quien llama lo limita a los de la Configuración
+    /// (2026-12-02). Vacío si no se puede elegir.
     /// </summary>
     public async Task<Impresiones.PapelDelInventario?> PapelAsync(Guid varianteId, CancellationToken ct = default)
     {

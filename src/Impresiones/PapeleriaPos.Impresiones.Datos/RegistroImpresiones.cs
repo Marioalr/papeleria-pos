@@ -336,6 +336,16 @@ public sealed class RegistroImpresiones(DbContext db, IPosParaImpresiones pos)
         $"Salió a medias (la impresora contó {t.CarasContadas} de {t.Caras} caras): cobra solo lo que salió o márcala como no vendida; el papel no se "
         + "cambia en una impresión incompleta.";
 
+    /// <summary>
+    /// Los productos del inventario de los papeles de la Configuración de la impresora de esa impresión (P sin departamento de papel; el dueño,
+    /// 2026-12-02: «limitar la tecla P»). Vacío si ningún papel tiene su producto.
+    /// </summary>
+    public async Task<List<Guid>> ProductosDePapelAsync(Guid trabajoId, CancellationToken ct = default)
+    {
+        var trabajo = await Trabajos.FindAsync([trabajoId], ct) ?? throw new InvalidOperationException("La impresión no existe.");
+        return (await CostosDelTrabajoAsync(trabajo, ct)).Papers.Select(p => p.VarianteId).OfType<Guid>().Distinct().ToList();
+    }
+
     private async Task<CostSettings> CostosDelTrabajoAsync(TrabajoImpresion trabajo, CancellationToken ct)
     {
         var impresoras = new ServicioImpresora(db, pos);

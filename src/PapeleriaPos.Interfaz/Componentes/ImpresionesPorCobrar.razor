@@ -89,9 +89,11 @@ else if (_papel is { } paraPapel)
        (su precio por hoja del inventario) y, al cobrar, baja ese producto. Enter guarda, Esc regresa. *@
     <p id="imp-papel-titulo">El papel de «@paraPapel.Documento»: hoy <strong>@(paraPapel.PapelProducto ?? $"{paraPapel.Tamano} · {paraPapel.TipoPapel ?? "sin tipo"}")</strong>
         (@Formato.Dinero(paraPapel.PrecioCentavos)).</p>
-    @if (_papelesDelInventario is { Departamentos.Count: > 0 } papeles)
+    @if (_papelesDelInventario is { Variantes.Count: > 0 } papeles)
     {
-        <label>Papel del inventario
+        @* Sin departamento de papel (el dueño, 2026-12-02: «limitar la tecla P»): solo los papeles de la Configuración con su producto, nunca todo
+           el catálogo. *@
+        <label>@(papeles.DeLaConfiguracion ? "Papel de la Configuración (sin departamento de papel)" : "Papel del inventario")
             <select id="imp-papel-elegir" data-esc data-solo-flechas value="@_papelElegido" @onchange="e => _papelElegido = e.Value?.ToString() ?? string.Empty"
                     @onkeydown="AlTeclearPapelAsync">
                 @foreach (var v in papeles.Variantes)
@@ -103,22 +105,7 @@ else if (_papel is { } paraPapel)
     }
     else
     {
-        @* Sin departamentos de papel (todavía no se limpian): se busca en todo el catálogo, como al elegir el producto de un papel. *@
-        <label>Busca el papel en el inventario
-            <input id="imp-papel-buscar" data-esc autocomplete="off" placeholder="Opalina, cartulina, fotográfico…" value="@_papelBuscar"
-                   @oninput="e => BuscarPapelAsync(e.Value?.ToString())" @onkeydown="AlTeclearPapelAsync" />
-        </label>
-        @* ↑ ↓ desde la búsqueda pasan por los resultados (revisión del PR #258: eran botones sin flechas); el elegido va resaltado. *@
-        <div class="imp-acciones" role="listbox">
-            @foreach (var r in _papelEncontrados)
-            {
-                var encontrado = r;
-                <button class="boton chico @(encontrado.VarianteId.ToString() == _papelElegido ? "principal" : "")" role="option"
-                        aria-selected="@(encontrado.VarianteId.ToString() == _papelElegido ? "true" : "false")" @onclick="() => ElegirPapelAsync(encontrado.VarianteId)">
-                    @encontrado.Descripcion · @Formato.Dinero(encontrado.PrecioCentavos)
-                </button>
-            }
-        </div>
+        <p class="error" id="imp-papel-ninguno" role="status">@(_papelesDelInventario is { DeLaConfiguracion: true } ? SinPapelesDeLaConfiguracion : SinPapelesDelDepartamento)</p>
     }
     <p class="nota">La tinta no cambia: es la que se midió. Cambia lo que se cobra de papel (su precio por hoja en el inventario) y, al cobrar, baja de su existencia.</p>
     @if (_error is not null)
@@ -127,13 +114,16 @@ else if (_papel is { } paraPapel)
     }
     <div class="vn-panel-ayuda"><span><kbd>↑</kbd> <kbd>↓</kbd> elegir</span><span><kbd>Enter</kbd> guardar</span><span><kbd>Esc</kbd> regresar</span></div>
     <div class="acciones">
-        <button id="imp-papel-volver" class="boton" @onclick="CerrarPapelAsync">Volver</button>
+        <button id="imp-papel-volver" class="boton" data-esc @onclick="CerrarPapelAsync" @onkeydown="AlTeclearVolverDelPapelAsync">Volver</button>
         @if (paraPapel.PapelProducto is not null)
         {
             @* Revisión del PR #258: no se podía regresar al papel de la Configuración. *@
             <button id="imp-papel-configuracion" class="boton" disabled="@_ocupado" @onclick="PapelDeLaConfiguracionAsync">Papel de la Configuración (@paraPapel.Tamano · @(paraPapel.TipoPapel ?? "sin tipo"))</button>
         }
-        <button id="imp-papel-guardar" class="boton principal" disabled="@_ocupado" @onclick="GuardarPapelAsync">Cambiar el papel</button>
+        @if (_papelesDelInventario is { Variantes.Count: > 0 })
+        {
+            <button id="imp-papel-guardar" class="boton principal" disabled="@_ocupado" @onclick="GuardarPapelAsync">Cambiar el papel</button>
+        }
     </div>
 }
 else if (_precio is { } paraPrecio)
@@ -1209,7 +1199,7 @@ else
         if (_enfocarPapel && _papel is not null)
         {
             _enfocarPapel = false;
-            await (_modulo ??= new ModuloCaja(Js)).EnfocarAsync(_papelesDelInventario is { Departamentos.Count: > 0 } ? "#imp-papel-elegir" : "#imp-papel-buscar");
+            await (_modulo ??= new ModuloCaja(Js)).EnfocarAsync(_papelesDelInventario is { Variantes.Count: > 0 } ? "#imp-papel-elegir" : "#imp-papel-volver");
             return;
         }
         if (_enfocarPrecio && _precio is not null && _autorizarPrecio is null)
@@ -1556,16 +1546,22 @@ else
     private ImpresionPorCobrarDto? _papel;
     private PapelesDelInventarioDto? _papelesDelInventario;
     private string _papelElegido = "";
-    private string _papelBuscar = "";
-    private List<ResultadoBusquedaDto> _papelEncontrados = [];
     private bool _enfocarPapel;
+
+    /// <summary>Sin departamento de papel y sin papeles de la Configuración con su producto: P no tiene qué ofrecer (2026-12-02).</summary>
+    public const string SinPapelesDeLaConfiguracion =
+        "Sin departamento de papel, P solo ofrece los papeles de la Configuración que tienen su producto del inventario, y esta impresora no tiene "
+        + "ninguno. Ponle su producto a un papel en Configuración › Impresoras, o crea un departamento «Papel».";
+
+    /// <summary>Hay departamento de papel, pero sin productos activos.</summary>
+    public const string SinPapelesDelDepartamento = "El departamento de papel no tiene productos activos: agrégalos en Productos.";
 
     private async Task AbrirPapelAsync(ImpresionPorCobrarDto impresion)
     {
         _error = null;
         try
         {
-            _papelesDelInventario = await Cliente.PapelesDelInventarioAsync();
+            _papelesDelInventario = await Cliente.PapelesParaAsync(impresion.Id);
         }
         catch (ErrorCaja ex)
         {
@@ -1575,62 +1571,22 @@ else
         // Empieza en el que ya tenía elegido, o en el primero de la lista.
         _papelElegido = _papelesDelInventario.Variantes.FirstOrDefault(v => v.Id == impresion.PapelVarianteId)?.Id.ToString()
             ?? _papelesDelInventario.Variantes.FirstOrDefault()?.Id.ToString() ?? "";
-        (_papelBuscar, _papelEncontrados, _papelBuscadoCon) = ("", [], "");
         (_papel, _vistazo, _enfocarPapel) = (impresion, null, true);
     }
 
-    /// <summary>Sin departamentos de papel: lo que se escribe busca en el catálogo (desde 2 letras), como en la Configuración.</summary>
-    private async Task BuscarPapelAsync(string? texto)
+    /// <summary>En «Volver» (donde queda el cursor si no hay papel que elegir): Esc también regresa; Enter es su clic.</summary>
+    private async Task AlTeclearVolverDelPapelAsync(KeyboardEventArgs e)
     {
-        _papelBuscar = texto ?? "";
-        if (_papelBuscar.Trim().Length < 2)
-        {
-            (_papelEncontrados, _papelElegido) = ([], "");
-            return;
-        }
-        try
-        {
-            var encontrados = await Cliente.BuscarAsync(_papelBuscar.Trim(), Caja.SucursalId, maximo: 8);
-            if (_papelBuscar == texto)
-                (_papelEncontrados, _papelElegido, _papelBuscadoCon) = (encontrados, encontrados.FirstOrDefault()?.VarianteId.ToString() ?? "",
-                    _papelBuscar.Trim());
-        }
-        catch (ErrorCaja ex)
-        {
-            _error = ex.Message;
-        }
-    }
-
-    /// <summary>Lo que se buscó para los resultados que se ven: si lo escrito ya es otro, Enter busca antes de guardar.</summary>
-    private string _papelBuscadoCon = "";
-
-    private async Task ElegirPapelAsync(Guid varianteId)
-    {
-        _papelElegido = varianteId.ToString();
-        await GuardarPapelAsync();
+        if (e.Key == "Escape")
+            await CerrarPapelAsync();
     }
 
     private async Task AlTeclearPapelAsync(KeyboardEventArgs e)
     {
         if (e.Key == "Escape")
             await CerrarPapelAsync();
-        else if (e.Key is "ArrowDown" or "ArrowUp" && _papelesDelInventario is not { Departamentos.Count: > 0 } && _papelEncontrados.Count > 0)
-        {
-            var i = _papelEncontrados.FindIndex(r => r.VarianteId.ToString() == _papelElegido);
-            i = Math.Clamp(i + (e.Key == "ArrowDown" ? 1 : -1), 0, _papelEncontrados.Count - 1);
-            _papelElegido = _papelEncontrados[i].VarianteId.ToString();
-        }
-        else if (e.Key == "Enter")
-        {
-            // Un Enter rápido guardaba el de la búsqueda anterior (revisión del PR #258): primero los resultados de lo escrito.
-            if (_papelesDelInventario is not { Departamentos.Count: > 0 } && _papelBuscar.Trim() != _papelBuscadoCon)
-            {
-                await BuscarPapelAsync(_papelBuscar);
-                if (_papelBuscar.Trim() != _papelBuscadoCon)
-                    return;
-            }
+        else if (e.Key == "Enter" && _papelesDelInventario is { Variantes.Count: > 0 })
             await GuardarPapelAsync();
-        }
     }
 
     private async Task PapelDeLaConfiguracionAsync()
