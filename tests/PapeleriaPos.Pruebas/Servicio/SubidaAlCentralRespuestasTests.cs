@@ -65,8 +65,11 @@ public sealed class SubidaAlCentralRespuestasTests : IAsyncLifetime
     private static HttpResponseMessage Json<T>(HttpStatusCode codigo, T cuerpo) =>
         new(codigo) { Content = JsonContent.Create(cuerpo, options: ContratoDeSubida.Json) };
 
+    /// <summary>Lo confirmado fuera de la base, junto al enlace de la prueba (otro trabajo, como al reiniciar, lee el mismo).</summary>
+    private ConfirmadoFueraDeLaBase Fuera() => new(Path.Combine(_carpeta, "prueba.confirmado"), NullLogger<ConfirmadoFueraDeLaBase>.Instance);
+
     private SubidaAlCentral Subida(TimeProvider? reloj = null) => new(_tienda.Fabrica.Services.GetRequiredService<IServiceScopeFactory>(), _enlace,
-        new Canal(_central), _tienda.Fabrica.Services.GetRequiredService<ModoPrueba>(),
+        Fuera(), new Canal(_central), _tienda.Fabrica.Services.GetRequiredService<ModoPrueba>(),
         _tienda.Fabrica.Services.GetRequiredService<RestauracionDeRespaldos>(), reloj ?? TimeProvider.System, NullLogger<SubidaAlCentral>.Instance);
 
     /// <summary>Vueltas hasta que quede al día (o se pase de un límite): empieza por la subida completa.</summary>
@@ -119,12 +122,30 @@ public sealed class SubidaAlCentralRespuestasTests : IAsyncLifetime
         await using (var db = _tienda.Base())
             Assert.NotNull(await BandejaDelCentral.SubidaCompletaAsync(db));
 
-        // Un repetido con un hasta más adelante que el lote (otro lote ya llegó más lejos): borra hasta ahí. Aquí, un cambio que se marcó
-        // mientras el lote iba en camino y que el central dice tener.
+        // Lo que cambia mientras el lote va en camino toma un número mayor: el central confirma hasta el lote, y eso se queda y sube después.
         await CambiarUnDepartamentoAsync("Uno");
         _central.Respuestas.Enqueue(l =>
         {
             CambiarUnaMarcaAsync("Mientras").GetAwaiter().GetResult();
+            return Json(HttpStatusCode.OK, new RespuestaDelLote(ResultadoDelLote.Aceptado, l.Hasta));
+        });
+        await subida.VueltaAsync(CancellationToken.None);
+        Assert.Equal(1, await MarcasAsync());
+        await subida.VueltaAsync(CancellationToken.None);
+        Assert.Equal(0, await MarcasAsync());
+        Assert.Contains(_central.Lotes[^1].Tablas.SelectMany(t => t.Filas), f => f.Contains(ValorDeFila.Texto("Mientras")));
+    }
+
+    [Fact]
+    public async Task Un_repetido_con_un_hasta_mayor_que_el_lote_borra_hasta_ahi()
+    {
+        // El contrato: «repetido» dice dónde va el central, que puede ser más que el lote (otro lote ya llegó más lejos).
+        var subida = Subida();
+        await HastaAlDiaAsync(subida);
+        await CambiarUnDepartamentoAsync("Uno");
+        _central.Respuestas.Enqueue(l =>
+        {
+            CambiarUnaMarcaAsync("Ya lo tenía").GetAwaiter().GetResult();
             using var db = _tienda.Base();
             return Json(HttpStatusCode.OK, new RespuestaDelLote(ResultadoDelLote.Repetido, BandejaDelCentral.UltimoCambioAsync(db).GetAwaiter().GetResult()));
         });
@@ -265,6 +286,9 @@ public sealed class SubidaAlCentralRespuestasTests : IAsyncLifetime
         var reloj = new RelojDePrueba(DateTime.UtcNow);
         var subida = Subida(reloj);
         await HastaAlDiaAsync(subida);
+        // Dos días cerrada, sin nada que subir: la primera venta del día siguiente no avisa (cuenta desde que hay algo por subir).
+        reloj.Avanzar(TimeSpan.FromDays(2));
+        await subida.VueltaAsync(CancellationToken.None);
         await CambiarUnDepartamentoAsync("Pendiente");
         _central.SinRed = true;
         await subida.VueltaAsync(CancellationToken.None);
@@ -283,7 +307,7 @@ public sealed class SubidaAlCentralRespuestasTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Al_restaurar_un_respaldo_o_poner_una_copia_vieja_encima_se_sube_todo_sin_borrar_lo_que_no_subio()
+    public async Task Al_restaurar_un_respaldo_o_poner_una_copia_vieja_encima_se_sube_todo_sin_mandar_nada_de_la_epoca_vieja()
     {
         var subida = Subida();
         await HastaAlDiaAsync(subida);
@@ -301,10 +325,10 @@ public sealed class SubidaAlCentralRespuestasTests : IAsyncLifetime
             await CambiarUnDepartamentoAsync($"Después del respaldo {i}");
             await HastaAlDiaAsync(subida);
         }
-        var hastaDelCentral = _central.Lotes[^1].Hasta;
 
         // Alguien pone encima, a mano, la copia de antes (la misma época): regresan el «confirmado» y el contador. Y la tienda escribe algo
-        // nuevo, que toma un número que el central ya tiene.
+        // nuevo, que toma un número que el central ya tiene. Lo de fuera de la base (central.confirmado) no regresa: antes de mandar nada,
+        // la tienda lo nota y sube todo con época nueva.
         await using (var db = _tienda.Base())
         {
             await db.Database.ExecuteSqlRawAsync("UPDATE \"sqlite_sequence\" SET \"seq\" = {0} WHERE \"name\" = 'PorSubir'", contador);
@@ -312,18 +336,31 @@ public sealed class SubidaAlCentralRespuestasTests : IAsyncLifetime
                 LotesDeLaTienda.Confirmado + epoca.ToString("D"));
         }
         await CambiarUnDepartamentoAsync("Nuevo en la copia vieja");
-        Assert.True(await MarcasAsync() > 0);
-        // El central, de verdad, contestaría «repetido» con donde va: la tienda no debe borrar por eso.
-        _central.Respuestas.Enqueue(_ => Json(HttpStatusCode.OK, new RespuestaDelLote(ResultadoDelLote.Repetido, hastaDelCentral)));
         var lotes = _central.Lotes.Count;
 
         await HastaAlDiaAsync(subida);
 
-        // Subió todo en una época nueva, desde 0, con lo nuevo adentro.
-        var nuevos = _central.Lotes.Skip(lotes + 1).ToList();
+        // Nada de la época vieja salió; todo en una época nueva, desde 0, con lo nuevo adentro.
+        var nuevos = _central.Lotes.Skip(lotes).ToList();
         Assert.All(nuevos, l => Assert.NotEqual(epoca, l.Epoca));
         Assert.Equal(0, nuevos[0].Desde);
         Assert.Contains(nuevos.SelectMany(l => l.Tablas).SelectMany(t => t.Filas), f => f.Contains(ValorDeFila.Texto("Nuevo en la copia vieja")));
+
+        // Una copia de una época que ya pasó (con su subida completa): tampoco manda nada de ella.
+        Guid otra;
+        await using (var db = _tienda.Base())
+        {
+            otra = (await IdentidadDeLaInstalacion.EpocaAsync(db))!.Value;
+            await db.Database.ExecuteSqlRawAsync("UPDATE \"Instalacion\" SET \"Epoca\" = {0}", epoca.ToString().ToUpperInvariant());
+            await db.Database.ExecuteSqlRawAsync("INSERT INTO \"Secuencias\" (\"Nombre\", \"Valor\") VALUES ({0}, {1})",
+                BandejaDelCentral.SubidaCompleta + epoca.ToString("D"), confirmado);
+            Assert.Equal(BandejaDelCentral.QueSeEnvia.LoMarcado, (await BandejaDelCentral.QueSeEnviaAsync(db, modoPrueba: false)).Que);
+        }
+        await CambiarUnDepartamentoAsync("En una época que ya pasó");
+        lotes = _central.Lotes.Count;
+        await HastaAlDiaAsync(subida);
+        Assert.All(_central.Lotes.Skip(lotes), l => Assert.True(l.Epoca != epoca && l.Epoca != otra));
+        Assert.Equal(0, _central.Lotes[lotes].Desde);
 
         // Y restaurar un respaldo desde el POS cambia la época (paso 1): también se sube todo desde 0.
         Guid restaurada;
@@ -337,6 +374,205 @@ public sealed class SubidaAlCentralRespuestasTests : IAsyncLifetime
         await HastaAlDiaAsync(subida);
         Assert.Equal(0, _central.Lotes[lotes].Desde);
         Assert.NotEqual(restaurada, _central.Lotes[lotes].Epoca);
+    }
+
+    [Fact]
+    public async Task Si_el_central_ya_aparto_la_epoca_de_la_base_sube_todo_con_epoca_nueva()
+    {
+        var subida = Subida();
+        await HastaAlDiaAsync(subida);
+        var epoca = _central.Lotes[^1].Epoca;
+        await CambiarUnDepartamentoAsync("De una época apartada");
+        _central.Respuestas.Enqueue(_ => Json(HttpStatusCode.UnprocessableEntity,
+            new RespuestaDelLote(ResultadoDelLote.Rechazado, 0, ReceptorDeLotes.DeUnaEpocaApartada)));
+        var lotes = _central.Lotes.Count;
+
+        await HastaAlDiaAsync(subida);
+
+        Assert.Equal(0, await MarcasAsync());
+        Assert.All(_central.Lotes.Skip(lotes + 1), l => Assert.NotEqual(epoca, l.Epoca));
+        Assert.Equal(0, _central.Lotes[lotes + 1].Desde);
+        Assert.Empty(await AvisosAsync());
+    }
+
+    [Fact]
+    public async Task Una_subida_completa_cortada_sigue_en_la_misma_epoca_al_reiniciar()
+    {
+        // Con lotes de verdad confirmados a la mitad: el servicio se reinicia (otro trabajo, sin nada en memoria) y sigue donde iba.
+        var subida = Subida();
+        for (var i = 0; i < 3; i++)
+            await subida.VueltaAsync(CancellationToken.None);
+        Assert.Equal(2, _central.Lotes.Count);
+        Assert.True(await MarcasAsync() > 0);
+        await using (var db = _tienda.Base())
+            Assert.Null(await BandejaDelCentral.SubidaCompletaAsync(db));
+
+        await HastaAlDiaAsync(Subida());
+
+        Assert.True(_central.Lotes.Count > 2);
+        Assert.All(_central.Lotes, l => Assert.Equal(_central.Lotes[0].Epoca, l.Epoca));
+        for (var i = 1; i < _central.Lotes.Count; i++)
+            Assert.Equal(_central.Lotes[i - 1].Hasta, _central.Lotes[i].Desde);
+        await using (var db = _tienda.Base())
+            Assert.NotNull(await BandejaDelCentral.SubidaCompletaAsync(db));
+    }
+
+    public static TheoryData<string, Func<LoteDeSubida, HttpResponseMessage>> Basura => new()
+    {
+        { "HTML de otro servidor", _ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("<html>hola</html>", System.Text.Encoding.UTF8, "text/html") } },
+        { "{}", _ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{}", System.Text.Encoding.UTF8, "application/json") } },
+        { "200 vacío", _ => new HttpResponseMessage(HttpStatusCode.OK) },
+        { "JSON cortado", _ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{\"resultado\":\"Aceptado\",\"hasta\":", System.Text.Encoding.UTF8, "application/json") } },
+        { "aceptado sin hasta", _ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{\"resultado\":\"Aceptado\"}", System.Text.Encoding.UTF8, "application/json") } },
+        { "aceptado con menos de lo mandado", l => Json(HttpStatusCode.OK, new RespuestaDelLote(ResultadoDelLote.Aceptado, l.Desde)) },
+        { "un resultado que no existe", _ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{\"resultado\":7,\"hasta\":999999}", System.Text.Encoding.UTF8, "application/json") } },
+        { "500", _ => new HttpResponseMessage(HttpStatusCode.InternalServerError) },
+        { "302 a otro lado", _ => new HttpResponseMessage(HttpStatusCode.Found) { Headers = { Location = new Uri("http://8.8.8.8/") } } },
+    };
+
+    [Theory]
+    [MemberData(nameof(Basura))]
+    public async Task Lo_que_no_es_una_respuesta_del_central_no_borra_nada_y_espera_cada_vez_mas(string que, Func<LoteDeSubida, HttpResponseMessage> respuesta)
+    {
+        var subida = Subida();
+        await HastaAlDiaAsync(subida);
+        DateTime? ultima;
+        await using (var db = _tienda.Base())
+            ultima = await LotesDeLaTienda.UltimaSubidaAsync(db);
+        await CambiarUnDepartamentoAsync("Pendiente");
+        var pausas = new List<TimeSpan>();
+        for (var i = 0; i < 3; i++)
+        {
+            _central.Respuestas.Enqueue(respuesta);
+            pausas.Add(await subida.VueltaAsync(CancellationToken.None));
+        }
+        Assert.Equal([5, 10, 20], pausas.Select(p => (int)p.TotalSeconds));
+        Assert.Equal((ComoVaLaSubida.SinConexion, 1), (subida.Estado.Como, await MarcasAsync()));
+        await using (var db = _tienda.Base())
+            Assert.Equal(ultima, await LotesDeLaTienda.UltimaSubidaAsync(db));
+        Assert.True(que.Length > 0);
+    }
+
+    [Fact]
+    public async Task Esperas_403_y_tiempo_agotado()
+    {
+        var subida = Subida();
+        await HastaAlDiaAsync(subida);
+        await CambiarUnDepartamentoAsync("Esperando");
+        HttpResponseMessage Esperar(HttpStatusCode codigo, System.Net.Http.Headers.RetryConditionHeaderValue? cuanto)
+        {
+            var r = Json(codigo, new ErrorDelCentral("Espera."));
+            r.Headers.RetryAfter = cuanto;
+            return r;
+        }
+
+        // 429 sin Retry-After: un minuto. Con dos horas: a lo más una. Con 0: la pausa mínima, no de inmediato.
+        _central.Respuestas.Enqueue(_ => Esperar(HttpStatusCode.TooManyRequests, null));
+        Assert.Equal(TimeSpan.FromMinutes(1), await subida.VueltaAsync(CancellationToken.None));
+        _central.Respuestas.Enqueue(_ => Esperar(HttpStatusCode.TooManyRequests, new(TimeSpan.FromHours(2))));
+        Assert.Equal(TimeSpan.FromHours(1), await subida.VueltaAsync(CancellationToken.None));
+        _central.Respuestas.Enqueue(_ => Esperar(HttpStatusCode.ServiceUnavailable, new(TimeSpan.Zero)));
+        Assert.Equal(TimeSpan.FromSeconds(5), await subida.VueltaAsync(CancellationToken.None));
+        Assert.Equal((ComoVaLaSubida.Esperando, 1), (subida.Estado.Como, await MarcasAsync()));
+
+        // Tiempo agotado: como sin red.
+        _central.Respuestas.Enqueue(_ => throw new TaskCanceledException("Tiempo agotado", new TimeoutException()));
+        Assert.Equal(TimeSpan.FromSeconds(5), await subida.VueltaAsync(CancellationToken.None));
+        Assert.Equal((ComoVaLaSubida.SinConexion, 1), (subida.Estado.Como, await MarcasAsync()));
+
+        // 403: se detiene, con qué hacer.
+        _central.Respuestas.Enqueue(_ => Json(HttpStatusCode.Forbidden, new ErrorDelCentral("Es de otra sucursal.")));
+        await subida.VueltaAsync(CancellationToken.None);
+        Assert.Equal((ComoVaLaSubida.Detenida, SubidaAlCentral.EnlazarOtraVez, 1), (subida.Estado.Como, subida.Estado.Motivo, await MarcasAsync()));
+    }
+
+    [Fact]
+    public async Task Un_lote_que_no_se_puede_armar_se_detiene_y_dice_la_tabla()
+    {
+        var subida = Subida();
+        await HastaAlDiaAsync(subida);
+        await using (var db = _tienda.Base())
+            await db.Database.ExecuteSqlRawAsync("INSERT INTO \"PorSubir\" (\"Tabla\", \"Llave\") VALUES ('EnviosAEleventa', '[\"x\"]')");
+        var lotes = _central.Lotes.Count;
+
+        await subida.VueltaAsync(CancellationToken.None);
+
+        Assert.Equal((ComoVaLaSubida.Detenida, SubidaAlCentral.NoSeArma, lotes), (subida.Estado.Como, subida.Estado.Motivo, _central.Lotes.Count));
+        Assert.Equal("subida:detenida", Assert.Single(await AvisosAsync()).Clave);
+    }
+
+    [Fact]
+    public async Task Si_se_desenlaza_con_un_lote_en_camino_no_queda_un_aviso()
+    {
+        var subida = Subida();
+        await HastaAlDiaAsync(subida);
+        await CambiarUnDepartamentoAsync("En camino");
+        _central.Respuestas.Enqueue(_ =>
+        {
+            _enlace.Borrar();
+            return Json(HttpStatusCode.UnprocessableEntity, new RespuestaDelLote(ResultadoDelLote.Rechazado, 0, "Algo no sirve."));
+        });
+
+        await subida.VueltaAsync(CancellationToken.None);
+
+        Assert.Empty(await AvisosAsync());
+        Assert.Equal(ComoVaLaSubida.SinEnlace, subida.Estado.Como);
+    }
+
+    [Fact]
+    public async Task Un_enlace_danado_lo_dice_y_uno_que_no_se_pudo_abrir_se_reintenta()
+    {
+        var archivo = Path.Combine(_carpeta, "danado.enlace");
+        await File.WriteAllTextAsync(archivo, "esto no es un enlace");
+        var danado = new EnlaceConElCentral(archivo, NullLogger<EnlaceConElCentral>.Instance);
+        var subida = new SubidaAlCentral(_tienda.Fabrica.Services.GetRequiredService<IServiceScopeFactory>(), danado, Fuera(), new Canal(_central),
+            _tienda.Fabrica.Services.GetRequiredService<ModoPrueba>(), _tienda.Fabrica.Services.GetRequiredService<RestauracionDeRespaldos>(),
+            TimeProvider.System, NullLogger<SubidaAlCentral>.Instance);
+
+        await subida.VueltaAsync(CancellationToken.None);
+
+        Assert.Equal((ComoVaLaSubida.SinEnlace, SubidaAlCentral.EnlaceDanado), (subida.Estado.Como, subida.Estado.Motivo));
+        Assert.True(danado.Danado);
+        Assert.Equal("subida:enlace", Assert.Single(await AvisosAsync()).Clave);
+        Assert.Empty(_central.Lotes);
+    }
+
+    [Fact]
+    public async Task Un_enlace_que_ahora_no_se_pudo_abrir_no_cuenta_como_sin_enlace_y_se_vuelve_a_leer()
+    {
+        if (!OperatingSystem.IsWindows() && Environment.UserName == "root")
+            return; // root lo abre aunque no tenga permiso.
+        var archivo = Path.Combine(_carpeta, "ocupado.enlace");
+        new EnlaceConElCentral(archivo, NullLogger<EnlaceConElCentral>.Instance).Guardar(_enlace.Leer()!);
+        var enlace = new EnlaceConElCentral(archivo, NullLogger<EnlaceConElCentral>.Instance);
+        var subida = new SubidaAlCentral(_tienda.Fabrica.Services.GetRequiredService<IServiceScopeFactory>(), enlace, Fuera(), new Canal(_central),
+            _tienda.Fabrica.Services.GetRequiredService<ModoPrueba>(), _tienda.Fabrica.Services.GetRequiredService<RestauracionDeRespaldos>(),
+            TimeProvider.System, NullLogger<SubidaAlCentral>.Instance);
+
+        // Otro lo tiene abierto (Windows) o un permiso (fuera de Windows): no es «sin enlace» (la tarjeta sigue enlazada y nada se apaga).
+        FileStream? abierto = null;
+        if (OperatingSystem.IsWindows())
+            abierto = new FileStream(archivo, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+        else
+            File.SetUnixFileMode(archivo, UnixFileMode.None);
+        try
+        {
+            Assert.Throws<EnlaceQueNoSeLeyo>(() => enlace.Leer());
+            Assert.Equal((null, true), enlace.LeerSinFallar());
+            Assert.False(enlace.Danado);
+            Assert.Equal(TimeSpan.FromSeconds(5), await subida.VueltaAsync(CancellationToken.None));
+            Assert.Equal(ComoVaLaSubida.SinConexion, subida.Estado.Como);
+        }
+        finally
+        {
+            abierto?.Dispose();
+            if (!OperatingSystem.IsWindows())
+                File.SetUnixFileMode(archivo, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        }
+
+        // Ya se puede: se lee (no se quedó recordado como «sin enlace») y sube.
+        Assert.Equal(_enlace.Leer(), enlace.Leer());
+        await HastaAlDiaAsync(subida);
     }
 
     [Fact]

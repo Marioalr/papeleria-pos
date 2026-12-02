@@ -68,6 +68,9 @@ public static class BandejaDelCentral
     }
 
     /// <summary>La llave de la fila como la guarda <see cref="PorSubir.Llave"/>: un arreglo JSON con sus valores.</summary>
+    /// <summary>La tabla de un disparador de la bandeja: su nombre sin el prefijo ni lo que hace («_alta», «_cambio»…).</summary>
+    private static string TablaDelDisparador(string nombre) => nombre[Prefijo.Length..nombre.LastIndexOf('_')];
+
     private static string Llave(string fila, IEnumerable<string> columnas) => $"json_array({string.Join(", ", columnas.Select(c => $"{fila}.\"{c}\""))})";
 
     /// <summary>
@@ -79,14 +82,36 @@ public static class BandejaDelCentral
     /// arranque del servicio y antes de cada migración, y en el CI de Windows el paso de las pruebas pasó de 55-65 a 95-105 minutos
     /// con la bandeja (#269), solo en Windows y sin pruebas nuevas que tarden.
     /// </para>
+    /// <para>
+    /// Encendida (paso 5): si un disparador que ya estaba cambió (otras columnas suben), lo que se escribió antes en esas columnas no se
+    /// marcó, así que su tabla se marca completa; y las marcas de una tabla que ya no viaja se quitan (no se podrían mandar).
+    /// <paramref name="antes"/> son los que había antes de quitarlos para migrar (<see cref="BaseDeDatos.PrepararAsync"/>); sin él, los
+    /// que hay ahora.
+    /// </para>
     /// </summary>
-    public static async Task<(int Puestos, int Quitados)> AplicarAsync(PosDbContext db, bool encendida, CancellationToken ct = default)
+    public static async Task<(int Puestos, int Quitados)> AplicarAsync(PosDbContext db, bool encendida, CancellationToken ct = default,
+        IReadOnlyDictionary<string, string>? antes = null)
     {
         if (!encendida && db.Database.CurrentTransaction is null && (await EnLaBaseAsync(db, ct)).Count == 0)
             return (0, 0);
         var queVan = encendida ? Disparadores(db.Model) : new Dictionary<string, string>();
         await using var transaccion = db.Database.CurrentTransaction is null ? await db.Database.BeginTransactionAsync(ct) : null;
         var hay = await EnLaBaseAsync(db, ct);
+        if (encendida)
+        {
+            var cambiaron = queVan.Where(d => (antes ?? hay).TryGetValue(d.Key, out var era) && era != d.Value)
+                .Select(d => TablaDelDisparador(d.Key)).Distinct(StringComparer.Ordinal).ToList();
+            if (cambiaron.Count > 0)
+            {
+                db.GetService<ILoggerFactory>().CreateLogger(typeof(BandejaDelCentral).FullName!).LogWarning(
+                    "Bandeja del central: cambió lo que sube de {Tablas}; se marcan completas para que el central quede igual.", string.Join(", ", cambiaron));
+                await MigracionesQueEscriben.MarcarTablasAsync(db, cambiaron, ct);
+            }
+            // Los nombres salen del modelo, no de afuera.
+            var viajan = db.Model.GetEntityTypes().Where(e => LoQueSubeAlCentral.Viaja(e.ClrType)).Select(e => $"'{e.GetTableName()}'").Distinct();
+            var quitarLasQueNoViajan = $"DELETE FROM \"{Tabla}\" WHERE \"Tabla\" NOT IN ({string.Join(", ", viajan)})";
+            await db.Database.ExecuteSqlRawAsync(quitarLasQueNoViajan, ct);
+        }
         var quitados = 0;
         foreach (var nombre in hay.Where(d => !queVan.TryGetValue(d.Key, out var sql) || sql != d.Value).Select(d => d.Key))
         {

@@ -29,6 +29,13 @@ public sealed class ReceptorDeLotes(string carpeta, ReplicasDelCentral replicas,
     /// <summary>Las réplicas apartadas que guarda el central por sucursal; con estas, una época nueva espera a que se borren a mano.</summary>
     public const int ApartadasMaximas = 5;
 
+    /// <summary>
+    /// El motivo de «rechazado» para un lote de una época ya apartada. La tienda lo reconoce (paso 5): su base regresó a una época que ya
+    /// pasó, así que sube todo con época nueva en lugar de detenerse.
+    /// </summary>
+    public const string DeUnaEpocaApartada = "El lote es de una época ya apartada (la base se restauró o subió todo otra vez después): la tienda sube "
+        + "con su época de ahora.";
+
     /// <summary>Lo menos que pasa entre dos épocas nuevas de una sucursal: una tienda que reinicia su subida completa no llena el disco.</summary>
     public static readonly TimeSpan EntreEpocas = TimeSpan.FromMinutes(10);
 
@@ -174,8 +181,7 @@ public sealed class ReceptorDeLotes(string carpeta, ReplicasDelCentral replicas,
         if (await central.EpocasApartadas.AnyAsync(a => a.SucursalId == lote.Sucursal && a.Epoca == lote.Epoca, ct))
         {
             await central.SaveChangesAsync(ct);
-            return Rechazado(422, "El lote es de una época ya apartada (la base se restauró o subió todo otra vez después): la tienda sube "
-                + "con su época de ahora.");
+            return Rechazado(422, DeUnaEpocaApartada);
         }
         if (sucursal.Epoca != lote.Epoca)
         {

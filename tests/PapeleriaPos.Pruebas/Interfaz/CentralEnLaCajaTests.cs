@@ -119,11 +119,20 @@ public sealed class CentralEnLaCajaTests : IAsyncLifetime
         await p.OprimirAsync(await p.PorIdAsync("central-reintentar"));
         Assert.Equal("#central-desenlazar", Enfocado());
 
-        // «Desenlazar…» pide confirmar; Esc cancela y el foco regresa.
+        // «Desenlazar…» pide confirmar, con lo que cuesta enlazar otra vez. Esc es de la confirmación (data-esc en ella y en sus botones: la
+        // caja no cierra la Configuración), la cancela y el foco regresa, esté donde esté el foco adentro.
         await p.OprimirAsync(await p.PorIdAsync("central-desenlazar"));
         Assert.Equal("#central-cancelar", Enfocado());
+        var confirmacion = PantallaSinNavegador.Limpio((await p.PorIdAsync("central-confirmacion")).Texto);
+        Assert.Contains($"central-codigo --reenlazar {sucursal}", confirmacion);
+        Assert.Contains("10 minutos", confirmacion);
+        // En el navegador, el Esc de un botón sube a la confirmación (aquí no sube solo: se manda a ella).
+        foreach (var id in new[] { "central-confirmacion", "central-cancelar", "central-confirmar" })
+            Assert.True((await p.PorIdAsync(id)).Atributos.ContainsKey("data-esc"), id);
+        Assert.True((await p.PorIdAsync("central-confirmacion")).Eventos.ContainsKey("onkeydown"));
         await p.TeclaAsync("central-confirmacion", "Escape");
         Assert.Equal("#central-desenlazar", Enfocado());
+        Assert.DoesNotContain((await p.LeerAsync()).Elementos, e => e.Id == "central-confirmacion");
         await p.OprimirAsync(await p.PorIdAsync("central-desenlazar"));
         await p.OprimirAsync(await p.PorIdAsync("central-confirmar"));
         await p.EsperarElementoAsync("central-direccion");
@@ -135,11 +144,21 @@ public sealed class CentralEnLaCajaTests : IAsyncLifetime
     public void Cada_estado_se_dice_en_palabras()
     {
         var hora = new DateTime(2026, 12, 2, 18, 30, 0, DateTimeKind.Utc);
-        EstadoDelCentralDto Estado(string como, string? motivo = null, int pendientes = 0) => new(true, "http://central:5080/", como, motivo, hora, hora, pendientes, true);
-        Assert.StartsWith("Al día", CentralConfiguracion.Describir(Estado("AlDia")));
-        Assert.Contains("Faltan 1,234 por subir", CentralConfiguracion.Describir(Estado("Subiendo", pendientes: 1234)));
-        Assert.Contains("Sin conexión con el central desde las 12:30", CentralConfiguracion.Describir(Estado("SinConexion")));
-        Assert.Equal("Detenida: El central rechazó el lote. Última subida: 12:30.", CentralConfiguracion.Describir(Estado("Detenida", "El central rechazó el lote.")));
-        Assert.StartsWith("En pausa: Modo de prueba", CentralConfiguracion.Describir(Estado("EnPausa", "Modo de prueba.")));
+        EstadoDelCentralDto Estado(string como, string? motivo = null, int pendientes = 0, bool enlazada = true) =>
+            new(enlazada, "http://central:5080/", como, motivo, hora, hora, pendientes, true);
+        Assert.StartsWith("Al día", CentralConfiguracion.Describir(Estado("AlDia"), hora));
+        Assert.Contains("Faltan 1,234 por subir", CentralConfiguracion.Describir(Estado("Subiendo", pendientes: 1234), hora));
+        Assert.Contains("Sin conexión con el central desde las 12:30", CentralConfiguracion.Describir(Estado("SinConexion"), hora));
+        Assert.Equal("Detenida: El central rechazó el lote. Última subida: 12:30.",
+            CentralConfiguracion.Describir(Estado("Detenida", "El central rechazó el lote."), hora));
+        Assert.StartsWith("En pausa: Modo de prueba", CentralConfiguracion.Describir(Estado("EnPausa", "Modo de prueba."), hora));
+        // Lo que hace ahora, sin «en pausa»; recién enlazada, antes de la primera vuelta, no dice «sin enlazar».
+        Assert.Equal("Revisando…", CentralConfiguracion.Describir(Estado("EnPausa", "Revisando…"), hora));
+        Assert.Equal("Revisando…", CentralConfiguracion.Describir(Estado("SinEnlace"), hora));
+        Assert.Equal("Sin enlazar.", CentralConfiguracion.Describir(Estado("SinEnlace", enlazada: false), hora));
+        // Otro día: con su fecha.
+        var despues = hora.AddDays(2);
+        Assert.Contains("Sin conexión con el central desde el 02/12 12:30", CentralConfiguracion.Describir(Estado("SinConexion"), despues));
+        Assert.EndsWith("Última subida: 02/12 12:30.", CentralConfiguracion.Describir(Estado("AlDia"), despues));
     }
 }

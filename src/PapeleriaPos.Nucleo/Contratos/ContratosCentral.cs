@@ -10,8 +10,9 @@ namespace PapeleriaPos.Nucleo.Contratos;
 /// </param>
 /// <param name="Motivo">Por qué está en pausa, esperando o detenida, en palabras.</param>
 /// <param name="DesdeUtc">Desde cuándo va así.</param>
-/// <param name="UltimaSubidaUtc">El último lote que el central aceptó, desde que arrancó el servicio.</param>
-/// <param name="Pendientes">Cuántas filas faltan por subir.</param>
+/// <param name="UltimaSubidaUtc">La última vez que el central aceptó un lote de esta base (se guarda en la base: sobrevive a un reinicio).</param>
+/// <param name="Pendientes">Cuántas filas faltan por subir (las marcas de la bandeja).</param>
+/// <param name="BandejaEncendida">Si los disparadores de la bandeja están puestos (lo que se escribe se marca).</param>
 public sealed record EstadoDelCentralDto(
     bool Enlazada, string? Direccion, string Como, string? Motivo, DateTime DesdeUtc, DateTime? UltimaSubidaUtc, int Pendientes, bool BandejaEncendida);
 

@@ -86,7 +86,7 @@ public partial class BandejaDelCentralTests
 
         // Otra época (la base se restauró mientras): no borra nada.
         await using (var db = _base.Contexto())
-            Assert.Equal(0, await LotesDeLaTienda.AlConfirmarAsync(db, Guid.NewGuid(), lote.Hasta));
+            Assert.Equal(LotesDeLaTienda.OtraEpoca, await LotesDeLaTienda.AlConfirmarAsync(db, Guid.NewGuid(), lote.Hasta));
         Assert.Single(await MarcasAsync());
 
         // El departamento cambió otra vez después de armar el lote: su marca tiene un número mayor y se queda.
@@ -141,6 +141,35 @@ public partial class BandejaDelCentralTests
         Assert.Equal(QueSeEnvia.SubirTodo, (await QueSeEnviaAsync()).Que);
         await using (var db = _base.Contexto())
             Assert.Equal(Disparadores(db.Model).Count, (await EnLaBaseAsync(db)).Count);
+    }
+
+    [Fact]
+    public async Task Si_cambia_lo_que_sube_de_una_tabla_se_marca_completa_y_lo_de_una_que_ya_no_viaja_se_quita()
+    {
+        await SubirTodoYConfirmarAsync();
+        Assert.Empty(await MarcasAsync());
+        int departamentos;
+        await using (var db = _base.Contexto())
+        {
+            departamentos = await db.Departamentos.CountAsync();
+            // Como lo dejó una versión de antes que subía menos columnas de los departamentos: otro disparador con el mismo nombre.
+            await db.Database.ExecuteSqlRawAsync("DROP TRIGGER \"PorSubir_Departamentos_cambio\"");
+            await db.Database.ExecuteSqlRawAsync("CREATE TRIGGER \"PorSubir_Departamentos_cambio\" AFTER UPDATE OF \"Nombre\" ON \"Departamentos\" "
+                + "BEGIN SELECT 1; END");
+            // Y una marca de una tabla que no viaja (no se podría mandar: detendría la subida).
+            await db.Database.ExecuteSqlRawAsync("INSERT INTO \"PorSubir\" (\"Tabla\", \"Llave\") VALUES ('EnviosAEleventa', '[\"x\"]')");
+        }
+        Assert.True(departamentos > 0);
+
+        await EncenderLaAsync();
+
+        var marcas = await MarcasAsync();
+        Assert.Equal(departamentos, marcas.Count(m => m.Tabla == "Departamentos"));
+        Assert.DoesNotContain(marcas, m => m.Tabla == "EnviosAEleventa");
+        // No es una época nueva: sigue lo marcado.
+        Assert.Equal(QueSeEnvia.LoMarcado, (await QueSeEnviaAsync()).Que);
+        await using (var db = _base.Contexto())
+            Assert.Equal(Disparadores(db.Model)["PorSubir_Departamentos_cambio"], (await EnLaBaseAsync(db))["PorSubir_Departamentos_cambio"]);
     }
 
     [Fact]

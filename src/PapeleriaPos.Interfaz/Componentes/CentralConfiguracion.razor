@@ -1,7 +1,9 @@
 @* Configuración › Central (docs/propuestas/central-subida-y-cuadre.md, «La tarjeta «Central»»): enlazar la tienda con el central (su dirección y
    el código de un solo uso que dio central-codigo), cómo va la subida, «Reintentar» si se detuvo y «Desenlazar». Con «Configuración de la
-   tienda». La llave nunca llega aquí. Se pone al día sola cada pocos segundos mientras está abierta. Solo teclado: Enter en el código enlaza;
-   al enlazar, el foco va a «Desenlazar»; «Desenlazar» pide confirmar (Esc cancela) y después el foco vuelve a la dirección. *@
+   tienda». La llave nunca llega aquí. Se pone al día sola cada pocos segundos mientras está abierta. Solo teclado: Enter en la dirección pasa
+   al código (o enlaza si ya está), Enter en el código enlaza (dejarlo oprimido no repite); al enlazar, el foco va a «Desenlazar»;
+   «Desenlazar» pide confirmar (Esc cancela sin cerrar la Configuración: data-esc) y después el foco vuelve a la dirección. Si algo falla, el
+   foco se queda en lo que se oprimió y el error se queda hasta la siguiente acción (no lo borra ponerse al día). *@
 @implements IDisposable
 @inject ClienteCaja Cliente
 @inject ModuloCaja Js
@@ -12,12 +14,17 @@
 }
 else if (!_estado.Enlazada)
 {
-    <p class="vn-cfg-nota">Esta tienda no está enlazada: no sube nada. En el central se genera un código con «central-codigo»; vale 30 minutos y una vez.
-        La dirección es la IP de NetBird del central, con su puerto.</p>
+    @if (_estado.Motivo is { } motivo)
+    {
+        <p id="central-estado" class="vn-cfg-error" role="status">@motivo</p>
+    }
+    <p class="vn-cfg-nota">Esta tienda no está enlazada: no sube nada. En el central se genera un código con «central-codigo» (si esta sucursal ya
+        estuvo enlazada, con «central-codigo --reenlazar @Caja.SucursalId»); vale 30 minutos y una vez. La dirección es la IP de NetBird del
+        central, con su puerto.</p>
     <div class="vn-cfg-campos">
         <label class="en-linea">Dirección del central
             <input id="central-direccion" class="vn-ctl" type="url" placeholder="http://100.64.0.10:5080" disabled="@_ocupado"
-                   @bind="_direccion" @bind:event="oninput" autocomplete="off" />
+                   @bind="_direccion" @bind:event="oninput" @onkeydown="AlTeclearDireccion" autocomplete="off" />
         </label>
         <label class="en-linea">Código
             <input id="central-codigo" class="vn-ctl" placeholder="XXXX-XXXX-XXXX" disabled="@_ocupado" maxlength="20"
@@ -42,12 +49,15 @@ else
     }
     else
     {
-        <div id="central-confirmacion" class="vn-cfg-antes" @onkeydown="AlTeclearConfirmacion">
-            <p class="vn-cfg-nota">¿Desenlazar? Deja de subir y se apaga la bandeja. Lo pendiente se queda en la tienda, pero al enlazar otra vez
-                (con otro código del central) se sube todo de nuevo: el central aparta lo que tenía de esta tienda, y guarda a lo más 5.</p>
+        @* data-esc: Escape es de la confirmación (la cancela) y no cierra la Configuración, esté el foco en ella o en uno de sus botones. *@
+        <div id="central-confirmacion" class="vn-cfg-antes" role="alertdialog" tabindex="-1" aria-label="Confirmar desenlazar del central"
+             data-esc @onkeydown="AlTeclearConfirmacion" @onkeydown:stopPropagation>
+            <p class="vn-cfg-nota">¿Desenlazar? Deja de subir y se apaga la bandeja. Lo pendiente se queda en la tienda. Para enlazar otra vez hace
+                falta un código del central con «central-codigo --reenlazar @Caja.SucursalId», y se sube todo de nuevo: el central aparta lo que tenía
+                de esta tienda (guarda a lo más 5) y pide 10 minutos entre una subida completa y otra.</p>
             <div class="vn-botonera">
-                <button id="central-confirmar" class="vn-boton chico" disabled="@_ocupado" @onclick="DesenlazarAsync">Sí, desenlazar</button>
-                <button id="central-cancelar" class="vn-boton chico" @onclick="Cancelar">Cancelar</button>
+                <button id="central-confirmar" class="vn-boton chico" data-esc disabled="@_ocupado" @onclick="DesenlazarAsync">Sí, desenlazar</button>
+                <button id="central-cancelar" class="vn-boton chico" data-esc @onclick="Cancelar">Cancelar</button>
             </div>
         </div>
     }
@@ -55,6 +65,10 @@ else
 @if (_error is not null && _estado is not null)
 {
     <p class="vn-cfg-error" role="alert">@_error</p>
+}
+@if (_errorDeAccion is not null)
+{
+    <p id="central-error" class="vn-cfg-error" role="alert">@_errorDeAccion</p>
 }
 
 @code {
@@ -67,7 +81,10 @@ else
     private static readonly TimeSpan CadaCuanto = TimeSpan.FromSeconds(5);
 
     private EstadoDelCentralDto? _estado;
+    /// <summary>Si no se pudo leer cómo va: se quita sola al leerlo otra vez.</summary>
     private string? _error;
+    /// <summary>Lo que dijo la última acción que falló (enlazar, reintentar, desenlazar): se queda hasta la siguiente.</summary>
+    private string? _errorDeAccion;
     private string _direccion = "";
     private string _codigo = "";
     private bool _ocupado;
@@ -101,26 +118,43 @@ else
         }
     }
 
-    /// <summary>Lo que dice la tarjeta de cómo va, en palabras.</summary>
-    public static string Describir(EstadoDelCentralDto e)
+    /// <summary>Lo que dice la tarjeta de cómo va, en palabras. Las horas de otro día llevan su fecha.</summary>
+    public static string Describir(EstadoDelCentralDto e, DateTime? ahoraUtc = null)
     {
-        var hora = e.UltimaSubidaUtc is { } ultima ? $" Última subida: {HoraMexico.ALocal(ultima):HH:mm}." : "";
+        var hoy = HoraMexico.ALocal(ahoraUtc ?? DateTime.UtcNow).Date;
+        string Cuando(DateTime utc) => HoraMexico.ALocal(utc) is var local && local.Date == hoy ? $"{local:HH:mm}" : $"{local:dd/MM HH:mm}";
+        var hora = e.UltimaSubidaUtc is { } ultima ? $" Última subida: {Cuando(ultima)}." : "";
         var faltan = e.Pendientes > 0 ? $" Faltan {e.Pendientes:N0} por subir." : "";
         return e.Como switch
         {
             "AlDia" => "Al día: el central tiene todo lo de esta tienda." + hora,
             "Subiendo" => "Subiendo." + faltan + hora,
-            "SinConexion" => $"Sin conexión con el central desde las {HoraMexico.ALocal(e.DesdeUtc):HH:mm}: se reintenta solo.{faltan}{hora}",
+            "SinConexion" => $"Sin conexión con el central desde {(HoraMexico.ALocal(e.DesdeUtc).Date == hoy ? "las " : "el ")}{Cuando(e.DesdeUtc)}: se reintenta solo.{faltan}{hora}",
             "Esperando" => $"Esperando: {e.Motivo}{faltan}{hora}",
             "Detenida" => $"Detenida: {e.Motivo}{faltan}{hora}",
+            // «Revisando…» al enlazar, «Reintentando…»: lo que hace ahora, sin «en pausa».
+            "EnPausa" when e.Motivo?.EndsWith('…') == true => e.Motivo + faltan,
             "EnPausa" => $"En pausa: {e.Motivo}{faltan}",
+            // Recién enlazada, antes de la primera vuelta del trabajo de subida.
+            _ when e.Enlazada => "Revisando…",
             _ => "Sin enlazar.",
         };
     }
 
+    private async Task AlTeclearDireccion(KeyboardEventArgs e)
+    {
+        if (e.Key != "Enter" || e.Repeat)
+            return;
+        if (string.IsNullOrWhiteSpace(_codigo))
+            _enfocar = "#central-codigo";
+        else
+            await EnlazarAsync();
+    }
+
     private async Task AlTeclearCodigo(KeyboardEventArgs e)
     {
-        if (e.Key == "Enter")
+        // Dejar Enter oprimido no manda el código una y otra vez (el central acepta pocos enlaces por minuto).
+        if (e.Key == "Enter" && !e.Repeat)
             await EnlazarAsync();
     }
 
@@ -129,7 +163,7 @@ else
         if (_ocupado)
             return;
         _ocupado = true;
-        _error = null;
+        _errorDeAccion = null;
         try
         {
             _estado = await Cliente.EnlazarCentralAsync(Caja.Id, new SolicitudEnlaceDelCentral(Sesion.UsuarioId, _direccion, _codigo));
@@ -138,7 +172,7 @@ else
         }
         catch (ErrorCaja ex)
         {
-            _error = ex.Message;
+            _errorDeAccion = ex.Message;
             _enfocar = "#central-codigo";
         }
         finally
@@ -150,6 +184,7 @@ else
     private async Task ReintentarAsync()
     {
         _ocupado = true;
+        _errorDeAccion = null;
         try
         {
             _estado = await Cliente.ReintentarCentralAsync(Caja.Id, new SolicitudDelCentral(Sesion.UsuarioId));
@@ -157,7 +192,8 @@ else
         }
         catch (ErrorCaja ex)
         {
-            _error = ex.Message;
+            _errorDeAccion = ex.Message;
+            _enfocar = "#central-reintentar";
         }
         finally
         {
@@ -186,6 +222,7 @@ else
     private async Task DesenlazarAsync()
     {
         _ocupado = true;
+        _errorDeAccion = null;
         try
         {
             _estado = await Cliente.DesenlazarCentralAsync(Caja.Id, new SolicitudDelCentral(Sesion.UsuarioId));
@@ -194,7 +231,8 @@ else
         }
         catch (ErrorCaja ex)
         {
-            _error = ex.Message;
+            _errorDeAccion = ex.Message;
+            _enfocar = "#central-confirmar";
         }
         finally
         {

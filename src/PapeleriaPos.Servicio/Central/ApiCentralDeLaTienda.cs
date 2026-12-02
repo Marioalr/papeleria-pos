@@ -29,6 +29,8 @@ public static class ApiCentralDeLaTienda
             CanalAlCentral canal, ModoPrueba prueba, IConfiguration configuracion, TimeProvider reloj, CancellationToken ct) =>
         {
             var caja = await ExigirAsync(db, cajaId, s.UsuarioId, ct);
+            if (prueba.Activo)
+                throw new InvalidOperationException("En el modo de prueba no se enlaza con el central: su base no es la de la tienda.");
             var direccion = Direccion(s.Direccion);
             var sucursal = await IdentidadDeLaInstalacion.SucursalAsync(db, ct)
                 ?? throw new InvalidOperationException("La base todavía no dice de qué sucursal es: primero se termina de instalar.");
@@ -37,13 +39,19 @@ public static class ApiCentralDeLaTienda
             if (nombre.Length > ContratoDeSubida.NombreDeSucursalMaximo)
                 nombre = nombre[..ContratoDeSubida.NombreDeSucursalMaximo];
             var respuesta = await PedirLlaveAsync(canal, direccion, new PedidoDeEnlace(ContratoDeSubida.Protocolo, s.Codigo ?? "", sucursal, nombre), ct);
+            // Lo que se guarda tiene que servir: con la llave y de esta sucursal.
+            if (string.IsNullOrWhiteSpace(respuesta.Llave) || respuesta.Sucursal != sucursal)
+                throw new InvalidOperationException($"En {direccion} contestó algo que no es un central de esta tienda: revisa la dirección.");
             enlace.Guardar(new EnlaceGuardado(direccion, respuesta.Llave, sucursal, reloj.GetUtcNow().UtcDateTime));
+            // Los avisos de un enlace de antes («dejó de subir», «el enlace no sirve») ya no valen.
+            await new RegistroAvisos(db).QuitarAsync(caja.SucursalId, Nucleo.Avisos.ModulosDeAvisos.Central.Clave, SubidaAlCentral.Avisos, ct: ct);
             new ServicioControl(db).Registrar(caja.SucursalId, caja.Id, s.UsuarioId, AccionControlada.ConfigurarTienda,
                 $"Enlazó la sucursal con el central en {direccion}");
             await db.SaveChangesAsync(ct);
             if (EnlaceConElCentral.BandejaEncendida(configuracion, enlazada: true, prueba.Activo))
                 await BandejaDelCentral.EncenderAsync(db, ct);
-            subida.Despertar();
+            // También si estaba detenida: enlazar otra vez es para que siga.
+            subida.AlEnlazar();
             return await EstadoAsync(db, enlace, subida, ct);
         });
 
@@ -51,18 +59,19 @@ public static class ApiCentralDeLaTienda
             ModoPrueba prueba, IConfiguration configuracion, CancellationToken ct) =>
         {
             var caja = await ExigirAsync(db, cajaId, s.UsuarioId, ct);
-            if (enlace.Leer() is { } antes)
+            var (antes, ilegible) = enlace.LeerSinFallar();
+            if (antes is not null || ilegible || enlace.Danado)
             {
                 enlace.Borrar();
-                // Sus avisos («dejó de subir», «lleva un día sin subir») ya no valen.
+                // Sus avisos («dejó de subir», «lleva un día sin subir», «el enlace no sirve») ya no valen.
                 await new RegistroAvisos(db).QuitarAsync(caja.SucursalId, Nucleo.Avisos.ModulosDeAvisos.Central.Clave, SubidaAlCentral.Avisos, ct: ct);
                 new ServicioControl(db).Registrar(caja.SucursalId, caja.Id, s.UsuarioId, AccionControlada.ConfigurarTienda,
-                    $"Desenlazó la sucursal del central en {antes.Direccion}");
+                    antes is null ? "Desenlazó la sucursal del central (su enlace no se podía leer)" : $"Desenlazó la sucursal del central en {antes.Direccion}");
                 await db.SaveChangesAsync(ct);
             }
             if (!EnlaceConElCentral.BandejaEncendida(configuracion, enlazada: false, prueba.Activo))
                 await BandejaDelCentral.ApagarAsync(db, ct);
-            subida.Despertar();
+            subida.AlDesenlazar();
             return await EstadoAsync(db, enlace, subida, ct);
         });
 
@@ -86,18 +95,20 @@ public static class ApiCentralDeLaTienda
 
     private static async Task<EstadoDelCentralDto> EstadoAsync(PosDbContext db, EnlaceConElCentral enlace, SubidaAlCentral subida, CancellationToken ct)
     {
-        var enlazada = enlace.Leer();
+        // Si el archivo está pero ahora no se pudo abrir, sigue enlazada (sin la dirección); el trabajo de subida lo reintenta.
+        var (enlazada, ilegible) = enlace.LeerSinFallar();
         var estado = subida.Estado;
-        return new EstadoDelCentralDto(enlazada is not null, enlazada?.Direccion.ToString(), estado.Como.ToString(), estado.Motivo, estado.DesdeUtc,
+        return new EstadoDelCentralDto(enlazada is not null || ilegible, enlazada?.Direccion.ToString(), estado.Como.ToString(), estado.Motivo, estado.DesdeUtc,
             await Datos.Central.LotesDeLaTienda.UltimaSubidaAsync(db, ct), await Datos.Central.LotesDeLaTienda.PendientesAsync(db, ct),
             (await BandejaDelCentral.EnLaBaseAsync(db, ct)).Count > 0);
     }
 
     /// <summary>
     /// La dirección del central, con su puerto y sin ruta ni nada más. Con <c>http://</c> solo una IP de la red privada: la de NetBird
-    /// (<c>100.64.0.0/10</c>), una de las privadas de siempre (<c>10/8</c>, <c>172.16/12</c>, <c>192.168/16</c>, <c>fd00::/8</c>) o la de la
+    /// (<c>100.64.0.0/10</c>), una de las privadas de siempre (<c>10/8</c>, <c>172.16/12</c>, <c>192.168/16</c>, <c>fc00::/7</c>) o la de la
     /// misma máquina; NetBird cifra el tramo, y por esa petición viajan el código y la llave (el dueño decidió que el central se use solo por
-    /// NetBird). Un nombre o una IP pública van con <c>https://</c>. Se guarda sin la diagonal final.
+    /// NetBird). Un nombre o una IP pública van con <c>https://</c>. La IP se lee como la lee <see cref="Uri"/> (que normaliza
+    /// <c>0x64.0x40.0.1</c>, <c>1681915905</c> o <c>[::ffff:100.64.0.1]</c>), y esa misma forma es la que se usa para conectar.
     /// </summary>
     public static Uri Direccion(string? texto)
     {
@@ -139,8 +150,18 @@ public static class ApiCentralDeLaTienda
         using (respuesta)
         {
             if (respuesta.IsSuccessStatusCode)
-                return await respuesta.Content.ReadFromJsonAsync<RespuestaDeEnlace>(ContratoDeSubida.Json, ct)
-                    ?? throw new InvalidOperationException("El central contestó sin la llave: vuelve a intentarlo con otro código.");
+            {
+                try
+                {
+                    return await respuesta.Content.ReadFromJsonAsync<RespuestaDeEnlace>(ContratoDeSubida.Json, ct)
+                        ?? throw new System.Text.Json.JsonException("Vacío.");
+                }
+                catch (Exception ex) when (ex is System.Text.Json.JsonException or NotSupportedException or InvalidOperationException)
+                {
+                    // Contestó otra cosa (una página, otro servicio): no es el central.
+                    throw new InvalidOperationException($"En {direccion} no hay un central: revisa la dirección.");
+                }
+            }
             string? motivo = null;
             try
             {

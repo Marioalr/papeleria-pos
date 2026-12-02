@@ -39,14 +39,19 @@ public static class BaseDeDatos
         // (__EFMigrationsLock), dos escrituras con synchronous=FULL en cada arranque (#289).
         if ((await db.Database.GetPendingMigrationsAsync(CancellationToken.None)).ToList() is { Count: > 0 } pendientes)
         {
+            var antes = await BandejaDelCentral.EnLaBaseAsync(db, CancellationToken.None);
             var reponer = (await BandejaDelCentral.AplicarAsync(db, encendida: false, CancellationToken.None)).Quitados > 0;
             await db.Database.MigrateAsync(CancellationToken.None);
             if (reponer)
             {
-                await BandejaDelCentral.AplicarAsync(db, encendida: true, CancellationToken.None);
+                // Reponerlos y marcar, de un jalón: cortado en medio, quedaban puestos sin las marcas de lo que migró.
+                await using var transaccion = await db.Database.BeginTransactionAsync(CancellationToken.None);
+                // Si alguno cambió (otras columnas suben), su tabla se marca completa (AplicarAsync, con los de antes de migrar).
+                await BandejaDelCentral.AplicarAsync(db, encendida: true, CancellationToken.None, antes);
                 // Lo que esas migraciones escribieron no se marcó (los disparadores estaban quitados): sus tablas se marcan completas
                 // (MigracionesQueEscriben, paso 5 del central). Con la bandeja apagada no hace falta: encenderla sube todo.
                 await MigracionesQueEscriben.MarcarAsync(db, pendientes, CancellationToken.None);
+                await transaccion.CommitAsync(CancellationToken.None);
             }
         }
         ct.ThrowIfCancellationRequested();

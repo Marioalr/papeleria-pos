@@ -24,6 +24,15 @@ public static class LotesDeLaTienda
     /// <summary>Lo que devuelve <see cref="AlConfirmarAsync"/> si la base regresó en el tiempo: no borró nada.</summary>
     public const int RegresoEnElTiempo = -1;
 
+    /// <summary>Lo que devuelve <see cref="AlConfirmarAsync"/> si la época ya es otra que la del lote: no borró ni anotó nada.</summary>
+    public const int OtraEpoca = -2;
+
+    /// <summary>
+    /// Desde cuándo hay algo por subir sin que haya quedado al día (en segundos desde 1970, UTC): el aviso de «un día sin subir» cuenta
+    /// desde aquí, no desde la última subida, así que un día cerrado sin cambios no lo dispara con la primera venta del siguiente.
+    /// </summary>
+    public const string PendienteDesde = "bandeja:pendiente-desde";
+
     /// <summary>Lo que se llevaba aparte para cada valor en el tamaño de un lote (comillas, comas, el número de la columna).</summary>
     private const int BytesPorValor = 4;
 
@@ -32,12 +41,15 @@ public static class LotesDeLaTienda
     /// <paramref name="filas"/> filas y borrados, o hasta unos <paramref name="bytes"/>; una fila más grande va sola. Todo en una sola
     /// lectura: la época del lote es la de sus filas.
     /// </summary>
-    public static async Task<LoteDeSubida?> ArmarAsync(PosDbContext db, int filas = ContratoDeSubida.FilasPorLote,
-        int bytes = ContratoDeSubida.BytesPorLote, CancellationToken ct = default)
+    public static Task<LoteDeSubida?> ArmarAsync(PosDbContext db, int filas = ContratoDeSubida.FilasPorLote,
+        int bytes = ContratoDeSubida.BytesPorLote, CancellationToken ct = default) =>
+        // Una lectura diferida: no toma el candado de escribir, así que ningún cobro espera a que se arme un lote.
+        ReportesDeVentas.EnUnMismoMomentoAsync(db, () => ArmarEnLaLecturaAsync(db, filas, bytes, ct), ct);
+
+    private static async Task<LoteDeSubida?> ArmarEnLaLecturaAsync(PosDbContext db, int filas, int bytes, CancellationToken ct)
     {
-        await using var lectura = await db.Database.BeginTransactionAsync(ct);
         var conexion = (SqliteConnection)db.Database.GetDbConnection();
-        var transaccion = (SqliteTransaction)lectura.GetDbTransaction();
+        var transaccion = (SqliteTransaction)db.Database.CurrentTransaction!.GetDbTransaction();
 
         if (await db.Instalacion.AsNoTracking().Select(i => new { i.SucursalId, i.Epoca }).SingleOrDefaultAsync(ct) is not { } instalacion)
             return null;
@@ -65,7 +77,16 @@ public static class LotesDeLaTienda
         foreach (var (cambio, nombre, llaveJson) in marcas)
         {
             var tabla = TablaDeLaTienda.De(db, nombre);
-            var llave = JsonSerializer.Deserialize<List<ValorDeFila>>(llaveJson, ContratoDeSubida.Json)!;
+            List<ValorDeFila> llave;
+            try
+            {
+                llave = JsonSerializer.Deserialize<List<ValorDeFila>>(llaveJson, ContratoDeSubida.Json)
+                    ?? throw new JsonException("La llave vino vacía.");
+            }
+            catch (JsonException)
+            {
+                throw new LoteQueNoSeArma(nombre, null, "la llave de una marca no se entiende");
+            }
             var fila = await LeerFilaAsync(conexion, transaccion, tabla, llave, ct);
             var peso = fila is null ? Peso(llave) : Peso(fila);
             // Hasta el límite, sin partir: una fila que no cabe espera al siguiente lote, salvo que sea la primera (va sola).
@@ -90,15 +111,16 @@ public static class LotesDeLaTienda
     /// Lo que contestó el central a un lote de <paramref name="epoca"/> con su <c>hasta</c> (aceptado, repetido, o un hueco que no
     /// baja de lo confirmado): si la época sigue siendo la de la base, borra las marcas hasta ahí y lo anota como confirmado; si era la
     /// subida completa y llegó a su último cambio, queda su marca (<see cref="BandejaDelCentral.ConfirmadoAsync"/>). Una marca que volvió
-    /// a cambiar mientras tanto tiene un número mayor y se queda. Devuelve cuántas marcas borró: nada si la época ya es otra (ni lo
-    /// anota como confirmado), y <see cref="RegresoEnElTiempo"/> si <paramref name="hasta"/> pasa del último cambio que esta base ha marcado
-    /// (alguien puso encima una copia vieja sin cambiar de época): tampoco borra nada, y quien manda sube todo con época nueva.
+    /// a cambiar mientras tanto tiene un número mayor y se queda. Devuelve cuántas marcas borró; <see cref="OtraEpoca"/> si la época ya es
+    /// otra (no borra ni lo anota como confirmado), y <see cref="RegresoEnElTiempo"/> si <paramref name="hasta"/> pasa del último cambio que
+    /// esta base ha marcado (alguien puso encima una copia vieja sin cambiar de época): tampoco borra nada, y quien manda sube todo con
+    /// época nueva.
     /// </summary>
     public static async Task<int> AlConfirmarAsync(PosDbContext db, Guid epoca, long hasta, CancellationToken ct = default)
     {
         await using var transaccion = db.Database.CurrentTransaction is null ? await db.Database.BeginTransactionAsync(ct) : null;
         if (await IdentidadDeLaInstalacion.EpocaAsync(db, ct) != epoca)
-            return 0;
+            return OtraEpoca;
         if (hasta > await BandejaDelCentral.UltimoCambioAsync(db, ct))
             return RegresoEnElTiempo;
         var borradas = await db.PorSubir.Where(p => p.Cambio <= hasta).ExecuteDeleteAsync(ct);
@@ -133,6 +155,22 @@ public static class LotesDeLaTienda
             ? DateTimeOffset.FromUnixTimeSeconds(segundos).UtcDateTime
             : null;
 
+    /// <summary>Desde cuándo hay algo por subir sin haber quedado al día (<see cref="PendienteDesde"/>), o nada.</summary>
+    public static async Task<DateTime?> PendienteDesdeAsync(PosDbContext db, CancellationToken ct = default) =>
+        await db.Secuencias.Where(s => s.Nombre == PendienteDesde).Select(s => (long?)s.Valor).SingleOrDefaultAsync(ct) is { } segundos
+            ? DateTimeOffset.FromUnixTimeSeconds(segundos).UtcDateTime
+            : null;
+
+    /// <summary>Anota desde cuándo hay algo por subir (si ya estaba, se queda la de antes), o lo quita con <c>null</c> (quedó al día).</summary>
+    public static Task AnotarPendienteDesdeAsync(PosDbContext db, DateTime? desdeUtc, CancellationToken ct = default)
+    {
+        if (desdeUtc is not { } desde)
+            return db.Secuencias.Where(s => s.Nombre == PendienteDesde).ExecuteDeleteAsync(ct);
+        var segundos = new DateTimeOffset(desde, TimeSpan.Zero).ToUnixTimeSeconds();
+        return db.Database.ExecuteSqlAsync(
+            $"INSERT INTO \"Secuencias\" (\"Nombre\", \"Valor\") VALUES ({PendienteDesde}, {segundos}) ON CONFLICT (\"Nombre\") DO NOTHING", ct);
+    }
+
     /// <summary>Hasta dónde le confirmó el central a esta base en esa época (0 si nada: al empezar una época).</summary>
     public static async Task<long> ConfirmadoAsync(PosDbContext db, Guid epoca, CancellationToken ct = default) =>
         await db.Secuencias.Where(s => s.Nombre == Confirmado + epoca.ToString("D")).Select(s => (long?)s.Valor).SingleOrDefaultAsync(ct) ?? 0;
@@ -162,7 +200,17 @@ public static class LotesDeLaTienda
             return null;
         var valores = new ValorDeFila[tabla.Columnas.Count];
         for (var i = 0; i < valores.Length; i++)
-            valores[i] = ValorDeFila.DeSqlite(lector.GetValue(i));
+        {
+            try
+            {
+                valores[i] = ValorDeFila.DeSqlite(lector.GetValue(i));
+            }
+            catch (ArgumentException)
+            {
+                // Un real infinito, o algo que SQLite no da: la tabla y la columna, nunca el valor.
+                throw new LoteQueNoSeArma(tabla.Nombre, tabla.Columnas[i], "un valor no se puede mandar (por ejemplo, un real infinito)");
+            }
+        }
         return valores;
     }
 
@@ -190,9 +238,9 @@ public static class LotesDeLaTienda
 
         public static TablaDeLaTienda De(PosDbContext db, string nombre) => Hechas.GetOrAdd(nombre, _ =>
         {
-            var entidad = db.Model.GetEntityTypes().Single(e => e.FindOwnership() is null && e.GetTableName() == nombre);
-            if (!LoQueSubeAlCentral.Viaja(entidad.ClrType))
-                throw new InvalidOperationException($"La bandeja tiene una marca de «{nombre}», que no viaja.");
+            var entidad = db.Model.GetEntityTypes().SingleOrDefault(e => e.FindOwnership() is null && e.GetTableName() == nombre);
+            if (entidad is null || !LoQueSubeAlCentral.Viaja(entidad.ClrType))
+                throw new LoteQueNoSeArma(nombre, null, "la bandeja tiene una marca de una tabla que no viaja");
             var llave = entidad.FindPrimaryKey()!.Properties.Select(p => p.GetColumnName()).ToList();
             // La llave siempre, y lo que sube, en el orden del modelo.
             var columnas = entidad.GetProperties()
@@ -203,4 +251,15 @@ public static class LotesDeLaTienda
             return new TablaDeLaTienda(nombre, columnas, leer);
         });
     }
+}
+
+/// <summary>
+/// Un lote que no se puede armar: una marca de una tabla que ya no viaja, una llave que no se entiende o un valor que no se puede mandar. Lleva
+/// la tabla y la columna (nunca el valor): quien manda se detiene y lo dice.
+/// </summary>
+public sealed class LoteQueNoSeArma(string tabla, string? columna, string que)
+    : Exception($"{que}: tabla «{tabla}»" + (columna is null ? "" : $", columna «{columna}»") + ".")
+{
+    public string Tabla { get; } = tabla;
+    public string? Columna { get; } = columna;
 }
