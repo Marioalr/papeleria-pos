@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Net;
+using System.Net.Security;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
@@ -11,6 +12,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.AspNetCore.Server.Kestrel.Https;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -141,8 +143,13 @@ public sealed class ServidorControlPrintFalso : IAsyncDisposable
         });
         builder.Logging.ClearProviders();
         builder.WebHost.UseKestrelHttpsConfiguration();
+        // El certificado de ahora (una prueba lo cambia a media corrida), con su contexto armado una vez y sin salir a la red: con solo
+        // el certificado, cada saludo armaba otra vez su cadena, y en el CI de Windows cargado el saludo se pasaba del plazo del cliente.
         builder.WebHost.ConfigureKestrel(k => k.Listen(IPAddress.Loopback, 0, o =>
-            o.UseHttps(new HttpsConnectionAdapterOptions { ServerCertificateSelector = (_, _) => Certificado })));
+            o.UseHttps(new TlsHandshakeCallbackOptions
+            {
+                OnConnection = _ => ValueTask.FromResult(new SslServerAuthenticationOptions { ServerCertificateContext = ContextoDe(Certificado) }),
+            })));
         builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.Converters.Add(new JsonStringEnumConverter()));
         _app = builder.Build();
         _app.Use(GuardiaAsync);
@@ -413,6 +420,11 @@ public sealed class ServidorControlPrintFalso : IAsyncDisposable
         }
         return usuarios.ToJsonString();
     }
+
+    private static readonly ConcurrentDictionary<X509Certificate2, SslStreamCertificateContext> Contextos = new();
+
+    private static SslStreamCertificateContext ContextoDe(X509Certificate2 certificado) =>
+        Contextos.GetOrAdd(certificado, c => SslStreamCertificateContext.Create(c, additionalCertificates: null, offline: true));
 
     private static X509Certificate2 CrearCertificado(string nombre)
     {

@@ -22,6 +22,19 @@ public sealed class ConteoDelCelularConEleventaTests
         return (await db.Existencias.AsNoTracking().SingleAsync(x => x.VarianteId == variante)).Cantidad.EnUnidades;
     }
 
+    /// <summary>
+    /// Espera a que la hora local, al segundo como la anota eleventa, pase de <paramref name="hora"/> y la devuelve. Lo que eleventa
+    /// movió cuenta desde un conteo si su <c>CUANDO_FUE</c> es mayor que la hora del conteo: la venta se anota con un segundo ya
+    /// empezado después del primer conteo y antes del segundo. Antes se anotaba un segundo adelante y, si el segundo conteo llegaba
+    /// dentro de ese segundo, contaba como movida después de él («Desde» −2 en lugar de 0, con la suite cargada).
+    /// </summary>
+    private static async Task<DateTime> PasadaAsync(DateTime hora)
+    {
+        while (HoraLocal(0) <= hora)
+            await Task.Delay(20);
+        return HoraLocal(0);
+    }
+
     [FactConFirebird]
     public async Task Aceptar_lee_eleventa_en_el_momento_no_le_escribe_y_lo_capturado_a_mano_llega_con_su_lectura()
     {
@@ -46,13 +59,14 @@ public sealed class ConteoDelCelularConEleventaTests
         // Se cuentan 45 y la lista llega. Después eleventa vende 2 (su existencia baja a 48): aquí todavía dice 50.
         var lista = new SolicitudMandarConteo(Guid.NewGuid(), caja.Id, null, null, [new RenglonMandado(pluma, null, null, 45_000)]);
         Assert.Equal("recibida", (await Leer<EstadoConteoDto>(await celular.PostAsJsonAsync($"api/cajas/{alta.Caja.Id}/mandar-conteo", lista))).Estado);
+        var venta = await PasadaAsync(HoraLocal(0));
         // Como la anota eleventa: su renglón del kardex (la cantidad en positivo) con su hora, y la existencia que baja. Lo movido desde que
         // se contó sale de ese kardex, no de cuándo lo trae la lectura.
         await e.EjecutarAsync("""
             INSERT INTO INVENTARIO_HISTORIAL (PRODUCTO_ID, CUANDO_FUE, CANTIDAD_ANTERIOR, CANTIDAD, DESCRIPCION, COSTO_UNITARIO, COSTO_DESPUES, VENTA_ID,
                 CAJA_ID, VENTA_POR_KIT, USUARIO_ID, ALMACEN_ID)
             VALUES (10, @cuando, 50, 2, 'Venta #902', 4, 4, 902, 1, 'f', 1, 1)
-            """, ("cuando", HoraLocal(0).AddSeconds(1)));
+            """, ("cuando", venta));
         await e.EjecutarAsync("UPDATE INVENTARIO_BALANCES SET CANTIDAD_ACTUAL = 48 WHERE PRODUCTO_ID = 10");
         Assert.Equal(50m, await HayAsync(servicio, pluma));
         historial = await e.ValorAsync("SELECT COUNT(*) FROM INVENTARIO_HISTORIAL");
@@ -80,6 +94,7 @@ public sealed class ConteoDelCelularConEleventaTests
         Assert.Equal(("capturado", true), (cerrada.Renglones[0].Eleventa, cerrada.Renglones[0].Aplicado));
         Assert.Equal(43m, await EsperarAsync(() => HayAsync(servicio, pluma), hay => hay == 43m));
 
+        await PasadaAsync(venta);
         // Otro conteo después: hay 43 y eleventa dice 43. El ajuste que anotó la lectura no lo estorba: cuadra, nada que capturar.
         var otra = new SolicitudMandarConteo(Guid.NewGuid(), caja.Id, null, null, [new RenglonMandado(pluma, null, null, 43_000)]);
         await Leer<EstadoConteoDto>(await celular.PostAsJsonAsync($"api/cajas/{alta.Caja.Id}/mandar-conteo", otra));
