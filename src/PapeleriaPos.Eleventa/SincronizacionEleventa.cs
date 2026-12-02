@@ -412,7 +412,9 @@ public static class SincronizacionEleventa
         {
             // Los departamentos de aquí que todavía no tienen el suyo allá: el de eleventa que se llama igual (alguien lo dio de alta allá
             // con ese nombre, como pide el aviso). Sus productos vuelven a la bandeja y el aviso se quita.
-            foreach (var departamento in departamentos.Values.Where(d => !deptoDe.ContainsValue(d.Id)).ToList())
+            // Solo los activos aquí: emparejar uno desactivado haría que cualquier cambio suyo después lo borrara allá (con sus productos al
+            // «- Sin Departamento -»), sin que nadie lo hubiera desactivado después de encender.
+            foreach (var departamento in departamentos.Values.Where(d => d.Activo && !deptoDe.ContainsValue(d.Id)).ToList())
             {
                 if (e.Departamentos.Where(d => d.Activo && !deptoDe.ContainsKey(d.Id.ToString()) && Departamento.MismoNombre(d.Nombre, departamento.Nombre))
                         .OrderBy(d => d.Id).FirstOrDefault() is not { } suyo)
@@ -499,8 +501,9 @@ public static class SincronizacionEleventa
                 return true;
             // El mismo que usa el puente (CatalogoParaEleventa.DepartamentoDeEleventaAsync): con dos de allá para uno de aquí, el de número
             // más bajo. Si no, cada lectura vería distinto lo que el puente acaba de poner.
-            var suyo = deptoDe.Where(d => d.Value == producto.DepartamentoId).Select(d => int.TryParse(d.Key, out var n) ? n : (int?)null).OfType<int>()
-                .Order().Cast<int?>().FirstOrDefault();
+            // Si el más bajo se borró allá, el siguiente activo; sin ninguno activo, el puente lo busca por nombre o lo crea: no se compara.
+            var suyo = CatalogoParaEleventa.EmparejadoActivo(deptoDe.Where(d => d.Value == producto.DepartamentoId)
+                .Select(d => int.TryParse(d.Key, out var n) ? n : (int?)null).OfType<int>(), id => deptosDeEleventa.TryGetValue(id, out var f) && f.Activo);
             return suyo is { } numero && fila.DepartamentoId != numero;
         }
 
