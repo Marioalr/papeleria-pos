@@ -600,9 +600,10 @@ todavía los suyos; Control Print ya se desinstaló. Las que ya esperaban con el
 El dueño: «el desglose de una impresión no incluye el mismo que el de Control Print». Ahora la ficha de → trae lo que Control Print mostraba
 al elegir un trabajo:
 
-- **Para cualquiera:** con qué salió («Calidad normal · Papel normal · Carta · Dúplex · 3 hojas»; con P, el papel del inventario) y cómo se
-  midió («Cobertura medida página por página» o «Estimado por número de páginas»; las copias del panel y las del contador lo dicen).
-- **Con «Ver costos, utilidad y margen»** (lo revisa la API): cada tinta (con sus in² y la calibración), el papel, la caja de mantenimiento,
+- **Sin «Ver costos, utilidad y margen»:** solo lo que se cobra, su precio y por hoja, cara y copia (el dueño, 2026-12-02); la ficha ni
+  pide el desglose.
+- **Con el permiso** (lo revisa la API): con qué salió («Calidad normal · Papel normal · Carta · Dúplex · 3 hojas»; con P, el papel del
+  inventario), cómo se midió («Cobertura medida página por página» o «Estimado por número de páginas»), y cada tinta (con sus in² y la calibración), el papel, la caja de mantenimiento,
   la luz, los extras, la depreciación, el costo con el factor de tinta, la ganancia con su margen (o su curva o tramo) y el precio (redondeado,
   cobro mínimo, mínimo por página, cambiado a mano, lo cotizado…), y los avisos del cálculo.
 - **Lo guardado manda:** cada grupo (tinta, papel, lo demás), el costo y el precio son los de la impresión (con su papel cambiado o solo lo
@@ -616,6 +617,8 @@ al elegir un trabajo:
   mayor); la ganancia no dice su margen si el precio no salió de él (a mano, servicio, lo cotizado, un mínimo); y la ficha dice que el
   reparto, la calibración y el factor de tinta son con los costos de hoy. Con la ficha abierta, Espacio, Enter, S, P y Ctrl+E siguen
   actuando sobre la tarjeta.
+- **Seguimiento del #311:** lo de menos de un centavo (la luz de un trabajo corto) no sale; si pedir el desglose falla, el error se queda
+  hasta la respuesta nueva y no se vuelve a pedir con cada relectura (solo al abrir la ficha otra vez o si cambia su precio o papel).
 
 ### Lo que falta o no funciona
 
