@@ -263,6 +263,9 @@ public static class KardexDeEleventa
 
     private static int? Entero(object valor) => valor is DBNull ? null : Convert.ToInt32(valor, CultureInfo.InvariantCulture);
 
+    /// <summary>Cuántos días atrás una recepción del POS capturada a mano en eleventa puede tener su F4 después de contar.</summary>
+    public const int DiasDeLaCapturaAMano = 7;
+
     /// <summary>Lo que hace falta de la base de aquí para saber qué renglones de los leídos escribió el propio POS.</summary>
     public static async Task<LoDelPosEnElKardex> DelPosAsync(PosDbContext db, Leido leido, CancellationToken ct = default)
     {
@@ -281,10 +284,14 @@ public static class KardexDeEleventa
         // Las recepciones del POS de esos productos desde que se contó: por su marca, y las capturadas a mano.
         var productos = leido.Renglones.Where(r => r.Recibo is not null).Select(r => r.Producto).Distinct().ToList();
         var desde = leido.Renglones.Count == 0 ? DateTime.MaxValue : HoraMexico.AUtc(leido.Renglones.Min(r => r.Cuando)).AddSeconds(-1);
+        // Las capturadas a mano no se filtran por su marca: el F4 a mano allá llega después (revisión de #305). Solo las de los últimos días: una de
+        // hace semanas se capturó hace semanas, antes de contar.
+        var aMano = desde.AddDays(-DiasDeLaCapturaAMano);
         var recepciones = productos.Count == 0 ? [] : await (from r in db.RecepcionesEnEleventa.AsNoTracking()
                                                             join e in db.EnviosAEleventa.AsNoTracking() on r.EnvioId equals e.Id
                                                             where r.ProductoEleventa != null && productos.Contains(r.ProductoEleventa.Value) && r.QuitadoUtc == null
-                                                                && r.MarcaUtc >= desde && e.Estado != EstadoEnvioEleventa.Descartada
+                                                                && e.Estado != EstadoEnvioEleventa.Descartada
+                                                                && (r.MarcaUtc >= desde || e.Estado == EstadoEnvioEleventa.AMano && e.CreadoUtc >= aMano)
                                                             select new { Producto = r.ProductoEleventa!.Value, r.MarcaUtc, e.Estado }).ToListAsync(ct);
         return new LoDelPosEnElKardex(delPuente.ToHashSet(), deConteos.ToHashSet(),
             idas.Select(i => (i.TicketEleventa, RestauracionDeEleventa.Marca(i.FechaUtc))).ToHashSet(), deRecepciones.ToHashSet(),

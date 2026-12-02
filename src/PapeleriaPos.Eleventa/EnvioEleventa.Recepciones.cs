@@ -8,8 +8,11 @@ namespace PapeleriaPos.Eleventa;
 /// <summary>Lo que llegó de un producto de eleventa en una recepción del POS.</summary>
 /// <param name="ProductoId"><c>PRODUCTOS.ID</c> de eleventa.</param>
 /// <param name="Cantidad">Lo que llegó, en la unidad del producto de eleventa (la de la variante). Siempre positiva.</param>
-/// <param name="Costo">El costo de cada uno, el de la nota o la factura (<c>COSTO_UNITARIO</c>). Cero es un regalo; nunca negativo.</param>
-public sealed record RenglonParaRecibir(int ProductoId, decimal Cantidad, decimal Costo);
+/// <param name="Costo">
+/// El costo de cada uno, el de la nota o la factura (<c>COSTO_UNITARIO</c>). Cero es un regalo; nunca negativo. Vacío si nadie lo capturó (quien
+/// agregó no ve los costos, o el producto no venía en la nota): entonces va el que eleventa ya tiene y <c>PCOSTO</c> no se toca (revisión de #305).
+/// </param>
+public sealed record RenglonParaRecibir(int ProductoId, decimal Cantidad, decimal? Costo);
 
 /// <summary>
 /// Una recepción del POS (una compra cerrada, una factura recibida o una entrada de «Agregar inventario»), como la entiende el
@@ -128,13 +131,16 @@ public static partial class EnvioEleventa
         {
             if (r.Cantidad <= 0)
                 throw new ArgumentException($"Lo recibido del producto {r.ProductoId} es {r.Cantidad}: eleventa solo recibe cantidades positivas.", nameof(renglones));
-            if (r.Costo < 0)
+            if (r.Costo is < 0)
                 throw new ArgumentException($"El costo del producto {r.ProductoId} es negativo.", nameof(renglones));
         }
+        // Si alguno del mismo producto no trae costo capturado, el producto va sin costo: no se promedia lo que no se sabe.
         return renglones.GroupBy(r => r.ProductoId).Select(g =>
         {
             var cantidad = g.Sum(r => r.Cantidad);
-            return g.Count() == 1 ? g.First() : new RenglonParaRecibir(g.Key, cantidad, Math.Round(g.Sum(r => r.Cantidad * r.Costo) / cantidad, 4, MidpointRounding.AwayFromZero));
+            return g.Count() == 1 ? g.First()
+                : new RenglonParaRecibir(g.Key, cantidad, g.Any(r => r.Costo is null) ? null
+                    : Math.Round(g.Sum(r => r.Cantidad * r.Costo!.Value) / cantidad, 4, MidpointRounding.AwayFromZero));
         }).ToList();
     }
 
@@ -178,7 +184,7 @@ public static partial class EnvioEleventa
             var k = await sql.FilaAsync("SELECT FIRST 1 CANTIDAD_ANTERIOR, COSTO_DESPUES FROM INVENTARIO_HISTORIAL WHERE RECIBO_INVENTARIO_ID = @r AND PRODUCTO_ID = @p ORDER BY ID",
                 [("r", recibo), ("p", r.ProductoId)]);
             var habia = k is null ? 0 : Cantidad(k[0]);
-            encontrados.Add(new RenglonRecibidoEnEleventa(r.ProductoId, recibo, habia, habia + r.Cantidad, k is null ? r.Costo : Cantidad(k[1])));
+            encontrados.Add(new RenglonRecibidoEnEleventa(r.ProductoId, recibo, habia, habia + r.Cantidad, k is null ? r.Costo ?? 0 : Cantidad(k[1])));
         }
         if (encontrados.Count == 0)
             return null;
@@ -209,13 +215,18 @@ public static partial class EnvioEleventa
         public decimal Queda => Habia + Renglon.Cantidad;
 
         /// <summary>El costo nuevo, a cuatro decimales (<c>PCOSTO</c>).</summary>
-        public decimal Costo4 => CostoAlRecibir(Habia, Costo, Renglon.Cantidad, Renglon.Costo);
+        /// <summary>El costo de cada uno que va en el recibo: el de la nota, o, sin costo capturado, el que eleventa ya tiene.</summary>
+        public decimal DeLaNota => Renglon.Costo ?? Costo;
+
+        public decimal Costo4 => Renglon.Costo is null ? Costo : CostoAlRecibir(Habia, Costo, Renglon.Cantidad, DeLaNota);
 
         /// <summary>
         /// <c>COSTO_DESPUES</c> lo guarda eleventa a tres decimales, del promedio sin redondear: redondear dos veces llevaría 2.45945… a 2.460
         /// en lugar de 2.459 (por revisar hasta observarlo).
         /// </summary>
-        public decimal Costo3 => CostoAlRecibir(Habia, Costo, Renglon.Cantidad, Renglon.Costo, decimales: 3);
+        public decimal Costo3 => Renglon.Costo is null
+            ? Math.Round(Costo, 3, MidpointRounding.AwayFromZero)
+            : CostoAlRecibir(Habia, Costo, Renglon.Cantidad, DeLaNota, decimales: 3);
     }
 
     private static async Task<RecepcionEnEleventa> EscribirRecepcionAsync(FbConnection c, CajaEnEleventa caja, DateTime marca, List<RenglonParaRecibir> renglones,
@@ -298,7 +309,10 @@ public static partial class EnvioEleventa
             else
                 await sql.EjecutarAsync("INSERT INTO INVENTARIO_BALANCES (PRODUCTO_ID, CANTIDAD_ACTUAL, ALMACEN_ID) VALUES (@p, @queda, 1)",
                     [("p", r.ProductoId), ("queda", (double)p.Queda)]);
-            // F4 no toca PCOSTO_ANTERIOR (visto el 30 y en la copia), ni el precio ni el mayoreo si no se cambian.
+            // F4 no toca PCOSTO_ANTERIOR (visto el 30 y en la copia), ni el precio ni el mayoreo si no se cambian. Sin costo capturado, PCOSTO
+            // tampoco: lo recibido entra al costo que eleventa ya tiene, y el promedio no cambia.
+            if (r.Costo is null)
+                continue;
             if (PorcentajeDeGanancia(p.Precio, p.Costo4) is { } ganancia)
                 await sql.EjecutarAsync("UPDATE PRODUCTOS SET PCOSTO = @costo, PORCENTAJE_GANANCIA = @ganancia WHERE ID = @p",
                     [("p", r.ProductoId), ("costo", (double)p.Costo4), ("ganancia", ganancia)]);
@@ -322,14 +336,14 @@ public static partial class EnvioEleventa
                 INSERT INTO INVENTARIO_RECIBOS_DETALLE (INVENTARIO_RECIBO_ID, SECUENCIA, PRODUCTO_ID, CANTIDAD_RECIBIDA, COSTO_UNITARIO)
                 VALUES (@id, 1, @p, @cantidad, @costo)
                 """,
-                [("id", id), ("p", r.ProductoId), ("cantidad", (double)r.Cantidad), ("costo", (double)r.Costo)]);
+                [("id", id), ("p", r.ProductoId), ("cantidad", (double)r.Cantidad), ("costo", (double)p.DeLaNota)]);
             await sql.EjecutarAsync("""
                 INSERT INTO INVENTARIO_HISTORIAL (PRODUCTO_ID, CUANDO_FUE, CANTIDAD_ANTERIOR, CANTIDAD, DESCRIPCION, COSTO_UNITARIO, COSTO_DESPUES,
                     RECIBO_INVENTARIO_ID, CAJA_ID, VENTA_POR_KIT, USUARIO_ID, ALMACEN_ID)
                 VALUES (@p, @cuando, @antes, @cantidad, @descripcion, @costo, @despues, @id, @caja, 'f', @usuario, 1)
                 """,
                 [("p", r.ProductoId), ("cuando", cuando), ("antes", (double)p.Habia), ("cantidad", (double)r.Cantidad), ("descripcion", descripcion),
-                 ("costo", (double)r.Costo), ("despues", (double)p.Costo3), ("id", id), ("caja", caja.CajaId),
+                 ("costo", (double)p.DeLaNota), ("despues", (double)p.Costo3), ("id", id), ("caja", caja.CajaId),
                  ("usuario", caja.CajeroId)]);
             escritos.Add(new RenglonRecibidoEnEleventa(r.ProductoId, id, p.Habia, p.Queda, p.Costo3));
         }

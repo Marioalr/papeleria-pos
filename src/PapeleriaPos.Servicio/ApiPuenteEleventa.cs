@@ -154,9 +154,12 @@ public static class ApiPuenteEleventa
         }
         // Las recepciones que siguen en la bandeja esperando algo que no se arregla solo (el interruptor apagado, el alta de un producto): con sus
         // salidas, para no tener que prenderlo para capturarlas a mano (revisión de #305).
-        foreach (var e in estado.PorAtender.Where(e => e is { Tipo: TipoEnvioEleventa.Recepcion, Estado: EstadoEnvioEleventa.Pendiente, Error: not null }
-                     && (e.Error == RecepcionesParaEleventa.Apagado || e.Error.StartsWith(RecepcionesParaEleventa.EsperaElAlta, StringComparison.Ordinal))))
-            porRevisar.Add(new PorRevisarEleventaDto(e.Id, null, e.Descripcion, e.FechaLocal, e.TotalCentavos, e.Error!, false,
+        // Sin el puente escribiendo, la bandeja no corre y nada lo dice: también salen (revisión de #305).
+        foreach (var e in estado.PorAtender.Where(e => e is { Tipo: TipoEnvioEleventa.Recepcion, Estado: EstadoEnvioEleventa.Pendiente }
+                     && (!envios.EntraALaBandeja || e.Error is { } porque
+                         && (porque.StartsWith(RecepcionesParaEleventa.Apagado, StringComparison.Ordinal) || porque.StartsWith(RecepcionesParaEleventa.EsperaElAlta, StringComparison.Ordinal)))))
+            porRevisar.Add(new PorRevisarEleventaDto(e.Id, null, e.Descripcion, e.FechaLocal, e.TotalCentavos,
+                e.Error ?? "El puente no le está escribiendo a eleventa: esta recepción espera en la bandeja.", false,
                 (await RecepcionesParaEleventa.ProductosAsync(db, e.Id)).Select(p => new ProductoDeRecepcionDto(p.Variante, p.Nombre)).ToList(), Pendiente: true));
         var vueltas = await (from v in db.Set<DevolucionDesdeEleventa>().AsNoTracking()
                              join venta in db.Ventas.AsNoTracking() on v.VentaId equals venta.Id

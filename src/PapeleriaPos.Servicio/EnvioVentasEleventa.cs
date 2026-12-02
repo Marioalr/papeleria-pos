@@ -560,6 +560,8 @@ public sealed class EnvioVentasEleventa(
             throw new InvalidOperationException("El puente con eleventa está detenido (eleventa se restauró): reanúdalo antes de reintentar.");
         var que = await RecepcionesParaEleventa.QueEsAsync(db, envio);
         (envio.Estado, envio.Error, envio.PorRevisarPorque, envio.PorRevisarUtc, envio.Rechazos) = (EstadoEnvioEleventa.Pendiente, null, null, null, 0);
+        // Lo que eleventa no tenía se vuelve a saber en el intento (si sigue sin tenerlo, se anota otra vez).
+        await RecepcionesParaEleventa.SinProductoAsync(db, envio, []);
         control.Anotar($"Reintentó mandar a eleventa: {que}", null);
         await RecepcionesParaEleventa.AlQuedarAsync(db, envio, null);
         await db.SaveChangesAsync();
@@ -981,7 +983,7 @@ public sealed class EnvioVentasEleventa(
             var espera = !esAjuste && (detenidas.Contains(e.Caja)
                 || e.Tipo is TipoEnvioEleventa.Cancelacion or TipoEnvioEleventa.Devolucion && e.VentaId is { } suVenta && ventasQueEsperan.Contains(suVenta));
             if (!espera && await UnoAsync(async db => await db.EnviosAEleventa.FindAsync([id], ct) is not { Estado: EstadoEnvioEleventa.Pendiente } envio
-                    || await MandarAsync(db, envio, ct), ct, delCatalogo: e.Tipo is TipoEnvioEleventa.Producto or TipoEnvioEleventa.Departamento))
+                    || await MandarAsync(db, envio, ct), ct, delCatalogo: e.Tipo.SinTurno()))
                 continue;
             if (!espera && reloj.GetUtcNow().UtcDateTime < _sinRedHastaUtc)
                 return;
@@ -1050,7 +1052,8 @@ public sealed class EnvioVentasEleventa(
     /// </summary>
     private async Task<bool> EsperaLaRecepcionAsync(PosDbContext db, EnvioAEleventa envio, string porque, CancellationToken ct)
     {
-        if (envio.Intentos > 0)
+        // Solo la primera vez que espera por eso: si ya se buscó y no estaba, no se le pregunta a eleventa en cada vuelta (revisión de #305).
+        if (envio.Intentos > 0 && envio.Error != porque)
         {
             try
             {
@@ -1069,6 +1072,9 @@ public sealed class EnvioVentasEleventa(
             catch (Exception ex) when (ex is not OperationCanceledException && (EsDeRed(ex) || ex is FbException or ChoqueConEleventa or TimeoutException))
             {
                 // Sin eleventa no se sabe: se busca en la siguiente vuelta.
+                envio.Error = Recortar($"{porque} (No se pudo revisar en eleventa si un intento anterior ya la dejó allá: se revisa en la siguiente vuelta.)");
+                await db.SaveChangesAsync(ct);
+                return false;
             }
         }
         envio.Error = Recortar(porque);
@@ -1234,7 +1240,7 @@ public sealed class EnvioVentasEleventa(
         {
             // A su caja del POS le falta su caja de eleventa: espera aquí, dicho en la pantalla, y lo de las demás cajas sigue.
             envio.Error = Recortar(await FaltaLaCajaAsync(db, envio, ct));
-            if (!DelCatalogo(envio))
+            if (!DeFondo(envio))
                 _ultimoError = envio.Error;
             await db.SaveChangesAsync(ct);
             return false;
@@ -1396,7 +1402,23 @@ public sealed class EnvioVentasEleventa(
                 cajero = null;
                 if (!await RecepcionesParaEleventa.SiguePrendidoAsync(db, ct))
                     return await EsperaLaRecepcionAsync(db, envio, RecepcionesParaEleventa.Apagado, ct);
-                var armada = await RecepcionesParaEleventa.ArmarAsync(db, envio, ct);
+                RecepcionArmada armada;
+                try
+                {
+                    armada = await RecepcionesParaEleventa.ArmarAsync(db, envio, ct);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    // Que se sepa que no se pudo preparar: así una venta de sus productos no la espera para siempre (revisión de #305).
+                    log.LogError(ex, "No se pudo preparar la recepción {Envio} para eleventa.", envio.Id);
+                    db.ChangeTracker.Clear();
+                    if (await db.EnviosAEleventa.FindAsync([envio.Id], ct) is { } deNuevo)
+                    {
+                        deNuevo.Error = Recortar($"{LoQueNoSePudoPreparar} ({ex.Message})");
+                        await db.SaveChangesAsync(ct);
+                    }
+                    return false;
+                }
                 if (armada.Espera is { } esperaElAlta)
                     return await EsperaLaRecepcionAsync(db, envio, esperaElAlta, ct);
                 (porRevisar, descartada) = (armada.PorRevisar ?? (armada.Descartada ? "Ya no queda nada de la recepción que vaya a eleventa." : null), armada.Descartada);
@@ -1677,11 +1699,13 @@ public sealed class EnvioVentasEleventa(
             else if (rechazado)
                 EnCurso.Rechazado(envio.Id);
             (nivel, resultado) = (LogLevel.Warning, $"pendiente, se vuelve a intentar: {envio.Error}{LectorEleventa.DetalleParaElRegistro(ex, servidor)}");
-            // Algo del catálogo o una recepción que eleventa rechaza una y otra vez (no la red, no un choque de candados): por revisar, no para siempre.
+            // Lo que no lleva turno (el catálogo, una recepción, el ajuste de un conteo) que eleventa rechaza una y otra vez (no la red, no un choque
+            // de candados): por revisar, no para siempre. Fuera de lo atorado de las ventas, esta es su salida (revisión de #305): el ajuste de un
+            // conteo que queda por revisar regresa su existencia (ConteosParaEleventa.AlQuedarAsync, abajo).
             // Solo lo que eleventa rechaza: ni la configuración (la clave de Firebird, la base que se movió) ni la espera de un turno; si no,
             // unos minutos así dejarían por revisar cientos del catálogo (la primera pasada).
             // Se cuentan en el renglón de la bandeja: un reinicio del servicio no los pierde.
-            if (EsRechazoDelCatalogo(ex, buscando) && (DelCatalogo(envio) || envio.Tipo == TipoEnvioEleventa.Recepcion) && ++envio.Rechazos >= RechazosDelCatalogo)
+            if (EsRechazoDelCatalogo(ex, buscando) && DeFondo(envio) && ++envio.Rechazos >= RechazosDelCatalogo)
             {
                 (envio.Estado, envio.PorRevisarPorque, envio.PorRevisarUtc) = (EstadoEnvioEleventa.PorRevisar, MotivoPorRevisar.Otro, reloj.GetUtcNow().UtcDateTime);
                 resultado = $"por revisar después de {envio.Rechazos} rechazos de eleventa: {envio.Error}";

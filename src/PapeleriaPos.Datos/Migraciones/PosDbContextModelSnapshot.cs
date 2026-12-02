@@ -4774,6 +4774,9 @@ namespace PapeleriaPos.Datos.Migraciones
                     b.Property<long>("Cantidad")
                         .HasColumnType("INTEGER");
 
+                    b.Property<bool>("CostoCapturado")
+                        .HasColumnType("INTEGER");
+
                     b.Property<long>("CostoCentavos")
                         .HasColumnType("INTEGER");
 

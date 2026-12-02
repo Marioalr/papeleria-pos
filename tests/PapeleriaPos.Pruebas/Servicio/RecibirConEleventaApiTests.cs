@@ -428,4 +428,38 @@ public sealed class RecibirConEleventaApiTests
         Assert.Equal(13.0588f, Convert.ToSingle(await t.E.ValorAsync("SELECT PCOSTO FROM PRODUCTOS WHERE ID = 11")));
         Assert.Equal(17d, await EnEleventaAsync(t, Cuaderno));
     }
+
+    [FactConFirebird]
+    public async Task Una_recepcion_que_eleventa_rechaza_una_y_otra_vez_queda_por_revisar_y_no_detiene_las_ventas()
+    {
+        await using var t = await TiendaAsync();
+        // Eleventa rechaza cada recibo (una columna obligatoria que el POS no conoce): no es la red ni un choque de candados.
+        await t.E.EjecutarAsync("ALTER TABLE INVENTARIO_RECIBOS_DETALLE ADD OBLIGATORIA INTEGER NOT NULL");
+        var caja = await AbrirAsync(t.Servicio, t.De(Pluma));
+        await Leer<AgregadoDto>(await AgregarAsync(t, Cuaderno, 5, 2000));
+        var envio = await UltimaRecepcionAsync(t);
+
+        // Una vuelta tras otra hasta los cinco rechazos (revisión de #305): por revisar, con su aviso, en lugar de reintentarse para siempre.
+        EnvioAEleventa ultima = null!;
+        for (var vuelta = 0; vuelta < PapeleriaPos.Servicio.EnvioVentasEleventa.RechazosDelCatalogo + 2 && ultima?.Estado != EstadoEnvioEleventa.PorRevisar; vuelta++)
+        {
+            var antes = ultima?.Intentos ?? 0;
+            Assert.Equal(HttpStatusCode.Accepted, (await t.Http.PostAsync("api/eleventa/enviar", null)).StatusCode);
+            ultima = await EsperarAsync(async () =>
+            {
+                await using var db = t.Servicio.Base();
+                return await db.EnviosAEleventa.AsNoTracking().SingleAsync(e => e.Id == envio);
+            }, e => e.Intentos > antes || e.Estado != EstadoEnvioEleventa.Pendiente);
+        }
+        Assert.Equal((EstadoEnvioEleventa.PorRevisar, PapeleriaPos.Servicio.EnvioVentasEleventa.RechazosDelCatalogo), (ultima.Estado, ultima.Rechazos));
+        Assert.Single(await AvisosAsync(t));
+        Assert.Equal(17m, await HayAsync(t, Cuaderno));
+
+        // Una venta de la caja (de otro producto) entra igual: el rechazo de la recepción no la atora ni es «el último error» de las ventas.
+        await CobrarAsync(caja);
+        var envios = await PilotoDePrueba.MandarAsync(caja);
+        Assert.Null(envios.UltimoError);
+        Assert.Contains(envios.PorAtender, e => e.Id == envio && e.Estado == EstadoEnvioEleventa.PorRevisar);
+        Assert.Equal(49d, await EnEleventaAsync(t, Pluma));
+    }
 }

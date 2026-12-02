@@ -186,4 +186,23 @@ public sealed class RecibirEnElPosApiTests
         await using (var db = e.Servicio.Base())
             Assert.Null((await db.RecepcionesEnEleventa.AsNoTracking().SingleAsync(r => r.EnvioId == envio)).QuitadoUtc);
     }
+
+    [Fact]
+    public async Task Lo_que_agrega_quien_no_ve_los_costos_va_a_eleventa_sin_costo_capturado()
+    {
+        await using var e = await PrepararAsync();
+        await Leer<RecibirEnElPosDto>(await InterruptorAsync(e, e.Dueno, true));
+
+        // El dueño escribe el costo; el cajero no ve los costos y agrega al costo de ahora del POS.
+        var delDueno = await Leer<AgregadoDto>(await AgregarAsync(e));
+        var delCajero = await Leer<AgregadoDto>(await e.Http.PostAsJsonAsync("api/inventario/agregar",
+            new SolicitudAgregarInventario(Guid.NewGuid(), e.Cajero.UsuarioId, e.Caja.SucursalId, e.Variante, 2000, null, e.Caja.Id)));
+
+        // Lo del cajero no le manda a eleventa el promedio de aquí como si fuera el de una nota (revisión de #305): su PCOSTO no se mueve.
+        await using var db = e.Servicio.Base();
+        var renglones = await db.RecepcionesEnEleventa.AsNoTracking().Join(db.EnviosAEleventa, r => r.EnvioId, x => x.Id, (r, x) => new { x.EntradaInventarioId, r.CostoCapturado })
+            .ToListAsync();
+        Assert.True(renglones.Single(r => r.EntradaInventarioId == delDueno.Entrada.Id).CostoCapturado);
+        Assert.False(renglones.Single(r => r.EntradaInventarioId == delCajero.Entrada.Id).CostoCapturado);
+    }
 }

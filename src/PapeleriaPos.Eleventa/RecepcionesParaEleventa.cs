@@ -91,7 +91,7 @@ public static class RecepcionesParaEleventa
         if (van.Count == 0)
             return new(null, Descartada: true);
         return new(new RecepcionParaEleventa(HoraMexico.ALocal(van[0].MarcaUtc),
-            van.Select(r => new RenglonParaRecibir(r.ProductoEleventa!.Value, r.Cantidad.EnUnidades, CostoUnitario(r))).ToList()));
+            van.Select(r => new RenglonParaRecibir(r.ProductoEleventa!.Value, r.Cantidad.EnUnidades, r.CostoCapturado ? CostoUnitario(r) : null)).ToList()));
     }
 
     /// <summary>El costo de cada uno, en pesos a cuatro decimales: lo que vale lo que llegó entre cuántos son.</summary>

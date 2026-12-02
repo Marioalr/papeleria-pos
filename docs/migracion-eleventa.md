@@ -1040,7 +1040,9 @@ y el costo se pondera).
 4. Todos los productos existen sin borrar, llevan inventario y no son kits (no se sabe qué hace F4 con ellos): dice todo lo que falta
    de una vez, con el nombre del que se borró. La existencia se lee al milésimo, como la lectura. **Con existencia negativa** (se vendió
    antes de que llegara la recepción) se recibe igual: queda lo que había más lo recibido, con el costo de la nota (decidido en la
-   revisión de #305, por revisar hasta observar F4 así).
+   revisión de #305, **por revisar** hasta observar F4 así). Con lo que había en 0 o menos, el promedio de antes se pierde, y si la nota
+   va a $0, `PCOSTO` queda en 0. **Sin costo capturado** (quien agregó no ve los costos, o el producto no venía en la nota), el recibo y
+   el kardex llevan el costo que eleventa ya tiene y `PCOSTO` no se toca.
 
 Escribe primero lo que ya existe (la existencia y `PRODUCTOS`) y al final los recibos: un choque con una caja sale antes de tomar
 folios, que no regresan aunque se deshaga la transacción. Dos transacciones que crean a la vez el renglón de existencia
@@ -1053,7 +1055,7 @@ escritura y se reintenta hasta cinco veces, como con las ventas.
 **Se probó así** (`RecepcionEnEleventaTests`, con el Firebird de prueba): campo por campo contra lo visto el 30 (con un producto inventado
 sin existencia: el costo nuevo, la ganancia recalculada, `PCOSTO_ANTERIOR`, precio y mayoreo sin tocar, solo los dos contadores); el promedio con sus decimales,
 también a granel; varios productos y el mismo producto dos veces; repetirla no duplica; parte de la marca ya en eleventa; producto
-borrado, inexistente o con existencia negativa en medio de otros; otro método de costo o ninguno; un fallo justo antes de confirmar y
+borrado o inexistente en medio de otros; la existencia negativa; sin costo capturado; otro método de costo o ninguno; un fallo justo antes de confirmar y
 un choque con otra caja no dejan nada; eleventa vende a media escritura (con el intermediario de red, protocolo 10) y la recepción
 parte de la existencia nueva; eleventa restaurada; los costos en cero y el producto sin renglón de existencia.
 
@@ -1083,7 +1085,7 @@ recepción de antes (va primero): eleventa no vende lo que todavía no recibió.
 último error de las ventas; rechazada una y otra vez, queda por revisar. El interruptor se revisa otra vez al mandarla: apagado
 (o esperando el alta de un producto) espera, y si ya se había intentado, antes se busca por su marca. Sin su alta en la bandeja, o
 si cambió quién manda en el catálogo después de intentarla, queda por revisar. Cada
-renglón guarda su recibo. Lo que eleventa no toma (un producto borrado, un kit, otro método de costo, existencia negativa) o lo que
+renglón guarda su recibo. Lo que eleventa no toma (un producto borrado, un kit, otro método de costo; rechazada cinco veces) o lo que
 no se puede armar queda **por revisar, sin bajar la existencia de aquí**: la mercancía ya está en el anaquel. Un aviso de
 Inventario dice qué recepción, qué productos y por qué, y no se va solo. En el puente con eleventa, con «Recibir con factura:
 modificar lo que llegó» y a la bitácora: **Reintentar** (con la misma marca), **«Ya la capturé en eleventa»**, **«No va a

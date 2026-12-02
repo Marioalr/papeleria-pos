@@ -138,7 +138,7 @@ candados), en este orden:
 
 | Caso | Qué hace el puente |
 |---|---|
-| Existencia negativa en eleventa antes de recibir | **No escribe** y la recepción queda por revisar («eleventa tiene −2 de …»), hasta observar qué hace F4 (punto 3 de la lista). Promediar con una cantidad negativa da un costo sin sentido |
+| Existencia negativa en eleventa antes de recibir (se vendió antes de que llegara) | **Se recibe** (revisión de #305; por revisar hasta observar F4 así, punto 3): queda lo que había más lo recibido, y el costo es el de la nota, como sin existencia. Con lo que había en 0 o menos, el promedio de antes se pierde; si la nota va a $0, `PCOSTO` queda en 0. Sin costo capturado, `PCOSTO` no se toca |
 | `PCOSTO` en 0 antes de recibir, con existencia | El promedio sale con lo que había a costo 0, como lo calcularía eleventa (se observa, punto 7). `COSTO_DESPUES` y `PCOSTO` = ese promedio |
 | Costo capturado en 0 (regalo, muestra) | Se escribe 0 en el detalle y se promedia con 0, como haría F4 (se observa, punto 7). En R2 se revisa si el POS deja cerrar una nota con un renglón en 0 y se fija con una prueba |
 | `PCOSTO` nuevo en 0 (lo que queda tras los dos de arriba) | `PORCENTAJE_GANANCIA` no se puede dividir: se deja como estaba hasta observar qué escribe eleventa (punto 7) |
@@ -306,8 +306,8 @@ confirma antes de prender el interruptor en la tienda.
   no dejan nada; repetirla con la misma marca no duplica y regresa los mismos `ID`; dos productos iguales se juntan.
 - Eleventa vende a media escritura (con el intermediario de red) y la recepción parte de la existencia nueva; eleventa
   restaurada no escribe.
-- Los casos raros del costo de su tabla: existencia negativa no escribe; costo 0, `PCOSTO` 0 y `PVENTA` 0 como diga lo
-  observado.
+- Los casos raros del costo de su tabla: con existencia negativa se recibe con el costo de la nota (por revisar hasta observarlo); costo 0,
+  `PCOSTO` 0 y `PVENTA` 0 como diga lo observado; sin costo capturado, `PCOSTO` no se toca.
 - La marca después de un corte: el intento confirma pero la respuesta se pierde, y el reintento regresa los mismos `ID`
   sin escribir; con los `ID` ya guardados no se busca por la marca.
 

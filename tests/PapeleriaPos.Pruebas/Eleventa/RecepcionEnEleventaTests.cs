@@ -504,6 +504,25 @@ public class RecepcionEnEleventaTests
         Assert.True((await EnvioEleventa.RecibirAsync(e.Conexion, Caja, new RecepcionParaEleventa(Marca, renglones))).YaEstaba);
     }
 
+    [FactConFirebird]
+    public async Task Sin_costo_capturado_entra_al_costo_que_eleventa_ya_tiene_y_no_toca_PCOSTO()
+    {
+        await using var e = await TiendaAsync();
+        await e.EjecutarAsync("UPDATE PRODUCTOS SET PORCENTAJE_GANANCIA = 61 WHERE ID = 11");
+
+        // Quien agregó no ve los costos (revisión de #305): el cuaderno (4 a $12.50) y el producto de prueba (sin existencia, a $9).
+        var r = await EnvioEleventa.RecibirAsync(e.Conexion, Caja, Recepcion(new(11, 6, null), new RenglonParaRecibir(10, 2, null)));
+
+        // El recibo y el kardex llevan el costo de eleventa; PCOSTO y la ganancia no cambian, tampoco sin existencia (no se reemplaza).
+        Assert.Equal([12.5m, 9m], r.Renglones.Select(x => x.CostoDespues));
+        Assert.Equal((12.5f, 61.000m), (Convert.ToSingle((await ProductoAsync(e, 11))["PCOSTO"]), (decimal)(await ProductoAsync(e, 11))["PORCENTAJE_GANANCIA"]!));
+        Assert.Equal(9f, Convert.ToSingle((await ProductoAsync(e, 10))["PCOSTO"]));
+        Assert.Equal(12.5f, Convert.ToSingle(await e.ValorAsync("SELECT COSTO_UNITARIO FROM INVENTARIO_RECIBOS_DETALLE WHERE PRODUCTO_ID = 11")));
+        Assert.Equal((10d, 2d), (await ExistenciaAsync(e, 11), await ExistenciaAsync(e, 10)));
+        // Repetida, la encuentra igual.
+        Assert.True((await EnvioEleventa.RecibirAsync(e.Conexion, Caja, Recepcion(new(11, 6, null), new RenglonParaRecibir(10, 2, null)))).YaEstaba);
+    }
+
     [Fact]
     public void Una_recepcion_vacia_o_con_cantidades_o_costos_imposibles_no_se_manda()
     {
@@ -519,6 +538,8 @@ public class RecepcionEnEleventaTests
         var juntos = EnvioEleventa.Juntar([new(11, 6, 2.5m), new(10, 1, 4), new(11, 4, 3)]);
 
         Assert.Equal([new RenglonParaRecibir(11, 10, 2.7m), new RenglonParaRecibir(10, 1, 4)], juntos);
+        // Si uno del mismo producto no trae costo capturado, el producto va sin costo.
+        Assert.Equal([new RenglonParaRecibir(11, 10, null)], EnvioEleventa.Juntar([new(11, 6, 2.5m), new(11, 4, null)]));
     }
 
     [Theory]

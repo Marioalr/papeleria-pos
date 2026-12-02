@@ -27,6 +27,12 @@ public class RecepcionEleventaRenglon
     public long CostoCentavos { get; set; }
 
     /// <summary>
+    /// Si alguien capturó ese costo (la nota, la factura, o quien agregó y ve los costos). Si no (va al costo de ahora del POS), a eleventa no se le
+    /// manda: lo recibido entra al costo que eleventa ya tiene y su <c>PCOSTO</c> no cambia (revisión de #305).
+    /// </summary>
+    public bool CostoCapturado { get; set; } = true;
+
+    /// <summary>
     /// La hora de la recepción en eleventa (<c>RECIBIDO_EN</c>), al segundo: la misma en todos los renglones de la recepción. Se fija una sola vez,
     /// al recibir; ninguna otra recepción del POS lleva la misma (va un segundo después de la última). Con el producto y la cantidad dice si
     /// ya entró.

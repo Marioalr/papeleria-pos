@@ -43,6 +43,7 @@ namespace PapeleriaPos.Datos.Migraciones
                     ProductoEleventa = table.Column<int>(type: "INTEGER", nullable: true),
                     Cantidad = table.Column<long>(type: "INTEGER", nullable: false),
                     CostoCentavos = table.Column<long>(type: "INTEGER", nullable: false),
+                    CostoCapturado = table.Column<bool>(type: "INTEGER", nullable: false),
                     MarcaUtc = table.Column<DateTime>(type: "TEXT", nullable: false),
                     ReciboEleventa = table.Column<int>(type: "INTEGER", nullable: true),
                     NoEstaEnEleventa = table.Column<bool>(type: "INTEGER", nullable: false),

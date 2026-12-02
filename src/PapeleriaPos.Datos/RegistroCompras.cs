@@ -629,7 +629,8 @@ public sealed class RegistroCompras(PosDbContext db, bool lecturaDeEleventa = fa
             await inventario.AgregarAsync(Kardex.Entrada(compra.SucursalId, variante, TipoMovimiento.Compra, c.Contado, costo, Ahora,
                 documentoTipo: nameof(Compra), documentoId: compra.Id), ct);
             total += costo;
-            recibido.Add(new(variante, c.Contado, costo));
+            // Lo que no venía en la nota entra aquí a su último costo; a eleventa va sin costo capturado.
+            recibido.Add(new(variante, c.Contado, costo, c.Nota.EsPositiva));
         }
         // En el piloto, con «Recibir mercancía en el POS» (quien llama ya lo revisó): lo que entró al kardex va también a eleventa, como su F4.
         if (moverExistencias && lecturaDeEleventa)

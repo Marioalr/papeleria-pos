@@ -149,7 +149,7 @@ public sealed class RegistroAgregarInventario(PosDbContext db, bool lecturaDeEle
         db.EntradasInventario.Add(entrada);
         // En el piloto, con «Recibir mercancía en el POS» (ya revisado en PuedeAsync): va también a eleventa, como su F4.
         if (lecturaDeEleventa)
-            await RecibirConEleventa.EncolarAsync(db, null, entrada.Id, [new(variante, cantidad, entrada.CostoCentavos)], ahora, ct);
+            await RecibirConEleventa.EncolarAsync(db, null, entrada.Id, [new(variante, cantidad, entrada.CostoCentavos, entrada.CostoEscrito)], ahora, ct);
         var despues = await db.Existencias.FindAsync([s.SucursalId, variante.Id], ct)
             ?? throw new InvalidOperationException("La existencia no quedó guardada.");
         new ServicioControl(db).Registrar(s.SucursalId, s.CajaId, s.UsuarioId, AccionControlada.AgregarInventario,

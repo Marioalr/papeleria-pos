@@ -68,8 +68,10 @@
                                     {
                                         @if (_confirmando is { Envio: var enEsta } confirmando && enEsta == recepcion)
                                         {
-                                            @* La confirmación toma el cursor al abrirse; Escape la cancela (solo con el teclado). *@
-                                            <div class="vn-puente-confirmar" @onkeydown="CancelarConEscape">
+                                            @* La confirmación toma el cursor al abrirse (ella, no su «Sí»): Enter confirma, Escape cancela, y un Enter sostenido
+                                               (el que la abrió) no confirma nada (revisión de #305, como la de «Quién manda en el catálogo»). *@
+                                            <div id="rec-@recepcion-confirmar" class="vn-puente-confirmar" role="alertdialog" tabindex="-1" aria-label="Confirmar"
+                                                 data-esc @onkeydown="e => TeclaEnLaConfirmacionAsync(e, revisar, confirmando)" @onkeydown:stopPropagation>
                                                 <div class="vn-puente-motivo">@PreguntaDe(confirmando, productos)</div>
                                                 <button id="rec-@recepcion-si" class="vn-boton chico" disabled="@_ocupado" @onclick="() => ConfirmarAsync(revisar, confirmando)">@SiDe(confirmando)</button>
                                                 <button id="rec-@recepcion-no" class="vn-boton chico" disabled="@_ocupado" @onclick="CancelarAsync">Cancelar</button>
@@ -334,12 +336,12 @@
             await js.EnfocarAsync(selector);
     }
 
-    /// <summary>Abre la confirmación y le pasa el cursor a su «Sí».</summary>
+    /// <summary>Abre la confirmación y le pasa el cursor a ella (no a su «Sí»: un Enter sostenido no la confirma).</summary>
     private async Task PreguntarAsync(Confirmando c)
     {
         _confirmando = c;
         StateHasChanged();
-        await EnfocarAsync($"#rec-{c.Envio}-si");
+        await EnfocarAsync($"#rec-{c.Envio}-confirmar");
     }
 
     /// <summary>Cierra la confirmación sin hacer nada y regresa el cursor a la salida que la abrió.</summary>
@@ -352,7 +354,12 @@
         await EnfocarAsync($"#rec-{c.Envio}-{c.Salida switch { Salida.AMano => "a-mano", Salida.NoVa => "no-va", _ => $"quitar-{c.Variante}" }}");
     }
 
-    private Task CancelarConEscape(KeyboardEventArgs e) => e.Key == "Escape" ? CancelarAsync() : Task.CompletedTask;
+    /// <summary>En la confirmación: Enter (una tecla nueva, no la sostenida) confirma; Escape cancela.</summary>
+    private Task TeclaEnLaConfirmacionAsync(KeyboardEventArgs e, PorRevisarEleventaDto item, Confirmando c) =>
+        e.Repeat || _ocupado ? Task.CompletedTask
+        : e.Key == "Escape" ? CancelarAsync()
+        : e.Key == "Enter" ? ConfirmarAsync(item, c)
+        : Task.CompletedTask;
 
     private Task ConfirmarAsync(PorRevisarEleventaDto item, Confirmando c) => c.Salida switch
     {

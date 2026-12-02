@@ -183,4 +183,36 @@ public sealed class RecibirConEleventaTests : IAsyncLifetime
 
         Assert.Equal(Cantidad.Piezas(3), movido[10].Movido);
     }
+
+    [Fact]
+    public async Task El_kardex_del_conteo_no_cuenta_por_su_marca_la_recepcion_cuyo_recibo_no_se_supo_y_de_la_capturada_a_mano_no_se_sabe()
+    {
+        await using var db = _base.Contexto();
+        var (a, b) = (Entrada(_catalogo.Azul), Entrada(_catalogo.Azul));
+        db.EntradasInventario.AddRange(a, b);
+        db.MapeosImportacion.Add(new MapeoImportacion { Origen = "eleventa", Entidad = nameof(Variante), IdOrigen = "11", IdNuevo = _negra.Id });
+        await db.SaveChangesAsync();
+        var ahora = _base.Reloj.Ahora.UtcDateTime;
+        // Una recepción de la pluma azul (producto 10) que entró allá sin que aquí se supiera su recibo; otra de la negra (11), de antes de contar,
+        // que alguien marcó «Ya la capturé en eleventa».
+        var sinSaberse = await RecibirConEleventa.EncolarAsync(db, null, a.Id, [new(_catalogo.Azul, Cantidad.Piezas(3), 1500)], ahora);
+        var aMano = await RecibirConEleventa.EncolarAsync(db, null, b.Id, [new(_negra, Cantidad.Piezas(4), 1500)], ahora.AddHours(-1));
+        aMano!.Estado = EstadoEnvioEleventa.AMano;
+        await db.SaveChangesAsync();
+        var contado = HoraMexico.ALocal(ahora).AddMinutes(-30);
+        var marca = HoraMexico.ALocal((await db.RecepcionesEnEleventa.SingleAsync(r => r.EnvioId == sinSaberse!.Id)).MarcaUtc);
+        var leido = new KardexDeEleventa.Leido(new Dictionary<int, decimal> { [10] = 20, [11] = 9 },
+        [
+            // El recibo del POS (su marca) y otro de eleventa de la azul; el F4 a mano de la negra, media hora después de su recepción y de contar.
+            new(1, 10, marca, 3, null, Recibo: 900, null, null),
+            new(2, 10, marca.AddMinutes(5), 2, null, Recibo: 901, null, null),
+            new(3, 11, contado.AddMinutes(10), 4, null, Recibo: 902, null, null),
+        ]);
+
+        var movido = KardexDeEleventa.Calcular(leido, await KardexDeEleventa.DelPosAsync(db, leido), [10, 11]);
+
+        // La azul: solo lo que recibió eleventa (2), no el recibo del POS. La negra: no se sabe (no se suma su F4 a mano).
+        Assert.Equal((Cantidad.Piezas(2), (string?)null), (movido[10].Movido, movido[10].NoSeSabe));
+        Assert.Equal((Cantidad.Cero, "una recepción del POS capturada a mano en eleventa"), (movido[11].Movido, movido[11].NoSeSabe));
+    }
 }

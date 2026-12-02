@@ -56,7 +56,8 @@ public static class RecibirConEleventa
     }
 
     /// <summary>Lo que llegó de una variante, como entró al kardex de aquí: en su unidad base, y lo que vale.</summary>
-    public sealed record Recibido(Variante Variante, Cantidad Cantidad, long CostoCentavos);
+    /// <param name="CostoCapturado">Si el costo lo capturó alguien (la nota, o quien ve los costos); si no, a eleventa va sin costo.</param>
+    public sealed record Recibido(Variante Variante, Cantidad Cantidad, long CostoCentavos, bool CostoCapturado = true);
 
     /// <summary>
     /// Pone una recepción en la bandeja hacia eleventa, sin guardar (lo guarda quien llama, con lo que recibió: se guardan los dos o
@@ -78,7 +79,11 @@ public static class RecibirConEleventa
         var renglones = recibido.Where(r => r.Cantidad.EsPositiva && productos.GetValueOrDefault(r.Variante.ProductoId)
                 && (deEleventa.ContainsKey(r.Variante.Id) || conAlta))
             .GroupBy(r => r.Variante.Id)
-            .Select(g => new { Variante = g.Key, Cantidad = g.Aggregate(Cantidad.Cero, (s, r) => s + r.Cantidad), Costo = g.Sum(r => r.CostoCentavos) })
+            .Select(g => new
+            {
+                Variante = g.Key, Cantidad = g.Aggregate(Cantidad.Cero, (s, r) => s + r.Cantidad), Costo = g.Sum(r => r.CostoCentavos),
+                Capturado = g.All(r => r.CostoCapturado),
+            })
             .ToList();
         if (renglones.Count == 0)
             return null;
@@ -91,7 +96,7 @@ public static class RecibirConEleventa
             db.RecepcionesEnEleventa.Add(new RecepcionEleventaRenglon
             {
                 EnvioId = envio.Id, VarianteId = r.Variante, ProductoEleventa = deEleventa.TryGetValue(r.Variante, out var id) ? id : null,
-                Cantidad = r.Cantidad, CostoCentavos = r.Costo, MarcaUtc = marca,
+                Cantidad = r.Cantidad, CostoCentavos = r.Costo, CostoCapturado = r.Capturado, MarcaUtc = marca,
             });
         return envio;
     }

@@ -142,18 +142,30 @@ public sealed class RecibirEnElPosEnPantallaTests
         Assert.Contains(elementos, x => x.Id == $"rec-{envio}-quitar-{borrada}");
         Assert.DoesNotContain(elementos, x => x.Id == $"rec-{envio}-quitar-{sigue}");
 
-        // «No va a eleventa» pregunta y le pasa el cursor a su «Sí»; Escape la cancela y regresa el cursor a donde estaba.
+        // «No va a eleventa» pregunta y le pasa el cursor a la confirmación; el Enter sostenido que la abrió no la confirma; Escape la cancela y
+        // regresa el cursor a donde estaba.
         await p.OprimirAsync(await p.PorIdAsync($"rec-{envio}-no-va"));
-        Assert.Contains(pagina.Llamadas, l => l.Funcion == "enfocar" && l.Argumentos?[0] as string == $"#rec-{envio}-si");
-        await p.DispararAsync(await p.ElementoAsync(x => x.Clase == "vn-puente-confirmar", "la confirmación"), "onkeydown", new KeyboardEventArgs { Key = "Escape" });
+        Assert.Contains(pagina.Llamadas, l => l.Funcion == "enfocar" && l.Argumentos?[0] as string == $"#rec-{envio}-confirmar");
+        await p.DispararAsync(await p.PorIdAsync($"rec-{envio}-confirmar"), "onkeydown", new KeyboardEventArgs { Key = "Enter", Repeat = true });
+        await using (var db = servicio.Base())
+            Assert.Equal(EstadoEnvioEleventa.PorRevisar, (await db.EnviosAEleventa.AsNoTracking().SingleAsync(x => x.Id == envio)).Estado);
+        await p.TeclaAsync($"rec-{envio}-confirmar", "Escape");
         Assert.Contains(pagina.Llamadas, l => l.Funcion == "enfocar" && l.Argumentos?[0] as string == $"#rec-{envio}-no-va");
         Assert.DoesNotContain((await p.LeerAsync()).Elementos, x => x.Id == $"rec-{envio}-si");
 
-        // Quitar el que eleventa no tiene: confirmado, queda solo aquí.
+        // Quitar el que eleventa no tiene: con Enter (una tecla nueva) en la confirmación, queda solo aquí.
         await p.OprimirAsync(await p.PorIdAsync($"rec-{envio}-quitar-{borrada}"));
-        await p.OprimirAsync(await p.PorIdAsync($"rec-{envio}-si"));
+        await p.TeclaAsync($"rec-{envio}-confirmar", "Enter");
         await using (var db = servicio.Base())
             Assert.NotNull((await db.RecepcionesEnEleventa.AsNoTracking().SingleAsync(r => r.EnvioId == envio && r.VarianteId == borrada)).QuitadoUtc);
+
+        // «Ya la capturé en eleventa» también pregunta; con «Sí», queda a mano.
+        await p.EsperarElementoAsync($"rec-{envio}-a-mano");
+        await p.OprimirAsync(await p.PorIdAsync($"rec-{envio}-a-mano"));
+        Assert.Contains("¿Ya la capturaste en eleventa", (await p.PorIdAsync($"rec-{envio}-confirmar")).Texto);
+        await p.OprimirAsync(await p.PorIdAsync($"rec-{envio}-si"));
+        await using (var db = servicio.Base())
+            Assert.Equal(EstadoEnvioEleventa.AMano, (await db.EnviosAEleventa.AsNoTracking().SingleAsync(x => x.Id == envio)).Estado);
         Assert.Empty(p.Errores);
     }
 }

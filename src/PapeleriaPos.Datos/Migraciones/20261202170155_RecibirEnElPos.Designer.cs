@@ -11,7 +11,7 @@ using PapeleriaPos.Datos;
 namespace PapeleriaPos.Datos.Migraciones
 {
     [DbContext(typeof(PosDbContext))]
-    [Migration("20261202154303_RecibirEnElPos")]
+    [Migration("20261202170155_RecibirEnElPos")]
     partial class RecibirEnElPos
     {
         /// <inheritdoc />
@@ -4775,6 +4775,9 @@ namespace PapeleriaPos.Datos.Migraciones
                         .HasColumnType("TEXT");
 
                     b.Property<long>("Cantidad")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("CostoCapturado")
                         .HasColumnType("INTEGER");
 
                     b.Property<long>("CostoCentavos")
