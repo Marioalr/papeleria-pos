@@ -131,6 +131,16 @@ public sealed class ClienteControlPrint : IDisposable
             {
                 // El certificado es propio del servidor: vale el del saludo (o el de opciones.Huella), no la cadena de Windows.
                 RemoteCertificateValidationCallback = (_, certificado, _, _) => AceptarCertificado(certificado),
+                // Por lo mismo, la cadena que se arma antes de esa revisión no sale a la red: con una raíz que Windows no conoce, la
+                // buscaba (sus raíces de Windows Update, de dónde bajar la emisora) y el saludo se pasaba de PlazoParaConectar, como en el
+                // CI de Windows cargado. En la tienda la red local puede no tener internet.
+                CertificateRevocationCheckMode = X509RevocationMode.NoCheck,
+                CertificateChainPolicy = new X509ChainPolicy
+                {
+                    RevocationMode = X509RevocationMode.NoCheck,
+                    DisableCertificateDownloads = true,
+                    TrustMode = X509ChainTrustMode.CustomRootTrust,
+                },
             },
         };
         var anfitrion = IPAddress.TryParse(Servidor, out var ip) && ip.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6
