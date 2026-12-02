@@ -147,6 +147,9 @@ public static partial class EnvioEleventa
         if (d.Id is { } id && activos.Any(f => Convert.ToInt32(f[0]) == id))
             return (id, false, null);
         var nombre = Departamento.NombreLimpio(d.Nombre);
+        // El «Sin departamento» de aquí (el que crea la lectura) es el «- Sin Departamento -» de eleventa: no se crea otro junto a él.
+        if (ReglasEleventa.EsSinDepartamento(nombre))
+            return (await SinDepartamentoDelCatalogoAsync(sql), false, null);
         if (activos.FirstOrDefault(f => f[1] is string n && Departamento.MismoNombre(n, nombre)) is { } igual)
             return (Convert.ToInt32(igual[0]), false, null);
         if (nombre.Length == 0)
@@ -169,6 +172,10 @@ public static partial class EnvioEleventa
         var codigo = p.Codigos[0];
         if (codigo.Length > LargoDelCodigo)
             throw new ChoqueConEleventa($"El código «{codigo}» de «{p.Nombre}» es de más de {LargoDelCodigo} letras: eleventa no lo vendería. Ponle otro en F3.");
+        // Un alta a granel solo se observó por metro (el 28): por litro, por pieza a granel o por kilo no se ha visto, y no se adivina.
+        if (p.AGranel && p.Medida != 3)
+            throw new ChoqueConEleventa($"«{p.Nombre}» se vende a granel {(p.Medida switch { 5 => "por litro", 4 => "por kilo", _ => "por pieza" })}: un alta así "
+                + "no se ha observado en eleventa y no se le manda. Dalo de alta allá a mano, o revisa su unidad.");
 
         // La marca: el código es la llave allá. Si ya hay uno con ese código y el mismo nombre, es el que dejó un intento que se cortó
         // al confirmar: se toma y se pone al día. Con otro nombre, es otro producto: no se escribe.

@@ -49,8 +49,8 @@ public sealed partial class ClienteCaja
         ConRespaldoAsync(() => _http.PutAsync<QuienMandaEnElCatalogoDto>($"api/cajas/{cajaId}/configuracion/catalogo", solicitud));
 
     /// <summary>El ensayo en seco de prenderlo: lo que cambiaría en eleventa, leído en vivo (puede tardar).</summary>
-    public async Task<EnsayoDelCatalogoDto> EnsayoDelCatalogoAsync(Guid cajaId) =>
-        (await _http.GetAsync<EnsayoDelCatalogoDto>($"api/cajas/{cajaId}/configuracion/catalogo/ensayo", espera: TimeSpan.FromMinutes(2)))!;
+    public async Task<EnsayoDelCatalogoDto> EnsayoDelCatalogoAsync(Guid cajaId, Guid usuarioId) =>
+        (await _http.GetAsync<EnsayoDelCatalogoDto>($"api/cajas/{cajaId}/configuracion/catalogo/ensayo?usuarioId={usuarioId}", espera: TimeSpan.FromMinutes(2)))!;
 
     /// <summary>«Mandar los conteos a eleventa» (Configuración › Inventario): cómo está, y si esta tienda convive con eleventa.</summary>
     public Task<MandarConteosDto> MandarConteosAsync(Guid cajaId) =>

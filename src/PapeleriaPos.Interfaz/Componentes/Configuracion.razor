@@ -281,6 +281,12 @@
     {
         if (primera)
             await Js.EnfocarAsync("#cfg-busca");
+        // Lo de «Quién manda en el catálogo» se enfoca ya pintado: la confirmación no existe hasta que se pinta.
+        if (_enfocarCatalogo is { } catalogo)
+        {
+            _enfocarCatalogo = null;
+            await Js.EnfocarAsync(catalogo);
+        }
         if (_llevarA is { } parte)
         {
             _llevarA = null;
@@ -1311,6 +1317,16 @@
     /// <summary>El ensayo en seco de prenderlo: lo que cambiaría en eleventa (vacío mientras se lee).</summary>
     private EnsayoDelCatalogoDto? _ensayo;
 
+    /// <summary>A dónde va el cursor en cuanto se pinte (la confirmación, o la opción de ahora al cerrarla).</summary>
+    private string? _enfocarCatalogo;
+
+    private string OpcionDeAhora => $"#aj-{QuienMandaCatalogo}-{(_catalogo?.ElPosManda == true ? "pos" : "eleventa")}";
+
+    private string Confirmacion => $"#aj-{QuienMandaCatalogo}-confirmar";
+
+    /// <summary>Si ya se puede confirmar prenderlo: el ensayo leyó eleventa (sin leerlo, no se prende).</summary>
+    private bool EnsayoLeido => _ensayo is { Error: null };
+
     /// <summary>
     /// Un segmento como «Mandar los conteos a eleventa», pero nada se guarda con las flechas (solo mueven el cursor): elegir con Enter o Espacio
     /// pide confirmarlo abajo. Prenderlo enseña la advertencia del dueño y el ensayo en seco; apagarlo con cambios del catálogo esperando ir a
@@ -1339,8 +1355,9 @@
             }
             @if (_confirmarCatalogo is { } prender)
             {
+                @* data-esc: Escape es de la confirmación (la cancela) y no cierra la Configuración. *@
                 <div id="aj-@QuienMandaCatalogo-confirmar" class="vn-confirmar" role="alertdialog" tabindex="-1" aria-label="Confirmar quién manda en el catálogo"
-                     @onkeydown="TeclaEnLaConfirmacionAsync">
+                     data-esc @onkeydown="TeclaEnLaConfirmacionAsync" @onkeydown:stopPropagation>
                     @if (prender)
                     {
                         <p id="aj-@QuienMandaCatalogo-advertencia"><b>@AdvertenciaDelCatalogo.Texto</b></p>
@@ -1350,12 +1367,12 @@
                         }
                         else if (_ensayo.Error is { } error)
                         {
-                            <p id="aj-@QuienMandaCatalogo-ensayo" class="error">No se pudo leer eleventa: @error</p>
+                            <p id="aj-@QuienMandaCatalogo-ensayo" class="error">No se pudo leer eleventa: @error Sin ver qué cambiaría, no se prende.</p>
                         }
                         else
                         {
                             <p id="aj-@QuienMandaCatalogo-ensayo">La primera vez en eleventa: @_ensayo.Altas altas, @_ensayo.Cambios cambios, @_ensayo.Bajas bajas,
-                                @_ensayo.DepartamentosNuevos departamentos nuevos y @_ensayo.PorRevisar por revisar.</p>
+                                @_ensayo.DepartamentosNuevos departamentos nuevos, @_ensayo.DepartamentosBorrados departamentos borrados y @_ensayo.PorRevisar por revisar.</p>
                             @if (_ensayo.Ejemplos.Count > 0)
                             {
                                 <ul class="vn-ensayo">
@@ -1366,11 +1383,11 @@
                                 </ul>
                             }
                         }
-                        <small>Enter lo enciende · Escape cancela</small>
+                        <small>@(EnsayoLeido ? "Enter lo enciende · Escape cancela" : _ensayo is null ? "Escape cancela" : "Escape cancela (vuelve a elegirlo para leer otra vez)")</small>
                     }
                     else
                     {
-                        <p id="aj-@QuienMandaCatalogo-advertencia"><b>Hay @_catalogo?.PorMandar cambios del catálogo esperando ir a eleventa: al apagarlo se pierden.</b></p>
+                        <p id="aj-@QuienMandaCatalogo-advertencia"><b>Al apagarlo: @AdvertenciaDelCatalogo.AlApagar(_catalogo?.PorMandar ?? 0, _catalogo?.ProductosNuevos ?? 0)</b></p>
                         <small>Enter lo apaga de todos modos · Escape cancela</small>
                     }
                 </div>
@@ -1396,19 +1413,18 @@
     {
         if (_catalogo is null || _catalogo.ElPosManda == pos)
             return;
-        if (!pos && _catalogo.PorMandar == 0)
+        if (!pos && _catalogo.PorMandar == 0 && _catalogo.ProductosNuevos == 0)
         {
             await GuardarQuienMandaAsync(false, aunqueSePierdan: false);
             return;
         }
-        (_confirmarCatalogo, _ensayo) = (pos, null);
+        (_confirmarCatalogo, _ensayo, _enfocarCatalogo) = (pos, null, Confirmacion);
         StateHasChanged();
-        await Js.EnfocarAsync($"#aj-{QuienMandaCatalogo}-confirmar");
         if (pos)
         {
             try
             {
-                _ensayo = await Cliente.EnsayoDelCatalogoAsync(Caja.Id);
+                _ensayo = await Cliente.EnsayoDelCatalogoAsync(Caja.Id, Sesion.UsuarioId);
             }
             catch (ErrorCaja ex)
             {
@@ -1425,22 +1441,42 @@
             return;
         if (e.Key == "Escape")
         {
-            _confirmarCatalogo = null;
-            await Js.EnfocarAsync($"#aj-{QuienMandaCatalogo}-{(_catalogo?.ElPosManda == true ? "pos" : "eleventa")}");
+            (_confirmarCatalogo, _enfocarCatalogo) = (null, OpcionDeAhora);
             return;
         }
-        if (e.Key != "Enter" || prender && _ensayo is null)
+        // Mientras se lee eleventa, o si no se pudo leer, Enter no lo enciende.
+        if (e.Key != "Enter" || prender && !EnsayoLeido)
             return;
         _confirmarCatalogo = null;
         await GuardarQuienMandaAsync(prender, aunqueSePierdan: !prender);
-        await Js.EnfocarAsync($"#aj-{QuienMandaCatalogo}-{(_catalogo?.ElPosManda == true ? "pos" : "eleventa")}");
+        _enfocarCatalogo ??= OpcionDeAhora;
     }
 
-    private Task GuardarQuienMandaAsync(bool pos, bool aunqueSePierdan) => HacerAsync(QuienMandaCatalogo, async () =>
+    /// <summary>
+    /// Lo guarda. Al apagarlo sin confirmar, si mientras tanto quedó algo sin mandar (lo de la pantalla ya era viejo), el servicio pide
+    /// confirmarlo: se abre la confirmación con lo que dice ahora.
+    /// </summary>
+    private async Task GuardarQuienMandaAsync(bool pos, bool aunqueSePierdan)
     {
-        if (_catalogo?.ElPosManda != pos)
-            _catalogo = await Cliente.GuardarQuienMandaEnElCatalogoAsync(Caja.Id, new SolicitudQuienMandaEnElCatalogo(Sesion.UsuarioId, pos, aunqueSePierdan));
-    });
+        var pideConfirmar = false;
+        await HacerAsync(QuienMandaCatalogo, async () =>
+        {
+            if (_catalogo?.ElPosManda == pos)
+                return;
+            try
+            {
+                _catalogo = await Cliente.GuardarQuienMandaEnElCatalogoAsync(Caja.Id, new SolicitudQuienMandaEnElCatalogo(Sesion.UsuarioId, pos, aunqueSePierdan));
+            }
+            catch (ErrorCaja ex) when (!pos && !aunqueSePierdan && ex.Message.Contains(AdvertenciaDelCatalogo.Confirmalo, StringComparison.Ordinal))
+            {
+                _catalogo = await Cliente.QuienMandaEnElCatalogoAsync(Caja.Id);
+                pideConfirmar = true;
+            }
+        });
+        if (pideConfirmar)
+            (_confirmarCatalogo, _enfocarCatalogo) = (false, Confirmacion);
+        StateHasChanged();
+    }
 
     // ── «Al cobrar» ──────────────────────────────────────────────────────────
 

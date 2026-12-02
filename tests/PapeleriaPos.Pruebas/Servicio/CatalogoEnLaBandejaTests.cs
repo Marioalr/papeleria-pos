@@ -2,6 +2,7 @@ using System.Net;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using PapeleriaPos.Datos;
+using PapeleriaPos.Eleventa;
 using PapeleriaPos.Nucleo.Configuracion;
 using PapeleriaPos.Nucleo.Ventas;
 using PapeleriaPos.Servicio;
@@ -49,6 +50,33 @@ public sealed class CatalogoEnLaBandejaTests
     public async Task Sin_la_opcion_de_la_pc_no_entra_nada_del_catalogo() => Assert.Equal(0, await ProductosEnLaBandejaAsync(opcion: false, sinRequisitos: true));
 
     [Fact]
+    public async Task Prendido_pero_sin_la_opcion_de_la_pc_lo_dice_un_aviso_propio()
+    {
+        var ajustes = Ajustes().Append(("Eleventa:CatalogoDesdeElPos", "false")).ToArray();
+        await using var servicio = await ServicioDePrueba.CrearAsync(s => s.AddSingleton(new RequisitosDelCatalogo([])), ajustes);
+        Guid sucursal;
+        await using (var db = servicio.Base())
+        {
+            sucursal = await IdentidadDeLaInstalacion.SucursalRequeridaAsync(db);
+            if (await db.ConfiguracionesSucursal.SingleOrDefaultAsync(c => c.SucursalId == sucursal) is { } ya)
+                ya.ElPosMandaEnElCatalogo = true;
+            else
+                db.ConfiguracionesSucursal.Add(new ConfiguracionSucursal { SucursalId = sucursal, ElPosMandaEnElCatalogo = true });
+            await db.SaveChangesAsync();
+        }
+        var http = servicio.Fabrica.CreateClient();
+        var hay = false;
+        for (var vuelta = 0; vuelta < 10 && !hay; vuelta++)
+        {
+            Assert.Equal(HttpStatusCode.Accepted, (await http.PostAsync("api/eleventa/enviar", null)).StatusCode);
+            await Task.Delay(500);
+            await using var db = servicio.Base();
+            hay = await db.Avisos.AnyAsync(a => a.SucursalId == sucursal && a.Clave == CatalogoParaEleventa.ClaveSinLaOpcion && a.RetiradoUtc == null);
+        }
+        Assert.True(hay, "sin el aviso de que el catálogo no llega a eleventa");
+    }
+
+    [Fact]
     public async Task Mientras_falte_algo_para_encender_no_entra_nada_del_catalogo() =>
         Assert.Equal(0, await ProductosEnLaBandejaAsync(opcion: true, sinRequisitos: false));
 
@@ -56,9 +84,10 @@ public sealed class CatalogoEnLaBandejaTests
     public async Task Con_la_opcion_y_sin_nada_pendiente_entra_el_catalogo() => Assert.True(await ProductosEnLaBandejaAsync(opcion: true, sinRequisitos: true) > 0);
 
     [Fact]
-    public void De_fabrica_la_opcion_esta_apagada_y_con_el_a4_ya_no_falta_nada_para_encender()
+    public void De_fabrica_la_opcion_esta_apagada_y_falta_recibir_mercancia_en_el_pos()
     {
         Assert.False(new OpcionesEleventa().CatalogoDesdeElPos);
-        Assert.Empty(RequisitosDelCatalogo.DelCodigo.Faltan);
+        // Encendido, en eleventa ya no se recibe mercancía y el POS todavía no la recibe: lo quita el paso R2.
+        Assert.Contains(RequisitosDelCatalogo.DelCodigo.Faltan, f => f.Contains("paso R2", StringComparison.Ordinal));
     }
 }

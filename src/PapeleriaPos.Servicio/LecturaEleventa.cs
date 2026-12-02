@@ -664,3 +664,52 @@ public sealed record RequisitosDelCatalogo(IReadOnlyList<string> Faltan)
 {
     public static RequisitosDelCatalogo DelCodigo { get; } = new(PapeleriaPos.Eleventa.CatalogoParaEleventa.FaltaParaEncender);
 }
+
+/// <summary>
+/// La lectura en vivo del ensayo en seco de «el POS manda en el catálogo» (Configuración): una a la vez (quien la pide mientras otra va,
+/// espera esa misma), sin pasarle a Firebird el token de la petición (con el Firebird de la tienda, cancelar truena el servicio:
+/// <see cref="PapeleriaPos.Eleventa.FirebirdSinCancelar"/>), y la hora del último ensayo que sí leyó eleventa: sin uno reciente, no se prende.
+/// </summary>
+public class EnsayoEnVivo(TimeProvider reloj)
+{
+    /// <summary>Lo que vale un ensayo leído para prender el interruptor.</summary>
+    public static readonly TimeSpan Vigencia = TimeSpan.FromMinutes(15);
+
+    private readonly Lock _candado = new();
+    private Task<PapeleriaPos.Eleventa.DatosEleventa>? _leyendo;
+    private DateTime? _ultimoUtc;
+
+    /// <summary>Cómo se lee eleventa: el catálogo en vivo. Las pruebas ponen una lectura de mentiras.</summary>
+    public Func<PapeleriaPos.Eleventa.ServidorEleventa, CancellationToken, Task<PapeleriaPos.Eleventa.DatosEleventa>> Leer { get; init; } =
+        PapeleriaPos.Eleventa.LectorEleventa.LeerCatalogoAsync;
+
+    /// <summary>
+    /// Lee el catálogo de eleventa, o se une a la lectura que ya va. Se deja de esperar a los <paramref name="espera"/> o si se cancela la
+    /// petición, pero la lectura misma nunca se cancela: termina sola.
+    /// </summary>
+    public Task<PapeleriaPos.Eleventa.DatosEleventa> LeerAsync(PapeleriaPos.Eleventa.ServidorEleventa servidor, TimeSpan espera, CancellationToken ct)
+    {
+        Task<PapeleriaPos.Eleventa.DatosEleventa> lectura;
+        lock (_candado)
+        {
+            if (_leyendo is not { IsCompleted: false })
+                _leyendo = Task.Run(() => Leer(servidor, PapeleriaPos.Eleventa.FirebirdSinCancelar.Nunca), CancellationToken.None);
+            lectura = _leyendo;
+        }
+        return lectura.WaitAsync(espera, ct);
+    }
+
+    /// <summary>Un ensayo que sí leyó eleventa: desde ahora se puede prender un rato (<see cref="Vigencia"/>).</summary>
+    public void Leido()
+    {
+        lock (_candado)
+            _ultimoUtc = reloj.GetUtcNow().UtcDateTime;
+    }
+
+    /// <summary>Si hay un ensayo que leyó eleventa hace menos de <see cref="Vigencia"/>.</summary>
+    public bool Reciente()
+    {
+        lock (_candado)
+            return _ultimoUtc is { } u && reloj.GetUtcNow().UtcDateTime - u < Vigencia;
+    }
+}

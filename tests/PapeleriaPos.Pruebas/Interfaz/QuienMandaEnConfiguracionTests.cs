@@ -3,11 +3,14 @@ using Microsoft.AspNetCore.Components;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.JSInterop;
+using PapeleriaPos.Eleventa;
 using PapeleriaPos.Impresion;
 using PapeleriaPos.Interfaz;
 using PapeleriaPos.Interfaz.Componentes;
 using PapeleriaPos.Nucleo.Contratos;
 using PapeleriaPos.Nucleo.Control;
+using PapeleriaPos.Nucleo.Ventas;
+using PapeleriaPos.Servicio;
 using PapeleriaPos.Pruebas.Servicio;
 
 namespace PapeleriaPos.Pruebas.Interfaz;
@@ -64,8 +67,20 @@ public sealed class QuienMandaEnConfiguracionTests
     [Fact]
     public async Task Prenderlo_pide_confirmar_la_advertencia_con_enter_y_escape_cancela()
     {
-        // El piloto que lee y escribe (sin servidor: el ensayo dice que no pudo leer eleventa) y la opción de la PC.
-        await using var servicio = await ServicioDePrueba.CrearAsync(("Eleventa:Activo", "true"), ("Eleventa:Escribir", "true"),
+        // El piloto que lee y escribe, la opción de la PC y nada que falte para encender; eleventa, una lectura de mentiras que la prueba
+        // suelta cuando quiere (la primera vez no se puede leer).
+        var lecturas = 0;
+        var soltar = new TaskCompletionSource();
+        async Task<DatosEleventa> Leer(ServidorEleventa _, CancellationToken __)
+        {
+            if (Interlocked.Increment(ref lecturas) == 1)
+                throw new InvalidOperationException("eleventa no contesta");
+            await soltar.Task;
+            return new DatosEleventa();
+        }
+        await using var servicio = await ServicioDePrueba.CrearAsync(s => s.AddSingleton(new RequisitosDelCatalogo([]))
+                .AddSingleton(new EnsayoEnVivo(TimeProvider.System) { Leer = Leer }),
+            ("Eleventa:Activo", "true"), ("Eleventa:Escribir", "true"),
             ("Eleventa:CatalogoDesdeElPos", "true"), ("Eleventa:Servidor", "127.0.0.1"), ("Eleventa:Puerto", "1"), ("Eleventa:Base", @"C:\eleventa\PDVDATA.FDB"),
             ("Eleventa:Clave", "x"), ("Eleventa:Caja", "4"), ("Eleventa:Cajero", "7"), ("Eleventa:SegundosMaximos", "3"),
             ("Eleventa:SegundosEntreEnvios", "3600"), ("Eleventa:Minutos", "600"), ("Eleventa:RespaldoObligatorio", "false"));
@@ -88,27 +103,54 @@ public sealed class QuienMandaEnConfiguracionTests
         Assert.False((await ComoEstaAsync(http, caja)).ElPosManda);
         Assert.DoesNotContain((await p.LeerAsync()).Elementos, e => e.Id == "aj-catalogo-manda-confirmar");
 
-        // Elegirlo pide confirmar: la advertencia del dueño y el ensayo (aquí, que no pudo leer eleventa). Escape cancela.
+        // Elegirlo pide confirmar: la advertencia del dueño (con de quién es el riesgo) y el ensayo. El cursor va a la confirmación ya
+        // pintada, y Escape es de ella (data-esc: no cierra la Configuración).
+        var antes = pagina.Llamadas.Count;
         await p.OprimirAsync(await p.PorIdAsync("aj-catalogo-manda-pos"));
         Assert.Contains(AdvertenciaDelCatalogo.Texto, (await p.PorIdAsync("aj-catalogo-manda-advertencia")).Texto);
-        await p.EsperarAsync(t => t.Contains("No se pudo leer eleventa"), "el ensayo");
+        Assert.Contains("el riesgo es de quien lo enciende", AdvertenciaDelCatalogo.Texto);
+        var confirmar = await p.PorIdAsync("aj-catalogo-manda-confirmar");
+        Assert.True(confirmar.Atributos.ContainsKey("data-esc"));
+        Assert.Contains(pagina.Llamadas.Skip(antes), l => l.Funcion == "enfocar" && l.Argumentos?[0] as string == "#aj-catalogo-manda-confirmar");
+
+        // Si no se pudo leer eleventa, Enter no lo enciende.
+        await p.EsperarAsync(t => t.Contains("No se pudo leer eleventa"), "el ensayo que no leyó");
+        await p.TeclaAsync("aj-catalogo-manda-confirmar", "Enter");
+        Assert.False((await ComoEstaAsync(http, caja)).ElPosManda);
         await p.TeclaAsync("aj-catalogo-manda-confirmar", "Escape");
         Assert.False((await ComoEstaAsync(http, caja)).ElPosManda);
         Assert.DoesNotContain((await p.LeerAsync()).Elementos, e => e.Id == "aj-catalogo-manda-confirmar");
 
-        // Otra vez, y Enter lo enciende; queda en la bitácora quién y con qué advertencia.
-        await p.OprimirAsync(await p.PorIdAsync("aj-catalogo-manda-pos"));
-        await p.EsperarAsync(t => t.Contains("No se pudo leer eleventa"), "el ensayo");
+        // Otra vez: mientras se lee eleventa, Enter tampoco; ya leído, Enter lo enciende y queda en la bitácora quién y con qué advertencia.
+        var eligiendo = p.OprimirAsync(await p.PorIdAsync("aj-catalogo-manda-pos"));
+        await p.EsperarAsync(t => t.Contains("Leyendo eleventa"), "la lectura");
+        await p.TeclaAsync("aj-catalogo-manda-confirmar", "Enter");
+        Assert.False((await ComoEstaAsync(http, caja)).ElPosManda);
+        soltar.SetResult();
+        await eligiendo;
+        await p.EsperarAsync(t => t.Contains("departamentos borrados"), "el ensayo");
         await p.TeclaAsync("aj-catalogo-manda-confirmar", "Enter");
         Assert.True((await ComoEstaAsync(http, caja)).ElPosManda);
         Assert.Equal("true", (await p.PorIdAsync("aj-catalogo-manda-pos")).Atributos.GetValueOrDefault("aria-checked"));
 
-        // Apagarlo sin nada pendiente no pide confirmar.
+        // Apagarlo con lo de la pantalla viejo (decía que no había nada sin mandar): el servicio pide confirmarlo y la confirmación se abre
+        // con lo que dice ahora. Escape cancela; Enter lo apaga.
+        await using (var db = servicio.Base())
+        {
+            db.EnviosAEleventa.Add(new EnvioAEleventa { Tipo = TipoEnvioEleventa.Producto, VarianteId = await db.Variantes.Select(v => v.Id).FirstAsync(), CreadoUtc = DateTime.UtcNow });
+            await db.SaveChangesAsync();
+        }
         await p.OprimirAsync(await p.PorIdAsync("aj-catalogo-manda-eleventa"));
+        Assert.True((await ComoEstaAsync(http, caja)).ElPosManda);
+        Assert.Matches("se pierde|queda solo en el POS", (await p.PorIdAsync("aj-catalogo-manda-advertencia")).Texto);
+        await p.TeclaAsync("aj-catalogo-manda-confirmar", "Escape");
+        Assert.True((await ComoEstaAsync(http, caja)).ElPosManda);
+        await p.OprimirAsync(await p.PorIdAsync("aj-catalogo-manda-eleventa"));
+        await p.TeclaAsync("aj-catalogo-manda-confirmar", "Enter");
         Assert.False((await ComoEstaAsync(http, caja)).ElPosManda);
 
-        await using var db = servicio.Base();
-        Assert.Single(await db.Bitacora.AsNoTracking().Where(b => b.UsuarioId == dueno.UsuarioId
+        await using var lectura = servicio.Base();
+        Assert.Single(await lectura.Bitacora.AsNoTracking().Where(b => b.UsuarioId == dueno.UsuarioId
             && b.Detalle == $"Prendió «El POS manda en el catálogo», con la advertencia: {AdvertenciaDelCatalogo.Texto}").ToListAsync());
         Assert.Empty(p.Errores);
     }

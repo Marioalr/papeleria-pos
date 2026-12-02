@@ -3,7 +3,10 @@ using System.Net.Http.Json;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using PapeleriaPos.Datos;
+using PapeleriaPos.Eleventa;
+using PapeleriaPos.Servicio;
 using PapeleriaPos.Nucleo;
 using PapeleriaPos.Nucleo.Catalogo;
 using PapeleriaPos.Nucleo.Configuracion;
@@ -326,11 +329,27 @@ public sealed class QuienMandaEnElCatalogoTests(ServicioDePrueba servicio) : ICl
         var http = soloLee.CreateClient();
         Assert.Contains("no le escribe a eleventa", await RechazoAsync(await http.PutAsJsonAsync(ruta, new SolicitudQuienMandaEnElCatalogo(dueno.UsuarioId, true))));
 
-        await using var piloto = servicio.Fabrica.WithWebHostBuilder(b => b.UseSetting("Eleventa:Activo", "true").UseSetting("Eleventa:Escribir", "true")
-            .UseSetting("Eleventa:CatalogoDesdeElPos", "true"));
+        // Con todo eso, pero falta algo para encender (de fábrica, recibir mercancía en el POS): no.
+        static Task<DatosEleventa> Eleventa(ServidorEleventa _, CancellationToken __) => Task.FromResult(new DatosEleventa());
+        IWebHostBuilder Puente(IWebHostBuilder b) => b.UseSetting("Eleventa:Activo", "true").UseSetting("Eleventa:Escribir", "true")
+            .UseSetting("Eleventa:CatalogoDesdeElPos", "true").UseSetting("Eleventa:Servidor", "127.0.0.1").UseSetting("Eleventa:Puerto", "1").UseSetting("Eleventa:Clave", "x").UseSetting("Eleventa:Base", @"C:\eleventa\PDVDATA.FDB")
+            .UseSetting("Eleventa:Caja", "4").UseSetting("Eleventa:Cajero", "7").UseSetting("Eleventa:SegundosEntreEnvios", "3600").UseSetting("Eleventa:Minutos", "600")
+            .UseSetting("Eleventa:RespaldoObligatorio", "false");
+        await using var conFaltantes = servicio.Fabrica.WithWebHostBuilder(b => Puente(b).ConfigureServices(s => s.AddSingleton(new EnsayoEnVivo(TimeProvider.System) { Leer = Eleventa })));
+        var faltan = conFaltantes.CreateClient();
+        Assert.Contains("paso R2", Como(faltan).Faltan![0]);
+        Assert.Contains("paso R2", await RechazoAsync(await faltan.PutAsJsonAsync(ruta, new SolicitudQuienMandaEnElCatalogo(dueno.UsuarioId, true))));
+
+        // Ya sin nada que falte: el ensayo en seco es del dueño, y sin uno que haya leído eleventa no se prende.
+        await using var piloto = servicio.Fabrica.WithWebHostBuilder(b => Puente(b).ConfigureServices(s => s
+            .AddSingleton(new RequisitosDelCatalogo([])).AddSingleton(new EnsayoEnVivo(TimeProvider.System) { Leer = Eleventa })));
         var conPuente = piloto.CreateClient();
         var encargado = await Leer<SesionDto>(await conPuente.PostAsJsonAsync("api/sesion", new SolicitudEntrada("encargado", "2222")));
         Assert.Equal(HttpStatusCode.Forbidden, (await conPuente.PutAsJsonAsync(ruta, new SolicitudQuienMandaEnElCatalogo(encargado.UsuarioId, true))).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await conPuente.GetAsync($"{ruta}/ensayo?usuarioId={encargado.UsuarioId}")).StatusCode);
+        Assert.Contains("qué cambiaría en eleventa", await RechazoAsync(await conPuente.PutAsJsonAsync(ruta, new SolicitudQuienMandaEnElCatalogo(dueno.UsuarioId, true))));
+        var ensayo = await Leer<EnsayoDelCatalogoDto>(await conPuente.GetAsync($"{ruta}/ensayo?usuarioId={dueno.UsuarioId}"));
+        Assert.Null(ensayo.Error);
         try
         {
             var prendido = await Leer<QuienMandaEnElCatalogoDto>(await conPuente.PutAsJsonAsync(ruta, new SolicitudQuienMandaEnElCatalogo(dueno.UsuarioId, true)));
@@ -351,8 +370,12 @@ public sealed class QuienMandaEnElCatalogoTests(ServicioDePrueba servicio) : ICl
                 });
                 await db.SaveChangesAsync();
             }
-            Assert.Equal(1, Como(conPuente).PorMandar);
-            Assert.Contains("se pierden", await RechazoAsync(await http.PutAsJsonAsync(ruta, new SolicitudQuienMandaEnElCatalogo(dueno.UsuarioId, false))));
+            // Si eleventa ya lo tiene es un cambio que se pierde; si no, un producto nuevo que queda solo en el POS.
+            var como = Como(conPuente);
+            Assert.Equal(1, como.PorMandar + como.ProductosNuevos);
+            var rechazo = await RechazoAsync(await http.PutAsJsonAsync(ruta, new SolicitudQuienMandaEnElCatalogo(dueno.UsuarioId, false)));
+            Assert.Contains(AdvertenciaDelCatalogo.AlApagar(como.PorMandar, como.ProductosNuevos), rechazo);
+            Assert.EndsWith(AdvertenciaDelCatalogo.Confirmalo, rechazo);
             Assert.True(Como(conPuente).ElPosManda);
         }
         finally
@@ -362,7 +385,7 @@ public sealed class QuienMandaEnElCatalogoTests(ServicioDePrueba servicio) : ICl
                 new SolicitudQuienMandaEnElCatalogo(dueno.UsuarioId, false, AunqueSePierdan: true)))).ElPosManda);
         }
         await using var lectura = servicio.Base();
-        Assert.True(await lectura.Bitacora.AnyAsync(b => b.Detalle.Contains("se descartaron 1 cambios del catálogo")));
+        Assert.True(await lectura.Bitacora.AnyAsync(b => b.Detalle.Contains("se pierde") || b.Detalle.Contains("queda solo en el POS")));
         Assert.Equal(0, Como(conPuente).PorMandar);
     }
 }

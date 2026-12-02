@@ -286,4 +286,50 @@ public class ProductoEnEleventaTests
         Assert.StartsWith(empieza, conCola);
         Assert.NotEqual(conCola, EnvioEleventa.ConCola(codigo));
     }
+
+    [FactConFirebird]
+    public async Task Lo_emparejado_que_se_elimino_alla_se_vuelve_a_dar_de_alta_con_su_costo()
+    {
+        await using var e = await TiendaAsync();
+        // Emparejado con el 10, que se eliminó allá: el alta nueva lleva el último costo de aquí, no cero.
+        await e.EjecutarAsync("UPDATE PRODUCTOS SET CODIGO = 'CUAD-PRO-X1Y2', ELIMINADO_EN = '2026-03-01 10:00:00' WHERE ID = 10");
+
+        var r = await EnvioEleventa.PonerProductoAsync(e.Conexion, Caja, Cuaderno() with { Costo = 19.5m });
+
+        Assert.True(r.Alta);
+        var p = (await e.FilasAsync("SELECT PCOSTO, PORCENTAJE_GANANCIA FROM PRODUCTOS WHERE ID = @id", ("id", r.ProductoId))).Single();
+        Assert.Equal(19.5, Convert.ToDouble(p["PCOSTO"]));
+        Assert.NotEqual(0m, Convert.ToDecimal(p["PORCENTAJE_GANANCIA"]));
+        Assert.Equal(19.5, Convert.ToDouble((await e.FilasAsync("SELECT COSTO_UNITARIO FROM INVENTARIO_RECIBOS_DETALLE WHERE PRODUCTO_ID = @id", ("id", r.ProductoId)))
+            .Single()["COSTO_UNITARIO"]));
+    }
+
+    [FactConFirebird]
+    public async Task El_sin_departamento_de_aqui_es_el_de_eleventa_y_no_se_crea_otro()
+    {
+        await using var e = await TiendaAsync();
+        var deptos = (await e.FilasAsync("SELECT ID FROM DEPARTAMENTOS")).Count;
+
+        var r = await EnvioEleventa.PonerProductoAsync(e.Conexion, Caja, Nuevo(depto: "Sin departamento"));
+
+        Assert.Equal((2, false), (r.Departamento, r.DepartamentoCreado));
+        Assert.Equal(deptos, (await e.FilasAsync("SELECT ID FROM DEPARTAMENTOS")).Count);
+        Assert.Equal(2, Convert.ToInt32((await e.FilasAsync("SELECT DEPT FROM PRODUCTOS WHERE ID = @id", ("id", r.ProductoId))).Single()["DEPT"]));
+    }
+
+    [FactConFirebird]
+    public async Task Un_alta_a_granel_que_no_es_por_metro_no_se_manda()
+    {
+        await using var e = await TiendaAsync();
+        var productos = (await e.FilasAsync("SELECT ID FROM PRODUCTOS")).Count;
+
+        foreach (var medida in new[] { 5, 1 })
+        {
+            var choque = await Assert.ThrowsAsync<ChoqueConEleventa>(() => EnvioEleventa.PonerProductoAsync(e.Conexion, Caja, Nuevo() with { AGranel = true, Medida = medida }));
+            Assert.Contains("no se ha observado", choque.Message);
+        }
+        // Por metro sí (visto el 28).
+        Assert.True((await EnvioEleventa.PonerProductoAsync(e.Conexion, Caja, Nuevo() with { AGranel = true, Medida = 3 })).Alta);
+        Assert.Equal(productos + 1, (await e.FilasAsync("SELECT ID FROM PRODUCTOS")).Count);
+    }
 }

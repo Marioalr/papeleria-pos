@@ -7,6 +7,7 @@ using PapeleriaPos.Nucleo;
 using PapeleriaPos.Nucleo.Avisos;
 using PapeleriaPos.Nucleo.Catalogo;
 using PapeleriaPos.Nucleo.Configuracion;
+using PapeleriaPos.Nucleo.Importacion;
 using PapeleriaPos.Nucleo.Ventas;
 using PapeleriaPos.Pruebas.Datos;
 
@@ -317,5 +318,94 @@ public sealed class LecturaConElPosMandandoTests : IAsyncDisposable
         Assert.Contains(r.Ejemplos, x => x.StartsWith("Cambio: Goma blanca: precio $8.00 → $9.00", StringComparison.Ordinal));
         Assert.Contains(r.Ejemplos, x => x.Contains("B2-OTRO"));
         Assert.Equal(envios, await lectura.EnviosAEleventa.CountAsync());
+    }
+
+    [Fact]
+    public async Task No_toma_promociones_ni_mayoreo_y_sigue_ajustando_las_existencias_de_lo_emparejado()
+    {
+        await ImportadaAsync(Datos([Producto(1, "A1", "Goma blanca", precio: 8)], existencias: [new(1, 5)]));
+        int precios, mayoreos;
+        await using (var db = _base!.Contexto())
+            (precios, mayoreos) = (await db.Precios.CountAsync(), await db.MayoreoPorRevisar.CountAsync());
+
+        // Allá le pusieron mayoreo (F11) y una promoción de 12, y vendieron: la existencia sí llega.
+        var alla = new DatosEleventa
+        {
+            Departamentos = [new(2, "Papelería", true), new(5, "Escolar", true)],
+            Productos = [new FilaProducto(1, "A1", "Goma blanca", 'U', 1, 10, 8, 6.5, 2, false)],
+            Existencias = [new(1, 3)],
+            Promociones = [new FilaPromocion("A1", 12, 6)],
+        };
+        var r = await LeerAsync(alla);
+
+        Assert.False(r.Avisos.ContainsKey(SincronizacionEleventa.AvisoMayoreoCambiado));
+        await using var lectura = _base.Contexto();
+        var goma = await VarianteAsync(lectura, "A1");
+        Assert.Equal((precios, mayoreos), (await lectura.Precios.CountAsync(), await lectura.MayoreoPorRevisar.CountAsync()));
+        Assert.Equal(Cantidad.Piezas(3), (await lectura.Existencias.SingleAsync(x => x.VarianteId == goma.Id)).Cantidad);
+    }
+
+    [Fact]
+    public async Task Desactivado_aqui_y_activo_alla_vuelve_a_la_bandeja_y_sigue_desactivado()
+    {
+        await ImportadaAsync(Datos([Producto(1, "A1", "Goma blanca")]));
+        await using (var db = _base!.Contexto())
+        {
+            // Se desactivó aquí y su baja ya se mandó (allá alguien lo volvió a dar de alta, o no se pudo eliminar).
+            (await VarianteAsync(db, "A1")).Producto!.Activo = false;
+            await db.SaveChangesAsync();
+            await CatalogoParaEleventa.EncolarAsync(db, Ahora);
+            foreach (var envio in await db.EnviosAEleventa.ToListAsync())
+                envio.Estado = EstadoEnvioEleventa.Enviada;
+            await db.SaveChangesAsync();
+        }
+
+        var r = await LeerAsync(Datos([Producto(1, "A1", "Goma blanca")]));
+
+        Assert.Equal(1, r.Avisos[SincronizacionEleventa.AvisoCambiadoEnEleventa]);
+        await using var lectura = _base.Contexto();
+        var goma = await VarianteAsync(lectura, "A1");
+        Assert.False(goma.Producto!.Activo);
+        Assert.Equal([goma.Id], await EnLaBandejaAsync(lectura));
+    }
+
+    [Fact]
+    public async Task No_empareja_un_departamento_desactivado_en_eleventa()
+    {
+        await ImportadaAsync(Datos([Producto(1, "A1", "Goma blanca")]));
+        Guid arte;
+        await using (var db = _base!.Contexto())
+        {
+            var nuevo = new Departamento { Nombre = "Arte" };
+            db.Departamentos.Add(nuevo);
+            await db.SaveChangesAsync();
+            arte = nuevo.Id;
+        }
+
+        await LeerAsync(Datos([Producto(1, "A1", "Goma blanca")],
+            departamentos: [new(2, "Papelería", true), new(5, "Escolar", true), new(14, "Arte", false)]));
+
+        await using var lectura = _base.Contexto();
+        Assert.False(await lectura.MapeosImportacion.AnyAsync(m => m.Entidad == nameof(Departamento) && m.IdNuevo == arte));
+    }
+
+    [Fact]
+    public async Task Con_dos_departamentos_de_alla_para_uno_de_aqui_compara_con_el_mismo_que_pone_el_puente()
+    {
+        await ImportadaAsync(Datos([Producto(1, "A1", "Goma blanca")]));
+        await using (var db = _base!.Contexto())
+        {
+            // Papelería (el 2 de allá) también quedó emparejada con el 1: el puente usa el de número más bajo.
+            var papeleria = await db.MapeosImportacion.SingleAsync(m => m.Entidad == nameof(Departamento) && m.IdOrigen == "2");
+            db.MapeosImportacion.Add(new MapeoImportacion { Origen = "eleventa", Entidad = nameof(Departamento), IdOrigen = "1", IdNuevo = papeleria.IdNuevo });
+            await db.SaveChangesAsync();
+        }
+        var departamentos = new List<FilaDepartamento> { new(1, "Papeleria", true), new(2, "Papelería", true), new(5, "Escolar", true) };
+
+        // En el 1, como lo dejó el puente: no es un cambio de allá. En el 2: sí.
+        var r = await LeerAsync(Datos([Producto(1, "A1", "Goma blanca", departamento: 1)], departamentos: departamentos));
+        Assert.False(r.Avisos.ContainsKey(SincronizacionEleventa.AvisoCambiadoEnEleventa));
+        r = await LeerAsync(Datos([Producto(1, "A1", "Goma blanca", departamento: 2)], departamentos: departamentos));
+        Assert.Equal(1, r.Avisos[SincronizacionEleventa.AvisoCambiadoEnEleventa]);
     }
 }

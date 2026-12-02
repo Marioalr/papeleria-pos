@@ -94,15 +94,33 @@ public sealed record TrastiendaEnElPilotoDto(string? Productos, string? Inventar
 /// <param name="PuenteEscribe">Si esta caja le escribe a eleventa: sin eso, lo de aquí no llegaría allá y no se puede prender.</param>
 /// <param name="OpcionDeLaPc">La opción de esta PC (<c>Eleventa:CatalogoDesdeElPos</c>, apagada de fábrica): sin ella el renglón no se ve.</param>
 /// <param name="Faltan">Lo que todavía falta para poder prenderlo; vacío, nada.</param>
-/// <param name="PorMandar">Los cambios del catálogo que esperan ir a eleventa: al apagarlo se descartan.</param>
+/// <param name="PorMandar">
+/// Los cambios del catálogo que no llegaron a eleventa (en la bandeja, por revisar o sin ponerse todavía): al apagarlo se pierden.
+/// </param>
+/// <param name="ProductosNuevos">Los productos dados de alta aquí que eleventa no tiene: al apagarlo se quedan solo en el POS.</param>
 public sealed record QuienMandaEnElCatalogoDto(bool EnElPiloto, bool ElPosManda, bool PuenteEscribe, bool OpcionDeLaPc = false,
-    IReadOnlyList<string>? Faltan = null, int PorMandar = 0);
+    IReadOnlyList<string>? Faltan = null, int PorMandar = 0, int ProductosNuevos = 0);
 
 /// <summary>Lo que se dice al prender «el POS manda en el catálogo» (la advertencia del dueño, 2026-11-30: el riesgo es de quien lo prende).</summary>
 public static class AdvertenciaDelCatalogo
 {
     public const string Texto =
-        "Mientras esté encendido, en eleventa no se modifican productos, precios ni departamentos ni se recibe mercancía: el POS lo pisa.";
+        "Mientras esté encendido, en eleventa no se modifican productos, precios ni departamentos ni se recibe mercancía: el POS lo pisa. "
+        + "Si alguien lo hace en eleventa, el riesgo es de quien lo enciende.";
+
+    /// <summary>Con lo que termina el rechazo de apagarlo sin confirmar: la pantalla abre la confirmación con lo que dice el servicio.</summary>
+    public const string Confirmalo = "Confírmalo para apagarlo.";
+
+    /// <summary>Lo que se pierde al apagarlo: «3 cambios que no llegaron a eleventa se pierden; 2 productos nuevos quedan solo en el POS».</summary>
+    public static string AlApagar(int cambios, int nuevos)
+    {
+        var partes = new List<string>();
+        if (cambios > 0)
+            partes.Add(cambios == 1 ? "1 cambio que no llegó a eleventa se pierde" : $"{cambios} cambios que no llegaron a eleventa se pierden");
+        if (nuevos > 0)
+            partes.Add(nuevos == 1 ? "1 producto nuevo queda solo en el POS" : $"{nuevos} productos nuevos quedan solo en el POS");
+        return partes.Count == 0 ? "No se pierde nada del catálogo." : string.Join("; ", partes) + ".";
+    }
 }
 
 /// <param name="AunqueSePierdan">Al apagarlo con cambios del catálogo esperando ir a eleventa: descartarlos (confirmado en la pantalla).</param>
@@ -111,7 +129,8 @@ public sealed record SolicitudQuienMandaEnElCatalogo(Guid UsuarioId, bool ElPosM
 /// <summary>
 /// El ensayo en seco de prender «el POS manda en el catálogo»: lo que cambiaría en eleventa la primera vez, leído en vivo y sin escribir.
 /// </summary>
-/// <param name="Ejemplos">Unos renglones, para verlos: «Alta: Lápiz HB (7501234567895)», «Precio: Goma $5.00 → $6.00».</param>
-/// <param name="Error">Si no se pudo leer eleventa.</param>
+/// <param name="Ejemplos">Unos renglones, para verlos: «Alta: Lápiz HB (7501234567895)», «Cambio: Goma blanca: precio $5.00 → $6.00».</param>
+/// <param name="Error">Si no se pudo leer eleventa: entonces no se puede prender.</param>
+/// <param name="DepartamentosBorrados">Los departamentos emparejados que se borrarían allá (sus productos, al «- Sin Departamento -»).</param>
 public sealed record EnsayoDelCatalogoDto(int Altas, int Cambios, int Bajas, int PorRevisar, int DepartamentosNuevos, IReadOnlyList<string> Ejemplos,
-    string? Error = null);
+    string? Error = null, int DepartamentosBorrados = 0);

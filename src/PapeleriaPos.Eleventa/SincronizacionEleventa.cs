@@ -497,8 +497,11 @@ public static class SincronizacionEleventa
             if (precioDe[variante.Id].FirstOrDefault(p => p.CantidadMinima == Cantidad.Unidades(1)) is { } menudeo
                 && menudeo.PrecioCentavos != ReglasEleventa.Centavos(fila.Precio))
                 return true;
-            var suyo = deptoDe.Where(d => d.Value == producto.DepartamentoId).Select(d => d.Key).FirstOrDefault();
-            return suyo is not null && fila.DepartamentoId?.ToString() != suyo;
+            // El mismo que usa el puente (CatalogoParaEleventa.DepartamentoDeEleventaAsync): con dos de allá para uno de aquí, el de número
+            // más bajo. Si no, cada lectura vería distinto lo que el puente acaba de poner.
+            var suyo = deptoDe.Where(d => d.Value == producto.DepartamentoId).Select(d => int.TryParse(d.Key, out var n) ? n : (int?)null).OfType<int>()
+                .Order().Cast<int?>().FirstOrDefault();
+            return suyo is { } numero && fila.DepartamentoId != numero;
         }
 
         Variante Alta(FilaProducto fila, UnidadBase unidad, Guid departamentoId, string? codigo)
