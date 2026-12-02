@@ -1,7 +1,8 @@
 # Recibir mercancía en el POS con eleventa activo
 
 > **Aprobada por el dueño** (2026-11-30, PR #280: «Las recomendaciones me parecen bien»). **R1 hecha** (el puente:
-> [cómo quedó](../migracion-eleventa.md#recibir-mercancía-cómo-lo-escribe-el-puente-r1)); faltan R2, R3 y R4. Lo pidió el
+> [cómo quedó](../migracion-eleventa.md#recibir-mercancía-cómo-lo-escribe-el-puente-r1)) y **R2 hecha** (el POS:
+> [cómo quedó](../migracion-eleventa.md#recibir-mercancía-en-el-pos-r2)); faltan R3 y R4. Lo pidió el
 > dueño como prioridad: recibir la mercancía (F4) **solo en el POS** mientras eleventa sigue activo, y que la existencia y
 > el costo bajen a eleventa por el puente. Será de lo primero que se adopte por completo, al menos con el mayor proveedor.
 > Lo marcado **por revisar** lo decidí yo; lo que contestó el dueño está [al final](#respuestas-del-dueño-2026-11-30).
@@ -331,16 +332,21 @@ Firebird en local.
 - **R1. El puente aprende a recibir. Hecha** (2026-11-30): `EnvioEleventa.Recepciones.cs`, `probar-envio-eleventa
   --recepcion` y sus pruebas. No necesitó #275 (sus pruebas completan el esquema de prueba si le falta algo). No abre nada en
   el POS. Pasa a R3: que `observar-eleventa` revise cada recibo contra lo que escribiría el POS, y probarla contra una copia.
-- **R2. El POS recibe con eleventa activo.** El interruptor, el candado abierto para las tres formas, el tipo de envío,
-  `RecepcionesParaEleventa`, la lectura (después de #275 y #278), el kardex del conteo, la restauración, la pantalla de la
-  bandeja y la documentación en `migracion-eleventa.md`. También quita de `CatalogoParaEleventa.FaltaParaEncender` el «Falta
-  recibir mercancía en el POS (paso R2)» que dejó el #278: encendido, en eleventa ya no se recibe.
+- **R2. El POS recibe con eleventa activo. Hecha** (2026-12-02): el interruptor, el candado abierto para las tres formas, el
+  tipo de envío, `RecepcionesParaEleventa`, la lectura, el kardex del conteo, la restauración, la pantalla de la bandeja y la
+  documentación en `migracion-eleventa.md`, con lo que pidió la revisión de R1 (abajo). Quitar de
+  `CatalogoParaEleventa.FaltaParaEncender` el «Falta recibir mercancía en el POS (paso R2)» va en un commit aparte, después de
+  la corrección del catálogo (N1–N3), como pidió la revisión de #278. Pasan a R3: la compra a ciegas y la factura de punta a
+  punta contra la copia, y que las «Alta inicial» de #275 guarden su recibo para que cuenten en la huella.
 - **R3. Ensayo** contra la copia en la PC de desarrollo, y la observación de arriba un sábado o domingo.
 - **R4. Cambiar precio y mayoreo al recibir,** como el F4 de eleventa, en las tres formas de recibir. Va justo después de
   R2 y de A4 (#278), no a «Recomendaciones»: F4 pasa solo al POS y no debe hacer falta abrir eleventa para cambiar un
   precio al recibir. Funciona con el POS mandando en el catálogo (el precio nuevo es un cambio de catálogo y lo baja A3).
 
 ### Lo que pidió la revisión de R1 (#288) para R2
+
+Hecho en R2, salvo lo marcado: las «Alta inicial» no guardan su recibo (es código del catálogo), así que todavía no cuentan en la
+huella; el método de costo en `CAJA_ID` −1 se confirma en R3.
 
 - **La huella vigila las recepciones:** `HuellaAsync` llena `Mayores["GEN_INVENTARIO_RECIBOS_ID"]` con el recibo más alto
   que conoce el POS (los suyos y las «Alta inicial» de #275, que usan el mismo contador), y `PerdidosAsync` sabe de

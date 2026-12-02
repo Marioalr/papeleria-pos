@@ -1012,8 +1012,8 @@ de una tabla vieja que no se usa).
 ### Recibir mercancía: cómo lo escribe el puente (R1)
 
 2026-11-30, la entrega R1 de [recibir mercancía con eleventa](propuestas/recibir-mercancia-con-eleventa.md): el puente ya sabe
-escribir una recepción como el F4 de eleventa. **Todavía nadie la llama**: el POS sigue con el candado de compras en el piloto
-hasta R2. La usan las pruebas y `probar-envio-eleventa --recepcion`, contra copias.
+escribir una recepción como el F4 de eleventa. Desde R2 la llama la bandeja (abajo, «Recibir mercancía en el POS»); también
+`probar-envio-eleventa --recepcion`, contra copias, que sale con 1 si no la escribió.
 
 **Qué escribe** `EnvioEleventa.RecibirAsync` (`EnvioEleventa.Recepciones.cs`), toda la recepción en una sola transacción corta
 (foto fija, sin esperar candados); de cada producto, en el orden en que llegó:
@@ -1037,8 +1037,12 @@ y el costo se pondera).
    escribir. Si están unos sí y otros no, no fue el POS (lo escribe todo junto): por revisar. `BuscarRecepcionAsync` lo busca sin escribir.
 3. El método de costo de eleventa (`CONFIGURACION`, `inventarios.metodo_costo`) tiene que ser «Costo Promedio»; otro valor, o
    ninguno, no se escribe.
-4. Todos los productos existen sin borrar y **sin existencia negativa** (no se sabe qué hace F4 con ella): dice todo lo que falta de
-   una vez.
+4. Todos los productos existen sin borrar, llevan inventario, no son kits y **no tienen existencia negativa** (no se sabe qué hace F4
+   con ellos): dice todo lo que falta de una vez, con el nombre del que se borró. La existencia se lee al milésimo, como la lectura.
+
+Escribe primero lo que ya existe (la existencia y `PRODUCTOS`) y al final los recibos: un choque con una caja sale antes de tomar
+folios, que no regresan aunque se deshaga la transacción. Dos transacciones que crean a la vez el renglón de existencia también se
+reintentan. Una marca en UTC se pasa a la hora de México.
 
 Con el costo o el precio en cero `PORCENTAJE_GANANCIA` se deja como estaba (no se sabe qué escribe eleventa: está en la lista de
 observar); el costo sí se escribe. Si una caja de eleventa mueve alguna de esas existencias en ese instante, Firebird rechaza la
@@ -1053,6 +1057,43 @@ parte de la existencia nueva; eleventa restaurada; los costos en cero y el produ
 
 **Lo que falta:** probarla contra una copia de la base real y la observación de un fin de semana (los dos, en R3), y que
 `observar-eleventa` revise cada recibo nuevo contra lo que escribiría el POS (hoy enseña qué cambió, sin compararlo).
+
+### Recibir mercancía en el POS (R2)
+
+2026-12-02, la entrega R2 de [recibir mercancía con eleventa](propuestas/recibir-mercancia-con-eleventa.md). **El interruptor**
+«Recibir mercancía en el POS» (Configuración › Inventario, `ConfiguracionesSucursal.RecibirEnElPos`, apagado de fábrica, de la
+sucursal de esta instalación; lo cambia quien tiene «Configuración de la tienda» y queda en la bitácora). Con la lectura prendida,
+recibir se abre solo con el interruptor **y** el puente escribiendo (`Eleventa:Escribir`); sin la identidad de la instalación, no
+(`RecibirConEleventa`). Abre «Agregar inventario» (y «¿Cuántas hay?» al dar de alta), «Recibir mercancía» a ciegas con su cierre en
+«Compras y notas», y «Recibir con factura» moviendo existencias. Los ajustes, las mermas, abrir un paquete y los conteos siguen
+cerrados.
+
+**Al recibir,** en la misma transacción que el kardex de aquí: un envío `Recepcion` en la bandeja (con su compra o su entrada) y, de
+cada variante que entró, un renglón en `RecepcionesEnEleventa` con su producto de eleventa, lo que llegó, lo que vale y la marca de
+la recepción (al segundo; nunca la de otra recepción del POS: va un segundo después de la última, y un índice único lo cuida). Lo
+dado de alta solo aquí no va (su existencia ya vive solo aquí); con el POS mandando en el catálogo sí va, y la recepción espera a que
+entre su alta. La tabla no viaja al central.
+
+**La bandeja** la manda como los ajustes: sin turno, sin esperar detrás de su caja ni detenerla, a nombre de la caja y del cajero de
+la configuración, y sin detener el cierre del turno propio. El interruptor se revisa otra vez al mandarla: apagado, espera. Cada
+renglón guarda su recibo. Lo que eleventa no toma (un producto borrado, un kit, otro método de costo, existencia negativa) o lo que
+no se puede armar queda **por revisar, sin bajar la existencia de aquí**: la mercancía ya está en el anaquel. Un aviso de
+Inventario dice qué recepción, qué productos y por qué, y no se va solo. En el puente con eleventa, con «Recibir con factura:
+modificar lo que llegó» y a la bitácora: **Reintentar** (con la misma marca), **«Ya la capturé en eleventa»**, **«No va a
+eleventa»** (pide confirmar; si ya se intentó, la busca antes por su marca) y **quitar un producto** que eleventa ya no tiene (pide
+confirmar; se queda solo aquí).
+
+**La lectura** cuenta la recepción pendiente o por revisar como «lo que esta caja movió y allá no está»; la que va en camino no
+ajusta sus productos. **El kardex del conteo** no cuenta los recibos del POS. **La huella** vigila el contador de los recibos con
+los del POS, y al reanudar una recepción que ya no está queda por revisar con su aviso (la existencia de aquí se queda). Las «Alta
+inicial» de un producto del catálogo usan el mismo contador pero su recibo no se guarda aquí: todavía no cuentan en la huella.
+
+**Se probó así:** en la base de aquí (`Datos/RecibirConEleventaTests`), el candado, las marcas en el mismo segundo, lo dado de alta
+solo aquí y con el POS mandando, el corte y el kardex; de punta a punta con el Firebird de prueba (`RecibirConEleventaApiTests`),
+agregar inventario → F4 → la lectura no lo deshace ni lo duplica, apagado, sin escribir, apagado con algo en la bandeja, por revisar
+con su aviso y «No va a eleventa», reintentar, quitar un producto de una recepción de dos y la restauración. La compra a ciegas y la
+factura recibida entran por el mismo `RecibirConEleventa.EncolarAsync` al cerrar la compra; su prueba de punta a punta va en R3, con
+la copia.
 
 ### Los usuarios de eleventa y a nombre de quién va cada cosa (el piloto alfa)
 
