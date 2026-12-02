@@ -1002,6 +1002,10 @@ public sealed partial class ClienteCaja(HttpClient http, ConexionCaja conexion, 
     public Task<PapelesDelInventarioDto> PapelesDelInventarioAsync() =>
         ConRespaldoAsync(async () => (await _http.GetAsync<PapelesDelInventarioDto>("api/catalogo/papeles"))!);
 
+    /// <summary>Lo que P ofrece para esa impresión: los de los departamentos de papel o, sin ellos, solo los papeles de la Configuración (2026-12-02).</summary>
+    public Task<PapelesDelInventarioDto> PapelesParaAsync(Guid trabajoId) =>
+        ConRespaldoAsync(async () => (await _http.GetAsync<PapelesDelInventarioDto>($"api/impresiones/{trabajoId}/papeles-del-inventario"))!);
+
     public Task<OpcionesCatalogoDto> OpcionesCatalogoAsync() =>
         ConRespaldoAsync(async () => (await _http.GetAsync<OpcionesCatalogoDto>("api/catalogo/opciones"))!);
 

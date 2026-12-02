@@ -111,14 +111,27 @@ public static class ApiImpresiones
         // vendida»; el costo de lo que regresa, solo con el permiso.
         api.MapGet("/sucursales/{sucursalId:guid}/impresiones/papeles", (Guid sucursalId, PosDbContext db) =>
             ImpresionesDelPos.Registro(db).PapelesAsync(sucursalId));
-        // El papel es uno del inventario (2026-11-30): de los departamentos de papel, o cualquiera si todavía no hay.
+        // Lo que P ofrece para esa impresión: con departamentos de papel, sus productos; sin ellos (el dueño, 2026-12-02: «limitar la tecla P»), solo
+        // los productos de los papeles de la Configuración de su impresora, nunca todo el catálogo.
+        api.MapGet("/impresiones/{id:guid}/papeles-del-inventario", async (Guid id, PosDbContext db) =>
+        {
+            var catalogo = new RegistroCatalogo(db);
+            return await catalogo.HayDepartamentoDePapelAsync()
+                ? await catalogo.PapelesAsync()
+                : await catalogo.PapelesDeLaConfiguracionAsync(await ImpresionesDelPos.Registro(db).ProductosDePapelAsync(id));
+        });
+        // El papel es uno del inventario (2026-11-30): de los departamentos de papel o, si todavía no hay, uno de los papeles de la Configuración.
         api.MapPost("/impresiones/{id:guid}/papel", async (Guid id, SolicitudPapelImpresion s, PosDbContext db) =>
         {
             var registro = ImpresionesDelPos.Registro(db);
+            var catalogo = new RegistroCatalogo(db);
+            if (s.VarianteId != Guid.Empty && !await catalogo.HayDepartamentoDePapelAsync()
+                && !(await registro.ProductosDePapelAsync(id)).Contains(s.VarianteId))
+                throw new ArgumentException(SinDepartamentoDePapel);
             // Sin producto: vuelve al papel de la Configuración (revisión del PR #258).
             var trabajo = s.VarianteId == Guid.Empty
                 ? await registro.VolverAlPapelDeLaConfiguracionAsync(id)
-                : await registro.CambiarPapelAsync(id, await new RegistroCatalogo(db).PapelAsync(s.VarianteId)
+                : await registro.CambiarPapelAsync(id, await catalogo.PapelAsync(s.VarianteId)
                     ?? throw new ArgumentException("Ese producto no es un papel del inventario (o ya no está activo)."));
             return PorCobrar(trabajo, await NombresAsync(db, [trabajo]), await VeCostoAsync(db, s.UsuarioId), await registro.CostosAsync(trabajo.SucursalId),
                 await ImpresionesDelPos.Impresora(db).NombresAsync(trabajo.SucursalId));
@@ -624,6 +637,10 @@ public static class ApiImpresiones
     }
 
     /// <summary>El papel de una impresora, con lo que dijo ella en su última lectura (si se quedó sin papel, sus bandejas).</summary>
+    /// <summary>P sin departamento de papel, con un producto que no es de los papeles de la Configuración (el dueño, 2026-12-02).</summary>
+    public const string SinDepartamentoDePapel =
+        "Sin departamento de papel, P solo elige uno de los papeles de la Configuración de esa impresora que tienen su producto del inventario.";
+
     private static async Task<PapelImpresoraDto> PapelAsync(PosDbContext db, Impresora impresora, VigilanciaImpresora vigilancia)
     {
         var papel = ImpresionesDelPos.Papel(db);
