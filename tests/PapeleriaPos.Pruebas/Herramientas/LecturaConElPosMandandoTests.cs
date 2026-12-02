@@ -469,4 +469,57 @@ public sealed class LecturaConElPosMandandoTests : IAsyncDisposable
             departamentos: [new(1, "- Sin Departamento -", true), new(2, "Papelería", true), new(5, "Escolar", true)]));
         Assert.Equal((1, 3), (conElSuyo.Altas, conElSuyo.PorRevisar));
     }
+
+    [Fact]
+    public async Task No_empareja_un_departamento_desactivado_aqui()
+    {
+        await ImportadaAsync(Datos([Producto(1, "A1", "Goma blanca")]));
+        Guid regalos;
+        await using (var db = _base!.Contexto())
+        {
+            var nuevo = new Departamento { Nombre = "Regalos", Activo = false };
+            db.Departamentos.Add(nuevo);
+            await db.SaveChangesAsync();
+            regalos = nuevo.Id;
+        }
+
+        await LeerAsync(Datos([Producto(1, "A1", "Goma blanca")],
+            departamentos: [new(2, "Papelería", true), new(5, "Escolar", true), new(14, "Regalos", true)]));
+
+        // Emparejado, cualquier cambio después lo borraría allá: no se empareja.
+        await using var lectura = _base.Contexto();
+        Assert.False(await lectura.MapeosImportacion.AnyAsync(m => m.Entidad == nameof(Departamento) && m.IdNuevo == regalos));
+    }
+
+    [Fact]
+    public async Task El_ensayo_no_renombra_un_especial_usa_el_codigo_de_fabrica_y_el_sin_departamento_emparejado()
+    {
+        await ImportadaAsync(Datos([Producto(1, "A1", "Goma blanca")],
+            departamentos: [new(2, "Papelería", true), new(5, "Escolar", true), new(9, "Productos Comunes", true)]));
+        await using (var db = _base!.Contexto())
+        {
+            // «Productos Comunes» renombrado aquí; un producto con dos códigos (el de fábrica no es el primero por orden) en el «Sin departamento»
+            // de aquí, emparejado con uno activo de allá que no se llama así (el 12).
+            (await db.Departamentos.SingleAsync(d => d.Nombre == "Productos Comunes")).Nombre = "Varios";
+            var sin = new Departamento { Nombre = "Sin departamento" };
+            db.Departamentos.Add(sin);
+            db.MapeosImportacion.Add(new MapeoImportacion { Origen = "eleventa", Entidad = nameof(Departamento), IdOrigen = "12", IdNuevo = sin.Id });
+            var producto = new Producto { Nombre = "Tijeras", DepartamentoId = sin.Id };
+            var variante = new Variante { ProductoId = producto.Id };
+            var pieza = new Presentacion { VarianteId = variante.Id, Nombre = "Pieza", EsBase = true };
+            pieza.Codigos.Add(new CodigoBarras { Codigo = "A-TIJ", Origen = OrigenCodigo.Interno });
+            pieza.Codigos.Add(new CodigoBarras { Codigo = "7501234567895", Origen = OrigenCodigo.Fabrica });
+            db.AddRange(producto, variante, pieza, new Precio { VarianteId = variante.Id, PrecioCentavos = 2500 });
+            await db.SaveChangesAsync();
+        }
+        await using var lectura = _base.Contexto();
+
+        // Allá no hay «- Sin Departamento -», pero el de aquí tiene su emparejado activo (el 12): las tijeras sí se dan de alta.
+        var r = await CatalogoParaEleventa.EnsayoAsync(lectura, Datos([Producto(1, "A1", "Goma blanca")],
+            departamentos: [new(2, "Papelería", true), new(5, "Escolar", true), new(9, "Productos Comunes", true), new(12, "General", true)]));
+
+        Assert.Equal((1, 0, 1), (r.Altas, r.DepartamentosRenombrados, r.PorRevisar));
+        Assert.Contains(r.Ejemplos, x => x == "Alta: Tijeras (7501234567895)");
+        Assert.Contains(r.Ejemplos, x => x.Contains("«Productos Comunes» es un departamento especial"));
+    }
 }

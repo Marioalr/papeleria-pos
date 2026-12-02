@@ -202,10 +202,11 @@ public static class ApiConfiguracion
                         + $"últimos {EnsayoEnVivo.Vigencia.TotalMinutes:0} minutos): vuelve a elegirlo para leerlo.");
                 // Al apagar, con la bandeja quieta: que una vuelta no ponga algo del catálogo (ni la marca de encender) justo después de soltarlo.
                 using var candado = s.ElPosManda ? null
-                    : await envios.IntentarCandadoAsync(eleventa.EsperaMaxima * 2) ?? throw new InvalidOperationException(EnvioVentasEleventa.BandejaMandando);
+                    : await envios.IntentarCandadoAsync(EnvioVentasEleventa.EsperaDesdeLaPantalla) ?? throw new InvalidOperationException(EnvioVentasEleventa.BandejaMandando);
                 var sinMandar = s.ElPosManda ? new CatalogoSinMandar(0, 0) : await CatalogoParaEleventa.PendientesAsync(db);
-                // Confirmado con lo que se veía: si mientras tanto cambió, se pregunta otra vez con lo de ahora.
-                var visto = s.CambiosVistos is { } cambiosVistos && (cambiosVistos, s.NuevosVistos ?? 0) != (sinMandar.Cambios, sinMandar.Nuevos);
+                // Confirmado con lo que se veía: si mientras tanto creció lo que se pierde, se pregunta otra vez con lo de ahora. Si bajó (algo
+                // llegó a eleventa), no: en la primera pasada cambia en cada vuelta, y el freno no debe pedir varios Enter.
+                var visto = s.CambiosVistos is { } cambiosVistos && (sinMandar.Cambios > cambiosVistos || sinMandar.Nuevos > (s.NuevosVistos ?? 0));
                 if (sinMandar.Total > 0 && (!s.AunqueSePierdan || visto))
                     throw new InvalidOperationException($"{AdvertenciaDelCatalogo.AlApagar(sinMandar.Cambios, sinMandar.Nuevos)} {AdvertenciaDelCatalogo.Confirmalo}");
                 configuracion.ElPosMandaEnElCatalogo = s.ElPosManda;

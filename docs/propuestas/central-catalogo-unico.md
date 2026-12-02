@@ -225,7 +225,7 @@ PR en serie; ver `docs/migracion-eleventa.md`, «El catálogo, mandado a elevent
   ninguno se queda en el «- Sin Departamento -», aunque un producto que no puede entrar (en la venta en pantalla de una caja) detenga el
   borrado. Se queda así.
 - **Los rechazos del catálogo se guardan en su renglón de la bandeja** (`EnviosAEleventa.Rechazos`, migración `RechazosDelCatalogo`;
-  dueño, 2026-12-02: «lo más seguro»): un reinicio del servicio ya no los cuenta desde cero. Hecho en el PR que sigue al #278.
+  dueño, 2026-12-02: «lo más seguro»): un reinicio del servicio ya no los cuenta desde cero. En el #302.
 - **El alta a granel por litro o por pieza a granel** queda por revisar hasta observarla en eleventa.
 - El mayoreo sin decidir ya no es un pendiente: es anulable, no se toca.
 - **Condición para quitar «Falta recibir mercancía en el POS (paso R2)»** de `FaltaParaEncender` (en R2 o en otro PR), de la segunda
@@ -233,10 +233,11 @@ PR en serie; ver `docs/migracion-eleventa.md`, «El catálogo, mandado a elevent
   - **N1:** los departamentos especiales de eleventa («- Sin Departamento -» y «Productos Comunes») no se renombran ni se borran desde
     aquí;
   - **N2:** un error de configuración o de espera no cuenta como rechazo del catálogo;
-  - **N3:** un departamento desactivado aquí que el puente empareja allá no se borra después;
+  - **N3:** un departamento desactivado aquí no se borra después por haberse emparejado: el puente lo marca al emparejarlo, y la
+    lectura no empareja uno desactivado aquí;
   - los rechazos del catálogo guardados en la base, no en la memoria del servicio.
 
-  Todo eso está hecho en el PR que sigue al #278 (`catalogo/departamentos-especiales`).
+  Está en el #302 (`catalogo/departamentos-especiales`): cuenta como hecho cuando se fusione.
 
 **Para poder encender:**
 

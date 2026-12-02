@@ -412,7 +412,9 @@ public static class SincronizacionEleventa
         {
             // Los departamentos de aquí que todavía no tienen el suyo allá: el de eleventa que se llama igual (alguien lo dio de alta allá
             // con ese nombre, como pide el aviso). Sus productos vuelven a la bandeja y el aviso se quita.
-            foreach (var departamento in departamentos.Values.Where(d => !deptoDe.ContainsValue(d.Id)).ToList())
+            // Solo los activos aquí: emparejar uno desactivado haría que cualquier cambio suyo después lo borrara allá (con sus productos al
+            // «- Sin Departamento -»), sin que nadie lo hubiera desactivado después de encender.
+            foreach (var departamento in departamentos.Values.Where(d => d.Activo && !deptoDe.ContainsValue(d.Id)).ToList())
             {
                 if (e.Departamentos.Where(d => d.Activo && !deptoDe.ContainsKey(d.Id.ToString()) && Departamento.MismoNombre(d.Nombre, departamento.Nombre))
                         .OrderBy(d => d.Id).FirstOrDefault() is not { } suyo)

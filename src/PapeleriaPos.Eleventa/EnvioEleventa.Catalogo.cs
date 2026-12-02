@@ -338,8 +338,9 @@ public static partial class EnvioEleventa
     /// «- Sin Departamento -». Si allá ya no está activo, no hay nada que hacer (el siguiente producto que lo necesite lo vuelve a crear).
     /// Regresa lo que cambió; un nombre de más de 20 letras no se escribe (<see cref="ChoqueConEleventa"/>).
     /// </summary>
+    /// <param name="enCual">Con el <c>DEPARTAMENTOS.ID</c> sobre el que se actuó (el emparejado activo más bajo), si hubo uno.</param>
     public static async Task<IReadOnlyList<string>> PonerDepartamentoAsync(FbConnection c, CajaEnEleventa caja, DepartamentoParaEleventa d, DateTime cuandoLocal,
-        CancellationToken ct = default) =>
+        CancellationToken ct = default, Action<int>? enCual = null) =>
         await ConReintentosAsync(async () =>
         {
             await using var tx = await c.BeginTransactionAsync(new FbTransactionOptions
@@ -357,6 +358,7 @@ public static partial class EnvioEleventa
             if (activos.Count > 0)
             {
                 var (id, antes) = activos[0];
+                enCual?.Invoke(id);
                 // Los especiales de eleventa (de ellos dependen las bajas, las altas sin departamento y las ventas con artículo común) no se
                 // renombran ni se borran desde aquí, aunque estén emparejados o aquí se llamen de otro modo.
                 if ((CatalogoParaEleventa.EsEspecial(antes) || CatalogoParaEleventa.EsEspecial(d.Nombre))

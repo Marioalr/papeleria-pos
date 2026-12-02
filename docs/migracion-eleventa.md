@@ -1537,9 +1537,10 @@ primera vez) avanzan en la misma transacción. Al apagar se quitan todas, tambi�
   por su nombre). No entran a la bandeja por su nombre de aquí, y el puente revisa también su nombre allá: si aquí se renombraron, queda
   por revisar.
 - **Con dos departamentos de allá emparejados con uno de aquí**, el puente y la lectura usan el mismo: el activo de número más bajo (si el
-  más bajo se borró allá, el siguiente). Un `ACTIVO` vacío es activo, para los dos.
+  más bajo se borró allá, el siguiente). Un `ACTIVO` vacío es activo, para los dos (eleventa lo pone en «1» por omisión). Como lo lee el
+  mismo lector, también en la importación (`importar-eleventa`): un departamento con `ACTIVO` vacío entra activo.
 - **Un departamento desactivado aquí** que el puente empareja o crea allá (un producto que se quedó en él) queda marcado como que no se
-  borra: emparejarlo no es desactivarlo después de encender.
+  borra: emparejarlo no es desactivarlo después de encender. La lectura con el POS mandando no empareja por nombre uno desactivado aquí.
 - **Un departamento emparejado** que cambia de nombre aquí se renombra allá (solo `NOMBRE`); a más de 20 letras no se renombra: queda por
   revisar y sale el aviso. Uno que se desactiva aquí después de encender se borra como lo borra eleventa (`NOMBRE` «… Eliminado
   dd/mm/aaaa hh:mm:ss», `ACTIVO` 0) y sus productos de allá pasan al «- Sin Departamento -» (activo, buscado por su nombre; si no hay,
@@ -1550,7 +1551,7 @@ primera vez) avanzan en la misma transacción. Al apagar se quitan todas, tambi�
   devoluciones…), luego los cambios a productos que eleventa ya tiene y al final los borrados de departamentos; del catálogo, a lo más 50
   por vuelta (la primera vez entran todos y no deben atrasar las ventas). Lo que eleventa rechaza cinco veces queda por revisar: cuentan
   solo sus rechazos, no las fallas de red, el tiempo, un choque de candados, la configuración (la clave de Firebird, la base que se
-  movió) ni la espera de un turno (`EnvioVentasEleventa.EsRechazoDelCatalogo`). Se cuentan en su renglón de la bandeja
+  movió), la base en mantenimiento (apagada con gfix) ni la espera de un turno (`EnvioVentasEleventa.EsRechazoDelCatalogo`). Se cuentan en su renglón de la bandeja
   (`EnviosAEleventa.Rechazos`): un reinicio del servicio no los pierde. Lo del catálogo no es lo que detiene la bandeja (no sale
   como atorado) ni hace que el cobro deje de esperar a eleventa: sin red, solo lo del catálogo espera un minuto. Si el interruptor sigue
   prendido pero a esta PC le quitaron `Eleventa:CatalogoDesdeElPos` (o vuelve a faltar algo para encender), lo del catálogo espera con su
@@ -1598,9 +1599,10 @@ teclado: las flechas mueven el foco, Enter o Espacio eligen.
   `FaltaParaEncender`. La bitácora guarda quién y la advertencia.
 - **Apagarlo con algo del catálogo sin llegar a eleventa** (en la bandeja, por revisar, o cambiado después de la última vez que se puso en
   ella: la primera lectura con eleventa mandando lo pisa) dice lo que se pierde, «N cambios que no llegaron a eleventa se pierden; M
-  productos nuevos quedan solo en el POS», y pide confirmarlo. La confirmación lleva lo que se veía: si ya no es lo de ahora (lo de la
-  pantalla era viejo, o llegó algo mientras), el servicio pregunta otra vez y la pantalla abre la confirmación con lo de ahora. Se apaga
-  con la bandeja quieta: una vuelta no pone nada del catálogo justo después. Lo de la bandeja se descarta y se quitan todas las marcas (también la de encender): si
+  productos nuevos quedan solo en el POS», y pide confirmarlo. La confirmación lleva lo que se veía: si lo que se pierde creció (lo de la
+  pantalla era viejo, o llegó algo mientras), el servicio pregunta otra vez y la pantalla abre la confirmación con lo de ahora; si bajó
+  (algo llegó a eleventa), no. Se apaga con la bandeja quieta: una vuelta no pone nada del catálogo justo después. Si la bandeja está
+  mandando, espera unos segundos (menos que la pantalla) y dice «la bandeja está mandando»; lo mismo «Dejarla por revisar». Lo de la bandeja se descarta y se quitan todas las marcas (también la de encender): si
   se vuelve a prender, es como la primera vez. La bitácora dice lo que se perdió.
 
 ### El turno propio (2026-11-28)

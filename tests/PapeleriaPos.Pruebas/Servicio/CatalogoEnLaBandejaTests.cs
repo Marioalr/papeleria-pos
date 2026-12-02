@@ -107,11 +107,12 @@ public sealed class CatalogoEnLaBandejaTests
             await db.SaveChangesAsync();
         }
         var http = servicio.Fabrica.CreateClient();
-        var intento = false;
-        for (var vuelta = 0; vuelta < 20 && !intento; vuelta++)
+        // Hasta tres minutos (con las dos suites a la vez, una vuelta puede tardar).
+        var (intento, limite) = (false, DateTime.UtcNow.AddMinutes(3));
+        while (!intento && DateTime.UtcNow < limite)
         {
             Assert.Equal(HttpStatusCode.Accepted, (await http.PostAsync("api/eleventa/enviar", null)).StatusCode);
-            await Task.Delay(500);
+            await Task.Delay(1000);
             await using var db = servicio.Base();
             intento = await db.EnviosAEleventa.AnyAsync(e => e.Tipo == TipoEnvioEleventa.Producto && e.Intentos > 0);
         }

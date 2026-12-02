@@ -167,6 +167,12 @@ public static class CatalogoParaEleventa
         // Su borrado ya va: no se vuelve a poner por otro cambio mientras siga desactivado.
         foreach (var d in cambiados.Where(d => !d.Activo))
             MarcarSinBorrar(db, d.Id);
+        // Un especial de eleventa que se renombró aquí (quedó por revisar, con su aviso) y ya tiene otra vez su nombre: el aviso se quita.
+        var especialesDeVuelta = (await db.Departamentos.AsNoTracking().Where(d => d.ModificadoUtc > desde && d.Activo && emparejados.Contains(d.Id))
+            .Select(d => new { d.Id, d.Nombre }).ToListAsync(ct)).Where(d => EsEspecial(d.Nombre)).ToList();
+        if (especialesDeVuelta.Count > 0 && await IdentidadDeLaInstalacion.SucursalAsync(db, ct) is { } sucursal)
+            foreach (var d in especialesDeVuelta)
+                await new RegistroAvisos(db).QuitarAsync(sucursal, ModulosDeAvisos.Eleventa.Clave, $"{ClaveDelDepartamento}{d.Id}", ct: ct);
         return (entraron, ultimo);
     }
 
@@ -255,8 +261,10 @@ public static class CatalogoParaEleventa
     {
         var productos = await db.Productos.AsNoTracking().Where(p => p.Tipo == TipoProducto.Mercancia).ToDictionaryAsync(p => p.Id, ct);
         var variantes = await db.Variantes.AsNoTracking().Where(v => v.JuntadaEnId == null && productos.Keys.Contains(v.ProductoId)).ToListAsync(ct);
-        var codigos = (await db.CodigosBarras.AsNoTracking().Where(c => c.Presentacion!.EsBase).Select(c => new { c.Presentacion!.VarianteId, c.Codigo }).ToListAsync(ct))
-            .ToLookup(c => c.VarianteId, c => c.Codigo);
+        // Como el puente (ArmarAsync): los de fábrica primero, que es el que lleva un alta.
+        var codigos = (await db.CodigosBarras.AsNoTracking().Where(c => c.Presentacion!.EsBase).Select(c => new { c.Presentacion!.VarianteId, c.Codigo, c.Origen })
+                .ToListAsync(ct))
+            .OrderBy(c => c.Origen != OrigenCodigo.Fabrica).ThenBy(c => c.Codigo, StringComparer.Ordinal).ToLookup(c => c.VarianteId, c => c.Codigo);
         var menudeos = (await db.Precios.AsNoTracking().Where(p => p.SucursalId == null && p.PresentacionId == null).ToListAsync(ct))
             .Where(p => p.CantidadMinima == Una).GroupBy(p => p.VarianteId).ToDictionary(g => g.Key, g => g.First().PrecioCentavos);
         var mapeos = await db.MapeosImportacion.AsNoTracking().Where(m => m.Origen == Origen && (m.Entidad == nameof(Variante) || m.Entidad == nameof(Departamento)))
@@ -297,6 +305,13 @@ public static class CatalogoParaEleventa
                 .Select(m => m.IdNuevo).ToListAsync(ct)).ToHashSet();
             foreach (var d in departamentos.Values.Where(d => !d.Activo && !sinBorrar.Contains(d.Id) && !EsEspecial(d.Nombre) && deptoDe.GetValueOrDefault(d.Id) is not null))
             {
+                // Como el puente: un especial de allá (renombrado aquí) no se borra, queda por revisar.
+                if (activosAlla.First(a => a.Id == deptoDe[d.Id]!.Value) is var suyoAlla && EsEspecial(suyoAlla.Nombre))
+                {
+                    r.PorRevisar++;
+                    Ejemplo($"Por revisar: «{suyoAlla.Nombre.Trim()}» es un departamento especial de eleventa y no se borra");
+                    continue;
+                }
                 r.DepartamentosBorrados++;
                 Ejemplo($"Departamento borrado: {d.Nombre}");
             }
@@ -307,8 +322,15 @@ public static class CatalogoParaEleventa
             if (deptoDe.GetValueOrDefault(d.Id) is not { } suyo)
                 continue;
             var alla = activosAlla.First(a => a.Id == suyo);
-            if (EsEspecial(alla.Nombre) || string.Equals(alla.Nombre.Trim(), Departamento.NombreLimpio(d.Nombre), StringComparison.Ordinal))
+            if (string.Equals(alla.Nombre.Trim(), Departamento.NombreLimpio(d.Nombre), StringComparison.Ordinal))
                 continue;
+            // Como el puente: un especial de allá que aquí se renombró no se renombra allá, queda por revisar.
+            if (EsEspecial(alla.Nombre))
+            {
+                r.PorRevisar++;
+                Ejemplo($"Por revisar: «{alla.Nombre.Trim()}» es un departamento especial de eleventa y no se renombra a «{d.Nombre}»");
+                continue;
+            }
             if (Departamento.NombreLimpio(d.Nombre).Length > EnvioEleventa.LargoDelDepartamento)
             {
                 r.PorRevisar++;
@@ -341,7 +363,7 @@ public static class CatalogoParaEleventa
             }
             var depto = DeptoAlla(producto.DepartamentoId);
             // Como el puente: lo de aquí sin departamento necesita el «- Sin Departamento -» activo de allá, y sin él no se escribe.
-            if (!sinAlla && departamentos.TryGetValue(producto.DepartamentoId, out var suyoAqui) && ReglasEleventa.EsSinDepartamento(suyoAqui.Nombre))
+            if (depto is null && !sinAlla && departamentos.TryGetValue(producto.DepartamentoId, out var suyoAqui) && ReglasEleventa.EsSinDepartamento(suyoAqui.Nombre))
             {
                 r.PorRevisar++;
                 Ejemplo($"Por revisar: {nombre} (sin «- Sin Departamento -» activo en eleventa)");
@@ -669,6 +691,9 @@ public static class CatalogoParaEleventa
         var nombre = await db.Departamentos.AsNoTracking().Where(d => d.Id == departamentoId).Select(d => d.Nombre).FirstOrDefaultAsync(ct);
         if (nombre is null || Departamento.NombreLimpio(nombre).Length > EnvioEleventa.LargoDelDepartamento)
             return false;
+        // Un especial de eleventa con su nombre de vuelta aquí: no se le escribe nada, y allá sigue como estaba.
+        if (EsEspecial(nombre))
+            return true;
         var ultimo = await db.EnviosAEleventa.AsNoTracking().Where(e => e.Tipo == TipoEnvioEleventa.Departamento && e.DepartamentoId == departamentoId)
             .OrderByDescending(e => e.CreadoUtc).Select(e => (EstadoEnvioEleventa?)e.Estado).FirstOrDefaultAsync(ct);
         return ultimo != EstadoEnvioEleventa.PorRevisar;

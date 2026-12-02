@@ -64,4 +64,30 @@ public sealed class RechazosDelCatalogoTests
         await using var conexion = new FbConnection(servidor.Cadena());
         await conexion.OpenAsync();
     }
+
+    [FactConFirebird]
+    public async Task La_base_en_mantenimiento_no_es_un_rechazo()
+    {
+        await using var e = await EleventaDePrueba.CrearAsync();
+        var cadena = new FbConnectionStringBuilder(e.Servidor.Cadena());
+        await e.Conexion.CloseAsync();
+        FbConnection.ClearAllPools();
+        var servicios = new FirebirdSql.Data.Services.FbConfiguration(new FbConnectionStringBuilder
+        {
+            DataSource = cadena.DataSource, Port = cadena.Port, Database = cadena.Database, UserID = cadena.UserID, Password = cadena.Password,
+        }.ToString());
+        // Apagada del todo (ni SYSDBA entra), como al darle mantenimiento con gfix.
+        servicios.DatabaseShutdown2(FirebirdSql.Data.Services.FbShutdownOnlineMode.Full, FirebirdSql.Data.Services.FbShutdownType.ForceShutdown, 0);
+        try
+        {
+            var apagada = await Assert.ThrowsAsync<FbException>(() => AbrirAsync(e.Servidor));
+            // No es de configuración (usuario, clave o ruta): es la regla de la base no disponible la que la deja fuera.
+            Assert.False(LectorEleventa.EsDeConfiguracion(apagada));
+            Assert.False(EnvioVentasEleventa.EsRechazoDelCatalogo(apagada));
+        }
+        finally
+        {
+            servicios.DatabaseOnline2(FirebirdSql.Data.Services.FbShutdownOnlineMode.Normal);
+        }
+    }
 }

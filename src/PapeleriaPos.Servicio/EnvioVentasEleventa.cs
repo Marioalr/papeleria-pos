@@ -229,6 +229,12 @@ public sealed class EnvioVentasEleventa(
     /// El candado, si se libera pronto; vacío si no. Para revisar en vivo un ticket antes de devolverlo: la cajera tiene al
     /// cliente enfrente, y si la bandeja o la lectura van, se deja pasar.
     /// </summary>
+    /// <summary>
+    /// Cuánto espera a la bandeja lo que pide la pantalla (dejar algo por revisar, apagar «el POS manda»): menos que lo que ella espera la
+    /// respuesta (15 s), para que vea «la bandeja está mandando» y no un corte de red con el cambio hecho después.
+    /// </summary>
+    public static readonly TimeSpan EsperaDesdeLaPantalla = TimeSpan.FromSeconds(8);
+
     public async Task<IDisposable?> IntentarCandadoAsync(TimeSpan espera, CancellationToken ct = default) =>
         await _uno.WaitAsync(espera, ct) ? new Soltar(_uno) : null;
 
@@ -272,7 +278,8 @@ public sealed class EnvioVentasEleventa(
         if (await db.EnviosAEleventa.FindAsync(id) is not { Estado: EstadoEnvioEleventa.Pendiente } envio)
             return false;
         var control = await ConPermisoAsync(db, envio, s);
-        using var candado = await IntentarCandadoAsync(opciones.EsperaMaxima * 2) ?? throw new InvalidOperationException(BandejaMandando);
+        // Lo que pide la pantalla espera poco: ella deja de esperar a los 15 s (RedCaja.TopeInteractivo), y después ya no sabría qué pasó.
+        using var candado = await IntentarCandadoAsync(EsperaDesdeLaPantalla) ?? throw new InvalidOperationException(BandejaMandando);
         await db.Entry(envio).ReloadAsync();
         if (envio.Estado != EstadoEnvioEleventa.Pendiente)
             return false;
@@ -765,7 +772,7 @@ public sealed class EnvioVentasEleventa(
                 await CatalogoParaEleventa.EncolarAsync(db, reloj.GetUtcNow().UtcDateTime, ct);
             await AvisoSinLaOpcionAsync(db, manda && !CatalogoPermitido, ct);
             return true;
-        }, ct);
+        }, ct, delCatalogo: true);
         List<EnPendiente> pendientes;
         using (var alcance = alcances.CreateScope())
         {
@@ -856,7 +863,13 @@ public sealed class EnvioVentasEleventa(
     /// de un turno. Lo mismo que cuenta para dar algo por atorado.
     /// </summary>
     internal static bool EsRechazoDelCatalogo(Exception ex, bool buscando = false) =>
-        !EsDeRed(ex) && !EsChoqueDeCandados(ex) && !buscando && !CorteEnElPiloto.EsEspera(ex.Message) && !LectorEleventa.EsDeConfiguracion(ex);
+        !EsDeRed(ex) && !EsChoqueDeCandados(ex) && !buscando && !CorteEnElPiloto.EsEspera(ex.Message) && !LectorEleventa.EsDeConfiguracion(ex)
+        && !BaseNoDisponible(ex);
+
+    /// <summary>La base de eleventa en mantenimiento (apagada con gfix, o no disponible): no es que rechace lo que se le manda.</summary>
+    private static bool BaseNoDisponible(Exception ex) =>
+        ex is FbException f && f.Errors.Any(e => e.Number is 335544528 /* shutdown */ or 335544506 /* shutinprog */ or 335544375 /* unavailable */)
+        || ex.InnerException is { } interna && BaseNoDisponible(interna);
 
     /// <summary>Hasta cuándo el cobro no espera a eleventa (después de una falla de red de una venta). Para las pruebas.</summary>
     internal DateTime SinRedHastaUtc => _sinRedHastaUtc;
@@ -1222,8 +1235,9 @@ public sealed class EnvioVentasEleventa(
                     await conexion.OpenAsync(escritura);
                     if (Volatile.Read(ref perdido) == 1)
                         return null;
-                    escrito = (await EnvioEleventa.PonerDepartamentoAsync(conexion, caja, departamento, cuandoLocal, escritura)).Count > 0;
-                    envio.IdEleventa = departamento.Id;
+                    // El de allá sobre el que se actuó (el emparejado activo más bajo), no siempre el más bajo de los emparejados.
+                    escrito = (await EnvioEleventa.PonerDepartamentoAsync(conexion, caja, departamento, cuandoLocal, escritura,
+                        id => envio.IdEleventa = id)).Count > 0;
                     return null;
                 };
                 break;

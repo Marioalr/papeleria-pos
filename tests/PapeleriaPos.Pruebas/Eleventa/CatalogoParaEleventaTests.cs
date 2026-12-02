@@ -644,4 +644,38 @@ public class CatalogoParaEleventaTests
         Assert.Equal(9, CatalogoParaEleventa.EmparejadoActivo([9, 6], id => id == 9));
         Assert.Null(CatalogoParaEleventa.EmparejadoActivo([9, 6], _ => false));
     }
+
+    [Fact]
+    public async Task El_aviso_de_un_especial_renombrado_se_quita_al_regresarle_su_nombre()
+    {
+        var (b, c) = await TiendaAsync();
+        await using var _ = b;
+        await using var db = b.Contexto();
+        var comunes = new Departamento { Nombre = "Productos Comunes" };
+        db.Departamentos.Add(comunes);
+        db.MapeosImportacion.Add(new MapeoImportacion { Origen = "eleventa", Entidad = nameof(Departamento), IdOrigen = "9", IdNuevo = comunes.Id });
+        await db.SaveChangesAsync();
+        await CatalogoParaEleventa.EncolarAsync(db, b.Reloj.GetUtcNow().UtcDateTime);
+
+        // Se renombró aquí: el puente no lo renombra allá, queda por revisar y avisa.
+        b.Reloj.Ahora = b.Reloj.Ahora.AddMinutes(1);
+        comunes.Nombre = "Varios";
+        await db.SaveChangesAsync();
+        b.Reloj.Ahora = b.Reloj.Ahora.AddMinutes(1);
+        await CatalogoParaEleventa.EncolarAsync(db, b.Reloj.GetUtcNow().UtcDateTime);
+        var envio = await db.EnviosAEleventa.SingleAsync(e => e.DepartamentoId == comunes.Id);
+        (envio.Estado, envio.Error) = (EstadoEnvioEleventa.PorRevisar, "«Productos Comunes» es un departamento especial de eleventa");
+        await CatalogoParaEleventa.AlQuedarDepartamentoAsync(db, envio);
+        await db.SaveChangesAsync();
+        Assert.True(await db.Avisos.AnyAsync(a => a.RetiradoUtc == null));
+
+        // Se le regresa su nombre: no entra a la bandeja y el aviso se quita.
+        b.Reloj.Ahora = b.Reloj.Ahora.AddMinutes(1);
+        comunes.Nombre = "Productos Comunes";
+        await db.SaveChangesAsync();
+        b.Reloj.Ahora = b.Reloj.Ahora.AddMinutes(1);
+        await CatalogoParaEleventa.EncolarAsync(db, b.Reloj.GetUtcNow().UtcDateTime);
+        Assert.False(await db.EnviosAEleventa.AnyAsync(e => e.DepartamentoId == comunes.Id && e.Estado == EstadoEnvioEleventa.Pendiente));
+        Assert.False(await db.Avisos.AnyAsync(a => a.RetiradoUtc == null));
+    }
 }

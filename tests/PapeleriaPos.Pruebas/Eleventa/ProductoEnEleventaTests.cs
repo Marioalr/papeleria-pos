@@ -373,4 +373,17 @@ public class ProductoEnEleventaTests
         Assert.True(leido.Departamentos.Single(d => d.Id == 12).Activo);
         Assert.Equal((12, false), (r.Departamento, r.DepartamentoCreado));
     }
+
+    [FactConFirebird]
+    public async Task Dice_en_cual_departamento_de_alla_actuo()
+    {
+        await using var e = await TiendaAsync();
+        int? enCual = null;
+
+        // El 7 (Arte) se borró allá: se renombra el 6, y eso es lo que se guarda en la bandeja.
+        await EnvioEleventa.PonerDepartamentoAsync(e.Conexion, Caja, new DepartamentoParaEleventa(7, "Útiles", Emparejados: [7, 6]), Cuando, enCual: id => enCual = id);
+
+        Assert.Equal(6, enCual);
+        Assert.Equal("Útiles", ((string)(await e.ValorAsync("SELECT NOMBRE FROM DEPARTAMENTOS WHERE ID = 6"))!).Trim());
+    }
 }

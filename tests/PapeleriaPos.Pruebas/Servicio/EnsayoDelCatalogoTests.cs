@@ -1,3 +1,5 @@
+using PapeleriaPos.Nucleo.Ventas;
+using Microsoft.EntityFrameworkCore;
 using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Http.Json;
@@ -122,5 +124,74 @@ public sealed class EnsayoDelCatalogoTests
         while (Volatile.Read(ref lecturas) < 2 && DateTime.UtcNow < hasta)
             await Task.Delay(20);
         Assert.Equal(2, Volatile.Read(ref lecturas));
+    }
+
+    private static async Task<string> RechazoAsync(HttpResponseMessage r)
+    {
+        Assert.Equal(HttpStatusCode.BadRequest, r.StatusCode);
+        return (await r.Content.ReadFromJsonAsync<ErrorDto>())!.Mensaje;
+    }
+
+    [Fact]
+    public async Task Sin_un_ensayo_de_los_ultimos_quince_minutos_no_se_prende_y_lo_dice()
+    {
+        var reloj = new RelojDePrueba(DateTime.UtcNow);
+        await using var servicio = await ServicioDePrueba.CrearAsync(s => s.AddSingleton(new RequisitosDelCatalogo([]))
+            .AddSingleton(new EnsayoEnVivo(reloj) { Leer = (_, _) => Task.FromResult(new DatosEleventa()) }), Piloto);
+        var http = servicio.Fabrica.CreateClient();
+        var caja = (await http.GetFromJsonAsync<List<CajaDto>>("api/cajas"))!.Single();
+        var dueno = await Leer<SesionDto>(await http.PostAsJsonAsync("api/sesion", new SolicitudEntrada("dueno", "3333")));
+        var ruta = $"api/cajas/{caja.Id}/configuracion/catalogo";
+        Task<HttpResponseMessage> PrenderAsync() => http.PutAsJsonAsync(ruta, new SolicitudQuienMandaEnElCatalogo(dueno.UsuarioId, true));
+
+        // Sin ensayo, y con uno que ya venció (o de antes de reiniciar el servicio): el mismo mensaje, que no dice que no se pudo leer eleventa.
+        var sinEnsayo = await RechazoAsync(await PrenderAsync());
+        Assert.Contains("últimos 15 minutos", sinEnsayo);
+        Assert.DoesNotContain("no se pudo leer", sinEnsayo);
+        Assert.Null((await Leer<EnsayoDelCatalogoDto>(await http.GetAsync($"{ruta}/ensayo?usuarioId={dueno.UsuarioId}"))).Error);
+        reloj.Avanzar(TimeSpan.FromMinutes(16));
+        Assert.Equal(sinEnsayo, await RechazoAsync(await PrenderAsync()));
+
+        // Con uno reciente, sí.
+        Assert.Null((await Leer<EnsayoDelCatalogoDto>(await http.GetAsync($"{ruta}/ensayo?usuarioId={dueno.UsuarioId}"))).Error);
+        Assert.True((await Leer<QuienMandaEnElCatalogoDto>(await PrenderAsync())).ElPosManda);
+    }
+
+    [Fact]
+    public async Task Apagar_con_la_bandeja_mandando_lo_dice_pronto_y_no_pregunta_otra_vez_si_se_pierde_menos()
+    {
+        await using var servicio = await ServicioDePrueba.CrearAsync(s => s.AddSingleton(new RequisitosDelCatalogo([]))
+            .AddSingleton(new EnsayoEnVivo(TimeProvider.System) { Leer = (_, _) => Task.FromResult(new DatosEleventa()) }), Piloto);
+        var http = servicio.Fabrica.CreateClient();
+        var caja = (await http.GetFromJsonAsync<List<CajaDto>>("api/cajas"))!.Single();
+        var dueno = await Leer<SesionDto>(await http.PostAsJsonAsync("api/sesion", new SolicitudEntrada("dueno", "3333")));
+        var ruta = $"api/cajas/{caja.Id}/configuracion/catalogo";
+        await Leer<EnsayoDelCatalogoDto>(await http.GetAsync($"{ruta}/ensayo?usuarioId={dueno.UsuarioId}"));
+        Assert.True((await Leer<QuienMandaEnElCatalogoDto>(await http.PutAsJsonAsync(ruta, new SolicitudQuienMandaEnElCatalogo(dueno.UsuarioId, true)))).ElPosManda);
+        await using (var db = servicio.Base())
+        {
+            db.EnviosAEleventa.Add(new EnvioAEleventa { Tipo = TipoEnvioEleventa.Producto, VarianteId = await db.Variantes.Select(v => v.Id).FirstAsync(), CreadoUtc = DateTime.UtcNow });
+            await db.SaveChangesAsync();
+        }
+        var como = (await http.GetFromJsonAsync<QuienMandaEnElCatalogoDto>(ruta))!;
+        Assert.Equal(1, como.PorMandar + como.ProductosNuevos);
+
+        // La bandeja está mandando (tiene su candado): se dice pronto, antes de que la pantalla deje de esperar, y no se apaga.
+        var envios = servicio.Fabrica.Services.GetRequiredService<EnvioVentasEleventa>();
+        using (var candado = await envios.IntentarCandadoAsync(TimeSpan.FromMinutes(1)))
+        {
+            Assert.NotNull(candado);
+            var reloj = System.Diagnostics.Stopwatch.StartNew();
+            var rechazo = await RechazoAsync(await http.PutAsJsonAsync(ruta, new SolicitudQuienMandaEnElCatalogo(dueno.UsuarioId, false, true, como.PorMandar,
+                como.ProductosNuevos)));
+            Assert.Equal(EnvioVentasEleventa.BandejaMandando, rechazo);
+            Assert.True(reloj.Elapsed < TimeSpan.FromSeconds(15), $"Tardó {reloj.Elapsed}.");
+            Assert.True((await http.GetFromJsonAsync<QuienMandaEnElCatalogoDto>(ruta))!.ElPosManda);
+        }
+
+        // Confirmado con más de lo que hay ahora (algo ya llegó a eleventa): se apaga sin preguntar otra vez.
+        var apagado = await Leer<QuienMandaEnElCatalogoDto>(await http.PutAsJsonAsync(ruta, new SolicitudQuienMandaEnElCatalogo(dueno.UsuarioId, false, true,
+            como.PorMandar + 3, como.ProductosNuevos + 2)));
+        Assert.False(apagado.ElPosManda);
     }
 }
