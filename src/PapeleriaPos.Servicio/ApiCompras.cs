@@ -26,7 +26,7 @@ public static class ApiCompras
 
         // En el piloto con eleventa no se abre, no se cuenta lo recibido ni se cierra una compra: el inventario se lleva en
         // eleventa (TrastiendaEnElPiloto). Lo demás (la nota, los nuevos, cancelar) sigue igual con lo que quedó abierto.
-        api.MapPost("/compras", (SolicitudAbrirCompra s, PosDbContext db, OpcionesEleventa eleventa) => new RegistroCompras(db, eleventa.Activo).AbrirAsync(s));
+        api.MapPost("/compras", (SolicitudAbrirCompra s, PosDbContext db, OpcionesEleventa eleventa) => new RegistroCompras(db, eleventa.Activo, eleventa.Escribir).AbrirAsync(s));
 
         // Quien cuenta no recibe la nota ni los costos: solo quien los captura, con el conteo ya cerrado.
         api.MapGet("/compras/{compraId:guid}", async (Guid compraId, Guid usuarioId, PosDbContext db) =>
@@ -35,7 +35,7 @@ public static class ApiCompras
                 : Results.NotFound(new ErrorDto("La compra ya no existe.")));
 
         api.MapPost("/compras/{compraId:guid}/conteo", (Guid compraId, SolicitudConteo s, PosDbContext db, OpcionesEleventa eleventa) =>
-            new RegistroCompras(db, eleventa.Activo).ContarAsync(compraId, s));
+            new RegistroCompras(db, eleventa.Activo, eleventa.Escribir).ContarAsync(compraId, s));
 
         api.MapPost("/compras/{compraId:guid}/terminar-conteo", (Guid compraId, SolicitudCompra s, PosDbContext db) =>
             new RegistroCompras(db).TerminarConteoAsync(compraId, s.UsuarioId));
@@ -50,7 +50,7 @@ public static class ApiCompras
         // ── Todo el pedido desde el documento: lo que no está en el catálogo ──
 
         api.MapPost("/compras/{compraId:guid}/conteo/desconocido", (Guid compraId, SolicitudConteoDesconocido s, PosDbContext db, OpcionesEleventa eleventa) =>
-            new RegistroCompras(db, eleventa.Activo).ContarDesconocidoAsync(compraId, s));
+            new RegistroCompras(db, eleventa.Activo, eleventa.Escribir).ContarDesconocidoAsync(compraId, s));
 
         api.MapPost("/compras/{compraId:guid}/renglones/{renglonId:guid}/corregir", (Guid compraId, Guid renglonId, SolicitudCorregirRenglon s, PosDbContext db) =>
             new RegistroCompras(db).CorregirRenglonAsync(compraId, renglonId, s));
@@ -71,7 +71,7 @@ public static class ApiCompras
             new RegistroCompras(db).QuitarRenglonAsync(compraId, renglonId, s.UsuarioId));
 
         api.MapPost("/compras/{compraId:guid}/cerrar", (Guid compraId, SolicitudCompra s, PosDbContext db, OpcionesEleventa eleventa) =>
-            new RegistroCompras(db, eleventa.Activo).CerrarAsync(compraId, s.UsuarioId));
+            new RegistroCompras(db, eleventa.Activo, eleventa.Escribir).CerrarAsync(compraId, s.UsuarioId));
 
         api.MapPost("/compras/{compraId:guid}/cancelar", (Guid compraId, SolicitudCancelarCompra s, PosDbContext db) =>
             new RegistroCompras(db).CancelarAsync(compraId, s));
@@ -80,7 +80,7 @@ public static class ApiCompras
         // piloto con eleventa, el de un producto de eleventa se cambia allá.
         api.MapPost("/catalogo/precio-menudeo", async (SolicitudPrecioMenudeo s, PosDbContext db, OpcionesEleventa eleventa) =>
         {
-            await new RegistroCatalogo(db, eleventa.Activo, await eleventa.CatalogoEnEleventaAsync(db, s.SucursalId)).CambiarMenudeoAsync(s);
+            await new RegistroCatalogo(db, eleventa.Activo, await eleventa.CatalogoEnEleventaAsync(db, s.SucursalId), eleventa.Escribir).CambiarMenudeoAsync(s);
             return Results.NoContent();
         });
 
@@ -139,7 +139,7 @@ public static class ApiCompras
             new RegistroAgregarInventario(db).ProductoAsync(sucursalId, varianteId, usuarioId));
 
         api.MapPost("/inventario/agregar", (SolicitudAgregarInventario s, PosDbContext db, OpcionesEleventa eleventa) =>
-            new RegistroAgregarInventario(db, eleventa.Activo).AgregarAsync(s));
+            new RegistroAgregarInventario(db, eleventa.Activo, eleventa.Escribir).AgregarAsync(s));
 
         api.MapGet("/sucursales/{sucursalId:guid}/inventario/agregado-hoy", (Guid sucursalId, Guid usuarioId, PosDbContext db) =>
             new RegistroAgregarInventario(db).HoyAsync(sucursalId, usuarioId));

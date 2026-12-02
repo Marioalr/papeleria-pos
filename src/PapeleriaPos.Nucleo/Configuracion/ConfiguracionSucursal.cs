@@ -107,6 +107,14 @@ public class ConfiguracionSucursal : IVersionado
     public bool ElPosMandaEnElCatalogo { get; set; }
 
     /// <summary>
+    /// «Recibir mercancía en el POS» (dueño, 2026-11-30; docs/propuestas/recibir-mercancia-con-eleventa.md, R2): solo en el piloto con eleventa,
+    /// con su lectura prendida. Prendido, y con el puente escribiendo, las tres formas de recibir (agregar inventario, a ciegas y con factura) se
+    /// abren aquí, la existencia sube al recibir y la bandeja le escribe a eleventa lo mismo que su F4. Apagado (como llega), recibir sigue
+    /// cerrado con la lectura prendida (el candado del inventario). Los ajustes, las mermas y los conteos siguen cerrados.
+    /// </summary>
+    public bool RecibirEnElPos { get; set; }
+
+    /// <summary>
     /// «Rastreo de copias» (docs/propuestas/cuenta-de-copias.md, paso 1; el dueño, 2026-12-01): la bitácora de lo que contaron las impresoras
     /// contra lo que se cobró, en Reportes › Impresiones por período y en el corte. Apagado al llegar: cada sucursal lo enciende (se empieza
     /// por la matriz; una sucursal que solo lee y cobra en eleventa no tiene con qué comparar hasta que el POS cobre ahí, docs/impresion.md).

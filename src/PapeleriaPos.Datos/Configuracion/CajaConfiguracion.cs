@@ -128,6 +128,11 @@ internal sealed class EnvioAEleventaConfiguracion : IEntityTypeConfiguration<Env
         b.HasIndex(e => e.VarianteId);
         b.HasOne<Departamento>().WithMany().HasForeignKey(e => e.DepartamentoId);
         b.HasIndex(e => e.DepartamentoId);
+        // Una compra o una entrada de «Agregar inventario» va a eleventa una sola vez.
+        b.HasOne<PapeleriaPos.Nucleo.Inventario.Compra>().WithMany().HasForeignKey(e => e.CompraId);
+        b.HasIndex(e => e.CompraId).IsUnique();
+        b.HasOne<PapeleriaPos.Nucleo.Inventario.EntradaInventario>().WithMany().HasForeignKey(e => e.EntradaInventarioId);
+        b.HasIndex(e => e.EntradaInventarioId).IsUnique();
         // La bandeja se recorre por estado y en orden; una devolución busca el ticket por el folio de eleventa.
         b.HasIndex(e => new { e.Estado, e.CreadoUtc });
         b.HasIndex(e => e.FolioEleventa);
@@ -484,5 +489,21 @@ internal sealed class InstalacionConfiguracion : IEntityTypeConfiguration<EstaIn
         b.HasKey(i => i.Id);
         b.Property(i => i.Id).ValueGeneratedNever();
         b.HasOne<Sucursal>().WithMany().HasForeignKey(i => i.SucursalId);
+    }
+}
+
+internal sealed class RecepcionEleventaRenglonConfiguracion : IEntityTypeConfiguration<RecepcionEleventaRenglon>
+{
+    public void Configure(EntityTypeBuilder<RecepcionEleventaRenglon> b)
+    {
+        b.ToTable("RecepcionesEnEleventa");
+        b.HasOne<EnvioAEleventa>().WithMany().HasForeignKey(r => r.EnvioId);
+        b.HasIndex(r => r.EnvioId);
+        b.HasOne<Variante>().WithMany().HasForeignKey(r => r.VarianteId);
+        b.HasIndex(r => r.VarianteId);
+        // Dos recepciones del POS con el mismo producto nunca llevan la misma marca: si la llevaran, eleventa no sabría cuál es cuál.
+        b.HasIndex(r => new { r.MarcaUtc, r.ProductoEleventa }).IsUnique();
+        // El kardex del conteo y la huella buscan los recibos que escribió el POS.
+        b.HasIndex(r => r.ReciboEleventa);
     }
 }

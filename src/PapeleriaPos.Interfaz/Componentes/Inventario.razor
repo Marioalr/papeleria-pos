@@ -101,7 +101,12 @@ else
         <p>Solo las tareas que tienes. Las demás no aparecen.</p>
         @if (_piloto is { } piloto)
         {
-            <div class="vn-alerta info"><Ico Nombre="info" /><div><span>@piloto</span></div></div>
+            <div class="vn-alerta info"><Ico Nombre="info" /><div><span>@piloto</span>
+                @if (_seRecibeAqui)
+                {
+                    <span> Recibir mercancía sí se hace aquí, y va a eleventa: lo que recibas aquí no lo captures en eleventa.</span>
+                }
+            </div></div>
         }
         <div class="vn-tareas" data-rejilla>
             @* Las tarjetas, cuando se sabe si es el piloto (un instante): así no se ofrece lo que en el piloto no va. *@
@@ -181,6 +186,9 @@ else
     /// <summary>En el piloto con eleventa: por qué no están las que mueven existencias. Vacío fuera del piloto.</summary>
     private string? _piloto;
 
+    /// <summary>En el piloto, «Recibir mercancía en el POS» prendido: recibir sí se hace aquí (y va a eleventa).</summary>
+    private bool _seRecibeAqui;
+
     /// <summary>Ya se sabe si es el piloto (sin tareas que muevan existencias, desde el principio).</summary>
     private bool _pilotoSabido;
 
@@ -189,7 +197,8 @@ else
 
     /// <summary>Las de quien entró; en el piloto, sin las que mueven existencias.</summary>
     private IEnumerable<PaginasDeAtras.Tarea> Ofrecidas =>
-        PaginasDeAtras.TareasDe(Acceso).Where(t => _piloto is null || !PaginasDeAtras.MuevenExistencias.Contains(t.Id));
+        PaginasDeAtras.TareasDe(Acceso).Where(t => _piloto is null || !PaginasDeAtras.MuevenExistencias.Contains(t.Id)
+            || _seRecibeAqui && PaginasDeAtras.Reciben.Contains(t.Id));
 
     protected override async Task OnInitializedAsync()
     {
@@ -214,7 +223,8 @@ else
             return;
         try
         {
-            _piloto = (await Cliente.TrastiendaEnElPilotoAsync()).Inventario;
+            var piloto = await Cliente.TrastiendaEnElPilotoAsync();
+            (_piloto, _seRecibeAqui) = (piloto.Inventario, piloto.SeRecibeAqui);
         }
         catch (ErrorCaja)
         {

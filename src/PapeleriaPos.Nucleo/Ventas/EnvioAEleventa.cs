@@ -71,6 +71,25 @@ public enum TipoEnvioEleventa
     /// desactivó (<see cref="EnvioAEleventa.DepartamentoId"/>). Crear uno que falta allá va con el primer producto que lo necesita.
     /// </summary>
     Departamento,
+
+    /// <summary>
+    /// Lo que se recibió en el POS con «Recibir mercancía en el POS» prendido (docs/propuestas/recibir-mercancia-con-eleventa.md, R2): una
+    /// compra cerrada, una factura recibida o una entrada de «Agregar inventario» (<see cref="EnvioAEleventa.CompraId"/> o
+    /// <see cref="EnvioAEleventa.EntradaInventarioId"/>). Va a eleventa como su F4: un recibo por producto, todos o ninguno. Lo que lleva
+    /// está en <see cref="RecepcionEleventaRenglon"/>. No lleva turno ni depende de nada más de la bandeja.
+    /// </summary>
+    Recepcion,
+}
+
+/// <summary>Lo que se sabe de cada tipo de envío sin abrirlo.</summary>
+public static class TiposDeEnvioEleventa
+{
+    /// <summary>
+    /// Lo que no lleva turno ni ticket en eleventa (un ajuste, el catálogo, una recepción): no espera detrás de lo que detiene a su caja ni
+    /// la detiene, no abre el turno del puente, no hace esperar al corte para cerrarlo y va a nombre del cajero de la configuración.
+    /// </summary>
+    public static bool SinTurno(this TipoEnvioEleventa tipo) =>
+        tipo is TipoEnvioEleventa.AjusteDeConteo or TipoEnvioEleventa.Producto or TipoEnvioEleventa.Departamento or TipoEnvioEleventa.Recepcion;
 }
 
 /// <summary>
@@ -107,6 +126,12 @@ public class EnvioAEleventa
 
     /// <summary>El departamento que se pone al día en eleventa (<see cref="TipoEnvioEleventa.Departamento"/>).</summary>
     public Guid? DepartamentoId { get; set; }
+
+    /// <summary>La compra (cerrada a ciegas o recibida con su factura) que va a eleventa como recepción (<see cref="TipoEnvioEleventa.Recepcion"/>).</summary>
+    public Guid? CompraId { get; set; }
+
+    /// <summary>La entrada de «Agregar inventario» (o de «¿Cuántas hay?» al dar de alta) que va a eleventa como recepción.</summary>
+    public Guid? EntradaInventarioId { get; set; }
 
     /// <summary>
     /// A nombre de quién va en eleventa (2026-10-25): el <c>USUARIOS.ID</c> de eleventa de quien lo hizo aquí
@@ -152,7 +177,8 @@ public class EnvioAEleventa
     /// <summary>
     /// Lo que quedó en eleventa: <c>DEVOLUCIONES.ID</c> de una cancelación o devolución (también la de un ticket de
     /// eleventa), <c>CORTE_MOVIMIENTOS.ID</c> de una entrada o salida, <c>TURNOS.ID</c> de un cierre,
-    /// <c>INVENTARIO_AJUSTES.ID</c> del ajuste de un conteo, <c>PRODUCTOS.ID</c> de un producto, <c>DEPARTAMENTOS.ID</c> de un departamento.
+    /// <c>INVENTARIO_AJUSTES.ID</c> del ajuste de un conteo, <c>PRODUCTOS.ID</c> de un producto, <c>DEPARTAMENTOS.ID</c> de un departamento. Una
+    /// recepción lleva un recibo por producto: van en <see cref="RecepcionEleventaRenglon.ReciboEleventa"/>.
     /// </summary>
     public int? IdEleventa { get; set; }
 }

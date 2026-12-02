@@ -26,8 +26,9 @@ namespace PapeleriaPos.Datos;
 /// cantidades (pieza, pieza a granel, metro y litro); la lectura la sigue una vez cuando eleventa pasa un producto de por
 /// pieza a granel, nunca al revés.</item>
 /// <item>Lo que mueve existencias no se hace aquí: ajustes, mermas, abrir un paquete, el conteo del día, el conteo
-/// completo y recibir compras. Ni con lo dado de alta aquí, que tampoco lleva existencia en eleventa: una compra o un
-/// conteo junta los dos, y partirlos los dejaría a medias. Se consulta y se cancela lo que quedó abierto.</item>
+/// completo y recibir compras. Se consulta y se cancela lo que quedó abierto. Recibir se abre con «Recibir mercancía en el
+/// POS» (<see cref="RecibirConEleventa"/>): lo de eleventa va allá como su F4, y lo dado de alta aquí (sin su ID de eleventa)
+/// entra solo aquí, donde ya vive su existencia (la lectura no la toca), así que nada queda a medias.</item>
 /// </list>
 /// Quien no tiene el permiso de algo oye lo del permiso, como siempre: esto es para quien sí lo tiene. Solo sirve para
 /// convivir con eleventa: se quita al dejarlo.
@@ -45,7 +46,7 @@ public static class TrastiendaEnElPiloto
         "Mientras dure el piloto con eleventa, el inventario se lleva en eleventa: las existencias llegan aquí con su lectura.";
 
     /// <summary>Como lo anotan la importación y la lectura (el ID de eleventa de cada producto y de cada promoción).</summary>
-    private const string Eleventa = "eleventa";
+    internal const string Eleventa = "eleventa";
 
     private const string Promocion = "Promocion";
 

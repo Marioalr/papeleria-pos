@@ -20,11 +20,12 @@ namespace PapeleriaPos.Datos;
 /// <item>Con el permiso «Agregar inventario» en «Puede». El costo lo ve y lo cambia quien ve los costos
 /// (<see cref="RegistroCatalogo.VeCostosAsync"/>); los demás agregan al costo de ese momento, y si mandan uno se rechaza.</item>
 /// <item>En el piloto con eleventa (<paramref name="lecturaDeEleventa"/>) no se hace: el inventario se lleva en eleventa
-/// (<see cref="TrastiendaEnElPiloto"/>). El permiso va primero.</item>
+/// (<see cref="TrastiendaEnElPiloto"/>). El permiso va primero. Salvo con «Recibir mercancía en el POS» prendido y el puente escribiendo
+/// (<paramref name="aEleventa"/>): entonces se agrega como fuera del piloto y va a eleventa como su F4 (<see cref="RecibirConEleventa"/>).</item>
 /// <item>No se deshace: lo equivocado se corrige con un ajuste, como en eleventa.</item>
 /// </list>
 /// </summary>
-public sealed class RegistroAgregarInventario(PosDbContext db, bool lecturaDeEleventa = false)
+public sealed class RegistroAgregarInventario(PosDbContext db, bool lecturaDeEleventa = false, bool aEleventa = false)
 {
     /// <summary>Cuántas trae «Lo agregado hoy», como mucho (en la tienda son unas 7 al día).</summary>
     public const int MaximoDelDia = 200;
@@ -87,7 +88,7 @@ public sealed class RegistroAgregarInventario(PosDbContext db, bool lecturaDeEle
     public async Task PuedeAsync(Guid usuarioId, Guid sucursalId, CancellationToken ct = default)
     {
         await ExigirAsync(usuarioId, sucursalId, ct);
-        TrastiendaEnElPiloto.RevisarInventario(lecturaDeEleventa);
+        await RecibirConEleventa.RevisarAsync(db, lecturaDeEleventa, aEleventa, ct);
     }
 
     /// <summary>
@@ -146,6 +147,9 @@ public sealed class RegistroAgregarInventario(PosDbContext db, bool lecturaDeEle
         await inventario.AgregarAsync(Kardex.Entrada(s.SucursalId, variante, TipoMovimiento.AgregarInventario, cantidad, entrada.CostoCentavos, ahora,
             documentoTipo: nameof(EntradaInventario), documentoId: entrada.Id), ct);
         db.EntradasInventario.Add(entrada);
+        // En el piloto, con «Recibir mercancía en el POS» (ya revisado en PuedeAsync): va también a eleventa, como su F4.
+        if (lecturaDeEleventa)
+            await RecibirConEleventa.EncolarAsync(db, null, entrada.Id, [new(variante, cantidad, entrada.CostoCentavos)], ahora, ct);
         var despues = await db.Existencias.FindAsync([s.SucursalId, variante.Id], ct)
             ?? throw new InvalidOperationException("La existencia no quedó guardada.");
         new ServicioControl(db).Registrar(s.SucursalId, s.CajaId, s.UsuarioId, AccionControlada.AgregarInventario,

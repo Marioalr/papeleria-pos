@@ -331,5 +331,14 @@ public static class PaginasDeAtras
         TareaInventario.Paquete, TareaInventario.Compras, TareaInventario.ConteoCompleto,
     };
 
+    /// <summary>
+    /// De lo que mueve existencias, lo que es recibir (agregar inventario, a ciegas y el cierre de la compra): en el piloto se abre con «Recibir
+    /// mercancía en el POS» (recibir-mercancia-con-eleventa.md, R2). «Recibir con factura» siempre se ofrece (en el piloto, sin él, es solo el documento).
+    /// </summary>
+    public static IReadOnlySet<TareaInventario> Reciben { get; } = new HashSet<TareaInventario>
+    {
+        TareaInventario.Recibir, TareaInventario.Agregar, TareaInventario.Compras,
+    };
+
     public static Tarea De(TareaInventario id) => Tareas.Single(t => t.Id == id);
 }

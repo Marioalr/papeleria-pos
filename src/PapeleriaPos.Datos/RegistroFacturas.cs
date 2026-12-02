@@ -24,10 +24,11 @@ namespace PapeleriaPos.Datos;
 /// lo que llegó entra al kardex con el costo de la factura (lo que faltó no entra ni se paga: se reclama), el último costo con el
 /// proveedor, y el aviso de margen bajo; el precio no cambia solo. Lo emparejado a mano se recuerda para la siguiente factura.</item>
 /// <item>En el piloto con eleventa (<paramref name="lecturaDeEleventa"/>) es solo el documento: no mueve existencias aquí, como los
-/// traspasos (<see cref="EnElPiloto"/>).</item>
+/// traspasos (<see cref="EnElPiloto"/>). Salvo con «Recibir mercancía en el POS» prendido y el puente escribiendo (<paramref name="aEleventa"/>):
+/// entonces se recibe como fuera del piloto y lo que llegó va a eleventa como su F4 (<see cref="RecibirConEleventa"/>).</item>
 /// </list>
 /// </summary>
-public sealed class RegistroFacturas(PosDbContext db, bool lecturaDeEleventa = false)
+public sealed class RegistroFacturas(PosDbContext db, bool lecturaDeEleventa = false, bool aEleventa = false)
 {
     /// <summary>Cuántas trae la lista, como mucho.</summary>
     public const int MaximoDeLaLista = 60;
@@ -40,9 +41,11 @@ public sealed class RegistroFacturas(PosDbContext db, bool lecturaDeEleventa = f
 
     private DateTime Ahora => db.Reloj.GetUtcNow().UtcDateTime;
 
-    private string? Piloto => lecturaDeEleventa ? EnElPiloto : null;
+    /// <summary>Lo que dice la pantalla en el piloto, si aquí la factura es solo el documento; vacío si se recibe aquí.</summary>
+    private async Task<string?> PilotoAsync(CancellationToken ct) =>
+        await RecibirConEleventa.SeRecibeAquiAsync(db, lecturaDeEleventa, aEleventa, ct) ? null : EnElPiloto;
 
-    private RegistroCompras Compras => new(db, lecturaDeEleventa);
+    private RegistroCompras Compras => new(db, lecturaDeEleventa, aEleventa);
 
     // ── Consultar ────────────────────────────────────────────────────────────
 
@@ -61,7 +64,7 @@ public sealed class RegistroFacturas(PosDbContext db, bool lecturaDeEleventa = f
             return new FacturaResumenDto(c.Id, c.FolioTexto, proveedores.GetValueOrDefault(c.ProveedorId, "?"), c.Documento, Estado(c), HoraMexico.ALocal(cuando),
                 usuarios.GetValueOrDefault(quien, "?"), c.Renglones.Count, c.Renglones.Count(r => r.Cambio),
                 veCostos ? c.Documentos.FirstOrDefault()?.TotalCentavos ?? c.TotalNotaCentavos : null);
-        }).ToList(), await PuedeModificarAsync(usuarioId, sucursalId, ct), veCostos, Piloto);
+        }).ToList(), await PuedeModificarAsync(usuarioId, sucursalId, ct), veCostos, await PilotoAsync(ct));
     }
 
     public async Task<FacturaDto> VerAsync(Guid id, Guid sucursalId, Guid usuarioId, CancellationToken ct = default)
@@ -222,7 +225,8 @@ public sealed class RegistroFacturas(PosDbContext db, bool lecturaDeEleventa = f
                     compra.ConteoDeLaFactura(presentaciones.ToDictionary(p => p.Key, p => p.Value.Factor));
                     Sincronizar(antes, compra.Conteo);
                     await compras.CerrarAsync(compra, s.UsuarioId,
-                        cambios.Count > 0 ? AccionControlada.ModificarRecepcionConFactura : AccionControlada.RecibirConFactura, !lecturaDeEleventa, s.CajaId, ct);
+                        cambios.Count > 0 ? AccionControlada.ModificarRecepcionConFactura : AccionControlada.RecibirConFactura,
+                        await RecibirConEleventa.SeRecibeAquiAsync(db, lecturaDeEleventa, aEleventa, ct), s.CajaId, ct);
                     if (cambios.Count > 0)
                         control.Registrar(s.SucursalId, s.CajaId, s.UsuarioId, AccionControlada.ModificarRecepcionConFactura,
                             $"Recibió con cambios la factura {factura} (compra {compra.FolioTexto}): {Resumen(cambios, presentaciones)}");
@@ -404,7 +408,7 @@ public sealed class RegistroFacturas(PosDbContext db, bool lecturaDeEleventa = f
         return new FacturaDto(c.Id, c.FolioTexto, proveedor.Id, proveedor.Nombre, documento?.RfcEmisor ?? proveedor.Rfc, c.Documento, documento?.Uuid, Estado(c),
             HoraMexico.ALocal(c.AbiertaUtc), Quien(c.RecibioId)!, c.CerradaUtc is { } cerrada ? HoraMexico.ALocal(cerrada) : null,
             c.Estado == EstadoCompra.Cerrada ? Quien(c.CosteoId) : null, c.MarcadoUtc is { } marcado ? HoraMexico.ALocal(marcado) : null, Quien(c.MarcoId),
-            c.Estado == EstadoCompra.Cerrada && c.MovioExistencias, await PuedeModificarAsync(usuarioId, c.SucursalId, ct), veCostos, Piloto,
+            c.Estado == EstadoCompra.Cerrada && c.MovioExistencias, await PuedeModificarAsync(usuarioId, c.SucursalId, ct), veCostos, await PilotoAsync(ct),
             veCostos ? documento?.TotalCentavos : null, documento?.Avisos?.Split('\n', StringSplitOptions.RemoveEmptyEntries) ?? [], renglones);
     }
 }
