@@ -40,13 +40,13 @@ public sealed class RecibirEnElPosEnPantallaTests
         return (await r.Content.ReadFromJsonAsync<T>())!;
     }
 
-    private static ServiceProvider Servicios(ServicioDePrueba servicio, CajaDto caja, PaginaQueContesta pagina)
+    private static ServiceProvider Servicios(ServicioDePrueba servicio, CajaDto caja, PaginaQueContesta pagina, LlamadasAlPuente? puente = null)
     {
         var conexion = new ConexionCaja { Servicio = new Uri("http://localhost/"), CajaId = caja.Id };
         return new ServiceCollection()
             .AddSingleton(conexion)
             .AddSingleton(new ClienteCaja(servicio.Fabrica.CreateClient(), conexion))
-            .AddSingleton(new ClientePuente(servicio.Fabrica.CreateClient(), conexion))
+            .AddSingleton(new ClientePuente(puente is null ? servicio.Fabrica.CreateClient() : servicio.Fabrica.CreateDefaultClient(new Uri("http://localhost/"), puente), conexion))
             .AddSingleton<IImpresora>(new SinImpresora())
             .AddSingleton<IJSRuntime>(pagina)
             .AddScoped<ModuloCaja>()
@@ -54,6 +54,70 @@ public sealed class RecibirEnElPosEnPantallaTests
             .AddSingleton(new InstalacionDeLaCaja(null))
             .AddSingleton<NavigationManager>(new NavegacionDePrueba())
             .BuildServiceProvider();
+    }
+
+    /// <summary>
+    /// Cuenta lo que la pantalla le pide al puente para una salida (el final de la ruta), y puede detenerlo hasta <see cref="Soltar"/>: así un
+    /// segundo clic llega mientras el primero sigue en camino.
+    /// </summary>
+    private sealed class LlamadasAlPuente(string salida) : DelegatingHandler
+    {
+        private readonly TaskCompletionSource _suelta = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int _cuantas;
+
+        public bool Detener { get; set; }
+        public int Cuantas => Volatile.Read(ref _cuantas);
+        public void Soltar() => _suelta.TrySetResult();
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage solicitud, CancellationToken ct)
+        {
+            if (solicitud.RequestUri!.AbsolutePath.EndsWith(salida, StringComparison.Ordinal))
+            {
+                Interlocked.Increment(ref _cuantas);
+                if (Detener)
+                    await _suelta.Task.WaitAsync(ct);
+            }
+            return await base.SendAsync(solicitud, ct);
+        }
+    }
+
+    /// <summary>
+    /// Enter en un botón como lo hace el navegador: primero su keydown; si no lo detiene, sube a la confirmación que lo contiene; y luego el
+    /// clic del botón.
+    /// </summary>
+    private static async Task EnterEnUnBotonAsync(PantallaSinNavegador p, string boton, string confirmacion)
+    {
+        var suyo = await p.PorIdAsync(boton);
+        var tecla = new KeyboardEventArgs { Key = "Enter" };
+        if (suyo.Eventos.ContainsKey("onkeydown"))
+            await p.DispararAsync(suyo, "onkeydown", tecla);
+        if (suyo.Atributos.GetValueOrDefault("__internal_stopPropagation_onkeydown") is not true)
+            await p.DispararAsync(await p.PorIdAsync(confirmacion), "onkeydown", tecla);
+        await p.DispararAsync(suyo, "onclick", new MouseEventArgs());
+    }
+
+    /// <summary>Una recepción de dos productos que eleventa no tomó: de uno («borrada»), porque ya no lo tiene.</summary>
+    private static async Task<(Guid Envio, Guid Borrada, Guid Sigue)> RecepcionPorRevisarAsync(ServicioDePrueba servicio, CajaDto caja, SesionDto dueno)
+    {
+        await using var db = servicio.Base();
+        var variantes = await db.Variantes.OrderBy(v => v.Id).Take(2).ToListAsync();
+        var entrada = new EntradaInventario
+        {
+            SucursalId = caja.SucursalId, VarianteId = variantes[0].Id, Cantidad = Cantidad.Piezas(3), CostoUnitarioCentavos = 500, CostoCentavos = 1500,
+            CostoEscrito = true, UsuarioId = dueno.UsuarioId, FechaUtc = DateTime.UtcNow,
+        };
+        db.EntradasInventario.Add(entrada);
+        db.MapeosImportacion.AddRange(
+            new MapeoImportacion { Origen = "eleventa", Entidad = "Variante", IdOrigen = "20", IdNuevo = variantes[0].Id },
+            new MapeoImportacion { Origen = "eleventa", Entidad = "Variante", IdOrigen = "21", IdNuevo = variantes[1].Id });
+        await db.SaveChangesAsync();
+        var e = (await RecibirConEleventa.EncolarAsync(db, null, entrada.Id,
+            [new(variantes[0], Cantidad.Piezas(3), 1500), new(variantes[1], Cantidad.Piezas(2), 800)], DateTime.UtcNow))!;
+        (e.Estado, e.Error) = (EstadoEnvioEleventa.PorRevisar, "La recepción no se le puede mandar a eleventa: eleventa borró «X» (producto 20).");
+        await db.SaveChangesAsync();
+        await RecepcionesParaEleventa.SinProductoAsync(db, e, [20]);
+        await db.SaveChangesAsync();
+        return (e.Id, variantes[0].Id, variantes[1].Id);
     }
 
     private static async Task<RecibirEnElPosDto> ComoEstaAsync(HttpClient http, CajaDto caja) =>
@@ -107,29 +171,7 @@ public sealed class RecibirEnElPosEnPantallaTests
         var http = servicio.Fabrica.CreateClient();
         var caja = (await http.GetFromJsonAsync<List<CajaDto>>("api/cajas"))!.Single();
         var dueno = await Leer<SesionDto>(await http.PostAsJsonAsync("api/sesion", new SolicitudEntrada("dueno", "3333")));
-        // Una recepción de dos productos que eleventa no tomó: de uno, porque ya no lo tiene.
-        Guid envio, borrada, sigue;
-        await using (var db = servicio.Base())
-        {
-            var variantes = await db.Variantes.OrderBy(v => v.Id).Take(2).ToListAsync();
-            (borrada, sigue) = (variantes[0].Id, variantes[1].Id);
-            var entrada = new EntradaInventario
-            {
-                SucursalId = caja.SucursalId, VarianteId = borrada, Cantidad = Cantidad.Piezas(3), CostoUnitarioCentavos = 500, CostoCentavos = 1500,
-                CostoEscrito = true, UsuarioId = dueno.UsuarioId, FechaUtc = DateTime.UtcNow,
-            };
-            db.EntradasInventario.Add(entrada);
-            db.MapeosImportacion.AddRange(
-                new MapeoImportacion { Origen = "eleventa", Entidad = "Variante", IdOrigen = "20", IdNuevo = borrada },
-                new MapeoImportacion { Origen = "eleventa", Entidad = "Variante", IdOrigen = "21", IdNuevo = sigue });
-            await db.SaveChangesAsync();
-            var e = (await RecibirConEleventa.EncolarAsync(db, null, entrada.Id,
-                [new(variantes[0], Cantidad.Piezas(3), 1500), new(variantes[1], Cantidad.Piezas(2), 800)], DateTime.UtcNow))!;
-            (e.Estado, e.Error, envio) = (EstadoEnvioEleventa.PorRevisar, "La recepción no se le puede mandar a eleventa: eleventa borró «X» (producto 20).", e.Id);
-            await db.SaveChangesAsync();
-            await RecepcionesParaEleventa.SinProductoAsync(db, e, [20]);
-            await db.SaveChangesAsync();
-        }
+        var (envio, borrada, sigue) = await RecepcionPorRevisarAsync(servicio, caja, dueno);
         var pagina = new PaginaQueContesta();
         await using var p = new PantallaSinNavegador(Servicios(servicio, caja, pagina));
         await p.AbrirAsync<PuenteEleventa>(new() { [nameof(PuenteEleventa.Caja)] = caja, [nameof(PuenteEleventa.Sesion)] = dueno });
@@ -166,6 +208,53 @@ public sealed class RecibirEnElPosEnPantallaTests
         await p.OprimirAsync(await p.PorIdAsync($"rec-{envio}-si"));
         await using (var db = servicio.Base())
             Assert.Equal(EstadoEnvioEleventa.AMano, (await db.EnviosAEleventa.AsNoTracking().SingleAsync(x => x.Id == envio)).Estado);
+        Assert.Empty(p.Errores);
+    }
+
+    [Fact]
+    public async Task Enter_en_un_boton_de_la_confirmacion_es_solo_de_ese_boton_y_el_si_llama_una_vez()
+    {
+        await using var servicio = await ServicioDePrueba.CrearAsync(("Eleventa:Activo", "true"), ("Eleventa:Escribir", "true"));
+        var http = servicio.Fabrica.CreateClient();
+        var caja = (await http.GetFromJsonAsync<List<CajaDto>>("api/cajas"))!.Single();
+        var dueno = await Leer<SesionDto>(await http.PostAsJsonAsync("api/sesion", new SolicitudEntrada("dueno", "3333")));
+        var (envio, _, _) = await RecepcionPorRevisarAsync(servicio, caja, dueno);
+        var pagina = new PaginaQueContesta();
+        var puente = new LlamadasAlPuente("/no-va");
+        await using var p = new PantallaSinNavegador(Servicios(servicio, caja, pagina, puente));
+        await p.AbrirAsync<PuenteEleventa>(new() { [nameof(PuenteEleventa.Caja)] = caja, [nameof(PuenteEleventa.Sesion)] = dueno });
+        await p.EsperarAsync(t => t.Contains("por revisar"), "el aviso del puente");
+        await p.OprimirAsync(await p.ElementoAsync(e => e.Clase?.Contains("vn-chip-estado") == true, "el aviso del puente"));
+        await p.EsperarElementoAsync($"rec-{envio}-no-va");
+        var confirmar = $"rec-{envio}-confirmar";
+
+        async Task<EstadoEnvioEleventa> EstadoAsync()
+        {
+            await using var db = servicio.Base();
+            return (await db.EnviosAEleventa.AsNoTracking().SingleAsync(x => x.Id == envio)).Estado;
+        }
+
+        // El Enter sostenido que la abrió no confirma nada.
+        await p.OprimirAsync(await p.PorIdAsync($"rec-{envio}-no-va"));
+        await p.DispararAsync(await p.PorIdAsync(confirmar), "onkeydown", new KeyboardEventArgs { Key = "Enter", Repeat = true });
+        Assert.Equal((0, EstadoEnvioEleventa.PorRevisar), (puente.Cuantas, await EstadoAsync()));
+
+        // Tab a «Cancelar» y Enter: cancela, y nada sale al puente.
+        await EnterEnUnBotonAsync(p, $"rec-{envio}-no", confirmar);
+        Assert.Equal((0, EstadoEnvioEleventa.PorRevisar), (puente.Cuantas, await EstadoAsync()));
+        Assert.DoesNotContain((await p.LeerAsync()).Elementos, x => x.Id == confirmar);
+        Assert.Contains(pagina.Llamadas, l => l.Funcion == "enfocar" && l.Argumentos?[0] as string == $"#rec-{envio}-no-va");
+
+        // Tab a «Sí» y Enter, con otro clic que llega antes de dibujar el botón desactivado: una sola llamada, sin error.
+        await p.OprimirAsync(await p.PorIdAsync($"rec-{envio}-no-va"));
+        puente.Detener = true;
+        var primero = EnterEnUnBotonAsync(p, $"rec-{envio}-si", confirmar);
+        await p.EsperarAsync(_ => puente.Cuantas > 0, "la llamada al puente");
+        await p.DispararAsync(await p.PorIdAsync($"rec-{envio}-si"), "onclick", new MouseEventArgs());
+        puente.Soltar();
+        await primero;
+        Assert.Equal((1, EstadoEnvioEleventa.Descartada), (puente.Cuantas, await EstadoAsync()));
+        Assert.DoesNotContain((await p.LeerAsync()).Elementos, x => x.Id == confirmar || x.Clase == "error");
         Assert.Empty(p.Errores);
     }
 }

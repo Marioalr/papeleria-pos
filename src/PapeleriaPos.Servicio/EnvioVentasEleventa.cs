@@ -1409,12 +1409,16 @@ public sealed class EnvioVentasEleventa(
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
-                    // Que se sepa que no se pudo preparar: así una venta de sus productos no la espera para siempre (revisión de #305).
-                    log.LogError(ex, "No se pudo preparar la recepción {Envio} para eleventa.", envio.Id);
+                    // Que se sepa que no se pudo preparar: así una venta de sus productos no la espera para siempre (revisión de #305). Se anota
+                    // en el registro una vez por cada error distinto, no en cada vuelta.
                     db.ChangeTracker.Clear();
-                    if (await db.EnviosAEleventa.FindAsync([envio.Id], ct) is { } deNuevo)
+                    var error = Recortar($"{LoQueNoSePudoPreparar} ({ex.Message})");
+                    var deNuevo = await db.EnviosAEleventa.FindAsync([envio.Id], ct);
+                    if (deNuevo?.Error != error)
+                        log.LogError(ex, "No se pudo preparar la recepción {Envio} para eleventa.", envio.Id);
+                    if (deNuevo is not null && deNuevo.Error != error)
                     {
-                        deNuevo.Error = Recortar($"{LoQueNoSePudoPreparar} ({ex.Message})");
+                        deNuevo.Error = error;
                         await db.SaveChangesAsync(ct);
                     }
                     return false;
