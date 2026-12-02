@@ -1,7 +1,7 @@
 # Auditoría 2: una sucursal, de punta a punta (solicitud)
 
-> **Solicitud, sin ejecutar** (2026-11-30). Este documento dice qué se audita, con qué reglas y cómo se entrega. La
-> auditoría todavía no se corre y no se toca código.
+> **Solicitud, sin ejecutar** (2026-11-30; afinada el 2026-12-02). Este documento dice qué se audita, con qué reglas y
+> cómo se entrega. La auditoría todavía no se corre y no se toca código.
 >
 > **Numeración.** Es la segunda del repositorio. La **auditoría 1** es «la auditoría antes de cerrar el piloto»
 > (2026-11-03 a 2026-11-07, PR #156): sus decisiones están en [el plan](../plan.md#2026-11-04-la-auditoría-antes-de-cerrar-el-piloto)
@@ -21,19 +21,28 @@
   de 1 PC debe poder pasar a 2 PC **en cualquier momento, sin fricción ni fallos de concurrencia**.
 - **Con eleventa y sin él.** Hoy la tienda convive con eleventa por el puente y lo irá dejando poco a poco, sin día de
   corte. Se audita la sucursal en los tres estados: eleventa manda, el POS manda en el catálogo, y sin eleventa.
-- **Los dos repositorios:** este (`Marioalr/papeleria-pos`: servicio, caja de Windows, interfaz, puente e impresiones) y
-  el de la app (`Marioalr/papeleria-pos-android`).
+- **Los dos repositorios:** este (`Marioalr/papeleria-pos`: servicio, caja de Windows, interfaz, instalación, puente e
+  impresiones) y el de la app (`Marioalr/papeleria-pos-android`).
 
 ## Reglas de ejecución
 
-- **Solo lectura.** La auditoría no modifica código, no abre PR con arreglos y no cambia ninguna configuración. Los
-  arreglos son otra etapa, que el dueño autoriza después de leer el informe.
-- **Nada se da por hecho sin abrir el archivo.** Cada hallazgo cita archivo y línea del commit auditado, y dice si se
-  **comprobó** (se leyó el código, se corrió una prueba, se midió) o si es **inferencia**. Un comportamiento que solo se
-  supone no entra como hallazgo: entra como pregunta.
-- **Lo que solo se ve en Windows se dice así.** La ventana de la caja y el foco real del WebView no se pueden ver desde
-  la máquina de desarrollo: lo que no se pudo ver va a una lista de «por comprobar en la tienda», con el paso a paso
-  para que el dueño lo mire un fin de semana.
+- **Solo lectura.** La auditoría no modifica código, no abre PR con arreglos y no cambia ninguna configuración ni edita
+  los documentos viejos del repositorio. Los arreglos son otra etapa, que el dueño autoriza después de leer el informe.
+- **Nada se da por hecho sin abrir el archivo.** Cada hallazgo cita archivo y línea del commit auditado y marca su nivel
+  de evidencia con una de tres etiquetas:
+  - **`comprobado-ejecución`:** se corrió una prueba, el simulador, `adb`, una consulta o una medición real.
+  - **`comprobado-código`:** se trazó la ruta completa en el código fuente (archivo y línea), sin ejecutarla.
+  - **`inferencia / por comprobar en tienda`:** un comportamiento que solo se supone o que no se puede ver desde
+    desarrollo; no entra como hallazgo confirmado, entra como pregunta o al guion de la parte B.
+- **Revisar decisiones ya tomadas antes de abrir un hallazgo.** Antes de marcar algo como bug, el agente comprueba en
+  [el plan](../plan.md) y en la hoja de reglas vigentes de la ola 0 si ese comportamiento fue una decisión expresa del
+  dueño (por ejemplo, que F1 no pregunte al salir de una ficha con cambios o que no haya tope de cambio en F12). Si
+  contradice una decisión vigente pero igual implica riesgo, no se reporta como bug: va aparte como **«Decisión vigente
+  a reconsiderar»** con su evidencia.
+- **Lo que solo se ve en Windows se dice así.** La ventana de la caja, el foco real del WebView y los periféricos
+  reales (impresora de tickets, cajón de dinero, lector de códigos) no se pueden ver desde la máquina de desarrollo: lo
+  que no se pudo ver va al guion de «por comprobar en la tienda», priorizado y con tiempo estimado, para que el dueño lo
+  mire un fin de semana.
 - **El celular sí se ve desde la máquina de desarrollo.** Ahí mismo se corrió la suite de pruebas de la app, con el
   celular conectado. El agente que audita la app **pide expresamente** al dueño lo que necesita en cada momento
   («conecta el celular», «desbloquéalo», «acepta la depuración», «abre la app») y espera a que esté hecho; no da nada
@@ -48,7 +57,49 @@
   segundo Enter; los permisos de Administración son solo Puede o No; primero lo que eleventa ya hace; arreglos con el
   equipo que ya hay, sin listas de compras.
 - **Cuidar el gasto.** La auditoría 1 se cortó la primera vez por lanzar demasiados buscadores a esfuerzo máximo. Esta va
-  por áreas, con pocos agentes por área y verificación de cada hallazgo antes de darlo por bueno.
+  en olas, con pocos agentes por lote y verificación de cada hallazgo crítico o alto antes de darlo por bueno.
+
+### Cómo la corren los agentes
+
+Para que varios agentes no se pisen, no repitan trabajo ni pierdan avance si se corta una sesión, la parte A se ejecuta
+en **cuatro olas** en este orden:
+
+1. **Ola 0 — Preparación y verificación de documentos (1 agente, una sola vez).**
+   - Fija los commits exactos de ambos repositorios, corre las suites de pruebas como el CI (anotando tiempos y pruebas
+     inestables) y ejecuta un escaneo automatizado por patrones para buscar secretos o datos reales en archivos e
+     historia de git (sin leer commits a mano).
+   - Revisa los documentos en alcance (dejando fuera los del modo central/servidor) buscando **contradicciones entre
+     documentos y choques claros entre lo documentado y el código real**. Ignora narrativa histórica ya sustituida; solo
+     atiende reglas que afectan cómo opera hoy una sucursal.
+   - **Compuerta de aclaración con el dueño (una sola ronda):** entrega una lista corta, numerada y directa con las
+     contradicciones reales donde no queda claro qué debe mandar («el doc A dice X, el doc B dice Y y el código hace Z:
+     ¿cuál es la regla vigente?»). Con las respuestas del dueño arma una **hoja temporal de reglas vigentes** (fuera del
+     repositorio) que los agentes de la ola 2 usan como fuente única de verdad. Los documentos viejos o contradictorios
+     no se editan aquí: se anotan en el informe para actualizarlos después.
+2. **Ola 1 — Área 10 en aislamiento total (1 agente en blanco).**
+   - Puede correr en paralelo con la ola 0 o mientras el dueño contesta las preguntas, porque ese agente **no lee**
+     código, documentos, la hoja de reglas vigentes ni ningún resultado de otras áreas.
+3. **Ola 2 — Áreas técnicas en lotes chicos (2 a 3 áreas a la vez).**
+   - Cada agente recibe el resumen de la ola 0, la hoja de reglas vigentes confirmada por el dueño y el alcance de su
+     área. Las áreas extensas (**3, 9, 11 y 13**) se dividen en **dos sub-alcances explícitos** para no saturar el
+     contexto.
+   - Cada área guarda su borrador parcial en disco (en un directorio temporal fuera del repositorio) para que, si se
+     corta la sesión o se agota la cuota, la auditoría se pueda reanudar sin repetir lo ya terminado.
+4. **Ola 3 — Verificación adversaria y consolidación (orquestador + 1 verificador).**
+   - **Verificación adversaria en todas las áreas:** cada hallazgo **crítico o alto** pasa por un agente distinto al que
+     lo encontró, cuyo encargo es **intentar refutarlo** (buscar defensas en capas superiores, comprobar la ruta
+     completa de llamada o reproducirlo). Si no se sostiene con evidencia, baja a inferencia o se descarta.
+   - **IDs estables y deduplicación:** cada hallazgo lleva un ID fijo por área (`A1-01`, `A3-01`, `A12-01`…) que se
+     conserva en los PR de arreglo y en la revisión final. Si el mismo problema sale en dos áreas, se consolida bajo un
+     solo ID canónico y se referencia desde la otra para no contarlo dos veces.
+   - **Plantilla corta y control de ruido:** cada hallazgo sigue una ficha breve y uniforme (ID, gravedad, nivel de
+     evidencia, archivo y línea, reproducción o ruta de disparo, impacto real, arreglo y tamaño). Los hallazgos **bajos
+     o cosméticos** se agrupan por pantalla o módulo para no diluir lo importante.
+
+**Aislamiento y limpieza al correr pruebas:** toda prueba dinámica (suites, `simular-cajas`, instancia para el área 10,
+puente contra copia de eleventa) usa su propia carpeta temporal y puerto propio, nunca compartiendo base ni puerto entre
+dos agentes a la vez. Antes de abrir el PR del informe, se comprueba `git status` limpio (solo
+`docs/auditorias/auditoria-2-informe.md`), sin dumps, bases temporales ni capturas rastreadas.
 
 ## Dónde se corre y con qué
 
@@ -56,14 +107,23 @@ En dos partes, porque cada lugar ve cosas que el otro no:
 
 | | Parte A: en la PC de desarrollo | Parte B: en la sucursal 2, un fin de semana |
 |---|---|---|
-| Qué es | Casi toda la auditoría: leer el código de los dos repositorios, correr las suites, el simulador de cajas, el puente contra copias de eleventa | Lo que solo se ve en Windows, con el equipo y la red de verdad |
-| Áreas | 3, 4, 5, 6, 7, 8, 9 y 11 completas (la 5, con el celular conectado a esta PC; la 11, contra copias locales de eleventa); de la 1 y la 2, lo que se deduce del código | 1 y 2 (el foco y la postura con mouse y teclado, con Word y WhatsApp abiertos), los tiempos y la memoria en esa PC, y de la 5 solo lo que depende de la red de la tienda (alcance del Wi-Fi, reconexión al caminar por la tienda) |
-| Por qué ahí | Están los dos repositorios, las suites, el Firebird de prueba, las copias y las herramientas de Android con las que ya se probó la app en el celular; se puede forzar la concurrencia con muchas cajas simuladas y repetirla; no toca la tienda | Esa PC tiene eleventa y el POS como se usan: es donde se nota un foco perdido, un atajo que no llega o una espera que en desarrollo no existe |
-| Quién | Los agentes; para la app, el dueño conecta y desbloquea el celular cuando el agente se lo pide | El dueño con una sesión de Claude en esa PC, siguiendo la lista de pasos que sale de la parte A |
+| Qué es | Casi toda la auditoría: verificación de docs, leer el código de los dos repositorios, correr las suites, el simulador de cajas, el puente contra copias de eleventa y el recorrido del cajero nuevo | Lo que solo se ve en Windows, con el equipo, los periféricos y la red de verdad |
+| Áreas | **3, 4, 5, 6, 7, 8, 9, 11, 12 y 13 completas** (la 5, con el celular conectado a esta PC; la 11, contra copias locales de eleventa; la 12, probando scripts y restauración en entorno aislado); **10** en navegador contra el servicio local (sin cuadros nativos de Windows); de la **1 y la 2**, lo que se deduce del código | **1 y 2** (foco y postura con mouse y teclado, Word, WhatsApp y periféricos reales: impresora de tickets, cajón y lector), los tiempos y la memoria en esa PC, de la **5** lo que depende del Wi-Fi de la tienda (alcance y reconexión al caminar), de la **10** los pasos que tocan cuadros nativos de Windows, y de la **12** la instalación/actualización real en Windows |
+| Por qué ahí | Están los dos repositorios, las suites, el Firebird de prueba, las copias y las herramientas de Android con las que ya se probó la app en el celular; se puede forzar la concurrencia con muchas cajas simuladas y repetirla; no toca la tienda | Esa PC tiene eleventa, los periféricos y el POS como se usan: es donde se nota un foco perdido, un atajo que no llega, un ticket atorado o una espera que en desarrollo no existe |
+| Quién | Los agentes en 4 olas; el dueño responde la compuerta de la ola 0 y conecta/desbloquea el celular cuando el agente del área 5 se lo pide | El dueño con una sesión de Claude en esa PC, siguiendo el guion priorizado y con tiempo estimado que sale de la parte A |
 
 **La parte B no es correr la auditoría en la caja.** Es producción: no se instala nada sin aprobación, no se corre nada
 pesado con la tienda abierta, y todo lo que escribe (el simulador, las ventas de prueba) va a **una base de prueba
 aparte**, con el puente apagado en esa instancia. Nunca contra la base real ni contra el eleventa real.
+
+**Listas de control obligatorias para la parte B (antes y después):**
+
+- **Antes de empezar:** confirmar que la instancia de prueba usa carpeta de datos y puerto propios, que el puente real
+  está apagado o completamente aislado de esa instancia, y si las pruebas de impresión de tickets usan la impresora real
+  con papel de prueba o una cola ficticia.
+- **Al terminar el fin de semana:** detener la instancia de prueba, apartar o limpiar sus archivos temporales, dejar el
+  servicio real arriba y el puente en su estado normal, y comprobar con una verificación rápida que la caja queda lista
+  para abrir el lunes sin sorpresas.
 
 **La versión.** Se audita un commit de `main` (el que ya tenga los pasos A1 a A4 del catálogo) y en la sucursal 2 se
 instala **el instalador y las herramientas armados de ese mismo commit**, para que lo que se vea en pantalla sea el
@@ -88,7 +148,8 @@ tienda solo se mira cómo se porta con su Wi-Fi.
 - Del SDK de .NET que ya tiene: `dotnet-counters` y `dotnet-dump`, para la memoria del servicio tras un día de trabajo.
 - De las herramientas de Android que ya tiene: `adb logcat`, para ver qué hace la app al perder y recuperar la red de
   la tienda. Lo demás de la app (bloquear, cambiar de app, que Android mate el proceso) ya se vio en desarrollo.
-- Word, WhatsApp de escritorio y el lector, que ya están: son el flujo que se observa.
+- Word, WhatsApp de escritorio, la impresora de tickets, el cajón de dinero y el lector, que ya están: son el flujo que
+  se observa.
 - El celular con la app de la versión auditada, en el Wi-Fi de la tienda.
 
 Esa PC conserva de cuando se desarrolló en ella (dueño, 2026-11-30): Claude, el SDK de .NET, las herramientas de
@@ -114,9 +175,13 @@ No hace falta acceso remoto a esa PC.
   volver con un clic o con un atajo de mano izquierda el foco cae directo donde se necesita, sin clics de más ni
   estados muertos (la ventana al frente pero sin recibir teclas, un panel abierto que se traga el primer Enter, el
   foco en el fondo de la página). Qué atajos se alcanzan con la izquierda sola y cuáles obligan a soltar el mouse.
+- **Periféricos reales en el flujo de caja:** respuesta del **lector de códigos de barras** ante dos escaneos seguidos
+  rápidos, con un modal abierto o cuando el foco se fue a otro lado; y fluidez al cobrar con `F12` frente a la
+  **impresora de tickets** (apagada, sin papel o lenta) y la apertura del **cajón de dinero**.
 
 Dónde mirar: `src/PapeleriaPos.Interfaz/wwwroot/caja.js` y `caja.css`, `Componentes/PantallaVenta.razor`,
-`src/PapeleriaPos.Caja/` (`MainWindow.xaml.cs`, `PanelDeHerramientas.cs` y las herramientas), y
+`DecodificadorLector.cs`, `EntregaDelLector.cs`, `src/PapeleriaPos.Caja/` (`MainWindow.xaml.cs`,
+`PanelDeHerramientas.cs`, `ImpresoraWindows.cs` y las herramientas), `src/PapeleriaPos.Impresion/ColaDeImpresion.cs` y
 [`caja-y-control.md`](../caja-y-control.md).
 
 ### 2. Experiencia visual en horas pico
@@ -135,28 +200,43 @@ Dónde mirar: la venta y F2 (`ImpresionesPorCobrar.razor`), los chips y avisos d
 
 ### 3. Bugs, fallos, integridad de datos y fugas de memoria
 
+*(Por tamaño, en la ola 2 conviene dividir esta área en dos sub-alcances: (a) estabilidad, fugas, periféricos y huecos
+de pruebas; (b) integridad ante fallos, contingencia sin conexión y concurrencia local).*
+
 - **Causas de caídas, congelamientos y cierres inesperados,** y fugas de memoria o de recursos: hilos, temporizadores,
   conexiones, manejadores de archivo, suscripciones de eventos, circuitos de Blazor, memoria gráfica del WebView,
   imágenes y PDF en memoria. En el servicio, en la caja de Windows y en la página del celular.
-- **Integridad ante fallos:** que no se pierda un ticket en curso con un cierre abrupto o un corte de luz (caja y
-  servicio), y que registrar la venta y descontar el inventario sea atómico: o todo o nada, también con el puente y
-  con las impresiones dentro de la venta.
+- **Integridad ante fallos y periféricos:** que no se pierda un ticket en curso con un cierre abrupto o un corte de luz
+  (caja y servicio), que registrar la venta y descontar el inventario sea atómico (o todo o nada, también con el puente
+  y con las impresiones dentro de la venta), y que una **impresora de tickets apagada, sin papel o trabada** ni un fallo
+  del cajón al dar `F12` congelen la caja, pierdan la venta o provoquen un cobro doble.
+- **Reconciliación sin conexión (escenario concreto):** simular una caída de red entre la caja 2 o el celular y la
+  principal durante varias ventas (incluyendo productos dados de baja, promociones, impresiones y cambio de turno) y
+  auditar exactamente qué pasa al reconectar: folios, existencias, ventas duplicadas o rechazadas y avisos al cajero.
 - **Concurrencia local que escala (de 1 a 2 o más PC, más la app, a la vez):** bloqueos de la base, folios de ticket
   repetidos, carreras en el inventario y en el cobro de una misma impresión, y los conflictos al **sumar una segunda PC
   a una sucursal que trabajaba con una sola** (alta de la caja, letra y folios, turnos, la copia local, contingencia,
   la «única caja»). Y el camino de regreso: quitar una PC.
+- **Mapa breve de huecos en pruebas automatizadas:** qué flujos críticos de dinero, inventario, permisos, contingencia o
+  puente hoy no tienen cobertura automatizada (dónde se depende solo de pruebas manuales).
 
-Dónde mirar: `RegistroCaja.cs`, `ApiCaja.cs`, `ApiContingencia.cs`, `AlmacenLocal.cs`, `Contingencia.cs`, `ApiCajas.cs`,
-`BaseContraApagones.cs`, el puente (`src/PapeleriaPos.Eleventa/`, `EnvioVentasEleventa.cs`) y el simulador
-(`src/PapeleriaPos.Herramientas/Simulador/`). Revisar también lo que la auditoría 1 dejó **pospuesto** en el plan.
+Dónde mirar: `RegistroCaja.cs`, `ApiCaja.cs`, `ApiContingencia.cs`, `AlmacenLocal.cs`, `Contingencia.cs`,
+`CopiaDeLaCaja.cs`, `ApiCajas.cs`, `BaseContraApagones.cs`, `ImpresoraWindows.cs`,
+`src/PapeleriaPos.Impresion/ColaDeImpresion.cs`, el puente (`src/PapeleriaPos.Eleventa/`, `EnvioVentasEleventa.cs`) y el
+simulador (`src/PapeleriaPos.Herramientas/Simulador/`). Revisar también lo que la auditoría 1 dejó **pospuesto** en el
+plan.
 
 ### 4. Optimización y rendimiento
 
-Cuellos de botella que se puedan quitar para ahorrar recursos y acelerar lo que se repite en hora pico: consultas (las
-que traen de más, las que se repiten por petición, índices que faltan), algoritmos, scripts de la página, lo que se
-vuelve a pintar sin necesidad y los procesos de fondo (lectura de eleventa, respaldos, vigilancia de impresoras,
-avisos). Con las metas que ya existen: escanear en menos de 100 ms, buscar en menos de 300 ms, cobrar en menos de
-500 ms, y el servicio en menos de 300 MB sin crecer de un día a otro. Cada propuesta, con lo que se gana y lo que cuesta.
+- Cuellos de botella que se puedan quitar para ahorrar recursos y acelerar lo que se repite en hora pico: consultas (las
+  que traen de más, las que se repiten por petición, índices que faltan), algoritmos, scripts de la página, lo que se
+  vuelve a pintar sin necesidad y los procesos de fondo (lectura de eleventa, respaldos, vigilancia de impresoras,
+  avisos). Con las metas que ya existen: escanear en menos de 100 ms, buscar en menos de 300 ms, cobrar en menos de
+  500 ms, y el servicio en menos de 300 MB sin crecer de un día a otro. Cada propuesta, con lo que se gana y lo que
+  cuesta.
+- **Degradación a 6–12 meses en el POS propio:** no medir solo con la base ficticia chica. Simular el volumen de un año
+  de operación (ventas, movimientos de kardex, bitácora, impresiones y respaldos) y medir tiempos de búsqueda, reportes,
+  corte del día y crecimiento de SQLite y archivos en disco.
 
 ### 5. La app en Kotlin
 
@@ -168,19 +248,25 @@ En sus dos papeles reales:
    lejos de la caja, sin llevarlos al mostrador: sacar el celular de la bolsa, escanear y listo.
 
 Y además: estabilidad en la red local y reconexión; el ciclo de vida (sacarla del bolsillo, bloquear y desbloquear,
-cambiar de app, que Android mate el proceso) **sin perder el carrito ni el conteo**; y la ergonomía para usarla aprisa
-con una mano. Qué pasa con dos celulares a la vez, y con el celular y una PC sobre el mismo ticket o el mismo producto.
+cambiar de app, que Android mate el proceso) **sin perder el carrito ni el conteo**; la ergonomía para usarla aprisa
+con una mano; qué pasa con dos celulares a la vez, y con el celular y una PC sobre el mismo ticket o el mismo producto;
+y **compatibilidad de versiones** cuando se actualiza el servicio en la PC pero un celular sigue en una versión anterior
+(si avisa con claridad o falla en silencio).
 
-**Quién la audita.** El orquestador le encarga esta área a **la sesión que desarrolló la app**: conoce el código, ya
-tiene armado el camino para compilar, instalar y probar en el celular desde la PC de desarrollo, y sabe qué pedirle al
-dueño. Para que no se califique sola, cada hallazgo y cada «está bien» de esta área lleva su evidencia (archivo y línea,
-la prueba que corrió, lo que se vio en el celular), y el orquestador manda a otro agente a verificar los hallazgos
-críticos y altos antes de darlos por buenos. Sigue siendo solo lectura: esa sesión no arregla nada durante la auditoría.
+**Quién la audita.** Se divide en dos papeles para evitar ceguera de taller (que no solo se revisen falsos positivos,
+sino también lo que el autor pudo pasar por alto):
+
+- **Operación y pruebas en el celular:** la sesión que desarrolló la app, porque ya tiene armado cómo compilar,
+  instalar y probar en el celular desde la PC de desarrollo y sabe qué pedirle al dueño. Aporta evidencias
+  (`comprobado-ejecución`, logs, capturas) sin arreglar nada.
+- **Revisión independiente de código:** un agente distinto que no escribió la app revisa directamente su código de ciclo
+  de vida, concurrencia, contrato de API, almacenamiento de llaves y red, además de la verificación adversaria de la ola
+  3 sobre todos los hallazgos críticos y altos.
 
 Dónde mirar: el repositorio de la app (`app/`, `pos/`, `escaner/`, `nucleo/` y su `docs/`) y, de este lado,
 `ApiCobroDelCelular.cs`, `ApiConteosDelCelular.cs`, `SesionesCelular.cs` y [`celular-como-caja.md`](../celular-como-caja.md).
 
-### 6. Seguridad (preparación para el modo servidor)
+### 6. Seguridad y privacidad (preparación para el modo servidor)
 
 Es el único punto que mira hacia el modo servidor, **sin evaluar lo ya hecho para el servidor**.
 
@@ -189,16 +275,24 @@ Es el único punto que mira hacia el modo servidor, **sin evaluar lo ya hecho pa
   validación de entradas, manejo de secretos y credenciales, deserialización, permisos locales de archivos y del
   servicio, tráfico sin cifrar, lo que pasa sin llave desde la misma PC, sesiones y llaves de cajas y celulares,
   archivos que llegan de fuera (PDF, imágenes, Excel, CFDI, el archivo de traspaso), y dependencias con fallos conocidos.
+- **Privacidad de clientes en trámites, impresiones y diagnósticos:** la tienda maneja actas, CURP, constancias y
+  recibos de clientes. Comprobar que ningún archivo temporal de trámite quede huérfano tras un cierre abrupto o reinicio
+  de Windows, y que ningún nombre de documento, CURP ni dato personal de clientes se fugue a registros del servicio,
+  mensajes de Telegram, miniaturas retenidas más allá de su plazo o paquetes de soporte (`juntar-datos-piloto`).
 - **Sin el factor humano:** lo que haga el cajero se cubrirá después en los manuales. Aquí solo la defensa técnica.
 - **Datos reales en el repositorio.** La regla es que nunca entran ([plan](../plan.md)): ni códigos o nombres de productos,
   importes, contadores, folios, series, direcciones, nombres de personas o de equipos, ni precios, costos o márgenes de la
   tienda. Revisar que se cumple en los dos repositorios, **también en su historia** (commits viejos, no solo los archivos de
-  hoy), en las pruebas, los documentos, los ejemplos y las descripciones de los PR. Lo que se encuentre se reporta con el
-  archivo o el commit y de qué tipo es, **sin copiar el dato al informe**, y con la propuesta para quitarlo (del archivo, y de
-  la historia si hace falta). Ya pasó más de una vez que algo así llegó a subirse a una rama; no se ha revisado si algo quedó en la historia.
+  hoy), en las pruebas, los documentos, los ejemplos y las descripciones de los PR, usando el escaneo automatizado por
+  patrones de la ola 0 (sin revisar commits a mano). Lo que se encuentre se reporta con el tipo y la propuesta para
+  quitarlo (del archivo, y de la historia si hace falta), **sin copiar nunca el dato al informe**; si aparece una
+  credencial o dato sensible y el repositorio se llegara a compartir o abrir, no se publica el hash del commit exacto en
+  un PR antes de purgarlo. Ya pasó más de una vez que algo así llegó a subirse a una rama; no se ha revisado si algo
+  quedó en la historia.
 
-Dónde mirar: `SeguridadCajas.cs`, `LlaveDelServicio.cs`, `ApiCajas.cs`, `IntentosPorAparato.cs`, los scripts de
-`instalacion/`, y en la app, dónde guarda su llave y cómo habla con la caja principal.
+Dónde mirar: `SeguridadCajas.cs`, `LlaveDelServicio.cs`, `ApiCajas.cs`, `IntentosPorAparato.cs`, `TramiteEnCurso.cs`,
+`ArchivosDeTramites.cs`, `JuntarDatosDelPiloto.cs`, `ApiTelegram.cs`, los scripts de `instalacion/`, y en la app, dónde
+guarda su llave y cómo habla con la caja principal.
 
 ### 7. Propuestas de funciones nuevas
 
@@ -224,6 +318,9 @@ Dónde mirar: `src/Impresiones/` (`Medicion/CostCalculator.cs`, `Datos/TarjetasD
 impresora), `ImpresionesPorCobrar.razor`, `ConfiguracionImpresora.razor` e [`impresion.md`](../impresion.md).
 
 ### 9. Permisos, inmutabilidad y control contra la merma
+
+*(Por tamaño, en la ola 2 conviene dividir esta área en dos sub-alcances: (a) permisos, roles e inmutabilidad; (b)
+vectores de merma / cuadre del corte y propuesta de productos por metro).*
 
 - **Cumplimiento estricto, sin atajos:** que ningún permiso configurado se pueda saltar, ni por la pantalla, ni por un
   atajo de teclado, ni llamando directo al servicio, ni en la base. Acción por acción de `AccionControlada`.
@@ -256,11 +353,14 @@ los del celular) y [`inventario.md`](../inventario.md).
 
 Qué pasa el primer día de un cajero nuevo, que nunca vio el POS ni eleventa.
 
-- **Quien lo revisa no conoce el sistema.** Lo hace un agente aparte, que empieza de cero: no lee el código, los
-  documentos del repositorio ni los demás hallazgos antes de usarlo. Solo tiene la aplicación corriendo, con los
-  permisos de un cajero y datos inventados, y lo que la pantalla le diga. Cuando se atore, primero anota dónde y por qué,
-  y solo después puede consultar la ayuda que tendría un cajero (la de la propia pantalla y los manuales para cajeros,
-  si existen).
+- **Quien lo revisa no conoce el sistema ni hace trampa técnica.** Lo hace un agente aparte en la ola 1, que empieza de
+  cero: no lee el código, los documentos del repositorio, la hoja de reglas vigentes ni los demás hallazgos antes de
+  usarlo. Adopta el perfil de alguien con uso básico de Windows y WhatsApp que nunca ha operado un TPV, y se guía **solo
+  por lo visible en pantalla** (texto visible y capturas), **sin inspeccionar el DOM ni leer `id`, `aria-label` o clases
+  CSS** para adivinar qué hace un botón. Solo tiene la aplicación corriendo en el navegador contra el servicio local
+  (en la parte A), con permisos de cajero y datos inventados; lo que dependa de cuadros nativos de Windows se anota
+  para observarlo en la parte B. Cuando se atore, primero anota dónde y por qué, y solo después puede consultar la ayuda
+  que tendría un cajero (la de la propia pantalla y los manuales para cajeros, si existen).
 - **Si es fácil de aprender.** Recorre lo que le toca a un cajero, en el orden de un día: abrir el turno, vender (por
   código, por nombre, a granel, artículo común), cobrar con cada forma de pago, dar cambio, dejar y retomar un ticket en
   espera, cancelar y devolver, cobrar impresiones y copias (F2, IMP, el rápido de copias), entradas y salidas de
@@ -285,6 +385,9 @@ Esta área se revisa **antes** de que ese agente conozca el resto de la auditor�
 funciona, ya no puede verlo como nuevo. Sus notas van tal cual, en el orden en que se topó con cada cosa.
 
 ### 11. El puente con eleventa, por si la convivencia se alarga
+
+*(Por tamaño, en la ola 2 conviene dividir esta área en dos sub-alcances: (a) inventario de funciones de eleventa 5,
+uso real y qué conviene agregar al puente; (b) degradación a meses vista, paridad, cambios externos e interruptores).*
 
 La tienda deja eleventa poco a poco y **no hay fecha definitiva de cierre: puede alargarse meses.** Mientras tanto el
 puente es lo que mantiene iguales a los dos programas, así que se audita aparte y pensando en que dure.
@@ -338,18 +441,72 @@ Dónde mirar: `src/PapeleriaPos.Eleventa/`, `EnvioVentasEleventa.cs`, `LecturaEl
 [el catálogo único](../propuestas/central-catalogo-unico.md) y
 [recibir mercancía](../propuestas/recibir-mercancia-con-eleventa.md).
 
+### 12. Instalación, actualizaciones, respaldos y recuperación
+
+Un respaldo que nunca se restauró ni una actualización que deja parada la caja en sábado no sirven en producción.
+
+- **Respaldos y restauración de verdad:** comprobar que los respaldos automáticos se generan, pasan su revisión de
+  integridad real y que `restaurar.ps1` y el flujo de restauración del servicio efectivamente levantan una sucursal
+  completa (en entorno de prueba) sin corromper datos ni perder ventas recientes. Revisar qué pasa si el disco está casi
+  lleno o si la PC se apaga a media restauración.
+- **Actualizaciones a prueba de fallos:** revisar `papeleria-pos.iss`, `instalar-pc.ps1`, `instalar-servicio.ps1` y
+  `actualizar.ps1` frente a fallos a la mitad (caja abierta, servicio trabado, migración de base que falla, corte de
+  luz) y confirmar que la vuelta atrás deja la tienda operable y dice con claridad qué pasó.
+- **Desfase de versiones entre equipos:** qué ocurre si se actualiza el servicio en la PC principal pero la caja 2 o un
+  celular siguen en una versión anterior (si el POS avisa claramente qué actualizar o si falla en silencio o corrompe
+  datos).
+- **Rotación, disco y soporte en sitio:** comprobar que registros, respaldos, copias de actualización y archivos
+  temporales de impresiones no llenan el disco tras meses de uso, y si los avisos y archivos de diagnóstico alcanzan
+  para entender un fallo en la tienda sin herramientas de desarrollo.
+
+Dónde mirar: `instalacion/` (`papeleria-pos.iss`, `instalar-pc.ps1`, `instalar-servicio.ps1`, `actualizar.ps1`,
+`restaurar.ps1`), `src/PapeleriaPos.Instalacion/`, `Respaldos.cs`, `RestauracionDeRespaldos.cs`,
+`RestaurarRespaldo.razor`, `TareasDeFondo.cs`, `BaseContraApagones.cs` e [`instalacion.md`](../instalacion.md).
+
+### 13. Exactitud financiera, trastienda y cuadre de reportes
+
+*(Por tamaño, en la ola 2 conviene dividir esta área en dos sub-alcances: (a) crédito, transferencias y promociones /
+mayoreo; (b) compras, facturas CFDI, kardex y cuadre entre reportes y cortes).*
+
+Flujos con impacto directo en dinero, costos e inventario que ocurren fuera del escaneo rápido de mostrador:
+
+- **Crédito de clientes, abonos y transferencias:** saldos, abonos parciales, liquidaciones, abonos rechazados, crédito
+  registrado sin conexión y verificación de transferencias; comprobar que ningún movimiento se duplique ni descuadre el
+  saldo del cliente ni el corte del día.
+- **Compras, recepción con factura CFDI y kardex:** lectura de CFDI y notas PDF, alta/actualización de existencias y
+  cálculo de costo promedio; verificar que una compra, una devolución o un ajuste no distorsionen costos, márgenes ni el
+  valor del inventario durante los meses siguientes.
+- **Promociones, escalas de mayoreo, temporadas y abrir paquetes:** redondeos, IVA, descuentos combinados, devolución
+  parcial de ventas que llevaron promoción y conversión entre paquete y pieza.
+- **Cuadre de punta a punta entre pantallas y avisos:** confirmar que Ventas del día, Reportes por periodo, Historial de
+  cortes, Valor de inventario y el corte Z muestran exactamente las mismas cifras ante los mismos movimientos, y que las
+  alertas de Telegram reflejan esos datos sin errores ni datos de más.
+
+Dónde mirar: `ApiCredito.cs`, `RegistroCredito.cs`, `Abonar.razor`, `CreditoDelCliente.razor`,
+`CreditoPorRevisar.razor`, `VerificarTransferencias.razor`, `ApiCompras.cs`, `RegistroCompras.cs`, `ApiFacturas.cs`,
+`RegistroFacturas.cs`, `LectorCfdi.cs`, `RecibirConFactura.razor`, `Kardex.cs`, `ApiPromociones.cs`,
+`RegistroPromociones.cs`, `PromocionesDeLaVenta.cs`, `EscalasMayoreo.razor`, `AbrirPaquete.razor`, `ApiReportes.cs`,
+`ApiReportesInventario.cs`, `ApiTelegram.cs` y `MotorTelegram.cs`.
+
 ## Entregable
 
 Un informe en `docs/auditorias/auditoria-2-informe.md`, en un PR de solo documentos:
 
-1. **Resumen de una página:** lo más grave primero, y qué se recomienda arreglar antes de seguir con varias sucursales.
-2. **Hallazgos por área,** cada uno con: gravedad (**crítico**: se pierde dinero, datos o una venta; **alto**: detiene
-   o engaña al cajero; **medio**; **bajo**), archivo y línea, cómo se reproduce o por qué se sabe, si está comprobado o
-   es inferencia, y el arreglo que se propone con su tamaño.
-3. **Lo que no se pudo ver** y hay que mirar en la tienda, con su paso a paso.
+1. **Resumen de una página:** lo más grave primero, qué se recomienda arreglar antes de seguir con varias sucursales, y
+   el veredicto de **listo / no listo para varias sucursales** frente a esta barra mínima: 0 hallazgos críticos
+   abiertos, 0 datos reales en los dos repositorios, respaldo y restauración comprobados, y parte B ejecutada en la
+   sucursal 2.
+2. **Hallazgos por área,** cada uno con: ID estable (`A1-01`, `A3-01`…), gravedad (**crítico**: se pierde dinero, datos
+   o una venta; **alto**: detiene o engaña al cajero; **medio**; **bajo**, agrupados por pantalla o módulo si son
+   cosméticos), nivel de evidencia (`comprobado-ejecución`, `comprobado-código` o `inferencia`), archivo y línea, cómo
+   se reproduce o ruta de disparo, y el arreglo que se propone con su tamaño. Incluye tres subsecciones breves al final
+   del bloque: **decisiones vigentes a reconsiderar**, **documentos desactualizados o contradictorios** detectados en la
+   ola 0, y **huecos en pruebas automatizadas** del área 3.
+3. **Guion para la parte B (en la tienda):** lo que no se pudo ver en desarrollo, priorizado y con tiempo estimado para
+   que quepa en una sesión de fin de semana, con paso a paso y las listas de control de antes y después.
 4. **Las propuestas** del área 7 y la de productos por metro del área 9.
 5. **Decisiones que le tocan al dueño,** en una lista corta, cada una con su recomendación.
-6. **Lo medido:** tiempos y memoria, con el método.
+6. **Lo medido:** tiempos, memoria y crecimiento simulado a 6–12 meses, con el método y la máquina.
 7. **La curva de aprendizaje** del área 10: una tabla por tarea del cajero (primera hora, unos días, siempre cuesta),
    los conocimientos mínimos, y lo que convendría poner en un manual o en una hoja junto a la caja.
 8. **El puente** del área 11: la tabla de las funciones de eleventa 5 (si la tienda la usa, quién la hace hoy y qué
@@ -364,13 +521,17 @@ Esto es la etapa de después del informe, cuando el dueño ya dijo qué se arreg
 
 - **Cada punto lo revisa quien lo resolvió.** El agente que arregla un hallazgo comprueba él mismo que quedó resuelto
   (la prueba que antes fallaba, la medición repetida, el paso a paso en pantalla o en el celular) y lo deja anotado en
-  su PR con el número del hallazgo. No hay una revisión intermedia del orquestador punto por punto.
+  su PR con el ID del hallazgo (`A3-01`, etc.). No hay una revisión intermedia del orquestador punto por punto.
 - **El orquestador hace una sola revisión, al final.** Cuando ya no queda nada en curso, recorre el informe hallazgo
-  por hallazgo y dice de cada uno: **cubierto** (con el PR y la evidencia), **cubierto a medias**, **sin cubrir**, o
-  **fuera** (el dueño pidió expresamente no corregirlo; esos no cuentan en contra).
-- **Entrega una puntuación final de 0 a 100,** que refleja qué tan confiable es la resolución: no cuántos puntos se
-  tocaron, sino cuánto se puede confiar en que lo arreglado quedó arreglado. Pesa más lo crítico y lo alto que lo medio
-  y lo bajo; un punto «resuelto» sin evidencia, o cuya evidencia el orquestador no pudo repetir, cuenta como a medias; lo
-  que solo se puede comprobar en la tienda y aún no se comprobó se dice aparte y baja la puntuación hasta que se vea.
-  La puntuación va con su desglose (cuántos de cada gravedad en cada estado) y con la lista de lo que falta.
+  por hallazgo (por ID canónico, sin contar duplicados) y dice de cada uno: **cubierto** (con el PR y la evidencia),
+  **cubierto a medias**, **sin cubrir**, **pendiente en tienda**, o **fuera** (el dueño pidió expresamente no
+  corregirlo; esos no cuentan en contra).
+- **Entrega una puntuación final de 0 a 100,** objetiva y comparable entre auditorías, que refleja qué tan confiable es
+  la resolución: no cuántos puntos se tocaron, sino cuánto se puede confiar en que lo arreglado quedó arreglado.
+  - **Pesos por gravedad:** Crítico = 10, Alto = 5, Medio = 2, Bajo = 1 (los marcados «fuera» se excluyen del total).
+  - **Valor por estado:** **cubierto** = 100 %; **cubierto a medias** (incluye cualquier «resuelto» sin evidencia o cuya
+    evidencia el orquestador no pudo repetir) = 50 %; **pendiente en tienda** (lo que solo se puede comprobar en la
+    sucursal y aún no se comprobó) = 50 % hasta que se vea; **sin cubrir** = 0 %.
+  - **Fórmula:** `puntuación = 100 × (puntos obtenidos / puntos posibles)`, redondeada al entero. Va acompañada de su
+    desglose (cuántos de cada gravedad en cada estado) y de la lista de lo que falta.
 - **Dónde queda:** en `docs/auditorias/auditoria-2-revision.md`, en un PR de solo documentos.
