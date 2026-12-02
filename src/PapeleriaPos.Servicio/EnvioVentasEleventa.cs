@@ -6,6 +6,7 @@ using Microsoft.EntityFrameworkCore;
 using PapeleriaPos.Datos;
 using PapeleriaPos.Eleventa;
 using PapeleriaPos.Nucleo;
+using PapeleriaPos.Nucleo.Avisos;
 using PapeleriaPos.Nucleo.Contratos;
 using PapeleriaPos.Nucleo.Control;
 using PapeleriaPos.Nucleo.Ventas;
@@ -48,7 +49,10 @@ public sealed class EnvioVentasEleventa(
     /// <summary>Cuántos envíos del catálogo se mandan en una vuelta: la primera vez son miles y no deben detener las ventas.</summary>
     public const int CatalogoPorVuelta = 50;
 
-    /// <summary>Cuántas veces rechazado por eleventa (no la red) para dejar por revisar algo del catálogo, en vez de reintentarlo siempre.</summary>
+    /// <summary>
+    /// Cuántas veces rechazado por eleventa para dejar por revisar algo del catálogo, en vez de reintentarlo siempre. Solo los rechazos: las
+    /// fallas de red, el tiempo o un choque de candados no cuentan.
+    /// </summary>
     public const int RechazosDelCatalogo = 5;
 
     /// <summary>
@@ -65,6 +69,10 @@ public sealed class EnvioVentasEleventa(
     private readonly SemaphoreSlim _uno = new(1, 1);
     private readonly SemaphoreSlim _ahora = new(0, 1);
     private DateTime _sinRedHastaUtc;
+    // Lo del catálogo lleva su propia espera sin red: que se le vaya la red a un producto no hace que el cobro deje de esperar a eleventa.
+    private DateTime _catalogoSinRedHastaUtc;
+    // Los rechazos de eleventa de cada envío del catálogo (solo los rechazos, no los intentos), en este arranque.
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, int> _rechazosDelCatalogo = new();
     private DateTime? _ultimoEnvioUtc;
     private string? _ultimoError;
     // Por caja del POS: lo último que mandó quedó en el turno de otro cajero.
@@ -754,9 +762,10 @@ public sealed class EnvioVentasEleventa(
         // manda en el catálogo desde aquí, es una consulta y nada más.
         await UnoAsync(async db =>
         {
-            if (CatalogoPermitido && await RestauracionDeEleventa.DetencionAsync(db, ct) is null
-                && await CatalogoParaEleventa.ElPosMandaAsync(db, ct))
+            var manda = await CatalogoParaEleventa.ElPosMandaAsync(db, ct);
+            if (CatalogoPermitido && manda && await RestauracionDeEleventa.DetencionAsync(db, ct) is null)
                 await CatalogoParaEleventa.EncolarAsync(db, reloj.GetUtcNow().UtcDateTime, ct);
+            await AvisoSinLaOpcionAsync(db, manda && !CatalogoPermitido, ct);
             return true;
         }, ct);
         List<EnPendiente> pendientes;
@@ -797,7 +806,8 @@ public sealed class EnvioVentasEleventa(
         {
             var e = porId[id];
             // Un tope por vuelta para el catálogo: lo demás de la bandeja sigue, y lo que falta va en la siguiente.
-            if (e.Tipo is TipoEnvioEleventa.Producto or TipoEnvioEleventa.Departamento && ++delCatalogo > CatalogoPorVuelta)
+            if (e.Tipo is TipoEnvioEleventa.Producto or TipoEnvioEleventa.Departamento
+                && (++delCatalogo > CatalogoPorVuelta || reloj.GetUtcNow().UtcDateTime < _catalogoSinRedHastaUtc))
                 continue;
             // El ajuste de un conteo no depende de nada de la bandeja (no lleva turno ni ticket): no espera detrás de lo que detiene a su
             // caja, ni la detiene si no entra (2026-11-27). Sin red, sí: no entra lo de nadie.
@@ -819,6 +829,30 @@ public sealed class EnvioVentasEleventa(
                 ventasQueEsperan.Add(venta);
         }
     }
+
+    /// <summary>Por qué lo del catálogo no se escribe ahora: se apagó el interruptor, o sigue prendido y a esta PC le falta la opción. Vacío, va.</summary>
+    private async Task<string?> PorQueNoVaElCatalogoAsync(PosDbContext db, CancellationToken ct) =>
+        !await CatalogoParaEleventa.ElPosMandaAsync(db, ct) ? CatalogoParaEleventa.Apagado
+        : !CatalogoPermitido ? CatalogoParaEleventa.SinLaOpcion
+        : null;
+
+    /// <summary>
+    /// El aviso de que el POS manda en el catálogo pero esta PC ya no lo deja bajar a eleventa (le quitaron la opción): se pone o se quita.
+    /// </summary>
+    private static async Task AvisoSinLaOpcionAsync(PosDbContext db, bool falta, CancellationToken ct)
+    {
+        if (await IdentidadDeLaInstalacion.SucursalAsync(db, ct) is not { } sucursal)
+            return;
+        var avisos = new RegistroAvisos(db);
+        if (falta)
+            await avisos.PonerAsync(new AvisoNuevo(sucursal, ModulosDeAvisos.Eleventa.Clave, CatalogoParaEleventa.ClaveSinLaOpcion, NivelAviso.Atencion,
+                "El catálogo no llega a eleventa", CatalogoParaEleventa.SinLaOpcion), ct);
+        else
+            await avisos.QuitarAsync(sucursal, ModulosDeAvisos.Eleventa.Clave, CatalogoParaEleventa.ClaveSinLaOpcion, ct: ct);
+        await db.SaveChangesAsync(ct);
+    }
+
+    private static bool DelCatalogo(EnvioAEleventa envio) => envio.Tipo is TipoEnvioEleventa.Producto or TipoEnvioEleventa.Departamento;
 
     /// <summary>De los productos del catálogo en la bandeja, los que eleventa ya tiene (su mapeo): sus cambios no detienen nada.</summary>
     private static async Task<HashSet<Guid>> ConEleventaAsync(PosDbContext db, IEnumerable<EnvioAEleventa> envios, CancellationToken ct)
@@ -1126,9 +1160,9 @@ public sealed class EnvioVentasEleventa(
                 // Un producto del catálogo cuando el POS manda en él (CatalogoParaEleventa): lo que dice aquí al mandarlo, a nombre de la caja y
                 // del cajero de la configuración (su recibo de alta). Si dejaron de mandar en el catálogo después, espera aquí.
                 cajero = null;
-                if (!CatalogoPermitido || !await CatalogoParaEleventa.ElPosMandaAsync(db, ct))
+                if (await PorQueNoVaElCatalogoAsync(db, ct) is { } noVa)
                 {
-                    envio.Error = CatalogoParaEleventa.Apagado;
+                    envio.Error = noVa;
                     await db.SaveChangesAsync(ct);
                     return false;
                 }
@@ -1149,9 +1183,9 @@ public sealed class EnvioVentasEleventa(
             case TipoEnvioEleventa.Departamento:
                 // Un departamento emparejado: su nombre o su borrado, como eleventa. Como el producto, a nombre de la configuración.
                 cajero = null;
-                if (!CatalogoPermitido || !await CatalogoParaEleventa.ElPosMandaAsync(db, ct))
+                if (await PorQueNoVaElCatalogoAsync(db, ct) is { } noVa2)
                 {
-                    envio.Error = CatalogoParaEleventa.Apagado;
+                    envio.Error = noVa2;
                     await db.SaveChangesAsync(ct);
                     return false;
                 }
@@ -1286,7 +1320,11 @@ public sealed class EnvioVentasEleventa(
                 if (envio.FolioRepetido || descartada)
                     nivel = LogLevel.Warning;
             }
-            (_ultimoError, _rechazado) = (null, null);
+            // Lo del catálogo no toca lo que dice la bandeja de las ventas (lo atorado, el último error).
+            if (!DelCatalogo(envio))
+                (_ultimoError, _rechazado) = (null, null);
+            else
+                _rechazosDelCatalogo.TryRemove(envio.Id, out _);
             // Eleventa contestó, y a tiempo: el cobro puede volver a esperarlo. Si entró después de lo que el cobro espera (un Wi-Fi lento)
             // no: costaría esa espera en cada venta y no una vez por minuto (auditoría, 2026-11-04).
             if (Stopwatch.GetElapsedTime(inicio) < TimeSpan.FromSeconds(opciones.SegundosAlCobrar))
@@ -1345,25 +1383,37 @@ public sealed class EnvioVentasEleventa(
         catch (Exception ex)
         {
             Volatile.Write(ref perdido, 1);
-            envio.Error = _ultimoError = Recortar(LectorEleventa.Explicar(ex, servidor));
+            envio.Error = Recortar(LectorEleventa.Explicar(ex, servidor));
+            if (!DelCatalogo(envio))
+                _ultimoError = envio.Error;
             // Si no fue la red, eleventa contestó que no y deshizo lo que llevaba: no está allá, y la lectura ya lo puede
             // descontar. De lo que se cortó por la red o por tiempo (o a medias) no se sabe. Tampoco de un choque de candados:
             // otra escritura tenía esos renglones, quizá la de un intento anterior que se cortó por tiempo y sigue abierta
             // (revisión del 2026-10-17); se reintenta sin darlo por rechazado.
             var rechazado = !EsDeRed(ex) && !EsChoqueDeCandados(ex) && !buscando;
             // Sin turno abierto en eleventa no se rechaza: se manda en cuanto lo abran, y dejarla por revisar sería de más.
-            _rechazado = rechazado && !CorteEnElPiloto.EsEspera(ex.Message) && !LectorEleventa.EsDeConfiguracion(ex)
-                ? new Rechazo(envio.Id, _rechazado is { } antes && antes.Id == envio.Id ? antes.Veces + 1 : 1) : null;
+            // Lo del catálogo no es lo que detiene la bandeja (no se da por atorado) ni hace que el cobro deje de esperar a eleventa: sin
+            // red, solo lo del catálogo espera un rato.
+            if (!DelCatalogo(envio))
+                _rechazado = rechazado && !CorteEnElPiloto.EsEspera(ex.Message) && !LectorEleventa.EsDeConfiguracion(ex)
+                    ? new Rechazo(envio.Id, _rechazado is { } antes && antes.Id == envio.Id ? antes.Veces + 1 : 1) : null;
             if (EsDeRed(ex))
-                _sinRedHastaUtc = ahora + SinRedPor;
+            {
+                if (DelCatalogo(envio))
+                    _catalogoSinRedHastaUtc = ahora + SinRedPor;
+                else
+                    _sinRedHastaUtc = ahora + SinRedPor;
+            }
             else if (rechazado)
                 EnCurso.Rechazado(envio.Id);
             (nivel, resultado) = (LogLevel.Warning, $"pendiente, se vuelve a intentar: {envio.Error}{LectorEleventa.DetalleParaElRegistro(ex, servidor)}");
             // Algo del catálogo que eleventa rechaza una y otra vez (no la red, no un choque de candados): por revisar, no para siempre.
-            if (rechazado && envio.Tipo is TipoEnvioEleventa.Producto or TipoEnvioEleventa.Departamento && envio.Intentos >= RechazosDelCatalogo)
+            if (rechazado && DelCatalogo(envio) && _rechazosDelCatalogo.AddOrUpdate(envio.Id, 1, (_, n) => n + 1) is var rechazos
+                && rechazos >= RechazosDelCatalogo)
             {
                 (envio.Estado, envio.PorRevisarPorque, envio.PorRevisarUtc) = (EstadoEnvioEleventa.PorRevisar, MotivoPorRevisar.Otro, reloj.GetUtcNow().UtcDateTime);
-                resultado = $"por revisar después de {envio.Intentos} intentos: {envio.Error}";
+                _rechazosDelCatalogo.TryRemove(envio.Id, out _);
+                resultado = $"por revisar después de {rechazos} rechazos de eleventa: {envio.Error}";
             }
             // El detalle completo solo de lo inesperado: la red caída, el tiempo o lo que contestó eleventa ya lo dice el renglón.
             detalle = EsDeRed(ex) || ex is FbException ? null : ex;

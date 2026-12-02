@@ -208,6 +208,8 @@ builder.Services.AddSingleton<KardexDelConteo>();
 // Y manda cada venta a eleventa (solo si Eleventa:Escribir), con su bandeja de salida.
 // Lo que falta para poder prender «el POS manda en el catálogo» (las pruebas lo dan por resuelto para probar el camino de la bandeja).
 builder.Services.TryAddSingleton(RequisitosDelCatalogo.DelCodigo);
+// El ensayo en seco de prenderlo: una lectura en vivo a la vez (las pruebas ponen una de mentiras).
+builder.Services.TryAddSingleton<EnsayoEnVivo>();
 builder.Services.AddSingleton<EnvioVentasEleventa>();
 builder.Services.AddHostedService(proveedor => proveedor.GetRequiredService<EnvioVentasEleventa>());
 // El camino del cobro, una vuelta al arrancar (se deshace): el primer cobro del día no pasa del plazo de la caja.

@@ -183,7 +183,8 @@ dejaron para la 6.2:
 
 ## Pasos
 
-**A. El POS manda en el catálogo** (no necesita el central; puede empezar ya):
+**A. El POS manda en el catálogo** (no necesita el central; puede empezar ya). Los pasos 1 a 4 están programados (2026-11-30, cuatro
+PR en serie; ver `docs/migracion-eleventa.md`, «El catálogo, mandado a eleventa»):
 
 1. El interruptor por sucursal y separar los candados de catálogo de los de inventario.
 2. Juntar en los documentos lo ya observado en la tienda del alta, la edición y la baja de un producto en eleventa.
@@ -213,12 +214,32 @@ dejaron para la 6.2:
 - El aviso de un departamento que no cabe en 20 letras es uno por departamento; el nombre se corrige aquí (los nombres salen de la
   propuesta de departamentos del dueño).
 
+**Pendientes del paso A4:**
+
+- **El aviso de un cambio hecho en eleventa** sale en cada lectura en que se ve, no queda guardado: si nadie lo mira, solo queda lo que
+  el puente vuelve a poner. Una lista persistente («cambiaron en eleventa…») sería mejor.
+- **Un producto eliminado allá** vuelve a darse de alta allá desde aquí (con otro `PRODUCTOS.ID`); no se distingue de uno que se perdió.
+- **El eco del departamento:** un departamento borrado allá que aquí sigue activo se vuelve a crear allá con el siguiente producto.
+- **El costo de F4 no se concilia** (dueño, 2026-11-30; ver arriba).
+- **El borrado de un departamento espera a cualquier producto pendiente**, no solo a los suyos: es lo seguro (ninguno se queda en el
+  «- Sin Departamento -»), pero un producto que no puede entrar (en la venta en pantalla de una caja) detiene el borrado.
+- **Los rechazos del catálogo se cuentan en la memoria del servicio:** si el servicio se reinicia, se vuelven a contar desde cero.
+- **El alta a granel por litro o por pieza a granel** queda por revisar hasta observarla en eleventa.
+- El mayoreo sin decidir ya no es un pendiente: es anulable, no se toca.
+
 **Para poder encender:**
 
-- La opción de la PC `Eleventa:CatalogoDesdeElPos`, apagada de fábrica: sin ella, la bandeja no pone nada del catálogo.
-- `CatalogoParaEleventa.FaltaParaEncender` vacío: que la lectura deje de pisar el catálogo (A4) y **un ensayo en seco de la primera vez**
-  (la lista, de solo lectura, de lo que cambiaría en eleventa) para que el dueño lo vea antes. Mientras falte algo, la bandeja no pone nada
-  del catálogo aunque alguien prenda el interruptor a mano.
+- La opción de la PC `Eleventa:CatalogoDesdeElPos`, apagada de fábrica: sin ella, la bandeja no pone nada del catálogo y el interruptor
+  no se ve.
+- `CatalogoParaEleventa.FaltaParaEncender`: con el A4 la lectura ya no pisa y el ensayo en seco existe, pero **falta recibir mercancía en
+  el POS (paso R2)**. Encendido, la advertencia prohíbe recibir mercancía en eleventa, y el POS todavía no la recibe (el candado de
+  inventario sigue mientras la lectura está prendida). Lo quita el R2. Se confirma con el dueño (revisión del #278); mientras, del lado
+  seguro. Mientras falte algo, la bandeja no pone nada del catálogo aunque alguien prenda el interruptor a mano.
+- Al prenderlo (Configuración › «Quién manda en el catálogo»), el dueño ve el **ensayo en seco** junto a la confirmación (cuántas altas,
+  cambios, bajas, por revisar, departamentos nuevos y borrados, con ejemplos; solo lee) y **confirma la advertencia**: «Mientras esté
+  encendido, en eleventa no se modifican productos, precios ni departamentos ni se recibe mercancía: el POS lo pisa. Si alguien lo hace en
+  eleventa, el riesgo es de quien lo enciende». Enter confirma, Escape cancela. Sin un ensayo que haya leído eleventa, no se prende. La
+  bitácora guarda quién lo prendió y con qué advertencia.
 
 **B. Un solo catálogo** (necesita la 6.1 funcionando):
 

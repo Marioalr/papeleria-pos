@@ -333,7 +333,8 @@ Firebird en local.
   el POS. Pasa a R3: que `observar-eleventa` revise cada recibo contra lo que escribiría el POS, y probarla contra una copia.
 - **R2. El POS recibe con eleventa activo.** El interruptor, el candado abierto para las tres formas, el tipo de envío,
   `RecepcionesParaEleventa`, la lectura (después de #275 y #278), el kardex del conteo, la restauración, la pantalla de la
-  bandeja y la documentación en `migracion-eleventa.md`.
+  bandeja y la documentación en `migracion-eleventa.md`. También quita de `CatalogoParaEleventa.FaltaParaEncender` el «Falta
+  recibir mercancía en el POS (paso R2)» que dejó el #278: encendido, en eleventa ya no se recibe.
 - **R3. Ensayo** contra la copia en la PC de desarrollo, y la observación de arriba un sábado o domingo.
 - **R4. Cambiar precio y mayoreo al recibir,** como el F4 de eleventa, en las tres formas de recibir. Va justo después de
   R2 y de A4 (#278), no a «Recomendaciones»: F4 pasa solo al POS y no debe hacer falta abrir eleventa para cambiar un
