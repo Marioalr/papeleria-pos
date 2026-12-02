@@ -120,6 +120,21 @@ function esconderFotoFlotante() {
     if (fotoFlotante) fotoFlotante.hidden = true;
 }
 
+async function pedirFotoGrande(con, img, nombre) {
+    let grande = null;
+    try {
+        grande = await pantalla?.invokeMethodAsync('FotoGrande', con.dataset.fotoClave ?? '');
+    } catch {
+        grande = null;
+    }
+    // Mientras llegaba, el mouse se fue a otro lado.
+    if (fotoBajo !== con || !con.isConnected) return;
+    img.src = grande ?? con.getAttribute('src') ?? '';
+    img.alt = '';
+    nombre.textContent = con.dataset.fotoNombre ?? '';
+    acomodarFotoFlotante(con);
+}
+
 function mostrarFotoFlotante(con) {
     fotoReloj = null;
     // Se fue mientras (la pantalla se pintó otra vez sin él) o ya no tiene foto.
@@ -132,9 +147,18 @@ function mostrarFotoFlotante(con) {
         document.body.append(fotoFlotante);
     }
     const [img, nombre] = fotoFlotante.children;
+    // Las tarjetas de F2 llevan su miniatura chica (2026-12-02): la grande se pide aquí, a la venta, solo al pasar el mouse.
+    if (con.dataset.foto === 'pedir') {
+        pedirFotoGrande(con, img, nombre);
+        return;
+    }
     img.src = con.dataset.foto;
     img.alt = '';
     nombre.textContent = con.dataset.fotoNombre ?? '';
+    acomodarFotoFlotante(con);
+}
+
+function acomodarFotoFlotante(con) {
     fotoFlotante.hidden = false;
     // Junto al renglón (el de la lista, el del ticket o la tarjeta de F2), centrada con él; cerca de la orilla, se acomoda.
     const junto = (con.closest('.vn-res, tr, [data-tarjeta]') ?? con).getBoundingClientRect();
