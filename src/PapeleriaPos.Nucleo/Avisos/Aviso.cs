@@ -86,7 +86,10 @@ public static class ModulosDeAvisos
     public static readonly ModuloDeAvisos Inventario = new("inventario", "Inventario", "cajas");
     public static readonly ModuloDeAvisos Eleventa = new("eleventa", "Piloto con eleventa", "alerta");
 
-    public static IReadOnlyList<ModuloDeAvisos> Todos { get; } = [Impresiones, Inventario, Eleventa];
+    /// <summary>La subida al central (paso 5): cuando se detiene o lleva un día sin subir.</summary>
+    public static readonly ModuloDeAvisos Central = new("central", "Central", "red");
+
+    public static IReadOnlyList<ModuloDeAvisos> Todos { get; } = [Impresiones, Inventario, Eleventa, Central];
 
     public static ModuloDeAvisos De(string clave) =>
         Todos.FirstOrDefault(m => string.Equals(m.Clave, clave, StringComparison.OrdinalIgnoreCase)) ?? new(clave, clave, "alerta");

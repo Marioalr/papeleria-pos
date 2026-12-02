@@ -1,0 +1,215 @@
+@* Configuración › Central (docs/propuestas/central-subida-y-cuadre.md, «La tarjeta «Central»»): enlazar la tienda con el central (su dirección y
+   el código de un solo uso que dio central-codigo), cómo va la subida, «Reintentar» si se detuvo y «Desenlazar». Con «Configuración de la
+   tienda». La llave nunca llega aquí. Se pone al día sola cada pocos segundos mientras está abierta. Solo teclado: Enter en el código enlaza;
+   al enlazar, el foco va a «Desenlazar»; «Desenlazar» pide confirmar (Esc cancela) y después el foco vuelve a la dirección. *@
+@implements IDisposable
+@inject ClienteCaja Cliente
+@inject ModuloCaja Js
+
+@if (_estado is null)
+{
+    <p class="@(_error is null ? "vn-cfg-nota" : "vn-cfg-error")">@(_error ?? "Cargando…")</p>
+}
+else if (!_estado.Enlazada)
+{
+    <p class="vn-cfg-nota">Esta tienda no está enlazada: no sube nada. En el central se genera un código con «central-codigo»; vale 30 minutos y una vez.
+        La dirección es la IP de NetBird del central, con su puerto.</p>
+    <div class="vn-cfg-campos">
+        <label class="en-linea">Dirección del central
+            <input id="central-direccion" class="vn-ctl" type="url" placeholder="http://100.64.0.10:5080" disabled="@_ocupado"
+                   @bind="_direccion" @bind:event="oninput" autocomplete="off" />
+        </label>
+        <label class="en-linea">Código
+            <input id="central-codigo" class="vn-ctl" placeholder="XXXX-XXXX-XXXX" disabled="@_ocupado" maxlength="20"
+                   @bind="_codigo" @bind:event="oninput" @onkeydown="AlTeclearCodigo" autocomplete="off" />
+        </label>
+    </div>
+    <div class="vn-botonera"><button id="central-enlazar" class="vn-boton chico" disabled="@_ocupado" @onclick="EnlazarAsync">@(_ocupado ? "Enlazando…" : "Enlazar")</button></div>
+}
+else
+{
+    <p class="vn-cfg-nota">Enlazada con <strong>@_estado.Direccion</strong>.@(_estado.BandejaEncendida ? "" : " La bandeja está apagada en esta PC (Central:Bandeja): no se marca ni se sube nada.")</p>
+    <p id="central-estado" class="@(_estado.Como == "Detenida" ? "vn-cfg-error" : "vn-cfg-nota")" role="status">@Describir(_estado)</p>
+    @if (!_confirmando)
+    {
+        <div class="vn-botonera">
+            @if (_estado.Como == "Detenida")
+            {
+                <button id="central-reintentar" class="vn-boton chico" disabled="@_ocupado" @onclick="ReintentarAsync">Reintentar</button>
+            }
+            <button id="central-desenlazar" class="vn-boton chico" disabled="@_ocupado" @onclick="Desenlazar">Desenlazar…</button>
+        </div>
+    }
+    else
+    {
+        <div id="central-confirmacion" class="vn-cfg-antes" @onkeydown="AlTeclearConfirmacion">
+            <p class="vn-cfg-nota">¿Desenlazar? Deja de subir y se apaga la bandeja. Lo pendiente se queda en la tienda, pero al enlazar otra vez
+                (con otro código del central) se sube todo de nuevo: el central aparta lo que tenía de esta tienda, y guarda a lo más 5.</p>
+            <div class="vn-botonera">
+                <button id="central-confirmar" class="vn-boton chico" disabled="@_ocupado" @onclick="DesenlazarAsync">Sí, desenlazar</button>
+                <button id="central-cancelar" class="vn-boton chico" @onclick="Cancelar">Cancelar</button>
+            </div>
+        </div>
+    }
+}
+@if (_error is not null && _estado is not null)
+{
+    <p class="vn-cfg-error" role="alert">@_error</p>
+}
+
+@code {
+    [Parameter, EditorRequired] public CajaDto Caja { get; set; } = null!;
+
+    /// <summary>Quien entró: con «Configuración de la tienda».</summary>
+    [Parameter, EditorRequired] public SesionDto Sesion { get; set; } = null!;
+
+    /// <summary>Cada cuánto se pone al día mientras está abierta.</summary>
+    private static readonly TimeSpan CadaCuanto = TimeSpan.FromSeconds(5);
+
+    private EstadoDelCentralDto? _estado;
+    private string? _error;
+    private string _direccion = "";
+    private string _codigo = "";
+    private bool _ocupado;
+    private bool _confirmando;
+    private string? _enfocar;
+    private Timer? _reloj;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LeerAsync();
+        _reloj = new Timer(_ => _ = InvokeAsync(async () =>
+        {
+            if (_ocupado || _confirmando)
+                return;
+            await LeerAsync();
+            StateHasChanged();
+        }), null, CadaCuanto, CadaCuanto);
+    }
+
+    private async Task LeerAsync()
+    {
+        try
+        {
+            _estado = await Cliente.CentralAsync(Caja.Id, Sesion.UsuarioId);
+            if (_error is not null && !_ocupado)
+                _error = null;
+        }
+        catch (ErrorCaja ex)
+        {
+            _error = ex.Message;
+        }
+    }
+
+    /// <summary>Lo que dice la tarjeta de cómo va, en palabras.</summary>
+    public static string Describir(EstadoDelCentralDto e)
+    {
+        var hora = e.UltimaSubidaUtc is { } ultima ? $" Última subida: {HoraMexico.ALocal(ultima):HH:mm}." : "";
+        var faltan = e.Pendientes > 0 ? $" Faltan {e.Pendientes:N0} por subir." : "";
+        return e.Como switch
+        {
+            "AlDia" => "Al día: el central tiene todo lo de esta tienda." + hora,
+            "Subiendo" => "Subiendo." + faltan + hora,
+            "SinConexion" => $"Sin conexión con el central desde las {HoraMexico.ALocal(e.DesdeUtc):HH:mm}: se reintenta solo.{faltan}{hora}",
+            "Esperando" => $"Esperando: {e.Motivo}{faltan}{hora}",
+            "Detenida" => $"Detenida: {e.Motivo}{faltan}{hora}",
+            "EnPausa" => $"En pausa: {e.Motivo}{faltan}",
+            _ => "Sin enlazar.",
+        };
+    }
+
+    private async Task AlTeclearCodigo(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter")
+            await EnlazarAsync();
+    }
+
+    private async Task EnlazarAsync()
+    {
+        if (_ocupado)
+            return;
+        _ocupado = true;
+        _error = null;
+        try
+        {
+            _estado = await Cliente.EnlazarCentralAsync(Caja.Id, new SolicitudEnlaceDelCentral(Sesion.UsuarioId, _direccion, _codigo));
+            _codigo = "";
+            _enfocar = "#central-desenlazar";
+        }
+        catch (ErrorCaja ex)
+        {
+            _error = ex.Message;
+            _enfocar = "#central-codigo";
+        }
+        finally
+        {
+            _ocupado = false;
+        }
+    }
+
+    private async Task ReintentarAsync()
+    {
+        _ocupado = true;
+        try
+        {
+            _estado = await Cliente.ReintentarCentralAsync(Caja.Id, new SolicitudDelCentral(Sesion.UsuarioId));
+            _enfocar = "#central-desenlazar";
+        }
+        catch (ErrorCaja ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _ocupado = false;
+        }
+    }
+
+    private void Desenlazar()
+    {
+        _confirmando = true;
+        _enfocar = "#central-cancelar";
+    }
+
+    private void Cancelar()
+    {
+        _confirmando = false;
+        _enfocar = "#central-desenlazar";
+    }
+
+    private void AlTeclearConfirmacion(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape")
+            Cancelar();
+    }
+
+    private async Task DesenlazarAsync()
+    {
+        _ocupado = true;
+        try
+        {
+            _estado = await Cliente.DesenlazarCentralAsync(Caja.Id, new SolicitudDelCentral(Sesion.UsuarioId));
+            _confirmando = false;
+            _enfocar = "#central-direccion";
+        }
+        catch (ErrorCaja ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _ocupado = false;
+        }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (_enfocar is { } selector)
+        {
+            _enfocar = null;
+            await Js.EnfocarAsync(selector);
+        }
+    }
+
+    public void Dispose() => _reloj?.Dispose();
+}

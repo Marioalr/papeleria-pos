@@ -351,6 +351,22 @@ public sealed partial class ClienteCaja(HttpClient http, ConexionCaja conexion, 
     public Task<List<Rapido>> GuardarRapidosAsync(Guid cajaId, SolicitudRapidos solicitud) =>
         ConRespaldoAsync(() => _http.PutAsync<List<Rapido>>($"api/cajas/{cajaId}/configuracion/rapidos", solicitud));
 
+    /// <summary>
+    /// Configuración › Central (docs/propuestas/central-subida-y-cuadre.md, «La tarjeta «Central»»): si la tienda está enlazada y cómo va
+    /// la subida. Solo con la caja principal en línea: el enlace vive en su servicio.
+    /// </summary>
+    public async Task<EstadoDelCentralDto> CentralAsync(Guid cajaId, Guid usuarioId) =>
+        (await _http.GetAsync<EstadoDelCentralDto>($"api/cajas/{cajaId}/central?usuarioId={usuarioId}"))!;
+
+    public Task<EstadoDelCentralDto> EnlazarCentralAsync(Guid cajaId, SolicitudEnlaceDelCentral solicitud) =>
+        _http.PostAsync<EstadoDelCentralDto>($"api/cajas/{cajaId}/central/enlace", solicitud);
+
+    public Task<EstadoDelCentralDto> DesenlazarCentralAsync(Guid cajaId, SolicitudDelCentral solicitud) =>
+        _http.PostAsync<EstadoDelCentralDto>($"api/cajas/{cajaId}/central/desenlazar", solicitud);
+
+    public Task<EstadoDelCentralDto> ReintentarCentralAsync(Guid cajaId, SolicitudDelCentral solicitud) =>
+        _http.PostAsync<EstadoDelCentralDto>($"api/cajas/{cajaId}/central/reintentar", solicitud);
+
     /// <summary>El rastreo de copias de la sucursal (docs/propuestas/cuenta-de-copias.md).</summary>
     public async Task<RastreoDeCopiasDto> RastreoDeCopiasAsync(Guid sucursalId) =>
         await ConRespaldoAsync(() => _http.GetAsync<RastreoDeCopiasDto>($"api/sucursales/{sucursalId}/rastreo-de-copias"))

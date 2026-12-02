@@ -11,9 +11,10 @@ namespace PapeleriaPos.Pruebas.Datos;
 
 /// <summary>
 /// La estructura mínima que el central lee (docs/propuestas/central-subida-y-cuadre.md, «Lo que aplica el central»): una migración que
-/// quita o renombra una columna o una tabla que viaja deja a las tiendas de antes subiendo algo que el central descartaría callado. Una
-/// migración así, posterior a <see cref="ContratoDeSubida.EstructuraMinima"/>, no pasa hasta subir la mínima (o decidir otra cosa y
-/// dejarla aquí, en <see cref="Decididas"/>, con su porqué).
+/// quita o renombra una columna o una tabla que viaja deja a las tiendas de antes subiendo algo que el central descartaría callado; una que
+/// le cambia el tipo a una columna, la deja sin nulos o pone un índice único nuevo (paso 5) deja que lo de antes ya no quepa. Una migración
+/// así, posterior a <see cref="ContratoDeSubida.EstructuraMinima"/>, no pasa hasta subir la mínima (o decidir otra cosa y dejarla aquí, en
+/// <see cref="Decididas"/>, con su porqué).
 /// </summary>
 public sealed class EstructuraMinimaTests
 {
@@ -25,6 +26,12 @@ public sealed class EstructuraMinimaTests
     {
         DropColumnOperation c when Viaja(c.Table) => [$"quita la columna {c.Table}.{c.Name}"],
         RenameColumnOperation c when Viaja(c.Table) => [$"renombra la columna {c.Table}.{c.Name} a {c.NewName}"],
+        // Otro tipo, o una columna que deja de aceptar nulos: lo de una tienda de antes puede no caber (paso 5).
+        AlterColumnOperation c when Viaja(c.Table) && (c.ClrType != c.OldColumn.ClrType || c.ColumnType != c.OldColumn.ColumnType)
+            => [$"cambia el tipo de la columna {c.Table}.{c.Name}"],
+        AlterColumnOperation c when Viaja(c.Table) && !c.IsNullable && c.OldColumn.IsNullable => [$"deja sin nulos la columna {c.Table}.{c.Name}"],
+        // Un índice único nuevo: dos filas de una tienda de antes pueden chocar en el central (paso 5).
+        CreateIndexOperation i when i.IsUnique && Viaja(i.Table) => [$"pone el índice único {i.Name} en {i.Table}"],
         // De una tabla que se quita o se renombra no se sabe si viajaba (ya no está en el modelo): cuenta, salvo si se sabe que no viaja.
         DropTableOperation t when !NoViaja(t.Name) => [$"quita la tabla {t.Name}"],
         RenameTableOperation t when !NoViaja(t.Name) => [$"renombra la tabla {t.Name} a {t.NewName ?? t.Name}"],
@@ -63,6 +70,9 @@ public sealed class EstructuraMinimaTests
                 "quita la tabla Marcas",
                 "renombra la tabla Ventas a VentasNuevas",
                 "quita la tabla TablaQueYaNoExiste",
+                "cambia el tipo de la columna Ventas.TotalCentavos",
+                "deja sin nulos la columna Ventas.Nota",
+                "pone el índice único IX_Ventas_Nota en Ventas",
             ],
             LoQueQuitaDeLoQueViaja(
             [
@@ -71,10 +81,28 @@ public sealed class EstructuraMinimaTests
                 new DropTableOperation { Name = "Marcas" },
                 new RenameTableOperation { Name = "Ventas", NewName = "VentasNuevas" },
                 new DropTableOperation { Name = "TablaQueYaNoExiste" },
+                new AlterColumnOperation
+                {
+                    Table = "Ventas", Name = "TotalCentavos", ClrType = typeof(string), ColumnType = "TEXT",
+                    OldColumn = new AddColumnOperation { Table = "Ventas", Name = "TotalCentavos", ClrType = typeof(long), ColumnType = "INTEGER" },
+                },
+                new AlterColumnOperation
+                {
+                    Table = "Ventas", Name = "Nota", ClrType = typeof(string), ColumnType = "TEXT", IsNullable = false,
+                    OldColumn = new AddColumnOperation { Table = "Ventas", Name = "Nota", ClrType = typeof(string), ColumnType = "TEXT", IsNullable = true },
+                },
+                new CreateIndexOperation { Name = "IX_Ventas_Nota", Table = "Ventas", Columns = ["Nota"], IsUnique = true },
                 // Lo que no viaja, o agregar, no cuenta.
                 new DropColumnOperation { Table = "Avisos", Name = "Texto" },
                 new DropTableOperation { Name = "Busquedas" },
                 new AddColumnOperation { Table = "Ventas", Name = "Nueva", ClrType = typeof(int) },
+                // Un índice que no es único, o un cambio que no cambia el tipo ni quita los nulos, tampoco.
+                new CreateIndexOperation { Name = "IX_Ventas_Otra", Table = "Ventas", Columns = ["Nota"] },
+                new AlterColumnOperation
+                {
+                    Table = "Ventas", Name = "Nota", ClrType = typeof(string), ColumnType = "TEXT", IsNullable = true,
+                    OldColumn = new AddColumnOperation { Table = "Ventas", Name = "Nota", ClrType = typeof(string), ColumnType = "TEXT", IsNullable = false },
+                },
             ]));
     }
 }

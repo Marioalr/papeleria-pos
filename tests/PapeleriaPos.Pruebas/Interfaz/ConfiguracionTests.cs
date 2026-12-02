@@ -80,7 +80,7 @@ public sealed class ConfiguracionTests(ServicioDePrueba servicio) : IClassFixtur
     /// hay «Reglas».
     /// </summary>
     [Theory]
-    [InlineData("dueno", "3333", "Tienda,Venta y cobro,Mostrador y temporadas,Efectivo y corte,Ticket,Impresoras e impresiones,Inventario,Usuarios y permisos,Avisos por Telegram,Cajas,Respaldos,Bitácora,Teclas,Acerca de")]
+    [InlineData("dueno", "3333", "Tienda,Venta y cobro,Mostrador y temporadas,Efectivo y corte,Ticket,Impresoras e impresiones,Inventario,Usuarios y permisos,Avisos por Telegram,Cajas,Respaldos,Central,Bitácora,Teclas,Acerca de")]
     [InlineData("encargado", "2222", "Tienda,Venta y cobro,Mostrador y temporadas,Ticket,Impresoras e impresiones,Inventario,Bitácora,Teclas,Acerca de")]
     public async Task Los_grupos_son_los_de_los_permisos_de_quien_entro(string usuario, string pin, string grupos)
     {

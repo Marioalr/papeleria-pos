@@ -32,17 +32,22 @@ public static class BaseDeDatos
         // Los disparadores de la bandeja del central estorban a una migración (SQLite no quita una columna que un disparador
         // nombra): se quitan antes y, si estaban, se reponen justo después, ya como los pide esta versión. Así lo que escribe
         // lo de abajo (MigracionPermisos) y quien prepare la base sin el servicio (las Herramientas) también queda marcado
-        // (revisión del PR #269). El servicio después los pone o los quita según Central:Bandeja.
+        // (revisión del PR #269). El servicio después los pone o los quita según el enlace con el central (y Central:Bandeja).
         // Quitarlos, migrar y reponerlos no se cancela (revisión del #285): detenerse entre migrar y reponer dejaba la base sin
         // disparadores con la bandeja encendida, y lo que se cambiara después ya no subía, sin que nada lo dijera.
         // Sin migraciones pendientes no se llama a MigrateAsync: aun sin nada que hacer toma y suelta su candado
         // (__EFMigrationsLock), dos escrituras con synchronous=FULL en cada arranque (#289).
-        if ((await db.Database.GetPendingMigrationsAsync(CancellationToken.None)).Any())
+        if ((await db.Database.GetPendingMigrationsAsync(CancellationToken.None)).ToList() is { Count: > 0 } pendientes)
         {
             var reponer = (await BandejaDelCentral.AplicarAsync(db, encendida: false, CancellationToken.None)).Quitados > 0;
             await db.Database.MigrateAsync(CancellationToken.None);
             if (reponer)
+            {
                 await BandejaDelCentral.AplicarAsync(db, encendida: true, CancellationToken.None);
+                // Lo que esas migraciones escribieron no se marcó (los disparadores estaban quitados): sus tablas se marcan completas
+                // (MigracionesQueEscriben, paso 5 del central). Con la bandeja apagada no hace falta: encenderla sube todo.
+                await MigracionesQueEscriben.MarcarAsync(db, pendientes, CancellationToken.None);
+            }
         }
         ct.ThrowIfCancellationRequested();
         // Las impresiones de antes de su número del día lo reciben una vez (paso 3b); después, nada que hacer.

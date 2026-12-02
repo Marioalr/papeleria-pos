@@ -145,8 +145,18 @@ public static class BandejaDelCentral
             db.GetService<ILoggerFactory>().CreateLogger(typeof(BandejaDelCentral).FullName!).LogWarning(
                 "Bandeja del central: se quitó la fila «{Fila}» que se quedó confirmada; mientras estuvo nada se marcaba, así que hay que volver a subir todo.",
                 SinMarcar);
-        if (seQuedo || (await EnLaBaseAsync(db, ct)).Count == 0)
+        // Si falta cualquiera de los que pide el modelo (no solo todos), lo que se escribió en esas tablas no se marcó: también es un
+        // hueco (paso 5). Al migrar no pasa: PrepararAsync los repone en el mismo arranque.
+        var hay = await EnLaBaseAsync(db, ct);
+        var faltan = Disparadores(db.Model).Keys.Count(n => !hay.ContainsKey(n));
+        if (seQuedo || faltan > 0)
+        {
+            if (hay.Count > 0 && faltan > 0)
+                db.GetService<ILoggerFactory>().CreateLogger(typeof(BandejaDelCentral).FullName!).LogWarning(
+                    "Bandeja del central: faltaban {Faltan} de sus disparadores; lo que se escribió en esas tablas no se marcó, así que hay que volver a subir todo.",
+                    faltan);
             await OlvidarLaSubidaCompletaAsync(db, ct);
+        }
         var resultado = await AplicarAsync(db, encendida: true, ct);
         if (transaccion is not null)
             await transaccion.CommitAsync(ct);
@@ -168,6 +178,12 @@ public static class BandejaDelCentral
         return resultado;
     }
 
+    /// <summary>
+    /// El central perdió algo que la tienda ya no tiene (contestó un hueco por debajo de lo confirmado: se restauró el central): se olvida
+    /// la subida completa y el envío empieza otra vez por subir todo, con época nueva (paso 5).
+    /// </summary>
+    public static Task<int> VolverASubirTodoAsync(PosDbContext db, CancellationToken ct = default) => OlvidarLaSubidaCompletaAsync(db, ct);
+
     /// <summary>Quita las marcas de la subida completa y de la que está en camino (y la de «apagada» de antes del #287).</summary>
     private static Task<int> OlvidarLaSubidaCompletaAsync(PosDbContext db, CancellationToken ct) =>
         db.Secuencias.Where(s => s.Nombre.StartsWith(SubidaCompleta) || s.Nombre.StartsWith(SubiendoTodo) || s.Nombre == "bandeja:apagada-en")
@@ -185,6 +201,10 @@ public static class BandejaDelCentral
         await using var transaccion = db.Database.CurrentTransaction is null ? await db.Database.BeginTransactionAsync(ct) : null;
         if ((await EnLaBaseAsync(db, ct)).Count == 0)
             throw new InvalidOperationException("La bandeja del central está apagada: no se puede subir todo.");
+        // No dos veces (paso 5): con una en camino en la época de hoy, esa; otra pediría una época nueva y apartaría otra réplica.
+        if (await IdentidadDeLaInstalacion.EpocaAsync(db, ct) is { } deHoy
+            && await db.Secuencias.Where(s => s.Nombre == SubiendoTodo + Nombre(deHoy)).Select(s => (long?)s.Valor).SingleOrDefaultAsync(ct) is { } enCamino)
+            return (deHoy, enCamino);
         var epoca = Guid.NewGuid();
         var ahora = db.Reloj.GetUtcNow().UtcDateTime;
         if (await db.Instalacion.ExecuteUpdateAsync(u => u.SetProperty(i => i.Epoca, epoca).SetProperty(i => i.EpocaDesdeUtc, ahora), ct) == 0)
@@ -237,8 +257,11 @@ public static class BandejaDelCentral
 
     private static string Nombre(Guid epoca) => epoca.ToString("D");
 
-    /// <summary>El último cambio que se marcó en la bandeja (el contador de <see cref="PorSubir"/>, aunque ya se hayan subido y quitado).</summary>
-    private static async Task<long> UltimoCambioAsync(PosDbContext db, CancellationToken ct)
+    /// <summary>
+    /// El último cambio que se marcó en la bandeja (el contador de <see cref="PorSubir"/>, aunque ya se hayan subido y quitado). Solo crece:
+    /// si algo dice que el central tiene más que esto, la base regresó en el tiempo (paso 5).
+    /// </summary>
+    public static async Task<long> UltimoCambioAsync(PosDbContext db, CancellationToken ct = default)
     {
         const string ultimo = "SELECT coalesce((SELECT \"seq\" FROM \"sqlite_sequence\" WHERE \"name\" = '" + Tabla + "'), 0) AS \"Value\"";
         return await db.Database.SqlQueryRaw<long>(ultimo).SingleAsync(ct);
