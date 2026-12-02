@@ -355,7 +355,9 @@ encabezado, el central contesta 400 sin leer el cuerpo.
 
 Cada respuesta lleva el resultado, `hasta` y, si no se aceptó, el motivo en palabras. `hasta` es dónde va el central en
 esa época después del lote; en «rechazado» es **siempre 0** (no dice nada de dónde va). Los motivos son textos fijos: lo
-que dijo el lector de gzip o de JSON (que puede traer pedazos del lote) va solo al registro del central.
+que dijo el lector de gzip o de JSON (que puede traer pedazos del lote) va solo al registro del central. El rechazo por una
+época ya apartada lleva además `codigo` = `epoca-apartada` (paso 5, tercera revisión): la tienda actúa por el código y el
+motivo queda para personas; un rechazo sin código la detiene.
 
 Las que no son sobre el lote llevan solo el motivo:
 - **401** sin llave o con una que no es, también desde la misma máquina. Más de 20 en un minuto desde una misma dirección
@@ -657,16 +659,39 @@ borraría marcas de cambios que nunca subieron. Para que no pase:
   contador ya pasa de donde va el central, y el primer lote quedaría por debajo de él (el central contestaría «repetido» con su
   `hasta` y la tienda borraría marcas que nunca subieron) o lo cruzaría (se aplicaría como si nada). Por eso lo confirmado va
   también **fuera de la base**, en `central.confirmado` (junto a ella y fuera de sus respaldos, escrito de un jalón como el
-  enlace): la época y su último `hasta` confirmado, y las épocas que ya pasaron en esa PC. Se escribe después de anotarlo en la
-  base, así que si algo se corta queda atrás, que nunca da un regreso falso.
+  enlace): la época y su último `hasta` confirmado, y las 50 épocas que ya pasaron en esa PC. Se escribe después de anotarlo en
+  la base, así que si algo se corta queda atrás, que nunca da un regreso falso; al empezar una subida completa se escribe la
+  época nueva (y la de antes pasa a las que ya pasaron).
 - **Antes de mandar cada lote,** si la base dice menos confirmado que `central.confirmado` en su época, o su época es una que ya
   pasó, la tienda no manda ni borra nada, olvida la subida completa y sube todo con época nueva. Queda también la revisión de
   antes: lo confirmado de su época, o el `hasta` que contesta el central, no puede pasar del contador de `PorSubir`.
+- **Nunca sigue a ciegas sin `central.confirmado`** (tercera revisión). La base anota `bandeja:confirmado-fuera` después de
+  escribir el archivo la primera vez; con eso se distinguen los dos casos en que falta o no se entiende:
+  - **la base ya lo había escrito:** alguien lo quitó o se dañó, y una copia vieja de la base ya no se notaría. Cuenta como
+    regreso: se sube todo con época nueva, y el archivo se escribe otra vez con ella. Ningún camino normal llega aquí (mudar la
+    base y restaurar un respaldo desde el POS pasan por «subir todo» y escriben el archivo con la época nueva);
+  - **la base nunca lo escribió:** es la primera vez con esta versión (o nunca se pudo escribir). Se crea desde lo que dice la
+    base y se sigue en la misma época, sin subir todo;
+  - **está, pero ahora no se abre** (un permiso, el antivirus): no se manda nada y se reintenta; si sigue igual, avisa (abajo);
+  - **se quedó atrás** (se cortó entre la base y el archivo): se pone al día con lo de la base en la siguiente revisión;
+  - **no se puede escribir:** lo aceptado se da por bueno igual (se borran sus marcas, avanza la última subida y la pausa vuelve
+    a 5 segundos); va al registro y, con 10 veces seguidas, un aviso en la caja que se quita en cuanto se escribe.
+- **El límite que queda:** `central.confirmado` va junto a la base, así que copiar a mano toda la carpeta de datos (la base y
+  él) los regresa juntos, y eso no se nota. La forma de regresar a un momento anterior es restaurar un respaldo desde el POS, que
+  cambia la época.
 - **Si el central contesta que la época ya está apartada** (una copia de una época vieja y sin `central.confirmado`), tampoco
-  hay nada que reintentar en ella: sube todo con época nueva, sin detenerse.
+  hay nada que reintentar en ella: sube todo con época nueva, sin detenerse. La tienda lo reconoce por el código de la respuesta
+  (`epoca-apartada`), no por el texto, que es para personas.
+- **Cada vez que la tienda empieza una época por su cuenta** (una copia vieja, un central restaurado que contesta «hueco», una
+  época apartada, un `hasta` que pasa de lo que ha marcado), se ve en la tienda: un renglón en la bitácora y un aviso en el «!»
+  («La tienda está subiendo todo otra vez al central»), que se quita solo al terminar. Y tiene tope, para que un central que
+  contesta mal no la ponga a marcar todo una y otra vez en la base de la caja: nunca dos a menos de 10 minutos (espera lo que
+  falta), y con más de 3 en un día se detiene y avisa. El tope se cuenta en memoria: reiniciar el servicio empieza de cero.
 - Lo prueban `SubidaAlCentralTests` con el central de verdad (una copia de la base puesta encima, con más cambios nuevos que la
-  ventaja del central: un primer lote entero por debajo y uno que la cruza; la réplica queda con lo mismo que la tienda) y
-  `SubidaAlCentralRespuestasTests` (un respaldo restaurado, una copia de la misma época y una de una época que ya pasó).
+  ventaja del central: un primer lote entero por debajo y uno que la cruza; la réplica queda con lo mismo que la tienda),
+  `SubidaAlCentralRespuestasTests` (un respaldo restaurado, una copia de la misma época y una de una época que ya pasó; sin
+  `central.confirmado` o dañado; la primera vez con esta versión; un corte entre la base y el archivo; un archivo que no se
+  puede escribir o abrir; el tope de épocas) y `ConfirmadoFueraDeLaBaseTests`.
 
 **Si la subida se detiene, alguien se entera.** «Rechazado», 401 o 403, un tipo que no cuadra o una base de otra sucursal
 detienen toda la subida de la sucursal, y la tarjeta solo la ve quien abre Configuración:
@@ -676,6 +701,10 @@ detienen toda la subida de la sucursal, y la tarjeta solo la ve quien abre Confi
 - **Con un día sin una subida aceptada** y algo por subir (sin red, el central apagado, NetBird caído), otro aviso igual: la
   venta sigue, pero la tienda lleva un día sin respaldo fuera. Cuenta desde que hay algo por subir (`bandeja:pendiente-desde`),
   no desde la última subida: un domingo cerrado no lo dispara con la primera venta del lunes. También se quita solo.
+- **Nunca se queda callada.** Lo de «un día sin subir» se revisa en cada vuelta, también en las que fallan, y desde cuándo hay
+  algo por subir se anota en cuanto se ve, antes de armar el lote. Con 10 vueltas seguidas que fallan igual (el archivo del
+  enlace o el de lo confirmado que no se abren, algo que truena siempre), un aviso en la caja que se quita con la siguiente vuelta
+  buena. Si lo que truena es armar el lote, a las 10 se detiene, como con un lote que no se puede armar.
 - **Un aviso ya no vale si se desenlazó** mientras el lote iba en camino: no se pone. Enlazar o desenlazar quita los de antes.
 - **Al reiniciar el servicio se reintenta solo,** sin oprimir nada: la detenida vive en memoria. Si el problema sigue, se
   vuelve a detener y a avisar.
@@ -686,14 +715,15 @@ Lo que hace la tienda con cada respuesta:
 
 | Respuesta | Lo que hace la tienda |
 |---|---|
-| Aceptado o repetido (`hasta`, al menos el del lote) | Borra sus marcas hasta `hasta`, si la época sigue siendo la del lote, y lo anota como confirmado (en la base y en `central.confirmado`). Si era la subida completa y `hasta` llega a su último cambio, queda su marca (`ConfirmadoAsync`) |
-| Hueco (`hasta`) | El central tiene menos de lo que la tienda ya le confirmó (se restauró el central, o una época nueva que no empezó en 0): olvida la subida completa y sube todo con época nueva. El central no manda un hueco con `hasta` desde lo confirmado; si llegara, se toma como confirmado hasta ahí |
+| Aceptado (`hasta`, el del lote) o repetido (`hasta`, al menos el del lote) | Borra sus marcas hasta `hasta`, si la época sigue siendo la del lote, y lo anota como confirmado (en la base y en `central.confirmado`). Si era la subida completa y `hasta` llega a su último cambio, queda su marca (`ConfirmadoAsync`) |
+| Hueco (`hasta`, menos que el `desde` del lote) | El central tiene menos de lo que la tienda ya le confirmó (se restauró el central, o una época nueva que no empezó en 0): olvida la subida completa y sube todo con época nueva |
 | Cuarentena | No borra nada. Reintenta cada 15 minutos; la tarjeta dice que espera a que se actualice el central |
-| Rechazado | No borra nada. Se detiene y avisa; la tarjeta tiene «Reintentar», y al reiniciar el servicio se reintenta solo. Si es por una época ya apartada, sube todo con época nueva |
+| Rechazado | No borra nada. Se detiene y avisa; la tarjeta tiene «Reintentar», y al reiniciar el servicio se reintenta solo. Con el código `epoca-apartada`, sube todo con época nueva |
 | 401 o 403 | Se detiene y avisa: la llave ya no sirve; se enlaza otra vez |
 | 429 o 503 | Espera lo que diga `Retry-After` (de 5 segundos a una hora; sin él, un minuto) |
-| Algo que no es del contrato | Un cuerpo que no se entiende («{}», vacío, HTML de otro servidor, JSON cortado), un aceptado sin `hasta` o con menos de lo mandado, un 5xx o una redirección: no borra nada ni lo cuenta como subida, y reintenta como sin red |
-| Sin red, tiempo agotado u otro error | Reintenta con pausas de 5 segundos a 5 minutos, que solo vuelven a 5 segundos con una subida aceptada. Nunca se rinde ni avisa en la caja (salvo el aviso de un día) |
+| Algo que no es del contrato | Un cuerpo que no se entiende («{}», vacío, HTML de otro servidor, JSON cortado), un aceptado sin `hasta` o con otro que el del lote, un repetido con menos, un hueco al que no le falta nada (`hasta` desde el `desde` del lote), un 5xx o una redirección: no borra nada ni lo cuenta como subida, y reintenta como sin red |
+| Sin red o tiempo agotado | Reintenta con pausas de 5 segundos a 5 minutos, que solo vuelven a 5 segundos con una subida aceptada. Nunca se rinde ni avisa en la caja (salvo el aviso de un día) |
+| Otro error en la tienda | Reintenta igual; con 10 vueltas seguidas que fallan igual, avisa en la caja (y si es al armar el lote, se detiene) |
 
 ### La tarjeta «Central»
 
@@ -711,7 +741,8 @@ Lo que hace la tienda con cada respuesta:
 - Toda con teclado; nada en la pantalla de venta:
   - Enter en la dirección pasa al código, Enter en el código enlaza (dejarlo oprimido no lo repite: el central acepta pocos
     enlaces por minuto);
-  - Esc en la confirmación la cancela sin cerrar la Configuración (`data-esc` en ella y en sus botones);
+  - Esc en la confirmación la cancela sin cerrar la Configuración (`data-esc` en ella y en sus botones); mientras desenlaza, el
+    foco se queda en la confirmación (el botón se deshabilita) y Esc no hace nada;
   - si algo falla, el foco se queda en lo que se oprimió y el error se queda hasta la siguiente acción.
 
 ### Migraciones que escriben datos
