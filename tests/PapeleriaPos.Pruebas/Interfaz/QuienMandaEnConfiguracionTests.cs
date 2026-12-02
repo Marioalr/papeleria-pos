@@ -160,7 +160,8 @@ public sealed class QuienMandaEnConfiguracionTests
     public async Task Mientras_falte_algo_para_encender_lo_dice_y_no_lee_eleventa()
     {
         var lecturas = 0;
-        await using var servicio = await ServicioDePrueba.CrearAsync(s => s.AddSingleton(new EnsayoEnVivo(TimeProvider.System)
+        await using var servicio = await ServicioDePrueba.CrearAsync(s => s.AddSingleton(new RequisitosDelCatalogo(["Falta algo de prueba para encender."]))
+            .AddSingleton(new EnsayoEnVivo(TimeProvider.System)
             {
                 Leer = (_, _) =>
                 {
@@ -181,7 +182,7 @@ public sealed class QuienMandaEnConfiguracionTests
         await p.OprimirAsync(await p.PorIdAsync("aj-catalogo-manda-pos"));
 
         Assert.DoesNotContain((await p.LeerAsync()).Elementos, e => e.Id == "aj-catalogo-manda-confirmar");
-        Assert.Contains("paso R2", await p.TextoAsync());
+        Assert.Contains("Falta algo de prueba", await p.TextoAsync());
         Assert.DoesNotContain("Enter lo enciende", await p.TextoAsync());
         Assert.Equal(0, Volatile.Read(ref lecturas));
         Assert.False((await ComoEstaAsync(http, caja)).ElPosManda);

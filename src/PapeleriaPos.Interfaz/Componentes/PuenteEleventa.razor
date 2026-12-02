@@ -73,11 +73,12 @@
                                             <div id="rec-@recepcion-confirmar" class="vn-puente-confirmar" role="alertdialog" tabindex="-1" aria-label="Confirmar"
                                                  data-esc @onkeydown="e => TeclaEnLaConfirmacionAsync(e, revisar, confirmando)" @onkeydown:stopPropagation>
                                                 <div class="vn-puente-motivo">@PreguntaDe(confirmando, productos)</div>
-                                                @* Enter en uno de sus botones es de ese botón (su clic), no de la confirmación: no le llega (revisión de #305). *@
+                                                @* Enter en uno de sus botones es de ese botón (su clic), no de la confirmación: no le llega (revisión de #305). Con data-esc, Escape
+                                                   en ellos es de la confirmación (la cancela), no de la página (caja.js). *@
                                                 <button id="rec-@recepcion-si" class="vn-boton chico" disabled="@_ocupado" @onclick="() => ConfirmarAsync(revisar, confirmando)"
-                                                        @onkeydown="TeclaEnUnBotonAsync" @onkeydown:stopPropagation>@SiDe(confirmando)</button>
+                                                        data-esc @onkeydown="TeclaEnUnBotonAsync" @onkeydown:stopPropagation>@SiDe(confirmando)</button>
                                                 <button id="rec-@recepcion-no" class="vn-boton chico" disabled="@_ocupado" @onclick="CancelarAsync"
-                                                        @onkeydown="TeclaEnUnBotonAsync" @onkeydown:stopPropagation>Cancelar</button>
+                                                        data-esc @onkeydown="TeclaEnUnBotonAsync" @onkeydown:stopPropagation>Cancelar</button>
                                             </div>
                                         }
                                         else

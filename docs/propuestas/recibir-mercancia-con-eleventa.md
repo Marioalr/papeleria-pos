@@ -335,9 +335,9 @@ Firebird en local.
   el POS. Pasa a R3: que `observar-eleventa` revise cada recibo contra lo que escribiría el POS, y probarla contra una copia.
 - **R2. El POS recibe con eleventa activo. Hecha** (2026-12-02): el interruptor, el candado abierto para las tres formas, el
   tipo de envío, `RecepcionesParaEleventa`, la lectura, el kardex del conteo, la restauración, la pantalla de la bandeja y la
-  documentación en `migracion-eleventa.md`, con lo que pidió la revisión de R1 (abajo). Quitar de
-  `CatalogoParaEleventa.FaltaParaEncender` el «Falta recibir mercancía en el POS (paso R2)» va en un commit aparte, después de
-  la corrección del catálogo (N1–N3), como pidió la revisión de #278. Pasan a R3: la compra a ciegas y la factura de punta a
+  documentación en `migracion-eleventa.md`, con lo que pidió la revisión de R1 (abajo). El «Falta recibir mercancía en el POS (paso R2)» de
+  `CatalogoParaEleventa.FaltaParaEncender` se quitó en un PR aparte, después de la corrección del catálogo (N1–N3, #302), como
+  pidió la revisión de #278. Pasan a R3: la compra a ciegas y la factura de punta a
   punta contra la copia, que las «Alta inicial» de #275 guarden su recibo para que cuenten en la huella, y lo que la revisión de
   #305 dejó para después (abajo).
 

@@ -237,16 +237,15 @@ PR en serie; ver `docs/migracion-eleventa.md`, «El catálogo, mandado a elevent
     lectura no empareja uno desactivado aquí;
   - los rechazos del catálogo guardados en la base, no en la memoria del servicio.
 
-  Está en el #302 (`catalogo/departamentos-especiales`): cuenta como hecho cuando se fusione.
+  Entró con el #302, y R2 (#305) ya está en main: se quitó de `FaltaParaEncender` en un PR aparte.
 
 **Para poder encender:**
 
 - La opción de la PC `Eleventa:CatalogoDesdeElPos`, apagada de fábrica: sin ella, la bandeja no pone nada del catálogo y el interruptor
   no se ve.
-- `CatalogoParaEleventa.FaltaParaEncender`: con el A4 la lectura ya no pisa y el ensayo en seco existe, pero **falta recibir mercancía en
-  el POS (paso R2)**. Encendido, la advertencia prohíbe recibir mercancía en eleventa, y el POS todavía no la recibe (el candado de
-  inventario sigue mientras la lectura está prendida). Lo quita el R2. Se confirma con el dueño (revisión del #278); mientras, del lado
-  seguro. Mientras falte algo, la bandeja no pone nada del catálogo aunque alguien prenda el interruptor a mano.
+- `CatalogoParaEleventa.FaltaParaEncender`: vacía. Con el A4 la lectura ya no pisa y el ensayo en seco existe, y con R2 la mercancía se
+  recibe en el POS («Recibir mercancía en el POS», Configuración › Inventario). Si algún paso vuelve a poner algo, mientras falte, la
+  bandeja no pone nada del catálogo aunque alguien prenda el interruptor a mano.
 - Al prenderlo (Configuración › «Quién manda en el catálogo»), el dueño ve el **ensayo en seco** junto a la confirmación (cuántas altas,
   cambios, bajas, por revisar, departamentos nuevos y borrados, con ejemplos; solo lee) y **confirma la advertencia**: «Mientras esté
   encendido, en eleventa no se modifican productos, precios ni departamentos ni se recibe mercancía: el POS lo pisa. Si alguien lo hace en
