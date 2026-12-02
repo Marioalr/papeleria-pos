@@ -153,7 +153,9 @@ public sealed class ImpresionesEnEleventaTests
             Math.Round(Convert.ToDouble(devuelto["DINERO_DEVUELTO"]), 2)));
         Assert.Null(await e.ValorAsync("SELECT ID FROM VENTATICKETS_ARTICULOS WHERE TICKET_ID = @t AND PRODUCTO_CODIGO = 'IMP'", ("t", ticketEleventa)));
         Assert.Equal(500, Convert.ToDouble(await e.ValorAsync("SELECT CANTIDAD_ACTUAL FROM INVENTARIO_BALANCES WHERE PRODUCTO_ID = 11")), 3);
-        Assert.Equal([1235L, 1234], (await ColaAsync(c)).Trabajos.Select(t => t.Id));
+        // La cola de la caja sale de la última lectura de Control Print: si con la suite cargada esa lectura no contestó a tiempo, viene
+        // vacía (con su aviso) hasta la siguiente. Se espera a que estén, como al principio, y después se revisa cuáles son.
+        Assert.Equal([1235L, 1234], (await EsperarAsync(() => ColaAsync(c), x => x.Trabajos.Count == 2)).Trabajos.Select(t => t.Id));
         Assert.Contains((await c.Http.GetFromJsonAsync<List<ImpresionPorCobrarDto>>(
             $"api/sucursales/{c.Datos.SucursalId}/impresiones/por-cobrar?usuarioId={c.Sesion.UsuarioId}"))!, t => t.Id == medido.Id);
         _ = turno;
@@ -218,7 +220,8 @@ public sealed class ImpresionesEnEleventaTests
         var devuelto = (await e.FilasAsync("SELECT CODIGO_PRODUCTO, CANTIDAD_DEVUELTA FROM DEVOLUCIONES_ARTICULOS WHERE TICKET_ID = @t", ("t", ticketEleventa))).Single();
         Assert.Equal(("COP", 1d), (((string)devuelto["CODIGO_PRODUCTO"]!).Trim(), Math.Round(Convert.ToDouble(devuelto["CANTIDAD_DEVUELTA"]), 3)));
         Assert.Equal(1000, Convert.ToDouble(await e.ValorAsync("SELECT CANTIDAD_ACTUAL FROM INVENTARIO_BALANCES WHERE PRODUCTO_ID = 12")), 3);
-        Assert.Equal([1240L], (await ColaAsync(c)).Trabajos.Select(t => t.Id));
+        // Sale de la última lectura de Control Print (ver la de arriba): se espera a que esté.
+        Assert.Equal([1240L], (await EsperarAsync(() => ColaAsync(c), x => x.Trabajos.Count == 1)).Trabajos.Select(t => t.Id));
         Assert.Contains((await c.Http.GetFromJsonAsync<List<ImpresionPorCobrarDto>>(
             $"api/sucursales/{c.Datos.SucursalId}/impresiones/por-cobrar?usuarioId={c.Sesion.UsuarioId}"))!, t => t.Id == registradas.Id);
         Assert.Empty(controlPrint.Escrituras);
@@ -281,7 +284,7 @@ public sealed class ImpresionesEnEleventaTests
         await LeerAsync(c);
         await using (var db = servicio.Base())
             Assert.Equal(1700L, (await db.VentasLineas.SingleAsync(l => l.VentaId == ticket.VentaId)).CantidadDevuelta.Milesimas);
-        Assert.Equal([1235L, 1234], (await ColaAsync(c)).Trabajos.Select(t => t.Id));
+        Assert.Equal([1235L, 1234], (await EsperarAsync(() => ColaAsync(c), x => x.Trabajos.Count == 2)).Trabajos.Select(t => t.Id));
         Assert.Empty((await EnviosAsync(c)).PorAtender);
         Assert.Empty(controlPrint.Escrituras);
     }
