@@ -271,6 +271,46 @@ jobs:
           Que (-not (Test-Path -LiteralPath $NotaDeActualizacion)) 'y la nota se quito'
           Que ($null -ne (Esperar-Version '1.0.2' 60)) 'api/estado contesta con la 1.0.2'
 
+      # Contrato con la migración del servicio (auditoría 2, 1C y 1D): si tras un corte la versión nueva ya no arranca (el servicio se
+      # rindió al migrar su base), correr otra vez el mismo paquete regresa al programa de antes con su base de antes. Aquí la versión que
+      # no arranca es la del paquete roto (1.0.3), y lo que el servicio deja al migrar se pone a mano: su respaldo de antes de migrar, lo
+      # que escribió en la base, un respaldo suyo, su marca y la base a medio migrar que apartó.
+      - name: Un corte y la version nueva ya no arranca - al correrlo otra vez regresa a la de antes con su base
+        run: |
+          . .github\instalacion\ayudas.ps1
+          Que ($null -ne (Esperar-Version '1.0.2' 60)) 'en la 1.0.2'
+          $r = Cortar-Al-Ver (Join-Path $Paquetes 'roto\actualizar.ps1') @() 'Arrancando el servicio'
+          Que $r.Vio 'se corto al ir a arrancar el servicio nuevo (el 1.0.3, que no arranca)'
+          Que (Como-Tras-Un-Apagon) 'el servicio quedo detenido'
+          Que ((Version-De $ExeServicio) -eq '1.0.3') 'con el servicio 1.0.3 ya puesto'
+          $corte = (Respaldos)[-1].FullName
+          $respaldos = Join-Path $Datos 'respaldos'
+          New-Item -ItemType Directory -Force -Path $respaldos | Out-Null
+          $hoy = Get-Date -Format 'yyyy-MM-dd'
+          $antesDeMigrar = Join-Path $respaldos "pos-$hoy-antes-de-migrar-$(Get-Date -Format 'HHmm').db"
+          Que (Marca respaldar $antesDeMigrar) 'el respaldo de antes de migrar'
+          Que (Marca poner 'de la version nueva') 'lo que escribio la version nueva en la base'
+          $deLaNueva = Join-Path $respaldos "pos-$hoy-ahora-$(Get-Date -Format 'HHmm').db"
+          Que (Marca respaldar $deLaNueva) 'un respaldo de la version nueva'
+          Set-Content -LiteralPath (Join-Path $Datos 'pos.db.migrando') -Value '{}' -Encoding ASCII
+          New-Item -ItemType Directory -Force -Path (Join-Path $Datos 'migracion-cortada') | Out-Null
+          Set-Content -LiteralPath (Join-Path $Datos 'migracion-cortada\pos.db') -Value 'a medio migrar' -Encoding ASCII
+          # Como lo deja Windows después de intentar arrancarlo: automático y detenido.
+          Set-Service -Name PapeleriaPos -StartupType Automatic
+          $r = Correr (Join-Path $Paquetes 'roto\actualizar.ps1')
+          Que ($r.Codigo -eq 1) 'al correrlo otra vez termino con 1: la version nueva no quedo'
+          Que ($r.Texto -match 'se habia cortado a la mitad' -and $r.Texto -match 'Se regreso a la version 1\.0\.2') 'retomo la cortada y regreso a la 1.0.2'
+          Que ($null -ne (Esperar-Version '1.0.2' 60)) 'api/estado contesta con la 1.0.2'
+          Que ((Version-De $ExeServicio) -eq '1.0.2' -and (Get-Service -Name PapeleriaPos).StartType -eq 'Automatic') 'el programa del servicio es otra vez el 1.0.2, automatico'
+          Que ((Marca revisar) -and -not (Marca revisar 'de la version nueva')) 'con la base de antes'
+          Que (-not (Test-Path -LiteralPath $NotaDeActualizacion)) 'sin la nota'
+          Que (-not (Test-Path -LiteralPath (Join-Path $Datos 'pos.db.migrando')) -and -not (Test-Path -LiteralPath (Join-Path $Datos 'migracion-cortada'))) 'sin lo que dejo la migracion junto a la base'
+          $aparte = Join-Path $corte 'migracion-de-la-version-nueva'
+          Que ((Test-Path -LiteralPath (Join-Path $aparte 'pos.db.migrando')) -and (Test-Path -LiteralPath (Join-Path $aparte 'migracion-cortada\pos.db'))) 'eso quedo apartado en el respaldo de esa vez'
+          Que ((Test-Path -LiteralPath $antesDeMigrar) -and -not (Test-Path -LiteralPath $deLaNueva)) 'el respaldo de antes de migrar se queda a la vista, y el de la version nueva se aparta'
+          # Para que los pasos que restauran respaldos no lo vean.
+          Remove-Item -LiteralPath $antesDeMigrar -Force
+
       # Tienda, 2026-11-30: al actualizar desde la caja, el instalador heredó la carpeta de la caja como su carpeta actual y Windows no
       # dejó cambiarle el nombre. Antes de detener el servicio, actualizar.ps1 revisa que se deje y, si está ocupada, espera hasta 30 s.
       # Aquí un programa la tiene como carpeta actual hasta que actualizar.ps1 dice que espera; entonces se cierra y la actualización sigue.

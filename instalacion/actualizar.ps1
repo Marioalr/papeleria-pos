@@ -16,8 +16,8 @@
        30 s): si no, termina sin cambiar nada y dice qué carpeta, quién la tiene (si se sabe) y qué hacer.
     4. Detiene el servicio con calma (90 s; si no, a la fuerza) y lo deja deshabilitado mientras cambia: así Windows no lo vuelve
        a arrancar a la mitad.
-    5. Respalda en C:\ProgramData\PapeleriaPos\actualizaciones\<fecha>-<versión de antes>: la base (pos.db con su -wal, su -shm y
-       sus marcas), la carpeta del servicio y la de la caja. Se guardan las últimas 3.
+    5. Respalda en C:\ProgramData\PapeleriaPos\actualizaciones\<fecha>-<versión de antes>: la base (pos.db con su -wal, su -shm,
+       sus marcas y lo que deja el servicio al migrarla), la carpeta del servicio y la de la caja. Se guardan las últimas 3.
     6. Cambia las carpetas del programa por las del paquete, en C:\Program Files\PapeleriaPos. Un servicio instalado en otra
        carpeta (como se hacía antes) queda ahí, y su carpeta de antes ya no se usa. servicio.json no se toca (si no hay, se pone
        la plantilla, sin ajustes).
@@ -83,6 +83,12 @@ $notaDeActualizacion = Join-Path $datos 'actualizando.txt'
 $estadoUrl = "http://localhost:$Puerto/api/estado"
 # La base con su -wal y su -shm, y las marcas de la base contra apagones: se respaldan y se regresan juntas, tal como estaban.
 $archivosDeLaBase = @('pos.db', 'pos.db-wal', 'pos.db-shm', 'pos.db.en-uso', 'pos.db.danada')
+# Lo que deja el servicio al migrar la base (MigracionConRespaldo): su marca, la copia de su respaldo mientras la pone y la base a medio
+# migrar que apartó. También va y viene con la base; al regresar, lo de la versión nueva se aparta en el respaldo de esa vez.
+$deLaMigracion = @('pos.db.migrando', 'pos.db.regresando*', 'migracion-cortada')
+# El respaldo que hace el servicio antes de migrar (pos-AAAA-MM-DD-antes-de-migrar-….db, Respaldos.AntesDeMigrar): es de la base de
+# antes, la que hace falta para regresar a mano. No se aparta con los de la versión nueva.
+$antesDeMigrar = 'antes-de-migrar'
 $segundosParaDetener = 90
 $conservar = 3
 $utf8 = New-Object System.Text.UTF8Encoding $false
@@ -545,25 +551,44 @@ function Respaldar-Base([string]$destino) {
             if ((Get-Item -LiteralPath $origen).Length -ne (Get-Item -LiteralPath (Join-Path $destino $archivo)).Length) { throw "La copia de $archivo no salio completa." }
         }
     }
+    foreach ($item in (De-La-Migracion $datos)) { Copy-Item -LiteralPath $item.FullName -Destination $destino -Recurse -Force }
 }
 
-# Tal como estaba: lo que no estaba en el respaldo (un -wal de la versión nueva, una marca) se quita antes.
+# Lo de la migración que hay en una carpeta ($deLaMigracion).
+function De-La-Migracion([string]$carpeta) {
+    if (-not (Test-Path -LiteralPath $carpeta)) { return @() }
+    @(Get-ChildItem -LiteralPath $carpeta -Force | Where-Object { $nombre = $_.Name; @($deLaMigracion | Where-Object { $nombre -like $_ }).Count -gt 0 })
+}
+
+# Tal como estaba: lo que no estaba en el respaldo (un -wal de la versión nueva, una marca) se quita antes, y lo que dejó la versión nueva
+# al migrar se aparta en el respaldo de esa vez.
 function Restaurar-Base([string]$desde) {
     foreach ($archivo in $archivosDeLaBase) {
         $actual = Join-Path $datos $archivo
         if ($archivo -ne 'pos.db' -and (Test-Path -LiteralPath $actual)) { Remove-Item -LiteralPath $actual -Force }
     }
+    $deLaNueva = @(De-La-Migracion $datos)
+    if ($deLaNueva.Count -gt 0) {
+        $aparte = Join-Path $script:respaldo 'migracion-de-la-version-nueva'
+        $otra = 1
+        while (Test-Path -LiteralPath $aparte) { $otra++; $aparte = Join-Path $script:respaldo "migracion-de-la-version-nueva-$otra" }
+        [IO.Directory]::CreateDirectory($aparte) | Out-Null
+        foreach ($item in $deLaNueva) { Move-Item -LiteralPath $item.FullName -Destination $aparte -Force }
+        Escribir "  Lo que dejo la version nueva al migrar la base se aparto en $aparte."
+    }
     foreach ($archivo in $archivosDeLaBase) {
         $guardado = Join-Path $desde $archivo
         if (Test-Path -LiteralPath $guardado) { Copy-Item -LiteralPath $guardado -Destination (Join-Path $datos $archivo) -Force }
     }
+    foreach ($item in (De-La-Migracion $desde)) { Copy-Item -LiteralPath $item.FullName -Destination $datos -Recurse -Force }
 }
 
 # Los respaldos diarios que alcanzó a hacer la versión nueva son de su base, ya migrada: se apartan para que el de hoy lo vuelva a
-# hacer la de antes.
+# hacer la de antes. El de antes de migrar se queda a la vista: es de la base de antes.
 function Apartar-Respaldos-Nuevos([datetime]$desde) {
     if (-not (Test-Path -LiteralPath $respaldosDelServicio)) { return }
-    $nuevos = @(Get-ChildItem -LiteralPath $respaldosDelServicio -File -Filter 'pos-*' | Where-Object { $_.LastWriteTime -ge $desde })
+    $nuevos = @(Get-ChildItem -LiteralPath $respaldosDelServicio -File -Filter 'pos-*' |
+        Where-Object { $_.LastWriteTime -ge $desde -and $_.Name -notlike "*-$antesDeMigrar-*" })
     if ($nuevos.Count -eq 0) { return }
     $aparte = Join-Path $script:respaldo 'respaldos-de-la-version-nueva'
     [IO.Directory]::CreateDirectory($aparte) | Out-Null
@@ -942,6 +967,7 @@ if ($servicio) {
 $necesario = [long]0
 if ($servicio) {
     foreach ($archivo in $archivosDeLaBase) { $necesario += Tamano (Join-Path $datos $archivo) }
+    foreach ($item in (De-La-Migracion $datos)) { $necesario += Tamano $item.FullName }
     $necesario += (Tamano $servicio.Carpeta) + (Tamano (Join-Path $paquete 'servicio'))
 }
 if ($cajaInstalada) { $necesario += (Tamano $carpetaCaja) + (Tamano (Join-Path $paquete 'caja')) }
