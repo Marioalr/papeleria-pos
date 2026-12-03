@@ -91,8 +91,12 @@ El centro del proyecto: que la sucursal funcione bien y con control aunque el du
 - **Corte ciego, cada quien el suyo** (dueño, 2026-11-20): cada cajero cierra su propio turno; cuenta el efectivo, escribe
   el total sin ver cuánto debería haber (sin contar por denominación, desde el 2026-10-14) y lo concreta con **su PIN**
   (provisional: se revisa en el piloto). El turno de otro lo cierra quien tiene «Hacer el corte del turno de otro». La
-  diferencia queda a nombre del cajero del turno y, si pasa del umbral, se avisa (`RegistroCaja.cs`, `CorteCaja.razor`;
-  [corte y «Salir»](propuestas/corte-y-salir.md)).
+  diferencia queda a nombre del cajero del turno (`RegistroCaja.cs`, `CorteCaja.razor`;
+  [corte y «Salir»](propuestas/corte-y-salir.md)). Si pasa del umbral, el aviso sale solo por Telegram
+  (`AlertasTelegram.cs`), que está en pausa y no le llega a nadie ([abajo](#alertas-al-dueño-telegram)): hoy se busca a mano en la
+  bitácora. Juntar
+  esos avisos en el corte del día y en el «!» de la caja, sin Telegram, es el A9-50 del
+  [informe de la auditoría 2](auditorias/auditoria-2-informe.md), en la ola 2 de su corrección.
 - Corte X informativo (sin el efectivo) y corte del turno (Z); el dueño, además, el corte del día.
 - Los abonos de los clientes van aparte, por forma de pago; los de efectivo suman a lo esperado. Lo fiado también sale
   aparte, solo para saberlo: no entró dinero. El saldo a favor que se les devolvió a los clientes resta de lo esperado.
@@ -128,8 +132,9 @@ descuento, por ejemplo). El diseño de antes, una tabla de acción × rol × suc
 | Dar de alta y editar clientes registrados | Encargado o dueño (los privilegios que da el encargado se le avisan al dueño) |
 | Devolver en efectivo el saldo a favor de un cliente | Requiere encargado (se le avisa al dueño) |
 
-**Abrir el cajón sin venta** no está entre los permisos: no hay cajón ni en la matriz ni en la sucursal 2, y nada lo usa
-(`Permisos.cs`).
+**Abrir el cajón sin venta** no sale en «Usuarios y permisos» y nada lo usa: no hay cajón ni en la matriz ni en la sucursal 2
+(el dueño, 2026-10-09; en la sucursal 2 se vio el 2026-11-22). El permiso sigue en el código (`AccionControlada.AbrirCajonSinVenta`,
+`Permisos.cs`), fuera de la pantalla.
 
 **Cómo se autoriza:** con el PIN de quien sí puede, en la misma caja. **A distancia no:** el diseño era por Telegram (la
 solicitud con botones para aprobar o rechazar), pero Telegram está en pausa (dueño, 2026-10-15; en evaluación desde el

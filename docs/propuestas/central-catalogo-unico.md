@@ -65,9 +65,10 @@ Se separa de `Eleventa:Activo` en dos preguntas distintas:
   espera en la bandeja, lo que quedó por revisar y lo cambiado después de ponerlo ahí. Al apagarlo, la pantalla dice
   cuántos cambios se pierden y cuántos productos nuevos quedan solo en el POS, y pide confirmarlo
   (`ApiConfiguracion.cs`; [migración](../migracion-eleventa.md#el-catálogo-mandado-a-eleventa-el-catálogo-único-paso-a3)).
-  Lo que eleventa no sabe guardar (variantes, presentaciones, fotos) nunca vino de allá y se queda en el POS. El dueño lo
-  aceptó así el 2026-12-03 (compuerta de la auditoría 2, P2), con una mejora pendiente: antes de descartar, ofrecer
-  esperar a que se vacíe la bandeja, para que solo se pierda lo que eleventa rechazó (A11-53).
+  Lo que eleventa no sabe guardar (variantes, presentaciones, fotos) nunca vino de allá y se queda en el POS. **Falta lo
+  que pidió el dueño** en la compuerta de la auditoría 2 (P2, 2026-12-03): que antes de descartar ofrezca esperar a que se
+  vacíe la bandeja. Hoy no lo ofrece: es el A11-53 del [informe](../auditorias/auditoria-2-informe.md), en la ola 2 de su
+  corrección.
 
 ### 3. Con el POS mandando, el puente mantiene eleventa al día
 
@@ -278,8 +279,8 @@ corresponde en `plan.md` y `paridad-eleventa.md`.
 - Tras unir a la sucursal 2, ningún producto quedó duplicado ni emparejado con otro: el informe de diferencias en
   cero pendientes.
 - Con el POS mandando y eleventa todavía cobrando en una caja, las dos cajas cobran lo mismo por el mismo producto.
-- Regresar el interruptor a «eleventa manda» con la bandeja vacía no pierde ningún dato. Con algo sin llegar a eleventa, se
-  pierde solo eso, y la pantalla lo dice antes (arriba, decisión 2).
+- Regresar el interruptor a «eleventa manda» sin nada pendiente ni por revisar no pierde ningún dato. Con algo sin llegar a
+  eleventa, se pierde solo eso, y la pantalla lo dice antes; ofrecer esperar falta (arriba, decisión 2).
 
 ## Por revisar con el dueño
 

@@ -1444,8 +1444,13 @@ turno del POS abierto, y ese eleventa borraría del turno lo que cobra el POS. E
 cobrado espera) y tampoco cierra ese turno. No se quita solo: se cierra eleventa en esa caja, se avisa, y se pasa el POS a otra
 caja libre o se regresa (abajo). Con la caja 4, que no es de ninguna PC, no debería pasar.
 
-**Para regresar:** `"TurnoPropio": false` (y la `Caja` de antes) y `Restart-Service PapeleriaPos`, sin turno abierto en el POS y con
-`"pendientes": 0`. El turno que el puente haya dejado abierto en la caja 4 se cierra con el paso 3.
+**Para regresar** (dejar de escribir en eleventa): [apagar el puente](#regresar-o-terminar-el-piloto), sin turno abierto en el POS y
+con `"pendientes": 0`. `"Caja": 4` y `"TurnoPropio": true` se quedan como están: con `Escribir` en `false` no cambian nada (el turno
+propio solo cuenta con `Escribir` prendido), y si alguien lo vuelve a prender, lo del POS va a la caja 4 y nunca al turno de un
+eleventa abierto. Volver al turno compartido (`"TurnoPropio": false` con la caja de una PC) es justo lo que hacía que eleventa
+borrara de su corte lo del POS. El turno que el puente haya dejado abierto en la caja 4 se cierra con el paso 3, **pero no el mismo
+día en que el puente lo abrió:** al abrirlo, el puente deja esa hora en la caja, como eleventa al entrar, y el comando se niega con
+«entraron hoy en eleventa». Aquí ese aviso no quiere decir que la use un eleventa: es el puente. Se cierra al día siguiente.
 
 **Las cajas (la ventana) también se actualizan:** una caja con una versión de antes sigue diciendo «el corte se hace en eleventa» y
 no ofrece el corte, aunque el servicio ya lo acepte.

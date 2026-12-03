@@ -56,7 +56,7 @@ que el dueño decidió para ese mismo día, más tarde. Quien retome empieza por
 **Lo que se detectó ese día, por corregir:**
 
 - **`servicio.json` trae arriba un ejemplo comentado de `"Eleventa"`,** y los cambios de `Base` y de `Cajero` se hicieron ahí
-  la primera vez: el servicio siguió leyendo la base real. Los pasos 2.5 y 3.3 deben decir que es la sección sin `//`, o el
+  la primera vez: el servicio siguió leyendo la base real. Los pasos 2.5 y 3.4 deben decir que es la sección sin `//`, o el
   ejemplo debe salir de un `servicio.json` que ya tiene la sección de verdad.
 - **«Respaldar ahora» del paso 3.1 se hizo en eleventa** en vez de en la caja del POS: el paso debe decir en qué programa va
   cada cosa. El respaldo a mano de eleventa cierra eleventa; hay que abrirlo otra vez y revisar su turno.
@@ -224,42 +224,50 @@ anotan ese número y el `ID_CAJERO`.** Se cierra la ventana: tiene la clave en s
 
 ## 3. El ensayo contra la copia
 
-Las ventas del ensayo son de prueba y van a `PDVDATA-ENSAYO.FDB`, nunca a la real. Se hace **con un solo usuario, el del dueño,**
+Las ventas del ensayo son de prueba y van a la copia, `PDVDATA-ENSAYO-3.FDB`, nunca a la real. Se hace **con un solo usuario, el del dueño,**
 con eleventa abierto con su turno del día y **con el turno propio**: el POS escribe en otra caja de eleventa, la «caja libre», y su
 corte se hace en el POS ([la opción](pruebas-en-tienda.md#el-turno-propio-del-pos-en-eleventa)).
 
 1. **El punto de partida, en papel:** en la caja, Configuración › Respaldos › «Respaldar ahora» y **el nombre exacto** del
    respaldo; en eleventa, **el folio del último ticket.**
-2. **Si la copia es de otro día,** se hace otra como en el paso 2.3, con otro nombre, y se usa esa.
+2. **La copia, de hoy:** las que ya hay son de otro día (ver «Dónde va»), así que se hace otra como en el paso 2.3, con
+   eleventa abierto y su turno del día, pero con el nombre **`PDVDATA-ENSAYO-3.FDB`** en el tercer bloque y en su revisión.
+   Es el nombre que usa todo este paso (3.3, 3.4, 3.7 y 3.9). Si ese archivo ya existe, el tercer bloque se niega: entonces
+   va `PDVDATA-ENSAYO-4.FDB`, y ese nombre en todos esos lugares.
 3. **La caja libre, en la copia.** Una caja de eleventa que ninguna PC abra: **nunca la de esta PC** (la que se anotó en el
    paso 1). La base trae las cajas de la matriz, así que se elige otra de ellas. En PowerShell como administrador:
 
    ```
    cd C:\PapeleriaPos-paquete
-   .\PapeleriaPos.Herramientas.exe cerrar-turno-eleventa --servidor 127.0.0.1 --ruta "C:\Program Files (x86)\AbarrotesMultiCaja\db\PDVDATA-ENSAYO.FDB" --usuario SYSDBA --caja <número>
+   .\PapeleriaPos.Herramientas.exe cerrar-turno-eleventa --servidor 127.0.0.1 --ruta "C:\Program Files (x86)\AbarrotesMultiCaja\db\PDVDATA-ENSAYO-3.FDB" --usuario SYSDBA --caja <número>
    ```
 
+   - **Revisar dos veces que la ruta termine en `PDVDATA-ENSAYO-3.FDB`.** Este comando acepta cualquier base, también
+     `PDVDATA.FDB`: lo único que lo deja en la copia es la ruta escrita.
    - Pide la clave de Firebird sin que se vea. Enseña el turno abierto de esa caja en la copia: si lo hay y es viejo, pide
      escribir `CERRAR <número>` y lo cierra **en la copia**. Si dice que no tiene turno abierto, no hay nada que hacer.
-   - Si dice que a esa caja «entraron hoy en eleventa», es la de esta PC: se elige otra.
+   - Si dice que a esa caja «entraron hoy en eleventa», es la de esta PC (la copia es de hoy y trae su entrada): se elige otra.
    - **Se anota el número de la caja libre.**
 4. **Apuntar a la copia, en tres cambios** (`servicio.json`, como administrador, cada uno con su `Restart-Service PapeleriaPos`):
-   1. Solo `Base`, con `…\\PDVDATA-ENSAYO.FDB`. `…/api/eleventa` dice en `origen` `…PDVDATA-ENSAYO.FDB` y `"bien": true`;
+   1. Solo `Base`, con `…\\PDVDATA-ENSAYO-3.FDB`. `…/api/eleventa` dice en `origen` `…PDVDATA-ENSAYO-3.FDB` y `"bien": true`;
       `…/api/eleventa/envios`, `"activo": false`. Si `origen` dice otra cosa, no se sigue.
    2. `"Caja"` con la caja libre y `"TurnoPropio": true`; si existe `"Cajas"`, se quita. `Escribir` sigue en `false`.
-   3. `Escribir` en `true`. `…/api/eleventa/envios` dice `"activo": true` y en `destino` **`…PDVDATA-ENSAYO.FDB`** con la caja
-      libre; `…/api/estado`, `"turnoPropioEleventa": true`. **Si `destino` dice `PDVDATA.FDB`, `Escribir` otra vez en `false` y
-      reiniciar antes de cualquier venta.**
+   3. `Escribir` en `true`. `…/api/eleventa/envios` dice `"activo": true` y en `destino` **`…PDVDATA-ENSAYO-3.FDB`** con la
+      caja libre; `…/api/estado`, `"turnoPropioEleventa": true`. **Si `destino` dice `PDVDATA.FDB`, `Escribir` otra vez en
+      `false` y reiniciar antes de cualquier venta.**
    4. El número de caja: uno o dos minutos después (la primera lectura), `…/api/eleventa` no trae en `avisos` «Eleventa no
       tiene la caja…». Si lo trae, el número está mal: `Escribir` en `false`, se corrige `Caja` y se empieza este paso otra vez.
       (El aviso viene desde el PR #194; con una versión de antes, una caja que no existe solo se nota porque todo espera con
-      «Abre la caja en eleventa».) Si el chip «Eleventa» dice «…tiene un turno abierto que no es de esta caja…» o «…se usó hace poco…», esa caja no está
-      libre: `Escribir` en `false` y se elige otra con el paso 3.
+      «Abre la caja en eleventa».) Si la caja libre en realidad la usa alguien, esto todavía no lo dice: se ve con el primer
+      cobro (3.6).
 5. **Esperar el respaldo del día:** `Get-ChildItem C:\ProgramData\PapeleriaPos\respaldos-eleventa\*ENSAYO*` enseña un `.fbk` de
    hoy (un `.tmp` es que sigue).
 6. **Qué probar,** cada cosa una vez:
    - abrir el turno en el POS y una venta en efectivo: el ticket sale con el folio de eleventa, sin esperar; en la copia, la
-     caja libre tiene un turno nuevo, abierto a esa hora, con ese ticket, y el turno de la caja de esta PC no cambia;
+     caja libre tiene un turno nuevo, abierto a esa hora, con ese ticket, y el turno de la caja de esta PC no cambia. **Si en
+     vez de eso arriba sale el chip «Eleventa · 1 por mandar»,** se abre: si su panel dice «…tiene un turno abierto que no es
+     de esta caja…» o «…se usó hace poco…», esa caja no está libre. `Escribir` en `false`, se elige otra con el paso 3 y se
+     sigue desde el 4.2. Esa venta es de prueba: si se queda en la bandeja, se olvida al regresar (3.9.4);
    - una con un artículo común, una con mayoreo y una con descuento (Ctrl+D; el renglón, el total y el ticket dicen su
      porcentaje);
    - desde el PR de «Precio y descuento» (2026-11-22): una con un precio más alto (Ctrl+E, «Que quede en» más que lo que se
@@ -279,7 +287,7 @@ corte se hace en el POS ([la opción](pruebas-en-tienda.md#el-turno-propio-del-p
 
    ```
    cd C:\PapeleriaPos-paquete
-   .\PapeleriaPos.Herramientas.exe observar-eleventa --servidor 127.0.0.1 --ruta "C:\Program Files (x86)\AbarrotesMultiCaja\db\PDVDATA-ENSAYO.FDB" --usuario SYSDBA
+   .\PapeleriaPos.Herramientas.exe observar-eleventa --servidor 127.0.0.1 --ruta "C:\Program Files (x86)\AbarrotesMultiCaja\db\PDVDATA-ENSAYO-3.FDB" --usuario SYSDBA
    ```
 
 8. **Juntar los datos** ([cómo](pruebas-en-tienda.md#juntar-los-datos-del-piloto)).
@@ -287,14 +295,16 @@ corte se hace en el POS ([la opción](pruebas-en-tienda.md#el-turno-propio-del-p
    1. Cerrar la caja.
    2. `Activo` y `Escribir` en `false`, **sin tocar `Base`.** `…/api/eleventa/envios` dice `"activo": false`, `"destino": null` y
       `"problema": null`.
-   3. Solo entonces, `Base` otra vez con `…\\PDVDATA.FDB`, con los dos todavía en `false`; `"Caja"` otra vez la de esta PC (la
-      del paso 1) y `"TurnoPropio"` en `false`. `…/api/eleventa/envios` sigue en `"activo": false` y `"problema": null`.
+   3. Solo entonces, `Base` otra vez con `…\\PDVDATA.FDB`, con los dos todavía en `false`. **`"Caja"` se queda con la caja
+      libre y `"TurnoPropio"` en `true`:** con `Escribir` apagado no cambian nada, y si alguien lo prende antes del paso 5, lo
+      del POS va a la caja libre y nunca al turno del eleventa de esta PC. `…/api/eleventa/envios` sigue en `"activo": false` y
+      `"problema": null`.
    4. En la caja, Configuración › Respaldos › «Restaurar un respaldo»: **el que se anotó en el 1,** no el más reciente. Así el POS
       olvida las ventas del ensayo; si no, al ver la base real creería que eleventa se restauró y detendría el puente.
    5. `…/api/eleventa/envios` dice `"pendientes": 0`, `"porRevisar": 0` y `"enviadas": 0`. Si quedó un turno abierto del ensayo,
       se corta como dice el [7.4 de la otra guía](pruebas-en-tienda.md#el-ensayo-contra-una-copia).
    6. **Que a la base real no llegó nada:** en eleventa, después del folio anotado solo hay ventas de la tienda.
-   7. `Remove-Item -Recurse -Force C:\ProgramData\PapeleriaPos\ensayo`. La copia `PDVDATA-ENSAYO.FDB` no se borra: está junto a
+   7. `Remove-Item -Recurse -Force C:\ProgramData\PapeleriaPos\ensayo`. La copia `PDVDATA-ENSAYO-3.FDB` no se borra: está junto a
       la base real y ahí un error costaría la base.
    8. Para dejarlo leyendo hasta el paso 5: `Activo` en `true` (`Escribir` sigue en `false`) y reiniciar. `…/api/eleventa` dice
       en `origen` `…PDVDATA.FDB` y `"bien": true`. **No se vende en el POS** mientras `Escribir` esté apagado.
@@ -323,9 +333,13 @@ de esta PC: cada venta de eleventa borraría de su corte lo que sumó el POS
 3. **La caja libre, en la base real:** el comando del paso 3.3 con `--ruta "C:\Program Files (x86)\AbarrotesMultiCaja\db\PDVDATA.FDB"`
    y la caja libre del ensayo. Si tiene un turno viejo abierto, `CERRAR <número>`. Si dice que a esa caja «entraron hoy en
    eleventa», la usa un eleventa: se elige otra.
+   - **`CERRAR <número>` aquí escribe en la base real,** y puede ser la primera vez: antes de prender `Escribir` y antes del
+     respaldo de eleventa que hace el servicio (el 5.5). Va después del respaldo del 5.1, así que se puede, pero entra en el
+     visto bueno del dueño para la primera escritura en la real, que al 2026-12-03 sigue en «aún no» (dueño, 2026-12-02). Si
+     la caja no tiene turno abierto, no se escribe nada.
 4. **`servicio.json`, en dos cambios,** cada uno con `Restart-Service PapeleriaPos`:
-   1. `"Caja"` con la caja libre y `"TurnoPropio": true` (sin `"Cajas"`); `Activo` en `true` y `Escribir` todavía en `false`.
-      `…/api/eleventa` dice en `origen` `…PDVDATA.FDB` y `"bien": true`.
+   1. `"Caja"` con la caja libre y `"TurnoPropio": true` (sin `"Cajas"`; ya quedaron así en el 3.9.3, se revisa); `Activo` en
+      `true` y `Escribir` todavía en `false`. `…/api/eleventa` dice en `origen` `…PDVDATA.FDB` y `"bien": true`.
    2. `Escribir` en `true`. `…/api/eleventa/envios` dice `"activo": true`, en `destino` **`…PDVDATA.FDB`** con la caja libre, y
       `"problema": null`; `…/api/estado`, `"turnoPropioEleventa": true`.
 5. **Esperar el respaldo del día:** `eleventa-AAAA-MM-DD-PDVDATA.fbk` en `C:\ProgramData\PapeleriaPos\respaldos-eleventa`.
@@ -340,9 +354,10 @@ de esta PC: cada venta de eleventa borraría de su corte lo que sumó el POS
 9. **Cerrar eleventa con el puente prendido** y abrirlo otra vez: `…/api/eleventa` sigue en `"bien": true` y el chip de la caja no
    dice «Detenido». Si lo dice, se anota la hora y lo que diga, y se vende en eleventa.
 
-**Si el chip «Eleventa» dice** «…tiene un turno abierto que no es de esta caja…», «…se usó hace poco…» o «…alguien entró a
-eleventa ahí…», el POS deja de escribirle (sigue vendiendo; lo cobrado espera en la bandeja). Qué hacer en cada caso:
-[la otra guía](pruebas-en-tienda.md#el-turno-propio-del-pos-en-eleventa). **Nunca se abre eleventa como la caja libre.**
+**Si arriba sale el chip «Eleventa · N por mandar»** y su panel (se abre con el chip) dice «…tiene un turno abierto que no es
+de esta caja…», «…se usó hace poco…» o «…alguien entró a eleventa ahí…», el POS deja de escribirle (sigue vendiendo; lo
+cobrado espera en la bandeja). Qué hacer en cada caso: [la otra guía](pruebas-en-tienda.md#el-turno-propio-del-pos-en-eleventa).
+**Nunca se abre eleventa como la caja libre.**
 
 ## 6. Cada día del piloto
 
@@ -361,8 +376,11 @@ Lo que diga «por revisar» no pasa solo a eleventa: se anota a mano allá y se 
   queda en su bandeja y se manda cuando eleventa conteste.
 - **Para apagar el puente:** sin turno abierto en el POS, `…/api/eleventa/envios` con `"pendientes": 0` y `"porRevisar": 0`;
   juntar los datos; `Activo` y `Escribir` en `false` y `Restart-Service PapeleriaPos`. Desde ahí no se vende en el POS
-  ([el detalle](pruebas-en-tienda.md#regresar-o-terminar-el-piloto)). Si el puente dejó un turno abierto en la caja libre, se
-  cierra con el comando del paso 3.3 sobre `PDVDATA.FDB`.
+  ([el detalle](pruebas-en-tienda.md#regresar-o-terminar-el-piloto)). `"Caja"` se queda con la caja libre y `"TurnoPropio"`
+  en `true`, como en el 3.9.3. Si el puente dejó un turno abierto en la caja libre, se cierra con el comando del paso 3.3
+  sobre `PDVDATA.FDB`, **pero no el mismo día en que el puente lo abrió:** al abrirlo, el puente deja esa hora en la caja,
+  como eleventa al entrar, y el comando se niega con «entraron hoy en eleventa». Aquí ese aviso no quiere decir que sea la
+  caja de esta PC: es el puente. Se cierra al día siguiente; mientras, nunca se abre eleventa como la caja libre.
 - **Si eleventa se dañara:** [restaurar un respaldo de eleventa](pruebas-en-tienda.md#restaurar-un-respaldo-de-eleventa-fbk),
   con el dueño.
 - **Quitar el POS:** Configuración › Aplicaciones › «Papelería POS» › Desinstalar. No toca nada de eleventa.
