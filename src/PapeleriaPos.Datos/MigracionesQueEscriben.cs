@@ -28,6 +28,10 @@ public static class MigracionesQueEscriben
         ["20261201184127_RastreoDeCopias"] = [],
         ["20261201221622_ProductosAEleventa"] = [],
         ["20261202135243_RechazosDelCatalogo"] = [],
+        // #305: columnas con su valor por omisión, índices y RecepcionesEnEleventa (nueva y vacía, no viaja).
+        ["20261202170155_RecibirEnElPos"] = [],
+        // #310: dos columnas de VentasLineas, con su valor por omisión.
+        ["20261202190512_ServiciosConSuProducto"] = [],
     };
 
     /// <summary>Las migraciones declaradas (para la prueba).</summary>
