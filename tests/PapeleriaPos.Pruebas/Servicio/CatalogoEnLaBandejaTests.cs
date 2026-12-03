@@ -84,11 +84,11 @@ public sealed class CatalogoEnLaBandejaTests
     public async Task Con_la_opcion_y_sin_nada_pendiente_entra_el_catalogo() => Assert.True(await ProductosEnLaBandejaAsync(opcion: true, sinRequisitos: true) > 0);
 
     [Fact]
-    public void De_fabrica_la_opcion_esta_apagada_y_falta_recibir_mercancia_en_el_pos()
+    public void De_fabrica_la_opcion_esta_apagada_y_ya_no_falta_nada_para_encender()
     {
         Assert.False(new OpcionesEleventa().CatalogoDesdeElPos);
-        // Encendido, en eleventa ya no se recibe mercancía y el POS todavía no la recibe: lo quita el paso R2.
-        Assert.Contains(RequisitosDelCatalogo.DelCodigo.Faltan, f => f.Contains("paso R2", StringComparison.Ordinal));
+        // Desde R2 la mercancía se recibe en el POS («Recibir mercancía en el POS»): ya no falta nada. La opción de la PC sigue apagada.
+        Assert.Empty(RequisitosDelCatalogo.DelCodigo.Faltan);
     }
 
     [Fact]

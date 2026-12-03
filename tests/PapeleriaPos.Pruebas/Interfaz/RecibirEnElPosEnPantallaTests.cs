@@ -239,6 +239,10 @@ public sealed class RecibirEnElPosEnPantallaTests
         await p.DispararAsync(await p.PorIdAsync(confirmar), "onkeydown", new KeyboardEventArgs { Key = "Enter", Repeat = true });
         Assert.Equal((0, EstadoEnvioEleventa.PorRevisar), (puente.Cuantas, await EstadoAsync()));
 
+        // Escape en sus botones es de la confirmación, no de la página (caja.js solo lo deja pasar con data-esc).
+        foreach (var boton in new[] { $"rec-{envio}-si", $"rec-{envio}-no" })
+            Assert.True((await p.PorIdAsync(boton)).Atributos.ContainsKey("data-esc"), $"«{boton}» sin data-esc");
+
         // Tab a «Cancelar» y Enter: cancela, y nada sale al puente.
         await EnterEnUnBotonAsync(p, $"rec-{envio}-no", confirmar);
         Assert.Equal((0, EstadoEnvioEleventa.PorRevisar), (puente.Cuantas, await EstadoAsync()));

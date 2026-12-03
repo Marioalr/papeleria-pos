@@ -71,14 +71,13 @@ public static class CatalogoParaEleventa
     /// (aunque alguien prenda el interruptor a mano en la base). Además hace falta la opción de la PC (<c>Eleventa:CatalogoDesdeElPos</c>,
     /// apagada de fábrica). Cada paso que lo resuelve lo quita (central-catalogo-unico.md, «Para poder encender»).
     /// </summary>
-    public static IReadOnlyList<string> FaltaParaEncender { get; } =
-    [
-        // Prendido, la advertencia prohíbe recibir mercancía en eleventa, y el POS todavía no la recibe (el candado de inventario sigue
-        // mientras la lectura está prendida). Lo quita el paso R2 (docs/propuestas/recibir-mercancia-con-eleventa.md); se confirma con el dueño.
-        // Condición para quitarlo (segunda revisión del #278): los especiales de eleventa protegidos, la configuración que no cuenta como
-        // rechazo y el departamento desactivado que se empareja sin borrarse (central-catalogo-unico.md, «Pendientes del paso A4»).
-        "Falta recibir mercancía en el POS (paso R2): encendido, en eleventa ya no se recibe, y aquí todavía no se puede.",
-    ];
+    /// <remarks>
+    /// Vacía desde R2 (docs/propuestas/recibir-mercancia-con-eleventa.md): con «Recibir mercancía en el POS» la mercancía ya se recibe aquí, así que
+    /// la advertencia de no recibir en eleventa ya no deja la tienda sin dónde recibir. Lo que pedía la segunda revisión del #278 para quitarlo
+    /// (los especiales de eleventa protegidos, la configuración que no cuenta como rechazo y el departamento desactivado que se empareja sin
+    /// borrarse) entró con #302.
+    /// </remarks>
+    public static IReadOnlyList<string> FaltaParaEncender { get; } = [];
 
     private const string Origen = SincronizacionEleventa.Origen;
     private static readonly Cantidad Una = Cantidad.Unidades(1);

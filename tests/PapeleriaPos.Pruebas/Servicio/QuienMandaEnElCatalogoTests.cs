@@ -329,16 +329,17 @@ public sealed class QuienMandaEnElCatalogoTests(ServicioDePrueba servicio) : ICl
         var http = soloLee.CreateClient();
         Assert.Contains("no le escribe a eleventa", await RechazoAsync(await http.PutAsJsonAsync(ruta, new SolicitudQuienMandaEnElCatalogo(dueno.UsuarioId, true))));
 
-        // Con todo eso, pero falta algo para encender (de fábrica, recibir mercancía en el POS): no.
+        // Con todo eso, pero falta algo para encender: no.
         static Task<DatosEleventa> Eleventa(ServidorEleventa _, CancellationToken __) => Task.FromResult(new DatosEleventa());
         IWebHostBuilder Puente(IWebHostBuilder b) => b.UseSetting("Eleventa:Activo", "true").UseSetting("Eleventa:Escribir", "true")
             .UseSetting("Eleventa:CatalogoDesdeElPos", "true").UseSetting("Eleventa:Servidor", "127.0.0.1").UseSetting("Eleventa:Puerto", "1").UseSetting("Eleventa:Clave", "x").UseSetting("Eleventa:Base", @"C:\eleventa\PDVDATA.FDB")
             .UseSetting("Eleventa:Caja", "4").UseSetting("Eleventa:Cajero", "7").UseSetting("Eleventa:SegundosEntreEnvios", "3600").UseSetting("Eleventa:Minutos", "600")
             .UseSetting("Eleventa:RespaldoObligatorio", "false");
-        await using var conFaltantes = servicio.Fabrica.WithWebHostBuilder(b => Puente(b).ConfigureServices(s => s.AddSingleton(new EnsayoEnVivo(TimeProvider.System) { Leer = Eleventa })));
+        await using var conFaltantes = servicio.Fabrica.WithWebHostBuilder(b => Puente(b).ConfigureServices(s => s
+            .AddSingleton(new RequisitosDelCatalogo(["Falta algo de prueba para encender."])).AddSingleton(new EnsayoEnVivo(TimeProvider.System) { Leer = Eleventa })));
         var faltan = conFaltantes.CreateClient();
-        Assert.Contains("paso R2", Como(faltan).Faltan![0]);
-        Assert.Contains("paso R2", await RechazoAsync(await faltan.PutAsJsonAsync(ruta, new SolicitudQuienMandaEnElCatalogo(dueno.UsuarioId, true))));
+        Assert.Contains("Falta algo de prueba", Como(faltan).Faltan![0]);
+        Assert.Contains("Falta algo de prueba", await RechazoAsync(await faltan.PutAsJsonAsync(ruta, new SolicitudQuienMandaEnElCatalogo(dueno.UsuarioId, true))));
 
         // Ya sin nada que falte: el ensayo en seco es del dueño, y sin uno que haya leído eleventa no se prende.
         await using var piloto = servicio.Fabrica.WithWebHostBuilder(b => Puente(b).ConfigureServices(s => s
