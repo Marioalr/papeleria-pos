@@ -58,16 +58,21 @@
   // - Tiene que ser una ruta completa a una carpeta que ya exista: el servicio nunca la crea. Si es una USB y no está conectada, avisa;
   //   así, si la USB de un cliente toma su letra, no le copia la base. No sirve la raíz de un disco ("E:\"), ni la carpeta de la base.
   // - Cada caja principal escribe en su subcarpeta (el nombre de su sucursal y el principio de su Id): dos tiendas pueden usar la
-  //   misma carpeta sin borrarse sus respaldos.
+  //   misma carpeta sin borrarse sus respaldos. La primera vez queda anotada en respaldos-subcarpeta.txt, junto a la base, y ya no
+  //   cambia. Si cambia (sin sucursal todavía va con el nombre de la PC; o se borró ese archivo), la subcarpeta vieja se queda como
+  //   está y ya no se limpia: se borra a mano.
+  // - Una carpeta con el mismo nombre en otra USB también cuenta: el servicio no tiene cómo saber cuál es la buena.
+  // - Si la PC se apaga segundos después del corte Z, la copia de ese respaldo se corta; sale sola al volver a prenderla.
   // - El dueño eligió la nube (Google Drive): sirve una carpeta que Drive suba. Cómo dejar Drive, y cifrar antes de que un respaldo salga
-  //   de la tienda, se ve después. Ojo: una carpeta de Drive en este mismo disco (C:) no está fuera de él hasta que Drive la sube.
+  //   de la tienda, se ve después. Ojo: una carpeta de Drive en este mismo disco (C:) no está fuera de él hasta que Drive la sube, y
+  //   ahí se pide el mismo espacio libre de sobra que para los respaldos de aquí.
   // - También sirve una USB que se queda conectada, u otra PC: su carpeta compartida tiene que dejar escribir a la cuenta de esta PC (el
   //   servicio corre como el sistema de Windows). Los respaldos llevan toda la base: esa carpeta solo la ve quien deba.
   // "TopeGb" es lo más que ocupan los respaldos de aquí (5 si no se dice), y "SegundaTopeGb" los de la segunda carpeta (si no se dice, el
   // mismo). De hace más de 7 días se queda uno por día; si aun así pasan del tope, primero se van los de más de uno por día y después
   // los días más viejos (los 5 más recientes se quedan siempre). Con 5 GB y una base de unos 110 MB caben unos 45: con 5 respaldos al
-  // día se guardan los 30 días (uno por día, y los de hoy). Si la base crece a unos 190 MB caben 26: unos 22 días. El registro avisa
-  // cuando el tope deja menos días que "Dias".
+  // día se guardan los 30 días (uno por día, y los de hoy). Si la base crece a unos 190 MB caben 26: unos 22 días. Cuando el tope se
+  // lleva un día entero lo dice el registro, y Configuración › Respaldos dice desde cuándo hay.
   //
   // "Respaldos": {
   //   "SegundaCarpeta": "E:\\respaldos-pos",

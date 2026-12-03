@@ -172,6 +172,86 @@ public sealed class RespaldosTests : IDisposable
     }
 
     /// <summary>
+    /// Revisión del #329 (5): la limpieza cuenta los días enteros que se lleva el tope. Quitar una copia de más de un día que sigue teniendo
+    /// otra no es perder un día.
+    /// </summary>
+    [Fact]
+    public void El_tope_cuenta_los_dias_enteros_que_se_lleva()
+    {
+        Copia("pos-2026-10-24-z-0900.db", 1000);
+        Copia("pos-2026-10-24-z-2100.db", 1000);
+        foreach (var dia in Enumerable.Range(25, 5))
+            Copia($"pos-2026-10-{dia}.db", 1000);
+
+        var unaDeMas = Respaldos.Podar(_carpeta, new DateOnly(2026, 10, 30), dias: 30, tope: 6000);
+        Assert.Equal((1, 1, 0), (unaDeMas.Borradas, unaDeMas.PorElTope, unaDeMas.DiasPorElTope));
+
+        var unDia = Respaldos.Podar(_carpeta, new DateOnly(2026, 10, 30), dias: 30, tope: 5000);
+        Assert.Equal((1, 1, 1), (unDia.Borradas, unDia.PorElTope, unDia.DiasPorElTope));
+        Assert.Equal(new DateOnly(2026, 10, 25), unDia.DesdeCuando);
+    }
+
+    /// <summary>
+    /// Revisión del #329 (4): desde cuándo hay, solo si es el tope el que corta la historia (no si todavía no hay tantos días de copias, ni si
+    /// caben todos).
+    /// </summary>
+    [Fact]
+    public void Desde_cuando_hay_solo_si_el_tope_corta_la_historia()
+    {
+        foreach (var dia in Enumerable.Range(25, 5))
+            Copia($"pos-2026-10-{dia}.db", 1000);
+        var hoy = new DateOnly(2026, 10, 29);
+
+        Assert.Equal(new DateOnly(2026, 10, 25), Respaldos.CabenDesde(_carpeta, hoy, 30, tope: 5000));
+        Assert.Null(Respaldos.CabenDesde(_carpeta, hoy, 30, tope: 6000));
+        Assert.Null(Respaldos.CabenDesde(_carpeta, hoy, dias: 5, tope: 5000));
+        Assert.Null(Respaldos.CabenDesde(Path.Combine(_carpeta, "no-esta"), hoy, 30, tope: 5000));
+    }
+
+    /// <summary>
+    /// Revisión del #329 (12): varios respaldos seguidos con el reloj atrasado (todos con nombre de hace más de los días de historia): cada
+    /// limpieza se queda con los más recientes, y nunca sin ninguno.
+    /// </summary>
+    [Fact]
+    public void Varios_respaldos_seguidos_con_el_reloj_atrasado_se_quedan_los_mas_recientes()
+    {
+        var hoy = new DateOnly(2026, 12, 3);
+        foreach (var vez in Enumerable.Range(10, 8))
+        {
+            var nueva = Copia($"pos-2026-10-01-ahora-{vez:00}00.db", 100);
+            Respaldos.Podar(_carpeta, hoy, dias: 30, recienHecha: nueva);
+            Assert.True(File.Exists(nueva));
+        }
+
+        Assert.Equal(Enumerable.Range(13, 5).Select(vez => $"pos-2026-10-01-ahora-{vez:00}00.db"), Quedan());
+    }
+
+    /// <summary>
+    /// Revisión del #329 (12): al poner el nombre bueno se reintenta un momento (un antivirus o el programa de la nube con el archivo abierto).
+    /// Aquí, donde va el respaldo hay una carpeta que se quita al segundo.
+    /// </summary>
+    [Fact]
+    public async Task El_nombre_bueno_se_reintenta_un_momento()
+    {
+        Directory.CreateDirectory(_carpeta);
+        var temporal = Path.Combine(_carpeta, "pos-2026-12-03.db.tmp");
+        var destino = Path.Combine(_carpeta, "pos-2026-12-03.db");
+        File.WriteAllText(temporal, "respaldo");
+        Directory.CreateDirectory(destino);
+        var quitar = Task.Run(async () =>
+        {
+            await Task.Delay(TimeSpan.FromSeconds(1.2));
+            Directory.Delete(destino);
+        });
+
+        Respaldos.Renombrar(temporal, destino);
+        await quitar;
+
+        Assert.Equal("respaldo", File.ReadAllText(destino));
+        Assert.False(File.Exists(temporal));
+    }
+
+    /// <summary>
     /// Una copia que falla (aquí, el origen no es una base) no deja su temporal (revisión del PR #133): con el nombre por minuto de
     /// «Respaldar ahora» nadie lo volvía a borrar.
     /// </summary>

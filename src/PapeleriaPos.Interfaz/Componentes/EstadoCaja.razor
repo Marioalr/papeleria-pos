@@ -144,8 +144,9 @@
     }
 
     /// <summary>
-    /// Lo que dice el chip al pasarle encima. Sin la promesa de «el respaldo fuera de la tienda» (auditoría 2, A12-04): no existe; la
-    /// segunda copia de los respaldos va a otra carpeta de la tienda y no espera a internet.
+    /// Lo que dice el chip al pasarle encima. Sin la promesa de «el respaldo fuera de la tienda» (auditoría 2, A12-04). La segunda carpeta de
+    /// los respaldos solo copia a otra carpeta; si es una que sube la nube (el dueño eligió Drive), subirla es cosa de la nube, y la caja no
+    /// sabe si ya subió (revisión del #329).
     /// </summary>
     public static string Titulo(string sinInternet) => $"{sinInternet} Telegram espera a que vuelva.";
 

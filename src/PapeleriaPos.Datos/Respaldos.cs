@@ -20,7 +20,11 @@ public static class Respaldos
     /// (auditoría, 2026-11-04): la copia lleva lo que tenga la base, también una página dañada o un índice que no cuadra, y con los días
     /// la limpieza se llevaría los buenos. Corre sobre la copia: no detiene la venta. Si no pasa, <see cref="CopiaDanadaException"/>.
     /// </remarks>
-    public static string Hacer(string cadenaConexion, string carpeta, DateTime fechaLocal, string? etiqueta = null)
+    /// <param name="antesDePonerla">
+    /// Justo antes de darle el nombre bueno, con ese nombre (revisión del #329): quien lo esté leyendo (la copia a la segunda carpeta) lo
+    /// suelta. En Windows, un archivo abierto no se deja reemplazar, y dos respaldos del mismo minuto llevan el mismo nombre.
+    /// </param>
+    public static string Hacer(string cadenaConexion, string carpeta, DateTime fechaLocal, string? etiqueta = null, Action<string>? antesDePonerla = null)
     {
         Directory.CreateDirectory(carpeta);
         var destino = Path.Combine(carpeta, $"{Prefijo}{fechaLocal:yyyy-MM-dd}{(etiqueta is null ? "" : "-" + etiqueta)}.db");
@@ -45,6 +49,7 @@ public static class Respaldos
             if (!BaseDeDatos.EstaSana(revision))
                 throw new CopiaDanadaException($"La copia no pasó la revisión: {revision[0]}");
             // Se escribe aparte y se renombra: una copia a medias nunca queda con el nombre bueno.
+            antesDePonerla?.Invoke(destino);
             Renombrar(temporal, destino);
             return destino;
         }
@@ -92,7 +97,11 @@ public static class Respaldos
         }
     }
 
-    /// <summary>La copia más reciente (la diaria o la de un corte Z), o nada si no hay.</summary>
+    /// <summary>
+    /// La copia más reciente por la hora en que se escribió (la diaria o la de un corte Z), o nada si no hay. Es el mismo reloj de la limpieza
+    /// y de la lista: con el reloj de la PC adelantado una vez, la de entonces sigue siendo «la más reciente» hasta que se escriba otra más
+    /// nueva.
+    /// </summary>
     public static string? Ultima(string carpeta) =>
         Directory.Exists(carpeta)
             ? Directory.EnumerateFiles(carpeta, Prefijo + "*.db").OrderByDescending(File.GetLastWriteTimeUtc).FirstOrDefault()
@@ -118,8 +127,11 @@ public static class Respaldos
     /// </summary>
     public const long TopePorOmision = 5L * 1024 * 1024 * 1024;
 
-    /// <summary>Lo que hizo la limpieza: cuántas borró (y cuántas de ellas por el tope), y de qué día es la más vieja que se quedó.</summary>
-    public sealed record Limpieza(int Borradas, int PorElTope, DateOnly? DesdeCuando);
+    /// <summary>
+    /// Lo que hizo la limpieza: cuántas borró (y cuántas de ellas por el tope), de qué día es la más vieja que se quedó, y cuántos días
+    /// enteros se fueron por el tope (no solo una copia de más de un día que sigue teniendo otra).
+    /// </summary>
+    public sealed record Limpieza(int Borradas, int PorElTope, DateOnly? DesdeCuando, int DiasPorElTope = 0);
 
     /// <summary>
     /// <see cref="Podar"/> sin tope (el de fábrica) y sin una recién hecha que cuidar; devuelve cuántas borró.
@@ -172,6 +184,7 @@ public static class Respaldos
                 quedan.Add(archivo);
         }
         var porElTope = 0;
+        var diasPorElTope = 0;
         var ocupan = quedan.Sum(a => a.Length);
         if (ocupan > tope)
         {
@@ -187,6 +200,9 @@ public static class Respaldos
                 porElTope++;
                 ocupan -= archivo.Length;
                 quedan.Remove(archivo);
+                var dia = FechaDe(archivo.Name);
+                if (!quedan.Any(a => FechaDe(a.Name) == dia))
+                    diasPorElTope++;
             }
         }
         foreach (var archivo in Directory.EnumerateFiles(carpeta, Prefijo + "*.db" + Temporal + "*"))
@@ -196,7 +212,7 @@ public static class Respaldos
         }
         if (ocupado is not null)
             System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(ocupado);
-        return new(borradas, porElTope, quedan.Count == 0 ? null : quedan.Min(a => FechaDe(a.Name)));
+        return new(borradas, porElTope, quedan.Count == 0 ? null : quedan.Min(a => FechaDe(a.Name)), diasPorElTope);
 
         // Un archivo ocupado no detiene a los demás: al final se lanza el primer error.
         bool Borrar(string archivo)
@@ -212,6 +228,27 @@ public static class Respaldos
                 return false;
             }
         }
+    }
+
+    /// <summary>
+    /// Si el tope es lo que deja menos días que <paramref name="dias"/> (revisión del #329): la fecha de la copia más vieja que queda. Nada si
+    /// caben todos los días, si todavía no hay tantos días de copias, o si no hay ninguna. Sale de lo que hay en la carpeta, así que también
+    /// vale después de reiniciar.
+    /// </summary>
+    public static DateOnly? CabenDesde(string carpeta, DateOnly hoy, int dias, long tope)
+    {
+        if (!Directory.Exists(carpeta))
+            return null;
+        var copias = Directory.EnumerateFiles(carpeta, Prefijo + "*.db").Select(ruta => new FileInfo(ruta)).Where(a => FechaDe(a.Name) is not null).ToList();
+        if (copias.Count == 0)
+            return null;
+        var desde = copias.Min(a => FechaDe(a.Name)!.Value);
+        // Con todos los días, la más vieja es de hace dias - 1.
+        if (desde <= hoy.AddDays(-dias + 1))
+            return null;
+        // Si otra copia como la más reciente ya no cabe, es el tope el que corta la historia (y no que falten días de copias).
+        var siguiente = copias.MaxBy(a => a.LastWriteTimeUtc)!.Length;
+        return copias.Sum(a => a.Length) + siguiente > tope ? desde : null;
     }
 
     /// <summary>
