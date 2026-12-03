@@ -17,6 +17,26 @@ public sealed class RegistroDevoluciones(PosDbContext db)
     private DateTime Ahora => db.Reloj.GetUtcNow().UtcDateTime;
 
     /// <summary>
+    /// Si la devolución cancela o devuelve completa una línea de impresiones, esos trabajos vuelven a estar por cobrar y su papel regresa
+    /// al inventario (2026-11-16): al cobrarlos otra vez, sale de nuevo. Al cancelar (o en una venta sin servicios en su línea), todo lo
+    /// que salió con la venta, como siempre; si no, solo el de los liberados. La de aquí y la que se hizo en eleventa (revisión del PR #310,
+    /// 2026-12-02: la de eleventa liberaba los trabajos y su papel no regresaba, y al cobrarlos otra vez salía dos veces). Antes de
+    /// <see cref="CalculoDevolucion.Aplicar"/>; quien llama guarda.
+    /// </summary>
+    public static async Task LiberarImpresionesAsync(PosDbContext db, RegistroInventario inventario, Venta venta, Devolucion devolucion, DateTime ahora,
+        CancellationToken ct)
+    {
+        if (CalculoDevolucion.ImpresionesQueLibera(venta, devolucion) is not { Alguna: true } libera)
+            return;
+        var liberados = await ImpresionesDelPos.EnLaVenta(db).LiberarAsync(venta.Id, libera.Impresiones, libera.Copias, libera.Servicios, libera.ConSuLinea, ct);
+        if (devolucion.EsCancelacion || (libera.Impresiones && libera.ConSuLinea.Count == 0))
+            await PapelDeImpresiones.RegresarAsync(db, inventario, venta, devolucion.Id, ahora, ct);
+        else if (libera.Impresiones || libera.Servicios.Count > 0)
+            await PapelDeImpresiones.RegresarAsync(db, inventario, venta, devolucion.Id, ahora, ct,
+                [.. liberados.Where(t => t.Tipo != TipoTrabajoImpresion.Copia)]);
+    }
+
+    /// <summary>
     /// Busca un ticket por el folio que trae impreso (<see cref="Folios.Leer"/>): con letra («A-000123», también «a123»), el de esa serie;
     /// sin letra («4812» o «004812»), el que registró la caja principal sin letra (2026-11-22) o, en el piloto, el de eleventa. Si no es
     /// ninguno, el de la serie de <paramref name="cajaId"/> (la de antes, o lo que cobró sin conexión); sin caja, el más reciente de la
@@ -157,18 +177,7 @@ public sealed class RegistroDevoluciones(PosDbContext db)
             // Control Print dejan de contar como cobrados aquí y, si allá siguen por cobrar, vuelven a salir en F2.
             // Las copias del panel van en su propia línea (2026-10-29): devolver una completa solo libera lo suyo.
             // Los servicios registrados van en su propia línea (2026-12-02): devolverla libera solo sus trabajos, y «Impresiones», solo los suyos.
-            if (CalculoDevolucion.ImpresionesQueLibera(venta, devolucion) is { Alguna: true } libera)
-            {
-                var liberados = await ImpresionesDelPos.EnLaVenta(db).LiberarAsync(venta.Id, libera.Impresiones, libera.Copias, libera.Servicios,
-                    libera.ConSuLinea, ct);
-                // Su papel regresa al inventario (2026-11-16): vuelven a estar por cobrar y, al cobrarlas otra vez, sale de nuevo. Al cancelar
-                // (o en una venta sin servicios en su línea), todo lo que salió con la venta, como siempre; si no, solo el de los liberados.
-                if (devolucion.EsCancelacion || (libera.Impresiones && libera.ConSuLinea.Count == 0))
-                    await PapelDeImpresiones.RegresarAsync(db, inventario, venta, devolucion.Id, Ahora, ct);
-                else if (libera.Impresiones || libera.Servicios.Count > 0)
-                    await PapelDeImpresiones.RegresarAsync(db, inventario, venta, devolucion.Id, Ahora, ct,
-                        [.. liberados.Where(t => t.Tipo != TipoTrabajoImpresion.Copia)]);
-            }
+            await LiberarImpresionesAsync(db, inventario, venta, devolucion, Ahora, ct);
 
             CalculoDevolucion.Aplicar(venta, devolucion);
             db.Devoluciones.Add(devolucion);
