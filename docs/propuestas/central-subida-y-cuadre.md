@@ -676,7 +676,12 @@ borraría marcas de cambios que nunca subieron. Para que no pase:
   - **está, pero ahora no se abre** (un permiso, el antivirus): no se manda nada y se reintenta; si sigue igual, avisa (abajo);
   - **se quedó atrás** (se cortó entre la base y el archivo): se pone al día con lo de la base en la siguiente revisión;
   - **no se puede escribir:** lo aceptado se da por bueno igual (se borran sus marcas, avanza la última subida y la pausa vuelve
-    a 5 segundos); va al registro y, con 10 veces seguidas, un aviso en la caja que se quita en cuanto se escribe.
+    a 5 segundos); va al registro una vez por error distinto (no en cada vuelta) y, con 10 veces seguidas, un aviso en la caja
+    que se quita en cuanto se escribe;
+  - **falta y tampoco se puede escribir** (revisión de los menores): sube todo con época nueva una vez y, si al empezarla el
+    archivo no se puede escribir, la caja lo dice ya («no se puede escribir `central.confirmado`», no «tuvo que subir todo varias
+    veces»). Que falte el archivo de la época que esa corrida empezó no cuenta como otra copia vieja: sigue subiendo en ella y
+    reintenta escribirlo. Si aun así llega al tope de épocas, la detenida dice eso mismo.
 - **El límite que queda:** `central.confirmado` va junto a la base, así que copiar a mano toda la carpeta de datos (la base y
   él) los regresa juntos, y eso no se nota. La forma de regresar a un momento anterior es restaurar un respaldo desde el POS, que
   cambia la época.
@@ -687,12 +692,15 @@ borraría marcas de cambios que nunca subieron. Para que no pase:
   época apartada, un `hasta` que pasa de lo que ha marcado), se ve en la tienda: un renglón en la bitácora y un aviso en el «!»
   («La tienda está subiendo todo otra vez al central»), que se quita solo al terminar. Y tiene tope, para que un central que
   contesta mal no la ponga a marcar todo una y otra vez en la base de la caja: nunca dos a menos de 10 minutos (espera lo que
-  falta), y con más de 3 en un día se detiene y avisa. El tope se cuenta en memoria: reiniciar el servicio empieza de cero.
+  falta), y con más de 3 en un día se detiene y avisa. Los 10 minutos cuentan, recién arrancado el servicio, desde que empezó la
+  época de la base (`Instalacion.EpocaDesdeUtc`), así que un servicio que se reinicia una y otra vez tampoco marca todo en cada
+  arranque; las 3 por día se cuentan en memoria.
 - Lo prueban `SubidaAlCentralTests` con el central de verdad (una copia de la base puesta encima, con más cambios nuevos que la
   ventaja del central: un primer lote entero por debajo y uno que la cruza; la réplica queda con lo mismo que la tienda),
   `SubidaAlCentralRespuestasTests` (un respaldo restaurado, una copia de la misma época y una de una época que ya pasó; sin
   `central.confirmado` o dañado; la primera vez con esta versión; un corte entre la base y el archivo; un archivo que no se
-  puede escribir o abrir; el tope de épocas) y `ConfirmadoFueraDeLaBaseTests`.
+  puede escribir o abrir; uno que falta y no se puede escribir; el tope de épocas, también al reiniciar) y
+  `ConfirmadoFueraDeLaBaseTests`.
 
 **Si la subida se detiene, alguien se entera.** «Rechazado», 401 o 403, un tipo que no cuadra o una base de otra sucursal
 detienen toda la subida de la sucursal, y la tarjeta solo la ve quien abre Configuración:
@@ -705,7 +713,10 @@ detienen toda la subida de la sucursal, y la tarjeta solo la ve quien abre Confi
 - **Nunca se queda callada.** Lo de «un día sin subir» se revisa en cada vuelta, también en las que fallan, y desde cuándo hay
   algo por subir se anota en cuanto se ve, antes de armar el lote. Con 10 vueltas seguidas que fallan igual (el archivo del
   enlace o el de lo confirmado que no se abren, algo que truena siempre), un aviso en la caja que se quita con la siguiente vuelta
-  buena. Si lo que truena es armar el lote, a las 10 se detiene, como con un lote que no se puede armar.
+  buena (también la primera después de reiniciar el servicio). Si lo que truena es armar el lote, a las 10 seguidas se detiene,
+  como con un lote que no se puede armar; cualquier vuelta buena en medio empieza la cuenta otra vez.
+- **Detenida se queda detenida.** Una vuelta que falla de paso no la pasa a «sin conexión»: el lote rechazado no se vuelve a
+  mandar sin «Reintentar» (o reiniciar el servicio).
 - **Un aviso ya no vale si se desenlazó** mientras el lote iba en camino: no se pone. Enlazar o desenlazar quita los de antes.
 - **Al reiniciar el servicio se reintenta solo,** sin oprimir nada: la detenida vive en memoria. Si el problema sigue, se
   vuelve a detener y a avisar.
