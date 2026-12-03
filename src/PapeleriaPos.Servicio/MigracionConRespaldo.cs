@@ -21,9 +21,10 @@ namespace PapeleriaPos.Servicio;
 /// medias se aparta en <c>migracion-cortada</c>, una sola copia que se reemplaza) y se vuelve a migrar. No depende del texto del error.</item>
 /// <item>Un corte (un apagón, Windows que cierra el proceso) o un error pasajero (la base ocupada, el disco lleno, un archivo que el
 /// antivirus tenía abierto) no cuenta como falla: volver a empezar del mismo respaldo siempre es seguro. Solo las fallas de la migración
-/// misma (<see cref="Fallo"/>): con <see cref="FallasPorVersion"/> de la misma versión, o <see cref="IntentosPorVersion"/> intentos de
-/// cualquier tipo, ya no se intenta más. El servicio no arranca, la base se queda como antes de migrar (la que usa la versión de antes) y
-/// el registro dice cómo regresar.</item>
+/// misma (<see cref="Fallo"/>): con <see cref="FallasPorVersion"/> de la misma versión, o <see cref="IntentosPorVersion"/> intentos
+/// (también los cortados y los de errores pasajeros), ya no se intenta más. El servicio no arranca, la base se queda como antes de migrar
+/// (la que usa la versión de antes) y el registro dice cómo regresar. Con el disco lleno no se gasta el intento: se reintenta hasta que haya
+/// espacio, como antes de esta corrección (regresar a la versión de antes tampoco serviría sin espacio).</item>
 /// </list>
 /// <para>
 /// La marca de fuera solo vale si la base lleva su ficha: una base que alguien puso después (el paso 8 de <c>actualizar.ps1</c>,
@@ -50,8 +51,9 @@ public sealed class MigracionConRespaldo(string cadenaConexion, string carpetaRe
     public const int FallasPorVersion = 2;
 
     /// <summary>
-    /// Los intentos de cualquier tipo (también los cortados) con una misma versión: un techo alto, para que algo que tumba al proceso cada
-    /// vez no se quede regresando el respaldo para siempre.
+    /// Los intentos con una misma versión, también los cortados y los de errores pasajeros: un techo alto, para que algo que tumba al proceso
+    /// cada vez no se quede regresando el respaldo para siempre. Con los reinicios del servicio (5 s, 5 s y luego 60 s), unos 18 minutos.
+    /// No cuentan los que pararon con el disco lleno (<see cref="EsDiscoLleno"/>).
     /// </summary>
     public const int IntentosPorVersion = 20;
 
@@ -87,11 +89,28 @@ public sealed class MigracionConRespaldo(string cadenaConexion, string carpetaRe
 
     /// <summary>Lo que dice la marca. <see cref="Ficha"/> es la que lleva la base mientras migra.</summary>
     /// <param name="Respaldo">La ruta completa del respaldo de antes de migrar; nada si la base era nueva.</param>
-    /// <param name="Intentos">Los intentos con esta versión, también los cortados.</param>
+    /// <param name="Intentos">
+    /// Los intentos con esta versión que cuentan para <see cref="IntentosPorVersion"/>: también los cortados y los de errores pasajeros; no
+    /// los que pararon con el disco lleno.
+    /// </param>
     /// <param name="Restaurada">Ya se regresó el respaldo: la base es la de antes de migrar (con la ficha).</param>
     /// <param name="Fallas">Las veces que la migración misma falló con esta versión (<see cref="Fallo"/>).</param>
+    /// <param name="DiscoLleno">Las veces que paró con el disco lleno: no cuentan en <paramref name="Intentos"/>; solo para el registro.</param>
     public sealed record EnCurso(int Ficha, string? Respaldo, string Version, int Intentos, bool Restaurada, DateTime DesdeUtc, int Pendientes,
-        int Fallas = 0);
+        int Fallas = 0, int DiscoLleno = 0);
+
+    /// <summary>Cómo cuenta un error de la migración (<see cref="Fallo"/>).</summary>
+    public enum Cuenta
+    {
+        /// <summary>Una falla de la migración misma: con <see cref="FallasPorVersion"/>, ya no se intenta más.</summary>
+        Falla,
+
+        /// <summary>Un error pasajero: no es falla, pero el intento cuenta para <see cref="IntentosPorVersion"/>.</summary>
+        Pasajero,
+
+        /// <summary>El disco lleno: no es falla ni gasta el intento; se reintenta hasta que haya espacio.</summary>
+        DiscoLleno,
+    }
 
     /// <summary>La de una migración que no terminó (de esta base), al arrancar; nada si no había.</summary>
     public EnCurso? Anterior { get; private set; }
@@ -131,7 +150,8 @@ public sealed class MigracionConRespaldo(string cadenaConexion, string carpetaRe
     {
         var enCurso = JsonSerializer.Deserialize<EnCurso>(File.ReadAllText(marca), Json) ?? throw new JsonException("La marca está vacía.");
         // «{}» se leería como ficha 0, la de cualquier base: se regresaría un respaldo (o una base vacía) encima de la de producción.
-        if (enCurso.Ficha <= 0 || string.IsNullOrWhiteSpace(enCurso.Version) || enCurso.Intentos < 1 || enCurso.Fallas < 0
+        if (enCurso.Ficha <= 0 || string.IsNullOrWhiteSpace(enCurso.Version) || enCurso.Intentos < 0 || enCurso.Fallas < 0
+            || enCurso.DiscoLleno < 0
             || enCurso.Respaldo is { } respaldo && !Path.IsPathFullyQualified(respaldo))
             throw new JsonException("La marca no tiene lo que deja este programa (ficha, versión, intentos o respaldo).");
         return enCurso;
@@ -309,37 +329,56 @@ public sealed class MigracionConRespaldo(string cadenaConexion, string carpetaRe
             respaldo = aplicadas.Count == 0 ? null : Respaldar();
         }
         var enCurso = new EnCurso(mismo ? Anterior!.Ficha : Random.Shared.Next(1, int.MaxValue), respaldo, Version, (deEsta?.Intentos ?? 0) + 1, false,
-            RelojUtc(), pendientes.Count, deEsta?.Fallas ?? 0);
+            RelojUtc(), pendientes.Count, deEsta?.Fallas ?? 0, deEsta?.DiscoLleno ?? 0);
         // Primero la marca y luego la ficha: cortado en medio, la marca no es de esta base y se quita sola.
         Escribir(enCurso);
         await ConLaConexionAsync(db, conexion => BaseDeDatos.PonerFichaAsync(conexion, enCurso.Ficha));
         // Hasta aquí no hay nada que regresar: si falló antes, la base está como estaba.
         Ahora = enCurso;
-        log.LogInformation("Se migra la base a la versión {Version} ({Pendientes} migraciones, intento {Intento}, {Fallas} fallas). Respaldo de antes: {Respaldo}.",
-            Version, pendientes.Count, enCurso.Intentos, enCurso.Fallas, respaldo ?? "ninguno (la base es nueva)");
+        log.LogInformation("Se migra la base a la versión {Version} ({Pendientes} migraciones, intento {Intento} de {Techo}, {Fallas} fallas, {DiscoLleno} veces con el "
+            + "disco lleno). Respaldo de antes: {Respaldo}.", Version, pendientes.Count, enCurso.Intentos, IntentosPorVersion, enCurso.Fallas, enCurso.DiscoLleno,
+            respaldo ?? "ninguno (la base es nueva)");
     }
 
     /// <summary>
-    /// La migración de este arranque falló (no se cortó): si no fue un error pasajero, cuenta como falla y queda en la marca. Devuelve si
-    /// contó. Al volver a arrancar se regresa el respaldo, cuente o no.
+    /// La migración de este arranque falló (no se cortó). Una falla de la migración misma queda en la marca. Con el disco lleno, el intento
+    /// se devuelve: no cuenta para <see cref="IntentosPorVersion"/>. Un error pasajero no cambia la marca (el intento ya contó al empezar).
+    /// Devuelve cómo contó. Al volver a arrancar se regresa el respaldo, cuente como cuente.
     /// </summary>
-    public bool Fallo(Exception ex)
+    public Cuenta Fallo(Exception ex)
     {
-        if (Ahora is not { } enCurso || EsPasajero(ex))
-            return false;
-        var conLaFalla = enCurso with { Fallas = enCurso.Fallas + 1 };
+        var cuenta = EsDiscoLleno(ex) ? Cuenta.DiscoLleno : EsPasajero(ex) ? Cuenta.Pasajero : Cuenta.Falla;
+        if (Ahora is not { } enCurso || cuenta == Cuenta.Pasajero)
+            return cuenta;
+        var anotada = cuenta == Cuenta.Falla
+            ? enCurso with { Fallas = enCurso.Fallas + 1 }
+            : enCurso with { Intentos = enCurso.Intentos - 1, DiscoLleno = enCurso.DiscoLleno + 1 };
         try
         {
-            Escribir(conLaFalla);
+            Escribir(anotada);
         }
         catch (Exception escribir) when (escribir is IOException or UnauthorizedAccessException)
         {
-            log.LogWarning(escribir, "No se pudo anotar la falla de la migración en {Marca}: no cuenta, y al arrancar se vuelve a intentar.", Marca);
-            return false;
+            // Con el disco lleno puede no caber ni la marca: entonces el intento sí cuenta (y con el techo, se rinde en un lugar seguro).
+            log.LogWarning(escribir, "No se pudo anotar en {Marca} cómo terminó la migración: cuenta como un error pasajero, y al arrancar se vuelve a intentar.", Marca);
+            return Cuenta.Pasajero;
         }
-        Ahora = conLaFalla;
-        return true;
+        Ahora = anotada;
+        return cuenta;
     }
+
+    /// <summary>
+    /// El disco lleno (SQLITE_FULL, o el error de Windows; como <c>ReceptorDeLotes</c>): se arregla liberando espacio, y regresar a la versión
+    /// de antes no serviría sin él. Por eso no gasta intentos: se reintenta hasta que haya espacio, como antes de esta corrección.
+    /// </summary>
+    public static bool EsDiscoLleno(Exception ex) => ex switch
+    {
+        SqliteException sqlite => sqlite.SqliteErrorCode == 13,
+        // ENOSPC (Linux), ERROR_DISK_FULL y ERROR_HANDLE_DISK_FULL.
+        IOException io => (io.HResult & 0xFFFF) is 28 or 112 or 39,
+        DbUpdateException { InnerException: { } adentro } => EsDiscoLleno(adentro),
+        _ => false,
+    };
 
     /// <summary>
     /// Lo que se arregla solo o esperando (la base ocupada, el disco lleno, un archivo abierto por el antivirus, un error de E/S): no cuenta
@@ -390,7 +429,8 @@ public sealed class MigracionConRespaldo(string cadenaConexion, string carpetaRe
         + "quedó como estaba antes de migrar"
         + (enCurso.Respaldo is { } respaldo ? $" (el respaldo {Path.GetFileName(respaldo)})" : "")
         + ", la que usa la versión de antes. Para seguir vendiendo: vuelve a correr el instalador de esta versión (o actualizar.ps1, como administrador): "
-        + "con la actualización a medias, regresa solo a la versión de antes con su base.";
+        + "con la actualización a medias, regresa solo a la versión de antes con su base. Si el instalador dice que ya está instalada (se borró la nota "
+        + "de la actualización), avisa a quien le da soporte a la caja: la base ya es la de la versión de antes, y solo falta volver a poner esa versión.";
 
     /// <summary>
     /// El respaldo de antes de migrar, en la carpeta de respaldos; si ahí no se puede (otra carpeta configurada que no está), en

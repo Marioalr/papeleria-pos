@@ -285,17 +285,27 @@ public sealed class RevisionAlArrancar(
         catch (Exception ex) when (Migracion.Ahora is not null && ex is not OperationCanceledException)
         {
             // Empezó a migrar (la base ya lleva la ficha) y falló: puede quedar a medias. Al volver a arrancar (Windows lo hace solo) se regresa
-            // su respaldo. Un error pasajero (la base ocupada, el disco lleno) no cuenta como falla: se reintenta sin gastar intentos.
+            // su respaldo. Un error pasajero (la base ocupada) no cuenta como falla; el disco lleno, ni como intento.
             var cuenta = Migracion.Fallo(ex);
             var enCurso = Migracion.Ahora!;
-            if (cuenta)
-                log.LogCritical(ex, "La migración de la base a la versión {Version} falló (falla {Falla} de {Fallas}) y el servicio no arranca. Al volver a "
-                    + "arrancar se regresa la base de antes de migrar ({Respaldo}) y se intenta otra vez.", enCurso.Version, enCurso.Fallas,
-                    MigracionConRespaldo.FallasPorVersion, enCurso.Respaldo ?? "era nueva");
-            else
-                log.LogCritical(ex, "La migración de la base a la versión {Version} se detuvo por un error pasajero (no cuenta como falla) y el servicio no "
-                    + "arranca. Al volver a arrancar se regresa la base de antes de migrar ({Respaldo}) y se intenta otra vez. Si el disco está lleno, "
-                    + "libera espacio.", enCurso.Version, enCurso.Respaldo ?? "era nueva");
+            switch (cuenta)
+            {
+                case MigracionConRespaldo.Cuenta.Falla:
+                    log.LogCritical(ex, "La migración de la base a la versión {Version} falló (falla {Falla} de {Fallas}) y el servicio no arranca. Al volver a "
+                        + "arrancar se regresa la base de antes de migrar ({Respaldo}) y se intenta otra vez.", enCurso.Version, enCurso.Fallas,
+                        MigracionConRespaldo.FallasPorVersion, enCurso.Respaldo ?? "era nueva");
+                    break;
+                case MigracionConRespaldo.Cuenta.DiscoLleno:
+                    log.LogCritical(ex, "La migración de la base a la versión {Version} se detuvo porque el disco está lleno, y el servicio no arranca. Libera "
+                        + "espacio en el disco: Windows lo vuelve a intentar solo cada minuto, sin límite (esto no gasta intentos), y antes regresa la base "
+                        + "de antes de migrar ({Respaldo}).", enCurso.Version, enCurso.Respaldo ?? "era nueva");
+                    break;
+                default:
+                    log.LogCritical(ex, "La migración de la base a la versión {Version} se detuvo por un error pasajero (no cuenta como falla; van {Intento} de "
+                        + "{Techo} intentos) y el servicio no arranca. Al volver a arrancar se regresa la base de antes de migrar ({Respaldo}) y se intenta "
+                        + "otra vez.", enCurso.Version, enCurso.Intentos, MigracionConRespaldo.IntentosPorVersion, enCurso.Respaldo ?? "era nueva");
+                    break;
+            }
             throw;
         }
         catch (Exception ex) when (ex is SqliteException or DbUpdateException { InnerException: SqliteException })

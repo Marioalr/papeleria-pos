@@ -237,8 +237,8 @@ public sealed class MigracionConRespaldoTests : IDisposable
     }
 
     /// <summary>
-    /// Revisión del #326 (A1): un apagón, Windows que cierra el proceso o un error pasajero (el disco lleno, la base ocupada) no gastan los
-    /// intentos. Se vuelve a empezar del mismo respaldo, sin hacer otro cada vez.
+    /// Revisión del #326 (A1): un apagón, Windows que cierra el proceso o un error pasajero (el disco lleno, la base ocupada) no cuentan como
+    /// fallas; el disco lleno, ni como intento. Se vuelve a empezar del mismo respaldo, sin hacer otro cada vez.
     /// </summary>
     [Fact]
     public async Task Los_cortes_y_los_errores_pasajeros_no_cuentan_como_fallas()
@@ -249,7 +249,8 @@ public sealed class MigracionConRespaldoTests : IDisposable
         await Assert.ThrowsAsync<SeFueLaLuz>(() => ArrancarAsync(Revision("1.0.900"), new Corte()));
         await Assert.ThrowsAsync<SqliteException>(() => ArrancarAsync(Revision("1.0.900"), new Corte(() => new SqliteException("base ocupada", 5))));
         Assert.Equal(0, (int)LeerMarca()["fallas"]!);
-        Assert.Equal(4, (int)LeerMarca()["intentos"]!);
+        Assert.Equal(3, (int)LeerMarca()["intentos"]!);
+        Assert.Equal(1, (int)LeerMarca()["discoLleno"]!);
 
         await ArrancarAsync(Revision("1.0.900"));
 
@@ -273,8 +274,43 @@ public sealed class MigracionConRespaldoTests : IDisposable
 
         Assert.Contains($"no alcanzó a migrar la base en {MigracionConRespaldo.IntentosPorVersion} intentos", error.Message);
         Assert.Contains("vuelve a correr el instalador de esta versión", error.Message);
+        // Sin la nota de la actualización, el instalador dice «ya está instalada» (lo avisó 1D): el mensaje dice qué hacer entonces.
+        Assert.Contains("Si el instalador dice que ya está instalada", error.Message);
+        Assert.DoesNotContain("restaurar.ps1", error.Message);
         Assert.Equal(["lo vendido"], (await ComoQuedoAsync()).DeLaTienda);
         Assert.False(await TieneLaColumnaAsync());
+    }
+
+    /// <summary>
+    /// Revisión del #326 (A1, segunda vuelta): con el disco lleno no se gasta el intento. Antes de esta corrección, un disco lleno se
+    /// reintentaba hasta que hubiera espacio; con el techo de intentos, uno que durara más de unos 18 minutos lo habría hecho rendirse, y
+    /// regresar a la versión de antes tampoco sirve sin espacio. Aquí, a un intento del techo, se llena varias veces y no se rinde; cuando
+    /// hay espacio, termina.
+    /// </summary>
+    [Fact]
+    public async Task Con_el_disco_lleno_no_se_gastan_los_intentos_y_se_reintenta_hasta_que_haya_espacio()
+    {
+        await CortadaAsync();
+        CambiarMarca(marca => marca["intentos"] = MigracionConRespaldo.IntentosPorVersion - 1);
+        var registro = new RegistroDePrueba<RevisionAlArrancar>();
+        for (var vez = 0; vez < 3; vez++)
+            await Assert.ThrowsAsync<SqliteException>(() => ArrancarAsync(Revision(registro), new Corte(() => new SqliteException("disco lleno", 13))));
+        // ERROR_DISK_FULL de Windows, como lo da un archivo.
+        await Assert.ThrowsAsync<IOException>(() => ArrancarAsync(Revision(), new Corte(() => new IOException("disco lleno", unchecked((int)0x80070070)))));
+
+        Assert.Equal(MigracionConRespaldo.IntentosPorVersion - 1, (int)LeerMarca()["intentos"]!);
+        Assert.Equal(4, (int)LeerMarca()["discoLleno"]!);
+        Assert.Equal(0, (int)LeerMarca()["fallas"]!);
+        Assert.Contains(registro.De(LogLevel.Critical), m => m.Contains("el disco está lleno") && m.Contains("sin límite"));
+
+        await ArrancarAsync(Revision());
+
+        var (deLaTienda, pendientes, ficha) = await ComoQuedoAsync();
+        Assert.Empty(pendientes);
+        Assert.Equal(["lo vendido"], deLaTienda);
+        Assert.Equal(0, ficha);
+        Assert.False(File.Exists(Marca));
+        Assert.Single(Directory.GetFiles(CarpetaRespaldos));
     }
 
     /// <summary>
@@ -477,6 +513,7 @@ public sealed class MigracionConRespaldoTests : IDisposable
     [InlineData("{\"ficha\":0,\"version\":\"1.0.900\",\"intentos\":1}")]
     [InlineData("{\"ficha\":7,\"version\":\"1.0.900\",\"intentos\":1,\"respaldo\":\"respaldos/pos.db\"}")]
     [InlineData("{\"ficha\":7,\"intentos\":1}")]
+    [InlineData("{\"ficha\":7,\"version\":\"1.0.900\",\"intentos\":-1}")]
     public async Task Una_marca_vacia_o_ajena_se_aparta_sin_tocar_la_base(string marca)
     {
         await BaseDeAntesAsync();
@@ -495,15 +532,24 @@ public sealed class MigracionConRespaldoTests : IDisposable
     }
 
     /// <summary>
-    /// Revisión del #326 (A6): con una restauración pedida (ya puesta) y un corte cuando la base ya estaba apartada para regresar su
-    /// respaldo, la restauración no se queda sin arrancar para siempre: deja que la migración ponga su respaldo.
+    /// Revisión del #326 (A6): con una restauración pedida (ya puesta) y un corte justo entre apartar la base a medias y poner la copia del
+    /// respaldo, la restauración no se queda sin arrancar para siempre: ve la marca viva y deja que la migración ponga su respaldo.
     /// </summary>
     [Fact]
     public async Task Una_restauracion_pedida_deja_terminar_de_regresar_la_base()
     {
         await CortadaAsync();
-        Directory.CreateDirectory(Cortada);
-        File.Move(Ruta, Path.Combine(Cortada, "pos.db"));
+        var cortado = Revision();
+        cortado.Migracion.AlPaso = paso =>
+        {
+            if (paso == "apartada")
+                throw new SeFueLaLuz();
+        };
+        await Assert.ThrowsAsync<SeFueLaLuz>(() => ArrancarAsync(cortado));
+        // El corte: la base ya se apartó y la copia del respaldo todavía no está en su lugar.
+        Assert.False(File.Exists(Ruta));
+        Assert.True(File.Exists(Path.Combine(Cortada, "pos.db")));
+        Assert.True(MigracionConRespaldo.TerminaDeRegresar(Ruta));
         PedidoPuesto();
 
         Restauracion().SiSePidio();
