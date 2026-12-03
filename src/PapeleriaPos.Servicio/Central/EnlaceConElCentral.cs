@@ -149,6 +149,13 @@ public sealed class EnlaceConElCentral(string archivo, ILogger<EnlaceConElCentra
     }
 
     /// <summary>
+    /// El ajuste de la PC que enciende el central en esta tienda (servicio.json): la tarjeta «Central», las rutas para enlazar y la subida.
+    /// Apagado de fábrica: una sucursal sin central no tiene nada de eso (auditoría 2, AD-01 y AD-02). En el central no se usa (allá manda
+    /// <c>PapeleriaPos:Modo</c>).
+    /// </summary>
+    public const string ClaveActivo = "Central:Activo";
+
+    /// <summary>
     /// Si la bandeja va encendida (docs/propuestas/central-subida-y-cuadre.md, «La bandeja se enciende con el enlace»): nunca en el modo
     /// de prueba; <c>Central:Bandeja</c> en <c>false</c> la apaga aunque esté enlazada y en <c>true</c> la enciende sin enlace (el
     /// simulador, las pruebas); sin ponerlo, sigue al enlace.

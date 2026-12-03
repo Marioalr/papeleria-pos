@@ -15,6 +15,35 @@ namespace PapeleriaPos.Servicio.Central;
 /// </summary>
 public static class ApiCentralDeLaTienda
 {
+    /// <summary>A quien quiere enlazar desde otro lado que la ventana de la caja principal en la PC del servicio.</summary>
+    public const string SoloLaPrincipal = "Se enlaza desde la caja principal, en la PC del servicio, con tu PIN: no desde otra caja, el celular ni el navegador.";
+
+    /// <summary>El código de <see cref="SoloLaPrincipal"/>.</summary>
+    public const string CodigoSoloLaPrincipal = "solo-la-principal";
+
+    /// <summary>
+    /// La clave de los avisos de enlazar y desenlazar (módulo «central»), aparte de los de la subida (<see cref="SubidaAlCentral.Avisos"/>):
+    /// desenlazar no los quita. Cada vez, uno nuevo; nadie los quita a mano, y se van solos a los <see cref="AvisoDelEnlaceDura"/>.
+    /// </summary>
+    public const string AvisosDelEnlace = "enlace:";
+
+    /// <summary>Lo que dura a la vista el aviso de enlazar o desenlazar: alcanza un fin de semana.</summary>
+    public static readonly TimeSpan AvisoDelEnlaceDura = TimeSpan.FromDays(3);
+
+    /// <summary>
+    /// Retira los avisos de enlazar o desenlazar que ya cumplieron <see cref="AvisoDelEnlaceDura"/>. No guarda: lo guarda quien llama. Regresa
+    /// cuántos retiró.
+    /// </summary>
+    public static async Task<int> QuitarAvisosViejosDelEnlaceAsync(PosDbContext db, DateTime ahoraUtc, CancellationToken ct = default)
+    {
+        var limite = ahoraUtc - AvisoDelEnlaceDura;
+        var viejos = await db.Avisos.Where(a => a.Modulo == Nucleo.Avisos.ModulosDeAvisos.Central.Clave && a.RetiradoUtc == null
+            && a.Clave.StartsWith(AvisosDelEnlace) && a.DesdeUtc <= limite).ToListAsync(ct);
+        foreach (var aviso in viejos)
+            aviso.RetiradoUtc = ahoraUtc;
+        return viejos.Count;
+    }
+
     public static void MapearApiCentralDeLaTienda(this IEndpointRouteBuilder app)
     {
         var api = app.MapGroup("/api/cajas/{cajaId:guid}/central").ConErrores().SoloSuCaja();

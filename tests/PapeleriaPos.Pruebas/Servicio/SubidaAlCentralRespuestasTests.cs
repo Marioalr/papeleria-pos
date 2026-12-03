@@ -25,8 +25,10 @@ public sealed class SubidaAlCentralRespuestasTests : IAsyncLifetime
 
     public async Task InitializeAsync()
     {
-        // La bandeja encendida sin enlace (Central:Bandeja): el trabajo de fondo del servicio no tiene enlace y no manda; el de la prueba, sí.
-        _tienda = await ServicioDePrueba.CrearEnCarpetaAsync(Path.Combine(_carpeta, "tienda"), null, ("Central:Bandeja", "true"));
+        // La bandeja encendida sin enlace (Central:Bandeja): el trabajo de fondo del servicio no tiene enlace y no manda; el de la prueba, sí
+        // (con el central encendido en la PC).
+        _tienda = await ServicioDePrueba.CrearEnCarpetaAsync(Path.Combine(_carpeta, "tienda"), null, ("Central:Bandeja", "true"),
+            (EnlaceConElCentral.ClaveActivo, "true"));
         _ = _tienda.Fabrica.Server;
         await using var db = _tienda.Base();
         _enlace = new EnlaceConElCentral(Path.Combine(_carpeta, "prueba.enlace"), NullLogger<EnlaceConElCentral>.Instance);

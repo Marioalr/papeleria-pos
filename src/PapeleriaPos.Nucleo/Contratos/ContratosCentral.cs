@@ -13,12 +13,18 @@ namespace PapeleriaPos.Nucleo.Contratos;
 /// <param name="UltimaSubidaUtc">La última vez que el central aceptó un lote de esta base (se guarda en la base: sobrevive a un reinicio).</param>
 /// <param name="Pendientes">Cuántas filas faltan por subir (las marcas de la bandeja).</param>
 /// <param name="BandejaEncendida">Si los disparadores de la bandeja están puestos (lo que se escribe se marca).</param>
+/// <param name="SeEnlazaAqui">
+/// Si desde donde se preguntó se puede enlazar: la ventana de la caja principal, en la PC del servicio. Desde otra caja, el celular o la
+/// página del servicio en el navegador, no (la tarjeta dice dónde se hace). Un servicio de antes no lo dice.
+/// </param>
 public sealed record EstadoDelCentralDto(
-    bool Enlazada, string? Direccion, string Como, string? Motivo, DateTime DesdeUtc, DateTime? UltimaSubidaUtc, int Pendientes, bool BandejaEncendida);
+    bool Enlazada, string? Direccion, string Como, string? Motivo, DateTime DesdeUtc, DateTime? UltimaSubidaUtc, int Pendientes, bool BandejaEncendida,
+    bool SeEnlazaAqui = false);
 
-/// <summary>Enlazar la tienda con el central: su dirección y el código de un solo uso que dio <c>central-codigo</c>.</summary>
+/// <summary>Enlazar la tienda con el central: su dirección, el código de un solo uso que dio <c>central-codigo</c> y el PIN de quien enlaza.</summary>
 /// <param name="UsuarioId">Quien entró a la caja: con «Configuración de la tienda».</param>
-public sealed record SolicitudEnlaceDelCentral(Guid UsuarioId, string Direccion, string Codigo);
+/// <param name="Pin">El PIN de quien entró, otra vez, como al restaurar un respaldo. Sin él no se enlaza.</param>
+public sealed record SolicitudEnlaceDelCentral(Guid UsuarioId, string Direccion, string Codigo, string Pin = "");
 
 /// <summary>Desenlazar o reintentar, con «Configuración de la tienda».</summary>
 public sealed record SolicitudDelCentral(Guid UsuarioId);
