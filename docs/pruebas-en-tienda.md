@@ -559,6 +559,10 @@ este lector acepte esos códigos.
 
 ### Control Print en la caja 2: sus tarjetas y la cola de la caja 2
 
+> **Ya no aplica: Control Print se desinstaló el 2026-11-30** (el dueño), y el servicio de la tienda nunca se configuró con él. Esta
+> sección queda como historia: no se pone la sección de Control Print en `servicio.json` ni se corre `importar-control-print`
+> ([transición](impresion.md#transición)).
+
 Desde el 2026-10-25 la caja 2 enseña en F2 la cola «por cobrar» de Control Print de la caja principal y mide lo que se
 imprime en ella misma ([cómo funciona](impresion.md#control-print-en-la-caja-2-sus-tarjetas-y-la-cola-de-la-caja-2)). El POS
 **solo lee** Control Print (el dueño, 2026-10-29: «Solo los lee»): lo que se cobra en la caja 2 va a eleventa como IMP (las
@@ -1852,6 +1856,10 @@ si no, es lo mismo de arriba.
 
 ## Varias impresoras y Control Print en la caja principal
 
+> **Control Print se desinstaló el 2026-11-30** (el dueño): lo de esta sección que lo lee o lo compara (sus costos, su cola, la cola
+> «ControlPrint Lab POS») queda como historia. Lo de las impresoras sin Control Print (sus IP, sus contadores, la L5590) sigue valiendo
+> ([transición](impresion.md#transición)).
+
 Preparado el 2026-11-03 ([varias impresoras](impresion.md#varias-impresoras) y [reemplazar a Control
 Print](impresion.md#reemplazar-a-control-print-en-la-caja-principal)). **En la caja principal no se instala ni se cambia nada** sin el
 visto bueno del dueño: ahí solo se mira y se anota. Las lecturas por la red solo leen (GET de SNMP y la página de estado); se corren con
@@ -2145,12 +2153,16 @@ este commit o posterior:
 
 ## Marcar impresiones como servicio (2026-11-28)
 
-Solo para medir: se siguen cobrando en «Impresiones» ([propuesta](propuestas/servicios-en-las-impresiones.md)).
+**Desde el 2026-12-02 (#310, el dueño):** los servicios registrados (CURP, recibo y acta, los que tienen producto) marcados en F2 se
+cobran **con su producto, en su propia línea**, como antes en eleventa; los demás servicios siguen en «Impresiones» y se marcan solo para
+medir ([los servicios registrados](propuestas/servicios-en-las-impresiones.md#los-servicios-registrados-con-su-producto-2026-12-02)).
 
 1. Imprime una CURP de prueba (un PDF que se llame `curp_….pdf`) desde la caja 2: en F2 sale con «¿CURP?».
 2. Con el cursor en su tarjeta, **S**: el cuadro viene con «CURP» y el precio de su producto (si está en el catálogo). Enter guarda;
    la tarjeta dice «CURP» y su precio cambia. Revisa que la S no se vaya a la barra para buscar en la vista grande (F2 › Agrandar).
-3. Cóbrala: el ticket dice «Impresiones» con lo que se cobró, y en eleventa entra como IMP.
+3. Cóbrala: el ticket trae un renglón con el producto de la CURP y lo que se cobró, aparte de «Impresiones», y en eleventa entra como
+   ese producto, no como IMP. Si el producto no está en el catálogo (o, en el piloto, no está ligado a eleventa), F2 lo dice y va en
+   «Impresiones»/IMP. Una impresión marcada con un servicio sin producto (la constancia, «Otro servicio») sigue en «Impresiones»/IMP.
 4. **El historial de Control Print**, con el servicio del POS detenido:
    `PapeleriaPos.Herramientas.exe importar-historial-control-print --base <base del POS> --carpeta <recopilación>`. Dice cuántos trajo.
    Luego, Reportes › Impresiones por período › Excel: la hoja «Servicios reconocidos» trae lo de Control Print.

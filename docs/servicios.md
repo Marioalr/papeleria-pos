@@ -1,5 +1,17 @@
 # Servicios y costeo
 
+> **Diseño viejo de la fase 4, sin programar (al 2026-12-03).** Dos decisiones del dueño lo dejan atrás:
+>
+> - **Pocas reglas por producto** (2026-12-01): nada de recetas ni descuentos automáticos que valgan para un producto y no para
+>   otro. Lo que hay que conciliar va como números lado a lado en un reporte o una bitácora
+>   ([bitácora de copias](propuestas/cuenta-de-copias.md); [plan](plan.md#decisiones-vigentes), fila «Reglas por producto»).
+> - **Medir el tiempo de los servicios: descartado por ahora** (2026-11-28), ni temporizador ni minutos medidos
+>   ([plan](plan.md#recomendaciones)).
+>
+> **Lo vigente:** las impresiones se marcan como servicio en F2 para medir, y los servicios registrados (CURP, recibo y acta) se
+> cobran con su producto (2026-12-02, #310; [servicios en las impresiones](propuestas/servicios-en-las-impresiones.md)). Con lo
+> medido, en unos meses se decide cómo se costean. Lo de abajo queda como idea, no como plan.
+
 Hoy, en eleventa, el costo de un servicio se suma a mano y se queda congelado. Si sube la mica o cambia el tiempo que
 toma un trámite, nadie se entera. Aquí cada servicio tiene una **receta** y su costo se calcula solo.
 

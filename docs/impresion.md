@@ -466,8 +466,14 @@ pruebas y cómo cambiar su esquema: su [README](../src/Impresiones/README.md).
 
 ## Transición
 
-Control Print sigue en uso hasta que el POS lo reemplace en la matriz: se desinstala por completo en la segunda fase del piloto, cuando
-el POS se instale en la caja principal (el dueño, 2026-11-08).
+**Terminada: Control Print ya se desinstaló** (el dueño, 2026-11-30). Los márgenes y costos de las impresiones ya estaban configurados y
+probados en el POS (2026-11-29), y el servicio de la tienda nunca se configuró con Control Print: en la tienda, la parte de Control Print
+del POS no hace nada. **No se corre `importar-control-print`:** pisaría esa configuración. De él solo se trae su historial, para consultar
+(`importar-historial-control-print`).
+
+Lo que se había decidido (el dueño, 2026-11-08): Control Print seguía en uso hasta que el POS lo reemplazara en la matriz, y se
+desinstalaba por completo en la segunda fase del piloto, cuando el POS se instalara en la caja principal. Lo de abajo sobre Control Print
+queda como historia.
 
 ## Reemplazar a Control Print en la caja principal
 
