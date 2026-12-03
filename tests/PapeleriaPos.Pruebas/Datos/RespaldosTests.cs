@@ -1,4 +1,5 @@
 using PapeleriaPos.Datos;
+using PapeleriaPos.Nucleo.Contratos;
 using PapeleriaPos.Nucleo.Turnos;
 
 namespace PapeleriaPos.Pruebas.Datos;
@@ -78,6 +79,15 @@ public sealed class RespaldosTests : IDisposable
         Assert.Equal(2, borradas);
         Assert.Equal(["pos-2026-10-03.db", "pos-2026-10-04.db", "pos-2026-10-05.db", "pos-2026-10-06.db", "pos-2026-10-07.db"],
             Directory.GetFiles(_carpeta).Select(Path.GetFileName).Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public void El_respaldo_de_antes_de_migrar_tiene_su_tipo()
+    {
+        Assert.Equal(TipoRespaldo.AntesDeMigrar, Respaldos.TipoDe("pos-2026-12-03-antes-de-migrar-093015.db"));
+        Assert.Equal(TipoRespaldo.AntesDeMigrar, Respaldos.TipoDe("pos-2026-12-03-antes-de-migrar-093015-2.db"));
+        Assert.Equal("Antes de actualizar", RespaldoGuardadoDto.Nombre(TipoRespaldo.AntesDeMigrar));
+        Assert.Equal(TipoRespaldo.Otro, Respaldos.TipoDe("pos-2026-12-03-antes-de-migrar.db"));
     }
 
     /// <summary>

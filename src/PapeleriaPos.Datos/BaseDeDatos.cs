@@ -23,10 +23,16 @@ public static class BaseDeDatos
     /// transacción (<c>PRAGMA foreign_keys=0</c>, como <c>RecibirConFactura</c>) y, cortadas a la mitad, dejaban la base sin poder
     /// arrancar («duplicate column name»; el CI del instalador, 2026-11-30, PR #269). Si ya se pidió detenerse, no empieza. Esto no
     /// garantiza que termine: Windows da el servicio por detenido al pasar el plazo de apagado del host y el proceso puede cerrarse
-    /// a la fuerza. Por eso instalar-pc.ps1 no lo reinicia mientras no conteste (Reiniciar-Servicio).
+    /// a la fuerza. Por eso instalar-pc.ps1 no lo reinicia mientras no conteste (Reiniciar-Servicio), y el servicio respalda la base
+    /// antes de migrar para regresarla si se corta (<paramref name="alMigrar"/>, auditoría 2, A12-02).
+    /// </para>
+    /// <para>
+    /// Una base con migraciones que esta versión no conoce (la migró una más nueva) no se prepara: <see cref="BaseDeOtraVersionException"/>
+    /// (auditoría 2, A12-05). Una columna nueva que esta versión no llena haría fallar los cobros sin decir por qué.
     /// </para>
     /// </summary>
-    public static async Task<string?> PrepararAsync(PosDbContext db, CancellationToken ct = default)
+    /// <param name="alMigrar">Lo de antes de empezar a migrar (el respaldo; solo si hay pendientes) y lo de al terminar bien.</param>
+    public static async Task<string?> PrepararAsync(PosDbContext db, CancellationToken ct = default, IAlMigrar? alMigrar = null)
     {
         ct.ThrowIfCancellationRequested();
         // Los disparadores de la bandeja del central estorban a una migración (SQLite no quita una columna que un disparador
@@ -37,8 +43,17 @@ public static class BaseDeDatos
         // disparadores con la bandeja encendida, y lo que se cambiara después ya no subía, sin que nada lo dijera.
         // Sin migraciones pendientes no se llama a MigrateAsync: aun sin nada que hacer toma y suelta su candado
         // (__EFMigrationsLock), dos escrituras con synchronous=FULL en cada arranque (#289).
-        if ((await db.Database.GetPendingMigrationsAsync(CancellationToken.None)).ToList() is { Count: > 0 } pendientes)
+        // Las aplicadas se leen una vez: de ahí salen las pendientes (como las saca EF Core) y las que esta versión no conoce.
+        var aplicadas = (await db.Database.GetAppliedMigrationsAsync(CancellationToken.None)).ToList();
+        var todas = db.Database.GetMigrations().ToList();
+        if (Desconocidas(aplicadas, todas) is { Count: > 0 } desconocidas)
+            throw new BaseDeOtraVersionException(desconocidas);
+        var yaAplicadas = aplicadas.ToHashSet(StringComparer.Ordinal);
+        if (todas.Where(m => !yaAplicadas.Contains(m)).ToList() is { Count: > 0 } pendientes)
         {
+            // Antes de tocar nada (también antes de quitar los disparadores): el respaldo es la base tal como estaba.
+            if (alMigrar is not null)
+                await alMigrar.AntesAsync(db, aplicadas, pendientes);
             var antes = await BandejaDelCentral.EnLaBaseAsync(db, CancellationToken.None);
             var reponer = (await BandejaDelCentral.AplicarAsync(db, encendida: false, CancellationToken.None)).Quitados > 0;
             await db.Database.MigrateAsync(CancellationToken.None);
@@ -54,6 +69,9 @@ public static class BaseDeDatos
                 await transaccion.CommitAsync(CancellationToken.None);
             }
         }
+        // Migrada y con sus disparadores (o sin nada que migrar): ya no hay que regresar nada. Lo de abajo es de siempre y no se corta a medias.
+        if (alMigrar is not null)
+            await alMigrar.TerminadaAsync(db);
         ct.ThrowIfCancellationRequested();
         // Las impresiones de antes de su número del día lo reciben una vez (paso 3b); después, nada que hacer.
         await NumeroDelDia.NumerarLasQueFaltanAsync(db, ct);
@@ -172,8 +190,33 @@ public static class BaseDeDatos
         }
         // Las de esta versión salen del programa, sin abrir ninguna base.
         using var db = new PosDbContext(Opciones("Data Source=:memory:"));
-        var conocidas = db.Database.GetMigrations().ToHashSet(StringComparer.Ordinal);
-        return aplicadas.Where(m => !conocidas.Contains(m)).Order(StringComparer.Ordinal).ToList();
+        return Desconocidas(aplicadas, db.Database.GetMigrations());
+    }
+
+    private static List<string> Desconocidas(IEnumerable<string> aplicadas, IEnumerable<string> conocidas)
+    {
+        var deEsta = conocidas.ToHashSet(StringComparer.Ordinal);
+        return aplicadas.Where(m => !deEsta.Contains(m)).Order(StringComparer.Ordinal).ToList();
+    }
+
+    /// <summary>
+    /// La ficha de una migración en curso (<c>PRAGMA user_version</c>, que EF Core no usa): la pone el servicio en la base antes de migrar
+    /// y la quita (0) al terminar. Así su marca de fuera (<c>pos.db.migrando</c>) solo vale para esa base: una que alguien puso después no
+    /// la lleva (auditoría 2, A12-02).
+    /// </summary>
+    public static async Task<long> FichaAsync(DbConnection conexion)
+    {
+        await using var comando = conexion.CreateCommand();
+        comando.CommandText = "PRAGMA user_version";
+        return Convert.ToInt64(await comando.ExecuteScalarAsync());
+    }
+
+    /// <summary>Pone la ficha de <see cref="FichaAsync"/> (0 la quita). Es un número de 32 bits de la cabecera: se escribe en el disco de una vez.</summary>
+    public static async Task PonerFichaAsync(DbConnection conexion, int ficha)
+    {
+        await using var comando = conexion.CreateCommand();
+        comando.CommandText = $"PRAGMA user_version = {ficha.ToString(System.Globalization.CultureInfo.InvariantCulture)}";
+        await comando.ExecuteNonQueryAsync();
     }
 
     /// <summary>
@@ -205,6 +248,29 @@ public static class BaseDeDatos
         comando.CommandText = sql;
         return await comando.ExecuteScalarAsync(ct);
     }
+}
+
+/// <summary>
+/// Lo que hace quien prepara la base cuando hay migraciones pendientes (<see cref="BaseDeDatos.PrepararAsync"/>): el servicio respalda la
+/// base antes de empezar y deja su marca, y la quita al terminar bien (auditoría 2, A12-02). Las herramientas no lo usan.
+/// </summary>
+public interface IAlMigrar
+{
+    /// <summary>Antes de tocar la base. Si lanza, no se migra.</summary>
+    Task AntesAsync(PosDbContext db, IReadOnlyList<string> aplicadas, IReadOnlyList<string> pendientes);
+
+    /// <summary>Ya migrada, con sus disparadores puestos otra vez; o no había nada que migrar.</summary>
+    Task TerminadaAsync(PosDbContext db);
+}
+
+/// <summary>
+/// La base tiene migraciones que esta versión del programa no conoce: la migró una más nueva (auditoría 2, A12-05). No se prepara ni se
+/// abre: una columna nueva que esta versión no llena haría fallar los cobros.
+/// </summary>
+public sealed class BaseDeOtraVersionException(IReadOnlyList<string> desconocidas)
+    : InvalidOperationException($"La base la migró una versión más nueva del programa: tiene {string.Join(", ", desconocidas)}, que esta no conoce.")
+{
+    public IReadOnlyList<string> Desconocidas { get; } = desconocidas;
 }
 
 /// <summary>Pone los ajustes contra apagones (<see cref="AjustesContraApagones"/>) en cada conexión que abre EF Core.</summary>

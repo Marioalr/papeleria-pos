@@ -70,6 +70,12 @@ public enum TipoRespaldo
     /// así lo más reciente de la carpeta es de la base restaurada y no de la que se dejó. Va al final: la API manda el número.
     /// </summary>
     Restaurado,
+
+    /// <summary>
+    /// La que hace el servicio antes de migrar la base de una versión anterior (<c>pos-AAAA-MM-DD-antes-de-migrar-HHmmss.db</c>, auditoría
+    /// 2, A12-02): si la migración se corta, se regresa sola; y es la base que sirve para regresar a la versión de antes. Va al final.
+    /// </summary>
+    AntesDeMigrar,
 }
 
 /// <summary>Un respaldo de la carpeta de la caja principal, para elegir cuál restaurar.</summary>
@@ -82,7 +88,7 @@ public sealed record RespaldoGuardadoDto(string Archivo, TipoRespaldo Tipo, Date
 {
     public string Tamano => RespaldoDto.TamanoDe(Bytes);
 
-    /// <summary>«Diario», «Corte Z», «Respaldar ahora», «Al restaurar» u «Otro», como lo dice la lista.</summary>
+    /// <summary>«Diario», «Corte Z», «Respaldar ahora», «Al restaurar», «Antes de actualizar» u «Otro», como lo dice la lista.</summary>
     public string Cual => Nombre(Tipo);
 
     public static string Nombre(TipoRespaldo tipo) => tipo switch
@@ -91,6 +97,7 @@ public sealed record RespaldoGuardadoDto(string Archivo, TipoRespaldo Tipo, Date
         TipoRespaldo.CorteZ => "Corte Z",
         TipoRespaldo.Ahora => "Respaldar ahora",
         TipoRespaldo.Restaurado => "Al restaurar",
+        TipoRespaldo.AntesDeMigrar => "Antes de actualizar",
         _ => "Otro",
     };
 }

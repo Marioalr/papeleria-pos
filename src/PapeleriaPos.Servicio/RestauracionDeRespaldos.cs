@@ -636,6 +636,13 @@ public sealed class RestauracionDeRespaldos(
     {
         if (Base is not { } base_ || File.Exists(base_))
             return;
+        // Falta porque la migración del arranque anterior se cortó mientras regresaba su respaldo (auditoría 2, A12-02): la pone
+        // MigracionConRespaldo.AlArrancar, justo después de esto (revisión del #326). Si no se puede, ese tampoco arranca.
+        if (MigracionConRespaldo.TerminaDeRegresar(base_))
+        {
+            log.LogWarning("No está la base ({Base}), pero quedó a la mitad de regresar su respaldo de antes de migrar: se pone al revisar el arranque.", base_);
+            return;
+        }
         var copia = File.Exists(Copia);
         if (!conPedido && !copia)
             return;
