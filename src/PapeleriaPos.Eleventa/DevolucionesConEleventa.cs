@@ -1,4 +1,4 @@
-﻿using System.Globalization;
+using System.Globalization;
 using FirebirdSql.Data.FirebirdClient;
 using Microsoft.EntityFrameworkCore;
 using PapeleriaPos.Datos;
