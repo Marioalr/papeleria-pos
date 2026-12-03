@@ -132,6 +132,23 @@ public static class ApiCobroDelCelular
             return await RespuestaAsync(db, venta, ticket.Value, yaCobrada: false, await ImprimirAsync(impresion, registros, imprimir,
                 () => impresion.ImprimirAsync(db, venta, celular, cajeroId, ticket.Value, alCobrar: true, ct: ct)));
         }).ConCambiosDeImpresiones();
+
+        // ¿Ya se cobró el ticket con ese Id? (auditoría 2, A5-01). Un cobro del celular que se quedó sin respuesta pudo haber quedado: antes de
+        // cobrar ese ticket de otra forma, el celular pregunta. Se busca como lo busca el cobro (por el Id, en cualquier caja), para que la
+        // respuesta y un cobro repetido digan lo mismo. Solo lee: no cobra, no imprime y no toca el buzón de los tickets mandados.
+        api.MapGet("/cajas/{cajaId:guid}/cobrar/{id:guid}", async (Guid cajaId, Guid id, HttpContext http, PosDbContext db,
+            IOptions<OpcionesTicket> ticket, CancellationToken ct) =>
+        {
+            _ = await ElCelularAsync(http, cajaId, db, ct);
+            if (await ApiCaja.YaCobradaAsync(db, id) is not { } venta)
+                return new EstadoDelCobroDto(id, false, null);
+            // Su ticket, como quedó: sin imprimir (se pide desde el celular, sin motivo) o ya salido.
+            var caja = await db.Cajas.AsNoTracking().Where(c => c.Id == venta.CajaId).Select(c => c.Nombre).SingleOrDefaultAsync(ct);
+            var papel = venta.TicketSinImprimir
+                ? new ImpresionDelCelularDto(ImpresionDelCelularDto.NoPedida, null, "Su ticket no ha salido: pídelo aquí si lo quieren.", venta.CajaId, caja)
+                : new ImpresionDelCelularDto(ImpresionDelCelularDto.Impreso, null, "Su ticket ya salió.", venta.CajaId, caja);
+            return new EstadoDelCobroDto(id, true, await RespuestaAsync(db, venta, ticket.Value, yaCobrada: true, papel));
+        });
     }
 
     /// <summary>

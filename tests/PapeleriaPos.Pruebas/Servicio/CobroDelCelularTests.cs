@@ -49,6 +49,8 @@ public sealed class CobroDelCelularTests
 
         public Task<HttpResponseMessage> Cobrar(SolicitudCobroDelCelular s) => Celular.PostAsJsonAsync($"api/cajas/{CelularId}/cobrar", s);
         public Task<HttpResponseMessage> Cotizar(SolicitudCobroDelCelular s) => Celular.PostAsJsonAsync($"api/cajas/{CelularId}/cotizar", s);
+        public Task<HttpResponseMessage> Preguntar(Guid id, HttpClient? quien = null, Guid? caja = null) =>
+            (quien ?? Celular).GetAsync($"api/cajas/{caja ?? CelularId}/cobrar/{id}");
 
         public async Task<ProductoVentaDto> ProductoAsync(string nombre, string codigo, long precio)
         {
@@ -148,6 +150,55 @@ public sealed class CobroDelCelularTests
         var impreso = await Leer<TicketDto>(await t.Principal.PostAsJsonAsync($"api/ventas/{id}/primera-impresion",
             new SolicitudPrimeraImpresion(t.Encargado.UsuarioId, t.Caja.Id)));
         Assert.Equal(cobrado.Folio, impreso.Folio);
+    }
+
+    [Fact]
+    public async Task Preguntar_por_el_Id_del_ticket_dice_si_ya_es_una_venta_sin_cobrar_ni_imprimir()
+    {
+        await using var t = await TiendaAsync();
+        var renglones = new[] { new RenglonMandado(t.Producto.VarianteId, t.Producto.Presentacion.Id, null, 2000) };
+        var existencia = await ExistenciaAsync(t, t.Producto.VarianteId);
+        var esperado = await EsperadoAsync(t);
+        await using var db = t.Servicio.Base();
+
+        // Un Id que nunca se cobró: lo dice, con el mismo Id, y no cobra nada.
+        var id = Ids.Nuevo();
+        Assert.Equal(new EstadoDelCobroDto(id, false, null), await Leer<EstadoDelCobroDto>(await t.Preguntar(id)));
+        Assert.Equal(0, await db.Ventas.CountAsync());
+
+        // Ya cobrado: la venta como la contesta el cobro repetido (su folio, su total, su cambio), con su ticket sin salir todavía.
+        var cobrado = await Leer<CobroDelCelularDto>(await t.Cobrar(Efectivo(id, renglones, 5000) with { Imprimir = false }));
+        var bitacora = await db.Bitacora.CountAsync();
+        var estado = await Leer<EstadoDelCobroDto>(await t.Preguntar(id));
+        Assert.True(estado.Cobrado);
+        var venta = estado.Venta!;
+        Assert.True(venta.YaCobrada);
+        Assert.Equal((id, cobrado.Folio, cobrado.CajaId, cobrado.Caja, cobrado.TotalCentavos, cobrado.CobradoCentavos, cobrado.CambioCentavos, cobrado.Articulos),
+            (venta.Id, venta.Folio, venta.CajaId, venta.Caja, venta.TotalCentavos, venta.CobradoCentavos, venta.CambioCentavos, venta.Articulos));
+        Assert.Equal((ImpresionDelCelularDto.NoPedida, (Guid?)t.Caja.Id), (venta.Impresion!.Estado, venta.Impresion.CajaId));
+        // Preguntar no cobró otra, no bajó el inventario otra vez, no sumó al corte ni a la bitácora, y no imprimió.
+        Assert.Equal(1, await db.Ventas.CountAsync());
+        Assert.Equal(existencia - 2000, await ExistenciaAsync(t, t.Producto.VarianteId));
+        Assert.Equal(esperado + 4700, await EsperadoAsync(t));
+        Assert.Equal(bitacora, await db.Bitacora.CountAsync());
+        var guardada = await db.Ventas.AsNoTracking().SingleAsync(v => v.Id == id);
+        Assert.Equal((true, 0), (guardada.TicketSinImprimir, guardada.TicketImpresiones));
+
+        // Ya salió su ticket (desde la caja): lo dice.
+        await Leer<TicketDto>(await t.Principal.PostAsJsonAsync($"api/ventas/{id}/primera-impresion", new SolicitudPrimeraImpresion(t.Encargado.UsuarioId, t.Caja.Id)));
+        Assert.Equal(ImpresionDelCelularDto.Impreso, (await Leer<EstadoDelCobroDto>(await t.Preguntar(id))).Venta!.Impresion!.Estado);
+
+        // Uno que se cobró en la caja con ese Id (se mandó y lo cobraron allá) también es venta, como lo vería el cobro.
+        var enLaCaja = Ids.Nuevo();
+        await Leer<TicketDto>(await t.Principal.PostAsJsonAsync("api/ventas", new SolicitudCobro(t.Caja.Id, t.Turno.Id, t.Encargado.UsuarioId,
+            [new LineaSolicitada(t.Producto.VarianteId, null, 1000)], [new CobroSolicitado(FormaPago.Efectivo, 2400)], VentaId: enLaCaja)));
+        var deLaCaja = await Leer<EstadoDelCobroDto>(await t.Preguntar(enLaCaja));
+        Assert.Equal((true, enLaCaja, 2350L), (deLaCaja.Cobrado, deLaCaja.Venta!.Id, deLaCaja.Venta.TotalCentavos));
+        Assert.True((await Leer<CobroDelCelularDto>(await t.Cobrar(Efectivo(enLaCaja, renglones, 5000)))).YaCobrada);
+
+        // Solo con la llave del celular, y solo por su caja.
+        Assert.Equal("sin-llave", (await Error(await t.Preguntar(id, t.Servicio.Fabrica.CreateClient()), HttpStatusCode.Unauthorized)).Codigo);
+        Assert.Equal("otra-caja", (await Error(await t.Preguntar(id, caja: t.Caja.Id), HttpStatusCode.Forbidden)).Codigo);
     }
 
     [Fact]
