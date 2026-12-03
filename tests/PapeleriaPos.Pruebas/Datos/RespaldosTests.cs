@@ -9,6 +9,25 @@ public sealed class RespaldosTests : IDisposable
 
     public void Dispose() => ArchivosDePrueba.BorrarCarpeta(_carpeta);
 
+    /// <summary>
+    /// Una copia como las deja el servicio: escrita el día de su nombre, a la hora de su etiqueta (la del día, a las 8). La limpieza ordena
+    /// por la hora en que se escribió cada una (revisión del #326).
+    /// </summary>
+    private string Copia(string nombre, int bytes = 0)
+    {
+        Directory.CreateDirectory(_carpeta);
+        var ruta = Path.Combine(_carpeta, nombre);
+        File.WriteAllBytes(ruta, new byte[bytes]);
+        var partes = System.Text.RegularExpressions.Regex.Match(nombre, @"^pos-(\d{4})-(\d{2})-(\d{2})(?:-.*-(\d{2})(\d{2}))?\.db$");
+        var hora = partes.Groups[4].Success ? int.Parse(partes.Groups[4].Value) : 8;
+        var minuto = partes.Groups[5].Success ? int.Parse(partes.Groups[5].Value) : 0;
+        File.SetLastWriteTimeUtc(ruta, new DateTime(int.Parse(partes.Groups[1].Value), int.Parse(partes.Groups[2].Value), int.Parse(partes.Groups[3].Value),
+            hora, minuto, 0, DateTimeKind.Utc));
+        return ruta;
+    }
+
+    private string[] Quedan() => Directory.GetFiles(_carpeta).Select(a => Path.GetFileName(a)!).Order(StringComparer.Ordinal).ToArray();
+
     [Fact]
     public async Task La_copia_es_una_base_completa_que_se_puede_abrir()
     {
@@ -33,8 +52,9 @@ public sealed class RespaldosTests : IDisposable
     public void Se_quedan_los_ultimos_30_dias()
     {
         Directory.CreateDirectory(_carpeta);
-        foreach (var nombre in new[] { "pos-2026-09-03.db", "pos-2026-09-04.db", "pos-2026-09-05-z-2100.db", "pos-2026-10-01.db", "pos-2026-10-02.db", "pos-2026-10-03.db", "pos-2026-10-04.db", "otro.db" })
-            File.WriteAllText(Path.Combine(_carpeta, nombre), "");
+        foreach (var nombre in new[] { "pos-2026-09-03.db", "pos-2026-09-04.db", "pos-2026-09-05-z-2100.db", "pos-2026-10-01.db", "pos-2026-10-02.db", "pos-2026-10-03.db", "pos-2026-10-04.db" })
+            Copia(nombre);
+        File.WriteAllText(Path.Combine(_carpeta, "otro.db"), "");
 
         var borradas = Respaldos.Limpiar(_carpeta, new DateOnly(2026, 10, 4), dias: 30);
 
@@ -51,13 +71,104 @@ public sealed class RespaldosTests : IDisposable
     {
         Directory.CreateDirectory(_carpeta);
         foreach (var dia in Enumerable.Range(1, 7))
-            File.WriteAllText(Path.Combine(_carpeta, $"pos-2026-10-0{dia}.db"), "");
+            Copia($"pos-2026-10-0{dia}.db");
 
         var borradas = Respaldos.Limpiar(_carpeta, new DateOnly(2027, 10, 4), dias: 30);
 
         Assert.Equal(2, borradas);
         Assert.Equal(["pos-2026-10-03.db", "pos-2026-10-04.db", "pos-2026-10-05.db", "pos-2026-10-06.db", "pos-2026-10-07.db"],
             Directory.GetFiles(_carpeta).Select(Path.GetFileName).Order(StringComparer.Ordinal));
+    }
+
+    /// <summary>
+    /// Auditoría 2, A12-09 a: con la diaria y una por cada corte Z se juntaban unas 150 copias completas en 30 días. De hace más de siete
+    /// días se queda una por día: la última que se escribió (la del último corte).
+    /// </summary>
+    [Fact]
+    public void Despues_de_siete_dias_se_queda_una_por_dia()
+    {
+        var hoy = new DateOnly(2026, 10, 30);
+        for (var dia = new DateOnly(2026, 10, 1); dia <= hoy; dia = dia.AddDays(1))
+        {
+            foreach (var etiqueta in new[] { "", "-z-1500", "-z-2100" })
+                Copia($"pos-{dia:yyyy-MM-dd}{etiqueta}.db");
+        }
+
+        var borradas = Respaldos.Limpiar(_carpeta, hoy, dias: 30);
+
+        var quedan = Quedan();
+        // Los últimos siete días, completos; del 1 al 23, solo la del corte de la noche.
+        Assert.Equal(21, quedan.Count(n => string.CompareOrdinal(n, "pos-2026-10-24") >= 0));
+        Assert.Equal(Enumerable.Range(1, 23).Select(d => $"pos-2026-10-{d:00}-z-2100.db"), quedan.Where(n => string.CompareOrdinal(n, "pos-2026-10-24") < 0));
+        Assert.Equal(90 - 44, borradas);
+    }
+
+    /// <summary>
+    /// Revisión del #326 (B4): bajo el tope, primero se van las de más de una por día (de la más vieja a la más nueva) y solo después días
+    /// enteros. Antes se iban primero los días más viejos, con la última semana todavía con todas sus copias.
+    /// </summary>
+    [Fact]
+    public void Bajo_el_tope_primero_se_van_las_de_mas_de_una_por_dia_y_despues_dias_enteros()
+    {
+        var hoy = new DateOnly(2026, 10, 30);
+        for (var dia = new DateOnly(2026, 10, 17); dia <= hoy; dia = dia.AddDays(1))
+        {
+            foreach (var etiqueta in new[] { "", "-z-1500", "-z-2100" })
+                Copia($"pos-{dia:yyyy-MM-dd}{etiqueta}.db", 100);
+        }
+
+        // De los 7 días viejos, una cada uno (7); de los últimos 7, las 21: 28 copias. Caben 20.
+        var limpieza = Respaldos.Podar(_carpeta, hoy, dias: 30, tope: 2000);
+
+        var quedan = Quedan();
+        Assert.Equal(20, quedan.Length);
+        // No se fue ningún día entero: todos siguen con al menos la de la noche.
+        Assert.All(Enumerable.Range(17, 14), dia => Assert.Contains($"pos-2026-10-{dia}-z-2100.db", quedan));
+        // Las de más se fueron de la más vieja a la más nueva; hoy, completo.
+        Assert.Contains("pos-2026-10-30.db", quedan);
+        Assert.DoesNotContain("pos-2026-10-24.db", quedan);
+        Assert.Equal(8, limpieza.PorElTope);
+        Assert.Equal(new DateOnly(2026, 10, 17), limpieza.DesdeCuando);
+
+        // Con un tope más chico, ya sin copias de más, se van los días más viejos.
+        limpieza = Respaldos.Podar(_carpeta, hoy, dias: 30, tope: 1000);
+
+        Assert.Equal(10, Quedan().Length);
+        Assert.DoesNotContain("pos-2026-10-17-z-2100.db", Quedan());
+        Assert.True(limpieza.DesdeCuando > new DateOnly(2026, 10, 17));
+    }
+
+    /// <summary>
+    /// Revisión del #326 (B5): con el reloj de la PC atrasado (la pila), la copia nueva tiene el nombre y la hora más viejos de la carpeta.
+    /// Con la carpeta en el tope, se iba en la misma limpieza que la siguió. La recién hecha nunca se borra.
+    /// </summary>
+    [Fact]
+    public void La_recien_hecha_nunca_se_borra_aunque_el_reloj_este_atrasado()
+    {
+        foreach (var dia in Enumerable.Range(20, 10))
+            Copia($"pos-2026-10-{dia}.db", 100);
+        // El reloj se fue a enero: «hoy» es el 1 de enero y la copia nueva es de ese día.
+        var nueva = Copia("pos-2026-01-01-ahora-1200.db", 100);
+
+        Respaldos.Podar(_carpeta, new DateOnly(2026, 1, 1), dias: 30, tope: 500, recienHecha: nueva);
+
+        Assert.True(File.Exists(nueva));
+        // Las cinco más recientes por hora, y la nueva: el tope no se alcanza, pero no se borra lo que no se debe.
+        Assert.Equal(["pos-2026-01-01-ahora-1200.db", "pos-2026-10-25.db", "pos-2026-10-26.db", "pos-2026-10-27.db", "pos-2026-10-28.db", "pos-2026-10-29.db"], Quedan());
+    }
+
+    /// <summary>Con el tope, se van las más viejas hasta que quepan; las cinco más recientes se quedan siempre.</summary>
+    [Fact]
+    public void Con_el_tope_se_van_las_mas_viejas_y_se_quedan_las_cinco_mas_recientes()
+    {
+        foreach (var dia in Enumerable.Range(21, 10))
+            Copia($"pos-2026-10-{dia}.db", 1000);
+
+        Assert.Equal(3, Respaldos.Podar(_carpeta, new DateOnly(2026, 10, 30), dias: 30, tope: 7500).Borradas);
+        Assert.Equal(Enumerable.Range(24, 7).Select(d => $"pos-2026-10-{d}.db"), Quedan());
+
+        Assert.Equal(2, Respaldos.Podar(_carpeta, new DateOnly(2026, 10, 30), dias: 30, tope: 10).Borradas);
+        Assert.Equal(Enumerable.Range(26, 5).Select(d => $"pos-2026-10-{d}.db"), Quedan());
     }
 
     /// <summary>
@@ -84,7 +195,7 @@ public sealed class RespaldosTests : IDisposable
     {
         Directory.CreateDirectory(_carpeta);
         foreach (var nombre in new[] { "pos-2020-01-01.db", "pos-2020-01-07-z-2100.db", "pos-2020-01-02.db", "pos-2020-01-03.db", "pos-2020-01-04.db", "pos-2020-01-05.db", "pos-2020-01-06.db" })
-            File.WriteAllText(Path.Combine(_carpeta, nombre), "");
+            Copia(nombre);
 
         Assert.Equal(2, Respaldos.Limpiar(_carpeta, new DateOnly(2026, 10, 4), dias: 30));
 

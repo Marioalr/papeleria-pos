@@ -3,6 +3,7 @@ using System.Net.Sockets;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
 using PapeleriaPos.Datos;
 using PapeleriaPos.Interfaz;
 using PapeleriaPos.Nucleo;
@@ -65,7 +66,10 @@ public static class RutasServicio
             ? carpeta
             : Path.Combine(Path.GetDirectoryName(Path.GetFullPath(new SqliteConnectionStringBuilder(cadenaConexion).DataSource)) ?? ".", "registros");
 
-    /// <summary>"respaldos", junto a la base, salvo que se configure otra carpeta (una USB, por ejemplo).</summary>
+    /// <summary>
+    /// "respaldos", junto a la base, salvo que se configure otra carpeta (Respaldos:Carpeta). Para una copia fuera de este disco
+    /// (auditoría 2, A12-04) va además la segunda carpeta (<see cref="OpcionesRespaldos.SegundaCarpeta"/>).
+    /// </summary>
     public static string CarpetaRespaldos(IConfiguration configuracion, string cadenaConexion) =>
         configuracion["Respaldos:Carpeta"] is { Length: > 0 } carpeta
             ? carpeta
@@ -80,6 +84,95 @@ public static class RutasServicio
 
     private static string CarpetaDeLaBase(string cadenaConexion) =>
         Path.GetDirectoryName(Path.GetFullPath(new SqliteConnectionStringBuilder(cadenaConexion).DataSource)) ?? ".";
+}
+
+/// <summary>
+/// Lo de los respaldos que se configura en servicio.json, además de la carpeta y los días (auditoría 2, A12-04 y A12-09 a). Lo que no sirve
+/// no detiene el servicio: se usa lo de fábrica (o no se copia a la segunda carpeta) y se dice (<paramref name="Problema"/>).
+/// </summary>
+/// <param name="SegundaCarpeta">
+/// Respaldos:SegundaCarpeta: otra carpeta, fuera del disco de la base (una que suba la nube, una USB que se queda conectada, otra PC).
+/// Tiene que existir: el servicio nunca la crea (si falta la USB de los respaldos y la de un cliente toma su letra, no le copia la base).
+/// Cada caja principal escribe en su propia subcarpeta (<see cref="ServicioRespaldos.Subcarpeta"/>). Vacía, o si no sirve: ninguna.
+/// </param>
+/// <param name="Tope">Respaldos:TopeGb: lo más que ocupan los respaldos en la carpeta de aquí (<see cref="Respaldos.Podar"/>).</param>
+/// <param name="TopeSegunda">Respaldos:SegundaTopeGb: lo mismo en la segunda carpeta; si no se dice, el de arriba.</param>
+/// <param name="Problema">Lo de servicio.json que no sirve: para el registro y la franja de las cajas.</param>
+public sealed record OpcionesRespaldos(string? SegundaCarpeta, long Tope, long TopeSegunda, string? Problema = null)
+{
+    public static readonly OpcionesRespaldos PorOmision = new(null, Respaldos.TopePorOmision, Respaldos.TopePorOmision);
+
+    /// <param name="carpeta">La carpeta de los respaldos de aquí.</param>
+    /// <param name="carpetaDeLaBase">La de la base; nada si está en memoria.</param>
+    public static OpcionesRespaldos De(IConfiguration configuracion, string carpeta, string? carpetaDeLaBase)
+    {
+        var problemas = new List<string>();
+        var tope = Gb(configuracion["Respaldos:TopeGb"], "Respaldos:TopeGb", Respaldos.TopePorOmision, problemas);
+        var topeSegunda = Gb(configuracion["Respaldos:SegundaTopeGb"], "Respaldos:SegundaTopeGb", tope, problemas);
+        string? segunda = null;
+        if (configuracion["Respaldos:SegundaCarpeta"] is { } texto && !string.IsNullOrWhiteSpace(texto))
+        {
+            if (PorQueNoSirve(texto, carpeta, carpetaDeLaBase) is { } porque)
+                problemas.Add($"Respaldos:SegundaCarpeta («{texto}») {porque}: no se copia ahí.");
+            else
+                segunda = Path.TrimEndingDirectorySeparator(Path.GetFullPath(texto));
+        }
+        return new(segunda, tope, topeSegunda, problemas.Count == 0 ? null : string.Join(" ", problemas));
+    }
+
+    /// <summary>Unos GB escritos con punto (5, 2.5): mayores que 0. Si no, el de fábrica, y se anota el problema.</summary>
+    private static long Gb(string? texto, string clave, long porOmision, List<string> problemas)
+    {
+        if (string.IsNullOrWhiteSpace(texto))
+            return porOmision;
+        if (double.TryParse(texto, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var gb)
+            && double.IsFinite(gb) && gb > 0 && gb < 1024 * 1024)
+            return (long)(gb * 1024 * 1024 * 1024);
+        problemas.Add($"{clave} («{texto}») no es un número de GB mayor que 0: se usa {RespaldoDto.TamanoDe(porOmision)}.");
+        return porOmision;
+    }
+
+    /// <summary>
+    /// Por qué esa ruta no sirve de segunda carpeta: tiene que ser completa (no relativa, ni «E:carpeta», ni con una %VARIABLE% sin
+    /// expandir), no la raíz de un disco, ni la de la base, ni la de los respaldos (ni dentro de ella). Nada si sirve.
+    /// </summary>
+    public static string? PorQueNoSirve(string ruta, string carpeta, string? carpetaDeLaBase)
+    {
+        if (ruta.Contains('%'))
+            return "lleva una %VARIABLE% sin expandir";
+        if (!Path.IsPathFullyQualified(ruta))
+            return "no es una ruta completa (como E:\\respaldos-pos)";
+        string completa;
+        try
+        {
+            completa = Path.TrimEndingDirectorySeparator(Path.GetFullPath(ruta));
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return "no es una ruta que sirva";
+        }
+        if (Path.GetPathRoot(completa) is { } raiz && Igual(Path.TrimEndingDirectorySeparator(raiz), completa))
+            return "es la raíz de un disco: pon una carpeta";
+        if (Dentro(completa, carpeta))
+            return "es la carpeta de los respaldos de aquí, o está dentro de ella";
+        if (carpetaDeLaBase is not null && Igual(completa, Path.TrimEndingDirectorySeparator(Path.GetFullPath(carpetaDeLaBase))))
+            return "es la carpeta de la base";
+        return null;
+    }
+
+    private static bool Igual(string una, string otra) => string.Equals(una, otra, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Si <paramref name="ruta"/> es <paramref name="carpeta"/> o está dentro de ella.</summary>
+    private static bool Dentro(string ruta, string carpeta)
+    {
+        var de = Path.TrimEndingDirectorySeparator(Path.GetFullPath(carpeta));
+        return Igual(ruta, de) || ruta.StartsWith(de + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>Lo que dice el registro al arrancar: lo que vale de verdad.</summary>
+    public string Resumen(string carpeta, int dias) =>
+        $"Respaldos en {carpeta}: {dias} días (después de {Respaldos.DiasConTodas}, uno por día), hasta {RespaldoDto.TamanoDe(Tope)}. "
+        + (SegundaCarpeta is null ? "Sin segunda carpeta." : $"Segunda carpeta: {SegundaCarpeta}, hasta {RespaldoDto.TamanoDe(TopeSegunda)}.");
 }
 
 /// <summary>
@@ -111,21 +204,70 @@ public sealed class ServicioRespaldos(string cadenaConexion, string carpeta, int
 
     private volatile CopiaFallida? _fallida;
 
+    /// <summary>La copia a la segunda carpeta no salió (<see cref="SegundaCopiaSiFalta"/>), o no sirve la que se configuró; vacío si no.</summary>
+    private volatile CopiaFallida? _segundaFallida;
+
+    /// <summary>La última copia no pasó la revisión: no se borra ningún respaldo, tampoco en la segunda carpeta.</summary>
+    private volatile bool _noBorrar;
+
+    private OpcionesRespaldos _opciones = OpcionesRespaldos.PorOmision;
+
+    /// <summary>
+    /// La segunda carpeta y los topes (auditoría 2, A12-04 y A12-09 a). Program.cs hace este servicio con la carpeta y los días; esto lo pone
+    /// <see cref="RespaldoDiario"/> al crearse, con lo de servicio.json, antes de que el servicio atienda a nadie (en la ola 1 de la corrección
+    /// Program.cs es de otro grupo). Sin respaldos (Respaldos:Activo en false) no hace falta. Si algo no sirve, la franja lo dice.
+    /// </summary>
+    public OpcionesRespaldos Opciones
+    {
+        get => _opciones;
+        set
+        {
+            _opciones = value;
+            _segundaFallida = value.Problema is { } problema
+                ? new("La segunda carpeta de respaldos no está bien configurada: avisa al dueño.", problema)
+                : null;
+        }
+    }
+
     /// <summary>
     /// Para la franja de las cajas (auditoría, 2026-11-04): la última copia no salió. Hasta que salga una; se reintenta cada hora
     /// (<see cref="DiarioSiFalta"/>) y, como va en memoria, al arrancar lo vuelve a decir el primer intento. Vacío si no se hacen a propósito:
-    /// con la base dañada, la franja ya lo dice.
+    /// con la base dañada, la franja ya lo dice. Si tampoco salió la copia a la segunda carpeta, lo agrega: no se queda escondido.
     /// </summary>
-    public string? Aviso => NoSeHacenPorque is null ? _fallida?.Aviso : null;
+    public string? Aviso => NoSeHacenPorque is null && _fallida is { } fallida
+        ? fallida.Aviso + (_segundaFallida is null ? "" : " Tampoco salió la copia a la segunda carpeta.")
+        : null;
+
+    /// <summary>
+    /// La copia a la segunda carpeta no salió (o la que se configuró no sirve), y la de aquí sí (auditoría 2, A12-04). Va después de
+    /// «Queda poco disco» en la franja: ese es más urgente (revisión del #326).
+    /// </summary>
+    public string? AvisoSegunda => Aviso is null ? _segundaFallida?.Aviso : null;
 
     /// <summary>El mismo caso con el detalle, para Configuración › Respaldos.</summary>
-    public string? Fallo => NoSeHacenPorque is null ? _fallida?.Detalle : null;
+    public string? Fallo => NoSeHacenPorque is null
+        ? string.Join(" ", new[] { _fallida?.Detalle, _segundaFallida?.Detalle }.OfType<string>()) is { Length: > 0 } fallo ? fallo : null
+        : null;
 
     /// <summary>Dónde se guardan (Respaldos:Carpeta; si no, «respaldos» junto a la base).</summary>
     public string Carpeta => carpeta;
 
     /// <summary>Los días que se guardan (Respaldos:Dias).</summary>
     public int Dias => dias;
+
+    /// <summary>
+    /// Qué se guarda, para Configuración › Respaldos (revisión del #326): ya no son «los de los últimos 30 días» completos; de una semana
+    /// para atrás, uno por día, y con el tope pueden ser menos días.
+    /// </summary>
+    public string Guardan =>
+        $"los de los últimos {dias} días (después de {Respaldos.DiasConTodas}, uno por día), hasta {RespaldoDto.TamanoDe(Opciones.Tope)}"
+        + (Opciones.SegundaCarpeta is { } segunda ? $" · copia en {segunda}" : "");
+
+    /// <summary>La carpeta de la base; nada si está en memoria.</summary>
+    public string? CarpetaDeLaBase =>
+        new SqliteConnectionStringBuilder(cadenaConexion) is { DataSource: { Length: > 0 } ruta } datos && datos.Mode != SqliteOpenMode.Memory && ruta != ":memory:"
+            ? Path.GetDirectoryName(Path.GetFullPath(ruta))
+            : null;
 
     /// <summary>Por qué ahora no se hacen copias (apagadas, o la base no pasó la revisión al arrancar); vacío si se hacen.</summary>
     public string? NoSeHacenPorque =>
@@ -183,8 +325,21 @@ public sealed class ServicioRespaldos(string cadenaConexion, string carpeta, int
     /// <summary>Para las pruebas: lo que espera la copia de «Respaldar ahora» antes de empezar.</summary>
     internal Func<Task>? AntesDeCopiarAhora { get; set; }
 
-    /// <summary>Para las pruebas: la limpieza de los de hace más días (<see cref="Respaldos.Limpiar"/>).</summary>
-    internal Func<string, DateOnly, int, int> Limpiar { get; init; } = Respaldos.Limpiar;
+    /// <summary>Para las pruebas: la limpieza de la carpeta de aquí, en lugar de <see cref="Respaldos.Podar"/>.</summary>
+    internal Func<string, DateOnly, int, int>? Limpiar { get; init; }
+
+    private Respaldos.Limpieza LimpiarCarpeta(DateOnly hoy, string? recienHecha = null) =>
+        Limpiar is { } limpiar ? new(limpiar(carpeta, hoy, dias), 0, null) : Respaldos.Podar(carpeta, hoy, dias, Opciones.Tope, recienHecha);
+
+    /// <summary>
+    /// Si el tope dejó menos días que los de Respaldos:Dias, para decirlo (revisión del #326): el tope de fábrica alcanza para unas 45
+    /// copias, y con muchas copias al día o con una base grande se queda con menos días.
+    /// </summary>
+    private string? MenosDias(Respaldos.Limpieza limpieza, DateOnly hoy, long tope) =>
+        limpieza is { PorElTope: > 0, DesdeCuando: { } desde } && desde > hoy.AddDays(-dias + 1)
+            ? $"Con el tope de {RespaldoDto.TamanoDe(tope)} solo caben los respaldos desde el {desde:dd/MM} ({hoy.DayNumber - desde.DayNumber + 1} días, "
+                + $"de los {dias} de Respaldos:Dias). Para más, sube Respaldos:TopeGb en servicio.json."
+            : null;
 
     /// <summary>
     /// «Respaldar ahora» (Configuración › Respaldos): una copia en este momento, igual que la diaria y la del corte
@@ -279,7 +434,8 @@ public sealed class ServicioRespaldos(string cadenaConexion, string carpeta, int
             }
             catch (CopiaDanadaException ex)
             {
-                // Sin limpiar: los que hay pueden ser los últimos buenos.
+                // Sin limpiar, ni aquí ni en la segunda carpeta: los que hay pueden ser los últimos buenos.
+                _noBorrar = true;
                 _fallida = new("La copia de la base no pasó la revisión y la base de esta PC puede estar dañada: avisa al dueño. No se borra ningún respaldo.",
                     $"La copia de la base no pasó la revisión y la base puede estar dañada. No se borra ningún respaldo. {ex.Message}");
                 throw;
@@ -294,19 +450,31 @@ public sealed class ServicioRespaldos(string cadenaConexion, string carpeta, int
                 throw;
             }
             _fallida = null;
+            _noBorrar = false;
+            _ultimaHecha = ruta;
             var tardo = System.Diagnostics.Stopwatch.GetElapsedTime(inicio);
             var tamano = new FileInfo(ruta).Length;
+            // Fuera del disco de la base enseguida (revisión del #326): el respaldo del corte Z, al cerrar el día, no espera a la siguiente
+            // hora (la PC se apaga antes). En segundo plano: una USB lenta no detiene el corte.
+            _ = SegundaCopiaSiFalta();
+            var hoy = DateOnly.FromDateTime(ahora);
             try
             {
-                var borradas = Limpiar(carpeta, DateOnly.FromDateTime(ahora), dias);
-                log.LogInformation("Respaldo en {Ruta} ({Tamano}, en {Tardo}); se borraron {Borradas} de hace más de {Dias} días.", ruta,
-                    EnvioVentasEleventa.Tamano(ruta), EnvioVentasEleventa.Milisegundos(tardo), borradas, dias);
+                var limpieza = LimpiarCarpeta(hoy, ruta);
+                log.LogInformation("Respaldo en {Ruta} ({Tamano}, en {Tardo}); se borraron {Borradas} (de {Dias} días o más, las de más de una por día "
+                    + "después de {ConTodas} días, o por el tope).", ruta, EnvioVentasEleventa.Tamano(ruta), EnvioVentasEleventa.Milisegundos(tardo),
+                    limpieza.Borradas, dias, Respaldos.DiasConTodas);
+                if (MenosDias(limpieza, hoy, Opciones.Tope) is { } menos)
+                {
+                    log.LogWarning("{Aviso}", menos);
+                    return new RespaldoDto(ruta, tamano, ahora, menos);
+                }
                 return new RespaldoDto(ruta, tamano, ahora);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                log.LogWarning(ex, "Respaldo en {Ruta}, pero no se pudieron borrar los de hace más de {Dias} días.", ruta, dias);
-                return new RespaldoDto(ruta, tamano, ahora, $"No se pudieron borrar los respaldos de hace más de {dias} días: {ex.Message}");
+                log.LogWarning(ex, "Respaldo en {Ruta}, pero no se pudieron borrar los respaldos viejos.", ruta);
+                return new RespaldoDto(ruta, tamano, ahora, $"No se pudieron borrar los respaldos viejos: {ex.Message}");
             }
         }
     }
@@ -334,11 +502,11 @@ public sealed class ServicioRespaldos(string cadenaConexion, string carpeta, int
     {
         try
         {
-            Limpiar(carpeta, DateOnly.FromDateTime(ahora), dias);
+            LimpiarCarpeta(DateOnly.FromDateTime(ahora));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            log.LogWarning(ex, "Tampoco se pudieron borrar los respaldos de hace más de {Dias} días.", dias);
+            log.LogWarning(ex, "Tampoco se pudieron borrar los respaldos viejos.");
         }
     }
 
@@ -349,6 +517,236 @@ public sealed class ServicioRespaldos(string cadenaConexion, string carpeta, int
         {
             QuitarMiniaturasViejas();
             Hacer();
+        }
+    }
+
+    // ── La segunda carpeta (auditoría 2, A12-04; revisión del #326) ──
+
+    private readonly Lock _candadoSegunda = new();
+
+    /// <summary>La última copia que hizo este servicio: la que va a la segunda carpeta (no la más reciente por hora, que con el reloj adelantado una vez se quedaría meses).</summary>
+    private volatile string? _ultimaHecha;
+
+    /// <summary>La que falta llevar a la segunda carpeta, y la copia que la lleva (una a la vez).</summary>
+    private string? _pendiente;
+    private Task? _copiando;
+    private DateTime _copiandoDesdeUtc;
+
+    /// <summary>Lo más que espera una copia a la segunda carpeta: una USB que falla o una carpeta de red que se atora no la dejan para siempre.</summary>
+    internal TimeSpan LimiteDeLaCopia { get; init; } = TimeSpan.FromMinutes(30);
+
+    /// <summary>
+    /// La copia fuera del disco de la base (auditoría 2, A12-04): si hay segunda carpeta, le lleva el último respaldo que se hizo, si no lo
+    /// tiene. Se llama justo después de cada respaldo (el del día, el del corte Z, «Respaldar ahora», el de al restaurar) y cada hora
+    /// (<see cref="RespaldoDiario"/>), que reintenta. Con la base dañada no se hacen respaldos: lleva el de antes del apagón, que también
+    /// debe salir del disco sospechoso. Corre en segundo plano, una a la vez, con su límite de tiempo: nunca detiene el corte Z ni el ciclo de
+    /// cada hora. Devuelve la copia en curso (las pruebas la esperan).
+    /// </summary>
+    public Task SegundaCopiaSiFalta()
+    {
+        if (!Activo || Opciones.SegundaCarpeta is null)
+            return Task.CompletedTask;
+        var origen = Revision is { BaseDanada: true } revision ? revision.Respaldo : _ultimaHecha ?? Respaldos.Ultima(carpeta);
+        if (origen is null)
+            return Task.CompletedTask;
+        lock (_candadoSegunda)
+        {
+            _pendiente = origen;
+            if (_copiando is { } enCurso)
+            {
+                if (DateTime.UtcNow - _copiandoDesdeUtc > LimiteDeLaCopia)
+                    _segundaFallida = new($"La copia a la segunda carpeta lleva más de {LimiteDeLaCopia.TotalMinutes:0} minutos: avisa al dueño.",
+                        $"La copia a la segunda carpeta {Opciones.SegundaCarpeta} lleva más de {LimiteDeLaCopia.TotalMinutes:0} minutos sin terminar.");
+                return enCurso;
+            }
+            return _copiando = Task.Run(CopiarLoPendienteAsync);
+        }
+    }
+
+    private async Task CopiarLoPendienteAsync()
+    {
+        while (true)
+        {
+            string origen;
+            lock (_candadoSegunda)
+            {
+                if (_pendiente is null)
+                {
+                    _copiando = null;
+                    return;
+                }
+                origen = _pendiente;
+                _pendiente = null;
+                _copiandoDesdeUtc = DateTime.UtcNow;
+            }
+            await CopiarALaSegundaAsync(origen);
+        }
+    }
+
+    private async Task CopiarALaSegundaAsync(string origen)
+    {
+        var segunda = Opciones.SegundaCarpeta!;
+        string? temporal = null;
+        using var limite = new CancellationTokenSource(LimiteDeLaCopia);
+        try
+        {
+            // Nunca se crea: si falta la USB de los respaldos y la de un cliente toma su letra, no se le copia la base (revisión del #326).
+            if (!Directory.Exists(segunda))
+                throw new DirectoryNotFoundException($"No se encuentra la carpeta {segunda} (no se crea sola: si es una USB, conéctala).");
+            var suya = Path.Combine(segunda, Subcarpeta());
+            Directory.CreateDirectory(suya);
+            var datos = new FileInfo(origen);
+            var destino = Path.Combine(suya, datos.Name);
+            if (!YaLaTiene(datos, destino))
+            {
+                // Primero lo vencido: en una USB chica, puede que así ya quepa.
+                PodarSegunda(suya, null);
+                if (Disco?.Libre(suya) is { } libre && libre < datos.Length + datos.Length / 10)
+                    throw new CopiaNoCabeException($"no cabe: hacen falta {RespaldoDto.TamanoDe(datos.Length)} y hay {RespaldoDto.TamanoDe(libre)} libres.");
+                var inicio = System.Diagnostics.Stopwatch.GetTimestamp();
+                temporal = destino + ".tmp";
+                var huella = await CopiarConHuellaAsync(origen, temporal, limite.Token);
+                // Lo que quedó escrito, leído de vuelta: una USB que falla puede escribir otra cosa sin decirlo (revisión del #326).
+                var leida = await HuellaAsync(temporal, limite.Token);
+                if (!huella.AsSpan().SequenceEqual(leida))
+                    throw new IOException("La copia no quedó igual al respaldo (se leyó de vuelta y no cuadra).");
+                Respaldos.Renombrar(temporal, destino);
+                temporal = null;
+                // Con la hora del respaldo: así se sabe que ya la tiene, y la más reciente de allá es la misma que la de aquí.
+                File.SetLastWriteTimeUtc(destino, datos.LastWriteTimeUtc);
+                log.LogInformation("Copia del respaldo en la segunda carpeta: {Destino} ({Tamano}, en {Tardo}).", destino, EnvioVentasEleventa.Tamano(destino),
+                    EnvioVentasEleventa.Milisegundos(System.Diagnostics.Stopwatch.GetElapsedTime(inicio)));
+            }
+            _segundaFallida = null;
+            PodarSegunda(suya, destino);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException
+            or System.Security.SecurityException or OperationCanceledException)
+        {
+            if (temporal is not null)
+                BorrarSiSePuede(temporal);
+            var porque = ex is OperationCanceledException ? $"tardó más de {LimiteDeLaCopia.TotalMinutes:0} minutos" : ex.Message;
+            _segundaFallida = new($"No se pudo copiar el respaldo a la segunda carpeta: avisa al dueño. {UltimaEnLaSegunda(segunda)}",
+                $"No se pudo copiar el respaldo a la segunda carpeta {segunda}: {porque}");
+            log.LogError(ex, "No se pudo copiar el respaldo {Origen} a la segunda carpeta {Segunda}.", origen, segunda);
+        }
+    }
+
+    /// <summary>Ya la tiene si es del mismo largo y de la misma hora (la que se le pone al copiarla; dos segundos de holgura, como en una USB).</summary>
+    private static bool YaLaTiene(FileInfo origen, string destino) =>
+        new FileInfo(destino) is { Exists: true } copia && copia.Length == origen.Length
+        && (copia.LastWriteTimeUtc - origen.LastWriteTimeUtc).Duration() <= TimeSpan.FromSeconds(2);
+
+    private static async Task<byte[]> CopiarConHuellaAsync(string origen, string destino, CancellationToken ct)
+    {
+        using var huella = System.Security.Cryptography.IncrementalHash.CreateHash(System.Security.Cryptography.HashAlgorithmName.SHA256);
+        var bufer = new byte[1 << 20];
+        await using (var leer = new FileStream(origen, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 16, FileOptions.Asynchronous | FileOptions.SequentialScan))
+        await using (var escribir = new FileStream(destino, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 16, FileOptions.Asynchronous))
+        {
+            int leidos;
+            while ((leidos = await leer.ReadAsync(bufer, ct)) > 0)
+            {
+                huella.AppendData(bufer, 0, leidos);
+                await escribir.WriteAsync(bufer.AsMemory(0, leidos), ct);
+            }
+            escribir.Flush(flushToDisk: true);
+        }
+        return huella.GetHashAndReset();
+    }
+
+    private static async Task<byte[]> HuellaAsync(string archivo, CancellationToken ct)
+    {
+        await using var leer = new FileStream(archivo, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 16, FileOptions.Asynchronous | FileOptions.SequentialScan);
+        return await System.Security.Cryptography.SHA256.HashDataAsync(leer, ct);
+    }
+
+    /// <summary>
+    /// La limpieza de la subcarpeta de esta caja principal, con sus días y su tope; la de otra caja que use la misma carpeta no se toca. No
+    /// se poda mientras la franja diga «No se borra ningún respaldo» (la última copia no pasó la revisión), ni con la base dañada.
+    /// </summary>
+    private void PodarSegunda(string suya, string? recienHecha)
+    {
+        if (_noBorrar || NoSeHacenPorque is not null)
+            return;
+        try
+        {
+            var hoy = DateOnly.FromDateTime(HoraMexico.ALocal(DateTime.UtcNow));
+            var limpieza = Respaldos.Podar(suya, hoy, dias, Opciones.TopeSegunda, recienHecha);
+            if (limpieza.Borradas > 0)
+                log.LogInformation("Se borraron {Borradas} respaldos viejos de la segunda carpeta {Carpeta} ({PorElTope} por el tope).", limpieza.Borradas, suya,
+                    limpieza.PorElTope);
+            if (MenosDias(limpieza, hoy, Opciones.TopeSegunda) is { } menos)
+                log.LogWarning("En la segunda carpeta: {Aviso}", menos);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            log.LogWarning(ex, "No se pudieron borrar los respaldos viejos de la segunda carpeta {Carpeta}.", suya);
+        }
+    }
+
+    private string? _subcarpeta;
+
+    /// <summary>
+    /// La subcarpeta de esta caja principal en la segunda carpeta (revisión del #326): el dueño eligió la misma nube para las dos tiendas,
+    /// y con los mismos nombres de archivo una se llevaba o se saltaba los de la otra. Lleva el nombre de la sucursal y el principio de su
+    /// Id (no cambia si se cambia el nombre). Sin sucursal todavía (o si no se puede leer la base), el nombre de la PC.
+    /// </summary>
+    public string Subcarpeta()
+    {
+        if (_subcarpeta is { } ya)
+            return ya;
+        try
+        {
+            using var db = new PosDbContext(BaseDeDatos.Opciones(cadenaConexion));
+            if (IdentidadDeLaInstalacion.SucursalAsync(db).GetAwaiter().GetResult() is { } id)
+            {
+                var nombre = db.Sucursales.AsNoTracking().Where(s => s.Id == id).Select(s => s.Nombre).FirstOrDefault();
+                return _subcarpeta = $"{ParaCarpeta(nombre, "sucursal")}-{id.ToString("N")[..8]}";
+            }
+        }
+        catch (Exception ex) when (ex is SqliteException or InvalidOperationException)
+        {
+            log.LogDebug(ex, "No se pudo leer la sucursal para la subcarpeta de la segunda carpeta.");
+        }
+        return $"pc-{ParaCarpeta(Environment.MachineName, "caja-principal")}";
+    }
+
+    /// <summary>Un nombre que sirve de carpeta en Windows y en la nube: letras, números y guiones.</summary>
+    private static string ParaCarpeta(string? nombre, string siNoHay)
+    {
+        var limpio = new string((nombre ?? "").Trim().Select(c => char.IsLetterOrDigit(c) ? c : '-').ToArray()).Trim('-');
+        while (limpio.Contains("--", StringComparison.Ordinal))
+            limpio = limpio.Replace("--", "-", StringComparison.Ordinal);
+        return limpio.Length == 0 ? siNoHay : limpio[..Math.Min(limpio.Length, 40)];
+    }
+
+    private string UltimaEnLaSegunda(string segunda)
+    {
+        try
+        {
+            if (!Directory.Exists(segunda))
+                return "No se encuentra la carpeta.";
+            var suya = Path.Combine(segunda, Subcarpeta());
+            return Respaldos.Ultima(suya) is { } ultima
+                ? $"La última que tiene es del {HoraMexico.ALocal(File.GetLastWriteTimeUtc(ultima)).ToString("dd/MM 'a las' HH:mm", System.Globalization.CultureInfo.InvariantCulture)}."
+                : "No tiene ninguna.";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            return "No se pudo ver qué tiene.";
+        }
+    }
+
+    private void BorrarSiSePuede(string archivo)
+    {
+        try
+        {
+            File.Delete(archivo);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            log.LogWarning(ex, "No se pudo borrar {Archivo}: se reemplaza en la siguiente copia.", archivo);
         }
     }
 
@@ -408,15 +806,42 @@ public sealed class LimiteDeRespuestas(int porEquipo = LimiteDeRespuestas.PorEqu
     }
 }
 
-/// <summary>Revisa cada hora si ya está la copia del día; así sale aunque la PC se prenda tarde.</summary>
-public sealed class RespaldoDiario(ServicioRespaldos respaldos) : BackgroundService
+/// <summary>
+/// Revisa cada hora si ya está la copia del día; así sale aunque la PC se prenda tarde. Después, la de la segunda carpeta, si hay
+/// (auditoría 2, A12-04).
+/// </summary>
+public sealed class RespaldoDiario : BackgroundService
 {
+    private readonly ServicioRespaldos _respaldos;
+    private readonly ILogger<RespaldoDiario> _log;
+
+    public RespaldoDiario(ServicioRespaldos respaldos, IConfiguration configuracion, ILogger<RespaldoDiario> log)
+    {
+        _respaldos = respaldos;
+        _log = log;
+        // Al crearse, antes de que arranque nada que atienda (el host crea todos sus trabajos de fondo antes de arrancar el primero).
+        respaldos.Opciones = OpcionesRespaldos.De(configuracion, respaldos.Carpeta, respaldos.CarpetaDeLaBase);
+        log.LogInformation("{Respaldos}", respaldos.Opciones.Resumen(respaldos.Carpeta, respaldos.Dias));
+        if (respaldos.Opciones.Problema is { } problema)
+            log.LogWarning("Lo de los respaldos en servicio.json que no sirve: {Problema}", problema);
+    }
+
     protected override async Task ExecuteAsync(CancellationToken ct)
     {
         using var reloj = new PeriodicTimer(TimeSpan.FromHours(1));
         do
         {
-            await Task.Run(respaldos.DiarioSiFalta, ct);
+            // Un error que nadie esperaba no detiene el ciclo: sin él, ya no habría respaldo diario hasta que el servicio reiniciara.
+            try
+            {
+                await Task.Run(_respaldos.DiarioSiFalta, ct);
+                // La de la segunda carpeta va sola: el ciclo no la espera.
+                _ = _respaldos.SegundaCopiaSiFalta();
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _log.LogError(ex, "Falló la revisión de cada hora de los respaldos: se vuelve a intentar en una hora.");
+            }
         }
         while (await reloj.WaitForNextTickAsync(ct));
     }

@@ -143,7 +143,11 @@
         return franja == AvisosDeRed.Franja.SinInternetNiRedLocal ? AvisosDeRed.SinInternetNiRedLocal : AvisosDeRed.SinInternet;
     }
 
-    private static string Titulo(string sinInternet) => $"{sinInternet} Telegram y el respaldo fuera de la tienda esperan a que vuelva.";
+    /// <summary>
+    /// Lo que dice el chip al pasarle encima. Sin la promesa de «el respaldo fuera de la tienda» (auditoría 2, A12-04): no existe; la
+    /// segunda copia de los respaldos va a otra carpeta de la tienda y no espera a internet.
+    /// </summary>
+    public static string Titulo(string sinInternet) => $"{sinInternet} Telegram espera a que vuelva.";
 
     /// <summary>La red de la tienda en el POS: los avisos de lo configurado por nombre o con WSD.</summary>
     private RedDeLaCaja? Red => Servicios.GetService<RedDeLaCaja>();

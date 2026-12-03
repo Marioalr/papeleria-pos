@@ -56,7 +56,8 @@ public static class Respaldos
     }
 
     /// <summary>Unos intentos, como al restaurar: el antivirus puede tener abierto un momento el archivo recién escrito.</summary>
-    private static void Renombrar(string temporal, string destino)
+    /// <remarks>También para la copia a la segunda carpeta (un antivirus o el programa de la nube la pueden tener abierta).</remarks>
+    public static void Renombrar(string temporal, string destino)
     {
         for (var intento = 1; ; intento++)
         {
@@ -105,55 +106,112 @@ public static class Respaldos
     private const int SiempreSeQuedan = 5;
 
     /// <summary>
-    /// Borra las copias de hace <paramref name="dias"/> días o más, salvo las más recientes: también se limpia cuando la copia de hoy
-    /// falla, y nunca se queda sin ninguna. Devuelve cuántas borró. También los temporales que se quedaron
-    /// de un día anterior (una copia que se cortó: un apagón a media copia), que ya nadie va a terminar (revisión del PR #133).
+    /// Los días en que se quedan todas las copias (la del día, las de cada corte Z, las de «Respaldar ahora»). De ahí para atrás, y
+    /// hasta los días de historia, solo la última de cada día (auditoría 2, A12-09 a): con dos cajas y dos turnos eran unas 150 copias
+    /// completas.
     /// </summary>
-    public static int Limpiar(string carpeta, DateOnly hoy, int dias) => Limpiar(carpeta, hoy, dias, File.Delete);
+    public const int DiasConTodas = 7;
+
+    /// <summary>
+    /// Lo más que ocupan las copias de una carpeta si no se dice otra cosa (<c>Respaldos:TopeGb</c>, auditoría 2, A12-09 a). Con la base
+    /// de un año (unos 112 MB) caben unas 45 copias.
+    /// </summary>
+    public const long TopePorOmision = 5L * 1024 * 1024 * 1024;
+
+    /// <summary>Lo que hizo la limpieza: cuántas borró (y cuántas de ellas por el tope), y de qué día es la más vieja que se quedó.</summary>
+    public sealed record Limpieza(int Borradas, int PorElTope, DateOnly? DesdeCuando);
+
+    /// <summary>
+    /// <see cref="Podar"/> sin tope (el de fábrica) y sin una recién hecha que cuidar; devuelve cuántas borró.
+    /// </summary>
+    public static int Limpiar(string carpeta, DateOnly hoy, int dias) => Podar(carpeta, hoy, dias).Borradas;
 
     /// <param name="borrar">Las pruebas lo cambian para simular un archivo ocupado: los demás se borran, y al final se lanza ese error.</param>
-    public static int Limpiar(string carpeta, DateOnly hoy, int dias, Action<string> borrar)
+    public static int Limpiar(string carpeta, DateOnly hoy, int dias, Action<string> borrar) => Podar(carpeta, hoy, dias, borrar: borrar).Borradas;
+
+    /// <summary>
+    /// La limpieza de una carpeta de respaldos. También corre cuando la copia de hoy falla, y nunca se queda sin ninguna. En orden:
+    /// <list type="number">
+    /// <item>las de hace <paramref name="dias"/> días o más;</item>
+    /// <item>de hace más de <see cref="DiasConTodas"/> días, las que no son la última de su día (auditoría 2, A12-09 a);</item>
+    /// <item>si aun así pasan de <paramref name="tope"/> bytes: primero las de más de una por día (de la más vieja a la más nueva), y solo
+    /// después días enteros, del más viejo (revisión del #326);</item>
+    /// <item>los temporales que se quedaron de un día anterior (una copia que se cortó: un apagón a media copia), que ya nadie va a terminar
+    /// (revisión del PR #133).</item>
+    /// </list>
+    /// El día de cada copia es el de su nombre. Todo lo que es orden (las <see cref="SiempreSeQuedan"/> más recientes, cuál se queda de cada
+    /// día y cuál se va primero por el tope) va con un solo reloj: la hora en que se escribió, la misma de <see cref="Ultima"/>. Nunca se
+    /// borran las <see cref="SiempreSeQuedan"/> más recientes ni <paramref name="recienHecha"/>: con el reloj de la PC atrasado, la copia
+    /// nueva tendría el nombre más viejo y se iría en la misma limpieza que la siguió (revisión del #326).
+    /// </summary>
+    /// <param name="borrar">Las pruebas lo cambian para simular un archivo ocupado: los demás se borran, y al final se lanza ese error.</param>
+    public static Limpieza Podar(string carpeta, DateOnly hoy, int dias, long tope = TopePorOmision, string? recienHecha = null, Action<string>? borrar = null)
     {
+        borrar ??= File.Delete;
         if (!Directory.Exists(carpeta))
-            return 0;
+            return new(0, 0, null);
         var limite = hoy.AddDays(-dias);
-        var borradas = 0;
+        var conTodas = hoy.AddDays(-DiasConTodas);
         Exception? ocupado = null;
-        // Del nombre: pos-AAAA-MM-DD, y lo que siga, se ordena igual que su fecha.
-        var recientes = Directory.EnumerateFiles(carpeta, Prefijo + "*.db").Where(a => FechaDe(a) is not null)
-            .OrderByDescending(a => FechaDe(a)).ThenByDescending(a => Path.GetFileName(a), StringComparer.Ordinal).Take(SiempreSeQuedan).ToHashSet();
-        foreach (var archivo in Directory.EnumerateFiles(carpeta, Prefijo + "*.db"))
+        var porHora = Directory.EnumerateFiles(carpeta, Prefijo + "*.db").Select(ruta => new FileInfo(ruta)).Where(a => FechaDe(a.Name) is not null)
+            .OrderByDescending(a => a.LastWriteTimeUtc).ThenByDescending(a => a.Name, StringComparer.Ordinal).ToList();
+        var cuidadas = porHora.Take(SiempreSeQuedan).Select(a => a.FullName).ToHashSet(StringComparer.Ordinal);
+        if (recienHecha is not null)
+            cuidadas.Add(Path.GetFullPath(recienHecha));
+        // De cada día, la última que se escribió: la del último corte, casi siempre.
+        var laDelDia = porHora.GroupBy(a => FechaDe(a.Name)!.Value).ToDictionary(dia => dia.Key, dia => dia.First().FullName);
+        var borradas = 0;
+        var quedan = new List<FileInfo>();
+        foreach (var archivo in porHora)
         {
-            if (FechaDe(archivo) is { } fecha && fecha <= limite && !recientes.Contains(archivo))
+            var fecha = FechaDe(archivo.Name)!.Value;
+            var sobra = fecha <= limite || (fecha <= conTodas && laDelDia[fecha] != archivo.FullName);
+            if (sobra && !cuidadas.Contains(archivo.FullName) && Borrar(archivo.FullName))
+                borradas++;
+            else
+                quedan.Add(archivo);
+        }
+        var porElTope = 0;
+        var ocupan = quedan.Sum(a => a.Length);
+        if (ocupan > tope)
+        {
+            var deMas = quedan.Where(a => laDelDia[FechaDe(a.Name)!.Value] != a.FullName).OrderBy(a => a.LastWriteTimeUtc);
+            var diasEnteros = quedan.Where(a => laDelDia[FechaDe(a.Name)!.Value] == a.FullName).OrderBy(a => a.LastWriteTimeUtc);
+            foreach (var archivo in deMas.Concat(diasEnteros).ToList())
             {
-                try
-                {
-                    borrar(archivo);
-                    borradas++;
-                }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-                {
-                    ocupado ??= ex;
-                }
+                if (ocupan <= tope)
+                    break;
+                if (cuidadas.Contains(archivo.FullName) || !Borrar(archivo.FullName))
+                    continue;
+                borradas++;
+                porElTope++;
+                ocupan -= archivo.Length;
+                quedan.Remove(archivo);
             }
         }
         foreach (var archivo in Directory.EnumerateFiles(carpeta, Prefijo + "*.db" + Temporal + "*"))
         {
             if (FechaDe(archivo) is { } fecha && (fecha < hoy || fecha <= limite))
-            {
-                try
-                {
-                    borrar(archivo);
-                }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-                {
-                    ocupado ??= ex;
-                }
-            }
+                Borrar(archivo);
         }
         if (ocupado is not null)
             System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(ocupado);
-        return borradas;
+        return new(borradas, porElTope, quedan.Count == 0 ? null : quedan.Min(a => FechaDe(a.Name)));
+
+        // Un archivo ocupado no detiene a los demás: al final se lanza el primer error.
+        bool Borrar(string archivo)
+        {
+            try
+            {
+                borrar(archivo);
+                return true;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                ocupado ??= ex;
+                return false;
+            }
+        }
     }
 
     /// <summary>

@@ -40,8 +40,13 @@ public sealed record RespaldoAhoraDto(bool Haciendo, DateTime DesdeLocal, Respal
 /// no se pudo hacer) al arrancar esta vez. Vacía si no hay ninguna.
 /// </param>
 /// <param name="Fallo">La última copia no salió, y por qué (auditoría, 2026-11-04). Vacío si salió.</param>
+/// <param name="Guardan">
+/// Qué se guarda, en palabras (auditoría 2, A12-09 a): los días, uno por día después de una semana, el tope y la segunda carpeta. Vacío
+/// con un servicio de antes: la pantalla dice solo los días.
+/// </param>
 public sealed record RespaldosDto(
-    string Carpeta, int Dias, RespaldoDto? Ultimo, string? NoSeHacenPorque, RespaldoAhoraDto? Ahora = null, RestauracionDto? Restauracion = null, string? Fallo = null);
+    string Carpeta, int Dias, RespaldoDto? Ultimo, string? NoSeHacenPorque, RespaldoAhoraDto? Ahora = null, RestauracionDto? Restauracion = null, string? Fallo = null,
+    string? Guardan = null);
 
 // ── Restaurar un respaldo (Configuración › Respaldos, 2026-10-23) ──
 
