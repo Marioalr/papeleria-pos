@@ -29,7 +29,7 @@ public class MigracionCodigosInternosTests
         [
             ("2000000000015", "Fabrica"),
             ("2501234567898", "Fabrica"),
-            ("7501035102446", "Fabrica"),
+            ("7500000000107", "Fabrica"),
             ("200000000001", "Fabrica"),
             ("20000000000150", "Fabrica"),
             ("2000000000022", "Interno"),
@@ -64,7 +64,7 @@ public class MigracionCodigosInternosTests
         {
             ["2000000000015"] = OrigenCodigo.Interno,
             ["2501234567898"] = OrigenCodigo.Interno,
-            ["7501035102446"] = OrigenCodigo.Fabrica,
+            ["7500000000107"] = OrigenCodigo.Fabrica,
             ["200000000001"] = OrigenCodigo.Fabrica,
             ["20000000000150"] = OrigenCodigo.Fabrica,
             ["2000000000022"] = OrigenCodigo.Interno,

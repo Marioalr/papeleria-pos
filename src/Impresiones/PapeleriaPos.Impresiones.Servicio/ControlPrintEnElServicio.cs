@@ -20,7 +20,7 @@ namespace PapeleriaPos.Impresiones.Servicio;
 /// </summary>
 public sealed class OpcionesControlPrint
 {
-    /// <summary>La IP o el nombre de la PC de Control Print (la caja principal, «192.168.1.106»).</summary>
+    /// <summary>La IP o el nombre de la PC de Control Print (la caja principal; por ejemplo, «192.168.1.140»).</summary>
     public string? Servidor { get; set; }
 
     public int Puerto { get; set; } = ProtocoloControlPrint.PuertoPorOmision;

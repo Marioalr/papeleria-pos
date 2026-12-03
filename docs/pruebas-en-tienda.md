@@ -575,12 +575,12 @@ al instalar la caja 2 (su [paso 11](#instalar-la-caja-2-para-el-piloto): los pas
      junto a la de eleventa:
 
      ```json
-     "ControlPrint": { "Servidor": "192.168.1.106" }
+     "ControlPrint": { "Servidor": "192.168.1.140" }
      ```
 
      El puerto es 47815 (no hace falta escribirlo). Si se quiere fijar desde ya su certificado: `"Huella":
-     "7B:D8:39:26:F8:86:B2:2E:B0:35:99:E8:C4:BA:08:85:51:85:E8:39:A9:64:AC:4B:00:C8:E6:34:56:D9:A5:62"` (la que se vio el
-     2026-10-25); sin ella, se fija en el primer saludo. Sin la sección no hay tarjetas, como antes.
+     "<las 64 cifras de su SHA-256>"` (la que mostró el primer saludo; la IP de arriba es de
+     ejemplo); sin ella, se fija en el primer saludo. Sin la sección no hay tarjetas, como antes.
   2. El código de conexión: en la caja principal, Control Print → Ajustes → Red, «Código de conexión» (lo ve el administrador
      de Control Print). En la caja 2, Inicio › «PowerShell» › «Ejecutar como administrador»:
 
@@ -1013,7 +1013,7 @@ respaldos de eleventa: los que haga eleventa con su propia función y los del se
   `-ENSAYO-2`) son de la copia del ensayo: **nunca** se restauran en eleventa.
 - **Para estar seguros,** junto a cada uno está su `.origen` (`eleventa-AAAA-MM-DD-PDVDATA.fbk.origen`): abrirlo con el Bloc de
   notas. Tiene que decir la IP de la caja principal y `…\PDVDATA.FDB` (por ejemplo
-  `192.168.1.106:3050/C:\Program Files (x86)\AbarrotesMultiCaja\db\PDVDATA.FDB`). Si dice `PDVDATA-ENSAYO`, o no tiene
+  `192.168.1.140:3050/C:\Program Files (x86)\AbarrotesMultiCaja\db\PDVDATA.FDB`). Si dice `PDVDATA-ENSAYO`, o no tiene
   `.origen`, ese no.
 - Se elige el del día al que se quiere regresar; abajo va como ejemplo `eleventa-2026-11-07-PDVDATA.fbk`.
 

@@ -36,7 +36,7 @@ public class LoQueEsSecretoTests
             ["Eleventa:Clave"] = "clave-de-eleventa-9876",
             // Como llega de la variable de entorno del servicio ControlPrint__Codigo (el PR que sigue).
             ["ControlPrint:Codigo"] = "CP-7K2M-9QXA-4410",
-            ["Telegram:Token"] = "123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw",
+            ["Telegram:Token"] = "123456789:AA-token-de-prueba-000000000000000",
             ["Eleventa:Servidor"] = "192.168.0.10",
             // Ni los cortos (se confundirían con cualquier número) ni un sí o un no.
             ["Otra:Pin"] = "123",
@@ -44,7 +44,7 @@ public class LoQueEsSecretoTests
             ["Eleventa:Clave2"] = null,
         }).Build();
 
-        Assert.Equal(["123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw", "CP-7K2M-9QXA-4410", "clave-de-eleventa-9876"],
+        Assert.Equal(["123456789:AA-token-de-prueba-000000000000000", "CP-7K2M-9QXA-4410", "clave-de-eleventa-9876"],
             LoQueEsSecreto.ValoresDe(configuracion).Order(StringComparer.Ordinal));
     }
 

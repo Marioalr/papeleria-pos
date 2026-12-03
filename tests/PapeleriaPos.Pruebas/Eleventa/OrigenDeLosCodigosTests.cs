@@ -42,13 +42,13 @@ public sealed class OrigenDeLosCodigosTests : IAsyncLifetime
     public async Task Un_producto_nuevo_con_un_EAN_13_que_empieza_con_2_llega_como_interno()
     {
         // 2000000000015 es el primer código interno que da el POS.
-        await SincronizarAsync(Producto(1, "2000000000015", "Separadores de colores"), Producto(2, "7501035102446", "Cinta Janel"),
+        await SincronizarAsync(Producto(1, "2000000000015", "Separadores de colores"), Producto(2, "7500000000107", "Cinta Janel"),
             Producto(3, "IMP", "Impresiones"));
 
         Assert.Equal(new Dictionary<string, OrigenCodigo>
         {
             ["2000000000015"] = OrigenCodigo.Interno,
-            ["7501035102446"] = OrigenCodigo.Fabrica,
+            ["7500000000107"] = OrigenCodigo.Fabrica,
             ["IMP"] = OrigenCodigo.Interno,
         }, await OrigenesAsync());
     }
@@ -56,7 +56,7 @@ public sealed class OrigenDeLosCodigosTests : IAsyncLifetime
     [Fact]
     public async Task Si_en_eleventa_le_cambian_el_codigo_por_uno_que_empieza_con_2_queda_como_interno()
     {
-        await SincronizarAsync(Producto(1, "7501035102446", "Goma"), Producto(2, "7509876543213", "Regla"));
+        await SincronizarAsync(Producto(1, "7500000000107", "Goma"), Producto(2, "7509876543213", "Regla"));
         // A la regla aquí le agregaron otro código: el nuevo de eleventa se le agrega, no cambia el que tenía.
         await using (var db = _base.Contexto())
         {

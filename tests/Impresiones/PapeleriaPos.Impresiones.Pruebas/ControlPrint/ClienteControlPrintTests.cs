@@ -43,13 +43,13 @@ public sealed class ClienteControlPrintTests : IAsyncLifetime
     public void La_prueba_del_codigo_es_la_de_Control_Print()
     {
         // Calculada aparte (HMAC-SHA256 del reto y la huella con el código sin guiones ni espacios y en mayúsculas).
-        const string huella = "7BD83926F886B22EB03599E8C4BA08855185E839A964AC4B00C8E63456D9A562";
-        Assert.Equal("F3554ABC7DF8C4256C1819C13BDF001DBF902C52D551BED891585F0AE6AF79B3",
+        const string huella = "0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF";
+        Assert.Equal("0B04F229BEC212EF83117B92A269B70DBBDDB3F896D4574AF9FFD1613B973F67",
             ProtocoloControlPrint.Prueba("k7qp-3mzx 9rtd-w2hb", "00112233445566778899AABBCCDDEEFF", huella));
-        Assert.Equal("7B:D8:39:26:F8:86:B2:2E:B0:35:99:E8:C4:BA:08:85:51:85:E8:39:A9:64:AC:4B:00:C8:E6:34:56:D9:A5:62",
+        Assert.Equal("01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF",
             ProtocoloControlPrint.HuellaLegible(huella));
         Assert.Equal(huella, ProtocoloControlPrint.LeerHuella(ProtocoloControlPrint.HuellaLegible(huella).ToLowerInvariant()));
-        Assert.Null(ProtocoloControlPrint.LeerHuella("7B:D8"));
+        Assert.Null(ProtocoloControlPrint.LeerHuella("01:23"));
     }
 
     [Fact]

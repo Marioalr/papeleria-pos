@@ -40,8 +40,8 @@ public sealed class RevisarAntesDeCambiarTests : IDisposable
     private static ArchivoDeClaves ConTodo(params (string Clave, string Valor)[] cambios)
     {
         var archivo = Archivo(("rol", "principal"), ("impresora", "tcp://192.168.1.100:9100"), ("cola", ""), ("lector", "com"),
-            ("lector-puerto", "COM3"), ("lector-baudios", "9600"), ("controlprint", "si"), ("controlprint-servidor", "192.168.1.106"),
-            ("eleventa", "si"), ("eleventa-servidor", "192.168.1.106"), ("eleventa-base", @"C:\eleventa\PDVDATA.FDB"), ("eleventa-caja", "3"),
+            ("lector-puerto", "COM3"), ("lector-baudios", "9600"), ("controlprint", "si"), ("controlprint-servidor", "192.168.1.140"),
+            ("eleventa", "si"), ("eleventa-servidor", "192.168.1.140"), ("eleventa-base", @"C:\eleventa\PDVDATA.FDB"), ("eleventa-caja", "3"),
             ("eleventa-cajero", "1"), ("eleventa-gbak", ""), ("eleventa-respaldos", @"C:\ProgramData\PapeleriaPos\respaldos-eleventa"));
         foreach (var (clave, valor) in cambios)
             archivo.Poner(clave, valor);
@@ -52,7 +52,7 @@ public sealed class RevisarAntesDeCambiarTests : IDisposable
     public void Dice_todas_las_que_no_se_pueden_usar_en_el_orden_de_las_paginas_cada_una_con_su_clave()
     {
         var (respuestas, errores) = Respuestas.Revisar(ConTodo(("eleventa-respaldos", @"C:\Users\Caja\OneDrive\respaldos"), ("eleventa-caja", "tres"),
-            ("controlprint-servidor", "192.168.1.106:99999"), ("lector-puerto", "COM0"), ("impresora", "tcp://192.168.1.100:70000")));
+            ("controlprint-servidor", "192.168.1.140:99999"), ("lector-puerto", "COM0"), ("impresora", "tcp://192.168.1.100:70000")));
 
         Assert.Null(respuestas);
         Assert.Equal(["impresora", "lector-puerto", "controlprint-servidor", "eleventa-caja", "eleventa-respaldos"], errores.Select(e => e.Clave));
@@ -73,15 +73,15 @@ public sealed class RevisarAntesDeCambiarTests : IDisposable
     [InlineData("lector-baudios", "50", true)]
     [InlineData("lector-baudios", "921600", true)]
     [InlineData("lector-baudios", "921601", false)]
-    [InlineData("controlprint-servidor", "192.168.1.106:65535", true)]
+    [InlineData("controlprint-servidor", "192.168.1.140:65535", true)]
     [InlineData("controlprint-servidor", "caja-principal", true)]
-    [InlineData("controlprint-servidor", "192.168.1.106:65536", false)]
-    [InlineData("controlprint-servidor", "192.168.1.106:0", false)]
-    [InlineData("controlprint-servidor", "192.168.1.106:abc", false)]
+    [InlineData("controlprint-servidor", "192.168.1.140:65536", false)]
+    [InlineData("controlprint-servidor", "192.168.1.140:0", false)]
+    [InlineData("controlprint-servidor", "192.168.1.140:abc", false)]
     [InlineData("controlprint-servidor", ":9100", false)]
-    [InlineData("controlprint-servidor", "192.168.1.106/x", false)]
-    [InlineData("eleventa-servidor", "192.168.1.106 ", true)]
-    [InlineData("eleventa-servidor", "192.168.1.106:3050", true)]
+    [InlineData("controlprint-servidor", "192.168.1.140/x", false)]
+    [InlineData("eleventa-servidor", "192.168.1.140 ", true)]
+    [InlineData("eleventa-servidor", "192.168.1.140:3050", true)]
     [InlineData("eleventa-servidor", "192.168 .1.106", false)]
     [InlineData("eleventa-servidor", "a..b", false)]
     [InlineData("eleventa-servidor", ".a", false)]

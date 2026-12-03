@@ -50,7 +50,7 @@ public sealed class ActualizarSinCambiosTests : IDisposable
 
         public IReadOnlyList<string> Gbak() => [@"C:\FirebirdSQL20\bin\gbak.exe"];
 
-        public string? IniDeEleventa() => "[EnRed]\nIPServidor=192.168.1.106\n";
+        public string? IniDeEleventa() => "[EnRed]\nIPServidor=192.168.1.140\n";
     }
 
     [Theory]
@@ -61,12 +61,12 @@ public sealed class ActualizarSinCambiosTests : IDisposable
           "Eleventa": {
             "Activo": true,
             "Escribir": true,
-            "Servidor": "192.168.1.106",
+            "Servidor": "192.168.1.140",
             "Base": "C:\\Program Files (x86)\\AbarrotesMultiCaja\\db\\PDVDATA.FDB",
             "Caja": 3,
             "Cajero": 1
           },
-          "ControlPrint": { "Servidor": "192.168.1.106" }, // la caja principal
+          "ControlPrint": { "Servidor": "192.168.1.140" }, // la caja principal
           "Registro": { "Dias": 45 }
         }
         """, """
@@ -76,7 +76,7 @@ public sealed class ActualizarSinCambiosTests : IDisposable
     // Una principal recién instalada con la plantilla, sin eleventa ni Control Print.
     [InlineData("{\n  // la plantilla\n}\n", """{ "Servicio": "http://localhost:5080", "CajaId": null, "Impresora": "", "ColaImpresion": null }""")]
     // Con el puente apagado (Activo y Escribir en false): «No» y sus datos se quedan como están.
-    [InlineData("""{ "Eleventa": { "Activo": false, "Escribir": false, "Servidor": "192.168.1.106" } }""",
+    [InlineData("""{ "Eleventa": { "Activo": false, "Escribir": false, "Servidor": "192.168.1.140" } }""",
         """{ "Servicio": "http://127.0.0.1:5080/", "CajaId": null, "Impresora": "Tickets", "ColaImpresion": null, "Lector": null }""")]
     public void Con_lo_que_ya_tiene_no_se_toca_ni_un_byte(string servicioJson, string cajaJson)
     {
@@ -105,7 +105,7 @@ public sealed class ActualizarSinCambiosTests : IDisposable
     public void A_una_seccion_que_ya_esta_no_se_le_agrega_lo_de_siempre()
     {
         var ruta = Path.Combine(_carpeta.Ruta, "servicio.json");
-        File.WriteAllText(ruta, """{ "Eleventa": { "Activo": true, "Servidor": "192.168.1.106", "Base": "C:\\PDVDATA.FDB" } }""");
+        File.WriteAllText(ruta, """{ "Eleventa": { "Activo": true, "Servidor": "192.168.1.140", "Base": "C:\\PDVDATA.FDB" } }""");
 
         var escrito = ServicioJson.Escribir(ruta, new Respuestas
         {

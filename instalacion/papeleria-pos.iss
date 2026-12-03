@@ -2204,7 +2204,7 @@ begin
   if not CpSi.Checked then
     Exit;
   if not EsDireccion(Trim(EditCpServidor.Text)) then
-    Result := Rechazar('Escribe la IP de la PC de Control Print (por ejemplo, 192.168.1.106).')
+    Result := Rechazar('Escribe la IP de la PC de Control Print (por ejemplo, 192.168.1.140).')
   else if (EditCodigo.Text <> '') and (Length(CodigoNormal(EditCodigo.Text)) <> 16) then
     Result := Rechazar('El código de conexión tiene 16 letras y números (como ABCD-EFGH-JKLM-NPQR): revísalo en Control Print → Ajustes → Red.')
   else if (EditCodigo.Text = '') and not HabiaCodigo then

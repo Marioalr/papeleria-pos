@@ -16,7 +16,7 @@ namespace PapeleriaPos.Impresion;
 /// <item>Lo que empieza con número va en minúsculas: «100h», «21g», «2.5cm», «21x28»; salvo el grado de un lápiz («2B», «4H»,
 /// «HB»), que es un número del 1 al 9 con H, B o F, y lo de las memorias («32GB»).</item>
 /// <item>Una unidad sola después de un número va en minúsculas: «21 g», «500 ml», «100 hojas», «12 pzas»; la «x» es de las chicas
-/// («21 x 28», «Nylon C10 x Metro»).</item>
+/// («21 x 28», «Forro F20 x Metro»).</item>
 /// <item>Las siglas que se conocen se quedan en mayúsculas (USB, HDMI, LED, PVC, XL…), igual que una letra con número
 /// («A4», «C5»).</item>
 /// <item>Lo que alguien escribió a propósito con mayúsculas y minúsculas mezcladas («iPhone», «BiC») se queda igual; y en un

@@ -26,7 +26,7 @@ public class TicketLimpioYConfigurableTests
     [InlineData("MEMORIA USB 32GB", "Memoria USB 32GB")]
     [InlineData("ÑANDÚ ACUARELAS ÁRBOL", "Ñandú Acuarelas Árbol")]
     [InlineData("CARTULINA 50 X 70 CM", "Cartulina 50 x 70 cm")]
-    [InlineData("Nylon C10 x metro", "Nylon C10 x Metro")]
+    [InlineData("Forro F20 x metro", "Forro F20 x Metro")]
     [InlineData("FOLDER CARTA (CAJA DE 100)", "Folder Carta (Caja de 100)")]
     [InlineData("PLUMA BLANCO/NEGRO", "Pluma Blanco/Negro")]
     [InlineData("Funda para iPhone", "Funda para iPhone")]

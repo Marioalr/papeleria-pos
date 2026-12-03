@@ -55,7 +55,7 @@ public class ImportadorEleventaTests
     [Fact]
     public void Cada_producto_queda_con_una_variante_su_codigo_y_su_precio()
     {
-        var r = ImportadorEleventa.Importar(Datos([Producto(1, "7501035102446", "Cinta Adh Trans Janel", precio: 15)]));
+        var r = ImportadorEleventa.Importar(Datos([Producto(1, "7500000000107", "Cinta Adh Trans Janel", precio: 14)]));
 
         var producto = Assert.Single(r.Productos);
         Assert.Equal("Cinta Adh Trans Janel", producto.Nombre);
@@ -63,7 +63,7 @@ public class ImportadorEleventaTests
         var variante = Assert.Single(r.Variantes);
         Assert.Equal(UnidadBase.Pieza, variante.UnidadBase);
         Assert.Equal(OrigenCodigo.Fabrica, Assert.Single(r.Codigos).Origen);
-        Assert.Equal(1500, Assert.Single(r.Precios).PrecioCentavos);
+        Assert.Equal(1400, Assert.Single(r.Precios).PrecioCentavos);
     }
 
     [Fact]
@@ -85,13 +85,13 @@ public class ImportadorEleventaTests
 
     [Theory]
     [InlineData('D', 3, "Contac Autoadh Trans", UnidadBase.Metro)]
-    [InlineData('D', 4, "Liston 2.0 V/Colores X Metro", UnidadBase.Metro)]
+    [InlineData('D', 4, "Encaje 2.0 V/Colores X Metro", UnidadBase.Metro)]
     [InlineData('D', 4, "Papel Kraft X mt", UnidadBase.Metro)]
     // Con la medida KG (desactivada en la tienda, sin báscula): pieza a granel, y su unidad se decide en la depuración (revisión del
     // PR #139; antes, kilo).
     [InlineData('D', 4, "Hoja Albanene Carta", UnidadBase.PiezaAGranel)]
     [InlineData('D', 5, "Alcohol", UnidadBase.Litro)]
-    [InlineData('U', 1, "Goma M40 Pelikan", UnidadBase.Pieza)]
+    [InlineData('U', 1, "Goma B30 Escolar", UnidadBase.Pieza)]
     // A granel con la medida PIEZA (las impresiones): fracciones sin «kg» (2026-10-24; antes, kilos y el aviso de KG).
     [InlineData('D', 1, "Impresiones", UnidadBase.PiezaAGranel)]
     public void La_unidad_sale_del_tipo_de_venta_y_la_medida(char tipo, int medida, string descripcion, UnidadBase esperada)
@@ -149,17 +149,17 @@ public class ImportadorEleventaTests
     public void Las_lineas_viejas_sin_total_usan_precio_por_cantidad_y_el_costo_sale_de_la_ganancia_por_pieza()
     {
         var r = ImportadorEleventa.Importar(Datos(
-            [Producto(1, "N10", "Nylon C10 X Metro", 'D', 3), Producto(2, "IMP", "Impresiones", 'D', 1)],
-            tickets: [new(10, 7, Vendido, 128, false)],
-            lineas: [Linea(10, "N10", 2, 60, 120, 20.04), Linea(10, "IMP", 0.8, 10, null, 8)]));
+            [Producto(1, "F20", "Forro F20 X Metro", 'D', 3), Producto(2, "IMP", "Impresiones", 'D', 1)],
+            tickets: [new(10, 7, Vendido, 108, false)],
+            lineas: [Linea(10, "F20", 2, 50, 100, 20.04), Linea(10, "IMP", 0.8, 10, null, 8)]));
 
         var venta = Assert.Single(r.Ventas);
         Assert.Equal("7", venta.FolioOrigen);
-        Assert.Equal(12800, venta.TotalCentavos);
+        Assert.Equal(10800, venta.TotalCentavos);
         Assert.Equal(HoraMexico.AUtc(Vendido), venta.FechaUtc);
-        // eleventa guarda la ganancia de cada pieza: 2 metros que ganan $20.04 cada uno cuestan $79.92.
-        var nylon = venta.Lineas.Single(l => l.Cantidad == Cantidad.Unidades(2));
-        Assert.Equal((12000L, 7992L, 6000L), (nylon.ImporteCentavos, nylon.CostoCentavos, nylon.PrecioCentavos));
+        // eleventa guarda la ganancia de cada pieza: 2 metros que ganan $20.04 cada uno cuestan $59.92.
+        var forro = venta.Lineas.Single(l => l.Cantidad == Cantidad.Unidades(2));
+        Assert.Equal((10000L, 5992L, 5000L), (forro.ImporteCentavos, forro.CostoCentavos, forro.PrecioCentavos));
         // 0.8 a $10 que gana $8: cada impresión cuesta $0.20.
         var impresiones = venta.Lineas.Single(l => l.Cantidad == Cantidad.Unidades(0.8m));
         Assert.Equal((800L, 160L), (impresiones.ImporteCentavos, impresiones.CostoCentavos));

@@ -1881,12 +1881,12 @@ una copia de la base de la tienda,** para igualar a eleventa ([paridad](paridad-
   - **Los mínimos en la importación final, una sola vez:** con la primera importación que los trae; repetirla ya no
     regresa el mínimo que se quitó en F3.
   - **La medida KG también es pieza a granel** (decidido, por revisar): en la tienda está desactivada y no hay báscula;
-    los productos a granel con KG (206 en la tienda; los que en el nombre dicen metro, a metro) ya no dicen «kg» en el
+    los productos a granel con KG (los que en el nombre dicen metro, a metro) ya no dicen «kg» en el
     ticket de la caja 2, y su unidad se decide en la depuración.
     En la base de la caja 2, la lectura los corrige una vez.
   - Probado también contra una copia nueva de la base de la tienda (borrada después): la lectura sobre una base importada
-    antes corrige el kilo de 182 productos y nada más; subir el precio de los 1,933 productos sin mayoreo no deja nada por
-    revisar, y bajar y regresar el menudeo de los 7 con escala del F11 la conserva.
+    antes corrige el kilo de los que lo traían y nada más; subir el precio de los productos sin mayoreo no deja nada por
+    revisar, y bajar y regresar el menudeo de los que tienen escala del F11 la conserva.
 - **Decidido, por revisar** (en [la tabla](#decidido-mientras-el-dueño-no-estaba-2026-10-17)): en el piloto, los mínimos de
   eleventa mandan; la importación final no pisa los que ya hay; lo que la ficha no aceptaría no se toma; lo devuelto en
   partes de un ticket de eleventa, con lo que de verdad ya salió; el mayoreo que cambia en eleventa; devolver todo lo que

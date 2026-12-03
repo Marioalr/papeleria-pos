@@ -46,7 +46,7 @@ public sealed class LoDeAquiEnLaLecturaTests
         await e.EjecutarAsync("INSERT INTO DEPARTAMENTOS (ID, NOMBRE) VALUES (6, 'Escolar')");
         await e.ProductoAsync(10, "PLU-FINA", "Pluma punto fino", depto: 5, costo: 4, precio: 9, existencia: 40);
         await e.ProductoAsync(11, "FOLDER", "Folder carta", depto: 6, costo: 2, precio: 5, existencia: 30);
-        await e.ProductoAsync(12, "LIS-22", "Liston 22.0 V/Colores X Metro", depto: 5, costo: 3, precio: 6, existencia: 25);
+        await e.ProductoAsync(12, "LIS-18", "Liston 18.0 V/Colores X Metro", depto: 5, costo: 3, precio: 6, existencia: 25);
         await e.ProductoAsync(13, "DIA", "Diamantina a granel", depto: 5, costo: 20, precio: 40, existencia: 2.5, tipoVenta: 'D');
         var pos = await BaseEnMemoria.CrearAsync();
         await using (var db = pos.Contexto())
@@ -80,7 +80,7 @@ public sealed class LoDeAquiEnLaLecturaTests
 
         Assert.False(r.HuboCambios, r.ToString());
         Assert.Equal("Escritura", (await c.ComoQuedaAsync("PLU-FINA")).Departamento);
-        Assert.Equal("Papelería", (await c.ComoQuedaAsync("LIS-22")).Departamento);
+        Assert.Equal("Papelería", (await c.ComoQuedaAsync("LIS-18")).Departamento);
         Assert.Equal("Escolar", (await c.ComoQuedaAsync("FOLDER")).Departamento);
         await using var lectura = c.Pos.Contexto();
         Assert.True((await lectura.Departamentos.SingleAsync(d => d.Nombre == "Papelería")).Activo);
@@ -113,7 +113,7 @@ public sealed class LoDeAquiEnLaLecturaTests
     public async Task De_por_pieza_a_granel_cambia_la_unidad_y_al_reves_no()
     {
         await using var c = await ImportadaAsync();
-        Assert.Equal(UnidadBase.Pieza, (await c.ComoQuedaAsync("LIS-22")).Unidad);
+        Assert.Equal(UnidadBase.Pieza, (await c.ComoQuedaAsync("LIS-18")).Unidad);
         Assert.Equal(UnidadBase.PiezaAGranel, (await c.ComoQuedaAsync("DIA")).Unidad);
         Assert.False((await c.LeerAsync()).HuboCambios);
 
@@ -122,7 +122,7 @@ public sealed class LoDeAquiEnLaLecturaTests
         var r = await c.LeerAsync();
 
         Assert.Equal((1, 1), (r.Cambiados, r.Avisos[SincronizacionEleventa.AvisoUnidadCambiada]));
-        Assert.Equal(UnidadBase.Metro, (await c.ComoQuedaAsync("LIS-22")).Unidad);
+        Assert.Equal(UnidadBase.Metro, (await c.ComoQuedaAsync("LIS-18")).Unidad);
         Assert.Equal(UnidadBase.PiezaAGranel, (await c.ComoQuedaAsync("DIA")).Unidad);
         var otra = await c.LeerAsync();
         Assert.False(otra.HuboCambios, otra.ToString());

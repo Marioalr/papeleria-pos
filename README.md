@@ -83,7 +83,7 @@ un SQLite y su README; en la caja 2, con el `.exe` de un solo archivo y `scripts
 ([cómo](docs/impresion.md#recopilar-los-datos-de-control-print)):
 
 ```
-dotnet run --project src/PapeleriaPos.Herramientas -- recopilar-control-print --servidor 192.168.1.106 --huella 7B:D8:39:26:F8:86:B2:2E:B0:35:99:E8:C4:BA:08:85:51:85:E8:39:A9:64:AC:4B:00:C8:E6:34:56:D9:A5:62 --miniaturas
+dotnet run --project src/PapeleriaPos.Herramientas -- recopilar-control-print --servidor <IP de la caja principal> --huella <huella SHA-256 de su certificado> --miniaturas
 ```
 
 ### Probar la caja

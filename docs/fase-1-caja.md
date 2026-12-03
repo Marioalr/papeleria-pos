@@ -69,7 +69,7 @@ Mismo orden que el ticket de eleventa, para que nadie extrañe nada:
  ──────────────────────────────────────────────
  Cant.  Descripción                     Importe
  ══════════════════════════════════════════════
- 2      Nylon C10 x Metro                $120.00
+ 2      Forro F20 x Metro                 $90.00
  12     Lapiz No. 2 Mirado                $84.00
         Ahorro por mayoreo               -$12.00
  8      Impresión Blanco y Negro           $8.00
@@ -77,7 +77,7 @@ Mismo orden que el ticket de eleventa, para que nadie extrañe nada:
  ──────────────────────────────────────────────
                      No. de artículos:    22.5
                         Usted ahorró: $12.00
-                                Total: $204.00
+                                Total: $174.00
                  Efectivo: $300.00  Cambio: $96.00
  ──────────────────────────────────────────────
               [ QR del folio ]
@@ -132,18 +132,18 @@ que los cajeros no tengan que aprender otras.
 │ F1 Ventas   F3 Productos   F4 Inventario   Corte              Matriz · Caja 1 · Ana  │
 ├──────────────────────────────────────────────────────────────────────────────────────┤
 │ VENTA - Ticket 1                                                                     │
-│ Código del producto: [ 7501015213247______________________ ]   ENTER Agregar         │
+│ Código del producto: [ 7500000000121______________________ ]   ENTER Agregar         │
 │ INS Varios   CTRL+P Art. común   F10 Buscar   F7 Entradas   F8 Salidas   DEL Borrar  │
 │ F9 Verificador                                                                       │
 ├─[ Ticket 1 ]─[ Ticket 2 ]────────────────────────────────────────────────────────────┤
 │ Código de barras │ Descripción               │ Precio venta │ Cant. │ Importe │ Exist.│
-│ N10              │ Nylon C10 x metro         │       $60.00 │     2 │ $120.00 │  44   │
-│ 7501015213247    │ Goma M40 Pelikan          │        $5.00 │     1 │   $5.00 │  74   │
+│ F20              │ Forro F20 x metro         │       $45.00 │     2 │  $90.00 │  44   │
+│ 7500000000121    │ Goma B30 Escolar          │        $6.00 │     1 │   $6.00 │  68   │
 │▶IMP              │ Impresión blanco y negro  │        $1.00 │     8 │   $8.00 │   —   │
 ├──────────────────────────────────────────────────────────────────────────────────────┤
 │ 3  Productos en la venta actual.                       ┌───────────────┐             │
-│ F5 Cambiar   F6 Pendiente   Eliminar                   │  F12 Cobrar   │   $133.00   │
-│ Total: $133.00   Pagó con: $0.00   Cambio: $0.00       └───────────────┘             │
+│ F5 Cambiar   F6 Pendiente   Eliminar                   │  F12 Cobrar   │   $104.00   │
+│ Total: $104.00   Pagó con: $0.00   Cambio: $0.00       └───────────────┘             │
 │ Reimprimir último ticket                     Ventas del día                          │
 └──────────────────────────────────────────────────────────────────────────────────────┘
 ```
@@ -163,7 +163,7 @@ que los cajeros no tengan que aprender otras.
 | F1, F3, F4 | Ventas, productos, inventario | Conforme llegue cada módulo |
 
 - El lector escribe en el código del producto; si existe, se agrega solo.
-- `*` antes del código cambia la cantidad (`3*7501015213247`); también se puede editar la columna de cantidad.
+- `*` antes del código cambia la cantidad (`3*7500000000121`); también se puede editar la columna de cantidad.
 - La columna de existencia se queda, como en eleventa.
 - **El artículo común** (Ctrl+P) es la puerta para vender sin que se descuente inventario. Se conserva porque los cajeros
   lo usan, pero en la entrega 2 su permiso será configurable y cada uso quedará en la bitácora.

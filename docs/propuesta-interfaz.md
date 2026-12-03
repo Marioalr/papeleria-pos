@@ -91,14 +91,14 @@ según los permisos de quien entró.
 │ ┌──────────────────────────────────────────────────────────┐ │          ◀ Público en general │
 │ │ ▥  Escanea o escribe: código, nombre, 3*código o folio  /│ │ ╱╲╱╲╱╲╱╲╱╲╱╲╱╲╱╲╱╲╱╲╱╲╱╲╱╲╱╲  │
 │ └──────────────────────────────────────────────────────────┘ │ Total                 35 art. │
-│ ✓ Sacapuntas metálico · 1 × $9.00                            │ $207.00                       │
+│ ✓ Sacapuntas metálico · 1 × $9.00                            │ $208.00                       │
 │ RÁPIDOS [Alt+1 Copia B/N] [Alt+2 CURP]        [⏸ 12:25] [F6] │ [F12] cobrar                  │
 │ CANTIDAD   DESCRIPCIÓN                       PRECIO  IMPORTE │ Ahorro por mayoreo     $18.00 │
 │ [− 2 +]   Cuaderno profesional cuadro chico  $46.00  $92.00  │ - - - - - - - - - - - - - - - │
 │ [− 12 +]  Lápiz HB No. 2  ·Mayoreo desde 12·  $5.50  $66.00  │ Pagó con  [Tarjeta] [Transf.] │
-│ [− 20 +]  Copia blanco y negro carta          $2.00  $40.00  │ [ $207.00 (gris)            ] │
-│ [− 1 +]   Goma blanca M40                     $5.00   $5.00  │                               │
-│▌[− 1 +]   Sacapuntas metálico  ·Quedan 1·     $9.00   $9.00  │ [ Cobrar exacto $207.00     ] │
+│ [− 20 +]  Copia blanco y negro carta          $2.00  $40.00  │ [ $208.00 (gris)            ] │
+│ [− 1 +]   Goma blanca B30                     $6.00   $6.00  │                               │
+│▌[− 1 +]   Sacapuntas metálico  ·Quedan 1·     $9.00   $9.00  │ [ Cobrar exacto $208.00     ] │
 │▌          [Precio 🔒 Luis] [Descuento hasta 10 %] [Quitar]   │ ┌ Sin cobrar aquí · 4 · $45 ┐ │
 │                                                              │ │ 14:50–14:51 · Mónica R.   │ │
 │                                                              │ │ [▤ tarea_hist] [▥ portada]│ │
@@ -192,11 +192,11 @@ sube. Para eso, de lo más rápido a lo de respaldo:
   existencia; ← o Esc lo cierran. El precio dice «desde» cuando cambia según el valor: el costo de compra es distinto.
   Los surtidos («V/Colores») siguen como un solo producto; más adelante, el producto podrá venderse por color.
 - **Enter agrega lo que se escribió** (2026-11-07, el dueño al probar la caja 2 con la base real: Enter agregaba el más
-  vendido y no el que escribió). Con «papel china azul», el Azul, no el Azul rey que se vende más; con «liston 1», el
-  «Liston 1.0 V Colores X Metro», no el 1.5 ni el 12.0 (los números se comparan como números y uno sin unidad vale por la
+  vendido y no el que escribió). Con «papel china azul», el Azul, no el Azul rey que se vende más; con «encaje 1», el
+  «Encaje 1.0 V Colores X Metro», no el 1.5 ni el 12.0 (los números se comparan como números y uno sin unidad vale por la
   medida). Si lo escrito no dice cuál, lo que esa caja eligió antes con ese texto o, si no, el más vendido. El renglón lo
   dice: «Enter agrega Azul, lo que escribiste». Lo que se vende por metro lleva la cantidad antes del asterisco, como un
-  código: «0.8*liston 1».
+  código: «0.8*encaje 1».
 - **Buscar dentro de la familia desplegada** (2026-11-08, pedido del dueño): al desplegarla, lo escrito se guarda y el cuadro
   se queda con la cantidad («3*»); lo que se escribe después deja solo los valores que lo dicen («az», el azul; «12», el
   12.0). Esc o ← la cierran y lo buscado regresa. Lo que lee el lector entra por su código, como siempre.
@@ -377,7 +377,7 @@ un solo panel, siempre listo:**
 - Luego el total grande y, **justo debajo, F12**, con el ahorro y los descuentos.
 - Debajo, separado como el corte de un ticket, **«Pagó con» siempre a la vista**: se escribe lo que dio el cliente,
   sin botones de billetes (decisión del dueño, 2026-10-10), y el cambio aparece al teclear. Sin textos de ayuda: el
-  exacto en gris dentro del cuadro y el botón «Cobrar exacto $207.00» ya dicen qué pasa.
+  exacto en gris dentro del cuadro y el botón «Cobrar exacto $208.00» ya dicen qué pasa.
 - **Tarjeta, transferencia y crédito, chicos junto a «Pagó con»**, sin renglón propio. Cada uno agrega su renglón con
   lo que falta.
 - Bajo el cobro, la [bandeja de impresiones](#las-impresiones-por-cobrar-la-bandeja).
@@ -387,7 +387,7 @@ un solo panel, siempre listo:**
 **F12:**
 
 1. La atención se va al cobro: el ticket y lo demás se apagan, y el panel del total queda resaltado en verde.
-2. El cursor queda en «Pagó con», con **el exacto escrito en gris** («$207.00»).
+2. El cursor queda en «Pagó con», con **el exacto escrito en gris** («$208.00»).
 3. **Enter** cobra exacto.
 4. **Si se teclea un número**, reemplaza al gris, el cambio se ve al momento y Enter cobra.
 5. **Esc** borra lo escrito y regresa el cursor al cuadro de captura, sin cobrar.
