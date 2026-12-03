@@ -101,12 +101,21 @@ public sealed class SubidaAlCentral(
     /// <summary>
     /// Cuántas épocas puede empezar la tienda por su cuenta en un día (una copia vieja de la base, un central restaurado, una época que el
     /// central ya apartó): con una más se detiene, y así un central que contesta mal no la pone a marcar todo una y otra vez en la base de
-    /// la caja. Se cuenta en memoria: reiniciar el servicio empieza de cero.
+    /// la caja. Se cuenta en memoria: reiniciar el servicio empieza de cero, pero no antes de <see cref="EntreEpocasPropias"/>.
     /// </summary>
     public const int EpocasPropiasPorDia = 3;
 
-    /// <summary>Lo menos entre dos épocas que empieza la tienda por su cuenta: lo mismo que pide el central (<see cref="ReceptorDeLotes.EntreEpocas"/>).</summary>
+    /// <summary>
+    /// Lo menos entre dos épocas que empieza la tienda por su cuenta: lo mismo que pide el central (<see cref="ReceptorDeLotes.EntreEpocas"/>).
+    /// Cuenta desde que empezó la época de la base (<see cref="IdentidadDeLaInstalacion.EpocaDesdeAsync"/>), así que un servicio que se
+    /// reinicia una y otra vez tampoco marca todo en cada arranque.
+    /// </summary>
     public static readonly TimeSpan EntreEpocasPropias = ReceptorDeLotes.EntreEpocas;
+
+    /// <summary>Cuando no se puede escribir lo confirmado fuera de la base (<see cref="ConfirmadoFueraDeLaBase"/>).</summary>
+    public const string NoSeEscribeConfirmado = $"No se puede escribir {ConfirmadoFueraDeLaBase.NombreDelArchivo} junto a la base (¿un permiso, el "
+        + "antivirus, el disco?). Lo de la tienda sube y no se pierde, pero sin la protección contra una copia vieja de la base puesta a mano. "
+        + "Avísale a quien lleva el sistema.";
 
     /// <summary>
     /// Con tantas vueltas seguidas que fallan igual (el archivo del enlace o el de lo confirmado que no se abren, algo que truena), el aviso
@@ -127,12 +136,20 @@ public sealed class SubidaAlCentral(
     /// <summary>Las vueltas seguidas que fallaron con el mismo tipo de error, y si ya se avisó.</summary>
     private string? _tipoDeFalla;
     private int _fallas;
-    private bool _avisoDeFalla;
+    /// <summary>Si hay aviso de «falla» (nulo: no se sabe, al arrancar; la primera vuelta buena lo quita).</summary>
+    private bool? _avisoDeFalla;
     /// <summary>Las veces seguidas que no se pudo armar un lote por algo que no es <see cref="LoteQueNoSeArma"/>.</summary>
     private int _fallasAlArmar;
     /// <summary>Las veces seguidas que no se pudo escribir <see cref="ConfirmadoFueraDeLaBase"/>, y si ya se avisó.</summary>
     private int _fallasAlAnotarFuera;
     private bool _avisoDeFuera;
+    /// <summary>El último error al escribir <see cref="ConfirmadoFueraDeLaBase"/>: el registro lo dice una vez, no en cada vuelta.</summary>
+    private string? _errorAlAnotarFuera;
+    /// <summary>
+    /// La época que esta tienda empezó y cuyo archivo de lo confirmado no se pudo escribir: que falte no es una copia vieja de la base sino
+    /// eso, y no cuenta como regreso.
+    /// </summary>
+    private Guid? _epocaSinArchivo;
     /// <summary>Si hay aviso de «subiendo todo otra vez» (nulo: no se sabe, al arrancar).</summary>
     private bool? _avisoDeEpoca;
     /// <summary>Si en esta vuelta ya se revisó lo de «un día sin subir».</summary>
@@ -196,7 +213,7 @@ public sealed class SubidaAlCentral(
             catch (Exception ex)
             {
                 log.LogError(ex, "Subida al central: algo falló al armar o mandar un lote; se reintenta.");
-                espera = SinConexion("Algo falló al armar o mandar el lote; se reintenta solo.");
+                espera = TrasUnaFalla("Algo falló al armar o mandar el lote; se reintenta solo.");
             }
             try
             {
@@ -230,8 +247,8 @@ public sealed class SubidaAlCentral(
         {
             return await TrasFallarAsync(ex, ct);
         }
-        (_tipoDeFalla, _fallas) = (null, 0);
-        if (_avisoDeFalla)
+        (_tipoDeFalla, _fallas, _fallasAlArmar) = (null, 0, 0);
+        if (_avisoDeFalla != false)
         {
             await using var alcance = alcances.CreateAsyncScope();
             await QuitarAvisoAsync(alcance.ServiceProvider.GetRequiredService<PosDbContext>(), "falla", ct);
@@ -278,7 +295,7 @@ public sealed class SubidaAlCentral(
                     await AnotarPendienteAsync(db, true, ct);
                 if (!_calladaRevisada)
                     await RevisarSiEstaCalladaAsync(db, enlazada, ct);
-                if (_fallas >= FallasParaAvisar && !_avisoDeFalla
+                if (_fallas >= FallasParaAvisar && _avisoDeFalla != true
                     && (await IdentidadDeLaInstalacion.SucursalAsync(db, ct) ?? enlazada?.Sucursal) is { } sucursal)
                 {
                     log.LogWarning("Subida al central: {Veces} vueltas seguidas fallan igual ({Tipo}): se avisa en la caja.", _fallas, tipo);
@@ -291,8 +308,15 @@ public sealed class SubidaAlCentral(
         {
             log.LogWarning(otra, "Subida al central: después de fallar, tampoco se pudo revisar si avisar.");
         }
-        return SinConexion(motivo);
+        return TrasUnaFalla(motivo);
     }
+
+    /// <summary>
+    /// Después de una vuelta que falló: «sin conexión», con pausas que crecen. Pero si estaba detenida, se queda así: una falla de paso no
+    /// la saca de «detenida» (se volvería a mandar el lote rechazado sin «Reintentar»). «Sin enlace» sí cambia: es también el estado al
+    /// arrancar, y desenlazar quita el archivo (sin él no hay falla).
+    /// </summary>
+    private TimeSpan TrasUnaFalla(string motivo) => _estado.Como == ComoVaLaSubida.Detenida ? SinNadaQueHacer : SinConexion(motivo);
 
     private async Task<TimeSpan> HacerLaVueltaAsync(CancellationToken ct)
     {
@@ -337,7 +361,9 @@ public sealed class SubidaAlCentral(
             var (epoca, hasta) = await BandejaDelCentral.EmpezarSubidaCompletaAsync(db, ct);
             log.LogInformation("Subida al central: la subida completa de la época {Epoca} marcó hasta el cambio {Hasta}.", epoca, hasta);
             // La época nueva, también fuera de la base: la de antes pasa a las que ya pasaron, y una copia vieja con ella se reconoce desde ya.
-            await AnotarFueraAsync(db, enlazada, epoca, 0, ct, anterior);
+            // Si no se puede escribir, se dice ya en la caja (no a las 10): que falte el archivo de esta época no es una copia vieja.
+            if (!await AnotarFueraAsync(db, enlazada, epoca, 0, ct, anterior, avisarYa: true))
+                _epocaSinArchivo = epoca;
             return Poner(ComoVaLaSubida.Subiendo, null, TimeSpan.Zero);
         }
         if (!hay)
@@ -406,9 +432,13 @@ public sealed class SubidaAlCentral(
         var ahora = reloj.GetUtcNow().UtcDateTime;
         _epocasPropias.RemoveAll(t => ahora - t >= TimeSpan.FromDays(1));
         if (_epocasPropias.Count >= EpocasPropiasPorDia)
-            return await DetenerAsync(db, enlazada, MuchasEpocas,
+            // Si lo de fuera de la base no se puede escribir, eso es lo que hay que arreglar, y es lo que se dice.
+            return await DetenerAsync(db, enlazada, _fallasAlAnotarFuera > 0 ? NoSeEscribeConfirmado : MuchasEpocas,
                 $"la tienda ya empezó {_epocasPropias.Count} épocas por su cuenta en un día, y ahora {porQue}", ct);
-        if (_epocasPropias.Count > 0 && ahora - _epocasPropias[^1] is var paso && paso < EntreEpocasPropias)
+        // Desde la última que empezó esta corrida; recién arrancado, desde que empezó la época de la base (sobrevive a reiniciar, y el
+        // central tampoco acepta otra antes).
+        var ultima = _epocasPropias.Count > 0 ? _epocasPropias[^1] : await IdentidadDeLaInstalacion.EpocaDesdeAsync(db, ct);
+        if (ultima is { } antes && ahora - antes is var paso && paso < EntreEpocasPropias)
         {
             log.LogWarning("Subida al central: {PorQue}. Hace menos de {Minutos:0} minutos que se subió todo otra vez: se espera.", porQue,
                 EntreEpocasPropias.TotalMinutes);
@@ -444,7 +474,8 @@ public sealed class SubidaAlCentral(
         var confirmado = await LotesDeLaTienda.ConfirmadoAsync(db, epoca, ct);
         if (fuera.Leer() is not { } leido)
         {
-            if (await LotesDeLaTienda.FueraEscritoAsync(db, ct))
+            // Falta porque esta corrida empezó la época y no lo pudo escribir: no es una copia vieja; se intenta otra vez.
+            if (epoca != _epocaSinArchivo && await LotesDeLaTienda.FueraEscritoAsync(db, ct))
                 return $"falta {ConfirmadoFueraDeLaBase.NombreDelArchivo} (o no se entiende) y esta base ya lo había escrito";
             await AnotarFueraAsync(db, enlazada, epoca, confirmado, ct);
         }
@@ -463,11 +494,12 @@ public sealed class SubidaAlCentral(
     }
 
     /// <summary>
-    /// Anota lo confirmado fuera de la base y, después, la marca de que la base ya lo escribió. Si no se puede escribir, lo dice en el
-    /// registro y sigue (lo de la base ya quedó; el archivo se pone al día en la siguiente revisión); con <see cref="FallasParaAvisar"/>
-    /// seguidas, avisa en la caja.
+    /// Anota lo confirmado fuera de la base y, después, la marca de que la base ya lo escribió; devuelve si se pudo. Si no, lo dice en el
+    /// registro (una vez por error distinto, no en cada vuelta) y sigue: lo de la base ya quedó y el archivo se pone al día en la siguiente
+    /// revisión. Con <see cref="FallasParaAvisar"/> seguidas (o ya, con <paramref name="avisarYa"/>), avisa en la caja.
     /// </summary>
-    private async Task AnotarFueraAsync(PosDbContext db, EnlaceGuardado enlazada, Guid epoca, long hasta, CancellationToken ct, Guid? anterior = null)
+    private async Task<bool> AnotarFueraAsync(PosDbContext db, EnlaceGuardado enlazada, Guid epoca, long hasta, CancellationToken ct,
+        Guid? anterior = null, bool avisarYa = false)
     {
         try
         {
@@ -476,18 +508,23 @@ public sealed class SubidaAlCentral(
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             _fallasAlAnotarFuera++;
-            log.LogWarning("Subida al central: no se pudo escribir lo confirmado fuera de la base ({Tipo}, {Veces} seguidas). La subida sigue, sin la "
-                + "protección contra una copia vieja de la base puesta a mano.", ex.GetType().Name, _fallasAlAnotarFuera);
-            if (_fallasAlAnotarFuera >= FallasParaAvisar && !_avisoDeFuera)
+            var error = $"{ex.GetType().Name}: {ex.Message}";
+            if (error != _errorAlAnotarFuera)
+                log.LogWarning(ex, "Subida al central: no se pudo escribir lo confirmado fuera de la base. La subida sigue, sin la protección contra "
+                    + "una copia vieja de la base puesta a mano; no se vuelve a decir mientras falle igual.");
+            else
+                log.LogDebug("Subida al central: sigue sin poderse escribir lo confirmado fuera de la base ({Veces} seguidas).", _fallasAlAnotarFuera);
+            _errorAlAnotarFuera = error;
+            if ((avisarYa || _fallasAlAnotarFuera >= FallasParaAvisar) && !_avisoDeFuera)
             {
-                await AvisarAsync(db, enlazada, "confirmado", "La tienda sube al central, pero con un problema en esta PC",
-                    $"No se puede escribir {ConfirmadoFueraDeLaBase.NombreDelArchivo} junto a la base (¿un permiso, el antivirus, el disco?). Lo de la "
-                    + "tienda sube y no se pierde, pero sin la protección contra una copia vieja de la base puesta a mano. Avísale a quien lleva el sistema.", ct);
+                await AvisarAsync(db, enlazada, "confirmado", "La tienda sube al central, pero con un problema en esta PC", NoSeEscribeConfirmado, ct);
                 _avisoDeFuera = true;
             }
-            return;
+            return false;
         }
-        _fallasAlAnotarFuera = 0;
+        if (_errorAlAnotarFuera is not null)
+            log.LogInformation("Subida al central: ya se pudo escribir lo confirmado fuera de la base.");
+        (_fallasAlAnotarFuera, _errorAlAnotarFuera, _epocaSinArchivo) = (0, null, null);
         if (_avisoDeFuera)
         {
             await QuitarAvisoAsync(db, "confirmado", ct);
@@ -496,6 +533,7 @@ public sealed class SubidaAlCentral(
         if (!await LotesDeLaTienda.FueraEscritoAsync(db, ct))
             await LotesDeLaTienda.AnotarFueraEscritoAsync(db, ct);
         _fueraEscritoVisto = true;
+        return true;
     }
 
     private async Task<TimeSpan> AlDiaAsync(PosDbContext db, CancellationToken ct)

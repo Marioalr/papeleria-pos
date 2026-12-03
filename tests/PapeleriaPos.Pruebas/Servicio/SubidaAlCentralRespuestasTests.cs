@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using PapeleriaPos.Datos;
 using PapeleriaPos.Datos.Central;
@@ -68,9 +69,23 @@ public sealed class SubidaAlCentralRespuestasTests : IAsyncLifetime
     /// <summary>Lo confirmado fuera de la base, junto al enlace de la prueba (otro trabajo, como al reiniciar, lee el mismo).</summary>
     private ConfirmadoFueraDeLaBase Fuera() => new(Path.Combine(_carpeta, "prueba.confirmado"), NullLogger<ConfirmadoFueraDeLaBase>.Instance);
 
-    private SubidaAlCentral Subida(TimeProvider? reloj = null) => new(_tienda.Fabrica.Services.GetRequiredService<IServiceScopeFactory>(), _enlace,
-        Fuera(), new Canal(_central), _tienda.Fabrica.Services.GetRequiredService<ModoPrueba>(),
-        _tienda.Fabrica.Services.GetRequiredService<RestauracionDeRespaldos>(), reloj ?? TimeProvider.System, NullLogger<SubidaAlCentral>.Instance);
+    private SubidaAlCentral Subida(TimeProvider? reloj = null, ILogger<SubidaAlCentral>? log = null) => new(
+        _tienda.Fabrica.Services.GetRequiredService<IServiceScopeFactory>(), _enlace, Fuera(), new Canal(_central),
+        _tienda.Fabrica.Services.GetRequiredService<ModoPrueba>(), _tienda.Fabrica.Services.GetRequiredService<RestauracionDeRespaldos>(),
+        reloj ?? TimeProvider.System, log ?? NullLogger<SubidaAlCentral>.Instance);
+
+    /// <summary>Lo que el trabajo de subida dice en el registro, para contar cuántas veces dice lo mismo.</summary>
+    private sealed class RegistroDePrueba : ILogger<SubidaAlCentral>
+    {
+        public List<(LogLevel Nivel, string Texto)> Lineas { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+            Lineas.Add((logLevel, formatter(state, exception)));
+    }
 
     /// <summary>Vueltas hasta que quede al día (o se pase de un límite): empieza por la subida completa.</summary>
     private static async Task HastaAlDiaAsync(SubidaAlCentral subida)
@@ -81,6 +96,16 @@ public sealed class SubidaAlCentralRespuestasTests : IAsyncLifetime
             await subida.VueltaAsync(CancellationToken.None);
         while (++vuelta < 500 && subida.Estado.Como != ComoVaLaSubida.AlDia);
         Assert.Equal(ComoVaLaSubida.AlDia, subida.Estado.Como);
+    }
+
+    /// <summary>
+    /// Que la época de la base empezó hace un día: la tienda no empieza otra por su cuenta a menos de 10 minutos de la de la base
+    /// (<see cref="SubidaAlCentral.EntreEpocasPropias"/>), y en la prueba la subida completa acaba de empezarla.
+    /// </summary>
+    private async Task EpocaDeHaceRatoAsync()
+    {
+        await using var db = _tienda.Base();
+        await db.Instalacion.ExecuteUpdateAsync(u => u.SetProperty(i => i.EpocaDesdeUtc, DateTime.UtcNow.AddDays(-1)));
     }
 
     private async Task<int> MarcasAsync()
@@ -237,6 +262,7 @@ public sealed class SubidaAlCentralRespuestasTests : IAsyncLifetime
         // El central se restauró y perdió lo que la tienda ya había borrado de su bandeja.
         var subida = Subida();
         await HastaAlDiaAsync(subida);
+        await EpocaDeHaceRatoAsync();
         var epoca = _central.Lotes[^1].Epoca;
         await CambiarUnDepartamentoAsync("Después");
         _central.Respuestas.Enqueue(_ => Json(HttpStatusCode.Conflict, new RespuestaDelLote(ResultadoDelLote.Hueco, 3)));
@@ -344,6 +370,7 @@ public sealed class SubidaAlCentralRespuestasTests : IAsyncLifetime
                 LotesDeLaTienda.Confirmado + epoca.ToString("D"));
         }
         await CambiarUnDepartamentoAsync("Nuevo en la copia vieja");
+        await EpocaDeHaceRatoAsync();
         var lotes = _central.Lotes.Count;
 
         await HastaAlDiaAsync(subida);
@@ -394,6 +421,7 @@ public sealed class SubidaAlCentralRespuestasTests : IAsyncLifetime
     {
         var subida = Subida();
         await HastaAlDiaAsync(subida);
+        await EpocaDeHaceRatoAsync();
         var epoca = _central.Lotes[^1].Epoca;
         await CambiarUnDepartamentoAsync("De una época apartada");
         _central.Respuestas.Enqueue(_ => Json(HttpStatusCode.UnprocessableEntity,
@@ -686,6 +714,15 @@ public sealed class SubidaAlCentralRespuestasTests : IAsyncLifetime
         else
             File.WriteAllText(ArchivoFuera, "{\"Epoca\":");
         await CambiarUnDepartamentoAsync("Nuevo sin lo de fuera");
+        // Recién reiniciado y con la época de la base de hace segundos: no empieza otra todavía (ni en cada arranque, si el servicio se
+        // reinicia una y otra vez), y no manda nada de la época vieja.
+        var antes = _central.Lotes.Count;
+        var temprano = Subida();
+        Assert.InRange(await temprano.VueltaAsync(CancellationToken.None), TimeSpan.FromMinutes(9), SubidaAlCentral.EntreEpocasPropias);
+        Assert.Equal(ComoVaLaSubida.Esperando, temprano.Estado.Como);
+        Assert.Equal(antes, _central.Lotes.Count);
+        Assert.Empty(await BitacoraDelCentralAsync());
+        await EpocaDeHaceRatoAsync();
         var lotes = _central.Lotes.Count;
         var reiniciado = Subida();
         await HastaAlDiaAsync(reiniciado);
@@ -831,6 +868,15 @@ public sealed class SubidaAlCentralRespuestasTests : IAsyncLifetime
         await using (var db = _tienda.Base())
             await db.Database.ExecuteSqlRawAsync("ALTER TABLE \"Departamentos\" RENAME COLUMN \"Nombre\" TO \"NombreQueNoEsta\"");
         var lotes = _central.Lotes.Count;
+        // Las fallas cuentan seguidas: una vuelta buena en medio, aunque no arme nada (aquí, una restauración pendiente un rato), empieza la
+        // cuenta otra vez. Fallas de días distintos no se juntan.
+        for (var i = 1; i < SubidaAlCentral.FallasParaAvisar; i++)
+            await subida.VueltaAsync(CancellationToken.None);
+        var pedido = _tienda.Fabrica.Services.GetRequiredService<RestauracionDeRespaldos>().Pedido!;
+        await File.WriteAllTextAsync(pedido, "{}");
+        await subida.VueltaAsync(CancellationToken.None);
+        Assert.Equal(ComoVaLaSubida.EnPausa, subida.Estado.Como);
+        File.Delete(pedido);
         for (var i = 1; i < SubidaAlCentral.FallasParaAvisar; i++)
         {
             await subida.VueltaAsync(CancellationToken.None);
@@ -849,6 +895,7 @@ public sealed class SubidaAlCentralRespuestasTests : IAsyncLifetime
         var reloj = new RelojDePrueba(DateTime.UtcNow);
         var subida = Subida(reloj);
         await HastaAlDiaAsync(subida);
+        await EpocaDeHaceRatoAsync();
         var (epoca, _) = await EpocaYConfirmadoAsync();
         await CambiarUnDepartamentoAsync("Con un central que contesta mal");
         // Siempre «repetido» con un hasta que pasa de todo lo que la tienda ha marcado: cada vez, la tienda sube todo con época nueva.
@@ -876,5 +923,97 @@ public sealed class SubidaAlCentralRespuestasTests : IAsyncLifetime
         Assert.Equal(SubidaAlCentral.EpocasPropiasPorDia, (await BitacoraDelCentralAsync()).Count);
         Assert.True(await MarcasAsync() > 0);
         Assert.Contains(await AvisosAsync(), a => a.Clave == "subida:detenida");
+    }
+
+    [Fact]
+    public async Task Sin_lo_de_fuera_y_sin_poder_escribirlo_sube_todo_una_vez_y_lo_dice_en_lugar_de_detenerse()
+    {
+        var registro = new RegistroDePrueba();
+        var subida = Subida(log: registro);
+        await HastaAlDiaAsync(subida);
+        var (epoca, _) = await EpocaYConfirmadoAsync();
+        // Falta central.confirmado (la base dice que ya lo había escrito) y, además, no se puede escribir. Al reiniciar, lo nota.
+        File.Delete(ArchivoFuera);
+        Directory.CreateDirectory(ArchivoFuera + ".nuevo");
+        await EpocaDeHaceRatoAsync();
+        subida = Subida(log: registro);
+        var lotes = _central.Lotes.Count;
+        for (var i = 0; i < 3; i++)
+        {
+            await CambiarUnDepartamentoAsync($"Sin poder escribir lo de fuera {i}");
+            await HastaAlDiaAsync(subida);
+        }
+
+        // Una sola época nueva: que falte el archivo de la época que la tienda empezó no es otra copia vieja; nada de «detenida».
+        var nuevas = _central.Lotes.Skip(lotes).Select(l => l.Epoca).Distinct().ToList();
+        Assert.NotEqual(epoca, Assert.Single(nuevas));
+        Assert.Single(await BitacoraDelCentralAsync());
+        Assert.Equal(0, await MarcasAsync());
+        // La caja dice la causa de verdad, desde ya: no se puede escribir el archivo.
+        var aviso = Assert.Single(await AvisosAsync());
+        Assert.Equal(("subida:confirmado", SubidaAlCentral.NoSeEscribeConfirmado), (aviso.Clave, aviso.Texto));
+        // Y el registro lo dice una vez, no en cada vuelta.
+        Assert.Single(registro.Lineas, l => l.Nivel == LogLevel.Warning && l.Texto.Contains("no se pudo escribir lo confirmado fuera"));
+
+        // Ya se puede: se escribe con la época nueva y el aviso se va.
+        Directory.Delete(ArchivoFuera + ".nuevo");
+        await CambiarUnDepartamentoAsync("Ya se puede escribir");
+        await HastaAlDiaAsync(subida);
+        Assert.Empty(await AvisosAsync());
+        Assert.Equal(nuevas[0], Fuera().Leer()!.Epoca);
+        Assert.Single(await BitacoraDelCentralAsync());
+    }
+
+    [Fact]
+    public async Task Una_falla_de_paso_no_la_saca_de_detenida_ni_vuelve_a_mandar_el_lote_rechazado()
+    {
+        var subida = Subida();
+        await HastaAlDiaAsync(subida);
+        await CambiarUnDepartamentoAsync("Rechazado");
+        _central.Respuestas.Enqueue(_ => Json(HttpStatusCode.UnprocessableEntity, new RespuestaDelLote(ResultadoDelLote.Rechazado, 0, "No.")));
+        await subida.VueltaAsync(CancellationToken.None);
+        Assert.Equal(ComoVaLaSubida.Detenida, subida.Estado.Como);
+        var lotes = _central.Lotes.Count;
+
+        // Algo truena un rato en la base (aquí, una tabla que no está): la vuelta falla, pero sigue detenida.
+        await using (var db = _tienda.Base())
+            await db.Database.ExecuteSqlRawAsync("ALTER TABLE \"Secuencias\" RENAME TO \"SecuenciasAparte\"");
+        try
+        {
+            Assert.Equal(SubidaAlCentral.SinNadaQueHacer, await subida.VueltaAsync(CancellationToken.None));
+            Assert.Equal((ComoVaLaSubida.Detenida, SubidaAlCentral.NoAcepto), (subida.Estado.Como, subida.Estado.Motivo));
+        }
+        finally
+        {
+            await using var db = _tienda.Base();
+            await db.Database.ExecuteSqlRawAsync("ALTER TABLE \"SecuenciasAparte\" RENAME TO \"Secuencias\"");
+        }
+        // Ya no truena: sigue detenida y no se manda nada hasta «Reintentar».
+        await subida.VueltaAsync(CancellationToken.None);
+        Assert.Equal(ComoVaLaSubida.Detenida, subida.Estado.Como);
+        Assert.Equal(lotes, _central.Lotes.Count);
+        Assert.Equal(1, await MarcasAsync());
+        subida.Reintentar();
+        await HastaAlDiaAsync(subida);
+        Assert.Equal(0, await MarcasAsync());
+    }
+
+    [Fact]
+    public async Task Al_reiniciar_la_primera_vuelta_buena_quita_el_aviso_de_que_no_puede_subir()
+    {
+        await HastaAlDiaAsync(Subida());
+        // El aviso quedó de antes de reiniciar el servicio; ahora ya no hay nada por subir (no llegará otra subida aceptada que lo quite).
+        await using (var db = _tienda.Base())
+        {
+            await new RegistroAvisos(db).PonerAsync(new PapeleriaPos.Nucleo.Avisos.AvisoNuevo(await IdentidadDeLaInstalacion.SucursalRequeridaAsync(db),
+                PapeleriaPos.Nucleo.Avisos.ModulosDeAvisos.Central.Clave, "subida:falla", PapeleriaPos.Nucleo.Avisos.NivelAviso.Atencion, "De antes", "De antes"));
+            await db.SaveChangesAsync();
+        }
+        Assert.Single(await AvisosAsync());
+
+        var reiniciado = Subida();
+        await reiniciado.VueltaAsync(CancellationToken.None);
+        Assert.Equal(ComoVaLaSubida.AlDia, reiniciado.Estado.Como);
+        Assert.Empty(await AvisosAsync());
     }
 }

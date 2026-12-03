@@ -348,6 +348,8 @@ public sealed class SubidaAlCentralTests : IAsyncLifetime
         // Con el servicio sin mandar, alguien pone encima la copia de anoche (el enlace y los disparadores siguen; la misma época). La tienda
         // escribe más cambios nuevos que la ventaja del central antes de que suba nada.
         Copiar(copia, tienda.Ruta);
+        // La copia es de anoche: su época no empezó hace menos de 10 minutos (la tienda no empieza otra antes, SubidaAlCentral.EntreEpocasPropias).
+        await EscribirAsync([$"UPDATE \"Instalacion\" SET \"EpocaDesdeUtc\" = '{DateTime.UtcNow.AddDays(-1):yyyy-MM-dd HH:mm:ss}'"]);
         await EscribirAsync(Enumerable.Range(0, nuevos).Select(i =>
             $"INSERT INTO \"Departamentos\" (\"Id\", \"Nombre\", \"Activo\", \"Version\", \"ModificadoUtc\") "
             + $"VALUES ('{Guid.NewGuid().ToString().ToUpperInvariant()}', 'Nuevo en la copia {i}', 1, 1, '2026-12-02 12:00:00')"));
