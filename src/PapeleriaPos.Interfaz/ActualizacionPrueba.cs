@@ -39,9 +39,9 @@ public sealed class ErrorActualizacion(string mensaje) : Exception(mensaje);
 /// <summary>
 /// La caja se actualiza desde los instaladores que arma GitHub Actions: la de prueba con el suyo (<see cref="NombreArtefacto"/>) y
 /// la de la tienda con el instalador de siempre (<see cref="PrefijoTienda"/>, solo de main; 2026-11-28, el dueño: sin iniciar sesión
-/// en GitHub en una PC de la tienda). El repositorio es privado: todo va con
-/// un token de GitHub de quien prueba. Sin seguir redirecciones solo: el zip se baja de otro servidor, y a ese no se le
-/// manda el token.
+/// en GitHub en una PC de la tienda). Todo va con un token de GitHub de quien prueba. Sin seguir redirecciones solo: el zip se baja de
+/// otro servidor, y a ese no se le manda el token.
+/// Solo se toman corridas de este repositorio lanzadas a mano o por una etiqueta (<see cref="Aceptada"/>).
 /// </summary>
 public sealed class GitHubPrueba
 {
@@ -94,9 +94,25 @@ public sealed class GitHubPrueba
             ? commit
             : null;
 
+    /// <summary>
+    /// Si se toma lo que armó esa corrida (auditoría 2, A12-01): solo de este repositorio, y lanzada a mano (workflow_dispatch) o por
+    /// una etiqueta prueba-* (push). La de un PR no: arma código que todavía no se revisa, y puede venir de otro repositorio. En la
+    /// tienda, además, solo de main, que es lanzarla a mano sobre main (la de una etiqueta trae la etiqueta como rama).
+    /// </summary>
+    private bool Aceptada(Corrida corrida) =>
+        string.Equals(corrida.HeadRepository?.FullName, _repositorio, StringComparison.OrdinalIgnoreCase)
+        && (corrida.Event == "workflow_dispatch" || (corrida.Event == "push" && corrida.HeadBranch?.StartsWith("prueba-", StringComparison.Ordinal) == true))
+        && (!Tienda || (corrida.Event == "workflow_dispatch" && corrida.HeadBranch == "main"));
+
     public async Task<EstadoVersiones> BuscarAsync(string token, CancellationToken ct = default)
     {
-        var corridas = (await LeerAsync<Corridas>(token, $"repos/{_repositorio}/actions/workflows/{Flujo}/runs?per_page=30", ct)).WorkflowRuns;
+        // A GitHub se le piden ya por cómo se lanzaron: las de los PR, que son casi todas, no llenan las 30 que contesta. Lo que manda es
+        // Aceptada, que se revisa aquí con cada una.
+        string[] consultas = Tienda ? ["event=workflow_dispatch&branch=main"] : ["event=workflow_dispatch", "event=push"];
+        var corridas = new List<Corrida>();
+        foreach (var consulta in consultas)
+            corridas.AddRange((await LeerAsync<Corridas>(token, $"repos/{_repositorio}/actions/workflows/{Flujo}/runs?{consulta}&per_page=30", ct)).WorkflowRuns);
+        corridas = corridas.Where(Aceptada).DistinctBy(c => c.Id).ToList();
         // La tienda: el nombre lleva la versión, así que se piden todos y se quedan los del instalador de siempre.
         var artefactos = Tienda
             ? (await LeerAsync<Artefactos>(token, $"repos/{_repositorio}/actions/artifacts?per_page=100", ct)).Artifacts
@@ -104,8 +120,7 @@ public sealed class GitHubPrueba
             : (await LeerAsync<Artefactos>(token, $"repos/{_repositorio}/actions/artifacts?name={NombreArtefacto}&per_page=30", ct)).Artifacts;
         var porId = corridas.ToDictionary(c => c.Id);
         var versiones = artefactos
-            .Where(a => !a.Expired && a.WorkflowRun is not null && porId.TryGetValue(a.WorkflowRun.Id, out var c) && c.Conclusion == "success"
-                && (!Tienda || c.HeadBranch == "main"))
+            .Where(a => !a.Expired && a.WorkflowRun is not null && porId.TryGetValue(a.WorkflowRun.Id, out var c) && c.Conclusion == "success")
             .Select(a =>
             {
                 var corrida = porId[a.WorkflowRun!.Id];
@@ -311,7 +326,12 @@ public sealed class GitHubPrueba
 
     private sealed record Corridas(List<Corrida> WorkflowRuns);
 
-    private sealed record Corrida(long Id, int RunNumber, string HeadBranch, string HeadSha, string Status, string? Conclusion, DateTime CreatedAt, string HtmlUrl);
+    /// <param name="Event">Cómo se lanzó: workflow_dispatch (a mano), push (una etiqueta), pull_request...</param>
+    /// <param name="HeadRepository">De qué repositorio es el código que armó.</param>
+    private sealed record Corrida(long Id, int RunNumber, string HeadBranch, string HeadSha, string Status, string? Conclusion, DateTime CreatedAt, string HtmlUrl,
+        string? Event = null, RepositorioDeLaCorrida? HeadRepository = null);
+
+    private sealed record RepositorioDeLaCorrida(string? FullName);
 
     private sealed record Artefactos(List<Artefacto> Artifacts);
 
