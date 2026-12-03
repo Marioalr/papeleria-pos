@@ -21,7 +21,7 @@
 else
 {
     <div class="opciones-caja">
-        @if (Linea is { EsImpresiones: false } linea)
+        @if (Linea is { EsDeImpresiones: false } linea)
         {
             <label class="en-linea opcion">
                 <input type="radio" id="descuento-al-articulo" name="alcance" checked="@(!_todoElTicket)" @onchange="() => _todoElTicket = false" />
@@ -30,7 +30,7 @@ else
         }
         <label class="en-linea opcion">
             <input type="radio" id="descuento-todo-el-ticket" name="alcance" checked="@_todoElTicket" @onchange="() => _todoElTicket = true" />
-            A todo el ticket (@Formato.Dinero(Venta.Lineas.Where(l => !l.EsImpresiones).Sum(l => l.ImporteSinDescuentoCentavos))@(Venta.Lineas.Any(l => l.EsImpresiones) ? ", sin las impresiones" : ""))
+            A todo el ticket (@Formato.Dinero(Venta.Lineas.Where(l => !l.EsDeImpresiones).Sum(l => l.ImporteSinDescuentoCentavos))@(Venta.Lineas.Any(l => l.EsDeImpresiones) ? ", sin las impresiones" : ""))
         </label>
     </div>
 
@@ -143,7 +143,7 @@ else
 
     /// <summary>Lo que se cobra sin descuento en lo que se descuenta (el renglón o el ticket sin las impresiones): de ahí sale el precio final.</summary>
     private long Base => _todoElTicket
-        ? Venta.Lineas.Where(l => !l.EsImpresiones).Sum(l => l.ImporteSinDescuentoCentavos)
+        ? Venta.Lineas.Where(l => !l.EsDeImpresiones).Sum(l => l.ImporteSinDescuentoCentavos)
         : Linea?.ImporteSinDescuentoCentavos ?? 0;
     private string _valor = "";
     private string _motivo = "";
@@ -159,7 +159,7 @@ else
 
     protected override void OnInitialized()
     {
-        _todoElTicket = Linea is null or { EsImpresiones: true };
+        _todoElTicket = Linea is null or { EsDeImpresiones: true };
         (_ventaAlAbrir, _conLineasAlAbrir) = (Venta, Venta.Lineas.Count > 0);
     }
 
@@ -290,7 +290,7 @@ else
     // ── Subir el precio (lo que era Ctrl+E) ──────────────────────────────────
 
     /// <summary>Al artículo, y de uno que es del catálogo: a ese «Precio final» le puede subir el precio.</summary>
-    private bool PuedeSubir => !_todoElTicket && Linea is { EsImpresiones: false, VarianteId: not null };
+    private bool PuedeSubir => !_todoElTicket && Linea is { EsDeImpresiones: false, VarianteId: not null };
 
     /// <summary>Lo escrito en «Precio final» pasa de lo que se cobra: se sube el precio, sin motivo.</summary>
     private bool EsSubida => _modo == Modo.Precio && Formato.LeerPesos(_valor) is { } objetivo && objetivo > Base && Base > 0;
@@ -311,7 +311,7 @@ else
     {
         if (_todoElTicket || Linea is null)
         {
-            _error = Linea is { EsImpresiones: false }
+            _error = Linea is { EsDeImpresiones: false }
                 ? "A todo el ticket solo se le baja: para subir un precio, elige «Al artículo»."
                 : "A todo el ticket solo se le baja: para subir un precio, selecciona su renglón (↑ ↓) y abre otra vez con Ctrl+D.";
             return;

@@ -78,9 +78,10 @@ public static class VentasParaEleventa
             // La línea de impresiones que se cobró como IMP regresa como IMP (y la de copias, como COP): la busca por su código y vuelve a
             // su existencia allá, como una devolución hecha en eleventa (2026-10-25).
             var comoProducto = linea.EsImpresiones && linea.VarianteId is not null;
+            // La de un servicio registrado (2026-12-02) regresa como su producto (RECIBO), como cualquier devolución de él.
             return new ArticuloDevuelto(linea.VarianteId is { } v && productoDe.TryGetValue(v, out var id) ? id : null,
                 linea.Descripcion, cantidad, d.ImporteCentavos / 100m, comoProducto || d.RegresaAlInventario && linea.LlevaInventario,
-                Codigo: comoProducto ? linea.EsCopias ? codigoCopias : codigoImpresiones : null);
+                Codigo: Codigo(linea, codigoImpresiones, codigoCopias));
         }).ToList();
 
         // Como en la venta: el redondeo del efectivo va en lo más grande, para que eleventa devuelva lo que salió de la caja.
@@ -165,10 +166,12 @@ public static class VentasParaEleventa
         // En eleventa el renglón lleva el nombre de su producto (IMP o COP), como lo cobra la tienda (el dueño, 2026-12-02: salía «Impresiones de
         // PRINCIPAL»); solo con números de Control Print («#1234») lleva los suyos, que allá seguían «por cobrar». También las que ya esperaban
         // con el nombre de antes.
+        // La de un servicio registrado (2026-12-02), como su producto (RECIBO 1), con el nombre de eleventa: también por su código, si aquí no se
+        // sabe su producto allá. Lo cobrado de menos va como su descuento; de más, en su precio usado.
         var articulos = venta.Lineas
             .Select(l => new ArticuloParaEleventa(l.VarianteId is { } v && productoDe.TryGetValue(v, out var id) ? id : null,
                 l.Descripcion, l.CantidadBase.EnUnidades, l.ImporteCentavos / 100m, l.TieneMayoreo, l.AhorroMayoreoCentavos / 100m, Rebajado(l) / 100m,
-                Codigo: l.EsImpresiones && l.VarianteId is not null ? l.EsCopias ? codigoCopias : codigoImpresiones : null, NombrePropio: l.EsImpresiones && l.Descripcion.Contains('#')))
+                Codigo: Codigo(l, codigoImpresiones, codigoCopias), NombrePropio: l.EsImpresiones && l.Descripcion.Contains('#')))
             .ToList();
         if (articulos.Count == 0)
             return new(null, "No tiene artículos.");
@@ -192,10 +195,22 @@ public static class VentasParaEleventa
     /// de una promoción y, si el precio se cambió a la baja, lo que bajó contra el del catálogo.
     /// </summary>
     private static long Rebajado(VentaLinea l) =>
-        l.DescuentoCentavos + l.AhorroPromocionCentavos
+        l.ServicioDeImpresiones is not null
+            // La de un servicio registrado vale lo que se cobró: lo que quedó abajo de su lista (2026-12-02).
+            ? Math.Max(0, l.Cantidad.Importe(l.PrecioCentavos) - l.ImporteCentavos)
+            : l.DescuentoCentavos + l.AhorroPromocionCentavos
         + (l.PrecioOriginalCentavos is { } original && original > l.PrecioCentavos
             ? Math.Max(0, l.Cantidad.Importe(original) - l.Cantidad.Importe(l.PrecioCentavos))
             : 0);
+
+    /// <summary>
+    /// El código con que se busca en eleventa el producto de la línea si aquí no se sabe cuál es: el de impresiones (IMP) o copias (COP) en la
+    /// línea que se cobró como él, y el del producto del servicio (RECIBO) en la de un servicio registrado (2026-12-02).
+    /// </summary>
+    private static string? Codigo(VentaLinea l, string? codigoImpresiones, string? codigoCopias) =>
+        l.ServicioDeImpresiones is { } clave ? PapeleriaPos.Impresiones.ServiciosConSuProducto.Codigo(clave)
+        : l.EsImpresiones && l.VarianteId is not null ? l.EsCopias ? codigoCopias : codigoImpresiones
+        : null;
 
     private static string Forma(FormaPago forma) => forma switch
     {

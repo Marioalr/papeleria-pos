@@ -15,7 +15,7 @@ public static class ArmadoSolicitud
     /// vuelva igual. Al cobrar no va: no descuenta nada.
     /// </param>
     public static List<LineaSolicitada> Lineas(Venta venta, bool conDescuentoEnPausa = false) =>
-        venta.Lineas.Where(l => !l.EsImpresiones).Select(l => Linea(l, conDescuentoEnPausa)).ToList();
+        venta.Lineas.Where(l => !l.EsDeImpresiones).Select(l => Linea(l, conDescuentoEnPausa)).ToList();
 
     /// <summary>
     /// Para cobrar (entrega 5): cada línea con la versión del catálogo de la que salió el precio que vio el cajero en ella
@@ -26,7 +26,7 @@ public static class ArmadoSolicitud
     /// </summary>
     public static (List<LineaSolicitada> Lineas, long? Version) ParaCobrar(Venta venta, Func<VentaLinea, long?> versionDe, long? deLaCopia)
     {
-        var lineas = venta.Lineas.Where(l => !l.EsImpresiones)
+        var lineas = venta.Lineas.Where(l => !l.EsDeImpresiones)
             .Select(l => Linea(l) with { VersionCatalogo = l.VarianteId is null ? null : versionDe(l) })
             .ToList();
         var conocidas = lineas.Select(l => l.VersionCatalogo).OfType<long>().ToList();

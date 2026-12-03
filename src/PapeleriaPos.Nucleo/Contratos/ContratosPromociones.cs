@@ -79,7 +79,7 @@ public static class PromocionesDelCobro
         var deLaCaja = lineas.Where(l => l.VarianteId is not null && l.PrecioCentavos is null)
             .GroupBy(l => l.VarianteId!.Value)
             .ToDictionary(g => g.Key, g => Resumen(g.Select(l => l.PromocionId), g.Sum(l => l.AhorroPromocionCentavos ?? 0)));
-        var aqui = venta.Lineas.Where(l => l.VarianteId is not null && !l.EsImpresiones && !l.PrecioCambiado)
+        var aqui = venta.Lineas.Where(l => l.VarianteId is not null && !l.EsDeImpresiones && !l.PrecioCambiado)
             .GroupBy(l => l.VarianteId!.Value)
             .ToDictionary(g => g.Key, g => Resumen(g.Select(l => l.PromocionId), g.Sum(l => l.AhorroPromocionCentavos)));
         return aqui.Where(x => !deLaCaja.TryGetValue(x.Key, out var suya) || suya != x.Value).Select(x => x.Key)

@@ -4,8 +4,9 @@ namespace PapeleriaPos.Impresiones;
 
 /// <summary>
 /// Una o varias impresiones marcadas como un servicio (2026-11-28; docs/propuestas/servicios-en-las-impresiones.md): una CURP, un recibo de CFE,
-/// «otro servicio» (una cita, una actualización, una transcripción). <b>Solo para medir:</b> el dueño pidió dejar todo como ahora, así que se
-/// cobra en la línea «Impresiones» del ticket, los cortes dicen «impresiones» y a eleventa va como IMP. Lo que se cobró queda en las impresiones
+/// «otro servicio» (una cita, una actualización, una transcripción). Los <b>registrados</b> (CURP, RECIBO, ACTA: los que tienen producto) se
+/// cobran con su producto, en su propia línea del ticket, como en eleventa (el dueño, 2026-12-02; <see cref="ServiciosConSuProducto"/>); los
+/// demás (o si su producto no está), en la línea «Impresiones», como siempre, y a eleventa como IMP. Lo que se cobró queda en las impresiones
 /// (repartido entre ellas) y aquí, con lo que costaba imprimirlas, para ver en unos meses cuántos servicios se hicieron, cuánto se cobraron y
 /// cómo eran sus documentos.
 /// </summary>

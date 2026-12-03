@@ -5007,6 +5007,9 @@ namespace PapeleriaPos.Datos.Migraciones
                     b.Property<long>("CostoCentavos")
                         .HasColumnType("INTEGER");
 
+                    b.Property<long>("CostoDeLasHojasCentavos")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("Descripcion")
                         .IsRequired()
                         .HasColumnType("TEXT");
@@ -5056,6 +5059,10 @@ namespace PapeleriaPos.Datos.Migraciones
                         .HasColumnType("TEXT");
 
                     b.Property<Guid?>("PromocionId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ServicioDeImpresiones")
+                        .HasMaxLength(40)
                         .HasColumnType("TEXT");
 
                     b.Property<string>("Unidad")

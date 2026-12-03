@@ -31,6 +31,17 @@ public sealed class ImpresionesEnLaVenta(DbContext db, IPosParaImpresiones pos)
         return trabajos;
     }
 
+    /// <summary>
+    /// Las impresiones por cobrar de esos servicios que no vienen en el ticket (revisión del PR #310): un servicio con su producto se cobra
+    /// completo; a medias se venderían dos RECIBO por uno.
+    /// </summary>
+    public Task<List<TrabajoImpresion>> DeSusServiciosQueFaltanAsync(IReadOnlyCollection<Guid> servicios, IReadOnlyCollection<Guid> enElTicket,
+        CancellationToken ct = default) =>
+        servicios.Count == 0
+            ? Task.FromResult(new List<TrabajoImpresion>())
+            : Trabajos.Where(t => t.ServicioId != null && servicios.Contains(t.ServicioId.Value) && t.Cobro == EstadoCobroImpresion.PorCobrar
+                && !enElTicket.Contains(t.Id)).ToListAsync(ct);
+
     private static string YaNoTexto(IReadOnlyList<TrabajoImpresion> yaNo) => yaNo.Count == 1
         ? $"«{yaNo[0].Documento}» ya no está por cobrar: quítala del ticket."
         : $"{yaNo.Count} impresiones ya no están por cobrar: quítalas del ticket.";
@@ -113,12 +124,32 @@ public sealed class ImpresionesEnLaVenta(DbContext db, IPosParaImpresiones pos)
     /// Lo de una de las dos líneas (2026-10-29): <paramref name="impresiones"/>, los trabajos impresos; <paramref name="copias"/>, las
     /// copias del panel (las del módulo y las de Control Print). Así, devolver la línea de copias no vuelve a ofrecer las impresiones.
     /// </summary>
-    public async Task LiberarAsync(Guid ventaId, bool impresiones, bool copias, CancellationToken ct = default)
+    public Task<List<TrabajoImpresion>> LiberarAsync(Guid ventaId, bool impresiones, bool copias, CancellationToken ct = default) =>
+        LiberarAsync(ventaId, impresiones, copias, [], [], ct);
+
+    /// <summary>
+    /// Como la de arriba, con los servicios registrados que van en su propia línea (2026-12-02): <paramref name="servicios"/>, las claves de los
+    /// servicios cuyos trabajos se liberan; <paramref name="conSuLinea"/>, las que en esa venta no iban en «Impresiones» (devolver «Impresiones»
+    /// no las libera). Regresa los trabajos del módulo que se liberaron (su papel regresa al inventario).
+    /// </summary>
+    public async Task<List<TrabajoImpresion>> LiberarAsync(Guid ventaId, bool impresiones, bool copias, IReadOnlyCollection<string> servicios,
+        IReadOnlyCollection<string> conSuLinea, CancellationToken ct = default)
     {
-        foreach (var trabajo in await Trabajos.Where(t => t.VentaId == ventaId).ToListAsync(ct))
+        var trabajos = await Trabajos.Where(t => t.VentaId == ventaId).ToListAsync(ct);
+        var ids = trabajos.Select(t => t.ServicioId).OfType<Guid>().Distinct().ToList();
+        var claves = ids.Count == 0 ? [] : await db.Set<ServicioDeImpresion>().AsNoTracking().Where(s => ids.Contains(s.Id))
+            .ToDictionaryAsync(s => s.Id, s => s.Clave, ct);
+        var liberados = new List<TrabajoImpresion>();
+        foreach (var trabajo in trabajos)
         {
-            if (trabajo.Tipo == TipoTrabajoImpresion.Copia ? copias : impresiones)
-                trabajo.Liberar();
+            var clave = trabajo.Tipo != TipoTrabajoImpresion.Copia && trabajo.ServicioId is { } id ? claves.GetValueOrDefault(id) : null;
+            var libera = trabajo.Tipo == TipoTrabajoImpresion.Copia ? copias
+                : clave is not null && conSuLinea.Contains(clave) ? servicios.Contains(clave)
+                : impresiones;
+            if (!libera)
+                continue;
+            trabajo.Liberar();
+            liberados.Add(trabajo);
         }
         var ahora = pos.Reloj.GetUtcNow().UtcDateTime;
         foreach (var cobrado in await CobradosDeControlPrint.Where(c => c.VentaId == ventaId && c.LiberadoUtc == null).ToListAsync(ct))
@@ -126,6 +157,7 @@ public sealed class ImpresionesEnLaVenta(DbContext db, IPosParaImpresiones pos)
             if (cobrado.EsCopia ? copias : impresiones)
                 cobrado.LiberadoUtc = ahora;
         }
+        return liberados;
     }
 
     // ── Control Print (solo se lee: 2026-10-25) ──────────────────────────────

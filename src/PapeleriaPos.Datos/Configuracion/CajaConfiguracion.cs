@@ -161,6 +161,9 @@ internal sealed class VentaLineaConfiguracion : IEntityTypeConfiguration<VentaLi
         b.HasIndex(l => l.PromocionId);
         b.Ignore(l => l.TienePromocion);
         b.Ignore(l => l.DescuentoDeCliente);
+        // La clave del servicio registrado de la línea (2026-12-02), como la de ServiciosDeImpresion.
+        b.Property(l => l.ServicioDeImpresiones).HasMaxLength(40);
+        b.Ignore(l => l.EsDeImpresiones);
     }
 }
 

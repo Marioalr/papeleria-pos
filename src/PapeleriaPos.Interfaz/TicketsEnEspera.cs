@@ -1,6 +1,7 @@
 using PapeleriaPos.Impresiones;
 using PapeleriaPos.Impresiones.Contratos;
 using PapeleriaPos.Nucleo;
+using PapeleriaPos.Nucleo.Catalogo;
 using PapeleriaPos.Nucleo.Contratos;
 using PapeleriaPos.Nucleo.Ventas;
 
@@ -35,7 +36,7 @@ public static class TicketsEnEspera
         ClienteRegistradoDto? cliente, CreditoClienteDto? cuenta, bool fiadoSinConfirmar, IReadOnlyList<TrabajoControlPrintDto>? controlPrint = null,
         string? mandadoPor = null, string? nombre = null) =>
         new(venta.Id, venta.CreadaUtc, ArmadoSolicitud.Lineas(venta, conDescuentoEnPausa: true),
-            venta.Lineas.Where(l => !l.EsImpresiones).Select(l => l.VarianteId).OfType<Guid>().Distinct().Select(productos.GetValueOrDefault)
+            venta.Lineas.Where(l => !l.EsDeImpresiones).Select(l => l.VarianteId).OfType<Guid>().Distinct().Select(productos.GetValueOrDefault)
                 .OfType<ProductoVentaDto>().ToList(),
             [.. impresiones], cliente, cuenta, venta.MayoreoDeCliente, venta.AutorizacionDescuentoId, venta.AutorizacionBajoCostoId, fiadoSinConfirmar,
             venta.Nota, controlPrint is { Count: > 0 } ? [.. controlPrint] : null, mandadoPor, NombreRecortado(nombre));
@@ -74,9 +75,10 @@ public static class TicketsEnEspera
     /// <summary>
     /// Vuelve a armar la venta sobre <paramref name="venta"/> (vacía, con la caja, el turno y el cajero de ahora), con los
     /// mismos pasos que la caja y los precios de cuando se agregó cada producto. Lo que ya no se puede armar se deja fuera
-    /// y se cuenta.
+    /// y se cuenta. Los servicios registrados van en su línea con el producto de <paramref name="productoDeUnServicio"/> (2026-12-02): el de la
+    /// copia del catálogo de ahora; si ya no está, en «Impresiones».
     /// </summary>
-    public static int Rearmar(TicketGuardado t, Venta venta)
+    public static int Rearmar(TicketGuardado t, Venta venta, Func<string, ProductoDelServicio?>? productoDeUnServicio = null)
     {
         venta.Id = t.VentaId;
         venta.CreadaUtc = t.CreadaUtc;
@@ -112,7 +114,7 @@ public static class TicketsEnEspera
                 perdidas++;
             }
         }
-        ImpresionesDelTicket.Fijar(venta, t.Impresiones, t.ImpresionesControlPrint ?? []);
+        ImpresionesDelTicket.Fijar(venta, t.Impresiones, t.ImpresionesControlPrint ?? [], productoDeUnServicio);
         venta.AutorizacionDescuentoId = t.AutorizacionDescuentoId;
         venta.AutorizacionBajoCostoId = t.AutorizacionBajoCostoId;
         venta.PonerNota(NotaDelTicket.Recortada(t.Nota));
@@ -130,8 +132,20 @@ public static class ImpresionesDelTicket
     /// Las dos líneas de impresiones del ticket (2026-10-29): las impresiones y, aparte, las copias del panel de la impresora (las
     /// registradas en F2 y las de Control Print de ese tipo), como las arma el servicio al cobrar. Regresa la primera que quedó.
     /// </summary>
-    public static VentaLinea? Fijar(Venta venta, IReadOnlyCollection<ImpresionPorCobrarDto> delModulo, IReadOnlyCollection<TrabajoControlPrintDto> deControlPrint)
+    /// <param name="productoDeUnServicio">
+    /// El producto de un servicio registrado (RECIBO) por su código, de la copia del catálogo (2026-12-02): sus impresiones van en su propia línea,
+    /// como las pondrá el servicio al cobrar (<see cref="ServiciosConSuProducto"/>). Si no está aquí, se ven en «Impresiones»: el servicio decide
+    /// al cobrar, con el mismo total. Sin él, todo en «Impresiones».
+    /// </param>
+    public static VentaLinea? Fijar(Venta venta, IReadOnlyCollection<ImpresionPorCobrarDto> delModulo, IReadOnlyCollection<TrabajoControlPrintDto> deControlPrint,
+        Func<string, ProductoDelServicio?>? productoDeUnServicio = null)
     {
+        var reparto = ServiciosConSuProducto.Repartir(
+            delModulo.Select(i => new TrabajoParaRepartir(i.Id, i.Tipo == TipoTrabajoImpresion.Copia, i.PrecioCentavos, 0, i.Servicio?.Id, i.Servicio?.Clave)),
+            productoDeUnServicio ?? (_ => null));
+        var enImpresiones = reparto.EnImpresiones.ToHashSet();
+        delModulo = [.. delModulo.Where(i => enImpresiones.Contains(i.Id))];
+        var servicios = venta.FijarServiciosDeImpresiones(reparto.Servicios);
         VentaLinea? primera = null;
         foreach (var copias in new[] { false, true })
         {
@@ -140,7 +154,23 @@ public static class ImpresionesDelTicket
                 LineaDeImpresiones.Descripcion(controlPrint.Select(t => t.Id), modulo.Select(i => i.Pc), copias), copias: copias);
             primera ??= linea;
         }
-        return primera;
+        return primera ?? servicios.FirstOrDefault();
+    }
+
+    /// <summary>
+    /// El producto de un servicio registrado como lo da la copia del catálogo (2026-12-02): con su nombre, su precio de lista de una pieza en la
+    /// sucursal y si lleva inventario; vacío si no está o no tiene precio.
+    /// </summary>
+    public static ProductoDelServicio? ProductoDelServicio(ProductoVentaDto? producto, Guid sucursalId)
+    {
+        if (producto is null)
+            return null;
+        var presentacion = producto.PresentacionModelo();
+        return CalculoPrecio.Calcular(producto.PreciosModelo(), sucursalId, presentacion, Cantidad.Piezas(1)) is { } precio
+            ? new ProductoDelServicio(producto.Descripcion,
+                new ImpresionesComoProducto(producto.VarianteId, presentacion.Id, producto.Unidad, precio.PrecioPorPresentacion(presentacion), producto.Impuesto),
+                producto.LlevaInventario)
+            : null;
     }
 
     /// <summary>Lo de una de las dos líneas: las copias del panel o lo demás.</summary>
@@ -148,10 +178,15 @@ public static class ImpresionesDelTicket
         IEnumerable<ImpresionPorCobrarDto> delModulo, IEnumerable<TrabajoControlPrintDto> deControlPrint, bool copias) =>
         (delModulo.Where(i => (i.Tipo == TipoTrabajoImpresion.Copia) == copias).ToList(), deControlPrint.Where(t => t.CopiasEnImpresora == copias).ToList());
 
-    /// <summary>Lo que dice el renglón: con los números de Control Print, la línea; si no, «Impresiones (3)» o «Copias (2)», como siempre.</summary>
-    public static string Renglon(VentaLinea linea, IReadOnlyCollection<ImpresionPorCobrarDto> delModulo, IReadOnlyCollection<TrabajoControlPrintDto> deControlPrint)
+    /// <summary>
+    /// Lo que dice el renglón: con los números de Control Print, la línea; si no, «Impresiones (3)» o «Copias (2)», como siempre. Sin las de los
+    /// servicios de <paramref name="conSuLinea"/>, que van en la suya (2026-12-02).
+    /// </summary>
+    public static string Renglon(VentaLinea linea, IReadOnlyCollection<ImpresionPorCobrarDto> delModulo, IReadOnlyCollection<TrabajoControlPrintDto> deControlPrint,
+        IReadOnlyCollection<string>? conSuLinea = null)
     {
-        var (modulo, controlPrint) = DeLaLinea(delModulo, deControlPrint, linea.EsCopias);
+        var (modulo, controlPrint) = DeLaLinea(delModulo.Where(i => i.Servicio?.Clave is not { } clave || conSuLinea?.Contains(clave) != true
+            || i.Tipo == TipoTrabajoImpresion.Copia), deControlPrint, linea.EsCopias);
         return linea.Descripcion is LineaDeImpresiones.Nombre or LineaDeImpresiones.NombreCopias
             ? $"{linea.Descripcion} ({modulo.Count + controlPrint.Count})"
             : linea.Descripcion;

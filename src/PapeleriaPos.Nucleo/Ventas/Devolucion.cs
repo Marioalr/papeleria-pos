@@ -82,15 +82,28 @@ public sealed record ResumenReembolsos(
     public static ResumenReembolsos De(Venta venta, IEnumerable<Devolucion> anteriores)
     {
         var lista = anteriores.Where(d => d.VentaId == venta.Id).ToList();
-        var impresiones = venta.Lineas.Where(l => l.EsImpresiones).Select(l => l.Id).ToHashSet();
+        // La línea de un servicio registrado (2026-12-02) va exacta, como «Impresiones»: el efectivo no la redondeó.
+        var impresiones = venta.Lineas.Where(l => l.EsDeImpresiones).Select(l => l.Id).ToHashSet();
         var fiado = venta.CreditoCentavos;
         // Lo fiado cubre primero las impresiones, como todo lo que no es efectivo (Venta.Efectivo).
         long ImpresionesEnDinero(Devolucion d) =>
             Math.Max(0, d.Lineas.Where(l => impresiones.Contains(l.VentaLineaId)).Sum(l => l.ImporteCentavos) - d.AlCreditoCentavos);
         return new ResumenReembolsos(venta.TotalCobradoCentavos - fiado, lista.Sum(d => Math.Max(0, d.TotalCentavos - d.AlCreditoCentavos)),
             lista.Sum(ImpresionesEnDinero), lista.Sum(d => d.ReembolsoEfectivoCentavos),
-            Math.Max(0, venta.Lineas.Where(l => l.EsImpresiones).Sum(l => l.ImporteCentavos) - fiado));
+            Math.Max(0, venta.Lineas.Where(l => l.EsDeImpresiones).Sum(l => l.ImporteCentavos) - fiado));
     }
+}
+
+/// <summary>
+/// Los trabajos que vuelven a estar por cobrar con una devolución (<see cref="CalculoDevolucion.ImpresionesQueLibera"/>).
+/// </summary>
+/// <param name="Impresiones">Los impresos de la línea «Impresiones» (sin los de <paramref name="ConSuLinea"/>).</param>
+/// <param name="Copias">Las copias del panel.</param>
+/// <param name="Servicios">Las claves de los servicios registrados cuya línea se devolvió (o todas, al cancelar): sus trabajos.</param>
+/// <param name="ConSuLinea">Las claves de los servicios que en esa venta van en su propia línea: no son de «Impresiones».</param>
+public sealed record ImpresionesLiberadas(bool Impresiones, bool Copias, IReadOnlyList<string> Servicios, IReadOnlyList<string> ConSuLinea)
+{
+    public bool Alguna => Impresiones || Copias || Servicios.Count > 0;
 }
 
 public static class CalculoDevolucion
@@ -100,26 +113,42 @@ public static class CalculoDevolucion
     /// línea de impresiones queda devuelta completa. Una parte de ella (solo puede llegar de eleventa, la vuelta) no las libera: el
     /// cliente se quedó con las impresiones y se le regresó una parte (2026-10-25, decidido, por revisar).
     /// </summary>
-    public static bool LiberaImpresiones(Venta venta, Devolucion devolucion) => ImpresionesQueLibera(venta, devolucion) is (true, _) or (_, true);
+    public static bool LiberaImpresiones(Venta venta, Devolucion devolucion) => ImpresionesQueLibera(venta, devolucion).Alguna;
 
     /// <summary>
     /// Cuáles se liberan (2026-10-29): las impresiones y las copias del panel van en líneas aparte, y devolver una completa solo
     /// libera lo suyo. Cancelar el ticket libera las dos. Con una sola línea de impresiones (las ventas de antes, cuando las copias
     /// iban en la misma, o un ticket con solo una de las dos), devolverla libera todo lo que se cobró con ella, sea de lo que sea.
+    /// <para>
+    /// Los servicios registrados van en su propia línea (2026-12-02): devolverla completa libera solo los trabajos de su servicio, y devolver
+    /// «Impresiones» no los toca (<see cref="ImpresionesLiberadas.ConSuLinea"/>). Cancelar libera todo.
+    /// </para>
     /// </summary>
-    public static (bool Impresiones, bool Copias) ImpresionesQueLibera(Venta venta, Devolucion devolucion)
+    public static ImpresionesLiberadas ImpresionesQueLibera(Venta venta, Devolucion devolucion)
     {
+        var conSuLinea = venta.Lineas.Select(l => l.ServicioDeImpresiones).OfType<string>().Distinct().ToList();
         if (devolucion.EsCancelacion)
-            return (true, true);
+            return new(true, true, conSuLinea, conSuLinea);
         var completas = devolucion.Lineas
             .Select(d => (Devuelta: d, Linea: venta.Lineas.SingleOrDefault(l => l.Id == d.VentaLineaId)))
-            .Where(x => x.Linea is { EsImpresiones: true } linea && linea.CantidadDevuelta + x.Devuelta.Cantidad >= linea.Cantidad)
+            .Where(x => x.Linea is { EsDeImpresiones: true } linea && linea.CantidadDevuelta + x.Devuelta.Cantidad >= linea.Cantidad)
             .Select(x => x.Linea!)
             .ToList();
-        if (completas.Count > 0 && venta.Lineas.Count(l => l.EsImpresiones) == 1)
-            return (true, true);
-        return (completas.Any(l => !l.EsCopias), completas.Any(l => l.EsCopias));
+        var servicios = completas.Select(l => l.ServicioDeImpresiones).OfType<string>().Distinct().ToList();
+        var deImpresiones = completas.Where(l => l.EsImpresiones).ToList();
+        if (deImpresiones.Count > 0 && venta.Lineas.Count(l => l.EsImpresiones) == 1)
+            return new(true, true, servicios, conSuLinea);
+        return new(deImpresiones.Any(l => !l.EsCopias), deImpresiones.Any(l => l.EsCopias), servicios, conSuLinea);
     }
+
+    /// <summary>
+    /// De lo que cuesta lo devuelto de una línea, lo que regresa al inventario de su producto: en la de un servicio registrado (2026-12-02), sin lo
+    /// que costaba imprimir sus hojas (<see cref="VentaLinea.CostoDeLasHojasCentavos"/>; el papel regresa aparte, con sus trabajos).
+    /// </summary>
+    public static long CostoParaElInventario(VentaLinea linea, DevolucionLinea devuelta) =>
+        linea.CostoDeLasHojasCentavos <= 0 || !linea.Cantidad.EsPositiva
+            ? devuelta.CostoCentavos
+            : devuelta.CostoCentavos - Redondeo.Dividir((Int128)linea.CostoDeLasHojasCentavos * devuelta.Cantidad.Milesimas, linea.Cantidad.Milesimas);
 
     /// <summary>
     /// Arma la devolución de una venta: revisa plazo y cantidades, y calcula importe y costo de cada línea en
@@ -158,7 +187,7 @@ public static class CalculoDevolucion
                 throw new InvalidOperationException($"De «{linea.Descripcion}» solo quedan {linea.CantidadPorDevolver} por devolver.");
             // Una impresión se devuelve completa (2026-10-25, decidido, por revisar): sus trabajos vuelven a estar por cobrar (los de
             // Control Print, a salir en F2). Una parte no diría cuál: si el cliente se queda con alguno, se vuelve a cobrar desde F2.
-            if (linea.EsImpresiones && cantidad != linea.CantidadPorDevolver)
+            if (linea.EsDeImpresiones && cantidad != linea.CantidadPorDevolver)
                 throw new InvalidOperationException($"«{linea.Descripcion}» se devuelve completa: sus impresiones vuelven a estar por cobrar. "
                     + "Si el cliente se queda con alguna, cóbrala otra vez desde F2.");
             devolucion.Lineas.Add(new DevolucionLinea
@@ -172,7 +201,7 @@ public static class CalculoDevolucion
             });
         }
         devolucion.TotalCentavos = devolucion.Lineas.Sum(l => l.ImporteCentavos);
-        var impresiones = devolucion.Lineas.Where(d => venta.Lineas.Single(l => l.Id == d.VentaLineaId).EsImpresiones).Sum(d => d.ImporteCentavos);
+        var impresiones = devolucion.Lineas.Where(d => venta.Lineas.Single(l => l.Id == d.VentaLineaId).EsDeImpresiones).Sum(d => d.ImporteCentavos);
         var completa = venta.Lineas.All(l => l.CantidadDevuelta + devolucion.Lineas.Where(d => d.VentaLineaId == l.Id)
             .Aggregate(Cantidad.Cero, (suma, d) => suma + d.Cantidad) >= l.Cantidad);
         // De una venta fiada, lo devuelto baja primero lo que se fió (lo que queda de ello); solo el resto es dinero.
@@ -196,8 +225,8 @@ public static class CalculoDevolucion
     private static long AlCredito(Venta venta, List<Devolucion> previas, long impresiones, long mercancia, bool completa, out long alCreditoMercancia)
     {
         var fiado = venta.CreditoCentavos;
-        var lineasImpresiones = venta.Lineas.Where(l => l.EsImpresiones).Select(l => l.Id).ToHashSet();
-        var reservaImpresiones = Math.Min(fiado, venta.Lineas.Where(l => l.EsImpresiones).Sum(l => l.ImporteCentavos));
+        var lineasImpresiones = venta.Lineas.Where(l => l.EsDeImpresiones).Select(l => l.Id).ToHashSet();
+        var reservaImpresiones = Math.Min(fiado, venta.Lineas.Where(l => l.EsDeImpresiones).Sum(l => l.ImporteCentavos));
         long usadoImpresiones = 0, usadoMercancia = 0;
         foreach (var d in previas)
         {

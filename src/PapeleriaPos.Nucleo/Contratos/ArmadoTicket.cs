@@ -19,7 +19,7 @@ public static class ArmadoTicket
         var lineas = v.Lineas.Select(l =>
         {
             var descripcion = l.PresentacionId is { } pid && presentacion(pid) is { EsBase: false } p ? $"{l.Descripcion} ({p.Nombre})" : l.Descripcion;
-            return new LineaTicketDto(CantidadTexto(l, esBase: descripcion == l.Descripcion), descripcion, l.PrecioCentavos, l.ImporteCentavos,
+            return new LineaTicketDto(CantidadTexto(l, esBase: descripcion == l.Descripcion), descripcion, l.PrecioEnElTicketCentavos, l.ImporteCentavos,
                 // El porcentaje del descuento, también del que se dio en pesos (dueño, 2026-11-22): «Descuento 8.3 %  -$5.00».
                 l.DescuentoCentavos, l.DescuentoCentavos > 0 ? PorcentajeDelDescuento.DeLinea(l) : null,
                 l.AhorroMayoreoCentavos, l.MayoreoDesde is not { } desde ? null

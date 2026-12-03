@@ -118,14 +118,23 @@ public sealed record SolicitudVolverAlPrecio(
 /// ya es su parte de lo cobrado; <paramref name="PrecioImpresionCentavos"/>, lo que costaba imprimirla.
 /// </summary>
 /// <param name="Impresiones">Cuántas lleva el servicio (con varias, lo cobrado se reparte).</param>
+/// <param name="SinSuProducto">
+/// Un servicio registrado (CURP, RECIBO, ACTA) cuyo producto ya no está para cobrarlo (2026-12-02): se cobrará en «Impresiones», y la tarjeta lo dice.
+/// </param>
 public sealed record ServicioDeImpresionDto(Guid Id, string Clave, string Nombre, string? Nota, long CobradoCentavos, long PrecioImpresionCentavos,
-    int Impresiones);
+    int Impresiones, bool SinSuProducto = false);
 
 /// <summary>Marcar impresiones como un servicio (2026-11-28): cuál (<see cref="ServiciosReconocidos"/> u «otro»), una nota y lo que se cobró en total.</summary>
 public sealed record SolicitudServicioImpresion(Guid UsuarioId, IReadOnlyList<Guid> Impresiones, string Clave, string? Nota, long CobradoCentavos);
 
 /// <summary>Un servicio para elegir en F2, con el precio de su producto si lo tiene (CURP, RECIBO, ACTA); «otro», sin precio.</summary>
-public sealed record OpcionServicioDto(string Clave, string Nombre, long? PrecioCentavos);
+/// <param name="Codigo">El código de su producto (2026-12-02), si es un servicio registrado: con él se cobra en su propia línea.</param>
+/// <param name="SinSuProducto">Tiene código pero su producto no está para cobrarlo: se cobrará en «Impresiones» (F2 lo dice).</param>
+public sealed record OpcionServicioDto(string Clave, string Nombre, long? PrecioCentavos, string? Codigo = null, bool SinSuProducto = false)
+{
+    /// <summary>Lo que dice el cuadro del servicio si su producto no está.</summary>
+    public string? Aviso => SinSuProducto ? $"{Codigo} no está en el catálogo: se cobrará en Impresiones." : null;
+}
 
 /// <summary>
 /// Una impresión que se cotizó (2026-11-08): qué se cobra, lo cotizado o lo que calculó la impresión. Cualquier cajero, como «cobrar lo que

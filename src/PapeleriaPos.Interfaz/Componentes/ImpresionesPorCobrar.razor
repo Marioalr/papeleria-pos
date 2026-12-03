@@ -44,12 +44,25 @@ else if (_noVendida is { } marcada)
 }
 else if (_servicio is { } paraServicio)
 {
-    @* Marcar como servicio (2026-11-28; docs/propuestas/servicios-en-las-impresiones.md): solo para medir. Se sigue cobrando en «Impresiones»,
-       con lo que se cobró. Todo con el teclado: Enter en «¿Cuánto se cobró?» guarda, Esc regresa a las tarjetas. *@
+    @* Marcar como servicio (2026-11-28; docs/propuestas/servicios-en-las-impresiones.md), con lo que se cobró. Los registrados (CURP, RECIBO,
+       ACTA) se cobran con su producto, en su propia línea (el dueño, 2026-12-02); los demás, en «Impresiones». Todo con el teclado: Enter en
+       «¿Cuánto se cobró?» guarda, Esc regresa a las tarjetas. *@
     var primera = paraServicio.Impresiones[0];
+    var elegido = _opcionesServicio.FirstOrDefault(o => o.Clave == _servicioClave);
     <p id="imp-servicio-titulo">Marcar como <strong>servicio</strong>: «@primera.Documento»@(paraServicio.Impresiones.Count > 1 ? $" y {paraServicio.Impresiones.Count - 1} más" : "")
         (imprimirlas: @Formato.Dinero(paraServicio.PrecioImpresion)).</p>
-    <p class="nota">Se cobra en «Impresiones», como siempre: solo se anota qué servicio fue y cuánto se cobró, para saberlo después.</p>
+    @if (elegido?.Aviso is { } aviso)
+    {
+        <p id="imp-servicio-sin-producto" class="nota aviso">@aviso</p>
+    }
+    else if (elegido?.Codigo is { } codigo)
+    {
+        <p class="nota">Se cobra como @codigo, en su propia línea, por lo que se cobró.</p>
+    }
+    else
+    {
+        <p class="nota">Se cobra en «Impresiones», como siempre: solo se anota qué servicio fue y cuánto se cobró, para saberlo después.</p>
+    }
     <div class="dos-columnas">
         <label>Qué servicio
             <select id="imp-servicio-tipo" data-esc data-solo-flechas value="@_servicioClave" @onchange="CambiarServicio" @onkeydown="AlTeclearServicioAsync">
@@ -1220,9 +1233,41 @@ else
             if (!_elegidosControlPrint.Remove(cp.Id))
                 _elegidosControlPrint.Add(cp.Id);
         }
+        else if (ServicioQueSeCobraCompleto(t.DelModulo!) is { } servicio)
+        {
+            // Un servicio con su producto se cobra completo (revisión del PR #310): elegir o quitar una de sus impresiones elige o quita todas.
+            var elegir = !_elegidos.Contains(t.DelModulo!.Id);
+            foreach (var id in DelServicio(servicio))
+                if (elegir)
+                    _elegidos.Add(id);
+                else
+                    _elegidos.Remove(id);
+        }
         else if (!_elegidos.Remove(t.DelModulo!.Id))
             _elegidos.Add(t.DelModulo.Id);
         _eligioConEspacio = true;
+    }
+
+    /// <summary>
+    /// El servicio registrado de esa impresión si va en su propia línea, con su producto (CURP, RECIBO, ACTA): ese se cobra completo, todas sus
+    /// impresiones en el mismo ticket (revisión del PR #310: a medias se vendían dos RECIBO por uno). Sin su producto va en «Impresiones», como
+    /// cualquiera.
+    /// </summary>
+    private static ServicioDeImpresionDto? ServicioQueSeCobraCompleto(ImpresionPorCobrarDto i) =>
+        i.Servicio is { SinSuProducto: false } s && ServiciosConSuProducto.Codigo(s.Clave) is not null ? s : null;
+
+    /// <summary>Las impresiones por cobrar de ese servicio que están en F2.</summary>
+    private IEnumerable<Guid> DelServicio(ServicioDeImpresionDto servicio) =>
+        (_trabajos ?? []).Where(i => i.Servicio?.Id == servicio.Id).Select(i => i.Id);
+
+    /// <summary>Las elegidas con las demás impresiones de sus servicios con producto, para que ninguno vaya a medias al ticket.</summary>
+    private HashSet<Guid> ConSusServiciosCompletos()
+    {
+        var todas = new HashSet<Guid>(_elegidos);
+        foreach (var servicio in (_trabajos ?? []).Where(i => _elegidos.Contains(i.Id)).Select(ServicioQueSeCobraCompleto).OfType<ServicioDeImpresionDto>()
+                     .DistinctBy(s => s.Id).ToList())
+            todas.UnionWith(DelServicio(servicio));
+        return todas;
     }
 
     /// <summary>
@@ -1250,11 +1295,15 @@ else
             await AgregarSinConfirmarAsync();
     }
 
-    private Task AgregarSinConfirmarAsync() => AlAgregar.InvokeAsync(new Elegidas(
-        _trabajos!.Where(t => _elegidos.Contains(t.Id)).ToList(),
-        _cola is { Configurado: true, Contesta: not true }
-            ? _elegidosControlPrint.Select(id => _vistasControlPrint.GetValueOrDefault(id)).OfType<TrabajoControlPrintDto>().ToList()
-            : (_cola?.Trabajos ?? []).Where(t => _elegidosControlPrint.Contains(t.Id)).ToList()));
+    private Task AgregarSinConfirmarAsync()
+    {
+        var delModulo = ConSusServiciosCompletos();
+        return AlAgregar.InvokeAsync(new Elegidas(
+            _trabajos!.Where(t => delModulo.Contains(t.Id)).ToList(),
+            _cola is { Configurado: true, Contesta: not true }
+                ? _elegidosControlPrint.Select(id => _vistasControlPrint.GetValueOrDefault(id)).OfType<TrabajoControlPrintDto>().ToList()
+                : (_cola?.Trabajos ?? []).Where(t => _elegidosControlPrint.Contains(t.Id)).ToList()));
+    }
 
     // ── Con el teclado (revisión de #155) ───────────────────────────────────
 
@@ -1546,12 +1595,19 @@ else
     private void EscribirNotaDelServicio(ChangeEventArgs e) => _servicioNota = e.Value?.ToString() ?? "";
 
     private static string ChipDelServicio(ServicioDeImpresionDto s) =>
-        s.Impresiones > 1 ? $"{s.Nombre} · {Formato.Dinero(s.CobradoCentavos)}" : s.Nombre;
+        (s.Impresiones > 1 ? $"{s.Nombre} · {Formato.Dinero(s.CobradoCentavos)}" : s.Nombre)
+        // Marcado con su producto, que ya no está (2026-12-02): «RECIBO · se cobrará en Impresiones».
+        + (s.SinSuProducto ? $" · {ServiciosConSuProducto.Codigo(s.Clave)} se cobrará en Impresiones"
+            // Con su producto y en varias impresiones, se cobra completo (revisión del PR #310): se eligen juntas.
+            : s.Impresiones > 1 && ServiciosConSuProducto.Codigo(s.Clave) is not null ? $" · las {s.Impresiones} juntas" : "");
 
     private static string TituloDelServicio(ServicioDeImpresionDto s) =>
         $"Marcada como servicio{(s.Nota is { } n ? $" ({n})" : "")}: se cobró {Formato.Dinero(s.CobradoCentavos)}"
         + (s.Impresiones > 1 ? $" entre {s.Impresiones} impresiones" : "")
-        + $"; imprimirla: {Formato.Dinero(s.PrecioImpresionCentavos)}. Va en «Impresiones», como siempre.";
+        + $"; imprimirla: {Formato.Dinero(s.PrecioImpresionCentavos)}. "
+        + (ServiciosConSuProducto.Codigo(s.Clave) is { } codigo
+            ? s.SinSuProducto ? $"{codigo} no está en el catálogo: se cobrará en Impresiones." : $"Va como {codigo}, en su propia línea{(s.Impresiones > 1 ? $", completo: sus {s.Impresiones} impresiones se eligen y se cobran juntas" : "")}."
+            : "Va en «Impresiones», como siempre.");
 
     private async Task AlTeclearServicioAsync(KeyboardEventArgs e)
     {

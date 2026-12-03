@@ -16,11 +16,17 @@ public static class ApiServiciosDeImpresion
     public static void MapearApiServiciosDeImpresion(this IEndpointRouteBuilder app)
     {
         var api = app.MapGroup("/api").ConErrores().SoloSuCaja();
-        api.MapGet("/sucursales/{sucursalId:guid}/impresiones/servicios", async (Guid sucursalId, PosDbContext db, CatalogoEnMemoria catalogo) =>
+        api.MapGet("/sucursales/{sucursalId:guid}/impresiones/servicios", async (Guid sucursalId, PosDbContext db, CatalogoEnMemoria catalogo,
+            OpcionesEleventa eleventa) =>
         {
             var opciones = new List<OpcionServicioDto>();
             foreach (var s in ServiciosReconocidos.Todos)
-                opciones.Add(new(s.Clave, s.Nombre, s.CodigoProducto is { } codigo ? await PrecioAsync(db, catalogo, sucursalId, codigo) : null));
+            {
+                // Con su producto, se cobra en su propia línea (2026-12-02); si no está (o en el piloto no está ligado a eleventa), en «Impresiones».
+                var conProducto = s.CodigoProducto is { } codigo && await ProductosDeLosServicios.ProductoAsync(db, catalogo, eleventa, sucursalId, codigo) is not null;
+                opciones.Add(new(s.Clave, s.Nombre, s.CodigoProducto is { } c ? await PrecioAsync(db, catalogo, sucursalId, c) : null, s.CodigoProducto,
+                    s.CodigoProducto is not null && !conProducto));
+            }
             opciones.Add(new(ServiciosReconocidos.Otro.Clave, ServiciosReconocidos.Otro.Nombre, null));
             return opciones;
         });

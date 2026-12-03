@@ -4,8 +4,9 @@ using PapeleriaPos.Impresiones.Contratos;
 namespace PapeleriaPos.Impresiones.Datos;
 
 /// <summary>
-/// Marcar impresiones como servicio y quitarlo (2026-11-28; docs/propuestas/servicios-en-las-impresiones.md). Solo para medir: se siguen cobrando
-/// en la línea «Impresiones», con lo que se cobró por el servicio repartido entre ellas (<see cref="ServicioDeImpresion.Repartir"/>). Nada se
+/// Marcar impresiones como servicio y quitarlo (2026-11-28; docs/propuestas/servicios-en-las-impresiones.md): cada impresión lleva su parte de lo
+/// que se cobró por el servicio (<see cref="ServicioDeImpresion.Repartir"/>). Las de un servicio registrado (CURP, RECIBO, ACTA) se cobran con su
+/// producto, en su propia línea (el dueño, 2026-12-02; <see cref="ServiciosConSuProducto"/>); las demás, en la línea «Impresiones». Nada se
 /// marca solo: F2 sugiere y el cajero decide. Cualquier cajero (como «no vendida»), sin autorización.
 /// </summary>
 public sealed class RegistroServiciosDeImpresion(DbContext db, IPosParaImpresiones pos)

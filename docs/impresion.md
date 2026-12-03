@@ -731,6 +731,10 @@ Print ([analizarlos](#analizarlos)).
   **Hecho el 2026-11-28, para medir:** F2 sugiere el servicio por el nombre («¿CURP?») y con S se marca cualquier impresión como
   servicio, con lo que se cobró. Se sigue cobrando en «Impresiones» (el dueño: todo como ahora); el Excel de Impresiones por período
   trae los servicios y lo reconocido, también del historial de Control Print. [Propuesta](propuestas/servicios-en-las-impresiones.md).
+  **Corregido el 2026-12-02:** los servicios registrados (CURP, RECIBO, ACTA) van en su propia línea, con su producto (a eleventa, RECIBO 1),
+  por lo que se cobró y con el costo de sus hojas más el de su producto; si el producto no está (o en el piloto no está ligado a eleventa),
+  en «Impresiones», y F2 lo dice. Se devuelve completa y regresa por cobrar solo sus trabajos. El reporte de impresiones por período no la
+  cuenta dos veces: suma el costo de los trabajos; las ventas y el corte, el de la línea (en el departamento de su producto).
 - **Pedidos:** lo impreso desde un pedido lleva su folio («P-0123 · …»), se liga solo y no guarda miniatura.
 - **El precio de cada impresora:** la L5590 gasta menos tinta; el mismo documento sale al precio que dan sus costos y sus márgenes
   ([decisión 2](#decisiones-para-el-dueño-control-print), del dueño).

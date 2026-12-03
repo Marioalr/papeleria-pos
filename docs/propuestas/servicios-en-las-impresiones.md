@@ -5,7 +5,15 @@
 > preguntando cuánto se cobró. Antes de eso hay que decidir **cómo se manejan los servicios**: un producto «Servicio» causa roces (el
 > cliente pregunta qué es), uno por servicio no alcanza para los variados, y un contador de tiempo es conflictivo.
 >
-> **Decidido por el dueño (2026-11-28):** «vamos a dejar todo exactamente como ahora»: el ticket dice «Impresiones», los cortes
+> **Corregido por el dueño (2026-12-02):** «fue un malentendido, pedí que los servicios registrados siguieran dándose de baja igual que
+> ahora […] pero el resto de servicios que se daban con imp se mantiene igual». Los **servicios registrados** (CURP, recibo, acta: los
+> que tienen producto) van en **su propia línea, con su producto**, como se cobraban antes en eleventa; lo demás sigue en «Impresiones».
+> Ver [Los servicios registrados, con su producto](#los-servicios-registrados-con-su-producto-2026-12-02). Lo de abajo (todo en
+> «Impresiones») queda para los que no tienen producto.
+>
+> **Decidido por el dueño (2026-11-28), aclarado el 2026-12-02:** «vamos a dejar todo exactamente como ahora». El 2026-12-02 aclaró
+> que «como ahora» incluía que los servicios registrados (CURP, recibo, acta) se siguieran cobrando con su producto; lo que sigue vale para
+> los demás: el ticket dice «Impresiones», los cortes
 > reportan impresiones y el inventario (y eleventa) mueve impresiones. Lo que se agrega es **marcar una impresión como servicio** (lo de
 > esta propuesta), solo para medir. En unos meses se analizan los datos: cuántos servicios ajenos a los trámites del Estado se hicieron,
 > cuánto se cobraron y cómo eran sus documentos; y, junto, el concentrado de lo que ya tenía Control Print, ahora cargado en el POS. Con
@@ -111,8 +119,76 @@ minutos sin que nadie oprima nada (de la primera hoja a la última, y la duraci�
 - **Ninguna se marca sola**, ni siquiera con la sugerencia.
 - La CURP del panel de los trámites (`/curp`) sigue igual: ya se cobra con su producto y su copia incluida no sale en F2.
 
+## Los servicios registrados, con su producto (2026-12-02)
+
+El dueño marcó un recibo como servicio junto con unas impresiones y esperaba ver en eleventa «solo el recibo y los .6 de imp»: un
+renglón RECIBO y otro IMP. Así queda:
+
+**Qué es un servicio registrado.** Uno reconocido cuyo `ServicioReconocido.CodigoProducto` (CURP, RECIBO, ACTA) es un producto activo
+del catálogo de la sucursal; en el piloto (`Eleventa:Escribir`), además ligado a su producto de eleventa (el mapeo de la importación, o
+el que le dio el alta del POS). La constancia del SAT, la vigencia, la cita y «Otro servicio» no tienen producto: siguen en
+«Impresiones»/IMP, como cada impresión sin servicio. Ninguna regla nueva por producto: solo el código que ya trae cada reconocido.
+
+1. **Dónde se arma.** En los mismos lugares que la línea de impresiones, con la misma función de reparto:
+   - `ApiCaja.FijarImpresionesAsync` (el cobro de la caja, el del celular —cotizar y cobrar— y el ticket que el celular manda a una
+     caja): las impresiones con un servicio registrado salen de la suma de «Impresiones» y van a una línea por producto.
+   - `ImpresionesDelTicket.Fijar` (`TicketsEnEspera.cs`, lo que se ve en el ticket al elegir en F2 y al regresar un ticket en espera):
+     lo mismo, con el producto de la foto del catálogo. El servicio decide al cobrar; el total no cambia nunca (los trabajos ya llevan
+     su parte de lo cobrado), solo cómo se reparte en líneas.
+   - Los trabajos del servicio se cobran y se ligan a la venta como hoy (`VentaId`), y el papel sale igual.
+2. **Precio.** La línea vale lo que se cobró: cantidad = cuántos servicios de ese producto (dos CURP, 2), precio = el de lista del
+   producto, importe = la suma de lo cobrado. El mayoreo, las promociones, los precios por cantidad y el descuento del cliente no le
+   aplican. Con más que la lista, va al precio usado (importe entre cantidad); con menos, sin pedir el permiso de dar descuento ni
+   contar en el reporte de descuentos del cajero (el cobro se decidió al marcar, como hoy). El puente ya escribe los dos casos y
+   ninguno queda por revisar (una prueba con Firebird lo confirma, con el corte de eleventa cuadrado).
+3. **Inventario y costo.** Como cualquier venta de su producto: si lleva inventario aquí (o en eleventa), se descuenta como siempre; si
+   no, nada. El papel sale aparte, por los trabajos, y es otro producto: no hay doble descuento. El costo de la línea es el de su
+   producto (el del kardex, como en su venta normal; cero si no tiene) **más** lo que costaba imprimir sus hojas. El reporte de
+   impresiones por período suma el costo de los trabajos, no el de las líneas; el corte y los reportes de ventas suman las líneas. Cada
+   uno lo cuenta una vez.
+4. **Sin el producto** (no está, está apagado, o en el piloto no está ligado a eleventa): el servicio va en «Impresiones»/IMP, como hoy,
+   sin detener la venta. F2 lo dice en el cuadro del servicio («RECIBO no está en el catálogo: se cobrará en Impresiones») y en la
+   tarjeta ya marcada (el producto pudo apagarse después). Se decide al cobrar, con el catálogo de ese momento: un ticket en espera
+   cuyo producto se apagó se cobra en «Impresiones».
+5. **Lo demás:**
+   - **Devolución:** la línea del servicio se devuelve completa (como «Impresiones»), regresa por cobrar solo sus trabajos y, aquí y
+     en eleventa, se devuelve como su producto (su inventario regresa si lo lleva);
+     devolver «Impresiones» regresa solo los que iban ahí. **Cancelar** regresa todos.
+   - **Ticket en espera, quitar el servicio antes de cobrar, Supr en la línea:** se vuelve a armar desde los trabajos; Supr en la
+     línea del servicio quita del ticket sus trabajos.
+   - **«No vendida»:** sin cambio (con servicio, primero se quita).
+   - **Corte y reportes:** la línea cuenta como venta de su producto (en su departamento), como en eleventa; el total de impresiones
+     del corte ya no la incluye, así que no se cuenta dos veces. El reporte de impresiones por período y su Excel siguen con los
+     trabajos y los servicios marcados, sin cambio.
+6. **Teclado:** nada nuevo que oprimir; la línea, como la de «Impresiones», no cambia de cantidad ni de precio en el ticket (se elige
+   con F2) y Ctrl+E en ella abre F2.
+7. **Pruebas:** recibo e impresiones sueltas → dos líneas aquí y dos renglones en eleventa (RECIBO 1 con el nombre de eleventa, IMP con
+   su cantidad); «Otro servicio» → todo en IMP; sin el producto → IMP; dos CURP → cantidad 2 sin mayoreo; cobrado de menos y de más;
+   devolver cada línea; un ticket en espera con el producto apagado.
+
+**Revisión del PR #310 (2026-12-02):**
+
+- **Se cobra completo.** Un servicio con su producto marcado en varias impresiones (un recibo por los dos lados) va entero en un
+  ticket: en F2, elegir o quitar una de sus impresiones elige o quita todas, y su chip lo dice («· las 2 juntas»). El servicio no
+  cobra ni cotiza un ticket que traiga solo parte de ellas (una caja vieja, el celular): «Recibo de CFE se cobra completo: falta
+  «…» en el ticket. Elígelo en F2 con las demás.» A medias se vendían dos RECIBO por uno. Sin su producto, va en «Impresiones» como
+  cualquiera y no se pide completo.
+- **En el ticket, lo que se cobró por pieza.** La línea guarda su precio de lista (eleventa lo necesita para el descuento), pero la
+  pantalla, el ticket impreso, el de la devolución y el celular enseñan lo cobrado entre las piezas: «1 Recibo de luz $20.00 $20.00».
+- **El papel de una devolución parcial** (la línea del servicio, o «Impresiones» con servicios en su línea) regresa al producto en que
+  quedó el papel, también si se juntó con otro; si el papel de la Configuración cambió desde la venta, regresa la parte de esas
+  impresiones por sus hojas.
+- **Al actualizar:** con la caja ya nueva y el servicio todavía sin actualizar, F2 dice «Se cobra en «Impresiones»» aunque la caja
+  enseñe la línea aparte; el cobro lo hace el servicio, con su versión. Se corrige solo al actualizar el servicio (el instalador
+  actualiza los dos juntos).
+
+**Decidido sin el dueño, por revisar:** en el piloto, «ligado a eleventa» se pide para no mandar un artículo común; el redondeo del
+efectivo no toca la línea del servicio (como «Impresiones»).
+
 ## Lo que se decidió
 
+- **El dueño (2026-12-02):** aclaró que «todo como ahora» incluía que los servicios registrados (con producto) se siguieran cobrando
+  con su producto, en su propia línea; los demás, en «Impresiones».
 - **El dueño (2026-11-28):** todo como ahora (ticket, corte, inventario y eleventa en «Impresiones»); marcar como servicio para medir;
   el concentrado con lo de Control Print; el temporizador, descartado por ahora.
 - **El dueño (2026-11-29), sobre lo que se cobra al marcarlo:** «se queda como está, para no cambiar cómo se trabaja hasta ahora, pero

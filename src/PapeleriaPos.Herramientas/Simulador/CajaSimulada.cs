@@ -597,7 +597,7 @@ public sealed class CajaSimulada
     {
         var cambiados = precios.Productos.Select(p => p.VarianteId).ToHashSet();
         Cliente.PromocionesAlDia(precios);
-        foreach (var linea in ticket.Venta.Lineas.Where(l => l.VarianteId is { } v && !l.EsImpresiones && !cambiados.Contains(v)))
+        foreach (var linea in ticket.Venta.Lineas.Where(l => l.VarianteId is { } v && !l.EsDeImpresiones && !cambiados.Contains(v)))
         {
             if (ticket.VersionDe(linea) is not { } version || version < precios.VersionCatalogo)
                 ticket.Versiones[linea] = precios.VersionCatalogo;
@@ -610,7 +610,7 @@ public sealed class CajaSimulada
         foreach (var producto in precios.Productos)
         {
             Cliente.PreciosAlDia(producto);
-            var lineas = ticket.Venta.Lineas.Where(l => l.VarianteId == producto.VarianteId && !l.EsImpresiones).ToList();
+            var lineas = ticket.Venta.Lineas.Where(l => l.VarianteId == producto.VarianteId && !l.EsDeImpresiones).ToList();
             foreach (var linea in lineas)
                 ticket.Versiones.TryAdd(linea, ticket.VersionDe(linea));
             ticket.Productos[producto.VarianteId] = producto;
