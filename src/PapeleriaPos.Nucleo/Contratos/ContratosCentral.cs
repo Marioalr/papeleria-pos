@@ -26,5 +26,18 @@ public sealed record EstadoDelCentralDto(
 /// <param name="Pin">El PIN de quien entró, otra vez, como al restaurar un respaldo. Sin él no se enlaza.</param>
 public sealed record SolicitudEnlaceDelCentral(Guid UsuarioId, string Direccion, string Codigo, string Pin = "");
 
+/// <summary>Los códigos de lo que no deja enlazar: la tarjeta lleva el foco a lo que hay que corregir.</summary>
+public static class RechazosDelEnlace
+{
+    /// <summary>No es la ventana de la caja principal en la PC del servicio (otra caja, el celular, el navegador u otra PC).</summary>
+    public const string SoloLaPrincipal = "solo-la-principal";
+
+    /// <summary>El PIN no es el de quien enlaza (o ya fueron demasiados intentos).</summary>
+    public const string Pin = "pin-del-enlace";
+
+    /// <summary>La dirección no es la IP de NetBird del central.</summary>
+    public const string Direccion = "direccion-del-central";
+}
+
 /// <summary>Desenlazar o reintentar, con «Configuración de la tienda».</summary>
 public sealed record SolicitudDelCentral(Guid UsuarioId);

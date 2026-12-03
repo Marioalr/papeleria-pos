@@ -155,11 +155,15 @@ public sealed class EnlaceConElCentral(string archivo, ILogger<EnlaceConElCentra
     /// </summary>
     public const string ClaveActivo = "Central:Activo";
 
+    /// <summary>Si el central está encendido en esta tienda (<see cref="ClaveActivo"/>; apagado si no se pone).</summary>
+    public static bool Activo(IConfiguration configuracion) => configuracion.GetValue(ClaveActivo, false);
+
     /// <summary>
     /// Si la bandeja va encendida (docs/propuestas/central-subida-y-cuadre.md, «La bandeja se enciende con el enlace»): nunca en el modo
     /// de prueba; <c>Central:Bandeja</c> en <c>false</c> la apaga aunque esté enlazada y en <c>true</c> la enciende sin enlace (el
-    /// simulador, las pruebas); sin ponerlo, sigue al enlace.
+    /// simulador, las pruebas); sin ponerlo, sigue al enlace, y solo con el central encendido en esta PC (<see cref="ClaveActivo"/>): un
+    /// enlace que quedó de cuando estaba encendido no cuenta.
     /// </summary>
     public static bool BandejaEncendida(IConfiguration configuracion, bool enlazada, bool modoPrueba) =>
-        !modoPrueba && (configuracion.GetValue<bool?>("Central:Bandeja") ?? enlazada);
+        !modoPrueba && (configuracion.GetValue<bool?>("Central:Bandeja") ?? (enlazada && Activo(configuracion)));
 }
