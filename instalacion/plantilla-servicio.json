@@ -53,14 +53,18 @@
   //
   // Los respaldos de la base van en C:\ProgramData\PapeleriaPos\respaldos, en el mismo disco que ella: si el disco se daña, se
   // pierden los dos. "SegundaCarpeta" pone otra copia fuera de ese disco: justo después de cada respaldo (el del día, el del corte Z,
-  // «Respaldar ahora») se le copia, se lee de vuelta para ver que quedó igual y, si no se puede, la franja de las cajas lo dice hasta que
-  // salga (se reintenta cada hora).
+  // «Respaldar ahora») se le copia y, si no se puede, la franja de las cajas lo dice hasta que salga (se reintenta cada hora). La copia
+  // se lee de vuelta y se compara: eso atrapa un archivo que otro programa cambió o cortó, o un error que Windows sí dijo, pero en una
+  // USB o un disco de la PC lo leído puede venir de la memoria de Windows, así que no prueba que el aparato guardó bien cada parte.
   // - Tiene que ser una ruta completa a una carpeta que ya exista: el servicio nunca la crea. Si es una USB y no está conectada, avisa;
   //   así, si la USB de un cliente toma su letra, no le copia la base. No sirve la raíz de un disco ("E:\"), ni la carpeta de la base.
   // - Cada caja principal escribe en su subcarpeta (el nombre de su sucursal y el principio de su Id): dos tiendas pueden usar la
   //   misma carpeta sin borrarse sus respaldos. La primera vez queda anotada en respaldos-subcarpeta.txt, junto a la base, y ya no
   //   cambia. Si cambia (sin sucursal todavía va con el nombre de la PC; o se borró ese archivo), la subcarpeta vieja se queda como
   //   está y ya no se limpia: se borra a mano.
+  // - Ese archivo amarra a la subcarpeta cualquier base que se ponga en esta PC: si la PC pasa a ser la caja principal de otra
+  //   sucursal, bórralo junto con el cambio de base. En una mudanza a otra PC no viaja: la nueva lo vuelve a sacar de la base (el
+  //   mismo, salvo que se haya cambiado el nombre de la sucursal; entonces la subcarpeta vieja se borra a mano).
   // - Una carpeta con el mismo nombre en otra USB también cuenta: el servicio no tiene cómo saber cuál es la buena.
   // - Si la PC se apaga segundos después del corte Z, la copia de ese respaldo se corta; sale sola al volver a prenderla.
   // - El dueño eligió la nube (Google Drive): sirve una carpeta que Drive suba. Cómo dejar Drive, y cifrar antes de que un respaldo salga

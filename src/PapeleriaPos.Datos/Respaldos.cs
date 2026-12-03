@@ -21,8 +21,8 @@ public static class Respaldos
     /// la limpieza se llevaría los buenos. Corre sobre la copia: no detiene la venta. Si no pasa, <see cref="CopiaDanadaException"/>.
     /// </remarks>
     /// <param name="antesDePonerla">
-    /// Justo antes de darle el nombre bueno, con ese nombre (revisión del #329): quien lo esté leyendo (la copia a la segunda carpeta) lo
-    /// suelta. En Windows, un archivo abierto no se deja reemplazar, y dos respaldos del mismo minuto llevan el mismo nombre.
+    /// Justo antes de darle el nombre bueno, con ese nombre (revisión del #329): a quien lo esté leyendo (la copia a la segunda carpeta) se
+    /// le avisa que ya no sirve. No se le espera (tercera vuelta): el de antes se aparta aunque esté abierto (<see cref="Poner"/>).
     /// </param>
     public static string Hacer(string cadenaConexion, string carpeta, DateTime fechaLocal, string? etiqueta = null, Action<string>? antesDePonerla = null)
     {
@@ -50,7 +50,7 @@ public static class Respaldos
                 throw new CopiaDanadaException($"La copia no pasó la revisión: {revision[0]}");
             // Se escribe aparte y se renombra: una copia a medias nunca queda con el nombre bueno.
             antesDePonerla?.Invoke(destino);
-            Renombrar(temporal, destino);
+            Poner(temporal, destino);
             return destino;
         }
         finally
@@ -76,6 +76,51 @@ public static class Respaldos
                 Thread.Sleep(TimeSpan.FromSeconds(1));
             }
         }
+    }
+
+    /// <summary>
+    /// La copia nueva con su nombre, aunque ya haya una con ese nombre (dos respaldos del mismo minuto) y otro la tenga abierta (revisión
+    /// del #329, tercera vuelta). En Windows, un archivo abierto no se deja reemplazar: la copia a la segunda carpeta lo lee y su último
+    /// vaciado al disco no se puede cortar (una carpeta de red, una USB con caché, un aparato colgado). Esperarla hacía fallar el respaldo de
+    /// aquí. Como la copia lo abre dejando que lo borren, el de antes se aparta con otro nombre aunque siga abierto, la nueva toma el nombre y
+    /// el apartado se borra (en Windows desaparece cuando la copia lo suelta). Si quien lo tiene no deja apartarlo (un antivirus), se
+    /// reemplaza como siempre, con sus intentos. Si la nueva no se puede poner, el de antes regresa a su nombre.
+    /// </summary>
+    private static void Poner(string temporal, string destino)
+    {
+        string? apartado = null;
+        if (File.Exists(destino))
+        {
+            // Con la terminación de los temporales: si se queda (un apagón), lo borra la limpieza de los días siguientes.
+            var aparte = $"{destino}{Temporal}-apartado-{Guid.NewGuid():N}";
+            try
+            {
+                File.Move(destino, aparte);
+                apartado = aparte;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // Se reemplaza con los intentos de siempre.
+            }
+        }
+        try
+        {
+            Renombrar(temporal, destino);
+        }
+        catch when (apartado is not null)
+        {
+            try
+            {
+                File.Move(apartado, destino);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // Se queda apartado: lo ve la limpieza, no la lista.
+            }
+            throw;
+        }
+        if (apartado is not null)
+            BorrarTemporal(apartado);
     }
 
     /// <summary>Lo que lleva el archivo mientras se escribe: <c>pos-….db.tmp</c>, con su -wal y su -shm si los hace SQLite.</summary>
@@ -228,27 +273,6 @@ public static class Respaldos
                 return false;
             }
         }
-    }
-
-    /// <summary>
-    /// Si el tope es lo que deja menos días que <paramref name="dias"/> (revisión del #329): la fecha de la copia más vieja que queda. Nada si
-    /// caben todos los días, si todavía no hay tantos días de copias, o si no hay ninguna. Sale de lo que hay en la carpeta, así que también
-    /// vale después de reiniciar.
-    /// </summary>
-    public static DateOnly? CabenDesde(string carpeta, DateOnly hoy, int dias, long tope)
-    {
-        if (!Directory.Exists(carpeta))
-            return null;
-        var copias = Directory.EnumerateFiles(carpeta, Prefijo + "*.db").Select(ruta => new FileInfo(ruta)).Where(a => FechaDe(a.Name) is not null).ToList();
-        if (copias.Count == 0)
-            return null;
-        var desde = copias.Min(a => FechaDe(a.Name)!.Value);
-        // Con todos los días, la más vieja es de hace dias - 1.
-        if (desde <= hoy.AddDays(-dias + 1))
-            return null;
-        // Si otra copia como la más reciente ya no cabe, es el tope el que corta la historia (y no que falten días de copias).
-        var siguiente = copias.MaxBy(a => a.LastWriteTimeUtc)!.Length;
-        return copias.Sum(a => a.Length) + siguiente > tope ? desde : null;
     }
 
     /// <summary>

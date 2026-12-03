@@ -192,23 +192,6 @@ public sealed class RespaldosTests : IDisposable
     }
 
     /// <summary>
-    /// Revisión del #329 (4): desde cuándo hay, solo si es el tope el que corta la historia (no si todavía no hay tantos días de copias, ni si
-    /// caben todos).
-    /// </summary>
-    [Fact]
-    public void Desde_cuando_hay_solo_si_el_tope_corta_la_historia()
-    {
-        foreach (var dia in Enumerable.Range(25, 5))
-            Copia($"pos-2026-10-{dia}.db", 1000);
-        var hoy = new DateOnly(2026, 10, 29);
-
-        Assert.Equal(new DateOnly(2026, 10, 25), Respaldos.CabenDesde(_carpeta, hoy, 30, tope: 5000));
-        Assert.Null(Respaldos.CabenDesde(_carpeta, hoy, 30, tope: 6000));
-        Assert.Null(Respaldos.CabenDesde(_carpeta, hoy, dias: 5, tope: 5000));
-        Assert.Null(Respaldos.CabenDesde(Path.Combine(_carpeta, "no-esta"), hoy, 30, tope: 5000));
-    }
-
-    /// <summary>
     /// Revisión del #329 (12): varios respaldos seguidos con el reloj atrasado (todos con nombre de hace más de los días de historia): cada
     /// limpieza se queda con los más recientes, y nunca sin ninguno.
     /// </summary>

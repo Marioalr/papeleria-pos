@@ -125,9 +125,14 @@ public sealed record OpcionesRespaldos(string? SegundaCarpeta, long Tope, long T
         return new(segunda, tope, topeSegunda, problemas.Count == 0 ? null : string.Join(" ", problemas), problemaSegunda);
     }
 
-    /// <summary>Un tope como se escribe en servicio.json: «5 GB», «2.5 GB» (no «5120.0 MB»).</summary>
+    /// <summary>
+    /// Un tope como se escribe en servicio.json: «5 GB», «2.5 GB» (no «5120.0 MB»). Uno tan chico que saldría «0 GB», en MB o KB (revisión
+    /// del #329, tercera vuelta).
+    /// </summary>
     public static string EnGb(long bytes) =>
-        $"{(bytes / (double)(1L << 30)).ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)} GB";
+        bytes < (1L << 30) / 200
+            ? RespaldoDto.TamanoDe(bytes)
+            : $"{(bytes / (double)(1L << 30)).ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)} GB";
 
     /// <summary>Unos GB escritos con punto (5, 2.5): mayores que 0. Si no, el de fábrica, y se anota el problema.</summary>
     private static long Gb(string? texto, string clave, long porOmision, List<string> problemas)
@@ -267,29 +272,52 @@ public sealed class ServicioRespaldos(string cadenaConexion, string carpeta, int
 
     /// <summary>
     /// Qué se guarda, para Configuración › Respaldos (revisión del #326): ya no son «los de los últimos 30 días» completos; de una semana
-    /// para atrás, uno por día, y con el tope pueden ser menos días. Si el tope ya está cortando la historia, desde cuándo hay de verdad
-    /// (revisión del #329): sale de lo que hay en la carpeta.
+    /// para atrás, uno por día, y con el tope pueden ser menos días. Desde cuándo hay de verdad, solo cuando el tope se llevó días enteros
+    /// (revisión del #329, tercera vuelta, con <see cref="Respaldos.Limpieza.DiasPorElTope"/>): una historia que todavía no llega a los días,
+    /// un día cerrado o un tope que solo quita las copias de más no son eso. Lo sabe desde la primera limpieza que se lleva un día después de
+    /// arrancar; hasta entonces no lo dice. La segunda carpeta no sale aquí: lo de su tope va al registro.
     /// </summary>
     public string Guardan
     {
         get
         {
             var guardan = $"los de los últimos {dias} días (después de {Respaldos.DiasConTodas}, uno por día), hasta {OpcionesRespaldos.EnGb(Opciones.Tope)}";
-            try
-            {
-                var hoy = DateOnly.FromDateTime(HoraMexico.ALocal(DateTime.UtcNow));
-                if (Respaldos.CabenDesde(carpeta, hoy, dias, Opciones.Tope) is { } desde)
-                    guardan += $"; con ese tope hay desde el {desde:dd/MM} ({DiasDesde(desde, hoy)} días)";
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                log.LogDebug(ex, "No se pudo ver desde cuándo hay respaldos en {Carpeta}.", carpeta);
-            }
+            if (DesdePorElTope is { } desde)
+                guardan += $"; con ese tope hay desde el {desde:dd/MM}{DiasDesde(desde, HoyLocal)}";
             return guardan + (Opciones.SegundaCarpeta is { } segunda ? $" · copia en {segunda}" : "");
         }
     }
 
-    private static int DiasDesde(DateOnly desde, DateOnly hoy) => hoy.DayNumber - desde.DayNumber + 1;
+    /// <summary>
+    /// « (N días)» de esa fecha a hoy, contando los dos, con su singular. Nada si la fecha es de después de hoy (el reloj de la PC atrasado):
+    /// no se dice «-2 días».
+    /// </summary>
+    private static string DiasDesde(DateOnly desde, DateOnly hoy) =>
+        (hoy.DayNumber - desde.DayNumber + 1) switch
+        {
+            < 1 => "",
+            1 => " (1 día)",
+            var n => $" ({n} días)",
+        };
+
+    private DateOnly HoyLocal => DateOnly.FromDateTime(HoraMexico.ALocal(AhoraUtc()));
+
+    /// <summary>
+    /// Desde cuándo hay respaldos aquí porque el tope se llevó días enteros (su número de día; 0 si no). Se pone cuando una limpieza se lleva un
+    /// día; sigue a la copia más vieja mientras la historia no llegue a los días de Respaldos:Dias; se quita si vuelve a haber copias más
+    /// viejas (un respaldo puesto a mano) o si la historia ya está completa. Un entero: la pantalla lo lee desde otro hilo.
+    /// </summary>
+    private volatile int _desdePorElTope;
+
+    private DateOnly? DesdePorElTope => _desdePorElTope == 0 ? null : DateOnly.FromDayNumber(_desdePorElTope);
+
+    private void AnotarElTope(Respaldos.Limpieza limpieza, DateOnly hoy) =>
+        _desdePorElTope = limpieza switch
+        {
+            { DiasPorElTope: > 0, DesdeCuando: { } desde } => desde.DayNumber,
+            { DesdeCuando: { } desde } when DesdePorElTope is { } antes && desde >= antes && hoy.DayNumber - desde.DayNumber + 1 < dias => desde.DayNumber,
+            _ => 0,
+        };
 
     /// <summary>La carpeta de la base; nada si está en memoria (o si la cadena de conexión no se entiende: entonces el respaldo falla y lo dice).</summary>
     public string? CarpetaDeLaBase
@@ -372,8 +400,12 @@ public sealed class ServicioRespaldos(string cadenaConexion, string carpeta, int
     /// <summary>Para las pruebas: la limpieza de la carpeta de aquí, en lugar de <see cref="Respaldos.Podar"/>.</summary>
     internal Func<string, DateOnly, int, int>? Limpiar { get; init; }
 
-    private Respaldos.Limpieza LimpiarCarpeta(DateOnly hoy, string? recienHecha = null) =>
-        Limpiar is { } limpiar ? new(limpiar(carpeta, hoy, dias), 0, null) : Respaldos.Podar(carpeta, hoy, dias, Opciones.Tope, recienHecha);
+    private Respaldos.Limpieza LimpiarCarpeta(DateOnly hoy, string? recienHecha = null)
+    {
+        var limpieza = Limpiar is { } limpiar ? new(limpiar(carpeta, hoy, dias), 0, null) : Respaldos.Podar(carpeta, hoy, dias, Opciones.Tope, recienHecha);
+        AnotarElTope(limpieza, hoy);
+        return limpieza;
+    }
 
     /// <summary>
     /// Si el tope se llevó un día entero, para decirlo (revisión del #326): el tope de fábrica alcanza para unas 45 copias, y con una base
@@ -383,7 +415,7 @@ public sealed class ServicioRespaldos(string cadenaConexion, string carpeta, int
     private string? MenosDias(Respaldos.Limpieza limpieza, DateOnly hoy, long tope, string clave) =>
         limpieza is { DiasPorElTope: > 0, DesdeCuando: { } desde }
             ? $"El tope de {OpcionesRespaldos.EnGb(tope)} se llevó los respaldos de {(limpieza.DiasPorElTope == 1 ? "un día" : $"{limpieza.DiasPorElTope} días")}: quedan desde el "
-                + $"{desde:dd/MM} ({DiasDesde(desde, hoy)} días, de los {dias} de Respaldos:Dias). Para más, sube {clave} en servicio.json."
+                + $"{desde:dd/MM}{DiasDesde(desde, hoy)}, de los {dias} días de Respaldos:Dias. Para más, sube {clave} en servicio.json."
             : null;
 
     /// <summary>
@@ -546,7 +578,9 @@ public sealed class ServicioRespaldos(string cadenaConexion, string carpeta, int
     /// Con el disco lleno la copia falla antes de limpiar: los de hace más días se quedarían ahí, y la copia seguiría fallando cada
     /// hora. Se limpia de todos modos, sin quitar los más recientes por hora de escritura (<see cref="Respaldos.Podar"/>) ni el último que
     /// hizo este servicio (revisión del #329): con el reloj de la PC atrasado y después corregido, ese tiene un nombre viejo y la regla de los
-    /// días se lo llevaría, justo cuando el respaldo nuevo no sale. Lo que importa es el fallo de la copia.
+    /// días se lo llevaría, justo cuando el respaldo nuevo no sale. Lo que importa es el fallo de la copia. Solo cuida el que hizo este
+    /// proceso (revisión del #329, tercera vuelta, aceptado): con el reloj mal ayer, la PC apagada en la noche y los respaldos fallando hoy,
+    /// el de ayer no es «el último de este servicio», y lo cuidan solo las <c>SiempreSeQuedan</c> más recientes por hora de escritura.
     /// </summary>
     private void LimpiarAunqueFallo(DateTime ahora)
     {
@@ -583,9 +617,9 @@ public sealed class ServicioRespaldos(string cadenaConexion, string carpeta, int
     private DateTime _copiandoDesdeUtc;
 
     /// <summary>
-    /// El respaldo de aquí que la copia a la segunda carpeta tiene abierto, y cómo pedirle que lo suelte (<see cref="SoltarLaLecturaDe"/>).
+    /// El respaldo de aquí que la copia a la segunda carpeta tiene abierto, y cómo avisarle que ya no sirve (<see cref="SoltarLaLecturaDe"/>).
     /// </summary>
-    private sealed record Lectura(string Ruta, CancellationTokenSource Soltar, TaskCompletionSource Soltada);
+    private sealed record Lectura(string Ruta, CancellationTokenSource Soltar);
 
     private Lectura? _lectura;
 
@@ -595,11 +629,14 @@ public sealed class ServicioRespaldos(string cadenaConexion, string carpeta, int
     /// <summary>Lo más que espera una copia a la segunda carpeta: una USB que falla o una carpeta de red que se atora no la dejan para siempre.</summary>
     internal TimeSpan LimiteDeLaCopia { get; init; } = TimeSpan.FromMinutes(30);
 
-    /// <summary>Lo más que espera un respaldo nuevo a que la copia a la segunda carpeta suelte el de su mismo nombre.</summary>
-    internal TimeSpan EsperaParaSoltar { get; init; } = TimeSpan.FromSeconds(10);
-
     /// <summary>Para las pruebas: se llama con el respaldo ya abierto y el primer pedazo ya copiado (para detener ahí la copia).</summary>
     internal Func<CancellationToken, Task>? AlLeerParaLaSegunda { get; set; }
+
+    /// <summary>
+    /// Para las pruebas: se llama justo antes del último vaciado de la copia al disco, que no se puede cortar (para atorarla ahí, como una
+    /// carpeta de red o una USB colgada).
+    /// </summary>
+    internal Action? AntesDeVaciar { get; set; }
 
     /// <summary>Para las pruebas: se llama con la copia ya escrita, antes de leerla de vuelta (para cambiarla ahí).</summary>
     internal Action<string>? AntesDeReleer { get; set; }
@@ -706,26 +743,25 @@ public sealed class ServicioRespaldos(string cadenaConexion, string carpeta, int
 
     /// <summary>
     /// Un respaldo nuevo va a tomar el nombre de <paramref name="destino"/> (dos del mismo minuto se llaman igual): si la copia a la segunda
-    /// carpeta lo está leyendo, lo suelta (revisión del #329). En Windows no se deja reemplazar un archivo abierto, y el respaldo nuevo fallaba.
-    /// La copia cortada no es una falla: enseguida se lleva el nuevo.
+    /// carpeta lo está leyendo, se le avisa que se corte, porque enseguida se lleva el nuevo. No se le espera (revisión del #329, tercera
+    /// vuelta): el respaldo de aquí nunca depende de la segunda carpeta. El de antes se aparta aunque la copia lo tenga abierto
+    /// (<c>Respaldos.Poner</c>), y si la copia no alcanza a cortarse (su último vaciado al disco no se puede cortar), termina con el de antes
+    /// y la siguiente vuelta ve que no es el mismo (<see cref="YaLaTiene"/>) y lleva el nuevo.
     /// </summary>
     private void SoltarLaLecturaDe(string destino)
     {
         Lectura? lectura;
         lock (_candadoSegunda)
             lectura = _lectura is { } esta && string.Equals(Path.GetFullPath(esta.Ruta), Path.GetFullPath(destino), StringComparison.OrdinalIgnoreCase) ? esta : null;
-        if (lectura is null)
-            return;
         try
         {
-            lectura.Soltar.Cancel();
+            // Fuera del candado: cortarla puede correr ahí mismo lo que sigue de la copia.
+            lectura?.Soltar.Cancel();
         }
         catch (ObjectDisposedException)
         {
-            // Ya lo había soltado.
+            // Ya había terminado.
         }
-        if (!lectura.Soltada.Task.Wait(EsperaParaSoltar))
-            log.LogWarning("La copia a la segunda carpeta no soltó {Respaldo} a tiempo: se intenta poner el respaldo nuevo de todos modos.", destino);
     }
 
     private async Task CopiarALaSegundaAsync(string origen)
@@ -744,7 +780,7 @@ public sealed class ServicioRespaldos(string cadenaConexion, string carpeta, int
             Directory.CreateDirectory(suya);
             var datos = new FileInfo(origen);
             var destino = Path.Combine(suya, datos.Name);
-            if (!YaLaTiene(datos, destino))
+            if (!await YaLaTieneAsync(datos, destino, alto.Token))
             {
                 // Primero lo vencido: en una USB chica, puede que así ya quepa.
                 PodarSegunda(suya, null);
@@ -768,8 +804,9 @@ public sealed class ServicioRespaldos(string cadenaConexion, string carpeta, int
                     throw new IOException("La copia no quedó igual al respaldo (se leyó de vuelta y no cuadra).");
                 Respaldos.Renombrar(temporal, destino);
                 temporal = null;
-                // Con la hora del respaldo: así se sabe que ya la tiene, y la más reciente de allá es la misma que la de aquí.
+                // Con la hora del respaldo: la más reciente de allá es la misma que la de aquí.
                 File.SetLastWriteTimeUtc(destino, datos.LastWriteTimeUtc);
+                Llevada(datos, destino);
                 log.LogInformation("Copia del respaldo en la segunda carpeta: {Destino} ({Tamano}, en {Tardo}).", destino, EnvioVentasEleventa.Tamano(destino),
                     EnvioVentasEleventa.Milisegundos(System.Diagnostics.Stopwatch.GetElapsedTime(inicio)));
             }
@@ -802,18 +839,53 @@ public sealed class ServicioRespaldos(string cadenaConexion, string carpeta, int
     private static bool MismoDisco(string una, string otra) =>
         string.Equals(Path.GetPathRoot(Path.GetFullPath(una)), Path.GetPathRoot(Path.GetFullPath(otra)), StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>Ya la tiene si es del mismo largo y de la misma hora (la que se le pone al copiarla; dos segundos de holgura, como en una USB).</summary>
-    private static bool YaLaTiene(FileInfo origen, string destino) =>
-        new FileInfo(destino) is { Exists: true } copia && copia.Length == origen.Length
-        && (copia.LastWriteTimeUtc - origen.LastWriteTimeUtc).Duration() <= TimeSpan.FromSeconds(2);
+    /// <summary>
+    /// La última que llevó este servicio: de qué respaldo (su hora exacta) y cómo quedó allá (largo y hora, como los da esa carpeta).
+    /// </summary>
+    private sealed record LaLlevada(string Destino, long Largo, DateTime HoraDelRespaldo, DateTime HoraAlla);
+
+    private LaLlevada? _llevada;
+
+    private void Llevada(FileInfo origen, string destino)
+    {
+        var alla = new FileInfo(destino);
+        _llevada = new(Path.GetFullPath(destino), alla.Length, origen.LastWriteTimeUtc, alla.LastWriteTimeUtc);
+    }
 
     /// <summary>
-    /// La copia, con la huella de lo que se leyó. El respaldo se abre dejando que lo borren (revisión del #329): la limpieza de aquí no
-    /// choca con la copia. Mientras está abierto, un respaldo nuevo con su mismo nombre pide soltarlo (<see cref="SoltarLaLecturaDe"/>).
+    /// Si la segunda carpeta ya tiene este respaldo (revisión del #329, tercera vuelta). Antes bastaba el mismo largo y una hora a menos de 2
+    /// segundos: con una base chica, el segundo de dos respaldos del mismo minuto cumplía las dos cosas y no se llevaba. Ahora:
+    /// <list type="bullet">
+    /// <item>si este servicio la llevó: la hora exacta del respaldo es la misma, y allá nadie la cambió;</item>
+    /// <item>si no (recién arrancado): con la misma hora exacta allá, sí; si allá la hora no es exacta (una USB con FAT32 o una carpeta de la
+    /// nube la redondean), se compara la huella de las dos, una vez por arranque.</item>
+    /// </list>
+    /// </summary>
+    private async Task<bool> YaLaTieneAsync(FileInfo origen, string destino, CancellationToken ct)
+    {
+        var copia = new FileInfo(destino);
+        if (!copia.Exists || copia.Length != origen.Length)
+            return false;
+        if (_llevada is { } llevada && string.Equals(llevada.Destino, Path.GetFullPath(destino), StringComparison.OrdinalIgnoreCase))
+            return llevada.HoraDelRespaldo == origen.LastWriteTimeUtc && llevada.Largo == copia.Length && llevada.HoraAlla == copia.LastWriteTimeUtc;
+        if (copia.LastWriteTimeUtc != origen.LastWriteTimeUtc)
+        {
+            var aqui = await HuellaAsync(origen.FullName, ct, FileShare.Read | FileShare.Delete);
+            var alla = await HuellaAsync(destino, ct);
+            if (!aqui.AsSpan().SequenceEqual(alla))
+                return false;
+        }
+        Llevada(origen, destino);
+        return true;
+    }
+
+    /// <summary>
+    /// La copia, con la huella de lo que se leyó. El respaldo se abre dejando que lo borren o lo cambien de nombre (revisión del #329): ni la
+    /// limpieza de aquí ni un respaldo nuevo con su mismo nombre chocan con la copia, que se corta si ese llega (<see cref="SoltarLaLecturaDe"/>).
     /// </summary>
     private async Task<byte[]> CopiarConLecturaAsync(string origen, string destino, CancellationToken ct)
     {
-        var lectura = new Lectura(origen, CancellationTokenSource.CreateLinkedTokenSource(ct), new(TaskCreationOptions.RunContinuationsAsynchronously));
+        var lectura = new Lectura(origen, CancellationTokenSource.CreateLinkedTokenSource(ct));
         lock (_candadoSegunda)
             _lectura = lectura;
         try
@@ -835,6 +907,7 @@ public sealed class ServicioRespaldos(string cadenaConexion, string carpeta, int
                         await alLeer(soltar);
                     primero = false;
                 }
+                AntesDeVaciar?.Invoke();
                 escribir.Flush(flushToDisk: true);
             }
             return huella.GetHashAndReset();
@@ -846,13 +919,12 @@ public sealed class ServicioRespaldos(string cadenaConexion, string carpeta, int
                 _lectura = null;
                 lectura.Soltar.Dispose();
             }
-            lectura.Soltada.TrySetResult();
         }
     }
 
-    private static async Task<byte[]> HuellaAsync(string archivo, CancellationToken ct)
+    private static async Task<byte[]> HuellaAsync(string archivo, CancellationToken ct, FileShare compartir = FileShare.Read)
     {
-        await using var leer = new FileStream(archivo, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 16, FileOptions.Asynchronous | FileOptions.SequentialScan);
+        await using var leer = new FileStream(archivo, FileMode.Open, FileAccess.Read, compartir, 1 << 16, FileOptions.Asynchronous | FileOptions.SequentialScan);
         return await System.Security.Cryptography.SHA256.HashDataAsync(leer, ct);
     }
 
@@ -889,6 +961,12 @@ public sealed class ServicioRespaldos(string cadenaConexion, string carpeta, int
     public const string ArchivoDeLaSubcarpeta = "respaldos-subcarpeta.txt";
 
     /// <summary>
+    /// Lo más largo que puede ser el nombre de la subcarpeta, el que se escribe y el que se lee (revisión del #329, tercera vuelta: se
+    /// escribían hasta 49 y se leían 40, y con el nombre de una sucursal largo, lo guardado nunca se usaba).
+    /// </summary>
+    internal const int LargoDeLaSubcarpeta = 40;
+
+    /// <summary>
     /// La subcarpeta de esta caja principal en la segunda carpeta (revisión del #326): el dueño eligió la misma nube para las dos tiendas,
     /// y con los mismos nombres de archivo una se llevaba o se saltaba los de la otra. Lleva el nombre de la sucursal y el principio de su
     /// Id (no cambia si se cambia el nombre). La primera vez que se sabe, se guarda en <see cref="ArchivoDeLaSubcarpeta"/>, y de ahí en
@@ -902,8 +980,11 @@ public sealed class ServicioRespaldos(string cadenaConexion, string carpeta, int
         var guardada = CarpetaDeLaBase is { } deLaBase ? Path.Combine(deLaBase, ArchivoDeLaSubcarpeta) : null;
         try
         {
-            if (guardada is not null && File.Exists(guardada) && File.ReadAllText(guardada).Trim() is { Length: > 0 } leida && ParaCarpeta(leida, "") == leida)
+            if (guardada is not null && File.Exists(guardada) && File.ReadAllText(guardada).Trim() is { Length: > 0 } leida
+                && ParaCarpeta(leida, "", LargoDeLaSubcarpeta) == leida)
                 return _subcarpeta = leida;
+            if (guardada is not null && File.Exists(guardada))
+                log.LogWarning("{Archivo} no tiene un nombre de subcarpeta que sirva: se vuelve a sacar de la base.", guardada);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -915,7 +996,7 @@ public sealed class ServicioRespaldos(string cadenaConexion, string carpeta, int
             if (IdentidadDeLaInstalacion.SucursalAsync(db).GetAwaiter().GetResult() is { } id)
             {
                 var nombre = db.Sucursales.AsNoTracking().Where(s => s.Id == id).Select(s => s.Nombre).FirstOrDefault();
-                _subcarpeta = $"{ParaCarpeta(nombre, "sucursal")}-{id.ToString("N")[..8]}";
+                _subcarpeta = $"{ParaCarpeta(nombre, "sucursal", LargoDeLaSubcarpeta - 9)}-{id.ToString("N")[..8]}";
                 if (guardada is not null)
                     GuardarSubcarpeta(guardada, _subcarpeta);
                 return _subcarpeta;
@@ -925,7 +1006,7 @@ public sealed class ServicioRespaldos(string cadenaConexion, string carpeta, int
         {
             log.LogWarning(ex, "No se pudo leer la sucursal para la subcarpeta de la segunda carpeta: va en la del nombre de la PC.");
         }
-        return $"pc-{ParaCarpeta(Environment.MachineName, "caja-principal")}";
+        return $"pc-{ParaCarpeta(Environment.MachineName, "caja-principal", LargoDeLaSubcarpeta - 3)}";
     }
 
     private void GuardarSubcarpeta(string archivo, string subcarpeta)
@@ -941,13 +1022,17 @@ public sealed class ServicioRespaldos(string cadenaConexion, string carpeta, int
         }
     }
 
-    /// <summary>Un nombre que sirve de carpeta en Windows y en la nube: letras, números y guiones.</summary>
-    private static string ParaCarpeta(string? nombre, string siNoHay)
+    /// <summary>
+    /// Un nombre que sirve de carpeta en Windows y en la nube: letras, números y guiones, de a lo más <paramref name="largo"/> letras. Cortado,
+    /// tampoco termina en guion: con el principio del Id quedaría «--», y al leerlo de vuelta no sería el mismo.
+    /// </summary>
+    private static string ParaCarpeta(string? nombre, string siNoHay, int largo)
     {
         var limpio = new string((nombre ?? "").Trim().Select(c => char.IsLetterOrDigit(c) ? c : '-').ToArray()).Trim('-');
         while (limpio.Contains("--", StringComparison.Ordinal))
             limpio = limpio.Replace("--", "-", StringComparison.Ordinal);
-        return limpio.Length == 0 ? siNoHay : limpio[..Math.Min(limpio.Length, 40)];
+        limpio = limpio[..Math.Min(limpio.Length, largo)].TrimEnd('-');
+        return limpio.Length == 0 ? siNoHay : limpio;
     }
 
     private string UltimaEnLaSegunda(string segunda)

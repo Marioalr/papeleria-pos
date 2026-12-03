@@ -563,27 +563,59 @@ public sealed class SegundaCarpetaDeRespaldosTests : IDisposable
     }
 
     /// <summary>
-    /// Revisión del #329 (4): Configuración › Respaldos dice desde cuándo hay cuando el tope ya corta la historia; antes decía «los últimos 30
-    /// días» aunque fueran 22. Sale de la carpeta: también vale recién arrancado.
+    /// Revisión del #329, tercera vuelta (3): la pantalla dice «con ese tope» solo cuando el tope se llevó un día. Con una historia de menos de
+    /// 30 días, con un día sin copia en la orilla vieja y con un tope que solo quita una copia de más, decía «con ese tope hay desde el…»
+    /// aunque no se hubiera perdido ningún día.
     /// </summary>
     [Fact]
-    public void La_pantalla_dice_desde_cuando_hay_cuando_el_tope_corta_la_historia()
+    public void La_pantalla_no_culpa_al_tope_de_una_historia_joven_ni_de_un_dia_sin_copia()
     {
+        CrearBase();
+        var modelo = Respaldos.Hacer(Cadena, Path.Combine(_carpeta, "modelo"), DateTime.Now);
+        var tamano = new FileInfo(modelo).Length;
         var hoy = DateOnly.FromDateTime(HoraMexico.ALocal(DateTime.UtcNow));
+        var ahora = DateTime.UtcNow;
         Directory.CreateDirectory(CarpetaRespaldos);
-        foreach (var atras in new[] { 2, 1, 0 })
-        {
-            var ruta = Path.Combine(CarpetaRespaldos, $"pos-{hoy.AddDays(-atras):yyyy-MM-dd}.db");
-            File.WriteAllBytes(ruta, new byte[1024]);
-            File.SetLastWriteTimeUtc(ruta, DateTime.UtcNow.AddDays(-atras));
-        }
+        // Seis días de historia; hace 5 días no hubo copia (un día cerrado); hace 6, dos.
+        PonerCopia(modelo, $"pos-{hoy.AddDays(-6):yyyy-MM-dd}-z-0800.db", ahora.AddDays(-6).AddHours(-2));
+        PonerCopia(modelo, $"pos-{hoy.AddDays(-6):yyyy-MM-dd}-z-2100.db", ahora.AddDays(-6));
+        foreach (var atras in new[] { 4, 3, 2, 1 })
+            PonerCopia(modelo, $"pos-{hoy.AddDays(-atras):yyyy-MM-dd}.db", ahora.AddDays(-atras));
+        var respaldos = new ServicioRespaldos(Cadena, CarpetaRespaldos, 30, NullLogger<ServicioRespaldos>.Instance) { Opciones = new(null, 6 * tamano, 6 * tamano) };
 
-        var holgado = Servicio(null);
-        var justo = new ServicioRespaldos(Cadena, CarpetaRespaldos, 30, NullLogger<ServicioRespaldos>.Instance) { Opciones = new(null, 3 * 1024, 3 * 1024) };
+        respaldos.Hacer("z-2359");
 
-        Assert.Contains("hasta 5 GB", holgado.Guardan);
-        Assert.DoesNotContain("con ese tope", holgado.Guardan);
-        Assert.Contains($"con ese tope hay desde el {hoy.AddDays(-2):dd/MM} (3 días)", justo.Guardan);
+        // El tope sí quitó una copia (la de más de hace 6 días), pero ningún día.
+        Assert.Equal(6, Directory.GetFiles(CarpetaRespaldos).Length);
+        Assert.DoesNotContain("con ese tope", respaldos.Guardan);
+    }
+
+    private void PonerCopia(string modelo, string nombre, DateTime escrita)
+    {
+        var ruta = Path.Combine(CarpetaRespaldos, nombre);
+        File.Copy(modelo, ruta);
+        File.SetLastWriteTimeUtc(ruta, escrita);
+    }
+
+    /// <summary>
+    /// La historia de la revisión del #329 (5): ayer con tres copias, antier con una y hoy cuatro de «Respaldar ahora». Con un tope de
+    /// <paramref name="caben"/> copias, el siguiente respaldo se lleva (o no) días enteros.
+    /// </summary>
+    private ServicioRespaldos ConLaHistoriaDelTope(int caben, ILogger<ServicioRespaldos> log, Func<DateTime>? reloj = null)
+    {
+        CrearBase();
+        var modelo = Respaldos.Hacer(Cadena, Path.Combine(_carpeta, "modelo"), DateTime.Now);
+        var tamano = new FileInfo(modelo).Length;
+        var hoy = DateOnly.FromDateTime(HoraMexico.ALocal(DateTime.UtcNow));
+        var ahora = DateTime.UtcNow;
+        Directory.CreateDirectory(CarpetaRespaldos);
+        PonerCopia(modelo, $"pos-{hoy.AddDays(-2):yyyy-MM-dd}.db", ahora.AddDays(-2));
+        PonerCopia(modelo, $"pos-{hoy.AddDays(-1):yyyy-MM-dd}-z-0800.db", ahora.AddDays(-1).AddHours(-3));
+        PonerCopia(modelo, $"pos-{hoy.AddDays(-1):yyyy-MM-dd}-z-1200.db", ahora.AddDays(-1).AddHours(-2));
+        PonerCopia(modelo, $"pos-{hoy.AddDays(-1):yyyy-MM-dd}-z-2100.db", ahora.AddDays(-1).AddHours(-1));
+        foreach (var i in Enumerable.Range(1, 4))
+            PonerCopia(modelo, $"pos-{hoy:yyyy-MM-dd}-ahora-000{i}.db", ahora.AddMinutes(-60 + i));
+        return new ServicioRespaldos(Cadena, CarpetaRespaldos, 30, log) { Opciones = new(null, caben * tamano, caben * tamano), AhoraUtc = reloj ?? (() => DateTime.UtcNow) };
     }
 
     /// <summary>
@@ -595,35 +627,53 @@ public sealed class SegundaCarpetaDeRespaldosTests : IDisposable
     [InlineData(5, true)]
     public void El_registro_avisa_del_tope_solo_cuando_se_lleva_un_dia_entero(int caben, bool avisa)
     {
-        CrearBase();
-        var modelo = Respaldos.Hacer(Cadena, Path.Combine(_carpeta, "modelo"), DateTime.Now);
-        var tamano = new FileInfo(modelo).Length;
-        var hoy = DateOnly.FromDateTime(HoraMexico.ALocal(DateTime.UtcNow));
-        var ahora = DateTime.UtcNow;
-        Directory.CreateDirectory(CarpetaRespaldos);
-        void Poner(string nombre, DateTime escrita)
-        {
-            var ruta = Path.Combine(CarpetaRespaldos, nombre);
-            File.Copy(modelo, ruta);
-            File.SetLastWriteTimeUtc(ruta, escrita);
-        }
-        Poner($"pos-{hoy.AddDays(-2):yyyy-MM-dd}.db", ahora.AddDays(-2));
-        Poner($"pos-{hoy.AddDays(-1):yyyy-MM-dd}-z-0800.db", ahora.AddDays(-1).AddHours(-3));
-        Poner($"pos-{hoy.AddDays(-1):yyyy-MM-dd}-z-1200.db", ahora.AddDays(-1).AddHours(-2));
-        Poner($"pos-{hoy.AddDays(-1):yyyy-MM-dd}-z-2100.db", ahora.AddDays(-1).AddHours(-1));
-        foreach (var i in Enumerable.Range(1, 4))
-            Poner($"pos-{hoy:yyyy-MM-dd}-ahora-000{i}.db", ahora.AddMinutes(-60 + i));
         var registro = new RegistroDePrueba<ServicioRespaldos>();
-        var respaldos = new ServicioRespaldos(Cadena, CarpetaRespaldos, 30, registro) { Opciones = new(null, caben * tamano, caben * tamano) };
+        var respaldos = ConLaHistoriaDelTope(caben, registro);
+        var hoy = DateOnly.FromDateTime(HoraMexico.ALocal(DateTime.UtcNow));
 
         respaldos.Hacer("z-2359");
 
         Assert.Equal(avisa, registro.De(LogLevel.Warning).Any(m => m.StartsWith("El tope de", StringComparison.Ordinal)));
         if (avisa)
+        {
             Assert.Contains(registro.De(LogLevel.Warning), m => m.Contains("se llevó los respaldos de 2 días"));
+            // Y la pantalla, con su singular (tercera vuelta): solo queda hoy.
+            Assert.EndsWith($"; con ese tope hay desde el {hoy:dd/MM} (1 día)", respaldos.Guardan);
+        }
         else
+        {
             // Solo se fue una copia de más de ayer; ayer sigue teniendo la suya.
             Assert.Equal(caben, Directory.GetFiles(CarpetaRespaldos).Length);
+            Assert.DoesNotContain("con ese tope", respaldos.Guardan);
+        }
+    }
+
+    /// <summary>
+    /// Revisión del #329, tercera vuelta (3): con el reloj de la PC atrasado después de que el tope se llevó días, la pantalla no dice «-2
+    /// días»: solo desde cuándo.
+    /// </summary>
+    [Fact]
+    public void Con_el_reloj_atrasado_la_pantalla_no_cuenta_dias_negativos()
+    {
+        var reloj = DateTime.UtcNow;
+        var respaldos = ConLaHistoriaDelTope(5, NullLogger<ServicioRespaldos>.Instance, () => reloj);
+        var hoy = DateOnly.FromDateTime(HoraMexico.ALocal(reloj));
+        respaldos.Hacer("z-2359");
+        Assert.EndsWith("(1 día)", respaldos.Guardan);
+
+        reloj = reloj.AddDays(-3);
+
+        Assert.EndsWith($"; con ese tope hay desde el {hoy:dd/MM}", respaldos.Guardan);
+    }
+
+    /// <summary>Revisión del #329, tercera vuelta (3): un tope muy chico no se escribe «0 GB».</summary>
+    [Fact]
+    public void Un_tope_muy_chico_no_se_escribe_cero_gb()
+    {
+        Assert.Equal("5 GB", OpcionesRespaldos.EnGb(5L << 30));
+        Assert.Equal("2.5 GB", OpcionesRespaldos.EnGb(5L << 29));
+        Assert.Equal("3.0 MB", OpcionesRespaldos.EnGb(3L << 20));
+        Assert.Equal("1 KB", OpcionesRespaldos.EnGb(1024));
     }
 
     /// <summary>
@@ -885,5 +935,185 @@ public sealed class SegundaCarpetaDeRespaldosTests : IDisposable
 
         Assert.DoesNotContain("respaldo", titulo, StringComparison.OrdinalIgnoreCase);
         Assert.StartsWith(AvisosDeRed.SinInternet, titulo);
+    }
+
+    // ── Tercera revisión del #329 ──
+
+    /// <summary>
+    /// Revisión del #329, tercera vuelta (1): el respaldo de aquí nunca depende de la segunda carpeta. Con la copia atorada (un aparato colgado
+    /// que no hace caso al aviso de cortarse, o su último vaciado al disco, que no se puede cortar), un respaldo con el mismo nombre esperaba
+    /// 10 s y, en Windows, fallaba. Ahora el de antes se aparta aunque siga abierto y el nuevo sale enseguida. Al soltarse la copia, la segunda
+    /// carpeta se queda con el nuevo. Corre también en el trabajo de Windows del CI (pruebas.yml).
+    /// </summary>
+    [Theory]
+    [InlineData("al leer")]
+    [InlineData("al vaciar")]
+    public async Task Un_respaldo_del_mismo_minuto_no_espera_a_una_copia_atorada(string donde)
+    {
+        CrearBase();
+        Directory.CreateDirectory(Segunda);
+        using var suelta = new ManualResetEventSlim();
+        var atorada = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var veces = 0;
+        void Atorar()
+        {
+            if (Interlocked.Increment(ref veces) > 1)
+                return;
+            atorada.TrySetResult();
+            suelta.Wait(Plazo);
+        }
+        var respaldos = Servicio(Segunda);
+        if (donde == "al leer")
+            respaldos.AlLeerParaLaSegunda = _ =>
+            {
+                Atorar();
+                return Task.CompletedTask;
+            };
+        else
+            respaldos.AntesDeVaciar = Atorar;
+        try
+        {
+            respaldos.Hacer("z-2100");
+            await atorada.Task.WaitAsync(Plazo);
+            Vender(30);
+            var antes = File.ReadAllBytes(Assert.Single(Directory.GetFiles(CarpetaRespaldos)));
+
+            var reloj = System.Diagnostics.Stopwatch.StartNew();
+            respaldos.Hacer("z-2100");
+
+            Assert.True(reloj.Elapsed < TimeSpan.FromSeconds(5), $"El respaldo esperó a la copia ({reloj.Elapsed}).");
+            Assert.False(suelta.IsSet);
+            Assert.Null(respaldos.Aviso);
+            var hecho = Assert.Single(Directory.GetFiles(CarpetaRespaldos));
+            Assert.NotEqual(antes, File.ReadAllBytes(hecho));
+        }
+        finally
+        {
+            suelta.Set();
+        }
+
+        var nuevo = Assert.Single(Directory.GetFiles(CarpetaRespaldos));
+        var copia = Path.Combine(Suya(respaldos, Segunda), Path.GetFileName(nuevo));
+        await EsperarAsync(async () =>
+        {
+            await respaldos.SegundaCopiaSiFalta();
+            return File.Exists(copia) && File.ReadAllBytes(copia).AsSpan().SequenceEqual(File.ReadAllBytes(nuevo)) ? "listo" : null;
+        });
+        Assert.Null(respaldos.AvisoSegunda);
+        Assert.Empty(Directory.GetFiles(CarpetaRespaldos, "*.tmp*"));
+        Assert.Empty(Directory.GetFiles(Segunda, "*.tmp*", SearchOption.AllDirectories));
+    }
+
+    /// <summary>
+    /// Revisión del #329, tercera vuelta (2): dos respaldos del mismo minuto, con una base chica, salen del mismo largo y a menos de 2 s. Con
+    /// «el mismo largo y la hora a 2 s», la segunda carpeta se quedaba con el primero bajo ese nombre, sin aviso. Ahora va la hora exacta.
+    /// </summary>
+    [Fact]
+    public async Task El_segundo_respaldo_del_mismo_minuto_llega_aunque_tenga_el_mismo_largo()
+    {
+        CrearBase();
+        Directory.CreateDirectory(Segunda);
+        var respaldos = Servicio(Segunda);
+        respaldos.Hacer("z-2100");
+        await respaldos.SegundaCopiaSiFalta();
+        var hecho = Assert.Single(Directory.GetFiles(CarpetaRespaldos));
+        var copia = Path.Combine(Suya(respaldos, Segunda), Path.GetFileName(hecho));
+        Assert.Equal(File.ReadAllBytes(hecho), File.ReadAllBytes(copia));
+        var largo = new FileInfo(hecho).Length;
+
+        // Mismo largo: se cambia un total, no se agrega nada.
+        using (var conexion = new SqliteConnection(Cadena))
+        {
+            conexion.Open();
+            using var comando = conexion.CreateCommand();
+            comando.CommandText = "UPDATE Ventas SET Total = 99.5";
+            comando.ExecuteNonQuery();
+        }
+        respaldos.Hacer("z-2100");
+        await respaldos.SegundaCopiaSiFalta();
+
+        Assert.Equal(largo, new FileInfo(hecho).Length);
+        Assert.True((File.GetLastWriteTimeUtc(copia) - File.GetLastWriteTimeUtc(hecho)).Duration() < TimeSpan.FromSeconds(2));
+        Assert.Equal(File.ReadAllBytes(hecho), File.ReadAllBytes(copia));
+    }
+
+    /// <summary>
+    /// Revisión del #329, tercera vuelta (2), recién arrancado (este servicio no la llevó): si allá la hora no es la exacta (FAT32 o la nube la
+    /// redondean), se compara la huella. La misma, no se vuelve a copiar; otra del mismo largo, sí.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Recien_arrancado_con_la_hora_redondeada_alla_se_compara_la_huella(bool otra)
+    {
+        CrearBase();
+        Directory.CreateDirectory(Segunda);
+        var antes = Servicio(Segunda);
+        antes.Hacer("z-2100");
+        await antes.SegundaCopiaSiFalta();
+        var hecho = Assert.Single(Directory.GetFiles(CarpetaRespaldos));
+        var copia = Path.Combine(Suya(antes, Segunda), Path.GetFileName(hecho));
+        if (otra)
+        {
+            using var archivo = new FileStream(copia, FileMode.Open, FileAccess.ReadWrite);
+            archivo.Position = 200;
+            var dato = archivo.ReadByte();
+            archivo.Position = 200;
+            archivo.WriteByte((byte)(dato ^ 0xFF));
+        }
+        var redondeada = File.GetLastWriteTimeUtc(hecho).AddSeconds(1);
+        File.SetLastWriteTimeUtc(copia, redondeada);
+
+        await Servicio(Segunda).SegundaCopiaSiFalta();
+
+        Assert.Equal(File.ReadAllBytes(hecho), File.ReadAllBytes(copia));
+        // Volverla a copiar le pone la hora exacta del respaldo; si no se copió, se queda la redondeada.
+        Assert.Equal(otra ? File.GetLastWriteTimeUtc(hecho) : redondeada, File.GetLastWriteTimeUtc(copia));
+    }
+
+    /// <summary>
+    /// Revisión del #329, tercera vuelta (4): con el nombre de una sucursal largo, la subcarpeta se escribía de hasta 49 letras y se leía de
+    /// hasta 40: lo guardado nunca se usaba, y con la base ilegible caía otra vez al nombre de la PC. Ahora un solo límite, y un nombre cortado
+    /// no termina en guion (con el Id quedaría «--», que al leerlo tampoco es el mismo).
+    /// </summary>
+    [Fact]
+    public async Task Con_el_nombre_de_la_sucursal_largo_la_subcarpeta_guardada_se_lee()
+    {
+        var una = await CajaPrincipalAsync("una", new string('N', 30) + " Centro de la ciudad, junto al mercado");
+        var subcarpeta = una.Subcarpeta();
+        Assert.True(subcarpeta.Length <= ServicioRespaldos.LargoDeLaSubcarpeta, subcarpeta);
+        Assert.DoesNotContain("--", subcarpeta);
+        Assert.Equal(subcarpeta, File.ReadAllText(Path.Combine(_carpeta, "una", ServicioRespaldos.ArchivoDeLaSubcarpeta)));
+
+        // La base ya no se lee: se usa la guardada.
+        var ruta = Path.Combine(_carpeta, "una", "pos.db");
+        File.WriteAllBytes(ruta, new byte[8192]);
+        var otra = new ServicioRespaldos($"Data Source={ruta};Pooling=False", Path.Combine(_carpeta, "una", "respaldos"), 30, NullLogger<ServicioRespaldos>.Instance);
+
+        Assert.Equal(subcarpeta, otra.Subcarpeta());
+    }
+
+    /// <summary>
+    /// Revisión del #329, tercera vuelta (4): un respaldos-subcarpeta.txt con algo que no es un nombre de subcarpeta (una ruta, espacios, más
+    /// largo que el límite) no se usa: se vuelve a sacar de la base y se guarda el bueno.
+    /// </summary>
+    [Theory]
+    [InlineData("..\\afuera")]
+    [InlineData("../afuera")]
+    [InlineData("con espacios")]
+    [InlineData("Norte--1234abcd")]
+    [InlineData("-Norte-1234abcd")]
+    [InlineData("NNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNN")]
+    public async Task Un_archivo_de_la_subcarpeta_con_algo_que_no_sirve_no_se_usa(string contenido)
+    {
+        var una = await CajaPrincipalAsync("una", "Norte");
+        var buena = una.Subcarpeta();
+        var guardada = Path.Combine(_carpeta, "una", ServicioRespaldos.ArchivoDeLaSubcarpeta);
+        File.WriteAllText(guardada, contenido);
+        ServicioRespaldos Otra() => new($"Data Source={Path.Combine(_carpeta, "una", "pos.db")};Pooling=False", Path.Combine(_carpeta, "una", "respaldos"), 30,
+            NullLogger<ServicioRespaldos>.Instance);
+
+        Assert.Equal(buena, Otra().Subcarpeta());
+        Assert.Equal(buena, File.ReadAllText(guardada));
     }
 }
