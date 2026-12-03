@@ -290,7 +290,9 @@ jobs:
       # Contrato con la migración del servicio (auditoría 2, 1C y 1D): si tras un corte la versión nueva ya no arranca (el servicio se
       # rindió al migrar su base), correr otra vez el mismo paquete regresa al programa de antes con su base de antes. Aquí la versión que
       # no arranca es la del paquete roto (1.0.3), y lo que el servicio deja al migrar se pone a mano: su respaldo de antes de migrar, lo
-      # que escribió en la base, su marca y la base a medio migrar que apartó. La base que había no se sobrescribe: se aparta.
+      # que escribió en la base, su marca y la base a medio migrar que apartó. La base que había no se sobrescribe: se aparta. Así quedan los
+      # tres casos en que el servicio de 1C se detiene y pide correr esto otra vez: la migración se rindió, la base no se lee, o falta su
+      # respaldo de antes de migrar.
       - name: Un corte y la version nueva ya no arranca - al correrlo otra vez regresa a la de antes con su base
         run: |
           . .github\instalacion\ayudas.ps1
@@ -310,7 +312,13 @@ jobs:
           Set-Content -LiteralPath (Join-Path $Datos 'migracion-cortada\pos.db') -Value 'a medio migrar' -Encoding ASCII
           # Como lo deja Windows después de intentar arrancarlo: automático y detenido.
           Set-Service -Name PapeleriaPos -StartupType Automatic
+          # Y aunque se corra semanas después (la nota, de hace 20 días; los respaldos, de antes de ella): con la marca de la migración sin
+          # terminar, la versión nueva nunca atendió con esta base, y la nota vale.
+          (Get-Item -LiteralPath $NotaDeActualizacion).LastWriteTime = (Get-Date).AddDays(-20)
+          $fechas = @{}
+          foreach ($uno in @(Get-ChildItem -LiteralPath $respaldos -File -Filter 'pos-*.db')) { $fechas[$uno.FullName] = $uno.LastWriteTime; $uno.LastWriteTime = (Get-Date).AddDays(-21) }
           $r = Correr (Join-Path $Paquetes 'roto\actualizar.ps1')
+          foreach ($ruta in $fechas.Keys) { if (Test-Path -LiteralPath $ruta) { (Get-Item -LiteralPath $ruta).LastWriteTime = $fechas[$ruta] } }
           Que ($r.Codigo -eq 1) 'al correrlo otra vez termino con 1: la version nueva no quedo'
           Que ($r.Texto -match 'se habia cortado a la mitad' -and $r.Texto -match 'Se regreso a la version 1\.0\.2') 'retomo la cortada y regreso a la 1.0.2'
           Que ($null -ne (Esperar-Version '1.0.2' 60)) 'api/estado contesta con la 1.0.2'

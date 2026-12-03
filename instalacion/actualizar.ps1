@@ -247,12 +247,22 @@ function Quitar-Nota {
     $script:fase = $null
 }
 
+# Las carpetas de los respaldos del servicio: «respaldos» junto a la base y, si servicio.json dice otra (Respaldos:Carpeta, una USB), esa.
+function Carpetas-De-Respaldos {
+    $carpetas = @($respaldosDelServicio)
+    if (Test-Path -LiteralPath $configuracion) {
+        $ajustes = Leer-Ajustes $configuracion
+        if ($ajustes -and $ajustes['Respaldos:Carpeta']) { $carpetas += [string]$ajustes['Respaldos:Carpeta'] }
+    }
+    @($carpetas | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -Unique)
+}
+
 # Si después de la nota algún servicio trabajó con la base: hizo un respaldo (el del día, el de un corte o uno a mano). Esos los hace solo
 # un servicio que ya arrancó; el de antes de migrar no cuenta, que lo hace también una versión que no llega a arrancar.
 function Respaldos-Despues([datetime]$desde) {
-    if (-not (Test-Path -LiteralPath $respaldosDelServicio)) { return @() }
-    @(Get-ChildItem -LiteralPath $respaldosDelServicio -File -Filter 'pos-*.db' |
-        Where-Object { $_.LastWriteTime -gt $desde -and $_.Name -notlike "*-$antesDeMigrar-*" })
+    @(foreach ($carpeta in (Carpetas-De-Respaldos)) {
+        Get-ChildItem -LiteralPath $carpeta -File -Filter 'pos-*.db' | Where-Object { $_.LastWriteTime -gt $desde -and $_.Name -notlike "*-$antesDeMigrar-*" }
+    })
 }
 
 function Fecha-De([string]$texto) {
@@ -653,9 +663,9 @@ $script:baseApartada = $null
 # Los respaldos diarios que alcanzó a hacer la versión nueva son de su base, ya migrada: se apartan para que el de hoy lo vuelva a
 # hacer la de antes. El de antes de migrar se queda a la vista: es de la base de antes.
 function Apartar-Respaldos-Nuevos([datetime]$desde) {
-    if (-not (Test-Path -LiteralPath $respaldosDelServicio)) { return }
-    $nuevos = @(Get-ChildItem -LiteralPath $respaldosDelServicio -File -Filter 'pos-*' |
-        Where-Object { $_.LastWriteTime -ge $desde -and $_.Name -notlike "*-$antesDeMigrar-*" })
+    $nuevos = @(foreach ($carpeta in (Carpetas-De-Respaldos)) {
+        Get-ChildItem -LiteralPath $carpeta -File -Filter 'pos-*' | Where-Object { $_.LastWriteTime -ge $desde -and $_.Name -notlike "*-$antesDeMigrar-*" }
+    })
     if ($nuevos.Count -eq 0) { return }
     $aparte = Join-Path $script:respaldo 'respaldos-de-la-version-nueva'
     [IO.Directory]::CreateDirectory($aparte) | Out-Null
@@ -935,6 +945,10 @@ if ($null -ne $nota) {
     # restaurar.ps1 con la base a medio mover, y arrancarlo abriría una base a medias. Eso se arregla como dice restaurar.ps1, no aquí.
     $restauradaDespues = @(Get-ChildItem -LiteralPath $datos -Directory -Filter 'antes-de-restaurar-*' -ErrorAction SilentlyContinue |
             Where-Object { $_.CreationTime -gt $escrita }).Count -gt 0
+    # Con la marca de la migración del servicio (pos.db.migrando; el servicio la quita al terminar de migrar) la versión nueva no terminó de
+    # migrar: nunca atendió con esta base. Así queda cuando el servicio se rinde (la migración no pudo, la base no se lee o falta su
+    # respaldo de antes de migrar) y pide correr esto otra vez: la nota vale aunque sea vieja.
+    $migracionSinTerminar = Test-Path -LiteralPath (Join-Path $datos 'pos.db.migrando')
     if (-not $servicio) {
         Escribir "Quedo la nota $deEsaVez, pero en esta PC ya no esta el servicio: no hay nada que retomar."
         Quitar-Nota
@@ -973,7 +987,7 @@ if ($null -ne $nota) {
         } elseif ($despues.Count -gt 0) {
             Escribir "Quedo la nota $deEsaVez, pero despues el servicio hizo respaldos ($(@($despues | ForEach-Object Name) -join ', ')): esa version ya trabajo con la base y no se regresa nada. Se sigue como siempre." 'Yellow'
             Quitar-Nota
-        } elseif ($escrita -lt (Get-Date).AddDays(-$diasDeNotaVieja)) {
+        } elseif ($escrita -lt (Get-Date).AddDays(-$diasDeNotaVieja) -and -not $migracionSinTerminar) {
             Escribir "Quedo la nota $deEsaVez, del $($escrita.ToString('yyyy-MM-dd')): es de hace mas de $diasDeNotaVieja dias y ya no se usa para regresar nada. Se sigue como siempre." 'Yellow'
             Quitar-Nota
         } else {
