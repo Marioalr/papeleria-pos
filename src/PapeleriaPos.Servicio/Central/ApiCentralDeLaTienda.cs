@@ -53,7 +53,7 @@ public static class ApiCentralDeLaTienda
 
     /// <summary>
     /// Las rutas de la tarjeta, solo con el central encendido en esta PC (<see cref="EnlaceConElCentral.ClaveActivo"/>): una sucursal sin
-    /// central no las tiene (contestan 404 y la Configuración no enseña la tarjeta).
+    /// central no las tiene (contestan 404, o 405 a un POST, y la Configuración no enseña la tarjeta).
     /// </summary>
     public static void MapearApiCentralDeLaTienda(this IEndpointRouteBuilder app)
     {

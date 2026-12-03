@@ -226,7 +226,8 @@ El cuadre es también la red de seguridad de los disparadores: lo que se les esc
   sucursal». Se guarda en la base (una fila única: sucursal de esta instalación y época) y esos lugares la usan. El más
   serio es la lectura de eleventa (`SincronizacionEleventa.cs:127`).
 - **Enlazar una sucursal.** En el central se genera un código de un solo uso (en la 6.1, con un comando; en la 6.3,
-  desde el panel). En la principal, Configuración pide la dirección del central y ese código, con permiso de dueño. El
+  desde el panel). En la principal, Configuración pide la dirección del central, ese código y el PIN de quien enlaza, con
+  permiso de dueño, y solo en la ventana de la caja principal ([cómo](#enlazar-con-pin-auditoría-2-ad-01-y-ad-02)). El
   central devuelve la llave de la sucursal una sola vez; se guarda como la llave del servicio (cifrada por Windows,
   fuera de los respaldos) y el central guarda solo su huella. La llave nunca va a un archivo de texto, a la línea de
   órdenes ni a un registro.
@@ -293,7 +294,8 @@ Para que corra en la nube (Linux, ARM de 64 bits):
 ### 11. Lo que se ve en la tienda
 
 Una sola tarjeta en Configuración, «Central»: enlazada o no, cuánto falta por subir, cuándo fue la última subida y, si
-la hay, la diferencia del último cuadre. Toda con teclado. Nada en la pantalla de venta.
+la hay, la diferencia del último cuadre. Toda con teclado. Nada en la pantalla de venta. Solo sale donde el central está
+encendido (`Central:Activo`, apagado de fábrica): una sucursal sin central no la ve.
 
 ## El contrato de la subida (paso 4)
 
@@ -569,18 +571,24 @@ sobre la original, y aquí no va ningún dato de la tienda, ni cuántos producto
 
 ### El enlace en la tienda
 
-- **En Configuración › Central,** con «Configuración de la tienda» (la del dueño): la dirección del central y el código que
-  dio `central-codigo`. El servicio le pide la llave al central con la sucursal y el nombre de esta base.
+- **Solo con el central encendido en la PC del servicio** (`Central:Activo` en `servicio.json`, apagado de fábrica). Sin él
+  no existen las rutas de la tarjeta (contestan 404, o 405 a un POST), la Configuración no la enseña y no sube nada.
+- **En Configuración › Central,** con «Configuración de la tienda» (la del dueño), en la ventana de la caja principal y con
+  el PIN de quien enlaza: la dirección del central y el código que dio `central-codigo`. El servicio le pide la llave al
+  central con la sucursal y el nombre de esta base. Lo de quién y desde dónde está en
+  [Enlazar con PIN](#enlazar-con-pin-auditoría-2-ad-01-y-ad-02).
 - **La llave se guarda en `central.enlace`,** junto a la base y fuera de sus respaldos, con la dirección y la sucursal. En
   Windows va cifrada para esa PC (DPAPI de la máquina, como `pos.llave`); fuera de Windows, solo la lee el usuario del
   servicio. Ni la llave ni el código van al registro, a la bitácora ni a la base. La bitácora dice «Enlazó la sucursal con
   el central en <dirección>».
 - **La dirección** es la del central en NetBird, con su puerto y sin ruta. Va con `http://` solo porque NetBird ya cifra el
   tramo (el dueño decidió que el central se use solo por NetBird): por esa petición viajan el código de un solo uso y la llave
-  de la sucursal. Por eso con `http://` solo se acepta una IP de la red privada: la de NetBird (`100.64.0.0/10`), una de las
-  privadas de siempre (`10/8`, `172.16/12`, `192.168/16`, `fc00::/7`) o la de la misma máquina. Un nombre o una IP pública
-  van con `https://` (si algún día el central se expone con Caddy) o no se aceptan. La IP se revisa como la entiende `Uri`
-  (`0x64.0x40.0.1`, `1681915905` o `[::ffff:100.64.0.1]` son `100.64.0.1`), y esa misma es a la que se conecta.
+  de la sucursal. Por eso con `http://` solo se acepta la IP de NetBird del central (`100.64.0.0/10`) o la de la misma
+  máquina (`127.0.0.0/8`, `::1`: las pruebas y un ensayo con el central en la misma PC). **Las demás redes privadas no**
+  (`10/8`, `172.16/12`, `192.168/16`, `fc00::/7`): son la red de la tienda, donde viajarían en claro. Un nombre o una IP
+  pública tampoco. **`https://` no se acepta hasta que el dueño decida exponer el central por internet** (con Caddy); antes
+  se aceptaba con cualquier nombre. La IP se revisa como la entiende `Uri` (`0x64.0x40.0.1`, `1681915905` o
+  `[::ffff:100.64.0.1]` son `100.64.0.1`), y esa misma es a la que se conecta.
 - **Solo a esa dirección:** el cliente no sigue redirecciones (con un 307 el código o los lotes irían a otra parte) ni usa el proxy
   del sistema (saldrían de NetBird), y no espera más de 10 segundos a conectar.
 - **Al enlazar,** lo que contesta tiene que ser un central: una página u otro servicio («En <dirección> no hay un central»), una
@@ -604,13 +612,15 @@ sobre la original, y aquí no va ningún dato de la tienda, ni cuántos producto
 
 ### La bandeja se enciende con el enlace
 
-- Encendida si la base está enlazada, salvo en el modo de prueba. Se enciende al enlazar, sin reiniciar el servicio, y se
-  apaga al desenlazar.
+- Encendida si la base está enlazada y el central está encendido en la PC (`Central:Activo`), salvo en el modo de prueba. Se
+  enciende al enlazar, sin reiniciar el servicio, y se apaga al desenlazar. Un `central.enlace` que quedó de cuando estaba
+  encendido no cuenta: al arrancar se apaga la bandeja, el trabajador no manda nada y lo dice una vez en el registro.
 - `Central:Bandeja` en `false` la apaga aunque esté enlazada; en `true` la enciende sin enlace. **`true` es solo para el
   simulador y las pruebas:** sin enlace nada sube y las marcas se juntan sin tope. Si el servicio arranca así fuera del modo de
   prueba, lo avisa en su registro. Sin ponerlo, sigue al enlace.
-- Los nombres se quedan como están: `Central:Urls` es dónde escucha el central, y `Central:Bandeja` es la bandeja de la
-  tienda (lo que quedaba «antes del paso 5» en «El modo central»).
+- Los nombres se quedan como están: `Central:Urls` es dónde escucha el central, `Central:Bandeja` es la bandeja de la
+  tienda (lo que quedaba «antes del paso 5» en «El modo central») y `Central:Activo` enciende el central en la tienda (en el
+  central no se usa: allá manda `PapeleriaPos:Modo`).
 
 ### El trabajador
 
@@ -739,7 +749,9 @@ Lo que hace la tienda con cada respuesta:
 
 ### La tarjeta «Central»
 
-- **Sin enlazar:** la dirección, el código y «Enlazar».
+- **Solo con `Central:Activo`** en la PC del servicio: sin él, la Configuración no enseña el grupo (tampoco al buscar).
+- **Sin enlazar,** en la ventana de la caja principal: la dirección, el código, «Tu PIN» y «Enlazar». Desde otra caja: que se
+  enlaza en la caja principal, sin los campos (lo dice el servicio con `SeEnlazaAqui`).
 - **Enlazada:**
   - la dirección;
   - el estado: al día, subiendo (faltan N), sin conexión desde tal hora (con su fecha si no es de hoy), esperando a que se
@@ -751,11 +763,40 @@ Lo que hace la tienda con cada respuesta:
     `--reenlazar` y los 10 minutos.
 - La diferencia del último cuadre llega con el paso 6.
 - Toda con teclado; nada en la pantalla de venta:
-  - Enter en la dirección pasa al código, Enter en el código enlaza (dejarlo oprimido no lo repite: el central acepta pocos
-    enlaces por minuto);
+  - Enter en la dirección pasa al código y en el código pasa al PIN; con los tres escritos, Enter enlaza (dejarlo oprimido no
+    lo repite: el central acepta pocos enlaces por minuto);
+  - el PIN se borra después de cada intento; si falla, el foco va a lo que hay que corregir: la dirección, el código o el PIN;
   - Esc en la confirmación la cancela sin cerrar la Configuración (`data-esc` en ella y en sus botones); mientras desenlaza, el
     foco se queda en la confirmación (el botón se deshabilita) y Esc no hace nada;
   - si algo falla, el foco se queda en lo que se oprimió y el error se queda hasta la siguiente acción.
+
+### Enlazar con PIN (auditoría 2, AD-01 y AD-02)
+
+La auditoría 2 encontró que con la llave de cualquier caja, también la del celular, y sin ningún PIN, la sucursal se
+enlazaba con un «central» ajeno y le mandaba toda la base y cada venta nueva, aunque el central viniera apagado; y que la
+tarjeta salía en toda sucursal. Desde el 2026-12-03:
+
+1. **El ajuste de la PC.** `Central:Activo` en `servicio.json` de la caja principal, apagado de fábrica. Sin él no existen
+   las rutas, no hay tarjeta y no sube nada. Se enciende al encender el central en esa sucursal (paso 9), no antes.
+2. **Solo desde la ventana de la caja principal, en la PC del servicio.** El servicio lo revisa con tres cosas: la petición
+   trae la llave de una caja (no la de la página del servicio, que se abre desde cualquier PC de la red y le habla al
+   servicio desde la misma PC), esa caja es la principal (no el celular ni otra caja) y la petición llega de la misma PC
+   (`127.0.0.1`). **Lo último es débil:** la auditoría lo señala en A6-17 (un proxy o un túnel en esa PC) y se arregla
+   antes de encender el central (ola 4B). Cada intento desde otro lado queda en la bitácora como negado, con la caja de
+   la llave.
+3. **El PIN de quien enlaza,** otra vez, como al restaurar un respaldo, con los mismos intentos que al entrar. **Es lo que de
+   verdad protege:** la llave de la caja principal la puede abrir cualquier cuenta de Windows de esa PC (A6-13). Decidido,
+   por revisar (parte de D1 de la auditoría 2).
+4. **Nunca con la llave del celular:** el celular no es la caja principal, así que el punto 2 lo rechaza aunque traiga el PIN.
+5. **La dirección:** con `http://`, solo la IP de NetBird del central o la misma máquina; ni la red de la tienda ni
+   `https://` ([arriba](#el-enlace-en-la-tienda)).
+6. **Un aviso en el «!» de todas las cajas** al enlazar y al desenlazar (cambiar de central es las dos cosas): quién, desde
+   qué caja y cuándo, nunca el código ni la llave. Nadie los quita a mano: el trabajador de la subida los retira a los tres
+   días, haya o no enlace.
+
+En qué orden se revisa al enlazar, para no gastar nada de más: el permiso de quien entró, que sea la ventana de la caja
+principal, el modo de prueba, la dirección (escribirla mal no gasta un intento de PIN), el PIN (sin él no se le habla al
+central y el código no se gasta) y, al final, el código en el central.
 
 ### Migraciones que escriben datos
 
