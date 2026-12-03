@@ -96,7 +96,8 @@ El centro del proyecto: que la sucursal funcione bien y con control aunque el du
   (`AlertasTelegram.cs`), que está en pausa y no le llega a nadie ([abajo](#alertas-al-dueño-telegram)): hoy se busca a mano en la
   bitácora. Juntar
   esos avisos en el corte del día y en el «!» de la caja, sin Telegram, es el A9-50 del
-  [informe de la auditoría 2](auditorias/auditoria-2-informe.md), en la ola 2 de su corrección.
+  [informe de la auditoría 2](auditorias/auditoria-2-informe.md): lo decidió el dueño el 2026-12-03 (D6) y va en la ola 2 de su
+  corrección.
 - Corte X informativo (sin el efectivo) y corte del turno (Z); el dueño, además, el corte del día.
 - Los abonos de los clientes van aparte, por forma de pago; los de efectivo suman a lo esperado. Lo fiado también sale
   aparte, solo para saberlo: no entró dinero. El saldo a favor que se les devolvió a los clientes resta de lo esperado.

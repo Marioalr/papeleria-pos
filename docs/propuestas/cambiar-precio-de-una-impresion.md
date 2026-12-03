@@ -212,7 +212,7 @@ sin tocarlos. Se anota al cambiarlo, en F2, que puede ser antes de que haya vent
 | 5 | **El precio especial con regla** | Vuelve cuando se configuren bien los clientes, que el piloto no contempla. Queda en [Recomendaciones](../plan.md#recomendaciones) |
 | 6 | **Debajo del costo** | «Se revisa y nunca se permite» |
 | 7 | **Las tarjetas de Control Print** | No se modifican: hoy solo sigue instalado como prueba, ni el POS ni ninguna caja lo usa, y pronto se va |
-| 8 | **«Se cobra» de las copias y el servicio (S)** | Se quedan como están. Marcar como servicio es para juntar datos y cambiará al terminar el piloto o su evaluación; este cambio de precio se queda, para ajustar a mano. «Se cobra» es propio de las copias y también evolucionará |
+| 8 | **«Se cobra» de las copias y el servicio (S)** | Se quedan como están. Marcar como servicio es para juntar datos y cambiará al terminar el piloto o su evaluación; este cambio de precio se queda, para ajustar a mano. «Se cobra» es propio de las copias y también evolucionará. **Para «S», lo cambió el dueño el 2026-12-03** (D5 de la auditoría 2, «recomendado»): lleva el mismo piso «nunca debajo del costo» que Ctrl+E, con su renglón en la bitácora, sin permiso nuevo ([plan](../plan.md#2026-12-03-lo-que-decidió-el-dueño-sobre-la-auditoría-2); por hacer) |
 
 ## Lo que se hizo
 
