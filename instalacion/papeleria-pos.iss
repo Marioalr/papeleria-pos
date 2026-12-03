@@ -2650,6 +2650,18 @@ begin
   Result := 'NO VENDAS EN ESTA CAJA. ' + PorQueNoVender;
 end;
 
+{ El programa quedó, pero el servicio sigue deshabilitado a propósito (instalar-pc.ps1, paso revisar): tampoco se vende. }
+function ServicioDeshabilitado: Boolean;
+begin
+  Result := ProgramaBien and (Valor(Paso2, 'servicio-deshabilitado') = 'si');
+end;
+
+{ actualizar.ps1 terminó una actualización que se había cortado a la mitad (A12-03): con el servicio deshabilitado, lo habilitó y contesta. }
+function TerminoLaCortada: Boolean;
+begin
+  Result := ProgramaBien and (Valor(Paso1, 'actualizacion-cortada') = 'terminada');
+end;
+
 { Por qué no quedó el programa: lo que dijo instalar-pc.ps1, o que no dijo nada. }
 function PorQueNoSeInstalo: String;
 begin
@@ -3100,7 +3112,11 @@ begin
   else
     Agregar(Lineas, 'motivo', PorQueNoSeInstalo);
   if CodigoPaso1 = 2 then
-    Agregar(Lineas, 'aviso', NoVender);
+    Agregar(Lineas, 'aviso', NoVender)
+  else if ServicioDeshabilitado then
+    Agregar(Lineas, 'aviso', 'NO VENDAS EN ESTA CAJA. ' + Valor(Paso2, 'servicio-mensaje'));
+  if TerminoLaCortada then
+    Agregar(Lineas, 'actualizacion-cortada', 'terminada');
   if ProgramaBien then
   begin
     if RevisionBien then
@@ -3119,6 +3135,9 @@ begin
   if Texto <> '' then
     Texto := Texto + #13#10;
   Texto := Texto + 'Esta PC: ' + NombreDelRol(RolElegido) + '.' + #13#10;
+  if TerminoLaCortada then
+    Texto := Texto + 'LA ACTUALIZACIÓN ANTERIOR SE HABÍA CORTADO A LA MITAD (se fue la luz o se cerró) y el servicio había quedado deshabilitado: '
+      + 'se terminó ahora con su respaldo, y el servicio se volvió a habilitar.' + #13#10;
   if CodigoPaso1 = 2 then
     Texto := Texto + NoVender + #13#10 + 'Qué pasó: ' + PorQueNoSeInstalo + #13#10
   else if not ProgramaBien then
@@ -3610,6 +3629,15 @@ begin
       Texto := PorQueNoSeInstalo + #13#10#13#10 + 'Ojo: lo de la mudanza sí cambió (lo dice «Cómo quedó», la página de antes). El detalle quedó en '
         + 'C:\ProgramData\PapeleriaPos\instalador.';
   end
+  else if ServicioDeshabilitado then
+  begin
+    { El programa quedó, pero el servicio sigue deshabilitado a propósito (lo dejó así un script que no pudo terminar): no es «quedó
+      instalada» con un aviso abajo (auditoría 2, A12-03). }
+    WizardForm.FinishedHeadingLabel.Caption := 'NO VENDAS EN ESTA CAJA';
+    Texto := Valor(Paso2, 'servicio-mensaje') + #13#10#13#10 + 'El detalle quedó en C:\ProgramData\PapeleriaPos\instalador.';
+    if WizardForm.RunList.Items.Count > 0 then
+      WizardForm.RunList.Checked[0] := False;
+  end
   else
   begin
     WizardForm.FinishedHeadingLabel.Caption := 'Papelería POS quedó instalada';
@@ -3641,6 +3669,13 @@ begin
       else
         Texto := Texto + #13#10#13#10 + 'Es la única caja: los celulares sí se conectan a ella; otra caja no (para eso, el instalador otra vez y '
           + '«Caja principal»).';
+    end;
+    { Una actualización que se había cortado y ahora se terminó: se dice en grande, antes de lo de siempre (auditoría 2, A12-03). }
+    if TerminoLaCortada and (MudanzaQuedo = '') and (MudanzaElegida = '') and (Valor(Paso2, 'servicio') = 'contesta') then
+    begin
+      WizardForm.FinishedHeadingLabel.Caption := 'Se terminó la actualización que se había cortado';
+      Texto := 'La vez anterior se cortó a la mitad (se fue la luz o se cerró) y el servicio había quedado deshabilitado. Se volvió a habilitar '
+        + 'y ya contesta con la versión ' + Valor(Paso1, 'version') + '.' + #13#10#13#10 + Texto;
     end;
     { «Abrir la caja para terminar» no viene marcada si con esa mudanza no conviene abrirla todavía, o si esta PC ya tiene la base de una
       mudanza y su caja todavía no tiene alta (se puede marcar a mano). }

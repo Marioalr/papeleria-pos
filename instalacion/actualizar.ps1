@@ -26,12 +26,27 @@
        antes: las carpetas y también la base del respaldo (las migraciones pudieron cambiarla). Dice dónde quedó el registro.
 
     Termina con 0 si quedó (o no había nada que hacer), con 1 si no se actualizó (una revisión, se canceló o regresó a la de
-    antes) y con 2 si tampoco pudo regresar solo: entonces lo de antes está completo en el respaldo.
+    antes) y con 2 si tampoco pudo regresar solo: entonces lo de antes está completo en el respaldo. También con 2, sin cambiar nada,
+    si una vez anterior no pudo regresar sola y el servicio sigue deshabilitado (abajo).
 
     A media mudanza no actualiza nada (termina con 1, sin cambiar nada): si junto a la base está la marca pos.db.mudada, la base de
     esta PC se sacó para mudarla a otra PC y su servicio quedó detenido y deshabilitado a propósito (instalar-pc.ps1, «Sacar»). Con
     la marca el servicio no arranca: la versión nueva no contestaría. La mudanza se termina o se cancela con el instalador, que
     después actualiza.
+
+    Si se corta a la mitad (se va la luz, se cierra la ventana), correrlo otra vez con el paquete (o el instalador, que lo corre) lo
+    resuelve con el respaldo de esa vez (auditoría 2, A12-03). Desde antes de deshabilitar el servicio hasta que queda como debe, deja la
+    nota C:\ProgramData\PapeleriaPos\actualizando.txt con la fase, el respaldo y las versiones. Con ella, al correr otra vez:
+      - si no se alcanzó a cambiar ningún programa, el servicio vuelve a quedar como estaba (habilitado y en marcha) y se actualiza;
+      - si los programas nuevos ya estaban puestos, se termina: se habilita, se arranca y se espera a que conteste. Si no contesta,
+        regresa a la versión de antes con el respaldo de esa vez, el programa y la base juntos (termina con 1);
+      - si quedó a medias de otra forma (un programa nuevo y otro no, o a media vuelta atrás), primero pone lo de antes con ese respaldo
+        (los programas y la base) y después actualiza como siempre;
+      - si la vuelta atrás no pudo y dejó el servicio deshabilitado a propósito, no cambia nada y termina con 2, hasta que se regrese
+        a mano (o con -Forzar).
+    Regresar al programa de antes siempre va con la base de antes: nunca un programa viejo sobre una base ya migrada. Un corte durante
+    la migración del primer arranque es otro caso: la nota se queda hasta que la versión nueva contesta, así que correrlo otra vez
+    espera a que conteste y, si no, regresa con el respaldo de esa vez.
 
     -Forzar           Pone una versión anterior o la misma, cierra la caja sin preguntar y sigue aunque no pase una revisión del
                       paso 2 (cada una dice qué pasa con -Forzar).
@@ -63,6 +78,8 @@ $base = Join-Path $datos 'pos.db'
 $configuracion = Join-Path $datos 'servicio.json'
 $actualizaciones = Join-Path $datos 'actualizaciones'
 $respaldosDelServicio = Join-Path $datos 'respaldos'
+# Mientras se cambia el programa (ver arriba): si se queda, esa vez se cortó. Junto a la de la mudanza (mudanza-sacando.txt).
+$notaDeActualizacion = Join-Path $datos 'actualizando.txt'
 $estadoUrl = "http://localhost:$Puerto/api/estado"
 # La base con su -wal y su -shm, y las marcas de la base contra apagones: se respaldan y se regresan juntas, tal como estaban.
 $archivosDeLaBase = @('pos.db', 'pos.db-wal', 'pos.db-shm', 'pos.db.en-uso', 'pos.db.danada')
@@ -137,9 +154,70 @@ function Misma-Carpeta([string]$a, [string]$b) {
 function Servicio-Instalado {
     $cim = Get-CimInstance -ClassName Win32_Service -Filter "Name='$nombre'"
     if (-not $cim) { return $null }
-    $ruta = [string]$cim.PathName
+    Servicio-De ([string]$cim.PathName) ([string]$cim.StartMode) ([string]$cim.State)
+}
+
+# El servicio con esa ruta (como la guarda Windows, con sus comillas), su modo de arranque y su estado.
+function Servicio-De([string]$ruta, [string]$modo, [string]$estado) {
     if ($ruta -match '^\s*"([^"]+)"') { $exe = $Matches[1] } elseif ($ruta -match '^\s*(.+?\.exe)') { $exe = $Matches[1] } else { $exe = $ruta.Trim() }
-    [pscustomobject]@{ Ruta = $ruta; Exe = $exe; Carpeta = (Split-Path -Parent $exe); Modo = [string]$cim.StartMode; Estado = [string]$cim.State }
+    [pscustomobject]@{ Ruta = $ruta; Exe = $exe; Carpeta = (Split-Path -Parent $exe); Modo = $modo; Estado = $estado }
+}
+
+# ── La nota de la actualización en curso (actualizando.txt) ──
+
+# «clave=valor»; nada si no está o no se pudo leer.
+function Leer-Nota {
+    if (-not (Test-Path -LiteralPath $notaDeActualizacion -PathType Leaf)) { return $null }
+    try {
+        $claves = @{}
+        foreach ($renglon in [IO.File]::ReadAllLines($notaDeActualizacion, [Text.Encoding]::UTF8)) {
+            $igual = $renglon.IndexOf('=')
+            if ($renglon.StartsWith('#') -or $igual -le 0) { continue }
+            $claves[$renglon.Substring(0, $igual).Trim()] = $renglon.Substring($igual + 1).Trim()
+        }
+        $claves
+    } catch {
+        Escribir "  No se pudo leer ${notaDeActualizacion}: $(Mensaje $_)"
+        $null
+    }
+}
+
+# Con lo de esta actualización y esa fase. Primero a un archivo aparte, ya en el disco, y luego en lugar de la nota: un corte a la mitad no
+# deja una nota a medias.
+function Escribir-Nota([string]$fase) {
+    $arranco = ''
+    if ($script:arranque) { $arranco = $script:arranque.ToString('o') }
+    $desde = ''
+    if ($script:inicioDelCambio) { $desde = $script:inicioDelCambio.ToString('o') }
+    $lineas = @(
+        '# Papeleria POS: actualizar.ps1 esta cambiando el programa de esta PC. Si esto se queda, esa vez se corto: al correrlo otra vez (o el instalador) se termina o se regresa con su respaldo.',
+        "fase=$fase",
+        "respaldo=$($script:respaldo)",
+        "anterior=$($script:anterior)",
+        "nueva=$nueva",
+        "ruta=$($servicio.Ruta)",
+        "modo=$($servicio.Modo)",
+        "caja=$(if ($cajaInstalada) { 'si' } else { 'no' })",
+        "danada=$(if ($yaDanada) { 'si' } else { 'no' })",
+        "desde=$desde",
+        "arranco=$arranco")
+    $temporal = "$notaDeActualizacion.nueva"
+    $bytes = $utf8.GetBytes(($lineas -join "`r`n") + "`r`n")
+    $flujo = New-Object IO.FileStream -ArgumentList $temporal, ([IO.FileMode]::Create), ([IO.FileAccess]::Write), ([IO.FileShare]::None), 4096, ([IO.FileOptions]::WriteThrough)
+    try { $flujo.Write($bytes, 0, $bytes.Length); $flujo.Flush($true) } finally { $flujo.Dispose() }
+    # Sin copia de la de antes: [NullString], porque $null llegaría como texto vacío.
+    if (Test-Path -LiteralPath $notaDeActualizacion) { [IO.File]::Replace($temporal, $notaDeActualizacion, [NullString]::Value) }
+    else { [IO.File]::Move($temporal, $notaDeActualizacion) }
+}
+
+function Quitar-Nota {
+    Remove-Item -LiteralPath $notaDeActualizacion -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath "$notaDeActualizacion.nueva" -Force -ErrorAction SilentlyContinue
+}
+
+function Fecha-De([string]$texto) {
+    if (-not $texto) { return $null }
+    try { [datetime]::Parse($texto, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind) } catch { $null }
 }
 
 function Tamano([string]$ruta) {
@@ -511,33 +589,57 @@ function Poner-Configuracion {
     Escribir "  No habia configuracion de esta PC: se puso la plantilla, sin ajustes ($configuracion)."
 }
 
-# Regresa a lo de antes con el respaldo, solo lo que se alcanzó a cambiar: el programa del servicio (y su ruta), la caja y, si
-# la versión nueva llegó a arrancar, la base. Termina el script.
+# Pone otra vez lo de antes con el respaldo, solo lo que se alcanzó a cambiar: el programa del servicio (y su ruta), la caja y, si la
+# versión nueva llegó a arrancar, la base: el programa de antes siempre con su base. El servicio queda detenido y deshabilitado. Si algo no
+# se pudo, lanza el error.
+function Poner-Lo-De-Antes {
+    if ($servicio) {
+        Set-Service -Name $nombre -StartupType Disabled
+        Detener-Servicio
+        if ($script:cambiado.Ruta) {
+            # Como se hacía antes: su carpeta no se tocó; vuelve a apuntar ahí.
+            Cambiar-Ruta $servicio.Ruta
+        }
+        if ($script:cambiado.Servicio) {
+            $guardado = Join-Path $script:respaldo 'servicio'
+            if (-not (Misma-Carpeta $servicio.Carpeta $carpetaServicio)) { Borrar-Carpeta $carpetaServicio }
+            elseif (Test-Path -LiteralPath $guardado) { Reemplazar-Carpeta $carpetaServicio $guardado }
+            else { Escribir '  (No habia programa del servicio antes: se queda el nuevo.)' }
+        }
+        if ($script:arranque) {
+            # Las migraciones de la versión nueva pudieron cambiar la base.
+            Apartar-Respaldos-Nuevos $script:inicioDelCambio
+            Restaurar-Base (Join-Path $script:respaldo 'base')
+        }
+    }
+    if ($script:cambiado.Caja) { Reemplazar-Carpeta $carpetaCaja (Join-Path $script:respaldo 'caja') }
+}
+
+# Lo de antes no se pudo poner solo: el servicio, detenido y deshabilitado, y la nota lo dice. Termina el script con 2.
+function No-Pudo-Regresar([string]$falla, [string]$porque) {
+    Escribir "No se pudo regresar solo: $falla" 'Red'
+    if ($servicio) {
+        # Que nada toque la base hasta regresarla a mano.
+        try { Set-Service -Name $nombre -StartupType Disabled; Detener-Servicio } catch { }
+        # Con la nota así, correr esto otra vez no lo arranca: dice que se regrese a mano.
+        try { Escribir-Nota 'no-regreso' } catch { }
+        Escribir 'El servicio quedo detenido y deshabilitado, para que nada toque la base hasta regresarla a mano.' 'Red'
+    }
+    Escribir "Lo de antes esta completo en $($script:respaldo): base\, servicio\ y caja\. Para regresarlo a mano: docs/pruebas-en-tienda.md, 'Actualizar la caja 2 del piloto'." 'Red'
+    Escribir "El registro de lo que paso: $($script:bitacora)"
+    Escribir "La version nueva no quedo porque $porque."
+    Salir 2
+}
+
+# Regresa a lo de antes con el respaldo (Poner-Lo-De-Antes) y lo arranca. Termina el script.
 function Regresar([string]$porque) {
     Escribir "La version nueva no quedo: $porque." 'Yellow'
     if ($script:arranque) { Mostrar-Eventos $script:arranque }
     Escribir "Se regresa a la version $($script:anterior) con el respaldo..." 'Yellow'
+    # Si esto también se corta, la siguiente vez regresa otra vez con el mismo respaldo.
+    if ($servicio) { try { Escribir-Nota 'regresando' } catch { Escribir "  (No se pudo dejar la nota ${notaDeActualizacion}: $(Mensaje $_))" } }
     try {
-        if ($servicio) {
-            Set-Service -Name $nombre -StartupType Disabled
-            Detener-Servicio
-            if ($script:cambiado.Ruta) {
-                # Como se hacía antes: su carpeta no se tocó; vuelve a apuntar ahí.
-                Cambiar-Ruta $servicio.Ruta
-            }
-            if ($script:cambiado.Servicio) {
-                $guardado = Join-Path $script:respaldo 'servicio'
-                if (-not (Misma-Carpeta $servicio.Carpeta $carpetaServicio)) { Borrar-Carpeta $carpetaServicio }
-                elseif (Test-Path -LiteralPath $guardado) { Reemplazar-Carpeta $carpetaServicio $guardado }
-                else { Escribir '  (No habia programa del servicio antes: se queda el nuevo.)' }
-            }
-            if ($script:arranque) {
-                # Las migraciones de la versión nueva pudieron cambiar la base.
-                Apartar-Respaldos-Nuevos $script:inicioDelCambio
-                Restaurar-Base (Join-Path $script:respaldo 'base')
-            }
-        }
-        if ($script:cambiado.Caja) { Reemplazar-Carpeta $carpetaCaja (Join-Path $script:respaldo 'caja') }
+        Poner-Lo-De-Antes
         if ($servicio) {
             Set-Service -Name $nombre -StartupType (Modo-De-Arranque $servicio.Modo)
             $fallo = Arrancar-Servicio
@@ -548,23 +650,83 @@ function Regresar([string]$porque) {
             if ($fallo) { throw "la version de antes tampoco contesto: $fallo" }
         }
     } catch {
-        Escribir "No se pudo regresar solo: $(Mensaje $_)" 'Red'
-        if ($servicio) {
-            # Que nada toque la base hasta regresarla a mano.
-            try { Set-Service -Name $nombre -StartupType Disabled; Detener-Servicio } catch { }
-            Escribir 'El servicio quedo detenido y deshabilitado, para que nada toque la base hasta regresarla a mano.' 'Red'
-        }
-        Escribir "Lo de antes esta completo en $($script:respaldo): base\, servicio\ y caja\. Para regresarlo a mano: docs/pruebas-en-tienda.md, 'Actualizar la caja 2 del piloto'." 'Red'
-        Escribir "El registro de lo que paso: $($script:bitacora)"
-        Escribir "La version nueva no quedo porque $porque."
-        Salir 2
+        No-Pudo-Regresar (Mensaje $_) $porque
     }
+    Quitar-Nota
     Limpiar-Actualizaciones
     # El instalador enseña solo los últimos 3 renglones (instalar-pc.ps1, Lo-Que-Dijo): el porqué va al final.
     Escribir "El registro: $($script:bitacora) (y en el Visor de eventos de Windows: Registros de Windows, Aplicacion)."
     Escribir "Se regreso a la version $($script:anterior): el servicio contesta, y la base y la caja son las de antes de actualizar. Ya se puede abrir la caja." 'Yellow'
     Escribir "La version nueva no quedo porque $porque."
     Salir 1
+}
+
+# ── 7. y 8.: arrancar la versión nueva y revisar que conteste (al actualizar, y al terminar una actualización que se cortó) ──
+
+function Arrancar-Y-Revisar {
+    Escribir "Arrancando el servicio y esperando a que conteste con la version $nueva..."
+    $script:arranque = Get-Date
+    # Antes de habilitarlo: desde aquí la base pudo migrarse, y una vuelta atrás la regresa.
+    try { Escribir-Nota 'cambiando' } catch { Regresar "no se pudo dejar la nota ${notaDeActualizacion} ($(Mensaje $_))" }
+    Set-Service -Name $nombre -StartupType (Modo-De-Arranque $servicio.Modo)
+    $servicioAhora = Get-Service -Name $nombre
+    # Al terminar una que se cortó, Windows pudo haberlo arrancado ya: se le espera, no se arranca encima.
+    if ($servicioAhora.Status -eq 'StopPending') { try { $servicioAhora.WaitForStatus('Stopped', (New-TimeSpan -Seconds 30)) } catch { } }
+    if ((Get-Service -Name $nombre).Status -eq 'Stopped') {
+        $fallo = Arrancar-Servicio
+        if ($fallo) { Regresar "Windows no lo pudo arrancar ($fallo)" }
+    }
+    $resultado = Esperar-Servicio $nueva ($MinutosDeEspera * 60)
+    if (-not $resultado.Bien) {
+        Regresar "no contesto con la version $nueva ($($resultado.Porque))"
+    }
+    if ($resultado.Estado.avisoBase -and -not $yaDanada) {
+        Regresar "la revision de la base al arrancar aviso: $($resultado.Estado.avisoBase)"
+    }
+}
+
+# Ctrl+C o un error que no se esperaba, ya empezado el cambio: el servicio no se queda deshabilitado sin decirlo. La nota se queda: al
+# correrlo otra vez, se termina o se regresa con su respaldo.
+function Al-Interrumpirse {
+    if ($script:terminado -or -not $servicio) { return }
+    try { Set-Service -Name $nombre -StartupType (Modo-De-Arranque $servicio.Modo) } catch { }
+    Escribir 'Se interrumpio a la mitad. Vuelve a correr actualizar.ps1 con este paquete (o el instalador): termina lo que quedo a medias, o regresa con su respaldo.' 'Red'
+    if ($script:respaldo) { Escribir "Lo de antes esta en $($script:respaldo)." 'Red' }
+}
+
+# ── Una actualización que se cortó (la nota) ──
+
+# Lo de esa vez, para terminarla o regresar con su respaldo: su respaldo y su registro, las versiones, el servicio como estaba antes de
+# empezar (su ruta y su modo) y lo que se alcanzó a cambiar.
+function Retomar-La-Cortada($nota) {
+    $script:respaldo = $nota['respaldo']
+    $script:bitacora = Join-Path $script:respaldo 'actualizar.log'
+    foreach ($linea in $script:pendiente) { [IO.File]::AppendAllText($script:bitacora, $linea + "`r`n", $utf8) }
+    $script:anterior = $nota['anterior']
+    $script:inicioDelCambio = Fecha-De $nota['desde']
+    $script:arranque = Fecha-De $nota['arranco']
+    $script:yaDanada = $nota['danada'] -eq 'si'
+    $ahora = $script:servicio
+    $script:servicio = Servicio-De $nota['ruta'] $nota['modo'] $ahora.Estado
+    $script:versionServicio = Leer-Version (Join-Path $script:respaldo 'servicio\PapeleriaPos.Servicio.exe')
+    $script:cambiado = @{
+        Servicio = Test-Path -LiteralPath (Join-Path $script:respaldo 'servicio')
+        Ruta     = $ahora.Ruta -ne $nota['ruta']
+        Caja     = $cajaInstalada -and (Test-Path -LiteralPath (Join-Path $script:respaldo 'caja'))
+    }
+}
+
+# Los programas nuevos ya estaban puestos: falta lo de los pasos 7 y 8.
+function Terminar-La-Cortada {
+    Arrancar-Y-Revisar
+    Quitar-Nota
+    Limpiar-Actualizaciones
+    Escribir ''
+    Escribir "El respaldo de antes (la base, el servicio y la caja) quedo en $($script:respaldo)."
+    if ($cajaInstalada) { Escribir 'Ya se puede abrir la caja.' }
+    # El instalador enseña los últimos 3 renglones (y busca «se habia cortado a la mitad» en todos).
+    Escribir "Se termino la actualizacion que se habia cortado, de $($script:anterior) a ${nueva}: el servicio se volvio a habilitar y contesta." 'Green'
+    Salir 0
 }
 
 # ══ 1. Qué hay y qué trae el paquete ══
@@ -597,6 +759,104 @@ $servicio = Servicio-Instalado
 $cajaInstalada = Test-Path -LiteralPath (Join-Path $carpetaCaja 'PapeleriaPos.Caja.exe')
 if (-not $servicio -and -not $cajaInstalada) {
     Terminar 'En esta PC no esta instalado el servicio ni la caja. La primera vez se instalan con servicio\instalar-servicio.ps1 y caja\instalar-caja.ps1.'
+}
+
+# Una actualización anterior que se cortó (su nota): qué se retoma. Lo de cada fase, arriba; aquí, lo que ya no vale.
+$script:cortada = $null
+$nota = Leer-Nota
+if ($nota) {
+    $fase = [string]$nota['fase']
+    # Una restauración después de esa vez (deja la base de antes en antes-de-restaurar-<fecha>) que dejó el servicio deshabilitado: es
+    # restaurar.ps1 con la base a medio mover, y arrancarlo abriría una base a medias. Eso se arregla como dice restaurar.ps1, no aquí.
+    $escrita = (Get-Item -LiteralPath $notaDeActualizacion).LastWriteTime
+    $restauradaDespues = @(Get-ChildItem -LiteralPath $datos -Directory -Filter 'antes-de-restaurar-*' -ErrorAction SilentlyContinue |
+            Where-Object { $_.CreationTime -gt $escrita }).Count -gt 0
+    if (-not $servicio) {
+        Escribir 'Quedo la nota de una actualizacion que no termino, pero en esta PC ya no esta el servicio: no hay nada que retomar.'
+        Quitar-Nota
+    } elseif ($restauradaDespues -and $servicio.Modo -eq 'Disabled') {
+        Escribir 'Quedo la nota de una actualizacion que no termino, pero despues una restauracion dejo el servicio deshabilitado (restaurar.ps1): no se retoma.' 'Yellow'
+        Quitar-Nota
+    } elseif ($fase -eq 'no-regreso') {
+        if ($servicio.Modo -ne 'Disabled') {
+            Escribir 'Una actualizacion anterior no pudo regresar sola, pero el servicio ya se volvio a habilitar: se sigue como siempre.'
+            Quitar-Nota
+        } elseif (-not $Forzar) {
+            Terminar ("NO VENDAS EN ESTA CAJA: una actualizacion anterior (de {0} a {1}) no pudo regresar sola y dejo el servicio deshabilitado a proposito, para que nada toque la base hasta regresarla a mano. Lo de antes esta completo en {2}: base\, servicio\ y caja\. Para regresarlo: docs/pruebas-en-tienda.md, 'Actualizar la caja 2 del piloto' (con -Forzar se actualiza encima)." -f $nota['anterior'], $nota['nueva'], $nota['respaldo']) 2
+        } else {
+            Escribir 'Una actualizacion anterior no pudo regresar sola y dejo el servicio deshabilitado: se actualiza encima (-Forzar).' 'Yellow'
+            $servicio.Modo = $nota['modo']
+            Quitar-Nota
+        }
+    } elseif ($fase -in @('respaldando', 'cambiando', 'regresando')) {
+        $script:cortada = $nota
+    } else {
+        Escribir "Quedo una nota de actualizacion que no se entiende (fase '$fase'): no se retoma." 'Yellow'
+        Quitar-Nota
+    }
+}
+
+if ($script:cortada) {
+    $nota = $script:cortada
+    $respaldoCortado = [string]$nota['respaldo']
+    $conRespaldo = $nota['fase'] -ne 'respaldando' -and $respaldoCortado -and (Test-Path -LiteralPath $respaldoCortado)
+    if ($nota['fase'] -ne 'respaldando' -and -not $conRespaldo) {
+        Terminar ("NO VENDAS EN ESTA CAJA: una actualizacion anterior (de {0} a {1}) se corto a la mitad y no esta su respaldo ({2}): no se puede terminar ni regresar sola. Para regresarla: docs/pruebas-en-tienda.md, 'Actualizar la caja 2 del piloto'." -f $nota['anterior'], $nota['nueva'], $respaldoCortado) 2
+    }
+    # Qué se alcanzó a cambiar: lo instalado contra lo de antes (el respaldo de esa vez) y contra lo nuevo (el paquete).
+    $ahoraServicio = Leer-Version $servicio.Exe
+    $ahoraCaja = $null
+    if ($cajaInstalada) { $ahoraCaja = Leer-Version (Join-Path $carpetaCaja 'PapeleriaPos.Caja.exe') }
+    $paqueteServicio = Leer-Version $nuevoServicio
+    $paqueteCaja = Leer-Version $nuevaCaja
+    $comoAntes = $true
+    if ($conRespaldo) {
+        $antesServicio = Leer-Version (Join-Path $respaldoCortado 'servicio\PapeleriaPos.Servicio.exe')
+        $antesCaja = Leer-Version (Join-Path $respaldoCortado 'caja\PapeleriaPos.Caja.exe')
+        if ($antesServicio -and (-not $ahoraServicio -or $ahoraServicio.Numero -ne $antesServicio.Numero)) { $comoAntes = $false }
+        if ($cajaInstalada -and $antesCaja -and (-not $ahoraCaja -or $ahoraCaja.Numero -ne $antesCaja.Numero)) { $comoAntes = $false }
+        if ($servicio.Ruta -ne $nota['ruta']) { $comoAntes = $false }
+    }
+    $yaPuesto = $conRespaldo -and $nota['fase'] -eq 'cambiando' -and $paqueteServicio.Texto -eq $nota['nueva'] -and
+        $ahoraServicio -and $ahoraServicio.Numero -eq $paqueteServicio.Numero -and
+        (-not $cajaInstalada -or ($ahoraCaja -and $ahoraCaja.Numero -eq $paqueteCaja.Numero))
+    if ($yaPuesto) {
+        # A12-03: con los programas nuevos ya puestos, se termina con el respaldo de esa vez (si no contesta, regresa con él).
+        $nueva = $paqueteServicio.Texto
+        Retomar-La-Cortada $nota
+        Escribir "La actualizacion de $($script:anterior) a $nueva se habia cortado a la mitad (se fue la luz o se cerro), con los programas nuevos ya puestos: se termina ahora." 'Yellow'
+        # Como el paso 3; si se cancela, no se cambia nada y la nota se queda.
+        if ($cajaInstalada) { Cerrar-Caja }
+        try { Terminar-La-Cortada } finally { Al-Interrumpirse }
+    }
+    if ($comoAntes) {
+        # No se alcanzó a cambiar ningún programa: es como antes de empezar, con el servicio deshabilitado. Vuelve a quedar como estaba y
+        # se actualiza como siempre (con un respaldo nuevo, igual al de esa vez).
+        Escribir 'Una actualizacion anterior se corto antes de cambiar los programas: el servicio vuelve a quedar como estaba, y se actualiza otra vez.' 'Yellow'
+        Set-Service -Name $nombre -StartupType (Modo-De-Arranque $nota['modo'])
+        if ((Get-Service -Name $nombre).Status -eq 'Stopped') {
+            $fallo = Arrancar-Servicio
+            if ($fallo) { Escribir "  Windows no lo pudo arrancar: $fallo" 'Yellow' }
+            elseif ($ahoraServicio) { [void](Esperar-Servicio $ahoraServicio.Texto 120) }
+        }
+    } else {
+        # A medias de otra forma (un programa nuevo y otro no, otro paquete, o a media vuelta atrás): primero lo de antes con el respaldo de
+        # esa vez, los programas y la base juntos; después, una actualización de siempre (con su respaldo y su registro).
+        $nueva = $nota['nueva']
+        Retomar-La-Cortada $nota
+        Escribir "La actualizacion de $($script:anterior) a $nueva se habia cortado a la mitad (se fue la luz o se cerro): primero se regresa a la $($script:anterior) con su respaldo, los programas y la base, y despues se actualiza otra vez." 'Yellow'
+        if ($cajaInstalada) { Cerrar-Caja }
+        try { Escribir-Nota 'regresando' } catch { Escribir "  (No se pudo dejar la nota ${notaDeActualizacion}: $(Mensaje $_))" }
+        try { Poner-Lo-De-Antes } catch { No-Pudo-Regresar (Mensaje $_) 'se habia cortado a la mitad y no se pudo regresar con su respaldo' }
+        Set-Service -Name $nombre -StartupType (Modo-De-Arranque $servicio.Modo)
+        Quitar-Nota
+        Escribir "Ya esta como antes de esa vez (la $($script:anterior), con su base): se actualiza." 'Yellow'
+        $script:bitacora = $null
+        $script:respaldo = $null
+        $script:arranque = $null
+    }
+    $servicio = Servicio-Instalado
+    Quitar-Nota
 }
 
 $versionNuevaServicio = Leer-Version $nuevoServicio
@@ -717,6 +977,8 @@ function Actualizar {
             # Desde aquí, cómo queda el servicio lo dice este script: la nota de que se cortó a la mitad sacar la base para la mudanza
             # (instalar-pc.ps1, que con ella lo volvería a habilitar al correr otra vez) ya no vale.
             Remove-Item -LiteralPath (Join-Path $datos 'mudanza-sacando.txt') -Force -ErrorAction SilentlyContinue
+            # Antes de deshabilitarlo: si se corta desde aquí, la siguiente vez sabe por qué quedó deshabilitado.
+            Escribir-Nota 'respaldando'
             Set-Service -Name $nombre -StartupType Disabled
             Detener-Servicio
             Escribir 'Respaldando la base y el servicio...'
@@ -730,7 +992,7 @@ function Actualizar {
     } catch {
         Escribir "No se pudo respaldar: $(Mensaje $_)" 'Red'
         if ($servicio) {
-            try { Set-Service -Name $nombre -StartupType (Modo-De-Arranque $servicio.Modo); [void](Arrancar-Servicio) } catch { }
+            try { Set-Service -Name $nombre -StartupType (Modo-De-Arranque $servicio.Modo); [void](Arrancar-Servicio); Quitar-Nota } catch { }
         }
         Escribir 'No se cambio nada: el servicio sigue con la version de antes.' 'Red'
         Salir 1
@@ -742,6 +1004,11 @@ function Actualizar {
     $script:arranque = $null
     # Lo que ya se cambió: es lo único que regresa la vuelta atrás.
     $script:cambiado = @{ Servicio = $false; Ruta = $false; Caja = $false }
+    # El respaldo ya está completo: desde aquí, un corte se termina o se regresa con él.
+    if ($servicio) {
+        try { Escribir-Nota 'cambiando' }
+        catch { Regresar "no se pudo dejar la nota ${notaDeActualizacion} ($(Mensaje $_))" }
+    }
     try {
         # Respaldar tarda: alguien pudo abrirla mientras. Se regresa antes de cambiar nada, y basta con cerrarla y correr esto otra vez.
         if ($cajaInstalada -and (Cajas-Abiertas).Count -gt 0) { throw 'se abrio la caja mientras se respaldaba: cierrala y vuelve a correr actualizar.ps1' }
@@ -768,28 +1035,14 @@ function Actualizar {
         Regresar "no se pudieron poner los programas nuevos ($(Mensaje $_))"
     }
 
-    if ($servicio) {
-        Escribir "Arrancando el servicio y esperando a que conteste con la version $nueva..."
-        Set-Service -Name $nombre -StartupType (Modo-De-Arranque $servicio.Modo)
-        $script:arranque = Get-Date
-        $fallo = Arrancar-Servicio
-        if ($fallo) {
-            Regresar "Windows no lo pudo arrancar ($fallo)"
-        }
-        $resultado = Esperar-Servicio $nueva ($MinutosDeEspera * 60)
-        if (-not $resultado.Bien) {
-            Regresar "no contesto con la version $nueva ($($resultado.Porque))"
-        }
-        if ($resultado.Estado.avisoBase -and -not $yaDanada) {
-            Regresar "la revision de la base al arrancar aviso: $($resultado.Estado.avisoBase)"
-        }
-    }
+    if ($servicio) { Arrancar-Y-Revisar }
 
     Escribir ''
     Escribir "Actualizado de $($script:anterior) a $nueva." 'Green'
     if ($script:cambiado.Ruta) { Escribir "El servicio estaba en $($servicio.Carpeta): ahora va en $carpetaServicio. La carpeta de antes ya no se usa (se puede borrar)." }
     Escribir "El respaldo de antes (la base, el servicio y la caja) quedo en $($script:respaldo)."
     if ($cajaInstalada) { Escribir 'Ya se puede abrir la caja.' }
+    Quitar-Nota
     Limpiar-Actualizaciones
     Salir 0
 }
@@ -797,10 +1050,5 @@ function Actualizar {
 try {
     Actualizar
 } finally {
-    # Ctrl+C o un error que no se esperaba, ya empezado el cambio: el servicio no se queda deshabilitado sin decirlo.
-    if (-not $script:terminado -and $servicio) {
-        try { Set-Service -Name $nombre -StartupType (Modo-De-Arranque $servicio.Modo) } catch { }
-        Escribir 'Se interrumpio a la mitad. Vuelve a correr actualizar.ps1 con este paquete (con -Forzar si dice que ya esta instalada): recupera lo que quedo a medias.' 'Red'
-        if ($script:respaldo) { Escribir "Lo de antes esta en $($script:respaldo)." 'Red' }
-    }
+    Al-Interrumpirse
 }

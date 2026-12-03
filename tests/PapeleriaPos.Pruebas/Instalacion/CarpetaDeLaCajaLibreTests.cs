@@ -170,12 +170,16 @@ public sealed class CarpetaDeLaCajaLibreTests
     {
         // El instalador enseña los últimos 3 renglones (instalar-pc.ps1, Lo-Que-Dijo): el porqué va en el último, y no al principio.
         Assert.Contains("($lineas | Select-Object -Last $cuantos)", ContratoDelInstaladorTests.Leer("instalacion", "instalar-pc.ps1"));
-        var regresar = ContratoDelInstaladorTests.SinComentarios(
-            ContratoDelInstaladorTests.FuncionDelScript(ContratoDelInstaladorTests.Leer("instalacion", "actualizar.ps1"), "Regresar"));
-        foreach (var salida in new[] { "Salir 1", "Salir 2" })
+        var actualizar = ContratoDelInstaladorTests.Leer("instalacion", "actualizar.ps1");
+        var regresar = ContratoDelInstaladorTests.SinComentarios(ContratoDelInstaladorTests.FuncionDelScript(actualizar, "Regresar"));
+        // Si tampoco pudo regresar, termina en No-Pudo-Regresar, con el mismo porqué.
+        Assert.Contains("No-Pudo-Regresar (Mensaje $_) $porque", regresar);
+        var noPudo = ContratoDelInstaladorTests.SinComentarios(ContratoDelInstaladorTests.FuncionDelScript(actualizar, "No-Pudo-Regresar"));
+        foreach (var (funcion, salida) in new[] { (regresar, "Salir 1"), (noPudo, "Salir 2") })
         {
-            var antes = regresar[..regresar.IndexOf(salida, StringComparison.Ordinal)].TrimEnd();
-            Assert.EndsWith("Escribir \"La version nueva no quedo porque $porque.\"", antes);
+            var donde = funcion.IndexOf(salida, StringComparison.Ordinal);
+            Assert.True(donde >= 0, $"No termina con {salida}");
+            Assert.EndsWith("Escribir \"La version nueva no quedo porque $porque.\"", funcion[..donde].TrimEnd());
         }
     }
 
