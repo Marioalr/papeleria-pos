@@ -257,7 +257,7 @@ public sealed class EnlazarConElCentralTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Enlazar_y_desenlazar_avisan_en_todas_las_cajas_y_el_aviso_se_va_solo_a_los_tres_dias()
+    public async Task Enlazar_cambiar_de_central_y_desenlazar_avisan_en_todas_las_cajas_y_el_aviso_se_va_solo_a_los_tres_dias()
     {
         await using var tienda = await TiendaConCentralAsync();
         var (http, caja, dueno, _) = await PrincipalAsync(tienda);
@@ -279,11 +279,24 @@ public sealed class EnlazarConElCentralTests : IAsyncLifetime
         Assert.DoesNotContain(codigo, alEnlazar.Titulo + alEnlazar.Texto, StringComparison.Ordinal);
         Assert.DoesNotContain(llave, alEnlazar.Titulo + alEnlazar.Texto, StringComparison.Ordinal);
 
-        // Desenlazar también avisa (cambiar la dirección es desenlazar y enlazar): los dos se quedan a la vista.
+        // Enlazar encima, con otra dirección (con un código de --reenlazar): el aviso dice que cambió de central y a dónde subía antes.
+        const string Otra = "http://100.64.0.11:5080";
+        var configuracion = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["Datos:Carpeta"] = CarpetaDelCentral }).Build();
+        var reenlazar = new StringWriter();
+        Assert.Equal(0, await CodigoDeEnlaceDelCentral.CorrerAsync(configuracion, [EnlaceDeSucursales.OpcionReenlazar, caja.SucursalId.ToString()], reenlazar,
+            new StringWriter()));
+        var otroCodigo = System.Text.RegularExpressions.Regex.Match(reenlazar.ToString(), "[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}").Value;
+        var respuesta = await EnlazarAsync(http, caja, dueno, otroCodigo, "3333", Otra);
+        Assert.True(respuesta.IsSuccessStatusCode, await respuesta.Content.ReadAsStringAsync());
+        var alCambiar = Assert.Single((await DelEnlaceAsync()).Where(a => a.Titulo.Contains("cambió de central", StringComparison.Ordinal)));
+        Assert.Contains($"{Otra}/", alCambiar.Titulo, StringComparison.Ordinal);
+        Assert.Contains($"Antes subía a {Direccion}/", alCambiar.Texto, StringComparison.Ordinal);
+
+        // Desenlazar también avisa: los tres se quedan a la vista.
         Assert.True((await http.PostAsJsonAsync($"api/cajas/{caja.Id}/central/desenlazar", new SolicitudDelCentral(dueno.UsuarioId))).IsSuccessStatusCode);
         var avisos = await DelEnlaceAsync();
-        Assert.Equal(2, avisos.Count);
-        Assert.Contains(avisos, a => a.Titulo.Contains("desenlazó", StringComparison.Ordinal) && a.Titulo.Contains($"{Direccion}/", StringComparison.Ordinal));
+        Assert.Equal(3, avisos.Count);
+        Assert.Contains(avisos, a => a.Titulo.Contains("desenlazó", StringComparison.Ordinal) && a.Titulo.Contains($"{Otra}/", StringComparison.Ordinal));
 
         // Nadie los quita a mano: el trabajo de la subida los retira a los tres días, haya o no enlace.
         await using (var db = tienda.Base())
@@ -291,10 +304,10 @@ public sealed class EnlazarConElCentralTests : IAsyncLifetime
             Assert.Equal(0, await ApiCentralDeLaTienda.QuitarAvisosViejosDelEnlaceAsync(db, DateTime.UtcNow.AddDays(3).AddMinutes(-5)));
             await db.SaveChangesAsync();
         }
-        Assert.Equal(2, (await DelEnlaceAsync()).Count);
+        Assert.Equal(3, (await DelEnlaceAsync()).Count);
         await using (var db = tienda.Base())
         {
-            Assert.Equal(2, await ApiCentralDeLaTienda.QuitarAvisosViejosDelEnlaceAsync(db, DateTime.UtcNow.AddDays(3).AddMinutes(5)));
+            Assert.Equal(3, await ApiCentralDeLaTienda.QuitarAvisosViejosDelEnlaceAsync(db, DateTime.UtcNow.AddDays(3).AddMinutes(5)));
             await db.SaveChangesAsync();
         }
         Assert.Empty(await DelEnlaceAsync());
