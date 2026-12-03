@@ -513,28 +513,43 @@ public class AntesYDespuesImpresorasTests
         using var clienteApagada = new HttpClient(apagadaHttp);
         var carpeta = Path.Combine(Path.GetTempPath(), "antes-y-despues-" + Guid.NewGuid().ToString("N"));
         var consola = new StringWriter();
+        var salida = TextWriter.Synchronized(consola);
+        // Lo que la vigilancia ya anotó del trabajo 12 en ese estado (la sesión escribe con lock sobre su salida).
+        async Task VistoAsync(string estado)
+        {
+            var limite = DateTime.UtcNow.AddSeconds(30);
+            while (DateTime.UtcNow < limite)
+            {
+                string texto;
+                lock (salida)
+                    texto = consola.ToString();
+                if (texto.Split('\n').Any(l => l.Contains("IPP 127.0.0.1: trabajo 12:") && l.Contains(estado)))
+                    return;
+                await Task.Delay(20);
+            }
+        }
         var lectores = new[]
         {
             new LectorImpresora("127.0.0.1", cliente, TimeProvider.System, Opciones(agente)),
             new LectorImpresora("localhost", clienteApagada, TimeProvider.System, Opciones(apagadaSnmp) with { EsperaSnmpMs = 100 }),
         };
-        var sesion = new AntesYDespues(lectores, carpeta, TextWriter.Synchronized(consola), TimeProvider.System,
+        var sesion = new AntesYDespues(lectores, carpeta, salida, TimeProvider.System,
             new OpcionesAntesYDespues { VigilarIpp = true, PausaVigilancia = TimeSpan.FromMilliseconds(50), Espera = TimeSpan.Zero });
         var renglones = new Queue<Func<Task<string?>>>(
         [
             () => Task.FromResult<string?>("Copia color panel"),
             async () =>
             {
-                // Mientras «se hace»: sale un trabajo por IPP, sube el contador y el color.
-                await Task.Delay(200);
+                // Mientras «se hace»: sale un trabajo por IPP, sube el contador y el color. Cada estado del trabajo se deja
+                // hasta que la vigilancia lo vio (con la PC cargada, una pausa fija se le podía pasar entera).
                 lock (http.Trabajos)
                     http.Trabajos.Add((12, "Factura Juan.pdf", 5, 0));
-                await Task.Delay(300);
+                await VistoAsync("job-state=5 (processing)");
                 lock (http.Trabajos)
                     http.Trabajos[0] = (12, "Factura Juan.pdf", 9, 2);
                 agente.Numero(Contador, 64715);
                 agente.Poner(LectorImpresora.EpsonSt, 0x04, St2(25061, 39654));
-                await Task.Delay(300);
+                await VistoAsync("job-state=9 (completed)");
                 return "";
             },
             () => Task.FromResult<string?>("  "),
