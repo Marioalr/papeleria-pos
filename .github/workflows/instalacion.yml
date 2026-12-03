@@ -192,6 +192,85 @@ jobs:
           Que ((Huella-De-ServicioJson) -eq (Get-Content -LiteralPath $HuellaServicioJson)) 'servicio.json quedo igual'
           Que ((Respaldos).Count -eq 3) 'quedo el respaldo de este intento'
 
+      # Auditoría 2, A12-03: un corte (se va la luz) a media actualización, de la 1.0.1 a la 1.0.2, con los programas nuevos ya puestos. Se
+      # corta actualizar.ps1 como un apagón al ir a arrancar el servicio nuevo, y lo que el apagón le hace al servicio se hace aquí
+      # (Como-Tras-Un-Apagon): deshabilitado y sin correr. Correrlo otra vez (como el instalador, sin -Forzar) lo termina.
+      - name: Un corte a media actualizacion con los programas nuevos ya puestos - al correrlo otra vez se termina y el servicio contesta
+        run: |
+          . .github\instalacion\ayudas.ps1
+          $r = Correr (Join-Path $Paquetes 'v1\actualizar.ps1') @('-Forzar')
+          Que ($r.Codigo -eq 0 -and $null -ne (Esperar-Version '1.0.1' 60)) 'de vuelta en la 1.0.1, para actualizar a la 1.0.2'
+          $r = Cortar-Al-Ver (Join-Path $Paquetes 'v2\actualizar.ps1') @() 'Arrancando el servicio'
+          Que $r.Vio 'se corto al ir a arrancar el servicio nuevo'
+          Que (Como-Tras-Un-Apagon) 'el servicio quedo como tras el apagon: deshabilitado y sin correr'
+          Que ((Version-De $ExeServicio) -eq '1.0.2' -and (Version-De $ExeCaja) -eq '1.0.2') 'el servicio y la caja ya eran los 1.0.2'
+          Que ($null -eq (Estado)) 'y el servicio, deshabilitado, no contesta'
+          Write-Host "  La nota de la actualizacion: $(Test-Path -LiteralPath $NotaDeActualizacion)"
+          $r = Correr (Join-Path $Paquetes 'v2\actualizar.ps1')
+          $ensena = Lo-Que-Ensena-El-Instalador $r
+          Write-Host "  El instalador ensenaria: $ensena"
+          Que ($r.Codigo -eq 0) 'al correrlo otra vez termino bien'
+          Que ($ensena -match 'Se termino la actualizacion que se habia cortado, de 1\.0\.1 a 1\.0\.2') 'lo que ensena el instalador dice que se termino la que se habia cortado'
+          $estado = Esperar-Version '1.0.2' 60
+          Que ($null -ne $estado -and $estado.pilotoEleventa) 'api/estado contesta con la 1.0.2 y lee servicio.json'
+          Que ((Get-Service -Name PapeleriaPos).StartType -eq 'Automatic') 'el servicio quedo automatico otra vez'
+          Que (-not (Test-Path -LiteralPath $NotaDeActualizacion)) 'sin la nota'
+          Que (Marca revisar) 'la marca sigue en la base'
+          Que ((Huella-De-ServicioJson) -eq (Get-Content -LiteralPath $HuellaServicioJson)) 'servicio.json quedo igual'
+
+      # Y si se corta con el servicio nuevo ya puesto y la caja todavía no (su carpeta, ocupada en ese momento): correrlo otra vez pone lo de
+      # antes con el respaldo de esa vez (el servicio y la caja 1.0.1, con su base) y actualiza como siempre, con un respaldo de la 1.0.1.
+      - name: Un corte a media actualizacion con un programa nuevo y otro no - pone lo de antes con su respaldo y actualiza
+        run: |
+          . .github\instalacion\ayudas.ps1
+          $r = Correr (Join-Path $Paquetes 'v1\actualizar.ps1') @('-Forzar')
+          Que ($r.Codigo -eq 0 -and $null -ne (Esperar-Version '1.0.1' 60)) 'de vuelta en la 1.0.1'
+          $carpetaCaja = Join-Path $Programa 'Caja'
+          $global:ocupa = $null
+          try {
+            $r = Cortar-Al-Ver (Join-Path $Paquetes 'v2\actualizar.ps1') @() 'esta ocupada' 'Poniendo el servicio nuevo' { $global:ocupa = Ocupar-Carpeta $carpetaCaja }
+          } finally {
+            if ($global:ocupa) { Stop-Process -Id $global:ocupa.Id -Force -ErrorAction SilentlyContinue; $global:ocupa.WaitForExit(10000) | Out-Null }
+          }
+          Que $r.Vio 'se corto mientras esperaba a que se soltara la carpeta de la caja'
+          Que ((Version-De $ExeServicio) -eq '1.0.2' -and (Version-De $ExeCaja) -eq '1.0.1') 'el servicio ya era el 1.0.2 y la caja seguia en la 1.0.1'
+          Que ((Get-Service -Name PapeleriaPos).StartType -eq 'Disabled') 'con el servicio deshabilitado'
+          $r = Correr (Join-Path $Paquetes 'v2\actualizar.ps1')
+          Que ($r.Codigo -eq 0) 'al correrlo otra vez termino bien'
+          Que ($r.Texto -match 'primero se regresa a la 1\.0\.1 con su respaldo') 'primero regreso a la 1.0.1 con el respaldo de esa vez'
+          Que ($r.Texto -match 'Actualizado de 1\.0\.1 a 1\.0\.2') 'y despues: Actualizado de 1.0.1 a 1.0.2'
+          $nuevo = (Respaldos)[-1].FullName
+          Que ($nuevo -match '-1\.0\.1$' -and (Version-De (Join-Path $nuevo 'servicio\PapeleriaPos.Servicio.exe')) -eq '1.0.1') "el respaldo de esta vez es de la 1.0.1, con su servicio ($nuevo)"
+          $estado = Esperar-Version '1.0.2' 60
+          Que ($null -ne $estado -and $estado.pilotoEleventa) 'api/estado contesta con la 1.0.2 y lee servicio.json'
+          Que ((Version-De $ExeCaja) -eq '1.0.2') 'la caja es la 1.0.2'
+          Que ((Get-Service -Name PapeleriaPos).StartType -eq 'Automatic') 'el servicio quedo automatico'
+          Que (-not (Test-Path -LiteralPath $NotaDeActualizacion)) 'sin la nota'
+          Que (-not (Test-Path "$carpetaCaja.anterior") -and -not (Test-Path "$carpetaCaja.nuevo")) 'sin restos de la carpeta de la caja'
+          Que (Marca revisar) 'la marca sigue en la base'
+
+      # Si una vuelta atrás no pudo, actualizar.ps1 deja el servicio deshabilitado a propósito y su nota lo dice («no-regreso»; aquí se
+      # escribe a mano): correrlo otra vez no lo arranca, termina con 2 y dice «NO VENDAS EN ESTA CAJA». Ya habilitado a mano, sigue.
+      - name: Despues de una vuelta atras que no pudo - no arranca nada y dice no vendas, hasta que se habilita a mano
+        run: |
+          . .github\instalacion\ayudas.ps1
+          Stop-Service -Name PapeleriaPos -Force
+          Set-Service -Name PapeleriaPos -StartupType Disabled
+          $nota = "fase=no-regreso`r`nrespaldo=$((Respaldos)[-1].FullName)`r`nanterior=1.0.1`r`nnueva=1.0.2`r`nmodo=Auto`r`n"
+          [IO.File]::WriteAllText($NotaDeActualizacion, $nota, (New-Object System.Text.UTF8Encoding $false))
+          $respaldos = (Respaldos).Count
+          $r = Correr (Join-Path $Paquetes 'v2\actualizar.ps1')
+          Que ($r.Codigo -eq 2) 'actualizar.ps1 termino con 2'
+          Que ((Lo-Que-Ensena-El-Instalador $r) -match 'NO VENDAS EN ESTA CAJA') 'y lo que ensena el instalador dice NO VENDAS EN ESTA CAJA'
+          Que ((Get-Service -Name PapeleriaPos).StartType -eq 'Disabled' -and $null -eq (Estado)) 'el servicio sigue deshabilitado y sin contestar'
+          Que ((Respaldos).Count -eq $respaldos -and (Test-Path -LiteralPath $NotaDeActualizacion)) 'sin respaldo nuevo, y la nota se queda'
+          Set-Service -Name PapeleriaPos -StartupType Automatic
+          Start-Service -Name PapeleriaPos
+          $r = Correr (Join-Path $Paquetes 'v2\actualizar.ps1')
+          Que ($r.Codigo -eq 0 -and $r.Texto -match 'Ya esta instalada') 'habilitado a mano: ya esta instalada'
+          Que (-not (Test-Path -LiteralPath $NotaDeActualizacion)) 'y la nota se quito'
+          Que ($null -ne (Esperar-Version '1.0.2' 60)) 'api/estado contesta con la 1.0.2'
+
       # Tienda, 2026-11-30: al actualizar desde la caja, el instalador heredó la carpeta de la caja como su carpeta actual y Windows no
       # dejó cambiarle el nombre. Antes de detener el servicio, actualizar.ps1 revisa que se deje y, si está ocupada, espera hasta 30 s.
       # Aquí un programa la tiene como carpeta actual hasta que actualizar.ps1 dice que espera; entonces se cierra y la actualización sigue.

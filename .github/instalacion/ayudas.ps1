@@ -14,6 +14,8 @@ $Datos = Join-Path $env:ProgramData 'PapeleriaPos'
 $Base = Join-Path $Datos 'pos.db'
 $ServicioJson = Join-Path $Datos 'servicio.json'
 $Actualizaciones = Join-Path $Datos 'actualizaciones'
+# La deja actualizar.ps1 mientras cambia el programa: si se queda, esa vez se cortó.
+$NotaDeActualizacion = Join-Path $Datos 'actualizando.txt'
 $Programa = Join-Path $env:ProgramFiles 'PapeleriaPos'
 $ExeServicio = Join-Path $Programa 'Servicio\PapeleriaPos.Servicio.exe'
 $ExeCaja = Join-Path $Programa 'Caja\PapeleriaPos.Caja.exe'
@@ -65,6 +67,38 @@ function Correr-Y-Al-Ver([string]$script, [string[]]$argumentos, [string]$Cuando
     foreach ($linea in $lineas) { Write-Host "    $linea" }
     Write-Host "<<< salio con el codigo $($proceso.ExitCode) (vio «$Cuando»: $vio)" -ForegroundColor Cyan
     [pscustomobject]@{ Codigo = $proceso.ExitCode; Texto = ($lineas -join "`n"); Vio = $vio }
+}
+
+# Como Correr-Y-Al-Ver, pero en cuanto dice $Cuando lo corta como un apagón: su proceso termina ahí, sin hacer nada más (ni su finally).
+# Antes, en cuanto dice $AlVer, corre $Accion (una vez): para ocupar una carpeta en ese momento y que espere ahí. Lo que un apagón le haría
+# al servicio (detenerlo) lo hace quien llama.
+function Cortar-Al-Ver([string]$script, [string[]]$argumentos, [string]$Cuando, [string]$AlVer = '', [scriptblock]$Accion = $null) {
+    $salida = Join-Path $env:RUNNER_TEMP ('salida-{0}.txt' -f [guid]::NewGuid())
+    $errores = "$salida.err"
+    Write-Host ">>> $script $($argumentos -join ' ') (se corta al ver «$Cuando»)" -ForegroundColor Cyan
+    $proceso = Start-Process -FilePath powershell.exe -ArgumentList (@('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$script`"") + $argumentos) `
+        -RedirectStandardOutput $salida -RedirectStandardError $errores -NoNewWindow -PassThru
+    $null = $proceso.Handle
+    $hizo = -not $AlVer
+    $vio = $false
+    while (-not $proceso.HasExited) {
+        $texto = Get-Content -LiteralPath $salida -Raw -ErrorAction SilentlyContinue
+        if (-not $hizo -and $texto -match [regex]::Escape($AlVer)) {
+            & $Accion
+            $hizo = $true
+        }
+        if ($texto -match [regex]::Escape($Cuando)) {
+            Stop-Process -Id $proceso.Id -Force
+            $vio = $true
+            break
+        }
+        Start-Sleep -Milliseconds 100
+    }
+    $proceso.WaitForExit()
+    $lineas = @(Get-Content -LiteralPath $salida -ErrorAction SilentlyContinue) + @(Get-Content -LiteralPath $errores -ErrorAction SilentlyContinue)
+    foreach ($linea in $lineas) { Write-Host "    $linea" }
+    Write-Host "<<< se corto: $vio" -ForegroundColor Cyan
+    [pscustomobject]@{ Texto = ($lineas -join "`n"); Vio = $vio }
 }
 
 # Lo que el instalador enseña de lo que dijo actualizar.ps1: sus últimos 3 renglones con algo (instalar-pc.ps1, Lo-Que-Dijo).
@@ -142,6 +176,25 @@ function Api([string]$ruta, $cuerpo = $null, [string]$llave = '') {
 }
 
 function Proceso-Del-Servicio { [int](Get-CimInstance -ClassName Win32_Service -Filter "Name='PapeleriaPos'").ProcessId }
+
+# Lo que un apagón le hace al servicio a media actualización: deshabilitado y sin correr. Primero se deshabilita, para que Windows no lo
+# vuelva a arrancar solo, y su proceso termina de golpe, como en el apagón, aunque todavía esté arrancando (un servicio que arranca no
+# se deja detener). Dice si quedó así antes de un minuto.
+function Como-Tras-Un-Apagon {
+    Set-Service -Name PapeleriaPos -StartupType Disabled
+    $limite = (Get-Date).AddSeconds(60)
+    do {
+        $proceso = Proceso-Del-Servicio
+        if ($proceso -gt 0) {
+            Stop-Process -Id $proceso -Force -ErrorAction SilentlyContinue
+            Wait-Process -Id $proceso -Timeout 15 -ErrorAction SilentlyContinue
+        }
+        if ((Get-Service -Name PapeleriaPos).Status -eq 'Stopped' -and (Proceso-Del-Servicio) -eq 0) { return $true }
+        Start-Sleep -Seconds 1
+    } while ((Get-Date) -lt $limite)
+    Write-Host "El servicio no quedo detenido: $((Get-Service -Name PapeleriaPos).Status), proceso $(Proceso-Del-Servicio)."
+    $false
+}
 
 function Carpetas-De-Antes { @(Get-ChildItem -LiteralPath $Datos -Directory -Filter 'antes-de-restaurar-*' -ErrorAction SilentlyContinue) }
 
