@@ -138,7 +138,7 @@ que los cajeros no tengan que aprender otras.
 ├─[ Ticket 1 ]─[ Ticket 2 ]────────────────────────────────────────────────────────────┤
 │ Código de barras │ Descripción               │ Precio venta │ Cant. │ Importe │ Exist.│
 │ F20              │ Forro F20 x metro         │       $45.00 │     2 │  $90.00 │  44   │
-│ 7500000000121    │ Goma B30 Escolar          │        $6.00 │     1 │   $6.00 │  74   │
+│ 7500000000121    │ Goma B30 Escolar          │        $6.00 │     1 │   $6.00 │  68   │
 │▶IMP              │ Impresión blanco y negro  │        $1.00 │     8 │   $8.00 │   —   │
 ├──────────────────────────────────────────────────────────────────────────────────────┤
 │ 3  Productos en la venta actual.                       ┌───────────────┐             │

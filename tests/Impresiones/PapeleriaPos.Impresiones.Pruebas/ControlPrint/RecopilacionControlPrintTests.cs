@@ -720,7 +720,7 @@ public sealed class RecopilacionControlPrintTests : IAsyncLifetime
         Assert.Contains("AAAA-MM-DD", error);
         Assert.Null(OpcionesRecopilacion.Leer(["--servidor", "x", "--puerto", "0"], out error));
         Assert.Contains("1 a 65535", error);
-        Assert.Null(OpcionesRecopilacion.Leer(["--servidor", "x", "--huella", "7B:D8"], out error));
+        Assert.Null(OpcionesRecopilacion.Leer(["--servidor", "x", "--huella", "01:23"], out error));
         Assert.Contains("64 cifras", error);
         Assert.Null(OpcionesRecopilacion.Leer(["--servidor", "x", "--miniatura"], out error));
         Assert.Contains("«--miniatura»", error);

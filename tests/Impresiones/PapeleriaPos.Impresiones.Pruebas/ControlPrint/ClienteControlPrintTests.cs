@@ -49,7 +49,7 @@ public sealed class ClienteControlPrintTests : IAsyncLifetime
         Assert.Equal("01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF",
             ProtocoloControlPrint.HuellaLegible(huella));
         Assert.Equal(huella, ProtocoloControlPrint.LeerHuella(ProtocoloControlPrint.HuellaLegible(huella).ToLowerInvariant()));
-        Assert.Null(ProtocoloControlPrint.LeerHuella("7B:D8"));
+        Assert.Null(ProtocoloControlPrint.LeerHuella("01:23"));
     }
 
     [Fact]

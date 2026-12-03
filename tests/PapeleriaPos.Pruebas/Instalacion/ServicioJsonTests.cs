@@ -133,7 +133,7 @@ public sealed class ServicioJsonTests : IDisposable
         File.WriteAllText(Ruta, """
             {
               "Eleventa": { "Activo": true },
-              "ControlPrint": { "Servidor": "192.168.1.140", "Huella": "7B:D8" },
+              "ControlPrint": { "Servidor": "192.168.1.140", "Huella": "01:23" },
               "Registro": { "Dias": 45 }
             }
             """);

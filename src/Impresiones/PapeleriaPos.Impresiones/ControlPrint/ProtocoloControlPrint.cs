@@ -28,7 +28,7 @@ public static class ProtocoloControlPrint
     /// <summary>Huella SHA-256 de un certificado (sus bytes DER), en hexadecimal: la misma que calcula Control Print.</summary>
     public static string Huella(byte[] certificado) => Convert.ToHexString(SHA256.HashData(certificado));
 
-    /// <summary>La huella como se lee: «7B:D8:39:…».</summary>
+    /// <summary>La huella como se lee: «01:23:45:…».</summary>
     public static string HuellaLegible(string huella) =>
         string.Join(':', Enumerable.Range(0, huella.Length / 2).Select(i => huella.Substring(i * 2, 2)));
 
