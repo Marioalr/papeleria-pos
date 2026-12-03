@@ -19,7 +19,8 @@ PC a otra ([La base de la tienda](#la-base-de-la-tienda)). Los pasos a mano de s
   corrida lanzada así, que antes corre todas las pruebas (tarda cerca de una hora): las de un PR no corren las pruebas en este flujo
   y llevan lo que todavía no se fusiona. Y solo si en esa corrida pasaron `instalador` e `instalador-en-windows` (para mudar la
   base, también `mudanza-en-windows`): el artefacto aparece en cuanto termina `instalador`, antes que los otros dos, y no se da por
-  bueno hasta que pasaron. Se lleva en la memoria USB.
+  bueno hasta que pasaron. Se lleva en la memoria USB. Con el #323 (todavía no en `main`), el de un PR se llama
+  `PR-PapeleriaPos-Instalador-1.0.<número>`, para no confundirlo con este.
 - **Windows puede decir «Windows protegió su PC»** al abrirlo (no viene firmado, como el de la prueba con una persona real):
   «Más información» › «Ejecutar de todas formas». Después pide permiso de administrador.
 - **Si la caja ya está instalada en esa PC, ciérrala** (cobra o deja en espera la venta: los tickets en espera se guardan).
@@ -352,6 +353,11 @@ dónde quedó el detalle.
 la de antes; el servicio quedó detenido. No se vende en esa caja hasta que quien instala lo revise; lo de antes está completo en
 su respaldo ([cómo regresarlo a mano](pruebas-en-tienda.md#actualizar-la-caja-2-del-piloto)).
 
+**Con el #323 (todavía no en `main`):** si terminó una actualización que se había cortado, la última página dice **«Se terminó la
+actualización que se había cortado»**, con la versión que ya contesta, y «Cómo quedó» lo dice en su primer renglón. Si al final el
+servicio sigue deshabilitado, la última página dice «NO VENDAS EN ESTA CAJA» con el porqué (no «Papelería POS quedó instalada») y
+«Abrir la caja» no viene marcada.
+
 «Terminado» ofrece **«Abrir la caja para terminar»** (se abre como el usuario que abrió el instalador, no como
 administrador). **Con eleventa en «Sí» y una base sin tienda,** esa casilla viene sin marcar y dice que antes se arme la base: en la
 [caja 2 nueva del piloto](pruebas-en-tienda.md#instalar-la-caja-2-para-el-piloto) primero los pasos 4 y 5 del instructivo, y la caja se abre
@@ -401,11 +407,14 @@ terminar, al cancelar y cuando no se pudo sacar (esa PC sigue como antes).
   baja, revisa su huella y abre el instalador de siempre con las respuestas de esa PC ya puestas. Windows pide el permiso de
   administrador y la caja se cierra para que se instale. Las versiones más viejas que la instalada salen como «Más vieja» y no se
   ofrecen. Si `main` tiene cambios sin instalador, «Armar una con lo último de main» lo pide (tarda unos 15 minutos; el token
-  necesita «Actions: lectura y escritura»).
+  necesita «Actions: lectura y escritura»). Con el #323 (todavía no en `main`), solo toma lo que armó una corrida de este
+  repositorio lanzada a mano o por una etiqueta `prueba-*`; en la tienda, solo de `main`, como hasta ahora. La caja de prueba ya
+  no lista los de los PR: para probar una rama, «Armar».
 - **Una versión nueva** se pone corriendo su instalador: usa `actualizar.ps1`, así que antes respalda la base, el servicio y la
   caja en `C:\ProgramData\PapeleriaPos\actualizaciones\<fecha>-<versión de antes>`, y si la nueva no arranca, regresa sola a
   la de antes ([cómo funciona](pruebas-en-tienda.md#actualizar-la-caja-2-del-piloto)). Una versión anterior no la pone.
-- **La misma versión** no se reinstala: solo cambia lo que se conteste distinto.
+- **La misma versión** no se reinstala: solo cambia lo que se conteste distinto. Con el #323, salvo para terminar una
+  actualización que se cortó ([abajo](#si-algo-sale-mal)).
 - **Lo que se queda siempre:** la base (`pos.db`), `servicio.json` (lo que el instalador no pregunta, tal cual), las variables
   del servicio (la clave y el código, si no se dan otros), y lo de la caja: su alta, su copia y los tickets en espera.
 - **Solo se escribe lo que cambió.** Si nada cambió, `servicio.json` y `caja.json` no se tocan (ni un byte).
@@ -494,6 +503,17 @@ En Windows, Configuración › Aplicaciones (o Panel de control › Programas) �
   `C:\ProgramData\PapeleriaPos\instalador\resultado.txt`. Al desinstalar, en esa misma carpeta (`desinstalar-<fecha>.log`); con
   «Borrar también los datos», que se lleva esa carpeta, en la temporal de la cuenta (`%TEMP%\papeleria-pos-desinstalar-<fecha>.log`).
 - **Si una respuesta no se puede usar,** «Instalar» lo dice y regresa a su página: en la PC no cambió nada.
+- **Si se cortó a media actualización** (se fue la luz, se cerró la ventana): **va en el #323, todavía no en `main`.** Correr otra
+  vez el mismo instalador (o `actualizar.ps1` con el mismo paquete, sin `-Forzar`) lo resuelve con la nota
+  `C:\ProgramData\PapeleriaPos\actualizando.txt`, que se queda hasta que la versión nueva contesta:
+  - si no se alcanzó a cambiar ningún programa, el servicio vuelve a quedar como estaba y se actualiza como siempre;
+  - si los programas nuevos ya estaban puestos, se termina: se habilita, se arranca y se espera a que conteste; si no contesta,
+    regresa a la versión de antes con el respaldo de esa vez, el programa y la base juntos;
+  - si quedó a medias de otra forma, primero pone lo de antes con ese respaldo y después actualiza;
+  - si una vuelta atrás anterior no pudo y el servicio quedó deshabilitado a propósito, no cambia nada y dice «NO VENDAS EN ESTA
+    CAJA» hasta que se regrese a mano ([cómo](pruebas-en-tienda.md#actualizar-la-caja-2-del-piloto)).
+
+  Hasta que entre, un corte puede dejar el servicio deshabilitado, y correrlo otra vez no lo arregla: se regresa a mano.
 - **Si no se pudo instalar o actualizar,** lo de antes se queda como estaba (si estaba actualizando, regresó solo a la versión
   de antes con su respaldo). Si dice **«NO VENDAS EN ESTA CAJA»** (no pudo regresar solo): no vender en esa caja y avisar; lo
   de antes está completo en el respaldo ([cómo regresarlo a mano](pruebas-en-tienda.md#actualizar-la-caja-2-del-piloto)).
@@ -588,7 +608,8 @@ antes de empezar). `C:\ProgramData\PapeleriaPos\instalador\resultado.txt` («cla
 (`bien`, `con-avisos`, `fallo` o `no-regreso`, con su `aviso`), `codigo`, `rol`, `version`, `version-antes`, `programa`
 (`instalado`, `actualizado`, `igual`, `fallo` o `sin-cambios`), `configuracion` y `cambios`, `cola`, `webview2`, `servicio`,
 `eleventa`, `controlprint`, `principal` (`contesta`, `no-contesta` o `no-aplica`), `revision` (`bien` o `fallo`, con su
-`revision-motivo`), `clave-eleventa` y `codigo-controlprint` (`puesta`/`puesto`, `se-quedo`, `no-hay`, `quitado`…; nunca su
+`revision-motivo`), con el #323 `actualizacion-cortada` (`terminada`; y si el servicio quedó deshabilitado, `aviso` lo dice y sale
+con 10), `clave-eleventa` y `codigo-controlprint` (`puesta`/`puesto`, `se-quedo`, `no-hay`, `quitado`…; nunca su
 valor), `motivo` y `registro`. En una mudanza, además (solo si se pidió una o el script dijo una; sin mudanza, el archivo queda como
 siempre): `mudanza` (`sacada`, `traida`, `ya-estaba`, `a-medias`, `convertida`, `cancelada` o `fallo`), `mudanza-mensaje` (el
 porqué, o lo que falta), `mudanza-paquete` (al sacar, la carpeta donde quedó; al traer, `borrado` cuando ya se quitó de ahí la

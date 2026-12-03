@@ -355,7 +355,8 @@ causas posibles y qué se junta en la próxima caída están en [notas](notas.md
   corrida del «Instalador de prueba» de GitHub Actions (`PapeleriaPos-Actualizacion-1.0.<número>`), con lo mismo que el
   instalador de prueba; también lo arma `instalacion/armar-paquete.ps1` en una PC con Windows. Cada .exe lleva su versión
   (1.0.<número de la corrida>; lo compilado a mano, 0.0.0-local) y `actualizar.ps1` la compara: no pone una anterior ni la
-  misma sin `-Forzar`.
+  misma sin `-Forzar`. Con el #323 (todavía no en `main`), la misma sí, para terminar una actualización que se cortó
+  ([cómo](instalacion.md#si-algo-sale-mal)).
 - **Lo que cambia y lo que no:**
   - el programa, en `C:\Program Files\PapeleriaPos` (`Servicio` y `Caja`), se reemplaza entero, con su `appsettings.json`.
     Ahí las cuentas comunes de Windows no pueden cambiarlo; un servicio instalado en otra carpeta, como se hacía antes, pasa
