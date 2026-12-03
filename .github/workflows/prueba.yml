@@ -117,9 +117,11 @@ jobs:
           & $iscc "/DVersion=1.0.${{ github.run_number }}" instalacion/papeleria-pos.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      # En un PR, con otro nombre: lo bajan las pruebas de abajo, y así no empieza como el de la tienda («PapeleriaPos-Instalador-», el
+      # que busca la caja de la tienda al actualizarse; auditoría 2, A12-01).
       - uses: actions/upload-artifact@v4
         with:
-          name: PapeleriaPos-Instalador-1.0.${{ github.run_number }}
+          name: ${{ github.event_name == 'pull_request' && 'PR-' || '' }}PapeleriaPos-Instalador-1.0.${{ github.run_number }}
           path: publicar/PapeleriaPos-Instalador-1.0.${{ github.run_number }}.exe
           retention-days: 30
 
@@ -204,7 +206,7 @@ jobs:
 
       - uses: actions/download-artifact@v4
         with:
-          name: PapeleriaPos-Instalador-1.0.${{ github.run_number }}
+          name: ${{ github.event_name == 'pull_request' && 'PR-' || '' }}PapeleriaPos-Instalador-1.0.${{ github.run_number }}
           path: instalador
 
       - name: Sin cambiar nada - otra copia corriendo, y una respuesta que no se puede usar
@@ -524,7 +526,7 @@ jobs:
 
       - uses: actions/download-artifact@v4
         with:
-          name: PapeleriaPos-Instalador-1.0.${{ github.run_number }}
+          name: ${{ github.event_name == 'pull_request' && 'PR-' || '' }}PapeleriaPos-Instalador-1.0.${{ github.run_number }}
           path: instalador
 
       # El paquete para actualizar de esta misma corrida: su servicio, suelto en otro puerto, hace de principal mientras esta PC es la caja 2.
