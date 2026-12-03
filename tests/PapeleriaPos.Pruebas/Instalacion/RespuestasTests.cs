@@ -17,8 +17,8 @@ public sealed class RespuestasTests
     public void Las_de_una_caja_principal_con_todo()
     {
         var respuestas = Respuestas.De(Archivo(("rol", "principal"), ("impresora", "tcp://192.168.1.100:9100"), ("cola", "WF-6590"),
-            ("lector", "com"), ("lector-puerto", "3"), ("lector-baudios", "19200"), ("controlprint", "si"), ("controlprint-servidor", "192.168.1.106"),
-            ("eleventa", "sí"), ("eleventa-servidor", "192.168.1.106"), ("eleventa-base", @"C:\eleventa\PDVDATA.FDB"), ("eleventa-caja", "3"),
+            ("lector", "com"), ("lector-puerto", "3"), ("lector-baudios", "19200"), ("controlprint", "si"), ("controlprint-servidor", "192.168.1.140"),
+            ("eleventa", "sí"), ("eleventa-servidor", "192.168.1.140"), ("eleventa-base", @"C:\eleventa\PDVDATA.FDB"), ("eleventa-caja", "3"),
             ("eleventa-cajero", ""), ("eleventa-gbak", ""), ("eleventa-respaldos", @"C:\ProgramData\PapeleriaPos\respaldos-eleventa"),
             ("principal", "192.168.1.50")));
 
@@ -58,7 +58,7 @@ public sealed class RespuestasTests
     public void Lo_que_no_se_entiende_se_dice(string clave, string valor, string dice)
     {
         var archivo = Archivo(("rol", "unica"), ("lector", "com"), ("lector-puerto", "COM3"), ("controlprint", "si"),
-            ("controlprint-servidor", "192.168.1.106"), ("eleventa", "si"), ("eleventa-servidor", "192.168.1.106"), ("eleventa-base", @"C:\PDVDATA.FDB"));
+            ("controlprint-servidor", "192.168.1.140"), ("eleventa", "si"), ("eleventa-servidor", "192.168.1.140"), ("eleventa-base", @"C:\PDVDATA.FDB"));
         archivo.Poner(clave, valor);
 
         var error = Assert.Throws<RespuestaNoValida>(() => Respuestas.De(archivo));

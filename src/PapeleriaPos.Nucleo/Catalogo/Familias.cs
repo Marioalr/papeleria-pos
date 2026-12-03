@@ -617,7 +617,7 @@ public static class Familias
         return usados.Count;
     }
 
-    /// <summary>El nombre sin lo que cambia: «Lapicero 0.7mm P/Fino Azor» de «Lapicero 0.7mm Negro P/Fino Azor».</summary>
+    /// <summary>El nombre sin lo que cambia: «Lapicero 0.5mm P/Fino Trazo» de «Lapicero 0.5mm Negro P/Fino Trazo».</summary>
     public static string Titulo(IReadOnlyList<ParteDeNombre> partes, EjeFamilia eje) =>
         string.Join(" ", partes.Where(p => p.Eje != eje).Select(p => p.Texto));
 

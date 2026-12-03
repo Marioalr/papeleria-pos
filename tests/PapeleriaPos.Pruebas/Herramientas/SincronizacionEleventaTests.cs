@@ -83,7 +83,7 @@ public sealed class SincronizacionEleventaTests : IAsyncDisposable
         var datos = new DatosEleventa
         {
             Departamentos = [new(2, "Papelería", true)],
-            Productos = [Producto(1, "7501035102446", "Cinta Janel"), Producto(2, "LAP", "Lápiz del 2", precio: 6)],
+            Productos = [Producto(1, "7500000000107", "Cinta Janel"), Producto(2, "LAP", "Lápiz del 2", precio: 6)],
             Existencias = [new(1, 10), new(2, 3)],
             Usuarios = [new FilaUsuario(3, "cajera2", "María López", true, false), new FilaUsuario(7, "mario", "Mario", true, false)],
         };
@@ -94,7 +94,7 @@ public sealed class SincronizacionEleventaTests : IAsyncDisposable
         Assert.Empty(r.Avisos);
         Assert.False((await SincronizarAsync(datos)).HuboCambios);
         await using var lectura = _base.Contexto();
-        var cinta = await VarianteAsync(lectura, "7501035102446");
+        var cinta = await VarianteAsync(lectura, "7500000000107");
         Assert.Equal(Cantidad.Piezas(10), (await lectura.Existencias.SingleAsync(x => x.SucursalId == sucursal && x.VarianteId == cinta.Id)).Cantidad);
         var deEleventa = await lectura.Usuarios.Where(u => u.EleventaId != null).OrderBy(u => u.EleventaId).ToListAsync();
         Assert.Equal([("María López", "maria"), ("Mario", "mario2")], deEleventa.Select(u => (u.Nombre, u.NombreUsuario)));
@@ -133,7 +133,7 @@ public sealed class SincronizacionEleventaTests : IAsyncDisposable
     [Fact]
     public async Task Con_lo_mismo_que_se_importo_no_cambia_nada()
     {
-        var datos = Datos([Producto(1, "7501035102446", "Cinta Janel"), Producto(2, "LAP", "Lápiz del 2", precio: 6)],
+        var datos = Datos([Producto(1, "7500000000107", "Cinta Janel"), Producto(2, "LAP", "Lápiz del 2", precio: 6)],
             existencias: [new(1, 10), new(2, 3)], promociones: [new("LAP", 12, 5)]);
         await ImportadaAsync(datos);
         long version;
@@ -688,7 +688,7 @@ public sealed class SincronizacionEleventaTests : IAsyncDisposable
     [Fact]
     public async Task Al_pasar_a_granel_en_eleventa_cambia_la_unidad_una_vez_y_al_reves_no()
     {
-        var porPieza = Datos([Producto(1, "LIS", "Liston 22.0 V/Colores X Metro"), Producto(2, "COP", "Copia", precio: 1, costo: 0.2)],
+        var porPieza = Datos([Producto(1, "LIS", "Liston 18.0 V/Colores X Metro"), Producto(2, "COP", "Copia", precio: 1, costo: 0.2)],
             existencias: [new(1, 30), new(2, 500.5)]);
         await ImportadaAsync(porPieza);
         async Task<(UnidadBase, string)> ComoQuedaAsync(string codigo)
@@ -702,7 +702,7 @@ public sealed class SincronizacionEleventaTests : IAsyncDisposable
         Assert.Equal(UnidadBase.PiezaAGranel, (await ComoQuedaAsync("COP")).Item1);
         Assert.False((await SincronizarAsync(porPieza)).HuboCambios);
 
-        var aGranel = Datos([Producto(1, "LIS", "Liston 22.0 V/Colores X Metro", tipo: 'D'), Producto(2, "COP", "Copia", precio: 1, costo: 0.2)],
+        var aGranel = Datos([Producto(1, "LIS", "Liston 18.0 V/Colores X Metro", tipo: 'D'), Producto(2, "COP", "Copia", precio: 1, costo: 0.2)],
             existencias: [new(1, 29.5), new(2, 500.5)]);
         var r = await SincronizarAsync(aGranel);
 
@@ -728,7 +728,7 @@ public sealed class SincronizacionEleventaTests : IAsyncDisposable
         }
 
         // Eleventa lo regresa a por pieza: aquí sigue en metros, y la copia a granel.
-        var deRegreso = await SincronizarAsync(Datos([Producto(1, "LIS", "Liston 22.0 V/Colores X Metro"), Producto(2, "COP", "Copia", precio: 1, costo: 0.2)],
+        var deRegreso = await SincronizarAsync(Datos([Producto(1, "LIS", "Liston 18.0 V/Colores X Metro"), Producto(2, "COP", "Copia", precio: 1, costo: 0.2)],
             existencias: [new(1, 29.5), new(2, 500.5)]));
         Assert.False(deRegreso.HuboCambios, deRegreso.ToString());
         Assert.Equal(UnidadBase.Metro, (await ComoQuedaAsync("LIS")).Item1);

@@ -15,7 +15,7 @@ public class FamiliasTests
         "Cuaderno Prof 100h Raya Escriba", "Cuaderno Prof 100h Cuadro Grande Escriba", "Cuaderno Prof 100h Blanco Escriba",
         "Libreta Forma Italiana Raya Escriba",
         "Bolsa Regalo Grande Ocasion", "Bolsa Regalo Chica Ocasion", "Bolsa Regalo Mediana Ocasion",
-        "Liston 1.0 V Colores X Metro", "Liston 1.5 V/Colores X Metro", "Liston 12.0 V Colores X Metro",
+        "Encaje 1.0 V Colores X Metro", "Encaje 1.5 V/Colores X Metro", "Encaje 12.0 V Colores X Metro",
         "Papel China Azul", "Papel China Azul Rey", "Papel China Azul Cielo", "Papel China Rojo",
     ];
 
@@ -30,10 +30,10 @@ public class FamiliasTests
     private static AgrupacionDeFamilias<Producto> Escrito(string escrito, params Producto[] productos) =>
         Familias.Agrupar(productos, p => Lector.Leer(p.Nombre), p => p.Vendidos, null, escrito, p => p.Codigo, p => p.ElegidoAntes);
 
-    /// <summary>Los listones del catálogo real (2026-11-07): el surtido en tres medidas, y el 1.0 es el que menos se vende.</summary>
-    private static readonly Producto[] Listones =
+    /// <summary>Un encaje de ejemplo por metro, en tres medidas: el 1.0 es el que menos se vende.</summary>
+    private static readonly Producto[] Encajes =
     [
-        new("Liston 1.5 V/Colores X Metro", 900), new("Liston 12.0 V Colores X Metro", 300), new("Liston 1.0 V Colores X Metro", 5),
+        new("Encaje 1.5 V/Colores X Metro", 700), new("Encaje 12.0 V Colores X Metro", 200), new("Encaje 1.0 V Colores X Metro", 8),
     ];
 
     /// <summary>El papel china azul en tres tonos: el azul solo es el que menos se vende.</summary>
@@ -206,20 +206,20 @@ public class FamiliasTests
     }
 
     [Theory]
-    [InlineData("liston 1", "Liston 1.0 V Colores X Metro")]
-    [InlineData("liston 1.0", "Liston 1.0 V Colores X Metro")]
-    [InlineData("liston 1mm", "Liston 1.0 V Colores X Metro")]
-    [InlineData("1 liston", "Liston 1.0 V Colores X Metro")]
-    [InlineData("liston 1.5", "Liston 1.5 V/Colores X Metro")]
-    [InlineData("liston 1,5", "Liston 1.5 V/Colores X Metro")]
-    [InlineData("liston 12", "Liston 12.0 V Colores X Metro")]
+    [InlineData("encaje 1", "Encaje 1.0 V Colores X Metro")]
+    [InlineData("encaje 1.0", "Encaje 1.0 V Colores X Metro")]
+    [InlineData("encaje 1mm", "Encaje 1.0 V Colores X Metro")]
+    [InlineData("1 encaje", "Encaje 1.0 V Colores X Metro")]
+    [InlineData("encaje 1.5", "Encaje 1.5 V/Colores X Metro")]
+    [InlineData("encaje 1,5", "Encaje 1.5 V/Colores X Metro")]
+    [InlineData("encaje 12", "Encaje 12.0 V Colores X Metro")]
     public void Los_numeros_se_comparan_como_numeros_y_sin_unidad_valen_por_la_medida(string escrito, string agrega)
     {
-        var familia = Escrito(escrito, Listones).Renglones.Single();
+        var familia = Escrito(escrito, Encajes).Renglones.Single();
 
         Assert.Equal(EjeFamilia.Medida, familia.Eje);
         Assert.Equal((agrega, PorQueAgrega.LoEscrito), (familia.Elegido.Nombre, familia.PorQue));
-        Assert.Equal("Liston 1.5 V/Colores X Metro", familia.Valores[familia.MasVendido].Elemento.Nombre);
+        Assert.Equal("Encaje 1.5 V/Colores X Metro", familia.Valores[familia.MasVendido].Elemento.Nombre);
     }
 
     [Fact]
@@ -271,14 +271,14 @@ public class FamiliasTests
     }
 
     [Theory]
-    [InlineData("liston")]
-    [InlineData("liston colo")]
-    [InlineData("liston 2")]
+    [InlineData("encaje")]
+    [InlineData("encaje colo")]
+    [InlineData("encaje 2")]
     public void Si_lo_escrito_no_dice_cual_Enter_agrega_el_mas_vendido(string escrito)
     {
-        var familia = Escrito(escrito, Listones).Renglones.Single();
+        var familia = Escrito(escrito, Encajes).Renglones.Single();
 
-        Assert.Equal(("Liston 1.5 V/Colores X Metro", PorQueAgrega.MasVendido), (familia.Elegido.Nombre, familia.PorQue));
+        Assert.Equal(("Encaje 1.5 V/Colores X Metro", PorQueAgrega.MasVendido), (familia.Elegido.Nombre, familia.PorQue));
         Assert.Equal(familia.MasVendido, familia.Agrega);
     }
 

@@ -336,7 +336,7 @@ public sealed class ControlPrintEnLaCajaTests : IAsyncLifetime
         {
             const string enElArchivo = "ZZZZ-YYYY-XXXX-WWWW";
             var archivo = Path.Combine(carpeta, "servicio.json");
-            File.WriteAllText(archivo, $$"""{ "ControlPrint": { "Servidor": "192.168.1.106", "Codigo": "{{enElArchivo}}" } }""");
+            File.WriteAllText(archivo, $$"""{ "ControlPrint": { "Servidor": "192.168.1.140", "Codigo": "{{enElArchivo}}" } }""");
             var soloElArchivo = new Microsoft.Extensions.Configuration.ConfigurationManager();
             Microsoft.Extensions.Configuration.JsonConfigurationExtensions.AddJsonFile(soloElArchivo, archivo);
 
@@ -373,10 +373,10 @@ public sealed class ControlPrintEnLaCajaTests : IAsyncLifetime
     {
         var carpeta = Path.Combine(Path.GetTempPath(), $"cp-registro-{Guid.NewGuid():N}");
         var prefijo = $"PRUEBA_CP_{Guid.NewGuid():N}_";
-        const string huella = "7B:D8:39:26:F8:86:B2:2E:B0:35:99:E8:C4:BA:08:85:51:85:E8:39:A9:64:AC:4B:00:C8:E6:34:56:D9:A5:62";
+        const string huella = "01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF";
         var variables = new Dictionary<string, string>
         {
-            ["ControlPrint__Codigo"] = Codigo, ["ControlPrint__Servidor"] = "192.168.1.106", ["ControlPrint__Puerto"] = "47815",
+            ["ControlPrint__Codigo"] = Codigo, ["ControlPrint__Servidor"] = "192.168.1.140", ["ControlPrint__Puerto"] = "47815",
             ["ControlPrint__Huella"] = huella, ["ControlPrint__Dias"] = "2", ["Eleventa__ProductoImpresiones"] = "IMP",
             ["Eleventa__ProductoCopias"] = "COP",
         };
@@ -392,13 +392,13 @@ public sealed class ControlPrintEnLaCajaTests : IAsyncLifetime
             using var registro = new PapeleriaPos.Servicio.RegistroDelServicio(carpeta, PapeleriaPos.Servicio.RegistroDelServicio.Secretos(configuracion),
                 juntar: TimeSpan.Zero);
             var log = registro.CreateLogger("PapeleriaPos.Impresiones.Servicio.ControlPrintEnElServicio");
-            log.LogWarning("Control Print en {Servidor}:{Puerto} ({Huella}, {Dias} días) no aceptó el código {Codigo}; IMP y COP", "192.168.1.106",
+            log.LogWarning("Control Print en {Servidor}:{Puerto} ({Huella}, {Dias} días) no aceptó el código {Codigo}; IMP y COP", "192.168.1.140",
                 47815, huella, 2, Codigo);
             log.LogError(new InvalidOperationException($"hola rechazado ({Codigo})"), "Control Print · no se pudo saludar");
             await registro.AlDiaAsync();
 
             var texto = RegistroDelServicioTests.LeerCompartido(registro.ArchivoDeHoy);
-            Assert.Contains($"Control Print en 192.168.1.106:47815 ({huella}, 2 días) no aceptó el código ***; IMP y COP", texto);
+            Assert.Contains($"Control Print en 192.168.1.140:47815 ({huella}, 2 días) no aceptó el código ***; IMP y COP", texto);
             Assert.Contains("hola rechazado (***)", texto);
             Assert.False(texto.Contains(Codigo, StringComparison.Ordinal), $"El código de Control Print quedó en el registro del servicio:\n{texto}");
         }

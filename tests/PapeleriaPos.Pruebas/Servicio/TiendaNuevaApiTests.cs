@@ -372,8 +372,8 @@ public sealed class TiendaNuevaApiTests
         await e.EjecutarAsync("INSERT INTO USUARIOS (ID, NOMBRE_COMPLETO, USUARIO, ACTIVO) VALUES (3, 'María López', 'cajera2', '1')");
         await e.EjecutarAsync("INSERT INTO USUARIOS (ID, NOMBRE_COMPLETO, USUARIO, ACTIVO) VALUES (7, 'Luis Pérez', 'luis', '1')");
         await e.EjecutarAsync("INSERT INTO DEPARTAMENTOS (ID, NOMBRE) VALUES (5, 'Papelería')");
-        await e.ProductoAsync(10, "7501035102446", "Pluma punto fino", depto: 5, costo: 4, precio: 9, existencia: 50);
-        await e.ProductoAsync(11, "7501035102447", "Lápiz del 2", depto: 5, costo: 2, precio: 5, existencia: 30);
+        await e.ProductoAsync(10, "7500000000107", "Pluma punto fino", depto: 5, costo: 4, precio: 9, existencia: 50);
+        await e.ProductoAsync(11, "7500000000114", "Lápiz del 2", depto: 5, costo: 2, precio: 5, existencia: 30);
         // Solo leer: en una tienda nueva no se le escribe nada a eleventa (Escribir sigue apagado).
         await using var servicio = await ServicioDePrueba.CrearSinTiendaAsync(
             [.. PilotoDePrueba.Ajustes(e.Servidor, leer: true).Where(a => a.Item1 != "Eleventa:Escribir"), ("Eleventa:Escribir", "false")]);
@@ -390,7 +390,7 @@ public sealed class TiendaNuevaApiTests
         await servicio.CatalogoAlDiaAsync();
         var encontrados = (await http.GetFromJsonAsync<List<ResultadoBusquedaDto>>(
             $"api/productos/buscar?q=pluma%20punto%20fino&sucursalId={creada.Alta.Caja.SucursalId}"))!;
-        Assert.Contains(encontrados, r => r.Codigo == "7501035102446");
+        Assert.Contains(encontrados, r => r.Codigo == "7500000000107");
         // Los usuarios de eleventa llegan sin PIN a la tienda nueva; el dueño se queda como la primera cuenta, con su PIN.
         var fichas = await Leer<List<FichaUsuarioDto>>(await http.GetAsync($"api/cajas/{creada.Alta.Caja.Id}/usuarios"));
         Assert.Equal(new[] { "Luis Pérez", "María López", "Mario Álvarez" }.Order(StringComparer.Ordinal), fichas.Select(f => f.Nombre).Order(StringComparer.Ordinal));

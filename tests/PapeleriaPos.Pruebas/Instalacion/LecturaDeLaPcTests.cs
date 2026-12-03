@@ -92,13 +92,13 @@ public sealed class LecturaDeLaPcTests : IDisposable
               "Eleventa": {
                 "Activo": true,
                 "Escribir": true,
-                "Servidor": "192.168.1.106",
+                "Servidor": "192.168.1.140",
                 "Base": "C:\\Program Files (x86)\\AbarrotesMultiCaja\\db\\PDVDATA.FDB",
                 "Caja": 3,
                 "Cajero": 1,
                 "Gbak": "C:\\ProgramData\\PapeleriaPos\\firebird20\\bin\\gbak.exe"
               },
-              "ControlPrint": { "Servidor": "192.168.1.106" }
+              "ControlPrint": { "Servidor": "192.168.1.140" }
             }
             """);
         equipo.Archivo(Path.Combine("Caja", "caja.json"), """
@@ -120,11 +120,11 @@ public sealed class LecturaDeLaPcTests : IDisposable
         Assert.Equal("COM3", leido["lector-puerto"]);
         Assert.Equal("9600", leido["lector-baudios"]);
         Assert.Equal("si", leido["controlprint"]);
-        Assert.Equal("192.168.1.106", leido["controlprint-servidor"]);
+        Assert.Equal("192.168.1.140", leido["controlprint-servidor"]);
         Assert.Equal("si", leido["eleventa"]);
         Assert.Equal("si", leido["eleventa-encendido"]);
         Assert.Equal("si", leido["eleventa-escribe"]);
-        Assert.Equal("192.168.1.106", leido["eleventa-servidor"]);
+        Assert.Equal("192.168.1.140", leido["eleventa-servidor"]);
         Assert.Equal("3", leido["eleventa-caja"]);
         Assert.Equal("1", leido["eleventa-cajero"]);
         Assert.Equal(@"C:\ProgramData\PapeleriaPos\firebird20\bin\gbak.exe", leido["eleventa-gbak"]);
@@ -189,11 +189,11 @@ public sealed class LecturaDeLaPcTests : IDisposable
     [Fact]
     public void La_ip_de_eleventa_sale_de_su_pdventa_ini_si_servicio_json_no_la_tiene()
     {
-        var equipo = new EquipoDePrueba(_carpeta.Ruta) { Ini = "[General]\r\nIPServidor=10.0.0.1\r\n[EnRed]\r\nCaja=2\r\nIPServidor = 192.168.1.106 \r\n" };
+        var equipo = new EquipoDePrueba(_carpeta.Ruta) { Ini = "[General]\r\nIPServidor=10.0.0.1\r\n[EnRed]\r\nCaja=2\r\nIPServidor = 192.168.1.140 \r\n" };
 
         var leido = LecturaDeLaPc.Leer(equipo);
 
-        Assert.Equal("192.168.1.106", leido["eleventa-servidor"]);
+        Assert.Equal("192.168.1.140", leido["eleventa-servidor"]);
         Assert.Equal("si", leido["eleventa-servidor-del-ini"]);
         Assert.Equal("no", leido["eleventa"]);
     }

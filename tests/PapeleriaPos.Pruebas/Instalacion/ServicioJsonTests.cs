@@ -104,7 +104,7 @@ public sealed class ServicioJsonTests : IDisposable
     [Fact]
     public void Escribir_nunca_se_prende_y_si_ya_estaba_prendido_se_queda()
     {
-        File.WriteAllText(Ruta, """{ "Eleventa": { "Activo": true, "Escribir": true, "Servidor": "192.168.1.106", "SegundosMaximos": 45 } }""");
+        File.WriteAllText(Ruta, """{ "Eleventa": { "Activo": true, "Escribir": true, "Servidor": "192.168.1.140", "SegundosMaximos": 45 } }""");
 
         ServicioJson.Escribir(Ruta, ConEleventa());
 
@@ -118,7 +118,7 @@ public sealed class ServicioJsonTests : IDisposable
     [Fact]
     public void Eleventa_no_deja_la_seccion_como_estaba()
     {
-        const string antes = """{ "Eleventa": { "Activo": true, "Escribir": true, "Servidor": "192.168.1.106" } }""";
+        const string antes = """{ "Eleventa": { "Activo": true, "Escribir": true, "Servidor": "192.168.1.140" } }""";
         File.WriteAllText(Ruta, antes);
 
         var escrito = ServicioJson.Escribir(Ruta, new Respuestas { Rol = RolDeLaPc.Principal, Eleventa = false, ControlPrint = false });
@@ -133,7 +133,7 @@ public sealed class ServicioJsonTests : IDisposable
         File.WriteAllText(Ruta, """
             {
               "Eleventa": { "Activo": true },
-              "ControlPrint": { "Servidor": "192.168.1.106", "Huella": "7B:D8" },
+              "ControlPrint": { "Servidor": "192.168.1.140", "Huella": "7B:D8" },
               "Registro": { "Dias": 45 }
             }
             """);
@@ -203,7 +203,7 @@ public sealed class ServicioJsonTests : IDisposable
     [Fact]
     public void Un_si_escrito_como_texto_cuenta_como_el_que_lee_el_servicio()
     {
-        File.WriteAllText(Ruta, """{ "eleventa": { "activo": "true", "servidor": "192.168.1.106" } }""");
+        File.WriteAllText(Ruta, """{ "eleventa": { "activo": "true", "servidor": "192.168.1.140" } }""");
 
         ServicioJson.Escribir(Ruta, ConEleventa());
 

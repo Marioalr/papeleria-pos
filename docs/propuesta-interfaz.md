@@ -192,11 +192,11 @@ sube. Para eso, de lo más rápido a lo de respaldo:
   existencia; ← o Esc lo cierran. El precio dice «desde» cuando cambia según el valor: el costo de compra es distinto.
   Los surtidos («V/Colores») siguen como un solo producto; más adelante, el producto podrá venderse por color.
 - **Enter agrega lo que se escribió** (2026-11-07, el dueño al probar la caja 2 con la base real: Enter agregaba el más
-  vendido y no el que escribió). Con «papel china azul», el Azul, no el Azul rey que se vende más; con «liston 1», el
-  «Liston 1.0 V Colores X Metro», no el 1.5 ni el 12.0 (los números se comparan como números y uno sin unidad vale por la
+  vendido y no el que escribió). Con «papel china azul», el Azul, no el Azul rey que se vende más; con «encaje 1», el
+  «Encaje 1.0 V Colores X Metro», no el 1.5 ni el 12.0 (los números se comparan como números y uno sin unidad vale por la
   medida). Si lo escrito no dice cuál, lo que esa caja eligió antes con ese texto o, si no, el más vendido. El renglón lo
   dice: «Enter agrega Azul, lo que escribiste». Lo que se vende por metro lleva la cantidad antes del asterisco, como un
-  código: «0.8*liston 1».
+  código: «0.8*encaje 1».
 - **Buscar dentro de la familia desplegada** (2026-11-08, pedido del dueño): al desplegarla, lo escrito se guarda y el cuadro
   se queda con la cantidad («3*»); lo que se escribe después deja solo los valores que lo dicen («az», el azul; «12», el
   12.0). Esc o ← la cierran y lo buscado regresa. Lo que lee el lector entra por su código, como siempre.

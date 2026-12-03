@@ -69,7 +69,7 @@ public sealed class RegistroDelServicioTests : IDisposable
     public async Task Nunca_escribe_un_secreto()
     {
         const string clave = "clave-de-eleventa-9876";
-        const string token = "123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw-de-mentiras";
+        const string token = "123456789:AA-token-de-prueba-000000000000000-de-mentiras";
         using var registro = new RegistroDelServicio(_carpeta, [clave, token, "abc", null], RelojDeLaRed.Nuevo(), juntar: TimeSpan.Zero);
         var log = registro.CreateLogger("PapeleriaPos.Servicio.LecturaEleventa");
 
@@ -79,13 +79,13 @@ public sealed class RegistroDelServicioTests : IDisposable
         log.LogInformation("Otra cadena: Data Source=pos.db;Password=otra-clave-1;Pooling=False");
         log.LogInformation("Llegó {Cuerpo}", """{"usuario":"dueno","pin":"3333"}""");
         log.LogInformation("Telegram: https://api.telegram.org/bot{Token}/getUpdates", token);
-        log.LogInformation("Otro bot: 987654321:BBHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw-otro");
+        log.LogInformation("Otro bot: 987654321:BB-token-de-prueba-000000000000000-otro");
         log.LogInformation("El entorno de gbak: ISC_PASSWORD=masterkey-de-prueba");
         log.LogInformation("Sin secretos: la clave de Firebird no se ve; abc es corto y se queda");
         await registro.AlDiaAsync();
 
         var texto = File.ReadAllText(registro.ArchivoDeHoy);
-        foreach (var secreto in new[] { clave, token, "otra-clave-1", "3333", "987654321:BBH", "masterkey-de-prueba" })
+        foreach (var secreto in new[] { clave, token, "otra-clave-1", "3333", "987654321:BB-", "masterkey-de-prueba" })
             Assert.DoesNotContain(secreto, texto);
         Assert.Contains("La clave es ***", texto);
         Assert.Contains("user id=SYSDBA;password=***;charset=WIN1252", texto);

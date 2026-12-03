@@ -134,7 +134,7 @@ public sealed class JuntarDatosDelPilotoTests : IDisposable
                 "Clave": "clave-que-no-va-9876",
                 "Caja": 3,
               },
-              "Telegram": { "Token": "123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw" },
+              "Telegram": { "Token": "123456789:AA-token-de-prueba-000000000000000" },
               "ConnectionStrings": { "Otra": "Data Source=otra.db;Password=clave-de-la-cadena;Pooling=False" },
             }
             """);
@@ -155,7 +155,7 @@ public sealed class JuntarDatosDelPilotoTests : IDisposable
         Assert.Equal([Path.GetFileName(copia)], Directory.GetFiles(Path.GetDirectoryName(paraElZip)!).Select(Path.GetFileName));
         Assert.Equal(-1, File.ReadAllBytes(paraElZip).AsSpan().IndexOf("pbkdf2-sha256$"u8));
         var servicio = File.ReadAllText(Path.Combine(carpeta, "servicio.json"));
-        foreach (var secreto in new[] { "clave-que-no-va-9876", "una-clave-comentada", "AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw", "clave-de-la-cadena" })
+        foreach (var secreto in new[] { "clave-que-no-va-9876", "una-clave-comentada", "AA-token-de-prueba-000000000000000", "clave-de-la-cadena" })
             Assert.DoesNotContain(secreto, servicio);
         Assert.Contains("\"Servidor\": \"192.168.0.10\"", servicio);
         Assert.Contains("\"Clave\": \"(quitado)\"", servicio);

@@ -705,16 +705,16 @@ public sealed class RecopilacionControlPrintTests : IAsyncLifetime
         Assert.Null(OpcionesRecopilacion.Leer([], out var error));
         Assert.Contains("--servidor", error);
 
-        var minimas = OpcionesRecopilacion.Leer(["--servidor", "192.168.1.106"], out error);
+        var minimas = OpcionesRecopilacion.Leer(["--servidor", "192.168.1.140"], out error);
         Assert.Null(error);
-        Assert.Equal(new OpcionesRecopilacion("192.168.1.106", 47815, OpcionesRecopilacion.SalidaPorOmision, null, false, null), minimas);
+        Assert.Equal(new OpcionesRecopilacion("192.168.1.140", 47815, OpcionesRecopilacion.SalidaPorOmision, null, false, null), minimas);
         Assert.EndsWith("control-print-datos", OpcionesRecopilacion.SalidaPorOmision);
 
         var todas = OpcionesRecopilacion.Leer(
-            ["--servidor", "PRINCIPAL", "--puerto", "4000", "--salida", "datos", "--desde", "2026-01-31", "--miniaturas", "--huella", "7b:d8:39:26:f8:86:b2:2e:b0:35:99:e8:c4:ba:08:85:51:85:e8:39:a9:64:ac:4b:00:c8:e6:34:56:d9:a5:62"],
+            ["--servidor", "PRINCIPAL", "--puerto", "4000", "--salida", "datos", "--desde", "2026-01-31", "--miniaturas", "--huella", "01:23:45:67:89:ab:cd:ef:01:23:45:67:89:ab:cd:ef:01:23:45:67:89:ab:cd:ef:01:23:45:67:89:ab:cd:ef"],
             out error);
         Assert.Equal(new OpcionesRecopilacion("PRINCIPAL", 4000, "datos", new DateOnly(2026, 1, 31), true,
-            "7BD83926F886B22EB03599E8C4BA08855185E839A964AC4B00C8E63456D9A562"), todas);
+            "0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF"), todas);
 
         Assert.Null(OpcionesRecopilacion.Leer(["--servidor", "x", "--desde", "31/01/2026"], out error));
         Assert.Contains("AAAA-MM-DD", error);
@@ -804,7 +804,7 @@ public sealed class RecopilacionControlPrintTests : IAsyncLifetime
     [Fact]
     public void En_servidor_va_una_IP_o_el_nombre_de_una_PC_y_lo_demas_no_se_repite()
     {
-        foreach (var servidor in new[] { "PRINCIPAL", "192.168.1.106", "principal.local", "localhost", "CAJA-2", "ABCDEFGHJKLMNPQ", "fe8a::2a3b:4c5d:6e7f" })
+        foreach (var servidor in new[] { "PRINCIPAL", "192.168.1.140", "principal.local", "localhost", "CAJA-2", "ABCDEFGHJKLMNPQ", "fe8a::2a3b:4c5d:6e7f" })
         {
             Assert.Equal(servidor, OpcionesRecopilacion.Leer(["--servidor", servidor], out var error)?.Servidor);
             Assert.Null(error);

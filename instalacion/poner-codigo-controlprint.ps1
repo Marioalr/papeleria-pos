@@ -146,7 +146,7 @@ if ($Quitar) {
     exit 0
 }
 if (-not $cp -or -not $cp.configurado) {
-    Write-Host (Pero 'el servicio no tiene la seccion «ControlPrint» en servicio.json: agrega «"ControlPrint": { "Servidor": "192.168.1.106" }» y corre el script otra vez (docs/pruebas-en-tienda.md).') -ForegroundColor Yellow
+    Write-Host (Pero 'el servicio no tiene la seccion «ControlPrint» en servicio.json: agrega «"ControlPrint": { "Servidor": "192.168.1.140" }» y corre el script otra vez (docs/pruebas-en-tienda.md).') -ForegroundColor Yellow
     exit 2
 }
 

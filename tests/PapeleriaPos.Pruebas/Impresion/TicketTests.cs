@@ -43,7 +43,7 @@ public class TicketTests
     private static TicketDto Ticket(params CobroTicketDto[] cobros) => new(
         "A-000123", new DateTime(2026, 10, 3, 12, 47, 0), "Caja 1", "Ana",
         [
-            new LineaTicketDto("2", "Nylon C10 x metro", 6000, 12000),
+            new LineaTicketDto("2", "Forro F20 x metro", 6000, 12000),
             new LineaTicketDto("0.5 m", "Listón de raso 2.5 cm rojo con orilla dorada para moños grandes", 800, 400),
             new LineaTicketDto("1", "Cuaderno profesional Español", 4500, 4500),
         ],
@@ -56,13 +56,13 @@ public class TicketTests
     {
         var ticket = Ticket() with
         {
-            Lineas = [new LineaTicketDto("2", "Nylon C10 x metro", 6000, 10800, 1200, "10 %"), new LineaTicketDto("1", "Goma", 500, 500)],
+            Lineas = [new LineaTicketDto("2", "Forro F20 x metro", 6000, 10800, 1200, "10 %"), new LineaTicketDto("1", "Goma", 500, 500)],
             TotalCentavos = 11300,
         };
 
         var renglones = TicketTexto.Generar(ticket).Split(Environment.NewLine);
 
-        Assert.Contains(renglones, r => r.Contains("Nylon C10 x Metro") && r.EndsWith("$120.00"));
+        Assert.Contains(renglones, r => r.Contains("Forro F20 x Metro") && r.EndsWith("$120.00"));
         Assert.Contains(renglones, r => r.Contains("Descuento 10 %") && r.EndsWith("-$12.00"));
         Assert.Contains(renglones, r => r.Contains("Usted ahorró: $12.00"));
         Assert.All(renglones, r => Assert.True(r.Length <= DisenoTicket.Columnas, $"«{r}» mide {r.Length}"));

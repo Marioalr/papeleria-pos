@@ -935,7 +935,7 @@ Si de todos modos se cobra dos veces, la caja 2 lo nota en cuanto Control Print 
 
 ### Cómo se configura (el servicio de la caja 2)
 
-- En `servicio.json`, la sección `ControlPrint`: `Servidor` (la IP de la caja principal, «192.168.1.106»), `Puerto` (47815),
+- En `servicio.json`, la sección `ControlPrint`: `Servidor` (la IP de la caja principal; por ejemplo, «192.168.1.140»), `Puerto` (47815),
   `Huella` (opcional) y `Dias` (2). **Sin la sección no hay tarjetas**, como antes.
 - **El código de conexión va solo en la variable de entorno del servicio, `ControlPrint__Codigo`** (como `Eleventa__Clave`):
   lo pone `instalacion\poner-codigo-controlprint.ps1`, que lo pide sin que se vea, reinicia el servicio y dice si Control
@@ -957,10 +957,9 @@ Si de todos modos se cobra dos veces, la caja 2 lo nota en cuanto Control Print 
 Mientras tanto, el POS lee a Control Print por su red (para juntar sus datos y, después, para mostrar su cola en la caja 2),
 y **nunca le escribe** (el dueño, 2026-10-25).
 
-Lo que se vio el 2026-10-25 desde la PC de desarrollo, en la red de la matriz: la caja principal es **PRINCIPAL
-(192.168.1.106)** y tiene Control Print **1.12.0 en modo Servidor**: HTTPS en el puerto **47815**, protocolo 1, con su
-certificado propio «Control Print PRINCIPAL» (SHA-256
-`7B:D8:39:26:F8:86:B2:2E:B0:35:99:E8:C4:BA:08:85:51:85:E8:39:A9:64:AC:4B:00:C8:E6:34:56:D9:A5:62`). La búsqueda por UDP no
+Lo que se vio el 2026-10-25 desde la PC de desarrollo, en la red de la matriz: la caja principal es **PRINCIPAL**
+(su IP de la red local no se anota aquí) y tiene Control Print **1.12.0 en modo Servidor**: HTTPS en el puerto **47815**, protocolo 1, con su
+certificado propio «Control Print PRINCIPAL» (su huella SHA-256 tampoco se anota en el repositorio). La búsqueda por UDP no
 contesta (el firewall); el puerto 47815, sí. Sin el código de conexión solo contesta el saludo. En la caja principal no se
 instala nada.
 
@@ -999,17 +998,17 @@ Control Print, solo leyendo.
 ### Cómo correrlo
 
 Desde una PC con el repositorio, en la red de la tienda (la de desarrollo), con la huella del certificado de Control Print
-(la de [arriba](#cómo-lee-el-pos-a-control-print)):
+(se guarda fuera del repositorio, por ejemplo en la variable `CONTROLPRINT_HUELLA` de esa PC):
 
 ```
-dotnet run --project src/PapeleriaPos.Herramientas -- recopilar-control-print --servidor 192.168.1.106 --huella 7B:D8:39:26:F8:86:B2:2E:B0:35:99:E8:C4:BA:08:85:51:85:E8:39:A9:64:AC:4B:00:C8:E6:34:56:D9:A5:62
+dotnet run --project src/PapeleriaPos.Herramientas -- recopilar-control-print --servidor <IP de la caja principal> --huella <huella SHA-256 de su certificado>
 ```
 
 - **Con `--huella`,** desde el saludo solo contesta el Control Print de verdad: el nombre y la versión que dice antes de pedir
   el código ya son los suyos. Sin ella, esos no se comprueban hasta escribir el código (si no coincide, no se le manda nada,
   pero lo que se vio pudo decirlo otro). Si Control Print se reinstaló (otro certificado), lo dice y no manda nada: entonces se
   corre sin `--huella`, como la primera vez (el código comprueba que es él antes de mandarle algo), y la huella nueva que
-  muestra se anota aquí y en `scripts/recopilar-control-print.cmd`.
+  muestra se guarda en esa variable, nunca en el repositorio.
 - **El código de conexión:** espera a que salga «Código de conexión:» y escríbelo entonces. Lo que se teclee antes (mientras
   compila `dotnet run` o mientras saluda) queda a la vista: la terminal de Linux lo muestra tal cual. Está en la caja
   principal, Control Print → Ajustes → Red, «Código de conexión» (16 letras y números; los guiones y las mayúsculas dan
@@ -1052,7 +1051,7 @@ de la caja y del servicio.
    y `scripts\recopilar-control-print.cmd` se copia junto al `.exe`.
 2. **En la caja 2,** los dos en una carpeta (por ejemplo `Documentos\TPV\herramientas`), sin instalar nada, y se abre
    `recopilar-control-print.cmd`. Busca Control Print en `PRINCIPAL` (o en la variable `CONTROLPRINT_SERVIDOR`) con la huella
-   de arriba (o la de la variable `CONTROLPRINT_HUELLA`); con la IP: `recopilar-control-print.cmd --servidor 192.168.1.106`. Lo
+   de la variable `CONTROLPRINT_HUELLA` (sin ella, como la primera vez); con la IP (esta es de ejemplo): `recopilar-control-print.cmd --servidor 192.168.1.140`. Lo
    demás se pasa igual: `recopilar-control-print.cmd --miniaturas`. El código, cuando salga «Código de conexión:». Lo
    recopilado queda en `Documentos\TPV\control-print-datos`.
 3. La primera vez, .NET deja unos archivos suyos en `%TEMP%\.net`. Si el `.exe` llegó descargado del navegador, Windows puede
@@ -1094,8 +1093,9 @@ dotnet run --project src/PapeleriaPos.Herramientas -- analizar-control-print [--
 - **Lo que contó la impresora y no se registró** (2026-11-20): el contador de color y de B/N contra las caras registradas, entre cada par
   de lecturas y por semana. Es lo que el módulo vuelve tarjetas «Copias o celular».
 - **Cuándo se imprime** (2026-11-20): por día de la semana y por hora de la tienda, y los 15 minutos con más trabajos.
-- **Lo cobrado en eleventa** (2026-11-20, con `--eleventa <ventas.csv>`): IMP, COP e IMPEPWFC6590 de los tickets no cancelados contra lo que
-  calculó Control Print, por semana, en los días que están en los dos (el último día de las ventas no cuenta: la copia se sacó ese día). El
+- **Lo cobrado en eleventa** (2026-11-20, con `--eleventa <ventas.csv>`): IMP y COP (y el código de los centavos, si se agrega en la
+  copia local del script) de los tickets no cancelados contra lo que calculó Control Print, por semana, en los días que están en
+  los dos (el último día de las ventas no cuenta: la copia se sacó ese día). El
   archivo sale de una **copia** de la base de eleventa, nunca de la de la caja principal, con
   [`scripts/ventas-impresiones-eleventa.sql`](../scripts/ventas-impresiones-eleventa.sql):
 

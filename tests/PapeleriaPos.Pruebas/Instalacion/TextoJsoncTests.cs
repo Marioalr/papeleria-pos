@@ -41,7 +41,7 @@ public sealed class TextoJsoncTests
 
         var quedo = Igualar(plantilla, o =>
         {
-            o["Eleventa"] = new JsonObject { ["Activo"] = true, ["Servidor"] = "192.168.1.106" };
+            o["Eleventa"] = new JsonObject { ["Activo"] = true, ["Servidor"] = "192.168.1.140" };
             o["Instalacion"] = new JsonObject { ["UnaSolaCaja"] = true };
             return o;
         });
@@ -55,7 +55,7 @@ public sealed class TextoJsoncTests
               // }
               "Eleventa": {
                 "Activo": true,
-                "Servidor": "192.168.1.106"
+                "Servidor": "192.168.1.140"
               },
               "Instalacion": {
                 "UnaSolaCaja": true
@@ -68,7 +68,7 @@ public sealed class TextoJsoncTests
     [Fact]
     public void Cambiar_un_valor_deja_todo_lo_demas_igual_byte_por_byte_con_el_bom_y_los_saltos_del_bloc_de_notas()
     {
-        var antes = "// Lo de la caja 2.\r\n{\r\n  \"Eleventa\": {\r\n    \"Activo\": true, // leer\r\n    \"Servidor\": \"192.168.1.106\",\r\n"
+        var antes = "// Lo de la caja 2.\r\n{\r\n  \"Eleventa\": {\r\n    \"Activo\": true, // leer\r\n    \"Servidor\": \"192.168.1.140\",\r\n"
             + "    /* la base real */ \"Base\": \"C:\\\\Program Files (x86)\\\\AbarrotesMultiCaja\\\\db\\\\PDVDATA.FDB\"\r\n  },\r\n"
             + "  \"Registro\": { \"Dias\": 45 }\r\n}\r\n";
         var archivo = Texto(antes, bom: true);
@@ -77,7 +77,7 @@ public sealed class TextoJsoncTests
 
         archivo.Igualar(objetivo);
 
-        Assert.Equal(antes.Replace("192.168.1.106", "192.168.1.50"), archivo.Texto);
+        Assert.Equal(antes.Replace("192.168.1.140", "192.168.1.50"), archivo.Texto);
         Assert.Equal([0xEF, 0xBB, 0xBF], archivo.Bytes[..3]);
     }
 
@@ -99,11 +99,11 @@ public sealed class TextoJsoncTests
     {
         var quedo = Igualar("{\n  \"Registro\": { \"Dias\": 45 },\n}\n", o =>
         {
-            o["ControlPrint"] = new JsonObject { ["Servidor"] = "192.168.1.106" };
+            o["ControlPrint"] = new JsonObject { ["Servidor"] = "192.168.1.140" };
             return o;
         });
 
-        Assert.Equal("{\n  \"Registro\": { \"Dias\": 45 },\n  \"ControlPrint\": {\n    \"Servidor\": \"192.168.1.106\"\n  }\n}\n", quedo);
+        Assert.Equal("{\n  \"Registro\": { \"Dias\": 45 },\n  \"ControlPrint\": {\n    \"Servidor\": \"192.168.1.140\"\n  }\n}\n", quedo);
     }
 
     [Fact]
@@ -120,12 +120,12 @@ public sealed class TextoJsoncTests
 
     [Theory]
     [InlineData("ControlPrint", "{\n  \"Eleventa\": { \"Activo\": true },\n  // Control Print de la caja principal\n  \"Registro\": { \"Dias\": 45 }\n}\n")]
-    [InlineData("Registro", "{\n  \"Eleventa\": { \"Activo\": true },\n  // Control Print de la caja principal\n  \"ControlPrint\": { \"Servidor\": \"192.168.1.106\" }\n}\n")]
-    [InlineData("Eleventa", "{\n  // Control Print de la caja principal\n  \"ControlPrint\": { \"Servidor\": \"192.168.1.106\" },\n  \"Registro\": { \"Dias\": 45 }\n}\n")]
+    [InlineData("Registro", "{\n  \"Eleventa\": { \"Activo\": true },\n  // Control Print de la caja principal\n  \"ControlPrint\": { \"Servidor\": \"192.168.1.140\" }\n}\n")]
+    [InlineData("Eleventa", "{\n  // Control Print de la caja principal\n  \"ControlPrint\": { \"Servidor\": \"192.168.1.140\" },\n  \"Registro\": { \"Dias\": 45 }\n}\n")]
     public void Quitar_una_seccion_se_lleva_su_renglon_y_su_coma(string seccion, string queda)
     {
         const string antes = "{\n  \"Eleventa\": { \"Activo\": true },\n  // Control Print de la caja principal\n"
-            + "  \"ControlPrint\": { \"Servidor\": \"192.168.1.106\" },\n  \"Registro\": { \"Dias\": 45 }\n}\n";
+            + "  \"ControlPrint\": { \"Servidor\": \"192.168.1.140\" },\n  \"Registro\": { \"Dias\": 45 }\n}\n";
 
         var quedo = Igualar(antes, o =>
         {
@@ -140,7 +140,7 @@ public sealed class TextoJsoncTests
     [Fact]
     public void Quitar_la_unica_seccion_deja_las_llaves()
     {
-        var quedo = Igualar("{\r\n  \"ControlPrint\": { \"Servidor\": \"192.168.1.106\" }\r\n}\r\n", o =>
+        var quedo = Igualar("{\r\n  \"ControlPrint\": { \"Servidor\": \"192.168.1.140\" }\r\n}\r\n", o =>
         {
             o.Remove("ControlPrint");
             return o;
@@ -152,7 +152,7 @@ public sealed class TextoJsoncTests
     [Fact]
     public void Las_claves_no_distinguen_mayusculas_se_cambian_con_el_nombre_que_tienen()
     {
-        var archivo = Texto("{ \"eleventa\": { \"servidor\": \"192.168.1.106\" } }");
+        var archivo = Texto("{ \"eleventa\": { \"servidor\": \"192.168.1.140\" } }");
         var objetivo = (JsonObject)archivo.Objeto().DeepClone();
         Json.Poner(Json.Seccion(objetivo, "Eleventa"), "Servidor", "192.168.1.50");
 
@@ -164,8 +164,8 @@ public sealed class TextoJsoncTests
     [Fact]
     public void Si_nada_cambia_no_hay_cambios()
     {
-        var actual = Objeto("""{ "Eleventa": { "Activo": true, "Caja": 3 }, "ControlPrint": { "Servidor": "192.168.1.106" } }""");
-        var objetivo = Objeto("""{ "ControlPrint": { "Servidor": "192.168.1.106" }, "eleventa": { "caja": 3, "activo": true } }""");
+        var actual = Objeto("""{ "Eleventa": { "Activo": true, "Caja": 3 }, "ControlPrint": { "Servidor": "192.168.1.140" } }""");
+        var objetivo = Objeto("""{ "ControlPrint": { "Servidor": "192.168.1.140" }, "eleventa": { "caja": 3, "activo": true } }""");
 
         Assert.Empty(TextoJsonc.Cambios(actual, objetivo));
     }
@@ -173,7 +173,7 @@ public sealed class TextoJsoncTests
     [Fact]
     public void Los_cambios_se_dicen_por_su_nombre_nunca_con_su_valor()
     {
-        var actual = Objeto("""{ "Eleventa": { "Servidor": "192.168.1.106" }, "ControlPrint": { "Servidor": "192.168.1.106" } }""");
+        var actual = Objeto("""{ "Eleventa": { "Servidor": "192.168.1.140" }, "ControlPrint": { "Servidor": "192.168.1.140" } }""");
         var objetivo = Objeto("""{ "Eleventa": { "Servidor": "192.168.1.50", "Escribir": false }, "Instalacion": { "UnaSolaCaja": true } }""");
 
         Assert.Equal(["Eleventa:Servidor", "Eleventa:Escribir (se agrega)", "ControlPrint (se quita)", "Instalacion (se agrega)"],
