@@ -27,9 +27,11 @@ tienda. Por eso lo que falla se repara solo o dice qué hacer.
 - **«El mismo instante» es un número de cambio, no una hora.** La tienda toma el resumen cuando no le queda nada por subir
   y dice en qué cambio va. El central compara solo si su réplica va en ese mismo cambio. Si no, contesta «otro instante»,
   que no es una diferencia.
-- **Siempre es completo**: todas las tablas que suben, cada vez. Medido con un año ficticio: medio segundo
-  ([abajo](#7-lo-medido)).
-- **Cuándo:** al arrancar el servicio, cada hora si hubo algo que subir, al cerrar el día y, como mucho, cada 24 horas.
+- **Siempre es completo**: todas las tablas que suben, cada vez. Medido con un año ficticio en la PC de desarrollo: medio
+  segundo ([abajo](#7-lo-medido)).
+- **Cuándo:** al arrancar el servicio, cada hora si hubo algo que subir, al cerrar el día y, como mucho, cada 24 horas. La
+  hora es un punto de partida: se fija con lo que se mida en la PC de la tienda. Corre con prioridad baja, nunca dentro de
+  un cobro.
 - **Si una tabla no coincide**, la tienda y el central la parten en 256 tramos, encuentran las filas distintas y la tienda
   marca solo esas. Suben por el camino de siempre (los lotes). La reparación nunca escribe en la réplica.
 - **Tres rondas sin mejorar** y queda como «diferencia»: aviso en el «!» de la caja, aviso en el central y, cuando exista,
@@ -64,9 +66,10 @@ tienda. Por eso lo que falla se repara solo o dice qué hacer.
    ruta `corte-del-dia/cierre`). «Al cerrar el día» no puede ser el único momento del cuadre.
 7. **Volver a subir la tabla entera no quita lo que sobra en el central.** Si la réplica tiene una fila que la tienda ya
    no tiene, subir otra vez todas las de la tienda no la borra. Hace falta comparar llave por llave.
-8. **El central ya espera réplicas que nacen de una copia de la base de la tienda** (`ReplicasDelCentral.PrepararAsync` les
-   quita los disparadores, `src/PapeleriaPos.Datos/Central/ReplicasDelCentral.cs`). Una réplica así traería el PIN y las
-   miniaturas, que nunca deben estar en el central. Alguien tiene que revisarlo: lo hace el cuadre.
+8. **El central reconoce una réplica que es una copia de la base de la tienda, pero solo le quita los disparadores**
+   (`ReplicasDelCentral.PrepararAsync`, `src/PapeleriaPos.Datos/Central/ReplicasDelCentral.cs`). Una réplica así traería el
+   PIN, las llaves de las cajas y las miniaturas, que nunca deben estar en el central. Sembrar una réplica así no es un
+   camino previsto; por si pasa, hay que vaciarlo ahí mismo ([abajo](#lo-que-no-debe-estar-en-el-central)).
 
 ## Las decisiones
 
@@ -138,6 +141,14 @@ falta: si un disparador se pierde, se perdería también su parte de la suma. Le
 Entre dos cuadres de una tienda pasa al menos un minuto. Si la PC se apaga en la noche, lo último del día se cuadra a la
 mañana siguiente, al arrancar.
 
+**La frecuencia se fija con lo medido en la tienda.** El dueño dijo el 2026-12-03 que le importa más cuidar el procesador
+que la memoria, y la PC de servicio de la tienda es mucho más lenta que la de [la medición](#7-lo-medido). «Cada hora» es
+el punto de partida: se confirma o se alarga con lo que se mida en la tienda en el paso 9, antes de encender.
+
+**Con prioridad baja y nunca dentro de un cobro.** El cálculo corre en el trabajador de fondo, en un hilo de prioridad
+baja, tabla por tabla y soltando el procesador entre una y otra: si una caja pide algo, el servicio la atiende primero. Es
+una lectura; no toma el candado de escribir y no va dentro de la petición de ningún cobro.
+
 Esto cambia una frase del diseño aprobado, que decía «al cerrar el día y cada cierto tiempo»: el cierre del día sigue, pero
 no es el único momento, porque en el piloto no existe.
 
@@ -168,9 +179,10 @@ el servicio, la cuenta empieza de cero.
 
 - **En la tienda:** un aviso en el «!» de la caja, que es el puerto genérico de los avisos (módulo «Central», nivel
   atención, `src/PapeleriaPos.Nucleo/Avisos/Aviso.cs`). Dice: «La copia del central no coincide con la tienda. Lo de la
-  tienda está completo y se sigue vendiendo normal. No se pudo corregir solo en: Ventas, Cobros. Avísale a quien lleva el
-  sistema.» Nombres de tablas, nunca importes ni cantidades. Se quita solo cuando un cuadre coincide. Su clave empieza con
-  `cuadre:` para que no lo borre la limpieza de avisos de la subida (`SubidaAlCentral.Avisos`), y se quita al desenlazar.
+  tienda está completo y se sigue vendiendo normal. No se pudo corregir solo en: Ventas, Cobros. Avísale al dueño.» Dice
+  «al dueño», como los demás avisos de la caja. Nombres de tablas, nunca importes ni cantidades. Se quita solo cuando un
+  cuadre coincide. Su clave empieza con `cuadre:` para que no lo borre la limpieza de avisos de la subida
+  (`SubidaAlCentral.Avisos`), y se quita al desenlazar.
 - **En el central:** un aviso en `central.db` (`AvisoDelCentral`, uno por sucursal y motivo mientras dure, como los que ya
   hay; `src/PapeleriaPos.Datos/Central/CentralDbContext.cs`). Se ve con `central-avisos`.
 - **El latido** (Healthchecks, paso 8): este paso deja lista una sola consulta que dice si alguna sucursal tiene una
@@ -190,14 +202,23 @@ ninguno.
 | La base de la tienda se restauró | Época nueva (ya existe); se cuadra al terminar | No |
 | Sin internet, central ocupado o apagado | Se reintenta después; no cuenta como diferencia | No |
 | Versiones distintas en tienda y central | Espera y lo dice; compara al emparejarse | Solo actualizar, si dura más de 7 días |
-| Algo que no debía subir está en la réplica | El central lo vacía y deja aviso | Solo enterarse |
-| Tres rondas sin mejorar | Aviso en la tienda y en el central; la subida sigue | **Sí** |
+| Algo que no debía subir está en la réplica | El central lo vacía al preparar la réplica, lo revisa cada día y deja aviso | Solo enterarse |
+| Tres rondas sin mejorar | Aviso en la tienda y en el central. No se pierde nada: la base de la tienda está completa y la subida sigue | **Sí:** el cajero le avisa al dueño, y el dueño desenlaza y vuelve a enlazar la tienda (los pasos, abajo de esta tabla) |
 | Una fila que apunta a otra que no existe | Aviso en el central | **Sí** |
 | La réplica está dañada | Ya existe: 503 y aviso `ReplicaDanada`; no hay cuadre | **Sí** |
 
-Para quien atienda una diferencia: `central-cuadre` dice la tabla, cuántas filas y la causa probable
-([abajo](#6-lo-que-se-ve)). El remedio manual es el que ya existe: desenlazar y volver a enlazar, que empieza una época
-nueva y sube todo (con un código de `central-codigo --reenlazar`).
+**Qué hace la persona con una diferencia que no se corrigió sola.** Nada urgente.
+Mientras tanto no se pierde nada: la base de la tienda está completa, se sigue vendiendo y la subida sigue. Lo único que
+falta es que la copia del central quede idéntica.
+
+1. **En la tienda,** quien vea el aviso solo le avisa al dueño. No tiene que tocar nada.
+2. **El dueño** desenlaza la tienda y la vuelve a enlazar, en la tarjeta «Central» de Configuración, con un código nuevo
+   del central (`central-codigo --reenlazar`). Es el remedio que ya existe: empieza una época nueva y sube todo, y el
+   central aparta la réplica de antes.
+3. El cuadre siguiente comprueba que quedó igual, y el aviso se quita solo.
+
+Si quiere saber qué fue antes de volver a enlazar, `central-cuadre` dice la tabla, cuántas filas y la causa probable
+([abajo](#6-lo-que-se-ve)).
 
 **No se sube todo otra vez de forma automática como último recurso.** *Decidido, por revisar* (es la
 [pregunta 2](#preguntas-para-el-dueño)). Cada época nueva aparta una réplica, el central guarda cinco y con cinco espera a
@@ -216,13 +237,26 @@ tienda la tiene igual: no se inventa la fila que falta, se avisa.
 
 #### Lo que no debe estar en el central
 
-*Decidido, por revisar.* Al primer cuadre de cada sucursal después de arrancar el central, y luego una vez al día, el central
-revisa en su réplica que las columnas que nunca suben tengan solo su valor vacío. Son las de `NoSubenColumnas`
-(`LoQueSubeAlCentral.cs`): el PIN, los intentos fallidos, la llave de cada caja, las miniaturas y los documentos.
+**Sembrar una réplica con una copia de la base de la tienda no es un camino previsto.** El diseño de la subida lo tuvo
+como plan B para la primera subida y lo descartó al medir: subir todo toma minutos
+([central-subida-y-cuadre.md](central-subida-y-cuadre.md), «Primera subida» y «Lo medido» del paso 5). Una copia de la base
+de la tienda lleva los PIN y las llaves de las cajas, y **no debe salir de la tienda**. Una réplica nace de la plantilla
+del central y se llena con lotes.
 
-Si encuentra algo, **lo vacía** y deja un aviso con la tabla y la columna, nunca con el contenido. Lo borra de forma que
-no quede en las páginas libres del archivo (`secure_delete`). Es la única vez que el cuadre escribe en una réplica, y no
-depende de nada que diga la tienda. El dueño decidió que el PIN y las miniaturas nunca suben: esto lo comprueba.
+*Decidido, por revisar.* Aun así el central se defiende, en dos momentos. Lo que cuida son las columnas que nunca suben,
+las de `NoSubenColumnas` (`LoQueSubeAlCentral.cs`): el PIN, los intentos fallidos, la llave de cada caja, las miniaturas y
+los documentos.
+
+- **Al preparar la réplica, de inmediato.** Una copia de la base de la tienda se reconoce porque trae disparadores
+  (`ReplicasDelCentral.PrepararAsync`, que hoy solo se los quita). Ahí mismo, antes de que esa réplica reciba un lote o
+  alguien la consulte, se vacían esas columnas. Se borran con `secure_delete`, para que no queden en las páginas libres
+  del archivo, y queda un aviso con la tabla y la columna, nunca con el contenido. No puede esperar al cuadre: el primero
+  solo ocurre con la tienda al día y la misma estructura, y pueden pasar días.
+- **Cada día, como comprobación.** En el primer cuadre del día de cada sucursal, el central revisa que sigan vacías. Si
+  encuentra algo, lo vacía igual y avisa.
+
+Son las únicas veces que este paso escribe en una réplica, y ninguna depende de lo que diga la tienda. El dueño decidió que
+el PIN y las miniaturas nunca suben: esto lo comprueba.
 
 Las tablas que no viajan (`NoViajanTipos`: Telegram, avisos, búsquedas, la bandeja) no se comparan ni se tocan. No guardan
 secretos ni documentos de clientes, y una migración puede sembrarlas distinto en cada réplica: compararlas con la plantilla
@@ -389,6 +423,17 @@ igual.
 `tests/PapeleriaPos.Pruebas/Datos/BandejaDelCentralTests.Paso5.cs`). Si se declaró mal, el cuadre de después de arrancar lo
 encuentra y lo corrige por tramos. Por eso ese cuadre es obligatorio.
 
+**Una migración se corta y el servicio regresa su respaldo solo** (PR #326, en revisión). Según su descripción, el
+servicio respalda la base antes de migrar y, si la migración no termina, al siguiente arranque pone ese respaldo y vuelve a
+migrar. Eso no cambia la época, y no rompe el instante: entre el respaldo y la restauración no se atendió a nadie ni subió
+nada. La base se prepara antes de que arranquen el trabajador de la subida y la red (`PreparacionAlArrancar` va primero,
+`src/PapeleriaPos.Servicio/Program.cs`). La base regresa justo a donde estaba, con la misma época, lo mismo confirmado y
+las mismas marcas, así que la tienda y el central siguen en el mismo cambio. Lo mismo vale si falla dos veces y regresa
+el programa de antes con esa base. Después de migrar, el cuadre obligatorio del arranque lo comprueba. Qué debe traer el
+código: una prueba con una migración cortada y restaurada en la que lo confirmado dentro y fuera de la base coincide, no
+hay época nueva y el cuadre siguiente coincide. Poner ese mismo respaldo a mano días después es otra cosa: una
+restauración normal, con época nueva.
+
 **El reloj de la PC está mal.** El cuadre compara igual con igual, porque el central usa la hora que dice la tienda: no da
 diferencias falsas. Pero las ventas quedarían en el día equivocado, y eso sí importa. El central contesta su hora
 (`ahoraUtc`); si difiere más de 10 minutos de la de la PC, la tienda pone un aviso en el «!»: «El reloj de esta PC está mal:
@@ -430,7 +475,7 @@ no cambia nada del manejo con teclado. Nada en la pantalla de venta, salvo el «
 | Todavía no hay | «Cuadre: todavía no hay.» |
 | Coincide | «Cuadre: hoy 10:42. La copia del central es igual a la tienda.» |
 | Corrigiendo | «Cuadre: hoy 10:42. Se están corrigiendo 2 tablas; se arregla solo.» |
-| Diferencia | «Cuadre: hoy 10:42. No coincide y no se corrigió solo en: Ventas, Cobros. Avísale a quien lleva el sistema.» |
+| Diferencia | «Cuadre: hoy 10:42. No coincide y no se corrigió solo en: Ventas, Cobros. Avísale al dueño.» |
 | Versiones distintas | «Cuadre: en espera. La tienda y el central tienen versiones distintas.» |
 | Central viejo | «Cuadre: el central todavía no cuadra.» |
 
@@ -493,9 +538,17 @@ El corte de 20,580 tickets en un día es el peor caso: es el año entero en un d
   del día también cambió.
 - En la réplica, las 10 columnas que no suben estaban vacías.
 
-**Lo que no se midió.** La PC de servicio de la tienda (más lenta: se mide en el paso 9), el servidor del central (ARM, en
-el paso 8), la red y un disco frío. Aun diez veces más lento serían unos 6 segundos, una vez por hora, en una lectura que
-no detiene cobros. Si en la tienda pasara de 30 segundos, se vuelve a decidir la frecuencia antes de encender.
+**Lo que no se midió.**
+
+- **La PC de servicio de la tienda,** que es mucho más lenta. Se mide en el paso 9, y con eso se fija cada cuánto se cuadra
+  ([arriba](#1-la-réplica-igual-al-original)).
+- **Cuánto procesador ocupa con las cajas cobrando.** Aquí el cálculo corrió solo, sin ventas a la par. El dueño pidió
+  cuidar el procesador más que la memoria (2026-12-03): en la tienda se mide cuánto tarda el resumen y cuánto tarda un
+  cobro con el cuadre corriendo y sin él.
+- El servidor del central (ARM, en el paso 8), la red y un disco frío.
+
+Aun diez veces más lento serían unos 6 segundos por cuadre, en una lectura de prioridad baja que no detiene cobros. Si en
+la tienda pasara de 30 segundos, o un cobro se sintiera más lento, se alarga la frecuencia antes de encender.
 
 ### 8. Las pruebas
 
@@ -521,15 +574,20 @@ Las que debe traer el código, por tema:
   aviso. Un central sin la ruta (404) no detiene la subida. Una respuesta que no es del contrato no cuenta como «cuadra».
   Llaves inventadas en el detalle no tocan ninguna tabla del negocio de la tienda.
 - **Versiones.** Con otra estructura no se comparan filas; con otra versión, no se compara el día. Ninguna deja diferencia.
-- **Lo que no debe estar.** Una réplica que nace de una copia de la base de la tienda queda sin PIN y sin miniaturas; el
-  aviso nombra tabla y columna y no trae el contenido.
+- **Lo que no debe estar.** Una réplica que nace de una copia de la base de la tienda queda sin PIN, sin llaves de caja y
+  sin miniaturas desde que se prepara, antes de recibir un lote, y el contenido tampoco queda en las páginas libres del
+  archivo. El aviso nombra tabla y columna y no trae el contenido. La comprobación diaria vacía lo que encuentre.
+- **Prioridad.** El resumen corre fuera de la petición de un cobro y no toma el candado de escribir: un cobro a media
+  lectura no espera.
 - **Lo que se ve.** La tarjeta dice cada uno de los seis renglones. `central-cuadre` no imprime importes sin
   `--con-importes`. Lo que anota el cuadre en la tienda no crea marcas en la bandeja.
 - **Carga.** La medición de este documento, repetida dentro de la suite con la base ficticia, con un tope holgado.
 
 ### 9. El plan de PR
 
-Pasos chicos. Cada uno deja `main` funcionando y actualiza este documento.
+**No se programa nada hasta que el dueño apruebe este diseño.** Cuando lo apruebe, va en pasos chicos: cada uno deja
+`main` funcionando y actualiza este documento. Y nada de esto enciende el central: sigue apagado hasta su compuerta
+(seguridad, dinero y actualizaciones cerrados).
 
 | Paso | Qué trae | Archivos | ¿Espera al #324? |
 |---|---|---|---|
@@ -538,11 +596,12 @@ Pasos chicos. Cada uno deja `main` funcionando y actualiza este documento.
 | 6c | La tienda manda el resumen y repara | Cambian: `SubidaAlCentral.cs`, `BandejaDelCentral.cs` (marcar llaves sueltas), `SubidaAlCentralTests.cs` | **Sí** |
 | 6d | El día como negocio | Nuevo: `Nucleo/Central/PartidasDelCorte.cs`. Cambian: `CuadreDelCentral.cs`, `SubidaAlCentral.cs` | **Sí**, por `SubidaAlCentral.cs` |
 | 6e | Lo que se ve | Nuevo: `Servicio/Central/CuadreEnLaConsola.cs`. Cambian: `ContratosCentral.cs`, `ApiCentralDeLaTienda.cs`, `CentralConfiguracion.razor`, `Program.cs` (el verbo), `CentralEnLaCajaTests.cs` | **Sí** |
-| 6f | Lo que no debe estar y las referencias | Cambia: `CuadreDelCentral.cs` | No |
+| 6f | Lo que no debe estar y las referencias | Cambian: `ReplicasDelCentral.cs` (vaciar al preparar) y `CuadreDelCentral.cs` | No |
 
 **Lo que depende del #324.** El #324 cambia `SubidaAlCentral.cs`, `ApiCentralDeLaTienda.cs`, `ContratosCentral.cs`,
-`CentralConfiguracion.razor` y sus pruebas. Todo lo del lado de la tienda (6c, 6d y 6e) empieza cuando esté en `main`. Lo
-del central (6a, 6b y 6f) puede empezar ya.
+`CentralConfiguracion.razor` y sus pruebas. Todo lo del lado de la tienda (6c, 6d y 6e) espera a que esté en `main`. Lo
+del central (6a, 6b y 6f) no espera al #324. Eso no quiere decir «ya»: espera, como todo, a que el dueño apruebe el
+diseño.
 
 **Los archivos de paso** que comparten otros grupos:
 
@@ -579,9 +638,12 @@ Busqué primero en los documentos y en las respuestas del 30 de noviembre y del 
 no se pregunta: por dónde viaja, una réplica por sucursal, que el PIN y las miniaturas no suben, y que Telegram está en
 pausa. Quedan dos.
 
-1. **¿El central y las dos tiendas se actualizan el mismo fin de semana?** Mientras tengan versiones distintas no hay cuadre
-   (la subida sigue, y al emparejarse se compara todo). **Recomiendo que sí:** primero el central, y las tiendas ese mismo
-   sábado y domingo. Si no se puede, el cuadre avisa a los 7 días.
+1. **¿El central y las dos tiendas se actualizan el mismo fin de semana?** Mientras tengan versiones distintas no hay cuadre.
+   En la práctica: si las tiendas se actualizan una semana después que el central, es una semana sin cuadre cada vez que
+   hay versión nueva. En esa semana la subida sigue y el respaldo fuera de la tienda se sigue haciendo; solo falta la
+   comprobación de que la copia es idéntica. Al emparejarse se compara todo, también lo de esa semana. **Recomiendo que
+   sí:** primero el central, y las tiendas ese mismo sábado y domingo. Si no se puede, el aviso de actualizar sale a los 7
+   días.
 2. **Si una diferencia no se corrige sola en tres intentos, ¿solo avisa, o la tienda sube todo otra vez por su cuenta?**
    Subir todo tarda minutos y gasta una de las cinco copias apartadas que guarda el central; al llenarse, alguien tiene que
    borrarlas a mano. **Recomiendo que solo avise** durante el ensayo: una diferencia que no se corrige sola es justo lo que
