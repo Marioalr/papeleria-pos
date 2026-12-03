@@ -1166,6 +1166,8 @@ button.vn-chip-estado:hover { border-color: var(--vn-tinta-medio); }
 .vn-panel .imp-lote-titulo { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 4px 4px 0; font-size: 12px; font-weight: 600; color: var(--vn-suave); }
 .vn-panel .imp-tarjeta { display: grid; grid-template-columns: 18px 30px minmax(0, 1fr) auto; column-gap: 8px; row-gap: 1px; align-items: start; padding: 4px 6px; border: 1px solid var(--vn-linea); border-radius: 8px; cursor: pointer; }
 .vn-panel .imp-tarjeta:hover { background: #fafbfd; }
+/* Al pasar con ↑↓, la lista baja hasta ver la tarjeta completa con el contorno del cursor (ImpresionesPorCobrar, EnfocarAsync). */
+.vn-panel .imp-tarjeta { scroll-margin: 6px; }
 /* La elegida (A2-02): la casilla llena con su palomita, el contorno y el fondo en verde, el de cobrar (5.4:1 contra el blanco). El cursor es
    otra cosa: un contorno azul por fuera, con o sin elegir. */
 .vn-panel .imp-tarjeta.elegida { background: var(--vn-cobro-claro); border-color: var(--vn-cobro); box-shadow: inset 0 0 0 1px var(--vn-cobro); }
@@ -2408,7 +2410,7 @@ img.vn-foto { display: block; object-fit: contain; }
 .vn-panel .imp-costos .monto { text-align: right; font-variant-numeric: tabular-nums; }
 .vn-panel .imp-costos .resaltado > span { font-weight: 600; }
 .vn-panel .imp-desglose .imp-desglose-aviso { color: var(--vn-error); }
-.vn-panel .imp-tarjeta.volvio > .imp-marca, .vn-panel .imp-tarjeta.volvio > .imp-mini, .vn-panel .imp-tarjeta.volvio > .imp-cuerpo > *, .vn-panel .imp-tarjeta.volvio > .imp-precio { animation: imp-vuelve-tarjeta .16s ease-out; }
+.vn-panel .imp-tarjeta.volvio > .imp-marca, .vn-panel .imp-tarjeta.volvio > .imp-mini, .vn-panel .imp-tarjeta.volvio > .imp-cuerpo > * { animation: imp-vuelve-tarjeta .16s ease-out; }
 @keyframes imp-entra-desglose { from { transform: translateX(40%); opacity: 0; } to { transform: none; opacity: 1; } }
 @keyframes imp-vuelve-tarjeta { from { transform: translateX(-40%); opacity: 0; } to { transform: none; opacity: 1; } }
 @media (prefers-reduced-motion: reduce) {

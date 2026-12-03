@@ -511,6 +511,30 @@ else
                                         }
                                     </span>
                                 }
+                                @* El precio va antes de los botones de abajo (la rejilla lo pinta a la derecha, caja.css): Tab pasa primero por
+                                   «Papel», que se ve arriba, y luego por ellos, en el orden en que se ven. *@
+                                <span class="imp-precio">
+                                    <strong>@Formato.Dinero(t.PrecioCentavos)</strong>
+                                    @if (t.DelModulo?.PrecioCambiado is { } cambio)
+                                    {
+                                        <small>era @Formato.Dinero(cambio.AntesCentavos)@(cambio.Por is { } por ? $" · {por}" : "")</small>
+                                    }
+                                    @if (t.DelModulo?.PrecioCompletoCentavos is { } completo)
+                                    {
+                                        <small>@(t.DelModulo.Tipo == TipoTrabajoImpresion.Copia ? "sugerido" : "completo") @Formato.Dinero(completo)</small>
+                                    }
+                                    @if (VeCosto && t.CostoCentavos is { } costo)
+                                    {
+                                        <small>costo @Formato.Dinero(costo)</small>
+                                    }
+                                    @if (t.DelModulo is { CotizadoCentavos: null, PrecioCompletoCentavos: null, Servicio: null } conPapel)
+                                    {
+                                        @* El papel de esta impresión (2026-11-29): también con P en la tarjeta. Abajo del precio, junto a la flecha del
+                                           desglose, y no en un renglón propio (A2-01). *@
+                                        <button id="@($"imp-papel-{conPapel.Id:N}")" class="boton chico imp-boton-papel" disabled="@_ocupado" @onclick:stopPropagation="true"
+                                                title="Elegir el papel correcto (P): se vuelve a calcular su precio" @onclick="() => AbrirPapelAsync(conPapel)">Papel</button>
+                                    }
+                                </span>
                                 @if (t.DelModulo is { } paraAcciones)
                                 {
                                     <span class="imp-acciones">
@@ -535,28 +559,6 @@ else
                                                     @onclick="() => AbrirContador(paraAcciones, TarjetaDelContador.ModoTarjetaDelContador.Ligar)">Ya se cobró como copias</button>
                                         }
                                     </span>
-                                }
-                            </span>
-                            <span class="imp-precio">
-                                <strong>@Formato.Dinero(t.PrecioCentavos)</strong>
-                                @if (t.DelModulo?.PrecioCambiado is { } cambio)
-                                {
-                                    <small>era @Formato.Dinero(cambio.AntesCentavos)@(cambio.Por is { } por ? $" · {por}" : "")</small>
-                                }
-                                @if (t.DelModulo?.PrecioCompletoCentavos is { } completo)
-                                {
-                                    <small>@(t.DelModulo.Tipo == TipoTrabajoImpresion.Copia ? "sugerido" : "completo") @Formato.Dinero(completo)</small>
-                                }
-                                @if (VeCosto && t.CostoCentavos is { } costo)
-                                {
-                                    <small>costo @Formato.Dinero(costo)</small>
-                                }
-                                @if (t.DelModulo is { CotizadoCentavos: null, PrecioCompletoCentavos: null, Servicio: null } conPapel)
-                                {
-                                    @* El papel de esta impresión (2026-11-29): también con P en la tarjeta. Abajo del precio, junto a la flecha del
-                                       desglose, y no en un renglón propio (A2-01). *@
-                                    <button id="@($"imp-papel-{conPapel.Id:N}")" class="boton chico imp-boton-papel" disabled="@_ocupado" @onclick:stopPropagation="true"
-                                            title="Elegir el papel correcto (P): se vuelve a calcular su precio" @onclick="() => AbrirPapelAsync(conPapel)">Papel</button>
                                 }
                             </span>
                             @if (t.DelModulo is { } paraDesglose)
@@ -1340,7 +1342,14 @@ else
 
     private static string IdDe(Tarjeta t) => $"imp-{t.Clave}";
 
-    private async Task EnfocarAsync(Tarjeta t) => await (_modulo ??= new ModuloCaja(Js)).EnfocarAsync($"#{IdDe(t)}");
+    private async Task EnfocarAsync(Tarjeta t)
+    {
+        var modulo = _modulo ??= new ModuloCaja(Js);
+        await modulo.EnfocarAsync($"#{IdDe(t)}");
+        // Completa a la vista, con el contorno del cursor (scroll-margin, caja.css): focus() solo baja la lista si la tarjeta no se ve
+        // nada (Firefox la dejaba cortada hasta la mitad) o la deja pegada al borde, con el contorno cortado (Chromium).
+        await modulo.MostrarAsync($"#{IdDe(t)}");
+    }
 
     protected override async Task OnAfterRenderAsync(bool primera)
     {
