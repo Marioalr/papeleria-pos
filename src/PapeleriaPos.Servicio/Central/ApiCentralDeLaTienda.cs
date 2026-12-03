@@ -123,7 +123,7 @@ public static class ApiCentralDeLaTienda
                 : $"La tienda se enlazó con el central en {direccion}",
                 (antes is not null && antes != direccion ? $"Antes subía a {antes}. " : "")
                 + "Desde ahora le sube todo lo de la tienda (ventas, clientes, cortes, inventario). Si no lo hizo alguien de la tienda, desenlázala en "
-                + "Configuración › Central y avísale a quien lleva el sistema.", ct);
+                + "Configuración › Central y avísale al dueño.", ct);
             await db.SaveChangesAsync(ct);
             if (EnlaceConElCentral.BandejaEncendida(configuracion, enlazada: true, prueba.Activo))
                 await BandejaDelCentral.EncenderAsync(db, ct);
@@ -146,7 +146,7 @@ public static class ApiCentralDeLaTienda
                     antes is null ? "Desenlazó la sucursal del central (su enlace no se podía leer)" : $"Desenlazó la sucursal del central en {antes.Direccion}");
                 await AvisarAsync(db, caja, s.UsuarioId, reloj,
                     antes is null ? "La tienda se desenlazó del central" : $"La tienda se desenlazó del central en {antes.Direccion}",
-                    "Ya no le sube nada hasta que se enlace otra vez. Si no lo hizo alguien de la tienda, avísale a quien lleva el sistema.", ct);
+                    "Ya no le sube nada hasta que se enlace otra vez. Si no lo hizo alguien de la tienda, avísale al dueño.", ct);
                 await db.SaveChangesAsync(ct);
             }
             if (!EnlaceConElCentral.BandejaEncendida(configuracion, enlazada: false, prueba.Activo))

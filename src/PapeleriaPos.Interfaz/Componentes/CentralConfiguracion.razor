@@ -29,7 +29,8 @@ else if (!_estado.Enlazada)
     {
         <p class="vn-cfg-nota">Esta tienda no está enlazada: no sube nada. En el central se genera un código con «central-codigo» (si esta sucursal ya
             estuvo enlazada, con «central-codigo --reenlazar @Caja.SucursalId»); vale 30 minutos y una vez. La dirección es la IP de NetBird del
-            central, con su puerto. Al enlazar, todas las cajas lo ven en el «!».</p>
+            central, con su puerto; también sirve su dirección con https://, si su certificado es válido. Al enlazar, todas las cajas lo
+            ven en el «!».</p>
         <div class="vn-cfg-campos">
             <label class="en-linea">Dirección del central
                 <input id="central-direccion" class="vn-ctl" type="url" placeholder="http://100.64.0.10:5080" disabled="@_ocupado"
