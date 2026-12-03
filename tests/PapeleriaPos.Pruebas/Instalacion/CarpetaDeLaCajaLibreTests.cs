@@ -161,8 +161,12 @@ public sealed class CarpetaDeLaCajaLibreTests
         Assert.Contains("Test-Path -LiteralPath $datos", terminar);
         var registro = terminar.IndexOf("Escribir \"El registro: $registro.\"", StringComparison.Ordinal);
         Assert.True(registro >= 0, "Terminar no dice dónde quedó el registro");
-        Assert.True(registro < terminar.IndexOf("Escribir $porque 'Red'", StringComparison.Ordinal), "El registro va antes del porqué");
-        Assert.EndsWith("Escribir 'No se cambio nada.'", terminar[..terminar.IndexOf("exit $codigo", StringComparison.Ordinal)].TrimEnd());
+        var porque = terminar.IndexOf("Escribir $porque 'Red'", StringComparison.Ordinal);
+        Assert.True(registro < porque, "El registro va antes del porqué");
+        // Al final, «No se cambio nada»; o, si en esta corrida ya se regresó lo que se había cortado, que eso sí cambió.
+        var final = terminar[porque..terminar.IndexOf("exit $codigo", StringComparison.Ordinal)];
+        Assert.Contains("Escribir 'No se cambio nada.'", final);
+        Assert.Contains("if ($script:yaSeRegreso)", final);
     }
 
     [Fact]
@@ -172,8 +176,10 @@ public sealed class CarpetaDeLaCajaLibreTests
         Assert.Contains("($lineas | Select-Object -Last $cuantos)", ContratoDelInstaladorTests.Leer("instalacion", "instalar-pc.ps1"));
         var actualizar = ContratoDelInstaladorTests.Leer("instalacion", "actualizar.ps1");
         var regresar = ContratoDelInstaladorTests.SinComentarios(ContratoDelInstaladorTests.FuncionDelScript(actualizar, "Regresar"));
-        // Si tampoco pudo regresar, termina en No-Pudo-Regresar, con el mismo porqué.
-        Assert.Contains("No-Pudo-Regresar (Mensaje $_) $porque", regresar);
+        // Si tampoco pudo regresar (ni intentándolo otra vez), termina en No-Pudo-Regresar, con el mismo porqué.
+        Assert.Contains("Volver-A-Lo-De-Antes $porque", regresar);
+        Assert.Contains("No-Pudo-Regresar $falla $porque",
+            ContratoDelInstaladorTests.SinComentarios(ContratoDelInstaladorTests.FuncionDelScript(actualizar, "Volver-A-Lo-De-Antes")));
         var noPudo = ContratoDelInstaladorTests.SinComentarios(ContratoDelInstaladorTests.FuncionDelScript(actualizar, "No-Pudo-Regresar"));
         foreach (var (funcion, salida) in new[] { (regresar, "Salir 1"), (noPudo, "Salir 2") })
         {

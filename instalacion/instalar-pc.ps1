@@ -1502,12 +1502,20 @@ function Instalar {
 
     # El programa: si ya estaba (con los scripts o con el instalador), actualizar.ps1, que respalda la base y los programas y regresa
     # solo si la version nueva no arranca. Con la misma version no hace nada, salvo retomar una actualizacion que se corto a la mitad (su
-    # nota; auditoria 2, A12-03): con los programas nuevos ya puestos la termina (habilita el servicio, lo arranca y espera a que
-    # conteste); si no, pone lo de antes con su respaldo y actualiza. Eso se dice aparte («actualizacion-cortada»), no como «ya tenia
-    # esta version».
+    # nota; auditoria 2, A12-03): con los programas nuevos ya puestos la termina («terminada»); a medias de otra forma, primero regresa a
+    # lo de antes con su respaldo y despues actualiza («regresada»); sin haber cambiado nada, la empieza otra vez («retomada»). Eso se
+    # dice aparte («actualizacion-cortada»), no como «ya tenia esta version». Y si al regresar aparto la base que habia, donde quedo.
     if ($habiaServicio -or $habiaCaja) {
         $cortada = Leer-Si-Esta $notaDeActualizacion
         $corrida = Correr (Join-Path $Paquete 'actualizar.ps1')
+        # Al regresar, actualizar.ps1 nunca escribe encima de la base que habia: la aparta. Donde, para «Como quedo» (tambien si no quedo).
+        foreach ($linea in $corrida.Lineas) {
+            if ($linea -match 'La base que habia se aparto en (.+?) \(no se borra') {
+                Quitar-Resultado 'base-apartada'
+                Resultado 'base-apartada' $Matches[1]
+                Escribir "La base que habia se aparto en $($Matches[1]) (no se borra)."
+            }
+        }
         if ($corrida.Codigo -eq 2) {
             Resultado 'programa' 'no-regreso'
             Fallo "No se actualizo y no pudo regresar solo: $(Lo-Que-Dijo $corrida)" 2
@@ -1516,10 +1524,20 @@ function Instalar {
             Resultado 'programa' 'fallo'
             Fallo "No se actualizo: $(Lo-Que-Dijo $corrida)"
         }
-        # Lo dice actualizar.ps1 al retomarla: la termino, la empezo otra vez o regreso a lo de antes y actualizo. Con 0, quedo.
-        if (@($corrida.Lineas | Where-Object { $_ -match 'se habia cortado a la mitad|se corto antes de cambiar los programas' }).Count -gt 0) {
+        # Lo dice actualizar.ps1 al retomarla (con 0, quedo).
+        $retomada = ''
+        if (@($corrida.Lineas | Where-Object { $_ -match 'Se termino la actualizacion que se habia cortado' }).Count -gt 0) {
+            $retomada = 'terminada'
             Escribir 'Se termino una actualizacion que se habia cortado a la mitad: el servicio se volvio a habilitar y contesta.'
-            Resultado 'actualizacion-cortada' 'terminada'
+        } elseif (@($corrida.Lineas | Where-Object { $_ -match 'Se regreso la actualizacion que se habia cortado' }).Count -gt 0) {
+            $retomada = 'regresada'
+            Escribir 'Una actualizacion que se habia cortado a la mitad se regreso primero a lo de antes con su respaldo, y despues se actualizo.'
+        } elseif (@($corrida.Lineas | Where-Object { $_ -match 'se corto antes de cambiar los programas' }).Count -gt 0) {
+            $retomada = 'retomada'
+            Escribir 'Una actualizacion anterior se corto antes de cambiar los programas: se empezo otra vez.'
+        }
+        if ($retomada) {
+            Resultado 'actualizacion-cortada' $retomada
             # La de antes de esa vez, no la que ya estaba puesta (pudo ser ya la nueva): lo que cambio en esta PC es de esa a esta.
             if (([string]$cortada['anterior']).Trim()) {
                 $versionAntes = ([string]$cortada['anterior']).Trim()

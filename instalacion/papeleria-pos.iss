@@ -2656,10 +2656,26 @@ begin
   Result := ProgramaBien and (Valor(Paso2, 'servicio-deshabilitado') = 'si');
 end;
 
-{ actualizar.ps1 terminó una actualización que se había cortado a la mitad (A12-03): con el servicio deshabilitado, lo habilitó y contesta. }
+{ Qué hizo actualizar.ps1 con una actualización que se había cortado a la mitad (A12-03): «terminada» (con los programas nuevos ya puestos,
+  la terminó y contesta), «regresada» (primero regresó a lo de antes con su respaldo y después actualizó) o «retomada» (no se había
+  cambiado nada y se empezó otra vez). Vacío si no había ninguna. }
+function CortadaRetomada: String;
+begin
+  if ProgramaBien then
+    Result := Valor(Paso1, 'actualizacion-cortada')
+  else
+    Result := '';
+end;
+
 function TerminoLaCortada: Boolean;
 begin
-  Result := ProgramaBien and (Valor(Paso1, 'actualizacion-cortada') = 'terminada');
+  Result := CortadaRetomada = 'terminada';
+end;
+
+{ Al regresar a lo de antes, actualizar.ps1 nunca escribe encima de la base que había: la aparta y dice dónde (también si no quedó). }
+function BaseApartada: String;
+begin
+  Result := Valor(Paso1, 'base-apartada');
 end;
 
 { Por qué no quedó el programa: lo que dijo instalar-pc.ps1, o que no dijo nada. }
@@ -3115,8 +3131,10 @@ begin
     Agregar(Lineas, 'aviso', NoVender)
   else if ServicioDeshabilitado then
     Agregar(Lineas, 'aviso', 'NO VENDAS EN ESTA CAJA. ' + Valor(Paso2, 'servicio-mensaje'));
-  if TerminoLaCortada then
-    Agregar(Lineas, 'actualizacion-cortada', 'terminada');
+  if CortadaRetomada <> '' then
+    Agregar(Lineas, 'actualizacion-cortada', CortadaRetomada);
+  if BaseApartada <> '' then
+    Agregar(Lineas, 'base-apartada', BaseApartada);
   if ProgramaBien then
   begin
     if RevisionBien then
@@ -3135,9 +3153,17 @@ begin
   if Texto <> '' then
     Texto := Texto + #13#10;
   Texto := Texto + 'Esta PC: ' + NombreDelRol(RolElegido) + '.' + #13#10;
-  if TerminoLaCortada then
-    Texto := Texto + 'LA ACTUALIZACIÓN ANTERIOR SE HABÍA CORTADO A LA MITAD (se fue la luz o se cerró) y el servicio había quedado deshabilitado: '
-      + 'se terminó ahora con su respaldo, y el servicio se volvió a habilitar.' + #13#10;
+  if CortadaRetomada = 'terminada' then
+    Texto := Texto + 'LA ACTUALIZACIÓN ANTERIOR SE HABÍA CORTADO A LA MITAD (se fue la luz o se cerró): se terminó ahora y el servicio contesta.'
+      + #13#10
+  else if CortadaRetomada = 'regresada' then
+    Texto := Texto + 'LA ACTUALIZACIÓN ANTERIOR SE HABÍA CORTADO A LA MITAD (se fue la luz o se cerró): primero se regresó a la versión de antes '
+      + 'con su respaldo (los programas y la base), y después se siguió con esta.' + #13#10
+  else if CortadaRetomada = 'retomada' then
+    Texto := Texto + 'Una actualización anterior se cortó antes de cambiar los programas: se empezó otra vez.' + #13#10;
+  if BaseApartada <> '' then
+    Texto := Texto + 'La base que había se apartó (no se borró) en ' + BaseApartada + ': si tenía ventas que no están en la de ahora, avisa a '
+      + 'quien instaló.' + #13#10;
   if CodigoPaso1 = 2 then
     Texto := Texto + NoVender + #13#10 + 'Qué pasó: ' + PorQueNoSeInstalo + #13#10
   else if not ProgramaBien then
@@ -3674,14 +3700,17 @@ begin
     if TerminoLaCortada and (MudanzaQuedo = '') and (MudanzaElegida = '') and (Valor(Paso2, 'servicio') = 'contesta') then
     begin
       WizardForm.FinishedHeadingLabel.Caption := 'Se terminó la actualización que se había cortado';
-      Texto := 'La vez anterior se cortó a la mitad (se fue la luz o se cerró) y el servicio había quedado deshabilitado. Se volvió a habilitar '
-        + 'y ya contesta con la versión ' + Valor(Paso1, 'version') + '.' + #13#10#13#10 + Texto;
+      Texto := 'La vez anterior se cortó a la mitad (se fue la luz o se cerró). Se terminó ahora y ya contesta con la versión '
+        + Valor(Paso1, 'version') + '.' + #13#10#13#10 + Texto;
     end;
     { «Abrir la caja para terminar» no viene marcada si con esa mudanza no conviene abrirla todavía, o si esta PC ya tiene la base de una
       mudanza y su caja todavía no tiene alta (se puede marcar a mano). }
     if MudanzaSinAbrirLaCaja and (WizardForm.RunList.Items.Count > 0) then
       WizardForm.RunList.Checked[0] := False;
   end;
+  { Al regresar se apartó la base que había (actualizar.ps1 no la sobrescribe): también aquí, quedara o no. }
+  if BaseApartada <> '' then
+    Texto := Texto + #13#10#13#10 + 'La base que había se apartó (no se borró) en ' + BaseApartada + '.';
   WizardForm.FinishedLabel.Caption := Texto;
   WizardForm.FinishedLabel.AutoSize := False;
   { Alto para los textos más largos de la mudanza (once o doce renglones); la casilla de abrir la caja va debajo. Sin esa casilla (no se

@@ -59,10 +59,11 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Armar el paquete 1.0.1, el 1.0.2 y uno 1.0.3 que no arranca
+      # El 1.0.4 es uno más nuevo que sí arranca: para lo que pasa con una nota vieja al poner otra versión.
+      - name: Armar el paquete 1.0.1, el 1.0.2, el 1.0.4 y uno 1.0.3 que no arranca
         run: |
           . .github\instalacion\ayudas.ps1
-          foreach ($v in '1', '2') {
+          foreach ($v in '1', '2', '4') {
             $r = Correr instalacion\armar-paquete.ps1 @('-Version', "1.0.$v", '-Salida', (Join-Path $Paquetes "v$v"), '-Rapido')
             Que ($r.Codigo -eq 0) "se armo el paquete 1.0.$v"
           }
@@ -249,32 +250,47 @@ jobs:
           Que (-not (Test-Path "$carpetaCaja.anterior") -and -not (Test-Path "$carpetaCaja.nuevo")) 'sin restos de la carpeta de la caja'
           Que (Marca revisar) 'la marca sigue en la base'
 
-      # Si una vuelta atrás no pudo, actualizar.ps1 deja el servicio deshabilitado a propósito y su nota lo dice («no-regreso»; aquí se
-      # escribe a mano): correrlo otra vez no lo arranca, termina con 2 y dice «NO VENDAS EN ESTA CAJA». Ya habilitado a mano, sigue.
-      - name: Despues de una vuelta atras que no pudo - no arranca nada y dice no vendas, hasta que se habilita a mano
+      # Una vuelta atrás que no pudo (ni intentándolo otra vez) deja el servicio deshabilitado a propósito y su nota lo dice («no-regreso»;
+      # aquí se escribe a mano). Correrlo otra vez lo intenta de nuevo con el mismo respaldo: regresa a la 1.0.1 y actualiza. Sin su respaldo
+      # no puede: termina con 2 y dice «NO VENDAS EN ESTA CAJA»; ya habilitado a mano, sigue como siempre.
+      - name: Despues de una vuelta atras que no pudo - la intenta otra vez con su respaldo, y sin respaldo dice no vendas
         run: |
           . .github\instalacion\ayudas.ps1
+          $respaldo = (Respaldos)[-1].FullName
+          Que ((Version-De (Join-Path $respaldo 'servicio\PapeleriaPos.Servicio.exe')) -eq '1.0.1') "el ultimo respaldo es de la 1.0.1 ($respaldo)"
           Stop-Service -Name PapeleriaPos -Force
           Set-Service -Name PapeleriaPos -StartupType Disabled
-          $nota = "fase=no-regreso`r`nrespaldo=$((Respaldos)[-1].FullName)`r`nanterior=1.0.1`r`nnueva=1.0.2`r`nmodo=Auto`r`n"
+          $nota = "fase=no-regreso`r`nrespaldo=$respaldo`r`nanterior=1.0.1`r`nnueva=1.0.2`r`nruta=$(Ruta-Del-Servicio)`r`nmodo=Auto`r`n"
+          [IO.File]::WriteAllText($NotaDeActualizacion, $nota, (New-Object System.Text.UTF8Encoding $false))
+          $r = Correr (Join-Path $Paquetes 'v2\actualizar.ps1')
+          Que ($r.Codigo -eq 0) 'al correrlo otra vez termino bien'
+          Que ($r.Texto -match 'la vuelta atras no pudo terminar: se intenta otra vez con su respaldo') 'lo intento otra vez con su respaldo'
+          Que ($r.Texto -match 'Actualizado de 1\.0\.1 a 1\.0\.2') 'regreso a la 1.0.1 y actualizo: Actualizado de 1.0.1 a 1.0.2'
+          Que ($null -ne (Esperar-Version '1.0.2' 60) -and (Get-Service -Name PapeleriaPos).StartType -eq 'Automatic') 'contesta la 1.0.2, automatico'
+          Que (-not (Test-Path -LiteralPath $NotaDeActualizacion)) 'sin la nota'
+          Que (Marca revisar) 'la marca sigue en la base'
+          # Sin su respaldo.
+          Stop-Service -Name PapeleriaPos -Force
+          Set-Service -Name PapeleriaPos -StartupType Disabled
+          $nota = "fase=no-regreso`r`nrespaldo=$(Join-Path $Actualizaciones 'no-esta')`r`nanterior=1.0.1`r`nnueva=1.0.2`r`nruta=$(Ruta-Del-Servicio)`r`nmodo=Auto`r`n"
           [IO.File]::WriteAllText($NotaDeActualizacion, $nota, (New-Object System.Text.UTF8Encoding $false))
           $respaldos = (Respaldos).Count
           $r = Correr (Join-Path $Paquetes 'v2\actualizar.ps1')
-          Que ($r.Codigo -eq 2) 'actualizar.ps1 termino con 2'
+          Que ($r.Codigo -eq 2) 'sin su respaldo termino con 2'
           Que ((Lo-Que-Ensena-El-Instalador $r) -match 'NO VENDAS EN ESTA CAJA') 'y lo que ensena el instalador dice NO VENDAS EN ESTA CAJA'
           Que ((Get-Service -Name PapeleriaPos).StartType -eq 'Disabled' -and $null -eq (Estado)) 'el servicio sigue deshabilitado y sin contestar'
           Que ((Respaldos).Count -eq $respaldos -and (Test-Path -LiteralPath $NotaDeActualizacion)) 'sin respaldo nuevo, y la nota se queda'
           Set-Service -Name PapeleriaPos -StartupType Automatic
           Start-Service -Name PapeleriaPos
           $r = Correr (Join-Path $Paquetes 'v2\actualizar.ps1')
-          Que ($r.Codigo -eq 0 -and $r.Texto -match 'Ya esta instalada') 'habilitado a mano: ya esta instalada'
+          Que ($r.Codigo -eq 0 -and $r.Texto -match 'ya se volvio a habilitar a mano' -and $r.Texto -match 'Ya esta instalada') 'habilitado a mano: ya esta instalada'
           Que (-not (Test-Path -LiteralPath $NotaDeActualizacion)) 'y la nota se quito'
           Que ($null -ne (Esperar-Version '1.0.2' 60)) 'api/estado contesta con la 1.0.2'
 
       # Contrato con la migración del servicio (auditoría 2, 1C y 1D): si tras un corte la versión nueva ya no arranca (el servicio se
       # rindió al migrar su base), correr otra vez el mismo paquete regresa al programa de antes con su base de antes. Aquí la versión que
       # no arranca es la del paquete roto (1.0.3), y lo que el servicio deja al migrar se pone a mano: su respaldo de antes de migrar, lo
-      # que escribió en la base, un respaldo suyo, su marca y la base a medio migrar que apartó.
+      # que escribió en la base, su marca y la base a medio migrar que apartó. La base que había no se sobrescribe: se aparta.
       - name: Un corte y la version nueva ya no arranca - al correrlo otra vez regresa a la de antes con su base
         run: |
           . .github\instalacion\ayudas.ps1
@@ -286,12 +302,9 @@ jobs:
           $corte = (Respaldos)[-1].FullName
           $respaldos = Join-Path $Datos 'respaldos'
           New-Item -ItemType Directory -Force -Path $respaldos | Out-Null
-          $hoy = Get-Date -Format 'yyyy-MM-dd'
-          $antesDeMigrar = Join-Path $respaldos "pos-$hoy-antes-de-migrar-$(Get-Date -Format 'HHmm').db"
+          $antesDeMigrar = Join-Path $respaldos "pos-$(Get-Date -Format 'yyyy-MM-dd')-antes-de-migrar-$(Get-Date -Format 'HHmm').db"
           Que (Marca respaldar $antesDeMigrar) 'el respaldo de antes de migrar'
           Que (Marca poner 'de la version nueva') 'lo que escribio la version nueva en la base'
-          $deLaNueva = Join-Path $respaldos "pos-$hoy-ahora-$(Get-Date -Format 'HHmm').db"
-          Que (Marca respaldar $deLaNueva) 'un respaldo de la version nueva'
           Set-Content -LiteralPath (Join-Path $Datos 'pos.db.migrando') -Value '{}' -Encoding ASCII
           New-Item -ItemType Directory -Force -Path (Join-Path $Datos 'migracion-cortada') | Out-Null
           Set-Content -LiteralPath (Join-Path $Datos 'migracion-cortada\pos.db') -Value 'a medio migrar' -Encoding ASCII
@@ -305,11 +318,165 @@ jobs:
           Que ((Marca revisar) -and -not (Marca revisar 'de la version nueva')) 'con la base de antes'
           Que (-not (Test-Path -LiteralPath $NotaDeActualizacion)) 'sin la nota'
           Que (-not (Test-Path -LiteralPath (Join-Path $Datos 'pos.db.migrando')) -and -not (Test-Path -LiteralPath (Join-Path $Datos 'migracion-cortada'))) 'sin lo que dejo la migracion junto a la base'
-          $aparte = Join-Path $corte 'migracion-de-la-version-nueva'
-          Que ((Test-Path -LiteralPath (Join-Path $aparte 'pos.db.migrando')) -and (Test-Path -LiteralPath (Join-Path $aparte 'migracion-cortada\pos.db'))) 'eso quedo apartado en el respaldo de esa vez'
-          Que ((Test-Path -LiteralPath $antesDeMigrar) -and -not (Test-Path -LiteralPath $deLaNueva)) 'el respaldo de antes de migrar se queda a la vista, y el de la version nueva se aparta'
-          # Para que los pasos que restauran respaldos no lo vean.
+          $aparte = Join-Path $corte 'base-que-habia'
+          Que ($r.Texto -match 'La base que habia se aparto en') 'dice donde aparto la base que habia'
+          Que (Marca-En (Join-Path $aparte 'pos.db') revisar 'de la version nueva') 'la base que habia (con lo de la version nueva) quedo apartada, no sobrescrita'
+          Que ((Test-Path -LiteralPath (Join-Path $aparte 'pos.db.migrando')) -and (Test-Path -LiteralPath (Join-Path $aparte 'migracion-cortada\pos.db'))) 'y con ella lo de la migracion'
+          Que (Test-Path -LiteralPath $antesDeMigrar) 'el respaldo de antes de migrar se queda a la vista'
+          # Lo que haría quien lo revisa: para que los pasos que cuentan o restauran respaldos no los vean.
           Remove-Item -LiteralPath $antesDeMigrar -Force
+          Remove-Item -LiteralPath $aparte -Recurse -Force
+
+      # Auditoría 2, revisión del #323: un corte con la versión nueva ya habilitada, y al prender Windows la arranca, queda bien y se vende.
+      # La nota se queda (nadie corrió nada), pero ya no vale: con el mismo paquete, con uno más nuevo, o con el servicio detenido en ese
+      # momento pero con un respaldo suyo de después de la nota, no se regresa nada y la venta se queda.
+      - name: Un corte y al prender la version nueva queda bien y vende - la nota ya no regresa nada y la venta se queda
+        run: |
+          . .github\instalacion\ayudas.ps1
+          $r = Correr (Join-Path $Paquetes 'v1\actualizar.ps1') @('-Forzar')
+          Que ($r.Codigo -eq 0 -and $null -ne (Esperar-Version '1.0.1' 60)) 'de vuelta en la 1.0.1'
+          $r = Cortar-Al-Ver (Join-Path $Paquetes 'v2\actualizar.ps1') @() 'Arrancando el servicio'
+          Que $r.Vio 'se corto al ir a arrancar el servicio nuevo'
+          Que (Como-Tras-Un-Apagon) 'se fue la luz'
+          # Al prender: Windows lo arranca y contesta.
+          Set-Service -Name PapeleriaPos -StartupType Automatic
+          Start-Service -Name PapeleriaPos
+          Que ($null -ne (Esperar-Version '1.0.2' 120)) 'al prender, la 1.0.2 contesta'
+          Que (Test-Path -LiteralPath $NotaDeActualizacion) 'y la nota se quedo'
+          $notaVieja = [IO.File]::ReadAllText($NotaDeActualizacion)
+          Que (Marca poner 'venta despues del corte') 'se vendio con la 1.0.2'
+          # El mismo paquete.
+          $r = Correr (Join-Path $Paquetes 'v2\actualizar.ps1')
+          Que ($r.Codigo -eq 0 -and $r.Texto -match 'esa vez ya termino y no se regresa nada' -and $r.Texto -match 'Ya esta instalada') 'el mismo paquete: esa vez ya termino, y ya esta instalada'
+          Que ((Marca revisar 'venta despues del corte') -and -not (Test-Path -LiteralPath $NotaDeActualizacion)) 'la venta sigue, y sin la nota'
+          # Uno más nuevo, con la nota otra vez.
+          [IO.File]::WriteAllText($NotaDeActualizacion, $notaVieja, (New-Object System.Text.UTF8Encoding $false))
+          $r = Correr (Join-Path $Paquetes 'v4\actualizar.ps1')
+          Que ($r.Codigo -eq 0 -and $r.Texto -match 'esa vez ya termino y no se regresa nada' -and $r.Texto -match 'Actualizado de 1\.0\.2 a 1\.0\.4') 'uno mas nuevo: Actualizado de 1.0.2 a 1.0.4, sin regresar nada'
+          Que ($null -ne (Esperar-Version '1.0.4' 120)) 'contesta la 1.0.4'
+          Que ((Marca revisar 'venta despues del corte') -and (Marca revisar)) 'la venta sigue, y la marca de antes tambien'
+          # Con el servicio detenido en ese momento, pero con un respaldo suyo de después de la nota (uno de corte Z).
+          [IO.File]::WriteAllText($NotaDeActualizacion, $notaVieja, (New-Object System.Text.UTF8Encoding $false))
+          Start-Sleep -Seconds 2
+          $respaldos = Join-Path $Datos 'respaldos'
+          New-Item -ItemType Directory -Force -Path $respaldos | Out-Null
+          $deCorte = Join-Path $respaldos "pos-$(Get-Date -Format 'yyyy-MM-dd')-z-$(Get-Date -Format 'HHmm').db"
+          Que (Marca respaldar $deCorte) 'un respaldo de corte Z despues de la nota'
+          Stop-Service -Name PapeleriaPos -Force
+          $r = Correr (Join-Path $Paquetes 'v2\actualizar.ps1') @('-Forzar')
+          Que ($r.Codigo -eq 0 -and $r.Texto -match 'despues el servicio hizo respaldos' -and $r.Texto -match 'Actualizado de 1\.0\.4 a 1\.0\.2') 'detenido pero con respaldos de despues: no regresa nada (y queda en la 1.0.2)'
+          Que ($null -ne (Esperar-Version '1.0.2' 120) -and (Marca revisar 'venta despues del corte')) 'contesta la 1.0.2 y la venta sigue'
+          Que (-not ($r.Texto -match 'La base que habia se aparto')) 'sin apartar ni poner ninguna base'
+          Remove-Item -LiteralPath $deCorte -Force
+
+      # Un corte mientras se respaldaba (la nota dice «respaldando»): no se había cambiado nada. Correrlo otra vez deja el servicio como estaba
+      # y actualiza; el respaldo a medias de esa vez no cuenta y se borra.
+      - name: Un corte mientras se respaldaba - el servicio vuelve a quedar como estaba y se actualiza
+        run: |
+          . .github\instalacion\ayudas.ps1
+          $r = Correr (Join-Path $Paquetes 'v1\actualizar.ps1') @('-Forzar')
+          Que ($r.Codigo -eq 0 -and $null -ne (Esperar-Version '1.0.1' 60)) 'de vuelta en la 1.0.1'
+          $r = Cortar-Al-Ver (Join-Path $Paquetes 'v2\actualizar.ps1') @() 'Respaldando la base'
+          Que $r.Vio 'se corto mientras respaldaba'
+          Que (Como-Tras-Un-Apagon) 'se fue la luz'
+          $corte = (Respaldos)[-1].FullName
+          Que ((Get-Content -LiteralPath $NotaDeActualizacion -Raw) -match '(?m)^fase=respaldando' -and (Version-De $ExeServicio) -eq '1.0.1') 'la nota dice respaldando, y el servicio sigue en la 1.0.1'
+          Que (Test-Path -LiteralPath (Join-Path $corte 'respaldo-a-medias.txt')) 'su respaldo quedo marcado a medias'
+          $r = Correr (Join-Path $Paquetes 'v2\actualizar.ps1')
+          Que ($r.Codigo -eq 0 -and $r.Texto -match 'se corto antes de cambiar los programas' -and $r.Texto -match 'Actualizado de 1\.0\.1 a 1\.0\.2') 'vuelve a quedar como estaba y actualiza: Actualizado de 1.0.1 a 1.0.2'
+          Que ($null -ne (Esperar-Version '1.0.2' 60) -and (Get-Service -Name PapeleriaPos).StartType -eq 'Automatic') 'contesta la 1.0.2, automatico'
+          Que (-not (Test-Path -LiteralPath $NotaDeActualizacion) -and -not (Test-Path -LiteralPath $corte)) 'sin la nota, y el respaldo a medias se borro'
+          Que ((Marca revisar) -and (Marca revisar 'venta despues del corte')) 'la base es la misma'
+
+      # Un corte a media vuelta atrás: la versión nueva (el paquete roto) no arrancó y, al regresar, se va la luz en cuanto apartó la base que
+      # había. Correrlo otra vez termina de regresar con el mismo respaldo (los programas y la base) y vuelve a intentar: el roto regresa solo.
+      - name: Un corte a media vuelta atras - al correrlo otra vez termina de regresar con su respaldo
+        run: |
+          . .github\instalacion\ayudas.ps1
+          Que ($null -ne (Esperar-Version '1.0.2' 60)) 'en la 1.0.2'
+          $r = Cortar-Al-Ver (Join-Path $Paquetes 'roto\actualizar.ps1') @() 'La base que habia se aparto en'
+          Que $r.Vio 'se corto a media vuelta atras, despues de apartar la base'
+          Que (Como-Tras-Un-Apagon) 'se fue la luz'
+          $corte = (Respaldos)[-1].FullName
+          # Según cuánto alcanzó antes de cortarse: a media vuelta atrás, o ya con lo de antes puesto y sin arrancar.
+          Que ((Get-Content -LiteralPath $NotaDeActualizacion -Raw) -match '(?m)^fase=(regresando|regresado)\s*$') 'la nota dice regresando (o regresado)'
+          Que (Test-Path -LiteralPath (Join-Path $corte 'base-que-habia\pos.db')) 'la base que habia quedo apartada en el respaldo de esa vez'
+          $r = Correr (Join-Path $Paquetes 'roto\actualizar.ps1')
+          Que ($r.Texto -match 'primero se regresa a la 1\.0\.2 con su respaldo|ya habia puesto lo de antes con su respaldo') 'primero termino de regresar a la 1.0.2'
+          Que ($r.Codigo -eq 1 -and $r.Texto -match 'Se regreso a la version 1\.0\.2') 'y al intentar otra vez el paquete roto, regreso solo: termino con 1'
+          Que ($null -ne (Esperar-Version '1.0.2' 60) -and (Version-De $ExeServicio) -eq '1.0.2') 'contesta la 1.0.2'
+          Que ((Marca revisar) -and (Marca revisar 'venta despues del corte')) 'con la base de antes'
+          Que (-not (Test-Path -LiteralPath $NotaDeActualizacion)) 'sin la nota'
+          foreach ($una in (Respaldos)) { Get-ChildItem -LiteralPath $una.FullName -Directory -Filter 'base-que-habia*' | Remove-Item -Recurse -Force }
+
+      # Dos cortes seguidos: el primero al ir a arrancar la versión nueva, y el segundo al terminarla. A la tercera queda.
+      - name: Un corte doble - se corta otra vez al terminarla, y a la tercera queda
+        run: |
+          . .github\instalacion\ayudas.ps1
+          $r = Correr (Join-Path $Paquetes 'v1\actualizar.ps1') @('-Forzar')
+          Que ($r.Codigo -eq 0 -and $null -ne (Esperar-Version '1.0.1' 60)) 'de vuelta en la 1.0.1'
+          $r = Cortar-Al-Ver (Join-Path $Paquetes 'v2\actualizar.ps1') @() 'Arrancando el servicio'
+          Que $r.Vio 'el primer corte, al ir a arrancar el servicio nuevo'
+          Que (Como-Tras-Un-Apagon) 'se fue la luz'
+          $r = Cortar-Al-Ver (Join-Path $Paquetes 'v2\actualizar.ps1') @() 'Arrancando el servicio'
+          Que ($r.Vio -and $r.Texto -match 'con los programas nuevos ya puestos: se termina ahora') 'el segundo, al terminarla'
+          Que (Como-Tras-Un-Apagon) 'se fue la luz otra vez'
+          $r = Correr (Join-Path $Paquetes 'v2\actualizar.ps1')
+          Que ($r.Codigo -eq 0 -and $r.Texto -match 'Se termino la actualizacion que se habia cortado, de 1\.0\.1 a 1\.0\.2') 'a la tercera se termino'
+          Que ($null -ne (Esperar-Version '1.0.2' 60) -and (Get-Service -Name PapeleriaPos).StartType -eq 'Automatic') 'contesta la 1.0.2, automatico'
+          Que (-not (Test-Path -LiteralPath $NotaDeActualizacion) -and (Marca revisar)) 'sin la nota, y la marca sigue'
+
+      # Un corte con los programas nuevos ya puestos, y su respaldo ya no está: se termina igual. Solo si no contestara no podría regresar.
+      - name: Un corte y falta su respaldo - con los programas nuevos ya puestos lo termina igual
+        run: |
+          . .github\instalacion\ayudas.ps1
+          $r = Correr (Join-Path $Paquetes 'v1\actualizar.ps1') @('-Forzar')
+          Que ($r.Codigo -eq 0 -and $null -ne (Esperar-Version '1.0.1' 60)) 'de vuelta en la 1.0.1'
+          $r = Cortar-Al-Ver (Join-Path $Paquetes 'v2\actualizar.ps1') @() 'Arrancando el servicio'
+          Que $r.Vio 'se corto al ir a arrancar el servicio nuevo'
+          Que (Como-Tras-Un-Apagon) 'se fue la luz'
+          Remove-Item -LiteralPath (Respaldos)[-1].FullName -Recurse -Force
+          $r = Correr (Join-Path $Paquetes 'v2\actualizar.ps1')
+          Que ($r.Codigo -eq 0 -and $r.Texto -match 'no esta su respaldo' -and $r.Texto -match 'Se termino la actualizacion que se habia cortado') 'lo dice, y la termina'
+          Que ($null -ne (Esperar-Version '1.0.2' 60) -and (Get-Service -Name PapeleriaPos).StartType -eq 'Automatic') 'contesta la 1.0.2, automatico'
+          Que (-not (Test-Path -LiteralPath $NotaDeActualizacion)) 'sin la nota'
+
+      # Una nota vacía (o de una fase que este script no conoce) no dice qué se alcanzó a cambiar: se guarda una copia, no se retoma, y el
+      # servicio no se queda deshabilitado.
+      - name: Una nota vacia - no deja el servicio deshabilitado
+        run: |
+          . .github\instalacion\ayudas.ps1
+          Que ($null -ne (Esperar-Version '1.0.2' 60)) 'en la 1.0.2'
+          Stop-Service -Name PapeleriaPos -Force
+          Set-Service -Name PapeleriaPos -StartupType Disabled
+          [IO.File]::WriteAllText($NotaDeActualizacion, '', (New-Object System.Text.UTF8Encoding $false))
+          $r = Correr (Join-Path $Paquetes 'v2\actualizar.ps1')
+          Que ($r.Codigo -eq 0 -and $r.Texto -match 'no se entiende' -and $r.Texto -match 'Ya esta instalada') 'no se entiende, no se retoma; ya esta instalada'
+          Que ($null -ne (Esperar-Version '1.0.2' 60) -and (Get-Service -Name PapeleriaPos).StartType -eq 'Automatic') 'el servicio se volvio a habilitar y contesta'
+          Que (-not (Test-Path -LiteralPath $NotaDeActualizacion)) 'sin la nota'
+          Que (@(Get-ChildItem -LiteralPath $Actualizaciones -File -Filter 'nota-que-no-se-entendio-*').Count -ge 1) 'con su copia en actualizaciones'
+
+      # Una restauración a medias después de la nota (restaurar.ps1 deja antes-de-restaurar-<fecha> y el servicio deshabilitado): eso se
+      # arregla como dice restaurar.ps1. No se retoma la actualización ni se habilita el servicio.
+      - name: Una restauracion a medias despues de la nota - no se retoma y el servicio se queda como esta
+        run: |
+          . .github\instalacion\ayudas.ps1
+          Que ($null -ne (Esperar-Version '1.0.2' 60)) 'en la 1.0.2'
+          Stop-Service -Name PapeleriaPos -Force
+          Set-Service -Name PapeleriaPos -StartupType Disabled
+          $nota = "fase=cambiando`r`nrespaldo=$((Respaldos)[-1].FullName)`r`nanterior=1.0.1`r`nnueva=1.0.2`r`nruta=$(Ruta-Del-Servicio)`r`nmodo=Auto`r`n"
+          [IO.File]::WriteAllText($NotaDeActualizacion, $nota, (New-Object System.Text.UTF8Encoding $false))
+          Start-Sleep -Seconds 2
+          $antes = Join-Path $Datos "antes-de-restaurar-$(Get-Date -Format 'yyyy-MM-dd_HH.mm.ss')"
+          New-Item -ItemType Directory -Path $antes | Out-Null
+          $r = Correr (Join-Path $Paquetes 'v2\actualizar.ps1')
+          Que ($r.Codigo -eq 0 -and $r.Texto -match 'una restauracion dejo el servicio deshabilitado' -and $r.Texto -match 'Ya esta instalada') 'no se retoma; ya esta instalada'
+          Que ((Get-Service -Name PapeleriaPos).StartType -eq 'Disabled' -and -not (Test-Path -LiteralPath $NotaDeActualizacion)) 'el servicio sigue deshabilitado, sin la nota'
+          # Lo de restaurar.ps1 se arregla aparte: aquí se deja como estaba para lo que sigue.
+          Remove-Item -LiteralPath $antes -Recurse -Force
+          Set-Service -Name PapeleriaPos -StartupType Automatic
+          Start-Service -Name PapeleriaPos
+          Que ($null -ne (Esperar-Version '1.0.2' 60)) 'api/estado contesta con la 1.0.2'
 
       # Tienda, 2026-11-30: al actualizar desde la caja, el instalador heredó la carpeta de la caja como su carpeta actual y Windows no
       # dejó cambiarle el nombre. Antes de detener el servicio, actualizar.ps1 revisa que se deje y, si está ocupada, espera hasta 30 s.

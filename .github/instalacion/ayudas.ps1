@@ -152,8 +152,11 @@ function Ruta-Del-Servicio { [string](Get-CimInstance -ClassName Win32_Service -
 function Respaldos { @(Get-ChildItem -LiteralPath $Actualizaciones -Directory -ErrorAction SilentlyContinue | Sort-Object Name) }
 
 # La marca en la base (marca.py): «poner» o «revisar», con su texto (sin él, la de siempre). Verdadero si salió bien.
-function Marca([string]$que, [string]$texto) {
-    $argumentos = @((Join-Path $Ayudas 'marca.py'), $que, $Base)
+function Marca([string]$que, [string]$texto) { Marca-En $Base $que $texto }
+
+# Lo mismo en otra base: una que se apartó, o un respaldo.
+function Marca-En([string]$base, [string]$que, [string]$texto) {
+    $argumentos = @((Join-Path $Ayudas 'marca.py'), $que, $base)
     if ($texto) { $argumentos += $texto }
     # Lo que escribe marca.py va a la pantalla, no a lo que devuelve la función (si no, devolvería ese texto y el booleano).
     & python @argumentos | ForEach-Object { Write-Host "    $_" }
