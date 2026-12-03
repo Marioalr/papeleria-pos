@@ -133,7 +133,7 @@ venta en contingencia queda marcada para que se vea en el corte y en la bitácor
 
 ## Respaldos
 
-- Copia diaria de la base en la caja principal (y otra al hacer el corte Z), con los últimos 30 días. Con el #326 (todavía no en
+- Copia diaria de la base en la caja principal (y otra al hacer el corte Z), con los últimos 30 días. Con el #329 (todavía no en
   `main`): de los últimos 7 días, todas; de antes, una por día; y un tope de espacio por carpeta
   ([instalación](instalacion.md#los-respaldos-de-la-base)).
 - Se hace con la copia en línea de SQLite: no detiene la venta.
@@ -141,8 +141,8 @@ venta en contingencia queda marcada para que se vea en el corte y en la bitácor
   principal la subiría a Backblaze B2, cifrada y con una llave que no puede borrar
   ([notas](notas.md#respaldo-fuera-de-la-tienda-y-aviso-de-apertura)), pero el piloto empezó sin ella. Hoy la copia diaria y
   la del corte quedan junto a la base, en el mismo disco (`respaldos`, en `TareasDeFondo.CarpetaRespaldos`; `Respaldos:Carpeta`
-  la cambia, pero la instalación no la pone): si se daña el disco o se pierde la PC, se pierden juntas. Con el #326 (todavía no
-  en `main`), `Respaldos:SegundaCarpeta` copia cada hora el más reciente a otra carpeta; el dueño eligió Google Drive (2026-12-03),
+  la cambia, pero la instalación no la pone): si se daña el disco o se pierde la PC, se pierden juntas. Con el #329 (todavía no
+  en `main`), `Respaldos:SegundaCarpeta` recibe una copia justo después de cada respaldo; el dueño eligió Google Drive (2026-12-03),
   pero nada sale de la tienda todavía.
 
 ## Cómo se arma

@@ -467,37 +467,51 @@ En Windows, Configuración › Aplicaciones (o Panel de control › Programas) �
 
 ## Los respaldos de la base
 
-**Todavía no está en `main`: va en el #326** (auditoría 2, A12-02, A12-04, A12-05 y A12-09 a).
+**Todavía no está en `main`.** La migración con su respaldo va en el #326 (A12-02 y A12-05), que se fusiona después del #323; la
+segunda carpeta y el tope, en el #329 (A12-04 y A12-09 a).
 
 - **Dónde:** en `C:\ProgramData\PapeleriaPos\respaldos`, en el mismo disco que la base: si el disco se daña, se pierden los dos.
-- **La segunda carpeta** (`"Respaldos": { "SegundaCarpeta": "…" }` en `servicio.json`, como administrador; la plantilla trae el
-  ejemplo): cada hora se le copia el respaldo más reciente. Si no se puede (la carpeta no está, la otra PC no contesta), la franja
-  de las cajas lo dice hasta que salga. Sin ella, todo queda como antes.
-  - El dueño eligió la nube, Google Drive (2026-12-03). Sirve una carpeta normal del disco que Drive suba; una unidad de Drive que
-    solo existe en la sesión de un usuario puede no servir, porque el servicio corre como el sistema de Windows (sin probar). Cómo
-    dejar Drive, y cifrar antes de que un respaldo salga de la tienda, se ve después: **hoy no sale nada de la tienda.**
+- **La segunda carpeta** (#329; `"Respaldos": { "SegundaCarpeta": "…" }` en `servicio.json`, como administrador; la plantilla trae el
+  ejemplo): justo después de cada respaldo (el del día, el del corte Z, «Respaldar ahora») se le copia y se lee de vuelta para ver
+  que quedó igual. Si no se puede, la franja de las cajas lo dice hasta que salga (se reintenta cada hora). Sin ella, no se copia
+  nada fuera.
+  - **Tiene que existir antes:** una ruta completa a una carpeta que ya esté. El servicio nunca la crea: si es una USB y no está
+    conectada, avisa (así no le copia la base a la USB de un cliente que tomó su letra). No sirve la raíz de un disco (`E:\`) ni la
+    carpeta de la base.
+  - **Cada caja principal escribe en su subcarpeta** (el nombre de su sucursal y el principio de su Id): dos tiendas pueden usar la
+    misma carpeta sin borrarse sus respaldos.
+  - El dueño eligió la nube, Google Drive (2026-12-03). Sirve una carpeta normal que Drive suba, pero una carpeta de Drive en el mismo
+    disco (C:) no está fuera de él hasta que Drive la sube. Una unidad de Drive que solo existe en la sesión de un usuario puede no
+    servir, porque el servicio corre como el sistema de Windows (sin probar). Cómo dejar Drive, y cifrar antes de que un respaldo
+    salga de la tienda, se ve después: **hoy no sale nada de la tienda.**
   - También sirve una USB que se quede conectada, u otra PC: su carpeta compartida tiene que dejar escribir a la cuenta de esta PC.
   - Los respaldos llevan toda la base: esa carpeta solo la ve quien deba.
-- **El tope** (`"TopeGb"`, 5 si no se dice), en cada carpeta: de los últimos 7 días se quedan todas las copias; de antes, una por
-  día, hasta los 30 días (`Respaldos:Dias`); si aun así pasan del tope, se borran las más viejas. Las 5 más recientes se quedan siempre.
-- **«Antes de actualizar»:** la primera vez que arranca una versión con cambios para la base, el servicio la respalda antes de
-  migrarla (`pos-AAAA-MM-DD-antes-de-migrar-HHmm.db`). Configuración › Respaldos lo lista como «Antes de actualizar» y
-  `restaurar.ps1` lo ve. Si ese respaldo no se puede hacer, o la base no pasa la revisión, no se migra: el servicio no arranca y su
-  registro dice por qué.
-- **Si la migración se corta** (un apagón) o falla, al siguiente arranque el servicio pone ese respaldo y migra otra vez. La base a
-  medias se aparta en `migracion-cortada`, junto a la base (una sola copia, que se reemplaza).
-- **Si el registro del servicio dice que la versión no pudo migrar la base dos veces:** el servicio no arranca y ya no lo intenta.
-  La base quedó como antes de migrar, la que usa la versión de antes. Para seguir vendiendo: **volver a correr el instalador de esa
-  misma versión (o `actualizar.ps1`, como administrador)**, que regresa solo a la versión de antes con su base. No hace falta
+- **El tope** (#329; `"TopeGb"`, 5 si no se dice; `"SegundaTopeGb"` para la segunda carpeta, el mismo si no se dice): de los últimos
+  7 días se quedan todas las copias; de antes, una por día, hasta los 30 días (`Respaldos:Dias`). Si aun así pasan del tope, primero
+  se van las de más de una por día y después los días más viejos. Las 5 más recientes y la recién hecha se quedan siempre. **Vale
+  para todos, con o sin segunda carpeta:** la primera vez después de actualizar, las copias de más de 7 días quedan en una por día.
+  Con 5 respaldos al día y la base de hoy o la de un año (unos 112 MB) se guardan los 30 días; si la base llega a unos 190 MB,
+  unos 22. El registro avisa cuando el tope deja menos días que `Respaldos:Dias`.
+- **«Antes de actualizar»** (#326): la primera vez que arranca una versión con cambios para la base, el servicio la respalda antes de
+  migrarla (`pos-AAAA-MM-DD-antes-de-migrar-HHmmss.db`; nunca pisa uno que ya esté: si el nombre existe, lleva `-2`, `-3`…).
+  Configuración › Respaldos y `restaurar.ps1` lo nombran «antes de actualizar». Si ese respaldo no se puede hacer, o la base no
+  pasa la revisión, no se migra: el servicio no arranca y su registro dice por qué.
+- **Si la migración se corta** (un apagón) o falla (#326), al siguiente arranque el servicio pone ese respaldo y migra otra vez. La
+  base a medias se aparta en `migracion-cortada`, junto a la base (una sola copia, que se reemplaza). Los cortes y los errores
+  pasajeros (base ocupada, disco lleno, un archivo que tenía el antivirus) no cuentan como fallas.
+- **Si el registro del servicio dice que la versión no pudo migrar la base** (#326; se rinde con 2 fallas de la migración misma, o
+  con 20 intentos de cualquier tipo, cortes incluidos): el servicio no arranca y ya no lo intenta con esa versión. La base quedó como
+  antes de migrar, la que usa la versión de antes. Para seguir vendiendo: **volver a correr el instalador de esa misma versión (o
+  `actualizar.ps1`, como administrador)**, que regresa solo a la versión de antes con su base (con el #323). No hace falta
   `restaurar.ps1`.
-- **Si dice que la base la migró una versión más nueva** (un programa viejo puesto a mano sobre una base nueva): el servicio no
+- **Si dice que la base la migró una versión más nueva** (#326; un programa viejo puesto a mano sobre una base nueva): el servicio no
   arranca con ella. Lo normal es volver a instalar la versión nueva. Si de verdad hay que usar la vieja, se pone con `restaurar.ps1`
   el respaldo que el registro nombra (el más reciente que esa versión conoce); lo de después de él se pierde.
 
 ## Si algo sale mal
 
 - **Si el servicio no arranca después de actualizar:** [los respaldos de la base](#los-respaldos-de-la-base) dicen qué hacer
-  con lo que diga su registro (dos migraciones fallidas, o una base de una versión más nueva).
+  con lo que diga su registro (una migración que se rindió, o una base de una versión más nueva).
 - «Cómo quedó» dice qué pasó; el detalle (lo que dijo cada script) queda en
   `C:\ProgramData\PapeleriaPos\instalador\instalador-<fecha>.log` (se guardan los últimos 10) y el resumen en
   `C:\ProgramData\PapeleriaPos\instalador\resultado.txt`. Al desinstalar, en esa misma carpeta (`desinstalar-<fecha>.log`); con
