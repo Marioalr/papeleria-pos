@@ -498,12 +498,15 @@ segunda carpeta y el tope, en el #329 (A12-04 y A12-09 a).
   pasa la revisión, no se migra: el servicio no arranca y su registro dice por qué.
 - **Si la migración se corta** (un apagón) o falla (#326), al siguiente arranque el servicio pone ese respaldo y migra otra vez. La
   base a medias se aparta en `migracion-cortada`, junto a la base (una sola copia, que se reemplaza). Los cortes y los errores
-  pasajeros (base ocupada, disco lleno, un archivo que tenía el antivirus) no cuentan como fallas.
+  pasajeros (la base ocupada, un archivo que tenía el antivirus) no cuentan como fallas, pero sí gastan intentos del techo de 20.
+  **Con el disco lleno no se gasta ningún intento:** el servicio no arranca, su registro dice que se libere espacio en el disco, y
+  Windows lo vuelve a intentar cada minuto, sin límite, como antes; con espacio, arranca solo.
 - **Si el registro del servicio dice que la versión no pudo migrar la base** (#326; se rinde con 2 fallas de la migración misma, o
-  con 20 intentos de cualquier tipo, cortes incluidos): el servicio no arranca y ya no lo intenta con esa versión. La base quedó como
+  con 20 intentos, contando los cortes y los errores pasajeros pero no el disco lleno): el servicio no arranca y ya no lo intenta con esa versión. La base quedó como
   antes de migrar, la que usa la versión de antes. Para seguir vendiendo: **volver a correr el instalador de esa misma versión (o
   `actualizar.ps1`, como administrador)**, que regresa solo a la versión de antes con su base (con el #323). No hace falta
-  `restaurar.ps1`.
+  `restaurar.ps1`. Si el instalador dice que esa versión ya está instalada (se borró la nota de la actualización), avisar a quien le
+  da soporte a la caja: la base ya es la de la versión de antes, y solo falta volver a poner esa versión.
 - **Si dice que la base la migró una versión más nueva** (#326; un programa viejo puesto a mano sobre una base nueva): el servicio no
   arranca con ella. Lo normal es volver a instalar la versión nueva. Si de verdad hay que usar la vieja, se pone con `restaurar.ps1`
   el respaldo que el registro nombra (el más reciente que esa versión conoce); lo de después de él se pierde.
