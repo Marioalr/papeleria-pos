@@ -181,6 +181,10 @@ el que le dio el alta del POS). La constancia del SAT, la vigencia, la cita y «
 - **Al actualizar:** con la caja ya nueva y el servicio todavía sin actualizar, F2 dice «Se cobra en «Impresiones»» aunque la caja
   enseñe la línea aparte; el cobro lo hace el servicio, con su versión. Se corrige solo al actualizar el servicio (el instalador
   actualiza los dos juntos).
+- **Lo que se devuelve en eleventa.** Si la venta trae el mismo producto escaneado y con su servicio (un recibo suelto y otro con
+  sus impresiones), lo que eleventa devuelve toma primero lo escaneado: la línea del servicio va al final y sus impresiones no vuelven
+  por cobrar por devolver la pieza suelta. Cuando eleventa devuelve una línea de impresiones o la de un servicio, su papel regresa al
+  inventario como en una devolución de aquí (antes solo se liberaban los trabajos y, al cobrarlos otra vez, el papel salía dos veces).
 
 **Decidido sin el dueño, por revisar:** en el piloto, «ligado a eleventa» se pide para no mandar un artículo común; el redondeo del
 efectivo no toca la línea del servicio (como «Impresiones»).

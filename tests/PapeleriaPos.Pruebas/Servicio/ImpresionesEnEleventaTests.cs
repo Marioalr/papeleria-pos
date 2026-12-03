@@ -1,4 +1,4 @@
-using System.Net.Http.Json;
+﻿using System.Net.Http.Json;
 using Microsoft.EntityFrameworkCore;
 using PapeleriaPos.Eleventa;
 using PapeleriaPos.Impresiones;
@@ -8,6 +8,7 @@ using PapeleriaPos.Nucleo;
 using PapeleriaPos.Nucleo.Catalogo;
 using PapeleriaPos.Nucleo.Contratos;
 using PapeleriaPos.Nucleo.Importacion;
+using PapeleriaPos.Nucleo.Inventario;
 using PapeleriaPos.Nucleo.Ventas;
 using PapeleriaPos.Pruebas.Eleventa;
 using static PapeleriaPos.Pruebas.Servicio.PilotoDePrueba;
@@ -408,5 +409,109 @@ public sealed class ImpresionesEnEleventaTests
         Assert.Equal(30d, Math.Round(Convert.ToDouble(await e.ValorAsync("SELECT TOTAL FROM VENTATICKETS WHERE ID = @t", ("t", ticketEleventa))), 2));
         // El corte de eleventa: lo vendido sube justo lo que entró a la caja.
         Assert.Equal(acumuladoAntes + 30m, Convert.ToDecimal(await e.ValorAsync("SELECT ACUMULADO_VENTAS FROM TURNOS WHERE ID = @t", ("t", turno.Value))));
+    }
+
+    /// <summary>
+    /// Revisión del PR #310: un recibo escaneado y otro con su servicio en la misma venta. En eleventa se devuelve un RECIBO: aquí es el
+    /// escaneado (no la línea del servicio, que regresaría por cobrar sus impresiones). Cuando después devuelven el otro, sí es el del servicio:
+    /// sus impresiones vuelven a estar por cobrar y su papel regresa al inventario, como en una devolución de aquí (antes no regresaba y, al
+    /// cobrarlas otra vez, salía dos veces).
+    /// </summary>
+    [FactConFirebird]
+    public async Task Lo_que_eleventa_devuelve_de_un_servicio_toma_primero_lo_escaneado_y_el_del_servicio_regresa_su_papel()
+    {
+        var (e, turno) = await EleventaAsync();
+        await using var eleventa = e;
+        await e.ProductoAsync(13, "RECIBO", "Recibo de luz", depto: 5, costo: 0, precio: 25, existencia: 0);
+        await using var servicio = await ServicioDePrueba.CrearAsync([.. Ajustes(e.Servidor, leer: true), ("Impresora:Vigilar", "false")]);
+        var pluma = await MapearAsync(servicio);
+        var recibo = await ServiciosConSuProductoApiTests.ProductoAsync(servicio, "Recibo de luz", "RECIBO", 2500, idEleventa: 13);
+        var hoja = await ServiciosConSuProductoApiTests.ProductoAsync(servicio, "Hoja carta", "HOJA", 100, mercancia: true);
+        var c = await AbrirAsync(servicio, pluma);
+        await EsperarPrimeraLecturaAsync(c);
+        await using (var db = servicio.Base())
+        {
+            var registro = PapeleriaPos.Datos.ImpresionesDelPos.Registro(db);
+            var costos = await registro.CostosAsync(c.Datos.SucursalId);
+            var carta = costos.PaperFor(PapeleriaPos.Impresiones.Medicion.PaperSize.Carta, "Normal")!;
+            (carta.VarianteId, carta.Producto) = (hoja, "Hoja carta de prueba");
+            await registro.GuardarCostosAsync(c.Datos.SucursalId, costos);
+            var variante = await db.Variantes.SingleAsync(v => v.Id == hoja);
+            await new PapeleriaPos.Datos.RegistroInventario(db).AgregarAsync(Kardex.Entrada(c.Datos.SucursalId, variante, TipoMovimiento.Compra,
+                Cantidad.Piezas(100), 100 * 50, DateTime.UtcNow));
+            await db.SaveChangesAsync();
+        }
+        async Task<decimal> HojasAsync()
+        {
+            await using var db = servicio.Base();
+            return (await new PapeleriaPos.Datos.RegistroInventario(db).ExistenciaAsync(c.Datos.SucursalId, hoja)).Cantidad.EnUnidades;
+        }
+        async Task<List<Guid>> PorCobrarAsync() => [.. (await c.Http.GetFromJsonAsync<List<ImpresionPorCobrarDto>>(
+            $"api/sucursales/{c.Datos.SucursalId}/impresiones/por-cobrar?usuarioId={c.Sesion.UsuarioId}"))!.Select(t => t.Id)];
+
+        // Precios inventados: el recibo escaneado a su lista ($25) y el del servicio a lo marcado ($20), con 2 hojas.
+        var delRecibo = await ServiciosConSuProductoApiTests.ImprimirAsync(c, "recibo_cfe.pdf", 2);
+        await ServiciosConSuProductoApiTests.MarcarAsync(c, "recibo-cfe", 2000, delRecibo.Id);
+        var ticket = await Leer<TicketDto>(await c.Http.PostAsJsonAsync("api/ventas", new SolicitudCobro(c.Datos.Id, c.Turno.Id, c.Sesion.UsuarioId,
+            [new LineaSolicitada(recibo, null, 1000)], [new CobroSolicitado(FormaPago.Efectivo, 10000)], VentaId: Guid.NewGuid(), Impresiones: [delRecibo.Id])));
+        Assert.Equal(4500, ticket.TotalCentavos);
+        var envios = await MandarAsync(c);
+        Assert.Equal((0, 0), (envios.Pendientes, envios.PorRevisar));
+        Assert.Equal(98, await HojasAsync());
+        int ticketEleventa;
+        Guid escaneada, delServicio;
+        await using (var db = servicio.Base())
+        {
+            ticketEleventa = (await db.EnviosAEleventa.SingleAsync(x => x.VentaId == ticket.VentaId)).TicketEleventa!.Value;
+            var lineas = await db.VentasLineas.AsNoTracking().Where(l => l.VentaId == ticket.VentaId).ToListAsync();
+            Assert.Equal(2, lineas.Count);
+            delServicio = lineas.Single(l => l.ServicioDeImpresiones != null).Id;
+            // Las dos líneas nacen en el mismo milisegundo y su orden (el de sus Id, UUIDv7 con bytes al azar) es a la suerte: la escaneada
+            // va al final, para que tomar «la primera de ese producto» sea la del servicio.
+            escaneada = Guid.Parse("ffffffff-ffff-7fff-bfff-ffffffffffff");
+            var antes = lineas.Single(l => l.ServicioDeImpresiones == null).Id;
+            Assert.Equal(1, await db.Database.ExecuteSqlAsync($"UPDATE VentasLineas SET Id = {escaneada} WHERE Id = {antes}"));
+        }
+        async Task<(long Escaneada, long DelServicio)> DevueltasAsync()
+        {
+            await using var db = servicio.Base();
+            var lineas = await db.VentasLineas.AsNoTracking().Where(l => l.VentaId == ticket.VentaId).ToDictionaryAsync(l => l.Id);
+            return (lineas[escaneada].CantidadDevuelta.Milesimas, lineas[delServicio].CantidadDevuelta.Milesimas);
+        }
+
+        // En eleventa devuelven un RECIBO: es el escaneado. La impresión sigue cobrada y su papel no regresa.
+        await DevolverEnEleventaAsync(e, ticketEleventa, turno!.Value, "RECIBO", "Recibo de luz", 1m, 25m, HoraLocal(2));
+        await LeerAsync(c);
+        Assert.Equal((1000L, 0L), await DevueltasAsync());
+        Assert.Empty(await PorCobrarAsync());
+        Assert.Equal(98, await HojasAsync());
+
+        // Después devuelven el otro: es el del servicio. Su impresión vuelve a estar por cobrar y sus 2 hojas regresan.
+        await DevolverEnEleventaAsync(e, ticketEleventa, turno.Value, "RECIBO", "Recibo de luz", 1m, 20m, HoraLocal(1));
+        await LeerAsync(c);
+        Assert.Equal((1000L, 1000L), await DevueltasAsync());
+        Assert.Equal([delRecibo.Id], await PorCobrarAsync());
+        Assert.Equal(100, await HojasAsync());
+        Assert.Empty((await EnviosAsync(c)).PorAtender);
+
+        // Al cobrarla otra vez, sus hojas salen una sola vez.
+        await Leer<TicketDto>(await c.Http.PostAsJsonAsync("api/ventas", new SolicitudCobro(c.Datos.Id, c.Turno.Id, c.Sesion.UsuarioId,
+            [], [new CobroSolicitado(FormaPago.Efectivo, 10000)], VentaId: Guid.NewGuid(), Impresiones: [delRecibo.Id])));
+        Assert.Equal(98, await HojasAsync());
+    }
+
+    /// <summary>Una devolución hecha en eleventa (con su hora, sin la marca de la caja 2) de un artículo de ese ticket.</summary>
+    private static async Task DevolverEnEleventaAsync(EleventaDePrueba e, int ticket, int turno, string codigo, string descripcion, decimal cantidad,
+        decimal dinero, DateTime devuelta)
+    {
+        await e.EjecutarAsync("""
+            INSERT INTO DEVOLUCIONES (TURNO_ID, TICKET_ID, TIPO_DEVOLUCION, PAGADO_EN, DEVUELTO_EN, CAJERO, CAJA, TOTAL_DEVUELTO)
+            VALUES (@turno, @ticket, 'P', @pagado, @devuelto, 'cajera2', 'Caja 2', @total)
+            """, ("turno", turno), ("ticket", ticket), ("pagado", HoraLocal(5)), ("devuelto", devuelta), ("total", (double)dinero));
+        await e.EjecutarAsync("""
+            INSERT INTO DEVOLUCIONES_ARTICULOS (DEVOLUCION_ID, TICKET_ID, CODIGO_PRODUCTO, DESCRIPCION_PRODUCTO, CANTIDAD_DEVUELTA, DINERO_DEVUELTO, INVENTARIO_POST_DEVOLUCION)
+            VALUES (@dev, @ticket, @codigo, @descripcion, @cantidad, @dinero, 0)
+            """, ("dev", Convert.ToInt32(await e.ValorAsync("SELECT MAX(ID) FROM DEVOLUCIONES"))), ("ticket", ticket), ("codigo", codigo),
+            ("descripcion", descripcion), ("cantidad", (double)cantidad), ("dinero", (double)dinero));
     }
 }

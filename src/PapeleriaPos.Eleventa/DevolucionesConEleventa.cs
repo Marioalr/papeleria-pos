@@ -1,4 +1,4 @@
-using System.Globalization;
+﻿using System.Globalization;
 using FirebirdSql.Data.FirebirdClient;
 using Microsoft.EntityFrameworkCore;
 using PapeleriaPos.Datos;
@@ -565,9 +565,8 @@ public static class DevolucionesConEleventa
             await inventario.AgregarAsync(Kardex.Entrada(venta.SucursalId, variante, TipoMovimiento.Devolucion, cantidad, costo, registro.DevueltaUtc,
                 documentoTipo: nameof(Devolucion), documentoId: devolucion.Id), ct);
         // Las impresiones vuelven a estar por cobrar si se canceló o se devolvió completa su línea; una parte (eleventa sí la deja)
-        // fue lo que se le regresó al cliente, que se quedó con ellas (2026-10-25).
-        if (CalculoDevolucion.ImpresionesQueLibera(venta, devolucion) is { Alguna: true } libera)
-            await ImpresionesDelPos.EnLaVenta(db).LiberarAsync(venta.Id, libera.Impresiones, libera.Copias, libera.Servicios, libera.ConSuLinea, ct);
+        // fue lo que se le regresó al cliente, que se quedó con ellas (2026-10-25). Su papel regresa como en una de aquí (revisión del PR #310).
+        await RegistroDevoluciones.LiberarImpresionesAsync(db, inventario, venta, devolucion, registro.DevueltaUtc, ct);
         CalculoDevolucion.Aplicar(venta, devolucion);
         db.Devoluciones.Add(devolucion);
         registro.DevolucionId = devolucion.Id;
@@ -895,11 +894,14 @@ public static class DevolucionesConEleventa
             var variantes = await VariantesDeAsync(db, productos, ct);
             foreach (var articulo in d.Articulos)
             {
+                // Primero la línea escaneada y al final la de un servicio registrado con ese producto (revisión del PR #310): devolver en
+                // eleventa la pieza suelta no debe regresar por cobrar los trabajos del servicio.
                 var deEsteProducto = articulo.ProductoId is { } producto && variantes.TryGetValue(producto, out var variante)
-                    ? venta.Lineas.Where(l => l.VarianteId == variante).ToList()
+                    ? venta.Lineas.Where(l => l.VarianteId == variante).OrderBy(l => l.ServicioDeImpresiones is not null).ToList()
                     : [];
                 if (deEsteProducto.Count == 0)
-                    deEsteProducto = venta.Lineas.Where(l => string.Equals(l.Descripcion.Trim(), articulo.Nombre, StringComparison.OrdinalIgnoreCase)).ToList();
+                    deEsteProducto = venta.Lineas.Where(l => string.Equals(l.Descripcion.Trim(), articulo.Nombre, StringComparison.OrdinalIgnoreCase))
+                        .OrderBy(l => l.ServicioDeImpresiones is not null).ToList();
                 var falta = Milesimas(articulo.Cantidad);
                 foreach (var linea in deEsteProducto)
                 {
