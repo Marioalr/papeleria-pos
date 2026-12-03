@@ -85,7 +85,8 @@ public sealed class PuertosDelSistema : IPuertosSerie
         _ => StopBits.One,
     };
 
-    private sealed class Abierto : IPuertoAbierto
+    /// <summary>Un puerto abierto. Interno para la prueba que lo deja sin quien lea (PuertoDeVerdadTests).</summary>
+    internal sealed class Abierto : IPuertoAbierto
     {
         private readonly SerialPort _puerto;
 
@@ -119,6 +120,13 @@ public sealed class PuertosDelSistema : IPuertosSerie
             }
             catch (TimeoutException)
             {
+                // Fuera de Windows, System.IO.Ports lee con un lazo propio que, al ver que el puerto desapareció, termina las lecturas que
+                // esperan con un error y se detiene para siempre. Si en ese momento la lectura que esperaba acababa de vencer (más con la PC
+                // ocupada), el error no le llega a nadie, y cada lectura de después solo vence, sin datos, como un lector que nadie usa: el
+                // lector se quedaba «listo» con el puerto ya desconectado (lo reproduce PuertoDeVerdadTests). Al vencer, se le pregunta
+                // al puerto cuánto tiene: uno que ya no está no contesta (-1).
+                if (!OperatingSystem.IsWindows() && _puerto.BytesToRead < 0)
+                    throw new IOException("El puerto ya no contesta.");
                 return 0;
             }
         }

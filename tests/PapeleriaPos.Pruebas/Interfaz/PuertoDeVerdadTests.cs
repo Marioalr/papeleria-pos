@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.IO.Ports;
 using System.Runtime.InteropServices;
 using System.Text;
 using PapeleriaPos.Interfaz;
@@ -79,12 +80,16 @@ internal sealed class TerminalVirtual : IDisposable
 
 public sealed class PuertoDeVerdadTests
 {
+    /// <summary>
+    /// Lo que se espera pasa en milisegundos; el plazo, amplio, solo es para que una prueba rota no se quede para siempre (con la suite
+    /// cargada, el vencimiento de una lectura puede tardar en dispararse).
+    /// </summary>
     private static async Task EsperarAsync(Func<bool> condicion, Func<string> que)
     {
         var reloj = Stopwatch.StartNew();
         while (!condicion())
         {
-            if (reloj.Elapsed > TimeSpan.FromSeconds(10))
+            if (reloj.Elapsed > TimeSpan.FromSeconds(30))
                 throw new TimeoutException($"No pasó: {que()}.");
             await Task.Delay(10);
         }
@@ -150,8 +155,38 @@ public sealed class PuertoDeVerdadTests
             Assert.Equal("Lector ocupado: ¿eleventa abierto?", segundo.Estado.Chip);
         }
 
-        // Desaparece el puerto (como un lector USB que se desconecta): el primero lo nota, sin girar, y lo busca.
+        // Desaparece el puerto (como un lector USB que se desconecta): el primero lo nota, sin girar, y lo busca. Aunque una lectura venza
+        // justo entonces (la prueba de abajo).
         terminal.Dispose();
         await EsperarAsync(() => primero.Estado.Situacion == SituacionLector.SinConectar, () => $"sin conectar ({primero.Estado.Situacion}: {primero.Estado.Detalle})");
+    }
+
+    [FactConTerminalVirtual]
+    public async Task Si_desaparece_justo_cuando_vence_una_lectura_leer_lo_dice_y_no_regresa_vacio_para_siempre()
+    {
+        // Lo que con la suite cargada dejaba al lector «listo» con el puerto ya desaparecido (CI de Linux, 2026-11-08 y 2026-12-03): una
+        // lectura vence justo cuando el puerto desaparece. El lazo que lee de System.IO.Ports ve el error con la lectura ya vencida, no
+        // se lo da a nadie y se detiene; desde ahí cada lectura solo vence. Aquí, a propósito: una lectura que se cancela y, enseguida,
+        // se cierra la terminal. Así queda unas 7 de cada 10 veces (el lazo a veces quita la cancelada antes de ver el cierre): se repite.
+        for (var vuelta = 0; vuelta < 5; vuelta++)
+        {
+            using var terminal = TerminalVirtual.Abrir();
+            var serie = new SerialPort(terminal.Esclavo);
+            serie.Open();
+            using var abierto = new PuertosDelSistema.Abierto(serie);
+            using (var vence = new CancellationTokenSource())
+            {
+                var lectura = serie.BaseStream.ReadAsync(new byte[16], 0, 16, vence.Token);
+                // Que el lazo ya la esté esperando.
+                await Task.Delay(20);
+                vence.Cancel();
+                terminal.Dispose();
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(() => lectura);
+            }
+
+            // La lectura del lector dice que falló (y el lector lo vuelve a buscar); antes regresaba 0, «nada llegó», cada vez.
+            var fallo = Record.Exception(() => abierto.Leer(new byte[256], TimeSpan.FromMilliseconds(100)));
+            Assert.True(fallo is IOException or ObjectDisposedException, $"Vuelta {vuelta}: leer no dijo que el puerto desapareció ({fallo?.GetType().Name ?? "regresó sin datos"}).");
+        }
     }
 }
