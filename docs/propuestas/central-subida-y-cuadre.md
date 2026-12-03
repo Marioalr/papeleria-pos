@@ -586,9 +586,13 @@ sobre la original, y aquí no va ningún dato de la tienda, ni cuántos producto
   de la sucursal. Por eso con `http://` solo se acepta la IP de NetBird del central (`100.64.0.0/10`) o la de la misma
   máquina (`127.0.0.0/8`, `::1`: las pruebas y un ensayo con el central en la misma PC). **Las demás redes privadas no**
   (`10/8`, `172.16/12`, `192.168/16`, `fc00::/7`): son la red de la tienda, donde viajarían en claro. Un nombre o una IP
-  pública tampoco. **`https://` no se acepta hasta que el dueño decida exponer el central por internet** (con Caddy); antes
-  se aceptaba con cualquier nombre. La IP se revisa como la entiende `Uri` (`0x64.0x40.0.1`, `1681915905` o
-  `[::ffff:100.64.0.1]` son `100.64.0.1`), y esa misma es a la que se conecta.
+  pública tampoco. La IP se revisa como la entiende `Uri` (`0x64.0x40.0.1`, `1681915905` o `[::ffff:100.64.0.1]` son
+  `100.64.0.1`), y esa misma es a la que se conecta.
+- **Con `https://`** (el dueño lo aprobó el 2026-12-03, «https me parece bien»): cualquier nombre o IP, con su puerto y sin
+  ruta, **solo con la validación normal del certificado**. El cliente no lleva nada que se la salte (ni «aceptar cualquier
+  certificado» ni una función propia que decida): un certificado vencido, firmado por sí mismo o de otro nombre no se acepta,
+  no se le manda el código y la tarjeta dice «no tiene un certificado válido». Es lo que sirve si algún día el central se
+  expone por internet con Caddy.
 - **Solo a esa dirección:** el cliente no sigue redirecciones (con un 307 el código o los lotes irían a otra parte) ni usa el proxy
   del sistema (saldrían de NetBird), y no espera más de 10 segundos a conectar.
 - **Al enlazar,** lo que contesta tiene que ser un central: una página u otro servicio («En <dirección> no hay un central»), una
@@ -788,8 +792,8 @@ tarjeta salía en toda sucursal. Desde el 2026-12-03:
    verdad protege:** la llave de la caja principal la puede abrir cualquier cuenta de Windows de esa PC (A6-13). Decidido,
    por revisar (parte de D1 de la auditoría 2).
 4. **Nunca con la llave del celular:** el celular no es la caja principal, así que el punto 2 lo rechaza aunque traiga el PIN.
-5. **La dirección:** con `http://`, solo la IP de NetBird del central o la misma máquina; ni la red de la tienda ni
-   `https://` ([arriba](#el-enlace-en-la-tienda)).
+5. **La dirección:** con `http://`, solo la IP de NetBird del central o la misma máquina, nunca la red de la tienda; con
+   `https://`, cualquiera, pero solo con un certificado válido ([arriba](#el-enlace-en-la-tienda)).
 6. **Un aviso en el «!» de todas las cajas** al enlazar y al desenlazar (cambiar de central es las dos cosas): quién, desde
    qué caja y cuándo, nunca el código ni la llave. Nadie los quita a mano: el trabajador de la subida los retira a los tres
    días, haya o no enlace.

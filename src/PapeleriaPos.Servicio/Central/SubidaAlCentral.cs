@@ -43,7 +43,8 @@ public class CanalAlCentral
 
     /// <summary>
     /// Solo a la dirección validada (<see cref="ApiCentralDeLaTienda.Direccion"/>): sin seguir redirecciones (con un 307 el código o los
-    /// lotes irían a otra parte) ni el proxy del sistema (saldrían de NetBird).
+    /// lotes irían a otra parte) ni el proxy del sistema (saldrían de NetBird). Con <c>https://</c>, el certificado se valida como siempre:
+    /// aquí nunca va un <c>RemoteCertificateValidationCallback</c> que se lo salte (lo cuida <c>EnlazarConElCentralTests</c>).
     /// </summary>
     internal static readonly SocketsHttpHandler Compartido = new()
     {

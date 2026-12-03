@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
@@ -365,7 +366,11 @@ public sealed class EnlazarConElCentralTests : IAsyncLifetime
     [InlineData("http://0x64.0x40.0.1:5080", "http://100.64.0.1:5080/")]
     [InlineData("http://1681915905:5080", "http://100.64.0.1:5080/")]
     [InlineData("http://[::ffff:100.64.0.10]:5080", "http://[::ffff:100.64.0.10]:5080/")]
-    public void La_direccion_del_central_es_su_IP_de_NetBird_o_la_misma_maquina(string escrita, string guardada) =>
+    // Con https://, cualquier nombre o IP: el certificado se valida al conectar.
+    [InlineData("https://central.ejemplo.mx", "https://central.ejemplo.mx/")]
+    [InlineData("https://central.ejemplo.mx:8443/", "https://central.ejemplo.mx:8443/")]
+    [InlineData("https://100.64.0.10:5080", "https://100.64.0.10:5080/")]
+    public void La_direccion_del_central_es_su_IP_de_NetBird_la_misma_maquina_o_https(string escrita, string guardada) =>
         Assert.Equal(guardada, ApiCentralDeLaTienda.Direccion(escrita).ToString());
 
     [Theory]
@@ -385,16 +390,15 @@ public sealed class EnlazarConElCentralTests : IAsyncLifetime
     [InlineData("http://[2001:db8::1]:5080")]
     [InlineData("http://100.64.0.10.nip.io:5080")]
     [InlineData("http://central.local:5080")]
-    // Con https://, nada hasta que el dueño lo decida: ni un nombre ni la IP de NetBird.
-    [InlineData("https://central.ejemplo.mx")]
-    [InlineData("https://100.64.0.10:5080")]
-    // Lo que no es una dirección sola.
+    // Lo que no es una dirección sola, también con https://.
     [InlineData("central")]
     [InlineData("ftp://100.64.0.10")]
     [InlineData("http://100.64.0.10:5080/api")]
     [InlineData("http://usuario:clave@100.64.0.10:5080")]
     [InlineData("http://100.64.0.10:5080/?a=1")]
-    public void Otra_red_https_o_lo_que_no_es_una_direccion_no_se_acepta(string escrita)
+    [InlineData("https://central.ejemplo.mx/api")]
+    [InlineData("https://usuario:clave@central.ejemplo.mx")]
+    public void Con_http_otra_red_o_lo_que_no_es_una_direccion_no_se_acepta(string escrita)
     {
         var rechazo = Assert.Throws<ArgumentException>(() => ApiCentralDeLaTienda.Direccion(escrita));
         Assert.Contains("NetBird", rechazo.Message, StringComparison.Ordinal);
@@ -405,7 +409,7 @@ public sealed class EnlazarConElCentralTests : IAsyncLifetime
     {
         await using var tienda = await TiendaConCentralAsync();
         var (http, caja, dueno, _) = await PrincipalAsync(tienda);
-        foreach (var direccion in new[] { "http://192.168.1.10:5080", "https://central.ejemplo.mx" })
+        foreach (var direccion in new[] { "http://192.168.1.10:5080", "http://10.0.0.5:5080" })
         {
             var rechazo = await RechazoAsync(await EnlazarAsync(http, caja, dueno, await CodigoAsync(), "0000", direccion), HttpStatusCode.BadRequest);
             Assert.Contains("NetBird", rechazo.Mensaje, StringComparison.Ordinal);
@@ -414,5 +418,68 @@ public sealed class EnlazarConElCentralTests : IAsyncLifetime
         Assert.Equal(0, _llamadasAlCentral);
         await using var db = tienda.Base();
         Assert.False(await db.Bitacora.AnyAsync(b => b.Detalle.StartsWith("PIN incorrecto")));
+    }
+    /// <summary>
+    /// Un «central» con https:// cuyo certificado no es válido (hecho aquí y firmado por él mismo), que si se le hablara contestaría como
+    /// un central de verdad: no se enlaza, no se le manda nada (tampoco el código) y se dice por qué. El canal hacia el central no lleva
+    /// nada que se salte la validación.
+    /// </summary>
+    [Fact]
+    public async Task Con_https_un_certificado_que_no_es_valido_no_enlaza_ni_le_manda_el_codigo()
+    {
+        Assert.Null(CanalAlCentral.Compartido.SslOptions.RemoteCertificateValidationCallback);
+
+        using var rsa = System.Security.Cryptography.RSA.Create(2048);
+        var pedido = new System.Security.Cryptography.X509Certificates.CertificateRequest("CN=localhost", rsa,
+            System.Security.Cryptography.HashAlgorithmName.SHA256, System.Security.Cryptography.RSASignaturePadding.Pkcs1);
+        var nombres = new System.Security.Cryptography.X509Certificates.SubjectAlternativeNameBuilder();
+        nombres.AddIpAddress(IPAddress.Loopback);
+        nombres.AddDnsName("localhost");
+        pedido.CertificateExtensions.Add(nombres.Build());
+        using var efimero = pedido.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1));
+        // En Windows, Kestrel necesita la llave en un almacén: se carga otra vez desde un PFX.
+        using var certificado = System.Security.Cryptography.X509Certificates.X509CertificateLoader.LoadPkcs12(
+            efimero.Export(System.Security.Cryptography.X509Certificates.X509ContentType.Pfx), null);
+
+        var llegaron = 0;
+        var constructor = WebApplication.CreateSlimBuilder();
+        constructor.WebHost.ConfigureKestrel(k => k.Listen(IPAddress.Loopback, 0, o => o.UseHttps(certificado)));
+        await using var falso = constructor.Build();
+        falso.MapPost(PapeleriaPos.Nucleo.Central.ContratoDeSubida.RutaDelEnlace, async (HttpRequest peticion) =>
+        {
+            Interlocked.Increment(ref llegaron);
+            var enlace = await peticion.ReadFromJsonAsync<PapeleriaPos.Nucleo.Central.PedidoDeEnlace>(PapeleriaPos.Nucleo.Central.ContratoDeSubida.Json);
+            return Results.Json(new PapeleriaPos.Nucleo.Central.RespuestaDeEnlace(enlace!.Sucursal, "llave-del-falso-de-32-caracteres-o-mas"),
+                PapeleriaPos.Nucleo.Central.ContratoDeSubida.Json);
+        });
+        await falso.StartAsync();
+        var direccion = falso.Services.GetRequiredService<Microsoft.AspNetCore.Hosting.Server.IServer>().Features
+            .Get<Microsoft.AspNetCore.Hosting.Server.Features.IServerAddressesFeature>()!.Addresses.Single();
+        var puerto = new Uri(direccion).Port;
+
+        // Quien confía en ese certificado sí llega: el falso contesta como un central (así, lo de abajo es solo por el certificado).
+        using (var confiado = new HttpClient(new SocketsHttpHandler
+               {
+                   SslOptions = { RemoteCertificateValidationCallback = (_, recibido, _, _) => recibido?.GetCertHashString() == certificado.GetCertHashString() },
+               }))
+        {
+            var prueba = await confiado.PostAsJsonAsync($"https://127.0.0.1:{puerto}{PapeleriaPos.Nucleo.Central.ContratoDeSubida.RutaDelEnlace}",
+                new PapeleriaPos.Nucleo.Central.PedidoDeEnlace(1, "AAAA-AAAA-AAAA", Guid.NewGuid(), "Prueba"), PapeleriaPos.Nucleo.Central.ContratoDeSubida.Json);
+            Assert.True(prueba.IsSuccessStatusCode);
+        }
+        Assert.Equal(1, llegaron);
+
+        // La tienda, con el canal de verdad (sin el de la prueba): no enlaza.
+        await using var tienda = await ServicioDePrueba.CrearEnCarpetaAsync(CarpetaDeLaTienda, null, (EnlaceConElCentral.ClaveActivo, "true"));
+        var (http, caja, dueno, _) = await PrincipalAsync(tienda);
+        var rechazo = await RechazoAsync(await EnlazarAsync(http, caja, dueno, "AAAA-AAAA-AAAA", "3333", $"https://127.0.0.1:{puerto}"),
+            HttpStatusCode.BadRequest);
+        Assert.Contains("no tiene un certificado válido", rechazo.Mensaje, StringComparison.Ordinal);
+        Assert.DoesNotContain("AAAA-AAAA-AAAA", rechazo.Mensaje, StringComparison.Ordinal);
+        Assert.Equal(1, llegaron);
+        Assert.False(HayEnlace);
+        await using var db = tienda.Base();
+        Assert.Empty(await BandejaDelCentral.EnLaBaseAsync(db));
+        Assert.DoesNotContain(await db.Bitacora.Select(b => b.Detalle).ToListAsync(), d => d.StartsWith("Enlazó", StringComparison.Ordinal));
     }
 }

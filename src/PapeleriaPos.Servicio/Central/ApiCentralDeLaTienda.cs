@@ -16,8 +16,8 @@ namespace PapeleriaPos.Servicio.Central;
 /// Enlazar es mandarle toda la tienda a otra máquina (auditoría 2, AD-01). Por eso: estas rutas solo existen con el central encendido en
 /// esta PC (<see cref="EnlaceConElCentral.ClaveActivo"/>, apagado de fábrica); se enlaza solo desde la ventana de la caja principal, en la PC
 /// del servicio (<see cref="DesdeLaPrincipal"/>), nunca con la llave del celular ni de otra caja; quien enlaza vuelve a escribir su PIN, como
-/// al restaurar un respaldo; la dirección es la IP de NetBird del central (<see cref="Direccion"/>); y enlazar o desenlazar deja un aviso en el
-/// «!» de todas las cajas.
+/// al restaurar un respaldo; la dirección es la IP de NetBird del central o una con <c>https://</c> y un certificado válido
+/// (<see cref="Direccion"/>); y enlazar o desenlazar deja un aviso en el «!» de todas las cajas.
 /// </para>
 /// </summary>
 public static class ApiCentralDeLaTienda
@@ -220,23 +220,23 @@ public static class ApiCentralDeLaTienda
     }
 
     /// <summary>
-    /// La dirección del central, con su puerto y sin ruta ni nada más: <c>http://</c> y la IP de NetBird del central (<c>100.64.0.0/10</c>),
-    /// o la de la misma máquina (las pruebas y los ensayos con el central en la misma PC). Por esa petición viajan el código y la llave, y
-    /// NetBird cifra el tramo; el dueño decidió que el central se use solo por NetBird (2026-11-30). Las demás redes privadas (la del Wi-Fi de la
-    /// tienda: <c>10/8</c>, <c>172.16/12</c>, <c>192.168/16</c>, <c>fc00::/7</c>), las públicas y los nombres no se aceptan; <c>https://</c>
-    /// tampoco, hasta que el dueño decida exponer el central por internet. La IP se lee como la lee <see cref="Uri"/> (que normaliza
-    /// <c>0x64.0x40.0.1</c>, <c>1681915905</c> o <c>[::ffff:100.64.0.1]</c>), y esa misma forma es la que se usa para conectar.
+    /// La dirección del central, con su puerto y sin ruta ni nada más. Con <c>http://</c>, solo la IP de NetBird del central
+    /// (<c>100.64.0.0/10</c>) o la de la misma máquina (las pruebas y los ensayos con el central en la misma PC): por esa petición viajan el
+    /// código y la llave, y solo NetBird cifra el tramo. Las demás redes privadas (la del Wi-Fi de la tienda: <c>10/8</c>, <c>172.16/12</c>,
+    /// <c>192.168/16</c>, <c>fc00::/7</c>), las públicas y los nombres no se aceptan con <c>http://</c>. Con <c>https://</c> (el dueño lo
+    /// aprobó el 2026-12-03), cualquier nombre o IP: el certificado se valida como siempre (<see cref="CanalAlCentral"/>, sin nada que se lo
+    /// salte), y si no es válido no se le manda el código. La IP se lee como la lee <see cref="Uri"/> (que normaliza <c>0x64.0x40.0.1</c>,
+    /// <c>1681915905</c> o <c>[::ffff:100.64.0.1]</c>), y esa misma forma es la que se usa para conectar.
     /// </summary>
     public static Uri Direccion(string? texto)
     {
-        const string Como = "La dirección del central es su IP de NetBird con su puerto, sin nada más: http://100.64.0.10:5080.";
+        const string Como = "La dirección del central es su IP de NetBird con su puerto, sin nada más (http://100.64.0.10:5080), o su dirección con "
+            + "https:// y un certificado válido.";
         if (!Uri.TryCreate(texto?.Trim(), UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https") || uri.AbsolutePath != "/"
             || uri.Query.Length > 0 || uri.Fragment.Length > 0 || uri.UserInfo.Length > 0)
             throw new ArgumentException(Como);
-        if (uri.Scheme == "https")
-            throw new ArgumentException($"Con https:// todavía no: el central se usa solo por NetBird, con http:// y su IP de NetBird. {Como}");
-        if (!(IPAddress.TryParse(uri.Host.Trim('[', ']'), out var ip) && EsDeNetBirdOLaMismaMaquina(ip)))
-            throw new ArgumentException($"Con http:// solo la IP de NetBird del central (de 100.64.0.0 a 100.127.255.255), porque por ahí viajan el código y "
+        if (uri.Scheme == "http" && !(IPAddress.TryParse(uri.Host.Trim('[', ']'), out var ip) && EsDeNetBirdOLaMismaMaquina(ip)))
+            throw new ArgumentException("Con http:// solo la IP de NetBird del central (de 100.64.0.0 a 100.127.255.255), porque por ahí viajan el código y "
                 + $"la llave; la red de la tienda no sirve. {Como}");
         return new Uri(uri.GetLeftPart(UriPartial.Authority));
     }
@@ -262,6 +262,12 @@ public static class ApiCentralDeLaTienda
         {
             using var cliente = canal.Cliente(direccion);
             respuesta = await cliente.PostAsJsonAsync(ContratoDeSubida.RutaDelEnlace, pedido, ContratoDeSubida.Json, ct);
+        }
+        catch (HttpRequestException ex) when (ex.HttpRequestError == HttpRequestError.SecureConnectionError)
+        {
+            // El certificado no es válido (o no es de ese nombre): no se le mandó nada, tampoco el código.
+            throw new InvalidOperationException($"El central en {direccion} no tiene un certificado válido: no se le mandó el código. Revisa la "
+                + "dirección, o que su certificado esté al día y sea de ese nombre.");
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException && !ct.IsCancellationRequested)
         {
