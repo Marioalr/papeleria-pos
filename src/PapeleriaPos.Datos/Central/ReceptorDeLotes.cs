@@ -29,6 +29,14 @@ public sealed class ReceptorDeLotes(string carpeta, ReplicasDelCentral replicas,
     /// <summary>Las réplicas apartadas que guarda el central por sucursal; con estas, una época nueva espera a que se borren a mano.</summary>
     public const int ApartadasMaximas = 5;
 
+    /// <summary>
+    /// El motivo de «rechazado» para un lote de una época ya apartada, para personas. La tienda reconoce ese rechazo por su código
+    /// (<see cref="ContratoDeSubida.CodigoEpocaApartada"/>): su base regresó a una época que ya pasó, así que sube todo con época nueva en
+    /// lugar de detenerse.
+    /// </summary>
+    public const string DeUnaEpocaApartada = "El lote es de una época ya apartada (la base se restauró o subió todo otra vez después): la tienda sube "
+        + "con su época de ahora.";
+
     /// <summary>Lo menos que pasa entre dos épocas nuevas de una sucursal: una tienda que reinicia su subida completa no llena el disco.</summary>
     public static readonly TimeSpan EntreEpocas = TimeSpan.FromMinutes(10);
 
@@ -174,8 +182,7 @@ public sealed class ReceptorDeLotes(string carpeta, ReplicasDelCentral replicas,
         if (await central.EpocasApartadas.AnyAsync(a => a.SucursalId == lote.Sucursal && a.Epoca == lote.Epoca, ct))
         {
             await central.SaveChangesAsync(ct);
-            return Rechazado(422, "El lote es de una época ya apartada (la base se restauró o subió todo otra vez después): la tienda sube "
-                + "con su época de ahora.");
+            return Rechazado(422, DeUnaEpocaApartada, ContratoDeSubida.CodigoEpocaApartada);
         }
         if (sucursal.Epoca != lote.Epoca)
         {
@@ -378,8 +385,8 @@ public sealed class ReceptorDeLotes(string carpeta, ReplicasDelCentral replicas,
     }
 
     /// <summary>Rechazado: siempre con <c>hasta</c> en 0 (no dice nada de dónde va el central).</summary>
-    private static RecepcionDelLote Rechazado(int http, string motivo) =>
-        new(http, new RespuestaDelLote(ResultadoDelLote.Rechazado, 0, motivo));
+    private static RecepcionDelLote Rechazado(int http, string motivo, string? codigo = null) =>
+        new(http, new RespuestaDelLote(ResultadoDelLote.Rechazado, 0, motivo, codigo));
 
     private static RecepcionDelLote SinEspacio() =>
         new(503, new ErrorDelCentral("El central no tiene espacio ahora: no aplicó nada. Se vuelve a mandar después."), ReintentarSinEspacio);

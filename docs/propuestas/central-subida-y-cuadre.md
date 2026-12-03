@@ -815,7 +815,9 @@ Revisada la lista vieja contra el código de hoy:
    `CentralDbContext` con sus migraciones, `ReplicasDelCentral`, `AplicadorDeLotes`, `ReceptorDeLotes`, `EnlaceDeSucursales`
    y los verbos `central-codigo` y `central-avisos`; `scripts/probar-central.sh` enlaza y sube un lote con el central publicado.
 5. **La tienda manda:** el trabajador de subida y la tarjeta «Central» en Configuración. Primero
-   [su diseño](#la-tienda-manda-paso-5), en un PR aparte. No sube mientras exista el pedido de
+   [su diseño](#la-tienda-manda-paso-5), en un PR aparte. **Hecho** (2026-12-02, PR #303, el diseño, y #304, el código):
+   `SubidaAlCentral`, `LotesDeLaTienda`, `EnlaceConElCentral` (`central.enlace`), la tarjeta `CentralConfiguracion`, los avisos
+   del módulo «Central», `MigracionesQueEscriben` y lo que quedaba del #296. No sube mientras exista el pedido de
    restauración (`pos.db.restaurar`, `RestauracionDeRespaldos.Pedido`): si al restaurar no se pudo guardar su renglón de la
    bitácora, la base sigue con la época del respaldo hasta el siguiente arranque, que la cambia (revisión del PR #268).
 6. **El cuadre** y la resubida de lo que no coincida.

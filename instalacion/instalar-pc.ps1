@@ -1176,7 +1176,9 @@ function Mudanza-Terminar($r, $marca) {
     $apartada = ''
     try {
         $deLaBase = @(Get-ChildItem -LiteralPath $datos -Force | Where-Object { $_.Name -like 'pos.db.*' -and $_.Name -ne 'pos.db.mudada' } | ForEach-Object { $_.Name })
-        $loQueSeAparta = @('servicio.json', 'servicio.json.anterior', 'pos.llave', 'pos.controlprint', 'pos.db-wal', 'pos.db-shm', 'pos.db-journal', 'pos.db') + $deLaBase + @('pos.db.mudada')
+        # central.enlace y central.confirmado son del enlace con el central de la base de antes: con la nueva, esta PC subiria con la llave
+        # de otra (paso 5 del central). Sin ellos, la base nueva se enlaza desde Configuracion.
+        $loQueSeAparta = @('servicio.json', 'servicio.json.anterior', 'pos.llave', 'pos.controlprint', 'central.enlace', 'central.confirmado', 'pos.db-wal', 'pos.db-shm', 'pos.db-journal', 'pos.db') + $deLaBase + @('pos.db.mudada')
         $apartada = Apartado-A-Medias $loQueSeAparta
         if ($apartada) {
             Escribir "  La base de antes ya estaba en $apartada (una corrida anterior se corto mientras la apartaba): ahi va lo que falta."

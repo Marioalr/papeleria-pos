@@ -212,6 +212,17 @@ builder.Services.AddSingleton<KardexDelConteo>();
 builder.Services.TryAddSingleton(RequisitosDelCatalogo.DelCodigo);
 // El ensayo en seco de prenderlo: una lectura en vivo a la vez (las pruebas ponen una de mentiras).
 builder.Services.TryAddSingleton<EnsayoEnVivo>();
+// La subida al central (docs/propuestas/central-subida-y-cuadre.md, «La tienda manda»): el enlace (central.enlace, junto a la base y
+// fuera de sus respaldos) y el trabajo que manda la bandeja. Sin enlace no hace nada.
+builder.Services.AddSingleton(proveedor => new PapeleriaPos.Servicio.Central.EnlaceConElCentral(
+    PapeleriaPos.Servicio.Central.EnlaceConElCentral.Archivo(new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder(cadena).DataSource),
+    proveedor.GetRequiredService<ILogger<PapeleriaPos.Servicio.Central.EnlaceConElCentral>>()));
+builder.Services.AddSingleton(proveedor => new PapeleriaPos.Servicio.Central.ConfirmadoFueraDeLaBase(
+    PapeleriaPos.Servicio.Central.ConfirmadoFueraDeLaBase.Archivo(new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder(cadena).DataSource),
+    proveedor.GetRequiredService<ILogger<PapeleriaPos.Servicio.Central.ConfirmadoFueraDeLaBase>>()));
+builder.Services.TryAddSingleton<PapeleriaPos.Servicio.Central.CanalAlCentral>();
+builder.Services.AddSingleton<PapeleriaPos.Servicio.Central.SubidaAlCentral>();
+builder.Services.AddHostedService(proveedor => proveedor.GetRequiredService<PapeleriaPos.Servicio.Central.SubidaAlCentral>());
 builder.Services.AddSingleton<EnvioVentasEleventa>();
 builder.Services.AddHostedService(proveedor => proveedor.GetRequiredService<EnvioVentasEleventa>());
 // El camino del cobro, una vuelta al arrancar (se deshace): el primer cobro del día no pasa del plazo de la caja.
@@ -261,13 +272,26 @@ builder.Services.Insert(0, ServiceDescriptor.Singleton<IHostedService>(proveedor
     var db = alcance.ServiceProvider.GetRequiredService<PosDbContext>();
     await revision.PrepararAsync(db, ct);
     // La bandeja de lo que sube al central (docs/propuestas/central-subida-y-cuadre.md, paso 3): sus disparadores, después de migrar.
-    // Apagada mientras no haya central (Central:Bandeja) y siempre en el modo de prueba, cuya base no es la de la tienda. Apagarla
-    // los quita; si había, se avisa: lo que se escriba mientras no se marca. Antes de regresar una migración a mano, se apaga.
-    var bandeja = proveedor.GetRequiredService<IConfiguration>().GetValue("Central:Bandeja", false) && !prueba.Activo;
+    // Sigue al enlace con el central (paso 5, EnlaceConElCentral.BandejaEncendida): encendida si la base está enlazada, y nunca en el modo
+    // de prueba, cuya base no es la de la tienda. «Central:Bandeja» en false la apaga y en true la enciende sin enlace (el simulador, las
+    // pruebas). Apagarla los quita; si había, se avisa: lo que se escriba mientras no se marca. Antes de regresar una migración a mano, se
+    // apaga.
+    // Si central.enlace está pero ahora no se pudo abrir (un error pasajero), no se toma como «sin enlace»: apagarla olvidaría la subida
+    // completa y lo que se vendiera mientras no se marcaría. Se dejan los disparadores como están; el trabajo de subida reintenta leerlo.
+    var (enlazada, enlaceIlegible) = proveedor.GetRequiredService<PapeleriaPos.Servicio.Central.EnlaceConElCentral>().LeerSinFallar();
+    var bandeja = PapeleriaPos.Servicio.Central.EnlaceConElCentral.BandejaEncendida(proveedor.GetRequiredService<IConfiguration>(),
+        enlazada is not null || enlaceIlegible, prueba.Activo);
     // Apagarla con disparadores puestos, o encenderla sin ninguno puesto, olvida la subida completa (BandejaDelCentral.SubidaCompleta):
     // lo que se escribió mientras no se marcaba, así que el envío empieza otra vez por subir todo.
-    var (puestos, quitados) = bandeja ? await BandejaDelCentral.EncenderAsync(db, ct) : await BandejaDelCentral.ApagarAsync(db, ct);
+    var (puestos, quitados) = enlaceIlegible ? (0, 0)
+        : bandeja ? await BandejaDelCentral.EncenderAsync(db, ct) : await BandejaDelCentral.ApagarAsync(db, ct);
     var registroDeLaBandeja = proveedor.GetRequiredService<ILogger<PreparacionAlArrancar>>();
+    if (enlaceIlegible)
+        registroDeLaBandeja.LogWarning("Bandeja del central: el enlace no se pudo abrir al arrancar; se dejan sus disparadores como estaban.");
+    if (bandeja && enlazada is null && !enlaceIlegible)
+        registroDeLaBandeja.LogWarning(
+            "Bandeja del central encendida sin enlace (Central:Bandeja=true): es solo para el simulador y las pruebas. Nada sube y las marcas se "
+            + "juntan sin tope; quítalo y enlaza la tienda en Configuración › Central.");
     if (!bandeja && quitados > 0)
         registroDeLaBandeja.LogWarning(
             "Bandeja del central apagada: se quitaron sus {Quitados} disparadores. Lo ya marcado se queda; lo que se escriba mientras no se marca, "
@@ -370,6 +394,7 @@ app.MapearApiConteos();
 app.MapearApiEtiquetas();
 app.MapearApiPrueba();
 app.MapearApiEleventa();
+PapeleriaPos.Servicio.Central.ApiCentralDeLaTienda.MapearApiCentralDeLaTienda(app);
 app.MapRazorComponents<App>().AddInteractiveServerRenderMode();
 
 try

@@ -878,6 +878,24 @@
                 },
             ],
         },
+        // El central (docs/propuestas/central-subida-y-cuadre.md, «La tarjeta «Central»»; paso 5, 2026-12-02): enlazar la tienda y cómo va la
+        // subida. Lo atiende el servicio de la caja principal.
+        new("central", "Central", "red")
+        {
+            Descripcion = "El servidor central guarda una copia viva de esta tienda fuera de ella: la caja principal le manda todo, en segundos cuando hay internet. La venta no depende de él.",
+            SeGuarda = false,
+            Visible = () => Sesion.Puede(AccionControlada.ConfigurarTienda),
+            Ajustes =
+            [
+                new("central-enlace", "Enlace con el central")
+                {
+                    Ayuda = "La dirección del central y el código de un solo uso que se genera en él; después, cómo va la subida.",
+                    Permiso = AccionControlada.ConfigurarTienda,
+                    Palabras = "servidor nube subir enlazar netbird réplica",
+                    Bloque = @<CentralConfiguracion Caja="Caja" Sesion="Sesion" />,
+                },
+            ],
+        },
         new("bitacora", "Bitácora", "lista")
         {
             Descripcion = "Lo sensible: quién lo hizo, quién lo autorizó y lo que se negó.",

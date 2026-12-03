@@ -1164,6 +1164,18 @@ public sealed class ContratoDelInstaladorTests
             Assert.True(File.ReadAllBytes(archivo) is [0xEF, 0xBB, 0xBF, ..], $"{Path.GetFileName(archivo)} va sin BOM");
     }
 
+    [Fact]
+    public void Al_mudar_la_base_se_apartan_con_ella_los_archivos_del_central()
+    {
+        // El enlace y lo confirmado fuera de la base van junto a ella (no en sus respaldos). Al mudar la base (la PC pasa a «Otra caja»), se
+        // apartan con ella y no regresan: con la base nueva, esta PC subiría con la llave de otra. Aquí solo se revisa la lista; mover cada
+        // archivo de la lista lo hace el mismo ciclo que aparta la base.
+        var linea = Assert.Single(ScriptSinComentarios.Split('\n'), l => l.TrimStart().StartsWith("$loQueSeAparta = @(", StringComparison.Ordinal));
+        foreach (var archivo in new[] { PapeleriaPos.Servicio.Central.EnlaceConElCentral.NombreDelArchivo,
+                     PapeleriaPos.Servicio.Central.ConfirmadoFueraDeLaBase.NombreDelArchivo })
+            Assert.Contains($"'{archivo}'", linea);
+    }
+
     /// <summary>Una PC con una impresora y un gbak, para que salgan las claves con número.</summary>
     private sealed class EquipoConUnoDeCada(string raiz) : IEquipo
     {

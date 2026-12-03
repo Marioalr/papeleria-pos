@@ -68,6 +68,9 @@ public static class BandejaDelCentral
     }
 
     /// <summary>La llave de la fila como la guarda <see cref="PorSubir.Llave"/>: un arreglo JSON con sus valores.</summary>
+    /// <summary>La tabla de un disparador de la bandeja: su nombre sin el prefijo ni lo que hace («_alta», «_cambio»…).</summary>
+    private static string TablaDelDisparador(string nombre) => nombre[Prefijo.Length..nombre.LastIndexOf('_')];
+
     private static string Llave(string fila, IEnumerable<string> columnas) => $"json_array({string.Join(", ", columnas.Select(c => $"{fila}.\"{c}\""))})";
 
     /// <summary>
@@ -79,14 +82,36 @@ public static class BandejaDelCentral
     /// arranque del servicio y antes de cada migración, y en el CI de Windows el paso de las pruebas pasó de 55-65 a 95-105 minutos
     /// con la bandeja (#269), solo en Windows y sin pruebas nuevas que tarden.
     /// </para>
+    /// <para>
+    /// Encendida (paso 5): si un disparador que ya estaba cambió (otras columnas suben), lo que se escribió antes en esas columnas no se
+    /// marcó, así que su tabla se marca completa; y las marcas de una tabla que ya no viaja se quitan (no se podrían mandar).
+    /// <paramref name="antes"/> son los que había antes de quitarlos para migrar (<see cref="BaseDeDatos.PrepararAsync"/>); sin él, los
+    /// que hay ahora.
+    /// </para>
     /// </summary>
-    public static async Task<(int Puestos, int Quitados)> AplicarAsync(PosDbContext db, bool encendida, CancellationToken ct = default)
+    public static async Task<(int Puestos, int Quitados)> AplicarAsync(PosDbContext db, bool encendida, CancellationToken ct = default,
+        IReadOnlyDictionary<string, string>? antes = null)
     {
         if (!encendida && db.Database.CurrentTransaction is null && (await EnLaBaseAsync(db, ct)).Count == 0)
             return (0, 0);
         var queVan = encendida ? Disparadores(db.Model) : new Dictionary<string, string>();
         await using var transaccion = db.Database.CurrentTransaction is null ? await db.Database.BeginTransactionAsync(ct) : null;
         var hay = await EnLaBaseAsync(db, ct);
+        if (encendida)
+        {
+            var cambiaron = queVan.Where(d => (antes ?? hay).TryGetValue(d.Key, out var era) && era != d.Value)
+                .Select(d => TablaDelDisparador(d.Key)).Distinct(StringComparer.Ordinal).ToList();
+            if (cambiaron.Count > 0)
+            {
+                db.GetService<ILoggerFactory>().CreateLogger(typeof(BandejaDelCentral).FullName!).LogWarning(
+                    "Bandeja del central: cambió lo que sube de {Tablas}; se marcan completas para que el central quede igual.", string.Join(", ", cambiaron));
+                await MigracionesQueEscriben.MarcarTablasAsync(db, cambiaron, ct);
+            }
+            // Los nombres salen del modelo, no de afuera.
+            var viajan = db.Model.GetEntityTypes().Where(e => LoQueSubeAlCentral.Viaja(e.ClrType)).Select(e => $"'{e.GetTableName()}'").Distinct();
+            var quitarLasQueNoViajan = $"DELETE FROM \"{Tabla}\" WHERE \"Tabla\" NOT IN ({string.Join(", ", viajan)})";
+            await db.Database.ExecuteSqlRawAsync(quitarLasQueNoViajan, ct);
+        }
         var quitados = 0;
         foreach (var nombre in hay.Where(d => !queVan.TryGetValue(d.Key, out var sql) || sql != d.Value).Select(d => d.Key))
         {
@@ -145,8 +170,18 @@ public static class BandejaDelCentral
             db.GetService<ILoggerFactory>().CreateLogger(typeof(BandejaDelCentral).FullName!).LogWarning(
                 "Bandeja del central: se quitó la fila «{Fila}» que se quedó confirmada; mientras estuvo nada se marcaba, así que hay que volver a subir todo.",
                 SinMarcar);
-        if (seQuedo || (await EnLaBaseAsync(db, ct)).Count == 0)
+        // Si falta cualquiera de los que pide el modelo (no solo todos), lo que se escribió en esas tablas no se marcó: también es un
+        // hueco (paso 5). Al migrar no pasa: PrepararAsync los repone en el mismo arranque.
+        var hay = await EnLaBaseAsync(db, ct);
+        var faltan = Disparadores(db.Model).Keys.Count(n => !hay.ContainsKey(n));
+        if (seQuedo || faltan > 0)
+        {
+            if (hay.Count > 0 && faltan > 0)
+                db.GetService<ILoggerFactory>().CreateLogger(typeof(BandejaDelCentral).FullName!).LogWarning(
+                    "Bandeja del central: faltaban {Faltan} de sus disparadores; lo que se escribió en esas tablas no se marcó, así que hay que volver a subir todo.",
+                    faltan);
             await OlvidarLaSubidaCompletaAsync(db, ct);
+        }
         var resultado = await AplicarAsync(db, encendida: true, ct);
         if (transaccion is not null)
             await transaccion.CommitAsync(ct);
@@ -168,6 +203,12 @@ public static class BandejaDelCentral
         return resultado;
     }
 
+    /// <summary>
+    /// El central perdió algo que la tienda ya no tiene (contestó un hueco por debajo de lo confirmado: se restauró el central): se olvida
+    /// la subida completa y el envío empieza otra vez por subir todo, con época nueva (paso 5).
+    /// </summary>
+    public static Task<int> VolverASubirTodoAsync(PosDbContext db, CancellationToken ct = default) => OlvidarLaSubidaCompletaAsync(db, ct);
+
     /// <summary>Quita las marcas de la subida completa y de la que está en camino (y la de «apagada» de antes del #287).</summary>
     private static Task<int> OlvidarLaSubidaCompletaAsync(PosDbContext db, CancellationToken ct) =>
         db.Secuencias.Where(s => s.Nombre.StartsWith(SubidaCompleta) || s.Nombre.StartsWith(SubiendoTodo) || s.Nombre == "bandeja:apagada-en")
@@ -185,6 +226,10 @@ public static class BandejaDelCentral
         await using var transaccion = db.Database.CurrentTransaction is null ? await db.Database.BeginTransactionAsync(ct) : null;
         if ((await EnLaBaseAsync(db, ct)).Count == 0)
             throw new InvalidOperationException("La bandeja del central está apagada: no se puede subir todo.");
+        // No dos veces (paso 5): con una en camino en la época de hoy, esa; otra pediría una época nueva y apartaría otra réplica.
+        if (await IdentidadDeLaInstalacion.EpocaAsync(db, ct) is { } deHoy
+            && await db.Secuencias.Where(s => s.Nombre == SubiendoTodo + Nombre(deHoy)).Select(s => (long?)s.Valor).SingleOrDefaultAsync(ct) is { } enCamino)
+            return (deHoy, enCamino);
         var epoca = Guid.NewGuid();
         var ahora = db.Reloj.GetUtcNow().UtcDateTime;
         if (await db.Instalacion.ExecuteUpdateAsync(u => u.SetProperty(i => i.Epoca, epoca).SetProperty(i => i.EpocaDesdeUtc, ahora), ct) == 0)
@@ -237,8 +282,11 @@ public static class BandejaDelCentral
 
     private static string Nombre(Guid epoca) => epoca.ToString("D");
 
-    /// <summary>El último cambio que se marcó en la bandeja (el contador de <see cref="PorSubir"/>, aunque ya se hayan subido y quitado).</summary>
-    private static async Task<long> UltimoCambioAsync(PosDbContext db, CancellationToken ct)
+    /// <summary>
+    /// El último cambio que se marcó en la bandeja (el contador de <see cref="PorSubir"/>, aunque ya se hayan subido y quitado). Solo crece:
+    /// si algo dice que el central tiene más que esto, la base regresó en el tiempo (paso 5).
+    /// </summary>
+    public static async Task<long> UltimoCambioAsync(PosDbContext db, CancellationToken ct = default)
     {
         const string ultimo = "SELECT coalesce((SELECT \"seq\" FROM \"sqlite_sequence\" WHERE \"name\" = '" + Tabla + "'), 0) AS \"Value\"";
         return await db.Database.SqlQueryRaw<long>(ultimo).SingleAsync(ct);

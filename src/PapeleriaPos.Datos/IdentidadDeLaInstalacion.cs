@@ -80,6 +80,13 @@ public static class IdentidadDeLaInstalacion
         await db.Instalacion.AsNoTracking().Select(i => (Guid?)i.Epoca).SingleOrDefaultAsync(ct);
 
     /// <summary>
+    /// Desde cuándo va la época de esta base (la subida completa, una restauración o el alta); nada si la base todavía no dice de qué
+    /// sucursal es. Vive en la base: sobrevive a reiniciar el servicio.
+    /// </summary>
+    public static async Task<DateTime?> EpocaDesdeAsync(PosDbContext db, CancellationToken ct = default) =>
+        await db.Instalacion.AsNoTracking().Select(i => (DateTime?)i.EpocaDesdeUtc).SingleOrDefaultAsync(ct);
+
+    /// <summary>
     /// Otra época, al restaurar un respaldo (no al mudar la base de PC). Sin la fila, nada. Quien llama guarda. La subida completa al
     /// central también cambia la época (<see cref="BandejaDelCentral.EmpezarSubidaCompletaAsync"/>).
     /// </summary>

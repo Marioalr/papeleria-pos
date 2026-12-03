@@ -107,6 +107,9 @@ public static class LoQueSubeAlCentral
         [typeof(TrabajoHistorialControlPrint)] = [nameof(TrabajoHistorialControlPrint.Documento)],
         [typeof(TrabajoControlPrintCobrado)] = [nameof(TrabajoControlPrintCobrado.Documento)],
         [typeof(CotizacionImpresion)] = [nameof(CotizacionImpresion.Documento)],
+        // El archivo de una factura de compra (el XML o el PDF, hasta 10 MB) se queda en la tienda al principio (el dueño, 2026-12-02: «si
+        // solo catálogo al principio»): la fila sube sin él. Si después hace falta, irá por un camino aparte.
+        [typeof(CompraDocumento)] = [nameof(CompraDocumento.Contenido)],
     };
 
     /// <summary>
@@ -142,7 +145,7 @@ public static class LoQueSubeAlCentral
             "MarcadoUtc", "MarcoId", "Motivo", "MovioExistencias", "OrdenId", "ProveedorId", "RecibioId", "SucursalId"],
         [typeof(CompraConteo)] = ["Id", "Cantidad", "CantidadBase", "Codigo", "CompraId", "DelEncargado", "Descripcion", "PresentacionId",
             "VarianteId"],
-        [typeof(CompraDocumento)] = ["Id", "Avisos", "CargadoUtc", "CompraId", "Contenido", "Folio", "Nombre", "RfcEmisor", "Tipo",
+        [typeof(CompraDocumento)] = ["Id", "Avisos", "CargadoUtc", "CompraId", "Folio", "Nombre", "RfcEmisor", "Tipo",
             "TotalCentavos", "UsuarioId", "Uuid"],
         [typeof(CompraRenglon)] = ["Id", "Agregado", "Cantidad", "CantidadBase", "CodigoProveedor", "CompraId", "DelDocumento",
             "Descripcion", "ImporteCentavos", "Llego", "Nota", "Nuevo", "Orden", "PresentacionId", "PresentacionReconocidaId",

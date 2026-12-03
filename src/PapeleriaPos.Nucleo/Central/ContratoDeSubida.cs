@@ -44,6 +44,12 @@ public static class ContratoDeSubida
     /// <summary>El cuerpo de un lote va comprimido: <c>Content-Encoding: gzip</c>, con JSON adentro. Sin ese encabezado, 400.</summary>
     public const string Compresion = "gzip";
 
+    /// <summary>
+    /// El <see cref="RespuestaDelLote.Codigo"/> de un «rechazado» porque el lote es de una época que el central ya apartó: la tienda lo
+    /// reconoce por este código (no por el motivo, que es para personas) y sube todo con época nueva en lugar de detenerse.
+    /// </summary>
+    public const string CodigoEpocaApartada = "epoca-apartada";
+
     /// <summary>Lo más que pesa un lote comprimido. La fila más grande de hoy (un documento de compra de 10 MB) cabe.</summary>
     public const int BytesComprimidosMaximos = 24 * 1024 * 1024;
 
@@ -343,7 +349,15 @@ public enum ResultadoDelLote
 /// volver a mandar. En <see cref="ResultadoDelLote.Rechazado"/>, siempre 0.
 /// </param>
 /// <param name="Motivo">Por qué, en palabras, si no se aceptó.</param>
-public sealed record RespuestaDelLote(ResultadoDelLote Resultado, long Hasta, string? Motivo = null);
+/// <param name="Codigo">
+/// Para la tienda, qué rechazo es, cuando actúa distinto por él: hoy solo <see cref="ContratoDeSubida.CodigoEpocaApartada"/>. Sin él, el
+/// rechazo la detiene. Sin código no va en el JSON: las respuestas de siempre no cambian.
+/// </param>
+public sealed record RespuestaDelLote(
+    ResultadoDelLote Resultado,
+    long Hasta,
+    string? Motivo = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Codigo = null);
 
 /// <summary>Una respuesta del central que no es sobre un lote ni un enlace: solo el motivo, en palabras.</summary>
 public sealed record ErrorDelCentral(string Motivo);

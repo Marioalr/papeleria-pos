@@ -215,5 +215,11 @@ public sealed class ContratoDeSubidaTests
         Assert.Equal("{\"resultado\":\"Hueco\",\"hasta\":120,\"motivo\":\"Falta desde 120.\"}", json);
         Assert.Equal(new RespuestaDelLote(ResultadoDelLote.Hueco, 120, "Falta desde 120."),
             JsonSerializer.Deserialize<RespuestaDelLote>(json, ContratoDeSubida.Json));
+
+        // El código va solo cuando lo hay.
+        var apartada = new RespuestaDelLote(ResultadoDelLote.Rechazado, 0, "Apartada.", ContratoDeSubida.CodigoEpocaApartada);
+        var conCodigo = JsonSerializer.Serialize(apartada, ContratoDeSubida.Json);
+        Assert.Equal("{\"resultado\":\"Rechazado\",\"hasta\":0,\"motivo\":\"Apartada.\",\"codigo\":\"epoca-apartada\"}", conCodigo);
+        Assert.Equal(apartada, JsonSerializer.Deserialize<RespuestaDelLote>(conCodigo, ContratoDeSubida.Json));
     }
 }
