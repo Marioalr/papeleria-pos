@@ -456,8 +456,39 @@ En Windows, Configuración › Aplicaciones (o Panel de control › Programas) �
   está en esa misma carpeta: con «Borrar también los datos» se va también.
 - **eleventa y Control Print no se tocan.**
 
+## Los respaldos de la base
+
+**Todavía no está en `main`: va en el #326** (auditoría 2, A12-02, A12-04, A12-05 y A12-09 a).
+
+- **Dónde:** en `C:\ProgramData\PapeleriaPos\respaldos`, en el mismo disco que la base: si el disco se daña, se pierden los dos.
+- **La segunda carpeta** (`"Respaldos": { "SegundaCarpeta": "…" }` en `servicio.json`, como administrador; la plantilla trae el
+  ejemplo): cada hora se le copia el respaldo más reciente. Si no se puede (la carpeta no está, la otra PC no contesta), la franja
+  de las cajas lo dice hasta que salga. Sin ella, todo queda como antes.
+  - El dueño eligió la nube, Google Drive (2026-12-03). Sirve una carpeta normal del disco que Drive suba; una unidad de Drive que
+    solo existe en la sesión de un usuario puede no servir, porque el servicio corre como el sistema de Windows (sin probar). Cómo
+    dejar Drive, y cifrar antes de que un respaldo salga de la tienda, se ve después: **hoy no sale nada de la tienda.**
+  - También sirve una USB que se quede conectada, u otra PC: su carpeta compartida tiene que dejar escribir a la cuenta de esta PC.
+  - Los respaldos llevan toda la base: esa carpeta solo la ve quien deba.
+- **El tope** (`"TopeGb"`, 5 si no se dice), en cada carpeta: de los últimos 7 días se quedan todas las copias; de antes, una por
+  día, hasta los 30 días (`Respaldos:Dias`); si aun así pasan del tope, se borran las más viejas. Las 5 más recientes se quedan siempre.
+- **«Antes de actualizar»:** la primera vez que arranca una versión con cambios para la base, el servicio la respalda antes de
+  migrarla (`pos-AAAA-MM-DD-antes-de-migrar-HHmm.db`). Configuración › Respaldos lo lista como «Antes de actualizar» y
+  `restaurar.ps1` lo ve. Si ese respaldo no se puede hacer, o la base no pasa la revisión, no se migra: el servicio no arranca y su
+  registro dice por qué.
+- **Si la migración se corta** (un apagón) o falla, al siguiente arranque el servicio pone ese respaldo y migra otra vez. La base a
+  medias se aparta en `migracion-cortada`, junto a la base (una sola copia, que se reemplaza).
+- **Si el registro del servicio dice que la versión no pudo migrar la base dos veces:** el servicio no arranca y ya no lo intenta.
+  La base quedó como antes de migrar, la que usa la versión de antes. Para seguir vendiendo: **volver a correr el instalador de esa
+  misma versión (o `actualizar.ps1`, como administrador)**, que regresa solo a la versión de antes con su base. No hace falta
+  `restaurar.ps1`.
+- **Si dice que la base la migró una versión más nueva** (un programa viejo puesto a mano sobre una base nueva): el servicio no
+  arranca con ella. Lo normal es volver a instalar la versión nueva. Si de verdad hay que usar la vieja, se pone con `restaurar.ps1`
+  el respaldo que el registro nombra (el más reciente que esa versión conoce); lo de después de él se pierde.
+
 ## Si algo sale mal
 
+- **Si el servicio no arranca después de actualizar:** [los respaldos de la base](#los-respaldos-de-la-base) dicen qué hacer
+  con lo que diga su registro (dos migraciones fallidas, o una base de una versión más nueva).
 - «Cómo quedó» dice qué pasó; el detalle (lo que dijo cada script) queda en
   `C:\ProgramData\PapeleriaPos\instalador\instalador-<fecha>.log` (se guardan los últimos 10) y el resumen en
   `C:\ProgramData\PapeleriaPos\instalador\resultado.txt`. Al desinstalar, en esa misma carpeta (`desinstalar-<fecha>.log`); con
