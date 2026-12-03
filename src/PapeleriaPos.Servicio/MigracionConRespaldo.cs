@@ -4,6 +4,7 @@ using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using PapeleriaPos.Datos;
 using PapeleriaPos.Nucleo;
+using PapeleriaPos.Nucleo.Contratos;
 
 namespace PapeleriaPos.Servicio;
 
@@ -44,6 +45,12 @@ namespace PapeleriaPos.Servicio;
 /// la base a medias; y un programa viejo puesto con <c>-Forzar</c> sobre una base con la ficha viva (sin «Restaurada») vende en ella, y la
 /// siguiente versión regresa encima el respaldo de antes de migrar.
 /// </para>
+/// <para>
+/// El techo de intentos se reinicia (revisión del #326, segunda vuelta) cuando la marca se quita por no ser de esta base: si el proceso se
+/// muere justo entre escribir la marca y poner la ficha en una migración que empieza con un respaldo nuevo. Ahí la base está como antes de
+/// migrar y no se hace otra copia por eso (se prueba antes que se pueden escribir la marca y la base, con un tope de
+/// <see cref="RespaldosPorDia"/> al día). Con la base ya regresada, la ficha es la misma de la marca y no se reinicia.
+/// </para>
 /// </summary>
 public sealed class MigracionConRespaldo(string cadenaConexion, string carpetaRespaldos, ILogger log) : IAlMigrar
 {
@@ -56,6 +63,15 @@ public sealed class MigracionConRespaldo(string cadenaConexion, string carpetaRe
     /// No cuentan los que pararon con el disco lleno (<see cref="EsDiscoLleno"/>).
     /// </summary>
     public const int IntentosPorVersion = 20;
+
+    /// <summary>
+    /// Lo más de respaldos de antes de migrar en un día (revisión del #326, segunda vuelta). Antes de cada uno se prueba que se pueden escribir
+    /// la marca y la base; si aun así la migración no llega a empezar una y otra vez, no se hace una copia completa en cada reinicio.
+    /// </summary>
+    public const int RespaldosPorDia = 3;
+
+    /// <summary>Con menos espacio libre que esto en el disco de la base, un error de E/S de SQLite se toma como el disco lleno.</summary>
+    private const long PocoEspacio = 64L * 1024 * 1024;
 
     /// <summary>La carpeta junto a la base donde se aparta la base a medias al regresar el respaldo (una sola: la siguiente la reemplaza).</summary>
     public const string CarpetaCortada = "migracion-cortada";
@@ -72,8 +88,33 @@ public sealed class MigracionConRespaldo(string cadenaConexion, string carpetaRe
     /// <summary>La hora; las pruebas la fijan.</summary>
     internal Func<DateTime> RelojUtc { get; set; } = () => DateTime.UtcNow;
 
-    /// <summary>Las pruebas cortan aquí cada paso de <see cref="Regresar"/>, como un apagón.</summary>
+    /// <summary>
+    /// Las pruebas cortan aquí cada paso de <see cref="Regresar"/> («copiada», «con-ficha», «apartada…», «puesta») y de <see cref="AntesAsync"/>
+    /// («respaldada», «marcada»), como un apagón.
+    /// </summary>
     internal Action<string>? AlPaso { get; set; }
+
+    /// <summary>Lo libre en el disco de esa carpeta (nada si no se sabe); las pruebas lo cambian.</summary>
+    internal Func<string, long?> EspacioLibre { get; set; } = carpeta =>
+    {
+        try
+        {
+            return new DriveInfo(Path.GetPathRoot(Path.GetFullPath(carpeta))!).AvailableFreeSpace;
+        }
+        catch (Exception ex) when (ex is IOException or ArgumentException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    };
+
+    /// <summary>
+    /// La carpeta de los respaldos, ya completa (revisión del #326, segunda vuelta): con <c>Respaldos:Carpeta</c> relativa («respaldos»,
+    /// «E:respaldos», «\respaldos»), la marca llevaba una ruta que el siguiente arranque rechazaba, y se abría la base a medio migrar.
+    /// </summary>
+    private readonly string _carpetaRespaldos = Path.GetFullPath(carpetaRespaldos);
+
+    /// <summary>Ya se anotó cómo terminó la migración de este arranque (<see cref="Fallo"/>): una sola vez.</summary>
+    private bool _anotada;
 
     /// <summary>El archivo de la base; nada si está en memoria (entonces no hay nada que respaldar ni regresar).</summary>
     private readonly string? _base = Archivo(cadenaConexion);
@@ -149,13 +190,22 @@ public sealed class MigracionConRespaldo(string cadenaConexion, string carpetaRe
     private static EnCurso Leer(string marca)
     {
         var enCurso = JsonSerializer.Deserialize<EnCurso>(File.ReadAllText(marca), Json) ?? throw new JsonException("La marca está vacía.");
-        // «{}» se leería como ficha 0, la de cualquier base: se regresaría un respaldo (o una base vacía) encima de la de producción.
-        if (enCurso.Ficha <= 0 || string.IsNullOrWhiteSpace(enCurso.Version) || enCurso.Intentos < 0 || enCurso.Fallas < 0
-            || enCurso.DiscoLleno < 0
-            || enCurso.Respaldo is { } respaldo && !Path.IsPathFullyQualified(respaldo))
-            throw new JsonException("La marca no tiene lo que deja este programa (ficha, versión, intentos o respaldo).");
+        if (NoSirve(enCurso) is { } porque)
+            throw new JsonException($"La marca no tiene lo que deja este programa: {porque}.");
         return enCurso;
     }
+
+    /// <summary>
+    /// Por qué una marca no es de las que deja este programa (nada si sirve). La misma regla al leerla y al escribirla (revisión del #326,
+    /// segunda vuelta): nunca se escribe una que el siguiente arranque apartaría. «{}» se leería como ficha 0, la de cualquier base: se
+    /// regresaría un respaldo (o una base vacía) encima de la de producción.
+    /// </summary>
+    internal static string? NoSirve(EnCurso enCurso) =>
+        enCurso.Ficha <= 0 ? "sin ficha"
+        : string.IsNullOrWhiteSpace(enCurso.Version) ? "sin versión"
+        : enCurso.Intentos < 0 || enCurso.Fallas < 0 || enCurso.DiscoLleno < 0 ? "con cuentas negativas"
+        : enCurso.Respaldo is { } respaldo && !Path.IsPathFullyQualified(respaldo) ? $"el respaldo no es una ruta completa ({respaldo})"
+        : null;
 
     /// <summary>
     /// Al arrancar, antes de revisar la base y de abrirla: si quedó una migración sin terminar de esta base, regresa su respaldo. Una marca
@@ -200,8 +250,7 @@ public sealed class MigracionConRespaldo(string cadenaConexion, string carpetaRe
                 // No se sabe si es la base de la marca: ni se regresa el respaldo encima, ni se abre una base que puede estar a medio migrar.
                 throw Detenida($"Quedó la marca de una migración ({marca}), pero la base no se pudo leer para saber si es la suya ({ex.Message}): el "
                     + "servicio no arranca, para no abrir una base a medio migrar. Windows lo vuelve a intentar en unos segundos (si el antivirus la "
-                    + "tenía abierta, para entonces ya la soltó). Si sigue así: vuelve a correr el instalador de esta versión (o actualizar.ps1, como "
-                    + "administrador).", ex);
+                    + "tenía abierta, para entonces ya la soltó). Si sigue así: " + QueSirve(enCurso.Respaldo), ex);
             }
             if (ficha != enCurso.Ficha)
             {
@@ -235,6 +284,21 @@ public sealed class MigracionConRespaldo(string cadenaConexion, string carpetaRe
     }
 
     /// <summary>
+    /// Qué sirve con la base a medio migrar y sin poder regresarla aquí (revisión del #326, segunda vuelta). Con la nota de
+    /// <c>actualizar.ps1</c> (la actualización a medias), volver a correrlo regresa la versión de antes con la base de antes de actualizar: así
+    /// lo atiende el #323 mientras la versión nueva no contesta. Sin la nota, volver a poner el programa de antes no basta (la base que está es
+    /// la de a medio migrar): hace falta un respaldo, con <c>restaurar.ps1</c>.
+    /// </summary>
+    private static string QueSirve(string? respaldo) =>
+        "si estabas actualizando, vuelve a correr el instalador de esta versión (o actualizar.ps1, como administrador): con la actualización a "
+        + "medias, regresa la versión de antes con la base de antes de actualizar. Si dice que ya está instalada (o no estabas actualizando), volver "
+        + "a poner la versión de antes no basta, porque la base que está es la de a medio migrar: pon un respaldo con restaurar.ps1 (en esta PC, "
+        + "como administrador), "
+        + (respaldo is null
+            ? "el más reciente de antes de esta actualización."
+            : $"el de antes de migrar ({Path.GetFileName(respaldo)}) o, si no sirve, el más reciente de antes de esta actualización.");
+
+    /// <summary>
     /// Pone el respaldo de antes de migrar (o una base nueva) en lugar de la base a medias, con la ficha (sigue siendo la base de esa
     /// migración). Se puede repetir después de un corte en cualquier paso: mientras la marca no diga «Restaurada», se vuelve a empezar.
     /// </summary>
@@ -247,29 +311,20 @@ public sealed class MigracionConRespaldo(string cadenaConexion, string carpetaRe
         // La revisión de al arrancar pudo dejar una conexión guardada en el pool: en Windows no deja mover la base.
         SqliteConnection.ClearAllPools();
         BorrarRegresando();
-        if (enCurso.Respaldo is { } respaldo)
+        try
         {
-            if (!File.Exists(respaldo))
-                throw Detenida($"La migración a la versión {enCurso.Version} no terminó y ya no está su respaldo de antes de migrar ({respaldo}): el servicio no "
-                    + "arranca con la base a medias. Vuelve a correr el instalador de esta versión (o actualizar.ps1, como administrador).");
-            using (var origen = new FileStream(respaldo, FileMode.Open, FileAccess.Read, FileShare.Read))
-            using (var destino = new FileStream(regresando, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-            {
-                origen.CopyTo(destino);
-                destino.Flush(flushToDisk: true);
-            }
+            CopiarParaRegresar(enCurso, regresando);
         }
-        AlPaso?.Invoke("copiada");
-        // La ficha en la copia, antes de ponerla: así, si se corta después, la marca sigue siendo de esta base. Con una base nueva, la copia
-        // es una base vacía con su ficha.
-        using (var conexion = new SqliteConnection(CadenaSinPool(regresando)))
+        catch (Exception ex) when (EsDiscoLlenoAqui(ex))
         {
-            conexion.Open();
-            BaseDeDatos.Ajustar(conexion);
-            BaseDeDatos.PonerFichaAsync(conexion, enCurso.Ficha).GetAwaiter().GetResult();
+            // El atasco más común (revisión del #326, segunda vuelta): sin espacio para la copia, el registro decía «No se pudo revisar o
+            // regresar…» y nada del disco.
+            BorrarRegresando();
+            var hacenFalta = enCurso.Respaldo is { } conRespaldo && File.Exists(conRespaldo) ? $" (hacen falta unos {RespaldoDto.TamanoDe(new FileInfo(conRespaldo).Length)} libres)" : "";
+            throw Detenida($"No hay espacio en el disco {Path.GetPathRoot(base_)} para regresar la base de antes de migrar{hacenFalta}: el servicio no "
+                + "arranca con la base a medio migrar. Libera espacio en ese disco: Windows vuelve a intentar solo, si su recuperación del servicio "
+                + "está puesta (cada minuto, como la deja instalar-servicio.ps1).", ex);
         }
-        if (File.Exists(regresando + "-wal"))
-            throw new IOException($"La copia del respaldo {regresando} se quedó con su -wal: se vuelve a intentar al arrancar.");
         AlPaso?.Invoke("con-ficha");
         // La base a medias (con su -wal, su -shm y su diario) se aparta: no tiene nada que no esté en el respaldo (no se atendió a nadie con
         // ella), pero no se borra. Una sola copia: la de la vez anterior se reemplaza (solo al empezar, con la base todavía en su lugar).
@@ -294,6 +349,35 @@ public sealed class MigracionConRespaldo(string cadenaConexion, string carpetaRe
         SeRegreso = true;
         log.LogWarning("Se regresó la base de antes de migrar ({Respaldo}); la base a medias quedó en {Aparte}. Ahora se migra otra vez.",
             enCurso.Respaldo ?? "una base nueva", aparte);
+    }
+
+    /// <summary>
+    /// La copia del respaldo de antes de migrar (o una base vacía, si la base era nueva) en <paramref name="regresando"/>, con la ficha: así, si
+    /// se corta después, la marca sigue siendo de esta base. Todavía no toca la base a medias.
+    /// </summary>
+    private void CopiarParaRegresar(EnCurso enCurso, string regresando)
+    {
+        if (enCurso.Respaldo is { } respaldo)
+        {
+            if (!File.Exists(respaldo))
+                throw Detenida($"La migración a la versión {enCurso.Version} no terminó y ya no está su respaldo de antes de migrar ({respaldo}): el servicio no "
+                    + "arranca con la base a medias. Para seguir: " + QueSirve(null));
+            using (var origen = new FileStream(respaldo, FileMode.Open, FileAccess.Read, FileShare.Read))
+            using (var destino = new FileStream(regresando, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                origen.CopyTo(destino);
+                destino.Flush(flushToDisk: true);
+            }
+        }
+        AlPaso?.Invoke("copiada");
+        using (var conexion = new SqliteConnection(CadenaSinPool(regresando)))
+        {
+            conexion.Open();
+            BaseDeDatos.Ajustar(conexion);
+            BaseDeDatos.PonerFichaAsync(conexion, enCurso.Ficha).GetAwaiter().GetResult();
+        }
+        if (File.Exists(regresando + "-wal"))
+            throw new IOException($"La copia del respaldo {regresando} se quedó con su -wal: se vuelve a intentar al arrancar.");
     }
 
     /// <summary>
@@ -324,17 +408,40 @@ public sealed class MigracionConRespaldo(string cadenaConexion, string carpetaRe
             respaldo = Anterior!.Respaldo;
         else
         {
-            if (Anterior is not null)
-                await ConLaConexionAsync(db, conexion => BaseDeDatos.PonerFichaAsync(conexion, 0));
+            // Antes de la copia completa, que se puedan escribir la marca y la base (revisión del #326, segunda vuelta): si no, la migración no
+            // llegaría a empezar, la marca se quitaría al siguiente arranque, y se haría otra copia completa en cada reinicio (cada minuto).
+            // Quitarle a la base la ficha de la vez anterior, que el respaldo nunca lleva, es también la prueba de que se puede escribir.
+            ProbarLaMarca();
+            await ConLaConexionAsync(db, conexion => BaseDeDatos.PonerFichaAsync(conexion, 0));
             respaldo = aplicadas.Count == 0 ? null : Respaldar();
+            AlPaso?.Invoke("respaldada");
         }
         var enCurso = new EnCurso(mismo ? Anterior!.Ficha : Random.Shared.Next(1, int.MaxValue), respaldo, Version, (deEsta?.Intentos ?? 0) + 1, false,
             RelojUtc(), pendientes.Count, deEsta?.Fallas ?? 0, deEsta?.DiscoLleno ?? 0);
         // Primero la marca y luego la ficha: cortado en medio, la marca no es de esta base y se quita sola.
         Escribir(enCurso);
-        await ConLaConexionAsync(db, conexion => BaseDeDatos.PonerFichaAsync(conexion, enCurso.Ficha));
+        try
+        {
+            AlPaso?.Invoke("marcada");
+            await ConLaConexionAsync(db, conexion => BaseDeDatos.PonerFichaAsync(conexion, enCurso.Ficha));
+        }
+        catch (Exception ex) when (EsDiscoLlenoAqui(ex))
+        {
+            // Sin espacio ni para la ficha: no se empezó a migrar, y el intento se devuelve (revisión del #326, segunda vuelta).
+            try
+            {
+                Escribir(enCurso with { Intentos = enCurso.Intentos - 1, DiscoLleno = enCurso.DiscoLleno + 1 });
+            }
+            catch (Exception escribir) when (escribir is IOException or UnauthorizedAccessException)
+            {
+                log.LogWarning(escribir, "Tampoco se pudo anotar en {Marca} que el disco está lleno.", Marca);
+            }
+            throw Detenida($"No se pudo empezar a migrar la base a la versión {Version}: el disco {Path.GetPathRoot(_base)} está lleno. Libera espacio en "
+                + "ese disco: Windows vuelve a intentar solo, si su recuperación del servicio está puesta (esto no gasta intentos).", ex);
+        }
         // Hasta aquí no hay nada que regresar: si falló antes, la base está como estaba.
         Ahora = enCurso;
+        _anotada = false;
         log.LogInformation("Se migra la base a la versión {Version} ({Pendientes} migraciones, intento {Intento} de {Techo}, {Fallas} fallas, {DiscoLleno} veces con el "
             + "disco lleno). Respaldo de antes: {Respaldo}.", Version, pendientes.Count, enCurso.Intentos, IntentosPorVersion, enCurso.Fallas, enCurso.DiscoLleno,
             respaldo ?? "ninguno (la base es nueva)");
@@ -347,12 +454,15 @@ public sealed class MigracionConRespaldo(string cadenaConexion, string carpetaRe
     /// </summary>
     public Cuenta Fallo(Exception ex)
     {
-        var cuenta = EsDiscoLleno(ex) ? Cuenta.DiscoLleno : EsPasajero(ex) ? Cuenta.Pasajero : Cuenta.Falla;
-        if (Ahora is not { } enCurso || cuenta == Cuenta.Pasajero)
+        var cuenta = EsDiscoLlenoAqui(ex) ? Cuenta.DiscoLleno : EsPasajero(ex) ? Cuenta.Pasajero : Cuenta.Falla;
+        // Una sola vez por arranque, y nunca bajo cero (revisión del #326, segunda vuelta): una segunda llamada escribiría intentos en -1, que
+        // el siguiente arranque no entiende, y abriría la base a medio migrar.
+        if (Ahora is not { } enCurso || cuenta == Cuenta.Pasajero || _anotada)
             return cuenta;
+        _anotada = true;
         var anotada = cuenta == Cuenta.Falla
             ? enCurso with { Fallas = enCurso.Fallas + 1 }
-            : enCurso with { Intentos = enCurso.Intentos - 1, DiscoLleno = enCurso.DiscoLleno + 1 };
+            : enCurso with { Intentos = Math.Max(0, enCurso.Intentos - 1), DiscoLleno = enCurso.DiscoLleno + 1 };
         try
         {
             Escribir(anotada);
@@ -379,6 +489,15 @@ public sealed class MigracionConRespaldo(string cadenaConexion, string carpetaRe
         DbUpdateException { InnerException: { } adentro } => EsDiscoLleno(adentro),
         _ => false,
     };
+
+    /// <summary>
+    /// <see cref="EsDiscoLleno"/>, y además un error de E/S de SQLite (SQLITE_IOERR) con el disco de la base casi lleno (revisión del #326,
+    /// segunda vuelta): algunos caminos del disco lleno salen así, y contaban para el techo como un error pasajero cualquiera.
+    /// </summary>
+    private bool EsDiscoLlenoAqui(Exception ex) =>
+        EsDiscoLleno(ex)
+        || (ex is SqliteException { SqliteErrorCode: 10 } or DbUpdateException { InnerException: SqliteException { SqliteErrorCode: 10 } }
+            && _base is not null && EspacioLibre(CarpetaDeLaBase) is { } libre && libre < PocoEspacio);
 
     /// <summary>
     /// Lo que se arregla solo o esperando (la base ocupada, el disco lleno, un archivo abierto por el antivirus, un error de E/S): no cuenta
@@ -440,15 +559,25 @@ public sealed class MigracionConRespaldo(string cadenaConexion, string carpetaRe
     private string Respaldar()
     {
         var ahora = HoraMexico.ALocal(RelojUtc());
-        var juntoALaBase = Path.Combine(CarpetaDeLaBase, "respaldos");
+        var carpetas = new[] { _carpetaRespaldos, Path.Combine(CarpetaDeLaBase, "respaldos") }.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        // Un tope por día (revisión del #326, segunda vuelta): si aun con las pruebas de arriba la migración no llega a empezar una y otra vez,
+        // no se llena el disco con una copia completa en cada reinicio.
+        var deHoy = carpetas.Where(Directory.Exists).SelectMany(carpeta => Directory.EnumerateFiles(carpeta, $"pos-{ahora:yyyy-MM-dd}-*.db"))
+            .Count(archivo => Respaldos.TipoDe(Path.GetFileName(archivo)) == TipoRespaldo.AntesDeMigrar);
+        if (deHoy >= RespaldosPorDia)
+            throw Detenida($"Hoy ya se hicieron {deHoy} respaldos de antes de migrar y la migración no llegó a empezar: el servicio no arranca, para no "
+                + "llenar el disco con otra copia completa en cada reinicio. La base no se tocó. Lo normal es que otro programa tenga la base (pos.db) "
+                + "abierta: ciérralo y reinicia la PC; mañana lo vuelve a intentar solo. Para vender hoy con la versión de antes: vuelve a correr el "
+                + "instalador de esta versión (o actualizar.ps1, como administrador): con la actualización a medias, regresa la versión de antes con su base.");
         Exception? fallo = null;
-        foreach (var carpeta in new[] { carpetaRespaldos, juntoALaBase }.Distinct(StringComparer.OrdinalIgnoreCase))
+        foreach (var carpeta in carpetas)
         {
             try
             {
-                var ruta = Respaldos.Hacer(cadenaConexion, carpeta, ahora, EtiquetaLibre(carpeta, ahora));
+                // Completa, como la valida el siguiente arranque (revisión del #326, segunda vuelta).
+                var ruta = Path.GetFullPath(Respaldos.Hacer(cadenaConexion, carpeta, ahora, EtiquetaLibre(carpeta, ahora)));
                 if (fallo is not null)
-                    log.LogWarning(fallo, "El respaldo de antes de migrar no se pudo hacer en {Carpeta}: quedó en {Ruta}.", carpetaRespaldos, ruta);
+                    log.LogWarning(fallo, "El respaldo de antes de migrar no se pudo hacer en {Carpeta}: quedó en {Ruta}.", _carpetaRespaldos, ruta);
                 return ruta;
             }
             catch (CopiaDanadaException ex)
@@ -499,7 +628,10 @@ public sealed class MigracionConRespaldo(string cadenaConexion, string carpetaRe
         var tablas = new List<string>();
         using (var lista = conexion.CreateCommand())
         {
-            lista.CommandText = "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '__EFMigrations%' ORDER BY name";
+            // Sin las de SQLite, la historia de las migraciones ni las tablas de paso de EF Core (ef_temp_…): un corte a media reconstrucción de
+            // una tabla con datos de fábrica las deja con renglones, y no son de la tienda (revisión del #326, segunda vuelta).
+            lista.CommandText = "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '__EFMigrations%' "
+                + "AND name NOT LIKE 'ef\\_temp\\_%' ESCAPE '\\' ORDER BY name";
             using var lector = lista.ExecuteReader();
             while (lector.Read())
                 tablas.Add(lector.GetString(0));
@@ -534,9 +666,15 @@ public sealed class MigracionConRespaldo(string cadenaConexion, string carpetaRe
             return true;
         });
 
-    /// <summary>Se escribe aparte, en el disco de una vez, y se renombra: la marca nunca queda a medias.</summary>
+    /// <summary>
+    /// Se escribe aparte, en el disco de una vez, y se renombra: la marca nunca queda a medias. Nunca se escribe una que el siguiente arranque
+    /// apartaría por no entenderla (<see cref="NoSirve"/>): esa abriría la base a medio migrar.
+    /// </summary>
     private void Escribir(EnCurso enCurso)
     {
+        if (NoSirve(enCurso) is { } porque)
+            throw Detenida($"No se escribe la marca de la migración: el siguiente arranque no la entendería ({porque}). El servicio no arranca y la base "
+                + "no se tocó; avisa a quien le da soporte a la caja.");
         var marca = Marca!;
         var temporal = marca + ".tmp";
         using (var archivo = new FileStream(temporal, FileMode.Create, FileAccess.Write, FileShare.None))
@@ -545,6 +683,25 @@ public sealed class MigracionConRespaldo(string cadenaConexion, string carpetaRe
             archivo.Flush(flushToDisk: true);
         }
         File.Move(temporal, marca, overwrite: true);
+    }
+
+    /// <summary>Que se pueda escribir junto a la marca, antes de la copia completa: si no, se vería hasta después, y se haría otra en cada reinicio.</summary>
+    private void ProbarLaMarca()
+    {
+        var prueba = Marca! + ".tmp";
+        try
+        {
+            using (new FileStream(prueba, FileMode.Create, FileAccess.Write, FileShare.None))
+            {
+            }
+            File.Delete(prueba);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            throw Detenida($"No se puede escribir junto a la base ({prueba}): sin la marca de la migración no se migra, y no se hizo el respaldo de antes "
+                + $"de migrar. El servicio no arranca y la base no se tocó. Si el disco {Path.GetPathRoot(_base)} está lleno, libera espacio; si no, "
+                + "revisa los permisos de esa carpeta. Windows vuelve a intentar solo.", ex);
+        }
     }
 
     private void BorrarRegresando()

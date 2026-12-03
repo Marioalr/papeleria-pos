@@ -32,10 +32,14 @@ public sealed class ModoPrueba(bool activo, string? baseInicial, string cadenaCo
         new(configuracion.GetValue("Prueba:Activa", false), configuracion["Prueba:BaseInicial"] is { Length: > 0 } b ? b : null, cadenaConexion,
             configuracion["Prueba:CarpetaRespuestas"] is { Length: > 0 } c ? c : null);
 
-    /// <summary>La primera vez, la base de la prueba es una copia de la inicial.</summary>
+    /// <summary>
+    /// La primera vez, la base de la prueba es una copia de la inicial. Si falta porque se cortó a media vuelta de una migración (la marca
+    /// sigue viva), no se pone la inicial encima: la migración pone su respaldo (revisión del #326, segunda vuelta; lo mismo que
+    /// <see cref="RestauracionDeRespaldos"/>).
+    /// </summary>
     public void PrepararBase()
     {
-        if (!activo || baseInicial is null || File.Exists(RutaBase))
+        if (!activo || baseInicial is null || File.Exists(RutaBase) || MigracionConRespaldo.TerminaDeRegresar(RutaBase))
             return;
         Directory.CreateDirectory(Path.GetDirectoryName(RutaBase)!);
         File.Copy(baseInicial, RutaBase);
