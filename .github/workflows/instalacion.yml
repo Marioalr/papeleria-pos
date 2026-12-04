@@ -402,7 +402,8 @@ jobs:
       #   - la marca de la migración en su respaldo de esa vez (la base ya la traía): lo mismo;
       #   - nada de eso: regresa solo los programas y la base se queda con la venta, con el mismo paquete (termina con 1) y con uno más nuevo
       #     (regresa y se actualiza a la 1.0.4);
-      #   - con la marca en el respaldo y un paquete más nuevo que la versión de esa vez: sigue hacia adelante, sin regresar.
+      #   - con la marca en el respaldo y un paquete más nuevo que la versión de esa vez: sigue hacia adelante, sin regresar. Si antes lo
+      #     detiene una revisión de antes de tocar nada (un ajuste propio), la nota de esa vez se queda y correrlo otra vez decide lo mismo.
       - name: Un corte y la version nueva no arranca - lo que se hace con la base lo dice lo que hay en el disco
         timeout-minutes: 30
         run: |
@@ -494,11 +495,37 @@ jobs:
             Que (Marca poner 'venta despues del tercer corte') 'se vendio despues del tercer corte'
             $tercero = (Respaldos)[-1].FullName
             [IO.File]::WriteAllText((Join-Path $tercero 'base\pos.db.migrando'), '{}', (New-Object System.Text.UTF8Encoding $false))
+
+            # Hacia adelante, la nota de esa vez se queda hasta que la reemplaza la del respaldo nuevo: si lo detiene una revisión de antes
+            # de tocar nada (aquí, un ajuste propio en el appsettings.json del programa puesto), termina con 2 y la nota sigue. Correrlo otra
+            # vez decide lo mismo: con el paquete de esa vez se detiene (sin la nota diría «ya está instalada» con 0).
+            $appsettings = Join-Path (Split-Path -Parent $ExeServicio) 'appsettings.json'
+            $sinAjuste = [IO.File]::ReadAllBytes($appsettings)
+            $texto = Get-Content -LiteralPath $appsettings -Raw -Encoding UTF8
+            [IO.File]::WriteAllText($appsettings, ($texto -replace '^\s*\{', '{ "Respaldos": { "Dias": 45 },'), (New-Object System.Text.UTF8Encoding $false))
+            $antes = @(Respaldos | ForEach-Object { $_.Name })
+            try {
+              $r = Correr (Join-Path $Paquetes 'v4\actualizar.ps1')
+              Que ($r.Codigo -eq 2 -and $r.Texto -match 'se sigue hacia adelante, con un respaldo nuevo' -and $r.Texto -match 'trae ajustes que el del paquete no trae igual') 'hacia adelante, un ajuste propio lo detiene antes de tocar nada: termina con 2'
+              Que ((Lo-Que-Ensena-El-Instalador $r) -match 'NO VENDAS EN ESTA CAJA') 'lo que ensena el instalador dice NO VENDAS EN ESTA CAJA'
+              $nota = if (Test-Path -LiteralPath $NotaDeActualizacion) { Get-Content -LiteralPath $NotaDeActualizacion -Raw } else { '' }
+              Que ($nota -match '(?m)^fase=cambiando\r?$' -and $nota -match '(?m)^nueva=1\.0\.3\r?$') 'la nota de esa vez se queda (la del corte al 1.0.3)'
+              Que ((Respaldos-Nuevos $antes).Count -eq 0 -and (Version-De $ExeServicio) -eq '1.0.3') 'sin respaldo nuevo, y el programa sigue siendo el 1.0.3'
+              Que ((Marca revisar 'venta despues del tercer corte') -and -not (Test-Path -LiteralPath (Join-Path $tercero 'base-que-habia'))) 'la venta sigue, sin apartar ni poner ninguna base'
+              $r = Correr (Join-Path $Paquetes 'roto\actualizar.ps1')
+              Que ($r.Codigo -eq 2 -and $r.Texto -match 'ya traia la marca de una migracion sin terminar' -and $r.Texto -notmatch 'se sigue hacia adelante, con un respaldo nuevo') 'con el paquete de esa vez decide lo mismo que antes: se detiene, con 2'
+              Que ((Test-Path -LiteralPath $NotaDeActualizacion) -and (Respaldos-Nuevos $antes).Count -eq 0) 'la nota sigue, sin respaldo nuevo'
+            } finally {
+              [IO.File]::WriteAllBytes($appsettings, $sinAjuste)
+            }
+
+            # Ya sin el ajuste: sigue hacia adelante.
             $r = Correr (Join-Path $Paquetes 'v4\actualizar.ps1')
             Que ($r.Codigo -eq 0 -and $r.Texto -match 'ya traia la marca de una migracion sin terminar' -and $r.Texto -match 'se sigue hacia adelante') 'se habria detenido, pero el paquete es mas nuevo: sigue hacia adelante'
             Que ($r.Texto -match 'Actualizado de 1\.0\.3 a 1\.0\.4' -and -not ($r.Texto -match 'Se regresa a la version')) 'sin regresar: Actualizado de 1.0.3 a 1.0.4'
             Que ($null -ne (Esperar-Version '1.0.4' 120)) 'contesta la 1.0.4'
             Que ((Marca revisar 'venta despues del tercer corte') -and -not (Test-Path -LiteralPath (Join-Path $tercero 'base-que-habia'))) 'la venta sigue, sin apartar ni poner ninguna base'
+            Que (-not (Test-Path -LiteralPath $NotaDeActualizacion)) 'sin la nota'
           } finally {
             [IO.File]::WriteAllBytes($ServicioJson, $original)
             Remove-Item -LiteralPath $otraCarpeta -Recurse -Force -ErrorAction SilentlyContinue

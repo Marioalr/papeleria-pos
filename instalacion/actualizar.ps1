@@ -61,8 +61,9 @@
           la nueva pudo terminar de migrar con el respaldo de antes de migrar de esa otra vez, sin hacer otro, y no tenerlo no prueba nada;
           sin nada de eso, la base no se migró: regresa solo los programas y la base se queda como está, con lo que tenga;
       - lo que se detiene así no frena para siempre a un paquete más nuevo que la versión nueva de esa vez: con él se sigue hacia
-        adelante (un respaldo de lo que hay, como siempre, y se actualiza), que tampoco pone una base vieja. Con el mismo paquete o uno
-        menor, termina con 2;
+        adelante (un respaldo de lo que hay, como siempre, y se actualiza), que tampoco pone una base vieja. La nota de esa vez se queda
+        hasta que la reemplaza la de ese respaldo: si una revisión de antes de tocar nada lo detiene, correrlo otra vez decide lo mismo.
+        Con el mismo paquete o uno menor, termina con 2;
       - a media vuelta atrás (o una que no pudo), la termina con el mismo respaldo como se había decidido, y después actualiza.
     Nunca se escribe encima de la base que hay: se aparta en el respaldo de esa vez («base-que-habia»), una sola vez por actualización (la
     nota guarda dónde), y se dice dónde quedó. Si se corta a media vuelta atrás y lo que hay junto a la base cambió (lo que se alcanzó a
@@ -1105,9 +1106,12 @@ function Detenerse-Sin-Regresar([string]$porque, [string]$porQueNo) {
 }
 
 # «Detener» deja la base como está para no poner una vieja encima de ventas. Con un paquete de versión mayor que la nueva de esa vez,
-# seguir hacia adelante tampoco la pone: se quita la nota y se actualiza como siempre, con un respaldo nuevo de lo que hay (revisión del
-# #323, tercera vuelta). Con el mismo paquete o uno menor, Detenerse-Sin-Regresar (termina con 2); también con la base a medio apartar o a
-# medio poner, que no es una base entera para respaldar. Si sigue, regresa a quien llamó, que regresa al script.
+# seguir hacia adelante tampoco la pone: se actualiza como siempre, con un respaldo nuevo de lo que hay (revisión del #323, tercera
+# vuelta). Con el mismo paquete o uno menor, Detenerse-Sin-Regresar (termina con 2); también con la base a medio apartar o a medio poner,
+# que no es una base entera para respaldar. Si sigue, regresa a quien llamó, que regresa al script.
+# La nota de esa vez se queda en el disco hasta que la reemplaza la de este respaldo (Escribir-Nota 'respaldando'): si lo detiene una
+# revisión de antes de tocar nada (la base dañada, ajustes propios, el espacio, la caja abierta), correrlo otra vez decide lo mismo, con
+# este paquete o con el de esa vez. Sin fase: esta corrida ya no la retoma (Al-Interrumpirse y Fallo-Inesperado no la toman por suya).
 function Detener-O-Seguir([string]$porque, [string]$porQueNo) {
     $delPaquete = Leer-Version $nuevoServicio
     $deEsaVez = $null
@@ -1124,8 +1128,9 @@ function Detener-O-Seguir([string]$porque, [string]$porQueNo) {
     if (-not $mayor -or $script:estadoBase -in $estadosAMedias) { Detenerse-Sin-Regresar $porque $porQueNo }
     Escribir "No se le pone la base de antes: $porQueNo." 'Yellow'
     Escribir "Este paquete es de una version mayor ($($delPaquete.Texto)) que la de esa vez ($($script:nueva)): se sigue hacia adelante, con un respaldo nuevo de lo que hay." 'Yellow'
-    Quitar-Nota
-    $script:yaSeRetomo = "Lo que se habia cortado no se regreso (pudo vender con la base que hay): se quito su nota para seguir con este paquete. El servicio sigue sin quedar; esta actualizacion no se hizo."
+    $script:fase = $null
+    $script:yaSeRetomo = "Lo que se habia cortado no se regreso (pudo vender con la base que hay), y su nota se queda hasta que empiece el respaldo de este paquete. El servicio sigue sin quedar; esta actualizacion no se hizo."
+    $script:porQueNoVender = "quedo la nota de la actualizacion de $($script:anterior) a $($script:nueva), que se corto: al volver a correr el instalador (o actualizar.ps1) con este paquete se revisa otra vez y, ya resuelto lo que lo detuvo, se sigue hacia adelante"
     $script:siguiendoAdelante = $true
     Reiniciar-Para-Actualizar
 }
@@ -1324,7 +1329,8 @@ function Terminar-La-Cortada {
 }
 
 # Antes de lo demás, si quedó la nota de una actualización que se cortó: si todavía vale y qué falta (ver arriba). Termina el script, o
-# regresa (sin la nota) para seguir con una actualización de siempre.
+# regresa para seguir con una actualización de siempre: sin la nota o, hacia adelante (Detener-O-Seguir), con la de esa vez hasta que la
+# reemplace la de su respaldo.
 function Retomar-Si-Se-Corto {
     $lectura = Leer-Nota
     if (-not $lectura) { return }
@@ -1636,6 +1642,8 @@ function Actualizar {
             # Antes de deshabilitarlo: si se corta desde aquí, la siguiente vez sabe por qué quedó deshabilitado.
             $script:tocado = $true
             Escribir-Nota 'respaldando'
+            # Si se siguió hacia adelante, esta nota reemplazó a la de la que se cortó (Detener-O-Seguir): su porqué ya no vale.
+            $script:porQueNoVender = $null
             Set-Service -Name $nombre -StartupType Disabled
             Detener-Servicio
             Escribir 'Respaldando la base y el servicio...'
