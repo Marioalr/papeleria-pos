@@ -26,9 +26,13 @@ namespace PapeleriaPos.Datos;
 /// <item>En el piloto con eleventa (<paramref name="lecturaDeEleventa"/>) es solo el documento: no mueve existencias aquí, como los
 /// traspasos (<see cref="EnElPiloto"/>). Salvo con «Recibir mercancía en el POS» prendido y el puente escribiendo (<paramref name="aEleventa"/>):
 /// entonces se recibe como fuera del piloto y lo que llegó va a eleventa como su F4 (<see cref="RecibirConEleventa"/>).</item>
+/// <item>Un cargo del proveedor que es parte del costo (2026-12-03), configurado en la PC
+/// (<paramref name="cargos"/>), no es un renglón: al cargarla se reparte en el importe de cada renglón de mercancía
+/// (<see cref="CargosQueSeReparten"/>) y la pantalla lo dice (<see cref="FacturaDto.Cargo"/>). Sin él en la factura (una promoción), no
+/// se suma nada.</item>
 /// </list>
 /// </summary>
-public sealed class RegistroFacturas(PosDbContext db, bool lecturaDeEleventa = false, bool aEleventa = false)
+public sealed class RegistroFacturas(PosDbContext db, bool lecturaDeEleventa = false, bool aEleventa = false, IReadOnlyList<CargoQueSeReparte>? cargos = null)
 {
     /// <summary>Cuántas trae la lista, como mucho.</summary>
     public const int MaximoDeLaLista = 60;
@@ -45,7 +49,7 @@ public sealed class RegistroFacturas(PosDbContext db, bool lecturaDeEleventa = f
     private async Task<string?> PilotoAsync(CancellationToken ct) =>
         await RecibirConEleventa.SeRecibeAquiAsync(db, lecturaDeEleventa, aEleventa, ct) ? null : EnElPiloto;
 
-    private RegistroCompras Compras => new(db, lecturaDeEleventa, aEleventa);
+    private RegistroCompras Compras => new(db, lecturaDeEleventa, aEleventa, cargos);
 
     // ── Consultar ────────────────────────────────────────────────────────────
 
@@ -132,7 +136,8 @@ public sealed class RegistroFacturas(PosDbContext db, bool lecturaDeEleventa = f
         var reconocidos = compra.Renglones.Count(r => r.Ligado);
         new ServicioControl(db).Registrar(s.SucursalId, s.CajaId, s.UsuarioId, AccionControlada.RecibirConFactura,
             $"Cargó la factura {leido.Folio ?? uuid} de «{proveedor.Nombre}» («{documento.Nombre}», folio fiscal {uuid}) en la compra {compra.FolioTexto}: "
-            + $"{Cuantos(compra.Renglones.Count)}, {reconocidos} {(reconocidos == 1 ? "reconocido" : "reconocidos")}");
+            + $"{Cuantos(compra.Renglones.Count)}, {reconocidos} {(reconocidos == 1 ? "reconocido" : "reconocidos")}"
+            + (CargosQueSeReparten.Separar(documento.Avisos).Cargo is { } cargo ? $". {cargo.Completo()}" : ""));
         await db.SaveChangesAsync(ct);
         return await DtoAsync(compra, s.UsuarioId, ct);
     }
@@ -390,6 +395,7 @@ public sealed class RegistroFacturas(PosDbContext db, bool lecturaDeEleventa = f
             .ToDictionaryAsync(e => e.VarianteId, e => e.Cantidad, ct);
         var documento = await db.ComprasDocumentos.AsNoTracking().Where(d => d.CompraId == c.Id).OrderBy(d => d.CargadoUtc)
             .Select(d => new { d.Uuid, d.RfcEmisor, d.TotalCentavos, d.Avisos }).FirstOrDefaultAsync(ct);
+        var (avisos, cargo) = CargosQueSeReparten.Separar(documento?.Avisos);
         var proveedor = await db.Proveedores.AsNoTracking().SingleAsync(p => p.Id == c.ProveedorId, ct);
         var usuarios = await db.Usuarios.AsNoTracking().ToDictionaryAsync(u => u.Id, u => u.Nombre, ct);
         string? Quien(Guid? id) => id is { } x ? usuarios.GetValueOrDefault(x, "?") : null;
@@ -409,6 +415,6 @@ public sealed class RegistroFacturas(PosDbContext db, bool lecturaDeEleventa = f
             HoraMexico.ALocal(c.AbiertaUtc), Quien(c.RecibioId)!, c.CerradaUtc is { } cerrada ? HoraMexico.ALocal(cerrada) : null,
             c.Estado == EstadoCompra.Cerrada ? Quien(c.CosteoId) : null, c.MarcadoUtc is { } marcado ? HoraMexico.ALocal(marcado) : null, Quien(c.MarcoId),
             c.Estado == EstadoCompra.Cerrada && c.MovioExistencias, await PuedeModificarAsync(usuarioId, c.SucursalId, ct), veCostos, await PilotoAsync(ct),
-            veCostos ? documento?.TotalCentavos : null, documento?.Avisos?.Split('\n', StringSplitOptions.RemoveEmptyEntries) ?? [], renglones);
+            veCostos ? documento?.TotalCentavos : null, avisos, renglones, Cargo: veCostos ? cargo : cargo is null ? null : cargo with { ImporteCentavos = null });
     }
 }
