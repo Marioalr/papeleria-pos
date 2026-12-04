@@ -283,15 +283,14 @@ jobs:
           Que ((Lo-Que-Ensena-El-Instalador $r) -match 'NO VENDAS EN ESTA CAJA') 'y lo que ensena el instalador dice NO VENDAS EN ESTA CAJA'
           Que ((Get-Service -Name PapeleriaPos).StartType -eq 'Disabled' -and $null -eq (Estado)) 'el servicio sigue deshabilitado y sin contestar'
           Que ((Respaldos-Nuevos $antes).Count -eq 0 -and (Test-Path -LiteralPath $NotaDeActualizacion)) 'sin respaldo nuevo, y la nota se queda'
-          # Habilitado a mano pero sin arrancar: la nota ya no cuenta, pero el servicio no queda funcionando. Termina con 2 y lo último que
-          # dice es NO VENDAS (revisión del #323, tercera vuelta: si al salir el servicio no queda en marcha y habilitado).
+          # Habilitado a mano pero sin arrancar: la nota ya no cuenta. «Ya esta instalada» no es «se puede vender» (revisión del #345, nota 7):
+          # habilitado, el servicio tiene que contestar. Detenido, lo arranca (lo mismo hace después el instalador) y, si contesta, termina con 0.
           Set-Service -Name PapeleriaPos -StartupType Automatic
           $r = Correr (Join-Path $Paquetes 'v2\actualizar.ps1')
-          Que ($r.Codigo -eq 2 -and $r.Texto -match 'ya se volvio a habilitar a mano' -and $r.Texto -match 'Ya esta instalada') 'habilitado a mano y sin arrancar: ya esta instalada, pero termina con 2'
-          Que ((Lo-Que-Ensena-El-Instalador $r) -match 'NO VENDAS EN ESTA CAJA: el servicio quedo detenido') 'y lo ultimo que dice es NO VENDAS: el servicio quedo detenido'
+          Que ($r.Codigo -eq 0 -and $r.Texto -match 'ya se volvio a habilitar a mano' -and $r.Texto -match 'esta detenido: se arranca' -and $r.Texto -match 'Ya esta instalada') 'habilitado a mano y sin arrancar: lo arranca, y ya esta instalada con 0'
+          Que ($r.Texto -notmatch 'NO VENDAS') 'sin NO VENDAS: quedo en marcha y habilitado'
           Que (-not (Test-Path -LiteralPath $NotaDeActualizacion)) 'y la nota se quito'
-          Start-Service -Name PapeleriaPos
-          Que ($null -ne (Esperar-Version '1.0.2' 60)) 'arrancado a mano, api/estado contesta con la 1.0.2'
+          Que ($null -ne (Esperar-Version '1.0.2' 60)) 'api/estado contesta con la 1.0.2'
           $r = Correr (Join-Path $Paquetes 'v2\actualizar.ps1')
           Que ($r.Codigo -eq 0 -and $r.Texto -match 'Ya esta instalada' -and -not ($r.Texto -match 'NO VENDAS')) 'ya funcionando: ya esta instalada, con 0'
 
@@ -519,9 +518,22 @@ jobs:
               [IO.File]::WriteAllBytes($appsettings, $sinAjuste)
             }
 
-            # Ya sin el ajuste: sigue hacia adelante.
+            # Ya sin el ajuste sigue hacia adelante, y se corta mientras respalda (revisión del #342, O2): la nota de ese respaldo dice que iba
+            # hacia adelante (adelante=1.0.3) y guarda el modo de antes de esa vez, no el deshabilitado. Correrlo otra vez no arranca el 1.0.3
+            # ni quita la nota (sin eso, lo arrancaba como si no se hubiera cambiado nada): con el paquete de esa vez se detiene, con 2.
+            $r = Cortar-Al-Ver (Join-Path $Paquetes 'v4\actualizar.ps1') @() 'Respaldando la base'
+            Que ($r.Vio -and $r.Texto -match 'ya traia la marca de una migracion sin terminar' -and $r.Texto -match 'se sigue hacia adelante, con un respaldo nuevo') 'se habria detenido, pero el paquete es mas nuevo: sigue hacia adelante, y se corta mientras respalda'
+            Que (Como-Tras-Un-Apagon) 'se fue la luz'
+            $nota = Nota-Tras-El-Corte
+            Que ($nota -match '(?m)^fase=respaldando\r?$' -and $nota -match '(?m)^adelante=1\.0\.3\r?$' -and $nota -match '(?m)^modo=Auto\r?$') 'la nota dice respaldando, hacia adelante de la 1.0.3, con el modo de antes'
+            $r = Correr (Join-Path $Paquetes 'roto\actualizar.ps1')
+            Que ($r.Codigo -eq 2 -and (Lo-Que-Ensena-El-Instalador $r) -match 'NO VENDAS EN ESTA CAJA' -and $r.Texto -match 'se corto sin haber cambiado ningun programa') 'con el paquete de esa vez: termina con 2 y NO VENDAS'
+            Que ($r.Texto -notmatch 'vuelve a quedar como estaba' -and (Get-Service -Name PapeleriaPos).StartType -eq 'Disabled' -and (Proceso-Del-Servicio) -eq 0) 'sin arrancar el 1.0.3: sigue deshabilitado y sin correr'
+            Que ((Nota-Tras-El-Corte) -match '(?m)^adelante=1\.0\.3\r?$' -and (Version-De $ExeServicio) -eq '1.0.3') 'la nota se queda, y el programa sigue siendo el 1.0.3'
+
+            # Con el 1.0.4: sigue hacia adelante otra vez.
             $r = Correr (Join-Path $Paquetes 'v4\actualizar.ps1')
-            Que ($r.Codigo -eq 0 -and $r.Texto -match 'ya traia la marca de una migracion sin terminar' -and $r.Texto -match 'se sigue hacia adelante') 'se habria detenido, pero el paquete es mas nuevo: sigue hacia adelante'
+            Que ($r.Codigo -eq 0 -and $r.Texto -match 'se corto sin haber cambiado ningun programa' -and $r.Texto -match 'se sigue hacia adelante, con un respaldo nuevo') 'con el 1.0.4: sigue hacia adelante'
             Que ($r.Texto -match 'Actualizado de 1\.0\.3 a 1\.0\.4' -and -not ($r.Texto -match 'Se regresa a la version')) 'sin regresar: Actualizado de 1.0.3 a 1.0.4'
             Que ($null -ne (Esperar-Version '1.0.4' 120)) 'contesta la 1.0.4'
             Que ((Marca revisar 'venta despues del tercer corte') -and -not (Test-Path -LiteralPath (Join-Path $tercero 'base-que-habia'))) 'la venta sigue, sin apartar ni poner ninguna base'
@@ -773,6 +785,92 @@ jobs:
           Que ($r.Codigo -eq 0 -and $r.Texto -match 'esa vez ya termino' -and $r.Texto -match 'Ya esta instalada') 'funcionando otra vez: la nota ya no cuenta, ya esta instalada'
           Que (-not (Test-Path -LiteralPath $NotaDeActualizacion)) 'sin la nota'
           Remove-Item -LiteralPath $antes -Recurse -Force
+
+      # Revisión del #345, notas 5 y 6: sin la base en su lugar (como tras un corte a media vuelta atrás, ya apartada) y el servicio sin
+      # contestar. Hay bases guardadas: no se actualiza ni se arranca (empezaría con una vacía), ni con -Forzar ni sugiriéndolo; dice dónde
+      # están y termina con 2, NO VENDAS (el instalador lo enseña en grande). Con la misma versión y el servicio detenido, tampoco lo arranca.
+      - name: Sin la base en su lugar - dice donde estan las guardadas y no vendas, sin -Forzar
+        run: |
+          . .github\instalacion\ayudas.ps1
+          Que ($null -ne (Esperar-Version '1.0.2' 60)) 'en la 1.0.2'
+          Stop-Service -Name PapeleriaPos -Force
+          $suelta = Abrir-En-Exclusiva $Base
+          Que ($null -ne $suelta) 'el servicio solto la base'
+          $suelta.Dispose()
+          $aparte = Join-Path $env:RUNNER_TEMP 'base-fuera-de-su-lugar'
+          New-Item -ItemType Directory -Force -Path $aparte | Out-Null
+          $antes = @(Respaldos | ForEach-Object { $_.Name })
+          try {
+            foreach ($archivo in @(Get-ChildItem -LiteralPath $Datos -File -Filter 'pos.db*')) { Move-Item -LiteralPath $archivo.FullName -Destination $aparte }
+            Que (-not (Test-Path -LiteralPath $Base)) 'sin pos.db en su lugar'
+            $r = Correr (Join-Path $Paquetes 'v4\actualizar.ps1')
+            Que ($r.Codigo -eq 2 -and (Lo-Que-Ensena-El-Instalador $r) -match 'NO VENDAS EN ESTA CAJA: no esta la base') 'otra version: termina con 2, y lo que ensena el instalador dice NO VENDAS'
+            Que ($r.Texto -match [regex]::Escape($Actualizaciones) -and $r.Texto -match 'No sigas sin soporte') 'dice donde estan las guardadas, y que no se siga sin soporte'
+            Que ($r.Texto -notmatch '-Forzar') 'sin sugerir -Forzar'
+            $r = Correr (Join-Path $Paquetes 'v4\actualizar.ps1') @('-Forzar')
+            Que ($r.Codigo -eq 2 -and (Lo-Que-Ensena-El-Instalador $r) -match 'NO VENDAS EN ESTA CAJA: no esta la base') 'ni con -Forzar'
+            # La misma version, con el servicio habilitado y detenido: no lo arranca (crearia una base vacia).
+            $r = Correr (Join-Path $Paquetes 'v2\actualizar.ps1')
+            Que ($r.Codigo -eq 2 -and (Lo-Que-Ensena-El-Instalador $r) -match 'NO VENDAS EN ESTA CAJA: no esta la base' -and $r.Texto -notmatch 'se arranca') 'la misma version: tampoco lo arranca, termina con 2 y NO VENDAS'
+            Que (-not (Test-Path -LiteralPath $Base) -and (Get-Service -Name PapeleriaPos).Status -eq 'Stopped') 'sin base nueva, y el servicio detenido'
+            Que ((Respaldos-Nuevos $antes).Count -eq 0 -and (Version-De $ExeServicio) -eq '1.0.2' -and (Version-De $ExeCaja) -eq '1.0.2') 'sin respaldo nuevo, y los programas siguen en la 1.0.2'
+          } finally {
+            foreach ($archivo in @(Get-ChildItem -LiteralPath $aparte -File)) { Move-Item -LiteralPath $archivo.FullName -Destination $Datos -Force }
+          }
+          Start-Service -Name PapeleriaPos
+          Que ($null -ne (Esperar-Version '1.0.2' 60) -and (Marca revisar)) 'con la base otra vez en su lugar: contesta la 1.0.2, con la marca'
+
+      # Revisión del #345, nota 7: «ya está instalada» no es «se puede vender». Con la misma versión y el servicio habilitado que no contesta
+      # con ella (en marcha sin contestar: aquí escucha en otro puerto; o detenido y no arranca: el 1.0.3, como si se hubiera perdido su nota),
+      # dice que no contesta y NO VENDAS, y termina con 2. Detenido y que sí arranca, lo arranca (lo mismo hace después el instalador): 0.
+      - name: La misma version y el servicio no contesta - dice no vendas, tambien en marcha
+        timeout-minutes: 15
+        run: |
+          . .github\instalacion\ayudas.ps1
+          Que ($null -ne (Esperar-Version '1.0.2' 60)) 'en la 1.0.2'
+          $original = [IO.File]::ReadAllBytes($ServicioJson)
+          $antes = @(Respaldos | ForEach-Object { $_.Name })
+          try {
+            # En marcha, pero escuchando en otro puerto (Urls en servicio.json): en el de siempre no contesta.
+            $json = ((Get-Content -LiteralPath $ServicioJson -Encoding UTF8 | Where-Object { $_ -notmatch '^\s*//' }) -join "`n") | ConvertFrom-Json
+            $json | Add-Member -NotePropertyName Urls -NotePropertyValue 'http://localhost:5079' -Force
+            [IO.File]::WriteAllText($ServicioJson, ($json | ConvertTo-Json -Depth 20), (New-Object System.Text.UTF8Encoding $false))
+            Restart-Service -Name PapeleriaPos
+            $enOtro = $null
+            $limite = (Get-Date).AddSeconds(120)
+            while (-not $enOtro -and (Get-Date) -lt $limite) {
+              try { $enOtro = Invoke-RestMethod -Uri 'http://localhost:5079/api/estado' -UseBasicParsing -TimeoutSec 5 } catch { Start-Sleep -Seconds 2 }
+            }
+            Que ($enOtro.version -eq '1.0.2' -and (Get-Service -Name PapeleriaPos).Status -eq 'Running' -and $null -eq (Estado)) 'en marcha en otro puerto, y en el de siempre no contesta'
+            $r = Correr (Join-Path $Paquetes 'v2\actualizar.ps1')
+            Que ($r.Codigo -eq 2 -and (Lo-Que-Ensena-El-Instalador $r) -match 'NO VENDAS EN ESTA CAJA: ya esta instalada la 1\.0\.2, pero el servicio no contesta') 'en marcha sin contestar: termina con 2, NO VENDAS'
+            Que ($r.Texto -match '-Puerto' -and $r.Texto -notmatch 'no hay nada que actualizar') 'dice lo del puerto, y no que no hay nada que hacer'
+            Que ((Get-Service -Name PapeleriaPos).Status -eq 'Running' -and (Respaldos-Nuevos $antes).Count -eq 0) 'sin tocar nada: sigue en marcha, sin respaldo nuevo'
+          } finally {
+            [IO.File]::WriteAllBytes($ServicioJson, $original)
+            Restart-Service -Name PapeleriaPos -ErrorAction SilentlyContinue
+          }
+          Que ($null -ne (Esperar-Version '1.0.2' 60)) 'otra vez en el puerto de siempre: contesta la 1.0.2'
+          Que ((Huella-De-ServicioJson) -eq (Get-Content -LiteralPath $HuellaServicioJson)) 'servicio.json quedo como estaba'
+          # Detenido y habilitado, y arranca: lo arranca y termina con 0.
+          Stop-Service -Name PapeleriaPos -Force
+          $r = Correr (Join-Path $Paquetes 'v2\actualizar.ps1')
+          Que ($r.Codigo -eq 0 -and $r.Texto -match 'esta detenido: se arranca' -and $r.Texto -match 'Ya esta instalada' -and $r.Texto -notmatch 'NO VENDAS') 'detenido y habilitado: lo arranca, contesta, y ya esta instalada con 0'
+          Que ($null -ne (Esperar-Version '1.0.2' 30)) 'contesta la 1.0.2'
+          # Detenido y habilitado, y no arranca: el 1.0.3 puesto y sin su nota (como si se hubiera perdido).
+          $r = Cortar-Al-Ver (Join-Path $Paquetes 'roto\actualizar.ps1') @() 'Arrancando el servicio'
+          Que $r.Vio 'se corto al ir a arrancar el 1.0.3'
+          Que (Como-Tras-Un-Apagon) 'se fue la luz'
+          Remove-Item -LiteralPath $NotaDeActualizacion, "$NotaDeActualizacion.nueva" -Force -ErrorAction SilentlyContinue
+          Set-Service -Name PapeleriaPos -StartupType Automatic
+          $antes = @(Respaldos | ForEach-Object { $_.Name })
+          $r = Correr (Join-Path $Paquetes 'roto\actualizar.ps1')
+          Que ($r.Codigo -eq 2 -and $r.Texto -match 'esta detenido: se arranca' -and (Lo-Que-Ensena-El-Instalador $r) -match 'NO VENDAS EN ESTA CAJA: ya esta instalada la 1\.0\.3, pero el servicio no contesta') 'el 1.0.3 no arranca: termina con 2, NO VENDAS'
+          Que ((Version-De $ExeServicio) -eq '1.0.3' -and (Respaldos-Nuevos $antes).Count -eq 0 -and (Marca revisar)) 'sin tocar nada mas: el 1.0.3 sigue, sin respaldo nuevo, y la base es la misma'
+          # De vuelta a la 1.0.2 (una anterior: con -Forzar).
+          $r = Correr (Join-Path $Paquetes 'v2\actualizar.ps1') @('-Forzar')
+          Que ($r.Codigo -eq 0 -and $r.Texto -match 'Actualizado de 1\.0\.3 a 1\.0\.2') 'de vuelta: Actualizado de 1.0.3 a 1.0.2'
+          Que ($null -ne (Esperar-Version '1.0.2' 60) -and (Marca revisar)) 'contesta la 1.0.2, con la marca'
 
       # Tienda, 2026-11-30: al actualizar desde la caja, el instalador heredó la carpeta de la caja como su carpeta actual y Windows no
       # dejó cambiarle el nombre. Antes de detener el servicio, actualizar.ps1 revisa que se deje y, si está ocupada, espera hasta 30 s.
