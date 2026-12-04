@@ -1446,24 +1446,81 @@ jobs:
           Como-Lo-Deja-Windows 'tope'
           $null = Volver-A-Correrlo-Regresa $corte 'migracion-sin-empezar'
 
+      # Cada parte por su lado y sin detenerse en un error (en el #339, Get-ChildItem -Include devolvió también la carpeta y Get-Content se
+      # detuvo ahí, sin mostrar nada): que se vea todo lo que se pueda. Horas en UTC, como el registro del CI.
       - name: Si algo fallo, los registros de actualizar.ps1 y del servicio, y lo que hay junto a la base
         if: failure()
         run: |
+          $ErrorActionPreference = 'Continue'
           $datos = Join-Path $env:ProgramData 'PapeleriaPos'
-          foreach ($registro in @(Get-ChildItem -LiteralPath (Join-Path $datos 'actualizaciones') -Recurse -Include 'actualizar.log', 'no-se-actualizo.log' -ErrorAction SilentlyContinue)) {
-            Write-Host "===== $($registro.FullName)"
-            Get-Content -LiteralPath $registro.FullName
+          $actualizaciones = Join-Path $datos 'actualizaciones'
+          function Parte([string]$titulo, [scriptblock]$que) {
+            Write-Host "===== $titulo"
+            try { & $que } catch { Write-Host "  (no se pudo: $($_.Exception.Message))" }
           }
-          foreach ($registro in @(Get-ChildItem -Path (Join-Path $datos 'registros\servicio-*.log') -ErrorAction SilentlyContinue)) {
-            Write-Host "===== $($registro.FullName) (lo ultimo)"
-            Get-Content -LiteralPath $registro.FullName -Encoding UTF8 -Tail 300
+          function Listar([string]$carpeta, [switch]$Todo) {
+            if (-not (Test-Path -LiteralPath $carpeta)) { Write-Host "  (no esta $carpeta)"; return }
+            $parametros = @{ LiteralPath = $carpeta; Force = $true; ErrorAction = 'Continue' }
+            if ($Todo) { $parametros.Recurse = $true }
+            foreach ($item in @(Get-ChildItem @parametros | Sort-Object FullName)) {
+              $largo = if ($item.PSIsContainer) { '<carpeta>' } else { $item.Length }
+              Write-Host ('  {0}  {1}  creado {2:yyyy-MM-dd HH:mm:ss.fff}  escrito {3:yyyy-MM-dd HH:mm:ss.fff}' -f $item.FullName, $largo, $item.CreationTimeUtc, $item.LastWriteTimeUtc)
+            }
           }
-          Write-Host '===== Junto a la base'
-          Get-ChildItem -LiteralPath $datos -Force -ErrorAction SilentlyContinue | Format-Table Name, Length, LastWriteTime
-          Get-ChildItem -LiteralPath (Join-Path $datos 'respaldos') -Force -ErrorAction SilentlyContinue | Format-Table Name, Length, LastWriteTime
+          function Mostrar([string]$archivo, [int]$ultimas = 0) {
+            $parametros = @{ LiteralPath = $archivo; Encoding = 'UTF8'; ErrorAction = 'Stop' }
+            if ($ultimas -gt 0) { $parametros.Tail = $ultimas }
+            foreach ($linea in @(Get-Content @parametros)) { Write-Host "  $linea" }
+          }
+          foreach ($nombre in 'actualizar.log', 'no-se-actualizo.log') {
+            foreach ($registro in @(Get-ChildItem -LiteralPath $actualizaciones -Recurse -File -Filter $nombre -ErrorAction SilentlyContinue | Sort-Object FullName)) {
+              Parte $registro.FullName { Mostrar $registro.FullName }
+            }
+          }
+          foreach ($registro in @(Get-ChildItem -LiteralPath (Join-Path $datos 'registros') -File -Filter 'servicio-*.log' -ErrorAction SilentlyContinue | Sort-Object Name)) {
+            Parte "$($registro.FullName) (lo ultimo)" { Mostrar $registro.FullName 400 }
+          }
+          Parte 'Junto a la base' { Listar $datos }
+          Parte 'migracion-cortada' { Listar (Join-Path $datos 'migracion-cortada') -Todo }
+          Parte 'Los respaldos' { Listar (Join-Path $datos 'respaldos') }
+          foreach ($carpeta in @(Get-ChildItem -LiteralPath $actualizaciones -Directory -ErrorAction SilentlyContinue | Sort-Object Name)) {
+            Parte "$($carpeta.FullName): su base y la que se aparto (sin los programas)" {
+              Listar $carpeta.FullName
+              foreach ($parte in @(Get-ChildItem -LiteralPath $carpeta.FullName -Directory -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq 'base' -or $_.Name -like 'base-que-habia*' })) {
+                Listar $parte.FullName -Todo
+              }
+            }
+          }
           foreach ($archivo in 'pos.db.migrando', 'pos.db.respaldos-sin-migrar', 'pos.db.migracion-sin-empezar') {
             $ruta = Join-Path $datos $archivo
-            if (Test-Path -LiteralPath $ruta) { Write-Host "===== $archivo"; Get-Content -LiteralPath $ruta }
+            if (Test-Path -LiteralPath $ruta) { Parte $archivo { Mostrar $ruta } }
           }
-          Write-Host '===== El servicio'
-          Get-CimInstance -ClassName Win32_Service -Filter "Name='PapeleriaPos'" | Format-List Name, State, StartMode, PathName, ProcessId
+          Parte 'El servicio' {
+            Get-CimInstance -ClassName Win32_Service -Filter "Name='PapeleriaPos'" | Format-List Name, State, StartMode, PathName, ProcessId | Out-String | Write-Host
+            foreach ($linea in @(& sc.exe qfailure PapeleriaPos)) { Write-Host "  $linea" }
+          }
+          Parte 'El Visor de eventos, la ultima hora' {
+            $desde = (Get-Date).AddHours(-1)
+            $eventos = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Service Control Manager'; StartTime = $desde } -ErrorAction SilentlyContinue |
+                Where-Object { $_.Message -match 'Papeleria' }) +
+              @(Get-WinEvent -FilterHashtable @{ LogName = 'Application'; StartTime = $desde } -ErrorAction SilentlyContinue |
+                Where-Object { $_.ProviderName -like 'PapeleriaPos*' -or $_.Message -match 'PapeleriaPos' })
+            foreach ($evento in @($eventos | Sort-Object TimeCreated)) {
+              $mensaje = [string]$evento.Message -replace '\s+', ' '
+              if ($mensaje.Length -gt 600) { $mensaje = $mensaje.Substring(0, 600) + '...' }
+              Write-Host ('  [{0:HH:mm:ss.fff}] {1} {2}: {3}' -f $evento.TimeCreated.ToUniversalTime(), $evento.ProviderName, $evento.Id, $mensaje)
+            }
+          }
+          exit 0
+
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: registros-de-la-migracion-${{ strategy.job-index }}
+          path: |
+            C:/ProgramData/PapeleriaPos/actualizaciones/*/actualizar.log
+            C:/ProgramData/PapeleriaPos/actualizaciones/*/no-se-actualizo.log
+            C:/ProgramData/PapeleriaPos/registros/*.log
+          if-no-files-found: ignore
+          overwrite: true
+          retention-days: 7

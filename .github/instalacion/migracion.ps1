@@ -74,8 +74,12 @@ function Un-Arranque([int]$segundos = 180) {
 function Cortar-La-Actualizacion {
     Que ($null -ne (Esperar-Version '1.0.1' 120)) 'en la 1.0.1'
     Que (Marca revisar) 'con su base (la marca de antes de actualizar)'
+    $script:corteUtc = [DateTime]::UtcNow
+    $script:registroDelCorte = (Registro-Del-Servicio).Length
     $r = Cortar-Al-Ver (Join-Path $Paquetes 'v2\actualizar.ps1') @() 'Arrancando el servicio'
     Que $r.Vio 'se corto al ir a arrancar el servicio 1.0.2'
+    # Si alcanzó a arrancar el 1.0.2, el apagón lo termina de golpe y Windows lo cuenta como una caída (con su recuperación de entonces).
+    Write-Host "    Al cortar, el servicio: $((Get-Service -Name PapeleriaPos).Status), proceso $(Proceso-Del-Servicio)."
     Que (Como-Tras-Un-Apagon) 'el servicio quedo detenido'
     Que ((Version-De $ExeServicio) -eq '1.0.2' -and (Test-Path -LiteralPath $NotaDeActualizacion)) 'con el servicio 1.0.2 ya puesto y la nota'
     Sin-Recuperacion
@@ -102,10 +106,64 @@ function Como-Lo-Deja-Windows([string]$estado) {
     Que ($registro -match [regex]::Escape('vuelve a correrlo, como administrador: con la actualización a medias, regresa')) 'y que volver a correr el instalador regresa la version de antes con su base'
 }
 
+# Una línea por archivo o carpeta, con sus horas en UTC (como el registro del CI y el Visor de eventos en el CI).
+function Listar-Con-Horas([string]$carpeta, [switch]$Todo) {
+    if (-not (Test-Path -LiteralPath $carpeta)) { Write-Host "    (no esta $carpeta)"; return }
+    $parametros = @{ LiteralPath = $carpeta; Force = $true; ErrorAction = 'Continue' }
+    if ($Todo) { $parametros.Recurse = $true }
+    foreach ($item in @(Get-ChildItem @parametros | Sort-Object FullName)) {
+        $largo = if ($item.PSIsContainer) { '<carpeta>' } else { $item.Length }
+        Write-Host ('    {0}  {1}  creado {2:HH:mm:ss.fff}  escrito {3:HH:mm:ss.fff}' -f $item.FullName, $largo, $item.CreationTimeUtc, $item.LastWriteTimeUtc)
+    }
+}
+
+# Si después de la vuelta atrás quedó junto a la base algo de la migración (en el CI del #339 quedó una vez migracion-cortada): de cuándo es,
+# si actualizar.ps1 lo apartó (en base-que-habia) o venía en su copia de la base, y qué arrancó desde el corte y cuándo. Con eso se sabe si
+# no lo apartó o si un arranque lo volvió a hacer después. Nunca detiene el paso: lo revisa quien llama.
+function Contar-Lo-Que-Quedo([string]$corte, [datetime]$corrioUtc, [datetime]$terminoUtc) {
+    $antes = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        Write-Host ('  Quedo junto a la base algo de la migracion. Horas en UTC: el corte empezo {0:HH:mm:ss.fff}; actualizar.ps1 corrio otra vez de {1:HH:mm:ss.fff} a {2:HH:mm:ss.fff}.' -f $script:corteUtc, $corrioUtc, $terminoUtc)
+        foreach ($uno in $DeLaMigracion) {
+            $ruta = Join-Path $Datos $uno
+            if (-not (Test-Path -LiteralPath $ruta)) { continue }
+            $item = Get-Item -LiteralPath $ruta -Force
+            Write-Host ('  {0}: creado {1:HH:mm:ss.fff}, escrito {2:HH:mm:ss.fff}' -f $uno, $item.CreationTimeUtc, $item.LastWriteTimeUtc)
+            if ($item.PSIsContainer) { Listar-Con-Horas $ruta -Todo }
+        }
+        foreach ($parte in @(Get-ChildItem -LiteralPath $corte -Directory -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq 'base' -or $_.Name -like 'base-que-habia*' })) {
+            Write-Host "  En $($parte.FullName):"
+            Listar-Con-Horas $parte.FullName -Todo
+        }
+        Write-Host '  Junto a la base:'
+        Listar-Con-Horas $Datos
+        Write-Host '  El registro del servicio desde el corte:'
+        foreach ($linea in ((Registro-Del-Servicio).Substring($script:registroDelCorte) -split "`r?`n")) { Write-Host "    $linea" }
+        Write-Host '  Lo que dijo Windows del servicio desde el corte (UTC):'
+        $desde = $script:corteUtc.ToLocalTime()
+        $eventos = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Service Control Manager'; StartTime = $desde } -ErrorAction SilentlyContinue |
+                Where-Object { $_.Message -match 'Papeleria' }) +
+            @(Get-WinEvent -FilterHashtable @{ LogName = 'Application'; StartTime = $desde } -ErrorAction SilentlyContinue |
+                Where-Object { $_.ProviderName -like 'PapeleriaPos*' -or $_.Message -match 'PapeleriaPos' })
+        foreach ($evento in @($eventos | Sort-Object TimeCreated)) {
+            $mensaje = [string]$evento.Message -replace '\s+', ' '
+            if ($mensaje.Length -gt 400) { $mensaje = $mensaje.Substring(0, 400) + '...' }
+            Write-Host ('    [{0:HH:mm:ss.fff}] {1} {2}: {3}' -f $evento.TimeCreated.ToUniversalTime(), $evento.ProviderName, $evento.Id, $mensaje)
+        }
+    } catch {
+        Write-Host "  (no se pudo juntar todo: $($_.Exception.Message))"
+    } finally {
+        $ErrorActionPreference = $antes
+    }
+}
+
 # Lo que promete el registro: volver a correr actualizar.ps1 (el mismo paquete) regresa la versión de antes con la base de antes de actualizar.
 # Lo que estaba se aparta con lo de la migración, y el respaldo de antes de migrar se queda a la vista. Al final se limpia, para el paso que sigue.
 function Volver-A-Correrlo-Regresa([string]$corte, [string]$porQueLaBase, [bool]$laQueHabiaSeLee = $true) {
+    $corrioUtc = [DateTime]::UtcNow
     $r = Correr (Join-Path $Paquetes 'v2\actualizar.ps1')
+    $terminoUtc = [DateTime]::UtcNow
     Que ($r.Codigo -eq 1) 'al correrlo otra vez termino con 1: la version nueva no quedo'
     Que ($r.Texto -match 'se habia cortado a la mitad' -and $r.Texto -match 'Se regreso a la version 1\.0\.1') 'retomo la cortada y regreso a la 1.0.1'
     Que ($r.Texto -match [regex]::Escape($porQueLaBase)) "con la base, porque $porQueLaBase"
@@ -113,6 +171,7 @@ function Volver-A-Correrlo-Regresa([string]$corte, [string]$porQueLaBase, [bool]
     Que ((Version-De $ExeServicio) -eq '1.0.1' -and (Get-Service -Name PapeleriaPos).StartType -eq 'Automatic') 'el programa del servicio es otra vez el 1.0.1, automatico'
     Que ((Marca revisar) -and -not (Marca revisar 'de la version nueva')) 'con la base de antes de actualizar'
     Que (-not (Test-Path -LiteralPath $NotaDeActualizacion)) 'sin la nota'
+    if (@($DeLaMigracion | Where-Object { Test-Path -LiteralPath (Join-Path $Datos $_) }).Count -gt 0) { Contar-Lo-Que-Quedo $corte $corrioUtc $terminoUtc }
     foreach ($uno in $DeLaMigracion) {
         Que (-not (Test-Path -LiteralPath (Join-Path $Datos $uno))) "sin $uno junto a la base"
     }
