@@ -108,6 +108,8 @@ $notaDeConfigurada = Join-Path $datos 'mudanza-configurada.txt'
 # Mientras «Sacar» tiene el servicio deshabilitado y todavia no hay marca: si se queda (se fue la luz), dice por que quedo deshabilitado.
 # Tambien la quitan restaurar.ps1 y actualizar.ps1 cuando son ellos los que lo deshabilitan.
 $notaDeSacando = Join-Path $datos 'mudanza-sacando.txt'
+# La de actualizar.ps1 mientras cambia el programa: si quedo, esa vez se corto, y actualizar.ps1 la termina o regresa con su respaldo.
+$notaDeActualizacion = Join-Path $datos 'actualizando.txt'
 # Como nombra «mudanza-sacar» la base de un paquete (pos-AAAA-MM-DD-mudanza-HHmm.db): solo un nombre asi se usa para armar una ruta o
 # una linea de ordenes (lo demas de un paquete viene de una USB).
 $nombreDeBaseMudada = '^pos-\d{4}-\d{2}-\d{2}[A-Za-z0-9-]*\.db$'
@@ -1499,16 +1501,59 @@ function Instalar {
     }
 
     # El programa: si ya estaba (con los scripts o con el instalador), actualizar.ps1, que respalda la base y los programas y regresa
-    # solo si la version nueva no arranca. Con la misma version no hace nada.
+    # solo si la version nueva no arranca. Con la misma version no hace nada, salvo retomar una actualizacion que se corto a la mitad (su
+    # nota; auditoria 2, A12-03): con el servicio nuevo ya puesto la termina («terminada»; con un paquete mas nuevo, despues actualiza); si
+    # no quedo, o quedo a medias de otra forma, primero regresa a lo de antes con su respaldo y despues actualiza («regresada»), o, si no
+    # quedo y pudo vender con la base que hay, sigue hacia adelante con un paquete mas nuevo, sin regresar («adelante»); sin haber
+    # cambiado nada, la empieza otra vez («retomada»). Eso se dice aparte («actualizacion-cortada»), no como «ya tenia esta version». Y si
+    # al regresar aparto la base que habia, donde quedo.
     if ($habiaServicio -or $habiaCaja) {
+        $cortada = Leer-Si-Esta $notaDeActualizacion
         $corrida = Correr (Join-Path $Paquete 'actualizar.ps1')
+        # Al regresar, actualizar.ps1 nunca escribe encima de la base que habia: la aparta, una vez por actualizacion, y lo dice cada vez que
+        # corre. Donde, para «Como quedo» (tambien si no quedo): la primera que dijo y, si al retomar una cortada y despues actualizar
+        # aparto otra, tambien esa.
+        $apartadas = @()
+        foreach ($linea in $corrida.Lineas) {
+            if ($linea -match 'La base que habia se aparto en (.+?) \(no se borra' -and $apartadas -notcontains $Matches[1]) { $apartadas += $Matches[1] }
+        }
+        if ($apartadas.Count -gt 0) {
+            Quitar-Resultado 'base-apartada'
+            Resultado 'base-apartada' ($apartadas -join '; ')
+            Escribir "La base que habia se aparto en $($apartadas -join '; ') (no se borra)."
+        }
         if ($corrida.Codigo -eq 2) {
             Resultado 'programa' 'no-regreso'
-            Fallo "No se actualizo y no pudo regresar solo: $(Lo-Que-Dijo $corrida)" 2
+            Fallo "No se actualizo, y lo que quedo no se pudo arreglar solo sin arriesgar la base: $(Lo-Que-Dijo $corrida)" 2
         }
         if ($corrida.Codigo -ne 0) {
             Resultado 'programa' 'fallo'
             Fallo "No se actualizo: $(Lo-Que-Dijo $corrida)"
+        }
+        # Lo dice actualizar.ps1 al retomarla (con 0, quedo).
+        $retomada = ''
+        if (@($corrida.Lineas | Where-Object { $_ -match 'Se termino la actualizacion que se habia cortado' }).Count -gt 0) {
+            $retomada = 'terminada'
+            Escribir 'Se termino una actualizacion que se habia cortado a la mitad: el servicio se volvio a habilitar y contesta.'
+        } elseif (@($corrida.Lineas | Where-Object { $_ -match 'Se regreso la actualizacion que se habia cortado' }).Count -gt 0) {
+            $retomada = 'regresada'
+            Escribir 'Una actualizacion que se habia cortado a la mitad se regreso primero a lo de antes con su respaldo, y despues se actualizo.'
+        } elseif (@($corrida.Lineas | Where-Object { $_ -match 'se sigue hacia adelante, con un respaldo nuevo' }).Count -gt 0) {
+            # La version nueva de esa vez no quedo y pudo vender con la base que hay: no se regreso, se siguio con este paquete (mayor).
+            $retomada = 'adelante'
+            Escribir 'Una actualizacion que se habia cortado a la mitad no quedo, y como pudo vender con la base que hay no se regreso: se siguio con esta.'
+        } elseif (@($corrida.Lineas | Where-Object { $_ -match 'se corto antes de cambiar los programas' }).Count -gt 0) {
+            $retomada = 'retomada'
+            Escribir 'Una actualizacion anterior se corto antes de cambiar los programas: se empezo otra vez.'
+        }
+        if ($retomada) {
+            Resultado 'actualizacion-cortada' $retomada
+            # La de antes de esa vez, no la que ya estaba puesta (pudo ser ya la nueva): lo que cambio en esta PC es de esa a esta.
+            if (([string]$cortada['anterior']).Trim()) {
+                $versionAntes = ([string]$cortada['anterior']).Trim()
+                Quitar-Resultado 'version-antes'
+                Resultado 'version-antes' $versionAntes
+            }
         }
     }
     if ($conServicio -and -not $habiaServicio) {
@@ -1684,7 +1729,8 @@ function Revisar {
         $comoReinicio = Reiniciar-Servicio
     }
     # Detenido, por ejemplo tras varios arranques fallidos: «Como quedo» manda a correr esto otra vez. Deshabilitado no se toca: asi lo deja
-    # actualizar.ps1 cuando no pudo regresar solo, para que nada toque la base hasta regresarla a mano.
+    # a proposito un script que no pudo terminar (actualizar.ps1 cuando no pudo regresar solo, restaurar.ps1 con la base a medio mover),
+    # para que nada toque la base hasta regresarla a mano. Una actualizacion que solo se corto ya la termino el paso instalar.
     $servicioAhora = Get-Service -Name $nombre -ErrorAction SilentlyContinue
     $deshabilitado = $servicioAhora -and $servicioAhora.StartType -eq 'Disabled'
     if ($servicioAhora -and $servicioAhora.Status -eq 'Stopped' -and -not $deshabilitado) {
@@ -1704,9 +1750,11 @@ function Revisar {
             # sigue no es actualizar ni repetirlo aqui, sino regresar (primero aqui y despues en la otra PC, como dice la guia).
             $mensajeDelServicio = '«Papeleria POS» esta deshabilitado en Servicios: al traer la base de la otra PC, la de esta PC quedo a medio mover. No abras la caja de esta PC ni arranques el servicio: se regresa como dice el instructivo («Si algo falla en la mudanza»), primero se desinstala aqui y despues se cancela la mudanza en la otra PC, nunca al reves.'
         } elseif ($deshabilitado) {
-            $mensajeDelServicio = '«Papeleria POS» esta deshabilitado en Servicios: una actualizacion no pudo regresar sola. No vendas en esta caja y sigue el instructivo, «Actualizar la caja 2 del piloto».'
+            $mensajeDelServicio = '«Papeleria POS» esta deshabilitado en Servicios y nada lo arranca: no vendas en esta caja. Lo deja asi a proposito un script que no pudo terminar (actualizar.ps1 o restaurar.ps1; su registro dice que hacer). Sigue el instructivo, «Actualizar la caja 2 del piloto».'
         }
         Resultado 'servicio-mensaje' $mensajeDelServicio
+        # Para la ultima pagina del asistente: «NO VENDAS EN ESTA CAJA» en grande, no «quedo instalada» (A12-03).
+        if ($deshabilitado -and $r['mudanza'] -ne 'traer') { Resultado 'servicio-deshabilitado' 'si' }
         Resultado 'eleventa' $(if ($r['eleventa'] -eq 'si') { 'no-contesta' } else { 'no-aplica' })
         Resultado 'controlprint' $(if ($r['controlprint'] -eq 'si') { 'no-contesta' } else { 'no-aplica' })
         Escribir $(if ($preparando) { 'El servicio sigue preparando la base: no se reinicio.' } else { 'El servicio no contesto en 2 minutos.' })

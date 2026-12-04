@@ -2633,12 +2633,14 @@ begin
   Result := Result + #13#10;
 end;
 
-{ Por qué no se vende en esta caja cuando actualizar.ps1 no pudo regresar solo (sale con 12). }
+{ Por qué no se vende en esta caja cuando actualizar.ps1 terminó con 2 (sale con 12): no pudo regresar solo, o lo que quedó no se podía
+  arreglar solo sin arriesgar la base (una nota que no se lee o no se entiende, una versión nueva que pudo vender y no arranca). Qué pasó
+  exactamente lo dice el motivo (PorQueNoSeInstalo). }
 function PorQueNoVender: String;
 begin
   if ConServicio then
-    Result := 'El servicio quedó detenido y no se pudo regresar a la versión de antes. Avisa a quien instala. Lo de antes está completo en '
-      + 'su respaldo (C:\ProgramData\PapeleriaPos\actualizaciones).'
+    Result := 'El servicio no quedó funcionando y no se pudo arreglar solo sin arriesgar la base. Avisa a quien instala, y no pongas a mano '
+      + 'un respaldo: el de antes de actualizar (C:\ProgramData\PapeleriaPos\actualizaciones) puede no tener lo último que se vendió.'
   else
     Result := 'La caja quedó a medias y no se pudo regresar a la versión de antes. Avisa a quien instala. Lo de antes está completo en su '
       + 'respaldo (C:\ProgramData\PapeleriaPos\actualizaciones).';
@@ -2648,6 +2650,35 @@ end;
 function NoVender: String;
 begin
   Result := 'NO VENDAS EN ESTA CAJA. ' + PorQueNoVender;
+end;
+
+{ El programa quedó, pero el servicio sigue deshabilitado a propósito (instalar-pc.ps1, paso revisar): tampoco se vende. }
+function ServicioDeshabilitado: Boolean;
+begin
+  Result := ProgramaBien and (Valor(Paso2, 'servicio-deshabilitado') = 'si');
+end;
+
+{ Qué hizo actualizar.ps1 con una actualización que se había cortado a la mitad (A12-03): «terminada» (con los programas nuevos ya puestos,
+  la terminó y contesta), «regresada» (primero regresó a lo de antes con su respaldo y después actualizó), «adelante» (no quedó y pudo
+  vender con la base que hay: no regresó y siguió con un paquete más nuevo) o «retomada» (no se había cambiado nada y se empezó otra
+  vez). Vacío si no había ninguna. }
+function CortadaRetomada: String;
+begin
+  if ProgramaBien then
+    Result := Valor(Paso1, 'actualizacion-cortada')
+  else
+    Result := '';
+end;
+
+function TerminoLaCortada: Boolean;
+begin
+  Result := CortadaRetomada = 'terminada';
+end;
+
+{ Al regresar a lo de antes, actualizar.ps1 nunca escribe encima de la base que había: la aparta y dice dónde (también si no quedó). }
+function BaseApartada: String;
+begin
+  Result := Valor(Paso1, 'base-apartada');
 end;
 
 { Por qué no quedó el programa: lo que dijo instalar-pc.ps1, o que no dijo nada. }
@@ -3100,7 +3131,13 @@ begin
   else
     Agregar(Lineas, 'motivo', PorQueNoSeInstalo);
   if CodigoPaso1 = 2 then
-    Agregar(Lineas, 'aviso', NoVender);
+    Agregar(Lineas, 'aviso', NoVender)
+  else if ServicioDeshabilitado then
+    Agregar(Lineas, 'aviso', 'NO VENDAS EN ESTA CAJA. ' + Valor(Paso2, 'servicio-mensaje'));
+  if CortadaRetomada <> '' then
+    Agregar(Lineas, 'actualizacion-cortada', CortadaRetomada);
+  if BaseApartada <> '' then
+    Agregar(Lineas, 'base-apartada', BaseApartada);
   if ProgramaBien then
   begin
     if RevisionBien then
@@ -3119,6 +3156,21 @@ begin
   if Texto <> '' then
     Texto := Texto + #13#10;
   Texto := Texto + 'Esta PC: ' + NombreDelRol(RolElegido) + '.' + #13#10;
+  if CortadaRetomada = 'terminada' then
+    Texto := Texto + 'LA ACTUALIZACIÓN ANTERIOR SE HABÍA CORTADO A LA MITAD (se fue la luz o se cerró): se terminó ahora y el servicio contesta.'
+      + #13#10
+  else if CortadaRetomada = 'regresada' then
+    Texto := Texto + 'LA ACTUALIZACIÓN ANTERIOR SE HABÍA CORTADO A LA MITAD (se fue la luz o se cerró): primero se regresó a la versión de antes '
+      + 'con su respaldo (los programas, y la base solo si la versión nueva la dejó a medio migrar), y después se siguió con esta.' + #13#10
+  else if CortadaRetomada = 'adelante' then
+    Texto := Texto + 'LA ACTUALIZACIÓN ANTERIOR SE HABÍA CORTADO A LA MITAD (se fue la luz o se cerró) y esa versión no quedó. Como pudo vender '
+      + 'con la base que hay, no se regresó: se siguió con esta, que la respaldó como siempre.' + #13#10
+  else if CortadaRetomada = 'retomada' then
+    Texto := Texto + 'Una actualización anterior se cortó antes de cambiar los programas: se empezó otra vez.' + #13#10;
+  { Solo se aparta una base con la que nadie vendió: la de una versión nueva que no llegó a contestar, o que no terminó de migrar. }
+  if BaseApartada <> '' then
+    Texto := Texto + 'La base de la versión nueva, que no quedó, se apartó (no se borró) en ' + BaseApartada + '; se guarda 30 días.'
+      + #13#10;
   if CodigoPaso1 = 2 then
     Texto := Texto + NoVender + #13#10 + 'Qué pasó: ' + PorQueNoSeInstalo + #13#10
   else if not ProgramaBien then
@@ -3598,7 +3650,8 @@ begin
   if CodigoPaso1 = 2 then
   begin
     WizardForm.FinishedHeadingLabel.Caption := 'NO VENDAS EN ESTA CAJA';
-    Texto := PorQueNoVender + #13#10#13#10 + 'El detalle quedó en C:\ProgramData\PapeleriaPos\instalador.';
+    Texto := PorQueNoVender + #13#10#13#10 + 'Qué pasó: ' + PorQueNoSeInstalo + #13#10#13#10
+      + 'El detalle quedó en C:\ProgramData\PapeleriaPos\instalador.';
   end
   else if not ProgramaBien then
   begin
@@ -3609,6 +3662,15 @@ begin
     else
       Texto := PorQueNoSeInstalo + #13#10#13#10 + 'Ojo: lo de la mudanza sí cambió (lo dice «Cómo quedó», la página de antes). El detalle quedó en '
         + 'C:\ProgramData\PapeleriaPos\instalador.';
+  end
+  else if ServicioDeshabilitado then
+  begin
+    { El programa quedó, pero el servicio sigue deshabilitado a propósito (lo dejó así un script que no pudo terminar): no es «quedó
+      instalada» con un aviso abajo (auditoría 2, A12-03). }
+    WizardForm.FinishedHeadingLabel.Caption := 'NO VENDAS EN ESTA CAJA';
+    Texto := Valor(Paso2, 'servicio-mensaje') + #13#10#13#10 + 'El detalle quedó en C:\ProgramData\PapeleriaPos\instalador.';
+    if WizardForm.RunList.Items.Count > 0 then
+      WizardForm.RunList.Checked[0] := False;
   end
   else
   begin
@@ -3642,11 +3704,21 @@ begin
         Texto := Texto + #13#10#13#10 + 'Es la única caja: los celulares sí se conectan a ella; otra caja no (para eso, el instalador otra vez y '
           + '«Caja principal»).';
     end;
+    { Una actualización que se había cortado y ahora se terminó: se dice en grande, antes de lo de siempre (auditoría 2, A12-03). }
+    if TerminoLaCortada and (MudanzaQuedo = '') and (MudanzaElegida = '') and (Valor(Paso2, 'servicio') = 'contesta') then
+    begin
+      WizardForm.FinishedHeadingLabel.Caption := 'Se terminó la actualización que se había cortado';
+      Texto := 'La vez anterior se cortó a la mitad (se fue la luz o se cerró). Se terminó ahora y ya contesta con la versión '
+        + Valor(Paso1, 'version') + '.' + #13#10#13#10 + Texto;
+    end;
     { «Abrir la caja para terminar» no viene marcada si con esa mudanza no conviene abrirla todavía, o si esta PC ya tiene la base de una
       mudanza y su caja todavía no tiene alta (se puede marcar a mano). }
     if MudanzaSinAbrirLaCaja and (WizardForm.RunList.Items.Count > 0) then
       WizardForm.RunList.Checked[0] := False;
   end;
+  { Al regresar se apartó la base que había (actualizar.ps1 no la sobrescribe): también aquí, quedara o no. }
+  if BaseApartada <> '' then
+    Texto := Texto + #13#10#13#10 + 'La base de la versión nueva, que no quedó, se apartó (no se borró) en ' + BaseApartada + '.';
   WizardForm.FinishedLabel.Caption := Texto;
   WizardForm.FinishedLabel.AutoSize := False;
   { Alto para los textos más largos de la mudanza (once o doce renglones); la casilla de abrir la caja va debajo. Sin esa casilla (no se

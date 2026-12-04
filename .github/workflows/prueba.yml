@@ -117,9 +117,11 @@ jobs:
           & $iscc "/DVersion=1.0.${{ github.run_number }}" instalacion/papeleria-pos.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      # En un PR, con otro nombre: lo bajan las pruebas de abajo, y así no empieza como el de la tienda («PapeleriaPos-Instalador-», el
+      # que busca la caja de la tienda al actualizarse; auditoría 2, A12-01).
       - uses: actions/upload-artifact@v4
         with:
-          name: PapeleriaPos-Instalador-1.0.${{ github.run_number }}
+          name: ${{ github.event_name == 'pull_request' && 'PR-' || '' }}PapeleriaPos-Instalador-1.0.${{ github.run_number }}
           path: publicar/PapeleriaPos-Instalador-1.0.${{ github.run_number }}.exe
           retention-days: 30
 
@@ -204,7 +206,7 @@ jobs:
 
       - uses: actions/download-artifact@v4
         with:
-          name: PapeleriaPos-Instalador-1.0.${{ github.run_number }}
+          name: ${{ github.event_name == 'pull_request' && 'PR-' || '' }}PapeleriaPos-Instalador-1.0.${{ github.run_number }}
           path: instalador
 
       - name: Sin cambiar nada - otra copia corriendo, y una respuesta que no se puede usar
@@ -412,6 +414,52 @@ jobs:
           Que ((Leer-Json $ServicioJson).Eleventa.Escribir -eq $true) 'y Escribir sigue como lo dejo el dueño'
           Que (Regla 'Papeleria POS - buscar en la red') 'con su firewall de siempre'
 
+      # Auditoría 2, A12-03, con el instalador: de la 1.0.0 (el paquete del paso de antes) a la de esta corrida, el instalador se corta como
+      # en un apagón (él y lo que corre) en cuanto actualizar.ps1 deja en su nota que va a arrancar el servicio nuevo. Lo que el apagón le
+      # hace al servicio se hace aquí (Como-Tras-Un-Apagon): deshabilitado y sin correr. El instalador otra vez termina esa actualización
+      # y lo dice («actualizacion-cortada»), con la versión de antes de esa vez.
+      - name: Una actualizacion cortada a la mitad - el instalador otra vez la termina y lo dice
+        timeout-minutes: 15
+        run: |
+          . .github\instalacion\ayudas.ps1
+          . .github\instalacion\instalador.ps1
+          $r = Correr (Join-Path $Paquetes 'v100\actualizar.ps1') @('-Forzar')
+          Que ($r.Codigo -eq 0 -and $null -ne (Esperar-Version '1.0.0' 60)) 'de vuelta en la 1.0.0'
+          New-Item -ItemType Directory -Force -Path $RegistrosDelInstalador | Out-Null
+          $argumentos = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', (Argumento "/LOG=$(Join-Path $RegistrosDelInstalador 'cortado.log')"))
+          $proceso = Start-Process -FilePath $Instalador -ArgumentList $argumentos -PassThru
+          $null = $proceso.Handle
+          $vio = $false
+          $limite = (Get-Date).AddMinutes(10)
+          while (-not $proceso.HasExited -and (Get-Date) -lt $limite) {
+            $nota = Get-Content -LiteralPath $NotaDeActualizacion -Raw -ErrorAction SilentlyContinue
+            if ($nota -match '(?m)^arranco=\S') {
+              # Primero actualizar.ps1, para que no siga; luego instalar-pc.ps1 y el instalador (y su copia en la carpeta temporal).
+              foreach ($cual in @('actualizar.ps1', 'instalar-pc.ps1')) {
+                Get-CimInstance -ClassName Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.CommandLine -like "*$cual*" } |
+                  ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+              }
+              Get-Process | Where-Object { $_.Path -and ($_.Path -like '*\is-*.tmp\*' -or $_.Id -eq $proceso.Id) } | Stop-Process -Force -ErrorAction SilentlyContinue
+              $vio = $true
+              break
+            }
+            Start-Sleep -Milliseconds 200
+          }
+          Que $vio 'se corto al ir a arrancar el servicio nuevo'
+          Que (Como-Tras-Un-Apagon) 'el servicio quedo como tras el apagon: deshabilitado y sin correr'
+          Que ((Version-De $ExeCaja) -eq $VersionDelInstalador) "la caja ya era la $VersionDelInstalador"
+          Que ($null -eq (Estado)) 'y el servicio, deshabilitado, no contesta'
+
+          $r = Instalar 'despues-del-corte'
+          Que ($r.Codigo -in @(0, 10)) "el instalador otra vez termino (con $($r.Codigo))"
+          $resultado = Resultado-Del-Instalador
+          Que ($resultado['actualizacion-cortada'] -eq 'terminada') 'dice que termino la actualizacion que se habia cortado'
+          Que ($resultado['programa'] -eq 'actualizado' -and $resultado['version-antes'] -eq '1.0.0') "de la 1.0.0 a la $($resultado['version'])"
+          Que ($resultado['servicio'] -eq 'contesta' -and $null -ne (Esperar-Version $VersionDelInstalador 60)) "el servicio contesta con la $VersionDelInstalador"
+          Que ((Get-Service -Name PapeleriaPos).StartType -eq 'Automatic') 'y quedo automatico'
+          Que (-not (Test-Path -LiteralPath $NotaDeActualizacion)) 'sin la nota'
+          Que (Marca revisar) 'la marca sigue en la base'
+
       - name: Desinstalar y borrar tambien los datos - lo de eleventa se queda y una junction no se sigue
         run: |
           . .github\instalacion\ayudas.ps1
@@ -524,7 +572,7 @@ jobs:
 
       - uses: actions/download-artifact@v4
         with:
-          name: PapeleriaPos-Instalador-1.0.${{ github.run_number }}
+          name: ${{ github.event_name == 'pull_request' && 'PR-' || '' }}PapeleriaPos-Instalador-1.0.${{ github.run_number }}
           path: instalador
 
       # El paquete para actualizar de esta misma corrida: su servicio, suelto en otro puerto, hace de principal mientras esta PC es la caja 2.
