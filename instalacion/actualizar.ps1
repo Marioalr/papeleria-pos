@@ -1114,8 +1114,12 @@ function Detener-O-Seguir([string]$porque, [string]$porQueNo) {
     try { $deEsaVez = [version]$script:nueva } catch { }
     $mayor = $false
     if ($delPaquete -and $deEsaVez) {
-        $mayor = (New-Object System.Version -ArgumentList $delPaquete.Numero.Major, $delPaquete.Numero.Minor, $delPaquete.Numero.Build) -gt
-            (New-Object System.Version -ArgumentList $deEsaVez.Major, $deEsaVez.Minor, [Math]::Max($deEsaVez.Build, 0))
+        # Las dos con tres partes: 1.0.4.0 contra 1.0.3 compararía la cuarta (0 contra -1) aunque fueran la misma.
+        $numero = $delPaquete.Numero
+        $delPaqueteCorta = New-Object System.Version -ArgumentList $numero.Major, $numero.Minor, $numero.Build
+        $parteDeEsaVez = [Math]::Max($deEsaVez.Build, 0)
+        $deEsaVezCorta = New-Object System.Version -ArgumentList $deEsaVez.Major, $deEsaVez.Minor, $parteDeEsaVez
+        $mayor = $delPaqueteCorta -gt $deEsaVezCorta
     }
     if (-not $mayor -or $script:estadoBase -in $estadosAMedias) { Detenerse-Sin-Regresar $porque $porQueNo }
     Escribir "No se le pone la base de antes: $porQueNo." 'Yellow'
