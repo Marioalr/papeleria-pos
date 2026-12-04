@@ -70,8 +70,8 @@ Cinco hallazgos de la auditoría 2, con las decisiones D1 y D2 del dueño (2026-
   vez en cada aparato: firma el certificado del central y su llave se borra en ese momento.
 - **La primera conexión TLS de cada programa** tarda segundos en Windows (7.7 s en el CI; luego 0.07 a 0.5 s). Cada
   programa la hace al abrir, con plazo amplio, antes de que alguien la necesite. Después, los plazos de hoy.
-- **R4:** de la ola 3, **3E** (la app y `Transporte.cs`) espera a 2G. **3G** comparte `ApiCajas.cs` (2G cambia el alta y 3G
-  `/api/estado`): espera solo ese cambio, o ese entra antes y 2G se rebasa. Los demás arrancan.
+- **R4:** de la ola 3, **3E** (la app y `Transporte.cs`) espera a 2G. **3G** arranca; solo su cambio de `ApiCajas.cs`
+  (`/api/estado`, A6-19) espera a que 2G se fusione. Los demás arrancan.
 
 ## Lo que encontré en el código y cambia el diseño
 
@@ -659,11 +659,11 @@ cambian.
 | 3D (impresiones) | No: la tabla de excepciones vive en el servicio, no en `src/Impresiones/**`. La bitácora de «quitar servicio» la pone 3D | Arranca |
 | **3E (celular, lo demás)** | **Sí:** la app y `Transporte.cs` | **Espera a 2G** |
 | 3F (permisos y bitácora) | No: las autorizaciones se revisan en `ServicioControl.cs`, no en `Bitacora.cs` | Arranca |
-| **3G (privacidad, estabilidad)** | **Sí: `ApiCajas.cs`.** 2G cambia el alta y 3G, `/api/estado` (A6-19). Es chico, pero es el mismo archivo. También el simulador, si «las herramientas» de 3G lo incluye. `JuntarDatosDelPiloto.cs`, no: 2G solo agrega casos a su prueba | **Espera solo su cambio de `/api/estado`** (recomendado), o ese entra antes y 2G se rebasa sobre él. El resto de 3G arranca. Lo decide la sesión de venta con el itinerario |
+| **3G (privacidad, estabilidad)** | **Sí: `ApiCajas.cs`.** 2G cambia el alta y 3G, `/api/estado` (A6-19). Es chico, pero es el mismo archivo. También el simulador, si «las herramientas» de 3G lo incluye. `JuntarDatosDelPiloto.cs`, no: 2G solo agrega casos a su prueba | **Arranca.** Solo su cambio de `/api/estado` espera a que 2G se fusione; 2G no se rebasa sobre 3G (itinerario, nota de R4 de la ola 3) |
 
-`Turno.cs`, `Pin.cs`, `RegistroTiendaNueva.cs`, `ApiFotos.cs` y `ApiCobroDelCelular.cs` no están en la lista de archivos de
-ningún grupo de la ola 3 en la revisión 3 del itinerario (lo del celular es de 3E, que ya espera). La sesión de venta lo
-confirma contra la revisión vigente.
+`Turno.cs`, `Pin.cs`, `RegistroTiendaNueva.cs`, `ApiFotos.cs` y `ApiCobroDelCelular.cs` no son de ningún grupo de la ola 3
+(comprobado contra la revisión 4 del itinerario y el informe). `ApiCobroDelCelular.cs` fue de 1A, ya fusionado; lo del
+celular de 3E (A5-04) vive en `ApiConteosDelCelular.cs` y `ApiTicketsDelCelular.cs`.
 
 En la ola 2, 2G entra rebasado sobre `ApiControl.cs` (2D), `ServicioControl.cs`, `ApiCaja.cs`, `ClienteCaja.cs` y
 `Contingencia.cs` (2B), `CopiaDeLaCaja.cs` (2A), y `Program.cs` e `instalar-servicio.ps1` (2F), como dice el itinerario; y
