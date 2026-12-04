@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text;
+using Microsoft.EntityFrameworkCore;
 using PapeleriaPos.Herramientas.Simulador;
 using PapeleriaPos.Interfaz;
 using PapeleriaPos.Nucleo.Contratos;
@@ -25,6 +26,7 @@ public sealed class SimuladorCajasTests(ServicioDePrueba servicio) : IClassFixtu
             Cajas = 2, Tickets = 10, Minutos = 0, Semilla = 7, Caida = new CaidaDeRed(0.4, Tickets: 3), Espera = TimeSpan.FromSeconds(60),
         };
         var carpeta = Path.Combine(Path.GetTempPath(), $"simulador-prueba-{Guid.NewGuid():N}");
+        await VentasDeLaPapeleriaFicticiaRecientesAsync();
         try
         {
             // El servicio de la prueba, con su base ficticia, es como el que arranca el simulador con --iniciar-servicio.
@@ -48,7 +50,17 @@ public sealed class SimuladorCajasTests(ServicioDePrueba servicio) : IClassFixtu
             Assert.Contains(caja2.Devoluciones, d => !d.EsCancelacion);
             Assert.Contains(resultado.Sucesos, s => s.Que.Contains("cambió el precio", StringComparison.Ordinal));
             Assert.True(resultado.Sucesos.Any(s => s.Que.Contains("dio de alta", StringComparison.Ordinal)) || caja1.ArticulosComunes > 0, informe);
-            Assert.All(resultado.Cajas, c => Assert.True(c.Movimientos.Count >= 3));
+            // Las entradas y salidas: cada caja hizo las de su guion (al menos una entrada y una salida; la de la tarde no le toca a una
+            // caja a la que ningún cliente llega tan tarde). Además puede haber retiros, si el efectivo pasó del tope.
+            for (var i = 0; i < resultado.Cajas.Count; i++)
+            {
+                var caja = resultado.Cajas[i];
+                var delGuion = resultado.Guion!.PorCaja[i].Select(t => t.Movimiento).OfType<MovimientoDelGuion>().ToList();
+                Assert.Contains(delGuion, m => m.Tipo == TipoMovimientoCaja.Entrada);
+                Assert.Contains(delGuion, m => m.Tipo == TipoMovimientoCaja.Salida);
+                Assert.All(delGuion, m => Assert.True(caja.Movimientos.Any(x => (x.Tipo, x.MontoCentavos, x.Motivo) == (m.Tipo, m.MontoCentavos, m.Motivo)),
+                    $"La {caja.Nombre} no hizo «{m.Motivo}». {informe}"));
+            }
             Assert.All(resultado.Cajas, c => Assert.Equal(0, c.Corte?.DiferenciaCentavos));
             Assert.Contains("## Tiempos contra las metas", informe);
             Assert.Contains("**Cuadra.**", informe);
@@ -58,6 +70,22 @@ public sealed class SimuladorCajasTests(ServicioDePrueba servicio) : IClassFixtu
             // Las cajas ya se cerraron (soltaron su base): se puede borrar.
             ArchivosDePrueba.BorrarCarpeta(carpeta);
         }
+    }
+
+    /// <summary>
+    /// El día del guion sale de la copia de la caja, y en ella va lo vendido en 90 días contados desde la hora de la PC (con eso se
+    /// elige qué vende cada cliente). Las ventas de la papelería ficticia son de septiembre de 2026: desde el 2026-12-01 se van
+    /// saliendo de esos 90 días hora tras hora, y con ellas cambiaba el día simulado según la hora (el 2026-12-03, entre las 21 y las
+    /// 22 h UTC, la caja 2 pasó a un día en que ningún cliente llega tan tarde como para la salida de la tarde). Se recorren para que
+    /// la última sea de hace dos días: entran todas a cualquier fecha y el día simulado es siempre el mismo. Va antes de que el
+    /// servicio arranque: lo vendido lo cuenta una vez al día.
+    /// </summary>
+    private async Task VentasDeLaPapeleriaFicticiaRecientesAsync()
+    {
+        await using var db = servicio.Base();
+        var ultima = await db.VentasHistoricas.MaxAsync(v => v.FechaUtc);
+        var corrimiento = (DateTime.UtcNow.AddDays(-2) - ultima).Ticks;
+        await db.VentasHistoricas.ExecuteUpdateAsync(s => s.SetProperty(v => v.FechaUtc, v => v.FechaUtc.AddTicks(corrimiento)));
     }
 
     // ── El cuadre encuentra lo que no cuadra ────────────────────────────────
