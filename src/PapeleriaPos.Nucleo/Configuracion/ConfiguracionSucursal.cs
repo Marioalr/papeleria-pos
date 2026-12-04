@@ -131,6 +131,13 @@ public class ConfiguracionSucursal : IVersionado
     // ── Venta (rediseño, entrega 0) ──
 
     /// <summary>
+    /// «Modo compacto de las variantes» (dueño, 2026-12-04; docs/propuestas/variantes-compactas.md): en la búsqueda de la venta, → entra a las
+    /// fichitas del renglón de una familia y ← → eligen entre ellas, sin desplegar un renglón por variante. Apagado (como llega), como siempre.
+    /// Es de toda la tienda: la misma tecla hace lo mismo en todas las cajas.
+    /// </summary>
+    public bool VariantesCompactas { get; set; }
+
+    /// <summary>
     /// Los rápidos: botones de la venta para lo que no tiene código de barras y se vende todo el día (Alt+1 a Alt+6).
     /// Vacío: sin rápidos.
     /// </summary>

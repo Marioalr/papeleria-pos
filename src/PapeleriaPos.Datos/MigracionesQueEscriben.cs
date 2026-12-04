@@ -32,6 +32,8 @@ public static class MigracionesQueEscriben
         ["20261202170155_RecibirEnElPos"] = [],
         // #310: dos columnas de VentasLineas, con su valor por omisión.
         ["20261202190512_ServiciosConSuProducto"] = [],
+        // Variantes compactas (docs/propuestas/variantes-compactas.md): una columna de ConfiguracionesSucursal, apagada por omisión.
+        ["20261204182422_VariantesCompactas"] = [],
     };
 
     /// <summary>Las migraciones declaradas (para la prueba).</summary>

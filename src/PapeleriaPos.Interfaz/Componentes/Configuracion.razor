@@ -583,6 +583,17 @@
                     Palabras = "buscar busqueda",
                     Bloque = @<div class="vn-cfg-antes"><SinonimosBusqueda Caja="Caja" Sesion="Sesion" /></div>,
                 },
+                // Dueño, 2026-12-04 (docs/propuestas/variantes-compactas.md): de toda la tienda, para que la misma tecla haga lo mismo en todas las cajas.
+                new(VariantesCompactas, "Modo compacto de las variantes")
+                {
+                    Ayuda = "Prendido: en la búsqueda, → entra a las fichitas del renglón (colores, tamaños…) y ← → eligen entre ellas, sin desplegar "
+                        + "la lista con los nombres completos; la que no tiene existencia va marcada. Apagado, como siempre: → despliega un renglón por cada uno. "
+                        + "Las otras cajas lo toman cuando alguien entra a ellas.",
+                    Permiso = AccionControlada.ConfigurarTienda,
+                    NoListo = NoListoTienda,
+                    Palabras = "variantes familia fichas fichitas colores tamaños flechas buscar busqueda desplegar compacto",
+                    Control = ControlVariantesCompactas,
+                },
                 new("devolver", "Días para devolver con ticket")
                 {
                     Ayuda = "Una devolución pide el ticket, de hace no más de estos días. Por ahora es fijo.",
@@ -1660,6 +1671,49 @@
         await Js.EnfocarAsync($"#aj-{ImprimirLoDelCelular}-{(prendido ? "prendido" : "apagado")}");
         await GuardarImprimirLoDelCelularAsync(prendido);
     }
+
+    // ── «Modo compacto de las variantes» (dueño, 2026-12-04) ─────────────────
+
+    /// <summary>El renglón de «Modo compacto de las variantes»: ahí se dice si no se pudo guardar.</summary>
+    private const string VariantesCompactas = "variantes-compactas";
+
+    /// <summary>
+    /// Apagado o prendido, en un segmento como «Imprimir lo que cobra el celular»: con Tab se llega, Enter o Espacio eligen y las flechas
+    /// pasan al de al lado (y lo eligen); se guarda al tocarlo, como lo demás de la tienda (con «Antes»: solo cambia esto).
+    /// </summary>
+    private RenderFragment ControlVariantesCompactas =>
+        @<span class="vn-segmento" role="radiogroup" aria-label="Modo compacto de las variantes">
+            @foreach (var (prendido, nombre) in new[] { (false, "Apagado"), (true, "Prendido") })
+            {
+                var esta = prendido;
+                var elegida = _tienda?.VariantesCompactas == esta;
+                <button id="@($"aj-{VariantesCompactas}-{(esta ? "prendido" : "apagado")}")" role="radio" aria-checked="@(elegida ? "true" : "false")"
+                        class="@(elegida ? "on x" : null)" disabled="@(!Sesion.Puede(AccionControlada.ConfigurarTienda))"
+                        @onclick="() => GuardarVariantesCompactasAsync(esta)"
+                        @onkeydown="e => FlechaEnVariantesCompactasAsync(e, esta)">@nombre</button>
+            }
+        </span>;
+
+    /// <summary>← y Inicio, «Apagado»; → y Fin, «Prendido»: lo eligen y le pasan el cursor. Tab sale del grupo.</summary>
+    private async Task FlechaEnVariantesCompactasAsync(KeyboardEventArgs e, bool esta)
+    {
+        bool? destino = e.Key switch
+        {
+            "ArrowRight" or "ArrowDown" or "End" => true,
+            "ArrowLeft" or "ArrowUp" or "Home" => false,
+            _ => null,
+        };
+        if (destino is not { } prendido || prendido == esta)
+            return;
+        await Js.EnfocarAsync($"#aj-{VariantesCompactas}-{(prendido ? "prendido" : "apagado")}");
+        await GuardarVariantesCompactasAsync(prendido);
+    }
+
+    private Task GuardarVariantesCompactasAsync(bool prendido) => HacerAsync(VariantesCompactas, async () =>
+    {
+        if (_tienda is { } tienda && tienda.VariantesCompactas != prendido)
+            await GuardarTiendaAsync(c => c with { VariantesCompactas = prendido });
+    });
 
     /// <summary>Como «Al cobrar»: sobre lo que está ahora en el servicio, y gana lo último que se tocó.</summary>
     private Task GuardarImprimirLoDelCelularAsync(bool imprimir) => HacerAsync(ImprimirLoDelCelular, async () =>

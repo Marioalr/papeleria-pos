@@ -158,7 +158,7 @@ public static class LoQueSubeAlCentral
             "RecibirEnElPos",
             "SugeridoCoberturaDias",
             "SugeridoColchonDias", "Telefono", "UmbralAjusteCentavos", "UmbralCorteCentavos", "UmbralDevolucionCentavos",
-            "UmbralSalidaCentavos", "Version"],
+            "UmbralSalidaCentavos", "VariantesCompactas", "Version"],
         [typeof(ConfiguracionTicket)] = ["SucursalId", "AlCobrar", "Encabezado", "Formato", "ImprimirLoDelCelular", "LogoAlto",
             "LogoAncho", "LogoBits", "ModificadoUtc", "Pie", "Version"],
         [typeof(ConsultaDePrecio)] = ["Id", "CajaId", "FechaUtc", "SucursalId", "VarianteId"],

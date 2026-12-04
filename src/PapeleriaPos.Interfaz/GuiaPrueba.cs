@@ -93,6 +93,13 @@ public static class GuiaPrueba
             + "despliega cada uno con su precio y existencia; ← o Esc lo cierran. Enter en el renglón agrega lo que escribiste (con «pluma gel "
             + "azul», la azul) y, si no dijiste cuál, lo que elegiste antes o el más vendido: abajo dice cuál. Tab despliega por "
             + "otra cosa (por ejemplo, la marca) y la próxima vez con ese texto se despliega igual."),
+        new("variantes-compactas", "Vender",
+            "Prende Configuración › Venta y cobro › «Modo compacto de las variantes». Escribe «pluma gel» y oprime → (flecha derecha); "
+            + "muévete con ← →, escribe 3* y oprime Ctrl+Enter, muévete a otra y oprime Ctrl+Enter; luego Enter. Al terminar, apágalo otra vez.",
+            "→ ya no despliega: el cursor entra a las fichitas del mismo renglón, en la que agrega Enter, y ← → pasan de una a otra (se ven "
+            + "todas, aunque sean más de 8). A la derecha salen el precio y la existencia de la elegida, y abajo su nombre completo; la que no "
+            + "tiene existencia va con borde punteado rojo. Escribir o borrar la cantidad no mueve la elegida. Ctrl+Enter aparta con su "
+            + "cantidad y Enter agrega los apartados. ↑ ↓ y Esc salen de las fichitas. Apagado, todo como siempre."),
         new("afinar", "Vender",
             "Escribe «folder» y toca una de las fichas de «Afinar» (por ejemplo «oficio»). Después escribe con un error de dedo: «sobre manial» "
             + "y luego «cuadreno».",
