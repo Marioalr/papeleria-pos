@@ -860,7 +860,7 @@
                     Ayuda = "En la caja principal; los de más días se borran solos.",
                     Permiso = AccionControlada.ConfigurarTienda,
                     NoListo = NoListoRespaldos,
-                    Dice = () => $"{_respaldos!.Carpeta} · los de los últimos {_respaldos.Dias} días",
+                    Dice = () => $"{_respaldos!.Carpeta} · {_respaldos.Guardan ?? $"los de los últimos {_respaldos.Dias} días"}",
                     Palabras = "carpeta copia base dias",
                 },
                 new(Respaldar, "Respaldar ahora")
