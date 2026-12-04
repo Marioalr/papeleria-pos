@@ -1,9 +1,11 @@
-@* Configuración › Central (docs/propuestas/central-subida-y-cuadre.md, «La tarjeta «Central»»): enlazar la tienda con el central (su dirección y
-   el código de un solo uso que dio central-codigo), cómo va la subida, «Reintentar» si se detuvo y «Desenlazar». Con «Configuración de la
-   tienda». La llave nunca llega aquí. Se pone al día sola cada pocos segundos mientras está abierta. Solo teclado: Enter en la dirección pasa
-   al código (o enlaza si ya está), Enter en el código enlaza (dejarlo oprimido no repite); al enlazar, el foco va a «Desenlazar»;
-   «Desenlazar» pide confirmar (Esc cancela sin cerrar la Configuración: data-esc) y después el foco vuelve a la dirección. Si algo falla, el
-   foco se queda en lo que se oprimió y el error se queda hasta la siguiente acción (no lo borra ponerse al día). *@
+@* Configuración › Central (docs/propuestas/central-subida-y-cuadre.md, «La tarjeta «Central»»): enlazar la tienda con el central (su dirección,
+   el código de un solo uso que dio central-codigo y el PIN de quien enlaza, como al restaurar), cómo va la subida, «Reintentar» si se detuvo y
+   «Desenlazar». Con «Configuración de la tienda». Solo se enlaza desde la ventana de la caja principal, en la PC del servicio (lo dice el
+   servicio: SeEnlazaAqui); desde otra caja la tarjeta dice dónde. La llave nunca llega aquí. Se pone al día sola cada pocos segundos mientras
+   está abierta. Solo teclado: Enter pasa de la dirección al código y del código al PIN, y enlaza cuando ya están los tres (dejarlo oprimido no
+   repite); al enlazar, el foco va a «Desenlazar»; «Desenlazar» pide confirmar (Esc cancela sin cerrar la Configuración: data-esc) y después
+   el foco vuelve a la dirección. Si algo falla, el PIN se borra, el foco va a lo que hay que corregir (la dirección, el código o el PIN) y el
+   error se queda hasta la siguiente acción (no lo borra ponerse al día). *@
 @implements IDisposable
 @inject ClienteCaja Cliente
 @inject ModuloCaja Js
@@ -18,20 +20,33 @@ else if (!_estado.Enlazada)
     {
         <p id="central-estado" class="vn-cfg-error" role="status">@motivo</p>
     }
-    <p class="vn-cfg-nota">Esta tienda no está enlazada: no sube nada. En el central se genera un código con «central-codigo» (si esta sucursal ya
-        estuvo enlazada, con «central-codigo --reenlazar @Caja.SucursalId»); vale 30 minutos y una vez. La dirección es la IP de NetBird del
-        central, con su puerto.</p>
-    <div class="vn-cfg-campos">
-        <label class="en-linea">Dirección del central
-            <input id="central-direccion" class="vn-ctl" type="url" placeholder="http://100.64.0.10:5080" disabled="@_ocupado"
-                   @bind="_direccion" @bind:event="oninput" @onkeydown="AlTeclearDireccion" autocomplete="off" />
-        </label>
-        <label class="en-linea">Código
-            <input id="central-codigo" class="vn-ctl" placeholder="XXXX-XXXX-XXXX" disabled="@_ocupado" maxlength="20"
-                   @bind="_codigo" @bind:event="oninput" @onkeydown="AlTeclearCodigo" autocomplete="off" />
-        </label>
-    </div>
-    <div class="vn-botonera"><button id="central-enlazar" class="vn-boton chico" disabled="@_ocupado" @onclick="EnlazarAsync">@(_ocupado ? "Enlazando…" : "Enlazar")</button></div>
+    @if (!_estado.SeEnlazaAqui)
+    {
+        <p id="central-donde" class="vn-cfg-nota" tabindex="-1">Esta tienda no está enlazada: no sube nada. Se enlaza desde la caja principal, en la PC del servicio:
+            ahí, en Configuración › Central, con la dirección del central, su código y tu PIN.</p>
+    }
+    else
+    {
+        <p class="vn-cfg-nota">Esta tienda no está enlazada: no sube nada. En el central se genera un código con «central-codigo» (si esta sucursal ya
+            estuvo enlazada, con «central-codigo --reenlazar @Caja.SucursalId»); vale 30 minutos y una vez. La dirección es la IP de NetBird del
+            central, con su puerto. Al enlazar, todas las cajas lo ven en el «!».</p>
+        <div class="vn-cfg-campos">
+            <label class="en-linea">Dirección del central
+                <input id="central-direccion" class="vn-ctl" type="url" placeholder="http://100.64.0.10:5080" disabled="@_ocupado"
+                       @bind="_direccion" @bind:event="oninput" @onkeydown="AlTeclearDireccion" autocomplete="off" />
+            </label>
+            <label class="en-linea">Código
+                <input id="central-codigo" class="vn-ctl" placeholder="XXXX-XXXX-XXXX" disabled="@_ocupado" maxlength="20"
+                       @bind="_codigo" @bind:event="oninput" @onkeydown="AlTeclearCodigo" autocomplete="off" />
+            </label>
+            <label class="en-linea">Tu PIN
+                <input id="central-pin" class="vn-ctl" type="password" inputmode="numeric" maxlength="12" disabled="@_ocupado"
+                       aria-label="Tu PIN para enlazar" value="@_pin" @oninput="e => _pin = e.Value?.ToString() ?? string.Empty"
+                       @onkeydown="AlTeclearPin" autocomplete="off" />
+            </label>
+        </div>
+        <div class="vn-botonera"><button id="central-enlazar" class="vn-boton chico" disabled="@_ocupado" @onclick="EnlazarAsync">@(_ocupado ? "Enlazando…" : "Enlazar")</button></div>
+    }
 }
 else
 {
@@ -87,6 +102,8 @@ else
     private string? _errorDeAccion;
     private string _direccion = "";
     private string _codigo = "";
+    /// <summary>El PIN de quien enlaza: se borra después de cada intento, salga bien o mal.</summary>
+    private string _pin = "";
     private bool _ocupado;
     private bool _confirmando;
     private string? _enfocar;
@@ -147,14 +164,26 @@ else
             return;
         if (string.IsNullOrWhiteSpace(_codigo))
             _enfocar = "#central-codigo";
+        else if (_pin.Length == 0)
+            _enfocar = "#central-pin";
         else
             await EnlazarAsync();
     }
 
     private async Task AlTeclearCodigo(KeyboardEventArgs e)
     {
+        if (e.Key != "Enter" || e.Repeat)
+            return;
+        if (_pin.Length == 0)
+            _enfocar = "#central-pin";
+        else
+            await EnlazarAsync();
+    }
+
+    private async Task AlTeclearPin(KeyboardEventArgs e)
+    {
         // Dejar Enter oprimido no manda el código una y otra vez (el central acepta pocos enlaces por minuto).
-        if (e.Key == "Enter" && !e.Repeat)
+        if (e.Key == "Enter" && !e.Repeat && _pin.Length > 0)
             await EnlazarAsync();
     }
 
@@ -164,16 +193,23 @@ else
             return;
         _ocupado = true;
         _errorDeAccion = null;
+        var pin = _pin;
+        _pin = "";
         try
         {
-            _estado = await Cliente.EnlazarCentralAsync(Caja.Id, new SolicitudEnlaceDelCentral(Sesion.UsuarioId, _direccion, _codigo));
+            _estado = await Cliente.EnlazarCentralAsync(Caja.Id, new SolicitudEnlaceDelCentral(Sesion.UsuarioId, _direccion, _codigo, pin));
             _codigo = "";
             _enfocar = "#central-desenlazar";
         }
         catch (ErrorCaja ex)
         {
             _errorDeAccion = ex.Message;
-            _enfocar = "#central-codigo";
+            _enfocar = ex.Codigo switch
+            {
+                RechazosDelEnlace.Pin => "#central-pin",
+                RechazosDelEnlace.Direccion => "#central-direccion",
+                _ => "#central-codigo",
+            };
         }
         finally
         {
@@ -232,7 +268,8 @@ else
         {
             _estado = await Cliente.DesenlazarCentralAsync(Caja.Id, new SolicitudDelCentral(Sesion.UsuarioId));
             _confirmando = false;
-            _enfocar = "#central-direccion";
+            // Desde otra caja no hay campos para enlazar: el foco va a lo que dice dónde se enlaza.
+            _enfocar = _estado.SeEnlazaAqui ? "#central-direccion" : "#central-donde";
         }
         catch (ErrorCaja ex)
         {

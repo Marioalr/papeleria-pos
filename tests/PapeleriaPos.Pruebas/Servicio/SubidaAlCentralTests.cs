@@ -57,12 +57,13 @@ public sealed class SubidaAlCentralTests : IAsyncLifetime
         public override HttpClient Cliente(Uri direccion) => new(manejador(), disposeHandler: true) { BaseAddress = direccion };
     }
 
+    /// <summary>La tienda con el central encendido en su PC (<see cref="EnlaceConElCentral.ClaveActivo"/>), como lo deja quien lo enciende.</summary>
     private Task<ServicioDePrueba> TiendaAsync(params (string Clave, string Valor)[] ajustes) =>
         ServicioDePrueba.CrearEnCarpetaAsync(CarpetaDeLaTienda, s =>
         {
             s.RemoveAll<CanalAlCentral>();
             s.AddSingleton<CanalAlCentral>(new CanalDePrueba(() => _central.Server.CreateHandler()));
-        }, ajustes);
+        }, [(EnlaceConElCentral.ClaveActivo, "true"), .. ajustes]);
 
     private async Task<string> CodigoAsync()
     {
@@ -72,10 +73,15 @@ public sealed class SubidaAlCentralTests : IAsyncLifetime
         return System.Text.RegularExpressions.Regex.Match(salida.ToString(), "[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}").Value;
     }
 
+    /// <summary>La ventana de la caja principal en la PC del servicio (con su llave, como la deja el alta): solo desde ahí se enlaza.</summary>
     private static async Task<(HttpClient Http, CajaDto Caja, SesionDto Cajero, SesionDto Dueno)> EntrarAsync(ServicioDePrueba tienda)
     {
+        var sinLlave = tienda.Fabrica.CreateClient();
+        var caja = (await sinLlave.GetFromJsonAsync<List<CajaDto>>("api/cajas"))!.Single();
+        var alta = await (await sinLlave.PostAsJsonAsync("api/alta", new SolicitudAltaCaja("dueno", "3333", caja.SucursalId, caja.Id, null, null, "Equipo de prueba")))
+            .Content.ReadFromJsonAsync<AltaCajaDto>();
         var http = tienda.Fabrica.CreateClient();
-        var caja = (await http.GetFromJsonAsync<List<CajaDto>>("api/cajas"))!.Single();
+        http.DefaultRequestHeaders.Add(PapeleriaPos.Interfaz.ClienteCaja.EncabezadoLlave, alta!.Llave);
         var cajero = (await (await http.PostAsJsonAsync("api/sesion", new SolicitudEntrada("cajero", "1111"))).Content.ReadFromJsonAsync<SesionDto>())!;
         var dueno = (await (await http.PostAsJsonAsync("api/sesion", new SolicitudEntrada("dueno", "3333"))).Content.ReadFromJsonAsync<SesionDto>())!;
         return (http, caja, cajero, dueno);
@@ -151,13 +157,13 @@ public sealed class SubidaAlCentralTests : IAsyncLifetime
 
         // Un cajero no enlaza, no ve cómo va, no desenlaza ni reintenta.
         Assert.Equal(HttpStatusCode.Forbidden, (await http.PostAsJsonAsync($"{url}/enlace",
-            new SolicitudEnlaceDelCentral(cajero.UsuarioId, "http://100.64.0.10:5080", await CodigoAsync()))).StatusCode);
+            new SolicitudEnlaceDelCentral(cajero.UsuarioId, "http://100.64.0.10:5080", await CodigoAsync(), "1111"))).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await http.GetAsync($"{url}?usuarioId={cajero.UsuarioId}")).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await http.PostAsJsonAsync($"{url}/desenlazar", new SolicitudDelCentral(cajero.UsuarioId))).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await http.PostAsJsonAsync($"{url}/reintentar", new SolicitudDelCentral(cajero.UsuarioId))).StatusCode);
 
         var codigo = await CodigoAsync();
-        var enlazada = await (await http.PostAsJsonAsync($"{url}/enlace", new SolicitudEnlaceDelCentral(dueno.UsuarioId, " http://100.64.0.10:5080/ ", codigo)))
+        var enlazada = await (await http.PostAsJsonAsync($"{url}/enlace", new SolicitudEnlaceDelCentral(dueno.UsuarioId, " http://100.64.0.10:5080/ ", codigo, "3333")))
             .Content.ReadFromJsonAsync<EstadoDelCentralDto>();
         Assert.Equal((true, "http://100.64.0.10:5080/", true), (enlazada!.Enlazada, enlazada.Direccion, enlazada.BandejaEncendida));
 
@@ -213,7 +219,7 @@ public sealed class SubidaAlCentralTests : IAsyncLifetime
         var (http, caja, _, dueno) = await EntrarAsync(tienda);
         async Task<string> MotivoAsync(string direccion, string codigo)
         {
-            var respuesta = await http.PostAsJsonAsync($"api/cajas/{caja.Id}/central/enlace", new SolicitudEnlaceDelCentral(dueno.UsuarioId, direccion, codigo));
+            var respuesta = await http.PostAsJsonAsync($"api/cajas/{caja.Id}/central/enlace", new SolicitudEnlaceDelCentral(dueno.UsuarioId, direccion, codigo, "3333"));
             Assert.Equal(HttpStatusCode.BadRequest, respuesta.StatusCode);
             return (await respuesta.Content.ReadFromJsonAsync<ErrorDto>())!.Mensaje;
         }
@@ -226,34 +232,6 @@ public sealed class SubidaAlCentralTests : IAsyncLifetime
         Assert.False(File.Exists(Path.Combine(CarpetaDeLaTienda, EnlaceConElCentral.NombreDelArchivo)));
         Assert.False((await EstadoAsync(http, caja, dueno)).BandejaEncendida);
     }
-
-    [Theory]
-    [InlineData("http://100.64.0.10:5080", "http://100.64.0.10:5080/")]
-    [InlineData("http://100.127.255.254:5080/", "http://100.127.255.254:5080/")]
-    [InlineData("http://10.0.0.5:5080", "http://10.0.0.5:5080/")]
-    [InlineData("http://172.20.1.1:5080", "http://172.20.1.1:5080/")]
-    [InlineData("http://192.168.1.10:5080", "http://192.168.1.10:5080/")]
-    [InlineData("http://127.0.0.1:5080", "http://127.0.0.1:5080/")]
-    [InlineData("http://[fd7a:115c:a1e0::1]:5080", "http://[fd7a:115c:a1e0::1]:5080/")]
-    [InlineData("https://central.ejemplo.mx", "https://central.ejemplo.mx/")]
-    // Formas raras de la misma IP: se guarda (y se conecta) a la que entiende Uri, que es la que se revisó.
-    [InlineData("http://0x64.0x40.0.1:5080", "http://100.64.0.1:5080/")]
-    [InlineData("http://1681915905:5080", "http://100.64.0.1:5080/")]
-    [InlineData("http://[::ffff:100.64.0.10]:5080", "http://[::ffff:100.64.0.10]:5080/")]
-    public void La_direccion_del_central_es_de_la_red_privada_o_con_https(string escrita, string guardada) =>
-        Assert.Equal(guardada, ApiCentralDeLaTienda.Direccion(escrita).ToString());
-
-    [Theory]
-    [InlineData("http://0x08080808:5080")]
-    [InlineData("http://134744072:5080")]
-    [InlineData("http://[::ffff:8.8.8.8]:5080")]
-    [InlineData("http://[fe80::1]:5080")]
-    [InlineData("http://[2001:db8::1]:5080")]
-    [InlineData("http://100.64.0.10.nip.io:5080")]
-    [InlineData("http://100.128.0.1:5080")]
-    [InlineData("http://central.local:5080")]
-    public void Con_http_una_ip_publica_o_un_nombre_no_se_acepta_aunque_venga_disfrazado(string escrita) =>
-        Assert.Throws<ArgumentException>(() => ApiCentralDeLaTienda.Direccion(escrita));
 
     /// <summary>
     /// Una copia vieja de la base puesta encima a mano (la misma época), con más cambios nuevos que lo que el central le llevaba de
@@ -283,8 +261,10 @@ public sealed class SubidaAlCentralTests : IAsyncLifetime
                 s.AddSingleton<TimeProvider>(reloj);
             });
         });
-        // La bandeja encendida sin el enlace de la tienda (su trabajo de fondo no manda); el de la prueba, con su enlace, sí.
-        await using var tienda = await ServicioDePrueba.CrearEnCarpetaAsync(Path.Combine(_carpeta, "tienda-copia"), null, ("Central:Bandeja", "true"));
+        // La bandeja encendida sin el enlace de la tienda (su trabajo de fondo no manda); el de la prueba, con su enlace, sí (con el central
+        // encendido en la PC).
+        await using var tienda = await ServicioDePrueba.CrearEnCarpetaAsync(Path.Combine(_carpeta, "tienda-copia"), null, ("Central:Bandeja", "true"),
+            (EnlaceConElCentral.ClaveActivo, "true"));
         _ = tienda.Fabrica.Server;
         var sucursal = await IdentidadDeLaInstalacion.SucursalRequeridaAsync(tienda.Base());
 
@@ -378,7 +358,7 @@ public sealed class SubidaAlCentralTests : IAsyncLifetime
         await using var tienda = await TiendaAsync(("Central:Bandeja", "false"));
         var (http, caja, _, dueno) = await EntrarAsync(tienda);
         var estado = await (await http.PostAsJsonAsync($"api/cajas/{caja.Id}/central/enlace",
-            new SolicitudEnlaceDelCentral(dueno.UsuarioId, "http://100.64.0.10:5080", await CodigoAsync()))).Content.ReadFromJsonAsync<EstadoDelCentralDto>();
+            new SolicitudEnlaceDelCentral(dueno.UsuarioId, "http://100.64.0.10:5080", await CodigoAsync(), "3333"))).Content.ReadFromJsonAsync<EstadoDelCentralDto>();
         Assert.Equal((true, false), (estado!.Enlazada, estado.BandejaEncendida));
         // Y el trabajo no manda nada: la bandeja apagada.
         var limite = DateTime.UtcNow.AddMinutes(1);

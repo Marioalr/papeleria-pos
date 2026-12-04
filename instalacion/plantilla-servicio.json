@@ -48,6 +48,12 @@
   // se hace en eleventa: así, cada venta de eleventa borra de su corte lo que sumó el POS. Si esa caja trae un turno viejo abierto, se
   // cierra antes con PapeleriaPos.Herramientas.exe cerrar-turno-eleventa.
   //
+  // El servidor central (docs/propuestas/central-subida-y-cuadre.md, «Enlazar con PIN»): apagado de fábrica. Sin esto no existe la
+  // tarjeta Configuración › Central, no se puede enlazar y no se sube nada. Se pone solo en la caja principal de una sucursal que ya
+  // tiene central, cuando el dueño lo encienda; después se enlaza desde la ventana de esa caja, con el PIN de quien enlaza.
+  //
+  // "Central": { "Activo": true }
+  //
   // El registro del servicio (registros\servicio-AAAA-MM-DD.log, junto a la base) se guarda 30 días; "Registro": { "Dias": 30 }
   // lo cambia.
 }
