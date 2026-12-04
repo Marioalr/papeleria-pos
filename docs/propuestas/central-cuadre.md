@@ -97,6 +97,9 @@ de verdad no estén ([abajo](#lo-que-no-debe-estar-en-el-central)).
 - La huella de la fila es el SHA-256 de todos sus valores en ese orden. De ella se toman los primeros 16 bytes, como dos
   números de 8 bytes.
 - La suma de la tabla es cada uno de esos dos números sumado sobre todas las filas, sin acarreo (módulo 2⁶⁴).
+- Lo que el código dejó fijo (paso 6a, `src/PapeleriaPos.Nucleo/Central/ContratoDelCuadre.cs`): los números van con el byte
+  más significativo primero, y el largo de un texto o de unos bytes ocupa 4 bytes. La suma viaja como esos dos números en
+  hexadecimal, así que la de una sola fila son las primeras 32 letras de su SHA-256.
 
 Por qué una suma y no una huella encadenada: no importa el orden de las filas. La tabla se lee una vez, sin ordenar y con
 memoria fija, y la misma cuenta sirve para los tramos. No es un candado de seguridad: la tienda ya manda sobre su réplica.
@@ -581,7 +584,10 @@ Las que debe traer el código, por tema:
   lectura no espera.
 - **Lo que se ve.** La tarjeta dice cada uno de los seis renglones. `central-cuadre` no imprime importes sin
   `--con-importes`. Lo que anota el cuadre en la tienda no crea marcas en la bandeja.
-- **Carga.** La medición de este documento, repetida dentro de la suite con la base ficticia, con un tope holgado.
+- **Carga.** La medición de este documento, repetida dentro de la suite con la base ficticia, con un tope holgado. En la
+  suite va solo el año del generador (unas 92 mil filas): las ventas del simulador tardan minutos en hacerse. La base
+  completa de [lo medido](#7-lo-medido) se volvió a medir aparte con el código del paso 6a: la tienda y la réplica salieron
+  iguales en las 87 tablas, en 0.6 s cada una.
 
 ### 9. El plan de PR
 
