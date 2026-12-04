@@ -20,7 +20,10 @@ En resumen:
 - **↑ ↓ siguen cambiando de renglón**, nunca de fichita. Así cada flecha tiene un solo papel: ↑ ↓ el producto, ← → la
   variante.
 - Lo que el menú desplegado enseña de cada variante (su nombre completo, código, precio, existencia y «más vendido») se ve
-  en el mismo renglón, de la fichita elegida.
+  en el mismo renglón, pero **solo de la fichita elegida**.
+- **Lo que se deja de ver**: el menú desplegado enseña el precio y la existencia de todas a la vez; el compacto, solo de la
+  elegida. Una variante sin existencia no se nota hasta llegar a ella. Marcarla en su fichita queda como
+  [decisión 4](#por-decidir), sin agregarla mientras el dueño no lo diga.
 - **Con el modo apagado nada cambia**: la caja sigue exactamente como hoy.
 
 ---
@@ -41,6 +44,7 @@ el renglón dice «y N más →».
 | Enter | Agrega el elegido con la cantidad del cuadro; con apartados, agrega solo los apartados | `EscaneadoAsync`, `:3672` |
 | Ctrl+Enter | Aparta el elegido con la cantidad escrita, con un globito con su número; repetirlo le suma | `Apartar`, `:3964` |
 | Supr / Esc | Supr quita el último apartado; con la familia cerrada, Esc quita todos | `:4615` |
+| Av Pág / Re Pág | De cinco en cinco en la lista (con la familia desplegada, también entre sus valores) | `:4654`; `caja.js:890` |
 | Tab / Mayús+Tab | Despliegan por otra cosa (color, tamaño, marca…). Se recuerda para ese texto | `CambiarEje`, `:4110` |
 | El lector | Lo leído entra por su código, aunque la familia esté desplegada | `:3672` (`!delLector`) |
 
@@ -56,8 +60,28 @@ el renglón dice «y N más →».
    no da la vuelta. Si se oprime ← varias veces de más, no se sale de las fichitas ni se pierde lo filtrado.
 3. **↑ ↓ cambian de renglón**, como siempre. Al salir de las fichitas pasa lo mismo que con Esc: lo buscado regresa al
    cuadro y los apartados se quedan. Para entrar a las fichitas del otro renglón, otra vez →.
-4. **Esc sale de las fichitas**, y lo buscado regresa al cuadro (hoy, Esc cierra la familia). Un segundo Esc hace lo de
+4. **Av Pág y Re Pág hacen lo mismo que ↑ ↓**: salen de las fichitas y mueven cinco renglones, como hoy en la lista.
+5. **Esc sale de las fichitas**, y lo buscado regresa al cuadro (hoy, Esc cierra la familia). Un segundo Esc hace lo de
    siempre.
+
+**Al salir (con ↑ ↓, Av Pág, Re Pág, Esc o Tab) el cuadro regresa a lo que tenía al entrar**: «pluma gel», o «2*pluma gel»
+si la cantidad se escribió antes de buscar. Lo que se escribió dentro de las fichitas se pierde, el filtro y también una
+cantidad (un `3*` escrito dentro). Es lo mismo que pasa hoy al cerrar con ←. Los apartados no se pierden.
+
+**La fichita elegida solo cambia con ← →** (o con un clic). Escribir o borrar en el cuadro no la mueve:
+
+- Si lo escrito la deja a la vista, sigue siendo la elegida.
+- Si la tapa, pero quedan otras («ro» con el Negro elegido), el cursor se ve en la primera que queda (Rojo), y Enter o
+  Ctrl+Enter toman esa. La elegida se recuerda: al borrar el filtro, el cursor regresa al Negro. Si con el filtro puesto se
+  oprime ← →, la elegida pasa a ser aquella a la que se llegó.
+- Si no deja ninguna a la vista, la elegida se recuerda y regresa en cuanto vuelve a verse.
+
+Lo que importa es la cantidad. Escribir `3*` pasa un momento por «3», y borrarlo también. En una familia de colores, «3» no
+deja ninguna a la vista; con la regla, la elegida se queda y regresa con el `*` o con el cuadro vacío. Sin la regla, el
+cursor se iría a la que agrega Enter (hoy pasa en el menú desplegado: `FiltrarFamilia`, `:3906-3916`). Cambiar `3*` por
+`5*` tampoco la mueve. En una familia de tamaños sí se ve el paso: mientras no llega el `*`, «1» deja solo los que empiezan
+con 1 («1.0», «1.5», «12.0»). Si la elegida es el «3.0», el cursor se ve un momento en el «1.0» y regresa al «3.0» al
+escribir el `*`, con la cantidad puesta. Con el modo apagado esto no se toca: sigue como hoy.
 
 **Arriba y abajo cambian de renglón, no de fichita.** Las razones:
 
@@ -80,9 +104,10 @@ Igual que en el menú desplegado, con la fichita elegida en lugar del renglón e
   se borre o se cambie.
 - **Supr** quita el último apartado, y **F12** no cobra mientras haya apartados (como hoy).
 
-Ejemplo: con «pluma gel» escrito, → entra a los colores en Azul (el más vendido). Se escribe `3*` y Ctrl+Enter aparta 3
-azules. → → llega a Rojo y Ctrl+Enter aparta 3 rojos. Retroceso dos veces deja el cuadro vacío, → pasa a Verde y Ctrl+Enter
-aparta 1. Enter agrega los tres renglones al ticket.
+Ejemplo, con los colores en el orden Azul, Negro, Rojo, Verde: con «pluma gel» escrito, → entra a los colores en Azul (el
+más vendido). Se escribe `3*` y Ctrl+Enter aparta 3 azules. → → llega a Rojo y Ctrl+Enter aparta 3 rojos. Retroceso dos
+veces deja el cuadro vacío y el cursor se queda en Rojo. → pasa a Verde y Ctrl+Enter aparta 1. Enter agrega los tres
+renglones al ticket.
 
 ### «y N más» con más de 8
 
@@ -111,20 +136,23 @@ aparta 1. Enter agrega los tres renglones al ticket.
   que cambia y dejan el cursor en el primer renglón. Las fichitas pasan a ser las del eje nuevo (por ejemplo, de colores a
   marcas). Se recuerda para ese texto. Para elegir entre ellas, otra vez →.
 - **El filtro funciona como hoy, sobre las fichitas**: con lo que se escribe dentro de ellas solo quedan las que lo dicen.
-  La elegida se queda si sigue a la vista; si no, pasa a la primera que queda. La banda de abajo dice «“ro”: 2 de 12»
-  (Rojo y Rosa) o «Ninguno dice «x»: Enter lo toma como código».
+  La elegida sigue la regla de arriba: el filtro la tapa, pero no la cambia. La banda de abajo dice «“ro”: 2 de 12» (Rojo
+  y Rosa) o «Ninguno dice «x»: Enter lo toma como código».
 - Tab no se usa para moverse entre fichitas: ya tiene su papel, que es cambiar el eje.
 
 ### El lector y el mouse
 
 - **Lo que lee el lector entra por su código**, como hoy, aunque se esté en las fichitas.
 - **El mouse sigue siendo extra**, como hoy: un clic en una fichita la agrega, Ctrl+clic la aparta y la flecha del renglón
-  entra a las fichitas. Mientras se está en ellas, la flecha no se ve (su lugar es de la existencia), y se sale con Esc.
+  entra a las fichitas. Mientras se está en ellas, la flecha no se ve, porque su lugar es de la existencia. Para salir sin
+  agregar nada, la banda de abajo del renglón («Esc regresa a «pluma gel»») también se puede tocar, y hace lo mismo que Esc.
+  Un clic en otro renglón lo agrega, como hoy.
 
 ### La ayuda de abajo de la lista
 
 Con el modo prendido dice `→ fichitas · ← → elegir · Esc regresa`, en lugar de `→ desplegar · ← cerrar`. Lo demás
-sigue igual.
+sigue igual: `Enter agregar`, `Ctrl+Enter apartar otro`, `Ctrl+Espacio foto`, `Esc cerrar`, `3* antes del texto = cantidad`
+y `$20* lo que alcanza`.
 
 ## El interruptor en Configuración
 
@@ -161,30 +189,44 @@ por el modo: apagado, la venta sigue el mismo camino de hoy.
 
 - Nada por producto: el modo es igual para todas las familias.
 - Ninguna autorización ni permiso nuevo.
-- Ninguna tecla nueva: solo cambia lo que hacen → ← ↑ ↓ y Esc dentro de las fichitas. Inicio y Fin no se agregan.
+- Ninguna tecla nueva: solo cambia lo que hacen → ← ↑ ↓, Av Pág, Re Pág y Esc dentro de las fichitas. Inicio y Fin no se
+  agregan.
+- No se toca cómo el menú desplegado (el modo apagado) mueve al elegido al escribir una cantidad: ahí hoy también salta a
+  lo que agrega Enter. Si se corrige, va aparte.
 - No cambia cómo se agrupan las familias ni qué agrega Enter.
 
 ## Cómo se haría (para el PR del código)
 
 - **El ajuste**: `ConfiguracionSucursal.VariantesCompactas` (bool, apagado), con su DTO, su solicitud, la bitácora
-  (`RegistroConfiguracion`), lo que lleva la copia y lo que sube al central. Lleva **una migración** (una columna). Si otro PR
-  con migración se fusiona antes, se regenera la mía sobre la suya.
+  (`RegistroConfiguracion`), lo que lleva la copia (`LoQueLlevaLaCopia`) y lo que sube al central
+  (`LoQueSubeAlCentral.SubenColumnas`). Lleva **una migración** (una columna). Si otro PR con migración se fusiona antes, se
+  regenera la mía sobre la suya; si el #326 ya está en main, se prueba pasando por su respaldo de antes de migrar.
 - **La venta** (`PantallaVenta.razor`): la familia abierta en modo compacto no agrega renglones a `Navegables`, y la fichita
-  elegida se guarda aparte. → ← ↑ ↓ y Esc preguntan por el modo antes de hacer lo de hoy; con el modo apagado se sigue el
-  camino de hoy, sin cambios. `Seleccionado()`, el filtro, Enter, Ctrl+Enter, la foto y el clic se apoyan en la fichita elegida.
+  elegida se guarda aparte. Lo escrito no la cambia: solo decide cuál se ve (la regla de arriba). → ← ↑ ↓, Av Pág, Re Pág y Esc
+  preguntan por el modo antes de hacer lo de hoy; con el modo apagado se sigue el camino de hoy, sin cambios. `Seleccionado()`,
+  Enter, Ctrl+Enter, la foto y el clic se apoyan en la fichita que se ve.
 - **`caja.js`**: en principio sin cambios, porque ya manda ← y Esc a la venta con la familia abierta (`data-familia-abierta`)
   y → con el cursor al final. Solo se toca si la prueba con teclas reales lo pide.
 - **`caja.css`**: la fichita elegida (rellena), la columna de existencia en el renglón de familia y las fichitas en varias
   líneas.
 - **La guía de la prueba** (`GuiaPrueba.cs`, «familias»): un paso para el modo compacto.
-- **Pruebas**: el recorrido con teclas en la venta (entrar, ← → en los extremos, ↑ ↓ salen, Esc, Enter con cantidad, Ctrl+Enter
-  varias con su globito, Supr, filtro, Tab, más de 8 fichitas, el lector y F12 con apartados). Además, el interruptor en la
-  Configuración con el teclado y su bitácora, y lo de hoy con el modo apagado. Todo con productos inventados.
+- **Pruebas**:
+  - El recorrido con teclas en la venta: entrar, ← → en los extremos, ↑ ↓ y Av Pág / Re Pág salen y mueven, Esc, Enter
+    con cantidad, Ctrl+Enter con varias y su globito, Supr, el filtro, Tab, más de 8 fichitas, el lector, F12 con apartados
+    y la cantidad escrita dentro que se pierde al salir.
+  - **La cantidad a paso de persona**: cada tecla llega a la venta como la manda `caja.js` a más de 50 ms (`RAFAGA_MS`), con
+    cada texto intermedio («3», «3*», «3», «»). Va el ejemplo de arriba tal cual, el cambio de `3*` a `5*` y una familia de
+    tamaños donde «1» sí filtra. Además, el mismo recorrido con teclas de verdad en Firefox sin pantalla, fuera de la suite.
+  - El interruptor en la Configuración con el teclado y su bitácora, y lo de hoy con el modo apagado. Todo con productos
+    inventados.
 - **Choque conocido**: `PantallaVenta.razor`, `caja.js` y `caja.css` también los toca el grupo 3A de la ola 3. Este PR va
   primero y 3A rebasa sobre él.
 
 ## Por decidir
 
 1. **Alcance**: toda la tienda (recomendado) o por caja.
-2. **Arriba y abajo**: cambian de renglón (recomendado) o de línea de fichitas.
+2. **Arriba y abajo**: cambian de renglón (recomendado) o de línea de fichitas. El costo de lo recomendado: con varias
+   líneas de fichitas, ↓ sale de ellas (no baja a la línea de abajo) y se pierde lo escrito dentro (el filtro o la cantidad).
 3. **Más de 8**: al entrar se ven todas (recomendado) o una ventana de 8 que se recorre.
+4. **La que no tiene existencia**: ¿se marca en su fichita (por ejemplo, tenue o con un punto rojo), para verla sin llegar
+   a ella? No se agrega mientras el dueño no lo diga: sin marca, el compacto enseña la existencia solo de la elegida.
