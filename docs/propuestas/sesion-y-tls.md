@@ -2,7 +2,8 @@
 
 > **Propuesta, sin programar** (2026-12-04). Es el diseño del grupo 2G de la corrección de la auditoría 2
 > ([informe](../auditorias/auditoria-2-informe.md)), escrito contra `main` `221ed90a` y la app en `e2be18e` (0.5.10). Lo
-> marcado **«decidido, por revisar»** es recomendación mía que el dueño todavía no contesta. Lo revisa la sesión que fusiona y
+> marcado **«decidido, por revisar»** es recomendación mía que el dueño todavía no contesta; lo marcado **«decidido (dueño)»**
+> lo contestó el dueño el 2026-12-04 ([para el dueño](#para-el-dueño)). Lo revisa la sesión que fusiona y
 > lo aprueba el dueño antes de programar. El código lo hace el agente de 2A cuando 2A se fusione, y se fusiona el último de la
 > ola 2. Aquí no se cambia nada del programa.
 >
@@ -21,7 +22,7 @@ Cinco hallazgos de la auditoría 2, con las decisiones D1 y D2 del dueño (2026-
 | **A6-10** (alto), la sesión completa | El servicio sabe qué caja llama por su llave, pero quién es la persona lo dice la petición (`usuarioId`) | Al entrar con PIN, una sesión con vencimiento, atada a la llave del equipo. El `usuarioId` de la petición deja de contar |
 | **A6-12** (alto) | Todo viaja en claro por la red de la tienda: la llave de cada caja, los PIN, la copia | TLS con el certificado propio del servicio, fijado en las cajas y en la app; y lo que ya viajó en claro se cambia |
 | **A6-17** (bajo; alto en modo servidor) | «Esta PC» se decide solo por la dirección 127.0.0.1 | Desde la misma PC, sin sesión solo se entra con PIN y se leen estados que no dicen nada privado |
-| **A6-13** (medio) | Cualquier cuenta de Windows de la PC abre la llave de la caja | La llave y la carpeta de la caja, de la cuenta que la usa ([para el dueño](#para-el-dueño)) |
+| **A6-13** (medio) | Cualquier cuenta de Windows de la PC abre la llave de la caja | La llave y la carpeta de la caja, de la cuenta que la usa (decidido por el dueño, [pregunta 2](#para-el-dueño)) |
 | **A9-06** (medio) | Sin conexión, la caja 2 decide con una copia que cualquier cuenta puede cambiar | La copia firmada por el servicio, sin el PIN de quien administra; la carpeta, como A6-13 |
 
 - **D1:** «la recomendada»: lo mínimo ya (2A) y **la sesión completa antes del central** (aquí).
@@ -46,7 +47,8 @@ Cinco hallazgos de la auditoría 2, con las decisiones D1 y D2 del dueño (2026-
 - **La sesión:** al entrar con su ficha y su PIN, la caja recibe una sesión que vale solo con la llave de esa caja, vence
   sola y se cierra al salir o al entrar otra persona en esa caja. Viaja en una cabecera, nunca en la dirección.
 - **El PIN queda como lo único entre una persona y su cuenta.** Por eso la copia de la caja 2 ya no lleva el PIN de quien
-  administra ([pregunta 3](#para-el-dueño)), y 2A pone el freno por cuenta y un PIN más largo para esas cuentas.
+  administra (decidido por el dueño, [pregunta 3](#para-el-dueño)), y 2A pone el freno por cuenta y un PIN más largo para
+  esas cuentas.
 - **Un solo punto para el `usuarioId`, cerrado por omisión.** Todos los grupos de rutas pasan por `ConErrores()`. Ahí se
   registra un filtro que decide al armar cada ruta qué argumentos son de una persona y los compara con quien entró. De las
   245 rutas que reciben un id de persona, 232 lo usan para quien hace la acción, con nombres de una lista cerrada. Lo que no
@@ -81,7 +83,7 @@ Cinco hallazgos de la auditoría 2, con las decisiones D1 y D2 del dueño (2026-
 5. **Ya hay una página para el navegador en la red de la tienda:** `/conteo` (`ConteoCelular.razor`, `EntradaCelular.razor`),
    el conteo desde el celular por `http://<ip>:5080/conteo`, con usuario y PIN, y una llave en memoria
    (`SesionesCelular`, 8 horas). La caja de prueba abre además el 5180 a la red para el suyo (`prueba.iss`). Con D2 no puede
-   seguir en claro ([para el dueño](#para-el-dueño)).
+   seguir en claro: el dueño decidió quitarlo de la red ([pregunta 1](#para-el-dueño)).
 6. **La IP de la caja principal cambia** (DHCP; la caja y la app ya la vuelven a buscar: `ReencuentroDeLaPrincipal.cs`,
    `Descubrimiento.kt`). Un certificado fijado por su llave no depende de la dirección. Uno para un navegador sí.
 7. **La caja espera muy poco.** Leer tiene 800 ms y escribir 2.5 s (`Transporte.PlazoLectura`, `PlazoEscritura`); conectar,
@@ -332,8 +334,8 @@ Hoy el navegador entra al servicio de la tienda por la red en `/conteo` (hallazg
 | Lo que pide | Nada | Otra raíz de un solo uso para la caja principal, instalada en cada celular que cuente; cookie y sesión por circuito |
 | Lo malo | Un celular sin la app no cuenta | **La IP de la caja principal cambia** (hallazgo 6): el certificado tendría que seguirla, o la tienda fijar la IP en el módem |
 
-Recomiendo quitarlo de la red ([para el dueño](#para-el-dueño)). Desde la misma PC, `/conteo` y la caja en el navegador siguen
-por `http://localhost:5080`, que no sale de la PC. La caja de prueba (el 5180 de `prueba.iss`) sigue la misma respuesta.
+*Decidido (dueño):* se quita de la red ([pregunta 1](#para-el-dueño)). Desde la misma PC, `/conteo` y la caja en el navegador
+siguen por `http://localhost:5080`, que no sale de la PC. La caja de prueba (el 5180 de `prueba.iss`) sigue la misma respuesta.
 
 ### 4. La sesión de las cajas, la app y los guiones
 
@@ -417,11 +419,11 @@ eso, un túnel o un proxy en la misma PC ya no abre nada que no abra el PIN.
 
 **El PIN es lo único entre una persona y su cuenta** (hallazgo 10). Con la sesión, saber el PIN de quien administra es ser
 quien administra, y la copia de la caja 2 lleva el hash de todos. Ligar la caja a la cuenta de Windows no lo cubre: el cajero
-usa esa misma cuenta. Por eso, *decidido, por revisar*:
+usa esa misma cuenta. Por eso, *decidido (dueño)*:
 
 - **la copia de la caja 2 ya no lleva el hash de quien tiene permisos de administración**, con el mismo criterio que 2A usa
   para la copia del celular (A6-11). Lo que cambia: esa persona no entra ni autoriza sin conexión en la caja 2; espera a la
-  principal. Es la [pregunta 3](#para-el-dueño);
+  principal. El dueño dijo que no entra ([pregunta 3](#para-el-dueño));
 - **2A** pone el freno por cuenta y un PIN más largo para quien administra (A6-18);
 - el hash de los cajeros sigue en la copia, porque sin él la caja 2 no vende sin conexión. Saber el PIN de otro cajero da lo
   que ese cajero puede: queda en los riesgos.
@@ -438,8 +440,8 @@ usa esa misma cuenta. Por eso, *decidido, por revisar*:
   se decidió con una copia vieja.
 
 **De quién es la caja en Windows (A6-13).** Hoy cualquier cuenta de la PC lee la llave de la caja y cambia su copia, y la
-instalación dice que la caja sirve igual para cualquier cuenta (`docs/plan.md`, «Instalación y usuarios de Windows»). Es la
-[pregunta 2](#para-el-dueño). Si el dueño dice que sí:
+instalación dice que la caja sirve igual para cualquier cuenta (`docs/plan.md`, «Instalación y usuarios de Windows»).
+*Decidido (dueño):* sí, la caja queda ligada a su cuenta ([pregunta 2](#para-el-dueño)). Así:
 
 - **Quién se queda con la caja:** la primera cuenta **no administradora** que la abra después de actualizar. Esa pasa la
   llave y la copia de la carpeta común a su perfil, con DPAPI de esa cuenta, y borra la de la carpeta común. El instalador
@@ -548,9 +550,9 @@ pantallas que mandan `Sesion.UsuarioId` no cambian**.
 
 | Dónde | Archivos |
 |---|---|
-| El servicio | `SeguridadCajas.cs`, `LlavesDeCajas.cs` (la forma nueva de la huella), `ApiControl.cs` (el renglón de `ConErrores`), `ApiCaja.cs` (las dos entradas devuelven la sesión), `ApiRed.cs` (la identidad versión 2), `Program.cs`, `LlaveDelServicio.cs`, `CopiaDeLaCaja.cs` (la copia firmada, sin el hash de quien administra), `SesionesCelular.cs` (se reemplaza), `Componentes/EntradaCelular.razor` y `ConteoCelular.razor` (según el dueño), `appsettings.json`; de `PapeleriaPos.Datos`, `ServicioControl.cs` (las autorizaciones). Nuevos: el filtro con su tabla, las sesiones, el cambio de llave, el certificado, el calentamiento y la transición |
+| El servicio | `SeguridadCajas.cs`, `LlavesDeCajas.cs` (la forma nueva de la huella), `ApiControl.cs` (el renglón de `ConErrores`), `ApiCaja.cs` (las dos entradas devuelven la sesión), `ApiRed.cs` (la identidad versión 2), `Program.cs`, `LlaveDelServicio.cs`, `CopiaDeLaCaja.cs` (la copia firmada, sin el hash de quien administra), `SesionesCelular.cs` (se reemplaza), `Componentes/EntradaCelular.razor` y `ConteoCelular.razor` (salen de la red), `appsettings.json`; de `PapeleriaPos.Datos`, `ServicioControl.cs` (las autorizaciones). Nuevos: el filtro con su tabla, las sesiones, el cambio de llave, el certificado, el calentamiento y la transición |
 | La caja | `Transporte.cs`, `ClienteCaja.cs` (la sesión por circuito), `RedCaja.cs`, `RedDeLaCaja.cs`, `Contingencia.cs` (la copia firmada; entrar sin conexión), `ReencuentroDeLaPrincipal.cs` y `Descubrimiento.cs` (TLS, la identidad versión 2, la huella larga), `Componentes/PantallaCaja.razor`, `ConfigurarCaja.razor`, `AdministrarCajas.razor`, `FranjaContingencia.razor`, `Configuracion.razor`, y `PapeleriaPos.Caja/MainWindow.xaml.cs` |
-| La instalación | `PapeleriaPos.Instalacion/IdentidadDeLaPrincipal.cs`, `CajaJson.cs`, `BusquedaDeLaPrincipal.cs`, `BaseVivaEnOtraPc.cs`, `RevisionDeLaMudanza.cs`, `instalacion/instalar-servicio.ps1`, `instalar-pc.ps1` (la regla del firewall de la actualización), `instalar-caja.ps1` (si el dueño dice que sí a A6-13), `prueba.iss` (según `/conteo`), `juntar-datos-piloto.ps1` |
+| La instalación | `PapeleriaPos.Instalacion/IdentidadDeLaPrincipal.cs`, `CajaJson.cs`, `BusquedaDeLaPrincipal.cs`, `BaseVivaEnOtraPc.cs`, `RevisionDeLaMudanza.cs`, `instalacion/instalar-servicio.ps1`, `instalar-pc.ps1` (la regla del firewall de la actualización), `instalar-caja.ps1` (A6-13), `prueba.iss` (el 5180 sale de la red), `juntar-datos-piloto.ps1` |
 | Pruebas y CI | `.github/workflows/prueba.yml` e `instalacion.yml` (entran con `/api/sesion` y mandan `usuarioId`), `.github/instalacion/ayudas.ps1` y `mudanza.ps1`, el simulador (`PapeleriaPos.Herramientas/Simulador/CajaSimulada.cs`, `SimuladorCajas.cs`) y las pruebas de la API |
 | La app | `caja/ClienteCaja.kt`, `Identidad.kt`, `RedLocal.kt`, `AlmacenAlta.kt`, `Conexion.kt`, `ConexionViewModel.kt` y `PantallaConexion.kt` (el alta con la huella), `Descubrimiento.kt`, `res/xml/red_segura.xml`, y las pruebas |
 
@@ -706,11 +708,10 @@ por A6-10. Se fusiona el último de la ola 2 (R4).
    ayudas del CI y `juntar-datos-piloto.ps1` (el PIN en pantalla).
 6. **La transición.** El HTTP de la red solo para llaves viejas, el plazo de 7 días con su aviso desde el día 3 y «Quitar el
    equipo», «Cerrar el HTTP de la red», el archivo junto a `pos.llave`, y escuchar solo en la misma PC al siguiente arranque.
-7. **La copia firmada** (A9-06), sin el hash de quien administra (si el dueño dice que sí) y con su vejez máxima; y, si el dueño
-   dice que sí, **la caja de una cuenta de Windows** (A6-13), con el paso de la llave y la mudanza.
+7. **La copia firmada** (A9-06), sin el hash de quien administra y con su vejez máxima; y **la caja de una cuenta de
+   Windows** (A6-13), con el paso de la llave y la mudanza.
 8. **El cambio de llave del servicio firmado por la anterior.**
-9. **`/conteo`**, según conteste el dueño: quitarlo de la red (y el 5180 de la caja de prueba), o su raíz, su cookie y su
-   sesión por circuito.
+9. **`/conteo` fuera de la red** (y el 5180 de la caja de prueba). En la misma PC sigue.
 10. **La app (otro PR, en su repositorio):** TLS con la llave fijada y su propia revisión del nombre, la identidad versión 2,
     el cambio de llave, el alta con la huella larga y el QR, TLS primero y bajar solo con la firma, el plazo de la primera
     conexión, y no mandar nunca un id de persona. `red_segura.xml` sigue dejando HTTP mientras haya cajas viejas; quitarlo del
@@ -758,7 +759,7 @@ por A6-10. Se fusiona el último de la ola 2 (R4).
   - el tiempo de la primera conexión TLS y de la segunda, en el `.trx`, para la caja y el servicio;
   - el plazo de saludo aparte del de conectar, con un servidor que tarda en saludar;
   - las reglas del firewall de `instalar-servicio.ps1` e `instalar-pc.ps1`, con el pwsh portátil;
-  - si el dueño dice que sí a A6-13: DPAPI de la cuenta, que otra cuenta no la abre, que una administradora no la pasa, y los
+  - A6-13: DPAPI de la cuenta, que otra cuenta no la abre, que una administradora no la pasa, y los
     permisos de la carpeta (`icacls`).
 - **En la app:** las pruebas de la JVM del administrador de confianza y de la revisión del nombre (la llave buena pasa, otra
   no, GitHub sigue con la validación normal), del cambio de llave cortado a la mitad, y, en el emulador, TLS contra un servicio
@@ -794,23 +795,26 @@ por A6-10. Se fusiona el último de la ola 2 (R4).
 
 Busqué primero en los documentos y en las respuestas del 30 de noviembre y del 3 y 4 de diciembre. Ya están contestados D1,
 D2, el `https://` del central, que el PIN no sube y que la venta del celular va a nombre del cajero del turno (A5-D1).
-La pregunta del panel sobre instalar un certificado una vez por aparato es la pregunta 2 del #338; aquí no se repite. Quedan
-tres:
+La pregunta del panel sobre instalar un certificado una vez por aparato es la pregunta 2 del #338; aquí no se repite. Quedaban
+tres, y **el dueño las contestó el 2026-12-04, las tres como se recomendaba**:
 
 1. **¿Se quita `/conteo` de la red de la tienda?** Es el conteo desde el navegador del celular (`http://<ip>:5080/conteo`).
    Hoy va en claro y D2 no lo acepta. **Recomiendo quitarlo:** la app ya cuenta y toma las fotos, y seguir con él pediría
    instalar una raíz en cada celular que cuente, y que siguiera a la IP de la caja principal, que cambia. En la misma PC
    sigue. Si sí se usa, se queda con TLS y esa raíz.
+   **Contestada (dueño, 2026-12-04): quitarlo.** Sale de la red de la tienda y sigue solo en la misma PC.
 2. **¿La caja queda ligada a la cuenta de Windows que la usa?** (A6-13, A9-06.) Hoy cualquier cuenta de la PC puede leer la
    llave de la caja y cambiar su copia. **Recomiendo que sí:** la llave y la copia en el perfil de esa cuenta, y nadie más
    las lee. Lo que cambia: si alguien abre la caja con **otra** cuenta de Windows de la misma PC, la caja pide el alta otra
    vez, con el PIN del dueño. Con una sola cuenta común en cada PC, como dice el plan, no se nota.
+   **Contestada (dueño, 2026-12-04): sí, ligarla.**
 3. **¿Quien administra puede entrar o autorizar sin conexión en la caja 2?** Hoy sí, porque la copia de la caja 2 lleva su
    PIN guardado, y un PIN guardado en una copia fuera del servicio no tiene freno de intentos; con la sesión, saber ese PIN es
    poder administrar todo. **Recomiendo que no:** la copia deja de llevar el PIN de quien tiene permisos de administración. Lo que
    cambia: si se cae la caja principal, el dueño o el encargado no entran ni autorizan en la caja 2 hasta que vuelva; los
    cajeros siguen vendiendo sin conexión como hoy. La otra forma es que esas cuentas usen una clave mucho más larga que un PIN
    de 6 dígitos, todos los días.
+   **Contestada (dueño, 2026-12-04): no.** La copia de la caja 2 ya no lleva el hash de quien administra.
 
 ## Fuentes consultadas (2026-12-04)
 
