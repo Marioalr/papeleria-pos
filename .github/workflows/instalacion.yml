@@ -1453,9 +1453,9 @@ jobs:
       # pudo escribir ahi y tumbo la primera migracion de la base nueva). Con la fuente del servicio registrada en otro registro, cada
       # escritura suya en Application falla (el Visor dice que no esta registrada en ese): solo esa fuente, sin tocar el servicio del Visor de
       # Windows. Con una base nueva (todas las migraciones, con los avisos de EF), el 1.0.1 contesta, su registro en archivos anota una sola
-      # vez que el Visor no se pudo escribir (con eso se sabe que fallo de verdad) y no queda migracion-cortada. Al final, aunque algo falle,
-      # la fuente se quita del otro registro (el servicio la vuelve a poner en Application) y la base de antes regresa. Va al ultimo: nada
-      # despues depende de el. Solo en el CI.
+      # vez que el Visor no se pudo escribir (con eso se sabe que fallo de verdad) y no queda migracion-cortada. Al final, aunque algo falle
+      # (desde detener el servicio), se deshace lo que se alcanzo a hacer: la fuente sale del otro registro (el servicio la vuelve a poner
+      # en Application) y la base de antes regresa, aunque se haya apartado a medias. Va al ultimo: nada despues depende de el. Solo en el CI.
       - name: El Visor de eventos fallando de verdad - una base nueva migra y el registro lo anota una vez
         run: |
           . .github\instalacion\ayudas.ps1
@@ -1480,11 +1480,15 @@ jobs:
             }
           }
           Que ($null -ne (Esperar-Version '1.0.1' 120)) 'en la 1.0.1'
-          Que (Detener) 'el servicio se detuvo'
-          Apartar $deAntes
-          $desde = (Registro-Del-Servicio).Length
           $noSeDeshizo = @()
+          $apartada = $false
+          $conOtroRegistro = $false
           try {
+            Que (Detener) 'el servicio se detuvo'
+            Apartar $deAntes
+            $apartada = $true
+            $desde = (Registro-Del-Servicio).Length
+            $conOtroRegistro = $true
             if ([Diagnostics.EventLog]::SourceExists($fuente)) { [Diagnostics.EventLog]::DeleteEventSource($fuente) }
             New-EventLog -LogName $otroRegistro -Source $fuente
             Que ([Diagnostics.EventLog]::LogNameFromSourceName($fuente, '.') -eq $otroRegistro) "la fuente $fuente, en el registro $otroRegistro"
@@ -1501,20 +1505,28 @@ jobs:
             Que (@($lineas | Where-Object { $_ -match 'migraci.n de la base a la versi.n 1\.0\.1 fall' }).Count -eq 0) 'la migracion de la base nueva no fallo'
             Que (-not (Test-Path -LiteralPath (Join-Path $Datos 'migracion-cortada'))) 'sin migracion-cortada junto a la base'
           } finally {
-            # Aunque algo haya fallado: la fuente fuera del otro registro, y la base de antes en su lugar (la nueva se guarda en RUNNER_TEMP).
-            if (-not (Detener)) { $noSeDeshizo += 'el servicio no se detuvo' }
-            try { if ([Diagnostics.EventLog]::Exists($otroRegistro)) { Remove-EventLog -LogName $otroRegistro } } catch { $noSeDeshizo += "quitar el registro ${otroRegistro}: $($_.Exception.Message)" }
-            try { if ([Diagnostics.EventLog]::SourceExists($fuente)) { [Diagnostics.EventLog]::DeleteEventSource($fuente) } } catch { $noSeDeshizo += "quitar la fuente ${fuente}: $($_.Exception.Message)" }
-            try {
-              Apartar $laNueva
-              foreach ($item in @(Get-ChildItem -LiteralPath $deAntes -Force)) { Move-Item -LiteralPath $item.FullName -Destination $Datos -Force }
-            } catch { $noSeDeshizo += "regresar la base de antes: $($_.Exception.Message)" }
+            # Aunque algo haya fallado, lo que se alcanzo a hacer: la fuente fuera del otro registro, y la base de antes en su lugar (la nueva
+            # se guarda en RUNNER_TEMP). Con el servicio sin detenerse, la base no se mueve: la de antes sigue en RUNNER_TEMP.
+            $detenido = Detener
+            if (-not $detenido) { $noSeDeshizo += "el servicio no se detuvo (la base de antes sigue en $deAntes)" }
+            if ($conOtroRegistro) {
+              try { if ([Diagnostics.EventLog]::Exists($otroRegistro)) { Remove-EventLog -LogName $otroRegistro } } catch { $noSeDeshizo += "quitar el registro ${otroRegistro}: $($_.Exception.Message)" }
+              try { if ([Diagnostics.EventLog]::SourceExists($fuente)) { [Diagnostics.EventLog]::DeleteEventSource($fuente) } } catch { $noSeDeshizo += "quitar la fuente ${fuente}: $($_.Exception.Message)" }
+            }
+            if ($detenido -and (Test-Path -LiteralPath $deAntes)) {
+              try {
+                # Solo con la de antes apartada completa: si se aparto a medias, lo que sigue junto a la base es de la de antes.
+                if ($apartada) { Apartar $laNueva }
+                foreach ($item in @(Get-ChildItem -LiteralPath $deAntes -Force)) { Move-Item -LiteralPath $item.FullName -Destination $Datos -Force }
+              } catch { $noSeDeshizo += "regresar la base de antes: $($_.Exception.Message)" }
+            }
             try { Start-Service -Name PapeleriaPos -ErrorAction Stop } catch { $noSeDeshizo += "arrancar el servicio: $($_.Exception.Message)" }
             foreach ($que in $noSeDeshizo) { Write-Host "  No se pudo deshacer: $que" }
-            Write-Host "  Este paso tardo $([int]((Get-Date) - $inicio).TotalSeconds) s."
+            Write-Host "  Hasta deshacerlo: $([int]((Get-Date) - $inicio).TotalSeconds) s."
           }
           Que ($noSeDeshizo.Count -eq 0) 'se deshizo todo: la fuente fuera del otro registro y la base de antes en su lugar'
           Que ($null -ne (Esperar-Version '1.0.1' 120) -and (Marca revisar)) 'el 1.0.1 contesta otra vez, con la base de antes'
+          Write-Host "  Este paso tardo $([int]((Get-Date) - $inicio).TotalSeconds) s."
 
       # Cada parte por su lado y sin detenerse en un error (en el #339, Get-ChildItem -Include devolvió también la carpeta y Get-Content se
       # detuvo ahí, sin mostrar nada): que se vea todo lo que se pueda. Horas en UTC, como el registro del CI.
