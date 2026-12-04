@@ -51,7 +51,8 @@
           los programas y la base;
           con su respaldo de antes de migrar (pos-…-antes-de-migrar-….db) y sin la marca, o con respaldos de siempre hechos después, pudo
           vender con esa base: no se le pone la de antes. Se deja como está y termina con 2 (NO VENDAS); correrlo otra vez lo revisa de
-          nuevo;
+          nuevo. Lo mismo si la base ya traía la marca antes de empezar (está en su respaldo): la nueva pudo terminar de migrar con el
+          respaldo de antes de migrar de esa otra vez, sin hacer otro, y no tenerlo no prueba nada;
           sin nada de eso, la base no se migró: regresa solo los programas y la base se queda como está, con lo que tenga;
       - a media vuelta atrás (o una que no pudo), la termina con el mismo respaldo como se había decidido, y después actualiza.
     Nunca se escribe encima de la base que hay: se aparta en el respaldo de esa vez («base-que-habia»), una sola vez por actualización (la
@@ -982,8 +983,10 @@ function Decision([string]$que, [string]$porque) { [pscustomobject]@{ Que = $que
 # se hace con la base lo dice solo lo que hay en el disco desde que empezó el cambio ($desde), sin leer la base (el contrato con 1C: la
 # marca de su migración y los nombres de sus respaldos):
 #   'detener'  hay respaldos de siempre hechos después (un servicio trabajó con esa base), o su respaldo de antes de migrar sin la marca
-#              (terminó de migrar), o no se pudo revisar dónde los deja, o antes de esa vez no había base (la que hay la hizo la nueva):
-#              pudo vender con ella; nunca se le pone la de antes;
+#              (terminó de migrar), o no se pudo revisar dónde los deja, o antes de esa vez no había base o estaba vacía (la que hay la
+#              hizo la nueva), o la base ya traía la marca antes de esa vez (su respaldo la trae: la nueva pudo terminar de migrar con el
+#              respaldo de antes de migrar de esa otra vez, sin hacer otro, así que no tenerlo no prueba nada): pudo vender con ella; nunca
+#              se le pone la de antes;
 #   'base'     la marca de su migración (pos.db.migrando): nunca terminó de migrar y nadie vendió con esa base; los programas y la base;
 #   'no'       nada de eso: la base no se migró; solo los programas, y la base se queda como está, con lo que tenga.
 # Que el servicio esté deshabilitado no prueba nada (pudo deshabilitarse a mano, o un restaurar.ps1 que se cortó), ni la edad de la nota.
@@ -992,9 +995,17 @@ function Que-Pasa-Con-La-Base([datetime]$desde) {
     if ($normales.Count -gt 0) {
         return (Decision 'detener' "despues de esa vez un servicio hizo respaldos ($(Nombres $normales)): trabajo con la base que hay y pudo vender con ella")
     }
-    $baseGuardada = $script:respaldo -and (Test-Path -LiteralPath (Join-Path $script:respaldo 'base\pos.db'))
-    if ($script:conRespaldo -and -not $baseGuardada -and (Test-Path -LiteralPath $base)) {
-        return (Decision 'detener' 'antes de esa vez no habia base (su respaldo no la trae): la que hay la hizo la version nueva, y pudo vender con ella')
+    $baseGuardada = $null
+    if ($script:respaldo) { $baseGuardada = Get-Item -LiteralPath (Join-Path $script:respaldo 'base\pos.db') -ErrorAction SilentlyContinue }
+    $baseViva = Get-Item -LiteralPath $base -ErrorAction SilentlyContinue
+    if ($script:conRespaldo -and $baseViva -and $baseViva.Length -gt 0) {
+        if (-not $baseGuardada) {
+            return (Decision 'detener' 'antes de esa vez no habia base (su respaldo no la trae): la que hay la hizo la version nueva, y pudo vender con ella')
+        }
+        # Una base vacía no tiene ninguna migración, y la nueva la migra sin hacer respaldo de antes de migrar.
+        if ($baseGuardada.Length -eq 0) {
+            return (Decision 'detener' 'antes de esa vez la base estaba vacia (asi esta en su respaldo): la que hay la hizo la version nueva, sin respaldo de antes de migrar, y pudo vender con ella')
+        }
     }
     if (Test-Path -LiteralPath (Join-Path $datos 'pos.db.migrando')) {
         return (Decision 'base' 'la version nueva no termino de migrar la base (esta su marca, pos.db.migrando): nadie vendio con ella')
@@ -1002,6 +1013,11 @@ function Que-Pasa-Con-La-Base([datetime]$desde) {
     $antes = @(Antes-De-Migrar-Despues $desde)
     if ($antes.Count -gt 0) {
         return (Decision 'detener' "la version nueva ya habia migrado la base (su respaldo de antes de migrar: $(Nombres $antes)) y pudo vender con ella")
+    }
+    # La marca viaja con la base: si su respaldo de esa vez la trae, la base ya venía de una migración sin terminar. La nueva pudo terminarla
+    # con el respaldo de antes de migrar de esa otra vez (más viejo que la nota), sin hacer otro: que no haya uno más nuevo no prueba nada.
+    if ($script:respaldo -and (Test-Path -LiteralPath (Join-Path $script:respaldo 'base\pos.db.migrando'))) {
+        return (Decision 'detener' 'la base ya traia la marca de una migracion sin terminar de antes de esa vez (esta en su respaldo): la version nueva pudo terminarla sin hacer otro respaldo, y pudo vender con ella')
     }
     if ($script:respaldosSinRevisar) {
         return (Decision 'detener' "no se puede saber si la version nueva migro la base: $($script:respaldosSinRevisar)")
