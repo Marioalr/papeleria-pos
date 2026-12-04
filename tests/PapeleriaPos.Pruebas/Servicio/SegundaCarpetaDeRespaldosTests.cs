@@ -1169,4 +1169,57 @@ public sealed class SegundaCarpetaDeRespaldosTests : IDisposable
         Assert.Equal([delDia], Directory.GetFiles(CarpetaRespaldos));
         Assert.Equal(hecho, File.ReadAllBytes(delDia));
     }
+
+    /// <summary>
+    /// Revisión del #329, quinta vuelta: la revisión de cada hora no regresa a su nombre el respaldo que un Poner tiene apartado a media vuelta.
+    /// Aquí el de antes «sigue abierto por la copia» (no se deja reemplazar mientras exista con su nombre), así que Poner lo aparta, y se detiene
+    /// justo antes de poner el nuevo mientras corre la revisión. Sin el candado, la revisión lo regresaba, el nuevo ya no cabía en el nombre y
+    /// ese respaldo fallaba: el nombre se quedaba con el de antes (y la franja la quitaba el del día que la revisión hace después).
+    /// </summary>
+    [Fact]
+    public async Task La_revision_de_cada_hora_no_regresa_un_apartado_a_media_vuelta()
+    {
+        CrearBase();
+        using var sigue = new ManualResetEventSlim();
+        var enMedio = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var detener = false;
+        var respaldos = new ServicioRespaldos(Cadena, CarpetaRespaldos, 30, NullLogger<ServicioRespaldos>.Instance)
+        {
+            Opciones = Opciones(null),
+            Mover = (de, a, encima) =>
+            {
+                var esElNuevo = de.EndsWith(".tmp", StringComparison.Ordinal);
+                if (esElNuevo && Volatile.Read(ref detener) && !enMedio.Task.IsCompleted && File.Exists(de) && !File.Exists(a))
+                {
+                    enMedio.TrySetResult();
+                    sigue.Wait(Plazo);
+                }
+                // El de antes, con su nombre, lo tiene abierto la copia: no se deja reemplazar.
+                if (esElNuevo && File.Exists(a))
+                    throw new IOException("Lo tiene abierto la copia a la segunda carpeta.");
+                File.Move(de, a, encima);
+            },
+        };
+        respaldos.Hacer("z-2100");
+        Vender(30);
+        Volatile.Write(ref detener, true);
+
+        var segundo = Task.Run(() => respaldos.Hacer("z-2100"));
+        await enMedio.Task.WaitAsync(Plazo);
+        var revision = Task.Run(respaldos.DiarioSiFalta);
+        // Que la revisión alcance a correr mientras Poner está detenido (sin el candado, ahí regresaba el apartado).
+        await Task.Delay(500);
+        sigue.Set();
+        await segundo.WaitAsync(Plazo);
+        await revision.WaitAsync(Plazo);
+
+        Assert.Null(respaldos.Aviso);
+        Assert.Empty(Directory.GetFiles(CarpetaRespaldos, "*.tmp*"));
+        var nombre = Path.Combine(CarpetaRespaldos, $"pos-{HoraMexico.ALocal(DateTime.UtcNow):yyyy-MM-dd}-z-2100.db");
+        using var conexion = new SqliteConnection($"Data Source={nombre};Pooling=False;Mode=ReadOnly");
+        conexion.Open();
+        using var comando = conexion.CreateCommand();
+        comando.CommandText = "SELECT COUNT(*) FROM Ventas";
+        Assert.Equal(2L, comando.ExecuteScalar());
+    }
 }

@@ -550,7 +550,7 @@ public sealed class ServicioRespaldos(string cadenaConexion, string carpeta, int
                     LimpiarAunqueFallo(ahora);
                 if (NoCabeLaCopia() is { } noCabe)
                     throw new CopiaNoCabeException(noCabe);
-                ruta = Respaldos.Hacer(cadenaConexion, carpeta, ahora, etiqueta(ahora), SoltarLaLecturaDe);
+                ruta = Respaldos.Hacer(cadenaConexion, carpeta, ahora, etiqueta(ahora), SoltarLaLecturaDe, Mover);
             }
             catch (CopiaDanadaException ex)
             {
@@ -641,10 +641,14 @@ public sealed class ServicioRespaldos(string cadenaConexion, string carpeta, int
     public void DiarioSiFalta()
     {
         // Al arrancar y cada hora (revisión del #329, cuarta vuelta): un respaldo que se quedó apartado sin su nombre (un corte justo al poner
-        // uno del mismo minuto) vuelve a su nombre, antes de ver si falta el del día.
+        // uno del mismo minuto) vuelve a su nombre, antes de ver si falta el del día. Con el candado de los respaldos (quinta vuelta): nunca a
+        // media vuelta de un Poner, que tiene apartado el de antes un momento y lo regresaría él mismo si el nuevo no se pudiera poner.
         try
         {
-            if (Respaldos.RecuperarApartados(carpeta) is > 0 and var regresados)
+            int regresados;
+            lock (_candado)
+                regresados = Respaldos.RecuperarApartados(carpeta);
+            if (regresados > 0)
                 log.LogWarning("Se regresaron a su nombre {Regresados} respaldos que se habían quedado apartados en {Carpeta}.", regresados, carpeta);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -682,6 +686,9 @@ public sealed class ServicioRespaldos(string cadenaConexion, string carpeta, int
 
     /// <summary>Lo más que espera una copia a la segunda carpeta: una USB que falla o una carpeta de red que se atora no la dejan para siempre.</summary>
     internal TimeSpan LimiteDeLaCopia { get; init; } = TimeSpan.FromMinutes(30);
+
+    /// <summary>Para las pruebas: cómo se cambia de nombre al poner un respaldo (<see cref="Respaldos.Poner"/>), para detenerlo o hacerlo fallar.</summary>
+    internal Action<string, string, bool>? Mover { get; init; }
 
     /// <summary>Para las pruebas: se llama con el respaldo ya abierto y el primer pedazo ya copiado (para detener ahí la copia).</summary>
     internal Func<CancellationToken, Task>? AlLeerParaLaSegunda { get; set; }

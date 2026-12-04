@@ -24,7 +24,9 @@ public static class Respaldos
     /// Justo antes de darle el nombre bueno, con ese nombre (revisión del #329): a quien lo esté leyendo (la copia a la segunda carpeta) se
     /// le avisa que ya no sirve. No se le espera (tercera vuelta): el de antes se aparta aunque esté abierto (<see cref="Poner"/>).
     /// </param>
-    public static string Hacer(string cadenaConexion, string carpeta, DateTime fechaLocal, string? etiqueta = null, Action<string>? antesDePonerla = null)
+    /// <param name="mover">Las pruebas lo cambian para detener o hacer fallar el cambio de nombre (<see cref="Poner"/>).</param>
+    public static string Hacer(string cadenaConexion, string carpeta, DateTime fechaLocal, string? etiqueta = null, Action<string>? antesDePonerla = null,
+        Action<string, string, bool>? mover = null)
     {
         Directory.CreateDirectory(carpeta);
         var destino = Path.Combine(carpeta, $"{Prefijo}{fechaLocal:yyyy-MM-dd}{(etiqueta is null ? "" : "-" + etiqueta)}.db");
@@ -50,7 +52,7 @@ public static class Respaldos
                 throw new CopiaDanadaException($"La copia no pasó la revisión: {revision[0]}");
             // Se escribe aparte y se renombra: una copia a medias nunca queda con el nombre bueno.
             antesDePonerla?.Invoke(destino);
-            Poner(temporal, destino);
+            Poner(temporal, destino, mover);
             return destino;
         }
         finally
