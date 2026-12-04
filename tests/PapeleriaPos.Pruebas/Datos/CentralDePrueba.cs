@@ -66,6 +66,11 @@ internal sealed class CentralDePrueba : IAsyncDisposable
         Microsoft.Extensions.Logging.LoggerFactoryExtensions.CreateLogger<ReceptorDeLotes>(new Microsoft.Extensions.Logging.LoggerFactory([Registro])),
         opciones);
 
+    /// <summary>El cuadre de este central, sobre las mismas réplicas y con el candado de su receptor.</summary>
+    public CuadreDelCentral Cuadre(OpcionesDelCuadre? opciones = null) => new(Carpeta, Replicas, Receptor, Reloj,
+        Microsoft.Extensions.Logging.LoggerFactoryExtensions.CreateLogger<CuadreDelCentral>(new Microsoft.Extensions.Logging.LoggerFactory([Registro])),
+        opciones);
+
     /// <summary>Una sucursal enlazada (sin pasar por el código: aquí no importa su llave).</summary>
     public async Task<Guid> SucursalAsync()
     {
@@ -76,7 +81,34 @@ internal sealed class CentralDePrueba : IAsyncDisposable
         return sucursal;
     }
 
+    /// <summary>Enlaza una sucursal que ya tiene su Id: la de la base de una tienda.</summary>
+    public async Task EnlazarAsync(Guid sucursal)
+    {
+        await using var db = Base();
+        db.Sucursales.Add(new SucursalEnlazada { Id = sucursal, Nombre = "Matriz", HuellaDeLlave = sucursal.ToString("N"), EnlazadaUtc = Reloj.AhoraUtc });
+        await db.SaveChangesAsync();
+    }
+
     public Task<RecepcionDelLote> RecibirAsync(Guid sucursal, LoteDeSubida lote) => Receptor.RecibirAsync(sucursal, ContratoDeSubida.Comprimir(lote));
+
+    /// <summary>
+    /// Lo que hace el trabajador de la subida, sin la red: cada lote de la tienda al receptor, y lo que confirma se borra de su
+    /// bandeja. Devuelve cuántos lotes subió.
+    /// </summary>
+    public async Task<int> SubirLoMarcadoAsync(PosDbContext db)
+    {
+        var sucursal = await IdentidadDeLaInstalacion.SucursalRequeridaAsync(db);
+        var lotes = 0;
+        while (await LotesDeLaTienda.ArmarAsync(db) is { } lote)
+        {
+            var recepcion = await RecibirAsync(sucursal, lote);
+            var respuesta = Assert.IsType<RespuestaDelLote>(recepcion.Respuesta);
+            Assert.True(respuesta.Resultado == ResultadoDelLote.Aceptado, respuesta.Motivo);
+            await LotesDeLaTienda.AlConfirmarAsync(db, lote.Epoca, respuesta.Hasta);
+            lotes++;
+        }
+        return lotes;
+    }
 
     /// <summary>Un valor de la réplica de una sucursal.</summary>
     public async Task<object?> LeerAsync(Guid sucursal, string sql, string? ruta = null)
