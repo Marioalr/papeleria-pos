@@ -1116,4 +1116,57 @@ public sealed class SegundaCarpetaDeRespaldosTests : IDisposable
         Assert.Equal(buena, Otra().Subcarpeta());
         Assert.Equal(buena, File.ReadAllText(guardada));
     }
+
+    // ── Cuarta revisión del #329 ──
+
+    /// <summary>
+    /// Revisión del #329, cuarta vuelta (2): «con ese tope hay desde…» se guarda en la carpeta de los respaldos y se lee al arrancar. Antes vivía
+    /// en memoria: en una tienda que apaga cada noche, la pantalla lo callaba casi todo el día, hasta la limpieza que se llevara un día.
+    /// </summary>
+    [Fact]
+    public void La_pantalla_dice_con_ese_tope_tambien_recien_arrancada()
+    {
+        var respaldos = ConLaHistoriaDelTope(5, NullLogger<ServicioRespaldos>.Instance);
+        var hoy = DateOnly.FromDateTime(HoraMexico.ALocal(DateTime.UtcNow));
+        respaldos.Hacer("z-2359");
+        Assert.EndsWith($"; con ese tope hay desde el {hoy:dd/MM} (1 día)", respaldos.Guardan);
+
+        // Al día siguiente, la PC se prende: otro servicio, sin ninguna limpieza todavía.
+        var otro = new ServicioRespaldos(Cadena, CarpetaRespaldos, 30, NullLogger<ServicioRespaldos>.Instance) { Opciones = respaldos.Opciones };
+        Assert.EndsWith($"; con ese tope hay desde el {hoy:dd/MM} (1 día)", otro.Guardan);
+
+        // Una limpieza que solo quita una copia de más no lo quita.
+        otro.Hacer("z-2358");
+        Assert.EndsWith($"; con ese tope hay desde el {hoy:dd/MM} (1 día)", otro.Guardan);
+        Assert.True(File.Exists(Path.Combine(CarpetaRespaldos, ServicioRespaldos.ArchivoDelTope)));
+    }
+
+    /// <summary>Revisión del #329, cuarta vuelta (2): lo guardado que no se entiende no se dice.</summary>
+    [Fact]
+    public void Lo_guardado_del_tope_que_no_se_entiende_no_se_dice()
+    {
+        Directory.CreateDirectory(CarpetaRespaldos);
+        File.WriteAllText(Path.Combine(CarpetaRespaldos, ServicioRespaldos.ArchivoDelTope), "ayer");
+
+        Assert.DoesNotContain("con ese tope", Servicio(null).Guardan);
+    }
+
+    /// <summary>
+    /// Revisión del #329, cuarta vuelta (1), con el servicio: un respaldo que se quedó apartado sin su nombre (un corte justo al poner uno del
+    /// mismo minuto) vuelve a su nombre al arrancar, y ya no se hace otro del día.
+    /// </summary>
+    [Fact]
+    public void Al_arrancar_un_respaldo_apartado_vuelve_a_su_nombre()
+    {
+        CrearBase();
+        Servicio(null).DiarioSiFalta();
+        var delDia = Assert.Single(Directory.GetFiles(CarpetaRespaldos));
+        var hecho = File.ReadAllBytes(delDia);
+        File.Move(delDia, delDia + ".tmp-apartado-0123456789abcdef");
+
+        Servicio(null).DiarioSiFalta();
+
+        Assert.Equal([delDia], Directory.GetFiles(CarpetaRespaldos));
+        Assert.Equal(hecho, File.ReadAllBytes(delDia));
+    }
 }

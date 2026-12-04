@@ -274,16 +274,18 @@ public sealed class ServicioRespaldos(string cadenaConexion, string carpeta, int
     /// Qué se guarda, para Configuración › Respaldos (revisión del #326): ya no son «los de los últimos 30 días» completos; de una semana
     /// para atrás, uno por día, y con el tope pueden ser menos días. Desde cuándo hay de verdad, solo cuando el tope se llevó días enteros
     /// (revisión del #329, tercera vuelta, con <see cref="Respaldos.Limpieza.DiasPorElTope"/>): una historia que todavía no llega a los días,
-    /// un día cerrado o un tope que solo quita las copias de más no son eso. Lo sabe desde la primera limpieza que se lleva un día después de
-    /// arrancar; hasta entonces no lo dice. La segunda carpeta no sale aquí: lo de su tope va al registro.
+    /// un día cerrado o un tope que solo quita las copias de más no son eso. Se guarda en la carpeta de los respaldos
+    /// (<see cref="ArchivoDelTope"/>, cuarta vuelta): recién arrancado, en una tienda que apaga cada noche, ya lo dice. La segunda carpeta no
+    /// sale aquí: lo de su tope va al registro.
     /// </summary>
     public string Guardan
     {
         get
         {
             var guardan = $"los de los últimos {dias} días (después de {Respaldos.DiasConTodas}, uno por día), hasta {OpcionesRespaldos.EnGb(Opciones.Tope)}";
-            if (DesdePorElTope is { } desde)
-                guardan += $"; con ese tope hay desde el {desde:dd/MM}{DiasDesde(desde, HoyLocal)}";
+            var hoy = HoyLocal;
+            if (DesdePorElTope is { } desde && hoy.DayNumber - desde.DayNumber + 1 < dias)
+                guardan += $"; con ese tope hay desde el {desde:dd/MM}{DiasDesde(desde, hoy)}";
             return guardan + (Opciones.SegundaCarpeta is { } segunda ? $" · copia en {segunda}" : "");
         }
     }
@@ -305,19 +307,60 @@ public sealed class ServicioRespaldos(string cadenaConexion, string carpeta, int
     /// <summary>
     /// Desde cuándo hay respaldos aquí porque el tope se llevó días enteros (su número de día; 0 si no). Se pone cuando una limpieza se lleva un
     /// día; sigue a la copia más vieja mientras la historia no llegue a los días de Respaldos:Dias; se quita si vuelve a haber copias más
-    /// viejas (un respaldo puesto a mano) o si la historia ya está completa. Un entero: la pantalla lo lee desde otro hilo.
+    /// viejas (un respaldo puesto a mano) o si la historia ya está completa. Un entero: la pantalla lo lee desde otro hilo. Se guarda en
+    /// <see cref="ArchivoDelTope"/> y se lee al arrancar (revisión del #329, cuarta vuelta).
     /// </summary>
-    private volatile int _desdePorElTope;
+    private volatile int _desdePorElTope = LeerElTope(carpeta);
+
+    /// <summary>Dónde se guarda <see cref="DesdePorElTope"/>, en la carpeta de los respaldos: es de lo que hay en ella.</summary>
+    public const string ArchivoDelTope = "respaldos-tope-desde.txt";
 
     private DateOnly? DesdePorElTope => _desdePorElTope == 0 ? null : DateOnly.FromDayNumber(_desdePorElTope);
 
-    private void AnotarElTope(Respaldos.Limpieza limpieza, DateOnly hoy) =>
+    private void AnotarElTope(Respaldos.Limpieza limpieza, DateOnly hoy)
+    {
+        var antes = _desdePorElTope;
         _desdePorElTope = limpieza switch
         {
             { DiasPorElTope: > 0, DesdeCuando: { } desde } => desde.DayNumber,
-            { DesdeCuando: { } desde } when DesdePorElTope is { } antes && desde >= antes && hoy.DayNumber - desde.DayNumber + 1 < dias => desde.DayNumber,
+            { DesdeCuando: { } desde } when DesdePorElTope is { } anotada && desde >= anotada && hoy.DayNumber - desde.DayNumber + 1 < dias => desde.DayNumber,
             _ => 0,
         };
+        if (_desdePorElTope == antes)
+            return;
+        var archivo = Path.Combine(carpeta, ArchivoDelTope);
+        try
+        {
+            if (_desdePorElTope == 0)
+                File.Delete(archivo);
+            else
+            {
+                File.WriteAllText(archivo + ".tmp", DateOnly.FromDayNumber(_desdePorElTope).ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture));
+                File.Move(archivo + ".tmp", archivo, overwrite: true);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Solo es lo que dice la pantalla: al siguiente arranque lo dice desde la limpieza que se lleve un día.
+            log.LogDebug(ex, "No se pudo guardar en {Archivo} desde cuándo hay respaldos por el tope.", archivo);
+        }
+    }
+
+    private static int LeerElTope(string carpeta)
+    {
+        try
+        {
+            var archivo = Path.Combine(carpeta, ArchivoDelTope);
+            return File.Exists(archivo) && DateOnly.TryParseExact(File.ReadAllText(archivo).Trim(), "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.None, out var desde)
+                ? desde.DayNumber
+                : 0;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            return 0;
+        }
+    }
 
     /// <summary>La carpeta de la base; nada si está en memoria (o si la cadena de conexión no se entiende: entonces el respaldo falla y lo dice).</summary>
     public string? CarpetaDeLaBase
@@ -597,6 +640,17 @@ public sealed class ServicioRespaldos(string cadenaConexion, string carpeta, int
     /// <summary>La de hoy, si falta o si la última que se intentó (la de un corte Z) no salió.</summary>
     public void DiarioSiFalta()
     {
+        // Al arrancar y cada hora (revisión del #329, cuarta vuelta): un respaldo que se quedó apartado sin su nombre (un corte justo al poner
+        // uno del mismo minuto) vuelve a su nombre, antes de ver si falta el del día.
+        try
+        {
+            if (Respaldos.RecuperarApartados(carpeta) is > 0 and var regresados)
+                log.LogWarning("Se regresaron a su nombre {Regresados} respaldos que se habían quedado apartados en {Carpeta}.", regresados, carpeta);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            log.LogWarning(ex, "No se pudo revisar si quedó algún respaldo apartado en {Carpeta}.", carpeta);
+        }
         if (Activo && (_fallida is not null || !Respaldos.HayDelDia(carpeta, DateOnly.FromDateTime(HoraMexico.ALocal(DateTime.UtcNow)))))
         {
             QuitarMiniaturasViejas();

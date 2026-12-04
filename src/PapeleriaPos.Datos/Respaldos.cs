@@ -62,13 +62,14 @@ public static class Respaldos
 
     /// <summary>Unos intentos, como al restaurar: el antivirus puede tener abierto un momento el archivo recién escrito.</summary>
     /// <remarks>También para la copia a la segunda carpeta (un antivirus o el programa de la nube la pueden tener abierta).</remarks>
-    public static void Renombrar(string temporal, string destino)
+    public static void Renombrar(string temporal, string destino, Action<string, string, bool>? mover = null)
     {
+        mover ??= File.Move;
         for (var intento = 1; ; intento++)
         {
             try
             {
-                File.Move(temporal, destino, overwrite: true);
+                mover(temporal, destino, true);
                 return;
             }
             catch (Exception ex) when ((ex is IOException or UnauthorizedAccessException) && intento < 5 && File.Exists(temporal))
@@ -80,47 +81,92 @@ public static class Respaldos
 
     /// <summary>
     /// La copia nueva con su nombre, aunque ya haya una con ese nombre (dos respaldos del mismo minuto) y otro la tenga abierta (revisión
-    /// del #329, tercera vuelta). En Windows, un archivo abierto no se deja reemplazar: la copia a la segunda carpeta lo lee y su último
-    /// vaciado al disco no se puede cortar (una carpeta de red, una USB con caché, un aparato colgado). Esperarla hacía fallar el respaldo de
-    /// aquí. Como la copia lo abre dejando que lo borren, el de antes se aparta con otro nombre aunque siga abierto, la nueva toma el nombre y
-    /// el apartado se borra (en Windows desaparece cuando la copia lo suelta). Si quien lo tiene no deja apartarlo (un antivirus), se
-    /// reemplaza como siempre, con sus intentos. Si la nueva no se puede poner, el de antes regresa a su nombre.
+    /// del #329, tercera y cuarta vuelta). Primero, el reemplazo de siempre, de una vez: nunca queda un momento sin ninguna con el nombre
+    /// bueno. Solo si no se deja (en Windows, un archivo abierto no se deja reemplazar: la copia a la segunda carpeta lo lee, y su último
+    /// vaciado al disco no se puede cortar), el de antes se aparta con otro nombre aunque siga abierto (la copia lo abre dejando que lo
+    /// borren), la nueva toma el nombre y el apartado se borra. Esperar a la copia hacía fallar el respaldo de aquí. Si el nuevo no se puede
+    /// poner, el de antes regresa a su nombre; y si un corte o un error deja el apartado sin su nombre, <see cref="RecuperarApartados"/> lo
+    /// regresa (al arrancar, cada hora y en cada limpieza).
     /// </summary>
-    private static void Poner(string temporal, string destino)
+    /// <param name="mover">Las pruebas lo cambian para simular un archivo ocupado (como <see cref="File.Move(string, string, bool)"/>).</param>
+    public static void Poner(string temporal, string destino, Action<string, string, bool>? mover = null)
     {
+        mover ??= File.Move;
+        try
+        {
+            mover(temporal, destino, true);
+            return;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Abajo: se aparta el de antes, o se reintenta como siempre.
+        }
         string? apartado = null;
         if (File.Exists(destino))
         {
-            // Con la terminación de los temporales: si se queda (un apagón), lo borra la limpieza de los días siguientes.
-            var aparte = $"{destino}{Temporal}-apartado-{Guid.NewGuid():N}";
+            // Con la terminación de los temporales: nunca se lista, ni se cuenta, ni se copia, ni se restaura.
+            var aparte = $"{destino}{Temporal}{Apartado}{Guid.NewGuid():N}";
             try
             {
-                File.Move(destino, aparte);
+                mover(destino, aparte, false);
                 apartado = aparte;
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                // Se reemplaza con los intentos de siempre.
+                // Quien lo tiene no deja apartarlo (un antivirus): se reemplaza con los intentos de siempre.
             }
         }
         try
         {
-            Renombrar(temporal, destino);
+            Renombrar(temporal, destino, mover);
         }
         catch when (apartado is not null)
         {
             try
             {
-                File.Move(apartado, destino);
+                mover(apartado, destino, false);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                // Se queda apartado: lo ve la limpieza, no la lista.
+                // Se queda apartado: lo regresa RecuperarApartados.
             }
             throw;
         }
         if (apartado is not null)
             BorrarTemporal(apartado);
+    }
+
+    /// <summary>Lo que lleva, después de <c>.tmp</c>, un respaldo que <see cref="Poner"/> apartó.</summary>
+    private const string Apartado = "-apartado-";
+
+    /// <summary>
+    /// Un respaldo que <see cref="Poner"/> apartó y que se quedó sin su nombre bueno (un corte o un apagón entre apartarlo y poner el nuevo, o
+    /// un regreso que falló) vuelve a su nombre (revisión del #329, cuarta vuelta): era un respaldo bueno, y la limpieza de temporales lo
+    /// borraría al día siguiente. Si hay varios del mismo nombre, el más reciente. Los que ya tienen su nombre ocupado se quedan para la
+    /// limpieza. Devuelve cuántos regresó.
+    /// </summary>
+    public static int RecuperarApartados(string carpeta)
+    {
+        if (!Directory.Exists(carpeta))
+            return 0;
+        var regresados = 0;
+        var sufijo = Temporal + Apartado;
+        foreach (var delMismo in Directory.EnumerateFiles(carpeta, Prefijo + "*.db" + sufijo + "*").Select(ruta => new FileInfo(ruta))
+            .GroupBy(a => a.FullName[..a.FullName.LastIndexOf(sufijo, StringComparison.Ordinal)], StringComparer.Ordinal))
+        {
+            if (File.Exists(delMismo.Key))
+                continue;
+            try
+            {
+                File.Move(delMismo.OrderByDescending(a => a.LastWriteTimeUtc).First().FullName, delMismo.Key);
+                regresados++;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // Se vuelve a intentar a la siguiente.
+            }
+        }
+        return regresados;
     }
 
     /// <summary>Lo que lleva el archivo mientras se escribe: <c>pos-….db.tmp</c>, con su -wal y su -shm si los hace SQLite.</summary>
@@ -194,7 +240,7 @@ public static class Respaldos
     /// <item>si aun así pasan de <paramref name="tope"/> bytes: primero las de más de una por día (de la más vieja a la más nueva), y solo
     /// después días enteros, del más viejo (revisión del #326);</item>
     /// <item>los temporales que se quedaron de un día anterior (una copia que se cortó: un apagón a media copia), que ya nadie va a terminar
-    /// (revisión del PR #133).</item>
+    /// (revisión del PR #133). Un respaldo apartado sin su nombre bueno no: antes se le regresa su nombre (<see cref="RecuperarApartados"/>).</item>
     /// </list>
     /// El día de cada copia es el de su nombre. Todo lo que es orden (las <see cref="SiempreSeQuedan"/> más recientes, cuál se queda de cada
     /// día y cuál se va primero por el tope) va con un solo reloj: la hora en que se escribió, la misma de <see cref="Ultima"/>. Nunca se
@@ -207,6 +253,8 @@ public static class Respaldos
         borrar ??= File.Delete;
         if (!Directory.Exists(carpeta))
             return new(0, 0, null);
+        // Antes que nada, un respaldo apartado que se quedó sin su nombre lo recupera: si no, la limpieza de temporales lo borraría.
+        RecuperarApartados(carpeta);
         var limite = hoy.AddDays(-dias);
         var conTodas = hoy.AddDays(-DiasConTodas);
         Exception? ocupado = null;

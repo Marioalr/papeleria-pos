@@ -315,4 +315,118 @@ public sealed class RespaldosTests : IDisposable
         Assert.False(caja.TieneEquipo);
         Assert.Null(caja.Equipo);
     }
+
+    // ── Cuarta revisión del #329: poner un respaldo con el nombre de otro ──
+
+    private (string Temporal, string Destino) DosDelMismoNombre()
+    {
+        Directory.CreateDirectory(_carpeta);
+        var destino = Path.Combine(_carpeta, "pos-2026-12-03-z-2100.db");
+        File.WriteAllText(destino, "el de antes");
+        var temporal = destino + ".tmp";
+        File.WriteAllText(temporal, "el nuevo");
+        return (temporal, destino);
+    }
+
+    /// <summary>
+    /// Revisión del #329, cuarta vuelta (1): el reemplazo de siempre va primero, de una vez. Antes, cada respaldo con el nombre de otro apartaba
+    /// el de antes y luego ponía el nuevo, y un corte en medio dejaba sin ninguno con el nombre bueno.
+    /// </summary>
+    [Fact]
+    public void Poner_reemplaza_de_una_vez_sin_apartar()
+    {
+        var (temporal, destino) = DosDelMismoNombre();
+        var movidas = new List<(string De, string A)>();
+
+        Respaldos.Poner(temporal, destino, (de, a, encima) =>
+        {
+            movidas.Add((de, a));
+            File.Move(de, a, encima);
+        });
+
+        Assert.Equal([(temporal, destino)], movidas);
+        Assert.Equal("el nuevo", File.ReadAllText(destino));
+        Assert.Equal([Path.GetFileName(destino)], Quedan());
+    }
+
+    /// <summary>Revisión del #329, cuarta vuelta (1): si no se deja reemplazar (en Windows, abierto por la copia), se aparta el de antes y se pone el nuevo.</summary>
+    [Fact]
+    public void Si_no_se_deja_reemplazar_se_aparta_el_de_antes_y_se_pone_el_nuevo()
+    {
+        var (temporal, destino) = DosDelMismoNombre();
+        var primera = true;
+
+        Respaldos.Poner(temporal, destino, (de, a, encima) =>
+        {
+            if (primera && de == temporal)
+            {
+                primera = false;
+                throw new IOException("Lo tiene abierto la copia a la segunda carpeta.");
+            }
+            File.Move(de, a, encima);
+        });
+
+        Assert.Equal("el nuevo", File.ReadAllText(destino));
+        Assert.Equal([Path.GetFileName(destino)], Quedan());
+    }
+
+    /// <summary>Revisión del #329, cuarta vuelta (1): si después de apartarlo el nuevo no se puede poner, el de antes regresa a su nombre.</summary>
+    [Fact]
+    public void Si_el_nuevo_no_se_puede_poner_el_de_antes_regresa_a_su_nombre()
+    {
+        var (temporal, destino) = DosDelMismoNombre();
+
+        Assert.Throws<IOException>(() => Respaldos.Poner(temporal, destino, (de, a, encima) =>
+        {
+            if (de == temporal)
+                throw new IOException("Ocupado.");
+            File.Move(de, a, encima);
+        }));
+
+        Assert.Equal("el de antes", File.ReadAllText(destino));
+        Assert.DoesNotContain(Quedan(), nombre => nombre.Contains("apartado", StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// Revisión del #329, cuarta vuelta (1): si tampoco puede regresar, el de antes se queda apartado (nunca se lista ni se restaura así) y la
+    /// siguiente revisión (al arrancar, cada hora, en cada limpieza) lo regresa a su nombre.
+    /// </summary>
+    [Fact]
+    public void Si_tampoco_regresa_lo_recupera_la_siguiente_revision()
+    {
+        var (temporal, destino) = DosDelMismoNombre();
+
+        Assert.Throws<IOException>(() => Respaldos.Poner(temporal, destino, (de, a, encima) =>
+        {
+            if (de == temporal || de.Contains("apartado", StringComparison.Ordinal))
+                throw new IOException("Ocupado.");
+            File.Move(de, a, encima);
+        }));
+        Assert.False(File.Exists(destino));
+        Assert.Empty(Respaldos.Listar(_carpeta));
+
+        Assert.Equal(1, Respaldos.RecuperarApartados(_carpeta));
+
+        Assert.Equal("el de antes", File.ReadAllText(destino));
+    }
+
+    /// <summary>
+    /// Revisión del #329, cuarta vuelta (1): un corte entre apartar el de antes y poner el nuevo deja el apartado sin su nombre. La limpieza de
+    /// temporales lo borraba al día siguiente; ahora primero le regresa su nombre.
+    /// </summary>
+    [Fact]
+    public void Un_apartado_sin_su_nombre_no_lo_borra_la_limpieza_y_vuelve_a_su_nombre()
+    {
+        Directory.CreateDirectory(_carpeta);
+        var destino = Path.Combine(_carpeta, "pos-2026-10-24-z-2100.db");
+        File.WriteAllText(destino + ".tmp-apartado-0123456789abcdef", "el de antes");
+        // Y el de otro que sí tiene su nombre: ese apartado es el viejo, y se va como cualquier temporal de otro día.
+        File.WriteAllText(Path.Combine(_carpeta, "pos-2026-10-25.db"), "el bueno");
+        File.WriteAllText(Path.Combine(_carpeta, "pos-2026-10-25.db.tmp-apartado-fedcba9876543210"), "el viejo");
+
+        Respaldos.Podar(_carpeta, new DateOnly(2026, 10, 30), dias: 30);
+
+        Assert.Equal("el de antes", File.ReadAllText(destino));
+        Assert.Equal(["pos-2026-10-24-z-2100.db", "pos-2026-10-25.db"], Quedan());
+    }
 }
