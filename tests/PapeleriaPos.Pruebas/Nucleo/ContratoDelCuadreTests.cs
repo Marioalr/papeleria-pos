@@ -260,4 +260,183 @@ public sealed class ContratoDelCuadreTests
     [InlineData("[[\"A\"],\"a41ca41ca41ca41ca41ca41ca41ca41c\",1]")]
     public void Una_fila_del_detalle_que_no_tiene_su_forma_no_se_lee(string json) =>
         Assert.ThrowsAny<JsonException>(() => JsonSerializer.Deserialize<FilaDelDetalle>(json, ContratoDelCuadre.Json));
+
+    // ---- Lo que llega al central (paso 6b): leer el mensaje con sus límites y revisar su forma. ----
+
+    private const string Estructura = "20261201043502_NumeroDelDia";
+
+    /// <summary>Un resumen con todas sus partes y la forma bien: dos tablas, los tramos de una y un día.</summary>
+    private static ResumenDelCuadre ResumenValido() => new(ContratoDelCuadre.Cuadre, Guid.Parse("5f0c1d2e-3a4b-4c5d-8e6f-708192a3b4c5"),
+        Guid.Parse("0a1b2c3d-4e5f-4061-8273-8495a6b7c8d9"), Estructura, "1.0.160", 1712, new DateTime(2026, 12, 4, 2, 10, 11, DateTimeKind.Utc), true,
+        [
+            new TablaDelResumen("Marcas", ["Id", "Nombre", "Version"], 12, Suma("9f2c41d0000000000000000000000001")),
+            new TablaDelResumen("Sinonimos", ["Equivale", "Id", "Palabra"], 3, Suma("51ab0000000000000000000000000002")),
+        ],
+        [new DiaDelCuadre(new DateOnly(2026, 12, 3), new Dictionary<string, long> { ["ventas.tickets"] = 58, ["cobros.efectivo"] = 123400 })],
+        [new TramosDeUnaTabla("Marcas", Enumerable.Range(0, ContratoDelCuadre.Tramos).Select(i => new TramoDelCuadre(i % 2, SumaDelCuadre.Cero)).ToList())]);
+
+    private static byte[] Gzip(byte[] bytes)
+    {
+        using var salida = new MemoryStream();
+        using (var gzip = new GZipStream(salida, CompressionLevel.Fastest, leaveOpen: true))
+            gzip.Write(bytes);
+        return salida.ToArray();
+    }
+
+    private static ResumenRechazado Rechazo(Action leer) => Assert.Throws<ResumenRechazado>(leer);
+
+    [Fact]
+    public void Un_resumen_que_llega_se_descomprime_y_se_lee_entero()
+    {
+        var resumen = ResumenValido();
+
+        var json = ContratoDelCuadre.Descomprimir(ContratoDelCuadre.Comprimir(resumen));
+        var cabecera = ContratoDelCuadre.LeerCabecera(json);
+        var leido = ContratoDelCuadre.LeerResumen(json);
+
+        Assert.Equal(new CabeceraDelCuadre(resumen.Cuadre, resumen.Sucursal, resumen.Epoca, resumen.Hasta), cabecera);
+        Assert.Equal(JsonSerializer.Serialize(resumen, ContratoDelCuadre.Json), JsonSerializer.Serialize(leido, ContratoDelCuadre.Json));
+        // Sin días ni tramos también es un resumen: así va la primera petición antes del paso del día.
+        ContratoDelCuadre.RevisarForma(resumen with { Dias = null, Tramos = null });
+    }
+
+    [Fact]
+    public void Un_cuerpo_que_pesa_de_mas_no_se_lee()
+    {
+        // Comprimido: ni se intenta descomprimir.
+        var grande = new byte[ContratoDelCuadre.BytesComprimidosMaximos + 1];
+        Assert.Equal(413, Rechazo(() => ContratoDelCuadre.Descomprimir(grande)).Http);
+        // Chico comprimido y enorme al descomprimir: se deja de leer al pasar el tope.
+        var inflado = Gzip(new byte[ContratoDelCuadre.BytesSinComprimirMaximos + 1]);
+        Assert.True(inflado.Length < ContratoDelCuadre.BytesComprimidosMaximos);
+        Assert.Equal(413, Rechazo(() => ContratoDelCuadre.Descomprimir(inflado)).Http);
+        // Justo en el tope sí se lee.
+        Assert.Equal(ContratoDelCuadre.BytesSinComprimirMaximos, ContratoDelCuadre.Descomprimir(Gzip(new byte[ContratoDelCuadre.BytesSinComprimirMaximos])).Length);
+    }
+
+    [Fact]
+    public void Un_cuerpo_que_no_es_gzip_o_viene_cortado_no_se_lee()
+    {
+        var entero = ContratoDelCuadre.Comprimir(ResumenValido());
+
+        Assert.Equal(400, Rechazo(() => ContratoDelCuadre.Descomprimir(JsonSerializer.SerializeToUtf8Bytes(ResumenValido(), ContratoDelCuadre.Json))).Http);
+        Assert.Equal(400, Rechazo(() => ContratoDelCuadre.Descomprimir([])).Http);
+        Assert.Equal(400, Rechazo(() => ContratoDelCuadre.Descomprimir(entero[..(entero.Length / 2)])).Http);
+        Assert.Equal(400, Rechazo(() => ContratoDelCuadre.Descomprimir(entero[..^1])).Http);
+    }
+
+    [Fact]
+    public void De_un_cuadre_mas_nuevo_se_lee_solo_la_cabecera()
+    {
+        // Una versión que este programa no conoce, con lo demás en otra forma: la cabecera se lee, y con ella el central contesta «espera».
+        var nuevo = Encoding.UTF8.GetBytes("""
+            {"cuadre":2,"sucursal":"5f0c1d2e-3a4b-4c5d-8e6f-708192a3b4c5","epoca":"0a1b2c3d-4e5f-4061-8273-8495a6b7c8d9","hasta":7,
+             "tablas":"de otra forma","algoNuevo":[1,2,3]}
+            """);
+
+        Assert.Equal(new CabeceraDelCuadre(2, Guid.Parse("5f0c1d2e-3a4b-4c5d-8e6f-708192a3b4c5"), Guid.Parse("0a1b2c3d-4e5f-4061-8273-8495a6b7c8d9"), 7),
+            ContratoDelCuadre.LeerCabecera(nuevo));
+        Assert.Equal(400, Rechazo(() => ContratoDelCuadre.LeerResumen(nuevo)).Http);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("no es json")]
+    [InlineData("[]")]
+    [InlineData("null")]
+    [InlineData("{}")]
+    [InlineData("""{"cuadre":0,"sucursal":"5f0c1d2e-3a4b-4c5d-8e6f-708192a3b4c5","epoca":"0a1b2c3d-4e5f-4061-8273-8495a6b7c8d9","hasta":7}""")]
+    [InlineData("""{"cuadre":1,"sucursal":"00000000-0000-0000-0000-000000000000","epoca":"0a1b2c3d-4e5f-4061-8273-8495a6b7c8d9","hasta":7}""")]
+    [InlineData("""{"cuadre":1,"sucursal":"5f0c1d2e-3a4b-4c5d-8e6f-708192a3b4c5","hasta":7}""")]
+    [InlineData("""{"cuadre":1,"sucursal":"5f0c1d2e-3a4b-4c5d-8e6f-708192a3b4c5","epoca":"0a1b2c3d-4e5f-4061-8273-8495a6b7c8d9","hasta":-1}""")]
+    [InlineData("""{"cuadre":"uno","sucursal":"5f0c1d2e-3a4b-4c5d-8e6f-708192a3b4c5","epoca":"0a1b2c3d-4e5f-4061-8273-8495a6b7c8d9","hasta":7}""")]
+    public void Sin_su_cabecera_el_resumen_no_se_lee(string json) =>
+        Assert.Equal(400, Rechazo(() => ContratoDelCuadre.LeerCabecera(Encoding.UTF8.GetBytes(json))).Http);
+
+    /// <summary>Lo que un resumen puede traer mal, cada cosa con un texto que se reconoce si alguien lo repite.</summary>
+    public static TheoryData<string, Func<ResumenDelCuadre, ResumenDelCuadre>> FormasQueNoSirven()
+    {
+        const string Malo = "Marcas\"; DROP TABLE \"Marcas";
+        TablaDelResumen Primera(ResumenDelCuadre r) => r.Tablas[0];
+        IReadOnlyList<TablaDelResumen> Con(ResumenDelCuadre r, TablaDelResumen primera) => [primera, .. r.Tablas.Skip(1)];
+        var tramos = Enumerable.Repeat(new TramoDelCuadre(0, SumaDelCuadre.Cero), ContratoDelCuadre.Tramos).ToList();
+        return new TheoryData<string, Func<ResumenDelCuadre, ResumenDelCuadre>>
+        {
+            { "una tabla con SQL en el nombre", r => r with { Tablas = Con(r, Primera(r) with { Tabla = Malo }), Tramos = null } },
+            { "una tabla con un espacio", r => r with { Tablas = Con(r, Primera(r) with { Tabla = "Mar cas" }), Tramos = null } },
+            { "una tabla sin nombre", r => r with { Tablas = Con(r, Primera(r) with { Tabla = "" }), Tramos = null } },
+            { "una tabla repetida", r => r with { Tablas = [.. r.Tablas, r.Tablas[1]] } },
+            { "una columna con SQL", r => r with { Tablas = Con(r, Primera(r) with { Columnas = ["Id", Malo] }) } },
+            { "una columna repetida", r => r with { Tablas = Con(r, Primera(r) with { Columnas = ["Id", "Nombre", "Id"] }) } },
+            { "una tabla sin columnas", r => r with { Tablas = Con(r, Primera(r) with { Columnas = [] }) } },
+            { "demasiadas columnas", r => r with { Tablas = Con(r, Primera(r) with { Columnas = [.. Enumerable.Range(0, 201).Select(i => $"C{i}")] }) } },
+            { "filas en negativo", r => r with { Tablas = Con(r, Primera(r) with { Filas = -1 }) } },
+            { "demasiadas tablas", r => r with { Tablas = [.. Enumerable.Range(0, 201).Select(i => new TablaDelResumen($"T{i}", ["Id"], 0, SumaDelCuadre.Cero))], Tramos = null } },
+            { "una estructura que no es una migración", r => r with { Estructura = "la de ayer; --" } },
+            { "un programa que no es una versión", r => r with { Programa = "1.0 <script>" } },
+            { "un programa vacío", r => r with { Programa = "" } },
+            { "los tramos de una tabla que no viene", r => r with { Tramos = [new TramosDeUnaTabla("Otra", tramos)] } },
+            { "los tramos de una tabla con SQL", r => r with { Tramos = [new TramosDeUnaTabla(Malo, tramos)] } },
+            { "dos veces los tramos de la misma", r => r with { Tramos = [r.Tramos![0], r.Tramos[0]] } },
+            { "255 tramos", r => r with { Tramos = [new TramosDeUnaTabla("Marcas", tramos.Take(255).ToList())] } },
+            { "257 tramos", r => r with { Tramos = [new TramosDeUnaTabla("Marcas", [.. tramos, tramos[0]])] } },
+            {
+                "los tramos de 17 tablas", r => r with
+                {
+                    Tablas = [.. Enumerable.Range(0, 17).Select(i => new TablaDelResumen($"T{i}", ["Id"], 0, SumaDelCuadre.Cero))],
+                    Tramos = [.. Enumerable.Range(0, 17).Select(i => new TramosDeUnaTabla($"T{i}", tramos))],
+                }
+            },
+            { "nueve días", r => r with { Dias = [.. Enumerable.Range(1, 9).Select(d => new DiaDelCuadre(new DateOnly(2026, 12, d), new Dictionary<string, long>()))] } },
+            { "un día repetido", r => r with { Dias = [r.Dias![0], r.Dias[0]] } },
+            { "una partida con SQL", r => r with { Dias = [new DiaDelCuadre(new DateOnly(2026, 12, 3), new Dictionary<string, long> { [Malo] = 1 })] } },
+            {
+                "demasiadas partidas", r => r with
+                {
+                    Dias = [new DiaDelCuadre(new DateOnly(2026, 12, 3), Enumerable.Range(0, 1001).ToDictionary(p => $"partida.{p}", p => (long)p))],
+                }
+            },
+        };
+    }
+
+    [Theory]
+    [MemberData(nameof(FormasQueNoSirven))]
+    public void Un_resumen_con_la_forma_mal_se_rechaza_sin_repetir_lo_que_llego(string que, Func<ResumenDelCuadre, ResumenDelCuadre> estropear)
+    {
+        var malo = estropear(ResumenValido());
+
+        var rechazo = Rechazo(() => ContratoDelCuadre.LeerResumen(JsonSerializer.SerializeToUtf8Bytes(malo, ContratoDelCuadre.Json)));
+
+        Assert.True(rechazo.Http == 422, que);
+        // El motivo es fijo: ni el nombre que llegó ni nada de él.
+        Assert.DoesNotContain("DROP", rechazo.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("script", rechazo.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("ayer", rechazo.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.StartsWith("El resumen no tiene la forma del contrato", rechazo.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    // Sin tablas, sin estructura, sin programa, una tabla nula, unos tramos nulos, un día sin partidas.
+    [InlineData("""{"cuadre":1,"sucursal":"5f0c1d2e-3a4b-4c5d-8e6f-708192a3b4c5","epoca":"0a1b2c3d-4e5f-4061-8273-8495a6b7c8d9","estructura":"20261201043502_NumeroDelDia","programa":"1.0.160","hasta":7,"tomadoUtc":"2026-12-04T02:10:11Z","piloto":false}""")]
+    [InlineData("""{"cuadre":1,"sucursal":"5f0c1d2e-3a4b-4c5d-8e6f-708192a3b4c5","epoca":"0a1b2c3d-4e5f-4061-8273-8495a6b7c8d9","programa":"1.0.160","hasta":7,"tomadoUtc":"2026-12-04T02:10:11Z","piloto":false,"tablas":[]}""")]
+    [InlineData("""{"cuadre":1,"sucursal":"5f0c1d2e-3a4b-4c5d-8e6f-708192a3b4c5","epoca":"0a1b2c3d-4e5f-4061-8273-8495a6b7c8d9","estructura":"20261201043502_NumeroDelDia","hasta":7,"tomadoUtc":"2026-12-04T02:10:11Z","piloto":false,"tablas":[]}""")]
+    [InlineData("""{"cuadre":1,"sucursal":"5f0c1d2e-3a4b-4c5d-8e6f-708192a3b4c5","epoca":"0a1b2c3d-4e5f-4061-8273-8495a6b7c8d9","estructura":"20261201043502_NumeroDelDia","programa":"1.0.160","hasta":7,"tomadoUtc":"2026-12-04T02:10:11Z","piloto":false,"tablas":[null]}""")]
+    [InlineData("""{"cuadre":1,"sucursal":"5f0c1d2e-3a4b-4c5d-8e6f-708192a3b4c5","epoca":"0a1b2c3d-4e5f-4061-8273-8495a6b7c8d9","estructura":"20261201043502_NumeroDelDia","programa":"1.0.160","hasta":7,"tomadoUtc":"2026-12-04T02:10:11Z","piloto":false,"tablas":[{"tabla":"Marcas","columnas":["Id"],"filas":1,"suma":"00000000000000000000000000000001"}],"tramos":[{"tabla":"Marcas"}]}""")]
+    [InlineData("""{"cuadre":1,"sucursal":"5f0c1d2e-3a4b-4c5d-8e6f-708192a3b4c5","epoca":"0a1b2c3d-4e5f-4061-8273-8495a6b7c8d9","estructura":"20261201043502_NumeroDelDia","programa":"1.0.160","hasta":7,"tomadoUtc":"2026-12-04T02:10:11Z","piloto":false,"tablas":[],"dias":[{"fecha":"2026-12-03"}]}""")]
+    public void A_un_resumen_le_pueden_faltar_partes_y_se_rechaza_sin_tronar(string json) =>
+        Assert.Equal(422, Rechazo(() => ContratoDelCuadre.LeerResumen(Encoding.UTF8.GetBytes(json))).Http);
+
+    [Theory]
+    // Una suma que no es una suma, un tramo con filas en negativo, una fecha que no es fecha: ni siquiera se leen.
+    [InlineData("""{"cuadre":1,"sucursal":"5f0c1d2e-3a4b-4c5d-8e6f-708192a3b4c5","epoca":"0a1b2c3d-4e5f-4061-8273-8495a6b7c8d9","estructura":"20261201043502_NumeroDelDia","programa":"1.0.160","hasta":7,"tomadoUtc":"2026-12-04T02:10:11Z","piloto":false,"tablas":[{"tabla":"Marcas","columnas":["Id"],"filas":1,"suma":"' OR 1=1 --"}]}""")]
+    [InlineData("""{"cuadre":1,"sucursal":"5f0c1d2e-3a4b-4c5d-8e6f-708192a3b4c5","epoca":"0a1b2c3d-4e5f-4061-8273-8495a6b7c8d9","estructura":"20261201043502_NumeroDelDia","programa":"1.0.160","hasta":7,"tomadoUtc":"2026-12-04T02:10:11Z","piloto":false,"tablas":[],"tramos":[{"tabla":"Marcas","tramos":[[-1,"00000000000000000000000000000000"]]}]}""")]
+    [InlineData("""{"cuadre":1,"sucursal":"5f0c1d2e-3a4b-4c5d-8e6f-708192a3b4c5","epoca":"0a1b2c3d-4e5f-4061-8273-8495a6b7c8d9","estructura":"20261201043502_NumeroDelDia","programa":"1.0.160","hasta":7,"tomadoUtc":"2026-12-04T02:10:11Z","piloto":false,"tablas":[],"dias":[{"fecha":"ayer","partidas":{}}]}""")]
+    public void Un_resumen_con_un_valor_que_no_se_lee_se_rechaza_sin_repetirlo(string json)
+    {
+        var rechazo = Rechazo(() => ContratoDelCuadre.LeerResumen(Encoding.UTF8.GetBytes(json)));
+
+        Assert.Equal(400, rechazo.Http);
+        Assert.DoesNotContain("OR 1=1", rechazo.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("ayer", rechazo.Message, StringComparison.Ordinal);
+    }
 }

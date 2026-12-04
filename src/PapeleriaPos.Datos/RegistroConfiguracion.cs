@@ -25,7 +25,7 @@ public sealed class RegistroConfiguracion(PosDbContext db)
 
     public static ConfiguracionSucursalDto Dto(ConfiguracionSucursal c) =>
         new(c.NombreTienda, c.Direccion, c.Telefono, c.HoraApertura, c.HoraCierre, c.LimiteEfectivoCentavos, c.FondoSugeridoCentavos,
-            c.UmbralCorteCentavos, c.FichasEnEspera);
+            c.UmbralCorteCentavos, c.FichasEnEspera, c.VariantesCompactas);
 
     /// <summary>
     /// Deja la configuración como dice la solicitud; con <see cref="SolicitudConfiguracionSucursal.Antes"/>, solo lo que
@@ -64,6 +64,8 @@ public sealed class RegistroConfiguracion(PosDbContext db)
             nueva.FondoSugeridoCentavos is { } f ? Pesos(f) : "sin fondo sugerido", () => c.FondoSugeridoCentavos = nueva.FondoSugeridoCentavos);
         Cambio("Avisar si un corte no cuadra por más de", c.UmbralCorteCentavos, nueva.UmbralCorteCentavos, Pesos(nueva.UmbralCorteCentavos),
             () => c.UmbralCorteCentavos = nueva.UmbralCorteCentavos);
+        Cambio("Modo compacto de las variantes", c.VariantesCompactas, nueva.VariantesCompactas, nueva.VariantesCompactas ? "prendido" : "apagado",
+            () => c.VariantesCompactas = nueva.VariantesCompactas);
 
         if (cambios.Count > 0)
         {
@@ -113,7 +115,8 @@ public sealed class RegistroConfiguracion(PosDbContext db)
             Toma(antes.LimiteEfectivoCentavos, pedida.LimiteEfectivoCentavos, actual.LimiteEfectivoCentavos),
             Toma(antes.FondoSugeridoCentavos, pedida.FondoSugeridoCentavos, actual.FondoSugeridoCentavos),
             Toma(antes.UmbralCorteCentavos, pedida.UmbralCorteCentavos, actual.UmbralCorteCentavos),
-            Toma(antes.FichasEnEspera, pedida.FichasEnEspera, actual.FichasEnEspera));
+            Toma(antes.FichasEnEspera, pedida.FichasEnEspera, actual.FichasEnEspera),
+            Toma(antes.VariantesCompactas, pedida.VariantesCompactas, actual.VariantesCompactas));
     }
 
     private static ConfiguracionSucursalDto Validar(ConfiguracionSucursalDto c)

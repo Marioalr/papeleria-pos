@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata;
@@ -27,13 +28,28 @@ public static class ResumenDeLaBase
     private static readonly Lazy<IReadOnlyList<TablaQueSeResume>> DelModelo = new(() =>
     {
         using var db = new PosDbContext(BaseDeDatos.Opciones("Data Source=:memory:"));
-        return db.Model.GetEntityTypes()
+        return DeUnModelo(db.Model);
+    });
+
+    /// <summary>
+    /// Las tablas que se resumen de un modelo, por nombre: las de los tipos que viajan. Cada tabla se resume una vez, con las
+    /// columnas de un solo tipo: si dos tipos que viajan comparten una tabla (una jerarquía en una sola tabla, o una tabla partida
+    /// entre dos tipos), no hay una lista de columnas que sea la de todas sus filas, y se dice cuál tabla y cuáles tipos en lugar
+    /// de resumirla mal.
+    /// </summary>
+    public static IReadOnlyList<TablaQueSeResume> DeUnModelo(IModel modelo) =>
+        modelo.GetEntityTypes()
             .Where(e => e.FindOwnership() is null && e.GetTableName() is not null && LoQueSubeAlCentral.Viaja(e.ClrType))
             .GroupBy(e => e.GetTableName()!, StringComparer.Ordinal)
-            .Select(g => TablaQueSeResume.De(g.Single()))
+            .Select(g => g.Count() == 1
+                ? TablaQueSeResume.De(g.First())
+                : throw new InvalidOperationException(
+                    $"El cuadre no puede resumir la tabla «{g.Key}»: la comparten {g.Count()} tipos del modelo que viajan "
+                    + $"({string.Join(", ", g.Select(e => e.ClrType.Name).Order(StringComparer.Ordinal))}), y cada tabla se resume con las "
+                    + "columnas de uno solo. Antes de que esa tabla suba hay que decirle al cuadre qué columnas entran "
+                    + "(ResumenDeLaBase.DeUnModelo)."))
             .OrderBy(t => t.Nombre, StringComparer.Ordinal)
             .ToList();
-    });
 
     /// <summary>
     /// Las tablas que se resumen y, de cada una, las columnas que entran en la huella: las mismas tablas y columnas que vigila la
@@ -66,8 +82,8 @@ public static class ResumenDeLaBase
             var conexion = (SqliteConnection)db.Database.GetDbConnection();
             var lectura = (SqliteTransaction)db.Database.CurrentTransaction!.GetDbTransaction();
             var estructura = Estructura(conexion, lectura);
-            var (tablas, tramos) = await EnPrioridadBajaAsync(() => Leer(conexion, lectura, conTramos, alLeerTabla, ct));
-            return new LecturaDelCuadre(instalacion.SucursalId, instalacion.Epoca, hasta, estructura, tablas, tramos);
+            var leido = await EnPrioridadBajaAsync(() => Leer(conexion, lectura, conTramos, null, 0, 0, alLeerTabla, ct));
+            return new LecturaDelCuadre(instalacion.SucursalId, instalacion.Epoca, hasta, estructura, leido.Tablas, leido.Tramos);
         }, ct);
 
     /// <summary>
@@ -81,20 +97,60 @@ public static class ResumenDeLaBase
         CancellationToken ct = default, Action<string>? alLeerTabla = null)
     {
         using var lectura = replica.BeginTransaction(deferred: true);
-        Guid sucursal, epoca;
-        long hasta;
-        using (var leer = replica.CreateCommand())
-        {
-            leer.Transaction = lectura;
-            leer.CommandText = $"SELECT \"Sucursal\", \"Epoca\", \"Hasta\" FROM \"{ReplicasDelCentral.TablaRecibido}\" WHERE \"Id\" = 1";
-            using var lector = leer.ExecuteReader();
-            if (!lector.Read() || !Guid.TryParse(lector.GetString(0), out sucursal) || !Guid.TryParse(lector.GetString(1), out epoca))
-                throw new InvalidOperationException("La réplica no dice de qué sucursal y de qué época es.");
-            hasta = lector.GetInt64(2);
-        }
-        var estructura = Estructura(replica, lectura);
-        var (tablas, tramos) = await EnPrioridadBajaAsync(() => Leer(replica, lectura, conTramos, alLeerTabla, ct));
-        return new LecturaDelCuadre(sucursal, epoca, hasta, estructura, tablas, tramos);
+        var instante = Instante(replica, lectura);
+        var leido = await EnPrioridadBajaAsync(() => Leer(replica, lectura, conTramos, null, 0, 0, alLeerTabla, ct));
+        return new LecturaDelCuadre(instante.Sucursal, instante.Epoca, instante.Hasta, instante.Estructura, leido.Tablas, leido.Tramos);
+    }
+
+    /// <summary>
+    /// El resumen de una réplica y, de las tablas que la tienda mandó con sus tramos, el detalle de los tramos que no coinciden: las
+    /// llaves que el central tiene en ellos, con la huella de cada fila. Todo de la misma lectura, así que el detalle es de la misma
+    /// base que el resumen.
+    /// <para>
+    /// En el detalle caben <paramref name="llavesMaximas"/> llaves y <paramref name="bytesMaximos"/> bytes de JSON entre todas las
+    /// tablas, y ese techo es duro: nunca se pasa. Un tramo va entero o no va: si alguno no cupo, su tabla lo dice
+    /// (<see cref="DetalleDeUnaTabla.Completo"/>), y si ni uno cupo va sin tramos.
+    /// </para>
+    /// </summary>
+    /// <param name="replica">La réplica, ya abierta y sin una transacción en curso.</param>
+    /// <param name="deLaTienda">
+    /// Los tramos de la tienda, de las tablas que se van a detallar. Quien llama ya revisó su forma (256 por tabla) y que cada tabla
+    /// se compare con las mismas columnas; un nombre que no es de una tabla que sube no hace nada.
+    /// </param>
+    public static async Task<(LecturaDelCuadre Lectura, IReadOnlyList<DetalleDeUnaTabla> Detalle)> DeLaReplicaConDetalleAsync(
+        SqliteConnection replica, IReadOnlyList<TramosDeUnaTabla> deLaTienda, int llavesMaximas = ContratoDelCuadre.LlavesDelDetalleMaximas,
+        int bytesMaximos = ContratoDelCuadre.BytesDelDetalleMaximos, CancellationToken ct = default)
+    {
+        var suyos = deLaTienda.ToDictionary(t => t.Tabla, t => t.Tramos, StringComparer.Ordinal);
+        using var lectura = replica.BeginTransaction(deferred: true);
+        var instante = Instante(replica, lectura);
+        var leido = await EnPrioridadBajaAsync(() => Leer(replica, lectura, null, suyos, llavesMaximas, bytesMaximos, null, ct));
+        return (new LecturaDelCuadre(instante.Sucursal, instante.Epoca, instante.Hasta, instante.Estructura, leido.Tablas, leido.Tramos),
+            leido.Detalle);
+    }
+
+    /// <summary>
+    /// De quién es una réplica y en qué instante va, sin leer sus tablas: su sucursal, su época, hasta qué cambio aplicó y su
+    /// estructura. Para no calcular un resumen que no se va a comparar.
+    /// </summary>
+    /// <param name="replica">La réplica, ya abierta y sin una transacción en curso.</param>
+    public static InstanteDeLaReplica InstanteDeLaReplica(SqliteConnection replica)
+    {
+        using var lectura = replica.BeginTransaction(deferred: true);
+        return Instante(replica, lectura);
+    }
+
+    private static InstanteDeLaReplica Instante(SqliteConnection replica, SqliteTransaction lectura)
+    {
+        using var leer = replica.CreateCommand();
+        leer.Transaction = lectura;
+        leer.CommandText = $"SELECT \"Sucursal\", \"Epoca\", \"Hasta\" FROM \"{ReplicasDelCentral.TablaRecibido}\" WHERE \"Id\" = 1";
+        using var lector = leer.ExecuteReader();
+        if (!lector.Read() || !Guid.TryParse(lector.GetString(0), out var sucursal) || !Guid.TryParse(lector.GetString(1), out var epoca))
+            throw new InvalidOperationException("La réplica no dice de qué sucursal y de qué época es.");
+        var hasta = lector.GetInt64(2);
+        lector.Close();
+        return new InstanteDeLaReplica(sucursal, epoca, hasta, Estructura(replica, lectura));
     }
 
     /// <summary>La última migración aplicada en la base.</summary>
@@ -106,27 +162,120 @@ public static class ResumenDeLaBase
         return leer.ExecuteScalar() as string ?? "";
     }
 
-    private static (IReadOnlyList<TablaDelResumen> Tablas, IReadOnlyList<TramosDeUnaTabla> Tramos) Leer(SqliteConnection conexion,
-        SqliteTransaction lectura, IReadOnlyCollection<string>? conTramos, Action<string>? alLeerTabla, CancellationToken ct)
+    private sealed record Leido(IReadOnlyList<TablaDelResumen> Tablas, IReadOnlyList<TramosDeUnaTabla> Tramos,
+        IReadOnlyList<DetalleDeUnaTabla> Detalle);
+
+    private static Leido Leer(SqliteConnection conexion, SqliteTransaction lectura, IReadOnlyCollection<string>? conTramos,
+        IReadOnlyDictionary<string, IReadOnlyList<TramoDelCuadre>>? deLaTienda, int llavesMaximas, int bytesMaximos,
+        Action<string>? alLeerTabla, CancellationToken ct)
     {
         // Los nombres pedidos solo se buscan entre los del modelo: nunca van a una consulta.
         var pedidas = conTramos is null ? null : new HashSet<string>(conTramos, StringComparer.Ordinal);
         var forma = new FormaFija();
         var tablas = new List<TablaDelResumen>(Tablas.Count);
         var tramos = new List<TramosDeUnaTabla>();
+        var detalle = new List<DetalleDeUnaTabla>();
+        var caben = (long)llavesMaximas;
+        // De los bytes se aparta primero lo de cada tabla que va en el detalle, quepan o no sus tramos: lo que queda es para ellos.
+        var cabenBytes = bytesMaximos - (deLaTienda?.Keys.Sum(tabla => (long)BytesDeUnaTabla + tabla.Length) ?? 0);
         foreach (var tabla in Tablas)
         {
             ct.ThrowIfCancellationRequested();
-            var deLaTabla = pedidas?.Contains(tabla.Nombre) == true ? new TramoDelCuadre[ContratoDelCuadre.Tramos] : null;
+            var suyos = deLaTienda?.GetValueOrDefault(tabla.Nombre);
+            var deLaTabla = suyos is not null || pedidas?.Contains(tabla.Nombre) == true ? new TramoDelCuadre[ContratoDelCuadre.Tramos] : null;
             var (filas, suma) = LeerTabla(conexion, lectura, tabla, forma, deLaTabla, ct);
             tablas.Add(new TablaDelResumen(tabla.Nombre, tabla.Columnas, filas, suma));
             if (deLaTabla is not null)
                 tramos.Add(new TramosDeUnaTabla(tabla.Nombre, deLaTabla));
+            if (suyos is not null)
+                detalle.Add(Detallar(conexion, lectura, tabla, forma, deLaTabla!, suyos, ref caben, ref cabenBytes, ct));
             alLeerTabla?.Invoke(tabla.Nombre);
             // Entre una tabla y otra se suelta el procesador: si algo más quiere correr, va primero.
             Thread.Yield();
         }
-        return (tablas, tramos);
+        return new Leido(tablas, tramos, detalle);
+    }
+
+    /// <summary>Lo que ocupa en el JSON del detalle una tabla sin sus tramos (su nombre va aparte) y un tramo sin sus llaves, de sobra.</summary>
+    private const int BytesDeUnaTabla = 64;
+    private const int BytesDeUnTramo = 32;
+
+    /// <summary>
+    /// El detalle de una tabla: de los tramos en que la réplica y la tienda no coinciden, las llaves que tiene la réplica con la
+    /// huella de cada fila. Cuántas llaves trae cada tramo ya se sabe (se acaban de contar), así que primero se decide cuáles caben
+    /// y después se lee la tabla otra vez, quedándose solo con esos.
+    /// <para>
+    /// Lo que cabe es un techo duro, en llaves (<paramref name="caben"/>) y en bytes del JSON (<paramref name="cabenBytes"/>, ya
+    /// sin lo de cada tabla), entre todas las tablas. Un tramo con más llaves de las que caben no se lee. Cuánto pesa cada llave se
+    /// sabe hasta leerla: el tramo que al leerlo pasa de los bytes se quita entero y devuelve su sitio. Así nunca se guarda en
+    /// memoria más de lo que cabe.
+    /// </para>
+    /// </summary>
+    private static DetalleDeUnaTabla Detallar(SqliteConnection conexion, SqliteTransaction lectura, TablaQueSeResume tabla, FormaFija forma,
+        TramoDelCuadre[] aqui, IReadOnlyList<TramoDelCuadre> enLaTienda, ref long caben, ref long cabenBytes, CancellationToken ct)
+    {
+        var llaves = new List<FilaDelDetalle>?[ContratoDelCuadre.Tramos];
+        var pesan = new long[ContratoDelCuadre.Tramos];
+        var completo = true;
+        var hayQueLeer = false;
+        for (var tramo = 0; tramo < ContratoDelCuadre.Tramos; tramo++)
+        {
+            if (aqui[tramo] == enLaTienda[tramo])
+                continue;
+            // Un tramo va entero o no va. Si ni uno cabe, la tabla va sin tramos: el techo no se pasa por ninguno.
+            if (aqui[tramo].Filas > caben || cabenBytes < BytesDeUnTramo)
+            {
+                completo = false;
+                continue;
+            }
+            caben -= aqui[tramo].Filas;
+            cabenBytes -= BytesDeUnTramo;
+            llaves[tramo] = new List<FilaDelDetalle>((int)aqui[tramo].Filas);
+            hayQueLeer |= aqui[tramo].Filas > 0;
+        }
+        // Un tramo que la réplica tiene vacío no necesita otra lectura: va sin llaves, y la tienda sube las suyas.
+        if (hayQueLeer)
+        {
+            using var leer = conexion.CreateCommand();
+            leer.Transaction = lectura;
+            leer.CommandText = tabla.Leer;
+            using var lector = leer.ExecuteReader();
+            var valores = new object[tabla.Columnas.Count];
+            var filas = 0L;
+            while (lector.Read())
+            {
+                if ((++filas & 0xFFF) == 0)
+                    ct.ThrowIfCancellationRequested();
+                lector.GetValues(valores);
+                forma.Empezar();
+                foreach (var posicion in tabla.PosicionesDeLaLlave)
+                    forma.Agregar(valores[posicion]);
+                var tramo = forma.Tramo();
+                if (llaves[tramo] is not { } delTramo)
+                    continue;
+                var llave = tabla.PosicionesDeLaLlave.Select(posicion => ValorDeFila.DeSqlite(valores[posicion])).ToList();
+                forma.Empezar();
+                foreach (var valor in valores)
+                    forma.Agregar(valor);
+                var fila = new FilaDelDetalle(llave, forma.Huella());
+                // Lo que pesa de verdad en la respuesta, con su coma: una llave de texto largo o con acentos pesa más que sus letras.
+                var pesa = JsonSerializer.SerializeToUtf8Bytes(fila, ContratoDelCuadre.Json).Length + 1;
+                if (pesa > cabenBytes)
+                {
+                    // Este tramo ya no cabe: se quita entero, con lo que llevaba, y su sitio queda para los demás.
+                    cabenBytes += pesan[tramo] + BytesDeUnTramo;
+                    caben += aqui[tramo].Filas;
+                    llaves[tramo] = null;
+                    completo = false;
+                    continue;
+                }
+                cabenBytes -= pesa;
+                pesan[tramo] += pesa;
+                delTramo.Add(fila);
+            }
+        }
+        return new DetalleDeUnaTabla(tabla.Nombre, completo, Enumerable.Range(0, ContratoDelCuadre.Tramos).Where(tramo => llaves[tramo] is not null)
+            .Select(tramo => new DetalleDeUnTramo(tramo, llaves[tramo]!)).ToList());
     }
 
     /// <summary>Una tabla, de corrido: cuántas filas y la suma de sus huellas; y, si se piden, lo mismo repartido en sus tramos.</summary>
@@ -213,6 +362,9 @@ public sealed record TablaQueSeResume(string Nombre, IReadOnlyList<string> Llave
         return new TablaQueSeResume(entidad.GetTableName()!, llave, columnas);
     }
 }
+
+/// <summary>De quién es una réplica y en qué instante va: su época, hasta qué cambio aplicó y su última migración.</summary>
+public sealed record InstanteDeLaReplica(Guid Sucursal, Guid Epoca, long Hasta, string Estructura);
 
 /// <summary>
 /// Lo que se leyó de una base en un mismo momento: de quién es, en qué instante va (su época y su cambio) y el resumen de cada tabla

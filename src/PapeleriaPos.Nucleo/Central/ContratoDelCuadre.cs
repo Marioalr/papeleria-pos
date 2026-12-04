@@ -34,6 +34,12 @@ public static class ContratoDelCuadre
     /// <summary>Lo más de llaves que trae el detalle de una respuesta. Si no cupieron todas, lo dice (<see cref="DetalleDeUnaTabla.Completo"/>).</summary>
     public const int LlavesDelDetalleMaximas = 20_000;
 
+    /// <summary>
+    /// Lo más que pesa el detalle de una respuesta, en bytes de su JSON: el otro techo, para llaves largas. Lo demás de la respuesta
+    /// (los nombres de las tablas) cabe de sobra en lo que falta para <see cref="BytesDeLaRespuestaMaximos"/>.
+    /// </summary>
+    public const int BytesDelDetalleMaximos = 3 * 1024 * 1024;
+
     /// <summary>Lo más que pesa una petición del cuadre comprimida.</summary>
     public const int BytesComprimidosMaximos = 256 * 1024;
 
@@ -42,6 +48,38 @@ public static class ContratoDelCuadre
 
     /// <summary>Lo más que pesa una respuesta del cuadre: una más grande no se lee.</summary>
     public const int BytesDeLaRespuestaMaximos = 4 * 1024 * 1024;
+
+    /// <summary>
+    /// La ruta del central que recibe el resumen: como los lotes, con la llave de la sucursal
+    /// (<c>Authorization: Bearer …</c>) y el JSON comprimido con gzip.
+    /// </summary>
+    public const string Ruta = "/api/central/cuadre";
+
+    /// <summary>Las peticiones de cuadre que el central acepta de cada sucursal en una hora; con más, 429.</summary>
+    public const int PorHora = 60;
+
+    /// <summary>
+    /// Las rondas seguidas sin mejorar (los mismos tramos distintos, o más) con que una tabla queda como «diferencia»: ya no se
+    /// espera a que se corrija sola, y se avisa.
+    /// </summary>
+    public const int RondasSinMejorar = 3;
+
+    /// <summary>Los días como negocio que caben en una petición: hoy y los 7 anteriores.</summary>
+    public const int DiasMaximos = 8;
+
+    /// <summary>Las partidas que caben en un día.</summary>
+    public const int PartidasMaximas = 1000;
+
+    /// <summary>
+    /// Cómo es la versión del programa que dice la tienda («1.0.160», «0.0.0-local»): letras, números, puntos y guiones, de a lo
+    /// más 64 caracteres.
+    /// </summary>
+    public static readonly System.Text.RegularExpressions.Regex FormaDelPrograma = new(@"^[A-Za-z0-9][A-Za-z0-9.+_-]{0,63}\z",
+        System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    /// <summary>Cómo es el nombre de una partida del día («cobros.efectivo»): letras, números, puntos, guiones y dos puntos.</summary>
+    public static readonly System.Text.RegularExpressions.Regex FormaDeLaPartida = new(@"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}\z",
+        System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
     /// <summary>
     /// Las opciones del JSON de los dos lados: nombres en camelCase, también los resultados («otroInstante»), y sin sangría. Las
@@ -61,6 +99,158 @@ public static class ContratoDelCuadre
             JsonSerializer.Serialize(gzip, resumen, Json);
         return salida.ToArray();
     }
+
+    /// <summary>
+    /// Descomprime el cuerpo de una petición, sin pasarse de los límites. Si pesa de más, comprimido o ya descomprimido,
+    /// <see cref="ResumenRechazado"/> con 413; si no es gzip o viene cortado, con 400. No lee el JSON
+    /// (<see cref="LeerCabecera"/> y <see cref="LeerResumen"/>).
+    /// </summary>
+    public static byte[] Descomprimir(byte[] cuerpo)
+    {
+        if (cuerpo.Length > BytesComprimidosMaximos)
+            throw new ResumenRechazado(413, $"El resumen comprimido pasa de {BytesComprimidosMaximos / 1024} KB.");
+        byte[] json;
+        try
+        {
+            using var gzip = new GZipStream(new MemoryStream(cuerpo, writable: false), CompressionMode.Decompress);
+            using var destino = new MemoryStream();
+            var bufer = new byte[81920];
+            int leidos;
+            while ((leidos = gzip.Read(bufer)) > 0)
+            {
+                if (destino.Length + leidos > BytesSinComprimirMaximos)
+                    throw new ResumenRechazado(413, $"El resumen descomprimido pasa de {BytesSinComprimirMaximos / 1024 / 1024} MB.");
+                destino.Write(bufer, 0, leidos);
+            }
+            json = destino.ToArray();
+        }
+        catch (InvalidDataException)
+        {
+            throw new ResumenRechazado(400, "El resumen no es gzip, o viene cortado.");
+        }
+        // GZipStream no avisa si el gzip viene cortado: entrega lo que alcanzó. El gzip termina con el largo de lo descomprimido.
+        if (cuerpo.Length < 18 || BinaryPrimitives.ReadUInt32LittleEndian(cuerpo.AsSpan(cuerpo.Length - 4)) != (uint)json.Length)
+            throw new ResumenRechazado(400, "El resumen viene cortado: el gzip no termina donde dice.");
+        return json;
+    }
+
+    /// <summary>
+    /// La cabecera de un resumen (<see cref="CabeceraDelCuadre"/>), aunque el resto venga en una versión del cuadre que este programa
+    /// no entiende: con ella el central contesta «espera» en lugar de rechazarlo. Si ni la cabecera se lee,
+    /// <see cref="ResumenRechazado"/> con 400.
+    /// </summary>
+    public static CabeceraDelCuadre LeerCabecera(byte[] json)
+    {
+        CabeceraDelCuadre? cabecera;
+        try
+        {
+            cabecera = JsonSerializer.Deserialize<CabeceraDelCuadre>(json, Json);
+        }
+        catch (JsonException)
+        {
+            cabecera = null;
+        }
+        if (cabecera is null || cabecera.Cuadre <= 0 || cabecera.Sucursal == Guid.Empty || cabecera.Epoca == Guid.Empty || cabecera.Hasta < 0)
+            throw new ResumenRechazado(400, "El resumen no se lee: le falta su cabecera (la versión del cuadre, la sucursal, la época y el cambio).");
+        return cabecera;
+    }
+
+    /// <summary>
+    /// El resumen completo, ya revisada su forma (<see cref="RevisarForma"/>). Solo para <see cref="Cuadre"/>: de una versión más
+    /// nueva se lee solo la cabecera. Si el JSON no se lee, <see cref="ResumenRechazado"/> con 400; si se lee pero su forma no sirve,
+    /// con 422. Lo que se contesta nunca repite lo que llegó.
+    /// </summary>
+    public static ResumenDelCuadre LeerResumen(byte[] json)
+    {
+        ResumenDelCuadre? resumen;
+        try
+        {
+            resumen = JsonSerializer.Deserialize<ResumenDelCuadre>(json, Json);
+        }
+        catch (JsonException)
+        {
+            resumen = null;
+        }
+        if (resumen is null)
+            throw new ResumenRechazado(400, "El resumen no se lee: no es un JSON del contrato del cuadre.");
+        RevisarForma(resumen);
+        return resumen;
+    }
+
+    /// <summary>
+    /// Revisa la forma de un resumen que llegó: que estén sus partes, que cada nombre de tabla y de columna tenga la forma de un
+    /// nombre (<see cref="ContratoDeSubida.Nombre"/>: nada de comillas, espacios ni SQL), que nada se repita y que nada pase de su
+    /// tope. Con algo mal, <see cref="ResumenRechazado"/> con 422 y un motivo fijo: nunca repite lo que llegó.
+    /// <para>
+    /// No revisa que las tablas existan ni que las cuentas sean ciertas: eso lo decide el central comparando con su réplica.
+    /// </para>
+    /// </summary>
+    public static void RevisarForma(ResumenDelCuadre resumen)
+    {
+        if (resumen.Cuadre <= 0 || resumen.Sucursal == Guid.Empty || resumen.Epoca == Guid.Empty || resumen.Hasta < 0)
+            throw Invalido("le falta su cabecera (la versión del cuadre, la sucursal, la época y el cambio)");
+        if (resumen.Estructura is null || !ContratoDeSubida.FormaDeLaEstructura.IsMatch(resumen.Estructura))
+            throw Invalido("su estructura no es el Id de una migración (14 dígitos, guion bajo y su nombre)");
+        if (resumen.Programa is null || !FormaDelPrograma.IsMatch(resumen.Programa))
+            throw Invalido("la versión del programa no tiene la forma de una versión");
+        if (resumen.Tablas is null || resumen.Tablas.Count > ContratoDeSubida.TablasMaximas)
+            throw Invalido($"no trae sus tablas, o trae más de {ContratoDeSubida.TablasMaximas}");
+
+        var tablas = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var tabla in resumen.Tablas)
+        {
+            if (tabla?.Tabla is null || !ContratoDeSubida.Nombre.IsMatch(tabla.Tabla) || !tablas.Add(tabla.Tabla))
+                throw Invalido("trae una tabla sin nombre, con un nombre que no es un nombre, o repetida");
+            if (tabla.Columnas is null || tabla.Columnas.Count is 0 or > ContratoDeSubida.ColumnasMaximas
+                || tabla.Columnas.Any(c => c is null || !ContratoDeSubida.Nombre.IsMatch(c))
+                || tabla.Columnas.Distinct(StringComparer.Ordinal).Count() != tabla.Columnas.Count)
+                throw Invalido($"una tabla viene sin columnas, con más de {ContratoDeSubida.ColumnasMaximas}, con una repetida o con una "
+                    + "que no es un nombre");
+            if (tabla.Filas < 0)
+                throw Invalido("una tabla dice que tiene menos de cero filas");
+        }
+
+        if (resumen.Tramos is { } tramos)
+        {
+            if (tramos.Count > TablasConTramosMaximas)
+                throw Invalido($"trae los tramos de más de {TablasConTramosMaximas} tablas");
+            var conTramos = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var deUna in tramos)
+            {
+                if (deUna?.Tabla is null || !tablas.Contains(deUna.Tabla) || !conTramos.Add(deUna.Tabla))
+                    throw Invalido("trae los tramos de una tabla que no está en el resumen, o dos veces los de la misma");
+                if (deUna.Tramos is null || deUna.Tramos.Count != Tramos)
+                    throw Invalido($"los tramos de una tabla no son {Tramos}");
+            }
+        }
+
+        if (resumen.Dias is { } dias)
+        {
+            if (dias.Count > DiasMaximos || dias.Any(d => d is null) || dias.Select(d => d.Fecha).Distinct().Count() != dias.Count)
+                throw Invalido($"trae más de {DiasMaximos} días, o uno repetido");
+            foreach (var dia in dias)
+                if (dia.Partidas is null || dia.Partidas.Count > PartidasMaximas || dia.Partidas.Keys.Any(p => !FormaDeLaPartida.IsMatch(p)))
+                    throw Invalido($"un día viene sin partidas, con más de {PartidasMaximas} o con una cuyo nombre no es un nombre");
+        }
+    }
+
+    private static ResumenRechazado Invalido(string porQue) => new(422, $"El resumen no tiene la forma del contrato: {porQue}.");
+}
+
+/// <summary>
+/// Lo que el central lee primero de cada resumen, y que no cambia de nombre entre versiones del cuadre: la versión, de quién es y
+/// en qué instante se tomó.
+/// </summary>
+public sealed record CabeceraDelCuadre(int Cuadre, Guid Sucursal, Guid Epoca, long Hasta);
+
+/// <summary>
+/// Un resumen que el central no acepta: pesa de más (413), no se lee (400) o su forma no sirve (422). El mensaje es para la tienda
+/// y es fijo: nunca repite lo que llegó.
+/// </summary>
+public sealed class ResumenRechazado(int http, string motivo) : Exception(motivo)
+{
+    /// <summary>El código HTTP con que se contesta.</summary>
+    public int Http { get; } = http;
 }
 
 /// <summary>
@@ -346,8 +536,9 @@ public sealed record DiaDistinto(DateOnly Fecha, IReadOnlyList<string> Partidas)
 
 /// <summary>El detalle de una tabla: los tramos que no coinciden, con las filas que el central tiene en ellos.</summary>
 /// <param name="Completo">
-/// Si están todos los tramos distintos de la tabla. Si no cupieron (<see cref="ContratoDelCuadre.LlavesDelDetalleMaximas"/>), la
-/// tienda marca la tabla entera.
+/// Si están todos los tramos distintos de la tabla. Si no cupieron (<see cref="ContratoDelCuadre.LlavesDelDetalleMaximas"/> y
+/// <see cref="ContratoDelCuadre.BytesDelDetalleMaximos"/>, entre todas las tablas de la respuesta), van los que sí, cada uno
+/// entero; si ni uno cupo, la tabla va sin tramos.
 /// </param>
 public sealed record DetalleDeUnaTabla(string Tabla, bool Completo, IReadOnlyList<DetalleDeUnTramo> Tramos);
 

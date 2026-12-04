@@ -2348,6 +2348,9 @@ namespace PapeleriaPos.Datos.Migraciones
                         .HasColumnType("INTEGER")
                         .HasDefaultValue(50000L);
 
+                    b.Property<bool>("VariantesCompactas")
+                        .HasColumnType("INTEGER");
+
                     b.Property<long>("Version")
                         .HasColumnType("INTEGER");
 

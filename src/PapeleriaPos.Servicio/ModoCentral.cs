@@ -14,7 +14,8 @@ namespace PapeleriaPos.Servicio;
 /// <c>"PapeleriaPos": { "Modo": "Central" }</c> en su configuración (servicio.json, en la carpeta de datos; o la variable de entorno
 /// <c>PapeleriaPos__Modo</c>). Corre en la nube, en Linux ARM de 64 bits.
 /// <para>
-/// Arranca solo lo suyo: su estado, el enlace de las sucursales y los lotes que suben (paso 4, <see cref="Central.ApiCentral"/>), con
+/// Arranca solo lo suyo: su estado, el enlace de las sucursales, los lotes que suben (paso 4, <see cref="Central.ApiCentral"/>) y el
+/// cuadre de cada réplica con su tienda (paso 6, <see cref="CuadreDelCentral"/>), con
 /// <c>central.db</c> y una réplica por sucursal en su carpeta de datos. No arranca la venta, el puente de eleventa, Telegram, la vigilancia
 /// de impresoras ni de la red, el descubrimiento en la red ni Control Print; no abre la base de una tienda como tal (las réplicas solo se
 /// migran: nada de lo que la tienda corre al preparar su base) y no hace respaldos. Tampoco hay confianza local: ni el paso sin llave
@@ -98,9 +99,14 @@ public static class ModoCentral
         builder.Services.TryAddSingleton(TimeProvider.System);
         builder.Services.TryAddSingleton(replicas);
         builder.Services.TryAddSingleton(new OpcionesDelReceptor());
+        builder.Services.TryAddSingleton(new OpcionesDelCuadre());
         builder.Services.AddSingleton(p => new EnlaceDeSucursales(carpeta, p.GetRequiredService<TimeProvider>()));
         builder.Services.AddSingleton(p => new ReceptorDeLotes(carpeta, p.GetRequiredService<ReplicasDelCentral>(),
             p.GetRequiredService<TimeProvider>(), p.GetRequiredService<ILogger<ReceptorDeLotes>>(), p.GetRequiredService<OpcionesDelReceptor>()));
+        // El cuadre comparte el candado de los lotes: por eso recibe al mismo receptor.
+        builder.Services.AddSingleton(p => new CuadreDelCentral(carpeta, p.GetRequiredService<ReplicasDelCentral>(),
+            p.GetRequiredService<ReceptorDeLotes>(), p.GetRequiredService<TimeProvider>(), p.GetRequiredService<ILogger<CuadreDelCentral>>(),
+            p.GetRequiredService<OpcionesDelCuadre>()));
         ApiCentral.AgregarLimites(builder.Services, builder.Configuration);
 
         var app = builder.Build();
