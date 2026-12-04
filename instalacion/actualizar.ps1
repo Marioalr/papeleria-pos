@@ -53,7 +53,8 @@
       - si no contesta, lo que se hace con la base lo dice lo que hay en el disco desde que empezó el cambio (el contrato con la migración
         del servicio, 1C), nunca que el servicio esté deshabilitado ni la edad de la nota:
           con la marca de su migración (pos.db.migrando), la versión nueva nunca terminó de migrar y nadie vendió con esa base: regresa
-          los programas y la base;
+          los programas y la base. Lo mismo con su aviso de que se negó a migrar por el tope (pos.db.migracion-sin-empezar), de después
+          de esa vez y más nuevo que todos sus respaldos de antes de migrar;
           sin la marca y con su respaldo de antes de migrar (pos-…-antes-de-migrar-….db) más nuevo, o con respaldos de siempre hechos
           después, pudo vender con esa base: no se le pone la de antes. Se deja como está y termina con 2 (NO VENDAS); correrlo otra vez
           lo revisa de nuevo. Sin la marca ni ese respaldo, lo mismo si la base ya traía la marca antes de empezar (está en su respaldo):
@@ -106,10 +107,14 @@ $estadoUrl = "http://localhost:$Puerto/api/estado"
 # tal como estaban. Un diario viejo junto a otra base se aplicaría sobre ella al abrirla (el #326 también lo mueve con la base).
 $archivosDeLaBase = @('pos.db', 'pos.db-wal', 'pos.db-shm', 'pos.db-journal', 'pos.db.en-uso', 'pos.db.danada')
 # Lo que deja el servicio junto a la base al migrarla (MigracionConRespaldo, 1C): su marca mientras migra, la copia de su respaldo mientras
-# la pone, la base a medio migrar que apartó y la cuenta de respaldos antes de migrar desde la última migración que terminó. Todo habla de
+# la pone, la base a medio migrar que apartó, la cuenta de respaldos antes de migrar desde la última migración que terminó y el aviso de
+# que se negó a hacer otro por el tope (sin empezar a migrar). Todo habla de
 # la base que tiene al lado: se respalda, se aparta y se regresa con ella. Junto a otra base, la marca o la cuenta harían que la siguiente
 # migración tomara por suyo un respaldo que no es de ella.
-$deLaMigracion = @('pos.db.migrando', 'pos.db.regresando*', 'migracion-cortada', 'pos.db.respaldos-sin-migrar')
+$deLaMigracion = @('pos.db.migrando', 'pos.db.regresando*', 'migracion-cortada', 'pos.db.respaldos-sin-migrar', 'pos.db.migracion-sin-empezar')
+# El aviso del tope (acuerdo con 1C, tercera revisión del #323): el servicio lo escribe cada vez que se niega a hacer otro respaldo de antes
+# de migrar, sin haber empezado a migrar, y lo quita al hacer uno nuevo y al terminar. Solo cuenta su fecha.
+$migracionSinEmpezar = 'pos.db.migracion-sin-empezar'
 # El respaldo que hace el servicio antes de migrar (pos-AAAA-MM-DD-antes-de-migrar-….db, Respaldos.AntesDeMigrar): es de la base de
 # antes, la que hace falta para regresar a mano. No se aparta con los de la versión nueva.
 $antesDeMigrar = 'antes-de-migrar'
@@ -1039,7 +1044,10 @@ function Decision([string]$que, [string]$porque) { [pscustomobject]@{ Que = $que
 #              hizo la nueva), o la base ya traía la marca antes de esa vez (su respaldo la trae: la nueva pudo terminar de migrar con el
 #              respaldo de antes de migrar de esa otra vez, sin hacer otro, así que no tenerlo no prueba nada): pudo vender con ella; nunca
 #              se le pone la de antes;
-#   'base'     la marca de su migración (pos.db.migrando): nunca terminó de migrar y nadie vendió con esa base; los programas y la base;
+#   'base'     la marca de su migración (pos.db.migrando): nunca terminó de migrar y nadie vendió con esa base; los programas y la base.
+#              Lo mismo con su aviso de que se negó a migrar por el tope (pos.db.migracion-sin-empezar) de después de esa vez y más nuevo
+#              que todos sus respaldos de antes de migrar, si se pudieron revisar todos: si una migración hubiera empezado después, habría
+#              hecho antes un respaldo más nuevo (un aviso que no se pudo borrar nunca da «base»);
 #   'no'       nada de eso: la base no se migró; solo los programas, y la base se queda como está, con lo que tenga.
 # Que el servicio esté deshabilitado no prueba nada (pudo deshabilitarse a mano, o un restaurar.ps1 que se cortó), ni la edad de la nota.
 function Que-Pasa-Con-La-Base([datetime]$desde) {
@@ -1063,6 +1071,11 @@ function Que-Pasa-Con-La-Base([datetime]$desde) {
         return (Decision 'base' 'la version nueva no termino de migrar la base (esta su marca, pos.db.migrando): nadie vendio con ella')
     }
     $antes = @(Antes-De-Migrar-Despues $desde)
+    $sinEmpezar = Get-Item -LiteralPath (Join-Path $datos $migracionSinEmpezar) -ErrorAction SilentlyContinue
+    if ($sinEmpezar -and -not $script:respaldosSinRevisar -and $sinEmpezar.LastWriteTime -ge $desde -and
+        @($antes | Where-Object { $_.LastWriteTime -ge $sinEmpezar.LastWriteTime }).Count -eq 0) {
+        return (Decision 'base' "la version nueva no llego a empezar a migrar (se nego a hacer otro respaldo de antes de migrar: esta $migracionSinEmpezar, mas nuevo que sus respaldos de antes de migrar): nadie vendio con ella")
+    }
     if ($antes.Count -gt 0) {
         return (Decision 'detener' "la version nueva ya habia migrado la base (su respaldo de antes de migrar: $(Nombres $antes)) y pudo vender con ella")
     }

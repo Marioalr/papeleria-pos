@@ -349,6 +349,49 @@ jobs:
           Remove-Item -LiteralPath $antesDeMigrar -Force
           Remove-Item -LiteralPath $aparte -Recurse -Force
 
+      # Acuerdo con 1C (#326, el tope de respaldos de antes de migrar; tercera revisión del #323): el servicio se negó a hacer otro respaldo
+      # de antes de migrar y no empezó a migrar. Deja pos.db.migracion-sin-empezar, sin la marca. Si ese aviso es de después del corte y más
+      # nuevo que todos sus respaldos de antes de migrar, nadie vendió con esa base: regresa los programas y la base. Con un respaldo de
+      # antes de migrar más nuevo que el aviso (una migración que empezó después, y el aviso que no se pudo borrar), se detiene.
+      - name: Un corte y la version nueva se nego a migrar por el tope - regresa con la base, salvo un respaldo de antes de migrar mas nuevo
+        run: |
+          . .github\instalacion\ayudas.ps1
+          Que ($null -ne (Esperar-Version '1.0.2' 60)) 'en la 1.0.2'
+          $r = Cortar-Al-Ver (Join-Path $Paquetes 'roto\actualizar.ps1') @() 'Arrancando el servicio'
+          Que $r.Vio 'se corto al ir a arrancar el servicio nuevo (el 1.0.3, que no arranca)'
+          Que (Como-Tras-Un-Apagon) 'el servicio quedo detenido'
+          Set-Service -Name PapeleriaPos -StartupType Automatic
+          $corte = (Respaldos)[-1].FullName
+          $respaldos = Join-Path $Datos 'respaldos'
+          New-Item -ItemType Directory -Force -Path $respaldos | Out-Null
+          $hoy = Get-Date -Format 'yyyy-MM-dd'
+          $aviso = Join-Path $Datos 'pos.db.migracion-sin-empezar'
+          # Un respaldo de antes de migrar de un intento, y después el aviso de que se negó por el tope.
+          $antes1 = Join-Path $respaldos "pos-$hoy-antes-de-migrar-$(Get-Date -Format 'HHmmss').db"
+          Que (Marca respaldar $antes1) 'un respaldo de antes de migrar de un intento'
+          Start-Sleep -Seconds 2
+          Set-Content -LiteralPath $aviso -Value '{}' -Encoding ASCII
+          Start-Sleep -Seconds 2
+          # Con otro respaldo de antes de migrar, más nuevo que el aviso: se detiene, sin tocar nada.
+          $antes2 = Join-Path $respaldos "pos-$hoy-antes-de-migrar-$(Get-Date -Format 'HHmmss')-2.db"
+          Que (Marca respaldar $antes2) 'otro respaldo de antes de migrar, mas nuevo que el aviso'
+          $r = Correr (Join-Path $Paquetes 'roto\actualizar.ps1')
+          Que ($r.Codigo -eq 2 -and $r.Texto -match 'ya habia migrado la base' -and (Lo-Que-Ensena-El-Instalador $r) -match 'NO VENDAS EN ESTA CAJA') 'con un respaldo de antes de migrar mas nuevo que el aviso: se detiene'
+          Que ((Version-De $ExeServicio) -eq '1.0.3' -and (Test-Path -LiteralPath $aviso) -and -not (Test-Path -LiteralPath (Join-Path $corte 'base-que-habia'))) 'sin tocar nada'
+          Remove-Item -LiteralPath $antes2 -Force
+          # Solo el aviso, más nuevo que sus respaldos de antes de migrar: regresa los programas y la base.
+          Que (Como-Tras-Un-Apagon) 'detenido otra vez'
+          Set-Service -Name PapeleriaPos -StartupType Automatic
+          $r = Correr (Join-Path $Paquetes 'roto\actualizar.ps1')
+          Que ($r.Codigo -eq 1 -and $r.Texto -match 'no llego a empezar a migrar' -and $r.Texto -match 'Se regreso a la version 1\.0\.2') 'regreso a la 1.0.2 con la base: termino con 1'
+          Que ($null -ne (Esperar-Version '1.0.2' 60) -and (Marca revisar)) 'contesta la 1.0.2, con la base de antes'
+          $aparte = Join-Path $corte 'base-que-habia'
+          Que ((Test-Path -LiteralPath (Join-Path $aparte 'pos.db.migracion-sin-empezar')) -and -not (Test-Path -LiteralPath $aviso)) 'el aviso se aparto con la base que habia, y no quedo junto a la que se puso'
+          Que (-not (Test-Path -LiteralPath $NotaDeActualizacion)) 'sin la nota'
+          # Lo que haría quien lo revisa: para que los pasos que cuentan o restauran respaldos no los vean.
+          Remove-Item -LiteralPath $antes1 -Force
+          Remove-Item -LiteralPath $aparte -Recurse -Force
+
       # Auditoría 2, segunda revisión del #323: al retomar, si la versión nueva no arranca, lo que se hace con la base lo dice lo que hay en
       # el disco desde que empezó el cambio (el contrato con 1C), nunca que el servicio esté deshabilitado ni la edad de la nota. La versión
       # que no arranca es la del paquete roto, habilitada y detenida como la deja Windows, y después del corte se escribe en la base (una
