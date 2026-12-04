@@ -1509,6 +1509,8 @@ function Instalar {
     # al regresar aparto la base que habia, donde quedo.
     if ($habiaServicio -or $habiaCaja) {
         $cortada = Leer-Si-Esta $notaDeActualizacion
+        # Un corte justo al cambiarla deja solo la nueva (actualizar.ps1, Acabar-De-Cambiar-La-Nota, la pone en su lugar al retomar).
+        if ($cortada.Count -eq 0) { $cortada = Leer-Si-Esta "$notaDeActualizacion.nueva" }
         $corrida = Correr (Join-Path $Paquete 'actualizar.ps1')
         # Al regresar, actualizar.ps1 nunca escribe encima de la base que habia: la aparta, una vez por actualizacion, y lo dice cada vez que
         # corre. Donde, para «Como quedo» (tambien si no quedo): la primera que dijo y, si al retomar una cortada y despues actualizar
