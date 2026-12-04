@@ -158,12 +158,13 @@ function Contar-Lo-Que-Quedo([string]$corte, [datetime]$corrioUtc, [datetime]$te
     }
 }
 
-# Lo que tiene un archivo o una carpeta (sus archivos, con su tamaño): para saber si lo que quedó junto a la base es lo de la copia.
+# Lo que tiene un archivo o una carpeta (sus archivos, con su tamaño y su hora de escritura, que copiar y mover conservan): para saber si lo
+# que quedó junto a la base es lo de la copia, y no otro del mismo tamaño hecho después.
 function Lo-Que-Tiene([string]$ruta) {
     if (-not (Test-Path -LiteralPath $ruta)) { return '' }
     $item = Get-Item -LiteralPath $ruta -Force
-    if (-not $item.PSIsContainer) { return "$($item.Length)" }
-    (@(Get-ChildItem -LiteralPath $ruta -Recurse -File -Force | ForEach-Object { '{0}:{1}' -f $_.FullName.Substring($item.FullName.Length), $_.Length }) | Sort-Object) -join '|'
+    if (-not $item.PSIsContainer) { return '{0}:{1}' -f $item.Length, $item.LastWriteTimeUtc.Ticks }
+    (@(Get-ChildItem -LiteralPath $ruta -Recurse -File -Force | ForEach-Object { '{0}:{1}:{2}' -f $_.FullName.Substring($item.FullName.Length), $_.Length, $_.LastWriteTimeUtc.Ticks }) | Sort-Object) -join '|'
 }
 
 # Lo que promete el registro: volver a correr actualizar.ps1 (el mismo paquete) regresa la versión de antes con la base de antes de actualizar.

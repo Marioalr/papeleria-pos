@@ -27,6 +27,12 @@ internal sealed class VisorSinFallas(ILoggerProvider visor, Action<Exception> al
     /// mismos filtros: los que tenía por su tipo (el de «solo avisos y errores» de ASP.NET Core) se copian a este tipo. Sin el Visor (fuera
     /// de Windows) no hace nada. <paramref name="otroVisor"/> es para las pruebas: el proveedor que se envuelve, en lugar del del Visor.
     /// </summary>
+    /// <remarks>
+    /// El orden no importa (revisión del #344): un Visor que se agregue después (UseWindowsService, si alguien lo pone debajo de esto, lo
+    /// vuelve a agregar: el de aquí ya no lo reconoce como suyo) también se envuelve, al armar la fábrica de registros. Fuera de un servicio
+    /// de Windows, UseWindowsService no agrega nada: una prueba con el arranque de verdad no vería ese cambio de orden, y por eso se resuelve
+    /// aquí y no solo con una prueba.
+    /// </remarks>
     public static void Envolver(IServiceCollection servicios, Func<IServiceProvider, ILoggerProvider>? otroVisor = null)
     {
         var envolvio = false;
@@ -40,6 +46,20 @@ internal sealed class VisorSinFallas(ILoggerProvider visor, Action<Exception> al
         }
         if (!envolvio)
             return;
+        for (var i = servicios.Count - 1; i >= 0; i--)
+        {
+            if (servicios[i].ServiceType != typeof(ILoggerFactory) || servicios[i].ImplementationType != typeof(LoggerFactory))
+                continue;
+            // La misma fábrica que arma AddLogging, con los mismos proveedores, solo que un Visor suelto llega envuelto.
+            servicios[i] = ServiceDescriptor.Singleton<ILoggerFactory>(proveedor => new LoggerFactory(
+                proveedor.GetServices<ILoggerProvider>()
+                    .Select(p => p.GetType() == typeof(EventLogLoggerProvider) ? new VisorSinFallas(p, falla => AnotarEnArchivos(proveedor, falla)) : p)
+                    .ToList(),
+                proveedor.GetRequiredService<IOptionsMonitor<LoggerFilterOptions>>(),
+                proveedor.GetService<IOptions<LoggerFactoryOptions>>(),
+                proveedor.GetService<IExternalScopeProvider>()));
+            break;
+        }
         var delVisor = typeof(EventLogLoggerProvider).FullName;
         servicios.PostConfigure<LoggerFilterOptions>(opciones =>
         {

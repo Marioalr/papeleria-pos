@@ -80,6 +80,9 @@ public static class ModoCentral
         // Como servicio de Windows también arranca (las pruebas en Windows). En Linux lo levanta systemd (paso 8, instalacion/central/)
         // como un proceso simple: sin UseSystemd, la unidad es Type=simple.
         builder.Host.UseWindowsService(o => o.ServiceName = "PapeleriaPos");
+        // Lo que falle en el Visor de eventos no tumba lo que se estaba registrando (VisorSinFallas, revisión del #344). El central no
+        // tiene el registro en archivos de la tienda: ahí no queda la nota de que el Visor no se pudo escribir.
+        VisorSinFallas.Envolver(builder.Services);
 
         // El lote más grande que se acepta (el contrato): Kestrel corta antes lo que pase de ahí. La ruta lo vuelve a revisar al leer.
         builder.WebHost.ConfigureKestrel(o => o.Limits.MaxRequestBodySize = ContratoDeSubida.BytesComprimidosMaximos);

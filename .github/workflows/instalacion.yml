@@ -1449,6 +1449,73 @@ jobs:
           Como-Lo-Deja-Windows 'tope'
           $null = Volver-A-Correrlo-Regresa $corte 'migracion-sin-empezar'
 
+      # El Visor de eventos fallando de verdad (VisorSinFallas, revision del #344: en el CI del #339, el primer aviso de una instalacion no se
+      # pudo escribir ahi y tumbo la primera migracion de la base nueva). Con la fuente del servicio registrada en otro registro, cada
+      # escritura suya en Application falla (el Visor dice que no esta registrada en ese): solo esa fuente, sin tocar el servicio del Visor de
+      # Windows. Con una base nueva (todas las migraciones, con los avisos de EF), el 1.0.1 contesta, su registro en archivos anota una sola
+      # vez que el Visor no se pudo escribir (con eso se sabe que fallo de verdad) y no queda migracion-cortada. Al final, aunque algo falle,
+      # la fuente se quita del otro registro (el servicio la vuelve a poner en Application) y la base de antes regresa. Va al ultimo: nada
+      # despues depende de el. Solo en el CI.
+      - name: El Visor de eventos fallando de verdad - una base nueva migra y el registro lo anota una vez
+        run: |
+          . .github\instalacion\ayudas.ps1
+          . .github\instalacion\migracion.ps1
+          $inicio = Get-Date
+          $fuente = 'PapeleriaPos.Servicio'
+          $otroRegistro = 'PapeleriaPosPrueba'
+          $deAntes = Join-Path $env:RUNNER_TEMP 'visor-base-de-antes'
+          $laNueva = Join-Path $env:RUNNER_TEMP 'visor-base-nueva'
+          $loDeLaBase = @('pos.db', 'pos.db-wal', 'pos.db-shm', 'pos.db-journal', 'pos.db.en-uso', 'respaldos') + $DeLaMigracion
+          function Detener {
+            Stop-Service -Name PapeleriaPos -ErrorAction SilentlyContinue
+            $limite = (Get-Date).AddSeconds(60)
+            while (((Get-Service -Name PapeleriaPos).Status -ne 'Stopped' -or (Proceso-Del-Servicio) -ne 0) -and (Get-Date) -lt $limite) { Start-Sleep -Seconds 1 }
+            (Get-Service -Name PapeleriaPos).Status -eq 'Stopped' -and (Proceso-Del-Servicio) -eq 0
+          }
+          function Apartar([string]$hacia) {
+            New-Item -ItemType Directory -Force -Path $hacia | Out-Null
+            foreach ($uno in $loDeLaBase) {
+              $ruta = Join-Path $Datos $uno
+              if (Test-Path -LiteralPath $ruta) { Move-Item -LiteralPath $ruta -Destination $hacia -Force }
+            }
+          }
+          Que ($null -ne (Esperar-Version '1.0.1' 120)) 'en la 1.0.1'
+          Que (Detener) 'el servicio se detuvo'
+          Apartar $deAntes
+          $desde = (Registro-Del-Servicio).Length
+          $noSeDeshizo = @()
+          try {
+            if ([Diagnostics.EventLog]::SourceExists($fuente)) { [Diagnostics.EventLog]::DeleteEventSource($fuente) }
+            New-EventLog -LogName $otroRegistro -Source $fuente
+            Que ([Diagnostics.EventLog]::LogNameFromSourceName($fuente, '.') -eq $otroRegistro) "la fuente $fuente, en el registro $otroRegistro"
+            Start-Service -Name PapeleriaPos
+            Que ($null -ne (Esperar-Version '1.0.1' 180)) 'con una base nueva, el 1.0.1 migro y contesta'
+            $lineas = @((Registro-Del-Servicio).Substring($desde) -split "`r?`n")
+            for ($i = 0; $i -lt $lineas.Count; $i++) {
+              if ($lineas[$i] -match 'Empieza el registro del servicio|Se migra la base|migraci.n de la base a la versi.n 1\.0\.1 fall') { Write-Host "    $($lineas[$i])" }
+              if ($lineas[$i] -match 'No se pudo escribir en el Visor de eventos') { foreach ($j in $i..([Math]::Min($i + 2, $lineas.Count - 1))) { Write-Host "    $($lineas[$j])" } }
+            }
+            $notas = @($lineas | Where-Object { $_ -match 'No se pudo escribir en el Visor de eventos' }).Count
+            Que ($notas -eq 1) "el registro anoto una sola vez que el Visor no se pudo escribir: fallo de verdad (lo anoto $notas veces)"
+            Que (($lineas -join "`n") -match [regex]::Escape($otroRegistro)) "por la fuente en el registro $otroRegistro"
+            Que (@($lineas | Where-Object { $_ -match 'migraci.n de la base a la versi.n 1\.0\.1 fall' }).Count -eq 0) 'la migracion de la base nueva no fallo'
+            Que (-not (Test-Path -LiteralPath (Join-Path $Datos 'migracion-cortada'))) 'sin migracion-cortada junto a la base'
+          } finally {
+            # Aunque algo haya fallado: la fuente fuera del otro registro, y la base de antes en su lugar (la nueva se guarda en RUNNER_TEMP).
+            if (-not (Detener)) { $noSeDeshizo += 'el servicio no se detuvo' }
+            try { if ([Diagnostics.EventLog]::Exists($otroRegistro)) { Remove-EventLog -LogName $otroRegistro } } catch { $noSeDeshizo += "quitar el registro ${otroRegistro}: $($_.Exception.Message)" }
+            try { if ([Diagnostics.EventLog]::SourceExists($fuente)) { [Diagnostics.EventLog]::DeleteEventSource($fuente) } } catch { $noSeDeshizo += "quitar la fuente ${fuente}: $($_.Exception.Message)" }
+            try {
+              Apartar $laNueva
+              foreach ($item in @(Get-ChildItem -LiteralPath $deAntes -Force)) { Move-Item -LiteralPath $item.FullName -Destination $Datos -Force }
+            } catch { $noSeDeshizo += "regresar la base de antes: $($_.Exception.Message)" }
+            try { Start-Service -Name PapeleriaPos -ErrorAction Stop } catch { $noSeDeshizo += "arrancar el servicio: $($_.Exception.Message)" }
+            foreach ($que in $noSeDeshizo) { Write-Host "  No se pudo deshacer: $que" }
+            Write-Host "  Este paso tardo $([int]((Get-Date) - $inicio).TotalSeconds) s."
+          }
+          Que ($noSeDeshizo.Count -eq 0) 'se deshizo todo: la fuente fuera del otro registro y la base de antes en su lugar'
+          Que ($null -ne (Esperar-Version '1.0.1' 120) -and (Marca revisar)) 'el 1.0.1 contesta otra vez, con la base de antes'
+
       # Cada parte por su lado y sin detenerse en un error (en el #339, Get-ChildItem -Include devolvió también la carpeta y Get-Content se
       # detuvo ahí, sin mostrar nada): que se vea todo lo que se pueda. Horas en UTC, como el registro del CI.
       - name: Si algo fallo, los registros de actualizar.ps1 y del servicio, y lo que hay junto a la base
