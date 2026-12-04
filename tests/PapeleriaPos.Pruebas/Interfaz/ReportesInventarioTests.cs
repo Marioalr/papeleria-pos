@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.JSInterop;
 using PapeleriaPos.Datos;
+using PapeleriaPos.Herramientas.Ficticios;
 using PapeleriaPos.Interfaz;
 using PapeleriaPos.Interfaz.Componentes;
 using PapeleriaPos.Nucleo;
@@ -190,8 +191,12 @@ public sealed class ReportesInventarioTests(ServicioDePrueba servicio) : IClassF
         await CambiarAsync(p, "mov-tipo", "");
         await p.EscribirAsync("mov-buscar", "");
         await p.TeclaAsync("mov-buscar", "Enter");
-        await CambiarAsync(p, "mov-desde", "2026-09-30");
-        await CambiarAsync(p, "mov-hasta", "2026-09-30");
+        // Es su último día, que la base trae a semanas recientes (PapeleriaFicticiaReciente): ya no es siempre el 2026-09-30.
+        string cierre;
+        await using (var db = servicio.Base())
+            cierre = $"{HoraMexico.ALocal(await db.MovimientosInventario.Where(m => m.DocumentoTipo == GeneradorFicticios.Origen).MaxAsync(m => m.FechaUtc)):yyyy-MM-dd}";
+        await CambiarAsync(p, "mov-desde", cierre);
+        await CambiarAsync(p, "mov-hasta", cierre);
         await p.EsperarAsync(t => System.Text.RegularExpressions.Regex.IsMatch(t, @"1–50 de [\d,]+ movimientos"), "la primera página");
         Assert.True((await p.BotonAsync("← Más recientes")).Desactivado);
         await p.OprimirAsync(await p.BotonAsync("Anteriores →"));
