@@ -56,9 +56,10 @@ public static class LectorCfdi
                 continue;
             }
             var traslados = concepto.Elements(cfd + "Impuestos").Elements(cfd + "Traslados").Elements(cfd + "Traslado").Sum(t => Numero(t, "Importe") ?? 0);
-            var pesos = (Numero(concepto, "Importe") ?? 0) - (Numero(concepto, "Descuento") ?? 0) + traslados;
+            var sinImpuestos = (Numero(concepto, "Importe") ?? 0) - (Numero(concepto, "Descuento") ?? 0);
             lineas.Add(new LineaLeida(Texto(concepto, "NoIdentificacion"), descripcion, Texto(concepto, "Unidad") ?? Texto(concepto, "ClaveUnidad"), cantidad,
-                LectorDocumentos.Centavos(pesos * tipoCambio), EsServicio(Texto(concepto, "ClaveUnidad"), Texto(concepto, "ClaveProdServ"))));
+                LectorDocumentos.Centavos((sinImpuestos + traslados) * tipoCambio), EsServicio(Texto(concepto, "ClaveUnidad"), Texto(concepto, "ClaveProdServ")),
+                LectorDocumentos.Centavos(sinImpuestos * tipoCambio)));
         }
         if (lineas.Count == 0)
             throw new InvalidOperationException("La factura no trae conceptos.");

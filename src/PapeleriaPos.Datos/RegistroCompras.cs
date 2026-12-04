@@ -19,7 +19,11 @@ namespace PapeleriaPos.Datos;
 /// con eleventa (<paramref name="lecturaDeEleventa"/>) no se abre, no se cuenta lo recibido ni se cierra una compra: el
 /// inventario se lleva en eleventa (<see cref="TrastiendaEnElPiloto"/>). Lo que quedó abierto se consulta y se cancela.
 /// </summary>
-public sealed class RegistroCompras(PosDbContext db, bool lecturaDeEleventa = false, bool aEleventa = false)
+/// <param name="cargos">
+/// Los cargos de un proveedor que se reparten en el costo de los productos al cargar su factura (la seya), de la configuración de la PC
+/// (<see cref="CargosQueSeReparten"/>). Sin ellos, el documento se carga como dice.
+/// </param>
+public sealed class RegistroCompras(PosDbContext db, bool lecturaDeEleventa = false, bool aEleventa = false, IReadOnlyList<CargoQueSeReparte>? cargos = null)
 {
     /// <summary>Un producto nuevo de la nota necesita departamento: se dan de alta en Productos › Departamentos.</summary>
     public const string SinDepartamentos =
@@ -274,19 +278,25 @@ public sealed class RegistroCompras(PosDbContext db, bool lecturaDeEleventa = fa
         db.ComprasDocumentos.Add(documento);
         new ServicioControl(db).Registrar(compra.SucursalId, null, s.UsuarioId, AccionControlada.CostearCompra,
             $"Cargó «{documento.Nombre}» en la compra {compra.FolioTexto}: {cargados.Count} renglones, {cargados.Count(r => r.Ligado)} reconocidos, "
-            + $"{cargados.Count(r => r.SugerenciaId is not null)} parecidos a uno del catálogo y {cargados.Count(r => r.Nuevo is not null)} nuevos");
+            + $"{cargados.Count(r => r.SugerenciaId is not null)} parecidos a uno del catálogo y {cargados.Count(r => r.Nuevo is not null)} nuevos"
+            + (CargosQueSeReparten.Separar(documento.Avisos).Cargo is { } cargo ? $". {cargo.Linea()}" : ""));
         await db.SaveChangesAsync(ct);
         return (await DetalleAsync(compraId, s.UsuarioId, ct))!;
     }
 
     /// <summary>
     /// Los renglones de lo que se leyó del documento, cada uno con su producto si el POS lo reconoce. Lo que es un servicio (el
-    /// flete, el empaque) no es mercancía: no se toma, y queda un aviso con lo que cobra.
+    /// flete, el empaque) no es mercancía: no se toma, y queda un aviso con lo que cobra. Un cargo que se reparte (la seya,
+    /// <see cref="CargosQueSeReparten"/>) tampoco es un renglón: su parte va en el importe de cada renglón de mercancía, y lo
+    /// repartido queda en los avisos del documento (<see cref="CargosQueSeReparten.ParaGuardar"/>).
     /// </summary>
     internal async Task<List<RenglonDocumento>> RenglonesAsync(Guid proveedorId, DocumentoLeido leido, List<string> avisos, CancellationToken ct)
     {
+        var (lineas, cargo) = CargosQueSeReparten.Repartir(leido.Lineas, cargos);
+        if (cargo is not null)
+            avisos.Insert(0, CargosQueSeReparten.ParaGuardar(cargo));
         var renglones = new List<RenglonDocumento>();
-        foreach (var l in leido.Lineas)
+        foreach (var l in lineas)
         {
             if (l.Servicio)
             {
@@ -748,7 +758,7 @@ public sealed class RegistroCompras(PosDbContext db, bool lecturaDeEleventa = fa
                     .Select(d => new { d.Id, d.Nombre, d.Tipo, d.Folio, d.TotalCentavos, d.Avisos, d.CargadoUtc }).ToListAsync(ct))
                 .OrderBy(d => d.CargadoUtc)
                 .Select(d => new DocumentoCompraDto(d.Id, d.Nombre, d.Tipo, d.Folio, d.TotalCentavos,
-                    d.Avisos?.Split('\n', StringSplitOptions.RemoveEmptyEntries) ?? [], HoraMexico.ALocal(d.CargadoUtc)))
+                    CargosQueSeReparten.ComoTexto(d.Avisos), HoraMexico.ALocal(d.CargadoUtc)))
                 .ToList()
             : null;
         var usuarios = await db.Usuarios.AsNoTracking().ToDictionaryAsync(u => u.Id, u => u.Nombre, ct);
