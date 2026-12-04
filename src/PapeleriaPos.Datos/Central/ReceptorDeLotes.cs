@@ -56,11 +56,39 @@ public sealed class ReceptorDeLotes(string carpeta, ReplicasDelCentral replicas,
 
     private readonly OpcionesDelReceptor _opciones = opciones ?? new OpcionesDelReceptor();
     private readonly ConcurrentDictionary<Guid, SemaphoreSlim> _candados = new();
+    private readonly AvisadorDelCentral _avisos = new(reloj, registro);
     private readonly Lazy<HashSet<string>> _estructuras = new(() =>
     {
         using var db = new PosDbContext(BaseDeDatos.Opciones("Data Source=:memory:"));
         return db.Database.GetMigrations().ToHashSet(StringComparer.Ordinal);
     });
+
+    /// <summary>
+    /// Toma el candado de una sucursal, el mismo con que se aplica cada lote suyo, para quien necesita que su réplica no cambie
+    /// mientras la lee: el cuadre (<see cref="CuadreDelCentral"/>). Mientras lo tenga no se aplica ningún lote de esa sucursal: el
+    /// lote espera, no se rechaza. Se suelta al desechar lo que devuelve, una sola vez; el candado mismo no sale de aquí.
+    /// <para>
+    /// No es reentrante: quien lo tiene no llama a <see cref="RecibirAsync"/> de esa sucursal, porque se quedaría esperándose a sí
+    /// mismo. El cuadre nunca lo hace.
+    /// </para>
+    /// </summary>
+    public async Task<IDisposable> TomarElCandadoAsync(Guid sucursal, CancellationToken ct = default)
+    {
+        var candado = _candados.GetOrAdd(sucursal, _ => new SemaphoreSlim(1, 1));
+        await candado.WaitAsync(ct);
+        return new CandadoPrestado(candado);
+    }
+
+    private sealed class CandadoPrestado(SemaphoreSlim candado) : IDisposable
+    {
+        private int _suelto;
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _suelto, 1) == 0)
+                candado.Release();
+        }
+    }
 
     /// <summary>
     /// Recibe el cuerpo de un lote (gzip, ya leído con su límite) que llegó con la llave de <paramref name="sucursalDeLaLlave"/>.
@@ -114,7 +142,7 @@ public sealed class ReceptorDeLotes(string carpeta, ReplicasDelCentral replicas,
             {
                 await using var central = new CentralDbContext(CentralDbContext.Opciones(carpeta));
                 var sucursal = await central.Sucursales.SingleAsync(s => s.Id == ex.Sucursal, CancellationToken.None);
-                Avisar(central, ex.Sucursal, MotivosDeAviso.ReplicaDanada,
+                _avisos.Avisar(central, ex.Sucursal, MotivosDeAviso.ReplicaDanada,
                     $"La réplica de la sucursal «{sucursal.Nombre}» está dañada y no recibe lotes hasta que alguien la revise: {ex.Message}");
                 await central.SaveChangesAsync(CancellationToken.None);
                 return new RecepcionDelLote(503, new ErrorDelCentral("La réplica de esta sucursal está dañada en el central: se vuelve a intentar después."),
@@ -205,7 +233,7 @@ public sealed class ReceptorDeLotes(string carpeta, ReplicasDelCentral replicas,
                 }
                 if (replicas.Apartadas(sucursal.Id) >= ApartadasMaximas)
                 {
-                    Avisar(central, sucursal.Id, MotivosDeAviso.TopeDeApartadas, $"La sucursal «{sucursal.Nombre}» quiere empezar una época nueva, pero ya tiene {ApartadasMaximas} "
+                    _avisos.Avisar(central, sucursal.Id, MotivosDeAviso.TopeDeApartadas, $"La sucursal «{sucursal.Nombre}» quiere empezar una época nueva, pero ya tiene {ApartadasMaximas} "
                         + $"réplicas apartadas en {Path.Combine(replicas.CarpetaDe(sucursal.Id), ReplicasDelCentral.CarpetaApartadas)}: no se aparta "
                         + "otra. Borra a mano las que ya no sirvan; mientras, su subida espera.");
                     await central.SaveChangesAsync(ct);
@@ -214,8 +242,8 @@ public sealed class ReceptorDeLotes(string carpeta, ReplicasDelCentral replicas,
                         ReintentarSinEspacio);
                 }
                 central.EpocasApartadas.Add(new EpocaApartada { Epoca = anterior, SucursalId = sucursal.Id, ApartadaUtc = ahora });
-                await ResolverAsync(central, sucursal.Id, MotivosDeAviso.TopeDeApartadas, ct);
-                Avisar(central, sucursal.Id, null, $"La sucursal «{sucursal.Nombre}» empezó una época nueva el "
+                await _avisos.ResolverAsync(central, sucursal.Id, MotivosDeAviso.TopeDeApartadas, ct);
+                _avisos.Avisar(central, sucursal.Id, null, $"La sucursal «{sucursal.Nombre}» empezó una época nueva el "
                     + $"{Nucleo.HoraMexico.ALocal(ahora):yyyy-MM-dd HH:mm} (restauró un respaldo o volvió a subir todo): su réplica de antes se apartó.");
                 await AvisarDelDiscoAsync(central, ct);
             }
@@ -283,7 +311,7 @@ public sealed class ReceptorDeLotes(string carpeta, ReplicasDelCentral replicas,
         }
         YaNoEspera(sucursal);
         // Su réplica ya recibe: si estaba dañada (y alguien la arregló o la quitó), ese aviso queda resuelto.
-        await ResolverAsync(central, sucursal.Id, MotivosDeAviso.ReplicaDanada, CancellationToken.None);
+        await _avisos.ResolverAsync(central, sucursal.Id, MotivosDeAviso.ReplicaDanada, CancellationToken.None);
         await central.SaveChangesAsync(CancellationToken.None);
         registro.LogInformation("Lote de {Sucursal} aplicado: {Filas} filas y borrados, de {Desde} a {Hasta}.",
             lote.Sucursal, plan.CuantasFilas, lote.Desde, lote.Hasta);
@@ -338,43 +366,15 @@ public sealed class ReceptorDeLotes(string carpeta, ReplicasDelCentral replicas,
         return await HastaAsync(conexion, transaccion, ct);
     }
 
-    /// <summary>
-    /// Un aviso para el dueño, en central.db y en el registro. Con <paramref name="motivo"/> (algo que dura), uno solo por sucursal y motivo
-    /// mientras siga: si ya hay uno sin resolver, se le pone la fecha nueva y se le suma a su cuenta.
-    /// </summary>
-    private void Avisar(CentralDbContext central, Guid? sucursal, string? motivo, string texto)
-    {
-        var ahora = reloj.GetUtcNow().UtcDateTime;
-        var vigente = motivo is null ? null
-            : central.Avisos.Local.FirstOrDefault(a => a.SucursalId == sucursal && a.Motivo == motivo && a.ResueltoUtc == null)
-              ?? central.Avisos.FirstOrDefault(a => a.SucursalId == sucursal && a.Motivo == motivo && a.ResueltoUtc == null);
-        if (vigente is not null)
-        {
-            vigente.Veces++;
-            vigente.UltimaUtc = ahora;
-            vigente.Texto = texto;
-            return;
-        }
-        central.Avisos.Add(new AvisoDelCentral { SucursalId = sucursal, FechaUtc = ahora, UltimaUtc = ahora, Texto = texto, Motivo = motivo });
-        registro.LogWarning("Aviso para el dueño: {Aviso}", texto);
-    }
-
-    /// <summary>Lo que avisaba ya no pasa: el aviso queda resuelto, y si vuelve a pasar es otro.</summary>
-    private async Task ResolverAsync(CentralDbContext central, Guid? sucursal, string motivo, CancellationToken ct)
-    {
-        foreach (var aviso in await central.Avisos.Where(a => a.SucursalId == sucursal && a.Motivo == motivo && a.ResueltoUtc == null).ToListAsync(ct))
-            aviso.ResueltoUtc = reloj.GetUtcNow().UtcDateTime;
-    }
-
     /// <summary>Las réplicas apartadas no se borran solas: con poco disco, se avisa (uno mientras dure) cada vez que se aparta otra.</summary>
     private async Task AvisarDelDiscoAsync(CentralDbContext central, CancellationToken ct)
     {
         var libre = _opciones.EspacioLibre?.Invoke() ?? new DriveInfo(Path.GetFullPath(carpeta)).AvailableFreeSpace;
         if (libre < EspacioSinAviso)
-            Avisar(central, null, MotivosDeAviso.PocoDisco,
+            _avisos.Avisar(central, null, MotivosDeAviso.PocoDisco,
                 $"Quedan {libre / 1024 / 1024} MB libres en el disco del central. Las réplicas apartadas no se borran solas.");
         else
-            await ResolverAsync(central, null, MotivosDeAviso.PocoDisco, ct);
+            await _avisos.ResolverAsync(central, null, MotivosDeAviso.PocoDisco, ct);
     }
 
     /// <summary>Un lote que no se lee: el motivo fijo a la tienda, y lo que dijo el lector (que puede traer pedazos del lote) al registro.</summary>

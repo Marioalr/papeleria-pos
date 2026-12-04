@@ -90,6 +90,51 @@ namespace PapeleriaPos.Datos.Central.Migraciones
                     b.ToTable("Codigos", (string)null);
                 });
 
+            modelBuilder.Entity("PapeleriaPos.Datos.Central.CuadreDeSucursal", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Distintas")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("Epoca")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Estructura")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("FechaUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("Hasta")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Programa")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Resultado")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("SinComparar")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("SucursalId")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("FechaUtc");
+
+                    b.HasIndex("SucursalId");
+
+                    b.ToTable("Cuadres", (string)null);
+                });
+
             modelBuilder.Entity("PapeleriaPos.Datos.Central.EpocaApartada", b =>
                 {
                     b.Property<Guid>("SucursalId")

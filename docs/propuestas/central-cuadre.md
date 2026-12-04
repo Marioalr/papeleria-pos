@@ -178,6 +178,13 @@ también lo que sobra en el central (punto 7 de lo encontrado) y no se sube un h
 como «diferencia». Una ronda que mejora no cuenta. Como tope, 20 rondas por tienda al día. Al cambiar de época o reiniciar
 el servicio, la cuenta empieza de cero.
 
+El aviso del central lo decide el central con los cuadres que guardó, no con lo que diga la tienda (paso 6b,
+`CuadreDelCentral.SinCorregirse`). Para él, una ronda de una tabla es un cambio (`hasta`) en que no coincidió y llegaron sus
+tramos: la tienda los manda una vez por cada intento de corregir. Mejoró si quedó en menos tramos distintos que en la ronda
+anterior. Un cambio en que no llegaron sus tramos (la primera petición, o una tabla que espera su turno entre las 16) ni
+cuenta ni corta la cuenta; uno en que coincidió la empieza de nuevo. Avisa en la tercera ronda seguida sin mejorar, que es el
+cuarto cambio con tramos contando el que la encontró. Su cuenta no se reinicia con el servicio: sale de `central.db`.
+
 **La diferencia, y quién se entera.**
 
 - **En la tienda:** un aviso en el «!» de la caja, que es el puerto genérico de los avisos (módulo «Central», nivel
@@ -367,6 +374,24 @@ tipos van en un archivo nuevo, `src/PapeleriaPos.Nucleo/Central/ContratoDelCuadr
 | `sinComparar` | Versiones distintas | Lo dice en la tarjeta; reintenta al día siguiente |
 | `espera` | El central no conoce esa estructura o esa versión del cuadre | Reintenta después, como la cuarentena |
 
+Lo que el código dejó fijo (paso 6b, `src/PapeleriaPos.Datos/Central/CuadreDelCentral.cs` y la ruta en `ApiCentral.cs`):
+
+- Los cinco resultados se contestan con 200: son respuestas, no fallas. Lo demás no es un resultado: 401 sin llave, 403 con
+  la llave de otra sucursal, 413 si pesa de más, 400 si no es gzip o no se lee, 422 si su forma no sirve, 429 si pasa del
+  tope o ya hay otro cuadre de esa sucursal a medias, y 503 si la réplica está dañada o no se pudo leer. El motivo de un 400
+  o de un 422 es fijo: nunca repite lo que llegó.
+- `otroInstante` también cuando la sucursal todavía no tiene réplica: la época va en ceros y `hasta` en 0.
+- `cuadra` es «todo lo comparado coincide». Las tablas que no se compararon van en `sinComparar`: las que la tienda resume
+  con otras columnas, las que el central no conoce y las que la tienda no mandó. Si no quedó ninguna que comparar, el
+  resultado es `sinComparar`.
+- Las 20,000 llaves del detalle son entre todas las tablas de una respuesta. Una tabla que llegó con sus tramos y coincide
+  en todos va con `completo: true` y sin tramos.
+- `dias` se acepta y se revisa su forma, pero el central todavía no lo compara: contesta `dias` vacío hasta el paso 6d.
+- El tope por hora contesta `Retry-After` con lo que falta de esa hora; otro cuadre a medias, con 5 segundos.
+- «Uno a la vez por sucursal» es un pase del cuadre, que la ruta toma antes de leer el cuerpo: el segundo recibe 429 sin que
+  se lea lo que mandó. Es aparte de la cuenta de los lotes: un lote que llega a medio cuadre espera el candado y entra al
+  terminar, nunca se rechaza por el cuadre.
+
 **La versión del protocolo no sube.** `ContratoDeSubida.Protocolo` se queda en 1: subirlo mandaría a cuarentena los lotes
 de una tienda nueva contra un central viejo, sin razón. El cuadre lleva su propio número (`"cuadre": 1`).
 
@@ -395,7 +420,8 @@ tablas que ninguna migración de por medio tocó, que ya están declaradas en `M
 - **Los números:** filas, sumas y partidas solo se comparan. No se guardan como verdad ni se enseñan.
 - **La hora y el piloto:** solo son datos para repetir la misma cuenta. La hora del último cuadre que guarda el central es
   la suya.
-- **El tamaño:** la petición pesa a lo más 256 KB comprimida y 2 MB sin comprimir; tramos de hasta 16 tablas por petición.
+- **El tamaño:** la petición pesa a lo más 256 KB comprimida y 2 MB sin comprimir; tramos de hasta 16 tablas por petición,
+  y a lo más 8 días con 1,000 partidas cada uno (paso 6b).
   60 peticiones de cuadre por hora por llave, una a la vez por sucursal. El cuadre no escribe en la réplica por nada que
   diga la tienda.
 
@@ -449,7 +475,9 @@ vuelva a comprobar hoy.
 **Una sucursal no sube en horas.** Eso no es del cuadre: es del latido y de lo que ya hay («lleva un día sin subir», en la
 tienda; `UltimoLoteUtc`, en el central). Lo del cuadre es otra cosa: recibió lotes pero lleva más de 36 horas sin cuadrar,
 de una tienda que ya cuadraba. Solo eso pone su aviso. Si tampoco llegan lotes, avisa el latido y no hay dos alarmas por lo
-mismo.
+mismo. Ese aviso no es un renglón de `central-avisos` (paso 6b): el central no tiene un reloj propio que lo escriba, así que
+lo dice la consulta del latido cada vez que se le pregunta (`CuadreDelCentral.EstadoAsync`, «sin cuadrar»). Quien la llame
+cada tanto, que es el paso 8, es quien avisa.
 
 **La réplica está dañada o apartada.** Dañada: el central contesta 503, como a los lotes, con el aviso que ya existe; no
 hay cuadre, y la tienda lo ve en la tarjeta sin poner «!». Las apartadas nunca se comparan ni se tocan.
@@ -500,6 +528,10 @@ hay panel.
   que pedirlo.
 
 El central guarda cada cuadre en `central.db` (sucursal, época, cambio, hora del central, resultado y nombres), 90 días.
+Desde el paso 6b, en la tabla `Cuadres`: de cada tabla distinta guarda además en cuántos de sus 256 tramos no coincidió, que
+es con lo que cuenta las rondas, y la estructura y la versión del programa que dijo la tienda. Nada de filas, sumas ni
+importes. Los de más de 90 días los borra el mismo central cada vez que guarda un cuadre, de cualquier sucursal: no hace
+falta un reloj aparte. Lo del día como negocio todavía no tiene dónde guardarse: el paso 6d trae su propia migración.
 
 ### 7. Lo medido
 
@@ -548,7 +580,16 @@ El corte de 20,580 tickets en un día es el peor caso: es el año entero en un d
 - **Cuánto procesador ocupa con las cajas cobrando.** Aquí el cálculo corrió solo, sin ventas a la par. El dueño pidió
   cuidar el procesador más que la memoria (2026-12-03): en la tienda se mide cuánto tarda el resumen y cuánto tarda un
   cobro con el cuadre corriendo y sin él.
+- **Cuánto crece el `-wal` de la base de la tienda durante un cuadre.** La lectura mantiene abierta una transacción, y
+  mientras dura SQLite no puede pasar el `-wal` al archivo de la base: lo que cobren las cajas en ese rato se queda ahí.
+  Con medio segundo no importa; se anota en el paso 9, en la PC de la tienda y con las cajas cobrando (revisión del paso 6a).
 - El servidor del central (ARM, en el paso 8), la red y un disco frío.
+
+**El lado del central (paso 6b),** con la misma base ficticia y su réplica, en la PC de desarrollo: contesta un cuadre que
+coincide en 0.6 s, y con los tramos de 16 tablas en 0.7 s (esa petición pesa 139 KB con gzip, de los 256 que caben). Con
+filas quitadas de la réplica a propósito: tres filas de la tabla más grande dan un detalle de 3 tramos y 470 llaves (37 KB);
+dos mil filas, o filas de seis tablas grandes, llenan las 20,000 llaves y la respuesta pesa 1.6 MB, de los 4 que caben, en
+0.7 a 0.8 s.
 
 Aun diez veces más lento serían unos 6 segundos por cuadre, en una lectura de prioridad baja que no detiene cobros. Si en
 la tienda pasara de 30 segundos, o un cobro se sintiera más lento, se alarga la frecuencia antes de encender.

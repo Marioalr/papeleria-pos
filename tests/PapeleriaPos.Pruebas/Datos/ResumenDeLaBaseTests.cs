@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata.Conventions;
 using PapeleriaPos.Datos;
 using PapeleriaPos.Datos.Central;
 using PapeleriaPos.Herramientas;
@@ -120,6 +121,29 @@ public sealed class ResumenDeLaBaseTests(ITestOutputHelper salida) : IAsyncLifet
         Assert.Equal(3, Tabla(lectura, "Sinonimos").Filas);
         Assert.Empty(lectura.Tramos);
         Assert.Equal((_catalogo.Matriz.Id, 0L, CentralDePrueba.Estructura), (lectura.Sucursal, lectura.Hasta, lectura.Estructura));
+    }
+
+    [Fact]
+    public void Una_tabla_que_comparten_dos_tipos_que_viajan_se_dice_por_su_nombre()
+    {
+        // Hoy ninguna tabla que sube la comparten dos tipos. Si un día pasa (una jerarquía en una sola tabla, o una tabla partida
+        // entre dos tipos), el cuadre no la resume a medias ni truena sin decir por qué: dice cuál tabla y cuáles tipos.
+        var modelo = new ModelBuilder(SqliteConventionSetBuilder.Build());
+        modelo.Entity<Sinonimo>().ToTable("Compartida");
+        modelo.Entity<Marca>().ToTable("Compartida");
+        modelo.Entity<Departamento>();
+
+        var error = Assert.Throws<InvalidOperationException>(() => ResumenDeLaBase.DeUnModelo(modelo.FinalizeModel()));
+
+        Assert.StartsWith("El cuadre no puede resumir la tabla «Compartida»: la comparten 2 tipos del modelo que viajan (Marca, Sinonimo)",
+            error.Message, StringComparison.Ordinal);
+
+        // Con cada tipo en su tabla, salen las tres, por nombre.
+        var bien = new ModelBuilder(SqliteConventionSetBuilder.Build());
+        bien.Entity<Sinonimo>();
+        bien.Entity<Marca>();
+        bien.Entity<Departamento>();
+        Assert.Equal(["Departamento", "Marca", "Sinonimo"], ResumenDeLaBase.DeUnModelo(bien.FinalizeModel()).Select(t => t.Nombre));
     }
 
     [Fact]
@@ -283,7 +307,7 @@ public sealed class ResumenDeLaBaseTests(ITestOutputHelper salida) : IAsyncLifet
         Guid epoca;
         await using (var db = _base.Contexto())
         {
-            await EnlazarAsync(central, _catalogo.Matriz.Id);
+            await central.EnlazarAsync(_catalogo.Matriz.Id);
             await BandejaDelCentral.EncenderAsync(db);
             (epoca, _) = await BandejaDelCentral.EmpezarSubidaCompletaAsync(db);
             // Todo marcado y nada confirmado: primero se sube.
@@ -293,7 +317,7 @@ public sealed class ResumenDeLaBaseTests(ITestOutputHelper salida) : IAsyncLifet
             var respuesta = Assert.IsType<RespuestaDelLote>((await central.RecibirAsync(_catalogo.Matriz.Id, primero)).Respuesta);
             await LotesDeLaTienda.AlConfirmarAsync(db, primero.Epoca, respuesta.Hasta);
             Assert.Null(await ResumenDeLaBase.DeLaTiendaAsync(db));
-            await SubirLoMarcadoAsync(db, central);
+            await central.SubirLoMarcadoAsync(db);
         }
 
         // Al día: el resumen lleva su época y el cambio hasta donde confirmó el central, que es donde va la réplica.
@@ -307,7 +331,7 @@ public sealed class ResumenDeLaBaseTests(ITestOutputHelper salida) : IAsyncLifet
         {
             Assert.Null(await ResumenDeLaBase.DeLaTiendaAsync(db));
             Assert.Equal(1, await db.PorSubir.CountAsync());
-            await SubirLoMarcadoAsync(db, central);
+            await central.SubirLoMarcadoAsync(db);
             Assert.Equal(0, await db.PorSubir.CountAsync());
         }
         var despues = await LeerAsync();
@@ -384,29 +408,6 @@ public sealed class ResumenDeLaBaseTests(ITestOutputHelper salida) : IAsyncLifet
         Assert.Equal(3, Tabla(await LeerAsync(), "Sinonimos").Filas);
     }
 
-    private static async Task EnlazarAsync(CentralDePrueba central, Guid sucursal)
-    {
-        await using var db = central.Base();
-        db.Sucursales.Add(new SucursalEnlazada { Id = sucursal, Nombre = "Matriz", HuellaDeLlave = sucursal.ToString("N"), EnlazadaUtc = central.Reloj.AhoraUtc });
-        await db.SaveChangesAsync();
-    }
-
-    /// <summary>Lo que hace el trabajador de la subida, sin la red: cada lote al receptor del central, y lo que confirma se borra de la bandeja.</summary>
-    private static async Task<int> SubirLoMarcadoAsync(PosDbContext db, CentralDePrueba central)
-    {
-        var sucursal = await IdentidadDeLaInstalacion.SucursalRequeridaAsync(db);
-        var lotes = 0;
-        while (await LotesDeLaTienda.ArmarAsync(db) is { } lote)
-        {
-            var recepcion = await central.RecibirAsync(sucursal, lote);
-            var respuesta = Assert.IsType<RespuestaDelLote>(recepcion.Respuesta);
-            Assert.True(respuesta.Resultado == ResultadoDelLote.Aceptado, respuesta.Motivo);
-            await LotesDeLaTienda.AlConfirmarAsync(db, lote.Epoca, respuesta.Hasta);
-            lotes++;
-        }
-        return lotes;
-    }
-
     private static async Task<LecturaDelCuadre> DeLaReplicaAsync(CentralDePrueba central, Guid sucursal, params string[] conTramos)
     {
         await using var replica = await central.Replicas.AbrirAsync(sucursal, CancellationToken.None);
@@ -429,10 +430,10 @@ public sealed class ResumenDeLaBaseTests(ITestOutputHelper salida) : IAsyncLifet
             db.Sinonimos.AddRange(Enumerable.Range(0, 300).Select(i => new Sinonimo { Palabra = $"palabra-{i}", Equivale = "pluma" }));
             await db.SaveChangesAsync();
 
-            await EnlazarAsync(central, sucursal);
+            await central.EnlazarAsync(sucursal);
             await BandejaDelCentral.EncenderAsync(db);
             await BandejaDelCentral.EmpezarSubidaCompletaAsync(db);
-            Assert.True(await SubirLoMarcadoAsync(db, central) > 1);
+            Assert.True(await central.SubirLoMarcadoAsync(db) > 1);
         }
         async Task<LecturaDelCuadre> DeLaTiendaAsync(params string[] conTramos)
         {
@@ -462,7 +463,7 @@ public sealed class ResumenDeLaBaseTests(ITestOutputHelper salida) : IAsyncLifet
             db.Sinonimos.Add(new Sinonimo { Palabra = "palabra-nueva", Equivale = "pluma" });
             await db.SaveChangesAsync();
             Assert.Null(await ResumenDeLaBase.DeLaTiendaAsync(db));
-            await SubirLoMarcadoAsync(db, central);
+            await central.SubirLoMarcadoAsync(db);
         }
         var despues = await DeLaTiendaAsync("Sinonimos");
         Assert.Equal(["Sinonimos"], Distintas(enLaTienda, despues));
