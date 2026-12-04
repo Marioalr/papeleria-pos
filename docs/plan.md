@@ -3359,7 +3359,7 @@ comillas, sus palabras. Salvo lo que dice otra cosa, está por hacer: va en las 
 | **El catálogo y recibir, juntos** (A0-01) | «al prender uno se prenden los dos» | «El POS manda en el catálogo» y «Recibir mercancía en el POS» se prenden juntos ([catálogo único](propuestas/central-catalogo-unico.md)) |
 | **El central por `https://`** (AD-02) | «https me parece bien» | `https://` se acepta, con la validación normal del certificado; `http://` sigue solo en NetBird o la misma PC. Va en el #324 |
 | **Las pruebas del puente en el CI** (A3-01) | «Opción a» | Firebird corre en el CI |
-| **Los pasos propios del central:** 6 (el cuadre), 8 (publicación y latido) y 9 (encenderlo) | «sí, arráncalo si ya se puede» | Se arrancan. El diseño del paso 6 va en su propio documento (`propuestas/central-cuadre.md`, en preparación). Sin código hasta que el dueño apruebe ese diseño y se fusione el #324. Para el 9, primero `"Central": { "Activo": true }` en el `servicio.json` de la caja principal |
+| **Los pasos propios del central:** 6 (el cuadre), 8 (publicación y latido) y 9 (encenderlo) | «sí, arráncalo si ya se puede» | Se arrancan. El diseño del paso 6 está en [su propio documento](propuestas/central-cuadre.md) (#327): propuesta, sin programar. Sin código hasta que el dueño apruebe ese diseño y se fusione el #324. Para el 9, primero `"Central": { "Activo": true }` en el `servicio.json` de la caja principal |
 | **Una red aparte para los celulares de los empleados** | «no hace falta por ahora pero es algo que se debe cubrir» | Queda como pendiente, no como tarea ([pendientes](#pendientes)) |
 
 **Siguen abiertas:** D14 (cuándo las propuestas; mientras, vale lo recomendado: después de los arreglos de la sección 1 del
