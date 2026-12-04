@@ -44,10 +44,59 @@ public sealed record FacturaResumenDto(
 /// <param name="TotalCentavos">El total de la factura; vacío para quien no ve los costos.</param>
 /// <param name="Avisos">Lo que conviene revisar de la lectura (un servicio que no se tomó, la suma que no cuadra, otro RFC).</param>
 /// <param name="YaEstaba">Al cargarla: esa factura (su folio fiscal) ya estaba; es la que ya estaba, sin cambiarle nada.</param>
+/// <param name="Cargo">El cargo del proveedor que se repartió en el costo de los productos al cargarla; vacío si no trae.</param>
 public sealed record FacturaDto(
     Guid Id, string Folio, Guid ProveedorId, string Proveedor, string? Rfc, string? Documento, string? Uuid, EstadoFactura Estado, DateTime CreadoLocal,
     string Creo, DateTime? CerradoLocal, string? Cerro, DateTime? MarcadoLocal, string? Marco, bool MovioExistencias, bool PuedeModificar, bool VeCostos,
-    string? Piloto, long? TotalCentavos, IReadOnlyList<string> Avisos, IReadOnlyList<FacturaRenglonDto> Renglones, bool YaEstaba = false);
+    string? Piloto, long? TotalCentavos, IReadOnlyList<string> Avisos, IReadOnlyList<FacturaRenglonDto> Renglones, bool YaEstaba = false,
+    CargoRepartidoDto? Cargo = null);
+
+/// <summary>
+/// Un cargo que el proveedor agrega a su factura como un concepto aparte y que es parte del costo de la mercancía (dueño, 2026-12-03:
+/// se reparte por igual entre los productos, y en las promociones no se cobra). Qué concepto es, y su porcentaje de siempre, se
+/// configuran en la PC (<c>Recibir:CargosQueSeReparten</c> en servicio.json), no en el código. Al cargar la factura lo que cobra (con
+/// su IVA, como el costo de los productos) se reparte entre los renglones en proporción a lo que cobra cada uno sin impuestos: a cada
+/// costo le sube el mismo porcentaje. Ya va en el importe de cada renglón; no es un renglón ni entra al inventario.
+/// </summary>
+/// <param name="Concepto">Como lo dice la factura.</param>
+/// <param name="ImporteCentavos">Lo que cobra, con su IVA; vacío para quien no ve los costos.</param>
+/// <param name="Productos">Entre cuántos renglones se repartió. Cero: no se sumó nada (viene sin importe, como en una promoción).</param>
+/// <param name="Porcentaje">Lo que es del costo de los productos, los dos sin impuestos, en por ciento (1.5 = 1.5 %).</param>
+/// <param name="Esperado">Lo que suele ser, si se configuró: si la factura trae otro, se avisa (no detiene nada).</param>
+public sealed record CargoRepartidoDto(string Concepto, long? ImporteCentavos, int Productos, decimal Porcentaje, decimal? Esperado)
+{
+    private static readonly System.Globalization.CultureInfo Mexico = System.Globalization.CultureInfo.GetCultureInfo("es-MX");
+
+    /// <summary>«1.5»: el porcentaje como se muestra, a una décima.</summary>
+    public static string Por(decimal porcentaje) =>
+        Math.Round(porcentaje, 1, MidpointRounding.AwayFromZero).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture);
+
+    /// <summary>La línea de la pantalla: «NOMBRE DEL CARGO»: se repartieron $30.46 entre 3 productos (1.5 % de su costo)….</summary>
+    public string Linea()
+    {
+        if (Productos == 0)
+            return ImporteCentavos switch
+            {
+                > 0 => $"«{Concepto}» no se repartió: la factura no trae productos con importe.",
+                0 => $"«{Concepto}» viene sin importe: no se sumó nada al costo de los productos.",
+                _ => $"«{Concepto}»: no se sumó nada al costo de los productos.",
+            };
+        var entre = Productos == 1 ? "en 1 producto" : $"entre {Productos} productos";
+        return ImporteCentavos is { } importe
+            ? $"«{Concepto}»: se repartieron {(importe / 100m).ToString("$#,##0.00", Mexico)} {entre} ({Por(Porcentaje)} % de su costo); ya está en el importe de cada renglón."
+            : $"«{Concepto}» se repartió {entre} ({Por(Porcentaje)} % de su costo).";
+    }
+
+    /// <summary>La línea y, si lo hay, el aviso del porcentaje: para la bitácora.</summary>
+    public string Completo() => Aviso() is { } aviso ? $"{Linea()} {aviso}" : Linea();
+
+    /// <summary>Si el porcentaje (a una décima) no es el que suele ser: un aviso que no detiene la recepción. Vacío si es el de siempre.</summary>
+    public string? Aviso() =>
+        Productos > 0 && Esperado is { } esperado && Por(Porcentaje) != Por(esperado)
+            ? $"«{Concepto}» es el {Por(Porcentaje)} % del costo de los productos y suele ser el {Por(esperado)} %: revísalo con el proveedor. Ya se repartió lo que "
+              + "cobra la factura; puedes recibirla."
+            : null;
+}
 
 /// <param name="CodigoProveedor">La clave del proveedor (el NoIdentificacion del concepto).</param>
 /// <param name="Descripcion">Como la dice la factura; en uno que no venía, el producto de aquí.</param>

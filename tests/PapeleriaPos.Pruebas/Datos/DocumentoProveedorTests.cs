@@ -61,9 +61,9 @@ public class DocumentoProveedorTests
         Assert.Equal(("F1234", "AAAA1111-2222-3333-4444-555566667777", "DEC010101AB1"), (leido.Folio, leido.Uuid, leido.RfcEmisor));
         Assert.Equal(
         [
-            new LineaLeida("7508669136854", "PLUMA BIC AZUL CAJA C/12", "CAJA", 3m, 27000),
-            new LineaLeida("DEC-500", "CUADERNO PROFESIONAL 100 HOJAS", "PIEZA", 10m, 20880),
-            new LineaLeida(null, "LIBRO SIN IVA", "PIEZA", 2.5m, 5000),
+            new LineaLeida("7508669136854", "PLUMA BIC AZUL CAJA C/12", "CAJA", 3m, 27000, BaseCentavos: 23276),
+            new LineaLeida("DEC-500", "CUADERNO PROFESIONAL 100 HOJAS", "PIEZA", 10m, 20880, BaseCentavos: 18000),
+            new LineaLeida(null, "LIBRO SIN IVA", "PIEZA", 2.5m, 5000, BaseCentavos: 5000),
         ], leido.Lineas);
         Assert.Empty(leido.Avisos);
     }
@@ -93,7 +93,7 @@ public class DocumentoProveedorTests
             new LineaLeida("09110002", "CARTULINA NEON 50X70 VERDE", "PIEZA", 50m, 20880),
             new LineaLeida("09110003", "MARCADOR PIZARRA CINCEL NEGRO CJA/12", "Pieza", 1m, 21631),
             new LineaLeida("09110099", "FLETE", "Unidad de servicio", 1m, 15204, Servicio: true),
-        ], leido.Lineas);
+        ], leido.Lineas.Select(l => l with { BaseCentavos = null }));
         // El total cuadra con los conceptos: sin avisos.
         Assert.Empty(leido.Avisos);
         Assert.Equal(116000 + 20880 + 21631 + 15204, leido.TotalCentavos);

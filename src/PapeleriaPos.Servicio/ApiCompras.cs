@@ -44,8 +44,9 @@ public static class ApiCompras
             new RegistroCompras(db).RenglonAsync(compraId, s));
 
         // El XML de la factura o el PDF de la nota llena los renglones (fase 2, entrega 2, parte 2).
-        api.MapPost("/compras/{compraId:guid}/documentos", (Guid compraId, SolicitudDocumentoCompra s, PosDbContext db) =>
-            new RegistroCompras(db).CargarDocumentoAsync(compraId, s));
+        // Con los cargos que se reparten en el costo, como al recibir con la factura.
+        api.MapPost("/compras/{compraId:guid}/documentos", (Guid compraId, SolicitudDocumentoCompra s, PosDbContext db, IConfiguration configuracion) =>
+            new RegistroCompras(db, cargos: ApiFacturas.CargosDeLaPc(configuracion)).CargarDocumentoAsync(compraId, s));
 
         // ── Todo el pedido desde el documento: lo que no está en el catálogo ──
 

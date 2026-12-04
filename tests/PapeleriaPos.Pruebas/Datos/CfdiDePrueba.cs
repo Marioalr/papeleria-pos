@@ -4,9 +4,10 @@ using System.Text;
 namespace PapeleriaPos.Pruebas.Datos;
 
 /// <summary>Un concepto de la factura ficticia: la clave del proveedor (8 cifras, como las de un mayorista), lo que cobra y cómo.</summary>
+/// <param name="Iva">La tasa de su IVA trasladado (0.16; 0 en uno que no lo lleva).</param>
 public sealed record ConceptoDePrueba(
     string Clave, string Descripcion, decimal Cantidad, decimal ValorUnitario, decimal Descuento = 0, string Unidad = "Pieza", string ClaveUnidad = "H87",
-    string ClaveProdServ = "14111514");
+    string ClaveProdServ = "14111514", decimal Iva = 0.16m);
 
 /// <summary>
 /// Una factura CFDI 4.0 ficticia con la forma de las que manda un mayorista de papelería (la de ejemplo del dueño, 2026-11-27, que no
@@ -30,11 +31,11 @@ public static class CfdiDePrueba
         {
             var importe = Math.Round(c.Cantidad * c.ValorUnitario, 2, MidpointRounding.AwayFromZero);
             var base_ = importe - c.Descuento;
-            var traslado = Math.Round(base_ * 0.16m, 2, MidpointRounding.AwayFromZero);
+            var traslado = Math.Round(base_ * c.Iva, 2, MidpointRounding.AwayFromZero);
             (subtotal, descuentos, iva) = (subtotal + importe, descuentos + c.Descuento, iva + traslado);
             xml.Append($"""
                 <cfdi:Concepto ClaveProdServ="{c.ClaveProdServ}" NoIdentificacion="{c.Clave}" Cantidad="{c.Cantidad.ToString(CultureInfo.InvariantCulture)}" ClaveUnidad="{c.ClaveUnidad}" Unidad="{c.Unidad}" Descripcion="{c.Descripcion}" ValorUnitario="{N(c.ValorUnitario)}" Importe="{N(importe)}"{(c.Descuento > 0 ? $" Descuento=\"{N(c.Descuento)}\"" : "")} ObjetoImp="02">
-                  <cfdi:Impuestos><cfdi:Traslados><cfdi:Traslado Base="{N(base_)}" Impuesto="002" TipoFactor="Tasa" TasaOCuota="0.160000" Importe="{N(traslado)}" /></cfdi:Traslados></cfdi:Impuestos>
+                  <cfdi:Impuestos><cfdi:Traslados><cfdi:Traslado Base="{N(base_)}" Impuesto="002" TipoFactor="Tasa" TasaOCuota="{c.Iva.ToString("0.000000", CultureInfo.InvariantCulture)}" Importe="{N(traslado)}" /></cfdi:Traslados></cfdi:Impuestos>
                 </cfdi:Concepto>
                 """);
         }

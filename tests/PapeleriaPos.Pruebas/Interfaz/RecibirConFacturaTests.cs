@@ -292,6 +292,53 @@ public sealed class RecibirConFacturaTests(ServicioDePrueba matriz) : IClassFixt
         Assert.Empty(p.Errores);
     }
 
+    /// <summary>
+    /// Un cargo que se reparte (2026-12-03), inventado y configurado en la PC: sale en una línea arriba de los renglones, no es un renglón
+    /// ni se empareja (el cursor va al único «Emparejar», el de la cartulina), y si no es el porcentaje de siempre un aviso lo dice sin
+    /// detener nada.
+    /// </summary>
+    [Fact]
+    public async Task El_cargo_que_se_reparte_sale_en_una_linea_y_no_se_empareja()
+    {
+        await using var servicio = await ServicioDePrueba.CrearAsync(
+            ("Recibir:CargosQueSeReparten:0:Concepto", ServicioConCargoDePrueba.Concepto), ("Recibir:CargosQueSeReparten:0:Porcentaje", ServicioConCargoDePrueba.Porcentaje));
+        var c = await PrepararAsync(servicio);
+        var lapiz = $"FS{Guid.NewGuid():N}"[..14];
+        await ProductoAsync(c, "Lápiz amarillo", lapiz);
+        ArchivoAbierto Factura(string archivo, decimal cargo) => new(archivo, CfdiDePrueba.Factura(Guid.NewGuid().ToString(),
+        [
+            new(lapiz, "LAPIZ AMARILLO", 20, 50m),
+            new("10000020", "CARTULINA FLUOR VERDE", 50, 4m),
+            new("00000000", ServicioConCargoDePrueba.Concepto, 1, cargo, Unidad: "Unidad de servicio", ClaveUnidad: "E48", ClaveProdServ: "80141600"),
+        ]), $@"E:\{archivo}");
+
+        await using var p = await FacturasAsync(c, c.Encargado);
+        // $1,000 y $200 sin IVA: el 1.5 % es $18.00, más su IVA, $20.88.
+        c.Abierto.Elegido = Factura("CS100.xml", 18m);
+        await CursorEnAsync(p, c, x => x == "#factura-cargar", "«Cargar el XML de la factura…»");
+        await p.OprimirAsync(await p.PorIdAsync("factura-cargar"));
+        await DiceAsync(p, "Se cargó «CS100.xml»: 2 renglones, 1 sin emparejar.");
+        Assert.Equal("«CUOTA DE SURTIDO»: se repartieron $20.88 entre 2 productos (1.5 % de su costo); ya está en el importe de cada renglón.",
+            PantallaSinNavegador.Limpio((await p.PorIdAsync("factura-cargo")).Texto));
+        var elementos = (await p.LeerAsync()).Elementos;
+        Assert.DoesNotContain(elementos, e => e.Id == "factura-cargo-aviso");
+        // Dos renglones (el cargo no es uno): el lápiz, emparejado («Cambiar»), y la cartulina, el único «Emparejar»: ahí está el cursor.
+        Assert.Equal(2, elementos.Count(e => e.Id?.StartsWith("factura-llego-", StringComparison.Ordinal) == true));
+        var botones = elementos.Where(e => e.Id?.StartsWith("factura-emparejar-", StringComparison.Ordinal) == true).ToList();
+        Assert.Equal(["Cambiar", "Emparejar"], botones.Select(b => PantallaSinNavegador.Limpio(b.Texto)));
+        var emparejar = botones[1];
+        await CursorEnAsync(p, c, x => x == $"#{emparejar.Id}", "el «Emparejar» de la cartulina");
+
+        // Otra, con el 3 %: la línea y el aviso; la factura se puede revisar y recibir como cualquiera.
+        await p.OprimirAsync(await p.BotonAsync("← Facturas"));
+        c.Abierto.Elegido = Factura("CS101.xml", 36m);
+        await p.OprimirAsync(await p.PorIdAsync("factura-cargar"));
+        await DiceAsync(p, "Se cargó «CS101.xml»");
+        Assert.StartsWith("«CUOTA DE SURTIDO» es el 3.0 % del costo de los productos y suele ser el 1.5 %",
+            PantallaSinNavegador.Limpio((await p.PorIdAsync("factura-cargo-aviso")).Texto));
+        Assert.Empty(p.Errores);
+    }
+
     [Fact]
     public async Task Un_pdf_o_algo_que_no_es_factura_se_dice_y_no_se_carga()
     {
