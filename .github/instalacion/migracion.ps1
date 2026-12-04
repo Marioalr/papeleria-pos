@@ -81,7 +81,7 @@ function Cortar-La-Actualizacion {
     # Si alcanzó a arrancar el 1.0.2, el apagón lo termina de golpe y Windows lo cuenta como una caída (con su recuperación de entonces).
     Write-Host "    Al cortar, el servicio: $((Get-Service -Name PapeleriaPos).Status), proceso $(Proceso-Del-Servicio)."
     Que (Como-Tras-Un-Apagon) 'el servicio quedo detenido'
-    Que ((Version-De $ExeServicio) -eq '1.0.2' -and (Test-Path -LiteralPath $NotaDeActualizacion)) 'con el servicio 1.0.2 ya puesto y la nota'
+    Que ((Version-De $ExeServicio) -eq '1.0.2' -and $null -ne (Nota-Tras-El-Corte)) 'con el servicio 1.0.2 ya puesto y la nota'
     Sin-Recuperacion
     $script:registroAntes = (Registro-Del-Servicio).Length
     (Respaldos)[-1].FullName

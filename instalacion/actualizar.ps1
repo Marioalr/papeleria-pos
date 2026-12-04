@@ -39,7 +39,8 @@
 
     Si se corta a la mitad (se va la luz, se cierra la ventana), correrlo otra vez con el paquete (o el instalador, que lo corre) lo
     resuelve con el respaldo de esa vez (auditoría 2, A12-03). Desde antes de deshabilitar el servicio hasta que queda como debe, deja la
-    nota C:\ProgramData\PapeleriaPos\actualizando.txt con la fase, el respaldo y las versiones. Al correr otra vez:
+    nota C:\ProgramData\PapeleriaPos\actualizando.txt con la fase, el respaldo y las versiones. Si se corta justo al cambiarla (queda
+    solo la nueva, actualizando.txt.nueva, entera), primero se termina de poner. Al correr otra vez:
       - si la nota no se puede leer (se intenta unas veces) o no se entiende, no se toca nada ni se arranca a ciegas: termina con 2 (con 1,
         si el servicio contesta);
       - si el servicio está habilitado y contesta, o ya es otra versión que la de antes y la nueva de esa vez, esa vez ya pasó (al
@@ -103,6 +104,8 @@ $actualizaciones = Join-Path $datos 'actualizaciones'
 $respaldosDelServicio = Join-Path $datos 'respaldos'
 # Mientras se cambia el programa (ver arriba): si se queda, esa vez se cortó. Junto a la de la mudanza (mudanza-sacando.txt).
 $notaDeActualizacion = Join-Path $datos 'actualizando.txt'
+# La que la va a reemplazar, mientras se escribe (Escribir-Nota).
+$notaNueva = "$notaDeActualizacion.nueva"
 $estadoUrl = "http://localhost:$Puerto/api/estado"
 # La base con su -wal y su -shm (o su -journal), y las marcas de la base contra apagones: se respaldan, se apartan y se regresan juntas,
 # tal como estaban. Un diario viejo junto a otra base se aplicaría sobre ella al abrirla (el #326 también lo mueve con la base).
@@ -255,26 +258,68 @@ function Servicio-De([string]$ruta, [string]$modo, [string]$estado) {
 
 # ── La nota de la actualización en curso (actualizando.txt) ──
 
+# Que la nueva (.nueva) se haya terminado de escribir: su último renglón es «completa=si» (Escribir-Nota).
+function Nota-Completa([string]$ruta) {
+    try {
+        $renglones = @([IO.File]::ReadAllLines($ruta, [Text.Encoding]::UTF8) | Where-Object { $_.Trim() })
+        return ($renglones.Count -gt 0 -and $renglones[-1].Trim() -eq 'completa=si')
+    } catch { return $false }
+}
+
+# Escribir-Nota cambia la nota con [IO.File]::Replace, que en Windows son dos pasos: primero la de antes cambia de nombre
+# (actualizando.txt~RF….TMP) y luego la nueva (.nueva) toma su lugar. Un corte entre los dos deja solo esas dos, sin actualizando.txt.
+# La nueva ya estaba entera en el disco antes del primer paso: se termina de poner, como si el cambio hubiera acabado (es lo que esa
+# corrida ya había decidido, y todavía no hacía nada de esa fase). Lo mismo con la primera nota, que se pone con [IO.File]::Move. Una
+# .nueva sin «completa=si» se cortó mientras se escribía, antes de cambiar nada: no cuenta. Con la nota en su lugar, una .nueva nunca
+# llegó a ponerse. Lo que sobra (esa .nueva, la de antes con el nombre de Windows) se borra. Devuelve qué leer: la nota, la nueva si no se
+# pudo poner en su lugar, o nada.
+function Acabar-De-Cambiar-La-Nota {
+    if (-not (Test-Path -LiteralPath $notaDeActualizacion -PathType Leaf)) {
+        if (-not (Test-Path -LiteralPath $notaNueva -PathType Leaf)) { return $null }
+        if (-not (Nota-Completa $notaNueva)) {
+            Remove-Item -LiteralPath $notaNueva -Force -ErrorAction SilentlyContinue
+            return $null
+        }
+        try {
+            [IO.File]::Move($notaNueva, $notaDeActualizacion)
+            Escribir "  La nota $notaDeActualizacion se corto mientras se cambiaba: se puso la nueva, que estaba entera."
+        } catch {
+            Escribir "  La nota $notaDeActualizacion se corto mientras se cambiaba, y la nueva no se pudo poner en su lugar ($(Mensaje $_)): se lee de $notaNueva."
+            return $notaNueva
+        }
+    }
+    Remove-Item -LiteralPath $notaNueva -Force -ErrorAction SilentlyContinue
+    Quitar-Restos-Del-Cambio
+    $notaDeActualizacion
+}
+
+# La de antes con el nombre que le pone Windows al cambiarla (Acabar-De-Cambiar-La-Nota): sobra en cuanto hay nota, o ya no hay.
+function Quitar-Restos-Del-Cambio {
+    Get-ChildItem -LiteralPath (Split-Path -Parent $notaDeActualizacion) -File -Force -Filter "$(Split-Path -Leaf $notaDeActualizacion)~RF*.TMP" -ErrorAction SilentlyContinue |
+        Remove-Item -Force -ErrorAction SilentlyContinue
+}
+
 # Nada si no está. Si está: Claves («clave=valor») y cuándo se escribió; si no se pudo leer ni intentándolo unas veces (otro programa la
 # tiene, un error del disco), Falla dice por qué. «No se pudo leer» no es «no se entiende»: no se sabe qué dice.
 function Leer-Nota {
-    if (-not (Test-Path -LiteralPath $notaDeActualizacion -PathType Leaf)) { return $null }
+    $ruta = Acabar-De-Cambiar-La-Nota
+    if (-not $ruta) { return $null }
     $falla = $null
     for ($intento = 1; $intento -le $intentosParaLeerLaNota; $intento++) {
         try {
             $claves = @{}
-            foreach ($renglon in [IO.File]::ReadAllLines($notaDeActualizacion, [Text.Encoding]::UTF8)) {
+            foreach ($renglon in [IO.File]::ReadAllLines($ruta, [Text.Encoding]::UTF8)) {
                 $igual = $renglon.IndexOf('=')
                 if ($renglon.StartsWith('#') -or $igual -le 0) { continue }
                 $claves[$renglon.Substring(0, $igual).Trim()] = $renglon.Substring($igual + 1).Trim()
             }
-            return [pscustomobject]@{ Claves = $claves; Escrita = (Get-Item -LiteralPath $notaDeActualizacion).LastWriteTime; Falla = $null }
+            return [pscustomobject]@{ Claves = $claves; Escrita = (Get-Item -LiteralPath $ruta).LastWriteTime; Falla = $null }
         } catch {
             $falla = Mensaje $_
             if ($intento -lt $intentosParaLeerLaNota) { Start-Sleep -Seconds 2 }
         }
     }
-    Escribir "  No se pudo leer $notaDeActualizacion ($intentosParaLeerLaNota veces): $falla"
+    Escribir "  No se pudo leer $ruta ($intentosParaLeerLaNota veces): $falla"
     [pscustomobject]@{ Claves = @{}; Escrita = $null; Falla = $falla }
 }
 
@@ -290,9 +335,10 @@ function Nota-Se-Entiende($nota) {
     [bool]($nota['respaldo'] -and $nota['anterior'] -and $nota['nueva'] -and $nota['ruta'])
 }
 
-# Con lo de esta actualización y esa fase. Primero a un archivo aparte, ya en el disco, y luego en lugar de la nota: un corte a la mitad no
-# deja una nota a medias. En una vuelta atrás, también lo que se decidió de la base (conbase) y, si se puso la de un respaldo, dónde se
-# apartó la que había y hasta dónde se llegó («base»: apartando, poniendo, puesta; Restaurar-Base).
+# Con lo de esta actualización y esa fase. Primero a un archivo aparte (.nueva), ya en el disco y con «completa=si» al final, y luego en
+# lugar de la nota: un corte a la mitad no deja una nota a medias. Si se corta mientras Windows la cambia, Leer-Nota la termina de poner.
+# En una vuelta atrás, también lo que se decidió de la base (conbase) y, si se puso la de un respaldo, dónde se apartó la que había y hasta
+# dónde se llegó («base»: apartando, poniendo, puesta; Restaurar-Base).
 function Escribir-Nota([string]$fase) {
     $arranco = ''
     if ($script:arranque) { $arranco = $script:arranque.ToString('o') }
@@ -312,8 +358,9 @@ function Escribir-Nota([string]$fase) {
         "arranco=$arranco",
         "conbase=$($script:conBase)",
         "apartada=$($script:apartada)",
-        "base=$($script:estadoBase)")
-    $temporal = "$notaDeActualizacion.nueva"
+        "base=$($script:estadoBase)",
+        'completa=si')
+    $temporal = $notaNueva
     $bytes = $utf8.GetBytes(($lineas -join "`r`n") + "`r`n")
     $flujo = New-Object IO.FileStream -ArgumentList $temporal, ([IO.FileMode]::Create), ([IO.FileAccess]::Write), ([IO.FileShare]::None), 4096, ([IO.FileOptions]::WriteThrough)
     try { $flujo.Write($bytes, 0, $bytes.Length); $flujo.Flush($true) } finally { $flujo.Dispose() }
@@ -326,11 +373,12 @@ $script:fase = $null
 
 # Si no se pudo quitar, se dice: la siguiente vez se ve que ya no vale (el servicio habilitado y contestando).
 function Quitar-Nota {
-    Remove-Item -LiteralPath "$notaDeActualizacion.nueva" -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $notaNueva -Force -ErrorAction SilentlyContinue
     if (Test-Path -LiteralPath $notaDeActualizacion) {
         try { Remove-Item -LiteralPath $notaDeActualizacion -Force -ErrorAction Stop }
         catch { Escribir "  (No se pudo quitar la nota ${notaDeActualizacion}: $(Mensaje $_). La siguiente vez se ve que esa actualizacion ya termino.)" }
     }
+    Quitar-Restos-Del-Cambio
     $script:fase = $null
 }
 
