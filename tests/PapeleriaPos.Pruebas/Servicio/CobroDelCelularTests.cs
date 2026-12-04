@@ -202,6 +202,46 @@ public sealed class CobroDelCelularTests
     }
 
     [Fact]
+    public async Task Al_preguntar_por_una_venta_del_celular_cancelada_en_la_caja_dice_que_esta_cancelada()
+    {
+        await using var t = await TiendaAsync();
+        var (id, cobrado) = await CobradaYCanceladaAsync(t);
+
+        var estado = await Leer<EstadoDelCobroDto>(await t.Preguntar(id));
+        Assert.True(estado.Cobrado);
+        Assert.Equal((id, cobrado.Folio, true, true), (estado.Venta!.Id, estado.Venta.Folio, estado.Venta.YaCobrada, estado.Venta.Cancelada));
+        await using var db = t.Servicio.Base();
+        Assert.Equal(1, await db.Ventas.CountAsync());
+    }
+
+    [Fact]
+    public async Task Cobrar_otra_vez_una_venta_del_celular_cancelada_en_la_caja_contesta_esa_cancelada_sin_cobrar_otra()
+    {
+        await using var t = await TiendaAsync();
+        var (id, cobrado) = await CobradaYCanceladaAsync(t);
+
+        var otraVez = await Leer<CobroDelCelularDto>(await t.Cobrar(Efectivo(id, UnoDelProducto(t), 5000)));
+        Assert.Equal((cobrado.Folio, true, true), (otraVez.Folio, otraVez.YaCobrada, otraVez.Cancelada));
+        await using var db = t.Servicio.Base();
+        Assert.Equal(1, await db.Ventas.CountAsync());
+    }
+
+    private static RenglonMandado[] UnoDelProducto(Tienda t) => [new RenglonMandado(t.Producto.VarianteId, t.Producto.Presentacion.Id, null, 1000)];
+
+    /// <summary>Una venta cobrada en el celular (sin cancelar lo dice: <c>Cancelada</c> false) y luego cancelada en la caja.</summary>
+    private static async Task<(Guid Id, CobroDelCelularDto Cobrado)> CobradaYCanceladaAsync(Tienda t)
+    {
+        var id = Ids.Nuevo();
+        var cobrado = await Leer<CobroDelCelularDto>(await t.Cobrar(Efectivo(id, UnoDelProducto(t), 5000) with { Imprimir = false }));
+        Assert.False(cobrado.Cancelada);
+        Assert.False((await Leer<EstadoDelCobroDto>(await t.Preguntar(id))).Venta!.Cancelada);
+        Assert.False((await Leer<CobroDelCelularDto>(await t.Cobrar(Efectivo(id, UnoDelProducto(t), 5000)))).Cancelada);
+        await Leer<ComprobanteDevolucionDto>(await t.Principal.PostAsJsonAsync($"api/ventas/{id}/cancelacion",
+            new SolicitudCancelacion(t.Encargado.UsuarioId, t.Caja.Id, "Prueba")));
+        return (id, cobrado);
+    }
+
+    [Fact]
     public async Task Los_precios_y_las_promociones_los_pone_el_servicio_y_un_total_distinto_no_se_cobra()
     {
         await using var t = await TiendaAsync();

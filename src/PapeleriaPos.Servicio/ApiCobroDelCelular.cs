@@ -273,6 +273,6 @@ public static class ApiCobroDelCelular
         var recibido = venta.Cobros.Where(c => c.Forma == FormaPago.Efectivo).Sum(c => c.RecibidoCentavos);
         return new CobroDelCelularDto(venta.Id, venta.FolioTexto ?? "", ticket.FolioEleventa, venta.CajaId, ticket.Caja, ticket.Cajero, venta.Lineas.Count,
             venta.NumeroDeArticulos, venta.TotalCentavos, venta.RedondeoCentavos, venta.TotalCobradoCentavos, recibido, venta.CambioCentavos, ticket.Cobros,
-            yaCobrada, ticket, impresion);
+            yaCobrada, ticket, impresion, Cancelada: venta.CanceladaUtc is not null);
     }
 }

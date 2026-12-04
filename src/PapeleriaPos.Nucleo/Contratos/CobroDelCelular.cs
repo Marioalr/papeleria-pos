@@ -86,10 +86,14 @@ public sealed record CotizacionDelCelularDto(
 /// <param name="YaCobrada">El Id ya era una venta (se perdió la respuesta, o ya se cobró en una caja): es esa, como se cobró, y no se cobró otra vez.</param>
 /// <param name="Ticket">El ticket como lo imprime la caja (para enseñarlo o compartirlo); el celular nunca le habla a la impresora.</param>
 /// <param name="Impresion">Qué pasó con su ticket en la impresora de la caja (paso 11): salió, va en camino o por qué no.</param>
+/// <param name="Cancelada">
+/// Con <paramref name="YaCobrada"/>: esa venta se cobró y después la cancelaron en una caja. El celular no la vuelve a cobrar (el mismo Id
+/// siempre contesta esta) y dice lo que pasó (auditoría 2, revisión del #325). Una app de antes no lo lee: la ve como cobrada.
+/// </param>
 public sealed record CobroDelCelularDto(
     Guid Id, string Folio, int? FolioEleventa, Guid CajaId, string Caja, string Cajero, int Renglones, decimal Articulos, long TotalCentavos,
     long RedondeoCentavos, long CobradoCentavos, long RecibidoCentavos, long CambioCentavos, IReadOnlyList<CobroTicketDto> Cobros, bool YaCobrada,
-    TicketDto Ticket, ImpresionDelCelularDto? Impresion = null);
+    TicketDto Ticket, ImpresionDelCelularDto? Impresion = null, bool Cancelada = false);
 
 /// <summary>
 /// <c>GET /api/cajas/{id}/cobrar/{ticketId}</c> (auditoría 2, A5-01): si el ticket con ese Id ya es una venta. El celular pregunta cuando un
