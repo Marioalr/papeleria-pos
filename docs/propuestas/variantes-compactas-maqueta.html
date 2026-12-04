@@ -1,0 +1,803 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Variantes compactas</title>
+<style>
+:root {
+    --papel: #eceff3; --hoja: #ffffff; --renglon: #f4f6f9; --linea: #dfe4ea; --borde: #c6cfda;
+    --texto: #15202c; --suave: #556375; --tenue: #5f6c7d;
+    --tinta: #23439b; --tinta-hover: #1a3682; --tinta-claro: #e8edf9; --tinta-medio: #c7d3f1;
+    --cobro: #0f7a4a; --cobro-claro: #e3f3ea;
+    --aviso: #8a5300; --aviso-fondo: #fff3dc; --aviso-borde: #efc884;
+    --error: #b3261e; --error-fondo: #fdecea;
+    --nota-fondo: #fffbe8; --nota-borde: #e8d58a;
+    --marca: #fff0b3;
+    --f-texto: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+    --f-cifras: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+    --f-codigo: "Cascadia Mono", Consolas, ui-monospace, monospace;
+    color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+    :root {
+        --papel: #11161d; --hoja: #1a212b; --renglon: #212a36; --linea: #2d3846; --borde: #3a4757;
+        --texto: #e6ebf1; --suave: #a3b0bf; --tenue: #95a2b2;
+        --tinta: #8fa9ef; --tinta-hover: #a9bdf3; --tinta-claro: #233157; --tinta-medio: #3a4f86;
+        --cobro: #4cc68c; --cobro-claro: #173a2a;
+        --aviso: #f1bf6a; --aviso-fondo: #3a2c12; --aviso-borde: #6b5122;
+        --error: #f28b82; --error-fondo: #3d1d1b;
+        --nota-fondo: #2e2a17; --nota-borde: #5d5223;
+        --marca: #5a4a10;
+        color-scheme: dark;
+    }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { margin: 0; }
+body { font: 15px/1.35 var(--f-texto); color: var(--texto); background: var(--papel); overflow-x: hidden; }
+button { font: inherit; color: inherit; }
+kbd { font: 600 11px/1 var(--f-codigo); padding: 3px 5px 2px; border: 1px solid var(--borde); border-bottom-width: 2px; border-radius: 4px; background: var(--hoja); color: var(--suave); white-space: nowrap; }
+code { font: 12px var(--f-codigo); }
+.ico { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+
+/* La barra de la maqueta (no es de la caja) */
+.demo { position: sticky; top: 0; z-index: 50; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 10px 16px; background: var(--texto); color: var(--papel); }
+.demo strong { font-size: 14px; }
+.demo-vistas { display: flex; flex-wrap: wrap; gap: 4px; }
+.demo-vistas button { border: 1px solid transparent; background: none; color: inherit; opacity: .75; padding: 6px 10px; border-radius: 6px; cursor: pointer; font-size: 13.5px; }
+.demo-vistas button:hover { opacity: 1; }
+.demo-vistas button[aria-pressed="true"] { opacity: 1; background: var(--papel); color: var(--texto); font-weight: 600; }
+.demo-nota { width: 100%; font-size: 12.5px; opacity: .8; margin: 0; }
+.demo-nota kbd { background: transparent; color: inherit; border-color: currentColor; opacity: .9; }
+
+.vista { display: none; }
+.vista.on { display: block; }
+.marco { max-width: 1366px; margin: 0 auto; min-height: 720px; display: flex; flex-direction: column; background: var(--papel); }
+
+/* La barra de arriba de la caja */
+.arriba { display: flex; align-items: center; gap: 12px; min-height: 54px; padding: 0 12px 0 14px; background: var(--hoja); border-bottom: 1px solid var(--linea); flex-wrap: wrap; }
+.marcaje { display: flex; align-items: center; gap: 9px; min-width: 132px; }
+.logo { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 6px; background: var(--tinta); color: #fff; font: 700 15px var(--f-cifras); }
+.marcaje small { display: block; font-size: 11.5px; color: var(--suave); }
+.pestanas { display: flex; align-self: stretch; min-width: 0; overflow-x: auto; }
+.pestanas span { display: flex; align-items: center; gap: 6px; font-size: 14px; color: var(--suave); border-top: 3px solid transparent; border-bottom: 3px solid transparent; padding: 0 10px; white-space: nowrap; }
+.pestanas span.activa { color: var(--tinta); font-weight: 600; border-bottom-color: var(--tinta); }
+.pestanas kbd { font-size: 10px; padding: 2px 4px 1px; }
+.espacio { flex: 1; }
+.chip { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--suave); padding: 4px 9px; border-radius: 999px; border: 1px solid var(--linea); background: var(--renglon); white-space: nowrap; }
+.chip.modo { color: var(--tinta); border-color: var(--tinta-medio); background: var(--tinta-claro); font-weight: 600; }
+.anotacion { margin: 8px 12px 0; padding: 8px 12px; font-size: 13px; background: var(--nota-fondo); border: 1px dashed var(--nota-borde); border-radius: 8px; color: var(--texto); }
+.anotacion b { color: var(--aviso); }
+
+/* La venta */
+.cuerpo { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr) 320px; min-height: 600px; }
+.izq { padding: 10px 14px 10px 16px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.buscar { position: relative; }
+.captura { display: flex; align-items: center; gap: 10px; height: 56px; padding: 0 12px 0 14px; background: var(--hoja); border: 2px solid var(--tinta); border-radius: 10px; box-shadow: 0 0 0 4px var(--tinta-claro); }
+.captura .ico { width: 20px; height: 20px; color: var(--tenue); }
+.captura input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; font: 500 20px var(--f-texto); color: var(--texto); }
+.captura input::placeholder { color: var(--tenue); font-weight: 400; font-size: 17px; }
+.aviso { min-height: 24px; display: flex; align-items: center; padding: 0 4px; font-size: 14px; color: var(--cobro); }
+.aviso.error { color: var(--error); font-weight: 600; }
+.aviso.info { color: var(--suave); }
+.ticket { background: var(--hoja); border: 1px solid var(--linea); border-radius: 10px; overflow: hidden; }
+.ticket table { width: 100%; border-collapse: collapse; }
+.ticket th { text-align: left; font-size: 12px; letter-spacing: .05em; text-transform: uppercase; color: var(--tenue); padding: 8px 12px; border-bottom: 1px solid var(--linea); background: var(--renglon); font-weight: 600; }
+.ticket td { padding: 7px 12px; border-bottom: 1px solid var(--renglon); font-size: 14px; }
+.ticket .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ticket .vacio td { color: var(--tenue); text-align: center; padding: 22px; }
+.der { border-left: 1px solid var(--linea); background: var(--hoja); padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; }
+.total span { font-size: 13px; color: var(--suave); }
+.total strong { display: block; font: 700 42px var(--f-cifras); font-variant-numeric: tabular-nums; }
+.probar { font-size: 13px; color: var(--suave); border-top: 1px solid var(--linea); padding-top: 10px; }
+.probar h3 { margin: 0 0 6px; font-size: 12px; letter-spacing: .07em; text-transform: uppercase; color: var(--tenue); }
+.probar ol { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 5px; }
+.probar button { border: 0; background: none; padding: 0; color: var(--tinta); text-decoration: underline; cursor: pointer; font-size: 13px; }
+
+/* La lista de la búsqueda: como en caja.css (vn-…) */
+.vn-resultados { position: absolute; z-index: 20; left: 0; right: 0; top: 66px; max-height: 500px; overflow-y: auto; padding: 6px; background: var(--hoja); border: 1px solid var(--borde); border-radius: 10px; box-shadow: 0 14px 30px rgba(20, 30, 60, .18); }
+.vn-res-grupo { font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--tenue); padding: 6px 10px 3px; }
+.vn-ejes { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 0 10px 6px; }
+.vn-ejes > span { font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--tenue); margin-right: 4px; }
+.vn-ejes > button { font-size: 12.5px; border: 1px solid var(--borde); background: var(--hoja); border-radius: 999px; padding: 2px 10px; cursor: pointer; }
+.vn-ejes > button.activo { background: var(--tinta); border-color: var(--tinta); color: #fff; font-weight: 600; }
+.vn-ejes > small { margin-left: 6px; font-size: 12px; color: var(--tenue); }
+.vn-res { scroll-margin: 8px 0 46px; display: grid; grid-template-columns: minmax(0, 1fr) auto 104px; align-items: center; gap: 16px; padding: 8px 10px; border-radius: 7px; cursor: pointer; }
+.vn-res:hover { background: var(--renglon); }
+.vn-res.activa { background: var(--tinta-claro); box-shadow: inset 3px 0 0 var(--tinta); }
+.vn-res-texto { min-width: 0; }
+.vn-res-nombre { font-size: 16px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vn-res-sub { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; font-size: 12.5px; color: var(--suave); }
+.vn-res mark { background: var(--marca); color: inherit; border-radius: 2px; padding: 0 1px; }
+.vn-res-precio { font: 600 17px var(--f-cifras); font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+.vn-res-exist { font-size: 12.5px; color: var(--suave); text-align: right; font-variant-numeric: tabular-nums; }
+.vn-res-exist.poca { color: var(--aviso); font-weight: 600; }
+.vn-res-exist.nada { color: var(--error); font-weight: 600; }
+.vn-res-vacio { padding: 10px; color: var(--suave); }
+.vn-res-filtro { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 4px 10px 4px 34px; font-size: 13px; color: var(--tinta); background: var(--tinta-claro); }
+.vn-res-filtro small { color: var(--suave); font-size: 12px; }
+.vn-valores { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin: 4px 0 2px; }
+.vn-valor { display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; border: 1px solid var(--linea); background: var(--hoja); border-radius: 999px; padding: 2px 9px 2px 6px; cursor: pointer; white-space: nowrap; }
+.vn-valor:hover { border-color: var(--tinta); }
+.vn-valor.agrega { border-color: var(--tinta); box-shadow: 0 0 0 2px var(--tinta-medio); font-weight: 600; }
+/* Nuevo: la fichita elegida en el modo compacto, rellena */
+.vn-valor.elegida { background: var(--tinta); border-color: var(--tinta); color: #fff; font-weight: 600; box-shadow: 0 0 0 2px var(--tinta-medio); }
+.vn-valor.elegida .vn-apartado { background: #fff; color: var(--tinta); }
+.vn-mas-valores { font-size: 12px; color: var(--suave); }
+.vn-punto { display: inline-block; flex: none; width: 12px; height: 12px; border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .22); }
+.vn-punto.surtido { background: conic-gradient(#d42a2a 0 25%, #1f4fd6 0 50%, #1e9a4b 0 75%, #f2c81b 0); }
+.vn-fam-flecha { justify-self: end; display: grid; place-items: center; width: 30px; height: 30px; padding: 0; border: 1px solid var(--linea); border-radius: 7px; background: var(--hoja); color: var(--tinta); cursor: pointer; }
+.vn-res-valor { padding-left: 30px; }
+.vn-res-valor .vn-res-nombre { font-size: 15px; font-weight: 500; }
+.vn-etiq { display: inline-flex; align-items: center; font-size: 12px; font-weight: 600; padding: 1px 7px; border-radius: 999px; color: var(--cobro); background: var(--cobro-claro); white-space: nowrap; }
+.vn-apartado { display: inline-grid; place-items: center; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; background: var(--tinta); color: #fff; font: 700 11px var(--f-cifras); }
+.vn-apartados { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 10px; border-bottom: 1px solid var(--linea); background: var(--tinta-claro); }
+.vn-apartados .vn-tit { font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--tenue); }
+.vn-apartado-ficha { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; background: var(--hoja); border: 1px solid var(--borde); border-radius: 999px; padding: 2px 9px 2px 3px; white-space: nowrap; }
+.vn-apartados small { margin-left: auto; font-size: 12px; color: var(--suave); }
+.vn-res-ayuda { position: sticky; bottom: -6px; display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 4px -6px -6px; padding: 8px 16px; font-size: 12.5px; color: var(--suave); background: var(--hoja); border-top: 1px solid var(--linea); }
+.vn-res-ayuda .nuevo { color: var(--tinta); font-weight: 600; }
+
+/* La Configuración */
+.cfg { flex: 1; display: grid; grid-template-columns: 240px minmax(0, 1fr); min-height: 600px; }
+.cfg-nav { display: flex; flex-direction: column; gap: 1px; padding: 12px 10px; background: var(--hoja); border-right: 1px solid var(--linea); }
+.cfg-nav h1 { margin: 2px 6px 10px; font-size: 18px; }
+.cfg-nav input { margin: 0 2px 8px; font: 500 14px var(--f-texto); padding: 8px 10px; border: 1px solid var(--borde); border-radius: 8px; background: var(--hoja); color: var(--texto); }
+.cfg-nav span { display: block; padding: 7px 10px; border-radius: 8px; font-size: 14px; color: var(--suave); }
+.cfg-nav span.on { background: var(--tinta-claro); color: var(--tinta); font-weight: 600; }
+.cfg-main { padding: 18px 22px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.cfg-titulo { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+.cfg-titulo h2 { margin: 0; font-size: 21px; }
+.cfg-titulo p { margin: 0; flex: 1; font-size: 14px; color: var(--suave); }
+.guardado { font-size: 12.5px; color: var(--cobro); }
+.ajustes { background: var(--hoja); border: 1px solid var(--linea); border-radius: 10px; }
+.ajuste { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 18px; align-items: center; padding: 11px 16px; border-bottom: 1px solid var(--renglon); }
+.ajuste:last-child { border-bottom: 0; }
+.ajuste.nuevo { background: var(--nota-fondo); box-shadow: inset 3px 0 0 var(--aviso); }
+.ajuste strong { display: block; font-size: 14.5px; }
+.ajuste small { display: block; font-size: 12.5px; color: var(--suave); max-width: 760px; }
+.ajuste .meta { display: block; font-size: 11.5px; color: var(--tenue); margin-top: 2px; }
+.ajuste .dice { font-size: 13.5px; color: var(--suave); }
+.ajuste input[type=text] { width: 64px; font: 600 15px var(--f-cifras); padding: 5px 8px; border: 1px solid var(--borde); border-radius: 7px; background: var(--hoja); color: var(--texto); text-align: right; }
+.segmento { display: inline-flex; border: 1px solid var(--borde); border-radius: 8px; overflow: hidden; background: var(--hoja); }
+.segmento button { padding: 5px 12px; border: 0; border-right: 1px solid var(--linea); background: none; font-size: 12.5px; color: var(--suave); cursor: pointer; }
+.segmento button:last-child { border-right: 0; }
+.segmento button.on { background: var(--tinta-claro); color: var(--tinta); font-weight: 700; }
+.segmento button:focus-visible, .captura input:focus-visible { outline: 2px solid var(--tinta); outline-offset: 2px; }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="i-buscar" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></symbol>
+    <symbol id="i-derecha" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></symbol>
+    <symbol id="i-abajo" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
+</svg>
+
+<header class="demo">
+    <strong>Maqueta · Variantes compactas</strong>
+    <nav class="demo-vistas" aria-label="Pantallas de la maqueta">
+        <button data-vista="venta" aria-pressed="true">1 · La venta</button>
+        <button data-vista="config" aria-pressed="false">2 · Configuración › Venta y cobro</button>
+    </nav>
+    <nav class="demo-vistas" aria-label="Modo de las variantes">
+        <button data-modo="compacto" aria-pressed="true">Modo compacto: prendido</button>
+        <button data-modo="desplegar" aria-pressed="false">Apagado (como hoy)</button>
+    </nav>
+    <p class="demo-nota">Productos inventados. En la venta, escribe en el cuadro como en la caja: <kbd>↑</kbd> <kbd>↓</kbd> <kbd>→</kbd> <kbd>←</kbd> <kbd>Enter</kbd> <kbd>Ctrl+Enter</kbd> <kbd>Supr</kbd> <kbd>Esc</kbd> <kbd>Tab</kbd>, y <kbd>3*</kbd> para la cantidad. El mouse es extra.</p>
+</header>
+
+<!-- ═════════════ 1 · La venta ═════════════ -->
+<section class="vista on" id="v-venta" aria-label="La venta">
+<div class="marco">
+    <div class="arriba">
+        <div class="marcaje"><span class="logo">P</span><div><strong>Caja 2</strong><small>Papelería de ejemplo</small></div></div>
+        <nav class="pestanas"><span class="activa">Venta <kbd>F1</kbd></span><span>Inventario <kbd>F4</kbd></span><span>Clientes</span></nav>
+        <span class="espacio"></span>
+        <span class="chip modo" id="chip-modo">Variantes compactas</span>
+        <span class="chip">En línea</span>
+    </div>
+    <p class="anotacion" id="anotacion"></p>
+    <div class="cuerpo">
+        <div class="izq">
+            <div class="buscar">
+                <label class="captura">
+                    <svg class="ico"><use href="#i-buscar"/></svg>
+                    <input id="codigo" autocomplete="off" spellcheck="false" placeholder="Escanea o escribe el código · / todas las acciones" aria-label="Cuadro de captura">
+                </label>
+                <div id="lista"></div>
+            </div>
+            <div class="aviso info" id="aviso" role="status"></div>
+            <div class="ticket">
+                <table>
+                    <thead><tr><th class="num">Cant.</th><th>Descripción</th><th class="num">Precio</th><th class="num">Importe</th></tr></thead>
+                    <tbody id="renglones"></tbody>
+                </table>
+            </div>
+        </div>
+        <aside class="der">
+            <div class="total"><span>Total</span><strong id="total">$0.00</strong></div>
+            <div class="probar">
+                <h3>Para probar</h3>
+                <ol>
+                    <li><button data-escribir="pluma gel">Escribe «pluma gel»</button> y oprime <kbd>→</kbd>: el cursor entra a los colores, en el más vendido.</li>
+                    <li><kbd>→</kbd> <kbd>←</kbd> pasan de fichita en fichita. Se ven todas (son 12) y, a la derecha, el precio y la existencia de la elegida.</li>
+                    <li>Escribe <kbd>3*</kbd> y <kbd>Ctrl+Enter</kbd>: aparta 3. Muévete y aparta otra; <kbd>Enter</kbd> agrega los apartados.</li>
+                    <li>Escribe «ro» dentro de las fichitas: quedan las que lo dicen. <kbd>Esc</kbd> regresa a «pluma gel».</li>
+                    <li><kbd>↓</kbd> sale de las fichitas y baja al siguiente renglón; <kbd>Tab</kbd> agrupa por marca.</li>
+                    <li>Arriba, «Apagado (como hoy)»: la misma lista, con el menú desplegado de siempre.</li>
+                </ol>
+            </div>
+        </aside>
+    </div>
+</div>
+</section>
+
+<!-- ═════════════ 2 · Configuración ═════════════ -->
+<section class="vista" id="v-config" aria-label="Configuración, Venta y cobro">
+<div class="marco">
+    <div class="cfg">
+        <nav class="cfg-nav" aria-label="Grupos de la configuración">
+            <h1>Configuración</h1>
+            <input type="search" placeholder="Buscar un ajuste" aria-label="Buscar un ajuste" tabindex="-1">
+            <span>Tienda</span><span class="on">Venta y cobro</span><span>Mostrador y temporadas</span><span>Efectivo y corte</span>
+            <span>Ticket</span><span>Impresoras e impresiones</span><span>Inventario</span><span>Usuarios y permisos</span><span>Respaldos</span>
+            <span>Teclas</span><span>Acerca de</span>
+        </nav>
+        <section class="cfg-main">
+            <div class="cfg-titulo"><h2>Venta y cobro</h2><p>Cómo se vende en todas las cajas.</p><span class="guardado" id="guardado" role="status">Se guarda solo</span></div>
+            <div class="ajustes">
+                <div class="ajuste">
+                    <div><strong>Tickets en espera a la vista</strong><small>Cuántas fichas junto a «Poner en espera»; los demás van en «Más».</small><span class="meta">Toda la tienda</span></div>
+                    <input type="text" value="4" aria-label="Tickets en espera a la vista" tabindex="-1">
+                </div>
+                <div class="ajuste">
+                    <div><strong>Rápidos</strong><small>Lo que no tiene código de barras y se vende todo el día, con Alt+1 a Alt+6.</small><span class="meta">Toda la tienda</span></div>
+                    <span class="dice">6 rápidos</span>
+                </div>
+                <div class="ajuste">
+                    <div><strong>Sinónimos de la búsqueda</strong><small>Lo que la gente pide con otro nombre.</small><span class="meta">Toda la tienda</span></div>
+                    <span class="dice">12 sinónimos</span>
+                </div>
+                <div class="ajuste nuevo">
+                    <div>
+                        <strong>Modo compacto de las variantes</strong>
+                        <small>Prendido: en la búsqueda, → entra a las fichitas del renglón (colores, tamaños…) y ← → eligen entre ellas, sin desplegar
+                            la lista con los nombres completos. Apagado, como siempre: → despliega un renglón por cada uno.</small>
+                        <span class="meta">Toda la tienda · nuevo · llega apagado</span>
+                    </div>
+                    <span class="segmento" role="radiogroup" aria-label="Modo compacto de las variantes">
+                        <button id="aj-apagado" role="radio" data-valor="desplegar">Apagado</button>
+                        <button id="aj-prendido" role="radio" data-valor="compacto">Prendido</button>
+                    </span>
+                </div>
+                <div class="ajuste">
+                    <div><strong>Días para devolver con ticket</strong><small>Una devolución pide el ticket, de hace no más de estos días.</small><span class="meta">Toda la tienda</span></div>
+                    <span class="dice">30 días</span>
+                </div>
+            </div>
+            <p class="anotacion" style="margin:0">Con el teclado: <kbd>Tab</kbd> llega al segmento; <kbd>←</kbd> y <kbd>→</kbd> cambian y se guarda al momento. Lo cambia quien
+                tiene «Configurar la tienda», sin permiso nuevo, y queda en la bitácora. El modo elegido aquí es el que usa la vista 1.</p>
+        </section>
+    </div>
+</div>
+</section>
+
+<script>
+(function () {
+    'use strict';
+    // ── Los productos (inventados) ──
+    var COLORES = { Azul: '#1f4fd6', Negro: '#1b1b1b', Rojo: '#d42a2a', Verde: '#1e9a4b', Morado: '#7a3fbf', Rosa: '#f06aa7', Naranja: '#f28a1a',
+        Turquesa: '#19b5b0', 'Café': '#7a4a24', Gris: '#8a8f96', Amarillo: '#f2c81b' };
+    var MARCAS = [
+        { clave: 'ficticia', nombre: 'Ficticia 0.7 mm', precio: 1450, colores: [
+            ['Azul', 24, 120], ['Negro', 18, 95], ['Rojo', 2, 60], ['Verde', 0, 40], ['Morado', 7, 30], ['Rosa', 5, 25], ['Naranja', 3, 18],
+            ['Turquesa', 11, 15], ['Café', 6, 10], ['Gris', 9, 8], ['Amarillo', 4, 6], ['Surtido', 2, 5, 1550]] },
+        { clave: 'escolar', nombre: 'Escolar 0.5 mm', precio: 900, colores: [['Azul', 30, 70], ['Negro', 0, 66], ['Rojo', 14, 20]] },
+        { clave: 'inventada', nombre: 'Inventada Retráctil 1.0', precio: 2200, colores: [['Azul', 12, 50], ['Negro', 9, 45], ['Rojo', 1, 12]] },
+    ];
+    var productos = [];
+    var n = 0;
+    MARCAS.forEach(function (m, im) {
+        m.colores.forEach(function (c, ic) {
+            n++;
+            productos.push({ id: m.clave + '-' + c[0], marca: m.nombre, color: c[0], precio: c[3] || m.precio, existencia: c[1], vendidos: c[2],
+                codigo: '99000000' + (2 + im) + String(10 + ic).padStart(4, '0'), nombre: 'Pluma Gel ' + m.nombre + ' ' + c[0] });
+        });
+    });
+    productos.push({ id: 'repuesto', marca: null, color: null, precio: 1800, existencia: 6, vendidos: 4, codigo: '9900000029001',
+        nombre: 'Repuesto Para Pluma Gel Ficticia Azul 2 Pzas' });
+
+    // ── Lo de la caja ──
+    var modo = 'compacto';
+    var estado = {
+        texto: '', resultados: null, renglones: [], ejes: [], eje: null, indice: 0, navegado: false,
+        abierta: -1, fichita: -1, textoAlDesplegar: null, filtro: '',
+        apartados: [], ticket: [], aviso: '', avisoClase: 'info',
+    };
+    var ejePorTexto = {};
+    var elegidoPorTexto = {};
+    var ALA_VISTA = 8;
+
+    var $ = function (id) { return document.getElementById(id); };
+    var cuadro = $('codigo');
+
+    function normal(t) { return String(t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim(); }
+    function palabras(t) { return normal(t).split(/\s+/).filter(Boolean); }
+    function pesos(c) { return '$' + (c / 100).toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ','); }
+    function esc(t) { return String(t).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+    function existencia(e) { return e <= 0 ? 'Sin existencia' : e === 1 ? 'Queda 1' : e <= 3 ? 'Quedan ' + e : e + ' en tienda'; }
+    function existenciaClase(e) { return e <= 0 ? 'nada' : e <= 3 ? 'poca' : ''; }
+
+    function separarCantidad(texto) {
+        var t = texto.trim(), a = t.indexOf('*');
+        if (a > 0) {
+            var num = Number(t.slice(0, a).replace(',', '.'));
+            if (num > 0 && num <= 9999) return { cantidad: num, texto: t.slice(a + 1).trim() };
+        }
+        return { cantidad: 1, texto: t };
+    }
+
+    // ── Buscar y agrupar (como Familias.Agrupar, en chico) ──
+    function buscar(texto) {
+        var ps = palabras(texto);
+        if (ps.length === 0 || !/[a-z]/.test(ps.join(''))) return null;
+        return productos.filter(function (p) {
+            var del = palabras(p.nombre);
+            return ps.every(function (b) { return del.some(function (w) { return w.indexOf(b) === 0; }); });
+        }).sort(function (a, b) { return b.vendidos - a.vendidos; });
+    }
+
+    function agrupar() {
+        var res = estado.resultados || [];
+        var conFamilia = res.filter(function (p) { return p.marca; });
+        var ejes = [];
+        if (new Set(conFamilia.map(function (p) { return p.color; })).size > 1) ejes.push('color');
+        if (new Set(conFamilia.map(function (p) { return p.marca; })).size > 1) ejes.push('marca');
+        var eje = ejePorTexto[normal(estado.textoBuscado)] || ejes[0] || null;
+        if (ejes.indexOf(eje) < 0) eje = ejes[0] || null;
+        var grupos = [], porClave = {};
+        res.forEach(function (p) {
+            var clave = !p.marca || !eje ? 'solo-' + p.id : eje === 'color' ? 'm-' + p.marca : 'c-' + p.color;
+            if (!porClave[clave]) {
+                porClave[clave] = { clave: clave, titulo: !p.marca ? p.nombre : eje === 'color' ? 'Pluma Gel ' + p.marca : 'Pluma Gel ' + p.color, valores: [] };
+                grupos.push(porClave[clave]);
+            }
+            porClave[clave].valores.push(p);
+        });
+        var ps = palabras(estado.textoBuscado);
+        grupos.forEach(function (g) {
+            g.esFamilia = g.valores.length > 1;
+            if (g.esFamilia && eje === 'color') {
+                g.valores.sort(function (a, b) { return (a.color === 'Surtido') - (b.color === 'Surtido') || b.vendidos - a.vendidos; });
+            }
+            g.eje = eje;
+            g.masVendido = g.valores.reduce(function (m, v, i) { return v.vendidos > g.valores[m].vendidos ? i : m; }, 0);
+            var dicho = g.valores.findIndex(function (v) { return palabras(etiqueta(g, v)).every(function (w) { return ps.indexOf(w) >= 0; }); });
+            var antes = g.valores.findIndex(function (v) { return elegidoPorTexto[normal(estado.textoBuscado)] === v.id; });
+            g.agrega = dicho >= 0 ? dicho : antes >= 0 ? antes : g.masVendido;
+            g.porQue = dicho >= 0 ? 'lo que escribiste' : antes >= 0 ? 'el que elegiste antes' : 'el más vendido';
+        });
+        estado.renglones = grupos;
+        estado.ejes = ejes;
+        estado.eje = eje;
+        estado.abierta = -1;
+        estado.fichita = -1;
+        estado.textoAlDesplegar = null;
+        estado.filtro = '';
+    }
+
+    function etiqueta(g, v) { return (g.eje === 'marca' ? v.marca : v.color) || v.nombre; }
+    function plural(eje) { return eje === 'marca' ? 'marcas' : 'colores'; }
+
+    function pasaElFiltro(g, v) {
+        if (estado.textoAlDesplegar === null || estado.filtro === '') return true;
+        var b = normal(estado.filtro);
+        if (v.codigo.indexOf(b) === 0) return true;
+        var del = palabras(etiqueta(g, v));
+        return palabras(estado.filtro).every(function (x) { return del.some(function (w) { return w.indexOf(x) === 0; }); });
+    }
+
+    // Lo que recorren ↑ ↓: cada renglón y, solo con el modo apagado, cada valor de la familia desplegada.
+    function navegables() {
+        var lista = [];
+        estado.renglones.forEach(function (g, k) {
+            lista.push([k, -1]);
+            if (k === estado.abierta && modo === 'desplegar')
+                g.valores.forEach(function (v, i) { if (pasaElFiltro(g, v)) lista.push([k, i]); });
+        });
+        return lista;
+    }
+
+    function seleccionado() {
+        var lista = navegables(), x = lista[estado.indice];
+        if (!x) return null;
+        var g = estado.renglones[x[0]];
+        if (modo === 'compacto' && x[0] === estado.abierta && estado.fichita >= 0) return g.valores[estado.fichita];
+        return x[1] < 0 ? g.valores[g.agrega] : g.valores[x[1]];
+    }
+
+    function hayValoresALaVista() {
+        var g = estado.renglones[estado.abierta];
+        return !!g && g.valores.some(function (v) { return pasaElFiltro(g, v); });
+    }
+
+    // ── Las teclas ──
+    function abrir() {
+        var x = navegables()[estado.indice];
+        if (!x || x[1] >= 0) return;
+        var g = estado.renglones[x[0]];
+        if (!g.esFamilia) return;
+        // El cuadro se queda con la cantidad («3*»), como hoy.
+        var escrito = cuadro.value, a = escrito.indexOf('*'), num = a > 0 ? Number(escrito.slice(0, a).replace(',', '.')) : 0;
+        var cantidad = num > 0 && num <= 9999 ? escrito.slice(0, a + 1) : '';
+        estado.abierta = x[0];
+        estado.textoAlDesplegar = escrito;
+        estado.filtro = '';
+        cuadro.value = cantidad;
+        estado.navegado = true;
+        if (modo === 'compacto') {
+            estado.fichita = g.agrega;
+        } else {
+            estado.indice = navegables().findIndex(function (y) { return y[0] === x[0] && y[1] === g.agrega; });
+        }
+    }
+
+    function cerrar() {
+        if (estado.abierta < 0) return;
+        var k = estado.abierta;
+        cuadro.value = estado.textoAlDesplegar;
+        estado.textoAlDesplegar = null;
+        estado.filtro = '';
+        estado.abierta = -1;
+        estado.fichita = -1;
+        estado.indice = navegables().findIndex(function (y) { return y[0] === k && y[1] === -1; });
+    }
+
+    function filtrar() {
+        var g = estado.renglones[estado.abierta];
+        if (!g) return;
+        estado.filtro = separarCantidad(cuadro.value).texto;
+        if (modo === 'compacto') {
+            if (estado.fichita < 0 || !pasaElFiltro(g, g.valores[estado.fichita])) {
+                var primera = g.valores.findIndex(function (v) { return pasaElFiltro(g, v); });
+                estado.fichita = estado.filtro === '' ? g.agrega : primera;
+            }
+            return;
+        }
+        var antes = navegables()[estado.indice] || [estado.abierta, -1];
+        var lista = navegables();
+        var i = lista.findIndex(function (y) { return y[0] === antes[0] && y[1] === antes[1]; });
+        if (i < 0 || antes[1] < 0) i = lista.findIndex(function (y) { return y[0] === estado.abierta && y[1] >= 0; });
+        if (i < 0) i = lista.findIndex(function (y) { return y[0] === estado.abierta && y[1] === -1; });
+        estado.indice = Math.max(0, i);
+    }
+
+    function mover(paso) {
+        var lista = navegables();
+        if (lista.length === 0) return;
+        estado.indice = Math.max(0, Math.min(lista.length - 1, estado.indice + paso));
+        estado.navegado = true;
+    }
+
+    function moverFichita(paso) {
+        var g = estado.renglones[estado.abierta];
+        var visibles = [];
+        g.valores.forEach(function (v, i) { if (pasaElFiltro(g, v)) visibles.push(i); });
+        var donde = visibles.indexOf(estado.fichita);
+        var nueva = visibles[Math.max(0, Math.min(visibles.length - 1, donde + paso))];
+        if (nueva !== undefined) estado.fichita = nueva;
+    }
+
+    function cambiarEje(paso) {
+        if (estado.ejes.length < 2) return;
+        if (estado.abierta >= 0) cerrar();
+        var i = estado.ejes.indexOf(estado.eje);
+        ejePorTexto[normal(estado.textoBuscado)] = estado.ejes[(i + paso + estado.ejes.length) % estado.ejes.length];
+        agrupar();
+        estado.indice = 0;
+        estado.navegado = true;
+    }
+
+    function avisar(texto, clase) { estado.aviso = texto; estado.avisoClase = clase || ''; }
+
+    function agregar(p, cantidad) {
+        var r = estado.ticket.find(function (x) { return x.p.id === p.id; });
+        if (r) r.cantidad += cantidad; else estado.ticket.push({ p: p, cantidad: cantidad });
+    }
+
+    function cerrarLista() {
+        estado.resultados = null;
+        estado.renglones = [];
+        estado.abierta = -1;
+        estado.fichita = -1;
+        estado.textoAlDesplegar = null;
+        estado.filtro = '';
+        estado.navegado = false;
+    }
+
+    function agregarElegido(p, cantidad) {
+        elegidoPorTexto[normal(estado.textoBuscado)] = p.id;
+        agregar(p, cantidad);
+        avisar('Se agregó ' + (cantidad === 1 ? '' : cantidad + ' × ') + p.nombre + '.');
+        cerrarLista();
+        cuadro.value = '';
+    }
+
+    function apartar() {
+        var p = seleccionado();
+        if (!p) return;
+        var cantidad = separarCantidad(cuadro.value).cantidad;
+        var a = estado.apartados.find(function (x) { return x.p.id === p.id; });
+        if (a) a.cantidad += cantidad; else estado.apartados.push({ p: p, cantidad: cantidad });
+        estado.navegado = true;
+    }
+
+    function enter() {
+        if (estado.apartados.length > 0 && (estado.resultados || cuadro.value.trim() === '')) {
+            estado.apartados.forEach(function (a) { agregar(a.p, a.cantidad); elegidoPorTexto[normal(estado.textoBuscado)] = a.p.id; });
+            avisar('Se agregaron los ' + estado.apartados.length + ' apartados.');
+            estado.apartados = [];
+            cerrarLista();
+            cuadro.value = '';
+            return;
+        }
+        if (estado.abierta >= 0) {
+            filtrar();
+            if (!(hayValoresALaVista() || estado.filtro === '')) {
+                avisar('«' + estado.filtro + '» no es un código de esta tienda.', 'error');
+                cerrarLista();
+                cuadro.value = '';
+                return;
+            }
+            var p = seleccionado();
+            if (p) agregarElegido(p, separarCantidad(cuadro.value).cantidad);
+            return;
+        }
+        if (estado.resultados && estado.resultados.length > 0) {
+            var elegido = seleccionado();
+            if (elegido) agregarElegido(elegido, estado.cantidadBuscada);
+            return;
+        }
+        if (cuadro.value.trim() !== '') avisar('«' + cuadro.value.trim() + '» no es un código de esta tienda.', 'error');
+        cuadro.value = '';
+    }
+
+    cuadro.addEventListener('keydown', function (e) {
+        var t = e.key, alFinal = cuadro.selectionStart === cuadro.value.length && cuadro.selectionEnd === cuadro.value.length;
+        var hayLista = !!estado.resultados && estado.renglones.length > 0;
+        var hecho = true;
+        estado.aviso = '';
+        if (t === 'Enter' && e.ctrlKey) {
+            if (hayLista) { if (estado.abierta >= 0) filtrar(); apartar(); } else hecho = false;
+        } else if (t === 'Enter') {
+            enter();
+        } else if (t === 'Delete' && estado.apartados.length > 0 && alFinal) {
+            estado.apartados.pop();
+        } else if (hayLista && t === 'ArrowRight' && alFinal && !e.shiftKey) {
+            if (modo === 'compacto' && estado.abierta >= 0) moverFichita(1); else abrir();
+        } else if (hayLista && t === 'ArrowLeft' && estado.abierta >= 0 && !e.shiftKey) {
+            if (modo === 'compacto') moverFichita(-1); else cerrar();
+        } else if (hayLista && (t === 'ArrowUp' || t === 'ArrowDown')) {
+            if (estado.abierta >= 0 && modo === 'compacto') cerrar();
+            else if (estado.abierta >= 0) filtrar();
+            mover(t === 'ArrowUp' ? -1 : 1);
+        } else if (hayLista && t === 'Tab') {
+            cambiarEje(e.shiftKey ? -1 : 1);
+        } else if (t === 'Escape') {
+            if (estado.abierta >= 0) cerrar();
+            else {
+                if (estado.apartados.length > 0) avisar(estado.apartados.length === 1 ? 'Se quitó lo apartado.' : 'Se quitaron los ' + estado.apartados.length + ' apartados.', 'info');
+                estado.apartados = [];
+                cerrarLista();
+                cuadro.value = '';
+            }
+        } else hecho = false;
+        if (hecho) { e.preventDefault(); pintar(); }
+    });
+
+    cuadro.addEventListener('input', function () {
+        estado.aviso = '';
+        if (estado.abierta >= 0) { filtrar(); pintar(); return; }
+        var s = separarCantidad(cuadro.value);
+        var res = buscar(s.texto);
+        estado.resultados = res;
+        estado.textoBuscado = s.texto;
+        estado.cantidadBuscada = s.cantidad;
+        estado.indice = 0;
+        estado.navegado = false;
+        if (res) agrupar(); else estado.renglones = [];
+        pintar();
+    });
+
+    // ── El mouse, como extra ──
+    $('lista').addEventListener('mousedown', function (e) { e.preventDefault(); });
+    $('lista').addEventListener('click', function (e) {
+        var ficha = e.target.closest('[data-ficha]'), flecha = e.target.closest('[data-flecha]'), renglon = e.target.closest('[data-renglon]');
+        var eje = e.target.closest('[data-eje]');
+        estado.aviso = '';
+        if (eje) { ejePorTexto[normal(estado.textoBuscado)] = eje.dataset.eje; if (estado.abierta >= 0) cerrar(); agrupar(); estado.indice = 0; }
+        else if (flecha) {
+            var k = Number(flecha.dataset.flecha);
+            if (estado.abierta === k) cerrar();
+            else { if (estado.abierta >= 0) cerrar(); estado.indice = navegables().findIndex(function (y) { return y[0] === k && y[1] === -1; }); abrir(); }
+        } else if (ficha || renglon) {
+            var el = ficha || renglon, g = estado.renglones[Number(el.dataset.renglon)];
+            var p = ficha ? g.valores[Number(ficha.dataset.ficha)] : el.dataset.valor ? g.valores[Number(el.dataset.valor)] : g.valores[g.agrega];
+            if (e.ctrlKey) {
+                var a = estado.apartados.find(function (x) { return x.p.id === p.id; });
+                var c = separarCantidad(cuadro.value).cantidad;
+                if (a) a.cantidad += c; else estado.apartados.push({ p: p, cantidad: c });
+            } else agregarElegido(p, separarCantidad(estado.abierta >= 0 ? cuadro.value : (estado.textoAlDesplegar || cuadro.value)).cantidad);
+        }
+        cuadro.focus();
+        pintar();
+    });
+
+    // ── Pintar ──
+    function globito(p) {
+        var i = estado.apartados.findIndex(function (a) { return a.p.id === p.id; });
+        return i < 0 ? '' : '<span class="vn-apartado" title="Apartado: Enter lo agrega con los demás">' + (i + 1) + '</span>';
+    }
+    function punto(g, v) {
+        if (g.eje !== 'color') return '';
+        return v.color === 'Surtido' ? '<span class="vn-punto surtido"></span>' : '<span class="vn-punto" style="background:' + COLORES[v.color] + '"></span>';
+    }
+    function marcado(texto) {
+        var ps = palabras(estado.textoBuscado || '');
+        return texto.split(' ').map(function (w) {
+            var nw = normal(w), b = ps.find(function (x) { return nw.indexOf(x) === 0; });
+            return b ? '<mark>' + esc(w.slice(0, b.length)) + '</mark>' + esc(w.slice(b.length)) : esc(w);
+        }).join(' ');
+    }
+    function precioDeFamilia(g) {
+        var ps = Array.from(new Set(g.valores.map(function (v) { return v.precio; })));
+        return ps.length === 1 ? pesos(ps[0]) : 'desde ' + pesos(Math.min.apply(null, ps));
+    }
+
+    function pintar() {
+        var html = '';
+        var lista = navegables();
+        var apartados = estado.apartados.length === 0 ? '' : '<div class="vn-apartados"><span class="vn-tit">Apartados</span>' + estado.apartados.map(function (a, i) {
+            return '<span class="vn-apartado-ficha"><span class="vn-apartado">' + (i + 1) + '</span>' + (a.cantidad === 1 ? '' : a.cantidad + ' × ') + esc(a.p.nombre) + '</span>';
+        }).join('') + '<small><kbd>Enter</kbd> los agrega · <kbd>Supr</kbd> quita el último · <kbd>Esc</kbd> los quita</small></div>';
+        if (estado.resultados) {
+            html += '<div class="vn-resultados" role="listbox"' + (estado.abierta >= 0 ? ' data-familia-abierta="1"' : '') + '>' + apartados;
+            if (estado.renglones.length === 0) {
+                html += '<div class="vn-res-vacio">Nada coincide con «' + esc(estado.textoBuscado) + '».</div>';
+            } else {
+                html += '<div class="vn-res-grupo">Productos · ' + estado.resultados.length + ' en ' + estado.renglones.length + ' renglones: primero lo que se eligió aquí con este texto, luego lo más vendido</div>';
+                if (estado.ejes.length > 0) {
+                    html += '<div class="vn-ejes"><span>Desplegar por</span>' + estado.ejes.map(function (x) {
+                        return '<button data-eje="' + x + '" class="' + (x === estado.eje ? 'activo' : '') + '" tabindex="-1">' + (x === 'color' ? 'Color' : 'Marca') + '</button>';
+                    }).join('') + (estado.ejes.length > 1 ? '<small><kbd>Tab</kbd> cambia</small>' : '') + '</div>';
+                }
+                var nav = 0;
+                estado.renglones.forEach(function (g, k) {
+                    var activo = lista[estado.indice] && lista[estado.indice][0] === k && lista[estado.indice][1] === -1;
+                    var id = nav++;
+                    if (!g.esFamilia) {
+                        var r = g.valores[0];
+                        html += '<div id="res-' + id + '" class="vn-res' + (activo ? ' activa' : '') + '" data-renglon="' + k + '"><div class="vn-res-texto"><div class="vn-res-nombre">' + globito(r) + marcado(r.nombre) + '</div>'
+                            + '<div class="vn-res-sub"><code>' + r.codigo + '</code></div></div><div class="vn-res-precio">' + pesos(r.precio) + '</div>'
+                            + '<div class="vn-res-exist ' + existenciaClase(r.existencia) + '">' + existencia(r.existencia) + '</div></div>';
+                        return;
+                    }
+                    var abierta = k === estado.abierta, compacta = abierta && modo === 'compacto';
+                    var elegida = compacta ? g.valores[estado.fichita] : null;
+                    var fichas = '';
+                    var tope = compacta ? g.valores.length : Math.min(g.valores.length, ALA_VISTA);
+                    for (var i = 0; i < tope; i++) {
+                        var v = g.valores[i];
+                        if (compacta && !pasaElFiltro(g, v)) continue;
+                        var clase = compacta ? (i === estado.fichita ? ' elegida' : '') : (i === g.agrega ? ' agrega' : '');
+                        fichas += '<button class="vn-valor' + clase + '" id="ficha-' + k + '-' + i + '" tabindex="-1" data-renglon="' + k + '" data-ficha="' + i + '" title="' + esc(v.nombre + ' · ' + pesos(v.precio) + ' · ' + existencia(v.existencia)) + '">'
+                            + globito(v) + punto(g, v) + esc(etiqueta(g, v)) + '</button>';
+                    }
+                    if (!compacta && g.valores.length > ALA_VISTA) fichas += '<span class="vn-mas-valores">y ' + (g.valores.length - ALA_VISTA) + ' más <kbd>→</kbd></span>';
+                    var sub = compacta
+                        ? (elegida ? 'Enter agrega ' + esc(elegida.nombre) + ' · <code>' + elegida.codigo + '</code>' + (estado.fichita === g.masVendido ? ' <span class="vn-etiq">más vendido</span>' : '') : 'Ninguno a la vista')
+                        : g.valores.length + ' ' + plural(g.eje) + ' · Enter agrega ' + esc(etiqueta(g, g.valores[g.agrega])) + ', ' + g.porQue;
+                    html += '<div id="res-' + id + '" class="vn-res vn-fam' + (activo ? ' activa' : '') + '" data-renglon="' + k + '"><div class="vn-res-texto">'
+                        + '<div class="vn-res-nombre">' + marcado(g.titulo) + '</div><div class="vn-valores">' + fichas + '</div><div class="vn-res-sub">' + sub + '</div></div>';
+                    if (compacta) {
+                        html += '<div class="vn-res-precio">' + (elegida ? pesos(elegida.precio) : precioDeFamilia(g)) + '</div>'
+                            + '<div class="vn-res-exist ' + (elegida ? existenciaClase(elegida.existencia) : '') + '">' + (elegida ? existencia(elegida.existencia) : '') + '</div></div>';
+                    } else {
+                        html += '<div class="vn-res-precio">' + precioDeFamilia(g) + '</div><button class="vn-fam-flecha" tabindex="-1" data-flecha="' + k + '" title="'
+                            + (abierta ? 'Cerrar (←)' : modo === 'compacto' ? 'Elegir entre sus fichitas (→)' : 'Ver cada uno con su precio y existencia (→)') + '"><svg class="ico"><use href="#i-' + (abierta ? 'abajo' : 'derecha') + '"/></svg></button></div>';
+                    }
+                    if (abierta) {
+                        var visibles = g.valores.filter(function (v) { return pasaElFiltro(g, v); }).length;
+                        html += '<div class="vn-res-filtro"><span>' + (estado.filtro === '' ? 'Escribe para buscar entre estos ' + plural(g.eje)
+                            : visibles === 0 ? 'Ninguno dice «' + esc(estado.filtro) + '»: Enter lo toma como código' : '«' + esc(estado.filtro) + '»: ' + visibles + ' de ' + g.valores.length)
+                            + '</span><small>' + (compacta ? '<kbd>←</kbd> <kbd>→</kbd> elegir · ' : '') + '<kbd>Esc</kbd>' + (compacta ? '' : ' o <kbd>←</kbd>') + ' regresa a «' + esc(estado.textoAlDesplegar) + '»</small></div>';
+                    }
+                    if (abierta && !compacta) {
+                        g.valores.forEach(function (v, i) {
+                            if (!pasaElFiltro(g, v)) return;
+                            var act = lista[estado.indice] && lista[estado.indice][0] === k && lista[estado.indice][1] === i;
+                            var idv = nav++;
+                            html += '<div id="res-' + idv + '" class="vn-res vn-res-valor' + (act ? ' activa' : '') + '" data-renglon="' + k + '" data-valor="' + i + '"><div class="vn-res-texto"><div class="vn-res-nombre">'
+                                + globito(v) + punto(g, v) + ' ' + esc(etiqueta(g, v)) + (i === g.masVendido ? ' <span class="vn-etiq">más vendido</span>' : '') + '</div>'
+                                + '<div class="vn-res-sub"><code>' + v.codigo + '</code></div></div><div class="vn-res-precio">' + pesos(v.precio) + '</div>'
+                                + '<div class="vn-res-exist ' + existenciaClase(v.existencia) + '">' + existencia(v.existencia) + '</div></div>';
+                        });
+                    }
+                });
+            }
+            html += '<div class="vn-res-ayuda"><span><kbd>↑</kbd> <kbd>↓</kbd> elegir</span>'
+                + (modo === 'compacto' ? '<span class="nuevo"><kbd>→</kbd> fichitas · <kbd>←</kbd> <kbd>→</kbd> elegir · <kbd>Esc</kbd> regresa</span>' : '<span><kbd>→</kbd> desplegar · <kbd>←</kbd> cerrar</span>')
+                + '<span><kbd>Enter</kbd> agregar</span><span><kbd>Ctrl+Enter</kbd> apartar otro</span><span><kbd>Esc</kbd> cerrar</span><span><kbd>3*</kbd> antes del texto = cantidad</span></div>';
+            html += '</div>';
+        } else if (estado.apartados.length > 0) {
+            html += '<div class="vn-resultados">' + apartados + '</div>';
+        }
+        $('lista').innerHTML = html;
+        // Lo elegido, a la vista.
+        var foco = estado.abierta >= 0 && modo === 'compacto' ? $('ficha-' + estado.abierta + '-' + estado.fichita) : $('res-' + estado.indice);
+        if (foco) foco.scrollIntoView({ block: 'nearest' });
+
+        var aviso = $('aviso');
+        aviso.textContent = estado.aviso;
+        aviso.className = 'aviso ' + estado.avisoClase;
+        var total = 0;
+        $('renglones').innerHTML = estado.ticket.length === 0
+            ? '<tr class="vacio"><td colspan="4">El ticket está vacío: escribe «pluma gel» en el cuadro.</td></tr>'
+            : estado.ticket.map(function (r) {
+                total += r.cantidad * r.p.precio;
+                return '<tr><td class="num">' + r.cantidad + '</td><td>' + esc(r.p.nombre) + '</td><td class="num">' + pesos(r.p.precio) + '</td><td class="num">' + pesos(r.cantidad * r.p.precio) + '</td></tr>';
+            }).join('');
+        $('total').textContent = pesos(total);
+    }
+
+    // ── El modo (la Configuración) y las vistas ──
+    function ponerModo(m) {
+        if (estado.abierta >= 0) cerrar();
+        modo = m;
+        document.querySelectorAll('[data-modo]').forEach(function (b) { b.setAttribute('aria-pressed', b.dataset.modo === m ? 'true' : 'false'); });
+        document.querySelectorAll('.segmento button').forEach(function (b) {
+            var esta = b.dataset.valor === m;
+            b.classList.toggle('on', esta);
+            b.setAttribute('aria-checked', esta ? 'true' : 'false');
+            b.tabIndex = esta ? 0 : -1;
+        });
+        $('chip-modo').hidden = m !== 'compacto';
+        $('anotacion').innerHTML = m === 'compacto'
+            ? '<b>Modo compacto prendido:</b> → entra a las fichitas del renglón y ← → eligen entre ellas; ↑ ↓ siguen cambiando de renglón. Todo lo demás, como en el menú desplegado.'
+            : '<b>Modo apagado:</b> exactamente como hoy. → despliega un renglón por cada variante; ← o Esc lo cierran.';
+        if (estado.resultados) { estado.indice = 0; agrupar(); }
+        pintar();
+    }
+    function mostrar(v) {
+        ['venta', 'config'].forEach(function (x) { $('v-' + x).classList.toggle('on', x === v); });
+        document.querySelectorAll('[data-vista]').forEach(function (b) { b.setAttribute('aria-pressed', b.dataset.vista === v ? 'true' : 'false'); });
+        setTimeout(function () { (v === 'venta' ? cuadro : document.querySelector('.segmento button.on')).focus(); }, 30);
+    }
+    document.querySelectorAll('[data-vista]').forEach(function (b) { b.addEventListener('click', function () { mostrar(b.dataset.vista); }); });
+    document.querySelectorAll('[data-modo]').forEach(function (b) { b.addEventListener('click', function () { ponerModo(b.dataset.modo); cuadro.focus(); }); });
+    document.querySelectorAll('.segmento button').forEach(function (b) {
+        b.addEventListener('click', function () { ponerModo(b.dataset.valor); $('guardado').textContent = 'Guardado a las ' + new Date().toTimeString().slice(0, 5); });
+        b.addEventListener('keydown', function (e) {
+            var destino = e.key === 'ArrowRight' || e.key === 'End' ? 'compacto' : e.key === 'ArrowLeft' || e.key === 'Home' ? 'desplegar' : null;
+            if (!destino) return;
+            e.preventDefault();
+            ponerModo(destino);
+            $('guardado').textContent = 'Guardado a las ' + new Date().toTimeString().slice(0, 5);
+            document.querySelector('.segmento button.on').focus();
+        });
+    });
+    document.querySelectorAll('[data-escribir]').forEach(function (b) {
+        b.addEventListener('click', function () {
+            cuadro.value = b.dataset.escribir;
+            cuadro.dispatchEvent(new Event('input'));
+            cuadro.focus();
+        });
+    });
+
+    ponerModo('compacto');
+    cuadro.focus();
+})();
+</script>
+</body>
+</html>
