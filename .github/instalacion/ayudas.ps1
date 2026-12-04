@@ -155,6 +155,18 @@ function Respaldos { @(Get-ChildItem -LiteralPath $Actualizaciones -Directory -E
 # poda los que pasan de los que se guardan, así que contarlos no dice si hizo uno nuevo.
 function Respaldos-Nuevos([string[]]$antes) { @(Respaldos | Where-Object { $antes -notcontains $_.Name }) }
 
+# La nota tras un corte, como la lee actualizar.ps1 (Leer-Nota): actualizando.txt o, si el corte la dejó a medio cambiar, la nueva
+# entera (actualizando.txt.nueva, con «completa=si» al final). Su texto, o $null.
+function Nota-Tras-El-Corte {
+    if (Test-Path -LiteralPath $NotaDeActualizacion) { return [IO.File]::ReadAllText($NotaDeActualizacion) }
+    $nueva = "$NotaDeActualizacion.nueva"
+    if (Test-Path -LiteralPath $nueva) {
+        $texto = [IO.File]::ReadAllText($nueva)
+        if ($texto -match '(?:^|\n)completa=si\s*$') { Write-Host '    (el corte dejo la nota a medio cambiar: se lee la nueva)'; return $texto }
+    }
+    $null
+}
+
 # La marca en la base (marca.py): «poner» o «revisar», con su texto (sin él, la de siempre). Verdadero si salió bien.
 function Marca([string]$que, [string]$texto) { Marca-En-Esa-Base $Base $que $texto }
 

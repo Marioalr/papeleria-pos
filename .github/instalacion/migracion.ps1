@@ -77,7 +77,7 @@ function Cortar-La-Actualizacion {
     $r = Cortar-Al-Ver (Join-Path $Paquetes 'v2\actualizar.ps1') @() 'Arrancando el servicio'
     Que $r.Vio 'se corto al ir a arrancar el servicio 1.0.2'
     Que (Como-Tras-Un-Apagon) 'el servicio quedo detenido'
-    Que ((Version-De $ExeServicio) -eq '1.0.2' -and (Test-Path -LiteralPath $NotaDeActualizacion)) 'con el servicio 1.0.2 ya puesto y la nota'
+    Que ((Version-De $ExeServicio) -eq '1.0.2' -and $null -ne (Nota-Tras-El-Corte)) 'con el servicio 1.0.2 ya puesto y la nota'
     Sin-Recuperacion
     $script:registroAntes = (Registro-Del-Servicio).Length
     (Respaldos)[-1].FullName

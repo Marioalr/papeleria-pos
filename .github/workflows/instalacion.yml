@@ -549,8 +549,8 @@ jobs:
           Set-Service -Name PapeleriaPos -StartupType Automatic
           Start-Service -Name PapeleriaPos
           Que ($null -ne (Esperar-Version '1.0.2' 120)) 'al prender, la 1.0.2 contesta'
-          Que (Test-Path -LiteralPath $NotaDeActualizacion) 'y la nota se quedo'
-          $notaVieja = [IO.File]::ReadAllText($NotaDeActualizacion)
+          $notaVieja = Nota-Tras-El-Corte
+          Que ($null -ne $notaVieja) 'y la nota se quedo'
           Que (Marca poner 'venta despues del corte') 'se vendio con la 1.0.2'
           # El mismo paquete, contestando.
           $r = Correr (Join-Path $Paquetes 'v2\actualizar.ps1')
@@ -660,6 +660,38 @@ jobs:
           Que ($r.Codigo -eq 0 -and $r.Texto -match 'Se termino la actualizacion que se habia cortado, de 1\.0\.1 a 1\.0\.2') 'a la tercera se termino'
           Que ($null -ne (Esperar-Version '1.0.2' 60) -and (Get-Service -Name PapeleriaPos).StartType -eq 'Automatic') 'contesta la 1.0.2, automatico'
           Que (-not (Test-Path -LiteralPath $NotaDeActualizacion) -and (Marca revisar)) 'sin la nota, y la marca sigue'
+
+      # Un corte justo cuando Windows cambia la nota: [IO.File]::Replace son dos pasos (la de antes cambia de nombre, a
+      # actualizando.txt~RF….TMP, y después la nueva toma su lugar). Entre los dos quedan solo la nueva (.nueva), entera, y la de antes con
+      # ese nombre, sin actualizando.txt: sin más, la siguiente vez no veía la nota y decía «ya está instalada». Correrlo otra vez termina de
+      # poner la nueva y retoma la que se cortó. Una .nueva sin «completa=si» se cortó mientras se escribía, antes de cambiar nada: no cuenta.
+      - name: Un corte al cambiar la nota - se termina de poner la nueva y se retoma
+        run: |
+          . .github\instalacion\ayudas.ps1
+          $r = Correr (Join-Path $Paquetes 'v1\actualizar.ps1') @('-Forzar')
+          Que ($r.Codigo -eq 0 -and $null -ne (Esperar-Version '1.0.1' 60)) 'de vuelta en la 1.0.1'
+          $r = Cortar-Al-Ver (Join-Path $Paquetes 'v2\actualizar.ps1') @() 'Arrancando el servicio'
+          Que $r.Vio 'se corto al ir a arrancar el servicio nuevo'
+          Que (Como-Tras-Un-Apagon) 'se fue la luz'
+          $nota = Nota-Tras-El-Corte
+          Que ($nota -match '(?m)^fase=cambiando\r?$' -and $nota -match '(?m)^completa=si\r?$') 'la nota de esa vez, entera'
+          # Como la deja un corte entre los dos pasos de Windows.
+          $nueva = "$NotaDeActualizacion.nueva"
+          $deWindows = "$NotaDeActualizacion~RF1a2b3c.TMP"
+          $sinBom = New-Object System.Text.UTF8Encoding $false
+          [IO.File]::WriteAllText($nueva, $nota, $sinBom)
+          [IO.File]::WriteAllText($deWindows, ($nota -replace '(?m)^arranco=.*$', 'arranco='), $sinBom)
+          Remove-Item -LiteralPath $NotaDeActualizacion -Force -ErrorAction SilentlyContinue
+          $r = Correr (Join-Path $Paquetes 'v2\actualizar.ps1')
+          Que ($r.Codigo -eq 0 -and $r.Texto -match 'se corto mientras se cambiaba: se puso la nueva') 'puso en su lugar la nueva'
+          Que ($r.Texto -match 'Se termino la actualizacion que se habia cortado, de 1\.0\.1 a 1\.0\.2') 'y termino la que se habia cortado'
+          Que ($null -ne (Esperar-Version '1.0.2' 60) -and (Get-Service -Name PapeleriaPos).StartType -eq 'Automatic') 'contesta la 1.0.2, automatico'
+          Que (-not (Test-Path -LiteralPath $NotaDeActualizacion) -and -not (Test-Path -LiteralPath $nueva) -and -not (Test-Path -LiteralPath $deWindows)) 'sin la nota, sin la nueva y sin la de antes'
+          # Una .nueva a medias (sin «completa=si»), sin nota: no cuenta, y se borra.
+          [IO.File]::WriteAllText($nueva, "fase=respaldando`r`nrespaldo=", $sinBom)
+          $r = Correr (Join-Path $Paquetes 'v2\actualizar.ps1')
+          Que ($r.Codigo -eq 0 -and $r.Texto -match 'Ya esta instalada' -and $r.Texto -notmatch 'se corto antes de cambiar los programas') 'una nueva a medias no cuenta: ya esta instalada'
+          Que (-not (Test-Path -LiteralPath $nueva) -and -not (Test-Path -LiteralPath $NotaDeActualizacion)) 'y se borro'
 
       # Un corte con los programas nuevos ya puestos, y su respaldo ya no está: se termina igual. Solo si no contestara no podría regresar.
       - name: Un corte y falta su respaldo - con los programas nuevos ya puestos lo termina igual
@@ -1281,31 +1313,60 @@ jobs:
           Que ($r.Codigo -eq 0) 'y se quita otra vez'
           Que (Esperar-Sin-Servicio) 'ya no esta el servicio'
 
+      # Cada parte por su lado y sin detenerse en un error (como en el #344: Get-ChildItem -Include devolvía también carpetas y Get-Content
+      # se detenía ahí, sin mostrar nada): que se vea todo lo que se pueda. Con lo que hay junto a la base (la nota, su .nueva). Horas en UTC.
       - name: Si algo fallo, los registros de actualizar.ps1 y lo que dijo Windows del servicio
         if: failure()
         run: |
-          $actualizaciones = Join-Path $env:ProgramData 'PapeleriaPos\actualizaciones'
-          foreach ($registro in @(Get-ChildItem -LiteralPath $actualizaciones -Recurse -Include 'actualizar.log', 'no-se-actualizo.log' -ErrorAction SilentlyContinue)) {
-            Write-Host "===== $($registro.FullName)"
-            Get-Content -LiteralPath $registro.FullName
+          $ErrorActionPreference = 'Continue'
+          $datos = Join-Path $env:ProgramData 'PapeleriaPos'
+          $actualizaciones = Join-Path $datos 'actualizaciones'
+          function Parte([string]$titulo, [scriptblock]$que) {
+            Write-Host "===== $titulo"
+            try { & $que } catch { Write-Host "  (no se pudo: $($_.Exception.Message))" }
           }
-          foreach ($registro in @(Get-ChildItem -Path (Join-Path $env:ProgramData 'PapeleriaPos\antes-de-restaurar-*\restaurar.log') -ErrorAction SilentlyContinue)) {
-            Write-Host "===== $($registro.FullName)"
-            Get-Content -LiteralPath $registro.FullName
+          function Mostrar([string]$archivo, [int]$ultimas = 0) {
+            $parametros = @{ LiteralPath = $archivo; Encoding = 'UTF8'; ErrorAction = 'Stop' }
+            if ($ultimas -gt 0) { $parametros.Tail = $ultimas }
+            foreach ($linea in @(Get-Content @parametros)) { Write-Host "  $linea" }
           }
-          foreach ($registro in @(Get-ChildItem -Path (Join-Path $env:ProgramData 'PapeleriaPos\registros\servicio-*.log') -ErrorAction SilentlyContinue)) {
-            Write-Host "===== $($registro.FullName) (lo ultimo)"
-            Get-Content -LiteralPath $registro.FullName -Encoding UTF8 -Tail 200
+          foreach ($nombre in 'actualizar.log', 'no-se-actualizo.log') {
+            foreach ($registro in @(Get-ChildItem -LiteralPath $actualizaciones -Recurse -File -Filter $nombre -ErrorAction SilentlyContinue | Sort-Object FullName)) {
+              Parte $registro.FullName { Mostrar $registro.FullName }
+            }
           }
-          Write-Host '===== El servicio'
-          Get-CimInstance -ClassName Win32_Service -Filter "Name='PapeleriaPos'" | Format-List Name, State, StartMode, PathName, ProcessId
-          Write-Host '===== El Visor de eventos (la ultima hora)'
-          $desde = (Get-Date).AddHours(-1)
-          Get-WinEvent -FilterHashtable @{ LogName = 'Application'; StartTime = $desde } -MaxEvents 500 -ErrorAction SilentlyContinue |
-            Where-Object { $_.ProviderName -like 'PapeleriaPos*' -or $_.Message -match 'PapeleriaPos' } |
-            Sort-Object TimeCreated | Format-List TimeCreated, ProviderName, LevelDisplayName, Message
-          Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Service Control Manager'; StartTime = $desde } -MaxEvents 200 -ErrorAction SilentlyContinue |
-            Where-Object { $_.Message -match 'Papeleria' } | Sort-Object TimeCreated | Format-List TimeCreated, Id, Message
+          foreach ($carpeta in @(Get-ChildItem -LiteralPath $datos -Directory -Filter 'antes-de-restaurar-*' -ErrorAction SilentlyContinue | Sort-Object Name)) {
+            $registro = Join-Path $carpeta.FullName 'restaurar.log'
+            if (Test-Path -LiteralPath $registro -PathType Leaf) { Parte $registro { Mostrar $registro } }
+          }
+          foreach ($registro in @(Get-ChildItem -LiteralPath (Join-Path $datos 'registros') -File -Filter 'servicio-*.log' -ErrorAction SilentlyContinue | Sort-Object Name)) {
+            Parte "$($registro.FullName) (lo ultimo)" { Mostrar $registro.FullName 200 }
+          }
+          Parte 'Junto a la base' {
+            foreach ($item in @(Get-ChildItem -LiteralPath $datos -Force -ErrorAction Continue | Sort-Object Name)) {
+              $largo = if ($item.PSIsContainer) { '<carpeta>' } else { $item.Length }
+              Write-Host ('  {0}  {1}  escrito {2:yyyy-MM-dd HH:mm:ss.fff}' -f $item.Name, $largo, $item.LastWriteTimeUtc)
+            }
+          }
+          foreach ($nota in @(Get-ChildItem -LiteralPath $datos -File -Force -Filter 'actualizando.txt*' -ErrorAction SilentlyContinue | Sort-Object Name)) {
+            Parte $nota.FullName { Mostrar $nota.FullName }
+          }
+          Parte 'El servicio' {
+            Get-CimInstance -ClassName Win32_Service -Filter "Name='PapeleriaPos'" | Format-List Name, State, StartMode, PathName, ProcessId | Out-String | Write-Host
+          }
+          Parte 'El Visor de eventos, la ultima hora' {
+            $desde = (Get-Date).AddHours(-1)
+            $eventos = @(Get-WinEvent -FilterHashtable @{ LogName = 'Application'; StartTime = $desde } -MaxEvents 500 -ErrorAction SilentlyContinue |
+                Where-Object { $_.ProviderName -like 'PapeleriaPos*' -or $_.Message -match 'PapeleriaPos' }) +
+              @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Service Control Manager'; StartTime = $desde } -MaxEvents 200 -ErrorAction SilentlyContinue |
+                Where-Object { $_.Message -match 'Papeleria' })
+            foreach ($evento in @($eventos | Sort-Object TimeCreated)) {
+              $mensaje = [string]$evento.Message -replace '\s+', ' '
+              if ($mensaje.Length -gt 600) { $mensaje = $mensaje.Substring(0, 600) + '...' }
+              Write-Host ('  [{0:HH:mm:ss.fff}] {1} {2} {3}: {4}' -f $evento.TimeCreated.ToUniversalTime(), $evento.ProviderName, $evento.Id, $evento.LevelDisplayName, $mensaje)
+            }
+          }
+          exit 0
 
       - uses: actions/upload-artifact@v4
         if: failure()
