@@ -50,6 +50,8 @@ namespace PapeleriaPos.Servicio;
 /// muere justo entre escribir la marca y poner la ficha en una migración que empieza con un respaldo nuevo. Ahí la base está como antes de
 /// migrar y no se hace otra copia por eso (se prueba antes que se pueden escribir la marca y la base, con un tope de
 /// <see cref="RespaldosPorDia"/> al día sin que termine ninguna migración). Con la base ya regresada, la ficha es la misma de la marca y no se reinicia.
+/// Al negarse por ese tope no hay marca, y deja <c>pos.db.migracion-sin-empezar</c> para que <c>actualizar.ps1</c> sepa que la migración no
+/// empezó (revisión del #323, tercera vuelta).
 /// </para>
 /// </summary>
 public sealed class MigracionConRespaldo(string cadenaConexion, string carpetaRespaldos, ILogger log) : IAlMigrar
@@ -312,8 +314,9 @@ public sealed class MigracionConRespaldo(string cadenaConexion, string carpetaRe
     /// <param name="porQue">Por qué ahí no basta volver a poner la versión de antes (vacío si no hace falta decirlo).</param>
     private static string QueSirve(string? respaldo, string porQue) =>
         "si se actualizó con el instalador (o con actualizar.ps1), vuelve a correrlo, como administrador: con la actualización a medias, regresa la "
-        + "versión de antes con la base de antes de actualizar. Si dice que ya está instalada (la versión se puso sin el instalador, o no se estaba "
-        + $"actualizando), {porQue}pon un respaldo con restaurar.ps1 (en esta PC, como administrador), "
+        + "versión de antes con la base de antes de actualizar. Si dice que ya está instalada (no encontró la nota de una actualización a medias: la "
+        + $"versión se puso sin el instalador, se borró la nota, o no se estaba actualizando), {porQue}pon un respaldo con restaurar.ps1 (en esta PC, "
+        + "como administrador), "
         + (respaldo is null
             ? "el más reciente de antes de esta actualización."
             : $"el de antes de migrar ({Path.GetFileName(respaldo)}) o, si no sirve, el más reciente de antes de esta actualización.")
@@ -437,7 +440,11 @@ public sealed class MigracionConRespaldo(string cadenaConexion, string carpetaRe
             var hoy = DateOnly.FromDateTime(HoraMexico.ALocal(RelojUtc()));
             var sinMigrar = aplicadas.Count > 0 && LeerSinMigrar() is { } leidos && leidos.Fecha == hoy ? leidos : null;
             if (sinMigrar is { Respaldos: >= RespaldosPorDia })
-                throw Detenida(Tope(sinMigrar));
+                throw Detenida(Tope(sinMigrar, AnotarSinEmpezar(sinMigrar)));
+            // Una marca que no se podría escribir (Escribir la revisa igual) no cuesta una copia completa (revisión del #326, cuarta vuelta).
+            if (NoSirve(new EnCurso(1, null, Version, (deEsta?.Intentos ?? 0) + 1, false, RelojUtc(), pendientes.Count, deEsta?.Fallas ?? 0,
+                    deEsta?.DiscoLleno ?? 0)) is { } porque)
+                throw Detenida(NoSeEscribe(porque));
             // Antes de la copia completa, que se puedan escribir la marca y la base (revisión del #326, segunda vuelta): si no, la migración no
             // llegaría a empezar, la marca se quitaría al siguiente arranque, y se haría otra copia completa en cada reinicio (cada minuto).
             // Quitarle a la base la ficha de la vez anterior, que el respaldo nunca lleva, es también la prueba de que se puede escribir.
@@ -446,6 +453,9 @@ public sealed class MigracionConRespaldo(string cadenaConexion, string carpetaRe
             respaldo = aplicadas.Count == 0 ? null : Respaldar();
             if (respaldo is not null)
                 AnotarSinMigrar(new(hoy, (sinMigrar?.Respaldos ?? 0) + 1, respaldo));
+            // Va a empezar una migración: la prueba de una negativa de antes ya no dice nada. Con un respaldo nuevo, el script la compara con él
+            // de todos modos; una base nueva (sin respaldo) el script la ve por sí misma (antes no había base, o estaba vacía).
+            BorrarSinEmpezar();
             AlPaso?.Invoke("respaldada");
         }
         var enCurso = new EnCurso(mismo ? Anterior!.Ficha : Random.Shared.Next(1, int.MaxValue), respaldo, Version, (deEsta?.Intentos ?? 0) + 1, false,
@@ -555,8 +565,10 @@ public sealed class MigracionConRespaldo(string cadenaConexion, string carpetaRe
     {
         if (_base is null)
             return;
-        // Ya hay una migración que terminó (o nada que migrar): los respaldos de antes de migrar se cuentan de nuevo (revisión del #326, tercera vuelta).
+        // Ya hay una migración que terminó (o nada que migrar): los respaldos de antes de migrar se cuentan de nuevo (revisión del #326, tercera vuelta),
+        // y la prueba de una negativa por el tope ya no vale (revisión del #323, tercera vuelta).
         BorrarSinMigrar();
+        BorrarSinEmpezar();
         if ((Ahora ?? Anterior) is not { } enCurso)
             return;
         await ConLaConexionAsync(db, conexion => BaseDeDatos.PonerFichaAsync(conexion, 0));
@@ -707,8 +719,7 @@ public sealed class MigracionConRespaldo(string cadenaConexion, string carpetaRe
     private void Escribir(EnCurso enCurso)
     {
         if (NoSirve(enCurso) is { } porque)
-            throw Detenida($"No se escribe la marca de la migración: el siguiente arranque no la entendería ({porque}). El servicio no arranca y la base "
-                + "no se tocó; avisa a quien le da soporte a la caja.");
+            throw Detenida(NoSeEscribe(porque));
         var marca = Marca!;
         var temporal = marca + ".tmp";
         using (var archivo = new FileStream(temporal, FileMode.Create, FileAccess.Write, FileShare.None))
@@ -763,8 +774,9 @@ public sealed class MigracionConRespaldo(string cadenaConexion, string carpetaRe
     /// Cuántos respaldos de antes de migrar se hicieron en un día sin que terminara ninguna migración (revisión del #326, tercera vuelta), en
     /// <c>pos.db.respaldos-sin-migrar</c>, junto a la base. Lo borra <see cref="TerminadaAsync"/>, también cuando no había nada que migrar.
     /// Antes se contaban los archivos del día: una actualización o una restauración que terminaban bien también contaban, y el cuarto
-    /// arranque se negaba. <c>actualizar.ps1</c> no lo mueve (no es de los archivos de la migración que regresa con la base): así sigue
-    /// contando si regresa a la versión de antes.
+    /// arranque se negaba. Habla de esta base: <c>actualizar.ps1</c> lo respalda, lo aparta y lo regresa con ella (está en su
+    /// <c>$deLaMigracion</c>, como la marca). Tras una vuelta atrás, la siguiente migración puede volver a hacer los respaldos del tope: cada
+    /// vuelta atrás es una corrida a mano, y el tope es para el servicio que se reinicia solo.
     /// </summary>
     private string SinMigrar => _base! + ".respaldos-sin-migrar";
 
@@ -809,14 +821,85 @@ public sealed class MigracionConRespaldo(string cadenaConexion, string carpetaRe
         }
     }
 
-    /// <summary>Lo que dice el registro al llegar al tope de respaldos de antes de migrar (revisión del #326, tercera vuelta): lo que sí pasó.</summary>
-    private static string Tope(RespaldosSinMigrar sinMigrar) =>
+    /// <summary>
+    /// La prueba de que el servicio se negó por el tope sin empezar a migrar (revisión del #323, tercera vuelta, punto «a»), en
+    /// <c>pos.db.migracion-sin-empezar</c>, junto a la base. Ahí no hay marca, y sí respaldos de antes de migrar más nuevos que la nota de
+    /// <c>actualizar.ps1</c>: sin esto, el script no podría distinguirlo de una migración que terminó y pudo vender. Se escribe en cada
+    /// negativa (su fecha es la de la última), solo con migraciones pendientes y antes de tocar la base en ese arranque (ni ficha, ni marca, ni
+    /// migración). Se quita al empezar una migración, después de su respaldo nuevo, y al terminar (<see cref="TerminadaAsync"/>). El script la
+    /// toma solo si es más nueva que la nota y que todos los respaldos de antes de migrar de después de ella: una que se quedó porque no se pudo
+    /// borrar es más vieja que el respaldo de la migración que empezó después. Ninguna migración que empiece después de una negativa reusa un
+    /// respaldo viejo: la marca que haya entonces ya dice «restaurada», y con ella el siguiente arranque no regresa nada y hace uno nuevo.
+    /// </summary>
+    private string SinEmpezar => _base! + ".migracion-sin-empezar";
+
+    /// <summary>Lo que queda en <see cref="SinEmpezar"/>: para quien lo lea (el script solo mira su fecha).</summary>
+    internal sealed record NegativaSinEmpezar(DateTime NegadaUtc, string Version, int Respaldos, string Ultimo);
+
+    /// <summary>Si quedó escrita la prueba de la negativa (<see cref="SinEmpezar"/>): si no, el mensaje no promete la vuelta atrás.</summary>
+    private bool AnotarSinEmpezar(RespaldosSinMigrar sinMigrar)
+    {
+        var temporal = SinEmpezar + ".tmp";
+        try
+        {
+            using (var archivo = new FileStream(temporal, FileMode.Create, FileAccess.Write, FileShare.None))
+            {
+                JsonSerializer.Serialize(archivo, new NegativaSinEmpezar(RelojUtc(), Version, sinMigrar.Respaldos, sinMigrar.Ultimo), Json);
+                archivo.Flush(flushToDisk: true);
+            }
+            // El temporal se acaba de escribir: su fecha, que el cambio de nombre conserva, es la de esta negativa.
+            File.Move(temporal, SinEmpezar, overwrite: true);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            log.LogWarning(ex, "No se pudo dejar {Archivo}: volver a correr el instalador no sabrá que la migración no empezó.", SinEmpezar);
+            try
+            {
+                File.Delete(temporal);
+            }
+            catch (Exception borrar) when (borrar is IOException or UnauthorizedAccessException)
+            {
+                log.LogDebug(borrar, "Tampoco se pudo quitar {Temporal}.", temporal);
+            }
+            return false;
+        }
+    }
+
+    private void BorrarSinEmpezar()
+    {
+        try
+        {
+            File.Delete(SinEmpezar);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // El script compara su fecha con la del respaldo de antes de migrar que se acaba de hacer: así ya no cuenta.
+            log.LogWarning(ex, "No se pudo quitar {Archivo}; ya es más vieja que el último respaldo de antes de migrar, y no cuenta.", SinEmpezar);
+        }
+    }
+
+    /// <summary>
+    /// Lo que dice el registro al llegar al tope de respaldos de antes de migrar (revisión del #326, tercera vuelta): lo que sí pasó. Con la
+    /// prueba de la negativa escrita (<see cref="SinEmpezar"/>), volver a correr el instalador regresa la versión de antes con su base (el
+    /// #323); sin ella, se detendría sin tocar nada, y el mensaje no lo promete.
+    /// </summary>
+    private static string Tope(RespaldosSinMigrar sinMigrar, bool conPrueba) =>
         $"Hoy ya se hicieron {sinMigrar.Respaldos} respaldos de antes de migrar (el último, {Path.GetFileName(sinMigrar.Ultimo)}) y ninguna migración "
         + "terminó después: no se hace otro, para no llenar el disco con copias completas de la base. El servicio no arranca, y la base no se tocó: "
         + "está como antes de migrar. Por qué no terminaron las de antes lo dice el registro de esos arranques. Al día siguiente (con la fecha de esta "
-        + "PC) lo vuelve a intentar solo. Para seguir vendiendo antes: si se actualizó con el instalador (o con actualizar.ps1), vuelve a correrlo, como "
-        + "administrador: con la actualización a medias, regresa la versión de antes con su base. Si dice que ya está instalada, avisa a quien le da "
-        + "soporte a la caja: la base no se tocó, y solo falta volver a poner la versión de antes.";
+        + "PC) lo vuelve a intentar solo, o en cuanto alguien quite pos.db.respaldos-sin-migrar, junto a la base. Para seguir vendiendo antes: "
+        + (conPrueba
+            ? "si se actualizó con el instalador (o con actualizar.ps1), vuelve a correrlo, como administrador: con la actualización a medias, regresa "
+              + "la versión de antes con su base (esta negativa lo deja dicho en pos.db.migracion-sin-empezar). Si dice que ya está instalada, avisa "
+            : "no se pudo dejar junto a la base pos.db.migracion-sin-empezar, así que volver a correr el instalador no sabría que la migración no "
+              + "empezó, y se detendría sin tocar nada. Avisa ")
+        + "a quien le da soporte a la caja: la base no se tocó, y solo falta volver a poner la versión de antes.";
+
+    /// <summary>Por qué no se escribe una marca que el siguiente arranque no entendería (<see cref="NoSirve"/>).</summary>
+    private static string NoSeEscribe(string porque) =>
+        $"No se escribe la marca de la migración: el siguiente arranque no la entendería ({porque}). El servicio no arranca, y la base sigue como "
+        + "antes de migrar; avisa a quien le da soporte a la caja.";
 
     private void BorrarRegresando()
     {

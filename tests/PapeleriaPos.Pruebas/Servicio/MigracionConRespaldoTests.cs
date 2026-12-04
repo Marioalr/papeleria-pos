@@ -414,6 +414,8 @@ public sealed class MigracionConRespaldoTests : IDisposable
         var error = await Assert.ThrowsAsync<MigracionDetenidaException>(() => ArrancarAsync(Revision()));
 
         Assert.Contains("la base no se pudo leer para saber si es la suya", error.Message);
+        // Cuándo dice el #323 «ya está instalada»: sin la nota de una actualización a medias.
+        Assert.Contains("Si dice que ya está instalada (no encontró la nota de una actualización a medias", error.Message);
         Assert.Contains("pon un respaldo con restaurar.ps1", error.Message);
         Assert.Contains($"el de antes de migrar ({Path.GetFileName(Assert.Single(Directory.GetFiles(CarpetaRespaldos)))})", error.Message);
         Assert.StartsWith("esto no es una base de datos", File.ReadAllText(Ruta));
@@ -1143,10 +1145,10 @@ public sealed class MigracionConRespaldoTests : IDisposable
 
     /// <summary>
     /// Revisión del #326, tercera vuelta (6): una marca que el siguiente arranque no entendería de verdad no se escribe (aquí, sin versión), y la
-    /// base no se toca.
+    /// base no se toca. Cuarta vuelta: se revisa antes de la copia completa, así que tampoco cuesta un respaldo.
     /// </summary>
     [Fact]
-    public async Task Una_marca_que_no_serviria_no_se_escribe_y_la_base_no_se_toca()
+    public async Task Una_marca_que_no_serviria_no_se_escribe_ni_cuesta_un_respaldo_y_la_base_no_se_toca()
     {
         await BaseDeAntesAsync();
 
@@ -1155,6 +1157,8 @@ public sealed class MigracionConRespaldoTests : IDisposable
         Assert.Contains("No se escribe la marca de la migración", error.Message);
         Assert.Contains("sin versión", error.Message);
         Assert.False(File.Exists(Marca));
+        Assert.False(Directory.Exists(CarpetaRespaldos) && Directory.EnumerateFiles(CarpetaRespaldos).Any());
+        Assert.False(File.Exists(Ruta + ".respaldos-sin-migrar"));
         Assert.False(await TieneLaColumnaAsync());
         Assert.Equal(["lo vendido"], (await ComoQuedoAsync()).DeLaTienda);
     }
@@ -1253,5 +1257,126 @@ public sealed class MigracionConRespaldoTests : IDisposable
         using (var archivo = new FileStream(ruta, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
             archivo.ReadExactly(cabecera);
         return System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(cabecera.AsSpan(60, 4));
+    }
+
+    // ── Tercera revisión del #323, el punto «a» (con 1D) ──
+
+    private string SinEmpezar => Ruta + ".migracion-sin-empezar";
+
+    /// <summary>Tres arranques que hacen su respaldo de antes de migrar y se mueren antes de la marca (a esta hora): el siguiente llega al tope.</summary>
+    private async Task HastaElTopeAsync(DateTime hora)
+    {
+        foreach (var _ in Enumerable.Range(0, MigracionConRespaldo.RespaldosPorDia))
+        {
+            var revision = Revision();
+            revision.Migracion.RelojUtc = () => hora;
+            revision.Migracion.AlPaso = paso =>
+            {
+                if (paso == "respaldada")
+                    throw new SeFueLaLuz();
+            };
+            await Assert.ThrowsAsync<SeFueLaLuz>(() => ArrancarAsync(revision));
+        }
+    }
+
+    private async Task<MigracionDetenidaException> SeNiegaAsync(DateTime hora)
+    {
+        var revision = Revision();
+        revision.Migracion.RelojUtc = () => hora;
+        return await Assert.ThrowsAsync<MigracionDetenidaException>(() => ArrancarAsync(revision));
+    }
+
+    /// <summary>
+    /// Revisión del #323, tercera vuelta («a»): al negarse por el tope no hay marca, y sí respaldos de antes de migrar más nuevos que la nota de
+    /// <c>actualizar.ps1</c>, que sin más los tomaría por una migración que terminó y pudo vender (se detendría con «NO VENDAS»). La negativa deja
+    /// <c>pos.db.migracion-sin-empezar</c>, más nuevo que el último de esos respaldos (lo que compara el script), y cada negativa lo vuelve a
+    /// escribir. Con él, el mensaje promete lo que hace el script: regresar la versión de antes con su base.
+    /// </summary>
+    [Fact]
+    public async Task Al_negarse_por_el_tope_deja_la_prueba_de_que_la_migracion_no_empezo()
+    {
+        await BaseDeAntesAsync();
+        var hora = DateTime.UtcNow.Date.AddHours(18);
+        await HastaElTopeAsync(hora);
+        Assert.False(File.Exists(SinEmpezar));
+        var ultimoRespaldo = Directory.GetFiles(CarpetaRespaldos).Max(File.GetLastWriteTimeUtc);
+
+        var error = await SeNiegaAsync(hora.AddMinutes(1));
+
+        Assert.True(File.Exists(SinEmpezar));
+        Assert.True(File.GetLastWriteTimeUtc(SinEmpezar) > ultimoRespaldo);
+        var negativa = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(SinEmpezar))!;
+        Assert.Equal(MigracionConRespaldo.RespaldosPorDia, (int)negativa["respaldos"]!);
+        Assert.Equal(hora.AddMinutes(1), (DateTime)negativa["negadaUtc"]!);
+        Assert.Contains("vuelve a correrlo, como administrador: con la actualización a medias, regresa la versión de antes con su base", error.Message);
+        Assert.Contains("o en cuanto alguien quite pos.db.respaldos-sin-migrar", error.Message);
+        Assert.False(File.Exists(Marca));
+        Assert.Equal(MigracionConRespaldo.RespaldosPorDia, Directory.GetFiles(CarpetaRespaldos).Length);
+
+        // La siguiente negativa la vuelve a escribir, con su hora.
+        await SeNiegaAsync(hora.AddMinutes(2));
+        Assert.Equal(hora.AddMinutes(2), (DateTime)System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(SinEmpezar))!["negadaUtc"]!);
+        Assert.False(await TieneLaColumnaAsync());
+    }
+
+    /// <summary>
+    /// Revisión del #323, tercera vuelta («a»): la prueba de la negativa se quita con un respaldo nuevo de antes de migrar (otro día) y al terminar
+    /// una migración, también sin nada que migrar. Así el script nunca la ve junto a una migración que terminó; y si no se pudiera borrar, ya es
+    /// más vieja que ese respaldo, y el script no la cuenta.
+    /// </summary>
+    [Fact]
+    public async Task La_prueba_de_la_negativa_se_quita_con_un_respaldo_nuevo_y_al_terminar()
+    {
+        await BaseDeAntesAsync();
+        var hora = DateTime.UtcNow.Date.AddHours(18);
+        await HastaElTopeAsync(hora);
+        await SeNiegaAsync(hora);
+        Assert.True(File.Exists(SinEmpezar));
+
+        // Al día siguiente: un respaldo nuevo, y se muere antes de la marca.
+        var otroDia = Revision();
+        otroDia.Migracion.RelojUtc = () => hora.AddDays(1);
+        otroDia.Migracion.AlPaso = paso =>
+        {
+            if (paso == "respaldada")
+                throw new SeFueLaLuz();
+        };
+        await Assert.ThrowsAsync<SeFueLaLuz>(() => ArrancarAsync(otroDia));
+        Assert.False(File.Exists(SinEmpezar));
+
+        // Una que se quedó (no se pudo borrar): la quita la migración que termina.
+        File.WriteAllText(SinEmpezar, "{}");
+        var termina = Revision();
+        termina.Migracion.RelojUtc = () => hora.AddDays(1);
+        await ArrancarAsync(termina);
+        Assert.Empty((await ComoQuedoAsync()).Pendientes);
+        Assert.False(File.Exists(SinEmpezar));
+
+        // Y también sin nada que migrar.
+        File.WriteAllText(SinEmpezar, "{}");
+        await ArrancarAsync(Revision());
+        Assert.False(File.Exists(SinEmpezar));
+    }
+
+    /// <summary>
+    /// Revisión del #323, tercera vuelta («a»): si la prueba de la negativa no se puede dejar junto a la base, volver a correr el instalador no
+    /// sabría que la migración no empezó y se detendría sin tocar nada. El mensaje del tope no promete la vuelta atrás.
+    /// </summary>
+    [Fact]
+    public async Task Si_no_se_puede_dejar_la_prueba_el_mensaje_del_tope_no_promete_la_vuelta_atras()
+    {
+        await BaseDeAntesAsync();
+        var hora = DateTime.UtcNow.Date.AddHours(18);
+        await HastaElTopeAsync(hora);
+        // En su lugar hay una carpeta: no se puede escribir.
+        Directory.CreateDirectory(SinEmpezar);
+
+        var error = await SeNiegaAsync(hora);
+
+        Assert.Contains("no se pudo dejar junto a la base pos.db.migracion-sin-empezar", error.Message);
+        Assert.Contains("se detendría sin tocar nada", error.Message);
+        Assert.DoesNotContain("vuelve a correrlo", error.Message);
+        Assert.Contains("solo falta volver a poner la versión de antes", error.Message);
+        Assert.False(File.Exists(SinEmpezar + ".tmp"));
     }
 }
