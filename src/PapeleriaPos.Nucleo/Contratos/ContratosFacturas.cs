@@ -29,7 +29,7 @@ public enum EstadoFactura
 public sealed record FacturasDto(IReadOnlyList<FacturaResumenDto> Facturas, bool PuedeModificar, bool VeCostos, string? Piloto);
 
 /// <param name="Folio">El de la compra: «C-123».</param>
-/// <param name="Documento">La serie y el folio de la factura: «KPU108918».</param>
+/// <param name="Documento">La serie y el folio de la factura: «PGF20431».</param>
 /// <param name="FechaLocal">Lo último que le pasó: se cargó, se marcó, se recibió o se descartó.</param>
 /// <param name="Usuario">Quién hizo eso último.</param>
 /// <param name="TotalCentavos">El total de la factura; vacío para quien no ve los costos.</param>

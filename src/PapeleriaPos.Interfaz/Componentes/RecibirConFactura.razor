@@ -639,7 +639,7 @@
         Titulo(r.Descripcion), EsCodigoDeBarras(r.CodigoProveedor) ? r.CodigoProveedor : null,
         r.Importe is { } importe && r.Cantidad > 0 ? (long)Math.Round(importe / r.Cantidad, MidpointRounding.AwayFromZero) : null);
 
-    /// <summary>Como los nombres del catálogo: «PEGAMENTO BLANCO 1KG» → «Pegamento blanco 1kg».</summary>
+    /// <summary>Como los nombres del catálogo: «ADHESIVO ESCOLAR 500G» → «Adhesivo escolar 500g».</summary>
     private static string Titulo(string texto) =>
         texto.Trim().ToLowerInvariant() is { Length: > 0 } minusculas ? char.ToUpperInvariant(minusculas[0]) + minusculas[1..] : texto;
 

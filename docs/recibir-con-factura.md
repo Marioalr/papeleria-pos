@@ -45,7 +45,7 @@ de permisos «Puede/No», los mismos estilos), pero no el componente ni sus dato
 
 ## Qué entiende de la factura
 
-Se probó con la factura de ejemplo del dueño (un mayorista de papelería: 27 conceptos, CFDI 4.0 con adenda del proveedor) y, en
+Se probó con la factura de ejemplo del dueño (un mayorista de papelería, CFDI 4.0 con adenda del proveedor) y, en
 las pruebas, con una ficticia de la misma forma (los datos reales no se copian al repositorio).
 
 | De la factura | Qué hace el POS |
@@ -55,13 +55,13 @@ las pruebas, con una ficticia de la misma forma (los datos reales no se copian a
 | Cada concepto: `NoIdentificacion` | La clave del proveedor: con ella se empareja (la que ya se emparejó, el código de barras si lo es, o la guardada en el producto de ese proveedor) |
 | `Cantidad`, `Unidad` | Lo que dice que llegó, en su unidad; «Pieza» que en realidad es una caja («CJA/12», «C/50», «/6») se empareja con la presentación de la caja |
 | `Importe`, `Descuento`, traslados (IVA, IEPS) | El costo del renglón: importe − descuento + impuestos trasladados, como lo que se paga (igual que el costo de eleventa) |
-| `ClaveUnidad` E48/ACT o `ClaveProdServ` de servicios (70 a 95) | **Servicio, no mercancía** (en la de ejemplo, un cargo de $145.01 con unidad «Unidad de servicio»): no se toma, y se avisa con lo que cobra |
+| `ClaveUnidad` E48/ACT o `ClaveProdServ` de servicios (70 a 95) | **Servicio, no mercancía** (en la de ejemplo, un cargo con unidad «Unidad de servicio»): no se toma, y se avisa con lo que cobra |
 | `Moneda` y `TipoCambio` | En dólares se pasa a pesos (ya estaba) |
 | `TipoDeComprobante` E | Nota de crédito: no se toma (ya estaba) |
 | Total contra la suma de los conceptos | Si no cuadra (retenciones, un descuento general), se avisa: «revisa los costos» |
 | Lo que no usa | La clave del SAT de cada producto, el valor unitario (sale del importe), forma y método de pago, el receptor, la adenda del proveedor (con letra, almacén, correos). El XML se guarda tal cual con la compra |
 
-Nada de la factura de ejemplo truena: la lee completa (26 conceptos de mercancía y el servicio), con el BOM del principio y la
+Nada de la factura de ejemplo truena: la lee completa (todos los conceptos de mercancía y el servicio), con el BOM del principio y la
 adenda, y la suma cuadra con el total.
 
 ## Lo que se decidió (2026-11-27; lo marcado «por revisar» se decidió sin el dueño)
