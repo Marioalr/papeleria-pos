@@ -80,6 +80,8 @@ public sealed class F2ConTecladoTests(ServicioConVariasImpresoras servicio) : IC
         // ↓ pasa a la otra; Espacio la elige; Enter agrega lo elegido.
         await p.TeclaAsync(primera, "ArrowDown");
         Assert.Contains(pagina.Llamadas, l => l.Funcion == "enfocar" && Equals(l.Argumentos?[0], $"#{segunda}"));
+        // Y la lista baja hasta verla completa, con el contorno del cursor: focus() solo no lo hacía (revisión del PR #328).
+        Assert.Contains(pagina.Llamadas, l => l.Funcion == "mostrar" && Equals(l.Argumentos?[0], $"#{segunda}"));
         await p.TeclaAsync(segunda, " ");
         Assert.Equal("true", (await p.PorIdAsync(segunda)).Atributos["aria-checked"]);
         await p.TeclaAsync(segunda, "Enter");

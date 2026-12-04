@@ -1158,20 +1158,35 @@ button.vn-chip-estado:hover { border-color: var(--vn-tinta-medio); }
 .vn-panel .imp-ayuda { margin: 0; font-size: 12.5px; color: var(--vn-suave); }
 .vn-panel .imp-aviso { margin: 0; padding: 6px 9px; font-size: 13px; color: var(--vn-aviso); background: var(--vn-aviso-fondo); border: 1px solid var(--vn-aviso-borde); border-radius: 8px; }
 .vn-panel .imp-aviso .imp-detalle { display: block; margin-top: 2px; font-size: 12px; }
-.vn-panel .imp-lista { flex: 1 1 auto; min-height: 120px; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; padding: 2px 6px 6px; border: 1px solid var(--vn-linea); border-radius: 8px; background: var(--vn-hoja); }
-.vn-panel .imp-lote-titulo { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 8px 4px 2px; font-size: 12.5px; font-weight: 600; color: var(--vn-suave); }
-.vn-panel .imp-tarjeta { display: grid; grid-template-columns: 46px minmax(0, 1fr) auto; column-gap: 10px; align-items: start; padding: 7px 8px; border: 1px solid transparent; border-radius: 8px; cursor: pointer; }
+/* Compacta (auditoría 2, A2-01: a 1366×768 cabía una sola tarjeta completa): la casilla y la miniatura a la izquierda; el documento y el
+   precio en el primer renglón; el resumen bajo el nombre, con «Papel» bajo el precio; los chips abajo, a todo lo ancho. La que va sola no
+   lleva encabezado de lote (su día y hora van en su chip). */
+.vn-panel .imp-lista { flex: 1 1 auto; min-height: 120px; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; padding: 5px 6px 6px; border: 1px solid var(--vn-linea); border-radius: 8px; background: var(--vn-hoja); }
+.vn-panel .imp-lote { display: flex; flex-direction: column; gap: 4px; }
+.vn-panel .imp-lote-titulo { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 4px 4px 0; font-size: 12px; font-weight: 600; color: var(--vn-suave); }
+.vn-panel .imp-tarjeta { display: grid; grid-template-columns: 18px 30px minmax(0, 1fr) auto; column-gap: 8px; row-gap: 1px; align-items: start; padding: 4px 6px; border: 1px solid var(--vn-linea); border-radius: 8px; cursor: pointer; }
 .vn-panel .imp-tarjeta:hover { background: #fafbfd; }
-.vn-panel .imp-tarjeta.elegida { background: var(--vn-tinta-claro); border-color: var(--vn-tinta); }
-.vn-panel .imp-mini { display: grid; place-items: center; width: 46px; height: 60px; overflow: hidden; background: #fff; border: 1px solid var(--vn-linea); border-radius: 3px; }
+/* Al pasar con ↑↓, la lista baja hasta ver la tarjeta completa con el contorno del cursor (ImpresionesPorCobrar, EnfocarAsync). */
+.vn-panel .imp-tarjeta { scroll-margin: 6px; }
+/* La elegida (A2-02): la casilla llena con su palomita, el contorno y el fondo en verde, el de cobrar (5.4:1 contra el blanco). El cursor es
+   otra cosa: un contorno azul por fuera, con o sin elegir. */
+.vn-panel .imp-tarjeta.elegida { background: var(--vn-cobro-claro); border-color: var(--vn-cobro); box-shadow: inset 0 0 0 1px var(--vn-cobro); }
+.vn-panel .imp-tarjeta:focus { outline: 3px solid var(--vn-tinta); outline-offset: 1px; }
+.vn-panel .imp-marca { grid-column: 1; grid-row: 1 / span 2; align-self: center; display: grid; place-items: center; width: 18px; height: 18px; border: 2px solid var(--vn-tenue); border-radius: 5px; background: var(--vn-hoja); }
+.vn-panel .imp-tarjeta.elegida .imp-marca { color: #fff; background: var(--vn-cobro); border-color: var(--vn-cobro); }
+.vn-panel .imp-marca .ico { width: 14px; height: 14px; stroke-width: 3; }
+.vn-panel .imp-tarjeta.no-aqui .imp-marca { border-style: dashed; }
+.vn-panel .imp-mini { grid-column: 2; grid-row: 1 / span 2; display: grid; place-items: center; width: 30px; height: 38px; overflow: hidden; background: #fff; border: 1px solid var(--vn-linea); border-radius: 3px; }
 .vn-panel .imp-mini img { max-width: 100%; max-height: 100%; }
-.vn-panel .imp-cuerpo { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.vn-panel .imp-titulo { display: flex; align-items: baseline; gap: 6px; min-width: 0; font-size: 14px; }
+.vn-panel .imp-cuerpo { display: contents; }
+.vn-panel .imp-titulo { grid-column: 3; grid-row: 1; display: flex; align-items: baseline; gap: 6px; min-width: 0; font-size: 14px; line-height: 1.3; }
 .vn-panel .imp-titulo strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .vn-panel .imp-numero { color: var(--vn-suave); font-variant-numeric: tabular-nums; }
-.vn-panel .imp-resumen { font-size: 12.5px; color: var(--vn-suave); }
-.vn-panel .imp-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 3px; }
-.vn-panel .imp-chip { padding: 1px 7px; font-size: 11px; white-space: nowrap; color: var(--vn-texto); background: var(--vn-renglon); border: 1px solid var(--vn-linea); border-radius: 999px; }
+.vn-panel .imp-resumen { grid-column: 3; grid-row: 2; font-size: 12px; line-height: 1.3; color: var(--vn-suave); }
+.vn-panel .imp-chips { grid-column: 1 / -1; grid-row: 3; display: flex; flex-wrap: wrap; gap: 2px; padding-right: 21px; }
+.vn-panel .imp-tarjeta > .imp-cuerpo > .imp-nota, .vn-panel .imp-tarjeta > .imp-cuerpo > .imp-acciones { grid-column: 1 / -1; }
+.vn-panel .imp-chip { padding: 0 4px; font-size: 10.5px; line-height: 15px; white-space: nowrap; color: var(--vn-texto); background: var(--vn-renglon); border: 1px solid var(--vn-linea); border-radius: 999px; }
+.vn-panel .imp-chip.imp-numero { color: var(--vn-suave); }
 .vn-panel .imp-chip.aqui { color: #1d5c32; background: #e6f4ea; border-color: #9fd1ae; }
 .vn-panel .imp-chip.revisar { font-weight: 600; color: var(--vn-aviso); background: var(--vn-aviso-fondo); border-color: var(--vn-aviso-borde); }
 /* De qué impresora salió, con más de una en la sucursal (2026-11-03): se distingue de los demás chips para ir por las hojas. */
@@ -1185,8 +1200,9 @@ button.vn-chip-estado:hover { border-color: var(--vn-tinta-medio); }
 .vn-panel .imp-nota { font-size: 12px; color: var(--vn-aviso); }
 .vn-panel .imp-aviso ul { margin: 4px 0 0; padding-left: 18px; }
 .vn-panel .imp-acciones { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
-.vn-panel .imp-precio { display: flex; flex-direction: column; align-items: flex-end; gap: 1px; }
-.vn-panel .imp-precio strong { font: 700 18px var(--vn-f-cifras); font-variant-numeric: tabular-nums; }
+.vn-panel .imp-precio { grid-column: 4; grid-row: 1 / span 2; align-self: stretch; display: flex; flex-direction: column; align-items: flex-end; gap: 1px; }
+.vn-panel .imp-precio strong { font: 700 18px/1.2 var(--vn-f-cifras); font-variant-numeric: tabular-nums; }
+.vn-panel .imp-precio .imp-boton-papel { margin-top: auto; padding: 0 8px; font-size: 12px; line-height: 18px; }
 .vn-panel .imp-precio small { font-size: 11.5px; color: var(--vn-suave); }
 .vn-panel .imp-acciones:empty { display: none; }
 /* «No vendida» como una × arriba a la derecha de la tarjeta (el dueño, 2026-11-26); el precio se hace a un lado para no quedar debajo. */
@@ -1215,7 +1231,11 @@ button.vn-chip-estado:hover { border-color: var(--vn-tinta-medio); }
 .vn-panel .imp-buscar > .ico { flex: none; width: 18px; height: 18px; color: var(--vn-suave); }
 .vn-panel .imp-buscar input { flex: 1; }
 .vn-panel .imp-cuantas { flex: none; font-size: 12.5px; color: var(--vn-suave); white-space: nowrap; }
-.vn-panel.imp-grande .imp-lote { display: grid; grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); gap: 2px 8px; }
+/* En la vista grande, las tarjetas en columnas (A2-01: con todo el ancho seguían en una sola): cada tarjeta sola es una celda, del más nuevo
+   al más viejo de izquierda a derecha; un lote de varias toma todo el ancho con sus tarjetas en columnas. */
+.vn-panel.imp-grande .imp-lista { display: grid; grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); align-content: start; gap: 6px 8px; }
+.vn-panel.imp-grande .imp-lista > :not(.imp-lote.sola) { grid-column: 1 / -1; }
+.vn-panel.imp-grande .imp-lote:not(.sola) { display: grid; grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); gap: 6px 8px; }
 .vn-panel.imp-grande .imp-lote-titulo { grid-column: 1 / -1; }
 /* El abono y el saldo a favor que se devuelve (Ctrl+B, Clientes) y lo que cotizar despliega, con las cifras de la venta */
 .vn-panel .cobrar-resumen { text-align: left; font: 700 24px var(--vn-f-cifras); }
@@ -2349,6 +2369,17 @@ img.vn-foto { display: block; object-fit: contain; }
 
 /* «Cotizar» en F2 (2026-11-28): arriba, a la derecha, como lo primero que se ve de las impresiones. */
 .imp-acciones { display: flex; justify-content: flex-end; margin-bottom: 6px; }
+/* El pie de F2 (A2-01): el total en su renglón y los tres botones en otro, con la misma altura haya o no elegidas (antes, al elegir una, el
+   pie crecía y la lista se encogía); con elegidas, el total en verde y con su palomita (A2-02). */
+.vn-panel .imp-pie { display: grid; grid-template-columns: auto auto minmax(0, 1fr); align-items: center; gap: 6px; }
+.vn-panel .imp-pie .total-elegido { grid-column: 1 / -1; margin: 0; font-size: 13.5px; }
+.vn-panel .imp-pie .total-elegido.con-elegidas { color: var(--vn-cobro); }
+.vn-panel .imp-pie .total-elegido .ico { width: 16px; height: 16px; margin-right: 4px; vertical-align: -3px; stroke-width: 3; }
+.vn-panel .imp-pie .boton { padding: 7px 10px; font-size: 13px; }
+.vn-panel .imp-pie .boton.principal { flex: none; padding: 7px 10px; font-size: 15px; }
+/* La ayuda de teclas de F2, más apretada (A2-01: eran cinco renglones). */
+.vn-panel .vn-panel-ayuda.imp-teclas { gap: 1px 8px; padding-top: 5px; font-size: 11.5px; line-height: 1.25; }
+.vn-panel .imp-teclas kbd { padding: 1px 3px 0; font-size: 10px; }
 
 /* La calibración escrita a mano (2026-11-28): los cuatro factores y la caja de mantenimiento, en una fila que se acomoda. */
 .vn-cfg-mano { display: flex; flex-wrap: wrap; gap: 10px; margin: 6px 0; }
@@ -2379,9 +2410,9 @@ img.vn-foto { display: block; object-fit: contain; }
 .vn-panel .imp-costos .monto { text-align: right; font-variant-numeric: tabular-nums; }
 .vn-panel .imp-costos .resaltado > span { font-weight: 600; }
 .vn-panel .imp-desglose .imp-desglose-aviso { color: var(--vn-error); }
-.vn-panel .imp-tarjeta.volvio > .imp-mini, .vn-panel .imp-tarjeta.volvio > .imp-cuerpo, .vn-panel .imp-tarjeta.volvio > .imp-precio { animation: imp-vuelve-tarjeta .16s ease-out; }
+.vn-panel .imp-tarjeta.volvio > .imp-marca, .vn-panel .imp-tarjeta.volvio > .imp-mini, .vn-panel .imp-tarjeta.volvio > .imp-cuerpo > * { animation: imp-vuelve-tarjeta .16s ease-out; }
 @keyframes imp-entra-desglose { from { transform: translateX(40%); opacity: 0; } to { transform: none; opacity: 1; } }
 @keyframes imp-vuelve-tarjeta { from { transform: translateX(-40%); opacity: 0; } to { transform: none; opacity: 1; } }
 @media (prefers-reduced-motion: reduce) {
-    .vn-panel .imp-desglose, .vn-panel .imp-tarjeta.volvio > * { animation: none; }
+    .vn-panel .imp-desglose, .vn-panel .imp-tarjeta.volvio > *, .vn-panel .imp-tarjeta.volvio > .imp-cuerpo > * { animation: none; }
 }
