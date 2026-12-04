@@ -70,8 +70,8 @@ Cinco hallazgos de la auditoría 2, con las decisiones D1 y D2 del dueño (2026-
   vez en cada aparato: firma el certificado del central y su llave se borra en ese momento.
 - **La primera conexión TLS de cada programa** tarda segundos en Windows (7.7 s en el CI; luego 0.07 a 0.5 s). Cada
   programa la hace al abrir, con plazo amplio, antes de que alguien la necesite. Después, los plazos de hoy.
-- **R4:** de la ola 3, **3E** (la app y `Transporte.cs`) y **3G** (`ApiCajas.cs`: 2G cambia el alta y 3G `/api/estado`)
-  comparten archivos con 2G y esperan. Los demás arrancan.
+- **R4:** de la ola 3, **3E** (la app y `Transporte.cs`) espera a 2G. **3G** comparte `ApiCajas.cs` (2G cambia el alta y 3G
+  `/api/estado`): espera solo ese cambio, o ese entra antes y 2G se rebasa. Los demás arrancan.
 
 ## Lo que encontré en el código y cambia el diseño
 
