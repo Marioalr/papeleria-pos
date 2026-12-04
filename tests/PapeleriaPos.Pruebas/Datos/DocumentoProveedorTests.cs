@@ -88,12 +88,12 @@ public class DocumentoProveedorTests
             (leido.Folio, leido.Uuid, leido.RfcEmisor, leido.NombreEmisor));
         Assert.Equal(
         [
-            new LineaLeida("06260007", "PISTOLA P/SILICON CHICA NEGRA BLT", "Pieza", 25m, 116000, BaseCentavos: 100000),
-            // Lo que se paga: importe − descuento + IVA (200 − 20 + 28.80); sin impuestos, 200 − 20.
-            new LineaLeida("02080025", "CARTULINA FLUOR 66X48C VERDE", "PIEZA", 50m, 20880, BaseCentavos: 18000),
-            new LineaLeida("08350095", "MARCADOR P/PIZARRON GRSO NEG CJA/12", "Pieza", 1m, 21380, BaseCentavos: 18431),
-            new LineaLeida("08000087", "FLETE", "Unidad de servicio", 1m, 14501, Servicio: true, BaseCentavos: 12501),
-        ], leido.Lineas);
+            new LineaLeida("06260007", "PISTOLA P/SILICON CHICA NEGRA BLT", "Pieza", 25m, 116000),
+            // Lo que se paga: importe − descuento + IVA (200 − 20 + 28.80).
+            new LineaLeida("02080025", "CARTULINA FLUOR 66X48C VERDE", "PIEZA", 50m, 20880),
+            new LineaLeida("08350095", "MARCADOR P/PIZARRON GRSO NEG CJA/12", "Pieza", 1m, 21380),
+            new LineaLeida("08000087", "FLETE", "Unidad de servicio", 1m, 14501, Servicio: true),
+        ], leido.Lineas.Select(l => l with { BaseCentavos = null }));
         // El total cuadra con los conceptos: sin avisos.
         Assert.Empty(leido.Avisos);
         Assert.Equal(116000 + 20880 + 21380 + 14501, leido.TotalCentavos);

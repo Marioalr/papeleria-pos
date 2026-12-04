@@ -307,7 +307,7 @@ public sealed class RecibirConFacturaTests(ServicioDePrueba matriz) : IClassFixt
         ArchivoAbierto Factura(string archivo, decimal cargo) => new(archivo, CfdiDePrueba.Factura(Guid.NewGuid().ToString(),
         [
             new(lapiz, "LAPIZ AMARILLO", 20, 50m),
-            new("02080025", "CARTULINA FLUOR VERDE", 50, 4m),
+            new("10000020", "CARTULINA FLUOR VERDE", 50, 4m),
             new("00000000", ServicioConCargoDePrueba.Concepto, 1, cargo, Unidad: "Unidad de servicio", ClaveUnidad: "E48", ClaveProdServ: "80141600"),
         ]), $@"E:\{archivo}");
 
