@@ -88,4 +88,17 @@
   //   "SegundaCarpeta": "E:\\respaldos-pos",
   //   "TopeGb": 5
   // }
+  //
+  // Recibir con factura (docs/recibir-con-factura.md, «La seya: un cargo que se reparte en el costo»): un cargo que un proveedor pone
+  // en su factura como un concepto aparte y que se paga con la mercancía. Con él aquí, al cargar el XML lo que cobra (con su IVA) se
+  // reparte en el costo de los renglones, en proporción a lo que cobra cada uno sin impuestos; no se empareja con un producto ni entra
+  // al inventario. Si la factura no lo trae (una promoción), no se suma nada.
+  // - "Concepto" es la descripción completa del concepto, como viene en el XML (sin importar mayúsculas, acentos ni espacios).
+  // - "Porcentaje" es el de siempre: si una factura cobra otro, la pantalla lo avisa, sin detener la recepción. Sin él, no se revisa.
+  // - Va en la PC donde corre el servicio que recibe las facturas. Una factura que ya estaba cargada se queda como se cargó: para
+  //   repartirlo, se descarta y se vuelve a cargar.
+  //
+  // "Recibir": {
+  //   "CargosQueSeReparten": [ { "Concepto": "NOMBRE DEL CARGO", "Porcentaje": 2 } ]
+  // }
 }

@@ -1,5 +1,7 @@
 using System.Net.Http.Json;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using PapeleriaPos.Datos;
 using PapeleriaPos.Nucleo;
 using PapeleriaPos.Nucleo.Catalogo;
@@ -8,6 +10,9 @@ using PapeleriaPos.Nucleo.Control;
 using PapeleriaPos.Nucleo.Importacion;
 using PapeleriaPos.Nucleo.Inventario;
 using PapeleriaPos.Pruebas.Datos;
+using PapeleriaPos.Pruebas.Instalacion;
+using PapeleriaPos.Pruebas.Interfaz;
+using PapeleriaPos.Servicio;
 
 namespace PapeleriaPos.Pruebas.Servicio;
 
@@ -187,5 +192,29 @@ public sealed class FacturasConCargoTests(ServicioConCargoDePrueba fixture) : IC
         Assert.Equal((lapiz, 116000L + 2320), (renglon.VarianteId!.Value, renglon.ImporteCentavos));
         Assert.Equal("«CUOTA DE SURTIDO»: se repartieron $23.20 en 1 producto (2.0 % de su costo); ya está en el importe de cada renglón.",
             cargada.Documentos!.Single().Avisos[0]);
+    }
+
+    /// <summary>
+    /// La plantilla de servicio.json (instalacion/plantilla-servicio.json) trae la sección comentada, con un nombre de ejemplo: tal cual
+    /// viene no se reparte nada, y quitándole las // el servicio la lee.
+    /// </summary>
+    [Fact]
+    public async Task La_plantilla_de_servicio_json_lo_trae_comentado_y_sin_las_diagonales_el_servicio_lo_lee()
+    {
+        var plantilla = File.ReadAllLines(Path.Combine(ServicioJsonTests.RaizDelRepositorio(), "instalacion", "plantilla-servicio.json"));
+        var desde = Array.IndexOf(plantilla, """  // "Recibir": {""");
+        Assert.True(desde > 0, "la plantilla trae la sección comentada");
+        Assert.Equal("  // }", plantilla[desde + 2]);
+        using var carpeta = new CarpetaDePrueba();
+        var ruta = Path.Combine(carpeta.Ruta, "servicio.json");
+
+        File.WriteAllLines(ruta, plantilla);
+        await using (var tal = await ServicioDePrueba.CrearAsync(("ConfiguracionDeLaPc", ruta)))
+            Assert.Empty(ApiFacturas.CargosDeLaPc(tal.Fabrica.Services.GetRequiredService<IConfiguration>()));
+
+        File.WriteAllLines(ruta, plantilla.Select((linea, i) => i >= desde && i <= desde + 2 ? "  " + linea[5..] : linea));
+        await using var servicio = await ServicioDePrueba.CrearAsync(("ConfiguracionDeLaPc", ruta));
+        var cargo = Assert.Single(ApiFacturas.CargosDeLaPc(servicio.Fabrica.Services.GetRequiredService<IConfiguration>()));
+        Assert.Equal(("NOMBRE DEL CARGO", (decimal?)2), (cargo.Concepto, cargo.Porcentaje));
     }
 }
