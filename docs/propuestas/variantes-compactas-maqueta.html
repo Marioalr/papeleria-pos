@@ -126,6 +126,8 @@ code { font: 12px var(--f-codigo); }
 /* Nuevo: la fichita elegida en el modo compacto, rellena */
 .vn-valor.elegida { background: var(--tinta); border-color: var(--tinta); color: #fff; font-weight: 600; box-shadow: 0 0 0 2px var(--tinta-medio); }
 .vn-valor.elegida .vn-apartado { background: #fff; color: var(--tinta); }
+/* Decisión 4 del dueño: en el modo compacto, la que no tiene existencia va marcada */
+.vn-valor.sin:not(.elegida) { border-style: dashed; border-color: var(--error); color: var(--error); }
 .vn-mas-valores { font-size: 12px; color: var(--suave); }
 .vn-punto { display: inline-block; flex: none; width: 12px; height: 12px; border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .22); }
 .vn-punto.surtido { background: conic-gradient(#d42a2a 0 25%, #1f4fd6 0 50%, #1e9a4b 0 75%, #f2c81b 0); }
@@ -702,7 +704,8 @@ code { font: 12px var(--f-codigo); }
                     for (var i = 0; i < tope; i++) {
                         var v = g.valores[i];
                         if (compacta && !pasaElFiltro(g, v)) continue;
-                        var clase = compacta ? (i === aLaVista ? ' elegida' : '') : (i === g.agrega ? ' agrega' : '');
+                        var clase = (compacta ? (i === aLaVista ? ' elegida' : '') : (i === g.agrega ? ' agrega' : ''))
+                            + (modo === 'compacto' && v.existencia <= 0 ? ' sin' : '');
                         fichas += '<button class="vn-valor' + clase + '" id="ficha-' + k + '-' + i + '" tabindex="-1" data-renglon="' + k + '" data-ficha="' + i + '" title="' + esc(v.nombre + ' · ' + pesos(v.precio) + ' · ' + existencia(v.existencia)) + '">'
                             + globito(v) + punto(g, v) + esc(etiqueta(g, v)) + '</button>';
                     }
@@ -778,7 +781,7 @@ code { font: 12px var(--f-codigo); }
         });
         $('chip-modo').hidden = m !== 'compacto';
         $('anotacion').innerHTML = m === 'compacto'
-            ? '<b>Modo compacto prendido:</b> → entra a las fichitas del renglón y ← → eligen entre ellas; ↑ ↓ siguen cambiando de renglón. Todo lo demás, como en el menú desplegado.'
+            ? '<b>Modo compacto prendido:</b> → entra a las fichitas del renglón y ← → eligen entre ellas; ↑ ↓ siguen cambiando de renglón. Todo lo demás, como en el menú desplegado. La que no tiene existencia va con borde punteado rojo (el Verde).'
             : '<b>Modo apagado:</b> exactamente como hoy. → despliega un renglón por cada variante; ← o Esc lo cierran.';
         if (estado.resultados) { estado.indice = 0; agrupar(); }
         pintar();

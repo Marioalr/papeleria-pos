@@ -1,8 +1,9 @@
 # Variantes compactas: elegir entre las fichitas sin desplegar
 
-Propuesta de interfaz (2026-12-04), **por revisar**. Base: `origin/main` en 221ed90a. La maqueta está en
-`variantes-compactas-maqueta.html`, junto a este archivo: se maneja con el teclado, igual que la caja. Primero se revisa
-esta propuesta; el código va después, en su propio PR.
+Propuesta de interfaz (2026-12-04), **aprobada por el dueño el 2026-12-04 con las cuatro opciones recomendadas**
+([decisiones](#decisiones-del-dueño)). Base: `origin/main` en 221ed90a. La maqueta está en
+`variantes-compactas-maqueta.html`, junto a este archivo: se maneja con el teclado, igual que la caja. El código va en su
+propio PR.
 
 Lo que pidió el dueño:
 
@@ -22,8 +23,8 @@ En resumen:
 - Lo que el menú desplegado enseña de cada variante (su nombre completo, código, precio, existencia y «más vendido») se ve
   en el mismo renglón, pero **solo de la fichita elegida**.
 - **Lo que se deja de ver**: el menú desplegado enseña el precio y la existencia de todas a la vez; el compacto, solo de la
-  elegida. Una variante sin existencia no se nota hasta llegar a ella. Marcarla en su fichita queda como
-  [decisión 4](#por-decidir), sin agregarla mientras el dueño no lo diga.
+  elegida. Para que una variante sin existencia se note sin llegar a ella, **su fichita va marcada** (decisión 4 del
+  dueño): borde punteado y letra en rojo.
 - **Con el modo apagado nada cambia**: la caja sigue exactamente como hoy.
 
 ---
@@ -125,6 +126,10 @@ renglones al ticket.
 - **El precio y la existencia van en las columnas de siempre del renglón**, las mismas de un producto suelto: a la derecha,
   el precio de la fichita elegida (en lugar de «desde $…») y, en la última columna, su existencia, con los mismos colores
   de hoy («Quedan 2» en ámbar y «Sin existencia» en rojo). La flecha del renglón se oculta mientras se está en las fichitas.
+- **La que no tiene existencia** (decisión 4): con el modo prendido, la fichita de una variante con existencia de cero o
+  menos va con borde punteado y letra en rojo, tanto en el renglón como dentro de las fichitas; con el mouse encima, dice
+  «Sin existencia», como hoy. Los servicios no llevan existencia y no se marcan. Elegida, va rellena como cualquier otra y la columna
+  de la existencia dice «Sin existencia» en rojo. Solo avisa: se puede agregar como hoy.
 - **La línea de abajo del renglón dice qué agrega Enter**, con el nombre completo y el código, como hoy los enseña el menú
   desplegado: «Enter agrega Pluma Gel Ficticia 0.7 mm Rojo · 9900000020012». Si es el más vendido, lleva su etiqueta.
 - **La foto**: Ctrl+Espacio enseña en grande la de la fichita elegida, como hoy con el renglón elegido. No se agrega
@@ -207,8 +212,8 @@ por el modo: apagado, la venta sigue el mismo camino de hoy.
   Enter, Ctrl+Enter, la foto y el clic se apoyan en la fichita que se ve.
 - **`caja.js`**: en principio sin cambios, porque ya manda ← y Esc a la venta con la familia abierta (`data-familia-abierta`)
   y → con el cursor al final. Solo se toca si la prueba con teclas reales lo pide.
-- **`caja.css`**: la fichita elegida (rellena), la columna de existencia en el renglón de familia y las fichitas en varias
-  líneas.
+- **`caja.css`**: la fichita elegida (rellena), la marca de la que no tiene existencia, la columna de existencia en el
+  renglón de familia y las fichitas en varias líneas.
 - **La guía de la prueba** (`GuiaPrueba.cs`, «familias»): un paso para el modo compacto.
 - **Pruebas**:
   - El recorrido con teclas en la venta: entrar, ← → en los extremos, ↑ ↓ y Av Pág / Re Pág salen y mueven, Esc, Enter
@@ -217,16 +222,23 @@ por el modo: apagado, la venta sigue el mismo camino de hoy.
   - **La cantidad a paso de persona**: cada tecla llega a la venta como la manda `caja.js` a más de 50 ms (`RAFAGA_MS`), con
     cada texto intermedio («3», «3*», «3», «»). Va el ejemplo de arriba tal cual, el cambio de `3*` a `5*` y una familia de
     tamaños donde «1» sí filtra. Además, el mismo recorrido con teclas de verdad en Firefox sin pantalla, fuera de la suite.
+  - La marca de la que no tiene existencia (solo con el modo prendido; los servicios no).
   - El interruptor en la Configuración con el teclado y su bitácora, y lo de hoy con el modo apagado. Todo con productos
     inventados.
 - **Choque conocido**: `PantallaVenta.razor`, `caja.js` y `caja.css` también los toca el grupo 3A de la ola 3. Este PR va
   primero y 3A rebasa sobre él.
 
-## Por decidir
+## Decisiones del dueño
 
-1. **Alcance**: toda la tienda (recomendado) o por caja.
-2. **Arriba y abajo**: cambian de renglón (recomendado) o de línea de fichitas. El costo de lo recomendado: con varias
-   líneas de fichitas, ↓ sale de ellas (no baja a la línea de abajo) y se pierde lo escrito dentro (el filtro o la cantidad).
-3. **Más de 8**: al entrar se ven todas (recomendado) o una ventana de 8 que se recorre.
-4. **La que no tiene existencia**: ¿se marca en su fichita (por ejemplo, tenue o con un punto rojo), para verla sin llegar
-   a ella? No se agrega mientras el dueño no lo diga: sin marca, el compacto enseña la existencia solo de la elegida.
+El dueño (2026-12-04) aprobó las cuatro opciones recomendadas: «lo del modo compacto me parece bien».
+
+1. **Alcance**: toda la tienda, no por caja.
+2. **Arriba y abajo**: cambian de renglón, no de línea de fichitas. El costo: con varias líneas de fichitas, ↓ sale de
+   ellas (no baja a la línea de abajo) y se pierde lo escrito dentro (el filtro o la cantidad).
+3. **Más de 8**: al entrar se ven todas, no una ventana de 8 que se recorre.
+4. **La que no tiene existencia**: sí se marca en su fichita, con borde punteado y letra en rojo (ver
+   [arriba](#cuál-fichita-está-elegida-y-su-precio-y-existencia)).
+
+Queda para cuando el dueño pruebe: después de apartar con un filtro puesto, al borrar el filtro el cursor vuelve a la
+elegida de antes, no a la que se apartó. Si le extraña, la alternativa es que Ctrl+Enter deje como elegida la que apartó.
+No se cambia mientras él no lo pida.
