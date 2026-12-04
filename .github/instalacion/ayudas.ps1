@@ -151,6 +151,10 @@ function Ruta-Del-Servicio { [string](Get-CimInstance -ClassName Win32_Service -
 
 function Respaldos { @(Get-ChildItem -LiteralPath $Actualizaciones -Directory -ErrorAction SilentlyContinue | Sort-Object Name) }
 
+# Los respaldos que hay ahora y no estaban antes ($antes: sus nombres). Que se borre uno viejo no cuenta: al terminar bien, actualizar.ps1
+# poda los que pasan de los que se guardan, así que contarlos no dice si hizo uno nuevo.
+function Respaldos-Nuevos([string[]]$antes) { @(Respaldos | Where-Object { $antes -notcontains $_.Name }) }
+
 # La marca en la base (marca.py): «poner» o «revisar», con su texto (sin él, la de siempre). Verdadero si salió bien.
 function Marca([string]$que, [string]$texto) { Marca-En-Esa-Base $Base $que $texto }
 

@@ -236,13 +236,14 @@ jobs:
           Que $r.Vio 'se corto mientras esperaba a que se soltara la carpeta de la caja'
           Que ((Version-De $ExeServicio) -eq '1.0.2' -and (Version-De $ExeCaja) -eq '1.0.1') 'el servicio ya era el 1.0.2 y la caja seguia en la 1.0.1'
           Que ((Get-Service -Name PapeleriaPos).StartType -eq 'Disabled') 'con el servicio deshabilitado'
-          $respaldos = (Respaldos).Count
+          $antes = @(Respaldos | ForEach-Object { $_.Name })
           $r = Correr (Join-Path $Paquetes 'v2\actualizar.ps1')
           Que ($r.Codigo -eq 0) 'al correrlo otra vez termino bien'
           Que ($r.Texto -match 'con el servicio nuevo ya puesto: se termina ahora' -and $r.Texto -match 'Poniendo la caja nueva') 'la termino: puso la caja que faltaba'
           Que ($r.Texto -match 'Se termino la actualizacion que se habia cortado, de 1\.0\.1 a 1\.0\.2') 'se termino la que se habia cortado'
           Que (-not ($r.Texto -match 'primero se regresa')) 'sin regresar antes de intentarlo'
-          Que ((Respaldos).Count -eq $respaldos) 'sin respaldo nuevo: el de esa vez sigue siendo el de la 1.0.1'
+          # Al terminar bien poda los respaldos que pasan de 3: se cuenta por nombre, no cuántos hay.
+          Que ((Respaldos-Nuevos $antes).Count -eq 0 -and (Respaldos)[-1].Name -eq $antes[-1]) 'sin respaldo nuevo: el de esa vez sigue siendo el de la 1.0.1'
           $estado = Esperar-Version '1.0.2' 60
           Que ($null -ne $estado -and $estado.pilotoEleventa) 'api/estado contesta con la 1.0.2 y lee servicio.json'
           Que ((Version-De $ExeCaja) -eq '1.0.2') 'la caja es la 1.0.2'
@@ -276,12 +277,12 @@ jobs:
           Set-Service -Name PapeleriaPos -StartupType Disabled
           $nota = "fase=no-regreso`r`nrespaldo=$(Join-Path $Actualizaciones 'no-esta')`r`nanterior=1.0.1`r`nnueva=1.0.2`r`nruta=$(Ruta-Del-Servicio)`r`nmodo=Auto`r`n"
           [IO.File]::WriteAllText($NotaDeActualizacion, $nota, (New-Object System.Text.UTF8Encoding $false))
-          $respaldos = (Respaldos).Count
+          $antes = @(Respaldos | ForEach-Object { $_.Name })
           $r = Correr (Join-Path $Paquetes 'v2\actualizar.ps1')
           Que ($r.Codigo -eq 2) 'sin su respaldo termino con 2'
           Que ((Lo-Que-Ensena-El-Instalador $r) -match 'NO VENDAS EN ESTA CAJA') 'y lo que ensena el instalador dice NO VENDAS EN ESTA CAJA'
           Que ((Get-Service -Name PapeleriaPos).StartType -eq 'Disabled' -and $null -eq (Estado)) 'el servicio sigue deshabilitado y sin contestar'
-          Que ((Respaldos).Count -eq $respaldos -and (Test-Path -LiteralPath $NotaDeActualizacion)) 'sin respaldo nuevo, y la nota se queda'
+          Que ((Respaldos-Nuevos $antes).Count -eq 0 -and (Test-Path -LiteralPath $NotaDeActualizacion)) 'sin respaldo nuevo, y la nota se queda'
           Set-Service -Name PapeleriaPos -StartupType Automatic
           Start-Service -Name PapeleriaPos
           $r = Correr (Join-Path $Paquetes 'v2\actualizar.ps1')
