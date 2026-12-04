@@ -17,9 +17,10 @@ namespace PapeleriaPos.Pruebas.Datos;
 /// qué tablas no coinciden; de las que llegan con sus tramos, el detalle con que la tienda sabe qué fila falta, cuál es distinta y
 /// cuál sobra; solo compara en el mismo instante y con la misma estructura; no se cruza con un lote; guarda cada cuadre con nombres
 /// y sin cuentas; y avisa cuando una tabla lleva tres rondas sin mejorar. La tienda es una base de prueba con su catálogo mínimo y
-/// 300 sinónimos inventados, subida al central con lotes de verdad.
+/// 300 sinónimos inventados, subida al central con lotes de verdad. Cuándo avisa, qué no quita un aviso y qué dice el estado para
+/// el latido van en <c>CuadreDelCentralTests.Avisos.cs</c>.
 /// </summary>
-public sealed class CuadreDelCentralTests : IAsyncLifetime
+public sealed partial class CuadreDelCentralTests : IAsyncLifetime
 {
     private const string Programa = "1.0.0-prueba";
 
@@ -282,32 +283,97 @@ public sealed class CuadreDelCentralTests : IAsyncLifetime
         // La que sí cupo lo dice también.
         Assert.True(corto.Detalle.Single(d => d.Tabla == "Departamentos").Completo);
 
-        // Sin sitio para ninguna va, de todos modos, un tramo: sin ninguno la tienda no podría avanzar.
+        // Un tramo con más llaves de las que caben no va, aunque no vaya ningún otro: con sitio para una sola, va un tramo de una.
+        var una = await CuadrarAsync(resumen, _central.Cuadre(new OpcionesDelCuadre { LlavesDelDetalle = 1 }));
+        Assert.Single(Assert.Single(una.Detalle.SelectMany(d => d.Tramos)).Llaves);
+        Assert.Contains(una.Detalle, d => !d.Completo);
+
+        // Sin sitio para ninguna no va ningún tramo: el techo no se pasa ni por uno. Cada tabla dice que no está completa.
         var ninguna = await CuadrarAsync(resumen, _central.Cuadre(new OpcionesDelCuadre { LlavesDelDetalle = 0 }));
-        Assert.Equal(1, ninguna.Detalle.Sum(d => d.Tramos.Count));
-        Assert.False(ninguna.Detalle.Single(d => d.Tabla == "Sinonimos").Completo);
-        Assert.Empty(ninguna.Detalle.Single(d => d.Tabla == "Sinonimos").Tramos);
+        Assert.Equal(["Departamentos", "Sinonimos"], ninguna.Detalle.Select(d => d.Tabla));
+        Assert.All(ninguna.Detalle, d => Assert.Equal((false, 0), (d.Completo, d.Tramos.Count)));
     }
 
     [Fact]
-    public void El_detalle_mas_grande_cabe_en_el_limite_de_la_respuesta()
+    public async Task El_detalle_tiene_un_techo_en_bytes_que_una_llave_larga_no_rebasa()
     {
-        // Las llaves más largas que hay (dos Id) y todas las que caben en una respuesta, repartidas en los tramos de 16 tablas.
-        var azar = new Random(6);
-        SumaDelCuadre Suma() => new((ulong)azar.NextInt64(long.MinValue, long.MaxValue), (ulong)azar.NextInt64(long.MinValue, long.MaxValue));
-        var tablas = ResumenDeLaBase.Tablas.OrderByDescending(t => t.Nombre.Length).Take(ContratoDelCuadre.TablasConTramosMaximas).ToList();
-        var porTramo = ContratoDelCuadre.LlavesDelDetalleMaximas / tablas.Count / ContratoDelCuadre.Tramos + 1;
-        var detalle = tablas.Select(t => new DetalleDeUnaTabla(t.Nombre, false, Enumerable.Range(0, ContratoDelCuadre.Tramos)
-            .Select(tramo => new DetalleDeUnTramo(tramo, Enumerable.Range(0, porTramo)
-                .Select(_ => new FilaDelDetalle([ValorDeFila.Texto(Guid.NewGuid().ToString().ToUpperInvariant()), ValorDeFila.Texto(Guid.NewGuid().ToString().ToUpperInvariant())], Suma()))
-                .ToList())).ToList())).ToList();
-        var respuesta = new RespuestaDelCuadre(ResultadoDelCuadre.Distinto, Guid.NewGuid(), long.MaxValue, new DateTime(2026, 12, 4, 2, 10, 13, DateTimeKind.Utc),
-            ResumenDeLaBase.Tablas.Select(t => t.Nombre).ToList(), ResumenDeLaBase.Tablas.Select(t => t.Nombre).ToList(), [], detalle);
+        // Todas las filas distintas en la réplica y, además, una fila de más con una llave larguísima y con letras que en el JSON
+        // pesan más que una: ese tramo solo ya pasa del techo que se va a poner.
+        var larga = string.Concat(Enumerable.Repeat("llave-larguísima-", 6_000));
+        await AlterarLaReplicaAsync("UPDATE \"Sinonimos\" SET \"Equivale\" = 'alterada'; "
+            + "INSERT INTO \"Sinonimos\" (\"Id\", \"Palabra\", \"Equivale\", \"Activo\", \"Version\", \"ModificadoUtc\") "
+            + $"SELECT '{larga}', 'de-mas', \"Equivale\", \"Activo\", \"Version\", \"ModificadoUtc\" FROM \"Sinonimos\" LIMIT 1;");
+        var resumen = await ResumenAsync("Sinonimos");
+        IReadOnlyList<TramoDelCuadre> enElCentral;
+        await using (var replica = await _central.Replicas.AbrirAsync(Sucursal, CancellationToken.None))
+            enElCentral = Assert.Single((await ResumenDeLaBase.DeLaReplicaAsync(replica, ["Sinonimos"])).Tramos).Tramos;
+        var elDeLaLarga = FormaFija.TramoDe([ValorDeFila.Texto(larga)]);
+        static int Pesa(IReadOnlyList<DetalleDeUnaTabla> detalle) => JsonSerializer.SerializeToUtf8Bytes(detalle, ContratoDelCuadre.Json).Length;
 
-        var json = JsonSerializer.SerializeToUtf8Bytes(respuesta, ContratoDelCuadre.Json);
+        // Con el techo de verdad cabe todo, también la larga.
+        var todo = await CuadrarAsync(resumen);
+        Assert.True(Assert.Single(todo.Detalle).Completo);
+        Assert.Equal(301, todo.Detalle[0].Tramos.Sum(t => t.Llaves.Count));
+        Assert.True(Pesa(todo.Detalle) > 100_000);
 
-        Assert.True(detalle.Sum(d => d.Tramos.Sum(t => t.Llaves.Count)) >= ContratoDelCuadre.LlavesDelDetalleMaximas);
-        Assert.True(json.Length < ContratoDelCuadre.BytesDeLaRespuestaMaximos, $"{json.Length:N0} bytes");
+        // Con un techo menor que ese tramo: no va, la tabla dice que no está completa, y los demás van enteros.
+        const int Techo = 60_000;
+        var corto = await CuadrarAsync(resumen, _central.Cuadre(new OpcionesDelCuadre { BytesDelDetalle = Techo }));
+        var sinonimos = Assert.Single(corto.Detalle);
+        Assert.False(sinonimos.Completo);
+        Assert.DoesNotContain(sinonimos.Tramos, t => t.Tramo == elDeLaLarga);
+        Assert.Equal(enElCentral.Count(t => t.Filas > 0) - 1, sinonimos.Tramos.Count);
+        Assert.All(sinonimos.Tramos, t => Assert.Equal(enElCentral[t.Tramo].Filas, t.Llaves.Count));
+        Assert.Equal(301 - enElCentral[elDeLaLarga].Filas, sinonimos.Tramos.Sum(t => t.Llaves.Count));
+        Assert.InRange(Pesa(corto.Detalle), 1, Techo);
+
+        // Con uno en que no cabe ni un tramo, la tabla va sin tramos y lo dice.
+        var nada = await CuadrarAsync(resumen, _central.Cuadre(new OpcionesDelCuadre { BytesDelDetalle = 100 }));
+        Assert.Equal((false, 0), (Assert.Single(nada.Detalle).Completo, nada.Detalle[0].Tramos.Count));
+        Assert.InRange(Pesa(nada.Detalle), 1, 100);
+    }
+
+    [Fact]
+    public async Task Las_llaves_largas_que_no_caben_en_una_respuesta_se_cortan_en_el_techo()
+    {
+        // 300 filas de más en la réplica con llaves de 2,000 letras que en el JSON pesan seis veces: juntas pasan del límite de una
+        // respuesta, aunque son muchas menos que las llaves que caben por número.
+        await AlterarLaReplicaAsync("INSERT INTO \"Sinonimos\" (\"Id\", \"Palabra\", \"Equivale\", \"Activo\", \"Version\", \"ModificadoUtc\") "
+            + "SELECT replace(hex(zeroblob(1000)), '0', 'ñ') || \"Id\", 'larga-' || \"Id\", \"Equivale\", \"Activo\", \"Version\", \"ModificadoUtc\" "
+            + "FROM \"Sinonimos\";");
+        IReadOnlyList<TramoDelCuadre> enElCentral;
+        await using (var replica = await _central.Replicas.AbrirAsync(Sucursal, CancellationToken.None))
+            enElCentral = Assert.Single((await ResumenDeLaBase.DeLaReplicaAsync(replica, ["Sinonimos"])).Tramos).Tramos;
+        Assert.True(enElCentral.Sum(t => t.Filas) < ContratoDelCuadre.LlavesDelDetalleMaximas);
+
+        var recepcion = await MandarAsync(await ResumenAsync("Sinonimos"));
+
+        // Lo que sale, como va por el cable: bajo el límite de la respuesta, con el detalle bajo su techo y casi lleno.
+        var respuesta = Assert.IsType<RespuestaDelCuadre>(recepcion.Respuesta);
+        Assert.True(JsonSerializer.SerializeToUtf8Bytes(respuesta, ContratoDelCuadre.Json).Length < ContratoDelCuadre.BytesDeLaRespuestaMaximos);
+        var pesa = JsonSerializer.SerializeToUtf8Bytes(respuesta.Detalle, ContratoDelCuadre.Json).Length;
+        Assert.InRange(pesa, ContratoDelCuadre.BytesDelDetalleMaximos / 2, ContratoDelCuadre.BytesDelDetalleMaximos);
+        var sinonimos = Assert.Single(respuesta.Detalle);
+        Assert.False(sinonimos.Completo);
+        Assert.NotEmpty(sinonimos.Tramos);
+        Assert.All(sinonimos.Tramos, t => Assert.Equal(enElCentral[t.Tramo].Filas, t.Llaves.Count));
+    }
+
+    [Fact]
+    public void Lo_demas_de_la_respuesta_mas_grande_y_el_techo_del_detalle_caben_en_su_limite()
+    {
+        // Lo más que pesa una respuesta sin su detalle: todas las tablas del central distintas; y sin comparar, las del central y
+        // todas las que puede mandar una tienda, con los nombres más largos que acepta el contrato. (Los días llegan en el 6d, con
+        // su propia cuenta.)
+        var delCentral = ResumenDeLaBase.Tablas.Select(t => t.Nombre).ToList();
+        var deLaTienda = Enumerable.Range(0, ContratoDeSubida.TablasMaximas).Select(i => new string('T', 125) + i.ToString("000")).ToList();
+        Assert.All(deLaTienda, nombre => Assert.Equal(128, nombre.Length));
+        var respuesta = new RespuestaDelCuadre(ResultadoDelCuadre.Distinto, Guid.NewGuid(), long.MaxValue,
+            new DateTime(2026, 12, 4, 2, 10, 13, DateTimeKind.Utc).AddTicks(1_234_567), delCentral, [.. delCentral, .. deLaTienda], [], []);
+
+        var loDemas = JsonSerializer.SerializeToUtf8Bytes(respuesta, ContratoDelCuadre.Json).Length;
+
+        Assert.True(loDemas + ContratoDelCuadre.BytesDelDetalleMaximos <= ContratoDelCuadre.BytesDeLaRespuestaMaximos, $"{loDemas:N0} bytes");
     }
 
     [Fact]
@@ -545,13 +611,28 @@ public sealed class CuadreDelCentralTests : IAsyncLifetime
         Assert.Equal(["Marcas", "Sinonimos", "TablaQueElCentralNoConoce"], respuesta.SinComparar);
         Assert.Empty(respuesta.Distintas);
         Assert.Empty(respuesta.Detalle);
-        Assert.Equal("""["Marcas","Sinonimos","TablaQueElCentralNoConoce"]""", Assert.Single(await GuardadosAsync()).SinComparar);
+        // En central.db quedan solo los nombres que el central conoce. Del que escribió la tienda, cuántos: uno.
+        var guardado = Assert.Single(await GuardadosAsync());
+        Assert.Equal(("""["Marcas","Sinonimos"]""", 1), (guardado.SinComparar, guardado.Desconocidas));
+
+        // Las demás sí se compararon: cuando una de ellas no coincide, sale. Y sigue diciendo qué no se comparó.
+        await AlterarLaReplicaAsync("UPDATE \"Departamentos\" SET \"Nombre\" = \"Nombre\" || ' (alterado)'");
+        var conUnaDistinta = await CuadrarAsync(conOtras);
+        Assert.Equal((ResultadoDelCuadre.Distinto, "Departamentos"), (conUnaDistinta.Resultado, Assert.Single(conUnaDistinta.Distintas)));
+        Assert.Equal(["Marcas", "Sinonimos", "TablaQueElCentralNoConoce"], conUnaDistinta.SinComparar);
 
         // Si no queda ninguna tabla que comparar, eso contesta: no «cuadra».
         var ninguna = await CuadrarAsync(resumen with { Tablas = [desconocida], Tramos = null });
         Assert.Equal(ResultadoDelCuadre.SinComparar, ninguna.Resultado);
         Assert.Contains("Sinonimos", ninguna.SinComparar);
+        Assert.Contains("TablaQueElCentralNoConoce", ninguna.SinComparar);
         Assert.Equal("sinComparar", (await EstadoAsync()).Ultimo);
+
+        // Nada de lo guardado, ni el registro, repite el nombre que eligió la tienda.
+        var guardados = await GuardadosAsync();
+        Assert.Equal([1, 1, 1], guardados.Select(g => g.Desconocidas));
+        Assert.DoesNotContain(guardados, g => (g.Distintas + g.SinComparar + g.SiguenDistintas).Contains("NoConoce", StringComparison.Ordinal));
+        Assert.DoesNotContain(_central.Registro.Textos, t => t.Contains("NoConoce", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -620,6 +701,13 @@ public sealed class CuadreDelCentralTests : IAsyncLifetime
         Distintas = JsonSerializer.Serialize(distintas.Select(d => new TablaDistinta(d.Tabla, d.Tramos)), ContratoDelCuadre.Json),
     };
 
+    /// <summary>El mismo cuadre, pero con esas tablas sin comparar.</summary>
+    private static CuadreDeSucursal Sin(CuadreDeSucursal cuadre, params string[] sinComparar)
+    {
+        cuadre.SinComparar = JsonSerializer.Serialize(sinComparar, ContratoDelCuadre.Json);
+        return cuadre;
+    }
+
     /// <summary>Los cuadres de una tabla en instantes seguidos, del más viejo al más nuevo, como los quiere la cuenta: al revés.</summary>
     private static IReadOnlyList<string> SinCorregirse(params CuadreDeSucursal[] delMasViejoAlMasNuevo) =>
         CuadreDelCentral.SinCorregirse([.. delMasViejoAlMasNuevo.Reverse()]);
@@ -656,6 +744,17 @@ public sealed class CuadreDelCentralTests : IAsyncLifetime
         Assert.Empty(SinCorregirse(Guardado(1, ("Ventas", 2)), Guardado(2, ("Ventas", 2)), Guardado(3, ("Cobros", 1)), Guardado(4, ("Ventas", 2)),
             Guardado(5, ("Ventas", 2)), Guardado(6, ("Ventas", 2))));
 
+        // Un instante en que la tabla no se comparó ni cuenta ni corta, coincida o no lo demás en ese instante.
+        Assert.Equal(["Ventas"], SinCorregirse(Guardado(1, ("Ventas", 2)), Guardado(2, ("Ventas", 2)), Sin(Guardado(3), "Ventas"), Guardado(4, ("Ventas", 2)),
+            Guardado(5, ("Ventas", 2))));
+        Assert.Equal(["Ventas"], SinCorregirse(Guardado(1, ("Ventas", 2)), Guardado(2, ("Ventas", 2)), Sin(Guardado(3, ("Cobros", 1)), "Ventas"),
+            Guardado(4, ("Ventas", 2)), Guardado(5, ("Ventas", 2))));
+        Assert.Empty(SinCorregirse(Guardado(2, ("Ventas", 2)), Sin(Guardado(3), "Ventas"), Sin(Guardado(4), "Ventas"), Guardado(5, ("Ventas", 2)),
+            Guardado(6, ("Ventas", 2))));
+        // Pero si en ese instante otro cuadre sí la comparó y coincidía, corta.
+        Assert.Empty(SinCorregirse(Guardado(1, ("Ventas", 2)), Guardado(2, ("Ventas", 2)), Sin(Guardado(3), "Ventas"), Guardado(3), Guardado(4, ("Ventas", 2)),
+            Guardado(5, ("Ventas", 2)), Guardado(6, ("Ventas", 2))));
+
         // Cada tabla lleva su cuenta; salen por nombre.
         Assert.Equal(["Cobros", "Ventas"], SinCorregirse(Guardado(1, ("Ventas", 2), ("Cobros", 1), ("Marcas", 4)), Guardado(2, ("Ventas", 2), ("Cobros", 1), ("Marcas", 3)),
             Guardado(3, ("Ventas", 2), ("Cobros", 1), ("Marcas", 2)), Guardado(4, ("Ventas", 2), ("Cobros", 1), ("Marcas", 1))));
@@ -667,14 +766,18 @@ public sealed class CuadreDelCentralTests : IAsyncLifetime
     [Fact]
     public async Task Las_filas_quitadas_de_una_tabla_que_coincide_se_borran()
     {
-        // El central quitó filas por un choque en tres tablas; otra sucursal tiene la suya.
+        // El central quitó filas por un choque en tres tablas de esta época; hay una de otra época (otra réplica), y otra sucursal
+        // tiene la suya, con la misma época.
         var otra = await _central.SucursalAsync();
+        var epoca = (await ResumenAsync()).Epoca;
         await using (var db = _central.Base())
         {
-            FilaQuitadaPorChoque Quitada(Guid sucursal, string tabla) =>
-                new() { SucursalId = sucursal, Epoca = Guid.NewGuid(), Tabla = tabla, Llave = "[\"UNA-LLAVE\"]", FechaUtc = _central.Reloj.AhoraUtc };
+            FilaQuitadaPorChoque Quitada(Guid sucursal, string tabla, Guid? deOtraEpoca = null) => new()
+            {
+                SucursalId = sucursal, Epoca = deOtraEpoca ?? epoca, Tabla = tabla, Llave = "[\"UNA-LLAVE\"]", FechaUtc = _central.Reloj.AhoraUtc,
+            };
             db.FilasQuitadas.AddRange(Quitada(Sucursal, "Sinonimos"), Quitada(Sucursal, "Marcas"), Quitada(Sucursal, "Marcas"), Quitada(Sucursal, "Departamentos"),
-                Quitada(otra, "Marcas"));
+                Quitada(Sucursal, "Marcas", Guid.NewGuid()), Quitada(otra, "Marcas"));
             await db.SaveChangesAsync();
         }
         async Task<List<(Guid, string)>> QuitadasAsync()
@@ -685,34 +788,51 @@ public sealed class CuadreDelCentralTests : IAsyncLifetime
 
         // En otro instante no se comparó nada: no se borra nada.
         await CuadrarAsync((await ResumenAsync()) with { Hasta = 0 });
-        Assert.Equal(5, (await QuitadasAsync()).Count);
+        Assert.Equal(6, (await QuitadasAsync()).Count);
 
-        // Sinonimos no coincide: su renglón sigue ahí, que es la causa. Los de las tablas que sí coinciden ya no dicen nada.
+        // Sinonimos no coincide: su renglón sigue ahí, que es la causa. Los de las tablas que sí coinciden ya no dicen nada; el de
+        // otra época no es de esta réplica, y no se toca.
         await AlterarLaReplicaAsync("UPDATE \"Sinonimos\" SET \"Equivale\" = 'alterada' WHERE \"Palabra\" = 'palabra-10'");
         Assert.Equal(ResultadoDelCuadre.Distinto, (await CuadrarAsync(await ResumenAsync())).Resultado);
-        Assert.Equal([(Sucursal, "Sinonimos"), (otra, "Marcas")], await QuitadasAsync());
+        Assert.Equal([(Sucursal, "Sinonimos"), (Sucursal, "Marcas"), (otra, "Marcas")], await QuitadasAsync());
 
-        // Cuando coincide, el suyo también se borra. Lo de la otra sucursal no se toca.
+        // Cuando coincide, el suyo también se borra. Lo de la otra época y lo de la otra sucursal siguen.
         await CambiarYSubirAsync("UPDATE \"Sinonimos\" SET \"Equivale\" = 'boli' WHERE \"Palabra\" = 'palabra-10'");
         Assert.Equal(ResultadoDelCuadre.Cuadra, (await CuadrarAsync(await ResumenAsync())).Resultado);
-        Assert.Equal([(otra, "Marcas")], await QuitadasAsync());
+        Assert.Equal([(Sucursal, "Marcas"), (otra, "Marcas")], await QuitadasAsync());
     }
 
     [Fact]
-    public async Task Cada_cuadre_se_guarda_noventa_dias()
+    public async Task Cada_cuadre_se_guarda_noventa_dias_y_lo_vencido_de_cualquier_sucursal_lo_quita_el_siguiente_cuadre()
     {
+        async Task<List<DateTime>> DeAsync(Guid sucursal) =>
+            (await GuardadosAsync()).Where(g => g.SucursalId == sucursal).Select(g => g.FechaUtc).ToList();
+        var inicio = _central.Reloj.AhoraUtc;
         await CuadrarAsync(await ResumenAsync());
         _central.Reloj.Avanzar(TimeSpan.FromDays(60));
         await CuadrarAsync(await ResumenAsync());
-        Assert.Equal(2, (await GuardadosAsync()).Count);
+        Assert.Equal(2, (await DeAsync(Sucursal)).Count);
+
+        // Otras dos sucursales dejaron cuadres: una, dos ya vencidos y uno que no; la otra dejó de cuadrar y solo tiene vencidos.
+        var (otra, callada) = (await _central.SucursalAsync(), await _central.SucursalAsync());
+        var hoy = _central.Reloj.AhoraUtc;
+        await using (var db = _central.Base())
+        {
+            CuadreDeSucursal De(Guid sucursal, int haceDias) =>
+                new() { SucursalId = sucursal, Epoca = Guid.NewGuid(), Hasta = 1, FechaUtc = hoy.AddDays(-haceDias), Resultado = "cuadra" };
+            db.Cuadres.AddRange(De(otra, 120), De(otra, 91), De(otra, 10), De(callada, 200), De(callada, 150));
+            await db.SaveChangesAsync();
+        }
 
         // A los 90 días y un poco del primero: el siguiente cuadre lo quita, y deja el de hace 30.
         _central.Reloj.Avanzar(TimeSpan.FromDays(CuadreDelCentral.DiasQueSeGuardan - 60).Add(TimeSpan.FromMinutes(1)));
         await CuadrarAsync(await ResumenAsync());
 
-        var guardados = await GuardadosAsync();
-        Assert.Equal(2, guardados.Count);
-        Assert.Equal([_central.Reloj.AhoraUtc.AddDays(60 - CuadreDelCentral.DiasQueSeGuardan).AddMinutes(-1), _central.Reloj.AhoraUtc], guardados.Select(g => g.FechaUtc));
+        Assert.Equal([inicio.AddDays(60), _central.Reloj.AhoraUtc], await DeAsync(Sucursal));
+        // Ese mismo cuadre quitó lo vencido de las otras, que no mandaron nada. De una queda el que no vence…
+        Assert.Equal([hoy.AddDays(-10)], await DeAsync(otra));
+        // …y de la que dejó de cuadrar queda su último cuadre, aunque sea viejo: es el que dice qué tablas seguían distintas.
+        Assert.Equal([hoy.AddDays(-150)], await DeAsync(callada));
     }
 
     [Fact]
@@ -753,7 +873,7 @@ public sealed class CuadreDelCentralTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Con_la_replica_danada_no_hay_cuadre_y_queda_el_aviso_que_ya_existe()
+    public async Task Una_replica_que_el_cuadre_no_puede_leer_deja_su_aviso_uno_solo_hasta_que_la_lee()
     {
         var resumen = await ResumenAsync();
         // El archivo de la réplica dice que es de otra sucursal.
@@ -763,18 +883,132 @@ public sealed class CuadreDelCentralTests : IAsyncLifetime
 
         Assert.DoesNotContain("otra sucursal", Error(recepcion, 503).Motivo, StringComparison.Ordinal);
         Assert.NotNull(recepcion.ReintentarEn);
+        // Es un aviso del cuadre, no el de la réplica que no recibe lotes: esos siguen entrando.
         var aviso = Assert.Single(await AvisosAsync());
-        Assert.Equal((Sucursal, MotivosDeAviso.ReplicaDanada, 1, (DateTime?)null), (aviso.SucursalId, aviso.Motivo, aviso.Veces, aviso.ResueltoUtc));
+        Assert.Equal((Sucursal, MotivosDeAviso.ReplicaSinCuadrar, 1, (DateTime?)null), (aviso.SucursalId, aviso.Motivo, aviso.Veces, aviso.ResueltoUtc));
         Assert.Contains("«Matriz»", aviso.Texto, StringComparison.Ordinal);
+        Assert.Contains("no se puede cuadrar", aviso.Texto, StringComparison.Ordinal);
+        Assert.DoesNotContain("no recibe lotes", aviso.Texto, StringComparison.Ordinal);
 
-        // O ya ni dice de quién es ni en qué cambio va: lo mismo, y es el mismo aviso.
-        await AlterarLaReplicaAsync($"DELETE FROM \"{ReplicasDelCentral.TablaRecibido}\"");
-        Error(await MandarAsync(resumen), 503);
-        Assert.Equal(2, Assert.Single(await AvisosAsync()).Veces);
-
+        // Un lote entra y no quita el aviso; el siguiente cuadre no pone otro: es el mismo.
+        await CambiarYSubirAsync("UPDATE \"Marcas\" SET \"Nombre\" = 'Otra marca'");
+        Assert.Null(Assert.Single(await AvisosAsync()).ResueltoUtc);
+        Error(await MandarAsync(await ResumenAsync()), 503);
+        aviso = Assert.Single(await AvisosAsync());
+        Assert.Equal((2, (DateTime?)null), (aviso.Veces, aviso.ResueltoUtc));
         // No quedó como un cuadre, y no pone la alarma de la diferencia.
         Assert.Empty(await GuardadosAsync());
         Assert.False((await EstadoAsync()).Falla);
+
+        // Alguien la arregla: el cuadre que la lee entera quita el aviso.
+        await AlterarLaReplicaAsync($"UPDATE \"{ReplicasDelCentral.TablaRecibido}\" SET \"Sucursal\" = '{Sucursal}'");
+        Assert.Equal(ResultadoDelCuadre.Cuadra, (await CuadrarAsync(await ResumenAsync())).Resultado);
+        Assert.NotNull(Assert.Single(await AvisosAsync()).ResueltoUtc);
+
+        // Si ya ni dice de quién es ni en qué cambio va, lo mismo: 503 y su aviso, que ahora es otro.
+        await AlterarLaReplicaAsync($"DELETE FROM \"{ReplicasDelCentral.TablaRecibido}\"");
+        Error(await MandarAsync(resumen), 503);
+        var avisos = await AvisosAsync();
+        Assert.Equal([MotivosDeAviso.ReplicaSinCuadrar, MotivosDeAviso.ReplicaSinCuadrar], avisos.Select(a => a.Motivo));
+        Assert.Equal((1, (DateTime?)null), (avisos[1].Veces, avisos[1].ResueltoUtc));
+    }
+
+    [Fact]
+    public async Task Una_replica_que_no_se_deja_leer_contesta_503_y_tambien_deja_el_aviso()
+    {
+        var resumen = await ResumenAsync();
+        // A la réplica le falta una tabla: el instante se lee bien, pero al resumirla SQLite falla.
+        await AlterarLaReplicaAsync($"UPDATE \"{ReplicasDelCentral.TablaRecibido}\" SET \"Hasta\" = \"Hasta\"; "
+            + "ALTER TABLE \"Sinonimos\" RENAME TO \"SinonimosDeAntes\";");
+
+        var recepcion = await MandarAsync(resumen);
+
+        Error(recepcion, 503);
+        Assert.NotNull(recepcion.ReintentarEn);
+        var aviso = Assert.Single(await AvisosAsync());
+        Assert.Equal((Sucursal, MotivosDeAviso.ReplicaSinCuadrar, 1, (DateTime?)null), (aviso.SucursalId, aviso.Motivo, aviso.Veces, aviso.ResueltoUtc));
+        Assert.Contains("no se deja leer", aviso.Texto, StringComparison.Ordinal);
+        Assert.Empty(await GuardadosAsync());
+        Assert.Contains(_central.Registro.Lineas, l => l.Nivel == LogLevel.Error && l.Texto.Contains("no se pudo leer", StringComparison.Ordinal));
+
+        // Con la tabla otra vez en su lugar, el cuadre la lee entera y el aviso se quita solo.
+        await AlterarLaReplicaAsync($"UPDATE \"{ReplicasDelCentral.TablaRecibido}\" SET \"Hasta\" = \"Hasta\"; "
+            + "ALTER TABLE \"SinonimosDeAntes\" RENAME TO \"Sinonimos\";");
+        Assert.Equal(ResultadoDelCuadre.Cuadra, (await CuadrarAsync(resumen)).Resultado);
+        Assert.NotNull(Assert.Single(await AvisosAsync()).ResueltoUtc);
+    }
+
+    [Fact]
+    public async Task Con_la_replica_danada_no_hay_cuadre_y_queda_el_aviso_que_ya_ponen_los_lotes()
+    {
+        var resumen = await ResumenAsync();
+        LoteDeSubida lote;
+        await using (var db = _tienda.Contexto())
+        {
+            await db.Database.ExecuteSqlRawAsync("UPDATE \"Marcas\" SET \"Nombre\" = 'Otra marca'");
+            lote = (await LotesDeLaTienda.ArmarAsync(db))!;
+        }
+        // La réplica ya no es una base, y el central arranca otra vez: no la puede poner al día, así que tampoco recibe lotes.
+        var ruta = _central.Replicas.RutaDe(Sucursal);
+        foreach (var compania in new[] { "-wal", "-shm" })
+            File.Delete(ruta + compania);
+        await File.WriteAllBytesAsync(ruta, [.. "SQLite format 3\0"u8.ToArray(), .. Enumerable.Repeat((byte)0x5A, 8192)]);
+        var replicas = new ReplicasDelCentral(_central.Carpeta, _central.Reloj, CentralDePrueba.CopiarPlantillaAsync);
+        var receptor = new ReceptorDeLotes(_central.Carpeta, replicas, _central.Reloj, NullLogger<ReceptorDeLotes>.Instance);
+        var cuadre = new CuadreDelCentral(_central.Carpeta, replicas, receptor, _central.Reloj, NullLogger<CuadreDelCentral>.Instance);
+
+        var recepcion = await MandarAsync(resumen, cuadre);
+
+        Error(recepcion, 503);
+        Assert.NotNull(recepcion.ReintentarEn);
+        var aviso = Assert.Single(await AvisosAsync());
+        Assert.Equal((Sucursal, MotivosDeAviso.ReplicaDanada, 1, (DateTime?)null), (aviso.SucursalId, aviso.Motivo, aviso.Veces, aviso.ResueltoUtc));
+        Assert.Contains("no recibe lotes", aviso.Texto, StringComparison.Ordinal);
+        // Es el mismo aviso que pone quien recibe los lotes: entre los dos, uno solo.
+        Assert.Equal(503, (await receptor.RecibirAsync(Sucursal, ContratoDeSubida.Comprimir(lote))).Http);
+        Assert.Equal(2, Assert.Single(await AvisosAsync()).Veces);
+        Assert.Empty(await GuardadosAsync());
+    }
+
+    [Fact]
+    public async Task Si_central_db_no_se_deja_escribir_contesta_503_y_no_queda_nada_a_medias()
+    {
+        var resumen = await ResumenAsync();
+        async Task EnCentralAsync(string sql)
+        {
+            await using var db = _central.Base();
+            await db.Database.ExecuteSqlRawAsync(sql);
+        }
+        await using (var db = _central.Base())
+        {
+            db.FilasQuitadas.Add(new FilaQuitadaPorChoque
+            {
+                SucursalId = Sucursal, Epoca = resumen.Epoca, Tabla = "Marcas", Llave = "[\"UNA-LLAVE\"]", FechaUtc = _central.Reloj.AhoraUtc,
+            });
+            await db.SaveChangesAsync();
+        }
+
+        // Guardar el cuadre falla: 503 con cuándo reintentar, no un error sin forma.
+        await EnCentralAsync("CREATE TRIGGER \"NoSeGuarda\" BEFORE INSERT ON \"Cuadres\" BEGIN SELECT RAISE(ABORT, 'no se pudo'); END;");
+        var recepcion = await MandarAsync(resumen);
+        Error(recepcion, 503);
+        Assert.Equal(TimeSpan.FromMinutes(5), recepcion.ReintentarEn);
+        Assert.Empty(await GuardadosAsync());
+        await EnCentralAsync("DROP TRIGGER \"NoSeGuarda\";");
+
+        // Falla lo que va después de guardarlo (borrar la fila quitada de una tabla que ya coincide): tampoco queda el cuadre.
+        await EnCentralAsync("CREATE TRIGGER \"NoSeBorra\" BEFORE DELETE ON \"FilasQuitadas\" BEGIN SELECT RAISE(ABORT, 'no se pudo'); END;");
+        Error(await MandarAsync(resumen), 503);
+        Assert.Empty(await GuardadosAsync());
+        await EnCentralAsync("DROP TRIGGER \"NoSeBorra\";");
+        Assert.Equal(2, _central.Registro.Lineas.Count(l => l.Nivel == LogLevel.Error && l.Texto.StartsWith("El cuadre de ", StringComparison.Ordinal)));
+
+        // Para la tienda no hubo cuadre: lo vuelve a mandar y entra, completo.
+        Assert.Equal(ResultadoDelCuadre.Cuadra, (await CuadrarAsync(resumen)).Resultado);
+        Assert.Single(await GuardadosAsync());
+        await using (var db = _central.Base())
+            Assert.Equal(0, await db.FilasQuitadas.CountAsync());
+        Assert.Empty(await AvisosAsync());
     }
 
     [Fact]
@@ -782,6 +1016,16 @@ public sealed class CuadreDelCentralTests : IAsyncLifetime
     {
         var resumen = await ResumenAsync();
         const string Malo = "Marcas\"; DROP TABLE \"Marcas";
+        // Otra conexión a la réplica ve si alguien escribe en ella mientras tanto.
+        await using var testigo = new SqliteConnection(ReplicasDelCentral.Cadena(_central.Replicas.RutaDe(Sucursal)));
+        await testigo.OpenAsync();
+        async Task<long> VersionDeLosDatosAsync()
+        {
+            await using var leer = testigo.CreateCommand();
+            leer.CommandText = "PRAGMA data_version";
+            return (long)(await leer.ExecuteScalarAsync())!;
+        }
+        var antes = await VersionDeLosDatosAsync();
 
         // De otra sucursal: cada llave cuadra solo la réplica de la suya.
         Error(await _cuadre.RecibirAsync(Sucursal, ContratoDelCuadre.Comprimir(resumen with { Sucursal = Guid.NewGuid() })), 403);
@@ -797,8 +1041,10 @@ public sealed class CuadreDelCentralTests : IAsyncLifetime
         Assert.Contains(_central.Registro.Lineas, l => l.Nivel == LogLevel.Warning && l.Texto.Contains("(422)", StringComparison.Ordinal));
 
         // Nada de eso tocó la réplica ni quedó guardado, y la sucursal sigue cuadrando.
+        Assert.Equal(antes, await VersionDeLosDatosAsync());
         Assert.Empty(await GuardadosAsync());
         Assert.Empty(await AvisosAsync());
         Assert.Equal(ResultadoDelCuadre.Cuadra, (await CuadrarAsync(resumen)).Resultado);
+        Assert.Equal(antes, await VersionDeLosDatosAsync());
     }
 }

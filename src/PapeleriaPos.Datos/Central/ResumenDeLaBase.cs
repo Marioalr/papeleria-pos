@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata;
@@ -81,7 +82,7 @@ public static class ResumenDeLaBase
             var conexion = (SqliteConnection)db.Database.GetDbConnection();
             var lectura = (SqliteTransaction)db.Database.CurrentTransaction!.GetDbTransaction();
             var estructura = Estructura(conexion, lectura);
-            var leido = await EnPrioridadBajaAsync(() => Leer(conexion, lectura, conTramos, null, 0, alLeerTabla, ct));
+            var leido = await EnPrioridadBajaAsync(() => Leer(conexion, lectura, conTramos, null, 0, 0, alLeerTabla, ct));
             return new LecturaDelCuadre(instalacion.SucursalId, instalacion.Epoca, hasta, estructura, leido.Tablas, leido.Tramos);
         }, ct);
 
@@ -97,7 +98,7 @@ public static class ResumenDeLaBase
     {
         using var lectura = replica.BeginTransaction(deferred: true);
         var instante = Instante(replica, lectura);
-        var leido = await EnPrioridadBajaAsync(() => Leer(replica, lectura, conTramos, null, 0, alLeerTabla, ct));
+        var leido = await EnPrioridadBajaAsync(() => Leer(replica, lectura, conTramos, null, 0, 0, alLeerTabla, ct));
         return new LecturaDelCuadre(instante.Sucursal, instante.Epoca, instante.Hasta, instante.Estructura, leido.Tablas, leido.Tramos);
     }
 
@@ -106,8 +107,9 @@ public static class ResumenDeLaBase
     /// llaves que el central tiene en ellos, con la huella de cada fila. Todo de la misma lectura, así que el detalle es de la misma
     /// base que el resumen.
     /// <para>
-    /// En el detalle caben <paramref name="llavesMaximas"/> llaves entre todas las tablas, y siempre al menos un tramo. Un tramo va
-    /// entero o no va: si alguno no cupo, su tabla lo dice (<see cref="DetalleDeUnaTabla.Completo"/>).
+    /// En el detalle caben <paramref name="llavesMaximas"/> llaves y <paramref name="bytesMaximos"/> bytes de JSON entre todas las
+    /// tablas, y ese techo es duro: nunca se pasa. Un tramo va entero o no va: si alguno no cupo, su tabla lo dice
+    /// (<see cref="DetalleDeUnaTabla.Completo"/>), y si ni uno cupo va sin tramos.
     /// </para>
     /// </summary>
     /// <param name="replica">La réplica, ya abierta y sin una transacción en curso.</param>
@@ -117,12 +119,12 @@ public static class ResumenDeLaBase
     /// </param>
     public static async Task<(LecturaDelCuadre Lectura, IReadOnlyList<DetalleDeUnaTabla> Detalle)> DeLaReplicaConDetalleAsync(
         SqliteConnection replica, IReadOnlyList<TramosDeUnaTabla> deLaTienda, int llavesMaximas = ContratoDelCuadre.LlavesDelDetalleMaximas,
-        CancellationToken ct = default)
+        int bytesMaximos = ContratoDelCuadre.BytesDelDetalleMaximos, CancellationToken ct = default)
     {
         var suyos = deLaTienda.ToDictionary(t => t.Tabla, t => t.Tramos, StringComparer.Ordinal);
         using var lectura = replica.BeginTransaction(deferred: true);
         var instante = Instante(replica, lectura);
-        var leido = await EnPrioridadBajaAsync(() => Leer(replica, lectura, null, suyos, llavesMaximas, null, ct));
+        var leido = await EnPrioridadBajaAsync(() => Leer(replica, lectura, null, suyos, llavesMaximas, bytesMaximos, null, ct));
         return (new LecturaDelCuadre(instante.Sucursal, instante.Epoca, instante.Hasta, instante.Estructura, leido.Tablas, leido.Tramos),
             leido.Detalle);
     }
@@ -164,8 +166,8 @@ public static class ResumenDeLaBase
         IReadOnlyList<DetalleDeUnaTabla> Detalle);
 
     private static Leido Leer(SqliteConnection conexion, SqliteTransaction lectura, IReadOnlyCollection<string>? conTramos,
-        IReadOnlyDictionary<string, IReadOnlyList<TramoDelCuadre>>? deLaTienda, int llavesMaximas, Action<string>? alLeerTabla,
-        CancellationToken ct)
+        IReadOnlyDictionary<string, IReadOnlyList<TramoDelCuadre>>? deLaTienda, int llavesMaximas, int bytesMaximos,
+        Action<string>? alLeerTabla, CancellationToken ct)
     {
         // Los nombres pedidos solo se buscan entre los del modelo: nunca van a una consulta.
         var pedidas = conTramos is null ? null : new HashSet<string>(conTramos, StringComparer.Ordinal);
@@ -174,7 +176,8 @@ public static class ResumenDeLaBase
         var tramos = new List<TramosDeUnaTabla>();
         var detalle = new List<DetalleDeUnaTabla>();
         var caben = (long)llavesMaximas;
-        var yaVaUno = false;
+        // De los bytes se aparta primero lo de cada tabla que va en el detalle, quepan o no sus tramos: lo que queda es para ellos.
+        var cabenBytes = bytesMaximos - (deLaTienda?.Keys.Sum(tabla => (long)BytesDeUnaTabla + tabla.Length) ?? 0);
         foreach (var tabla in Tablas)
         {
             ct.ThrowIfCancellationRequested();
@@ -185,7 +188,7 @@ public static class ResumenDeLaBase
             if (deLaTabla is not null)
                 tramos.Add(new TramosDeUnaTabla(tabla.Nombre, deLaTabla));
             if (suyos is not null)
-                detalle.Add(Detallar(conexion, lectura, tabla, forma, deLaTabla!, suyos, ref caben, ref yaVaUno, ct));
+                detalle.Add(Detallar(conexion, lectura, tabla, forma, deLaTabla!, suyos, ref caben, ref cabenBytes, ct));
             alLeerTabla?.Invoke(tabla.Nombre);
             // Entre una tabla y otra se suelta el procesador: si algo más quiere correr, va primero.
             Thread.Yield();
@@ -193,30 +196,41 @@ public static class ResumenDeLaBase
         return new Leido(tablas, tramos, detalle);
     }
 
+    /// <summary>Lo que ocupa en el JSON del detalle una tabla sin sus tramos (su nombre va aparte) y un tramo sin sus llaves, de sobra.</summary>
+    private const int BytesDeUnaTabla = 64;
+    private const int BytesDeUnTramo = 32;
+
     /// <summary>
     /// El detalle de una tabla: de los tramos en que la réplica y la tienda no coinciden, las llaves que tiene la réplica con la
     /// huella de cada fila. Cuántas llaves trae cada tramo ya se sabe (se acaban de contar), así que primero se decide cuáles caben
     /// y después se lee la tabla otra vez, quedándose solo con esos.
+    /// <para>
+    /// Lo que cabe es un techo duro, en llaves (<paramref name="caben"/>) y en bytes del JSON (<paramref name="cabenBytes"/>, ya
+    /// sin lo de cada tabla), entre todas las tablas. Un tramo con más llaves de las que caben no se lee. Cuánto pesa cada llave se
+    /// sabe hasta leerla: el tramo que al leerlo pasa de los bytes se quita entero y devuelve su sitio. Así nunca se guarda en
+    /// memoria más de lo que cabe.
+    /// </para>
     /// </summary>
     private static DetalleDeUnaTabla Detallar(SqliteConnection conexion, SqliteTransaction lectura, TablaQueSeResume tabla, FormaFija forma,
-        TramoDelCuadre[] aqui, IReadOnlyList<TramoDelCuadre> enLaTienda, ref long caben, ref bool yaVaUno, CancellationToken ct)
+        TramoDelCuadre[] aqui, IReadOnlyList<TramoDelCuadre> enLaTienda, ref long caben, ref long cabenBytes, CancellationToken ct)
     {
         var llaves = new List<FilaDelDetalle>?[ContratoDelCuadre.Tramos];
+        var pesan = new long[ContratoDelCuadre.Tramos];
         var completo = true;
         var hayQueLeer = false;
         for (var tramo = 0; tramo < ContratoDelCuadre.Tramos; tramo++)
         {
             if (aqui[tramo] == enLaTienda[tramo])
                 continue;
-            // Siempre al menos un tramo, aunque él solo pase del tope: sin ninguno la tienda no podría avanzar.
-            if (aqui[tramo].Filas > caben && yaVaUno)
+            // Un tramo va entero o no va. Si ni uno cabe, la tabla va sin tramos: el techo no se pasa por ninguno.
+            if (aqui[tramo].Filas > caben || cabenBytes < BytesDeUnTramo)
             {
                 completo = false;
                 continue;
             }
             caben -= aqui[tramo].Filas;
-            yaVaUno = true;
-            llaves[tramo] = new List<FilaDelDetalle>((int)Math.Min(aqui[tramo].Filas, int.MaxValue));
+            cabenBytes -= BytesDeUnTramo;
+            llaves[tramo] = new List<FilaDelDetalle>((int)aqui[tramo].Filas);
             hayQueLeer |= aqui[tramo].Filas > 0;
         }
         // Un tramo que la réplica tiene vacío no necesita otra lectura: va sin llaves, y la tienda sube las suyas.
@@ -236,13 +250,28 @@ public static class ResumenDeLaBase
                 forma.Empezar();
                 foreach (var posicion in tabla.PosicionesDeLaLlave)
                     forma.Agregar(valores[posicion]);
-                if (llaves[forma.Tramo()] is not { } delTramo)
+                var tramo = forma.Tramo();
+                if (llaves[tramo] is not { } delTramo)
                     continue;
                 var llave = tabla.PosicionesDeLaLlave.Select(posicion => ValorDeFila.DeSqlite(valores[posicion])).ToList();
                 forma.Empezar();
                 foreach (var valor in valores)
                     forma.Agregar(valor);
-                delTramo.Add(new FilaDelDetalle(llave, forma.Huella()));
+                var fila = new FilaDelDetalle(llave, forma.Huella());
+                // Lo que pesa de verdad en la respuesta, con su coma: una llave de texto largo o con acentos pesa más que sus letras.
+                var pesa = JsonSerializer.SerializeToUtf8Bytes(fila, ContratoDelCuadre.Json).Length + 1;
+                if (pesa > cabenBytes)
+                {
+                    // Este tramo ya no cabe: se quita entero, con lo que llevaba, y su sitio queda para los demás.
+                    cabenBytes += pesan[tramo] + BytesDeUnTramo;
+                    caben += aqui[tramo].Filas;
+                    llaves[tramo] = null;
+                    completo = false;
+                    continue;
+                }
+                cabenBytes -= pesa;
+                pesan[tramo] += pesa;
+                delTramo.Add(fila);
             }
         }
         return new DetalleDeUnaTabla(tabla.Nombre, completo, Enumerable.Range(0, ContratoDelCuadre.Tramos).Where(tramo => llaves[tramo] is not null)

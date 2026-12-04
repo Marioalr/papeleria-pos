@@ -24,6 +24,8 @@ namespace PapeleriaPos.Datos.Central.Migraciones
                     Resultado = table.Column<string>(type: "TEXT", nullable: false),
                     Distintas = table.Column<string>(type: "TEXT", nullable: false),
                     SinComparar = table.Column<string>(type: "TEXT", nullable: false),
+                    Desconocidas = table.Column<int>(type: "INTEGER", nullable: false),
+                    SiguenDistintas = table.Column<string>(type: "TEXT", nullable: false),
                     Estructura = table.Column<string>(type: "TEXT", nullable: true),
                     Programa = table.Column<string>(type: "TEXT", nullable: true)
                 },

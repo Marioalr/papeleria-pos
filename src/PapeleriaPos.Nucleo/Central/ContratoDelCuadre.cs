@@ -34,6 +34,12 @@ public static class ContratoDelCuadre
     /// <summary>Lo más de llaves que trae el detalle de una respuesta. Si no cupieron todas, lo dice (<see cref="DetalleDeUnaTabla.Completo"/>).</summary>
     public const int LlavesDelDetalleMaximas = 20_000;
 
+    /// <summary>
+    /// Lo más que pesa el detalle de una respuesta, en bytes de su JSON: el otro techo, para llaves largas. Lo demás de la respuesta
+    /// (los nombres de las tablas) cabe de sobra en lo que falta para <see cref="BytesDeLaRespuestaMaximos"/>.
+    /// </summary>
+    public const int BytesDelDetalleMaximos = 3 * 1024 * 1024;
+
     /// <summary>Lo más que pesa una petición del cuadre comprimida.</summary>
     public const int BytesComprimidosMaximos = 256 * 1024;
 
@@ -49,7 +55,7 @@ public static class ContratoDelCuadre
     /// </summary>
     public const string Ruta = "/api/central/cuadre";
 
-    /// <summary>Las peticiones de cuadre que el central acepta de cada llave en una hora; con más, 429.</summary>
+    /// <summary>Las peticiones de cuadre que el central acepta de cada sucursal en una hora; con más, 429.</summary>
     public const int PorHora = 60;
 
     /// <summary>
@@ -530,8 +536,9 @@ public sealed record DiaDistinto(DateOnly Fecha, IReadOnlyList<string> Partidas)
 
 /// <summary>El detalle de una tabla: los tramos que no coinciden, con las filas que el central tiene en ellos.</summary>
 /// <param name="Completo">
-/// Si están todos los tramos distintos de la tabla. Si no cupieron (<see cref="ContratoDelCuadre.LlavesDelDetalleMaximas"/>), la
-/// tienda marca la tabla entera.
+/// Si están todos los tramos distintos de la tabla. Si no cupieron (<see cref="ContratoDelCuadre.LlavesDelDetalleMaximas"/> y
+/// <see cref="ContratoDelCuadre.BytesDelDetalleMaximos"/>, entre todas las tablas de la respuesta), van los que sí, cada uno
+/// entero; si ni uno cupo, la tabla va sin tramos.
 /// </param>
 public sealed record DetalleDeUnaTabla(string Tabla, bool Completo, IReadOnlyList<DetalleDeUnTramo> Tramos);
 

@@ -16,21 +16,20 @@ namespace PapeleriaPos.Servicio.Central;
 /// máquina. Cada una con su tope por minuto y su límite de tamaño.
 /// <para>
 /// Y el cuadre (docs/propuestas/central-cuadre.md, «El contrato»): el resumen de la base de una tienda, con la misma llave, su tope
-/// por hora y su propio límite de tamaño.
+/// por hora y por sucursal (<see cref="TopeDeCuadres"/>) y su propio límite de tamaño.
 /// </para>
 /// </summary>
 public static class ApiCentral
 {
     private const string PoliticaDeLotes = "central-lotes";
     private const string PoliticaDelEnlace = "central-enlace";
-    private const string PoliticaDelCuadre = "central-cuadre";
 
     /// <summary>Las peticiones sin una llave que sirva que se aceptan por minuto de una misma dirección; con más, 429.</summary>
     public const int FallidosPorMinuto = 20;
 
     /// <summary>
     /// Los topes por minuto (configurables para las pruebas: «Central:LotesPorMinuto», «Central:EnlacesPorMinuto» y
-    /// «Central:FallidosPorMinuto») y el del cuadre, que va por hora («Central:CuadresPorHora»).
+    /// «Central:FallidosPorMinuto») y el del cuadre, que va por hora y por sucursal («Central:CuadresPorHora»).
     /// </summary>
     public static void AgregarLimites(IServiceCollection servicios, IConfiguration configuracion)
     {
@@ -41,21 +40,13 @@ public static class ApiCentral
         // Las llaves que no sirven, por dirección: el tope por llave no alcanza a quien prueba una distinta cada vez.
         servicios.AddSingleton(new LlavesQueNoSirven(PartitionedRateLimiter.Create<string, string>(
             direccion => RateLimitPartition.GetFixedWindowLimiter(direccion, _ => Ventana(fallidos)))));
+        // El cuadre, por sucursal: se cuenta con la sucursal de la llave, ya revisada. Unos cuantos al día bastan, así que va por hora.
+        servicios.AddSingleton(p => new TopeDeCuadres(cuadres, p.GetRequiredService<TimeProvider>()));
         servicios.AddRateLimiter(o =>
         {
             o.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
             o.OnRejected = async (contexto, ct) =>
             {
-                // El cuadre va por hora: se dice cuánto falta para que vuelva a haber sitio. Lo demás va por minuto.
-                if (contexto.HttpContext.GetEndpoint()?.Metadata.GetMetadata<EnableRateLimitingAttribute>()?.PolicyName == PoliticaDelCuadre)
-                {
-                    var falta = contexto.Lease.TryGetMetadata(MetadataName.RetryAfter, out var cuanto) ? cuanto : TimeSpan.FromHours(1);
-                    contexto.HttpContext.Response.Headers.RetryAfter =
-                        Math.Max(60, (int)Math.Ceiling(falta.TotalSeconds)).ToString(CultureInfo.InvariantCulture);
-                    await contexto.HttpContext.Response.WriteAsJsonAsync(
-                        new ErrorDelCentral("Demasiados cuadres de esta sucursal en una hora: se vuelve a intentar después."), ContratoDeSubida.Json, ct);
-                    return;
-                }
                 contexto.HttpContext.Response.Headers.RetryAfter = "60";
                 await contexto.HttpContext.Response.WriteAsJsonAsync(
                     new ErrorDelCentral("Demasiadas peticiones en un minuto: se vuelve a intentar después."), ContratoDeSubida.Json, ct);
@@ -64,10 +55,6 @@ public static class ApiCentral
             o.AddPolicy(PoliticaDeLotes, contexto => RateLimitPartition.GetFixedWindowLimiter(
                 Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(contexto.Request.Headers.Authorization.ToString()))),
                 _ => Ventana(lotes)));
-            // El cuadre, también por llave y aparte de los lotes: unos cuantos al día bastan, así que su tope va por hora.
-            o.AddPolicy(PoliticaDelCuadre, contexto => RateLimitPartition.GetFixedWindowLimiter(
-                Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(contexto.Request.Headers.Authorization.ToString()))),
-                _ => new FixedWindowRateLimiterOptions { PermitLimit = cuadres, Window = TimeSpan.FromHours(1), QueueLimit = 0 }));
             // Por dirección: el enlace todavía no tiene llave.
             o.AddPolicy(PoliticaDelEnlace, contexto => RateLimitPartition.GetFixedWindowLimiter(
                 contexto.Connection.RemoteIpAddress?.ToString() ?? "", _ => Ventana(enlaces)));
@@ -149,11 +136,18 @@ public static class ApiCentral
         }).RequireRateLimiting(PoliticaDeLotes);
 
         app.MapPost(ContratoDelCuadre.Ruta, async (HttpContext contexto, EnlaceDeSucursales enlace, CuadreDelCentral cuadre,
-            LlavesQueNoSirven fallidas) =>
+            LlavesQueNoSirven fallidas, TopeDeCuadres tope) =>
         {
+            // Quien no trae una llave que sirva tiene su tope por dirección. Con llave, el tope es de la sucursal: se cuenta aquí,
+            // antes de leer nada más.
             var (sucursal, sinLlave) = await ConLlaveAsync(contexto, enlace, fallidas);
             if (sinLlave is not null)
                 return sinLlave;
+            if (tope.Contar(sucursal) is { } falta)
+            {
+                contexto.Response.Headers.RetryAfter = Math.Max(60, (int)Math.Ceiling(falta.TotalSeconds)).ToString(CultureInfo.InvariantCulture);
+                return Error(StatusCodes.Status429TooManyRequests, "Demasiados cuadres de esta sucursal en una hora: se vuelve a intentar después.");
+            }
             // De cada sucursal, un cuadre a la vez desde antes de leer el cuerpo: otro a la par no ocupa memoria ni hace cola. El pase
             // es del cuadre, no el de los lotes: un lote no recibe «ya hay un lote a medias» por culpa de un cuadre.
             using var pase = cuadre.TomarElPase(sucursal);
@@ -166,7 +160,7 @@ public static class ApiCentral
             if (cuerpo is null)
                 return Error(StatusCodes.Status413PayloadTooLarge, $"El resumen comprimido pasa de {ContratoDelCuadre.BytesComprimidosMaximos / 1024} KB.");
             return DelCuadre(contexto, await cuadre.RecibirAsync(pase, cuerpo, contexto.RequestAborted));
-        }).RequireRateLimiting(PoliticaDelCuadre);
+        });
     }
 
     /// <summary>Lo que decidió el cuadre, como respuesta: su código, cuándo reintentar y el cuerpo con los nombres de su contrato.</summary>
@@ -244,4 +238,34 @@ public sealed class LlavesQueNoSirven(PartitionedRateLimiter<string> limitador)
 
     /// <summary>Un lote a la vez por sucursal, desde antes de leer su cuerpo.</summary>
     public System.Collections.Concurrent.ConcurrentDictionary<Guid, SemaphoreSlim> EnCurso { get; } = new();
+}
+
+/// <summary>
+/// El tope de cuadres de cada sucursal en una hora (<see cref="ContratoDelCuadre.PorHora"/>). Se cuenta con la sucursal de la llave,
+/// después de revisarla: cada sucursal tiene una sola cuenta. La hora empieza con el primero que se cuenta y al terminar empieza
+/// otra.
+/// </summary>
+public sealed class TopeDeCuadres(int porHora, TimeProvider reloj)
+{
+    private static readonly TimeSpan Ventana = TimeSpan.FromHours(1);
+    private readonly Dictionary<Guid, (DateTimeOffset Desde, int Van)> _cuentas = [];
+
+    /// <summary>
+    /// Cuenta un cuadre de la sucursal. Nulo si cabe; si ya no cabe, cuánto falta para que vuelva a haber sitio (y ese no se
+    /// cuenta).
+    /// </summary>
+    public TimeSpan? Contar(Guid sucursal)
+    {
+        var ahora = reloj.GetUtcNow();
+        lock (_cuentas)
+        {
+            // Un reloj que se atrasó empieza otra hora: nadie se queda esperando de más.
+            if (!_cuentas.TryGetValue(sucursal, out var cuenta) || ahora < cuenta.Desde || ahora - cuenta.Desde >= Ventana)
+                cuenta = (ahora, 0);
+            if (cuenta.Van >= porHora)
+                return cuenta.Desde + Ventana - ahora;
+            _cuentas[sucursal] = (cuenta.Desde, cuenta.Van + 1);
+            return null;
+        }
+    }
 }

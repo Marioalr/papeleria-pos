@@ -21,9 +21,12 @@ namespace PapeleriaPos.Datos.Central;
 /// <item>Solo compara con la misma estructura (la última migración). Si no, «sin comparar» o «espera», que tampoco lo son.</item>
 /// <item>De las tablas que llegan con sus tramos, contesta el detalle: las llaves de los tramos que no coinciden.</item>
 /// <item>Guarda cada cuadre en <c>central.db</c> (<see cref="CuadreDeSucursal"/>): nombres de tablas, nunca cuentas ni importes.</item>
-/// <item>Una tabla que lleva <see cref="ContratoDelCuadre.RondasSinMejorar"/> rondas sin mejorar deja un aviso para el dueño, que se
-/// quita solo cuando un cuadre coincide. Las rondas las cuenta el central con lo que guardó (<see cref="SinCorregirse"/>): no le
-/// cree a la tienda cuántas lleva.</item>
+/// <item>Una tabla que lleva <see cref="ContratoDelCuadre.RondasSinMejorar"/> rondas sin mejorar deja un aviso para el dueño; y
+/// también, aunque no junte sus rondas, lo que sale distinto cuando los cuadres llevan más de <see cref="DistintaMaximo"/> así sin
+/// que ninguno cuadre en medio. Las rondas y el tiempo los cuenta el central con lo que guardó (<see cref="SinCorregirse"/>,
+/// <see cref="SiguenDistintas"/>): no le cree a la tienda cuántas lleva.</item>
+/// <item>Una tabla que no se comparó no dice nada: ni cuenta, ni corta la cuenta, ni quita el aviso. El aviso se quita solo
+/// cuando las tablas que estaban en diferencia se compararon y coinciden.</item>
 /// </list>
 /// El cuadre nunca escribe en la réplica.
 /// </summary>
@@ -39,10 +42,29 @@ public sealed class CuadreDelCentral(string carpeta, ReplicasDelCentral replicas
     /// </summary>
     public static readonly TimeSpan SinCuadreMaximo = TimeSpan.FromHours(36);
 
-    /// <summary>Los cuadres comparados de una época que se miran para contar rondas: de sobra para las que hacen falta.</summary>
-    private const int ComparadosQueSeMiran = 200;
+    /// <summary>
+    /// Lo más que los cuadres de una sucursal, o una tabla, pueden seguir saliendo distintos sin ser una diferencia, junten o no
+    /// sus rondas: el respaldo por tiempo de <see cref="ContratoDelCuadre.RondasSinMejorar"/>.
+    /// </summary>
+    public static readonly TimeSpan DistintaMaximo = TimeSpan.FromHours(36);
 
-    private static readonly TimeSpan ReintentarConLaReplicaDanada = TimeSpan.FromMinutes(5);
+    /// <summary>
+    /// Lo más que pueden durar las versiones distintas en la tienda y el central, o una tabla del modelo sin compararse: con más,
+    /// <see cref="EstadoDelCuadre.Falla"/>.
+    /// </summary>
+    public static readonly TimeSpan SinCompararMaximo = TimeSpan.FromDays(7);
+
+    /// <summary>
+    /// Los cuadres comparados de una época que se miran para contar rondas: de sobra para las que hacen falta. Si no alcanzan (muchos
+    /// resúmenes entre una ronda y otra), queda el respaldo por tiempo (<see cref="DistintaMaximo"/>).
+    /// </summary>
+    public const int ComparadosQueSeMiran = 200;
+
+    /// <summary>SQLite dice que la base está ocupada o bloqueada: pasa solo, no es una réplica que no se deje leer.</summary>
+    private const int SqliteOcupada = 5;
+    private const int SqliteBloqueada = 6;
+
+    private static readonly TimeSpan ReintentarDespues = TimeSpan.FromMinutes(5);
     private static readonly TimeSpan ReintentarConOtroEnCurso = TimeSpan.FromSeconds(5);
 
     /// <summary>Las estructuras que este central conoce: las migraciones de su programa.</summary>
@@ -58,6 +80,11 @@ public sealed class CuadreDelCentral(string carpeta, ReplicasDelCentral replicas
     /// <summary>Los dos resultados de un cuadre que sí se comparó, como se guardan.</summary>
     private static readonly string Cuadra = Nombre(ResultadoDelCuadre.Cuadra);
     private static readonly string Distinto = Nombre(ResultadoDelCuadre.Distinto);
+
+    /// <summary>Los que no dicen nada de las tablas: el instante no era el mismo, o las versiones no eran las mismas.</summary>
+    private static readonly string OtroInstante = Nombre(ResultadoDelCuadre.OtroInstante);
+    private static readonly string SinCompararse = Nombre(ResultadoDelCuadre.SinComparar);
+    private static readonly string Espera = Nombre(ResultadoDelCuadre.Espera);
 
     private readonly OpcionesDelCuadre _opciones = opciones ?? new OpcionesDelCuadre();
     private readonly ConcurrentDictionary<Guid, SemaphoreSlim> _enCurso = new();
@@ -126,19 +153,41 @@ public sealed class CuadreDelCentral(string carpeta, ReplicasDelCentral replicas
         }
         catch (ReplicaDanada ex)
         {
-            await using var central = new CentralDbContext(CentralDbContext.Opciones(carpeta));
-            var sucursal = await central.Sucursales.SingleAsync(s => s.Id == ex.Sucursal, CancellationToken.None);
-            _avisos.Avisar(central, ex.Sucursal, MotivosDeAviso.ReplicaDanada,
-                $"La réplica de la sucursal «{sucursal.Nombre}» está dañada: no recibe lotes ni se puede cuadrar hasta que alguien la revise: {ex.Message}");
-            await central.SaveChangesAsync(CancellationToken.None);
-            return SinLaReplica();
+            // No se pudo poner al día, así que tampoco recibe lotes: es el aviso que pone quien los recibe, y él lo quita.
+            await AvisarAsync(sucursalDeLaLlave, MotivosDeAviso.ReplicaDanada, nombre =>
+                $"La réplica de la sucursal «{nombre}» está dañada: no recibe lotes ni se puede cuadrar hasta que alguien la revise: {ex.Message}");
+            return AhoraNo();
         }
-        catch (SqliteException ex)
+        catch (ReplicaSinLeer ex)
         {
-            // Una base que no se pudo leer o escribir (la réplica o central.db). No se contesta nada a medias: para la tienda es
-            // «no hubo cuadre», y lo vuelve a mandar.
-            registro.LogError("El cuadre de {Sucursal} no se pudo hacer: {Detalle}", sucursalDeLaLlave, ex.Message);
-            return SinLaReplica();
+            // Esto solo lo ve el cuadre (los lotes pueden seguir entrando): su aviso es aparte, y lo quita el cuadre que la lea entera.
+            await AvisarAsync(sucursalDeLaLlave, MotivosDeAviso.ReplicaSinCuadrar, nombre =>
+                $"La réplica de la sucursal «{nombre}» no se puede cuadrar: {ex.Message} Mientras siga así no se sabe si es igual a la "
+                + "tienda: alguien tiene que revisarla.");
+            return AhoraNo();
+        }
+        catch (Exception ex) when (ex is SqliteException or DbUpdateException)
+        {
+            // central.db no se pudo leer o escribir, o la réplica estaba ocupada. No se contesta nada a medias ni queda nada a medio
+            // guardar: para la tienda es «no hubo cuadre», y lo vuelve a mandar.
+            registro.LogError("El cuadre de {Sucursal} no se pudo hacer: {Detalle}", sucursalDeLaLlave, (ex.InnerException ?? ex).Message);
+            return AhoraNo();
+        }
+    }
+
+    /// <summary>Deja un aviso de algo que impidió el cuadre. Si central.db tampoco se deja escribir, queda en el registro.</summary>
+    private async Task AvisarAsync(Guid sucursalId, string motivo, Func<string, string> texto)
+    {
+        try
+        {
+            await using var central = new CentralDbContext(CentralDbContext.Opciones(carpeta));
+            var sucursal = await central.Sucursales.SingleAsync(s => s.Id == sucursalId, CancellationToken.None);
+            _avisos.Avisar(central, sucursalId, motivo, texto(sucursal.Nombre));
+            await central.SaveChangesAsync(CancellationToken.None);
+        }
+        catch (Exception ex) when (ex is SqliteException or DbUpdateException or InvalidOperationException)
+        {
+            registro.LogError("No se pudo dejar el aviso «{Motivo}» de {Sucursal}: {Detalle}", motivo, sucursalId, (ex.InnerException ?? ex).Message);
         }
     }
 
@@ -146,129 +195,235 @@ public sealed class CuadreDelCentral(string carpeta, ReplicasDelCentral replicas
     {
         await using var central = new CentralDbContext(CentralDbContext.Opciones(carpeta));
         var sucursal = await central.Sucursales.SingleAsync(s => s.Id == cabecera.Sucursal, ct);
-        var ahora = reloj.GetUtcNow().UtcDateTime;
         var guardado = new CuadreDeSucursal
         {
-            SucursalId = sucursal.Id, Epoca = cabecera.Epoca, Hasta = cabecera.Hasta, FechaUtc = ahora, Resultado = "",
+            SucursalId = sucursal.Id, Epoca = cabecera.Epoca, Hasta = cabecera.Hasta, FechaUtc = reloj.GetUtcNow().UtcDateTime, Resultado = "",
             Estructura = resumen?.Estructura, Programa = resumen?.Programa,
         };
-
-        // Una sucursal que todavía no sube nada no tiene réplica: no hay con qué comparar.
-        if (!File.Exists(replicas.RutaDe(sucursal.Id)))
-            return await ContestarAsync(central, sucursal, guardado, ResultadoDelCuadre.OtroInstante, Guid.Empty, 0, ct: ct);
-        await using var replica = await replicas.AbrirAsync(sucursal.Id, ct);
-        InstanteDeLaReplica instante;
-        try
-        {
-            instante = ResumenDeLaBase.InstanteDeLaReplica(replica);
-        }
-        catch (InvalidOperationException ex)
-        {
-            // No dice de quién es ni en qué cambio va: no hay con qué comparar, y tampoco es una réplica que reciba lotes.
-            throw new ReplicaDanada(sucursal.Id, ex.Message);
-        }
-        if (instante.Sucursal != sucursal.Id)
-            throw new ReplicaDanada(sucursal.Id, "el archivo es la réplica de otra sucursal.");
-
-        if (resumen is null)
-        {
-            registro.LogWarning("La sucursal {Sucursal} manda el cuadre {Suyo}, más nuevo que el del central ({Mio}): espera a que se actualice.",
-                sucursal.Id, cabecera.Cuadre, ContratoDelCuadre.Cuadre);
-            return await ContestarAsync(central, sucursal, guardado, ResultadoDelCuadre.Espera, instante.Epoca, instante.Hasta, ct: ct);
-        }
-        // El mismo instante: la réplica en la época y el cambio en que la tienda tomó su resumen. Si no, no se calcula nada.
-        if (instante.Epoca != resumen.Epoca || instante.Hasta != resumen.Hasta)
-            return await ContestarAsync(central, sucursal, guardado, ResultadoDelCuadre.OtroInstante, instante.Epoca, instante.Hasta, ct: ct);
-        // La misma estructura: el central migra sus réplicas antes de que la tienda se actualice, y una migración puede dejar filas
-        // distintas hasta que la tienda también migre. Una que el central no conoce es más nueva: espera, como la cuarentena.
-        if (!string.Equals(instante.Estructura, resumen.Estructura, StringComparison.Ordinal))
-            return await ContestarAsync(central, sucursal, guardado,
-                Estructuras.Value.Contains(resumen.Estructura) ? ResultadoDelCuadre.SinComparar : ResultadoDelCuadre.Espera,
-                instante.Epoca, instante.Hasta, ct: ct);
-
-        // Qué se compara: las tablas que los dos lados resumen con las mismas columnas. Los nombres que llegaron solo se buscan en
-        // el modelo; las consultas se arman con los del modelo.
-        var sinComparar = new SortedSet<string>(StringComparer.Ordinal);
-        var comparables = new Dictionary<string, TablaDelResumen>(StringComparer.Ordinal);
-        foreach (var deLaTienda in resumen.Tablas)
-            if (DelModelo.Value.TryGetValue(deLaTienda.Tabla, out var mia) && mia.Columnas.SequenceEqual(deLaTienda.Columnas, StringComparer.Ordinal))
-                comparables.Add(deLaTienda.Tabla, deLaTienda);
-            else
-                sinComparar.Add(deLaTienda.Tabla);
-        foreach (var mia in DelModelo.Value.Keys)
-            if (!comparables.ContainsKey(mia))
-                sinComparar.Add(mia);
-        var tramosDeLaTienda = (resumen.Tramos ?? []).Where(t => comparables.ContainsKey(t.Tabla)).ToList();
-
-        var (lectura, detalle) = await ResumenDeLaBase.DeLaReplicaConDetalleAsync(replica, tramosDeLaTienda, _opciones.LlavesDelDetalle, ct);
-        // Con el candado, la réplica no cambió entre mirar su instante y leerla; si cambió, lo leído es de otro instante.
-        if (lectura.Epoca != resumen.Epoca || lectura.Hasta != resumen.Hasta)
-            return await ContestarAsync(central, sucursal, guardado, ResultadoDelCuadre.OtroInstante, lectura.Epoca, lectura.Hasta, ct: ct);
-
-        var tramosDelCentral = lectura.Tramos.ToDictionary(t => t.Tabla, t => t.Tramos, StringComparer.Ordinal);
-        var iguales = new List<string>();
-        var distintas = new List<TablaDistinta>();
-        foreach (var mia in lectura.Tablas)
-        {
-            if (!comparables.TryGetValue(mia.Tabla, out var suya))
-                continue;
-            if ((mia.Filas, mia.Suma) == (suya.Filas, suya.Suma))
-                iguales.Add(mia.Tabla);
-            else
-                // En cuántos tramos no coincide, si llegaron: con eso se ve si una ronda mejoró.
-                distintas.Add(new TablaDistinta(mia.Tabla, tramosDeLaTienda.FirstOrDefault(t => t.Tabla == mia.Tabla) is { } suyos
-                    ? Enumerable.Range(0, ContratoDelCuadre.Tramos).Count(i => tramosDelCentral[mia.Tabla][i] != suyos.Tramos[i])
-                    : null));
-        }
-        var resultado = distintas.Count > 0 ? ResultadoDelCuadre.Distinto
-            : comparables.Count == 0 ? ResultadoDelCuadre.SinComparar
-            : ResultadoDelCuadre.Cuadra;
-        return await ContestarAsync(central, sucursal, guardado, resultado, lectura.Epoca, lectura.Hasta, iguales, distintas, sinComparar, detalle, ct);
+        return await ContestarAsync(central, sucursal, guardado, await CompararAsync(sucursal.Id, cabecera, resumen, ct), ct);
     }
 
-    /// <summary>Guarda el cuadre con lo que se decidió, pone o quita el aviso de la diferencia, y arma la respuesta.</summary>
-    private async Task<RecepcionDelCuadre> ContestarAsync(CentralDbContext central, SucursalEnlazada sucursal, CuadreDeSucursal guardado,
-        ResultadoDelCuadre resultado, Guid epocaDeLaReplica, long hastaDeLaReplica, IReadOnlyList<string>? iguales = null,
-        IReadOnlyList<TablaDistinta>? distintas = null, IReadOnlyCollection<string>? sinComparar = null,
-        IReadOnlyList<DetalleDeUnaTabla>? detalle = null, CancellationToken ct = default)
+    /// <summary>
+    /// Lee la réplica y la compara con el resumen. Todo lo que toca a la réplica va aquí: si no se deja leer es ella la que falla
+    /// (<see cref="ReplicaSinLeer"/>), no central.db.
+    /// </summary>
+    private async Task<Veredicto> CompararAsync(Guid sucursal, CabeceraDelCuadre cabecera, ResumenDelCuadre? resumen, CancellationToken ct)
     {
-        iguales ??= [];
-        distintas ??= [];
-        sinComparar ??= [];
-        var ahora = guardado.FechaUtc;
-        guardado.Resultado = Nombre(resultado);
-        guardado.Distintas = JsonSerializer.Serialize(distintas, ContratoDelCuadre.Json);
-        guardado.SinComparar = JsonSerializer.Serialize(sinComparar, ContratoDelCuadre.Json);
-        central.Cuadres.Add(guardado);
+        // Una sucursal que todavía no sube nada no tiene réplica: no hay con qué comparar.
+        if (!File.Exists(replicas.RutaDe(sucursal)))
+            return new Veredicto(ResultadoDelCuadre.OtroInstante, Guid.Empty, 0);
+        try
+        {
+            await using var replica = await replicas.AbrirAsync(sucursal, ct);
+            InstanteDeLaReplica instante;
+            try
+            {
+                instante = ResumenDeLaBase.InstanteDeLaReplica(replica);
+            }
+            catch (InvalidOperationException)
+            {
+                throw new ReplicaSinLeer("no dice de qué sucursal ni de qué época es.");
+            }
+            if (instante.Sucursal != sucursal)
+                throw new ReplicaSinLeer("el archivo es la réplica de otra sucursal.");
 
-        if (resultado == ResultadoDelCuadre.Cuadra)
-            await _avisos.ResolverAsync(central, sucursal.Id, MotivosDeAviso.CuadreDiferencia, ct);
-        else if (resultado == ResultadoDelCuadre.Distinto)
+            if (resumen is null)
+            {
+                registro.LogWarning("La sucursal {Sucursal} manda el cuadre {Suyo}, más nuevo que el del central ({Mio}): espera a que se actualice.",
+                    sucursal, cabecera.Cuadre, ContratoDelCuadre.Cuadre);
+                return new Veredicto(ResultadoDelCuadre.Espera, instante.Epoca, instante.Hasta);
+            }
+            // El mismo instante: la réplica en la época y el cambio en que la tienda tomó su resumen. Si no, no se calcula nada.
+            if (instante.Epoca != resumen.Epoca || instante.Hasta != resumen.Hasta)
+                return new Veredicto(ResultadoDelCuadre.OtroInstante, instante.Epoca, instante.Hasta);
+            // La misma estructura: el central migra sus réplicas antes de que la tienda se actualice, y una migración puede dejar filas
+            // distintas hasta que la tienda también migre. Una que el central no conoce es más nueva: espera, como la cuarentena.
+            if (!string.Equals(instante.Estructura, resumen.Estructura, StringComparison.Ordinal))
+                return new Veredicto(
+                    Estructuras.Value.Contains(resumen.Estructura) ? ResultadoDelCuadre.SinComparar : ResultadoDelCuadre.Espera,
+                    instante.Epoca, instante.Hasta);
+
+            // Qué se compara: las tablas que los dos lados resumen con las mismas columnas. Los nombres que llegaron solo se buscan en
+            // el modelo; las consultas se arman con los del modelo. Los que el central no conoce vuelven a la tienda en la respuesta,
+            // pero no se guardan: de ellos, solo cuántos.
+            var sinComparar = new SortedSet<string>(StringComparer.Ordinal);
+            var desconocidas = new SortedSet<string>(StringComparer.Ordinal);
+            var comparables = new Dictionary<string, TablaDelResumen>(StringComparer.Ordinal);
+            foreach (var deLaTienda in resumen.Tablas)
+                if (!DelModelo.Value.TryGetValue(deLaTienda.Tabla, out var mia))
+                    desconocidas.Add(deLaTienda.Tabla);
+                else if (mia.Columnas.SequenceEqual(deLaTienda.Columnas, StringComparer.Ordinal))
+                    comparables.Add(deLaTienda.Tabla, deLaTienda);
+            foreach (var mia in DelModelo.Value.Keys)
+                if (!comparables.ContainsKey(mia))
+                    sinComparar.Add(mia);
+            var tramosDeLaTienda = (resumen.Tramos ?? []).Where(t => comparables.ContainsKey(t.Tabla)).ToList();
+
+            var (lectura, detalle) = await ResumenDeLaBase.DeLaReplicaConDetalleAsync(replica, tramosDeLaTienda, _opciones.LlavesDelDetalle,
+                _opciones.BytesDelDetalle, ct);
+            // Con el candado, la réplica no cambió entre mirar su instante y leerla; si cambió, lo leído es de otro instante.
+            if (lectura.Epoca != resumen.Epoca || lectura.Hasta != resumen.Hasta)
+                return new Veredicto(ResultadoDelCuadre.OtroInstante, lectura.Epoca, lectura.Hasta);
+
+            var tramosDelCentral = lectura.Tramos.ToDictionary(t => t.Tabla, t => t.Tramos, StringComparer.Ordinal);
+            var iguales = new List<string>();
+            var distintas = new List<TablaDistinta>();
+            foreach (var mia in lectura.Tablas)
+            {
+                if (!comparables.TryGetValue(mia.Tabla, out var suya))
+                    continue;
+                if ((mia.Filas, mia.Suma) == (suya.Filas, suya.Suma))
+                    iguales.Add(mia.Tabla);
+                else
+                    // En cuántos tramos no coincide, si llegaron: con eso se ve si una ronda mejoró.
+                    distintas.Add(new TablaDistinta(mia.Tabla, tramosDeLaTienda.FirstOrDefault(t => t.Tabla == mia.Tabla) is { } suyos
+                        ? Enumerable.Range(0, ContratoDelCuadre.Tramos).Count(i => tramosDelCentral[mia.Tabla][i] != suyos.Tramos[i])
+                        : null));
+            }
+            var resultado = distintas.Count > 0 ? ResultadoDelCuadre.Distinto
+                : comparables.Count == 0 ? ResultadoDelCuadre.SinComparar
+                : ResultadoDelCuadre.Cuadra;
+            return new Veredicto(resultado, lectura.Epoca, lectura.Hasta)
+            {
+                Iguales = iguales, Distintas = distintas, SinComparar = [.. sinComparar], Desconocidas = [.. desconocidas], Detalle = detalle,
+            };
+        }
+        catch (SqliteException ex) when (ex.SqliteErrorCode is not (SqliteOcupada or SqliteBloqueada))
+        {
+            registro.LogError("La réplica de {Sucursal} no se pudo leer para cuadrarla: {Detalle}", sucursal, ex.Message);
+            throw new ReplicaSinLeer($"la base no se deja leer (SQLite {ex.SqliteErrorCode}).");
+        }
+    }
+
+    /// <summary>
+    /// Guarda el cuadre con lo que se decidió, pone o quita el aviso de la diferencia, y arma la respuesta. Todo lo que escribe va en
+    /// una sola transacción: o queda todo o no queda nada.
+    /// </summary>
+    private async Task<RecepcionDelCuadre> ContestarAsync(CentralDbContext central, SucursalEnlazada sucursal, CuadreDeSucursal guardado,
+        Veredicto veredicto, CancellationToken ct)
+    {
+        var ahora = guardado.FechaUtc;
+        guardado.Resultado = Nombre(veredicto.Resultado);
+        guardado.Distintas = JsonSerializer.Serialize(veredicto.Distintas, ContratoDelCuadre.Json);
+        // Solo nombres del modelo del central. De lo que mandó la tienda y el central no conoce, cuántos.
+        guardado.SinComparar = JsonSerializer.Serialize(veredicto.SinComparar, ContratoDelCuadre.Json);
+        guardado.Desconocidas = veredicto.Desconocidas.Count;
+
+        // Lo que seguía distinto viene del cuadre anterior de la sucursal, el que sea: uno que no se comparó lo pasa tal cual.
+        var siguen = TablasQueSiguen(await central.Cuadres.AsNoTracking().Where(c => c.SucursalId == sucursal.Id)
+            .OrderByDescending(c => c.Id).Select(c => c.SiguenDistintas).FirstOrDefaultAsync(ct));
+        if (veredicto.Resultado is ResultadoDelCuadre.Cuadra or ResultadoDelCuadre.Distinto)
         {
             var anteriores = await central.Cuadres.AsNoTracking()
                 .Where(c => c.SucursalId == sucursal.Id && c.Epoca == guardado.Epoca
                     && (c.Resultado == Cuadra || c.Resultado == Distinto))
-                .OrderByDescending(c => c.Id).Take(ComparadosQueSeMiran).ToListAsync(ct);
-            if (SinCorregirse([guardado, .. anteriores]) is { Count: > 0 } sinCorregirse)
+                .OrderByDescending(c => c.Id).Take(_opciones.ComparadosQueSeMiran).ToListAsync(ct);
+            siguen = SiguenDistintas(siguen, guardado, anteriores,
+                veredicto.Resultado is ResultadoDelCuadre.Distinto ? await DistintoDesdeAsync(central, guardado, ct) : ahora);
+            // Solo un cuadre que sí se comparó pone o quita el aviso, y lo quita solo si ya no queda ninguna tabla en diferencia:
+            // las que no se compararon esta vez siguen ahí.
+            if (siguen.Where(s => s.EnDiferencia).Select(s => s.Tabla).ToList() is { Count: > 0 } enDiferencia)
                 _avisos.Avisar(central, sucursal.Id, MotivosDeAviso.CuadreDiferencia,
-                    $"La réplica de la sucursal «{sucursal.Nombre}» no coincide con la tienda y no se corrigió sola en: {string.Join(", ", sinCorregirse)}. "
+                    $"La réplica de la sucursal «{sucursal.Nombre}» no coincide con la tienda y no se corrigió sola en: {string.Join(", ", enDiferencia)}. "
                     + "No se perdió nada: la base de la tienda está completa y su subida sigue. El remedio es desenlazar la tienda y volver a "
                     + $"enlazarla con un código nuevo ({EnlaceDeSucursales.Verbo} {EnlaceDeSucursales.OpcionReenlazar}): sube todo otra vez.");
+            else
+                await _avisos.ResolverAsync(central, sucursal.Id, MotivosDeAviso.CuadreDiferencia, ct);
+            // La réplica se leyó entera: si había un aviso de que no se podía cuadrar, ya no pasa.
+            await _avisos.ResolverAsync(central, sucursal.Id, MotivosDeAviso.ReplicaSinCuadrar, ct);
         }
-        // Una fila que el central quitó por un choque ya no dice nada de una tabla que coincide.
-        if (iguales.Count > 0 && await central.FilasQuitadas.AnyAsync(f => f.SucursalId == sucursal.Id, ct))
-            central.FilasQuitadas.RemoveRange(await central.FilasQuitadas
-                .Where(f => f.SucursalId == sucursal.Id && iguales.Contains(f.Tabla)).ToListAsync(ct));
-        var vencido = ahora.AddDays(-DiasQueSeGuardan);
-        central.Cuadres.RemoveRange(await central.Cuadres.Where(c => c.FechaUtc < vencido).ToListAsync(ct));
-        await central.SaveChangesAsync(ct);
+        guardado.SiguenDistintas = JsonSerializer.Serialize(siguen, ContratoDelCuadre.Json);
+        central.Cuadres.Add(guardado);
+
+        await using (var transaccion = await central.Database.BeginTransactionAsync(ct))
+        {
+            await central.SaveChangesAsync(ct);
+            // Una fila que el central quitó por un choque ya no dice nada de una tabla que coincide. Solo las de esta época: las de
+            // otra son de otra réplica.
+            if (veredicto.Iguales.Count > 0)
+                await central.FilasQuitadas
+                    .Where(f => f.SucursalId == sucursal.Id && f.Epoca == guardado.Epoca && veredicto.Iguales.Contains(f.Tabla))
+                    .ExecuteDeleteAsync(ct);
+            // Lo vencido, de cualquier sucursal, con una sola orden: dos cuadres a la par no se estorban. De cada sucursal queda
+            // siempre su último cuadre, que es el que dice qué tablas siguen distintas.
+            var vencido = ahora.AddDays(-DiasQueSeGuardan);
+            await central.Cuadres
+                .Where(c => c.FechaUtc < vencido && central.Cuadres.Any(n => n.SucursalId == c.SucursalId && n.Id > c.Id))
+                .ExecuteDeleteAsync(ct);
+            await transaccion.CommitAsync(ct);
+        }
 
         // Nombres de tablas y nada más: ni cuántas filas ni qué traen.
         registro.LogInformation("Cuadre de {Sucursal} en el cambio {Hasta}: {Resultado}. Tablas distintas: {Distintas}. Tablas sin comparar: {SinComparar}.",
-            sucursal.Id, guardado.Hasta, guardado.Resultado, distintas.Count == 0 ? "ninguna" : string.Join(", ", distintas.Select(d => d.Tabla)),
-            sinComparar.Count);
-        return new RecepcionDelCuadre(200, new RespuestaDelCuadre(resultado, epocaDeLaReplica, hastaDeLaReplica, ahora,
-            distintas.Select(d => d.Tabla).ToList(), [.. sinComparar], [], detalle ?? []));
+            sucursal.Id, guardado.Hasta, guardado.Resultado,
+            veredicto.Distintas.Count == 0 ? "ninguna" : string.Join(", ", veredicto.Distintas.Select(d => d.Tabla)),
+            veredicto.SinComparar.Count + veredicto.Desconocidas.Count);
+        // A la tienda le vuelven también los nombres que ella mandó y el central no conoce.
+        return new RecepcionDelCuadre(200, new RespuestaDelCuadre(veredicto.Resultado, veredicto.Epoca, veredicto.Hasta, ahora,
+            veredicto.Distintas.Select(d => d.Tabla).ToList(),
+            [.. veredicto.SinComparar.Concat(veredicto.Desconocidas).Order(StringComparer.Ordinal)], [], veredicto.Detalle));
+    }
+
+    /// <summary>
+    /// Las tablas que siguen distintas después de un cuadre que sí se comparó: desde cuándo, y si ya son una diferencia.
+    /// <list type="bullet">
+    /// <item>La que se comparó y coincide se quita: ahí se resuelve.</item>
+    /// <item>La que no se comparó se queda como venía: ni cuenta ni corta.</item>
+    /// <item>La que salió distinta sigue desde cuando venía, o empieza ahora. Es una diferencia si lleva
+    /// <see cref="ContratoDelCuadre.RondasSinMejorar"/> rondas sin mejorar (<see cref="SinCorregirse"/>); si los cuadres llevan más
+    /// de <see cref="DistintaMaximo"/> saliendo distintos sin que ninguno cuadre en medio, aunque ella acabe de empezar; o si ella
+    /// lleva más de ese tiempo saliendo distinta (una que en medio dejó de compararse no corta su tiempo). Lleguen o no sus
+    /// tramos; y una vez que lo es, lo sigue siendo hasta que coincida.</item>
+    /// </list>
+    /// El tiempo se cuenta dentro de una época: en el primer cuadre comparado de una nueva (la réplica se hizo otra vez) empieza de
+    /// cero, pero la que ya era una diferencia lo sigue siendo hasta que se compare y coincida.
+    /// </summary>
+    /// <param name="venian">Lo que dejó el cuadre anterior de la sucursal.</param>
+    /// <param name="nuevo">El cuadre comparado que se va a guardar, ya con sus tablas distintas y sin comparar.</param>
+    /// <param name="anteriores">Los comparados anteriores de su misma época, del más nuevo al más viejo.</param>
+    /// <param name="distintoDesde">
+    /// Desde cuándo los cuadres comparados de esa época salen distintos sin que ninguno cuadre en medio; la hora de
+    /// <paramref name="nuevo"/> si es el primero.
+    /// </param>
+    public static IReadOnlyList<TablaQueSigue> SiguenDistintas(IReadOnlyList<TablaQueSigue> venian, CuadreDeSucursal nuevo,
+        IReadOnlyList<CuadreDeSucursal> anteriores, DateTime distintoDesde)
+    {
+        var distintas = TablasDistintas(nuevo).Select(d => d.Tabla).ToHashSet(StringComparer.Ordinal);
+        var sinComparar = TablasSinComparar(nuevo).ToHashSet(StringComparer.Ordinal);
+        var porRondas = SinCorregirse([nuevo, .. anteriores]).ToHashSet(StringComparer.Ordinal);
+        var mismaEpoca = anteriores.Count > 0;
+        var siguen = new SortedDictionary<string, TablaQueSigue>(StringComparer.Ordinal);
+        foreach (var venia in venian)
+            // La que no era una diferencia y viene de otra época se olvida: aquella réplica ya no es esta.
+            if ((distintas.Contains(venia.Tabla) || sinComparar.Contains(venia.Tabla)) && (venia.EnDiferencia || mismaEpoca))
+                siguen[venia.Tabla] = venia;
+        foreach (var tabla in distintas)
+        {
+            var venia = siguen.GetValueOrDefault(tabla);
+            var desde = venia is not null && mismaEpoca ? venia.DesdeUtc : nuevo.FechaUtc;
+            siguen[tabla] = new TablaQueSigue(tabla, desde,
+                venia is { EnDiferencia: true } || porRondas.Contains(tabla)
+                || nuevo.FechaUtc - distintoDesde > DistintaMaximo || nuevo.FechaUtc - desde > DistintaMaximo);
+        }
+        return [.. siguen.Values];
+    }
+
+    /// <summary>
+    /// Desde cuándo los cuadres comparados de la sucursal salen distintos sin que ninguno cuadre en medio, en la época de este: la
+    /// hora del primero que salió distinto después del último que cuadró, o del primero que se comparó. Si antes de este no hay
+    /// ninguno así, es su propia hora: a la primera nunca es una diferencia.
+    /// <para>
+    /// Se pregunta a la base y no a los que se miran para contar rondas (<see cref="ComparadosQueSeMiran"/>): no depende de cuántos
+    /// cuadres haya en medio.
+    /// </para>
+    /// </summary>
+    private static async Task<DateTime> DistintoDesdeAsync(CentralDbContext central, CuadreDeSucursal nuevo, CancellationToken ct)
+    {
+        var comparados = central.Cuadres.AsNoTracking().Where(c => c.SucursalId == nuevo.SucursalId && c.Epoca == nuevo.Epoca
+            && (c.Resultado == Cuadra || c.Resultado == Distinto));
+        var cuadro = await comparados.Where(c => c.Resultado == Cuadra).MaxAsync(c => (int?)c.Id, ct) ?? 0;
+        return await comparados.Where(c => c.Id > cuadro).OrderBy(c => c.Id).Select(c => (DateTime?)c.FechaUtc).FirstOrDefaultAsync(ct)
+            ?? nuevo.FechaUtc;
     }
 
     /// <summary>
@@ -277,39 +432,48 @@ public sealed class CuadreDelCentral(string carpeta, ReplicasDelCentral replicas
     /// Para el central, una ronda de una tabla es un instante (un cambio) en que no coincidió y llegaron sus tramos: la tienda los
     /// manda una vez por cada intento de corregir, y con ellos se sabe en cuántos tramos no coincide. Entre una ronda y la
     /// siguiente la tienda marcó y subió; mejoró si quedó en menos tramos. Los instantes en que no coincidió pero no llegaron sus
-    /// tramos (la primera petición, o una tabla que espera su turno entre las 16) ni cuentan ni cortan la cuenta. Un instante en que
-    /// coincidió sí la corta: ahí empieza de nuevo.
+    /// tramos (la primera petición, o una tabla que espera su turno entre las 16) ni cuentan ni cortan la cuenta, y tampoco los
+    /// instantes en que la tabla no se comparó. Un instante en que se comparó y coincidió sí la corta: ahí empieza de nuevo.
     /// </para>
     /// </summary>
     /// <param name="comparados">Los cuadres comparados de una época, del más nuevo al más viejo.</param>
     public static IReadOnlyList<string> SinCorregirse(IReadOnlyList<CuadreDeSucursal> comparados)
     {
-        // Por instante, del más nuevo al más viejo: de cada tabla que no coincidió, en cuántos tramos (nulo si no llegaron).
-        var instantes = new List<Dictionary<string, int?>>();
+        // Por instante, del más nuevo al más viejo: de cada tabla que no coincidió, en cuántos tramos (nulo si no llegaron); y las
+        // que no se compararon en ninguno de los cuadres de ese instante.
+        var instantes = new List<(Dictionary<string, int?> Distintas, HashSet<string> SinComparar)>();
         long? hasta = null;
         foreach (var cuadre in comparados)
         {
+            var sinComparar = TablasSinComparar(cuadre);
             if (cuadre.Hasta != hasta)
             {
-                instantes.Add(new Dictionary<string, int?>(StringComparer.Ordinal));
+                instantes.Add((new Dictionary<string, int?>(StringComparer.Ordinal), new HashSet<string>(sinComparar, StringComparer.Ordinal)));
                 hasta = cuadre.Hasta;
             }
+            else
+                instantes[^1].SinComparar.IntersectWith(sinComparar);
             // De cada tabla, lo último que se supo en ese instante (van del más nuevo al más viejo).
             foreach (var distinta in TablasDistintas(cuadre))
-                if (!instantes[^1].TryGetValue(distinta.Tabla, out var yaSabido) || yaSabido is null)
-                    instantes[^1][distinta.Tabla] = distinta.Tramos;
+                if (!instantes[^1].Distintas.TryGetValue(distinta.Tabla, out var yaSabido) || yaSabido is null)
+                    instantes[^1].Distintas[distinta.Tabla] = distinta.Tramos;
         }
         if (instantes.Count == 0)
             return [];
         var sinCorregirse = new List<string>();
-        foreach (var tabla in instantes[0].Keys)
+        foreach (var tabla in instantes[0].Distintas.Keys)
         {
             // Sus rondas, de la más nueva a la más vieja, hasta el instante en que coincidía.
             var rondas = new List<int>(ContratoDelCuadre.RondasSinMejorar + 1);
             foreach (var instante in instantes)
             {
-                if (!instante.TryGetValue(tabla, out var tramos))
+                if (!instante.Distintas.TryGetValue(tabla, out var tramos))
+                {
+                    // No se comparó: ese instante no dice nada de ella. Si se comparó, coincidía: hasta aquí llega la cuenta.
+                    if (instante.SinComparar.Contains(tabla))
+                        continue;
                     break;
+                }
                 if (tramos is { } cuantos)
                     rondas.Add(cuantos);
                 if (rondas.Count > ContratoDelCuadre.RondasSinMejorar)
@@ -328,6 +492,11 @@ public sealed class CuadreDelCentral(string carpeta, ReplicasDelCentral replicas
     /// Cómo va el cuadre de cada sucursal enlazada: la consulta que usa el latido para saber si algo falla
     /// (<see cref="EstadoDelCuadre.Falla"/>). Solo lee. Una sucursal que todavía no manda resúmenes (una tienda con un programa de
     /// antes del cuadre) no falla por eso.
+    /// <para>
+    /// Dos plazos, y cuál gana: mientras sus cuadres salen «sin comparar» o «espera» (la tienda y el central no tienen la misma
+    /// versión) no corre el de <see cref="SinCuadreMaximo"/>; corre el de <see cref="SinCompararMaximo"/>, contado desde el primero
+    /// de esos. Al primer cuadre que sí se compara vuelve el otro.
+    /// </para>
     /// </summary>
     public async Task<IReadOnlyList<EstadoDelCuadre>> EstadoAsync(CancellationToken ct = default)
     {
@@ -336,20 +505,64 @@ public sealed class CuadreDelCentral(string carpeta, ReplicasDelCentral replicas
         var estados = new List<EstadoDelCuadre>();
         foreach (var sucursal in await central.Sucursales.AsNoTracking().OrderBy(s => s.Nombre).ToListAsync(ct))
         {
-            var ultimo = await central.Cuadres.AsNoTracking().Where(c => c.SucursalId == sucursal.Id)
-                .OrderByDescending(c => c.Id).FirstOrDefaultAsync(ct);
-            var comparado = await central.Cuadres.AsNoTracking()
-                .Where(c => c.SucursalId == sucursal.Id && (c.Resultado == Cuadra || c.Resultado == Distinto))
-                .OrderByDescending(c => c.Id).Select(c => (DateTime?)c.FechaUtc).FirstOrDefaultAsync(ct);
+            var suyos = central.Cuadres.AsNoTracking().Where(c => c.SucursalId == sucursal.Id);
+            var ultimo = await suyos.OrderByDescending(c => c.Id).FirstOrDefaultAsync(ct);
+            var comparado = await suyos.Where(c => c.Resultado == Cuadra || c.Resultado == Distinto)
+                .OrderByDescending(c => c.Id).Select(c => new { c.Id, c.FechaUtc }).FirstOrDefaultAsync(ct);
             var conDiferencia = await central.Avisos.AnyAsync(
                 a => a.SucursalId == sucursal.Id && a.Motivo == MotivosDeAviso.CuadreDiferencia && a.ResueltoUtc == null, ct);
+
+            // Versiones distintas: después del último que se comparó, los que salieron «sin comparar» o «espera».
+            var desdeElComparado = comparado?.Id ?? 0;
+            var deVersiones = suyos.Where(c => c.Id > desdeElComparado && (c.Resultado == SinCompararse || c.Resultado == Espera));
+            var versionesDesde = await deVersiones.OrderBy(c => c.Id).Select(c => (DateTime?)c.FechaUtc).FirstOrDefaultAsync(ct);
+            var loQueDijo = versionesDesde is null ? null
+                : await deVersiones.OrderByDescending(c => c.Id).Select(c => new { c.Estructura, c.Programa }).FirstAsync(ct);
+            var versionesDeMas = versionesDesde is { } desde && ahora - desde > SinCompararMaximo;
+
             // Ya cuadraba, sigue subiendo y lleva demasiado sin un cuadre comparado. Si tampoco llegan lotes, eso lo dice el latido
-            // de la subida: no hay dos alarmas por lo mismo.
-            var sinCuadrar = comparado is { } cuando && ahora - cuando > SinCuadreMaximo && sucursal.UltimoLoteUtc > cuando;
-            estados.Add(new EstadoDelCuadre(sucursal.Id, sucursal.Nombre, EnUtc(ultimo?.FechaUtc), ultimo?.Resultado, EnUtc(comparado), conDiferencia,
-                sinCuadrar));
+            // de la subida: no hay dos alarmas por lo mismo. Con versiones distintas no cuenta: ese plazo es el otro.
+            var sinCuadrar = versionesDesde is null && comparado is not null && ahora - comparado.FechaUtc > SinCuadreMaximo
+                && sucursal.UltimoLoteUtc > comparado.FechaUtc;
+            // Si ya falla por las versiones, no se repite con cada tabla: ninguna se compara.
+            var sinCompararDeMas = versionesDeMas ? [] : await SinCompararDeMasAsync(suyos, ahora - SinCompararMaximo, ct);
+            estados.Add(new EstadoDelCuadre(sucursal.Id, sucursal.Nombre, EnUtc(ultimo?.FechaUtc), ultimo?.Resultado, EnUtc(comparado?.FechaUtc),
+                conDiferencia, sinCuadrar)
+            {
+                VersionesDistintasDesdeUtc = EnUtc(versionesDesde), Estructura = loQueDijo?.Estructura, Programa = loQueDijo?.Programa,
+                VersionesDeMas = versionesDeMas, SinCompararDeMas = sinCompararDeMas,
+            });
         }
         return estados;
+    }
+
+    /// <summary>
+    /// Las tablas del modelo que llevan más de <see cref="SinCompararMaximo"/> sin compararse: no se compararon en el último cuadre
+    /// de antes de ese plazo que dijo algo de las tablas, ni en ninguno de los comparados desde entonces. Los de «otro instante» no
+    /// dicen nada; en los de «sin comparar» y «espera» no se comparó ninguna.
+    /// </summary>
+    private static async Task<IReadOnlyList<string>> SinCompararDeMasAsync(IQueryable<CuadreDeSucursal> suyos, DateTime desde, CancellationToken ct)
+    {
+        var deAntes = await suyos.Where(c => c.FechaUtc < desde && c.Resultado != OtroInstante)
+            .OrderByDescending(c => c.Id).Select(c => new { c.Resultado, c.SinComparar }).FirstOrDefaultAsync(ct);
+        if (deAntes is null)
+            return [];
+        var siguen = new SortedSet<string>(
+            deAntes.Resultado == Cuadra || deAntes.Resultado == Distinto ? Nombres(deAntes.SinComparar) : DelModelo.Value.Keys,
+            StringComparer.Ordinal);
+        // Solo las que hoy son del modelo: una que ya no lo es no está «sin comparar».
+        siguen.IntersectWith(DelModelo.Value.Keys);
+        if (siguen.Count == 0)
+            return [];
+        // Lo normal es una sola lista, y vacía: aquí se acaba.
+        foreach (var lista in await suyos.Where(c => c.FechaUtc >= desde && (c.Resultado == Cuadra || c.Resultado == Distinto))
+                     .Select(c => c.SinComparar).Distinct().ToListAsync(ct))
+        {
+            siguen.IntersectWith(Nombres(lista));
+            if (siguen.Count == 0)
+                return [];
+        }
+        return [.. siguen];
     }
 
     /// <summary>Como se guarda un resultado: con su nombre del contrato («otroInstante»).</summary>
@@ -359,12 +572,41 @@ public sealed class CuadreDelCentral(string carpeta, ReplicasDelCentral replicas
     public static IReadOnlyList<TablaDistinta> TablasDistintas(CuadreDeSucursal cuadre) =>
         JsonSerializer.Deserialize<List<TablaDistinta>>(cuadre.Distintas, ContratoDelCuadre.Json) ?? [];
 
+    /// <summary>Las tablas del modelo del central que no se compararon en un cuadre guardado.</summary>
+    public static IReadOnlyList<string> TablasSinComparar(CuadreDeSucursal cuadre) => Nombres(cuadre.SinComparar);
+
+    /// <summary>Las tablas que seguían distintas al guardar un cuadre (<see cref="CuadreDeSucursal.SiguenDistintas"/>).</summary>
+    public static IReadOnlyList<TablaQueSigue> TablasQueSiguen(string? guardadas) =>
+        guardadas is null ? [] : JsonSerializer.Deserialize<List<TablaQueSigue>>(guardadas, ContratoDelCuadre.Json) ?? [];
+
+    private static List<string> Nombres(string guardados) => JsonSerializer.Deserialize<List<string>>(guardados, ContratoDelCuadre.Json) ?? [];
+
     /// <summary>Una fecha que sale de central.db es UTC, aunque la base no lo diga.</summary>
     private static DateTime? EnUtc(DateTime? fecha) => fecha is { } f ? DateTime.SpecifyKind(f, DateTimeKind.Utc) : null;
 
-    private static RecepcionDelCuadre SinLaReplica() =>
-        new(503, new ErrorDelCentral("El central no puede cuadrar esta sucursal ahora: se vuelve a intentar después."),
-            ReintentarConLaReplicaDanada);
+    private static RecepcionDelCuadre AhoraNo() =>
+        new(503, new ErrorDelCentral("El central no puede cuadrar esta sucursal ahora: se vuelve a intentar después."), ReintentarDespues);
+
+    /// <summary>Lo que salió de comparar, o de no poder: con esto se guarda y se contesta.</summary>
+    private sealed record Veredicto(ResultadoDelCuadre Resultado, Guid Epoca, long Hasta)
+    {
+        public IReadOnlyList<string> Iguales { get; init; } = [];
+        public IReadOnlyList<TablaDistinta> Distintas { get; init; } = [];
+
+        /// <summary>Las tablas del modelo del central que no se compararon.</summary>
+        public IReadOnlyList<string> SinComparar { get; init; } = [];
+
+        /// <summary>Los nombres que mandó la tienda y el central no conoce.</summary>
+        public IReadOnlyList<string> Desconocidas { get; init; } = [];
+
+        public IReadOnlyList<DetalleDeUnaTabla> Detalle { get; init; } = [];
+    }
+
+    /// <summary>
+    /// La réplica está ahí pero el cuadre no la puede leer: no dice de quién es, es de otra sucursal o la base no se deja leer. Los
+    /// lotes pueden seguir entrando, así que no es <see cref="ReplicaDanada"/>.
+    /// </summary>
+    private sealed class ReplicaSinLeer(string motivo) : Exception(motivo);
 }
 
 /// <summary>Lo que se contesta: el código HTTP, el cuerpo (<see cref="RespuestaDelCuadre"/> o <see cref="ErrorDelCentral"/>) y cuándo reintentar.</summary>
@@ -394,17 +636,48 @@ public sealed class PaseDelCuadre : IDisposable
 /// <summary>Una tabla que no coincidió en un cuadre y, si llegaron sus tramos, en cuántos.</summary>
 public sealed record TablaDistinta(string Tabla, int? Tramos);
 
+/// <summary>
+/// Una tabla cuya última comparación no coincidió (<see cref="CuadreDelCentral.SiguenDistintas"/>).
+/// </summary>
+/// <param name="DesdeUtc">Desde cuándo sale distinta sin haber coincidido: la hora del central en el primer cuadre en que salió así.</param>
+/// <param name="EnDiferencia">Si ya es una diferencia que no se corrigió sola: lo sigue siendo hasta que se compare y coincida.</param>
+public sealed record TablaQueSigue(string Tabla, DateTime DesdeUtc, bool EnDiferencia);
+
 /// <summary>Cómo va el cuadre de una sucursal, para el latido y para quien lo consulte en el central. Sin cuentas ni importes.</summary>
 /// <param name="UltimoUtc">Cuándo llegó su último resumen (hora del central); nulo si nunca mandó uno.</param>
 /// <param name="Ultimo">Cómo salió ese: <c>cuadra</c>, <c>distinto</c>, <c>otroInstante</c>, <c>sinComparar</c> o <c>espera</c>.</param>
 /// <param name="ComparadoUtc">Cuándo fue el último que sí se comparó (cuadra o distinto).</param>
 /// <param name="ConDiferencia">Si tiene una diferencia que no se corrigió sola y sigue sin resolverse.</param>
-/// <param name="SinCuadrar">Si ya cuadraba, sigue subiendo lotes y lleva más de <see cref="CuadreDelCentral.SinCuadreMaximo"/> sin comparar.</param>
+/// <param name="SinCuadrar">
+/// Si ya cuadraba, sigue subiendo lotes y lleva más de <see cref="CuadreDelCentral.SinCuadreMaximo"/> sin comparar. Con versiones
+/// distintas (<see cref="VersionesDistintasDesdeUtc"/>) no: entonces el plazo es el de <see cref="VersionesDeMas"/>.
+/// </param>
 public sealed record EstadoDelCuadre(Guid Sucursal, string Nombre, DateTime? UltimoUtc, string? Ultimo, DateTime? ComparadoUtc,
     bool ConDiferencia, bool SinCuadrar)
 {
+    /// <summary>
+    /// Desde cuándo sus cuadres salen «sin comparar» o «espera» sin que ninguno se haya comparado después: la tienda y el central
+    /// no tienen la misma versión. Nulo si no pasa.
+    /// </summary>
+    public DateTime? VersionesDistintasDesdeUtc { get; init; }
+
+    /// <summary>La estructura que dijo la tienda en el último de esos; nula si no hay, o si mandó un cuadre que este central no lee.</summary>
+    public string? Estructura { get; init; }
+
+    /// <summary>La versión del programa que dijo la tienda en el último de esos; nula igual que <see cref="Estructura"/>.</summary>
+    public string? Programa { get; init; }
+
+    /// <summary>Si las versiones distintas ya duran más de <see cref="CuadreDelCentral.SinCompararMaximo"/>: solo falta actualizar.</summary>
+    public bool VersionesDeMas { get; init; }
+
+    /// <summary>
+    /// Las tablas del modelo del central que llevan más de <see cref="CuadreDelCentral.SinCompararMaximo"/> sin compararse aunque
+    /// sus cuadres sí se comparan (vacía si ya falla por <see cref="VersionesDeMas"/>: ahí no se compara ninguna).
+    /// </summary>
+    public IReadOnlyList<string> SinCompararDeMas { get; init; } = [];
+
     /// <summary>Si el latido debe marcar falla por esta sucursal.</summary>
-    public bool Falla => ConDiferencia || SinCuadrar;
+    public bool Falla => ConDiferencia || SinCuadrar || VersionesDeMas || SinCompararDeMas.Count > 0;
 }
 
 /// <summary>Para las pruebas: lo que en el central de verdad no cambia.</summary>
@@ -412,6 +685,12 @@ public sealed class OpcionesDelCuadre
 {
     /// <summary>Las llaves que caben en el detalle de una respuesta; por omisión, las del contrato.</summary>
     public int LlavesDelDetalle { get; init; } = ContratoDelCuadre.LlavesDelDetalleMaximas;
+
+    /// <summary>Los bytes que caben en el detalle de una respuesta; por omisión, los del contrato.</summary>
+    public int BytesDelDetalle { get; init; } = ContratoDelCuadre.BytesDelDetalleMaximos;
+
+    /// <summary>Los cuadres comparados que se miran para contar rondas; por omisión, <see cref="CuadreDelCentral.ComparadosQueSeMiran"/>.</summary>
+    public int ComparadosQueSeMiran { get; init; } = CuadreDelCentral.ComparadosQueSeMiran;
 
     /// <summary>Se llama con el candado de la sucursal ya tomado, antes de abrir la réplica (las pruebas mandan un lote ahí).</summary>
     public Action? ConElCandado { get; init; }

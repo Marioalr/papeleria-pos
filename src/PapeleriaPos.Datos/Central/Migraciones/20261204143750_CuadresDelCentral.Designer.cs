@@ -99,6 +99,9 @@ namespace PapeleriaPos.Datos.Central.Migraciones
                         .ValueGeneratedOnAdd()
                         .HasColumnType("INTEGER");
 
+                    b.Property<int>("Desconocidas")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("Distintas")
                         .IsRequired()
                         .HasColumnType("TEXT");
@@ -119,6 +122,10 @@ namespace PapeleriaPos.Datos.Central.Migraciones
                         .HasColumnType("TEXT");
 
                     b.Property<string>("Resultado")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("SiguenDistintas")
                         .IsRequired()
                         .HasColumnType("TEXT");
 

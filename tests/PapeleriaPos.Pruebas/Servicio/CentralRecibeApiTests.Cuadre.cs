@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -15,8 +14,8 @@ namespace PapeleriaPos.Pruebas.Servicio;
 /// <summary>
 /// La ruta del cuadre con el central de verdad (docs/propuestas/central-cuadre.md, «El contrato», paso 6b): pide la llave de su
 /// sucursal como los lotes (y sus llaves que no sirven gastan el mismo tope), no cuadra la réplica de otra, tiene su propio límite
-/// de tamaño y su tope por hora, atiende un cuadre a la vez por sucursal sin estorbar a los lotes, y lo que contesta va con los
-/// nombres del contrato. Qué compara y cómo está en <c>CuadreDelCentralTests</c>.
+/// de tamaño y su tope por hora, que va por sucursal; atiende un cuadre a la vez por sucursal sin estorbar a los lotes, y lo que
+/// contesta va con los nombres del contrato. Qué compara y cómo está en <c>CuadreDelCentralTests</c>.
 /// </summary>
 public sealed partial class CentralRecibeApiTests
 {
@@ -50,6 +49,15 @@ public sealed partial class CentralRecibeApiTests
 
     private static async Task<string> MotivoAsync(HttpResponseMessage respuesta) =>
         (await respuesta.Content.ReadFromJsonAsync<ErrorDelCentral>(ContratoDeSubida.Json))!.Motivo;
+
+    /// <summary>
+    /// El central con un reloj que la prueba mueve. Empieza en la hora de verdad: los códigos de enlace se generan aparte, con ella.
+    /// </summary>
+    private FabricaDePrueba CentralCon(RelojDePrueba reloj, params (string Clave, string Valor)[] ajustes) => Central(s =>
+    {
+        s.RemoveAll<TimeProvider>();
+        s.AddSingleton<TimeProvider>(reloj);
+    }, ajustes);
 
     [Fact]
     public async Task El_cuadre_pide_la_llave_de_su_sucursal_y_contesta_con_los_nombres_del_contrato()
@@ -143,7 +151,8 @@ public sealed partial class CentralRecibeApiTests
     public async Task Con_mas_cuadres_de_los_que_caben_en_una_hora_contesta_429()
     {
         Assert.Equal(60, ContratoDelCuadre.PorHora);
-        await using var fabrica = Central(("Central:CuadresPorHora", "2"));
+        var reloj = new RelojDePrueba(DateTime.UtcNow);
+        await using var fabrica = CentralCon(reloj, ("Central:CuadresPorHora", "2"));
         using var cliente = fabrica.CreateClient();
         var (sucursal, otra) = (Guid.NewGuid(), Guid.NewGuid());
         var llave = await LlaveAsync(cliente, await CodigoAsync(), sucursal);
@@ -154,27 +163,39 @@ public sealed partial class CentralRecibeApiTests
         var resumen = await ResumenDeAsync(sucursal);
 
         Assert.Equal(HttpStatusCode.OK, (await CuadrarAsync(cliente, llave, resumen)).StatusCode);
+        reloj.Avanzar(TimeSpan.FromMinutes(10));
         Assert.Equal(HttpStatusCode.OK, (await CuadrarAsync(cliente, llave, resumen)).StatusCode);
+        reloj.Avanzar(TimeSpan.FromMinutes(20));
         var demasiados = await CuadrarAsync(cliente, llave, resumen);
 
         Assert.Equal(HttpStatusCode.TooManyRequests, demasiados.StatusCode);
         Assert.Contains("cuadres", await MotivoAsync(demasiados), StringComparison.Ordinal);
-        // Dice cuánto falta para que vuelva a haber sitio: lo que queda de la hora, no un minuto.
-        var espera = int.Parse(demasiados.Headers.RetryAfter!.ToString(), CultureInfo.InvariantCulture);
-        Assert.InRange(espera, 61, 3600);
-        // El tope es de cada llave, y aparte del de los lotes: otra sucursal cuadra, y los lotes de esta siguen entrando.
+        // Dice cuánto falta para que vuelva a haber sitio: lo que queda de la hora que empezó con el primero, no un minuto.
+        Assert.Equal("1800", demasiados.Headers.RetryAfter?.ToString());
+        // El tope es de cada sucursal, y aparte del de los lotes: otra sucursal cuadra, y los lotes de esta siguen entrando.
         Assert.Equal(HttpStatusCode.OK, (await CuadrarAsync(cliente, llaveDeOtra, await ResumenDeAsync(otra))).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await MandarAsync(cliente, llave, lote)).StatusCode);
+        // Cuando falta menos de un minuto dice un minuto, como los demás topes; el que no cupo no se contó.
+        reloj.Avanzar(TimeSpan.FromMinutes(29.5));
+        var casi = await CuadrarAsync(cliente, llave, resumen);
+        Assert.Equal((HttpStatusCode.TooManyRequests, "60"), (casi.StatusCode, casi.Headers.RetryAfter?.ToString()));
+        // Al terminar la hora vuelve a haber sitio, y empieza otra.
+        reloj.Avanzar(TimeSpan.FromSeconds(30));
+        Assert.Equal(HttpStatusCode.OK, (await CuadrarAsync(cliente, llave, resumen)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await CuadrarAsync(cliente, llave, resumen)).StatusCode);
+        var otraVez = await CuadrarAsync(cliente, llave, resumen);
+        Assert.Equal((HttpStatusCode.TooManyRequests, "3600"), (otraVez.StatusCode, otraVez.Headers.RetryAfter?.ToString()));
         await using var db = new CentralDbContext(CentralDbContext.Opciones(_carpeta));
-        Assert.Equal(2, await db.Cuadres.CountAsync(c => c.SucursalId == sucursal));
+        Assert.Equal(4, await db.Cuadres.CountAsync(c => c.SucursalId == sucursal));
     }
 
     [Fact]
     public async Task Sin_ajustar_nada_caben_60_cuadres_en_una_hora_y_el_61_no()
     {
-        // El tope de fábrica, sin «Central:CuadresPorHora». Cuenta cada petición con esa llave, entre o no: aquí ninguna trae un
+        // El tope de fábrica, sin «Central:CuadresPorHora». Cuenta cada petición de esa sucursal, entre o no: aquí ninguna trae un
         // resumen que se lea, así que cada una contesta 400 sin tocar ninguna réplica.
-        await using var fabrica = Central();
+        var reloj = new RelojDePrueba(DateTime.UtcNow);
+        await using var fabrica = CentralCon(reloj);
         using var cliente = fabrica.CreateClient();
         var llave = await LlaveAsync(cliente, await CodigoAsync(), Guid.NewGuid());
         var cuerpo = Encoding.UTF8.GetBytes("no es gzip");
@@ -186,7 +207,36 @@ public sealed partial class CentralRecibeApiTests
         Assert.Equal(61, ContratoDelCuadre.PorHora + 1);
         Assert.Equal(HttpStatusCode.TooManyRequests, la61.StatusCode);
         Assert.Contains("cuadres", await MotivoAsync(la61), StringComparison.Ordinal);
-        Assert.InRange(int.Parse(la61.Headers.RetryAfter!.ToString(), CultureInfo.InvariantCulture), 61, 3600);
+        // La hora entera: el reloj no se movió desde el primero.
+        Assert.Equal("3600", la61.Headers.RetryAfter?.ToString());
+    }
+
+    [Fact]
+    public async Task El_tope_del_cuadre_es_de_la_sucursal_llegue_como_llegue_su_llave()
+    {
+        await using var fabrica = Central(("Central:CuadresPorHora", "2"));
+        using var cliente = fabrica.CreateClient();
+        var (sucursal, otra) = (Guid.NewGuid(), Guid.NewGuid());
+        var llave = await LlaveAsync(cliente, await CodigoAsync(), sucursal);
+        var llaveDeOtra = await LlaveAsync(cliente, await CodigoAsync(), otra);
+        Assert.Equal(HttpStatusCode.OK, (await MandarAsync(cliente, llave, Lote(sucursal, Guid.NewGuid(), 0, 1, "Papelería"))).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await MandarAsync(cliente, llaveDeOtra, Lote(otra, Guid.NewGuid(), 0, 1, "Papelería"))).StatusCode);
+        var cuerpo = ContratoDelCuadre.Comprimir(await ResumenDeAsync(sucursal));
+
+        // La misma llave escrita de dos formas es la misma sucursal: comparte el tope.
+        Assert.Equal(HttpStatusCode.OK, (await CuadrarAsync(cliente, $"Bearer {llave}", cuerpo)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await CuadrarAsync(cliente, $"bearer  {llave}", cuerpo)).StatusCode);
+        foreach (var forma in new[] { $"Bearer {llave}", $"bearer  {llave}" })
+            Assert.Equal(HttpStatusCode.TooManyRequests, (await CuadrarAsync(cliente, forma, cuerpo)).StatusCode);
+
+        // Se cuenta con la llave ya revisada: una que no es de nadie no gasta el tope de ninguna sucursal, y otra sucursal tiene el suyo.
+        Assert.Equal(HttpStatusCode.Unauthorized, (await CuadrarAsync(cliente, "Bearer no-es-de-nadie", cuerpo)).StatusCode);
+        var resumenDeOtra = ContratoDelCuadre.Comprimir(await ResumenDeAsync(otra));
+        Assert.Equal(HttpStatusCode.OK, (await CuadrarAsync(cliente, $"Bearer {llaveDeOtra}", resumenDeOtra)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await CuadrarAsync(cliente, $"Bearer {llaveDeOtra}", resumenDeOtra)).StatusCode);
+        Assert.Equal(HttpStatusCode.TooManyRequests, (await CuadrarAsync(cliente, $"Bearer {llaveDeOtra}", resumenDeOtra)).StatusCode);
+        await using var db = new CentralDbContext(CentralDbContext.Opciones(_carpeta));
+        Assert.Equal([(sucursal, 2), (otra, 2)], (await db.Cuadres.ToListAsync()).GroupBy(c => c.SucursalId).Select(g => (g.Key, g.Count())));
     }
 
     [Fact]
