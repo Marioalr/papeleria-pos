@@ -16,6 +16,10 @@
 > **Tercera vuelta** (el mismo día): con la segunda revisión (R1 a R8). El alta y `POST /api/sesion` ya no se aceptan por el
 > HTTP de la red; quien administra pone su PIN nuevo en la principal antes de cualquier otra cosa; el tipo de equipo lo dice el
 > alta y lo decide una sola función; y la lista de archivos se completa, con lo que 3G también espera a 2G.
+>
+> **Cuarta vuelta** (el mismo día): con la tercera revisión (T1 a T5). La caja principal estrena su llave por `localhost` y el
+> cierre nunca la deja sin entrar; después de restaurar un respaldo de antes de 2G, la tienda se levanta desde la propia
+> principal, sin técnico; el PIN nuevo tiene que ser distinto; y la marca del PIN va donde una caja vieja la puede leer.
 
 ## Qué resuelve
 
@@ -216,11 +220,14 @@ El alta es rara (una caja nueva, un celular nuevo) y ya la hace el dueño en per
 - **el alta (`/api/alta/opciones` y `/api/alta`) solo se acepta por TLS o desde la misma PC.** Por el HTTP de la red se
   rechaza con el código `actualiza-este-equipo` y el mensaje «Actualiza este equipo para darlo de alta: la caja principal ya
   solo da de alta cifrado». La caja y la app viejas enseñan tal cual el mensaje del servicio;
-- **quien da de alta tiene que haber puesto ya su PIN nuevo** ([decisión 2](#2-lo-que-ya-viajó-en-claro), b);
-- **el alta dice el tipo de equipo**, caja o celular. La caja nueva y la app nueva lo mandan en la dirección del alta
-  (`?tipo=caja` o `?tipo=celular`), y queda en la forma de la huella de su llave. Va en la dirección y no en
-  `SolicitudAltaCaja` para no tocar `Contratos.cs`, que comparten muchos grupos. `ApiCajas.cs` lo lee y lo pasa a
-  `Caja.DarDeAlta`; la tienda nueva (`RegistroTiendaNueva.cs`) da de alta a la principal como caja.
+- **quien da de alta tiene que haber puesto ya su PIN nuevo** ([decisión 2](#2-lo-que-ya-viajó-en-claro), b), salvo la caja
+  principal desde su misma PC, que lo pide ahí mismo («El arranque en la misma PC»);
+- **el alta dice el tipo de equipo**, caja o celular. Lo mandan en la dirección del alta (`?tipo=caja` o `?tipo=celular`)
+  los tres que dan de alta: la caja (`ConfigurarCaja.razor`), la app y el simulador (`SimuladorCajas.cs`); no hay otro en el
+  instalador ni en los guiones. **Sin `?tipo=`, el alta se rechaza:** nunca toma un valor por omisión. El tipo queda en la
+  forma de la huella de su llave. Va en la dirección y no en `SolicitudAltaCaja` para no tocar `Contratos.cs`, que comparten
+  muchos grupos. `ApiCajas.cs` lo lee y lo pasa a `Caja.DarDeAlta`; la tienda nueva (`RegistroTiendaNueva.cs`) da de alta a
+  la principal como caja.
 
 **Si `pos.llave` se filtrara**, alguien podría hacerse pasar por la caja principal sin dejar rastro. Lo que la protege:
 
@@ -240,7 +247,9 @@ la validación normal del certificado (decisión del 2026-12-03).
 por el Wi-Fi (A6-12). TLS y la sesión no cambian ninguna llave ni ningún PIN: lo que alguien ya tenga lo sigue teniendo. Por
 eso, tres cosas:
 
-**a. Una llave nueva para cada equipo, en su primera conexión TLS.** En dos pasos que aguantan un corte:
+**a. Una llave nueva para cada equipo, en su primera conexión TLS.** La ventana de la caja principal, que habla con su
+servicio por `localhost`, estrena la suya ahí, al primer arranque de la versión nueva, igual. En dos pasos que aguantan un
+corte:
 
 1. El equipo hace una llave nueva al azar y la guarda **junto** a la vieja, sin borrar nada. Por TLS, con la vieja, le pide
    al servicio que la acepte. El servicio la anota como pendiente, en memoria, sin borrar la vieja.
@@ -271,10 +280,27 @@ y `LlavesDeCajas.cs` solo la buscan, en sus dos formas.
 - **quien tiene permisos de administración no entra ni autoriza por el HTTP de la red.** Una caja sin actualizar queda solo
   para los cajeros, y dice «Actualiza esta caja para entrar como administrador»;
 - **una cuenta con permisos de administración cuyo PIN es de antes de 2G** solo entra en la propia caja principal (desde la
-  misma PC), y lo primero que hace ahí es poner su PIN nuevo. Hasta entonces no entra por TLS, no autoriza y no da de alta.
-  Así un PIN que pudo verse en la red no abre nada desde otro equipo, ni en el rato entre actualizar y entrar;
-- **sin migración:** el PIN que se pone después de 2G se guarda con otra marca en la forma de su hash (`Pin.cs`; hoy empieza
-  con `pbkdf2-sha256$`). Las dos formas se revisan igual. Si 2A ya cambia esa forma por el PIN largo, esa misma sirve.
+  misma PC), y lo primero que hace ahí es poner su PIN nuevo. Hasta entonces no entra por TLS, no autoriza y no da de alta,
+  salvo el arranque en la misma PC (abajo). Así un PIN que pudo verse en la red no abre nada desde otro equipo, ni en el rato
+  entre actualizar y entrar;
+- **el PIN nuevo tiene que ser distinto.** Al poner el PIN de una cuenta de administración cuyo hash es de antes de 2G, se
+  revisa contra ese hash antes de guardarlo y, si coincide, se rechaza, lo ponga quien lo ponga: la propia persona, otro
+  administrador o `pin-usuario`. Si 2A obliga a esas cuentas a uno más largo, casi siempre ya es distinto; la revisión queda
+  igual;
+- **sin migración, y con una marca que una caja vieja puede leer.** La marca va en el número de vueltas del hash, que
+  `Pin.Verificar` ya lee del texto (`Pin.cs`): el de antes de 2G es uno solo, el de hoy, y cualquier otro es la marca. El
+  prefijo y las cuatro partes no cambian. Así una caja todavía sin actualizar revisa sin conexión el PIN nuevo de un cajero,
+  con su código de hoy. Si 2A cambia el formato por el PIN largo, se acuerda con él con la misma condición; el de quien
+  administra ya no va en la copia;
+- **todo PIN que pone el código nuevo lleva la marca:** por la caja, por otro administrador y por `pin-usuario`, que es la
+  salida de un PIN olvidado.
+
+**El arranque en la misma PC.** Desde la misma PC, con la misma revisión que ya hace `SinLlaveDesdeEstaPc` (la petición sale
+de esta PC y llega con el nombre `localhost`), y solo ahí, una cuenta con permisos de administración y PIN de antes puede dar
+de alta **la caja principal de esa PC** cuando se quedó sin equipo. El alta le pide su PIN nuevo ahí mismo, antes de terminar.
+Así la tienda se levanta sola, sin técnico, por ejemplo después de restaurar un respaldo de antes de 2G: el dueño da de alta
+la principal con su PIN de antes, pone el nuevo y, desde ahí, da de alta a las demás. Desde cualquier otro equipo, ese PIN
+sigue sin abrir nada.
 
 A los cajeros, en la misma visita, el dueño les dice que su PIN pudo verse en la red y que conviene cambiarlo. La caja se lo
 ofrece, sin obligar, y Configuración dice quién no lo ha cambiado.
@@ -633,10 +659,11 @@ cambian.
 | 3D (impresiones) | No: la tabla de excepciones vive en el servicio, no en `src/Impresiones/**`. La bitácora de «quitar servicio» la pone 3D | Arranca |
 | **3E (celular, lo demás)** | **Sí:** la app y `Transporte.cs` | **Espera a 2G** |
 | 3F (permisos y bitácora) | No: las autorizaciones se revisan en `ServicioControl.cs`, no en `Bitacora.cs` | Arranca |
-| **3G (privacidad, estabilidad)** | **Sí: `ApiCajas.cs`.** 2G cambia el alta y 3G, `/api/estado` (A6-19). Es chico, pero es el mismo archivo. También el simulador, si «las herramientas» de 3G lo incluye. `JuntarDatosDelPiloto.cs`, no: 2G solo agrega casos a su prueba | **Espera a 2G** |
+| **3G (privacidad, estabilidad)** | **Sí: `ApiCajas.cs`.** 2G cambia el alta y 3G, `/api/estado` (A6-19). Es chico, pero es el mismo archivo. También el simulador, si «las herramientas» de 3G lo incluye. `JuntarDatosDelPiloto.cs`, no: 2G solo agrega casos a su prueba | **Espera solo su cambio de `/api/estado`** (recomendado), o ese entra antes y 2G se rebasa sobre él. El resto de 3G arranca. Lo decide la sesión de venta con el itinerario |
 
 `Turno.cs`, `Pin.cs`, `RegistroTiendaNueva.cs`, `ApiFotos.cs` y `ApiCobroDelCelular.cs` no están en la lista de archivos de
-ningún grupo de la ola 3 (lo del celular es de 3E, que ya espera).
+ningún grupo de la ola 3 en la revisión 3 del itinerario (lo del celular es de 3E, que ya espera). La sesión de venta lo
+confirma contra la revisión vigente.
 
 En la ola 2, 2G entra rebasado sobre `ApiControl.cs` (2D), `ServicioControl.cs`, `ApiCaja.cs`, `ClienteCaja.cs` y
 `Contingencia.cs` (2B), `CopiaDeLaCaja.cs` (2A), y `Program.cs` e `instalar-servicio.ps1` (2F), como dice el itinerario; y
@@ -655,9 +682,9 @@ sobre `Pin.cs` si 2A lo cambia por el PIN largo.
 | HTTP desde la misma PC (`localhost`) | Lo mismo que TLS, salvo lo de [«desde la misma PC»](#4-la-sesión-de-las-cajas-la-app-y-los-guiones) |
 | HTTP desde la red (el 5080 de hoy) | **Con llave: solo una de la forma vieja**, como hoy, mientras dure la transición. **Nunca da una sesión**, y quien administra no entra ni autoriza por aquí ([decisión 2](#2-lo-que-ya-viajó-en-claro), b). Una llave nueva no sirve. **Sin llave, solo dos cosas:** `/api/identidad` (la versión 1, para una caja con llave de la forma vieja) y `/api/estado` (con él una caja vieja encuentra la principal y late; lo que dice lo decide 3G, A6-19). **Se rechazan desde el primer arranque:** el alta (`/api/alta*`, con `actualiza-este-equipo`) y `POST /api/sesion` |
 
-**Se cierra por llave.** Un equipo que estrena llave en su primera conexión TLS ([decisión 2](#2-lo-que-ya-viajó-en-claro)) ya
-no puede usar el HTTP de la red: su llave vieja murió y la nueva no sirve por ahí. Cuando ya no queda ninguna llave de la
-forma vieja en un equipo activo, el HTTP de la red ya no sirve para nada.
+**Se cierra por llave.** Un equipo que estrena llave en su primera conexión TLS ([decisión 2](#2-lo-que-ya-viajó-en-claro)), o la
+ventana de la principal por `localhost`, ya no puede usar el HTTP de la red: su llave vieja murió y la nueva no sirve por ahí.
+Cuando ya no queda ninguna llave de la forma vieja en un equipo activo, el HTTP de la red ya no sirve para nada.
 
 **Y se cierra con plazo.** A los **7 días** de arrancar la versión nueva, el HTTP de la red se cierra aunque falte alguien:
 
@@ -667,8 +694,13 @@ forma vieja en un equipo activo, el HTTP de la red ya no sirve para nada.
 - cerrado, las llaves de la forma vieja **ya no sirven para nada**, tampoco por TLS: ese equipo se da de alta otra vez. Así
   una llave vieja que pudo verse en la red no sirve para estrenar una nueva después;
 - al cerrar, **a las cajas que todavía tienen una llave de la forma vieja se les quita el equipo en la base**, como con
-  «Quitar el equipo». Lo mismo al arrancar con la transición ya cerrada, si un respaldo viejo las trae. Así, aunque se
-  perdiera el archivo de abajo, no vuelve a empezar una transición de siete días;
+  «Quitar el equipo». Así, aunque se perdiera el archivo de abajo, no vuelve a empezar una transición de siete días;
+- **salvo la caja principal de esa instalación.** El cierre, el del día 7 y el que oprime el dueño, nunca le quita el equipo
+  a la principal sin que haya estrenado llave: si todavía no lo hizo, su llave vieja le sigue sirviendo solo desde la misma
+  PC, y la estrena en cuanto la ventana abre;
+- al arrancar con la transición ya cerrada, si un respaldo viejo trae llaves de la forma vieja, se les quita el equipo a
+  todas, también a la principal, que no la reconocería (su `caja.json` ya tiene la nueva). La principal se da de alta otra
+  vez desde su misma PC, con el arranque en la misma PC ([decisión 2](#2-lo-que-ya-viajó-en-claro), b);
 - al siguiente arranque, el 5080 escucha solo en la misma PC. «La única caja», que hoy deja el 5080 abierto para los
   celulares, queda igual: ellos ya van por TLS.
 
@@ -768,13 +800,13 @@ por A6-10. Se fusiona el último de la ola 2 (R4).
 2. **La identidad versión 2.** `/api/identidad` con el HMAC que cubre la llave del certificado y el puerto TLS firmado; la
    versión 1 solo para una caja con llave de la forma vieja. Los prefijos por cada uso de la firma.
 3. **El cambio de llave de los equipos y la forma nueva de la huella.** `LlaveCaja.Huella` y `Caja.DarDeAlta` con el tipo
-   (también la tienda nueva), los dos pasos, la función única del tipo de equipo, la bitácora, las huellas reemplazadas con
-   su «!», y lo que enseña Configuración › Cajas.
+   (también la tienda nueva; sin `?tipo=`, rechazo), los dos pasos (la ventana de la principal, por `localhost`), la función
+   única del tipo de equipo, la bitácora, las huellas reemplazadas con su «!», y lo que enseña Configuración › Cajas.
 4. **La sesión en el servicio.** Las sesiones en memoria; las dos entradas con PIN la devuelven (nunca por el HTTP de la red);
    la cabecera `X-Sesion`; el filtro en `ConErrores` con su tabla y la prueba que recorre las rutas; `SoloSuCaja` leyendo la
    consulta; las autorizaciones ligadas a quien las pidió; el celular sin id de persona; cerrar las sesiones al cambiar un PIN;
-   lo de «desde la misma PC»; la marca de 15 minutos por la bandeja; la marca del PIN puesto después de 2G (`Pin.cs`) y lo
-   de quien administra con un PIN de antes.
+   lo de «desde la misma PC»; la marca de 15 minutos por la bandeja; la marca del PIN puesto después de 2G (`Pin.cs`, en el
+   número de vueltas), que el nuevo sea distinto, lo de quien administra con un PIN de antes, y el arranque en la misma PC.
 5. **Los clientes de .NET.** `RedCaja` (TLS, la llave fijada, sin redirecciones, conectar y saludar aparte, el calentamiento,
    tirar las conexiones al cambiar la llave), `RedDeLaCaja.cs` y `Descubrimiento.cs` (TLS al buscar), `ClienteCaja` (la sesión por
    circuito; los 401), `Transporte.cs` (la cabecera, junto a `X-Caja-Llave`), `PantallaCaja.razor` (pedir el PIN de la misma
@@ -784,7 +816,8 @@ por A6-10. Se fusiona el último de la ola 2 (R4).
    ayudas del CI y `juntar-datos-piloto.ps1` (el PIN en pantalla).
 6. **La transición.** El HTTP de la red solo para llaves viejas; por ahí, ni el alta, ni `POST /api/sesion`, ni quien
    administra. El plazo de 7 días con su aviso desde el día 3 y «Quitar el equipo», «Cerrar el HTTP de la red», quitar el
-   equipo a las llaves viejas al cerrar, el archivo junto a `pos.llave`, y escuchar solo en la misma PC al siguiente arranque.
+   equipo a las llaves viejas al cerrar (nunca a la principal sin haber estrenado), el archivo junto a `pos.llave`, y escuchar
+   solo en la misma PC al siguiente arranque.
 7. **La copia firmada** (A9-06), sin el hash de quien administra y con su vejez máxima; y **la caja de una cuenta de
    Windows** (A6-13), con el paso de la llave y la mudanza.
 8. **El cambio de llave del servicio firmado por la anterior.**
@@ -839,7 +872,17 @@ por A6-10. Se fusiona el último de la ola 2 (R4).
   - por TLS no salen `/conteo`, `/_blazor` ni los archivos;
   - la copia firmada: alterada, o de otra caja, o más vieja que 7 días, no se usa; sin el hash de quien administra;
   - la revisión de la mudanza pregunta por TLS con la llave del paquete, y lo que no puede preguntar es «error»;
-  - ni la sesión ni el PIN salen en ningún registro.
+  - ni la sesión ni el PIN salen en ningún registro, tampoco en las cabeceras de la respuesta (hoy el servicio no registra
+    peticiones; si algún día lo hace, filtra `X-Sesion` de ida y de vuelta);
+  - la ventana de la principal estrena su llave por `localhost`; al cerrar (el del día 7 y el manual), la principal sigue
+    entrando, también si todavía no la había estrenado;
+  - respaldo de antes de 2G restaurado con la transición cerrada: todas sin equipo, también la principal; en la principal, el
+    dueño da de alta su caja con el PIN de antes, pone el nuevo y da de alta a las demás; desde otro equipo, ese PIN no abre
+    nada;
+  - el PIN nuevo de una cuenta de administración igual al de antes se rechaza, lo ponga quien lo ponga (también
+    `pin-usuario`);
+  - todo PIN puesto por el código nuevo lleva la marca; el código de `Pin.Verificar` de hoy revisa bien un PIN con la marca;
+  - el alta sin `?tipo=` se rechaza;
 - **En Windows** (el trabajo `windows` del CI, y una rama desechable para sondear antes, #315):
   - Kestrel con Schannel saluda con el certificado hecho con `pos.llave` (el error de la llave efímera no sale);
   - diez arranques seguidos no dejan copias de la llave en el almacén de llaves de Windows, ni legibles para Usuarios;
@@ -872,7 +915,13 @@ por A6-10. Se fusiona el último de la ola 2 (R4).
   vez. Ya pasa hoy con la identidad; con TLS se nota en cada conexión, y la franja lo dice igual que hoy.
 - **Filtrarse `pos.llave`** deja hacerse pasar por la principal sin rastro. Lo cuida que la cuenta de diario no sea
   administradora; si pasa, todos los equipos se dan de alta otra vez.
-- **Restaurar un respaldo de antes del cambio de llaves** pide dar de alta otra vez los equipos que ya la cambiaron.
+- **Restaurar un respaldo de antes del cambio de llaves** pide dar de alta otra vez los equipos que ya la cambiaron. Si es
+  de antes de 2G y la transición ya se cerró, se quedan sin equipo todos, también la principal, y vuelven los PIN de antes.
+  La tienda se levanta desde la propia principal, sin técnico (el arranque en la misma PC). Los PIN de cajero de ese respaldo
+  son los que pudieron verse en la red: conviene volver a ofrecer cambiarlos.
+- **Un cajero que cambió su PIN y una caja todavía sin actualizar:** la marca va donde el código de hoy la lee, así que esa
+  caja lo revisa sin conexión. Si el formato del PIN largo de 2A no lo permitiera, ese cajero no entraría sin conexión en esa
+  caja mientras dure la transición: falla hacia el lado seguro.
 - **Reiniciar el servicio pide el PIN otra vez.** Es el precio de no tocar la base; se mide en el ensayo.
 - **Una caja que trabaja por la bandeja a propósito** queda marcada a los 15 minutos, pero solo si sigue latiendo. La que
   también corta el latido no queda marcada: lo que hizo llega por la bandeja, y lo cuidan 2B y la vejez de la copia. Decidir
