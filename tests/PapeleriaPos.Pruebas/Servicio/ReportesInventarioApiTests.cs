@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using Microsoft.EntityFrameworkCore;
 using PapeleriaPos.Datos;
 using PapeleriaPos.Eleventa;
+using PapeleriaPos.Herramientas.Ficticios;
 using PapeleriaPos.Nucleo;
 using PapeleriaPos.Nucleo.Catalogo;
 using PapeleriaPos.Nucleo.Contratos;
@@ -268,10 +269,12 @@ public class ReportesInventarioApiTests(ServicioDePrueba servicio) : IClassFixtu
     public async Task Los_movimientos_van_de_50_en_50_del_mas_reciente_al_mas_viejo_sin_repetirse()
     {
         var e = await PrepararAsync();
-        // El inventario inicial de la papelería ficticia: todos al cierre del mismo día, a la misma hora.
-        var dia = "&desde=2026-09-30&hasta=2026-09-30";
+        // El inventario inicial de la papelería ficticia: todos al cierre del mismo día, a la misma hora. Es su último día, que la
+        // base trae a semanas recientes (PapeleriaFicticiaReciente): ya no es siempre el 2026-09-30.
         await using var db = servicio.Base();
-        var desde = HoraMexico.AUtc(new DateTime(2026, 9, 30));
+        var cierre = HoraMexico.ALocal(await db.MovimientosInventario.Where(m => m.DocumentoTipo == GeneradorFicticios.Origen).MaxAsync(m => m.FechaUtc)).Date;
+        var dia = $"&desde={cierre:yyyy-MM-dd}&hasta={cierre:yyyy-MM-dd}";
+        var desde = HoraMexico.AUtc(cierre);
         var esperados = await db.MovimientosInventario
             .CountAsync(m => m.SucursalId == e.Caja.SucursalId && m.FechaUtc >= desde && m.FechaUtc < desde.AddDays(1));
 
