@@ -41,6 +41,8 @@ public sealed class VariantesCompactasTests : IAsyncLifetime
 
     private const string Boligrafos = "boligrafo zarcillo";
 
+    private static string Enmicado(string medida) => $"Enmicado Pampano {medida} X Metro";
+
     /// <summary>
     /// Entre tecla y tecla, más que la ráfaga de caja.js (<c>RAFAGA_MS</c>, 50 ms): cada texto intermedio llega a la venta, como al
     /// escribir a paso de persona (la revisión de la propuesta lo pidió así).
@@ -57,10 +59,11 @@ public sealed class VariantesCompactasTests : IAsyncLifetime
         _dueno = await Leer<SesionDto>(await _http.PostAsJsonAsync("api/sesion", new SolicitudEntrada("dueno", "3333")));
         var opciones = (await _http.GetFromJsonAsync<OpcionesCatalogoDto>("api/catalogo/opciones"))!;
 
-        async Task<VarianteFichaDto> CrearAsync(string nombre, string codigo, UnidadBase unidad, string presentacion, long precio)
+        async Task<VarianteFichaDto> CrearAsync(string nombre, string codigo, UnidadBase unidad, string presentacion, long precio,
+            TipoProducto tipo = TipoProducto.Mercancia)
         {
             var ficha = await Leer<FichaProductoDto>(await _http.PostAsJsonAsync("api/catalogo/productos", new SolicitudGuardarProducto(encargado.UsuarioId,
-                _caja.SucursalId, new FichaProductoDto(null, nombre, opciones.Departamentos[0].Id, null, TipoProducto.Mercancia, Impuesto.Iva16, null, true, false,
+                _caja.SucursalId, new FichaProductoDto(null, nombre, opciones.Departamentos[0].Id, null, tipo, Impuesto.Iva16, null, true, false,
                 [
                     new VarianteFichaDto(null, "", unidad, true, [new PresentacionFichaDto(null, presentacion, 1000, true, [new CodigoFichaDto(codigo)])],
                         [new PrecioFichaDto(null, 1000, precio)]),
@@ -77,6 +80,12 @@ public sealed class VariantesCompactasTests : IAsyncLifetime
         var listones = new[] { ("1.0", "Rojo"), ("1.0", "Azul"), ("3.0", "Rojo"), ("3.0", "Azul") };
         for (var i = 0; i < listones.Length; i++)
             otros.Add(await CrearAsync($"Liston Zarcillo {listones[i].Item1} {listones[i].Item2} X Metro", $"99000000330{i:00}", UnidadBase.Metro, "Metro", 600));
+
+        // Unos enmicados por metro, de otra marca (no salen con «zarcillo»): el 1.0 y el 3.0 son servicios, sin existencia; el 6.0 es
+        // mercancía y no tiene ninguno.
+        await CrearAsync(Enmicado("1.0"), "9900000034000", UnidadBase.Metro, "Metro", 2500, TipoProducto.Servicio);
+        await CrearAsync(Enmicado("3.0"), "9900000034001", UnidadBase.Metro, "Metro", 2500, TipoProducto.Servicio);
+        await CrearAsync(Enmicado("6.0"), "9900000034002", UnidadBase.Metro, "Metro", 2500);
 
         // Lo vendido decide el orden de los colores: azul 5, negro 4, rojo 3 y verde 2.
         var cajero = await Leer<SesionDto>(await _http.PostAsJsonAsync("api/sesion", new SolicitudEntrada("cajero", "1111")));
@@ -605,6 +614,90 @@ public sealed class VariantesCompactasTests : IAsyncLifetime
         }
     }
 
+    /// <summary>
+    /// Revisión del #343 (V1): con las fichitas abiertas, un clic en el renglón (su nombre, precio o existencia) es la que se ve elegida,
+    /// como Enter: la agrega; con Ctrl, la aparta; con apartados, la aparta también y agrega todos. Si lo escrito no deja ninguna a la vista,
+    /// el clic no hace nada.
+    /// </summary>
+    [Fact]
+    public async Task Con_las_fichitas_abiertas_un_clic_en_el_renglon_es_la_elegida()
+    {
+        var pagina = new PaginaQueContesta();
+        await using var v = await AbrirAsync(pagina);
+        var conCtrl = new Microsoft.AspNetCore.Components.Web.MouseEventArgs { CtrlKey = true };
+        await EscribirAsync(v, Boligrafos);
+        await TeclaAsync(v, "ArrowRight", Boligrafos);
+        await LlegarAAsync(v, "Rojo");
+        await v.Pantalla.OprimirAsync(await v.Pantalla.PorIdAsync("res-0"));
+        Assert.StartsWith($"1 {Boligrafo("Rojo")}", Assert.Single(await VentaConCopia.RenglonesAsync(v.Pantalla)));
+
+        // Ctrl+clic aparta la elegida (el negro); un clic sin Ctrl con apartados aparta la de ese momento (el gris) y agrega todos.
+        await EscribirAsync(v, Boligrafos);
+        await TeclaAsync(v, "ArrowRight", Boligrafos);
+        await LlegarAAsync(v, "Negro");
+        await v.Pantalla.DispararAsync(await v.Pantalla.PorIdAsync("res-0"), "onclick", conCtrl);
+        var tira = await ApartadosAsync(v);
+        Assert.True(EnLaTira(tira, Boligrafo("Negro")), tira);
+        Assert.False(EnLaTira(tira, Boligrafo("Azul")), tira);
+        Assert.Single(await VentaConCopia.RenglonesAsync(v.Pantalla));
+        await LlegarAAsync(v, "Gris");
+        await v.Pantalla.OprimirAsync(await v.Pantalla.PorIdAsync("res-0"));
+        var renglones = await VentaConCopia.RenglonesAsync(v.Pantalla);
+        Assert.Equal(3, renglones.Count);
+        Assert.Contains(renglones, r => r.StartsWith($"1 {Boligrafo("Negro")}", StringComparison.Ordinal));
+        Assert.Contains(renglones, r => r.StartsWith($"1 {Boligrafo("Gris")}", StringComparison.Ordinal));
+
+        // Con el filtro tapando a la elegida, el clic es la primera que queda.
+        await EscribirAsync(v, Boligrafos);
+        await TeclaAsync(v, "ArrowRight", Boligrafos);
+        await TecleaAsync(v, "r", "ro");
+        Assert.Equal("Rojo", await ElegidaAsync(v));
+        await v.Pantalla.DispararAsync(await v.Pantalla.PorIdAsync("res-0"), "onclick", conCtrl);
+        Assert.True(EnLaTira(await ApartadosAsync(v), Boligrafo("Rojo")));
+        await TeclaAsync(v, "Delete-apartado", "ro");
+        Assert.Equal("", await ApartadosAsync(v));
+
+        // Sin ninguna a la vista, ni el clic ni Ctrl+clic hacen nada.
+        await TecleaAsync(v, "x");
+        Assert.Empty(await FichitasAsync(v));
+        await v.Pantalla.OprimirAsync(await v.Pantalla.PorIdAsync("res-0"));
+        await v.Pantalla.DispararAsync(await v.Pantalla.PorIdAsync("res-0"), "onclick", conCtrl);
+        Assert.Equal(3, (await VentaConCopia.RenglonesAsync(v.Pantalla)).Count);
+        Assert.Equal("", await ApartadosAsync(v));
+        Assert.StartsWith("Ninguno dice «x»", await FiltroAsync(v));
+        Assert.Empty(v.Pantalla.Errores);
+    }
+
+    /// <summary>
+    /// Decisión 4: solo se marca lo que lleva existencia y tiene cero o menos. Un servicio no lleva existencia: no se marca, y su columna
+    /// dice «Servicio»; en la misma familia, la mercancía sin ninguna sí (la revisión de la propuesta lo pidió con un servicio de verdad).
+    /// </summary>
+    [Fact]
+    public async Task Un_servicio_en_la_familia_no_se_marca_y_la_mercancia_sin_existencia_si()
+    {
+        var pagina = new PaginaQueContesta();
+        await using var v = await AbrirAsync(pagina);
+        await EscribirAsync(v, "enmicado pampano");
+        var marcadas = (await v.Pantalla.LeerAsync()).Elementos.Where(e => TieneClase(e, "vn-valor") && TieneClase(e, "sin")).Select(TextoDe);
+        Assert.Equal(["6.0"], marcadas);
+
+        await TeclaAsync(v, "ArrowRight", "enmicado pampano");
+        Assert.Equal(["1.0", "3.0", "6.0"], await FichitasVisiblesAsync(v));
+        Assert.Equal(["6.0"], (await FichitasAsync(v)).Where(f => TieneClase(f, "sin")).Select(TextoDe));
+        string Existencia(List<ElementoDibujado> elementos) =>
+            TextoDe(elementos.Single(e => e.Clase?.StartsWith("vn-res-exist", StringComparison.Ordinal) == true));
+        foreach (var servicio in new[] { "1.0", "3.0" })
+        {
+            await LlegarAAsync(v, servicio);
+            Assert.Equal("vn-valor elegida", (await FichitasAsync(v)).Single(f => TextoDe(f) == servicio).Clase);
+            Assert.Equal("Servicio", Existencia((await v.Pantalla.LeerAsync()).Elementos));
+        }
+        await LlegarAAsync(v, "6.0");
+        Assert.Equal("vn-valor elegida sin", (await FichitasAsync(v)).Single(f => TextoDe(f) == "6.0").Clase);
+        Assert.Equal("Sin existencia", Existencia((await v.Pantalla.LeerAsync()).Elementos));
+        Assert.Empty(v.Pantalla.Errores);
+    }
+
     /// <summary>Apagado (como llega), todo como antes: → despliega un renglón por variante, ↑ ↓ los recorren y Esc cierra.</summary>
     [Fact]
     public async Task Con_el_modo_apagado_la_familia_se_despliega_como_siempre()
@@ -659,6 +752,7 @@ public sealed class VariantesCompactasTests : IAsyncLifetime
             && PantallaSinNavegador.Limpio(e.Texto).StartsWith("Modo compacto de las variantes", StringComparison.Ordinal), "el renglón del interruptor");
         Assert.Contains("Toda la tienda", renglon.Texto);
         Assert.Contains("→ entra a las fichitas", PantallaSinNavegador.Limpio(renglon.Texto));
+        Assert.Contains("Las otras cajas lo toman cuando alguien entra a ellas.", PantallaSinNavegador.Limpio(renglon.Texto));
         foreach (var (opcion, elegida) in new[] { ("apagado", "true"), ("prendido", "false") })
         {
             var boton = await p.PorIdAsync($"aj-variantes-compactas-{opcion}");

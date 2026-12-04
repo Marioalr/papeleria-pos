@@ -4138,6 +4138,14 @@
     /// <summary>Un clic en la lista agrega; con Ctrl, aparta (como Ctrl+Enter) y la lista sigue abierta.</summary>
     private async Task ClicEnLaListaAsync(MouseEventArgs e, int renglon, int valor)
     {
+        // En las fichitas, el renglón es la que se ve elegida (la que dice «Enter agrega»), como con Enter; si lo escrito no deja ninguna a
+        // la vista, el clic no agrega ni aparta nada (revisión del #343).
+        if (EnLasFichitas && renglon == _abierta && valor < 0)
+        {
+            if (FichitaALaVista() is not (>= 0 and var fichita))
+                return;
+            valor = fichita;
+        }
         if (!e.CtrlKey)
         {
             if (_apartados.Count > 0 && DeLaLista(renglon, valor) is { } tambien)
