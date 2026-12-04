@@ -290,9 +290,9 @@ jobs:
       # Contrato con la migración del servicio (auditoría 2, 1C y 1D): si tras un corte la versión nueva ya no arranca (el servicio se
       # rindió al migrar su base), correr otra vez el mismo paquete regresa al programa de antes con su base de antes. Aquí la versión que
       # no arranca es la del paquete roto (1.0.3), y lo que el servicio deja al migrar se pone a mano: su respaldo de antes de migrar, lo
-      # que escribió en la base, su marca y la base a medio migrar que apartó. La base que había no se sobrescribe: se aparta. Así quedan los
-      # tres casos en que el servicio de 1C se detiene y pide correr esto otra vez: la migración se rindió, la base no se lee, o falta su
-      # respaldo de antes de migrar.
+      # que escribió en la base, su marca, la base a medio migrar que apartó y su cuenta de respaldos antes de migrar. La base que había no
+      # se sobrescribe: se aparta, con todo eso. Así quedan los tres casos en que el servicio de 1C se detiene y pide correr esto otra vez:
+      # la migración se rindió, la base no se lee, o falta su respaldo de antes de migrar.
       - name: Un corte y la version nueva ya no arranca - al correrlo otra vez regresa a la de antes con su base
         run: |
           . .github\instalacion\ayudas.ps1
@@ -310,6 +310,7 @@ jobs:
           Set-Content -LiteralPath (Join-Path $Datos 'pos.db.migrando') -Value '{}' -Encoding ASCII
           New-Item -ItemType Directory -Force -Path (Join-Path $Datos 'migracion-cortada') | Out-Null
           Set-Content -LiteralPath (Join-Path $Datos 'migracion-cortada\pos.db') -Value 'a medio migrar' -Encoding ASCII
+          Set-Content -LiteralPath (Join-Path $Datos 'pos.db.respaldos-sin-migrar') -Value '{}' -Encoding ASCII
           # Como lo deja Windows después de intentar arrancarlo: automático y detenido.
           Set-Service -Name PapeleriaPos -StartupType Automatic
           # Y aunque se corra semanas después (la nota, de hace 20 días; los respaldos, de antes de ella): con la marca de la migración sin
@@ -325,11 +326,11 @@ jobs:
           Que ((Version-De $ExeServicio) -eq '1.0.2' -and (Get-Service -Name PapeleriaPos).StartType -eq 'Automatic') 'el programa del servicio es otra vez el 1.0.2, automatico'
           Que ((Marca revisar) -and -not (Marca revisar 'de la version nueva')) 'con la base de antes'
           Que (-not (Test-Path -LiteralPath $NotaDeActualizacion)) 'sin la nota'
-          Que (-not (Test-Path -LiteralPath (Join-Path $Datos 'pos.db.migrando')) -and -not (Test-Path -LiteralPath (Join-Path $Datos 'migracion-cortada'))) 'sin lo que dejo la migracion junto a la base'
+          Que (-not (Test-Path -LiteralPath (Join-Path $Datos 'pos.db.migrando')) -and -not (Test-Path -LiteralPath (Join-Path $Datos 'migracion-cortada')) -and -not (Test-Path -LiteralPath (Join-Path $Datos 'pos.db.respaldos-sin-migrar'))) 'sin lo que dejo la migracion junto a la base (ni su cuenta de respaldos)'
           $aparte = Join-Path $corte 'base-que-habia'
           Que ($r.Texto -match 'La base que habia se aparto en') 'dice donde aparto la base que habia'
-          Que (Marca-En (Join-Path $aparte 'pos.db') revisar 'de la version nueva') 'la base que habia (con lo de la version nueva) quedo apartada, no sobrescrita'
-          Que ((Test-Path -LiteralPath (Join-Path $aparte 'pos.db.migrando')) -and (Test-Path -LiteralPath (Join-Path $aparte 'migracion-cortada\pos.db'))) 'y con ella lo de la migracion'
+          Que (Marca-En-Esa-Base (Join-Path $aparte 'pos.db') revisar 'de la version nueva') 'la base que habia (con lo de la version nueva) quedo apartada, no sobrescrita'
+          Que ((Test-Path -LiteralPath (Join-Path $aparte 'pos.db.migrando')) -and (Test-Path -LiteralPath (Join-Path $aparte 'migracion-cortada\pos.db')) -and (Test-Path -LiteralPath (Join-Path $aparte 'pos.db.respaldos-sin-migrar'))) 'y con ella lo de la migracion, con su cuenta de respaldos'
           Que (Test-Path -LiteralPath $antesDeMigrar) 'el respaldo de antes de migrar se queda a la vista'
           # Lo que haría quien lo revisa: para que los pasos que cuentan o restauran respaldos no los vean.
           Remove-Item -LiteralPath $antesDeMigrar -Force

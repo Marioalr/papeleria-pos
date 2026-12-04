@@ -86,9 +86,11 @@ $notaDeActualizacion = Join-Path $datos 'actualizando.txt'
 $estadoUrl = "http://localhost:$Puerto/api/estado"
 # La base con su -wal y su -shm, y las marcas de la base contra apagones: se respaldan y se regresan juntas, tal como estaban.
 $archivosDeLaBase = @('pos.db', 'pos.db-wal', 'pos.db-shm', 'pos.db.en-uso', 'pos.db.danada')
-# Lo que deja el servicio al migrar la base (MigracionConRespaldo): su marca, la copia de su respaldo mientras la pone y la base a medio
-# migrar que apartó. También va y viene con la base; al regresar, lo de la versión nueva se aparta en el respaldo de esa vez.
-$deLaMigracion = @('pos.db.migrando', 'pos.db.regresando*', 'migracion-cortada')
+# Lo que deja el servicio al migrar la base (MigracionConRespaldo): su marca, la copia de su respaldo mientras la pone, la base a medio
+# migrar que apartó y la cuenta de los respaldos antes de migrar desde la última migración que terminó. También va y viene con la base;
+# al regresar, lo de la versión nueva se aparta en el respaldo de esa vez. La cuenta habla de esa base: junto a otra, la siguiente
+# migración podría tomar por bueno un respaldo que no es de ella.
+$deLaMigracion = @('pos.db.migrando', 'pos.db.regresando*', 'migracion-cortada', 'pos.db.respaldos-sin-migrar')
 # El respaldo que hace el servicio antes de migrar (pos-AAAA-MM-DD-antes-de-migrar-….db, Respaldos.AntesDeMigrar): es de la base de
 # antes, la que hace falta para regresar a mano. No se aparta con los de la versión nueva.
 $antesDeMigrar = 'antes-de-migrar'
