@@ -218,7 +218,7 @@ public sealed class MigracionConRespaldoTests : IDisposable
         var error = await Assert.ThrowsAsync<MigracionDetenidaException>(() => ArrancarAsync(Revision("1.0.900", registro)));
 
         Assert.Contains("no pudo migrar la base: falló 2 veces", error.Message);
-        Assert.Contains("vuelve a correr el instalador de esta versión (o actualizar.ps1", error.Message);
+        Assert.Contains("si se actualizó con el instalador (o con actualizar.ps1), vuelve a correrlo", error.Message);
         Assert.DoesNotContain("restaurar.ps1", error.Message);
         Assert.Contains(registro.De(LogLevel.Critical), m => m == error.Message);
         var (deLaTienda, pendientes, _) = await ComoQuedoAsync();
@@ -273,9 +273,10 @@ public sealed class MigracionConRespaldoTests : IDisposable
         var error = await Assert.ThrowsAsync<MigracionDetenidaException>(() => ArrancarAsync(Revision()));
 
         Assert.Contains($"no alcanzó a migrar la base en {MigracionConRespaldo.IntentosPorVersion} intentos", error.Message);
-        Assert.Contains("vuelve a correr el instalador de esta versión", error.Message);
         // Sin la nota de la actualización, el instalador dice «ya está instalada» (lo avisó 1D): el mensaje dice qué hacer entonces.
-        Assert.Contains("Si el instalador dice que ya está instalada", error.Message);
+        // Tercera vuelta: «si se actualizó con el instalador», y qué hacer si dice que ya está instalada.
+        Assert.Contains("si se actualizó con el instalador (o con actualizar.ps1), vuelve a correrlo", error.Message);
+        Assert.Contains("Si dice que ya está instalada (la versión se puso sin el instalador", error.Message);
         Assert.DoesNotContain("restaurar.ps1", error.Message);
         Assert.Equal(["lo vendido"], (await ComoQuedoAsync()).DeLaTienda);
         Assert.False(await TieneLaColumnaAsync());
@@ -394,7 +395,8 @@ public sealed class MigracionConRespaldoTests : IDisposable
 
         Assert.Contains("ya no está su respaldo de antes de migrar", error.Message);
         // Revisión del #326, segunda vuelta (3): qué sí sirve. Con la nota de actualizar.ps1, volver a correrlo; sin ella, un respaldo.
-        Assert.Contains("si estabas actualizando, vuelve a correr el instalador de esta versión", error.Message);
+        Assert.Contains("si se actualizó con el instalador (o con actualizar.ps1), vuelve a correrlo", error.Message);
+        Assert.Contains(@"actualizaciones\<fecha>-<versión de antes>\base", error.Message);
         Assert.Contains("volver a poner la versión de antes no basta", error.Message);
         Assert.Contains("pon un respaldo con restaurar.ps1", error.Message);
         Assert.True(await TieneLaColumnaAsync());
@@ -675,7 +677,7 @@ public sealed class MigracionConRespaldoTests : IDisposable
         foreach (var _ in Enumerable.Range(0, 3))
         {
             var error = await Assert.ThrowsAsync<MigracionDetenidaException>(() => ArrancarAsync(Revision()));
-            Assert.Contains("No se puede escribir junto a la base", error.Message);
+            Assert.Contains("No se puede escribir la marca de la migración junto a la base", error.Message);
         }
         Assert.False(Directory.Exists(CarpetaRespaldos) && Directory.EnumerateFiles(CarpetaRespaldos).Any());
         Assert.False(await TieneLaColumnaAsync());
@@ -711,6 +713,9 @@ public sealed class MigracionConRespaldoTests : IDisposable
         var error = await Assert.ThrowsAsync<MigracionDetenidaException>(() => ArrancarAsync(SeMuereAlRespaldar()));
 
         Assert.Contains($"Hoy ya se hicieron {MigracionConRespaldo.RespaldosPorDia} respaldos de antes de migrar", error.Message);
+        // Tercera vuelta: lo que sí pasó (antes decía que la migración no llegó a empezar y culpaba a otro programa).
+        Assert.Contains("ninguna migración terminó después", error.Message);
+        Assert.Contains("Si dice que ya está instalada", error.Message);
         Assert.Equal(MigracionConRespaldo.RespaldosPorDia, Directory.GetFiles(CarpetaRespaldos).Length);
         Assert.False(File.Exists(Marca));
         Assert.False(await TieneLaColumnaAsync());
@@ -998,6 +1003,228 @@ public sealed class MigracionConRespaldoTests : IDisposable
         {
             ArchivosDePrueba.BorrarCarpeta(foto);
         }
+    }
+
+    // ── Tercera revisión del #326 ──
+
+    private string SinMigrar => Ruta + ".respaldos-sin-migrar";
+
+    /// <summary>
+    /// Revisión del #326, tercera vuelta (1): el tope cuenta los respaldos de antes de migrar desde la última migración que terminó. Antes
+    /// contaba los archivos del día, y cada actualización o restauración de un respaldo viejo que terminaba bien también contaba: el cuarto
+    /// arranque así se negaba con un mensaje falso, y en una restauración nada lo atendía hasta el día siguiente.
+    /// </summary>
+    [Fact]
+    public async Task Las_migraciones_que_terminan_no_cuentan_para_el_tope()
+    {
+        await BaseDeAntesAsync();
+        await EjecutarAsync("PRAGMA wal_checkpoint(TRUNCATE);");
+        var deAntes = Path.Combine(_carpeta, "base-de-antes.db");
+        File.Copy(Ruta, deAntes);
+        var veces = MigracionConRespaldo.RespaldosPorDia + 2;
+        foreach (var _ in Enumerable.Range(0, veces))
+        {
+            // Como una restauración de un respaldo de una versión de antes.
+            foreach (var final in new[] { "", "-wal", "-shm" })
+                File.Delete(Ruta + final);
+            File.Copy(deAntes, Ruta);
+
+            await ArrancarAsync(Revision());
+
+            Assert.Empty((await ComoQuedoAsync()).Pendientes);
+            Assert.False(File.Exists(SinMigrar));
+        }
+        Assert.Equal(veces, Directory.GetFiles(CarpetaRespaldos).Length);
+    }
+
+    /// <summary>
+    /// Revisión del #326, tercera vuelta (1 y 6): el tope es por día. Con la fecha de la PC cambiada (otro día, o el reloj movido para atrás),
+    /// la cuenta es de otra fecha y se vuelve a empezar; al terminar una migración, la cuenta se borra.
+    /// </summary>
+    [Fact]
+    public async Task El_tope_vuelve_a_empezar_con_otra_fecha_y_se_borra_al_terminar()
+    {
+        await BaseDeAntesAsync();
+        var mediodia = DateTime.UtcNow.Date.AddHours(18);
+        RevisionAlArrancar A(DateTime hora, bool seMuere)
+        {
+            var revision = Revision();
+            revision.Migracion.RelojUtc = () => hora;
+            if (seMuere)
+                revision.Migracion.AlPaso = paso =>
+                {
+                    if (paso == "respaldada")
+                        throw new SeFueLaLuz();
+                };
+            return revision;
+        }
+        foreach (var _ in Enumerable.Range(0, MigracionConRespaldo.RespaldosPorDia))
+            await Assert.ThrowsAsync<SeFueLaLuz>(() => ArrancarAsync(A(mediodia, seMuere: true)));
+        await Assert.ThrowsAsync<MigracionDetenidaException>(() => ArrancarAsync(A(mediodia, seMuere: false)));
+
+        // El reloj de la PC, un día para atrás: es otra fecha.
+        await Assert.ThrowsAsync<SeFueLaLuz>(() => ArrancarAsync(A(mediodia.AddDays(-1), seMuere: true)));
+        Assert.Equal(1, (int)System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(SinMigrar))!["respaldos"]!);
+        // Y el día siguiente.
+        await ArrancarAsync(A(mediodia.AddDays(1), seMuere: false));
+
+        Assert.Empty((await ComoQuedoAsync()).Pendientes);
+        Assert.Equal(["lo vendido"], (await ComoQuedoAsync()).DeLaTienda);
+        Assert.False(File.Exists(SinMigrar));
+        Assert.Equal(MigracionConRespaldo.RespaldosPorDia + 2, Directory.GetFiles(CarpetaRespaldos).Length);
+    }
+
+    /// <summary>
+    /// Revisión del #326, tercera vuelta (2): no poder borrar el temporal de la prueba de la marca (un antivirus que lo detiene un momento) no
+    /// detiene el arranque: la marca se escribe igual.
+    /// </summary>
+    [Fact]
+    public async Task Si_no_se_puede_borrar_el_temporal_de_la_prueba_igual_se_migra()
+    {
+        await BaseDeAntesAsync();
+        var revision = Revision();
+        revision.Migracion.BorrarArchivo = _ => throw new IOException("El antivirus lo tiene abierto.");
+
+        await ArrancarAsync(revision);
+
+        Assert.Empty((await ComoQuedoAsync()).Pendientes);
+        Assert.False(File.Exists(Marca));
+    }
+
+    /// <summary>
+    /// Revisión del #326, tercera vuelta (5): la prueba de la marca también ve que la marca que ya está se pueda reemplazar (aquí, una carpeta en
+    /// su lugar). Antes solo probaba crear el temporal, y cada reinicio hacía otra copia completa hasta el tope.
+    /// </summary>
+    [Fact]
+    public async Task Si_la_marca_que_ya_esta_no_se_puede_reemplazar_no_se_hace_el_respaldo()
+    {
+        await BaseDeAntesAsync();
+        Directory.CreateDirectory(Marca);
+        foreach (var _ in Enumerable.Range(0, 3))
+        {
+            var error = await Assert.ThrowsAsync<MigracionDetenidaException>(() => ArrancarAsync(Revision()));
+            Assert.Contains("No se puede escribir la marca de la migración", error.Message);
+        }
+        Assert.False(Directory.Exists(CarpetaRespaldos) && Directory.EnumerateFiles(CarpetaRespaldos).Any());
+
+        Directory.Delete(Marca);
+        await ArrancarAsync(Revision());
+
+        Assert.Empty((await ComoQuedoAsync()).Pendientes);
+    }
+
+    /// <summary>
+    /// Revisión del #326, tercera vuelta (5): una marca de esta base que ya está (la de otra versión que se rindió) se reemplaza en la prueba por
+    /// lo mismo que dice, y la migración de esta versión sigue con su propia cuenta.
+    /// </summary>
+    [Fact]
+    public async Task La_prueba_de_la_marca_deja_la_que_ya_esta_como_estaba()
+    {
+        await BaseDeAntesAsync();
+        foreach (var _ in Enumerable.Range(0, MigracionConRespaldo.FallasPorVersion))
+            await Assert.ThrowsAsync<MigracionQueFalla>(() => ArrancarAsync(Revision("1.0.1"), new Corte(() => new MigracionQueFalla())));
+        // Se rindió: la base ya es la de antes y la marca dice «restaurada».
+        await Assert.ThrowsAsync<MigracionDetenidaException>(() => ArrancarAsync(Revision("1.0.1")));
+        var antes = File.ReadAllText(Marca);
+        Assert.True(LeerMarca()["restaurada"]!.GetValue<bool>());
+        var revision = Revision();
+        string? enLaPrueba = null;
+        revision.Migracion.AlPaso = paso =>
+        {
+            if (paso == "respaldada")
+                enLaPrueba = File.ReadAllText(Marca);
+        };
+
+        await ArrancarAsync(revision);
+
+        Assert.Equal(antes, enLaPrueba);
+        Assert.Empty((await ComoQuedoAsync()).Pendientes);
+    }
+
+    /// <summary>
+    /// Revisión del #326, tercera vuelta (6): una marca que el siguiente arranque no entendería de verdad no se escribe (aquí, sin versión), y la
+    /// base no se toca.
+    /// </summary>
+    [Fact]
+    public async Task Una_marca_que_no_serviria_no_se_escribe_y_la_base_no_se_toca()
+    {
+        await BaseDeAntesAsync();
+
+        var error = await Assert.ThrowsAsync<MigracionDetenidaException>(() => ArrancarAsync(Revision(" ")));
+
+        Assert.Contains("No se escribe la marca de la migración", error.Message);
+        Assert.Contains("sin versión", error.Message);
+        Assert.False(File.Exists(Marca));
+        Assert.False(await TieneLaColumnaAsync());
+        Assert.Equal(["lo vendido"], (await ComoQuedoAsync()).DeLaTienda);
+    }
+
+    /// <summary>
+    /// Revisión del #326, tercera vuelta (6), la segunda revisión de la ficha: si entre el arranque (que regresó el respaldo) y la migración se
+    /// pone otra base (una restauración pedida), se respalda esa y no se sigue con el respaldo de antes. Si se siguiera, un corte regresaría el
+    /// respaldo viejo encima de la base nueva.
+    /// </summary>
+    [Fact]
+    public async Task Si_se_pone_otra_base_entre_el_arranque_y_la_migracion_se_respalda_esa()
+    {
+        await CortadaAsync();
+        var revision = Revision();
+        revision.Revisar();
+        // Otra base: la de antes con otra venta, y sin la ficha (como cualquier base que alguien pone).
+        await EjecutarAsync("PRAGMA user_version = 0; INSERT INTO \"DeLaTienda\" VALUES ('lo de la otra base');");
+        var opciones = new DbContextOptionsBuilder<PosDbContext>().UseSqlite(Cadena).AddInterceptors(new Corte());
+        await using (var db = new PosDbContext(opciones.Options))
+            await Assert.ThrowsAsync<SeFueLaLuz>(() => revision.PrepararAsync(db));
+        Assert.Equal(2, Directory.GetFiles(CarpetaRespaldos).Length);
+
+        await ArrancarAsync(Revision());
+
+        Assert.Equal(["lo vendido", "lo de la otra base"], (await ComoQuedoAsync()).DeLaTienda);
+        Assert.Empty((await ComoQuedoAsync()).Pendientes);
+    }
+
+    /// <summary>
+    /// Revisión del #326, tercera vuelta (3): un Respaldos:Carpeta vacío (TareasDeFondo lo acepta) ya no impide arrancar: el respaldo de antes
+    /// de migrar va en respaldos, junto a la base.
+    /// </summary>
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    public async Task Con_la_carpeta_de_respaldos_vacia_el_respaldo_va_junto_a_la_base(string carpeta)
+    {
+        await BaseDeAntesAsync();
+        var revision = new RevisionAlArrancar(Cadena, carpeta, new RevisionRapidaSqlite(), new RegistroDePrueba<RevisionAlArrancar>());
+
+        await ArrancarAsync(revision);
+
+        Assert.Empty((await ComoQuedoAsync()).Pendientes);
+        Assert.Single(Directory.GetFiles(Path.Combine(_carpeta, "respaldos")));
+    }
+
+    /// <summary>
+    /// Revisión del #326, tercera vuelta (4): con el disco lleno al poner la ficha, si tampoco se pudo anotar en la marca que el intento no
+    /// cuenta, el mensaje no dice «esto no gasta intentos».
+    /// </summary>
+    [Fact]
+    public async Task Con_el_disco_lleno_si_no_se_puede_devolver_el_intento_el_mensaje_no_lo_promete()
+    {
+        await CortadaAsync();
+        CambiarMarca(marca => marca["intentos"] = 5);
+        var revision = Revision();
+        revision.Migracion.AlPaso = paso =>
+        {
+            if (paso != "marcada")
+                return;
+            Directory.CreateDirectory(Marca + ".tmp");
+            throw new SqliteException("disco lleno", 13);
+        };
+
+        var error = await Assert.ThrowsAsync<MigracionDetenidaException>(() => ArrancarAsync(revision));
+
+        Assert.Contains("este intento sí cuenta", error.Message);
+        Assert.DoesNotContain("esto no gasta intentos", error.Message);
+        Assert.Equal(6, (int)LeerMarca()["intentos"]!);
+        Directory.Delete(Marca + ".tmp");
     }
 
     /// <summary>Copia la carpeta (con sus subcarpetas) aunque la base esté abierta: lo que hay en el disco en ese instante.</summary>
