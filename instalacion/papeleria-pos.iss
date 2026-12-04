@@ -2659,8 +2659,9 @@ begin
 end;
 
 { Qué hizo actualizar.ps1 con una actualización que se había cortado a la mitad (A12-03): «terminada» (con los programas nuevos ya puestos,
-  la terminó y contesta), «regresada» (primero regresó a lo de antes con su respaldo y después actualizó) o «retomada» (no se había
-  cambiado nada y se empezó otra vez). Vacío si no había ninguna. }
+  la terminó y contesta), «regresada» (primero regresó a lo de antes con su respaldo y después actualizó), «adelante» (no quedó y pudo
+  vender con la base que hay: no regresó y siguió con un paquete más nuevo) o «retomada» (no se había cambiado nada y se empezó otra
+  vez). Vacío si no había ninguna. }
 function CortadaRetomada: String;
 begin
   if ProgramaBien then
@@ -3161,6 +3162,9 @@ begin
   else if CortadaRetomada = 'regresada' then
     Texto := Texto + 'LA ACTUALIZACIÓN ANTERIOR SE HABÍA CORTADO A LA MITAD (se fue la luz o se cerró): primero se regresó a la versión de antes '
       + 'con su respaldo (los programas, y la base solo si la versión nueva la dejó a medio migrar), y después se siguió con esta.' + #13#10
+  else if CortadaRetomada = 'adelante' then
+    Texto := Texto + 'LA ACTUALIZACIÓN ANTERIOR SE HABÍA CORTADO A LA MITAD (se fue la luz o se cerró) y esa versión no quedó. Como pudo vender '
+      + 'con la base que hay, no se regresó: se siguió con esta, que la respaldó como siempre.' + #13#10
   else if CortadaRetomada = 'retomada' then
     Texto := Texto + 'Una actualización anterior se cortó antes de cambiar los programas: se empezó otra vez.' + #13#10;
   { Solo se aparta una base con la que nadie vendió: la de una versión nueva que no llegó a contestar, o que no terminó de migrar. }

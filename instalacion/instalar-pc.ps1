@@ -1503,7 +1503,8 @@ function Instalar {
     # El programa: si ya estaba (con los scripts o con el instalador), actualizar.ps1, que respalda la base y los programas y regresa
     # solo si la version nueva no arranca. Con la misma version no hace nada, salvo retomar una actualizacion que se corto a la mitad (su
     # nota; auditoria 2, A12-03): con el servicio nuevo ya puesto la termina («terminada»; con un paquete mas nuevo, despues actualiza); si
-    # no quedo, o quedo a medias de otra forma, primero regresa a lo de antes con su respaldo y despues actualiza («regresada»); sin haber
+    # no quedo, o quedo a medias de otra forma, primero regresa a lo de antes con su respaldo y despues actualiza («regresada»), o, si no
+    # quedo y pudo vender con la base que hay, sigue hacia adelante con un paquete mas nuevo, sin regresar («adelante»); sin haber
     # cambiado nada, la empieza otra vez («retomada»). Eso se dice aparte («actualizacion-cortada»), no como «ya tenia esta version». Y si
     # al regresar aparto la base que habia, donde quedo.
     if ($habiaServicio -or $habiaCaja) {
@@ -1537,6 +1538,10 @@ function Instalar {
         } elseif (@($corrida.Lineas | Where-Object { $_ -match 'Se regreso la actualizacion que se habia cortado' }).Count -gt 0) {
             $retomada = 'regresada'
             Escribir 'Una actualizacion que se habia cortado a la mitad se regreso primero a lo de antes con su respaldo, y despues se actualizo.'
+        } elseif (@($corrida.Lineas | Where-Object { $_ -match 'se sigue hacia adelante, con un respaldo nuevo' }).Count -gt 0) {
+            # La version nueva de esa vez no quedo y pudo vender con la base que hay: no se regreso, se siguio con este paquete (mayor).
+            $retomada = 'adelante'
+            Escribir 'Una actualizacion que se habia cortado a la mitad no quedo, y como pudo vender con la base que hay no se regreso: se siguio con esta.'
         } elseif (@($corrida.Lineas | Where-Object { $_ -match 'se corto antes de cambiar los programas' }).Count -gt 0) {
             $retomada = 'retomada'
             Escribir 'Una actualizacion anterior se corto antes de cambiar los programas: se empezo otra vez.'
