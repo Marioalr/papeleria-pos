@@ -204,6 +204,12 @@
 
     /// <summary>«Quién manda en el catálogo»: solo se ve en el piloto con eleventa.</summary>
     private QuienMandaEnElCatalogoDto? _catalogo;
+
+    /// <summary>
+    /// Cómo va la subida al central, si la caja principal lo tiene encendido (Central:Activo): sin él sus rutas no existen (404) y el grupo
+    /// «Central» no se ve (auditoría 2, AD-02). Solo para saber si se enseña: la tarjeta lee lo suyo.
+    /// </summary>
+    private EstadoDelCentralDto? _central;
     private string? _errorTienda;
     private string? _errorTicket;
     private string? _errorMargenes;
@@ -270,6 +276,9 @@
                 : Task.CompletedTask,
             Sesion.Puede(AccionControlada.ConfigurarTienda)
                 ? CargarAsync(async () => _catalogo = await Cliente.QuienMandaEnElCatalogoAsync(Caja.Id), _ => { })
+                : Task.CompletedTask,
+            Sesion.Puede(AccionControlada.ConfigurarTienda)
+                ? CargarAsync(async () => _central = await Cliente.CentralAsync(Caja.Id, Sesion.UsuarioId), _ => { })
                 : Task.CompletedTask,
             CargarAsync(async () => _versionPrincipal = (_principal = await Cliente.EstadoDeLaPrincipalAsync())?.Version, _ => { }),
             Sesion.Puede(AccionControlada.ConfigurarTienda)
@@ -851,7 +860,7 @@
                     Ayuda = "En la caja principal; los de más días se borran solos.",
                     Permiso = AccionControlada.ConfigurarTienda,
                     NoListo = NoListoRespaldos,
-                    Dice = () => $"{_respaldos!.Carpeta} · los de los últimos {_respaldos.Dias} días",
+                    Dice = () => $"{_respaldos!.Carpeta} · {_respaldos.Guardan ?? $"los de los últimos {_respaldos.Dias} días"}",
                     Palabras = "carpeta copia base dias",
                 },
                 new(Respaldar, "Respaldar ahora")
@@ -879,12 +888,13 @@
             ],
         },
         // El central (docs/propuestas/central-subida-y-cuadre.md, «La tarjeta «Central»»; paso 5, 2026-12-02): enlazar la tienda y cómo va la
-        // subida. Lo atiende el servicio de la caja principal.
+        // subida. Lo atiende el servicio de la caja principal, y solo se ve si ahí está encendido (Central:Activo, apagado de fábrica): una
+        // sucursal sin central no tiene la tarjeta (auditoría 2, AD-02).
         new("central", "Central", "red")
         {
             Descripcion = "El servidor central guarda una copia viva de esta tienda fuera de ella: la caja principal le manda todo, en segundos cuando hay internet. La venta no depende de él.",
             SeGuarda = false,
-            Visible = () => Sesion.Puede(AccionControlada.ConfigurarTienda),
+            Visible = () => Sesion.Puede(AccionControlada.ConfigurarTienda) && _central is not null,
             Ajustes =
             [
                 new("central-enlace", "Enlace con el central")

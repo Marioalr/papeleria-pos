@@ -43,7 +43,8 @@ public class CanalAlCentral
 
     /// <summary>
     /// Solo a la dirección validada (<see cref="ApiCentralDeLaTienda.Direccion"/>): sin seguir redirecciones (con un 307 el código o los
-    /// lotes irían a otra parte) ni el proxy del sistema (saldrían de NetBird).
+    /// lotes irían a otra parte) ni el proxy del sistema (saldrían de NetBird). Con <c>https://</c>, el certificado se valida como siempre:
+    /// aquí nunca va un <c>RemoteCertificateValidationCallback</c> que se lo salte (lo cuida <c>EnlazarConElCentralTests</c>).
     /// </summary>
     internal static readonly SocketsHttpHandler Compartido = new()
     {
@@ -157,6 +158,13 @@ public sealed class SubidaAlCentral(
     /// <summary>Si ya se vio en esta corrida que la base tiene <see cref="LotesDeLaTienda.FueraEscrito"/>.</summary>
     private bool _fueraEscritoVisto;
     private volatile EstadoDeLaSubida _estado = new(ComoVaLaSubida.SinEnlace, null, DateTime.UtcNow, null);
+    /// <summary>Si ya se dijo en el registro que hay un enlace guardado con el central apagado en esta PC (una vez por corrida).</summary>
+    private bool _enlaceApagadoDicho;
+    /// <summary>La próxima vez que se revisan los avisos de enlazar o desenlazar que ya cumplieron su plazo.</summary>
+    private DateTime _revisarAvisosDelEnlace = DateTime.MinValue;
+
+    /// <summary>Cada cuánto se revisa si hay avisos de enlazar o desenlazar que ya se van (<see cref="ApiCentralDeLaTienda.AvisoDelEnlaceDura"/>).</summary>
+    private static readonly TimeSpan CadaCuantoLosAvisosDelEnlace = TimeSpan.FromMinutes(10);
 
     /// <summary>Cómo va, para la tarjeta.</summary>
     public EstadoDeLaSubida Estado => _estado;
@@ -320,10 +328,24 @@ public sealed class SubidaAlCentral(
 
     private async Task<TimeSpan> HacerLaVueltaAsync(CancellationToken ct)
     {
-        // Si el archivo está pero no se abre, lanza EnlaceQueNoSeLeyo: lo atiende TrasFallarAsync.
-        var enlazada = enlace.Leer();
         await using var alcance = alcances.CreateAsyncScope();
         var db = alcance.ServiceProvider.GetRequiredService<PosDbContext>();
+        // Haya o no enlace, y aunque el central esté apagado: los avisos de enlazar o desenlazar se van solos.
+        await QuitarAvisosViejosDelEnlaceAsync(db, ct);
+        // Con el central apagado en esta PC (Central:Activo, de fábrica), no hay enlace aunque quede el archivo de cuando estaba encendido
+        // (auditoría 2, AD-01): no se sube nada y la bandeja se apagó al arrancar.
+        if (!EnlaceConElCentral.Activo(alcance.ServiceProvider.GetRequiredService<IConfiguration>()))
+        {
+            if (!_enlaceApagadoDicho && enlace.LeerSinFallar() is var (guardado, ilegible) && (guardado is not null || ilegible || enlace.Danado))
+            {
+                log.LogWarning("Subida al central: hay un enlace guardado, pero el central está apagado en esta PC ({Clave}): no se sube nada.",
+                    EnlaceConElCentral.ClaveActivo);
+                _enlaceApagadoDicho = true;
+            }
+            return Poner(ComoVaLaSubida.SinEnlace, null, SinNadaQueHacer);
+        }
+        // Si el archivo está pero no se abre, lanza EnlaceQueNoSeLeyo: lo atiende TrasFallarAsync.
+        var enlazada = enlace.Leer();
         if (enlazada is null)
         {
             if (!enlace.Danado)
@@ -547,6 +569,28 @@ public sealed class SubidaAlCentral(
             _avisoDeEpoca = false;
         }
         return Poner(ComoVaLaSubida.AlDia, null, CadaCuanto);
+    }
+
+    /// <summary>
+    /// Retira los avisos de enlazar o desenlazar que ya cumplieron su plazo (<see cref="ApiCentralDeLaTienda.AvisoDelEnlaceDura"/>), cada
+    /// <see cref="CadaCuantoLosAvisosDelEnlace"/>. Si falla, solo lo dice en el registro: no es una falla de la subida.
+    /// </summary>
+    private async Task QuitarAvisosViejosDelEnlaceAsync(PosDbContext db, CancellationToken ct)
+    {
+        var ahora = reloj.GetUtcNow().UtcDateTime;
+        if (ahora < _revisarAvisosDelEnlace)
+            return;
+        _revisarAvisosDelEnlace = ahora + CadaCuantoLosAvisosDelEnlace;
+        try
+        {
+            if (await ApiCentralDeLaTienda.QuitarAvisosViejosDelEnlaceAsync(db, ahora, ct) > 0)
+                await db.SaveChangesAsync(ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            log.LogWarning(ex, "Subida al central: no se pudieron quitar los avisos viejos de enlazar o desenlazar; se reintenta más tarde.");
+            db.ChangeTracker.Clear();
+        }
     }
 
     /// <summary>Quita un aviso de la subida (<see cref="Avisos"/> más <paramref name="clave"/>) de la sucursal de esta base, si lo hay.</summary>

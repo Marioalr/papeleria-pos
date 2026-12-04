@@ -362,7 +362,8 @@ public static class ApiConfiguracion
     }
 
     private static RespaldosDto EstadoDeRespaldos(ServicioRespaldos respaldos, RestauracionDeRespaldos restauracion) =>
-        new(respaldos.Carpeta, respaldos.Dias, respaldos.Ultimo(), respaldos.NoSeHacenPorque, respaldos.EstadoAhora, restauracion.Ultima, respaldos.Fallo);
+        new(respaldos.Carpeta, respaldos.Dias, respaldos.Ultimo(), respaldos.NoSeHacenPorque, respaldos.EstadoAhora, restauracion.Ultima, respaldos.Fallo,
+            respaldos.Guardan);
 
     private static async Task<MandarConteosDto> MandarConteosAsync(PosDbContext db, Guid sucursalId, OpcionesEleventa eleventa) =>
         new(eleventa.Activo,

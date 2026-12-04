@@ -82,7 +82,7 @@ public sealed class RespaldarAhoraEnSegundoPlanoTests : IDisposable
 
         Assert.Null(terminado.Fallo);
         Assert.True(File.Exists(terminado.Hecho!.Ruta));
-        Assert.Equal("No se pudieron borrar los respaldos de hace más de 30 días: El archivo pos-2026-09-01.db está ocupado.", terminado.Hecho.AvisoLimpieza);
+        Assert.Equal("No se pudieron borrar los respaldos viejos: El archivo pos-2026-09-01.db está ocupado.", terminado.Hecho.AvisoLimpieza);
     }
 
     /// <summary>Con el disco lleno la copia falla cada hora: si no se limpiara, los de hace más días no se borrarían nunca y nunca volvería a caber.</summary>

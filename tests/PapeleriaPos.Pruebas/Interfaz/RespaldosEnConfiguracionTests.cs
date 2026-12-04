@@ -66,6 +66,8 @@ public sealed class RespaldosEnConfiguracionTests : IDisposable
         Assert.Contains("Último respaldo", antes);
         Assert.Contains("Todavía no hay ninguno", antes);
         Assert.Contains($"{_carpeta} · los de los últimos 30 días", antes);
+        // Auditoría 2, A12-09 a: lo que se guarda de verdad (de una semana para atrás, uno por día; y el tope).
+        Assert.Contains("(después de 7, uno por día), hasta 5", antes);
         // Restaurar, como en el prototipo: su renglón con «Elegir respaldo…»; la lista no se ve hasta abrirla.
         Assert.Contains("Restaurar un respaldo", antes);
         Assert.Contains("Elegir respaldo…", antes);

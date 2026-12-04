@@ -12,26 +12,96 @@ namespace PapeleriaPos.Servicio.Central;
 /// Lo de la tarjeta «Central» de Configuración, en la tienda (docs/propuestas/central-subida-y-cuadre.md, «El enlace en la tienda»): cómo va
 /// la subida, enlazar con la dirección y el código, desenlazar y reintentar. Todo con «Configuración de la tienda», de quien entró a la caja.
 /// La llave nunca sale de aquí: ni a la caja, ni al registro, ni a la bitácora.
+/// <para>
+/// Enlazar es mandarle toda la tienda a otra máquina (auditoría 2, AD-01). Por eso: estas rutas solo existen con el central encendido en
+/// esta PC (<see cref="EnlaceConElCentral.ClaveActivo"/>, apagado de fábrica); se enlaza solo desde la ventana de la caja principal, en la PC
+/// del servicio (<see cref="DesdeLaPrincipal"/>), nunca con la llave del celular ni de otra caja; quien enlaza vuelve a escribir su PIN, como
+/// al restaurar un respaldo; la dirección es la IP de NetBird del central o una con <c>https://</c> y un certificado válido
+/// (<see cref="Direccion"/>); y enlazar o desenlazar deja un aviso en el «!» de todas las cajas.
+/// </para>
 /// </summary>
 public static class ApiCentralDeLaTienda
 {
+    /// <summary>A quien quiere enlazar desde otro lado que la ventana de la caja principal en la PC del servicio.</summary>
+    public const string SoloLaPrincipal = "Se enlaza desde la caja principal, en la PC del servicio, con tu PIN: no desde otra caja, el celular ni el navegador.";
+
+    /// <summary>El código de <see cref="SoloLaPrincipal"/>.</summary>
+    public const string CodigoSoloLaPrincipal = RechazosDelEnlace.SoloLaPrincipal;
+
+    /// <summary>
+    /// La clave de los avisos de enlazar y desenlazar (módulo «central»), aparte de los de la subida (<see cref="SubidaAlCentral.Avisos"/>):
+    /// desenlazar no los quita. Cada vez, uno nuevo; nadie los quita a mano, y se van solos a los <see cref="AvisoDelEnlaceDura"/>.
+    /// </summary>
+    public const string AvisosDelEnlace = "enlace:";
+
+    /// <summary>Lo que dura a la vista el aviso de enlazar o desenlazar: alcanza un fin de semana.</summary>
+    public static readonly TimeSpan AvisoDelEnlaceDura = TimeSpan.FromDays(3);
+
+    /// <summary>
+    /// Retira los avisos de enlazar o desenlazar que ya cumplieron <see cref="AvisoDelEnlaceDura"/>. No guarda: lo guarda quien llama. Regresa
+    /// cuántos retiró.
+    /// </summary>
+    public static async Task<int> QuitarAvisosViejosDelEnlaceAsync(PosDbContext db, DateTime ahoraUtc, CancellationToken ct = default)
+    {
+        var limite = ahoraUtc - AvisoDelEnlaceDura;
+        var viejos = await db.Avisos.Where(a => a.Modulo == Nucleo.Avisos.ModulosDeAvisos.Central.Clave && a.RetiradoUtc == null
+            && a.Clave.StartsWith(AvisosDelEnlace) && a.DesdeUtc <= limite).ToListAsync(ct);
+        foreach (var aviso in viejos)
+            aviso.RetiradoUtc = ahoraUtc;
+        return viejos.Count;
+    }
+
+    /// <summary>
+    /// Las rutas de la tarjeta, solo con el central encendido en esta PC (<see cref="EnlaceConElCentral.ClaveActivo"/>): una sucursal sin
+    /// central no las tiene (contestan 404, o 405 a un POST, y la Configuración no enseña la tarjeta).
+    /// </summary>
     public static void MapearApiCentralDeLaTienda(this IEndpointRouteBuilder app)
     {
+        if (!EnlaceConElCentral.Activo(app.ServiceProvider.GetRequiredService<IConfiguration>()))
+            return;
         var api = app.MapGroup("/api/cajas/{cajaId:guid}/central").ConErrores().SoloSuCaja();
 
-        api.MapGet("", async (Guid cajaId, Guid usuarioId, PosDbContext db, EnlaceConElCentral enlace, SubidaAlCentral subida, CancellationToken ct) =>
+        api.MapGet("", async (Guid cajaId, Guid usuarioId, HttpContext http, PosDbContext db, EnlaceConElCentral enlace, SubidaAlCentral subida,
+            CancellationToken ct) =>
         {
-            await ExigirAsync(db, cajaId, usuarioId, ct);
-            return await EstadoAsync(db, enlace, subida, ct);
+            var caja = await ExigirAsync(db, cajaId, usuarioId, ct);
+            return await EstadoAsync(db, enlace, subida, ct, DesdeLaPrincipal(http, caja));
         });
 
-        api.MapPost("/enlace", async (Guid cajaId, SolicitudEnlaceDelCentral s, PosDbContext db, EnlaceConElCentral enlace, SubidaAlCentral subida,
-            CanalAlCentral canal, ModoPrueba prueba, IConfiguration configuracion, TimeProvider reloj, CancellationToken ct) =>
+        api.MapPost("/enlace", async (Guid cajaId, SolicitudEnlaceDelCentral s, HttpContext http, PosDbContext db, EnlaceConElCentral enlace,
+            SubidaAlCentral subida, CanalAlCentral canal, ModoPrueba prueba, IConfiguration configuracion, TimeProvider reloj, CancellationToken ct) =>
         {
             var caja = await ExigirAsync(db, cajaId, s.UsuarioId, ct);
+            var control = new ServicioControl(db);
+            // Antes que nada más: desde otro lado no se revisa ni la dirección ni el PIN. El intento queda en la bitácora, con la caja de la llave.
+            if (!DesdeLaPrincipal(http, caja))
+            {
+                control.Registrar(caja.SucursalId, caja.Id, s.UsuarioId, AccionControlada.ConfigurarTienda,
+                    $"Intentó enlazar con el central desde {DeDonde(http, caja)}", resultado: ResultadoBitacora.Negado);
+                await db.SaveChangesAsync(ct);
+                throw new RechazoConCodigo(SoloLaPrincipal, CodigoSoloLaPrincipal, StatusCodes.Status403Forbidden);
+            }
             if (prueba.Activo)
                 throw new InvalidOperationException("En el modo de prueba no se enlaza con el central: su base no es la de la tienda.");
-            var direccion = Direccion(s.Direccion);
+            // La dirección antes del PIN: escribirla mal no gasta un intento. El PIN antes de hablarle al central: sin él, el código no se gasta.
+            Uri direccion;
+            try
+            {
+                direccion = Direccion(s.Direccion);
+            }
+            catch (ArgumentException ex)
+            {
+                throw new RechazoConCodigo(ex.Message, RechazosDelEnlace.Direccion);
+            }
+            try
+            {
+                await control.ConfirmarPinAsync(s.UsuarioId, s.Pin, caja.SucursalId, caja.Id, AccionControlada.ConfigurarTienda,
+                    $"enlazar con el central en {direccion}", ct);
+            }
+            catch (InvalidOperationException ex) when (ex is not RechazoConCodigo)
+            {
+                throw new RechazoConCodigo(ex.Message, RechazosDelEnlace.Pin);
+            }
             var sucursal = await IdentidadDeLaInstalacion.SucursalAsync(db, ct)
                 ?? throw new InvalidOperationException("La base todavía no dice de qué sucursal es: primero se termina de instalar.");
             var nombre = await db.Sucursales.Where(x => x.Id == sucursal).Select(x => x.Nombre).SingleAsync(ct);
@@ -42,21 +112,28 @@ public static class ApiCentralDeLaTienda
             // Lo que se guarda tiene que servir: con la llave y de esta sucursal.
             if (string.IsNullOrWhiteSpace(respuesta.Llave) || respuesta.Sucursal != sucursal)
                 throw new InvalidOperationException($"En {direccion} contestó algo que no es un central de esta tienda: revisa la dirección.");
+            var antes = enlace.LeerSinFallar().Enlace?.Direccion;
             enlace.Guardar(new EnlaceGuardado(direccion, respuesta.Llave, sucursal, reloj.GetUtcNow().UtcDateTime));
             // Los avisos de un enlace de antes («dejó de subir», «el enlace no sirve») ya no valen.
             await new RegistroAvisos(db).QuitarAsync(caja.SucursalId, Nucleo.Avisos.ModulosDeAvisos.Central.Clave, SubidaAlCentral.Avisos, ct: ct);
-            new ServicioControl(db).Registrar(caja.SucursalId, caja.Id, s.UsuarioId, AccionControlada.ConfigurarTienda,
+            control.Registrar(caja.SucursalId, caja.Id, s.UsuarioId, AccionControlada.ConfigurarTienda,
                 $"Enlazó la sucursal con el central en {direccion}");
+            await AvisarAsync(db, caja, s.UsuarioId, reloj, antes is not null && antes != direccion
+                ? $"La tienda cambió de central: ahora sube a {direccion}"
+                : $"La tienda se enlazó con el central en {direccion}",
+                (antes is not null && antes != direccion ? $"Antes subía a {antes}. " : "")
+                + "Desde ahora le sube todo lo de la tienda (ventas, clientes, cortes, inventario). Si no lo hizo alguien de la tienda, desenlázala en "
+                + "Configuración › Central y avísale a quien lleva el sistema.", ct);
             await db.SaveChangesAsync(ct);
             if (EnlaceConElCentral.BandejaEncendida(configuracion, enlazada: true, prueba.Activo))
                 await BandejaDelCentral.EncenderAsync(db, ct);
             // También si estaba detenida: enlazar otra vez es para que siga.
             subida.AlEnlazar();
-            return await EstadoAsync(db, enlace, subida, ct);
+            return await EstadoAsync(db, enlace, subida, ct, seEnlazaAqui: true);
         });
 
-        api.MapPost("/desenlazar", async (Guid cajaId, SolicitudDelCentral s, PosDbContext db, EnlaceConElCentral enlace, SubidaAlCentral subida,
-            ModoPrueba prueba, IConfiguration configuracion, CancellationToken ct) =>
+        api.MapPost("/desenlazar", async (Guid cajaId, SolicitudDelCentral s, HttpContext http, PosDbContext db, EnlaceConElCentral enlace,
+            SubidaAlCentral subida, ModoPrueba prueba, IConfiguration configuracion, TimeProvider reloj, CancellationToken ct) =>
         {
             var caja = await ExigirAsync(db, cajaId, s.UsuarioId, ct);
             var (antes, ilegible) = enlace.LeerSinFallar();
@@ -67,20 +144,23 @@ public static class ApiCentralDeLaTienda
                 await new RegistroAvisos(db).QuitarAsync(caja.SucursalId, Nucleo.Avisos.ModulosDeAvisos.Central.Clave, SubidaAlCentral.Avisos, ct: ct);
                 new ServicioControl(db).Registrar(caja.SucursalId, caja.Id, s.UsuarioId, AccionControlada.ConfigurarTienda,
                     antes is null ? "Desenlazó la sucursal del central (su enlace no se podía leer)" : $"Desenlazó la sucursal del central en {antes.Direccion}");
+                await AvisarAsync(db, caja, s.UsuarioId, reloj,
+                    antes is null ? "La tienda se desenlazó del central" : $"La tienda se desenlazó del central en {antes.Direccion}",
+                    "Ya no le sube nada hasta que se enlace otra vez. Si no lo hizo alguien de la tienda, avísale a quien lleva el sistema.", ct);
                 await db.SaveChangesAsync(ct);
             }
             if (!EnlaceConElCentral.BandejaEncendida(configuracion, enlazada: false, prueba.Activo))
                 await BandejaDelCentral.ApagarAsync(db, ct);
             subida.AlDesenlazar();
-            return await EstadoAsync(db, enlace, subida, ct);
+            return await EstadoAsync(db, enlace, subida, ct, DesdeLaPrincipal(http, caja));
         });
 
-        api.MapPost("/reintentar", async (Guid cajaId, SolicitudDelCentral s, PosDbContext db, EnlaceConElCentral enlace, SubidaAlCentral subida,
-            CancellationToken ct) =>
+        api.MapPost("/reintentar", async (Guid cajaId, SolicitudDelCentral s, HttpContext http, PosDbContext db, EnlaceConElCentral enlace,
+            SubidaAlCentral subida, CancellationToken ct) =>
         {
-            await ExigirAsync(db, cajaId, s.UsuarioId, ct);
+            var caja = await ExigirAsync(db, cajaId, s.UsuarioId, ct);
             subida.Reintentar();
-            return await EstadoAsync(db, enlace, subida, ct);
+            return await EstadoAsync(db, enlace, subida, ct, DesdeLaPrincipal(http, caja));
         });
     }
 
@@ -93,45 +173,85 @@ public static class ApiCentralDeLaTienda
         return caja;
     }
 
-    private static async Task<EstadoDelCentralDto> EstadoAsync(PosDbContext db, EnlaceConElCentral enlace, SubidaAlCentral subida, CancellationToken ct)
+    /// <summary>
+    /// Si la petición viene de la ventana de la caja principal, en la PC del servicio: con la llave de su caja (no la del celular ni la de
+    /// otra caja, ni la de la página del servicio, que se abre desde cualquier PC de la red y le habla al servicio desde esta misma), esa caja
+    /// es la principal y la petición llega de esta misma PC. Lo último se apoya en la dirección 127.0.0.1, que la auditoría señala como débil
+    /// (A6-17: un proxy o un túnel en esta PC); lo que de verdad protege es el PIN de quien enlaza.
+    /// </summary>
+    internal static bool DesdeLaPrincipal(HttpContext http, Nucleo.Turnos.Caja caja) =>
+        caja is { EsPrincipal: true, Activa: true }
+        && http.Items.TryGetValue(SeguridadCajas.CajaDeLaLlave, out var deLaLlave) && deLaLlave is Guid propia && propia == caja.Id
+        && SeguridadCajas.EsLaMismaPc(http.Connection.RemoteIpAddress);
+
+    /// <summary>Para la bitácora: desde dónde se intentó enlazar, si no fue desde la ventana de la caja principal.</summary>
+    private static string DeDonde(HttpContext http, Nucleo.Turnos.Caja caja)
+    {
+        if (!http.Items.ContainsKey(SeguridadCajas.CajaDeLaLlave))
+            return "sin la llave de una caja (la página del servicio o un programa)";
+        if (!caja.EsPrincipal)
+            return $"{caja.Nombre}, que no es la caja principal";
+        return $"otra PC ({http.Connection.RemoteIpAddress})";
+    }
+
+    /// <summary>
+    /// Un aviso en el «!» de todas las cajas de la sucursal: enlazar o desenlazar, quién y desde qué caja. Uno nuevo cada vez (no reemplaza al
+    /// anterior: cambiar de central se ve como dos); se va solo a los <see cref="AvisoDelEnlaceDura"/>. Nunca lleva el código ni la llave.
+    /// </summary>
+    private static async Task AvisarAsync(PosDbContext db, Nucleo.Turnos.Caja caja, Guid usuarioId, TimeProvider reloj, string titulo, string texto,
+        CancellationToken ct)
+    {
+        var quien = await db.Usuarios.Where(u => u.Id == usuarioId).Select(u => u.Nombre).SingleOrDefaultAsync(ct) ?? "alguien";
+        var cuando = Nucleo.HoraMexico.ALocal(reloj.GetUtcNow().UtcDateTime);
+        await new RegistroAvisos(db).PonerAsync(new Nucleo.Avisos.AvisoNuevo(caja.SucursalId, Nucleo.Avisos.ModulosDeAvisos.Central.Clave,
+            AvisosDelEnlace + Guid.NewGuid().ToString("N"), Nucleo.Avisos.NivelAviso.Atencion, titulo,
+            $"Lo hizo {quien} en {caja.Nombre}, el {cuando:dd/MM} a las {cuando:HH:mm}. {texto}"), ct);
+    }
+
+    private static async Task<EstadoDelCentralDto> EstadoAsync(PosDbContext db, EnlaceConElCentral enlace, SubidaAlCentral subida, CancellationToken ct,
+        bool seEnlazaAqui)
     {
         // Si el archivo está pero ahora no se pudo abrir, sigue enlazada (sin la dirección); el trabajo de subida lo reintenta.
         var (enlazada, ilegible) = enlace.LeerSinFallar();
         var estado = subida.Estado;
         return new EstadoDelCentralDto(enlazada is not null || ilegible, enlazada?.Direccion.ToString(), estado.Como.ToString(), estado.Motivo, estado.DesdeUtc,
             await Datos.Central.LotesDeLaTienda.UltimaSubidaAsync(db, ct), await Datos.Central.LotesDeLaTienda.PendientesAsync(db, ct),
-            (await BandejaDelCentral.EnLaBaseAsync(db, ct)).Count > 0);
+            (await BandejaDelCentral.EnLaBaseAsync(db, ct)).Count > 0, seEnlazaAqui);
     }
 
     /// <summary>
-    /// La dirección del central, con su puerto y sin ruta ni nada más. Con <c>http://</c> solo una IP de la red privada: la de NetBird
-    /// (<c>100.64.0.0/10</c>), una de las privadas de siempre (<c>10/8</c>, <c>172.16/12</c>, <c>192.168/16</c>, <c>fc00::/7</c>) o la de la
-    /// misma máquina; NetBird cifra el tramo, y por esa petición viajan el código y la llave (el dueño decidió que el central se use solo por
-    /// NetBird). Un nombre o una IP pública van con <c>https://</c>. La IP se lee como la lee <see cref="Uri"/> (que normaliza
-    /// <c>0x64.0x40.0.1</c>, <c>1681915905</c> o <c>[::ffff:100.64.0.1]</c>), y esa misma forma es la que se usa para conectar.
+    /// La dirección del central, con su puerto y sin ruta ni nada más. Con <c>http://</c>, solo la IP de NetBird del central
+    /// (<c>100.64.0.0/10</c>) o la de la misma máquina (las pruebas y los ensayos con el central en la misma PC): por esa petición viajan el
+    /// código y la llave, y solo NetBird cifra el tramo. Las demás redes privadas (la del Wi-Fi de la tienda: <c>10/8</c>, <c>172.16/12</c>,
+    /// <c>192.168/16</c>, <c>fc00::/7</c>), las públicas y los nombres no se aceptan con <c>http://</c>. Con <c>https://</c> (el dueño lo
+    /// aprobó el 2026-12-03), cualquier nombre o IP: el certificado se valida como siempre (<see cref="CanalAlCentral"/>, sin nada que se lo
+    /// salte), y si no es válido no se le manda el código. La IP se lee como la lee <see cref="Uri"/> (que normaliza <c>0x64.0x40.0.1</c>,
+    /// <c>1681915905</c> o <c>[::ffff:100.64.0.1]</c>), y esa misma forma es la que se usa para conectar.
     /// </summary>
     public static Uri Direccion(string? texto)
     {
-        const string Como = "La dirección del central es su IP de NetBird con su puerto, sin nada más: http://100.64.0.10:5080.";
+        const string Como = "La dirección del central es su IP de NetBird con su puerto, sin nada más (http://100.64.0.10:5080), o su dirección con "
+            + "https:// y un certificado válido.";
         if (!Uri.TryCreate(texto?.Trim(), UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https") || uri.AbsolutePath != "/"
             || uri.Query.Length > 0 || uri.Fragment.Length > 0 || uri.UserInfo.Length > 0)
             throw new ArgumentException(Como);
-        if (uri.Scheme == "http" && !(IPAddress.TryParse(uri.Host.Trim('[', ']'), out var ip) && EsPrivada(ip)))
-            throw new ArgumentException($"Con http:// solo una IP de la red privada (la de NetBird), porque por ahí viajan el código y la llave. {Como}");
+        if (uri.Scheme == "http" && !(IPAddress.TryParse(uri.Host.Trim('[', ']'), out var ip) && EsDeNetBirdOLaMismaMaquina(ip)))
+            throw new ArgumentException("Con http:// solo la IP de NetBird del central (de 100.64.0.0 a 100.127.255.255), porque por ahí viajan el código y "
+                + $"la llave; la red de la tienda no sirve. {Como}");
         return new Uri(uri.GetLeftPart(UriPartial.Authority));
     }
 
-    /// <summary>La de NetBird (100.64.0.0/10), las privadas de siempre o la de la misma máquina.</summary>
-    public static bool EsPrivada(IPAddress ip)
+    /// <summary>La de NetBird (100.64.0.0/10) o la de la misma máquina; nada más.</summary>
+    public static bool EsDeNetBirdOLaMismaMaquina(IPAddress ip)
     {
         if (ip.IsIPv4MappedToIPv6)
             ip = ip.MapToIPv4();
         if (IPAddress.IsLoopback(ip))
             return true;
-        if (ip.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6)
-            return (ip.GetAddressBytes()[0] & 0xFE) == 0xFC;
+        if (ip.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork)
+            return false;
         var b = ip.GetAddressBytes();
-        return b[0] == 10 || (b[0] == 172 && b[1] is >= 16 and <= 31) || (b[0] == 192 && b[1] == 168) || (b[0] == 100 && b[1] is >= 64 and <= 127);
+        return b[0] == 100 && b[1] is >= 64 and <= 127;
     }
 
     /// <summary>Le pide la llave al central con el código. Lo que no sirve se le dice a quien enlaza, sin el código.</summary>
@@ -142,6 +262,12 @@ public static class ApiCentralDeLaTienda
         {
             using var cliente = canal.Cliente(direccion);
             respuesta = await cliente.PostAsJsonAsync(ContratoDeSubida.RutaDelEnlace, pedido, ContratoDeSubida.Json, ct);
+        }
+        catch (HttpRequestException ex) when (ex.HttpRequestError == HttpRequestError.SecureConnectionError)
+        {
+            // El certificado no es válido (o no es de ese nombre): no se le mandó nada, tampoco el código.
+            throw new InvalidOperationException($"El central en {direccion} no tiene un certificado válido: no se le mandó el código. Revisa la "
+                + "dirección, o que su certificado esté al día y sea de ese nombre.");
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException && !ct.IsCancellationRequested)
         {

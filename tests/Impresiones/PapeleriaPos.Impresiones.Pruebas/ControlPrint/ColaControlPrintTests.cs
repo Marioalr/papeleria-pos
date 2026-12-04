@@ -12,6 +12,7 @@ namespace PapeleriaPos.Impresiones.Pruebas.ControlPrint;
 /// que lee, cómo se entera de los cambios (su espera larga, o cada tanto si no la tiene), lo que pasa si no contesta, sus costos, la
 /// revisión antes de cobrar y las miniaturas. Solo lee: el falso hace fallar la prueba con cualquier escritura.
 /// </summary>
+[Collection(ControlPrintSinOtrasALaPar.Nombre)]
 public sealed class ColaControlPrintTests : IAsyncLifetime
 {
     private ServidorControlPrintFalso _servidor = null!;

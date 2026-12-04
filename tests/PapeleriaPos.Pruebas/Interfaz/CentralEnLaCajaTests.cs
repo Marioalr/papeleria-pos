@@ -19,9 +19,10 @@ using PapeleriaPos.Servicio.Central;
 namespace PapeleriaPos.Pruebas.Interfaz;
 
 /// <summary>
-/// Configuración › Central (docs/propuestas/central-subida-y-cuadre.md, «La tarjeta «Central»»), solo con el teclado: un código que no sirve
-/// lo dice y regresa al código; Enter en el código enlaza y el foco va a «Desenlazar»; «Desenlazar» pide confirmar, Esc cancela, y al
-/// desenlazar el foco vuelve a la dirección. Con un central de verdad en memoria.
+/// Configuración › Central (docs/propuestas/central-subida-y-cuadre.md, «La tarjeta «Central»»), solo con el teclado: Enter en el código pasa
+/// al PIN; un código que no sirve lo dice y regresa al código; un PIN equivocado lo dice, se borra y regresa al PIN; Enter en el PIN enlaza y
+/// el foco va a «Desenlazar»; «Desenlazar» pide confirmar, Esc cancela, y al desenlazar el foco vuelve a la dirección. Solo se enlaza desde la
+/// ventana de la caja principal, y la tarjeta solo sale con el central encendido en la PC del servicio. Con un central de verdad en memoria.
 /// </summary>
 public sealed class CentralEnLaCajaTests : IAsyncLifetime
 {
@@ -57,26 +58,55 @@ public sealed class CentralEnLaCajaTests : IAsyncLifetime
         public override HttpClient Cliente(Uri direccion) => new(central.Server.CreateHandler(), disposeHandler: true) { BaseAddress = direccion };
     }
 
-    [Fact]
-    public async Task Se_enlaza_y_se_desenlaza_solo_con_el_teclado()
-    {
-        await using var tienda = await ServicioDePrueba.CrearEnCarpetaAsync(Path.Combine(_carpeta, "tienda"), s =>
+    /// <summary>La tienda, con el central encendido en su PC salvo que se diga otra cosa.</summary>
+    private Task<ServicioDePrueba> TiendaAsync(bool conCentral = true) =>
+        ServicioDePrueba.CrearEnCarpetaAsync(Path.Combine(_carpeta, "tienda"), s =>
         {
             s.RemoveAll<CanalAlCentral>();
             s.AddSingleton<CanalAlCentral>(new Canal(_central));
-        });
-        var http = tienda.Fabrica.CreateClient();
-        var caja = (await http.GetFromJsonAsync<List<CajaDto>>("api/cajas"))!.Single();
-        var conexion = new ConexionCaja { Servicio = new Uri("http://localhost/"), CajaId = caja.Id };
-        var pagina = new PaginaQueContesta();
-        await using var servicios = new ServiceCollection()
+        }, conCentral ? [(EnlaceConElCentral.ClaveActivo, "true")] : []);
+
+    /// <summary>Da de alta una caja (con el PIN del dueño) y regresa su llave: con <paramref name="cajaId"/>, esa; si no, una nueva.</summary>
+    private static async Task<AltaCajaDto> AltaAsync(ServicioDePrueba tienda, Guid sucursal, Guid? cajaId, string? nombre = null, string? serie = null)
+    {
+        var respuesta = await tienda.Fabrica.CreateClient().PostAsJsonAsync("api/alta",
+            new SolicitudAltaCaja("dueno", "3333", sucursal, cajaId, nombre, serie, "Equipo de prueba"));
+        Assert.True(respuesta.IsSuccessStatusCode, await respuesta.Content.ReadAsStringAsync());
+        return (await respuesta.Content.ReadFromJsonAsync<AltaCajaDto>())!;
+    }
+
+    /// <summary>Lo que necesita una pantalla de la caja, con su conexión (y su llave, si la tiene).</summary>
+    private static ServiceProvider Servicios(ServicioDePrueba tienda, ConexionCaja conexion, PaginaQueContesta pagina) =>
+        new ServiceCollection()
             .AddSingleton(conexion)
             .AddSingleton(new ClienteCaja(tienda.Fabrica.CreateClient(), conexion))
             .AddSingleton<IImpresora>(new SinImpresora())
             .AddSingleton<IJSRuntime>(pagina)
             .AddScoped<ModuloCaja>()
             .AddSingleton(new RendimientoCaja())
+            .AddSingleton(new InstalacionDeLaCaja(null))
+            .AddSingleton<NavigationManager>(new NavegacionDePrueba())
             .BuildServiceProvider();
+
+    private sealed class NavegacionDePrueba : NavigationManager
+    {
+        public NavegacionDePrueba() => Initialize("http://localhost/", "http://localhost/");
+
+        protected override void NavigateToCore(string uri, bool forceLoad)
+        {
+        }
+    }
+
+    [Fact]
+    public async Task Se_enlaza_y_se_desenlaza_solo_con_el_teclado()
+    {
+        await using var tienda = await TiendaAsync();
+        var http = tienda.Fabrica.CreateClient();
+        var caja = (await http.GetFromJsonAsync<List<CajaDto>>("api/cajas"))!.Single();
+        // La ventana de la caja principal, en la PC del servicio, con su llave: solo desde ahí se enlaza.
+        var conexion = new ConexionCaja { Servicio = new Uri("http://localhost/"), CajaId = caja.Id, Llave = (await AltaAsync(tienda, caja.SucursalId, caja.Id)).Llave };
+        var pagina = new PaginaQueContesta();
+        await using var servicios = Servicios(tienda, conexion, pagina);
         var dueno = await servicios.GetRequiredService<ClienteCaja>().EntrarAsync("dueno", "3333");
         var p = new PantallaSinNavegador(servicios);
         await using var _ = p;
@@ -85,19 +115,49 @@ public sealed class CentralEnLaCajaTests : IAsyncLifetime
 
         await p.EsperarElementoAsync("central-direccion");
         Assert.Contains("no está enlazada", PantallaSinNavegador.Limpio(await p.TextoAsync()));
+
+        // Una dirección que no es la de NetBird (la red de la tienda): lo dice, sin gastar el PIN, y el foco regresa a la dirección.
+        await p.EscribirAsync("central-direccion", "http://192.168.1.10:5080");
+        await p.EscribirAsync("central-codigo", "AAAA-AAAA-AAAA");
+        await p.EscribirAsync("central-pin", "3333");
+        await p.TeclaAsync("central-pin", "Enter");
+        await p.EsperarAsync(t => t.Contains("solo la IP de NetBird del central"), "que la dirección no es de NetBird");
+        Assert.Equal("#central-direccion", Enfocado());
+        Assert.Equal("", (await p.PorIdAsync("central-pin")).Valor);
         await p.EscribirAsync("central-direccion", "http://100.64.0.10:5080");
 
-        // Un código que no sirve: lo dice y el foco regresa al código.
+        // El PIN de quien enlaza, como al restaurar: con su etiqueta, sin que se vea lo que se escribe.
+        var campoPin = await p.PorIdAsync("central-pin");
+        Assert.Equal("password", campoPin.Atributos["type"]);
+        Assert.Contains("Tu PIN", PantallaSinNavegador.Limpio(await p.TextoAsync()));
+
+        // Enter en el código sin PIN pasa al PIN. Un código que no sirve: lo dice, el PIN se borra y el foco regresa al código.
         await p.EscribirAsync("central-codigo", "AAAA-AAAA-AAAA");
         await p.TeclaAsync("central-codigo", "Enter");
+        Assert.Equal("#central-pin", Enfocado());
+        await p.EscribirAsync("central-pin", "3333");
+        await p.TeclaAsync("central-pin", "Enter");
         await p.EsperarAsync(t => t.Contains("El código no sirve"), "que el código no sirve");
         Assert.Equal("#central-codigo", Enfocado());
+        Assert.Equal("", (await p.PorIdAsync("central-pin")).Valor);
 
         var configuracion = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["Datos:Carpeta"] = Path.Combine(_carpeta, "central") }).Build();
         var salida = new StringWriter();
         await CodigoDeEnlaceDelCentral.CorrerAsync(configuracion, [], salida, new StringWriter());
         await p.EscribirAsync("central-codigo", System.Text.RegularExpressions.Regex.Match(salida.ToString(), "[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}").Value);
         await p.TeclaAsync("central-codigo", "Enter");
+        Assert.Equal("#central-pin", Enfocado());
+
+        // Un PIN que no es el suyo: lo dice, se borra y el foco se queda en el PIN.
+        await p.EscribirAsync("central-pin", "1111");
+        await p.TeclaAsync("central-pin", "Enter");
+        await p.EsperarAsync(t => t.Contains("Ese no es tu PIN."), "el PIN equivocado");
+        Assert.Equal("#central-pin", Enfocado());
+        Assert.Equal("", (await p.PorIdAsync("central-pin")).Valor);
+
+        // Con el suyo, Enter en el PIN enlaza.
+        await p.EscribirAsync("central-pin", "3333");
+        await p.TeclaAsync("central-pin", "Enter");
         await p.EsperarElementoAsync("central-desenlazar");
         Assert.Contains("Enlazada con http://100.64.0.10:5080/", PantallaSinNavegador.Limpio(await p.TextoAsync()));
         Assert.Equal("#central-desenlazar", Enfocado());
@@ -137,6 +197,55 @@ public sealed class CentralEnLaCajaTests : IAsyncLifetime
         await p.OprimirAsync(await p.PorIdAsync("central-confirmar"));
         await p.EsperarElementoAsync("central-direccion");
         Assert.Equal("#central-direccion", Enfocado());
+        Assert.Empty(p.Errores);
+    }
+
+    [Fact]
+    public async Task Desde_otra_caja_la_tarjeta_dice_donde_se_enlaza_y_no_ofrece_enlazar()
+    {
+        await using var tienda = await TiendaAsync();
+        var principal = (await tienda.Fabrica.CreateClient().GetFromJsonAsync<List<CajaDto>>("api/cajas"))!.Single();
+        var otra = await AltaAsync(tienda, principal.SucursalId, null, "Caja de prueba", "B");
+        var conexion = new ConexionCaja { Servicio = new Uri("http://localhost/"), CajaId = otra.Caja.Id, Llave = otra.Llave };
+        await using var servicios = Servicios(tienda, conexion, new PaginaQueContesta());
+        var dueno = await servicios.GetRequiredService<ClienteCaja>().EntrarAsync("dueno", "3333");
+        await using var p = new PantallaSinNavegador(servicios);
+        await p.AbrirAsync<CentralConfiguracion>(new() { [nameof(CentralConfiguracion.Caja)] = otra.Caja, [nameof(CentralConfiguracion.Sesion)] = dueno });
+
+        await p.EsperarAsync(t => t.Contains("no está enlazada"), "la tarjeta");
+        var texto = PantallaSinNavegador.Limpio(await p.TextoAsync());
+        Assert.Contains("Se enlaza desde la caja principal", texto);
+        var (_, elementos) = await p.LeerAsync();
+        foreach (var id in new[] { "central-direccion", "central-codigo", "central-pin", "central-enlazar" })
+            Assert.DoesNotContain(elementos, e => e.Id == id);
+        Assert.Empty(p.Errores);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task La_tarjeta_Central_solo_sale_con_el_central_encendido_en_la_PC_del_servicio(bool conCentral)
+    {
+        await using var tienda = await TiendaAsync(conCentral);
+        var caja = (await tienda.Fabrica.CreateClient().GetFromJsonAsync<List<CajaDto>>("api/cajas"))!.Single();
+        var conexion = new ConexionCaja { Servicio = new Uri("http://localhost/"), CajaId = caja.Id, Llave = (await AltaAsync(tienda, caja.SucursalId, caja.Id)).Llave };
+        await using var servicios = Servicios(tienda, conexion, new PaginaQueContesta());
+        var dueno = await servicios.GetRequiredService<ClienteCaja>().EntrarAsync("dueno", "3333");
+        await using var p = new PantallaSinNavegador(servicios);
+        await p.AbrirAsync<Configuracion>(new()
+        {
+            [nameof(Configuracion.Caja)] = caja,
+            [nameof(Configuracion.Sesion)] = dueno,
+            [nameof(Configuracion.AlCambiar)] = new EventCallback(null, (Action)(() => { })),
+            [nameof(Configuracion.AlNoGuardar)] = new EventCallback<string>(null, (Action<string>)(_ => { })),
+        });
+        await p.EsperarAsync(t => !t.Contains("Cargando…"), "lo guardado");
+        // Los demás grupos de quien configura la tienda sí están (Respaldos, por ejemplo); el del central, solo si está encendido.
+        await p.PorIdAsync("cfg-respaldos");
+        Assert.Equal(conCentral, (await p.LeerAsync()).Elementos.Any(e => e.Id == "cfg-central"));
+        // Tampoco sale al buscar.
+        await p.EscribirAsync("cfg-busca", "netbird");
+        Assert.Equal(conCentral, PantallaSinNavegador.Limpio(await p.TextoAsync()).Contains("Enlace con el central", StringComparison.Ordinal));
         Assert.Empty(p.Errores);
     }
 

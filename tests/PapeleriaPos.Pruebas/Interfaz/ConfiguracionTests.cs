@@ -77,10 +77,11 @@ public sealed class ConfiguracionTests(ServicioDePrueba servicio) : IClassFixtur
     /// (también «Respaldos», con «Configuración de la tienda», 2026-10-22); el encargado, lo del ticket, los sinónimos, el
     /// mostrador y las temporadas (entrega 13, con «Productos, precios y etiquetas»), la impresora (el desglose del día), el
     /// sugerido y la bitácora; el cajero no tiene la Configuración. «Usuarios y permisos» solo para quien lo tiene, y ya no
-    /// hay «Reglas».
+    /// hay «Reglas». «Central» tampoco sale aquí: el servicio de prueba no tiene el central encendido (`Central:Activo`, auditoría
+    /// 2, AD-02); con él, lo revisa CentralEnLaCajaTests.
     /// </summary>
     [Theory]
-    [InlineData("dueno", "3333", "Tienda,Venta y cobro,Mostrador y temporadas,Efectivo y corte,Ticket,Impresoras e impresiones,Inventario,Usuarios y permisos,Avisos por Telegram,Cajas,Respaldos,Central,Bitácora,Teclas,Acerca de")]
+    [InlineData("dueno", "3333", "Tienda,Venta y cobro,Mostrador y temporadas,Efectivo y corte,Ticket,Impresoras e impresiones,Inventario,Usuarios y permisos,Avisos por Telegram,Cajas,Respaldos,Bitácora,Teclas,Acerca de")]
     [InlineData("encargado", "2222", "Tienda,Venta y cobro,Mostrador y temporadas,Ticket,Impresoras e impresiones,Inventario,Bitácora,Teclas,Acerca de")]
     public async Task Los_grupos_son_los_de_los_permisos_de_quien_entro(string usuario, string pin, string grupos)
     {
