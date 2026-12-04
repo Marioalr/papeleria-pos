@@ -279,7 +279,7 @@ public sealed class RegistroCompras(PosDbContext db, bool lecturaDeEleventa = fa
         new ServicioControl(db).Registrar(compra.SucursalId, null, s.UsuarioId, AccionControlada.CostearCompra,
             $"Cargó «{documento.Nombre}» en la compra {compra.FolioTexto}: {cargados.Count} renglones, {cargados.Count(r => r.Ligado)} reconocidos, "
             + $"{cargados.Count(r => r.SugerenciaId is not null)} parecidos a uno del catálogo y {cargados.Count(r => r.Nuevo is not null)} nuevos"
-            + (CargosQueSeReparten.Separar(documento.Avisos).Cargo is { } cargo ? $". {cargo.Linea()}" : ""));
+            + (CargosQueSeReparten.Separar(documento.Avisos).Cargo is { } cargo ? $". {cargo.Completo()}" : ""));
         await db.SaveChangesAsync(ct);
         return (await DetalleAsync(compraId, s.UsuarioId, ct))!;
     }

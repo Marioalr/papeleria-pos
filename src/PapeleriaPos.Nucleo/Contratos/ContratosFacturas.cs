@@ -75,14 +75,20 @@ public sealed record CargoRepartidoDto(string Concepto, long? ImporteCentavos, i
     public string Linea()
     {
         if (Productos == 0)
-            return ImporteCentavos is > 0
-                ? $"«{Concepto}» no se repartió: la factura no trae productos con importe."
-                : $"«{Concepto}» viene sin importe: no se sumó nada al costo de los productos.";
+            return ImporteCentavos switch
+            {
+                > 0 => $"«{Concepto}» no se repartió: la factura no trae productos con importe.",
+                0 => $"«{Concepto}» viene sin importe: no se sumó nada al costo de los productos.",
+                _ => $"«{Concepto}»: no se sumó nada al costo de los productos.",
+            };
         var entre = Productos == 1 ? "en 1 producto" : $"entre {Productos} productos";
         return ImporteCentavos is { } importe
             ? $"«{Concepto}»: se repartieron {(importe / 100m).ToString("$#,##0.00", Mexico)} {entre} ({Por(Porcentaje)} % de su costo); ya está en el importe de cada renglón."
             : $"«{Concepto}» se repartió {entre} ({Por(Porcentaje)} % de su costo).";
     }
+
+    /// <summary>La línea y, si lo hay, el aviso del porcentaje: para la bitácora.</summary>
+    public string Completo() => Aviso() is { } aviso ? $"{Linea()} {aviso}" : Linea();
 
     /// <summary>Si el porcentaje (a una décima) no es el que suele ser: un aviso que no detiene la recepción. Vacío si es el de siempre.</summary>
     public string? Aviso() =>

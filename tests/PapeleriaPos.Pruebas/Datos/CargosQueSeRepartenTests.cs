@@ -71,6 +71,8 @@ public class CargosQueSeRepartenTests
         Assert.Equal((0L, 0), (cargo!.ImporteCentavos!.Value, cargo.Productos));
         Assert.Equal("«CUOTA DE SURTIDO» viene sin importe: no se sumó nada al costo de los productos.", cargo.Linea());
         Assert.Null(cargo.Aviso());
+        // Quien no ve los costos no sabe si venía en cero.
+        Assert.Equal("«CUOTA DE SURTIDO»: no se sumó nada al costo de los productos.", (cargo with { ImporteCentavos = null }).Linea());
     }
 
     [Fact]
@@ -85,6 +87,7 @@ public class CargosQueSeRepartenTests
         Assert.Equal("3.5", CargoRepartidoDto.Por(cargo!.Porcentaje));
         Assert.Equal("«CUOTA DE SURTIDO» es el 3.5 % del costo de los productos y suele ser el 2.0 %: revísalo con el proveedor. Ya se repartió lo que "
             + "cobra la factura; puedes recibirla.", cargo.Aviso());
+        Assert.Equal($"{cargo.Linea()} {cargo.Aviso()}", cargo.Completo());
         // Sin el porcentaje de siempre en la configuración, no se revisa.
         Assert.Null(CargosQueSeReparten.Repartir(leidas, [new CargoQueSeReparte { Concepto = NombreDelCargo }]).Cargo!.Aviso());
     }

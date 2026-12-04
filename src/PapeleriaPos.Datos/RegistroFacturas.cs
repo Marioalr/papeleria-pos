@@ -137,7 +137,7 @@ public sealed class RegistroFacturas(PosDbContext db, bool lecturaDeEleventa = f
         new ServicioControl(db).Registrar(s.SucursalId, s.CajaId, s.UsuarioId, AccionControlada.RecibirConFactura,
             $"Cargó la factura {leido.Folio ?? uuid} de «{proveedor.Nombre}» («{documento.Nombre}», folio fiscal {uuid}) en la compra {compra.FolioTexto}: "
             + $"{Cuantos(compra.Renglones.Count)}, {reconocidos} {(reconocidos == 1 ? "reconocido" : "reconocidos")}"
-            + (CargosQueSeReparten.Separar(documento.Avisos).Cargo is { } cargo ? $". {cargo.Linea()}" : ""));
+            + (CargosQueSeReparten.Separar(documento.Avisos).Cargo is { } cargo ? $". {cargo.Completo()}" : ""));
         await db.SaveChangesAsync(ct);
         return await DtoAsync(compra, s.UsuarioId, ct);
     }

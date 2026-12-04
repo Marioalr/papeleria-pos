@@ -161,6 +161,10 @@ public sealed class FacturasConCargoTests(ServicioConCargoDePrueba fixture) : IC
         Assert.Equal(EstadoFactura.Recibida, recibida.Estado);
         await using var db = Servicio.Base();
         Assert.Equal(2000L + 119480, (await db.Existencias.AsNoTracking().SingleAsync(x => x.VarianteId == lapiz)).CostoCentavos);
+        // La bitácora de la carga guarda también el aviso.
+        Assert.Contains(await db.Bitacora.AsNoTracking().Where(b => b.Accion == AccionControlada.RecibirConFactura).Select(b => b.Detalle).ToListAsync(),
+            d => d.Contains("se repartieron $34.80 en 1 producto (3.0 % de su costo); ya está en el importe de cada renglón. «CUOTA DE SURTIDO» es el 3.0 %",
+                StringComparison.Ordinal));
     }
 
     [Fact]
