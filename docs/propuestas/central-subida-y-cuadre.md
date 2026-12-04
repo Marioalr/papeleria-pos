@@ -44,7 +44,9 @@ cual, su catálogo incluido. Aparte, un `central.db` chico con lo propio del cen
 - **Por qué:** con catálogos distintos (hallazgo 1) una sola base obligaría a unificarlos antes de subir la primera
   venta, y esa unificación es la 6.2 ([un solo catálogo](central-catalogo-unico.md)). Con réplicas separadas no choca ninguna llave, las
   referencias (venta → variante → usuario) quedan completas, y los reportes que ya existen corren sobre la réplica sin
-  cambios: el panel de la 6.3 reutiliza las pantallas de hoy apuntando a otra base.
+  cambios: el panel de la 6.3 reutiliza sus cuentas, con páginas propias.
+  *Corregido el 2026-12-04:* aquí decía que el panel «reutiliza las pantallas de hoy apuntando a otra base». No se puede:
+  ninguna pantalla lee la base ([central-panel.md](central-panel.md), hallazgo 1).
 - **Lo que cuesta:** «ventas de las dos sucursales» se suma entre réplicas en vez de en una consulta. Con 2 sucursales
   (3 en un par de años) es trivial. Comparar un mismo producto entre sucursales se hace por código de barras mientras
   no exista el catálogo maestro.
@@ -889,6 +891,8 @@ tarjeta, NetBird, Backblaze, Healthchecks); se le da la guía cuando toque.
 
 Bajar catálogo, precios, usuarios o actualizaciones (6.2); el panel (6.3); traspasos en línea y compras repartidas
 (6.4); la sucursal 2, que sigue con eleventa: mientras tanto la segunda sucursal del ensayo es simulada.
+
+El diseño del panel mínimo de solo consulta está en [central-panel.md](central-panel.md).
 
 ## Respuestas del dueño (2026-11-30)
 

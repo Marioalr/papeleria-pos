@@ -2,8 +2,10 @@
 
 > **Propuesta, sin programar** (2026-12-04). Es la primera parte de la entrega 6.3 de
 > [servidor-remoto.md](../servidor-remoto.md), la que [central-subida-y-cuadre.md](central-subida-y-cuadre.md) dejó fuera de
-> la 6.1. Va contra el código de `main` de hoy (`8066aa5e`). Lo marcado **«decidido, por revisar»** es recomendación mía que
-> el dueño todavía no contesta. Aquí no se enciende nada: el panel no se enciende antes de la «Compuerta del central».
+> la 6.1. Va contra el código de `main` de ese día (`8066aa5e`). **El dueño aprobó el diseño el mismo día**
+> ([al final](#aprobado-por-el-dueño-2026-12-04)). Lo marcado **«decidido, por revisar»** es recomendación mía: aprobó el
+> diseño completo, no cada punto por separado. Aquí no se enciende nada: el panel no se enciende antes de la «Compuerta del
+> central».
 
 ## Qué entrega
 
@@ -183,7 +185,7 @@ Son tres reglas, cada una con su dueño:
 | Regla | A quién le toca | Su prueba |
 |---|---|---|
 | **Nada se cuenta dos veces:** el historial nunca trae un ticket que cobró el POS | A 2E, en su PR 2. La regla ya existe en la importación que reutilizaría (hallazgo 10) | Las de `ImportacionFinalTests` (lo del POS no se trae; repetirla no duplica nada), que deben seguir pasando con la lectura poco a poco. Y la de P4 ([pruebas](#6-las-pruebas)) |
-| **Hasta cuándo llega lo de eleventa:** una marca, en una tabla que suba, con la hora hasta la que el historial está completo, sin huecos | A 2E, en su PR 2. Este diseño se la pide | Con el puente apagado o fallando, la marca no avanza |
+| **Desde cuándo y hasta cuándo llega lo de eleventa:** una marca, en una tabla que suba, con las dos orillas: el día desde el que el historial está completo y la hora hasta la que llega, sin huecos en medio | A 2E, en su PR 2. Este diseño se la pide | Con el puente apagado o fallando, la segunda orilla no avanza. La primera es el día más viejo que se trajo completo |
 | **Contar el historial o no:** el panel no lo decide con el «piloto» de la tienda. Lo decide con dos datos: si la tienda cobra en eleventa y si hay marca | A P4, aquí | La de P4 |
 
 Cómo cuenta el panel:
@@ -191,11 +193,17 @@ Cómo cuenta el panel:
 | La tienda | Qué cuenta Ventas | Qué dice la página |
 |---|---|---|
 | No cobra en eleventa | Lo del POS más el historial, como la tienda | Nada |
-| Cobra en eleventa y el puente trae sus ventas (hay marca) | Lo del POS más el historial, y compara contra el año anterior | «Lo cobrado en eleventa llega hasta hoy 10:35. De eso no se sabe quién cobró ni cómo se pagó» |
+| Cobra en eleventa y el puente trae sus ventas (hay marca) | Lo del POS más el historial. Compara contra el año anterior solo si ese periodo cae entero dentro de la marca | «Lo cobrado en eleventa llega hasta hoy 10:35. De eso no se sabe quién cobró ni cómo se pagó». Y si no compara: «Sin comparar: lo de eleventa de hace un año no está completo» |
 | Cobra en eleventa y el puente no las trae (sin marca) | Solo lo del POS, sin el historial y sin comparar contra el año anterior, como el reporte de la tienda hoy | «Solo lo cobrado en el POS. Lo cobrado en eleventa todavía no llega» |
 
 En el segundo caso el panel enseña más que la pantalla de la tienda, que sigue siendo solo de lo cobrado en el POS
 mientras 2E no decida otra cosa. Es la misma cuenta, con el historial contado.
+
+**Comparar contra el año anterior pide las dos orillas** (nota de la revisión). Saber hasta cuándo llega el historial no
+basta: si empieza a mitad del año pasado, un mes anterior a ese inicio se compararía contra casi nada y parecería que la
+tienda vendió mucho más. Por eso la marca dice también desde cuándo está completo. Si el periodo de hace un año empieza
+antes de esa primera orilla, P4 no compara y la página lo dice. Si la marca llega sin la primera orilla, P4 no compara
+nada.
 
 Lo que se ve en cada tienda:
 
@@ -337,8 +345,8 @@ como los cuadres: el central quita lo más viejo cada vez que anota una entrada.
 
 ### 5. Los pasos
 
-**No se programa nada hasta que el dueño apruebe este diseño.** Después, cada paso es un PR chico que deja `main`
-funcionando y actualiza este documento. Ninguno enciende nada: `Central:Panel` viene apagado.
+**El dueño ya aprobó este diseño** (2026-12-04). Cada paso es un PR chico que deja `main` funcionando y actualiza este
+documento, con las esperas de la tabla. Ninguno enciende nada: `Central:Panel` viene apagado.
 
 | Paso | Qué trae | Archivos | Espera a |
 |---|---|---|---|
@@ -428,6 +436,9 @@ Todas con datos inventados: la base ficticia del repositorio, subida completa a 
     importación que usaría el PR 2 de 2E, subida a una réplica:
     - el total del día es la suma de todos los tickets de ese día, y cada folio cuenta una sola vez;
     - sin la marca de lectura, el historial no se suma y la página dice «Solo lo cobrado en el POS»;
+    - con el historial empezando a medio año: un periodo cuyo año anterior empieza antes de la primera orilla de la marca
+      no se compara y la página lo dice; uno que cae entero dentro de la marca sí se compara;
+    - con la marca sin su primera orilla, no se compara ninguno;
     - si el dato «cobra en eleventa» no viene, igual;
     - una tienda que no cobra en eleventa suma el historial, sin letrero.
   - Un ticket de otra sucursal contesta «no encontrado».
@@ -508,12 +519,15 @@ No viaja nada nuevo por la red de la tienda (A6-12). Y no hay nada que se permit
 1. **La sucursal 2 cobra en eleventa, así que sus ventas solo existen en el POS (y suben al central) con el PR 2 del grupo
    2E** del itinerario de corrección de la auditoría 2, que está fuera del repositorio. Sin ese PR, el panel no ve las
    ventas de la sucursal 2, y de la matriz ve solo lo cobrado en el POS. De ese PR el panel necesita dos cosas: que
-   reutilice la importación que no trae lo del POS (hallazgo 10) y que deje la marca de hasta cuándo leyó
-   ([arriba](#2-de-dónde-salen-los-datos-y-qué-tan-al-día-están)). Con él llega lo que guarda el historial (hallazgo 8):
-   folio, fecha, total y renglones. No llegan el cajero, la caja ni la forma de pago, ni los cortes de eleventa.
+   reutilice la importación que no trae lo del POS (hallazgo 10) y que deje la marca de desde cuándo y hasta cuándo está
+   completo lo leído ([arriba](#2-de-dónde-salen-los-datos-y-qué-tan-al-día-están)). Con él llega lo que guarda el historial
+   (hallazgo 8): folio, fecha, total y renglones. No llegan el cajero, la caja ni la forma de pago, ni los cortes de
+   eleventa.
 2. **El panel no se enciende antes de la «Compuerta del central»** de ese itinerario. Programar sus pasos no enciende
    nada.
-3. **El diseño de 2G, aprobado,** antes de P1b: la sesión y el TLS los decide ese grupo. P1a no lo espera.
+3. **El diseño de 2G, aprobado,** antes de P1b: la sesión y el TLS los decide ese grupo. P1a no lo espera. Ese diseño se
+   aprobó y entró a `main` el mismo 2026-12-04 ([sesion-y-tls.md](sesion-y-tls.md), «El navegador»): confirma la sesión
+   propuesta aquí y dice cómo se hace el certificado. Donde este documento dice «lo que diseñe 2G», es ese.
 4. **El camino del central:** el 6b en `main` antes de P1a (comparten archivos, y la franja usa lo que guarda), el 6c para
    el dato «cobra en eleventa», el paso 8 para medir y para P6, y el paso 9 para encender.
 5. **En la sucursal 2,** un instalador nuevo: la versión que tiene es de antes del central.
@@ -522,15 +536,15 @@ No viaja nada nuevo por la red de la tienda (A6-12). Y no hay nada que se permit
 
 Para que no pase sin verse:
 
-- [central-subida-y-cuadre.md](central-subida-y-cuadre.md) dice que «el panel de la 6.3 reutiliza las pantallas de hoy
+- [central-subida-y-cuadre.md](central-subida-y-cuadre.md) decía que «el panel de la 6.3 reutiliza las pantallas de hoy
   apuntando a otra base». No se puede (hallazgo 1). Se reutilizan las cuentas, con páginas nuevas y más sencillas.
 - Ese documento dice que el código de enlace se generará desde el panel y que los avisos se verán en él. En esta primera
   versión siguen en la consola.
 - [servidor-remoto.md](../servidor-remoto.md) pone en la 6.3 también la bitácora y los precios. Aquí no entran.
 - El resumen del cuadre llevaría un dato más, opcional: si la tienda cobra en eleventa.
 
-Cuando el dueño apruebe, la frase de `central-subida-y-cuadre.md` se corrige en este mismo PR, junto con las ligas
-([abajo](#para-enlazar-este-documento)).
+La frase de `central-subida-y-cuadre.md` ya se corrigió en este mismo PR, al aprobarse, junto con las ligas
+([abajo](#para-enlazar-este-documento)). Los otros tres puntos no cambian esos documentos: quedan dichos aquí.
 
 ## Pregunta para el dueño
 
@@ -543,7 +557,7 @@ se pregunta:
 - que no hay compras: por eso el certificado propio y no un dominio;
 - qué se usa de eleventa: lo dice la sección 8.2 del informe de la auditoría.
 
-Queda una.
+Queda una. El dueño aprobó el diseño completo sin contestarla aparte: queda lo recomendado, **decidido, por revisar**.
 
 **Mientras una tienda cobre en eleventa, de lo cobrado allá el panel enseñará cuánto se vendió, pero no quién cobró, cómo
 se pagó ni sus cortes. ¿Basta con eso?**
@@ -560,18 +574,20 @@ del puente con eleventa, no del panel.
 
 ## Para enlazar este documento
 
-Este PR todavía no toca otros documentos. Cuando el dueño apruebe el diseño, un segundo commit en este mismo PR, justo
-antes de fusionar:
+Hecho al aprobarse, en este mismo PR:
 
-- corrige en [central-subida-y-cuadre.md](central-subida-y-cuadre.md) la frase de que el panel «reutiliza las pantallas
-  de hoy apuntando a otra base»;
-- agrega esta liga donde se menciona el panel: en «Fuera de la 6.1» de ese documento y en la entrega 6.3 de
-  [servidor-remoto.md](../servidor-remoto.md).
+- en [central-subida-y-cuadre.md](central-subida-y-cuadre.md) se corrigió la frase de que el panel «reutiliza las
+  pantallas de hoy apuntando a otra base», con su nota, y se agregó la liga en «Fuera de la 6.1»;
+- en [servidor-remoto.md](../servidor-remoto.md) se agregó la liga en la entrega 6.3.
 
-Antes de tocar `central-subida-y-cuadre.md` se le avisa a quien coordina: el paso 6b puede estar cambiándolo.
+No se cambió nada más de esos dos documentos.
 
-```markdown
-El diseño del panel mínimo de solo consulta está en [central-panel.md](propuestas/central-panel.md).
-```
+## Aprobado por el dueño (2026-12-04)
 
-En `central-subida-y-cuadre.md` la liga va sin la carpeta: `[central-panel.md](central-panel.md)`.
+- **El diseño completo:** las cuatro pantallas, los datos de la réplica, el acceso y los pasos, como quedó con las ocho
+  correcciones de la revisión. La nota de las dos orillas de la marca (paso de Ventas) es de esa misma revisión y se
+  agregó al aprobarse.
+- **La pregunta** no la contestó aparte. Queda lo recomendado, decidido, por revisar: basta con lo que llega de lo cobrado
+  en eleventa, y el panel no se le enseña a quien administra la sucursal 2 hasta que el PR 2 de 2E esté en su tienda.
+- **Aprobar no enciende nada.** Los pasos se programan en su orden y el panel sigue apagado hasta la «Compuerta del
+  central».
