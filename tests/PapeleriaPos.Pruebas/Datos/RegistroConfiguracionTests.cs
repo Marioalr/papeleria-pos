@@ -153,17 +153,17 @@ public class RegistroConfiguracionTests : IAsyncLifetime
             new SolicitudConfiguracionSucursal(_mario.Id, enLaPantalla with { VariantesCompactas = true }, enLaPantalla)));
         // Otra, con su pantalla de antes (apagado), cambia el teléfono: el modo se queda prendido.
         var otra = await ConAsync(r => r.GuardarAsync(_caja.Id,
-            new SolicitudConfiguracionSucursal(_mario.Id, enLaPantalla with { Telefono = "55 0000 1111" }, enLaPantalla)));
+            new SolicitudConfiguracionSucursal(_mario.Id, enLaPantalla with { Telefono = "55 1234 5678" }, enLaPantalla)));
         var apagado = await CambiarAsync(_mario.Id, c => c with { VariantesCompactas = false });
 
         Assert.Equal((4, true), (prendido.FichasEnEspera, prendido.VariantesCompactas));
-        Assert.Equal((4, true, "55 0000 1111"), (otra.FichasEnEspera, otra.VariantesCompactas, otra.Telefono));
+        Assert.Equal((4, true, "55 1234 5678"), (otra.FichasEnEspera, otra.VariantesCompactas, otra.Telefono));
         Assert.False(apagado.VariantesCompactas);
         Assert.Equal(
             [
                 "Configuración de la tienda: Tickets en espera a la vista 4",
                 "Configuración de la tienda: Modo compacto de las variantes prendido",
-                "Configuración de la tienda: Teléfono «55 0000 1111»",
+                "Configuración de la tienda: Teléfono «55 1234 5678»",
                 "Configuración de la tienda: Modo compacto de las variantes apagado",
             ],
             (await BitacoraAsync()).Select(b => b.Detalle));
