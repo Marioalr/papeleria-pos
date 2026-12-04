@@ -26,7 +26,9 @@
        antes: las carpetas y también la base del respaldo (las migraciones pudieron cambiarla). Dice dónde quedó el registro.
 
     Termina con 0 si quedó (o no había nada que hacer), con 1 si no se actualizó (una revisión, se canceló o regresó a la de
-    antes) y con 2 si tampoco pudo regresar solo: entonces lo de antes está completo en el respaldo y el servicio queda deshabilitado.
+    antes) y con 2 si quedó algo que no se puede arreglar solo sin arriesgar la base: no pudo regresar, una nota de una actualización
+    cortada que no se lee o no se entiende, una versión nueva que pudo vender y no arranca, o un error que no se esperaba ya empezado el
+    cambio. Con 2 dice «NO VENDAS EN ESTA CAJA» y qué hacer.
 
     A media mudanza no actualiza nada (termina con 1, sin cambiar nada): si junto a la base está la marca pos.db.mudada, la base de
     esta PC se sacó para mudarla a otra PC y su servicio quedó detenido y deshabilitado a propósito (instalar-pc.ps1, «Sacar»). Con
@@ -35,21 +37,27 @@
 
     Si se corta a la mitad (se va la luz, se cierra la ventana), correrlo otra vez con el paquete (o el instalador, que lo corre) lo
     resuelve con el respaldo de esa vez (auditoría 2, A12-03). Desde antes de deshabilitar el servicio hasta que queda como debe, deja la
-    nota C:\ProgramData\PapeleriaPos\actualizando.txt con la fase, el respaldo y las versiones. Al correr otra vez, primero se revisa
-    que la nota siga valiendo: si el servicio está habilitado y contesta, o hizo respaldos después de la nota, o la nota es de hace más de
-    14 días, esa vez ya terminó (al prender, la versión pudo quedar bien y vender) y la nota se quita sin regresar nada. Si vale:
+    nota C:\ProgramData\PapeleriaPos\actualizando.txt con la fase, el respaldo y las versiones. Al correr otra vez:
+      - si el servicio está habilitado y contesta, o ya es otra versión que la de antes y la nueva de esa vez, esa vez ya pasó (al
+        prender, la versión nueva pudo quedar bien y vender): la nota se quita sin regresar nada;
+      - si la nota no se puede leer (se intenta unas veces) o no se entiende, no se toca nada ni se arranca a ciegas: termina con 2 (con 1,
+        si el servicio contesta);
       - si no se alcanzó a cambiar ningún programa, el servicio vuelve a quedar como estaba (habilitado y en marcha) y se actualiza;
-      - si los programas nuevos ya estaban puestos, se termina: se habilita, se arranca y se espera a que conteste. Si no contesta,
-        regresa a la versión de antes con el respaldo de esa vez, el programa y la base juntos (termina con 1);
-      - si quedó a medias de otra forma (un programa nuevo y otro no, a media vuelta atrás, o una vuelta atrás que no pudo), primero pone
-        lo de antes con ese respaldo (los programas y la base), arranca esa versión y después actualiza como siempre;
-      - si ya había puesto lo de antes y faltaba arrancarla, la arranca y después actualiza.
-    Regresar al programa de antes siempre va con la base de antes: nunca un programa viejo sobre una base ya migrada. Y nunca se escribe
-    encima de la base que hay: se aparta en el respaldo de esa vez («base-que-habia») y se dice dónde quedó; esa carpeta no se borra
-    sola. Si regresar falla por algo pasajero (una carpeta ocupada, la versión de antes que tarda en contestar), se intenta otra vez;
-    si no pudo, termina con 2 y el servicio queda deshabilitado, y correrlo otra vez lo vuelve a intentar con el mismo respaldo. Un
-    corte durante la migración del primer arranque es otro caso: la nota se queda hasta que la versión nueva contesta, así que correrlo
-    otra vez espera a que conteste y, si no, regresa con el respaldo de esa vez.
+      - si el servicio nuevo ya estaba puesto, primero se intenta terminarla, con cualquier paquete: se pone la caja si faltaba (con el
+        mismo paquete), se habilita, se arranca y se espera a que conteste. Si contesta, quedó; con un paquete más nuevo, se sigue con él;
+      - si no contesta, lo que se hace con la base lo dice lo que hay en el disco desde que empezó el cambio (el contrato con la migración
+        del servicio, 1C), nunca que el servicio esté deshabilitado ni la edad de la nota:
+          con la marca de su migración (pos.db.migrando), la versión nueva nunca terminó de migrar y nadie vendió con esa base: regresa
+          los programas y la base;
+          con su respaldo de antes de migrar (pos-…-antes-de-migrar-….db) y sin la marca, o con respaldos de siempre hechos después, pudo
+          vender con esa base: no se le pone la de antes. Se deja como está y termina con 2 (NO VENDAS); correrlo otra vez lo revisa de
+          nuevo;
+          sin nada de eso, la base no se migró: regresa solo los programas y la base se queda como está, con lo que tenga;
+      - a media vuelta atrás (o una que no pudo), la termina con el mismo respaldo como se había decidido, y después actualiza.
+    Nunca se escribe encima de la base que hay: se aparta en el respaldo de esa vez («base-que-habia»), una sola vez por actualización (la
+    nota guarda dónde), y se dice dónde quedó. Esa carpeta se guarda 30 días; después cuenta como cualquier respaldo de los 3 que se guardan.
+    Si regresar falla por algo pasajero (una carpeta ocupada, la versión de antes que tarda en contestar), se intenta otra vez; si no pudo,
+    termina con 2 y el servicio queda deshabilitado, y correrlo otra vez lo vuelve a intentar con el mismo respaldo.
 
     -Forzar           Pone una versión anterior o la misma, cierra la caja sin preguntar y sigue aunque no pase una revisión del
                       paso 2 (cada una dice qué pasa con -Forzar).
@@ -86,10 +94,10 @@ $notaDeActualizacion = Join-Path $datos 'actualizando.txt'
 $estadoUrl = "http://localhost:$Puerto/api/estado"
 # La base con su -wal y su -shm, y las marcas de la base contra apagones: se respaldan y se regresan juntas, tal como estaban.
 $archivosDeLaBase = @('pos.db', 'pos.db-wal', 'pos.db-shm', 'pos.db.en-uso', 'pos.db.danada')
-# Lo que deja el servicio al migrar la base (MigracionConRespaldo): su marca, la copia de su respaldo mientras la pone, la base a medio
-# migrar que apartó y la cuenta de los respaldos antes de migrar desde la última migración que terminó. También va y viene con la base;
-# al regresar, lo de la versión nueva se aparta en el respaldo de esa vez. La cuenta habla de esa base: junto a otra, la siguiente
-# migración podría tomar por bueno un respaldo que no es de ella.
+# Lo que deja el servicio junto a la base al migrarla (MigracionConRespaldo, 1C): su marca mientras migra, la copia de su respaldo mientras
+# la pone, la base a medio migrar que apartó y la cuenta de respaldos antes de migrar desde la última migración que terminó. Todo habla de
+# la base que tiene al lado: se respalda, se aparta y se regresa con ella. Junto a otra base, la marca o la cuenta harían que la siguiente
+# migración tomara por suyo un respaldo que no es de ella.
 $deLaMigracion = @('pos.db.migrando', 'pos.db.regresando*', 'migracion-cortada', 'pos.db.respaldos-sin-migrar')
 # El respaldo que hace el servicio antes de migrar (pos-AAAA-MM-DD-antes-de-migrar-….db, Respaldos.AntesDeMigrar): es de la base de
 # antes, la que hace falta para regresar a mano. No se aparta con los de la versión nueva.
@@ -98,13 +106,17 @@ $segundosParaDetener = 90
 $conservar = 3
 # Mientras se respalda: si se queda en la carpeta de una actualización, ese respaldo está a medias y no cuenta entre los que se guardan.
 $marcaDeRespaldoAMedias = 'respaldo-a-medias.txt'
-# Donde se aparta la base que había antes de poner la de un respaldo (en la carpeta de esa actualización): esas carpetas no se borran solas.
+# Donde se aparta la base que había antes de poner la de un respaldo (en la carpeta de esa actualización, una vez por actualización).
 $baseQueHabia = 'base-que-habia'
-# Una nota de hace más de esto, con el servicio habilitado, ya no regresa nada: si el servicio no contesta, es por otra cosa.
-$diasDeNotaVieja = 14
+# Lo que se guarda una carpeta con una base apartada sin contar entre las últimas $conservar; después cuenta como cualquier respaldo.
+$diasDeBaseApartada = 30
 # Las veces que se intenta regresar a lo de antes antes de rendirse: una carpeta ocupada o una versión que tarda en contestar pasan.
 $intentosParaRegresar = 3
+# Las veces que se intenta leer la nota (otro programa, como el antivirus, puede tenerla abierta un momento).
+$intentosParaLeerLaNota = 5
 $fasesDeLaNota = @('respaldando', 'cambiando', 'regresando', 'regresado', 'no-regreso')
+# Las de una vuelta atrás: llevan lo que se decidió de la base (conbase) y hasta dónde se llegó con ella.
+$fasesDeRegreso = @('regresando', 'regresado', 'no-regreso')
 $utf8 = New-Object System.Text.UTF8Encoding $false
 
 # ── El registro: en la consola y, en cuanto existe la carpeta de esta actualización, en su actualizar.log ──
@@ -132,15 +144,17 @@ function Terminar([string]$porque, [int]$codigo = 1) {
         } catch { }
     }
     Escribir $porque 'Red'
-    if ($script:yaSeRegreso) {
-        # Lo que se habia cortado ya se regreso (los programas y la base): eso si cambio.
-        Escribir "Lo que se habia cortado ya quedo como antes: la $($script:yaSeRegreso) con su respaldo, y el servicio contesta. Esta actualizacion no se hizo."
+    if ($script:yaSeRetomo) {
+        # Lo que se habia cortado ya se termino o se regreso en esta corrida: eso si cambio.
+        Escribir $script:yaSeRetomo
     } else {
         Escribir 'No se cambio nada.'
     }
+    # Con un final que ya dijo cómo quedó: Al-Interrumpirse (el finally) no agrega nada.
+    $script:terminado = $true
     exit $codigo
 }
-$script:yaSeRegreso = $null
+$script:yaSeRetomo = $null
 
 # Sale a propósito ya empezado el cambio: el servicio queda como lo dejó cada camino (ver el final del script).
 $script:terminado = $false
@@ -191,26 +205,42 @@ function Servicio-De([string]$ruta, [string]$modo, [string]$estado) {
 
 # ── La nota de la actualización en curso (actualizando.txt) ──
 
-# «clave=valor»; nada si no está o no se pudo leer.
+# Nada si no está. Si está: Claves («clave=valor») y cuándo se escribió; si no se pudo leer ni intentándolo unas veces (otro programa la
+# tiene, un error del disco), Falla dice por qué. «No se pudo leer» no es «no se entiende»: no se sabe qué dice.
 function Leer-Nota {
     if (-not (Test-Path -LiteralPath $notaDeActualizacion -PathType Leaf)) { return $null }
-    try {
-        $claves = @{}
-        foreach ($renglon in [IO.File]::ReadAllLines($notaDeActualizacion, [Text.Encoding]::UTF8)) {
-            $igual = $renglon.IndexOf('=')
-            if ($renglon.StartsWith('#') -or $igual -le 0) { continue }
-            $claves[$renglon.Substring(0, $igual).Trim()] = $renglon.Substring($igual + 1).Trim()
+    $falla = $null
+    for ($intento = 1; $intento -le $intentosParaLeerLaNota; $intento++) {
+        try {
+            $claves = @{}
+            foreach ($renglon in [IO.File]::ReadAllLines($notaDeActualizacion, [Text.Encoding]::UTF8)) {
+                $igual = $renglon.IndexOf('=')
+                if ($renglon.StartsWith('#') -or $igual -le 0) { continue }
+                $claves[$renglon.Substring(0, $igual).Trim()] = $renglon.Substring($igual + 1).Trim()
+            }
+            return [pscustomobject]@{ Claves = $claves; Escrita = (Get-Item -LiteralPath $notaDeActualizacion).LastWriteTime; Falla = $null }
+        } catch {
+            $falla = Mensaje $_
+            if ($intento -lt $intentosParaLeerLaNota) { Start-Sleep -Seconds 2 }
         }
-        $claves
-    } catch {
-        # Está, pero no se entiende: se trata como una fase desconocida (no como si no hubiera nota).
-        Escribir "  No se pudo leer ${notaDeActualizacion}: $(Mensaje $_)"
-        @{}
     }
+    Escribir "  No se pudo leer $notaDeActualizacion ($intentosParaLeerLaNota veces): $falla"
+    [pscustomobject]@{ Claves = @{}; Escrita = $null; Falla = $falla }
+}
+
+# Que diga lo que hace falta para retomarla: una fase que este script conoce y, ya pasado el respaldo, su carpeta, las versiones y la ruta
+# del servicio. Lo que se decidió de la base en una vuelta atrás (conbase), si viene, «si» o «no».
+function Nota-Se-Entiende($nota) {
+    $fase = [string]$nota['fase']
+    if ($fase -notin $fasesDeLaNota) { return $false }
+    if ($nota['conbase'] -and $nota['conbase'] -notin @('si', 'no')) { return $false }
+    if ($fase -eq 'respaldando') { return $true }
+    [bool]($nota['respaldo'] -and $nota['anterior'] -and $nota['nueva'] -and $nota['ruta'])
 }
 
 # Con lo de esta actualización y esa fase. Primero a un archivo aparte, ya en el disco, y luego en lugar de la nota: un corte a la mitad no
-# deja una nota a medias.
+# deja una nota a medias. En una vuelta atrás, también lo que se decidió de la base (conbase) y, si se puso la de un respaldo, dónde se
+# apartó la que había y hasta dónde se llegó («base»: apartando, poniendo, puesta; Restaurar-Base).
 function Escribir-Nota([string]$fase) {
     $arranco = ''
     if ($script:arranque) { $arranco = $script:arranque.ToString('o') }
@@ -227,7 +257,10 @@ function Escribir-Nota([string]$fase) {
         "caja=$(if ($cajaInstalada) { 'si' } else { 'no' })",
         "danada=$(if ($yaDanada) { 'si' } else { 'no' })",
         "desde=$desde",
-        "arranco=$arranco")
+        "arranco=$arranco",
+        "conbase=$($script:conBase)",
+        "apartada=$($script:apartada)",
+        "base=$($script:estadoBase)")
     $temporal = "$notaDeActualizacion.nueva"
     $bytes = $utf8.GetBytes(($lineas -join "`r`n") + "`r`n")
     $flujo = New-Object IO.FileStream -ArgumentList $temporal, ([IO.FileMode]::Create), ([IO.FileAccess]::Write), ([IO.FileShare]::None), 4096, ([IO.FileOptions]::WriteThrough)
@@ -249,23 +282,43 @@ function Quitar-Nota {
     $script:fase = $null
 }
 
-# Las carpetas de los respaldos del servicio: «respaldos» junto a la base y, si servicio.json dice otra (Respaldos:Carpeta, una USB), esa.
+# Las carpetas de los respaldos del servicio: «respaldos» junto a la base y, si servicio.json dice otra (Respaldos:Carpeta, una USB), esa;
+# una relativa, junto a la base. Ahí deja también el suyo de antes de migrar (1C: primero en la de servicio.json). Si servicio.json no se
+# pudo leer o su carpeta no está (la USB, quitada), $script:respaldosSinRevisar lo dice: lo que no se vio no prueba nada.
 function Carpetas-De-Respaldos {
+    $script:respaldosSinRevisar = $null
     $carpetas = @($respaldosDelServicio)
     if (Test-Path -LiteralPath $configuracion) {
         $ajustes = Leer-Ajustes $configuracion
-        if ($ajustes -and $ajustes['Respaldos:Carpeta']) { $carpetas += [string]$ajustes['Respaldos:Carpeta'] }
+        if ($null -eq $ajustes) { $script:respaldosSinRevisar = "no se pudo leer $configuracion para ver en que carpeta respalda el servicio" }
+        elseif ([string]$ajustes['Respaldos:Carpeta']) {
+            $otra = ([string]$ajustes['Respaldos:Carpeta']).Trim()
+            if (-not [IO.Path]::IsPathRooted($otra)) { $otra = Join-Path $datos $otra }
+            if (Test-Path -LiteralPath $otra -PathType Container) { $carpetas += $otra }
+            else { $script:respaldosSinRevisar = "no esta la carpeta de respaldos de servicio.json ($otra)" }
+        }
     }
-    @($carpetas | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -Unique)
+    @($carpetas | Where-Object { Test-Path -LiteralPath $_ -PathType Container } | Select-Object -Unique)
 }
+$script:respaldosSinRevisar = $null
 
-# Si después de la nota algún servicio trabajó con la base: hizo un respaldo (el del día, el de un corte o uno a mano). Esos los hace solo
-# un servicio que ya arrancó; el de antes de migrar no cuenta, que lo hace también una versión que no llega a arrancar.
+# Los respaldos de siempre (el del día, el de un corte, uno a mano) hechos después de $desde: solo los hace un servicio que ya arrancó y
+# trabajó con la base. El de antes de migrar no cuenta: lo hace también una versión que no llega a arrancar.
 function Respaldos-Despues([datetime]$desde) {
     @(foreach ($carpeta in (Carpetas-De-Respaldos)) {
         Get-ChildItem -LiteralPath $carpeta -File -Filter 'pos-*.db' | Where-Object { $_.LastWriteTime -gt $desde -and $_.Name -notlike "*-$antesDeMigrar-*" }
     })
 }
+
+# Los respaldos que hace el servicio antes de migrar (1C: pos-AAAA-MM-DD-antes-de-migrar-HHmmss[-N].db) después de $desde: la versión nueva
+# llegó a migrar la base.
+function Antes-De-Migrar-Despues([datetime]$desde) {
+    @(foreach ($carpeta in (Carpetas-De-Respaldos)) {
+        Get-ChildItem -LiteralPath $carpeta -File -Filter "pos-*-$antesDeMigrar-*.db" | Where-Object { $_.LastWriteTime -ge $desde }
+    })
+}
+
+function Nombres($archivos) { (@($archivos | Select-Object -First 3 | ForEach-Object Name) -join ', ') }
 
 function Fecha-De([string]$texto) {
     if (-not $texto) { return $null }
@@ -430,17 +483,34 @@ function Detener-Servicio {
         Stop-Process -Id $idProceso -Force -ErrorAction SilentlyContinue
         Wait-Process -Id $idProceso -Timeout 15 -ErrorAction SilentlyContinue
     }
-    Revisar-Sin-Proceso
+    Revisar-Sin-Proceso ([int]$idProceso)
+}
+
+# Los procesos del servicio que siguen vivos: el que dice Windows ahora, el que se tomó al detenerlo ($conocido; Windows lo da por detenido
+# aunque haya sobrevivido) y cualquier PapeleriaPos.Servicio.exe que corra desde su carpeta (la de antes o la de Archivos de programa; la
+# de la prueba con una persona real va en otra).
+function Procesos-Del-Servicio([int]$conocido = 0) {
+    $ids = @()
+    $id = [int](Get-CimInstance -ClassName Win32_Service -Filter "Name='$nombre'").ProcessId
+    if ($id -gt 0) { $ids += $id }
+    if ($conocido -gt 0 -and @(Get-Process -Id $conocido -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -eq 'PapeleriaPos.Servicio' }).Count -gt 0) {
+        $ids += $conocido
+    }
+    $exes = @(@($servicio.Exe, (Join-Path $carpetaServicio 'PapeleriaPos.Servicio.exe')) | Where-Object { $_ } | ForEach-Object { [IO.Path]::GetFullPath($_) })
+    foreach ($proceso in @(Get-CimInstance -ClassName Win32_Process -Filter "Name='PapeleriaPos.Servicio.exe'")) {
+        if ($proceso.ExecutablePath -and $exes -contains [IO.Path]::GetFullPath($proceso.ExecutablePath)) { $ids += [int]$proceso.ProcessId }
+    }
+    @($ids | Select-Object -Unique)
 }
 
 # Que el servicio no tenga proceso (si lo tiene, se cierra a la fuerza); si en 30 s sigue, lanza el error: con él vivo no se toca la base.
-function Revisar-Sin-Proceso {
+function Revisar-Sin-Proceso([int]$conocido = 0) {
     $limite = (Get-Date).AddSeconds(30)
     while ($true) {
-        $id = [int](Get-CimInstance -ClassName Win32_Service -Filter "Name='$nombre'").ProcessId
-        if ($id -le 0) { return }
-        if ((Get-Date) -gt $limite) { throw "el proceso del servicio ($id) sigue abierto: no se toca la base" }
-        Stop-Process -Id $id -Force -ErrorAction SilentlyContinue
+        $vivos = @(Procesos-Del-Servicio $conocido)
+        if ($vivos.Count -eq 0) { return }
+        if ((Get-Date) -gt $limite) { throw "el proceso del servicio ($($vivos -join ', ')) sigue abierto: no se toca la base" }
+        foreach ($id in $vivos) { Stop-Process -Id $id -Force -ErrorAction SilentlyContinue }
         Start-Sleep -Seconds 1
     }
 }
@@ -567,8 +637,13 @@ function Ajustes([object]$valor, [string]$prefijo, [hashtable]$salida) {
     $salida[$prefijo] = [string]$valor
 }
 
+# Sin los renglones de comentario // (los trae la plantilla de servicio.json, y ConvertFrom-Json de Windows PowerShell no los acepta), como
+# restaurar.ps1. Nada si no se pudo leer.
 function Leer-Ajustes([string]$archivo) {
-    try { $json = Get-Content -LiteralPath $archivo -Raw -Encoding UTF8 | ConvertFrom-Json } catch { return $null }
+    try {
+        $texto = (@(Get-Content -LiteralPath $archivo -Encoding UTF8) | Where-Object { $_ -notmatch '^\s*//' }) -join "`n"
+        $json = $texto | ConvertFrom-Json
+    } catch { return $null }
     $salida = @{}
     Ajustes $json '' $salida
     $salida
@@ -617,6 +692,16 @@ function Asentar([string]$ruta) {
     }
 }
 
+# Lo copiado a las carpetas de los programas, que son muchos archivos: todo el disco de una vez (Write-VolumeCache), para no alargar el rato
+# sin servicio asentándolos uno por uno. Si no se puede (sin el módulo Storage), uno por uno.
+function Asentar-Disco([string[]]$rutas) {
+    try {
+        Write-VolumeCache -DriveLetter ([IO.Path]::GetPathRoot($datos)).Substring(0, 1) -ErrorAction Stop
+        return
+    } catch { }
+    foreach ($ruta in $rutas) { Asentar $ruta }
+}
+
 function Respaldar-Base([string]$destino) {
     [IO.Directory]::CreateDirectory($destino) | Out-Null
     foreach ($archivo in $archivosDeLaBase) {
@@ -640,27 +725,69 @@ function De-La-Migracion([string]$carpeta) {
     @(Get-ChildItem -LiteralPath $carpeta -Force | Where-Object { $archivo = $_.Name; @($deLaMigracion | Where-Object { $archivo -like $_ }).Count -gt 0 })
 }
 
-# Pone la base de un respaldo tal como estaba. La que hay (con su -wal, sus marcas y lo que dejó la migración) nunca se sobrescribe: se
-# aparta en el respaldo de esa vez y se dice dónde quedó. Primero lo de alrededor y al final pos.db: si se corta a la mitad, la siguiente
-# vez sigue en la misma carpeta (la que todavía no tiene pos.db), y nunca queda un -wal de otra base junto a la que se pone.
-function Restaurar-Base([string]$desde) {
-    $hay = @(@($archivosDeLaBase | Where-Object { $_ -ne 'pos.db' } | ForEach-Object { Join-Path $datos $_ }) + @(De-La-Migracion $datos | ForEach-Object { $_.FullName }) +
+# La base que hay junto a pos.db, con su -wal, sus marcas y lo de la migración; pos.db al final.
+function Lo-De-La-Base {
+    @(@($archivosDeLaBase | Where-Object { $_ -ne 'pos.db' } | ForEach-Object { Join-Path $datos $_ }) + @(De-La-Migracion $datos | ForEach-Object { $_.FullName }) +
         @(Join-Path $datos 'pos.db') | Where-Object { Test-Path -LiteralPath $_ })
-    if ($hay.Count -gt 0) {
+}
+
+# Pone la base de un respaldo tal como estaba (revisión del #323). La que hay nunca se sobrescribe: se aparta en el respaldo de esa vez
+# ($baseQueHabia), una sola vez por actualización, y la nota guarda dónde y hasta dónde se llegó ($script:estadoBase: apartando, poniendo,
+# puesta). Primero se mueve lo de alrededor y al final pos.db; después se copia lo del respaldo y se asienta en el disco antes de que nada
+# la abra. Si se corta (o se intenta otra vez), sigue donde iba: termina de apartar en la misma carpeta, o borra lo que se alcanzó a copiar
+# (es del respaldo) y lo copia otra vez. Ya puesta, no se vuelve a tocar: lo que escriba después la versión de antes se queda.
+function Restaurar-Base([string]$desde) {
+    if ($script:estadoBase -eq 'puesta') { return }
+    if (-not $script:apartada) {
         $aparte = Join-Path $script:respaldo $baseQueHabia
-        for ($otra = 2; (Test-Path -LiteralPath (Join-Path $aparte 'pos.db')); $otra++) { $aparte = Join-Path $script:respaldo "$baseQueHabia-$otra" }
-        [IO.Directory]::CreateDirectory($aparte) | Out-Null
-        foreach ($ruta in $hay) { Move-Item -LiteralPath $ruta -Destination $aparte -Force }
-        $script:baseApartada = $aparte
-        Escribir "  La base que habia se aparto en $aparte (no se borra: si se vendio con ella, ahi esta)."
+        for ($otra = 2; (Test-Path -LiteralPath $aparte); $otra++) { $aparte = Join-Path $script:respaldo "$baseQueHabia-$otra" }
+        $script:apartada = $aparte
+        $script:estadoBase = 'apartando'
+        Anotar-La-Base
+    }
+    $junto = @(Lo-De-La-Base)
+    if ($script:estadoBase -eq 'apartando') {
+        if ($junto.Count -gt 0) {
+            [IO.Directory]::CreateDirectory($script:apartada) | Out-Null
+            foreach ($ruta in $junto) { Move-Item -LiteralPath $ruta -Destination $script:apartada -Force }
+        }
+        $script:estadoBase = 'poniendo'
+        Anotar-La-Base
+        Decir-Apartada
+    } else {
+        foreach ($ruta in $junto) { Remove-Item -LiteralPath $ruta -Recurse -Force }
     }
     foreach ($archivo in $archivosDeLaBase) {
         $guardado = Join-Path $desde $archivo
-        if (Test-Path -LiteralPath $guardado) { Copy-Item -LiteralPath $guardado -Destination (Join-Path $datos $archivo) -Force }
+        if (Test-Path -LiteralPath $guardado) {
+            $copia = Join-Path $datos $archivo
+            Copy-Item -LiteralPath $guardado -Destination $copia -Force
+            Asentar $copia
+        }
     }
-    foreach ($item in (De-La-Migracion $desde)) { Copy-Item -LiteralPath $item.FullName -Destination $datos -Recurse -Force }
+    foreach ($item in (De-La-Migracion $desde)) {
+        Copy-Item -LiteralPath $item.FullName -Destination $datos -Recurse -Force
+        Asentar (Join-Path $datos $item.Name)
+    }
+    $script:estadoBase = 'puesta'
+    Anotar-La-Base
 }
-$script:baseApartada = $null
+$script:apartada = $null
+$script:estadoBase = $null
+$script:apartadaDicha = $false
+
+# Hasta dónde se llegó con la base, en la nota. Si no se pudo escribir, se sigue (en esta corrida se sabe); se dice.
+function Anotar-La-Base {
+    try { Escribir-Nota $script:fase } catch { Escribir "  (No se pudo anotar en $notaDeActualizacion hasta donde se llego con la base: $(Mensaje $_))" }
+}
+
+# Dónde quedó la base que había, una vez por corrida, también al retomar (instalar-pc.ps1 lo lee de aquí: «base-apartada»).
+function Decir-Apartada {
+    if ($script:apartadaDicha -or -not $script:apartada -or -not (Test-Path -LiteralPath $script:apartada)) { return }
+    if (@(Get-ChildItem -LiteralPath $script:apartada -Force).Count -eq 0) { return }
+    $script:apartadaDicha = $true
+    Escribir "  La base que habia se aparto en $($script:apartada) (no se borra: se guarda $diasDeBaseApartada dias)."
+}
 
 # Los respaldos diarios que alcanzó a hacer la versión nueva son de su base, ya migrada: se apartan para que el de hoy lo vuelva a
 # hacer la de antes. El de antes de migrar se queda a la vista: es de la base de antes.
@@ -675,16 +802,19 @@ function Apartar-Respaldos-Nuevos([datetime]$desde) {
     Escribir "  Los respaldos diarios que hizo la version nueva se apartaron en $aparte."
 }
 
-# Se guardan los últimos $conservar respaldos completos. Uno a medias (se cortó mientras se respaldaba) no sirve ni cuenta, y uno con una base
-# apartada ($baseQueHabia) no se borra solo: puede tener lo que se vendió.
+# Se guardan los últimos $conservar respaldos completos. Uno a medias (se cortó mientras se respaldaba) no sirve ni cuenta. Uno con una base
+# apartada ($baseQueHabia) se guarda además $diasDeBaseApartada días desde que se apartó (cuenta entre los últimos); después, como los demás.
 function Limpiar-Actualizaciones {
     if (-not (Test-Path -LiteralPath $actualizaciones)) { return }
     $todas = @(Get-ChildItem -LiteralPath $actualizaciones -Directory | Where-Object { $_.Name -match '^\d{4}-\d{2}-\d{2}_' } | Sort-Object Name -Descending)
     $completos = 0
+    $hace = (Get-Date).AddDays(-$diasDeBaseApartada)
     foreach ($una in $todas) {
         if ($script:respaldo -and (Misma-Carpeta $una.FullName $script:respaldo)) { $completos++; continue }
-        if (@(Get-ChildItem -LiteralPath $una.FullName -Directory -Filter "$baseQueHabia*" -ErrorAction SilentlyContinue).Count -gt 0) { continue }
+        $apartadaReciente = @(Get-ChildItem -LiteralPath $una.FullName -Directory -Filter "$baseQueHabia*" -ErrorAction SilentlyContinue |
+                Where-Object { $_.CreationTime -gt $hace }).Count -gt 0
         $aMedias = Test-Path -LiteralPath (Join-Path $una.FullName $marcaDeRespaldoAMedias)
+        if ($apartadaReciente) { if (-not $aMedias) { $completos++ }; continue }
         if (-not $aMedias) { $completos++; if ($completos -le $conservar) { continue } }
         $que = if ($aMedias) { 'un respaldo a medias' } else { 'el respaldo de una actualizacion vieja' }
         try { Borrar-Carpeta $una.FullName; Escribir "  Se borro ${que}: $($una.Name)." }
@@ -710,12 +840,13 @@ function Preparar-Datos {
     if ($LASTEXITCODE -ne 0) { Escribir "  No se pudieron cerrar los permisos de $datos (icacls: $LASTEXITCODE)." }
 }
 
-# Pone otra vez lo de antes con el respaldo, solo lo que se alcanzó a cambiar: el programa del servicio (y su ruta), la caja y, si la
-# versión nueva llegó a arrancar, la base: el programa de antes siempre con su base. El servicio queda detenido y deshabilitado. Si algo no
-# se pudo, lanza el error.
+# Pone otra vez lo de antes con el respaldo, solo lo que se alcanzó a cambiar: el programa del servicio (y su ruta), la caja y, si se decidió
+# ($script:conBase: en esta corrida, si la versión nueva llegó a arrancar; al retomar una cortada, lo que dice el disco), la base. El
+# servicio queda detenido y deshabilitado. Si algo no se pudo, lanza el error.
 function Poner-Lo-De-Antes {
     if (-not $script:respaldo -or -not (Test-Path -LiteralPath $script:respaldo)) { throw "no esta el respaldo de esa vez ($($script:respaldo))" }
-    if ($servicio -and $script:arranque -and -not (Test-Path -LiteralPath (Join-Path $script:respaldo 'base'))) { throw "el respaldo de esa vez no trae la base ($($script:respaldo))" }
+    $ponerBase = $servicio -and $script:conBase -eq 'si' -and $script:estadoBase -ne 'puesta'
+    if ($ponerBase -and -not (Test-Path -LiteralPath (Join-Path $script:respaldo 'base'))) { throw "el respaldo de esa vez no trae la base ($($script:respaldo))" }
     if ($servicio) {
         Set-Service -Name $nombre -StartupType Disabled
         Detener-Servicio
@@ -729,7 +860,7 @@ function Poner-Lo-De-Antes {
             elseif (Test-Path -LiteralPath $guardado) { Reemplazar-Carpeta $carpetaServicio $guardado }
             else { Escribir '  (No habia programa del servicio antes: se queda el nuevo.)' }
         }
-        if ($script:arranque) {
+        if ($ponerBase) {
             # Las migraciones de la versión nueva pudieron cambiar la base. Sin el proceso del servicio (Windows pudo intentar arrancarlo).
             Revisar-Sin-Proceso
             Apartar-Respaldos-Nuevos $script:inicioDelCambio
@@ -749,7 +880,9 @@ function No-Pudo-Regresar([string]$falla, [string]$porque) {
         try { Escribir-Nota 'no-regreso' } catch { }
         Escribir 'El servicio quedo detenido y deshabilitado, para que nada toque la base. Al volver a correr el instalador (o actualizar.ps1 con este paquete) se intenta otra vez con el mismo respaldo.' 'Red'
     }
-    Escribir "Lo de antes esta completo en $($script:respaldo): base\, servicio\ y caja\. Para regresarlo a mano: docs/pruebas-en-tienda.md, 'Actualizar la caja 2 del piloto'." 'Red'
+    if ($script:respaldo -and (Test-Path -LiteralPath $script:respaldo)) {
+        Escribir "Lo de antes esta completo en $($script:respaldo): base\, servicio\ y caja\. Para regresarlo a mano: docs/pruebas-en-tienda.md, 'Actualizar la caja 2 del piloto'." 'Red'
+    }
     Escribir "El registro de lo que paso: $($script:bitacora)"
     Escribir "La version nueva no quedo porque $porque."
     Salir 2
@@ -776,6 +909,8 @@ function Arrancar-La-De-Antes {
 # Pone lo de antes con el respaldo y arranca esa versión. Poner lo de antes es lo mismo cada vez: si algo pasajero lo impide (una carpeta
 # ocupada, la versión de antes que tarda en contestar), se intenta otra vez. Si no pudo, No-Pudo-Regresar (termina con 2).
 function Volver-A-Lo-De-Antes([string]$porque) {
+    # Si al retomar ya se había apartado la base que había, se dice dónde (instalar-pc.ps1 lo enseña).
+    Decir-Apartada
     for ($intento = 1; ; $intento++) {
         # Si esto también se corta, la siguiente vez regresa otra vez con el mismo respaldo.
         if ($servicio) { try { Escribir-Nota 'regresando' } catch { Escribir "  (No se pudo dejar la nota ${notaDeActualizacion}: $(Mensaje $_))" } }
@@ -802,38 +937,112 @@ function Regresar([string]$porque) {
     Limpiar-Actualizaciones
     # El instalador enseña solo los últimos 3 renglones (instalar-pc.ps1, Lo-Que-Dijo): el porqué va al final.
     Escribir "El registro: $($script:bitacora) (y en el Visor de eventos de Windows: Registros de Windows, Aplicacion)."
-    Escribir "Se regreso a la version $($script:anterior): el servicio contesta, y la base y la caja son las de antes de actualizar. Ya se puede abrir la caja." 'Yellow'
+    Escribir "Se regreso a la version $($script:anterior): el servicio contesta, $(Lo-Que-Quedo). Ya se puede abrir la caja." 'Yellow'
     Escribir "La version nueva no quedo porque $porque."
     Salir 1
 }
 
+function Lo-Que-Regresa { if ($script:conBase -eq 'si') { 'los programas y la base' } else { 'los programas; la base se queda como esta' } }
+
+function Lo-Que-Quedo {
+    if ($script:conBase -eq 'si') { 'y la base y la caja son las de antes de actualizar' }
+    else { 'los programas son los de antes y la base se quedo como estaba (la version nueva no la migro)' }
+}
+
 # ── 7. y 8.: arrancar la versión nueva y revisar que conteste (al actualizar, y al terminar una actualización que se cortó) ──
 
+function No-Contesto([string]$porque) { [pscustomobject]@{ Bien = $false; Porque = $porque } }
+
+# Si no queda, dice por qué; quien llama decide qué sigue (Regresar al actualizar, Regresar-La-Cortada al retomar).
 function Arrancar-Y-Revisar {
     Escribir "Arrancando el servicio y esperando a que conteste con la version $nueva..."
     $script:arranque = Get-Date
-    # Antes de habilitarlo: desde aquí la base pudo migrarse, y una vuelta atrás la regresa.
-    try { Escribir-Nota 'cambiando' } catch { Regresar "no se pudo dejar la nota ${notaDeActualizacion} ($(Mensaje $_))" }
+    # Antes de habilitarlo: desde aquí la base pudo migrarse, y una vuelta atrás de esta corrida (que lo ve todo el rato) la regresa también.
+    $script:conBase = 'si'
+    try { Escribir-Nota 'cambiando' } catch { return (No-Contesto "no se pudo dejar la nota ${notaDeActualizacion} ($(Mensaje $_))") }
     Set-Service -Name $nombre -StartupType (Modo-De-Arranque $servicio.Modo)
     $servicioAhora = Get-Service -Name $nombre
     # Al terminar una que se cortó, Windows pudo haberlo arrancado ya: se le espera, no se arranca encima.
     if ($servicioAhora.Status -eq 'StopPending') { try { $servicioAhora.WaitForStatus('Stopped', (New-TimeSpan -Seconds 30)) } catch { } }
     if ((Get-Service -Name $nombre).Status -eq 'Stopped') {
         $fallo = Arrancar-Servicio
-        if ($fallo) { Regresar "Windows no lo pudo arrancar ($fallo)" }
+        if ($fallo) { return (No-Contesto "Windows no lo pudo arrancar ($fallo)") }
     }
     $resultado = Esperar-Servicio $nueva ($MinutosDeEspera * 60)
-    if (-not $resultado.Bien) {
-        Regresar "no contesto con la version $nueva ($($resultado.Porque))"
-    }
-    if ($resultado.Estado.avisoBase -and -not $yaDanada) {
-        Regresar "la revision de la base al arrancar aviso: $($resultado.Estado.avisoBase)"
-    }
+    if (-not $resultado.Bien) { return (No-Contesto "no contesto con la version $nueva ($($resultado.Porque))") }
+    if ($resultado.Estado.avisoBase -and -not $yaDanada) { return (No-Contesto "la revision de la base al arrancar aviso: $($resultado.Estado.avisoBase)") }
+    [pscustomobject]@{ Bien = $true; Porque = $null }
 }
 
-# Ctrl+C o un error que no se esperaba, ya empezado el cambio. Mientras se respaldaba no se había cambiado nada: el servicio vuelve a quedar
-# como estaba. Después no se habilita aquí (un programa nuevo arrancaría sobre la base de antes, o uno viejo sobre la migrada): se queda
-# como esté y la nota también, y se dice; al correrlo otra vez, se termina o se regresa con su respaldo.
+# ── Una actualización que se cortó: qué hacer con la base si la versión nueva no queda ──
+
+function Decision([string]$que, [string]$porque) { [pscustomobject]@{ Que = $que; Porque = $porque } }
+
+# Al retomar una actualización que se cortó, el tiempo pasó sin que nadie viera: la versión nueva pudo arrancar al prender y vender. Lo que
+# se hace con la base lo dice solo lo que hay en el disco desde que empezó el cambio ($desde), sin leer la base (el contrato con 1C: la
+# marca de su migración y los nombres de sus respaldos):
+#   'detener'  hay respaldos de siempre hechos después (un servicio trabajó con esa base), o su respaldo de antes de migrar sin la marca
+#              (terminó de migrar), o no se pudo revisar dónde los deja, o antes de esa vez no había base (la que hay la hizo la nueva):
+#              pudo vender con ella; nunca se le pone la de antes;
+#   'base'     la marca de su migración (pos.db.migrando): nunca terminó de migrar y nadie vendió con esa base; los programas y la base;
+#   'no'       nada de eso: la base no se migró; solo los programas, y la base se queda como está, con lo que tenga.
+# Que el servicio esté deshabilitado no prueba nada (pudo deshabilitarse a mano, o un restaurar.ps1 que se cortó), ni la edad de la nota.
+function Que-Pasa-Con-La-Base([datetime]$desde) {
+    $normales = @(Respaldos-Despues $desde)
+    if ($normales.Count -gt 0) {
+        return (Decision 'detener' "despues de esa vez un servicio hizo respaldos ($(Nombres $normales)): trabajo con la base que hay y pudo vender con ella")
+    }
+    $baseGuardada = $script:respaldo -and (Test-Path -LiteralPath (Join-Path $script:respaldo 'base\pos.db'))
+    if ($script:conRespaldo -and -not $baseGuardada -and (Test-Path -LiteralPath $base)) {
+        return (Decision 'detener' 'antes de esa vez no habia base (su respaldo no la trae): la que hay la hizo la version nueva, y pudo vender con ella')
+    }
+    if (Test-Path -LiteralPath (Join-Path $datos 'pos.db.migrando')) {
+        return (Decision 'base' 'la version nueva no termino de migrar la base (esta su marca, pos.db.migrando): nadie vendio con ella')
+    }
+    $antes = @(Antes-De-Migrar-Despues $desde)
+    if ($antes.Count -gt 0) {
+        return (Decision 'detener' "la version nueva ya habia migrado la base (su respaldo de antes de migrar: $(Nombres $antes)) y pudo vender con ella")
+    }
+    if ($script:respaldosSinRevisar) {
+        return (Decision 'detener' "no se puede saber si la version nueva migro la base: $($script:respaldosSinRevisar)")
+    }
+    Decision 'no' 'la version nueva no migro la base (no dejo su respaldo de antes de migrar): se queda como esta, con lo que tenga'
+}
+
+# Lo que pudo vender con la base que hay no se arriesga: no se pone la de antes. Se deja como está (el servicio y la base, sin tocar) y la
+# nota se queda: correrlo otra vez lo revisa de nuevo (si la versión nueva ya arranca, quedó). Termina con 2.
+function Detenerse-Sin-Regresar([string]$porque, [string]$porQueNo) {
+    Escribir "Se detiene sin regresar: $porque." 'Yellow'
+    if ($script:arranque) { Mostrar-Eventos $script:arranque }
+    Escribir "No se le pone la base de antes: $porQueNo. Ponerla perderia lo que se vendio con la que hay." 'Red'
+    $respaldoDeAntes = ''
+    if ($script:respaldo -and (Test-Path -LiteralPath $script:respaldo)) { $respaldoDeAntes = " El respaldo de antes de actualizar esta en $($script:respaldo): es de antes de esas ventas, no lo pongas a mano." }
+    Escribir "Se deja como esta, sin tocar la base, y la nota se queda: al volver a correr el instalador (o actualizar.ps1) se revisa otra vez.$respaldoDeAntes" 'Red'
+    Escribir "El registro: $($script:bitacora)"
+    Escribir "NO VENDAS EN ESTA CAJA: $porque, y regresar sola a la version de antes perderia ventas. Avisa a soporte." 'Red'
+    Salir 2
+}
+
+# Se intentó terminar una actualización cortada y la versión nueva no quedó: lo de la base, con Que-Pasa-Con-La-Base. Con el mismo paquete
+# termina aquí (con 1, como Regresar); con otro, de vuelta en la de antes se sigue con él.
+function Regresar-La-Cortada([string]$porque) {
+    $decision = Que-Pasa-Con-La-Base $script:inicioDelCambio
+    if ($decision.Que -eq 'detener') { Detenerse-Sin-Regresar "la version $nueva no quedo ($porque)" $decision.Porque }
+    $script:conBase = if ($decision.Que -eq 'base') { 'si' } else { 'no' }
+    Escribir "  Lo de la base: $($decision.Porque)."
+    if (-not $script:conRespaldo) { No-Pudo-Regresar "no esta el respaldo de esa vez ($($script:respaldo))" $porque }
+    if ($script:mismoPaquete) { Regresar $porque }
+    Escribir "La version nueva no quedo: $porque." 'Yellow'
+    if ($script:arranque) { Mostrar-Eventos $script:arranque }
+    Escribir "Se regresa a la version $($script:anterior) con el respaldo ($(Lo-Que-Regresa)), y despues se sigue con este paquete..." 'Yellow'
+    Volver-A-Lo-De-Antes $porque
+    Quitar-Nota
+    Ya-Se-Regreso
+}
+
+# Ctrl+C, ya empezado el cambio. Mientras se respaldaba no se había cambiado nada: el servicio vuelve a quedar como estaba. Después no se
+# habilita aquí (un programa nuevo arrancaría sobre la base de antes, o uno viejo sobre la migrada): se queda como esté y la nota también, y
+# se dice; al correrlo otra vez, se termina o se regresa con su respaldo.
 function Al-Interrumpirse {
     if ($script:terminado -or -not $servicio -or -not $script:fase) { return }
     if ($script:fase -eq 'respaldando') {
@@ -849,53 +1058,282 @@ function Al-Interrumpirse {
     if ($script:respaldo) { Escribir "Lo de antes esta en $($script:respaldo)." 'Red' }
 }
 
+# Un error que no se esperaba (revisión del #323). Antes de la nota, o mientras se respaldaba, no se cambió nada: termina con 1 (y el servicio
+# vuelve a quedar como estaba). Ya empezado el cambio (o al retomar uno cortado), el servicio puede estar deshabilitado y los programas a
+# medias: no es «lo de antes sigue como estaba», es NO VENDAS y termina con 2; la nota se queda y correrlo otra vez lo resuelve.
+function Fallo-Inesperado([System.Management.Automation.ErrorRecord]$registro) {
+    Escribir "Fallo algo que no se esperaba: $(Mensaje $registro)" 'Red'
+    if ($script:fase -eq 'respaldando') { Al-Interrumpirse; $script:terminado = $true; exit 1 }
+    $deshabilitado = $false
+    try { $deshabilitado = (Get-Service -Name $nombre -ErrorAction Stop).StartType -eq 'Disabled' } catch { }
+    $script:terminado = $true
+    if (-not $script:fase -and -not $deshabilitado) { Escribir 'No se cambio nada.'; exit 1 }
+    if ($script:respaldo -and (Test-Path -LiteralPath $script:respaldo)) { Escribir "Lo de antes esta completo en $($script:respaldo)." 'Red' }
+    if ($script:bitacora) { Escribir "El registro: $($script:bitacora)" }
+    Escribir 'NO VENDAS EN ESTA CAJA hasta volver a correr el instalador (o actualizar.ps1 con este paquete): el servicio quedo a medias, y al correrlo otra vez se termina lo que quedo o se regresa con su respaldo.' 'Red'
+    exit 2
+}
+
 # ── Una actualización que se cortó (la nota) ──
 
 # Lo de esa vez, para terminarla o regresar con su respaldo: su respaldo y su registro, las versiones, el servicio como estaba antes de
-# empezar (su ruta y su modo) y lo que se alcanzó a cambiar.
-function Retomar-La-Cortada($nota) {
+# empezar (su ruta y su modo), lo que se alcanzó a cambiar y, en una vuelta atrás, lo que se decidió de la base y hasta dónde se llegó.
+function Retomar-La-Cortada($nota, [datetime]$escrita) {
+    $script:retomando = $true
     $script:respaldo = [string]$nota['respaldo']
-    if ($script:respaldo -and (Test-Path -LiteralPath $script:respaldo)) { $script:bitacora = Join-Path $script:respaldo 'actualizar.log' }
+    $hayCarpeta = $script:respaldo -and (Test-Path -LiteralPath $script:respaldo)
+    $script:conRespaldo = $hayCarpeta -and -not (Test-Path -LiteralPath (Join-Path $script:respaldo $marcaDeRespaldoAMedias))
+    if ($hayCarpeta) { $script:bitacora = Join-Path $script:respaldo 'actualizar.log' }
     else {
         # Sin la carpeta de esa vez, el registro va aparte.
         [IO.Directory]::CreateDirectory($actualizaciones) | Out-Null
         $script:bitacora = Join-Path $actualizaciones ('retomada-{0}.log' -f (Get-Date -Format 'yyyy-MM-dd_HH.mm.ss'))
     }
     foreach ($linea in $script:pendiente) { [IO.File]::AppendAllText($script:bitacora, $linea + "`r`n", $utf8) }
-    $script:anterior = $nota['anterior']
-    # Para Al-Interrumpirse: la de esa vez, hasta que esta corrida escriba la suya.
+    $script:anterior = [string]$nota['anterior']
+    $script:nueva = [string]$nota['nueva']
+    # Para Al-Interrumpirse y Fallo-Inesperado: la de esa vez, hasta que esta corrida escriba la suya.
     $script:fase = [string]$nota['fase']
+    # Desde cuándo pudo correr la versión nueva (después del respaldo). Una nota sin «desde»: su carpeta, o la nota.
     $script:inicioDelCambio = Fecha-De $nota['desde']
+    if (-not $script:inicioDelCambio) { $script:inicioDelCambio = if ($hayCarpeta) { (Get-Item -LiteralPath $script:respaldo).CreationTime } else { $escrita } }
     $script:arranque = Fecha-De $nota['arranco']
     $script:yaDanada = $nota['danada'] -eq 'si'
+    # Lo que se decidió de la base solo vale en una vuelta atrás; en «cambiando» se decide otra vez con lo que hay en el disco.
+    $script:conBase = $null
+    if ($script:fase -in $fasesDeRegreso -and $nota['conbase']) { $script:conBase = [string]$nota['conbase'] }
+    $script:apartada = $null
+    if ($nota['apartada']) { $script:apartada = [string]$nota['apartada'] }
+    $script:estadoBase = $null
+    if ($nota['base']) { $script:estadoBase = [string]$nota['base'] }
     $ahora = $script:servicio
-    $script:servicio = Servicio-De $nota['ruta'] $nota['modo'] $ahora.Estado
+    if ($nota['ruta']) { $script:servicio = Servicio-De $nota['ruta'] $nota['modo'] $ahora.Estado }
     $script:versionServicio = $null
-    if ($script:respaldo) { $script:versionServicio = Leer-Version (Join-Path $script:respaldo 'servicio\PapeleriaPos.Servicio.exe') }
-    # La caja solo si de verdad se cambió (otra versión que la del respaldo): si no, ni se toca su carpeta, que puede estar ocupada.
+    $servicioGuardado = $null
     $cajaGuardada = $null
-    if ($script:respaldo) { $cajaGuardada = Leer-Version (Join-Path $script:respaldo 'caja\PapeleriaPos.Caja.exe') }
+    if ($hayCarpeta) {
+        $script:versionServicio = Leer-Version (Join-Path $script:respaldo 'servicio\PapeleriaPos.Servicio.exe')
+        $servicioGuardado = $script:versionServicio
+        $cajaGuardada = Leer-Version (Join-Path $script:respaldo 'caja\PapeleriaPos.Caja.exe')
+    }
+    # Cada programa solo si de verdad se cambió (otra versión que la del respaldo): si no, ni se toca su carpeta, que puede estar ocupada.
+    $servicioAhora = Leer-Version $ahora.Exe
     $cajaAhora = $null
     if ($cajaInstalada) { $cajaAhora = Leer-Version (Join-Path $carpetaCaja 'PapeleriaPos.Caja.exe') }
     $script:cambiado = @{
-        Servicio = [bool]$script:respaldo -and (Test-Path -LiteralPath (Join-Path $script:respaldo 'servicio'))
-        Ruta     = $ahora.Ruta -ne $nota['ruta']
-        Caja     = $cajaInstalada -and $cajaGuardada -and -not ($cajaAhora -and $cajaAhora.Numero -eq $cajaGuardada.Numero)
+        Servicio = [bool]$servicioGuardado -and -not ($servicioAhora -and $servicioAhora.Numero -eq $servicioGuardado.Numero)
+        Ruta     = [bool]$nota['ruta'] -and $ahora.Ruta -ne $nota['ruta']
+        Caja     = $cajaInstalada -and [bool]$cajaGuardada -and -not ($cajaAhora -and $cajaAhora.Numero -eq $cajaGuardada.Numero)
     }
 }
+$script:retomando = $false
+$script:conRespaldo = $false
+$script:mismoPaquete = $false
+$script:conBase = $null
 
-# Los programas nuevos ya estaban puestos: falta lo de los pasos 7 y 8 (y lo de la carpeta de datos, que va con el servicio nuevo).
+# Ya resuelta la de esa vez (terminada o regresada), lo que sigue es una actualización de siempre, con su respaldo y su registro.
+function Reiniciar-Para-Actualizar {
+    $script:bitacora = $null
+    $script:respaldo = $null
+    $script:arranque = $null
+    $script:inicioDelCambio = $null
+    $script:conBase = $null
+    $script:apartada = $null
+    $script:estadoBase = $null
+    $script:apartadaDicha = $false
+    $script:retomando = $false
+    $script:servicio = Servicio-Instalado
+}
+
+function Ya-Se-Regreso {
+    $conSuBase = if ($script:conBase -eq 'si') { ' con su base' } else { '; la base se quedo como estaba' }
+    $script:yaSeRetomo = "Lo que se habia cortado ya quedo como antes: la $($script:anterior) con su respaldo$conSuBase. El servicio contesta; esta actualizacion no se hizo."
+    Escribir "Se regreso la actualizacion que se habia cortado: ya esta como antes de esa vez (la $($script:anterior)$conSuBase), y el servicio contesta. Se actualiza." 'Yellow'
+    Reiniciar-Para-Actualizar
+}
+
+# Sin cambiar ningún programa (se cortó mientras se respaldaba, o antes de poner el primero): es como antes de empezar, con el servicio
+# deshabilitado. Vuelve a quedar como estaba y se actualiza como siempre (con un respaldo nuevo, igual al de esa vez).
+function Retomar-Sin-Cambios {
+    Escribir 'Una actualizacion anterior se corto antes de cambiar los programas: el servicio vuelve a quedar como estaba, y se actualiza otra vez.' 'Yellow'
+    Set-Service -Name $nombre -StartupType (Modo-De-Arranque $script:servicio.Modo)
+    if ((Get-Service -Name $nombre).Status -eq 'Stopped') {
+        $fallo = Arrancar-Servicio
+        $instalado = Leer-Version (Servicio-Instalado).Exe
+        if ($fallo) { Escribir "  Windows no lo pudo arrancar: $fallo" 'Yellow' }
+        elseif ($instalado) { [void](Esperar-Servicio $instalado.Texto 120) }
+    }
+    Quitar-Nota
+    Reiniciar-Para-Actualizar
+}
+
+# El servicio nuevo de esa vez ya estaba puesto: se termina (con cualquier paquete; revisión del #323: nunca regresar antes de intentarlo).
+# Falta la caja si no se alcanzó (con el mismo paquete), lo de la carpeta de datos y los pasos 7 y 8. Si contesta, quedó: con el mismo
+# paquete termina aquí; con otro, se sigue con él. Si no, Regresar-La-Cortada.
 function Terminar-La-Cortada {
     if ($servicio) { Preparar-Datos }
-    Arrancar-Y-Revisar
+    $resultado = $null
+    if ($script:mismoPaquete -and $cajaInstalada) {
+        $cajaAhora = Leer-Version (Join-Path $carpetaCaja 'PapeleriaPos.Caja.exe')
+        $cajaDelPaquete = Leer-Version $nuevaCaja
+        if (-not $cajaAhora -or $cajaAhora.Numero -ne $cajaDelPaquete.Numero) {
+            Escribir 'Poniendo la caja nueva (no se habia alcanzado)...'
+            try { Reemplazar-Carpeta $carpetaCaja (Join-Path $paquete 'caja') 'Caja' }
+            catch { $resultado = No-Contesto "no se pudo poner la caja nueva ($(Mensaje $_))" }
+        }
+    }
+    if (-not $resultado) { $resultado = Arrancar-Y-Revisar }
+    if (-not $resultado.Bien) { Regresar-La-Cortada $resultado.Porque; return }
     Quitar-Nota
+    # El instalador busca «Se termino la actualizacion que se habia cortado» en todo lo que dijo (instalar-pc.ps1).
+    $termino = "Se termino la actualizacion que se habia cortado, de $($script:anterior) a ${nueva}: el servicio se volvio a habilitar y contesta."
+    if (-not $script:mismoPaquete) {
+        Escribir $termino 'Green'
+        $script:yaSeRetomo = "Lo que se habia cortado ya se termino: la $nueva contesta. Esta actualizacion no se hizo."
+        Reiniciar-Para-Actualizar
+        return
+    }
     Limpiar-Actualizaciones
     Escribir ''
     if ($script:respaldo -and (Test-Path -LiteralPath $script:respaldo)) { Escribir "El respaldo de antes (la base, el servicio y la caja) quedo en $($script:respaldo)." }
     if ($cajaInstalada) { Escribir 'Ya se puede abrir la caja.' }
-    # El instalador enseña los últimos 3 renglones (instalar-pc.ps1 busca «Se termino la actualizacion que se habia cortado» en todos).
-    Escribir "Se termino la actualizacion que se habia cortado, de $($script:anterior) a ${nueva}: el servicio se volvio a habilitar y contesta." 'Green'
+    Escribir $termino 'Green'
     Salir 0
+}
+
+# Antes de lo demás, si quedó la nota de una actualización que se cortó: si todavía vale y qué falta (ver arriba). Termina el script, o
+# regresa (sin la nota) para seguir con una actualización de siempre.
+function Retomar-Si-Se-Corto {
+    $lectura = Leer-Nota
+    if (-not $lectura) { return }
+    $nota = $lectura.Claves
+    $fase = [string]$nota['fase']
+    $deEsaVez = 'de una actualizacion que no termino'
+    if ($nota['anterior'] -and $nota['nueva']) { $deEsaVez = "de la actualizacion de $($nota['anterior']) a $($nota['nueva'])" }
+    if (-not $servicio) {
+        Escribir "Quedo la nota $deEsaVez, pero en esta PC ya no esta el servicio: no hay nada que retomar."
+        Quitar-Nota
+        return
+    }
+    $deshabilitado = $servicio.Modo -eq 'Disabled'
+    # Si está habilitado y contesta, esa vez ya terminó (al prender, la versión pudo quedar bien y vender). Si está arrancando, se le espera.
+    $contesta = $null
+    if (-not $deshabilitado) {
+        $contesta = Leer-Estado
+        if (-not $contesta -and $servicio.Estado -in @('Running', 'Start Pending')) {
+            for ($intento = 1; $intento -le 30 -and -not $contesta; $intento++) { Start-Sleep -Seconds 2; $contesta = Leer-Estado }
+        }
+    }
+    if ($lectura.Falla) {
+        # No se sabe qué dice: no se toca nada.
+        if ($contesta) { Terminar "No se pudo leer la nota $notaDeActualizacion ($($lectura.Falla)): no se actualizo. El servicio contesta con la $($contesta.version): se puede vender. Vuelve a correrlo." }
+        Terminar "NO VENDAS EN ESTA CAJA: quedo la nota $notaDeActualizacion de una actualizacion que no termino, y no se pudo leer ($($lectura.Falla)): no se sabe en que quedo, y no se toca nada. Vuelve a correr el instalador; si sigue igual, avisa a soporte." 2
+    }
+    # Una restauración después de esa vez (deja la base de antes en antes-de-restaurar-<fecha>) que dejó el servicio deshabilitado: es
+    # restaurar.ps1 con la base a medio mover, y arrancarlo abriría una base a medias. Eso se arregla como dice restaurar.ps1, no aquí.
+    $restauradaDespues = @(Get-ChildItem -LiteralPath $datos -Directory -Filter 'antes-de-restaurar-*' -ErrorAction SilentlyContinue |
+            Where-Object { $_.CreationTime -gt $lectura.Escrita }).Count -gt 0
+    if ($restauradaDespues -and $deshabilitado) {
+        Escribir "Quedo la nota $deEsaVez, pero despues una restauracion dejo el servicio deshabilitado (restaurar.ps1): no se retoma." 'Yellow'
+        Quitar-Nota
+        return
+    }
+    if (-not (Nota-Se-Entiende $nota)) {
+        # Vacía, o de otra versión de este script: no dice qué se alcanzó a cambiar. Nunca se arranca a ciegas: los programas y la base
+        # pueden no ser de la misma versión.
+        [IO.Directory]::CreateDirectory($actualizaciones) | Out-Null
+        $copia = Join-Path $actualizaciones ('nota-que-no-se-entendio-{0}.txt' -f (Get-Date -Format 'yyyy-MM-dd_HH.mm.ss'))
+        try { Copy-Item -LiteralPath $notaDeActualizacion -Destination $copia -Force } catch { $copia = '(no se pudo copiar)' }
+        if ($contesta) {
+            Escribir "Quedo una nota de actualizacion que no se entiende (fase '$fase'; copia en $copia), pero el servicio esta habilitado y contesta con la $($contesta.version): no se retoma nada y se sigue como siempre." 'Yellow'
+            Quitar-Nota
+            return
+        }
+        Terminar ("NO VENDAS EN ESTA CAJA: quedo una nota de actualizacion que no se entiende (fase '{0}'; copia en {1}): no se sabe si el programa y la base son de la misma version, y no se arranca nada a ciegas. Avisa a soporte; si ya se reviso que si, borra {2} y vuelve a correrlo." -f $fase, $copia, $notaDeActualizacion) 2
+    }
+    if ($fase -eq 'no-regreso' -and -not $deshabilitado) {
+        Escribir "Una vuelta atras anterior ($deEsaVez) no pudo terminar, pero el servicio ya se volvio a habilitar a mano: se sigue como siempre." 'Yellow'
+        Quitar-Nota
+        return
+    }
+    if ($contesta) {
+        Escribir "Quedo la nota $deEsaVez, pero el servicio esta habilitado y contesta con la $($contesta.version): esa vez ya termino y no se regresa nada. Se sigue como siempre." 'Yellow'
+        Quitar-Nota
+        return
+    }
+    # Lo instalado ya no es de esa vez (ni lo de antes ni lo nuevo): otra actualización pasó después.
+    $instalado = Leer-Version $servicio.Exe
+    if ($instalado -and $nota['nueva'] -and $instalado.Texto -ne $nota['anterior'] -and $instalado.Texto -ne $nota['nueva']) {
+        Escribir "Quedo la nota $deEsaVez, pero el servicio ya es la $($instalado.Texto): esa vez ya paso y no se regresa nada. Se sigue como siempre." 'Yellow'
+        Quitar-Nota
+        return
+    }
+
+    # Vale: qué se retoma.
+    Retomar-La-Cortada $nota $lectura.Escrita
+    $script:mismoPaquete = (Leer-Version $nuevoServicio).Texto -eq $script:nueva
+    if ($fase -eq 'respaldando') { Retomar-Sin-Cambios; return }
+    if ($fase -eq 'cambiando') {
+        if ($instalado -and $instalado.Texto -eq $script:nueva) {
+            Escribir "La actualizacion de $($script:anterior) a $($script:nueva) se habia cortado a la mitad (se fue la luz o se cerro), con el servicio nuevo ya puesto: se termina ahora." 'Yellow'
+            if (-not $script:conRespaldo) { Escribir "  Ojo: no esta su respaldo ($($script:respaldo)): si no contesta, no se puede regresar solo." 'Yellow' }
+            # Como el paso 3; si se cancela, no se cambia nada y la nota se queda.
+            if ($cajaInstalada) { Cerrar-Caja }
+            Terminar-La-Cortada
+            return
+        }
+        # El servicio nuevo no se alcanzó a poner: lo de la base, con lo que hay en el disco.
+        $decision = Que-Pasa-Con-La-Base $script:inicioDelCambio
+        if ($decision.Que -eq 'detener') { Detenerse-Sin-Regresar "la actualizacion de $($script:anterior) a $($script:nueva) se habia cortado a la mitad" $decision.Porque }
+        $script:conBase = if ($decision.Que -eq 'base') { 'si' } else { 'no' }
+        if (-not ($script:cambiado.Servicio -or $script:cambiado.Ruta -or $script:cambiado.Caja -or $script:conBase -eq 'si')) { Retomar-Sin-Cambios; return }
+        if (-not $script:conRespaldo) {
+            if ($script:conBase -eq 'no' -and -not $script:cambiado.Servicio -and -not $script:cambiado.Ruta) {
+                Escribir "  Ojo: no esta su respaldo ($($script:respaldo)): solo se habia cambiado la caja, y la de este paquete la reemplaza al actualizar." 'Yellow'
+                Retomar-Sin-Cambios
+                return
+            }
+            Terminar ("NO VENDAS EN ESTA CAJA: una actualizacion anterior (de {0} a {1}) se corto a la mitad y no esta su respaldo ({2}): no se puede terminar ni regresar sola. Para regresarla: docs/pruebas-en-tienda.md, 'Actualizar la caja 2 del piloto'." -f $script:anterior, $script:nueva, $script:respaldo) 2
+        }
+        Escribir "La actualizacion de $($script:anterior) a $($script:nueva) se habia cortado a la mitad (se fue la luz o se cerro): primero se regresa a la $($script:anterior) con su respaldo ($(Lo-Que-Regresa)), y despues se actualiza otra vez." 'Yellow'
+        Escribir "  Lo de la base: $($decision.Porque)."
+    } else {
+        # A media vuelta atrás, o una que no pudo: como se había decidido (conbase), con el mismo respaldo.
+        if (-not $script:conRespaldo) {
+            Terminar ("NO VENDAS EN ESTA CAJA: una actualizacion anterior (de {0} a {1}) se corto a media vuelta atras y no esta su respaldo ({2}): no se puede regresar sola. Para regresarla: docs/pruebas-en-tienda.md, 'Actualizar la caja 2 del piloto'." -f $script:anterior, $script:nueva, $script:respaldo) 2
+        }
+        if (-not $script:conBase) {
+            # Una nota sin lo que se decidió de la base: con lo que hay en el disco.
+            $decision = Que-Pasa-Con-La-Base $script:inicioDelCambio
+            if ($decision.Que -eq 'detener') { Detenerse-Sin-Regresar "la vuelta atras de la actualizacion de $($script:anterior) a $($script:nueva) no termino" $decision.Porque }
+            $script:conBase = if ($decision.Que -eq 'base') { 'si' } else { 'no' }
+        } elseif ($script:conBase -eq 'si' -and $script:estadoBase -ne 'puesta') {
+            # Este script deja el servicio deshabilitado toda la vuelta atrás: un respaldo de siempre de después de su último paso es de un
+            # servicio que alguien arrancó a mano, y pudo vender con la base que había.
+            $despues = @(Respaldos-Despues $lectura.Escrita)
+            if ($despues.Count -gt 0) {
+                Detenerse-Sin-Regresar "la vuelta atras de la actualizacion de $($script:anterior) a $($script:nueva) no termino" "despues de cortarse, un servicio hizo respaldos ($(Nombres $despues)): alguien lo arranco y pudo vender con la base que hay"
+            }
+        }
+        if ($fase -eq 'regresado') {
+            Escribir "La vuelta atras de la actualizacion de $($script:anterior) a $($script:nueva) ya habia puesto lo de antes con su respaldo: falta arrancar la $($script:anterior), y despues se actualiza otra vez." 'Yellow'
+        } elseif ($fase -eq 'no-regreso') {
+            Escribir "La actualizacion de $($script:anterior) a $($script:nueva) no quedo y la vuelta atras no pudo terminar: se intenta otra vez con su respaldo ($(Lo-Que-Regresa)), y despues se actualiza otra vez." 'Yellow'
+        } else {
+            Escribir "La actualizacion de $($script:anterior) a $($script:nueva) se habia cortado a media vuelta atras (se fue la luz o se cerro): primero se regresa a la $($script:anterior) con su respaldo ($(Lo-Que-Regresa)), y despues se actualiza otra vez." 'Yellow'
+        }
+    }
+    if ($cajaInstalada) { Cerrar-Caja }
+    $porque = 'se habia cortado a la mitad y no se pudo regresar con su respaldo'
+    if ($fase -eq 'regresado' -and -not ($script:cambiado.Servicio -or $script:cambiado.Ruta -or $script:cambiado.Caja)) {
+        # Lo de antes ya está: solo arrancarla. Si no contesta, se pone otra vez (es lo mismo; la base ya puesta no se vuelve a tocar).
+        Decir-Apartada
+        try { Arrancar-La-De-Antes } catch { Escribir "  $(Mensaje $_): se pone otra vez lo de antes." 'Yellow'; Volver-A-Lo-De-Antes $porque }
+    } else {
+        Volver-A-Lo-De-Antes $porque
+    }
+    Quitar-Nota
+    Ya-Se-Regreso
 }
 
 # ══ 1. Qué hay y qué trae el paquete ══
@@ -930,154 +1368,13 @@ if (-not $servicio -and -not $cajaInstalada) {
     Terminar 'En esta PC no esta instalado el servicio ni la caja. La primera vez se instalan con servicio\instalar-servicio.ps1 y caja\instalar-caja.ps1.'
 }
 
-# ── Una actualización anterior que se cortó (su nota) ──
-# Primero, si todavía vale. La nota también se queda si se fue la luz con la versión nueva ya habilitada: al prender, Windows la arranca y
-# pudo quedar bien y vender semanas. Por eso, con el servicio habilitado, la nota ya no vale si contesta, si hizo respaldos después de la
-# nota (solo los hace un servicio que ya arrancó) o si es de hace más de $diasDeNotaVieja días: no se regresa nada. Deshabilitado, nada lo
-# arrancó desde el corte (este script lo deshabilita antes de tocar nada y lo habilita solo al arrancar la versión que deja).
-$script:cortada = $null
-$nota = Leer-Nota
-if ($null -ne $nota) {
-    $fase = [string]$nota['fase']
-    $escrita = (Get-Item -LiteralPath $notaDeActualizacion).LastWriteTime
-    $deshabilitado = $servicio -and $servicio.Modo -eq 'Disabled'
-    $deEsaVez = 'de una actualizacion que no termino'
-    if ($nota['anterior'] -and $nota['nueva']) { $deEsaVez = "de la actualizacion de $($nota['anterior']) a $($nota['nueva'])" }
-    # Una restauración después de esa vez (deja la base de antes en antes-de-restaurar-<fecha>) que dejó el servicio deshabilitado: es
-    # restaurar.ps1 con la base a medio mover, y arrancarlo abriría una base a medias. Eso se arregla como dice restaurar.ps1, no aquí.
-    $restauradaDespues = @(Get-ChildItem -LiteralPath $datos -Directory -Filter 'antes-de-restaurar-*' -ErrorAction SilentlyContinue |
-            Where-Object { $_.CreationTime -gt $escrita }).Count -gt 0
-    # Con la marca de la migración del servicio (pos.db.migrando; el servicio la quita al terminar de migrar) la versión nueva no terminó de
-    # migrar: nunca atendió con esta base. Así queda cuando el servicio se rinde (la migración no pudo, la base no se lee o falta su
-    # respaldo de antes de migrar) y pide correr esto otra vez: la nota vale aunque sea vieja.
-    $migracionSinTerminar = Test-Path -LiteralPath (Join-Path $datos 'pos.db.migrando')
-    if (-not $servicio) {
-        Escribir "Quedo la nota $deEsaVez, pero en esta PC ya no esta el servicio: no hay nada que retomar."
-        Quitar-Nota
-    } elseif ($restauradaDespues -and $deshabilitado) {
-        Escribir "Quedo la nota $deEsaVez, pero despues una restauracion dejo el servicio deshabilitado (restaurar.ps1): no se retoma." 'Yellow'
-        Quitar-Nota
-    } elseif ($fase -notin $fasesDeLaNota) {
-        # Vacía o de otra versión de este script: no dice qué se alcanzó a cambiar. Se guarda una copia y el servicio no se queda deshabilitado.
-        [IO.Directory]::CreateDirectory($actualizaciones) | Out-Null
-        $copia = Join-Path $actualizaciones ('nota-que-no-se-entendio-{0}.txt' -f (Get-Date -Format 'yyyy-MM-dd_HH.mm.ss'))
-        try { Copy-Item -LiteralPath $notaDeActualizacion -Destination $copia -Force } catch { $copia = '(no se pudo copiar)' }
-        Escribir "Quedo una nota de actualizacion que no se entiende (fase '$fase'; copia en $copia): no se retoma." 'Yellow'
-        Quitar-Nota
-        if ($deshabilitado) {
-            Escribir '  El servicio estaba deshabilitado por esa vez: se vuelve a habilitar y se arranca.' 'Yellow'
-            Set-Service -Name $nombre -StartupType Automatic
-            $fallo = Arrancar-Servicio
-            $instalada = Leer-Version $servicio.Exe
-            if ($fallo) { Escribir "  Windows no lo pudo arrancar: $fallo" 'Yellow' }
-            elseif ($instalada) { [void](Esperar-Servicio $instalada.Texto 120) }
-            $servicio = Servicio-Instalado
-        }
-    } elseif ($fase -eq 'no-regreso' -and -not $deshabilitado) {
-        Escribir "Una vuelta atras anterior ($deEsaVez) no pudo terminar, pero el servicio ya se volvio a habilitar a mano: se sigue como siempre." 'Yellow'
-        Quitar-Nota
-    } elseif (-not $deshabilitado) {
-        # Si está arrancando, se le espera un poco.
-        $contesta = Leer-Estado
-        if (-not $contesta -and $servicio.Estado -in @('Running', 'Start Pending')) {
-            for ($intento = 1; $intento -le 30 -and -not $contesta; $intento++) { Start-Sleep -Seconds 2; $contesta = Leer-Estado }
-        }
-        $despues = @(Respaldos-Despues $escrita)
-        if ($contesta) {
-            Escribir "Quedo la nota $deEsaVez, pero el servicio esta habilitado y contesta con la $($contesta.version): esa vez ya termino y no se regresa nada. Se sigue como siempre." 'Yellow'
-            Quitar-Nota
-        } elseif ($despues.Count -gt 0) {
-            Escribir "Quedo la nota $deEsaVez, pero despues el servicio hizo respaldos ($(@($despues | ForEach-Object Name) -join ', ')): esa version ya trabajo con la base y no se regresa nada. Se sigue como siempre." 'Yellow'
-            Quitar-Nota
-        } elseif ($escrita -lt (Get-Date).AddDays(-$diasDeNotaVieja) -and -not $migracionSinTerminar) {
-            Escribir "Quedo la nota $deEsaVez, del $($escrita.ToString('yyyy-MM-dd')): es de hace mas de $diasDeNotaVieja dias y ya no se usa para regresar nada. Se sigue como siempre." 'Yellow'
-            Quitar-Nota
-        } else {
-            $script:cortada = $nota
-        }
-    } else {
-        $script:cortada = $nota
-    }
-}
-
-# Vale: qué se retoma.
-if ($script:cortada) {
-    $nota = $script:cortada
-    $fase = [string]$nota['fase']
-    $respaldoCortado = [string]$nota['respaldo']
-    $conRespaldo = $fase -ne 'respaldando' -and $respaldoCortado -and (Test-Path -LiteralPath $respaldoCortado) -and
-        -not (Test-Path -LiteralPath (Join-Path $respaldoCortado $marcaDeRespaldoAMedias))
-    # Qué se alcanzó a cambiar: lo instalado contra lo de antes (el respaldo de esa vez) y contra lo nuevo (el paquete).
-    $ahoraServicio = Leer-Version $servicio.Exe
-    $ahoraCaja = $null
-    if ($cajaInstalada) { $ahoraCaja = Leer-Version (Join-Path $carpetaCaja 'PapeleriaPos.Caja.exe') }
-    $paqueteServicio = Leer-Version $nuevoServicio
-    $paqueteCaja = Leer-Version $nuevaCaja
-    $programasDeAntes = $servicio.Ruta -eq $nota['ruta']
-    if ($conRespaldo) {
-        $antesServicio = Leer-Version (Join-Path $respaldoCortado 'servicio\PapeleriaPos.Servicio.exe')
-        $antesCaja = Leer-Version (Join-Path $respaldoCortado 'caja\PapeleriaPos.Caja.exe')
-        if ($antesServicio -and (-not $ahoraServicio -or $ahoraServicio.Numero -ne $antesServicio.Numero)) { $programasDeAntes = $false }
-        if ($cajaInstalada -and $antesCaja -and (-not $ahoraCaja -or $ahoraCaja.Numero -ne $antesCaja.Numero)) { $programasDeAntes = $false }
-    }
-    $programasNuevos = $paqueteServicio.Texto -eq $nota['nueva'] -and $ahoraServicio -and $ahoraServicio.Numero -eq $paqueteServicio.Numero -and
-        (-not $cajaInstalada -or ($ahoraCaja -and $ahoraCaja.Numero -eq $paqueteCaja.Numero))
-    # Sin cambiar ningún programa ni arrancar nada: mientras se respaldaba, o ya con el respaldo y antes de poner el primer programa. A media
-    # vuelta atrás nunca (pudo ir ya en la base aunque el programa ya sea el de antes).
-    $nadaCambio = $fase -eq 'respaldando' -or ($fase -eq 'cambiando' -and -not $nota['arranco'] -and $conRespaldo -and $programasDeAntes)
-
-    if ($fase -eq 'cambiando' -and $programasNuevos) {
-        # A12-03: con los programas nuevos ya puestos, se termina (si no contesta, regresa con el respaldo de esa vez, el programa y la base).
-        $nueva = $paqueteServicio.Texto
-        Retomar-La-Cortada $nota
-        Escribir "La actualizacion de $($script:anterior) a $nueva se habia cortado a la mitad (se fue la luz o se cerro), con los programas nuevos ya puestos: se termina ahora." 'Yellow'
-        if (-not $conRespaldo) { Escribir "  Ojo: no esta su respaldo ($respaldoCortado): si no contesta, no se puede regresar solo." 'Yellow' }
-        # Como el paso 3; si se cancela, no se cambia nada y la nota se queda.
-        if ($cajaInstalada) { Cerrar-Caja }
-        try { Terminar-La-Cortada } finally { Al-Interrumpirse }
-    }
-    if ($nadaCambio) {
-        # Es como antes de empezar, con el servicio deshabilitado: vuelve a quedar como estaba y se actualiza como siempre (con un respaldo
-        # nuevo, igual al de esa vez).
-        Escribir 'Una actualizacion anterior se corto antes de cambiar los programas: el servicio vuelve a quedar como estaba, y se actualiza otra vez.' 'Yellow'
-        Set-Service -Name $nombre -StartupType (Modo-De-Arranque $nota['modo'])
-        if ((Get-Service -Name $nombre).Status -eq 'Stopped') {
-            $fallo = Arrancar-Servicio
-            if ($fallo) { Escribir "  Windows no lo pudo arrancar: $fallo" 'Yellow' }
-            elseif ($ahoraServicio) { [void](Esperar-Servicio $ahoraServicio.Texto 120) }
-        }
-    } elseif (-not $conRespaldo) {
-        Terminar ("NO VENDAS EN ESTA CAJA: una actualizacion anterior (de {0} a {1}) se corto a la mitad y no esta su respaldo ({2}): no se puede terminar ni regresar sola. Para regresarla: docs/pruebas-en-tienda.md, 'Actualizar la caja 2 del piloto'." -f $nota['anterior'], $nota['nueva'], $respaldoCortado) 2
-    } else {
-        # A medias de otra forma (un programa nuevo y otro no, otro paquete, a media vuelta atrás o una vuelta atrás que no pudo), o con lo de
-        # antes ya puesto y sin arrancar: primero lo de antes con el respaldo de esa vez, los programas y la base juntos, y esa versión
-        # arrancada; después, una actualización de siempre (con su respaldo y su registro).
-        $nueva = $nota['nueva']
-        Retomar-La-Cortada $nota
-        if ($fase -eq 'regresado') {
-            Escribir "La vuelta atras de la actualizacion de $($script:anterior) a $nueva ya habia puesto lo de antes con su respaldo: falta arrancar la $($script:anterior), y despues se actualiza otra vez." 'Yellow'
-        } elseif ($fase -eq 'no-regreso') {
-            Escribir "La actualizacion de $($script:anterior) a $nueva no quedo y la vuelta atras no pudo terminar: se intenta otra vez con su respaldo, los programas y la base, y despues se actualiza otra vez." 'Yellow'
-        } else {
-            Escribir "La actualizacion de $($script:anterior) a $nueva se habia cortado a la mitad (se fue la luz o se cerro): primero se regresa a la $($script:anterior) con su respaldo, los programas y la base, y despues se actualiza otra vez." 'Yellow'
-        }
-        if ($cajaInstalada) { Cerrar-Caja }
-        $porque = 'se habia cortado a la mitad y no se pudo regresar con su respaldo'
-        if ($fase -eq 'regresado' -and $programasDeAntes) {
-            # Lo de antes ya está: solo arrancarla. Si no contesta, se pone otra vez (es lo mismo).
-            try { Arrancar-La-De-Antes } catch { Escribir "  $(Mensaje $_): se pone otra vez lo de antes." 'Yellow'; Volver-A-Lo-De-Antes $porque }
-        } else {
-            Volver-A-Lo-De-Antes $porque
-        }
-        Quitar-Nota
-        $script:yaSeRegreso = $script:anterior
-        Escribir "Se regreso la actualizacion que se habia cortado: ya esta como antes de esa vez (la $($script:anterior), con su base, y el servicio contesta). Se actualiza." 'Yellow'
-        $script:bitacora = $null
-        $script:respaldo = $null
-        $script:arranque = $null
-    }
-    $servicio = Servicio-Instalado
-    Quitar-Nota
+# ── Una actualización anterior que se cortó (su nota): se termina o se regresa (Retomar-Si-Se-Corto) ──
+try {
+    Retomar-Si-Se-Corto
+} catch {
+    Fallo-Inesperado $_
+} finally {
+    Al-Interrumpirse
 }
 
 $versionNuevaServicio = Leer-Version $nuevoServicio
@@ -1162,14 +1459,18 @@ if ($servicio) {
 
 $necesario = [long]0
 if ($servicio) {
-    foreach ($archivo in $archivosDeLaBase) { $necesario += Tamano (Join-Path $datos $archivo) }
-    foreach ($item in (De-La-Migracion $datos)) { $necesario += Tamano $item.FullName }
+    $deLaBase = [long]0
+    foreach ($archivo in $archivosDeLaBase) { $deLaBase += Tamano (Join-Path $datos $archivo) }
+    foreach ($item in (De-La-Migracion $datos)) { $deLaBase += Tamano $item.FullName }
+    # Tres copias de la base: su respaldo de esta vez, el que hace la versión nueva antes de migrarla (1C) y la que se pone si regresa (la
+    # que hay se aparta, no se borra: revisión del #323).
+    $necesario += 3 * $deLaBase
     $necesario += (Tamano $servicio.Carpeta) + (Tamano (Join-Path $paquete 'servicio'))
 }
 if ($cajaInstalada) { $necesario += (Tamano $carpetaCaja) + (Tamano (Join-Path $paquete 'caja')) }
 $libre = (New-Object System.IO.DriveInfo ([IO.Path]::GetPathRoot($datos))).AvailableFreeSpace
 if ($libre -lt $necesario + 500MB) {
-    Terminar ('No hay espacio en el disco para el respaldo: hacen falta unos {0:N0} MB y hay {1:N0} MB libres.' -f (($necesario + 500MB) / 1MB), ($libre / 1MB))
+    Terminar ('No hay espacio en el disco para el respaldo (y para regresar, si hiciera falta): hacen falta unos {0:N0} MB y hay {1:N0} MB libres.' -f (($necesario + 500MB) / 1MB), ($libre / 1MB))
 }
 
 # ══ 3. La caja ══
@@ -1208,16 +1509,14 @@ function Actualizar {
             Detener-Servicio
             Escribir 'Respaldando la base y el servicio...'
             Respaldar-Base (Join-Path $script:respaldo 'base')
-            if (Test-Path -LiteralPath $servicio.Carpeta) {
-                Copiar-Carpeta $servicio.Carpeta (Join-Path $script:respaldo 'servicio')
-                Asentar (Join-Path $script:respaldo 'servicio')
-            }
+            if (Test-Path -LiteralPath $servicio.Carpeta) { Copiar-Carpeta $servicio.Carpeta (Join-Path $script:respaldo 'servicio') }
         }
         if ($cajaInstalada) {
             Escribir 'Respaldando la caja...'
             Copiar-Carpeta $carpetaCaja (Join-Path $script:respaldo 'caja')
-            Asentar (Join-Path $script:respaldo 'caja')
         }
+        # Los programas, de una vez (la base ya se asentó archivo por archivo).
+        Asentar-Disco @((Join-Path $script:respaldo 'servicio'), (Join-Path $script:respaldo 'caja'))
         Remove-Item -LiteralPath $aMedias -Force
     } catch {
         Escribir "No se pudo respaldar: $(Mensaje $_)" 'Red'
@@ -1237,6 +1536,11 @@ function Actualizar {
 
     $script:inicioDelCambio = Get-Date
     $script:arranque = $null
+    # Lo de la base en una vuelta atrás: hasta que la versión nueva arranca, no se toca (Arrancar-Y-Revisar).
+    $script:conBase = 'no'
+    $script:apartada = $null
+    $script:estadoBase = $null
+    $script:apartadaDicha = $false
     # Lo que ya se cambió: es lo único que regresa la vuelta atrás.
     $script:cambiado = @{ Servicio = $false; Ruta = $false; Caja = $false }
     # El respaldo ya está completo: desde aquí, un corte se termina o se regresa con él.
@@ -1266,7 +1570,10 @@ function Actualizar {
         Regresar "no se pudieron poner los programas nuevos ($(Mensaje $_))"
     }
 
-    if ($servicio) { Arrancar-Y-Revisar }
+    if ($servicio) {
+        $resultado = Arrancar-Y-Revisar
+        if (-not $resultado.Bien) { Regresar $resultado.Porque }
+    }
 
     Escribir ''
     Escribir "Actualizado de $($script:anterior) a $nueva." 'Green'
@@ -1280,6 +1587,8 @@ function Actualizar {
 
 try {
     Actualizar
+} catch {
+    Fallo-Inesperado $_
 } finally {
     Al-Interrumpirse
 }

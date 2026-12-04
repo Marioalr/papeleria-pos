@@ -163,10 +163,10 @@ public sealed class CarpetaDeLaCajaLibreTests
         Assert.True(registro >= 0, "Terminar no dice dónde quedó el registro");
         var porque = terminar.IndexOf("Escribir $porque 'Red'", StringComparison.Ordinal);
         Assert.True(registro < porque, "El registro va antes del porqué");
-        // Al final, «No se cambio nada»; o, si en esta corrida ya se regresó lo que se había cortado, que eso sí cambió.
+        // Al final, «No se cambio nada»; o, si en esta corrida ya se terminó o se regresó lo que se había cortado, que eso sí cambió.
         var final = terminar[porque..terminar.IndexOf("exit $codigo", StringComparison.Ordinal)];
         Assert.Contains("Escribir 'No se cambio nada.'", final);
-        Assert.Contains("if ($script:yaSeRegreso)", final);
+        Assert.Contains("if ($script:yaSeRetomo)", final);
     }
 
     [Fact]

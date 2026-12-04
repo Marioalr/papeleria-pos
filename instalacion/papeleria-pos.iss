@@ -2633,12 +2633,14 @@ begin
   Result := Result + #13#10;
 end;
 
-{ Por qué no se vende en esta caja cuando actualizar.ps1 no pudo regresar solo (sale con 12). }
+{ Por qué no se vende en esta caja cuando actualizar.ps1 terminó con 2 (sale con 12): no pudo regresar solo, o lo que quedó no se podía
+  arreglar solo sin arriesgar la base (una nota que no se lee o no se entiende, una versión nueva que pudo vender y no arranca). Qué pasó
+  exactamente lo dice el motivo (PorQueNoSeInstalo). }
 function PorQueNoVender: String;
 begin
   if ConServicio then
-    Result := 'El servicio quedó detenido y no se pudo regresar a la versión de antes. Avisa a quien instala. Lo de antes está completo en '
-      + 'su respaldo (C:\ProgramData\PapeleriaPos\actualizaciones).'
+    Result := 'El servicio no quedó funcionando y no se pudo arreglar solo sin arriesgar la base. Avisa a quien instala, y no pongas a mano '
+      + 'un respaldo: el de antes de actualizar (C:\ProgramData\PapeleriaPos\actualizaciones) puede no tener lo último que se vendió.'
   else
     Result := 'La caja quedó a medias y no se pudo regresar a la versión de antes. Avisa a quien instala. Lo de antes está completo en su '
       + 'respaldo (C:\ProgramData\PapeleriaPos\actualizaciones).';
@@ -3158,12 +3160,13 @@ begin
       + #13#10
   else if CortadaRetomada = 'regresada' then
     Texto := Texto + 'LA ACTUALIZACIÓN ANTERIOR SE HABÍA CORTADO A LA MITAD (se fue la luz o se cerró): primero se regresó a la versión de antes '
-      + 'con su respaldo (los programas y la base), y después se siguió con esta.' + #13#10
+      + 'con su respaldo (los programas, y la base solo si la versión nueva la dejó a medio migrar), y después se siguió con esta.' + #13#10
   else if CortadaRetomada = 'retomada' then
     Texto := Texto + 'Una actualización anterior se cortó antes de cambiar los programas: se empezó otra vez.' + #13#10;
+  { Solo se aparta una base con la que nadie vendió: la de una versión nueva que no llegó a contestar, o que no terminó de migrar. }
   if BaseApartada <> '' then
-    Texto := Texto + 'La base que había se apartó (no se borró) en ' + BaseApartada + ': si tenía ventas que no están en la de ahora, avisa a '
-      + 'quien instaló.' + #13#10;
+    Texto := Texto + 'La base de la versión nueva, que no quedó, se apartó (no se borró) en ' + BaseApartada + '; se guarda 30 días.'
+      + #13#10;
   if CodigoPaso1 = 2 then
     Texto := Texto + NoVender + #13#10 + 'Qué pasó: ' + PorQueNoSeInstalo + #13#10
   else if not ProgramaBien then
@@ -3643,7 +3646,8 @@ begin
   if CodigoPaso1 = 2 then
   begin
     WizardForm.FinishedHeadingLabel.Caption := 'NO VENDAS EN ESTA CAJA';
-    Texto := PorQueNoVender + #13#10#13#10 + 'El detalle quedó en C:\ProgramData\PapeleriaPos\instalador.';
+    Texto := PorQueNoVender + #13#10#13#10 + 'Qué pasó: ' + PorQueNoSeInstalo + #13#10#13#10
+      + 'El detalle quedó en C:\ProgramData\PapeleriaPos\instalador.';
   end
   else if not ProgramaBien then
   begin
@@ -3710,7 +3714,7 @@ begin
   end;
   { Al regresar se apartó la base que había (actualizar.ps1 no la sobrescribe): también aquí, quedara o no. }
   if BaseApartada <> '' then
-    Texto := Texto + #13#10#13#10 + 'La base que había se apartó (no se borró) en ' + BaseApartada + '.';
+    Texto := Texto + #13#10#13#10 + 'La base de la versión nueva, que no quedó, se apartó (no se borró) en ' + BaseApartada + '.';
   WizardForm.FinishedLabel.Caption := Texto;
   WizardForm.FinishedLabel.AutoSize := False;
   { Alto para los textos más largos de la mudanza (once o doce renglones); la casilla de abrir la caja va debajo. Sin esa casilla (no se

@@ -1502,23 +1502,28 @@ function Instalar {
 
     # El programa: si ya estaba (con los scripts o con el instalador), actualizar.ps1, que respalda la base y los programas y regresa
     # solo si la version nueva no arranca. Con la misma version no hace nada, salvo retomar una actualizacion que se corto a la mitad (su
-    # nota; auditoria 2, A12-03): con los programas nuevos ya puestos la termina («terminada»); a medias de otra forma, primero regresa a
-    # lo de antes con su respaldo y despues actualiza («regresada»); sin haber cambiado nada, la empieza otra vez («retomada»). Eso se
-    # dice aparte («actualizacion-cortada»), no como «ya tenia esta version». Y si al regresar aparto la base que habia, donde quedo.
+    # nota; auditoria 2, A12-03): con el servicio nuevo ya puesto la termina («terminada»; con un paquete mas nuevo, despues actualiza); si
+    # no quedo, o quedo a medias de otra forma, primero regresa a lo de antes con su respaldo y despues actualiza («regresada»); sin haber
+    # cambiado nada, la empieza otra vez («retomada»). Eso se dice aparte («actualizacion-cortada»), no como «ya tenia esta version». Y si
+    # al regresar aparto la base que habia, donde quedo.
     if ($habiaServicio -or $habiaCaja) {
         $cortada = Leer-Si-Esta $notaDeActualizacion
         $corrida = Correr (Join-Path $Paquete 'actualizar.ps1')
-        # Al regresar, actualizar.ps1 nunca escribe encima de la base que habia: la aparta. Donde, para «Como quedo» (tambien si no quedo).
+        # Al regresar, actualizar.ps1 nunca escribe encima de la base que habia: la aparta, una vez por actualizacion, y lo dice cada vez que
+        # corre. Donde, para «Como quedo» (tambien si no quedo): la primera que dijo y, si al retomar una cortada y despues actualizar
+        # aparto otra, tambien esa.
+        $apartadas = @()
         foreach ($linea in $corrida.Lineas) {
-            if ($linea -match 'La base que habia se aparto en (.+?) \(no se borra') {
-                Quitar-Resultado 'base-apartada'
-                Resultado 'base-apartada' $Matches[1]
-                Escribir "La base que habia se aparto en $($Matches[1]) (no se borra)."
-            }
+            if ($linea -match 'La base que habia se aparto en (.+?) \(no se borra' -and $apartadas -notcontains $Matches[1]) { $apartadas += $Matches[1] }
+        }
+        if ($apartadas.Count -gt 0) {
+            Quitar-Resultado 'base-apartada'
+            Resultado 'base-apartada' ($apartadas -join '; ')
+            Escribir "La base que habia se aparto en $($apartadas -join '; ') (no se borra)."
         }
         if ($corrida.Codigo -eq 2) {
             Resultado 'programa' 'no-regreso'
-            Fallo "No se actualizo y no pudo regresar solo: $(Lo-Que-Dijo $corrida)" 2
+            Fallo "No se actualizo, y lo que quedo no se pudo arreglar solo sin arriesgar la base: $(Lo-Que-Dijo $corrida)" 2
         }
         if ($corrida.Codigo -ne 0) {
             Resultado 'programa' 'fallo'
