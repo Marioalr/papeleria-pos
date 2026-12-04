@@ -1,0 +1,175 @@
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.EventLog;
+using PapeleriaPos.Pruebas.Interfaz;
+using PapeleriaPos.Servicio;
+
+namespace PapeleriaPos.Pruebas.Servicio;
+
+/// <summary>
+/// El Visor de eventos nunca tumba lo que se estaba registrando (<see cref="VisorSinFallas"/>): en el CI, el primer aviso de un servicio
+/// recién instalado no se pudo escribir en el Visor, y la excepción salió en medio de la primera migración de la base, que falló. Aquí el
+/// Visor es uno de mentiras que falla igual (en Linux no hay Visor, y en Windows no se puede hacer fallar a voluntad).
+/// </summary>
+public sealed class VisorSinFallasTests : IDisposable
+{
+    private const string ComoFallo = "Cannot open log for source 'PapeleriaPos.Servicio'. You may not have write access.";
+
+    private readonly string _carpeta = Path.Combine(Path.GetTempPath(), $"visor-sin-fallas-{Guid.NewGuid():N}");
+
+    public void Dispose()
+    {
+        if (Directory.Exists(_carpeta))
+            Directory.Delete(_carpeta, recursive: true);
+    }
+
+    [Fact]
+    public void Lo_que_falla_en_el_Visor_no_le_llega_a_quien_registra_y_los_demas_lo_tienen()
+    {
+        // Así lo hace Microsoft.Extensions.Logging sin esto: la falla del proveedor le sale a quien registra (la migración, una venta).
+        using (var sinEnvolver = LoggerFactory.Create(l => l.AddProvider(new VisorQueFalla())))
+            Assert.Throws<AggregateException>(() => sinEnvolver.CreateLogger("PapeleriaPos.Servicio.Prueba").LogWarning("un aviso"));
+
+        var archivos = new RegistroEnMemoria();
+        var fallas = new List<Exception>();
+        using var fabrica = LoggerFactory.Create(l =>
+        {
+            l.AddProvider(archivos);
+            l.AddProvider(new VisorSinFallas(new VisorQueFalla(), fallas.Add));
+        });
+        var log = fabrica.CreateLogger("PapeleriaPos.Servicio.Prueba");
+
+        Assert.Null(Record.Exception(() =>
+        {
+            log.LogWarning("un aviso a media migración");
+            log.LogError("y un error después");
+            using (log.BeginScope("con su ámbito"))
+                log.LogWarning("y otro dentro de un ámbito");
+        }));
+        Assert.Equal(["un aviso a media migración", "y un error después", "y otro dentro de un ámbito"], archivos.Textos);
+        // Una vez por arranque, aunque siga fallando.
+        Assert.Equal(ComoFallo, Assert.Single(fallas).Message);
+    }
+
+    [Fact]
+    public void Si_el_Visor_ni_siquiera_da_su_registrador_tampoco_truena()
+    {
+        var archivos = new RegistroEnMemoria();
+        var fallas = new List<Exception>();
+        using var fabrica = LoggerFactory.Create(l =>
+        {
+            l.AddProvider(archivos);
+            l.AddProvider(new VisorSinFallas(new VisorQueFalla(alCrear: true), fallas.Add));
+        });
+
+        Assert.Null(Record.Exception(() => fabrica.CreateLogger("PapeleriaPos.Servicio.Prueba").LogWarning("un aviso")));
+        Assert.Equal(["un aviso"], archivos.Textos);
+        Assert.Single(fallas);
+    }
+
+    [Fact]
+    public void Envolver_lo_pone_en_lugar_del_Visor_con_su_filtro_de_solo_avisos()
+    {
+        var visor = new RegistroEnMemoria();
+        var servicios = new ServiceCollection();
+        servicios.AddLogging(l =>
+        {
+            // Como lo deja el arranque de ASP.NET Core en Windows (AddEventLog, sin depender de Windows aquí).
+            l.AddFilter<EventLogLoggerProvider>(nivel => nivel >= LogLevel.Warning);
+            l.Services.TryAddEnumerable(ServiceDescriptor.Singleton<ILoggerProvider, EventLogLoggerProvider>());
+        });
+
+        VisorSinFallas.Envolver(servicios, _ => visor);
+
+        Assert.DoesNotContain(servicios, d => d.ImplementationType == typeof(EventLogLoggerProvider));
+        using var proveedor = servicios.BuildServiceProvider();
+        Assert.Single(proveedor.GetServices<ILoggerProvider>().OfType<VisorSinFallas>());
+        var log = proveedor.GetRequiredService<ILoggerFactory>().CreateLogger("PapeleriaPos.Servicio.Prueba");
+        log.LogInformation("esto no va al Visor");
+        log.LogWarning("esto sí");
+        Assert.Equal(["esto sí"], visor.Textos);
+    }
+
+    [Fact]
+    public void Los_filtros_del_Visor_en_la_configuracion_le_siguen_llegando()
+    {
+        var configuracion = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["Logging:EventLog:LogLevel:Default"] = "Error" })
+            .Build();
+        var visor = new RegistroEnMemoria();
+        var servicios = new ServiceCollection();
+        servicios.AddLogging(l =>
+        {
+            l.AddConfiguration(configuracion.GetSection("Logging"));
+            l.Services.TryAddEnumerable(ServiceDescriptor.Singleton<ILoggerProvider, EventLogLoggerProvider>());
+        });
+
+        VisorSinFallas.Envolver(servicios, _ => visor);
+
+        using var proveedor = servicios.BuildServiceProvider();
+        var log = proveedor.GetRequiredService<ILoggerFactory>().CreateLogger("PapeleriaPos.Servicio.Prueba");
+        log.LogWarning("un aviso, que la configuración deja fuera del Visor");
+        log.LogError("un error");
+        Assert.Equal(["un error"], visor.Textos);
+    }
+
+    [Fact]
+    public void Sin_el_Visor_no_cambia_nada()
+    {
+        var servicios = new ServiceCollection();
+        servicios.AddLogging();
+        var antes = servicios.ToList();
+
+        VisorSinFallas.Envolver(servicios);
+
+        Assert.Equal(antes, servicios);
+    }
+
+    [Fact]
+    public async Task La_falla_del_Visor_se_anota_una_vez_en_el_registro_en_archivos()
+    {
+        var reloj = RelojDeLaRed.Nuevo();
+        using var archivos = new RegistroDelServicio(_carpeta, [], reloj, juntar: TimeSpan.Zero);
+        var servicios = new ServiceCollection();
+        servicios.AddLogging(l => l.Services.TryAddEnumerable(ServiceDescriptor.Singleton<ILoggerProvider, EventLogLoggerProvider>()));
+        servicios.AddSingleton<ILoggerProvider>(archivos);
+
+        VisorSinFallas.Envolver(servicios, _ => new VisorQueFalla());
+
+        using (var proveedor = servicios.BuildServiceProvider())
+        {
+            var log = proveedor.GetRequiredService<ILoggerFactory>().CreateLogger("PapeleriaPos.Servicio.Prueba");
+            log.LogWarning("el primer aviso");
+            log.LogWarning("el segundo");
+            await archivos.AlDiaAsync();
+        }
+
+        var texto = File.ReadAllText(Path.Combine(_carpeta, $"servicio-{reloj.GetLocalNow():yyyy-MM-dd}.log"));
+        Assert.Contains("Prueba  el primer aviso", texto);
+        Assert.Contains("Prueba  el segundo", texto);
+        Assert.Single(texto.Split('\n'), l => l.Contains("No se pudo escribir en el Visor de eventos de Windows", StringComparison.Ordinal));
+        Assert.Contains(ComoFallo, texto);
+    }
+
+    /// <summary>Un Visor que falla como el del CI: al escribir, o (con <c>alCrear</c>) ya al dar su registrador.</summary>
+    private sealed class VisorQueFalla(bool alCrear = false) : ILoggerProvider
+    {
+        public ILogger CreateLogger(string categoryName) => alCrear ? throw new InvalidOperationException(ComoFallo) : new Registrador();
+
+        public void Dispose()
+        {
+        }
+
+        private sealed class Registrador : ILogger
+        {
+            public IDisposable? BeginScope<TState>(TState state) where TState : notnull => throw new InvalidOperationException(ComoFallo);
+
+            public bool IsEnabled(LogLevel logLevel) => true;
+
+            public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+                throw new InvalidOperationException(ComoFallo);
+        }
+    }
+}
