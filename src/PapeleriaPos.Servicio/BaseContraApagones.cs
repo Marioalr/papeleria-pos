@@ -106,6 +106,12 @@ public sealed class RevisionAlArrancar(
     /// <summary>El archivo de la base; nada si está en memoria.</summary>
     private readonly string? _base = Archivo(cadenaConexion);
 
+    /// <summary>
+    /// La migración del primer arranque después de actualizar, con su respaldo (auditoría 2, A12-02): si la anterior no terminó, al
+    /// arrancar se regresa la base de antes de migrar, antes de revisarla.
+    /// </summary>
+    public MigracionConRespaldo Migracion { get; } = new(cadenaConexion, carpetaRespaldos, log);
+
     /// <summary>La marca de que el servicio está corriendo (<c>pos.db.en-uso</c>); nada si la base está en memoria.</summary>
     public string? Marca => _base is null ? null : _base + ".en-uso";
 
@@ -163,14 +169,26 @@ public sealed class RevisionAlArrancar(
     }
 
     /// <summary>
-    /// Al arrancar, antes de migrar: si quedó la marca (o la de la base dañada), revisa la base. Después deja la marca de
-    /// este arranque, escrita en el disco de una vez (si se va la luz un segundo después, ya está).
+    /// Al arrancar, antes de migrar: si una migración anterior no terminó, regresa la base de antes de migrar
+    /// (<see cref="MigracionConRespaldo.AlArrancar"/>; si no se puede, el servicio no arranca). Después, si quedó la marca (o la de la base
+    /// dañada), revisa la base. Al final deja la marca de este arranque, escrita en el disco de una vez (si se va la luz un segundo
+    /// después, ya está).
     /// </summary>
     public void Revisar()
     {
         ArrancoUtc = DateTime.UtcNow;
         if (Marca is not { } marca || MarcaDanada is not { } marcaDanada)
             return;
+        try
+        {
+            Migracion.AlArrancar();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SqliteException)
+        {
+            log.LogCritical(ex, "No se pudo revisar o regresar la migración que quedó a medias: el servicio no arranca, para no abrir una base a medio "
+                + "migrar. Windows lo vuelve a intentar en unos segundos, y sigue donde se quedó.");
+            throw;
+        }
         SeApagoDeGolpe = File.Exists(marca);
         SeguiaDanada = File.Exists(marcaDanada);
         if (SeApagoDeGolpe || SeguiaDanada)
@@ -240,14 +258,54 @@ public sealed class RevisionAlArrancar(
         }
         try
         {
-            if (await BaseDeDatos.PrepararAsync(db, ct) is { } sinIdentidad)
+            if (await BaseDeDatos.PrepararAsync(db, ct, Migracion) is { } sinIdentidad)
                 log.LogWarning("{Aviso}", sinIdentidad);
+        }
+        catch (MigracionDetenidaException)
+        {
+            // Ya quedó en el registro, con qué hacer. Con la base dañada (su respaldo no pasa la revisión), además el aviso de siempre.
+            if (BaseDanada)
+                await AvisarSinColaAsync(db, ct);
+            throw;
+        }
+        catch (BaseDeOtraVersionException ex)
+        {
+            log.LogCritical("{Mensaje}", ConUnaVersionMasNueva(ex.Desconocidas));
+            throw;
         }
         catch (SqliteException ex) when (BaseDanada)
         {
+            // Si ya migraba, también cuenta para la migración (al volver a arrancar se regresa su respaldo).
+            Migracion.Fallo(ex);
             log.LogCritical(ex, "La base está tan dañada que el servicio no puede arrancar. Hay que restaurar el respaldo de antes del apagón ({Respaldo}).",
                 NombreRespaldo());
             await AvisarSinColaAsync(db, ct);
+            throw;
+        }
+        catch (Exception ex) when (Migracion.Ahora is not null && ex is not OperationCanceledException)
+        {
+            // Empezó a migrar (la base ya lleva la ficha) y falló: puede quedar a medias. Al volver a arrancar (Windows lo hace solo) se regresa
+            // su respaldo. Un error pasajero (la base ocupada) no cuenta como falla; el disco lleno, ni como intento.
+            var cuenta = Migracion.Fallo(ex);
+            var enCurso = Migracion.Ahora!;
+            switch (cuenta)
+            {
+                case MigracionConRespaldo.Cuenta.Falla:
+                    log.LogCritical(ex, "La migración de la base a la versión {Version} falló (falla {Falla} de {Fallas}) y el servicio no arranca. Al volver a "
+                        + "arrancar se regresa la base de antes de migrar ({Respaldo}) y se intenta otra vez.", enCurso.Version, enCurso.Fallas,
+                        MigracionConRespaldo.FallasPorVersion, enCurso.Respaldo ?? "era nueva");
+                    break;
+                case MigracionConRespaldo.Cuenta.DiscoLleno:
+                    log.LogCritical(ex, "La migración de la base a la versión {Version} se detuvo porque el disco está lleno, y el servicio no arranca. Libera "
+                        + "espacio en el disco: Windows lo vuelve a intentar solo cada minuto, sin límite (esto no gasta intentos), y antes regresa la base "
+                        + "de antes de migrar ({Respaldo}).", enCurso.Version, enCurso.Respaldo ?? "era nueva");
+                    break;
+                default:
+                    log.LogCritical(ex, "La migración de la base a la versión {Version} se detuvo por un error pasajero (no cuenta como falla; van {Intento} de "
+                        + "{Techo} intentos) y el servicio no arranca. Al volver a arrancar se regresa la base de antes de migrar ({Respaldo}) y se intenta "
+                        + "otra vez.", enCurso.Version, enCurso.Intentos, MigracionConRespaldo.IntentosPorVersion, enCurso.Respaldo ?? "era nueva");
+                    break;
+            }
             throw;
         }
         catch (Exception ex) when (ex is SqliteException or DbUpdateException { InnerException: SqliteException })
@@ -275,6 +333,50 @@ public sealed class RevisionAlArrancar(
         }
         if (await BaseDeDatos.RevisarAjustesAsync(db, ct) is { } problema)
             log.LogError("La base no quedó con los ajustes contra apagones: {Problema}", problema);
+    }
+
+    /// <summary>
+    /// La base la migró una versión más nueva (auditoría 2, A12-05): qué hacer. Regresar con <c>actualizar.ps1</c> siempre pone la base de
+    /// antes; esto es para un programa viejo puesto a mano sobre una base nueva. Dice cuál respaldo de la carpeta conoce esta versión (el
+    /// más reciente; casi siempre el de antes de migrar a la nueva) para ponerlo con <c>restaurar.ps1</c>.
+    /// </summary>
+    private string ConUnaVersionMasNueva(IReadOnlyList<string> desconocidas)
+    {
+        var texto = new StringBuilder($"La base la migró una versión más nueva del programa: tiene ")
+            .Append(desconocidas.Count == 1 ? "un cambio" : $"{desconocidas.Count} cambios")
+            .Append($" que la versión {MigracionConRespaldo.VersionDelPrograma} no conoce ({string.Join(", ", desconocidas)}). El servicio no arranca con ella: ")
+            .Append("una columna que esta versión no llena haría fallar los cobros. Para seguir, vuelve a instalar la versión nueva. ");
+        texto.Append(RespaldoQueConoce() is { } respaldo
+            ? $"Si de verdad hay que usar esta versión, pon la base de antes con restaurar.ps1 (en esta PC, como administrador): el respaldo {respaldo.Archivo} "
+                + $"({respaldo.FechaLocal:dd/MM/yyyy HH:mm}) es el más reciente que esta versión conoce; lo de después de él se pierde."
+            : $"En {carpetaRespaldos} no hay un respaldo que esta versión conozca.");
+        return texto.ToString();
+    }
+
+    /// <summary>El respaldo más reciente de la carpeta sin migraciones que esta versión no conozca; nada si no hay (o no se pudo leer).</summary>
+    private PapeleriaPos.Nucleo.Contratos.RespaldoGuardadoDto? RespaldoQueConoce()
+    {
+        try
+        {
+            foreach (var respaldo in Respaldos.Listar(carpetaRespaldos).Take(30))
+            {
+                try
+                {
+                    var ruta = Path.Combine(carpetaRespaldos, respaldo.Archivo);
+                    if (BaseDeDatos.MigracionesDesconocidas(new SqliteConnectionStringBuilder { DataSource = ruta, Pooling = false }.ToString()).Count == 0)
+                        return respaldo;
+                }
+                catch (SqliteException ex)
+                {
+                    log.LogDebug(ex, "No se pudo leer el respaldo {Respaldo}.", respaldo.Archivo);
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            log.LogWarning(ex, "No se pudo buscar en {Carpeta} un respaldo que esta versión conozca.", carpetaRespaldos);
+        }
+        return null;
     }
 
     /// <summary>La fecha de este arranque en la tienda: el aviso por Telegram sale una vez al día mientras la base siga dañada.</summary>

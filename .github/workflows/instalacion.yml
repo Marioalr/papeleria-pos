@@ -1287,3 +1287,156 @@ jobs:
           path: C:/ProgramData/PapeleriaPos/actualizaciones/*/actualizar.log
           if-no-files-found: ignore
           retention-days: 7
+
+  # Auditoría 2, 1C con 1D (revisiones del #326 y tercera del #323): la migración con su respaldo (MigracionConRespaldo, del servicio) y la
+  # vuelta atrás de actualizar.ps1, juntas y con el servicio de verdad. Cada paso corta una actualización del 1.0.1 al 1.0.2 al ir a arrancar
+  # el servicio nuevo, le deja a la base una migración pendiente que falla (migracion.py) y arranca el 1.0.2 hasta que se detiene solo en uno de
+  # sus estados. Ahí su registro dice «vuelve a correr el instalador»: se vuelve a correr actualizar.ps1 (el mismo paquete) y se revisa que haga
+  # lo que dice: la 1.0.1 con la base de antes de actualizar, y lo que había apartado. Ayudas: ayudas.ps1 (las de 1D) y migracion.ps1.
+  migracion-y-actualizar:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      # Para la marca en la base y la migración pendiente (sqlite3 viene con Python).
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Armar el paquete 1.0.1 y el 1.0.2, e instalar el 1.0.1 como en la tienda
+        run: |
+          . .github\instalacion\ayudas.ps1
+          foreach ($v in '1', '2') {
+            $r = Correr instalacion\armar-paquete.ps1 @('-Version', "1.0.$v", '-Salida', (Join-Path $Paquetes "v$v"), '-Rapido')
+            Que ($r.Codigo -eq 0) "se armo el paquete 1.0.$v"
+          }
+          $r = Correr (Join-Path $Paquetes 'v1\servicio\instalar-servicio.ps1')
+          Que ($r.Codigo -eq 0) 'instalar-servicio.ps1 termino bien'
+          $r = Correr (Join-Path $Paquetes 'v1\caja\instalar-caja.ps1')
+          Que ($r.Codigo -eq 0) 'instalar-caja.ps1 termino bien'
+          Que ($null -ne (Esperar-Version '1.0.1')) 'api/estado contesta con la 1.0.1'
+          Que (Marca poner) 'la marca de antes de actualizar, en la base'
+
+      # Dos fallas de la migración misma: regresa su respaldo cada vez y a la tercera se rinde (la marca dice restaurada, con 2 fallas).
+      - name: Se rindio - volver a correr el instalador regresa la 1.0.1 con su base
+        run: |
+          . .github\instalacion\ayudas.ps1
+          . .github\instalacion\migracion.ps1
+          $corte = Cortar-La-Actualizacion
+          Dejar-Una-Migracion-Que-Falla
+          foreach ($vez in 1..3) { Que (Un-Arranque) "el arranque $vez del 1.0.2 se detuvo solo" }
+          $marca = Leer-Marca
+          Que ($marca -and $marca.restaurada -and $marca.fallas -ge 2 -and $marca.version -like '1.0.2*') 'se rindio: la marca dice restaurada, con 2 fallas de la 1.0.2'
+          Que (@(Get-ChildItem -LiteralPath $RespaldosJuntoALaBase -File -Filter 'pos-*-antes-de-migrar-*.db').Count -eq 1) 'con un solo respaldo de antes de migrar'
+          Como-Lo-Deja-Windows 'se-rindio'
+          $null = Volver-A-Correrlo-Regresa $corte 'no termino de migrar la base'
+
+      # Con la marca viva, la base ya no se lee (un disco que falla): el servicio no sabe si es la suya y no arranca.
+      - name: Base ilegible - volver a correr el instalador regresa la 1.0.1 con su base
+        run: |
+          . .github\instalacion\ayudas.ps1
+          . .github\instalacion\migracion.ps1
+          $corte = Cortar-La-Actualizacion
+          Dejar-Una-Migracion-Que-Falla
+          Que (Un-Arranque) 'el 1.0.2 fallo al migrar y se detuvo solo'
+          $marca = Leer-Marca
+          Que ($marca -and $marca.fallas -eq 1 -and -not $marca.restaurada) 'con la marca viva: una falla, sin regresar todavia'
+          foreach ($final in '-wal', '-shm') { Remove-Item -LiteralPath "$Base$final" -Force -ErrorAction SilentlyContinue }
+          [IO.File]::WriteAllText($Base, ('esto no es una base de datos ' * 20))
+          Que (Un-Arranque) 'con la base ilegible, el 1.0.2 se detuvo solo'
+          Que (Test-Path -LiteralPath $MarcaDeLaMigracion) 'y la marca se queda'
+          Como-Lo-Deja-Windows 'ilegible'
+          $null = Volver-A-Correrlo-Regresa $corte 'no termino de migrar la base' $false
+
+      # Con la marca viva, alguien borró su respaldo de antes de migrar: no se puede regresar, y no arranca con la base a medias.
+      - name: Falta el respaldo de antes de migrar - volver a correr el instalador regresa la 1.0.1 con su base
+        run: |
+          . .github\instalacion\ayudas.ps1
+          . .github\instalacion\migracion.ps1
+          $corte = Cortar-La-Actualizacion
+          Dejar-Una-Migracion-Que-Falla
+          Que (Un-Arranque) 'el 1.0.2 fallo al migrar y se detuvo solo'
+          $marca = Leer-Marca
+          Que ($marca -and $marca.fallas -eq 1 -and $marca.respaldo -and (Test-Path -LiteralPath $marca.respaldo)) 'con la marca viva y su respaldo de antes de migrar'
+          Remove-Item -LiteralPath $marca.respaldo -Force
+          Que (Un-Arranque) 'sin su respaldo, el 1.0.2 se detuvo solo'
+          Que (Test-Path -LiteralPath $MarcaDeLaMigracion) 'y la marca se queda'
+          Como-Lo-Deja-Windows 'sin-respaldo'
+          $null = Volver-A-Correrlo-Regresa $corte 'no termino de migrar la base'
+
+      # Ya rendido (la base es la de antes de migrar), alguien quitó la base: no arranca con una vacía.
+      - name: Falta la base ya regresada - volver a correr el instalador regresa la 1.0.1 con su base
+        run: |
+          . .github\instalacion\ayudas.ps1
+          . .github\instalacion\migracion.ps1
+          $corte = Cortar-La-Actualizacion
+          Dejar-Una-Migracion-Que-Falla
+          foreach ($vez in 1..3) { Que (Un-Arranque) "el arranque $vez del 1.0.2 se detuvo solo" }
+          Que ((Leer-Marca).restaurada) 'se rindio, con la base de antes de migrar ya puesta'
+          foreach ($final in '', '-wal', '-shm') { Remove-Item -LiteralPath "$Base$final" -Force -ErrorAction SilentlyContinue }
+          Que (Un-Arranque) 'sin la base, el 1.0.2 se detuvo solo'
+          Que (-not (Test-Path -LiteralPath $Base) -or (Get-Item -LiteralPath $Base).Length -eq 0) 'y no hizo una base nueva'
+          Como-Lo-Deja-Windows 'sin-base'
+          $r = Correr (Join-Path $Paquetes 'v2\actualizar.ps1')
+          Que ($r.Codigo -eq 1 -and $r.Texto -match 'Se regreso a la version 1\.0\.1' -and $r.Texto -match 'no termino de migrar la base') 'al correrlo otra vez regreso a la 1.0.1 con su base'
+          Que ($null -ne (Esperar-Version '1.0.1' 120)) 'api/estado contesta con la 1.0.1'
+          Que ((Marca revisar) -and -not (Marca revisar 'de la version nueva')) 'con la base de antes de actualizar'
+          Que (-not (Test-Path -LiteralPath $NotaDeActualizacion) -and -not (Test-Path -LiteralPath $MarcaDeLaMigracion)) 'sin la nota ni la marca junto a la base'
+          Remove-Item -LiteralPath (Join-Path $corte 'base-que-habia') -Recurse -Force -ErrorAction SilentlyContinue
+          Get-ChildItem -LiteralPath $RespaldosJuntoALaBase -File -Filter 'pos-*-antes-de-migrar-*.db' -ErrorAction SilentlyContinue | Remove-Item -Force
+
+      # Revisión del #323, tercera vuelta («a»): tres arranques hicieron su respaldo de antes de migrar y no llegaron a escribir la marca (la
+      # base ocupada por otro programa justo al poner la ficha); lo que dejan se pone a mano: el último respaldo, después de la nota, y la cuenta
+      # del día. El siguiente se niega por el tope sin marca, y deja pos.db.migracion-sin-empezar, más nuevo que ese respaldo: con eso,
+      # actualizar.ps1 sabe que la migración no empezó y regresa con la base, como dice el registro.
+      - name: El tope de respaldos de antes de migrar - volver a correr el instalador regresa la 1.0.1 con su base
+        run: |
+          . .github\instalacion\ayudas.ps1
+          . .github\instalacion\migracion.ps1
+          $corte = Cortar-La-Actualizacion
+          Dejar-Una-Migracion-Que-Falla
+          $hoy = Hoy-En-Mexico
+          New-Item -ItemType Directory -Force -Path $RespaldosJuntoALaBase | Out-Null
+          $ultimo = Join-Path $RespaldosJuntoALaBase ('pos-{0:yyyy-MM-dd}-antes-de-migrar-{0:HHmmss}.db' -f $hoy)
+          Que (Marca respaldar $ultimo) 'su ultimo respaldo de antes de migrar, despues de la nota'
+          $cuenta = @{ fecha = $hoy.ToString('yyyy-MM-dd'); respaldos = 3; ultimo = $ultimo } | ConvertTo-Json -Compress
+          [IO.File]::WriteAllText((Join-Path $Datos 'pos.db.respaldos-sin-migrar'), $cuenta, (New-Object System.Text.UTF8Encoding $false))
+          # Windows lo vuelve a arrancar unos segundos después del último.
+          Start-Sleep -Seconds 2
+          Que (Un-Arranque) 'el 1.0.2 se nego por el tope y se detuvo solo'
+          Que (-not (Test-Path -LiteralPath $MarcaDeLaMigracion)) 'sin marca'
+          Que (@(Get-ChildItem -LiteralPath $RespaldosJuntoALaBase -File -Filter 'pos-*-antes-de-migrar-*.db').Count -eq 1) 'sin hacer otro respaldo'
+          $sinEmpezar = Join-Path $Datos 'pos.db.migracion-sin-empezar'
+          Que ((Test-Path -LiteralPath $sinEmpezar) -and (Get-Item -LiteralPath $sinEmpezar).LastWriteTime -gt (Get-Item -LiteralPath $ultimo).LastWriteTime) 'dejo pos.db.migracion-sin-empezar, mas nuevo que su ultimo respaldo de antes de migrar'
+          Como-Lo-Deja-Windows 'tope'
+          $null = Volver-A-Correrlo-Regresa $corte 'migracion-sin-empezar'
+
+      - name: Si algo fallo, los registros de actualizar.ps1 y del servicio, y lo que hay junto a la base
+        if: failure()
+        run: |
+          $datos = Join-Path $env:ProgramData 'PapeleriaPos'
+          foreach ($registro in @(Get-ChildItem -LiteralPath (Join-Path $datos 'actualizaciones') -Recurse -Include 'actualizar.log', 'no-se-actualizo.log' -ErrorAction SilentlyContinue)) {
+            Write-Host "===== $($registro.FullName)"
+            Get-Content -LiteralPath $registro.FullName
+          }
+          foreach ($registro in @(Get-ChildItem -Path (Join-Path $datos 'registros\servicio-*.log') -ErrorAction SilentlyContinue)) {
+            Write-Host "===== $($registro.FullName) (lo ultimo)"
+            Get-Content -LiteralPath $registro.FullName -Encoding UTF8 -Tail 300
+          }
+          Write-Host '===== Junto a la base'
+          Get-ChildItem -LiteralPath $datos -Force -ErrorAction SilentlyContinue | Format-Table Name, Length, LastWriteTime
+          Get-ChildItem -LiteralPath (Join-Path $datos 'respaldos') -Force -ErrorAction SilentlyContinue | Format-Table Name, Length, LastWriteTime
+          foreach ($archivo in 'pos.db.migrando', 'pos.db.respaldos-sin-migrar', 'pos.db.migracion-sin-empezar') {
+            $ruta = Join-Path $datos $archivo
+            if (Test-Path -LiteralPath $ruta) { Write-Host "===== $archivo"; Get-Content -LiteralPath $ruta }
+          }
+          Write-Host '===== El servicio'
+          Get-CimInstance -ClassName Win32_Service -Filter "Name='PapeleriaPos'" | Format-List Name, State, StartMode, PathName, ProcessId

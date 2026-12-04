@@ -13,6 +13,12 @@ public static class Respaldos
 {
     private const string Prefijo = "pos-";
 
+    /// <summary>
+    /// La etiqueta del respaldo que hace el servicio antes de migrar (<c>pos-AAAA-MM-DD-antes-de-migrar-HHmmss[-N].db</c>, auditoría 2,
+    /// A12-02). Va al segundo, y con un número si ya hubiera uno igual: nunca se pisa uno que ya está.
+    /// </summary>
+    public const string AntesDeMigrar = "antes-de-migrar";
+
     /// <summary>Copia la base a <c>pos-AAAA-MM-DD[-etiqueta].db</c> y devuelve la ruta.</summary>
     /// <remarks>
     /// Si la copia falla, su temporal (y su -wal o -shm) se borra ahí mismo (revisión del PR #133): con el nombre por minuto de
@@ -29,7 +35,7 @@ public static class Respaldos
         Action<string, string, bool>? mover = null)
     {
         Directory.CreateDirectory(carpeta);
-        var destino = Path.Combine(carpeta, $"{Prefijo}{fechaLocal:yyyy-MM-dd}{(etiqueta is null ? "" : "-" + etiqueta)}.db");
+        var destino = Ruta(carpeta, fechaLocal, etiqueta);
         var temporal = destino + Temporal;
         BorrarTemporal(temporal);
         try
@@ -61,6 +67,10 @@ public static class Respaldos
             BorrarTemporal(temporal);
         }
     }
+
+    /// <summary>Dónde queda la copia de <see cref="Hacer"/> con esa fecha y esa etiqueta (si ya hay una ahí, <see cref="Hacer"/> la reemplaza).</summary>
+    public static string Ruta(string carpeta, DateTime fechaLocal, string? etiqueta = null) =>
+        Path.Combine(carpeta, $"{Prefijo}{fechaLocal:yyyy-MM-dd}{(etiqueta is null ? "" : "-" + etiqueta)}.db");
 
     /// <summary>Unos intentos, como al restaurar: el antivirus puede tener abierto un momento el archivo recién escrito.</summary>
     /// <remarks>También para la copia a la segunda carpeta (un antivirus o el programa de la nube la pueden tener abierta).</remarks>
@@ -344,7 +354,8 @@ public static class Respaldos
 
     /// <summary>
     /// De qué es, por su nombre: <c>pos-AAAA-MM-DD.db</c> el del día, <c>…-z-HHmm.db</c> el de un corte Z, <c>…-ahora-HHmm.db</c> el
-    /// de «Respaldar ahora» y <c>…-restaurado-HHmm.db</c> el de al arrancar con un respaldo restaurado (<see cref="Hacer"/>).
+    /// de «Respaldar ahora», <c>…-restaurado-HHmm.db</c> el de al arrancar con un respaldo restaurado (<see cref="Hacer"/>) y
+    /// <c>…-antes-de-migrar-HHmmss.db</c> el que hace el servicio antes de migrar la base de una versión anterior (auditoría 2, A12-02).
     /// </summary>
     public static TipoRespaldo TipoDe(string archivo)
     {
@@ -358,6 +369,7 @@ public static class Respaldos
             _ when System.Text.RegularExpressions.Regex.IsMatch(etiqueta, @"^-z-\d{4}$") => TipoRespaldo.CorteZ,
             _ when System.Text.RegularExpressions.Regex.IsMatch(etiqueta, @"^-ahora-\d{4}$") => TipoRespaldo.Ahora,
             _ when System.Text.RegularExpressions.Regex.IsMatch(etiqueta, @"^-restaurado-\d{4}$") => TipoRespaldo.Restaurado,
+            _ when System.Text.RegularExpressions.Regex.IsMatch(etiqueta, @"^-" + AntesDeMigrar + @"-\d{6}(-\d+)?$") => TipoRespaldo.AntesDeMigrar,
             _ => TipoRespaldo.Otro,
         };
     }
