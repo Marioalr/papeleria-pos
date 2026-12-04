@@ -186,7 +186,10 @@ El aviso del central lo decide el central con los cuadres que guardó, no con lo
 tramos: la tienda los manda una vez por cada intento de corregir. Mejoró si quedó en menos tramos distintos que en la ronda
 anterior. Un cambio en que no llegaron sus tramos (la primera petición, o una tabla que espera su turno entre las 16) ni
 cuenta ni corta la cuenta; uno en que coincidió la empieza de nuevo. Avisa en la tercera ronda seguida sin mejorar, que es el
-cuarto cambio con tramos contando el que la encontró. Su cuenta no se reinicia con el servicio: sale de `central.db`.
+cuarto cambio con tramos contando el que la encontró. Su cuenta no se reinicia con el servicio: sale de `central.db`. Para
+el paso 6c: la ronda cuenta aunque a la tienda no le haya llegado el detalle, porque el cuadre se guarda antes de contestar.
+Si la respuesta se pierde y la tienda reintenta con los tramos en otro cambio, cuatro así dan la diferencia sin que haya
+podido corregir nada: el lado de la tienda lo tiene que cuidar.
 
 **El respaldo por tiempo** (paso 6b). Las rondas pueden no juntarse nunca: la petición de los tramos falla siempre, los
 tramos distintos suben y bajan, o entre una ronda y la siguiente llegan más resúmenes de los que el central mira para
@@ -204,7 +207,9 @@ todo lo demás coincida. El aviso se quita solo cuando las tablas que estaban en
 siguen distintas, desde cuándo y cuáles ya son una diferencia (`CuadreDelCentral.SiguenDistintas`). Tampoco corta las 36
 horas de esa tabla: si dejó de compararse en medio y vuelve a salir distinta, cuenta desde que empezó. Al cambiar de época el
 tiempo empieza de cero y lo que solo salía distinto se olvida, pero lo que ya era una diferencia lo sigue siendo hasta que
-se compare y coincida.
+se compare y coincida. Hay una salida más: una tabla que deja de estar en el modelo del central (una actualización la quitó)
+ya no está entre las que siguen, y si era la única en diferencia el aviso se quita sin que se haya comparado. No queda con
+qué compararla.
 
 **La diferencia, y quién se entera.**
 
@@ -215,9 +220,12 @@ se compare y coincida.
   cuadre coincide. Su clave empieza con `cuadre:` para que no lo borre la limpieza de avisos de la subida
   (`SubidaAlCentral.Avisos`), y se quita al desenlazar.
 - **En el central:** un aviso en `central.db` (`AvisoDelCentral`, uno por sucursal y motivo mientras dure, como los que ya
-  hay; `src/PapeleriaPos.Datos/Central/CentralDbContext.cs`). Se ve con `central-avisos`.
+  hay; `src/PapeleriaPos.Datos/Central/CentralDbContext.cs`). Se ve con `central-avisos`. Anotado, sin cambiarlo aquí: el
+  avisador escribe «Aviso para el dueño» en el registro al crear el aviso, antes de que se confirme la transacción. Si esa
+  falla y se contesta 503, el registro dice un aviso que no quedó guardado.
 - **El latido** (Healthchecks, paso 8): este paso deja lista una sola consulta que dice si alguna sucursal tiene una
-  diferencia sin resolver o lleva demasiado sin cuadre. El paso 8 la usa para marcar «falla». Sin importes.
+  diferencia sin resolver, lleva demasiado sin cuadre, nunca se ha comparado o su réplica no se deja leer, y por cuál de esas
+  falla. El paso 8 la usa para marcar «falla». Sin importes.
 - **Telegram** sigue en pausa: no se usa.
 
 **La subida no se detiene por una diferencia.** Una réplica con una fila distinta sigue siendo un respaldo mejor que
@@ -238,7 +246,8 @@ ninguno.
 | Tres rondas sin mejorar | Aviso en la tienda y en el central. No se pierde nada: la base de la tienda está completa y la subida sigue | **Sí:** el cajero le avisa al dueño, y el dueño desenlaza y vuelve a enlazar la tienda (los pasos, abajo de esta tabla) |
 | Una fila que apunta a otra que no existe | Aviso en el central | **Sí** |
 | La réplica está dañada | Ya existe: 503 y aviso `ReplicaDanada`; no hay cuadre | **Sí** |
-| La réplica recibe lotes pero el cuadre no la puede leer | 503 y un aviso propio del cuadre; se quita cuando un cuadre la lee entera | **Sí** |
+| La réplica recibe lotes pero el cuadre no la puede leer | 503 y un aviso propio del cuadre; se quita cuando un cuadre la lee entera. El latido falla si la tienda lo intenta otra vez pasadas 36 horas y sigue igual | **Sí** |
+| Una sucursal manda resúmenes y ninguno se ha comparado nunca | Lo dice el estado, con desde cuándo. El latido falla si pasados 7 días sigue llegando algo suyo | **Sí** |
 
 **Qué hace la persona con una diferencia que no se corrigió sola.** Nada urgente.
 Mientras tanto no se pierde nada: la base de la tienda está completa, se sigue vendiendo y la subida sigue. Lo único que
@@ -417,7 +426,8 @@ Lo que el código dejó fijo (paso 6b, `src/PapeleriaPos.Datos/Central/CuadreDel
   que llegó con sus tramos y coincide en todos va con `completo: true` y sin tramos.
 - `dias` se acepta y se revisa su forma, pero el central todavía no lo compara: contesta `dias` vacío hasta el paso 6d.
 - El tope por hora va por sucursal: se cuenta con la sucursal de la llave, ya revisada. Contesta `Retry-After` con lo que
-  falta de esa hora; otro cuadre a medias, con 5 segundos.
+  falta de esa hora; otro cuadre a medias, con 5 segundos. Tiene que ser 1 o más (`Central:CuadresPorHora`): con cero nadie
+  podría cuadrar nunca, así que el central no arranca y lo dice.
 - «Uno a la vez por sucursal» es un pase del cuadre, que la ruta toma antes de leer el cuerpo: el segundo recibe 429 sin que
   se lea lo que mandó. Es aparte de la cuenta de los lotes: un lote que llega a medio cuadre espera el candado y entra al
   terminar, nunca se rechaza por el cuadre.
@@ -504,24 +514,35 @@ instante. Una venta de las 23:59 y un cuadre de las 00:00 caen igual en los dos.
 vuelva a comprobar hoy.
 
 **Una sucursal no sube en horas.** Eso no es del cuadre: es del latido y de lo que ya hay («lleva un día sin subir», en la
-tienda; `UltimoLoteUtc`, en el central). Lo del cuadre es otra cosa: recibió lotes pero lleva más de 36 horas sin cuadrar,
-de una tienda que ya cuadraba. Solo eso pone su aviso. Si tampoco llegan lotes, avisa el latido y no hay dos alarmas por lo
-mismo. Ese aviso no es un renglón de `central-avisos` (paso 6b): el central no tiene un reloj propio que lo escriba, así que
-lo dice la consulta del latido cada vez que se le pregunta (`CuadreDelCentral.EstadoAsync`, «sin cuadrar»). Quien la llame
-cada tanto, que es el paso 8, es quien avisa.
+tienda; `UltimoLoteUtc`, en el central). Lo del cuadre es otra cosa: una tienda que ya cuadraba, de la que pasadas 36 horas
+de su último cuadre comparado siguen llegando lotes o resúmenes sin que ninguno se compare. Solo eso pone su aviso. Cuenta lo
+que llega ya pasado el plazo (paso 6b): si subió un lote diez minutos después de su último cuadre y cerró día y medio, no
+falla, porque lo que dejó a medias no dice que siga sin cuadrar. Si no llega nada, avisa el latido de la subida y no hay dos
+alarmas por lo mismo. Queda un rato en que sí falla sin que nada esté mal: al volver de un cierre de más de 36 horas, entre
+el primer lote y el cuadre que le sigue. Con la cadencia de la tienda (cuadra al arrancar, y cada hora si hubo algo que
+subir) dura como mucho hasta ese cuadre; el paso 8 no debería dar la alarma por una sola lectura. Ese aviso no es un renglón
+de `central-avisos` (paso 6b): el central no tiene un reloj propio que lo escriba, así que lo dice la consulta del latido
+cada vez que se le pregunta (`CuadreDelCentral.EstadoAsync`, «sin cuadrar»). Quien la llame cada tanto, que es el paso 8, es
+quien avisa.
 
 **Dos plazos, y cuál gana** (paso 6b). Con versiones distintas, los cuadres de una tienda salen «sin comparar» o «espera», y
 a las 36 horas el latido marcaría una falla que no lo es. Así que mientras salgan así no corre el plazo de 36 horas: corre
 el de 7 días, contado desde el primero de esos cuadres. El estado dice desde cuándo y qué versión dijo la tienda. Al
 primer cuadre que sí se compara vuelve el de 36 horas. Con los mismos 7 días falla una tabla del modelo del central que no
-se compara aunque los cuadres sí se comparen: el estado dice cuál. Los dos plazos, y el borrado de los 90 días, confían en
-el reloj del central: si se atrasa o se adelanta, se mueven con él.
+se compara aunque los cuadres sí se comparen: el estado dice cuál. Y con los mismos 7 días falla una sucursal que manda
+resúmenes sin que ninguno se haya comparado nunca (todos salen «otro instante», por ejemplo): no es «sin cuadrar», porque
+nunca cuadró, y sin esto nadie lo vería. Se cuentan desde su primer cuadre, y falla si pasado ese plazo sigue llegando algo
+suyo, un lote o un resumen; el estado dice desde cuándo. La tienda que todavía no manda resúmenes no entra. Todos los plazos
+(los del latido, las 36 horas de una diferencia y el borrado de los 90 días) confían en el reloj del central: si se atrasa
+o se adelanta, se mueven con él.
 
 **La réplica está dañada o apartada.** Dañada: el central contesta 503, como a los lotes, con el aviso que ya existe; no
 hay cuadre, y la tienda lo ve en la tarjeta sin poner «!». Las apartadas nunca se comparan ni se tocan. Hay un caso que solo
 ve el cuadre (paso 6b): la réplica recibe lotes pero no se puede leer para cuadrarla (no dice de quién es, es el archivo de
 otra sucursal, o la base no se deja leer). También contesta 503, con un aviso propio que no dice que no recibe lotes; es uno
-solo mientras dure, y se quita cuando un cuadre la lee entera.
+solo mientras dure, y se quita cuando un cuadre la lee entera. De esos intentos no queda ningún cuadre guardado, así que el
+latido lo sabe por el aviso: falla cuando la tienda lo vuelve a intentar pasadas 36 horas del primer intento y la réplica
+sigue sin dejarse leer, y el estado dice desde cuándo. Con la tienda cerrada no falla, como en «sin cuadrar».
 
 **El central se restauró de un respaldo.** Va atrás de lo que la tienda tiene confirmado. El cuadre lo ve en la primera
 petición y la tienda sube todo con época nueva, sin esperar a la siguiente venta
@@ -575,9 +596,10 @@ la versión del programa que dijo la tienda, que ya pasaron por la revisión de 
 solo los del modelo del central: de los que mandó la tienda y él no conoce guarda cuántos, nunca el texto. Nada de filas,
 sumas ni importes. Los de más de 90 días los borra el mismo central cada vez que guarda un cuadre, de cualquier sucursal y
 con una sola orden: no hace falta un reloj aparte, y dos cuadres a la par no se estorban. De cada sucursal queda siempre su
-último cuadre, aunque sea viejo: es el que dice qué tablas seguían distintas. Las filas quitadas por un choque se borran
-cuando su tabla coincide, y solo las de la época de ese cuadre. Lo del día como negocio todavía no tiene dónde guardarse:
-el paso 6d trae su propia migración.
+último cuadre, aunque sea viejo: es el que dice qué tablas seguían distintas. Y queda su último cuadre comparado: desde él se
+cuenta «sin cuadrar», y si se borrara dejaría de fallar sin que nada se hubiera arreglado. Las filas quitadas por un choque
+se borran cuando su tabla coincide, y solo las de la época de ese cuadre. Lo del día como negocio todavía no tiene dónde
+guardarse: el paso 6d trae su propia migración.
 
 ### 7. Lo medido
 
@@ -658,6 +680,10 @@ Las que debe traer el código, por tema:
   central, y la subida sigue. Al coincidir se quitan los dos. Una fila quitada por choque se enseña como causa. En el
   central, además: una diferencia que dura más de 36 horas avisa aunque no junte sus rondas, y una tabla que no se comparó
   ni corta la cuenta ni quita el aviso.
+- **El latido.** Cada razón por la que falla, y su plazo justo: una diferencia sin resolver; «sin cuadrar» solo con algo que
+  llega pasadas las 36 horas (un lote de diez minutos después y la tienda cerrada, no); versiones distintas y una tabla sin
+  compararse, a los 7 días; la que nunca se ha comparado, a los 7 días si sigue mandando; la réplica que no se deja leer, al
+  intento de pasadas 36 horas. La tienda que no manda resúmenes no falla. El borrado de los 90 días no apaga «sin cuadrar».
 - **El día.** El corte de la tienda y el de la réplica dan las mismas partidas, también con un turno abierto, con el reloj
   de la tienda desfasado y en la medianoche. Una partida alterada se nombra y ningún importe aparece en la respuesta, el
   aviso ni el registro (la prueba busca el número). Cada número de `CorteDelDiaDto` está en las partidas o excluido.

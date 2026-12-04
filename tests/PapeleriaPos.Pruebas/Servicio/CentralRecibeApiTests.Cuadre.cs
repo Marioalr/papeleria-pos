@@ -211,6 +211,21 @@ public sealed partial class CentralRecibeApiTests
         Assert.Equal("3600", la61.Headers.RetryAfter?.ToString());
     }
 
+    [Theory]
+    [InlineData("0")]
+    [InlineData("-5")]
+    public async Task Con_el_tope_del_cuadre_en_cero_o_menos_el_central_no_arranca(string tope)
+    {
+        // Con cero nadie podría cuadrar nunca, y se le contestaría «demasiados» sin que nadie supiera por qué.
+        await using var fabrica = Central(("Central:CuadresPorHora", tope));
+        var error = Assert.ThrowsAny<Exception>(() => fabrica.CreateClient());
+        Assert.Contains("Central:CuadresPorHora", error.ToString(), StringComparison.Ordinal);
+
+        // Con uno, sí.
+        await using var conUno = Central(("Central:CuadresPorHora", "1"));
+        using var cliente = conUno.CreateClient();
+    }
+
     [Fact]
     public async Task El_tope_del_cuadre_es_de_la_sucursal_llegue_como_llegue_su_llave()
     {

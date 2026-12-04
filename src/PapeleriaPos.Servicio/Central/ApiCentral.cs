@@ -37,6 +37,9 @@ public static class ApiCentral
         var enlaces = configuracion.GetValue("Central:EnlacesPorMinuto", ContratoDeSubida.EnlacesPorMinuto);
         var fallidos = configuracion.GetValue("Central:FallidosPorMinuto", FallidosPorMinuto);
         var cuadres = configuracion.GetValue("Central:CuadresPorHora", ContratoDelCuadre.PorHora);
+        // Con cero o menos nadie podría cuadrar nunca, y se le diría «demasiados»: mejor no arrancar.
+        if (cuadres < 1)
+            throw new InvalidOperationException("«Central:CuadresPorHora» tiene que ser 1 o más.");
         // Las llaves que no sirven, por dirección: el tope por llave no alcanza a quien prueba una distinta cada vez.
         servicios.AddSingleton(new LlavesQueNoSirven(PartitionedRateLimiter.Create<string, string>(
             direccion => RateLimitPartition.GetFixedWindowLimiter(direccion, _ => Ventana(fallidos)))));

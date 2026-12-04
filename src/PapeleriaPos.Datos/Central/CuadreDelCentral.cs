@@ -37,8 +37,9 @@ public sealed class CuadreDelCentral(string carpeta, ReplicasDelCentral replicas
     public const int DiasQueSeGuardan = 90;
 
     /// <summary>
-    /// Lo más que una sucursal que ya cuadraba y sigue subiendo puede pasar sin un cuadre comparado: con más,
-    /// <see cref="EstadoDelCuadre.SinCuadrar"/>.
+    /// Lo más que una sucursal que ya cuadraba y sigue ahí puede pasar sin un cuadre comparado: con más,
+    /// <see cref="EstadoDelCuadre.SinCuadrar"/>. Y lo más que puede durar una réplica que no se deja leer para cuadrarla
+    /// (<see cref="EstadoDelCuadre.ReplicaSinLeerDeMas"/>).
     /// </summary>
     public static readonly TimeSpan SinCuadreMaximo = TimeSpan.FromHours(36);
 
@@ -49,8 +50,8 @@ public sealed class CuadreDelCentral(string carpeta, ReplicasDelCentral replicas
     public static readonly TimeSpan DistintaMaximo = TimeSpan.FromHours(36);
 
     /// <summary>
-    /// Lo más que pueden durar las versiones distintas en la tienda y el central, o una tabla del modelo sin compararse: con más,
-    /// <see cref="EstadoDelCuadre.Falla"/>.
+    /// Lo más que pueden durar las versiones distintas en la tienda y el central, una tabla del modelo sin compararse, o una
+    /// sucursal mandando resúmenes sin que ninguno se haya comparado nunca: con más, <see cref="EstadoDelCuadre.Falla"/>.
     /// </summary>
     public static readonly TimeSpan SinCompararMaximo = TimeSpan.FromDays(7);
 
@@ -344,11 +345,15 @@ public sealed class CuadreDelCentral(string carpeta, ReplicasDelCentral replicas
                 await central.FilasQuitadas
                     .Where(f => f.SucursalId == sucursal.Id && f.Epoca == guardado.Epoca && veredicto.Iguales.Contains(f.Tabla))
                     .ExecuteDeleteAsync(ct);
-            // Lo vencido, de cualquier sucursal, con una sola orden: dos cuadres a la par no se estorban. De cada sucursal queda
-            // siempre su último cuadre, que es el que dice qué tablas siguen distintas.
+            // Lo vencido, de cualquier sucursal, con una sola orden: dos cuadres a la par no se estorban. De cada sucursal quedan
+            // siempre su último cuadre, que es el que dice qué tablas siguen distintas, y su último comparado, que es desde donde
+            // se cuenta «sin cuadrar»: si se borrara, una que dejó de cuadrar dejaría de fallar sin que nada se arreglara.
             var vencido = ahora.AddDays(-DiasQueSeGuardan);
             await central.Cuadres
-                .Where(c => c.FechaUtc < vencido && central.Cuadres.Any(n => n.SucursalId == c.SucursalId && n.Id > c.Id))
+                .Where(c => c.FechaUtc < vencido && central.Cuadres.Any(n => n.SucursalId == c.SucursalId && n.Id > c.Id)
+                    && ((c.Resultado != Cuadra && c.Resultado != Distinto)
+                        || central.Cuadres.Any(n => n.SucursalId == c.SucursalId && n.Id > c.Id
+                            && (n.Resultado == Cuadra || n.Resultado == Distinto))))
                 .ExecuteDeleteAsync(ct);
             await transaccion.CommitAsync(ct);
         }
@@ -497,6 +502,10 @@ public sealed class CuadreDelCentral(string carpeta, ReplicasDelCentral replicas
     /// versión) no corre el de <see cref="SinCuadreMaximo"/>; corre el de <see cref="SinCompararMaximo"/>, contado desde el primero
     /// de esos. Al primer cuadre que sí se compara vuelve el otro.
     /// </para>
+    /// <para>
+    /// Una tienda cerrada no falla por lo que dejó a medias: «sin cuadrar», «nunca se ha comparado» y «la réplica no se deja leer»
+    /// piden que, pasado su plazo, la tienda siga ahí (un lote, un resumen o un intento más de cuadrar).
+    /// </para>
     /// </summary>
     public async Task<IReadOnlyList<EstadoDelCuadre>> EstadoAsync(CancellationToken ct = default)
     {
@@ -511,6 +520,8 @@ public sealed class CuadreDelCentral(string carpeta, ReplicasDelCentral replicas
                 .OrderByDescending(c => c.Id).Select(c => new { c.Id, c.FechaUtc }).FirstOrDefaultAsync(ct);
             var conDiferencia = await central.Avisos.AnyAsync(
                 a => a.SucursalId == sucursal.Id && a.Motivo == MotivosDeAviso.CuadreDiferencia && a.ResueltoUtc == null, ct);
+            // Lo último que se supo de la tienda: su último lote o su último resumen, el que sea.
+            var vive = Mayor(sucursal.UltimoLoteUtc, ultimo?.FechaUtc);
 
             // Versiones distintas: después del último que se comparó, los que salieron «sin comparar» o «espera».
             var desdeElComparado = comparado?.Id ?? 0;
@@ -520,17 +531,30 @@ public sealed class CuadreDelCentral(string carpeta, ReplicasDelCentral replicas
                 : await deVersiones.OrderByDescending(c => c.Id).Select(c => new { c.Estructura, c.Programa }).FirstAsync(ct);
             var versionesDeMas = versionesDesde is { } desde && ahora - desde > SinCompararMaximo;
 
-            // Ya cuadraba, sigue subiendo y lleva demasiado sin un cuadre comparado. Si tampoco llegan lotes, eso lo dice el latido
-            // de la subida: no hay dos alarmas por lo mismo. Con versiones distintas no cuenta: ese plazo es el otro.
-            var sinCuadrar = versionesDesde is null && comparado is not null && ahora - comparado.FechaUtc > SinCuadreMaximo
-                && sucursal.UltimoLoteUtc > comparado.FechaUtc;
+            // Ya cuadraba y, pasado el plazo desde su último cuadre comparado, la tienda sigue ahí (llegó un lote o un resumen) sin
+            // que ninguno se compare. Un lote de poco después del último cuadre no cuenta: con la tienda cerrada no falla. Si no
+            // llega nada, eso lo dice el latido de la subida: no hay dos alarmas por lo mismo. Con versiones distintas no cuenta:
+            // ese plazo es el otro.
+            var sinCuadrar = versionesDesde is null && comparado is not null && vive - comparado.FechaUtc > SinCuadreMaximo;
             // Si ya falla por las versiones, no se repite con cada tabla: ninguna se compara.
             var sinCompararDeMas = versionesDeMas ? [] : await SinCompararDeMasAsync(suyos, ahora - SinCompararMaximo, ct);
+
+            // Nunca se ha comparado ninguno, y sí manda resúmenes: desde el primero. La que no manda (un programa de antes del
+            // cuadre) no entra aquí.
+            var nuncaDesde = comparado is not null ? null
+                : await suyos.OrderBy(c => c.Id).Select(c => (DateTime?)c.FechaUtc).FirstOrDefaultAsync(ct);
+            // Su réplica no se deja leer para cuadrarla: de eso no queda cuadre, queda su aviso, con la primera vez y la última.
+            var sinLeer = await central.Avisos.AsNoTracking()
+                .Where(a => a.SucursalId == sucursal.Id && a.Motivo == MotivosDeAviso.ReplicaSinCuadrar && a.ResueltoUtc == null)
+                .OrderBy(a => a.Id).Select(a => new { a.FechaUtc, a.UltimaUtc }).FirstOrDefaultAsync(ct);
             estados.Add(new EstadoDelCuadre(sucursal.Id, sucursal.Nombre, EnUtc(ultimo?.FechaUtc), ultimo?.Resultado, EnUtc(comparado?.FechaUtc),
                 conDiferencia, sinCuadrar)
             {
                 VersionesDistintasDesdeUtc = EnUtc(versionesDesde), Estructura = loQueDijo?.Estructura, Programa = loQueDijo?.Programa,
                 VersionesDeMas = versionesDeMas, SinCompararDeMas = sinCompararDeMas,
+                NuncaComparadoDesdeUtc = EnUtc(nuncaDesde), NuncaComparadoDeMas = vive - nuncaDesde > SinCompararMaximo,
+                ReplicaSinLeerDesdeUtc = EnUtc(sinLeer?.FechaUtc),
+                ReplicaSinLeerDeMas = sinLeer is not null && sinLeer.UltimaUtc - sinLeer.FechaUtc > SinCuadreMaximo,
             });
         }
         return estados;
@@ -580,6 +604,8 @@ public sealed class CuadreDelCentral(string carpeta, ReplicasDelCentral replicas
         guardadas is null ? [] : JsonSerializer.Deserialize<List<TablaQueSigue>>(guardadas, ContratoDelCuadre.Json) ?? [];
 
     private static List<string> Nombres(string guardados) => JsonSerializer.Deserialize<List<string>>(guardados, ContratoDelCuadre.Json) ?? [];
+
+    private static DateTime? Mayor(DateTime? una, DateTime? otra) => una is null || otra > una ? otra : una;
 
     /// <summary>Una fecha que sale de central.db es UTC, aunque la base no lo diga.</summary>
     private static DateTime? EnUtc(DateTime? fecha) => fecha is { } f ? DateTime.SpecifyKind(f, DateTimeKind.Utc) : null;
@@ -649,8 +675,9 @@ public sealed record TablaQueSigue(string Tabla, DateTime DesdeUtc, bool EnDifer
 /// <param name="ComparadoUtc">Cuándo fue el último que sí se comparó (cuadra o distinto).</param>
 /// <param name="ConDiferencia">Si tiene una diferencia que no se corrigió sola y sigue sin resolverse.</param>
 /// <param name="SinCuadrar">
-/// Si ya cuadraba, sigue subiendo lotes y lleva más de <see cref="CuadreDelCentral.SinCuadreMaximo"/> sin comparar. Con versiones
-/// distintas (<see cref="VersionesDistintasDesdeUtc"/>) no: entonces el plazo es el de <see cref="VersionesDeMas"/>.
+/// Si ya cuadraba y, pasadas <see cref="CuadreDelCentral.SinCuadreMaximo"/> de su último cuadre comparado, siguen llegando sus
+/// lotes o sus resúmenes sin que ninguno se compare. Con versiones distintas (<see cref="VersionesDistintasDesdeUtc"/>) no:
+/// entonces el plazo es el de <see cref="VersionesDeMas"/>.
 /// </param>
 public sealed record EstadoDelCuadre(Guid Sucursal, string Nombre, DateTime? UltimoUtc, string? Ultimo, DateTime? ComparadoUtc,
     bool ConDiferencia, bool SinCuadrar)
@@ -676,8 +703,33 @@ public sealed record EstadoDelCuadre(Guid Sucursal, string Nombre, DateTime? Ult
     /// </summary>
     public IReadOnlyList<string> SinCompararDeMas { get; init; } = [];
 
+    /// <summary>
+    /// Desde cuándo manda resúmenes sin que ninguno se haya comparado nunca: la hora de su primer cuadre. Nulo si ya se comparó
+    /// alguno, o si todavía no manda ninguno.
+    /// </summary>
+    public DateTime? NuncaComparadoDesdeUtc { get; init; }
+
+    /// <summary>
+    /// Si pasados <see cref="CuadreDelCentral.SinCompararMaximo"/> de ese primero siguen llegando sus resúmenes o sus lotes y
+    /// ninguno se ha comparado.
+    /// </summary>
+    public bool NuncaComparadoDeMas { get; init; }
+
+    /// <summary>
+    /// Desde cuándo su réplica no se deja leer para cuadrarla (el aviso <see cref="MotivosDeAviso.ReplicaSinCuadrar"/> sin
+    /// resolver); nulo si no pasa.
+    /// </summary>
+    public DateTime? ReplicaSinLeerDesdeUtc { get; init; }
+
+    /// <summary>
+    /// Si pasadas <see cref="CuadreDelCentral.SinCuadreMaximo"/> de la primera vez la tienda volvió a intentar y sigue sin dejarse
+    /// leer.
+    /// </summary>
+    public bool ReplicaSinLeerDeMas { get; init; }
+
     /// <summary>Si el latido debe marcar falla por esta sucursal.</summary>
-    public bool Falla => ConDiferencia || SinCuadrar || VersionesDeMas || SinCompararDeMas.Count > 0;
+    public bool Falla =>
+        ConDiferencia || SinCuadrar || VersionesDeMas || SinCompararDeMas.Count > 0 || NuncaComparadoDeMas || ReplicaSinLeerDeMas;
 }
 
 /// <summary>Para las pruebas: lo que en el central de verdad no cambia.</summary>

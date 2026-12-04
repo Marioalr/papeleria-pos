@@ -396,4 +396,79 @@ public sealed partial class CuadreDelCentralTests
         Assert.Empty(estado.SinCompararDeMas);
         Assert.False(estado.Falla);
     }
+
+    [Fact]
+    public async Task Una_sucursal_que_nunca_se_ha_comparado_falla_a_los_siete_dias_si_sigue_mandando()
+    {
+        // Todos sus resúmenes salen «otro instante» (dicen un cambio que no es el de su réplica) y sus lotes siguen llegando: nunca
+        // se ha comparado ninguno. Sin esto nadie lo vería: no es «sin cuadrar» (nunca cuadró) ni versiones distintas.
+        async Task ResumenDeOtroInstanteAsync() =>
+            Assert.Equal(ResultadoDelCuadre.OtroInstante, (await CuadrarAsync((await ResumenAsync()) with { Hasta = 0 })).Resultado);
+        await ResumenDeOtroInstanteAsync();
+        var desde = _central.Reloj.AhoraUtc;
+        var estado = await EstadoAsync();
+        Assert.Equal(((DateTime?)desde, false, false, (DateTime?)null),
+            (estado.NuncaComparadoDesdeUtc, estado.NuncaComparadoDeMas, estado.Falla, estado.ComparadoUtc));
+        Assert.Equal(DateTimeKind.Utc, estado.NuncaComparadoDesdeUtc!.Value.Kind);
+        for (var dia = 1; dia < 7; dia++)
+        {
+            _central.Reloj.Avanzar(TimeSpan.FromDays(1));
+            await CambiarYSubirAsync($"UPDATE \"Marcas\" SET \"Nombre\" = 'Marca {dia}'");
+            await ResumenDeOtroInstanteAsync();
+            Assert.False((await EstadoAsync()).Falla);
+        }
+
+        // A los 7 días justos de su primer resumen, todavía no. Pasados, con que llegue un lote o un resumen más, falla, y el
+        // estado dice por qué y desde cuándo.
+        _central.Reloj.Avanzar(TimeSpan.FromDays(1));
+        await ResumenDeOtroInstanteAsync();
+        Assert.False((await EstadoAsync()).Falla);
+        _central.Reloj.Avanzar(TimeSpan.FromMinutes(1));
+        Assert.False((await EstadoAsync()).Falla);
+        await CambiarYSubirAsync("UPDATE \"Marcas\" SET \"Nombre\" = 'Marca 7'");
+        estado = await EstadoAsync();
+        Assert.Equal(((DateTime?)desde, true, true), (estado.NuncaComparadoDesdeUtc, estado.NuncaComparadoDeMas, estado.Falla));
+        Assert.Equal((false, false, false, (DateTime?)null), (estado.SinCuadrar, estado.ConDiferencia, estado.VersionesDeMas, estado.VersionesDistintasDesdeUtc));
+        Assert.Empty(estado.SinCompararDeMas);
+
+        // En cuanto uno se compara, ya no es de las que nunca.
+        Assert.Equal(ResultadoDelCuadre.Cuadra, (await CuadrarAsync(await ResumenAsync())).Resultado);
+        estado = await EstadoAsync();
+        Assert.Equal(((DateTime?)null, false, false), (estado.NuncaComparadoDesdeUtc, estado.NuncaComparadoDeMas, estado.Falla));
+
+        // Otra mandó un solo resumen hace un mes y cerró: no falla, ni con un lote de diez minutos después. Lo que dejó a medias
+        // no dice que siga así.
+        var cerrada = await _central.SucursalAsync();
+        var hace = _central.Reloj.AhoraUtc.AddDays(-30);
+        async Task UltimoLoteAsync(DateTime cuando)
+        {
+            await using var db = _central.Base();
+            (await db.Sucursales.SingleAsync(s => s.Id == cerrada)).UltimoLoteUtc = cuando;
+            await db.SaveChangesAsync();
+        }
+        await using (var db = _central.Base())
+        {
+            db.Cuadres.Add(new CuadreDeSucursal { SucursalId = cerrada, Epoca = Guid.NewGuid(), Hasta = 1, FechaUtc = hace, Resultado = "otroInstante" });
+            await db.SaveChangesAsync();
+        }
+        Assert.Equal(((DateTime?)hace, false), ((await EstadoAsync(cerrada)).NuncaComparadoDesdeUtc, (await EstadoAsync(cerrada)).Falla));
+        await UltimoLoteAsync(hace.AddMinutes(10));
+        Assert.False((await EstadoAsync(cerrada)).Falla);
+        // Si sus lotes siguen llegando pasados los 7 días, aunque ya no mande resúmenes, sí.
+        await UltimoLoteAsync(hace + CuadreDelCentral.SinCompararMaximo);
+        Assert.False((await EstadoAsync(cerrada)).Falla);
+        await UltimoLoteAsync(hace + CuadreDelCentral.SinCompararMaximo + TimeSpan.FromMinutes(1));
+        estado = await EstadoAsync(cerrada);
+        Assert.Equal((true, true), (estado.NuncaComparadoDeMas, estado.Falla));
+
+        // Y la que no manda resúmenes (una tienda con un programa de antes del cuadre) sigue sin fallar, suba o no.
+        var vieja = await _central.SucursalAsync();
+        await using (var db = _central.Base())
+        {
+            (await db.Sucursales.SingleAsync(s => s.Id == vieja)).UltimoLoteUtc = _central.Reloj.AhoraUtc;
+            await db.SaveChangesAsync();
+        }
+        estado = await EstadoAsync(vieja);
+        Assert.Equal(((DateTime?)null, false, false), (estado.NuncaComparadoDesdeUtc, estado.NuncaComparadoDeMas, estado.Falla));
+    }
 }

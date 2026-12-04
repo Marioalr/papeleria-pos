@@ -671,6 +671,8 @@ public sealed partial class CuadreDelCentralTests : IAsyncLifetime
         Assert.DoesNotContain("alterada", aviso.Texto, StringComparison.Ordinal);
         var estado = await EstadoAsync();
         Assert.Equal((true, false, true, "distinto"), (estado.ConDiferencia, estado.SinCuadrar, estado.Falla, estado.Ultimo));
+        // Ese aviso es el de la diferencia, no el de una réplica que no se deja leer.
+        Assert.Equal(((DateTime?)null, false), (estado.ReplicaSinLeerDesdeUtc, estado.ReplicaSinLeerDeMas));
 
         // Mientras siga es el mismo aviso, no uno por cuadre.
         _central.Reloj.Avanzar(TimeSpan.FromMinutes(10));
@@ -813,16 +815,20 @@ public sealed partial class CuadreDelCentralTests : IAsyncLifetime
         await CuadrarAsync(await ResumenAsync());
         Assert.Equal(2, (await DeAsync(Sucursal)).Count);
 
-        // Otras dos sucursales dejaron cuadres: una, dos ya vencidos y uno que no; la otra dejó de cuadrar y solo tiene vencidos.
-        var (otra, callada) = (await _central.SucursalAsync(), await _central.SucursalAsync());
+        // Otras sucursales dejaron cuadres: una, dos ya vencidos y uno que no; otra dejó de mandar y solo tiene vencidos; y otra
+        // sigue mandando pero desde hace 200 días ninguno se compara.
+        var (otra, callada, sinComparar) = (await _central.SucursalAsync(), await _central.SucursalAsync(), await _central.SucursalAsync());
         var hoy = _central.Reloj.AhoraUtc;
         await using (var db = _central.Base())
         {
-            CuadreDeSucursal De(Guid sucursal, int haceDias) =>
-                new() { SucursalId = sucursal, Epoca = Guid.NewGuid(), Hasta = 1, FechaUtc = hoy.AddDays(-haceDias), Resultado = "cuadra" };
-            db.Cuadres.AddRange(De(otra, 120), De(otra, 91), De(otra, 10), De(callada, 200), De(callada, 150));
+            CuadreDeSucursal De(Guid sucursal, int haceDias, string resultado = "cuadra") =>
+                new() { SucursalId = sucursal, Epoca = Guid.NewGuid(), Hasta = 1, FechaUtc = hoy.AddDays(-haceDias), Resultado = resultado };
+            db.Cuadres.AddRange(De(otra, 120), De(otra, 91), De(otra, 10), De(callada, 200), De(callada, 150), De(callada, 140, "sinComparar"),
+                De(sinComparar, 210), De(sinComparar, 200, "distinto"), De(sinComparar, 150, "otroInstante"), De(sinComparar, 100, "otroInstante"),
+                De(sinComparar, 5, "otroInstante"));
             await db.SaveChangesAsync();
         }
+        Assert.True((await EstadoAsync(sinComparar)).SinCuadrar);
 
         // A los 90 días y un poco del primero: el siguiente cuadre lo quita, y deja el de hace 30.
         _central.Reloj.Avanzar(TimeSpan.FromDays(CuadreDelCentral.DiasQueSeGuardan - 60).Add(TimeSpan.FromMinutes(1)));
@@ -831,8 +837,14 @@ public sealed partial class CuadreDelCentralTests : IAsyncLifetime
         Assert.Equal([inicio.AddDays(60), _central.Reloj.AhoraUtc], await DeAsync(Sucursal));
         // Ese mismo cuadre quitó lo vencido de las otras, que no mandaron nada. De una queda el que no vence…
         Assert.Equal([hoy.AddDays(-10)], await DeAsync(otra));
-        // …y de la que dejó de cuadrar queda su último cuadre, aunque sea viejo: es el que dice qué tablas seguían distintas.
-        Assert.Equal([hoy.AddDays(-150)], await DeAsync(callada));
+        // …y de la que dejó de mandar queda su último cuadre, aunque sea viejo y no se haya comparado: es el que dice qué tablas
+        // seguían distintas. Y su último comparado.
+        Assert.Equal([hoy.AddDays(-150), hoy.AddDays(-140)], await DeAsync(callada));
+        // De la que sigue mandando sin compararse queda también su último comparado, aunque sea viejo: desde él se cuenta «sin
+        // cuadrar». Si se borrara, dejaría de fallar sin que nada se hubiera arreglado.
+        Assert.Equal([hoy.AddDays(-200), hoy.AddDays(-5)], await DeAsync(sinComparar));
+        var estado = await EstadoAsync(sinComparar);
+        Assert.Equal((true, true, (DateTime?)hoy.AddDays(-200)), (estado.SinCuadrar, estado.Falla, estado.ComparadoUtc));
     }
 
     [Fact]
@@ -851,12 +863,22 @@ public sealed partial class CuadreDelCentralTests : IAsyncLifetime
         Assert.Equal((cuando, "cuadra", cuando, false), (estado.UltimoUtc!.Value, estado.Ultimo, estado.ComparadoUtc!.Value, estado.Falla));
         Assert.Equal(DateTimeKind.Utc, estado.UltimoUtc.Value.Kind);
 
-        // Pasan 37 horas sin lotes ni cuadres: eso lo dice el latido de la subida, no hay dos alarmas por lo mismo.
+        // Diez minutos después sube un lote y la tienda cierra. Pasan 37 horas sin nada más: no falla. Lo que dejó a medias no
+        // dice que siga sin cuadrar; si no sube, eso lo dice el latido de la subida, y no hay dos alarmas por lo mismo.
+        _central.Reloj.Avanzar(TimeSpan.FromMinutes(10));
+        await CambiarYSubirAsync("UPDATE \"Marcas\" SET \"Nombre\" = 'Una marca'");
         _central.Reloj.Avanzar(CuadreDelCentral.SinCuadreMaximo + TimeSpan.FromHours(1));
         Assert.False((await EstadoAsync()).SinCuadrar);
+        await CuadrarAsync(await ResumenAsync());
+        cuando = _central.Reloj.AhoraUtc;
 
-        // Pero si sí llegan lotes y no cuadra, falla.
+        // Un lote a las 36 horas justas de su último cuadre comparado todavía no; uno pasado ese plazo, sí: sigue subiendo y no
+        // cuadra.
+        _central.Reloj.Avanzar(CuadreDelCentral.SinCuadreMaximo);
         await CambiarYSubirAsync("UPDATE \"Marcas\" SET \"Nombre\" = 'Otra marca'");
+        Assert.False((await EstadoAsync()).SinCuadrar);
+        _central.Reloj.Avanzar(TimeSpan.FromMinutes(1));
+        await CambiarYSubirAsync("UPDATE \"Marcas\" SET \"Nombre\" = 'Otra más'");
         estado = await EstadoAsync();
         Assert.Equal((true, false, true), (estado.SinCuadrar, estado.ConDiferencia, estado.Falla));
         // Un resumen que no se comparó no lo arregla.
@@ -865,6 +887,14 @@ public sealed partial class CuadreDelCentralTests : IAsyncLifetime
         Assert.Equal((true, "otroInstante", cuando), (estado.SinCuadrar, estado.Ultimo, estado.ComparadoUtc!.Value));
 
         // Uno comparado, sí.
+        await CuadrarAsync(await ResumenAsync());
+        Assert.False((await EstadoAsync()).Falla);
+
+        // También cuenta que pasado el plazo llegue un resumen que no se compara, aunque no suba nada: la tienda sigue ahí.
+        _central.Reloj.Avanzar(CuadreDelCentral.SinCuadreMaximo + TimeSpan.FromMinutes(1));
+        Assert.False((await EstadoAsync()).SinCuadrar);
+        Assert.Equal(ResultadoDelCuadre.OtroInstante, (await CuadrarAsync((await ResumenAsync()) with { Hasta = 0 })).Resultado);
+        Assert.True((await EstadoAsync()).SinCuadrar);
         await CuadrarAsync(await ResumenAsync());
         Assert.False((await EstadoAsync()).Falla);
         // Y la que nunca mandó sigue sin fallar.
@@ -880,6 +910,7 @@ public sealed partial class CuadreDelCentralTests : IAsyncLifetime
         await AlterarLaReplicaAsync($"UPDATE \"{ReplicasDelCentral.TablaRecibido}\" SET \"Sucursal\" = '{Guid.NewGuid()}'");
 
         var recepcion = await MandarAsync(resumen);
+        var desde = _central.Reloj.AhoraUtc;
 
         Assert.DoesNotContain("otra sucursal", Error(recepcion, 503).Motivo, StringComparison.Ordinal);
         Assert.NotNull(recepcion.ReintentarEn);
@@ -896,14 +927,36 @@ public sealed partial class CuadreDelCentralTests : IAsyncLifetime
         Error(await MandarAsync(await ResumenAsync()), 503);
         aviso = Assert.Single(await AvisosAsync());
         Assert.Equal((2, (DateTime?)null), (aviso.Veces, aviso.ResueltoUtc));
-        // No quedó como un cuadre, y no pone la alarma de la diferencia.
+        // No quedó como un cuadre, y todavía no falla: el estado dice desde cuándo no se deja leer.
         Assert.Empty(await GuardadosAsync());
-        Assert.False((await EstadoAsync()).Falla);
+        var estado = await EstadoAsync();
+        Assert.Equal(((DateTime?)desde, false, false), (estado.ReplicaSinLeerDesdeUtc, estado.ReplicaSinLeerDeMas, estado.Falla));
+        Assert.Equal(DateTimeKind.Utc, estado.ReplicaSinLeerDesdeUtc!.Value.Kind);
+        // Es de esta sucursal y de nadie más.
+        var otra = await _central.SucursalAsync();
+        Assert.Null((await EstadoAsync(otra)).ReplicaSinLeerDesdeUtc);
 
-        // Alguien la arregla: el cuadre que la lee entera quita el aviso.
+        // Cuando vuelve a intentar a las 36 horas justas, todavía no. Pasadas, con la tienda cerrada el tiempo solo no la hace
+        // fallar; cuando lo intenta otra vez, sí: sigue sin dejarse leer, y como no queda ningún cuadre nadie más lo vería.
+        _central.Reloj.Avanzar(CuadreDelCentral.SinCuadreMaximo);
+        Assert.False((await EstadoAsync()).Falla);
+        Error(await MandarAsync(await ResumenAsync()), 503);
+        Assert.False((await EstadoAsync()).Falla);
+        _central.Reloj.Avanzar(TimeSpan.FromMinutes(1));
+        Assert.False((await EstadoAsync()).Falla);
+        Error(await MandarAsync(await ResumenAsync()), 503);
+        estado = await EstadoAsync();
+        Assert.Equal(((DateTime?)desde, true, true), (estado.ReplicaSinLeerDesdeUtc, estado.ReplicaSinLeerDeMas, estado.Falla));
+        Assert.Equal((false, false, (DateTime?)null), (estado.SinCuadrar, estado.ConDiferencia, estado.NuncaComparadoDesdeUtc));
+        Assert.Equal(4, Assert.Single(await AvisosAsync()).Veces);
+        Assert.False((await EstadoAsync(otra)).Falla);
+
+        // Alguien la arregla: el cuadre que la lee entera quita el aviso, y deja de fallar.
         await AlterarLaReplicaAsync($"UPDATE \"{ReplicasDelCentral.TablaRecibido}\" SET \"Sucursal\" = '{Sucursal}'");
         Assert.Equal(ResultadoDelCuadre.Cuadra, (await CuadrarAsync(await ResumenAsync())).Resultado);
         Assert.NotNull(Assert.Single(await AvisosAsync()).ResueltoUtc);
+        estado = await EstadoAsync();
+        Assert.Equal(((DateTime?)null, false, false), (estado.ReplicaSinLeerDesdeUtc, estado.ReplicaSinLeerDeMas, estado.Falla));
 
         // Si ya ni dice de quién es ni en qué cambio va, lo mismo: 503 y su aviso, que ahora es otro.
         await AlterarLaReplicaAsync($"DELETE FROM \"{ReplicasDelCentral.TablaRecibido}\"");
