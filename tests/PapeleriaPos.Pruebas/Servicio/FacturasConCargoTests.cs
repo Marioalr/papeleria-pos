@@ -143,10 +143,10 @@ public sealed class FacturasConCargoTests(ServicioConCargoDePrueba fixture) : IC
 
         // Otro proveedor con su flete: no es el cargo; no se toma, como siempre.
         var otro = await Leer<FacturaDto>(await CargarAsync(e, e.Encargado, CfdiDePrueba.Factura(Guid.NewGuid().ToString(),
-            [.. productos, new("40000001", "FLETE", 1, 125m, Unidad: "Unidad de servicio", ClaveUnidad: "E48", ClaveProdServ: "78101800")], rfc: Rfc(), nombre: "OTRO PROVEEDOR")));
+            [.. productos, new("40000001", "FLETE", 1, 87.50m, Unidad: "Unidad de servicio", ClaveUnidad: "E48", ClaveProdServ: "78101800")], rfc: Rfc(), nombre: "OTRO PROVEEDOR")));
         Assert.Null(otro.Cargo);
         Assert.Equal([116000L, 58000L], otro.Renglones.Select(r => r.ImporteCentavos!.Value));
-        Assert.Contains(otro.Avisos, a => a.StartsWith("«FLETE» es un servicio, no mercancía ($145.00)", StringComparison.Ordinal));
+        Assert.Contains(otro.Avisos, a => a.StartsWith("«FLETE» es un servicio, no mercancía ($101.50)", StringComparison.Ordinal));
     }
 
     [Fact]

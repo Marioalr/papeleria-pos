@@ -71,7 +71,7 @@ public sealed record CargoRepartidoDto(string Concepto, long? ImporteCentavos, i
     public static string Por(decimal porcentaje) =>
         Math.Round(porcentaje, 1, MidpointRounding.AwayFromZero).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture);
 
-    /// <summary>La línea de la pantalla: «SEYA»: se repartieron $145.01 entre 26 productos (2.0 % de su costo)….</summary>
+    /// <summary>La línea de la pantalla: «NOMBRE DEL CARGO»: se repartieron $40.61 entre 3 productos (2.0 % de su costo)….</summary>
     public string Linea()
     {
         if (Productos == 0)

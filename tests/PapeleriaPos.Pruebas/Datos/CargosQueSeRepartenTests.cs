@@ -132,10 +132,29 @@ public class CargosQueSeRepartenTests
     }
 
     [Fact]
+    public void Dos_cargos_configurados_distintos_se_reparten_juntos_y_la_linea_los_nombra_a_los_dos()
+    {
+        // No se espera (hoy hay uno), pero si pasa no se dice solo el primero: el 2 % y el 1 % de $1,750.50 ($35.01 y $17.51, con IVA).
+        CargoQueSeReparte[] dos = [.. Configurado, new() { Concepto = "CUOTA DE EXHIBICION", Porcentaje = 1 }];
+        var leidas = Leer([.. Productos, Cargo(35.01m), Cargo(17.51m, descripcion: "CUOTA DE EXHIBICION")]);
+
+        var (lineas, cargo) = CargosQueSeReparten.Repartir(leidas, dos);
+
+        Assert.Equal(3, lineas.Count);
+        Assert.Equal(leidas.Sum(l => l.ImporteCentavos), lineas.Sum(l => l.ImporteCentavos));
+        Assert.Equal((leidas[3].ImporteCentavos + leidas[4].ImporteCentavos, 3, (decimal?)3), (cargo!.ImporteCentavos!.Value, cargo.Productos, cargo.Esperado));
+        Assert.Equal("3.0", CargoRepartidoDto.Por(cargo.Porcentaje));
+        Assert.StartsWith("«CUOTA DE SURTIDO» y «CUOTA DE EXHIBICION»: se repartieron $", cargo.Linea());
+        Assert.Null(cargo.Aviso());
+        // Si a uno le falta el porcentaje de siempre, no se revisa.
+        Assert.Null(CargosQueSeReparten.Repartir(leidas, [.. Configurado, new() { Concepto = "CUOTA DE EXHIBICION" }]).Cargo!.Esperado);
+    }
+
+    [Fact]
     public void La_factura_de_otro_proveedor_no_cambia()
     {
         // Su flete es un servicio y no es el cargo configurado: no se toma, como siempre.
-        var leidas = Leer([.. Productos, new("40000001", "FLETE", 1, 125m, Unidad: "Unidad de servicio", ClaveUnidad: "E48", ClaveProdServ: "78101800")]);
+        var leidas = Leer([.. Productos, new("40000001", "FLETE", 1, 87.50m, Unidad: "Unidad de servicio", ClaveUnidad: "E48", ClaveProdServ: "78101800")]);
 
         var (lineas, cargo) = CargosQueSeReparten.Repartir(leidas, Configurado);
 
@@ -178,9 +197,9 @@ public class CargosQueSeRepartenTests
     [Fact]
     public void Quien_no_ve_los_costos_lo_ve_sin_el_importe()
     {
-        Assert.Equal("«CUOTA DE SURTIDO» se repartió entre 26 productos (2.0 % de su costo).",
-            new CargoRepartidoDto(NombreDelCargo, null, 26, 2.0001m, 2).Linea());
-        Assert.Equal("«CUOTA DE SURTIDO»: se repartieron $1,450.10 en 1 producto (2.0 % de su costo); ya está en el importe de cada renglón.",
-            new CargoRepartidoDto(NombreDelCargo, 145010, 1, 2m, 2).Linea());
+        Assert.Equal("«CUOTA DE SURTIDO» se repartió entre 12 productos (2.0 % de su costo).",
+            new CargoRepartidoDto(NombreDelCargo, null, 12, 1.9996m, 2).Linea());
+        Assert.Equal("«CUOTA DE SURTIDO»: se repartieron $2,384.65 en 1 producto (2.0 % de su costo); ya está en el importe de cada renglón.",
+            new CargoRepartidoDto(NombreDelCargo, 238465, 1, 2m, 2).Linea());
     }
 }

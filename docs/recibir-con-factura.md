@@ -94,7 +94,7 @@ quedaba 2 % abajo de lo que se paga.
 **Cómo viene en el XML** (visto en una factura real de ese proveedor; sus datos no se copian aquí): es un **concepto aparte**, no un
 cargo del comprobante ni algo metido en los precios. Trae cantidad 1, clave de unidad E48 («Unidad de servicio»), una clave de
 producto del SAT de servicios, su descripción con el nombre del cargo, y su propio IVA trasladado (16 %). Su importe es el 2 % del
-subtotal de los demás conceptos (con un centavo de redondeo). La adenda del proveedor no lo menciona.
+subtotal de los demás conceptos. La adenda del proveedor no lo menciona.
 
 **Qué hace el POS** (se reconoce en cada factura, en lugar de sumar siempre el 2 %: en las promociones sumarlo inflaría el costo):
 
@@ -120,7 +120,8 @@ cargó: para repartirlo, se descarta y se vuelve a cargar.
 | ¿Sumar siempre el 2 % o reconocerlo en la factura? | Reconocerlo: viene como concepto aparte, y en las promociones no viene |
 | ¿Dónde se configura? | En `servicio.json` de la PC que recibe, no en la pantalla: guardarlo en la base pide una migración y cambiar lo que sube al central. Cuando haya lugar para una migración, puede pasar a Inventario › Proveedores |
 | ¿Por proveedor o por concepto? | Solo el concepto (el ajuste mínimo): ningún otro proveedor trae un concepto con ese nombre. Si llegara a pasar, se le agrega el RFC |
-| ¿Sobre qué se reparte? | Sobre lo que cobra cada renglón sin impuestos; el redondeo, al que más cobra |
+| ¿Sobre qué se reparte? | Sobre lo que cobra cada renglón sin impuestos; el redondeo, al que más cobra. Así se cumple el «por igual» del dueño: a cada producto le sube el mismo porcentaje, no la misma cantidad de pesos |
+| ¿Dos cargos configurados distintos en una factura? | No se espera: hoy hay uno. Si pasa, se reparten juntos; la línea los nombra a los dos y lo de siempre es la suma de sus porcentajes |
 | ¿Qué tan lejos del 2 % avisa? | Cuando, a una décima, no es el 2.0 % |
 | ¿Una promoción lo dice? | No: sin el cargo no sale la línea. Decir «esta factura no trae seya» pediría saber de qué proveedor es (el RFC) |
 | ¿También en «Compras y notas»? | Sí: el mismo XML da el mismo costo por las dos entradas |
