@@ -472,18 +472,26 @@ segunda carpeta y el tope, en el #329 (A12-04 y A12-09 a).
 
 - **Dónde:** en `C:\ProgramData\PapeleriaPos\respaldos`, en el mismo disco que la base: si el disco se daña, se pierden los dos.
 - **La segunda carpeta** (#329; `"Respaldos": { "SegundaCarpeta": "…" }` en `servicio.json`, como administrador; la plantilla trae el
-  ejemplo): justo después de cada respaldo (el del día, el del corte Z, «Respaldar ahora») se le copia y se lee de vuelta para ver
-  que quedó igual. Si no se puede, la franja de las cajas lo dice hasta que salga (se reintenta cada hora). Sin ella, no se copia
-  nada fuera.
+  ejemplo): justo después de cada respaldo (el del día, el del corte Z, «Respaldar ahora») se le copia. Si no se puede, la franja de
+  las cajas lo dice hasta que salga (se reintenta cada hora). Sin ella, no se copia nada fuera.
+  - **La copia se lee de vuelta y se compara.** Eso atrapa un archivo que otro programa cambió o cortó, o un error que Windows sí
+    dijo. En una USB o un disco de la PC lo leído puede venir de la memoria de Windows: no prueba que el aparato guardó bien cada parte.
   - **Tiene que existir antes:** una ruta completa a una carpeta que ya esté. El servicio nunca la crea: si es una USB y no está
     conectada, avisa (así no le copia la base a la USB de un cliente que tomó su letra). No sirve la raíz de un disco (`E:\`) ni la
-    carpeta de la base.
+    carpeta de la base. Una carpeta con el mismo nombre en otra USB también cuenta: el servicio no tiene cómo saber cuál es la buena.
   - **Cada caja principal escribe en su subcarpeta** (el nombre de su sucursal y el principio de su Id): dos tiendas pueden usar la
-    misma carpeta sin borrarse sus respaldos.
-  - El dueño eligió la nube, Google Drive (2026-12-03). Sirve una carpeta normal que Drive suba, pero una carpeta de Drive en el mismo
-    disco (C:) no está fuera de él hasta que Drive la sube. Una unidad de Drive que solo existe en la sesión de un usuario puede no
-    servir, porque el servicio corre como el sistema de Windows (sin probar). Cómo dejar Drive, y cifrar antes de que un respaldo
-    salga de la tienda, se ve después: **hoy no sale nada de la tienda.**
+    misma carpeta sin borrarse sus respaldos. La primera vez queda anotada en `respaldos-subcarpeta.txt`, junto a la base, y ya no
+    cambia. Si cambia (sin sucursal todavía va con el nombre de la PC, o se borró ese archivo), la subcarpeta vieja se queda como
+    está y ya no se limpia: se borra a mano.
+  - **Ese archivo amarra la subcarpeta a esta PC:** si la PC pasa a ser la caja principal de otra sucursal, se borra junto con el
+    cambio de base. En una mudanza no viaja: la PC nueva lo vuelve a sacar de la base (el mismo, salvo que se haya cambiado el nombre
+    de la sucursal; entonces la subcarpeta vieja se borra a mano).
+  - Si la PC se apaga segundos después del corte Z, la copia de ese respaldo se corta; sale sola al volver a prenderla.
+  - El dueño eligió la nube, Google Drive (2026-12-03). Sirve una carpeta que Drive suba, pero una carpeta de Drive en el mismo disco
+    (C:) no está fuera de él hasta que Drive la sube, y ahí se pide el mismo espacio libre de sobra que para los respaldos de aquí.
+    Una unidad de Drive que solo existe en la sesión de un usuario puede no servir, porque el servicio corre como el sistema de
+    Windows (sin probar). Cómo dejar Drive, y cifrar antes de que un respaldo salga de la tienda, se ve después: **hoy no sale nada
+    de la tienda.**
   - También sirve una USB que se quede conectada, u otra PC: su carpeta compartida tiene que dejar escribir a la cuenta de esta PC.
   - Los respaldos llevan toda la base: esa carpeta solo la ve quien deba.
 - **El tope** (#329; `"TopeGb"`, 5 si no se dice; `"SegundaTopeGb"` para la segunda carpeta, el mismo si no se dice): de los últimos
@@ -491,7 +499,8 @@ segunda carpeta y el tope, en el #329 (A12-04 y A12-09 a).
   se van las de más de una por día y después los días más viejos. Las 5 más recientes y la recién hecha se quedan siempre. **Vale
   para todos, con o sin segunda carpeta:** la primera vez después de actualizar, las copias de más de 7 días quedan en una por día.
   Con 5 respaldos al día y la base de hoy o la de un año (unos 112 MB) se guardan los 30 días; si la base llega a unos 190 MB,
-  unos 22. El registro avisa cuando el tope deja menos días que `Respaldos:Dias`.
+  unos 22. Cuando el tope se lleva un día entero, lo dice el registro, y Configuración › Respaldos dice desde cuándo hay («…; con
+  ese tope hay desde el …»). Solo lo dice cuando el tope ya cortó la historia.
 - **«Antes de actualizar»** (#326): la primera vez que arranca una versión con cambios para la base, el servicio la respalda antes de
   migrarla (`pos-AAAA-MM-DD-antes-de-migrar-HHmmss.db`; nunca pisa uno que ya esté: si el nombre existe, lleva `-2`, `-3`…).
   Configuración › Respaldos y `restaurar.ps1` lo nombran «antes de actualizar». Si ese respaldo no se puede hacer, o la base no
