@@ -131,10 +131,10 @@ public sealed class RecibirConFacturaTests(ServicioDePrueba matriz) : IClassFixt
         var enMarcador = await ProductoAsync(c, "Marcador negro", marcador, caja12);
         c.Abierto.Elegido = new ArchivoAbierto("PGF20431.xml", CfdiDePrueba.Factura(Guid.NewGuid().ToString(),
         [
-            new(pistolas, "PISTOLA P/SILICON CHICA", 25, 40m),
-            new("02080025", "CARTULINA FLUOR 66X48C VERDE", 50, 4m, Descuento: 20m),
-            new("08350095", "MARCADOR P/PIZARRON NEG CJA/12", 1, 184.31m),
-            new("08000087", "FLETE", 1, 125.01m, ClaveUnidad: "E48", ClaveProdServ: "78121502"),
+            new(pistolas, "PISTOLA SILICON MINI", 25, 40m),
+            new("09110002", "CARTULINA NEON 50X70 VERDE", 50, 4m, Descuento: 20m),
+            new("09110003", "MARCADOR PIZARRA NEGRO CJA/12", 1, 186.47m),
+            new("09110099", "FLETE", 1, 131.07m, ClaveUnidad: "E48", ClaveProdServ: "78101802"),
         ]), @"E:\PGF20431.xml");
 
         // ── El cajero: al abrir, el cursor ya está en «Cargar»; Enter la carga ──
@@ -150,7 +150,7 @@ public sealed class RecibirConFacturaTests(ServicioDePrueba matriz) : IClassFixt
             await CursorEnAsync(p, c, x => x.StartsWith("#factura-emparejar-", StringComparison.Ordinal), "el primer «Emparejar»");
             await p.OprimirAsync(await EnElCursorAsync(p, c));
             await CursorEnAsync(p, c, x => x == "#codigo-compra", "el código");
-            await DiceAsync(p, "Escanea o busca (F10) el producto de aquí que es «CARTULINA FLUOR 66X48C VERDE» (clave 02080025).");
+            await DiceAsync(p, "Escanea o busca (F10) el producto de aquí que es «CARTULINA NEON 50X70 VERDE» (clave 09110002).");
             await EscanearAsync(p, cartulina);
             await DiceAsync(p, "Cartulina verde");
 
@@ -189,7 +189,7 @@ public sealed class RecibirConFacturaTests(ServicioDePrueba matriz) : IClassFixt
             await p.OprimirAsync(await p.BotonAsync("Abrir"));
             await DiceAsync(p, "Cajero de prueba marcó cambios para revisión");
             // Él sí ve los costos de la factura.
-            Assert.Contains("Total de la factura: $1,727.61", PantallaSinNavegador.Limpio(await p.TextoAsync()));
+            Assert.Contains("Total de la factura: $1,737.15", PantallaSinNavegador.Limpio(await p.TextoAsync()));
             Assert.Equal("Recibir con 3 cambios", PantallaSinNavegador.Limpio((await p.PorIdAsync("factura-recibir")).Texto));
             await p.OprimirAsync(await p.PorIdAsync("factura-recibir"));
             await DiceAsync(p, "¿Recibir con 3 cambios? Entra a la existencia de esta sucursal con el costo de la factura y ya no se cambia.");
@@ -216,9 +216,9 @@ public sealed class RecibirConFacturaTests(ServicioDePrueba matriz) : IClassFixt
         var departamento = (await c.Cliente.OpcionesCatalogoAsync()).Departamentos[0].Id;
         c.Abierto.Elegido = new ArchivoAbierto("PGF20600.xml", CfdiDePrueba.Factura(Guid.NewGuid().ToString(),
         [
-            new(pistolas, "PISTOLA P/SILICON CHICA", 25, 40m),
-            new("02720010", "PEGAMENTO BLANCO 1KG FIX", 6, 46.25m, Unidad: "PIEZA"),
-            new("07430010", "TIJERA OFICINA SOFT AZUL", 10, 27.80m),
+            new(pistolas, "PISTOLA SILICON MINI", 25, 40m),
+            new("09110004", "ADHESIVO ESCOLAR 500G LUX", 6, 46.25m, Unidad: "PIEZA"),
+            new("09110005", "TIJERA ESCOLAR PUNTA ROMA AZUL", 10, 27.80m),
         ], folio: "20600"), @"E:\PGF20600.xml");
 
         var (p, inventario) = await ConInventarioAsync(c, c.Encargado);
@@ -233,8 +233,8 @@ public sealed class RecibirConFacturaTests(ServicioDePrueba matriz) : IClassFixt
         // ── «Nuevo producto»: la ficha de Productos aquí mismo, con el nombre y el costo de la factura y sin «¿Cuántas hay?» ──
         await p.OprimirAsync(await p.BotonAsync("Nuevo producto"));
         await p.EsperarElementoAsync("ficha-nombre");
-        await DiceAsync(p, "Nuevo producto para «PEGAMENTO BLANCO 1KG FIX» (clave 02720010)");
-        Assert.Equal("Pegamento blanco 1kg fix", (await p.PorIdAsync("ficha-nombre")).Valor);
+        await DiceAsync(p, "Nuevo producto para «ADHESIVO ESCOLAR 500G LUX» (clave 09110004)");
+        Assert.Equal("Adhesivo escolar 500g lux", (await p.PorIdAsync("ficha-nombre")).Valor);
         // $46.25 + IVA = $53.65 cada uno.
         Assert.Equal("53.65", (await p.PorIdAsync("ficha-costo")).Valor);
         Assert.DoesNotContain((await p.LeerAsync()).Elementos, e => e.Id == "ficha-hay");
@@ -242,21 +242,21 @@ public sealed class RecibirConFacturaTests(ServicioDePrueba matriz) : IClassFixt
         await p.DispararAsync(await p.PorIdAsync("ficha-departamento"), "onchange", new ChangeEventArgs { Value = departamento.ToString() });
         await p.DispararAsync(await p.PorIdAsync("ficha-precio"), "onchange", new ChangeEventArgs { Value = "75" });
         await p.OprimirAsync(await p.PorIdAsync("ficha-guardar"));
-        await DiceAsync(p, "Se dio de alta «Pegamento blanco 1kg fix» y quedó emparejado con «PEGAMENTO BLANCO 1KG FIX». La factura sigue como la dejaste.");
+        await DiceAsync(p, "Se dio de alta «Adhesivo escolar 500g lux» y quedó emparejado con «ADHESIVO ESCOLAR 500G LUX». La factura sigue como la dejaste.");
         // La lista como estaba: lo escrito sigue ahí, y el renglón ya está emparejado.
         llegos = (await p.LeerAsync()).Elementos.Where(e => e.Id?.StartsWith("factura-llego-", StringComparison.Ordinal) == true).ToList();
         Assert.Equal(["20", "6", "10"], llegos.Select(e => e.Valor));
-        Assert.Contains("Pegamento blanco 1kg fix", await p.TextoAsync());
+        Assert.Contains("Adhesivo escolar 500g lux", await p.TextoAsync());
         // El cursor, al siguiente que falta emparejar.
         await CursorEnAsync(p, c, x => x.StartsWith("#factura-emparejar-", StringComparison.Ordinal), "el siguiente «Emparejar»");
 
         // ── «Variante de…»: se escanea el producto, su ficha abre con la variante nueva ya precargada; Esc ahí regresa a la factura ──
         await p.OprimirAsync(await p.BotonAsync("Variante de…"));
         await CursorEnAsync(p, c, x => x == "#codigo-compra", "el código");
-        await DiceAsync(p, "Escanea o busca (F10) el producto al que «TIJERA OFICINA SOFT AZUL» se le agrega como variante");
+        await DiceAsync(p, "Escanea o busca (F10) el producto al que «TIJERA ESCOLAR PUNTA ROMA AZUL» se le agrega como variante");
         await EscanearAsync(p, tijeras);
         await p.EsperarElementoAsync("var-nombre-1");
-        Assert.Equal("Tijera oficina soft azul", (await p.PorIdAsync("var-nombre-1")).Valor);
+        Assert.Equal("Tijera escolar punta roma azul", (await p.PorIdAsync("var-nombre-1")).Valor);
         // Sin tocarla (solo lo precargado), Esc regresa a la factura, con el cursor en «Variante de…».
         Assert.True(await p.Dispatcher.InvokeAsync(inventario.CerrarAsync));
         await p.EsperarElementoAsync("factura-recibir");
@@ -271,7 +271,7 @@ public sealed class RecibirConFacturaTests(ServicioDePrueba matriz) : IClassFixt
         // Con dos variantes, cada una lleva nombre (la regla de Productos): la que ya estaba también.
         await p.DispararAsync(await p.PorIdAsync("var-nombre-0"), "onchange", new ChangeEventArgs { Value = "Negra" });
         await p.OprimirAsync(await p.PorIdAsync("ficha-guardar"));
-        await DiceAsync(p, "Se agregó la variante «Tijera de oficina Azul» y quedó emparejada con «TIJERA OFICINA SOFT AZUL».");
+        await DiceAsync(p, "Se agregó la variante «Tijera de oficina Azul» y quedó emparejada con «TIJERA ESCOLAR PUNTA ROMA AZUL».");
         Assert.Equal(["20", "6", "10"], (await p.LeerAsync()).Elementos.Where(e => e.Id?.StartsWith("factura-llego-", StringComparison.Ordinal) == true).Select(e => e.Valor));
 
         // Esc en la factura regresa a la lista de facturas (no cierra la tarea); con todo emparejado se recibe.
@@ -282,7 +282,7 @@ public sealed class RecibirConFacturaTests(ServicioDePrueba matriz) : IClassFixt
         Assert.Equal(22m, await ExistenciaAsync(c, enPistola));
         await using (var db = servicio.Base())
         {
-            var pegamento = await db.Variantes.AsNoTracking().SingleAsync(v => v.Producto!.Nombre == "Pegamento blanco 1kg fix");
+            var pegamento = await db.Variantes.AsNoTracking().SingleAsync(v => v.Producto!.Nombre == "Adhesivo escolar 500g lux");
             Assert.Equal(6m, await ExistenciaAsync(c, pegamento.Id));
             var azul = await db.Variantes.AsNoTracking().SingleAsync(v => v.Descripcion == "Azul" && v.Producto!.Variantes.Any(x => x.Id == enTijera));
             Assert.Equal(10m, await ExistenciaAsync(c, azul.Id));
