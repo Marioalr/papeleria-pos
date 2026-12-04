@@ -137,6 +137,40 @@ public class RegistroConfiguracionTests : IAsyncLifetime
         Assert.Equal("Configuración de la tienda: Teléfono «55 1111 2222»", (await BitacoraAsync())[^1].Detalle);
     }
 
+    /// <summary>
+    /// «Modo compacto de las variantes» (docs/propuestas/variantes-compactas.md): llega apagado, se anota como los demás y, guardado
+    /// con como estaba en la pantalla, no deshace lo que cambió otra caja ni otra caja lo deshace a él.
+    /// </summary>
+    [Fact]
+    public async Task El_modo_compacto_llega_apagado_se_anota_y_no_deshace_lo_de_otra_caja()
+    {
+        var enLaPantalla = await LeerAsync();
+        Assert.False(enLaPantalla.VariantesCompactas);
+        await CambiarAsync(_mario.Id, c => c with { FichasEnEspera = 4 });
+
+        // Esta caja lo prende con como lo tenía: las fichas de la otra se quedan.
+        var prendido = await ConAsync(r => r.GuardarAsync(_caja.Id,
+            new SolicitudConfiguracionSucursal(_mario.Id, enLaPantalla with { VariantesCompactas = true }, enLaPantalla)));
+        // Otra, con su pantalla de antes (apagado), cambia el teléfono: el modo se queda prendido.
+        var otra = await ConAsync(r => r.GuardarAsync(_caja.Id,
+            new SolicitudConfiguracionSucursal(_mario.Id, enLaPantalla with { Telefono = "55 0000 1111" }, enLaPantalla)));
+        var apagado = await CambiarAsync(_mario.Id, c => c with { VariantesCompactas = false });
+
+        Assert.Equal((4, true), (prendido.FichasEnEspera, prendido.VariantesCompactas));
+        Assert.Equal((4, true, "55 0000 1111"), (otra.FichasEnEspera, otra.VariantesCompactas, otra.Telefono));
+        Assert.False(apagado.VariantesCompactas);
+        Assert.Equal(
+            [
+                "Configuración de la tienda: Tickets en espera a la vista 4",
+                "Configuración de la tienda: Modo compacto de las variantes prendido",
+                "Configuración de la tienda: Teléfono «55 0000 1111»",
+                "Configuración de la tienda: Modo compacto de las variantes apagado",
+            ],
+            (await BitacoraAsync()).Select(b => b.Detalle));
+        await using var db = _base.Contexto();
+        Assert.False((await db.ConfiguracionesSucursal.AsNoTracking().SingleAsync()).VariantesCompactas);
+    }
+
     [Fact]
     public async Task Sin_configuracion_de_la_tienda_no_se_cambia_nada_y_el_intento_queda()
     {

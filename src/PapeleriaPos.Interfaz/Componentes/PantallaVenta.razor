@@ -224,30 +224,63 @@
                                 }
                                 var abierta = indiceRenglon == _abierta;
                                 var eje = renglon.Eje!.Value;
+                                @* El modo compacto (docs/propuestas/variantes-compactas.md): con la familia abierta no hay un renglón por variante; las
+                                   fichitas se ven todas, ← → eligen entre ellas y el precio y la existencia son los de la elegida. *@
+                                var compacta = abierta && _variantesCompactas;
+                                var aLaVista = compacta ? FichitaALaVista() : -1;
+                                var laElegida = aLaVista >= 0 ? renglon.Valores[aLaVista].Elemento : null;
                                 <div id="res-@idRenglon" class="vn-res vn-fam @(activo ? "activa" : "")" role="option" @onclick="e => ClicEnLaListaAsync(e, indiceRenglon, -1)">
                                     <div class="vn-res-texto">
                                         <div class="vn-res-nombre">@Marcado(renglon.Titulo!)@PorSinonimo(r)</div>
                                         <div class="vn-valores">
-                                            @for (var v = 0; v < Math.Min(renglon.Valores.Count, ValoresALaVista); v++)
+                                            @for (var v = 0; v < (compacta ? renglon.Valores.Count : Math.Min(renglon.Valores.Count, ValoresALaVista)); v++)
                                             {
+                                                if (compacta && !PasaElFiltro(renglon, v))
+                                                    continue;
                                                 var indiceValor = v;
-                                                <button class="vn-valor @(v == renglon.Agrega ? "agrega" : "")" tabindex="-1" title="@ValorTitulo(renglon, v)"
+                                                <button id="@(compacta ? $"fichita-{indiceRenglon}-{v}" : null)" class="@ClaseDeFichita(renglon, v, compacta, aLaVista)" tabindex="-1" title="@ValorTitulo(renglon, v)"
                                                         @onclick="e => ClicEnLaListaAsync(e, indiceRenglon, indiceValor)" @onclick:stopPropagation="true" @onclick:preventDefault="true">
                                                     @Globito(renglon.Valores[v].Elemento)@Punto(eje, renglon.Valores[v].Clave)@Marcado(ValorTexto(renglon, v))
                                                 </button>
                                             }
-                                            @if (renglon.Valores.Count > ValoresALaVista)
+                                            @if (!compacta && renglon.Valores.Count > ValoresALaVista)
                                             {
                                                 <span class="vn-mas-valores">y @(renglon.Valores.Count - ValoresALaVista) más <kbd>→</kbd></span>
                                             }
                                         </div>
-                                        <div class="vn-res-sub">@renglon.Valores.Count @PluralDeEje(eje) · Enter agrega @ValorTexto(renglon, renglon.Agrega), @PorQue(renglon.PorQue)</div>
+                                        @if (!compacta)
+                                        {
+                                            <div class="vn-res-sub">@renglon.Valores.Count @PluralDeEje(eje) · Enter agrega @ValorTexto(renglon, renglon.Agrega), @PorQue(renglon.PorQue)</div>
+                                        }
+                                        else if (laElegida is not null)
+                                        {
+                                            <div class="vn-res-sub vn-fichita-elegida">
+                                                Enter agrega @laElegida.Descripcion
+                                                @if (laElegida.Codigo is { } codigoElegida)
+                                                {
+                                                    <span>· <code>@codigoElegida</code></span>
+                                                }
+                                                @if (aLaVista == renglon.MasVendido)
+                                                {
+                                                    <span class="vn-etiq verde">más vendido</span>
+                                                }
+                                            </div>
+                                        }
                                     </div>
-                                    <div class="vn-res-precio">@PrecioDeFamilia(renglon)</div>
-                                    <button class="vn-fam-flecha" tabindex="-1" title="@(abierta ? "Cerrar (←)" : "Ver cada uno con su precio y existencia (→)")"
-                                            @onclick="() => AlternarFamilia(indiceRenglon)" @onclick:stopPropagation="true" @onclick:preventDefault="true">
-                                        <Ico Nombre="@(abierta ? "abajo" : "derecha")" />
-                                    </button>
+                                    @if (compacta)
+                                    {
+                                        <div class="vn-res-precio">@(laElegida is null ? PrecioDeFamilia(renglon) : Formato.Dinero(laElegida.PrecioCentavos))</div>
+                                        <div class="vn-res-exist @(laElegida is null ? "" : ExistenciaClase(laElegida.Existencia))">@(laElegida is null ? "" : ExistenciaTexto(laElegida.Existencia))</div>
+                                    }
+                                    else
+                                    {
+                                        <div class="vn-res-precio">@PrecioDeFamilia(renglon)</div>
+                                        <button class="vn-fam-flecha" tabindex="-1"
+                                                title="@(abierta ? "Cerrar (←)" : _variantesCompactas ? "Elegir entre sus fichitas (→)" : "Ver cada uno con su precio y existencia (→)")"
+                                                @onclick="() => AlternarFamilia(indiceRenglon)" @onclick:stopPropagation="true" @onclick:preventDefault="true">
+                                            <Ico Nombre="@(abierta ? "abajo" : "derecha")" />
+                                        </button>
+                                    }
                                 </div>
                                 @if (abierta)
                                 {
@@ -269,10 +302,22 @@
                                             {
                                                 <span>«@_filtroFamilia»: @visibles de @renglon.Valores.Count</span>
                                             }
-                                            <small><kbd>Esc</kbd> o <kbd>←</kbd> regresa a «@_textoBuscado»</small>
+                                            @if (compacta)
+                                            {
+                                                @* Con el mouse también se sale sin agregar: la flecha del renglón no se ve mientras se elige. *@
+                                                <small>
+                                                    <kbd>←</kbd> <kbd>→</kbd> elegir ·
+                                                    <button class="vn-salir-fichitas" tabindex="-1" title="Salir de las fichitas sin agregar (Esc)"
+                                                            @onclick="SalirDeLasFichitas" @onclick:stopPropagation="true" @onclick:preventDefault="true"><kbd>Esc</kbd> regresa a «@_textoBuscado»</button>
+                                                </small>
+                                            }
+                                            else
+                                            {
+                                                <small><kbd>Esc</kbd> o <kbd>←</kbd> regresa a «@_textoBuscado»</small>
+                                            }
                                         </div>
                                     }
-                                    for (var v = 0; v < renglon.Valores.Count; v++)
+                                    for (var v = 0; !compacta && v < renglon.Valores.Count; v++)
                                     {
                                         if (!PasaElFiltro(renglon, v))
                                             continue;
@@ -312,7 +357,11 @@
                         }
                         <div class="vn-res-ayuda">
                             <span><kbd>↑</kbd> <kbd>↓</kbd> elegir</span>
-                            @if (familias.Ejes.Count > 0)
+                            @if (familias.Ejes.Count > 0 && _variantesCompactas)
+                            {
+                                <span><kbd>→</kbd> fichitas · <kbd>←</kbd> <kbd>→</kbd> elegir · <kbd>Esc</kbd> regresa</span>
+                            }
+                            else if (familias.Ejes.Count > 0)
                             {
                                 <span><kbd>→</kbd> desplegar · <kbd>←</kbd> cerrar</span>
                             }
@@ -2188,12 +2237,19 @@
     /// </summary>
     private int _fichasEnEspera = ConfiguracionSucursal.FichasEnEsperaPorOmision;
 
-    /// <summary>Lo de la configuración de la tienda que usa la venta: cuántas fichas de la espera se ven.</summary>
+    /// <summary>Lo de la configuración de la tienda que usa la venta: cuántas fichas de la espera se ven y el modo compacto de las variantes.</summary>
     private async Task CargarConfiguracionAsync()
     {
         try
         {
-            _fichasEnEspera = (await Cliente.ConfiguracionSucursalAsync(Caja.SucursalId)).FichasEnEspera;
+            var configuracion = await Cliente.ConfiguracionSucursalAsync(Caja.SucursalId);
+            _fichasEnEspera = configuracion.FichasEnEspera;
+            if (_variantesCompactas != configuracion.VariantesCompactas)
+            {
+                // Una familia abierta con el modo de antes se cierra: no se queda a medias entre los dos.
+                CerrarFamilia();
+                _variantesCompactas = configuracion.VariantesCompactas;
+            }
         }
         catch (ErrorCaja)
         {
@@ -3516,6 +3572,13 @@
             // Sin esperar la vuelta: como antes de esto, un escaneo no espera a la página.
             _ = Js.MostrarAsync($"#linea-{_seleccion}", iluminar: true);
         }
+        // La fichita elegida, a la vista: ya dibujada (al entrar, las de más de 8 no existían antes).
+        if (_mostrarFichita)
+        {
+            _mostrarFichita = false;
+            if (FichitaALaVista() is >= 0 and var fichita)
+                _ = Js.MostrarAsync($"#fichita-{_abierta}-{fichita}");
+        }
         // La página oficial de un trámite, encima del lugar del ticket (la ventana de Windows): caja.js dice dónde está.
         if (!primera)
             await ObservarElLugarAsync();
@@ -3859,12 +3922,81 @@
     /// <summary>El renglón de la familia desplegada, o -1.</summary>
     private int _abierta = -1;
 
+    // ── El modo compacto de las variantes (el dueño, 2026-12-04; docs/propuestas/variantes-compactas.md) ──
+    // Configuración › Venta y cobro, de toda la tienda. Prendido, → no despliega la familia: entra a sus fichitas, en el mismo renglón, y
+    // ← → eligen entre ellas. Lo demás es lo del menú desplegado (la cantidad, el filtro, Enter, Ctrl+Enter, Supr), con la fichita elegida
+    // en lugar del renglón elegido. ↑ ↓, Av Pág, Re Pág, Esc y Tab salen de ellas. Apagado, todo como siempre.
+
+    /// <summary>«Modo compacto de las variantes», de la configuración de la tienda.</summary>
+    private bool _variantesCompactas;
+
+    /// <summary>
+    /// La fichita elegida de la familia abierta en el modo compacto (su lugar entre los valores), o -1. Solo cambia con ← → o un clic: lo
+    /// escrito la puede tapar, pero no la mueve (<see cref="FichitaALaVista"/>).
+    /// </summary>
+    private int _fichita = -1;
+
+    /// <summary>Al terminar de dibujar, la lista se mueve hasta la fichita elegida.</summary>
+    private bool _mostrarFichita;
+
+    /// <summary>Hay una familia abierta en el modo compacto: sus fichitas tienen el cursor.</summary>
+    private bool EnLasFichitas => _variantesCompactas && _abierta >= 0;
+
+    /// <summary>
+    /// La fichita que se ve elegida: la elegida, si lo escrito la deja a la vista; si la tapa («ro» con el Negro elegido), la primera que
+    /// queda; si no queda ninguna, -1. Así escribir o borrar una cantidad («3*» pasa por «3») no la mueve: regresa en cuanto se ve otra vez.
+    /// </summary>
+    private int FichitaALaVista()
+    {
+        if (!EnLasFichitas || _familias is not { } familias || _fichita < 0 || _abierta >= familias.Renglones.Count)
+            return -1;
+        var renglon = familias.Renglones[_abierta];
+        if (_fichita < renglon.Valores.Count && PasaElFiltro(renglon, _fichita))
+            return _fichita;
+        for (var v = 0; v < renglon.Valores.Count; v++)
+        {
+            if (PasaElFiltro(renglon, v))
+                return v;
+        }
+        return -1;
+    }
+
+    /// <summary>← →: la fichita de al lado entre las que se ven, en su orden, sin dar la vuelta. Pasa a ser la elegida.</summary>
+    private void MoverFichita(int paso)
+    {
+        if (!EnLasFichitas || _familias is not { } familias)
+            return;
+        var renglon = familias.Renglones[_abierta];
+        var visibles = Enumerable.Range(0, renglon.Valores.Count).Where(v => PasaElFiltro(renglon, v)).ToList();
+        if (visibles.Count == 0)
+            return;
+        _fichita = visibles[Math.Clamp(visibles.IndexOf(FichitaALaVista()) + paso, 0, visibles.Count - 1)];
+        (_navegado, _mostrarFichita) = (true, true);
+    }
+
+    /// <summary>La banda de abajo de las fichitas, con el mouse: sale sin agregar, como Esc.</summary>
+    private void SalirDeLasFichitas()
+    {
+        CerrarFamilia();
+        _enfocar = "#codigo";
+    }
+
+    /// <summary>
+    /// Cómo se ve una fichita: con el contorno la que agrega Enter; en las fichitas, rellena la elegida. Con el modo prendido, la que no
+    /// tiene existencia va marcada (decisión 4 del dueño), para verla sin llegar a ella; los servicios no llevan existencia.
+    /// </summary>
+    private string ClaseDeFichita(RenglonDeFamilia<ResultadoBusquedaDto> renglon, int v, bool compacta, int aLaVista)
+    {
+        var clase = compacta ? v == aLaVista ? "vn-valor elegida" : "vn-valor" : v == renglon.Agrega ? "vn-valor agrega" : "vn-valor ";
+        return _variantesCompactas && renglon.Valores[v].Elemento.Existencia is <= 0 ? clase.TrimEnd() + " sin" : clase;
+    }
+
     /// <summary>Lo que se eligió desplegar con Tab para cada texto: la próxima vez con ese texto se despliega igual.</summary>
     private readonly Dictionary<string, EjeFamilia> _ejePorTexto = [];
 
     private void Agrupar()
     {
-        (_textoAlDesplegar, _filtroFamilia) = (null, "");
+        (_textoAlDesplegar, _filtroFamilia, _fichita) = (null, "", -1);
         if (_resultados is not { } resultados)
         {
             (_familias, _abierta) = (null, -1);
@@ -3903,6 +4035,13 @@
     {
         if (_textoAlDesplegar is null || _familias is not { } familias || _abierta < 0)
             return;
+        if (_variantesCompactas)
+        {
+            // Lo escrito no mueve la elegida: solo decide cuál se ve (FichitaALaVista).
+            _filtroFamilia = SepararCantidad(texto).Texto;
+            _mostrarFichita = true;
+            return;
+        }
         (int Renglon, int Valor) antes = Navegables() is var lista && _indiceResultado >= 0 && _indiceResultado < lista.Count ? lista[_indiceResultado] : (_abierta, -1);
         _filtroFamilia = SepararCantidad(texto).Texto;
         var ahora = Navegables();
@@ -3918,7 +4057,8 @@
     }
 
     /// <summary>Hay algún valor de la familia desplegada a la vista con lo escrito.</summary>
-    private bool HayValoresALaVista() => Navegables().Any(x => x.Renglon == _abierta && x.Valor >= 0);
+    private bool HayValoresALaVista() =>
+        EnLasFichitas ? FichitaALaVista() >= 0 : Navegables().Any(x => x.Renglon == _abierta && x.Valor >= 0);
 
     /// <summary>Deja de buscar dentro de la familia; con <paramref name="regresar"/>, lo buscado vuelve al cuadro.</summary>
     private void DejarDeFiltrar(bool regresar)
@@ -4032,7 +4172,10 @@
         _ => "el más vendido",
     };
 
-    /// <summary>Lo que se recorre con ↑ ↓: cada renglón y, en la familia desplegada, cada valor (-1: el renglón).</summary>
+    /// <summary>
+    /// Lo que se recorre con ↑ ↓: cada renglón y, en la familia desplegada, cada valor (-1: el renglón). En el modo compacto, la familia
+    /// abierta no agrega renglones: sus fichitas se eligen con ← → (<see cref="_fichita"/>).
+    /// </summary>
     private List<(int Renglon, int Valor)> Navegables()
     {
         var lista = new List<(int, int)>();
@@ -4041,7 +4184,7 @@
         for (var k = 0; k < Math.Min(familias.Renglones.Count, MaximoResultados); k++)
         {
             lista.Add((k, -1));
-            if (k == _abierta)
+            if (k == _abierta && !_variantesCompactas)
                 lista.AddRange(Enumerable.Range(0, familias.Renglones[k].Valores.Count).Where(v => PasaElFiltro(familias.Renglones[k], v)).Select(v => (k, v)));
         }
         return lista;
@@ -4053,10 +4196,17 @@
             ? valor < 0 ? familias.Renglones[renglon].Elegido : familias.Renglones[renglon].Valores[valor].Elemento
             : null;
 
-    private ResultadoBusquedaDto? Seleccionado() =>
-        Navegables() is var lista && _indiceResultado >= 0 && _indiceResultado < lista.Count
-            ? DeLaLista(lista[_indiceResultado].Renglon, lista[_indiceResultado].Valor)
-            : null;
+    /// <summary>Lo elegido en la lista: un renglón, un valor de la familia desplegada o, en el modo compacto, la fichita que se ve elegida.</summary>
+    private ResultadoBusquedaDto? Seleccionado()
+    {
+        var lista = Navegables();
+        if (_indiceResultado < 0 || _indiceResultado >= lista.Count)
+            return null;
+        var (renglon, valor) = lista[_indiceResultado];
+        if (EnLasFichitas && renglon == _abierta)
+            return FichitaALaVista() is >= 0 and var fichita ? DeLaLista(renglon, fichita) : null;
+        return DeLaLista(renglon, valor);
+    }
 
     /// <summary>
     /// → (o la flecha del renglón): despliega la familia con el cursor en lo que agrega Enter. Lo escrito (<paramref name="texto"/>, o lo
@@ -4075,6 +4225,13 @@
         var cantidad = asterisco > 0 && CantidadEscrita(escrito[..asterisco]) is not null ? escrito[..(asterisco + 1)] : "";
         (_textoAlDesplegar, _filtroFamilia, _captura.Texto) = (escrito, "", cantidad);
         _ = Js.EscribirCapturaAsync(cantidad);
+        if (_variantesCompactas)
+        {
+            // En el modo compacto el cursor se queda en el renglón y entra a sus fichitas, en la que agrega Enter.
+            _fichita = familias.Renglones[renglon].Agrega;
+            (_navegado, _mostrarFichita) = (true, true);
+            return;
+        }
         _indiceResultado = Navegables().IndexOf((renglon, familias.Renglones[renglon].Agrega));
         _navegado = true;
         _ = Js.MostrarAsync($"#res-{_indiceResultado}");
@@ -4087,7 +4244,7 @@
             return;
         var renglon = _abierta;
         DejarDeFiltrar(regresar: true);
-        _abierta = -1;
+        (_abierta, _fichita) = (-1, -1);
         _indiceResultado = Navegables().IndexOf((renglon, -1));
     }
 
@@ -4583,6 +4740,23 @@
         var cuadroSinVaciar = tecla == "Escape-familia";
         if (cuadroSinVaciar && _abierta < 0)
             tecla = "Escape";
+        // En el modo compacto, con las fichitas abiertas: → y ← pasan de una a otra (con lo escrito al día, por si la tecla llegó antes
+        // que el filtro), y ↑ ↓, Av Pág y Re Pág salen de ellas, como Esc, y mueven por los renglones.
+        if (EnLasFichitas && tecla is "ArrowRight" or "ArrowLeft")
+        {
+            if (texto is not null)
+                FiltrarFamilia(texto);
+            MoverFichita(tecla == "ArrowRight" ? 1 : -1);
+            StateHasChanged();
+            return;
+        }
+        if (EnLasFichitas && tecla is "ArrowUp" or "ArrowDown" or "PageUp" or "PageDown")
+        {
+            CerrarFamilia();
+            MoverResultado(tecla switch { "ArrowUp" => -1, "ArrowDown" => 1, "PageUp" => -5, _ => 5 });
+            StateHasChanged();
+            return;
+        }
         if (_familias is not null && tecla is "ArrowRight" or "ArrowLeft" or "Tab" or "Shift+Tab" or "Escape-familia")
         {
             switch (tecla)
