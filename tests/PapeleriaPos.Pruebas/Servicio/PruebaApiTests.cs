@@ -37,6 +37,7 @@ public sealed class ServicioEnPrueba : IAsyncLifetime
         {
             await BaseDeDatos.PrepararAsync(db);
             await GuardadoLote.GuardarAsync(GeneradorFicticios.Generar(new OpcionesFicticios { Dias = 30 }), db);
+            await PapeleriaFicticiaReciente.RecorrerAsync(db);
             Hecho = await PreparacionPrueba.PrepararAsync(db, Ejemplos);
             await db.Database.ExecuteSqlRawAsync("PRAGMA journal_mode=DELETE;");
         }

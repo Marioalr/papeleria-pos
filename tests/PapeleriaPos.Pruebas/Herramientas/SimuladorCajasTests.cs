@@ -1,6 +1,5 @@
 using System.Net;
 using System.Text;
-using Microsoft.EntityFrameworkCore;
 using PapeleriaPos.Herramientas.Simulador;
 using PapeleriaPos.Interfaz;
 using PapeleriaPos.Nucleo.Contratos;
@@ -26,10 +25,11 @@ public sealed class SimuladorCajasTests(ServicioDePrueba servicio) : IClassFixtu
             Cajas = 2, Tickets = 10, Minutos = 0, Semilla = 7, Caida = new CaidaDeRed(0.4, Tickets: 3), Espera = TimeSpan.FromSeconds(60),
         };
         var carpeta = Path.Combine(Path.GetTempPath(), $"simulador-prueba-{Guid.NewGuid():N}");
-        await VentasDeLaPapeleriaFicticiaRecientesAsync();
         try
         {
-            // El servicio de la prueba, con su base ficticia, es como el que arranca el simulador con --iniciar-servicio.
+            // El servicio de la prueba, con su base ficticia, es como el que arranca el simulador con --iniciar-servicio. El día del
+            // guion sale de lo vendido en 90 días contra la hora de la PC: la base trae esas ventas recientes a cualquier fecha
+            // (PapeleriaFicticiaReciente; sin eso, desde el 2026-12-03 a la caja 2 no le llegaba cliente para la salida de la tarde).
             var resultado = await new SimuladorCajas(opciones, new Uri("http://localhost/"), _ => servicio.Fabrica.Server.CreateHandler())
             {
                 Base = servicio.Base, Carpeta = carpeta, ServicioPropio = true,
@@ -70,22 +70,6 @@ public sealed class SimuladorCajasTests(ServicioDePrueba servicio) : IClassFixtu
             // Las cajas ya se cerraron (soltaron su base): se puede borrar.
             ArchivosDePrueba.BorrarCarpeta(carpeta);
         }
-    }
-
-    /// <summary>
-    /// El día del guion sale de la copia de la caja, y en ella va lo vendido en 90 días contados desde la hora de la PC (con eso se
-    /// elige qué vende cada cliente). Las ventas de la papelería ficticia son de septiembre de 2026: desde el 2026-12-01 se van
-    /// saliendo de esos 90 días hora tras hora, y con ellas cambiaba el día simulado según la hora (el 2026-12-03, entre las 21 y las
-    /// 22 h UTC, la caja 2 pasó a un día en que ningún cliente llega tan tarde como para la salida de la tarde). Se recorren para que
-    /// la última sea de hace dos días: entran todas a cualquier fecha y el día simulado es siempre el mismo. Va antes de que el
-    /// servicio arranque: lo vendido lo cuenta una vez al día.
-    /// </summary>
-    private async Task VentasDeLaPapeleriaFicticiaRecientesAsync()
-    {
-        await using var db = servicio.Base();
-        var ultima = await db.VentasHistoricas.MaxAsync(v => v.FechaUtc);
-        var corrimiento = (DateTime.UtcNow.AddDays(-2) - ultima).Ticks;
-        await db.VentasHistoricas.ExecuteUpdateAsync(s => s.SetProperty(v => v.FechaUtc, v => v.FechaUtc.AddTicks(corrimiento)));
     }
 
     // ── El cuadre encuentra lo que no cuadra ────────────────────────────────

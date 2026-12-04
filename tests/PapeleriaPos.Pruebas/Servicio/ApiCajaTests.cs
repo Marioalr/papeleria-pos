@@ -125,6 +125,7 @@ public sealed class ServicioDePrueba : IAsyncLifetime, IAsyncDisposable
             if (!_sinTienda)
             {
                 await GuardadoLote.GuardarAsync(GeneradorFicticios.Generar(new OpcionesFicticios { Dias = 30 }), db);
+                await PapeleriaFicticiaReciente.RecorrerAsync(db);
                 await PreparacionCaja.PrepararAsync(db);
             }
         }
