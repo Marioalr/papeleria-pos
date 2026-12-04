@@ -158,9 +158,20 @@ function Contar-Lo-Que-Quedo([string]$corte, [datetime]$corrioUtc, [datetime]$te
     }
 }
 
+# Lo que tiene un archivo o una carpeta (sus archivos, con su tamaño): para saber si lo que quedó junto a la base es lo de la copia.
+function Lo-Que-Tiene([string]$ruta) {
+    if (-not (Test-Path -LiteralPath $ruta)) { return '' }
+    $item = Get-Item -LiteralPath $ruta -Force
+    if (-not $item.PSIsContainer) { return "$($item.Length)" }
+    (@(Get-ChildItem -LiteralPath $ruta -Recurse -File -Force | ForEach-Object { '{0}:{1}' -f $_.FullName.Substring($item.FullName.Length), $_.Length }) | Sort-Object) -join '|'
+}
+
 # Lo que promete el registro: volver a correr actualizar.ps1 (el mismo paquete) regresa la versión de antes con la base de antes de actualizar.
 # Lo que estaba se aparta con lo de la migración, y el respaldo de antes de migrar se queda a la vista. Al final se limpia, para el paso que sigue.
+# Lo de la migración junto a la base queda como antes de actualizar: lo que traía la copia de la base de esa actualización, y nada más. (En el CI
+# del #339, el primer arranque de la instalación dejó migracion-cortada: su copia la trajo y la vuelta atrás la regresó, como debe.)
 function Volver-A-Correrlo-Regresa([string]$corte, [string]$porQueLaBase, [bool]$laQueHabiaSeLee = $true) {
+    $habia = @($DeLaMigracion | Where-Object { Test-Path -LiteralPath (Join-Path $Datos $_) })
     $corrioUtc = [DateTime]::UtcNow
     $r = Correr (Join-Path $Paquetes 'v2\actualizar.ps1')
     $terminoUtc = [DateTime]::UtcNow
@@ -171,11 +182,19 @@ function Volver-A-Correrlo-Regresa([string]$corte, [string]$porQueLaBase, [bool]
     Que ((Version-De $ExeServicio) -eq '1.0.1' -and (Get-Service -Name PapeleriaPos).StartType -eq 'Automatic') 'el programa del servicio es otra vez el 1.0.1, automatico'
     Que ((Marca revisar) -and -not (Marca revisar 'de la version nueva')) 'con la base de antes de actualizar'
     Que (-not (Test-Path -LiteralPath $NotaDeActualizacion)) 'sin la nota'
-    if (@($DeLaMigracion | Where-Object { Test-Path -LiteralPath (Join-Path $Datos $_) }).Count -gt 0) { Contar-Lo-Que-Quedo $corte $corrioUtc $terminoUtc }
-    foreach ($uno in $DeLaMigracion) {
-        Que (-not (Test-Path -LiteralPath (Join-Path $Datos $uno))) "sin $uno junto a la base"
-    }
+    $copia = Join-Path $corte 'base'
     $aparte = Join-Path $corte 'base-que-habia'
+    $comoAntes = @($DeLaMigracion | Where-Object { (Lo-Que-Tiene (Join-Path $Datos $_)) -ne (Lo-Que-Tiene (Join-Path $copia $_)) }).Count -eq 0
+    $apartado = @($habia | Where-Object { -not (Test-Path -LiteralPath (Join-Path $aparte $_)) }).Count -eq 0
+    if (-not $comoAntes -or -not $apartado) { Contar-Lo-Que-Quedo $corte $corrioUtc $terminoUtc }
+    foreach ($uno in $DeLaMigracion) {
+        if (Test-Path -LiteralPath (Join-Path $copia $uno)) {
+            Que ((Lo-Que-Tiene (Join-Path $Datos $uno)) -eq (Lo-Que-Tiene (Join-Path $copia $uno))) "$uno junto a la base, el de antes de actualizar (venia en su copia)"
+        } else {
+            Que (-not (Test-Path -LiteralPath (Join-Path $Datos $uno))) "sin $uno junto a la base"
+        }
+    }
+    foreach ($uno in $habia) { Que (Test-Path -LiteralPath (Join-Path $aparte $uno)) "$uno se aparto con la base que habia" }
     Que (Test-Path -LiteralPath (Join-Path $aparte 'pos.db')) 'la base que habia se aparto, no se sobrescribio'
     if ($laQueHabiaSeLee) { Que (Marca-En-Esa-Base (Join-Path $aparte 'pos.db') revisar 'de la version nueva') 'y es la de la version nueva' }
     # Lo que haría quien lo revisa: para que el paso que sigue empiece igual.

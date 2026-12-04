@@ -1351,6 +1351,9 @@ jobs:
           Que ($r.Codigo -eq 0) 'instalar-caja.ps1 termino bien'
           Que ($null -ne (Esperar-Version '1.0.1')) 'api/estado contesta con la 1.0.1'
           Que (Marca poner) 'la marca de antes de actualizar, en la base'
+          # Si la primera migracion de la instalacion no termino a la primera, el servicio la regreso y la hizo otra vez: queda migracion-cortada,
+          # que va y viene con la base en cada paso (Volver-A-Correrlo-Regresa lo revisa contra la copia de cada actualizacion).
+          if (Test-Path -LiteralPath (Join-Path $Datos 'migracion-cortada')) { Write-Host '    La instalacion dejo migracion-cortada (su primera migracion se volvio a hacer): va y viene con la base.' }
 
       # Dos fallas de la migración misma: regresa su respaldo cada vez y a la tercera se rinde (la marca dice restaurada, con 2 fallas).
       - name: Se rindio - volver a correr el instalador regresa la 1.0.1 con su base
