@@ -77,6 +77,15 @@ public static class ContratoDelCuadre
     public static readonly System.Text.RegularExpressions.Regex FormaDelPrograma = new(@"^[A-Za-z0-9][A-Za-z0-9.+_-]{0,63}\z",
         System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
+    /// <summary>
+    /// La versión del programa de un ensamblado, como va en el resumen: la que dice su compilación, sin lo que sigue al «+»; si no
+    /// tiene la forma de <see cref="FormaDelPrograma"/>, «0». La tienda dice la suya y el central la compara con la suya: el día como
+    /// negocio se compara solo si son la misma, porque la cuenta del corte puede cambiar de una versión a otra.
+    /// </summary>
+    public static string ProgramaDe(System.Reflection.Assembly ensamblado) =>
+        System.Reflection.CustomAttributeExtensions.GetCustomAttribute<System.Reflection.AssemblyInformationalVersionAttribute>(ensamblado)
+            ?.InformationalVersion.Split('+')[0] is { } version && FormaDelPrograma.IsMatch(version) ? version : "0";
+
     /// <summary>Cómo es el nombre de una partida del día («cobros.efectivo»): letras, números, puntos, guiones y dos puntos.</summary>
     public static readonly System.Text.RegularExpressions.Regex FormaDeLaPartida = new(@"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}\z",
         System.Text.RegularExpressions.RegexOptions.CultureInvariant);
@@ -532,10 +541,16 @@ public enum ResultadoDelCuadre
 /// <param name="SinComparar">Las tablas que no se compararon (sus columnas no son las del central).</param>
 /// <param name="Dias">De cada día que no coincide, qué partidas.</param>
 /// <param name="Detalle">De las tablas que traían tramos, las llaves de los tramos que no coinciden.</param>
+/// <param name="DiasComparados">
+/// Cuántos días como negocio se compararon (paso 6d). Nulo si el día no se comparó: la tienda no los mandó, las versiones del
+/// programa no son la misma, o el central es de antes y no los compara. Sin esto, un <paramref name="Dias"/> vacío no dice si los
+/// días coinciden o si nadie los miró.
+/// </param>
 public sealed record RespuestaDelCuadre(
     ResultadoDelCuadre Resultado, Guid Epoca, long Hasta, DateTime AhoraUtc,
     IReadOnlyList<string> Distintas, IReadOnlyList<string> SinComparar, IReadOnlyList<DiaDistinto> Dias,
-    IReadOnlyList<DetalleDeUnaTabla> Detalle);
+    IReadOnlyList<DetalleDeUnaTabla> Detalle,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? DiasComparados = null);
 
 /// <summary>Un día que no coincide: los nombres de sus partidas distintas, sin sus números.</summary>
 public sealed record DiaDistinto(DateOnly Fecha, IReadOnlyList<string> Partidas);
