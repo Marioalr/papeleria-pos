@@ -214,23 +214,102 @@ function Api([string]$ruta, $cuerpo = $null, [string]$llave = '') {
 
 function Proceso-Del-Servicio { [int](Get-CimInstance -ClassName Win32_Service -Filter "Name='PapeleriaPos'").ProcessId }
 
-# Lo que un apagón le hace al servicio a media actualización: deshabilitado y sin correr. Primero se deshabilita, para que Windows no lo
-# vuelva a arrancar solo, y su proceso termina de golpe, como en el apagón, aunque todavía esté arrancando (un servicio que arranca no
-# se deja detener). Dice si quedó así antes de un minuto.
+# Lo que un apagón le hace al servicio a media actualización: deshabilitado y sin correr. Primero se deshabilita, y su proceso termina de
+# golpe, como en el apagón, aunque todavía esté arrancando (un servicio que arranca no se deja detener). Dice si quedó así antes de un minuto.
+# Mientras termina su proceso, el servicio no tiene acciones de recuperación. Con las del instalador, Windows deja pendiente volver a
+# arrancarlo (a los 5 s, a los 5 s o al minuto), y deshabilitarlo no lo quita: si la prueba lo habilita antes, Windows lo arranca a media
+# prueba. Se espera a que Windows anote qué hizo con esa caída, y al final, aunque algo falle, se le ponen otra vez las del instalador.
 function Como-Tras-Un-Apagon {
     Set-Service -Name PapeleriaPos -StartupType Disabled
-    $limite = (Get-Date).AddSeconds(60)
-    do {
-        $proceso = Proceso-Del-Servicio
-        if ($proceso -gt 0) {
-            Stop-Process -Id $proceso -Force -ErrorAction SilentlyContinue
-            Wait-Process -Id $proceso -Timeout 15 -ErrorAction SilentlyContinue
+    $codigoDeAntes = $global:LASTEXITCODE
+    $recuperacion = $null
+    $quedo = $false
+    $regresada = $true
+    try {
+        $mato = $null
+        $detenido = $false
+        $sinQuitar = $false
+        $limite = (Get-Date).AddSeconds(60)
+        do {
+            $proceso = Proceso-Del-Servicio
+            if ($proceso -gt 0) {
+                if ($null -eq $recuperacion) {
+                    $recuperacion = Recuperacion-De-Windows
+                    # Sin acciones: actions= "" tal cual (--%), porque Windows PowerShell 5.1 no le pasa a un programa un argumento vacío.
+                    sc.exe --% failure PapeleriaPos reset= 86400 actions= "" | Out-Null
+                    if ((Recuperacion-De-Windows) -match 'RESTART') { $sinQuitar = $true; break }
+                }
+                $desde = Get-Date
+                try {
+                    Stop-Process -Id $proceso -Force -ErrorAction Stop
+                    if (-not $mato) { $mato = $desde }
+                } catch { }
+                Wait-Process -Id $proceso -Timeout 15 -ErrorAction SilentlyContinue
+            }
+            if ((Get-Service -Name PapeleriaPos).Status -eq 'Stopped' -and (Proceso-Del-Servicio) -eq 0) { $detenido = $true; break }
+            Start-Sleep -Seconds 1
+        } while ((Get-Date) -lt $limite)
+        if ($sinQuitar) {
+            Write-Host "No se le pudieron quitar las acciones de recuperacion al servicio:`n$(Recuperacion-De-Windows)"
+        } elseif (-not $detenido) {
+            Write-Host "El servicio no quedo detenido: $((Get-Service -Name PapeleriaPos).Status), proceso $(Proceso-Del-Servicio)."
+        } else {
+            $quedo = (-not $mato) -or (Caida-Sin-Arranque-Pendiente $mato)
         }
-        if ((Get-Service -Name PapeleriaPos).Status -eq 'Stopped' -and (Proceso-Del-Servicio) -eq 0) { return $true }
-        Start-Sleep -Seconds 1
+    } finally {
+        if ($null -ne $recuperacion) { $regresada = Recuperacion-Del-Instalador $recuperacion }
+        $global:LASTEXITCODE = $codigoDeAntes
+    }
+    $quedo -and $regresada
+}
+
+# Las acciones de recuperación del servicio como las dice Windows (sc.exe qfailure), para comparar.
+function Recuperacion-De-Windows { (@(& sc.exe qfailure PapeleriaPos) | Where-Object { "$_".Trim() }) -join "`n" }
+
+# Le pone al servicio las acciones de recuperación de instalar-servicio.ps1 (las que se prueban), tomadas de ahí mismo, y dice si quedaron
+# como estaban antes de quitarlas.
+function Recuperacion-Del-Instalador([string]$antes) {
+    $instalador = Get-Content -LiteralPath (Join-Path $env:GITHUB_WORKSPACE 'instalacion\instalar-servicio.ps1') -Raw -Encoding UTF8
+    if (-not ($instalador -match 'sc\.exe failure \$nombre reset= (\d+) actions= (\S+)')) {
+        Write-Host 'No se encontraron las acciones de recuperacion en instalar-servicio.ps1.'
+        return $false
+    }
+    $reinicio = $Matches[1]
+    $acciones = $Matches[2]
+    & sc.exe failure PapeleriaPos reset= $reinicio actions= $acciones | Out-Null
+    $despues = Recuperacion-De-Windows
+    if ($despues -ne $antes) {
+        Write-Host "Las acciones de recuperacion del servicio no quedaron como estaban. Antes:`n$antes`nDespues:`n$despues"
+        return $false
+    }
+    $true
+}
+
+# Lo que Windows anotó (Visor de eventos, Sistema) del servicio desde que se terminó su proceso: 7034, se cayó y no se hace nada; 7000, no
+# llegó a arrancar; 7031, se cayó y queda pendiente volver a arrancarlo. Lo anota al ver que el proceso terminó, con las acciones que tiene
+# en ese momento: se espera a que lo anote antes de regresarle las del instalador. Si en 30 s no anota nada, no contó una caída y no queda
+# nada pendiente. Dice si no quedó nada pendiente.
+function Caida-Sin-Arranque-Pendiente([datetime]$desde) {
+    $nombres = @('PapeleriaPos', (Get-Service -Name PapeleriaPos).DisplayName)
+    $limite = (Get-Date).AddSeconds(30)
+    do {
+        $avisos = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Service Control Manager'; Id = 7000, 7031, 7034; StartTime = $desde } -ErrorAction SilentlyContinue |
+            Where-Object { $nombres -contains [string]$_.Properties[0].Value })
+        $pendiente = @($avisos | Where-Object { $_.Id -eq 7031 })
+        if ($pendiente.Count -gt 0) {
+            Write-Host "Windows quedo de volver a arrancar el servicio: $($pendiente[0].Message)"
+            return $false
+        }
+        if ($avisos.Count -gt 0) {
+            Write-Host "    Windows anoto la caida del servicio sin volver a arrancarlo ($((@($avisos | ForEach-Object { $_.Id }) | Sort-Object -Unique) -join ', '))."
+            return $true
+        }
+        Start-Sleep -Milliseconds 250
     } while ((Get-Date) -lt $limite)
-    Write-Host "El servicio no quedo detenido: $((Get-Service -Name PapeleriaPos).Status), proceso $(Proceso-Del-Servicio)."
-    $false
+    $otros = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Service Control Manager'; StartTime = $desde } -ErrorAction SilentlyContinue |
+        Where-Object { $_.Message -match [regex]::Escape($nombres[1]) } | ForEach-Object { $_.Id })
+    Write-Host "    Windows no anoto una caida del servicio en 30 s (ni 7000, ni 7031, ni 7034): no queda nada pendiente. Lo que anoto: $(if ($otros.Count) { $otros -join ', ' } else { 'nada' })."
+    $true
 }
 
 function Carpetas-De-Antes { @(Get-ChildItem -LiteralPath $Datos -Directory -Filter 'antes-de-restaurar-*' -ErrorAction SilentlyContinue) }
