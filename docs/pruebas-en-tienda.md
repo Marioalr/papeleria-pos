@@ -1656,26 +1656,27 @@ un rato tranquilo y, mientras, se cobra en el eleventa que sigue abierto en esa 
   detener el servicio revisa la carpeta de la caja y, si está ocupada, espera hasta 30 s; el mensaje dice qué carpeta era y, si lo sabe,
   qué programa la tiene. Cerrar
   la caja, y las ventanas del Explorador, de Word o de PowerShell paradas en `C:\Program Files\PapeleriaPos`, y correr `actualizar.ps1` otra vez.
-- **Si se cortó a la mitad** (se fue la luz, se cerró la ventana): con el #323 (todavía no en `main`), correr `actualizar.ps1` otra
-  vez con el mismo paquete, **sin `-Forzar`**: termina o regresa sola ([cómo](instalacion.md#si-algo-sale-mal)). Hasta que entre, el
-  servicio puede quedar deshabilitado: se regresa a mano como en el punto que sigue.
+- **Si se cortó a la mitad** (se fue la luz, se cerró la ventana): correr `actualizar.ps1` otra vez con el mismo paquete, **sin
+  `-Forzar`**: termina o regresa sola ([cómo](instalacion.md#si-algo-sale-mal)). Con un paquete anterior al #323, el servicio
+  podía quedar deshabilitado: se regresa a mano como en el punto que sigue.
 - **Si dice que no pudo regresar solo:** no vender en la caja 2 (sí en eleventa) y avisar. Lo de antes está completo en la
   carpeta del respaldo que dice (`C:\ProgramData\PapeleriaPos\actualizaciones\<fecha>-<versión>`). Para regresarlo a mano,
   en PowerShell como administrador: `Stop-Service PapeleriaPos`; copiar lo de `base\` a `C:\ProgramData\PapeleriaPos`
   (antes, borrar ahí `pos.db-wal` y `pos.db-shm` si `base\` no los trae), `servicio\` a `C:\Program Files\PapeleriaPos\Servicio`
   y `caja\` a `C:\Program Files\PapeleriaPos\Caja`; y al final `Set-Service PapeleriaPos -StartupType Automatic` y
-  `Start-Service PapeleriaPos`. Con el #323, mientras el servicio siga deshabilitado, correr `actualizar.ps1` otra vez no cambia nada
-  y termina con 2 («NO VENDAS EN ESTA CAJA»); con `-Forzar` se actualiza encima.
+  `Start-Service PapeleriaPos`. Mientras el servicio siga deshabilitado, correr `actualizar.ps1` otra vez no cambia nada y termina
+  con 2 («NO VENDAS EN ESTA CAJA»); con `-Forzar` se actualiza encima.
 - **Lo que no cambia:** la base (`C:\ProgramData\PapeleriaPos\pos.db`), la configuración de esa PC con el puente
   (`servicio.json`, en la misma carpeta), la clave de eleventa y el código de Control Print (van solo en variables de entorno
   del servicio) y lo de la caja (su alta, su copia y los tickets en espera, en `C:\ProgramData\PapeleriaPos\Caja`).
-- **Otras veces:** con la misma versión no hace nada, y una anterior solo la pone con `-Forzar`. La primera vez, sin el
+- **Otras veces:** con la misma versión no cambia nada; si el servicio está habilitado y detenido, lo arranca, y si no contesta
+  dice «NO VENDAS EN ESTA CAJA» (#347). Una anterior solo la pone con `-Forzar`. La primera vez, sin el
   servicio en esa PC, se instala con `servicio\instalar-servicio.ps1` y `caja\instalar-caja.ps1` del mismo paquete.
 
 ## Actualizar desde el POS (Configuración › Actualización)
 
-Con el #323 (todavía no en `main`), la caja solo ofrece instaladores de este repositorio armados a mano o por una etiqueta
-`prueba-*`, y en la tienda solo de `main`: ya no aparecen los de los PR.
+Desde el #323, la caja solo ofrece instaladores de este repositorio armados a mano o por una etiqueta `prueba-*`, y en la tienda
+solo de `main`: ya no aparecen los de los PR.
 
 **Solo un fin de semana y con el dueño.** La primera vez que se usó en la tienda (2026-11-30, caja principal, de la 1.0.97 a la 1.0.101)
 el instalador regresó solo a la 1.0.97: «no se pudieron poner los programas nuevos (El proceso no puede obtener acceso al archivo…)». La

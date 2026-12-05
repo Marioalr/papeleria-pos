@@ -19,8 +19,8 @@ PC a otra ([La base de la tienda](#la-base-de-la-tienda)). Los pasos a mano de s
   corrida lanzada así, que antes corre todas las pruebas (tarda cerca de una hora): las de un PR no corren las pruebas en este flujo
   y llevan lo que todavía no se fusiona. Y solo si en esa corrida pasaron `instalador` e `instalador-en-windows` (para mudar la
   base, también `mudanza-en-windows`): el artefacto aparece en cuanto termina `instalador`, antes que los otros dos, y no se da por
-  bueno hasta que pasaron. Se lleva en la memoria USB. Con el #323 (todavía no en `main`), el de un PR se llama
-  `PR-PapeleriaPos-Instalador-1.0.<número>`, para no confundirlo con este.
+  bueno hasta que pasaron. Se lleva en la memoria USB. El de un PR se llama `PR-PapeleriaPos-Instalador-1.0.<número>` (desde
+  el #323), para no confundirlo con este.
 - **Windows puede decir «Windows protegió su PC»** al abrirlo (no viene firmado, como el de la prueba con una persona real):
   «Más información» › «Ejecutar de todas formas». Después pide permiso de administrador.
 - **Si la caja ya está instalada en esa PC, ciérrala** (cobra o deja en espera la venta: los tickets en espera se guardan).
@@ -349,14 +349,28 @@ configuración, y si contestan el servicio, eleventa y Control Print (o, en «Ot
 correctos, corriendo el instalador otra vez). Si la revisión de que todo conteste no pudo correr, también lo dice. Abajo dice
 dónde quedó el detalle.
 
-**Si dice «NO VENDAS EN ESTA CAJA»** (también en la última página): la versión nueva no arrancó y no se pudo regresar sola a
-la de antes; el servicio quedó detenido. No se vende en esa caja hasta que quien instala lo revise; lo de antes está completo en
-su respaldo ([cómo regresarlo a mano](pruebas-en-tienda.md#actualizar-la-caja-2-del-piloto)).
+**Si dice «NO VENDAS EN ESTA CAJA»** (también en la última página, en lugar de «Papelería POS quedó instalada»), no se vende en
+esa caja. Dice por qué:
 
-**Con el #323 (todavía no en `main`):** si terminó una actualización que se había cortado, la última página dice **«Se terminó la
-actualización que se había cortado»**, con la versión que ya contesta, y «Cómo quedó» lo dice en su primer renglón. Si al final el
-servicio sigue deshabilitado, la última página dice «NO VENDAS EN ESTA CAJA» con el porqué (no «Papelería POS quedó instalada») y
-«Abrir la caja» no viene marcada.
+- **La versión nueva no arrancó y no se pudo regresar sola a la de antes;** el servicio quedó detenido. No se vende hasta que
+  quien instala lo revise; lo de antes está completo en su respaldo
+  ([cómo regresarlo a mano](pruebas-en-tienda.md#actualizar-la-caja-2-del-piloto)). Sale con 12.
+- **No está la base en su lugar y el servicio no contesta** (#347): no se actualizó ni se arrancó nada; «Qué pasó» dice dónde
+  están las bases guardadas en esa PC ([abajo](#si-algo-sale-mal)). Sale con 12.
+- **Ya tenía esa versión y el servicio no contesta** (#348): no contestó al actualizar ni al revisar, ya con la configuración
+  puesta (o no se pudo revisar si ya contesta). **No se tocó nada:** ni el programa ni la base, y sí se aplicó lo que se contestó
+  distinto. Se espera unos minutos y se vuelve a correr el instalador; si sigue igual, se avisa a soporte. La última página lo
+  dice en corto; lo que dijo cada paso está en «Cómo quedó». Sale con 10.
+- **El servicio sigue deshabilitado** al final (lo dejó así una actualización que se cortó y no se pudo terminar): con el porqué.
+  Sale con 10.
+
+Con el servicio sin contestar o deshabilitado (los dos últimos), «Abrir la caja» no viene marcada.
+
+**Si terminó una actualización que se había cortado** (#323), la última página dice **«Se terminó la actualización que se había
+cortado»**, con la versión que ya contesta. «Cómo quedó» lo dice en su primer renglón, y también los otros casos: que primero se
+regresó a la versión de antes con su respaldo y después se siguió con esta, que se siguió hacia adelante sin regresar (la base que
+había servía para vender), o que se empezó otra vez porque no se había cambiado ningún programa. Si se apartó la base de la
+versión que no quedó, dice dónde (se guarda 30 días).
 
 «Terminado» ofrece **«Abrir la caja para terminar»** (se abre como el usuario que abrió el instalador, no como
 administrador). **Con eleventa en «Sí» y una base sin tienda,** esa casilla viene sin marcar y dice que antes se arme la base: en la
@@ -407,14 +421,17 @@ terminar, al cancelar y cuando no se pudo sacar (esa PC sigue como antes).
   baja, revisa su huella y abre el instalador de siempre con las respuestas de esa PC ya puestas. Windows pide el permiso de
   administrador y la caja se cierra para que se instale. Las versiones más viejas que la instalada salen como «Más vieja» y no se
   ofrecen. Si `main` tiene cambios sin instalador, «Armar una con lo último de main» lo pide (tarda unos 15 minutos; el token
-  necesita «Actions: lectura y escritura»). Con el #323 (todavía no en `main`), solo toma lo que armó una corrida de este
-  repositorio lanzada a mano o por una etiqueta `prueba-*`; en la tienda, solo de `main`, como hasta ahora. La caja de prueba ya
-  no lista los de los PR: para probar una rama, «Armar».
+  necesita «Actions: lectura y escritura»). Desde el #323 solo toma lo que armó una corrida de este repositorio lanzada a mano
+  o por una etiqueta `prueba-*`; en la tienda, solo de `main`, como hasta entonces. La caja de prueba ya no lista los de los PR:
+  para probar una rama, «Armar».
 - **Una versión nueva** se pone corriendo su instalador: usa `actualizar.ps1`, así que antes respalda la base, el servicio y la
   caja en `C:\ProgramData\PapeleriaPos\actualizaciones\<fecha>-<versión de antes>`, y si la nueva no arranca, regresa sola a
   la de antes ([cómo funciona](pruebas-en-tienda.md#actualizar-la-caja-2-del-piloto)). Una versión anterior no la pone.
-- **La misma versión** no se reinstala: solo cambia lo que se conteste distinto. Con el #323, salvo para terminar una
-  actualización que se cortó ([abajo](#si-algo-sale-mal)).
+- **La misma versión** no se reinstala: solo cambia lo que se conteste distinto, salvo para terminar una actualización que se
+  cortó ([abajo](#si-algo-sale-mal)). Con el servicio habilitado, `actualizar.ps1` espera hasta 2 minutos a que conteste con
+  esa versión, y si está detenido lo arranca (#347). Si no contesta, el instalador sigue con la configuración, lo vuelve a
+  revisar y, si sigue sin contestar, dice «NO VENDAS EN ESTA CAJA» ([arriba](#cómo-quedó-y-terminado)). Con el servicio
+  deshabilitado no lo toca.
 - **Lo que se queda siempre:** la base (`pos.db`), `servicio.json` (lo que el instalador no pregunta, tal cual), las variables
   del servicio (la clave y el código, si no se dan otros), y lo de la caja: su alta, su copia y los tickets en espera.
 - **Solo se escribe lo que cambió.** Si nada cambió, `servicio.json` y `caja.json` no se tocan (ni un byte).
@@ -467,8 +484,8 @@ En Windows, Configuración › Aplicaciones (o Panel de control › Programas) �
 
 ## Los respaldos de la base
 
-**Todavía no está en `main`.** La migración con su respaldo va en el #326 (A12-02 y A12-05), que se fusiona después del #323; la
-segunda carpeta y el tope, en el #329 (A12-04 y A12-09 a).
+La migración con su respaldo llegó con el #326 (A12-02 y A12-05), y la segunda carpeta y el tope, con el #329 (A12-04 y
+A12-09 a); los dos, de la auditoría 2.
 
 - **Dónde:** en `C:\ProgramData\PapeleriaPos\respaldos`, en el mismo disco que la base: si el disco se daña, se pierden los dos.
 - **La segunda carpeta** (#329; `"Respaldos": { "SegundaCarpeta": "…" }` en `servicio.json`, como administrador; la plantilla trae el
@@ -503,19 +520,42 @@ segunda carpeta y el tope, en el #329 (A12-04 y A12-09 a).
   ese tope hay desde el …»). Solo lo dice cuando el tope ya cortó la historia.
 - **«Antes de actualizar»** (#326): la primera vez que arranca una versión con cambios para la base, el servicio la respalda antes de
   migrarla (`pos-AAAA-MM-DD-antes-de-migrar-HHmmss.db`; nunca pisa uno que ya esté: si el nombre existe, lleva `-2`, `-3`…).
-  Configuración › Respaldos y `restaurar.ps1` lo nombran «antes de actualizar». Si ese respaldo no se puede hacer, o la base no
-  pasa la revisión, no se migra: el servicio no arranca y su registro dice por qué.
+  Configuración › Respaldos y `restaurar.ps1` lo nombran «antes de actualizar». Va en la carpeta de respaldos (`Respaldos:Carpeta`
+  si está puesta); si ahí no se puede, en `respaldos` junto a la base. Si ese respaldo no se puede hacer, o la base no pasa la
+  revisión, no se migra: el servicio no arranca, su registro dice por qué y Windows lo vuelve a intentar.
 - **Si la migración se corta** (un apagón) o falla (#326), al siguiente arranque el servicio pone ese respaldo y migra otra vez. La
   base a medias se aparta en `migracion-cortada`, junto a la base (una sola copia, que se reemplaza). Los cortes y los errores
   pasajeros (la base ocupada, un archivo que tenía el antivirus) no cuentan como fallas, pero sí gastan intentos del techo de 20.
-  **Con el disco lleno no se gasta ningún intento:** el servicio no arranca, su registro dice que se libere espacio en el disco, y
-  Windows lo vuelve a intentar cada minuto, sin límite, como antes; con espacio, arranca solo.
+  **Con el disco lleno no se gasta ningún intento:** el servicio no arranca, su registro dice que se libere espacio en el disco
+  (y cuál), y Windows lo vuelve a intentar, sin límite, como antes; con espacio, arranca solo. Un error de lectura o escritura de
+  la base con menos de 64 MB libres en su disco cuenta como disco lleno.
+- **«Lo vuelve a intentar» lo hace Windows, no el servicio:** son las acciones de recuperación que deja `instalar-servicio.ps1`
+  (a los 5 s, a los 5 s y después cada minuto). Si el servicio quedó deshabilitado, o alguien quitó esa recuperación, no se
+  reintenta nada.
 - **Si el registro del servicio dice que la versión no pudo migrar la base** (#326; se rinde con 2 fallas de la migración misma, o
-  con 20 intentos, contando los cortes y los errores pasajeros pero no el disco lleno): el servicio no arranca y ya no lo intenta con esa versión. La base quedó como
-  antes de migrar, la que usa la versión de antes. Para seguir vendiendo: **volver a correr el instalador de esa misma versión (o
-  `actualizar.ps1`, como administrador)**, que regresa solo a la versión de antes con su base (con el #323). No hace falta
-  `restaurar.ps1`. Si el instalador dice que esa versión ya está instalada (se borró la nota de la actualización), avisar a quien le
-  da soporte a la caja: la base ya es la de la versión de antes, y solo falta volver a poner esa versión.
+  con 20 intentos, contando los cortes y los errores pasajeros pero no el disco lleno): el servicio no arranca y ya no lo intenta
+  con esa versión. **El techo de 20 es para siempre con esa versión:** no se reinicia solo con el tiempo, y con la recuperación de
+  Windows se gasta en unos 18 minutos. La base quedó como antes de migrar, la que usa la versión de antes. Para seguir vendiendo:
+  **si se actualizó con el instalador (o con `actualizar.ps1`), volver a correrlo, como administrador**, que regresa solo a la
+  versión de antes con su base. No hace falta `restaurar.ps1`. Si el instalador dice que esa versión ya está instalada (la versión
+  se puso sin el instalador, o se borró la nota de la actualización), avisar a quien le da soporte a la caja: la base ya es la de la
+  versión de antes, y solo falta volver a poner esa versión. Otra versión sí lo vuelve a intentar.
+- **Nadie recibe aviso** de que el servicio no arranca: lo dicen su registro y el Visor de eventos de Windows (cuántos intentos y
+  qué hacer), pero las otras cajas solo se quedan «Sin la principal» y venden sin ella.
+- **Si dice que no puede regresar la base** (#326; la base no se lee, o ya no está el respaldo de antes de migrar), tampoco
+  arranca. Si se actualizó con el instalador (o con `actualizar.ps1`), volver a correrlo: regresa al programa de antes con la
+  base de esa actualización, y la que estaba la aparta en `base-que-habia`. Si dice que ya está instalada, poner la versión de
+  antes no basta, porque la base que está es la de a medio migrar: hace falta un respaldo con `restaurar.ps1`, el de antes de
+  migrar si sigue ahí, o el más reciente de antes de esta actualización. Si se actualizó con el instalador, la base de justo
+  antes, sin pérdida, también está en su copia (`C:\ProgramData\PapeleriaPos\actualizaciones\<fecha>-<versión de antes>\base`);
+  ponerla la hace quien le da soporte.
+- **El tope de respaldos de antes de migrar** (#326): 3 al día mientras ninguna migración termina (los de las que terminan bien no
+  cuentan). Solo se llega si la migración no termina una y otra vez; entonces el servicio no arranca hasta el día siguiente (con
+  la fecha de la PC), o hasta quitar `pos.db.respaldos-sin-migrar` junto a la base. La base queda como antes de migrar. Si se
+  actualizó con el instalador, volver a correrlo regresa la versión de antes con su base. Si el servicio no pudo dejar el aviso de
+  que la migración no empezó (`pos.db.migracion-sin-empezar`), su registro dice que volver a correr el instalador se detendría
+  sin tocar nada, y que se avise a soporte. Con el reloj de la PC atorado en una fecha, «el día siguiente» no llega: hace falta el
+  instalador o soporte.
 - **Si dice que la base la migró una versión más nueva** (#326; un programa viejo puesto a mano sobre una base nueva): el servicio no
   arranca con ella. Lo normal es volver a instalar la versión nueva. Si de verdad hay que usar la vieja, se pone con `restaurar.ps1`
   el respaldo que el registro nombra (el más reciente que esa versión conoce); lo de después de él se pierde.
@@ -529,17 +569,32 @@ segunda carpeta y el tope, en el #329 (A12-04 y A12-09 a).
   `C:\ProgramData\PapeleriaPos\instalador\resultado.txt`. Al desinstalar, en esa misma carpeta (`desinstalar-<fecha>.log`); con
   «Borrar también los datos», que se lleva esa carpeta, en la temporal de la cuenta (`%TEMP%\papeleria-pos-desinstalar-<fecha>.log`).
 - **Si una respuesta no se puede usar,** «Instalar» lo dice y regresa a su página: en la PC no cambió nada.
-- **Si se cortó a media actualización** (se fue la luz, se cerró la ventana): **va en el #323, todavía no en `main`.** Correr otra
-  vez el mismo instalador (o `actualizar.ps1` con el mismo paquete, sin `-Forzar`) lo resuelve con la nota
-  `C:\ProgramData\PapeleriaPos\actualizando.txt`, que se queda hasta que la versión nueva contesta:
+- **Si se cortó a media actualización** (se fue la luz, se cerró la ventana; desde el #323): correr otra vez el mismo
+  instalador (o `actualizar.ps1` con el mismo paquete, sin `-Forzar`) lo resuelve con la nota
+  `C:\ProgramData\PapeleriaPos\actualizando.txt`, que se queda hasta que la versión nueva contesta (#345: tampoco se pierde si el
+  corte cae justo cuando se cambia la nota):
   - si no se alcanzó a cambiar ningún programa, el servicio vuelve a quedar como estaba y se actualiza como siempre;
   - si los programas nuevos ya estaban puestos, se termina: se habilita, se arranca y se espera a que conteste; si no contesta,
     regresa a la versión de antes con el respaldo de esa vez, el programa y la base juntos;
   - si quedó a medias de otra forma, primero pone lo de antes con ese respaldo y después actualiza;
+  - si regresar arriesgaría ventas y el paquete es de una versión más nueva que la de esa vez, **sigue hacia adelante**: respalda
+    lo que hay y actualiza, sin regresar. Si una revisión de antes de tocar nada lo detiene (la base dañada, ajustes propios, el
+    espacio, la caja abierta), dice «NO VENDAS EN ESTA CAJA» y la nota se queda (#342): correrlo otra vez con ese paquete vuelve a
+    seguir hacia adelante, y con el de esa vez se detiene. Un Ctrl+C mientras sigue hacia adelante también dice «NO VENDAS EN
+    ESTA CAJA» (#347);
   - si una vuelta atrás anterior no pudo y el servicio quedó deshabilitado a propósito, no cambia nada y dice «NO VENDAS EN ESTA
     CAJA» hasta que se regrese a mano ([cómo](pruebas-en-tienda.md#actualizar-la-caja-2-del-piloto)).
-
-  Hasta que entre, un corte puede dejar el servicio deshabilitado, y correrlo otra vez no lo arregla: se regresa a mano.
+- **Si no está la base** (`C:\ProgramData\PapeleriaPos\pos.db`) y el servicio no contesta (#347): dice «NO VENDAS EN ESTA CAJA»
+  y no actualiza ni arranca nada, porque la versión nueva empezaría con una base vacía. Si en esa PC hay bases guardadas (los
+  respaldos del servicio, los de las actualizaciones, lo que apartó una restauración), dice dónde, la más nueva primero: no se
+  sigue sin soporte, **ni con `-Forzar`**. Solo sin ninguna guardada (en esa caja nunca se vendió) `-Forzar` sigue sin
+  respaldarla. Si el servicio contesta sin esa base, usa otra (`ConnectionStrings:Pos`), y esa se actualiza a mano.
+- **Si al Visor de eventos de Windows le faltan avisos del servicio** (lleno, o sin permiso): desde el #344, lo que no se pudo
+  escribir ahí solo falta ahí. Está en el registro del servicio
+  (`C:\ProgramData\PapeleriaPos\registros\servicio-AAAA-MM-DD.log`), que anota una vez por arranque que el Visor no se pudo
+  escribir. Antes, eso podía hacer fallar lo que se estaba registrando: en una instalación nueva, la primera migración, que dejaba
+  una `migracion-cortada` sin que nada se perdiera. El central (desde el #346) tampoco falla por eso, pero no tiene ese registro
+  en archivos: ahí no queda la nota.
 - **Si no se pudo instalar o actualizar,** lo de antes se queda como estaba (si estaba actualizando, regresó solo a la versión
   de antes con su respaldo). Si dice **«NO VENDAS EN ESTA CAJA»** (no pudo regresar solo): no vender en esa caja y avisar; lo
   de antes está completo en el respaldo ([cómo regresarlo a mano](pruebas-en-tienda.md#actualizar-la-caja-2-del-piloto)).
@@ -625,18 +680,19 @@ una consola** (quedaría en el historial de PowerShell): va en su casilla del as
 |---|---|
 | 0 | Quedó, y todo lo que se revisó contesta |
 | 7 | No se cambió nada: una respuesta no se puede usar, o la caja está abierta (resultado.txt dice cuál en `motivo`) |
-| 10 | Quedó, pero algo no contestó o no se pudo poner: eleventa, Control Print, la caja principal, WebView2, la cola de impresión, la clave o el código, o la revisión no corrió; o el programa quedó instalado y la mudanza no (`mudanza` dice `fallo` o `a-medias`, o no se supo cómo quedó) (resultado.txt dice qué) |
+| 10 | Quedó, pero algo no contestó o no se pudo poner: eleventa, Control Print, la caja principal, WebView2, la cola de impresión, la clave o el código, o la revisión no corrió; o el programa quedó instalado y la mudanza no (`mudanza` dice `fallo` o `a-medias`, o no se supo cómo quedó) (resultado.txt dice qué). También dos NO VENDAS EN ESTA CAJA, con su `aviso`: el servicio sigue deshabilitado, o ya tenía esa versión y el servicio no contesta ni al actualizar ni al revisar (`servicio-al-actualizar=no-contesta`; no se tocó nada) |
 | 11 | No se instaló ni se actualizó: lo de antes se queda (resultado.txt dice por qué en `motivo`). Si la mudanza ya se había terminado o cancelado cuando falló lo demás, `mudanza` lo dice (`convertida` o `cancelada`) y `motivo` empieza con eso. Y si «terminar» se cortó después de dejar la caja apuntando a la caja principal, `mudanza` dice `fallo`, con lo que falta en `mudanza-mensaje`, y `motivo` empieza con eso: se repite, ya no se cancela ni se regresa |
-| 12 | NO VENDAS EN ESTA CAJA: no se actualizó y no pudo regresar solo a la versión de antes (el servicio quedó detenido); lo de antes está completo en su respaldo |
+| 12 | NO VENDAS EN ESTA CAJA: no se actualizó y no pudo regresar solo a la versión de antes (el servicio quedó detenido); lo de antes está completo en su respaldo. Es cualquier 2 de `actualizar.ps1`, salvo el de «ya tenía esa versión y el servicio no contesta» (ese es 10): también sin la base en su lugar, y «Qué pasó» dice lo que dijo `actualizar.ps1` |
 
 Los de Inno Setup siguen igual (por ejemplo, 1: no empezó, como cuando ya se está corriendo otro instalador; 2: se canceló
 antes de empezar). `C:\ProgramData\PapeleriaPos\instalador\resultado.txt` («clave=valor») lo dice por partes: `resultado`
 (`bien`, `con-avisos`, `fallo` o `no-regreso`, con su `aviso`), `codigo`, `rol`, `version`, `version-antes`, `programa`
 (`instalado`, `actualizado`, `igual`, `fallo` o `sin-cambios`), `configuracion` y `cambios`, `cola`, `webview2`, `servicio`,
 `eleventa`, `controlprint`, `principal` (`contesta`, `no-contesta` o `no-aplica`), `revision` (`bien` o `fallo`, con su
-`revision-motivo`), con el #323 `actualizacion-cortada` (`terminada`; y si el servicio quedó deshabilitado, `aviso` lo dice y sale
-con 10), `clave-eleventa` y `codigo-controlprint` (`puesta`/`puesto`, `se-quedo`, `no-hay`, `quitado`…; nunca su
-valor), `motivo` y `registro`. En una mudanza, además (solo si se pidió una o el script dijo una; sin mudanza, el archivo queda como
+`revision-motivo`), `actualizacion-cortada` (solo si se retomó una que se había cortado: `terminada`, `regresada`, `adelante` o
+`retomada`), `base-apartada` (dónde quedó la base de la versión que no quedó), `servicio-al-actualizar` (`no-contesta` solo
+cuando ya tenía esa versión y el servicio no contestó al actualizar; si no, no está), `clave-eleventa` y `codigo-controlprint`
+(`puesta`/`puesto`, `se-quedo`, `no-hay`, `quitado`…; nunca su valor), `motivo` y `registro`. En una mudanza, además (solo si se pidió una o el script dijo una; sin mudanza, el archivo queda como
 siempre): `mudanza` (`sacada`, `traida`, `ya-estaba`, `a-medias`, `convertida`, `cancelada` o `fallo`), `mudanza-mensaje` (el
 porqué, o lo que falta), `mudanza-paquete` (al sacar, la carpeta donde quedó; al traer, `borrado` cuando ya se quitó de ahí la
 base) y `mudanza-alta` (al terminar: `se-conserva`, `otra-vez` o `no-habia`); y en la PC a la que se le sacó la base, `servicio`
