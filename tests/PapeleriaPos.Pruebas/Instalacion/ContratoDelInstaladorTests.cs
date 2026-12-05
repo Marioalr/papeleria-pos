@@ -397,6 +397,68 @@ public sealed class ContratoDelInstaladorTests
     }
 
     /// <summary>
+    /// «Ya está instalada, pero el servicio no contesta» (actualizar.ps1, Revisar-Que-Contesta; revisión del #347, H1): termina con 2 sin
+    /// tocar el programa ni la base. instalar-pc.ps1 lo reconoce por lo último que dice y sigue (la configuración y el paso revisar) en lugar
+    /// de detenerse como con los demás 2; el asistente, si sigue sin contestar, dice NO VENDAS con lo suyo. Lo que busca instalar-pc.ps1 es
+    /// lo que escribe actualizar.ps1, y no lo que dice sin la base en su lugar (Sin-La-Base), que sí lo detiene.
+    /// </summary>
+    [Fact]
+    public void Instalar_pc_sigue_con_ya_instalada_sin_contestar_y_el_asistente_dice_no_vendas()
+    {
+        var instalar = FuncionDelScript(ScriptSinComentarios, "Instalar");
+        var patron = Regex.Match(instalar, @"\$ultima -match '([^']+)'");
+        Assert.True(patron.Success, "instalar-pc.ps1 no busca el «ya esta instalada…» de actualizar.ps1");
+        // Como -match de PowerShell: sin distinguir mayúsculas.
+        var reconoce = new Regex(patron.Groups[1].Value, RegexOptions.IgnoreCase);
+
+        var actualizar = SinComentarios(Leer("instalacion", "actualizar.ps1"));
+        var formato = Regex.Match(FuncionDelScript(actualizar, "Revisar-Que-Contesta"), @"Terminar \(""(NO VENDAS EN ESTA CAJA: [^""]+)"" -f [^)]+\) 2");
+        Assert.True(formato.Success, "Revisar-Que-Contesta ya no termina con 2 y su NO VENDAS");
+        foreach (var porque in new[] { "en 120 s no contesto", "Windows no lo pudo arrancar: The service did not respond to the start or control request in a timely fashion" })
+        {
+            var dice = string.Format(formato.Groups[1].Value, "1.0.9", "http://localhost:5080/api/estado", porque, "Vuelve a correr el instalador; si sigue igual, avisa a soporte.");
+            var visto = reconoce.Match(dice);
+            Assert.True(visto.Success, $"instalar-pc.ps1 no reconoce: {dice}");
+            Assert.StartsWith("ya esta instalada la 1.0.9, pero el servicio no contesta", visto.Groups[1].Value);
+        }
+        // Sin la base en su lugar no se sigue: el paso revisar arrancaría el servicio, que empezaría con una vacía.
+        var sinLaBase = Regex.Matches(FuncionDelScript(actualizar, "Sin-La-Base"), @"""(NO VENDAS EN ESTA CAJA: [^""]+)""");
+        Assert.Equal(2, sinLaBase.Count);
+        foreach (Match dice in sinLaBase)
+            Assert.DoesNotMatch(reconoce, Regex.Replace(dice.Groups[1].Value, @"\{\d\}|\$\{\w+\}", "x"));
+        Assert.Contains("$corrida.Codigo -eq 2 -and (Test-Path -LiteralPath (Join-Path $datos 'pos.db') -PathType Leaf)", instalar);
+
+        // Lo reconocido no se detiene: lo dice y sigue; los demás 2, como antes (no-regreso y Fallo con 2).
+        var rama = Regex.Match(instalar, @"if \(\$yaInstaladaSinContestar\) \{(?<sigue>.*?)\} elseif \(\$corrida\.Codigo -eq 2\) \{(?<para>.*?)\}", RegexOptions.Singleline);
+        Assert.True(rama.Success, "instalar-pc.ps1 no separa el «ya esta instalada…» de los demás 2");
+        Assert.Contains("Resultado 'servicio-al-actualizar' 'no-contesta'", rama.Groups["sigue"].Value);
+        Assert.Contains("Resultado 'servicio-al-actualizar-mensaje' $yaInstaladaSinContestar", rama.Groups["sigue"].Value);
+        Assert.DoesNotContain("Fallo", rama.Groups["sigue"].Value);
+        Assert.Contains("Resultado 'programa' 'no-regreso'", rama.Groups["para"].Value);
+        Assert.Matches(@"Fallo ""[^""]+"" 2", rama.Groups["para"].Value);
+
+        // El asistente: NO VENDAS en la última página, en «Cómo quedó» y en resultado.txt, salvo si al revisar contestó.
+        var sinContestar = FuncionDelAsistente("YaInstaladaSinContestar");
+        Assert.Contains("Valor(Paso1, 'servicio-al-actualizar') = 'no-contesta'", sinContestar);
+        Assert.Contains("Valor(Paso2, 'servicio') = 'no-contesta'", sinContestar);
+        Assert.Contains("Result := 'NO VENDAS EN ESTA CAJA. ' + PorQueNoVenderSinContestar;", FuncionDelAsistente("NoVenderSinContestar"));
+        var terminar = FuncionDelAsistente("Terminar");
+        Assert.Matches(@"else if YaInstaladaSinContestar then\s+Agregar\(Lineas, 'aviso', NoVenderSinContestar\);", terminar);
+        Assert.Matches(@"else if YaInstaladaSinContestar then\s+Texto := Texto \+ NoVenderSinContestar", terminar);
+        Assert.Contains("Agregar(Lineas, 'servicio-al-actualizar', Valor(Paso1, 'servicio-al-actualizar'));", terminar);
+        var pagina = FuncionDelAsistente("CurPageChanged");
+        var rama2 = pagina.IndexOf("else if YaInstaladaSinContestar then", StringComparison.Ordinal);
+        Assert.True(rama2 > 0 && rama2 < pagina.IndexOf("'Papelería POS quedó instalada'", StringComparison.Ordinal), "La última página no dice NO VENDAS antes de «quedó instalada»");
+        var ultima = pagina[rama2..pagina.IndexOf("'Papelería POS quedó instalada'", StringComparison.Ordinal)];
+        Assert.Contains("WizardForm.FinishedHeadingLabel.Caption := 'NO VENDAS EN ESTA CAJA';", ultima);
+        // En corto, como las de la mudanza (revisión del #348, M1): lo que dijo cada paso no cabe sobre la casilla de abrir la caja; va en
+        // «Cómo quedó», que se desplaza, y la última página dice que ahí está.
+        Assert.DoesNotContain("SinContestarQuePaso", ultima);
+        Assert.Contains("«Cómo quedó»", ultima);
+        Assert.Matches(@"else if YaInstaladaSinContestar then\s+Texto := Texto \+ NoVenderSinContestar \+ #13#10 \+ SinContestarQuePaso", terminar);
+    }
+
+    /// <summary>
     /// «Cancelar» (diseno-v2, 3.4 y la Enmienda 5): mudanza-viva, tal como la pide instalar-pc.ps1 (la tienda de la marca y las IP del
     /// traida.txt de este paquete, unidas con «;»), la entiende el ayudante de verdad, lo que lee de su salida lo dice, y de «viva» solo
     /// distingue lo que dice: «si» (no se cancela) y «no» (se cancela).

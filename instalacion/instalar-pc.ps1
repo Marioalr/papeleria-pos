@@ -11,9 +11,11 @@
 
     -Paso instalar  Pone o actualiza el programa: la primera vez, instalar-servicio.ps1 (sin el 5081 en «La unica caja») e
                     instalar-caja.ps1; si ya estaba (con los scripts o con el instalador), actualizar.ps1, con su respaldo de la base y
-                    su vuelta atras. Despues abre el firewall segun lo que es la PC, deja «Conservar documentos impresos» en la cola que
-                    mide la caja y escribe servicio.json y caja.json con PapeleriaPos.Instalacion.exe (solo lo que cambio). Y lo de la
-                    mudanza de la base, si se pidio (abajo).
+                    su vuelta atras. Si actualizar.ps1 dice que ya esta instalada esa version pero el servicio no contesta (termina
+                    con 2 sin tocar nada), se sigue igual y lo dice «servicio-al-actualizar=no-contesta»: el paso revisar lo espera otra
+                    vez. Despues abre el firewall segun lo que es la PC, deja «Conservar documentos impresos» en la cola que mide la
+                    caja y escribe servicio.json y caja.json con PapeleriaPos.Instalacion.exe (solo lo que cambio). Y lo de la mudanza
+                    de la base, si se pidio (abajo).
     -Paso revisar   Reinicia el servicio si se pide (-Reiniciar: cambio servicio.json o una variable) y dice si contestan el servicio,
                     eleventa y Control Print (poner-clave-eleventa.ps1 y poner-codigo-controlprint.ps1 con -SoloRevisar); en «Otra
                     caja», si contesta la caja principal. Con la marca de la mudanza no arranca nada y dice «servicio=mudada». Al traer
@@ -72,9 +74,10 @@
     Lo que pasa va a -Registro; para el asistente, «clave=valor» en -Resultado. Termina con 0 si quedo, con 1 si no (lo dice
     «motivo»; lo de antes se queda, salvo lo de la mudanza que ya se dijo: un «terminar» que ya dejo la caja apuntando a la caja
     principal dice mudanza=fallo y su motivo empieza con eso) y con 2 si actualizar.ps1 no pudo regresar solo a la version de antes (lo de
-    antes esta completo en su respaldo). Una mudanza que no quedo con el programa ya instalado no es un 1: termina con 0 y lo dicen
-    «mudanza» (fallo: la base se quedo donde estaba; a-medias: ya esta en esta PC y falta terminar) y «mudanza-mensaje». Los mensajes van
-    sin acentos: asi se leen igual en el registro y en cualquier consola.
+    antes esta completo en su respaldo), o si con su 2 lo que quedo no se pudo arreglar solo sin arriesgar la base. Su 2 de «ya esta
+    instalada, pero el servicio no contesta» no es eso: se sigue (arriba). Una mudanza que no quedo con el programa ya instalado no es
+    un 1: termina con 0 y lo dicen «mudanza» (fallo: la base se quedo donde estaba; a-medias: ya esta en esta PC y falta terminar) y
+    «mudanza-mensaje». Los mensajes van sin acentos: asi se leen igual en el registro y en cualquier consola.
 #>
 param(
     [Parameter(Mandatory = $true)][ValidateSet('instalar', 'revisar', 'quitar')][string]$Paso,
@@ -1524,11 +1527,24 @@ function Instalar {
             Resultado 'base-apartada' ($apartadas -join '; ')
             Escribir "La base que habia se aparto en $($apartadas -join '; ') (no se borra)."
         }
-        if ($corrida.Codigo -eq 2) {
+        # «Ya esta instalada, pero el servicio no contesta» (actualizar.ps1, Revisar-Que-Contesta): termina con 2, pero eso no toca el
+        # programa ni la base, y no es que no pudo regresar. Se sigue como con cualquier «ya esta instalada»: la configuracion (las
+        # respuestas nuevas) y el paso revisar, que lo arranca o lo reinicia y lo espera otra vez. Si sigue sin contestar, el asistente dice
+        # NO VENDAS con lo suyo («servicio-al-actualizar»). Con 2, actualizar.ps1 dice el porque al final. Sin la base en su lugar no se
+        # sigue: el paso revisar arrancaria el servicio, que empezaria con una vacia.
+        $yaInstaladaSinContestar = ''
+        if ($corrida.Codigo -eq 2 -and (Test-Path -LiteralPath (Join-Path $datos 'pos.db') -PathType Leaf)) {
+            $ultima = [string](@($corrida.Lineas | Where-Object { $_ -and $_.Trim() } | ForEach-Object { $_.Trim() }) | Select-Object -Last 1)
+            if ($ultima -match '^NO VENDAS EN ESTA CAJA: (ya esta instalada la \S+, pero el servicio no contesta .+)$') { $yaInstaladaSinContestar = $Matches[1] }
+        }
+        if ($yaInstaladaSinContestar) {
+            Resultado 'servicio-al-actualizar' 'no-contesta'
+            Resultado 'servicio-al-actualizar-mensaje' $yaInstaladaSinContestar
+            Escribir 'Ya esta instalada esta version, pero el servicio no contesta: se sigue con la configuracion, y el paso revisar lo espera otra vez.'
+        } elseif ($corrida.Codigo -eq 2) {
             Resultado 'programa' 'no-regreso'
             Fallo "No se actualizo, y lo que quedo no se pudo arreglar solo sin arriesgar la base: $(Lo-Que-Dijo $corrida)" 2
-        }
-        if ($corrida.Codigo -ne 0) {
+        } elseif ($corrida.Codigo -ne 0) {
             Resultado 'programa' 'fallo'
             Fallo "No se actualizo: $(Lo-Que-Dijo $corrida)"
         }
