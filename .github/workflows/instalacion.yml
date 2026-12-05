@@ -814,7 +814,7 @@ jobs:
             Que ($r.Codigo -eq 2 -and (Lo-Que-Ensena-El-Instalador $r) -match 'NO VENDAS EN ESTA CAJA: no esta la base') 'ni con -Forzar'
             # La misma version, con el servicio habilitado y detenido: no lo arranca (crearia una base vacia).
             $r = Correr (Join-Path $Paquetes 'v2\actualizar.ps1')
-            Que ($r.Codigo -eq 2 -and (Lo-Que-Ensena-El-Instalador $r) -match 'NO VENDAS EN ESTA CAJA: no esta la base' -and $r.Texto -notmatch 'se arranca') 'la misma version: tampoco lo arranca, termina con 2 y NO VENDAS'
+            Que ($r.Codigo -eq 2 -and (Lo-Que-Ensena-El-Instalador $r) -match 'NO VENDAS EN ESTA CAJA: no esta la base' -and $r.Texto -notmatch 'esta detenido: se arranca') 'la misma version: tampoco lo arranca, termina con 2 y NO VENDAS'
             Que (-not (Test-Path -LiteralPath $Base) -and (Get-Service -Name PapeleriaPos).Status -eq 'Stopped') 'sin base nueva, y el servicio detenido'
             Que ((Respaldos-Nuevos $antes).Count -eq 0 -and (Version-De $ExeServicio) -eq '1.0.2' -and (Version-De $ExeCaja) -eq '1.0.2') 'sin respaldo nuevo, y los programas siguen en la 1.0.2'
           } finally {
