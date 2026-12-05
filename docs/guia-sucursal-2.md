@@ -27,6 +27,9 @@ que el dueño decidió para ese mismo día, más tarde. Quien retome empieza por
 **Al 2026-12-03:** el paso 5 no se hizo ese día y sigue pendiente: la primera escritura real la decide el dueño («aún no»,
 2026-12-02). Cuando se haga, va con el turno propio, y antes se repite el ensayo del paso 3 con él.
 
+**Desde el 2026-12-04:** el dueño decidió que primero va el central y después el cambio en la sucursal 2 (sus palabras, en el
+[plan](plan.md#decisiones-vigentes), «El orden: el central, la sucursal 2 y la matriz»).
+
 **Cómo quedó la PC:**
 
 - El instalador 1.0.63 (commit `757dc19`) y las herramientas 1.0.4, del mismo commit. La PC tenía un POS de una prueba del día
@@ -50,8 +53,9 @@ que el dueño decidió para ese mismo día, más tarde. Quien retome empieza por
 - Cerrar eleventa con el servicio prendido: su respaldo de salida salió completo, y al abrirlo otra vez la lectura siguió bien.
 - Después de cada ensayo, a la base real no había llegado nada (visto en eleventa y, la segunda vez, en la copia nueva).
 
-**Lo que falta ver,** todo en el paso 5: el corte con el puente prendido, cerrar eleventa mientras se escribe, la reimpresión
-(no se confirmó) y qué pasa si eleventa no contesta.
+**Lo que faltaba ver ese día:** el corte con el puente prendido, cerrar eleventa mientras se escribe, la reimpresión (no se
+confirmó) y qué pasa si eleventa no contesta. Con el turno propio, el corte del POS y una reimpresión se ensayan contra la copia
+(3.6); cerrar eleventa con el puente prendido es el 5.9; y «eleventa que no contesta» se ensayó en la PC de desarrollo.
 
 **Lo que se detectó ese día, por corregir:**
 
@@ -111,9 +115,9 @@ Solo mirar y anotar. Antes de todo, **un respaldo de eleventa con su propia func
 **Si Firebird no sale como servicio o no contesta en el 3050, aquí se detiene todo.** El puente solo se conecta por la red,
 aunque sea dentro de la misma PC; con un Firebird embebido no hay puente, y se avisa antes de instalar nada.
 
-**El número de la caja de eleventa en esta PC.** La base de la sucursal salió de la de la matriz y trae sus cajas (1 «Caja
-Principal», 2 «Secundaria», 3 «Caja 2», 4 «Cajero3»); esta PC es otra, así que hay que leer con cuál abre. Con eleventa abierto
-y su turno del día, en PowerShell, con el `isql.exe` que está junto al `gbak.exe` (solo lee):
+**El número de la caja de eleventa en esta PC.** La base de la sucursal salió de la de la matriz y trae las cajas de la
+matriz; esta PC es otra, así que hay que leer con cuál abre. Con eleventa abierto y su turno del día, en PowerShell, con el
+`isql.exe` que está junto al `gbak.exe` (solo lee):
 
 ```
 $env:ISC_USER = "SYSDBA"
@@ -266,8 +270,8 @@ corte se hace en el POS ([la opción](pruebas-en-tienda.md#el-turno-propio-del-p
    - abrir el turno en el POS y una venta en efectivo: el ticket sale con el folio de eleventa, sin esperar; en la copia, la
      caja libre tiene un turno nuevo, abierto a esa hora, con ese ticket, y el turno de la caja de esta PC no cambia. **Si en
      vez de eso arriba sale el chip «Eleventa · 1 por mandar»,** se abre: si su panel dice «…tiene un turno abierto que no es
-     de esta caja…» o «…se usó hace poco…», esa caja no está libre. `Escribir` en `false`, se elige otra con el paso 3 y se
-     sigue desde el 4.2. Esa venta es de prueba: si se queda en la bandeja, se olvida al regresar (3.9.4);
+     de esta caja…» o «…se usó hace poco…», esa caja no está libre. `Escribir` en `false`, se elige otra con el 3.3 y se
+     sigue desde el 3.4.2. Esa venta es de prueba: si se queda en la bandeja, se olvida al regresar (3.9.4);
    - una con un artículo común, una con mayoreo y una con descuento (Ctrl+D; el renglón, el total y el ticket dicen su
      porcentaje);
    - desde el PR de «Precio y descuento» (2026-11-22): una con un precio más alto (Ctrl+E, «Que quede en» más que lo que se

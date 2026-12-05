@@ -1659,13 +1659,15 @@ un rato tranquilo y, mientras, se cobra en el eleventa que sigue abierto en esa 
 - **Si se cortó a la mitad** (se fue la luz, se cerró la ventana): correr `actualizar.ps1` otra vez con el mismo paquete, **sin
   `-Forzar`**: termina o regresa sola ([cómo](instalacion.md#si-algo-sale-mal)). Con un paquete anterior al #323, el servicio
   podía quedar deshabilitado: se regresa a mano como en el punto que sigue.
-- **Si dice que no pudo regresar solo:** no vender en la caja 2 (sí en eleventa) y avisar. Lo de antes está completo en la
+- **Si dice que no pudo regresar solo:** no vender en la caja 2 (sí en eleventa). Correr `actualizar.ps1` otra vez con el mismo
+  paquete vuelve a intentar la vuelta atrás con el mismo respaldo y después actualiza; solo si ese respaldo ya no está termina
+  con 2 («NO VENDAS EN ESTA CAJA») sin cambiar nada. Si no se pudo, avisar. (Si lo que dice es que regresar perdería ventas,
+  no se pone nada a mano: se avisa a soporte.) Lo de antes está completo en la
   carpeta del respaldo que dice (`C:\ProgramData\PapeleriaPos\actualizaciones\<fecha>-<versión>`). Para regresarlo a mano,
   en PowerShell como administrador: `Stop-Service PapeleriaPos`; copiar lo de `base\` a `C:\ProgramData\PapeleriaPos`
   (antes, borrar ahí `pos.db-wal` y `pos.db-shm` si `base\` no los trae), `servicio\` a `C:\Program Files\PapeleriaPos\Servicio`
   y `caja\` a `C:\Program Files\PapeleriaPos\Caja`; y al final `Set-Service PapeleriaPos -StartupType Automatic` y
-  `Start-Service PapeleriaPos`. Mientras el servicio siga deshabilitado, correr `actualizar.ps1` otra vez no cambia nada y termina
-  con 2 («NO VENDAS EN ESTA CAJA»); con `-Forzar` se actualiza encima.
+  `Start-Service PapeleriaPos`.
 - **Lo que no cambia:** la base (`C:\ProgramData\PapeleriaPos\pos.db`), la configuración de esa PC con el puente
   (`servicio.json`, en la misma carpeta), la clave de eleventa y el código de Control Print (van solo en variables de entorno
   del servicio) y lo de la caja (su alta, su copia y los tickets en espera, en `C:\ProgramData\PapeleriaPos\Caja`).

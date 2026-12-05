@@ -140,7 +140,7 @@ venta en contingencia queda marcada para que se vea en el corte y en la bitácor
 - La copia fuera de la tienda: **no existe todavía** (auditoría 2, A12-04, 2026-12-03). Era el plan: desde el piloto la caja
   principal la subiría a Backblaze B2, cifrada y con una llave que no puede borrar
   ([notas](notas.md#respaldo-fuera-de-la-tienda-y-aviso-de-apertura)), pero el piloto empezó sin ella. Hoy la copia diaria y
-  la del corte quedan junto a la base, en el mismo disco (`respaldos`, en `TareasDeFondo.CarpetaRespaldos`; `Respaldos:Carpeta`
+  la del corte quedan junto a la base, en el mismo disco (`respaldos`, en `RutasServicio.CarpetaRespaldos`, de `TareasDeFondo.cs`; `Respaldos:Carpeta`
   la cambia, pero la instalación no la pone): si se daña el disco o se pierde la PC, se pierden juntas. Desde el #329,
   `Respaldos:SegundaCarpeta` recibe una copia justo después de cada respaldo; el dueño eligió Google Drive (2026-12-03),
   pero nada sale de la tienda todavía.

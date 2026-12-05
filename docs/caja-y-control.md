@@ -89,15 +89,13 @@ El centro del proyecto: que la sucursal funcione bien y con control aunque el du
 - Apertura con fondo de caja.
 - Retiros de efectivo y gastos de caja, siempre con motivo.
 - **Corte ciego, cada quien el suyo** (dueño, 2026-11-20): cada cajero cierra su propio turno; cuenta el efectivo, escribe
-  el total sin ver cuánto debería haber (sin contar por denominación, desde el 2026-10-14) y lo concreta con **su PIN**
+  el total sin ver cuánto debería haber (sin contar por denominación, desde el 2026-10-14; quien tiene «Ver y cerrar el corte
+  del día» sí ve ahí «Debería haber…», porque ya ve lo esperado de cada turno: el dueño, 2026-11-16) y lo concreta con **su PIN**
   (provisional: se revisa en el piloto). El turno de otro lo cierra quien tiene «Hacer el corte del turno de otro». La
   diferencia queda a nombre del cajero del turno (`RegistroCaja.cs`, `CorteCaja.razor`;
   [corte y «Salir»](propuestas/corte-y-salir.md)). Si pasa del umbral, el aviso sale solo por Telegram
-  (`AlertasTelegram.cs`), que está en pausa y no le llega a nadie ([abajo](#alertas-al-dueño-telegram)): hoy se busca a mano en la
-  bitácora. Juntar
-  esos avisos en el corte del día y en el «!» de la caja, sin Telegram, es el A9-50 del
-  [informe de la auditoría 2](auditorias/auditoria-2-informe.md): lo decidió el dueño el 2026-12-03 (D6) y va en la ola 2 de su
-  corrección.
+  (`AlertasTelegram.cs`), que está en pausa y no le llega a nadie ([abajo](#alertas-al-dueño-telegram)). La diferencia de cada
+  turno sí está a la vista, en el historial de cortes y en los turnos del corte del día.
 - Corte X informativo (sin el efectivo) y corte del turno (Z); el dueño, además, el corte del día.
 - Los abonos de los clientes van aparte, por forma de pago; los de efectivo suman a lo esperado. Lo fiado también sale
   aparte, solo para saberlo: no entró dinero. El saldo a favor que se les devolvió a los clientes resta de lo esperado.
@@ -137,9 +135,12 @@ descuento, por ejemplo). El diseño de antes, una tabla de acción × rol × suc
 (el dueño, 2026-10-09; en la sucursal 2 se vio el 2026-11-22). El permiso sigue en el código (`AccionControlada.AbrirCajonSinVenta`,
 `Permisos.cs`), fuera de la pantalla.
 
-**Cómo se autoriza:** con el PIN de quien sí puede, en la misma caja. **A distancia no:** el diseño era por Telegram (la
-solicitud con botones para aprobar o rechazar), pero Telegram está en pausa (dueño, 2026-10-15; en evaluación desde el
-2026-11-26) y la tienda no tiene bot. Lo nuevo avisa por el «!» de la caja.
+**Cómo se autoriza:** con el PIN de quien sí puede, en la misma caja. **A distancia, por Telegram:** está programado (la
+solicitud con botones para aprobar o rechazar) y la ventana sigue ofreciendo «Pedir por Telegram», pero Telegram está en pausa
+([plan](plan.md#decisiones-vigentes), «Alertas y autorización remota»; en evaluación desde el 2026-11-26) y la tienda no tiene
+bot: sin Telegram configurado en la caja principal, o sin un chat vinculado, el servicio no lo acepta. Ajustar ese botón
+está pospuesto en el plan («Con Telegram en pausa, la pantalla sigue ofreciendo «Pedir por Telegram»»). Lo nuevo avisa por el
+«!» de la caja.
 
 Cada autorización guarda quién, cuándo y desde dónde.
 
