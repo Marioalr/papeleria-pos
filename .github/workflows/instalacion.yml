@@ -1194,8 +1194,7 @@ jobs:
         run: |
           . .github\instalacion\ayudas.ps1
           # Todos sus archivos desde que empezó el trabajo, no solo el de hoy: si se cruzó la medianoche (UTC), lo de antes está en el de ayer.
-          $desde = [datetime]::Parse((Get-Content -LiteralPath $InicioDelTrabajo -Raw).Trim(), [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind)
-          $registro = Registro-Del-Servicio (Join-Path $Datos 'registros') $desde
+          $registro = Registro-Del-Servicio (Join-Path $Datos 'registros') (Inicio-Del-Trabajo)
           Que ($registro.Archivos.Count -gt 0) "el servicio escribe su registro ($((@($registro.Archivos | ForEach-Object Name)) -join ', '))"
           $texto = $registro.Texto
           Que ($texto -match 'Empieza el registro del servicio: Papeler') 'cada vez que arranca lo dice'
@@ -1279,8 +1278,11 @@ jobs:
           $viejo = (Get-Date).AddDays(-40).ToString('yyyy-MM-dd')
           # Registros de mentiras junto a los de verdad (el servicio escribe el suyo y su bitácora de red): de hace 40 días, que no van.
           $registros = Join-Path $Datos 'registros'
+          # Los del servicio y su bitácora de red, todos desde que empezó el trabajo (antes de poner los de mentiras): no solo los de hoy, que
+          # si el trabajo cruzó la medianoche (UTC), lo de antes está en los de ayer.
+          $delServicio = @((Registro-Del-Servicio $registros (Inicio-Del-Trabajo)).Archivos | ForEach-Object Name)
+          $deRed = @((Registro-Del-Servicio $registros (Inicio-Del-Trabajo) -Nombre 'red-servicio').Archivos | ForEach-Object Name)
           Set-Content -LiteralPath (Join-Path $registros "servicio-$viejo.log") -Value 'de hace 40 dias' -Encoding UTF8
-          $conRed = Test-Path -LiteralPath (Join-Path $registros "red-servicio-$hoy.log")
           $deLaCaja = Join-Path $env:LOCALAPPDATA 'PapeleriaPos\registros'
           New-Item -ItemType Directory -Force -Path $deLaCaja | Out-Null
           # Con un secreto del servicio que se coló (no debería: el servicio los tacha): el script lo tacha en la copia.
@@ -1324,8 +1326,8 @@ jobs:
             Que (-not [Text.Encoding]::ASCII.GetString($memoria.ToArray()).Contains('pbkdf2-sha256$')) 'la copia de la base del .zip va sin los PIN'
             Que ($nombres -contains 'csv/envios-a-eleventa.csv' -and $nombres -contains 'csv/bitacora.csv') 'con los CSV de la bandeja y de la bitacora'
             Que ($nombres -contains 'configuracion/servicio.json' -and $nombres -contains 'configuracion/caja.json') 'con servicio.json y caja.json'
-            Que ($nombres -contains "registros/servicio/servicio-$hoy.log") 'con el registro del servicio de hoy'
-            Que (-not $conRed -or $nombres -contains "registros/servicio/red-servicio-$hoy.log") 'y su bitacora de red de hoy'
+            Que ($delServicio.Count -gt 0 -and @($delServicio | Where-Object { $nombres -notcontains "registros/servicio/$_" }).Count -eq 0) "con el registro del servicio, todos sus dias desde que empezo el trabajo ($($delServicio -join ', '))"
+            Que (@($deRed | Where-Object { $nombres -notcontains "registros/servicio/$_" }).Count -eq 0) "y su bitacora de red ($($deRed -join ', '))"
             Que (@($nombres | Where-Object { $_ -match "^registros/caja/[^/]+/caja-$hoy\.log$" }).Count -eq 1) 'con el registro de la caja de hoy'
             Que (@($nombres | Where-Object { $_ -match "^registros/caja/[^/]+/red-caja-$hoy\.log$" }).Count -eq 1) 'y su bitacora de red'
             Que (@($nombres | Where-Object { $_ -match $viejo }).Count -eq 0) 'sin lo de hace 40 dias'
@@ -1344,7 +1346,9 @@ jobs:
             Que ($textos['configuracion/caja.json'] -match '"LlaveProtegida": "\(quitado\)"') 'caja.json dice (quitado) en lugar de la llave'
             Que ($textos['LEEME.txt'] -match 'una copia de este momento') 'LEEME.txt dice de donde salio la copia'
             Que ($textos['csv/envios-a-eleventa.csv'] -match '^\uFEFF?Env') 'el CSV de la bandeja con sus encabezados'
-            Que ($textos["registros/servicio/servicio-$hoy.log"] -match 'Lectura de eleventa . no se pudo') 'el registro del servicio trae las lecturas de eleventa'
+            # En cualquiera de sus días: si se cruzó la medianoche, las lecturas pueden estar en el de ayer.
+            $delServicioEnElZip = @($textos.Keys | Where-Object { $_ -match '^registros/servicio/servicio-[^/]+\.log$' } | Sort-Object | ForEach-Object { $textos[$_] }) -join "`n"
+            Que ($delServicioEnElZip -match 'Lectura de eleventa . no se pudo') 'el registro del servicio trae las lecturas de eleventa'
           } finally {
             $zip.Dispose()
           }

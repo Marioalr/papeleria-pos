@@ -152,11 +152,17 @@ function Version-De([string]$exe) {
 # Lo que escribió el servicio en su registro desde $desde: todos sus archivos (servicio-AAAA-MM-DD.log, uno por día, con la fecha de
 # Windows; en el runner, UTC), en orden, no solo el de hoy. Un trabajo que cruza la medianoche deja lo de antes en el del día anterior
 # (pasó en el #346: empezó a las 23:40 y este paso corrió a las 00:00). Con Get-Content: el servicio lo tiene abierto mientras escribe.
-function Registro-Del-Servicio([string]$carpeta, [datetime]$desde) {
-    $archivos = @(Get-ChildItem -LiteralPath $carpeta -File -Filter 'servicio-*.log' -ErrorAction SilentlyContinue |
+# Con -Nombre 'red-servicio', su bitácora de red (red-servicio-AAAA-MM-DD.log), igual.
+function Registro-Del-Servicio([string]$carpeta, [datetime]$desde, [string]$Nombre = 'servicio') {
+    $archivos = @(Get-ChildItem -LiteralPath $carpeta -File -Filter "$Nombre-*.log" -ErrorAction SilentlyContinue |
             Where-Object { $_.LastWriteTime -ge $desde } | Sort-Object Name)
     $texto = @(foreach ($archivo in $archivos) { Get-Content -LiteralPath $archivo.FullName -Raw -Encoding UTF8 }) -join "`n"
     [pscustomobject]@{ Archivos = $archivos; Texto = $texto }
+}
+
+# Cuándo empezó el trabajo ($InicioDelTrabajo), para Registro-Del-Servicio.
+function Inicio-Del-Trabajo {
+    [datetime]::Parse((Get-Content -LiteralPath $InicioDelTrabajo -Raw).Trim(), [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind)
 }
 
 function Ruta-Del-Servicio { [string](Get-CimInstance -ClassName Win32_Service -Filter "Name='PapeleriaPos'").PathName }
