@@ -22,12 +22,15 @@ public sealed class GitHubPruebaTests : IDisposable
 
     private GitHubPrueba Cliente() => new(new HttpClient(_github) { BaseAddress = new Uri("https://api.github.com/") }, Repo);
 
+    /// <summary>Las corridas del flujo, con la consulta que sea: el falso contesta lo mismo, y lo que se revisa es lo que toma la caja.</summary>
+    private const string RutaDeCorridas = "GET /repos/dueno/tienda/actions/workflows/prueba.yml/runs";
+
     private const string Corridas = """
         { "total_count": 4, "workflow_runs": [
-          { "id": 9, "run_number": 9, "head_branch": "main", "head_sha": "cccccccccccccccccccccccccccccccccccccccc", "status": "in_progress", "conclusion": null, "created_at": "2026-10-10T21:00:00Z", "html_url": "https://github.com/dueno/tienda/actions/runs/9" },
-          { "id": 8, "run_number": 8, "head_branch": "main", "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "status": "completed", "conclusion": "success", "created_at": "2026-10-10T20:00:00Z", "html_url": "https://github.com/dueno/tienda/actions/runs/8" },
-          { "id": 7, "run_number": 7, "head_branch": "prueba/ajustes", "head_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "status": "completed", "conclusion": "success", "created_at": "2026-10-10T18:00:00Z", "html_url": "https://github.com/dueno/tienda/actions/runs/7" },
-          { "id": 6, "run_number": 6, "head_branch": "main", "head_sha": "dddddddddddddddddddddddddddddddddddddddd", "status": "completed", "conclusion": "failure", "created_at": "2026-10-09T18:00:00Z", "html_url": "https://github.com/dueno/tienda/actions/runs/6" }
+          { "id": 9, "run_number": 9, "event": "workflow_dispatch", "head_repository": { "full_name": "dueno/tienda" }, "head_branch": "main", "head_sha": "cccccccccccccccccccccccccccccccccccccccc", "status": "in_progress", "conclusion": null, "created_at": "2026-10-10T21:00:00Z", "html_url": "https://github.com/dueno/tienda/actions/runs/9" },
+          { "id": 8, "run_number": 8, "event": "workflow_dispatch", "head_repository": { "full_name": "dueno/tienda" }, "head_branch": "main", "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "status": "completed", "conclusion": "success", "created_at": "2026-10-10T20:00:00Z", "html_url": "https://github.com/dueno/tienda/actions/runs/8" },
+          { "id": 7, "run_number": 7, "event": "workflow_dispatch", "head_repository": { "full_name": "dueno/tienda" }, "head_branch": "prueba/ajustes", "head_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "status": "completed", "conclusion": "success", "created_at": "2026-10-10T18:00:00Z", "html_url": "https://github.com/dueno/tienda/actions/runs/7" },
+          { "id": 6, "run_number": 6, "event": "workflow_dispatch", "head_repository": { "full_name": "dueno/tienda" }, "head_branch": "main", "head_sha": "dddddddddddddddddddddddddddddddddddddddd", "status": "completed", "conclusion": "failure", "created_at": "2026-10-09T18:00:00Z", "html_url": "https://github.com/dueno/tienda/actions/runs/6" }
         ] }
         """;
 
@@ -42,7 +45,7 @@ public sealed class GitHubPruebaTests : IDisposable
 
     private void ConCorridasYArtefactos()
     {
-        _github.Responder("GET /repos/dueno/tienda/actions/workflows/prueba.yml/runs?per_page=30", HttpStatusCode.OK, Corridas);
+        _github.Responder(RutaDeCorridas, HttpStatusCode.OK, Corridas);
         _github.Responder("GET /repos/dueno/tienda/actions/artifacts?name=PapeleriaPos-Prueba&per_page=30", HttpStatusCode.OK, Artefactos);
     }
 
@@ -85,7 +88,7 @@ public sealed class GitHubPruebaTests : IDisposable
     [InlineData(HttpStatusCode.Forbidden, "no tiene acceso a papeleria-pos")]
     public async Task Los_errores_de_GitHub_dicen_que_hacer(HttpStatusCode codigo, string dice)
     {
-        _github.Responder("GET /repos/dueno/tienda/actions/workflows/prueba.yml/runs?per_page=30", codigo, """{ "message": "no" }""");
+        _github.Responder(RutaDeCorridas, codigo, """{ "message": "no" }""");
 
         var error = await Assert.ThrowsAsync<ErrorActualizacion>(() => Cliente().BuscarAsync(Token));
 
@@ -141,7 +144,7 @@ public sealed class GitHubPruebaTests : IDisposable
     [Fact]
     public async Task En_la_tienda_busca_el_instalador_de_siempre_solo_de_main()
     {
-        _github.Responder("GET /repos/dueno/tienda/actions/workflows/prueba.yml/runs?per_page=30", HttpStatusCode.OK, Corridas);
+        _github.Responder(RutaDeCorridas, HttpStatusCode.OK, Corridas);
         _github.Responder("GET /repos/dueno/tienda/actions/artifacts?per_page=100", HttpStatusCode.OK, """
             { "total_count": 6, "artifacts": [
               { "id": 208, "name": "PapeleriaPos-Instalador-1.0.8", "size_in_bytes": 5000, "expired": false, "created_at": "2026-10-10T20:20:00Z", "digest": "sha256:AAA", "workflow_run": { "id": 8 } },
@@ -158,6 +161,84 @@ public sealed class GitHubPruebaTests : IDisposable
         // Ni la de otra rama (la 7), ni la que falló (la 6), ni los otros artefactos de la misma corrida.
         var version = Assert.Single(estado.Versiones);
         Assert.Equal(("1.0.8", 8, 208L, 5000L, "AAA"), (version.Nombre, version.Numero, version.Artefacto, version.Bytes, version.Huella));
+    }
+
+    /// <summary>Una corrida del flujo: de qué repositorio, cómo se lanzó y su rama (o su etiqueta, si se lanzó con una).</summary>
+    private static string Corrida(int id, string evento, string repositorio, string rama, string estado = "completed") =>
+        $$"""
+        { "id": {{id}}, "run_number": {{id}}, "event": "{{evento}}", "head_repository": { "full_name": "{{repositorio}}" }, "head_branch": "{{rama}}",
+          "head_sha": "{{new string('a', 40)}}", "status": "{{estado}}", "conclusion": {{(estado == "completed" ? "\"success\"" : "null")}},
+          "created_at": "2026-10-10T{{id - 10:00}}:00:00Z", "html_url": "https://github.com/dueno/tienda/actions/runs/{{id}}" }
+        """;
+
+    private static string Artefacto(int id, string nombre) =>
+        $$"""{ "id": {{id + 100}}, "name": "{{nombre}}", "size_in_bytes": 1000, "expired": false, "created_at": "2026-10-10T{{id - 10:00}}:20:00Z", "digest": null, "workflow_run": { "id": {{id}} } }""";
+
+    private static string Lista(string campo, IEnumerable<string> elementos) => $$"""{ "total_count": 0, "{{campo}}": [ {{string.Join(",\n", elementos)}} ] }""";
+
+    /// <summary>
+    /// Auditoría 2, A12-01: la caja de prueba solo toma instaladores de corridas de este repositorio lanzadas a mano o por una etiqueta
+    /// prueba-*, y lo que se está armando también.
+    /// </summary>
+    [Fact]
+    public async Task Solo_toma_las_corridas_de_este_repositorio_lanzadas_a_mano_o_por_etiqueta()
+    {
+        int[] todas = [11, 12, 13, 14, 15, 16];
+        _github.Responder(RutaDeCorridas, HttpStatusCode.OK, Lista("workflow_runs", [
+            Corrida(11, "workflow_dispatch", "dueno/tienda", "main"),
+            Corrida(12, "push", "dueno/tienda", "prueba-sabado"),
+            Corrida(13, "pull_request", "dueno/tienda", "arreglo/algo"),
+            Corrida(14, "pull_request", "otro/tienda", "main"),
+            Corrida(15, "workflow_dispatch", "otro/tienda", "main"),
+            Corrida(16, "push", "dueno/tienda", "main"),
+            Corrida(17, "pull_request", "otro/tienda", "main", "in_progress"),
+            Corrida(18, "workflow_dispatch", "dueno/tienda", "main", "in_progress"),
+        ]));
+        _github.Responder("GET /repos/dueno/tienda/actions/artifacts", HttpStatusCode.OK,
+            Lista("artifacts", todas.Select(id => Artefacto(id, GitHubPrueba.NombreArtefacto))));
+
+        var estado = await Cliente().BuscarAsync(Token);
+
+        Assert.Equal(["prueba-sabado.12", "main.11"], estado.Versiones.Select(v => v.Nombre));
+        Assert.Equal(new DateTime(2026, 10, 10, 8, 0, 0, DateTimeKind.Utc), Assert.Single(estado.Armandose).DesdeUtc.ToUniversalTime());
+    }
+
+    /// <summary>Auditoría 2, A12-01: en la tienda, solo las corridas de main de este repositorio lanzadas a mano.</summary>
+    [Fact]
+    public async Task En_la_tienda_solo_las_de_main_de_este_repositorio_lanzadas_a_mano()
+    {
+        int[] todas = [11, 12, 13, 14, 15];
+        _github.Responder(RutaDeCorridas, HttpStatusCode.OK, Lista("workflow_runs", [
+            Corrida(11, "workflow_dispatch", "dueno/tienda", "main"),
+            Corrida(12, "pull_request", "otro/tienda", "main"),
+            Corrida(13, "push", "dueno/tienda", "prueba-sabado"),
+            Corrida(14, "workflow_dispatch", "otro/tienda", "main"),
+            Corrida(15, "pull_request", "dueno/tienda", "main"),
+        ]));
+        _github.Responder("GET /repos/dueno/tienda/actions/artifacts", HttpStatusCode.OK,
+            Lista("artifacts", todas.Select(id => Artefacto(id, $"{GitHubPrueba.PrefijoTienda}1.0.{id}"))));
+
+        var estado = await ClienteDeLaTienda().BuscarAsync(Token);
+
+        Assert.Equal("1.0.11", Assert.Single(estado.Versiones).Nombre);
+    }
+
+    /// <summary>A GitHub se le piden ya filtradas por cómo se lanzaron: las de los PR, que son casi todas, no llenan las 30 que contesta.</summary>
+    [Fact]
+    public async Task A_GitHub_le_pide_solo_las_corridas_que_puede_tomar()
+    {
+        _github.Responder(RutaDeCorridas, HttpStatusCode.OK, Lista("workflow_runs", []));
+        _github.Responder("GET /repos/dueno/tienda/actions/artifacts", HttpStatusCode.OK, Lista("artifacts", []));
+
+        await Cliente().BuscarAsync(Token);
+        var prueba = _github.Recibidas.Select(r => r.Ruta).Where(r => r.Contains("/runs")).ToList();
+        _github.Recibidas.Clear();
+        await ClienteDeLaTienda().BuscarAsync(Token);
+        var tienda = _github.Recibidas.Select(r => r.Ruta).Where(r => r.Contains("/runs")).ToList();
+
+        Assert.Equal(["/repos/dueno/tienda/actions/workflows/prueba.yml/runs?event=workflow_dispatch&per_page=30",
+            "/repos/dueno/tienda/actions/workflows/prueba.yml/runs?event=push&per_page=30"], prueba);
+        Assert.Equal(["/repos/dueno/tienda/actions/workflows/prueba.yml/runs?event=workflow_dispatch&branch=main&per_page=30"], tienda);
     }
 
     [Fact]
@@ -284,7 +365,9 @@ public sealed class GitHubPruebaTests : IDisposable
             var ruta = solicitud.RequestUri!.PathAndQuery;
             Recibidas.Add(new Recibida(solicitud.RequestUri.Host, ruta, solicitud.Headers.Authorization?.ToString(), solicitud.Headers.UserAgent.ToString(),
                 solicitud.Content is null ? null : await solicitud.Content.ReadAsStringAsync(ct)));
+            // Con su consulta exacta o, si no se dijo, la de la ruta sin consulta.
             return _respuestas.TryGetValue($"{solicitud.Method} {ruta}", out var respuesta)
+                || _respuestas.TryGetValue($"{solicitud.Method} {solicitud.RequestUri.AbsolutePath}", out respuesta)
                 ? respuesta()
                 : new HttpResponseMessage(HttpStatusCode.NotFound) { Content = new StringContent($$"""{ "message": "sin respuesta para {{ruta}}" }""") };
         }

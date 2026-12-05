@@ -331,16 +331,22 @@ else
                 var deEste = lote;
                 var seCobran = lote.Trabajos.Where(SeCobraAqui).ToList();
                 var elegidas = seCobran.Count(Elegida);
-                <div class="imp-lote" @key="lote.Trabajos[^1].Clave">
-                    <div class="imp-lote-titulo">
-                        <span>@lote.Cuando(_ahoraLocal)@(lote.Trabajos.Count > 1 ? $" · lote de {lote.Trabajos.Count} trabajos · {Formato.Dinero(lote.TotalCentavos)}" : "")</span>
-                        @if (seCobran.Count > 1)
-                        {
-                            <button class="boton chico" @onclick="() => AlternarLote(deEste)">
-                                @(elegidas == seCobran.Count ? "Quitar" : "Elegir") @seCobran.Count · @Formato.Dinero(seCobran.Sum(t => t.PrecioCentavos))
-                            </button>
-                        }
-                    </div>
+                @* Una tarjeta sola no lleva encabezado (auditoría 2, A2-01: a 1366×768 cabía una tarjeta completa): su día y su hora van en su
+                   chip de la hora. El lote de varias sigue con su encabezado y «Elegir N». *@
+                var sola = lote.Trabajos.Count == 1;
+                <div class="imp-lote @(sola ? "sola" : null)" @key="lote.Trabajos[^1].Clave">
+                    @if (!sola)
+                    {
+                        <div class="imp-lote-titulo">
+                            <span>@($"{lote.Cuando(_ahoraLocal)} · lote de {lote.Trabajos.Count} trabajos · {Formato.Dinero(lote.TotalCentavos)}")</span>
+                            @if (seCobran.Count > 1)
+                            {
+                                <button class="boton chico" @onclick="() => AlternarLote(deEste)">
+                                    @(elegidas == seCobran.Count ? "Quitar" : "Elegir") @seCobran.Count · @Formato.Dinero(seCobran.Sum(t => t.PrecioCentavos))
+                                </button>
+                            }
+                        </div>
+                    }
                     @foreach (var t in lote.Trabajos)
                     {
                         var tarjeta = t;
@@ -351,6 +357,14 @@ else
                              @onkeydown="e => AlTeclearAsync(e, tarjeta)" @onfocus="() => _cursor = tarjeta.Clave"
                              role="checkbox" aria-checked="@(Elegida(t) ? "true" : "false")" aria-disabled="@(SeCobraAqui(t) ? "false" : "true")"
                              aria-label="@t.Etiqueta">
+                            @* La palomita (auditoría 2, A2-02: la elegida casi no se distinguía): una casilla en cada tarjeta, llena y verde en las
+                               elegidas; el cursor es otra cosa, un contorno azul (caja.css). *@
+                            <span class="imp-marca" aria-hidden="true">
+                                @if (Elegida(t))
+                                {
+                                    <Ico Nombre="check" />
+                                }
+                            </span>
                             <span class="imp-mini">
                                 @if (t.Miniatura is { } miniatura)
                                 {
@@ -366,15 +380,16 @@ else
                                     {
                                         <span class="imp-numero">#@cp.Id</span>
                                     }
-                                    else if (t.NumeroDelDia is { } n)
-                                    {
-                                        @* Su «Impresión N» (revisión del PR #286): así la nombran la bitácora y las autorizaciones. *@
-                                        <span class="imp-numero" title="Así se nombra en la bitácora y en las autorizaciones">Impresión @n</span>
-                                    }
                                     <strong title="@t.Titulo">@t.Titulo</strong>
                                 </span>
                                 <span class="imp-resumen">@t.Resumen</span>
                                 <span class="imp-chips">
+                                    @if (t.NumeroDelDia is { } n)
+                                    {
+                                        @* Su «Impresión N» (revisión del PR #286): así la nombran la bitácora y las autorizaciones. Va en los chips para que
+                                           el nombre del documento tenga todo el renglón (A2-01). *@
+                                        <span class="imp-chip imp-numero" title="Así se nombra en la bitácora y en las autorizaciones">Impresión @n</span>
+                                    }
                                     @if (t.EnTicketDe is { } celular)
                                     {
                                         @* La lleva un ticket de un celular (2026-11-28): solo avisa; se puede elegir igual. Si se cobra dos veces, el
@@ -383,8 +398,11 @@ else
                                             <Ico Nombre="celular" /> En el ticket de @celular
                                         </span>
                                     }
-                                    <span class="imp-chip">@t.Hora</span>
-                                    <span class="imp-chip" title="@t.QuienTitulo">@t.Quien</span>
+                                    <span class="imp-chip imp-hora">@(sola ? lote.Cuando(_ahoraLocal) : t.Hora)</span>
+                                    @if (!QuienRepetido(t))
+                                    {
+                                        <span class="imp-chip" title="@t.QuienTitulo">@t.Quien</span>
+                                    }
                                     @if (t.DelModulo?.Servicio is { } marcado)
                                     {
                                         @* Marcada como servicio (2026-11-28): solo para medir, se cobra en «Impresiones». *@
@@ -493,6 +511,30 @@ else
                                         }
                                     </span>
                                 }
+                                @* El precio va antes de los botones de abajo (la rejilla lo pinta a la derecha, caja.css): Tab pasa primero por
+                                   «Papel», que se ve arriba, y luego por ellos, en el orden en que se ven. *@
+                                <span class="imp-precio">
+                                    <strong>@Formato.Dinero(t.PrecioCentavos)</strong>
+                                    @if (t.DelModulo?.PrecioCambiado is { } cambio)
+                                    {
+                                        <small>era @Formato.Dinero(cambio.AntesCentavos)@(cambio.Por is { } por ? $" · {por}" : "")</small>
+                                    }
+                                    @if (t.DelModulo?.PrecioCompletoCentavos is { } completo)
+                                    {
+                                        <small>@(t.DelModulo.Tipo == TipoTrabajoImpresion.Copia ? "sugerido" : "completo") @Formato.Dinero(completo)</small>
+                                    }
+                                    @if (VeCosto && t.CostoCentavos is { } costo)
+                                    {
+                                        <small>costo @Formato.Dinero(costo)</small>
+                                    }
+                                    @if (t.DelModulo is { CotizadoCentavos: null, PrecioCompletoCentavos: null, Servicio: null } conPapel)
+                                    {
+                                        @* El papel de esta impresión (2026-11-29): también con P en la tarjeta. Abajo del precio, junto a la flecha del
+                                           desglose, y no en un renglón propio (A2-01). *@
+                                        <button id="@($"imp-papel-{conPapel.Id:N}")" class="boton chico imp-boton-papel" disabled="@_ocupado" @onclick:stopPropagation="true"
+                                                title="Elegir el papel correcto (P): se vuelve a calcular su precio" @onclick="() => AbrirPapelAsync(conPapel)">Papel</button>
+                                    }
+                                </span>
                                 @if (t.DelModulo is { } paraAcciones)
                                 {
                                     <span class="imp-acciones">
@@ -509,12 +551,6 @@ else
                                                 Cobrar lo que salió (@Formato.Dinero(parcial))
                                             </button>
                                         }
-                                        @if (paraAcciones is { CotizadoCentavos: null, PrecioCompletoCentavos: null, Servicio: null })
-                                        {
-                                            @* El papel de esta impresión (2026-11-29): también con P en la tarjeta. *@
-                                            <button id="@($"imp-papel-{paraAcciones.Id:N}")" class="boton chico" disabled="@_ocupado" @onclick:stopPropagation="true"
-                                                    title="Elegir el papel correcto (P): se vuelve a calcular su precio" @onclick="() => AbrirPapelAsync(paraAcciones)">Papel</button>
-                                        }
                                         @if (paraAcciones.Tipo == TipoTrabajoImpresion.Contador)
                                         {
                                             <button class="boton chico" disabled="@_ocupado" @onclick:stopPropagation="true"
@@ -523,21 +559,6 @@ else
                                                     @onclick="() => AbrirContador(paraAcciones, TarjetaDelContador.ModoTarjetaDelContador.Ligar)">Ya se cobró como copias</button>
                                         }
                                     </span>
-                                }
-                            </span>
-                            <span class="imp-precio">
-                                <strong>@Formato.Dinero(t.PrecioCentavos)</strong>
-                                @if (t.DelModulo?.PrecioCambiado is { } cambio)
-                                {
-                                    <small>era @Formato.Dinero(cambio.AntesCentavos)@(cambio.Por is { } por ? $" · {por}" : "")</small>
-                                }
-                                @if (t.DelModulo?.PrecioCompletoCentavos is { } completo)
-                                {
-                                    <small>@(t.DelModulo.Tipo == TipoTrabajoImpresion.Copia ? "sugerido" : "completo") @Formato.Dinero(completo)</small>
-                                }
-                                @if (VeCosto && t.CostoCentavos is { } costo)
-                                {
-                                    <small>costo @Formato.Dinero(costo)</small>
                                 }
                             </span>
                             @if (t.DelModulo is { } paraDesglose)
@@ -672,10 +693,15 @@ else
     }
     @if (_lotes.Count > 0)
     {
-        <div class="vn-panel-ayuda"><span><kbd>↑</kbd> <kbd>↓</kbd> pasar</span><span><kbd>Espacio</kbd> elegir</span><span><kbd>Ctrl+Espacio</kbd> ver en grande</span><span><kbd>→</kbd> desglose · <kbd>←</kbd> regresar</span><span><kbd>S</kbd> servicio</span><span><kbd>P</kbd> papel</span><span><kbd>Ctrl+E</kbd> precio</span><span><kbd>Enter</kbd> agregar al ticket</span><span><kbd>F12</kbd> cobrar el ticket y volver</span><span><kbd>Esc</kbd> cerrar</span></div>
+        <div class="vn-panel-ayuda imp-teclas"><span><kbd>↑</kbd> <kbd>↓</kbd> pasar</span><span><kbd>Espacio</kbd> elegir</span><span><kbd>Ctrl+Espacio</kbd> ver en grande</span><span><kbd>→</kbd> desglose · <kbd>←</kbd> regresar</span><span><kbd>S</kbd> servicio</span><span><kbd>P</kbd> papel</span><span><kbd>Ctrl+E</kbd> precio</span><span><kbd>Enter</kbd> agregar al ticket</span><span><kbd>F12</kbd> cobrar el ticket y volver</span><span><kbd>Esc</kbd> cerrar</span></div>
     }
-    <div class="acciones">
-        <span class="total-elegido">@CuantasElegidas elegidas · @Formato.Dinero(TotalElegido)@(PaginasElegidas switch { 0 => "", 1 => " · 1 pág", var n => $" · {n} págs" })</span>
+    @* El pie con la misma altura haya o no elegidas (A2-01: al elegir una, la lista se encogía un renglón); con elegidas, el total en verde
+       y con su palomita, como las tarjetas (A2-02). *@
+    <div class="acciones imp-pie">
+        <span class="total-elegido @(CuantasElegidas > 0 ? "con-elegidas" : null)">@if (CuantasElegidas > 0)
+            {
+                <Ico Nombre="check" />
+            }@CuantasElegidas elegidas · @Formato.Dinero(TotalElegido)@(PaginasElegidas switch { 0 => "", 1 => " · 1 pág", var n => $" · {n} págs" })</span>
         <button class="boton" @onclick="AbrirCopiasAsync">Copias del panel</button>
         <button id="imp-servicio" class="boton" title="Marcar las elegidas como un servicio (S en una tarjeta)" disabled="@(ElegidasParaServicio.Count == 0)"
                 @onclick="() => AbrirServicioAsync(null)">Servicio</button>
@@ -1223,6 +1249,13 @@ else
     /// </summary>
     private static bool SeCobraAqui(Tarjeta t) => t.DeControlPrint?.RevisarHojas is null;
 
+    /// <summary>
+    /// El chip de la PC dice lo mismo que el verde «Impresa en …» (una impresión del módulo sin quién atendió): se omite para que la tarjeta
+    /// quepa en menos renglones (auditoría 2, A2-01). Con quién atendió, sigue («PC · Nombre»).
+    /// </summary>
+    private static bool QuienRepetido(Tarjeta t) =>
+        t.DelModulo is { Tipo: not (TipoTrabajoImpresion.Copia or TipoTrabajoImpresion.Contador) } delModulo && t.Quien == delModulo.Pc;
+
     private void Alternar(Tarjeta t)
     {
         // La que no se cobra aquí solo se puede quitar (si ya estaba en el ticket).
@@ -1309,7 +1342,14 @@ else
 
     private static string IdDe(Tarjeta t) => $"imp-{t.Clave}";
 
-    private async Task EnfocarAsync(Tarjeta t) => await (_modulo ??= new ModuloCaja(Js)).EnfocarAsync($"#{IdDe(t)}");
+    private async Task EnfocarAsync(Tarjeta t)
+    {
+        var modulo = _modulo ??= new ModuloCaja(Js);
+        await modulo.EnfocarAsync($"#{IdDe(t)}");
+        // Completa a la vista, con el contorno del cursor (scroll-margin, caja.css): focus() solo baja la lista si la tarjeta no se ve
+        // nada (Firefox la dejaba cortada hasta la mitad) o la deja pegada al borde, con el contorno cortado (Chromium).
+        await modulo.MostrarAsync($"#{IdDe(t)}");
+    }
 
     protected override async Task OnAfterRenderAsync(bool primera)
     {

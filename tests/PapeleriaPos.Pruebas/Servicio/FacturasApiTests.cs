@@ -98,24 +98,24 @@ public sealed class FacturasApiTests(ServicioDePrueba matriz) : IClassFixture<Se
     {
         await using var servicio = await ServicioDePrueba.CrearAsync();
         var e = await PrepararAsync(servicio);
-        var (pistola, _, _) = await ProductoAsync(e, "Pistola de silicón chica", "06260007");
+        var (pistola, _, _) = await ProductoAsync(e, "Pistola de silicón chica", "09110001");
         var (cartulina, cartulinaPieza, _) = await ProductoAsync(e, "Cartulina fluorescente verde", CodigoNuevo());
         var (marcador, _, marcadorCaja) = await ProductoAsync(e, "Marcador para pizarrón negro", CodigoNuevo(), CodigoNuevo());
         var uuid = Guid.NewGuid().ToString().ToUpperInvariant();
         var xml = CfdiDePrueba.Factura(uuid,
         [
             // Su clave es el código de barras de aquí: llega emparejada.
-            new("06260007", "PISTOLA P/SILICON CHICA NEGRA BLT", 25, 40m),
-            new("02080025", "CARTULINA FLUOR 66X48C VERDE", 50, 4m, Descuento: 20m),
-            new("08350095", "MARCADOR P/PIZARRON GRSO NEG CJA/12", 1, 184.31m),
-            new("08000087", "FLETE", 1, 125.01m, Unidad: "Unidad de servicio", ClaveUnidad: "E48", ClaveProdServ: "78121502"),
+            new("09110001", "PISTOLA SILICON MINI GRIS BLISTER", 25, 40m),
+            new("09110002", "CARTULINA NEON 50X70 VERDE", 50, 4m, Descuento: 20m),
+            new("09110003", "MARCADOR PIZARRA CINCEL NEGRO CJA/12", 1, 186.47m),
+            new("09110099", "FLETE", 1, 131.07m, Unidad: "Unidad de servicio", ClaveUnidad: "E48", ClaveProdServ: "78101802"),
         ]);
 
         // ── El cajero la carga: el proveedor sale del RFC, el flete no se toma y nada entra ──
         var cargada = await Leer<FacturaDto>(await CargarAsync(e, e.Cajero, xml));
         Assert.Equal((EstadoFactura.PorRecibir, "PAPELERA DEL GOLFO", CfdiDePrueba.Rfc, "PGF20431", uuid, false),
             (cargada.Estado, cargada.Proveedor, cargada.Rfc, cargada.Documento, cargada.Uuid, cargada.PuedeModificar));
-        Assert.Contains(cargada.Avisos, a => a.StartsWith("«FLETE» es un servicio, no mercancía ($145.01)", StringComparison.Ordinal));
+        Assert.Contains(cargada.Avisos, a => a.StartsWith("«FLETE» es un servicio, no mercancía ($152.04)", StringComparison.Ordinal));
         Assert.Contains(cargada.Avisos, a => a.Contains("Se dio de alta el proveedor «PAPELERA DEL GOLFO»"));
         Assert.Equal(3, cargada.Renglones.Count);
         var (rPistola, rCartulina, rMarcador) = (cargada.Renglones[0], cargada.Renglones[1], cargada.Renglones[2]);
@@ -147,7 +147,7 @@ public sealed class FacturasApiTests(ServicioDePrueba matriz) : IClassFixture<Se
         var lista = await e.Http.GetFromJsonAsync<FacturasDto>($"api/sucursales/{e.Sucursal}/facturas?usuarioId={e.Encargado.UsuarioId}");
         var resumen = Assert.Single(lista!.Facturas);
         Assert.Equal((EstadoFactura.EnRevision, 3, true), (resumen.Estado, resumen.Cambios, lista.PuedeModificar));
-        Assert.Equal(116000 + 20880 + 21380 + 14501, resumen.TotalCentavos);
+        Assert.Equal(116000 + 20880 + 21631 + 15204, resumen.TotalCentavos);
         var abierta = await Leer<FacturaDto>(await e.Http.GetAsync($"api/sucursales/{e.Sucursal}/facturas/{cargada.Id}?usuarioId={e.Encargado.UsuarioId}"));
         Assert.Equal(("venían 5 de menos", 116000L), (abierta.Renglones[0].Nota, abierta.Renglones[0].ImporteCentavos!.Value));
         var recibida = await Leer<FacturaDto>(await RecibirAsync(e, e.Encargado, cargada.Id, PasoDeRecepcion.Recibir, Como(abierta)));
@@ -156,7 +156,7 @@ public sealed class FacturasApiTests(ServicioDePrueba matriz) : IClassFixture<Se
         // marcador, una caja de 12.
         Assert.Equal((22m, 2000L + 92800), await ExistenciaAsync(e, pistola));
         Assert.Equal((52m, 2000L + 20880), await ExistenciaAsync(e, cartulina));
-        Assert.Equal((14m, 2000L + 21380), await ExistenciaAsync(e, marcador));
+        Assert.Equal((14m, 2000L + 21631), await ExistenciaAsync(e, marcador));
         // Otra vez (se perdió la respuesta): la misma, sin entrar dos veces.
         Assert.Equal(EstadoFactura.Recibida, (await Leer<FacturaDto>(await RecibirAsync(e, e.Encargado, cargada.Id, PasoDeRecepcion.Recibir, Como(abierta)))).Estado);
         Assert.Equal(22m, (await ExistenciaAsync(e, pistola)).Cantidad);
@@ -168,8 +168,8 @@ public sealed class FacturasApiTests(ServicioDePrueba matriz) : IClassFixture<Se
             Assert.Equal(3, await db.MovimientosInventario.CountAsync(m => m.DocumentoId == compra.Id && m.Tipo == TipoMovimiento.Compra));
             // El último costo con el proveedor, por pieza; y la clave.
             var costos = await db.ProveedoresVariantes.AsNoTracking().Where(p => p.ProveedorId == compra.ProveedorId).ToDictionaryAsync(p => p.VarianteId);
-            Assert.Equal((4640L, "06260007"), (costos[pistola].UltimoCostoCentavos!.Value, costos[pistola].CodigoProveedor));
-            Assert.Equal((418L, 1782L), (costos[cartulina].UltimoCostoCentavos!.Value, costos[marcador].UltimoCostoCentavos!.Value));
+            Assert.Equal((4640L, "09110001"), (costos[pistola].UltimoCostoCentavos!.Value, costos[pistola].CodigoProveedor));
+            Assert.Equal((418L, 1803L), (costos[cartulina].UltimoCostoCentavos!.Value, costos[marcador].UltimoCostoCentavos!.Value));
             // La bitácora: cargarla, marcarla y recibirla con sus cambios (y lo que faltó, para reclamarlo).
             var bitacora = await db.Bitacora.AsNoTracking().Where(b => b.Accion == AccionControlada.RecibirConFactura || b.Accion == AccionControlada.ModificarRecepcionConFactura)
                 .OrderBy(b => b.FechaUtc).ThenBy(b => b.Id).Select(b => b.Detalle).ToListAsync();
@@ -184,8 +184,8 @@ public sealed class FacturasApiTests(ServicioDePrueba matriz) : IClassFixture<Se
         // ── La siguiente factura del proveedor: lo emparejado a mano ya llega emparejado, y el cajero la recibe como dice ──
         var siguiente = await Leer<FacturaDto>(await CargarAsync(e, e.Cajero, CfdiDePrueba.Factura(Guid.NewGuid().ToString(),
         [
-            new("02080025", "CARTULINA FLUOR 66X48C VERDE", 10, 4m),
-            new("08350095", "MARCADOR P/PIZARRON GRSO NEG CJA/12", 2, 184.31m),
+            new("09110002", "CARTULINA NEON 50X70 VERDE", 10, 4m),
+            new("09110003", "MARCADOR PIZARRA CINCEL NEGRO CJA/12", 2, 186.47m),
         ], folio: "20500")));
         Assert.Equal([(cartulina, true), (marcador, true)], siguiente.Renglones.Select(r => (r.VarianteId!.Value, r.Reconocido)));
         Assert.Equal(marcadorCaja, siguiente.Renglones[1].PresentacionId);
@@ -203,11 +203,11 @@ public sealed class FacturasApiTests(ServicioDePrueba matriz) : IClassFixture<Se
     {
         var e = await PrepararAsync(matriz);
         var codigo = CodigoNuevo();
-        var (pegamento, pegamentoPieza, _) = await ProductoAsync(e, "Pegamento blanco de 1 kg", codigo);
+        var (pegamento, pegamentoPieza, _) = await ProductoAsync(e, "Adhesivo escolar de 500 g", codigo);
         var (tijera, tijeraPieza, _) = await ProductoAsync(e, "Tijera de oficina", CodigoNuevo());
         var cargada = await Leer<FacturaDto>(await CargarAsync(e, e.Encargado, CfdiDePrueba.Factura(Guid.NewGuid().ToString(),
         [
-            new(codigo, "PEGAMENTO BLANCO 1KG", 6, 46.22m, Unidad: "PIEZA"),
+            new(codigo, "ADHESIVO ESCOLAR 500G", 6, 47.35m, Unidad: "PIEZA"),
             new("99990001", "PRODUCTO QUE NO TENEMOS", 3, 10m),
         ], folio: "30001")));
         Assert.Null(cargada.Renglones[1].VarianteId);

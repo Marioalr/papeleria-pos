@@ -10,7 +10,10 @@
     - Copia el servicio a C:\Program Files\PapeleriaPos\Servicio y lo registra desde ahí, como la caja: ahí las cuentas comunes de
       Windows no pueden cambiar el programa, que corre como sistema.
     - El servicio arranca con Windows, aunque nadie inicie sesion, y se reinicia solo si falla.
-    - La base queda en C:\ProgramData\PapeleriaPos\pos.db y los respaldos en C:\ProgramData\PapeleriaPos\respaldos.
+    - La base queda en C:\ProgramData\PapeleriaPos\pos.db y los respaldos en C:\ProgramData\PapeleriaPos\respaldos, en el mismo disco.
+      Para una copia fuera de ese disco (una carpeta que suba Google Drive, una USB que se queda conectada, otra PC),
+      Respaldos:SegundaCarpeta en servicio.json (una carpeta que ya exista: el servicio nunca la crea): le copia cada respaldo en cuanto
+      sale, y la franja de las cajas avisa si no pudo. El ejemplo está en la plantilla (plantilla-servicio.json).
     - La configuración de esta PC va en C:\ProgramData\PapeleriaPos\servicio.json: si no hay, se pone la plantilla (sin ajustes);
       nunca encima de una que ya esté. Actualizar no la toca (docs/pruebas-en-tienda.md, «Actualizar la caja 2 del piloto»).
     - Deja C:\ProgramData\PapeleriaPos solo para el sistema y los administradores, y C:\ProgramData\PapeleriaPos\Caja con escritura para los usuarios: la caja de esta PC se usa desde un usuario

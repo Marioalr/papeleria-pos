@@ -61,9 +61,9 @@ public class DocumentoProveedorTests
         Assert.Equal(("F1234", "AAAA1111-2222-3333-4444-555566667777", "DEC010101AB1"), (leido.Folio, leido.Uuid, leido.RfcEmisor));
         Assert.Equal(
         [
-            new LineaLeida("7508669136854", "PLUMA BIC AZUL CAJA C/12", "CAJA", 3m, 27000),
-            new LineaLeida("DEC-500", "CUADERNO PROFESIONAL 100 HOJAS", "PIEZA", 10m, 20880),
-            new LineaLeida(null, "LIBRO SIN IVA", "PIEZA", 2.5m, 5000),
+            new LineaLeida("7508669136854", "PLUMA BIC AZUL CAJA C/12", "CAJA", 3m, 27000, BaseCentavos: 23276),
+            new LineaLeida("DEC-500", "CUADERNO PROFESIONAL 100 HOJAS", "PIEZA", 10m, 20880, BaseCentavos: 18000),
+            new LineaLeida(null, "LIBRO SIN IVA", "PIEZA", 2.5m, 5000, BaseCentavos: 5000),
         ], leido.Lineas);
         Assert.Empty(leido.Avisos);
     }
@@ -75,10 +75,10 @@ public class DocumentoProveedorTests
         // como pieza («CJA/12»), un descuento, el flete como servicio (E48) y la adenda del proveedor.
         var xml = CfdiDePrueba.Factura("14bbcf61-0000-4928-a869-ba19f1646ea7",
         [
-            new("06260007", "PISTOLA P/SILICON CHICA NEGRA BLT", 25, 40m),
-            new("02080025", "CARTULINA FLUOR 66X48C VERDE", 50, 4m, Descuento: 20m, Unidad: "PIEZA"),
-            new("08350095", "MARCADOR P/PIZARRON GRSO NEG CJA/12", 1, 184.31m),
-            new("08000087", "FLETE", 1, 125.01m, Unidad: "Unidad de servicio", ClaveUnidad: "E48", ClaveProdServ: "78121502"),
+            new("09110001", "PISTOLA SILICON MINI GRIS BLISTER", 25, 40m),
+            new("09110002", "CARTULINA NEON 50X70 VERDE", 50, 4m, Descuento: 20m, Unidad: "PIEZA"),
+            new("09110003", "MARCADOR PIZARRA CINCEL NEGRO CJA/12", 1, 186.47m),
+            new("09110099", "FLETE", 1, 131.07m, Unidad: "Unidad de servicio", ClaveUnidad: "E48", ClaveProdServ: "78101802"),
         ]);
 
         var leido = LectorDocumentos.Leer(xml);
@@ -88,21 +88,21 @@ public class DocumentoProveedorTests
             (leido.Folio, leido.Uuid, leido.RfcEmisor, leido.NombreEmisor));
         Assert.Equal(
         [
-            new LineaLeida("06260007", "PISTOLA P/SILICON CHICA NEGRA BLT", "Pieza", 25m, 116000),
+            new LineaLeida("09110001", "PISTOLA SILICON MINI GRIS BLISTER", "Pieza", 25m, 116000),
             // Lo que se paga: importe − descuento + IVA (200 − 20 + 28.80).
-            new LineaLeida("02080025", "CARTULINA FLUOR 66X48C VERDE", "PIEZA", 50m, 20880),
-            new LineaLeida("08350095", "MARCADOR P/PIZARRON GRSO NEG CJA/12", "Pieza", 1m, 21380),
-            new LineaLeida("08000087", "FLETE", "Unidad de servicio", 1m, 14501, Servicio: true),
-        ], leido.Lineas);
+            new LineaLeida("09110002", "CARTULINA NEON 50X70 VERDE", "PIEZA", 50m, 20880),
+            new LineaLeida("09110003", "MARCADOR PIZARRA CINCEL NEGRO CJA/12", "Pieza", 1m, 21631),
+            new LineaLeida("09110099", "FLETE", "Unidad de servicio", 1m, 15204, Servicio: true),
+        ], leido.Lineas.Select(l => l with { BaseCentavos = null }));
         // El total cuadra con los conceptos: sin avisos.
         Assert.Empty(leido.Avisos);
-        Assert.Equal(116000 + 20880 + 21380 + 14501, leido.TotalCentavos);
+        Assert.Equal(116000 + 20880 + 21631 + 15204, leido.TotalCentavos);
     }
 
     [Theory]
-    [InlineData("E48", "78121502", true)]
+    [InlineData("E48", "78101802", true)]
     [InlineData("ACT", "14111514", true)]
-    [InlineData("H87", "78121502", true)]
+    [InlineData("H87", "78101802", true)]
     [InlineData("H87", "80141600", true)]
     [InlineData("H87", "14111514", false)]
     [InlineData("XBX", "44121708", false)]

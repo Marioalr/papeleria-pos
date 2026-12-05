@@ -82,8 +82,9 @@ public sealed class ModoCentralTests : IDisposable
             .OfType<RouteEndpoint>()
             .Select(e => e.RoutePattern.RawText)
             .Order();
-        // Paso 4: el enlace (con el código) y los lotes (con la llave), y nada más (CentralRecibeApiTests).
-        Assert.Equal(["/api/central/enlace", "/api/central/estado", "/api/central/lotes"], rutas);
+        // Paso 4: el enlace (con el código) y los lotes (con la llave). Paso 6: el cuadre (con la llave). Y nada más
+        // (CentralRecibeApiTests).
+        Assert.Equal(["/api/central/cuadre", "/api/central/enlace", "/api/central/estado", "/api/central/lotes"], rutas);
     }
 
     [Theory]

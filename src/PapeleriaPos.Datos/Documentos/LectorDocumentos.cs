@@ -8,7 +8,12 @@ namespace PapeleriaPos.Datos.Documentos;
 /// El concepto es un servicio, no mercancía (un flete, el empaque, una maniobra): en el CFDI, su clave de unidad es de servicio
 /// (E48, ACT) o su clave de producto es de las de servicios del SAT (de la 70000000 en adelante). Solo lo sabe el XML.
 /// </param>
-public sealed record LineaLeida(string? Codigo, string Descripcion, string? Unidad, decimal Cantidad, long ImporteCentavos, bool Servicio = false);
+/// <param name="BaseCentavos">
+/// Lo que cobra sin impuestos (importe − descuento): con eso se reparte un cargo del proveedor (<see cref="CargosQueSeReparten"/>), que
+/// el proveedor calcula sobre el costo sin IVA. Solo lo sabe el XML; vacío en un PDF.
+/// </param>
+public sealed record LineaLeida(
+    string? Codigo, string Descripcion, string? Unidad, decimal Cantidad, long ImporteCentavos, bool Servicio = false, long? BaseCentavos = null);
 
 /// <param name="Avisos">Lo que conviene revisar de la lectura, para mostrarlo junto a los renglones.</param>
 public sealed record DocumentoLeido(

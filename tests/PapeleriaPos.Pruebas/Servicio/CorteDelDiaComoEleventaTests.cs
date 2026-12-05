@@ -371,7 +371,9 @@ public sealed class CorteDelDiaComoEleventaTests
         var lineaComun = lineas.Single(l => l.VarianteId is null);
         Assert.True(lineaPluma.CostoCentavos > 0 && lineaCuaderno.CostoCentavos > 0, "La mercancía se cobra con su costo del kardex.");
         Assert.Equal((0L, false), (lineaCopia.CostoCentavos, lineaCopia.LlevaInventario));
-        Assert.Equal((lineaPluma.ImporteCentavos / 2, lineaPluma.CostoCentavos / 2), (devuelta.ImporteCentavos, devuelta.CostoCentavos));
+        // Una de dos plumas: la mitad, con el medio centavo hacia arriba (Redondeo.Dividir). El costo puede ser non: con «/ 2»
+        // la prueba esperaba un centavo menos de lo que el programa, bien, devuelve.
+        Assert.Equal(((lineaPluma.ImporteCentavos + 1) / 2, (lineaPluma.CostoCentavos + 1) / 2), (devuelta.ImporteCentavos, devuelta.CostoCentavos));
         var esperados = new[]
             {
                 (departamentoDe[pluma], lineaPluma.ImporteCentavos - devuelta.ImporteCentavos, lineaPluma.CostoCentavos - devuelta.CostoCentavos),

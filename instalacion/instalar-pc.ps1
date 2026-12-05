@@ -11,9 +11,11 @@
 
     -Paso instalar  Pone o actualiza el programa: la primera vez, instalar-servicio.ps1 (sin el 5081 en «La unica caja») e
                     instalar-caja.ps1; si ya estaba (con los scripts o con el instalador), actualizar.ps1, con su respaldo de la base y
-                    su vuelta atras. Despues abre el firewall segun lo que es la PC, deja «Conservar documentos impresos» en la cola que
-                    mide la caja y escribe servicio.json y caja.json con PapeleriaPos.Instalacion.exe (solo lo que cambio). Y lo de la
-                    mudanza de la base, si se pidio (abajo).
+                    su vuelta atras. Si actualizar.ps1 dice que ya esta instalada esa version pero el servicio no contesta (termina
+                    con 2 sin tocar nada), se sigue igual y lo dice «servicio-al-actualizar=no-contesta»: el paso revisar lo espera otra
+                    vez. Despues abre el firewall segun lo que es la PC, deja «Conservar documentos impresos» en la cola que mide la
+                    caja y escribe servicio.json y caja.json con PapeleriaPos.Instalacion.exe (solo lo que cambio). Y lo de la mudanza
+                    de la base, si se pidio (abajo).
     -Paso revisar   Reinicia el servicio si se pide (-Reiniciar: cambio servicio.json o una variable) y dice si contestan el servicio,
                     eleventa y Control Print (poner-clave-eleventa.ps1 y poner-codigo-controlprint.ps1 con -SoloRevisar); en «Otra
                     caja», si contesta la caja principal. Con la marca de la mudanza no arranca nada y dice «servicio=mudada». Al traer
@@ -72,9 +74,10 @@
     Lo que pasa va a -Registro; para el asistente, «clave=valor» en -Resultado. Termina con 0 si quedo, con 1 si no (lo dice
     «motivo»; lo de antes se queda, salvo lo de la mudanza que ya se dijo: un «terminar» que ya dejo la caja apuntando a la caja
     principal dice mudanza=fallo y su motivo empieza con eso) y con 2 si actualizar.ps1 no pudo regresar solo a la version de antes (lo de
-    antes esta completo en su respaldo). Una mudanza que no quedo con el programa ya instalado no es un 1: termina con 0 y lo dicen
-    «mudanza» (fallo: la base se quedo donde estaba; a-medias: ya esta en esta PC y falta terminar) y «mudanza-mensaje». Los mensajes van
-    sin acentos: asi se leen igual en el registro y en cualquier consola.
+    antes esta completo en su respaldo), o si con su 2 lo que quedo no se pudo arreglar solo sin arriesgar la base. Su 2 de «ya esta
+    instalada, pero el servicio no contesta» no es eso: se sigue (arriba). Una mudanza que no quedo con el programa ya instalado no es
+    un 1: termina con 0 y lo dicen «mudanza» (fallo: la base se quedo donde estaba; a-medias: ya esta en esta PC y falta terminar) y
+    «mudanza-mensaje». Los mensajes van sin acentos: asi se leen igual en el registro y en cualquier consola.
 #>
 param(
     [Parameter(Mandatory = $true)][ValidateSet('instalar', 'revisar', 'quitar')][string]$Paso,
@@ -108,6 +111,8 @@ $notaDeConfigurada = Join-Path $datos 'mudanza-configurada.txt'
 # Mientras «Sacar» tiene el servicio deshabilitado y todavia no hay marca: si se queda (se fue la luz), dice por que quedo deshabilitado.
 # Tambien la quitan restaurar.ps1 y actualizar.ps1 cuando son ellos los que lo deshabilitan.
 $notaDeSacando = Join-Path $datos 'mudanza-sacando.txt'
+# La de actualizar.ps1 mientras cambia el programa: si quedo, esa vez se corto, y actualizar.ps1 la termina o regresa con su respaldo.
+$notaDeActualizacion = Join-Path $datos 'actualizando.txt'
 # Como nombra «mudanza-sacar» la base de un paquete (pos-AAAA-MM-DD-mudanza-HHmm.db): solo un nombre asi se usa para armar una ruta o
 # una linea de ordenes (lo demas de un paquete viene de una USB).
 $nombreDeBaseMudada = '^pos-\d{4}-\d{2}-\d{2}[A-Za-z0-9-]*\.db$'
@@ -1499,16 +1504,74 @@ function Instalar {
     }
 
     # El programa: si ya estaba (con los scripts o con el instalador), actualizar.ps1, que respalda la base y los programas y regresa
-    # solo si la version nueva no arranca. Con la misma version no hace nada.
+    # solo si la version nueva no arranca. Con la misma version no hace nada, salvo retomar una actualizacion que se corto a la mitad (su
+    # nota; auditoria 2, A12-03): con el servicio nuevo ya puesto la termina («terminada»; con un paquete mas nuevo, despues actualiza); si
+    # no quedo, o quedo a medias de otra forma, primero regresa a lo de antes con su respaldo y despues actualiza («regresada»), o, si no
+    # quedo y pudo vender con la base que hay, sigue hacia adelante con un paquete mas nuevo, sin regresar («adelante»); sin haber
+    # cambiado nada, la empieza otra vez («retomada»). Eso se dice aparte («actualizacion-cortada»), no como «ya tenia esta version». Y si
+    # al regresar aparto la base que habia, donde quedo.
     if ($habiaServicio -or $habiaCaja) {
+        $cortada = Leer-Si-Esta $notaDeActualizacion
+        # Un corte justo al cambiarla deja solo la nueva (actualizar.ps1, Acabar-De-Cambiar-La-Nota, la pone en su lugar al retomar).
+        if ($cortada.Count -eq 0) { $cortada = Leer-Si-Esta "$notaDeActualizacion.nueva" }
         $corrida = Correr (Join-Path $Paquete 'actualizar.ps1')
-        if ($corrida.Codigo -eq 2) {
-            Resultado 'programa' 'no-regreso'
-            Fallo "No se actualizo y no pudo regresar solo: $(Lo-Que-Dijo $corrida)" 2
+        # Al regresar, actualizar.ps1 nunca escribe encima de la base que habia: la aparta, una vez por actualizacion, y lo dice cada vez que
+        # corre. Donde, para «Como quedo» (tambien si no quedo): la primera que dijo y, si al retomar una cortada y despues actualizar
+        # aparto otra, tambien esa.
+        $apartadas = @()
+        foreach ($linea in $corrida.Lineas) {
+            if ($linea -match 'La base que habia se aparto en (.+?) \(no se borra' -and $apartadas -notcontains $Matches[1]) { $apartadas += $Matches[1] }
         }
-        if ($corrida.Codigo -ne 0) {
+        if ($apartadas.Count -gt 0) {
+            Quitar-Resultado 'base-apartada'
+            Resultado 'base-apartada' ($apartadas -join '; ')
+            Escribir "La base que habia se aparto en $($apartadas -join '; ') (no se borra)."
+        }
+        # «Ya esta instalada, pero el servicio no contesta» (actualizar.ps1, Revisar-Que-Contesta): termina con 2, pero eso no toca el
+        # programa ni la base, y no es que no pudo regresar. Se sigue como con cualquier «ya esta instalada»: la configuracion (las
+        # respuestas nuevas) y el paso revisar, que lo arranca o lo reinicia y lo espera otra vez. Si sigue sin contestar, el asistente dice
+        # NO VENDAS con lo suyo («servicio-al-actualizar»). Con 2, actualizar.ps1 dice el porque al final. Sin la base en su lugar no se
+        # sigue: el paso revisar arrancaria el servicio, que empezaria con una vacia.
+        $yaInstaladaSinContestar = ''
+        if ($corrida.Codigo -eq 2 -and (Test-Path -LiteralPath (Join-Path $datos 'pos.db') -PathType Leaf)) {
+            $ultima = [string](@($corrida.Lineas | Where-Object { $_ -and $_.Trim() } | ForEach-Object { $_.Trim() }) | Select-Object -Last 1)
+            if ($ultima -match '^NO VENDAS EN ESTA CAJA: (ya esta instalada la \S+, pero el servicio no contesta .+)$') { $yaInstaladaSinContestar = $Matches[1] }
+        }
+        if ($yaInstaladaSinContestar) {
+            Resultado 'servicio-al-actualizar' 'no-contesta'
+            Resultado 'servicio-al-actualizar-mensaje' $yaInstaladaSinContestar
+            Escribir 'Ya esta instalada esta version, pero el servicio no contesta: se sigue con la configuracion, y el paso revisar lo espera otra vez.'
+        } elseif ($corrida.Codigo -eq 2) {
+            Resultado 'programa' 'no-regreso'
+            Fallo "No se actualizo, y lo que quedo no se pudo arreglar solo sin arriesgar la base: $(Lo-Que-Dijo $corrida)" 2
+        } elseif ($corrida.Codigo -ne 0) {
             Resultado 'programa' 'fallo'
             Fallo "No se actualizo: $(Lo-Que-Dijo $corrida)"
+        }
+        # Lo dice actualizar.ps1 al retomarla (con 0, quedo).
+        $retomada = ''
+        if (@($corrida.Lineas | Where-Object { $_ -match 'Se termino la actualizacion que se habia cortado' }).Count -gt 0) {
+            $retomada = 'terminada'
+            Escribir 'Se termino una actualizacion que se habia cortado a la mitad: el servicio se volvio a habilitar y contesta.'
+        } elseif (@($corrida.Lineas | Where-Object { $_ -match 'Se regreso la actualizacion que se habia cortado' }).Count -gt 0) {
+            $retomada = 'regresada'
+            Escribir 'Una actualizacion que se habia cortado a la mitad se regreso primero a lo de antes con su respaldo, y despues se actualizo.'
+        } elseif (@($corrida.Lineas | Where-Object { $_ -match 'se sigue hacia adelante, con un respaldo nuevo' }).Count -gt 0) {
+            # La version nueva de esa vez no quedo y pudo vender con la base que hay: no se regreso, se siguio con este paquete (mayor).
+            $retomada = 'adelante'
+            Escribir 'Una actualizacion que se habia cortado a la mitad no quedo, y como pudo vender con la base que hay no se regreso: se siguio con esta.'
+        } elseif (@($corrida.Lineas | Where-Object { $_ -match 'se corto antes de cambiar los programas' }).Count -gt 0) {
+            $retomada = 'retomada'
+            Escribir 'Una actualizacion anterior se corto antes de cambiar los programas: se empezo otra vez.'
+        }
+        if ($retomada) {
+            Resultado 'actualizacion-cortada' $retomada
+            # La de antes de esa vez, no la que ya estaba puesta (pudo ser ya la nueva): lo que cambio en esta PC es de esa a esta.
+            if (([string]$cortada['anterior']).Trim()) {
+                $versionAntes = ([string]$cortada['anterior']).Trim()
+                Quitar-Resultado 'version-antes'
+                Resultado 'version-antes' $versionAntes
+            }
         }
     }
     if ($conServicio -and -not $habiaServicio) {
@@ -1684,7 +1747,8 @@ function Revisar {
         $comoReinicio = Reiniciar-Servicio
     }
     # Detenido, por ejemplo tras varios arranques fallidos: «Como quedo» manda a correr esto otra vez. Deshabilitado no se toca: asi lo deja
-    # actualizar.ps1 cuando no pudo regresar solo, para que nada toque la base hasta regresarla a mano.
+    # a proposito un script que no pudo terminar (actualizar.ps1 cuando no pudo regresar solo, restaurar.ps1 con la base a medio mover),
+    # para que nada toque la base hasta regresarla a mano. Una actualizacion que solo se corto ya la termino el paso instalar.
     $servicioAhora = Get-Service -Name $nombre -ErrorAction SilentlyContinue
     $deshabilitado = $servicioAhora -and $servicioAhora.StartType -eq 'Disabled'
     if ($servicioAhora -and $servicioAhora.Status -eq 'Stopped' -and -not $deshabilitado) {
@@ -1704,9 +1768,11 @@ function Revisar {
             # sigue no es actualizar ni repetirlo aqui, sino regresar (primero aqui y despues en la otra PC, como dice la guia).
             $mensajeDelServicio = '«Papeleria POS» esta deshabilitado en Servicios: al traer la base de la otra PC, la de esta PC quedo a medio mover. No abras la caja de esta PC ni arranques el servicio: se regresa como dice el instructivo («Si algo falla en la mudanza»), primero se desinstala aqui y despues se cancela la mudanza en la otra PC, nunca al reves.'
         } elseif ($deshabilitado) {
-            $mensajeDelServicio = '«Papeleria POS» esta deshabilitado en Servicios: una actualizacion no pudo regresar sola. No vendas en esta caja y sigue el instructivo, «Actualizar la caja 2 del piloto».'
+            $mensajeDelServicio = '«Papeleria POS» esta deshabilitado en Servicios y nada lo arranca: no vendas en esta caja. Lo deja asi a proposito un script que no pudo terminar (actualizar.ps1 o restaurar.ps1; su registro dice que hacer). Sigue el instructivo, «Actualizar la caja 2 del piloto».'
         }
         Resultado 'servicio-mensaje' $mensajeDelServicio
+        # Para la ultima pagina del asistente: «NO VENDAS EN ESTA CAJA» en grande, no «quedo instalada» (A12-03).
+        if ($deshabilitado -and $r['mudanza'] -ne 'traer') { Resultado 'servicio-deshabilitado' 'si' }
         Resultado 'eleventa' $(if ($r['eleventa'] -eq 'si') { 'no-contesta' } else { 'no-aplica' })
         Resultado 'controlprint' $(if ($r['controlprint'] -eq 'si') { 'no-contesta' } else { 'no-aplica' })
         Escribir $(if ($preparando) { 'El servicio sigue preparando la base: no se reinicio.' } else { 'El servicio no contesto en 2 minutos.' })

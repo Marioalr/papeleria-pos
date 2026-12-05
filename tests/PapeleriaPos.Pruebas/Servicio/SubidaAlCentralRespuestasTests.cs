@@ -15,8 +15,9 @@ namespace PapeleriaPos.Pruebas.Servicio;
 /// <summary>
 /// Lo que hace la tienda con cada respuesta del central (docs/propuestas/central-subida-y-cuadre.md, «La tienda manda», la tabla): un central
 /// de mentiras que contesta lo que la prueba diga, y el trabajo de subida vuelta por vuelta (<see cref="SubidaAlCentral.VueltaAsync"/>).
+/// Lo que hace con las respuestas del cuadre va en <c>SubidaAlCentralRespuestasTests.Cuadre.cs</c>.
 /// </summary>
-public sealed class SubidaAlCentralRespuestasTests : IAsyncLifetime
+public sealed partial class SubidaAlCentralRespuestasTests : IAsyncLifetime
 {
     private readonly string _carpeta = Path.Combine(Path.GetTempPath(), $"pos-subida-respuestas-{Guid.NewGuid():N}");
     private ServicioDePrueba _tienda = null!;
@@ -25,8 +26,10 @@ public sealed class SubidaAlCentralRespuestasTests : IAsyncLifetime
 
     public async Task InitializeAsync()
     {
-        // La bandeja encendida sin enlace (Central:Bandeja): el trabajo de fondo del servicio no tiene enlace y no manda; el de la prueba, sí.
-        _tienda = await ServicioDePrueba.CrearEnCarpetaAsync(Path.Combine(_carpeta, "tienda"), null, ("Central:Bandeja", "true"));
+        // La bandeja encendida sin enlace (Central:Bandeja): el trabajo de fondo del servicio no tiene enlace y no manda; el de la prueba, sí
+        // (con el central encendido en la PC).
+        _tienda = await ServicioDePrueba.CrearEnCarpetaAsync(Path.Combine(_carpeta, "tienda"), null, ("Central:Bandeja", "true"),
+            (EnlaceConElCentral.ClaveActivo, "true"));
         _ = _tienda.Fabrica.Server;
         await using var db = _tienda.Base();
         _enlace = new EnlaceConElCentral(Path.Combine(_carpeta, "prueba.enlace"), NullLogger<EnlaceConElCentral>.Instance);
@@ -39,12 +42,21 @@ public sealed class SubidaAlCentralRespuestasTests : IAsyncLifetime
         ArchivosDePrueba.BorrarCarpeta(_carpeta);
     }
 
-    /// <summary>Contesta con lo que haya en la cola; sin nada, acepta el lote entero. Guarda cada lote que le llega.</summary>
+    /// <summary>
+    /// Contesta con lo que haya en la cola; sin nada, acepta el lote entero. Guarda cada lote que le llega. Con los resúmenes del cuadre,
+    /// igual: contesta lo que haya en su cola y, sin nada, lo de <see cref="CuadreSiNoHayCola"/>; sin eso, 404, como un central que
+    /// todavía no cuadra (lo que ven las pruebas de la subida, que no hablan del cuadre).
+    /// </summary>
     private sealed class CentralDeMentiras : HttpMessageHandler
     {
         public Queue<Func<LoteDeSubida, HttpResponseMessage>> Respuestas { get; } = new();
         public List<LoteDeSubida> Lotes { get; } = [];
         public bool SinRed { get; set; }
+        public Queue<Func<ResumenDelCuadre, HttpResponseMessage>> Cuadres { get; } = new();
+        public Func<ResumenDelCuadre, HttpResponseMessage>? CuadreSiNoHayCola { get; set; }
+        public List<ResumenDelCuadre> Resumenes { get; } = [];
+        /// <summary>Lo que llegó, en orden: «lote» o «cuadre».</summary>
+        public List<string> Llego { get; } = [];
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
@@ -52,6 +64,17 @@ public sealed class SubidaAlCentralRespuestasTests : IAsyncLifetime
                 throw new HttpRequestException("Sin red");
             Assert.Equal("Bearer llave-de-prueba", request.Headers.Authorization?.ToString());
             Assert.Contains(ContratoDeSubida.Compresion, request.Content!.Headers.ContentEncoding);
+            if (request.RequestUri!.AbsolutePath == ContratoDelCuadre.Ruta)
+            {
+                // Como lo lee el central de verdad: con sus topes y revisando la forma que pide el contrato.
+                var resumen = ContratoDelCuadre.LeerResumen(ContratoDelCuadre.Descomprimir(await request.Content.ReadAsByteArrayAsync(cancellationToken)));
+                Resumenes.Add(resumen);
+                Llego.Add("cuadre");
+                return Cuadres.TryDequeue(out var cuadre) ? cuadre(resumen)
+                    : CuadreSiNoHayCola?.Invoke(resumen) ?? new HttpResponseMessage(HttpStatusCode.NotFound);
+            }
+            Assert.Equal(ContratoDeSubida.RutaDeLotes, request.RequestUri.AbsolutePath);
+            Llego.Add("lote");
             var lote = ContratoDeSubida.LeerLote(await ContratoDeSubida.DescomprimirAsync(await request.Content.ReadAsStreamAsync(cancellationToken), cancellationToken));
             Lotes.Add(lote);
             return Respuestas.TryDequeue(out var respuesta) ? respuesta(lote) : Json(HttpStatusCode.OK, new RespuestaDelLote(ResultadoDelLote.Aceptado, lote.Hasta));

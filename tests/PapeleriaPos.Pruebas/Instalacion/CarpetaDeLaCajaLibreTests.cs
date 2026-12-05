@@ -110,11 +110,17 @@ public sealed class CarpetaDeLaCajaLibreTests
     public void Actualizar_revisa_la_carpeta_de_la_caja_antes_de_detener_el_servicio()
     {
         // En Windows el repositorio sale con CRLF: se compara con LF. Lo que corre en orden es el cuerpo del script (fuera de las funciones):
-        // ahí la revisión va justo después de cerrar la caja y antes de llamar a Actualizar, que es la que detiene el servicio.
+        // ahí la revisión va justo después de cerrar la caja y antes de llamar a Actualizar, que es la que detiene el servicio. Desde la
+        // revisión del #342 (O1), lo de antes de tocar nada va en un try, y la caja es lo último de ese try.
         var script = ContratoDelInstaladorTests.SinComentarios(ContratoDelInstaladorTests.Leer("instalacion", "actualizar.ps1").Replace("\r\n", "\n"));
         var cuerpo = CuerpoDelScript(script);
-        var revisar = Regex.Match(cuerpo, @"^if \(\$cajaInstalada\) \{\n    Cerrar-Caja\n    Revisar-Que-Se-Mueve \$carpetaCaja\n\}", RegexOptions.Multiline);
-        Assert.True(revisar.Success, "El cuerpo del script no cierra la caja y en seguida revisa su carpeta");
+        var tramo = Regex.Match(cuerpo, @"^\$script:revisado = \$false\ntry \{\n", RegexOptions.Multiline);
+        Assert.True(tramo.Success, "El cuerpo del script no abre el try de lo de antes de tocar nada");
+        var revisar = Regex.Match(cuerpo,
+            @"^    if \(\$cajaInstalada\) \{\n        Cerrar-Caja\n        Revisar-Que-Se-Mueve \$carpetaCaja\n    \}\n    \$script:revisado = \$true\n\} catch \{",
+            RegexOptions.Multiline);
+        Assert.True(revisar.Success, "El cuerpo del script no cierra la caja y en seguida revisa su carpeta, al final del try");
+        Assert.True(tramo.Index < revisar.Index, "La caja se revisa fuera del try de lo de antes de tocar nada");
         var actualizar = Regex.Match(cuerpo, @"^try \{\n    Actualizar\n\}", RegexOptions.Multiline);
         Assert.True(actualizar.Success, "El cuerpo del script no llama a Actualizar");
         Assert.True(revisar.Index < actualizar.Index, "Se revisa después de llamar a Actualizar");
@@ -161,8 +167,12 @@ public sealed class CarpetaDeLaCajaLibreTests
         Assert.Contains("Test-Path -LiteralPath $datos", terminar);
         var registro = terminar.IndexOf("Escribir \"El registro: $registro.\"", StringComparison.Ordinal);
         Assert.True(registro >= 0, "Terminar no dice dónde quedó el registro");
-        Assert.True(registro < terminar.IndexOf("Escribir $porque 'Red'", StringComparison.Ordinal), "El registro va antes del porqué");
-        Assert.EndsWith("Escribir 'No se cambio nada.'", terminar[..terminar.IndexOf("exit $codigo", StringComparison.Ordinal)].TrimEnd());
+        var porque = terminar.IndexOf("Escribir $porque 'Red'", StringComparison.Ordinal);
+        Assert.True(registro < porque, "El registro va antes del porqué");
+        // Al final, «No se cambio nada»; o, si en esta corrida ya se terminó o se regresó lo que se había cortado, que eso sí cambió.
+        var final = terminar[porque..terminar.IndexOf("exit $codigo", StringComparison.Ordinal)];
+        Assert.Contains("Escribir 'No se cambio nada.'", final);
+        Assert.Contains("if ($script:yaSeRetomo)", final);
     }
 
     [Fact]
@@ -170,13 +180,41 @@ public sealed class CarpetaDeLaCajaLibreTests
     {
         // El instalador enseña los últimos 3 renglones (instalar-pc.ps1, Lo-Que-Dijo): el porqué va en el último, y no al principio.
         Assert.Contains("($lineas | Select-Object -Last $cuantos)", ContratoDelInstaladorTests.Leer("instalacion", "instalar-pc.ps1"));
-        var regresar = ContratoDelInstaladorTests.SinComentarios(
-            ContratoDelInstaladorTests.FuncionDelScript(ContratoDelInstaladorTests.Leer("instalacion", "actualizar.ps1"), "Regresar"));
-        foreach (var salida in new[] { "Salir 1", "Salir 2" })
-        {
-            var antes = regresar[..regresar.IndexOf(salida, StringComparison.Ordinal)].TrimEnd();
-            Assert.EndsWith("Escribir \"La version nueva no quedo porque $porque.\"", antes);
-        }
+        var actualizar = ContratoDelInstaladorTests.Leer("instalacion", "actualizar.ps1");
+        var regresar = ContratoDelInstaladorTests.SinComentarios(ContratoDelInstaladorTests.FuncionDelScript(actualizar, "Regresar"));
+        // Si tampoco pudo regresar (ni intentándolo otra vez), termina en No-Pudo-Regresar, con el mismo porqué.
+        Assert.Contains("Volver-A-Lo-De-Antes $porque", regresar);
+        Assert.Contains("No-Pudo-Regresar $falla $porque",
+            ContratoDelInstaladorTests.SinComentarios(ContratoDelInstaladorTests.FuncionDelScript(actualizar, "Volver-A-Lo-De-Antes")));
+        var noPudo = ContratoDelInstaladorTests.SinComentarios(ContratoDelInstaladorTests.FuncionDelScript(actualizar, "No-Pudo-Regresar"));
+        var dondeRegresar = regresar.IndexOf("Salir 1", StringComparison.Ordinal);
+        Assert.True(dondeRegresar >= 0, "Regresar no termina con Salir 1");
+        Assert.EndsWith("Escribir \"La version nueva no quedo porque $porque.\"", regresar[..dondeRegresar].TrimEnd());
+        // Sin poder regresar, el servicio queda deshabilitado: lo último es «NO VENDAS EN ESTA CAJA», con el porqué (revisión del #323).
+        var dondeNoPudo = noPudo.IndexOf("Salir 2", StringComparison.Ordinal);
+        Assert.True(dondeNoPudo >= 0, "No-Pudo-Regresar no termina con Salir 2");
+        var ultima = noPudo[..dondeNoPudo].TrimEnd().Split('\n')[^1].Trim();
+        Assert.StartsWith("Escribir \"NO VENDAS EN ESTA CAJA: la version nueva no quedo porque $porque", ultima);
+    }
+
+    [Fact]
+    public void Si_el_servicio_no_queda_funcionando_sale_con_2_y_lo_ultimo_es_no_vendas()
+    {
+        // Revisión del #323, tercera vuelta: si esta corrida tocó el servicio (o retomó una cortada) y al salir no queda en marcha y
+        // habilitado, la salida es 2 y lo último que se lee es «NO VENDAS EN ESTA CAJA». Salir y Terminar (con 0 o 1) pasan por esa revisión.
+        var actualizar = ContratoDelInstaladorTests.Leer("instalacion", "actualizar.ps1");
+        var revisar = ContratoDelInstaladorTests.SinComentarios(ContratoDelInstaladorTests.FuncionDelScript(actualizar, "Revisar-Al-Salir"));
+        Assert.Contains("-not $script:tocado", revisar);
+        Assert.Contains("Escribir \"NO VENDAS EN ESTA CAJA: el servicio quedo $como; $porque.\" 'Red'", revisar);
+        Assert.EndsWith("2", revisar.TrimEnd().TrimEnd('}').TrimEnd());
+        Assert.Contains("$codigo = Revisar-Al-Salir $codigo",
+            ContratoDelInstaladorTests.SinComentarios(ContratoDelInstaladorTests.FuncionDelScript(actualizar, "Salir")));
+        var terminar = ContratoDelInstaladorTests.SinComentarios(ContratoDelInstaladorTests.FuncionDelScript(actualizar, "Terminar"));
+        Assert.Contains("$codigo = Revisar-Al-Salir $codigo", terminar);
+        // Con 2, el porqué (que empieza con NO VENDAS) va después de «No se cambio nada».
+        Assert.Contains("if ($codigo -ge 2) { Escribir $porque 'Red' }", terminar);
+        // Fuera de Salir y Terminar, solo se sale con exit en Fallo-Inesperado (que ya revisa) y en el arranque.
+        Assert.DoesNotContain("\n    exit 0", actualizar);
     }
 
     [Fact]

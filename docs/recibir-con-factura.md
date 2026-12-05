@@ -45,7 +45,7 @@ de permisos «Puede/No», los mismos estilos), pero no el componente ni sus dato
 
 ## Qué entiende de la factura
 
-Se probó con la factura de ejemplo del dueño (un mayorista de papelería: 27 conceptos, CFDI 4.0 con adenda del proveedor) y, en
+Se probó con la factura de ejemplo del dueño (un mayorista de papelería, CFDI 4.0 con adenda del proveedor) y, en
 las pruebas, con una ficticia de la misma forma (los datos reales no se copian al repositorio).
 
 | De la factura | Qué hace el POS |
@@ -55,13 +55,13 @@ las pruebas, con una ficticia de la misma forma (los datos reales no se copian a
 | Cada concepto: `NoIdentificacion` | La clave del proveedor: con ella se empareja (la que ya se emparejó, el código de barras si lo es, o la guardada en el producto de ese proveedor) |
 | `Cantidad`, `Unidad` | Lo que dice que llegó, en su unidad; «Pieza» que en realidad es una caja («CJA/12», «C/50», «/6») se empareja con la presentación de la caja |
 | `Importe`, `Descuento`, traslados (IVA, IEPS) | El costo del renglón: importe − descuento + impuestos trasladados, como lo que se paga (igual que el costo de eleventa) |
-| `ClaveUnidad` E48/ACT o `ClaveProdServ` de servicios (70 a 95) | **Servicio, no mercancía** (en la de ejemplo, un cargo de $145.01 con unidad «Unidad de servicio»): no se toma, y se avisa con lo que cobra |
+| `ClaveUnidad` E48/ACT o `ClaveProdServ` de servicios (70 a 95) | **Servicio, no mercancía** (en la de ejemplo, un cargo con unidad «Unidad de servicio»): no se toma, y se avisa con lo que cobra. Salvo un cargo que se reparte ([abajo](#un-cargo-que-se-reparte-en-el-costo-2026-12-03)) |
 | `Moneda` y `TipoCambio` | En dólares se pasa a pesos (ya estaba) |
 | `TipoDeComprobante` E | Nota de crédito: no se toma (ya estaba) |
 | Total contra la suma de los conceptos | Si no cuadra (retenciones, un descuento general), se avisa: «revisa los costos» |
 | Lo que no usa | La clave del SAT de cada producto, el valor unitario (sale del importe), forma y método de pago, el receptor, la adenda del proveedor (con letra, almacén, correos). El XML se guarda tal cual con la compra |
 
-Nada de la factura de ejemplo truena: la lee completa (26 conceptos de mercancía y el servicio), con el BOM del principio y la
+Nada de la factura de ejemplo truena: la lee completa (todos los conceptos de mercancía y el servicio), con el BOM del principio y la
 adenda, y la suma cuadra con el total.
 
 ## Lo que se decidió (2026-11-27; lo marcado «por revisar» se decidió sin el dueño)
@@ -76,7 +76,7 @@ adenda, y la suma cuadra con el total.
 | Productos nuevos | **Desde aquí** (2026-11-28, el dueño): «Nuevo producto» o «Variante de…» abren la ficha de Productos sin dejar la factura, y al guardar se vuelve a ella con el renglón emparejado. Lo emparejado así cuenta como cambio (pide «modificar lo que llegó»), como cualquier emparejamiento a mano. Se empareja con la pieza: si la factura cobra cajas, se da de alta la caja en la ficha y se empareja con «Cambiar» escaneando su código | Hecho; con cajas: por revisar |
 | Esc | Cierra lo de adentro sin dejar la tarea: la ficha (si no hay nada sin guardar), emparejar, la pregunta de recibir, la factura abierta (a la lista) | Hecho |
 | Cuándo entra y a qué costo | **Al recibirla.** Lo que llegó, con el costo de la factura (con descuento e IVA); lo que faltó no entra ni se paga (queda en la bitácora y en el aviso de Telegram para reclamarlo); lo que no venía entra a su último costo | Hecho |
-| El flete y otros servicios | No se toman ni se reparten en el costo de los productos; se avisan con lo que cobran | Por revisar |
+| El flete y otros servicios | No se toman ni se reparten en el costo de los productos; se avisan con lo que cobran. Un cargo configurado sí se reparte (2026-12-03, [abajo](#un-cargo-que-se-reparte-en-el-costo-2026-12-03)) | Por revisar |
 | El precio de venta | No cambia solo: si con el costo nuevo queda debajo del margen mínimo, el aviso de Telegram sugiere el precio, como en las compras | Hecho |
 | Quién ve los costos | Los importes y el total de la factura, solo quien tiene «Compras: la nota y los costos». Quien solo recibe ve qué y cuánto | Por revisar |
 | Que no se aplique dos veces | Por el folio fiscal: la misma factura otra vez abre la que ya estaba (y lo dice); al recibirla se revisa otra vez que no haya entrado en otra compra. Una que ya se cargó en una compra a ciegas no se carga aquí | Hecho |
@@ -84,6 +84,51 @@ adenda, y la suma cuadra con el total.
 | Sin la caja principal | No se hace, como «Agregar inventario» | Hecho |
 
 Límites: hasta 500 renglones por factura y hasta 10 MB de XML.
+
+## Un cargo que se reparte en el costo (2026-12-03)
+
+Un proveedor agrega a sus facturas un cargo que es parte del costo de la mercancía. El dueño (2026-12-03): se reparte por igual entre
+los productos, y en las promociones no se cobra; (2026-12-04) su nombre y su porcentaje van solo en la configuración de la tienda, nunca
+en el repositorio, y el porcentaje puede cambiar en cualquier momento sin que nada falle. Hasta aquí se tomaba como un servicio más:
+no entraba al costo, que quedaba abajo de lo que se paga.
+
+**Cómo viene en el XML** (visto en una factura real de ese proveedor; sus datos no se copian aquí): es un **concepto aparte**, no un
+cargo del comprobante ni algo metido en los precios. Trae cantidad 1, clave de unidad E48 («Unidad de servicio»), una clave de
+producto del SAT de servicios, su descripción con el nombre del cargo, y su propio IVA trasladado (16 %). Su importe es un porcentaje
+del subtotal de los demás conceptos. La adenda del proveedor no lo menciona.
+
+**Qué hace el POS** (se reconoce en cada factura, en lugar de sumar siempre un porcentaje: en las promociones sumarlo inflaría el
+costo). Los ejemplos usan un nombre y un porcentaje inventados:
+
+| Qué | Cómo |
+|---|---|
+| Cómo se reconoce | Por la descripción completa del concepto (sin importar mayúsculas, acentos ni espacios), configurada en la PC que recibe: `servicio.json` (`C:\ProgramData\PapeleriaPos`), sección `Recibir:CargosQueSeReparten`, con el porcentaje de siempre. No va en el código ni en el repositorio: es de un proveedor. Ejemplo: `"Recibir": { "CargosQueSeReparten": [ { "Concepto": "NOMBRE DEL CARGO", "Porcentaje": 1.5 } ] }`; la plantilla (`instalacion/plantilla-servicio.json`) lo trae comentado |
+| Cuánto se reparte | **Lo que cobra la factura** por el cargo, con la misma regla que el costo de los productos: importe − descuento + IVA. El porcentaje configurado no cambia lo que se reparte: solo sirve para avisar |
+| Entre qué | Los renglones de mercancía, en proporción a lo que cobra cada uno **sin impuestos** (importe − descuento), que es sobre lo que el proveedor calcula el cargo. A cada producto con IVA le sube el mismo porcentaje; a uno sin IVA, ese porcentaje más el IVA de su parte del cargo (el cargo sí lo paga). Los demás servicios (el flete) siguen sin tomarse |
+| El redondeo | Cada parte se redondea hacia abajo y lo que sobra (menos de un centavo por renglón) va al renglón que más cobra: la suma de lo repartido es lo que cobra el cargo, sin perder ni duplicar un centavo |
+| Sin el cargo (promoción) | No se suma nada. Si viene en cero (con su descuento), tampoco, y la línea lo dice |
+| En la pantalla | Una línea arriba de los renglones: ««NOMBRE DEL CARGO»: se repartieron $X entre N productos (1.5 % de su costo); ya está en el importe de cada renglón». Quien no ve los costos la ve sin el importe. Si el porcentaje, a una décima, no es el de siempre, un aviso que no detiene la recepción. El cargo no es un renglón: no se empareja con un producto ni entra al inventario |
+| Si el porcentaje cambia | Nada falla, porque se reparte lo que cobra la factura. Si el proveedor lo cambia, el costo sale bien desde la primera factura con el nuevo, y solo aparece el aviso hasta que se corrija `servicio.json`. Lo ya cargado o recibido no se recalcula: cada factura guarda lo que se repartió y el porcentaje de siempre que había al cargarla. La siguiente factura que se carga usa el porcentaje que haya en ese momento. `servicio.json` se lee al arrancar el servicio: el porcentaje nuevo entra al reiniciarlo |
+| Dónde más | Al cargar el XML en «Compras y notas», lo mismo (es el mismo código); la línea sale con los avisos del documento. La bitácora de la carga lo dice |
+| Otros proveedores | Sin cambios: su flete y sus servicios se siguen avisando y no se toman |
+
+Lo repartido se guarda con los avisos del documento de la compra (en un renglón propio), para no cambiar la base mientras la
+corrección de la auditoría 2 tiene migraciones en curso. Una factura que se cargó antes de configurar el cargo se queda como se
+cargó: para repartirlo, se descarta y se vuelve a cargar.
+
+**Decidido sin el dueño, por revisar:**
+
+| Pregunta | Qué quedó |
+|---|---|
+| ¿Sumar siempre el porcentaje o reconocer el cargo en la factura? | Reconocerlo: viene como concepto aparte, y en las promociones no viene |
+| ¿Dónde se configura? | En `servicio.json` de la PC que recibe, no en la pantalla: guardarlo en la base pide una migración y cambiar lo que sube al central. Cuando haya lugar para una migración, puede pasar a Inventario › Proveedores |
+| ¿Cambiar el porcentaje sin reiniciar el servicio? | No por ahora: `ConfiguracionDeLaPc` lee `servicio.json` al arrancar, para toda la configuración del servicio, y recargarlo solo para esto sería otra regla. Mientras no se reinicia, el costo ya sale bien: solo se ve el aviso |
+| ¿Por proveedor o por concepto? | Solo el concepto (el ajuste mínimo): ningún otro proveedor trae un concepto con ese nombre. Si llegara a pasar, se le agrega el RFC |
+| ¿Sobre qué se reparte? | Sobre lo que cobra cada renglón sin impuestos; el redondeo, al que más cobra. Así se cumple el «por igual» del dueño: a cada producto le sube el mismo porcentaje, no la misma cantidad de pesos |
+| ¿Dos cargos configurados distintos en una factura? | No se espera: hoy hay uno. Si pasa, se reparten juntos; la línea los nombra a los dos y lo de siempre es la suma de sus porcentajes |
+| ¿Qué tan lejos del porcentaje de siempre avisa? | Cuando, a una décima, no es el mismo |
+| ¿Una promoción lo dice? | No: sin el cargo no sale la línea. Decir «esta factura no trae el cargo» pediría saber de qué proveedor es (el RFC) |
+| ¿También en «Compras y notas»? | Sí: el mismo XML da el mismo costo por las dos entradas |
 
 ## Lo que no se pudo comprobar
 

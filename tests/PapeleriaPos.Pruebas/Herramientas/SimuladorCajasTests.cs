@@ -27,7 +27,9 @@ public sealed class SimuladorCajasTests(ServicioDePrueba servicio) : IClassFixtu
         var carpeta = Path.Combine(Path.GetTempPath(), $"simulador-prueba-{Guid.NewGuid():N}");
         try
         {
-            // El servicio de la prueba, con su base ficticia, es como el que arranca el simulador con --iniciar-servicio.
+            // El servicio de la prueba, con su base ficticia, es como el que arranca el simulador con --iniciar-servicio. El día del
+            // guion sale de lo vendido en 90 días contra la hora de la PC: la base trae esas ventas recientes a cualquier fecha
+            // (PapeleriaFicticiaReciente; sin eso, desde el 2026-12-03 a la caja 2 no le llegaba cliente para la salida de la tarde).
             var resultado = await new SimuladorCajas(opciones, new Uri("http://localhost/"), _ => servicio.Fabrica.Server.CreateHandler())
             {
                 Base = servicio.Base, Carpeta = carpeta, ServicioPropio = true,
@@ -48,7 +50,17 @@ public sealed class SimuladorCajasTests(ServicioDePrueba servicio) : IClassFixtu
             Assert.Contains(caja2.Devoluciones, d => !d.EsCancelacion);
             Assert.Contains(resultado.Sucesos, s => s.Que.Contains("cambió el precio", StringComparison.Ordinal));
             Assert.True(resultado.Sucesos.Any(s => s.Que.Contains("dio de alta", StringComparison.Ordinal)) || caja1.ArticulosComunes > 0, informe);
-            Assert.All(resultado.Cajas, c => Assert.True(c.Movimientos.Count >= 3));
+            // Las entradas y salidas: cada caja hizo las de su guion (al menos una entrada y una salida; la de la tarde no le toca a una
+            // caja a la que ningún cliente llega tan tarde). Además puede haber retiros, si el efectivo pasó del tope.
+            for (var i = 0; i < resultado.Cajas.Count; i++)
+            {
+                var caja = resultado.Cajas[i];
+                var delGuion = resultado.Guion!.PorCaja[i].Select(t => t.Movimiento).OfType<MovimientoDelGuion>().ToList();
+                Assert.Contains(delGuion, m => m.Tipo == TipoMovimientoCaja.Entrada);
+                Assert.Contains(delGuion, m => m.Tipo == TipoMovimientoCaja.Salida);
+                Assert.All(delGuion, m => Assert.True(caja.Movimientos.Any(x => (x.Tipo, x.MontoCentavos, x.Motivo) == (m.Tipo, m.MontoCentavos, m.Motivo)),
+                    $"La {caja.Nombre} no hizo «{m.Motivo}». {informe}"));
+            }
             Assert.All(resultado.Cajas, c => Assert.Equal(0, c.Corte?.DiferenciaCentavos));
             Assert.Contains("## Tiempos contra las metas", informe);
             Assert.Contains("**Cuadra.**", informe);

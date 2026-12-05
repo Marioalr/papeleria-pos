@@ -70,6 +70,10 @@ public sealed class TarjetasDelContadorEnF2Tests(ServicioConVariasImpresoras ser
         Assert.Contains("Precio estimado", texto);
         Assert.Contains("Celular o copias", texto);
         Assert.Contains("La impresora las contó", texto);
+        // Con Tab, «Papel» (arriba, bajo el precio) va antes que los botones de abajo: en el orden en que se ven (revisión del PR #328).
+        string[] suyos = ["Papel", "Partir o corregir", "Ya se cobró como copias"];
+        Assert.Equal(suyos, (await p.LeerAsync()).Elementos.Where(e => e.Etiqueta == "button")
+            .Select(e => PantallaSinNavegador.Limpio(e.Texto)).Where(suyos.Contains));
 
         // Partirla: 1 fue copia del panel en B/N; del celular se cobran 1 en B/N y 1 a color. Con el teclado: Enter guarda.
         await p.OprimirAsync(await p.BotonAsync("Partir o corregir"));

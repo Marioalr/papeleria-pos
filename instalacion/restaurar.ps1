@@ -179,18 +179,20 @@ function Carpeta-De-Respaldos {
     $porOmision
 }
 
-# Como los nombra el servicio: pos-AAAA-MM-DD.db (el del dia), ...-z-HHmm.db (un corte Z), ...-ahora-HHmm.db («Respaldar ahora») y
-# ...-restaurado-HHmm.db (el que hace al arrancar con un respaldo restaurado).
+# Como los nombra el servicio: pos-AAAA-MM-DD.db (el del dia), ...-z-HHmm.db (un corte Z), ...-ahora-HHmm.db («Respaldar ahora»),
+# ...-restaurado-HHmm.db (el que hace al arrancar con un respaldo restaurado) y ...-antes-de-migrar-HHmmss.db (el que hace antes de
+# migrar la base de una version anterior; con -2, -3... si ya habia uno igual).
 function Tipo-De([string]$archivo) {
     if ($archivo -match '^pos-\d{4}-\d{2}-\d{2}\.db$') { return 'Diario' }
     if ($archivo -match '^pos-\d{4}-\d{2}-\d{2}-z-\d{4}\.db$') { return 'CorteZ' }
     if ($archivo -match '^pos-\d{4}-\d{2}-\d{2}-ahora-\d{4}\.db$') { return 'Ahora' }
     if ($archivo -match '^pos-\d{4}-\d{2}-\d{2}-restaurado-\d{4}\.db$') { return 'Restaurado' }
+    if ($archivo -match '^pos-\d{4}-\d{2}-\d{2}-antes-de-migrar-\d{6}(-\d+)?\.db$') { return 'AntesDeMigrar' }
     'Otro'
 }
 
 function Texto-Del-Tipo([string]$tipo) {
-    switch ($tipo) { 'Diario' { 'diario' } 'CorteZ' { 'corte Z' } 'Ahora' { 'respaldar ahora' } 'Restaurado' { 'al restaurar' } default { 'otro' } }
+    switch ($tipo) { 'Diario' { 'diario' } 'CorteZ' { 'corte Z' } 'Ahora' { 'respaldar ahora' } 'Restaurado' { 'al restaurar' } 'AntesDeMigrar' { 'antes de actualizar' } default { 'otro' } }
 }
 
 # Lo que tiene que haber libre para restaurar un respaldo de $bytes: la copia, y lugar para que el servicio migre y siga escribiendo

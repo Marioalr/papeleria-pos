@@ -592,9 +592,14 @@ public sealed record EfectivoCajaDto(long EsperadoCentavos, long? LimiteCentavos
 /// <param name="FondoSugeridoCentavos">Lo que propone «Abrir turno». Vacío: el fondo se escribe cada vez.</param>
 /// <param name="UmbralCorteCentavos">Una diferencia mayor en el corte de un turno avisa al dueño.</param>
 /// <param name="FichasEnEspera">Los tickets en espera que se ven como ficha; los demás, en «Más». Una caja principal de antes no lo manda: 3.</param>
+/// <param name="VariantesCompactas">
+/// «Modo compacto de las variantes»: → entra a las fichitas de una familia en lugar de desplegarla. Una caja principal de antes no lo manda:
+/// apagado, como siempre.
+/// </param>
 public sealed record ConfiguracionSucursalDto(
     string? NombreTienda, string? Direccion, string? Telefono, TimeOnly HoraApertura, TimeOnly HoraCierre, long? LimiteEfectivoCentavos,
-    long? FondoSugeridoCentavos, long UmbralCorteCentavos, int FichasEnEspera = ConfiguracionSucursal.FichasEnEsperaPorOmision);
+    long? FondoSugeridoCentavos, long UmbralCorteCentavos, int FichasEnEspera = ConfiguracionSucursal.FichasEnEsperaPorOmision,
+    bool VariantesCompactas = false);
 
 /// <summary>
 /// Un cambio a la configuración de la tienda: lo hace quien entró a la caja con «Configuración de la tienda», sin volver a

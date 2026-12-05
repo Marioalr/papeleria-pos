@@ -102,10 +102,70 @@ public sealed class ServidorControlPrintFalso : IAsyncDisposable
 
     public static async Task<ServidorControlPrintFalso> IniciarAsync(string codigo, Action<ServidorControlPrintFalso>? preparar = null)
     {
+        await Calentado.Value;
         var servidor = new ServidorControlPrintFalso(codigo);
         preparar?.Invoke(servidor);
         await servidor.ArrancarAsync();
         return servidor;
+    }
+
+    /// <summary>
+    /// Una vez por proceso, antes del primer falso de las pruebas: un saludo con cada certificado y una búsqueda de trabajos contra
+    /// un falso aparte, con plazo amplio. La primera conexión TLS del proceso arma todo por primera vez (Kestrel con HTTPS, el contexto de cada certificado,
+    /// Schannel en Windows, el JIT de todo eso), y en el CI de Windows, compilando a la par, el primer saludo de la corrida se pasó
+    /// del plazo del cliente (<see cref="global::PapeleriaPos.Impresiones.ControlPrint.ClienteControlPrint.PlazoSaludo"/>; 7.7 s en
+    /// el #325, el 2026-12-03) mientras los cuarenta y tantos que siguieron tardaron una décima de segundo. Lo que miden las pruebas
+    /// es el saludo y lo que viene después, no el arranque del proceso.
+    /// </summary>
+    private static readonly Lazy<Task> Calentado = new(CalentarAsync);
+
+    private static async Task CalentarAsync()
+    {
+        try
+        {
+            await using var falso = new ServidorControlPrintFalso("AAAA-BBBB-CCCC-DDDD");
+            falso.Trabajos.AddRange(DatosDeControlPrint.Trabajos(60, new DateTime(2026, 8, 1, 6, 0, 0, DateTimeKind.Utc),
+                new DateTime(2026, 10, 24, 23, 0, 0, DateTimeKind.Utc)));
+            await falso.ArrancarAsync();
+            // Un cliente nuevo cada vez: una conexión nueva, que presenta el certificado de ahora.
+            HttpClient SinPlazoCorto() => new(new SocketsHttpHandler
+            {
+                UseProxy = false,
+                SslOptions = new SslClientAuthenticationOptions { RemoteCertificateValidationCallback = (_, _, _, _) => true },
+            })
+            {
+                BaseAddress = new Uri($"https://127.0.0.1:{falso.Puerto}/"),
+                Timeout = TimeSpan.FromMinutes(2),
+            };
+            foreach (var certificado in new[] { CertificadoDePrueba, OtroCertificado })
+            {
+                falso.Certificado = certificado;
+                using var http = SinPlazoCorto();
+                using var respuesta = await http.GetAsync("api/hello?nonce=00112233445566778899AABBCCDDEEFF");
+                await respuesta.Content.ReadAsStringAsync();
+            }
+            falso.Certificado = CertificadoDePrueba;
+            // La búsqueda de trabajos, la llamada que más arma (en el CI de Windows fue la que se pasó de su plazo): primero sin plazo
+            // corto, para que el falso arme la respuesta y su JSON por primera vez.
+            using (var http = SinPlazoCorto())
+            {
+                using var pedido = new HttpRequestMessage(HttpMethod.Post, "api/jobs/search")
+                {
+                    Content = new StringContent("""{"limit":50}""", Encoding.UTF8, "application/json"),
+                };
+                pedido.Headers.Add("X-CP-Key", falso.Codigo);
+                using var respuesta = await http.SendAsync(pedido);
+                await respuesta.Content.ReadAsStringAsync();
+            }
+            // Y el cliente de verdad (su manejador, su revisión del certificado, el saludo, la búsqueda), ya con lo de arriba armado.
+            using var cliente = await global::PapeleriaPos.Impresiones.ControlPrint.ClienteControlPrint.ConectarAsync(
+                new global::PapeleriaPos.Impresiones.ControlPrint.OpcionesClienteControlPrint("127.0.0.1", falso.Puerto), falso.Codigo);
+            await cliente.BuscarTrabajosAsync(new global::PapeleriaPos.Impresiones.ControlPrint.BusquedaTrabajosControlPrint { Limite = 50 });
+        }
+        catch (Exception)
+        {
+            // Solo calienta: si algo no sale aquí, la prueba que lo necesite lo dirá con su propio mensaje.
+        }
     }
 
     /// <summary>Cambia los costos y sube su contador, como cuando el dueño guarda Ajustes → Costos.</summary>

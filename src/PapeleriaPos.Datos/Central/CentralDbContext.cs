@@ -6,7 +6,8 @@ namespace PapeleriaPos.Datos.Central;
 /// <summary>
 /// <c>central.db</c>: lo propio del central (docs/propuestas/central-subida-y-cuadre.md, «Los archivos del central»), con su contexto y
 /// sus migraciones (<c>Central/Migraciones</c>), aparte del <see cref="PosDbContext"/> de las tiendas: las sucursales enlazadas con la
-/// huella de su llave (y si esperan a que se actualice el central), los códigos de enlace, las épocas apartadas y los avisos para el dueño. Las filas de cada sucursal no van aquí: van en su
+/// huella de su llave (y si esperan a que se actualice el central), los códigos de enlace, las épocas apartadas, los avisos para el dueño
+/// y cómo salió cada cuadre (<see cref="CuadreDeSucursal"/>). Las filas de cada sucursal no van aquí: van en su
 /// réplica (<see cref="ReplicasDelCentral"/>).
 /// <para>
 /// Para una migración nueva: <c>dotnet ef migrations add Nombre --project src/PapeleriaPos.Datos --context CentralDbContext
@@ -23,6 +24,7 @@ public class CentralDbContext(DbContextOptions<CentralDbContext> options) : DbCo
     public DbSet<EpocaApartada> EpocasApartadas => Set<EpocaApartada>();
     public DbSet<AvisoDelCentral> Avisos => Set<AvisoDelCentral>();
     public DbSet<FilaQuitadaPorChoque> FilasQuitadas => Set<FilaQuitadaPorChoque>();
+    public DbSet<CuadreDeSucursal> Cuadres => Set<CuadreDeSucursal>();
 
     /// <summary>
     /// Las opciones para <c>central.db</c> en <paramref name="carpeta"/>. Sin pool: cada operación abre y cierra, y la carpeta se puede
@@ -87,6 +89,18 @@ public class CentralDbContext(DbContextOptions<CentralDbContext> options) : DbCo
             e.Property(a => a.Texto).IsRequired();
             e.HasIndex(a => a.FechaUtc);
             e.HasIndex(a => new { a.SucursalId, a.Motivo, a.ResueltoUtc });
+        });
+        modelBuilder.Entity<CuadreDeSucursal>(e =>
+        {
+            e.ToTable("Cuadres");
+            e.HasKey(c => c.Id);
+            e.Property(c => c.Resultado).IsRequired();
+            e.Property(c => c.Distintas).IsRequired();
+            e.Property(c => c.SinComparar).IsRequired();
+            e.Property(c => c.SiguenDistintas).IsRequired();
+            // Los de una sucursal, del más nuevo al más viejo (el Id va con el orden en que llegaron); y por fecha, para quitar los viejos.
+            e.HasIndex(c => c.SucursalId);
+            e.HasIndex(c => c.FechaUtc);
         });
     }
 }
@@ -227,12 +241,77 @@ public class AvisoDelCentral
     public DateTime? ResueltoUtc { get; set; }
 }
 
+/// <summary>
+/// Un cuadre de una sucursal (docs/propuestas/central-cuadre.md, «Cuando no coincide»): cada resumen que mandó la tienda y cómo
+/// salió al compararlo con su réplica. Con ellos el central cuenta las rondas de una diferencia y sabe cuándo fue el último. Solo
+/// nombres de tablas del modelo del central: nunca cuántas filas, sumas ni importes, ni un nombre que haya escrito la tienda. Lo
+/// del día como negocio (paso 6d) todavía no tiene dónde guardarse: llega con su propia migración.
+/// </summary>
+public class CuadreDeSucursal
+{
+    public int Id { get; set; }
+
+    public Guid SucursalId { get; set; }
+
+    /// <summary>La época de la tienda cuando tomó su resumen.</summary>
+    public Guid Epoca { get; set; }
+
+    /// <summary>El cambio hasta donde iba ese resumen: el instante que se compara.</summary>
+    public long Hasta { get; set; }
+
+    /// <summary>Cuándo llegó, con la hora del central.</summary>
+    public DateTime FechaUtc { get; set; }
+
+    /// <summary>Cómo salió, con su nombre del contrato: <c>cuadra</c>, <c>distinto</c>, <c>otroInstante</c>, <c>sinComparar</c> o <c>espera</c>.</summary>
+    public required string Resultado { get; set; }
+
+    /// <summary>
+    /// Las tablas que no coincidieron y, si llegaron sus tramos, en cuántos: un arreglo JSON de <c>{"tabla":…,"tramos":…}</c>
+    /// (<see cref="TablaDistinta"/>).
+    /// </summary>
+    public string Distintas { get; set; } = "[]";
+
+    /// <summary>
+    /// Las tablas del modelo del central que no se compararon (la tienda no la mandó, o sus columnas no son las del central), como
+    /// arreglo JSON de nombres.
+    /// </summary>
+    public string SinComparar { get; set; } = "[]";
+
+    /// <summary>Cuántas tablas mandó la tienda que el central no conoce. Sus nombres no se guardan: los eligió ella.</summary>
+    public int Desconocidas { get; set; }
+
+    /// <summary>
+    /// Las tablas cuya última comparación no coincidió, al guardar este cuadre: desde cuándo y si ya son una diferencia, como
+    /// arreglo JSON de <c>{"tabla":…,"desdeUtc":…,"enDiferencia":…}</c> (<see cref="TablaQueSigue"/>). Pasa de un cuadre de la
+    /// sucursal al siguiente; por eso su último cuadre no se borra aunque sea viejo.
+    /// </summary>
+    public string SiguenDistintas { get; set; } = "[]";
+
+    /// <summary>La estructura que decía la tienda (su última migración); nula si mandó un cuadre que este central no lee.</summary>
+    public string? Estructura { get; set; }
+
+    /// <summary>La versión del programa de la tienda; nula igual que <see cref="Estructura"/>.</summary>
+    public string? Programa { get; set; }
+}
+
 /// <summary>Los motivos de los avisos que duran (<see cref="AvisoDelCentral.Motivo"/>).</summary>
 public static class MotivosDeAviso
 {
     public const string TopeDeApartadas = "tope-de-apartadas";
     public const string PocoDisco = "poco-disco";
     public const string ReplicaDanada = "replica-danada";
+
+    /// <summary>
+    /// La réplica de una sucursal no coincide con la tienda y no se corrigió sola; se quita cuando las tablas que estaban en
+    /// diferencia se compararon y coinciden.
+    /// </summary>
+    public const string CuadreDiferencia = "cuadre-diferencia";
+
+    /// <summary>
+    /// La réplica de una sucursal está ahí pero el cuadre no la puede leer (los lotes pueden seguir entrando); se quita cuando un
+    /// cuadre la lee entera.
+    /// </summary>
+    public const string ReplicaSinCuadrar = "replica-sin-cuadrar";
 }
 
 /// <summary>Para <c>dotnet ef migrations add … --context CentralDbContext</c>: no se conecta a ninguna base real.</summary>

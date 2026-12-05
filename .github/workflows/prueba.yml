@@ -117,9 +117,11 @@ jobs:
           & $iscc "/DVersion=1.0.${{ github.run_number }}" instalacion/papeleria-pos.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      # En un PR, con otro nombre: lo bajan las pruebas de abajo, y así no empieza como el de la tienda («PapeleriaPos-Instalador-», el
+      # que busca la caja de la tienda al actualizarse; auditoría 2, A12-01).
       - uses: actions/upload-artifact@v4
         with:
-          name: PapeleriaPos-Instalador-1.0.${{ github.run_number }}
+          name: ${{ github.event_name == 'pull_request' && 'PR-' || '' }}PapeleriaPos-Instalador-1.0.${{ github.run_number }}
           path: publicar/PapeleriaPos-Instalador-1.0.${{ github.run_number }}.exe
           retention-days: 30
 
@@ -181,8 +183,9 @@ jobs:
   # El instalador de arriba, sin preguntar, en un Windows limpio (docs/instalacion.md, «Lo que revisa el CI»): otra copia corriendo
   # y una respuesta que no se puede usar (no cambia nada), «Otra caja», desinstalarla, «Caja principal» con eleventa y Control Print
   # de mentiras (nada contesta: se dice, y no detiene nada), «La única caja» encima, desinstalar sin borrar los datos, actualizar una
-  # caja instalada con los scripts de hoy (la caja 2) y desinstalar borrando los datos (lo de eleventa se queda, y una junction no se
-  # sigue). Cada paso dice qué revisa («bien: …»); el último enseña los registros si algo falló.
+  # caja instalada con los scripts de hoy (la caja 2), la misma versión con el servicio sin contestar (sigue, y dice NO VENDAS) y
+  # desinstalar borrando los datos (lo de eleventa se queda, y una junction no se sigue). Cada paso dice qué revisa («bien: …»); el
+  # último enseña los registros si algo falló.
   instalador-en-windows:
     needs: instalador
     runs-on: windows-latest
@@ -204,7 +207,7 @@ jobs:
 
       - uses: actions/download-artifact@v4
         with:
-          name: PapeleriaPos-Instalador-1.0.${{ github.run_number }}
+          name: ${{ github.event_name == 'pull_request' && 'PR-' || '' }}PapeleriaPos-Instalador-1.0.${{ github.run_number }}
           path: instalador
 
       - name: Sin cambiar nada - otra copia corriendo, y una respuesta que no se puede usar
@@ -412,6 +415,110 @@ jobs:
           Que ((Leer-Json $ServicioJson).Eleventa.Escribir -eq $true) 'y Escribir sigue como lo dejo el dueño'
           Que (Regla 'Papeleria POS - buscar en la red') 'con su firewall de siempre'
 
+      # Auditoría 2, A12-03, con el instalador: de la 1.0.0 (el paquete del paso de antes) a la de esta corrida, el instalador se corta como
+      # en un apagón (él y lo que corre) en cuanto actualizar.ps1 deja en su nota que va a arrancar el servicio nuevo. Lo que el apagón le
+      # hace al servicio se hace aquí (Como-Tras-Un-Apagon): deshabilitado y sin correr. El instalador otra vez termina esa actualización
+      # y lo dice («actualizacion-cortada»), con la versión de antes de esa vez.
+      - name: Una actualizacion cortada a la mitad - el instalador otra vez la termina y lo dice
+        timeout-minutes: 15
+        run: |
+          . .github\instalacion\ayudas.ps1
+          . .github\instalacion\instalador.ps1
+          $r = Correr (Join-Path $Paquetes 'v100\actualizar.ps1') @('-Forzar')
+          Que ($r.Codigo -eq 0 -and $null -ne (Esperar-Version '1.0.0' 60)) 'de vuelta en la 1.0.0'
+          New-Item -ItemType Directory -Force -Path $RegistrosDelInstalador | Out-Null
+          $argumentos = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', (Argumento "/LOG=$(Join-Path $RegistrosDelInstalador 'cortado.log')"))
+          $proceso = Start-Process -FilePath $Instalador -ArgumentList $argumentos -PassThru
+          $null = $proceso.Handle
+          $vio = $false
+          $limite = (Get-Date).AddMinutes(10)
+          while (-not $proceso.HasExited -and (Get-Date) -lt $limite) {
+            $nota = Get-Content -LiteralPath $NotaDeActualizacion -Raw -ErrorAction SilentlyContinue
+            if ($nota -match '(?m)^arranco=\S') {
+              # Primero actualizar.ps1, para que no siga; luego instalar-pc.ps1 y el instalador (y su copia en la carpeta temporal).
+              foreach ($cual in @('actualizar.ps1', 'instalar-pc.ps1')) {
+                Get-CimInstance -ClassName Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.CommandLine -like "*$cual*" } |
+                  ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+              }
+              Get-Process | Where-Object { $_.Path -and ($_.Path -like '*\is-*.tmp\*' -or $_.Id -eq $proceso.Id) } | Stop-Process -Force -ErrorAction SilentlyContinue
+              $vio = $true
+              break
+            }
+            Start-Sleep -Milliseconds 200
+          }
+          Que $vio 'se corto al ir a arrancar el servicio nuevo'
+          Que (Como-Tras-Un-Apagon) 'el servicio quedo como tras el apagon: deshabilitado y sin correr'
+          Que ((Version-De $ExeCaja) -eq $VersionDelInstalador) "la caja ya era la $VersionDelInstalador"
+          Que ($null -eq (Estado)) 'y el servicio, deshabilitado, no contesta'
+
+          $r = Instalar 'despues-del-corte'
+          Que ($r.Codigo -in @(0, 10)) "el instalador otra vez termino (con $($r.Codigo))"
+          $resultado = Resultado-Del-Instalador
+          Que ($resultado['actualizacion-cortada'] -eq 'terminada') 'dice que termino la actualizacion que se habia cortado'
+          Que ($resultado['programa'] -eq 'actualizado' -and $resultado['version-antes'] -eq '1.0.0') "de la 1.0.0 a la $($resultado['version'])"
+          Que ($resultado['servicio'] -eq 'contesta' -and $null -ne (Esperar-Version $VersionDelInstalador 60)) "el servicio contesta con la $VersionDelInstalador"
+          Que ((Get-Service -Name PapeleriaPos).StartType -eq 'Automatic') 'y quedo automatico'
+          Que (-not (Test-Path -LiteralPath $NotaDeActualizacion)) 'sin la nota'
+          Que (Marca revisar) 'la marca sigue en la base'
+
+      # La misma versión y el servicio habilitado que no contesta: actualizar.ps1 termina con 2 sin tocar el programa ni la base («ya esta
+      # instalada…, pero el servicio no contesta»). El instalador no se detiene ahí: sigue con lo demás del paso instalar (el firewall, la
+      # configuración) y con el paso revisar, y como sigue sin contestar dice NO VENDAS con lo suyo, no «no se pudo arreglar sin arriesgar la
+      # base». Aquí no contesta porque escucha en otro puerto (Urls en servicio.json), como en instalacion.yml. Con las mismas respuestas no
+      # cambia la configuración y el paso revisar no lo reinicia: se le espera.
+      - name: La misma version y el servicio no contesta - el instalador sigue con la configuracion y lo revisa, y dice no vendas
+        timeout-minutes: 15
+        run: |
+          . .github\instalacion\ayudas.ps1
+          . .github\instalacion\instalador.ps1
+          Que ($null -ne (Esperar-Version $VersionDelInstalador 60)) "en la $VersionDelInstalador"
+          $original = [IO.File]::ReadAllBytes($ServicioJson)
+          $antes = @(Respaldos | ForEach-Object { $_.Name })
+          $buscar = 'Papeleria POS - buscar en la red'
+          try {
+            # En marcha, pero escuchando en otro puerto: en el de siempre no contesta. Lo demás de servicio.json, tal cual.
+            $texto = [IO.File]::ReadAllText($ServicioJson)
+            $conUrls = ([regex]'(?m)^\{').Replace($texto, '{ "Urls": "http://localhost:5079",', 1)
+            Que ($conUrls -ne $texto) 'servicio.json empieza con su llave en un renglon'
+            [IO.File]::WriteAllText($ServicioJson, $conUrls, (New-Object System.Text.UTF8Encoding $true))
+            Que ((Leer-Json $ServicioJson).Urls -eq 'http://localhost:5079') 'con Urls en otro puerto'
+            Restart-Service -Name PapeleriaPos
+            $enOtro = $null
+            $limite = (Get-Date).AddSeconds(120)
+            while (-not $enOtro -and (Get-Date) -lt $limite) {
+              try { $enOtro = Invoke-RestMethod -Uri 'http://localhost:5079/api/estado' -UseBasicParsing -TimeoutSec 5 } catch { Start-Sleep -Seconds 2 }
+            }
+            Que ($enOtro.version -eq $VersionDelInstalador -and (Get-Service -Name PapeleriaPos).Status -eq 'Running' -and $null -eq (Estado)) 'en marcha en otro puerto, y en el de siempre no contesta'
+            # Sin su regla del 5081: el paso instalar la pone después del programa (es «Caja principal»). Si vuelve, siguió.
+            netsh advfirewall firewall delete rule name="$buscar" | Out-Null
+            $global:LASTEXITCODE = 0
+            Que (-not (Regla $buscar)) 'sin la regla del 5081'
+            $huellaCaja = (Get-FileHash -LiteralPath $CajaJson).Hash
+            $huellaServicio = (Get-FileHash -LiteralPath $ServicioJson).Hash
+
+            $r = Instalar 'sin-contestar'
+            Que ($r.Codigo -eq 10) "el instalador termino con avisos (10; termino con $($r.Codigo)), no con 12 (no pudo regresar)"
+            $resultado = Resultado-Del-Instalador
+            Que ($resultado['servicio-al-actualizar'] -eq 'no-contesta') 'dice que el servicio no contesto al actualizar'
+            Que ($resultado['programa'] -eq 'igual' -and $resultado['version'] -eq $VersionDelInstalador) "ya tenia la $VersionDelInstalador y siguio (programa='$($resultado['programa'])')"
+            Que (Regla $buscar) 'siguio con lo demas del paso instalar: volvio la regla del 5081'
+            Que ($resultado['configuracion'] -eq 'igual') "y con la configuracion: la escribio y no cambio nada (configuracion='$($resultado['configuracion'])')"
+            Que ((Get-FileHash -LiteralPath $ServicioJson).Hash -eq $huellaServicio -and (Get-FileHash -LiteralPath $CajaJson).Hash -eq $huellaCaja) 'servicio.json y caja.json quedaron igual'
+            Que ($resultado['revision'] -eq 'bien' -and $resultado['servicio'] -eq 'no-contesta') "corrio el paso revisar y dice que sigue sin contestar (revision='$($resultado['revision'])', servicio='$($resultado['servicio'])')"
+            Que ($resultado['aviso'] -match '^NO VENDAS EN ESTA CAJA\. Ya ten.a esta versi.n, pero el servicio no contesta' -and $resultado['aviso'] -notmatch 'arriesgar la base') "dice NO VENDAS con lo suyo: $($resultado['aviso'])"
+            $sigue = try { Invoke-RestMethod -Uri 'http://localhost:5079/api/estado' -UseBasicParsing -TimeoutSec 5 } catch { $null }
+            Que ((Get-Service -Name PapeleriaPos).Status -eq 'Running' -and $null -ne $sigue) 'el servicio sigue en marcha en el otro puerto: nadie lo detuvo'
+            Que ((Respaldos-Nuevos $antes).Count -eq 0 -and (Marca revisar)) 'sin respaldo nuevo, y la base es la misma'
+          } finally {
+            [IO.File]::WriteAllBytes($ServicioJson, $original)
+            Restart-Service -Name PapeleriaPos -ErrorAction SilentlyContinue
+            if (-not (Regla $buscar)) {
+              netsh advfirewall firewall add rule name="$buscar" dir=in action=allow protocol=UDP localport=5081 remoteip=localsubnet profile=any | Out-Null
+              $global:LASTEXITCODE = 0
+            }
+          }
+          Que ($null -ne (Esperar-Version $VersionDelInstalador 60)) "otra vez en el puerto de siempre: contesta la $VersionDelInstalador"
+
       - name: Desinstalar y borrar tambien los datos - lo de eleventa se queda y una junction no se sigue
         run: |
           . .github\instalacion\ayudas.ps1
@@ -524,7 +631,7 @@ jobs:
 
       - uses: actions/download-artifact@v4
         with:
-          name: PapeleriaPos-Instalador-1.0.${{ github.run_number }}
+          name: ${{ github.event_name == 'pull_request' && 'PR-' || '' }}PapeleriaPos-Instalador-1.0.${{ github.run_number }}
           path: instalador
 
       # El paquete para actualizar de esta misma corrida: su servicio, suelto en otro puerto, hace de principal mientras esta PC es la caja 2.

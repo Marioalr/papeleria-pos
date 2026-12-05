@@ -11,6 +11,7 @@ namespace PapeleriaPos.Impresiones.Pruebas.ControlPrint;
 /// El cliente de Control Print contra un Control Print falso con el mismo protocolo (<see cref="ServidorControlPrintFalso"/>):
 /// el saludo y la prueba del código, el certificado fijado, los errores, las lecturas y que nunca escribe.
 /// </summary>
+[Collection(ControlPrintSinOtrasALaPar.Nombre)]
 public sealed class ClienteControlPrintTests : IAsyncLifetime
 {
     /// <summary>Inventado, con el formato de Control Print.</summary>

@@ -1,7 +1,11 @@
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Metadata;
+using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.Logging;
+using PapeleriaPos.Datos.Central;
+using PapeleriaPos.Nucleo.Central;
 
 namespace PapeleriaPos.Datos;
 
@@ -388,6 +392,166 @@ public static class BandejaDelCentral
             comando.CommandText = $"DELETE FROM \"{Tabla}\"";
             comando.ExecuteNonQuery();
         }
+    }
+
+    // ── El cuadre: marcar lo que no coincide (docs/propuestas/central-cuadre.md, «Cuando no coincide») ──────────────────
+
+    /// <summary>Cuántas llaves se marcan en cada transacción: entre una y otra pasa el cobro que esperaba el candado.</summary>
+    private const int LlavesPorTransaccion = 500;
+
+    /// <summary>
+    /// Con más filas de la tienda por marcar que estas, ya no se marcan una por una: la tabla entera, de una sola orden. Es lo más que
+    /// trae un detalle; de ahí para arriba, guardar cada llave en memoria y escribirla suelta cuesta más que marcar todo.
+    /// </summary>
+    public const int LlavesSueltasMaximas = ContratoDelCuadre.LlavesDelDetalleMaximas;
+
+    /// <summary>
+    /// Marca en la bandeja las filas de <paramref name="tabla"/> con esas llaves, existan o no: la que existe sube como está y la que no,
+    /// como borrada. La que ya estaba marcada se queda con su marca. Es lo único que el cuadre escribe: nunca toca la tabla.
+    /// <para>
+    /// Las llaves vienen de fuera (del detalle que contesta el central), así que solo se marca la que tiene la forma de una llave de esa
+    /// tabla: tantos valores como columnas tiene su llave, ninguno nulo y cada uno del tipo de su columna. Es la misma regla con que se
+    /// revisa un lote antes de mandarlo (<see cref="AplicadorDeLotes.Revisar"/>): una marca con otra forma armaría un lote que no pasa, y
+    /// la subida se detendría. Las que no la tienen se saltan y se cuentan. Los valores van como parámetros, nunca en el texto de la
+    /// consulta.
+    /// </para>
+    /// </summary>
+    /// <returns>Cuántas marcas nuevas puso y cuántas llaves se saltó por su forma.</returns>
+    public static async Task<(int Marcadas, int Saltadas)> MarcarLlavesAsync(PosDbContext db, string tabla,
+        IEnumerable<IReadOnlyList<ValorDeFila>> llaves, CancellationToken ct = default)
+    {
+        // El nombre que llega solo se busca entre los del modelo; a la consulta va el del modelo.
+        var entidad = db.Model.GetEntityTypes()
+                .SingleOrDefault(e => e.FindOwnership() is null && e.GetTableName() == tabla && LoQueSubeAlCentral.Viaja(e.ClrType))
+            ?? throw new ArgumentException("No es una tabla que suba al central.", nameof(tabla));
+        var regla = new AplicadorDeLotes.TablaDeLaReplica(entidad);
+        var tipos = regla.Llave.Select(columna => regla.Tipos[columna].Tipo).ToList();
+        var buenas = new List<IReadOnlyList<ValorDeFila>>();
+        var saltadas = 0;
+        foreach (var llave in llaves)
+        {
+            // Los bytes no caben en json_array: ninguna tabla que viaja los tiene en su llave.
+            if (llave is not null && llave.Count == tipos.Count
+                && !llave.Where((valor, i) => valor.Valor is null or byte[] || valor.Valor.GetType() != tipos[i]).Any())
+                buenas.Add(llave);
+            else
+                saltadas++;
+        }
+
+        var marcadas = 0;
+        var marcar = $"INSERT INTO \"{Tabla}\" (\"Tabla\", \"Llave\") VALUES ('{regla.Nombre}', "
+            + $"json_array({string.Join(", ", tipos.Select((_, i) => $"$k{i}"))})) ON CONFLICT (\"Tabla\", \"Llave\") DO NOTHING";
+        foreach (var grupo in buenas.Chunk(LlavesPorTransaccion))
+        {
+            await using var transaccion = db.Database.CurrentTransaction is null ? await db.Database.BeginTransactionAsync(ct) : null;
+            await using var comando = db.Database.GetDbConnection().CreateCommand();
+            comando.Transaction = db.Database.CurrentTransaction!.GetDbTransaction();
+            comando.CommandText = marcar;
+            for (var i = 0; i < tipos.Count; i++)
+            {
+                var parametro = comando.CreateParameter();
+                parametro.ParameterName = $"$k{i}";
+                comando.Parameters.Add(parametro);
+            }
+            foreach (var llave in grupo)
+            {
+                for (var i = 0; i < tipos.Count; i++)
+                    comando.Parameters[i].Value = llave[i].Valor;
+                marcadas += await comando.ExecuteNonQueryAsync(ct);
+            }
+            if (transaccion is not null)
+                await transaccion.CommitAsync(ct);
+        }
+        return (marcadas, saltadas);
+    }
+
+    /// <summary>
+    /// Con el detalle que contestó el central de una tabla (las llaves que él tiene en los tramos que no coinciden, con la huella de cada
+    /// fila), marca lo distinto: la fila que la tienda tiene y el central no, la que los dos tienen con otra huella y la que solo tiene el
+    /// central (sube como borrada). Lee la tabla de la tienda una vez, de un mismo momento y sin el candado de escritura; quien llama no
+    /// trae una transacción en curso. Las filas se comparan como están ahora, no como estaban en el instante del cuadre: lo que cambió
+    /// después ya tiene su marca, y una marca de más no hace daño (sube una fila que el central ya tenía igual).
+    /// <para>
+    /// Al detalle no se le cree más que eso: una llave que no es de la tabla, o que no cae en el tramo que dice, solo puede acabar en
+    /// una marca (<see cref="MarcarLlavesAsync"/> revisa su forma), nunca en un cambio a la tabla.
+    /// </para>
+    /// <para>
+    /// Si las filas de la tienda por marcar pasan de <paramref name="llavesSueltasMaximas"/> (al central le falta casi toda una tabla
+    /// grande), se marca la tabla entera de una sola orden, y por llave solo lo que el central tiene de más.
+    /// </para>
+    /// </summary>
+    /// <returns>Cuántas marcas nuevas puso y cuántas llaves se saltó por su forma.</returns>
+    public static async Task<(int Marcadas, int Saltadas)> MarcarLoDistintoAsync(PosDbContext db, DetalleDeUnaTabla delCentral,
+        CancellationToken ct = default, int llavesSueltasMaximas = LlavesSueltasMaximas)
+    {
+        // El nombre que llega solo se busca entre los del modelo.
+        var tabla = ResumenDeLaBase.Tablas.FirstOrDefault(t => string.Equals(t.Nombre, delCentral.Tabla, StringComparison.Ordinal))
+            ?? throw new ArgumentException("No es una tabla que suba al central.", nameof(delCentral));
+        // De cada tramo del detalle, lo que el central tiene: por la forma fija de su llave, la llave y la huella de la fila.
+        var forma = new FormaFija();
+        var suyas = new Dictionary<int, Dictionary<string, FilaDelDetalle>>();
+        foreach (var tramo in delCentral.Tramos ?? [])
+        {
+            if (tramo is not { Tramo: >= 0 and < ContratoDelCuadre.Tramos })
+                continue;
+            if (!suyas.TryGetValue(tramo.Tramo, out var delTramo))
+                suyas[tramo.Tramo] = delTramo = new Dictionary<string, FilaDelDetalle>(StringComparer.Ordinal);
+            foreach (var fila in tramo.Llaves ?? [])
+            {
+                if (fila?.Llave is null)
+                    continue;
+                forma.Empezar();
+                foreach (var valor in fila.Llave)
+                    forma.Agregar(valor);
+                delTramo[Convert.ToBase64String(forma.Escrito)] = fila;
+            }
+        }
+        if (suyas.Count == 0)
+            return (0, 0);
+
+        var porMarcar = new List<IReadOnlyList<ValorDeFila>>();
+        var entera = false;
+        await ReportesDeVentas.EnUnMismoMomentoAsync(db, () =>
+        {
+            using var leer = ((SqliteConnection)db.Database.GetDbConnection()).CreateCommand();
+            leer.Transaction = (SqliteTransaction)db.Database.CurrentTransaction!.GetDbTransaction();
+            leer.CommandText = tabla.Leer;
+            using var lector = leer.ExecuteReader();
+            var valores = new object[tabla.Columnas.Count];
+            var filas = 0L;
+            while (lector.Read())
+            {
+                if ((++filas & 0xFFF) == 0)
+                    ct.ThrowIfCancellationRequested();
+                lector.GetValues(valores);
+                forma.Empezar();
+                foreach (var posicion in tabla.PosicionesDeLaLlave)
+                    forma.Agregar(valores[posicion]);
+                if (!suyas.TryGetValue(forma.Tramo(), out var delTramo))
+                    continue;
+                var llave = Convert.ToBase64String(forma.Escrito);
+                forma.Empezar();
+                foreach (var valor in valores)
+                    forma.Agregar(valor);
+                // El central la tiene igual: es la única que no se marca.
+                if (delTramo.Remove(llave, out var suya) && suya.Huella == forma.Huella() || entera)
+                    continue;
+                if (porMarcar.Count >= llavesSueltasMaximas)
+                {
+                    // Ya son demasiadas: la tabla entera. Se sigue leyendo solo para saber qué tiene el central de más.
+                    entera = true;
+                    porMarcar.Clear();
+                    continue;
+                }
+                porMarcar.Add(tabla.PosicionesDeLaLlave.Select(posicion => ValorDeFila.DeSqlite(valores[posicion])).ToList());
+            }
+            return Task.FromResult(filas);
+        }, ct);
+        // Lo que quedó solo lo tiene el central: se marca, y como aquí no existe sube «se borró».
+        porMarcar.AddRange(suyas.Values.SelectMany(delTramo => delTramo.Values).Select(fila => fila.Llave));
+        var deLaTabla = entera ? await MigracionesQueEscriben.MarcarTablasAsync(db, [tabla.Nombre], ct) : 0;
+        var (marcadas, saltadas) = await MarcarLlavesAsync(db, tabla.Nombre, porMarcar, ct);
+        return (marcadas + deLaTabla, saltadas);
     }
 
     /// <summary>Los disparadores de la bandeja que tiene la base, por nombre (para las pruebas y el estado).</summary>

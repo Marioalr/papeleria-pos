@@ -177,10 +177,14 @@ public sealed partial class RegistroDelServicio : ILoggerProvider
     /// <summary>
     /// El registro en archivos, con sus reglas: desde «Información» lo del POS (<c>PapeleriaPos.*</c>) y desde «Aviso» lo demás (lo
     /// de Microsoft, como el registro de cada petición de ASP.NET, no entra). Nada si está apagado (<see cref="Activo"/>). Lo crea
-    /// el contenedor, que lo desecha al detenerse el servicio: así se escribe lo último antes de salir.
+    /// el contenedor, que lo desecha al detenerse el servicio: así se escribe lo último antes de salir. Antes, aunque esté apagado, el
+    /// Visor de eventos sin fallas (<see cref="VisorSinFallas"/>).
     /// </summary>
     public static void Agregar(WebApplicationBuilder builder, string cadenaConexion)
     {
+        // Con o sin el registro en archivos: lo que falle en el Visor de eventos no tumba lo que se estaba registrando. También si
+        // UseWindowsService queda debajo de esto en Program.cs: el Visor que agregue se envuelve al armar la fábrica de registros.
+        VisorSinFallas.Envolver(builder.Services);
         if (!Activo(builder.Configuration))
             return;
         var carpeta = CarpetaDeRegistros(builder.Configuration, cadenaConexion);

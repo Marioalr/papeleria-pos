@@ -14,6 +14,8 @@ $Datos = Join-Path $env:ProgramData 'PapeleriaPos'
 $Base = Join-Path $Datos 'pos.db'
 $ServicioJson = Join-Path $Datos 'servicio.json'
 $Actualizaciones = Join-Path $Datos 'actualizaciones'
+# La deja actualizar.ps1 mientras cambia el programa: si se queda, esa vez se cortó.
+$NotaDeActualizacion = Join-Path $Datos 'actualizando.txt'
 $Programa = Join-Path $env:ProgramFiles 'PapeleriaPos'
 $ExeServicio = Join-Path $Programa 'Servicio\PapeleriaPos.Servicio.exe'
 $ExeCaja = Join-Path $Programa 'Caja\PapeleriaPos.Caja.exe'
@@ -21,6 +23,8 @@ $EstadoUrl = 'http://localhost:5080/api/estado'
 # Entre pasos (cada uno es otra ventana de PowerShell): la huella de servicio.json y el primer respaldo.
 $HuellaServicioJson = Join-Path $env:RUNNER_TEMP 'servicio-json.sha256'
 $PrimerRespaldo = Join-Path $env:RUNNER_TEMP 'primer-respaldo.txt'
+# Y cuándo empezó el trabajo, antes de instalar nada (lo anota el paso que arma los paquetes): para leer todo lo que escribió el servicio.
+$InicioDelTrabajo = Join-Path $env:RUNNER_TEMP 'inicio-del-trabajo.txt'
 
 # Un script como en la tienda: otra ventana de Windows PowerShell con -ExecutionPolicy Bypass. Enseña todo lo que escribió y
 # devuelve su código de salida y su texto.
@@ -65,6 +69,38 @@ function Correr-Y-Al-Ver([string]$script, [string[]]$argumentos, [string]$Cuando
     foreach ($linea in $lineas) { Write-Host "    $linea" }
     Write-Host "<<< salio con el codigo $($proceso.ExitCode) (vio «$Cuando»: $vio)" -ForegroundColor Cyan
     [pscustomobject]@{ Codigo = $proceso.ExitCode; Texto = ($lineas -join "`n"); Vio = $vio }
+}
+
+# Como Correr-Y-Al-Ver, pero en cuanto dice $Cuando lo corta como un apagón: su proceso termina ahí, sin hacer nada más (ni su finally).
+# Antes, en cuanto dice $AlVer, corre $Accion (una vez): para ocupar una carpeta en ese momento y que espere ahí. Lo que un apagón le haría
+# al servicio (detenerlo) lo hace quien llama.
+function Cortar-Al-Ver([string]$script, [string[]]$argumentos, [string]$Cuando, [string]$AlVer = '', [scriptblock]$Accion = $null) {
+    $salida = Join-Path $env:RUNNER_TEMP ('salida-{0}.txt' -f [guid]::NewGuid())
+    $errores = "$salida.err"
+    Write-Host ">>> $script $($argumentos -join ' ') (se corta al ver «$Cuando»)" -ForegroundColor Cyan
+    $proceso = Start-Process -FilePath powershell.exe -ArgumentList (@('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$script`"") + $argumentos) `
+        -RedirectStandardOutput $salida -RedirectStandardError $errores -NoNewWindow -PassThru
+    $null = $proceso.Handle
+    $hizo = -not $AlVer
+    $vio = $false
+    while (-not $proceso.HasExited) {
+        $texto = Get-Content -LiteralPath $salida -Raw -ErrorAction SilentlyContinue
+        if (-not $hizo -and $texto -match [regex]::Escape($AlVer)) {
+            & $Accion
+            $hizo = $true
+        }
+        if ($texto -match [regex]::Escape($Cuando)) {
+            Stop-Process -Id $proceso.Id -Force
+            $vio = $true
+            break
+        }
+        Start-Sleep -Milliseconds 100
+    }
+    $proceso.WaitForExit()
+    $lineas = @(Get-Content -LiteralPath $salida -ErrorAction SilentlyContinue) + @(Get-Content -LiteralPath $errores -ErrorAction SilentlyContinue)
+    foreach ($linea in $lineas) { Write-Host "    $linea" }
+    Write-Host "<<< se corto: $vio" -ForegroundColor Cyan
+    [pscustomobject]@{ Texto = ($lineas -join "`n"); Vio = $vio }
 }
 
 # Lo que el instalador enseña de lo que dijo actualizar.ps1: sus últimos 3 renglones con algo (instalar-pc.ps1, Lo-Que-Dijo).
@@ -113,13 +149,48 @@ function Version-De([string]$exe) {
     ($dice -split '\+')[0]
 }
 
+# Lo que escribió el servicio en su registro desde $desde: todos sus archivos (servicio-AAAA-MM-DD.log, uno por día, con la fecha de
+# Windows; en el runner, UTC), en orden, no solo el de hoy. Un trabajo que cruza la medianoche deja lo de antes en el del día anterior
+# (pasó en el #346: empezó a las 23:40 y este paso corrió a las 00:00). Con Get-Content: el servicio lo tiene abierto mientras escribe.
+# Con -Nombre 'red-servicio', su bitácora de red (red-servicio-AAAA-MM-DD.log), igual.
+function Registro-Del-Servicio([string]$carpeta, [datetime]$desde, [string]$Nombre = 'servicio') {
+    $archivos = @(Get-ChildItem -LiteralPath $carpeta -File -Filter "$Nombre-*.log" -ErrorAction SilentlyContinue |
+            Where-Object { $_.LastWriteTime -ge $desde } | Sort-Object Name)
+    $texto = @(foreach ($archivo in $archivos) { Get-Content -LiteralPath $archivo.FullName -Raw -Encoding UTF8 }) -join "`n"
+    [pscustomobject]@{ Archivos = $archivos; Texto = $texto }
+}
+
+# Cuándo empezó el trabajo ($InicioDelTrabajo), para Registro-Del-Servicio.
+function Inicio-Del-Trabajo {
+    [datetime]::Parse((Get-Content -LiteralPath $InicioDelTrabajo -Raw).Trim(), [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind)
+}
+
 function Ruta-Del-Servicio { [string](Get-CimInstance -ClassName Win32_Service -Filter "Name='PapeleriaPos'").PathName }
 
 function Respaldos { @(Get-ChildItem -LiteralPath $Actualizaciones -Directory -ErrorAction SilentlyContinue | Sort-Object Name) }
 
+# Los respaldos que hay ahora y no estaban antes ($antes: sus nombres). Que se borre uno viejo no cuenta: al terminar bien, actualizar.ps1
+# poda los que pasan de los que se guardan, así que contarlos no dice si hizo uno nuevo.
+function Respaldos-Nuevos([string[]]$antes) { @(Respaldos | Where-Object { $antes -notcontains $_.Name }) }
+
+# La nota tras un corte, como la lee actualizar.ps1 (Leer-Nota): actualizando.txt o, si el corte la dejó a medio cambiar, la nueva
+# entera (actualizando.txt.nueva, con «completa=si» al final). Su texto, o $null.
+function Nota-Tras-El-Corte {
+    if (Test-Path -LiteralPath $NotaDeActualizacion) { return [IO.File]::ReadAllText($NotaDeActualizacion) }
+    $nueva = "$NotaDeActualizacion.nueva"
+    if (Test-Path -LiteralPath $nueva) {
+        $texto = [IO.File]::ReadAllText($nueva)
+        if ($texto -match '(?:^|\n)completa=si\s*$') { Write-Host '    (el corte dejo la nota a medio cambiar: se lee la nueva)'; return $texto }
+    }
+    $null
+}
+
 # La marca en la base (marca.py): «poner» o «revisar», con su texto (sin él, la de siempre). Verdadero si salió bien.
-function Marca([string]$que, [string]$texto) {
-    $argumentos = @((Join-Path $Ayudas 'marca.py'), $que, $Base)
+function Marca([string]$que, [string]$texto) { Marca-En-Esa-Base $Base $que $texto }
+
+# Lo mismo en otra base: una que se apartó, o un respaldo. (No se llama Marca-En: mudanza.ps1 ya tiene una con otros parámetros.)
+function Marca-En-Esa-Base([string]$base, [string]$que, [string]$texto) {
+    $argumentos = @((Join-Path $Ayudas 'marca.py'), $que, $base)
     if ($texto) { $argumentos += $texto }
     # Lo que escribe marca.py va a la pantalla, no a lo que devuelve la función (si no, devolvería ese texto y el booleano).
     & python @argumentos | ForEach-Object { Write-Host "    $_" }
@@ -142,6 +213,104 @@ function Api([string]$ruta, $cuerpo = $null, [string]$llave = '') {
 }
 
 function Proceso-Del-Servicio { [int](Get-CimInstance -ClassName Win32_Service -Filter "Name='PapeleriaPos'").ProcessId }
+
+# Lo que un apagón le hace al servicio a media actualización: deshabilitado y sin correr. Primero se deshabilita, y su proceso termina de
+# golpe, como en el apagón, aunque todavía esté arrancando (un servicio que arranca no se deja detener). Dice si quedó así antes de un minuto.
+# Mientras termina su proceso, el servicio no tiene acciones de recuperación. Con las del instalador, Windows deja pendiente volver a
+# arrancarlo (a los 5 s, a los 5 s o al minuto), y deshabilitarlo no lo quita: si la prueba lo habilita antes, Windows lo arranca a media
+# prueba. Se espera a que Windows anote qué hizo con esa caída, y al final, aunque algo falle, se le ponen otra vez las del instalador.
+function Como-Tras-Un-Apagon {
+    Set-Service -Name PapeleriaPos -StartupType Disabled
+    $codigoDeAntes = $global:LASTEXITCODE
+    $recuperacion = $null
+    $quedo = $false
+    $regresada = $true
+    try {
+        $mato = $null
+        $detenido = $false
+        $sinQuitar = $false
+        $limite = (Get-Date).AddSeconds(60)
+        do {
+            $proceso = Proceso-Del-Servicio
+            if ($proceso -gt 0) {
+                if ($null -eq $recuperacion) {
+                    $recuperacion = Recuperacion-De-Windows
+                    # Sin acciones: actions= "" tal cual (--%), porque Windows PowerShell 5.1 no le pasa a un programa un argumento vacío.
+                    sc.exe --% failure PapeleriaPos reset= 86400 actions= "" | Out-Null
+                    if ((Recuperacion-De-Windows) -match 'RESTART') { $sinQuitar = $true; break }
+                }
+                $desde = Get-Date
+                try {
+                    Stop-Process -Id $proceso -Force -ErrorAction Stop
+                    if (-not $mato) { $mato = $desde }
+                } catch { }
+                Wait-Process -Id $proceso -Timeout 15 -ErrorAction SilentlyContinue
+            }
+            if ((Get-Service -Name PapeleriaPos).Status -eq 'Stopped' -and (Proceso-Del-Servicio) -eq 0) { $detenido = $true; break }
+            Start-Sleep -Seconds 1
+        } while ((Get-Date) -lt $limite)
+        if ($sinQuitar) {
+            Write-Host "No se le pudieron quitar las acciones de recuperacion al servicio:`n$(Recuperacion-De-Windows)"
+        } elseif (-not $detenido) {
+            Write-Host "El servicio no quedo detenido: $((Get-Service -Name PapeleriaPos).Status), proceso $(Proceso-Del-Servicio)."
+        } else {
+            $quedo = (-not $mato) -or (Caida-Sin-Arranque-Pendiente $mato)
+        }
+    } finally {
+        if ($null -ne $recuperacion) { $regresada = Recuperacion-Del-Instalador $recuperacion }
+        $global:LASTEXITCODE = $codigoDeAntes
+    }
+    $quedo -and $regresada
+}
+
+# Las acciones de recuperación del servicio como las dice Windows (sc.exe qfailure), para comparar.
+function Recuperacion-De-Windows { (@(& sc.exe qfailure PapeleriaPos) | Where-Object { "$_".Trim() }) -join "`n" }
+
+# Le pone al servicio las acciones de recuperación de instalar-servicio.ps1 (las que se prueban), tomadas de ahí mismo, y dice si quedaron
+# como estaban antes de quitarlas.
+function Recuperacion-Del-Instalador([string]$antes) {
+    $instalador = Get-Content -LiteralPath (Join-Path $env:GITHUB_WORKSPACE 'instalacion\instalar-servicio.ps1') -Raw -Encoding UTF8
+    if (-not ($instalador -match 'sc\.exe failure \$nombre reset= (\d+) actions= (\S+)')) {
+        Write-Host 'No se encontraron las acciones de recuperacion en instalar-servicio.ps1.'
+        return $false
+    }
+    $reinicio = $Matches[1]
+    $acciones = $Matches[2]
+    & sc.exe failure PapeleriaPos reset= $reinicio actions= $acciones | Out-Null
+    $despues = Recuperacion-De-Windows
+    if ($despues -ne $antes) {
+        Write-Host "Las acciones de recuperacion del servicio no quedaron como estaban. Antes:`n$antes`nDespues:`n$despues"
+        return $false
+    }
+    $true
+}
+
+# Lo que Windows anotó (Visor de eventos, Sistema) del servicio desde que se terminó su proceso: 7034, se cayó y no se hace nada; 7000, no
+# llegó a arrancar; 7031, se cayó y queda pendiente volver a arrancarlo. Lo anota al ver que el proceso terminó, con las acciones que tiene
+# en ese momento: se espera a que lo anote antes de regresarle las del instalador. Si en 30 s no anota nada, no contó una caída y no queda
+# nada pendiente. Dice si no quedó nada pendiente.
+function Caida-Sin-Arranque-Pendiente([datetime]$desde) {
+    $nombres = @('PapeleriaPos', (Get-Service -Name PapeleriaPos).DisplayName)
+    $limite = (Get-Date).AddSeconds(30)
+    do {
+        $avisos = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Service Control Manager'; Id = 7000, 7031, 7034; StartTime = $desde } -ErrorAction SilentlyContinue |
+            Where-Object { $nombres -contains [string]$_.Properties[0].Value })
+        $pendiente = @($avisos | Where-Object { $_.Id -eq 7031 })
+        if ($pendiente.Count -gt 0) {
+            Write-Host "Windows quedo de volver a arrancar el servicio: $($pendiente[0].Message)"
+            return $false
+        }
+        if ($avisos.Count -gt 0) {
+            Write-Host "    Windows anoto la caida del servicio sin volver a arrancarlo ($((@($avisos | ForEach-Object { $_.Id }) | Sort-Object -Unique) -join ', '))."
+            return $true
+        }
+        Start-Sleep -Milliseconds 250
+    } while ((Get-Date) -lt $limite)
+    $otros = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Service Control Manager'; StartTime = $desde } -ErrorAction SilentlyContinue |
+        Where-Object { $_.Message -match [regex]::Escape($nombres[1]) } | ForEach-Object { $_.Id })
+    Write-Host "    Windows no anoto una caida del servicio en 30 s (ni 7000, ni 7031, ni 7034): no queda nada pendiente. Lo que anoto: $(if ($otros.Count) { $otros -join ', ' } else { 'nada' })."
+    $true
+}
 
 function Carpetas-De-Antes { @(Get-ChildItem -LiteralPath $Datos -Directory -Filter 'antes-de-restaurar-*' -ErrorAction SilentlyContinue) }
 

@@ -8,6 +8,8 @@
      y quien no, la deja «marcada para revisión». Lo que se escribe se guarda solo; nada entra hasta «Recibir».
    · Lo que no está en el catálogo (2026-11-28, el dueño): «Nuevo producto» o «Variante de…» abren aquí mismo la ficha de Productos,
      precargada con lo de la factura; al guardarla se vuelve a la lista, como estaba, con ese renglón ya emparejado.
+   · Un cargo del proveedor que es parte del costo (configurado en la PC) no es un renglón: llega repartido en el importe de
+     cada uno, y una línea arriba dice cuánto y entre cuántos; si no es el porcentaje de siempre, un aviso (no detiene nada).
    Todo con el teclado: Enter en «Llegó» pasa al siguiente renglón; «Emparejar» lleva el cursor al código, y al elegir el producto
    pasa al siguiente sin emparejar. Recibir no se deshace: pregunta antes. En el piloto con eleventa es solo el documento. *@
 @inject ClienteCaja Cliente
@@ -136,6 +138,15 @@
                 <span>Total de la factura: <strong>@Formato.Dinero(total)</strong></span>
             }
         </div>
+        @if (f.Cargo is { } cargo)
+        {
+            @* El cargo que se reparte (2026-12-03): ya va repartido en el importe de cada renglón; no es un renglón ni se empareja. *@
+            <div id="factura-cargo" class="vn-alerta info" role="status"><Ico Nombre="info" /><div><span>@cargo.Linea()</span></div></div>
+            @if (cargo.Aviso() is { } fuera)
+            {
+                <div id="factura-cargo-aviso" class="vn-alerta" role="status"><Ico Nombre="alerta" /><div><span>@fuera</span></div></div>
+            }
+        }
         @foreach (var aviso in f.Avisos)
         {
             <div class="vn-alerta info"><Ico Nombre="alerta" /><div><span>@aviso</span></div></div>
@@ -639,7 +650,7 @@
         Titulo(r.Descripcion), EsCodigoDeBarras(r.CodigoProveedor) ? r.CodigoProveedor : null,
         r.Importe is { } importe && r.Cantidad > 0 ? (long)Math.Round(importe / r.Cantidad, MidpointRounding.AwayFromZero) : null);
 
-    /// <summary>Como los nombres del catálogo: «PEGAMENTO BLANCO 1KG» → «Pegamento blanco 1kg».</summary>
+    /// <summary>Como los nombres del catálogo: «ADHESIVO ESCOLAR 500G» → «Adhesivo escolar 500g».</summary>
     private static string Titulo(string texto) =>
         texto.Trim().ToLowerInvariant() is { Length: > 0 } minusculas ? char.ToUpperInvariant(minusculas[0]) + minusculas[1..] : texto;
 
