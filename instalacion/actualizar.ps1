@@ -1611,6 +1611,7 @@ function Retomar-Si-Se-Corto {
 # mano, y con -Forzar se sigue sin respaldarla. Si no contesta, NO VENDAS y termina con 2: la versión nueva (o la misma, al arrancarla)
 # empezaría con una base vacía, y es justo donde alguien sin soporte intentaría arreglarlo. Con bases guardadas en esta PC (Bases-Guardadas)
 # no se sigue ni con -Forzar, ni se sugiere: se dice dónde están. Sin ninguna, aquí nunca se vendió: con -Forzar se sigue sin respaldarla.
+# Detenido no se sabe si usa otra base: los dos mensajes lo mencionan.
 function Sin-La-Base {
     $ahora = Get-Service -Name $nombre -ErrorAction SilentlyContinue
     if ($ahora -and $ahora.Status -eq 'Running' -and (Leer-Estado)) {
@@ -1622,10 +1623,10 @@ function Sin-La-Base {
     if ($guardadas.Count -gt 0) {
         Escribir "No esta la base en ${base}, y en esta PC hay $($guardadas.Count) guardadas (la mas nueva primero):" 'Red'
         foreach ($una in ($guardadas | Select-Object -First 5)) { Escribir ('  {0} ({1:yyyy-MM-dd HH:mm})' -f $una.FullName, $una.LastWriteTime) }
-        Terminar ("NO VENDAS EN ESTA CAJA: no esta la base en {0} y el servicio no contesta. La mas nueva de las guardadas es {1}. No se actualiza ni se arranca: empezaria con una base vacia. No sigas sin soporte: avisa a soporte para poner la que corresponde." -f $base, $guardadas[0].FullName) 2
+        Terminar ("NO VENDAS EN ESTA CAJA: no esta la base en {0} y el servicio no contesta. La mas nueva de las guardadas es {1}. No se actualiza ni se arranca: empezaria con una base vacia. No sigas sin soporte: avisa a soporte para poner la que corresponde (o, si este servicio usa otra base, ConnectionStrings:Pos, para actualizarlo a mano)." -f $base, $guardadas[0].FullName) 2
     }
     if (-not $Forzar) {
-        Terminar "NO VENDAS EN ESTA CAJA: no esta la base en ${base}, el servicio no contesta y en esta PC no hay ninguna guardada. Si el servicio nunca ha arrancado (en esta caja nunca se ha vendido), no hay nada que respaldar: actualizar.ps1 -Forzar. Si no, avisa a soporte." 2
+        Terminar "NO VENDAS EN ESTA CAJA: no esta la base en ${base}, el servicio no contesta y en esta PC no hay ninguna guardada. Si el servicio nunca ha arrancado (en esta caja nunca se ha vendido), no hay nada que respaldar: actualizar.ps1 -Forzar. Si usa otra base (ConnectionStrings:Pos), se actualiza a mano. Si no, avisa a soporte." 2
     }
     Escribir "No esta la base en ${base} ni hay ninguna guardada: se sigue sin respaldarla (-Forzar)." 'Yellow'
 }
