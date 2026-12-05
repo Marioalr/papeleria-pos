@@ -27,6 +27,13 @@ internal sealed class VisorSinFallas(ILoggerProvider visor, Action<Exception> al
     /// mismos filtros: los que tenía por su tipo (el de «solo avisos y errores» de ASP.NET Core) se copian a este tipo. Sin el Visor (fuera
     /// de Windows) no hace nada. <paramref name="otroVisor"/> es para las pruebas: el proveedor que se envuelve, en lugar del del Visor.
     /// </summary>
+    /// <remarks>
+    /// El orden no importa (revisión del #344): un Visor que se agregue después (UseWindowsService, si alguien lo pone debajo de esto, lo
+    /// vuelve a agregar: el de aquí ya no lo reconoce como suyo) no llega suelto a la fábrica de registros, y tampoco repetido: si ya está
+    /// el envuelto, ese se queda fuera (con los dos, cada aviso se escribiría dos veces en el Visor). Fuera de un servicio de Windows,
+    /// UseWindowsService no agrega nada: una prueba con el arranque de verdad no vería ese cambio de orden, y por eso se resuelve aquí y no
+    /// solo con una prueba.
+    /// </remarks>
     public static void Envolver(IServiceCollection servicios, Func<IServiceProvider, ILoggerProvider>? otroVisor = null)
     {
         var envolvio = false;
@@ -40,12 +47,47 @@ internal sealed class VisorSinFallas(ILoggerProvider visor, Action<Exception> al
         }
         if (!envolvio)
             return;
+        for (var i = servicios.Count - 1; i >= 0; i--)
+        {
+            if (servicios[i].ServiceType != typeof(ILoggerFactory) || servicios[i].ImplementationType != typeof(LoggerFactory))
+                continue;
+            // La misma fábrica que arma AddLogging, con los mismos proveedores, solo que el Visor llega una vez y envuelto.
+            servicios[i] = ServiceDescriptor.Singleton<ILoggerFactory>(proveedor => new LoggerFactory(
+                UnSoloVisor(proveedor.GetServices<ILoggerProvider>(), suelto => new VisorSinFallas(suelto, falla => AnotarEnArchivos(proveedor, falla))),
+                proveedor.GetRequiredService<IOptionsMonitor<LoggerFilterOptions>>(),
+                proveedor.GetService<IOptions<LoggerFactoryOptions>>(),
+                proveedor.GetService<IExternalScopeProvider>()));
+            break;
+        }
         var delVisor = typeof(EventLogLoggerProvider).FullName;
         servicios.PostConfigure<LoggerFilterOptions>(opciones =>
         {
             foreach (var regla in opciones.Rules.Where(r => r.ProviderName == delVisor).ToList())
                 opciones.Rules.Add(new LoggerFilterRule(typeof(VisorSinFallas).FullName, regla.CategoryName, regla.LogLevel, regla.Filter));
         });
+    }
+
+    // Los proveedores para la fábrica de registros, con el Visor una sola vez y envuelto. Uno suelto se envuelve, salvo que ya esté el
+    // envuelto: entonces se queda fuera (con los dos, cada aviso se escribiría dos veces en el Visor). El que se queda fuera lo desecha el
+    // contenedor, como a todos.
+    private static List<ILoggerProvider> UnSoloVisor(IEnumerable<ILoggerProvider> proveedores, Func<ILoggerProvider, ILoggerProvider> envolver)
+    {
+        var todos = proveedores.ToList();
+        var hayVisor = todos.Any(p => p is VisorSinFallas);
+        var quedan = new List<ILoggerProvider>(todos.Count);
+        foreach (var p in todos)
+        {
+            if (p.GetType() != typeof(EventLogLoggerProvider))
+            {
+                quedan.Add(p);
+            }
+            else if (!hayVisor)
+            {
+                quedan.Add(envolver(p));
+                hayVisor = true;
+            }
+        }
+        return quedan;
     }
 
     private static ILoggerProvider DelVisor(IServiceProvider proveedor) =>

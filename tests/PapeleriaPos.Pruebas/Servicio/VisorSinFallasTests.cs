@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -5,6 +6,9 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.EventLog;
 using PapeleriaPos.Pruebas.Interfaz;
 using PapeleriaPos.Servicio;
+
+// Los tipos del Visor (solo de Windows) aquí se registran y se comparan; en Linux nunca se escribe en él.
+#pragma warning disable CA1416
 
 namespace PapeleriaPos.Pruebas.Servicio;
 
@@ -151,6 +155,100 @@ public sealed class VisorSinFallasTests : IDisposable
         Assert.Contains("Prueba  el segundo", texto);
         Assert.Single(texto.Split('\n'), l => l.Contains("No se pudo escribir en el Visor de eventos de Windows", StringComparison.Ordinal));
         Assert.Contains(ComoFallo, texto);
+    }
+
+    [Fact]
+    public async Task En_el_arranque_de_verdad_de_la_tienda_no_queda_un_Visor_suelto()
+    {
+        await using var servicio = await ServicioDePrueba.CrearSinTiendaAsync();
+        NingunoSuelto(servicio.Fabrica.Services);
+    }
+
+    [Fact]
+    public void En_el_arranque_de_verdad_del_central_tampoco()
+    {
+        using var central = new FabricaDePrueba(b =>
+        {
+            b.UseSetting(ModoCentral.Clave, "central");
+            b.UseSetting("Datos:Carpeta", Path.Combine(_carpeta, "central"));
+        });
+        NingunoSuelto(central.Services);
+    }
+
+    // En Windows, el arranque de ASP.NET Core agrega el Visor: queda uno y envuelto. En Linux no hay Visor.
+    private static void NingunoSuelto(IServiceProvider servicios)
+    {
+        var proveedores = servicios.GetServices<ILoggerProvider>().ToList();
+        Assert.DoesNotContain(proveedores, p => p is EventLogLoggerProvider);
+        Assert.Equal(OperatingSystem.IsWindows() ? 1 : 0, proveedores.OfType<VisorSinFallas>().Count());
+    }
+
+    /// <summary>
+    /// La trampa del orden (revisión del #344): si UseWindowsService quedara debajo de <c>RegistroDelServicio.Agregar</c>, agregaría otro
+    /// Visor, suelto (el envuelto ya no lo reconoce como suyo). Fuera de un servicio de Windows no agrega nada, así que aquí se agrega como él.
+    /// Ese otro no llega suelto a la fábrica de registros, y tampoco envuelto junto al que ya estaba: cada aviso iría dos veces al Visor.
+    /// </summary>
+    [Fact]
+    public async Task Un_Visor_que_se_agrega_despues_no_llega_suelto_ni_repetido()
+    {
+        // Sin envolver, ese Visor truena: en Linux ya al dar su registrador (no hay Visor), en Windows al revisar su filtro (que aquí falla).
+        var sinEnvolver = ConOtroVisorDespues(envolver: false).BuildServiceProvider();
+        try
+        {
+            Assert.NotNull(Record.Exception(() => sinEnvolver.GetRequiredService<ILoggerFactory>().CreateLogger("PapeleriaPos.Servicio.Prueba").LogWarning("un aviso")));
+        }
+        finally
+        {
+            Soltar(sinEnvolver);
+        }
+
+        // Con Envolver, el Visor (aquí uno de mentiras) recibe cada aviso una vez. El otro, que truena, se queda fuera: si llegara, aunque
+        // fuera envuelto, dejaría en el registro en archivos la nota de que el Visor no se pudo escribir.
+        var visor = new RegistroEnMemoria();
+        var reloj = RelojDeLaRed.Nuevo();
+        using var archivos = new RegistroDelServicio(_carpeta, [], reloj, juntar: TimeSpan.Zero);
+        var servicios = ConOtroVisorDespues(envolver: true, _ => visor);
+        servicios.AddSingleton<ILoggerProvider>(archivos);
+        Assert.Single(servicios, d => d.ImplementationType == typeof(EventLogLoggerProvider));
+        var proveedor = servicios.BuildServiceProvider();
+        try
+        {
+            Assert.Null(Record.Exception(() => proveedor.GetRequiredService<ILoggerFactory>().CreateLogger("PapeleriaPos.Servicio.Prueba").LogWarning("un aviso")));
+            await archivos.AlDiaAsync();
+        }
+        finally
+        {
+            Soltar(proveedor);
+        }
+        Assert.Equal(["un aviso"], visor.Textos);
+        var texto = File.ReadAllText(archivos.ArchivoDeHoy);
+        Assert.Contains("Prueba  un aviso", texto);
+        Assert.DoesNotContain("No se pudo escribir en el Visor de eventos de Windows", texto);
+    }
+
+    // En Linux, el Visor (que ahí no hay) truena también al desecharse: eso no es lo que se prueba. En Windows se desecha como siempre.
+    private static void Soltar(ServiceProvider proveedor)
+    {
+        try
+        {
+            proveedor.Dispose();
+        }
+        catch (PlatformNotSupportedException) when (!OperatingSystem.IsWindows())
+        {
+        }
+    }
+
+    // Como en Windows: el arranque de ASP.NET Core agrega el Visor, Agregar lo envuelve, y después otro lo agrega como UseWindowsService.
+    // otroVisor: el que envuelve Agregar, en lugar del del Visor (como en Envolver).
+    private static ServiceCollection ConOtroVisorDespues(bool envolver, Func<IServiceProvider, ILoggerProvider>? otroVisor = null)
+    {
+        var servicios = new ServiceCollection();
+        servicios.AddLogging(l => l.Services.TryAddEnumerable(ServiceDescriptor.Singleton<ILoggerProvider, EventLogLoggerProvider>()));
+        servicios.Configure<EventLogSettings>(s => s.Filter = (_, _) => throw new InvalidOperationException(ComoFallo));
+        if (envolver)
+            VisorSinFallas.Envolver(servicios, otroVisor);
+        servicios.TryAddEnumerable(ServiceDescriptor.Singleton<ILoggerProvider, EventLogLoggerProvider>());
+        return servicios;
     }
 
     /// <summary>Un Visor que falla como el del CI: al escribir, o (con <c>alCrear</c>) ya al dar su registrador.</summary>

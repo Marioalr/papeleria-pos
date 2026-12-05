@@ -182,7 +182,8 @@ public sealed partial class RegistroDelServicio : ILoggerProvider
     /// </summary>
     public static void Agregar(WebApplicationBuilder builder, string cadenaConexion)
     {
-        // Con o sin el registro en archivos: lo que falle en el Visor de eventos no tumba lo que se estaba registrando.
+        // Con o sin el registro en archivos: lo que falle en el Visor de eventos no tumba lo que se estaba registrando. También si
+        // UseWindowsService queda debajo de esto en Program.cs: el Visor que agregue se envuelve al armar la fábrica de registros.
         VisorSinFallas.Envolver(builder.Services);
         if (!Activo(builder.Configuration))
             return;
