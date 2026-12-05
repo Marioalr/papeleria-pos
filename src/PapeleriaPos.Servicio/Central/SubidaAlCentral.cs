@@ -63,8 +63,9 @@ public class CanalAlCentral
 /// que manda a eleventa. Cada pocos segundos revisa si hay algo después de lo confirmado; si el central no tiene todo, empieza por la subida
 /// completa. Cada lote sale de una lectura de la base (<see cref="LotesDeLaTienda.ArmarAsync"/>), se revisa con la regla de tipos del
 /// central y, con la respuesta, se borran las marcas confirmadas. Sin red, reintenta solo y nunca avisa en la caja.
+/// <para>Cuando queda al día y toca, cuadra con el central antes que cualquier lote nuevo: eso va en <c>SubidaAlCentral.Cuadre.cs</c>.</para>
 /// </summary>
-public sealed class SubidaAlCentral(
+public sealed partial class SubidaAlCentral(
     IServiceScopeFactory alcances, EnlaceConElCentral enlace, ConfirmadoFueraDeLaBase fuera, CanalAlCentral canal, ModoPrueba prueba,
     RestauracionDeRespaldos restauracion, TimeProvider reloj, ILogger<SubidaAlCentral> log) : BackgroundService
 {
@@ -342,18 +343,21 @@ public sealed class SubidaAlCentral(
                     EnlaceConElCentral.ClaveActivo);
                 _enlaceApagadoDicho = true;
             }
+            await SinEnlaceNoHayCuadreAsync(db, ct);
             return Poner(ComoVaLaSubida.SinEnlace, null, SinNadaQueHacer);
         }
         // Si el archivo está pero no se abre, lanza EnlaceQueNoSeLeyo: lo atiende TrasFallarAsync.
         var enlazada = enlace.Leer();
         if (enlazada is null)
         {
+            await SinEnlaceNoHayCuadreAsync(db, ct);
             if (!enlace.Danado)
                 return Poner(ComoVaLaSubida.SinEnlace, null, SinNadaQueHacer);
             if (_estado.Motivo != EnlaceDanado && await IdentidadDeLaInstalacion.SucursalAsync(db, ct) is { } deLaBase)
                 await AvisarAsync(db, deLaBase, "enlace", "La tienda no puede subir al central", EnlaceDanado, ct);
             return Poner(ComoVaLaSubida.SinEnlace, EnlaceDanado, SinNadaQueHacer);
         }
+        await LeerElCuadreAnotadoAsync(db, ct);
         await RevisarSiEstaCalladaAsync(db, enlazada, ct);
         if (_estado.Como == ComoVaLaSubida.Detenida)
             return SinNadaQueHacer;
@@ -382,6 +386,8 @@ public sealed class SubidaAlCentral(
             var anterior = await IdentidadDeLaInstalacion.EpocaAsync(db, ct);
             var (epoca, hasta) = await BandejaDelCentral.EmpezarSubidaCompletaAsync(db, ct);
             log.LogInformation("Subida al central: la subida completa de la época {Epoca} marcó hasta el cambio {Hasta}.", epoca, hasta);
+            // Lo que el cuadre estaba corrigiendo era de la época de antes.
+            OlvidarLoPendienteDelCuadre();
             // La época nueva, también fuera de la base: la de antes pasa a las que ya pasaron, y una copia vieja con ella se reconoce desde ya.
             // Si no se puede escribir, se dice ya en la caja (no a las 10): que falte el archivo de esta época no es una copia vieja.
             if (!await AnotarFueraAsync(db, enlazada, epoca, 0, ct, anterior, avisarYa: true))
@@ -389,7 +395,7 @@ public sealed class SubidaAlCentral(
             return Poner(ComoVaLaSubida.Subiendo, null, TimeSpan.Zero);
         }
         if (!hay)
-            return await AlDiaAsync(db, ct);
+            return await AlDiaAsync(db, enlazada, alcance.ServiceProvider, ct);
 
         LoteDeSubida? armado;
         try
@@ -411,7 +417,7 @@ public sealed class SubidaAlCentral(
         }
         _fallasAlArmar = 0;
         if (armado is not { } lote)
-            return await AlDiaAsync(db, ct);
+            return await AlDiaAsync(db, enlazada, alcance.ServiceProvider, ct);
         try
         {
             AplicadorDeLotes.Revisar(lote);
@@ -558,7 +564,11 @@ public sealed class SubidaAlCentral(
         return true;
     }
 
-    private async Task<TimeSpan> AlDiaAsync(PosDbContext db, CancellationToken ct)
+    /// <summary>
+    /// Nada por subir: la tarjeta dice «al día» y, si toca, se cuadra con el central antes que cualquier lote nuevo. Si el cuadre marcó
+    /// algo para corregirlo (o pidió subir todo), lo que sigue lo dice él; si no, se espera lo de siempre.
+    /// </summary>
+    private async Task<TimeSpan> AlDiaAsync(PosDbContext db, EnlaceGuardado enlazada, IServiceProvider servicios, CancellationToken ct)
     {
         await AnotarPendienteAsync(db, false, ct);
         _pausa = PausaMinima;
@@ -568,7 +578,8 @@ public sealed class SubidaAlCentral(
             await QuitarAvisoAsync(db, "epoca", ct);
             _avisoDeEpoca = false;
         }
-        return Poner(ComoVaLaSubida.AlDia, null, CadaCuanto);
+        var espera = Poner(ComoVaLaSubida.AlDia, null, CadaCuanto);
+        return await CuadrarSiTocaAsync(db, enlazada, servicios, ct) ?? espera;
     }
 
     /// <summary>
@@ -650,6 +661,7 @@ public sealed class SubidaAlCentral(
                 _pausa = PausaMinima;
                 var ahora = reloj.GetUtcNow().UtcDateTime;
                 await LotesDeLaTienda.AnotarSubidaAsync(db, ahora, ct);
+                AlSubirParaElCuadre();
                 // Los avisos de la subida se van con la primera aceptada; menos el de «subiendo todo otra vez» (hasta que termine) y el de
                 // lo confirmado fuera de la base mientras no se pueda escribir.
                 string[] seQuedan = _avisoDeFuera ? [Avisos + "epoca", Avisos + "confirmado"] : [Avisos + "epoca"];

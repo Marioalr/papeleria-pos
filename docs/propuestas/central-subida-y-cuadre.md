@@ -222,6 +222,8 @@ Dos comprobaciones, las dos automáticas:
 
 El cuadre es también la red de seguridad de los disparadores: lo que se les escapara, aparece aquí.
 
+El detalle del paso 6 (qué se resume, cuándo, cómo se repara y su contrato) está en [central-cuadre.md](central-cuadre.md).
+
 ### 7. Identidad y llaves
 
 - **Esta instalación sabe qué sucursal es.** Hoy no existe ese dato: unos 10 lugares del servicio toman «la primera
@@ -867,7 +869,8 @@ Revisada la lista vieja contra el código de hoy:
    del módulo «Central», `MigracionesQueEscriben` y lo que quedaba del #296. No sube mientras exista el pedido de
    restauración (`pos.db.restaurar`, `RestauracionDeRespaldos.Pedido`): si al restaurar no se pudo guardar su renglón de la
    bitácora, la base sigue con la época del respaldo hasta el siguiente arranque, que la cambia (revisión del PR #268).
-6. **El cuadre** y la resubida de lo que no coincida.
+6. **El cuadre** y la resubida de lo que no coincida. Su detalle, y lo que ya está programado, en
+   [central-cuadre.md](central-cuadre.md).
 7. **El simulador con central:** dos sucursales simuladas y las [fallas a provocar](../prueba-sucursales-linux.md#fallas-a-provocar)
    (central apagado, tienda sin internet un día, corte a media subida, reenvío repetido, respaldo viejo restaurado).
    Las dos bases ficticias necesitan **semillas distintas**: con la misma, los datos ficticios dan el mismo
