@@ -27,8 +27,12 @@ namespace PapeleriaPos.Datos.Central;
 /// <see cref="SiguenDistintas"/>): no le cree a la tienda cuántas lleva.</item>
 /// <item>Una tabla que no se comparó no dice nada: ni cuenta, ni corta la cuenta, ni quita el aviso. El aviso se quita solo
 /// cuando las tablas que estaban en diferencia se compararon y coinciden.</item>
+/// <item>El día como negocio («El día cuadra como negocio», paso 6d): si el resumen trae sus días y la tienda tiene la misma
+/// versión del programa, arma sobre la réplica el mismo corte del día (<see cref="DiasDelCuadre"/>), con el reloj fijo en la hora
+/// que dijo la tienda, y compara partida por partida. Contesta y guarda el día y el nombre de las partidas que no coinciden;
+/// nunca un importe. Con las filas iguales y el día distinto, deja un aviso.</item>
 /// </list>
-/// El cuadre nunca escribe en la réplica.
+/// El cuadre nunca escribe en la réplica: la abre para leer y nada más (<c>PRAGMA query_only</c>).
 /// </summary>
 public sealed class CuadreDelCentral(string carpeta, ReplicasDelCentral replicas, ReceptorDeLotes receptor, TimeProvider reloj,
     ILogger<CuadreDelCentral> registro, OpcionesDelCuadre? opciones = null)
@@ -87,7 +91,13 @@ public sealed class CuadreDelCentral(string carpeta, ReplicasDelCentral replicas
     private static readonly string SinCompararse = Nombre(ResultadoDelCuadre.SinComparar);
     private static readonly string Espera = Nombre(ResultadoDelCuadre.Espera);
 
+    /// <summary>Como se guarda <see cref="CuadreDeSucursal.Distintas"/> cuando ninguna tabla salió distinta.</summary>
+    private const string SinTablas = "[]";
+
     private readonly OpcionesDelCuadre _opciones = opciones ?? new OpcionesDelCuadre();
+
+    /// <summary>La versión del programa de este central: el día se compara solo con una tienda que tenga la misma.</summary>
+    private readonly string _programa = opciones?.Programa ?? ContratoDelCuadre.ProgramaDe(typeof(CuadreDelCentral).Assembly);
     private readonly ConcurrentDictionary<Guid, SemaphoreSlim> _enCurso = new();
     private readonly AvisadorDelCentral _avisos = new(reloj, registro);
 
@@ -216,6 +226,12 @@ public sealed class CuadreDelCentral(string carpeta, ReplicasDelCentral replicas
         try
         {
             await using var replica = await replicas.AbrirAsync(sucursal, ct);
+            // De aquí en adelante esta conexión solo lee: ni el corte del día ni nada más puede escribir en la réplica.
+            await using (var soloLeer = replica.CreateCommand())
+            {
+                soloLeer.CommandText = "PRAGMA query_only = 1";
+                await soloLeer.ExecuteNonQueryAsync(ct);
+            }
             InstanteDeLaReplica instante;
             try
             {
@@ -281,12 +297,15 @@ public sealed class CuadreDelCentral(string carpeta, ReplicasDelCentral replicas
                         ? Enumerable.Range(0, ContratoDelCuadre.Tramos).Count(i => tramosDelCentral[mia.Tabla][i] != suyos.Tramos[i])
                         : null));
             }
-            var resultado = distintas.Count > 0 ? ResultadoDelCuadre.Distinto
+            // El día como negocio, si hay con qué: con el candado, la réplica es la misma que se acaba de resumir.
+            var (dias, diasComparados) = comparables.Count == 0 ? ([], null) : await CompararLosDiasAsync(replica, sucursal, resumen, ct);
+            var resultado = distintas.Count > 0 || dias.Count > 0 ? ResultadoDelCuadre.Distinto
                 : comparables.Count == 0 ? ResultadoDelCuadre.SinComparar
                 : ResultadoDelCuadre.Cuadra;
             return new Veredicto(resultado, lectura.Epoca, lectura.Hasta)
             {
                 Iguales = iguales, Distintas = distintas, SinComparar = [.. sinComparar], Desconocidas = [.. desconocidas], Detalle = detalle,
+                Dias = dias, DiasComparados = diasComparados,
             };
         }
         catch (SqliteException ex) when (ex.SqliteErrorCode is not (SqliteOcupada or SqliteBloqueada))
@@ -297,8 +316,42 @@ public sealed class CuadreDelCentral(string carpeta, ReplicasDelCentral replicas
     }
 
     /// <summary>
-    /// Guarda el cuadre con lo que se decidió, pone o quita el aviso de la diferencia, y arma la respuesta. Todo lo que escribe va en
-    /// una sola transacción: o queda todo o no queda nada.
+    /// El día como negocio: arma sobre la réplica el corte de los mismos días que mandó la tienda, con el reloj fijo en la hora que
+    /// ella dijo y con su mismo «piloto», y devuelve los días que no coinciden (con el nombre de sus partidas distintas) y cuántos
+    /// días se compararon. Sin días en el resumen no hay nada que decir (nulo): es una petición con tramos, o una tienda con un
+    /// programa de antes, que todavía no los manda. Cero comparados es «el día, sin comparar», que no es una diferencia:
+    /// <list type="bullet">
+    /// <item>la tienda tiene otra versión del programa: la cuenta del corte puede cambiar de una versión a otra;</item>
+    /// <item>la tienda mandó sus días vacíos: no pudo armar su corte;</item>
+    /// <item>el corte no se pudo armar sobre la réplica: queda en el registro, y las filas se comparan igual.</item>
+    /// </list>
+    /// De lo que dice la tienda solo se comparan sus números: no se guardan ni se contestan.
+    /// </summary>
+    private async Task<(IReadOnlyList<DiaDistinto> Distintos, int? Comparados)> CompararLosDiasAsync(SqliteConnection replica, Guid sucursal,
+        ResumenDelCuadre resumen, CancellationToken ct)
+    {
+        if (resumen.Dias is not { } deLaTienda)
+            return ([], null);
+        if (deLaTienda.Count == 0 || !string.Equals(resumen.Programa, _programa, StringComparison.Ordinal))
+            return ([], 0);
+        try
+        {
+            using var lectura = replica.BeginTransaction(deferred: true);
+            var mios = await DiasDelCuadre.DeUnaLecturaAsync(replica, lectura, sucursal, new CorteQueSeCuadra(resumen.TomadoUtc, resumen.Piloto), ct);
+            return DiasDelCuadre.Comparar(deLaTienda, mios);
+        }
+        catch (Exception ex) when (ex is not (OperationCanceledException or SqliteException))
+        {
+            // Solo qué clase de falla: el mensaje de una excepción puede traer un valor de la base.
+            registro.LogError("El corte del día no se pudo armar sobre la réplica de {Sucursal} ({Falla}): el día queda sin comparar; las filas sí se compararon.",
+                sucursal, ex.GetType().Name);
+            return ([], 0);
+        }
+    }
+
+    /// <summary>
+    /// Guarda el cuadre con lo que se decidió, pone o quita el aviso de la diferencia y el del día, y arma la respuesta. Todo lo que
+    /// escribe va en una sola transacción: o queda todo o no queda nada.
     /// </summary>
     private async Task<RecepcionDelCuadre> ContestarAsync(CentralDbContext central, SucursalEnlazada sucursal, CuadreDeSucursal guardado,
         Veredicto veredicto, CancellationToken ct)
@@ -320,7 +373,7 @@ public sealed class CuadreDelCentral(string carpeta, ReplicasDelCentral replicas
                     && (c.Resultado == Cuadra || c.Resultado == Distinto))
                 .OrderByDescending(c => c.Id).Take(_opciones.ComparadosQueSeMiran).ToListAsync(ct);
             siguen = SiguenDistintas(siguen, guardado, anteriores,
-                veredicto.Resultado is ResultadoDelCuadre.Distinto ? await DistintoDesdeAsync(central, guardado, ct) : ahora);
+                veredicto.Distintas.Count > 0 ? await DistintoDesdeAsync(central, guardado, ct) : ahora);
             // Solo un cuadre que sí se comparó pone o quita el aviso, y lo quita solo si ya no queda ninguna tabla en diferencia:
             // las que no se compararon esta vez siguen ahí.
             if (siguen.Where(s => s.EnDiferencia).Select(s => s.Tabla).ToList() is { Count: > 0 } enDiferencia)
@@ -332,6 +385,22 @@ public sealed class CuadreDelCentral(string carpeta, ReplicasDelCentral replicas
                 await _avisos.ResolverAsync(central, sucursal.Id, MotivosDeAviso.CuadreDiferencia, ct);
             // La réplica se leyó entera: si había un aviso de que no se podía cuadrar, ya no pasa.
             await _avisos.ResolverAsync(central, sucursal.Id, MotivosDeAviso.ReplicaSinCuadrar, ct);
+
+            // El día como negocio. Si no se comparó, no dice nada: su aviso se queda como estaba.
+            guardado.DiasComparados = veredicto.DiasComparados;
+            if (veredicto.DiasComparados > 0)
+            {
+                guardado.Dias = JsonSerializer.Serialize(veredicto.Dias, ContratoDelCuadre.Json);
+                if (veredicto.Dias.Count == 0)
+                    await _avisos.ResolverAsync(central, sucursal.Id, MotivosDeAviso.CuadreDia, ct);
+                // Con tablas distintas, el día distinto es lo esperado y se arregla al corregirlas: avisa solo con las filas iguales.
+                else if (veredicto.Distintas.Count == 0)
+                    _avisos.Avisar(central, sucursal.Id, MotivosDeAviso.CuadreDia,
+                        $"El corte del día de la sucursal «{sucursal.Nombre}» no da lo mismo en el central que en la tienda: "
+                        + $"{PartidasDelCorte.EnPalabras(veredicto.Dias)}. Las filas de la réplica sí coinciden con las de la tienda: no falta "
+                        + "nada, lo que sale distinto es la cuenta. Hay que revisarlo: puede ser una falla del programa, o algo que el corte "
+                        + "lee y no sube.");
+            }
         }
         guardado.SiguenDistintas = JsonSerializer.Serialize(siguen, ContratoDelCuadre.Json);
         central.Cuadres.Add(guardado);
@@ -358,15 +427,19 @@ public sealed class CuadreDelCentral(string carpeta, ReplicasDelCentral replicas
             await transaccion.CommitAsync(ct);
         }
 
-        // Nombres de tablas y nada más: ni cuántas filas ni qué traen.
-        registro.LogInformation("Cuadre de {Sucursal} en el cambio {Hasta}: {Resultado}. Tablas distintas: {Distintas}. Tablas sin comparar: {SinComparar}.",
+        // Nombres de tablas, días y nombres de partidas, y nada más: ni cuántas filas, ni qué traen, ni un importe.
+        registro.LogInformation("Cuadre de {Sucursal} en el cambio {Hasta}: {Resultado}. Tablas distintas: {Distintas}. Tablas sin comparar: {SinComparar}. Días: {Dias}.",
             sucursal.Id, guardado.Hasta, guardado.Resultado,
             veredicto.Distintas.Count == 0 ? "ninguna" : string.Join(", ", veredicto.Distintas.Select(d => d.Tabla)),
-            veredicto.SinComparar.Count + veredicto.Desconocidas.Count);
+            veredicto.SinComparar.Count + veredicto.Desconocidas.Count,
+            guardado.DiasComparados is not > 0 ? "sin comparar"
+                : veredicto.Dias.Count == 0 ? $"{guardado.DiasComparados} comparados, todos coinciden"
+                : $"no coinciden {PartidasDelCorte.EnPalabras(veredicto.Dias)}");
         // A la tienda le vuelven también los nombres que ella mandó y el central no conoce.
         return new RecepcionDelCuadre(200, new RespuestaDelCuadre(veredicto.Resultado, veredicto.Epoca, veredicto.Hasta, ahora,
             veredicto.Distintas.Select(d => d.Tabla).ToList(),
-            [.. veredicto.SinComparar.Concat(veredicto.Desconocidas).Order(StringComparer.Ordinal)], [], veredicto.Detalle));
+            [.. veredicto.SinComparar.Concat(veredicto.Desconocidas).Order(StringComparer.Ordinal)], veredicto.Dias, veredicto.Detalle,
+            guardado.DiasComparados > 0 ? guardado.DiasComparados : null));
     }
 
     /// <summary>
@@ -426,7 +499,8 @@ public sealed class CuadreDelCentral(string carpeta, ReplicasDelCentral replicas
     {
         var comparados = central.Cuadres.AsNoTracking().Where(c => c.SucursalId == nuevo.SucursalId && c.Epoca == nuevo.Epoca
             && (c.Resultado == Cuadra || c.Resultado == Distinto));
-        var cuadro = await comparados.Where(c => c.Resultado == Cuadra).MaxAsync(c => (int?)c.Id, ct) ?? 0;
+        // Un cuadre en que solo el día salió distinto sí coincidió en todas sus tablas: aquí cuenta como uno que cuadró.
+        var cuadro = await comparados.Where(c => c.Resultado == Cuadra || c.Distintas == SinTablas).MaxAsync(c => (int?)c.Id, ct) ?? 0;
         return await comparados.Where(c => c.Id > cuadro).OrderBy(c => c.Id).Select(c => (DateTime?)c.FechaUtc).FirstOrDefaultAsync(ct)
             ?? nuevo.FechaUtc;
     }
@@ -547,9 +621,19 @@ public sealed class CuadreDelCentral(string carpeta, ReplicasDelCentral replicas
             var sinLeer = await central.Avisos.AsNoTracking()
                 .Where(a => a.SucursalId == sucursal.Id && a.Motivo == MotivosDeAviso.ReplicaSinCuadrar && a.ResueltoUtc == null)
                 .OrderBy(a => a.Id).Select(a => new { a.FechaUtc, a.UltimaUtc }).FirstOrDefaultAsync(ct);
+            // El día como negocio: su aviso, lo que dijo el último cuadre que lo comparó y, si los comparados de después ya no lo
+            // comparan, desde cuándo.
+            var conDiaDistinto = await central.Avisos.AnyAsync(
+                a => a.SucursalId == sucursal.Id && a.Motivo == MotivosDeAviso.CuadreDia && a.ResueltoUtc == null, ct);
+            var conDia = await suyos.Where(c => c.DiasComparados > 0).OrderByDescending(c => c.Id).Select(c => new { c.Id, c.Dias }).FirstOrDefaultAsync(ct);
+            var desdeElDia = conDia?.Id ?? 0;
+            var diaSinCompararDesde = await suyos.Where(c => c.Id > desdeElDia && c.DiasComparados == 0)
+                .OrderBy(c => c.Id).Select(c => (DateTime?)c.FechaUtc).FirstOrDefaultAsync(ct);
             estados.Add(new EstadoDelCuadre(sucursal.Id, sucursal.Nombre, EnUtc(ultimo?.FechaUtc), ultimo?.Resultado, EnUtc(comparado?.FechaUtc),
                 conDiferencia, sinCuadrar)
             {
+                ConDiaDistinto = conDiaDistinto, DiasDistintos = DiasDistintos(conDia?.Dias),
+                DiaSinCompararDesdeUtc = EnUtc(diaSinCompararDesde), DiaSinCompararDeMas = vive - diaSinCompararDesde > SinCompararMaximo,
                 VersionesDistintasDesdeUtc = EnUtc(versionesDesde), Estructura = loQueDijo?.Estructura, Programa = loQueDijo?.Programa,
                 VersionesDeMas = versionesDeMas, SinCompararDeMas = sinCompararDeMas,
                 NuncaComparadoDesdeUtc = EnUtc(nuncaDesde), NuncaComparadoDeMas = vive - nuncaDesde > SinCompararMaximo,
@@ -603,6 +687,10 @@ public sealed class CuadreDelCentral(string carpeta, ReplicasDelCentral replicas
     public static IReadOnlyList<TablaQueSigue> TablasQueSiguen(string? guardadas) =>
         guardadas is null ? [] : JsonSerializer.Deserialize<List<TablaQueSigue>>(guardadas, ContratoDelCuadre.Json) ?? [];
 
+    /// <summary>Los días que no coincidieron en un cuadre guardado (<see cref="CuadreDeSucursal.Dias"/>); vacío si no se compararon.</summary>
+    public static IReadOnlyList<DiaDistinto> DiasDistintos(string? guardados) =>
+        guardados is null ? [] : JsonSerializer.Deserialize<List<DiaDistinto>>(guardados, ContratoDelCuadre.Json) ?? [];
+
     private static List<string> Nombres(string guardados) => JsonSerializer.Deserialize<List<string>>(guardados, ContratoDelCuadre.Json) ?? [];
 
     private static DateTime? Mayor(DateTime? una, DateTime? otra) => una is null || otra > una ? otra : una;
@@ -626,6 +714,12 @@ public sealed class CuadreDelCentral(string carpeta, ReplicasDelCentral replicas
         public IReadOnlyList<string> Desconocidas { get; init; } = [];
 
         public IReadOnlyList<DetalleDeUnaTabla> Detalle { get; init; } = [];
+
+        /// <summary>Los días como negocio que no coinciden, con el nombre de sus partidas distintas.</summary>
+        public IReadOnlyList<DiaDistinto> Dias { get; init; } = [];
+
+        /// <summary>Cuántos días se compararon; cero si la tienda mandó sus días y no se compararon. Nulo si no los mandó.</summary>
+        public int? DiasComparados { get; init; }
     }
 
     /// <summary>
@@ -727,9 +821,35 @@ public sealed record EstadoDelCuadre(Guid Sucursal, string Nombre, DateTime? Ult
     /// </summary>
     public bool ReplicaSinLeerDeMas { get; init; }
 
+    /// <summary>
+    /// Si el corte del día no da lo mismo sobre su réplica que en la tienda, con las filas iguales (el aviso
+    /// <see cref="MotivosDeAviso.CuadreDia"/> sin resolver).
+    /// </summary>
+    public bool ConDiaDistinto { get; init; }
+
+    /// <summary>
+    /// Los días que no coincidieron en el último cuadre que comparó el día, con el nombre de sus partidas distintas. Sin importes.
+    /// </summary>
+    public IReadOnlyList<DiaDistinto> DiasDistintos { get; init; } = [];
+
+    /// <summary>
+    /// Desde cuándo la tienda manda sus días y el central no los compara (otra versión del programa, o el corte no se pudo armar
+    /// en alguno de los dos lados): la hora del primer cuadre así después del último que sí comparó el día. Nulo si no pasa. No
+    /// cuentan los cuadres sin días: los de antes del paso 6d, los de una tienda que todavía no los manda y los que llevan tramos.
+    /// </summary>
+    public DateTime? DiaSinCompararDesdeUtc { get; init; }
+
+    /// <summary>
+    /// Si pasados <see cref="CuadreDelCentral.SinCompararMaximo"/> de ese primero la tienda sigue ahí y el día sigue sin
+    /// compararse. Lo normal es que solo falte actualizar; con la misma versión en los dos lados, el corte no se pudo armar y el
+    /// registro dice en cuál.
+    /// </summary>
+    public bool DiaSinCompararDeMas { get; init; }
+
     /// <summary>Si el latido debe marcar falla por esta sucursal.</summary>
     public bool Falla =>
-        ConDiferencia || SinCuadrar || VersionesDeMas || SinCompararDeMas.Count > 0 || NuncaComparadoDeMas || ReplicaSinLeerDeMas;
+        ConDiferencia || SinCuadrar || VersionesDeMas || SinCompararDeMas.Count > 0 || NuncaComparadoDeMas || ReplicaSinLeerDeMas
+        || ConDiaDistinto || DiaSinCompararDeMas;
 }
 
 /// <summary>Para las pruebas: lo que en el central de verdad no cambia.</summary>
@@ -746,4 +866,7 @@ public sealed class OpcionesDelCuadre
 
     /// <summary>Se llama con el candado de la sucursal ya tomado, antes de abrir la réplica (las pruebas mandan un lote ahí).</summary>
     public Action? ConElCandado { get; init; }
+
+    /// <summary>La versión del programa de este central; por omisión, la de su compilación (<see cref="ContratoDelCuadre.ProgramaDe"/>).</summary>
+    public string? Programa { get; init; }
 }

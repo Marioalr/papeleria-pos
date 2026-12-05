@@ -9,11 +9,13 @@ namespace PapeleriaPos.Pruebas.Datos;
 
 /// <summary>
 /// Las migraciones de <c>central.db</c> con un central que ya trabajaba: lo que tenía antes de una migración nueva sigue igual
-/// después. La del paso 6b (docs/propuestas/central-cuadre.md) solo agrega la tabla de los cuadres.
+/// después. La del paso 6b (docs/propuestas/central-cuadre.md) solo agrega la tabla de los cuadres; la del paso 6d, dos columnas a
+/// esa tabla (el día como negocio), vacías en los cuadres que ya había.
 /// </summary>
 public sealed class CentralDbMigracionesTests : IDisposable
 {
     private const string Inicial = "CentralInicial";
+    private const string ConCuadres = "CuadresDelCentral";
 
     private readonly string _carpeta = Path.Combine(Path.GetTempPath(), $"pos-central-migra-{Guid.NewGuid():N}");
 
@@ -107,5 +109,70 @@ public sealed class CentralDbMigracionesTests : IDisposable
             await db.SaveChangesAsync();
         }
         Assert.Single((await TodoAsync())["Cuadres"]);
+    }
+
+    /// <summary>
+    /// La migración del paso 6d: un central que ya cuadraba (pasos 6b y 6c) conserva sus cuadres, sus avisos y sus sucursales; cada
+    /// cuadre de antes queda sin decir nada del día (ni «se comparó» ni «no se comparó»), y los nuevos ya lo guardan.
+    /// </summary>
+    [Fact]
+    public async Task Un_central_que_ya_cuadraba_pasa_a_la_del_dia_y_sus_cuadres_de_antes_no_dicen_nada_del_dia()
+    {
+        await using (var db = new CentralDbContext(CentralDbContext.Opciones(_carpeta)))
+        {
+            await db.GetService<IMigrator>().MigrateAsync(ConCuadres);
+            Assert.EndsWith(ConCuadres, (await db.Database.GetAppliedMigrationsAsync()).Last(), StringComparison.Ordinal);
+            Assert.True((await db.Database.GetPendingMigrationsAsync()).Any(), "Ya no hay una migración después de la de los cuadres: esta prueba no prueba nada.");
+        }
+        var reloj = RelojDePrueba.AlMediodia();
+        var enlace = new EnlaceDeSucursales(_carpeta, reloj);
+        var (matriz, epoca) = (Guid.NewGuid(), Guid.NewGuid());
+        Assert.IsType<ResultadoDelEnlace.Enlazada>(await enlace.EnlazarAsync((await enlace.GenerarCodigoAsync()).Codigo, matriz, "Matriz"));
+        // Dos cuadres como los guardaba el central de antes (con sus columnas de entonces) y un aviso de una diferencia.
+        await using (var conexion = new SqliteConnection($"Data Source={Path.Combine(_carpeta, CentralDbContext.Archivo)};Pooling=False"))
+        {
+            await conexion.OpenAsync();
+            await using var guardar = conexion.CreateCommand();
+            guardar.CommandText = """
+                INSERT INTO "Cuadres" ("SucursalId", "Epoca", "Hasta", "FechaUtc", "Resultado", "Distintas", "SinComparar", "Desconocidas", "SiguenDistintas", "Estructura", "Programa")
+                VALUES ($sucursal, $epoca, 7, '2026-03-10 18:00:00', 'cuadra', '[]', '[]', 0, '[]', 'UnaEstructura', '1.0.0-prueba'),
+                       ($sucursal, $epoca, 9, '2026-03-11 18:00:00', 'distinto', '[{"tabla":"Marcas","tramos":2}]', '["Sinonimos"]', 1, '[{"tabla":"Marcas","desdeUtc":"2026-03-11T18:00:00Z","enDiferencia":false}]', 'UnaEstructura', '1.0.0-prueba');
+                INSERT INTO "Avisos" ("SucursalId", "FechaUtc", "UltimaUtc", "Texto", "Motivo", "Veces")
+                VALUES ($sucursal, '2026-03-11 18:00:00', '2026-03-11 18:00:00', 'Una diferencia que sigue', 'cuadre-diferencia', 1);
+                """;
+            guardar.Parameters.AddWithValue("$sucursal", matriz.ToString().ToUpperInvariant());
+            guardar.Parameters.AddWithValue("$epoca", epoca.ToString().ToUpperInvariant());
+            Assert.Equal(3, await guardar.ExecuteNonQueryAsync());
+        }
+        var antes = await TodoAsync();
+        Assert.Equal(2, antes["Cuadres"].Count);
+
+        await CentralDbContext.PrepararAsync(_carpeta);
+
+        // Las mismas tablas y las mismas filas; cada cuadre de antes, con sus dos columnas nuevas vacías.
+        var despues = await TodoAsync();
+        Assert.Equal(antes.Keys, despues.Keys);
+        foreach (var (tabla, filas) in antes.Where(t => t.Key != "Cuadres"))
+            Assert.Equal(filas, despues[tabla]);
+        Assert.Equal(antes["Cuadres"].Select(fila => fila + " | Dias=nulo | DiasComparados=nulo"), despues["Cuadres"]);
+
+        // El central nuevo los lee como estaban, no los cuenta como «el día sin comparar», y ya guarda uno con su día.
+        await using (var db = new CentralDbContext(CentralDbContext.Opciones(_carpeta)))
+        {
+            Assert.Empty(await db.Database.GetPendingMigrationsAsync());
+            var guardados = await db.Cuadres.AsNoTracking().OrderBy(c => c.Id).ToListAsync();
+            Assert.Equal(new long[] { 7, 9 }, guardados.Select(c => c.Hasta));
+            Assert.All(guardados, c => Assert.Equal(((int?)null, (string?)null), (c.DiasComparados, c.Dias)));
+            Assert.Empty(CuadreDelCentral.DiasDistintos(guardados[0].Dias));
+            db.Cuadres.Add(new CuadreDeSucursal
+            {
+                SucursalId = matriz, Epoca = epoca, Hasta = 12, FechaUtc = reloj.AhoraUtc, Resultado = "distinto", DiasComparados = 8,
+                Dias = "[{\"fecha\":\"2026-03-10\",\"partidas\":[\"cobros.efectivo\"]}]",
+            });
+            await db.SaveChangesAsync();
+            var nuevo = await db.Cuadres.AsNoTracking().OrderBy(c => c.Id).LastAsync();
+            var dia = Assert.Single(CuadreDelCentral.DiasDistintos(nuevo.Dias));
+            Assert.Equal((new DateOnly(2026, 3, 10), "cobros.efectivo"), (dia.Fecha, Assert.Single(dia.Partidas)));
+        }
     }
 }
