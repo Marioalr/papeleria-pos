@@ -352,6 +352,268 @@ public sealed class SubidaAlCentralTests : IAsyncLifetime
         }
     }
 
+    /// <summary>
+    /// La tienda y un central de verdad (en memoria), ya enlazados y con el mismo reloj, para el cuadre. La bandeja va encendida sin el
+    /// enlace de la tienda (su trabajo de fondo no manda); el trabajador de la prueba, con su enlace y el reloj del central, se mueve
+    /// vuelta por vuelta.
+    /// </summary>
+    private sealed class TiendaYCentral(FabricaDePrueba central, ServicioDePrueba tienda, SubidaAlCentral subida, RelojDePrueba reloj, Guid sucursal,
+        string carpetaDelCentral) : IAsyncDisposable
+    {
+        public ServicioDePrueba Tienda => tienda;
+        public SubidaAlCentral Subida => subida;
+        public RelojDePrueba Reloj => reloj;
+
+        /// <summary>El archivo de la réplica de esta tienda en el central.</summary>
+        public string Replica { get; } = Path.Combine(carpetaDelCentral, ReplicasDelCentral.CarpetaSucursales, sucursal.ToString("D"), ReplicasDelCentral.Archivo);
+
+        public async ValueTask DisposeAsync()
+        {
+            await tienda.DisposeAsync();
+            await central.DisposeAsync();
+        }
+
+        /// <summary>Da vueltas hasta que la subida queda al día.</summary>
+        public async Task HastaAlDiaAsync()
+        {
+            var vuelta = 0;
+            do
+                await subida.VueltaAsync(CancellationToken.None);
+            while (++vuelta < 500 && subida.Estado.Como is not (ComoVaLaSubida.AlDia or ComoVaLaSubida.Detenida));
+            Assert.Equal(ComoVaLaSubida.AlDia, subida.Estado.Como);
+        }
+
+        /// <summary>Cómo salió cada cuadre que guardó el central, en orden.</summary>
+        public async Task<List<string>> CuadresDelCentralAsync()
+        {
+            await using var db = new CentralDbContext(CentralDbContext.Opciones(carpetaDelCentral));
+            return await db.Cuadres.AsNoTracking().Where(c => c.SucursalId == sucursal).OrderBy(c => c.Id).Select(c => c.Resultado).ToListAsync();
+        }
+
+        /// <summary>El motivo de cada aviso que el central tiene sin resolver (uno que se quita queda resuelto, no se borra).</summary>
+        public async Task<List<string?>> AvisosDelCentralAsync()
+        {
+            await using var db = new CentralDbContext(CentralDbContext.Opciones(carpetaDelCentral));
+            return await db.Avisos.AsNoTracking().Where(a => a.ResueltoUtc == null).OrderBy(a => a.Id).Select(a => a.Motivo).ToListAsync();
+        }
+
+        /// <summary>De qué tabla es cada marca que hay en la bandeja de la tienda.</summary>
+        public async Task<List<string>> MarcasAsync()
+        {
+            await using var db = tienda.Base();
+            return await db.PorSubir.AsNoTracking().OrderBy(p => p.Tabla).Select(p => p.Tabla).ToListAsync();
+        }
+
+        /// <summary>Las claves de los avisos del cuadre que la caja tiene a la vista (uno quitado queda retirado, no se borra).</summary>
+        public async Task<List<string>> AvisosDelCuadreEnLaTiendaAsync()
+        {
+            await using var db = tienda.Base();
+            return (await db.Avisos.AsNoTracking().Where(a => a.RetiradoUtc == null).Select(a => a.Clave).ToListAsync())
+                .Where(c => c.StartsWith(SubidaAlCentral.AvisosDelCuadre, StringComparison.Ordinal)).ToList();
+        }
+
+        public async Task<Guid> EpocaAsync()
+        {
+            await using var db = tienda.Base();
+            return (await IdentidadDeLaInstalacion.EpocaAsync(db))!.Value;
+        }
+
+        /// <summary>Cambia la réplica por fuera de los lotes. Devuelve cuántas filas tocó.</summary>
+        public async Task<int> AlterarLaReplicaAsync(string sql)
+        {
+            await using var conexion = new SqliteConnection($"Data Source={Replica};Pooling=False;Foreign Keys=False");
+            await conexion.OpenAsync();
+            await using var alterar = conexion.CreateCommand();
+            alterar.CommandText = sql;
+            return await alterar.ExecuteNonQueryAsync();
+        }
+    }
+
+    private async Task<TiendaYCentral> EnlazadasParaElCuadreAsync(string nombre)
+    {
+        var carpetaDelCentral = Path.Combine(_carpeta, $"central-{nombre}");
+        Directory.CreateDirectory(carpetaDelCentral);
+        var reloj = new RelojDePrueba(DateTime.UtcNow);
+        var central = new FabricaDePrueba(b =>
+        {
+            b.UseSetting(ModoCentral.Clave, "Central");
+            b.UseSetting("Datos:Carpeta", carpetaDelCentral);
+            b.UseSetting("Central:LotesPorMinuto", "100000");
+            b.ConfigureTestServices(s =>
+            {
+                s.RemoveAll<ReplicasDelCentral>();
+                s.AddSingleton(new ReplicasDelCentral(carpetaDelCentral, migrarNueva: CentralDePrueba.CopiarPlantillaAsync));
+                s.RemoveAll<TimeProvider>();
+                s.AddSingleton<TimeProvider>(reloj);
+            });
+        });
+        ServicioDePrueba? tienda = null;
+        try
+        {
+            tienda = await ServicioDePrueba.CrearEnCarpetaAsync(Path.Combine(_carpeta, $"tienda-{nombre}"), null, ("Central:Bandeja", "true"),
+                (EnlaceConElCentral.ClaveActivo, "true"));
+            _ = tienda.Fabrica.Server;
+            var sucursal = await IdentidadDeLaInstalacion.SucursalRequeridaAsync(tienda.Base());
+            var configuracion = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["Datos:Carpeta"] = carpetaDelCentral }).Build();
+            var salida = new StringWriter();
+            Assert.Equal(0, await CodigoDeEnlaceDelCentral.CorrerAsync(configuracion, [], salida, new StringWriter()));
+            var codigo = System.Text.RegularExpressions.Regex.Match(salida.ToString(), "[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}").Value;
+            var respuesta = await central.CreateClient().PostAsJsonAsync(PapeleriaPos.Nucleo.Central.ContratoDeSubida.RutaDelEnlace,
+                new PapeleriaPos.Nucleo.Central.PedidoDeEnlace(PapeleriaPos.Nucleo.Central.ContratoDeSubida.Protocolo, codigo, sucursal, "Matriz"),
+                PapeleriaPos.Nucleo.Central.ContratoDeSubida.Json);
+            var llave = (await respuesta.Content.ReadFromJsonAsync<PapeleriaPos.Nucleo.Central.RespuestaDeEnlace>(PapeleriaPos.Nucleo.Central.ContratoDeSubida.Json))!.Llave;
+            var enlace = new EnlaceConElCentral(Path.Combine(_carpeta, $"{nombre}.enlace"), Microsoft.Extensions.Logging.Abstractions.NullLogger<EnlaceConElCentral>.Instance);
+            enlace.Guardar(new EnlaceGuardado(new Uri("http://100.64.0.10:5080"), llave, sucursal, DateTime.UtcNow));
+            var subida = new SubidaAlCentral(tienda.Fabrica.Services.GetRequiredService<IServiceScopeFactory>(), enlace,
+                new ConfirmadoFueraDeLaBase(Path.Combine(_carpeta, $"{nombre}.confirmado"), Microsoft.Extensions.Logging.Abstractions.NullLogger<ConfirmadoFueraDeLaBase>.Instance),
+                new CanalDePrueba(() => central.Server.CreateHandler()), tienda.Fabrica.Services.GetRequiredService<ModoPrueba>(),
+                tienda.Fabrica.Services.GetRequiredService<RestauracionDeRespaldos>(), reloj,
+                Microsoft.Extensions.Logging.Abstractions.NullLogger<SubidaAlCentral>.Instance);
+            return new TiendaYCentral(central, tienda, subida, reloj, sucursal, carpetaDelCentral);
+        }
+        catch
+        {
+            if (tienda is not null)
+                await tienda.DisposeAsync();
+            await central.DisposeAsync();
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// El cuadre de punta a punta (docs/propuestas/central-cuadre.md, paso 6c): al quedar al día la tienda manda su resumen y el central
+    /// contesta que coincide. Después la réplica se daña por fuera de los lotes (le falta una fila, tiene una distinta y le sobra otra, y
+    /// en otra tabla una más distinta): al siguiente cuadre la tienda pide el detalle, marca solo esas cuatro filas, las sube por el
+    /// camino de siempre y, al minuto, el cuadre vuelve a coincidir. Una sola ronda, sin subir todo otra vez y sin avisar a nadie.
+    /// </summary>
+    [Fact]
+    public async Task Al_quedar_al_dia_cuadra_y_lo_que_no_coincide_en_el_central_se_corrige_solo_en_una_ronda()
+    {
+        await using var e = await EnlazadasParaElCuadreAsync("cuadre");
+        var (tienda, subida, reloj, replica) = (e.Tienda, e.Subida, e.Reloj, e.Replica);
+
+        // Sube todo y, en cuanto queda al día, cuadra: la réplica es igual a la tienda.
+        await e.HastaAlDiaAsync();
+        Assert.Equal(ComoVaElCuadre.Coincide, subida.Cuadre.Como);
+        Assert.Equal(["cuadra"], await e.CuadresDelCentralAsync());
+        var deLaTienda = await ContenidoAsync(tienda.Ruta);
+        Assert.Equal(deLaTienda, await ContenidoAsync(replica));
+        var epoca = await e.EpocaAsync();
+
+        // La réplica se daña por fuera de los lotes.
+        Assert.Equal(4, await e.AlterarLaReplicaAsync(
+            "DELETE FROM \"Departamentos\" WHERE \"Id\" = (SELECT min(\"Id\") FROM \"Departamentos\"); "
+            + "UPDATE \"Departamentos\" SET \"Nombre\" = 'Alterado en el central' WHERE \"Id\" = (SELECT max(\"Id\") FROM \"Departamentos\"); "
+            + "INSERT INTO \"Departamentos\" (\"Id\", \"Nombre\", \"Activo\", \"Version\", \"ModificadoUtc\") "
+            + $"VALUES ('{Guid.NewGuid().ToString().ToUpperInvariant()}', 'Sobra en el central', 1, 1, '2026-12-02 12:00:00'); "
+            + "UPDATE \"Marcas\" SET \"Nombre\" = \"Nombre\" || ' (alterada)' WHERE \"Id\" = (SELECT min(\"Id\") FROM \"Marcas\");"));
+        Assert.NotEqual(deLaTienda, await ContenidoAsync(replica));
+
+        // Nada subió desde el último cuadre: el siguiente va al día. No coincide, pide el detalle y marca solo esas cuatro filas.
+        await subida.VueltaAsync(CancellationToken.None);
+        Assert.Equal(["cuadra"], await e.CuadresDelCentralAsync());
+        reloj.Avanzar(SubidaAlCentral.CuadreAlMenosCada);
+        await subida.VueltaAsync(CancellationToken.None);
+        Assert.Equal(["cuadra", "distinto", "distinto"], await e.CuadresDelCentralAsync());
+        Assert.Equal(ComoVaElCuadre.Corrigiendo, subida.Cuadre.Como);
+        Assert.Equal(["Departamentos", "Marcas"], subida.Cuadre.Tablas);
+        Assert.Equal(["Departamentos", "Departamentos", "Departamentos", "Marcas"], await e.MarcasAsync());
+        // El cuadre no escribió en ninguna tabla de la tienda.
+        Assert.Equal(deLaTienda, await ContenidoAsync(tienda.Ruta));
+
+        // Suben por el camino de siempre y la réplica vuelve a ser igual; al minuto, el cuadre lo comprueba.
+        await e.HastaAlDiaAsync();
+        Assert.Empty(await e.MarcasAsync());
+        Assert.Equal(deLaTienda, await ContenidoAsync(replica));
+        Assert.Equal(["cuadra", "distinto", "distinto"], await e.CuadresDelCentralAsync());
+        reloj.Avanzar(SubidaAlCentral.EntreCuadres);
+        await subida.VueltaAsync(CancellationToken.None);
+        Assert.Equal(["cuadra", "distinto", "distinto", "cuadra"], await e.CuadresDelCentralAsync());
+        Assert.Equal(ComoVaElCuadre.Coincide, subida.Cuadre.Como);
+        Assert.Empty(subida.Cuadre.Tablas);
+
+        // Sin época nueva, sin aviso en la caja y sin aviso en el central.
+        Assert.Equal(epoca, await e.EpocaAsync());
+        Assert.Empty(await e.AvisosDelCuadreEnLaTiendaAsync());
+        Assert.Empty(await e.AvisosDelCentralAsync());
+    }
+
+    /// <summary>
+    /// Una diferencia que no se corrige sola, con los dos lados de verdad: la réplica se vuelve a dañar después de cada corrección. La
+    /// tienda y el central llevan cada uno su cuenta y coinciden: al cuarto cambio con tramos (el que la encontró y tres sin mejorar) los
+    /// dos avisan. La tienda deja de corregir esa tabla, no sube todo otra vez y lo demás sigue subiendo. Cuando la réplica vuelve a
+    /// coincidir, los dos avisos se quitan solos.
+    /// </summary>
+    [Fact]
+    public async Task Una_diferencia_que_no_se_corrige_sola_avisa_en_la_tienda_y_en_el_central_y_al_coincidir_se_quitan_los_dos()
+    {
+        await using var e = await EnlazadasParaElCuadreAsync("diferencia");
+        await e.HastaAlDiaAsync();
+        Assert.Equal(ComoVaElCuadre.Coincide, e.Subida.Cuadre.Como);
+        var epoca = await e.EpocaAsync();
+        const string Danar = "UPDATE \"Departamentos\" SET \"Nombre\" = \"Nombre\" || ' (alterado)' WHERE \"Id\" = (SELECT max(\"Id\") FROM \"Departamentos\")";
+        const string Componer = "UPDATE \"Departamentos\" SET \"Nombre\" = replace(\"Nombre\", ' (alterado)', '') WHERE \"Id\" = (SELECT max(\"Id\") FROM \"Departamentos\")";
+
+        // Tres veces: no coincide, la tienda marca esa fila y la sube, y la réplica se vuelve a dañar. Todavía nadie avisa.
+        for (var ronda = 1; ronda <= PapeleriaPos.Nucleo.Central.ContratoDelCuadre.RondasSinMejorar; ronda++)
+        {
+            Assert.Equal(1, await e.AlterarLaReplicaAsync(Danar));
+            // Nada subió desde el primer cuadre: el siguiente va al día. Después, al minuto de cada corrección.
+            e.Reloj.Avanzar(ronda == 1 ? SubidaAlCentral.CuadreAlMenosCada : SubidaAlCentral.EntreCuadres);
+            await e.Subida.VueltaAsync(CancellationToken.None);
+            Assert.Equal(ComoVaElCuadre.Corrigiendo, e.Subida.Cuadre.Como);
+            Assert.Equal(["Departamentos"], await e.MarcasAsync());
+            await e.HastaAlDiaAsync();
+            Assert.Empty(await e.MarcasAsync());
+            Assert.Equal(await ContenidoAsync(e.Tienda.Ruta), await ContenidoAsync(e.Replica));
+            Assert.Empty(await e.AvisosDelCuadreEnLaTiendaAsync());
+            Assert.Empty(await e.AvisosDelCentralAsync());
+        }
+
+        // La cuarta vez los dos lados la dan por diferencia, cada uno con su cuenta.
+        Assert.Equal(1, await e.AlterarLaReplicaAsync(Danar));
+        e.Reloj.Avanzar(SubidaAlCentral.EntreCuadres);
+        await e.Subida.VueltaAsync(CancellationToken.None);
+        Assert.Equal(ComoVaElCuadre.Diferencia, e.Subida.Cuadre.Como);
+        Assert.Equal(["Departamentos"], e.Subida.Cuadre.Tablas);
+        Assert.Equal([SubidaAlCentral.AvisosDelCuadre + "diferencia"], await e.AvisosDelCuadreEnLaTiendaAsync());
+        Assert.Equal([MotivosDeAviso.CuadreDiferencia], await e.AvisosDelCentralAsync());
+        // La tienda ya no la corrige ni sube todo otra vez: sin marcas, con la misma época y la subida al día.
+        Assert.Empty(await e.MarcasAsync());
+        Assert.Equal(epoca, await e.EpocaAsync());
+        Assert.Equal(ComoVaLaSubida.AlDia, e.Subida.Estado.Como);
+        // Una petición con el resumen y otra con los tramos cada vez, ni una más.
+        var cuadres = await e.CuadresDelCentralAsync();
+        Assert.Equal(1 + 2 * (PapeleriaPos.Nucleo.Central.ContratoDelCuadre.RondasSinMejorar + 1), cuadres.Count);
+        Assert.All(cuadres.Skip(1), c => Assert.Equal("distinto", c));
+
+        // Lo demás sigue subiendo: un cambio de la tienda llega a la réplica, con la diferencia todavía ahí.
+        await using (var db = e.Tienda.Base())
+        {
+            var marca = await db.Marcas.OrderBy(m => m.Nombre).FirstAsync();
+            marca.Nombre += " (cambio)";
+            await db.SaveChangesAsync();
+        }
+        await e.HastaAlDiaAsync();
+        var (deLaTienda, deLaReplica) = (await ContenidoAsync(e.Tienda.Ruta), await ContenidoAsync(e.Replica));
+        Assert.Equal(deLaTienda["Marcas"], deLaReplica["Marcas"]);
+        Assert.NotEqual(deLaTienda["Departamentos"], deLaReplica["Departamentos"]);
+        Assert.Equal(cuadres.Count, (await e.CuadresDelCentralAsync()).Count);
+
+        // La réplica vuelve a coincidir (aquí, por fuera; en la tienda es el remedio del dueño). Subió algo, así que a la hora hay
+        // cuadre: coincide y los dos avisos se quitan solos.
+        Assert.Equal(1, await e.AlterarLaReplicaAsync(Componer));
+        e.Reloj.Avanzar(SubidaAlCentral.CuadreCadaHora);
+        await e.Subida.VueltaAsync(CancellationToken.None);
+        Assert.Equal("cuadra", (await e.CuadresDelCentralAsync())[^1]);
+        Assert.Equal(ComoVaElCuadre.Coincide, e.Subida.Cuadre.Como);
+        Assert.Empty(e.Subida.Cuadre.Tablas);
+        Assert.Empty(await e.AvisosDelCuadreEnLaTiendaAsync());
+        Assert.Empty(await e.AvisosDelCentralAsync());
+        Assert.Equal(await ContenidoAsync(e.Tienda.Ruta), await ContenidoAsync(e.Replica));
+        Assert.Equal(epoca, await e.EpocaAsync());
+    }
+
     [Fact]
     public async Task Con_Central_Bandeja_en_false_no_se_enciende_aunque_se_enlace()
     {
