@@ -333,7 +333,7 @@ sirve para el [ensayo](#el-ensayo-contra-una-copia): por eso se hacen el mismo d
        `C:\Program Files (x86)\AbarrotesMultiCaja\pdventa.ini` (`IPServidor=`, en `[EnRed]`).
      - `Base`: la ruta de `PDVDATA.FDB` en la caja principal (la de arriba es la de una instalación normal de eleventa:
        confirmarla en esa PC). En el ensayo va aquí la de la copia.
-     - `Caja`: el `CAJAS.ID` de «Caja 2» en eleventa: 3 en la base del 2026-10-24.
+     - `Caja`: el `CAJAS.ID` en eleventa de la caja de esta PC: la 3 en la base del 2026-10-24.
      - `Cajero`: el usuario de eleventa (`USUARIOS.ID`) a cuyo nombre va lo que haga en la caja nueva alguien que no venga
        de eleventa (alguien que se dé de alta aquí); con los usuarios importados, cada operación va a nombre de quien la hizo.
        Se pone el número en eleventa del dueño, el que dijo la importación en el paso 5.
@@ -1406,7 +1406,7 @@ y borra del corte lo que el POS sume en su mismo turno. El POS pasa a escribir e
 y su corte se hace en el POS. Un sábado o domingo, con el dueño, en la principal (ahí está el servicio). Antes de lo primero, que
 el respaldo de eleventa del día ya esté hecho.
 
-1. **Elegir la caja.** Una de eleventa que ninguna PC use: en la matriz, la 4 («Cajero3»). No la de un eleventa que se abre: con
+1. **Elegir la caja.** Una de eleventa que ninguna PC use: en la matriz, la 4, la que ya no usa ninguna PC. No la de un eleventa que se abre: con
    esa, el POS no escribe (lo dice el chip).
 2. **Que no quede nada pendiente del modo anterior:** en `http://localhost:5080/api/eleventa/envios`, `"pendientes": 0`. Lo mejor es
    hacerlo sin turno abierto en el POS (después del corte de eleventa de ese día, o antes de abrir en la mañana).
@@ -1425,12 +1425,12 @@ el respaldo de eleventa del día ya esté hecho.
 5. **Qué mirar al arrancar:** `…/api/eleventa/envios` dice `"activo": true`, `destino` con `caja 4` y `"problema": null`;
    `…/api/estado` dice `"pilotoEleventa": true` y `"turnoPropioEleventa": true`.
 6. **Primer cobro,** en efectivo, en cualquier caja del POS: sale con el folio de eleventa. En eleventa (desde otra caja, en
-   «Ventas del día» eligiendo la caja «Cajero3», o en el corte de esa caja) aparece el ticket, y la caja 4 tiene un turno nuevo,
+   «Ventas del día» eligiendo la caja 4, o en el corte de esa caja) aparece el ticket, y la caja 4 tiene un turno nuevo,
    abierto a esa hora. El turno de la caja 1 (el del eleventa de la principal) no cambia: lo que ahí se venda en eleventa ya no
    borra nada del POS.
 7. **El corte Z, en el POS** (Ctrl+S › el efectivo contado y el PIN): ya no dice «el corte se hace en eleventa». Con dos cajas del
    POS abiertas, el corte de la primera deja el turno de eleventa abierto (solo anota lo que faltó o sobró); el de la última lo
-   cierra. En eleventa, en el historial de cortes de la caja «Cajero3», ese turno queda cerrado, con lo vendido por el POS y su
+   cierra. En eleventa, en el historial de cortes de la caja 4, ese turno queda cerrado, con lo vendido por el POS y su
    efectivo al cierre. `…/api/eleventa/envios` vuelve a `"pendientes": 0`.
 8. **Al día siguiente,** el primer cobro abre otro turno en la caja 4, solo.
 
