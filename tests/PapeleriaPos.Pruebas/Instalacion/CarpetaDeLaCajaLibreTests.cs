@@ -110,11 +110,17 @@ public sealed class CarpetaDeLaCajaLibreTests
     public void Actualizar_revisa_la_carpeta_de_la_caja_antes_de_detener_el_servicio()
     {
         // En Windows el repositorio sale con CRLF: se compara con LF. Lo que corre en orden es el cuerpo del script (fuera de las funciones):
-        // ahí la revisión va justo después de cerrar la caja y antes de llamar a Actualizar, que es la que detiene el servicio.
+        // ahí la revisión va justo después de cerrar la caja y antes de llamar a Actualizar, que es la que detiene el servicio. Desde la
+        // revisión del #342 (O1), lo de antes de tocar nada va en un try, y la caja es lo último de ese try.
         var script = ContratoDelInstaladorTests.SinComentarios(ContratoDelInstaladorTests.Leer("instalacion", "actualizar.ps1").Replace("\r\n", "\n"));
         var cuerpo = CuerpoDelScript(script);
-        var revisar = Regex.Match(cuerpo, @"^if \(\$cajaInstalada\) \{\n    Cerrar-Caja\n    Revisar-Que-Se-Mueve \$carpetaCaja\n\}", RegexOptions.Multiline);
-        Assert.True(revisar.Success, "El cuerpo del script no cierra la caja y en seguida revisa su carpeta");
+        var tramo = Regex.Match(cuerpo, @"^\$script:revisado = \$false\ntry \{\n", RegexOptions.Multiline);
+        Assert.True(tramo.Success, "El cuerpo del script no abre el try de lo de antes de tocar nada");
+        var revisar = Regex.Match(cuerpo,
+            @"^    if \(\$cajaInstalada\) \{\n        Cerrar-Caja\n        Revisar-Que-Se-Mueve \$carpetaCaja\n    \}\n    \$script:revisado = \$true\n\} catch \{",
+            RegexOptions.Multiline);
+        Assert.True(revisar.Success, "El cuerpo del script no cierra la caja y en seguida revisa su carpeta, al final del try");
+        Assert.True(tramo.Index < revisar.Index, "La caja se revisa fuera del try de lo de antes de tocar nada");
         var actualizar = Regex.Match(cuerpo, @"^try \{\n    Actualizar\n\}", RegexOptions.Multiline);
         Assert.True(actualizar.Success, "El cuerpo del script no llama a Actualizar");
         Assert.True(revisar.Index < actualizar.Index, "Se revisa después de llamar a Actualizar");
