@@ -2722,9 +2722,13 @@ begin
     and ((Valor(Paso2, 'servicio') = 'no-contesta') or (Valor(Paso2, 'servicio') = ''));
 end;
 
+{ Si el paso de revisar no corrió o no dijo cómo quedó el servicio, no se sabe si al revisar contestaba: se dice así. }
 function PorQueNoVenderSinContestar: String;
 begin
-  Result := 'Ya tenía esta versión, pero el servicio no contesta: no contestó al actualizar ni al revisar, ya con la configuración puesta.';
+  if Valor(Paso2, 'servicio') = 'no-contesta' then
+    Result := 'Ya tenía esta versión, pero el servicio no contesta: no contestó al actualizar ni al revisar, ya con la configuración puesta.'
+  else
+    Result := 'Ya tenía esta versión, pero el servicio no contestó al actualizar, y después no se pudo revisar si ya contesta.';
 end;
 
 function NoVenderSinContestar: String;
@@ -2732,7 +2736,8 @@ begin
   Result := 'NO VENDAS EN ESTA CAJA. ' + PorQueNoVenderSinContestar;
 end;
 
-{ Lo que dijeron los dos pasos, para «Cómo quedó» y la última página: qué hacer lo dice cada uno (sus mensajes van sin acentos). }
+{ Lo que dijeron los dos pasos, para «Cómo quedó» (se desplaza): qué hacer lo dice cada uno (sus mensajes van sin acentos). En la última
+  página no caben: ahí va lo corto. }
 function SinContestarQuePaso: String;
 begin
   if Valor(Paso2, 'servicio-mensaje') <> '' then
@@ -3710,10 +3715,11 @@ begin
   end
   else if YaInstaladaSinContestar then
   begin
-    { Tampoco es «quedó instalada» con un aviso abajo. }
+    { Tampoco es «quedó instalada» con un aviso abajo. En corto, como las de la mudanza: lo que dijo cada paso no cabe sobre la casilla de
+      abrir la caja, y va en «Cómo quedó». }
     WizardForm.FinishedHeadingLabel.Caption := 'NO VENDAS EN ESTA CAJA';
-    Texto := PorQueNoVenderSinContestar + #13#10#13#10 + SinContestarQuePaso + #13#10#13#10
-      + 'El detalle quedó en C:\ProgramData\PapeleriaPos\instalador.';
+    Texto := PorQueNoVenderSinContestar + #13#10#13#10 + 'Espera unos minutos y vuelve a correr el instalador; si sigue igual, avisa a '
+      + 'soporte. Lo que dijo cada paso está en «Cómo quedó», la página de antes; el detalle, en C:\ProgramData\PapeleriaPos\instalador.';
     if WizardForm.RunList.Items.Count > 0 then
       WizardForm.RunList.Checked[0] := False;
   end

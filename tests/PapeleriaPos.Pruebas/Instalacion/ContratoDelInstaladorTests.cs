@@ -449,7 +449,13 @@ public sealed class ContratoDelInstaladorTests
         var pagina = FuncionDelAsistente("CurPageChanged");
         var rama2 = pagina.IndexOf("else if YaInstaladaSinContestar then", StringComparison.Ordinal);
         Assert.True(rama2 > 0 && rama2 < pagina.IndexOf("'Papelería POS quedó instalada'", StringComparison.Ordinal), "La última página no dice NO VENDAS antes de «quedó instalada»");
-        Assert.Contains("WizardForm.FinishedHeadingLabel.Caption := 'NO VENDAS EN ESTA CAJA';", pagina[rama2..pagina.IndexOf("'Papelería POS quedó instalada'", StringComparison.Ordinal)]);
+        var ultima = pagina[rama2..pagina.IndexOf("'Papelería POS quedó instalada'", StringComparison.Ordinal)];
+        Assert.Contains("WizardForm.FinishedHeadingLabel.Caption := 'NO VENDAS EN ESTA CAJA';", ultima);
+        // En corto, como las de la mudanza (revisión del #348, M1): lo que dijo cada paso no cabe sobre la casilla de abrir la caja; va en
+        // «Cómo quedó», que se desplaza, y la última página dice que ahí está.
+        Assert.DoesNotContain("SinContestarQuePaso", ultima);
+        Assert.Contains("«Cómo quedó»", ultima);
+        Assert.Matches(@"else if YaInstaladaSinContestar then\s+Texto := Texto \+ NoVenderSinContestar \+ #13#10 \+ SinContestarQuePaso", terminar);
     }
 
     /// <summary>
