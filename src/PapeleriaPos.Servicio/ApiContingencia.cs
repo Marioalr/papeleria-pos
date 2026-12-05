@@ -68,7 +68,9 @@ public static class ApiContingencia
             try
             {
                 // Si fió: con lo que sabía la caja (una caja de antes no fía sin conexión; si llegara, se revisa con el saldo real).
-                await new RegistroCaja(db).CobroDeContingenciaAsync(venta, v.Cobros, v.Folio, v.PagadaUtc, redondear: v.RedondeoCentavos is not null,
+                // El efectivo, exacto (2026-12-05). Si trae redondeo, la cobró una caja de antes con el redondeo al peso: se guarda como se
+                // cobró, para que su corte cuadre con el cajón.
+                await new RegistroCaja(db).CobroDeContingenciaAsync(venta, v.Cobros, v.Folio, v.PagadaUtc, alPesoDeAntes: v.RedondeoCentavos is not (null or 0),
                     fiado: v.SaldoConocidoCentavos is { } conocido ? new FiadoSinConexion(conocido, v.ExcesoAutorizadoCentavos, v.VenceCredito) : null);
             }
             catch (Exception ex) when (ex is DbUpdateException or InvalidOperationException)

@@ -562,7 +562,7 @@ public sealed class CajaSimulada
         }
     }
 
-    /// <summary>Lo que dio el cliente: tarjeta o transferencia exactas; en efectivo, lo redondeado al peso o un billete que alcance.</summary>
+    /// <summary>Lo que dio el cliente: tarjeta o transferencia exactas; en efectivo, lo exacto o un billete que alcance.</summary>
     private List<CobroSolicitado> Cobros(Venta venta, TicketDelGuion t)
     {
         var referencia = $"SIM{Numero}-{t.Numero:0000}";

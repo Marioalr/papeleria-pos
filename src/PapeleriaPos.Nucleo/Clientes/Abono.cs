@@ -40,8 +40,8 @@ public class Abono
     public long MontoCentavos { get; set; }
 
     /// <summary>
-    /// Solo en efectivo al liquidar (o al devolver todo el saldo a favor): lo cobrado (o entregado) al peso menos el saldo
-    /// exacto. Va al corte, nunca a la cuenta.
+    /// Lo cobrado (o entregado) al peso menos el saldo exacto, en efectivo al liquidar (o al devolver todo el saldo a favor) antes
+    /// del 2026-12-05. Desde entonces el efectivo va exacto y es cero. Va al corte, nunca a la cuenta.
     /// </summary>
     public long RedondeoCentavos { get; set; }
 
@@ -84,12 +84,14 @@ public class Abono
 }
 
 /// <param name="MontoCentavos">Lo que baja la cuenta.</param>
-/// <param name="ACobrarCentavos">Lo que se le pide al cliente (en efectivo, al peso).</param>
+/// <param name="ACobrarCentavos">Lo que se le pide al cliente, exacto.</param>
+/// <param name="RedondeoCentavos">Cero: el efectivo va exacto desde el 2026-12-05 (se queda por los abonos de antes).</param>
 /// <param name="Liquida">Si deja la cuenta en cero.</param>
 public sealed record AbonoCalculado(long MontoCentavos, long ACobrarCentavos, long RedondeoCentavos, long CambioCentavos, bool Liquida);
 
 /// <param name="MontoCentavos">Lo que sube la cuenta (hacia cero).</param>
-/// <param name="EntregaCentavos">Lo que sale de la caja (al peso).</param>
+/// <param name="EntregaCentavos">Lo que sale de la caja, exacto.</param>
+/// <param name="RedondeoCentavos">Cero: el efectivo va exacto desde el 2026-12-05.</param>
 /// <param name="Todo">Si deja la cuenta en cero.</param>
 public sealed record SaldoDevueltoCalculado(long MontoCentavos, long EntregaCentavos, long RedondeoCentavos, bool Todo);
 
@@ -97,9 +99,9 @@ public sealed record SaldoDevueltoCalculado(long MontoCentavos, long EntregaCent
 public static class CalculoAbono
 {
     /// <summary>
-    /// En efectivo se abona en pesos; si el monto alcanza para liquidar (o va vacío), se cobra el saldo al peso (al menos
-    /// $1) y la cuenta queda en cero exacto. Con tarjeta o transferencia, exacto y sin pasar del saldo: no dan cambio.
-    /// Nunca queda saldo a favor.
+    /// Exacto, al centavo (2026-12-05: el efectivo ya no se redondea al peso). En efectivo, si el monto alcanza para liquidar (o va
+    /// vacío), se cobra el saldo y la cuenta queda en cero; lo de más es cambio. Con tarjeta o transferencia, sin pasar del saldo:
+    /// no dan cambio. Nunca queda saldo a favor.
     /// </summary>
     /// <param name="montoCentavos">Vacío: liquidar.</param>
     /// <param name="recibidoCentavos">En efectivo, lo que entregó el cliente.</param>
@@ -120,17 +122,9 @@ public static class CalculoAbono
         {
             case FormaPago.Efectivo:
             {
-                var liquidar = Math.Max(100, Redondeo.AlPeso(saldoCentavos));
-                if (montoCentavos is null || montoCentavos >= liquidar)
-                    return Recibir(saldoCentavos, liquidar, recibidoCentavos, liquida: true);
-                var monto = montoCentavos.Value;
-                if (monto % 100 != 0)
-                {
-                    var abajo = monto / 100 * 100;
-                    var opciones = abajo == 0 ? Pesos(100) : $"{Pesos(abajo)} o {Pesos(abajo + 100)}";
-                    throw new ArgumentException($"En efectivo se abona en pesos ({opciones}), o liquida con {Pesos(liquidar)}.");
-                }
-                return Recibir(monto, monto, recibidoCentavos, liquida: false);
+                if (montoCentavos is null || montoCentavos >= saldoCentavos)
+                    return Recibir(saldoCentavos, recibidoCentavos, liquida: true);
+                return Recibir(montoCentavos.Value, recibidoCentavos, liquida: false);
             }
             case FormaPago.Tarjeta or FormaPago.Transferencia:
             {
@@ -147,8 +141,8 @@ public static class CalculoAbono
 
     /// <summary>
     /// Cuánto se le devuelve en efectivo de lo que tiene a favor (sin lo que viene de transferencias por verificar: no se
-    /// regresa dinero de una transferencia que quizá no llegó). En pesos; vacío, o todo: lo que tiene a favor al peso, y la
-    /// cuenta queda en cero exacto (el redondeo va al corte, como al liquidar un abono).
+    /// regresa dinero de una transferencia que quizá no llegó). Exacto, al centavo (2026-12-05); vacío: todo, y la cuenta queda
+    /// en cero.
     /// </summary>
     /// <param name="devolvibleCentavos">Lo que tiene a favor sin lo que está por verificar.</param>
     /// <param name="montoCentavos">Vacío: todo.</param>
@@ -158,25 +152,20 @@ public static class CalculoAbono
             throw new InvalidOperationException("No tiene saldo a favor que se pueda devolver.");
         if (montoCentavos is <= 0)
             throw new ArgumentException("Lo que se devuelve debe ser mayor a cero.");
-        var todo = Redondeo.AlPeso(devolvibleCentavos);
-        if (todo < 100)
-            throw new InvalidOperationException($"Tiene {Pesos(devolvibleCentavos)} a favor: menos de un peso no se devuelve en efectivo.");
-        if (montoCentavos is null || montoCentavos == todo)
-            return new SaldoDevueltoCalculado(devolvibleCentavos, todo, todo - devolvibleCentavos, Todo: true);
-        if (montoCentavos > todo)
-            throw new ArgumentException($"Tiene {Pesos(devolvibleCentavos)} a favor: se le devuelven hasta {Pesos(todo)}.");
-        if (montoCentavos % 100 != 0)
-            throw new ArgumentException($"En efectivo se devuelve en pesos, o todo con {Pesos(todo)}.");
+        if (montoCentavos is null || montoCentavos == devolvibleCentavos)
+            return new SaldoDevueltoCalculado(devolvibleCentavos, devolvibleCentavos, 0, Todo: true);
+        if (montoCentavos > devolvibleCentavos)
+            throw new ArgumentException($"Tiene {Pesos(devolvibleCentavos)} a favor: se le devuelven hasta {Pesos(devolvibleCentavos)}.");
         return new SaldoDevueltoCalculado(montoCentavos.Value, montoCentavos.Value, 0, Todo: false);
     }
 
     /// <param name="recibido">Vacío: exacto.</param>
-    private static AbonoCalculado Recibir(long monto, long aCobrar, long? recibido, bool liquida)
+    private static AbonoCalculado Recibir(long monto, long? recibido, bool liquida)
     {
-        var dado = recibido ?? aCobrar;
-        if (dado < aCobrar)
-            throw new InvalidOperationException($"Faltan {Pesos(aCobrar - dado)}: el abono es de {Pesos(aCobrar)}.");
-        return new AbonoCalculado(monto, aCobrar, aCobrar - monto, dado - aCobrar, liquida);
+        var dado = recibido ?? monto;
+        if (dado < monto)
+            throw new InvalidOperationException($"Faltan {Pesos(monto - dado)}: el abono es de {Pesos(monto)}.");
+        return new AbonoCalculado(monto, monto, 0, dado - monto, liquida);
     }
 
     private static string Pesos(long centavos) => (centavos / 100m).ToString("$#,##0.00", System.Globalization.CultureInfo.GetCultureInfo("es-MX"));

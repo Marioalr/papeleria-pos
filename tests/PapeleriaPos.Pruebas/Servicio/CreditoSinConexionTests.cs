@@ -127,7 +127,7 @@ public sealed class CreditoSinConexionTests(ServicioDePrueba servicio) : IClassF
         var inicio = (await Local.GetFromJsonAsync<CorteDto>($"api/turnos/{p.Turno.Id}/resumen"))!;
         await SinConexionAsync(p);
 
-        // Liquidar en efectivo, al peso: debe $137.45, se cobran $137.
+        // Liquidar en efectivo, exacto (2026-12-05): debe $137.45 y se cobran $137.45.
         var abono = await p.Cliente.AbonarAsync(p.Abono(cliente.Id, FormaPago.Efectivo, null, 20000));
         var fiado = await p.Cliente.CobrarAsync(p.Venta(cliente.Id, 60000, new CobroSolicitado(FormaPago.Credito, 60000)));
         // Debe $600 de $1,000: fiar $500 pasa el límite por $100 y el cajero lo pide.
@@ -139,7 +139,7 @@ public sealed class CreditoSinConexionTests(ServicioDePrueba servicio) : IClassF
         var corteLocal = await p.Cliente.CorteXAsync(p.Turno.Id, p.Dueno.UsuarioId);
         await VuelveAsync(p);
 
-        Assert.Equal((13745L, -45L, 13700L, 6300L, 13745L, 0L, true), (abono.MontoCentavos, abono.RedondeoCentavos, abono.CobradoCentavos,
+        Assert.Equal((13745L, 0L, 13745L, 6255L, 13745L, 0L, true), (abono.MontoCentavos, abono.RedondeoCentavos, abono.CobradoCentavos,
             abono.CambioCentavos, abono.SaldoAnteriorCentavos, abono.SaldoCentavos, abono.Estimado));
         Assert.Equal(new CreditoTicketDto(60000, 60000, Hoy.AddDays(30), Estimado: true), fiado.Credito);
         Assert.Equal("requiere-autorizacion", requiere.Codigo);
@@ -164,7 +164,7 @@ public sealed class CreditoSinConexionTests(ServicioDePrueba servicio) : IClassF
         var resumen = (await Local.GetFromJsonAsync<CorteDto>($"api/turnos/{p.Turno.Id}/resumen"))!;
         Assert.Equal((resumen.EsperadoCentavos, resumen.CreditoCentavos, resumen.Abonos, resumen.AbonosEfectivoCentavos, resumen.RedondeoCentavos),
             (corteLocal.EsperadoCentavos, corteLocal.CreditoCentavos, corteLocal.Abonos, corteLocal.AbonosEfectivoCentavos, corteLocal.RedondeoCentavos));
-        Assert.Equal((110000L, 1, 13700L), (resumen.CreditoCentavos - inicio.CreditoCentavos, resumen.Abonos - inicio.Abonos,
+        Assert.Equal((110000L, 1, 13745L), (resumen.CreditoCentavos - inicio.CreditoCentavos, resumen.Abonos - inicio.Abonos,
             resumen.AbonosEfectivoCentavos - inicio.AbonosEfectivoCentavos));
     }
 

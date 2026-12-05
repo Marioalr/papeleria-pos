@@ -1,8 +1,8 @@
 # Fase 3 — Precios y clientes
 
 > **Revisado** (ver [decisiones](#decisiones-de-la-revisión)). Con las fases 1 y 2 la caja vende, controla, compra y
-> cuenta. Esta fase termina el mayoreo que en eleventa se hacía con F11, redondea el cobro al peso y trae a los
-> clientes de confianza con su crédito; también los consumibles del mes, que el dueño pasó aquí al revisar la fase 2.
+> cuenta. Esta fase termina el mayoreo que en eleventa se hacía con F11, redondeaba el cobro al peso (ya no: desde el
+> 2026-12-05 el efectivo se cobra exacto, [abajo](#1-mayoreo-y-redondeo)) y trae a los clientes de confianza con su crédito; también los consumibles del mes, que el dueño pasó aquí al revisar la fase 2.
 > Las promociones con fechas, que solo se usan en el regreso a clases, ya están (2026-10-22): el dueño pidió seguir
 > hasta igualar a eleventa. Los kits siguen pospuestos: la tienda no los usa en eleventa. Parte de los
 > [precios](inventario.md#precios), los [clientes registrados](pedidos.md#el-celular-y-los-clientes-registrados) y la
@@ -26,7 +26,7 @@
 
 | # | Entrega | Qué incluye |
 |---|---|---|
-| 1 | **Mayoreo y redondeo** | El mayoreo de eleventa pasa a escalas por cantidad (sin F11), el ticket dice cuándo se aplicó y cuánto se ahorró, y el cobro en efectivo se redondea al peso |
+| 1 | **Mayoreo y redondeo** | El mayoreo de eleventa pasa a escalas por cantidad (sin F11), el ticket dice cuándo se aplicó y cuánto se ahorró, y el cobro en efectivo se redondeaba al peso (quitado el 2026-12-05: va exacto) |
 | 2 | **Clientes registrados y crédito** | Los clientes de confianza (unos 25) con sus privilegios y su evaluación, el crédito para la siguiente compra, los abonos en la caja, el estado de cuenta y los avisos de lo vencido |
 | 3 | **Consumibles del mes** | La categoría «Consumibles» en las salidas F8, lo pagado fuera de la caja con su comprobante y el gasto del mes |
 | 4 | **Promociones con fechas** | **Hecho (2026-10-22).** Lleva N y paga M, el segundo a mitad de precio, un porcentaje y el precio especial de unos días (dejar al costo lo estratégico, el F11 del regreso a clases), con sus fechas, días y sucursal; se aplican solas, no se acumulan y nunca debajo del costo sin autorización ([abajo](#promociones-y-kits)) |
@@ -51,9 +51,18 @@ Lo que trae la entrega:
 - **F11 ya no cambia el precio:** muestra las escalas del producto seleccionado («Desde 12: $2.50 c/u»), para quien
   la oprima por costumbre.
 - **El ticket dice cuándo se aplicó el mayoreo** y cuánto se ahorró, junto con los descuentos.
-- **Redondeo al peso** del cobro en efectivo, al peso más cercano ($37.49 → $37, $37.50 → $38). La tarjeta y la
-  transferencia se cobran exactas. El redondeo queda en la venta y en el corte, aparte. Las impresiones tienen sus
-  propias reglas: no se redondean por ahora y se revisan al terminar el módulo de impresión.
+- **Sin redondeo al peso** (corrección del dueño, 2026-12-05): el efectivo se cobra exacto, al centavo, como en
+  eleventa: una venta de $37.50 se cobra $37.50, no $38. Lo único que se redondea son las impresiones, con el
+  «Redondear el precio a» de la configuración de su impresora. Lo que se regresa en efectivo, los abonos y el saldo a
+  favor también van exactos.
+  - Del 2026-10-07 al 2026-12-05 el efectivo se redondeó al peso más cercano ($37.49 → $37, $37.50 → $38): se había
+    anotado como decisión del dueño («Al peso, excepto las impresiones»), pero era al revés. En la tienda la caja pidió
+    $38 por una venta de $37.50 y así quedó en eleventa.
+  - Lo que se cobró así guarda su redondeo (sin migración: lo nuevo guarda cero). Su ticket, el corte, los reportes y lo
+    que va a eleventa y al central lo siguen mostrando como se cobró. Cancelarla regresa lo que se cobró; sus
+    devoluciones regresan exacto lo devuelto sin pasar de lo que entró, y la que completa el ticket lleva el redondeo.
+  - Una caja de antes que cobró al peso sin conexión y sube después: la venta se guarda como se cobró, para que su corte
+    cuadre con el cajón.
 
 ## 2. Clientes registrados y crédito
 
@@ -129,7 +138,7 @@ fase 4.
 | Pregunta | Respuesta | Efecto |
 |---|---|---|
 | Mayoreo (F11) | Se usa para vender el paquete a su precio (se escriben sus piezas y F11) y, en el regreso a clases, para dejar al costo los productos estratégicos | El paquete pasa a escalas por cantidad que se aplican solas (la importación las deduce de las ventas con F11); lo del regreso a clases, a promociones. F11 solo muestra las escalas |
-| Redondeo | Al peso, excepto las impresiones (tienen sus propias reglas) | El cobro en efectivo se redondea al peso más cercano; las impresiones se revisan al terminar el módulo de impresión |
+| Redondeo | Al peso, excepto las impresiones (tienen sus propias reglas). **Se entendió al revés; corrección del dueño (2026-12-05):** «lo único que se redondea son las impresiones»: la mercancía en efectivo se cobra exacta | El efectivo se cobra exacto, como en eleventa (también lo que se regresa, los abonos y el saldo a favor); las impresiones, con el «Redondear el precio a» de su impresora. Lo cobrado al peso antes sigue cuadrando ([arriba](#1-mayoreo-y-redondeo)) |
 | Clientes registrados | Hoy no hay formales (si los hay, se depuran); unos 25; sin RFC; se evalúa cuánto compran y si pagan puntual. Los de impresiones son aparte | Alta a mano, sin RFC, con su evaluación (compra y puntualidad) |
 | Crédito | Solo para esos clientes, para su siguiente compra (rara vez más de un mes), sin recargos | Plazo de 30 días por omisión; la caja recuerda el adeudo al elegir al cliente |
 | Privilegios | Solo esos: descuento, mayoreo, crédito, pedido sin anticipo, apartar sin pagar | Sin más privilegios |

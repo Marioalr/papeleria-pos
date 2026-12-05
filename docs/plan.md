@@ -402,7 +402,8 @@ panel de la derecha y vuelve con Esc.
 total, también con cliente registrado; la ventana de cobro quedaba solo en la pantalla de hoy, y se quitó con ella
 (2026-10-14).
 - **«Tarjeta», «Transf.» y «Crédito»** (o «A favor», con saldo a favor) agregan cada uno su renglón con lo que falta:
-  - el monto se cambia si es solo una parte, y «Pagó con» cubre el resto en efectivo, al peso;
+  - el monto se cambia si es solo una parte, y «Pagó con» cubre el resto en efectivo, exacto (hasta el 2026-12-05, al
+    peso);
   - tarjeta y transferencia llevan su referencia, y la transferencia queda por verificar;
   - el crédito dice lo que debe y lo que le queda. Si pasa el límite, el panel lo avisa con quién lo autoriza, y al
     cobrar se autoriza ahí mismo;
@@ -2641,7 +2642,7 @@ interfaz y experiencia UX/UI; cuando termines corrígelas y lista para revisión
 | ¿Cuánto dura el aviso de folio repetido? | 7 días, lo que dura poder devolver el ticket | `EnvioVentasEleventa.cs` |
 | Una devolución que se manda otra vez | Un solo Id por ticket abierto en la ventana, que se conserva aunque cambien las cantidades. Si es lo mismo (líneas, cantidades, «dañado» y si es cancelación o devolución; el motivo no cuenta), regresa el comprobante de la que ya quedó. Si es otra cosa, contesta el error de Id repetido, sin comprobante ni cajón, y dice cuánto entregar | `RegistroDevoluciones.cs` |
 | ¿«Cancelar todo el ticket» sigue con Tab? | Sí, un Tab después de «Devolver», y no se desactiva con una cantidad escrita: quitarlo dejaría sin forma de cancelar a quien usa teclado, y con el nuevo orden y Enter ya no se cae en él por accidente | `DevolverCancelar.razor` |
-| ¿Qué monto dice el botón «Devolver»? | El exacto, sin el redondeo al peso: ese redondeo depende de lo ya devuelto y lo calcula el servicio | `DevolverCancelar.razor` |
+| ¿Qué monto dice el botón «Devolver»? | El exacto. Desde el 2026-12-05 el reembolso también es exacto; solo de una venta cobrada al peso antes, el servicio deja que la última devolución lleve el redondeo que entró | `DevolverCancelar.razor` |
 | ¿Cómo se corrige el valor del inventario al vender sin existencia? | Con un renglón «Ajuste» de cantidad cero del mismo documento, sin tipo nuevo: se ve en el kardex y en Movimientos, y el valor sigue siendo la suma del kardex. Aplica a toda entrada con la existencia en cero o negativa, o con valor negativo. Sin migración: lo ya dañado se arregla con la siguiente entrada de ese producto | `Kardex.cs` |
 | Una existencia positiva con valor cero | Sale al último costo, como ajustes, conteos y promociones, y el valor se corrige a cero con el mismo renglón: mientras siga así, cada venta suma un renglón en Movimientos. Cancelar una de esas ventas regresa el costo del ticket: 9 piezas a $0 pasan a 10 con $5 de valor, y se quedó así porque esa existencia no tenía un valor conocido | `Kardex.cs` |
 | ¿Cuántos PIN malos se aceptan por aparato de la red? | 3, antes de que la cuenta se bloquee con 5, para que un solo celular no la bloquee. La espera empieza en 5 minutos y se duplica en cada tope seguido, hasta 240; vuelve a cero con un PIN bueno o tras 1 día sin intentos. Desde la misma PC no cuenta. Va en memoria: al reiniciar el servicio vuelve a cero. No se puso un `RateLimiter` general. Sigue sin avisar a nadie | `IntentosPorAparato.cs` |
@@ -3300,6 +3301,21 @@ cobrar y mandar ([paso 13](celular-como-caja.md#13-las-impresiones-por-cobrar-en
 | «No vendida» y «Cobrar lo que salió» desde el celular | El dueño: no, solo en la caja | Decidido |
 | Sin probar | En Windows y con la app de verdad (su prueba contra el servicio, como `ContarContraElPosTest`) | Por probar |
 
+### 2026-12-05: el efectivo, exacto (sin redondeo al peso)
+
+En la tienda, la caja pidió $38 por una venta de $37.50 en efectivo, y así se anotó en eleventa. El dueño: eso no debe pasar, lo
+único que se redondea son las impresiones. El «redondeo al peso» de la fase 3 se había anotado como decisión suya («Al peso,
+excepto las impresiones»), pero se entendió al revés. Aprobó «Sí, cobrar exacto».
+
+| Qué | Qué quedó | Estado |
+|---|---|---|
+| El cobro en efectivo | Exacto, al centavo, en la caja, sin conexión y en el celular (la cotización del servicio manda; la app ya no tiene su espejo del redondeo). F12 no cambia | Hecho; en la tienda, con el siguiente instalador |
+| Lo que se regresa | Las devoluciones y las cancelaciones, exactas; los abonos y el saldo a favor, exactos (ya no «en pesos») | Hecho |
+| Las impresiones | Con su «Redondear el precio a» de la configuración de la impresora, como siempre | Sin cambio |
+| Lo que ya se cobró al peso | Sin migración: lo nuevo guarda cero. Su ticket, el corte, los reportes, eleventa y el central lo siguen mostrando. Cancelarla regresa lo cobrado; una devolución parcial regresa lo devuelto sin pasar de lo que entró, y la que completa el ticket lleva el redondeo. Lo que una caja de antes cobró al peso sin conexión se guarda como se cobró | Hecho |
+
+Detalle en la [fase 3](fase-3-precios-clientes.md#1-mayoreo-y-redondeo).
+
 ## Recomendaciones
 
 Lo que se propuso y el dueño dejó para después. Se retoma cuando toque, sin volver a preguntar lo que ya se contestó.
@@ -3417,7 +3433,7 @@ Fase 3:
 - [x] Revisar el [plan de la fase 3](fase-3-precios-clientes.md) (precios y clientes) y contestar sus preguntas
 - [x] Mayoreo: el F11 de eleventa vende el paquete a su precio; pasa a escalas por cantidad que se aplican solas
   ([decisión](fase-3-precios-clientes.md#decisiones-de-la-revisión))
-- [x] Entrega 1: mayoreo y redondeo al peso
+- [x] Entrega 1: mayoreo y redondeo al peso (el redondeo se quitó el 2026-12-05: el efectivo se cobra exacto)
 - [x] Entrega 2: clientes registrados y crédito
 - [ ] Entrega 3: consumibles del mes
 - [x] Promociones con fechas (2026-10-22): se aplican solas, también sin conexión ([fase 3](fase-3-precios-clientes.md#promociones-y-kits))

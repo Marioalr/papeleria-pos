@@ -15,6 +15,9 @@ public static class Redondeo
         return checked((long)(negativo ? -resultado : resultado));
     }
 
-    /// <summary>Al peso más cercano: $37.49 → $37, $37.50 → $38 (fase 3, el cobro en efectivo).</summary>
+    /// <summary>
+    /// Al peso más cercano: $37.49 → $37, $37.50 → $38. Era el del cobro en efectivo (fase 3); desde el 2026-12-05 la mercancía
+    /// se cobra exacta y solo queda para guardar como se cobró lo que una caja de antes vendió sin conexión.
+    /// </summary>
     public static long AlPeso(long centavos) => Dividir(centavos, 100) * 100;
 }

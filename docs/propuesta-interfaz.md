@@ -66,7 +66,7 @@ bitácora.
 | 1 | Agregar un producto con el lector | En casi cada venta | Cuadro de captura con el cursor siempre ahí. La línea se ilumina (sin sonidos por ahora) y, si ya estaba, suma uno. Sin red de por medio |
 | 2 | Agregar servicios sin código: copias, engargolado, enmicado | Muchas veces al día | **Rápidos** en una fila, con Alt+1 a Alt+6. Un número antes es la cantidad: `20` y Alt+1 son veinte copias |
 | 3 | Cobrar en efectivo y dar el cambio | En cada venta | **El panel del total es el cobro.** F12 apaga lo demás y deja el cursor en «Pagó con», con el exacto en gris: Enter cobra exacto; si se escribe lo que dio, Enter cobra y muestra el cambio |
-| 4 | Ver el total mientras se agregan cosas | Todo el tiempo | El total grande a la derecha, con el ahorro por mayoreo y el redondeo al peso |
+| 4 | Ver el total mientras se agregan cosas | Todo el tiempo | El total grande a la derecha, con el ahorro por mayoreo. Se cobra exacto (el redondeo al peso se quitó el 2026-12-05: solo se redondean las impresiones) |
 | 5 | Cobrar la impresión que se acaba de hacer en esa PC | Muchas veces al día | **La bandeja:** la miniatura de la primera hoja de cada trabajo de esa PC, en lotes, siempre a la vista bajo el cobro, en dos columnas. Se toca la que se tiene en la mano, o F2 agrega el lote más nuevo |
 | 6 | Agregar lo que no se escanea (suelto, chico, sin código o con el código dañado) | Muy seguido | La etiqueta del cajón, el código corto o el principio de dos palabras en cualquier orden; fichas para afinar y los colores en un renglón ([abajo](#lo-que-no-se-escanea-y-casi-no-se-vende)) |
 | 7 | Buscar por el camino de siempre: F10, el nombre que se recuerda y bajar hasta el producto | Muy seguido | Igual que hoy, en la misma lista y hasta 30 resultados; lo que se eligió con ese texto sale primero la vez siguiente ([abajo](#el-camino-de-siempre)) |
@@ -692,7 +692,7 @@ Opciones propuestas (las que ya existen en el POS y las comunes en una caja):
 | Grupo | Ajustes |
 |---|---|
 | Tienda | Nombre, dirección, teléfono, horario (para avisar si no abre o no se cerró el día), logotipo |
-| Venta y cobro | Cobrar el efectivo al peso, formas de pago, comisión de la tarjeta, pedir la referencia de la terminal, si avisa al vender sin existencia (la venta nunca se detiene), sinónimos de la búsqueda, existencia en el ticket cuando queden pocas, tickets en espera, rápidos, días para devolver |
+| Venta y cobro | Formas de pago, comisión de la tarjeta, pedir la referencia de la terminal, si avisa al vender sin existencia (la venta nunca se detiene), sinónimos de la búsqueda, existencia en el ticket cuando queden pocas, tickets en espera, rápidos, días para devolver |
 | Efectivo y corte | Límite de efectivo en caja, fondo sugerido, umbral de diferencia que avisa, para qué son las salidas, comprobante de salidas (cerrar el día se recuerda a la hora de cierre de Tienda, 2026-10-17) |
 | Ticket | Encabezado y pie, ahorro por mayoreo, qué hacer al cobrar (imprimir, preguntar, no imprimir), ticket de prueba, vista previa |
 | Impresoras e impresiones | Impresora de tickets, precio por hoja (blanco y negro y color), cómo se avisa lo impreso en esa PC (bandeja con miniaturas, tarjeta con tiempo o solo el contador; por caja), recordarlo al cobrar, impresoras de inyección |

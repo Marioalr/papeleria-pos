@@ -360,7 +360,8 @@ else
     }
 
     /// <summary>
-    /// Lo que está escrito: las líneas, cuánto se regresa (lo exacto, sin el redondeo al peso que pone el servicio) y, si algo no se
+    /// Lo que está escrito: las líneas, cuánto se regresa (lo devuelto; de una venta cobrada al peso antes del 2026-12-05, el servicio
+    /// ajusta la última al redondeo que entró) y, si algo no se
     /// entiende, qué.
     /// </summary>
     private (List<LineaDevolucionSolicitada> Lineas, long Monto, string? Error) Marcado(VentaParaDevolverDto venta)
