@@ -438,11 +438,17 @@ public sealed class SumaDelCuadreJson : JsonConverter<SumaDelCuadre>
 /// <param name="Tablas">Cada tabla que sube, con sus filas y su suma.</param>
 /// <param name="Dias">Los últimos días como negocio; sin ellos, solo se comparan las filas.</param>
 /// <param name="Tramos">Los 256 tramos de las tablas que no coincidieron; solo en la segunda petición.</param>
+/// <param name="CobraEnEleventa">
+/// Si la tienda cobra en eleventa (con la lectura o el envío a eleventa prendidos): cambia qué cuentan sus reportes de ventas, y no
+/// está en la réplica. Es aparte de <paramref name="Piloto"/>, que es si corta allá. Opcional: una tienda de antes no lo manda, y
+/// no entra en el cuadre; lo guardará el panel del central (docs/propuestas/central-panel.md).
+/// </param>
 public sealed record ResumenDelCuadre(
     int Cuadre, Guid Sucursal, Guid Epoca, string Estructura, string Programa, long Hasta, DateTime TomadoUtc, bool Piloto,
     IReadOnlyList<TablaDelResumen> Tablas,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<DiaDelCuadre>? Dias = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<TramosDeUnaTabla>? Tramos = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<TramosDeUnaTabla>? Tramos = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? CobraEnEleventa = null);
 
 /// <summary>Una tabla en el resumen.</summary>
 /// <param name="Tabla">El nombre de la tabla en la base.</param>
