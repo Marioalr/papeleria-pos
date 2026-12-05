@@ -63,6 +63,9 @@ jobs:
       - name: Armar el paquete 1.0.1, el 1.0.2, el 1.0.4 y uno 1.0.3 que no arranca
         run: |
           . .github\instalacion\ayudas.ps1
+          # Antes de instalar nada: desde aquí se lee el registro del servicio (Registro-Del-Servicio), aunque se cruce la medianoche.
+          $ahora = (Get-Date).ToString('o')
+          Set-Content -LiteralPath $InicioDelTrabajo -Value $ahora
           foreach ($v in '1', '2', '4') {
             $r = Correr instalacion\armar-paquete.ps1 @('-Version', "1.0.$v", '-Salida', (Join-Path $Paquetes "v$v"), '-Rapido')
             Que ($r.Codigo -eq 0) "se armo el paquete 1.0.$v"
@@ -1190,9 +1193,11 @@ jobs:
       - name: El registro del servicio queda en registros\servicio-AAAA-MM-DD.log
         run: |
           . .github\instalacion\ayudas.ps1
-          $registro = Join-Path $Datos ("registros\servicio-{0:yyyy-MM-dd}.log" -f (Get-Date))
-          Que (Test-Path -LiteralPath $registro) "el servicio escribe su registro ($registro)"
-          $texto = Get-Content -LiteralPath $registro -Raw -Encoding UTF8
+          # Todos sus archivos desde que empezó el trabajo, no solo el de hoy: si se cruzó la medianoche (UTC), lo de antes está en el de ayer.
+          $desde = [datetime]::Parse((Get-Content -LiteralPath $InicioDelTrabajo -Raw).Trim(), [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind)
+          $registro = Registro-Del-Servicio (Join-Path $Datos 'registros') $desde
+          Que ($registro.Archivos.Count -gt 0) "el servicio escribe su registro ($((@($registro.Archivos | ForEach-Object Name)) -join ', '))"
+          $texto = $registro.Texto
           Que ($texto -match 'Empieza el registro del servicio: Papeler') 'cada vez que arranca lo dice'
           Que ($texto -match 'Termina el registro del servicio') 'y cuando se detiene bien'
           Que ($texto -match 'Respaldo en .+pos-.+\.db \(') 'con los respaldos de la base, su tamano y lo que tardaron'

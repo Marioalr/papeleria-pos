@@ -23,6 +23,8 @@ $EstadoUrl = 'http://localhost:5080/api/estado'
 # Entre pasos (cada uno es otra ventana de PowerShell): la huella de servicio.json y el primer respaldo.
 $HuellaServicioJson = Join-Path $env:RUNNER_TEMP 'servicio-json.sha256'
 $PrimerRespaldo = Join-Path $env:RUNNER_TEMP 'primer-respaldo.txt'
+# Y cuándo empezó el trabajo, antes de instalar nada (lo anota el paso que arma los paquetes): para leer todo lo que escribió el servicio.
+$InicioDelTrabajo = Join-Path $env:RUNNER_TEMP 'inicio-del-trabajo.txt'
 
 # Un script como en la tienda: otra ventana de Windows PowerShell con -ExecutionPolicy Bypass. Enseña todo lo que escribió y
 # devuelve su código de salida y su texto.
@@ -145,6 +147,16 @@ function Version-De([string]$exe) {
     $dll = [IO.Path]::ChangeExtension($exe, '.dll')
     if (-not $dice -and (Test-Path -LiteralPath $dll)) { $dice = [string](Get-Item -LiteralPath $dll).VersionInfo.ProductVersion }
     ($dice -split '\+')[0]
+}
+
+# Lo que escribió el servicio en su registro desde $desde: todos sus archivos (servicio-AAAA-MM-DD.log, uno por día, con la fecha de
+# Windows; en el runner, UTC), en orden, no solo el de hoy. Un trabajo que cruza la medianoche deja lo de antes en el del día anterior
+# (pasó en el #346: empezó a las 23:40 y este paso corrió a las 00:00). Con Get-Content: el servicio lo tiene abierto mientras escribe.
+function Registro-Del-Servicio([string]$carpeta, [datetime]$desde) {
+    $archivos = @(Get-ChildItem -LiteralPath $carpeta -File -Filter 'servicio-*.log' -ErrorAction SilentlyContinue |
+            Where-Object { $_.LastWriteTime -ge $desde } | Sort-Object Name)
+    $texto = @(foreach ($archivo in $archivos) { Get-Content -LiteralPath $archivo.FullName -Raw -Encoding UTF8 }) -join "`n"
+    [pscustomobject]@{ Archivos = $archivos; Texto = $texto }
 }
 
 function Ruta-Del-Servicio { [string](Get-CimInstance -ClassName Win32_Service -Filter "Name='PapeleriaPos'").PathName }
