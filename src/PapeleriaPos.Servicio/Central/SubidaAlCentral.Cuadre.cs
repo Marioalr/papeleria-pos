@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Reflection;
@@ -42,7 +43,8 @@ public sealed record CuadreDeLaTienda(ComoVaElCuadre Como, DateTime? UltimoUtc, 
 /// <para>
 /// Un cuadre que falla nunca detiene la subida: cualquier error es «no hubo cuadre», se anota en el registro y se reintenta con pausas
 /// que crecen. Lo que lleva en memoria (qué se está corrigiendo, cuántas rondas) empieza de cero al reiniciar el servicio y al cambiar de
-/// época.
+/// época. Lo único que sobrevive a un reinicio es qué tablas quedaron en diferencia (<see cref="DiferenciaDelCuadre"/>): la PC de la
+/// tienda se apaga cada noche, y al prenderla la tienda sigue «solo avisa» en lugar de corregir otra vez lo que no se corrigió.
 /// </para>
 /// </summary>
 public sealed partial class SubidaAlCentral
@@ -70,6 +72,16 @@ public sealed partial class SubidaAlCentral
 
     /// <summary>Cómo salió el último cuadre (un <see cref="ComoVaElCuadre"/>, como número), en <see cref="Secuencia"/>.</summary>
     public const string ComoSalioElCuadre = "cuadre:como";
+
+    /// <summary>
+    /// Con lo que empieza, en <see cref="Secuencia"/>, la nota de cada tabla que quedó en diferencia: sigue el nombre de la tabla, y el
+    /// valor dice de qué época es (<see cref="NumeroDeLaEpoca"/>). Se quita cuando la tabla coincide y al desenlazar; la de otra época no
+    /// cuenta, porque al empezar una se sube todo y la cuenta empieza de cero.
+    /// </summary>
+    public const string DiferenciaDelCuadre = "cuadre:diferencia:";
+
+    /// <summary>Con lo que empieza todo lo que el cuadre anota en <see cref="Secuencia"/>.</summary>
+    private const string NotasDelCuadre = "cuadre:";
 
     /// <summary>El título del aviso de una diferencia que no se corrigió sola.</summary>
     public const string CuadreNoCoincide = "La copia del central no coincide con la tienda";
@@ -129,6 +141,13 @@ public sealed partial class SubidaAlCentral
     private bool? _avisoDelCuadre;
     /// <summary>Si ya se leyó lo que la base tenía anotado del último cuadre.</summary>
     private bool _cuadreLeido;
+    /// <summary>
+    /// Las tablas que la base tenía anotadas en diferencia al arrancar, cada una con su época: esperan al primer cuadre, que es el que
+    /// sabe en qué época va la base.
+    /// </summary>
+    private Dictionary<string, long>? _diferenciasLeidas;
+    /// <summary>Las tablas que la base tiene anotadas en diferencia, de esta época (nulo: no se sabe, y la siguiente vez se escriben).</summary>
+    private HashSet<string>? _diferenciasAnotadas;
     /// <summary>Sin enlace, si ya se quitó todo lo del cuadre.</summary>
     private bool _sinCuadre;
     /// <summary>Si no se pudo quitar, cuándo se intenta otra vez: no en cada vuelta.</summary>
@@ -161,6 +180,8 @@ public sealed partial class SubidaAlCentral
         (_epocaDelCuadre, _ultimoCuadreUtc, _tramosSinRespuesta) = (null, null, null);
         (_corrigiendo, _reintentarElCuadre, _subioDesdeElCuadre, _revisarElCierreDelDia, _topeDeRondasDicho) = (false, false, false, false, false);
         (_noCuadrarAntesDe, _pausaDelCuadre) = (DateTime.MinValue, EntreCuadres);
+        // Lo que la base tenga anotado en diferencia puede ser de la época de antes: el siguiente cuadre lo deja como esté.
+        _diferenciasAnotadas = null;
     }
 
     /// <summary>
@@ -170,6 +191,9 @@ public sealed partial class SubidaAlCentral
     private async Task SinEnlaceNoHayCuadreAsync(PosDbContext db, CancellationToken ct)
     {
         var ahora = reloj.GetUtcNow().UtcDateTime;
+        // Si el reloj de la PC se atrasó, no se espera a una hora que quedó lejos.
+        if (_quitarLoDelCuadreDesde > ahora + CadaCuantoLosAvisosDelEnlace)
+            _quitarLoDelCuadreDesde = ahora;
         if (_sinCuadre || ahora < _quitarLoDelCuadreDesde)
             return;
         try
@@ -178,8 +202,8 @@ public sealed partial class SubidaAlCentral
                 && await new RegistroAvisos(db).QuitarAsync(sucursal, ModulosDeAvisos.Central.Clave, AvisosDelCuadre, ct: ct) > 0)
                 await db.SaveChangesAsync(ct);
             // Lo común es que no haya nada (el central apagado, como viene): entonces solo se lee.
-            if (await db.Secuencias.AnyAsync(s => s.Nombre == UltimoCuadre || s.Nombre == ComoSalioElCuadre, ct))
-                await db.Secuencias.Where(s => s.Nombre == UltimoCuadre || s.Nombre == ComoSalioElCuadre).ExecuteDeleteAsync(ct);
+            if (await db.Secuencias.AnyAsync(s => s.Nombre.StartsWith(NotasDelCuadre), ct))
+                await db.Secuencias.Where(s => s.Nombre.StartsWith(NotasDelCuadre)).ExecuteDeleteAsync(ct);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
@@ -190,12 +214,13 @@ public sealed partial class SubidaAlCentral
         }
         OlvidarLoPendienteDelCuadre();
         (_avisoDelCuadre, _cuadreLeido, _sinCuadre) = (false, true, true);
+        (_diferenciasLeidas, _diferenciasAnotadas) = (null, []);
         _cuadre = new CuadreDeLaTienda(ComoVaElCuadre.TodaviaNo, null, []);
     }
 
     /// <summary>
-    /// Lo que la base tenía anotado del último cuadre, una vez por corrida: la tarjeta lo dice desde que arranca el servicio. Los nombres
-    /// de las tablas no se guardan: los repone el cuadre de después de arrancar.
+    /// Lo que la base tenía anotado del último cuadre, una vez por corrida: la tarjeta lo dice desde que arranca el servicio, con las
+    /// tablas que estaban en diferencia. Si lo siguen estando lo decide el primer cuadre (<see cref="ReponerLasDiferencias"/>).
     /// </summary>
     private async Task LeerElCuadreAnotadoAsync(PosDbContext db, CancellationToken ct)
     {
@@ -203,12 +228,18 @@ public sealed partial class SubidaAlCentral
         _sinCuadre = false;
         if (_cuadreLeido)
             return;
-        var anotado = await db.Secuencias.AsNoTracking().Where(s => s.Nombre == UltimoCuadre || s.Nombre == ComoSalioElCuadre)
-            .ToDictionaryAsync(s => s.Nombre, s => s.Valor, ct);
+        var anotado = await db.Secuencias.AsNoTracking().Where(s => s.Nombre.StartsWith(NotasDelCuadre)).ToDictionaryAsync(s => s.Nombre, s => s.Valor, ct);
+        var diferencias = anotado.Where(a => a.Key.StartsWith(DiferenciaDelCuadre, StringComparison.Ordinal))
+            .ToDictionary(a => a.Key[DiferenciaDelCuadre.Length..], a => a.Value, StringComparer.Ordinal);
         if (anotado.TryGetValue(UltimoCuadre, out var segundos) && anotado.TryGetValue(ComoSalioElCuadre, out var como)
             && Enum.IsDefined((ComoVaElCuadre)como) && _cuadre.Como == ComoVaElCuadre.TodaviaNo)
-            _cuadre = new CuadreDeLaTienda((ComoVaElCuadre)como, DateTimeOffset.FromUnixTimeSeconds(segundos).UtcDateTime, []);
-        _cuadreLeido = true;
+        {
+            // Solo nombres de tablas de este programa, aunque la nota diga otra cosa.
+            var tablas = (ComoVaElCuadre)como == ComoVaElCuadre.Diferencia
+                ? ResumenDeLaBase.Tablas.Select(t => t.Nombre).Where(diferencias.ContainsKey).Order(StringComparer.Ordinal).ToList() : [];
+            _cuadre = new CuadreDeLaTienda((ComoVaElCuadre)como, DateTimeOffset.FromUnixTimeSeconds(segundos).UtcDateTime, tablas);
+        }
+        (_diferenciasLeidas, _diferenciasAnotadas, _cuadreLeido) = (diferencias, [.. diferencias.Keys], true);
     }
 
     /// <summary>
@@ -243,10 +274,16 @@ public sealed partial class SubidaAlCentral
     /// </summary>
     private async Task<bool> TocaCuadrarAsync(PosDbContext db, DateTime ahora, CancellationToken ct)
     {
+        // Si el reloj de la PC se atrasó (estaba adelantado y se corrigió), lo anotado quedó en el futuro: se cuenta desde ahora, para
+        // no quedarse sin cuadrar hasta el siguiente reinicio. Ninguna pausa del cuadre pasa de un día.
+        if (_ultimoCuadreUtc > ahora)
+            _ultimoCuadreUtc = ahora;
+        if (_noCuadrarAntesDe > ahora + CuadreAlMenosCada)
+            _noCuadrarAntesDe = ahora + CuadreAlMenosCada;
         if (ahora < _noCuadrarAntesDe)
             return false;
         // Las rondas de hace más de un día ya no cuentan para el tope: si se había llegado a él, se vuelve a corregir.
-        _rondasDelCuadre.RemoveAll(t => ahora - t >= TimeSpan.FromDays(1));
+        _rondasDelCuadre.RemoveAll(t => t > ahora || ahora - t >= TimeSpan.FromDays(1));
         // El primero desde que arrancó el servicio o desde que empezó la época; o uno que no llegó a compararse.
         if (_reintentarElCuadre || _ultimoCuadreUtc is not { } ultimo)
             return true;
@@ -296,9 +333,15 @@ public sealed partial class SubidaAlCentral
                 OlvidarLoPendienteDelCuadre();
                 _epocaDelCuadre = lectura.Epoca;
                 conTramos = [];
+                ReponerLasDiferencias(lectura);
             }
             if (_tramosSinRespuesta is { } sinRespuesta && sinRespuesta.Hasta != lectura.Hasta)
-                return await CorregirSinElDetalleAsync(db, sinRespuesta.Tablas, sinRespuesta.Hasta, ahora, ct);
+            {
+                if (PuedeCorregir)
+                    return await CorregirSinElDetalleAsync(db, sinRespuesta.Tablas, sinRespuesta.Hasta, ahora, ct);
+                // Con el tope de rondas del día no se corrige nada: esa ronda se deja pasar.
+                _tramosSinRespuesta = null;
+            }
             pedidas.UnionWith(conTramos);
 
             var resumen = new ResumenDelCuadre(ContratoDelCuadre.Cuadre, lectura.Sucursal, lectura.Epoca, lectura.Estructura, Programa, lectura.Hasta,
@@ -345,6 +388,33 @@ public sealed partial class SubidaAlCentral
             if (conTramos.Count == 0)
                 return null;
         }
+    }
+
+    /// <summary>
+    /// Al arrancar, con la época que dice la primera lectura: las tablas que la base tenía anotadas en diferencia en esta época lo siguen
+    /// estando. La tienda no vuelve a pedir su detalle ni a marcarlas: solo avisa, hasta que un cuadre las compare y coincidan. Las
+    /// anotadas en otra época, o de una tabla que este programa ya no sube, no cuentan y se quitan en la siguiente anotación.
+    /// </summary>
+    private void ReponerLasDiferencias(LecturaDelCuadre lectura)
+    {
+        if (_diferenciasLeidas is not { } leidas)
+            return;
+        _diferenciasLeidas = null;
+        var deEstaEpoca = NumeroDeLaEpoca(lectura.Epoca);
+        var mias = lectura.Tablas.Select(t => t.Tabla).ToHashSet(StringComparer.Ordinal);
+        var siguen = leidas.Where(d => d.Value == deEstaEpoca && mias.Contains(d.Key)).Select(d => d.Key).ToList();
+        foreach (var tabla in siguen)
+            _enCorreccion[tabla] = new TablaEnCorreccion { PorDetallar = false, SinMejorar = ContratoDelCuadre.RondasSinMejorar, EnDiferencia = true };
+        // Si había alguna que no sigue, lo anotado ya no es lo que hay: se escribe otra vez.
+        _diferenciasAnotadas = siguen.Count == leidas.Count ? [.. siguen] : null;
+    }
+
+    /// <summary>La época como un número, que es lo que guarda <see cref="Secuencia"/>: sus 16 bytes en 8.</summary>
+    private static long NumeroDeLaEpoca(Guid epoca)
+    {
+        Span<byte> bytes = stackalloc byte[16];
+        epoca.TryWriteBytes(bytes);
+        return BinaryPrimitives.ReadInt64LittleEndian(bytes) ^ BinaryPrimitives.ReadInt64LittleEndian(bytes[8..]);
     }
 
     /// <summary>
@@ -458,19 +528,20 @@ public sealed partial class SubidaAlCentral
     private async Task<TimeSpan?> CorregirSinElDetalleAsync(PosDbContext db, IReadOnlyList<string> tablas, long hasta, DateTime ahora, CancellationToken ct)
     {
         _tramosSinRespuesta = null;
-        var marcadas = 0;
+        var (marcadas, huboRonda) = (0, false);
         foreach (var tabla in tablas)
         {
             if (!_enCorreccion.TryGetValue(tabla, out var en) || en.EnDiferencia)
                 continue;
-            en.PorDetallar = false;
+            (en.PorDetallar, huboRonda) = (false, true);
             if (Ronda(en, hasta, TodosLosTramos))
                 continue;
             marcadas += await MigracionesQueEscriben.MarcarTablasAsync(db, [tabla], ct);
         }
         log.LogWarning("Cuadre con el central: no llegó el detalle de {Tablas} y la base ya cambió; se marcaron completas ({Marcadas} filas) para subirlas otra vez.",
             string.Join(", ", tablas), marcadas);
-        _rondasDelCuadre.Add(ahora);
+        if (huboRonda)
+            _rondasDelCuadre.Add(ahora);
         _corrigiendo |= marcadas > 0;
         await AnotarComoVaAsync(db, _cuadre.UltimoUtc ?? ahora, ct);
         return marcadas > 0 ? TimeSpan.Zero : null;
@@ -490,12 +561,35 @@ public sealed partial class SubidaAlCentral
     }
 
     /// <summary>Anota cómo va según lo que sigue en corrección: una diferencia, corrigiendo o coincide.</summary>
-    private Task AnotarComoVaAsync(PosDbContext db, DateTime cuando, CancellationToken ct)
+    private async Task AnotarComoVaAsync(PosDbContext db, DateTime cuando, CancellationToken ct)
     {
         var enDiferencia = _enCorreccion.Where(t => t.Value.EnDiferencia).Select(t => t.Key).ToList();
-        return enDiferencia.Count > 0 ? AnotarElCuadreAsync(db, cuando, ComoVaElCuadre.Diferencia, enDiferencia, ct)
+        await AnotarLasDiferenciasAsync(db, enDiferencia, ct);
+        await (enDiferencia.Count > 0 ? AnotarElCuadreAsync(db, cuando, ComoVaElCuadre.Diferencia, enDiferencia, ct)
             : _enCorreccion.Count > 0 ? AnotarElCuadreAsync(db, cuando, ComoVaElCuadre.Corrigiendo, [.. _enCorreccion.Keys], ct)
-            : AnotarElCuadreAsync(db, cuando, ComoVaElCuadre.Coincide, [], ct);
+            : AnotarElCuadreAsync(db, cuando, ComoVaElCuadre.Coincide, [], ct));
+    }
+
+    /// <summary>
+    /// Deja anotado en la base qué tablas están en diferencia, con su época: es lo único de la corrección que sobrevive a un reinicio.
+    /// Solo escribe cuando cambian (una entra o una sale), todas juntas. Va en <see cref="Secuencia"/>, que no sube: no crea marcas.
+    /// </summary>
+    private async Task AnotarLasDiferenciasAsync(PosDbContext db, IReadOnlyCollection<string> enDiferencia, CancellationToken ct)
+    {
+        if (_epocaDelCuadre is not { } epoca || _diferenciasAnotadas is { } anotadas && anotadas.SetEquals(enDiferencia))
+            return;
+        var deEstaEpoca = NumeroDeLaEpoca(epoca);
+        await using (var transaccion = await db.Database.BeginTransactionAsync(ct))
+        {
+            await db.Secuencias.Where(s => s.Nombre.StartsWith(DiferenciaDelCuadre)).ExecuteDeleteAsync(ct);
+            foreach (var tabla in enDiferencia)
+            {
+                var nombre = DiferenciaDelCuadre + tabla;
+                await db.Database.ExecuteSqlAsync($"INSERT INTO \"Secuencias\" (\"Nombre\", \"Valor\") VALUES ({nombre}, {deEstaEpoca})", ct);
+            }
+            await transaccion.CommitAsync(ct);
+        }
+        _diferenciasAnotadas = [.. enDiferencia];
     }
 
     /// <summary>

@@ -269,6 +269,42 @@ public sealed class BandejaDelCentralCuadreTests : IAsyncLifetime
         Assert.Equal(ResultadoDelCuadre.Cuadra, (await CuadrarAsync()).Resultado);
     }
 
+    /// <summary>
+    /// Al central le falta casi toda la tabla y el detalle cabe, porque él tiene pocas filas. Son demasiadas llaves para marcarlas una
+    /// por una: la tienda marca la tabla entera de una sola orden, y por llave solo la que el central tiene de más. Al subir, cuadra.
+    /// </summary>
+    [Fact]
+    public async Task Con_demasiadas_filas_por_marcar_marca_la_tabla_entera_y_por_llave_solo_lo_que_sobra_en_el_central()
+    {
+        await AlterarLaReplicaAsync("INSERT INTO \"Sinonimos\" (\"Id\", \"Palabra\", \"Equivale\", \"Activo\", \"Version\", \"ModificadoUtc\") "
+            + "SELECT 'DE-MAS', 'de-mas', \"Equivale\", \"Activo\", \"Version\", \"ModificadoUtc\" FROM \"Sinonimos\" WHERE \"Palabra\" = 'palabra-11'; "
+            + "DELETE FROM \"Sinonimos\" WHERE \"Palabra\" NOT IN ('palabra-1', 'palabra-2', 'de-mas');");
+        var antes = await LoQueTieneLaTiendaAsync();
+        var detalle = (await CuadrarAsync("Sinonimos")).Detalle.Single();
+        Assert.True(detalle.Completo);
+
+        int marcadas, saltadas;
+        await using (var db = _tienda.Contexto())
+            (marcadas, saltadas) = await BandejaDelCentral.MarcarLoDistintoAsync(db, detalle, llavesSueltasMaximas: 50);
+
+        // Los 300 de la tienda (también los dos que el central tiene igual: es la tabla entera) y la que sobra allá.
+        Assert.Equal((301, 0), (marcadas, saltadas));
+        var marcas = await MarcasAsync();
+        Assert.Equal(301, marcas.Count);
+        Assert.All(marcas, m => Assert.Equal("Sinonimos", m.Tabla));
+        Assert.Contains(Llave(ValorDeFila.Texto("DE-MAS")), marcas.Select(m => m.Llave));
+        Assert.Equal(antes, await LoQueTieneLaTiendaAsync());
+        await using (var db = _tienda.Contexto())
+            Assert.True(await _central.SubirLoMarcadoAsync(db) > 0);
+        Assert.Equal(ResultadoDelCuadre.Cuadra, (await CuadrarAsync()).Resultado);
+
+        // Con el tope de siempre, las mismas filas se marcan una por una: sin los dos que el central tiene igual.
+        await AlterarLaReplicaAsync("DELETE FROM \"Sinonimos\" WHERE \"Palabra\" NOT IN ('palabra-1', 'palabra-2');");
+        detalle = (await CuadrarAsync("Sinonimos")).Detalle.Single();
+        await using (var db = _tienda.Contexto())
+            Assert.Equal((298, 0), await BandejaDelCentral.MarcarLoDistintoAsync(db, detalle));
+    }
+
     [Fact]
     public async Task Marcar_muchas_llaves_va_por_partes_y_marca_todas()
     {

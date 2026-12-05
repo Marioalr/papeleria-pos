@@ -60,7 +60,7 @@ public sealed partial class SubidaAlCentralRespuestasTests
         return (await IdentidadDeLaInstalacion.EpocaAsync(db))!.Value;
     }
 
-    /// <summary>Lo que el cuadre dejó anotado en la base (dos números en <c>Secuencias</c>).</summary>
+    /// <summary>Lo que el cuadre dejó anotado en la base, en <c>Secuencias</c>: dos números, y uno más por cada tabla en diferencia.</summary>
     private async Task<Dictionary<string, long>> AnotadoDelCuadreAsync()
     {
         await using var db = _tienda.Base();
@@ -300,7 +300,11 @@ public sealed partial class SubidaAlCentralRespuestasTests
         var aviso = Assert.Single(await AvisosDelCuadreAsync());
         Assert.Equal((SubidaAlCentral.AvisosDelCuadre + "diferencia", SubidaAlCentral.CuadreNoCoincide), (aviso.Clave, aviso.Titulo));
         Assert.Equal("Lo de la tienda está completo y se sigue vendiendo normal. No se pudo corregir solo en: Departamentos. Avísale al dueño.", aviso.Texto);
-        Assert.Equal((long)ComoVaElCuadre.Diferencia, (await AnotadoDelCuadreAsync())[SubidaAlCentral.ComoSalioElCuadre]);
+        var anotado = await AnotadoDelCuadreAsync();
+        Assert.Equal((long)ComoVaElCuadre.Diferencia, anotado[SubidaAlCentral.ComoSalioElCuadre]);
+        // Qué tabla quedó en diferencia también se anota: es lo que sobrevive a un reinicio.
+        Assert.Equal([SubidaAlCentral.DiferenciaDelCuadre + "Departamentos"],
+            anotado.Keys.Where(n => n.StartsWith(SubidaAlCentral.DiferenciaDelCuadre, StringComparison.Ordinal)));
 
         // La subida no se detiene: lo que cambia sigue subiendo, y el aviso de la subida no es este.
         await CambiarUnDepartamentoAsync("Sigue vendiendo");
@@ -324,6 +328,79 @@ public sealed partial class SubidaAlCentralRespuestasTests
         Assert.Equal(ComoVaElCuadre.Coincide, subida.Cuadre.Como);
         Assert.Empty(subida.Cuadre.Tablas);
         Assert.Empty(await AvisosDelCuadreAsync());
+        Assert.Equal([SubidaAlCentral.ComoSalioElCuadre, SubidaAlCentral.UltimoCuadre], (await AnotadoDelCuadreAsync()).Keys.Order(StringComparer.Ordinal));
+    }
+
+    /// <summary>
+    /// La PC de la tienda se apaga cada noche. Con una tabla en diferencia, al prenderla la tienda no vuelve a corregirla: sigue «solo
+    /// avisa», sin mandar sus tramos ni marcarla, hasta que un cuadre la compare y coincida.
+    /// </summary>
+    [Fact]
+    public async Task Al_reiniciar_con_una_tabla_en_diferencia_la_tienda_sigue_solo_avisando_hasta_que_coincide()
+    {
+        var reloj = new RelojDePrueba(DateTime.UtcNow);
+        await HastaLaDiferenciaAsync(Subida(reloj), reloj);
+        var (resumenes, lotes) = (_central.Resumenes.Count, _central.Lotes.Count);
+
+        // Otro trabajo sobre la misma base, como al prender la PC al día siguiente. Sin red, la tarjeta ya dice en qué tabla.
+        reloj.Avanzar(TimeSpan.FromHours(14));
+        var otra = Subida(reloj);
+        _central.SinRed = true;
+        await VueltaAsync(otra);
+        Assert.Equal(ComoVaElCuadre.Diferencia, otra.Cuadre.Como);
+        Assert.Equal(["Departamentos"], otra.Cuadre.Tablas);
+        _central.SinRed = false;
+
+        // Su primer cuadre dice que sigue sin coincidir. La tienda no manda los tramos ni marca nada: solo avisa.
+        reloj.Avanzar(SubidaAlCentral.EntreCuadres);
+        await VueltaAsync(otra);
+        Assert.Equal(resumenes + 1, _central.Resumenes.Count);
+        Assert.Null(_central.Resumenes[^1].Tramos);
+        Assert.Equal((0, lotes, ComoVaLaSubida.AlDia), (await MarcasAsync(), _central.Lotes.Count, otra.Estado.Como));
+        Assert.Equal(ComoVaElCuadre.Diferencia, otra.Cuadre.Como);
+        Assert.Equal(["Departamentos"], otra.Cuadre.Tablas);
+        Assert.Single(await AvisosDelCuadreAsync());
+        // Y así sigue en el cuadre del otro día.
+        reloj.Avanzar(SubidaAlCentral.CuadreAlMenosCada);
+        await VueltaAsync(otra);
+        Assert.Equal(resumenes + 2, _central.Resumenes.Count);
+        Assert.Null(_central.Resumenes[^1].Tramos);
+        Assert.Equal((0, ComoVaElCuadre.Diferencia), (await MarcasAsync(), otra.Cuadre.Como));
+
+        // Cuando coincide, se quitan el aviso y la nota de la tabla.
+        _central.CuadreSiNoHayCola = Cuadra;
+        reloj.Avanzar(SubidaAlCentral.CuadreAlMenosCada);
+        await VueltaAsync(otra);
+        Assert.Equal(ComoVaElCuadre.Coincide, otra.Cuadre.Como);
+        Assert.Empty(await AvisosDelCuadreAsync());
+        Assert.Equal([SubidaAlCentral.ComoSalioElCuadre, SubidaAlCentral.UltimoCuadre], (await AnotadoDelCuadreAsync()).Keys.Order(StringComparer.Ordinal));
+    }
+
+    /// <summary>
+    /// La nota de una tabla en diferencia dice de qué época es. Si la base ya va en otra (se restauró un respaldo, se subió todo otra
+    /// vez), esa nota no cuenta: la época nueva se subió entera y la cuenta empieza de cero.
+    /// </summary>
+    [Fact]
+    public async Task Una_diferencia_anotada_en_otra_epoca_no_cuenta_al_reiniciar()
+    {
+        var reloj = new RelojDePrueba(DateTime.UtcNow);
+        await HastaLaDiferenciaAsync(Subida(reloj), reloj);
+        // Como si la nota fuera de una época de antes.
+        await using (var db = _tienda.Base())
+            Assert.Equal(1, await db.Secuencias.Where(s => s.Nombre == SubidaAlCentral.DiferenciaDelCuadre + "Departamentos")
+                .ExecuteUpdateAsync(s => s.SetProperty(x => x.Valor, x => x.Valor + 1)));
+        var resumenes = _central.Resumenes.Count;
+
+        reloj.Avanzar(TimeSpan.FromHours(14));
+        var otra = Subida(reloj);
+        await VueltaAsync(otra);
+
+        // La tienda pide el detalle y corrige, como con una diferencia que acaba de encontrar; y la nota vieja se quitó.
+        Assert.Equal(resumenes + 2, _central.Resumenes.Count);
+        Assert.Equal(["Departamentos"], _central.Resumenes[^1].Tramos!.Select(t => t.Tabla));
+        Assert.Equal(ComoVaElCuadre.Corrigiendo, otra.Cuadre.Como);
+        Assert.Equal(await DepartamentosAsync(), await MarcasAsync());
+        Assert.Equal([SubidaAlCentral.ComoSalioElCuadre, SubidaAlCentral.UltimoCuadre], (await AnotadoDelCuadreAsync()).Keys.Order(StringComparer.Ordinal));
     }
 
     [Fact]
@@ -333,7 +410,7 @@ public sealed partial class SubidaAlCentralRespuestasTests
         var subida = Subida(reloj);
         await HastaLaDiferenciaAsync(subida, reloj);
         Assert.Single(await AvisosDelCuadreAsync());
-        Assert.Equal(2, (await AnotadoDelCuadreAsync()).Count);
+        Assert.Equal(3, (await AnotadoDelCuadreAsync()).Count);
 
         _enlace.Borrar();
         await VueltaAsync(subida);
@@ -684,6 +761,41 @@ public sealed partial class SubidaAlCentralRespuestasTests
         await VueltaAsync(otra);
         Assert.Equal(2, _central.Resumenes.Count);
         Assert.Equal((ComoVaElCuadre.Coincide, (DateTime?)reloj.AhoraUtc), (otra.Cuadre.Como, otra.Cuadre.UltimoUtc));
+    }
+
+    /// <summary>
+    /// El reloj de la PC estaba adelantado y se corrige: la hora del último cuadre, o la de una pausa, queda en el futuro. Los cuadres
+    /// siguen contando desde ahora; no se quedan esperando hasta que alguien reinicie el servicio.
+    /// </summary>
+    [Fact]
+    public async Task Si_el_reloj_de_la_PC_se_atrasa_los_cuadres_siguen_sin_esperar_a_un_reinicio()
+    {
+        _central.CuadreSiNoHayCola = Cuadra;
+        var reloj = new RelojDePrueba(DateTime.UtcNow);
+        var subida = Subida(reloj);
+        await HastaAlDiaAsync(subida);
+        Assert.Single(_central.Resumenes);
+
+        // El último cuadre queda tres días adelante. No hay cuadre en ese momento, pero sí al día: no hasta dentro de cuatro.
+        reloj.Avanzar(-TimeSpan.FromDays(3));
+        await VueltaAsync(subida);
+        Assert.Single(_central.Resumenes);
+        reloj.Avanzar(SubidaAlCentral.CuadreAlMenosCada);
+        await VueltaAsync(subida);
+        Assert.Equal(2, _central.Resumenes.Count);
+
+        // Lo mismo con una pausa: el central deja de tener la ruta (se pregunta otra vez al día) y el reloj se atrasa.
+        _central.CuadreSiNoHayCola = null;
+        reloj.Avanzar(SubidaAlCentral.CuadreAlMenosCada);
+        await VueltaAsync(subida);
+        Assert.Equal((3, ComoVaElCuadre.CentralViejo), (_central.Resumenes.Count, subida.Cuadre.Como));
+        _central.CuadreSiNoHayCola = Cuadra;
+        reloj.Avanzar(-TimeSpan.FromDays(3));
+        await VueltaAsync(subida);
+        Assert.Equal(3, _central.Resumenes.Count);
+        reloj.Avanzar(SubidaAlCentral.CuadreAlMenosCada);
+        await VueltaAsync(subida);
+        Assert.Equal((4, ComoVaElCuadre.Coincide), (_central.Resumenes.Count, subida.Cuadre.Como));
     }
 
     [Fact]

@@ -43,7 +43,8 @@ tienda. Por eso lo que falla se repara solo o dice qué hacer.
 - **El día como negocio:** el corte de hoy y de los 7 días anteriores, partida por partida. El central contesta qué
   partidas no coinciden, nunca importes.
 - **El contrato:** una ruta nueva, `POST /api/central/cuadre`, con su propia versión. El protocolo de los lotes no sube.
-- **En la base de la tienda no hay migración nueva.** Lo que anota el cuadre son dos números en `Secuencias`, que no sube.
+- **En la base de la tienda no hay migración nueva.** Lo que anota el cuadre son dos números en `Secuencias`, que no sube, y
+  uno más por cada tabla que quedó en diferencia.
 - **Con versiones distintas** en la tienda y el central no se compara, y se dice. No es una diferencia.
 
 ## Lo que encontré en el código y cambia el diseño
@@ -180,6 +181,10 @@ marca lo distinto (una tabla, y solo cuando llegó su detalle) corre en el traba
 sin el candado de escribir, pero no en el hilo de prioridad baja: para eso habría que abrir `ResumenDeLaBase.cs`, que este
 paso no toca. *Por revisar.*
 
+Cada intento lee la base completa antes de saber si el central contesta: el resumen tiene que ser del instante en que se
+manda. Con la tienda sin internet y sin nada por subir, eso es una lectura por hora que no sirve. Se deja así. Si al medir
+en la PC de la tienda (paso 9) esa lectura pesa, la salida es preguntarle antes al central con una petición barata.
+
 Esto cambia una frase del diseño aprobado, que decía «al cerrar el día y cada cierto tiempo»: el cierre del día sigue, pero
 no es el único momento, porque en el piloto no existe.
 
@@ -229,12 +234,21 @@ podido corregir nada: el lado de la tienda lo tiene que cuidar.
 - **Qué marca.** Con el detalle completo, solo llaves: las filas de la tienda que el central no tiene o tiene con otra
   huella, y las llaves que el central tiene y la tienda no. Con `completo: false`, lo que sí llegó se marca igual por llave
   (es lo único que corrige lo que sobra en el central) y además la tabla entera. Sin ningún tramo, o si la tabla ni viene
-  en el detalle, la tabla entera.
+  en el detalle, la tabla entera. Y si el detalle cabe pero a la tienda le tocaría marcar más de 20,000 filas (al central
+  le falta casi toda una tabla grande), marca la tabla entera de una sola orden, y por llave solo lo que el central tiene
+  de más.
 - **A lo más 16 tablas con tramos por petición.** Si hay más, las demás van en otra petición de la misma vuelta, mientras
   no se haya marcado nada. En cuanto se marca algo, primero se sube.
 - **Tres rondas seguidas sin mejorar:** la tabla queda en diferencia. La tienda deja de mandar sus tramos y de marcarla,
-  pone el aviso y sigue subiendo y cuadrando lo demás. Sale de la diferencia solo cuando un cuadre la compara y coincide.
-  Nunca sube todo otra vez por su cuenta.
+  pone el aviso y sigue subiendo y cuadrando lo demás. Sale de la diferencia cuando un cuadre la compara y coincide. Nunca
+  sube todo otra vez por su cuenta.
+- **Un reinicio no la saca de la diferencia.** La PC de la tienda se apaga cada noche. Por eso cada tabla en diferencia
+  queda anotada en `Secuencias` (`cuadre:diferencia:<tabla>`), y al prender la tienda sigue «solo avisa»: no manda sus
+  tramos ni la marca. Sin esto, cada mañana volvería a intentar tres rondas, y con un detalle que no cabe eso es la tabla
+  entera subida hasta tres veces al día. La nota se quita cuando la tabla coincide y al desenlazar.
+- **Una época nueva sí empieza de cero.** La nota lleva su época, y la de otra época no cuenta. Al empezar una época se
+  sube todo (es lo que hace el remedio del dueño, o una restauración), así que la tabla tiene otra vez sus tres rondas. El
+  aviso se queda hasta que un cuadre coincida.
 - **El detalle repetido en el mismo cambio.** Si el detalle de una tabla vuelve en el mismo `hasta` que su ronda anterior,
   lo que se marcó entonces no subió nada (si no, el cambio sería otro). La tienda lo cuenta como una ronda sin mejorar; el
   central, como la misma ronda. Así la tienda no se queda marcando lo mismo sin fin, y puede llegar a la diferencia antes
@@ -246,11 +260,12 @@ podido corregir nada: el lado de la tienda lo tiene que cuidar.
   de la tienda. Solo se recuerda lo que pudo quedar guardado: sin respuesta, cortada, un 5xx que no sea 503 o un 200 que no
   se entiende. Un 429, un 503 o un 4xx no dejan nada guardado.
 - **El tope de 20 al día** cuenta los cuadres en que hubo alguna ronda, no las tablas. Pasado el tope no se mandan tramos
-  ni se marca nada hasta que salgan de las últimas 24 horas. Los cuadres siguen, y lo dice una vez en el registro.
-- **Todo esto va en memoria.** Al reiniciar el servicio la tienda empieza de cero, y el primer cuadre repone qué tablas no
-  coinciden. La cuenta del central no se reinicia. Una respuesta de tramos perdida justo antes de un reinicio no se
-  recuerda, y el central pudo contar una ronda de más; tendría que pasar tres veces seguidas para dar una diferencia que
-  nadie intentó corregir.
+  ni se marca nada hasta que salgan de las últimas 24 horas, tampoco por una respuesta perdida. Los cuadres siguen, y lo
+  dice una vez en el registro.
+- **Lo demás va en memoria.** Fuera de las tablas en diferencia, al reiniciar el servicio la tienda empieza de cero: las
+  que se estaban corrigiendo vuelven a contar sus rondas, y el primer cuadre repone cuáles son. La cuenta del central no se
+  reinicia. Una respuesta de tramos perdida justo antes de un reinicio no se recuerda, y el central pudo contar una ronda de
+  más; tendría que pasar tres veces seguidas para dar una diferencia que nadie intentó corregir.
 
 **El respaldo por tiempo** (paso 6b). Las rondas pueden no juntarse nunca: la petición de los tramos falla siempre, los
 tramos distintos suben y bajan, o entre una ronda y la siguiente llegan más resúmenes de los que el central mira para
@@ -281,7 +296,7 @@ qué compararla.
   cuadre coincide. Su clave empieza con `cuadre:` para que no lo borre la limpieza de avisos de la subida
   (`SubidaAlCentral.Avisos`), y se quita al desenlazar. Paso 6c: la clave es `cuadre:diferencia` y la primera frase es su
   título. Mientras no se compare (versiones distintas, un central que no cuadra) el aviso se queda como estaba. Al
-  desenlazar se quitan también las dos notas de `Secuencias`.
+  desenlazar se quitan también todas las notas del cuadre en `Secuencias`.
 - **En el central:** un aviso en `central.db` (`AvisoDelCentral`, uno por sucursal y motivo mientras dure, como los que ya
   hay; `src/PapeleriaPos.Datos/Central/CentralDbContext.cs`). Se ve con `central-avisos`. Anotado, sin cambiarlo aquí: el
   avisador escribe «Aviso para el dueño» en el registro al crear el aviso, antes de que se confirme la transacción. Si esa
@@ -602,7 +617,9 @@ diferencias falsas. Pero las ventas quedarían en el día equivocado, y eso sí 
 (`ahoraUtc`); si difiere más de 10 minutos de la de la PC, la tienda pone un aviso en el «!»: «El reloj de esta PC está mal:
 revisa la fecha y la hora de Windows». Se quita solo. El central nunca usa el reloj de la tienda para sus propias cuentas.
 Este aviso no viene en el paso 6c: va con el 6d, que es donde la hora decide algo (en qué día cae una venta). *Por
-revisar.*
+revisar.* Lo que sí hace el 6c: si el reloj estaba adelantado y se corrige, la hora del último cuadre o de una pausa queda
+en el futuro. El trabajador cuenta entonces desde ahora, así que como mucho pasa un día sin cuadre, y no hasta el
+siguiente reinicio.
 
 **El día cruza la medianoche.** Los días son fechas de la hora de la tienda (`HoraMexico`), y los dos lados usan el mismo
 instante. Una venta de las 23:59 y un cuadre de las 00:00 caen igual en los dos. La ventana de 8 días hace que «ayer» se
@@ -675,9 +692,11 @@ la última subida (`LotesDeLaTienda.AnotarSubidaAsync`). `Secuencias` solo guard
 el aviso y en la memoria del trabajador, y el cuadre de después de arrancar los repone.
 
 Lo que el código dejó fijo (paso 6c): las dos notas son `cuadre:ultimo` (segundos desde 1970, con el reloj de la PC) y
-`cuadre:como` (el número del renglón de la tabla de arriba). El trabajador las lee al arrancar y expone lo que sabe en
-`SubidaAlCentral.Cuadre`: cómo va, cuándo fue el último y qué tablas, que son los tres datos que el paso 6e pone en la
-tarjeta. El 6c no cambia la tarjeta ni su contrato.
+`cuadre:como` (el número del renglón de la tabla de arriba). Hay una nota más por cada tabla en diferencia,
+`cuadre:diferencia:<tabla>`: el nombre de la tabla va en el nombre de la nota y el número dice de qué época es. Así, al
+arrancar, la tarjeta ya dice en qué tablas está la diferencia, sin esperar al primer cuadre. El trabajador lee las notas
+al arrancar y expone lo que sabe en `SubidaAlCentral.Cuadre`: cómo va, cuándo fue el último y qué tablas, que son los tres
+datos que el paso 6e pone en la tarjeta. El 6c no cambia la tarjeta ni su contrato.
 
 **En el central, una herramienta de consola: `central-cuadre`.** Como `central-avisos` y `central-apartadas`, mientras no
 hay panel.
@@ -815,8 +834,11 @@ Las que debe traer el código, por tema:
   toca cuadrar; lo que dice el resumen de eleventa; el detalle que no cabe; las tres rondas sin mejorar; la respuesta de los
   tramos que se pierde; «otro instante» con el central atrás y adelante; lo que no es del contrato; el central sin la ruta;
   versiones distintas y `espera`; lo que invente el central; el tope de 20 rondas; reiniciar el servicio; desenlazar.
+  También: al reiniciar con una tabla en diferencia la tienda sigue solo avisando; la nota de otra época no cuenta; y el
+  reloj de la PC que se atrasa no deja a la tienda sin cuadres.
 - `BandejaDelCentralCuadreTests.cs`: marcar por llave. Lo que falta, lo distinto y lo que sobra; lo ya marcado no se
-  duplica; una llave sin la forma de su tabla no se marca; una tabla que no sube no se marca.
+  duplica; una llave sin la forma de su tabla no se marca; una tabla que no sube no se marca; con demasiadas filas por
+  marcar, la tabla entera.
 
 Lo que sigue pendiente de esta lista: el día (6d), lo que se ve (6e) y lo que no debe estar (6f).
 

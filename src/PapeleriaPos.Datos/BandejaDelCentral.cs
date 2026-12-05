@@ -400,6 +400,12 @@ public static class BandejaDelCentral
     private const int LlavesPorTransaccion = 500;
 
     /// <summary>
+    /// Con más filas de la tienda por marcar que estas, ya no se marcan una por una: la tabla entera, de una sola orden. Es lo más que
+    /// trae un detalle; de ahí para arriba, guardar cada llave en memoria y escribirla suelta cuesta más que marcar todo.
+    /// </summary>
+    public const int LlavesSueltasMaximas = ContratoDelCuadre.LlavesDelDetalleMaximas;
+
+    /// <summary>
     /// Marca en la bandeja las filas de <paramref name="tabla"/> con esas llaves, existan o no: la que existe sube como está y la que no,
     /// como borrada. La que ya estaba marcada se queda con su marca. Es lo único que el cuadre escribe: nunca toca la tabla.
     /// <para>
@@ -469,10 +475,14 @@ public static class BandejaDelCentral
     /// Al detalle no se le cree más que eso: una llave que no es de la tabla, o que no cae en el tramo que dice, solo puede acabar en
     /// una marca (<see cref="MarcarLlavesAsync"/> revisa su forma), nunca en un cambio a la tabla.
     /// </para>
+    /// <para>
+    /// Si las filas de la tienda por marcar pasan de <paramref name="llavesSueltasMaximas"/> (al central le falta casi toda una tabla
+    /// grande), se marca la tabla entera de una sola orden, y por llave solo lo que el central tiene de más.
+    /// </para>
     /// </summary>
     /// <returns>Cuántas marcas nuevas puso y cuántas llaves se saltó por su forma.</returns>
     public static async Task<(int Marcadas, int Saltadas)> MarcarLoDistintoAsync(PosDbContext db, DetalleDeUnaTabla delCentral,
-        CancellationToken ct = default)
+        CancellationToken ct = default, int llavesSueltasMaximas = LlavesSueltasMaximas)
     {
         // El nombre que llega solo se busca entre los del modelo.
         var tabla = ResumenDeLaBase.Tablas.FirstOrDefault(t => string.Equals(t.Nombre, delCentral.Tabla, StringComparison.Ordinal))
@@ -500,6 +510,7 @@ public static class BandejaDelCentral
             return (0, 0);
 
         var porMarcar = new List<IReadOnlyList<ValorDeFila>>();
+        var entera = false;
         await ReportesDeVentas.EnUnMismoMomentoAsync(db, () =>
         {
             using var leer = ((SqliteConnection)db.Database.GetDbConnection()).CreateCommand();
@@ -523,15 +534,24 @@ public static class BandejaDelCentral
                 foreach (var valor in valores)
                     forma.Agregar(valor);
                 // El central la tiene igual: es la única que no se marca.
-                if (delTramo.Remove(llave, out var suya) && suya.Huella == forma.Huella())
+                if (delTramo.Remove(llave, out var suya) && suya.Huella == forma.Huella() || entera)
                     continue;
+                if (porMarcar.Count >= llavesSueltasMaximas)
+                {
+                    // Ya son demasiadas: la tabla entera. Se sigue leyendo solo para saber qué tiene el central de más.
+                    entera = true;
+                    porMarcar.Clear();
+                    continue;
+                }
                 porMarcar.Add(tabla.PosicionesDeLaLlave.Select(posicion => ValorDeFila.DeSqlite(valores[posicion])).ToList());
             }
             return Task.FromResult(filas);
         }, ct);
         // Lo que quedó solo lo tiene el central: se marca, y como aquí no existe sube «se borró».
         porMarcar.AddRange(suyas.Values.SelectMany(delTramo => delTramo.Values).Select(fila => fila.Llave));
-        return await MarcarLlavesAsync(db, tabla.Nombre, porMarcar, ct);
+        var deLaTabla = entera ? await MigracionesQueEscriben.MarcarTablasAsync(db, [tabla.Nombre], ct) : 0;
+        var (marcadas, saltadas) = await MarcarLlavesAsync(db, tabla.Nombre, porMarcar, ct);
+        return (marcadas + deLaTabla, saltadas);
     }
 
     /// <summary>Los disparadores de la bandeja que tiene la base, por nombre (para las pruebas y el estado).</summary>
