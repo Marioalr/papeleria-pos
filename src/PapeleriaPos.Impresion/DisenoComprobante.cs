@@ -433,8 +433,14 @@ public static class DisenoComprobante
         if (c.RedondeoCentavos != 0)
             e.Add(new Renglon($"Redondeo: {(c.RedondeoCentavos > 0 ? "+" : "-")}{DisenoTicket.Dinero(Math.Abs(c.RedondeoCentavos))}", Alineacion.Derecha));
         e.Add(new Renglon($"Efectivo devuelto: {DisenoTicket.Dinero(c.ReembolsoEfectivoCentavos)}", Alineacion.Derecha));
+        // Lo pagado por transferencia no sale del cajón (D4, 2026-12-03); lo de una rechazada no se regresa.
         if (c.CobradoSinEfectivoCentavos > 0)
-            e.Add(new Renglon($"Se regresa por su medio de pago: {DisenoTicket.Dinero(c.CobradoSinEfectivoCentavos)}", Alineacion.Derecha));
+            e.Add(new Renglon(c.EsCancelacion
+                ? $"Se regresa por su medio de pago: {DisenoTicket.Dinero(c.CobradoSinEfectivoCentavos)}"
+                : $"Se regresa por transferencia: {DisenoTicket.Dinero(c.CobradoSinEfectivoCentavos)}", Alineacion.Derecha));
+        if (c.NoLlegoCentavos > 0)
+            foreach (var parte in DisenoTicket.Partir($"Transferencia rechazada, no se regresa: {DisenoTicket.Dinero(c.NoLlegoCentavos)}", DisenoTicket.Columnas))
+                e.Add(new Renglon(parte, Alineacion.Derecha));
         if (c.AlCreditoCentavos > 0)
         {
             e.Add(new Renglon($"Se descuenta de su cuenta: {DisenoTicket.Dinero(c.AlCreditoCentavos)}", Alineacion.Derecha));

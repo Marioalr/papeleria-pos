@@ -299,6 +299,29 @@ public class DevolucionesYTransferenciasTests : IAsyncLifetime
         Assert.NotNull(abono.FueraDeCorteUtc);
     }
 
+    /// <summary>
+    /// Devolver el saldo a favor en efectivo a la vez que el corte Z del turno: si el corte ya se guardó, ese efectivo ya no sale de un turno
+    /// cerrado (no lo vería ningún corte). Como el abono en línea.
+    /// </summary>
+    [Fact]
+    public async Task El_saldo_a_favor_no_sale_de_un_turno_que_se_corto_mientras_tanto()
+    {
+        await using (var db = _base.Contexto())
+            await new RegistroCredito(db).AjustarAsync(_cliente.Id,
+                new SolicitudAjusteCredito(Ids.Nuevo(), _dueno.Id, _catalogo.Matriz.Id, -5000, "Pagó de más en la libreta"));
+        await using var caja = _base.Contexto();
+        Assert.True((await caja.Turnos.FindAsync(_turno.Id))!.Abierto);
+
+        await using (var db = _base.Contexto())
+            await new RegistroCaja(db).CorteZAsync(_turno.Id, _dueno.Id, 100000);
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => new RegistroCredito(caja).DevolverSaldoAsync(_cliente.Id,
+            new SolicitudDevolverSaldo(Ids.Nuevo(), _caja.Id, _turno.Id, _dueno.Id, null, -5000)));
+
+        Assert.Contains("ya está cerrado", error.Message);
+        await using var lectura = _base.Contexto();
+        Assert.False(await lectura.Abonos.AnyAsync(a => a.Tipo == TipoAbono.SaldoDevuelto));
+    }
+
     // ── A13-05: el corte del turno ─────────────────────────────────────────────
 
     /// <summary>
