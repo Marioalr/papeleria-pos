@@ -160,17 +160,28 @@ public static partial class SeguridadCajas
 
     /// <summary>
     /// Si la petición sale de esta misma PC y llega con el nombre <c>localhost</c> (como <see cref="SinLlaveDesdeEstaPc"/>): la ventana de
-    /// la caja principal, los guiones y Edge en esta PC. Sin dirección es una llamada dentro del mismo proceso (las pruebas).
+    /// la caja principal, los guiones y Edge en esta PC. Sin dirección, solo en el anfitrión de las pruebas (<see cref="SinDireccionDeLasPruebas"/>).
     /// </summary>
     internal static bool DesdeEstaPc(HttpContext contexto)
     {
         var ip = contexto.Connection.RemoteIpAddress;
-        return ip is null || (EsLaMismaPc(ip) && contexto.Request.Host.Host.ToLowerInvariant() is "localhost" or "127.0.0.1" or "[::1]");
+        return ip is null
+            ? SinDireccionDeLasPruebas(contexto)
+            : EsLaMismaPc(ip) && contexto.Request.Host.Host.ToLowerInvariant() is "localhost" or "127.0.0.1" or "[::1]";
     }
 
-    /// <summary>Sin dirección es una llamada dentro del mismo proceso (las pruebas).</summary>
-    internal static bool EsLaMismaPc(IPAddress? ip) =>
-        ip is null || IPAddress.IsLoopback(ip.IsIPv4MappedToIPv6 ? ip.MapToIPv4() : ip);
+    /// <summary>Si la petición sale de esta misma PC (sin mirar el nombre). Sin dirección, solo en el anfitrión de las pruebas.</summary>
+    internal static bool EsLaMismaPc(HttpContext contexto) =>
+        contexto.Connection.RemoteIpAddress is { } ip ? EsLaMismaPc(ip) : SinDireccionDeLasPruebas(contexto);
+
+    internal static bool EsLaMismaPc(IPAddress ip) => IPAddress.IsLoopback(ip.IsIPv4MappedToIPv6 ? ip.MapToIPv4() : ip);
+
+    /// <summary>
+    /// Una llamada sin dirección dentro del anfitrión de las pruebas (<see cref="Servicio.SinDireccionEsDeLasPruebas"/>): del mismo proceso.
+    /// En el servicio de verdad, nunca: una petición sin dirección no es de esta PC ni se salta nada (cerrado por omisión).
+    /// </summary>
+    internal static bool SinDireccionDeLasPruebas(HttpContext contexto) =>
+        contexto.Connection.RemoteIpAddress is null && contexto.RequestServices.GetService<SinDireccionEsDeLasPruebas>() is not null;
 
     private static bool EsDeLaPagina(HttpContext contexto, string llave) =>
         llave.Length > 0 && contexto.RequestServices.GetService<ConexionCaja>()?.LlaveDeLaPagina is { } propia
@@ -187,7 +198,7 @@ public static partial class SeguridadCajas
     private static bool SinLlaveDesdeEstaPc(HttpContext contexto)
     {
         if (contexto.Connection.RemoteIpAddress is null)
-            return true;
+            return SinDireccionDeLasPruebas(contexto);
         if (!DesdeEstaPc(contexto))
             return false;
         return contexto.RequestServices.GetService<ModoPrueba>()?.Activo == true || EsDeLosScripts(contexto.Request);

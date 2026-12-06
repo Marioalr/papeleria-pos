@@ -103,7 +103,7 @@ public static class ApiControl
         api.MapPost("/autorizaciones", async (SolicitudAutorizacion s, PosDbContext db, HttpContext http) =>
         {
             var autorizacion = await new ServicioControl(db).AutorizarAsync(s.Accion, s.SucursalId, s.CajaId, s.SolicitanteId, s.Usuario, s.Pin, s.MontoCentavos, s.Detalle,
-                sinPinDeAntes: http.Connection.RemoteIpAddress is not null, porElHttpDeLaRed: SeguridadCajas.PorElHttpDeLaRed(http));
+                sinPinDeAntes: !SeguridadCajas.SinDireccionDeLasPruebas(http), porElHttpDeLaRed: SeguridadCajas.PorElHttpDeLaRed(http));
             var nombre = await db.Usuarios.Where(u => u.Id == autorizacion.AutorizadorId).Select(u => u.Nombre).SingleAsync();
             return new AutorizacionDto(autorizacion.Id, autorizacion.VenceUtc, nombre);
         });

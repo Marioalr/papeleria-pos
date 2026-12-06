@@ -36,7 +36,7 @@ public static class ApiSesion
         {
             var sesion = http.Request.Headers[SesionesDeLaTienda.Encabezado].ToString();
             // Por el HTTP de la red no: ahí el filtro no revisa la sesión (las cajas de antes), y esto no pide más que el id.
-            if (http.Connection.RemoteIpAddress is not null && !http.Items.ContainsKey(SesionEnLasRutas.SesionDeLaPeticion))
+            if (!SeguridadCajas.SinDireccionDeLasPruebas(http) && !http.Items.ContainsKey(SesionEnLasRutas.SesionDeLaPeticion))
                 throw new RechazoConCodigo("Esto se hace con tu sesión, por la red cifrada o en la caja principal.", ApiLlavesDeLosEquipos.SoloCifrado,
                     StatusCodes.Status403Forbidden);
             var caja = await db.Cajas.AsNoTracking().SingleOrDefaultAsync(c => c.Id == cajaId) ?? throw new InvalidOperationException("La caja no existe.");
@@ -75,15 +75,14 @@ public static class ApiSesion
     public static IResult? Abrir(HttpContext http, SesionesDeLaTienda sesiones, SesionDto quien, string pinHash, string pinTecleado,
         SesionesDeLaTienda.Uso uso, string? deLaCajaNueva = null)
     {
-        var ip = http.Connection.RemoteIpAddress;
         var estaPc = SeguridadCajas.DesdeEstaPc(http);
-        // Sin dirección es del mismo proceso (las pruebas): como desde esta PC, pero sin pedir el PIN nuevo. Tampoco en el modo de prueba,
-        // cuya base es de prueba.
+        // Sin dirección en el anfitrión de las pruebas (del mismo proceso): como desde esta PC, pero sin pedir el PIN nuevo. Tampoco en el
+        // modo de prueba, cuya base es de prueba.
         // Por el HTTP de la red solo entran los cajeros: quien administra, en una caja actualizada (decisión 2, b).
         if (SeguridadCajas.PorElHttpDeLaRed(http) && Administra(quien))
             return Results.Json(new ErrorDto(PinDeQuienAdministra.ActualizaEstaCaja, PinDeQuienAdministra.CodigoActualizaEstaCaja),
                 statusCode: StatusCodes.Status403Forbidden);
-        var porCambiar = ip is not null && http.RequestServices.GetService<ModoPrueba>()?.Activo != true
+        var porCambiar = !SeguridadCajas.SinDireccionDeLasPruebas(http) && http.RequestServices.GetService<ModoPrueba>()?.Activo != true
             && PinDeQuienAdministra.PorCambiar(Administra(quien), pinHash, pinTecleado);
         if (porCambiar && !estaPc)
             return Results.Json(new ErrorDto(PinDeQuienAdministra.PonloEnLaPrincipal, PinDeQuienAdministra.CodigoPonloEnLaPrincipal),

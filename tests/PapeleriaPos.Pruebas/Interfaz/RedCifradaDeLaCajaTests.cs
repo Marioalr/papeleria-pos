@@ -158,6 +158,34 @@ public sealed class RedCifradaDeLaCajaTests : IAsyncLifetime
         Assert.Equal(Comprobacion.NoEs, await reencuentro.ComprobarGuardadaAsync());
     }
 
+    /// <summary>
+    /// Con Kestrel de verdad cada petición trae su dirección: el filtro de la sesión se aplica siempre, por TLS y desde esta PC, aunque el
+    /// anfitrión de las pruebas tenga su marca (que solo cuenta sin dirección).
+    /// </summary>
+    [Fact]
+    public async Task Con_kestrel_de_verdad_la_ruta_de_quien_hace_la_accion_pide_la_sesion()
+    {
+        await using var db = _servicio.Base();
+        var caja = await db.Cajas.FirstAsync(c => c.Activa);
+        var llave = LlaveCaja.Nueva();
+        await db.Cajas.Where(c => c.Id == caja.Id).ExecuteUpdateAsync(c => c.SetProperty(x => x.LlaveHuella, LlaveCaja.Huella(llave, TipoEquipo.Caja)));
+        _servicio.Fabrica.Services.GetRequiredService<LlavesDeCajas>().Olvidar();
+        var cajero = await db.Usuarios.Where(u => u.NombreUsuario == "cajero").Select(u => u.Id).SingleAsync();
+        var ruta = $"api/usuarios/{cajero}/permisos?sucursalId={caja.SucursalId}";
+
+        using var cifrado = new HttpClient(RedCaja.Manejador(TimeSpan.FromSeconds(2), LlaveDelServicio)) { BaseAddress = Direccion(Uri.UriSchemeHttps) };
+        cifrado.DefaultRequestHeaders.Add(ClienteCaja.EncabezadoLlave, llave);
+        using var estaPc = new HttpClient { BaseAddress = Direccion(Uri.UriSchemeHttp) };
+        estaPc.DefaultRequestHeaders.Add(ClienteCaja.EncabezadoLlave, llave);
+
+        foreach (var http in new[] { cifrado, estaPc })
+        {
+            var respuesta = await http.GetAsync(ruta);
+            Assert.Equal(HttpStatusCode.Unauthorized, respuesta.StatusCode);
+            Assert.Equal(SesionEnLasRutas.CodigoSesionRequerida, (await respuesta.Content.ReadFromJsonAsync<ErrorDto>())?.Codigo);
+        }
+    }
+
     /// <summary>Nadie más en la red.</summary>
     private sealed class BuscadorSinNadie : IBuscadorDeLaPrincipal
     {

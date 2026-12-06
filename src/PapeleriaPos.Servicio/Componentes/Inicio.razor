@@ -25,5 +25,5 @@ else
 @code {
     [CascadingParameter] public HttpContext? Http { get; set; }
 
-    private bool DesdeEstaPc => SeguridadCajas.EsLaMismaPc(Http?.Connection.RemoteIpAddress);
+    private bool DesdeEstaPc => Http is not null && SeguridadCajas.EsLaMismaPc(Http);
 }

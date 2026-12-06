@@ -29,7 +29,7 @@ public static class RedCifrada
     /// </summary>
     public static IApplicationBuilder UsarRedCifrada(this IApplicationBuilder app) => app.SoloLaApiPorTls().Use(async (contexto, siguiente) =>
     {
-        if (!contexto.Request.Path.StartsWithSegments("/api") && !SeguridadCajas.EsLaMismaPc(contexto.Connection.RemoteIpAddress))
+        if (!contexto.Request.Path.StartsWithSegments("/api") && !SeguridadCajas.EsLaMismaPc(contexto))
         {
             contexto.Response.StatusCode = StatusCodes.Status404NotFound;
             contexto.Response.ContentType = "text/plain; charset=utf-8";

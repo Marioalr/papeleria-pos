@@ -22,7 +22,11 @@ namespace PapeleriaPos.Pruebas.Servicio;
 /// Ese servicio seguía corriendo hasta el final de la corrida, y su vigilancia de la impresora volvía a abrir la base ya
 /// borrada (se quedaba vacía en la carpeta temporal).
 /// </summary>
-internal sealed class FabricaDePrueba(Action<IWebHostBuilder> configurar) : WebApplicationFactory<Program>
+/// <param name="sinLaMarca">
+/// Sin <see cref="PapeleriaPos.Servicio.SinDireccionEsDeLasPruebas"/>: como el servicio de verdad, una llamada sin dirección (las de dentro del proceso) no se salta
+/// nada. Solo para las pruebas de eso.
+/// </param>
+internal sealed class FabricaDePrueba(Action<IWebHostBuilder> configurar, bool sinLaMarca = false) : WebApplicationFactory<Program>
 {
     /// <summary>
     /// Las pruebas no leen la configuración de la PC donde corren (servicio.json, en ProgramData): en una caja de verdad traería el
@@ -37,6 +41,9 @@ internal sealed class FabricaDePrueba(Action<IWebHostBuilder> configurar) : WebA
         // Ni la transición a la red cifrada al arrancar (auditoría 2, 2G): una base de prueba sin llaves de antes la cerraría, y luego no
         // servirían las que preparan las pruebas. Las de la transición la llaman directo.
         builder.UseSetting("Red:Transicion:Activa", "false");
+        // Las llamadas de las pruebas, dentro del proceso, no traen dirección: con la marca, como desde esta PC (auditoría 2, 2G).
+        if (!sinLaMarca)
+            builder.ConfigureTestServices(s => s.AddSingleton<PapeleriaPos.Servicio.SinDireccionEsDeLasPruebas>());
         configurar(builder);
     }
 }
@@ -58,6 +65,16 @@ public sealed class ServicioDePrueba : IAsyncLifetime, IAsyncDisposable
 
     /// <summary>La base como la deja el servicio la primera vez en una PC nueva: sin sucursal, sin usuarios y sin cajas (2026-10-31).</summary>
     private bool _sinTienda;
+
+    private bool _sinLaMarca;
+
+    /// <summary>Uno propio sin <see cref="PapeleriaPos.Servicio.SinDireccionEsDeLasPruebas"/>: como el servicio de verdad, sin dirección no se salta nada.</summary>
+    public static async Task<ServicioDePrueba> CrearSinLaMarcaAsync()
+    {
+        var servicio = new ServicioDePrueba([]) { _sinLaMarca = true };
+        await servicio.InitializeAsync();
+        return servicio;
+    }
 
     /// <summary>Uno propio con una base nueva, sin tienda: la instalación desde cero (la tienda se crea con «Tienda nueva»).</summary>
     public static async Task<ServicioDePrueba> CrearSinTiendaAsync(params (string Clave, string Valor)[] ajustes)
@@ -167,7 +184,7 @@ public sealed class ServicioDePrueba : IAsyncLifetime, IAsyncDisposable
                 b.UseSetting(clave, valor);
             if (_servicios is { } servicios)
                 b.ConfigureTestServices(servicios);
-        });
+        }, _sinLaMarca);
     }
 
     ValueTask IAsyncDisposable.DisposeAsync() => new(DisposeAsync());

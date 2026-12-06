@@ -19,7 +19,8 @@ namespace PapeleriaPos.Servicio;
 /// </para>
 /// <para>
 /// Revisa lo que llega por TLS y desde esta misma PC. Por el HTTP de la red solo entra una caja de antes durante la transición, y le basta
-/// lo de hoy (decisión 6). Una llamada sin dirección es del mismo proceso: las pruebas.
+/// lo de hoy (decisión 6). Una llamada sin dirección se salta el filtro solo en el anfitrión de las pruebas
+/// (<see cref="SinDireccionEsDeLasPruebas"/>, decidido al armar las rutas); en el servicio de verdad ese camino no existe.
 /// </para>
 /// </summary>
 public static class SesionEnLasRutas
@@ -158,15 +159,23 @@ public static class SesionEnLasRutas
     /// </summary>
     public static EndpointFilterDelegate Fabrica(EndpointFilterFactoryContext contexto, EndpointFilterDelegate siguiente)
     {
-        var plan = Plan.De(contexto.MethodInfo);
-        return async invocacion =>
+        var filtro = Filtro(Plan.De(contexto.MethodInfo), siguiente);
+        // Solo en el anfitrión de las pruebas: una llamada sin dirección es del mismo proceso. Se decide aquí, al armar la ruta, y no con
+        // nada que traiga la petición; sin la marca (el servicio de verdad) no hay excepción.
+        if (contexto.ApplicationServices.GetService<SinDireccionEsDeLasPruebas>() is null)
+            return filtro;
+        return invocacion => invocacion.HttpContext.Connection.RemoteIpAddress is null ? siguiente(invocacion) : filtro(invocacion);
+    }
+
+    private static EndpointFilterDelegate Filtro(Plan plan, EndpointFilterDelegate siguiente) =>
+        async invocacion =>
         {
             var http = invocacion.HttpContext;
             var trato = TratoDe(http.GetEndpoint());
             if (trato == Trato.Exenta || (plan.Vacio && trato is not (Trato.PideSesion or Trato.CompararQuienAtendio)))
                 return await siguiente(invocacion);
-            // Sin dirección: del mismo proceso (las pruebas). Por el HTTP de la red: una caja de antes, como hoy.
-            if (http.Connection.RemoteIpAddress is null || (!http.Request.IsHttps && !SeguridadCajas.DesdeEstaPc(http)))
+            // Por el HTTP de la red (con su dirección): una caja de antes, como hoy. Sin dirección no es eso: se revisa.
+            if (SeguridadCajas.PorElHttpDeLaRed(http))
                 return await siguiente(invocacion);
 
             var ids = plan.Valores(invocacion.Arguments, trato == Trato.CompararQuienAtendio);
@@ -205,7 +214,6 @@ public static class SesionEnLasRutas
                 return No(StatusCodes.Status403Forbidden, "Esto lo hace quien entró en esta caja: sal y entra con tu PIN.", CodigoOtraPersona);
             return await siguiente(invocacion);
         };
-    }
 
     private static IResult No(int estado, string mensaje, string codigo) => Results.Json(new ErrorDto(mensaje, codigo), statusCode: estado);
 

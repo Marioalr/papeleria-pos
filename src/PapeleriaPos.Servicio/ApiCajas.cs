@@ -34,7 +34,7 @@ public static partial class ApiCajas
             if (caja is { } id && porSubir is { } cuantas
                 && (http.Items.TryGetValue(SeguridadCajas.CajaDeLaLlave, out var deLaLlave)
                     ? deLaLlave is Guid propia && propia == id
-                    : SeguridadCajas.EsLaMismaPc(http.Connection.RemoteIpAddress)))
+                    : SeguridadCajas.EsLaMismaPc(http)))
                 presencia.Bandeja(id, cuantas, conError ?? 0, db.Reloj.GetUtcNow().UtcDateTime);
             // Las versiones, de memoria (entrega 5, parte 2): con ellas la caja sabe si pedir lo que cambió.
             var versiones = await versionesCopia.ActualesAsync();
@@ -92,7 +92,7 @@ public static partial class ApiCajas
                 caja = await db.Cajas.SingleOrDefaultAsync(c => c.Id == cajaId && c.SucursalId == s.SucursalId && c.Activa)
                     ?? throw new InvalidOperationException("La caja no existe.");
             }
-            else if (SeguridadCajas.EsLaMismaPc(http.Connection.RemoteIpAddress) && !string.IsNullOrWhiteSpace(s.Nombre)
+            else if (SeguridadCajas.EsLaMismaPc(http) && !string.IsNullOrWhiteSpace(s.Nombre)
                 && !await db.Cajas.AnyAsync(c => c.SucursalId == s.SucursalId && c.Serie == Folios.SinLetra))
             {
                 // La caja de la PC del servicio es la principal (la sucursal 2: una sola PC con eleventa, 2026-11-22): no lleva letra, sus
@@ -137,7 +137,7 @@ public static partial class ApiCajas
         {
             if (!await RegistroTiendaNueva.EsNuevaAsync(db))
                 throw new RechazoConCodigo(TiendaNueva.YaExiste, TiendaNueva.CodigoYaExiste, StatusCodes.Status409Conflict);
-            if (!SeguridadCajas.EsLaMismaPc(http.Connection.RemoteIpAddress))
+            if (!SeguridadCajas.EsLaMismaPc(http))
                 throw new RechazoConCodigo(TiendaNueva.TerminaEnLaPrincipal, TiendaNueva.CodigoTerminaEnLaPrincipal, StatusCodes.Status403Forbidden);
             RegistroTiendaNueva.Creada creada;
             try
@@ -219,7 +219,7 @@ public static partial class ApiCajas
             intentos.FueBueno(aparato);
             // Quien da de alta administra: con un PIN de antes de la red cifrada (o de menos cifras), solo desde esta misma PC, que es el
             // arranque de la caja principal (auditoría 2, 2G, decisión 2, b). Desde otro equipo, ese PIN no abre nada.
-            if (http.Connection.RemoteIpAddress is not null && !SeguridadCajas.DesdeEstaPc(http) && PinDeQuienAdministra.PorCambiar(true, quien.PinHash, pin))
+            if (!SeguridadCajas.DesdeEstaPc(http) && PinDeQuienAdministra.PorCambiar(true, quien.PinHash, pin))
                 throw new RechazoConCodigo(PinDeQuienAdministra.PonloEnLaPrincipal, PinDeQuienAdministra.CodigoPonloEnLaPrincipal, StatusCodes.Status403Forbidden);
             return quien;
         }
@@ -236,7 +236,7 @@ public static partial class ApiCajas
     /// </summary>
     private static void SoloEstaPcSiEsLaUnica(OpcionesInstalacion instalacion, HttpContext http)
     {
-        if (instalacion.UnaSolaCaja && !SeguridadCajas.EsLaMismaPc(http.Connection.RemoteIpAddress))
+        if (instalacion.UnaSolaCaja && !SeguridadCajas.EsLaMismaPc(http))
             throw new RechazoConCodigo(TiendaNueva.UnaSolaCaja, TiendaNueva.CodigoUnaSolaCaja, StatusCodes.Status403Forbidden);
     }
 
