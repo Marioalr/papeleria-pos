@@ -1,7 +1,8 @@
 @* Configuración › Cajas: las cajas de la sucursal y qué PC usa cada una. Quien entró con «Dar de alta y quitar cajas» quita
    una PC (robada, reemplazada o que ya no se usa): el botón primero pregunta, ahí mismo, con su PIN otra vez (auditoría 2,
-   A6-10, lo mínimo). Solo teclado: al preguntar, el foco va al PIN; Enter la quita y Esc no (sin cerrar la Configuración:
-   data-esc). Instalada como «La única caja» (2026-10-31), no se ofrece dar de alta otra PC: se dice cómo cambiarlo. *@
+   A6-10, lo mínimo). Si en su último latido dijo que tiene algo por subir, se dice y el foco vuelve al PIN: con él otra vez, el botón
+   la quita de todos modos (auditoría 2, A3-54). Solo teclado: al preguntar, el foco va al PIN; Enter la quita y Esc no (sin cerrar
+   la Configuración: data-esc). Instalada como «La única caja» (2026-10-31), no se ofrece dar de alta otra PC: se dice cómo cambiarlo. *@
 @inject ClienteCaja Cliente
 @inject ModuloCaja Js
 
@@ -65,7 +66,7 @@ else
                                                disabled="@_ocupado" aria-label="Tu PIN para quitar la PC" value="@_pin"
                                                @oninput="e => _pin = e.Value?.ToString() ?? string.Empty" @onkeydown="e => AlTeclearPinAsync(e, caja)" />
                                     </label>
-                                    <button class="vn-boton chico peligro" data-esc disabled="@(_ocupado || _pin.Length == 0)" @onclick="() => QuitarAsync(caja)">Quitar la PC</button>
+                                    <button class="vn-boton chico peligro" data-esc disabled="@(_ocupado || _pin.Length == 0)" @onclick="() => QuitarAsync(caja)">@(_aunAsi == c.Id ? "Quitar la PC de todos modos" : "Quitar la PC")</button>
                                     <button class="vn-boton chico" data-esc disabled="@_ocupado" @onclick="NoQuitar">No</button>
                                 </span>
                             }
@@ -113,6 +114,9 @@ else
 
     /// <summary>La huella larga de la caja principal (vacía con una de antes, o sin conexión).</summary>
     private HuellaDelServicioDto? _huella;
+
+    /// <summary>La que dijo que tiene algo por subir (auditoría 2, A3-54): el siguiente clic la quita de todos modos.</summary>
+    private Guid? _aunAsi;
 
     private string? _error;
     private string? _aviso;
@@ -180,14 +184,14 @@ else
 
     private void Preguntar(CajaDto caja)
     {
-        (_porQuitar, _error, _aviso, _pin) = (caja.Id, null, null, "");
+        (_porQuitar, _error, _aviso, _pin, _aunAsi) = (caja.Id, null, null, "", null);
         _enfocar = "#cajas-pin";
     }
 
     private void NoQuitar()
     {
         var cual = _porQuitar;
-        (_porQuitar, _pin) = (null, "");
+        (_porQuitar, _pin, _aunAsi) = (null, "", null);
         if (cual is { } id)
             _enfocar = $"#cajas-quitar-{id:N}";
     }
@@ -219,7 +223,7 @@ else
         _pin = "";
         try
         {
-            await Cliente.QuitarEquipoAsync(caja.Id, new SolicitudQuitarEquipo(Sesion.UsuarioId, pin));
+            await Cliente.QuitarEquipoAsync(caja.Id, new SolicitudQuitarEquipo(Sesion.UsuarioId, pin, Confirmado: _aunAsi == caja.Id));
             _aviso = $"«{caja.Equipo}» ya no puede usar {caja.Nombre}. Para volver a usarla, se da de alta otra vez.";
             _porQuitar = null;
             await CargarAsync();
@@ -228,8 +232,11 @@ else
         catch (ErrorCaja ex)
         {
             _error = ex.Message;
-            // El PIN malo (o que faltaba): se escribe otra vez ahí mismo.
-            if (ex.Codigo == RechazosDeQuitarEquipo.Pin)
+            // El PIN malo (o que faltaba): se escribe otra vez ahí mismo. Si tiene algo por subir, se dice y, con el PIN otra vez, el
+            // botón la quita de todos modos (auditoría 2, A3-54).
+            if (ex.Codigo == SolicitudQuitarEquipo.CodigoPorSubir)
+                _aunAsi = caja.Id;
+            if (ex.Codigo is RechazosDeQuitarEquipo.Pin or SolicitudQuitarEquipo.CodigoPorSubir)
                 _enfocar = "#cajas-pin";
         }
         finally

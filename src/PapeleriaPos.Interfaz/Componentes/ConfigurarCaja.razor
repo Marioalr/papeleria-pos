@@ -194,7 +194,7 @@ else
                 }
             }
             <div class="acciones">
-                <button class="boton principal" disabled="@_ocupado" @onclick="AltaAsync">Dar de alta</button>
+                <button class="boton principal" disabled="@_ocupado" @onclick="AltaAsync">@(_aunAsi is { } esa && esa == _cajaId ? "Dar de alta de todos modos" : "Dar de alta")</button>
             </div>
         }
 
@@ -566,13 +566,20 @@ else
         _nombre = $"Caja {numero}";
     }
 
+    /// <summary>
+    /// La caja que esta PC va a reemplazar dijo que tiene algo por subir (auditoría 2, A3-54): se dice, y el siguiente «Dar de alta» la
+    /// reemplaza de todos modos.
+    /// </summary>
+    private Guid? _aunAsi;
+
     private async Task AltaAsync()
     {
         _error = null;
         _ocupado = true;
         try
         {
-            var solicitud = new SolicitudAltaCaja(_usuario, _pin, _sucursalId, _cajaId, _nombre, _serie, Environment.MachineName);
+            var solicitud = new SolicitudAltaCaja(_usuario, _pin, _sucursalId, _cajaId, _nombre, _serie, Environment.MachineName,
+                Confirmado: _aunAsi is { } esa && esa == _cajaId);
             var alta = _cifrada is { } cifrada ? await cifrada.AltaAsync(solicitud) : await Cliente.AltaAsync(_servicio!, solicitud);
             _pin = "";
             await GuardarAsync(alta);
@@ -583,6 +590,8 @@ else
         catch (ErrorCaja ex)
         {
             _error = ex.Message;
+            if (ex.Codigo == SolicitudQuitarEquipo.CodigoPorSubir)
+                _aunAsi = _cajaId;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

@@ -102,6 +102,9 @@ New-Service -Name $nombre -BinaryPathName "`"$exe`"" -DisplayName 'Papeleria POS
 # Si se cae: reinicia a los 5 s, otra vez a los 5 s y luego al minuto; el contador vuelve a cero cada dia. Restaurar un
 # respaldo desde la caja también las usa: el servicio se detiene y sale con 1, y Windows lo vuelve a arrancar ya con el respaldo.
 sc.exe failure $nombre reset= 86400 actions= restart/5000/restart/5000/restart/60000 | Out-Null
+# Y también cuando se detiene con un error (auditoría 2, A3-03): si un trabajo de fondo truena, el servicio se detiene con el código 1, y
+# sin esto Windows solo lo reiniciaría si el proceso se cae (la casilla «Habilitar acciones para las detenciones con errores»).
+sc.exe failureflag $nombre 1 | Out-Null
 
 netsh advfirewall firewall add rule name="$reglaCajas" dir=in action=allow protocol=TCP localport=5080 remoteip=localsubnet profile=any | Out-Null
 # La red de la tienda cifrada (TLS con el certificado propio del servicio; docs/propuestas/sesion-y-tls.md), solo la red local, como el 5080.

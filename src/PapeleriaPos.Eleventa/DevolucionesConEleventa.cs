@@ -457,13 +457,24 @@ public static class DevolucionesConEleventa
     {
         var desde = ahoraUtc.AddDays(-DiasDeLaVuelta);
         // También los de más días con una devolución de aquí que espera su anotación a mano: lo que eleventa le devolvió se
-        // sigue viendo (y reteniendo) hasta que se decida (cuarta revisión).
-        var esperan = db.EnviosAEleventa.Where(e => (e.Tipo == TipoEnvioEleventa.Devolucion || e.Tipo == TipoEnvioEleventa.Cancelacion)
-            && e.Estado == EstadoEnvioEleventa.PorRevisar && e.PorRevisarPorque == MotivoPorRevisar.AnotarAMano).Select(e => e.VentaId);
-        return await db.EnviosAEleventa.AsNoTracking()
-            .Where(e => e.Tipo == TipoEnvioEleventa.Venta && e.Estado == EstadoEnvioEleventa.Enviada && e.TicketEleventa != null
-                && (e.EnviadaUtc >= desde || esperan.Contains(e.VentaId)))
-            .Select(e => e.TicketEleventa!.Value).Distinct().ToListAsync(ct);
+        // sigue viendo (y reteniendo) hasta que se decida (cuarta revisión). Esas ventas son pocas y se leen antes, como lista: dentro de
+        // la consulta, SQLite recorría todo lo por revisar por cada venta mandada del historial, y con meses de uso tardaba segundos
+        // con el candado de la bandeja tomado (auditoría 2, A11-50).
+        var esperan = await db.EnviosAEleventa.AsNoTracking()
+            .Where(e => (e.Tipo == TipoEnvioEleventa.Devolucion || e.Tipo == TipoEnvioEleventa.Cancelacion)
+                && e.Estado == EstadoEnvioEleventa.PorRevisar && e.PorRevisarPorque == MotivoPorRevisar.AnotarAMano && e.VentaId != null)
+            .Select(e => e.VentaId!.Value).Distinct().ToListAsync(ct);
+        var recientes = await db.EnviosAEleventa.AsNoTracking()
+            .Where(e => e.Tipo == TipoEnvioEleventa.Venta && e.Estado == EstadoEnvioEleventa.Enviada && e.TicketEleventa != null && e.EnviadaUtc >= desde)
+            .Select(e => e.TicketEleventa!.Value).ToListAsync(ct);
+        // Las que esperan, por su venta (una a una por el índice de VentaId, en grupos para no pasar el límite de SQLite).
+        var viejas = new List<int>();
+        foreach (var grupo in esperan.Chunk(500))
+            viejas.AddRange(await db.EnviosAEleventa.AsNoTracking()
+                .Where(e => e.Tipo == TipoEnvioEleventa.Venta && e.Estado == EstadoEnvioEleventa.Enviada && e.TicketEleventa != null
+                    && e.VentaId != null && grupo.Contains(e.VentaId.Value))
+                .Select(e => e.TicketEleventa!.Value).ToListAsync(ct));
+        return recientes.Concat(viejas).Distinct().ToList();
     }
 
     /// <summary>

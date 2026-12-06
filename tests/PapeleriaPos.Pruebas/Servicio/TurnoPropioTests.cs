@@ -37,7 +37,7 @@ public sealed class TurnoPropioTests : IDisposable
     private static async Task<(EleventaDePrueba Eleventa, int TurnoDeLaPrincipal)> TiendaAsync()
     {
         var (e, _) = await EleventaAsync(abierta: false);
-        await e.EjecutarAsync("UPDATE CAJAS SET ULTIMO_INGRESO = @ingreso WHERE ID = 4", ("ingreso", new DateTime(2025, 8, 20, 7, 23, 8)));
+        await e.EjecutarAsync("UPDATE CAJAS SET ULTIMO_INGRESO = @ingreso WHERE ID = 4", ("ingreso", new DateTime(2025, 6, 11, 6, 41, 52)));
         var principal = await e.AbrirCajaAsync(1, cajero: 7, HoraLocal(180), fondo: 300);
         await e.EjecutarAsync("UPDATE TURNOS SET ACUMULADO_VENTAS = 100, VENTAS_EFECTIVO = 100, NUMERO_VENTAS = 1 WHERE ID = @id", ("id", principal));
         return (e, principal);
@@ -349,7 +349,7 @@ public sealed class TurnoPropioTests : IDisposable
         var (e, _) = await TiendaAsync();
         await using var __ = e;
         // La caja 4 trae un turno que quedó abierto desde hace meses.
-        var viejo = await e.AbrirCajaAsync(4, cajero: 7, new DateTime(2025, 8, 20, 7, 30, 17), fondo: 0);
+        var viejo = await e.AbrirCajaAsync(4, cajero: 7, new DateTime(2025, 6, 11, 6, 49, 3), fondo: 0);
         await using var servicio = await ServicioDePrueba.CrearAsync(ConTurnoPropio(e.Servidor));
         var c = await AbrirAsync(servicio, await MapearAsync(servicio));
 
@@ -360,7 +360,7 @@ public sealed class TurnoPropioTests : IDisposable
         Assert.NotNull(ticket.Folio);
         var envio = Assert.Single(esperando.PorAtender);
         Assert.Equal((1, 0, EstadoEnvioEleventa.Pendiente), (esperando.Pendientes, esperando.PorRevisar, envio.Estado));
-        Assert.Equal(TurnoPropioEnEleventa.TurnoAjeno(4, new DateTime(2025, 8, 20, 7, 30, 17)), envio.Error);
+        Assert.Equal(TurnoPropioEnEleventa.TurnoAjeno(4, new DateTime(2025, 6, 11, 6, 49, 3)), envio.Error);
         Assert.Equal(0, Convert.ToInt32(await e.ValorAsync("SELECT COUNT(*) FROM VENTATICKETS WHERE CAJA_ID = 4 AND ESTA_ABIERTO = 'f'")));
         Assert.Equal(1, Convert.ToInt32(await e.ValorAsync("SELECT COUNT(*) FROM TURNOS WHERE ID_CAJA = 4")));
         Assert.Equal(50d, Convert.ToDouble(await e.ValorAsync("SELECT CANTIDAD_ACTUAL FROM INVENTARIO_BALANCES WHERE PRODUCTO_ID = 10")));

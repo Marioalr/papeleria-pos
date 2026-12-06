@@ -46,7 +46,7 @@ public static partial class ApiCajas
             return new EstadoServicioDto("Papelería POS", Version, sucursales, versiones.Catalogo, prueba.Activo, versiones.Credito, eleventa.SoloEfectivo,
                 revision.Aviso, versiones.Existencias, versiones.Base, versiones.Formato, red, tiendaNueva, instalacion.UnaSolaCaja,
                 revision.AvisoSinRevisar ?? respaldos.Aviso ?? EspacioEnDisco.Aviso(disco.Libre(respaldos.Carpeta)) ?? respaldos.AvisoSegunda,
-                eleventa.SinEscribir ? OpcionesEleventa.AvisoSinEscribir : await CajasDelPuente.AvisoSinSuCajaAsync(eleventa, db, caja),
+                eleventa.SinEscribir ? await CajasDelPuente.AvisoSinEscribirAsync(db) : await CajasDelPuente.AvisoSinSuCajaAsync(eleventa, db, caja),
                 eleventa.ConTurnoPropio);
         });
 
@@ -74,7 +74,7 @@ public static partial class ApiCajas
         // El tipo de equipo va en la dirección («?tipo=caja» o «?tipo=celular»; auditoría 2, 2G): queda en la huella de su llave. Sin él,
         // el alta se rechaza: nunca se toma uno por omisión (un equipo de antes no lo manda, y se le dice que se actualice).
         api.MapPost("/alta", async (SolicitudAltaCaja s, string? tipo, PosDbContext db, LlavesDeCajas llaves, Lazy<LlaveDelServicio> llaveDelServicio,
-            OpcionesInstalacion instalacion, IntentosPorAparato intentos, HttpContext http) =>
+            OpcionesInstalacion instalacion, IntentosPorAparato intentos, HttpContext http, PresenciaCajas presencia) =>
         {
             var tipoDeEquipo = TipoDelAlta(tipo);
             SoloEstaPcSiEsLaUnica(instalacion, http);
@@ -91,6 +91,9 @@ public static partial class ApiCajas
             {
                 caja = await db.Cajas.SingleOrDefaultAsync(c => c.Id == cajaId && c.SucursalId == s.SucursalId && c.Activa)
                     ?? throw new InvalidOperationException("La caja no existe.");
+                // Otra PC como esta caja: la de antes ya no entra, y lo que tenga por subir se quedaría allá (auditoría 2, A3-54).
+                if (caja.TieneEquipo)
+                    RevisarLoQueTienePorSubir(presencia, caja, s.Confirmado);
             }
             else if (SeguridadCajas.EsLaMismaPc(http) && !string.IsNullOrWhiteSpace(s.Nombre)
                 && !await db.Cajas.AnyAsync(c => c.SucursalId == s.SucursalId && c.Serie == Folios.SinLetra))
@@ -108,6 +111,9 @@ public static partial class ApiCajas
                     throw new ArgumentException("Escribe el nombre de la caja y su letra para cuando cobre sin conexión: de 1 a 3 letras (B, C…).");
                 if (await db.Cajas.AnyAsync(c => c.SucursalId == s.SucursalId && c.Serie == serie))
                     throw new InvalidOperationException($"La serie {serie} ya es de otra caja.");
+                // La de lo que la caja principal cobra sin conexión (D7, 2026-12-03): sus tickets la llevan.
+                if (serie == Folios.PrincipalSinConexion)
+                    throw new InvalidOperationException($"La serie {serie} es la de la caja principal cuando cobra sin conexión: usa otra letra.");
                 // La de una caja que ya no la tiene (la A de la caja principal, antes de que sus folios salieran sin letra, 2026-11-22): sus
                 // tickets de antes la llevan, y los de la caja nueva se confundirían con ellos.
                 if (await db.Ventas.AnyAsync(v => v.SucursalId == s.SucursalId && v.Serie == serie))
@@ -166,13 +172,15 @@ public static partial class ApiCajas
         // Con llave, pero desde cualquier caja: quien entró con «Dar de alta y quitar cajas» quita el equipo de otra (una PC
         // robada o reemplazada; la Configuración nueva, entrega 7), con su PIN otra vez (auditoría 2, A6-10, lo mínimo), y nunca con la
         // llave del celular.
-        api.MapPost("/cajas/{id:guid}/quitar-equipo", async (Guid id, SolicitudQuitarEquipo s, PosDbContext db, LlavesDeCajas llaves) =>
+        api.MapPost("/cajas/{id:guid}/quitar-equipo", async (Guid id, SolicitudQuitarEquipo s, PosDbContext db, LlavesDeCajas llaves, PresenciaCajas presencia) =>
         {
             var caja = await db.Cajas.FindAsync(id) ?? throw new InvalidOperationException("La caja no existe.");
             var control = new ServicioControl(db);
             await control.ExigirDeLaSesionAsync(s.UsuarioId, caja.SucursalId, caja.Id, AccionControlada.AdministrarCajas);
             if (!caja.TieneEquipo)
                 throw new InvalidOperationException($"{caja.Nombre} no tiene equipo dado de alta.");
+            // Lo que tiene por subir, antes del PIN: así el PIN se revisa una sola vez, cuando ya se confirmó (auditoría 2, A3-54).
+            RevisarLoQueTienePorSubir(presencia, caja, s.Confirmado);
             // El PIN después de saber que hay qué quitar; sin PIN (una caja de antes) no cuenta como intento.
             if (string.IsNullOrWhiteSpace(s.Pin))
                 throw new RechazoConCodigo(RechazosDeQuitarEquipo.EscribeTuPin, RechazosDeQuitarEquipo.Pin);
@@ -206,6 +214,24 @@ public static partial class ApiCajas
         "celular" => TipoEquipo.Celular,
         _ => throw new RechazoConCodigo(ActualizaEsteEquipo, CodigoActualizaEsteEquipo),
     };
+
+    /// <summary>
+    /// Quitar o reemplazar la PC de una caja que, en su último latido, dijo que tenía algo por subir de cuando estuvo sin conexión (auditoría 2,
+    /// A3-54): eso se quedaría en esa PC sin camino (su llave ya no entra). Se dice, y con <paramref name="confirmado"/> se hace igual: la PC
+    /// pudo dañarse o perderse, y lo que tenía ya no va a subir.
+    /// </summary>
+    private static void RevisarLoQueTienePorSubir(PresenciaCajas presencia, Caja caja, bool confirmado)
+    {
+        if (confirmado || presencia.Foto().GetValueOrDefault(caja.Id) is not { PorSubir: var porSubir, ConError: var conError, BandejaUtc: { } dicho }
+            || (porSubir ?? 0) + (conError ?? 0) == 0)
+            return;
+        var cuantas = (porSubir ?? 0) + (conError ?? 0);
+        throw new RechazoConCodigo(
+            $"{caja.Nombre} dijo a las {Nucleo.HoraMexico.ALocal(dicho):HH:mm} que tiene {cuantas} {(cuantas == 1 ? "cosa" : "cosas")} por subir de cuando estuvo "
+            + $"sin conexión{(conError is > 0 ? $" ({conError} no pudieron subir)" : "")}. Si se quita su PC, eso se queda allá y ya no sube: primero que "
+            + "se conecte y lo suba. Para hacerlo de todos modos, confírmalo otra vez.",
+            SolicitudQuitarEquipo.CodigoPorSubir, StatusCodes.Status409Conflict);
+    }
 
     /// <summary>El PIN del alta, con la cuenta de los malos de este aparato (<see cref="IntentosPorAparato"/>).</summary>
     private static async Task<Usuario> IdentificarPorAparatoAsync(ServicioControl control, IntentosPorAparato intentos, HttpContext http, string usuario, string pin, Guid sucursalId)

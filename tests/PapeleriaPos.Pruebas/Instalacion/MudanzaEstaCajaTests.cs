@@ -471,10 +471,10 @@ public sealed class MudanzaEstaCajaTests : IClassFixture<ServicioDePrueba>, IDis
     public async Task Repetir_terminar_despues_de_quitarle_el_alta_sigue_diciendo_que_no_la_conoce()
     {
         await using var tienda = EnLaTienda();
-        var alta = await DarDeAltaAsync(tienda, "P");
+        var alta = await DarDeAltaAsync(tienda, "L");
         GuardarComoLaCaja(alta.Caja.Id, alta.Llave, LlaveDeOtroServicio());
         // En la PC nueva se dio de alta otra PC como esta misma caja: ya no reconoce su llave.
-        await DarDeAltaAsync(tienda, "P", alta.Caja.Id);
+        await DarDeAltaAsync(tienda, "L", alta.Caja.Id);
         var red = Conectar(tienda, Principal + ":5080");
         var respuestas = Path.Combine(_carpeta.Ruta, "respuestas.txt");
         new ArchivoDeClaves().Poner("rol", "otra").Poner("mudanza", "terminar").Poner("principal", Principal).Poner("impresora", "").Poner("lector", "teclado")

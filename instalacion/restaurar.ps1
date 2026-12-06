@@ -9,14 +9,15 @@
         powershell -ExecutionPolicy Bypass -File "C:\Program Files\PapeleriaPos\Servicio\restaurar.ps1" -Respaldo pos-2026-10-22-z-2131.db
 
     Lo que hace, en orden:
-    1. Enseña los respaldos, el más reciente primero, con cuándo, de qué (diario, corte Z, «Respaldar ahora» o el que hace el
-       servicio al restaurar) y cuánto miden, y pregunta cuál. Están en C:\ProgramData\PapeleriaPos\respaldos (o en
+    1. Enseña los respaldos, el más reciente primero, con cuándo, de qué (diario, corte Z, «Respaldar ahora», el de cada hora o el
+       que hace el servicio al restaurar) y cuánto miden, y pregunta cuál. Están en C:\ProgramData\PapeleriaPos\respaldos (o en
        Respaldos:Carpeta de servicio.json, o en -Carpeta).
     2. Dice lo que se pierde y pide escribir SI. Antes de tocar nada revisa que quepa en el disco (la copia del respaldo y lugar para
        que el servicio migre y siga escribiendo, lo mismo que pide el servicio): si no, lo dice y no hace nada.
     3. Deshabilita el servicio y lo detiene (con calma; si no, a la fuerza): así Windows no lo vuelve a arrancar a la mitad.
     4. Mueve la base de ahora (pos.db con su -wal, su -shm y sus marcas) a C:\ProgramData\PapeleriaPos\antes-de-restaurar-<fecha>:
-       nunca la borra. Ahí queda también el registro de esto (restaurar.log).
+       no la borra. El servicio borra esa carpeta pasados los días de historia de los respaldos (Respaldos:Dias, 30), y con ella se saca
+       lo de después del respaldo (PapeleriaPos.Servicio.exe rescatar). Ahí queda también el registro de esto (restaurar.log).
     5. Copia el respaldo junto a la base (pos.db.restaurando), deja la marca para que el servicio lo revise al arrancar
        (pos.db.danada: si pasa la revisión rápida, la quita) y el pedido que termina el servicio después de migrar (pos.db.restaurar:
        lo anota en la bitácora y deja lo pendiente del puente con eleventa como «ya se intentó», para que no se mande dos veces), y al
@@ -188,11 +189,12 @@ function Tipo-De([string]$archivo) {
     if ($archivo -match '^pos-\d{4}-\d{2}-\d{2}-ahora-\d{4}\.db$') { return 'Ahora' }
     if ($archivo -match '^pos-\d{4}-\d{2}-\d{2}-restaurado-\d{4}\.db$') { return 'Restaurado' }
     if ($archivo -match '^pos-\d{4}-\d{2}-\d{2}-antes-de-migrar-\d{6}(-\d+)?\.db$') { return 'AntesDeMigrar' }
+    if ($archivo -match '^pos-\d{4}-\d{2}-\d{2}-hora-\d{4}\.db$') { return 'CadaHora' }
     'Otro'
 }
 
 function Texto-Del-Tipo([string]$tipo) {
-    switch ($tipo) { 'Diario' { 'diario' } 'CorteZ' { 'corte Z' } 'Ahora' { 'respaldar ahora' } 'Restaurado' { 'al restaurar' } 'AntesDeMigrar' { 'antes de actualizar' } default { 'otro' } }
+    switch ($tipo) { 'Diario' { 'diario' } 'CorteZ' { 'corte Z' } 'Ahora' { 'respaldar ahora' } 'Restaurado' { 'al restaurar' } 'AntesDeMigrar' { 'antes de actualizar' } 'CadaHora' { 'cada hora' } default { 'otro' } }
 }
 
 # Lo que tiene que haber libre para restaurar un respaldo de $bytes: la copia, y lugar para que el servicio migre y siga escribiendo
@@ -271,7 +273,8 @@ $descripcion = 'el respaldo del {0:dd/MM/yyyy} a las {0:HH:mm} ({1})' -f $elegid
 Escribir ''
 Escribir "Se va a restaurar $descripcion ($($elegido.Name))." 'Yellow'
 Escribir 'Lo que se vendio o se cambio despues de ese respaldo se pierde: ventas, cortes, entradas y salidas, precios, inventario,' 'Yellow'
-Escribir 'clientes y usuarios. La base de ahora no se borra: se mueve a una carpeta aparte. Mientras, las cajas venden sin conexion,' 'Yellow'
+Escribir 'clientes y usuarios. La base de ahora se mueve a una carpeta aparte (el servicio la borra pasados los dias de historia de' 'Yellow'
+Escribir 'los respaldos). Mientras, las cajas venden sin conexion,' 'Yellow'
 Escribir 'y lo que tengan por subir sube despues, al respaldo. En el piloto, eleventa no se toca y lo ya mandado no se manda otra vez.' 'Yellow'
 if (-not $Si) {
     if (-not (Puede-Preguntar)) { Terminar 'Sin ventana para preguntar: para restaurarlo sin preguntar, -Si.' }
@@ -393,7 +396,7 @@ function Restaurar {
 
     Escribir ''
     Escribir "Se restauro $descripcion. El servicio contesta (version $($estado.version))." 'Green'
-    Escribir "La base de antes quedo en $($script:carpetaAntes): no se borra (cuando ya no haga falta, se puede borrar a mano)."
+    Escribir "La base de antes quedo en $($script:carpetaAntes): el servicio la borra pasados los dias de historia de los respaldos (Respaldos:Dias, 30). Lo vendido despues del respaldo se saca de ahi con PapeleriaPos.Servicio.exe rescatar."
     Escribir 'Las cajas bajan su copia completa y lo que tenian por subir sube a esta base. Ya se puede vender.'
     $script:terminado = $true
     exit 0

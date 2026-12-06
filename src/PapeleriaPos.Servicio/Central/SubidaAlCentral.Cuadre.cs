@@ -1,7 +1,6 @@
 using System.Buffers.Binary;
 using System.Net;
 using System.Net.Http.Headers;
-using System.Reflection;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using PapeleriaPos.Datos;
@@ -21,7 +20,10 @@ public enum ComoVaElCuadre
     Coincide = 1,
     /// <summary>Hay tablas que no coinciden y se están corrigiendo solas.</summary>
     Corrigiendo = 2,
-    /// <summary>Hay tablas que no coinciden y no se corrigieron solas: hay que avisarle al dueño.</summary>
+    /// <summary>
+    /// Hay tablas que no coinciden y no se corrigieron solas, o el corte de algún día no da lo mismo en el central con las filas
+    /// iguales: hay que avisarle al dueño.
+    /// </summary>
     Diferencia = 3,
     /// <summary>La tienda y el central tienen versiones distintas: no se compara, y no es una diferencia.</summary>
     VersionesDistintas = 4,
@@ -32,7 +34,14 @@ public enum ComoVaElCuadre
 /// <summary>Lo que se sabe del cuadre, en memoria.</summary>
 /// <param name="UltimoUtc">Cuándo fue el último, con el reloj de esta PC.</param>
 /// <param name="Tablas">Las tablas que se están corrigiendo o, con una diferencia, las que no se corrigieron solas. Solo nombres.</param>
-public sealed record CuadreDeLaTienda(ComoVaElCuadre Como, DateTime? UltimoUtc, IReadOnlyList<string> Tablas);
+public sealed record CuadreDeLaTienda(ComoVaElCuadre Como, DateTime? UltimoUtc, IReadOnlyList<string> Tablas)
+{
+    /// <summary>
+    /// Los días cuyo corte no da lo mismo en el central que en la tienda, con las filas iguales (paso 6d): el día y el nombre de
+    /// sus partidas distintas, nunca un importe. Va en memoria: tras un reinicio lo repone el primer cuadre.
+    /// </summary>
+    public IReadOnlyList<DiaDistinto> Dias { get; init; } = [];
+}
 
 /// <summary>
 /// El cuadre diario, del lado de la tienda (docs/propuestas/central-cuadre.md, «La réplica igual al original» y «Cuando no coincide»): cuando
@@ -45,6 +54,12 @@ public sealed record CuadreDeLaTienda(ComoVaElCuadre Como, DateTime? UltimoUtc, 
 /// que crecen. Lo que lleva en memoria (qué se está corrigiendo, cuántas rondas) empieza de cero al reiniciar el servicio y al cambiar de
 /// época. Lo único que sobrevive a un reinicio es qué tablas quedaron en diferencia (<see cref="DiferenciaDelCuadre"/>): la PC de la
 /// tienda se apaga cada noche, y al prenderla la tienda sigue «solo avisa» en lugar de corregir otra vez lo que no se corrigió.
+/// </para>
+/// <para>
+/// El día como negocio («El día cuadra como negocio», paso 6d): con el resumen van las partidas del corte de hoy y de los 7 días
+/// anteriores (<see cref="DiasDelCuadre"/>), de la misma lectura. El central arma el mismo corte sobre su réplica y contesta qué
+/// partidas no coinciden, por nombre. Si las filas coinciden y el día no, no hay nada que subir otra vez: la tienda solo avisa. Y con
+/// la hora que contesta el central, avisa si el reloj de esta PC está mal.
 /// </para>
 /// </summary>
 public sealed partial class SubidaAlCentral
@@ -86,16 +101,35 @@ public sealed partial class SubidaAlCentral
     /// <summary>El título del aviso de una diferencia que no se corrigió sola.</summary>
     public const string CuadreNoCoincide = "La copia del central no coincide con la tienda";
 
+    /// <summary>La clave del aviso de la diferencia de tablas.</summary>
+    private const string AvisoDeLaDiferencia = AvisosDelCuadre + "diferencia";
+
+    /// <summary>La clave del aviso de un día cuyo corte no da lo mismo en el central con las filas iguales.</summary>
+    public const string AvisoDelDia = AvisosDelCuadre + "dia";
+
+    /// <summary>El título de ese aviso.</summary>
+    public const string DiaNoCoincide = "El corte del día no da lo mismo en el central";
+
+    /// <summary>La clave del aviso del reloj.</summary>
+    public const string AvisoDelReloj = AvisosDelCuadre + "reloj";
+
+    /// <summary>
+    /// El título del aviso del reloj. El aviso se ve en todas las cajas, así que dice de qué PC habla: la del servicio, que es la
+    /// que le pone la hora a las ventas.
+    /// </summary>
+    public const string RelojMal = "El reloj de la PC del servicio está mal";
+
+    /// <summary>Lo más que puede diferir el reloj de esta PC del que contesta el central sin que se avise.</summary>
+    public static readonly TimeSpan RelojMalDesde = TimeSpan.FromMinutes(10);
+
     /// <summary>Lo más que crece la pausa entre dos intentos de un cuadre que no se pudo hacer.</summary>
     private static readonly TimeSpan PausaMaximaDelCuadre = TimeSpan.FromHours(1);
 
     /// <summary>La medida de una ronda de la que no se sabe en cuántos tramos no coincide (el detalle no cupo o no llegó): más que todos.</summary>
     private const int TodosLosTramos = ContratoDelCuadre.Tramos + 1;
 
-    /// <summary>La versión de este programa, como la pide el contrato (<see cref="ContratoDelCuadre.FormaDelPrograma"/>); si no la tiene, «0».</summary>
-    private static readonly string Programa =
-        typeof(SubidaAlCentral).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0] is { } version
-        && ContratoDelCuadre.FormaDelPrograma.IsMatch(version) ? version : "0";
+    /// <summary>La versión de este programa, como la pide el contrato (<see cref="ContratoDelCuadre.ProgramaDe"/>); si no la tiene, «0».</summary>
+    private static readonly string Programa = ContratoDelCuadre.ProgramaDe(typeof(SubidaAlCentral).Assembly);
 
     /// <summary>Una tabla que el central dijo que no coincide, mientras no vuelva a coincidir.</summary>
     private sealed class TablaEnCorreccion
@@ -139,6 +173,12 @@ public sealed partial class SubidaAlCentral
     private bool _topeDeRondasDicho;
     /// <summary>Si hay aviso de la diferencia (nulo: no se sabe, al arrancar).</summary>
     private bool? _avisoDelCuadre;
+    /// <summary>Los días cuyo corte no da lo mismo en el central, con las filas iguales, según el último cuadre que los comparó.</summary>
+    private IReadOnlyList<DiaDistinto> _diasDistintos = [];
+    /// <summary>Si hay aviso de un día que no coincide (nulo: no se sabe, al arrancar).</summary>
+    private bool? _avisoDelDia;
+    /// <summary>Si hay aviso del reloj (nulo: no se sabe, al arrancar).</summary>
+    private bool? _avisoDelReloj;
     /// <summary>Si ya se leyó lo que la base tenía anotado del último cuadre.</summary>
     private bool _cuadreLeido;
     /// <summary>
@@ -215,6 +255,7 @@ public sealed partial class SubidaAlCentral
         OlvidarLoPendienteDelCuadre();
         (_avisoDelCuadre, _cuadreLeido, _sinCuadre) = (false, true, true);
         (_diferenciasLeidas, _diferenciasAnotadas) = (null, []);
+        (_diasDistintos, _avisoDelDia, _avisoDelReloj) = ([], false, false);
         _cuadre = new CuadreDeLaTienda(ComoVaElCuadre.TodaviaNo, null, []);
     }
 
@@ -323,10 +364,15 @@ public sealed partial class SubidaAlCentral
 
         var pedidas = new HashSet<string>(StringComparer.Ordinal);
         var conTramos = PuedeCorregir ? PorDetallar() : [];
+        // El corte se arma con el reloj fijo en la hora que va en el resumen: el central lo repite con esa misma.
+        var delDia = new CorteQueSeCuadra(ahora, eleventa.CorteEnEleventa);
         while (true)
         {
-            // Otra lectura de la base, con su propio instante. Si ya hay algo por subir, no hay cuadre: primero se sube.
-            if (await ResumenDeLaBase.DeLaTiendaAsync(db, conTramos, ct) is not { } lectura)
+            // Otra lectura de la base, con su propio instante. Si ya hay algo por subir, no hay cuadre: primero se sube. Los días
+            // van solo en la petición sin tramos, que es la primera de casi todos los cuadres: la de los tramos es para corregir filas.
+            if (await ResumenDeLaBase.DeLaTiendaAsync(db, conTramos, ct,
+                    losDias: conTramos.Count > 0 ? null : (conexion, enLectura, sucursal) => LosDiasDelCuadre(conexion, enLectura, sucursal, delDia, ct))
+                is not { } lectura)
                 return null;
             if (lectura.Epoca != _epocaDelCuadre)
             {
@@ -345,7 +391,8 @@ public sealed partial class SubidaAlCentral
             pedidas.UnionWith(conTramos);
 
             var resumen = new ResumenDelCuadre(ContratoDelCuadre.Cuadre, lectura.Sucursal, lectura.Epoca, lectura.Estructura, Programa, lectura.Hasta,
-                ahora, eleventa.CorteEnEleventa, lectura.Tablas, null, conTramos.Count > 0 ? lectura.Tramos : null, eleventa.Piloto);
+                ahora, eleventa.CorteEnEleventa, lectura.Tablas, lectura.Dias,
+                conTramos.Count > 0 ? lectura.Tramos : null, eleventa.Piloto);
             var contestado = await PedirElCuadreAsync(enlazada, resumen, ct);
             if (contestado.SinRuta)
             {
@@ -362,6 +409,8 @@ public sealed partial class SubidaAlCentral
                 DespuesDeNoCuadrar(ahora, contestado.Esperar);
                 return null;
             }
+            // El central contestó con su hora, sea cual sea el resultado.
+            await RevisarElRelojAsync(db, respuesta.AhoraUtc, ct);
             switch (respuesta.Resultado)
             {
                 case ResultadoDelCuadre.OtroInstante:
@@ -388,6 +437,54 @@ public sealed partial class SubidaAlCentral
             if (conTramos.Count == 0)
                 return null;
         }
+    }
+
+    /// <summary>
+    /// Las partidas de cada día, de la misma lectura que el resumen; corre en su hilo de prioridad baja. Si el corte no se puede
+    /// armar, los días van vacíos (así el central sabe que el día quedó sin comparar) y las filas se cuadran igual: queda en el
+    /// registro, sin el mensaje de la falla, que puede traer un valor de la base.
+    /// </summary>
+    private IReadOnlyList<DiaDelCuadre> LosDiasDelCuadre(Microsoft.Data.Sqlite.SqliteConnection conexion, Microsoft.Data.Sqlite.SqliteTransaction lectura,
+        Guid sucursal, CorteQueSeCuadra delDia, CancellationToken ct)
+    {
+        try
+        {
+            return DiasDelCuadre.DeUnaLecturaAsync(conexion, lectura, sucursal, delDia, ct).GetAwaiter().GetResult();
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            log.LogWarning("Cuadre con el central: no se pudo armar el corte de los últimos días ({Falla}); este cuadre va sin el día. Las filas se cuadran igual.",
+                ex.GetType().Name);
+            return [];
+        }
+    }
+
+    /// <summary>
+    /// El reloj de esta PC contra el del central, con cada respuesta suya: si difieren más de <see cref="RelojMalDesde"/>, pone un
+    /// aviso en el «!» de las cajas, y lo quita solo cuando vuelven a coincidir. El cuadre no falla por esto (compara con la hora que
+    /// dice la tienda), pero con el reloj mal las ventas quedan en el día equivocado. Una respuesta sin hora no dice nada.
+    /// </summary>
+    private async Task RevisarElRelojAsync(PosDbContext db, DateTime delCentralUtc, CancellationToken ct)
+    {
+        if (delCentralUtc.Year < 2000)
+            return;
+        if (delCentralUtc.Kind == DateTimeKind.Local)
+            delCentralUtc = delCentralUtc.ToUniversalTime();
+        var mal = (reloj.GetUtcNow().UtcDateTime - delCentralUtc).Duration() > RelojMalDesde;
+        if (_avisoDelReloj == mal || await IdentidadDeLaInstalacion.SucursalAsync(db, ct) is not { } sucursal)
+            return;
+        var avisos = new RegistroAvisos(db);
+        if (mal)
+        {
+            await avisos.PonerAsync(new AvisoNuevo(sucursal, ModulosDeAvisos.Central.Clave, AvisoDelReloj, NivelAviso.Atencion, RelojMal,
+                "Revisa la fecha y la hora de Windows en la PC del servicio (la caja principal). Con la hora mal, las ventas quedan en el día equivocado."), ct);
+            await db.SaveChangesAsync(ct);
+            log.LogWarning("Cuadre con el central: el reloj de esta PC y el del central difieren más de {Minutos} minutos; se puso el aviso.",
+                (int)RelojMalDesde.TotalMinutes);
+        }
+        else if (await avisos.QuitarAsync(sucursal, ModulosDeAvisos.Central.Clave, AvisoDelReloj, ct: ct) > 0)
+            await db.SaveChangesAsync(ct);
+        _avisoDelReloj = mal;
     }
 
     /// <summary>
@@ -493,10 +590,42 @@ public sealed partial class SubidaAlCentral
         if (huboRonda)
             _rondasDelCuadre.Add(ahora);
         _corrigiendo = marcadas > 0;
+        // El día como negocio, solo si el central lo comparó. Con tablas distintas, que el día no coincida es lo esperado y se
+        // arregla al corregirlas: no dice nada todavía. Con las filas iguales, es una diferencia que la tienda no puede corregir.
+        // Un cuadre que no comparó el día no dice nada de él: su aviso se queda como estaba, también el de antes de un reinicio.
+        var diaComparado = respuesta.DiasComparados > 0;
+        var elDiaDice = diaComparado && (respuesta.Dias.Count == 0 || distintas.Count == 0);
+        if (elDiaDice)
+            _diasDistintos = respuesta.Dias;
         await AnotarComoVaAsync(db, ahora, ct);
-        log.LogInformation("Cuadre con el central en el cambio {Hasta}: {Resultado}. Tablas distintas: {Distintas}.", lectura.Hasta,
-            respuesta.Resultado == ResultadoDelCuadre.Cuadra ? "cuadra" : "distinto", distintas.Count == 0 ? "ninguna" : string.Join(", ", distintas.Order(StringComparer.Ordinal)));
+        if (elDiaDice)
+            await AnotarElDiaAsync(db, ct);
+        // Días y nombres de partidas, nunca un importe.
+        log.LogInformation("Cuadre con el central en el cambio {Hasta}: {Resultado}. Tablas distintas: {Distintas}. Días: {Dias}.", lectura.Hasta,
+            respuesta.Resultado == ResultadoDelCuadre.Cuadra ? "cuadra" : "distinto", distintas.Count == 0 ? "ninguna" : string.Join(", ", distintas.Order(StringComparer.Ordinal)),
+            !diaComparado ? "sin comparar" : respuesta.Dias.Count == 0 ? "coinciden" : $"no coinciden {PartidasDelCorte.EnPalabras(respuesta.Dias)}");
         return marcadas;
+    }
+
+    /// <summary>
+    /// El aviso de los días cuyo corte no da lo mismo en el central con las filas iguales: se pone, se pone al día si cambian los
+    /// días o las partidas, y se quita cuando un cuadre compara el día y coincide. Solo días y nombres de partidas.
+    /// </summary>
+    private async Task AnotarElDiaAsync(PosDbContext db, CancellationToken ct)
+    {
+        if (_diasDistintos.Count == 0 && _avisoDelDia == false || await IdentidadDeLaInstalacion.SucursalAsync(db, ct) is not { } sucursal)
+            return;
+        var avisos = new RegistroAvisos(db);
+        if (_diasDistintos.Count > 0)
+        {
+            await avisos.PonerAsync(new AvisoNuevo(sucursal, ModulosDeAvisos.Central.Clave, AvisoDelDia, NivelAviso.Atencion, DiaNoCoincide,
+                $"No coincide en: {PartidasDelCorte.EnPalabras(_diasDistintos)}. Lo de la tienda está completo y se sigue vendiendo normal; "
+                + "la copia del central tiene las mismas filas, pero su cuenta del día sale distinta. Avísale al dueño."), ct);
+            await db.SaveChangesAsync(ct);
+        }
+        else if (await avisos.QuitarAsync(sucursal, ModulosDeAvisos.Central.Clave, AvisoDelDia, ct: ct) > 0)
+            await db.SaveChangesAsync(ct);
+        _avisoDelDia = _diasDistintos.Count > 0;
     }
 
     /// <summary>
@@ -565,7 +694,9 @@ public sealed partial class SubidaAlCentral
     {
         var enDiferencia = _enCorreccion.Where(t => t.Value.EnDiferencia).Select(t => t.Key).ToList();
         await AnotarLasDiferenciasAsync(db, enDiferencia, ct);
-        await (enDiferencia.Count > 0 ? AnotarElCuadreAsync(db, cuando, ComoVaElCuadre.Diferencia, enDiferencia, ct)
+        // Un día que no coincide con las filas iguales también es una diferencia, sin tablas que nombrar.
+        await (enDiferencia.Count > 0 || _diasDistintos.Count > 0 && _enCorreccion.Count == 0
+                ? AnotarElCuadreAsync(db, cuando, ComoVaElCuadre.Diferencia, enDiferencia, ct)
             : _enCorreccion.Count > 0 ? AnotarElCuadreAsync(db, cuando, ComoVaElCuadre.Corrigiendo, [.. _enCorreccion.Keys], ct)
             : AnotarElCuadreAsync(db, cuando, ComoVaElCuadre.Coincide, [], ct));
     }
@@ -599,24 +730,26 @@ public sealed partial class SubidaAlCentral
     /// </summary>
     private async Task AnotarElCuadreAsync(PosDbContext db, DateTime cuando, ComoVaElCuadre como, IReadOnlyList<string> tablas, CancellationToken ct)
     {
-        _cuadre = new CuadreDeLaTienda(como, cuando, tablas);
+        _cuadre = new CuadreDeLaTienda(como, cuando, tablas) { Dias = _diasDistintos };
         var segundos = new DateTimeOffset(cuando, TimeSpan.Zero).ToUnixTimeSeconds();
         await db.Database.ExecuteSqlAsync(
             $"INSERT INTO \"Secuencias\" (\"Nombre\", \"Valor\") VALUES ({UltimoCuadre}, {segundos}), ({ComoSalioElCuadre}, {(long)como}) ON CONFLICT (\"Nombre\") DO UPDATE SET \"Valor\" = excluded.\"Valor\"", ct);
         if (como is ComoVaElCuadre.VersionesDistintas or ComoVaElCuadre.CentralViejo
             || await IdentidadDeLaInstalacion.SucursalAsync(db, ct) is not { } sucursal)
             return;
-        if (como == ComoVaElCuadre.Diferencia)
+        // El aviso de las tablas, con las tablas que hay. El del día y el del reloj van aparte: cada uno se quita por lo suyo.
+        if (como == ComoVaElCuadre.Diferencia && tablas.Count > 0)
         {
-            await new RegistroAvisos(db).PonerAsync(new AvisoNuevo(sucursal, ModulosDeAvisos.Central.Clave, AvisosDelCuadre + "diferencia",
+            await new RegistroAvisos(db).PonerAsync(new AvisoNuevo(sucursal, ModulosDeAvisos.Central.Clave, AvisoDeLaDiferencia,
                 NivelAviso.Atencion, CuadreNoCoincide, "Lo de la tienda está completo y se sigue vendiendo normal. No se pudo corregir solo en: "
                     + $"{string.Join(", ", tablas)}. Avísale al dueño."), ct);
             await db.SaveChangesAsync(ct);
             _avisoDelCuadre = true;
         }
-        else if (como == ComoVaElCuadre.Coincide && _avisoDelCuadre != false)
+        // Todas las tablas coinciden (también cuando lo único que no coincide es el día).
+        else if (como is ComoVaElCuadre.Coincide or ComoVaElCuadre.Diferencia && _avisoDelCuadre != false)
         {
-            if (await new RegistroAvisos(db).QuitarAsync(sucursal, ModulosDeAvisos.Central.Clave, AvisosDelCuadre, ct: ct) > 0)
+            if (await new RegistroAvisos(db).QuitarAsync(sucursal, ModulosDeAvisos.Central.Clave, AvisoDeLaDiferencia, ct: ct) > 0)
                 await db.SaveChangesAsync(ct);
             _avisoDelCuadre = false;
         }
@@ -672,7 +805,11 @@ public sealed partial class SubidaAlCentral
 
     /// <summary>La respuesta del cuadre como llega, sin suponer nada: lo que falta queda vacío.</summary>
     private sealed record RespuestaLeidaDelCuadre(ResultadoDelCuadre? Resultado, Guid? Epoca, long? Hasta, DateTime? AhoraUtc,
-        List<string?>? Distintas, List<string?>? SinComparar, List<DetalleDeUnaTabla?>? Detalle);
+        List<string?>? Distintas, List<string?>? SinComparar, List<DetalleDeUnaTabla?>? Detalle, List<DiaLeidoDelCuadre?>? Dias = null,
+        int? DiasComparados = null);
+
+    /// <summary>Un día que no coincide, como llega.</summary>
+    private sealed record DiaLeidoDelCuadre(DateOnly? Fecha, List<string?>? Partidas);
 
     /// <summary>
     /// La respuesta, solo si trae lo que pide el contrato: el resultado, la época y el cambio. Lo que sobra o falta de sus listas se
@@ -706,13 +843,20 @@ public sealed partial class SubidaAlCentral
         if (leida is not { Resultado: { } resultado, Epoca: { } epoca, Hasta: { } hasta } || !Enum.IsDefined(resultado) || hasta < 0)
             return null;
         var distintas = Nombres(leida.Distintas);
-        // Un «cuadra» con tablas distintas no es del contrato.
-        if (resultado == ResultadoDelCuadre.Cuadra && distintas.Count > 0)
+        // De los días, solo la fecha y nombres de partidas de este programa: lo que invente el central se dice «desconocida». A lo
+        // más los días y las partidas que caben en una petición.
+        var dias = (leida.Dias ?? []).Where(d => d?.Fecha is not null).Take(ContratoDelCuadre.DiasMaximos)
+            .Select(d => new DiaDistinto(d!.Fecha!.Value, (d.Partidas ?? []).Take(ContratoDelCuadre.PartidasMaximas)
+                .Select(n => PartidasDelCorte.EsDeEstePrograma(n) ? n! : PartidasDelCorte.Desconocida).Distinct(StringComparer.Ordinal).ToList()))
+            .ToList();
+        // Un «cuadra» con tablas o días distintos no es del contrato.
+        if (resultado == ResultadoDelCuadre.Cuadra && (distintas.Count > 0 || dias.Count > 0))
             return null;
         var detalle = (leida.Detalle ?? []).Where(d => d?.Tabla is not null).Select(d => new DetalleDeUnaTabla(d!.Tabla, d.Completo,
             (d.Tramos ?? []).Where(t => t is not null).Select(t => new DetalleDeUnTramo(t.Tramo, (t.Llaves ?? []).Where(f => f?.Llave is not null).ToList()))
                 .ToList())).ToList();
-        return new RespuestaDelCuadre(resultado, epoca, hasta, leida.AhoraUtc ?? default, distintas, Nombres(leida.SinComparar), [], detalle);
+        return new RespuestaDelCuadre(resultado, epoca, hasta, leida.AhoraUtc ?? default, distintas, Nombres(leida.SinComparar), dias, detalle,
+            leida.DiasComparados is > 0 and <= ContratoDelCuadre.DiasMaximos ? leida.DiasComparados : null);
 
         static List<string> Nombres(List<string?>? lista) => (lista ?? []).Where(n => !string.IsNullOrEmpty(n)).Select(n => n!).ToList();
     }

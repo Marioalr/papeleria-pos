@@ -252,13 +252,13 @@ public sealed class CreditoSinConexionTests(ServicioDePrueba servicio) : IClassF
         await p.Contingencia.LatidoAsync();
         await SinConexionAsync(p);
         var abono = await p.Cliente.AbonarAsync(p.Abono(cliente.Id, FormaPago.Efectivo, 10000, 10000));
-        var encargado = await p.Cliente.EntrarAsync("encargado", "2222");
-        await p.Cliente.CorteZAsync(p.Turno.Id, new SolicitudCorteZ(encargado.UsuarioId, 60000, Pin: "2222"));
-        // Al volver, el abono no sube (falla una vez) pero el corte Z sí.
+        // Al volver, el abono no sube (falla una vez); ya en línea, el corte Z cierra el turno sin él.
         p.Red.Rechaza = r => r.RequestUri!.AbsolutePath == "/api/bandeja/abonos";
         p.Red.Caido = false;
         await p.Contingencia.LatidoAsync();
         Assert.Equal(1, p.Contingencia.ConError);
+        var encargado = await p.Cliente.EntrarAsync("encargado", "2222");
+        await p.Cliente.CorteZAsync(p.Turno.Id, new SolicitudCorteZ(encargado.UsuarioId, 60000, Pin: "2222"));
         var corte = await EnLaBaseAsync(db => db.Cortes.AsNoTracking().SingleAsync(c => c.TurnoId == p.Turno.Id && c.Tipo == TipoCorte.Z));
         p.Red.Rechaza = null;
         await p.Contingencia.SubirAsync();

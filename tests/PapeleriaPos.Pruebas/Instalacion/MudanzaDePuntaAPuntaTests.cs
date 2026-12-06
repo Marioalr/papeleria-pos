@@ -281,7 +281,7 @@ public sealed class MudanzaDePuntaAPuntaTests : IDisposable
     /// <summary>
     /// <c>restaurar.ps1 -Carpeta &lt;datos&gt;\respaldos -Respaldo &lt;archivo&gt; -Si -PorMudanza &lt;equipo&gt;</c> (instalacion/restaurar.ps1,
     /// «Restaurar», pasos 4 y 5), con el servicio ya detenido: aparta la base de ahora con lo que la acompaña en
-    /// <c>antes-de-restaurar-…</c> (nunca la borra), copia el respaldo junto a la base, deja la marca para revisarlo al arrancar y el pedido
+    /// <c>antes-de-restaurar-…</c> (que el servicio borra pasados los días de historia, Respaldos:Dias), copia el respaldo junto a la base, deja la marca para revisarlo al arrancar y el pedido
     /// (como lo escribe Windows PowerShell 5.1: ConvertTo-Json de su <c>[ordered]@{…}</c>, con <c>porMudanza</c> al final) y la copia pasa a
     /// ser pos.db. Devuelve la carpeta de la base de antes.
     /// </summary>
@@ -501,7 +501,8 @@ public sealed class MudanzaDePuntaAPuntaTests : IDisposable
             Assert.Equal(cajero, (await cliente.EntrarAsync("cajero", "1111")).UsuarioId);
             conLaCopia = await cliente.CobrarAsync(cobro(2));
             Assert.True(conLaCopia.EnContingencia);
-            Assert.Equal((1, Folio(enLinea) + 1), (sinSuServicio.Pendientes, Folio(conLaCopia)));
+            // Sin conexión la caja principal cobra con la P (D7): su consecutivo sin letra no se toca.
+            Assert.Equal((1, Folios.Texto(Folios.PrincipalSinConexion, 1)), (sinSuServicio.Pendientes, conLaCopia.Folio));
         }
         finally
         {
@@ -792,7 +793,7 @@ public sealed class MudanzaDePuntaAPuntaTests : IDisposable
             Assert.Equal(turno.Id, (await cliente.TurnoAsync(caja.Id))!.Id);
             var siguiente = await cliente.CobrarAsync(cobro(1));
             Assert.False(siguiente.EnContingencia);
-            Assert.Equal(Folio(conLaCopia) + 1, Folio(siguiente));
+            Assert.Equal(Folio(enLinea) + 1, Folio(siguiente));
             await using (var db = new PosDbContext(BaseDeDatos.Opciones($"Data Source={laBaseNueva};Pooling=False")))
             {
                 var folios = await db.Ventas.AsNoTracking().Where(v => v.TurnoId == turno.Id && v.PagadaUtc != null).Select(v => v.FolioTexto).ToListAsync();
