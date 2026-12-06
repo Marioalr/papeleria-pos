@@ -244,8 +244,8 @@ public class AvisoDelCentral
 /// <summary>
 /// Un cuadre de una sucursal (docs/propuestas/central-cuadre.md, «Cuando no coincide»): cada resumen que mandó la tienda y cómo
 /// salió al compararlo con su réplica. Con ellos el central cuenta las rondas de una diferencia y sabe cuándo fue el último. Solo
-/// nombres de tablas del modelo del central: nunca cuántas filas, sumas ni importes, ni un nombre que haya escrito la tienda. Lo
-/// del día como negocio (paso 6d) todavía no tiene dónde guardarse: llega con su propia migración.
+/// nombres de tablas del modelo del central: nunca cuántas filas, sumas ni importes, ni un nombre que haya escrito la tienda. Del
+/// día como negocio (paso 6d) guarda qué días y qué partidas no coincidieron, por nombre: nunca el número de una partida.
 /// </summary>
 public class CuadreDeSucursal
 {
@@ -292,6 +292,21 @@ public class CuadreDeSucursal
 
     /// <summary>La versión del programa de la tienda; nula igual que <see cref="Estructura"/>.</summary>
     public string? Programa { get; set; }
+
+    /// <summary>
+    /// Cuántos días como negocio se compararon en este cuadre (paso 6d). Cero: la tienda mandó sus días y no se compararon (las
+    /// versiones del programa no son la misma, o el corte no se pudo armar en la tienda o sobre la réplica). Nulo: no dice nada
+    /// del día (un cuadre que no se comparó, uno sin días —con tramos, o de una tienda que todavía no los manda— o uno de antes
+    /// del paso 6d).
+    /// </summary>
+    public int? DiasComparados { get; set; }
+
+    /// <summary>
+    /// Los días que no coincidieron y, de cada uno, los nombres de sus partidas distintas: un arreglo JSON de
+    /// <c>{"fecha":…,"partidas":[…]}</c> (<see cref="PapeleriaPos.Nucleo.Central.DiaDistinto"/>). Solo nombres de partidas de este
+    /// programa; nunca un importe ni una cantidad. Nulo si el día no se comparó.
+    /// </summary>
+    public string? Dias { get; set; }
 }
 
 /// <summary>Los motivos de los avisos que duran (<see cref="AvisoDelCentral.Motivo"/>).</summary>
@@ -312,6 +327,12 @@ public static class MotivosDeAviso
     /// cuadre la lee entera.
     /// </summary>
     public const string ReplicaSinCuadrar = "replica-sin-cuadrar";
+
+    /// <summary>
+    /// El corte del día de una sucursal no da lo mismo sobre su réplica que en la tienda, con las filas iguales; se quita cuando
+    /// los días se comparan y coinciden.
+    /// </summary>
+    public const string CuadreDia = "cuadre-dia";
 }
 
 /// <summary>Para <c>dotnet ef migrations add … --context CentralDbContext</c>: no se conecta a ninguna base real.</summary>
