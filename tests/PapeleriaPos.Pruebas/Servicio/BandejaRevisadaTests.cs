@@ -375,6 +375,28 @@ public sealed class BandejaRevisadaTests(ServicioDePrueba servicio) : IClassFixt
         Assert.Equal(HttpStatusCode.BadRequest, conLaP.StatusCode);
     }
 
+    /// <summary>
+    /// Confirmado, pero con un PIN malo (revisión del #358, R1): se rechaza por el PIN, con su código, y la PC de la caja se queda. El orden
+    /// de la ruta: la sesión, que tenga equipo, lo que tiene por subir, el PIN vacío y el PIN.
+    /// </summary>
+    [Fact]
+    public async Task Quitar_la_pc_confirmado_con_un_pin_malo_se_rechaza_por_el_pin_y_la_pc_se_queda()
+    {
+        var p = await PuestoAsync();
+        var alta = await Leer<AltaCajaDto>(await p.Http.PostAsJsonAsync("api/alta?tipo=caja",
+            new SolicitudAltaCaja("dueno", "3333", p.Caja.SucursalId, null, "Caja T", "T", "PC-T")));
+        var suya = servicio.Fabrica.CreateClient();
+        suya.DefaultRequestHeaders.Add(ClienteCaja.EncabezadoLlave, alta.Llave);
+        await Bien(await suya.GetAsync($"api/estado?caja={alta.Caja.Id}&porSubir=2&conError=0"));
+
+        var malo = await RechazoAsync(await p.Http.PostAsJsonAsync($"api/cajas/{alta.Caja.Id}/quitar-equipo",
+            new SolicitudQuitarEquipo(p.Dueno.UsuarioId, "9999", Confirmado: true)), HttpStatusCode.BadRequest);
+
+        Assert.Equal(RechazosDeQuitarEquipo.Pin, malo.Codigo);
+        await using var db = servicio.Base();
+        Assert.True((await db.Cajas.AsNoTracking().SingleAsync(c => c.Id == alta.Caja.Id)).TieneEquipo);
+    }
+
     /// <summary>Las llamadas de una caja de otra PC de la red, con su llave, por la red cifrada (auditoría 2, 2G).</summary>
     private HttpClient DesdeOtraPc(string? llave = null)
     {
