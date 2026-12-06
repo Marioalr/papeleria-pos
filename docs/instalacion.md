@@ -418,14 +418,15 @@ terminar, al cancelar y cuando no se pudo sacar (esa PC sigue como antes).
 
 ## Volver a correrlo: actualizar o cambiar respuestas
 
-- **Desde la caja, sin buscar el instalador** (2026-11-28): Configuración › Acerca de › Actualización. Con un token de GitHub
-  guardado una vez en esa PC (cifrado para su usuario de Windows; se hace desde el celular o la PC del dueño, sin iniciar sesión
-  en GitHub en la tienda), lista los instaladores de `main` que ya armó GitHub, dice qué trae cada uno respecto al instalado, lo
-  baja, revisa su huella y abre el instalador de siempre con las respuestas de esa PC ya puestas. Windows pide el permiso de
+- **Desde la caja, sin buscar el instalador** (2026-11-28): Configuración › Acerca de › Actualización; en la caja de la tienda, solo
+  quien tiene «Configuración de la tienda» (auditoría 2, A12-08). Con un token de GitHub de solo lectura («Actions» y «Contents» de
+  lectura) guardado una vez en esa PC (cifrado para su usuario de Windows; se hace desde el celular o la PC del dueño, sin iniciar
+  sesión en GitHub en la tienda), lista los instaladores de `main` que ya armó GitHub, dice qué trae cada uno respecto al instalado,
+  lo baja, revisa su huella y abre el instalador de siempre con las respuestas de esa PC ya puestas. Windows pide el permiso de
   administrador y la caja se cierra para que se instale. Las versiones más viejas que la instalada salen como «Más vieja» y no se
-  ofrecen. Si `main` tiene cambios sin instalador, «Armar una con lo último de main» lo pide (tarda unos 15 minutos; el token
-  necesita «Actions: lectura y escritura»). Desde el #323 solo toma lo que armó una corrida de este repositorio lanzada a mano
-  o por una etiqueta `prueba-*`; en la tienda, solo de `main`, como hasta entonces. La caja de prueba ya no lista los de los PR.
+  ofrecen. En la caja de prueba, si `main` tiene cambios sin instalador, «Armar una con lo último de main» lo pide (tarda unos 15
+  minutos; ahí el token necesita «Actions: lectura y escritura»); en la tienda no se arma nada. Desde el #323 solo toma lo que armó
+  una corrida de este repositorio lanzada a mano o por una etiqueta `prueba-*`; en la tienda, solo de `main`, como hasta entonces. La caja de prueba ya no lista los de los PR.
   «Armar» solo arma `main`: para probar una rama, se lanza a mano en GitHub (Actions › «Instalador de prueba» con esa rama) o con
   una etiqueta `prueba-*`.
 - **Una versión nueva** se pone corriendo su instalador: usa `actualizar.ps1`, así que antes respalda la base, el servicio y la
