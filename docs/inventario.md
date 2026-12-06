@@ -18,7 +18,8 @@
 - Los códigos de fábrica (EAN/UPC) se usan tal cual. Un producto puede tener varios.
 - **Códigos internos** para lo que no trae: Code 128 corto, impreso en hojas adhesivas carta en la WF-6590.
 - **Hoja de códigos** enmicada en el mostrador para lo diminuto (gomas, clips sueltos).
-- QR donde aporta: tickets, pedidos y etiquetas de charola.
+- QR donde aporta: pedidos y etiquetas de charola. **El ticket va sin QR por ahora,** como el de eleventa (dueño,
+  2026-10-16): para devolver se escribe el folio impreso ([plan](plan.md#decisiones-vigentes), fila «Ticket»).
 
 ## Kardex
 
@@ -60,8 +61,10 @@
   mínimo o menos sale en «Bajos en inventario» (Productos; antes «Poca existencia») y en «Bajos en inventario» (Inventario), con cuánto pedir para
   llegar a su máximo, contando lo que ya viene en órdenes; sin mínimo propio cuenta 3 o menos, y sin máximo, lo que pide
   el sugerido, pero al menos lo que falta para llegar a su mínimo. Los de eleventa (la tienda los usa, iguales al
-  máximo) llegan con la importación y, en el piloto, con la lectura, que los pone cada vez: ahí no se cambian en el POS
-  (2026-10-24, [migración](migracion-eleventa.md#qué-columna-de-eleventa-va-a-dónde)).
+  máximo) llegan con la importación. ~~En el piloto, con la lectura, que los pone cada vez: ahí no se cambian en el POS
+  (2026-10-24).~~ **Desde el 2026-11-07 (dueño) la base del POS manda** en el mínimo y el máximo, también en el piloto: se
+  cambian en F3 y con «Productos en Excel», y la lectura ya no los pisa; solo un producto nuevo de eleventa llega con los
+  suyos, una vez (`TrastiendaEnElPiloto.cs`; [plan](plan.md#2026-11-07-en-el-piloto-la-base-de-aquí-manda-en-los-mínimos-los-departamentos-y-la-unidad)).
 - **Administrar mínimos** (dueño, 2026-11-16: «el POS sugiere qué comprar según cómo se ha ido comprando y vendiendo»;
   decidido, por revisar): un interruptor en Configuración › Inventario, apagado por omisión, para quien tiene «Pedir
   compra»; cambiarlo queda en la bitácora. Apagado, todo como arriba. Prendido:
@@ -94,7 +97,9 @@ llegó»; quien no, lo deja marcado para revisión. En el piloto con eleventa es
 
 - **Cíclicos ciegos diarios:** el sistema elige de 10 a 20 productos al día, priorizando los de más valor y rotación.
   El empleado cuenta sin ver la existencia y las diferencias generan alerta.
-- **Conteo completo** (al arrancar y anual): por departamento, con varias personas contando desde el celular.
+- **Conteo completo** (anual, o de un departamento cuando haga falta): por departamento, con varias personas contando desde
+  el celular. Ya no «al arrancar»: sin día D (dueño, 2026-11-28), las existencias no se reemplazan de un jalón al dejar
+  eleventa; se cuentan por partes ([catálogo único](propuestas/central-catalogo-unico.md#5-las-existencias-no-necesitan-día-d)).
 
 ## Precios
 
@@ -103,7 +108,8 @@ llegó»; quien no, lo deja marcado para revisión. En el piloto con eleventa es
   [central](servidor-remoto.md#cómo-se-cumple-cada-respuesta)).
 - **Mayoreo:** por escalas de cantidad y por cliente registrado.
 - **Promociones:** 3×2, porcentaje por producto o departamento, con vigencia por fechas y sucursal.
-- **Kits:** precio propio; descuentan del inventario cada producto que los forma.
+- **Kits:** precio propio; descuentan del inventario cada producto que los forma. **Pospuestos** (2026-10-22, decidido,
+  por revisar): la tienda no los usa en eleventa; el tipo existe, sin uso ([plan](plan.md#pendientes), fase 3).
 - Redondeo configurable.
 
 ## Listas escolares

@@ -230,7 +230,7 @@ No cambia quién ve qué. Solo se ordena dónde sale:
 | Costo del detalle | `CostearCompra` o `VerUtilidad` | Igual |
 | Etiqueta de código | `Ve(EditarCatalogo)` | Igual |
 
-Lo que convendría cambiar de permisos va en [Recomendaciones](#recomendaciones): no entra con este acomodo.
+Lo que convendría cambiar de permisos va en [Recomendaciones](#recomendaciones-pospuestas): no entra con este acomodo.
 
 ## Teclado
 

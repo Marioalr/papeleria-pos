@@ -333,7 +333,7 @@ sirve para el [ensayo](#el-ensayo-contra-una-copia): por eso se hacen el mismo d
        `C:\Program Files (x86)\AbarrotesMultiCaja\pdventa.ini` (`IPServidor=`, en `[EnRed]`).
      - `Base`: la ruta de `PDVDATA.FDB` en la caja principal (la de arriba es la de una instalación normal de eleventa:
        confirmarla en esa PC). En el ensayo va aquí la de la copia.
-     - `Caja`: el `CAJAS.ID` de «Caja 2» en eleventa: 3 en la base del 2026-10-24.
+     - `Caja`: el `CAJAS.ID` en eleventa de la caja de esta PC: la 3 en la base del 2026-10-24.
      - `Cajero`: el usuario de eleventa (`USUARIOS.ID`) a cuyo nombre va lo que haga en la caja nueva alguien que no venga
        de eleventa (alguien que se dé de alta aquí); con los usuarios importados, cada operación va a nombre de quien la hizo.
        Se pone el número en eleventa del dueño, el que dijo la importación en el paso 5.
@@ -558,6 +558,10 @@ de configuración «USB Virtual COM» de un manual de la familia GM65 (por ejemp
 este lector acepte esos códigos.
 
 ### Control Print en la caja 2: sus tarjetas y la cola de la caja 2
+
+> **Ya no aplica: Control Print se desinstaló el 2026-11-30** (el dueño), y el servicio de la tienda nunca se configuró con él. Esta
+> sección queda como historia: no se pone la sección de Control Print en `servicio.json` ni se corre `importar-control-print`
+> ([transición](impresion.md#transición)).
 
 Desde el 2026-10-25 la caja 2 enseña en F2 la cola «por cobrar» de Control Print de la caja principal y mide lo que se
 imprime en ella misma ([cómo funciona](impresion.md#control-print-en-la-caja-2-sus-tarjetas-y-la-cola-de-la-caja-2)). El POS
@@ -1402,7 +1406,7 @@ y borra del corte lo que el POS sume en su mismo turno. El POS pasa a escribir e
 y su corte se hace en el POS. Un sábado o domingo, con el dueño, en la principal (ahí está el servicio). Antes de lo primero, que
 el respaldo de eleventa del día ya esté hecho.
 
-1. **Elegir la caja.** Una de eleventa que ninguna PC use: en la matriz, la 4 («Cajero3»). No la de un eleventa que se abre: con
+1. **Elegir la caja.** Una de eleventa que ninguna PC use: en la matriz, la 4, la que ya no usa ninguna PC. No la de un eleventa que se abre: con
    esa, el POS no escribe (lo dice el chip).
 2. **Que no quede nada pendiente del modo anterior:** en `http://localhost:5080/api/eleventa/envios`, `"pendientes": 0`. Lo mejor es
    hacerlo sin turno abierto en el POS (después del corte de eleventa de ese día, o antes de abrir en la mañana).
@@ -1421,12 +1425,12 @@ el respaldo de eleventa del día ya esté hecho.
 5. **Qué mirar al arrancar:** `…/api/eleventa/envios` dice `"activo": true`, `destino` con `caja 4` y `"problema": null`;
    `…/api/estado` dice `"pilotoEleventa": true` y `"turnoPropioEleventa": true`.
 6. **Primer cobro,** en efectivo, en cualquier caja del POS: sale con el folio de eleventa. En eleventa (desde otra caja, en
-   «Ventas del día» eligiendo la caja «Cajero3», o en el corte de esa caja) aparece el ticket, y la caja 4 tiene un turno nuevo,
+   «Ventas del día» eligiendo la caja 4, o en el corte de esa caja) aparece el ticket, y la caja 4 tiene un turno nuevo,
    abierto a esa hora. El turno de la caja 1 (el del eleventa de la principal) no cambia: lo que ahí se venda en eleventa ya no
    borra nada del POS.
 7. **El corte Z, en el POS** (Ctrl+S › el efectivo contado y el PIN): ya no dice «el corte se hace en eleventa». Con dos cajas del
    POS abiertas, el corte de la primera deja el turno de eleventa abierto (solo anota lo que faltó o sobró); el de la última lo
-   cierra. En eleventa, en el historial de cortes de la caja «Cajero3», ese turno queda cerrado, con lo vendido por el POS y su
+   cierra. En eleventa, en el historial de cortes de la caja 4, ese turno queda cerrado, con lo vendido por el POS y su
    efectivo al cierre. `…/api/eleventa/envios` vuelve a `"pendientes": 0`.
 8. **Al día siguiente,** el primer cobro abre otro turno en la caja 4, solo.
 
@@ -1440,8 +1444,13 @@ turno del POS abierto, y ese eleventa borraría del turno lo que cobra el POS. E
 cobrado espera) y tampoco cierra ese turno. No se quita solo: se cierra eleventa en esa caja, se avisa, y se pasa el POS a otra
 caja libre o se regresa (abajo). Con la caja 4, que no es de ninguna PC, no debería pasar.
 
-**Para regresar:** `"TurnoPropio": false` (y la `Caja` de antes) y `Restart-Service PapeleriaPos`, sin turno abierto en el POS y con
-`"pendientes": 0`. El turno que el puente haya dejado abierto en la caja 4 se cierra con el paso 3.
+**Para regresar** (dejar de escribir en eleventa): [apagar el puente](#regresar-o-terminar-el-piloto), sin turno abierto en el POS y
+con `"pendientes": 0`. `"Caja": 4` y `"TurnoPropio": true` se quedan como están: con `Escribir` en `false` no cambian nada (el turno
+propio solo cuenta con `Escribir` prendido), y si alguien lo vuelve a prender, lo del POS va a la caja 4 y nunca al turno de un
+eleventa abierto. Volver al turno compartido (`"TurnoPropio": false` con la caja de una PC) es justo lo que hacía que eleventa
+borrara de su corte lo del POS. El turno que el puente haya dejado abierto en la caja 4 se cierra con el paso 3, **pero no el mismo
+día en que el puente lo abrió:** al abrirlo, el puente deja esa hora en la caja, como eleventa al entrar, y el comando se niega con
+«entraron hoy en eleventa». Aquí ese aviso no quiere decir que la use un eleventa: es el puente. Se cierra al día siguiente.
 
 **Las cajas (la ventana) también se actualizan:** una caja con una versión de antes sigue diciendo «el corte se hace en eleventa» y
 no ofrece el corte, aunque el servicio ya lo acepte.
@@ -1647,7 +1656,13 @@ un rato tranquilo y, mientras, se cobra en el eleventa que sigue abierto en esa 
   detener el servicio revisa la carpeta de la caja y, si está ocupada, espera hasta 30 s; el mensaje dice qué carpeta era y, si lo sabe,
   qué programa la tiene. Cerrar
   la caja, y las ventanas del Explorador, de Word o de PowerShell paradas en `C:\Program Files\PapeleriaPos`, y correr `actualizar.ps1` otra vez.
-- **Si dice que no pudo regresar solo:** no vender en la caja 2 (sí en eleventa) y avisar. Lo de antes está completo en la
+- **Si se cortó a la mitad** (se fue la luz, se cerró la ventana): correr `actualizar.ps1` otra vez con el mismo paquete, **sin
+  `-Forzar`**: termina o regresa sola ([cómo](instalacion.md#si-algo-sale-mal)). Con un paquete anterior al #323, el servicio
+  podía quedar deshabilitado: se regresa a mano como en el punto que sigue.
+- **Si dice que no pudo regresar solo:** no vender en la caja 2 (sí en eleventa). Correr `actualizar.ps1` otra vez con el mismo
+  paquete vuelve a intentar la vuelta atrás con el mismo respaldo y después actualiza; solo si ese respaldo ya no está termina
+  con 2 («NO VENDAS EN ESTA CAJA») sin cambiar nada. Si no se pudo, avisar. (Si lo que dice es que regresar perdería ventas,
+  no se pone nada a mano: se avisa a soporte.) Lo de antes está completo en la
   carpeta del respaldo que dice (`C:\ProgramData\PapeleriaPos\actualizaciones\<fecha>-<versión>`). Para regresarlo a mano,
   en PowerShell como administrador: `Stop-Service PapeleriaPos`; copiar lo de `base\` a `C:\ProgramData\PapeleriaPos`
   (antes, borrar ahí `pos.db-wal` y `pos.db-shm` si `base\` no los trae), `servicio\` a `C:\Program Files\PapeleriaPos\Servicio`
@@ -1656,10 +1671,14 @@ un rato tranquilo y, mientras, se cobra en el eleventa que sigue abierto en esa 
 - **Lo que no cambia:** la base (`C:\ProgramData\PapeleriaPos\pos.db`), la configuración de esa PC con el puente
   (`servicio.json`, en la misma carpeta), la clave de eleventa y el código de Control Print (van solo en variables de entorno
   del servicio) y lo de la caja (su alta, su copia y los tickets en espera, en `C:\ProgramData\PapeleriaPos\Caja`).
-- **Otras veces:** con la misma versión no hace nada, y una anterior solo la pone con `-Forzar`. La primera vez, sin el
+- **Otras veces:** con la misma versión no cambia nada; si el servicio está habilitado y detenido, lo arranca, y si no contesta
+  dice «NO VENDAS EN ESTA CAJA» (#347). Una anterior solo la pone con `-Forzar`. La primera vez, sin el
   servicio en esa PC, se instala con `servicio\instalar-servicio.ps1` y `caja\instalar-caja.ps1` del mismo paquete.
 
 ## Actualizar desde el POS (Configuración › Actualización)
+
+Desde el #323, la caja solo ofrece instaladores de este repositorio armados a mano o por una etiqueta `prueba-*`, y en la tienda
+solo de `main`: ya no aparecen los de los PR.
 
 **Solo un fin de semana y con el dueño.** La primera vez que se usó en la tienda (2026-11-30, caja principal, de la 1.0.97 a la 1.0.101)
 el instalador regresó solo a la 1.0.97: «no se pudieron poner los programas nuevos (El proceso no puede obtener acceso al archivo…)». La
@@ -1851,6 +1870,10 @@ si la caja principal se instaló otra vez a propósito: si fue así, se termina 
 si no, es lo mismo de arriba.
 
 ## Varias impresoras y Control Print en la caja principal
+
+> **Control Print se desinstaló el 2026-11-30** (el dueño): lo de esta sección que lo lee o lo compara (sus costos, su cola, la cola
+> «ControlPrint Lab POS») queda como historia. Lo de las impresoras sin Control Print (sus IP, sus contadores, la L5590) sigue valiendo
+> ([transición](impresion.md#transición)).
 
 Preparado el 2026-11-03 ([varias impresoras](impresion.md#varias-impresoras) y [reemplazar a Control
 Print](impresion.md#reemplazar-a-control-print-en-la-caja-principal)). **En la caja principal no se instala ni se cambia nada** sin el
@@ -2145,12 +2168,16 @@ este commit o posterior:
 
 ## Marcar impresiones como servicio (2026-11-28)
 
-Solo para medir: se siguen cobrando en «Impresiones» ([propuesta](propuestas/servicios-en-las-impresiones.md)).
+**Desde el 2026-12-02 (#310, el dueño):** los servicios registrados (CURP, recibo y acta, los que tienen producto) marcados en F2 se
+cobran **con su producto, en su propia línea**, como antes en eleventa; los demás servicios siguen en «Impresiones» y se marcan solo para
+medir ([los servicios registrados](propuestas/servicios-en-las-impresiones.md#los-servicios-registrados-con-su-producto-2026-12-02)).
 
 1. Imprime una CURP de prueba (un PDF que se llame `curp_….pdf`) desde la caja 2: en F2 sale con «¿CURP?».
 2. Con el cursor en su tarjeta, **S**: el cuadro viene con «CURP» y el precio de su producto (si está en el catálogo). Enter guarda;
    la tarjeta dice «CURP» y su precio cambia. Revisa que la S no se vaya a la barra para buscar en la vista grande (F2 › Agrandar).
-3. Cóbrala: el ticket dice «Impresiones» con lo que se cobró, y en eleventa entra como IMP.
+3. Cóbrala: el ticket trae un renglón con el producto de la CURP y lo que se cobró, aparte de «Impresiones», y en eleventa entra como
+   ese producto, no como IMP. Si el producto no está en el catálogo (o, en el piloto, no está ligado a eleventa), F2 lo dice y va en
+   «Impresiones»/IMP. Una impresión marcada con un servicio sin producto (la constancia, «Otro servicio») sigue en «Impresiones»/IMP.
 4. **El historial de Control Print**, con el servicio del POS detenido:
    `PapeleriaPos.Herramientas.exe importar-historial-control-print --base <base del POS> --carpeta <recopilación>`. Dice cuántos trajo.
    Luego, Reportes › Impresiones por período › Excel: la hoja «Servicios reconocidos» trae lo de Control Print.

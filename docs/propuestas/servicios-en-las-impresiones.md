@@ -25,7 +25,8 @@
 - **La impresión con su servicio:** el servicio no es un producto aparte. Se marca sobre la tarjeta de F2, con lo que se cobró en
   total, y se guarda cuánto costaba imprimirla.
 - **Todo sigue como ahora** (el dueño): el ticket, el corte y eleventa dicen «Impresiones», con lo que se cobró. El servicio solo queda
-  anotado, para el Excel de Reportes › Impresiones por período.
+  anotado, para el Excel de Reportes › Impresiones por período. **Salvo los servicios registrados** (CURP, recibo y acta), que desde
+  el 2026-12-02 van con su producto, en su propia línea ([abajo](#los-servicios-registrados-con-su-producto-2026-12-02)).
 - **Sin tiempo por ahora** (el dueño, 2026-11-28: «descarta el temporizador por ahora»): ni contador ni minutos medidos.
 - **La lista de servicios:** los que se reconocen por el nombre (con el precio de su producto si lo tiene: CURP, RECIBO, ACTA) y
   «Otro servicio», con una nota.

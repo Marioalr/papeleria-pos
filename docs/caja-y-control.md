@@ -13,7 +13,8 @@ El centro del proyecto: que la sucursal funcione bien y con control aunque el du
   - tarjeta (terminal externa; se registra la referencia)
   - transferencia (queda **por verificar**, ver abajo)
   - crédito (solo clientes registrados)
-  - anticipos de pedidos
+  - anticipos de pedidos, cuando existan los pedidos (fase 4); hoy no hay
+    ([las formas de pago](../src/PapeleriaPos.Nucleo/Ventas/Cobro.cs): efectivo, tarjeta, transferencia y crédito)
 - **Mayoreo por escalas** (fase 3): el precio baja solo al llegar a la cantidad (o al escanear el paquete); el
   renglón y el ticket dicen desde cuánto y cuánto se ahorró. F11 ya no cambia el precio: muestra las escalas del
   producto, o con las piezas escritas antes (como en eleventa) pone esa cantidad.
@@ -81,29 +82,40 @@ El centro del proyecto: que la sucursal funcione bien y con control aunque el du
     esta caja)». Lo que no cuadró al volver (pasó el límite más de lo autorizado, ya no tenía crédito, o un abono lo
     dejó a favor) queda en «Clientes → Por revisar», para el encargado y el dueño, y le llega al dueño. Sin conexión no
     se cancelan abonos ni se cambian condiciones o saldos.
-- Ticket con QR del folio: sirve para devoluciones y para encontrar pedidos.
-- Devoluciones escaneando el ticket.
+- **Ticket sin QR por ahora,** como el de eleventa (dueño, 2026-10-16: «primero igualar a eleventa»): para devolver se
+  escribe el folio impreso (`DisenoTicket.cs`; [plan](plan.md#decisiones-vigentes), fila «Ticket»). El QR del folio, para
+  devolver escaneando y encontrar pedidos, queda para después.
 
 ## Turnos y cortes
 
 - Apertura con fondo de caja.
 - Retiros de efectivo y gastos de caja, siempre con motivo.
-- **Corte ciego:** quien tiene el permiso cuenta el efectivo y escribe el total sin ver cuánto debería haber (desde el
-  2026-10-14, sin contar por denominación ni volver a escribir su PIN). El sistema calcula la diferencia y avisa al
-  dueño.
+- **Corte ciego, cada quien el suyo** (dueño, 2026-11-20): cada cajero cierra su propio turno; cuenta el efectivo, escribe
+  el total sin ver cuánto debería haber (sin contar por denominación, desde el 2026-10-14; quien tiene «Ver y cerrar el corte
+  del día» sí ve ahí «Debería haber…», porque ya ve lo esperado de cada turno: el dueño, 2026-11-16) y lo concreta con **su PIN**
+  (provisional: se revisa en el piloto). El turno de otro lo cierra quien tiene «Hacer el corte del turno de otro». La
+  diferencia queda a nombre del cajero del turno (`RegistroCaja.cs`, `CorteCaja.razor`;
+  [corte y «Salir»](propuestas/corte-y-salir.md)). Si pasa del umbral, el aviso sale solo por Telegram
+  (`AlertasTelegram.cs`), que está en pausa y no le llega a nadie ([abajo](#alertas-al-dueño-telegram)). La diferencia de cada
+  turno sí está a la vista, en el historial de cortes y en los turnos del corte del día.
 - Corte X informativo (sin el efectivo) y corte del turno (Z); el dueño, además, el corte del día.
 - Los abonos de los clientes van aparte, por forma de pago; los de efectivo suman a lo esperado. Lo fiado también sale
   aparte, solo para saberlo: no entró dinero. El saldo a favor que se les devolvió a los clientes resta de lo esperado.
 
 ## Autorizaciones configurables
 
-Tabla de **acción × rol × sucursal**. Cada combinación tiene una de tres opciones:
+**Sin roles** (dueño, 2026-10-10): cada usuario tiene sus **permisos**, y cada permiso una de tres opciones:
 
-- **Permitido**
-- **Requiere autorización**
-- **No permitido**
+- **Puede**
+- **Con autorización**
+- **No**
 
-Se pueden poner umbrales. Ejemplos de reglas (todas editables):
+Se cambian en Configuración › Usuarios y permisos (`Permisos.cs`); al instalar se ponen los de fábrica y la primera cuenta tiene
+todos. Casi no se pide autorización: quien no puede le pide a quien sí que entre a la caja (Ctrl+U). **En Administración**
+(la configuración, «Usuarios y permisos», las cajas y la bitácora) **solo hay «Puede» o «No»** (dueño, 2026-10-15), y también
+en «Agregar inventario», «Cobrar sin imprimir el ticket», los traspasos y recibir con factura. Algunos llevan un límite (el
+descuento, por ejemplo). El diseño de antes, una tabla de acción × rol × sucursal con roles base, ya no aplica
+([plan](plan.md#decisiones-vigentes), fila «Roles»). Ejemplos (los de fábrica pueden ser otros):
 
 | Acción | Ejemplo de regla |
 |---|---|
@@ -114,26 +126,25 @@ Se pueden poner umbrales. Ejemplos de reglas (todas editables):
 | Vender bajo costo | Requiere encargado |
 | Devolución | Arriba de $200 requiere encargado |
 | Ajuste de inventario | Requiere encargado |
-| Abrir el cajón sin venta | Permitido con motivo |
-| Preparar un pedido grande sin anticipo (cliente no registrado) | Requiere encargado |
+| Preparar un pedido grande sin anticipo (cliente no registrado), cuando existan los pedidos | Requiere encargado |
 | Reimprimir un documento ya impreso | Permitido con motivo |
 | Cobrar sin imprimir el ticket (F2 en el cobro desde el 2026-11-22; antes Alt+S, que sigue igual que F2) | Solo «Puede» o «No»: el dueño sí, los demás no; queda en la bitácora y la primera impresión no pide motivo |
 | Verificar una transferencia | Solo encargado o dueño |
 | Dar de alta y editar clientes registrados | Encargado o dueño (los privilegios que da el encargado se le avisan al dueño) |
 | Devolver en efectivo el saldo a favor de un cliente | Requiere encargado (se le avisa al dueño) |
 
-**Cómo se autoriza:**
-- con el PIN del encargado o del dueño en la misma caja, o
-- a distancia por Telegram: llega la solicitud con el detalle y botones para aprobar o rechazar. Pedir además un PIN
-  está por decidir; no necesita el central ([pendientes](plan.md#pendientes)).
+**Abrir el cajón sin venta** no sale en «Usuarios y permisos» y nada lo usa: no hay cajón ni en la matriz ni en la sucursal 2
+(el dueño, 2026-10-09; en la sucursal 2 se vio el 2026-11-22). El permiso sigue en el código (`AccionControlada.AbrirCajonSinVenta`,
+`Permisos.cs`), fuera de la pantalla.
 
-Cada autorización guarda quién, cuándo y desde dónde. Es la idea de los permisos del invitado de Control Print,
-extendida a todo el POS.
+**Cómo se autoriza:** con el PIN de quien sí puede, en la misma caja. **A distancia, por Telegram:** está programado (la
+solicitud con botones para aprobar o rechazar) y la ventana sigue ofreciendo «Pedir por Telegram», pero Telegram está en pausa
+([plan](plan.md#decisiones-vigentes), «Alertas y autorización remota»; en evaluación desde el 2026-11-26) y la tienda no tiene
+bot: sin Telegram configurado en la caja principal, o sin un chat vinculado, el servicio no lo acepta. Ajustar ese botón
+está pospuesto en el plan («Con Telegram en pausa, la pantalla sigue ofreciendo «Pedir por Telegram»»). Lo nuevo avisa por el
+«!» de la caja.
 
-**Roles base:**
-- **Dueño:** todo, en todas las sucursales.
-- **Encargado:** su sucursal.
-- **Cajero.**
+Cada autorización guarda quién, cuándo y desde dónde.
 
 En la caja se entra tocando su ficha (o su letra) y tecleando su PIN de 4 cifras, para cambiar de cajero rápido (Ctrl+U),
 con bloqueo por intentos fallidos. Desde el 2026-10-14 ya no se escribe el usuario (entrega 6 del
@@ -146,7 +157,7 @@ Queda registrado, con quién y cuándo:
 - quitar productos ya escaneados
 - cancelaciones y devoluciones
 - cambios de precio y descuentos
-- aperturas del cajón sin venta
+- aperturas del cajón sin venta, si algún día hay cajón (hoy no hay)
 - ajustes de inventario
 - acciones a distancia (bloqueos, cortes X sorpresa, conteos pedidos) y lo que decida el piloto automático, cuando
   existan
@@ -160,7 +171,8 @@ Queda registrado, con quién y cuándo:
 > **En evaluación (2026-11-26):** el bot de Telegram está en etapa de evaluación y comparativa
 > ([evaluación](evaluacion-telegram.md)) y **no entra en la primera fase del modo servidor**; la ausencia del dueño se
 > gestiona con permisos locales (un encargado con suficiente poder de decisión). La videovigilancia quedó fuera del
-> servidor. La lista siguiente refleja lo ya programado para Telegram en una sola sucursal:
+> servidor. La lista siguiente refleja lo ya programado para Telegram en una sola sucursal. **Mientras siga en pausa
+> estos avisos no le llegan a nadie** (la tienda no tiene bot): lo nuevo avisa por el «!» de la caja.
 
 - Diferencia en el corte mayor a lo configurado
 - Cancelaciones, descuentos y precios fuera de regla
