@@ -4,7 +4,9 @@ Estudio del 6 de diciembre de 2026, pedido por el dueño. La base es `main` en `
 la herramienta [«Capturas»](recorte-de-capturas.md), que ya recorta las barras de las capturas de pantalla.
 
 **El pedido:** «generalmente recortamos y giramos esas fotos o capturas que mandan; lo ideal sería poder centrarlas como lo hacen
-las apps de escaneo, pero es poco práctico. No se busca la perfección, solo la mejora en general.»
+las apps de escaneo, pero es poco práctico. No se busca la perfección, solo la mejora en general.» Y después: «no solo es el ajuste a
+los marcos, es también la aclaración ante fotos oscuras o cámaras de mala calidad»; lo que importa es **acelerar el flujo de hoy, que
+es tardado**.
 
 ---
 
@@ -14,7 +16,9 @@ Cuando un cliente manda la foto de una hoja (un acta, un recibo, una constancia)
 - se **gira** si llegó de lado o de cabeza;
 - se **recorta** la mesa o la mano alrededor;
 - a veces se deja **chueca**, porque enderezarla unos grados en Word cuesta;
-- la **sombra** y el gris del papel salen así en la impresión y gastan tinta.
+- la **sombra** y el gris del papel salen así en la impresión y gastan tinta;
+- las fotos **oscuras**, con **luz amarilla** o de **cámara mala** (borrosas, con grano) se aclaran a mano con brillo y contraste, y
+  aun así la letra sale gris y con manchas.
 
 Las apps de escaneo hacen todo eso y además corrigen la perspectiva: buscan las cuatro esquinas y «aplanan» la hoja. Lo último es
 lo difícil y lo que más falla (esquinas tapadas por la mano, hojas dobladas). Como no se busca la perfección, se propone **lo que sale
@@ -32,8 +36,14 @@ casi siempre bien** y dejar la perspectiva para después (§6).
      Si es al revés, está de cabeza.
    - **Si no se puede saber** (texto centrado, una credencial, puro dibujo), no se gira de más: se queda como llegó, solo enderezada.
 4. **Recortar a la hoja**, un poquito hacia adentro para no dejar orilla de mesa.
-5. **Quitar la sombra.** Se estima el «papel» de cada zona (lo más claro alrededor, difuminado) y se divide entre él: el papel queda
-   blanco parejo y la tinta oscura. Luego se ajusta el contraste. Los colores (un sello, una foto) se conservan.
+5. **Aclarar** (lo que pidió el dueño después: fotos oscuras y cámaras malas). Va en cuatro pasos:
+   - **Quitar el grano.** Se mide el ruido (cuánto cambia cada píxel contra sus vecinos) y, si hay, se suaviza antes de aclarar,
+     porque aclarar también agranda el grano.
+   - **Quitar la sombra, la oscuridad y el tono de la luz.** Se estima el «papel» de cada zona, color por color (lo más claro
+     alrededor, difuminado), y se divide entre él. Así el papel queda blanco parejo aunque la foto esté oscura, con sombra o con luz
+     amarilla. Lo que tiene color propio (un sello, una foto) se conserva.
+   - **Contraste.** La tinta a negro y el papel a blanco del todo, para que el grano del papel no se imprima.
+   - **Nitidez suave,** para la letra borrosa de una cámara mala.
 
 **Se conserva la resolución** de la foto (memoria del dueño, «imágenes sin achicar»). Enderezar sí cambia los píxeles: es inevitable
 al girar unos grados. Se guarda en el mismo formato que llegó (JPEG de buena calidad o PNG).
@@ -55,16 +65,31 @@ de perspectiva y la guarda en JPEG. Ninguna es de la tienda.
 | 6. Muy de cerca, sin orillas | 5° | enderezó por el texto | 0° |
 | 7. Sobre una mesa clara | −6° | enderezó por el texto; **no recortó** | 0° |
 | 8. Texto centrado (una portada) | 3° | enderezó; **no la puso de cabeza** | 0° |
+| 9. Oscura (35 % de la luz) y con grano | 7° | enderezó, recortó, aclaró | 0° |
+| 10. Con luz amarilla, sombra y sello | −4° | enderezó, recortó, aclaró; el papel blanco, el sello azul | 0° |
+| 11. Cámara mala: borrosa, con grano, oscura, de la mitad de resolución y de cabeza | 182° | enderezó, giró 180°, recortó, aclaró | 0° |
 
-![Antes y después de las ocho fotos sintéticas](mejorar-documentos/antes-y-despues.jpg)
+**Qué tan legible queda.** Brillo de 0 (negro) a 255 (blanco), medido en la hoja: tinta y papel se separan solos. Lo que más cuenta
+es la diferencia entre papel y tinta; con más de 200 se lee como impresa.
+
+| Foto | Papel antes → después | Tinta antes → después | Diferencia antes → después |
+|---|---|---|---|
+| 1. Chueca, con sombra | 174 → 251 | 39 → 16 | 135 → 235 |
+| 5. Ya derecha | 246 → 253 | 46 → 8 | 199 → 245 |
+| 9. Oscura | 60 → 250 | 13 → 24 | **47 → 226** |
+| 10. Luz amarilla | 108 → 251 | 25 → 25 | **83 → 226** |
+| 11. Cámara mala | 101 → 248 | 43 → 56 | **58 → 192** |
+
+![Antes y después de las once fotos sintéticas](mejorar-documentos/antes-y-despues.jpg)
 
 **Dónde se queda corto:**
 - Una hoja sobre una mesa clara no se recorta (foto 7). Se queda con la mesa alrededor, que sale casi blanca tras quitar la sombra.
 - Con perspectiva, la hoja queda un poco trapezoide (todas traen un 4 %): si es fuerte, puede quedar una esquina de mesa.
+- Con la cámara mala la letra queda legible pero gruesa y algo gris (tinta en 56): no se inventa lo que la foto no trae.
 
-**El tiempo.** Entre 0.7 y 2 s por foto, en Python y en la PC de desarrollo. Casi todo ese tiempo se va en un recorrido píxel por
+**El tiempo.** Entre 0.5 y 1.3 s por foto, en Python y en la PC de desarrollo. Casi todo ese tiempo se va en un recorrido píxel por
 píxel que en C# es mucho más rápido. Todo se calcula sobre una copia de 700 px, y solo el giro, el recorte y la sombra se hacen en
-la original. Se espera menos de medio segundo en la caja 2, y se hace en segundo plano al copiar, como el recorte de capturas.
+la original (aclarar incluido). Se espera menos de medio segundo en la caja 2, y se hace en segundo plano al copiar, como el recorte de capturas.
 **Hay que medirlo.**
 
 ## 4. Cómo se usaría: en la herramienta «Capturas»
@@ -101,7 +126,8 @@ está `M` antes de copiar.
 
 ## 6. Entregas
 
-1. **El cálculo en Nucleo** (`MejoraDeDocumento`): hoja, giro, al derecho, recorte y sombra, con pruebas de fotos dibujadas como las
+1. **El cálculo en Nucleo** (`MejoraDeDocumento`): hoja, giro, al derecho, recorte y aclarar (grano, sombra, oscuridad, tono de
+   la luz, contraste y nitidez), con pruebas de fotos dibujadas como las
    del prototipo. Una vuelta de umbrales con fotos reales en la caja (§7) antes de cerrarla.
 2. **En «Capturas»:** las fotos se mejoran al llegar; `M` en la ventanita y en la vista grande; la miniatura mejorada en el panel; el
    recorte a la hoja con `\piccrop*`.

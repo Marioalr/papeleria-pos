@@ -134,7 +134,7 @@ def girar(im, a, relleno=None):
     return im.rotate(a, resample=Image.BICUBIC, expand=True, fillcolor=relleno)
 
 
-def mejorar(ruta):
+def mejorar(ruta, aclarar=True):
     t0 = time.perf_counter()
     original = Image.open(ruta).convert("RGB")
     f = LADO / max(original.size)
@@ -192,23 +192,51 @@ def mejorar(ruta):
         hecho.append("recortada a la hoja")
     if extra:
         im = im.rotate(extra, expand=True)
+    if not aclarar:
+        return im, total % 360, hecho, (time.perf_counter() - t0) * 1000
+    # Ruido de cámara mala o de poca luz: se mide en lo parejo (la foto menos su mediana) y, si hay, se suaviza antes de aclarar,
+    # porque aclarar también agranda el ruido.
+    ruido = float(np.median(np.abs(np.asarray(im.convert("L"), float) - np.asarray(im.convert("L").filter(ImageFilter.MedianFilter(3)), float))))
+    if ruido >= 2:
+        im = im.filter(ImageFilter.MedianFilter(3))
+        hecho.append("sin ruido")
     a = np.asarray(im, float)
+    # El «papel» de cada zona, color por color: dividir entre él quita la sombra, aclara lo oscuro y quita el tono de la luz
+    # (amarilla, azulosa). Lo que tiene color propio (un sello) lo conserva.
+    chico = (max(1, im.width // 8), max(1, im.height // 8))
+    fondo = np.stack([
+        np.asarray(Image.fromarray(np.uint8(a[..., c])).resize(chico, Image.BILINEAR)
+                   .filter(ImageFilter.MaxFilter(7)).filter(ImageFilter.GaussianBlur(4)).resize(im.size, Image.BILINEAR), float)
+        for c in range(3)], -1)
+    oscura = float(np.median(fondo.mean(2))) < 140
+    a = a / np.maximum(fondo, 12) * 255
+    # Contraste: la tinta a negro y el papel a blanco del todo (el grano del papel desaparece).
     l = a.mean(2)
-    pequeno = Image.fromarray(l.astype(np.uint8)).resize((max(1, im.width // 8), max(1, im.height // 8)), Image.BILINEAR)
-    fondo = pequeno.filter(ImageFilter.MaxFilter(7)).filter(ImageFilter.GaussianBlur(4)).resize(im.size, Image.BILINEAR)
-    fondo = np.maximum(np.asarray(fondo, float), 40)
-    a = a / fondo[..., None] * 255
-    # Contraste: el negro del texto a negro, el blanco a blanco.
-    bajo = np.percentile(a.mean(2), 1.5)
-    a = (a - bajo) / (245 - bajo) * 255
+    bajo = np.percentile(l, 1.5)
+    blanco = np.median(l) * 0.93
+    a = (a - bajo) / max(blanco - bajo, 1) * 255
     im = Image.fromarray(np.uint8(np.clip(a, 0, 255)))
-    hecho.append("sin sombra")
+    # Nitidez suave, para la letra de una cámara borrosa.
+    im = im.filter(ImageFilter.UnsharpMask(radius=2, percent=70, threshold=3))
+    hecho.append("aclarada" if oscura else "sin sombra")
     ms = (time.perf_counter() - t0) * 1000
     return im, total % 360, hecho, ms
+
+
+def legibilidad(im):
+    """Papel (brillo y grano) y tinta: lo que se ve al imprimir. Tinta y papel se separan con Otsu."""
+    l = np.asarray(im.convert("L"))
+    h, w = l.shape
+    l = l[h // 10: -h // 10, w // 10: -w // 10]
+    u = otsu(l)
+    papel, tinta = l[l > u].astype(float), l[l <= u].astype(float)
+    return f"papel {papel.mean():.0f} ± {papel.std():.0f}, tinta {tinta.mean():.0f}, diferencia {papel.mean() - tinta.mean():.0f}"
 
 
 if __name__ == "__main__":
     for ruta in sys.argv[1:]:
         im, total, hecho, ms = mejorar(ruta)
         im.save(ruta.rsplit(".", 1)[0] + ".mejorada.jpg", quality=90)
+        solo, *_ = mejorar(ruta, aclarar=False)
+        print(f"   legible antes: {legibilidad(solo)}; después: {legibilidad(im)}")
         print(f"{ruta}: giro total {total:.1f}°; {', '.join(hecho)}; {ms:.0f} ms")

@@ -109,3 +109,25 @@ def centrada():
 centrada()
 casos["8-centrada"] = 3
 json.dump(casos, open("giros.json", "w"))
+
+# Fotos oscuras y de cámaras malas (lo que más tarda hoy en Word: aclarar).
+def empeorar(nombre_base, nombre, luz=1.0, tinte=(1, 1, 1), ruido=0.0, borroso=0.0, chica=None, calidad=78):
+    a = np.asarray(Image.open(f"{nombre_base}.jpg").convert("RGB"), np.float32)
+    a = a * luz * np.array(tinte, np.float32)
+    if ruido:
+        a = a + np.random.normal(0, ruido, a.shape)
+    im = Image.fromarray(np.uint8(np.clip(a, 0, 255)))
+    if borroso:
+        im = im.filter(ImageFilter.GaussianBlur(borroso))
+    if chica:
+        tam = im.size
+        im = im.resize((int(tam[0] * chica), int(tam[1] * chica)), Image.BILINEAR)
+    im.save(f"{nombre}.jpg", quality=calidad)
+
+empeorar("1-chueca", "9-oscura", luz=0.35, ruido=6)
+casos["9-oscura"] = casos["1-chueca"]
+empeorar("4-sombra-y-color", "10-luz-amarilla", luz=0.8, tinte=(1.0, 0.85, 0.55), ruido=3)
+casos["10-luz-amarilla"] = casos["4-sombra-y-color"]
+empeorar("3-de-cabeza", "11-camara-mala", luz=0.6, ruido=10, borroso=1.6, chica=0.5, calidad=45)
+casos["11-camara-mala"] = casos["3-de-cabeza"]
+json.dump(casos, open("giros.json", "w"))

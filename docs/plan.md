@@ -3386,9 +3386,10 @@ Detalle en la [fase 3](fase-3-precios-clientes.md#1-mayoreo-y-redondeo).
 
 El dueño pidió mejorar las fotos y capturas de documentos que mandan los clientes: hoy se recortan y giran a mano en Word, y lo ideal
 sería centrarlas como las apps de escaneo, sin buscar la perfección. La propuesta: dentro de «Capturas», las fotos (lo que no parece
-captura) se enderezan, se ponen al derecho, se recortan a la hoja y se les quita la sombra. `M` quita o pone la mejora de una, y el
+captura) se enderezan, se ponen al derecho, se recortan a la hoja y se aclaran: sin sombra, sin grano, sin el tono amarillo de la luz y con la
+letra más nítida, también las oscuras o de cámara mala. `M` quita o pone la mejora de una, y el
 recorte va con `\piccrop*` para corregirlo en Word. La perspectiva (las cuatro esquinas) queda para después. El prototipo acierta con
-ocho fotos sintéticas; falta probarlo con fotos reales en la caja. [Propuesta](propuestas/mejorar-documentos.md), por decidir.
+once fotos sintéticas; falta probarlo con fotos reales en la caja. [Propuesta](propuestas/mejorar-documentos.md), por decidir.
 
 ## Recomendaciones
 
