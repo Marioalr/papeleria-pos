@@ -304,11 +304,15 @@ public sealed class CatalogoMandadoAEleventaTests
         }
 
         // Una vuelta, un rechazo. Pendiente, aunque lleve tres o más, no es lo que detiene la bandeja: no se da por atorado.
+        var bandeja = servicio.Fabrica.Services.GetRequiredService<EnvioVentasEleventa>();
         for (var rechazos = 1; rechazos < EnvioVentasEleventa.RechazosDelCatalogo; rechazos++)
         {
             Assert.Equal(HttpStatusCode.Accepted, (await c.Http.PostAsync("api/eleventa/enviar", null)).StatusCode);
             var hasta = rechazos;
             await EsperarAsync(EnvioAsync, x => x?.Intentos >= hasta);
+            // El intento se guarda antes de escribir en eleventa, y su rechazo hasta que eleventa contesta. La bandeja tiene su candado de
+            // principio a fin: al soltarlo, ese intento ya quedó guardado completo.
+            using (await bandeja.CandadoAsync(default)) { }
         }
         // Una vuelta por cada vez que la prueba la pide: cuatro rechazos, guardados en su renglón, y sigue pendiente.
         var envio = (await EnvioAsync())!;
