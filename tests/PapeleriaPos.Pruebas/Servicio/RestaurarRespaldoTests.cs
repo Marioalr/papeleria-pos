@@ -907,7 +907,8 @@ public sealed class RestaurarRespaldoTests
             new SolicitudRestaurar(dueno.UsuarioId, "3333", archivo)));
         await p.Reinicio.Pedido.WaitAsync(TimeSpan.FromSeconds(20));
         await p.DetenerAsync();
-        p.Arrancar();
+        // Ya contesta (el latido espera poco, y con carga la primera llamada tras restaurar tarda más), como en las de arriba.
+        await Leer<EstadoServicioDto>(await p.Arrancar().GetAsync("api/estado"));
         var despues = new Contingencia(almacen, deLaCaja, conexion);
         try
         {
