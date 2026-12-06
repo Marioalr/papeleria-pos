@@ -1,14 +1,14 @@
 using System.Globalization;
 using Microsoft.EntityFrameworkCore;
 using PapeleriaPos.Datos;
-using PapeleriaPos.Eleventa;
-using PapeleriaPos.Herramientas.Importacion;
+using PapeleriaPos.Datos.Importacion;
 using PapeleriaPos.Nucleo;
 using PapeleriaPos.Nucleo.Catalogo;
 using PapeleriaPos.Nucleo.Historico;
 using PapeleriaPos.Nucleo.Importacion;
+using ImportadorEleventa = PapeleriaPos.Eleventa.Importacion.VentasDeEleventa;
 
-namespace PapeleriaPos.Herramientas.Eleventa;
+namespace PapeleriaPos.Eleventa.Importacion;
 
 /// <summary>Lo que hizo la importación final (o lo que haría, si se simula).</summary>
 public sealed class ResultadoImportacionFinal
