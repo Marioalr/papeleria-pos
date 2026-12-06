@@ -377,7 +377,8 @@ public sealed class MudanzaEntreDosPcTests : IDisposable
             conLaCopia = await cliente.CobrarAsync(cobro(2));
             Assert.True(conLaCopia.EnContingencia);
             Assert.Equal(1, enLaVieja.Pendientes);
-            Assert.Equal(Folio(enLinea) + 1, Folio(conLaCopia));
+            // Sin conexión la caja principal cobra con la P (D7): su consecutivo sin letra no se toca.
+            Assert.Equal(Folios.Texto(Folios.PrincipalSinConexion, 1), conLaCopia.Folio);
             (rutaDeLaBandeja, loQueLlevaLaBandeja) = await DeLaBandejaAsync(baseLocal, conLaCopia.VentaId!.Value);
         }
         finally
@@ -509,7 +510,7 @@ public sealed class MudanzaEntreDosPcTests : IDisposable
             Assert.Equal(turno.Id, (await cliente.TurnoAsync(caja.Id))!.Id);
             var siguiente = await cliente.CobrarAsync(cobro(1));
             Assert.False(siguiente.EnContingencia);
-            Assert.Equal(Folio(conLaCopia) + 1, Folio(siguiente));
+            Assert.Equal(Folio(enLinea) + 1, Folio(siguiente));
             Assert.Empty(pidioAlta);
         }
         finally

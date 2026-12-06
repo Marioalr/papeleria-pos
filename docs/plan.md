@@ -3391,6 +3391,20 @@ letra más nítida, también las oscuras o de cámara mala. `M` quita o pone la 
 recorte va con `\piccrop*` para corregirlo en Word. La perspectiva (las cuatro esquinas) queda para después. El prototipo acierta con
 once fotos sintéticas; falta probarlo con fotos reales en la caja. [Propuesta](propuestas/mejorar-documentos.md), por decidir.
 
+### 2026-12-06: mejorar documentos en foto, entrega 1 (el cálculo)
+
+La entrega 1 de [la propuesta](propuestas/mejorar-documentos.md) (PR #363, con las correcciones C1 a C5 de la revisión). Es solo el
+cálculo, sin pantalla: la herramienta «Capturas» todavía no lo usa (entrega 2).
+- **`MejoraDeDocumento` (Nucleo):** decide si es la foto de una hoja (con mesa en los cuatro lados, o papel con tinta en renglones y un
+  defecto medido) y qué le hace falta. Lo demás devuelve null y va con los mismos bytes.
+- **`DocumentosEnFoto` (Impresion):** lo dibuja a tamaño completo en una pasada (enderezar, al derecho, `R`, gris, la hoja con su
+  margen del 6 %) y lo aclara solo dentro de la hoja. JPEG 92 si llegó en JPEG; hasta 25 MP.
+- **Las pruebas** dibujan hojas con letras de verdad, y también lo que no se debe tocar: página limpia, dibujo, invitación, recibo con
+  encabezado, tabla acostada, fondo de seguridad, las capturas de prueba y una hoja bien fotografiada.
+- **Revisión (R1 y R2):** un diseño derecho y de luz pareja (fondo pastel, kraft, gris, rosa, una tarjeta sobre color) no se toca
+  aunque su fondo mida «tono», «oscura» o «grano», tampoco una tarjeta gris o kraft sobre un fondo liso (R3): en los dos caminos
+  hace falta que esté chueca o con sombra. Y un JPEG con giro en su EXIF sale mejorado en JPEG.
+
 ## Recomendaciones
 
 Lo que se propuso y el dueño dejó para después. Se retoma cuando toque, sin volver a preguntar lo que ya se contestó.

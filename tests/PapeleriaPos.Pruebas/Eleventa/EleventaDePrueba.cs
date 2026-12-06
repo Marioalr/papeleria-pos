@@ -72,6 +72,8 @@ public sealed class EleventaDePrueba : IAsyncDisposable
         await conexion.OpenAsync();
         foreach (var sentencia in Esquema)
             await EjecutarAsync(conexion, sentencia);
+        // La versión de la base, la de la tienda: el puente solo escribe en una versión probada (VersionDeEleventa).
+        await EjecutarAsync(conexion, $"INSERT INTO SCHEMA_INFO (VERSION_DB) VALUES ({VersionDeEleventa.DeLaTienda})");
         return new EleventaDePrueba(servidor, conexion);
     }
 
@@ -352,6 +354,8 @@ public sealed class EleventaDePrueba : IAsyncDisposable
         CREATE TABLE CORTE_VENTAS_DEPTO_OPERACIONES (ID TLLAVE NOT NULL, ID_DEPARTAMENTO TLLAVE, ACUMULADO_VENTAS TMONEDA, ID_OPERACION TLLAVE,
             ACUMULADO_GANANCIAS TCURRENCY DEFAULT 0, CONSTRAINT PK_CORTE_VENTAS_DEPTO_OPERACION PRIMARY KEY (ID))
         """,
+        // La versión de la base (SCHEMA_INFO.VERSION_DB), como en la tienda.
+        "CREATE TABLE SCHEMA_INFO (VERSION_DB INTEGER)",
         .. Generadores.Select(g => $"CREATE GENERATOR {g}"),
         .. Triggers.Select(t => $"""
             CREATE TRIGGER {t.Generador[4..^3]}_BI FOR {t.Tabla} ACTIVE BEFORE INSERT POSITION 0

@@ -38,9 +38,10 @@ public sealed class CobroConLaVersionEnLaCajaTests(ServicioDePrueba servicio) : 
 
     private Task<VentaDelDiaDto> UltimaVentaAsync(VentaConCopia v) => UltimaVentaAsync(servicio, v);
 
+    /// <summary>La última que se cobró, por su hora: sin conexión la caja principal cobra con la P (D7), y por el folio no se sabe.</summary>
     private static async Task<VentaDelDiaDto> UltimaVentaAsync(ServicioDePrueba servicio, VentaConCopia v) =>
         (await servicio.Fabrica.CreateClient().GetFromJsonAsync<List<VentaDelDiaDto>>($"api/cajas/{v.Caja.Id}/ventas-del-dia"))!
-        .OrderByDescending(x => x.Folio, StringComparer.Ordinal).First();
+        .OrderByDescending(x => x.FechaLocal).First();
 
     [Fact]
     public async Task Si_un_precio_cambio_despues_de_la_copia_no_cobra_pone_el_ticket_al_dia_y_lo_dice()

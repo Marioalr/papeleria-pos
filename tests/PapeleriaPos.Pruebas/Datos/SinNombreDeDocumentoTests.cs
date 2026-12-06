@@ -3,6 +3,7 @@ using PapeleriaPos.Datos;
 using PapeleriaPos.Impresiones;
 using PapeleriaPos.Nucleo.Contratos;
 using PapeleriaPos.Nucleo.Control;
+using PapeleriaPos.Nucleo.Turnos;
 
 namespace PapeleriaPos.Pruebas.Datos;
 
@@ -114,32 +115,34 @@ public sealed class SinNombreDeDocumentoTests : IAsyncLifetime
 
     /// <summary>
     /// Lo que llega de contingencia con su venta es el precio de un producto: no se toca, aunque se llame como un documento (revisión
-    /// del #287). Sin venta, sí se limpia.
+    /// del #287). Sin venta (una autorización que se negó en la caja), sí se limpia. Los dos, con «subió sin conexión» al final.
     /// </summary>
     [Fact]
     public async Task Lo_de_contingencia_con_su_venta_no_se_toca()
     {
         var tesis = Trabajo("Tesis.pdf");
+        var caja = new Caja { SucursalId = _matriz, Nombre = "Caja de prueba", Serie = "Q" };
         await using (var db = _base.Contexto())
         {
             db.Add(tesis);
+            db.Add(caja);
             await db.SaveChangesAsync();
         }
         const string Detalle = "Precio de «Tesis.pdf»: $10.00 → $8.00";
-        BitacoraContingenciaDto Renglon(Guid? venta) => new(Guid.NewGuid(), _matriz, Guid.NewGuid(), null, AccionControlada.CambiarPrecio, Detalle,
-            200, null, ResultadoBitacora.Hecho, DateTime.UtcNow, venta);
-        var (conVenta, sinVenta) = (Renglon(Guid.NewGuid()), Renglon(null));
+        BitacoraContingenciaDto Renglon(Guid? venta, ResultadoBitacora resultado) => new(Guid.NewGuid(), _matriz, caja.Id, null,
+            AccionControlada.CambiarPrecio, Detalle, 200, null, resultado, _base.Reloj.GetUtcNow().UtcDateTime, venta);
+        var (conVenta, sinVenta) = (Renglon(Guid.NewGuid(), ResultadoBitacora.Hecho), Renglon(null, ResultadoBitacora.Negado));
 
         await using (var db = _base.Contexto())
         {
-            await new ServicioControl(db).RegistrarDeContingenciaAsync(conVenta);
-            await new ServicioControl(db).RegistrarDeContingenciaAsync(sinVenta);
+            await new ServicioControl(db).RegistrarDeContingenciaAsync(conVenta, caja.Id);
+            await new ServicioControl(db).RegistrarDeContingenciaAsync(sinVenta, caja.Id);
         }
 
         await using (var db = _base.Contexto())
         {
-            Assert.Equal(Detalle, await db.Bitacora.Where(b => b.Id == conVenta.Id).Select(b => b.Detalle).SingleAsync());
-            Assert.Equal($"Precio de «Impresión {tesis.NumeroDelDia}»: $10.00 → $8.00",
+            Assert.Equal(Detalle + RevisionDeLaBandeja.SubioSinConexion, await db.Bitacora.Where(b => b.Id == conVenta.Id).Select(b => b.Detalle).SingleAsync());
+            Assert.Equal($"Precio de «Impresión {tesis.NumeroDelDia}»: $10.00 → $8.00{RevisionDeLaBandeja.SubioSinConexion}",
                 await db.Bitacora.Where(b => b.Id == sinVenta.Id).Select(b => b.Detalle).SingleAsync());
         }
     }

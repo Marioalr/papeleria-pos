@@ -39,7 +39,11 @@ internal static class ProgramaDelServicio
 
     /// <param name="carpeta">La de la prueba: ahí va la base (<c>pos.db</c>) y ahí corre.</param>
     /// <param name="orden">Lo que se le pasa al programa (vacío: arranca el servicio, como Windows).</param>
-    public static async Task<Corrida> CorrerAsync(string carpeta, string[] orden, params (string Variable, string Valor)[] ademas)
+    public static Task<Corrida> CorrerAsync(string carpeta, string[] orden, params (string Variable, string Valor)[] ademas) =>
+        CorrerAsync(carpeta, orden, null, ademas);
+
+    /// <param name="entrada">Lo que se teclea (va a la entrada del programa, y luego se cierra); vacío, nada.</param>
+    public static async Task<Corrida> CorrerAsync(string carpeta, string[] orden, string? entrada, (string Variable, string Valor)[] ademas)
     {
         var programa = Path.Combine(AppContext.BaseDirectory, "PapeleriaPos.Servicio.dll");
         Assert.True(File.Exists(programa), $"No está el programa del servicio junto a las pruebas ({programa}).");
@@ -63,6 +67,8 @@ internal static class ProgramaDelServicio
                  }.Concat(ademas))
             info.Environment[variable] = valor;
         using var proceso = Process.Start(info)!;
+        if (entrada is not null)
+            await proceso.StandardInput.WriteAsync(entrada);
         proceso.StandardInput.Close();
         var (salida, errores) = (proceso.StandardOutput.ReadToEndAsync(), proceso.StandardError.ReadToEndAsync());
         using var limite = new CancellationTokenSource(TimeSpan.FromMinutes(3));

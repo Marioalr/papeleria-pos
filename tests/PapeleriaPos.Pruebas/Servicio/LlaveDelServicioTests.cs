@@ -205,7 +205,7 @@ public sealed class LlaveDelServicioTests(ServicioDePrueba servicio) : IClassFix
     public async Task Con_un_servicio_de_antes_se_sigue_como_antes_si_no_se_conoce_su_llave(bool conoceLaLlave)
     {
         await using var tienda = EnLaTienda();
-        var alta = await DarDeAltaAsync(tienda, conoceLaLlave ? "P" : "O");
+        var alta = await DarDeAltaAsync(tienda, conoceLaLlave ? "S" : "O");
         await using var caja = Caja.Abrir(tienda, alta, _carpeta, conocida: conoceLaLlave ? alta.LlaveDelServicio : null);
         caja.Red.SinLaPrueba = true;
         caja.Conexion.SinComprobar = true;

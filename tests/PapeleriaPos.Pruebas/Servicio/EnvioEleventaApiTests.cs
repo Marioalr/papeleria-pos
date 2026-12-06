@@ -372,6 +372,58 @@ public class EnvioEleventaApiTests
         Assert.Null((await e.FilasAsync("SELECT * FROM TURNOS")).Single()["TERMINO_EN"]);
     }
 
+    /// <summary>
+    /// Eleventa se actualizó a una versión de su base en la que el puente no se probó (auditoría 2, A11-54): el cobro no escribe nada, lo vendido
+    /// espera en la bandeja (no queda por revisar) y la pantalla de la caja lo dice. Con la versión probada, se manda solo.
+    /// </summary>
+    [FactConFirebird]
+    public async Task Con_una_version_de_eleventa_sin_probar_lo_vendido_espera_y_la_caja_lo_dice()
+    {
+        await using var e = await EleventaAsync();
+        await e.EjecutarAsync("UPDATE SCHEMA_INFO SET VERSION_DB = 217");
+        await using var servicio = await ServicioDePrueba.CrearAsync(Ajustes(e.Servidor));
+        var c = await AbrirAsync(servicio);
+        await MapearAsync(servicio, c.Producto.VarianteId);
+
+        var ticket = await CobrarAsync(c);
+
+        Assert.Null(ticket.FolioEleventa);
+        var envios = await EnviosAsync(c);
+        Assert.Equal((1, 0), (envios.Pendientes, envios.PorRevisar));
+        Assert.StartsWith("Eleventa tiene la versión 217 de su base", envios.PorAtender.Single().Error);
+        Assert.Equal(0, Convert.ToInt32(await e.ValorAsync("SELECT COUNT(*) FROM VENTATICKETS WHERE CAJA_ID = @c AND ESTA_ABIERTO = 'f'", ("c", CajaEleventa))));
+        var pantalla = await Leer<PuenteEleventaDto>(await c.Http.GetAsync("api/eleventa/pantalla"));
+        Assert.Contains(pantalla.Avisos, a => a.StartsWith("Eleventa tiene la versión 217 de su base", StringComparison.Ordinal));
+        // El siguiente cobro ni lo intenta: espera detrás.
+        Assert.Null((await CobrarAsync(c)).FolioEleventa);
+        Assert.Equal(2, (await EnviosAsync(c)).Pendientes);
+
+        // Se probó esa versión (o eleventa volvió a la de antes): la lectura la ve y la bandeja vuelve a escribir.
+        await e.EjecutarAsync("UPDATE SCHEMA_INFO SET VERSION_DB = 216");
+        servicio.Fabrica.Services.GetRequiredService<EnvioVentasEleventa>().VersionLeida(216);
+        var despues = await EsperarAsync(c, x => x.Pendientes == 0);
+        Assert.Equal((0, 0), (despues.Pendientes, despues.PorRevisar));
+        Assert.Equal(2, Convert.ToInt32(await e.ValorAsync("SELECT COUNT(*) FROM VENTATICKETS WHERE CAJA_ID = @c AND ESTA_ABIERTO = 'f'", ("c", CajaEleventa))));
+        Assert.DoesNotContain((await Leer<PuenteEleventaDto>(await c.Http.GetAsync("api/eleventa/pantalla"))).Avisos,
+            a => a.StartsWith("Eleventa tiene la versión", StringComparison.Ordinal));
+    }
+
+    /// <summary>Una versión probada después se agrega en la configuración de la PC (<c>Eleventa:VersionesProbadas</c>): con ella, se escribe.</summary>
+    [FactConFirebird]
+    public async Task Una_version_agregada_en_la_configuracion_se_escribe()
+    {
+        await using var e = await EleventaAsync();
+        await e.EjecutarAsync("UPDATE SCHEMA_INFO SET VERSION_DB = 217");
+        await using var servicio = await ServicioDePrueba.CrearAsync([.. Ajustes(e.Servidor), ("Eleventa:VersionesProbadas:0", "217")]);
+        var c = await AbrirAsync(servicio);
+        await MapearAsync(servicio, c.Producto.VarianteId);
+
+        var ticket = await CobrarAsync(c);
+
+        Assert.NotNull(ticket.FolioEleventa);
+        Assert.Equal((0, 0), ((await EnviosAsync(c)).Pendientes, (await EnviosAsync(c)).PorRevisar));
+    }
+
     [Fact]
     public async Task Lo_cancelado_antes_de_intentar_mandarlo_ya_no_se_manda()
     {
@@ -410,7 +462,8 @@ public class EnvioEleventaApiTests
         await Leer<ComprobanteDevolucionDto>(await c.Http.PostAsJsonAsync($"api/ventas/{ticket.VentaId}/cancelacion",
             new SolicitudCancelacion(encargado.UsuarioId, c.Datos.Id, "Se arrepintió")));
         Assert.Equal(HttpStatusCode.Accepted, (await c.Http.PostAsync("api/eleventa/enviar", null)).StatusCode);
-        var envios = await EsperarAsync(c, x => x.PorAtender.Any(p => p.Tipo == TipoEnvioEleventa.Venta && p.Intentos >= 3));
+        var envios = await PilotoDePrueba.EsperarElIntentoCompletoAsync(servicio, () => EnviosAsync(c),
+            x => Cuadra(x) && x.PorAtender.Any(p => p.Tipo == TipoEnvioEleventa.Venta && p.Intentos >= 3));
 
         Assert.Equal([(TipoEnvioEleventa.Venta, EstadoEnvioEleventa.Pendiente), (TipoEnvioEleventa.Cancelacion, EstadoEnvioEleventa.Pendiente)],
             envios.PorAtender.Select(p => (p.Tipo, p.Estado)));
@@ -660,7 +713,7 @@ public class EnvioEleventaApiTests
         var ticket = await CobrarAsync(c);
         var primero = await EsperarAsync(c, x => x.PorAtender.Any(e => e.Intentos >= 1 && e.Error is not null));
         Assert.Equal(HttpStatusCode.Accepted, (await c.Http.PostAsync("api/eleventa/enviar", null)).StatusCode);
-        var segundo = await EsperarAsync(c, x => x.PorAtender.Any(e => e.Intentos >= 2));
+        var segundo = await PilotoDePrueba.EsperarElIntentoCompletoAsync(servicio, () => EnviosAsync(c), x => Cuadra(x) && x.PorAtender.Any(e => e.Intentos >= 2));
 
         Assert.Null(ticket.FolioEleventa);
         Assert.Equal("El eleventa de 127.0.0.1 no terminó de contestar a tiempo: se vuelve a intentar.", primero.PorAtender.Single().Error);

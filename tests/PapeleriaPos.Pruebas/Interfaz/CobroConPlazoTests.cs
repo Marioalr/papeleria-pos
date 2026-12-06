@@ -12,7 +12,7 @@ namespace PapeleriaPos.Pruebas.Interfaz;
 /// <summary>
 /// El cobro con plazo (entrega 5, parte 2): si la respuesta no llega a tiempo, el cobro se hace con la copia y va a la bandeja
 /// con el mismo Id. Puede que la caja principal sí lo haya guardado (se perdió solo la respuesta): al subir, queda una venta,
-/// con el folio que se imprimió, una sola vez en el turno y una sola vez hacia eleventa (el piloto). La pantalla enseña un
+/// que el folio que se imprimió encuentra, una sola vez en el turno y una sola vez hacia eleventa (el piloto). La pantalla enseña un
 /// solo ticket.
 /// </summary>
 public sealed class CobroConPlazoTests : IDisposable
@@ -71,9 +71,15 @@ public sealed class CobroConPlazoTests : IDisposable
         Assert.Equal((0, 0), (v.Contingencia.Pendientes, v.Contingencia.ConError));
         await using var db = servicio.Base();
         var delTurno = await db.Ventas.AsNoTracking().Where(x => x.TurnoId == turno.Id).ToListAsync();
-        Assert.True(delTurno.Count(x => x.FolioTexto == folio) == 1,
-            $"En pantalla «{folio}»; en el turno: {string.Join(", ", delTurno.Select(x => x.FolioTexto))}. Pantalla: {await v.Pantalla.TextoAsync()}");
-        var venta = delTurno.Single(x => x.FolioTexto == folio);
+        // Sin conexión la caja principal cobra con la P (D7): la venta que sí quedó en línea se queda con su folio, y su nota dice el del
+        // ticket para que ese folio la encuentre (auditoría 2, A3-50).
+        var impreso = Folios.Leer(folio);
+        Assert.Equal(Folios.PrincipalSinConexion, impreso?.Serie);
+        var aviso = NotaDelTicket.FolioImpreso(impreso!.Serie!, impreso.Numero);
+        bool LaDelTicket(Venta x) => x.FolioTexto == folio || x.Nota?.StartsWith(aviso, StringComparison.Ordinal) == true;
+        Assert.True(delTurno.Count(LaDelTicket) == 1,
+            $"En pantalla «{folio}»; en el turno: {string.Join(", ", delTurno.Select(x => $"{x.FolioTexto} ({x.Nota})"))}. Pantalla: {await v.Pantalla.TextoAsync()}");
+        var venta = delTurno.Single(LaDelTicket);
         Assert.Equal(1, await db.Ventas.CountAsync(x => x.Id == venta.Id));
         Assert.Equal(1, await db.EnviosAEleventa.CountAsync(e => e.VentaId == venta.Id));
         var despues = (await servicio.Fabrica.CreateClient().GetFromJsonAsync<CorteDto>($"api/turnos/{turno.Id}/resumen"))!;

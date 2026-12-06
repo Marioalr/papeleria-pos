@@ -63,7 +63,7 @@ public static class CopiaDeLaCaja
         var (versionVendidos, vendidos) = await catalogo.VendidosParaLaCopiaAsync(db, ct);
         var (versionElegidos, elegidos) = await catalogo.ElegidosAsync(db, caja.Id, ct: ct);
         return new PaqueteContingenciaDto(version, await CajaAsync(db, caja, ct), productos, codigos, usuarios, reglas, ticket.Encabezado, ticket.Pie,
-            ticket.Logo, await new RegistroCaja(db).UltimoFolioAsync(caja.SucursalId, caja.Serie, ct), configuracion.LimiteEfectivoCentavos,
+            ticket.Logo, await new RegistroCaja(db).UltimoFolioAsync(caja.SucursalId, Nucleo.Ventas.Folios.SinConexion(caja.Serie), ct), configuracion.LimiteEfectivoCentavos,
             ApiClientes.ParaCajasDeAntes(clientes), clientes, marcas, await new RegistroSinonimos(db).ListarAsync(ct), permisos,
             configuracion, versiones.Base, VersionesDeLaCopia.Formato, versionExistencias, vendidos, elegidos, versionVendidos, versionElegidos,
             ticket.AlCobrar,
@@ -132,7 +132,7 @@ public static class CopiaDeLaCaja
             // dice la suya (entrega 5, parte 3).
             var (versionVendidos, losVendidos) = await catalogo.VendidosParaLaCopiaAsync(db, ct);
             var (versionElegidos, losElegidos) = await catalogo.ElegidosAsync(db, cajaId, elegidos, ct);
-            var cambios = new CambiosCopiaDto(null, version, actuales.Existencias, await new RegistroCaja(db).UltimoFolioAsync(caja.SucursalId, caja.Serie, ct),
+            var cambios = new CambiosCopiaDto(null, version, actuales.Existencias, await new RegistroCaja(db).UltimoFolioAsync(caja.SucursalId, Nucleo.Ventas.Folios.SinConexion(caja.Serie), ct),
                 productos, sinCatalogo, codigos, cambiadas.Select(e => new ExistenciaLocalDto(e.VarianteId, e.Cantidad.EnUnidades)).ToList(),
                 Vendidos: versionVendidos != vendidos ? losVendidos : null, Elegidos: losElegidos.Count > 0 ? losElegidos : null,
                 VersionVendidos: versionVendidos, VersionElegidos: versionElegidos);

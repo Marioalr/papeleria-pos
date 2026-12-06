@@ -233,18 +233,21 @@ public sealed class RegistroCaja(PosDbContext db)
     /// <summary>
     /// Una venta que cobró una caja sin conexión y llega con la bandeja: trae su folio y su hora. Las reglas ya se
     /// revisaron en la caja (su bitácora sube aparte), así que aquí no se vuelven a pedir autorizaciones. Ya está cobrada:
-    /// si su turno ya tiene corte Z (la primera vez no subió y el corte sí), se guarda igual, fuera de ese corte.
+    /// si su turno ya tiene corte Z (la primera vez no subió y el corte sí), se guarda igual, fuera de ese corte. Con
+    /// <paramref name="revision"/>, lo que con los permisos del servicio no habría pasado queda «Por revisar» (auditoría 2, A9-01:
+    /// <see cref="RevisionDeLaBandeja.VentaAsync"/>).
     /// </summary>
     /// <param name="alPesoDeAntes">Lo cobró una caja de antes con el redondeo al peso (hasta el 2026-12-05): se guarda como se cobró.</param>
     /// <param name="fiado">Si fió: lo que sabía la caja (el cargo guarda lo que se imprimió y lo que no cuadre queda por revisar).</param>
     public Task<Venta> CobroDeContingenciaAsync(
         Venta venta, IReadOnlyList<CobroSolicitado> cobros, int folio, DateTime pagadaUtc, CancellationToken ct = default, bool alPesoDeAntes = false,
-        FiadoSinConexion? fiado = null) =>
-        GuardarCobroAsync(venta, cobros, folio, pagadaUtc, ct, alPesoDeAntes: alPesoDeAntes, fiado: fiado);
+        FiadoSinConexion? fiado = null, RevisionDeLaVenta? revision = null) =>
+        GuardarCobroAsync(venta, cobros, folio, pagadaUtc, ct, alPesoDeAntes: alPesoDeAntes, fiado: fiado, revision: revision);
 
     private async Task<Venta> GuardarCobroAsync(
         Venta venta, IReadOnlyList<CobroSolicitado> cobros, int? folioDeLaCaja, DateTime ahora, CancellationToken ct, IReadOnlyList<TrabajoImpresion>? impresiones = null,
-        bool alPesoDeAntes = false, FiadoSinConexion? fiado = null, IReadOnlyList<TrabajoControlPrintParaCobrar>? deControlPrint = null)
+        bool alPesoDeAntes = false, FiadoSinConexion? fiado = null, IReadOnlyList<TrabajoControlPrintParaCobrar>? deControlPrint = null,
+        RevisionDeLaVenta? revision = null)
     {
         var turno = folioDeLaCaja is null ? await TurnoAbiertoPorIdAsync(venta.TurnoId, ct) : await TurnoPorIdAsync(venta.TurnoId, ct);
         if (turno.CajaId != venta.CajaId || turno.SucursalId != venta.SucursalId)
@@ -263,9 +266,13 @@ public sealed class RegistroCaja(PosDbContext db)
         try
         {
             // Lo de arriba se leyó sin el candado: si mientras tanto le hicieron el corte (o lo tomó el de eleventa), en línea ya no entra a
-            // ese turno, que no lo contó. Lo de una caja sin conexión sí entra: ya se cobró, y se marca fuera de corte abajo.
+            // ese turno, que no lo contó. Lo de una caja sin conexión sí entra: ya se cobró, y se marca fuera de corte abajo, con el turno
+            // como está ahora en la base (auditoría 2, A3-51: con el de antes del candado, lo que subía a la vez que el corte Z no entraba
+            // al corte ni quedaba fuera de él).
             if (folioDeLaCaja is null)
                 await TurnoAbiertoAlDiaAsync(turno.Id, ct);
+            else
+                await db.Entry(turno).ReloadAsync(ct);
             var control = new ServicioControl(db);
             int folio;
             if (folioDeLaCaja is { } dado)
@@ -277,7 +284,7 @@ public sealed class RegistroCaja(PosDbContext db)
                 if (await db.Ventas.AnyAsync(v => v.SucursalId == venta.SucursalId && v.Serie == venta.Serie && v.Folio == dado, ct))
                 {
                     folio = await SiguienteFolioAsync(venta.SucursalId, venta.Serie, ct, SaltoPorFolioOcupado);
-                    venta.PonerNota(NotaDelTicket.Recortada($"Su ticket salió con el folio {Folios.Texto(venta.Serie, dado)}. {venta.Nota}".Trim()));
+                    venta.PonerNota(NotaDelTicket.Recortada($"{NotaDelTicket.FolioImpreso(venta.Serie, dado)} {venta.Nota}".Trim()));
                 }
                 else
                 {
@@ -285,6 +292,8 @@ public sealed class RegistroCaja(PosDbContext db)
                     folio = dado;
                 }
                 venta.EnContingencia = true;
+                if (revision is not null)
+                    await new RevisionDeLaBandeja(db).VentaAsync(venta, folio, ahora, fiado, revision, ct);
             }
             else
             {
@@ -294,6 +303,11 @@ public sealed class RegistroCaja(PosDbContext db)
                         $"Precio de «{cambiada.Descripcion}»: {AlertasTelegram.Dinero(cambiada.PrecioOriginalCentavos.GetValueOrDefault())} → {AlertasTelegram.Dinero(cambiada.PrecioCentavos)}",
                         cambiada.AutorizacionPrecioId, ventaId: venta.Id, ct: ct);
                 await RevisarDescuentosAsync(venta, control, ct);
+                // El artículo común (Ctrl+P), como en el celular: solo quien lo tiene en «Puede» (auditoría 2, A9-03). Antes solo lo
+                // revisaba la pantalla, y «Con autorización» pasaba como «Puede» (no tiene ventana para autorizarlo).
+                if (venta.Lineas.Any(l => l.VarianteId is null && !l.EsImpresiones)
+                    && (await control.EvaluarAsync(venta.CajeroId, venta.SucursalId, AccionControlada.ArticuloComun, ct: ct)).Nivel != NivelPermiso.Permitido)
+                    throw new PermisoRequerido(AccionControlada.ArticuloComun, NivelPermiso.NoPermitido, PermisoRequerido.SinArticuloComun);
                 // Lo fiado: el límite se revisa con el saldo de dentro de esta transacción.
                 if (cobros.Where(c => c.Forma == FormaPago.Credito).Sum(c => c.MontoCentavos) is var aCredito and > 0)
                     await new RegistroCredito(db).RevisarFiadoAsync(venta, aCredito, control, ct);
@@ -758,6 +772,7 @@ public sealed class RegistroCaja(PosDbContext db)
         if (await db.Turnos.FindAsync([t.Id], ct) is { } existente)
             return existente;
         var caja = await db.Cajas.FindAsync([t.CajaId], ct) ?? throw new InvalidOperationException("La caja no existe.");
+        // Si es un celular, la ruta de la bandeja ya lo rechazó antes (ApiContingencia, con TipoDeEquipo).
         await using var tx = await TransaccionPropiaAsync(ct);
         if (await db.Turnos.FirstOrDefaultAsync(x => x.Id == t.Id, ct) is { } guardado)
             return guardado;
@@ -775,32 +790,57 @@ public sealed class RegistroCaja(PosDbContext db)
         return turno;
     }
 
+    /// <summary>Lo que se dice cuando la bandeja de un celular quiere abrir un turno.</summary>
+    public static string UnCelularNoAbreTurnos(string caja) =>
+        $"{caja} nunca ha abierto un turno ni ha dicho su impresora de tickets: un celular no abre turnos, tampoco sin conexión. Si es una caja de "
+        + "Windows, que abra su turno con la caja principal a la vista.";
+
     /// <summary>
     /// Un F7 o F8 de la caja sin conexión. Como la venta, si su turno ya tiene corte Z se guarda fuera de ese corte. En
-    /// el piloto también va a eleventa, como la que se hace en línea.
+    /// el piloto también va a eleventa, como la que se hace en línea. Lo que con los permisos del servicio no habría pasado queda «Por
+    /// revisar» (auditoría 2, A9-01: <see cref="RevisionDeLaBandeja.MovimientoAsync"/>).
     /// </summary>
+    /// <remarks>
+    /// Con el candado de escritura, y el turno y el Id como están en la base (auditoría 2, A3-51 y A3-54): si le hacen el corte Z a la vez
+    /// entra al corte o queda fuera de él, nunca en ninguno de los dos; y si sube dos veces a la vez, se guarda una y la otra la encuentra.
+    /// </remarks>
     public async Task<MovimientoCaja> MovimientoDeContingenciaAsync(Guid turnoId, MovimientoContingenciaDto m, CancellationToken ct = default, bool aEleventa = false)
     {
         if (await db.MovimientosCaja.FindAsync([m.Id], ct) is { } existente)
             return existente;
-        var turno = await TurnoPorIdAsync(turnoId, ct);
-        var movimiento = new MovimientoCaja
+        await using var tx = await TransaccionPropiaAsync(ct);
+        try
         {
-            Id = m.Id, TurnoId = turno.Id, Tipo = m.Tipo, MontoCentavos = m.MontoCentavos, Motivo = m.Motivo.Trim(), UsuarioId = m.UsuarioId,
-            FechaUtc = m.FechaUtc, EnContingencia = true, FueraDeCorteUtc = turno.Abierto ? null : Ahora,
-        };
-        db.MovimientosCaja.Add(movimiento);
-        db.AperturasCajon.Add(new AperturaCajon { CajaId = turno.CajaId, TurnoId = turno.Id, UsuarioId = m.UsuarioId, Motivo = MotivoApertura.SinVenta, Nota = $"{m.Tipo}: {movimiento.Motivo}", FechaUtc = m.FechaUtc });
-        if (!turno.Abierto)
-        {
-            var entrada = m.Tipo == TipoMovimientoCaja.Entrada;
-            await AvisarFueraDeCorteAsync(turno, movimiento.Id,
-                $"La {(entrada ? "entrada" : "salida")} de efectivo de las {HoraMexico.ALocal(m.FechaUtc):HH:mm} por {AlertasTelegram.Dinero(m.MontoCentavos)} ({movimiento.Motivo})",
-                entrada ? m.MontoCentavos : -m.MontoCentavos, ct);
+            if (await db.MovimientosCaja.AsNoTracking().FirstOrDefaultAsync(x => x.Id == m.Id, ct) is { } guardado)
+                return guardado;
+            var turno = await TurnoPorIdAsync(turnoId, ct);
+            await db.Entry(turno).ReloadAsync(ct);
+            var movimiento = new MovimientoCaja
+            {
+                Id = m.Id, TurnoId = turno.Id, Tipo = m.Tipo, MontoCentavos = m.MontoCentavos, Motivo = m.Motivo.Trim(), UsuarioId = m.UsuarioId,
+                FechaUtc = m.FechaUtc, EnContingencia = true, FueraDeCorteUtc = turno.Abierto ? null : Ahora,
+            };
+            db.MovimientosCaja.Add(movimiento);
+            db.AperturasCajon.Add(new AperturaCajon { CajaId = turno.CajaId, TurnoId = turno.Id, UsuarioId = m.UsuarioId, Motivo = MotivoApertura.SinVenta, Nota = $"{m.Tipo}: {movimiento.Motivo}", FechaUtc = m.FechaUtc });
+            if (!turno.Abierto)
+            {
+                var entrada = m.Tipo == TipoMovimientoCaja.Entrada;
+                await AvisarFueraDeCorteAsync(turno, movimiento.Id,
+                    $"La {(entrada ? "entrada" : "salida")} de efectivo de las {HoraMexico.ALocal(m.FechaUtc):HH:mm} por {AlertasTelegram.Dinero(m.MontoCentavos)} ({movimiento.Motivo})",
+                    entrada ? m.MontoCentavos : -m.MontoCentavos, ct);
+            }
+            await new RevisionDeLaBandeja(db).MovimientoAsync(movimiento, turno, ct);
+            await EncolarParaEleventaAsync(movimiento, aEleventa, ct);
+            await db.SaveChangesAsync(ct);
+            if (tx is not null)
+                await tx.CommitAsync(ct);
+            return movimiento;
         }
-        await EncolarParaEleventaAsync(movimiento, aEleventa, ct);
-        await db.SaveChangesAsync(ct);
-        return movimiento;
+        catch
+        {
+            db.ChangeTracker.Clear();
+            throw;
+        }
     }
 
     /// <summary>
@@ -841,17 +881,20 @@ public sealed class RegistroCaja(PosDbContext db)
             var turno = await TurnoAbiertoAlDiaAsync(turnoId, ct);
             var contado = c.ContadoCentavos
                 ?? (c.Conteo is { } conteo ? Denominaciones.Total(conteo) : throw new ArgumentException("El corte sin conexión no trae lo que se contó."));
+            // Su hora, entre la apertura del turno y ahora, y quien lo hizo, con los permisos del servicio (auditoría 2, A9-01): si no, «Por revisar».
+            var cajero = await NombreAsync(turno.CajeroId, ct);
+            var fecha = await new RevisionDeLaBandeja(db).CorteAsync(turno, c, cajero, ct);
             var corte = CalculoCorte.Calcular(turno, await VentasAsync(turno.Id, ct), await MovimientosAsync(turno.Id, ct), TipoCorte.Z, c.RealizadoPorId,
-                c.FechaUtc, contado, await DevolucionesAsync(turno.Id, ct), await AbonosAsync(turno.Id, ct));
+                fecha, contado, await DevolucionesAsync(turno.Id, ct), await AbonosAsync(turno.Id, ct));
             corte.Id = c.Id;
             corte.EnContingencia = true;
-            turno.CerradoUtc = c.FechaUtc;
+            turno.CerradoUtc = fecha;
             db.Bitacora.Add(new Bitacora
             {
                 SucursalId = turno.SucursalId, CajaId = turno.CajaId, UsuarioId = c.RealizadoPorId, Accion = AccionControlada.CorteZ,
-                Detalle = $"Corte del turno de {await NombreAsync(turno.CajeroId, ct)} sin conexión: esperado {AlertasTelegram.Dinero(corte.EsperadoCentavos)}, "
+                Detalle = $"Corte del turno de {cajero} sin conexión: esperado {AlertasTelegram.Dinero(corte.EsperadoCentavos)}, "
                     + $"contado {AlertasTelegram.Dinero(corte.ContadoCentavos.GetValueOrDefault())}",
-                MontoCentavos = corte.DiferenciaCentavos, Resultado = ResultadoBitacora.Hecho, FechaUtc = c.FechaUtc, EnContingencia = true,
+                MontoCentavos = corte.DiferenciaCentavos, Resultado = ResultadoBitacora.Hecho, FechaUtc = fecha, EnContingencia = true,
             });
             db.Cortes.Add(corte);
             await CerrarEnEleventaAsync(turno, ct);
@@ -870,12 +913,49 @@ public sealed class RegistroCaja(PosDbContext db)
         }
     }
 
-    /// <summary>La caja avisa el último folio que usó sin conexión: aunque una venta no haya subido, ese folio no se repite.</summary>
-    public async Task FolioUsadoAsync(Guid cajaId, int folio, CancellationToken ct = default)
+    /// <summary>
+    /// La caja avisa el último folio que usó sin conexión: aunque una venta no haya subido, ese folio no se repite. Con
+    /// <paramref name="serie"/>, la de ese folio, si es de esa caja (<see cref="SerieSinConexion"/>); sin ella (una caja de antes), la de la caja.
+    /// </summary>
+    public async Task FolioUsadoAsync(Guid cajaId, int folio, CancellationToken ct = default, string? serie = null)
     {
         var caja = await db.Cajas.FindAsync([cajaId], ct) ?? throw new InvalidOperationException("La caja no existe.");
-        await AlcanzarFolioAsync(caja.SucursalId, caja.Serie, folio, ct);
+        await AlcanzarFolioAsync(caja.SucursalId, SerieSinConexion(caja, serie), folio, ct);
         await db.SaveChangesAsync(ct);
+    }
+
+    /// <summary>
+    /// La serie de lo que <paramref name="caja"/> cobró sin conexión, según lo que dice la caja (<paramref name="dice"/>): la suya o, en la
+    /// principal, <see cref="Folios.PrincipalSinConexion"/> (D7, 2026-12-03). Sin nada (una caja de antes), la de la caja: la principal de
+    /// antes seguía el consecutivo sin letra. Otra que no es de la caja no se acepta.
+    /// </summary>
+    public static string SerieSinConexion(Caja caja, string? dice)
+    {
+        if (dice is null || dice == caja.Serie)
+            return caja.Serie;
+        if (dice == Folios.SinConexion(caja.Serie))
+            return dice;
+        throw new ArgumentException($"La serie {dice} no es la de {caja.Nombre}.");
+    }
+
+    /// <summary>
+    /// La venta ya estaba (se cobró en línea y la caja no supo) y su ticket salió con el folio <paramref name="serie"/>-<paramref name="folio"/>
+    /// de la caja (auditoría 2, A3-50): su nota lo dice, para que ese folio la encuentre (<see cref="ConFolioImpreso"/>), y la serie de la caja
+    /// sigue después de él. Si ya lo decía, nada.
+    /// </summary>
+    public async Task FolioImpresoAsync(Guid ventaId, string serie, int folio, CancellationToken ct = default)
+    {
+        if (await db.Ventas.SingleOrDefaultAsync(v => v.Id == ventaId, ct) is not { } venta || !venta.AnotarFolioImpreso(serie, folio))
+            return;
+        await AlcanzarFolioAsync(venta.SucursalId, serie, folio, ct);
+        await db.SaveChangesAsync(ct);
+    }
+
+    /// <summary>La venta cuyo ticket salió con ese folio, otro que el suyo (<see cref="FolioImpresoAsync"/>): su nota empieza con él.</summary>
+    public static System.Linq.Expressions.Expression<Func<Venta, bool>> ConFolioImpreso(string serie, int folio)
+    {
+        var aviso = NotaDelTicket.FolioImpreso(serie, folio);
+        return v => v.Nota != null && v.Nota.StartsWith(aviso);
     }
 
     /// <summary>Si la caja usó folios sin conexión, la serie sigue después del más alto.</summary>

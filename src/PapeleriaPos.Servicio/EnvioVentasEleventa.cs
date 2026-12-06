@@ -79,6 +79,38 @@ public sealed class EnvioVentasEleventa(
     private volatile Rechazo? _rechazado;
     // Si ya se comparó, en este arranque, la base a la que se escribe con la de la bandeja.
     private volatile bool _baseRevisada;
+    // Eleventa tiene una versión de su base en la que el puente no se probó (VersionDeEleventa): no se le escribe. Vacío si la última vista sí.
+    private volatile VersionSinProbar? _versionSinProbar;
+
+    private sealed record VersionSinProbar(int? Version, DateTime RevisarDespuesUtc);
+
+    /// <summary>Cada cuánto vuelve a intentar la bandeja con una versión de eleventa sin probar (la lectura la vuelve a ver en cada vuelta).</summary>
+    public static readonly TimeSpan RevisarLaVersion = TimeSpan.FromMinutes(5);
+
+    /// <summary>
+    /// La versión de la base de eleventa que vio la lectura (o un intento de escribir): si no es una probada, la bandeja deja de escribir (lo que va
+    /// a eleventa espera) y la caja lo dice; si es una probada, vuelve a escribir (auditoría 2, A11-54).
+    /// </summary>
+    public void VersionLeida(int? version)
+    {
+        var probadas = opciones.Probadas();
+        if (version is { } v && probadas.Contains(v))
+        {
+            if (_versionSinProbar is not null)
+            {
+                _versionSinProbar = null;
+                log.LogInformation("Puente con eleventa · eleventa tiene la versión {Version} de su base, probada: se le vuelve a escribir", v);
+                Despertar();
+            }
+            return;
+        }
+        if (_versionSinProbar is null)
+            log.LogError("Puente con eleventa · {Motivo}", VersionDeEleventa.NoProbada(version, probadas));
+        _versionSinProbar = new VersionSinProbar(version, reloj.GetUtcNow().UtcDateTime + RevisarLaVersion);
+    }
+
+    /// <summary>Lo que dice la pantalla si eleventa tiene una versión de su base que el puente no conoce; vacío si no.</summary>
+    public string? VersionSinProbarTexto() => _versionSinProbar is { } sin ? VersionDeEleventa.NoProbada(sin.Version, opciones.Probadas()) : null;
 
     // El respaldo de eleventa del día: cuándo se intentó, por qué no se pudo y cuándo se vuelve a intentar.
     private DateOnly? _respaldoIntentado;
@@ -476,7 +508,9 @@ public sealed class EnvioVentasEleventa(
             DevolucionesConEleventa.Ligar(db, porAnotar, tomadas, reloj.GetUtcNow().UtcDateTime);
             anotacion = $" (en eleventa: {string.Join(", ", tomadas.Select(t => $"{(t.EsCancelacion ? "cancelación" : "devolución")} #{t.Id} del {t.DevueltoEn:dd/MM HH:mm}"))})";
         }
-        envio.Estado = EstadoEnvioEleventa.AMano;
+        // Con la hora en que se marca, como la de lo que llega solo: quien la capturó en eleventa lo hizo antes. Así el aviso de lo contado allá
+        // con esto sin llegar sigue al marcarla, que es cuando la existencia queda contada dos veces (auditoría 2, A11-55).
+        (envio.Estado, envio.EnviadaUtc) = (EstadoEnvioEleventa.AMano, reloj.GetUtcNow().UtcDateTime);
         envio.Error = Recortar($"Se anotó a mano en eleventa{anotacion}. {envio.Error}".Trim());
         control.Anotar($"Anotó a mano en eleventa: {anotado?.Descripcion ?? envio.Tipo.ToString()}{anotacion}", anotado?.TotalCentavos);
         // Antes de guardarlo: una lectura de eleventa a medias no sabe si lo leyó antes o después de que se registrara allá.
@@ -528,7 +562,8 @@ public sealed class EnvioVentasEleventa(
             return false;
         var control = await ConPermisoAsync(db, envio, s);
         var resuelto = (await EstadoAsync(db)).PorAtender.FirstOrDefault(e => e.Id == id);
-        envio.Estado = EstadoEnvioEleventa.AMano;
+        // Con la hora en que se marca, como al anotarla a mano (AnotarAManoAsync).
+        (envio.Estado, envio.EnviadaUtc) = (EstadoEnvioEleventa.AMano, reloj.GetUtcNow().UtcDateTime);
         envio.Error = Recortar($"{DevolucionesConEleventa.ResueltaAMano} {envio.Error}".Trim());
         control.Anotar($"Resolvió a mano en eleventa, sin elegir su anotación: {resuelto?.Descripcion ?? envio.Tipo.ToString()}", resuelto?.TotalCentavos);
         EnCurso.AnotadoAMano(envio.Id);
@@ -760,13 +795,26 @@ public sealed class EnvioVentasEleventa(
     public const string FaltaConfiguracion = "Falta el servidor, la base, la clave, la caja o el cajero de eleventa en la configuración. "
         + "Lo que se vende espera en la bandeja y se manda solo en cuanto se corrija; si sigue igual, avísale al dueño.";
 
+    /// <summary>Cuántos de cada cosa (por revisar, pendientes, folios repetidos) trae la lista de la bandeja, los más viejos.</summary>
+    public const int MasViejosEnLaLista = 100;
+
     public async Task<EstadoEnviosEleventaDto> EstadoAsync(PosDbContext db)
     {
         // Un folio repetido se avisa lo que dura poder devolver ese ticket; sus reimpresiones siguen con la marca.
         var repetidosDesde = reloj.GetUtcNow().UtcDateTime.AddDays(-DiasDelFolioRepetido);
-        var porAtender = await db.EnviosAEleventa.AsNoTracking()
-            .Where(e => e.Estado == EstadoEnvioEleventa.Pendiente || e.Estado == EstadoEnvioEleventa.PorRevisar || e.FolioRepetido && e.EnviadaUtc >= repetidosDesde)
-            .OrderBy(e => e.CreadoUtc).Take(100).ToListAsync();
+        // Hasta 100 de cada cosa, los más viejos: con meses de uso pueden juntarse más de 100 pendientes, y lo por revisar o un folio repetido
+        // no debe quedar fuera de la lista por eso (auditoría 2, A11-58).
+        var porAtender = (await db.EnviosAEleventa.AsNoTracking().Where(e => e.Estado == EstadoEnvioEleventa.PorRevisar)
+                .OrderBy(e => e.CreadoUtc).Take(MasViejosEnLaLista).ToListAsync())
+            .Concat(await db.EnviosAEleventa.AsNoTracking().Where(e => e.Estado == EstadoEnvioEleventa.Pendiente)
+                .OrderBy(e => e.CreadoUtc).Take(MasViejosEnLaLista).ToListAsync())
+            .Concat(await db.EnviosAEleventa.AsNoTracking().Where(e => e.Estado != EstadoEnvioEleventa.PorRevisar && e.Estado != EstadoEnvioEleventa.Pendiente
+                    && e.FolioRepetido && e.EnviadaUtc >= repetidosDesde)
+                .OrderBy(e => e.CreadoUtc).Take(MasViejosEnLaLista).ToListAsync())
+            .OrderBy(e => e.CreadoUtc).ToList();
+        // Los folios repetidos se cuentan aparte: la lista puede venir cortada.
+        var foliosRepetidos = await db.EnviosAEleventa.AsNoTracking()
+            .CountAsync(e => e.FolioRepetido && (e.EnviadaUtc >= repetidosDesde || e.Estado == EstadoEnvioEleventa.Pendiente || e.Estado == EstadoEnvioEleventa.PorRevisar));
         var ventaIds = porAtender.Where(e => e.VentaId is not null).Select(e => e.VentaId!.Value).Distinct().ToList();
         var ventas = await db.Ventas.AsNoTracking().Where(v => ventaIds.Contains(v.Id))
             .Select(v => new { v.Id, v.Serie, v.Folio, v.PagadaUtc, Total = v.TotalCentavos + v.RedondeoCentavos }).ToDictionaryAsync(v => v.Id);
@@ -827,7 +875,7 @@ public sealed class EnvioVentasEleventa(
             opciones.Escribir && _servidor is null ? FaltaConfiguracion : opciones.Escribir ? opciones.ProblemaDeLasCajas() : null,
             conteo.Where(c => c.Key == EstadoEnvioEleventa.Pendiente).Sum(c => c.Cuantos),
             conteo.Where(c => c.Key == EstadoEnvioEleventa.PorRevisar).Sum(c => c.Cuantos),
-            porAtender.Count(e => e.FolioRepetido),
+            foliosRepetidos,
             _ultimoEnvioUtc is { } u ? HoraMexico.ALocal(u) : null, _ultimoError,
             porAtender.Select(Dto).ToList(),
             conteo.Where(c => c.Key == EstadoEnvioEleventa.Enviada).Sum(c => c.Cuantos));
@@ -886,7 +934,7 @@ public sealed class EnvioVentasEleventa(
             var ahora = reloj.GetUtcNow().UtcDateTime;
             // Sin red hace poco: la vuelta lo vuelve a intentar; aquí no se espera otra vez a que no conteste. Con el puente
             // detenido (eleventa se restauró), sus números ya no dicen qué es de quién.
-            if (ahora < _sinRedHastaUtc || await RestauracionDeEleventa.DetencionAsync(db, ct) is not null
+            if (ahora < _sinRedHastaUtc || _versionSinProbar is not null || await RestauracionDeEleventa.DetencionAsync(db, ct) is not null
                 || await FoliosRepetidos.PorRevisarAsync(db, ahora, ct) is not { Count: > 0 } enviadas)
                 return true;
             // Con un límite: una llamada colgada no detiene la bandeja (es como si no hubiera red). Se deja de esperar, sin
@@ -964,6 +1012,9 @@ public sealed class EnvioVentasEleventa(
         _respaldarPronto = false;
         if (!PuedeEscribir(hoy))
             return;
+        // Eleventa tiene una versión de su base que no se probó: lo de la bandeja espera; cada tanto se vuelve a intentar (lo primero revisa la versión).
+        if (_versionSinProbar is { } sinProbar && reloj.GetUtcNow().UtcDateTime < sinProbar.RevisarDespuesUtc)
+            return;
         // Cada caja del POS con su fila (el modo multicaja con el puente, 2026-11-09): si lo de una no entra (su eleventa no tiene turno
         // abierto, le falta su caja de allá), lo suyo espera y lo de las demás sigue. La devolución de una venta que no entró también
         // espera, sea de la caja que sea. Sin red no entra lo de nadie: no se le insiste a eleventa con lo de cada caja.
@@ -986,6 +1037,10 @@ public sealed class EnvioVentasEleventa(
                     || await MandarAsync(db, envio, ct), ct, delCatalogo: e.Tipo.SinTurno()))
                 continue;
             if (!espera && reloj.GetUtcNow().UtcDateTime < _sinRedHastaUtc)
+                return;
+            // Eleventa tiene una versión de su base que no se probó (lo acaba de ver este intento, o la lectura): no se intenta lo que sigue,
+            // tampoco lo que no lleva turno; espera a la siguiente revisión (A11-54).
+            if (_versionSinProbar is { } sinProbarAhora && reloj.GetUtcNow().UtcDateTime < sinProbarAhora.RevisarDespuesUtc)
                 return;
             // Eleventa se restauró a medio recorrido: el puente ya se detuvo, no se le insiste con lo que sigue.
             if (esAjuste && await UnoAsync(async db => await RestauracionDeEleventa.DetencionAsync(db, ct) is not null, ct))
@@ -1179,6 +1234,11 @@ public sealed class EnvioVentasEleventa(
                 resultado = (null, "falta el respaldo de eleventa del día: se manda en cuanto esté");
                 return true;
             }
+            if (_versionSinProbar is not null)
+            {
+                resultado = (null, "eleventa tiene una versión de su base en la que el puente no se probó: espera en la bandeja");
+                return true;
+            }
             // Lo que estaba antes en la bandeja va primero: se pide la vuelta y el ticket sale con el folio de la caja.
             if (await HayAlgoAntesAsync(db, envio, ct))
             {
@@ -1256,6 +1316,8 @@ public sealed class EnvioVentasEleventa(
         {
             Huella = await RestauracionDeEleventa.HuellaAsync(db, reloj.GetUtcNow().UtcDateTime, RestauracionDeEleventa.AlEscribir, ct),
             SigueEsperando = () => Volatile.Read(ref perdido) == 0,
+            // Y solo en una versión de su base en la que el puente se probó (auditoría 2, A11-54).
+            Versiones = opciones.Probadas(),
         };
         // El turno propio (TurnoPropioEnEleventa): todas las cajas del POS escriben en el turno que abrió el puente, anotado en esta base.
         // Lo que lleva turno lo toma de ahí (o lo anota, con su hora de inicio, antes de abrirlo allá: se guarda abajo, antes de escribir);
@@ -1658,6 +1720,16 @@ public sealed class EnvioVentasEleventa(
             _sinRedHastaUtc = default;
             (nivel, resultado) = (LogLevel.Warning, $"por revisar ({ex.Motivo}): {ex.Message}");
         }
+        catch (EleventaDeOtraVersion ex)
+        {
+            // Eleventa se actualizó a una versión de su base en la que el puente no se probó: no se escribió nada. No es un rechazo (nada queda
+            // por revisar) ni cuenta como lo atorado: esto y lo demás espera hasta que se pruebe esa versión.
+            envio.Error = Recortar(ex.Message);
+            EnCurso.Rechazado(envio.Id);
+            _sinRedHastaUtc = default;
+            VersionLeida(ex.Version);
+            (nivel, resultado) = (LogLevel.Error, $"no se escribió: {ex.Message}");
+        }
         catch (EleventaRestaurada ex)
         {
             // Eleventa ya no tiene lo que le mandó la caja 2: no se escribió nada. El puente se detiene (no escribe ni aplica la
@@ -1747,6 +1819,14 @@ public sealed class EnvioVentasEleventa(
                 propio.TurnoEleventa = deEleventa.Id;
                 log.LogInformation("Turno propio · el turno del POS en eleventa es el {Turno} de la caja {Caja} (abierto el {Abierto})", deEleventa.Id, caja.CajaId,
                     deEleventa.InicioLocal.ToString("dd/MM HH:mm", CultureInfo.InvariantCulture));
+                // Uno que abrió el puente y esta base ya no recordaba (se restauró un respaldo del POS de antes de abrirlo): se adoptó, con su hora
+                // de inicio, que es con la que se reconoce y la que dice cuánto lleva abierto (auditoría 2, A11-51).
+                if (!TurnoPropioEnEleventa.EsElMismo(deEleventa.InicioLocal, HoraMexico.ALocal(propio.InicioUtc)))
+                {
+                    propio.InicioUtc = HoraMexico.AUtc(deEleventa.InicioLocal);
+                    log.LogWarning("Turno propio · esta base no recordaba el turno {Turno} que el puente abrió en eleventa el {Abierto} (¿se restauró un respaldo del POS?): "
+                        + "se siguió en él", deEleventa.Id, deEleventa.InicioLocal.ToString("dd/MM HH:mm", CultureInfo.InvariantCulture));
+                }
             }
             if (envio.Tipo == TipoEnvioEleventa.CierreDeTurno)
             {
