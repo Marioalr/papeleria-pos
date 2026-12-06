@@ -3,7 +3,9 @@ namespace PapeleriaPos.Nucleo.Ventas;
 /// <summary>
 /// Dinero que regresa al cliente por una venta: una cancelación (todo el ticket, en su mismo turno) o una devolución
 /// (algunos artículos, con ticket y hasta 7 días). El reembolso sale en efectivo de la caja donde se hace, exacto como el
-/// cobro (2026-12-05). De una venta fiada, lo devuelto baja primero su cuenta (<see cref="AlCreditoCentavos"/>).
+/// cobro (2026-12-05). De una venta fiada, lo devuelto baja primero su cuenta (<see cref="AlCreditoCentavos"/>). Lo pagado por
+/// transferencia no sale de la caja (decisión D4 del dueño, 2026-12-03): se regresa por transferencia, o nada si la transferencia se
+/// rechazó (<see cref="CalculoDevolucion.PorSuMedio"/>).
 /// </summary>
 public class Devolucion
 {
@@ -23,7 +25,10 @@ public class Devolucion
     public required string Motivo { get; set; }
     public long TotalCentavos { get; set; }
 
-    /// <summary>Lo que salió de la caja en efectivo. En una cancelación pagada con tarjeta o transferencia es menos que el total.</summary>
+    /// <summary>
+    /// Lo que salió de la caja en efectivo. En una cancelación pagada con tarjeta o transferencia, o en una devolución de lo pagado por
+    /// transferencia (D4, 2026-12-03), es menos que el total.
+    /// </summary>
     public long ReembolsoEfectivoCentavos { get; set; }
 
     /// <summary>
@@ -69,19 +74,29 @@ public sealed record LineaPorDevolver(Guid VentaLineaId, Cantidad Cantidad, bool
 /// es sin lo fiado: lo fiado se devuelve a la cuenta, no en dinero.
 /// </summary>
 /// <param name="PagadoCentavos">
-/// Lo que pagó en dinero: lo cobrado menos lo fiado. En una venta que se cobró al peso (antes del 2026-12-05), con su redondeo.
+/// Lo que pagó en dinero: lo cobrado menos lo fiado. En una venta que se cobró al peso (antes del 2026-12-05), con su redondeo. Sin lo
+/// pagado por transferencia (D4, 2026-12-03): eso no sale en efectivo.
 /// </param>
-/// <param name="DevueltoCentavos">Lo que se devolvió en dinero antes (sin lo que fue a la cuenta).</param>
+/// <param name="DevueltoCentavos">Lo que se devolvió en dinero antes (sin lo que fue a la cuenta ni lo de la transferencia).</param>
 /// <param name="ReembolsadoCentavos">Lo que ya salió en efectivo por esas devoluciones.</param>
 public sealed record ResumenReembolsos(long PagadoCentavos, long DevueltoCentavos, long ReembolsadoCentavos)
 {
     public static ResumenReembolsos De(Venta venta, IEnumerable<Devolucion> anteriores)
     {
         var lista = anteriores.Where(d => d.VentaId == venta.Id).ToList();
-        return new ResumenReembolsos(venta.TotalCobradoCentavos - venta.CreditoCentavos,
-            lista.Sum(d => Math.Max(0, d.TotalCentavos - d.AlCreditoCentavos)), lista.Sum(d => d.ReembolsoEfectivoCentavos));
+        return new ResumenReembolsos(venta.TotalCobradoCentavos - venta.CreditoCentavos - CalculoDevolucion.TransferenciasDe(venta),
+            lista.Sum(d => Math.Max(0, d.TotalCentavos - d.AlCreditoCentavos - CalculoDevolucion.DeLaTransferencia(venta, d))),
+            lista.Sum(d => d.ReembolsoEfectivoCentavos));
     }
 }
+
+/// <summary>
+/// Lo de una devolución que no sale de la caja porque se pagó por transferencia (D4, 2026-12-03, que cambia el «en efectivo» del
+/// 2026-10-03). En una cancelación, también lo pagado con tarjeta, que se regresa por su medio como siempre.
+/// </summary>
+/// <param name="PorSuMedioCentavos">Se le regresa al cliente por transferencia (o, al cancelar, por su tarjeta): no sale del cajón.</param>
+/// <param name="NoLlegoCentavos">Lo de una transferencia que se rechazó: nunca entró, así que no se regresa.</param>
+public sealed record ReembolsoPorMedio(long PorSuMedioCentavos, long NoLlegoCentavos);
 
 /// <summary>
 /// Los trabajos que vuelven a estar por cobrar con una devolución (<see cref="CalculoDevolucion.ImpresionesQueLibera"/>).
@@ -198,10 +213,54 @@ public static class CalculoDevolucion
         var alCreditoImpresiones = AlCredito(venta, previas, impresiones, devolucion.TotalCentavos - impresiones, completa, out var alCreditoMercancia);
         devolucion.AlCreditoCentavos = alCreditoImpresiones + alCreditoMercancia;
         var enDinero = Math.Max(0, devolucion.TotalCentavos - devolucion.AlCreditoCentavos);
-        devolucion.ReembolsoEfectivoCentavos = ReembolsoEnEfectivo(ResumenReembolsos.De(venta, previas), enDinero, completa);
-        devolucion.RedondeoCentavos = devolucion.ReembolsoEfectivoCentavos - enDinero;
+        // Lo pagado por transferencia no sale de la caja (D4, 2026-12-03) y va antes que el efectivo, como lo fiado: lo que queda de
+        // ella cubre primero lo devuelto. El redondeo es solo del efectivo.
+        var enEfectivo = enDinero - Math.Min(enDinero, Math.Max(0, TransferenciasDe(venta) - previas.Sum(d => DeLaTransferencia(venta, d))));
+        devolucion.ReembolsoEfectivoCentavos = ReembolsoEnEfectivo(ResumenReembolsos.De(venta, previas), enEfectivo, completa);
+        devolucion.RedondeoCentavos = devolucion.ReembolsoEfectivoCentavos - enEfectivo;
         return devolucion;
     }
+
+    /// <summary>Lo que se cobró por transferencia en la venta, haya llegado o no.</summary>
+    public static long TransferenciasDe(Venta venta) => venta.Cobros.Where(c => c.Forma == FormaPago.Transferencia).Sum(c => c.MontoCentavos);
+
+    /// <summary>
+    /// De una devolución (no de una cancelación), lo que tomó de lo pagado por transferencia: lo devuelto en dinero que no salió en
+    /// efectivo (sin su redondeo). No se guarda aparte; como lo que una cancelación regresa por su medio, sale de lo guardado. Las de
+    /// antes del 2026-12-05 regresaban la transferencia en efectivo: dan cero. De una venta sin transferencia, cero (la que se hizo en
+    /// eleventa no sale de esta caja, y no por eso es de una transferencia).
+    /// </summary>
+    public static long DeLaTransferencia(Venta venta, Devolucion d) =>
+        d.EsCancelacion || TransferenciasDe(venta) == 0
+            ? 0 : Math.Max(0, d.TotalCentavos - d.AlCreditoCentavos - (d.ReembolsoEfectivoCentavos - d.RedondeoCentavos));
+
+    /// <summary>
+    /// Lo que no salió de la caja por cómo se pagó (D4, 2026-12-03): qué se le regresa al cliente por su medio y qué no se regresa
+    /// porque la transferencia se rechazó. De una devolución, lo que tomó de la transferencia, primero lo rechazado (nunca entró), con
+    /// las devoluciones de antes del ticket ya tomadas; de una cancelación, todo lo pagado con tarjeta o transferencia.
+    /// </summary>
+    /// <param name="todas">Las devoluciones del ticket (esta incluida o no): cuentan las de antes de esta.</param>
+    public static ReembolsoPorMedio PorSuMedio(Venta venta, Devolucion devolucion, IEnumerable<Devolucion> todas)
+    {
+        var transferencias = venta.Cobros.Where(c => c.Forma == FormaPago.Transferencia).ToList();
+        var rechazado = transferencias.Where(c => c.Verificacion == Verificacion.Rechazada).Sum(c => c.MontoCentavos);
+        if (devolucion.EsCancelacion)
+            return new(venta.Cobros.Where(c => c.Forma is FormaPago.Tarjeta or FormaPago.Transferencia).Sum(c => c.MontoCentavos) - rechazado, rechazado);
+        var parte = DeLaTransferencia(venta, devolucion);
+        var antes = todas.Where(d => d.VentaId == venta.Id && d.Id != devolucion.Id
+                && (d.FechaUtc < devolucion.FechaUtc || d.FechaUtc == devolucion.FechaUtc && d.Id.CompareTo(devolucion.Id) < 0))
+            .Sum(d => DeLaTransferencia(venta, d));
+        var noLlego = Math.Clamp(rechazado - antes, 0, parte);
+        return new(parte - noLlego, noLlego);
+    }
+
+    /// <summary>
+    /// Si con esta devolución (o cancelación) se regresa por transferencia algo de una que sigue por verificar: entonces lo autoriza
+    /// quien verifica transferencias (D4, 2026-12-03).
+    /// </summary>
+    public static bool RegresaUnaPorVerificar(Venta venta, Devolucion devolucion, IEnumerable<Devolucion> todas) =>
+        venta.Cobros.Any(c => c.Forma == FormaPago.Transferencia && c.Verificacion == Verificacion.PorVerificar)
+        && PorSuMedio(venta, devolucion, todas).PorSuMedioCentavos > 0;
 
     /// <summary>
     /// Cuánto de esta devolución baja la cuenta del cliente, con la misma regla con que se cobró: lo fiado cubrió primero
@@ -233,9 +292,9 @@ public static class CalculoDevolucion
     /// ahora, con esto, sin pasar de lo que pagó el cliente, menos lo que ya se reembolsó. Al devolver lo último sale todo lo que
     /// falta de lo que pagó. Así la suma de los reembolsos es lo que entró, también de una venta que se cobró al peso antes del
     /// 2026-12-05: sus parciales salen exactas sin pasar de lo que entró, y la que completa el ticket lleva el redondeo (+ o −). Lo
-    /// que se pagó con tarjeta o transferencia también sale en efectivo, exacto.
+    /// que se pagó con tarjeta también sale en efectivo, exacto; lo pagado por transferencia no (D4, 2026-12-03).
     /// </summary>
-    /// <param name="totalCentavos">Lo que se devuelve ahora en dinero (sin lo que va a la cuenta).</param>
+    /// <param name="totalCentavos">Lo que se devuelve ahora en efectivo (sin lo que va a la cuenta ni lo de la transferencia).</param>
     public static long ReembolsoEnEfectivo(ResumenReembolsos antes, long totalCentavos, bool completaElTicket)
     {
         var objetivo = completaElTicket ? antes.PagadoCentavos : Math.Min(antes.DevueltoCentavos + totalCentavos, antes.PagadoCentavos);

@@ -398,6 +398,14 @@ public sealed class ReportesDeVentas(PosDbContext db)
         GROUP BY v."CajeroId"
         """;
 
+    /// <summary>Lo que devolvió cada quien en el periodo, del ticket de quien sea (auditoría 2, A9-55): quien hizo la devolución.</summary>
+    private const string DevolvioCadaQuienSql = """
+        SELECT d."UsuarioId" AS "CajeroId", COUNT(*) AS "Tickets", SUM(d."TotalCentavos") AS "Centavos"
+        FROM "Devoluciones" AS d
+        WHERE +d."SucursalId" = {0} AND d."FechaUtc" >= {1} AND d."FechaUtc" < {2} AND d."EsCancelacion" = 0
+        GROUP BY d."UsuarioId"
+        """;
+
     /// <summary>
     /// Los cortes del turno hechos en el periodo, a nombre del cajero del turno, como en el corte del día: un turno cuenta el de
     /// su último corte.
@@ -423,14 +431,17 @@ public sealed class ReportesDeVentas(PosDbContext db)
         var devuelto = await db.Database.SqlQueryRaw<DeUnCajero>(DevueltoPorCajeroSql, sucursal, r.DesdeUtc, r.HastaUtc)
             .ToDictionaryAsync(c => c.CajeroId, c => c.Centavos, ct);
         var cortes = await db.Database.SqlQueryRaw<CortesDeUnCajero>(CortesSql, sucursal, r.DesdeUtc, r.HastaUtc).ToDictionaryAsync(c => c.CajeroId, ct);
-        var nombres = (await VentasDeOtrosDias.NombresDeAsync(db, [.. vendido.Keys, .. devuelto.Keys, .. cortes.Keys], ct)).ToDictionary(u => u.Id, u => u.Nombre);
+        var devolvio = await db.Database.SqlQueryRaw<DeUnCajero>(DevolvioCadaQuienSql, sucursal, r.DesdeUtc, r.HastaUtc)
+            .ToDictionaryAsync(c => c.CajeroId, c => c.Centavos, ct);
+        var nombres = (await VentasDeOtrosDias.NombresDeAsync(db, [.. vendido.Keys, .. devuelto.Keys, .. cortes.Keys, .. devolvio.Keys], ct))
+            .ToDictionary(u => u.Id, u => u.Nombre);
         return nombres.Keys
             .Select(id =>
             {
                 var c = cortes.GetValueOrDefault(id);
                 return new CajeroReporteDto(id, nombres[id], (int)(vendido.GetValueOrDefault(id)?.Tickets ?? 0),
                     (vendido.GetValueOrDefault(id)?.Centavos ?? 0) - devuelto.GetValueOrDefault(id), (int)(c?.Cortes ?? 0), c?.Diferencia ?? 0,
-                    c?.Faltante ?? 0, c?.Sobrante ?? 0);
+                    c?.Faltante ?? 0, c?.Sobrante ?? 0, devolvio.GetValueOrDefault(id));
             })
             .OrderByDescending(c => c.VentaCentavos).ThenBy(c => c.Nombre, StringComparer.CurrentCulture)
             .ToList();

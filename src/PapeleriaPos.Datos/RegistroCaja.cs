@@ -712,6 +712,13 @@ public sealed class RegistroCaja(PosDbContext db)
 
         var control = new ServicioControl(db);
         await control.ExigirDeLaSesionAsync(usuarioId, venta.SucursalId, null, AccionControlada.VerificarTransferencia, ct);
+
+        // Se vuelve a revisar dentro de la transacción, como la de un abono (auditoría 2, A13-03): otra caja pudo revisarla mientras tanto,
+        // y entonces la segunda no pasa en lugar de dejar la bitácora con las dos cosas.
+        await using var tx = await TransaccionPropiaAsync(ct);
+        await db.Entry(cobro).ReloadAsync(ct);
+        if (cobro.Verificacion != Verificacion.PorVerificar)
+            throw new InvalidOperationException("Esa transferencia ya se revisó.");
         cobro.Verificacion = llego ? Verificacion.Verificada : Verificacion.Rechazada;
         cobro.VerificadoPorId = usuarioId;
         cobro.VerificadoUtc = Ahora;
@@ -719,6 +726,8 @@ public sealed class RegistroCaja(PosDbContext db)
             $"{(llego ? "Verificó" : "Rechazó")} la transferencia del ticket {venta.FolioTexto}" + (cobro.Referencia is { } r ? $" (ref. {r})" : ""),
             cobro.MontoCentavos, venta.Id);
         await db.SaveChangesAsync(ct);
+        if (tx is not null)
+            await tx.CommitAsync(ct);
         return cobro;
     }
 

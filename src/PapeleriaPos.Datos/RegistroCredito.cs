@@ -534,6 +534,11 @@ public sealed class RegistroCredito(PosDbContext db)
         {
             if (await db.Abonos.AsNoTracking().SingleOrDefaultAsync(a => a.Id == s.Id, ct) is { } guardado)
                 return LaMisma(guardado, clienteId);
+            // Como el abono: el turno se leyó antes del candado y, si le hicieron el corte a la vez, este efectivo ya no saldría de él
+            // (auditoría 2, A3-51).
+            await db.Entry(turno).ReloadAsync(ct);
+            if (!turno.Abierto)
+                throw new InvalidOperationException("El turno ya está cerrado: cambia de usuario (Ctrl+U) para abrir otro.");
             var cuenta = await CuentaAsync(cliente.Id, ct);
             if (s.SaldoVistoCentavos is { } visto && visto != cuenta.SaldoCentavos)
                 throw new InvalidOperationException(cuenta.SaldoCentavos switch
@@ -611,6 +616,9 @@ public sealed class RegistroCredito(PosDbContext db)
         {
             if (await db.Abonos.AsNoTracking().SingleOrDefaultAsync(x => x.Id == a.Id, ct) is { } guardado)
                 return guardado;
+            // El turno como está ya con el candado (auditoría 2, A3-51): si su corte Z se guardó mientras tanto, el abono queda fuera de
+            // ese corte y se avisa, en lugar de entrar a un turno cerrado sin contarse en ningún lado.
+            await db.Entry(turno).ReloadAsync(ct);
             var saldo = await SaldoAsync(cliente.Id, ct);
             var fecha = Acotar(a.FechaUtc, turno.AbiertoUtc);
             var referencia = string.IsNullOrWhiteSpace(a.Referencia) ? null : a.Referencia.Trim() is var r && r.Length > 60 ? r[..60] : r;
