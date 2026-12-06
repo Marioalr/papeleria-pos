@@ -6,7 +6,6 @@ using PapeleriaPos.Nucleo;
 using PapeleriaPos.Nucleo.Catalogo;
 using PapeleriaPos.Nucleo.Historico;
 using PapeleriaPos.Nucleo.Importacion;
-using ImportadorEleventa = PapeleriaPos.Eleventa.Importacion.VentasDeEleventa;
 
 namespace PapeleriaPos.Eleventa.Importacion;
 
@@ -89,7 +88,7 @@ public sealed class ResultadoImportacionFinal
 /// </summary>
 public static class ImportacionFinal
 {
-    private const string Origen = ImportadorEleventa.Origen;
+    private const string Origen = VentasDeEleventa.Origen;
 
     /// <summary>Cuántos renglones se borran por vuelta.</summary>
     private const int Grupo = 500;
@@ -107,13 +106,13 @@ public static class ImportacionFinal
         + $"del {Fecha(ultimaAquiUtc)}. Saca una copia nueva de eleventa.";
 
     /// <summary>Una venta del historial como está guardada.</summary>
-    private sealed record Guardada(Guid Id, Guid SucursalId, DateTime FechaUtc, string FolioOrigen, long TotalCentavos, bool Cancelada);
+    internal sealed record Guardada(Guid Id, Guid SucursalId, DateTime FechaUtc, string FolioOrigen, long TotalCentavos, bool Cancelada);
 
     /// <summary>
     /// Una línea del historial: lo que se compara para saber si el ticket cambió en eleventa (milésimas, precio, importe, costo
     /// y si es un artículo común: lo importado antes de marcarlos se vuelve a escribir).
     /// </summary>
-    private static (long, long, long, long, bool) Renglon(VentaHistoricaLinea l) =>
+    internal static (long, long, long, long, bool) Renglon(VentaHistoricaLinea l) =>
         (l.Cantidad.Milesimas, l.PrecioCentavos, l.ImporteCentavos, l.CostoCentavos, l.EsArticuloComun);
 
     /// <summary>
@@ -167,8 +166,8 @@ public static class ImportacionFinal
             ?? await IdentidadDeLaInstalacion.SucursalRequeridaAsync(db, ct);
 
         var lote = new ResultadoImportacion();
-        var variante = await VariantesAsync(db, e, mapeos, lote, r, ct);
-        var esComun = ImportadorEleventa.Comunes(e);
+        var variante = await VariantesAsync(db, e, mapeos, lote, r.Avisar, ct);
+        var esComun = VentasDeEleventa.Comunes(e);
         var lineasPorTicket = e.Lineas.ToLookup(l => l.TicketId);
         var aBorrar = new List<Guid>();
         var mapeosABorrar = new List<Guid>();
@@ -176,7 +175,7 @@ public static class ImportacionFinal
         {
             if (t.VendidoEn is null)
             {
-                r.Avisar(ImportadorEleventa.AvisoTicketAbierto);
+                r.Avisar(VentasDeEleventa.AvisoTicketAbierto);
                 continue;
             }
             // Una venta de la caja 2: ya está en la base.
@@ -184,7 +183,7 @@ public static class ImportacionFinal
                 continue;
 
             // Para comparar con lo guardado no hace falta saber de qué producto es cada línea (ni darlo de alta).
-            var como = ImportadorEleventa.Venta(t, lineasPorTicket[t.Id], sucursalId, _ => Guid.Empty, esComun, _ => { });
+            var como = VentasDeEleventa.Venta(t, lineasPorTicket[t.Id], sucursalId, _ => Guid.Empty, esComun, _ => { });
             r.Tickets++;
             if (!como.Cancelada)
                 r.TotalCentavos += como.TotalCentavos;
@@ -206,16 +205,16 @@ public static class ImportacionFinal
                 else
                     r.Actualizados++;
                 aBorrar.Add(guardada.Id);
-                lote.Ventas.Add(ImportadorEleventa.Venta(t, lineasPorTicket[t.Id], sucursalId, variante, esComun, r.Avisar, guardada.Id));
+                lote.Ventas.Add(VentasDeEleventa.Venta(t, lineasPorTicket[t.Id], sucursalId, variante, esComun, r.Avisar, guardada.Id));
                 continue;
             }
 
             if (mapeo is not null)
                 mapeosABorrar.Add(mapeo.Id);
             r.Nuevos++;
-            var nueva = ImportadorEleventa.Venta(t, lineasPorTicket[t.Id], sucursalId, variante, esComun, r.Avisar);
+            var nueva = VentasDeEleventa.Venta(t, lineasPorTicket[t.Id], sucursalId, variante, esComun, r.Avisar);
             lote.Ventas.Add(nueva);
-            ImportadorEleventa.Mapear(lote, nameof(VentaHistorica), t.Id.ToString(CultureInfo.InvariantCulture), nueva.Id);
+            VentasDeEleventa.Mapear(lote, nameof(VentaHistorica), t.Id.ToString(CultureInfo.InvariantCulture), nueva.Id);
         }
 
         // Lo que ya estaba y resultó ser de la caja 2 se quita; lo que ya no está en eleventa se deja.
@@ -247,7 +246,7 @@ public static class ImportacionFinal
                 mapeosABorrar.Add(m.Id);
             }
             foreach (var (ticket, venta) in delPuente.Tickets.Where(x => !ligados.Contains(x.Key)))
-                ImportadorEleventa.Mapear(lote, LoQueMandoElPuente.EntidadMapeo, ticket.ToString(CultureInfo.InvariantCulture), venta);
+                VentasDeEleventa.Mapear(lote, LoQueMandoElPuente.EntidadMapeo, ticket.ToString(CultureInfo.InvariantCulture), venta);
         }
 
         // El mínimo y el máximo de eleventa, a sus productos que aquí no tienen ninguno, una sola vez: si la base ya los trajo, son del
@@ -256,7 +255,7 @@ public static class ImportacionFinal
         if (!r.MinimosYaTraidos)
         {
             r.MinimosYMaximos = await MinimosYMaximosAsync(db, e, mapeos, r, ct);
-            ImportadorEleventa.Mapear(lote, ReglasEleventa.EntidadMinimosTraidos, ReglasEleventa.IdMinimosTraidos, Guid.Empty);
+            VentasDeEleventa.Mapear(lote, ReglasEleventa.EntidadMinimosTraidos, ReglasEleventa.IdMinimosTraidos, Guid.Empty);
         }
 
         // Primero lo que se va: sus líneas, las ventas y sus mapeos (las que se vuelven a escribir conservan su mapeo).
@@ -304,15 +303,15 @@ public static class ImportacionFinal
     /// inactivo que se creó para él en otra importación, o se crea uno (como al importar una base nueva). Un artículo común va
     /// al producto de los comunes de eleventa, uno solo para todos (el de otra importación, o se crea; 2026-10-24).
     /// </summary>
-    private static async Task<Func<FilaLinea, Guid>> VariantesAsync(PosDbContext db, DatosEleventa e, List<MapeoImportacion> mapeos,
-        ResultadoImportacion lote, ResultadoImportacionFinal r, CancellationToken ct)
+    internal static async Task<Func<FilaLinea, Guid>> VariantesAsync(PosDbContext db, DatosEleventa e, List<MapeoImportacion> mapeos,
+        ResultadoImportacion lote, Action<string> avisar, CancellationToken ct)
     {
         var existentes = (await db.Variantes.AsNoTracking().Select(v => v.Id).ToListAsync(ct)).ToHashSet();
         var mapeadas = mapeos.Where(m => m.Entidad == nameof(Variante) && existentes.Contains(m.IdNuevo)).ToList();
         var porId = mapeadas.Where(m => Numero(m.IdOrigen) is not null).GroupBy(m => Numero(m.IdOrigen)!.Value)
             .ToDictionary(g => g.Key, g => g.First().IdNuevo);
-        var porCodigo = mapeadas.Where(m => m.IdOrigen.StartsWith(ImportadorEleventa.IdPorCodigo, StringComparison.Ordinal))
-            .GroupBy(m => m.IdOrigen[ImportadorEleventa.IdPorCodigo.Length..], StringComparer.OrdinalIgnoreCase)
+        var porCodigo = mapeadas.Where(m => m.IdOrigen.StartsWith(VentasDeEleventa.IdPorCodigo, StringComparison.Ordinal))
+            .GroupBy(m => m.IdOrigen[VentasDeEleventa.IdPorCodigo.Length..], StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key, g => g.First().IdNuevo, StringComparer.OrdinalIgnoreCase);
         var duenoDelCodigo = new Dictionary<string, FilaProducto>(StringComparer.OrdinalIgnoreCase);
         foreach (var p in e.Productos.OrderBy(p => p.Eliminado).ThenBy(p => p.Id))
@@ -344,36 +343,36 @@ public static class ImportacionFinal
             return sinDepartamento;
         }
 
-        var esComun = ImportadorEleventa.Comunes(e);
-        var comun = mapeadas.FirstOrDefault(m => m.IdOrigen == ImportadorEleventa.IdArticuloComun)?.IdNuevo;
+        var esComun = VentasDeEleventa.Comunes(e);
+        var comun = mapeadas.FirstOrDefault(m => m.IdOrigen == VentasDeEleventa.IdArticuloComun)?.IdNuevo;
         var deComunes = e.Departamentos.FirstOrDefault(d => ReglasEleventa.EsDeComunes(d.Nombre)) is { } comunes
             && deptoDe.TryGetValue(comunes.Id, out var suyo) ? suyo : null;
         return l =>
         {
             if (esComun(l))
-                return comun ??= ImportadorEleventa.CrearProducto(lote, ImportadorEleventa.ArticuloComun, deComunes ?? DepartamentoDe(l.DepartamentoId),
-                    UnidadBase.PiezaAGranel, activo: false, codigo: null, ImportadorEleventa.IdArticuloComun).Id;
+                return comun ??= VentasDeEleventa.CrearProducto(lote, VentasDeEleventa.ArticuloComun, deComunes ?? DepartamentoDe(l.DepartamentoId),
+                    UnidadBase.PiezaAGranel, activo: false, codigo: null, VentasDeEleventa.IdArticuloComun).Id;
             var codigo = l.Codigo.Trim();
             if (duenoDelCodigo.TryGetValue(codigo, out var p))
             {
                 if (porId.TryGetValue(p.Id, out var id))
                     return id;
                 var unidad = ReglasEleventa.Unidad(p, conFracciones.Contains(codigo) || fraccionadas.Contains(p.Id), _ => { });
-                var deEleventa = ImportadorEleventa.CrearProducto(lote, p.Descripcion.Trim(), DepartamentoDe(p.DepartamentoId), unidad, activo: false,
+                var deEleventa = VentasDeEleventa.CrearProducto(lote, p.Descripcion.Trim(), DepartamentoDe(p.DepartamentoId), unidad, activo: false,
                     ocupados.Add(codigo) ? codigo : null, p.Id.ToString(CultureInfo.InvariantCulture));
                 // Con su mínimo y su máximo, como al importar: si la caja lo vuelve a leer en eleventa, lo adopta así.
-                ReglasEleventa.PonerMinimoYMaximo(deEleventa, llevaInventario: true, p, r.Avisar);
+                ReglasEleventa.PonerMinimoYMaximo(deEleventa, llevaInventario: true, p, avisar);
                 porId[p.Id] = deEleventa.Id;
-                r.Avisar(AvisoProductoSinLeer);
+                avisar(AvisoProductoSinLeer);
                 return deEleventa.Id;
             }
             if (porCodigo.TryGetValue(codigo, out var anterior))
                 return anterior;
-            var inactiva = ImportadorEleventa.CrearProducto(lote, l.Nombre.Trim(), DepartamentoDe(l.DepartamentoId),
+            var inactiva = VentasDeEleventa.CrearProducto(lote, l.Nombre.Trim(), DepartamentoDe(l.DepartamentoId),
                 conFracciones.Contains(codigo) ? UnidadBase.PiezaAGranel : UnidadBase.Pieza, activo: false, ocupados.Add(codigo) ? codigo : null,
-                ImportadorEleventa.IdPorCodigo + codigo);
+                VentasDeEleventa.IdPorCodigo + codigo);
             porCodigo[codigo] = inactiva.Id;
-            r.Avisar(ImportadorEleventa.AvisoCodigoInexistente);
+            avisar(VentasDeEleventa.AvisoCodigoInexistente);
             return inactiva.Id;
         };
     }
@@ -458,20 +457,20 @@ public static class ImportacionFinal
     /// El ticket como lo leía la importación antes del 2026-10-24, si tiene líneas viejas (sin <c>PRECIO_FINAL</c>, con
     /// <c>PRECIO_USADO</c>) que entonces entraban en $0; vacío si no tiene: se lee igual que antes.
     /// </summary>
-    private static VentaHistorica? SeLeiaMal(FilaTicket t, IEnumerable<FilaLinea> lineas, Guid sucursalId, Func<FilaLinea, bool> esComun)
+    internal static VentaHistorica? SeLeiaMal(FilaTicket t, IEnumerable<FilaLinea> lineas, Guid sucursalId, Func<FilaLinea, bool> esComun)
     {
         var lista = lineas.ToList();
         return lista.Any(l => l.PrecioFinal is null && l.PrecioUsado is not null)
-            ? ImportadorEleventa.Venta(t, lista.Select(l => l with { PrecioUsado = null }), sucursalId, _ => Guid.Empty, esComun, _ => { })
+            ? VentasDeEleventa.Venta(t, lista.Select(l => l with { PrecioUsado = null }), sucursalId, _ => Guid.Empty, esComun, _ => { })
             : null;
     }
 
     /// <summary>Si el ticket guardado es como está en eleventa: su encabezado y sus líneas (de qué producto es cada una no cuenta).</summary>
-    private static bool Igual(Guardada g, IEnumerable<(long, long, long, long, bool)> renglones, VentaHistorica como) =>
+    internal static bool Igual(Guardada g, IEnumerable<(long, long, long, long, bool)> renglones, VentaHistorica como) =>
         g.FechaUtc == como.FechaUtc && g.FolioOrigen == como.FolioOrigen && g.TotalCentavos == como.TotalCentavos && g.Cancelada == como.Cancelada
         && renglones.Order().SequenceEqual(como.Lineas.Select(Renglon).Order());
 
-    private static int? Numero(string texto) => int.TryParse(texto, NumberStyles.None, CultureInfo.InvariantCulture, out var n) ? n : null;
+    internal static int? Numero(string texto) => int.TryParse(texto, NumberStyles.None, CultureInfo.InvariantCulture, out var n) ? n : null;
 
     private static DateTime Min(DateTime? a, DateTime b) => a is { } x && x < b ? x : b;
 
