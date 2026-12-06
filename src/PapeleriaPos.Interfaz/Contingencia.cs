@@ -582,9 +582,11 @@ public sealed class Contingencia
     /// <summary>
     /// En la caja principal, el último folio sin letra que imprimió en línea: sin conexión ya usa la P (D7), así que
     /// <see cref="UltimoFolio"/> ya no lo lleva. Si se restaura un respaldo, el consecutivo sin letra regresa; al volver se le dice este
-    /// (<see cref="SiCambioLaBaseAsync"/>) para no dar otra vez el folio de un ticket que ya salió.
+    /// (<see cref="SiCambioLaBaseAsync"/>) para no dar otra vez el folio de un ticket que ya salió. Recién actualizada, hasta su primer
+    /// cobro en línea, no lo tiene aparte: el de antes era el de <see cref="UltimoFolio"/>, y se toma ese (el servicio se queda con el
+    /// mayor: si ya era de la P, un salto en el consecutivo es mejor que un folio repetido).
     /// </summary>
-    private int UltimoFolioEnLinea => _almacen.Leer<int?>(ClaveFolioEnLinea) ?? 0;
+    private int UltimoFolioEnLinea => _almacen.Leer<int?>(ClaveFolioEnLinea) ?? UltimoFolio;
 
     private const string ClaveFolioEnLinea = "folio-en-linea";
 
@@ -969,8 +971,8 @@ public sealed class Contingencia
                 await GuardarTurnoSinAltaAsync(turno, porque);
             if (UltimoFolio > 0)
                 await _http.PostAsync<object>($"api/cajas/{caja}/folio-usado", new FolioUsadoDto(UltimoFolio, SerieSinConexion), sinRespuesta: true, espera: EsperaSubida);
-            if (EsLaPrincipal && UltimoFolioEnLinea > 0)
-                await _http.PostAsync<object>($"api/cajas/{caja}/folio-usado", new FolioUsadoDto(UltimoFolioEnLinea, Folios.SinLetra), sinRespuesta: true, espera: EsperaSubida);
+            if (EsLaPrincipal && UltimoFolioEnLinea is > 0 and var sinLetra)
+                await _http.PostAsync<object>($"api/cajas/{caja}/folio-usado", new FolioUsadoDto(sinLetra, Folios.SinLetra), sinRespuesta: true, espera: EsperaSubida);
         }
         catch (ErrorCaja ex) when (ex.Codigo == "sin-conexion")
         {
