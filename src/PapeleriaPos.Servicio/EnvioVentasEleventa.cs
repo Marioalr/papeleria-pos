@@ -1035,6 +1035,10 @@ public sealed class EnvioVentasEleventa(
                 continue;
             if (!espera && reloj.GetUtcNow().UtcDateTime < _sinRedHastaUtc)
                 return;
+            // Eleventa tiene una versión de su base que no se probó (lo acaba de ver este intento, o la lectura): no se intenta lo que sigue,
+            // tampoco lo que no lleva turno; espera a la siguiente revisión (A11-54).
+            if (_versionSinProbar is { } sinProbarAhora && reloj.GetUtcNow().UtcDateTime < sinProbarAhora.RevisarDespuesUtc)
+                return;
             // Eleventa se restauró a medio recorrido: el puente ya se detuvo, no se le insiste con lo que sigue.
             if (esAjuste && await UnoAsync(async db => await RestauracionDeEleventa.DetencionAsync(db, ct) is not null, ct))
                 return;

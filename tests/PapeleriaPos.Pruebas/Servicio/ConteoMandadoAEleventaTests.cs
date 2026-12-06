@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using PapeleriaPos.Eleventa;
 using PapeleriaPos.Interfaz;
 using PapeleriaPos.Nucleo;
@@ -155,6 +156,38 @@ public sealed class ConteoMandadoAEleventaTests
     {
         await using var db = t.Servicio.Base();
         return await db.MovimientosInventario.CountAsync(m => m.VarianteId == t.De(producto) && m.DocumentoTipo == OrigenDelMovimiento.LecturaEleventa);
+    }
+
+    /// <summary>
+    /// Con una versión de eleventa en la que el puente no se probó, la vuelta deja de intentar en cuanto lo sabe: lo que no lleva turno (aquí, dos
+    /// ajustes de un conteo) tampoco se intenta uno por uno, cada uno con su conexión y su renglón de error (auditoría 2, A11-54).
+    /// </summary>
+    [FactConFirebird]
+    public async Task Con_una_version_sin_probar_la_vuelta_no_intenta_uno_por_uno_lo_que_no_lleva_turno()
+    {
+        await using var t = await TiendaAsync();
+        var ajustesAntes = await AjustesAsync(t);
+        await t.E.EjecutarAsync("UPDATE SCHEMA_INFO SET VERSION_DB = 217");
+        var lista = await ContarAsync(t, DateTime.UtcNow.AddMinutes(-1), (Pluma, 45), (Cuaderno, 14));
+        Assert.Equal("aceptada", (await Leer<EstadoConteoDto>(await AceptarAsync(t, lista, (Pluma, 45), (Cuaderno, 14)))).Estado);
+        await Task.Delay(1000);
+        var antes = await IntentosAsync();
+
+        // Una vuelta con la versión todavía sin revisar (como al pasar los minutos de espera): intenta lo primero, ve la versión y para.
+        t.Servicio.Fabrica.Services.GetRequiredService<PapeleriaPos.Servicio.EnvioVentasEleventa>().VersionLeida(VersionDeEleventa.DeLaTienda);
+        await EsperarAsync(IntentosAsync, x => x > antes);
+        await Task.Delay(1500);
+
+        Assert.Equal(antes + 1, await IntentosAsync());
+        Assert.Equal(ajustesAntes, await AjustesAsync(t));
+        await using (var db = t.Servicio.Base())
+            Assert.Equal(2, await db.EnviosAEleventa.CountAsync(x => x.Tipo == TipoEnvioEleventa.AjusteDeConteo && x.Estado == EstadoEnvioEleventa.Pendiente));
+
+        async Task<int> IntentosAsync()
+        {
+            await using var db = t.Servicio.Base();
+            return await db.EnviosAEleventa.Where(x => x.Tipo == TipoEnvioEleventa.AjusteDeConteo).SumAsync(x => x.Intentos);
+        }
     }
 
     [FactConFirebird]

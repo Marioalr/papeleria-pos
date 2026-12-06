@@ -26,6 +26,11 @@ public sealed class LecturaQueAvisaTests
         [.. (await c.Http.GetFromJsonAsync<List<AvisoDto>>($"api/sucursales/{c.Datos.SucursalId}/avisos?cajaId={c.Datos.Id}"))!
             .Where(a => a.Clave.StartsWith(LecturaEleventa.ClaveDeLaLectura, StringComparison.Ordinal)).Select(a => a.Texto)];
 
+    /// <summary>Los avisos de la lectura de eleventa en el «!», completos.</summary>
+    private static async Task<List<AvisoDto>> AvisosDeLaLecturaAsync(Caja c) =>
+        [.. (await c.Http.GetFromJsonAsync<List<AvisoDto>>($"api/sucursales/{c.Datos.SucursalId}/avisos?cajaId={c.Datos.Id}"))!
+            .Where(a => a.Clave.StartsWith(LecturaEleventa.ClaveDeLaLectura, StringComparison.Ordinal))];
+
     private static async Task<PuenteEleventaDto> PantallaAsync(Caja c) => (await c.Http.GetFromJsonAsync<PuenteEleventaDto>("api/eleventa/pantalla"))!;
 
     [Fact]
@@ -61,6 +66,23 @@ public sealed class LecturaQueAvisaTests
         Assert.Equal($"{LecturaEleventa.InicioNegativos}1 producto: Goma (-2.5). Las ventas de aquí restan aunque allá no haya: revisa su existencia con un conteo.",
             LecturaEleventa.Negativos(datos));
         Assert.Null(LecturaEleventa.Negativos(new DatosEleventa { Productos = datos.Productos, Existencias = [new FilaExistencia(1, 0)] }));
+    }
+
+    /// <summary>Un residuo de punto flotante (lo que queda al sumar y restar fracciones) no es una existencia negativa: no se avisa.</summary>
+    [Fact]
+    public void Un_residuo_de_punto_flotante_no_es_existencia_negativa()
+    {
+        var productos = new List<FilaProducto> { new(1, "A", "Lápiz", 'U', 1, 1, 2, 0, null, false), new(2, "B", "Goma", 'G', 1, 1, 2, 0, null, false) };
+        var residuo = 0.1 + 0.2 - 0.3 - 0.1 - 0.2 + 0.3 - 1e-14;
+
+        Assert.True(residuo < 0);
+        Assert.Null(LecturaEleventa.Negativos(new DatosEleventa
+        {
+            Productos = productos,
+            Existencias = [new FilaExistencia(1, residuo), new FilaExistencia(2, -0.0004)],
+        }));
+        Assert.Equal($"{LecturaEleventa.InicioNegativos}1 producto: Goma (-0.001). Las ventas de aquí restan aunque allá no haya: revisa su existencia con un conteo.",
+            LecturaEleventa.Negativos(new DatosEleventa { Productos = productos, Existencias = [new FilaExistencia(1, residuo), new FilaExistencia(2, -0.001)] }));
     }
 
     /// <summary>
@@ -122,11 +144,12 @@ public sealed class LecturaQueAvisaTests
     }
 
     /// <summary>
-    /// Un ajuste hecho en eleventa (Inventario › Ajustes) de la pluma mientras una venta de aquí espera en la bandeja: al llegar, esa venta se
-    /// resta otra vez. Antes nada lo decía; ahora el «!» lo dice. Un ajuste de otro producto, o de antes de la venta, no.
+    /// Un conteo hecho en eleventa (Inventario › Ajustes) de la pluma mientras una venta de aquí espera en la bandeja: al llegar, esa venta se
+    /// resta otra vez. Antes nada lo decía; ahora el «!» lo dice, y lo sigue diciendo cuando la venta ya llegó (es cuando hay que revisarlo),
+    /// hasta otro conteo de la pluma. Un conteo de antes de la venta, o de otro producto, no; un recibo (F4) de la pluma tampoco: suma lo recibido.
     /// </summary>
     [FactConFirebird]
-    public async Task Un_ajuste_en_eleventa_con_una_venta_de_aqui_sin_llegar_sale_en_el_signo()
+    public async Task Un_conteo_en_eleventa_con_una_venta_de_aqui_sin_llegar_sale_en_el_signo_hasta_otro_conteo()
     {
         var (e, _) = await EleventaAsync(abierta: false);
         await using var eleventa = e;
@@ -134,23 +157,49 @@ public sealed class LecturaQueAvisaTests
         await using var servicio = await ServicioDePrueba.CrearAsync(Ajustes(e.Servidor, leer: true));
         var c = await AbrirAsync(servicio, await MapearAsync(servicio));
         await EsperarPrimeraLecturaAsync(c);
-        await Ajustar(11, HoraLocal(0));
         await Ajustar(10, HoraLocal(30));
         // Sin turno de la caja en eleventa: la venta espera en la bandeja.
         await CobrarAsync(c, plumas: 2);
         Assert.Equal(1, (await EnviosAsync(c)).Pendientes);
+        // Lo de eleventa va con la hora al segundo: lo que sigue es de un segundo después de la venta.
+        await Task.Delay(1100);
+        await Ajustar(11, HoraLocal(0));
+        await Recibir(10, HoraLocal(0));
         await LeerAsync(c);
         Assert.Empty(await SignoAsync(c));
 
-        await Ajustar(10, HoraLocal(0).AddSeconds(30));
+        await Ajustar(10, HoraLocal(0));
         await LeerAsync(c);
+        var aviso = Assert.Single(await SignoAsync(c));
+        Assert.StartsWith($"{SincronizacionEleventa.InicioContadoConAlgoSinLlegar}Pluma punto fino mientras", aviso);
 
-        Assert.StartsWith($"{SincronizacionEleventa.InicioContadoConAlgoSinLlegar}Pluma punto fino mientras", Assert.Single(await SignoAsync(c)));
+        // La venta llega: la bandeja se vacía y el aviso sigue.
+        await e.AbrirCajaAsync(CajaEleventa, cajero: 7, HoraLocal(120), fondo: 300);
+        Assert.Equal(0, (await MandarAsync(c)).Pendientes);
+        await LeerAsync(c);
+        Assert.Equal([aviso], await SignoAsync(c));
+
+        // Otro conteo de la pluma en eleventa, con la venta ya allá: se quita.
+        await Task.Delay(1100);
+        await Ajustar(10, HoraLocal(0));
+        await LeerAsync(c);
+        Assert.Empty(await SignoAsync(c));
 
         Task Ajustar(int producto, DateTime cuando) => e.EjecutarAsync("""
             INSERT INTO INVENTARIO_AJUSTES (ID, FOLIO, CUANDO_FUE, PRODUCTO_ID, CANTIDAD, COSTO_UNITARIO, DESCRIPCION, MOTIVO, CAJA_ID, USUARIO_ID, ALMACEN_ID)
             VALUES (GEN_ID(GEN_INVENTARIO_AJUSTES_ID, 1), 0, @cuando, @producto, -1, 4, 'Ajuste', 'Conteo', 1, 1, 1)
             """, ("cuando", cuando), ("producto", producto));
+
+        async Task Recibir(int producto, DateTime cuando)
+        {
+            var id = Convert.ToInt32(await e.ValorAsync("SELECT GEN_ID(GEN_INVENTARIO_RECIBOS_ID, 1) FROM RDB$DATABASE"));
+            await e.EjecutarAsync("INSERT INTO INVENTARIO_RECIBOS (ID, FOLIO, RECIBIDO_EN, CAJA_ID, USUARIO_ID, ALMACEN_ID) VALUES (@id, @id, @cuando, 1, 1, 1)",
+                ("id", id), ("cuando", cuando));
+            await e.EjecutarAsync("""
+                INSERT INTO INVENTARIO_RECIBOS_DETALLE (INVENTARIO_RECIBO_ID, SECUENCIA, PRODUCTO_ID, CANTIDAD_RECIBIDA, COSTO_UNITARIO)
+                VALUES (@id, 1, @producto, 6, 4)
+                """, ("id", id), ("producto", producto));
+        }
     }
 
     /// <summary>
@@ -167,10 +216,12 @@ public sealed class LecturaQueAvisaTests
         var c = await AbrirAsync(servicio, await MapearAsync(servicio));
         await EsperarPrimeraLecturaAsync(c);
         var ticket = await CobrarAsync(c);
-        // Lo que el puente le mandó hace un rato, cuando todavía escribía: un ticket que este eleventa ya no tiene.
+        // Lo que el puente le mandó hace un rato, cuando todavía escribía (a esta misma base): un ticket que este eleventa ya no tiene.
         await using (var db = servicio.Base())
         {
             var ahora = DateTime.UtcNow;
+            if (!await db.Set<BaseDeLaBandeja>().AnyAsync())
+                db.Set<BaseDeLaBandeja>().Add(new BaseDeLaBandeja { Ruta = e.Servidor.RutaDeLaBase });
             db.EnviosAEleventa.Add(new EnvioAEleventa
             {
                 Tipo = TipoEnvioEleventa.Venta, VentaId = ticket.VentaId, Estado = EstadoEnvioEleventa.Enviada, CreadoUtc = ahora.AddHours(-3),
@@ -186,7 +237,38 @@ public sealed class LecturaQueAvisaTests
         Assert.StartsWith("Eleventa ya no tiene lo que le mandó la caja 2", aviso);
         Assert.Null((await PantallaAsync(c)).Detenido);
         await using (var db = servicio.Base())
+        {
             Assert.False(await db.Set<DetencionDelPuente>().AnyAsync());
+            // Lo que escribió fue a otra base (la ruta de la configuración cambió): no se toma por una restauración de esta.
+            (await db.Set<BaseDeLaBandeja>().SingleAsync()).Ruta = @"C:\otra\PDVDATA.FDB";
+            await db.SaveChangesAsync();
+        }
+        await LeerAsync(c);
+        Assert.Empty(await SignoAsync(c));
+    }
+
+    /// <summary>
+    /// Eleventa con una versión de su base en la que el puente no se probó: no se le escribe nada, y eso lo dice el «!» de todas las cajas, urgente,
+    /// no solo la pantalla del puente. Con la versión probada, se quita (auditoría 2, A11-54).
+    /// </summary>
+    [FactConFirebird]
+    public async Task Una_version_de_eleventa_sin_probar_sale_en_el_signo_y_se_quita_con_la_probada()
+    {
+        var (e, _) = await EleventaAsync();
+        await using var eleventa = e;
+        await using var servicio = await ServicioDePrueba.CrearAsync(Ajustes(e.Servidor, leer: true));
+        var c = await AbrirAsync(servicio, await MapearAsync(servicio));
+        await EsperarPrimeraLecturaAsync(c);
+        await e.EjecutarAsync("UPDATE SCHEMA_INFO SET VERSION_DB = 217");
+
+        await LeerAsync(c);
+
+        var aviso = Assert.Single(await AvisosDeLaLecturaAsync(c));
+        Assert.Equal((NivelAviso.Urgente, VersionDeEleventa.NoProbada(217, VersionDeEleventa.Probadas)), (aviso.Nivel, aviso.Texto));
+        Assert.EndsWith("Avísale al dueño.", aviso.Texto);
+        await e.EjecutarAsync("UPDATE SCHEMA_INFO SET VERSION_DB = 216");
+        await LeerAsync(c);
+        Assert.Empty(await SignoAsync(c));
     }
 
     /// <summary>

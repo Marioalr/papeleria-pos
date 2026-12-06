@@ -385,10 +385,10 @@ public static partial class EnvioEleventa
     }
 
     /// <summary>
-    /// El turno del puente (<see cref="TurnoPropioEnEleventa"/>), si la caja lo tiene abierto; vacío si no tiene ninguno abierto. Con uno
-    /// ajeno abierto no se toca nada: espera.
+    /// El turno del puente (<see cref="TurnoPropioEnEleventa"/>) que cierra el corte de <paramref name="cerrado"/>, si la caja lo tiene abierto;
+    /// vacío si no tiene ninguno abierto. Con uno ajeno abierto no se toca nada: espera.
     /// </summary>
-    private static async Task<int?> TurnoPropioAbiertoAsync(Sql sql, CajaEnEleventa caja, TurnoPropio propio)
+    private static async Task<int?> TurnoPropioAbiertoAsync(Sql sql, CajaEnEleventa caja, TurnoPropio propio, DateTime cerrado)
     {
         var abiertos = await sql.FilasAsync("SELECT ID, INICIO_EN FROM TURNOS WHERE ID_CAJA = @caja AND TERMINO_EN IS NULL ORDER BY ID", [("caja", caja.CajaId)]);
         // También el que abrió el puente y la base del POS ya no recuerda (se restauró un respaldo): DelPuenteAsync.
@@ -397,9 +397,16 @@ public static partial class EnvioEleventa
             throw new InvalidOperationException(TurnoPropioEnEleventa.TurnoAjeno(caja.CajaId, (DateTime)ajeno[1]));
         if (abiertos is not [var suyo, ..])
             return null;
+        var (id, inicio) = (Convert.ToInt32(suyo[0]), (DateTime)suyo[1]);
+        // Uno que se reconoce solo por la caja y la hora (esta base no lo recuerda) y que se abrió después de este corte no es el de este
+        // corte: la base del POS restaurada traía pendiente el corte de un turno anterior, que ya se cerró. No hay nada que cerrar en él, ni
+        // que anotarle (auditoría 2, A11-51). Uno que esta base sí recuerda se cierra aunque se haya abierto después: lo abrió una venta de
+        // ese turno que esperó en la bandeja (sin red), y su corte es este.
+        if (!propio.Es(id, inicio) && inicio > cerrado)
+            return null;
         // Tampoco se le cierra el turno a un eleventa que entró a esa caja: borraría lo que tenga escaneado.
-        await NadieEntroAsync(sql, caja.CajaId, (DateTime)suyo[1]);
-        return Convert.ToInt32(suyo[0]);
+        await NadieEntroAsync(sql, caja.CajaId, inicio);
+        return id;
     }
 
     private static async Task<CierreEnEleventa> EscribirCierreAsync(FbConnection c, CajaEnEleventa caja, DateTime cerradoLocal, decimal diferencia,
@@ -415,7 +422,7 @@ public static partial class EnvioEleventa
 
         // Con turno propio, solo el turno del puente: el abierto de la caja puede ser de eleventa (o uno viejo), y cerrarlo borraría lo
         // que tenga escaneado. Si el del puente no está abierto (nunca se abrió, o ya se cerró), no hay nada que cerrar.
-        if ((caja.TurnoPropio is { } propio ? await TurnoPropioAbiertoAsync(sql, caja, propio) : await TurnoDeLaCajaAsync(sql, caja.CajaId)) is not { } turno)
+        if ((caja.TurnoPropio is { } propio ? await TurnoPropioAbiertoAsync(sql, caja, propio, cerrado) : await TurnoDeLaCajaAsync(sql, caja.CajaId)) is not { } turno)
         {
             await tx.CommitAsync(ct);
             return new CierreEnEleventa(null, YaEstaba: true);

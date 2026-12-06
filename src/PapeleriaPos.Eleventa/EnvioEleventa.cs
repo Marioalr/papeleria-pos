@@ -41,7 +41,8 @@ public sealed record CajaEnEleventa(int CajaId, int CajeroId, string? Ip = null,
 
     /// <summary>
     /// Las versiones de la base de eleventa en las que se escribe (<see cref="VersionDeEleventa"/>): antes de escribir, en la misma transacción, se
-    /// lee la de la base; si no es una de estas, no se escribe nada (<see cref="EleventaDeOtraVersion"/>). Vacía, no se revisa (las herramientas).
+    /// lee la de la base; si no es una de estas, no se escribe nada (<see cref="EleventaDeOtraVersion"/>). Sin lista (<c>null</c>), no se revisa
+    /// (las herramientas); con la lista vacía no se escribe en ninguna.
     /// </summary>
     public IReadOnlySet<int>? Versiones { get; init; }
 

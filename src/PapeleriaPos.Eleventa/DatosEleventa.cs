@@ -18,8 +18,8 @@ public sealed record FilaProducto(
 
 public sealed record FilaExistencia(int ProductoId, double Cantidad);
 
-/// <summary>Un ajuste (<paramref name="AjusteId"/>) o un recibo (<paramref name="ReciboId"/>) de inventario de eleventa, con su hora (la de la tienda).</summary>
-public sealed record FilaMovimientoAMano(int ProductoId, DateTime Cuando, int? AjusteId, int? ReciboId);
+/// <summary>Un ajuste de inventario de eleventa (<c>INVENTARIO_AJUSTES</c>), con su hora (la de la tienda).</summary>
+public sealed record FilaAjusteDeEleventa(int Id, int ProductoId, DateTime Cuando);
 
 /// <summary>
 /// Un usuario de eleventa (<c>USUARIOS</c>; el piloto alfa, 2026-10-25): solo su número, su usuario, su nombre y si sigue
@@ -128,10 +128,10 @@ public sealed record ConsultaDelPiloto(IReadOnlyCollection<int> Cajas, IReadOnly
     public DateTime? DevolucionesDesde { get; init; }
 
     /// <summary>
-    /// Desde cuándo (hora de la tienda) se traen los ajustes y los recibos de inventario hechos en eleventa (<see cref="DatosDelPiloto.AMano"/>):
-    /// desde lo más viejo que sigue sin llegar allá (auditoría 2, A11-55). Vacío, no se traen.
+    /// Desde cuándo (hora de la tienda) se traen los ajustes de inventario hechos en eleventa (<see cref="DatosDelPiloto.Ajustes"/>): los de
+    /// unos días, o desde lo más viejo que sigue sin llegar allá (auditoría 2, A11-55). Vacío, no se traen.
     /// </summary>
-    public DateTime? AMandoDesde { get; init; }
+    public DateTime? AjustesDesde { get; init; }
 
     /// <summary>Con una sola caja de eleventa, como el piloto en la caja 2.</summary>
     public ConsultaDelPiloto(int cajaId, IReadOnlyCollection<int> turnos, IReadOnlyCollection<int>? tickets = null, HuellaDelPuente? huella = null)
@@ -179,10 +179,10 @@ public sealed class DatosDelPiloto
     public List<int> CajasQueNoExisten { get; init; } = [];
 
     /// <summary>
-    /// Los ajustes (Inventario › Ajustes) y los recibos (F4) de inventario de eleventa desde <see cref="ConsultaDelPiloto.AMandoDesde"/>, con
-    /// los que escribió el puente: la lectura deja fuera los suyos (auditoría 2, A11-55).
+    /// Los ajustes de inventario de eleventa (Inventario › Ajustes, un conteo) desde <see cref="ConsultaDelPiloto.AjustesDesde"/>, con los que
+    /// escribió el puente: la lectura deja fuera los suyos (auditoría 2, A11-55).
     /// </summary>
-    public List<FilaMovimientoAMano> AMano { get; init; } = [];
+    public List<FilaAjusteDeEleventa> Ajustes { get; init; } = [];
 
     /// <summary>
     /// Las cajas de la consulta que están eliminadas en eleventa («Administrar cajas», <c>CAJAS.ELIMINADA_EN</c>): lo que el puente escribe ahí

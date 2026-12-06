@@ -408,6 +408,22 @@ public class EnvioEleventaApiTests
             a => a.StartsWith("Eleventa tiene la versión", StringComparison.Ordinal));
     }
 
+    /// <summary>Una versión probada después se agrega en la configuración de la PC (<c>Eleventa:VersionesProbadas</c>): con ella, se escribe.</summary>
+    [FactConFirebird]
+    public async Task Una_version_agregada_en_la_configuracion_se_escribe()
+    {
+        await using var e = await EleventaAsync();
+        await e.EjecutarAsync("UPDATE SCHEMA_INFO SET VERSION_DB = 217");
+        await using var servicio = await ServicioDePrueba.CrearAsync([.. Ajustes(e.Servidor), ("Eleventa:VersionesProbadas:0", "217")]);
+        var c = await AbrirAsync(servicio);
+        await MapearAsync(servicio, c.Producto.VarianteId);
+
+        var ticket = await CobrarAsync(c);
+
+        Assert.NotNull(ticket.FolioEleventa);
+        Assert.Equal((0, 0), ((await EnviosAsync(c)).Pendientes, (await EnviosAsync(c)).PorRevisar));
+    }
+
     [Fact]
     public async Task Lo_cancelado_antes_de_intentar_mandarlo_ya_no_se_manda()
     {

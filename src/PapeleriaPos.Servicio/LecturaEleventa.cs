@@ -432,13 +432,19 @@ public sealed class LecturaEleventa(
     private const int NegativosQueSeNombran = 5;
 
     /// <summary>
+    /// Desde cuánto abajo de cero es negativa una existencia de eleventa: la guarda como número de punto flotante, y sumar y restar fracciones
+    /// deja residuos (una existencia de cero queda en algo como -0.00000000000001). Eleventa maneja hasta milésimas: media milésima basta.
+    /// </summary>
+    private const double MargenDeNegativo = 0.0005;
+
+    /// <summary>
     /// Lo que quedó con existencia negativa en eleventa (auditoría 2, A11-01): eleventa no la deja quedar así, pero las ventas de aquí
     /// restan aunque allá no haya. Vacío si no hay.
     /// </summary>
     public static string? Negativos(DatosEleventa datos)
     {
         var nombres = datos.Productos.Where(p => !p.Eliminado).ToDictionary(p => p.Id, p => p.Descripcion);
-        var negativos = datos.Existencias.Where(x => x.Cantidad < 0 && nombres.ContainsKey(x.ProductoId)).OrderBy(x => x.Cantidad).ToList();
+        var negativos = datos.Existencias.Where(x => x.Cantidad < -MargenDeNegativo && nombres.ContainsKey(x.ProductoId)).OrderBy(x => x.Cantidad).ToList();
         if (negativos.Count == 0)
             return null;
         var lista = string.Join(", ", negativos.Take(NegativosQueSeNombran)
@@ -459,17 +465,22 @@ public sealed class LecturaEleventa(
                     || x.Tipo == TipoEnvioEleventa.DevolucionDeEleventa || x.Tipo == TipoEnvioEleventa.AjusteDeConteo || x.Tipo == TipoEnvioEleventa.Recepcion))
             .MinAsync(x => (DateTime?)x.CreadoUtc, ct);
 
+    /// <summary>Si la base que se lee es a la que escribió la bandeja (<see cref="BaseDeLaBandeja"/>): si la ruta cambió, lo que le escribió está en la otra.</summary>
+    private static async Task<bool> MismaBaseQueLaBandejaAsync(PosDbContext db, ServidorEleventa servidor, CancellationToken ct) =>
+        await db.Set<BaseDeLaBandeja>().AsNoTracking().Select(b => b.Ruta).FirstOrDefaultAsync(ct) is { } ruta
+        && string.Equals(ruta, servidor.RutaDeLaBase, StringComparison.OrdinalIgnoreCase);
+
     /// <summary>Con qué empiezan las claves de los avisos de la lectura en el «!» (módulo de eleventa).</summary>
     public const string ClaveDeLaLectura = "lectura:";
 
     /// <summary>Pone en el «!» lo que vio esta lectura y quita lo que ya no se ve.</summary>
-    private static async Task AvisarAsync(PosDbContext db, IReadOnlyList<(string Clave, string Titulo, string Texto)> avisos, CancellationToken ct)
+    private static async Task AvisarAsync(PosDbContext db, IReadOnlyList<(string Clave, string Titulo, string Texto, NivelAviso Nivel)> avisos, CancellationToken ct)
     {
         if (await IdentidadDeLaInstalacion.SucursalAsync(db, ct) is not { } sucursal)
             return;
         var registro = new RegistroAvisos(db);
-        foreach (var (clave, titulo, texto) in avisos)
-            await registro.PonerAsync(new AvisoNuevo(sucursal, ModulosDeAvisos.Eleventa.Clave, ClaveDeLaLectura + clave, NivelAviso.Atencion, titulo, texto), ct);
+        foreach (var (clave, titulo, texto, nivel) in avisos)
+            await registro.PonerAsync(new AvisoNuevo(sucursal, ModulosDeAvisos.Eleventa.Clave, ClaveDeLaLectura + clave, nivel, titulo, texto), ct);
         await registro.QuitarAsync(sucursal, ModulosDeAvisos.Eleventa.Clave, ClaveDeLaLectura, [.. avisos.Select(a => ClaveDeLaLectura + a.Clave)], ct);
         await db.SaveChangesAsync(ct);
     }
@@ -646,12 +657,17 @@ public sealed class LecturaEleventa(
                     Huella = envios.Activo ? await RestauracionDeEleventa.HuellaAsync(db, ahora, RestauracionDeEleventa.AlLeer, ct) : null,
                     // Lo devuelto en eleventa en esos días a cualquier ticket de sus cajas: también el de un ticket del POS más viejo (A11-04).
                     DevolucionesDesde = HoraMexico.ALocal(ahora).AddDays(-DevolucionesConEleventa.DiasDeLaVuelta),
-                    // Lo contado o recibido en eleventa desde lo más viejo que sigue sin llegar allá (A11-55).
-                    AMandoDesde = await LoMasViejoSinLlegarAsync(db, ct) is { } masViejo ? HoraMexico.ALocal(masViejo) : null,
+                    // Lo contado en eleventa en unos días, o desde lo más viejo que sigue sin llegar allá si es de antes (A11-55).
+                    AjustesDesde = HoraMexico.ALocal(await LoMasViejoSinLlegarAsync(db, ct) is { } masViejo
+                        && masViejo < ahora.AddDays(-SincronizacionEleventa.DiasDelConteoEnEleventa)
+                            ? masViejo
+                            : ahora.AddDays(-SincronizacionEleventa.DiasDelConteoEnEleventa)),
                 }
                 // Solo leyendo, con algo que el puente escribió en esos días: si eleventa se restauró, se dice (auditoría 2, A11-58). No se
-                // detiene nada: sin escribir, eleventa manda y la existencia de aquí lo sigue.
-                : !envios.Activo && await RestauracionDeEleventa.HuellaAsync(db, ahora, RestauracionDeEleventa.AlLeer, ct) is { } huella
+                // detiene nada: sin escribir, eleventa manda y la existencia de aquí lo sigue. Solo en la base a la que escribió: si la ruta
+                // cambió, lo que le escribió está en la otra.
+                : !envios.Activo && await MismaBaseQueLaBandejaAsync(db, servidor, ct)
+                    && await RestauracionDeEleventa.HuellaAsync(db, ahora, RestauracionDeEleventa.AlLeer, ct) is { } huella
                     && (huella.Tickets.Count > 0 || huella.Mayores.Count > 0)
                     ? new ConsultaDelPiloto([], [], Huella: huella)
                     : null;
@@ -689,20 +705,34 @@ public sealed class LecturaEleventa(
             // Lo que la lectura ve después de meses de convivencia va al «!» de todas las cajas (y al puerto de avisos), no solo a la pantalla
             // del puente, que con el puente solo leyendo ni se ve: se quita solo en cuanto deja de verse (auditoría 2, A11-58, A11-57, A11-01 y
             // A11-55).
-            var delSigno = new List<(string Clave, string Titulo, string Texto)>();
+            var delSigno = new List<(string Clave, string Titulo, string Texto, NivelAviso Nivel)>();
+            // Una versión de eleventa sin probar detiene todo lo que va allá: urgente (A11-54).
+            if (envios.Activo && envios.VersionSinProbarTexto() is { } sinProbar)
+                delSigno.Add(("version", "No se le escribe a eleventa: tiene una versión que el puente no conoce", sinProbar, NivelAviso.Urgente));
             foreach (var caja in datos.Piloto?.CajasEliminadas ?? [])
-                delSigno.Add(($"caja-eliminada:{caja.ToString(CultureInfo.InvariantCulture)}", "La caja del puente está eliminada en eleventa", CajaEliminada(caja)));
+                delSigno.Add(($"caja-eliminada:{caja.ToString(CultureInfo.InvariantCulture)}", "La caja del puente está eliminada en eleventa", CajaEliminada(caja),
+                    NivelAviso.Atencion));
             if (restauradaSoloLeyendo is { } soloLeyendo)
-                delSigno.Add(("restaurada", "Eleventa ya no tiene lo que le mandó esta caja", RestauradaSoloLeyendo(soloLeyendo)));
+                delSigno.Add(("restaurada", "Eleventa ya no tiene lo que le mandó esta caja", RestauradaSoloLeyendo(soloLeyendo), NivelAviso.Atencion));
             if (HoraDistinta(datos.HoraDelServidor, antesDeLeer, ahora, opciones.MinutosDeHoraDistinta) is { } horaDistinta)
-                delSigno.Add(("hora", "La hora de la PC de eleventa no es la de esta caja", horaDistinta));
+                delSigno.Add(("hora", "La hora de la PC de eleventa no es la de esta caja", horaDistinta, NivelAviso.Atencion));
             if (opciones.Escribir && Negativos(datos) is { } negativos)
-                delSigno.Add(("negativos", "Quedó existencia negativa en eleventa", negativos));
+                delSigno.Add(("negativos", "Quedó existencia negativa en eleventa", negativos, NivelAviso.Atencion));
             if (resultado.Avisos.Keys.FirstOrDefault(a => a.StartsWith(SincronizacionEleventa.InicioContadoConAlgoSinLlegar, StringComparison.Ordinal)) is { } contado)
-                delSigno.Add(("contado", "Se contó o se recibió en eleventa algo que aquí no ha llegado allá", contado));
+                delSigno.Add(("contado", "Se contó en eleventa algo con lo de aquí sin llegar", contado, NivelAviso.Atencion));
             foreach (var deLaLectura in delSigno)
                 avisos[deLaLectura.Texto] = 1;
-            await AvisarAsync(db, delSigno, ct);
+            // La lectura ya se aplicó: si no se pueden guardar los avisos, se dice en el registro y se intenta en la siguiente; no la tumba.
+            try
+            {
+                await AvisarAsync(db, delSigno, ct);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                foreach (var pendiente in db.ChangeTracker.Entries<Aviso>().ToList())
+                    pendiente.State = EntityState.Detached;
+                log.LogWarning(ex, "Lectura de eleventa · no se pudieron poner sus avisos en el «!» (la lectura sí se aplicó): {Error}", ex.Message);
+            }
             if (vuelta is { PorRevisar: > 0 } choques)
                 avisos[DevolucionesConEleventa.VueltaPorRevisar] = avisos.GetValueOrDefault(DevolucionesConEleventa.VueltaPorRevisar) + choques.PorRevisar;
             if (vuelta is { Retenidas: > 0 } retenidas)
