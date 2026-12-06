@@ -173,8 +173,8 @@ public static class ApiCobroDelCelular
     }
 
     /// <summary>
-    /// Quien llama, con su llave, es un celular dado de alta: una caja que nunca ha abierto un turno. Una caja de Windows cobra en su
-    /// pantalla de venta, con su turno.
+    /// Quien llama, con su llave, es un celular dado de alta: lo decide <see cref="TipoDeEquipo"/> (auditoría 2, 2G; con una llave de antes,
+    /// una caja que nunca ha abierto un turno). Una caja de Windows cobra en su pantalla de venta, con su turno.
     /// </summary>
     internal static async Task<Caja> ElCelularAsync(HttpContext http, Guid cajaId, PosDbContext db, CancellationToken ct,
         string sinLlave = "Solo un celular dado de alta cobra desde el celular.")
@@ -183,7 +183,7 @@ public static class ApiCobroDelCelular
             throw new RechazoConCodigo(sinLlave, "sin-llave", StatusCodes.Status401Unauthorized);
         var celular = await db.Cajas.AsNoTracking().SingleOrDefaultAsync(c => c.Id == cajaId && c.Activa, ct)
             ?? throw new RechazoConCodigo("Este celular ya no está dado de alta.", "caja-sin-alta", StatusCodes.Status401Unauthorized);
-        if (await db.Turnos.AnyAsync(t => t.CajaId == cajaId, ct))
+        if (!await TipoDeEquipo.EsCelularAsync(db, celular, ct))
             throw new RechazoConCodigo("Esta caja abre turnos: cobra en su pantalla de venta.", "no-es-celular", StatusCodes.Status403Forbidden);
         return celular;
     }

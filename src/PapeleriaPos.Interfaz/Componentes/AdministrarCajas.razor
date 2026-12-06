@@ -26,7 +26,10 @@ else
         </p>
     }
     <table class="vn-cfg-tabla">
-        <thead><tr><th>Caja</th><th>Letra sin conexión</th><th>PC</th><th></th></tr></thead>
+        <thead><tr><th>Caja</th><th>Letra sin conexión</th><th>PC</th>@if (_equipos is not null)
+        {
+            <th>Equipo</th><th>Red cifrada</th>
+        }<th></th></tr></thead>
         <tbody>
             @foreach (var c in _cajas)
             {
@@ -35,6 +38,12 @@ else
                     <td><strong>@c.Nombre</strong>@(c.Id == Caja.Id ? " · esta" : "")</td>
                     <td>@Folios.SerieParaVer(c.Serie)</td>
                     <td>@(c.Equipo ?? "—")</td>
+                    @if (_equipos is not null)
+                    {
+                        var equipo = _equipos.GetValueOrDefault(c.Id);
+                        <td>@(equipo is null ? "—" : equipo.Tipo == TipoEquipo.Celular ? "Celular" : "Caja")</td>
+                        <td>@RedCifrada(equipo)</td>
+                    }
                     <td class="num">
                         @if (c.Equipo is not null && Puede)
                         {
@@ -82,6 +91,9 @@ else
 
     private List<CajaDto>? _cajas;
 
+    /// <summary>El tipo de cada equipo y su llave (auditoría 2, 2G); null sin conexión o con una caja principal de antes: no se enseña.</summary>
+    private Dictionary<Guid, EquipoDeCajaDto>? _equipos;
+
     /// <summary>La caja principal se instaló como «La única caja» (lo dice su estado; con una de antes, no).</summary>
     private bool _unaSolaCaja;
 
@@ -116,7 +128,27 @@ else
         {
             _error = ex.Message;
         }
+        try
+        {
+            _equipos = (await Cliente.EquiposAsync()).ToDictionary(e => e.CajaId);
+        }
+        catch (ErrorCaja)
+        {
+            _equipos = null;
+        }
     }
+
+    /// <summary>
+    /// Si el equipo ya habla por la red cifrada: desde cuándo (su alta o su cambio de llave), o que todavía no (se actualiza solo la
+    /// próxima vez que se conecte con la versión nueva).
+    /// </summary>
+    private static string RedCifrada(EquipoDeCajaDto? equipo) => equipo switch
+    {
+        null => "—",
+        { LlaveDeAntes: true } => "Todavía no: falta actualizarlo",
+        { LlaveNuevaDesdeUtc: { } desde } => $"Sí, desde el {HoraMexico.ALocal(desde):dd/MM}",
+        _ => "Sí",
+    };
 
     private void Preguntar(CajaDto caja)
     {

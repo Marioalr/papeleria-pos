@@ -78,7 +78,7 @@ public sealed class SubidaAlCentralTests : IAsyncLifetime
     {
         var sinLlave = tienda.Fabrica.CreateClient();
         var caja = (await sinLlave.GetFromJsonAsync<List<CajaDto>>("api/cajas"))!.Single();
-        var alta = await (await sinLlave.PostAsJsonAsync("api/alta", new SolicitudAltaCaja("dueno", "3333", caja.SucursalId, caja.Id, null, null, "Equipo de prueba")))
+        var alta = await (await sinLlave.PostAsJsonAsync("api/alta?tipo=caja", new SolicitudAltaCaja("dueno", "3333", caja.SucursalId, caja.Id, null, null, "Equipo de prueba")))
             .Content.ReadFromJsonAsync<AltaCajaDto>();
         var http = tienda.Fabrica.CreateClient();
         http.DefaultRequestHeaders.Add(PapeleriaPos.Interfaz.ClienteCaja.EncabezadoLlave, alta!.Llave);

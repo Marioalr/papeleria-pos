@@ -268,7 +268,7 @@ public sealed class MudanzaDeLaBaseTests(BaseParaMudar semilla) : IClassFixture<
     {
         var caja = new Caja { SucursalId = (await CajaUnoAsync(db)).SucursalId, Nombre = nombre, Serie = serie };
         if (equipo is not null)
-            caja.DarDeAlta(equipo, DateTime.UtcNow);
+            caja.DarDeAlta(equipo, DateTime.UtcNow, TipoEquipo.Caja);
         db.Cajas.Add(caja);
         return caja;
     }
@@ -308,7 +308,7 @@ public sealed class MudanzaDeLaBaseTests(BaseParaMudar semilla) : IClassFixture<
         await using (var db = pc.Base())
         {
             var caja = await CajaUnoAsync(db);
-            caja.DarDeAlta(PcQueSeMuda.Equipo, DateTime.UtcNow);
+            caja.DarDeAlta(PcQueSeMuda.Equipo, DateTime.UtcNow, TipoEquipo.Caja);
             cajaUno = caja.Id;
             celular = (await OtraCajaAsync(db, "Celular", "C", "Redmi de Mario")).Id;
             // La bandeja del puente: las dos ventas, sin mandar; y una de antes que ya llegó (esa no cuenta).
@@ -746,7 +746,7 @@ public sealed class MudanzaDeLaBaseTests(BaseParaMudar semilla) : IClassFixture<
         await using (var db = pc.Base())
         {
             var caja = await CajaUnoAsync(db);
-            caja.DarDeAlta("caja-2", DateTime.UtcNow);
+            caja.DarDeAlta("caja-2", DateTime.UtcNow, TipoEquipo.Caja);
             await OtraCajaAsync(db, "Celular de Ana", "C", "Moto G");
             await OtraCajaAsync(db, "Mostrador", "M", "PC-MOSTRADOR");
             // Sin llave no es de ningún equipo.

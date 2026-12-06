@@ -35,8 +35,8 @@ public class PinDesdeLaRedTests
         await using var servicio = await ServicioDePrueba.CrearAsync();
         var http = DesdeLaRedCliente(servicio);
 
-        var malo = await http.PostAsJsonAsync("api/alta", Alta("0000", Guid.NewGuid()));
-        var bueno = await http.PostAsJsonAsync("api/alta", Alta("3333", Guid.NewGuid()));
+        var malo = await http.PostAsJsonAsync("api/alta?tipo=caja", Alta("0000", Guid.NewGuid()));
+        var bueno = await http.PostAsJsonAsync("api/alta?tipo=caja", Alta("3333", Guid.NewGuid()));
 
         Assert.Equal(HttpStatusCode.BadRequest, malo.StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, bueno.StatusCode);
@@ -191,8 +191,8 @@ public class PinDesdeLaRedTests
         var sucursal = (await servicio.Fabrica.CreateClient().GetFromJsonAsync<List<CajaDto>>("api/cajas"))![0].SucursalId;
         var red = DesdeLaRedCliente(servicio);
         for (var i = 0; i < 3; i++)
-            await red.PostAsJsonAsync("api/alta", Alta("0000", sucursal));
-        Assert.Equal(FichasEntrada.DemasiadosIntentosDelAparato, (await (await red.PostAsJsonAsync("api/alta", Alta("3333", sucursal))).Content.ReadFromJsonAsync<ErrorDto>())!.Mensaje);
+            await red.PostAsJsonAsync("api/alta?tipo=caja", Alta("0000", sucursal));
+        Assert.Equal(FichasEntrada.DemasiadosIntentosDelAparato, (await (await red.PostAsJsonAsync("api/alta?tipo=caja", Alta("3333", sucursal))).Content.ReadFromJsonAsync<ErrorDto>())!.Mensaje);
 
         // Desde esta misma PC no hay aparato que contar: a esa solo la frena el bloqueo de la cuenta.
         var aqui = servicio.Fabrica.CreateClient();

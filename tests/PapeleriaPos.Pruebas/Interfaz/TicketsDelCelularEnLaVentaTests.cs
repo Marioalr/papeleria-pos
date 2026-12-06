@@ -32,7 +32,7 @@ public sealed class TicketsDelCelularEnLaVentaTests : IDisposable
         var atendido = await VentaConCopia.RenglonesAsync(v.Pantalla);
 
         var celular = servicio.Fabrica.CreateClient();
-        var alta = await Leer<AltaCajaDto>(await celular.PostAsJsonAsync("api/alta",
+        var alta = await Leer<AltaCajaDto>(await celular.PostAsJsonAsync("api/alta?tipo=celular",
             new SolicitudAltaCaja("dueno", "3333", v.Caja.SucursalId, null, "Celular de Luis", "CEL", "Pixel 8")));
         celular.DefaultRequestHeaders.Add(ClienteCaja.EncabezadoLlave, alta.Llave);
         // La venta abierta ya pregunta por sus tickets: en el celular, la caja sale lista, con quién atiende y cuántos esperan.
@@ -108,7 +108,7 @@ public sealed class TicketsDelCelularEnLaVentaTests : IDisposable
     private static async Task<(HttpClient Celular, AltaCajaDto Alta)> CelularAsync(ServicioDePrueba servicio, VentaConCopia v)
     {
         var celular = servicio.Fabrica.CreateClient();
-        var alta = await Leer<AltaCajaDto>(await celular.PostAsJsonAsync("api/alta",
+        var alta = await Leer<AltaCajaDto>(await celular.PostAsJsonAsync("api/alta?tipo=celular",
             new SolicitudAltaCaja("dueno", "3333", v.Caja.SucursalId, null, "Celular de Luis", "CEL", "Pixel 8")));
         celular.DefaultRequestHeaders.Add(ClienteCaja.EncabezadoLlave, alta.Llave);
         await VentaConCopia.EsperarAsync(() =>

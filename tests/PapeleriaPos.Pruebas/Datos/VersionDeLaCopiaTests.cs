@@ -103,7 +103,7 @@ public class VersionDeLaCopiaTests : IAsyncLifetime
         await CambiarAsync(db => db.ConfiguracionesSucursal.Single().UmbralSalidaCentavos = 70000);
         await CambiarAsync(db => db.ConfiguracionesSucursal.Single().Rapidos = [new Rapido("Copia", _catalogo.Azul.Id, 1)]);
         await CambiarAsync(db => db.CodigosBarras.Single().Origen = OrigenCodigo.Interno);
-        await CambiarAsync(db => db.Cajas.Single().DarDeAlta("CAJA-2", _base.Reloj.Ahora.UtcDateTime));
+        await CambiarAsync(db => db.Cajas.Single().DarDeAlta("CAJA-2", _base.Reloj.Ahora.UtcDateTime, TipoEquipo.Caja));
 
         // El equipo dado de alta sí va en la copia (el nombre de la PC de esa caja), la llave no: subió una vez.
         Assert.Equal(antes + 1, await VersionAsync());

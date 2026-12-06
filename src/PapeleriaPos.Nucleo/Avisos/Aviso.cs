@@ -91,8 +91,10 @@ public static class ModulosDeAvisos
 
     /// <summary>Las transferencias que llevan días sin verificar (auditoría 2, A13-01).</summary>
     public static readonly ModuloDeAvisos Transferencias = new("transferencias", "Transferencias", "check");
+    /// <summary>La red cifrada de la tienda (auditoría 2, 2G): una llave reemplazada que vuelve a llegar, los equipos que no se actualizan.</summary>
+    public static readonly ModuloDeAvisos Red = new("red", "Red de la tienda", "red");
 
-    public static IReadOnlyList<ModuloDeAvisos> Todos { get; } = [Impresiones, Inventario, Eleventa, Central, Transferencias];
+    public static IReadOnlyList<ModuloDeAvisos> Todos { get; } = [Impresiones, Inventario, Eleventa, Central, Transferencias, Red];
 
     public static ModuloDeAvisos De(string clave) =>
         Todos.FirstOrDefault(m => string.Equals(m.Clave, clave, StringComparison.OrdinalIgnoreCase)) ?? new(clave, clave, "alerta");

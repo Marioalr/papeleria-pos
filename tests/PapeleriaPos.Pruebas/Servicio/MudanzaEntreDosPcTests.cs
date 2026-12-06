@@ -319,7 +319,9 @@ public sealed class MudanzaEntreDosPcTests : IDisposable
         var ventas = await DosVentasAsync(vieja);
         var http = vieja.EnMarcha!.CreateClient();
         var caja = (await http.GetFromJsonAsync<List<CajaDto>>("api/cajas"))!.Single();
-        var alta = await Leer<AltaCajaDto>(await http.PostAsJsonAsync("api/alta", new SolicitudAltaCaja("dueno", "3333", caja.SucursalId, caja.Id, null, null, Equipo)));
+        var alta = await Leer<AltaCajaDto>(await http.PostAsJsonAsync("api/alta?tipo=caja", new SolicitudAltaCaja("dueno", "3333", caja.SucursalId, caja.Id, null, null, Equipo)));
+        // La base viene de antes de la red cifrada: la llave de la caja, en su forma de antes.
+        await LlaveDeAntes.PonerAsync(vieja.EnMarcha!, alta.Caja.Id, alta.Llave);
         var turno = await Leer<TurnoDto>(await http.GetAsync($"api/cajas/{caja.Id}/turno"));
         var tienda = (await Leer<EstadoServicioDto>(await http.GetAsync("api/estado"))).Sucursales;
 

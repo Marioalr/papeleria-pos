@@ -47,7 +47,7 @@ public sealed class CopiaDelCelularTests : IDisposable
         var dueno = await Leer<SesionDto>(await principal.PostAsJsonAsync("api/sesion", new SolicitudEntrada("dueno", "3333")));
         var encargado = await Leer<SesionDto>(await principal.PostAsJsonAsync("api/sesion", new SolicitudEntrada("encargado", "2222")));
         await ClienteAsync(principal, encargado, caja.SucursalId, "Cliente de prueba");
-        var alta = await Leer<AltaCajaDto>(await principal.PostAsJsonAsync("api/alta",
+        var alta = await Leer<AltaCajaDto>(await principal.PostAsJsonAsync("api/alta?tipo=celular",
             new SolicitudAltaCaja("dueno", "3333", caja.SucursalId, null, "Celular de prueba", "CEL", "Equipo de prueba")));
         var celular = servicio.Fabrica.CreateClient();
         celular.DefaultRequestHeaders.Add(ClienteCaja.EncabezadoLlave, alta.Llave);
@@ -85,8 +85,10 @@ public sealed class CopiaDelCelularTests : IDisposable
         var caja = (await principal.GetFromJsonAsync<List<CajaDto>>("api/cajas"))!.Single();
         var encargado = await Leer<SesionDto>(await principal.PostAsJsonAsync("api/sesion", new SolicitudEntrada("encargado", "2222")));
         await ClienteAsync(principal, encargado, caja.SucursalId, "Cliente de prueba");
-        var alta = await Leer<AltaCajaDto>(await principal.PostAsJsonAsync("api/alta",
+        var alta = await Leer<AltaCajaDto>(await principal.PostAsJsonAsync("api/alta?tipo=caja",
             new SolicitudAltaCaja("dueno", "3333", caja.SucursalId, null, "Caja de prueba", "B", "Equipo de prueba")));
+        // Dada de alta antes de la red cifrada: su llave no dice si es caja o celular, y vale la regla de antes (2A).
+        await LlaveDeAntes.PonerAsync(servicio.Fabrica, alta.Caja.Id, alta.Llave);
         var nueva = alta.Caja.Id;
         var interruptor = new Interruptor(servicio.Fabrica.Server.CreateHandler());
         var http = new HttpClient(interruptor);
@@ -134,8 +136,10 @@ public sealed class CopiaDelCelularTests : IDisposable
         var caja = (await principal.GetFromJsonAsync<List<CajaDto>>("api/cajas"))!.Single();
         var encargado = await Leer<SesionDto>(await principal.PostAsJsonAsync("api/sesion", new SolicitudEntrada("encargado", "2222")));
         await ClienteAsync(principal, encargado, caja.SucursalId, "Cliente de prueba");
-        var alta = await Leer<AltaCajaDto>(await principal.PostAsJsonAsync("api/alta",
+        var alta = await Leer<AltaCajaDto>(await principal.PostAsJsonAsync("api/alta?tipo=caja",
             new SolicitudAltaCaja("dueno", "3333", caja.SucursalId, null, "Caja de prueba", "B", "Equipo de prueba")));
+        // Dada de alta antes de la red cifrada: su llave no dice si es caja o celular, y vale la regla de antes (2A).
+        await LlaveDeAntes.PonerAsync(servicio.Fabrica, alta.Caja.Id, alta.Llave);
         var nueva = alta.Caja.Id;
         var conLlave = servicio.Fabrica.CreateClient();
         conLlave.DefaultRequestHeaders.Add(ClienteCaja.EncabezadoLlave, alta.Llave);
@@ -170,8 +174,10 @@ public sealed class CopiaDelCelularTests : IDisposable
         var caja = (await principal.GetFromJsonAsync<List<CajaDto>>("api/cajas"))!.Single();
         var encargado = await Leer<SesionDto>(await principal.PostAsJsonAsync("api/sesion", new SolicitudEntrada("encargado", "2222")));
         await ClienteAsync(principal, encargado, caja.SucursalId, "Cliente de prueba");
-        var alta = await Leer<AltaCajaDto>(await principal.PostAsJsonAsync("api/alta",
+        var alta = await Leer<AltaCajaDto>(await principal.PostAsJsonAsync("api/alta?tipo=caja",
             new SolicitudAltaCaja("dueno", "3333", caja.SucursalId, null, "Caja de prueba", "B", "Equipo de prueba")));
+        // Dada de alta antes de la red cifrada: su llave no dice si es caja o celular, y vale la regla de antes (2A).
+        await LlaveDeAntes.PonerAsync(servicio.Fabrica, alta.Caja.Id, alta.Llave);
         var nueva = alta.Caja.Id;
         var conLlave = servicio.Fabrica.CreateClient();
         conLlave.DefaultRequestHeaders.Add(ClienteCaja.EncabezadoLlave, alta.Llave);

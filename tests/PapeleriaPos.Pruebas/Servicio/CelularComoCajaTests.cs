@@ -46,7 +46,7 @@ public sealed class CelularComoCajaTests
         var celular = servicio.Fabrica.CreateClient();
         Assert.Equal(HttpStatusCode.OK, (await celular.GetAsync("api/estado")).StatusCode);
         var sucursal = Assert.Single(await Leer<List<SucursalAltaDto>>(await celular.PostAsJsonAsync("api/alta/opciones", new SolicitudCredenciales("dueno", "3333"))));
-        var alta = await Leer<AltaCajaDto>(await celular.PostAsJsonAsync("api/alta",
+        var alta = await Leer<AltaCajaDto>(await celular.PostAsJsonAsync("api/alta?tipo=celular",
             new SolicitudAltaCaja("dueno", "3333", sucursal.Id, null, "Celular de Luis", "CEL", "Pixel 8")));
         celular.DefaultRequestHeaders.Add(ClienteCaja.EncabezadoLlave, alta.Llave);
         var id = alta.Caja.Id;
@@ -87,7 +87,7 @@ public sealed class CelularComoCajaTests
         Assert.All(cortes.Turnos, t => Assert.NotEqual(id, t.CajaId));
         Assert.Contains((await principal.GetFromJsonAsync<List<CajaDto>>("api/cajas"))!, c => c.Id == id);
         // Una caja de Windows que sí abrió turno sigue avisando si deja de verse; el celular, no.
-        var alta2 = await Leer<AltaCajaDto>(await principal.PostAsJsonAsync("api/alta",
+        var alta2 = await Leer<AltaCajaDto>(await principal.PostAsJsonAsync("api/alta?tipo=caja",
             new SolicitudAltaCaja("dueno", "3333", sucursal.Id, null, "Caja 2", "B", "PC-2")));
         await Leer<TurnoDto>(await principal.PostAsJsonAsync("api/turnos", new SolicitudTurno(alta2.Caja.Id, encargado.UsuarioId, 0)));
         servicio.Fabrica.Services.GetRequiredService<PresenciaCajas>().Visto(alta2.Caja.Id, DateTime.UtcNow.AddMinutes(-30));

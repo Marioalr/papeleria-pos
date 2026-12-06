@@ -39,7 +39,7 @@ public class CajasEnRedApiTests(ServicioDePrueba servicio) : IClassFixture<Servi
 
     private async Task<AltaCajaDto> DarDeAltaAsync(string serie, Guid? cajaId = null)
     {
-        var respuesta = await DesdeOtraPc().PostAsJsonAsync("api/alta",
+        var respuesta = await DesdeOtraPc().PostAsJsonAsync("api/alta?tipo=caja",
             new SolicitudAltaCaja("dueno", "3333", await SucursalAsync(), cajaId, $"Caja {serie}", serie, $"PC-{serie}"));
         Assert.True(respuesta.IsSuccessStatusCode, await respuesta.Content.ReadAsStringAsync());
         return (await respuesta.Content.ReadFromJsonAsync<AltaCajaDto>())!;
@@ -67,7 +67,7 @@ public class CajasEnRedApiTests(ServicioDePrueba servicio) : IClassFixture<Servi
         var sucursal = await SucursalAsync();
 
         var encargado = await DesdeOtraPc().PostAsJsonAsync("api/alta/opciones", new SolicitudCredenciales("encargado", "2222"));
-        var alta = await DesdeOtraPc().PostAsJsonAsync("api/alta", new SolicitudAltaCaja("encargado", "2222", sucursal, null, "Caja X", "X", "PC-X"));
+        var alta = await DesdeOtraPc().PostAsJsonAsync("api/alta?tipo=caja", new SolicitudAltaCaja("encargado", "2222", sucursal, null, "Caja X", "X", "PC-X"));
         var opciones = await DesdeOtraPc().PostAsJsonAsync("api/alta/opciones", new SolicitudCredenciales("dueno", "3333"));
 
         Assert.Equal(HttpStatusCode.BadRequest, encargado.StatusCode);
@@ -123,7 +123,7 @@ public class CajasEnRedApiTests(ServicioDePrueba servicio) : IClassFixture<Servi
     public async Task La_serie_de_folios_no_se_repite()
     {
         await DarDeAltaAsync("R");
-        var respuesta = await DesdeOtraPc().PostAsJsonAsync("api/alta",
+        var respuesta = await DesdeOtraPc().PostAsJsonAsync("api/alta?tipo=caja",
             new SolicitudAltaCaja("dueno", "3333", await SucursalAsync(), null, "Otra caja R", "R", "PC-Z"));
 
         Assert.Equal(HttpStatusCode.BadRequest, respuesta.StatusCode);
@@ -150,7 +150,7 @@ public class CajasEnRedApiTests(ServicioDePrueba servicio) : IClassFixture<Servi
             });
             await db.SaveChangesAsync();
         }
-        var respuesta = await DesdeOtraPc().PostAsJsonAsync("api/alta",
+        var respuesta = await DesdeOtraPc().PostAsJsonAsync("api/alta?tipo=caja",
             new SolicitudAltaCaja("dueno", "3333", await SucursalAsync(), null, "Caja H", "H", "PC-H"));
 
         Assert.Equal(HttpStatusCode.BadRequest, respuesta.StatusCode);

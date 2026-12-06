@@ -70,7 +70,7 @@ public sealed class CobroDelCelularTests
         var turno = await Leer<TurnoDto>(await principal.PostAsJsonAsync("api/turnos", new SolicitudTurno(caja.Id, encargado.UsuarioId, 50000)));
 
         var celular = servicio.Fabrica.CreateClient();
-        var alta = await Leer<AltaCajaDto>(await celular.PostAsJsonAsync("api/alta",
+        var alta = await Leer<AltaCajaDto>(await celular.PostAsJsonAsync("api/alta?tipo=celular",
             new SolicitudAltaCaja("dueno", "3333", caja.SucursalId, null, "Celular de Luis", "CEL", "Pixel 8")));
         celular.DefaultRequestHeaders.Add(ClienteCaja.EncabezadoLlave, alta.Llave);
 
@@ -315,7 +315,7 @@ public sealed class CobroDelCelularTests
     {
         await using var t = await TiendaAsync();
         // La caja 2, con la venta abierta, recoge lo que le manden.
-        var alta2 = await Leer<AltaCajaDto>(await t.Principal.PostAsJsonAsync("api/alta",
+        var alta2 = await Leer<AltaCajaDto>(await t.Principal.PostAsJsonAsync("api/alta?tipo=caja",
             new SolicitudAltaCaja("dueno", "3333", t.SucursalId, null, "Caja 2", "B", "PC-2")));
         var caja2 = t.Servicio.Fabrica.CreateClient();
         caja2.DefaultRequestHeaders.Add(ClienteCaja.EncabezadoLlave, alta2.Llave);

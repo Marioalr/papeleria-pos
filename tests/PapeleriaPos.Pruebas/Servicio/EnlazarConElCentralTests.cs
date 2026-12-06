@@ -114,7 +114,7 @@ public sealed class EnlazarConElCentralTests : IAsyncLifetime
     {
         var sinLlave = tienda.Fabrica.CreateClient();
         var sucursal = (await sinLlave.GetFromJsonAsync<List<CajaDto>>("api/cajas"))![0].SucursalId;
-        var respuesta = await sinLlave.PostAsJsonAsync("api/alta", new SolicitudAltaCaja("dueno", "3333", sucursal, cajaId, nombre, serie, "Equipo de prueba"));
+        var respuesta = await sinLlave.PostAsJsonAsync("api/alta?tipo=caja", new SolicitudAltaCaja("dueno", "3333", sucursal, cajaId, nombre, serie, "Equipo de prueba"));
         Assert.True(respuesta.IsSuccessStatusCode, await respuesta.Content.ReadAsStringAsync());
         var alta = (await respuesta.Content.ReadFromJsonAsync<AltaCajaDto>())!;
         var http = tienda.Fabrica.CreateClient();

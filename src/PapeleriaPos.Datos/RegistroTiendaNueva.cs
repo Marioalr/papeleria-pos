@@ -71,7 +71,8 @@ public sealed class RegistroTiendaNueva(PosDbContext db)
 
         // La principal no lleva letra (2026-11-22): sus folios salen sin ella (Folios). Lo que mande una caja de antes en Serie no se usa.
         var caja = new Caja { SucursalId = sucursal.Id, Nombre = nombreCaja, Serie = Folios.SinLetra, EsPrincipal = true };
-        var llave = caja.DarDeAlta(s.Equipo, ahora);
+        // La principal se da de alta como caja (auditoría 2, A6-12: el tipo va en la huella de su llave).
+        var llave = caja.DarDeAlta(s.Equipo, ahora, TipoEquipo.Caja);
         db.Cajas.Add(caja);
 
         var control = new ServicioControl(db);

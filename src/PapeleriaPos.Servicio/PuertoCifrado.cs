@@ -22,7 +22,7 @@ public static class PuertoCifrado
     /// Agrega el puerto TLS después de las direcciones que ya tenga el servicio («Urls»: appsettings.json, servicio.json o la línea de
     /// órdenes), con el certificado del servicio, TLS 1.2 y 1.3, y <see cref="CertificadoDelServicio.PlazoDeSaludo"/>.
     /// </summary>
-    public static void Configurar(WebApplicationBuilder builder)
+    internal static void Configurar(WebApplicationBuilder builder)
     {
         builder.Services.AddSingleton<CertificadoDelServicio>();
         if (builder.Configuration.GetValue("Red:CalentarElSaludo", true))
@@ -40,7 +40,7 @@ public static class PuertoCifrado
     }
 
     /// <summary>Por TLS, solo <c>/api</c>: lo demás contesta 404 sin llegar a la página.</summary>
-    public static IApplicationBuilder SoloLaApiPorTls(this IApplicationBuilder app) => app.Use(async (contexto, siguiente) =>
+    internal static IApplicationBuilder SoloLaApiPorTls(this IApplicationBuilder app) => app.Use(async (contexto, siguiente) =>
     {
         if (contexto.Request.IsHttps && !contexto.Request.Path.StartsWithSegments("/api"))
         {

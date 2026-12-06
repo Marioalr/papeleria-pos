@@ -112,7 +112,7 @@ public class LaMismaPcTests(ServicioDePrueba servicio) : IClassFixture<ServicioD
     public async Task Con_la_llave_de_una_caja_se_entra_como_siempre()
     {
         var (caja, _) = await DatosAsync();
-        var alta = await (await servicio.Fabrica.CreateClient().PostAsJsonAsync("api/alta",
+        var alta = await (await servicio.Fabrica.CreateClient().PostAsJsonAsync("api/alta?tipo=caja",
             new SolicitudAltaCaja("dueno", "3333", caja.SucursalId, null, "Caja L", "L", "PC-L"))).Content.ReadFromJsonAsync<AltaCajaDto>();
 
         Assert.True((await EstaPc(llave: alta!.Llave).GetAsync($"api/cajas/{alta.Caja.Id}/usuarios")).IsSuccessStatusCode);
@@ -132,7 +132,7 @@ public class LaMismaPcTests(ServicioDePrueba servicio) : IClassFixture<ServicioD
         Assert.Equal(HttpStatusCode.Unauthorized, (await http.GetAsync($"{respaldos}/lista?usuarioId={dueno}")).StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, (await http.PostAsJsonAsync($"{respaldos}/restaurar", restaurar)).StatusCode);
 
-        var alta = await (await http.PostAsJsonAsync("api/alta", new SolicitudAltaCaja("dueno", "3333", caja.SucursalId, caja.Id, null, null, "PC-DE-PRUEBA"))).Content.ReadFromJsonAsync<AltaCajaDto>();
+        var alta = await (await http.PostAsJsonAsync("api/alta?tipo=caja", new SolicitudAltaCaja("dueno", "3333", caja.SucursalId, caja.Id, null, null, "PC-DE-PRUEBA"))).Content.ReadFromJsonAsync<AltaCajaDto>();
         var conLlave = EstaPc(otro: propio, llave: alta!.Llave);
         Assert.True((await conLlave.GetAsync($"{respaldos}/lista?usuarioId={dueno}")).IsSuccessStatusCode);
         var rechazo = await conLlave.PostAsJsonAsync($"{respaldos}/restaurar", restaurar);

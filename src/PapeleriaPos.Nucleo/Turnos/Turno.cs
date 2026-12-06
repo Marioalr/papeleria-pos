@@ -55,15 +55,33 @@ public class Caja : IVersionado
     public long Version { get; set; }
     public DateTime ModificadoUtc { get; set; }
 
-    /// <summary>Da de alta un equipo como esta caja; el que tenía antes deja de servir. Devuelve la llave, que solo ve el equipo.</summary>
-    public string DarDeAlta(string equipo, DateTime ahoraUtc)
+    /// <summary>
+    /// Da de alta un equipo como esta caja; el que tenía antes deja de servir. Devuelve la llave, que solo ve el equipo. Su huella nace en
+    /// la forma nueva, con el tipo de equipo que dijo el alta (auditoría 2, A6-12): nunca hay uno por omisión.
+    /// </summary>
+    public string DarDeAlta(string equipo, DateTime ahoraUtc, TipoEquipo tipo)
     {
         var llave = LlaveCaja.Nueva();
-        LlaveHuella = LlaveCaja.HuellaDeAntes(llave);
+        LlaveHuella = LlaveCaja.Huella(llave, tipo);
         Equipo = string.IsNullOrWhiteSpace(equipo) ? null : equipo.Trim();
         AltaUtc = ahoraUtc;
         return llave;
     }
+
+    /// <summary>
+    /// El equipo estrena llave (el segundo paso del cambio, ya con la llave nueva; docs/propuestas/sesion-y-tls.md, decisión 2): su huella
+    /// queda en la forma nueva, con ese tipo, y la de antes deja de servir. El equipo, su nombre y su alta no cambian. Regresa la huella
+    /// que se reemplazó, para recordarla (si vuelve a llegar, alguien más tenía esa llave).
+    /// </summary>
+    public string EstrenarLlave(string llaveNueva, TipoEquipo tipo)
+    {
+        var anterior = LlaveHuella ?? throw new InvalidOperationException($"{Nombre} no tiene equipo dado de alta.");
+        LlaveHuella = LlaveCaja.Huella(llaveNueva, tipo);
+        return anterior;
+    }
+
+    /// <summary>El tipo que dice la huella de su llave; null sin equipo o con una llave de antes (que todavía no lo dice).</summary>
+    public TipoEquipo? Tipo => LlaveHuella is { } huella ? LlaveCaja.TipoDe(huella) : null;
 
     /// <summary>El equipo deja de poder usar el servicio; la caja, sus ventas y su serie se quedan.</summary>
     public void QuitarEquipo()

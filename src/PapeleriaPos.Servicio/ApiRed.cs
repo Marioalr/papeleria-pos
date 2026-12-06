@@ -133,11 +133,14 @@ public sealed class CajasQueLaten(PresenciaCajas presencia, IServiceScopeFactory
         using (var alcance = alcances.CreateScope())
         {
             var db = alcance.ServiceProvider.GetRequiredService<PosDbContext>();
-            // Solo las que alguna vez abrieron un turno: el celular dado de alta como caja (2026-11-08) entra y sale de la red todo el
-            // día y no vende; su ir y venir no dice nada de la red de la tienda.
-            cajas = (await db.Cajas.AsNoTracking().Where(c => c.Activa && c.LlaveHuella != null && db.Turnos.Any(t => t.CajaId == c.Id))
-                    .Select(c => new { c.Id, c.Nombre }).ToListAsync(ct))
-                .Select(c => (c.Id, c.Nombre)).ToList();
+            // Solo las cajas de PC (TipoDeEquipo; con una llave de antes, las que alguna vez abrieron un turno): el celular dado de alta como
+            // caja (2026-11-08) entra y sale de la red todo el día y no vende; su ir y venir no dice nada de la red de la tienda.
+            cajas = [];
+            foreach (var caja in await db.Cajas.AsNoTracking().Where(c => c.Activa && c.LlaveHuella != null).ToListAsync(ct))
+            {
+                if (!await TipoDeEquipo.EsCelularAsync(db, caja, ct))
+                    cajas.Add((caja.Id, caja.Nombre));
+            }
         }
         var ahora = reloj.GetUtcNow().UtcDateTime;
         foreach (var (id, nombre) in cajas)

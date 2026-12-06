@@ -74,7 +74,7 @@ public sealed class TiendaNuevaApiTests
         var estado = (await servicio.Fabrica.CreateClient().GetFromJsonAsync<EstadoServicioDto>("api/estado"))!;
         var otra = DesdeOtraPc(servicio);
         var opciones = await otra.PostAsJsonAsync("api/alta/opciones", new SolicitudCredenciales("mario", "4321"));
-        var alta = await otra.PostAsJsonAsync("api/alta", new SolicitudAltaCaja("mario", "4321", Guid.NewGuid(), null, "Caja 2", "B", "PC-2"));
+        var alta = await otra.PostAsJsonAsync("api/alta?tipo=caja", new SolicitudAltaCaja("mario", "4321", Guid.NewGuid(), null, "Caja 2", "B", "PC-2"));
         var crear = await otra.PostAsJsonAsync("api/alta/tienda-nueva", Solicitud());
 
         Assert.True(estado.TiendaNueva);
@@ -291,7 +291,7 @@ public sealed class TiendaNuevaApiTests
 
         var estado = (await otra.GetFromJsonAsync<EstadoServicioDto>("api/estado"))!;
         var opciones = await otra.PostAsJsonAsync("api/alta/opciones", new SolicitudCredenciales("dueno", "3333"));
-        var alta = await otra.PostAsJsonAsync("api/alta", new SolicitudAltaCaja("dueno", "3333", sucursal, null, "Caja 2", "B", "PC-2"));
+        var alta = await otra.PostAsJsonAsync("api/alta?tipo=caja", new SolicitudAltaCaja("dueno", "3333", sucursal, null, "Caja 2", "B", "PC-2"));
 
         Assert.True(estado.UnaSolaCaja);
         Assert.Equal(new ErrorDto(TiendaNueva.UnaSolaCaja, TiendaNueva.CodigoUnaSolaCaja), await RechazoAsync(opciones, HttpStatusCode.Forbidden));
@@ -344,7 +344,7 @@ public sealed class TiendaNuevaApiTests
         {
             var caja = new Caja { SucursalId = sucursal.Id, Nombre = nombre, Serie = serie, Activa = activa };
             if (equipo is not null)
-                caja.DarDeAlta(equipo, DateTime.UtcNow);
+                caja.DarDeAlta(equipo, DateTime.UtcNow, TipoEquipo.Caja);
             return caja;
         }
         db.Sucursales.Add(sucursal);

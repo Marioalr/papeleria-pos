@@ -482,7 +482,7 @@ public sealed class CambiosDeLaCopiaTests(ServicioDePrueba servicio) : IClassFix
     {
         await using var red = servicio.Fabrica.WithWebHostBuilder(b => b.ConfigureServices(s => s.AddSingleton<IStartupFilter, DesdeLaRed>()));
         var principal = (await servicio.Fabrica.CreateClient().GetFromJsonAsync<List<CajaDto>>("api/cajas"))!.First();
-        var alta = await Leer<AltaCajaDto>(await red.CreateClient().PostAsJsonAsync("api/alta",
+        var alta = await Leer<AltaCajaDto>(await red.CreateClient().PostAsJsonAsync("api/alta?tipo=caja",
             new SolicitudAltaCaja("dueno", "3333", principal.SucursalId, null, "Caja Avisos", "AV", "PC-AV")));
         var conLlave = red.CreateClient();
         conLlave.DefaultRequestHeaders.Add(ClienteCaja.EncabezadoLlave, alta.Llave);

@@ -71,9 +71,12 @@ public static partial class ApiCajas
                 cajas.Where(c => c.SucursalId == x.Id).Select(c => new CajaAltaDto(c.Id, c.Nombre, c.Serie, c.Equipo)).ToList())).ToList();
         });
 
-        api.MapPost("/alta", async (SolicitudAltaCaja s, PosDbContext db, LlavesDeCajas llaves, Lazy<LlaveDelServicio> llaveDelServicio,
+        // El tipo de equipo va en la dirección («?tipo=caja» o «?tipo=celular»; auditoría 2, 2G): queda en la huella de su llave. Sin él,
+        // el alta se rechaza: nunca se toma uno por omisión (un equipo de antes no lo manda, y se le dice que se actualice).
+        api.MapPost("/alta", async (SolicitudAltaCaja s, string? tipo, PosDbContext db, LlavesDeCajas llaves, Lazy<LlaveDelServicio> llaveDelServicio,
             OpcionesInstalacion instalacion, IntentosPorAparato intentos, HttpContext http) =>
         {
+            var tipoDeEquipo = TipoDelAlta(tipo);
             SoloEstaPcSiEsLaUnica(instalacion, http);
             if (!await db.Sucursales.AnyAsync())
                 throw new RechazoConCodigo(TiendaNueva.TerminaEnLaPrincipal, TiendaNueva.CodigoTerminaEnLaPrincipal, StatusCodes.Status409Conflict);
@@ -114,7 +117,7 @@ public static partial class ApiCajas
             }
 
             var anterior = caja.Equipo;
-            var llave = caja.DarDeAlta(s.Equipo, db.Reloj.GetUtcNow().UtcDateTime);
+            var llave = caja.DarDeAlta(s.Equipo, db.Reloj.GetUtcNow().UtcDateTime, tipoDeEquipo);
             control.Registrar(s.SucursalId, caja.Id, dueno.Id, AccionControlada.AdministrarCajas,
                 $"Dio de alta el equipo «{caja.Equipo}» como {caja.Nombre}" + (anterior is null ? "" : $" (reemplaza a «{anterior}»)"));
             await db.SaveChangesAsync();
@@ -186,6 +189,20 @@ public static partial class ApiCajas
             return Results.NoContent();
         }).SinLaLlaveDelCelular();
     }
+
+    /// <summary>Lo que se le dice a un equipo que da de alta sin decir su tipo (uno de antes de 2G).</summary>
+    public const string ActualizaEsteEquipo = "Actualiza este equipo para darlo de alta: la caja principal ya solo da de alta cifrado.";
+
+    /// <summary>El código de <see cref="ActualizaEsteEquipo"/>: la caja y la app viejas enseñan el mensaje tal cual.</summary>
+    public const string CodigoActualizaEsteEquipo = "actualiza-este-equipo";
+
+    /// <summary>El tipo de equipo que dijo el alta; sin él, o con otro, el alta se rechaza.</summary>
+    private static TipoEquipo TipoDelAlta(string? tipo) => tipo?.Trim().ToLowerInvariant() switch
+    {
+        "caja" => TipoEquipo.Caja,
+        "celular" => TipoEquipo.Celular,
+        _ => throw new RechazoConCodigo(ActualizaEsteEquipo, CodigoActualizaEsteEquipo),
+    };
 
     /// <summary>El PIN del alta, con la cuenta de los malos de este aparato (<see cref="IntentosPorAparato"/>).</summary>
     private static async Task<Usuario> IdentificarPorAparatoAsync(ServicioControl control, IntentosPorAparato intentos, HttpContext http, string usuario, string pin, Guid sucursalId)

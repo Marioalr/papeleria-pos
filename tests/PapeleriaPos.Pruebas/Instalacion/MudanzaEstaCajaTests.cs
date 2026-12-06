@@ -16,6 +16,7 @@ using PapeleriaPos.Nucleo.Contratos;
 using PapeleriaPos.Nucleo.Turnos;
 using PapeleriaPos.Pruebas.Interfaz;
 using PapeleriaPos.Servicio;
+using LlaveDeAntes = PapeleriaPos.Pruebas.Servicio.LlaveDeAntes;
 using ServicioDePrueba = PapeleriaPos.Pruebas.Servicio.ServicioDePrueba;
 
 namespace PapeleriaPos.Pruebas.Instalacion;
@@ -102,9 +103,12 @@ public sealed class MudanzaEstaCajaTests : IClassFixture<ServicioDePrueba>, IDis
         var solicitud = caja is null
             ? new SolicitudAltaCaja("dueno", "3333", sucursal, null, $"Caja {serie}", serie, "CAJA2")
             : new SolicitudAltaCaja("dueno", "3333", sucursal, caja, null, null, "OTRA-PC");
-        var respuesta = await tienda.CreateClient().PostAsJsonAsync("api/alta", solicitud);
+        var respuesta = await tienda.CreateClient().PostAsJsonAsync("api/alta?tipo=caja", solicitud);
         Assert.True(respuesta.IsSuccessStatusCode, await respuesta.Content.ReadAsStringAsync());
-        return (await respuesta.Content.ReadFromJsonAsync<AltaCajaDto>())!;
+        var alta = (await respuesta.Content.ReadFromJsonAsync<AltaCajaDto>())!;
+        // Una caja de antes de la red cifrada: la identidad versión 1 solo es para su llave de antes.
+        await LlaveDeAntes.PonerAsync(tienda, alta.Caja.Id, alta.Llave);
+        return alta;
     }
 
     /// <summary>La llave pública de otro servicio: en la PC de donde salió la base, la del servicio que tenía (pos.llave no se muda).</summary>

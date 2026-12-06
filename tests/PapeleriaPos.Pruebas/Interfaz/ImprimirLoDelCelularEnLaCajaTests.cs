@@ -165,7 +165,7 @@ public sealed class ImprimirLoDelCelularEnLaCajaTests
         await Leer<ConfiguracionTicketDto>(await http.PutAsJsonAsync($"api/cajas/{caja.Id}/configuracion/ticket/imprimir-lo-del-celular",
             new SolicitudImprimirLoDelCelular(encargado.UsuarioId, true)));
         var celular = servicio.Fabrica.CreateClient();
-        var alta = await Leer<AltaCajaDto>(await celular.PostAsJsonAsync("api/alta",
+        var alta = await Leer<AltaCajaDto>(await celular.PostAsJsonAsync("api/alta?tipo=celular",
             new SolicitudAltaCaja("dueno", "3333", caja.SucursalId, null, "Celular de Luis", "CEL", "Pixel 8")));
         celular.DefaultRequestHeaders.Add(ClienteCaja.EncabezadoLlave, alta.Llave);
         async Task<DondeImprimeDto> DondeAsync() =>

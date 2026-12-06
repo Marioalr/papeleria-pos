@@ -29,7 +29,7 @@ public sealed class MarcaDelCelularEnF2Tests
         var trabajo = ApiDeImpresoras.Trabajo(caja, "Tesis.pdf", 2, DateTime.UtcNow, null);
         await Leer<object>(await http.PostAsJsonAsync("api/impresiones", trabajo));
         var celular = servicio.Fabrica.CreateClient();
-        var alta = await Leer<AltaCajaDto>(await celular.PostAsJsonAsync("api/alta",
+        var alta = await Leer<AltaCajaDto>(await celular.PostAsJsonAsync("api/alta?tipo=celular",
             new SolicitudAltaCaja("dueno", "3333", caja.SucursalId, null, "Celular de Luis", "CEL", "Pixel 8")));
         celular.DefaultRequestHeaders.Add(ClienteCaja.EncabezadoLlave, alta.Llave);
         await Leer<CotizacionDelCelularDto>(await celular.PostAsJsonAsync($"api/cajas/{alta.Caja.Id}/cotizar",
