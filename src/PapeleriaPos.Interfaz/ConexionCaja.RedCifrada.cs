@@ -34,6 +34,12 @@ public sealed partial class ConexionCaja
     /// </summary>
     public bool ComoCelular { get; set; }
 
+    /// <summary>
+    /// Lo que dice la franja de la caja de esta cuenta de Windows (auditoría 2, A6-13): una cuenta administradora con la caja todavía en la
+    /// carpeta común, que se abra desde la cuenta de la venta. Vacío si nada.
+    /// </summary>
+    public string? AvisoDeLaCuenta { get; init; }
+
     /// <summary>La caja principal está en esta misma PC: se le habla por <c>localhost</c>, sin TLS.</summary>
     public bool ServicioEsEstaPc => Servicio.IsLoopback;
 

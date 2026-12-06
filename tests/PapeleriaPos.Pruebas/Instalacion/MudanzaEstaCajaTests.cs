@@ -415,6 +415,28 @@ public sealed class MudanzaEstaCajaTests : IClassFixture<ServicioDePrueba>, IDis
         Assert.Equal(0, _pc.Abiertas);
     }
 
+    /// <summary>
+    /// La caja ya es de una cuenta de Windows (auditoría 2, A6-13): en el caja.json común ya no está su alta, sino la marca, y el perfil
+    /// de esa cuenta el instalador no lo lee. «no-se», sin pedir la prueba: la hace la caja al abrirla (si la PC nueva no la reconoce,
+    /// pide su alta).
+    /// </summary>
+    [Fact]
+    public async Task La_caja_de_una_cuenta_de_Windows_dice_no_se_y_no_pide_la_prueba()
+    {
+        await using var tienda = EnLaTienda();
+        _pc.Archivo(Path.Combine("Caja", "caja.json"), """{ "Servicio": "http://localhost:5080/", "Impresora": "", "EnUnaCuenta": true }""");
+        var red = Conectar(tienda, Principal + ":5080");
+
+        var dice = await ProbarAsync();
+
+        Assert.Equal("si", dice["contesta"]);
+        Assert.Equal("no-se", dice["conoce"]);
+        Assert.StartsWith("La caja de esta PC es de su cuenta de Windows", dice["conoce-motivo"]);
+        Assert.Equal("", dice["llave-del-servicio"]);
+        Assert.StartsWith($"GET http://{Principal}:5080/api/estado", Assert.Single(red.Pedidas));
+        Assert.Equal(0, _pc.Abiertas);
+    }
+
     /// <summary>También si la PC nueva no contesta: que no haya alta se sabe sin preguntarle a nadie.</summary>
     [Fact]
     public async Task Sin_alta_y_sin_que_conteste_nadie_sigue_siendo_sin_alta()

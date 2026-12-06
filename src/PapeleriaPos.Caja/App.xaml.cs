@@ -38,7 +38,8 @@ public partial class App : Application
         TaskScheduler.UnobservedTaskException += AlFallarUnaTarea;
         try
         {
-            var configuracion = ConfiguracionCaja.Leer();
+            // Al leerla, la primera cuenta común que la abre se la queda (auditoría 2, A6-13): queda en el registro.
+            var configuracion = ConfiguracionCaja.Leer(_registro.Anotar);
             // La prueba anota junto a sus datos y sus respuestas: lo que se manda al terminar va en una sola carpeta.
             if (configuracion.Prueba)
                 _registro = new RegistroDiario(RegistroDiario.CarpetaDeLaCaja(ServicioDePrueba.CarpetaDatos(configuracion)), "caja");

@@ -151,6 +151,10 @@ public static class IdentidadDeLaPrincipal
             {
                 return NoSe($"No se pudo leer el caja.json de esta PC: {ex.Message}");
             }
+            // Su alta ya pasó al perfil de una cuenta de Windows (A6-13): de aquí no se lee su llave, y la prueba la hace la caja al abrirla
+            // (si la PC nueva no la reconoce, pide su alta).
+            if (alta is null && CajaJson.EstaEnUnaCuenta(equipo.Datos))
+                return NoSe("La caja de esta PC es de su cuenta de Windows (su llave está en el perfil de esa cuenta): la prueba la hace la caja al abrirla.");
             if (alta is null)
                 return AltaDeLaCaja.SeQuitoAlTerminarLaMudanza(equipo.Datos)
                     ? No("La caja de esta PC ya no tiene alta: se la quitó una corrida anterior de «Terminar la mudanza», porque la caja principal ya no "

@@ -192,7 +192,7 @@ actualizar, desinstalar y correrlo sin preguntar: [Instalar Papelería POS](docs
    `-ColaImpresion "<cola>"` en la PC de la WF-6590). La copia a Archivos de programa, deja
    `C:\ProgramData\PapeleriaPos\Caja` con escritura para los usuarios y pone el acceso en el escritorio de todos.
    Después, con la cuenta de Windows de todos los días, se abre la caja: la primera vez pide la dirección de la caja principal
-   (o la busca en la red) y el PIN del dueño, y queda dada de alta.
+   (o la busca en la red) y el PIN del dueño, y queda dada de alta para esa cuenta (su llave y su copia, en su perfil).
 
 4. **Actualizar:** como administrador, `actualizar.ps1` del paquete nuevo
    ([cómo](docs/pruebas-en-tienda.md#actualizar-la-caja-2-del-piloto)). Respalda la base y los programas en

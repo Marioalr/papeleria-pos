@@ -7,6 +7,11 @@
 @inject ConexionCaja Conexion
 @inject IServiceProvider Servicios
 
+@if (Conexion.AvisoDeLaCuenta is { } deLaCuenta)
+{
+    @* De qué cuenta de Windows es la caja (auditoría 2, A6-13): todavía de todas, o ya de otra. *@
+    <div class="franja-contingencia">@deLaCuenta</div>
+}
 @if (Conexion is { ComoCelular: true, PideAlta: true })
 {
     @* Una caja de PC que nunca abrió turno quedó como celular al estrenar su llave (auditoría 2, 2G): no abre turno ni habla por nadie. *@

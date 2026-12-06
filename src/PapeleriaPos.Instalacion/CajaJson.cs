@@ -14,7 +14,8 @@ namespace PapeleriaPos.Instalacion;
 /// </para>
 /// <para>
 /// La única vez que toca el alta es al terminar una mudanza de la base a otra PC (<c>escribir --mudada-a</c>,
-/// <see cref="ConversionDeLaCaja"/>): la caja de la PC de donde salió la base pasa a hablarle a la PC nueva.
+/// <see cref="ConversionDeLaCaja"/>): la caja de la PC de donde salió la base pasa a hablarle a la PC nueva. Si su alta ya es de una
+/// cuenta de Windows (<see cref="EnUnaCuenta"/>), aquí solo queda lo común, y lo mismo va en <see cref="CambioParaLaCuenta"/>.
 /// </para>
 /// </summary>
 public static class CajaJson
@@ -23,6 +24,19 @@ public static class CajaJson
     public const string ServicioLocal = "http://localhost:5080";
 
     public static string Ruta(string datos) => Path.Combine(datos, "Caja", "caja.json");
+
+    /// <summary>
+    /// La marca que deja la caja en este caja.json cuando su alta ya pasó al perfil de una cuenta de Windows (auditoría 2, A6-13;
+    /// CajaDeLaCuenta, en src/PapeleriaPos.Interfaz): aquí ya no está su llave, y lo que cambie al terminar una mudanza va además en
+    /// <see cref="CambioParaLaCuenta"/>.
+    /// </summary>
+    public const string EnUnaCuenta = "EnUnaCuenta";
+
+    /// <summary>Si la caja de esta PC ya es de una cuenta de Windows (<see cref="EnUnaCuenta"/>). Mal escrito: FormatException.</summary>
+    public static bool EstaEnUnaCuenta(string datos) =>
+        File.Exists(Ruta(datos))
+        && Json.Valor(Json.Objeto(File.ReadAllBytes(Ruta(datos)), "caja.json", comentarios: false), EnUnaCuenta) is JsonValue marca
+        && marca.GetValueKind() == System.Text.Json.JsonValueKind.True;
 
     /// <summary>Donde la guardaban las versiones de antes (ConfiguracionCaja.GuardadaAntes).</summary>
     public static string RutaDeAntes(string datos) => Path.Combine(datos, "caja.json");

@@ -1003,8 +1003,8 @@ escribe el dueño.** Nada de esto se anota en otro lado ni se manda.
 - **Dónde quedan los datos** (no se borran solos al quitarlo): en `C:\ProgramData\PapeleriaPos` la base (`pos.db`, y junto a
   ella `pos.controlprint`, la huella de Control Print), sus respaldos (`respaldos`), los respaldos de eleventa
   (`respaldos-eleventa`, los últimos 5 días: datos de la tienda), `servicio.json` y los registros (`registros`, 30 días); lo de
-  la caja en `C:\ProgramData\PapeleriaPos\Caja`; y el registro de la caja en `%LocalAppData%\PapeleriaPos\registros` de cada
-  cuenta de Windows. Cuando ya no hagan falta, se borran a mano.
+  la caja en `C:\ProgramData\PapeleriaPos\Caja` y su alta y su copia en `%LocalAppData%\PapeleriaPos\Caja` de la cuenta que
+  la usa; y el registro de la caja en `%LocalAppData%\PapeleriaPos\registros` de cada cuenta de Windows. Cuando ya no hagan falta, se borran a mano.
 
 ### Restaurar un respaldo de eleventa (.fbk)
 
@@ -1670,7 +1670,8 @@ un rato tranquilo y, mientras, se cobra en el eleventa que sigue abierto en esa 
   `Start-Service PapeleriaPos`.
 - **Lo que no cambia:** la base (`C:\ProgramData\PapeleriaPos\pos.db`), la configuración de esa PC con el puente
   (`servicio.json`, en la misma carpeta), la clave de eleventa y el código de Control Print (van solo en variables de entorno
-  del servicio) y lo de la caja (su alta, su copia y los tickets en espera, en `C:\ProgramData\PapeleriaPos\Caja`).
+  del servicio) y lo de la caja (su alta, su copia y los tickets en espera, en el perfil de la cuenta de Windows que la usa,
+  `%LocalAppData%\PapeleriaPos\Caja`, o en `C:\ProgramData\PapeleriaPos\Caja` si todavía no se abre desde ella).
 - **Otras veces:** con la misma versión no cambia nada; si el servicio está habilitado y detenido, lo arranca, y si no contesta
   dice «NO VENDAS EN ESTA CAJA» (#347). Una anterior solo la pone con `-Forzar`. La primera vez, sin el
   servicio en esa PC, se instala con `servicio\instalar-servicio.ps1` y `caja\instalar-caja.ps1` del mismo paquete.
