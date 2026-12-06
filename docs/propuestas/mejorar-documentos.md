@@ -4,7 +4,7 @@ Estudio del 6 de diciembre de 2026, pedido por el dueño. La base es `main` en `
 la herramienta [«Capturas»](recorte-de-capturas.md), que ya recorta las barras de las capturas de pantalla.
 
 **Revisión (2026-12-06):** dirección aprobada. Este texto ya trae las correcciones C1 a C5 y las notas N1 a N4 del revisor, y lo que
-pide la corrección R1 de la entrega 1 (#364).
+piden las correcciones R1 y R3 de la entrega 1 (#364).
 
 **El pedido:** «generalmente recortamos y giramos esas fotos o capturas que mandan; lo ideal sería poder centrarlas como lo hacen
 las apps de escaneo, pero es poco práctico. No se busca la perfección, solo la mejora en general.» Y después: «no solo es el ajuste a
@@ -47,17 +47,17 @@ hoja fotografiada, por uno de dos caminos (se calcula en una copia de a lo más 
     debajo de 200), tono de la luz (los tres colores del papel separados más de 20) o grano. El grano se mide a tamaño completo,
     como el percentil 25 de cuánto cambia un píxel contra sus vecinos, y cuenta desde 1; con el percentil, un fondo de rayas finas
     no pasa por grano. Solo cuenta el papel del tono típico, así que un encabezado de color o el recuadro de una foto no cuentan.
-  - y además (**corrección R1 de la revisión**) **una señal que solo da una foto**: la imagen está chueca (medio grado o más) o el
-    papel tiene luz dispareja (sombra). Un color, un gris o una textura de fondo puestos a propósito miden igual que «tono»,
-    «oscura» o «grano». Un volante pastel, una invitación en kraft, una página sobre gris o un formulario rosa derechos y con luz
-    pareja no son fotos: **van tal cual**.
 
 Una página digital limpia (papel blanco y parejo), una invitación de fondo oscuro con letra clara, un dibujo sin texto, una tabla
 derecha o un fondo de seguridad derecho y limpio no pasan por ningún camino: **van tal cual**.
 
-**Por el camino A, si solo habría que recortar** (derecha, al derecho y sin defectos), es una composición digital: por ejemplo, un
-comprobante de transferencia con una tarjeta blanca sobre un fondo de color y el nombre del banco arriba. Al recortarla, el nombre del
-banco se perdía. **Va tal cual** (R1).
+**Y en los dos caminos, una señal que solo da una foto** (correcciones R1 y R3 de la revisión): la imagen está chueca (medio grado o
+más) o el papel tiene luz dispareja (sombra). **Derecha y sin sombra, va tal cual.** Un color, un gris o una textura puestos a
+propósito miden igual que «tono», «oscura» o «grano», así que esos tres solos nunca bastan. Así quedan sin tocar:
+- un volante pastel, una invitación en kraft, una página sobre gris o un formulario rosa;
+- un comprobante de transferencia (una tarjeta blanca sobre un fondo de color, con el nombre del banco arriba, que al recortar se
+  perdía);
+- una tarjeta gris o kraft sobre un fondo liso.
 
 **Y luego, cada paso corre solo si hace falta, medido:**
 
@@ -130,10 +130,11 @@ es la diferencia entre papel y tinta; con más de 200 se lee como impresa.
 - Con perspectiva, la hoja queda un poco trapezoide (todas traen un 4 %): si es fuerte, puede quedar una esquina de mesa.
 - Con la cámara mala la letra queda legible pero gruesa y algo gris (tinta en 56): no se inventa lo que la foto no trae.
 - Un ticket largo fotografiado (un lado al menos 1.85 veces el otro) toma el camino de las capturas y no se mejora (nota N3).
-- **Un diseño con fondo degradado pasa por «sombra»** (límite conocido de la revisión, sin resolver por ahora). Por ejemplo, una
-  invitación de rosa a durazno sale con el fondo blanco. `M` lo deshace.
+- **Un diseño con fondo que va de claro a oscuro pasa por «sombra»** (límite conocido de la revisión, sin resolver por ahora). Por
+  ejemplo, una página que va de blanco a gris sale con el fondo blanco parejo. Un degradado que cambia de tono pero no de brillo (de
+  rosa a durazno) no pasa. `M` lo deshace.
 - Una hoja del tono de la mesa (papel kraft sobre madera) o gris con sombra no se separa de la mesa. Es el mismo caso que la mesa
-  clara: no se recorta.
+  clara: no se recorta, y si además está derecha y sin sombra, no se toca (el lado seguro).
 - Este prototipo **no tiene los frenos de §2** (C1 y C2): mejora todo lo que no parece captura. La revisión le pasó seis imágenes que
   no son fotos de una hoja y cambió cinco: una página digital limpia, un dibujo (lo giró 270°), una invitación de fondo oscuro (la
   aclaró), un recibo derecho con encabezado de color (lo volteó y le cortó el encabezado) y un fondo de seguridad (lo dejó casi
@@ -245,8 +246,9 @@ sin el OK del dueño. Se prueba con el POS mismo, ya con las entregas 1 y 2 inst
 3. Ver con quien atiende si lo aclarado se ve bien impreso, o si deja el papel demasiado blanco o la letra demasiado gruesa.
    **Y preguntar** (nota N2): un fondo de seguridad (el de un acta) que se aclara casi a blanco ahorra tinta, pero ¿se quiere así en
    una copia de un acta, o debe verse?
-4. Ver cuántos diseños con fondo degradado llegan y salen blancos sin deber (el límite conocido de §3). Si son muchos, en el PR de
-   los umbrales se pide algo más que la sombra para el camino B.
+4. Ver cuántos diseños con fondo de claro a oscuro llegan y salen blancos sin deber (el límite conocido de §3). Si son muchos, en el
+   PR de los umbrales se pide algo más que la sombra.
+5. Fotografiar una hoja gris o de papel kraft sobre una mesa de color parecido, y ver si se encuentra (en las pruebas, no).
 
 ## 8. Decidido sin el dueño, por revisar
 
