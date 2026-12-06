@@ -51,6 +51,8 @@ public static class LoQueSubeAlCentral
         typeof(Venta), typeof(VentaLinea), typeof(Cobro), typeof(Devolucion), typeof(DevolucionLinea),
         typeof(ClienteRegistrado), typeof(MovimientoCredito), typeof(Abono), typeof(RevisionCredito),
         typeof(VentaHistorica), typeof(VentaHistoricaLinea),
+        // Hasta dónde está completo el historial de eleventa (la marca del panel): con ella el central suma sin contar dos veces.
+        typeof(HistorialDeEleventa),
 
         // Lo del piloto con eleventa que entra al corte del día: los turnos que se juntaron con los suyos y las devoluciones
         // de ida y vuelta (mueven efectivo y existencias). La bandeja del puente no (abajo).
@@ -208,6 +210,7 @@ public static class LoQueSubeAlCentral
             "Estado", "Hojas", "ImportadoUtc", "DiaDelNumero", "NumeroDelDia", "Paginas", "Pc", "PrecioCentavos", "SucursalId", "Tamano", "TipoPapel",
             "TrabajoId"],
         [typeof(HistorialCostosImpresion)] = ["Id", "CostosJson", "DesdeUtc", "HastaUtc", "ImpresoraId", "PorLosDe", "SucursalId"],
+        [typeof(HistorialDeEleventa)] = ["Id", "ActualizadoUtc", "CompletoDesdeUtc", "HastaUtc", "LlegoAlInicio", "SucursalId"],
         [typeof(RenglonHojaCodigos)] = ["Id", "Orden", "SucursalId", "VarianteId"],
         [typeof(Impresora)] = ["Id", "Activa", "AvisoTintaPorcentaje", "ContadorJson", "CostosJson", "CreadaUtc", "FactorCotizacion",
             "Host", "MinutosEntreLecturas", "Nombre", "Numero", "Perfil", "SucursalId"],
