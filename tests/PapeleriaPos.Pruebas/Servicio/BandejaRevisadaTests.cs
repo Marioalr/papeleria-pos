@@ -373,6 +373,7 @@ public sealed class BandejaRevisadaTests(ServicioDePrueba servicio) : IClassFixt
         Assert.Equal(enLinea.VentaId, (await PorFolio(Folios.Inequivoco(enLinea.Folio))).Id);
         Assert.Equal((Folios.SinLetra, numero + 1), (Folios.Leer(despues.Folio)!.Serie ?? Folios.SinLetra, Folios.Leer(despues.Folio)!.Numero));
         Assert.Equal(HttpStatusCode.BadRequest, conLaP.StatusCode);
+        Assert.Contains("cuando cobra sin conexión", (await conLaP.Content.ReadFromJsonAsync<ErrorDto>())!.Mensaje);
     }
 
     /// <summary>
