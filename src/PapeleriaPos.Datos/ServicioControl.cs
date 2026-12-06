@@ -163,23 +163,23 @@ public sealed class ServicioControl(PosDbContext db)
     /// <summary>
     /// Un registro de la bitácora que hizo una caja sin conexión. Guarda; si ya llegó antes, no lo repite. Lo que anotó el cobro
     /// sin conexión de una venta que sí había quedado en línea (la caja dejó de esperar la respuesta y la cobró con su copia,
-    /// entrega 5, parte 2) tampoco: el cobro en línea ya dejó lo suyo, y la de la caja no se guardó.
+    /// entrega 5, parte 2) tampoco: el cobro en línea ya dejó lo suyo, y la de la caja no se guardó. Va a la sucursal de la caja (la que
+    /// diga el renglón no cuenta) y con «subió sin conexión»; lo que no cuadra, «Por revisar» (<see cref="RevisionDeLaBandeja.RenglonAsync"/>,
+    /// auditoría 2, A9-02).
     /// </summary>
-    public async Task RegistrarDeContingenciaAsync(BitacoraContingenciaDto b, CancellationToken ct = default)
+    /// <param name="cajaId">La caja de la llave con que subió.</param>
+    public async Task RegistrarDeContingenciaAsync(BitacoraContingenciaDto b, Guid cajaId, CancellationToken ct = default)
     {
         if (await db.Bitacora.AnyAsync(x => x.Id == b.Id, ct))
             return;
         if (b.VentaId is { } ventaId && LoDelCobro.Contains(b.Accion) && await db.Ventas.AnyAsync(v => v.Id == ventaId && !v.EnContingencia, ct))
             return;
-        db.Bitacora.Add(new Bitacora
-        {
-            Id = b.Id, SucursalId = b.SucursalId, CajaId = b.CajaId, UsuarioId = b.UsuarioId, Accion = b.Accion,
-            // Con su venta es el precio de un producto, no una impresión (como en LimpiarLoGuardadoAsync). Sin ella, con todas las impresiones:
-            // la de ese precio pudo cobrarse sin conexión antes de que esto llegara.
-            Detalle = b.VentaId is null ? await SinNombreDeDocumento.LimpiarAsync(db, b.SucursalId, b.Accion, b.Detalle, ct, soloPorCobrar: false) : b.Detalle,
-            MontoCentavos = b.MontoCentavos, VentaId = b.VentaId, AutorizoId = b.AutorizoId, Resultado = b.Resultado, FechaUtc = b.FechaUtc,
-            EnContingencia = true,
-        });
+        var sucursalId = await db.Cajas.Where(c => c.Id == cajaId).Select(c => (Guid?)c.SucursalId).FirstOrDefaultAsync(ct)
+            ?? throw new InvalidOperationException("La caja no existe.");
+        // Con su venta es el precio de un producto, no una impresión (como en LimpiarLoGuardadoAsync). Sin ella, con todas las impresiones:
+        // la de ese precio pudo cobrarse sin conexión antes de que esto llegara.
+        var detalle = b.VentaId is null ? await SinNombreDeDocumento.LimpiarAsync(db, sucursalId, b.Accion, b.Detalle, ct, soloPorCobrar: false) : b.Detalle;
+        db.Bitacora.Add(await new RevisionDeLaBandeja(db).RenglonAsync(b with { CajaId = cajaId }, sucursalId, detalle, ct));
         await db.SaveChangesAsync(ct);
     }
 

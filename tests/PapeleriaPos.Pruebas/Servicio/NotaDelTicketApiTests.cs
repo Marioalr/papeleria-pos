@@ -90,7 +90,8 @@ public sealed class NotaDelTicketApiTests(ServicioDePrueba servicio) : IClassFix
         var paquete = (await v.Http.GetFromJsonAsync<PaqueteContingenciaDto>($"api/cajas/{v.Caja.Id}/paquete"))!;
         var subida = new VentaContingenciaDto(Guid.NewGuid(), v.Caja.Id, v.Turno.Id, v.Cajero.UsuarioId, paquete.UltimoFolio + 1, DateTime.UtcNow,
             [new LineaContingenciaDto(v.Producto.VarianteId, v.Producto.Presentacion.Id, v.Producto.Descripcion, 1000, v.Precio)],
-            [new CobroSolicitado(FormaPago.Efectivo, v.Precio)], Nota: "Para la maestra Lupita");
+            [new CobroSolicitado(FormaPago.Efectivo, v.Precio)], Nota: "Para la maestra Lupita",
+            Serie: Folios.SinConexion(v.Caja.Serie));
 
         Assert.True((await v.Http.PostAsJsonAsync("api/bandeja/ventas", subida)).IsSuccessStatusCode);
 

@@ -10,6 +10,9 @@ namespace PapeleriaPos.Nucleo.Ventas;
 /// Da igual qué caja lo cobró: la caja principal siempre contesta por sí misma, así que ni siquiera lleva letra.</item>
 /// <item>Solo una caja secundaria que cobra sin conexión (contingencia) usa su letra, para que sus folios no choquen con los de la
 /// caja principal ni con los de otra caja: «B-000123».</item>
+/// <item>La caja principal que cobra sin conexión (con su servicio caído, o una respuesta que no llegó a tiempo) usa la
+/// <see cref="PrincipalSinConexion"/> (decisión del dueño D7, 2026-12-03): mientras tanto las demás cajas y el celular siguen cobrando en
+/// línea sin letra, y el folio impreso no debe chocar con uno de ellas: «P-123».</item>
 /// <item>Lo de antes se queda con su letra («A-4812»): no se renumera nada.</item>
 /// <item>Se muestran sin ceros a la izquierda (2026-11-26, pedido del dueño): «4812», «B-123». Para buscar se sigue aceptando con
 /// ceros («004812», «A-004812»), como en los tickets que ya se imprimieron.</item>
@@ -19,6 +22,16 @@ public static partial class Folios
 {
     /// <summary>La serie de lo que registra la caja principal en línea y la de la caja principal misma: ninguna.</summary>
     public const string SinLetra = "";
+
+    /// <summary>
+    /// La letra de lo que la caja principal cobra sin conexión (D7, 2026-12-03): en línea sigue sin letra. Ninguna caja secundaria la
+    /// puede tomar (el alta de una caja la rechaza).
+    /// </summary>
+    public const string PrincipalSinConexion = "P";
+
+    /// <summary>La serie con que cobra sin conexión una caja de serie <paramref name="serieDeLaCaja"/>: la suya, o la de la principal.</summary>
+    public static string SinConexion(string? serieDeLaCaja) =>
+        string.IsNullOrEmpty(serieDeLaCaja) ? PrincipalSinConexion : serieDeLaCaja;
 
     /// <summary>«4812» sin letra; «B-123» con la de una caja secundaria (o la de antes). Sin ceros a la izquierda.</summary>
     public static string Texto(string? serie, int folio) =>

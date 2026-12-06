@@ -103,6 +103,20 @@ public class Venta
         Nota = NotaDelTicket.Normalizar(nota);
     }
 
+    /// <summary>
+    /// Ya cobrada: su ticket salió con otro folio que el suyo (auditoría 2, A3-50). La caja dejó de esperar la respuesta del cobro en línea,
+    /// que sí quedó, y la cobró con su copia y su serie. La nota lo dice al principio (<see cref="NotaDelTicket.FolioImpreso"/>), una vez,
+    /// para que el folio del papel la encuentre. Regresa si la cambió.
+    /// </summary>
+    public bool AnotarFolioImpreso(string serie, int folio)
+    {
+        var aviso = NotaDelTicket.FolioImpreso(serie, folio);
+        if ((Serie == serie && Folio == folio) || Nota?.StartsWith(aviso, StringComparison.Ordinal) == true)
+            return false;
+        Nota = NotaDelTicket.Recortada($"{aviso} {Nota}".Trim());
+        return true;
+    }
+
     /// <summary>Artículos para el ticket: piezas por cantidad; lo que se vende por metro o a granel cuenta uno por línea.</summary>
     public decimal NumeroDeArticulos => Lineas.Sum(l => l.Cantidad.EsEntera ? l.Cantidad.EnUnidades : 1);
 

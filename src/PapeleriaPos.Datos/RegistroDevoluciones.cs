@@ -49,7 +49,9 @@ public sealed class RegistroDevoluciones(PosDbContext db)
         var numero = leido.Numero;
         var ventas = db.Ventas.Include(v => v.Lineas).Include(v => v.Cobros).Where(v => v.SucursalId == sucursalId);
         if (leido.Serie is { } serie)
-            return await ventas.SingleOrDefaultAsync(v => v.Serie == serie && v.Folio == numero, ct);
+            return await ventas.SingleOrDefaultAsync(v => v.Serie == serie && v.Folio == numero, ct)
+                // El ticket salió con ese folio de la caja, pero la venta ya estaba con otro (auditoría 2, A3-50): su nota lo dice.
+                ?? await ventas.Where(RegistroCaja.ConFolioImpreso(serie, numero)).OrderByDescending(v => v.PagadaUtc).FirstOrDefaultAsync(ct);
 
         // En el piloto, el ticket impreso lleva el folio de eleventa (solo número) si eleventa contestó a tiempo; si no, el de
         // la caja, ahora sin letra. Si eleventa repitió el folio en otra caja, o es a la vez de eleventa y sin letra de aquí, la caja
