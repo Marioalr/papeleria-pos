@@ -94,8 +94,10 @@ public static class ApiAvisos
                     "Es de cuando estuvo sin conexión: se queda en esa caja para revisarlo, y el corte del día no lo incluye.",
                     HoraMexico.ALocal(p.BandejaUtc ?? p.VistoUtc ?? db.Reloj.GetUtcNow().UtcDateTime)));
 
+        // Con algo «Por revisar» (lo que subió sin conexión y en línea no habría pasado), en Atención, como lo que llegó después del corte.
         if (dia is { DelDia.Count: > 0, DesdeLocal: { } desde } && !await corte.CerradoAsync(sucursalId, hoy, ct))
-            avisos.Add(Aviso($"hoy:{hoy:yyyyMMdd}", NivelAviso.Informativo, $"Hoy: {ParaRevisar.Resumen(dia.DelDia)}", DondeSeVe, desde));
+            avisos.Add(Aviso($"hoy:{hoy:yyyyMMdd}", dia.DelDia.Any(d => d.Que == QueRevisar.PorRevisar) ? NivelAviso.Atencion : NivelAviso.Informativo,
+                $"Hoy: {ParaRevisar.Resumen(dia.DelDia)}", DondeSeVe, desde));
         return avisos;
     }
 

@@ -13,6 +13,7 @@ using PapeleriaPos.Nucleo.Avisos;
 using PapeleriaPos.Nucleo.Contratos;
 using PapeleriaPos.Nucleo.Control;
 using PapeleriaPos.Nucleo.Telegram;
+using PapeleriaPos.Nucleo.Turnos;
 using PapeleriaPos.Nucleo.Ventas;
 using PapeleriaPos.Servicio.Telegram;
 
@@ -258,6 +259,55 @@ public sealed class ParaRevisarHoyTests
         }
         Assert.Empty((await ParaRevisarAsync(t, t.Dueno)).Personas);
         Assert.DoesNotContain(await AvisosAsync(t, t.Dueno), a => a.Modulo == ModulosDeAvisos.Control.Clave);
+    }
+
+    /// <summary>
+    /// Lo que subió sin conexión y el servicio dejó «Por revisar» (auditoría 2, A9-01 y A9-02) se junta aquí, de cualquier acción, y cuenta
+    /// en el «!»: una salida de efectivo sin motivo, como la subiría la caja.
+    /// </summary>
+    [Fact]
+    public async Task Lo_que_subio_sin_conexion_y_quedo_por_revisar_se_junta_y_avisa()
+    {
+        await LejosDeLaMedianoche.HoyAsync();
+        await using var t = await AbrirAsync();
+        var turno = await Leer<TurnoDto>(await t.Http.PostAsJsonAsync("api/turnos", new SolicitudTurno(t.Caja.Id, t.Cajero.UsuarioId, 50000)));
+        var salida = new MovimientoContingenciaDto(Guid.NewGuid(), TipoMovimientoCaja.Salida, 5100, " ", t.Cajero.UsuarioId, DateTime.UtcNow);
+        var subida = await t.Http.PostAsJsonAsync($"api/bandeja/turnos/{turno.Id}/movimientos", salida);
+        Assert.True(subida.IsSuccessStatusCode, await subida.Content.ReadAsStringAsync());
+
+        var renglon = Assert.Single(Assert.Single((await ParaRevisarAsync(t, t.Dueno)).Personas, p => p.Nombre == t.Cajero.Nombre).Renglones);
+        Assert.Equal((QueRevisar.PorRevisar, 5100L, true, t.Caja.Nombre), (renglon.Que, renglon.MontoCentavos, renglon.SinConexion, renglon.Caja));
+        Assert.Contains("sin motivo", renglon.Detalle);
+        Assert.Equal(("Por revisar", "1 por revisar"), (ParaRevisar.Titulo(renglon.Que), ParaRevisar.Cuantos(renglon.Que, 1)));
+
+        var aviso = Assert.Single(await AvisosAsync(t, t.Dueno), a => a.Modulo == ModulosDeAvisos.Control.Clave);
+        Assert.Equal((NivelAviso.Atencion, "Hoy: 1 por revisar"), (aviso.Nivel, aviso.Titulo));
+    }
+
+    /// <summary>
+    /// Lo que una devolución regresa por transferencia no sale de la caja (D4): lo hace quien maneja la cuenta del banco. «Para revisar hoy»
+    /// lo dice en el renglón de la devolución, a nombre de quien devolvió.
+    /// </summary>
+    [Fact]
+    public async Task Una_devolucion_de_lo_pagado_por_transferencia_dice_cuanto_se_regresa_por_transferencia()
+    {
+        await LejosDeLaMedianoche.HoyAsync();
+        await using var t = await AbrirAsync();
+        var turno = await Leer<TurnoDto>(await t.Http.PostAsJsonAsync("api/turnos", new SolicitudTurno(t.Caja.Id, t.Cajero.UsuarioId, 50000)));
+        var referencia = $"REF-{Guid.NewGuid():N}"[..14];
+        var ticket = await Leer<TicketDto>(await t.Http.PostAsJsonAsync("api/ventas", new SolicitudCobro(t.Caja.Id, turno.Id, t.Cajero.UsuarioId,
+            [new LineaSolicitada(null, null, 1000, "Recuerdo", 4500)], [new CobroSolicitado(FormaPago.Transferencia, 4500, referencia)])));
+        var transferencia = Assert.Single((await t.Http.GetFromJsonAsync<List<TransferenciaDto>>($"api/sucursales/{t.Caja.SucursalId}/transferencias"))!,
+            x => x.Referencia == referencia);
+        Assert.True((await t.Http.PostAsJsonAsync($"api/cobros/{transferencia.CobroId}/verificacion",
+            new SolicitudVerificacion(t.Encargado.UsuarioId, true))).IsSuccessStatusCode);
+        var venta = (await t.Http.GetFromJsonAsync<VentaParaDevolverDto>($"api/sucursales/{t.Caja.SucursalId}/ventas/folio/{ticket.Folio}"))!;
+        await Leer<ComprobanteDevolucionDto>(await t.Http.PostAsJsonAsync($"api/ventas/{venta.Id}/devoluciones",
+            new SolicitudDevolucion(t.Dueno.UsuarioId, t.Caja.Id, "No le sirvió", [new LineaDevolucionSolicitada(venta.Lineas.Single().LineaId, 1000)])));
+
+        var renglon = Assert.Single(Assert.Single((await ParaRevisarAsync(t, t.Dueno)).Personas, p => p.Nombre == t.Dueno.Nombre).Renglones);
+        Assert.Equal((QueRevisar.Devolucion, 4500L), (renglon.Que, renglon.MontoCentavos));
+        Assert.Contains("se regresan $45.00 por transferencia", renglon.Detalle);
     }
 
     /// <summary>Lo que mandaría el agente de la cola: tantas hojas carta, en color o en B/N, enviadas a esa hora.</summary>

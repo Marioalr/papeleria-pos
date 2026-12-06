@@ -45,6 +45,13 @@ public enum QueRevisar
 
     /// <summary>Lo de una caja sin conexión que llegó cuando su turno ya tenía corte: ese corte no lo incluye.</summary>
     DespuesDelCorte,
+
+    /// <summary>
+    /// Lo que subió sin conexión y con los permisos del servicio no habría pasado: la bitácora lo deja «Por revisar»
+    /// (<see cref="ResultadoBitacora.PorRevisar"/>; auditoría 2, A9-01 y A9-02), de cualquier acción. Va al final para que lo que ya
+    /// manda la caja no cambie de número.
+    /// </summary>
+    PorRevisar,
 }
 
 /// <summary>Un renglón de «Para revisar hoy».</summary>
@@ -117,8 +124,12 @@ public static class ParaRevisar
 
     private static string Corta(string nota) => nota.Length <= LargoNotaNoVendida ? nota : $"{nota[..(LargoNotaNoVendida - 1)].TrimEnd()}…";
 
-    /// <summary>Lo que se reconoce como cosa para revisar en la bitácora; vacío si no es de las que se juntan.</summary>
-    public static QueRevisar? De(AccionControlada accion, string detalle) => accion switch
+    /// <summary>
+    /// Lo que se reconoce como cosa para revisar en la bitácora; vacío si no es de las que se juntan. Lo que quedó «Por revisar» va como
+    /// tal, sea cual sea su acción.
+    /// </summary>
+    public static QueRevisar? De(AccionControlada accion, string detalle, ResultadoBitacora resultado = ResultadoBitacora.Hecho) =>
+        resultado == ResultadoBitacora.PorRevisar ? QueRevisar.PorRevisar : accion switch
     {
         AccionControlada.CancelarTicket => QueRevisar.Cancelacion,
         AccionControlada.QuitarProducto => QueRevisar.Eliminado,
@@ -173,7 +184,8 @@ public static class ParaRevisar
         (QueRevisar.Compra, true) => "compra para revisar",
         (QueRevisar.Compra, false) => "compras para revisar",
         (QueRevisar.DespuesDelCorte, true) => "llegó después de su corte",
-        _ => "llegaron después de su corte",
+        (QueRevisar.DespuesDelCorte, false) => "llegaron después de su corte",
+        _ => "por revisar",
     };
 
     /// <summary>«2 tickets cancelados, 1 descuento y 1 merma»; vacío sin nada.</summary>
@@ -202,7 +214,8 @@ public static class ParaRevisar
         QueRevisar.Ajuste => "Ajuste",
         QueRevisar.Conteo => "Conteo",
         QueRevisar.Compra => "Compra",
-        _ => "Después del corte",
+        QueRevisar.DespuesDelCorte => "Después del corte",
+        _ => "Por revisar",
     };
 
     private static string Dinero(long centavos) =>

@@ -109,15 +109,19 @@ public sealed class RegistroParaRevisar(PosDbContext db)
     private static (DateTime Desde, DateTime Hasta) Dia(DateOnly fecha) =>
         (HoraMexico.AUtc(fecha.ToDateTime(TimeOnly.MinValue)), HoraMexico.AUtc(fecha.AddDays(1).ToDateTime(TimeOnly.MinValue)));
 
-    /// <summary>Los renglones de la bitácora de ese día que son algo para revisar, con qué son (por sucursal y fecha: su índice).</summary>
+    /// <summary>
+    /// Los renglones de la bitácora de ese día que son algo para revisar, con qué son (por sucursal y fecha: su índice): los de las acciones
+    /// que se juntan y lo que quedó «Por revisar», de cualquier acción.
+    /// </summary>
     private async Task<List<(Bitacora Renglon, QueRevisar Que)>> DeLaBitacoraAsync(Guid sucursalId, DateTime desde, DateTime hasta, CancellationToken ct)
     {
         var acciones = ParaRevisar.Acciones.ToList();
         var bitacora = await db.Bitacora.AsNoTracking()
             .Where(b => b.SucursalId == sucursalId && b.FechaUtc >= desde && b.FechaUtc < hasta && b.Resultado != ResultadoBitacora.Negado
-                && acciones.Contains(b.Accion))
+                && (acciones.Contains(b.Accion) || b.Resultado == ResultadoBitacora.PorRevisar))
             .ToListAsync(ct);
-        return [.. bitacora.Select(b => (b, ParaRevisar.De(b.Accion, b.Detalle))).Where(x => x.Item2 is not null).Select(x => (x.b, x.Item2!.Value))];
+        return [.. bitacora.Select(b => (b, ParaRevisar.De(b.Accion, b.Detalle, b.Resultado))).Where(x => x.Item2 is not null)
+            .Select(x => (x.b, x.Item2!.Value))];
     }
 
     /// <summary>
