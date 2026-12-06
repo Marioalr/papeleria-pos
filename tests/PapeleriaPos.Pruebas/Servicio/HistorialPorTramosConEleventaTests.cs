@@ -146,9 +146,10 @@ public sealed class HistorialPorTramosConEleventaTests
         await EsperarPrimeraLecturaAsync(c);
         var antes = (await MarcaAsync(servicio))!;
 
-        // Algo que hace tronar la lectura (como un cambio en la base): lo cobrado después no llega y la marca se queda.
-        await e.EjecutarAsync("ALTER TABLE PRODUCTOS ALTER COLUMN DESCRIPCION TO DESCRIPCION_ANTES");
+        // Algo que hace tronar la lectura (como un cambio en la base): lo cobrado después no llega y la marca se queda. El ticket se escribe
+        // antes del cambio: escribirlo también lee esa columna, y cuándo la ve cambiada esa misma conexión lo decide Firebird.
         var nuevo = await EnvioEleventa.MandarAsync(e.Conexion, Principal, Plumas(HoraLocal(0), 1));
+        await e.EjecutarAsync("ALTER TABLE PRODUCTOS ALTER COLUMN DESCRIPCION TO DESCRIPCION_ANTES");
         Assert.Equal(System.Net.HttpStatusCode.Accepted, (await c.Http.PostAsync("api/eleventa/leer", null)).StatusCode);
         await EsperarAsync(async () => (await c.Http.GetFromJsonAsync<EstadoEleventaDto>("api/eleventa"))!, x => x.Error is not null);
         var sinLeer = (await MarcaAsync(servicio))!;
