@@ -99,6 +99,7 @@ $exeCaja = Join-Path $programa 'Caja\PapeleriaPos.Caja.exe'
 $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
 $reglaCajas = 'Papeleria POS - cajas'
 $reglaBuscar = 'Papeleria POS - buscar en la red'
+$reglaCifrado = 'Papeleria POS - cajas cifrado'
 $estadoUrl = 'http://localhost:5080/api/estado'
 # La mudanza de la base a otra PC. La marca la deja «mudanza-sacar» junto a la base de la PC de donde sale: con ella el servicio no
 # arranca. La nota de puesta queda en la PC a donde llega: la base de ese paquete ya es la suya.
@@ -1595,13 +1596,17 @@ function Instalar {
     Resultado 'programa' $(if (-not ($habiaServicio -or $habiaCaja)) { 'instalado' } elseif ($versionAntes -ne $version) { 'actualizado' } else { 'igual' })
     Resultado 'servicio-nuevo' $(if ($conServicio -and -not $habiaServicio) { 'si' } else { 'no' })
 
-    # El firewall, segun lo que es esta PC: el 5080 para la red local siempre que tenga el servicio (las cajas y los celulares) y el
+    # El firewall, segun lo que es esta PC: el 5080 y el 5082 (cifrado) para la red local siempre que tenga el servicio (las cajas y los celulares) y el
     # 5081 (buscarla en la red) solo en la caja principal. instalar-servicio.ps1 ya lo hizo la primera vez; al actualizar o al cambiar de
     # «Caja principal» a «La unica caja» (o al reves), aqui.
     if ($conServicio) {
         if (-not (Regla $reglaCajas)) {
             netsh advfirewall firewall add rule name="$reglaCajas" dir=in action=allow protocol=TCP localport=5080 remoteip=localsubnet profile=any | Out-Null
             Escribir "Firewall: se abrio el 5080 para la red local ($reglaCajas)."
+        }
+        if (-not (Regla $reglaCifrado)) {
+            netsh advfirewall firewall add rule name="$reglaCifrado" dir=in action=allow protocol=TCP localport=5082 remoteip=localsubnet profile=any | Out-Null
+            Escribir "Firewall: se abrio el 5082 para la red local, cifrado ($reglaCifrado)."
         }
         if ($rol -eq 'unica') {
             if (Regla $reglaBuscar) {

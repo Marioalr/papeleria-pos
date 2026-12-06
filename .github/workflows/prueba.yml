@@ -254,6 +254,7 @@ jobs:
           Que ($caja.Lector.Puerto -eq 'COM7' -and $caja.Lector.Baudios -eq 19200) 'y el lector por COM7 a 19200'
           Que ($null -eq $caja.CajaId) 'sin alta todavia (se da de alta al abrir la caja)'
           Que (-not (Regla-Del-Firewall)) 'sin abrir el firewall (no tiene servicio)'
+          Que (-not (Regla-Cifrada)) 'ni el 5082 (cifrado)'
           Que (Test-Path -LiteralPath $Desinstalador) 'con su desinstalador'
 
       - name: Desinstalar «Otra caja» - el alta y la configuracion de la caja se quedan
@@ -305,6 +306,7 @@ jobs:
             Que ((Get-Printer -Name $cola).KeepPrintedJobs) 'con «Conservar documentos impresos»'
           }
           Que (Regla-Del-Firewall) 'el 5080 abierto para la red local'
+          Que (Regla-Cifrada) 'y el 5082 (cifrado) para la red local'
           Que (Regla 'Papeleria POS - buscar en la red') 'y el 5081 (buscarla en la red)'
           $variables = Variables-Del-Servicio
           Que ($variables -contains "Eleventa__Clave=$ClaveFalsa") 'la clave de mentiras esta en la variable del servicio'
@@ -330,6 +332,7 @@ jobs:
           Que ((Get-Content -LiteralPath $ServicioJson -Raw -Encoding UTF8) -match 'La configuración de ESTA PC') 'con sus comentarios'
           Que (Test-Path -LiteralPath "$ServicioJson.anterior") 'el de antes quedo en servicio.json.anterior'
           Que (Regla-Del-Firewall) 'el 5080 sigue abierto (los celulares)'
+          Que (Regla-Cifrada) 'y el 5082 (cifrado)'
           Que (-not (Regla 'Papeleria POS - buscar en la red')) 'el 5081 ya no'
           Que ($resultado['clave-eleventa'] -eq 'se-quedo' -and (Variables-Del-Servicio) -contains "Eleventa__Clave=$ClaveFalsa") 'la clave se quedo (no se dio otra)'
           Que ($null -ne (Esperar-Version $VersionDelInstalador 60)) 'el servicio contesta'
@@ -362,6 +365,7 @@ jobs:
           Que (Esperar-Sin-Servicio) 'ya no esta el servicio (con sus variables)'
           Que (-not (Test-Path -LiteralPath (Join-Path $Programa 'Servicio')) -and -not (Test-Path -LiteralPath (Join-Path $Programa 'Caja'))) 'ni el programa'
           Que (-not (Regla-Del-Firewall)) 'ni su firewall'
+          Que (-not (Regla-Cifrada)) 'ni el del 5082 (cifrado)'
           Que (-not (Test-Path -LiteralPath $AccesoDelEscritorio)) 'ni su acceso'
           Que (-not (Test-Path -LiteralPath $ClaveDesinstalar)) 'ni en Programas y caracteristicas'
           Que ((Test-Path -LiteralPath $ServicioJson) -and (Test-Path -LiteralPath $CajaJson)) 'servicio.json y caja.json se quedan'
@@ -894,6 +898,7 @@ jobs:
             Que (-not (Test-Path -LiteralPath $ClaveDelServicio)) 'ni su clave del registro (con sus variables)'
             Que (-not (Test-Path -LiteralPath (Join-Path $Programa 'Servicio'))) 'ni su programa'
             Que (-not (Regla-Del-Firewall)) 'ni su firewall'
+            Que (-not (Regla-Cifrada)) 'ni el del 5082 (cifrado)'
             Que (-not (Test-Path -LiteralPath $ServicioJson)) 'ni servicio.json (con el, la caja creeria que el servicio sigue en esta PC)'
             Que (-not (Test-Path -LiteralPath $Base) -and -not (Test-Path -LiteralPath $MarcaDeMudanza)) 'ni la base ni la marca en su lugar de antes'
             $apartadas = @(Get-ChildItem -LiteralPath $Datos -Directory -Filter 'antes-de-mudar-*')

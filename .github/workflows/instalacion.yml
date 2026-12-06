@@ -104,6 +104,7 @@ jobs:
           Que ($r.Codigo -eq 0) 'instalar-caja.ps1 termino bien'
           Que ((Ruta-Del-Servicio) -eq "`"$ExeServicio`"") 'el servicio corre desde Archivos de programa'
           Que (Regla-Del-Firewall) 'abrio el firewall para las cajas'
+          Que (Regla-Cifrada) 'y el 5082 (cifrado)'
           Que ((Version-De $ExeCaja) -eq '1.0.1') 'la caja 1.0.1 esta en Archivos de programa'
           Que ((Get-Content -LiteralPath $ServicioJson -Raw) -match 'Eleventa__Clave') 'se puso la plantilla de servicio.json'
           $estado = Esperar-Version '1.0.1'
@@ -975,6 +976,7 @@ jobs:
           Que (Esperar-Sin-Servicio) 'ya no esta el servicio'
           Que (-not (Test-Path (Join-Path $Programa 'Servicio'))) 'ni su carpeta en Archivos de programa'
           Que (-not (Regla-Del-Firewall)) 'ni su regla del firewall'
+          Que (-not (Regla-Cifrada)) 'ni la del 5082 (cifrado)'
           Que ((Test-Path $Base) -and (Test-Path $ServicioJson)) 'la base y servicio.json se quedan'
           # Como lo dejaba el instalar-servicio.ps1 de antes: registrado desde la carpeta donde se corria.
           $viejo = 'C:\PapeleriaPos-de-antes\Servicio'
@@ -1411,6 +1413,7 @@ jobs:
           $r = Correr (Join-Path $Paquetes 'v2\servicio\instalar-servicio.ps1') @('-SinBuscarEnLaRed')
           Que ($r.Codigo -eq 0) 'instalar-servicio.ps1 -SinBuscarEnLaRed termino bien'
           Que (Regla-Del-Firewall) 'abrio el 5080 para la red local'
+          Que (Regla-Cifrada) 'y el 5082 (cifrado)'
           netsh advfirewall firewall show rule name='Papeleria POS - buscar en la red' | Out-Null
           $hayBuscar = $LASTEXITCODE -eq 0
           $global:LASTEXITCODE = 0

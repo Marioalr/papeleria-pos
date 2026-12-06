@@ -38,6 +38,12 @@ public sealed class LlaveDelServicio : IDisposable
     public string Firmar(byte[] mensaje) =>
         Convert.ToBase64String(_privada.SignData(mensaje, HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation));
 
+    /// <summary>La llave privada en PKCS#8, solo para hacer el certificado TLS con ella (<see cref="CertificadoDelServicio"/>).</summary>
+    internal byte[] Pkcs8() => _privada.ExportPkcs8PrivateKey();
+
+    /// <summary>La llave privada misma, para firmar el certificado TLS (<see cref="CertificadoDelServicio"/>). No sale del servicio.</summary>
+    internal ECDsa Privada => _privada;
+
     /// <summary>La de ese archivo; si no hay (o no se puede leer: viene de otra PC), una nueva, guardada ahí.</summary>
     /// <param name="noSeLeyo">Lo que se avisa si había una que no se pudo leer (al registro del servicio).</param>
     public static LlaveDelServicio CargarOCrear(string archivo, Action<Exception>? noSeLeyo = null)

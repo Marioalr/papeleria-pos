@@ -337,6 +337,14 @@ function Regla-Del-Firewall {
     $esta
 }
 
+# La del puerto cifrado (5082, TLS; docs/propuestas/sesion-y-tls.md): va y se quita junto con la del 5080.
+function Regla-Cifrada {
+    netsh advfirewall firewall show rule name='Papeleria POS - cajas cifrado' | Out-Null
+    $esta = $LASTEXITCODE -eq 0
+    $global:LASTEXITCODE = 0
+    $esta
+}
+
 function Esperar-Sin-Servicio {
     $limite = (Get-Date).AddSeconds(60)
     while ((Get-Service -Name PapeleriaPos -ErrorAction SilentlyContinue) -and (Get-Date) -lt $limite) { Start-Sleep -Seconds 1 }

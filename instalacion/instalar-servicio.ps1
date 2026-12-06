@@ -18,8 +18,9 @@
       nunca encima de una que ya esté. Actualizar no la toca (docs/pruebas-en-tienda.md, «Actualizar la caja 2 del piloto»).
     - Deja C:\ProgramData\PapeleriaPos solo para el sistema y los administradores, y C:\ProgramData\PapeleriaPos\Caja con escritura para los usuarios: la caja de esta PC se usa desde un usuario
       común (docs/plan.md, instalación y usuarios de Windows). Para las demás cajas, instalar-caja.ps1.
-    - Abre el firewall solo para la red local: el puerto 5080 (las cajas) y el 5081 (buscar el servicio en la red). Con
-      -SinBuscarEnLaRed, solo el 5080: «La única caja» (docs/instalacion.md), donde los celulares se conectan pero otra caja no.
+    - Abre el firewall solo para la red local: el puerto 5080 (las cajas), el 5082 (las cajas, cifrado) y el 5081 (buscar el
+      servicio en la red). Con -SinBuscarEnLaRed, solo el 5080 y el 5082: «La única caja» (docs/instalacion.md), donde los
+      celulares se conectan pero otra caja no.
       Lo usa el instalador (instalar-pc.ps1); a mano sirve igual.
     - Si ya está instalado, no hace nada: una versión nueva se pone con actualizar.ps1 del paquete, que respalda la base y
       regresa sola si algo sale mal.
@@ -32,6 +33,7 @@ $ErrorActionPreference = 'Stop'
 $nombre = 'PapeleriaPos'
 $reglaCajas = 'Papeleria POS - cajas'
 $reglaBuscar = 'Papeleria POS - buscar en la red'
+$reglaCifrado = 'Papeleria POS - cajas cifrado'
 $destino = Join-Path $env:ProgramFiles 'PapeleriaPos\Servicio'
 $datos = Join-Path $env:ProgramData 'PapeleriaPos'
 $configuracion = Join-Path $datos 'servicio.json'
@@ -47,6 +49,7 @@ if ($Quitar) {
     }
     netsh advfirewall firewall delete rule name="$reglaCajas" | Out-Null
     netsh advfirewall firewall delete rule name="$reglaBuscar" | Out-Null
+    netsh advfirewall firewall delete rule name="$reglaCifrado" | Out-Null
     # Que esta ventana no tenga abierta la carpeta que se borra (si se corrio desde ahi).
     Set-Location -LiteralPath $env:SystemRoot
     [IO.Directory]::SetCurrentDirectory($env:SystemRoot)
@@ -101,6 +104,8 @@ New-Service -Name $nombre -BinaryPathName "`"$exe`"" -DisplayName 'Papeleria POS
 sc.exe failure $nombre reset= 86400 actions= restart/5000/restart/5000/restart/60000 | Out-Null
 
 netsh advfirewall firewall add rule name="$reglaCajas" dir=in action=allow protocol=TCP localport=5080 remoteip=localsubnet profile=any | Out-Null
+# La red de la tienda cifrada (TLS con el certificado propio del servicio; docs/propuestas/sesion-y-tls.md), solo la red local, como el 5080.
+netsh advfirewall firewall add rule name="$reglaCifrado" dir=in action=allow protocol=TCP localport=5082 remoteip=localsubnet profile=any | Out-Null
 if ($SinBuscarEnLaRed) {
     # «La única caja»: nadie la busca en la red (la de una instalación de antes, si quedó, se quita).
     netsh advfirewall firewall delete rule name="$reglaBuscar" | Out-Null

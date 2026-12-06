@@ -145,6 +145,8 @@ builder.Services.TryAddSingleton(proveedor => new Lazy<LlaveDelServicio>(() => L
     LlaveDelServicio.Archivo(new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder(cadena).DataSource),
     ex => proveedor.GetRequiredService<ILogger<LlaveDelServicio>>().LogWarning(ex,
         "La llave del servicio no se pudo leer (¿viene de otra PC?): se hizo otra. Las cajas que conocían la de antes se dan de alta otra vez."))));
+// TLS en la red de la tienda (auditoría 2, A6-12): el certificado sale de esa llave, en su propio puerto, además del HTTP de siempre.
+PuertoCifrado.Configurar(builder);
 // El papel de esta PC, del instalador (servicio.json, «Instalacion», 2026-10-31). Con «La única caja» no se contesta a quien busca el
 // servicio en la red: ninguna otra PC se da de alta como caja (ApiCajas). Los celulares entran por el 5080, como siempre.
 var instalacion = builder.Configuration.GetSection("Instalacion").Get<OpcionesInstalacion>() ?? new OpcionesInstalacion();
@@ -354,6 +356,7 @@ app.Lifetime.ApplicationStopped.Register(alDetenerse.Detenido);
 if (builder.Configuration.GetValue("Prueba:DetenerAlCerrarEntrada", false))
     ModoPrueba.DetenerAlCerrarEntrada(Console.OpenStandardInput(), app.Lifetime.StopApplication);
 
+app.SoloLaApiPorTls();
 app.UseAntiforgery();
 app.UsarLlavesDeCaja();
 app.MapStaticAssets();

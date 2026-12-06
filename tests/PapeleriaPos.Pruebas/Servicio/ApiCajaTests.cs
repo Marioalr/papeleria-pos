@@ -76,6 +76,23 @@ public sealed class ServicioDePrueba : IAsyncLifetime, IAsyncDisposable
         return servicio;
     }
 
+    /// <summary>
+    /// Uno propio con Kestrel de verdad (no el servidor de pruebas en memoria): escucha en esta PC, en puertos libres, el HTTP y el TLS
+    /// (auditoría 2, A6-12). Lo que trae <see cref="Direcciones"/> es a donde se conecta la prueba.
+    /// </summary>
+    public static async Task<ServicioDePrueba> CrearConKestrelAsync(params (string Clave, string Valor)[] ajustes)
+    {
+        var servicio = new ServicioDePrueba([("Urls", "http://127.0.0.1:0"), ("Red:PuertoCifrado", "0"), .. ajustes]);
+        await servicio.InitializeAsync();
+        servicio.Fabrica.UseKestrel();
+        servicio.Fabrica.StartServer();
+        return servicio;
+    }
+
+    /// <summary>Las direcciones en que escucha (con Kestrel de verdad), en su orden: primero el HTTP.</summary>
+    public IReadOnlyList<Uri> Direcciones => Fabrica.Services.GetRequiredService<Microsoft.AspNetCore.Hosting.Server.IServer>().Features
+        .Get<Microsoft.AspNetCore.Hosting.Server.Features.IServerAddressesFeature>()!.Addresses.Select(a => new Uri(a)).ToList();
+
     /// <summary>Uno propio para una prueba, con su configuración (por ejemplo, la de eleventa).</summary>
     public static async Task<ServicioDePrueba> CrearAsync(params (string Clave, string Valor)[] ajustes)
     {
