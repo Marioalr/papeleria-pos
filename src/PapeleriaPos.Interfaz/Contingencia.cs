@@ -962,6 +962,8 @@ public sealed partial class Contingencia
         }
         else if (Paquete is null || Paquete.Version != estado.VersionDatos || Ahora - _paqueteBajadoUtc > PaqueteViejo)
             await ActualizarPaqueteAsync();
+        // La firma de lo que decide sin conexión (auditoría 2, A9-06), ya con la copia al día.
+        await FirmaAlDiaAsync();
         // Las fotos que no se pudieron bajar (no había conexión): otra vuelta, ya con la caja principal contestando.
         Fotos.SiFaltan();
     }
@@ -2582,12 +2584,20 @@ public sealed partial class Contingencia
     private UsuarioLocalDto Identificar(string usuario, string pin, Func<int, string>? incorrecto = null)
     {
         var clave = usuario.Trim().ToLowerInvariant();
+        // Con una copia que no firmó la caja principal (o con más de 7 días), sin conexión no entra ni autoriza nadie (A9-06).
+        RevisarLaFirma();
         lock (_candado)
         {
             // Sin PIN todavía (vino de eleventa), con su ficha: no hay nada que adivinar ni intentos que sumar, como en el servicio.
             // Escribiendo el usuario, lo mismo que a uno que no existe (revisión del PR #144, como el servicio).
-            if (incorrecto is not null && Datos.Usuarios.TryGetValue(clave, out var sinPin) && sinPin.Activo && sinPin.PinHash.Length == 0)
-                throw new InvalidOperationException(FichasEntrada.SinPin);
+            if (Datos.Usuarios.TryGetValue(clave, out var sinPin) && sinPin.Activo && sinPin.PinHash.Length == 0)
+            {
+                // Quien administra no viene con su PIN en la copia de una caja que no es la principal (auditoría 2, 2G): espera a la principal.
+                if (PinDeQuienAdministra.Administra(Datos.PermisosDe(sinPin.Id)))
+                    throw new InvalidOperationException(PinDeQuienAdministra.SinConexionNo);
+                if (incorrecto is not null)
+                    throw new InvalidOperationException(FichasEntrada.SinPin);
+            }
             var (fallos, hasta) = _intentos.GetValueOrDefault(clave);
             if (hasta is { } h && Ahora < h)
                 throw new InvalidOperationException(FichasEntrada.DemasiadosIntentos);

@@ -53,6 +53,11 @@
             <span><strong>@AvisosDeRed.Texto(franja)</strong></span>
         </div>
     }
+    @if (!c.ServidorResponde && c.CopiaSinFirma is { } sinFirma)
+    {
+        @* La copia firmada (auditoría 2, A9-06): sin conexión, con ella se decide quién entra o autoriza; si no cuadra, o es vieja, nadie. *@
+        <div class="franja-contingencia con-error">@sinFirma</div>
+    }
     @if (c is { ServidorResponde: true, PrincipalSinCifrar: true })
     {
         @* Una caja principal de antes de la red cifrada (auditoría 2, 2G): esta caja sigue por HTTP, como antes. *@

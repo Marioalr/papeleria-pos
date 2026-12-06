@@ -57,6 +57,12 @@ public static class PinDeQuienAdministra
     public const string CodigoActualizaEstaCaja = "actualiza-esta-caja";
 
     /// <summary>
+    /// Lo que se le dice a quien administra que quiere entrar o autorizar sin conexión en una caja que no es la principal: su PIN ya no
+    /// viene en la copia (auditoría 2, 2G; el dueño, 2026-12-04).
+    /// </summary>
+    public const string SinConexionNo = "Sin conexión, quien administra no entra ni autoriza en esta caja: espera a que vuelva la caja principal.";
+
+    /// <summary>
     /// El PIN nuevo de alguien, como lo revisa quien lo pone (la caja, el servicio y <c>pin-usuario</c>): sus cifras según administre o no,
     /// los dos iguales y, si administra y el que tenía es de antes de la red cifrada, distinto de ese. Vacío si está bien.
     /// </summary>

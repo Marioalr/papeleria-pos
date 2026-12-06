@@ -31,5 +31,6 @@ public static class RedCifrada
         app.MapearApiLlavesDeLosEquipos();
         app.MapearApiSesion();
         app.MapearApiTransicionDeLaRed();
+        app.MapearApiFirmaDeLaCopia();
     }
 }
