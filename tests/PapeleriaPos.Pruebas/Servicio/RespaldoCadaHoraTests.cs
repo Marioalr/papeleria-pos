@@ -94,6 +94,8 @@ public sealed class RespaldoCadaHoraTests : IDisposable
         var ahora = DateTime.UtcNow;
         var respaldos = Servicio(() => ahora);
         respaldos.Hacer();
+        // Las horas, desde la que dice el disco que se escribió (la que usa el servicio): sin depender de qué tan junto va el reloj del programa.
+        ahora = File.GetLastWriteTimeUtc(Path.Combine(CarpetaRespaldos, LosRespaldos().Single()));
         Vender("vendida después del del día");
 
         // Media hora después: el del día es reciente, no toca.
@@ -323,7 +325,15 @@ public sealed class RespaldoCadaHoraTests : IDisposable
     {
         Directory.CreateDirectory(CarpetaRespaldos);
         var hoy = new DateOnly(2026, 12, 5);
-        void Poner(string nombre) => File.WriteAllText(Path.Combine(CarpetaRespaldos, nombre), nombre);
+        // Cada uno escrito en su día, como los de verdad: las 5 más recientes por hora de escritura siempre se quedan, y sin esto el orden
+        // dependería de cuánto distingue el disco entre dos archivos escritos en el mismo milisegundo.
+        void Poner(string nombre)
+        {
+            var ruta = Path.Combine(CarpetaRespaldos, nombre);
+            File.WriteAllText(ruta, nombre);
+            File.SetLastWriteTimeUtc(ruta, DateOnly.ParseExact(nombre[4..14], "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture)
+                .ToDateTime(new TimeOnly(20, 0), DateTimeKind.Utc));
+        }
         for (var dia = 1; dia <= 5; dia++)
             Poner($"pos-2026-12-0{dia}.db");
         Poner("pos-2026-12-05.db-wal");
