@@ -82,12 +82,48 @@ public class MejorarDocumentosTests(ITestOutputHelper salida)
     [InlineData(Digital.Recibo)]
     [InlineData(Digital.TablaAcostada)]
     [InlineData(Digital.FondoDeSeguridad)]
+    [InlineData(Digital.VolantePastel)]
+    [InlineData(Digital.InvitacionKraft)]
+    [InlineData(Digital.PaginaGris)]
+    [InlineData(Digital.FormularioRosa)]
+    [InlineData(Digital.ComprobanteDeTransferencia)]
     public void Lo_que_no_es_foto_de_una_hoja_no_se_toca_y_va_con_los_mismos_bytes(Digital cual)
     {
         var datos = DeWhatsApp(cual);
         var imagen = ImagenesJuntadas.Preparar(datos)!;
         Assert.Null(Analizar(datos, cual.ToString()));
         Assert.Equal(datos, ImagenesJuntadas.ComoVa(imagen, 0, gris: false).Datos);
+    }
+
+    // La invitación kraft y la página gris fotografiadas no se encuentran: el kraft es del tono de la mesa de prueba y el gris, con
+    // sombra, no se separa de ella. Es el mismo límite que la mesa clara (docs/propuestas/mejorar-documentos.md, «Dónde se queda corto»).
+    [Theory]
+    [InlineData(Digital.VolantePastel)]
+    [InlineData(Digital.FormularioRosa)]
+    public void El_mismo_diseno_fotografiado_chueco_y_con_sombra_si_se_mejora(Digital cual)
+    {
+        using var diseno = Diseno(cual);
+        var a = Analizar(Foto(diseno, -6, new Camara { Sombra = 0.5 }), cual + " fotografiado");
+        Assert.NotNull(a);
+        QuedaDerecha(a, -6);
+    }
+
+    [Fact]
+    public void Un_JPEG_con_giro_en_el_EXIF_sale_derecho_y_en_JPEG()
+    {
+        using var hoja = Hoja();
+        var datos = ConGiroEnElExif(Foto(hoja, 7));
+        var imagen = ImagenesJuntadas.Preparar(datos)!;
+        // Preparar ya la dejó derecha (PNG, de pie): lo que no se mejora sigue como hoy.
+        Assert.Equal(FormatoDeImagen.Png, imagen.Formato);
+        Assert.True(imagen.LlegoEnJpeg);
+        Assert.True(imagen.AltoPx > imagen.AnchoPx);
+        var a = DocumentosEnFoto.Analizar(imagen)!;
+        QuedaDerecha(a, 7);
+        var mejorada = DocumentosEnFoto.Mejorar(imagen, a);
+        Assert.Equal(FormatoDeImagen.Jpeg, mejorada.Imagen.Formato);
+        Assert.Equal(SKEncodedImageFormat.Jpeg, SKCodec.Create(new MemoryStream(mejorada.Imagen.Datos)).EncodedFormat);
+        Assert.True(mejorada.Imagen.AltoPx > mejorada.Imagen.AnchoPx);
     }
 
     [Theory]

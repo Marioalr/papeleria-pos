@@ -296,6 +296,35 @@ public static class FotosDeDocumentoDePrueba
         return Math.Sqrt(-2 * Math.Log(u)) * Math.Cos(2 * Math.PI * v);
     }
 
+    /// <summary>
+    /// <paramref name="foto"/> (JPEG, derecha) guardada como la guarda un celular de lado: los píxeles girados 90° a la izquierda y en el EXIF
+    /// la orientación 6 («girar 90° a la derecha para verla»).
+    /// </summary>
+    public static byte[] ConGiroEnElExif(byte[] foto)
+    {
+        using var derecha = SKBitmap.Decode(foto);
+        using var deLado = new SKBitmap(new SKImageInfo(derecha.Height, derecha.Width, SKColorType.Rgba8888, SKAlphaType.Premul));
+        using (var c = new SKCanvas(deLado))
+        using (var imagen = SKImage.FromBitmap(derecha))
+        {
+            c.Translate(0, deLado.Height);
+            c.RotateDegrees(-90);
+            c.DrawImage(imagen, 0, 0);
+        }
+        var jpeg = Codificar(deLado, SKEncodedImageFormat.Jpeg, 85);
+        // APP1 «Exif» con un solo dato: orientación (0x0112) = 6.
+        byte[] app1 =
+        [
+            0xFF, 0xE1, 0x00, 0x22,
+            (byte)'E', (byte)'x', (byte)'i', (byte)'f', 0, 0,
+            (byte)'I', (byte)'I', 0x2A, 0x00, 0x08, 0x00, 0x00, 0x00,
+            0x01, 0x00,
+            0x12, 0x01, 0x03, 0x00, 0x01, 0x00, 0x00, 0x00, 0x06, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00,
+        ];
+        return [.. jpeg.AsSpan(0, 2), .. app1, .. jpeg.AsSpan(2)];
+    }
+
     public static byte[] Codificar(SKBitmap mapa, SKEncodedImageFormat formato, int calidad = 80)
     {
         using var datos = SKImage.FromBitmap(mapa).Encode(formato, calidad);
@@ -323,10 +352,90 @@ public static class FotosDeDocumentoDePrueba
 
         /// <summary>Una hoja derecha con un fondo de seguridad de color tenue detrás del texto.</summary>
         FondoDeSeguridad,
+
+        /// <summary>Un volante con fondo pastel (rosa), en PNG (de la revisión, R1).</summary>
+        VolantePastel,
+
+        /// <summary>Una invitación sobre textura de papel kraft, en JPEG (R1).</summary>
+        InvitacionKraft,
+
+        /// <summary>Una página sobre gris parejo de 190, en PNG (R1).</summary>
+        PaginaGris,
+
+        /// <summary>Un formulario rosa con tabla, en PNG (R1).</summary>
+        FormularioRosa,
+
+        /// <summary>Un comprobante de transferencia: una tarjeta blanca sobre fondo gris azulado parejo, con el nombre del banco arriba (R1).</summary>
+        ComprobanteDeTransferencia,
+    }
+
+    /// <summary>Los diseños de color de la revisión (R1), como mapa de bits: para mandarlos tal cual o fotografiarlos.</summary>
+    public static SKBitmap Diseno(Digital cual)
+    {
+        switch (cual)
+        {
+            case Digital.VolantePastel:
+                return HojaSobre(new SKColor(255, 205, 215), Contenido.Parrafos, AlineacionDelTexto.Izquierda, textura: 0);
+            case Digital.InvitacionKraft:
+                return HojaSobre(new SKColor(203, 169, 124), Contenido.Parrafos, AlineacionDelTexto.Centrado, textura: 14);
+            case Digital.PaginaGris:
+                return HojaSobre(new SKColor(190, 190, 190), Contenido.Parrafos, AlineacionDelTexto.Izquierda, textura: 0);
+            case Digital.FormularioRosa:
+                return HojaSobre(new SKColor(250, 190, 200), Contenido.Tabla, AlineacionDelTexto.Izquierda, textura: 0);
+            case Digital.ComprobanteDeTransferencia:
+            {
+                var mapa = new SKBitmap(new SKImageInfo(1200, 1600, SKColorType.Rgba8888, SKAlphaType.Premul));
+                using var c = new SKCanvas(mapa);
+                c.Clear(new SKColor(96, 116, 146));
+                using var blanca = new SKPaint { Color = SKColors.White, IsAntialias = true };
+                using var grande = new SKFont(Letra(), 56);
+                c.DrawText("Banco del Ejemplo", 600, 150, SKTextAlign.Center, grande, blanca);
+                c.DrawRect(new SKRect(120, 260, 1080, 1380), blanca);
+                using var letra = new SKFont(Letra(), 30);
+                using var tinta = new SKPaint { Color = new SKColor(40, 40, 40), IsAntialias = true };
+                var azar = new Random(4);
+                for (var y = 340; y < 1320; y += 62)
+                {
+                    c.DrawText(Palabras[azar.Next(Palabras.Length)] + " " + Palabras[azar.Next(Palabras.Length)], 170, y, SKTextAlign.Left, letra, tinta);
+                    c.DrawText(azar.Next(1000, 99999).ToString(), 1030, y, SKTextAlign.Right, letra, tinta);
+                }
+                return mapa;
+            }
+            default:
+                throw new ArgumentOutOfRangeException(nameof(cual));
+        }
+    }
+
+    /// <summary>Una hoja con el texto de <see cref="Hoja"/> sobre un fondo de color (con textura si se pide), sin el blanco del papel.</summary>
+    private static SKBitmap HojaSobre(SKColor fondo, Contenido contenido, AlineacionDelTexto alineacion, int textura)
+    {
+        using var hoja = Hoja(contenido, alineacion);
+        var mapa = new SKBitmap(hoja.Info);
+        var px = mapa.GetPixelSpan();
+        var azar = new Random(6);
+        for (var i = 0; i < px.Length; i += 4)
+        {
+            var t = textura > 0 ? Normal(azar) * textura : 0;
+            px[i] = (byte)Math.Clamp(fondo.Red + t, 0, 255);
+            px[i + 1] = (byte)Math.Clamp(fondo.Green + t, 0, 255);
+            px[i + 2] = (byte)Math.Clamp(fondo.Blue + t, 0, 255);
+            px[i + 3] = 255;
+        }
+        using var c = new SKCanvas(mapa);
+        using var imagen = SKImage.FromBitmap(hoja);
+        // El texto encima: lo claro de la hoja no tapa el fondo.
+        using var multiplicar = new SKPaint { BlendMode = SKBlendMode.Multiply };
+        c.DrawImage(imagen, 0, 0, new SKSamplingOptions(SKFilterMode.Nearest), multiplicar);
+        return mapa;
     }
 
     public static byte[] DeWhatsApp(Digital cual)
     {
+        if (cual >= Digital.VolantePastel)
+        {
+            using var diseno = Diseno(cual);
+            return Codificar(diseno, cual == Digital.InvitacionKraft ? SKEncodedImageFormat.Jpeg : SKEncodedImageFormat.Png, 85);
+        }
         switch (cual)
         {
             case Digital.PaginaLimpia:

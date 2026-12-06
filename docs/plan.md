@@ -3392,6 +3392,8 @@ cálculo, sin pantalla: la herramienta «Capturas» todavía no lo usa (entrega 
   margen del 6 %) y lo aclara solo dentro de la hoja. JPEG 92 si llegó en JPEG; hasta 25 MP.
 - **Las pruebas** dibujan hojas con letras de verdad, y también lo que no se debe tocar: página limpia, dibujo, invitación, recibo con
   encabezado, tabla acostada, fondo de seguridad, las capturas de prueba y una hoja bien fotografiada.
+- **Revisión (R1 y R2):** un diseño derecho y de luz pareja (fondo pastel, kraft, gris, rosa, una tarjeta sobre color) no se toca
+  aunque su fondo mida «tono», «oscura» o «grano»; y un JPEG con giro en su EXIF sale mejorado en JPEG.
 
 ## Recomendaciones
 

@@ -111,10 +111,11 @@ public static class DocumentosEnFoto
             Aclarar(final, new SKRectI(r.X, r.Y, r.X + r.Ancho, r.Y + r.Alto), analisis.Defectos.HasFlag(DefectosDeLaFoto.Grano));
         }
 
-        var formato = imagen.Formato == FormatoDeImagen.Jpeg ? FormatoDeImagen.Jpeg : FormatoDeImagen.Png;
+        // Como llegó: un JPEG que Preparar volvió PNG por el giro de su EXIF sale en JPEG (R2).
+        var formato = imagen.Formato == FormatoDeImagen.Jpeg || imagen.LlegoEnJpeg ? FormatoDeImagen.Jpeg : FormatoDeImagen.Png;
         using var codificada = SKImage.FromBitmap(final)
             .Encode(formato == FormatoDeImagen.Jpeg ? SKEncodedImageFormat.Jpeg : SKEncodedImageFormat.Png, formato == FormatoDeImagen.Jpeg ? CalidadJpeg : 100);
-        return new FotoMejorada(new ImagenJuntada(codificada.ToArray(), formato, ancho, alto, imagen.Huella), hoja, analisis);
+        return new FotoMejorada(new ImagenJuntada(codificada.ToArray(), formato, ancho, alto, imagen.Huella) { LlegoEnJpeg = imagen.LlegoEnJpeg }, hoja, analisis);
     }
 
     /// <summary>Una copia RGBA (sin premultiplicar) de <paramref name="origen"/> de <paramref name="w"/> × <paramref name="h"/>, sobre blanco.</summary>
