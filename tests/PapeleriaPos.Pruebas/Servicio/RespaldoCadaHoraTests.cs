@@ -74,8 +74,8 @@ public sealed class RespaldoCadaHoraTests : IDisposable
         return (string)comando.ExecuteScalar()!;
     }
 
-    private ServicioRespaldos Servicio(Func<DateTime> ahoraUtc, bool horarioDeLaBase = false, RevisionAlArrancar? revision = null) =>
-        new(Cadena, CarpetaRespaldos, 30, NullLogger<ServicioRespaldos>.Instance)
+    private ServicioRespaldos Servicio(Func<DateTime> ahoraUtc, bool horarioDeLaBase = false, RevisionAlArrancar? revision = null, int dias = 30) =>
+        new(Cadena, CarpetaRespaldos, dias, NullLogger<ServicioRespaldos>.Instance)
         {
             AhoraUtc = ahoraUtc,
             EnHorario = horarioDeLaBase ? null : _ => true,
@@ -238,13 +238,15 @@ public sealed class RespaldoCadaHoraTests : IDisposable
         Assert.Equal("vendida con la base dañada", UltimaVenta(rescate));
         Assert.DoesNotContain(Respaldos.Listar(CarpetaRespaldos), r => r.Archivo.Contains("rescate", StringComparison.Ordinal));
 
-        // Uno por hora; se quedan los 5 más recientes.
+        // Uno por hora; se quedan los 5 más recientes y el primero (revisión del #356, N3: el de cuando empezó el daño es el menos dañado).
         for (var hora = 1; hora <= 6; hora++)
         {
             ahora = ahora.AddHours(1);
             respaldos.CadaHoraSiToca();
         }
-        Assert.Equal(Respaldos.RescatesQueSeQuedan, Directory.GetFiles(respaldos.CarpetaDeRescate, "rescate-*.db").Length);
+        var quedan = Directory.GetFiles(respaldos.CarpetaDeRescate, "rescate-*.db");
+        Assert.Equal(Respaldos.RescatesQueSeQuedan + 1, quedan.Length);
+        Assert.Contains(rescate, quedan);
         Assert.Single(LosRespaldos());
     }
 
@@ -255,13 +257,6 @@ public sealed class RespaldoCadaHoraTests : IDisposable
     {
         CrearBase();
         var hoy = DateOnly.FromDateTime(HoraMexico.ALocal(DateTime.UtcNow));
-        string Apartar(string nombre)
-        {
-            var carpeta = Path.Combine(_carpeta, nombre);
-            Directory.CreateDirectory(carpeta);
-            File.WriteAllText(Path.Combine(carpeta, "pos.db"), "la base de antes");
-            return nombre;
-        }
         var vieja = Apartar($"antes-de-restaurar-{hoy.AddDays(-31):yyyy-MM-dd}_10.00.00");
         var viejaMudada = Apartar($"antes-de-mudar-{hoy.AddDays(-40):yyyy-MM-dd}-1000");
         var reciente = Apartar($"antes-de-restaurar-{hoy.AddDays(-2):yyyy-MM-dd}_10.00.00");
@@ -276,6 +271,53 @@ public sealed class RespaldoCadaHoraTests : IDisposable
         Assert.Contains(reciente, quedan);
         Assert.Contains(sinFecha, quedan);
         Assert.Contains(otra, quedan);
+    }
+
+    /// <summary>Una carpeta apartada junto a la base, con su base de antes.</summary>
+    private string Apartar(string nombre)
+    {
+        var carpeta = Path.Combine(_carpeta, nombre);
+        Directory.CreateDirectory(carpeta);
+        File.WriteAllText(Path.Combine(carpeta, "pos.db"), "la base de antes");
+        return nombre;
+    }
+
+    /// <summary>
+    /// Revisión del #356, C2: con Respaldos:Dias en 0 o menos en servicio.json, la base que una restauración apartó hoy se borraba en la
+    /// siguiente hora, y las copias de rescate también. Ahora lo apartado y lo de rescate se guardan al menos una semana, diga lo que diga.
+    /// </summary>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-3)]
+    public void Con_los_dias_en_0_o_menos_lo_apartado_y_lo_de_rescate_de_la_semana_se_quedan(int dias)
+    {
+        CrearBase();
+        var hoy = DateOnly.FromDateTime(HoraMexico.ALocal(DateTime.UtcNow));
+        var deHoy = Apartar($"antes-de-restaurar-{hoy:yyyy-MM-dd}_10.00.00");
+        var deHaceSeis = Apartar($"antes-de-mudar-{hoy.AddDays(-6):yyyy-MM-dd}-1000");
+        var deHaceSiete = Apartar($"antes-de-restaurar-{hoy.AddDays(-7):yyyy-MM-dd}_10.00.00");
+        var respaldos = Servicio(() => DateTime.UtcNow, dias: dias);
+        Directory.CreateDirectory(respaldos.CarpetaDeRescate);
+        string Rescate(DateOnly dia)
+        {
+            var ruta = Path.Combine(respaldos.CarpetaDeRescate, $"rescate-{dia:yyyy-MM-dd}-0900.db");
+            File.WriteAllText(ruta, "copia de rescate");
+            File.SetLastWriteTimeUtc(ruta, dia.ToDateTime(new TimeOnly(15, 0), DateTimeKind.Utc));
+            return Path.GetFileName(ruta);
+        }
+        var rescateDeHoy = Rescate(hoy);
+        var rescateDeHaceTres = Rescate(hoy.AddDays(-3));
+        var rescateDeHaceOcho = Rescate(hoy.AddDays(-8));
+
+        respaldos.DiarioSiFalta();
+
+        var quedan = Directory.GetDirectories(_carpeta).Select(Path.GetFileName).ToHashSet();
+        Assert.Contains(deHoy, quedan);
+        Assert.Contains(deHaceSeis, quedan);
+        Assert.DoesNotContain(deHaceSiete, quedan);
+        Assert.Equal([rescateDeHaceTres, rescateDeHoy],
+            Directory.GetFiles(respaldos.CarpetaDeRescate).Select(a => Path.GetFileName(a)!).Order(StringComparer.Ordinal));
+        Assert.DoesNotContain(rescateDeHaceOcho, Directory.GetFiles(respaldos.CarpetaDeRescate).Select(Path.GetFileName));
     }
 
     // ── A12-09 c: los respaldos sin WAL ──

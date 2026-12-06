@@ -1,6 +1,14 @@
 using System.Security.Cryptography;
 using ClosedXML.Excel;
 using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using PapeleriaPos.Datos;
+using PapeleriaPos.Nucleo;
+using PapeleriaPos.Nucleo.Inventario;
+using PapeleriaPos.Nucleo.Telegram;
+using PapeleriaPos.Nucleo.Turnos;
+using PapeleriaPos.Nucleo.Usuarios;
+using PapeleriaPos.Pruebas.Datos;
 using PapeleriaPos.Servicio;
 
 namespace PapeleriaPos.Pruebas.Servicio;
@@ -165,6 +173,95 @@ public sealed class RescateDeLaBaseTests : IDisposable
         Assert.Contains("la misma que la de ahora", errores.ToString());
         Assert.False(Directory.Exists(Salida));
         Assert.Empty(Directory.GetFiles(_carpeta, "*.xlsx", SearchOption.AllDirectories));
+    }
+
+    private static PosDbContext Contexto(string archivo) =>
+        new(new DbContextOptionsBuilder<PosDbContext>().UseSqlite($"Data Source={archivo};Pooling=False").Options);
+
+    /// <summary>Los valores de una columna, leídos de la base (para buscarlos en el Excel).</summary>
+    private static List<string> Valores(string archivo, string sql)
+    {
+        using var conexion = new SqliteConnection($"Data Source={archivo};Pooling=False;Mode=ReadOnly");
+        conexion.Open();
+        using var comando = conexion.CreateCommand();
+        comando.CommandText = sql;
+        using var lector = comando.ExecuteReader();
+        var valores = new List<string>();
+        while (lector.Read())
+            valores.Add(lector.GetString(0));
+        return valores;
+    }
+
+    /// <summary>
+    /// Revisión del #356, C1: con las tablas de verdad (las dos bases hechas por las migraciones), un usuario al que le cambiaron el PIN,
+    /// una caja dada de alta y un código para ligar Telegram. El Excel dice que el PIN cambió y que hay una llave, sin escribir ninguna;
+    /// y se comparan todas las tablas, también las de llave compuesta (Existencias).
+    /// </summary>
+    [Fact]
+    public async Task Con_las_tablas_de_verdad_el_excel_no_lleva_el_pin_ni_la_llave_de_una_caja_y_compara_todas()
+    {
+        var catalogo = new CatalogoMinimo();
+        var usuaria = new Usuario { Nombre = "Usuaria de prueba", NombreUsuario = "usuaria", Rol = Rol.Dueno };
+        usuaria.EstablecerPin("482193");
+        var primera = new Caja { SucursalId = catalogo.Matriz.Id, Nombre = "Caja 1", Serie = "A" };
+        primera.DarDeAlta("PC-UNO", DateTime.UtcNow);
+        Directory.CreateDirectory(CarpetaDeAntes);
+        await using (var db = Contexto(Antes))
+        {
+            await BaseDeDatos.PrepararAsync(db);
+            catalogo.Agregar(db);
+            db.AddRange(usuaria, primera,
+                new Existencia { SucursalId = catalogo.Matriz.Id, VarianteId = catalogo.Azul.Id, Cantidad = Cantidad.Piezas(10), CostoCentavos = 10_000 });
+            await db.SaveChangesAsync();
+        }
+        // El respaldo que se restauró: la base hasta aquí.
+        SqliteConnection.ClearAllPools();
+        File.Copy(Antes, Ahora);
+        // Lo que se hizo después en la de antes: otro PIN y un intento fallido, otra caja, el inventario y un código de Telegram.
+        await using (var db = Contexto(Antes))
+        {
+            var u = await db.Usuarios.SingleAsync(x => x.Id == usuaria.Id);
+            u.EstablecerPin("907153");
+            u.VerificarPin("000000", DateTime.UtcNow);
+            var segunda = new Caja { SucursalId = catalogo.Matriz.Id, Nombre = "Caja 2", Serie = "B" };
+            segunda.DarDeAlta("PC-DOS", DateTime.UtcNow);
+            db.Add(segunda);
+            (await db.Existencias.SingleAsync()).Cantidad = Cantidad.Piezas(7);
+            db.Add(new CodigoVinculacion { UsuarioId = u.Id, Codigo = "736251", VenceUtc = DateTime.UtcNow.AddMinutes(10) });
+            await db.SaveChangesAsync();
+        }
+        SqliteConnection.ClearAllPools();
+        var secretos = Valores(Antes, "SELECT PinHash FROM Usuarios UNION SELECT LlaveHuella FROM Cajas WHERE LlaveHuella IS NOT NULL")
+            .Concat(Valores(Ahora, "SELECT PinHash FROM Usuarios UNION SELECT LlaveHuella FROM Cajas WHERE LlaveHuella IS NOT NULL"))
+            .Append("736251").Distinct().ToList();
+        Assert.Equal(5, secretos.Count);
+        var (salida, errores) = (new StringWriter(), new StringWriter());
+
+        var codigo = await RescateDeLaBase.CorrerAsync(CadenaAhora, [CarpetaDeAntes, "--salida", Salida], salida, errores);
+
+        Assert.True(codigo == 0, $"{salida}\n{errores}");
+        using var libro = new XLWorkbook(Assert.Single(Directory.GetFiles(Salida, "rescate-*.xlsx")));
+        // Todas las tablas se compararon: ninguna sin leer ni sin llave.
+        var resumen = libro.Worksheet("Resumen").RowsUsed().Where(r => r.RowNumber() >= 7).ToList();
+        Assert.True(resumen.Count > 100, $"{resumen.Count} tablas");
+        Assert.Empty(resumen.Where(r => r.Cell(4).GetString() != "").Select(r => $"{r.Cell(1).GetString()}: {r.Cell(4).GetString()}"));
+        // Ningún secreto, en ninguna celda.
+        var celdas = libro.Worksheets.SelectMany(h => h.CellsUsed()).Select(c => c.GetString()).ToList();
+        Assert.DoesNotContain(secretos, s => celdas.Any(c => c.Contains(s, StringComparison.Ordinal)));
+
+        string Celda(string hoja, string columna, int renglon = 2)
+        {
+            var h = libro.Worksheet(hoja);
+            var c = h.Row(1).CellsUsed().Single(x => x.GetString() == columna).Address.ColumnNumber;
+            return h.Cell(renglon, c).GetString();
+        }
+        Assert.Equal(("Cambiado", ColumnasSecretas.CambioNoSeMuestra, "1"), (Celda("Usuarios", "Qué"), Celda("Usuarios", "PinHash"), Celda("Usuarios", "IntentosFallidos")));
+        Assert.Equal(2, libro.Worksheet("Usuarios").RowsUsed().Count());
+        Assert.Equal(("Nuevo", "Caja 2", ColumnasSecretas.NoSeMuestra), (Celda("Cajas", "Qué"), Celda("Cajas", "Nombre"), Celda("Cajas", "LlaveHuella")));
+        Assert.Equal(2, libro.Worksheet("Cajas").RowsUsed().Count());
+        Assert.Equal(("Nuevo", ColumnasSecretas.NoSeMuestra), (Celda("CodigosVinculacion", "Qué"), Celda("CodigosVinculacion", "Codigo")));
+        Assert.Equal("Cambiado", Celda("Existencias", "Qué"));
+        Assert.Contains("Usuarios 0 nuevos y 1 cambiados", salida.ToString());
     }
 
     /// <summary>Con el programa del servicio de verdad, como lo corre el dueño: <c>PapeleriaPos.Servicio.exe rescatar &lt;carpeta&gt;</c>.</summary>

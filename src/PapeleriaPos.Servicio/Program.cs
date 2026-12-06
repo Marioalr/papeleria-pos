@@ -232,6 +232,10 @@ builder.Services.AddSingleton<PapeleriaPos.Servicio.Central.SubidaAlCentral>();
 builder.Services.AddHostedService(proveedor => proveedor.GetRequiredService<PapeleriaPos.Servicio.Central.SubidaAlCentral>());
 builder.Services.AddSingleton<EnvioVentasEleventa>();
 builder.Services.AddHostedService(proveedor => proveedor.GetRequiredService<EnvioVentasEleventa>());
+// Un trabajo de fondo que tronó y reinició el servicio: lo anota junto a la base y el arranque siguiente lo dice en el «!» (revisión del #356, C3).
+builder.Services.AddSingleton(proveedor => new AvisoDeTrabajoCaido(AvisoDeTrabajoCaido.CarpetaDe(cadena), proveedor.GetRequiredService<IServiceScopeFactory>(),
+    proveedor.GetRequiredService<ILogger<AvisoDeTrabajoCaido>>()));
+builder.Services.AddHostedService(proveedor => proveedor.GetRequiredService<AvisoDeTrabajoCaido>());
 // El camino del cobro, una vuelta al arrancar (se deshace): el primer cobro del día no pasa del plazo de la caja.
 if (builder.Configuration.GetValue("Cobro:Calentar", true))
     builder.Services.AddHostedService<CalentarElCobro>();

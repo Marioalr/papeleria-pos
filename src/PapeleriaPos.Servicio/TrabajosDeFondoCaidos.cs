@@ -18,6 +18,10 @@ namespace PapeleriaPos.Servicio;
 /// <item>en la consola (y el central, que en Linux reinicia systemd), el programa regresa 1 (<see cref="Codigo"/>).</item>
 /// </list>
 /// </para>
+/// <para>
+/// Y no se reinicia callado (revisión del #356, C3): en la caja principal lo anota junto a la base, y el arranque siguiente lo dice en el «!»
+/// de las cajas (<see cref="AvisoDeTrabajoCaido"/>): qué trabajo, cuándo y cuántas veces hoy.
+/// </para>
 /// </summary>
 public sealed class TrabajosDeFondoCaidos
 {
@@ -60,6 +64,8 @@ public sealed class TrabajosDeFondoCaidos
                 + "recuperación).", _cual);
             if (OperatingSystem.IsWindows() && _servicios.GetService<IHostLifetime>() is WindowsServiceLifetime windows)
                 windows.ExitCode = 1;
+            // Para que el arranque siguiente lo diga en las cajas: qué trabajo, cuándo y cuántas veces hoy (revisión del #356, C3).
+            _servicios.GetService<AvisoDeTrabajoCaido>()?.Anotar(_cual, caido.ExecuteTask.Exception?.GetBaseException());
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {

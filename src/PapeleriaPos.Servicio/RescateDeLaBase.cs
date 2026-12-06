@@ -16,6 +16,9 @@ namespace PapeleriaPos.Servicio;
 /// las demás. No pasa nada de vuelta a la base de ahora: meter ventas a mano por la base se saltaría el inventario, los folios, el puente con
 /// eleventa y el central.
 /// </para>
+/// <para>
+/// El Excel no lleva secretos (<see cref="ColumnasSecretas"/>: la huella del PIN, la de la llave de cada caja): se puede llevar en una USB.
+/// </para>
 /// <code>
 /// PapeleriaPos.Servicio.exe rescatar "C:\ProgramData\PapeleriaPos\antes-de-restaurar-…"            (o la ruta de un .db)
 /// PapeleriaPos.Servicio.exe rescatar "C:\ProgramData\PapeleriaPos\antes-de-restaurar-…" --salida D:\
@@ -209,13 +212,20 @@ public static class RescateDeLaBase
         if (llave.Count == 0 || llave.Count != deAntes.Count(c => c.Llave > 0))
             return new Tabla(tabla, columnas, [], [], "Sin llave para comparar renglón por renglón.");
         var t = Nombre(tabla);
-        var lista = string.Join(", ", columnas.Select(c => "a." + Nombre(c)));
+        // Un secreto (el PIN, la llave de una caja: ColumnasSecretas) no sale de SQLite: en su lugar va «(no se muestra)», o, si el
+        // renglón cambió y el secreto también, «(cambió; no se muestra)». Vacío si no tiene.
+        string Columna(string c, bool cambiado) => !ColumnasSecretas.EsSecreta(tabla, c)
+            ? "a." + Nombre(c)
+            : cambiado
+                ? $"CASE WHEN a.{Nombre(c)} IS m.{Nombre(c)} THEN (CASE WHEN a.{Nombre(c)} IS NULL THEN NULL ELSE $oculto END) ELSE $cambio END"
+                : $"CASE WHEN a.{Nombre(c)} IS NULL THEN NULL ELSE $oculto END";
         var mismaLlave = string.Join(" AND ", llave.Select(c => $"m.{Nombre(c)} = a.{Nombre(c)}"));
         var resto = columnas.Except(llave, StringComparer.OrdinalIgnoreCase).ToList();
-        var nuevos = Leer(conexion, $"SELECT {lista} FROM antes.{t} a WHERE NOT EXISTS (SELECT 1 FROM main.{t} m WHERE {mismaLlave})", columnas.Count);
+        var nuevos = Leer(conexion, $"SELECT {string.Join(", ", columnas.Select(c => Columna(c, cambiado: false)))} FROM antes.{t} a "
+            + $"WHERE NOT EXISTS (SELECT 1 FROM main.{t} m WHERE {mismaLlave})", columnas.Count);
         var cambiados = resto.Count == 0
             ? []
-            : Leer(conexion, $"SELECT {lista} FROM antes.{t} a JOIN main.{t} m ON {mismaLlave} WHERE NOT ("
+            : Leer(conexion, $"SELECT {string.Join(", ", columnas.Select(c => Columna(c, cambiado: true)))} FROM antes.{t} a JOIN main.{t} m ON {mismaLlave} WHERE NOT ("
                 + string.Join(" AND ", resto.Select(c => $"a.{Nombre(c)} IS m.{Nombre(c)}")) + ")", columnas.Count);
         return new Tabla(tabla, columnas, nuevos, cambiados);
     }
@@ -224,6 +234,10 @@ public static class RescateDeLaBase
     {
         using var comando = conexion.CreateCommand();
         comando.CommandText = sql;
+        if (sql.Contains("$oculto", StringComparison.Ordinal))
+            comando.Parameters.AddWithValue("$oculto", ColumnasSecretas.NoSeMuestra);
+        if (sql.Contains("$cambio", StringComparison.Ordinal))
+            comando.Parameters.AddWithValue("$cambio", ColumnasSecretas.CambioNoSeMuestra);
         using var lector = comando.ExecuteReader();
         var renglones = new List<object?[]>();
         while (lector.Read())

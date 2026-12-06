@@ -111,6 +111,11 @@ public sealed record OpcionesRespaldos(string? SegundaCarpeta, long Tope, long T
     public static OpcionesRespaldos De(IConfiguration configuracion, string carpeta, string? carpetaDeLaBase)
     {
         var problemas = new List<string>();
+        // Los días los lee Program.cs; uno de 0 o menos no detiene nada, pero se dice qué pasa con él (revisión del #356, C2).
+        if (configuracion["Respaldos:Dias"] is { } dias && int.TryParse(dias, System.Globalization.NumberStyles.Integer,
+                System.Globalization.CultureInfo.InvariantCulture, out var numero) && numero < 1)
+            problemas.Add($"Respaldos:Dias («{dias}») tiene que ser 1 o más: de los respaldos se quedan solo los {Respaldos.SiempreSeQuedan} más recientes, "
+                + $"y las bases apartadas y las copias de rescate, {Respaldos.DiasMinimosDeLoApartado} días.");
         var tope = Gb(configuracion["Respaldos:TopeGb"], "Respaldos:TopeGb", Respaldos.TopePorOmision, problemas);
         var topeSegunda = Gb(configuracion["Respaldos:SegundaTopeGb"], "Respaldos:SegundaTopeGb", tope, problemas);
         string? segunda = null;
@@ -767,7 +772,8 @@ public sealed class ServicioRespaldos(string cadenaConexion, string carpeta, int
         try
         {
             if (CarpetaDeLaBase is { } deLaBase && Respaldos.LimpiarApartadas(deLaBase, hoy, dias) is { Count: > 0 } borradas)
-                log.LogInformation("Se borraron {Borradas}, de hace {Dias} días o más (Respaldos:Dias).", string.Join(", ", borradas), dias);
+                log.LogInformation("Se borraron {Borradas}, de hace {Dias} días o más (Respaldos:Dias, nunca menos de {Minimo}).", string.Join(", ", borradas),
+                    Math.Max(dias, Respaldos.DiasMinimosDeLoApartado), Respaldos.DiasMinimosDeLoApartado);
             if (Respaldos.PodarRescate(CarpetaDeRescate, hoy, dias) is > 0 and var rescates)
                 log.LogInformation("Se borraron {Rescates} copias de rescate viejas de {Carpeta}.", rescates, CarpetaDeRescate);
         }
