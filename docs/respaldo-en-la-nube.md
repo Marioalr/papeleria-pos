@@ -44,8 +44,9 @@ Hazlo con la cuenta de los respaldos abierta en el navegador.
 3. En «Tipo de aplicación» escoge **«App de escritorio» («Desktop app»)**. Ponle de nombre `PapeleriaPos`. **No** marques la casilla de «AI-powered
    agent». Acepta las condiciones y dale «Continuar».
 4. Sale el **ID de cliente** y el **secreto del cliente**. Dale **«Descargar JSON»** ahora: el secreto completo ya no se vuelve a mostrar. Ese
-   archivo (`client_secret_….json`) se lleva a la caja principal en una USB y se borra al terminar el paso 3. Si no se puede descargar, copia el
-   ID y el secreto en papel. No los publiques ni los mandes por WhatsApp o correo.
+   archivo (`client_secret_….json`) se lleva a la caja principal en una USB y se borra al terminar el paso 3; con dos sucursales, al terminarlo
+   en la caja principal de la segunda. Si no se puede descargar, copia el ID y el secreto en papel. No los publiques ni los mandes por WhatsApp
+   o correo.
 5. Enciende la API de Google Drive en ese mismo proyecto: abre https://console.cloud.google.com/flows/enableapi?apiid=drive.googleapis.com,
    revisa que arriba diga el proyecto del paso 2 y dale «Habilitar».
 6. **Opcional, para autorizar desde el celular:** en https://console.cloud.google.com/auth/clients dale «Crear cliente». Si en el tipo aparece
@@ -75,7 +76,8 @@ En la caja principal, fuera del horario de venta:
      **cierra la sesión de Google en ese navegador** (y cierra el navegador): la cuenta no debe quedar abierta en la tienda.
 4. Al terminar dice «Listo» y muestra el **código de recuperación** (8 grupos de 6 cifras). En el Escritorio queda
    `hoja-de-recuperacion-AAAA-MM-DD.html`: ábrelo, **imprímelo dos veces** y luego **borra el archivo** (y vacía la papelera de reciclaje).
-   Si usaste `--json`, borra también ese archivo de la USB (y de la caja, si lo copiaste): el secreto ya quedó guardado en la caja.
+   Si usaste `--json`, borra también ese archivo de la USB (y de la caja, si lo copiaste): el secreto ya quedó guardado en la caja. Con dos
+   sucursales, de la caja bórralo ya, pero en la USB guárdalo hasta conectar la caja principal de la segunda y bórralo al terminar ahí.
 5. En menos de una hora sube la primera copia, si ya hay un respaldo de un día cerrado. Para verla: en drive.google.com, con la cuenta de los
    respaldos, la carpeta **«Respaldos PapeleriaPos - (el nombre de la sucursal)»** tiene `pos-AAAA-MM-DD.db.cifrado`. El nombre de la sucursal
    sale de la base de esa caja, y también viene en la hoja.
