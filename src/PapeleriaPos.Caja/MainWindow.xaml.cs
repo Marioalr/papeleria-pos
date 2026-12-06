@@ -115,8 +115,17 @@ public sealed record ConfiguracionCaja(
         // Las versiones de antes la guardaban fuera de la carpeta Caja: se parte de esa (el instalador también la pasa).
         if (!File.Exists(Guardada) && File.Exists(GuardadaAntes))
         {
-            Directory.CreateDirectory(Carpeta);
-            File.Copy(GuardadaAntes, Guardada);
+            try
+            {
+                Directory.CreateDirectory(Carpeta);
+                File.Copy(GuardadaAntes, Guardada);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // Sin poder pasarla, se abre la de antes como antes (en la carpeta común); se intenta la próxima vez.
+                anotar?.Invoke($"No se pudo pasar caja.json a la carpeta Caja ({ex.Message}): se abre la de antes.");
+                return Deserializar(GuardadaAntes) ?? throw new InvalidOperationException($"{GuardadaAntes} está vacío.");
+            }
         }
         var leida = DeLaCuenta(anotar).Leer();
         var configuracion = leida.Configuracion.Deserialize<ConfiguracionCaja>(Json) ?? throw new InvalidOperationException($"{Guardada} está vacío.");
