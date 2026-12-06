@@ -405,11 +405,30 @@ public static class LectorEleventa
     /// con una devolución o cancelación desde una hora (<c>DEVOLUCIONES</c> es corta y no tiene índice de fecha), por su número; y los
     /// renglones de todos, por el índice de <c>TICKET_ID</c>, de a mil. Solo lee.
     /// </summary>
+    private const string ColumnasDeLosTickets = "SELECT ID, FOLIO, VENDIDO_EN, TOTAL, ESTA_CANCELADO, CREADO_EN, CAJA_ID FROM VENTATICKETS";
+
+    private static FilaTicket Ticket(DbDataReader r) => new(Entero(r, 0), EnteroONulo(r, 1), r.IsDBNull(2) ? null : r.GetDateTime(2), Doble(r, 3),
+        Texto(r, 4) is "t" or "T", r.IsDBNull(5) ? null : r.GetDateTime(5), EnteroONulo(r, 6));
+
+    /// <summary>
+    /// Esos tickets de eleventa, como están ahora (para revisar una venta «a mano» en la pantalla del puente: si alguno ya no está). Solo lee,
+    /// en una transacción de solo lectura; los que ya no existen no vienen.
+    /// </summary>
+    public static async Task<List<FilaTicket>> LeerTicketsAsync(ServidorEleventa servidor, IReadOnlyCollection<int> ids, CancellationToken ct = default)
+    {
+        await using var conexion = new FbConnection(servidor.Cadena());
+        await conexion.OpenAsync(ct);
+        await using var tx = await SoloLecturaAsync(conexion, ct);
+        var tickets = new List<FilaTicket>();
+        foreach (var grupo in ListasIn.Grupos(ids))
+            tickets.AddRange(await Leer(conexion, tx, $"{ColumnasDeLosTickets} WHERE ID IN ({grupo})", Ticket, ct));
+        await tx.CommitAsync(ct);
+        return tickets;
+    }
+
     private static async Task<DatosDelHistorial> LeerDelHistorialAsync(FbConnection c, FbTransaction tx, ConsultaDelHistorial consulta, CancellationToken ct)
     {
-        const string columnas = "SELECT ID, FOLIO, VENDIDO_EN, TOTAL, ESTA_CANCELADO, CREADO_EN, CAJA_ID FROM VENTATICKETS";
-        static FilaTicket Ticket(DbDataReader r) => new(Entero(r, 0), EnteroONulo(r, 1), r.IsDBNull(2) ? null : r.GetDateTime(2), Doble(r, 3),
-            Texto(r, 4) is "t" or "T", r.IsDBNull(5) ? null : r.GetDateTime(5), EnteroONulo(r, 6));
+        const string columnas = ColumnasDeLosTickets;
 
         var tickets = new Dictionary<int, FilaTicket>();
         foreach (var tramo in consulta.Tramos)

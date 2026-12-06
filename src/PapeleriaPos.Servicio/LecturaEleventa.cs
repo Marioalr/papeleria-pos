@@ -501,6 +501,104 @@ public sealed class LecturaEleventa(
         await db.SaveChangesAsync(ct);
     }
 
+    /// <summary>Lo que dice la pantalla del puente de una venta que ya no está por revisar (o nunca lo estuvo).</summary>
+    public const string AManoNoEstaPorRevisar = "Esa venta no es de las anotadas a mano por revisar.";
+
+    /// <summary>
+    /// Para revisar una venta «a mano» en la pantalla del puente: los tickets de eleventa que podían ser ella, leídos ahora en eleventa (si
+    /// alguno ya no está, o no se puede leer, solo queda «Ninguna es»), y lo que ya se había decidido.
+    /// </summary>
+    internal async Task<RevisionAManoDto> RevisionAManoAsync(PosDbContext db, Guid ventaId, CancellationToken ct)
+    {
+        var revision = await HistorialPorTramos.AManoEnRevisionAsync(db, ventaId, ct) ?? throw new InvalidOperationException(AManoNoEstaPorRevisar);
+        List<FilaTicket>? enVivo = null;
+        string? sinLeer = null;
+        if (revision.Candidatos.Count > 0)
+        {
+            if (_servidor is not { } servidor)
+                sinLeer = "esta caja no lee eleventa";
+            else
+                try
+                {
+                    // Sin cancelarla: con Firebird 2.0 cancelar truena el servicio (FirebirdSinCancelar).
+                    enVivo = await LectorEleventa.LeerTicketsAsync(servidor, [.. revision.Candidatos.Select(c => c.Id)], FirebirdSinCancelar.Nunca)
+                        .WaitAsync(opciones.EsperaMaxima, ct);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+                {
+                    sinLeer = LectorEleventa.Explicar(ex, servidor);
+                    log.LogWarning("Lectura de eleventa · no se pudieron leer los tickets de una venta «a mano»: {Error}{Detalle}", sinLeer,
+                        LectorEleventa.DetalleParaElRegistro(ex, servidor));
+                }
+        }
+        var candidatos = revision.Candidatos.Select(c =>
+        {
+            var vivo = enVivo?.FirstOrDefault(t => t.Id == c.Id);
+            var yaNoEsta = enVivo is not null && vivo is not { VendidoEn: not null, Cancelado: false };
+            return new CandidatoAManoDto(c.Id, vivo?.Folio ?? c.Folio, vivo?.VendidoEn, vivo is null ? null : ReglasEleventa.Centavos(vivo.Total), yaNoEsta,
+                revision.Elegido == c.Id);
+        }).ToList();
+        var noEstan = candidatos.Where(c => c.YaNoEsta).Select(c => $"#{c.Folio ?? c.Ticket}").ToList();
+        var nota = sinLeer is not null ? $"No se pudo leer eleventa ({sinLeer.TrimEnd('.')}): sin ver cómo están allá, solo se puede decir «Ninguna es»."
+            : noEstan.Count > 0 ? $"{(noEstan.Count == 1 ? $"El ticket {noEstan[0]} ya no está" : $"Los tickets {string.Join(", ", noEstan)} ya no están")} "
+                + "en eleventa (se borró o se canceló después de leerse): solo se puede decir «Ninguna es»."
+            : candidatos.Count == 0 ? "En eleventa no había un ticket con ese total a esa hora: solo se puede decir «Ninguna es»."
+            : null;
+        return new RevisionAManoDto(ventaId, $"Venta {revision.Venta.Folio} anotada a mano", candidatos, nota is not null, nota,
+            revision is { Revisada: true, Elegido: null });
+    }
+
+    /// <summary>
+    /// Decide, o vuelve a decidir, una venta «a mano» (<see cref="HistorialPorTramos.DecidirAManoAsync"/>) y corrige el historial al momento:
+    /// si cambia, vuelve a leer su tramo en eleventa (con el ticket elegido, que tiene que seguir allá). Una a la vez con la lectura de cada
+    /// vuelta. Regresa lo que se decidió, para la bitácora.
+    /// </summary>
+    internal async Task<string> DecidirAManoAsync(Guid ventaId, int? ticket, CancellationToken ct)
+    {
+        await _unaALaVez.WaitAsync(ct);
+        try
+        {
+            using var alcance = alcances.CreateScope();
+            var db = alcance.ServiceProvider.GetRequiredService<PosDbContext>();
+            var revision = await HistorialPorTramos.AManoEnRevisionAsync(db, ventaId, ct) ?? throw new InvalidOperationException(AManoNoEstaPorRevisar);
+            var antesDeLeer = reloj.GetUtcNow().UtcDateTime;
+            DatosEleventa? datos = null;
+            if (revision.Elegido != ticket)
+            {
+                if (_servidor is not { } servidor)
+                    throw new InvalidOperationException("No se pudo leer eleventa: esta caja no la lee.");
+                try
+                {
+                    datos = await LectorEleventa.LeerCatalogoAsync(servidor, null, new ConsultaDelHistorial([revision.Venta.Tramo]), FirebirdSinCancelar.Nunca)
+                        .WaitAsync(opciones.EsperaMaxima, ct);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+                {
+                    log.LogWarning("Lectura de eleventa · no se pudo leer el tramo de una venta «a mano»: {Error}{Detalle}", LectorEleventa.Explicar(ex, servidor),
+                        LectorEleventa.DetalleParaElRegistro(ex, servidor));
+                    throw new InvalidOperationException($"No se pudo leer eleventa: {LectorEleventa.Explicar(ex, servidor)}");
+                }
+                if (ticket is { } elegido && datos.Historial!.Tickets.FirstOrDefault(t => t.Id == elegido) is not { VendidoEn: not null, Cancelado: false })
+                    throw new InvalidOperationException("Ese ticket ya no está en eleventa (se borró o se canceló): ya no se puede elegir.");
+            }
+            await using (var tx = await db.Database.BeginTransactionAsync(ct))
+            {
+                var vuelta = await HistorialPorTramos.DecidirAManoAsync(db, revision, ticket, reloj.GetUtcNow().UtcDateTime, ct);
+                await db.SaveChangesAsync(ct);
+                if (vuelta is not null)
+                    await HistorialPorTramos.AplicarAsync(db, vuelta, datos!, null, antesDeLeer, reloj.GetUtcNow().UtcDateTime, ct);
+                await tx.CommitAsync(ct);
+            }
+            return ticket is { } suyo
+                ? $"es el ticket #{revision.Candidatos.First(c => c.Id == suyo).Folio ?? suyo} de eleventa, que sale del historial de ventas"
+                : "ninguno de eleventa es ella; el historial de ventas se queda con todos";
+        }
+        finally
+        {
+            _unaALaVez.Release();
+        }
+    }
+
     /// <summary>Pone en el «!» lo que vio esta lectura y quita lo que ya no se ve.</summary>
     private static async Task AvisarAsync(PosDbContext db, IReadOnlyList<(string Clave, string Titulo, string Texto, NivelAviso Nivel)> avisos, CancellationToken ct)
     {

@@ -1,12 +1,16 @@
+using System.Net;
 using System.Net.Http.Json;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using PapeleriaPos.Eleventa;
 using PapeleriaPos.Eleventa.Importacion;
 using PapeleriaPos.Nucleo;
+using PapeleriaPos.Nucleo.Avisos;
 using PapeleriaPos.Nucleo.Contratos;
 using PapeleriaPos.Nucleo.Historico;
 using PapeleriaPos.Nucleo.Ventas;
 using PapeleriaPos.Pruebas.Eleventa;
+using PapeleriaPos.Servicio;
 using static PapeleriaPos.Pruebas.Servicio.PilotoDePrueba;
 
 namespace PapeleriaPos.Pruebas.Servicio;
@@ -156,5 +160,82 @@ public sealed class HistorialPorTramosConEleventaTests
         await LeerAsync(c);
         Assert.True((await MarcaAsync(servicio))!.HastaUtc > antes.HastaUtc);
         Assert.Contains(nuevo.TicketId, (await HistorialAsync(servicio)).Keys);
+    }
+
+    /// <summary>
+    /// Una venta de la caja 2 que alguien anotó a mano en eleventa, y dos tickets de allá (de la caja del puente, con su total, a esa hora) que
+    /// pueden ser ella (auditoría 2, D12): los dos entran al historial y el «!» lo dice. En la pantalla del puente se leen en vivo: «Es esta» saca
+    /// ese del historial y apaga el «!»; volver a decidir regresa el de antes; si uno ya no está en eleventa, solo queda «Ninguna es», que trae de
+    /// vuelta el que se había elegido.
+    /// </summary>
+    [FactConFirebird]
+    public async Task Una_venta_a_mano_con_dos_tickets_que_pueden_ser_ella_se_decide_en_la_pantalla_del_puente()
+    {
+        var (e, _) = await PilotoDePrueba.EleventaAsync();
+        await using var eleventa = e;
+        await using var servicio = await ServicioDePrueba.CrearAsync(ConHistorial(e.Servidor));
+        var c = await AbrirAsync(servicio, await MapearAsync(servicio));
+        await EsperarPrimeraLecturaAsync(c);
+        var dueno = await Leer<SesionDto>(await c.Http.PostAsJsonAsync("api/sesion", new SolicitudEntrada("dueno", "3333")));
+        // Se cobró aquí hace 20 minutos sin llegar a eleventa (la bandeja estaba ocupada) y se marcó «a mano» 5 minutos después.
+        Guid venta;
+        using (await servicio.Fabrica.Services.GetRequiredService<EnvioVentasEleventa>().CandadoAsync(CancellationToken.None))
+        {
+            venta = (await CobrarAsync(c, plumas: 1)).VentaId!.Value;
+            await using var db = servicio.Base();
+            await db.Ventas.Where(v => v.Id == venta).ExecuteUpdateAsync(u => u.SetProperty(v => v.PagadaUtc, DateTime.UtcNow.AddMinutes(-20)));
+            await db.EnviosAEleventa.Where(x => x.Tipo == TipoEnvioEleventa.Venta && x.VentaId == venta)
+                .ExecuteUpdateAsync(u => u.SetProperty(x => x.Estado, EstadoEnvioEleventa.AMano).SetProperty(x => x.EnviadaUtc, DateTime.UtcNow.AddMinutes(-15)));
+        }
+        var caja2 = new CajaEnEleventa(CajaEleventa, 7, AbreTurno: false);
+        var uno = (await EnvioEleventa.MandarAsync(e.Conexion, caja2, Plumas(HoraLocal(19), 1))).TicketId;
+        var otro = (await EnvioEleventa.MandarAsync(e.Conexion, caja2, Plumas(HoraLocal(18), 1))).TicketId;
+        async Task<List<AvisoDto>> SignoAsync() =>
+            [.. (await c.Http.GetFromJsonAsync<List<AvisoDto>>($"api/sucursales/{c.Datos.SucursalId}/avisos?cajaId={c.Datos.Id}"))!
+                .Where(a => a.Clave == LecturaEleventa.ClaveDeLaLectura + "a-mano")];
+        async Task<RevisionAManoDto> RevisionAsync() => await Leer<RevisionAManoDto>(await c.Http.GetAsync($"api/eleventa/a-mano/{venta}"));
+        Task<HttpResponseMessage> DecidirAsync(int? ticket) =>
+            c.Http.PostAsJsonAsync($"api/eleventa/a-mano/{venta}/decision", new SolicitudDecisionAMano(dueno.UsuarioId, ticket));
+
+        await LeerAsync(c);
+
+        Assert.Contains(uno, (await HistorialAsync(servicio)).Keys);
+        Assert.Contains(otro, (await HistorialAsync(servicio)).Keys);
+        Assert.Single(await SignoAsync());
+        var pantalla = (await c.Http.GetFromJsonAsync<PuenteEleventaDto>("api/eleventa/pantalla"))!;
+        Assert.Equal(venta, Assert.Single(pantalla.PorRevisar, p => p.AManoId is not null).AManoId);
+        var enVivo = await RevisionAsync();
+        Assert.Equal((false, (string?)null), (enVivo.SoloNingunaEs, enVivo.Nota));
+        Assert.Equal([uno, otro], enVivo.Candidatos.Select(x => x.Ticket));
+        Assert.All(enVivo.Candidatos, x => Assert.Equal((900L, false), (x.TotalCentavos, x.YaNoEsta)));
+
+        // «Es esta» el primero: sale del historial y el «!» se apaga.
+        Assert.Equal(HttpStatusCode.NoContent, (await DecidirAsync(uno)).StatusCode);
+        var historial = await HistorialAsync(servicio);
+        Assert.DoesNotContain(uno, historial.Keys);
+        Assert.Contains(otro, historial.Keys);
+        Assert.Empty(await SignoAsync());
+        Assert.StartsWith("Es el ticket #", Assert.Single((await c.Http.GetFromJsonAsync<PuenteEleventaDto>("api/eleventa/pantalla"))!.AManoRevisadas!).Decision);
+        // La siguiente lectura no lo regresa.
+        await LeerAsync(c);
+        Assert.DoesNotContain(uno, (await HistorialAsync(servicio)).Keys);
+
+        // Se vuelve a decidir: era el otro. El primero regresa.
+        Assert.Equal(HttpStatusCode.NoContent, (await DecidirAsync(otro)).StatusCode);
+        historial = await HistorialAsync(servicio);
+        Assert.Contains(uno, historial.Keys);
+        Assert.DoesNotContain(otro, historial.Keys);
+
+        // En eleventa se borra el primero: solo queda «Ninguna es», y el otro regresa al historial.
+        await e.EjecutarAsync("DELETE FROM VENTATICKETS_ARTICULOS WHERE TICKET_ID = @id", ("id", uno));
+        await e.EjecutarAsync("DELETE FROM VENTATICKETS WHERE ID = @id", ("id", uno));
+        var sinUno = await RevisionAsync();
+        Assert.True(sinUno.SoloNingunaEs);
+        Assert.Contains("ya no está en eleventa", sinUno.Nota);
+        Assert.Equal((true, false), (sinUno.Candidatos.Single(x => x.Ticket == uno).YaNoEsta, sinUno.Candidatos.Single(x => x.Ticket == otro).YaNoEsta));
+        Assert.Equal(HttpStatusCode.BadRequest, (await DecidirAsync(uno)).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await DecidirAsync(null)).StatusCode);
+        Assert.Contains(otro, (await HistorialAsync(servicio)).Keys);
+        Assert.True((await RevisionAsync()).NingunaElegida);
     }
 }

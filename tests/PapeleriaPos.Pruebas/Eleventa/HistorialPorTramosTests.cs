@@ -376,6 +376,71 @@ public sealed class HistorialPorTramosTests : IAsyncDisposable
         Assert.StartsWith("2 ventas de la caja 2 se anotaron a mano en eleventa", aviso);
         Assert.Contains($"{sinDecidir[0].Folio} del {HoraMexico.ALocal(conDos.PagadaUtc!.Value):dd/MM/yyyy HH:mm}, $15.00", aviso);
         Assert.Contains(sinDecidir[1].Folio, aviso);
+
+        // Para revisarlas: los tickets que podían ser cada una (con su folio), o ninguno.
+        Assert.Equal([new TicketCandidato(30, 130), new TicketCandidato(31, 131)], (await HistorialPorTramos.AManoEnRevisionAsync(db, conDos.Id))!.Candidatos);
+        Assert.Empty((await HistorialPorTramos.AManoEnRevisionAsync(db, sinNinguno.Id))!.Candidatos);
+    }
+
+    /// <summary>
+    /// Revisar una venta «a mano» sin decidir (auditoría 2, D12): «Es esta» saca ese ticket del historial (como con un solo candidato); se puede
+    /// volver a decidir, y el que se había elegido regresa; «Ninguna es» los deja todos. La marca no se mueve, y un ticket que no podía ser ella
+    /// no se puede elegir.
+    /// </summary>
+    [Fact]
+    public async Task Una_venta_a_mano_sin_decidir_se_decide_en_la_revision_y_se_puede_volver_a_decidir()
+    {
+        var e = new Eleventa();
+        var m = await PilotoAsync(e);
+        var venta = await VenderAsync(m);
+        e.Agregar(Ticket(30, Local(1), 15, caja: CajaDelPuente), Linea(30, "A1", 1, 15));
+        e.Agregar(Ticket(31, Local(2), 15, caja: CajaDelPuente), Linea(31, "A1", 1, 15));
+        await EnvioAsync(venta, EstadoEnvioEleventa.AMano, cuandoUtc: _base!.Reloj.Ahora.UtcDateTime.AddMinutes(3));
+        _base.Reloj.Ahora = _base.Reloj.Ahora.AddMinutes(20);
+        await VueltaAsync(e, [CajaDelPuente]);
+        var marca = await MarcaAsync();
+
+        async Task DecidirAsync(int? ticket)
+        {
+            _base.Reloj.Ahora = _base.Reloj.Ahora.AddMinutes(1);
+            var ahora = _base.Reloj.Ahora.UtcDateTime;
+            await using var db = _base.Contexto();
+            await using var tx = await db.Database.BeginTransactionAsync();
+            var revision = (await HistorialPorTramos.AManoEnRevisionAsync(db, venta.Id))!;
+            var vuelta = await HistorialPorTramos.DecidirAManoAsync(db, revision, ticket, ahora);
+            await db.SaveChangesAsync();
+            if (vuelta is not null)
+                await HistorialPorTramos.AplicarAsync(db, vuelta, e.Leer(vuelta.Consulta), null, ahora, ahora);
+            await tx.CommitAsync();
+        }
+
+        await DecidirAsync(30);
+        Assert.Equal([10, 11, 31], (await HistorialAsync()).Keys.Order());
+        await using (var db = _base.Contexto())
+        {
+            Assert.Empty(await HistorialPorTramos.AManoSinDecidirAsync(db));
+            var revisada = Assert.Single(await HistorialPorTramos.AManoRevisadasAsync(db, DateTime.MinValue, 10));
+            Assert.Equal((venta.Id, true, (int?)30), (revisada.Venta.VentaId, revisada.Revisada, revisada.Elegido));
+        }
+        // La siguiente vuelta no lo regresa.
+        _base.Reloj.Ahora = _base.Reloj.Ahora.AddMinutes(5);
+        await VueltaAsync(e, [CajaDelPuente]);
+        Assert.DoesNotContain(30, (await HistorialAsync()).Keys);
+
+        await DecidirAsync(31);
+        Assert.Equal([10, 11, 30], (await HistorialAsync()).Keys.Order());
+        await DecidirAsync(null);
+        Assert.Equal([10, 11, 30, 31], (await HistorialAsync()).Keys.Order());
+        await using (var db = _base.Contexto())
+        {
+            var revision = (await HistorialPorTramos.AManoEnRevisionAsync(db, venta.Id))!;
+            Assert.Equal((true, (int?)null), (revision.Revisada, revision.Elegido));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => HistorialPorTramos.DecidirAManoAsync(db, revision, 10, DateTime.UtcNow));
+            // Revisada hace más de una semana: ya no sale entre las de esta semana.
+            Assert.Empty(await HistorialPorTramos.AManoRevisadasAsync(db, _base.Reloj.Ahora.UtcDateTime.AddMinutes(1), 10));
+        }
+        var despues = await MarcaAsync();
+        Assert.Equal((marca.CompletoDesdeUtc, marca.HastaUtc < despues.HastaUtc), (despues.CompletoDesdeUtc, true));
     }
 
     [Fact]

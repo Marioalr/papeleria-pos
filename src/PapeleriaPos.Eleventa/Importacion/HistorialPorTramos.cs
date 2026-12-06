@@ -46,7 +46,22 @@ public sealed class VueltaDelHistorial
 
     /// <summary>Las ventas «a mano» que ya se pueden decidir.</summary>
     public List<VentaAManoPorDecidir> AMano { get; init; } = [];
+
+    /// <summary>
+    /// Si mueve la marca: la de cada lectura sí. La que corrige el tramo de una venta «a mano» que se acaba de revisar
+    /// (<see cref="HistorialPorTramos.DecidirAManoAsync"/>) no: solo vuelve a leer ese tramo.
+    /// </summary>
+    public bool MueveLaMarca { get; init; } = true;
 }
+
+/// <summary>Una venta «a mano» por revisar o ya revisada: los tickets de eleventa que podían ser ella y cuál se eligió.</summary>
+/// <param name="Revisada">Ya se decidió en la pantalla del puente («Es esta» o «Ninguna es»); se puede volver a decidir.</param>
+/// <param name="Candidatos">Los tickets que podían ser ella cuando se leyó su tramo; puede no haber ninguno.</param>
+/// <param name="Elegido">El que se eligió («Es esta», <c>VENTATICKETS.ID</c>): no está en el historial. Vacío si ninguno.</param>
+public sealed record AManoEnRevision(VentaAManoPorDecidir Venta, bool Revisada, IReadOnlyList<TicketCandidato> Candidatos, int? Elegido);
+
+/// <summary>Un ticket de eleventa que podía ser una venta «a mano»: su número (<c>VENTATICKETS.ID</c>) y su folio, como se leyeron.</summary>
+public sealed record TicketCandidato(int Id, int? Folio);
 
 /// <summary>Lo que hizo una vuelta del historial.</summary>
 public sealed class ResultadoDelHistorial
@@ -141,10 +156,17 @@ public static class HistorialPorTramos
     public const string EntidadAManoSinDecidir = "VentaAnotadaAManoSinDecidir";
 
     /// <summary>
-    /// Una venta «a mano» sin decidir que alguien ya revisó en eleventa («Ya lo revisé» en la pantalla del puente): ya no se avisa, y el
-    /// historial se queda como está (decidido y por revisar). Mismo mapeo, con esta entidad.
+    /// Una venta «a mano» sin decidir que alguien ya revisó en eleventa (en la pantalla del puente, «Es esta» o «Ninguna es»): ya no se
+    /// avisa. Mismo mapeo que <see cref="EntidadAManoSinDecidir"/>, con esta entidad y, en <c>IdOrigen</c>, «la venta (N):cuándo se revisó»
+    /// (yyyyMMddHHmmss, UTC); si se eligió un ticket, además su <see cref="EntidadAMano"/>. Se puede volver a decidir.
     /// </summary>
     public const string EntidadAManoRevisada = "VentaAnotadaAManoRevisada";
+
+    /// <summary>
+    /// Cada ticket de eleventa que podía ser una venta «a mano» sin decidir, para revisarla: <c>IdOrigen</c> es «la venta (N):el ticket:su
+    /// folio» (un ticket puede serlo de dos ventas; el folio, vacío si no tiene), <c>IdNuevo</c> la venta.
+    /// </summary>
+    public const string EntidadAManoCandidato = "VentaAnotadaAManoCandidato";
 
     /// <summary>Cuántos renglones se borran por vuelta, y cuántos números van en un <c>IN</c> de SQLite.</summary>
     private const int Grupo = 500;
@@ -218,10 +240,58 @@ public static class HistorialPorTramos
     {
         var ventas = await db.MapeosImportacion.AsNoTracking()
             .Where(m => m.Origen == Origen && m.Entidad == EntidadAManoSinDecidir).Select(m => m.IdNuevo).ToListAsync(ct);
-        if (ventas.Count == 0)
-            return [];
+        return [.. (await VentasAManoAsync(db, ventas, ct)).OrderBy(a => a.PagadaUtc)];
+    }
+
+    /// <summary>
+    /// Las ventas «a mano» revisadas desde esa hora, de la última revisada a la primera, con lo que se decidió: se pueden volver a decidir.
+    /// </summary>
+    /// <param name="cuantas">Las últimas, hasta cuántas.</param>
+    public static async Task<List<AManoEnRevision>> AManoRevisadasAsync(PosDbContext db, DateTime desdeUtc, int cuantas, CancellationToken ct = default)
+    {
+        var desde = desdeUtc.ToString(FormatoDeLaRevision, CultureInfo.InvariantCulture);
+        var cuando = (await db.MapeosImportacion.AsNoTracking()
+                .Where(m => m.Origen == Origen && m.Entidad == EntidadAManoRevisada).Select(m => new { m.IdOrigen, m.IdNuevo }).ToListAsync(ct))
+            .Select(m => (m.IdNuevo, Revisada: m.IdOrigen.Split(':') is [_, var fecha] ? fecha : ""))
+            .Where(m => string.CompareOrdinal(m.Revisada, desde) >= 0)
+            .OrderByDescending(m => m.Revisada).Take(cuantas).ToList();
+        var ventas = (await VentasAManoAsync(db, [.. cuando.Select(m => m.IdNuevo)], ct)).ToDictionary(v => v.VentaId);
+        var revisadas = new List<AManoEnRevision>();
+        foreach (var (venta, _) in cuando)
+            if (ventas.TryGetValue(venta, out var suya))
+                revisadas.Add(await RevisionAsync(db, suya, true, ct));
+        return revisadas;
+    }
+
+    private const string FormatoDeLaRevision = "yyyyMMddHHmmss";
+
+    /// <summary>Una venta «a mano» por revisar o ya revisada; vacía si no es ninguna de esas.</summary>
+    public static async Task<AManoEnRevision?> AManoEnRevisionAsync(PosDbContext db, Guid ventaId, CancellationToken ct = default)
+    {
+        var estado = await db.MapeosImportacion.AsNoTracking()
+            .Where(m => m.Origen == Origen && m.IdNuevo == ventaId && (m.Entidad == EntidadAManoSinDecidir || m.Entidad == EntidadAManoRevisada))
+            .Select(m => m.Entidad).FirstOrDefaultAsync(ct);
+        if (estado is null || (await VentasAManoAsync(db, [ventaId], ct)) is not [var venta])
+            return null;
+        return await RevisionAsync(db, venta, estado == EntidadAManoRevisada, ct);
+    }
+
+    private static async Task<AManoEnRevision> RevisionAsync(PosDbContext db, VentaAManoPorDecidir venta, bool revisada, CancellationToken ct)
+    {
+        var candidatos = (await db.MapeosImportacion.AsNoTracking()
+                .Where(m => m.Origen == Origen && m.Entidad == EntidadAManoCandidato && m.IdNuevo == venta.VentaId).Select(m => m.IdOrigen).ToListAsync(ct))
+            .Select(id => id.Split(':')).Where(p => p.Length == 3 && ImportacionFinal.Numero(p[1]) is not null)
+            .Select(p => new TicketCandidato(ImportacionFinal.Numero(p[1])!.Value, ImportacionFinal.Numero(p[2]))).OrderBy(t => t.Id).ToList();
+        var elegido = await db.MapeosImportacion.AsNoTracking()
+            .Where(m => m.Origen == Origen && m.Entidad == EntidadAMano && m.IdNuevo == venta.VentaId).Select(m => m.IdOrigen).FirstOrDefaultAsync(ct);
+        return new AManoEnRevision(venta, revisada, candidatos, elegido is null ? null : ImportacionFinal.Numero(elegido));
+    }
+
+    /// <summary>Las ventas «a mano» con su folio, su cobro, su marca y lo cobrado (de a 500).</summary>
+    private static async Task<List<VentaAManoPorDecidir>> VentasAManoAsync(PosDbContext db, IReadOnlyCollection<Guid> ventas, CancellationToken ct)
+    {
         var anotadas = new List<VentaAManoPorDecidir>();
-        foreach (var grupo in ventas.Chunk(Grupo))
+        foreach (var grupo in ventas.Distinct().Chunk(Grupo))
             anotadas.AddRange((await (from e in db.EnviosAEleventa.AsNoTracking()
                                       join v in db.Ventas.AsNoTracking() on e.VentaId equals v.Id
                                       where e.Tipo == TipoEnvioEleventa.Venta && grupo.Contains(v.Id) && v.PagadaUtc != null
@@ -229,32 +299,55 @@ public static class HistorialPorTramos
                     .ToListAsync(ct))
                 .Select(a => new VentaAManoPorDecidir(a.Id, Folios.Texto(a.Serie, a.Folio) ?? a.Serie, a.PagadaUtc!.Value, a.EnviadaUtc ?? a.PagadaUtc!.Value,
                     a.TotalCentavos + a.RedondeoCentavos)));
-        return [.. anotadas.OrderBy(a => a.PagadaUtc)];
+        return anotadas;
     }
 
     /// <summary>
-    /// «Ya lo revisé» de una venta «a mano» sin decidir: deja de avisarse. El historial no cambia. Sin guardar (lo guarda quien la revisa,
-    /// con su bitácora). Falso si esa venta no está sin decidir.
+    /// Decide, o vuelve a decidir, una venta «a mano» en la pantalla del puente: <paramref name="ticket"/> es el de eleventa que es ella («Es
+    /// esta»: sale del historial, como cuando solo uno podía serlo), o vacío si ninguno lo es («Ninguna es»: el historial los tiene todos). La
+    /// deja revisada: el «!» ya no la dice. Sin guardar y sin tocar el historial: si el historial cambia (sale un ticket o vuelve el que se
+    /// había elegido antes), regresa la vuelta de su tramo, para aplicarla (<see cref="AplicarAsync"/>) con lo que se lea de eleventa.
     /// </summary>
-    public static async Task<bool> RevisarAManoAsync(PosDbContext db, Guid ventaId, CancellationToken ct = default)
+    public static async Task<VueltaDelHistorial?> DecidirAManoAsync(PosDbContext db, AManoEnRevision revision, int? ticket, DateTime ahoraUtc,
+        CancellationToken ct = default)
     {
-        var mapeo = await db.MapeosImportacion.FirstOrDefaultAsync(m => m.Origen == Origen && m.Entidad == EntidadAManoSinDecidir && m.IdNuevo == ventaId, ct);
-        if (mapeo is null)
-            return false;
-        mapeo.Entidad = EntidadAManoRevisada;
-        return true;
+        var ventaId = revision.Venta.VentaId;
+        if (ticket is { } elegido)
+        {
+            if (!revision.Candidatos.Any(c => c.Id == elegido))
+                throw new InvalidOperationException("Ese ticket de eleventa no es de los que podían ser esta venta.");
+            if (await db.MapeosImportacion.AnyAsync(m => m.Origen == Origen && m.Entidad == EntidadAMano && m.IdOrigen == Texto(elegido) && m.IdNuevo != ventaId, ct))
+                throw new InvalidOperationException($"El ticket {Texto(elegido)} de eleventa ya es otra venta anotada a mano.");
+        }
+        var estado = await db.MapeosImportacion.FirstAsync(m => m.Origen == Origen && m.IdNuevo == ventaId
+            && (m.Entidad == EntidadAManoSinDecidir || m.Entidad == EntidadAManoRevisada), ct);
+        (estado.Entidad, estado.IdOrigen) = (EntidadAManoRevisada, $"{ventaId:N}:{ahoraUtc.ToString(FormatoDeLaRevision, CultureInfo.InvariantCulture)}");
+        if (revision.Elegido == ticket)
+            return null;
+        db.MapeosImportacion.RemoveRange(await db.MapeosImportacion
+            .Where(m => m.Origen == Origen && m.Entidad == EntidadAMano && m.IdNuevo == ventaId).ToListAsync(ct));
+        if (ticket is { } suyo)
+            db.MapeosImportacion.Add(new MapeoImportacion { Origen = Origen, Entidad = EntidadAMano, IdOrigen = Texto(suyo), IdNuevo = ventaId });
+        var tramo = revision.Venta.Tramo;
+        return new VueltaDelHistorial
+        {
+            SucursalId = await IdentidadDeLaInstalacion.SucursalRequeridaAsync(db, ct),
+            Consulta = new ConsultaDelHistorial([tramo]),
+            Adelante = tramo,
+            MueveLaMarca = false,
+        };
     }
 
     /// <summary>Por qué una venta «a mano» sin decidir está en «Por revisar» de la pantalla del puente, y qué hacer.</summary>
     public const string PorRevisarAMano = "Se anotó a mano en eleventa y la lectura no supo cuál ticket de allá es ella (había varios con ese total a esa "
-        + "hora, o ninguno): los de esa hora entraron al historial de ventas. Búscala en eleventa; si uno de esos tickets es ella, cuenta dos veces "
-        + "en los reportes. «Ya lo revisé» quita el aviso y el historial se queda como está.";
+        + "hora, o ninguno): los de esa hora entraron al historial de ventas, y si uno es ella cuenta dos veces en los reportes. Búscala en "
+        + "eleventa: «Es esta» saca ese ticket del historial; «Ninguna es» lo deja como está. Se puede volver a decidir.";
 
     /// <summary>Cuántas ventas «a mano» sin decidir se nombran en el «!» (las demás se cuentan).</summary>
     private const int EnElAviso = 3;
 
-    private const string DondeSeRevisa = "Se revisan en la pantalla del puente, en «Por revisar»: «Ya lo revisé» quita el aviso y el historial se "
-        + "queda como está.";
+    private const string DondeSeRevisa = "Se revisan en la pantalla del puente, en «Por revisar»: ahí se dice cuál ticket es cada una, o que "
+        + "ninguna.";
 
     /// <summary>El «!» de las ventas «a mano» sin decidir (auditoría 2, D12): cuáles son y qué buscar en eleventa.</summary>
     public static string AvisoAMano(IReadOnlyList<VentaAManoPorDecidir> sinDecidir)
@@ -302,6 +395,8 @@ public static class HistorialPorTramos
                 deAqui.Add(ticket);
 
         var marca = await db.HistorialesDeEleventa.FirstOrDefaultAsync(h => h.SucursalId == vuelta.SucursalId, ct);
+        if (marca is null && !vuelta.MueveLaMarca)
+            throw new InvalidOperationException("El historial de eleventa todavía no tiene su marca.");
         if (marca is null)
         {
             marca = new HistorialDeEleventa { SucursalId = vuelta.SucursalId };
@@ -323,6 +418,9 @@ public static class HistorialPorTramos
             else
             {
                 VentasDeEleventa.Mapear(lote, EntidadAManoSinDecidir, venta.VentaId.ToString("N", CultureInfo.InvariantCulture), venta.VentaId);
+                foreach (var candidato in quiza)
+                    VentasDeEleventa.Mapear(lote, EntidadAManoCandidato,
+                        $"{venta.VentaId:N}:{Texto(candidato.Id)}:{(candidato.Folio is { } folio ? Texto(folio) : "")}", venta.VentaId);
                 r.AManoSinDecidir++;
             }
         }
@@ -415,15 +513,18 @@ public static class HistorialPorTramos
         }
 
         // La marca: hasta la foto (o el final del tramo, si la lectura venía atrasada) y, hacia atrás, hasta donde se llegó.
-        marca.HastaUtc = vuelta.Adelante.Hasta is { } hasta ? HoraMexico.AUtc(hasta) : fotoUtc;
-        if (vuelta.Atras is { } atras)
+        if (vuelta.MueveLaMarca)
         {
-            marca.CompletoDesdeUtc = HoraMexico.AUtc(atras.Desde);
-            marca.LlegoAlInicio = leido.PrimerTicket is not { } primero || primero >= atras.Desde;
+            marca.HastaUtc = vuelta.Adelante.Hasta is { } hasta ? HoraMexico.AUtc(hasta) : fotoUtc;
+            if (vuelta.Atras is { } atras)
+            {
+                marca.CompletoDesdeUtc = HoraMexico.AUtc(atras.Desde);
+                marca.LlegoAlInicio = leido.PrimerTicket is not { } primero || primero >= atras.Desde;
+            }
+            else if (vuelta.Marca is null)
+                marca.CompletoDesdeUtc = HoraMexico.AUtc(vuelta.Adelante.Desde);
+            marca.ActualizadoUtc = ahoraUtc;
         }
-        else if (vuelta.Marca is null)
-            marca.CompletoDesdeUtc = HoraMexico.AUtc(vuelta.Adelante.Desde);
-        marca.ActualizadoUtc = ahoraUtc;
 
         foreach (var grupo in aBorrar.Chunk(Grupo))
         {

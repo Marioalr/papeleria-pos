@@ -93,19 +93,21 @@ public static class ApiPuenteEleventa
             return Results.NoContent();
         });
 
-        // Una venta «a mano» que el historial no pudo ligar a un solo ticket de eleventa, ya revisada allá: deja de avisarse en el «!» y el
-        // historial se queda como está (auditoría 2, D12: decidido y por revisar). Con «Configuración de la tienda», como la de arriba; queda en
-        // la bitácora.
-        api.MapPost("/a-mano/{ventaId:guid}/revisada", async (Guid ventaId, SolicitudRevision s, PosDbContext db) =>
+        // Una venta «a mano» que el historial no pudo ligar a un solo ticket de eleventa (auditoría 2, D12): los tickets de allá que podían
+        // ser ella, leídos en vivo, para revisarla.
+        api.MapGet("/a-mano/{ventaId:guid}", (Guid ventaId, PosDbContext db, LecturaEleventa lectura, CancellationToken ct) =>
+            lectura.RevisionAManoAsync(db, ventaId, ct));
+
+        // Y lo que se decidió: cuál ticket es ella («Es esta»: sale del historial) o ninguno («Ninguna es»). Apaga su «!» y se puede volver a
+        // decidir. Con «Configuración de la tienda», como lo devuelto en eleventa que no se pudo pasar; queda en la bitácora.
+        api.MapPost("/a-mano/{ventaId:guid}/decision", async (Guid ventaId, SolicitudDecisionAMano s, PosDbContext db, LecturaEleventa lectura) =>
         {
             var venta = await db.Ventas.FindAsync(ventaId) ?? throw new InvalidOperationException("La venta no existe.");
             var control = new ServicioControl(db);
             await control.ExigirDeLaSesionAsync(s.UsuarioId, venta.SucursalId, null, AccionControlada.ConfigurarTienda);
-            if (!await HistorialPorTramos.RevisarAManoAsync(db, ventaId))
-                throw new InvalidOperationException("Esa venta ya no está por revisar.");
+            var decision = await lectura.DecidirAManoAsync(ventaId, s.Ticket, CancellationToken.None);
             control.Registrar(venta.SucursalId, venta.CajaId, s.UsuarioId, AccionControlada.ConfigurarTienda,
-                $"Revisó en eleventa la venta {venta.FolioTexto}, anotada a mano allá (el historial de ventas se queda como está)"
-                + (string.IsNullOrWhiteSpace(s.Nota) ? "" : $": {s.Nota.Trim()}"));
+                $"Revisó en eleventa la venta {venta.FolioTexto}, anotada a mano allá: {decision}");
             await db.SaveChangesAsync();
             await LecturaEleventa.AvisoAManoAsync(db);
             return Results.NoContent();
@@ -156,6 +158,14 @@ public static class ApiPuenteEleventa
     /// lo que espera para irse a eleventa y por qué, los folios repetidos y lo que vio la lectura de cada pocos minutos.
     /// </summary>
     /// <param name="cajaDelPos">La caja que la pide: el aviso del turno de otro cajero es solo el de su eleventa.</param>
+    /// <summary>
+    /// Cuántas ventas «a mano» ya revisadas enseña la pantalla (las últimas revisadas), y hasta cuándo: una semana después de revisarla se
+    /// puede volver a decidir ahí.
+    /// </summary>
+    internal const int AManoRevisadasEnLaPantalla = 10;
+
+    internal static readonly TimeSpan AManoRevisadasPorDias = TimeSpan.FromDays(7);
+
     internal static async Task<PuenteEleventaDto> PantallaAsync(PosDbContext db, EnvioVentasEleventa envios, LecturaEleventa lectura, Guid? cajaDelPos = null)
     {
         var estado = await envios.EstadoAsync(db);
@@ -191,6 +201,10 @@ public static class ApiPuenteEleventa
         // Las ventas «a mano» que el historial no pudo ligar a un solo ticket de eleventa (auditoría 2, D12).
         porRevisar.AddRange((await HistorialPorTramos.AManoSinDecidirAsync(db)).Select(v => new PorRevisarEleventaDto(null, null,
             $"Venta {v.Folio} anotada a mano", HoraMexico.ALocal(v.PagadaUtc), v.CobradoCentavos, HistorialPorTramos.PorRevisarAMano, AManoId: v.VentaId)));
+        // Y las ya revisadas (las más nuevas), para volver a decidir si hace falta.
+        var revisadas = (await HistorialPorTramos.AManoRevisadasAsync(db, db.Reloj.GetUtcNow().UtcDateTime - AManoRevisadasPorDias, AManoRevisadasEnLaPantalla)).Select(r => new AManoRevisadaDto(r.Venta.VentaId,
+            $"Venta {r.Venta.Folio} anotada a mano", HoraMexico.ALocal(r.Venta.PagadaUtc), r.Venta.CobradoCentavos,
+            r.Elegido is { } elegido ? $"Es el ticket #{r.Candidatos.FirstOrDefault(c => c.Id == elegido)?.Folio ?? elegido} de eleventa" : "Ninguna es")).ToList();
 
         var avisos = new List<string>();
         if (estado.Problema is { } problema)
@@ -233,6 +247,7 @@ public static class ApiPuenteEleventa
         if (detenido is null && lectura.AvisoSinLeer() is { } sinLeer)
             avisos.Add(sinLeer);
         var atorado = envios.Atorado(estado) is { } a ? new AtoradoEnEleventaDto(a.Id, a.Descripcion, a.FechaLocal, a.TotalCentavos, a.Intentos) : null;
-        return new PuenteEleventaDto(porRevisar.OrderBy(p => p.FechaLocal).ToList(), avisos, detenido, envios.EstadoDelRespaldo(), envios.DetalleDelRespaldo(), atorado, porMandar);
+        return new PuenteEleventaDto(porRevisar.OrderBy(p => p.FechaLocal).ToList(), avisos, detenido, envios.EstadoDelRespaldo(), envios.DetalleDelRespaldo(), atorado, porMandar,
+            revisadas);
     }
 }
