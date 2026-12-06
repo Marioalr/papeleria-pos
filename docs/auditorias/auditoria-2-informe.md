@@ -72,9 +72,9 @@ Sí agrega una ruta que enciende el central con solo una llave de caja (AD-01) y
 1. **A5-01 · crítico.**
    - Qué pasa: después de un cobro del celular que quedó «en duda», volver a cobrar puede registrar otra venta.
    - Resultado: faltante en el corte, el inventario baja dos veces y van dos ventas a eleventa.
-2. **AD-01 · alto, nuevo en `main`.**
-   - Qué pasa: sin ningún PIN, la sucursal se puede enlazar con un «central» ajeno y mandarle toda la base y cada venta
-     nueva.
+2. **AD-01 · alto, nuevo en `main`.** Arreglado por el #324 (2026-12-03); nunca llegó a la tienda.
+   - Qué pasa: con la llave de cualquier caja, también la del celular, y sin ningún PIN, la sucursal se enlaza con un
+     «central» ajeno. Le sube toda la base y cada venta nueva.
    - Pasa aunque el central venga apagado de fábrica.
 3. **A6-10 · alto, decisión vigente.**
    - Sin ningún PIN se cambian los PIN y los permisos de los usuarios.
@@ -101,7 +101,7 @@ Sí agrega una ruta que enciende el central con solo una llave de caja (AD-01) y
 Tamaños: **chico** = unas horas, **mediano** = uno o dos días, **grande** = más.
 
 1. **A5-01 y A5-02**, juntos (mediano y chico).
-2. **AD-01** (chico):
+2. **AD-01** (chico). **Hecho en el #324.**
    - pedir el PIN al enlazar;
    - enlazar solo desde la PC del servicio;
    - aceptar solo direcciones de NetBird;
@@ -156,7 +156,7 @@ La app no cambió: todo lo del área 5 sigue.
 | ID | Gravedad | Área | Título corto | En `main` |
 |---|---|---|---|---|
 | A5-01 | **crítico** | 5 Celular | Un ticket «en duda» se cobra dos veces | sigue |
-| AD-01 | **alto** | Delta | Con una llave de caja y sin PIN, la sucursal se enlaza a un central ajeno y le sube la base | **nuevo** |
+| AD-01 | **alto** | Delta | Con una llave de caja y sin PIN, la sucursal se enlaza a un central ajeno y le sube la base | **nuevo** · arreglado (#324) |
 | A5-02 | **alto** | 5 Celular | Cerrar «Cobrar» mientras cobra borra lo escaneado después | sigue |
 | A6-01 | **alto** | 0 y 6 Datos | Datos reales de la tienda en repositorios públicos | a medias (2.0) |
 | A6-10 | **alto** · decisión | 6 Seguridad | Con una llave de caja se toma la tienda sin PIN | **crece** (AD-01) |
@@ -282,7 +282,7 @@ La app no cambió: todo lo del área 5 sigue.
 | A13-54 | bajo | 13 Compras | Lo que entró a costo 0 se promedia | sigue |
 | A13-55 | bajo | 13 Compras | Tres «Efectivo» para el mismo día | sigue |
 | A13-57 | bajo (grupo) | 13 Compras | Compras, facturas y cuadre, menores | sigue |
-| AD-02 | bajo | Delta | La tarjeta «Central» sale en toda sucursal | **nuevo** |
+| AD-02 | bajo | Delta | La tarjeta «Central» sale en toda sucursal | **nuevo** · arreglado (#324) |
 | A1-08 | por comprobar | 1 Teclado | Al volver a la caja, quizá el foco no regresa solo | sigue |
 | A5-D1 | decisión | 5 Celular | Lo cobrado en el celular sale a nombre del cajero de la PC | sigue |
 
@@ -589,7 +589,7 @@ como del celular (`principal/Cobro.kt:244-247`; POS `ApiCobroDelCelular.cs:205-2
 - **De dónde sale una llave:** ver A6-12, A6-13 y A5-07.
 - **Regla:** R-C4. El dueño pospuso «pedir el PIN para administrar usuarios» (2026-10-15).
   - Lo nuevo: el alcance llega a toda ruta con `usuarioId`, no solo a usuarios y PIN.
-  - En `main` crece con las rutas del central (AD-01).
+  - En `main` crece con las rutas del central (AD-01, arreglado por el #324).
 - **Arreglo.**
   - **De fondo (grande):** una sesión en el servicio. Al entrar con PIN, un token con vencimiento, atado a la caja; el
     `usuarioId` de la petición deja de contar.
@@ -672,9 +672,21 @@ Configuración (AD-02).
     de la petición tenga «Configuración de la tienda», **sin PIN**. Restaurar sí pide PIN;
   - `:113-122`: con `http://` acepta cualquier IP privada, y con `https://`, **cualquier nombre**;
   - `SubidaAlCentral.cs:356-367`: la subida completa.
-- **Cómo se dispara:** la ruta para enlazar con el central, con una llave de caja. Se ejecutó contra un central falso en
-  la misma PC: subió toda la base ficticia y después cada venta y cada corte; la bitácora lo anota a nombre del dueño.
-  Los pasos van aparte, fuera del repositorio, hasta que se arregle.
+- **Cómo se dispara (ejecutado):**
+  1. una llave de caja, también la del celular;
+  2. el id de un usuario con «Configuración de la tienda», como el dueño (cómo se consigue sin PIN es parte de A6-10, que
+     sigue abierto: esos pasos siguen fuera del repositorio);
+  3. «enlazar» con una dirección propia y cualquier código;
+  4. el equipo ajeno contesta con una llave inventada y la sucursal queda «enlazada».
+  - En unos 20 s el servicio puso sus disparadores y subió **toda la base ficticia**: clientes; usuarios y permisos (sin
+    PIN); cajas y bitácora; crédito y kardex; precios y su historial; proveedores; el historial de ventas.
+  - Después, cada venta y cada corte nuevos llegaron al equipo ajeno segundos después.
+  - En la bitácora queda «Enlazó la sucursal…» **a nombre del dueño**. En la caja, nada.
+- **Estado (2026-12-05): arreglado por el #324** (en `main` desde el 2026-12-03). Enlazar pide el PIN de quien enlaza, solo
+  desde la PC del servicio y nunca con la llave del celular; `http://` solo en la red de NetBird (y en la misma PC), y
+  `https://` con la validación normal del certificado (decisión del dueño, 2026-12-03); al enlazar o cambiar la dirección
+  sale un aviso en el «!»; y con el central apagado de fábrica la ruta y la tarjeta no existen. Ninguna versión con esta
+  ruta se instaló en la tienda, así que sus pasos vuelven al informe al fusionarse el arreglo.
 - **Impacto:** fuga continua y callada de todo el negocio y de los clientes a un equipo ajeno, desde una sucursal con el
   central apagado de fábrica. El destino puede estar en la red de la tienda (`http://`) o en internet (`https://`). Contradice
   «solo NetBird» (decisión del dueño, 2026-11-30).
@@ -689,7 +701,7 @@ Configuración (AD-02).
 
 | ID | Gravedad | Evidencia | Dónde (`main`) | Qué pasa | Arreglo (tamaño) |
 |---|---|---|---|---|---|
-| AD-02 | bajo | cód y ejec | `src/PapeleriaPos.Interfaz/Componentes/Configuracion.razor:881-898` | La tarjeta «Central» sale en toda sucursal, con un formulario para enlazar a una dirección escrita a mano, aunque no exista central. Es la puerta de AD-01 en la pantalla | Esconderla hasta que la PC tenga el central habilitado (chico) |
+| AD-02 | bajo | cód y ejec | `src/PapeleriaPos.Interfaz/Componentes/Configuracion.razor:881-898` | La tarjeta «Central» sale en toda sucursal, con un formulario para enlazar a una dirección escrita a mano, aunque no exista central. Es la puerta de AD-01 en la pantalla | Esconderla hasta que la PC tenga el central habilitado (chico). **Arreglado por el #324** (2026-12-03): con el central apagado de fábrica la tarjeta no sale |
 
 **Hallazgos cuyos archivos cambiaron en `main`.** Ninguno se arregló. Las líneas nuevas van en el apéndice C.
 
@@ -1069,7 +1081,7 @@ La suite es amplia. Los huecos que importan son partes enteras que nunca corren 
 | H6 | La bandeja sin conexión | Nadie prueba que respete los permisos (A9-01) | Va con su arreglo |
 | H7 | Una impresión cobrada mientras otra caja la cambia | La carrera A8-01 | Va con su arreglo |
 | H8 | Instalación | Ninguna prueba corta una migración a la mitad (A12-02), arranca una versión vieja sobre base nueva (A12-05) o interrumpe `actualizar.ps1` (A12-03). El filtro del actualizador no se prueba con corridas ajenas (A12-01) | Una prueba por cada una; la de `actualizar.ps1`, en el CI de Windows cuando #315 lo permita |
-| H9 | Enlazar el central | Sin PIN y con la llave del celular (AD-01) | Va con su arreglo |
+| H9 | Enlazar el central | Sin PIN y con la llave del celular (AD-01) | Va con su arreglo (hecho en el #324) |
 | H10 | La app | Ver A5-12: el contrato contra el POS solo corre con un POS levantado | Correrlo en el CI con una instancia de prueba (mediano) |
 | H11 | Periféricos reales | La impresora térmica, el lector y el USB que se desconecta | Solo la parte B (no es hueco de código) |
 
