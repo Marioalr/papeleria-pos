@@ -49,8 +49,11 @@ if (ModoCentral.Activo(builder.Configuration))
     // Las réplicas apartadas: listarlas y borrar una a mano, con confirmación. Nunca se borran solas.
     if (args is [PapeleriaPos.Servicio.Central.ApartadasEnLaConsola.Verbo, .. var apartadas])
         return await PapeleriaPos.Servicio.Central.ApartadasEnLaConsola.CorrerAsync(builder.Configuration, apartadas, Console.In, Console.Out, Console.Error);
-    await ModoCentral.Armar(builder).RunAsync();
-    return 0;
+    var central = ModoCentral.Armar(builder);
+    // Como en la tienda: un trabajo de fondo que truena sale con 1, y systemd lo vuelve a arrancar (auditoría 2, A3-03).
+    var caidosDelCentral = TrabajosDeFondoCaidos.Vigilar(central);
+    await central.RunAsync();
+    return caidosDelCentral.Codigo;
 }
 // Y el del central, en la tienda, tampoco arranca el servicio en su lugar.
 if (args is [PapeleriaPos.Datos.Central.EnlaceDeSucursales.Verbo or PapeleriaPos.Servicio.Central.AvisosDelCentralEnLaConsola.Verbo
@@ -346,9 +349,12 @@ var app = builder.Build();
 
 // Al detenerse bien (también al apagar Windows), se quita la marca de que el servicio está corriendo.
 var alDetenerse = app.Services.GetRequiredService<RevisionAlArrancar>();
-// Detenido para restaurar (servicio de Windows): al final del apagado sale con 1 y Windows lo vuelve a arrancar.
+// Un trabajo de fondo que truena detiene el servicio: el programa sale con 1, no con 0 (auditoría 2, A3-03).
+var caidos = TrabajosDeFondoCaidos.Vigilar(app);
+// Detenido para restaurar, o por un trabajo de fondo que tronó (servicio de Windows): al final del apagado sale con 1 y Windows lo vuelve
+// a arrancar.
 if (app.Services.GetRequiredService<IReinicioDelServicio>() is ReinicioComoServicioDeWindows reinicio)
-    app.Lifetime.ApplicationStopped.Register(() => reinicio.AlDetenerse(alDetenerse.Detenido));
+    app.Lifetime.ApplicationStopped.Register(() => reinicio.AlDetenerse(alDetenerse.Detenido, caidos.Cual));
 app.Lifetime.ApplicationStopped.Register(alDetenerse.Detenido);
 // La caja de la prueba arranca este servicio y, al cerrarse, le cierra la entrada: se detiene bien y quita la marca.
 if (builder.Configuration.GetValue("Prueba:DetenerAlCerrarEntrada", false))
@@ -406,7 +412,7 @@ catch (OperationCanceledException) when (app.Lifetime.ApplicationStopping.IsCanc
     // Lo detuvieron a media preparación (Windows ya lo deja: antes de avisarle, no). La marca se queda y el siguiente arranque revisa la base.
     app.Logger.LogWarning("El servicio se detuvo antes de terminar de preparar la base.");
 }
-return 0;
+return caidos.Codigo;
 
 /// <summary>Para las pruebas de la API (WebApplicationFactory).</summary>
 public partial class Program;

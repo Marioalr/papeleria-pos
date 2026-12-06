@@ -876,15 +876,19 @@ public sealed class ReinicioComoServicioDeWindows(IHostApplicationLifetime vida,
     /// <summary>
     /// Cuando ya se detuvo todo (el último aviso del apagado, antes de que el servicio de Windows de .NET le diga a Windows que se
     /// detuvo): si se pidió el reinicio, lo que tiene que quedar (<paramref name="antes"/>: quitar la marca de que la base está en
-    /// uso) y salir con 1.
+    /// uso) y salir con 1. Lo mismo si se detuvo porque un trabajo de fondo tronó (<paramref name="trabajoQueCayo"/>, auditoría 2, A3-03):
+    /// se detuvo en orden, y Windows lo vuelve a arrancar igual que al restaurar.
     /// </summary>
-    public void AlDetenerse(Action antes)
+    public void AlDetenerse(Action antes, string? trabajoQueCayo = null)
     {
-        if (!Pedido)
+        if (!Pedido && (trabajoQueCayo is null || !Automatico))
             return;
         antes();
         SqliteConnection.ClearAllPools();
-        log.LogWarning("Detenido para restaurar: sale con el código 1 para que Windows lo vuelva a arrancar.");
+        if (Pedido)
+            log.LogWarning("Detenido para restaurar: sale con el código 1 para que Windows lo vuelva a arrancar.");
+        else
+            log.LogWarning("Detenido porque el trabajo de fondo {Trabajo} tronó: sale con el código 1 para que Windows lo vuelva a arrancar.", trabajoQueCayo);
         Environment.Exit(1);
     }
 }
