@@ -1842,8 +1842,12 @@ public sealed record SolicitudReanudarPuente(Guid UsuarioId, Guid CajaId, string
 /// <param name="Pendiente">
 /// Una recepción que sigue en la bandeja esperando (el interruptor apagado, el alta de un producto): sin «Reintentar», con las demás salidas.
 /// </param>
+/// <param name="AManoId">
+/// Una venta de aquí anotada a mano en eleventa que el historial no pudo ligar a un solo ticket de allá (auditoría 2, D12): se revisa en eleventa y
+/// «Ya lo revisé» quita su aviso.
+/// </param>
 public sealed record PorRevisarEleventaDto(Guid? EnvioId, Guid? VueltaId, string Descripcion, DateTime FechaLocal, long TotalCentavos, string Motivo,
-    bool EligeAnotacion = false, IReadOnlyList<ProductoDeRecepcionDto>? Recepcion = null, bool Pendiente = false);
+    bool EligeAnotacion = false, IReadOnlyList<ProductoDeRecepcionDto>? Recepcion = null, bool Pendiente = false, Guid? AManoId = null);
 
 /// <summary>Un producto de una recepción que no entró a eleventa.</summary>
 /// <param name="SeQuita">Eleventa ya no lo tiene y no es el último: se puede quitar de la recepción.</param>

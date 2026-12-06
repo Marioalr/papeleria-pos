@@ -481,6 +481,26 @@ public sealed class LecturaEleventa(
     /// <summary>Con qué empiezan las claves de los avisos de la lectura en el «!» (módulo de eleventa).</summary>
     public const string ClaveDeLaLectura = "lectura:";
 
+    private const string ClaveAMano = "a-mano";
+    private const string TituloAMano = "Ventas anotadas a mano en eleventa sin saber cuál ticket es cada una";
+
+    /// <summary>
+    /// El «!» de las ventas «a mano» sin decidir, al momento (al revisar una en la pantalla del puente): con las que quedan, o se quita. Lo
+    /// demás lo pone cada lectura.
+    /// </summary>
+    internal static async Task AvisoAManoAsync(PosDbContext db, CancellationToken ct = default)
+    {
+        if (await IdentidadDeLaInstalacion.SucursalAsync(db, ct) is not { } sucursal)
+            return;
+        var registro = new RegistroAvisos(db);
+        if (await HistorialPorTramos.AManoSinDecidirAsync(db, ct) is { Count: > 0 } sinDecidir)
+            await registro.PonerAsync(new AvisoNuevo(sucursal, ModulosDeAvisos.Eleventa.Clave, ClaveDeLaLectura + ClaveAMano, NivelAviso.Atencion, TituloAMano,
+                HistorialPorTramos.AvisoAMano(sinDecidir)), ct);
+        else
+            await registro.QuitarAsync(sucursal, ModulosDeAvisos.Eleventa.Clave, ClaveDeLaLectura + ClaveAMano, null, ct);
+        await db.SaveChangesAsync(ct);
+    }
+
     /// <summary>Pone en el «!» lo que vio esta lectura y quita lo que ya no se ve.</summary>
     private static async Task AvisarAsync(PosDbContext db, IReadOnlyList<(string Clave, string Titulo, string Texto, NivelAviso Nivel)> avisos, CancellationToken ct)
     {
@@ -764,8 +784,7 @@ public sealed class LecturaEleventa(
                 delSigno.Add(("contado", "Se contó en eleventa algo con lo de aquí sin llegar", contado, NivelAviso.Atencion));
             // Las ventas «a mano» que el historial no pudo ligar a un solo ticket: quizá cuentan dos veces (auditoría 2, D12).
             if (await HistorialPorTramos.AManoSinDecidirAsync(db, ct) is { Count: > 0 } sinDecidir)
-                delSigno.Add(("a-mano", "Ventas anotadas a mano en eleventa sin saber cuál ticket es cada una", HistorialPorTramos.AvisoAMano(sinDecidir),
-                    NivelAviso.Atencion));
+                delSigno.Add((ClaveAMano, TituloAMano, HistorialPorTramos.AvisoAMano(sinDecidir), NivelAviso.Atencion));
             foreach (var deLaLectura in delSigno)
                 avisos[deLaLectura.Texto] = 1;
             // La lectura ya se aplicó: si no se pueden guardar los avisos, se dice en el registro y se intenta en la siguiente; no la tumba.

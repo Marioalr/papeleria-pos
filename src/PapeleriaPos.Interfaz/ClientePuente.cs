@@ -68,4 +68,8 @@ public sealed class ClientePuente(HttpClient http, ConexionCaja conexion)
     /// <summary>Una devolución de eleventa que no se pudo pasar a su venta, ya revisada.</summary>
     public Task VueltaRevisadaAsync(Guid vueltaId, SolicitudRevision solicitud) =>
         _http.PostAsync<object>($"api/eleventa/vuelta/{vueltaId}/revisada", solicitud, sinRespuesta: true);
+
+    /// <summary>Una venta anotada a mano en eleventa que el historial no pudo ligar a un solo ticket, ya revisada allá.</summary>
+    public Task AManoRevisadaAsync(Guid ventaId, SolicitudRevision solicitud) =>
+        _http.PostAsync<object>($"api/eleventa/a-mano/{ventaId}/revisada", solicitud, sinRespuesta: true);
 }

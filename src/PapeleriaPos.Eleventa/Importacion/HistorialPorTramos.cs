@@ -140,6 +140,12 @@ public static class HistorialPorTramos
     /// </summary>
     public const string EntidadAManoSinDecidir = "VentaAnotadaAManoSinDecidir";
 
+    /// <summary>
+    /// Una venta «a mano» sin decidir que alguien ya revisó en eleventa («Ya lo revisé» en la pantalla del puente): ya no se avisa, y el
+    /// historial se queda como está (decidido y por revisar). Mismo mapeo, con esta entidad.
+    /// </summary>
+    public const string EntidadAManoRevisada = "VentaAnotadaAManoRevisada";
+
     /// <summary>Cuántos renglones se borran por vuelta, y cuántos números van en un <c>IN</c> de SQLite.</summary>
     private const int Grupo = 500;
 
@@ -195,7 +201,7 @@ public static class HistorialPorTramos
             return [];
         // Las ya decididas, por su venta (son pocas: una por venta «a mano»).
         var decididas = (await db.MapeosImportacion.AsNoTracking()
-                .Where(m => m.Origen == Origen && (m.Entidad == EntidadAMano || m.Entidad == EntidadAManoSinDecidir))
+                .Where(m => m.Origen == Origen && (m.Entidad == EntidadAMano || m.Entidad == EntidadAManoSinDecidir || m.Entidad == EntidadAManoRevisada))
                 .Select(m => m.IdNuevo).ToListAsync(ct))
             .ToHashSet();
         return anotadas.Where(a => !decididas.Contains(a.Id))
@@ -226,8 +232,29 @@ public static class HistorialPorTramos
         return [.. anotadas.OrderBy(a => a.PagadaUtc)];
     }
 
+    /// <summary>
+    /// «Ya lo revisé» de una venta «a mano» sin decidir: deja de avisarse. El historial no cambia. Sin guardar (lo guarda quien la revisa,
+    /// con su bitácora). Falso si esa venta no está sin decidir.
+    /// </summary>
+    public static async Task<bool> RevisarAManoAsync(PosDbContext db, Guid ventaId, CancellationToken ct = default)
+    {
+        var mapeo = await db.MapeosImportacion.FirstOrDefaultAsync(m => m.Origen == Origen && m.Entidad == EntidadAManoSinDecidir && m.IdNuevo == ventaId, ct);
+        if (mapeo is null)
+            return false;
+        mapeo.Entidad = EntidadAManoRevisada;
+        return true;
+    }
+
+    /// <summary>Por qué una venta «a mano» sin decidir está en «Por revisar» de la pantalla del puente, y qué hacer.</summary>
+    public const string PorRevisarAMano = "Se anotó a mano en eleventa y la lectura no supo cuál ticket de allá es ella (había varios con ese total a esa "
+        + "hora, o ninguno): los de esa hora entraron al historial de ventas. Búscala en eleventa; si uno de esos tickets es ella, cuenta dos veces "
+        + "en los reportes. «Ya lo revisé» quita el aviso y el historial se queda como está.";
+
     /// <summary>Cuántas ventas «a mano» sin decidir se nombran en el «!» (las demás se cuentan).</summary>
     private const int EnElAviso = 3;
+
+    private const string DondeSeRevisa = "Se revisan en la pantalla del puente, en «Por revisar»: «Ya lo revisé» quita el aviso y el historial se "
+        + "queda como está.";
 
     /// <summary>El «!» de las ventas «a mano» sin decidir (auditoría 2, D12): cuáles son y qué buscar en eleventa.</summary>
     public static string AvisoAMano(IReadOnlyList<VentaAManoPorDecidir> sinDecidir)
@@ -240,10 +267,10 @@ public static class HistorialPorTramos
         return sinDecidir.Count == 1
             ? $"Una venta de la caja 2 se anotó a mano en eleventa y la lectura no supo cuál ticket de allá es ella (había varios con ese total "
               + $"a esa hora, o ninguno): {cuales}. Los tickets de eleventa de esa hora entraron al historial y, si uno es ella, cuenta dos veces "
-              + "en los reportes."
+              + $"en los reportes. {DondeSeRevisa}"
             : $"{sinDecidir.Count:N0} ventas de la caja 2 se anotaron a mano en eleventa y la lectura no supo cuál ticket de allá es cada una "
               + $"(había varios con ese total a esa hora, o ninguno): {cuales}{mas}. Los tickets de eleventa de esas horas entraron al historial "
-              + "y, si uno es una de ellas, cuenta dos veces en los reportes.";
+              + $"y, si uno es una de ellas, cuenta dos veces en los reportes. {DondeSeRevisa}";
     }
 
     /// <summary>

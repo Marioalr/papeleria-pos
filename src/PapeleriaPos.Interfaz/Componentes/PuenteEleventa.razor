@@ -413,6 +413,8 @@
                 await Puente!.AnotarAManoAsync(envio, new SolicitudAnotadoAMano(Sesion.UsuarioId, null, item.EligeAnotacion ? _elegidas.ToList() : null));
             else if (item.VueltaId is { } vuelta)
                 await Puente!.VueltaRevisadaAsync(vuelta, new SolicitudRevision(Sesion.UsuarioId, null));
+            else if (item.AManoId is { } aMano)
+                await Puente!.AManoRevisadaAsync(aMano, new SolicitudRevision(Sesion.UsuarioId, null));
             (_eligiendo, _anotaciones) = (null, null);
             _elegidas.Clear();
             await ActualizarAsync();

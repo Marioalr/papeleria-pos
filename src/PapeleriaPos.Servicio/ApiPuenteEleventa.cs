@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using PapeleriaPos.Datos;
 using PapeleriaPos.Eleventa;
+using PapeleriaPos.Eleventa.Importacion;
 using PapeleriaPos.Nucleo;
 using PapeleriaPos.Nucleo.Contratos;
 using PapeleriaPos.Nucleo.Control;
@@ -92,6 +93,24 @@ public static class ApiPuenteEleventa
             return Results.NoContent();
         });
 
+        // Una venta «a mano» que el historial no pudo ligar a un solo ticket de eleventa, ya revisada allá: deja de avisarse en el «!» y el
+        // historial se queda como está (auditoría 2, D12: decidido y por revisar). Con «Configuración de la tienda», como la de arriba; queda en
+        // la bitácora.
+        api.MapPost("/a-mano/{ventaId:guid}/revisada", async (Guid ventaId, SolicitudRevision s, PosDbContext db) =>
+        {
+            var venta = await db.Ventas.FindAsync(ventaId) ?? throw new InvalidOperationException("La venta no existe.");
+            var control = new ServicioControl(db);
+            await control.ExigirDeLaSesionAsync(s.UsuarioId, venta.SucursalId, null, AccionControlada.ConfigurarTienda);
+            if (!await HistorialPorTramos.RevisarAManoAsync(db, ventaId))
+                throw new InvalidOperationException("Esa venta ya no está por revisar.");
+            control.Registrar(venta.SucursalId, venta.CajaId, s.UsuarioId, AccionControlada.ConfigurarTienda,
+                $"Revisó en eleventa la venta {venta.FolioTexto}, anotada a mano allá (el historial de ventas se queda como está)"
+                + (string.IsNullOrWhiteSpace(s.Nota) ? "" : $": {s.Nota.Trim()}"));
+            await db.SaveChangesAsync();
+            await LecturaEleventa.AvisoAManoAsync(db);
+            return Results.NoContent();
+        });
+
         // Los respaldos de eleventa: el puente se detuvo porque eleventa ya no tiene lo que le mandó la caja 2 (se restauró un
         // respaldo). Se reanuda a mano, después de revisar eleventa, con «Configuración de la tienda»; queda en la bitácora.
         // Lo que se perdió allá queda por revisar, para anotarlo a mano.
@@ -169,6 +188,9 @@ public static class ApiPuenteEleventa
         porRevisar.AddRange(vueltas.Select(v => new PorRevisarEleventaDto(null, v.Id,
             $"{(v.EsCancelacion ? "Cancelación" : "Devolución")} en eleventa de {Folios.Texto(v.Serie, v.Folio)}", HoraMexico.ALocal(v.DevueltaUtc), v.TotalCentavos,
             v.PorRevisar!)));
+        // Las ventas «a mano» que el historial no pudo ligar a un solo ticket de eleventa (auditoría 2, D12).
+        porRevisar.AddRange((await HistorialPorTramos.AManoSinDecidirAsync(db)).Select(v => new PorRevisarEleventaDto(null, null,
+            $"Venta {v.Folio} anotada a mano", HoraMexico.ALocal(v.PagadaUtc), v.CobradoCentavos, HistorialPorTramos.PorRevisarAMano, AManoId: v.VentaId)));
 
         var avisos = new List<string>();
         if (estado.Problema is { } problema)
