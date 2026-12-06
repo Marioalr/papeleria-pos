@@ -47,7 +47,7 @@ public sealed class RespaldoDelPilotoTests
 
         // El cobro no espera a gbak: el ticket sale con el folio de la caja, y la bandeja respalda y después manda.
         var ticket = await CobrarAsync(c);
-        var envios = await EsperarAsync(() => EnviosAsync(c), x => x.PorAtender.Any(e => e.Intentos > 0));
+        var envios = await EsperarElIntentoCompletoAsync(servicio, () => EnviosAsync(c), x => x.PorAtender.Any(e => e.Intentos > 0));
 
         Assert.Null(ticket.FolioEleventa);
         Assert.Equal(0, intentosAlRespaldar);
