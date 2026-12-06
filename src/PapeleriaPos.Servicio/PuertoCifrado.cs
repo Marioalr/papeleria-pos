@@ -64,7 +64,10 @@ public static class PuertoCifrado
         await siguiente(contexto);
     });
 
-    /// <summary>El puerto TLS en que escucha este servicio ya arrancado; null sin él (las pruebas en el mismo proceso).</summary>
+    /// <summary>
+    /// El puerto TLS de las direcciones de este servicio ya arrancado; null sin él. El servidor de pruebas en memoria trae la dirección
+    /// configurada aunque nadie escuche ahí: esas pruebas apagan «Red:CalentarElSaludo» (FabricaDePrueba).
+    /// </summary>
     public static int? Escuchando(IServer servidor) =>
         servidor.Features.Get<IServerAddressesFeature>()?.Addresses
             .Where(a => a.StartsWith("https://", StringComparison.OrdinalIgnoreCase))

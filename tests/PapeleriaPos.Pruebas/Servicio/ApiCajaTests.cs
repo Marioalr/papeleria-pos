@@ -41,6 +41,10 @@ internal sealed class FabricaDePrueba(Action<IWebHostBuilder> configurar, bool s
         // Ni la transición a la red cifrada al arrancar (auditoría 2, 2G): una base de prueba sin llaves de antes la cerraría, y luego no
         // servirían las que preparan las pruebas. Las de la transición la llaman directo.
         builder.UseSetting("Red:Transicion:Activa", "false");
+        // Ni el calentamiento del saludo TLS (2G): el servidor en memoria trae la dirección TLS configurada aunque nadie escuche ahí, y
+        // cada servicio de prueba se conectaba a un puerto cerrado. En Linux eso falla al instante; en Windows tarda segundos y el
+        // servicio espera a que termine al detenerse (en el CI, casi el doble de tiempo). Con Kestrel de verdad sí escucha, y se prende.
+        builder.UseSetting("Red:CalentarElSaludo", "false");
         // Las llamadas de las pruebas, dentro del proceso, no traen dirección: con la marca, como desde esta PC (auditoría 2, 2G).
         if (!sinLaMarca)
             builder.ConfigureTestServices(s => s.AddSingleton<PapeleriaPos.Servicio.SinDireccionEsDeLasPruebas>());
@@ -102,7 +106,7 @@ public sealed class ServicioDePrueba : IAsyncLifetime, IAsyncDisposable
     /// </summary>
     public static async Task<ServicioDePrueba> CrearConKestrelAsync(params (string Clave, string Valor)[] ajustes)
     {
-        var servicio = new ServicioDePrueba([("Urls", "http://127.0.0.1:0"), ("Red:PuertoCifrado", "0"), .. ajustes]);
+        var servicio = new ServicioDePrueba([("Urls", "http://127.0.0.1:0"), ("Red:PuertoCifrado", "0"), ("Red:CalentarElSaludo", "true"), .. ajustes]);
         await servicio.InitializeAsync();
         servicio.Fabrica.UseKestrel();
         servicio.Fabrica.StartServer();
@@ -113,7 +117,8 @@ public sealed class ServicioDePrueba : IAsyncLifetime, IAsyncDisposable
     public static async Task<ServicioDePrueba> CrearConKestrelEnCarpetaAsync(string carpeta, params (string Clave, string Valor)[] ajustes)
     {
         Directory.CreateDirectory(carpeta);
-        var servicio = new ServicioDePrueba([("Urls", "http://127.0.0.1:0"), ("Red:PuertoCifrado", "0"), .. ajustes], null, Path.Combine(carpeta, "pos.db"));
+        var servicio = new ServicioDePrueba([("Urls", "http://127.0.0.1:0"), ("Red:PuertoCifrado", "0"), ("Red:CalentarElSaludo", "true"), .. ajustes], null,
+            Path.Combine(carpeta, "pos.db"));
         await servicio.InitializeAsync();
         servicio.Fabrica.UseKestrel();
         servicio.Fabrica.StartServer();
