@@ -262,7 +262,13 @@ public sealed class ServicioRespaldos(string cadenaConexion, string carpeta, int
     /// La copia a la segunda carpeta no salió (o la que se configuró no sirve), y la de aquí sí (auditoría 2, A12-04). Va después de
     /// «Queda poco disco» en la franja: ese es más urgente (revisión del #326).
     /// </summary>
-    public string? AvisoSegunda => Aviso is null ? _segundaFallida?.Aviso : null;
+    public string? AvisoSegunda => Aviso is null ? _segundaFallida?.Aviso ?? AvisoDeLaNube?.Invoke() : null;
+
+    /// <summary>
+    /// El de la copia en la nube (auditoría 2, D8; <see cref="Nube.RespaldoEnLaNube"/> lo pone al crearse): va con el de la segunda carpeta, que
+    /// es el más parecido. Vacío si va bien o si la nube no está conectada.
+    /// </summary>
+    public Func<string?>? AvisoDeLaNube { get; set; }
 
     /// <summary>El mismo caso con el detalle, para Configuración › Respaldos.</summary>
     public string? Fallo => NoSeHacenPorque is null
@@ -727,20 +733,27 @@ public sealed class ServicioRespaldos(string cadenaConexion, string carpeta, int
     {
         if (EnHorario is { } enHorario)
             return enHorario(local);
-        PapeleriaPos.Nucleo.Configuracion.ConfiguracionSucursal configuracion;
+        return HorarioDeLaTienda() is not { } configuracion || !configuracion.FueraDeHorario(local) || !configuracion.FueraDeHorario(local.AddHours(-1));
+    }
+
+    /// <summary>
+    /// El horario de la tienda de esta instalación (Configuración › Tienda; el de fábrica si no se ha puesto). Vacío si no se puede leer.
+    /// También lo usa la copia en la nube (auditoría 2, D8), para saber cuándo ya cerró el día.
+    /// </summary>
+    public PapeleriaPos.Nucleo.Configuracion.ConfiguracionSucursal? HorarioDeLaTienda()
+    {
         try
         {
             using var db = new PosDbContext(BaseDeDatos.Opciones(cadenaConexion));
-            configuracion = IdentidadDeLaInstalacion.SucursalAsync(db).GetAwaiter().GetResult() is { } sucursal
+            return IdentidadDeLaInstalacion.SucursalAsync(db).GetAwaiter().GetResult() is { } sucursal
                 ? AlertasTelegram.Configuracion(db, sucursal)
                 : new PapeleriaPos.Nucleo.Configuracion.ConfiguracionSucursal();
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            log.LogDebug(ex, "No se pudo leer el horario de la tienda: se hace el respaldo de cada hora.");
-            return true;
+            log.LogDebug(ex, "No se pudo leer el horario de la tienda.");
+            return null;
         }
-        return !configuracion.FueraDeHorario(local) || !configuracion.FueraDeHorario(local.AddHours(-1));
     }
 
     private void HacerRescate(DateTime local)

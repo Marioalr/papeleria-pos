@@ -16,6 +16,10 @@ CultureInfo.CurrentCulture = CultureInfo.DefaultThreadCurrentCulture = CultureIn
 // abrir la base que usa; solo lee una copia (un respaldo) y deja los CSV y la configuración de la PC sin secretos.
 if (args is [JuntarDatosDelPiloto.Verbo, .. var datosDelPiloto])
     return await JuntarDatosDelPiloto.CorrerAsync(datosDelPiloto, Console.Out);
+// Abrir una copia de la nube (auditoría 2, D8) va en cualquier PC con el programa, también en la del central: no lee la configuración ni
+// arranca nada (revisión del #359, N3).
+if (args is [PapeleriaPos.Servicio.Nube.VerbosDeLaNube.AbrirCopia, .. var abrirCopia])
+    return await PapeleriaPos.Servicio.Nube.VerbosDeLaNube.AbrirCopiaAsync(abrirCopia, Console.In, Console.Out, Console.Error);
 
 // Servicio de la sucursal: el único que escribe en la base. En la caja principal corre como servicio de Windows y
 // atiende por la red a las cajas dadas de alta. Para probar sin la ventana de Windows, muestra la caja en el navegador
@@ -35,7 +39,7 @@ ConfiguracionDeLaPc.Agregar(builder.Configuration, RutasServicio.ConfiguracionDe
 // desconocido no arranca; los verbos de la tienda, en el central, no hacen nada (no arranca el servidor en su lugar).
 if (ModoCentral.Activo(builder.Configuration))
 {
-    if (args is [PinUsuario.Verbo or MudanzaDeLaBase.Verbo or RescateDeLaBase.Verbo, ..])
+    if (args is [PinUsuario.Verbo or MudanzaDeLaBase.Verbo or RescateDeLaBase.Verbo or PapeleriaPos.Servicio.Nube.VerbosDeLaNube.Conectar, ..])
     {
         await Console.Error.WriteLineAsync(ModoCentral.SinVerbosDeLaTienda(args[0]));
         return 2;
@@ -76,6 +80,10 @@ if (args is [MudanzaDeLaBase.Verbo, .. var mudanzaSacar])
 // un Excel con lo que falta. Solo lee, también con el servicio en marcha.
 if (args is [RescateDeLaBase.Verbo, .. var rescatar])
     return await RescateDeLaBase.CorrerAsync(RutasServicio.CadenaConexion(builder.Configuration), rescatar, Console.Out, Console.Error);
+// La copia en la nube (auditoría 2, D8): conectarla una vez (como administrador, en la caja principal; abrir una copia va arriba).
+if (args is [PapeleriaPos.Servicio.Nube.VerbosDeLaNube.Conectar, .. var conectarNube])
+    return await PapeleriaPos.Servicio.Nube.VerbosDeLaNube.ConectarAsync(RutasServicio.CadenaConexion(builder.Configuration), conectarNube, Console.Out,
+        Console.Error);
 builder.Host.UseWindowsService(o => o.ServiceName = "PapeleriaPos");
 // La caja de la prueba (la que pasa esta opción) guarda lo que escribe este servicio en su registro
 // (registros\servicio-….log): en UTF-8, para que lleguen los acentos; si no, sale en la página de códigos de la consola.
@@ -135,6 +143,9 @@ builder.Services.AddSingleton(proveedor => new ServicioRespaldos(cadena, RutasSe
     });
 if (respaldos)
     builder.Services.AddHostedService<RespaldoDiario>();
+// La copia diaria en Google Drive (auditoría 2, D8): sin conectar (nube-conectar) no hace nada.
+if (respaldos)
+    builder.Services.AddHostedService<PapeleriaPos.Servicio.Nube.RespaldoEnLaNube>();
 // Restaurar un respaldo (Configuración › Respaldos, 2026-10-23): el pedido se deja junto a la base y el servicio se detiene; Windows
 // lo vuelve a arrancar y, antes de revisar la base y de migrarla, se restaura. Las pruebas cambian el reinicio por uno de mentiras.
 // El respaldo pasa la revisión completa y tiene que caber en el disco (revisión del PR #136); las pruebas los cambian.
