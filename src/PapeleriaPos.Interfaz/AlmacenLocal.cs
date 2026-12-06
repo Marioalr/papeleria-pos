@@ -13,7 +13,9 @@ public sealed record ElementoBandeja(long Orden, Guid Id, string Ruta, string Js
 /// Lo que cambia el efectivo y los totales del turno. La caja anota todo lo de su turno (en línea o sin conexión) para
 /// poder hacer el corte aunque la caja principal no conteste.
 /// </summary>
-/// <param name="Redondeo">El del efectivo al peso: + el de una venta, − el de un reembolso (informativo, ya va en el efectivo).</param>
+/// <param name="Redondeo">
+/// El del efectivo al peso: + el de una venta, − el de un reembolso (informativo, ya va en el efectivo). Cero desde el 2026-12-05.
+/// </param>
 /// <param name="Credito">Lo fiado en las ventas (fase 3): informativo, no es dinero.</param>
 /// <param name="AbonosEfectivo">Lo que entró al cajón por abonos de clientes: suma al esperado.</param>
 /// <param name="SaldoDevuelto">El saldo a favor que se les devolvió en efectivo a los clientes (parte 3): resta del esperado.</param>

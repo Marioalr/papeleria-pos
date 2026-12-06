@@ -124,7 +124,7 @@ public sealed class EntradaSinPinTests(ServicioDePrueba servicio) : IClassFixtur
         Assert.Equal((true, 8, "Permisos por defecto"), (suyo.SinPin, suyo.EleventaId, suyo.Resumen));
         Assert.All(antes.Usuarios.Where(u => u.EleventaId is null), u => Assert.False(u.SinPin));
 
-        var despues = await LeerAsync<UsuariosYPermisosDto>(await http.PutAsJsonAsync($"{url}/{rosa.Id}/pin", new SolicitudPinUsuario(dueno.UsuarioId, "2468")));
+        var despues = await LeerAsync<UsuariosYPermisosDto>(await http.PutAsJsonAsync($"{url}/{rosa.Id}/pin", new SolicitudPinUsuario(dueno.UsuarioId, "2468", "3333")));
 
         Assert.False(despues.Usuarios.Single(u => u.Id == rosa.Id).SinPin);
         var sesion = await LeerAsync<SesionDto>(await http.PostAsJsonAsync($"api/cajas/{caja.Id}/sesion", new SolicitudEntradaFicha(rosa.Id, "2468")));
@@ -140,7 +140,7 @@ public sealed class EntradaSinPinTests(ServicioDePrueba servicio) : IClassFixtur
         var dueno = await LeerAsync<SesionDto>(await http.PostAsJsonAsync("api/sesion", new SolicitudEntrada("dueno", "3333")));
         // El dueño le da todos los permisos antes de ponerle PIN.
         await LeerAsync<UsuariosYPermisosDto>(await http.PostAsJsonAsync($"api/cajas/{caja.Id}/usuarios-y-permisos/{pablo.Id}/todos",
-            new SolicitudUsuarios(dueno.UsuarioId)));
+            new SolicitudUsuarios(dueno.UsuarioId, "3333")));
 
         var cajero = await LeerAsync<SesionDto>(await http.PostAsJsonAsync("api/sesion", new SolicitudEntrada("cajero", "1111")));
         var corte = (await http.GetFromJsonAsync<List<QuienAutoriza>>($"api/sucursales/{caja.SucursalId}/quienes-pueden?accion=CorteZ"))!;
@@ -149,7 +149,7 @@ public sealed class EntradaSinPinTests(ServicioDePrueba servicio) : IClassFixtur
         Assert.DoesNotContain(corte, q => q.Nombre == "Pablo Soto");
         // Ni cuenta como quien da los PIN: el dueño no se puede quitar «Usuarios y permisos» dejándoselo solo a él.
         var quitar = await http.PutAsJsonAsync($"api/cajas/{caja.Id}/usuarios-y-permisos/{dueno.UsuarioId}",
-            new SolicitudPermisoUsuario(dueno.UsuarioId, AccionControlada.EditarReglas, NivelPermiso.NoPermitido));
+            new SolicitudPermisoUsuario(dueno.UsuarioId, AccionControlada.EditarReglas, NivelPermiso.NoPermitido, PinDeQuienEntro: "3333"));
         Assert.Equal(PapeleriaPos.Datos.RegistroUsuarios.SiempreAlguien, await ErrorAsync(quitar));
     }
 

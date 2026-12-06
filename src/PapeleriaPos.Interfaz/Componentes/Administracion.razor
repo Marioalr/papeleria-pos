@@ -163,7 +163,7 @@
 
     /// <summary>Si quien entró ve algún grupo de la Configuración (con su permiso en «Puede»), como en la venta.</summary>
     private bool VeConfiguracion =>
-        Configuracion.HayQueVer(accion => Sesion.Puede(accion), Servicios.GetService<GitHubPrueba>() is not null);
+        Configuracion.HayQueVer(accion => Sesion.Puede(accion), Configuracion.SeActualizaSinPermiso(Servicios));
 
     private async Task AbrirConfiguracionAsync()
     {

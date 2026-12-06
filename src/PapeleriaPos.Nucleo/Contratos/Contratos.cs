@@ -242,7 +242,9 @@ public sealed record CobroTicketDto(FormaPago Forma, long MontoCentavos, long Re
 public sealed record LogoTicketDto(int Ancho, int Alto, string BitsBase64);
 
 /// <param name="TotalCentavos">Exacto: la suma de las líneas, con el IVA incluido.</param>
-/// <param name="RedondeoCentavos">El del efectivo al peso (fase 3): lo que pagó el cliente es el total más esto.</param>
+/// <param name="RedondeoCentavos">
+/// El del efectivo al peso (fase 3, hasta el 2026-12-05; desde entonces, cero): lo que pagó el cliente es el total más esto.
+/// </param>
 /// <param name="Cliente">El nombre del cliente registrado: "Escuela Benito Juárez" (sin sus privilegios desde el 2026-11-21).</param>
 /// <param name="Folio">El de esta caja (A-000123): con él se abre la devolución en la caja nueva.</param>
 /// <param name="FolioEleventa">En el piloto, el que le dio eleventa si llegó a tiempo: es el que se imprime, para devolver en cualquier caja.</param>
@@ -709,9 +711,22 @@ public sealed record LineaDevolucionDto(
 /// El piloto con eleventa (2026-10-12): por qué este ticket no se cancela ni se devuelve en esta caja (no se cobró todo
 /// en efectivo); vacío si sí, o fuera del piloto. Solo para convivir con eleventa: se quita al dejarlo.
 /// </param>
+/// <param name="DevueltoCentavos">
+/// Lo que ya se devolvió del ticket (auditoría 2, A9-51): el permiso de devolver se revisa con eso más lo de ahora, y la ventana pide la
+/// autorización por lo que suman.
+/// </param>
+/// <param name="TransferenciaCentavos">
+/// Lo pagado por transferencia que llegó o sigue por verificar (D4, 2026-12-03): lo devuelto de ello se regresa por transferencia, no
+/// del cajón.
+/// </param>
+/// <param name="NoLlegoCentavos">Lo de una transferencia que se rechazó: lo devuelto de ello no se regresa.</param>
+/// <param name="VerificanTransferencias">
+/// Si la transferencia sigue por verificar, los usuarios que la pueden verificar: regresarla lo autoriza uno de ellos. Vacío si no.
+/// </param>
 public sealed record VentaParaDevolverDto(
     Guid Id, string Folio, DateTime FechaLocal, EstadoVenta Estado, long TotalCentavos, IReadOnlyList<LineaDevolucionDto> Lineas,
-    bool PuedeCancelar, int DiasParaDevolver, long CreditoCentavos = 0, string? Cliente = null, string? NoSeDevuelveEnElPiloto = null);
+    bool PuedeCancelar, int DiasParaDevolver, long CreditoCentavos = 0, string? Cliente = null, string? NoSeDevuelveEnElPiloto = null,
+    long DevueltoCentavos = 0, long TransferenciaCentavos = 0, long NoLlegoCentavos = 0, IReadOnlyList<string>? VerificanTransferencias = null);
 
 /// <param name="Id">Lo pone la ventana al abrir el ticket: si se pierde la respuesta y se repite, regresa el comprobante de la que ya quedó.</param>
 public sealed record SolicitudCancelacion(Guid UsuarioId, Guid CajaId, string Motivo, Guid? AutorizacionId = null, Guid? Id = null);
@@ -723,13 +738,23 @@ public sealed record SolicitudDevolucion(
     Guid UsuarioId, Guid CajaId, string Motivo, IReadOnlyList<LineaDevolucionSolicitada> Lineas, Guid? AutorizacionId = null, Guid? Id = null);
 
 /// <summary>Comprobante que se imprime al reembolsar.</summary>
-/// <param name="RedondeoCentavos">El del efectivo al peso: lo que sale en efectivo de lo devuelto (o, al cancelar, el de la venta).</param>
-/// <param name="CobradoSinEfectivoCentavos">En una cancelación, lo que se pagó con tarjeta o transferencia: se regresa por ese medio.</param>
+/// <param name="RedondeoCentavos">
+/// Lo que sale en efectivo menos lo devuelto (al cancelar, el de la venta): distinto de cero solo con una venta cobrada al peso, antes del
+/// 2026-12-05.
+/// </param>
+/// <param name="CobradoSinEfectivoCentavos">
+/// Lo que se regresa por su medio de pago, no del cajón: en una cancelación, lo pagado con tarjeta o transferencia; en una devolución, lo
+/// pagado por transferencia (D4, 2026-12-03). Sin lo de una transferencia rechazada (<paramref name="NoLlegoCentavos"/>).
+/// </param>
+/// <param name="TransferenciaCentavos">
+/// Lo que una cancelación deja de contar en el corte: la transferencia sin la rechazada, que el corte ya no contaba.
+/// </param>
+/// <param name="NoLlegoCentavos">Lo de una transferencia que se rechazó: nunca entró, así que no se regresa.</param>
 public sealed record ComprobanteDevolucionDto(
     string Folio, bool EsCancelacion, long TotalCentavos, long ReembolsoEfectivoCentavos, string Motivo, DateTime FechaLocal, string Caja,
     string Usuario, string? Autorizo, IReadOnlyList<LineaTicketDto> Lineas, IReadOnlyList<string> Encabezado, long RedondeoCentavos = 0,
     long CobradoSinEfectivoCentavos = 0, long AlCreditoCentavos = 0, string? Cliente = null, long? SaldoClienteCentavos = null,
-    long TarjetaCentavos = 0, long TransferenciaCentavos = 0);
+    long TarjetaCentavos = 0, long TransferenciaCentavos = 0, long NoLlegoCentavos = 0);
 
 /// <param name="CobroId">El cobro de la venta, o el abono si <paramref name="EsAbono"/>.</param>
 public sealed record TransferenciaDto(
@@ -842,10 +867,21 @@ public sealed record SolicitudCredenciales(string Usuario, string Pin);
 
 /// <summary>
 /// Quitar la PC de una caja (robada, reemplazada o que ya no se usa): lo hace quien entró a la caja con «Dar de alta y
-/// quitar cajas», sin volver a escribir su PIN (la Configuración nueva, entrega 7).
+/// quitar cajas» (la Configuración nueva, entrega 7), con su PIN otra vez (auditoría 2, A6-10, lo mínimo).
 /// </summary>
 /// <param name="UsuarioId">Quien entró a la caja.</param>
-public sealed record SolicitudQuitarEquipo(Guid UsuarioId);
+/// <param name="Pin">El PIN de quien entró, otra vez. Sin él no se quita.</param>
+public sealed record SolicitudQuitarEquipo(Guid UsuarioId, string? Pin = null);
+
+/// <summary>Los códigos de lo que no deja quitar la PC de una caja: la pantalla vuelve a pedir el PIN.</summary>
+public static class RechazosDeQuitarEquipo
+{
+    /// <summary>Faltó el PIN de quien entró, no es el suyo o ya fueron demasiados intentos.</summary>
+    public const string Pin = "pin-para-quitar-equipo";
+
+    /// <summary>Sin el PIN (una caja de antes, que no lo pide): no cuenta como intento.</summary>
+    public const string EscribeTuPin = "Escribe tu PIN para quitar la PC. Si esta caja no te lo pide, actualízala.";
+}
 
 public sealed record CajaAltaDto(Guid Id, string Nombre, string Serie, string? Equipo);
 
@@ -983,7 +1019,10 @@ public sealed record LineaContingenciaDto(
     Guid? VarianteId, Guid? PresentacionId, string Descripcion, long CantidadMilesimas, long PrecioCentavos, int? DescuentoCentesimas = null,
     long? DescuentoCentavos = null, string? MotivoDescuento = null, Guid? PromocionId = null, string? Promocion = null, long AhorroPromocionCentavos = 0);
 
-/// <param name="RedondeoCentavos">El que cobró la caja. Vacío en lo que se cobró antes de que existiera el redondeo: eso se vuelve a cobrar exacto.</param>
+/// <param name="RedondeoCentavos">
+/// El que cobró la caja: cero desde el 2026-12-05 (el efectivo va exacto), y vacío en lo que se cobró antes de la fase 3; las dos se guardan
+/// exactas. Distinto de cero solo en lo que cobró una caja de antes con el redondeo al peso: se guarda como se cobró.
+/// </param>
 /// <param name="SaldoConocidoCentavos">Si fió: lo que la caja creía que debía (con eso imprimió el ticket).</param>
 /// <param name="ExcesoAutorizadoCentavos">Si fió: lo que pasó del límite con permiso en la caja.</param>
 /// <param name="VenceCredito">Si fió: el vencimiento que se imprimió.</param>
@@ -1659,7 +1698,7 @@ public sealed record CuentaClienteDto(CreditoClienteDto Credito, IReadOnlyList<M
 // ── Estado de cuenta y saldo a favor (fase 3, entrega 2, parte 3) ───────────
 
 /// <summary>Devolverle en efectivo lo que tiene a favor. El Id lo pone la caja: si llega dos veces, se guarda una.</summary>
-/// <param name="MontoCentavos">Vacío: todo (al peso).</param>
+/// <param name="MontoCentavos">Vacío: todo.</param>
 /// <param name="SaldoVistoCentavos">El saldo que vio la caja: si cambió mientras tanto, no se guarda.</param>
 /// <param name="AutorizacionId">La del encargado, si la regla la pide.</param>
 public sealed record SolicitudDevolverSaldo(

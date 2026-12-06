@@ -322,7 +322,7 @@ public sealed class EsperaConNombreTests : IDisposable
         var dueno = await (await http.PostAsJsonAsync("api/sesion", new SolicitudEntrada("dueno", "3333"))).Content.ReadFromJsonAsync<SesionDto>();
         var cajero = await (await http.PostAsJsonAsync("api/sesion", new SolicitudEntrada("cajero", "1111"))).Content.ReadFromJsonAsync<SesionDto>();
         (await http.PutAsJsonAsync($"api/cajas/{caja.Id}/usuarios-y-permisos/{cajero!.UsuarioId}",
-            new SolicitudPermisoUsuario(dueno!.UsuarioId, AccionControlada.QuitarProducto, NivelPermiso.NoPermitido))).EnsureSuccessStatusCode();
+            new SolicitudPermisoUsuario(dueno!.UsuarioId, AccionControlada.QuitarProducto, NivelPermiso.NoPermitido, PinDeQuienEntro: "3333"))).EnsureSuccessStatusCode();
         await using var v = await VentaConCopia.AbrirAsync(servicio, _baseLocal);
         await TresEnEsperaAsync(v);
 

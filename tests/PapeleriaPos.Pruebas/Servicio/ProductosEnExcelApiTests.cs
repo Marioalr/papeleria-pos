@@ -889,10 +889,10 @@ public sealed class ProductosEnExcelApiTests(ServicioDePrueba servicio) : IClass
         await ProductoAsync(c, $"Permiso {Ficha()}", departamento, codigo, 1000);
         // Alguien con «Productos, precios y etiquetas» «Con autorización»: ve Productos, pero no cambia precios.
         var usuarios = await Leer<UsuariosYPermisosDto>(await c.Http.PostAsJsonAsync($"api/cajas/{c.Datos.Id}/usuarios-y-permisos/usuarios",
-            new SolicitudNuevoUsuario(c.Dueno.UsuarioId, $"Mostrador {Ficha()}", "4747")));
+            new SolicitudNuevoUsuario(c.Dueno.UsuarioId, $"Mostrador {Ficha()}", "4747", "3333")));
         var mostrador = usuarios.Elegido!.Value;
         await Leer<UsuariosYPermisosDto>(await c.Http.PutAsJsonAsync($"api/cajas/{c.Datos.Id}/usuarios-y-permisos/{mostrador}",
-            new SolicitudPermisoUsuario(c.Dueno.UsuarioId, AccionControlada.EditarCatalogo, NivelPermiso.RequiereAutorizacion)));
+            new SolicitudPermisoUsuario(c.Dueno.UsuarioId, AccionControlada.EditarCatalogo, NivelPermiso.RequiereAutorizacion, PinDeQuienEntro: "3333")));
         var conAutorizacion = c.Encargado with { UsuarioId = mostrador };
 
         var (libro, _, datos) = await ExportarAsync(c, conAutorizacion, departamento: departamento);

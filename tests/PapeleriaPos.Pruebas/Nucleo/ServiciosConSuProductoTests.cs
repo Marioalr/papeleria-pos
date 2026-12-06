@@ -164,7 +164,7 @@ public class ServiciosConSuProductoTests
         var venta = new Venta { TurnoId = turno.Id, Serie = "B", CreadaUtc = turno.AbiertoUtc.AddHours(1) };
         venta.FijarServiciosDeImpresiones([DeRecibo(1, 2000), new ServicioEnLaVenta("curp", "CURP impresa", Curp, false, 2, 4000, 60)]);
         venta.FijarImpresiones(600, 100);
-        venta.Pagar(7, [new CobroSolicitado(FormaPago.Efectivo, 10000)], turno.AbiertoUtc.AddHours(1), redondear: false);
+        venta.Pagar(7, [new CobroSolicitado(FormaPago.Efectivo, 10000)], turno.AbiertoUtc.AddHours(1));
 
         var armada = VentasParaEleventa.Armar(venta, turno, new Dictionary<Guid, int> { [Curp.VarianteId] = 33 }, codigoImpresiones: "IMP").Venta!;
 

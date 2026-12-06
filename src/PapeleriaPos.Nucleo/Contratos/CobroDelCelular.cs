@@ -54,10 +54,12 @@ public sealed record RenglonCotizadoDto(
     Guid? VarianteId, Guid? PresentacionId, string Descripcion, long CantidadMilesimas, long PrecioCentavos, long ImporteCentavos,
     long AhorroMayoreoCentavos, long AhorroPromocionCentavos, string? Promocion, bool ArticuloComun, bool Impresiones = false);
 
-/// <summary>Con los cobros que se mandaron: lo que se cobra en efectivo (ya redondeado al peso), lo que falta o el cambio.</summary>
+/// <summary>Con los cobros que se mandaron: lo que se cobra en efectivo (exacto), lo que falta o el cambio.</summary>
 /// <param name="SinEfectivoCentavos">Lo de tarjeta y transferencia: exacto.</param>
-/// <param name="EfectivoCentavos">Lo que se cobra en efectivo, al peso (0 si tarjeta y transferencia cubren todo).</param>
-/// <param name="RedondeoCentavos">Lo que el redondeo le sumó (+) o quitó (−) al efectivo.</param>
+/// <param name="EfectivoCentavos">Lo que se cobra en efectivo, exacto (0 si tarjeta y transferencia cubren todo).</param>
+/// <param name="RedondeoCentavos">
+/// Cero: el efectivo va exacto desde el 2026-12-05. Se queda para la app de antes, que enseña el redondeo solo si no es cero.
+/// </param>
 /// <param name="RecibidoCentavos">El efectivo que entregó el cliente.</param>
 public sealed record PagoCotizadoDto(
     long SinEfectivoCentavos, long EfectivoCentavos, long RedondeoCentavos, long RecibidoCentavos, long FaltanCentavos, long CambioCentavos);
@@ -67,8 +69,8 @@ public sealed record PagoCotizadoDto(
 /// el cobro (la misma función), así que no se separan.
 /// </summary>
 /// <param name="TotalCentavos">Exacto: la suma de los renglones, con IVA. Es el que se paga con tarjeta o transferencia.</param>
-/// <param name="EfectivoCentavos">Lo que se cobra si todo es en efectivo: el total al peso (fase 3).</param>
-/// <param name="RedondeoCentavos"><paramref name="EfectivoCentavos"/> menos <paramref name="TotalCentavos"/>.</param>
+/// <param name="EfectivoCentavos">Lo que se cobra si todo es en efectivo: el total, exacto (2026-12-05; antes, al peso).</param>
+/// <param name="RedondeoCentavos"><paramref name="EfectivoCentavos"/> menos <paramref name="TotalCentavos"/>: cero desde el 2026-12-05.</param>
 /// <param name="Pago">Solo si se mandaron cobros.</param>
 /// <param name="ImpresionesCentavos">Lo de las impresiones y las copias (2026-11-28) y lo de los servicios registrados (2026-12-02), ya dentro del total.</param>
 public sealed record CotizacionDelCelularDto(
@@ -80,7 +82,10 @@ public sealed record CotizacionDelCelularDto(
 /// <param name="FolioEleventa">En el piloto, el que le dio eleventa si contestó a tiempo; si no, se le manda después y aquí va vacío.</param>
 /// <param name="CajaId">La caja en cuyo turno entró (su corte cuenta el efectivo).</param>
 /// <param name="TotalCentavos">Exacto, con IVA.</param>
-/// <param name="RedondeoCentavos">El del efectivo al peso: lo que pagó el cliente es el total más esto.</param>
+/// <param name="RedondeoCentavos">
+/// El del efectivo al peso: lo que pagó el cliente es el total más esto. Cero desde el 2026-12-05; una venta de antes que ya estaba
+/// (<paramref name="YaCobrada"/>) lo trae como se cobró.
+/// </param>
 /// <param name="CobradoCentavos">El total más el redondeo.</param>
 /// <param name="RecibidoCentavos">El efectivo que entregó el cliente (0 sin efectivo).</param>
 /// <param name="YaCobrada">El Id ya era una venta (se perdió la respuesta, o ya se cobró en una caja): es esa, como se cobró, y no se cobró otra vez.</param>

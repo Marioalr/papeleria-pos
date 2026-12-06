@@ -176,7 +176,8 @@ public static class VentasParaEleventa
         if (articulos.Count == 0)
             return new(null, "No tiene artículos.");
 
-        // El redondeo del efectivo va en la línea más grande, para que el total de eleventa sea lo que entró a la caja.
+        // El redondeo del efectivo va en la línea más grande, para que el total de eleventa sea lo que entró a la caja. Solo lo trae lo
+        // que se cobró al peso (hasta el 2026-12-05): desde entonces el efectivo va exacto.
         if (venta.RedondeoCentavos != 0)
         {
             var mayor = articulos.IndexOf(articulos.MaxBy(a => a.Importe)!);

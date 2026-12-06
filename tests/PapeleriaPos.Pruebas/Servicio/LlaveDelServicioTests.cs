@@ -226,7 +226,7 @@ public sealed class LlaveDelServicioTests(ServicioDePrueba servicio) : IClassFix
         await using var tienda = EnLaTienda();
         var alta = await DarDeAltaAsync(tienda, "Q");
         var dueno = (await (await servicio.Fabrica.CreateClient().PostAsJsonAsync("api/sesion", new SolicitudEntrada("dueno", "3333"))).Content.ReadFromJsonAsync<SesionDto>())!;
-        (await servicio.Fabrica.CreateClient().PostAsJsonAsync($"api/cajas/{alta.Caja.Id}/quitar-equipo", new SolicitudQuitarEquipo(dueno.UsuarioId))).EnsureSuccessStatusCode();
+        (await servicio.Fabrica.CreateClient().PostAsJsonAsync($"api/cajas/{alta.Caja.Id}/quitar-equipo", new SolicitudQuitarEquipo(dueno.UsuarioId, "3333"))).EnsureSuccessStatusCode();
         await using var caja = Caja.Abrir(tienda, alta, _carpeta, conocida: alta.LlaveDelServicio);
         caja.Conexion.SinComprobar = true;
         caja.Conexion.UsuarioEnCaja = Guid.NewGuid();

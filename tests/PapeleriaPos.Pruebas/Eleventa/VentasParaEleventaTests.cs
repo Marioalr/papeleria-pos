@@ -36,7 +36,7 @@ public class VentasParaEleventaTests
     public void Lo_que_vino_de_eleventa_lleva_su_producto_y_lo_demas_va_como_comun()
     {
         var venta = Venta();
-        venta.Pagar(7, [new CobroSolicitado(FormaPago.Efectivo, 15000)], Cobrada, redondear: false);
+        venta.Pagar(7, [new CobroSolicitado(FormaPago.Efectivo, 15000)], Cobrada);
 
         var r = VentasParaEleventa.Armar(venta, _turno, DeEleventa());
 
@@ -65,7 +65,7 @@ public class VentasParaEleventaTests
         var venta = new Venta { TurnoId = _turno.Id, Serie = "B", CreadaUtc = Cobrada.AddMinutes(-3) };
         var imp = Ids.Nuevo();
         venta.FijarImpresiones(1500, 300, descripcion, new ImpresionesComoProducto(imp, null, UnidadBase.PiezaAGranel, 1000, Impuesto.Iva16));
-        venta.Pagar(7, [new CobroSolicitado(FormaPago.Efectivo, 1500)], Cobrada, redondear: false);
+        venta.Pagar(7, [new CobroSolicitado(FormaPago.Efectivo, 1500)], Cobrada);
 
         var armada = VentasParaEleventa.Armar(venta, _turno, new Dictionary<Guid, int> { [imp] = 3 }, codigoImpresiones: "IMP").Venta!;
 
@@ -87,7 +87,7 @@ public class VentasParaEleventaTests
             new Precio { VarianteId = _cuaderno.VarianteId, CantidadMinima = Cantidad.Piezas(12), PrecioCentavos = 2750 },
         ]);
         Agregar(venta, _liston, Cantidad.Unidades(1.5m), 850);
-        venta.Pagar(7, [new CobroSolicitado(FormaPago.Efectivo, 40000)], Cobrada, redondear: false);
+        venta.Pagar(7, [new CobroSolicitado(FormaPago.Efectivo, 40000)], Cobrada);
 
         var armada = VentasParaEleventa.Armar(venta, _turno, DeEleventa()).Venta!;
 
@@ -113,7 +113,7 @@ public class VentasParaEleventaTests
         venta.CambiarPrecio(venta.Lineas[1], 800, null);
         Agregar(venta, _nuevo, Cantidad.Piezas(1), 1200);
         venta.CambiarPrecio(venta.Lineas[2], 1300, null);
-        venta.Pagar(7, [new CobroSolicitado(FormaPago.Efectivo, 40000)], Cobrada, redondear: false);
+        venta.Pagar(7, [new CobroSolicitado(FormaPago.Efectivo, 40000)], Cobrada);
 
         var armada = VentasParaEleventa.Armar(venta, _turno, DeEleventa()).Venta!;
 
@@ -124,14 +124,29 @@ public class VentasParaEleventaTests
     [Fact]
     public void El_redondeo_del_efectivo_va_en_la_linea_mas_grande_para_que_cuadre_con_la_caja()
     {
+        // Cobrada al peso por una caja de antes (hasta el 2026-12-05): $99.75 en $100.
         var venta = Venta();
-        venta.Pagar(7, [new CobroSolicitado(FormaPago.Efectivo, 10000)], Cobrada);
+        venta.Pagar(7, [new CobroSolicitado(FormaPago.Efectivo, 10000)], Cobrada, alPesoDeAntes: true);
 
         var armada = VentasParaEleventa.Armar(venta, _turno, DeEleventa()).Venta!;
 
         Assert.Equal(100m, venta.TotalCobradoCentavos / 100m);
         Assert.Equal([60.25m, 12.75m, 12m, 15m], armada.Articulos.Select(a => a.Importe));
         Assert.Equal(100m, armada.Total);
+    }
+
+    [Fact]
+    public void La_venta_cobrada_exacta_va_a_eleventa_con_sus_centavos()
+    {
+        var venta = Venta();
+        venta.Pagar(7, [new CobroSolicitado(FormaPago.Efectivo, 10000)], Cobrada);
+
+        var armada = VentasParaEleventa.Armar(venta, _turno, DeEleventa()).Venta!;
+
+        Assert.Equal((0L, 9975L, 25L), (venta.RedondeoCentavos, venta.TotalCobradoCentavos, venta.CambioCentavos));
+        Assert.Equal([60m, 12.75m, 12m, 15m], armada.Articulos.Select(a => a.Importe));
+        Assert.Equal(99.75m, armada.Total);
+        Assert.All(armada.Articulos, a => Assert.Equal(0m, a.Redondeo));
     }
 
     [Fact]

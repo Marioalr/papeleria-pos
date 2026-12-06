@@ -53,7 +53,7 @@ public sealed class ExcelApiTests(ServicioDePrueba servicio) : IClassFixture<Ser
     /// <summary>El encargado, también con «Ver reportes de ventas» (sin «Ver costos, utilidad y margen», como al migrar).</summary>
     private static async Task ConReportesAsync(Puesto p) =>
         await Leer<UsuariosYPermisosDto>(await p.Http.PutAsJsonAsync($"api/cajas/{p.Caja.Id}/usuarios-y-permisos/{p.Encargado.UsuarioId}",
-            new SolicitudPermisoUsuario(p.Dueno.UsuarioId, AccionControlada.VerReportes, NivelPermiso.Permitido)));
+            new SolicitudPermisoUsuario(p.Dueno.UsuarioId, AccionControlada.VerReportes, NivelPermiso.Permitido, PinDeQuienEntro: "3333")));
 
     private static async Task<TurnoDto> TurnoAsync(Puesto p) =>
         await p.Http.GetAsync($"api/cajas/{p.Caja.Id}/turno") is { StatusCode: HttpStatusCode.OK } abierto

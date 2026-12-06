@@ -328,7 +328,8 @@ public static class DisenoComprobante
             e.Add(new Renglon("Nada cobrado en esos días."));
         foreach (var forma in t.Formas)
             Dinero(NombreForma(forma.Forma), forma.Centavos);
-        if (t.Formas.Any(f => f.Forma == Nucleo.Ventas.FormaPago.Efectivo))
+        // Solo con días de antes del 2026-12-05 que se cobraron al peso; desde entonces el efectivo va exacto.
+        if (t.RedondeoCentavos != 0 && t.Formas.Any(f => f.Forma == Nucleo.Ventas.FormaPago.Efectivo))
             Texto("El efectivo, sin el redondeo al peso.");
 
         Seccion("TOTALES");
@@ -385,7 +386,8 @@ public static class DisenoComprobante
         return new ResumenDeVentasDto(null, lista.Sum(x => x.Tickets), lista.Sum(x => x.VendidoCentavos), lista.Sum(x => x.Devoluciones),
             lista.Sum(x => x.DevueltoCentavos), lista.Sum(x => x.Cancelados), lista.Sum(x => x.CanceladosCentavos),
             lista.SelectMany(x => x.Formas).GroupBy(f => f.Forma).OrderBy(g => g.Key)
-                .Select(g => new FormaPagoReporteDto(g.Key, g.Sum(f => f.Centavos))).Where(f => f.Centavos != 0).ToList());
+                .Select(g => new FormaPagoReporteDto(g.Key, g.Sum(f => f.Centavos))).Where(f => f.Centavos != 0).ToList(),
+            lista.Sum(x => x.RedondeoCentavos));
     }
 
     /// <summary>Lo que no cabe en su lugar se corta (los nombres van completos en la pantalla y en el Excel).</summary>
@@ -431,8 +433,14 @@ public static class DisenoComprobante
         if (c.RedondeoCentavos != 0)
             e.Add(new Renglon($"Redondeo: {(c.RedondeoCentavos > 0 ? "+" : "-")}{DisenoTicket.Dinero(Math.Abs(c.RedondeoCentavos))}", Alineacion.Derecha));
         e.Add(new Renglon($"Efectivo devuelto: {DisenoTicket.Dinero(c.ReembolsoEfectivoCentavos)}", Alineacion.Derecha));
+        // Lo pagado por transferencia no sale del cajón (D4, 2026-12-03); lo de una rechazada no se regresa.
         if (c.CobradoSinEfectivoCentavos > 0)
-            e.Add(new Renglon($"Se regresa por su medio de pago: {DisenoTicket.Dinero(c.CobradoSinEfectivoCentavos)}", Alineacion.Derecha));
+            e.Add(new Renglon(c.EsCancelacion
+                ? $"Se regresa por su medio de pago: {DisenoTicket.Dinero(c.CobradoSinEfectivoCentavos)}"
+                : $"Se regresa por transferencia: {DisenoTicket.Dinero(c.CobradoSinEfectivoCentavos)}", Alineacion.Derecha));
+        if (c.NoLlegoCentavos > 0)
+            foreach (var parte in DisenoTicket.Partir($"Transferencia rechazada, no se regresa: {DisenoTicket.Dinero(c.NoLlegoCentavos)}", DisenoTicket.Columnas))
+                e.Add(new Renglon(parte, Alineacion.Derecha));
         if (c.AlCreditoCentavos > 0)
         {
             e.Add(new Renglon($"Se descuenta de su cuenta: {DisenoTicket.Dinero(c.AlCreditoCentavos)}", Alineacion.Derecha));

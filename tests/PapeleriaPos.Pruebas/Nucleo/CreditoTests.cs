@@ -52,15 +52,15 @@ public class CreditoTests
     }
 
     [Fact]
-    public void Fiar_una_parte_redondea_solo_el_efectivo()
+    public void Fiar_una_parte_cobra_el_resto_exacto_en_efectivo()
     {
         var venta = Ticket(13745);
 
         venta.Pagar(1, [Efectivo(12000), Fiado(2000)], Ahora);
 
-        // Quedan $117.45 en efectivo: se cobran $117 (redondeo −$0.45) y de $120 se dan $3 de cambio.
+        // Quedan $117.45 en efectivo: se cobran exactos (sin redondeo, 2026-12-05) y de $120 se dan $2.55 de cambio.
         var efectivo = venta.Cobros.Single(c => c.Forma == FormaPago.Efectivo);
-        Assert.Equal((11700L, -45L, 300L, 2000L), (efectivo.MontoCentavos, venta.RedondeoCentavos, efectivo.CambioCentavos, venta.CreditoCentavos));
+        Assert.Equal((11745L, 0L, 255L, 2000L), (efectivo.MontoCentavos, venta.RedondeoCentavos, efectivo.CambioCentavos, venta.CreditoCentavos));
     }
 
     [Fact]
@@ -96,21 +96,19 @@ public class CreditoTests
     // ── Abonar ───────────────────────────────────────────────────────────────
 
     [Theory]
-    [InlineData(23745, null, 30000, 23745, 23700, -45, 6300, true)]    // liquidar en efectivo: al peso
-    [InlineData(23745, 23700L, 23700, 23745, 23700, -45, 0, true)]    // teclear lo que es al peso también liquida
+    [InlineData(23745, null, 30000, 23745, 23745, 0, 6255, true)]     // liquidar en efectivo: exacto (2026-12-05), el cambio con centavos
+    [InlineData(23745, 23745L, 23745, 23745, 23745, 0, 0, true)]      // teclear el saldo también liquida
+    [InlineData(23745, 30000L, 30000, 23745, 23745, 0, 6255, true)]   // teclear de más liquida, y lo demás es cambio
+    [InlineData(23745, 23700L, 23700, 23700, 23700, 0, 0, false)]     // $0.45 menos ya no liquida: quedan a deber
     [InlineData(23745, 10000L, 10000, 10000, 10000, 0, 0, false)]     // abono parcial en pesos
-    [InlineData(30, null, 100, 30, 100, 70, 0, true)]                 // 30 centavos se liquidan con un peso
-    [InlineData(23760, null, 23800, 23760, 23800, 40, 0, true)]
+    [InlineData(23745, 10050L, 20000, 10050, 10050, 0, 9950, false)]  // y con centavos
+    [InlineData(30, null, 100, 30, 30, 0, 70, true)]                  // 30 centavos se liquidan con 30 centavos
     public void Abono_en_efectivo(long saldo, long? monto, long recibido, long baja, long cobra, long redondeo, long cambio, bool liquida) =>
         Assert.Equal(new AbonoCalculado(baja, cobra, redondeo, cambio, liquida), CalculoAbono.Calcular(saldo, FormaPago.Efectivo, monto, recibido));
 
     [Fact]
     public void Abono_que_no_se_puede()
     {
-        Assert.Contains("($100.00 o $101.00), o liquida con $237.00",
-            Assert.Throws<ArgumentException>(() => CalculoAbono.Calcular(23745, FormaPago.Efectivo, 10050, 20000)).Message);
-        Assert.Contains("En efectivo se abona en pesos ($1.00), o liquida con $237.00",
-            Assert.Throws<ArgumentException>(() => CalculoAbono.Calcular(23745, FormaPago.Efectivo, 50, 20000)).Message);
         Assert.Contains("La tarjeta no da cambio: abona hasta $237.45",
             Assert.Throws<ArgumentException>(() => CalculoAbono.Calcular(23745, FormaPago.Tarjeta, 25000, 0)).Message);
         Assert.Contains("No debe nada", Assert.Throws<InvalidOperationException>(() => CalculoAbono.Calcular(0, FormaPago.Efectivo, 1000, 1000)).Message);
@@ -122,10 +120,10 @@ public class CreditoTests
     [Fact]
     public void Lo_exacto_es_lo_que_se_le_pide_sin_cambio()
     {
-        Assert.Equal(new AbonoCalculado(23745, 23700, -45, 0, true), CalculoAbono.Exacto(23745, FormaPago.Efectivo, null));
+        Assert.Equal(new AbonoCalculado(23745, 23745, 0, 0, true), CalculoAbono.Exacto(23745, FormaPago.Efectivo, null));
         Assert.Equal(new AbonoCalculado(10000, 10000, 0, 0, false), CalculoAbono.Exacto(23745, FormaPago.Efectivo, 10000));
+        Assert.Equal(new AbonoCalculado(10050, 10050, 0, 0, false), CalculoAbono.Exacto(23745, FormaPago.Efectivo, 10050));
         Assert.Equal(new AbonoCalculado(23745, 23745, 0, 0, true), CalculoAbono.Exacto(23745, FormaPago.Tarjeta, null));
-        Assert.Throws<ArgumentException>(() => CalculoAbono.Exacto(23745, FormaPago.Efectivo, 10050));
     }
 
     // ── La cuenta ────────────────────────────────────────────────────────────
@@ -259,11 +257,23 @@ public class CreditoTests
     }
 
     [Fact]
-    public void Devolver_todo_de_una_venta_fiada_con_redondeo_regresa_lo_cobrado()
+    public void Devolver_todo_de_una_venta_fiada_regresa_lo_cobrado_exacto()
     {
-        // $137.45: $37 fiado y $100.45 en efectivo, que se cobraron como $100 (redondeo −$0.45).
+        // En efectivo $100.45 y lo demás fiado.
         var venta = Ticket(13745);
-        venta.Pagar(1, [Efectivo(10000), Fiado(3700)], Ahora);
+        venta.Pagar(1, [Efectivo(10045), Fiado(3700)], Ahora);
+
+        var toda = Devolver(venta, 1, []);
+
+        Assert.Equal((0L, 3700L, 10045L, 0L), (venta.RedondeoCentavos, toda.AlCreditoCentavos, toda.ReembolsoEfectivoCentavos, toda.RedondeoCentavos));
+    }
+
+    [Fact]
+    public void Devolver_todo_de_una_venta_fiada_cobrada_al_peso_regresa_lo_cobrado()
+    {
+        // Antes del 2026-12-05: $100.45 en efectivo, que se cobraron como $100 (redondeo −$0.45), y lo demás fiado.
+        var venta = Ticket(13745);
+        venta.Pagar(1, [Efectivo(10000), Fiado(3700)], Ahora, alPesoDeAntes: true);
 
         var toda = Devolver(venta, 1, []);
 
@@ -276,11 +286,16 @@ public class CreditoTests
     public void Cancelar_una_venta_fiada_quita_todo_lo_fiado_y_regresa_solo_el_efectivo()
     {
         var venta = Ticket(13745);
-        venta.Pagar(1, [Efectivo(10000), Fiado(3700)], Ahora);
+        venta.Pagar(1, [Efectivo(10045), Fiado(3700)], Ahora);
+        var deAntes = Ticket(13745);
+        deAntes.Pagar(2, [Efectivo(10000), Fiado(3700)], Ahora, alPesoDeAntes: true);
 
         var cancelacion = CalculoDevolucion.ArmarCancelacion(venta, _turno.Id, Ids.Nuevo(), "Se equivocó", Ahora);
+        var cancelacionDeAntes = CalculoDevolucion.ArmarCancelacion(deAntes, _turno.Id, Ids.Nuevo(), "Se equivocó", Ahora);
 
-        Assert.Equal((3700L, 10000L, -45L), (cancelacion.AlCreditoCentavos, cancelacion.ReembolsoEfectivoCentavos, cancelacion.RedondeoCentavos));
+        Assert.Equal((3700L, 10045L, 0L), (cancelacion.AlCreditoCentavos, cancelacion.ReembolsoEfectivoCentavos, cancelacion.RedondeoCentavos));
+        Assert.Equal((3700L, 10000L, -45L),
+            (cancelacionDeAntes.AlCreditoCentavos, cancelacionDeAntes.ReembolsoEfectivoCentavos, cancelacionDeAntes.RedondeoCentavos));
     }
 
     [Fact]
@@ -302,7 +317,7 @@ public class CreditoTests
     }
 
     [Fact]
-    public void Las_impresiones_fiadas_se_devuelven_a_la_cuenta_y_la_mercancia_en_pesos()
+    public void Las_impresiones_fiadas_se_devuelven_a_la_cuenta_y_la_mercancia_en_efectivo()
     {
         // Mercancía $50 + $40 e impresiones $10.25; se fían las impresiones y se pagan $90 en efectivo.
         var venta = new Venta { TurnoId = _turno.Id, Serie = "A", ClienteId = Cliente };
@@ -330,14 +345,14 @@ public class CreditoTests
     }
 
     [Fact]
-    public void Una_venta_sin_credito_se_devuelve_igual_que_antes()
+    public void Una_venta_sin_credito_se_devuelve_exacta()
     {
         var venta = Ticket(13745);
-        venta.Pagar(1, [Efectivo(13700)], Ahora);
+        venta.Pagar(1, [Efectivo(13745)], Ahora);
 
         var toda = Devolver(venta, 1, []);
 
-        Assert.Equal((0L, 13700L, -45L), (toda.AlCreditoCentavos, toda.ReembolsoEfectivoCentavos, toda.RedondeoCentavos));
+        Assert.Equal((0L, 13745L, 0L), (toda.AlCreditoCentavos, toda.ReembolsoEfectivoCentavos, toda.RedondeoCentavos));
     }
 
     // ── El corte ─────────────────────────────────────────────────────────────
@@ -358,7 +373,7 @@ public class CreditoTests
         CalculoDevolucion.Aplicar(cancelada, CalculoDevolucion.ArmarCancelacion(cancelada, _turno.Id, Ids.Nuevo(), "x", Ahora));
         Abono[] abonos =
         [
-            Abono(FormaPago.Efectivo, 23745, redondeo: -45),
+            Abono(FormaPago.Efectivo, 23745, redondeo: -45), // de antes del 2026-12-05, que se liquidó al peso
             Abono(FormaPago.Tarjeta, 5000),
             Abono(FormaPago.Transferencia, 2000),
             Abono(FormaPago.Efectivo, 9900, cancelado: true),
@@ -378,7 +393,7 @@ public class CreditoTests
         Abono[] abonos =
         [
             Abono(FormaPago.Efectivo, 10000),
-            // Tenía $123.45 a favor: se le entregan $123.00 y su cuenta queda en cero exacto.
+            // Antes del 2026-12-05: tenía $123.45 a favor, se le entregaron $123.00 y su cuenta quedó en cero exacto.
             Abono(FormaPago.Efectivo, 12345, redondeo: -45, tipo: TipoAbono.SaldoDevuelto),
         ];
 
@@ -470,24 +485,25 @@ public class CreditoTests
     // ── Devolver el saldo a favor (parte 3) ──────────────────────────────────
 
     [Theory]
-    [InlineData(12345, 12300, -45)]
-    [InlineData(12360, 12400, 40)]
-    [InlineData(15000, 15000, 0)]
-    public void Devolver_todo_el_saldo_a_favor_entrega_al_peso_y_deja_la_cuenta_en_cero(long aFavor, long entrega, long redondeo) =>
-        Assert.Equal(new SaldoDevueltoCalculado(aFavor, entrega, redondeo, Todo: true), CalculoAbono.DevolverSaldo(aFavor, null));
+    [InlineData(12345)]
+    [InlineData(12360)]
+    [InlineData(15000)]
+    [InlineData(40)]
+    public void Devolver_todo_el_saldo_a_favor_entrega_exacto_y_deja_la_cuenta_en_cero(long aFavor) =>
+        Assert.Equal(new SaldoDevueltoCalculado(aFavor, aFavor, 0, Todo: true), CalculoAbono.DevolverSaldo(aFavor, null));
 
     [Fact]
-    public void Devolver_una_parte_del_saldo_a_favor_va_en_pesos_exactos()
+    public void Devolver_una_parte_del_saldo_a_favor_va_exacta()
     {
         Assert.Equal(new SaldoDevueltoCalculado(10000, 10000, 0, Todo: false), CalculoAbono.DevolverSaldo(15000, 10000));
-        Assert.True(CalculoAbono.DevolverSaldo(12345, 12300).Todo);
+        Assert.Equal(new SaldoDevueltoCalculado(5050, 5050, 0, Todo: false), CalculoAbono.DevolverSaldo(15000, 5050));
+        Assert.False(CalculoAbono.DevolverSaldo(12345, 12300).Todo);
+        Assert.True(CalculoAbono.DevolverSaldo(12345, 12345).Todo);
     }
 
     [Theory]
     [InlineData(0, null, "No tiene saldo a favor que se pueda devolver.")]
-    [InlineData(40, null, "Tiene $0.40 a favor: menos de un peso no se devuelve en efectivo.")]
     [InlineData(15000, 20000L, "Tiene $150.00 a favor: se le devuelven hasta $150.00.")]
-    [InlineData(15000, 5050L, "En efectivo se devuelve en pesos, o todo con $150.00.")]
     public void Lo_que_no_se_puede_devolver_dice_por_que(long devolvible, long? monto, string mensaje) =>
         Assert.Equal(mensaje, Assert.ThrowsAny<Exception>(() => CalculoAbono.DevolverSaldo(devolvible, monto)).Message);
 

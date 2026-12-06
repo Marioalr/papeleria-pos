@@ -1,4 +1,6 @@
-@* Configuración › Actualización: instalar otra versión de las que arma GitHub (.github/workflows/prueba.yml) sin ir a buscar el instalador. En la caja de prueba, el suyo; en la de la tienda, el de siempre, solo de main y más nuevo (2026-11-28). *@
+@* Configuración › Actualización: instalar otra versión de las que arma GitHub (.github/workflows/prueba.yml) sin ir a buscar el instalador. En la caja de prueba, el suyo; en la de la tienda, el de siempre, solo de main y más nuevo (2026-11-28).
+   En la de la tienda (auditoría 2, A12-08, D10): la ve solo quien tiene «Configuración de la tienda» (Configuracion.razor), el token es de solo
+   lectura y no arma versiones (eso pide escritura); armar una se queda en la caja de prueba. *@
 @implements IDisposable
 @inject GitHubPrueba GitHub
 @inject IEquipoPrueba Equipo
@@ -24,12 +26,24 @@
     <p>@InstaladaTexto</p>
 
     <h4>Token de GitHub</h4>
-    <p class="nota">
-        El repositorio es privado: hace falta un token «fine-grained» de GitHub (github.com › Settings › Developer settings ›
-        Personal access tokens) con acceso solo a <strong>papeleria-pos</strong> y estos permisos: <strong>Actions</strong> de
-        lectura (de lectura y escritura para armar versiones) y <strong>Contents</strong> de lectura (para ver qué cambió).
-        Se guarda cifrado en esta PC, solo para tu usuario de Windows.
-    </p>
+    @if (GitHub.Tienda)
+    {
+        <p class="nota">
+            GitHub pide un token para bajar un instalador, aunque el repositorio sea público: uno «fine-grained» (github.com › Settings ›
+            Developer settings › Personal access tokens) con acceso solo a <strong>papeleria-pos</strong> y solo de lectura:
+            <strong>Actions</strong> de lectura (para bajar el instalador) y <strong>Contents</strong> de lectura (para ver qué cambió).
+            Nada de escritura: aquí no se arman versiones. Se guarda cifrado en esta PC, solo para tu usuario de Windows.
+        </p>
+    }
+    else
+    {
+        <p class="nota">
+            GitHub pide un token para bajar un instalador, aunque el repositorio sea público: uno «fine-grained» (github.com › Settings ›
+            Developer settings › Personal access tokens) con acceso solo a <strong>papeleria-pos</strong> y estos permisos:
+            <strong>Actions</strong> de lectura (de lectura y escritura solo si quieres armar versiones desde aquí) y <strong>Contents</strong>
+            de lectura (para ver qué cambió). Se guarda cifrado en esta PC, solo para tu usuario de Windows.
+        </p>
+    }
     <div class="actualizacion-token">
         <label>Token
             <input type="password" autocomplete="off" spellcheck="false" @bind="_tokenNuevo" @bind:event="oninput"
@@ -55,7 +69,8 @@
                 Se está armando una versión de @armandose.Rama desde las @Hora(armandose.DesdeUtc) (tarda unos 15 minutos): vuelve a buscar después.
             </p>
         }
-        @if (MainSinArmar(estado))
+        @* Armar pide un token con escritura: solo en la caja de prueba (A12-08). *@
+        @if (!GitHub.Tienda && MainSinArmar(estado))
         {
             <p class="actualizacion-armar">
                 main tiene cambios que todavía no están en un instalador.

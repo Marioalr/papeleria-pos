@@ -26,6 +26,9 @@ internal sealed class UsuarioConfiguracion : IEntityTypeConfiguration<Usuario>
         // Un usuario de eleventa es uno solo en cada sucursal (cada una tiene su eleventa): la lectura y la importación lo buscan
         // por su número y nunca lo duplican.
         b.HasIndex(u => new { u.SucursalId, u.EleventaId }).IsUnique().HasFilter("\"EleventaId\" IS NOT NULL");
+        // El freno de la cuenta (auditoría 2, A6-18): la columna de siempre guarda los PIN malos de todas las vueltas (el campo), y la
+        // propiedad dice los de esta vuelta. Sin migración. En una consulta, «IntentosFallidos» es la columna: la de todas las vueltas.
+        b.Property(u => u.IntentosFallidos).HasField("_intentosFallidos").UsePropertyAccessMode(PropertyAccessMode.Field);
     }
 }
 
