@@ -19,7 +19,7 @@ public class TurnoPropioEnEleventaTests
     /// <summary>El turno del puente, como lo anota el servicio antes de abrirlo: su hora de inicio y el fondo; todavía sin número.</summary>
     private static readonly TurnoPropio DelPuente = new(Abierto, DineroInicial: 500);
 
-    /// <summary>El POS con turno propio: la caja 4 de eleventa («Cajero3»), que ningún eleventa tiene abierta.</summary>
+    /// <summary>El POS con turno propio: la caja 4 de eleventa («Mostrador B»), que ningún eleventa tiene abierta.</summary>
     private static readonly CajaEnEleventa Propia = new(CajaPropia, CajeroId: 7, Ip: "10.0.0.20") { TurnoPropio = DelPuente, SoloTurnoPropio = true };
 
     /// <summary>El turno de la caja del POS que manda (cada caja tiene el suyo): con turno propio no decide a qué turno de eleventa va.</summary>
@@ -37,7 +37,7 @@ public class TurnoPropioEnEleventaTests
     {
         var e = await EleventaDePrueba.CrearAsync();
         await e.EjecutarAsync("INSERT INTO CAJAS (ID, NOMBRE, ULTIMA_IP) VALUES (1, 'Principal', '10.0.0.10')");
-        await e.EjecutarAsync("INSERT INTO CAJAS (ID, NOMBRE, ULTIMA_IP, ULTIMO_INGRESO) VALUES (4, 'Cajero3', '10.0.0.19', @ingreso)",
+        await e.EjecutarAsync("INSERT INTO CAJAS (ID, NOMBRE, ULTIMA_IP, ULTIMO_INGRESO) VALUES (4, 'Mostrador B', '10.0.0.19', @ingreso)",
             ("ingreso", new DateTime(2025, 8, 20, 7, 23, 8)));
         await e.EjecutarAsync("INSERT INTO USUARIOS (ID, NOMBRE_COMPLETO, USUARIO) VALUES (7, 'Ana Ruiz', 'cajera2')");
         await e.EjecutarAsync("INSERT INTO DEPARTAMENTOS (ID, NOMBRE) VALUES (5, 'Papelería')");
@@ -433,7 +433,7 @@ public class TurnoPropioEnEleventaTests
         Assert.Equal(0, await EnteroAsync(e, "SELECT COUNT(*) FROM CORTE_MOVIMIENTOS"));
         // No tocó la hora en que entraron a la caja: el puente todavía la ve sin uso y abre ahí su turno.
         Assert.Equal(new DateTime(2025, 8, 20, 7, 23, 8), await e.ValorAsync("SELECT ULTIMO_INGRESO FROM CAJAS WHERE ID = 4"));
-        Assert.StartsWith("La caja 4 («Cajero3») no tiene ningún turno abierto", TurnoViejoDeEleventa.PorQueNo(await TurnoViejoDeEleventa.VerAsync(e.Conexion, CajaPropia), 4, hoy));
+        Assert.StartsWith("La caja 4 («Mostrador B») no tiene ningún turno abierto", TurnoViejoDeEleventa.PorQueNo(await TurnoViejoDeEleventa.VerAsync(e.Conexion, CajaPropia), 4, hoy));
         var r = await EnvioEleventa.MandarAsync(e.Conexion, Propia, Venta(new DateTime(2026, 3, 9, 13, 0, 0)));
         Assert.Equal(Abierto, r.Turno!.InicioLocal);
     }

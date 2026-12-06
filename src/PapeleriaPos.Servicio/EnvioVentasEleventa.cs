@@ -760,13 +760,26 @@ public sealed class EnvioVentasEleventa(
     public const string FaltaConfiguracion = "Falta el servidor, la base, la clave, la caja o el cajero de eleventa en la configuración. "
         + "Lo que se vende espera en la bandeja y se manda solo en cuanto se corrija; si sigue igual, avísale al dueño.";
 
+    /// <summary>Cuántos de cada cosa (por revisar, pendientes, folios repetidos) trae la lista de la bandeja, los más viejos.</summary>
+    public const int MasViejosEnLaLista = 100;
+
     public async Task<EstadoEnviosEleventaDto> EstadoAsync(PosDbContext db)
     {
         // Un folio repetido se avisa lo que dura poder devolver ese ticket; sus reimpresiones siguen con la marca.
         var repetidosDesde = reloj.GetUtcNow().UtcDateTime.AddDays(-DiasDelFolioRepetido);
-        var porAtender = await db.EnviosAEleventa.AsNoTracking()
-            .Where(e => e.Estado == EstadoEnvioEleventa.Pendiente || e.Estado == EstadoEnvioEleventa.PorRevisar || e.FolioRepetido && e.EnviadaUtc >= repetidosDesde)
-            .OrderBy(e => e.CreadoUtc).Take(100).ToListAsync();
+        // Hasta 100 de cada cosa, los más viejos: con meses de uso pueden juntarse más de 100 pendientes, y lo por revisar o un folio repetido
+        // no debe quedar fuera de la lista por eso (auditoría 2, A11-58).
+        var porAtender = (await db.EnviosAEleventa.AsNoTracking().Where(e => e.Estado == EstadoEnvioEleventa.PorRevisar)
+                .OrderBy(e => e.CreadoUtc).Take(MasViejosEnLaLista).ToListAsync())
+            .Concat(await db.EnviosAEleventa.AsNoTracking().Where(e => e.Estado == EstadoEnvioEleventa.Pendiente)
+                .OrderBy(e => e.CreadoUtc).Take(MasViejosEnLaLista).ToListAsync())
+            .Concat(await db.EnviosAEleventa.AsNoTracking().Where(e => e.Estado != EstadoEnvioEleventa.PorRevisar && e.Estado != EstadoEnvioEleventa.Pendiente
+                    && e.FolioRepetido && e.EnviadaUtc >= repetidosDesde)
+                .OrderBy(e => e.CreadoUtc).Take(MasViejosEnLaLista).ToListAsync())
+            .OrderBy(e => e.CreadoUtc).ToList();
+        // Los folios repetidos se cuentan aparte: la lista puede venir cortada.
+        var foliosRepetidos = await db.EnviosAEleventa.AsNoTracking()
+            .CountAsync(e => e.FolioRepetido && (e.EnviadaUtc >= repetidosDesde || e.Estado == EstadoEnvioEleventa.Pendiente || e.Estado == EstadoEnvioEleventa.PorRevisar));
         var ventaIds = porAtender.Where(e => e.VentaId is not null).Select(e => e.VentaId!.Value).Distinct().ToList();
         var ventas = await db.Ventas.AsNoTracking().Where(v => ventaIds.Contains(v.Id))
             .Select(v => new { v.Id, v.Serie, v.Folio, v.PagadaUtc, Total = v.TotalCentavos + v.RedondeoCentavos }).ToDictionaryAsync(v => v.Id);
@@ -827,7 +840,7 @@ public sealed class EnvioVentasEleventa(
             opciones.Escribir && _servidor is null ? FaltaConfiguracion : opciones.Escribir ? opciones.ProblemaDeLasCajas() : null,
             conteo.Where(c => c.Key == EstadoEnvioEleventa.Pendiente).Sum(c => c.Cuantos),
             conteo.Where(c => c.Key == EstadoEnvioEleventa.PorRevisar).Sum(c => c.Cuantos),
-            porAtender.Count(e => e.FolioRepetido),
+            foliosRepetidos,
             _ultimoEnvioUtc is { } u ? HoraMexico.ALocal(u) : null, _ultimoError,
             porAtender.Select(Dto).ToList(),
             conteo.Where(c => c.Key == EstadoEnvioEleventa.Enviada).Sum(c => c.Cuantos));
