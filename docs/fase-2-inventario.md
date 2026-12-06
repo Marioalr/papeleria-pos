@@ -158,7 +158,8 @@ Entrega 3, parte 3, el conteo completo por departamento (F4 → Conteo completo 
 - **Desde el celular:** la pestaña muestra la dirección de la caja principal en la red de la tienda
   (`http://<ip>:5080/conteo`) y su código QR. Con el celular en el mismo wifi se abre en el navegador, sin instalar
   nada; cada quien entra con su usuario y PIN, y el celular lo recuerda un turno. La caja del navegador ya no se abre
-  desde otros aparatos de la red: solo el conteo.
+  desde otros aparatos de la red: solo el conteo. *(Desde la auditoría 2, grupo 2G, tampoco el conteo: las páginas del
+  servicio solo se abren en la misma PC, y en el celular se cuenta con la app.)*
 - **Abrir:** el encargado (o el dueño) abre el departamento que van a contar (regla «Abrir y cerrar el conteo
   completo», el cajero no). Puede haber varios departamentos abiertos a la vez, uno de cada uno.
 - **Contar:** quienes estén presentes escanean (con lector) o buscan cada producto y escriben lo que hay en ese lugar,

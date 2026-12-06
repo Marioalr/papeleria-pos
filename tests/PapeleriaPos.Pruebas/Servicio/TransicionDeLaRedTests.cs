@@ -335,6 +335,20 @@ public sealed class TransicionDeLaRedTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.Unauthorized, (await _red.PorHttpDeLaRed(vieja.Llave).GetAsync("api/cajas")).StatusCode);
     }
 
+    [Fact]
+    public async Task Las_paginas_del_servicio_solo_se_abren_en_esta_pc()
+    {
+        // El conteo desde el navegador del celular ya no está (el dueño, 2026-12-04): desde otro aparato, ni por el HTTP de la red ni por TLS.
+        var porLaRed = await _red.PorHttpDeLaRed().GetAsync("conteo");
+        Assert.Equal(HttpStatusCode.NotFound, porLaRed.StatusCode);
+        Assert.Equal(RedCifrada.PaginasSoloEnEstaPc, await porLaRed.Content.ReadAsStringAsync());
+        Assert.Equal(HttpStatusCode.NotFound, (await _red.PorHttpDeLaRed().GetAsync("")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await _red.PorTls().GetAsync("conteo")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await _red.DesdeEstaPc().GetAsync("conteo")).StatusCode);
+        // La API sigue por la red (con su llave): el estado, sin ella.
+        Assert.Equal(HttpStatusCode.OK, (await _red.PorHttpDeLaRed().GetAsync("api/estado")).StatusCode);
+    }
+
     [Theory]
     [InlineData("http://*:5080", "http://localhost:5080")]
     [InlineData("http://0.0.0.0:5080;http://+:5090", "http://localhost:5080;http://localhost:5090")]

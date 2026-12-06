@@ -112,12 +112,12 @@ catálogo de eleventa. Las fotos son solo del POS: no tocan los datos de elevent
   Navidad, desde el 20 de noviembre): así se sabe qué productos fotografiar. Quién las toma (con «Productos, precios y
   etiquetas»: el dueño o el encargado) y con qué celular.
 - **En la tienda:**
-  1. El celular, en el Wi-Fi de la tienda. En la caja 2, en Productos (F3), la ficha de un producto, «Con el celular…»
-     enseña el código QR de la página (y su dirección): entrar con el usuario y el PIN y tocar «Fotos».
+  1. El celular, con la app dada de alta: entrar con el usuario y el PIN y tocar «Fotos» (la página del navegador ya no
+     se abre desde la red de la tienda).
   2. Por cada producto: escanear su código (o escribir su nombre), «Tomar la foto», revisar que se vea el producto y
      «Guardar». Con buena luz, de frente, sobre algo liso y llenando la foto.
   3. En la caja 2: Ctrl+M (cada pieza con su foto), buscar uno por su nombre (la foto chica a la izquierda) y F9 (grande).
-- **Qué anotar:** si la cámara se abre directo desde la página y en qué celulares; cuánto tarda cada foto, desde «Tomar la
+- **Qué anotar:** si la cámara se abre directo desde la app y en qué celulares; cuánto tarda cada foto, desde «Tomar la
   foto» hasta «Guardada»; cuánto tarda en salir en la caja 2 y si se reconoce bien el producto en su pantalla; cuántas se
   tomaron y en cuánto tiempo.
 

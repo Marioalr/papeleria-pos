@@ -1508,10 +1508,6 @@ public sealed record ConteoResumenDto(Guid Id, DateTime FechaLocal, string Usuar
 /// <param name="Productos">Los de inventario activos: lo que hay que contar.</param>
 public sealed record DepartamentoConteoDto(Guid DepartamentoId, string Departamento, int Productos, ConteoResumenDto? Abierto, ConteoResumenDto? UltimoCerrado);
 
-/// <summary>Cómo abrir la página del conteo en un celular conectado al wifi de la tienda.</summary>
-/// <param name="QrSvg">La primera dirección como código QR, para abrirla con la cámara.</param>
-public sealed record DireccionCelularDto(IReadOnlyList<string> Direcciones, string? QrSvg);
-
 /// <summary>Una presentación para contar por cajas o paquetes, con sus códigos para reconocer lo escaneado.</summary>
 public sealed record PresentacionConteoDto(string Nombre, long FactorMilesimas, bool EsBase, IReadOnlyList<string> Codigos);
 

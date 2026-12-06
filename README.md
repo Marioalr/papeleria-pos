@@ -96,8 +96,8 @@ dotnet run --project src/PapeleriaPos.Herramientas -- recopilar-control-print --
    ```
 
 2. El servicio de la sucursal, apuntando a esa base (en desarrollo también muestra la caja en el navegador, en
-   <http://localhost:5080>, con vista previa del ticket en lugar de imprimir; solo en la misma PC: desde otro aparato
-   de la red solo se abre el conteo, en <http://localhost:5080/conteo>):
+   <http://localhost:5080>, con vista previa del ticket en lugar de imprimir; las páginas del servicio, como el conteo en
+   <http://localhost:5080/conteo>, solo se abren en la misma PC; en el celular se cuenta con la app):
 
    ```
    dotnet run --project src/PapeleriaPos.Servicio -- --environment Development --ConnectionStrings:Pos="Data Source=ficticios.db"
@@ -185,8 +185,8 @@ actualizar, desinstalar y correrlo sin preguntar: [Instalar Papelería POS](docs
    Lo de cada PC (como el puente con eleventa) va en `servicio.json`, no en el `appsettings.json` del programa: manda sobre
    él, y las variables de entorno mandan sobre ella (la clave de eleventa va solo en la variable `Eleventa__Clave`).
    Mientras no haya datos reales, se copia ahí una base de prueba antes de instalar.
-   Por esa misma puerta entran los celulares del conteo completo (`http://<ip>:5080/conteo`; en Inventario (F4) →
-   «Conteo completo» salen la dirección y el QR): tienen que estar en el wifi de la misma red que la caja principal.
+   Por la red, las cajas y los celulares (con la app) hablan cifrado con la caja principal en el puerto 5082; las páginas
+   del servicio, como el conteo (`/conteo`), ya solo se abren en la misma PC.
 
 3. **Cada caja** (también la principal): como administrador, correr `caja\instalar-caja.ps1` desde el paquete (con
    `-ColaImpresion "<cola>"` en la PC de la WF-6590). La copia a Archivos de programa, deja

@@ -28,7 +28,8 @@ public static class PuertoCifrado
         if (builder.Configuration.GetValue("Red:CalentarElSaludo", true))
             builder.Services.AddHostedService<CalentarElSaludo>();
         var urls = builder.Configuration["urls"];
-        if (string.IsNullOrWhiteSpace(urls) || urls.Contains("https://", StringComparison.OrdinalIgnoreCase))
+        // «Red:Cifrado» en falso: sin el puerto TLS (la caja de prueba, que solo escucha en su PC).
+        if (string.IsNullOrWhiteSpace(urls) || urls.Contains("https://", StringComparison.OrdinalIgnoreCase) || !builder.Configuration.GetValue("Red:Cifrado", true))
             return;
         // Cerrada la transición (decisión 6), el HTTP solo escucha en esta misma PC: la ventana de la caja principal y los scripts.
         // Con una base por poner (la mudanza), la de una tienda nueva todavía no: puede traer llaves de antes (TransicionDeLaRed.Reabrir).

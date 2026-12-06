@@ -193,7 +193,7 @@ public class ConteoCompletoApiTests(ServicioDePrueba servicio) : IClassFixture<S
     }
 
     [Fact]
-    public async Task Cancelar_descarta_lo_contado_y_la_pagina_del_celular_esta_en_la_red()
+    public async Task Cancelar_descarta_lo_contado_y_la_pagina_del_conteo_se_abre_en_esta_pc()
     {
         var http = servicio.Fabrica.CreateClient();
         var caja = (await http.GetFromJsonAsync<List<CajaDto>>("api/cajas"))!.Single();
@@ -209,14 +209,10 @@ public class ConteoCompletoApiTests(ServicioDePrueba servicio) : IClassFixture<S
             new SolicitudCaptura(Guid.NewGuid(), encargado.UsuarioId, producto.VarianteId, antes + 5000)));
         var cancelado = await Leer<ConteoDepartamentoDto>(await http.PostAsJsonAsync($"api/conteos-completos/{abierto.Id}/cancelar",
             new SolicitudConteoCompleto(encargado.UsuarioId)));
-        var celular = await Leer<DireccionCelularDto>(await http.GetAsync("api/conteo-celular"));
         var pagina = await http.GetAsync("conteo");
 
         Assert.Equal(EstadoConteoDepartamento.Cancelado, cancelado.Estado);
         Assert.Equal(antes, Existencia(producto.VarianteId));
-        Assert.All(celular.Direcciones, d => Assert.EndsWith("/conteo", d));
-        if (celular.Direcciones.Count > 0)
-            Assert.StartsWith("<svg", celular.QrSvg!.TrimStart());
         Assert.Equal(HttpStatusCode.OK, pagina.StatusCode);
         // Al bloquearse el teléfono, el aviso de reconexión en español: sin este cuadro, Blazor pone el suyo en inglés (auditoría, 2026-11-04).
         var html = await pagina.Content.ReadAsStringAsync();
