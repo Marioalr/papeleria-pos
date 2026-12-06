@@ -38,9 +38,6 @@ public sealed class LlaveDelServicio : IDisposable
     public string Firmar(byte[] mensaje) =>
         Convert.ToBase64String(_privada.SignData(mensaje, HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation));
 
-    /// <summary>La llave privada en PKCS#8, solo para hacer el certificado TLS con ella (<see cref="CertificadoDelServicio"/>).</summary>
-    internal byte[] Pkcs8() => _privada.ExportPkcs8PrivateKey();
-
     /// <summary>La llave privada misma, para firmar el certificado TLS (<see cref="CertificadoDelServicio"/>). No sale del servicio.</summary>
     internal ECDsa Privada => _privada;
 

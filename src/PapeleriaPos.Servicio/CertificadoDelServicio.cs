@@ -87,12 +87,25 @@ public sealed class CertificadoDelServicio : IDisposable
         }
     }
 
+    /// <summary>BCRYPT_ECDSA_PRIVATE_P256_MAGIC («ECS2»): una llave privada ECDSA P-256 en la forma de Windows.</summary>
+    private const int MagiaPrivadaP256 = 0x32534345;
+
+    /// <summary>
+    /// Pone la llave con su nombre: se crea y, antes de terminarla, se le da su contenido en la forma de Windows (ECCPRIVATEBLOB: la
+    /// magia, el largo y X, Y y d) y sus permisos. El almacén no acepta PKCS#8 de esta manera («not supported»).
+    /// </summary>
     [SupportedOSPlatform("windows")]
     private static CngKey Guardar(LlaveDelServicio llave, string nombre, CngKeyCreationOptions donde, CngProperty? permisos)
     {
-        var pkcs8 = llave.Pkcs8();
+        var valores = llave.Privada.ExportParameters(true);
+        var blob = new byte[8 + 3 * 32];
         try
         {
+            BitConverter.TryWriteBytes(blob.AsSpan(0, 4), MagiaPrivadaP256);
+            BitConverter.TryWriteBytes(blob.AsSpan(4, 4), 32);
+            valores.Q.X!.CopyTo(blob, 8);
+            valores.Q.Y!.CopyTo(blob, 8 + 32);
+            valores.D!.CopyTo(blob, 8 + 64);
             var parametros = new CngKeyCreationParameters
             {
                 ExportPolicy = CngExportPolicies.None,
@@ -100,14 +113,15 @@ public sealed class CertificadoDelServicio : IDisposable
                 KeyUsage = CngKeyUsages.Signing,
                 Provider = CngProvider.MicrosoftSoftwareKeyStorageProvider,
             };
-            parametros.Parameters.Add(new CngProperty(CngKeyBlobFormat.Pkcs8PrivateBlob.Format, pkcs8, CngPropertyOptions.None));
+            parametros.Parameters.Add(new CngProperty(CngKeyBlobFormat.EccPrivateBlob.Format, blob, CngPropertyOptions.None));
             if (permisos is { } p)
                 parametros.Parameters.Add(p);
             return CngKey.Create(CngAlgorithm.ECDsaP256, nombre, parametros);
         }
         finally
         {
-            CryptographicOperations.ZeroMemory(pkcs8);
+            CryptographicOperations.ZeroMemory(blob);
+            CryptographicOperations.ZeroMemory(valores.D);
         }
     }
 
