@@ -363,6 +363,66 @@ public class DevolucionesYTransferenciasTests : IAsyncLifetime
         Assert.Equal(0, corte.CreditoCentavos);
     }
 
+    // ── Reportes, «Por forma de pago»: lo devuelto de una transferencia ─────────
+
+    private async Task<List<(FormaPago, long)>> FormasDePagoAsync()
+    {
+        await using var db = _base.Contexto();
+        return (await new ReportesDeVentas(db).ArmarAsync(_caja.Id, _dueno.Id, PeriodoReporte.Hoy)).FormasDePago.Select(f => (f.Forma, f.Centavos)).ToList();
+    }
+
+    /// <summary>
+    /// Lo que una devolución tomó de lo pagado por transferencia (D4) se resta de «Transferencia», no de «Efectivo»: llegue o se
+    /// rechace, el ticket devuelto completo no deja una línea de efectivo negativa.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Por_forma_de_pago_lo_devuelto_de_una_transferencia_se_resta_de_la_transferencia(bool llego)
+    {
+        var venta = await VenderAsync(1, new CobroSolicitado(FormaPago.Transferencia, 15000, "REF-11"));
+        await RevisarTransferenciaAsync(venta, llego);
+
+        await DevolverAsync(venta, 1, _cajera);
+
+        Assert.Empty(await FormasDePagoAsync());
+    }
+
+    /// <summary>
+    /// Mitad en efectivo y mitad por transferencia: lo devuelto va primero de la transferencia, y así se resta en el reporte. Las
+    /// líneas siguen sumando la venta neta.
+    /// </summary>
+    [Fact]
+    public async Task Por_forma_de_pago_mitad_y_mitad_resta_primero_la_transferencia()
+    {
+        var venta = await VenderAsync(2, new CobroSolicitado(FormaPago.Efectivo, 15000), new CobroSolicitado(FormaPago.Transferencia, 15000, "REF-12"));
+        await RevisarTransferenciaAsync(venta, llego: true);
+
+        await DevolverAsync(venta, 1, _cajera);
+        Assert.Equal([(FormaPago.Efectivo, 15000L)], await FormasDePagoAsync());
+
+        await DevolverAsync(venta, 1, _dueno);
+        Assert.Empty(await FormasDePagoAsync());
+    }
+
+    /// <summary>
+    /// Una devolución guardada antes de D4 (la transferencia salía en efectivo) se sigue restando del efectivo: el reporte de esos
+    /// días da lo mismo que antes.
+    /// </summary>
+    [Fact]
+    public async Task Por_forma_de_pago_una_devolucion_de_antes_de_D4_da_lo_mismo_que_antes()
+    {
+        var venta = await VenderAsync(1, new CobroSolicitado(FormaPago.Transferencia, 15000, "REF-13"));
+        await RevisarTransferenciaAsync(venta, llego: true);
+        var devolucion = await DevolverAsync(venta, 1, _cajera);
+        await using (var db = _base.Contexto())
+            // Como se guardaba antes de D4: lo devuelto salía todo en efectivo. Las devoluciones solo se agregan; aquí se escribe directo.
+            await db.Database.ExecuteSqlRawAsync(
+                """UPDATE "Devoluciones" SET "ReembolsoEfectivoCentavos" = "TotalCentavos" WHERE "Id" = {0}""", devolucion.Id);
+
+        Assert.Equal([(FormaPago.Efectivo, -15000L), (FormaPago.Transferencia, 15000L)], await FormasDePagoAsync());
+    }
+
     // ── A9-55: quién devolvió, en el reporte por cajero ────────────────────────
 
     /// <summary>
@@ -382,5 +442,47 @@ public class DevolucionesYTransferenciasTests : IAsyncLifetime
         var encargado = Assert.Single(reporte.Cajeros, c => c.Id == _encargado.Id);
         Assert.Equal((0, 0L, 15000L), (encargado.Tickets, encargado.VentaCentavos, encargado.DevolvioCentavos));
         Assert.Equal(0, reporte.Cajeros.Single(c => c.Id == _cajera.Id).DevolvioCentavos);
+    }
+}
+
+/// <summary>
+/// Una venta de antes del 2026-12-05, que se cobró al peso, pagada en parte por transferencia (auditoría 2, ola 2, 2C): al devolverla,
+/// en una vez o en partes, lo de la transferencia va primero, del cajón sale en total lo que entró en efectivo y el redondeo de las
+/// devoluciones anula el de la venta.
+/// </summary>
+public class DevolucionesAlPesoConTransferenciaTests
+{
+    private static readonly DateTime Ahora = new(2026, 11, 20, 18, 0, 0, DateTimeKind.Utc);
+
+    [Theory]
+    [InlineData(new[] { 5 })]
+    [InlineData(new[] { 2, 3 })]
+    [InlineData(new[] { 4, 1 })]
+    [InlineData(new[] { 1, 1, 1, 1, 1 })]
+    public void Lo_de_la_transferencia_va_primero_y_del_cajon_sale_lo_que_entro_en_efectivo(int[] partes)
+    {
+        // 5 piezas de $24.69 ($123.45): $43.00 por transferencia y $80.45 en efectivo, que se cobraron como $80 (redondeo −$0.45).
+        var venta = new Venta { TurnoId = Ids.Nuevo(), Serie = "A" };
+        var linea = venta.AgregarArticuloComun("Mercancía", 2469, Cantidad.Piezas(5));
+        venta.Pagar(1, [new CobroSolicitado(FormaPago.Transferencia, 4300, "REF-14"), new CobroSolicitado(FormaPago.Efectivo, 8000)], Ahora,
+            alPesoDeAntes: true);
+        Assert.Equal(-45, venta.RedondeoCentavos);
+
+        var hechas = new List<Devolucion>();
+        foreach (var piezas in partes)
+        {
+            var d = CalculoDevolucion.Armar(venta, [new LineaPorDevolver(linea.Id, Cantidad.Piezas(piezas))], Ids.Nuevo(), Ids.Nuevo(), Ids.Nuevo(),
+                "No le sirvió", Ahora, hechas);
+            CalculoDevolucion.Aplicar(venta, d);
+            hechas.Add(d);
+        }
+
+        Assert.All(hechas, d => Assert.True(d.ReembolsoEfectivoCentavos >= 0 && CalculoDevolucion.DeLaTransferencia(venta, d) >= 0));
+        // Primero la transferencia: hasta cada devolución, lo tomado de ella es lo devuelto, hasta que se acaba.
+        for (var i = 0; i < hechas.Count; i++)
+            Assert.Equal(Math.Min(4300, hechas.Take(i + 1).Sum(d => d.TotalCentavos)), hechas.Take(i + 1).Sum(d => CalculoDevolucion.DeLaTransferencia(venta, d)));
+        Assert.Equal(4300, hechas.Sum(d => CalculoDevolucion.PorSuMedio(venta, d, hechas).PorSuMedioCentavos));
+        Assert.Equal(8000, hechas.Sum(d => d.ReembolsoEfectivoCentavos));
+        Assert.Equal(venta.RedondeoCentavos, hechas.Sum(d => d.RedondeoCentavos));
     }
 }

@@ -37,7 +37,7 @@ else
                         @if (t.Verificacion == Verificacion.PorVerificar && _porRechazar == t.CobroId)
                         {
                             <span class="confirmar-rechazo">@(t.EsAbono ? $"¿No llegó? {t.Cliente} vuelve a deber {Formato.Dinero(t.MontoCentavos)}." : "¿No llegó? Queda rechazada.")</span>
-                            <button id="no-rechazar-@t.CobroId" class="boton chico" disabled="@_ocupado" @onclick="() => _porRechazar = null">No</button>
+                            <button id="no-rechazar-@t.CobroId" class="boton chico" disabled="@_ocupado" @onclick="() => NoRechazar(transferencia)">No</button>
                             <button id="si-rechazar-@t.CobroId" class="boton chico" disabled="@_ocupado" @onclick="() => VerificarAsync(transferencia, false)">Sí, rechazarla</button>
                         }
                         else if (t.Verificacion == Verificacion.PorVerificar)
@@ -63,7 +63,10 @@ else
     /// <summary>La que se está por rechazar: espera el segundo paso («Sí, rechazarla»).</summary>
     private Guid? _porRechazar;
 
-    /// <summary>A dónde va el cursor después de pintar: al «No» del segundo paso, para que otro Enter no la rechace.</summary>
+    /// <summary>
+    /// A dónde va el cursor después de pintar: al «No» del segundo paso, para que otro Enter no la rechace; y con «No», de vuelta a
+    /// «Rechazar» de esa fila (el botón que tenía el cursor ya no está).
+    /// </summary>
     private string? _enfocar;
 
     protected override async Task OnAfterRenderAsync(bool primera)
@@ -78,6 +81,12 @@ else
     {
         _porRechazar = t.CobroId;
         _enfocar = $"#no-rechazar-{t.CobroId}";
+    }
+
+    private void NoRechazar(TransferenciaDto t)
+    {
+        _porRechazar = null;
+        _enfocar = $"#rechazar-{t.CobroId}";
     }
 
     /// <summary>Lleva más de 2 días por verificar: la caja ya avisa en el «!».</summary>

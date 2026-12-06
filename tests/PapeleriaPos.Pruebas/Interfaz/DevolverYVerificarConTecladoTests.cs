@@ -62,7 +62,7 @@ public sealed class DevolverYVerificarConTecladoTests(ServicioDePrueba servicio)
 
     /// <summary>
     /// «Rechazar» no rechaza: pregunta, y el cursor queda en «No», así que un Enter de más no le vuelve a cargar nada a nadie. «No» la deja
-    /// como estaba; «Sí, rechazarla» la rechaza.
+    /// como estaba, con el cursor de vuelta en «Rechazar»; «Sí, rechazarla» la rechaza.
     /// </summary>
     [Fact]
     public async Task Rechazar_pide_un_segundo_paso_y_el_cursor_queda_en_No()
@@ -82,6 +82,9 @@ public sealed class DevolverYVerificarConTecladoTests(ServicioDePrueba servicio)
 
         await p.OprimirAsync(await p.PorIdAsync($"no-rechazar-{transferencia.CobroId}"));
         await p.EsperarAsync(t => !t.Contains("¿No llegó?"), "de vuelta a «Llegó» y «Rechazar»");
+        // El «No» ya no está: el cursor regresa a «Rechazar» de esa fila, no se queda en nada.
+        await p.EsperarAsync(t => c.Pagina.Llamadas.Any(l => l.Funcion == "enfocar" && (string?)l.Argumentos![0] == $"#rechazar-{transferencia.CobroId}"),
+            "el cursor de vuelta en «Rechazar»");
         Assert.Equal(Verificacion.PorVerificar, await VerificacionAsync(transferencia.CobroId));
 
         await p.OprimirAsync(await p.PorIdAsync($"rechazar-{transferencia.CobroId}"));

@@ -159,7 +159,7 @@ public sealed class ReportesDeVentas(PosDbContext db)
     private sealed class DeUnaHora
     {
         public long Tickets, Vendido, Redondeo;
-        public long Devoluciones, Devuelto, DevueltoAlCredito, Cancelados, CanceladosCentavos;
+        public long Devoluciones, Devuelto, DevueltoAlCredito, DevueltoPorTransferencia, Cancelados, CanceladosCentavos;
         public long TicketsHistorial, Historial;
 
         /// <summary>La venta neta de la hora.</summary>
@@ -179,13 +179,19 @@ public sealed class ReportesDeVentas(PosDbContext db)
 
     /// <summary>
     /// Las devoluciones que se hicieron, de tickets de cualquier día; las cancelaciones, aparte: el ticket cancelado ya no está
-    /// en lo vendido, y se cuentan como en el corte del día, el día en que se cancelaron.
+    /// en lo vendido, y se cuentan como en el corte del día, el día en que se cancelaron. «PorTransferencia» es lo que tomaron de
+    /// lo pagado por transferencia (D4, 2026-12-03), como <see cref="CalculoDevolucion.DeLaTransferencia"/>: solo de tickets con
+    /// cobro por transferencia; las de antes de D4 dan cero.
     /// </summary>
     private const string DevolucionesPorHoraSql = """
         SELECT substr(d."FechaUtc", 1, 13) AS "Hora",
                SUM(CASE WHEN d."EsCancelacion" = 0 THEN 1 ELSE 0 END) AS "Devoluciones",
                SUM(CASE WHEN d."EsCancelacion" = 0 THEN d."TotalCentavos" ELSE 0 END) AS "Centavos",
                SUM(CASE WHEN d."EsCancelacion" = 0 THEN d."AlCreditoCentavos" ELSE 0 END) AS "AlCredito",
+               SUM(CASE WHEN d."EsCancelacion" = 0 AND EXISTS (
+                       SELECT 1 FROM "Cobros" AS c WHERE c."VentaId" = d."VentaId" AND c."Forma" = 'Transferencia' AND c."MontoCentavos" > 0)
+                   THEN MAX(0, d."TotalCentavos" - d."AlCreditoCentavos" - (d."ReembolsoEfectivoCentavos" - d."RedondeoCentavos"))
+                   ELSE 0 END) AS "PorTransferencia",
                SUM(CASE WHEN d."EsCancelacion" = 1 THEN 1 ELSE 0 END) AS "Cancelaciones",
                SUM(CASE WHEN d."EsCancelacion" = 1 THEN d."TotalCentavos" ELSE 0 END) AS "Cancelado"
         FROM "Devoluciones" AS d
@@ -203,7 +209,8 @@ public sealed class ReportesDeVentas(PosDbContext db)
 
     private sealed record VentasPorHora(string Hora, long Tickets, long Centavos, long Redondeo);
 
-    private sealed record DevolucionesPorHora(string Hora, long Devoluciones, long Centavos, long AlCredito, long Cancelaciones, long Cancelado);
+    private sealed record DevolucionesPorHora(
+        string Hora, long Devoluciones, long Centavos, long AlCredito, long PorTransferencia, long Cancelaciones, long Cancelado);
 
     private sealed record HistorialPorHora(string Hora, long Tickets, long Centavos);
 
@@ -225,8 +232,8 @@ public sealed class ReportesDeVentas(PosDbContext db)
         foreach (var d in await db.Database.SqlQueryRaw<DevolucionesPorHora>(DevolucionesPorHoraSql, sucursal, r.DesdeUtc, r.HastaUtc).ToListAsync(ct))
         {
             var de = De(d.Hora);
-            (de.Devoluciones, de.Devuelto, de.DevueltoAlCredito, de.Cancelados, de.CanceladosCentavos) =
-                (d.Devoluciones, d.Centavos, d.AlCredito, d.Cancelaciones, d.Cancelado);
+            (de.Devoluciones, de.Devuelto, de.DevueltoAlCredito, de.DevueltoPorTransferencia, de.Cancelados, de.CanceladosCentavos) =
+                (d.Devoluciones, d.Centavos, d.AlCredito, d.PorTransferencia, d.Cancelaciones, d.Cancelado);
         }
         if (conHistorial)
         {
@@ -459,17 +466,20 @@ public sealed class ReportesDeVentas(PosDbContext db)
 
     /// <summary>
     /// Cómo se pagó lo vendido aquí: lo cobrado de cada forma (el efectivo, sin el redondeo al peso, para que sumen la venta) y
-    /// lo devuelto, restado de como se regresó: a la cuenta del cliente (lo fiado) o, lo demás, en efectivo. Así suman la venta
-    /// neta de este POS.
+    /// lo devuelto, restado de como se regresó: a la cuenta del cliente (lo fiado), por transferencia lo que tomó de lo pagado así
+    /// (D4, 2026-12-03; también lo de una rechazada, que no salió de la caja) o, lo demás, en efectivo. Así suman la venta neta de
+    /// este POS.
     /// </summary>
     private async Task<List<FormaPagoReporteDto>> FormasDePagoAsync(Guid sucursal, Rango r, IEnumerable<DeUnaHora> horas, CancellationToken ct)
     {
         var formas = (await db.Database.SqlQueryRaw<DeUnaForma>(FormasSql, sucursal, r.DesdeUtc, r.HastaUtc).ToListAsync(ct))
             .ToDictionary(f => Enum.Parse<FormaPago>(f.Forma), f => f.Centavos);
-        long redondeo = 0, devuelto = 0, alCredito = 0;
+        long redondeo = 0, devuelto = 0, alCredito = 0, porTransferencia = 0;
         foreach (var h in horas)
-            (redondeo, devuelto, alCredito) = (redondeo + h.Redondeo, devuelto + h.Devuelto, alCredito + h.DevueltoAlCredito);
-        formas[FormaPago.Efectivo] = formas.GetValueOrDefault(FormaPago.Efectivo) - redondeo - (devuelto - alCredito);
+            (redondeo, devuelto, alCredito, porTransferencia) =
+                (redondeo + h.Redondeo, devuelto + h.Devuelto, alCredito + h.DevueltoAlCredito, porTransferencia + h.DevueltoPorTransferencia);
+        formas[FormaPago.Efectivo] = formas.GetValueOrDefault(FormaPago.Efectivo) - redondeo - (devuelto - alCredito - porTransferencia);
+        formas[FormaPago.Transferencia] = formas.GetValueOrDefault(FormaPago.Transferencia) - porTransferencia;
         formas[FormaPago.Credito] = formas.GetValueOrDefault(FormaPago.Credito) - alCredito;
         return formas.Where(f => f.Value != 0).OrderBy(f => f.Key).Select(f => new FormaPagoReporteDto(f.Key, f.Value)).ToList();
     }
