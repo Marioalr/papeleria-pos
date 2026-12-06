@@ -35,7 +35,7 @@ ConfiguracionDeLaPc.Agregar(builder.Configuration, RutasServicio.ConfiguracionDe
 // desconocido no arranca; los verbos de la tienda, en el central, no hacen nada (no arranca el servidor en su lugar).
 if (ModoCentral.Activo(builder.Configuration))
 {
-    if (args is [PinUsuario.Verbo or MudanzaDeLaBase.Verbo, ..])
+    if (args is [PinUsuario.Verbo or MudanzaDeLaBase.Verbo or RescateDeLaBase.Verbo, ..])
     {
         await Console.Error.WriteLineAsync(ModoCentral.SinVerbosDeLaTienda(args[0]));
         return 2;
@@ -72,6 +72,10 @@ if (args is [PinUsuario.Verbo, .. var pinUsuario])
 // paquete de mudanza en la carpeta que se le diga (la USB) y, junto a la base, la marca con la que este servicio ya no arranca (abajo).
 if (args is [MudanzaDeLaBase.Verbo, .. var mudanzaSacar])
     return await MudanzaDeLaBase.CorrerAsync(builder.Configuration, mudanzaSacar, Console.Out, Console.Error);
+// Rescatar lo que se hizo después de un respaldo restaurado (auditoría 2, A12-06 y D9): compara la base que se apartó con la de ahora y deja
+// un Excel con lo que falta. Solo lee, también con el servicio en marcha.
+if (args is [RescateDeLaBase.Verbo, .. var rescatar])
+    return await RescateDeLaBase.CorrerAsync(RutasServicio.CadenaConexion(builder.Configuration), rescatar, Console.Out, Console.Error);
 builder.Host.UseWindowsService(o => o.ServiceName = "PapeleriaPos");
 // La caja de la prueba (la que pasa esta opción) guarda lo que escribe este servicio en su registro
 // (registros\servicio-….log): en UTF-8, para que lleguen los acentos; si no, sale en la página de códigos de la consola.
@@ -268,7 +272,7 @@ builder.Services.Insert(0, ServiceDescriptor.Singleton<IHostedService>(proveedor
     ct.ThrowIfCancellationRequested();
     // Después la base de la prueba, si falta: antes de restaurar ocuparía el lugar de la base de antes (revisión del PR #136).
     prueba.PrepararBase();
-    // Antes de migrar, la revisión si se apagó de golpe.
+    // Antes de migrar, la revisión rápida de la base (en cada arranque: auditoría 2, A12-09 d).
     var revision = proveedor.GetRequiredService<RevisionAlArrancar>();
     revision.Revisar();
     using var alcance = proveedor.CreateScope();

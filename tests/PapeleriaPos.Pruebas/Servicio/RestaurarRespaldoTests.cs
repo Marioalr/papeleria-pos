@@ -189,7 +189,8 @@ public sealed class RestaurarRespaldoTests
             await conexion.OpenAsync();
             await using (var comando = conexion.CreateCommand())
             {
-                comando.CommandText = "PRAGMA wal_autocheckpoint=0; INSERT INTO MarcaDeLaPrueba (Texto) VALUES ($texto)";
+                // Con WAL, como la deja el servicio (un respaldo, en cambio, queda sin WAL: A12-09 c).
+                comando.CommandText = "PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0; INSERT INTO MarcaDeLaPrueba (Texto) VALUES ($texto)";
                 comando.Parameters.AddWithValue("$texto", texto);
                 await comando.ExecuteNonQueryAsync();
             }
@@ -291,12 +292,13 @@ public sealed class RestaurarRespaldoTests
         Assert.Equal(deAntes, hecha.BaseDeAntes);
         Assert.Null(hecha.Fallo);
 
-        // La marca de la base dañada se fue con la de antes: la restaurada pasó la revisión, y al arrancar ya no se revisa ni avisa.
-        var revision = new RevisionAlArrancar($"Data Source={p.Ruta};Pooling=False", p.CarpetaRespaldos, new RevisionDanada(),
+        // La marca de la base dañada se fue con la de antes: la restaurada pasa la revisión al arrancar y no avisa.
+        var revision = new RevisionAlArrancar($"Data Source={p.Ruta};Pooling=False", p.CarpetaRespaldos, new RevisionRapidaSqlite(),
             NullLogger<RevisionAlArrancar>.Instance);
         revision.Revisar();
         Assert.False(revision.SeApagoDeGolpe);
         Assert.False(revision.SeguiaDanada);
+        Assert.Equal(["ok"], revision.Revision);
         Assert.Null(revision.Aviso);
         revision.Detenido();
 

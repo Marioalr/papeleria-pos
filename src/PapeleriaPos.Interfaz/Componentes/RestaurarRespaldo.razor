@@ -65,8 +65,9 @@
                 <Ico Nombre="check" />
                 <div>
                     <span><strong>Se restauró @hechaYa.Descripcion</strong> (@CuandoFue(hecha)).</span>
-                    <span>La base de antes quedó en @hechaYa.BaseDeAntes: no se borra. Las cajas bajan su copia completa, y lo que tenían por subir
-                        sube a esta base.</span>
+                    <span>La base de antes quedó en @hechaYa.BaseDeAntes: se guarda los mismos días que los respaldos y luego se borra sola. Lo que
+                        se hizo después del respaldo se ve con «PapeleriaPos.Servicio.exe rescatar» en la caja principal (deja un Excel).</span>
+                    <span>Las cajas bajan su copia completa, y lo que tenían por subir sube a esta base.</span>
                 </div>
             </div>
         }
@@ -78,7 +79,8 @@
                     <span id="restaurar-titulo"><strong>¿Restaurar el respaldo del @Fecha(elegido.FechaLocal) (@elegido.Cual.ToLowerInvariant(), @elegido.Archivo)?</strong></span>
                     <span>Lo que se vendió o se cambió después de ese respaldo se pierde: ventas, cortes, entradas y salidas, precios, inventario,
                         clientes y usuarios. En el corte de los turnos que siguen abiertos, el efectivo de esas ventas sale como sobrante.</span>
-                    <span>La base de ahora no se borra: se guarda aparte en la caja principal, por si hay que rescatar algo.</span>
+                    <span>La base de ahora se guarda aparte en la caja principal, por si hay que rescatar algo: los mismos días que los respaldos, y
+                        luego se borra sola.</span>
                     <span>@(_lista?.ReinicioAutomatico == false
                         ? "Esta caja principal no corre como servicio de Windows: se restaura la próxima vez que se arranque."
                         : "La caja principal se reinicia sola (unos segundos): mientras, las cajas venden sin conexión.")

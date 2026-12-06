@@ -76,6 +76,12 @@ public enum TipoRespaldo
     /// 2, A12-02): si la migración se corta, se regresa sola; y es la base que sirve para regresar a la versión de antes. Va al final.
     /// </summary>
     AntesDeMigrar,
+
+    /// <summary>
+    /// La de cada hora en el horario de la tienda (<c>pos-AAAA-MM-DD-hora-HHmm.db</c>, auditoría 2, A12-06): restaurar pierde a lo más una
+    /// hora. Va al final.
+    /// </summary>
+    CadaHora,
 }
 
 /// <summary>Un respaldo de la carpeta de la caja principal, para elegir cuál restaurar.</summary>
@@ -88,7 +94,7 @@ public sealed record RespaldoGuardadoDto(string Archivo, TipoRespaldo Tipo, Date
 {
     public string Tamano => RespaldoDto.TamanoDe(Bytes);
 
-    /// <summary>«Diario», «Corte Z», «Respaldar ahora», «Al restaurar», «Antes de actualizar» u «Otro», como lo dice la lista.</summary>
+    /// <summary>«Diario», «Corte Z», «Respaldar ahora», «Al restaurar», «Antes de actualizar», «Cada hora» u «Otro», como lo dice la lista.</summary>
     public string Cual => Nombre(Tipo);
 
     public static string Nombre(TipoRespaldo tipo) => tipo switch
@@ -98,6 +104,7 @@ public sealed record RespaldoGuardadoDto(string Archivo, TipoRespaldo Tipo, Date
         TipoRespaldo.Ahora => "Respaldar ahora",
         TipoRespaldo.Restaurado => "Al restaurar",
         TipoRespaldo.AntesDeMigrar => "Antes de actualizar",
+        TipoRespaldo.CadaHora => "Cada hora",
         _ => "Otro",
     };
 }
@@ -123,7 +130,9 @@ public sealed record SolicitudRestaurar(Guid UsuarioId, string Pin, string Archi
 /// <param name="Pendiente">Pedida, y la caja principal todavía no vuelve a arrancar para restaurarlo.</param>
 /// <param name="ReinicioAutomatico">Windows la vuelve a arrancar sola; si no, se restaura la próxima vez que se arranque.</param>
 /// <param name="HechaLocal">Cuándo quedó.</param>
-/// <param name="BaseDeAntes">La carpeta donde quedó la base que había (<c>antes-de-restaurar-…</c>): no se borra.</param>
+/// <param name="BaseDeAntes">
+/// La carpeta donde quedó la base que había (<c>antes-de-restaurar-…</c>): se borra pasados los días de historia de los respaldos.
+/// </param>
 /// <param name="Fallo">Por qué no se restauró: la base de ahora se quedó como estaba.</param>
 public sealed record RestauracionDto(
     string Archivo, TipoRespaldo Tipo, DateTime FechaLocal, DateTime PedidaLocal, bool Pendiente, bool ReinicioAutomatico,

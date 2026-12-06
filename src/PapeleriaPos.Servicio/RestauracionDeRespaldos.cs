@@ -62,7 +62,8 @@ public sealed record PedidoDeRestauracion(
 /// índice cuadre con su tabla) y que no sea de una versión más nueva del programa; si no pasa, se borra la copia y no se toca
 /// nada;</item>
 /// <item>la base de ahora, con su -wal, su -shm y sus marcas (la de la base dañada también), se mueve a una carpeta
-/// <c>antes-de-restaurar-…</c> junto a ella: nunca se borra;</item>
+/// <c>antes-de-restaurar-…</c> junto a ella: se borra pasados los días de historia de los respaldos (auditoría 2, A12-09 b), y con ella se
+/// saca lo de después del respaldo (<see cref="RescateDeLaBase"/>);</item>
 /// <item>la copia, revisada otra vez si hace falta, pasa a ser la base. La marca de la base dañada se fue con la de antes: queda
 /// quitada solo porque la restaurada pasó la revisión. Si ya no se puede poner, la base de antes regresa a su lugar;</item>
 /// <item>después se migra como siempre y, ya migrada (<see cref="DespuesDeMigrarAsync"/>), se anota en su bitácora y lo que el
@@ -322,7 +323,8 @@ public sealed class RestauracionDeRespaldos(
         Recordar(pedido);
         NoArrancarSinLaBase(pedido, conPedido: true);
         log.LogWarning("Se restauró el respaldo {Archivo} en {Ms} ms: la base de antes (con su -wal, su -shm y sus marcas) quedó en {Carpeta}; "
-            + "no se borra. Ahora se migra como siempre.", pedido.Archivo, cronometro.ElapsedMilliseconds, CarpetaDe(pedido));
+            + "se borra pasados los días de historia de los respaldos, y lo de después del respaldo se saca de ahí con «rescatar». Ahora se migra "
+            + "como siempre.", pedido.Archivo, cronometro.ElapsedMilliseconds, CarpetaDe(pedido));
     }
 
     /// <summary>

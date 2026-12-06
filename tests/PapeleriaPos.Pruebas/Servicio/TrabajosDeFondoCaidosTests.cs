@@ -1,7 +1,3 @@
-using System.Diagnostics;
-using System.Globalization;
-using System.Net;
-using System.Net.Sockets;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -93,15 +89,10 @@ public sealed class TrabajosDeFondoCaidosTests : IDisposable
     [Fact]
     public async Task El_programa_de_verdad_sale_con_1_si_un_trabajo_de_fondo_truena()
     {
-        var corrida = await ProgramaDelServicioAsync(("DOTNET_STARTUP_HOOKS", typeof(global::StartupHook).Assembly.Location));
+        var corrida = await ProgramaDelServicio.CorrerAsync(_carpeta, [], ("DOTNET_STARTUP_HOOKS", typeof(global::StartupHook).Assembly.Location));
 
         Assert.True(corrida.Codigo == 1, corrida.Todo);
         Assert.Contains(nameof(TruenaAlArrancar), corrida.Todo + LoQueDijoElRegistro());
-    }
-
-    private sealed record Corrida(int Codigo, string Salida, string Errores)
-    {
-        public string Todo => $"Terminó con {Codigo}.\n{Salida}\n{Errores}";
     }
 
     private string LoQueDijoElRegistro()
@@ -114,66 +105,5 @@ public sealed class TrabajosDeFondoCaidosTests : IDisposable
                 return new StreamReader(leer).ReadToEnd();
             }))
             : "";
-    }
-
-    /// <summary>El <c>dotnet</c> con que corren estas pruebas: con ese mismo se corre el programa del servicio.</summary>
-    private static string Dotnet() =>
-        Environment.ProcessPath is { } proceso && Path.GetFileNameWithoutExtension(proceso).Equals("dotnet", StringComparison.OrdinalIgnoreCase) ? proceso
-        : Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") is { Length: > 0 } anfitrion && File.Exists(anfitrion) ? anfitrion
-        : "dotnet";
-
-    private static int PuertoLibre()
-    {
-        var escucha = new TcpListener(IPAddress.Loopback, 0);
-        escucha.Start();
-        try
-        {
-            return ((IPEndPoint)escucha.LocalEndpoint).Port;
-        }
-        finally
-        {
-            escucha.Stop();
-        }
-    }
-
-    /// <summary>
-    /// El programa del servicio ya compilado (el que queda junto a las pruebas), sin orden, como lo arranca Windows: con su base en la
-    /// carpeta de la prueba, sin nada hacia afuera y solo para esta PC. Si no termina solo, se le cierra y la prueba falla.
-    /// </summary>
-    private async Task<Corrida> ProgramaDelServicioAsync(params (string Variable, string Valor)[] ademas)
-    {
-        var programa = Path.Combine(AppContext.BaseDirectory, "PapeleriaPos.Servicio.dll");
-        Assert.True(File.Exists(programa), $"No está el programa del servicio junto a las pruebas ({programa}).");
-        var sinConfiguracion = Path.Combine(_carpeta, "servicio-de-la-prueba.json");
-        await File.WriteAllTextAsync(sinConfiguracion, "{}");
-        var info = new ProcessStartInfo(Dotnet())
-        {
-            UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = _carpeta,
-            RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
-        };
-        info.ArgumentList.Add(programa);
-        foreach (var (variable, valor) in new[]
-                 {
-                     ("ASPNETCORE_ENVIRONMENT", "Production"), ("DOTNET_ENVIRONMENT", "Production"),
-                     ("ConnectionStrings__Pos", $"Data Source={Path.Combine(_carpeta, "pos.db")}"), ("ConfiguracionDeLaPc", sinConfiguracion),
-                     ("Urls", $"http://127.0.0.1:{PuertoLibre().ToString(CultureInfo.InvariantCulture)}"),
-                     ("Telegram__Activo", "false"), ("Descubrimiento__Activo", "false"), ("Red__Vigilar", "false"), ("Respaldos__Activo", "false"),
-                     ("Impresora__Vigilar", "false"), ("Cobro__Calentar", "false"), ("Eleventa__Activo", "false"), ("Eleventa__Escribir", "false"),
-                 }.Concat(ademas))
-            info.Environment[variable] = valor;
-        using var proceso = Process.Start(info)!;
-        proceso.StandardInput.Close();
-        var (salida, errores) = (proceso.StandardOutput.ReadToEndAsync(), proceso.StandardError.ReadToEndAsync());
-        using var limite = new CancellationTokenSource(TimeSpan.FromMinutes(3));
-        try
-        {
-            await proceso.WaitForExitAsync(limite.Token);
-        }
-        catch (OperationCanceledException)
-        {
-            proceso.Kill(entireProcessTree: true);
-            Assert.Fail("El programa del servicio no terminó: el trabajo que truena no lo detuvo.");
-        }
-        return new Corrida(proceso.ExitCode, await salida, await errores);
     }
 }
