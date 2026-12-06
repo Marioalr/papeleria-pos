@@ -865,7 +865,12 @@ public sealed class CajaSimulada
         return true;
     }
 
-    /// <summary>Lo hace quien atiende; si la caja principal pide autorización, el encargado la da con su PIN y se hace otra vez.</summary>
+    /// <summary>
+    /// Lo hace quien atiende; si la caja principal pide autorización, el encargado la da con su PIN y se hace otra vez. Lo que pasa por
+    /// aquí (devolver, cancelar) solo se hace con la caja principal, y una autorización hecha con la copia no le vale: si la red quedó lenta
+    /// o se cayó en medio, la autorización saldría de la copia y la caja principal la pediría otra vez. Entonces se espera, como sin
+    /// conexión, y se intenta de nuevo con la caja principal (lo que haría quien atiende).
+    /// </summary>
     private async Task<T> ConAutorizacionAsync<T>(AccionControlada accion, long montoCentavos, string detalle, Func<Guid?, Task<T>> hacer)
     {
         try
@@ -874,13 +879,20 @@ public sealed class CajaSimulada
         }
         catch (ErrorCaja ex) when (ex.Codigo == "requiere-autorizacion")
         {
+            if (!Contingencia.EnLinea)
+                throw new ErrorCaja(AutorizacionConLaCopia, "sin-conexion");
             var inicio = Stopwatch.GetTimestamp();
             var autorizacion = await Cliente.AutorizarAsync(new SolicitudAutorizacion(accion, Caja.SucursalId, Caja.Id, Cajero.UsuarioId,
                 _opciones.Encargado.Usuario, _opciones.Encargado.Pin, montoCentavos, detalle));
+            // Pasó su plazo y se hizo con la copia (la red quedó lenta mientras tanto): tampoco le vale a la caja principal.
+            if (!Contingencia.EnLinea)
+                throw new ErrorCaja(AutorizacionConLaCopia, "sin-conexion");
             _mediciones.Anotar(Operacion.Autorizar, inicio);
             return await hacer(autorizacion.Id);
         }
     }
+
+    private const string AutorizacionConLaCopia = "La caja principal no contesta a tiempo: la autorización se hace con ella, otro rato.";
 
     // ── Lo que espera a la caja principal ───────────────────────────────────
 

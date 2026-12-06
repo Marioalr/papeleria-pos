@@ -155,4 +155,45 @@ public sealed class CopiaDelCelularTests : IDisposable
         Assert.True(Pin.Verificar("1111", paquete.Usuarios.Single(u => u.Usuario == "cajero").PinHash));
         Assert.Contains(paquete.Registrados ?? [], c => c.Nombre == "Cliente de prueba");
     }
+
+    /// <summary>
+    /// De lo que decide la regla provisional (<see cref="TipoDeEquipo"/>), solo la impresora mueve la versión de la copia; el primer turno no
+    /// (los turnos no van en la copia). Una caja que abre turno antes de decir su impresora ya no parece celular, pero lo que cambió todavía no
+    /// le trae los usuarios; en cuanto la dice (aunque sea vacía: sin impresora), sí, con su PIN y los clientes. La ventana de una PC la dice al
+    /// conocer su caja y cada 2 s mientras está abierta: en la tienda eso es cuestión de segundos.
+    /// </summary>
+    [Fact]
+    public async Task Una_caja_que_abrio_turno_antes_de_decir_su_impresora_recibe_los_pin_al_decirla()
+    {
+        await using var servicio = await ServicioDePrueba.CrearAsync();
+        var principal = servicio.Fabrica.CreateClient();
+        var caja = (await principal.GetFromJsonAsync<List<CajaDto>>("api/cajas"))!.Single();
+        var encargado = await Leer<SesionDto>(await principal.PostAsJsonAsync("api/sesion", new SolicitudEntrada("encargado", "2222")));
+        await ClienteAsync(principal, encargado, caja.SucursalId, "Cliente de prueba");
+        var alta = await Leer<AltaCajaDto>(await principal.PostAsJsonAsync("api/alta",
+            new SolicitudAltaCaja("dueno", "3333", caja.SucursalId, null, "Caja de prueba", "B", "Equipo de prueba")));
+        var nueva = alta.Caja.Id;
+        var conLlave = servicio.Fabrica.CreateClient();
+        conLlave.DefaultRequestHeaders.Add(ClienteCaja.EncabezadoLlave, alta.Llave);
+
+        // Baja su copia (parece celular: sin PIN) y abre su primer turno sin haber dicho su impresora: ya no parece celular.
+        var primera = await Leer<PaqueteContingenciaDto>(await conLlave.GetAsync($"api/cajas/{nueva}/paquete"));
+        Assert.All(primera.Usuarios, u => Assert.Equal("", u.PinHash));
+        var cajero = await Leer<SesionDto>(await conLlave.PostAsJsonAsync("api/sesion", new SolicitudEntrada("cajero", "1111")));
+        await Leer<TurnoDto>(await conLlave.PostAsJsonAsync("api/turnos", new SolicitudTurno(nueva, cajero.UsuarioId, 50_000, Guid.NewGuid())));
+        await using (var base_ = servicio.Base())
+            Assert.False(await TipoDeEquipo.EsCelularAsync(base_, nueva));
+
+        // El turno no movió la versión: lo que cambió no trae los usuarios.
+        var cambios = await Leer<CambiosCopiaDto>(await conLlave.GetAsync(Cambios(nueva, primera)));
+        Assert.Null(cambios.Usuarios);
+
+        // Dice su impresora (vacía, como una PC sin impresora de tickets): lo que cambió ya trae los usuarios con su PIN y los clientes.
+        Assert.True((await conLlave.GetAsync($"api/cajas/{nueva}/por-imprimir?impresora=")).IsSuccessStatusCode);
+        cambios = await Leer<CambiosCopiaDto>(await conLlave.GetAsync(Cambios(nueva, primera)));
+        Assert.Null(cambios.PaqueteCompleto);
+        Assert.True(Pin.Verificar("1111", cambios.Usuarios!.Single(u => u.Usuario == "cajero").PinHash));
+        Assert.True(Pin.Verificar("2222", cambios.Usuarios!.Single(u => u.Usuario == "encargado").PinHash));
+        Assert.Contains(cambios.Registrados!, c => c.Nombre == "Cliente de prueba");
+    }
 }

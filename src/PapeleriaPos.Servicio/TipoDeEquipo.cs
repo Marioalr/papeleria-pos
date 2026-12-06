@@ -15,6 +15,14 @@ namespace PapeleriaPos.Servicio;
 /// (<see cref="LoQueLlevaLaCopia"/>) y su siguiente puesta al día trae los usuarios y los clientes (<see cref="CopiaDeLaCaja.CambiosAsync"/>).
 /// </para>
 /// <para>
+/// De las tres, solo la impresora mueve la versión de la copia; el primer turno no (los turnos no van en la copia). Una caja que abre turno
+/// antes de decir su impresora deja de parecer celular, pero su copia sigue sin los PIN ni los clientes hasta que la dice (o cambia un
+/// usuario). En la tienda eso dura segundos: la ventana la dice en cuanto conoce su caja y otra vez cada 2 s mientras está abierta, y una
+/// ventana siempre tiene impresora, aunque sea ninguna (<c>AgregarInterfazCaja</c>). Solo algo sin ventana se quedaría así; por eso la
+/// caja del simulador la dice al abrir (<c>CajaSimulada.AbrirAsync</c>). Lo fija
+/// <c>CopiaDelCelularTests.Una_caja_que_abrio_turno_antes_de_decir_su_impresora_recibe_los_pin_al_decirla</c>.
+/// </para>
+/// <para>
 /// No es un candado: quien tenga la llave del celular puede hacer que deje de parecerlo. Lo que protege la administración es el PIN de quien
 /// entró (A6-10, lo mínimo); esto quita lo que el celular no necesita, para que no viaje por la red.
 /// </para>
