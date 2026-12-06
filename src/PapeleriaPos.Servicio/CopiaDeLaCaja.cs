@@ -48,6 +48,11 @@ public static class CopiaDeLaCaja
         var versionExistencias = (await VersionesDeLaCopia.LeerAsync(db, versiones.Base, ct)).Existencias;
         var (version, productos, codigos, marcas, promociones) = await catalogo.TodosAsync(db, await ExistenciasAsync(db, caja.SucursalId, null, ct),
             caja.SucursalId, Hoy(reloj ?? db.Reloj), ct);
+        // La caja otra vez, de la base y DESPUÉS de leer la versión de la copia (A6-11): si su ventana dijo su impresora antes de esa lectura,
+        // aquí se ve y la copia lleva los PIN y los clientes; si la dijo después, la caja quedó en una versión más nueva que la de la copia y su
+        // siguiente puesta al día se los trae (CambiosAsync). Con la caja cargada al principio, una impresora guardada en medio se perdería: la
+        // copia saldría como la del celular con una versión que ya la incluye, y nada volvería a mandar los usuarios ni los clientes.
+        caja = await db.Cajas.AsNoTracking().SingleOrDefaultAsync(c => c.Id == cajaId, ct) ?? throw new InvalidOperationException("La caja no existe.");
         var celular = await TipoDeEquipo.EsCelularAsync(db, caja, ct);
         var (usuarios, permisos, reglas) = await UsuariosAsync(db, caja.SucursalId, ct, sinPin: celular);
         var ticket = await TicketAsync(db, caja.SucursalId, opciones, ct);

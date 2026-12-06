@@ -23,7 +23,9 @@ public sealed class UsuariosYPermisosTests(ServicioDePrueba servicio) : IClassFi
 {
 #pragma warning disable BL0006 // El renderizador de las pruebas: sin navegador.
     /// <summary>Dibuja un componente y deja leer su texto y oprimir sus botones, como lo haría quien la usa.</summary>
-    private sealed record Control(string Elemento, string Texto, string? Clase, ulong Clic, ulong Cambio, string? Id = null, ulong Escribe = 0, ulong Tecla = 0, string? Valor = null);
+    /// <param name="Ref">El id de su @ref, si lo tiene: el que llega a la página cuando la pantalla le pone el foco.</param>
+    private sealed record Control(string Elemento, string Texto, string? Clase, ulong Clic, ulong Cambio, string? Id = null, ulong Escribe = 0, ulong Tecla = 0, string? Valor = null,
+        string? Ref = null);
 
     /// <summary>Sin navegador: lo que la pantalla le pida a la página (subir un logotipo, el foco) no hace nada.</summary>
     private sealed class SinNavegador : Microsoft.JSInterop.IJSRuntime
@@ -45,6 +47,12 @@ public sealed class UsuariosYPermisosTests(ServicioDePrueba servicio) : IClassFi
     {
         private int _raiz;
 
+        /// <summary>
+        /// El id del @ref de cada control con id. Blazor lo pone en el dibujo solo la vez que crea el elemento (después lo deja vacío y la
+        /// pantalla se queda con el primero), así que se guarda al verlo: después de abrir y de cada clic, tecla o cambio.
+        /// </summary>
+        private readonly Dictionary<string, string> _refs = [];
+
         /// <summary>Con el contexto de la página: los @ref de la pantalla llevan su Id y FocusAsync llega a <see cref="SinNavegador"/>.</summary>
         public Pantalla(IServiceProvider servicios) : base(servicios, NullLoggerFactory.Instance)
         {
@@ -60,6 +68,7 @@ public sealed class UsuariosYPermisosTests(ServicioDePrueba servicio) : IClassFi
         {
             _raiz = AssignRootComponentId(InstantiateComponent(typeof(T)));
             await RenderRootComponentAsync(_raiz, ParameterView.FromDictionary(parametros));
+            Controles();
         });
 
         protected override void HandleException(Exception exception) => ExceptionDispatchInfo.Capture(exception).Throw();
@@ -126,24 +135,42 @@ public sealed class UsuariosYPermisosTests(ServicioDePrueba servicio) : IClassFi
                     else if (a.AttributeName == "value")
                         valor = a.AttributeValue?.ToString();
                 }
+                // Su @ref va justo después de sus atributos.
+                var referencia = j < i + m.ElementSubtreeLength && marcos[j].FrameType == RenderTreeFrameType.ElementReferenceCapture
+                    ? marcos[j].ElementReferenceCaptureId
+                    : null;
+                if (id is not null && referencia is not null)
+                    _refs[id] = referencia;
+                else if (id is not null)
+                    referencia = _refs.GetValueOrDefault(id);
                 var texto = new StringBuilder();
                 for (; j < i + m.ElementSubtreeLength; j++)
                 {
                     if (TextoDe(marcos[j]) is { } t)
                         texto.Append(t);
                 }
-                controles.Add(new Control(m.ElementName, texto.ToString().Trim(), clase, clic, cambio, id, escribe, tecla, valor));
+                controles.Add(new Control(m.ElementName, texto.ToString().Trim(), clase, clic, cambio, id, escribe, tecla, valor, referencia));
             }
             return controles;
         }
 
-        public Task OprimirAsync(ulong manejador) => Dispatcher.InvokeAsync(() => DispatchEventAsync(manejador, null, new MouseEventArgs()));
+        public Task OprimirAsync(ulong manejador) => Dispatcher.InvokeAsync(async () =>
+        {
+            await DispatchEventAsync(manejador, null, new MouseEventArgs());
+            Controles();
+        });
 
-        public Task CambiarAsync(ulong manejador, string valor) =>
-            Dispatcher.InvokeAsync(() => DispatchEventAsync(manejador, null, new ChangeEventArgs { Value = valor }));
+        public Task CambiarAsync(ulong manejador, string valor) => Dispatcher.InvokeAsync(async () =>
+        {
+            await DispatchEventAsync(manejador, null, new ChangeEventArgs { Value = valor });
+            Controles();
+        });
 
-        public Task TeclaAsync(ulong manejador, string tecla) =>
-            Dispatcher.InvokeAsync(() => DispatchEventAsync(manejador, null, new KeyboardEventArgs { Key = tecla }));
+        public Task TeclaAsync(ulong manejador, string tecla) => Dispatcher.InvokeAsync(async () =>
+        {
+            await DispatchEventAsync(manejador, null, new KeyboardEventArgs { Key = tecla });
+            Controles();
+        });
     }
 #pragma warning restore BL0006
 
@@ -350,8 +377,8 @@ public sealed class UsuariosYPermisosTests(ServicioDePrueba servicio) : IClassFi
 
     /// <summary>
     /// Cambiar usuarios y permisos pide el PIN de quien entró (auditoría 2, A6-10), una vez por visita y solo con el teclado: al pedirlo el
-    /// foco va a él; Esc no guarda; un PIN que no es lo dice, se borra y lo pide otra vez sin guardar; Enter con el suyo guarda lo que
-    /// esperaba, y lo que sigue ya no lo pide.
+    /// foco va a él; Esc o «No guardar» no guardan; un PIN que no es lo dice, se borra y lo pide otra vez sin guardar; Enter con el suyo
+    /// guarda lo que esperaba, y lo que sigue ya no lo pide. Cuando lo de arriba se va, el foco regresa al de la lista que se está viendo.
     /// </summary>
     [Fact]
     public async Task El_primer_cambio_pide_el_pin_de_quien_entro_una_vez_y_con_el_teclado()
@@ -369,7 +396,11 @@ public sealed class UsuariosYPermisosTests(ServicioDePrueba servicio) : IClassFi
         var (p, _, _) = await AbrirAsync("dueno", "3333");
         var pagina = (SinNavegador)p.Servicios.GetRequiredService<Microsoft.JSInterop.IJSRuntime>();
         const string Enfocar = "Blazor._internal.domWrapper.focus";
+        // A quién le puso el foco la pantalla la última vez (el @ref de ese control).
+        string? Enfocado() => ((ElementReference)pagina.Pedidos.Last(x => x.Que == Enfocar).Con!).Id;
         await p.OprimirAsync(DeLaLista(p, "Lalo Teclas").Clic);
+        var lalo = DeLaLista(p, "Lalo Teclas").Ref;
+        Assert.NotNull(lalo);
 
         // Ver no lo pide; el primer cambio, sí: arriba, sin que se vea lo escrito, con el foco en él.
         Assert.DoesNotContain(p.Controles(), c => c.Id == "usuarios-mi-pin");
@@ -379,10 +410,13 @@ public sealed class UsuariosYPermisosTests(ServicioDePrueba servicio) : IClassFi
         Assert.Single(pagina.Pedidos, x => x.Que == Enfocar);
         Assert.Equal(antes, await ReimprimirAsync());
 
-        // Esc no guarda, y la pantalla sigue como estaba.
+        // Esc no guarda, la pantalla sigue como estaba y el foco regresa al de la lista que se está viendo (no se queda en la página).
+        pagina.Pedidos.Clear();
         await p.TeclaAsync(PorId(p, "usuarios-mi-pin").Tecla, "Escape");
         Assert.DoesNotContain(p.Controles(), c => c.Id == "usuarios-mi-pin");
         Assert.NotEqual("on n", Segmento(p, AccionControlada.Reimprimir)[2].Clase);
+        Assert.Single(pagina.Pedidos, x => x.Que == Enfocar);
+        Assert.Equal(lalo, Enfocado());
         Assert.Equal(antes, await ReimprimirAsync());
 
         // Un PIN que no es el suyo: lo dice, lo pide otra vez (vacío, con el foco en él) y no guarda.
@@ -395,11 +429,23 @@ public sealed class UsuariosYPermisosTests(ServicioDePrueba servicio) : IClassFi
         Assert.Single(pagina.Pedidos, x => x.Que == Enfocar);
         Assert.Equal(antes, await ReimprimirAsync());
 
-        // Con el suyo, Enter guarda lo que esperaba.
+        // «No guardar», como Esc: no guarda y el foco regresa a la lista.
+        pagina.Pedidos.Clear();
+        await p.OprimirAsync(Boton(p, "No guardar").Clic);
+        Assert.DoesNotContain(p.Controles(), c => c.Id == "usuarios-mi-pin");
+        Assert.Single(pagina.Pedidos, x => x.Que == Enfocar);
+        Assert.Equal(lalo, Enfocado());
+        Assert.Equal(antes, await ReimprimirAsync());
+
+        // Con el suyo, Enter guarda lo que esperaba, y el foco regresa a la lista.
+        await p.OprimirAsync(Segmento(p, AccionControlada.Reimprimir)[2].Clic);
         await p.CambiarAsync(PorId(p, "usuarios-mi-pin").Escribe, "3333");
+        pagina.Pedidos.Clear();
         await p.TeclaAsync(PorId(p, "usuarios-mi-pin").Tecla, "Enter");
         Assert.Contains("Guardado a las", p.Texto());
         Assert.DoesNotContain(p.Controles(), c => c.Id == "usuarios-mi-pin");
+        Assert.Single(pagina.Pedidos, x => x.Que == Enfocar);
+        Assert.Equal(lalo, Enfocado());
         Assert.Equal(NivelPermiso.NoPermitido, await ReimprimirAsync());
 
         // Lo que sigue ya no lo pide.

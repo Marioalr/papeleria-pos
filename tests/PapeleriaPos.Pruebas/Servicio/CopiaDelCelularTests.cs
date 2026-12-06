@@ -1,14 +1,19 @@
 using System.Net.Http.Json;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using PapeleriaPos.Interfaz;
 using PapeleriaPos.Nucleo.Contratos;
 using PapeleriaPos.Nucleo.Usuarios;
+using PapeleriaPos.Servicio;
 
 namespace PapeleriaPos.Pruebas.Servicio;
 
 /// <summary>
 /// La copia del celular va sin ningún hash de PIN y sin los clientes (auditoría 2, A6-11): la app no entra como persona ni guarda clientes.
 /// La de una caja de Windows los lleva, también una recién dada de alta que bajó su primera copia antes de que su ventana dijera su
-/// impresora: en cuanto la dice, lo que cambió le trae los usuarios con su PIN y los clientes, y sin conexión se entra con el PIN.
+/// impresora: en cuanto la dice, lo que cambió le trae los usuarios con su PIN y los clientes, y sin conexión se entra con el PIN. Y si la
+/// dice mientras se arma su copia completa, esa copia ya los lleva.
 /// </summary>
 public sealed class CopiaDelCelularTests : IDisposable
 {
@@ -114,5 +119,40 @@ public sealed class CopiaDelCelularTests : IDisposable
         var sesion = await cliente.EntrarAsync(nueva, cajero.UsuarioId, "1111");
         Assert.Equal(cajero.UsuarioId, sesion.UsuarioId);
         Assert.Contains(contingencia.Clientes(), c => c.Nombre == "Cliente de prueba");
+    }
+
+    /// <summary>
+    /// La copia completa se arma con la caja que había al leer su versión, no con la del principio: la ventana de una PC recién dada de alta
+    /// pregunta qué imprimir y baja su copia a la vez, y si dice su impresora en medio, la copia ya la ve. Sin eso saldría como la del
+    /// celular con una versión que ya incluye la impresora, y lo que cambió no volvería a traer los usuarios ni los clientes.
+    /// </summary>
+    [Fact]
+    public async Task La_copia_completa_ve_la_impresora_que_su_ventana_dijo_mientras_se_armaba()
+    {
+        await using var servicio = await ServicioDePrueba.CrearAsync();
+        var principal = servicio.Fabrica.CreateClient();
+        var caja = (await principal.GetFromJsonAsync<List<CajaDto>>("api/cajas"))!.Single();
+        var encargado = await Leer<SesionDto>(await principal.PostAsJsonAsync("api/sesion", new SolicitudEntrada("encargado", "2222")));
+        await ClienteAsync(principal, encargado, caja.SucursalId, "Cliente de prueba");
+        var alta = await Leer<AltaCajaDto>(await principal.PostAsJsonAsync("api/alta",
+            new SolicitudAltaCaja("dueno", "3333", caja.SucursalId, null, "Caja de prueba", "B", "Equipo de prueba")));
+        var nueva = alta.Caja.Id;
+        var conLlave = servicio.Fabrica.CreateClient();
+        conLlave.DefaultRequestHeaders.Add(ClienteCaja.EncabezadoLlave, alta.Llave);
+        await using var alcance = servicio.Fabrica.Services.CreateAsyncScope();
+        var s = alcance.ServiceProvider;
+        var db = s.GetRequiredService<PapeleriaPos.Datos.PosDbContext>();
+
+        // La copia ya cargó la caja (todavía sin impresora: parece celular) cuando su ventana dice su impresora, desde otra petición.
+        Assert.Null((await db.Cajas.FindAsync(nueva))!.ImpresoraDeTickets);
+        Assert.True((await conLlave.GetAsync($"api/cajas/{nueva}/por-imprimir?impresora=Impresora%20de%20prueba")).IsSuccessStatusCode);
+        var paquete = await CopiaDeLaCaja.PaqueteAsync(db, s.GetRequiredService<CatalogoEnMemoria>(), s.GetRequiredService<VersionesDeLaCopia>(), nueva,
+            s.GetRequiredService<IOptions<OpcionesTicket>>().Value);
+
+        // La versión de la copia ya incluye la impresora: lo que cambió no se la volvería a contar. Por eso la copia ya lleva los PIN y los clientes.
+        await using (var base_ = servicio.Base())
+            Assert.True(paquete.Version >= (await base_.Cajas.AsNoTracking().SingleAsync(c => c.Id == nueva)).Version);
+        Assert.True(Pin.Verificar("1111", paquete.Usuarios.Single(u => u.Usuario == "cajero").PinHash));
+        Assert.Contains(paquete.Registrados ?? [], c => c.Nombre == "Cliente de prueba");
     }
 }

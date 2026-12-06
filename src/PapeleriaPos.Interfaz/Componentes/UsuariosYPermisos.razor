@@ -7,7 +7,8 @@
    El PIN de quien entró (auditoría 2, A6-10, lo mínimo): el primer cambio lo pide arriba («Tu PIN, para guardar») y se guarda
    en cuanto se escribe; después va con cada cambio mientras la pantalla esté abierta, sin pedirlo otra vez. Si el servicio dice
    que no es (o faltó), lo pide otra vez con lo que se iba a guardar. Solo teclado: al pedirlo, el foco va al PIN; Enter guarda,
-   Esc no guarda (sin cerrar la Configuración: data-esc). Ver la lista no lo pide. *@
+   Esc no guarda (sin cerrar la Configuración: data-esc). Al irse lo de arriba (guardado, Esc o «No guardar»), el foco regresa al
+   de la lista que se está viendo, para seguir con Tab desde ahí. Ver la lista no lo pide. *@
 @inject ClienteCaja Cliente
 
 <div class="vn-usuarios">
@@ -48,14 +49,15 @@
     {
         <div class="vn-usuarios-dos">
             <div class="vn-lista-usuarios">
-                <button class="vn-item @(_vista == Vista.Permisos && _elegido is null ? "on" : "")" @onclick="() => Elegir(null)">
+                <button class="vn-item @(_vista == Vista.Permisos && _elegido is null ? "on" : "")" id="usuarios-defecto" @ref="_itemDefecto" @onclick="() => Elegir(null)">
                     <span class="vn-avatar"><Ico Nombre="usuario" /></span>
                     <div><strong>Permisos por defecto</strong><small>Los recibe cada usuario nuevo</small></div>
                 </button>
                 @foreach (var u in datos.Usuarios)
                 {
                     var usuario = u;
-                    <button class="vn-item @(_vista != Vista.Nuevo && _elegido == u.Id ? "on" : "") @(u.Activo ? "" : "de-baja")" @onclick="() => Elegir(usuario.Id)">
+                    <button class="vn-item @(_vista != Vista.Nuevo && _elegido == u.Id ? "on" : "") @(u.Activo ? "" : "de-baja")" id="@($"usuarios-de-{usuario.Id:N}")"
+                            @ref="_itemsDeLaLista[usuario.Id]" @onclick="() => Elegir(usuario.Id)">
                         <span class="vn-avatar">@Inicial(u.Nombre)</span>
                         <div>
                             <strong>@u.Nombre</strong>
@@ -63,7 +65,7 @@
                         </div>
                     </button>
                 }
-                <button class="vn-item @(_vista == Vista.Nuevo ? "on" : "")" @onclick="AbrirNuevo">
+                <button class="vn-item @(_vista == Vista.Nuevo ? "on" : "")" id="usuarios-nuevo" @ref="_itemNuevo" @onclick="AbrirNuevo">
                     <span class="vn-avatar"><Ico Nombre="mas" /></span>
                     <div><strong>Nuevo usuario</strong><small>Empieza con los de defecto</small></div>
                 </button>
@@ -240,6 +242,17 @@
 
     private bool _enfocarMiPin;
 
+    /// <summary>
+    /// Lo de arriba («Tu PIN, para guardar») se fue (se guardó, Esc o «No guardar»): el foco regresa al de la lista que se está viendo, y no
+    /// se queda en la página (con él ahí, el siguiente Esc cerraría la Configuración y Tab empezaría desde arriba).
+    /// </summary>
+    private bool _volverALaLista;
+
+    /// <summary>Los de la lista de la izquierda, para regresarles el foco.</summary>
+    private readonly Dictionary<Guid, ElementReference> _itemsDeLaLista = [];
+    private ElementReference _itemDefecto;
+    private ElementReference _itemNuevo;
+
     /// <summary>Al abrir «Nuevo usuario» o «Ponerle/Cambiar PIN», el cursor va solo a su primer campo (solo teclado, 2026-12-01).</summary>
     private Vista? _enfocar;
 
@@ -294,6 +307,16 @@
             await _campoMiPin.FocusAsync();
             return;
         }
+        if (_volverALaLista)
+        {
+            _volverALaLista = false;
+            var item = _vista == Vista.Nuevo ? _itemNuevo
+                : _elegido is { } id && _itemsDeLaLista.TryGetValue(id, out var suyo) ? suyo
+                : _itemDefecto;
+            if (item.Context is not null)
+                await item.FocusAsync();
+            return;
+        }
         if (_enfocar is not { } vista || vista != _vista)
             return;
         _enfocar = null;
@@ -315,6 +338,8 @@
             PedirMiPin(cambio, despues);
             return;
         }
+        // Si lo esperaba lo de arriba y ya no queda nada que pedir, el foco regresa a la lista.
+        var conMiPin = _pendiente is not null;
         (_ocupado, _error) = (true, null);
         try
         {
@@ -338,6 +363,7 @@
         {
             _ocupado = false;
             _vuelta++;
+            _volverALaLista = conMiPin && _pendiente is null;
         }
     }
 
@@ -357,7 +383,7 @@
         await GuardarAsync(pendiente.Cambio, pendiente.Despues);
     }
 
-    private void NoGuardar() => (_pendiente, _miPinEscrito, _error) = (null, "", null);
+    private void NoGuardar() => (_pendiente, _miPinEscrito, _error, _volverALaLista) = (null, "", null, _pendiente is not null);
 
     private async Task AlTeclearMiPinAsync(KeyboardEventArgs e)
     {
