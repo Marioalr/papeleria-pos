@@ -82,6 +82,27 @@ public sealed class CentralRecibeTests
     }
 
     [Fact]
+    public async Task Un_lote_se_recibe_con_la_replica_abierta_en_otra_conexion()
+    {
+        await using var central = await CentralDePrueba.CrearAsync();
+        var sucursal = await central.SucursalAsync();
+        var (epoca, depto) = (Guid.NewGuid(), Guid.NewGuid());
+        Assert.Equal(ResultadoDelLote.Aceptado, Respuesta(await central.RecibirAsync(sucursal, Lote(sucursal, epoca, 0, 2, [Deptos(Depto(depto, "Papelería"))]))).Resultado);
+
+        // Alguien más la tiene abierta (un cuadre, quien la lee). En Windows, abrir el archivo sin dejar que otros escriban falla mientras
+        // SQLite lo tenga abierto, y el lote no entraba. En Linux no hay ese candado: esta prueba la decide la corrida de Windows.
+        await using var otra = await central.Replicas.AbrirAsync(sucursal, CancellationToken.None);
+        Assert.True(ReplicasDelCentral.EsSqlite(central.Replicas.RutaDe(sucursal)));
+        var segundo = await central.RecibirAsync(sucursal, Lote(sucursal, epoca, 2, 3, [Deptos(Depto(depto, "Papelería y oficina", 2))]));
+        Assert.Equal((200, new RespuestaDelLote(ResultadoDelLote.Aceptado, 3)), (segundo.Http, Respuesta(segundo)));
+
+        // Y la otra conexión ve lo que llegó.
+        await using var leer = otra.CreateCommand();
+        leer.CommandText = $"SELECT \"Nombre\" FROM \"Departamentos\" WHERE \"Id\" = '{Id(depto)}'";
+        Assert.Equal("Papelería y oficina", await leer.ExecuteScalarAsync());
+    }
+
+    [Fact]
     public async Task Un_hueco_no_se_aplica_y_dice_desde_donde()
     {
         await using var central = await CentralDePrueba.CrearAsync();

@@ -931,6 +931,10 @@ Las que debe traer el código, por tema:
   desenlazar se quitan todos.
 - `SubidaAlCentralTests.cs`: el día de punta a punta, con el trabajador y un central de verdad en memoria.
 - `CentralDbMigracionesTests.cs`: un central que ya cuadraba pasa a la migración del día sin perder sus cuadres.
+- `CentralRecibeTests.cs`: un lote se recibe con la réplica abierta en otra conexión. La prueba de que cuadrar no
+  escribe deja una conexión abierta en la réplica mientras llega un lote, y en Windows el lote no entraba: el central
+  abría el archivo para ver si era de SQLite sin dejar que otros lo tuvieran abierto para escribir. Se corrigió en
+  `ReplicasDelCentral.cs` (viene del paso 4). En Linux no hay ese candado: lo decide la corrida de Windows.
 
 Lo que sigue pendiente de esta lista: lo que se ve (6e) y lo que no debe estar (6f).
 
@@ -945,7 +949,7 @@ Lo que sigue pendiente de esta lista: lo que se ve (6e) y lo que no debe estar (
 | 6a | El resumen y los tramos: el cálculo y su contrato | Nuevos: `Nucleo/Central/ContratoDelCuadre.cs`, `Datos/Central/ResumenDeLaBase.cs`, sus pruebas | No |
 | 6b | El central cuadra: la ruta, comparar, el detalle, guardar el resultado, sus avisos | Nuevo: `Datos/Central/CuadreDelCentral.cs`. Cambian: `CentralDbContext.cs` y una migración de `central.db`, `ReceptorDeLotes.cs` (presta su candado), `ApiCentral.cs` (ruta y tope), `ModoCentral.cs` | No |
 | 6c | La tienda manda el resumen y repara | Cambian: `SubidaAlCentral.cs`, `BandejaDelCentral.cs` (marcar llaves sueltas), `SubidaAlCentralTests.cs`. Al programarlo, además: `SubidaAlCentral.Cuadre.cs` (nuevo: la misma clase, en otro archivo), `ContratoDelCuadre.cs` (el dato opcional `cobraEnEleventa`) y sus pruebas | **Sí** |
-| 6d | El día como negocio | Nuevo: `Nucleo/Central/PartidasDelCorte.cs`. Cambian: `CuadreDelCentral.cs`, `SubidaAlCentral.Cuadre.cs`. Al programarlo, además: `Datos/Central/DiasDelCuadre.cs` (nuevo: el corte de los 8 días, para los dos lados), `ResumenDeLaBase.cs` (los días en la misma lectura), `ContratoDelCuadre.cs` (`diasComparados` y la versión del programa), `CentralDbContext.cs` y una migración de `central.db`, y sus pruebas. `SubidaAlCentral.cs` no cambió | **Sí**, por `SubidaAlCentral.cs` |
+| 6d | El día como negocio | Nuevo: `Nucleo/Central/PartidasDelCorte.cs`. Cambian: `CuadreDelCentral.cs`, `SubidaAlCentral.Cuadre.cs`. Al programarlo, además: `Datos/Central/DiasDelCuadre.cs` (nuevo: el corte de los 8 días, para los dos lados), `ResumenDeLaBase.cs` (los días en la misma lectura), `ContratoDelCuadre.cs` (`diasComparados` y la versión del programa), `CentralDbContext.cs` y una migración de `central.db`, `ReplicasDelCentral.cs` (abrir el archivo de la réplica sin estorbar a otra conexión) y sus pruebas, con `CentralRecibeTests.cs`. `SubidaAlCentral.cs` no cambió | **Sí**, por `SubidaAlCentral.cs` |
 | 6e | Lo que se ve | Nuevo: `Servicio/Central/CuadreEnLaConsola.cs`. Cambian: `ContratosCentral.cs`, `ApiCentralDeLaTienda.cs`, `CentralConfiguracion.razor`, `Program.cs` (el verbo), `CentralEnLaCajaTests.cs` | **Sí** |
 | 6f | Lo que no debe estar y las referencias | Cambian: `ReplicasDelCentral.cs` (vaciar al preparar) y `CuadreDelCentral.cs` | No |
 
