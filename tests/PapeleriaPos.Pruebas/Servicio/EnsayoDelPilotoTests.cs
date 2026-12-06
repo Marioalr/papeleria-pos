@@ -68,7 +68,7 @@ public class EnsayoDelPilotoTests
         await using var servicio = await ServicioDePrueba.CrearAsync(Ajustes(copia));
         var c = await AbrirAsync(servicio, await MapearAsync(servicio));
         await CobrarAsync(c);
-        var antes = await EsperarAsync(() => EnviosAsync(c), x => x.PorAtender.Any(p => p.Intentos > 0));
+        var antes = await EsperarElIntentoCompletoAsync(servicio, () => EnviosAsync(c), x => x.PorAtender.Any(p => p.Intentos > 0));
         Assert.Equal(EstadoEnvioEleventa.Pendiente, antes.PorAtender.Single().Estado);
         async Task<int> EnLaRealAsync() =>
             Convert.ToInt32(await e.ValorAsync($"SELECT COUNT(*) FROM VENTATICKETS WHERE CAJA_ID = {CajaEleventa} AND ESTA_ABIERTO = 'f'"));
@@ -120,7 +120,8 @@ public class EnsayoDelPilotoTests
         await using var servicio = await ServicioDePrueba.CrearAsync(Ajustes(copia));
         var c = await AbrirAsync(servicio, await MapearAsync(servicio));
         await CobrarAsync(c);
-        await EsperarAsync(() => EnviosAsync(c), x => x.PorAtender.Any(p => p.Intentos > 0));
+        // Que ese intento termine antes de reiniciar: el servicio de antes sigue con su propia bandeja.
+        await EsperarElIntentoCompletoAsync(servicio, () => EnviosAsync(c), x => x.PorAtender.Any(p => p.Intentos > 0));
         async Task<int> EnLaRealAsync() =>
             Convert.ToInt32(await e.ValorAsync($"SELECT COUNT(*) FROM VENTATICKETS WHERE CAJA_ID = {CajaEleventa} AND ESTA_ABIERTO = 'f'"));
 
@@ -186,7 +187,8 @@ public class EnsayoDelPilotoTests
         await using var servicio = await ServicioDePrueba.CrearAsync(Ajustes(e.Servidor with { Puerto = 1 }));
         var c = await AbrirAsync(servicio, await MapearAsync(servicio));
         await CobrarAsync(c);
-        await EsperarAsync(() => EnviosAsync(c), x => x.PorAtender.Any(p => p.Intentos > 0));
+        // Que ese intento termine antes de reiniciar: el servicio de antes sigue con su propia bandeja.
+        await EsperarElIntentoCompletoAsync(servicio, () => EnviosAsync(c), x => x.PorAtender.Any(p => p.Intentos > 0));
 
         using var corregido = Reiniciado(servicio, Ajustes(e.Servidor));
         var http = corregido.CreateClient();

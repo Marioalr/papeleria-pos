@@ -275,16 +275,12 @@ public sealed class CatalogoMandadoAEleventaTests
                 && (x.Estado != EstadoEnvioEleventa.Pendiente || x.Intentos > 0 || x.Error != null));
         }
 
-        // Una vuelta (solo la pide la prueba): cincuenta, y lo demás espera a la siguiente.
+        // Una vuelta (solo la pide la prueba): cincuenta, y lo demás espera a la siguiente. Hasta tres minutos, con el último intento completo
+        // (un intento lento ya no parece el fin de la vuelta); y un momento después, que la vuelta no haya tomado más.
         Assert.Equal(HttpStatusCode.Accepted, (await c.Http.PostAsync("api/eleventa/enviar", null)).StatusCode);
-        var (antes, ahora, limite) = (-1, 0, DateTime.UtcNow.AddMinutes(3));
-        while ((ahora == 0 || ahora != antes) && DateTime.UtcNow < limite)
-        {
-            antes = ahora;
-            await Task.Delay(1500);
-            ahora = await AtendidosAsync();
-        }
-        Assert.Equal(EnvioVentasEleventa.CatalogoPorVuelta, ahora);
+        var ahora = await EsperarElIntentoCompletoAsync(servicio, AtendidosAsync, n => n >= EnvioVentasEleventa.CatalogoPorVuelta, minutos: 3);
+        await Task.Delay(1500);
+        Assert.Equal((EnvioVentasEleventa.CatalogoPorVuelta, EnvioVentasEleventa.CatalogoPorVuelta), (ahora, await AtendidosAsync()));
         Assert.Equal(60, await EnEleventaDespuesAsync(c, AtendidosAsync, n => n == 60));
     }
 
@@ -304,16 +300,18 @@ public sealed class CatalogoMandadoAEleventaTests
         }
 
         // Una vuelta, un rechazo. Pendiente, aunque lleve tres o más, no es lo que detiene la bandeja: no se da por atorado.
-        for (var rechazos = 1; rechazos < EnvioVentasEleventa.RechazosDelCatalogo; rechazos++)
+        // Cada vez, la vuelta que pide la prueba y su intento completo. Se para con lo que dice el renglón, no con las veces que se pidió: la
+        // vuelta con la que arranca el servicio, si se atrasara hasta después del alta, sería un intento que la prueba no pidió.
+        EnvioAEleventa? envio = null;
+        for (var vueltas = 0; envio is not { Rechazos: >= EnvioVentasEleventa.RechazosDelCatalogo - 1 } && vueltas < EnvioVentasEleventa.RechazosDelCatalogo; vueltas++)
         {
+            var antes = envio?.Intentos ?? 0;
             Assert.Equal(HttpStatusCode.Accepted, (await c.Http.PostAsync("api/eleventa/enviar", null)).StatusCode);
-            var hasta = rechazos;
-            await EsperarAsync(EnvioAsync, x => x?.Intentos >= hasta);
+            envio = await EsperarElIntentoCompletoAsync(servicio, EnvioAsync, x => x?.Intentos > antes);
         }
-        // Una vuelta por cada vez que la prueba la pide: cuatro rechazos, guardados en su renglón, y sigue pendiente.
-        var envio = (await EnvioAsync())!;
+        // Cuatro rechazos, uno por intento, guardados en su renglón, y sigue pendiente.
         Assert.Equal((EstadoEnvioEleventa.Pendiente, EnvioVentasEleventa.RechazosDelCatalogo - 1, EnvioVentasEleventa.RechazosDelCatalogo - 1),
-            (envio.Estado, envio.Intentos, envio.Rechazos));
+            (envio!.Estado, envio.Intentos, envio.Rechazos));
         Assert.Null((await c.Http.GetFromJsonAsync<PuenteEleventaDto>("api/eleventa/pantalla"))!.Atorado);
 
         // Al quinto rechazo, por revisar, con lo que dijo eleventa.

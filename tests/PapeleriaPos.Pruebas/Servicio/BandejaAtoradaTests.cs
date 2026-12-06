@@ -26,13 +26,14 @@ public sealed class BandejaAtoradaTests
 {
     private static async Task<PuenteEleventaDto> PantallaAsync(Caja c) => (await c.Http.GetFromJsonAsync<PuenteEleventaDto>("api/eleventa/pantalla"))!;
 
-    private static async Task HastaIntentosAsync(Caja c, int intentos)
+    /// <summary>Pide vueltas hasta que lo primero de la bandeja lleve <paramref name="intentos"/>, cada una con su intento completo.</summary>
+    private static async Task HastaIntentosAsync(ServicioDePrueba servicio, Caja c, int intentos)
     {
         for (var i = 0; i < intentos; i++)
         {
             Assert.Equal(HttpStatusCode.Accepted, (await c.Http.PostAsync("api/eleventa/enviar", null)).StatusCode);
             var vuelta = i + 2;
-            await EsperarAsync(() => EnviosAsync(c), x => x.PorAtender.First().Intentos >= Math.Min(vuelta, intentos));
+            await EsperarElIntentoCompletoAsync(servicio, () => EnviosAsync(c), x => x.PorAtender.First().Intentos >= Math.Min(vuelta, intentos));
         }
     }
 
@@ -49,7 +50,7 @@ public sealed class BandejaAtoradaTests
         var detras = await CobrarAsync(c);
         Assert.Null(rechazada.FolioEleventa);
 
-        await HastaIntentosAsync(c, EnvioVentasEleventa.IntentosParaAtorado);
+        await HastaIntentosAsync(servicio, c, EnvioVentasEleventa.IntentosParaAtorado);
 
         var pantalla = await EsperarAsync(() => PantallaAsync(c), p => p.Atorado is not null);
         Assert.Equal(rechazada.VentaId, await VentaDelEnvioAsync(servicio, pantalla.Atorado!.EnvioId));
@@ -87,7 +88,7 @@ public sealed class BandejaAtoradaTests
         var c = await AbrirAsync(servicio, await MapearAsync(servicio));
         await CobrarAsync(c);
 
-        await HastaIntentosAsync(c, EnvioVentasEleventa.IntentosParaAtorado + 1);
+        await HastaIntentosAsync(servicio, c, EnvioVentasEleventa.IntentosParaAtorado + 1);
 
         var pantalla = await PantallaAsync(c);
         Assert.Null(pantalla.Atorado);
@@ -107,7 +108,7 @@ public sealed class BandejaAtoradaTests
         var c = await AbrirAsync(servicio, await MapearAsync(servicio));
         await CobrarAsync(c);
 
-        await HastaIntentosAsync(c, EnvioVentasEleventa.IntentosParaAtorado + 1);
+        await HastaIntentosAsync(servicio, c, EnvioVentasEleventa.IntentosParaAtorado + 1);
 
         var pantalla = await EsperarAsync(() => PantallaAsync(c), p => p.Avisos.Any(a => a.Contains("no aceptó el usuario o la clave")));
         Assert.Null(pantalla.Atorado);
@@ -122,7 +123,7 @@ public sealed class BandejaAtoradaTests
         var c = await AbrirAsync(servicio, await MapearAsync(servicio));
         await CobrarAsync(c);
 
-        await HastaIntentosAsync(c, EnvioVentasEleventa.IntentosParaAtorado + 1);
+        await HastaIntentosAsync(servicio, c, EnvioVentasEleventa.IntentosParaAtorado + 1);
 
         var pantalla = await EsperarAsync(() => PantallaAsync(c), p => p.Avisos.Any(a => a.Contains("no está la base")));
         Assert.Null(pantalla.Atorado);
@@ -138,7 +139,7 @@ public sealed class BandejaAtoradaTests
         await using var servicio = await ServicioDePrueba.CrearAsync(Ajustes(e.Servidor with { Puerto = 1 }));
         var c = await AbrirAsync(servicio, await MapearAsync(servicio));
         await CobrarAsync(c);
-        await HastaIntentosAsync(c, EnvioVentasEleventa.IntentosParaAtorado);
+        await HastaIntentosAsync(servicio, c, EnvioVentasEleventa.IntentosParaAtorado);
 
         // Regresó la red (otro puerto es la misma base).
         using var conRed = servicio.Fabrica.WithWebHostBuilder(b =>
@@ -167,7 +168,7 @@ public sealed class BandejaAtoradaTests
         var c = await AbrirAsync(servicio, await MapearAsync(servicio));
         await CobrarAsync(c);
 
-        await HastaIntentosAsync(c, EnvioVentasEleventa.IntentosParaAtorado + 1);
+        await HastaIntentosAsync(servicio, c, EnvioVentasEleventa.IntentosParaAtorado + 1);
 
         var pantalla = await PantallaAsync(c);
         Assert.Null(pantalla.Atorado);

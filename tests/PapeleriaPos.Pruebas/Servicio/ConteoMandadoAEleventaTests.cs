@@ -508,7 +508,7 @@ public sealed class ConteoMandadoAEleventaTests
             await using (var db = t.Servicio.Base())
                 antes = await db.EnviosAEleventa.AsNoTracking().Where(e => e.Tipo == TipoEnvioEleventa.AjusteDeConteo).Select(e => e.Intentos).SingleAsync();
             await t.Http.PostAsync("api/eleventa/enviar", null);
-            await EsperarAsync(async () =>
+            await EsperarElIntentoCompletoAsync(t.Servicio, async () =>
             {
                 await using var db = t.Servicio.Base();
                 return await db.EnviosAEleventa.AsNoTracking().Where(e => e.Tipo == TipoEnvioEleventa.AjusteDeConteo).SingleAsync();
