@@ -427,6 +427,9 @@ public static class ImportacionFinal
             }
             if (p.PorSuMarca > 0)
                 yield return $"    solo por su marca {p.PorSuMarca,9:N0}  (aquí no se supo qué número les dio eleventa)";
+            if (p.AManoLigadas > 0)
+                yield return $"    anotadas a mano   {p.AManoLigadas,9:N0}  (sin la marca: las ligó la lectura del piloto, que solo encontró un ticket "
+                    + "que podía ser cada una)";
             if (p.NoLlegaron > 0)
                 yield return $"  No llegaron         {p.NoLlegaron,9:N0}  (siguen pendientes o quedaron por revisar en la bandeja: en eleventa no hay nada que quitar)";
         }

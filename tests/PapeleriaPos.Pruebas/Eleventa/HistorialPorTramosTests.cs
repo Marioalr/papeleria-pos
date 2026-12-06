@@ -335,6 +335,14 @@ public sealed class HistorialPorTramosTests : IAsyncDisposable
         var (siguiente, _) = await VueltaAsync(e, [CajaDelPuente]);
         Assert.Empty(siguiente.AMano);
         Assert.DoesNotContain(30, (await HistorialAsync()).Keys);
+
+        // La importación final, al dejar eleventa, respeta la liga: el 30 es la venta de aquí, no se trae.
+        ResultadoImportacionFinal final;
+        await using (var db = _base.Contexto())
+            final = await ImportacionFinal.AplicarAsync(db, e.Todo());
+        Assert.Equal((venta.Id, 1), (final.DelPuente.Tickets[30], final.DelPuente.AManoLigadas));
+        Assert.Equal([10, 11, 31], (await HistorialAsync()).Keys.Order());
+        Assert.Contains(ImportacionFinal.Describir(final), l => l.Contains("anotadas a mano", StringComparison.Ordinal));
     }
 
     [Fact]
