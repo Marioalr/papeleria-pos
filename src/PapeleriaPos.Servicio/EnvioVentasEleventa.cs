@@ -508,7 +508,9 @@ public sealed class EnvioVentasEleventa(
             DevolucionesConEleventa.Ligar(db, porAnotar, tomadas, reloj.GetUtcNow().UtcDateTime);
             anotacion = $" (en eleventa: {string.Join(", ", tomadas.Select(t => $"{(t.EsCancelacion ? "cancelación" : "devolución")} #{t.Id} del {t.DevueltoEn:dd/MM HH:mm}"))})";
         }
-        envio.Estado = EstadoEnvioEleventa.AMano;
+        // Con la hora en que se marca, como la de lo que llega solo: quien la capturó en eleventa lo hizo antes. Así el aviso de lo contado allá
+        // con esto sin llegar sigue al marcarla, que es cuando la existencia queda contada dos veces (auditoría 2, A11-55).
+        (envio.Estado, envio.EnviadaUtc) = (EstadoEnvioEleventa.AMano, reloj.GetUtcNow().UtcDateTime);
         envio.Error = Recortar($"Se anotó a mano en eleventa{anotacion}. {envio.Error}".Trim());
         control.Anotar($"Anotó a mano en eleventa: {anotado?.Descripcion ?? envio.Tipo.ToString()}{anotacion}", anotado?.TotalCentavos);
         // Antes de guardarlo: una lectura de eleventa a medias no sabe si lo leyó antes o después de que se registrara allá.
@@ -560,7 +562,8 @@ public sealed class EnvioVentasEleventa(
             return false;
         var control = await ConPermisoAsync(db, envio, s);
         var resuelto = (await EstadoAsync(db)).PorAtender.FirstOrDefault(e => e.Id == id);
-        envio.Estado = EstadoEnvioEleventa.AMano;
+        // Con la hora en que se marca, como al anotarla a mano (AnotarAManoAsync).
+        (envio.Estado, envio.EnviadaUtc) = (EstadoEnvioEleventa.AMano, reloj.GetUtcNow().UtcDateTime);
         envio.Error = Recortar($"{DevolucionesConEleventa.ResueltaAMano} {envio.Error}".Trim());
         control.Anotar($"Resolvió a mano en eleventa, sin elegir su anotación: {resuelto?.Descripcion ?? envio.Tipo.ToString()}", resuelto?.TotalCentavos);
         EnCurso.AnotadoAMano(envio.Id);

@@ -874,14 +874,14 @@ public static class SincronizacionEleventa
     }
 
     /// <param name="CreadoUtc">Cuándo se puso en la bandeja.</param>
-    /// <param name="LlegoUtc">Cuándo llegó a eleventa (su último intento); vacío si todavía no llega.</param>
+    /// <param name="LlegoUtc">Cuándo llegó a eleventa (o se marcó como anotado a mano allá); vacío si todavía no llega.</param>
     /// <param name="EsConteo">Un conteo de aquí (su ajuste).</param>
     private sealed record MovidoDeAqui(DateTime CreadoUtc, DateTime? LlegoUtc, bool EsConteo);
 
     /// <summary>
     /// Lo de aquí que mueve existencias de esas variantes y que, al contarlas en eleventa (<paramref name="contado"/>), no había llegado allá: lo
-    /// pendiente y lo por revisar, y lo que llegó después de alguno de esos conteos; también los conteos de aquí desde entonces. Lo descartado
-    /// nunca llega, y lo anotado a mano no dice cuándo se anotó.
+    /// pendiente y lo por revisar, y lo que llegó después de alguno de esos conteos (también lo anotado a mano allá, a la hora en que se marcó);
+    /// también los conteos de aquí desde entonces. Lo descartado nunca llega. Lo marcado a mano antes de que se guardara esa hora no cuenta.
     /// </summary>
     private static async Task<Dictionary<Guid, List<MovidoDeAqui>>> LoQueMovioDeAquiAsync(PosDbContext db, Guid sucursalId, Dictionary<Guid, DateTime> contado,
         CancellationToken ct)
@@ -892,17 +892,18 @@ public static class SincronizacionEleventa
         var desde = horas[0];
         var envios = (await db.EnviosAEleventa.AsNoTracking()
                 .Where(x => tipos.Contains(x.Tipo) && (x.Estado == EstadoEnvioEleventa.Pendiente || x.Estado == EstadoEnvioEleventa.PorRevisar
-                    || x.Estado == EstadoEnvioEleventa.Enviada && x.UltimoIntentoUtc > desde))
+                    || (x.Estado == EstadoEnvioEleventa.Enviada || x.Estado == EstadoEnvioEleventa.AMano) && x.EnviadaUtc > desde))
                 .Select(x => new
                 {
-                    x.Id, x.Tipo, x.Estado, x.CreadoUtc, x.UltimoIntentoUtc, x.ConteoRenglonId,
+                    x.Id, x.Tipo, x.Estado, x.CreadoUtc, x.EnviadaUtc, x.ConteoRenglonId,
                     Documento = x.Tipo == TipoEnvioEleventa.Venta ? x.VentaId : x.Tipo == TipoEnvioEleventa.DevolucionDeEleventa ? x.DevolucionDeEleventaId : x.DevolucionId,
                 })
                 .ToListAsync(ct))
             // Un conteo de aquí que quedó por revisar ya regresó su diferencia aquí: no va a llegar.
             .Where(x => !(x.Tipo == TipoEnvioEleventa.AjusteDeConteo && x.Estado == EstadoEnvioEleventa.PorRevisar))
             .Select(x => (x.Id, x.Tipo, x.Documento, x.ConteoRenglonId,
-                Movido: new MovidoDeAqui(x.CreadoUtc, x.Estado == EstadoEnvioEleventa.Enviada ? x.UltimoIntentoUtc : null, x.Tipo == TipoEnvioEleventa.AjusteDeConteo)))
+                Movido: new MovidoDeAqui(x.CreadoUtc, x.Estado is EstadoEnvioEleventa.Enviada or EstadoEnvioEleventa.AMano ? x.EnviadaUtc : null,
+                    x.Tipo == TipoEnvioEleventa.AjusteDeConteo)))
             // Lo que llegó al momento (casi todo) no estaba en camino al contar: solo lo que esperó mientras se contaba, y los conteos de aquí.
             .Where(x => x.Movido.EsConteo || x.Movido.LlegoUtc is not { } llego || EnCaminoAlContar(x.Movido.CreadoUtc, llego))
             .ToList();

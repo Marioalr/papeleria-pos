@@ -168,14 +168,16 @@ public sealed class ConteoMandadoAEleventaTests
         await using var t = await TiendaAsync();
         var ajustesAntes = await AjustesAsync(t);
         await t.E.EjecutarAsync("UPDATE SCHEMA_INFO SET VERSION_DB = 217");
+        var envios = t.Servicio.Fabrica.Services.GetRequiredService<PapeleriaPos.Servicio.EnvioVentasEleventa>();
         var lista = await ContarAsync(t, DateTime.UtcNow.AddMinutes(-1), (Pluma, 45), (Cuaderno, 14));
         Assert.Equal("aceptada", (await Leer<EstadoConteoDto>(await AceptarAsync(t, lista, (Pluma, 45), (Cuaderno, 14)))).Estado);
-        await Task.Delay(1000);
-        var antes = await IntentosAsync();
+        // Lo que pase al aceptar (la lectura que pide, la vuelta que despierta) termina en «versión sin probar»: hasta entonces no se cuenta.
+        Assert.NotNull(await EsperarAsync(() => Task.FromResult(envios.VersionSinProbarTexto()), x => x is not null));
+        var antes = await EsperarQuietoAsync();
 
         // Una vuelta con la versión todavía sin revisar (como al pasar los minutos de espera): intenta lo primero, ve la versión y para.
-        t.Servicio.Fabrica.Services.GetRequiredService<PapeleriaPos.Servicio.EnvioVentasEleventa>().VersionLeida(VersionDeEleventa.DeLaTienda);
-        await EsperarAsync(IntentosAsync, x => x > antes);
+        envios.VersionLeida(VersionDeEleventa.DeLaTienda);
+        Assert.NotNull(await EsperarAsync(() => Task.FromResult(envios.VersionSinProbarTexto()), x => x is not null));
         await Task.Delay(1500);
 
         Assert.Equal(antes + 1, await IntentosAsync());
@@ -187,6 +189,21 @@ public sealed class ConteoMandadoAEleventaTests
         {
             await using var db = t.Servicio.Base();
             return await db.EnviosAEleventa.Where(x => x.Tipo == TipoEnvioEleventa.AjusteDeConteo).SumAsync(x => x.Intentos);
+        }
+
+        // Los intentos, cuando dejan de cambiar (una vuelta que ya iba a medias termina su intento): dos lecturas iguales con un segundo entre ellas.
+        async Task<int> EsperarQuietoAsync()
+        {
+            var visto = await IntentosAsync();
+            for (var i = 0; i < 30; i++)
+            {
+                await Task.Delay(1000);
+                var ahora = await IntentosAsync();
+                if (ahora == visto)
+                    return ahora;
+                visto = ahora;
+            }
+            return visto;
         }
     }
 

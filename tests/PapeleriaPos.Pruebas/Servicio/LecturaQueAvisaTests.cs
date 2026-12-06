@@ -185,10 +185,7 @@ public sealed class LecturaQueAvisaTests
         await LeerAsync(c);
         Assert.Empty(await SignoAsync(c));
 
-        Task Ajustar(int producto, DateTime cuando) => e.EjecutarAsync("""
-            INSERT INTO INVENTARIO_AJUSTES (ID, FOLIO, CUANDO_FUE, PRODUCTO_ID, CANTIDAD, COSTO_UNITARIO, DESCRIPCION, MOTIVO, CAJA_ID, USUARIO_ID, ALMACEN_ID)
-            VALUES (GEN_ID(GEN_INVENTARIO_AJUSTES_ID, 1), 0, @cuando, @producto, -1, 4, 'Ajuste', 'Conteo', 1, 1, 1)
-            """, ("cuando", cuando), ("producto", producto));
+        Task Ajustar(int producto, DateTime cuando) => ConteoEnEleventaAsync(e, producto, cuando);
 
         async Task Recibir(int producto, DateTime cuando)
         {
@@ -200,6 +197,56 @@ public sealed class LecturaQueAvisaTests
                 VALUES (@id, 1, @producto, 6, 4)
                 """, ("id", id), ("producto", producto));
         }
+    }
+
+    /// <summary>Un conteo hecho en eleventa (Inventario › Ajustes) de ese producto a esa hora (la de la tienda).</summary>
+    private static Task ConteoEnEleventaAsync(EleventaDePrueba e, int producto, DateTime cuando) => e.EjecutarAsync("""
+        INSERT INTO INVENTARIO_AJUSTES (ID, FOLIO, CUANDO_FUE, PRODUCTO_ID, CANTIDAD, COSTO_UNITARIO, DESCRIPCION, MOTIVO, CAJA_ID, USUARIO_ID, ALMACEN_ID)
+        VALUES (GEN_ID(GEN_INVENTARIO_AJUSTES_ID, 1), 0, @cuando, @producto, -1, 4, 'Ajuste', 'Conteo', 1, 1, 1)
+        """, ("cuando", cuando), ("producto", producto));
+
+    /// <summary>
+    /// Una venta que quedó por revisar, contada en eleventa y después registrada a mano allá, que es la salida normal de «por revisar»: al
+    /// marcarla aquí, el aviso de contado dos veces sigue, porque es justo cuando la existencia queda mal; se quita con otro conteo (A11-55).
+    /// </summary>
+    [FactConFirebird]
+    public async Task Una_venta_por_revisar_anotada_a_mano_despues_del_conteo_sigue_en_el_signo_hasta_otro_conteo()
+    {
+        var (e, _) = await EleventaAsync(abierta: false);
+        await using var eleventa = e;
+        await using var servicio = await ServicioDePrueba.CrearAsync(Ajustes(e.Servidor, leer: true));
+        var c = await AbrirAsync(servicio, await MapearAsync(servicio));
+        await EsperarPrimeraLecturaAsync(c);
+        var ticket = await CobrarAsync(c, plumas: 2);
+        // Eleventa no la tomó y quedó por revisar.
+        Guid envio;
+        await using (var db = servicio.Base())
+        {
+            var porRevisar = await db.EnviosAEleventa.SingleAsync(x => x.Tipo == TipoEnvioEleventa.Venta && x.VentaId == ticket.VentaId);
+            (porRevisar.Estado, porRevisar.PorRevisarPorque, porRevisar.PorRevisarUtc) = (EstadoEnvioEleventa.PorRevisar, MotivoPorRevisar.Otro, DateTime.UtcNow);
+            await db.SaveChangesAsync();
+            envio = porRevisar.Id;
+        }
+        // Lo de eleventa va con la hora al segundo: el conteo es de un segundo después de la venta.
+        await Task.Delay(1100);
+        await ConteoEnEleventaAsync(e, 10, HoraLocal(0));
+        await LeerAsync(c);
+        var aviso = Assert.Single(await SignoAsync(c));
+        Assert.StartsWith($"{SincronizacionEleventa.InicioContadoConAlgoSinLlegar}Pluma punto fino mientras", aviso);
+
+        // Quien administra la registra a mano en eleventa y la marca aquí: el aviso sigue.
+        var dueno = await Leer<SesionDto>(await c.Http.PostAsJsonAsync("api/sesion", new SolicitudEntrada("dueno", "3333")));
+        Assert.True((await c.Http.PostAsJsonAsync($"api/eleventa/envios/{envio}/a-mano", new SolicitudAnotadoAMano(dueno.UsuarioId, null))).IsSuccessStatusCode);
+        await using (var db = servicio.Base())
+            Assert.Equal(EstadoEnvioEleventa.AMano, (await db.EnviosAEleventa.AsNoTracking().SingleAsync(x => x.Id == envio)).Estado);
+        await LeerAsync(c);
+        Assert.Equal([aviso], await SignoAsync(c));
+
+        // Otro conteo de la pluma en eleventa, ya con la venta allá: se quita.
+        await Task.Delay(1100);
+        await ConteoEnEleventaAsync(e, 10, HoraLocal(0));
+        await LeerAsync(c);
+        Assert.Empty(await SignoAsync(c));
     }
 
     /// <summary>
