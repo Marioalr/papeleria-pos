@@ -792,7 +792,15 @@ Lo hace el agente de 2A, en el orden de abajo, cuando 2A esté fusionado. Entra 
 ola 2 (la lista está al final de la [decisión 5](#5-cada-ruta-que-hoy-recibe-usuarioid-r4)), y `SeguridadCajas.cs`, que 2A toca
 por A6-10. Se fusiona el último de la ola 2 (R4).
 
-**Los commits, en este orden** (un PR del POS y uno de la app; el de la app después):
+**Los commits, en este orden.** Son dos PR del POS y uno de la app (2026-12-06, por revisar): el primero lleva los puntos 1 a 9,
+menos dos cosas del punto 4 (de la [decisión 4](#4-la-sesión-de-las-cajas-la-app-y-los-guiones)) que van en el segundo, después
+del #354 (2D), porque la primera sale en el corte del día:
+
+- la marca de 15 minutos por la bandeja, en el turno y en el corte del día;
+- con qué versión de la copia se decidió cada cosa hecha sin conexión, y lo decidido con una copia vieja «por revisar».
+
+2G queda terminado con los dos PR del POS, y el instalador que lo lleve lleva los dos. El de la app va después del primero.
+
 
 1. **El certificado y el puerto.** Kestrel con TLS en el puerto nuevo (el 5080 sigue primero), solo `/api` por TLS, el
    certificado hecho con `pos.llave`, el plazo de saludo y el calentamiento. La regla del firewall en `instalar-servicio.ps1` e
@@ -805,7 +813,7 @@ por A6-10. Se fusiona el último de la ola 2 (R4).
 4. **La sesión en el servicio.** Las sesiones en memoria; las dos entradas con PIN la devuelven (nunca por el HTTP de la red);
    la cabecera `X-Sesion`; el filtro en `ConErrores` con su tabla y la prueba que recorre las rutas; `SoloSuCaja` leyendo la
    consulta; las autorizaciones ligadas a quien las pidió; el celular sin id de persona; cerrar las sesiones al cambiar un PIN;
-   lo de «desde la misma PC»; la marca de 15 minutos por la bandeja; la marca del PIN puesto después de 2G (`Pin.cs`, en el
+   lo de «desde la misma PC»; la marca de 15 minutos por la bandeja (en el segundo PR); la marca del PIN puesto después de 2G (`Pin.cs`, en el
    número de vueltas), que el nuevo sea distinto, lo de quien administra con un PIN de antes, y el arranque en la misma PC.
 5. **Los clientes de .NET.** `RedCaja` (TLS, la llave fijada, sin redirecciones, conectar y saludar aparte, el calentamiento,
    tirar las conexiones al cambiar la llave), `RedDeLaCaja.cs` y `Descubrimiento.cs` (TLS al buscar), `ClienteCaja` (la sesión por
