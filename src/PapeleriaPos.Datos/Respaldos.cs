@@ -240,6 +240,24 @@ public static class Respaldos
             ? Directory.EnumerateFiles(carpeta, Prefijo + "*.db").OrderByDescending(File.GetLastWriteTimeUtc).FirstOrDefault()
             : null;
 
+    /// <summary>La última copia de un día (por la fecha de su nombre y, en ese día, la más reciente).</summary>
+    public sealed record RespaldoDelDia(DateOnly Dia, string Ruta);
+
+    /// <summary>
+    /// La última copia de cada día que hay en la carpeta (auditoría 2, D8: a la nube sube solo esa). Las de rescate no: van en su propia carpeta
+    /// y no son <c>pos-…</c>.
+    /// </summary>
+    public static IReadOnlyList<RespaldoDelDia> UltimaDeCadaDia(string carpeta) =>
+        !Directory.Exists(carpeta)
+            ? []
+            : Directory.EnumerateFiles(carpeta, Prefijo + "*.db")
+                .Select(ruta => new FileInfo(ruta))
+                .Where(archivo => FechaDe(archivo.Name) is not null)
+                .GroupBy(archivo => FechaDe(archivo.Name)!.Value)
+                .Select(dia => new RespaldoDelDia(dia.Key, dia.MaxBy(a => a.LastWriteTimeUtc)!.FullName))
+                .OrderBy(r => r.Dia)
+                .ToList();
+
     /// <summary>Si ya está la copia diaria (sin etiqueta) de esa fecha.</summary>
     public static bool HayDelDia(string carpeta, DateOnly fecha) =>
         File.Exists(Path.Combine(carpeta, $"{Prefijo}{fecha:yyyy-MM-dd}.db"));
