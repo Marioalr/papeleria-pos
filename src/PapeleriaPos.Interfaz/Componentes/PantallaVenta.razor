@@ -721,10 +721,6 @@
                     {
                         var aCobrar = EnEfectivo.ACobrarCentavos;
                         <div class="vn-separa"></div>
-                        @if (aCobrar > 0 && EnEfectivo.RedondeoCentavos != 0)
-                        {
-                            <div class="vn-linea"><span>En efectivo, al peso</span><strong>@Formato.Dinero(aCobrar)</strong></div>
-                        }
                         @* Tarjeta, transferencia o crédito: cada una en su renglón, con lo que faltaba; el efectivo cubre el resto. *@
                         @for (var k = 0; k < _otras.Count; k++)
                         {
@@ -2678,7 +2674,7 @@
 
     private long CreditoDelPanel => _otras.Where(o => o.Forma == FormaPago.Credito).Sum(o => o.Centavos ?? 0);
 
-    /// <summary>Lo que falta en efectivo después de las otras formas, al peso.</summary>
+    /// <summary>Lo que falta en efectivo después de las otras formas, exacto (2026-12-05).</summary>
     private EfectivoACobrar EnEfectivo => Actual.Venta.Efectivo(Otros);
 
     private long? PagoConCentavos => _pagoCon.Trim().Length == 0 ? EnEfectivo.ACobrarCentavos : Formato.LeerPesos(_pagoCon);

@@ -25,7 +25,9 @@ public sealed class VentasPorPeriodoImpresoTests
             new(new DateOnly(2026, 10, 20), 1234, 1250000, 2, 5000, 0, 0, [Forma(FormaPago.Efectivo, 1150000), Forma(FormaPago.Tarjeta, 100000)]),
             new(new DateOnly(2026, 10, 21), 55, 398000, 0, 0, 1, 4000, [Forma(FormaPago.Efectivo, 398000)]),
         };
-        var totales = new ResumenDeVentasDto(null, 1349, 2079250, 2, 5000, 1, 4000, [Forma(FormaPago.Efectivo, 1979250), Forma(FormaPago.Tarjeta, 100000)]);
+        // Con un redondeo al peso de antes del 2026-12-05.
+        var totales = new ResumenDeVentasDto(null, 1349, 2079250, 2, 5000, 1, 4000, [Forma(FormaPago.Efectivo, 1979250), Forma(FormaPago.Tarjeta, 100000)],
+            RedondeoCentavos: 50);
         return new VentasPorPeriodoDto(new DateOnly(2026, 10, 19), new DateOnly(2026, 10, 21), new DateOnly(2026, 10, 22), null, [], [], 1350, 0, 100,
             totales, dias, 0, 0, piloto);
     }
@@ -72,6 +74,15 @@ public sealed class VentasPorPeriodoImpresoTests
         Assert.Contains("El ticket cancelado ya no cuenta en lo vendido.", seguido);
         // Ningún ticket suelto.
         Assert.DoesNotContain("A-0", seguido);
+    }
+
+    /// <summary>La nota del redondeo al peso, solo si el periodo tiene días cobrados así: desde el 2026-12-05 el efectivo va exacto.</summary>
+    [Fact]
+    public void La_nota_del_redondeo_solo_sale_si_el_periodo_lo_tiene()
+    {
+        var periodo = Periodo();
+        Assert.Contains("El efectivo, sin el redondeo al peso.", Imprimir(periodo).Seguido);
+        Assert.DoesNotContain("redondeo", Imprimir(periodo with { Totales = periodo.Totales with { RedondeoCentavos = 0 } }).Seguido);
     }
 
     [Fact]

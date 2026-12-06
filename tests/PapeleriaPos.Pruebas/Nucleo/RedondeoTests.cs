@@ -5,7 +5,11 @@ using PapeleriaPos.Nucleo.Ventas;
 
 namespace PapeleriaPos.Pruebas.Nucleo;
 
-/// <summary>El cobro en efectivo se redondea al peso (fase 3, entrega 1): las ventas, los reembolsos y el corte.</summary>
+/// <summary>
+/// El efectivo se cobra exacto, como en eleventa (dueño, 2026-12-05: «lo único que se redondea son las impresiones»): las ventas, los
+/// reembolsos y el corte. Lo que se cobró al peso antes (fase 3) sigue cuadrando: cancelarlo regresa lo cobrado y sus devoluciones
+/// no regresan más de lo que entró.
+/// </summary>
 public class RedondeoTests
 {
     private static readonly DateTime Ahora = new(2026, 10, 7, 18, 0, 0, DateTimeKind.Utc);
@@ -33,104 +37,107 @@ public class RedondeoTests
         return venta;
     }
 
-    [Theory]
-    [InlineData(3749, 3700)]
-    [InlineData(3750, 3800)]
-    [InlineData(3700, 3700)]
-    [InlineData(49, 0)]
-    [InlineData(50, 100)]
-    public void Al_peso_mas_cercano_los_50_centavos_suben(long centavos, long redondeado) => Assert.Equal(redondeado, Redondeo.AlPeso(centavos));
+    private Devolucion Devolver(Venta venta, VentaLinea linea, params Devolucion[] anteriores)
+    {
+        var d = CalculoDevolucion.Armar(venta, [new LineaPorDevolver(linea.Id, Cantidad.Piezas(1))], Ids.Nuevo(), _turno.Id, Usuario, "x", Ahora, anteriores);
+        CalculoDevolucion.Aplicar(venta, d);
+        return d;
+    }
+
+    // ── Desde el 2026-12-05: exacto ──────────────────────────────────────────
 
     [Fact]
-    public void El_efectivo_se_cobra_al_peso_y_el_total_queda_exacto()
+    public void Una_venta_con_50_centavos_se_cobra_exacta()
     {
-        var abajo = Venta(3749);
-        var arriba = Venta(3750);
+        var venta = Venta(1250);
 
-        abajo.Pagar(1, [new CobroSolicitado(FormaPago.Efectivo, 5000)], Ahora);
-        var faltan = Assert.Throws<InvalidOperationException>(() => arriba.ValidarCobros([new CobroSolicitado(FormaPago.Efectivo, 3750)]));
-        arriba.Pagar(2, [new CobroSolicitado(FormaPago.Efectivo, 3800)], Ahora);
+        Assert.Equal(new EfectivoACobrar(1250, 1250), venta.Efectivo(0));
+        Assert.Equal((1250L, 1250L), venta.ValidarCobros([new CobroSolicitado(FormaPago.Efectivo, 1250)]));
+        var faltan = Assert.Throws<InvalidOperationException>(() => venta.ValidarCobros([new CobroSolicitado(FormaPago.Efectivo, 1200)]));
+        venta.Pagar(1, [new CobroSolicitado(FormaPago.Efectivo, 1250)], Ahora);
 
-        var efectivo = abajo.Cobros.Single();
-        Assert.Equal((3749L, -49L, 3700L), (abajo.TotalCentavos, abajo.RedondeoCentavos, abajo.TotalCobradoCentavos));
-        Assert.Equal((3700L, 5000L, 1300L), (efectivo.MontoCentavos, efectivo.RecibidoCentavos, efectivo.CambioCentavos));
         Assert.Contains("0.50", faltan.Message);
-        Assert.Equal((50L, 3800L, 0L), (arriba.RedondeoCentavos, arriba.Cobros.Single().MontoCentavos, arriba.CambioCentavos));
-        // El IVA se desglosa del total exacto, no del redondeado.
-        Assert.Equal(3749 - Redondeo.Dividir(3749 * 100L, 116), abajo.IvaCentavos);
+        var efectivo = venta.Cobros.Single();
+        Assert.Equal((1250L, 0L, 1250L), (venta.TotalCentavos, venta.RedondeoCentavos, venta.TotalCobradoCentavos));
+        Assert.Equal((1250L, 1250L, 0L), (efectivo.MontoCentavos, efectivo.RecibidoCentavos, efectivo.CambioCentavos));
     }
 
     [Fact]
-    public void Con_tarjeta_solo_se_redondea_lo_que_falta_en_efectivo()
+    public void El_cambio_lleva_centavos()
+    {
+        var venta = Venta(1249);
+
+        venta.Pagar(1, [new CobroSolicitado(FormaPago.Efectivo, 2000)], Ahora);
+
+        Assert.Equal((0L, 1249L, 751L), (venta.RedondeoCentavos, venta.Cobros.Single().MontoCentavos, venta.CambioCentavos));
+        // El IVA se desglosa del total, como siempre.
+        Assert.Equal(1249 - Redondeo.Dividir(1249 * 100L, 116), venta.IvaCentavos);
+    }
+
+    [Fact]
+    public void Con_tarjeta_el_efectivo_cubre_exacto_lo_que_falta()
     {
         var mixta = Venta(5049);
-        var todoTarjeta = Venta(5049);
 
-        mixta.Pagar(1, [new CobroSolicitado(FormaPago.Tarjeta, 2000, "123"), new CobroSolicitado(FormaPago.Efectivo, 3000)], Ahora);
-        todoTarjeta.Pagar(2, [new CobroSolicitado(FormaPago.Tarjeta, 5049, "456")], Ahora);
+        var faltan = Assert.Throws<InvalidOperationException>(() =>
+            mixta.ValidarCobros([new CobroSolicitado(FormaPago.Tarjeta, 2000, "123"), new CobroSolicitado(FormaPago.Efectivo, 3000)]));
+        mixta.Pagar(1, [new CobroSolicitado(FormaPago.Tarjeta, 2000, "123"), new CobroSolicitado(FormaPago.Efectivo, 5000)], Ahora);
 
+        Assert.Contains("0.49", faltan.Message);
         Assert.Equal(2000, mixta.Cobros.Single(c => c.Forma == FormaPago.Tarjeta).MontoCentavos);
-        Assert.Equal(3000, mixta.Cobros.Single(c => c.Forma == FormaPago.Efectivo).MontoCentavos);
-        Assert.Equal(-49, mixta.RedondeoCentavos);
-        Assert.Equal((0L, false), (todoTarjeta.RedondeoCentavos, todoTarjeta.LlevaEfectivo));
+        var efectivo = mixta.Cobros.Single(c => c.Forma == FormaPago.Efectivo);
+        Assert.Equal((3049L, 5000L, 1951L), (efectivo.MontoCentavos, efectivo.RecibidoCentavos, efectivo.CambioCentavos));
+        Assert.Equal((0L, 5049L), (mixta.RedondeoCentavos, mixta.TotalCobradoCentavos));
     }
 
     [Fact]
-    public void Lo_que_cuesta_menos_de_50_centavos_se_cobra_a_un_peso()
+    public void Lo_que_cuesta_menos_de_un_peso_se_cobra_exacto()
     {
         var clip = Venta(30);
 
-        Assert.Equal(new EfectivoACobrar(30, 100), clip.Efectivo(0));
+        Assert.Equal(new EfectivoACobrar(30, 30), clip.Efectivo(0));
         clip.Pagar(1, [new CobroSolicitado(FormaPago.Efectivo, 100)], Ahora);
-        Assert.Equal(70, clip.RedondeoCentavos);
+        Assert.Equal((0L, 30L, 70L), (clip.RedondeoCentavos, clip.Cobros.Single().MontoCentavos, clip.CambioCentavos));
     }
 
     [Fact]
-    public void Las_impresiones_no_se_redondean()
+    public void La_mercancia_y_las_impresiones_van_exactas()
     {
         var venta = Venta(1025);
         venta.FijarImpresiones(450, 120);
 
-        // La goma se redondea ($10.25 → $10) y las impresiones van exactas ($4.50).
-        Assert.Equal(new EfectivoACobrar(1475, 1450), venta.Efectivo(0));
-        Assert.Equal(new EfectivoACobrar(1475, 1475), venta.Efectivo(0, redondear: false));
+        Assert.Equal(new EfectivoACobrar(1475, 1475), venta.Efectivo(0));
+        Assert.Equal(new EfectivoACobrar(475, 475), venta.Efectivo(1000));
     }
 
     [Fact]
-    public void Con_impresiones_el_efectivo_cubre_primero_la_mercancia()
+    public void Las_devoluciones_regresan_lo_devuelto_exacto()
     {
-        // Impresiones $10.00 y una goma de $20.49.
-        var venta = Venta(2049);
-        venta.FijarImpresiones(1000, 300);
+        var venta = Venta(1025, 224);
+        venta.Pagar(1, [new CobroSolicitado(FormaPago.Efectivo, 5000)], Ahora);
 
-        Assert.Equal(new EfectivoACobrar(1049, 1000), venta.Efectivo(2000));
-        // Lo que falta después de la tarjeta son centavos de la goma: se cobra el peso mínimo.
-        Assert.Equal(new EfectivoACobrar(49, 100), venta.Efectivo(3000));
+        var primera = Devolver(venta, venta.Lineas.Single(l => l.Descripcion == "Goma"));
+        var segunda = Devolver(venta, venta.Lineas.Single(l => l.Descripcion == "Lápiz"), primera);
+        var corte = CalculoCorte.Calcular(_turno, [venta], [], TipoCorte.X, Usuario, Ahora, devoluciones: [primera, segunda]);
+
+        Assert.Equal((1025L, 1025L, 0L), (primera.TotalCentavos, primera.ReembolsoEfectivoCentavos, primera.RedondeoCentavos));
+        Assert.Equal((224L, 224L, 0L), (segunda.TotalCentavos, segunda.ReembolsoEfectivoCentavos, segunda.RedondeoCentavos));
+        Assert.Equal((0L, 50000L), (corte.RedondeoCentavos, corte.EsperadoCentavos));
     }
 
     [Fact]
-    public void Una_goma_de_30_centavos_con_impresiones_no_paga_el_peso_minimo()
+    public void Lo_pagado_con_tarjeta_se_regresa_en_efectivo_exacto()
     {
-        var venta = Venta(30);
-        venta.FijarImpresiones(1000, 300);
+        var venta = Venta(1249);
+        venta.Pagar(1, [new CobroSolicitado(FormaPago.Tarjeta, 1249, "123")], Ahora);
 
-        Assert.Equal(new EfectivoACobrar(1030, 1000), venta.Efectivo(0));
+        var devolucion = Devolver(venta, venta.Lineas.Single());
+
+        Assert.Equal((1249L, 0L), (devolucion.ReembolsoEfectivoCentavos, devolucion.RedondeoCentavos));
     }
 
     [Fact]
-    public void Lo_pagado_con_tarjeta_se_regresa_en_pesos()
-    {
-        var venta = Venta(3749);
-        venta.Pagar(1, [new CobroSolicitado(FormaPago.Tarjeta, 3749, "123")], Ahora);
-
-        var devolucion = CalculoDevolucion.Armar(venta, [new LineaPorDevolver(venta.Lineas.Single().Id, Cantidad.Piezas(1))], Ids.Nuevo(), _turno.Id,
-            Usuario, "x", Ahora);
-
-        Assert.Equal((3700L, -49L), (devolucion.ReembolsoEfectivoCentavos, devolucion.RedondeoCentavos));
-    }
-
-    [Fact]
-    public void Tres_piezas_pagadas_con_tarjeta_devueltas_una_por_una_salen_en_pesos()
+    public void Tres_piezas_devueltas_una_por_una_suman_lo_cobrado()
     {
         var venta = new Venta { TurnoId = _turno.Id, Serie = "A" };
         var linea = venta.AgregarProducto(_goma, _piezaGoma, Cantidad.Piezas(3), [new Precio { VarianteId = _goma.VarianteId, PrecioCentavos = 3333 }]);
@@ -138,47 +145,10 @@ public class RedondeoTests
 
         var anteriores = new List<Devolucion>();
         for (var i = 0; i < 3; i++)
-        {
-            var d = CalculoDevolucion.Armar(venta, [new LineaPorDevolver(linea.Id, Cantidad.Piezas(1))], Ids.Nuevo(), _turno.Id, Usuario, "x", Ahora, anteriores);
-            CalculoDevolucion.Aplicar(venta, d);
-            anteriores.Add(d);
-        }
+            anteriores.Add(Devolver(venta, linea, [.. anteriores]));
 
-        Assert.Equal([3300L, 3400L, 3300L], anteriores.Select(d => d.ReembolsoEfectivoCentavos));
-        Assert.All(anteriores, d => Assert.Equal(0, d.ReembolsoEfectivoCentavos % 100));
-    }
-
-    [Fact]
-    public void Lo_que_se_cobro_sin_conexion_antes_del_redondeo_se_cobra_exacto()
-    {
-        var venta = Venta(1250);
-
-        venta.Pagar(1, [new CobroSolicitado(FormaPago.Efectivo, 1250)], Ahora, redondear: false);
-
-        Assert.Equal((0L, 1250L), (venta.RedondeoCentavos, venta.Cobros.Single().MontoCentavos));
-    }
-
-    [Fact]
-    public void Las_devoluciones_regresan_pesos_y_al_final_lo_que_se_pago()
-    {
-        // $10.25 + $27.24 = $37.49, pagado en efectivo: $37.
-        var venta = Venta(1025, 2724);
-        venta.Pagar(1, [new CobroSolicitado(FormaPago.Efectivo, 3700)], Ahora);
-        var goma = venta.Lineas.Single(l => l.Descripcion == "Goma");
-        var lapiz = venta.Lineas.Single(l => l.Descripcion == "Lápiz");
-
-        var primera = CalculoDevolucion.Armar(venta, [new LineaPorDevolver(goma.Id, Cantidad.Piezas(1))], Ids.Nuevo(), _turno.Id, Usuario, "No era", Ahora);
-        CalculoDevolucion.Aplicar(venta, primera);
-        var segunda = CalculoDevolucion.Armar(venta, [new LineaPorDevolver(lapiz.Id, Cantidad.Piezas(1))], Ids.Nuevo(), _turno.Id, Usuario, "Tampoco", Ahora,
-            [primera]);
-        CalculoDevolucion.Aplicar(venta, segunda);
-        var corte = CalculoCorte.Calcular(_turno, [venta], [], TipoCorte.X, Usuario, Ahora, devoluciones: [primera, segunda]);
-
-        Assert.Equal((1025L, 1000L, -25L), (primera.TotalCentavos, primera.ReembolsoEfectivoCentavos, primera.RedondeoCentavos));
-        Assert.Equal((2724L, 2700L, -24L), (segunda.TotalCentavos, segunda.ReembolsoEfectivoCentavos, segunda.RedondeoCentavos));
-        // Se regresó exactamente lo que se cobró, y en el corte el redondeo se anula.
-        Assert.Equal(venta.TotalCobradoCentavos, primera.ReembolsoEfectivoCentavos + segunda.ReembolsoEfectivoCentavos);
-        Assert.Equal((0L, 50000L), (corte.RedondeoCentavos, corte.EsperadoCentavos));
+        Assert.Equal([3333L, 3333L, 3333L], anteriores.Select(d => d.ReembolsoEfectivoCentavos));
+        Assert.All(anteriores, d => Assert.Equal(0, d.RedondeoCentavos));
     }
 
     [Fact]
@@ -189,39 +159,130 @@ public class RedondeoTests
         var linea = venta.AgregarProducto(_goma, _piezaGoma, Cantidad.Piezas(2), [new Precio { VarianteId = _goma.VarianteId, PrecioCentavos = 50 }]);
         venta.Pagar(1, [new CobroSolicitado(FormaPago.Efectivo, 100)], Ahora);
 
-        var una = CalculoDevolucion.Armar(venta, [new LineaPorDevolver(linea.Id, Cantidad.Piezas(1))], Ids.Nuevo(), _turno.Id, Usuario, "x", Ahora);
-        CalculoDevolucion.Aplicar(venta, una);
-        var otra = CalculoDevolucion.Armar(venta, [new LineaPorDevolver(linea.Id, Cantidad.Piezas(1))], Ids.Nuevo(), _turno.Id, Usuario, "x", Ahora, [una]);
+        var una = Devolver(venta, linea);
+        var otra = Devolver(venta, linea, una);
 
-        Assert.Equal(100, una.ReembolsoEfectivoCentavos + otra.ReembolsoEfectivoCentavos);
+        Assert.Equal((50L, 50L), (una.ReembolsoEfectivoCentavos, otra.ReembolsoEfectivoCentavos));
     }
 
     [Fact]
-    public void Al_cancelar_se_regresa_lo_cobrado_y_el_redondeo_se_anula()
+    public void Al_cancelar_se_regresa_lo_cobrado_exacto()
     {
-        var cancelada = Venta(3750);
+        var cancelada = Venta(1250);
         cancelada.Pagar(1, [new CobroSolicitado(FormaPago.Efectivo, 5000)], Ahora);
-        var vigente = Venta(3749);
-        vigente.Pagar(2, [new CobroSolicitado(FormaPago.Efectivo, 3700)], Ahora);
+        var vigente = Venta(1249);
+        vigente.Pagar(2, [new CobroSolicitado(FormaPago.Efectivo, 1249)], Ahora);
 
         var cancelacion = CalculoDevolucion.ArmarCancelacion(cancelada, _turno.Id, Usuario, "Se arrepintió", Ahora);
         CalculoDevolucion.Aplicar(cancelada, cancelacion);
         var corte = CalculoCorte.Calcular(_turno, [cancelada, vigente], [], TipoCorte.X, Usuario, Ahora, devoluciones: [cancelacion]);
 
-        Assert.Equal((3800L, 50L), (cancelacion.ReembolsoEfectivoCentavos, cancelacion.RedondeoCentavos));
-        // Entraron $38 + $37, salieron $38: el esperado es lo que de verdad hay en el cajón.
-        Assert.Equal(50000 + 3800 + 3700 - 3800, corte.EsperadoCentavos);
-        Assert.Equal(-49, corte.RedondeoCentavos);
+        Assert.Equal((1250L, 0L), (cancelacion.ReembolsoEfectivoCentavos, cancelacion.RedondeoCentavos));
+        Assert.Equal(50000 + 1250 + 1249 - 1250, corte.EsperadoCentavos);
+        Assert.Equal(0, corte.RedondeoCentavos);
     }
 
     [Fact]
     public void La_cancelacion_con_tarjeta_regresa_en_efectivo_solo_lo_que_entro_en_efectivo()
     {
         var venta = Venta(5049);
-        venta.Pagar(1, [new CobroSolicitado(FormaPago.Tarjeta, 2000, "123"), new CobroSolicitado(FormaPago.Efectivo, 3000)], Ahora);
+        venta.Pagar(1, [new CobroSolicitado(FormaPago.Tarjeta, 2000, "123"), new CobroSolicitado(FormaPago.Efectivo, 3049)], Ahora);
 
         var cancelacion = CalculoDevolucion.ArmarCancelacion(venta, _turno.Id, Usuario, "x", Ahora);
 
-        Assert.Equal((5049L, 3000L, -49L), (cancelacion.TotalCentavos, cancelacion.ReembolsoEfectivoCentavos, cancelacion.RedondeoCentavos));
+        Assert.Equal((5049L, 3049L, 0L), (cancelacion.TotalCentavos, cancelacion.ReembolsoEfectivoCentavos, cancelacion.RedondeoCentavos));
+    }
+
+    // ── Lo que se cobró al peso antes del 2026-12-05 ─────────────────────────
+
+    [Theory]
+    [InlineData(1249, 1200)]
+    [InlineData(1250, 1300)]
+    [InlineData(1200, 1200)]
+    [InlineData(49, 0)]
+    [InlineData(50, 100)]
+    public void Al_peso_mas_cercano_los_50_centavos_suben(long centavos, long redondeado) => Assert.Equal(redondeado, Redondeo.AlPeso(centavos));
+
+    [Fact]
+    public void Lo_que_una_caja_de_antes_cobro_al_peso_se_guarda_como_se_cobro()
+    {
+        // Una caja de antes, sin conexión: la mercancía al peso (al menos $1) y las impresiones exactas. Sube así y así se guarda.
+        var arriba = Venta(1250);
+        var clip = Venta(30);
+        var conImpresiones = Venta(1025);
+        conImpresiones.FijarImpresiones(450, 120);
+
+        arriba.Pagar(1, [new CobroSolicitado(FormaPago.Efectivo, 2000)], Ahora, alPesoDeAntes: true);
+        clip.Pagar(2, [new CobroSolicitado(FormaPago.Efectivo, 100)], Ahora, alPesoDeAntes: true);
+        conImpresiones.Pagar(3, [new CobroSolicitado(FormaPago.Efectivo, 1450)], Ahora, alPesoDeAntes: true);
+
+        Assert.Equal((50L, 1300L, 700L), (arriba.RedondeoCentavos, arriba.Cobros.Single().MontoCentavos, arriba.CambioCentavos));
+        Assert.Equal((70L, 100L), (clip.RedondeoCentavos, clip.Cobros.Single().MontoCentavos));
+        Assert.Equal((-25L, 1450L), (conImpresiones.RedondeoCentavos, conImpresiones.Cobros.Single().MontoCentavos));
+    }
+
+    [Fact]
+    public void Cancelar_una_venta_cobrada_al_peso_regresa_lo_que_se_cobro()
+    {
+        var cancelada = Venta(1250);
+        cancelada.Pagar(1, [new CobroSolicitado(FormaPago.Efectivo, 5000)], Ahora, alPesoDeAntes: true);
+        var vigente = Venta(1249);
+        vigente.Pagar(2, [new CobroSolicitado(FormaPago.Efectivo, 1200)], Ahora, alPesoDeAntes: true);
+
+        var cancelacion = CalculoDevolucion.ArmarCancelacion(cancelada, _turno.Id, Usuario, "Se arrepintió", Ahora);
+        CalculoDevolucion.Aplicar(cancelada, cancelacion);
+        var corte = CalculoCorte.Calcular(_turno, [cancelada, vigente], [], TipoCorte.X, Usuario, Ahora, devoluciones: [cancelacion]);
+
+        Assert.Equal((1300L, 50L), (cancelacion.ReembolsoEfectivoCentavos, cancelacion.RedondeoCentavos));
+        // Entraron $13 + $12, salieron $13: el esperado es lo que de verdad hay en el cajón.
+        Assert.Equal(50000 + 1300 + 1200 - 1300, corte.EsperadoCentavos);
+        Assert.Equal(-49, corte.RedondeoCentavos);
+    }
+
+    [Fact]
+    public void De_una_venta_cobrada_de_mas_la_parcial_va_exacta_y_la_ultima_regresa_el_redondeo()
+    {
+        // $10.25 + $2.25 = $12.50, cobrado en $13.
+        var venta = Venta(1025, 225);
+        venta.Pagar(1, [new CobroSolicitado(FormaPago.Efectivo, 1300)], Ahora, alPesoDeAntes: true);
+
+        var primera = Devolver(venta, venta.Lineas.Single(l => l.Descripcion == "Goma"));
+        var segunda = Devolver(venta, venta.Lineas.Single(l => l.Descripcion == "Lápiz"), primera);
+        var corte = CalculoCorte.Calcular(_turno, [venta], [], TipoCorte.X, Usuario, Ahora, devoluciones: [primera, segunda]);
+
+        Assert.Equal((1025L, 0L), (primera.ReembolsoEfectivoCentavos, primera.RedondeoCentavos));
+        Assert.Equal((275L, 50L), (segunda.ReembolsoEfectivoCentavos, segunda.RedondeoCentavos));
+        // Se regresó exactamente lo que entró, y en el corte el redondeo se anula.
+        Assert.Equal(venta.TotalCobradoCentavos, primera.ReembolsoEfectivoCentavos + segunda.ReembolsoEfectivoCentavos);
+        Assert.Equal((0L, 50000L), (corte.RedondeoCentavos, corte.EsperadoCentavos));
+    }
+
+    [Fact]
+    public void De_una_venta_cobrada_de_menos_la_parcial_no_regresa_mas_de_lo_que_entro()
+    {
+        // $12.40 + 9 centavos = $12.49, cobrado en $12: devolver solo la goma regresa los $12 que entraron, no $12.40.
+        var venta = Venta(1240, 9);
+        venta.Pagar(1, [new CobroSolicitado(FormaPago.Efectivo, 1200)], Ahora, alPesoDeAntes: true);
+
+        var goma = Devolver(venta, venta.Lineas.Single(l => l.Descripcion == "Goma"));
+        var lapiz = Devolver(venta, venta.Lineas.Single(l => l.Descripcion == "Lápiz"), goma);
+        var corte = CalculoCorte.Calcular(_turno, [venta], [], TipoCorte.X, Usuario, Ahora, devoluciones: [goma, lapiz]);
+
+        Assert.Equal((1200L, -40L), (goma.ReembolsoEfectivoCentavos, goma.RedondeoCentavos));
+        Assert.Equal((0L, -9L), (lapiz.ReembolsoEfectivoCentavos, lapiz.RedondeoCentavos));
+        Assert.Equal((0L, 50000L), (corte.RedondeoCentavos, corte.EsperadoCentavos));
+    }
+
+    [Fact]
+    public void De_una_venta_cobrada_al_peso_con_tarjeta_se_regresa_lo_que_entro()
+    {
+        // $50.49: $20 con tarjeta y $30.49 que la caja de antes cobró en $30.
+        var venta = Venta(5049);
+        venta.Pagar(1, [new CobroSolicitado(FormaPago.Tarjeta, 2000, "123"), new CobroSolicitado(FormaPago.Efectivo, 3000)], Ahora, alPesoDeAntes: true);
+
+        var devolucion = Devolver(venta, venta.Lineas.Single());
+
+        Assert.Equal((-49L, 5000L), (venta.RedondeoCentavos, venta.TotalCobradoCentavos));
+        Assert.Equal((5000L, -49L), (devolucion.ReembolsoEfectivoCentavos, devolucion.RedondeoCentavos));
     }
 }

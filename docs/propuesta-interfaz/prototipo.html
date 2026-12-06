@@ -974,7 +974,6 @@ const AJUSTES = [
     { id: 'logo', t: 'Logotipo', d: 'Se convierte a blanco y negro para el ticket.', tipo: 'boton', v: 'Cambiar logotipo…' },
   ] },
   { id: 'venta', nombre: 'Venta y cobro', icono: 'i-efectivo', desc: 'Cómo se vende y se cobra en todas las cajas.', ajustes: [
-    { id: 'redondeo', t: 'Cobrar el efectivo al peso', d: '$37.49 → $37 y $37.50 → $38. Tarjeta y transferencia van exactas.', tipo: 'si', v: true, vivo: true },
     { id: 'formas', t: 'Otras formas de pago', tipo: 'multi', opciones: ['Tarjeta', 'Transferencia', 'Crédito'], v: ['Tarjeta', 'Transferencia', 'Crédito'], vivo: true },
     { id: 'comision', t: 'Comisión de la terminal de tarjeta', d: 'Se resta en la ganancia real del mes.', tipo: 'numero', sufijo: '%', v: 3.5 },
     { id: 'refTarjeta', t: 'Pedir la referencia de la terminal', tipo: 'si', v: true },
@@ -1153,7 +1152,6 @@ const aCentavos = t => { const v = parseFloat(String(t).replace(/[$,\s]/g, ''));
 const hora = () => new Date().toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit', hour12: false });
 const serie = () => S.caja === 'principal' ? 'A' : 'B';
 const nombreCaja = () => S.caja === 'principal' ? 'Caja 1' : 'Caja 2';
-const alPeso = c => S.config.redondeo ? Math.round(c / 100) * 100 : c;
 const enEntrada = () => !S.sesion || ['entrada', 'otro-turno', 'abrir-turno'].includes(S.vista);
 
 /* ——— Permisos: lo mismo que decidirá el servicio ——— */
@@ -1203,7 +1201,7 @@ function totales(t) {
     total += c.importe; ahorro += c.ahorro; desc += c.desc;
     articulos += l.tipo === 'impresiones' ? l.trabajos.length : (l.tipo !== 'comun' && prod(l.pid).unidad === 'm') ? 1 : l.cant;
   }
-  return { total, ahorro, desc, articulos, efectivo: alPeso(total) };
+  return { total, ahorro, desc, articulos };
 }
 
 /* ——— Sonido: un pitido corto al agregar, uno grave al fallar ——— */
@@ -2176,7 +2174,6 @@ function panelResumenA() {
     <div class="total-ticket">
       <div class="tt-cab"><span>Total</span><span>${tot.articulos} artículo${tot.articulos === 1 ? '' : 's'}</span></div>
       <div class="tt-cifra ${t.lineas.length ? '' : 'vacio'}">${dinero(tot.total)}</div>
-      ${tot.efectivo !== tot.total ? `<div class="tt-linea"><span>En efectivo, al peso</span><strong>${dinero(tot.efectivo)}</strong></div>` : ''}
       ${tot.ahorro ? `<div class="tt-linea verde"><span>Ahorro por mayoreo</span><span>${dinero(tot.ahorro)}</span></div>` : ''}
       ${tot.desc ? `<div class="tt-linea verde"><span>Descuentos</span><span>−${dinero(tot.desc)}</span></div>` : ''}
       <button class="btn-cobrar" data-act="hacer" data-arg="cobrar" ${t.lineas.length ? '' : 'disabled'}><span>Cobrar</span><kbd>F12</kbd></button>
@@ -2212,7 +2209,7 @@ function cuentas(src) {
   const tot = totales(S.ticket);
   const otros = src.pagos.reduce((a, x) => a + aCentavos(x.monto), 0);
   const resto = Math.max(0, tot.total - otros);
-  const enEfectivo = resto ? alPeso(resto) : 0;
+  const enEfectivo = resto;
   const exacto = src.recibido === '';
   const recibido = exacto ? enEfectivo : aCentavos(src.recibido);
   return { tot, otros, resto, enEfectivo, recibido, exacto, cambio: recibido - enEfectivo };
@@ -2243,8 +2240,7 @@ function htmlCobro(src, nombre) {
   ].filter(Boolean).join('');
   const listo = k.enEfectivo === 0 || k.cambio >= 0;
   const etiqueta = !listo ? 'Falta dinero' : k.enEfectivo === 0 ? `Cobrar ${dinero(k.tot.total)}` : k.exacto ? `Cobrar exacto ${dinero(k.enEfectivo + k.otros)}` : `Cobrar · cambio ${dinero(k.cambio)}`;
-  return `${k.enEfectivo && k.enEfectivo !== k.resto ? `<div class="tt-linea"><span>En efectivo, al peso</span><strong>${dinero(k.enEfectivo)}</strong></div>` : ''}
-    ${filas}
+  return `${filas}
     ${k.enEfectivo ? `<div class="campo grande"><div class="campo-cab"><label for="${idRecibido}">Pagó con</label>${formas ? `<span class="formas">${formas}</span>` : ''}</div><input id="${idRecibido}" data-in="cobro-recibido" data-src="${nombre}" inputmode="decimal" value="${esc(src.recibido)}" placeholder="${dinero(k.enEfectivo)}"></div>`
       : formas ? `<div class="campo-cab"><span class="nota">Otra forma</span><span class="formas">${formas}</span></div>` : ''}
     ${vivo}

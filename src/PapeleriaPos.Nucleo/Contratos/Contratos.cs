@@ -242,7 +242,9 @@ public sealed record CobroTicketDto(FormaPago Forma, long MontoCentavos, long Re
 public sealed record LogoTicketDto(int Ancho, int Alto, string BitsBase64);
 
 /// <param name="TotalCentavos">Exacto: la suma de las líneas, con el IVA incluido.</param>
-/// <param name="RedondeoCentavos">El del efectivo al peso (fase 3): lo que pagó el cliente es el total más esto.</param>
+/// <param name="RedondeoCentavos">
+/// El del efectivo al peso (fase 3, hasta el 2026-12-05; desde entonces, cero): lo que pagó el cliente es el total más esto.
+/// </param>
 /// <param name="Cliente">El nombre del cliente registrado: "Escuela Benito Juárez" (sin sus privilegios desde el 2026-11-21).</param>
 /// <param name="Folio">El de esta caja (A-000123): con él se abre la devolución en la caja nueva.</param>
 /// <param name="FolioEleventa">En el piloto, el que le dio eleventa si llegó a tiempo: es el que se imprime, para devolver en cualquier caja.</param>
@@ -723,7 +725,10 @@ public sealed record SolicitudDevolucion(
     Guid UsuarioId, Guid CajaId, string Motivo, IReadOnlyList<LineaDevolucionSolicitada> Lineas, Guid? AutorizacionId = null, Guid? Id = null);
 
 /// <summary>Comprobante que se imprime al reembolsar.</summary>
-/// <param name="RedondeoCentavos">El del efectivo al peso: lo que sale en efectivo de lo devuelto (o, al cancelar, el de la venta).</param>
+/// <param name="RedondeoCentavos">
+/// Lo que sale en efectivo menos lo devuelto (al cancelar, el de la venta): distinto de cero solo con una venta cobrada al peso, antes del
+/// 2026-12-05.
+/// </param>
 /// <param name="CobradoSinEfectivoCentavos">En una cancelación, lo que se pagó con tarjeta o transferencia: se regresa por ese medio.</param>
 public sealed record ComprobanteDevolucionDto(
     string Folio, bool EsCancelacion, long TotalCentavos, long ReembolsoEfectivoCentavos, string Motivo, DateTime FechaLocal, string Caja,
@@ -983,7 +988,10 @@ public sealed record LineaContingenciaDto(
     Guid? VarianteId, Guid? PresentacionId, string Descripcion, long CantidadMilesimas, long PrecioCentavos, int? DescuentoCentesimas = null,
     long? DescuentoCentavos = null, string? MotivoDescuento = null, Guid? PromocionId = null, string? Promocion = null, long AhorroPromocionCentavos = 0);
 
-/// <param name="RedondeoCentavos">El que cobró la caja. Vacío en lo que se cobró antes de que existiera el redondeo: eso se vuelve a cobrar exacto.</param>
+/// <param name="RedondeoCentavos">
+/// El que cobró la caja: cero desde el 2026-12-05 (el efectivo va exacto), y vacío en lo que se cobró antes de la fase 3; las dos se guardan
+/// exactas. Distinto de cero solo en lo que cobró una caja de antes con el redondeo al peso: se guarda como se cobró.
+/// </param>
 /// <param name="SaldoConocidoCentavos">Si fió: lo que la caja creía que debía (con eso imprimió el ticket).</param>
 /// <param name="ExcesoAutorizadoCentavos">Si fió: lo que pasó del límite con permiso en la caja.</param>
 /// <param name="VenceCredito">Si fió: el vencimiento que se imprimió.</param>
@@ -1659,7 +1667,7 @@ public sealed record CuentaClienteDto(CreditoClienteDto Credito, IReadOnlyList<M
 // ── Estado de cuenta y saldo a favor (fase 3, entrega 2, parte 3) ───────────
 
 /// <summary>Devolverle en efectivo lo que tiene a favor. El Id lo pone la caja: si llega dos veces, se guarda una.</summary>
-/// <param name="MontoCentavos">Vacío: todo (al peso).</param>
+/// <param name="MontoCentavos">Vacío: todo.</param>
 /// <param name="SaldoVistoCentavos">El saldo que vio la caja: si cambió mientras tanto, no se guarda.</param>
 /// <param name="AutorizacionId">La del encargado, si la regla la pide.</param>
 public sealed record SolicitudDevolverSaldo(

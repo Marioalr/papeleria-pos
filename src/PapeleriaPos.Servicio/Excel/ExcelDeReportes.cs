@@ -203,7 +203,7 @@ internal static class ExcelDeReportes
         var fila = LibroExcel.Encabezado(hoja, quien, $"Por forma de pago · {titulo}",
         [
             .. notas,
-            "Lo cobrado de cada forma (el efectivo, sin el redondeo al peso) menos lo devuelto en la forma en que se regresó: suman la venta "
+            "Lo cobrado de cada forma (el efectivo, sin el redondeo al peso de lo que se cobró así hasta el 2026-12-05) menos lo devuelto en la forma en que se regresó: suman la venta "
             + "neta de lo vendido aquí (el historial de eleventa no trae la forma de pago).",
         ]);
         var total = r.FormasDePago.Where(f => f.Centavos > 0).Sum(f => f.Centavos);

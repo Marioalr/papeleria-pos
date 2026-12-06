@@ -83,7 +83,7 @@ internal static class ExcelDeVentasPorPeriodo
             ("Venta neta", t.VentaCentavos, FormatoCelda.Dinero, true),
             (t.Cancelados == 1 ? "Cancelado (1 cancelación)" : $"Cancelado ({t.Cancelados} cancelaciones)", t.CanceladosCentavos, FormatoCelda.Dinero, false),
         };
-        renglones.AddRange(t.Formas.Select(f => ($"{TextosDeReportes.Forma(f.Forma)}{(f.Forma == FormaPago.Efectivo ? " (sin el redondeo al peso)" : "")}",
+        renglones.AddRange(t.Formas.Select(f => ($"{TextosDeReportes.Forma(f.Forma)}{(f.Forma == FormaPago.Efectivo && t.RedondeoCentavos != 0 ? " (sin el redondeo al peso)" : "")}",
             (object?)f.Centavos, FormatoCelda.Dinero, false)));
         LibroExcel.Totales(hoja, ultima + 2, "Totales del período", columnaTotal, renglones);
     }
@@ -96,7 +96,7 @@ internal static class ExcelDeVentasPorPeriodo
     private static void PorDia(IXLWorksheet hoja, VentasPorPeriodoDto d, QuienExporta quien, string titulo, List<string?> notas)
     {
         var fila = LibroExcel.Encabezado(hoja, quien, $"{titulo}, por día",
-            [.. notas, "Cada forma de pago es lo cobrado así (el efectivo, sin el redondeo al peso): suman lo vendido."]);
+            [.. notas, $"Cada forma de pago es lo cobrado así{(d.Totales.RedondeoCentavos != 0 ? " (el efectivo, sin el redondeo al peso)" : "")}: suman lo vendido."]);
         var conAlgo = d.Dias.Where(x => x.Fecha is not null).ToDictionary(x => x.Fecha!.Value);
         var dias = conAlgo.Count == 0
             ? []
