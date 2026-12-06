@@ -18,10 +18,12 @@ El centro del proyecto: que la sucursal funcione bien y con control aunque el du
 - **Mayoreo por escalas** (fase 3): el precio baja solo al llegar a la cantidad (o al escanear el paquete); el
   renglón y el ticket dicen desde cuánto y cuánto se ahorró. F11 ya no cambia el precio: muestra las escalas del
   producto, o con las piezas escritas antes (como en eleventa) pone esa cantidad.
-- **Redondeo al peso** del cobro en efectivo (fase 3): al peso más cercano y al menos $1; la tarjeta y la transferencia
-  van exactas y las impresiones no se redondean. El total y el IVA quedan exactos; el redondeo va aparte en el ticket
-  («Total a pagar») y en el corte. Lo que se regresa en efectivo también sale en pesos, y al cancelar se regresa lo
-  cobrado.
+- **El efectivo, exacto** (corrección del dueño, 2026-12-05): la mercancía se cobra al centavo, como en eleventa (una
+  venta de $12.50 se cobra $12.50), y lo que se regresa en efectivo, los abonos y el saldo a favor también. Lo único que
+  se redondea son las impresiones, con el «Redondear el precio a» de su impresora. Del 2026-10-07 al 2026-12-05 el
+  efectivo se redondeó al peso (fase 3): esas ventas guardan su redondeo, que sale aparte en su ticket («Total a
+  pagar») y en el corte; al cancelarlas se regresa lo cobrado y sus devoluciones no regresan más de lo que entró
+  ([fase 3](fase-3-precios-clientes.md#1-mayoreo-y-redondeo)).
 - **Clientes registrados** (fase 3): los de confianza, dados de alta a mano en el módulo «Clientes» por el dueño o el
   encargado (nombre, teléfono y notas, sin RFC). Con CTRL+L se elige el del ticket por nombre o teléfono, y queda
   aunque no lleve descuento; el ticket dice su nombre y sus privilegios. Privilegios por cliente:
@@ -44,15 +46,15 @@ El centro del proyecto: que la sucursal funcione bien y con control aunque el du
 - **Crédito** (fase 3): solo para clientes registrados a los que el dueño les da un límite (cero: sin crédito) y un
   plazo (30 días al empezar). Sin recargos.
   - **Fiar:** en F12, «A crédito» con una parte o todo («El resto a crédito», «Todo a crédito»). Lo fiado va exacto y el
-    efectivo que falte se redondea como siempre. Pasar el límite lo autoriza el encargado (o el dueño). Lo vencido no
+    efectivo que falte, también. Pasar el límite lo autoriza el encargado (o el dueño). Lo vencido no
     impide fiar: al elegir al cliente, la franja de arriba dice cuánto debe y cuánto está vencido. Un cliente sin crédito
     puede usar lo que tenga a favor.
   - **El ticket** trae «SU CUENTA»: lo fiado, cuánto debe con eso y hasta cuándo paga esta compra (lo de antes vence
     cuando decía su ticket). Si lo cubrió su saldo a favor, dice cuánto le queda a favor.
   - Si se pierde la respuesta al fiar, el ticket no se cobra de otra forma: espera la conexión y se manda otra vez (si ya
     había quedado, sale el mismo ticket, sin fiar dos veces).
-  - **Abonos (CTRL+B)** en cualquier caja con su turno: en efectivo en pesos, o «liquidar» al peso; con tarjeta o
-    transferencia, exacto (la transferencia queda por verificar). Lo pagado se aplica a lo más viejo. Sale un
+  - **Abonos (CTRL+B)** en cualquier caja con su turno: exactos, en efectivo también (desde el 2026-12-05; antes, en
+    efectivo en pesos o «liquidar» al peso); la transferencia queda por verificar. Lo pagado se aplica a lo más viejo. Sale un
     comprobante con lo que debía, lo que abonó y lo que queda. Si la cuenta cambió mientras se cobraba (otra caja le fió
     o le abonó), no se guarda y se muestra el saldo nuevo. Un abono se cancela en su mismo turno, con motivo y según la
     regla; desde «Abonos de hoy» también se reimprime (sin abrir el cajón).
@@ -69,7 +71,7 @@ El centro del proyecto: que la sucursal funcione bien y con control aunque el du
     lo que falta pagar de cada compra con su vencimiento. Se imprime en la impresora de tickets o se copia como texto
     para mandarlo por WhatsApp. Solo con la caja principal.
   - **Devolver saldo a favor** (en su cuenta, con un turno abierto): se le entrega en efectivo lo que tiene a favor, todo
-    (al peso, y la cuenta queda en cero exacto) o una parte en pesos. No se devuelve lo que viene de transferencias por
+    (y la cuenta queda en cero) o una parte, exacto (desde el 2026-12-05; antes, al peso o en pesos). No se devuelve lo que viene de transferencias por
     verificar. El cajero necesita la autorización del encargado (regla «Devolver en efectivo el saldo a favor»), sale un
     comprobante que firma el cliente, se le avisa al dueño y en el corte resta de lo esperado. Solo en línea (y no si esa
     caja todavía tiene algo del cliente sin subir), y no se cancela: si fue un error, el efectivo regresa como entrada

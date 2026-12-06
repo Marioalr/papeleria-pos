@@ -48,12 +48,13 @@ public class Venta
     public long TotalCentavos { get; private set; }
 
     /// <summary>
-    /// Lo que se cobró de más (+) o de menos (−) al redondear al peso el efectivo (fase 3). El total y el IVA siguen
-    /// exactos: el redondeo va aparte en el ticket y en el corte.
+    /// Lo que se cobró de más (+) o de menos (−) al redondear al peso el efectivo (fase 3, hasta el 2026-12-05). Desde entonces
+    /// la mercancía se cobra exacta y es cero (<see cref="Efectivo(long)"/>); lo cobrado antes lo conserva, y su ticket, su corte,
+    /// sus devoluciones y el puente lo siguen usando. El total y el IVA siempre fueron exactos: el redondeo iba aparte.
     /// </summary>
     public long RedondeoCentavos { get; private set; }
 
-    /// <summary>Lo que pagó el cliente: el total con el redondeo del efectivo.</summary>
+    /// <summary>Lo que pagó el cliente: el total con el redondeo del efectivo (el de antes del 2026-12-05; desde entonces, cero).</summary>
     public long TotalCobradoCentavos => TotalCentavos + RedondeoCentavos;
 
     /// <summary>IVA incluido en el total.</summary>
@@ -657,14 +658,17 @@ public class Venta
 
     /// <summary>
     /// F12: aplica los cobros y deja la venta pagada con su folio. Tarjeta y transferencia no pueden pasar del total;
-    /// el efectivo cubre lo que falta, redondeado al peso (<see cref="Efectivo"/>), y da el cambio.
+    /// el efectivo cubre lo que falta, exacto (<see cref="Efectivo(long)"/>), y da el cambio.
     /// </summary>
-    /// <param name="redondear">Falso solo para lo que se cobró sin conexión antes de que existiera el redondeo.</param>
-    public void Pagar(int folio, IReadOnlyList<CobroSolicitado> cobros, DateTime ahoraUtc, bool redondear = true)
+    /// <param name="alPesoDeAntes">
+    /// Solo para una venta que una caja de antes cobró sin conexión con el redondeo al peso y que sube después: se guarda como se
+    /// cobró (<see cref="EfectivoDeAntes"/>). Lo demás, exacto.
+    /// </param>
+    public void Pagar(int folio, IReadOnlyList<CobroSolicitado> cobros, DateTime ahoraUtc, bool alPesoDeAntes = false)
     {
         if (ahoraUtc.Kind != DateTimeKind.Utc)
             throw new ArgumentException("La fecha debe estar en UTC.", nameof(ahoraUtc));
-        var (efectivo, recibido) = Revisar(cobros, redondear);
+        var (efectivo, recibido) = Revisar(cobros, alPesoDeAntes);
 
         Cobros = cobros.Where(c => c.Forma != FormaPago.Efectivo).Select(c => new Cobro
         {
@@ -697,33 +701,42 @@ public class Venta
     public void TomarFolioDeEleventa(int folio) => Folio = folio;
 
     /// <summary>
-    /// Revisa que los cobros alcancen sin cambiar nada. Devuelve lo que falta cubrir en efectivo (ya redondeado) y lo
-    /// recibido.
+    /// Revisa que los cobros alcancen sin cambiar nada. Devuelve lo que falta cubrir en efectivo y lo recibido.
     /// </summary>
-    public (long Faltante, long Recibido) ValidarCobros(IReadOnlyList<CobroSolicitado> cobros, bool redondear = true)
+    /// <param name="alPesoDeAntes">Como en <see cref="Pagar"/>: solo lo que una caja de antes cobró al peso sin conexión.</param>
+    public (long Faltante, long Recibido) ValidarCobros(IReadOnlyList<CobroSolicitado> cobros, bool alPesoDeAntes = false)
     {
-        var (efectivo, recibido) = Revisar(cobros, redondear);
+        var (efectivo, recibido) = Revisar(cobros, alPesoDeAntes);
         return (efectivo.ACobrarCentavos, recibido);
     }
 
     /// <summary>
-    /// Lo que falta pagar en efectivo después de la tarjeta y la transferencia: al peso más cercano y, si falta algo,
-    /// al menos $1 (fase 3). Las impresiones no se redondean (tienen sus propias reglas): el efectivo cubre primero la
-    /// mercancía, que se redondea, y lo que queda de impresiones va exacto. La tarjeta y la transferencia van exactas.
-    /// La ventana de cobro usa esto mismo para mostrar cuánto pedir.
+    /// Lo que falta pagar en efectivo después de la tarjeta, la transferencia y el crédito: exacto, al centavo, como en eleventa
+    /// (dueño, 2026-12-05: lo único que se redondea son las impresiones, y eso ya viene en su
+    /// precio, con el «Redondear el precio a» de su impresora). La ventana de cobro usa esto mismo para mostrar cuánto pedir.
     /// </summary>
-    public EfectivoACobrar Efectivo(long sinEfectivoCentavos, bool redondear = true)
+    public EfectivoACobrar Efectivo(long sinEfectivoCentavos)
     {
         var exacto = Math.Max(0, TotalCentavos - sinEfectivoCentavos);
-        if (!redondear || exacto == 0)
-            return new EfectivoACobrar(exacto, exacto);
-        // La línea de un servicio registrado tampoco (2026-12-02, decidido sin el dueño, por revisar): se cobra como «Impresiones».
+        return new EfectivoACobrar(exacto, exacto);
+    }
+
+    /// <summary>
+    /// Como cobraba el efectivo la caja de antes (fase 3, hasta el 2026-12-05): la mercancía al peso más cercano y, si faltaba algo,
+    /// al menos $1; las impresiones y los servicios registrados, exactos. Ya no se cobra así: solo sirve para guardar tal como se cobró
+    /// lo que una caja de antes vendió sin conexión y sube después (<see cref="Pagar"/>), para que su corte cuadre con el cajón.
+    /// </summary>
+    private EfectivoACobrar EfectivoDeAntes(long sinEfectivoCentavos)
+    {
+        var exacto = Efectivo(sinEfectivoCentavos).ExactoCentavos;
+        if (exacto == 0)
+            return new EfectivoACobrar(0, 0);
         var mercancia = Math.Min(exacto, Lineas.Where(l => !l.EsDeImpresiones).Sum(l => l.ImporteCentavos));
         var aCobrar = exacto - mercancia + Redondeo.AlPeso(mercancia);
         return new EfectivoACobrar(exacto, aCobrar == 0 ? 100 : aCobrar);
     }
 
-    private (EfectivoACobrar Efectivo, long Recibido) Revisar(IReadOnlyList<CobroSolicitado> cobros, bool redondear)
+    private (EfectivoACobrar Efectivo, long Recibido) Revisar(IReadOnlyList<CobroSolicitado> cobros, bool alPesoDeAntes)
     {
         RequerirEditable();
         if (Lineas.Count == 0)
@@ -737,12 +750,12 @@ public class Venta
         if (cobros.Any(c => c.Forma == FormaPago.Credito) && ClienteId is null)
             throw new InvalidOperationException("El crédito es para un cliente registrado: elígelo con Ctrl+L.");
 
-        // El crédito, como la tarjeta, va exacto: lo que no es efectivo no se redondea ni da cambio.
+        // El crédito, como la tarjeta, no da cambio.
         var sinEfectivo = cobros.Where(c => c.Forma != FormaPago.Efectivo).Sum(c => c.MontoCentavos);
         if (sinEfectivo > TotalCentavos)
             throw new InvalidOperationException("Tarjeta, transferencia y crédito no pueden pasar del total: no dan cambio.");
 
-        var efectivo = Efectivo(sinEfectivo, redondear);
+        var efectivo = alPesoDeAntes ? EfectivoDeAntes(sinEfectivo) : Efectivo(sinEfectivo);
         var recibido = cobros.SingleOrDefault(c => c.Forma == FormaPago.Efectivo)?.MontoCentavos ?? 0;
         if (recibido < efectivo.ACobrarCentavos)
             throw new InvalidOperationException($"Faltan {(efectivo.ACobrarCentavos - recibido) / 100m:C2} por cobrar.");

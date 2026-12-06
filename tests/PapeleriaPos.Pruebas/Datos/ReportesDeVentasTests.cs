@@ -133,10 +133,18 @@ internal sealed class TiendaDeReportes : IAsyncDisposable
 
     /// <summary>
     /// Una venta cobrada a esa hora en ese turno: cuántas piezas de cada producto (cada pieza guarda su costo) y, con
-    /// <paramref name="comun"/>, un artículo común por ese precio. Sin cobros, en efectivo exacto (redondeado al peso).
+    /// <paramref name="comun"/>, un artículo común por ese precio. Sin cobros, en efectivo exacto.
     /// </summary>
-    public async Task<Venta> VenderAsync(Turno turno, DateTime pagadaUtc, IReadOnlyList<(ProductoDePrueba Producto, int Piezas)> productos, long? comun = null,
-        params CobroSolicitado[] cobros)
+    public Task<Venta> VenderAsync(Turno turno, DateTime pagadaUtc, IReadOnlyList<(ProductoDePrueba Producto, int Piezas)> productos, long? comun = null,
+        params CobroSolicitado[] cobros) => VenderAsync(turno, pagadaUtc, productos, comun, alPesoDeAntes: false, cobros);
+
+    /// <summary>Como <see cref="VenderAsync(Turno, DateTime, IReadOnlyList{ValueTuple{ProductoDePrueba, int}}, long?, CobroSolicitado[])"/>, pero cobrada
+    /// en efectivo al peso, como se cobraba antes del 2026-12-05 (lo histórico guarda su redondeo).</summary>
+    public Task<Venta> VenderAlPesoDeAntesAsync(Turno turno, DateTime pagadaUtc, IReadOnlyList<(ProductoDePrueba Producto, int Piezas)> productos) =>
+        VenderAsync(turno, pagadaUtc, productos, null, alPesoDeAntes: true, []);
+
+    private async Task<Venta> VenderAsync(Turno turno, DateTime pagadaUtc, IReadOnlyList<(ProductoDePrueba Producto, int Piezas)> productos, long? comun,
+        bool alPesoDeAntes, CobroSolicitado[] cobros)
     {
         var caja = _otrasCajas.GetValueOrDefault(turno.CajaId) ?? Caja;
         var venta = new Venta { SucursalId = Matriz.Id, CajaId = caja.Id, TurnoId = turno.Id, CajeroId = turno.CajeroId, Serie = caja.Serie, CreadaUtc = pagadaUtc };
@@ -148,7 +156,7 @@ internal sealed class TiendaDeReportes : IAsyncDisposable
         }
         if (comun is { } precio)
             venta.AgregarArticuloComun("Recuerdo", precio, Cantidad.Piezas(1));
-        venta.Pagar(++_folio, cobros.Length > 0 ? cobros : [new CobroSolicitado(FormaPago.Efectivo, Redondeo.AlPeso(venta.TotalCentavos) + 100_000)], pagadaUtc);
+        venta.Pagar(++_folio, cobros.Length > 0 ? cobros : [new CobroSolicitado(FormaPago.Efectivo, venta.TotalCentavos + 100_000)], pagadaUtc, alPesoDeAntes);
         await using var db = Contexto();
         db.Ventas.Add(venta);
         await db.SaveChangesAsync();
@@ -157,13 +165,13 @@ internal sealed class TiendaDeReportes : IAsyncDisposable
 
     /// <summary>
     /// Una venta armada a mano (mayoreo, descuento, impresiones, artículo común, cliente…), cobrada a esa hora en ese turno. Sin
-    /// cobros, en efectivo (redondeado al peso).
+    /// cobros, en efectivo exacto.
     /// </summary>
     public async Task<Venta> CobrarAsync(Turno turno, DateTime pagadaUtc, Action<Venta> armar, params CobroSolicitado[] cobros)
     {
         var venta = new Venta { SucursalId = Matriz.Id, CajaId = Caja.Id, TurnoId = turno.Id, CajeroId = turno.CajeroId, Serie = Caja.Serie, CreadaUtc = pagadaUtc };
         armar(venta);
-        venta.Pagar(++_folio, cobros.Length > 0 ? cobros : [new CobroSolicitado(FormaPago.Efectivo, Redondeo.AlPeso(venta.TotalCentavos) + 100_000)], pagadaUtc);
+        venta.Pagar(++_folio, cobros.Length > 0 ? cobros : [new CobroSolicitado(FormaPago.Efectivo, venta.TotalCentavos + 100_000)], pagadaUtc);
         await using var db = Contexto();
         db.Ventas.Add(venta);
         await db.SaveChangesAsync();
@@ -271,7 +279,7 @@ public sealed class ReportesDeVentasTests
     /// La semana del lunes 19 al miércoles 21 de octubre de 2026 en la Caja 1, y su año pasado. Hoy: Beto abre a las 8 y corta a
     /// las 10 (faltaron $20); Ana abre a las 10 y sigue. Lo que pasa:
     /// <list type="bullet">
-    /// <item>9:10, Beto: una goma ($12.50; en efectivo, se cobran $13: 50 centavos de redondeo).</item>
+    /// <item>9:10, Beto: una goma ($12.50, en efectivo; cobrada al peso, como antes del 2026-12-05: se cobraron $13, 50 centavos de redondeo).</item>
     /// <item>10:15, Ana: dos plumas y un cuaderno ($60, en efectivo).</item>
     /// <item>11:40, Ana: un engargolado ($35, con tarjeta).</item>
     /// <item>12:05, Ana: un artículo común ($15).</item>
@@ -299,7 +307,7 @@ public sealed class ReportesDeVentasTests
         var (pluma, goma, cuaderno, engargolado) = (t.Pluma, t.Goma, t.Cuaderno, t.Engargolado);
         var deBeto = await t.TurnoAsync(t.Beto, A(2026, 10, 21, 8), A(2026, 10, 21, 10), diferencia: -2000);
         var deAna = await t.TurnoAsync(t.Ana, A(2026, 10, 21, 10));
-        var conGoma = await t.VenderAsync(deBeto, A(2026, 10, 21, 9, 10), [(goma, 1)]);
+        var conGoma = await t.VenderAlPesoDeAntesAsync(deBeto, A(2026, 10, 21, 9, 10), [(goma, 1)]);
         var dePlumas = await t.VenderAsync(deAna, A(2026, 10, 21, 10, 15), [(pluma, 2), (cuaderno, 1)]);
         await t.VenderAsync(deAna, A(2026, 10, 21, 11, 40), [(engargolado, 1)], cobros: new CobroSolicitado(FormaPago.Tarjeta, 3500, "Aut 7"));
         await t.VenderAsync(deAna, A(2026, 10, 21, 12, 5), [], comun: 1500);

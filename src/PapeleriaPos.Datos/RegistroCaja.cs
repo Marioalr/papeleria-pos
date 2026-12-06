@@ -235,22 +235,22 @@ public sealed class RegistroCaja(PosDbContext db)
     /// revisaron en la caja (su bitácora sube aparte), así que aquí no se vuelven a pedir autorizaciones. Ya está cobrada:
     /// si su turno ya tiene corte Z (la primera vez no subió y el corte sí), se guarda igual, fuera de ese corte.
     /// </summary>
-    /// <param name="redondear">Falso para lo que la caja cobró antes de que existiera el redondeo al peso: se cobra exacto.</param>
+    /// <param name="alPesoDeAntes">Lo cobró una caja de antes con el redondeo al peso (hasta el 2026-12-05): se guarda como se cobró.</param>
     /// <param name="fiado">Si fió: lo que sabía la caja (el cargo guarda lo que se imprimió y lo que no cuadre queda por revisar).</param>
     public Task<Venta> CobroDeContingenciaAsync(
-        Venta venta, IReadOnlyList<CobroSolicitado> cobros, int folio, DateTime pagadaUtc, CancellationToken ct = default, bool redondear = true,
+        Venta venta, IReadOnlyList<CobroSolicitado> cobros, int folio, DateTime pagadaUtc, CancellationToken ct = default, bool alPesoDeAntes = false,
         FiadoSinConexion? fiado = null) =>
-        GuardarCobroAsync(venta, cobros, folio, pagadaUtc, ct, redondear: redondear, fiado: fiado);
+        GuardarCobroAsync(venta, cobros, folio, pagadaUtc, ct, alPesoDeAntes: alPesoDeAntes, fiado: fiado);
 
     private async Task<Venta> GuardarCobroAsync(
         Venta venta, IReadOnlyList<CobroSolicitado> cobros, int? folioDeLaCaja, DateTime ahora, CancellationToken ct, IReadOnlyList<TrabajoImpresion>? impresiones = null,
-        bool redondear = true, FiadoSinConexion? fiado = null, IReadOnlyList<TrabajoControlPrintParaCobrar>? deControlPrint = null)
+        bool alPesoDeAntes = false, FiadoSinConexion? fiado = null, IReadOnlyList<TrabajoControlPrintParaCobrar>? deControlPrint = null)
     {
         var turno = folioDeLaCaja is null ? await TurnoAbiertoPorIdAsync(venta.TurnoId, ct) : await TurnoPorIdAsync(venta.TurnoId, ct);
         if (turno.CajaId != venta.CajaId || turno.SucursalId != venta.SucursalId)
             throw new InvalidOperationException("La venta no es del turno abierto de esta caja.");
 
-        venta.ValidarCobros(cobros, redondear);
+        venta.ValidarCobros(cobros, alPesoDeAntes);
 
         // Lo que el cobro solo lee va antes de tomar el candado de escritura (entrega 5, parte 2): dos cobros a la vez ya no se
         // esperan mientras se leen los productos y sus costos. Dentro queda lo que se lee para escribir: el folio y la existencia.
@@ -320,7 +320,7 @@ public sealed class RegistroCaja(PosDbContext db)
             if (impresiones is { Count: > 0 })
                 await PapelDeImpresiones.SacarAsync(db, inventario, venta, impresiones, ahora, ct);
 
-            venta.Pagar(folio, cobros, ahora, redondear);
+            venta.Pagar(folio, cobros, ahora, alPesoDeAntes);
             await new RegistroCredito(db).CargarAsync(venta, turno, fiado, ct);
             // Dentro del candado: si otro cobro se las llevó mientras tanto, no se cobra nada (2026-11-28, el cobro doble).
             await ImpresionesDelPos.EnLaVenta(db).CobrarAsync(impresiones ?? [], venta.Id, ahora, ct);

@@ -39,7 +39,8 @@ public class Corte
 
     /// <summary>
     /// El redondeo al peso del turno (fase 3): lo de las ventas menos lo de los reembolsos. Informativo: ya viene dentro
-    /// del efectivo de ventas y de los reembolsos, así que no se suma otra vez al esperado.
+    /// del efectivo de ventas y de los reembolsos, así que no se suma otra vez al esperado. Desde el 2026-12-05 el efectivo va
+    /// exacto: solo lo trae lo que se cobró al peso antes (y sus devoluciones y cancelaciones).
     /// </summary>
     public long RedondeoCentavos { get; set; }
 
