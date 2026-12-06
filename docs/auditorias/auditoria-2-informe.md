@@ -72,9 +72,9 @@ Sí agrega una ruta que enciende el central con solo una llave de caja (AD-01) y
 1. **A5-01 · crítico.**
    - Qué pasa: después de un cobro del celular que quedó «en duda», volver a cobrar puede registrar otra venta.
    - Resultado: faltante en el corte, el inventario baja dos veces y van dos ventas a eleventa.
-2. **AD-01 · alto, nuevo en `main`.**
-   - Qué pasa: sin ningún PIN, la sucursal se puede enlazar con un «central» ajeno y mandarle toda la base y cada venta
-     nueva.
+2. **AD-01 · alto, nuevo en `main`.** Arreglado por el #324 (2026-12-03); nunca llegó a la tienda.
+   - Qué pasa: con la llave de cualquier caja, también la del celular, y sin ningún PIN, la sucursal se enlaza con un
+     «central» ajeno. Le sube toda la base y cada venta nueva.
    - Pasa aunque el central venga apagado de fábrica.
 3. **A6-10 · alto, decisión vigente.**
    - Sin ningún PIN se cambian los PIN y los permisos de los usuarios.
@@ -101,7 +101,7 @@ Sí agrega una ruta que enciende el central con solo una llave de caja (AD-01) y
 Tamaños: **chico** = unas horas, **mediano** = uno o dos días, **grande** = más.
 
 1. **A5-01 y A5-02**, juntos (mediano y chico).
-2. **AD-01** (chico):
+2. **AD-01** (chico). **Hecho en el #324.**
    - pedir el PIN al enlazar;
    - enlazar solo desde la PC del servicio;
    - aceptar solo direcciones de NetBird;
@@ -672,9 +672,21 @@ Configuración (AD-02).
     de la petición tenga «Configuración de la tienda», **sin PIN**. Restaurar sí pide PIN;
   - `:113-122`: con `http://` acepta cualquier IP privada, y con `https://`, **cualquier nombre**;
   - `SubidaAlCentral.cs:356-367`: la subida completa.
-- **Cómo se dispara:** la ruta para enlazar con el central, con una llave de caja. Se ejecutó contra un central falso en
-  la misma PC: subió toda la base ficticia y después cada venta y cada corte; la bitácora lo anota a nombre del dueño.
-  Los pasos van aparte, fuera del repositorio, hasta que se arregle.
+- **Cómo se dispara (ejecutado):**
+  1. una llave de caja, también la del celular;
+  2. el id de un usuario con «Configuración de la tienda», como el dueño (cómo se consigue sin PIN es parte de A6-10, que
+     sigue abierto: esos pasos siguen fuera del repositorio);
+  3. «enlazar» con una dirección propia y cualquier código;
+  4. el equipo ajeno contesta con una llave inventada y la sucursal queda «enlazada».
+  - En unos 20 s el servicio puso sus disparadores y subió **toda la base ficticia**: clientes; usuarios y permisos (sin
+    PIN); cajas y bitácora; crédito y kardex; precios y su historial; proveedores; el historial de ventas.
+  - Después, cada venta y cada corte nuevos llegaron al equipo ajeno segundos después.
+  - En la bitácora queda «Enlazó la sucursal…» **a nombre del dueño**. En la caja, nada.
+- **Estado (2026-12-05): arreglado por el #324** (en `main` desde el 2026-12-03). Enlazar pide el PIN de quien enlaza, solo
+  desde la PC del servicio y nunca con la llave del celular; `http://` solo en la red de NetBird (y en la misma PC), y
+  `https://` con la validación normal del certificado (decisión del dueño, 2026-12-03); al enlazar o cambiar la dirección
+  sale un aviso en el «!»; y con el central apagado de fábrica la ruta y la tarjeta no existen. Ninguna versión con esta
+  ruta se instaló en la tienda, así que sus pasos vuelven al informe al fusionarse el arreglo.
 - **Impacto:** fuga continua y callada de todo el negocio y de los clientes a un equipo ajeno, desde una sucursal con el
   central apagado de fábrica. El destino puede estar en la red de la tienda (`http://`) o en internet (`https://`). Contradice
   «solo NetBird» (decisión del dueño, 2026-11-30).
@@ -689,7 +701,7 @@ Configuración (AD-02).
 
 | ID | Gravedad | Evidencia | Dónde (`main`) | Qué pasa | Arreglo (tamaño) |
 |---|---|---|---|---|---|
-| AD-02 | bajo | cód y ejec | `src/PapeleriaPos.Interfaz/Componentes/Configuracion.razor:881-898` | La tarjeta «Central» sale en toda sucursal, con un formulario para enlazar a una dirección escrita a mano, aunque no exista central. Es la puerta de AD-01 en la pantalla | Esconderla hasta que la PC tenga el central habilitado (chico) |
+| AD-02 | bajo | cód y ejec | `src/PapeleriaPos.Interfaz/Componentes/Configuracion.razor:881-898` | La tarjeta «Central» sale en toda sucursal, con un formulario para enlazar a una dirección escrita a mano, aunque no exista central. Es la puerta de AD-01 en la pantalla | Esconderla hasta que la PC tenga el central habilitado (chico). **Arreglado por el #324** (2026-12-03): con el central apagado de fábrica la tarjeta no sale |
 
 **Hallazgos cuyos archivos cambiaron en `main`.** Ninguno se arregló. Las líneas nuevas van en el apéndice C.
 
