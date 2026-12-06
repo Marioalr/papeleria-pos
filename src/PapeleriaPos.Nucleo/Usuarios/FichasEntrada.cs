@@ -156,7 +156,11 @@ public static class FichasEntrada
     /// <summary>Al cerrar el turno sin escribir el PIN (2026-11-20): el corte se confirma con el PIN de quien lo cierra.</summary>
     public const string EscribeTuPin = "Escribe tu PIN para cerrar el turno.";
 
-    public const string DemasiadosIntentos = "Demasiados intentos: espera 5 minutos, u otro usuario puede entrar.";
+    /// <summary>
+    /// La cuenta se bloqueó: la primera vez espera 5 minutos y cada bloqueo seguido el doble, hasta 4 horas (<see cref="Usuario.TiempoDeBloqueo"/>,
+    /// auditoría 2, A6-18). Sin conexión, la caja espera siempre 5 minutos.
+    /// </summary>
+    public const string DemasiadosIntentos = "Demasiados intentos: espera 5 minutos (más si vuelve a pasar), u otro usuario puede entrar.";
 
     /// <summary>Cuando el que se bloquea es el aparato: desde él nadie entra, y la espera crece con cada bloqueo.</summary>
     public const string DemasiadosIntentosDelAparato = "Demasiados intentos desde este aparato: espera unos minutos.";

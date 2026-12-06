@@ -4,6 +4,7 @@ using PapeleriaPos.Herramientas.Simulador;
 using PapeleriaPos.Interfaz;
 using PapeleriaPos.Nucleo.Contratos;
 using PapeleriaPos.Nucleo.Turnos;
+using PapeleriaPos.Nucleo.Usuarios;
 using PapeleriaPos.Pruebas.Servicio;
 // La caída que simula el simulador, no la de la bitácora de red de la caja (PapeleriaPos.Interfaz.CaidaDeRed, #116).
 using CaidaDeRed = PapeleriaPos.Herramientas.Simulador.CaidaDeRed;
@@ -64,6 +65,16 @@ public sealed class SimuladorCajasTests(ServicioDePrueba servicio) : IClassFixtu
             Assert.All(resultado.Cajas, c => Assert.Equal(0, c.Corte?.DiferenciaCentavos));
             Assert.Contains("## Tiempos contra las metas", informe);
             Assert.Contains("**Cuadra.**", informe);
+            // La copia de cada caja trae los PIN: con la red lenta, quien atiende entra y el encargado autoriza con ella. Una caja simulada,
+            // como la ventana de una PC, dice su impresora de tickets al abrir; sin eso, la caja principal la tomaba por el celular y su copia
+            // venía sin ellos (auditoría 2, A6-11), y una cancelación con la red lenta salía con «Usuario o PIN incorrecto.».
+            foreach (var caja in resultado.Cajas)
+            {
+                var copia = caja.Almacen.LeerCopia<PaqueteContingenciaDto>();
+                caja.Almacen.Cerrar(TimeSpan.FromSeconds(10));
+                var encargado = Assert.Single(copia!.Usuarios, u => u.Usuario == opciones.Encargado.Usuario);
+                Assert.True(Pin.Verificar(opciones.Encargado.Pin, encargado.PinHash), $"La copia de la {caja.Nombre} no trae el PIN del encargado.");
+            }
         }
         finally
         {

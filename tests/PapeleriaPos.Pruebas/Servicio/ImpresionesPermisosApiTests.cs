@@ -44,7 +44,7 @@ public class ImpresionesPermisosApiTests(ServicioDePrueba servicio) : IClassFixt
             http.GetAsync($"api/sucursales/{caja.SucursalId}/impresiones?fecha={hoy:yyyy-MM-dd}&usuarioId={quien.UsuarioId}");
         async Task Cambiar(SesionDto de, AccionControlada accion, NivelPermiso nivel) =>
             await Leer<UsuariosYPermisosDto>(await http.PutAsJsonAsync($"api/cajas/{caja.Id}/usuarios-y-permisos/{de.UsuarioId}",
-                new SolicitudPermisoUsuario(dueno.UsuarioId, accion, nivel)));
+                new SolicitudPermisoUsuario(dueno.UsuarioId, accion, nivel, PinDeQuienEntro: "3333")));
 
         // Como con los roles.
         Assert.Null((await PorCobrarAsync(encargado)).Costo);

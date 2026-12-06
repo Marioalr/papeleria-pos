@@ -867,10 +867,21 @@ public sealed record SolicitudCredenciales(string Usuario, string Pin);
 
 /// <summary>
 /// Quitar la PC de una caja (robada, reemplazada o que ya no se usa): lo hace quien entró a la caja con «Dar de alta y
-/// quitar cajas», sin volver a escribir su PIN (la Configuración nueva, entrega 7).
+/// quitar cajas» (la Configuración nueva, entrega 7), con su PIN otra vez (auditoría 2, A6-10, lo mínimo).
 /// </summary>
 /// <param name="UsuarioId">Quien entró a la caja.</param>
-public sealed record SolicitudQuitarEquipo(Guid UsuarioId);
+/// <param name="Pin">El PIN de quien entró, otra vez. Sin él no se quita.</param>
+public sealed record SolicitudQuitarEquipo(Guid UsuarioId, string? Pin = null);
+
+/// <summary>Los códigos de lo que no deja quitar la PC de una caja: la pantalla vuelve a pedir el PIN.</summary>
+public static class RechazosDeQuitarEquipo
+{
+    /// <summary>Faltó el PIN de quien entró, no es el suyo o ya fueron demasiados intentos.</summary>
+    public const string Pin = "pin-para-quitar-equipo";
+
+    /// <summary>Sin el PIN (una caja de antes, que no lo pide): no cuenta como intento.</summary>
+    public const string EscribeTuPin = "Escribe tu PIN para quitar la PC. Si esta caja no te lo pide, actualízala.";
+}
 
 public sealed record CajaAltaDto(Guid Id, string Nombre, string Serie, string? Equipo);
 

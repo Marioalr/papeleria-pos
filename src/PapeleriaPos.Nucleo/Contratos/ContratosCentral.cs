@@ -39,5 +39,9 @@ public static class RechazosDelEnlace
     public const string Direccion = "direccion-del-central";
 }
 
-/// <summary>Desenlazar o reintentar, con «Configuración de la tienda».</summary>
-public sealed record SolicitudDelCentral(Guid UsuarioId);
+/// <summary>
+/// Desenlazar o reintentar, con «Configuración de la tienda» y solo desde la ventana de la caja principal, como enlazar (auditoría 2,
+/// la llave del celular sin administración).
+/// </summary>
+/// <param name="Pin">Para desenlazar, el PIN de quien entró, otra vez, como al enlazar. Reintentar no lo pide.</param>
+public sealed record SolicitudDelCentral(Guid UsuarioId, string Pin = "");
