@@ -22,6 +22,12 @@ public enum FormatoDeImagen
 public sealed record ImagenJuntada(byte[] Datos, FormatoDeImagen Formato, int AnchoPx, int AltoPx, string Huella)
 {
     public ImagenPorAcomodar ParaAcomodar(int giro) => giro % 180 == 0 ? new(AnchoPx, AltoPx) : new(AltoPx, AnchoPx);
+
+    /// <summary>
+    /// Si llegó en JPEG aunque <see cref="Datos"/> ya sea PNG (un JPEG con giro en su EXIF se vuelve a dibujar derecho, en PNG). Al mejorarla
+    /// sale otra vez en JPEG (docs/propuestas/mejorar-documentos.md, §4; corrección R2 de la revisión).
+    /// </summary>
+    public bool LlegoEnJpeg { get; init; }
 }
 
 /// <summary>Leer, preparar y enseñar las imágenes que se juntan.</summary>
@@ -55,7 +61,7 @@ public static class ImagenesJuntadas
         if (leida is null)
             return null;
         var png = Dibujar(leida, codec.EncodedOrigin, gris: false);
-        return png with { Huella = huella };
+        return png with { Huella = huella, LlegoEnJpeg = codec.EncodedFormat == SKEncodedImageFormat.Jpeg };
     }
 
     /// <summary>
