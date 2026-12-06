@@ -20,8 +20,8 @@ public class HistorialDeEleventa
     public DateTime CompletoDesdeUtc { get; set; }
 
     /// <summary>
-    /// Hasta cuándo está completo: la hora de la PC de eleventa en la última lectura que se aplicó. Con la lectura apagada o sin poder
-    /// leer, no avanza.
+    /// Hasta cuándo está completo: la hora de esta PC justo antes de la última lectura que se aplicó (con la lectura atrasada muchos días,
+    /// el final del tramo que trajo). Con la lectura apagada o sin poder leer, no avanza.
     /// </summary>
     public DateTime HastaUtc { get; set; }
 

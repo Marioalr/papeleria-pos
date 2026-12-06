@@ -224,7 +224,7 @@ public static class LectorEleventa
     public static async Task<DatosEleventa> LeerAsync(FbConnection c, CancellationToken ct = default)
     {
         await using var tx = await SoloLecturaAsync(c, ct);
-        var datos = await CatalogoAsync(c, tx, null, ct);
+        var datos = await CatalogoAsync(c, tx, null, null, ct);
         var leidos = new DatosEleventa
         {
             Departamentos = datos.Departamentos,
@@ -235,14 +235,7 @@ public static class LectorEleventa
             Tickets = await Leer(c, tx, "SELECT ID, FOLIO, VENDIDO_EN, TOTAL, ESTA_CANCELADO, CREADO_EN FROM VENTATICKETS",
                 r => new FilaTicket(Entero(r, 0), EnteroONulo(r, 1), r.IsDBNull(2) ? null : r.GetDateTime(2), Doble(r, 3),
                     Texto(r, 4) is "t" or "T", r.IsDBNull(5) ? null : r.GetDateTime(5)), ct),
-            // Las líneas viejas no traen TOTAL_ARTICULO ni PRECIO_FINAL: su precio está en PRECIO_USADO.
-            Lineas = await Leer(c, tx, """
-                SELECT TICKET_ID, PRODUCTO_CODIGO, PRODUCTO_NOMBRE, CANTIDAD, TOTAL_ARTICULO, PRECIO_FINAL, GANANCIA, DEPARTAMENTO_ID, USA_MAYOREO,
-                    PRECIO_USADO
-                FROM VENTATICKETS_ARTICULOS
-                """,
-                r => new FilaLinea(Entero(r, 0), Texto(r, 1), Texto(r, 2), Doble(r, 3), DobleONulo(r, 4), DobleONulo(r, 5),
-                    Doble(r, 6), EnteroONulo(r, 7), Texto(r, 8) is "t" or "T", DobleONulo(r, 9)), ct),
+            Lineas = await Leer(c, tx, ColumnasDeLasLineas, Linea, ct),
             Devoluciones = await Leer(c, tx, """
                 SELECT ID, TICKET_ID, TIPO_DEVOLUCION, DEVUELTO_EN, TOTAL_DEVUELTO, CAJERO, CAJA, TURNO_ID FROM DEVOLUCIONES
                 WHERE TICKET_ID IS NOT NULL AND DEVUELTO_EN IS NOT NULL
@@ -254,6 +247,17 @@ public static class LectorEleventa
         return leidos;
     }
 
+    // Las líneas viejas no traen TOTAL_ARTICULO ni PRECIO_FINAL: su precio está en PRECIO_USADO.
+    private const string ColumnasDeLasLineas = """
+        SELECT TICKET_ID, PRODUCTO_CODIGO, PRODUCTO_NOMBRE, CANTIDAD, TOTAL_ARTICULO, PRECIO_FINAL, GANANCIA, DEPARTAMENTO_ID, USA_MAYOREO,
+            PRECIO_USADO
+        FROM VENTATICKETS_ARTICULOS
+        """;
+
+    private static FilaLinea Linea(DbDataReader r) =>
+        new(Entero(r, 0), Texto(r, 1), Texto(r, 2), Doble(r, 3), DobleONulo(r, 4), DobleONulo(r, 5), Doble(r, 6), EnteroONulo(r, 7),
+            Texto(r, 8) is "t" or "T", DobleONulo(r, 9));
+
     /// <summary>
     /// El eleventa de la caja principal, por la red, como lo abre una caja de eleventa: solo para leer el catálogo cada
     /// pocos minutos (docs/migracion-eleventa.md, «El piloto»). No escribe nada.
@@ -262,11 +266,16 @@ public static class LectorEleventa
         await LeerCatalogoAsync(servidor, null, ct);
 
     /// <param name="piloto">Lo del piloto que se lee en la misma foto (los turnos de la caja 2); vacío fuera del piloto.</param>
-    public static async Task<DatosEleventa> LeerCatalogoAsync(ServidorEleventa servidor, ConsultaDelPiloto? piloto, CancellationToken ct = default)
+    public static Task<DatosEleventa> LeerCatalogoAsync(ServidorEleventa servidor, ConsultaDelPiloto? piloto, CancellationToken ct = default) =>
+        LeerCatalogoAsync(servidor, piloto, null, ct);
+
+    /// <param name="historial">Lo cobrado en eleventa que va al historial, en la misma foto; vacío si no se pide.</param>
+    public static async Task<DatosEleventa> LeerCatalogoAsync(ServidorEleventa servidor, ConsultaDelPiloto? piloto, ConsultaDelHistorial? historial,
+        CancellationToken ct = default)
     {
         await using var conexion = new FbConnection(servidor.Cadena());
         await conexion.OpenAsync(ct);
-        return await LeerCatalogoAsync(conexion, piloto, ct);
+        return await LeerCatalogoAsync(conexion, piloto, historial, ct);
     }
 
     public static Task<DatosEleventa> LeerCatalogoAsync(FbConnection c, CancellationToken ct = default) => LeerCatalogoAsync(c, null, ct);
@@ -284,10 +293,18 @@ public static class LectorEleventa
     /// momento, y eleventa ni lo nota. En el piloto, en la misma foto, lo que el puente necesita saber
     /// (<see cref="ConsultaDelPiloto"/>).
     /// </summary>
-    public static async Task<DatosEleventa> LeerCatalogoAsync(FbConnection c, ConsultaDelPiloto? piloto, CancellationToken ct = default)
+    public static Task<DatosEleventa> LeerCatalogoAsync(FbConnection c, ConsultaDelPiloto? piloto, CancellationToken ct = default) =>
+        LeerCatalogoAsync(c, piloto, null, ct);
+
+    /// <param name="historial">
+    /// Lo cobrado en eleventa que va al historial (<see cref="ConsultaDelHistorial"/>), en la misma foto: así lo vendido con un producto
+    /// que se dio de alta allá ya lo encuentra la lectura del catálogo, y lo que escribió el puente se ve con su marca.
+    /// </param>
+    public static async Task<DatosEleventa> LeerCatalogoAsync(FbConnection c, ConsultaDelPiloto? piloto, ConsultaDelHistorial? historial,
+        CancellationToken ct = default)
     {
         await using var tx = await SoloLecturaAsync(c, ct);
-        var datos = await CatalogoAsync(c, tx, piloto, ct);
+        var datos = await CatalogoAsync(c, tx, piloto, historial, ct);
         await tx.CommitAsync(ct);
         return datos;
     }
@@ -299,10 +316,12 @@ public static class LectorEleventa
             TransactionBehavior = FbTransactionBehavior.Read | FbTransactionBehavior.Concurrency | FbTransactionBehavior.NoWait,
         }, ct);
 
-    private static async Task<DatosEleventa> CatalogoAsync(FbConnection c, FbTransaction tx, ConsultaDelPiloto? piloto, CancellationToken ct) =>
+    private static async Task<DatosEleventa> CatalogoAsync(FbConnection c, FbTransaction tx, ConsultaDelPiloto? piloto, ConsultaDelHistorial? historial,
+        CancellationToken ct) =>
         new()
         {
             Piloto = piloto is null ? null : await LeerDelPilotoAsync(c, tx, piloto, ct),
+            Historial = historial is null ? null : await LeerDelHistorialAsync(c, tx, historial, ct),
             // ACTIVO vacío es activo (eleventa lo pone en «1» por omisión), como lo lee el puente (EnvioEleventa.Catalogo).
             Departamentos = await Leer(c, tx, "SELECT ID, NOMBRE, ACTIVO FROM DEPARTAMENTOS",
                 r => new FilaDepartamento(Entero(r, 0), Texto(r, 1), r.IsDBNull(2) || Texto(r, 2) is "1" or "t" or "T"), ct),
@@ -380,6 +399,45 @@ public static class LectorEleventa
             CajasEliminadas = [.. existen.Where(x => x.Eliminada).Select(x => x.Id).Distinct().Order()],
         };
     }
+
+    /// <summary>
+    /// Lo cobrado en eleventa para el historial (<see cref="ConsultaDelHistorial"/>): cada tramo por el índice de <c>VENDIDO_EN</c>; los tickets
+    /// con una devolución o cancelación desde una hora (<c>DEVOLUCIONES</c> es corta y no tiene índice de fecha), por su número; y los
+    /// renglones de todos, por el índice de <c>TICKET_ID</c>, de a mil. Solo lee.
+    /// </summary>
+    private static async Task<DatosDelHistorial> LeerDelHistorialAsync(FbConnection c, FbTransaction tx, ConsultaDelHistorial consulta, CancellationToken ct)
+    {
+        const string columnas = "SELECT ID, FOLIO, VENDIDO_EN, TOTAL, ESTA_CANCELADO, CREADO_EN, CAJA_ID FROM VENTATICKETS";
+        static FilaTicket Ticket(DbDataReader r) => new(Entero(r, 0), EnteroONulo(r, 1), r.IsDBNull(2) ? null : r.GetDateTime(2), Doble(r, 3),
+            Texto(r, 4) is "t" or "T", r.IsDBNull(5) ? null : r.GetDateTime(5), EnteroONulo(r, 6));
+
+        var tickets = new Dictionary<int, FilaTicket>();
+        foreach (var tramo in consulta.Tramos)
+        {
+            var hasta = tramo.Hasta is { } h ? $" AND VENDIDO_EN < {Hora(h)}" : "";
+            foreach (var t in await Leer(c, tx, $"{columnas} WHERE VENDIDO_EN >= {Hora(tramo.Desde)}{hasta}", Ticket, ct))
+                tickets.TryAdd(t.Id, t);
+        }
+        if (consulta.DevolucionesDesde is { } desde)
+        {
+            var devueltos = await Leer(c, tx,
+                $"SELECT DISTINCT TICKET_ID FROM DEVOLUCIONES WHERE TICKET_ID IS NOT NULL AND DEVUELTO_EN >= {Hora(desde)}", r => Entero(r, 0), ct);
+            foreach (var grupo in ListasIn.Grupos(devueltos.Where(id => !tickets.ContainsKey(id))))
+                foreach (var t in await Leer(c, tx, $"{columnas} WHERE ID IN ({grupo})", Ticket, ct))
+                    tickets.TryAdd(t.Id, t);
+        }
+        var lineas = new List<FilaLinea>();
+        foreach (var grupo in ListasIn.Grupos(tickets.Values.Where(t => t.VendidoEn is not null).Select(t => t.Id)))
+            lineas.AddRange(await Leer(c, tx, $"{ColumnasDeLasLineas} WHERE TICKET_ID IN ({grupo})", Linea, ct));
+        var primero = consulta.PrimerTicket
+            ? (await Leer(c, tx, "SELECT MIN(VENDIDO_EN) FROM VENTATICKETS", r => r.IsDBNull(0) ? (DateTime?)null : r.GetDateTime(0), ct)).FirstOrDefault()
+            : null;
+        return new DatosDelHistorial { Tickets = [.. tickets.Values.OrderBy(t => t.Id)], Lineas = lineas, PrimerTicket = primero };
+    }
+
+    /// <summary>Una hora de la tienda en el texto de la consulta, al segundo.</summary>
+    private static string Hora(DateTime local) =>
+        $"CAST('{local.ToString("yyyy-MM-dd HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture)}' AS TIMESTAMP)";
 
     /// <summary>Eleventa tiene apartados esos renglones (otra caja, o un intento que se cortó): se arregla solo.</summary>
     public const string Ocupado = "Eleventa está ocupado con esos mismos datos: se vuelve a intentar solo.";

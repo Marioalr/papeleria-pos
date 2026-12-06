@@ -126,7 +126,7 @@ public static class LoQueMandoElPuente
     private const int Sugeridos = 3;
 
     /// <summary>Lo que se le puede ir al total de una venta anotada a mano en eleventa: el redondeo del efectivo, que allá no va.</summary>
-    private const long HolguraDeTotal = 100;
+    internal const long HolguraDeTotal = 100;
 
     private static readonly CultureInfo Mexico = CultureInfo.GetCultureInfo("es-MX");
 
