@@ -348,8 +348,10 @@ public static class DevolucionesConEleventa
         var reembolso = total;
 
         var control = new ServicioControl(db);
-        await control.RequerirAsync(s.UsuarioId, caja.SucursalId, caja.Id, AccionControlada.Devolucion, total,
-            $"Devolución del ticket #{t.Folio} de eleventa ({t.Caja})", s.AutorizacionId, s.Motivo, ct: ct);
+        // El tope es por ticket, como en los de la caja (auditoría 2, A9-51): cuenta lo que ya salió de él, aquí y allá.
+        var yaDevuelto = t.Articulos.Sum(a => ParaDevolverDe(t, a, aqui.GetValueOrDefault(a.Id)).YaSalio);
+        await control.RequerirAsync(s.UsuarioId, caja.SucursalId, caja.Id, AccionControlada.Devolucion, yaDevuelto + total,
+            $"Devolución del ticket #{t.Folio} de eleventa ({t.Caja})", s.AutorizacionId, s.Motivo, ct: ct, montoBitacora: total);
 
         var devolucion = new DevolucionDeEleventa
         {

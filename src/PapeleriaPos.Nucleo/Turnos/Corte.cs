@@ -30,6 +30,7 @@ public class Corte
     public long EntradasCentavos { get; set; }
     public long SalidasCentavos { get; set; }
     public long TarjetaCentavos { get; set; }
+    /// <summary>Sin las rechazadas (auditoría 2, A13-05): no llegaron.</summary>
     public long TransferenciaCentavos { get; set; }
 
     /// <summary>Efectivo que salió de la caja por cancelaciones y devoluciones.</summary>
@@ -44,7 +45,10 @@ public class Corte
     /// </summary>
     public long RedondeoCentavos { get; set; }
 
-    /// <summary>Lo fiado en las ventas del turno (fase 3, entrega 2): ya cuenta como venta y no es dinero. Informativo.</summary>
+    /// <summary>
+    /// Lo fiado en las ventas del turno (fase 3, entrega 2), menos lo que de ellas volvió a la cuenta con una devolución del mismo turno:
+    /// ya cuenta como venta y no es dinero. Informativo.
+    /// </summary>
     public long CreditoCentavos { get; set; }
 
     /// <summary>Cuántos abonos de clientes se recibieron en el turno (sin los cancelados).</summary>
@@ -56,6 +60,7 @@ public class Corte
     /// <summary>Abonos con tarjeta y por transferencia: aparte, como los de las ventas; no son venta.</summary>
     public long AbonosTarjetaCentavos { get; set; }
 
+    /// <summary>Sin las rechazadas: el cliente volvió a deberlas.</summary>
     public long AbonosTransferenciaCentavos { get; set; }
 
     /// <summary>El saldo a favor que se les devolvió en efectivo a los clientes (parte 3, con su redondeo): sale del esperado.</summary>
@@ -138,18 +143,23 @@ public static class CalculoCorte
             FondoCentavos = turno.FondoCentavos,
             EfectivoVentasCentavos = cobradas.SelectMany(v => v.Cobros).Where(c => c.Forma == FormaPago.Efectivo).Sum(c => c.MontoCentavos),
             TarjetaCentavos = cobros.Where(c => c.Forma == FormaPago.Tarjeta).Sum(c => c.MontoCentavos),
-            TransferenciaCentavos = cobros.Where(c => c.Forma == FormaPago.Transferencia).Sum(c => c.MontoCentavos),
+            // Una transferencia rechazada no llegó: no cuenta, como en el corte del día (auditoría 2, A13-05). Un corte ya guardado no cambia.
+            TransferenciaCentavos = cobros.Where(c => c.Forma == FormaPago.Transferencia && c.Verificacion != Verificacion.Rechazada).Sum(c => c.MontoCentavos),
             EntradasCentavos = delTurno.Where(m => m.Tipo == TipoMovimientoCaja.Entrada).Sum(m => m.MontoCentavos),
             SalidasCentavos = delTurno.Where(m => m.Tipo == TipoMovimientoCaja.Salida).Sum(m => m.MontoCentavos),
             DevolucionesCentavos = reembolsos.Sum(d => d.ReembolsoEfectivoCentavos),
             RedondeoCentavos = cobradas.Sum(v => v.RedondeoCentavos) - reembolsos.Sum(d => d.RedondeoCentavos)
                 + abonosDelTurno.Sum(a => a.RedondeoCentavos) - devueltos.Sum(a => a.RedondeoCentavos),
-            // Lo fiado de una venta que se canceló deja de contar, como la tarjeta.
-            CreditoCentavos = cobros.Where(c => c.Forma == FormaPago.Credito).Sum(c => c.MontoCentavos),
+            // Lo fiado de una venta que se canceló deja de contar, como la tarjeta; el de una que se devolvió, lo que volvió a la cuenta
+            // (auditoría 2, A13-05).
+            CreditoCentavos = cobros.Where(c => c.Forma == FormaPago.Credito).Sum(c => c.MontoCentavos)
+                - reembolsos.Where(d => !d.EsCancelacion && vigentes.Any(v => v.Id == d.VentaId)).Sum(d => d.AlCreditoCentavos),
             Abonos = abonosDelTurno.Count,
             AbonosEfectivoCentavos = abonosDelTurno.Where(a => a.Forma == FormaPago.Efectivo).Sum(a => a.CobradoCentavos),
             AbonosTarjetaCentavos = abonosDelTurno.Where(a => a.Forma == FormaPago.Tarjeta).Sum(a => a.MontoCentavos),
-            AbonosTransferenciaCentavos = abonosDelTurno.Where(a => a.Forma == FormaPago.Transferencia).Sum(a => a.MontoCentavos),
+            // El abono rechazado ya no cuenta: el cliente volvió a deberlo (como en el corte del día).
+            AbonosTransferenciaCentavos = abonosDelTurno.Where(a => a.Forma == FormaPago.Transferencia && a.Verificacion != Verificacion.Rechazada)
+                .Sum(a => a.MontoCentavos),
             SaldoDevueltoCentavos = devueltos.Sum(a => a.CobradoCentavos),
         };
         corte.EsperadoCentavos = corte.FondoCentavos + corte.EfectivoVentasCentavos + corte.AbonosEfectivoCentavos + corte.EntradasCentavos

@@ -780,7 +780,8 @@ public sealed class CajaSimulada
         ComprobanteDevolucionDto comprobante;
         try
         {
-            comprobante = await ConAutorizacionAsync(AccionControlada.Devolucion, suyo.ImporteCentavos, $"Devolución del ticket {venta.Folio}",
+            // El tope del cajero es por ticket: la autorización es por lo ya devuelto de él más lo de ahora.
+            comprobante = await ConAutorizacionAsync(AccionControlada.Devolucion, encontrada.DevueltoCentavos + suyo.ImporteCentavos, $"Devolución del ticket {venta.Folio}",
                 id => Cliente.DevolverAsync(encontrada.Id, solicitud with { AutorizacionId = id }));
         }
         catch (ErrorCaja ex) when (ex.Codigo == "sin-conexion")

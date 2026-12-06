@@ -711,9 +711,22 @@ public sealed record LineaDevolucionDto(
 /// El piloto con eleventa (2026-10-12): por qué este ticket no se cancela ni se devuelve en esta caja (no se cobró todo
 /// en efectivo); vacío si sí, o fuera del piloto. Solo para convivir con eleventa: se quita al dejarlo.
 /// </param>
+/// <param name="DevueltoCentavos">
+/// Lo que ya se devolvió del ticket (auditoría 2, A9-51): el permiso de devolver se revisa con eso más lo de ahora, y la ventana pide la
+/// autorización por lo que suman.
+/// </param>
+/// <param name="TransferenciaCentavos">
+/// Lo pagado por transferencia que llegó o sigue por verificar (D4, 2026-12-03): lo devuelto de ello se regresa por transferencia, no
+/// del cajón.
+/// </param>
+/// <param name="NoLlegoCentavos">Lo de una transferencia que se rechazó: lo devuelto de ello no se regresa.</param>
+/// <param name="VerificanTransferencias">
+/// Si la transferencia sigue por verificar, los usuarios que la pueden verificar: regresarla lo autoriza uno de ellos. Vacío si no.
+/// </param>
 public sealed record VentaParaDevolverDto(
     Guid Id, string Folio, DateTime FechaLocal, EstadoVenta Estado, long TotalCentavos, IReadOnlyList<LineaDevolucionDto> Lineas,
-    bool PuedeCancelar, int DiasParaDevolver, long CreditoCentavos = 0, string? Cliente = null, string? NoSeDevuelveEnElPiloto = null);
+    bool PuedeCancelar, int DiasParaDevolver, long CreditoCentavos = 0, string? Cliente = null, string? NoSeDevuelveEnElPiloto = null,
+    long DevueltoCentavos = 0, long TransferenciaCentavos = 0, long NoLlegoCentavos = 0, IReadOnlyList<string>? VerificanTransferencias = null);
 
 /// <param name="Id">Lo pone la ventana al abrir el ticket: si se pierde la respuesta y se repite, regresa el comprobante de la que ya quedó.</param>
 public sealed record SolicitudCancelacion(Guid UsuarioId, Guid CajaId, string Motivo, Guid? AutorizacionId = null, Guid? Id = null);
@@ -729,12 +742,19 @@ public sealed record SolicitudDevolucion(
 /// Lo que sale en efectivo menos lo devuelto (al cancelar, el de la venta): distinto de cero solo con una venta cobrada al peso, antes del
 /// 2026-12-05.
 /// </param>
-/// <param name="CobradoSinEfectivoCentavos">En una cancelación, lo que se pagó con tarjeta o transferencia: se regresa por ese medio.</param>
+/// <param name="CobradoSinEfectivoCentavos">
+/// Lo que se regresa por su medio de pago, no del cajón: en una cancelación, lo pagado con tarjeta o transferencia; en una devolución, lo
+/// pagado por transferencia (D4, 2026-12-03). Sin lo de una transferencia rechazada (<paramref name="NoLlegoCentavos"/>).
+/// </param>
+/// <param name="TransferenciaCentavos">
+/// Lo que una cancelación deja de contar en el corte: la transferencia sin la rechazada, que el corte ya no contaba.
+/// </param>
+/// <param name="NoLlegoCentavos">Lo de una transferencia que se rechazó: nunca entró, así que no se regresa.</param>
 public sealed record ComprobanteDevolucionDto(
     string Folio, bool EsCancelacion, long TotalCentavos, long ReembolsoEfectivoCentavos, string Motivo, DateTime FechaLocal, string Caja,
     string Usuario, string? Autorizo, IReadOnlyList<LineaTicketDto> Lineas, IReadOnlyList<string> Encabezado, long RedondeoCentavos = 0,
     long CobradoSinEfectivoCentavos = 0, long AlCreditoCentavos = 0, string? Cliente = null, long? SaldoClienteCentavos = null,
-    long TarjetaCentavos = 0, long TransferenciaCentavos = 0);
+    long TarjetaCentavos = 0, long TransferenciaCentavos = 0, long NoLlegoCentavos = 0);
 
 /// <param name="CobroId">El cobro de la venta, o el abono si <paramref name="EsAbono"/>.</param>
 public sealed record TransferenciaDto(

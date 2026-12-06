@@ -1,6 +1,9 @@
 @* Quien tiene «Verificar transferencias» confirma que cada transferencia llegó a la cuenta, o la rechaza. Con su sesión: ya entró
-   con su ficha y su PIN, como en el corte. Cada una va como tarjeta (Clase «tarjetas» de su ventana), con sus botones a la vista. *@
+   con su ficha y su PIN, como en el corte. Cada una va como tarjeta (Clase «tarjetas» de su ventana), con sus botones a la vista.
+   Las por verificar salen todas, primero las más viejas, y las que llevan más de 2 días se marcan (auditoría 2, A13-01). «Rechazar»
+   pide un segundo paso: un Enter de más no la rechaza (A13-05). *@
 @inject ClienteCaja Cliente
+@inject ModuloCaja Js
 
 <p class="nota">Entraste como @Sesion.Nombre: no vuelve a pedir tu PIN.</p>
 @if (_error is not null)
@@ -13,7 +16,7 @@
 }
 else if (_transferencias.Count == 0)
 {
-    <p class="vacia">No hay transferencias en los últimos 30 días.</p>
+    <p class="vacia">No hay transferencias por verificar, ni revisadas en los últimos @TransferenciasPorVerificar.DiasEnLaLista días.</p>
 }
 else
 {
@@ -29,12 +32,18 @@ else
                     <td>@t.Cajero</td>
                     <td>@t.Referencia</td>
                     <td class="num cifra-derecha">@Formato.Dinero(t.MontoCentavos)</td>
-                    <td class="@(t.Verificacion == Verificacion.Rechazada ? "error" : "")">@Estado(t.Verificacion)</td>
+                    <td class="@(t.Verificacion == Verificacion.Rechazada || Atrasada(t) ? "error" : "")">@Estado(t)</td>
                     <td class="botones-abajo">
-                        @if (t.Verificacion == Verificacion.PorVerificar)
+                        @if (t.Verificacion == Verificacion.PorVerificar && _porRechazar == t.CobroId)
+                        {
+                            <span class="confirmar-rechazo">@(t.EsAbono ? $"¿No llegó? {t.Cliente} vuelve a deber {Formato.Dinero(t.MontoCentavos)}." : "¿No llegó? Queda rechazada.")</span>
+                            <button id="no-rechazar-@t.CobroId" class="boton chico" disabled="@_ocupado" @onclick="() => NoRechazar(transferencia)">No</button>
+                            <button id="si-rechazar-@t.CobroId" class="boton chico" disabled="@_ocupado" @onclick="() => VerificarAsync(transferencia, false)">Sí, rechazarla</button>
+                        }
+                        else if (t.Verificacion == Verificacion.PorVerificar)
                         {
                             <button id="llego-@t.CobroId" class="boton chico" disabled="@_ocupado" @onclick="() => VerificarAsync(transferencia, true)">Llegó</button>
-                            <button class="boton chico" disabled="@_ocupado" @onclick="() => VerificarAsync(transferencia, false)">Rechazar</button>
+                            <button id="rechazar-@t.CobroId" class="boton chico" disabled="@_ocupado" @onclick="() => PreguntarRechazo(transferencia)">Rechazar</button>
                         }
                     </td>
                 </tr>
@@ -50,6 +59,40 @@ else
     private List<TransferenciaDto>? _transferencias;
     private string? _error;
     private bool _ocupado;
+
+    /// <summary>La que se está por rechazar: espera el segundo paso («Sí, rechazarla»).</summary>
+    private Guid? _porRechazar;
+
+    /// <summary>
+    /// A dónde va el cursor después de pintar: al «No» del segundo paso, para que otro Enter no la rechace; y con «No», de vuelta a
+    /// «Rechazar» de esa fila (el botón que tenía el cursor ya no está).
+    /// </summary>
+    private string? _enfocar;
+
+    protected override async Task OnAfterRenderAsync(bool primera)
+    {
+        if (_enfocar is not { } selector)
+            return;
+        _enfocar = null;
+        await Js.EnfocarAsync(selector);
+    }
+
+    private void PreguntarRechazo(TransferenciaDto t)
+    {
+        _porRechazar = t.CobroId;
+        _enfocar = $"#no-rechazar-{t.CobroId}";
+    }
+
+    private void NoRechazar(TransferenciaDto t)
+    {
+        _porRechazar = null;
+        _enfocar = $"#rechazar-{t.CobroId}";
+    }
+
+    /// <summary>Lleva más de 2 días por verificar: la caja ya avisa en el «!».</summary>
+    private static bool Atrasada(TransferenciaDto t) => t.Verificacion == Verificacion.PorVerificar && Dias(t) >= TransferenciasPorVerificar.DiasParaAvisar;
+
+    private static int Dias(TransferenciaDto t) => (int)(HoraMexico.ALocal(DateTime.UtcNow) - t.FechaLocal).TotalDays;
 
     protected override Task OnInitializedAsync() => CargarAsync();
 
@@ -69,6 +112,7 @@ else
     {
         _ocupado = true;
         _error = null;
+        _porRechazar = null;
         try
         {
             // Las de los abonos de clientes (fase 3) se verifican por su ruta: si no llegó, vuelve a deberse.
@@ -88,8 +132,9 @@ else
         }
     }
 
-    private static string Estado(Verificacion v) => v switch
+    private static string Estado(TransferenciaDto t) => t.Verificacion switch
     {
+        Verificacion.PorVerificar when Atrasada(t) => $"Por verificar · {Dias(t)} días",
         Verificacion.PorVerificar => "Por verificar",
         Verificacion.Verificada => "Llegó",
         Verificacion.Rechazada => "Rechazada",

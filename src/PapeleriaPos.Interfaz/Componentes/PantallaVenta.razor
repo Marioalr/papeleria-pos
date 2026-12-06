@@ -7188,8 +7188,7 @@
         if (_ofrecido?.Folio == comprobante.Folio)
             (_ofrecido, _ticketDelSiguiente) = (null, null);
         await Cerrar();
-        Avisar($"{(comprobante.EsCancelacion ? "Ticket cancelado" : "Devolución registrada")}: entrega {Formato.Dinero(comprobante.ReembolsoEfectivoCentavos)} en efectivo"
-            + (comprobante.AlCreditoCentavos > 0 ? $" y baja {Formato.Dinero(comprobante.AlCreditoCentavos)} de la cuenta de «{comprobante.Cliente}»." : "."), error: false);
+        Avisar(DevolverCancelar.Resumen(comprobante), error: false);
         await ImprimirDocumentoAsync($"{(comprobante.EsCancelacion ? "Cancelación" : "Devolución")} {comprobante.Folio}",
             DisenoComprobante.Devolucion(comprobante), abrirCajon: comprobante.ReembolsoEfectivoCentavos > 0);
         await RevisarEfectivoAsync();

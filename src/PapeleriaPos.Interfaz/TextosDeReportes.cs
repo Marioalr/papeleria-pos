@@ -243,7 +243,7 @@ public static class TextosDeReportes
             ? $"De este período, {Formato.Dinero(r.Actual.DelHistorialCentavos)} ({Formato.Numero(r.Actual.DelHistorialTickets)} {(r.Actual.DelHistorialTickets == 1 ? "ticket" : "tickets")}) salen del "
               + "historial de eleventa, que no trae el cajero ni la forma de pago: esas tablas son de lo vendido aquí."
             : "El cajero y la forma de pago son de lo vendido aquí: el historial de eleventa no los trae. Lo devuelto se resta de la forma "
-              + "en que se regresó: a la cuenta del cliente (lo fiado) o en efectivo.";
+              + "en que se regresó: a la cuenta del cliente (lo fiado), por transferencia (lo que se pagó así) o en efectivo.";
         yield return r.Piloto
             ? "En el piloto el corte se hace en eleventa: aquí no hay diferencias de corte."
             : "Las diferencias son las de los cortes del turno hechos en el período, a nombre del cajero del turno.";
