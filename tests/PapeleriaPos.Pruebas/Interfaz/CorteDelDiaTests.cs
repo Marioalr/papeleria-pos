@@ -269,7 +269,8 @@ public sealed class CorteDelDiaTests
 
         var texto = await p.TextoAsync();
         Assert.DoesNotContain("por verificar", texto);
-        Assert.Contains("1 transferencia rechazada, no llegó: $500", PantallaSinNavegador.Limpio((await p.PorIdAsync("rep-rechazadas")).Texto));
+        Assert.Contains("1 transferencia rechazada hoy: $500. Pueden ser de ventas o abonos de otro día.",
+            PantallaSinNavegador.Limpio((await p.PorIdAsync("rep-rechazadas")).Texto));
         var dia = await c.Cliente.CorteDelDiaAsync(c.Datos.Id, c.Dueno.UsuarioId);
         Assert.Equal((50000L, 50000L, 1, 50000L), (dia.VendidoCentavos, dia.TransferenciaCentavos, dia.TransferenciasRechazadas, dia.TransferenciasRechazadasCentavos));
     }

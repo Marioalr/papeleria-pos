@@ -105,6 +105,9 @@ public static class DisenoComprobante
     /// </summary>
     /// <param name="impresoPor">Quien lo imprime.</param>
     /// <param name="impresoLocal">Cuándo (hora de México).</param>
+    /// <summary>Lo que se aclara de las transferencias rechazadas en el corte del día (cabe en un renglón del ticket).</summary>
+    public const string TransferenciasRechazadasDeAntes = "  Pueden ser de ventas o abonos de otro día.";
+
     public static List<Elemento> CorteDelDia(CorteDelDiaDto d, string impresoPor, DateTime impresoLocal)
     {
         const int anchoMonto = 14, anchoConcepto = DisenoTicket.Columnas - anchoMonto;
@@ -159,7 +162,11 @@ public static class DisenoComprobante
         if (d.TransferenciasPorVerificar > 0)
             e.Add(new Renglon($"Transferencias por verificar: {d.TransferenciasPorVerificar}"));
         if (d.TransferenciasRechazadas > 0)
-            Dinero($"Rechazadas, no llegaron ({d.TransferenciasRechazadas})", d.TransferenciasRechazadasCentavos);
+        {
+            // Las que se rechazaron ese día, de ventas o abonos de ese día o de antes (auditoría 2, A13-05): sus días no cambian.
+            Dinero($"Rechazadas {(d.DeOtroDia ? "ese día" : "hoy")} ({d.TransferenciasRechazadas})", d.TransferenciasRechazadasCentavos);
+            e.Add(new Renglon(TransferenciasRechazadasDeAntes));
+        }
         if (d.Utilidad is { } utilidad)
             Dinero("Utilidad bruta", utilidad.UtilidadCentavos, negrita: true);
 

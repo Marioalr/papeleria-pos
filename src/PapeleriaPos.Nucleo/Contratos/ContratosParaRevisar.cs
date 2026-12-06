@@ -19,7 +19,10 @@ public enum QueRevisar
 
     Descuento,
 
-    /// <summary>Un precio cambiado en la venta, también el de unas impresiones («Ctrl+E» y «S» en F2).</summary>
+    /// <summary>
+    /// Un precio cambiado en la venta, también el de unas impresiones («Ctrl+E» en F2, y «S» si lo cobrado quedó debajo de su precio de
+    /// impresión; ver <see cref="ParaRevisar.EsServicioDeRutina"/>).
+    /// </summary>
     Precio,
 
     /// <summary>Algo que se vendió debajo de su costo.</summary>
@@ -34,7 +37,7 @@ public enum QueRevisar
     /// <summary>Una existencia ajustada a mano.</summary>
     Ajuste,
 
-    /// <summary>Un producto del conteo del día (o una lista contada en el celular).</summary>
+    /// <summary>Un conteo: un producto del conteo del día, o una lista contada en el celular.</summary>
     Conteo,
 
     /// <summary>Una compra que llegó con diferencias contra la nota, o con productos debajo del margen mínimo.</summary>
@@ -78,6 +81,30 @@ public static class ParaRevisar
     /// <summary>Quien hizo lo que no tiene usuario del POS (una devolución hecha en eleventa).</summary>
     public const string SinUsuario = "Sin usuario del POS (eleventa)";
 
+    /// <summary>Un usuario que esta caja principal no conoce: aparte de <see cref="SinUsuario"/>, y uno distinto de otro.</summary>
+    public static string UsuarioDesconocido(Guid id) => $"Usuario que no está en esta tienda ({id.ToString("N")[..6]})";
+
+    /// <summary>Lo más largo de la nota de una impresión no vendida que va a la bitácora (sube al central): lo demás se corta.</summary>
+    public const int LargoNotaNoVendida = 120;
+
+    /// <summary>Lo que dice el renglón de unas impresiones marcadas como servicio con «S» en F2 (A8-02): «… (servicio: CURP)».</summary>
+    public const string MarcaServicio = " (servicio: ";
+
+    /// <summary>Lo que se agrega a <see cref="MarcaServicio"/> si lo cobrado quedó debajo de lo que costaba imprimirlas: eso sí es para revisar.</summary>
+    public const string DebajoDeSuPrecio = ", cobrado debajo de su precio de impresión";
+
+    /// <summary>El renglón de la bitácora de un servicio marcado con «S»: <paramref name="detalle"/> es el del precio, como Ctrl+E.</summary>
+    public static string ServicioMarcado(string detalle, string servicio, bool debajoDeSuPrecio) =>
+        $"{detalle}{MarcaServicio}{servicio}{(debajoDeSuPrecio ? DebajoDeSuPrecio : "")})";
+
+    /// <summary>
+    /// Un servicio marcado con «S» por lo menos a su precio de impresión (una CURP, un recibo: todo el día): queda en la bitácora, pero no es
+    /// para revisar ni se avisa (el revisor de la auditoría 2: si no, ahoga los precios cambiados de verdad).
+    /// </summary>
+    public static bool EsServicioDeRutina(AccionControlada accion, string detalle) =>
+        accion == AccionControlada.CambiarPrecio && detalle.Contains(MarcaServicio, StringComparison.Ordinal)
+            && !detalle.Contains(DebajoDeSuPrecio, StringComparison.Ordinal);
+
     /// <summary>La compra que llegó con diferencias: así lo escribe en la bitácora quien la cierra.</summary>
     public const string MarcaDiferencias = ". Diferencias: ";
 
@@ -86,7 +113,9 @@ public static class ParaRevisar
 
     /// <summary>El renglón de una impresión que se marcó como «no vendida» (A9-52), sin el nombre del documento: la bitácora sube al central.</summary>
     public static string NoVendida(string impresion, string motivo, long precioCentavos, string? nota) =>
-        $"{impresion} no vendida ({motivo}): no se cobraron {Dinero(precioCentavos)}" + (string.IsNullOrWhiteSpace(nota) ? "" : $". Nota: {nota.Trim()}");
+        $"{impresion} no vendida ({motivo}): no se cobraron {Dinero(precioCentavos)}" + (string.IsNullOrWhiteSpace(nota) ? "" : $". Nota: {Corta(nota.Trim())}");
+
+    private static string Corta(string nota) => nota.Length <= LargoNotaNoVendida ? nota : $"{nota[..(LargoNotaNoVendida - 1)].TrimEnd()}…";
 
     /// <summary>Lo que se reconoce como cosa para revisar en la bitácora; vacío si no es de las que se juntan.</summary>
     public static QueRevisar? De(AccionControlada accion, string detalle) => accion switch
@@ -94,6 +123,7 @@ public static class ParaRevisar
         AccionControlada.CancelarTicket => QueRevisar.Cancelacion,
         AccionControlada.QuitarProducto => QueRevisar.Eliminado,
         AccionControlada.Descuento => QueRevisar.Descuento,
+        AccionControlada.CambiarPrecio when EsServicioDeRutina(accion, detalle) => null,
         AccionControlada.CambiarPrecio => QueRevisar.Precio,
         AccionControlada.VenderBajoCosto => QueRevisar.BajoCosto,
         AccionControlada.Devolucion => QueRevisar.Devolucion,
@@ -138,10 +168,10 @@ public static class ParaRevisar
         (QueRevisar.NoVendida, false) => "impresiones no vendidas",
         (QueRevisar.Ajuste, true) => "ajuste de existencia",
         (QueRevisar.Ajuste, false) => "ajustes de existencia",
-        (QueRevisar.Conteo, true) => "producto contado",
-        (QueRevisar.Conteo, false) => "productos contados",
-        (QueRevisar.Compra, true) => "compra con diferencias",
-        (QueRevisar.Compra, false) => "compras con diferencias",
+        (QueRevisar.Conteo, true) => "conteo",
+        (QueRevisar.Conteo, false) => "conteos",
+        (QueRevisar.Compra, true) => "compra para revisar",
+        (QueRevisar.Compra, false) => "compras para revisar",
         (QueRevisar.DespuesDelCorte, true) => "llegó después de su corte",
         _ => "llegaron después de su corte",
     };

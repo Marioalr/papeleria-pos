@@ -90,7 +90,8 @@ public static class AlertasTelegram
             AccionControlada.CorteZ when Math.Abs(b.MontoCentavos ?? 0) > c.UmbralCorteCentavos => TipoAlerta.DiferenciaCorte,
             AccionControlada.CancelarTicket => TipoAlerta.Cancelacion,
             AccionControlada.Devolucion when b.MontoCentavos > c.UmbralDevolucionCentavos => TipoAlerta.Devolucion,
-            AccionControlada.CambiarPrecio => TipoAlerta.CambioPrecio,
+            // Un servicio marcado con «S» por lo menos a su precio de impresión (una CURP: todo el día) se queda en la bitácora sin avisar.
+            AccionControlada.CambiarPrecio when !ParaRevisar.EsServicioDeRutina(b.Accion, b.Detalle) => TipoAlerta.CambioPrecio,
             AccionControlada.VenderBajoCosto => TipoAlerta.VentaBajoCosto,
             AccionControlada.Descuento when b.Resultado == ResultadoBitacora.Autorizado => TipoAlerta.Descuento,
             // RegistroCatalogo escribe "Precio de «…»: antes → después" por cada precio que cambia.

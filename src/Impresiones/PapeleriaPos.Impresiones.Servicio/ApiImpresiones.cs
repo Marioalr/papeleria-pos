@@ -62,12 +62,14 @@ public static class ApiImpresiones
         // cobró. Solo para medir: se siguen cobrando en «Impresiones». Regresa cómo quedaron.
         // Nunca debajo de lo que cuesta imprimirlas, como Ctrl+E (dueño, 2026-12-03, D5: «recomendado»; auditoría 2, A8-02), y con su renglón
         // en la bitácora, sin el costo y sin pedir ningún permiso: lo hace cualquier cajero, como hasta hoy. Se guarda junto con el servicio.
+        // Solo lo cobrado debajo de su precio de impresión es para revisar (y se avisa como Ctrl+E): una CURP a su precio de servicio es rutina.
         api.MapPost("/sucursales/{sucursalId:guid}/impresiones/servicio", async (Guid sucursalId, SolicitudServicioImpresion s, PosDbContext db,
             HttpContext http) =>
         {
             var marcadas = await ImpresionesDelPos.Servicios(db).MarcarAsync(sucursalId, s,
                 (trabajos, antes) => new ServicioControl(db).Registrar(sucursalId, trabajos[0].CajaId, s.UsuarioId, AccionControlada.CambiarPrecio,
-                    $"{ApiPrecioDeImpresiones.Detalle(trabajos, antes, s.CobradoCentavos)} (servicio: {ServiciosReconocidos.PorClave(s.Clave)?.Nombre ?? s.Clave})",
+                    ParaRevisar.ServicioMarcado(ApiPrecioDeImpresiones.Detalle(trabajos, antes, s.CobradoCentavos),
+                        ServiciosReconocidos.PorClave(s.Clave)?.Nombre ?? s.Clave, debajoDeSuPrecio: s.CobradoCentavos < antes),
                     s.CobradoCentavos));
             return await PorCobrarDeAsync(db, sucursalId, s.UsuarioId, marcadas, ProductosDe(http));
         });

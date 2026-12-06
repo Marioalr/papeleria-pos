@@ -167,6 +167,9 @@ public class ComprasApiTests(ServicioDePrueba servicio) : IClassFixture<Servicio
         // Sin Telegram también se sabe: el renglón de la compra en la bitácora dice cuántos quedaron debajo del margen, y va a «Para revisar hoy».
         var cierre = await base_.Bitacora.AsNoTracking().SingleAsync(b => b.Detalle.Contains(compra.Folio) && b.Detalle.Contains(ParaRevisar.MarcaMargenBajo));
         Assert.EndsWith(". Debajo del margen mínimo: 1 producto (el precio no cambió)", cierre.Detalle);
+        // Lo que costó la compra no lo lee quien no ve los costos (auditoría 2, A0-02).
+        Assert.Contains(" por $", cierre.Detalle);
+        Assert.DoesNotContain("$", CostosEnLaBitacora.SinCostos(cierre.Detalle));
         Assert.Equal(QueRevisar.Compra, ParaRevisar.De(cierre.Accion, cierre.Detalle));
     }
 

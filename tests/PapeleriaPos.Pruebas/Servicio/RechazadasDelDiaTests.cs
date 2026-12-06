@@ -21,6 +21,7 @@ public sealed class RechazadasDelDiaTests
     [Fact]
     public async Task La_rechazada_cuenta_el_dia_del_rechazo_y_el_dia_de_la_venta_no_cambia()
     {
+        var hoy = await LejosDeLaMedianoche.HoyAsync();
         await using var servicio = await ServicioDePrueba.CrearAsync();
         var http = servicio.Fabrica.CreateClient();
         var caja = (await http.GetFromJsonAsync<List<CajaDto>>("api/cajas"))!.Single();
@@ -41,7 +42,6 @@ public sealed class RechazadasDelDiaTests
             cajero.UsuarioId, cliente.Id, FormaPago.Transferencia, 50000, 0, "REF-2")));
 
         // Todo eso fue ayer, a horas fijas: la prueba no depende de la hora en que corre.
-        var hoy = DateOnly.FromDateTime(HoraMexico.ALocal(DateTime.UtcNow));
         var ayer = hoy.AddDays(-1);
         DateTime A(int hora) => HoraMexico.AUtc(ayer.ToDateTime(new TimeOnly(hora, 0)));
         await using (var db = servicio.Base())
@@ -55,8 +55,8 @@ public sealed class RechazadasDelDiaTests
         }
         async Task<CorteDelDiaDto> CorteAsync(DateOnly fecha) => await Leer<CorteDelDiaDto>(await http.GetAsync(
             $"api/cajas/{caja.Id}/corte-del-dia?usuarioId={dueno.UsuarioId}&fecha={fecha.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture)}"));
-        static (long, long, int, long, int, long) Cuenta(CorteDelDiaDto d) =>
-            (d.VendidoCentavos, d.TransferenciaCentavos, d.Abonos, d.AbonosCentavos, d.TransferenciasRechazadas, d.TransferenciasRechazadasCentavos);
+        static (long, long, int, int, long, int, long) Cuenta(CorteDelDiaDto d) => (d.VendidoCentavos, d.TransferenciaCentavos,
+            d.TransferenciasPorVerificar, d.Abonos, d.AbonosCentavos, d.TransferenciasRechazadas, d.TransferenciasRechazadasCentavos);
         var antes = await CorteAsync(ayer);
 
         // Hoy el encargado las rechaza: no llegaron.
@@ -66,9 +66,10 @@ public sealed class RechazadasDelDiaTests
             Assert.True((await http.PostAsJsonAsync(t.EsAbono ? $"api/abonos/{t.CobroId}/verificacion" : $"api/cobros/{t.CobroId}/verificacion",
                 new SolicitudVerificacion(encargado.UsuarioId, false))).IsSuccessStatusCode);
 
-        // El corte de ayer dice lo mismo que antes del rechazo; el de hoy trae las dos rechazadas.
-        Assert.Equal((30000L, 30000L, 1, 50000L, 0, 0L), Cuenta(antes));
-        Assert.Equal(Cuenta(antes), Cuenta(await CorteAsync(ayer)));
-        Assert.Equal((0L, 0L, 0, 0L, 2, 80000L), Cuenta(await CorteAsync(hoy)));
+        // El corte de ayer sigue con lo vendido, la transferencia y el abono; ya no las tiene por verificar (se verificaron) ni las cuenta como
+        // rechazadas: eso va hoy, el día del rechazo, con las dos (la venta y el abono).
+        Assert.Equal((30000L, 30000L, 2, 1, 50000L, 0, 0L), Cuenta(antes));
+        Assert.Equal((30000L, 30000L, 0, 1, 50000L, 0, 0L), Cuenta(await CorteAsync(ayer)));
+        Assert.Equal((0L, 0L, 0, 0, 0L, 2, 80000L), Cuenta(await CorteAsync(hoy)));
     }
 }

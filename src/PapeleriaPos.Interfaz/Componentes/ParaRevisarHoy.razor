@@ -1,28 +1,30 @@
 @* «Para revisar hoy» del corte del día (auditoría 2, A9-50; dueño, 2026-12-03, D6): lo que juntaba Telegram, por persona, con quién lo
    autorizó y en qué caja. Va en Reportes › Hoy, después de «Movimientos de efectivo». Solo pinta: lo pide CorteDelDiaVisto después
-   del corte, y si falla el corte se queda y aquí se dice por qué. Solo texto: no tiene nada que oprimir. *@
+   del corte, y si falla el corte se queda y aquí se dice por qué. No tiene nada que oprimir: la tabla se recorre de lado con el teclado
+   (Tab la enfoca y ← → la mueven) si no cabe. Con el cursor en la tabla, ← → no llegan a Reportes, que con ellas cambia de día. *@
 
 @{
-    var elDia = Corte.EsHoy ? "hoy" : "ese día";
+    var elDia = EsHoy ? "hoy" : "ese día";
 }
-<h3 class="vn-rep-subtitulo">@(Corte.EsHoy ? "Para revisar hoy" : "Para revisar ese día")</h3>
-@if (Corte.ErrorParaRevisar is { } error)
+<h3 class="vn-rep-subtitulo">@(EsHoy ? "Para revisar hoy" : "Para revisar ese día")</h3>
+@if (Error is { } error)
 {
     <p class="vn-corte-error" id="@($"{Id}-error")">@error</p>
 }
-else if (Corte.ParaRevisar is not { } p)
+else if (Datos is not { } p)
 {
     <p class="vn-corte-nota">Cargando…</p>
 }
 else
 {
-    <div class="vn-corte-desliza">
-    <table class="vn-corte-tabla" id="@Id">
+    <div class="vn-corte-desliza" tabindex="0" role="region" aria-label="@(EsHoy ? "Para revisar hoy" : "Para revisar ese día")" id="@($"{Id}-desliza")"
+         @onkeydown:stopPropagation="true">
+    <table class="vn-corte-tabla vn-para-revisar" id="@Id">
         <thead><tr><th>Hora</th><th>Qué</th><th>Detalle</th><th class="num">Monto</th><th>Caja</th><th>Autorizó</th></tr></thead>
         <tbody>
             @if (p.Total == 0)
             {
-                <tr><td colspan="6" class="vn-corte-vacio">@Nada(Corte.EsHoy)</td></tr>
+                <tr><td colspan="6" class="vn-corte-vacio">@Nada(EsHoy)</td></tr>
             }
             @foreach (var persona in p.Personas)
             {
@@ -31,8 +33,8 @@ else
                 {
                     <tr>
                         <td>@r.HoraLocal.ToString("HH:mm")</td>
-                        <td>@ParaRevisar.Titulo(r.Que)@(r.SinConexion ? " · sin conexión" : "")</td>
-                        <td>@r.Detalle</td>
+                        <td>@ParaRevisar.Titulo(r.Que)@(r.SinConexion ? SinConexion : "")</td>
+                        <td class="detalle">@r.Detalle</td>
                         <td class="num">@(r.MontoCentavos is { } m ? Formato.Dinero(m) : "")</td>
                         <td>@r.Caja</td>
                         <td>@r.Autorizo</td>
@@ -40,7 +42,7 @@ else
                 }
                 @if (ContoYAtendio(persona))
                 {
-                    <tr><td colspan="6" class="vn-corte-nota" id="@($"{Id}-conteo")">@ConteoDeQuienAtendio(persona.Nombre, elDia)</td></tr>
+                    <tr><td colspan="6" class="vn-corte-nota" data-conteo>@ConteoDeQuienAtendio(persona.Nombre, elDia)</td></tr>
                 }
             }
         </tbody>
@@ -53,9 +55,18 @@ else
 }
 
 @code {
-    [Parameter, EditorRequired] public CorteDelDiaVisto Corte { get; set; } = null!;
+    /// <summary>Lo que llegó de la caja principal; vacío mientras llega.</summary>
+    [Parameter] public ParaRevisarDto? Datos { get; set; }
+
+    /// <summary>Por qué no se pudo pedir (el corte se queda).</summary>
+    [Parameter] public string? Error { get; set; }
+
+    [Parameter] public bool EsHoy { get; set; } = true;
 
     [Parameter] public string? Id { get; set; }
+
+    /// <summary>Lo que se agrega a «Qué» de lo hecho en una caja sin conexión.</summary>
+    public const string SinConexion = " · sin conexión";
 
     /// <summary>Sin nada que revisar.</summary>
     public static string Nada(bool hoy) =>

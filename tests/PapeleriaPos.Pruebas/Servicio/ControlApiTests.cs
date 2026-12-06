@@ -63,6 +63,11 @@ public class ControlApiTests(ServicioDePrueba servicio) : IClassFixture<Servicio
         Assert.True(efectivo!.PideRetiro);
         // Dice que hay que retirar, no cuánto hay: el corte es a ciegas (auditoría 2, A9-54). Va el límite, que la caja ya sabe.
         Assert.Equal(100, efectivo.EsperadoCentavos);
+        // Debajo del límite (lo de cada venta), tampoco: cero, y no pide retiro.
+        Assert.True((await LimiteAsync(http, caja, "dueno", "3333", 100_000_000)).IsSuccessStatusCode);
+        var debajo = (await http.GetFromJsonAsync<EfectivoCajaDto>($"api/turnos/{turno.Id}/efectivo"))!;
+        Assert.Equal((0L, false), (debajo.EsperadoCentavos, debajo.PideRetiro));
+        Assert.True((await LimiteAsync(http, caja, "dueno", "3333", 100)).IsSuccessStatusCode);
 
         var sinMonto = await http.PostAsJsonAsync($"api/turnos/{turno.Id}/movimientos", new SolicitudMovimiento(TipoMovimientoCaja.Salida, 0, "Garrafón", cajero.UsuarioId));
         Assert.Equal(HttpStatusCode.BadRequest, sinMonto.StatusCode);

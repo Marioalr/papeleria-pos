@@ -161,6 +161,7 @@ public sealed class AvisosArribaTests : IAsyncLifetime
     [Fact]
     public async Task Lo_para_revisar_lo_ve_quien_ve_el_corte_y_se_recorre_con_el_teclado()
     {
+        await LejosDeLaMedianoche.HoyAsync();
         var http = _servicio.Fabrica.CreateClient();
         var caja = (await http.GetFromJsonAsync<List<CajaDto>>("api/cajas"))!.Single();
         var cajero = await Leer<SesionDto>(await http.PostAsJsonAsync("api/sesion", new SolicitudEntrada("cajero", "1111")));

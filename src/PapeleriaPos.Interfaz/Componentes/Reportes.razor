@@ -309,7 +309,8 @@ else
                         </table>
                         @if (d is { TransferenciasRechazadas: > 0 })
                         {
-                            <p class="vn-rep-nota-tabla vn-dif-mal" id="rep-rechazadas">@d.TransferenciasRechazadas @(d.TransferenciasRechazadas == 1 ? "transferencia rechazada" : "transferencias rechazadas"), no llegó: @Formato.Pesos(d.TransferenciasRechazadasCentavos).</p>
+                            @* Las que se rechazaron ese día, de ventas o abonos de ese día o de antes (auditoría 2, A13-05): sus días no cambian. *@
+                            <p class="vn-rep-nota-tabla vn-dif-mal" id="rep-rechazadas">@d.TransferenciasRechazadas @(d.TransferenciasRechazadas == 1 ? "transferencia rechazada" : "transferencias rechazadas") @(d.DeOtroDia ? "ese día" : "hoy"): @Formato.Pesos(d.TransferenciasRechazadasCentavos). Pueden ser de ventas o abonos de otro día.</p>
                         }
                     </div>
                 </div>
@@ -409,7 +410,7 @@ else
                 @if (_corte is { } revisar)
                 {
                     <section class="vn-rep-corte" id="rep-para-revisar">
-                        <ParaRevisarHoy Corte="revisar" Id="para-revisar" />
+                        <ParaRevisarHoy Datos="revisar.ParaRevisar" Error="@revisar.ErrorParaRevisar" EsHoy="revisar.EsHoy" Id="para-revisar" />
                     </section>
                 }
             }

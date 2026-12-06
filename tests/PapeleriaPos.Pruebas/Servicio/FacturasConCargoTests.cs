@@ -128,8 +128,11 @@ public sealed class FacturasConCargoTests(ServicioConCargoDePrueba fixture) : IC
         var costos = await db.ProveedoresVariantes.AsNoTracking().Where(p => p.ProveedorId == compra.ProveedorId).ToDictionaryAsync(p => p.VarianteId, p => p.UltimoCostoCentavos);
         Assert.Equal((5887L, 5887L), (costos[lapiz]!.Value, costos[goma]!.Value));
         // La bitácora de la carga lo dice.
-        Assert.Contains(await db.Bitacora.AsNoTracking().Where(b => b.Accion == AccionControlada.RecibirConFactura).Select(b => b.Detalle).ToListAsync(),
+        var carga = Assert.Single(await db.Bitacora.AsNoTracking().Where(b => b.Accion == AccionControlada.RecibirConFactura).Select(b => b.Detalle).ToListAsync(),
             d => d.Contains("«CUOTA DE SURTIDO»: se repartieron $26.10 entre 2 productos (1.5 % de su costo)", StringComparison.Ordinal));
+        // Quien no ve los costos lo lee sin ellos (auditoría 2, A0-02): el texto que escribió el servicio, no uno copiado.
+        Assert.DoesNotContain("$", CostosEnLaBitacora.SinCostos(carga));
+        Assert.Contains("«CUOTA DE SURTIDO» se repartió entre 2 productos (1.5 % de su costo).", CostosEnLaBitacora.SinCostos(carga));
     }
 
     [Fact]

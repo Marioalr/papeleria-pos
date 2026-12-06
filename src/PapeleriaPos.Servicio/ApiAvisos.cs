@@ -25,11 +25,20 @@ public static class ApiAvisos
     {
         var api = app.MapGroup("/api").ConErrores().SoloSuCaja();
 
-        api.MapGet("/sucursales/{sucursalId:guid}/avisos", async (Guid sucursalId, Guid? cajaId, Guid? usuarioId, PosDbContext db, PresenciaCajas presencia) =>
+        api.MapGet("/sucursales/{sucursalId:guid}/avisos", async (Guid sucursalId, Guid? cajaId, Guid? usuarioId, PosDbContext db, PresenciaCajas presencia,
+            ILoggerFactory registros) =>
         {
             var avisos = (await new RegistroAvisos(db).VigentesAsync(sucursalId, cajaId)).Select(AvisoDto.De).ToList();
-            if (usuarioId is { } quien && await new ServicioControl(db).PuedeAsync(quien, AccionControlada.CorteDelDia))
-                avisos.AddRange(await ParaRevisarAsync(db, sucursalId, quien, presencia.Foto()));
+            // Los calculados no tapan a los guardados: si fallan, el «!» sigue con los de los demás módulos (y queda en el registro).
+            try
+            {
+                if (usuarioId is { } quien && await new ServicioControl(db).PuedeAsync(quien, AccionControlada.CorteDelDia))
+                    avisos.AddRange(await ParaRevisarAsync(db, sucursalId, presencia.Foto()));
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                registros.CreateLogger(typeof(ApiAvisos)).LogError(ex, "No se pudieron calcular los avisos de «Para revisar» de la sucursal {Sucursal}.", sucursalId);
+            }
             return avisos.OrderByDescending(a => a.Nivel).ThenBy(a => a.DesdeLocal).ThenBy(a => a.Clave, StringComparer.Ordinal).ToList();
         });
     }
@@ -46,22 +55,22 @@ public static class ApiAvisos
     /// <item>lo demás del día, en un solo aviso informativo (cancelaciones, eliminados, descuentos, mermas…), hasta que se cierra el día.</item>
     /// </list>
     /// </summary>
+    /// <remarks>Se pide cada 30 segundos desde cada caja: solo lee cuántos (<see cref="RegistroParaRevisar.ResumenAsync"/>), sin nombres ni costos.</remarks>
     internal static async Task<List<AvisoDto>> ParaRevisarAsync(
-        PosDbContext db, Guid sucursalId, Guid usuarioId, IReadOnlyDictionary<Guid, PresenciaDeCaja> presencias, CancellationToken ct = default)
+        PosDbContext db, Guid sucursalId, IReadOnlyDictionary<Guid, PresenciaDeCaja> presencias, CancellationToken ct = default)
     {
         var corte = new RegistroCorteDelDia(db);
         var hoy = corte.Hoy;
-        var dia = await new RegistroParaRevisar(db).ArmarAsync(sucursalId, hoy, await new ServicioControl(db).PuedeAsync(usuarioId, AccionControlada.VerUtilidad, ct), ct);
-        var renglones = dia.Personas.SelectMany(p => p.Renglones).ToList();
+        var dia = await new RegistroParaRevisar(db).ResumenAsync(sucursalId, hoy, ct);
         var avisos = new List<AvisoDto>();
         AvisoDto Aviso(string clave, NivelAviso nivel, string titulo, string texto, DateTime desdeLocal) =>
             new(Id(sucursalId, clave), ModulosDeAvisos.Control.Clave, ModulosDeAvisos.Control.Nombre, ModulosDeAvisos.Control.Icono, clave, nivel, titulo,
                 texto, null, null, null, desdeLocal);
 
-        if (renglones.Where(r => r.Que == QueRevisar.DespuesDelCorte).OrderBy(r => r.HoraLocal).ToList() is { Count: > 0 } despues)
-            avisos.Add(Aviso($"despues-del-corte:{hoy:yyyyMMdd}", NivelAviso.Atencion, ParaRevisar.Resumen([(QueRevisar.DespuesDelCorte, despues.Count)]),
+        if (dia is { DespuesDelCorte: > 0 and var despues, DespuesDesdeLocal: { } desdeQueLlego })
+            avisos.Add(Aviso($"despues-del-corte:{hoy:yyyyMMdd}", NivelAviso.Atencion, ParaRevisar.Resumen([(QueRevisar.DespuesDelCorte, despues)]),
                 $"De una caja que estuvo sin conexión, cuando su turno ya tenía corte: ese corte no lo incluye, y puede explicar un sobrante o un faltante. {DondeSeVe}",
-                despues[0].HoraLocal));
+                desdeQueLlego));
 
         var cajas = await db.Cajas.AsNoTracking().Where(c => c.SucursalId == sucursalId && c.Activa).ToListAsync(ct);
         foreach (var caja in cajas.OrderBy(c => c.Serie))
@@ -71,12 +80,8 @@ public static class ApiAvisos
                     "Es de cuando estuvo sin conexión: se queda en esa caja para revisarlo, y el corte del día no lo incluye.",
                     HoraMexico.ALocal(p.BandejaUtc ?? p.VistoUtc ?? db.Reloj.GetUtcNow().UtcDateTime)));
 
-        var delDia = renglones.Where(r => r.Que != QueRevisar.DespuesDelCorte).OrderBy(r => r.HoraLocal).ToList();
-        if (delDia.Count > 0 && !await corte.CerradoAsync(sucursalId, hoy, ct))
-        {
-            var cuantos = delDia.GroupBy(r => r.Que).OrderBy(g => g.Key).Select(g => (g.Key, g.Count())).ToList();
-            avisos.Add(Aviso($"hoy:{hoy:yyyyMMdd}", NivelAviso.Informativo, $"Hoy: {ParaRevisar.Resumen(cuantos)}", DondeSeVe, delDia[0].HoraLocal));
-        }
+        if (dia is { DelDia.Count: > 0, DesdeLocal: { } desde } && !await corte.CerradoAsync(sucursalId, hoy, ct))
+            avisos.Add(Aviso($"hoy:{hoy:yyyyMMdd}", NivelAviso.Informativo, $"Hoy: {ParaRevisar.Resumen(dia.DelDia)}", DondeSeVe, desde));
         return avisos;
     }
 
