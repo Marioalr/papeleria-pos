@@ -388,15 +388,17 @@ public static partial class EnvioEleventa
     /// El turno del puente (<see cref="TurnoPropioEnEleventa"/>), si la caja lo tiene abierto; vacío si no tiene ninguno abierto. Con uno
     /// ajeno abierto no se toca nada: espera.
     /// </summary>
-    private static async Task<int?> TurnoPropioAbiertoAsync(Sql sql, int caja, TurnoPropio propio)
+    private static async Task<int?> TurnoPropioAbiertoAsync(Sql sql, CajaEnEleventa caja, TurnoPropio propio)
     {
-        var abiertos = await sql.FilasAsync("SELECT ID, INICIO_EN FROM TURNOS WHERE ID_CAJA = @caja AND TERMINO_EN IS NULL ORDER BY ID", [("caja", caja)]);
-        if (abiertos.FirstOrDefault(t => !propio.Es(Convert.ToInt32(t[0]), (DateTime)t[1])) is { } ajeno)
-            throw new InvalidOperationException(TurnoPropioEnEleventa.TurnoAjeno(caja, (DateTime)ajeno[1]));
+        var abiertos = await sql.FilasAsync("SELECT ID, INICIO_EN FROM TURNOS WHERE ID_CAJA = @caja AND TERMINO_EN IS NULL ORDER BY ID", [("caja", caja.CajaId)]);
+        // También el que abrió el puente y la base del POS ya no recuerda (se restauró un respaldo): DelPuenteAsync.
+        var delPuente = await DelPuenteAsync(sql, caja, propio);
+        if (abiertos.FirstOrDefault(t => !delPuente(Convert.ToInt32(t[0]), (DateTime)t[1])) is { } ajeno)
+            throw new InvalidOperationException(TurnoPropioEnEleventa.TurnoAjeno(caja.CajaId, (DateTime)ajeno[1]));
         if (abiertos is not [var suyo, ..])
             return null;
         // Tampoco se le cierra el turno a un eleventa que entró a esa caja: borraría lo que tenga escaneado.
-        await NadieEntroAsync(sql, caja, (DateTime)suyo[1]);
+        await NadieEntroAsync(sql, caja.CajaId, (DateTime)suyo[1]);
         return Convert.ToInt32(suyo[0]);
     }
 
@@ -413,7 +415,7 @@ public static partial class EnvioEleventa
 
         // Con turno propio, solo el turno del puente: el abierto de la caja puede ser de eleventa (o uno viejo), y cerrarlo borraría lo
         // que tenga escaneado. Si el del puente no está abierto (nunca se abrió, o ya se cerró), no hay nada que cerrar.
-        if ((caja.TurnoPropio is { } propio ? await TurnoPropioAbiertoAsync(sql, caja.CajaId, propio) : await TurnoDeLaCajaAsync(sql, caja.CajaId)) is not { } turno)
+        if ((caja.TurnoPropio is { } propio ? await TurnoPropioAbiertoAsync(sql, caja, propio) : await TurnoDeLaCajaAsync(sql, caja.CajaId)) is not { } turno)
         {
             await tx.CommitAsync(ct);
             return new CierreEnEleventa(null, YaEstaba: true);

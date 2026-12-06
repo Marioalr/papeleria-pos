@@ -1760,6 +1760,14 @@ public sealed class EnvioVentasEleventa(
                 propio.TurnoEleventa = deEleventa.Id;
                 log.LogInformation("Turno propio · el turno del POS en eleventa es el {Turno} de la caja {Caja} (abierto el {Abierto})", deEleventa.Id, caja.CajaId,
                     deEleventa.InicioLocal.ToString("dd/MM HH:mm", CultureInfo.InvariantCulture));
+                // Uno que abrió el puente y esta base ya no recordaba (se restauró un respaldo del POS de antes de abrirlo): se adoptó, con su hora
+                // de inicio, que es con la que se reconoce y la que dice cuánto lleva abierto (auditoría 2, A11-51).
+                if (!TurnoPropioEnEleventa.EsElMismo(deEleventa.InicioLocal, HoraMexico.ALocal(propio.InicioUtc)))
+                {
+                    propio.InicioUtc = HoraMexico.AUtc(deEleventa.InicioLocal);
+                    log.LogWarning("Turno propio · esta base no recordaba el turno {Turno} que el puente abrió en eleventa el {Abierto} (¿se restauró un respaldo del POS?): "
+                        + "se siguió en él", deEleventa.Id, deEleventa.InicioLocal.ToString("dd/MM HH:mm", CultureInfo.InvariantCulture));
+                }
             }
             if (envio.Tipo == TipoEnvioEleventa.CierreDeTurno)
             {

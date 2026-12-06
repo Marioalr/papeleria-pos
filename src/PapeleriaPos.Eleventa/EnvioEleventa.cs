@@ -526,12 +526,13 @@ public static partial class EnvioEleventa
     private static async Task<(TurnoDeEleventa Turno, int? Cajero)> TurnoPropioAsync(Sql sql, CajaEnEleventa caja, TurnoPropio propio, int cajero)
     {
         var abiertos = await sql.FilasAsync("SELECT ID, INICIO_EN, ID_CAJERO FROM TURNOS WHERE ID_CAJA = @caja AND TERMINO_EN IS NULL ORDER BY ID", [("caja", caja.CajaId)]);
-        if (abiertos.FirstOrDefault(t => !propio.Es(Convert.ToInt32(t[0]), (DateTime)t[1])) is { } ajeno)
+        var suyo = await DelPuenteAsync(sql, caja, propio);
+        if (abiertos.FirstOrDefault(t => !suyo(Convert.ToInt32(t[0]), (DateTime)t[1])) is { } ajeno)
             throw new InvalidOperationException(TurnoPropioEnEleventa.TurnoAjeno(caja.CajaId, (DateTime)ajeno[1]));
-        if (abiertos is [var suyo, ..])
+        if (abiertos is [var abierto, ..])
         {
-            await NadieEntroAsync(sql, caja.CajaId, (DateTime)suyo[1]);
-            return (new TurnoDeEleventa(Convert.ToInt32(suyo[0]), (DateTime)suyo[1]), suyo[2] is DBNull ? null : Convert.ToInt32(suyo[2]));
+            await NadieEntroAsync(sql, caja.CajaId, (DateTime)abierto[1]);
+            return (new TurnoDeEleventa(Convert.ToInt32(abierto[0]), (DateTime)abierto[1]), abierto[2] is DBNull ? null : Convert.ToInt32(abierto[2]));
         }
 
         var (desde, hasta) = TurnoPropioEnEleventa.Margen(propio.AbiertoLocal);
@@ -551,6 +552,22 @@ public static partial class EnvioEleventa
                 throw new InvalidOperationException(TurnoPropioEnEleventa.CajaEnUso(caja.CajaId, ingreso));
         }
         return (await AbrirTurnoAsync(sql, caja, new TurnoParaEleventa(propio.AbiertoLocal, propio.DineroInicial), cajero), cajero);
+    }
+
+    /// <summary>
+    /// Si un turno abierto de la caja del POS en eleventa es el del puente: el que está anotado en la base del POS (<see cref="TurnoPropio.Es"/>),
+    /// o uno que abrió el puente y que la base del POS ya no recuerda. Ese se reconoce porque al abrirlo el puente deja en la caja su misma hora
+    /// de inicio (<c>CAJAS.ULTIMO_INGRESO</c>; eleventa entra antes de abrir el suyo) y la IP de esta PC (<c>CAJAS.ULTIMA_IP</c>), y nadie ha
+    /// entrado a eleventa ahí desde entonces. Pasa al restaurar un respaldo del POS de antes de ese turno (el del corte Z de la noche anterior):
+    /// sin esto, el puente tomaba su propio turno por ajeno y lo del día esperaba hasta cerrarlo a mano (auditoría 2, A11-51). Quien manda lo
+    /// adopta: anota su número y su hora. Sin la IP de esta PC no se adopta nada.
+    /// </summary>
+    private static async Task<Func<int, DateTime, bool>> DelPuenteAsync(Sql sql, CajaEnEleventa caja, TurnoPropio propio)
+    {
+        var fila = caja.Ip is null ? null : await sql.FilaAsync("SELECT ULTIMO_INGRESO, ULTIMA_IP FROM CAJAS WHERE ID = @caja", [("caja", caja.CajaId)]);
+        var ingreso = fila?[0] as DateTime?;
+        var deEstaPc = fila?[1] is string ip && string.Equals(ip.Trim(), caja.Ip, StringComparison.OrdinalIgnoreCase);
+        return (id, inicio) => propio.Es(id, inicio) || deEstaPc && ingreso is { } i && TurnoPropioEnEleventa.EsElMismo(inicio, i);
     }
 
     /// <summary>

@@ -313,6 +313,48 @@ public class TurnoPropioEnEleventaTests
         Assert.Equal(2, await EnteroAsync(e, "SELECT COUNT(*) FROM VENTATICKETS WHERE CAJA_ID = 4 AND ESTA_ABIERTO = 'f'"));
     }
 
+    /// <summary>
+    /// La base del POS se restauró a un respaldo de antes de abrir su turno en eleventa (el del corte Z de la noche): ya no lo tiene anotado y el
+    /// siguiente cobro anota uno nuevo, con otra hora. El puente reconoce el suyo por lo que dejó en la caja al abrirlo (su hora y la IP de esta
+    /// PC, y nadie entró después) y sigue en él; el corte Z lo cierra (auditoría 2, A11-51).
+    /// </summary>
+    [FactConFirebird]
+    public async Task Su_turno_que_la_base_del_pos_ya_no_recuerda_se_reconoce_y_se_sigue_usando()
+    {
+        var (e, _) = await TiendaAsync();
+        await using var __ = e;
+        var turno = (await EnvioEleventa.MandarAsync(e.Conexion, Propia, Venta(new DateTime(2026, 3, 9, 9, 0, 0)))).Turno!.Id;
+        var olvidado = Propia with { TurnoPropio = new TurnoPropio(new DateTime(2026, 3, 9, 11, 0, 0), DineroInicial: 500) };
+
+        var despues = await EnvioEleventa.MandarAsync(e.Conexion, olvidado, Venta(new DateTime(2026, 3, 9, 11, 0, 5)));
+        await EnvioEleventa.MoverEfectivoAsync(e.Conexion, olvidado, new MovimientoParaEleventa(true, 200, "Cambio del banco", new DateTime(2026, 3, 9, 11, 30, 0), Turno));
+
+        Assert.Equal((turno, Abierto), (despues.Turno!.Id, despues.Turno.InicioLocal));
+        Assert.Equal((60m, 60m, 2), await AcumuladosAsync(e, turno));
+        Assert.Equal(1, await EnteroAsync(e, "SELECT COUNT(*) FROM TURNOS WHERE ID_CAJA = 4"));
+        Assert.Equal(1, await EnteroAsync(e, "SELECT COUNT(*) FROM CORTE_MOVIMIENTOS WHERE ID_TURNO = @t", ("t", turno)));
+        await EnvioEleventa.CerrarTurnoAsync(e.Conexion, olvidado with { TurnoPropio = olvidado.TurnoPropio! with { TurnoId = turno } },
+            new DateTime(2026, 3, 9, 20, 0, 0), 0, corte: Corte(cierra: true));
+        Assert.NotNull(await e.ValorAsync("SELECT TERMINO_EN FROM TURNOS WHERE ID = @id", ("id", turno)));
+    }
+
+    /// <summary>Un turno con la misma hora en la caja, pero desde otra PC, no se toma por el del puente: espera, como cualquier turno ajeno.</summary>
+    [FactConFirebird]
+    public async Task Un_turno_con_la_hora_de_la_caja_pero_de_otra_pc_no_se_toma_por_el_del_puente()
+    {
+        var (e, _) = await TiendaAsync();
+        await using var __ = e;
+        var turno = (await EnvioEleventa.MandarAsync(e.Conexion, Propia, Venta(new DateTime(2026, 3, 9, 9, 0, 0)))).Turno!.Id;
+        await e.EjecutarAsync("UPDATE CAJAS SET ULTIMA_IP = '10.0.0.99' WHERE ID = 4");
+        var olvidado = Propia with { TurnoPropio = new TurnoPropio(new DateTime(2026, 3, 9, 11, 0, 0), DineroInicial: 500) };
+
+        var espera = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            EnvioEleventa.MandarAsync(e.Conexion, olvidado, Venta(new DateTime(2026, 3, 9, 11, 0, 5))));
+
+        Assert.Equal(TurnoPropioEnEleventa.TurnoAjeno(CajaPropia, Abierto), espera.Message);
+        Assert.Equal((30m, 30m, 1), await AcumuladosAsync(e, turno));
+    }
+
     [FactConFirebird]
     public async Task Con_un_turno_ajeno_abierto_en_su_caja_no_escribe_nada_y_entra_solo_cuando_se_cierra()
     {
