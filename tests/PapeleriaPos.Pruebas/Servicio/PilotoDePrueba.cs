@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Net;
 using System.Net.Http.Json;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using PapeleriaPos.Eleventa;
 using PapeleriaPos.Nucleo;
 using PapeleriaPos.Nucleo.Catalogo;
@@ -112,9 +113,10 @@ internal static class PilotoDePrueba
     /// Espera a que el servicio llegue a algo que hace en segundo plano, hasta un minuto: con todas las pruebas a la vez, el
     /// Firebird de prueba tarda en abrir cada conexión.
     /// </summary>
-    public static async Task<T> EsperarAsync<T>(Func<Task<T>> leer, Func<T, bool> listo)
+    /// <param name="minutos">Lo más que espera; uno si no se dice.</param>
+    public static async Task<T> EsperarAsync<T>(Func<Task<T>> leer, Func<T, bool> listo, int minutos = 1)
     {
-        var limite = DateTime.UtcNow.AddMinutes(1);
+        var limite = DateTime.UtcNow.AddMinutes(minutos);
         while (true)
         {
             var valor = await leer();
@@ -122,6 +124,30 @@ internal static class PilotoDePrueba
                 return valor;
             await Task.Delay(100);
         }
+    }
+
+    /// <summary>
+    /// <see cref="EsperarAsync"/> sobre la bandeja de eleventa, y lo que regresa es el intento completo. La bandeja guarda «un intento más»
+    /// antes de escribir en eleventa (así, tras un apagón a media escritura, se busca allá antes de volver a escribir) y lo demás del intento
+    /// (el rechazo, el estado, el error, lo que dio eleventa) hasta que eleventa contesta, con su candado tomado de principio a fin. Una prueba
+    /// que espera el número de intentos y luego lee lo demás puede leerlo a medias; esta lo vuelve a leer con el candado, cuando ningún intento
+    /// va a medias.
+    /// </summary>
+    public static Task<T> EsperarElIntentoCompletoAsync<T>(ServicioDePrueba servicio, Func<Task<T>> leer, Func<T, bool> listo, int minutos = 1) =>
+        EsperarElIntentoCompletoAsync(servicio.Fabrica.Services, leer, listo, minutos);
+
+    /// <param name="servicios">Los del servicio que intenta: uno reiniciado con otros ajustes tiene su propia bandeja.</param>
+    public static async Task<T> EsperarElIntentoCompletoAsync<T>(IServiceProvider servicios, Func<Task<T>> leer, Func<T, bool> listo, int minutos = 1)
+    {
+        await EsperarAsync(leer, listo, minutos);
+        return await SinIntentoAMediasAsync(servicios, leer);
+    }
+
+    /// <summary>Lee con el candado de la bandeja: si iba un intento a medias, primero espera a que termine.</summary>
+    public static async Task<T> SinIntentoAMediasAsync<T>(IServiceProvider servicios, Func<Task<T>> leer)
+    {
+        using (await servicios.GetRequiredService<PapeleriaPos.Servicio.EnvioVentasEleventa>().CandadoAsync(default))
+            return await leer();
     }
 
     public static DateTime HoraLocal(int minutosAtras)

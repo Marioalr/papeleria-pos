@@ -462,7 +462,8 @@ public class EnvioEleventaApiTests
         await Leer<ComprobanteDevolucionDto>(await c.Http.PostAsJsonAsync($"api/ventas/{ticket.VentaId}/cancelacion",
             new SolicitudCancelacion(encargado.UsuarioId, c.Datos.Id, "Se arrepintió")));
         Assert.Equal(HttpStatusCode.Accepted, (await c.Http.PostAsync("api/eleventa/enviar", null)).StatusCode);
-        var envios = await EsperarAsync(c, x => x.PorAtender.Any(p => p.Tipo == TipoEnvioEleventa.Venta && p.Intentos >= 3));
+        var envios = await PilotoDePrueba.EsperarElIntentoCompletoAsync(servicio, () => EnviosAsync(c),
+            x => Cuadra(x) && x.PorAtender.Any(p => p.Tipo == TipoEnvioEleventa.Venta && p.Intentos >= 3));
 
         Assert.Equal([(TipoEnvioEleventa.Venta, EstadoEnvioEleventa.Pendiente), (TipoEnvioEleventa.Cancelacion, EstadoEnvioEleventa.Pendiente)],
             envios.PorAtender.Select(p => (p.Tipo, p.Estado)));
@@ -712,7 +713,7 @@ public class EnvioEleventaApiTests
         var ticket = await CobrarAsync(c);
         var primero = await EsperarAsync(c, x => x.PorAtender.Any(e => e.Intentos >= 1 && e.Error is not null));
         Assert.Equal(HttpStatusCode.Accepted, (await c.Http.PostAsync("api/eleventa/enviar", null)).StatusCode);
-        var segundo = await EsperarAsync(c, x => x.PorAtender.Any(e => e.Intentos >= 2));
+        var segundo = await PilotoDePrueba.EsperarElIntentoCompletoAsync(servicio, () => EnviosAsync(c), x => Cuadra(x) && x.PorAtender.Any(e => e.Intentos >= 2));
 
         Assert.Null(ticket.FolioEleventa);
         Assert.Equal("El eleventa de 127.0.0.1 no terminó de contestar a tiempo: se vuelve a intentar.", primero.PorAtender.Single().Error);

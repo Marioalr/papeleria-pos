@@ -463,7 +463,7 @@ public sealed class RecibirConEleventaApiTests
         {
             var antes = ultima?.Intentos ?? 0;
             Assert.Equal(HttpStatusCode.Accepted, (await t.Http.PostAsync("api/eleventa/enviar", null)).StatusCode);
-            ultima = await EsperarAsync(async () =>
+            ultima = await EsperarElIntentoCompletoAsync(t.Servicio, async () =>
             {
                 await using var db = t.Servicio.Base();
                 return await db.EnviosAEleventa.AsNoTracking().SingleAsync(e => e.Id == envio);
