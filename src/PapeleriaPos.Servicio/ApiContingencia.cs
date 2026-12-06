@@ -43,7 +43,14 @@ public static class ApiContingencia
         // ── La bandeja: sube en el orden en que pasó ─────────────────────────────
 
         bandeja.MapPost("/turnos", async (TurnoContingenciaDto t, PosDbContext db) =>
-            await ApiCaja.TurnoDtoAsync(db, await new RegistroCaja(db).TurnoDeContingenciaAsync(t)));
+        {
+            // Un celular no abre turnos (R-D5), tampoco por la bandeja, que nunca usa (auditoría 2, A9-01). Se le conoce con la misma regla
+            // que su copia y la administración (TipoDeEquipo): una caja de Windows nueva que abre su primer turno sin conexión sí entra,
+            // porque su ventana ya dijo su impresora de tickets. Un turno que ya subió es de una caja con turnos: no es celular.
+            if (await db.Cajas.FindAsync(t.CajaId) is { } caja && await TipoDeEquipo.EsCelularAsync(db, caja))
+                throw new InvalidOperationException(RegistroCaja.UnCelularNoAbreTurnos(caja.Nombre));
+            return await ApiCaja.TurnoDtoAsync(db, await new RegistroCaja(db).TurnoDeContingenciaAsync(t));
+        });
 
         bandeja.MapPost("/ventas", async (VentaContingenciaDto v, PosDbContext db, CatalogoEnMemoria catalogo, EnvioVentasEleventa eleventa, ILoggerFactory registros,
             TimeProvider reloj) =>

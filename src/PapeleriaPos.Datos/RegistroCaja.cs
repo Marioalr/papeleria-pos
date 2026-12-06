@@ -772,11 +772,7 @@ public sealed class RegistroCaja(PosDbContext db)
         if (await db.Turnos.FindAsync([t.Id], ct) is { } existente)
             return existente;
         var caja = await db.Cajas.FindAsync([t.CajaId], ct) ?? throw new InvalidOperationException("La caja no existe.");
-        // Un celular no abre turnos (R-D5), tampoco por la bandeja, que nunca usa (auditoría 2, A9-01). Se le conoce como en su cobro: nunca
-        // ha abierto un turno; y además su ventana nunca ha dicho su impresora de tickets, que una caja de Windows dice cada vez que
-        // pregunta qué imprimir (así una caja nueva que abre su primer turno sin conexión sí entra).
-        if (!caja.EsPrincipal && caja.ImpresoraDeTickets is null && !await db.Turnos.AnyAsync(x => x.CajaId == caja.Id, ct))
-            throw new InvalidOperationException(UnCelularNoAbreTurnos(caja.Nombre));
+        // Si es un celular, la ruta de la bandeja ya lo rechazó antes (ApiContingencia, con TipoDeEquipo).
         await using var tx = await TransaccionPropiaAsync(ct);
         if (await db.Turnos.FirstOrDefaultAsync(x => x.Id == t.Id, ct) is { } guardado)
             return guardado;
