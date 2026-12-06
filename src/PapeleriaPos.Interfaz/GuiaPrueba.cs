@@ -48,8 +48,10 @@ public static class GuiaPrueba
     /// final de los reportes; que el departamento que se desactiva no sea «Cuadernos», que usan las tareas del Excel, y la
     /// tarjeta «Agregar inventario»). La 5 (2026-11-20, docs/propuestas/corte-y-salir.md): el corte del día y el historial de cortes
     /// se pasaron a Reportes, que abre siempre en «Venta de hoy»: «corte-del-dia», «historial-cortes» y «reportes» piden otra cosa.
+    /// La 6 (2026-12-05): el efectivo se cobra exacto, sin redondeo al peso; «cobrar» y «tarjeta-transferencia» piden lo contrario
+    /// de lo que una respuesta de la 5 confirmaba.
     /// </summary>
-    public const int Version = 5;
+    public const int Version = 6;
 
     /// <summary>
     /// Cómo empiezan los temas de las páginas de atrás (entrega 8): Productos, Inventario y Clientes, desde la venta o en
@@ -125,11 +127,11 @@ public static class GuiaPrueba
         new("cobrar", "Cobrar",
             "Agrega un producto y unas hojas blancas sueltas, para que el total lleve centavos. Oprime F12 y luego Esc. Oprime F12 otra vez, "
             + "escribe lo que te dio el cliente (por ejemplo 200) y Enter. En la siguiente venta oprime F12 y Enter, sin escribir nada.",
-            "F12 apaga lo demás y deja el cursor en «Pagó con» con el total en gris, ya al peso («En efectivo, al peso»); Esc regresa al cuadro "
-            + "sin cobrar. Al escribir, el cambio sale al momento; Enter cobra y el panel deja el cambio en grande hasta que agregas lo del "
-            + "siguiente cliente. Sin impresora, el panel dice «Ticket A-… · verlo en pantalla»: el ticket no se abre solo, y ese enlace lo "
-            + "muestra con Total, Redondeo y Total a pagar. F12 y Enter cobra exacto. La prueba no tiene impresora de tickets: «Reintentar» y "
-            + "«No imprimirlo» solo se ven con una impresora que falle."),
+            "F12 apaga lo demás y deja el cursor en «Pagó con» con el total en gris, exacto, con sus centavos (sin redondear al peso); Esc "
+            + "regresa al cuadro sin cobrar. Al escribir, el cambio sale al momento, con centavos; Enter cobra y el panel deja el cambio en "
+            + "grande hasta que agregas lo del siguiente cliente. Sin impresora, el panel dice «Ticket A-… · verlo en pantalla»: el ticket no "
+            + "se abre solo, y ese enlace lo muestra con el Total, sin renglón de redondeo. F12 y Enter cobra exacto. La prueba no tiene "
+            + "impresora de tickets: «Reintentar» y «No imprimirlo» solo se ven con una impresora que falle."),
         // F1 y F2 en el cobro (2026-11-22): F1 vende con ticket, F2 sin él. Id nuevo: la de Alt+S (2026-11-21) cambió de sentido.
         new("cobro-con-y-sin-ticket", "Cobrar",
             "Sin tocar el ratón: agrega un producto y oprime F12. Oprime Alt+T, luego Alt+T otra vez; Alt+R y Alt+R; Alt+C (sin cliente). "
@@ -305,7 +307,7 @@ public static class GuiaPrueba
         new("tarjeta-transferencia", "Tarjeta, transferencia y crédito",
             "Cobra con tarjeta: F12 y toca «Tarjeta» junto a «Pagó con»; su monto ya trae el total. La referencia va en «Referencia» "
             + "(opcional); Enter cobra. En otra, deja la tarjeta en la mitad y paga el resto en «Pagó con». En otra, usa «Transf.».",
-            "Cada forma agrega su renglón con lo que falta, en el mismo panel. La tarjeta va exacta, sin redondeo al peso. En la mixta el "
+            "Cada forma agrega su renglón con lo que falta, en el mismo panel. La tarjeta va exacta, como el efectivo. En la mixta el "
             + "efectivo cubre el resto, el cambio es solo del efectivo y el ticket muestra las dos formas. La transferencia dice «queda por "
             + "verificar»."),
         new("credito-fiar", "Tarjeta, transferencia y crédito",

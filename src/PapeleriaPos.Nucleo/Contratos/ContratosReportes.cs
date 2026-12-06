@@ -209,9 +209,13 @@ public sealed record VentasPorPeriodoDto(
 /// </param>
 /// <param name="CanceladosCentavos">Lo que sumaban esos tickets.</param>
 /// <param name="Formas">Cómo se pagó lo vendido (el efectivo, sin el redondeo al peso): suman <paramref name="VendidoCentavos"/>.</param>
+/// <param name="RedondeoCentavos">
+/// El redondeo al peso de lo que se cobró así hasta el 2026-12-05 (desde entonces, el efectivo va exacto): ya restado del efectivo de
+/// <paramref name="Formas"/>. Con cero, las notas no hablan del redondeo.
+/// </param>
 public sealed record ResumenDeVentasDto(
     DateOnly? Fecha, int Tickets, long VendidoCentavos, int Devoluciones, long DevueltoCentavos, int Cancelados, long CanceladosCentavos,
-    IReadOnlyList<FormaPagoReporteDto> Formas)
+    IReadOnlyList<FormaPagoReporteDto> Formas, long RedondeoCentavos = 0)
 {
     /// <summary>La venta neta, como en los reportes: lo vendido menos lo devuelto.</summary>
     [JsonIgnore]
