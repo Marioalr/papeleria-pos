@@ -37,11 +37,13 @@ public sealed class RespaldoEnLaNubeTests : IDisposable
     private ServicioRespaldos Respaldos() =>
         new($"Data Source={Base};Pooling=False", CarpetaRespaldos, 30, NullLogger<ServicioRespaldos>.Instance) { Activo = false };
 
-    private RespaldoEnLaNube Nube(ServicioRespaldos respaldos, DateTime ahoraUtc) =>
-        new(respaldos, _guarda, _google.Cliente(), NullLogger.Instance) { AhoraUtc = () => ahoraUtc, MaximoKBps = 0 };
+    private RespaldoEnLaNube Nube(ServicioRespaldos respaldos, DateTime ahoraUtc, int maximoKBps = 0) =>
+        new(respaldos, _guarda, _google.Cliente(), NullLogger.Instance) { AhoraUtc = () => ahoraUtc, MaximoKBps = maximoKBps };
 
-    private void Conectar(string? carpeta = null) =>
-        new ConexionDeLaNube("cliente", "secreto", _google.TokenDeRenovacion, _secreto, A(Hoy.AddDays(-10), 10), carpeta).Guardar(_carpeta, _guarda);
+    /// <summary>Conectada hace 10 días (o cuando se diga), sin sucursal (la carpeta de siempre) o con la de ejemplo que se diga.</summary>
+    private void Conectar(string? carpeta = null, DateTime? conectadaUtc = null, string? sucursal = null) =>
+        new ConexionDeLaNube("cliente", "secreto", _google.TokenDeRenovacion, _secreto, conectadaUtc ?? A(Hoy.AddDays(-10), 10), carpeta, sucursal)
+            .Guardar(_carpeta, _guarda);
 
     /// <summary>Un respaldo en la carpeta, escrito a esa hora (como los deja el servicio: el nombre con su día).</summary>
     private string Respaldo(string nombre, DateTime escritoUtc, byte[]? contenido = null)
@@ -121,7 +123,7 @@ public sealed class RespaldoEnLaNubeTests : IDisposable
     [Fact]
     public async Task Si_se_corta_la_subida_la_siguiente_vuelta_sigue_desde_donde_se_quedo()
     {
-        Conectar();
+        Conectar(conectadaUtc: A(Hoy.AddDays(-1), 10));
         var ayer = Hoy.AddDays(-1);
         var grande = Respaldo($"pos-{ayer:yyyy-MM-dd}.db", A(ayer, 20), System.Security.Cryptography.RandomNumberGenerator.GetBytes(11 * 1024 * 1024));
         _google.CortarDespuesDePedazos = 1;
@@ -134,7 +136,7 @@ public sealed class RespaldoEnLaNubeTests : IDisposable
         Assert.NotNull(aMedias);
         Assert.Equal(ClienteDeGoogle.Pedazo, _google.BytesSubidos);
         var cifrada = File.ReadAllBytes(aMedias.Cifrada);
-        // Recién cortado no avisa: la copia es de ayer.
+        // Recién cortado no avisa: se conectó ayer y es la primera subida.
         Assert.Null(respaldos.AvisoSegunda);
 
         await Nube(respaldos, A(Hoy, 10, 15)).SiTocaAsync(default);
@@ -196,23 +198,160 @@ public sealed class RespaldoEnLaNubeTests : IDisposable
         Assert.Null(respaldos.AvisoSegunda);
     }
 
+    /// <summary>
+    /// Revisión del #359, C1: con un respaldo cada día, la copia que espera siempre es de ayer. «No sube desde…» se cuenta desde la última subida
+    /// buena: sin internet, avisa desde el tercer día (Nube:AvisarALosDias, 3 de fábrica), aunque cada día haya una copia nueva.
+    /// </summary>
     [Fact]
-    public async Task Sin_internet_avisa_solo_cuando_la_copia_que_espera_ya_tiene_dias()
+    public async Task Sin_internet_con_un_respaldo_cada_dia_avisa_desde_el_tercer_dia_sin_subir()
     {
         Conectar();
+        var respaldos = Respaldos();
+        var primero = Hoy.AddDays(-4);
+        Respaldo($"pos-{primero.AddDays(-1):yyyy-MM-dd}.db", A(primero.AddDays(-1), 20));
+        await Nube(respaldos, A(primero, 10)).SiTocaAsync(default);
+        Assert.Single(_google.Copias);
         _google.SinInternet = true;
-        Respaldo($"pos-{Hoy.AddDays(-3):yyyy-MM-dd}.db", A(Hoy.AddDays(-3), 20));
+
+        var avisos = new List<string?>();
+        for (var dias = 1; dias <= 4; dias++)
+        {
+            var dia = primero.AddDays(dias);
+            Respaldo($"pos-{dia.AddDays(-1):yyyy-MM-dd}.db", A(dia.AddDays(-1), 20));
+            await Nube(respaldos, A(dia, 10)).SiTocaAsync(default);
+            avisos.Add(respaldos.AvisoSegunda);
+        }
+
+        Assert.Null(avisos[0]);
+        Assert.Null(avisos[1]);
+        var desde = primero.ToString("dd/MM", CultureInfo.InvariantCulture);
+        Assert.StartsWith($"La copia a la nube no sube desde el {desde}", avisos[2]);
+        Assert.StartsWith($"La copia a la nube no sube desde el {desde}", avisos[3]);
+
+        // Vuelve el internet: sube la más reciente y deja de avisar.
+        _google.SinInternet = false;
+        await Nube(respaldos, A(Hoy, 10, 15)).SiTocaAsync(default);
+        Assert.Contains(_google.Copias, c => c.Nombre == $"pos-{Hoy.AddDays(-1):yyyy-MM-dd}.db.cifrado");
+        Assert.Null(respaldos.AvisoSegunda);
+    }
+
+    /// <summary>
+    /// Revisión del #359, C1: recién conectada, con copias viejas por subir (la tienda cerró unos días) y sin internet, no avisa: nunca hubo
+    /// subida, y se cuenta desde la conexión. Si sigue sin subir, avisa al tercer día de conectada.
+    /// </summary>
+    [Fact]
+    public async Task Recien_conectada_con_copias_viejas_por_subir_no_avisa_hasta_que_pasan_los_dias()
+    {
+        Conectar(conectadaUtc: A(Hoy, 9));
+        _google.SinInternet = true;
+        Respaldo($"pos-{Hoy.AddDays(-6):yyyy-MM-dd}.db", A(Hoy.AddDays(-6), 20));
         var respaldos = Respaldos();
 
-        // La de hace 3 días no ha subido (3 de fábrica): avisa.
         await Nube(respaldos, A(Hoy, 10)).SiTocaAsync(default);
-        Assert.StartsWith($"La copia a la nube no sube desde el {HoraMexico.ALocal(A(Hoy.AddDays(-10), 10)).ToString("dd/MM", CultureInfo.InvariantCulture)}", respaldos.AvisoSegunda);
-
-        // Si la que espera es de ayer, todavía no.
-        File.Delete(Path.Combine(CarpetaRespaldos, $"pos-{Hoy.AddDays(-3):yyyy-MM-dd}.db"));
-        Respaldo($"pos-{Hoy.AddDays(-1):yyyy-MM-dd}.db", A(Hoy.AddDays(-1), 20));
-        await Nube(respaldos, A(Hoy, 10, 15)).SiTocaAsync(default);
         Assert.Null(respaldos.AvisoSegunda);
+        await Nube(respaldos, A(Hoy.AddDays(2), 10)).SiTocaAsync(default);
+        Assert.Null(respaldos.AvisoSegunda);
+
+        await Nube(respaldos, A(Hoy.AddDays(3), 10)).SiTocaAsync(default);
+        Assert.StartsWith($"La copia a la nube no sube desde el {Hoy.ToString("dd/MM", CultureInfo.InvariantCulture)}", respaldos.AvisoSegunda);
+    }
+
+    /// <summary>Revisión del #359, C1: el aviso se calcula pase lo que pase en la vuelta, también con un error que no se esperaba.</summary>
+    [Fact]
+    public async Task Con_un_error_que_no_se_esperaba_el_aviso_se_calcula_igual()
+    {
+        Conectar();
+        Respaldo($"pos-{Hoy.AddDays(-1):yyyy-MM-dd}.db", A(Hoy.AddDays(-1), 20));
+        _google.Tronar = new InvalidOperationException("Algo que no se esperaba (prueba).");
+        var respaldos = Respaldos();
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Nube(respaldos, A(Hoy, 10)).SiTocaAsync(default));
+
+        Assert.StartsWith("La copia a la nube no sube desde el", respaldos.AvisoSegunda);
+    }
+
+    /// <summary>
+    /// Revisión del #359, C2: con el reloj de la PC un año adelantado sube una copia «del futuro». Al corregir el reloj, nada era más nuevo y
+    /// ya no subía nada, sin avisar. Ahora sube la del último día cerrado, una sola vez, y luego sigue como siempre.
+    /// </summary>
+    [Fact]
+    public async Task Con_el_reloj_adelantado_un_anio_y_luego_corregido_vuelve_a_subir_una_vez_por_dia()
+    {
+        Conectar();
+        var respaldos = Respaldos();
+        var futuro = Hoy.AddYears(1);
+        Respaldo($"pos-{futuro.AddDays(-1):yyyy-MM-dd}.db", A(futuro.AddDays(-1), 20));
+        await Nube(respaldos, A(futuro, 10)).SiTocaAsync(default);
+        Assert.Equal(futuro.AddDays(-1), EstadoDeLaNube.Leer(_carpeta).UltimoDia);
+
+        // Ya con el reloj bien.
+        Respaldo($"pos-{Hoy.AddDays(-1):yyyy-MM-dd}.db", A(Hoy.AddDays(-1), 20));
+        await Nube(respaldos, A(Hoy, 10)).SiTocaAsync(default);
+        await Nube(respaldos, A(Hoy, 10, 15)).SiTocaAsync(default);
+
+        Assert.Single(_google.Copias, c => c.Nombre == $"pos-{Hoy.AddDays(-1):yyyy-MM-dd}.db.cifrado");
+        Assert.Equal(Hoy.AddDays(-1), EstadoDeLaNube.Leer(_carpeta).UltimoDia);
+        Assert.Null(respaldos.AvisoSegunda);
+        Respaldo($"pos-{Hoy:yyyy-MM-dd}.db", A(Hoy, 20));
+        await Nube(respaldos, A(Hoy.AddDays(1), 10)).SiTocaAsync(default);
+        await Nube(respaldos, A(Hoy.AddDays(1), 10, 15)).SiTocaAsync(default);
+        Assert.Single(_google.Copias, c => c.Nombre == $"pos-{Hoy:yyyy-MM-dd}.db.cifrado");
+        Assert.Equal(3, _google.Copias.Count());
+    }
+
+    /// <summary>
+    /// Revisión del #359, C4: el token de acceso dura una hora; si Drive contesta 401 a media subida, no es «sin permiso»: se pide otro, se
+    /// pregunta cuánto llegó y la subida sigue en la misma vuelta.
+    /// </summary>
+    [Fact]
+    public async Task Un_401_de_drive_a_media_subida_pide_otro_token_y_sigue()
+    {
+        Conectar();
+        var ayer = Hoy.AddDays(-1);
+        var grande = Respaldo($"pos-{ayer:yyyy-MM-dd}.db", A(ayer, 20), System.Security.Cryptography.RandomNumberGenerator.GetBytes(11 * 1024 * 1024));
+        _google.VencerDespuesDePedazos = 1;
+        var respaldos = Respaldos();
+
+        await Nube(respaldos, A(Hoy, 10)).SiTocaAsync(default);
+
+        var copia = Assert.Single(_google.Copias);
+        Assert.Equal(File.ReadAllBytes(grande), Abrir(copia));
+        var estado = EstadoDeLaNube.Leer(_carpeta);
+        Assert.False(estado.SinPermiso);
+        Assert.Null(estado.AMedias);
+        Assert.Equal(ayer, estado.UltimoDia);
+        Assert.Null(respaldos.AvisoSegunda);
+        // El de la vuelta, el de después del 401 y el de limpiar lo viejo.
+        Assert.Equal(3, _google.Renovaciones);
+    }
+
+    /// <summary>Revisión del #359, C5: con dos cajas principales en la misma cuenta, cada sucursal sube a su carpeta, con su nombre.</summary>
+    [Fact]
+    public async Task La_carpeta_de_drive_lleva_el_nombre_de_la_sucursal()
+    {
+        Conectar(sucursal: "Sucursal 2");
+        Respaldo($"pos-{Hoy.AddDays(-1):yyyy-MM-dd}.db", A(Hoy.AddDays(-1), 20));
+
+        await Nube(Respaldos(), A(Hoy, 10)).SiTocaAsync(default);
+
+        Assert.Equal("Respaldos PapeleriaPos - Sucursal 2", _google.Carpeta!.Nombre);
+        Assert.Equal(_google.Carpeta.Id, Assert.Single(_google.Copias).Padre);
+        Assert.Equal("Sucursal 2", ConexionDeLaNube.Leer(_carpeta, _guarda)!.Sucursal);
+    }
+
+    /// <summary>Revisión del #359, N2: con el freno, pedazos de 1 MiB (no de 8): el freno espera entre pedazos.</summary>
+    [Fact]
+    public async Task Con_el_freno_sube_en_pedazos_de_un_mega()
+    {
+        Conectar();
+        var ayer = Hoy.AddDays(-1);
+        Respaldo($"pos-{ayer:yyyy-MM-dd}.db", A(ayer, 20), System.Security.Cryptography.RandomNumberGenerator.GetBytes(3 * 1024 * 1024));
+
+        await Nube(Respaldos(), A(Hoy, 10), maximoKBps: 1_000_000).SiTocaAsync(default);
+
+        Assert.Single(_google.Copias);
+        Assert.True(_google.Pedazos.Count >= 3, string.Join(", ", _google.Pedazos));
+        Assert.All(_google.Pedazos, p => Assert.True(p <= ClienteDeGoogle.PedazoConFreno, $"{p}"));
     }
 
     [Fact]

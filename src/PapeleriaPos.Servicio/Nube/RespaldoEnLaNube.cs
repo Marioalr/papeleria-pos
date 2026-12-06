@@ -18,8 +18,8 @@ namespace PapeleriaPos.Servicio.Nube;
 /// copia cifrada. Con freno de velocidad (Nube:MaximoKBps) para no estorbar.</item>
 /// <item>Qué se queda allá: las de los últimos Nube:Dias días (30) y una por mes de los últimos Nube:Meses meses (12), y siempre las 5 más
 /// recientes. Lo demás se borra para siempre (sin papelera, que contaría contra el espacio).</item>
-/// <item>El aviso en las cajas: si Google ya no deja subir, si la cuenta se llenó, o si hay una copia esperando de hace Nube:AvisarALosDias días
-/// (3) o más.</item>
+/// <item>El aviso en las cajas: si Google ya no deja subir, si la cuenta se llenó, o si, con algo por subir, la última subida buena (o la
+/// conexión, si nunca hubo) es de hace Nube:AvisarALosDias días (3) o más.</item>
 /// </list>
 /// Se conecta una vez con <c>PapeleriaPos.Servicio.exe nube-conectar</c> (<see cref="VerbosDeLaNube"/>); sin conectar, no hace nada ni avisa.
 /// </summary>
@@ -109,34 +109,74 @@ public sealed partial class RespaldoEnLaNube : BackgroundService
             _aviso = null;
             return;
         }
-        var estado = EstadoDeLaNube.Leer(CarpetaDeLaBase);
         var ahoraUtc = AhoraUtc();
         var local = HoraMexico.ALocal(ahoraUtc);
-        var porSubir = PorSubir(estado, UltimoDiaCerrado(local));
+        var cerrado = UltimoDiaCerrado(local);
         try
         {
-            if (porSubir is not null || estado.AMedias is not null)
-                estado = await SubirAsync(conexion, estado, porSubir, ahoraUtc, ct);
-        }
-        catch (Exception ex) when (ex is NubeSinPermisoException or NubeSinEspacioException)
-        {
-            _log.LogError(ex, "La copia en la nube no subió: {Problema}", ex.Message);
-            // Lo guardado (con la subida a medias, si ya empezó), no lo de antes de subir.
-            estado = EstadoDeLaNube.Leer(CarpetaDeLaBase) with
+            var estado = SinElRelojAdelantado(EstadoDeLaNube.Leer(CarpetaDeLaBase), cerrado, ahoraUtc);
+            var porSubir = PorSubir(estado, cerrado);
+            try
             {
-                SinPermiso = ex is NubeSinPermisoException, SinEspacio = ex is NubeSinEspacioException, UltimoError = ex.Message,
-            };
-            estado.Guardar(CarpetaDeLaBase);
+                if (porSubir is not null || estado.AMedias is not null)
+                    await SubirAsync(conexion, estado, porSubir, ahoraUtc, ct);
+            }
+            catch (Exception ex) when (ex is NubeSinPermisoException or NubeSinEspacioException)
+            {
+                _log.LogError(ex, "La copia en la nube no subió: {Problema}", ex.Message);
+                // Lo guardado (con la subida a medias, si ya empezó), no lo de antes de subir.
+                (EstadoDeLaNube.Leer(CarpetaDeLaBase) with
+                {
+                    SinPermiso = ex is NubeSinPermisoException, SinEspacio = ex is NubeSinEspacioException, UltimoError = ex.Message,
+                }).Guardar(CarpetaDeLaBase);
+            }
+            catch (Exception ex) when (ex is NubeException or HttpRequestException or IOException or SocketException or UnauthorizedAccessException
+                                           || (ex is TaskCanceledException && !ct.IsCancellationRequested))
+            {
+                // Sin internet, Google ocupado, la copia ocupada: se sigue en la siguiente vuelta, desde donde se quedó.
+                _log.LogWarning(ex, "La copia en la nube no subió en esta vuelta: se sigue en un cuarto de hora.");
+                (EstadoDeLaNube.Leer(CarpetaDeLaBase) with { UltimoError = ex.Message }).Guardar(CarpetaDeLaBase);
+            }
         }
-        catch (Exception ex) when (ex is NubeException or HttpRequestException or IOException or SocketException or UnauthorizedAccessException
-                                       || (ex is TaskCanceledException && !ct.IsCancellationRequested))
+        finally
         {
-            // Sin internet, Google ocupado, la copia ocupada: se sigue en la siguiente vuelta, desde donde se quedó.
-            _log.LogWarning(ex, "La copia en la nube no subió en esta vuelta: se sigue en un cuarto de hora.");
-            estado = EstadoDeLaNube.Leer(CarpetaDeLaBase) with { UltimoError = ex.Message };
-            estado.Guardar(CarpetaDeLaBase);
+            // Pase lo que pase en la vuelta (también un error que no se esperaba), el aviso se vuelve a calcular con lo guardado (revisión del #359,
+            // C1): si no, se quedaría el de la vuelta de antes para siempre.
+            try
+            {
+                var guardado = EstadoDeLaNube.Leer(CarpetaDeLaBase);
+                _aviso = AvisoDe(guardado, PorSubir(guardado, cerrado) is not null || guardado.AMedias is not null, conexion, local);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                _log.LogWarning(ex, "No se pudo leer cómo va la copia en la nube ({Archivo}).", EstadoDeLaNube.Archivo);
+            }
         }
-        _aviso = AvisoDe(estado, PorSubir(estado, UltimoDiaCerrado(local)), conexion, local);
+    }
+
+    /// <summary>
+    /// Con el reloj de la PC adelantado se sube una copia con fecha del futuro, y la última subida queda en el futuro: al corregir el reloj,
+    /// nada sería «más nuevo» y no subiría nada, sin avisar (revisión del #359, C2). Una subida de un día que todavía no cierra, o de una hora
+    /// que todavía no llega, no puede ser buena: se olvida el día (sube la última de un día cerrado, una vez), la hora de la última subida se
+    /// toma como ahora (para contar los días del aviso) y la que iba a medias con fecha del futuro se deja.
+    /// </summary>
+    private EstadoDeLaNube SinElRelojAdelantado(EstadoDeLaNube estado, DateOnly cerrado, DateTime ahoraUtc)
+    {
+        var diaDelFuturo = estado.UltimoDia is { } dia && dia > cerrado;
+        var horaDelFuturo = estado.UltimaSubidaUtc is { } hora && hora > ahoraUtc.AddHours(1);
+        var aMediasDelFuturo = estado.AMedias is { } medias && medias.Dia > cerrado;
+        if (!diaDelFuturo && !horaDelFuturo && !aMediasDelFuturo)
+            return estado;
+        _log.LogWarning("La copia en la nube tenía fechas del futuro (el {Dia}): el reloj de esta PC estuvo adelantado. Sube la última copia de un día "
+            + "cerrado.", estado.UltimoDia?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? estado.AMedias?.Dia.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
+        estado = estado with
+        {
+            UltimoDia = diaDelFuturo ? null : estado.UltimoDia,
+            UltimaSubidaUtc = horaDelFuturo ? ahoraUtc : estado.UltimaSubidaUtc,
+            AMedias = aMediasDelFuturo ? null : estado.AMedias,
+        };
+        estado.Guardar(CarpetaDeLaBase);
+        return estado;
     }
 
     /// <summary>La copia que toca subir: la más reciente de un día cerrado que todavía no se subió; vacía si no hay.</summary>
@@ -153,18 +193,21 @@ public sealed partial class RespaldoEnLaNube : BackgroundService
         return cierre.Hour < 22 && TimeOnly.FromDateTime(local) >= cierre.AddHours(2) ? hoy : hoy.AddDays(-1);
     }
 
-    private string? AvisoDe(EstadoDeLaNube estado, Respaldos.RespaldoDelDia? pendiente, ConexionDeLaNube conexion, DateTime local)
+    /// <summary>
+    /// Lo que dicen las cajas. «No sube desde…»: mientras haya algo por subir, se cuenta desde la última subida buena (o desde la conexión, si
+    /// nunca hubo), no desde el día de la copia que espera (revisión del #359, C1): con un respaldo cada día, la que espera siempre es de ayer y
+    /// nunca avisaba.
+    /// </summary>
+    private string? AvisoDe(EstadoDeLaNube estado, bool hayPendiente, ConexionDeLaNube conexion, DateTime local)
     {
         if (estado.SinPermiso)
             return "Google ya no deja subir la copia a la nube: avisa al dueño (hay que volver a conectarla).";
         if (estado.SinEspacio)
             return "La cuenta de Google de los respaldos se llenó y la copia a la nube no sube: avisa al dueño.";
-        if (pendiente is { } esperando && DateOnly.FromDateTime(local).DayNumber - esperando.Dia.DayNumber >= AvisarALosDias)
-        {
-            var desde = estado.UltimaSubidaUtc ?? conexion.ConectadaUtc;
-            return $"La copia a la nube no sube desde el {HoraMexico.ALocal(desde).ToString("dd/MM", CultureInfo.InvariantCulture)}: revisa el internet "
+        var desde = HoraMexico.ALocal(estado.UltimaSubidaUtc ?? conexion.ConectadaUtc);
+        if (hayPendiente && DateOnly.FromDateTime(local).DayNumber - DateOnly.FromDateTime(desde).DayNumber >= AvisarALosDias)
+            return $"La copia a la nube no sube desde el {desde.ToString("dd/MM", CultureInfo.InvariantCulture)}: revisa el internet "
                 + "de la caja principal; si sigue así, avisa al dueño.";
-        }
         return null;
     }
 
@@ -172,7 +215,7 @@ public sealed partial class RespaldoEnLaNube : BackgroundService
         CancellationToken ct)
     {
         var token = await _google.TokenDeAccesoAsync(conexion, ct);
-        var carpeta = await _google.CarpetaAsync(token, conexion.Carpeta, ct);
+        var carpeta = await _google.CarpetaAsync(token, conexion.Carpeta, conexion.NombreDeLaCarpeta, ct);
         if (carpeta != conexion.Carpeta)
         {
             conexion = conexion with { Carpeta = carpeta };
@@ -192,7 +235,7 @@ public sealed partial class RespaldoEnLaNube : BackgroundService
             switch (aMedias.Sesion.Length == 0 ? null : await _google.LlegoAsync(token, aMedias.Sesion, bytes, ct))
             {
                 case -1:
-                    return await TerminoAsync(token, carpeta, estado, aMedias, ahoraUtc, ct);
+                    return await TerminoAsync(conexion, carpeta, estado, aMedias, ahoraUtc, ct);
                 case { } llego:
                     desde = llego;
                     _log.LogInformation("Sigue la subida a la nube de {Nombre}: ya habían llegado {Llego} de {Bytes} bytes.", aMedias.Nombre, llego, bytes);
@@ -218,17 +261,39 @@ public sealed partial class RespaldoEnLaNube : BackgroundService
             estado = estado with { AMedias = aMedias };
             estado.Guardar(CarpetaDeLaBase);
         }
-        if (!await _google.SubirAsync(token, aMedias.Sesion, aMedias.Cifrada, desde, MaximoKBps, ct))
+        // El token de acceso dura una hora: una subida lenta o larga puede pasarse. Un 401 a media subida pide otro, pregunta cuánto llegó y sigue
+        // (revisión del #359, C4); no es «sin permiso». Si vuelve a pasar enseguida, se sigue en la siguiente vuelta.
+        var subio = false;
+        for (var renovado = 0; ; renovado++)
+        {
+            try
+            {
+                subio = await _google.SubirAsync(token, aMedias.Sesion, aMedias.Cifrada, desde, MaximoKBps, ct);
+                break;
+            }
+            catch (NubeTokenVencidoException ex) when (renovado < 2)
+            {
+                _log.LogInformation("{Motivo} Se pide otro y la subida de {Nombre} sigue.", ex.Message, aMedias.Nombre);
+                token = await _google.TokenDeAccesoAsync(conexion, ct);
+                var llego = await _google.LlegoAsync(token, aMedias.Sesion, new FileInfo(aMedias.Cifrada).Length, ct);
+                if (llego == -1)
+                    return await TerminoAsync(conexion, carpeta, estado, aMedias, ahoraUtc, ct);
+                if (llego is null)
+                    break;
+                desde = llego.Value;
+            }
+        }
+        if (!subio)
         {
             // Venció justo ahora: en la siguiente vuelta se empieza otra con la misma copia.
             estado = estado with { AMedias = aMedias with { Sesion = "" } };
             estado.Guardar(CarpetaDeLaBase);
             throw new NubeException("La subida a la nube venció: se empieza otra en la siguiente vuelta.");
         }
-        return await TerminoAsync(token, carpeta, estado, aMedias, ahoraUtc, ct);
+        return await TerminoAsync(conexion, carpeta, estado, aMedias, ahoraUtc, ct);
     }
 
-    private async Task<EstadoDeLaNube> TerminoAsync(string token, string carpeta, EstadoDeLaNube estado, SubidaAMedias subida, DateTime ahoraUtc,
+    private async Task<EstadoDeLaNube> TerminoAsync(ConexionDeLaNube conexion, string carpeta, EstadoDeLaNube estado, SubidaAMedias subida, DateTime ahoraUtc,
         CancellationToken ct)
     {
         estado = estado with
@@ -239,7 +304,8 @@ public sealed partial class RespaldoEnLaNube : BackgroundService
         estado.Guardar(CarpetaDeLaBase);
         _log.LogInformation("La copia del {Dia} ya está en la nube ({Nombre}).", subida.Dia.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), subida.Nombre);
         LimpiarTrabajo(null);
-        await PodarAsync(token, carpeta, DateOnly.FromDateTime(HoraMexico.ALocal(ahoraUtc)), ct);
+        // Con un token nuevo: la subida pudo tardar más de la hora que dura el de antes (revisión del #359, C4).
+        await PodarAsync(await _google.TokenDeAccesoAsync(conexion, ct), carpeta, DateOnly.FromDateTime(HoraMexico.ALocal(ahoraUtc)), ct);
         return estado;
     }
 

@@ -31,14 +31,18 @@ public sealed class DpapiDeLaMaquina : IGuardaSecretos
 /// <summary>
 /// La nube conectada (<c>nube.json</c>, junto a la base): el cliente de Google, el permiso para subir (el token de renovación) y el secreto del
 /// código de recuperación, todo protegido con DPAPI (<see cref="IGuardaSecretos"/>); nunca va en el repositorio ni sale de la PC. La carpeta
-/// de Drive donde van las copias la crea el programa la primera vez.
+/// de Drive donde van las copias la crea el programa la primera vez, con el nombre de la sucursal (<paramref name="Sucursal"/>, el de la base al
+/// conectar: revisión del #359, C5).
 /// </summary>
 public sealed record ConexionDeLaNube(string Cliente, string Secreto, string TokenDeRenovacion, byte[] SecretoDelCodigo, DateTime ConectadaUtc,
-    string? Carpeta = null)
+    string? Carpeta = null, string? Sucursal = null)
 {
     public const string Archivo = "nube.json";
 
-    private sealed record Guardada(int Version, string Cliente, DateTime ConectadaUtc, string Protegido);
+    /// <summary>El nombre de la carpeta de Drive de esta caja principal (<see cref="ClienteDeGoogle.CarpetaDe"/>).</summary>
+    public string NombreDeLaCarpeta => ClienteDeGoogle.CarpetaDe(Sucursal);
+
+    private sealed record Guardada(int Version, string Cliente, DateTime ConectadaUtc, string Protegido, string? Sucursal = null);
 
     private sealed record Secretos(string Secreto, string TokenDeRenovacion, string Codigo, string? Carpeta);
 
@@ -55,7 +59,7 @@ public sealed record ConexionDeLaNube(string Cliente, string Secreto, string Tok
         var secretos = JsonSerializer.Deserialize<Secretos>(guarda.Desproteger(Convert.FromBase64String(guardada.Protegido)))
             ?? throw new InvalidDataException($"{Archivo} no se pudo leer.");
         return new ConexionDeLaNube(guardada.Cliente, secretos.Secreto, secretos.TokenDeRenovacion, Convert.FromBase64String(secretos.Codigo),
-            guardada.ConectadaUtc, secretos.Carpeta);
+            guardada.ConectadaUtc, secretos.Carpeta, guardada.Sucursal);
     }
 
     /// <summary>Se escribe en un temporal y luego se le pone el nombre: un corte a la mitad no deja la conexión a medias.</summary>
@@ -65,14 +69,16 @@ public sealed record ConexionDeLaNube(string Cliente, string Secreto, string Tok
         var protegido = guarda.Proteger(JsonSerializer.SerializeToUtf8Bytes(new Secretos(Secreto, TokenDeRenovacion, Convert.ToBase64String(SecretoDelCodigo),
             Carpeta)));
         var temporal = archivo + ".tmp";
-        File.WriteAllText(temporal, JsonSerializer.Serialize(new Guardada(1, Cliente, ConectadaUtc, Convert.ToBase64String(protegido)), Json));
+        File.WriteAllText(temporal, JsonSerializer.Serialize(new Guardada(1, Cliente, ConectadaUtc, Convert.ToBase64String(protegido), Sucursal), Json));
         File.Move(temporal, archivo, overwrite: true);
     }
 }
 
 /// <summary>
 /// Cómo va la nube (<c>nube-estado.json</c>, junto a la base): la última copia subida, la subida que va a medias (para seguirla después de un
-/// corte o de un reinicio) y si Google dejó de dar permiso. No lleva secretos.
+/// corte o de un reinicio) y si Google dejó de dar permiso. No lleva el token ni el código de recuperación, pero sí la dirección de la subida
+/// reanudable que va a medias, que basta para escribir en esa subida mientras dura (una semana): lo cuida la carpeta de datos, que solo leen el
+/// sistema y los administradores (revisión del #359, N1).
 /// </summary>
 public sealed record EstadoDeLaNube(DateOnly? UltimoDia = null, DateTime? UltimaSubidaUtc = null, string? UltimoArchivo = null,
     SubidaAMedias? AMedias = null, bool SinPermiso = false, bool SinEspacio = false, string? UltimoError = null)

@@ -65,6 +65,18 @@ internal sealed class GoogleDePrueba : HttpMessageHandler
     /// <summary>Se corta la conexión al subir después de tantos pedazos (una vez).</summary>
     public int? CortarDespuesDePedazos { get; set; }
 
+    /// <summary>Drive contesta 401 (el token de acceso vencido) al subir después de tantos pedazos (una vez).</summary>
+    public int? VencerDespuesDePedazos { get; set; }
+
+    /// <summary>Cuántas veces se pidió un token de acceso con el de renovación.</summary>
+    public int Renovaciones { get; private set; }
+
+    /// <summary>El tamaño de cada pedazo que llegó al subir, en orden.</summary>
+    public List<int> Pedazos { get; } = [];
+
+    /// <summary>Lo que truena en cualquier pedido (algo que el programa no espera); vacío, nada.</summary>
+    public Exception? Tronar { get; set; }
+
     public long BytesSubidos { get; private set; }
 
     public string TokenDeRenovacion { get; } = "renovacion-de-prueba";
@@ -72,7 +84,9 @@ internal sealed class GoogleDePrueba : HttpMessageHandler
     /// <summary>Lo que llegó al cambiar el código del navegador por el token.</summary>
     public Dictionary<string, string>? CambioDelCodigo { get; private set; }
 
-    public Archivo? Carpeta => Archivos.Values.SingleOrDefault(a => a.EsCarpeta);
+    public IEnumerable<Archivo> Carpetas => Archivos.Values.Where(a => a.EsCarpeta);
+
+    public Archivo? Carpeta => Carpetas.SingleOrDefault();
 
     public IEnumerable<Archivo> Copias => Archivos.Values.Where(a => !a.EsCarpeta);
 
@@ -83,7 +97,12 @@ internal sealed class GoogleDePrueba : HttpMessageHandler
         return archivo;
     }
 
-    public Archivo PonerCarpeta() => Carpeta ?? (Archivos[$"c{++_siguiente}"] = new Archivo { Id = $"c{_siguiente}", Nombre = ClienteDeGoogle.NombreDeLaCarpeta, EsCarpeta = true });
+    public Archivo PonerCarpeta(string nombre = ClienteDeGoogle.NombreDeLaCarpeta)
+    {
+        var carpeta = new Archivo { Id = $"c{++_siguiente}", Nombre = nombre, EsCarpeta = true };
+        Archivos[carpeta.Id] = carpeta;
+        return carpeta;
+    }
 
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage pedido, CancellationToken ct)
     {
@@ -91,6 +110,8 @@ internal sealed class GoogleDePrueba : HttpMessageHandler
         Pedidos.Add($"{pedido.Method} {uri.AbsolutePath}");
         if (SinInternet)
             throw new HttpRequestException("Sin internet (prueba).");
+        if (Tronar is { } tronar)
+            throw tronar;
         if (uri.Host == Cuentas.Host)
             return await CuentasAsync(pedido, ct);
         Assert.Equal("Bearer acceso-de-prueba", pedido.Headers.Authorization?.ToString());
@@ -125,7 +146,7 @@ internal sealed class GoogleDePrueba : HttpMessageHandler
         }
         if (pedido.Method == HttpMethod.Post && ruta == "/drive/v3/files")
         {
-            var carpeta = PonerCarpeta();
+            var carpeta = PonerCarpeta(JsonNode.Parse(await pedido.Content!.ReadAsStringAsync(ct))!["name"]!.GetValue<string>());
             return Json(HttpStatusCode.OK, $$"""{"id":"{{carpeta.Id}}"}""");
         }
         if (ruta.StartsWith("/drive/v3/files/", StringComparison.Ordinal))
@@ -160,6 +181,7 @@ internal sealed class GoogleDePrueba : HttpMessageHandler
                 return Json(HttpStatusCode.OK, $$"""{"access_token":"acceso-de-prueba","refresh_token":"{{TokenDeRenovacion}}","expires_in":3599}""");
             case "refresh_token":
                 Assert.Equal(TokenDeRenovacion, forma["refresh_token"]);
+                Renovaciones++;
                 return ErrorAlRenovar is { } error
                     ? Json(HttpStatusCode.BadRequest, $$"""{"error":"{{error}}","error_description":"Token has been expired or revoked."}""")
                     : Json(HttpStatusCode.OK, """{"access_token":"acceso-de-prueba","expires_in":3599}""");
@@ -182,7 +204,15 @@ internal sealed class GoogleDePrueba : HttpMessageHandler
                 CortarDespuesDePedazos = null;
                 throw new HttpRequestException("Se cortó el internet a media subida (prueba).");
             }
+            if (VencerDespuesDePedazos is 0)
+            {
+                VencerDespuesDePedazos = null;
+                return Json(HttpStatusCode.Unauthorized,
+                    """{"error":{"code":401,"message":"Invalid Credentials","errors":[{"reason":"authError","location":"Authorization"}]}}""");
+            }
             CortarDespuesDePedazos--;
+            VencerDespuesDePedazos--;
+            Pedazos.Add(datos.Length);
             subida.Recibido.Write(datos);
             BytesSubidos += datos.Length;
         }

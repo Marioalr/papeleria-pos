@@ -1,13 +1,17 @@
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.Data.Sqlite;
+using PapeleriaPos.Datos;
+using PapeleriaPos.Nucleo.Catalogo;
 using PapeleriaPos.Servicio.Nube;
 
 namespace PapeleriaPos.Pruebas.Servicio.Nube;
 
 /// <summary>
 /// Auditoría 2, D8: <c>nube-conectar</c> (una vez, en la caja principal: el código en el celular o, con un cliente «Desktop app», el navegador)
-/// y <c>abrir-copia</c> (en cualquier PC, con la hoja del código de recuperación).
+/// y <c>abrir-copia</c> (en cualquier PC, con la hoja del código de recuperación). Ningún secreto va en la línea de órdenes (revisión del #359,
+/// C3): el secreto del cliente se teclea sin que se vea (aquí, <see cref="ConectarAsync"/> lo da) o sale del JSON que da Google, y el código de
+/// la hoja siempre se pregunta.
 /// </summary>
 public sealed class VerbosDeLaNubeTests : IDisposable
 {
@@ -22,15 +26,41 @@ public sealed class VerbosDeLaNubeTests : IDisposable
         ArchivosDePrueba.BorrarCarpeta(_carpeta);
     }
 
-    private string Cadena => $"Data Source={Path.Combine(_carpeta, "datos", "pos.db")}";
+    private string Cadena => CadenaDe(CarpetaDeLaBase);
     private string CarpetaDeLaBase => Path.Combine(_carpeta, "datos");
     private string Hoja => Path.Combine(_carpeta, "hoja");
 
-    private async Task<(int Codigo, string Salida, string Errores)> ConectarAsync(string[] args, Action<string>? abrir = null)
+    private static string CadenaDe(string carpetaDeLaBase) => $"Data Source={Path.Combine(carpetaDeLaBase, "pos.db")}";
+
+    /// <summary>Lo que se pregunta sin que se vea, en orden.</summary>
+    private readonly List<string> _preguntas = [];
+
+    /// <summary>La base de la caja principal, ya migrada, de la sucursal de ejemplo que se diga.</summary>
+    private static async Task BaseDeLaSucursalAsync(string carpetaDeLaBase, string clave, string nombre)
     {
+        Directory.CreateDirectory(carpetaDeLaBase);
+        await using var db = new PosDbContext(BaseDeDatos.Opciones(CadenaDe(carpetaDeLaBase) + ";Pooling=False"));
+        await BaseDeDatos.PrepararAsync(db);
+        var sucursal = new Sucursal { Clave = clave, Nombre = nombre };
+        db.Sucursales.Add(sucursal);
+        await IdentidadDeLaInstalacion.FijarAsync(db, sucursal.Id);
+        await db.SaveChangesAsync();
+    }
+
+    /// <param name="tecleado">Lo que se teclea cuando pregunta el secreto del cliente.</param>
+    /// <param name="carpetaDeLaBase">Otra caja principal (vacía: la de la prueba, con la base de «Sucursal de prueba»).</param>
+    private async Task<(int Codigo, string Salida, string Errores)> ConectarAsync(string[] args, Action<string>? abrir = null, string? tecleado = "secreto-tv",
+        string? carpetaDeLaBase = null)
+    {
+        if (carpetaDeLaBase is null && !File.Exists(Path.Combine(CarpetaDeLaBase, "pos.db")))
+            await BaseDeLaSucursalAsync(CarpetaDeLaBase, "PRU", "Sucursal de prueba");
         var (salida, errores) = (new StringWriter(), new StringWriter());
-        var codigo = await VerbosDeLaNube.ConectarAsync(Cadena, args, salida, errores, _guarda, _google.Cliente(), abrir ?? (_ => Assert.Fail("No debía abrir el navegador.")),
-            (_, _) => Task.CompletedTask);
+        var codigo = await VerbosDeLaNube.ConectarAsync(CadenaDe(carpetaDeLaBase ?? CarpetaDeLaBase), args, salida, errores, _guarda, _google.Cliente(),
+            abrir ?? (_ => Assert.Fail("No debía abrir el navegador.")), (_, _) => Task.CompletedTask, pregunta =>
+            {
+                _preguntas.Add(pregunta);
+                return tecleado;
+            });
         return (codigo, salida.ToString(), errores.ToString());
     }
 
@@ -41,9 +71,11 @@ public sealed class VerbosDeLaNubeTests : IDisposable
         _google.MientrasAutoriza.Enqueue("slow_down");
         _google.MientrasAutoriza.Enqueue("authorization_pending");
 
-        var (codigo, salida, errores) = await ConectarAsync(["--cliente", "cliente-tv", "--secreto", "secreto-tv", "--hoja", Hoja]);
+        var (codigo, salida, errores) = await ConectarAsync(["--cliente", "cliente-tv", "--hoja", Hoja]);
 
         Assert.True(codigo == 0, salida + errores);
+        Assert.Contains("no se ve", Assert.Single(_preguntas));
+        Assert.DoesNotContain("secreto-tv", salida + errores);
         Assert.Contains("https://www.google.com/device", salida);
         Assert.Contains("ABCD-EFGH", salida);
         var conexion = ConexionDeLaNube.Leer(CarpetaDeLaBase, _guarda)!;
@@ -54,11 +86,16 @@ public sealed class VerbosDeLaNubeTests : IDisposable
         var hoja = await File.ReadAllTextAsync(Assert.Single(Directory.GetFiles(Hoja, "hoja-de-recuperacion-*.html")));
         Assert.Contains(recuperacion, hoja);
         Assert.Contains("abrir-copia", hoja);
-        Assert.Contains("Respaldos PapeleriaPos", hoja);
+        Assert.DoesNotContain("--codigo", hoja);
+        // De qué sucursal es y en qué carpeta de Drive están sus copias (revisión del #359, C5).
+        Assert.Contains("Sucursal: Sucursal de prueba", hoja);
+        Assert.Contains("«Respaldos PapeleriaPos - Sucursal de prueba»", hoja);
+        Assert.Equal("Respaldos PapeleriaPos - Sucursal de prueba", _google.Carpeta!.Nombre);
+        Assert.Contains("Respaldos PapeleriaPos - Sucursal de prueba", salida);
 
         // Otra vez (otro permiso, el mismo código): la hoja de antes sigue sirviendo y no sale otra.
         File.Delete(Directory.GetFiles(Hoja).Single());
-        (codigo, salida, _) = await ConectarAsync(["--cliente", "cliente-tv", "--secreto", "secreto-tv", "--hoja", Hoja]);
+        (codigo, salida, _) = await ConectarAsync(["--cliente", "cliente-tv", "--hoja", Hoja]);
         Assert.Equal(0, codigo);
         Assert.Contains("sirve la hoja que ya tienes", salida);
         Assert.DoesNotContain(recuperacion, salida);
@@ -79,7 +116,7 @@ public sealed class VerbosDeLaNubeTests : IDisposable
         Task? navegacion = null;
         using var navegador = new HttpClient();
 
-        var (codigo, salida, errores) = await ConectarAsync(["--cliente", "cliente-escritorio", "--secreto", "secreto-escritorio", "--hoja", Hoja], url =>
+        var (codigo, salida, errores) = await ConectarAsync(["--cliente", "cliente-escritorio", "--hoja", Hoja], tecleado: "secreto-escritorio", abrir: url =>
         {
             abierta = url;
             var consulta = System.Web.HttpUtility.ParseQueryString(new Uri(url).Query);
@@ -110,13 +147,106 @@ public sealed class VerbosDeLaNubeTests : IDisposable
     public async Task Mal_llamado_o_si_dicen_que_no_no_se_conecta_y_sale_con_1()
     {
         Assert.Equal(1, (await ConectarAsync([])).Codigo);
-        Assert.Equal(1, (await ConectarAsync(["--cliente", "solo-cliente"])).Codigo);
+        // El secreto ya no va en la línea de órdenes (revisión del #359, C3): ni con --secreto, ni con --cliente y --json juntos.
+        var conSecreto = await ConectarAsync(["--cliente", "c", "--secreto", "s"]);
+        Assert.Equal(1, conSecreto.Codigo);
+        Assert.Contains("--json", conSecreto.Errores);
+        Assert.Equal(1, (await ConectarAsync(["--cliente", "c", "--json", "cliente.json"])).Codigo);
+        // Si no se teclea nada (o la entrada no es un teclado), no sigue.
+        var sinSecreto = await ConectarAsync(["--cliente", "solo-cliente"], tecleado: null);
+        Assert.Equal(1, sinSecreto.Codigo);
+        Assert.Contains("Falta el secreto", sinSecreto.Errores);
+        Assert.Empty(_google.Pedidos);
         _google.MientrasAutoriza.Enqueue("access_denied");
-        var (codigo, _, errores) = await ConectarAsync(["--cliente", "c", "--secreto", "s", "--hoja", Hoja]);
+        var (codigo, _, errores) = await ConectarAsync(["--cliente", "c", "--hoja", Hoja]);
         Assert.Equal(1, codigo);
         Assert.Contains("se dijo que no", errores);
         Assert.False(File.Exists(Path.Combine(CarpetaDeLaBase, ConexionDeLaNube.Archivo)));
         Assert.False(Directory.Exists(Hoja));
+    }
+
+    /// <summary>Revisión del #359, C3: con el JSON que da Google al crear el cliente, sin teclear el secreto; y dice que se borre el archivo.</summary>
+    [Fact]
+    public async Task Con_el_json_que_da_google_no_se_teclea_nada_y_pide_borrarlo()
+    {
+        var json = Path.Combine(_carpeta, "client_secret_de_prueba.json");
+        await File.WriteAllTextAsync(json, """
+            {"installed":{"client_id":"cliente-json.apps.googleusercontent.com","project_id":"proyecto-de-prueba","auth_uri":"https://accounts.google.com/o/oauth2/auth",
+            "token_uri":"https://oauth2.googleapis.com/token","client_secret":"secreto-json","redirect_uris":["http://localhost"]}}
+            """);
+
+        var (codigo, salida, errores) = await ConectarAsync(["--json", json, "--hoja", Hoja], tecleado: null);
+
+        Assert.True(codigo == 0, salida + errores);
+        Assert.Empty(_preguntas);
+        var conexion = ConexionDeLaNube.Leer(CarpetaDeLaBase, _guarda)!;
+        Assert.Equal(("cliente-json.apps.googleusercontent.com", "secreto-json"), (conexion.Cliente, conexion.Secreto));
+        Assert.Contains($"Borra {json}", salida);
+        Assert.DoesNotContain("secreto-json", salida + errores);
+
+        // Un archivo que no es eso: no sigue, sin preguntarle nada a Google.
+        var pedidos = _google.Pedidos.Count;
+        await File.WriteAllTextAsync(json, """{"otra":"cosa"}""");
+        var mal = await ConectarAsync(["--json", json, "--hoja", Hoja]);
+        Assert.Equal(1, mal.Codigo);
+        Assert.Contains("no es el JSON de un cliente de Google", mal.Errores);
+        Assert.Equal(pedidos, _google.Pedidos.Count);
+    }
+
+    /// <summary>
+    /// Revisión del #359, N4: sin poder escribir junto a la base (PowerShell sin administrador), no se autoriza para luego fallar al guardar:
+    /// lo dice antes de pedirle nada a Google. Aquí no se puede escribir porque en el lugar de la prueba de escritura hay una carpeta.
+    /// </summary>
+    [Fact]
+    public async Task Sin_poder_escribir_junto_a_la_base_no_se_autoriza()
+    {
+        await BaseDeLaSucursalAsync(CarpetaDeLaBase, "PRU", "Sucursal de prueba");
+        Directory.CreateDirectory(Path.Combine(CarpetaDeLaBase, ConexionDeLaNube.Archivo + ".prueba"));
+
+        var (codigo, _, errores) = await ConectarAsync(["--cliente", "c", "--hoja", Hoja]);
+
+        Assert.Equal(1, codigo);
+        Assert.Contains("como administrador", errores);
+        Assert.Empty(_google.Pedidos);
+        Assert.Empty(_preguntas);
+        Assert.False(File.Exists(Path.Combine(CarpetaDeLaBase, ConexionDeLaNube.Archivo)));
+    }
+
+    /// <summary>Sin la base de la caja principal (o sin saber de qué sucursal es), no se conecta: la carpeta y la hoja llevan la sucursal.</summary>
+    [Fact]
+    public async Task Sin_la_base_de_la_caja_principal_no_se_conecta()
+    {
+        var otra = Path.Combine(_carpeta, "sin-base");
+
+        var (codigo, _, errores) = await ConectarAsync(["--cliente", "c", "--hoja", Hoja], carpetaDeLaBase: otra);
+
+        Assert.Equal(1, codigo);
+        Assert.Contains("de que sucursal", errores);
+        Assert.Empty(_google.Pedidos);
+    }
+
+    /// <summary>
+    /// Revisión del #359, C5: las dos cajas principales (una por sucursal) se conectan a la misma cuenta y al mismo proyecto de Google; cada una
+    /// sube a su carpeta, con el nombre de su sucursal, y cada hoja dice de cuál es.
+    /// </summary>
+    [Fact]
+    public async Task Dos_sucursales_en_la_misma_cuenta_tienen_cada_una_su_carpeta_y_su_hoja()
+    {
+        var segunda = Path.Combine(_carpeta, "segunda", "datos");
+        await BaseDeLaSucursalAsync(segunda, "S2", "Sucursal 2");
+
+        var primera = await ConectarAsync(["--cliente", "cliente-tv", "--hoja", Path.Combine(Hoja, "1")]);
+        var otra = await ConectarAsync(["--cliente", "cliente-tv", "--hoja", Path.Combine(Hoja, "2")], carpetaDeLaBase: segunda);
+
+        Assert.True(primera.Codigo == 0 && otra.Codigo == 0, primera.Errores + otra.Errores);
+        Assert.Equal(["Respaldos PapeleriaPos - Sucursal 2", "Respaldos PapeleriaPos - Sucursal de prueba"],
+            _google.Carpetas.Select(c => c.Nombre).Order(StringComparer.Ordinal));
+        var (una, dos) = (ConexionDeLaNube.Leer(CarpetaDeLaBase, _guarda)!, ConexionDeLaNube.Leer(segunda, _guarda)!);
+        Assert.NotEqual(una.Carpeta, dos.Carpeta);
+        Assert.NotEqual(una.SecretoDelCodigo, dos.SecretoDelCodigo);
+        var hojaDos = await File.ReadAllTextAsync(Assert.Single(Directory.GetFiles(Path.Combine(Hoja, "2"))));
+        Assert.Contains("Sucursal: Sucursal 2", hojaDos);
+        Assert.DoesNotContain("Sucursal de prueba", hojaDos);
     }
 
     private (string Copia, string Codigo, byte[] Original) UnaCopia()
@@ -146,8 +276,14 @@ public sealed class VerbosDeLaNubeTests : IDisposable
         Assert.Contains("restaurar.ps1 -Carpeta", salida.ToString());
 
         // Ya está: no la pisa.
-        Assert.Equal(1, await VerbosDeLaNube.AbrirCopiaAsync([copia, "--codigo", codigo], TextReader.Null, TextWriter.Null, errores));
+        Assert.Equal(1, await VerbosDeLaNube.AbrirCopiaAsync([copia], new StringReader(codigo + "\n"), TextWriter.Null, errores));
         Assert.Contains("Ya existe", errores.ToString());
+
+        // El código ya no va en la línea de órdenes (revisión del #359, C3).
+        var uso = new StringWriter();
+        Assert.Equal(1, await VerbosDeLaNube.AbrirCopiaAsync([copia, "--codigo", codigo], TextReader.Null, TextWriter.Null, uso));
+        Assert.StartsWith("Uso:", uso.ToString());
+        Assert.DoesNotContain("--codigo", uso.ToString());
     }
 
     [Fact]
@@ -157,29 +293,35 @@ public sealed class VerbosDeLaNubeTests : IDisposable
         var salida = Path.Combine(_carpeta, "salida");
         var errores = new StringWriter();
 
-        Assert.Equal(1, await VerbosDeLaNube.AbrirCopiaAsync([copia, "--codigo", codigo[..^1] + (codigo[^1] == '9' ? '0' : '9'), "--salida", salida],
-            TextReader.Null, TextWriter.Null, errores));
+        Assert.Equal(1, await VerbosDeLaNube.AbrirCopiaAsync([copia, "--salida", salida],
+            new StringReader(codigo[..^1] + (codigo[^1] == '9' ? '0' : '9') + "\n"), TextWriter.Null, errores));
         Assert.Contains("El grupo 8", errores.ToString());
-        Assert.Equal(1, await VerbosDeLaNube.AbrirCopiaAsync([copia, "--codigo", CodigoDeRecuperacion.Escribir(CodigoDeRecuperacion.Nuevo()), "--salida", salida],
-            TextReader.Null, TextWriter.Null, errores));
+        Assert.Equal(1, await VerbosDeLaNube.AbrirCopiaAsync([copia, "--salida", salida],
+            new StringReader(CodigoDeRecuperacion.Escribir(CodigoDeRecuperacion.Nuevo()) + "\n"), TextWriter.Null, errores));
         Assert.Contains("no es el de esta copia", errores.ToString());
         Assert.Equal(1, await VerbosDeLaNube.AbrirCopiaAsync([Path.Combine(_carpeta, "no-esta.cifrado")], TextReader.Null, TextWriter.Null, errores));
         Assert.Equal(1, await VerbosDeLaNube.AbrirCopiaAsync([], TextReader.Null, TextWriter.Null, errores));
         Assert.True(!Directory.Exists(salida) || Directory.GetFiles(salida).Length == 0);
     }
 
-    /// <summary>Con el programa del servicio de verdad, como en otra PC: abrir-copia con el código, y nube-conectar mal llamado.</summary>
+    /// <summary>
+    /// Con el programa del servicio de verdad, como en otra PC: abrir-copia con el código tecleado, y nube-conectar mal llamado. La PC puede ser
+    /// la del central (revisión del #359, N3): abrir-copia no arranca nada, tampoco ahí.
+    /// </summary>
     [Fact]
-    public async Task El_programa_del_servicio_abre_una_copia_y_sabe_de_nube_conectar()
+    public async Task El_programa_del_servicio_abre_una_copia_tambien_en_el_central_y_sabe_de_nube_conectar()
     {
         var (copia, codigo, original) = UnaCopia();
 
-        var abrir = await ProgramaDelServicio.CorrerAsync(_carpeta, [VerbosDeLaNube.AbrirCopia, copia, "--codigo", codigo]);
+        var abrir = await ProgramaDelServicio.CorrerAsync(_carpeta, [VerbosDeLaNube.AbrirCopia, copia], entrada: codigo + "\n",
+            ademas: [("PapeleriaPos__Modo", "Central")]);
         var conectar = await ProgramaDelServicio.CorrerAsync(_carpeta, [VerbosDeLaNube.Conectar]);
 
         Assert.True(abrir.Codigo == 0, abrir.Todo);
         Assert.Equal(original, File.ReadAllBytes(Path.Combine(Path.GetDirectoryName(copia)!, "pos-2026-12-04-hora-2100.db")));
         Assert.Equal(1, conectar.Codigo);
+        Assert.Contains("--json", conectar.Errores);
         Assert.Contains("--cliente", conectar.Errores);
+        Assert.DoesNotContain("--secreto", conectar.Errores);
     }
 }

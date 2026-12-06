@@ -16,6 +16,10 @@ CultureInfo.CurrentCulture = CultureInfo.DefaultThreadCurrentCulture = CultureIn
 // abrir la base que usa; solo lee una copia (un respaldo) y deja los CSV y la configuración de la PC sin secretos.
 if (args is [JuntarDatosDelPiloto.Verbo, .. var datosDelPiloto])
     return await JuntarDatosDelPiloto.CorrerAsync(datosDelPiloto, Console.Out);
+// Abrir una copia de la nube (auditoría 2, D8) va en cualquier PC con el programa, también en la del central: no lee la configuración ni
+// arranca nada (revisión del #359, N3).
+if (args is [PapeleriaPos.Servicio.Nube.VerbosDeLaNube.AbrirCopia, .. var abrirCopia])
+    return await PapeleriaPos.Servicio.Nube.VerbosDeLaNube.AbrirCopiaAsync(abrirCopia, Console.In, Console.Out, Console.Error);
 
 // Servicio de la sucursal: el único que escribe en la base. En la caja principal corre como servicio de Windows y
 // atiende por la red a las cajas dadas de alta. Para probar sin la ventana de Windows, muestra la caja en el navegador
@@ -76,12 +80,10 @@ if (args is [MudanzaDeLaBase.Verbo, .. var mudanzaSacar])
 // un Excel con lo que falta. Solo lee, también con el servicio en marcha.
 if (args is [RescateDeLaBase.Verbo, .. var rescatar])
     return await RescateDeLaBase.CorrerAsync(RutasServicio.CadenaConexion(builder.Configuration), rescatar, Console.Out, Console.Error);
-// La copia en la nube (auditoría 2, D8): conectarla una vez (como administrador, en la caja principal) y abrir una copia en cualquier PC.
+// La copia en la nube (auditoría 2, D8): conectarla una vez (como administrador, en la caja principal; abrir una copia va arriba).
 if (args is [PapeleriaPos.Servicio.Nube.VerbosDeLaNube.Conectar, .. var conectarNube])
     return await PapeleriaPos.Servicio.Nube.VerbosDeLaNube.ConectarAsync(RutasServicio.CadenaConexion(builder.Configuration), conectarNube, Console.Out,
         Console.Error);
-if (args is [PapeleriaPos.Servicio.Nube.VerbosDeLaNube.AbrirCopia, .. var abrirCopia])
-    return await PapeleriaPos.Servicio.Nube.VerbosDeLaNube.AbrirCopiaAsync(abrirCopia, Console.In, Console.Out, Console.Error);
 builder.Host.UseWindowsService(o => o.ServiceName = "PapeleriaPos");
 // La caja de la prueba (la que pasa esta opción) guarda lo que escribe este servicio en su registro
 // (registros\servicio-….log): en UTF-8, para que lleguen los acentos; si no, sale en la página de códigos de la consola.

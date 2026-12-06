@@ -20,7 +20,13 @@ public sealed class NubeSinEspacioException(string message) : Exception(message)
 public sealed class ClienteSinAparatosException(string message) : Exception(message);
 
 /// <summary>Lo que Google contestó mal (otra cosa que las de arriba): se reintenta en la siguiente vuelta.</summary>
-public sealed class NubeException(string message) : Exception(message);
+public class NubeException(string message) : Exception(message);
+
+/// <summary>
+/// Drive contestó 401: el token de acceso (dura una hora) se venció, por ejemplo a media subida. No es «sin permiso» (revisión del #359, C4): se
+/// pide otro y se sigue. Eso solo lo dice el token de renovación (<see cref="NubeSinPermisoException"/>).
+/// </summary>
+public sealed class NubeTokenVencidoException(string message) : NubeException(message);
 
 /// <summary>Lo que se le muestra al dueño para autorizar desde su celular.</summary>
 public sealed record CodigoDeAparato(string CodigoDelAparato, string CodigoParaEscribir, string Direccion, TimeSpan Vence, TimeSpan Cada);
@@ -46,8 +52,21 @@ public sealed class ClienteDeGoogle(HttpClient http, Uri? cuentas = null, Uri? a
     public const string Alcance = "https://www.googleapis.com/auth/drive.file";
     public const string NombreDeLaCarpeta = "Respaldos PapeleriaPos";
 
+    /// <summary>
+    /// La carpeta de las copias de una sucursal (revisión del #359, C5): con dos cajas principales en la misma cuenta, cada una la suya, con el
+    /// nombre de su sucursal (el de la base, al conectar). Sin sucursal, la de siempre.
+    /// </summary>
+    public static string CarpetaDe(string? sucursal) =>
+        sucursal?.Trim() is { Length: > 0 } nombre ? $"{NombreDeLaCarpeta} - {(nombre.Length > 80 ? nombre[..80] : nombre)}" : NombreDeLaCarpeta;
+
     /// <summary>Lo que se manda en cada pedazo de la subida: múltiplo de 256 KiB, como pide Google.</summary>
     public const int Pedazo = 8 * 1024 * 1024;
+
+    /// <summary>
+    /// Con el freno, pedazos más chicos (revisión del #359, N2): el freno espera entre pedazos, y con 8 MiB la subida iba a toda velocidad y luego
+    /// paraba. Con las PC apagadas de noche, la copia suele subir a la mañana siguiente, con la tienda abierta.
+    /// </summary>
+    public const int PedazoConFreno = 1024 * 1024;
 
     private readonly Uri _cuentas = cuentas ?? new Uri("https://oauth2.googleapis.com/");
     private readonly Uri _autorizar = autorizar ?? new Uri("https://accounts.google.com/o/oauth2/v2/auth");
@@ -206,8 +225,8 @@ public sealed class ClienteDeGoogle(HttpClient http, Uri? cuentas = null, Uri? a
         throw new NubeException($"Google no dio el token de acceso ({(int)respuesta.StatusCode} {Texto(json, "error")}).");
     }
 
-    /// <summary>La carpeta de las copias: la que se creó antes (si sigue ahí y no está en la papelera) o una nueva.</summary>
-    public async Task<string> CarpetaAsync(string token, string? conocida, CancellationToken ct)
+    /// <summary>La carpeta de las copias: la que se creó antes (si sigue ahí y no está en la papelera) o una nueva, con <paramref name="nombre"/>.</summary>
+    public async Task<string> CarpetaAsync(string token, string? conocida, string nombre, CancellationToken ct)
     {
         if (conocida is not null)
         {
@@ -220,7 +239,7 @@ public sealed class ClienteDeGoogle(HttpClient http, Uri? cuentas = null, Uri? a
         }
         using (var pedido = Pedido(HttpMethod.Post, "drive/v3/files?fields=id", token))
         {
-            pedido.Content = JsonContent(new JsonObject { ["name"] = NombreDeLaCarpeta, ["mimeType"] = "application/vnd.google-apps.folder" });
+            pedido.Content = JsonContent(new JsonObject { ["name"] = nombre, ["mimeType"] = "application/vnd.google-apps.folder" });
             using var respuesta = await http.SendAsync(pedido, ct);
             if (!respuesta.IsSuccessStatusCode)
                 await Fallo(respuesta, "crear la carpeta", ct);
@@ -266,14 +285,15 @@ public sealed class ClienteDeGoogle(HttpClient http, Uri? cuentas = null, Uri? a
     {
         using var entrada = new FileStream(archivo, FileMode.Open, FileAccess.Read, FileShare.Read);
         var total = entrada.Length;
-        var bufer = new byte[Pedazo];
+        var pedazo = maximoKBps > 0 ? PedazoConFreno : Pedazo;
+        var bufer = new byte[pedazo];
         var reloj = Stopwatch.StartNew();
         long enEstaVuelta = 0;
         var sinAvanzar = 0;
         while (true)
         {
             entrada.Seek(desde, SeekOrigin.Begin);
-            var largo = (int)Math.Min(Pedazo, total - desde);
+            var largo = (int)Math.Min(pedazo, total - desde);
             entrada.ReadExactly(bufer, 0, largo);
             using var pedido = new HttpRequestMessage(HttpMethod.Put, sesion) { Content = new ByteArrayContent(bufer, 0, largo) };
             pedido.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
@@ -351,10 +371,12 @@ public sealed class ClienteDeGoogle(HttpClient http, Uri? cuentas = null, Uri? a
     {
         var json = await LeerAsync(respuesta, ct);
         var razon = json?["error"]?["errors"]?.AsArray().FirstOrDefault()?["reason"]?.GetValue<string>() ?? Texto(json?["error"], "status");
-        if (razon is "storageQuotaExceeded" or "quotaExceeded" && respuesta.StatusCode == HttpStatusCode.Forbidden)
+        // La razón documentada de Drive para la cuenta llena (revisión del #359, N5); otras cuotas (las de pedidos por minuto) se reintentan.
+        if (razon is "storageQuotaExceeded" && respuesta.StatusCode == HttpStatusCode.Forbidden)
             throw new NubeSinEspacioException("La cuenta de Google ya no tiene espacio.");
+        // Un 401 de Drive es el token de acceso vencido, no el permiso (revisión del #359, C4).
         if (respuesta.StatusCode == HttpStatusCode.Unauthorized)
-            throw new NubeSinPermisoException($"Google no dejó {que} (401).");
+            throw new NubeTokenVencidoException($"Google no dejó {que}: el token de acceso se venció (401).");
         throw new NubeException($"Google no dejó {que} ({(int)respuesta.StatusCode}{(razon is null ? "" : " " + razon)}).");
     }
 
