@@ -37,7 +37,7 @@ public sealed class AuditoriaEnLaVentaTests : IDisposable
         var dueno = await (await http.PostAsJsonAsync("api/sesion", new SolicitudEntrada("dueno", "3333"))).Content.ReadFromJsonAsync<SesionDto>();
         var cajero = await (await http.PostAsJsonAsync("api/sesion", new SolicitudEntrada("cajero", "1111"))).Content.ReadFromJsonAsync<SesionDto>();
         var respuesta = await http.PutAsJsonAsync($"api/cajas/{caja.Id}/usuarios-y-permisos/{cajero!.UsuarioId}",
-            new SolicitudPermisoUsuario(dueno!.UsuarioId, accion, NivelPermiso.NoPermitido));
+            new SolicitudPermisoUsuario(dueno!.UsuarioId, accion, NivelPermiso.NoPermitido, PinDeQuienEntro: "3333"));
         respuesta.EnsureSuccessStatusCode();
     }
 

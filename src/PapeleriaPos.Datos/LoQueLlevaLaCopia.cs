@@ -32,8 +32,10 @@ public static class LoQueLlevaLaCopia
         [typeof(Usuario)] =
             [nameof(Usuario.IntentosFallidos), nameof(Usuario.BloqueadoHastaUtc), nameof(Usuario.PrimeraCuenta), nameof(Usuario.EleventaId)],
         // Solo la caja que pide, con su nombre, serie, sucursal y equipo; la llave no viaja.
-        // Su impresora de tickets la usa solo el servicio (para lo que cobra el celular): cada ventana ya sabe la suya.
-        [typeof(Caja)] = [nameof(Caja.LlaveHuella), nameof(Caja.AltaUtc), nameof(Caja.EsPrincipal), nameof(Caja.Activa), nameof(Caja.ImpresoraDeTickets)],
+        // Su impresora de tickets no viaja (cada ventana ya sabe la suya), pero cuenta: la primera vez que la ventana de una PC recién dada de
+        // alta la dice, esa caja deja de parecer celular y su copia tiene que traer otra vez los usuarios y los clientes (auditoría 2, A6-11:
+        // la del celular va sin ellos). Se guarda solo cuando cambia, así que casi nunca sube la versión.
+        [typeof(Caja)] = [nameof(Caja.LlaveHuella), nameof(Caja.AltaUtc), nameof(Caja.EsPrincipal), nameof(Caja.Activa)],
         // «Imprimir lo que cobra el celular» lo decide el servicio al cobrar el celular: las cajas no lo usan sin conexión.
         [typeof(ConfiguracionTicket)] = [nameof(ConfiguracionTicket.ImprimirLoDelCelular)],
         [typeof(Sucursal)] = [nameof(Sucursal.Clave), nameof(Sucursal.Activa)],

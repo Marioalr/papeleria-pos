@@ -102,6 +102,27 @@ public static partial class SeguridadCajas
     [GeneratedRegex("^/api/cajas/[^/]+/configuracion/respaldos$", RegexOptions.IgnoreCase)]
     private static partial Regex RutaDeRespaldos();
 
+    /// <summary>Lo que contesta una ruta de administración a la llave del celular.</summary>
+    public const string ElCelularNoAdministra = "Desde el celular no se administra: esto se hace en una caja, con tu PIN.";
+
+    /// <summary>El código de <see cref="ElCelularNoAdministra"/>.</summary>
+    public const string CodigoElCelularNoAdministra = "llave-del-celular";
+
+    /// <summary>
+    /// La llave del celular no administra (auditoría 2, D1, lo mínimo): usuarios y permisos, quitar el equipo de una caja y el central. El
+    /// celular nunca entra como persona (A5-D1), así que no pierde nada. Qué llave es del celular lo dice <see cref="TipoDeEquipo"/>. Sin la
+    /// llave de una caja (la página del servicio, los scripts de esta PC) pasa a lo de siempre.
+    /// </summary>
+    public static TBuilder SinLaLlaveDelCelular<TBuilder>(this TBuilder ruta) where TBuilder : IEndpointConventionBuilder =>
+        ruta.AddEndpointFilter(async (contexto, siguiente) =>
+        {
+            var http = contexto.HttpContext;
+            if (http.Items.TryGetValue(CajaDeLaLlave, out var valor) && valor is Guid caja
+                && await TipoDeEquipo.EsCelularAsync(http.RequestServices.GetRequiredService<PosDbContext>(), caja, http.RequestAborted))
+                return Results.Json(new ErrorDto(ElCelularNoAdministra, CodigoElCelularNoAdministra), statusCode: StatusCodes.Status403Forbidden);
+            return await siguiente(contexto);
+        });
+
     /// <summary>
     /// Una caja dada de alta solo opera su propia caja: el turno, la caja de la ruta y el <c>CajaId</c> de lo que
     /// manda tienen que ser los suyos.

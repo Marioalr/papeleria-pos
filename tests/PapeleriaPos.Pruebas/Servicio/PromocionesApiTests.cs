@@ -215,7 +215,7 @@ public sealed class PromocionesApiTests(ServicioDePrueba servicio) : IClassFixtu
 
         // Con «Vender debajo del costo» con autorización: sin ella no se guarda; con la del dueño, sí.
         await Leer<UsuariosYPermisosDto>(await c.Http.PutAsJsonAsync($"api/cajas/{c.Datos.Id}/usuarios-y-permisos/{c.Encargado.UsuarioId}",
-            new SolicitudPermisoUsuario(c.Dueno.UsuarioId, AccionControlada.VenderBajoCosto, NivelPermiso.RequiereAutorizacion)));
+            new SolicitudPermisoUsuario(c.Dueno.UsuarioId, AccionControlada.VenderBajoCosto, NivelPermiso.RequiereAutorizacion, PinDeQuienEntro: "3333")));
         var otra = debajo with { Nombre = $"Otra debajo {ficha}", Id = Ids.Nuevo(), Alcance = [new(VarianteId: pegamento.Variante, PrecioCentavos: 650)] };
         var sinAutorizacion = await RechazoAsync(await GuardarAsync(c, otra));
         Assert.Equal("requiere-autorizacion", sinAutorizacion.Codigo);
@@ -535,7 +535,7 @@ public sealed class PromocionesApiTests(ServicioDePrueba servicio) : IClassFixtu
     /// <summary>Que quien entró como encargado necesite la autorización de otro para vender debajo del costo.</summary>
     private static async Task BajoCostoConAutorizacionAsync(Caja c) =>
         await Leer<UsuariosYPermisosDto>(await c.Http.PutAsJsonAsync($"api/cajas/{c.Datos.Id}/usuarios-y-permisos/{c.Encargado.UsuarioId}",
-            new SolicitudPermisoUsuario(c.Dueno.UsuarioId, AccionControlada.VenderBajoCosto, NivelPermiso.RequiereAutorizacion)));
+            new SolicitudPermisoUsuario(c.Dueno.UsuarioId, AccionControlada.VenderBajoCosto, NivelPermiso.RequiereAutorizacion, PinDeQuienEntro: "3333")));
 
     /// <summary>
     /// Un precio cambiado con Ctrl+E justo al de la lista se cobra como precio cambiado (con su autorización), sin promoción,

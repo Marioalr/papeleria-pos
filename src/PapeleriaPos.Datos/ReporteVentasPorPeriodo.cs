@@ -341,7 +341,7 @@ public sealed class ReporteVentasPorPeriodo(PosDbContext db)
             if (de.Redondeo != 0)
                 de.Formas[FormaPago.Efectivo] = de.Formas.GetValueOrDefault(FormaPago.Efectivo) - de.Redondeo;
             return new ResumenDeVentasDto(d.Key, (int)de.Tickets, de.Vendido, (int)de.Devoluciones, de.Devuelto, (int)de.Cancelados, de.CanceladosCentavos,
-                Formas(de.Formas));
+                Formas(de.Formas), de.Redondeo);
         }).ToList(), (int)listados);
     }
 
@@ -353,7 +353,8 @@ public sealed class ReporteVentasPorPeriodo(PosDbContext db)
     internal static ResumenDeVentasDto Sumar(DateOnly? fecha, IReadOnlyCollection<ResumenDeVentasDto> dias) =>
         new(fecha, dias.Sum(d => d.Tickets), dias.Sum(d => d.VendidoCentavos), dias.Sum(d => d.Devoluciones), dias.Sum(d => d.DevueltoCentavos),
             dias.Sum(d => d.Cancelados), dias.Sum(d => d.CanceladosCentavos),
-            Formas(dias.SelectMany(d => d.Formas).GroupBy(f => f.Forma).Select(g => KeyValuePair.Create(g.Key, g.Sum(f => f.Centavos)))));
+            Formas(dias.SelectMany(d => d.Formas).GroupBy(f => f.Forma).Select(g => KeyValuePair.Create(g.Key, g.Sum(f => f.Centavos)))),
+            dias.Sum(d => d.RedondeoCentavos));
 
     private async Task<(int Tickets, long Centavos)> HistorialAsync(Guid sucursal, Rango r, CancellationToken ct)
     {

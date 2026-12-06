@@ -257,6 +257,75 @@ public sealed class EnlazarConElCentralTests : IAsyncLifetime
         Assert.True(HayEnlace);
     }
 
+    /// <summary>
+    /// Desenlazar y reintentar, como enlazar, solo desde la ventana de la caja principal en la PC del servicio (auditoría 2, la llave del
+    /// celular sin administración): desde otro lado, no, aunque traiga el PIN, y el intento queda en la bitácora. Desenlazar pide el PIN de
+    /// quien desenlaza: sin él no cuenta como intento; con uno que no es, sí.
+    /// </summary>
+    [Fact]
+    public async Task Desenlazar_y_reintentar_solo_desde_la_principal_y_desenlazar_con_el_PIN()
+    {
+        await using var tienda = await TiendaConCentralAsync();
+        var (principal, caja, dueno, _) = await PrincipalAsync(tienda);
+        Assert.True((await EnlazarAsync(principal, caja, dueno, await CodigoAsync(), "3333")).IsSuccessStatusCode);
+        var (celular, delCelular) = await ConLlaveAsync(tienda, null, "Celular de prueba", "CEL");
+        var (otra, deOtra) = await ConLlaveAsync(tienda, null, "Caja de prueba", "B");
+        var deLaPagina = tienda.Fabrica.CreateClient();
+        deLaPagina.DefaultRequestHeaders.Add(ClienteCaja.EncabezadoLlave, tienda.Fabrica.Services.GetRequiredService<ConexionCaja>().LlaveDeLaPagina!);
+        async Task<int> IntentosAsync()
+        {
+            await using var db = tienda.Base();
+            return (await db.Usuarios.AsNoTracking().SingleAsync(u => u.Id == dueno.UsuarioId)).IntentosFallidos;
+        }
+        Task<HttpResponseMessage> PedirAsync(HttpClient http, CajaDto deLaCaja, string que, string? pin, string? ip = null)
+        {
+            var pedido = new HttpRequestMessage(HttpMethod.Post, $"api/cajas/{deLaCaja.Id}/central/{que}")
+            {
+                Content = JsonContent.Create(new SolicitudDelCentral(dueno.UsuarioId, pin ?? "")),
+            };
+            if (ip is not null)
+                pedido.Headers.Add("X-Ip-De-Prueba", ip);
+            return http.SendAsync(pedido);
+        }
+
+        foreach (var que in new[] { "desenlazar", "reintentar" })
+            foreach (var (http, deLaCaja, ip) in new (HttpClient, CajaDto, string?)[]
+                     {
+                         (celular, delCelular, null), (otra, deOtra, null), (principal, caja, "192.168.1.50"), (deLaPagina, caja, null),
+                         (tienda.Fabrica.CreateClient(), caja, null),
+                     })
+            {
+                var rechazo = await RechazoAsync(await PedirAsync(http, deLaCaja, que, "3333", ip), HttpStatusCode.Forbidden);
+                Assert.Equal((ApiCentralDeLaTienda.CodigoSoloLaPrincipal, ApiCentralDeLaTienda.SoloLaPrincipalLoDemas), (rechazo.Codigo, rechazo.Mensaje));
+            }
+        Assert.True(HayEnlace);
+        Assert.Equal(0, await IntentosAsync());
+        await using (var db = tienda.Base())
+        {
+            var negados = await db.Bitacora.Where(b => b.Accion == AccionControlada.ConfigurarTienda && b.Resultado == ResultadoBitacora.Negado)
+                .Select(b => new { b.Detalle, b.CajaId }).ToListAsync();
+            Assert.Equal(5, negados.Count(n => n.Detalle.StartsWith("Intentó desenlazar la sucursal del central desde ", StringComparison.Ordinal)));
+            Assert.Equal(5, negados.Count(n => n.Detalle.StartsWith("Intentó reintentar la subida al central desde ", StringComparison.Ordinal)));
+            Assert.Contains(negados, n => n.CajaId == delCelular.Id);
+        }
+
+        // Desde la ventana de la principal: reintentar, sí; desenlazar sin el PIN, no (y no cuenta); con uno que no es, no (y cuenta).
+        Assert.True((await PedirAsync(principal, caja, "reintentar", null)).IsSuccessStatusCode);
+        var sinPin = await RechazoAsync(await PedirAsync(principal, caja, "desenlazar", null), HttpStatusCode.BadRequest);
+        Assert.Equal((RechazosDelEnlace.Pin, ApiCentralDeLaTienda.EscribeTuPinParaDesenlazar), (sinPin.Codigo, sinPin.Mensaje));
+        Assert.Equal(0, await IntentosAsync());
+        var malo = await RechazoAsync(await PedirAsync(principal, caja, "desenlazar", "1111"), HttpStatusCode.BadRequest);
+        Assert.Equal((RechazosDelEnlace.Pin, "Ese no es tu PIN."), (malo.Codigo, malo.Mensaje));
+        Assert.Equal(1, await IntentosAsync());
+        Assert.True(HayEnlace);
+
+        // Con el suyo, se desenlaza.
+        var desenlazada = await (await PedirAsync(principal, caja, "desenlazar", "3333")).Content.ReadFromJsonAsync<EstadoDelCentralDto>();
+        Assert.False(desenlazada!.Enlazada);
+        Assert.False(HayEnlace);
+        Assert.Equal(0, await IntentosAsync());
+    }
+
     [Fact]
     public async Task Enlazar_cambiar_de_central_y_desenlazar_avisan_en_todas_las_cajas_y_el_aviso_se_va_solo_a_los_tres_dias()
     {
@@ -294,7 +363,7 @@ public sealed class EnlazarConElCentralTests : IAsyncLifetime
         Assert.Contains($"Antes subía a {Direccion}/", alCambiar.Texto, StringComparison.Ordinal);
 
         // Desenlazar también avisa: los tres se quedan a la vista.
-        Assert.True((await http.PostAsJsonAsync($"api/cajas/{caja.Id}/central/desenlazar", new SolicitudDelCentral(dueno.UsuarioId))).IsSuccessStatusCode);
+        Assert.True((await http.PostAsJsonAsync($"api/cajas/{caja.Id}/central/desenlazar", new SolicitudDelCentral(dueno.UsuarioId, "3333"))).IsSuccessStatusCode);
         var avisos = await DelEnlaceAsync();
         Assert.Equal(3, avisos.Count);
         Assert.Contains(avisos, a => a.Titulo.Contains("desenlazó", StringComparison.Ordinal) && a.Titulo.Contains($"{Otra}/", StringComparison.Ordinal));

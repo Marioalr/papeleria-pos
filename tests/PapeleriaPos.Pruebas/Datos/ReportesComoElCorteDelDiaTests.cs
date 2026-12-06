@@ -89,7 +89,7 @@ public sealed class ReportesComoElCorteDelDiaTests
 
         ComoElCorte(hoy, await t.CorteDelDiaAsync(Hoy));
         ComoElCorte(ayer, await t.CorteDelDiaAsync(Hoy.AddDays(-1)));
-        // Hoy: $80 fiados, $19.80 (sin el redondeo) y $101.90 ($86.40 de plumas y el común), menos $40 y $10 devueltos. Las dos
+        // Hoy: $80 fiados, $19.80 y $101.90 ($86.40 de plumas y el común), menos $40 y $10 devueltos. Las dos
         // cancelaciones se hicieron hoy: el cuaderno de anoche y el engargolado ($75).
         Assert.Equal((15170L, 3, 20170L, 5000L, 2), (hoy.Actual.VentaCentavos, hoy.Actual.Tickets, hoy.Actual.VendidoCentavos, hoy.Actual.DevueltoCentavos,
             hoy.Actual.Devoluciones));

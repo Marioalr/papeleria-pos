@@ -118,8 +118,8 @@ Lo que trae y qué hace la app con cada cosa:
 | `promociones` | Las que no han terminado, con sus fechas | Si enseña el precio con promoción |
 | `fotos` | De qué producto es cada foto y su huella; la foto se baja aparte: `GET /api/fotos/{varianteId}` (JPEG, ETag con la huella) | Si enseña fotos |
 | `configuracion` | El nombre de la tienda y lo demás de Configuración › Tienda | Opcional |
-| **`usuarios`, `permisos`, `reglas`** | Los usuarios con el **hash de su PIN** | **No: se descartan al leer** (abajo, «Privacidad») |
-| **`clientes`, `registrados`** | Los clientes con su crédito | **No: se descartan al leer** |
+| **`usuarios`, `permisos`, `reglas`** | Los usuarios **sin el hash de su PIN** (vacío, auditoría 2, A6-11) y sus permisos | **No: se descartan al leer** (abajo, «Privacidad») |
+| **`clientes`, `registrados`** | **Vacíos** al celular (A6-11) | **No: se descartan al leer** |
 | `encabezado`, `pie`, `logo`, `alCobrar`, `ultimoFolio`, `limiteEfectivoCentavos`, `exhibidores` | Del ticket y la venta | No hacen falta |
 
 **El precio de menudeo** de un producto (el que enseña el verificador): de sus `precios`, los que tienen
@@ -253,29 +253,27 @@ Contesta (200):
             {"varianteId": null, "presentacionId": null, "descripcion": "Engargolado", "cantidadMilesimas": 1000,
              "precioCentavos": 3550, "importeCentavos": 3550, "ahorroMayoreoCentavos": 0, "ahorroPromocionCentavos": 0,
              "promocion": null, "articuloComun": true}],
- "renglones": 2, "articulos": 4, "totalCentavos": 5950, "efectivoCentavos": 6000, "redondeoCentavos": 50,
- "pago": {"sinEfectivoCentavos": 0, "efectivoCentavos": 6000, "redondeoCentavos": 50, "recibidoCentavos": 10000,
-          "faltanCentavos": 0, "cambioCentavos": 4000}}
+ "renglones": 2, "articulos": 4, "totalCentavos": 5950, "efectivoCentavos": 5950, "redondeoCentavos": 0,
+ "pago": {"sinEfectivoCentavos": 0, "efectivoCentavos": 5950, "redondeoCentavos": 0, "recibidoCentavos": 10000,
+          "faltanCentavos": 0, "cambioCentavos": 4050}}
 ```
 
-`totalCentavos` es el exacto (el de tarjeta y transferencia); `efectivoCentavos`, lo que se cobra si todo es en efectivo;
+`totalCentavos` es el exacto; `efectivoCentavos`, lo que se cobra si todo es en efectivo (el mismo exacto desde el 2026-12-05);
 `pago` solo viene con `cobros`, y dice cuánto falta o el cambio (sin error si falta). Con los cobros, los mismos errores de forma
 que el cobro (`forma`, `solo-efectivo`, `cobro`, `pasa-del-total`).
 
-#### El redondeo al peso (para enseñarlo sin red)
+#### El efectivo, exacto (para enseñarlo sin red)
 
-Es `Venta.Efectivo` (`src/PapeleriaPos.Nucleo/Ventas/Venta.cs`) y `Redondeo.AlPeso`; la app lo puede portar tal cual:
+Es `Venta.Efectivo` (`src/PapeleriaPos.Nucleo/Ventas/Venta.cs`). **Desde el 2026-12-05 el efectivo se cobra exacto**, como en
+eleventa (corrección del dueño: lo único que se redondea son las impresiones, y eso ya viene en su precio). El redondeo al peso
+que había aquí ($70.49 → $70; $70.50 → $71) se quitó; `redondeoCentavos` sigue en las respuestas, en cero, para la app de antes.
 
-1. `total` = la suma de los importes de las líneas (ya con promociones y mayoreo).
+1. `total` = la suma de los importes de las líneas (ya con promociones, mayoreo e impresiones).
 2. `sinEfectivo` = la suma de tarjeta + transferencia. Si pasa de `total`: error `pasa-del-total` (no dan cambio).
-3. `exacto` = `total − sinEfectivo`. Si es 0, no hay efectivo que cobrar.
-4. Si no: `efectivo` = `exacto` redondeado **al peso más cercano, los 50 centavos hacia arriba**:
-   `((exacto + 50) / 100) * 100` con división entera ($70.49 → $70; $70.50 → $71). Si da 0 (algo de menos de $0.50), se cobra
-   **$1** (100).
-5. `redondeo` = `efectivo − exacto` (puede ser negativo, hasta −49). Lo que paga el cliente es `total + redondeo`.
-6. `cambio` = `recibido − efectivo`; si `recibido < efectivo`, faltan `efectivo − recibido` (error `falta` al cobrar).
+3. `efectivo` = `total − sinEfectivo`, al centavo. Si es 0, no hay efectivo que cobrar.
+4. `cambio` = `recibido − efectivo`; si `recibido < efectivo`, faltan `efectivo − recibido` (error `falta` al cobrar).
 
-Tarjeta y transferencia van exactas, sin redondeo. (Las impresiones no se redondean, pero el celular no las cobra.)
+Una venta que ya estaba (`yaCobrada`) y se cobró al peso antes del 2026-12-05 contesta con su redondeo, como se cobró.
 
 #### Cobrar: `POST /api/cajas/{id}/cobrar`
 
@@ -303,9 +301,9 @@ Contesta (200):
 
 ```json
 {"id": "…", "folio": "A-000001", "folioEleventa": null, "cajaId": "…", "caja": "Caja 1", "cajero": "Encargado de prueba",
- "renglones": 2, "articulos": 4, "totalCentavos": 5950, "redondeoCentavos": 50, "cobradoCentavos": 6000,
- "recibidoCentavos": 10000, "cambioCentavos": 4000,
- "cobros": [{"forma": 0, "montoCentavos": 6000, "recibidoCentavos": 10000, "cambioCentavos": 4000, "referencia": null}],
+ "renglones": 2, "articulos": 4, "totalCentavos": 5950, "redondeoCentavos": 0, "cobradoCentavos": 5950,
+ "recibidoCentavos": 10000, "cambioCentavos": 4050,
+ "cobros": [{"forma": 0, "montoCentavos": 5950, "recibidoCentavos": 10000, "cambioCentavos": 4050, "referencia": null}],
  "yaCobrada": false, "ticket": { "…el TicketDto, como lo imprime la caja…" }}
 ```
 
@@ -750,6 +748,10 @@ Turnos (`/api/turnos…`), el cobro de la caja (`POST /api/ventas`) y lo demás 
 `folio-usado`, cortes, entradas y salidas, y las rutas de impresiones de la caja (`/api/sucursales/{id}/impresiones…`, «no vendida», «cobrar
 lo que salió», los costos): las impresiones las lee y las lleva solo por las suyas (paso 13). Cobra solo con `POST /api/cajas/{id}/cobrar` (paso 10) y manda lo contado solo con `POST /api/cajas/{id}/mandar-conteo` («Mandar un conteo a una caja»): nunca cambia existencias él mismo.
 
+Tampoco administra (auditoría 2, D1): con la llave del celular, «Usuarios y permisos» (`/api/cajas/{id}/usuarios-y-permisos…`, también
+verlos) y quitar el equipo de una caja (`POST /api/cajas/{id}/quitar-equipo`) contestan 403 con código `llave-del-celular`, aunque
+traigan el PIN; enlazar, desenlazar y reintentar el central, 403 con `solo-la-principal`. Eso se hace en una caja, con el PIN.
+
 ### Cuando la llave deja de servir
 
 Un 401 con código `caja-sin-alta` quiere decir que el dueño le quitó la llave (Configuración › Cajas › «Quitar PC») o que
@@ -758,16 +760,22 @@ llamada con el id de otra caja (un error de la app).
 
 ## Privacidad (decidido, por revisar)
 
-La copia de la caja trae los usuarios con el **hash de su PIN** (y sus permisos) y los clientes con su crédito: la caja de
-Windows los usa para entrar y vender sin conexión. Un PIN de 4 dígitos son 10,000 posibilidades: con el hash, si el
-celular se pierde, se sacan todos en segundos.
+La copia de una caja de Windows trae los usuarios con el **hash de su PIN** (y sus permisos) y los clientes con su crédito: la
+usa para entrar y vender sin conexión. Un PIN de 4 dígitos son 10,000 posibilidades: con el hash, si el celular se perdiera, se
+sacarían todos en segundos.
 
-- **En el POS no cambia la copia:** el dueño eligió que el celular baje la de la caja (2026-11-08).
+- **La del celular va sin ellos** (auditoría 2, A6-11; antes, desde el 2026-11-08, bajaba la de la caja tal cual): los usuarios
+  sin ningún hash (el campo vacío) y sin clientes, en la copia completa y en lo que cambió. El celular nunca entra como persona
+  sin red, así que no pierde nada.
+- **Cómo sabe el servicio que es el celular** (provisional, hasta que se guarde en su alta): una caja que no es la principal, sin
+  impresora de tickets (la dice la ventana de Windows cada vez que pregunta qué imprimir) y que nunca abrió turno. Una PC recién
+  dada de alta se ve así hasta que su ventana pregunta; en cuanto lo hace, lo que cambió le trae los usuarios con su PIN y los
+  clientes.
 - **Lo recomendado para la app:** descartar `usuarios`, `permisos`, `reglas`, `clientes` y `registrados` al leer el
   paquete y los cambios, y **nunca guardarlos** (ni en la base, ni en caché, ni en registros). Entrar es siempre con red
   (`POST /api/sesion`); sin red, la app solo consulta precios, que no piden sesión.
-- **Si se pierde el celular:** Configuración › Cajas › «Quitar PC» en su renglón, y su llave ya no entra. La copia que
-  quedó en el celular solo tiene el catálogo, si la app siguió la recomendación.
+- **Si se pierde el celular:** desde una caja, Configuración › Cajas › «Quitar PC» en su renglón, con el PIN, y su llave ya no
+  entra. La copia que quedó en el celular no tiene ningún PIN ni clientes.
 - **Lo que queda por revisar con el dueño:** si un día se quiere entrar sin red en el celular, hace falta otra cosa (por
   ejemplo, la huella del celular con una sesión guardada), no el hash del PIN.
 

@@ -386,7 +386,7 @@
         var formas = d.Totales.Formas.Count == 0
             ? "Nada cobrado en esos días."
             : $"Cómo se pagó: {string.Join(" · ", d.Totales.Formas.Select(f => $"{TextosDeReportes.Forma(f.Forma)} {Formato.Dinero(f.Centavos)}"))}"
-              + (d.Totales.Formas.Any(f => f.Forma == FormaPago.Efectivo) ? " (el efectivo, sin el redondeo al peso)." : ".");
+              + (d.Totales.RedondeoCentavos != 0 && d.Totales.Formas.Any(f => f.Forma == FormaPago.Efectivo) ? " (el efectivo, sin el redondeo al peso)." : ".");
         var cuentan = $" {TextosDeReportes.ComoCuentaVentasPorPeriodo(d)}";
         var historial = d.DelHistorialTickets > 0
             ? $" Además, el historial de eleventa tiene {Formato.Numero(d.DelHistorialTickets)} {(d.DelHistorialTickets == 1 ? "ticket" : "tickets")} ({Formato.Dinero(d.DelHistorialCentavos)}) en esos "

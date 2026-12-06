@@ -306,8 +306,8 @@ public static class DevolucionesConEleventa
     /// (<see cref="CalculoDevolucion.ParteDe(long, Cantidad, Cantidad, Cantidad, long)"/>). Antes cada parte se redondeaba por
     /// su lado: de tres por $20.00, devolver dos de una en una daba $13.34, uno más que juntas. Así el ticket de eleventa nunca
     /// queda abajo de cero, queda en cero al devolverlo todo, y lo que sale del cajón es lo que eleventa anota como devuelto.
-    /// Redondear al peso, como en las ventas de la caja nueva (que se cobraron ya redondeadas), lo dejaría en −$0.50 o con un
-    /// total sin artículos.
+    /// Redondear al peso (como cobraba el efectivo la caja nueva hasta el 2026-12-05) lo dejaría en −$0.50 o con un total sin
+    /// artículos.
     /// </para>
     /// </summary>
     public static async Task<(DevolucionDeEleventa Devolucion, MovimientoCaja? Salida)> DevolverAsync(
@@ -348,8 +348,10 @@ public static class DevolucionesConEleventa
         var reembolso = total;
 
         var control = new ServicioControl(db);
-        await control.RequerirAsync(s.UsuarioId, caja.SucursalId, caja.Id, AccionControlada.Devolucion, total,
-            $"Devolución del ticket #{t.Folio} de eleventa ({t.Caja})", s.AutorizacionId, s.Motivo, ct: ct);
+        // El tope es por ticket, como en los de la caja (auditoría 2, A9-51): cuenta lo que ya salió de él, aquí y allá.
+        var yaDevuelto = t.Articulos.Sum(a => ParaDevolverDe(t, a, aqui.GetValueOrDefault(a.Id)).YaSalio);
+        await control.RequerirAsync(s.UsuarioId, caja.SucursalId, caja.Id, AccionControlada.Devolucion, yaDevuelto + total,
+            $"Devolución del ticket #{t.Folio} de eleventa ({t.Caja})", s.AutorizacionId, s.Motivo, ct: ct, montoBitacora: total);
 
         var devolucion = new DevolucionDeEleventa
         {

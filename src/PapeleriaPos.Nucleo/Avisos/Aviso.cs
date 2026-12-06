@@ -89,7 +89,10 @@ public static class ModulosDeAvisos
     /// <summary>La subida al central (paso 5): cuando se detiene o lleva un día sin subir.</summary>
     public static readonly ModuloDeAvisos Central = new("central", "Central", "red");
 
-    public static IReadOnlyList<ModuloDeAvisos> Todos { get; } = [Impresiones, Inventario, Eleventa, Central];
+    /// <summary>Las transferencias que llevan días sin verificar (auditoría 2, A13-01).</summary>
+    public static readonly ModuloDeAvisos Transferencias = new("transferencias", "Transferencias", "check");
+
+    public static IReadOnlyList<ModuloDeAvisos> Todos { get; } = [Impresiones, Inventario, Eleventa, Central, Transferencias];
 
     public static ModuloDeAvisos De(string clave) =>
         Todos.FirstOrDefault(m => string.Equals(m.Clave, clave, StringComparison.OrdinalIgnoreCase)) ?? new(clave, clave, "alerta");
