@@ -3393,7 +3393,8 @@ cálculo, sin pantalla: la herramienta «Capturas» todavía no lo usa (entrega 
 - **Las pruebas** dibujan hojas con letras de verdad, y también lo que no se debe tocar: página limpia, dibujo, invitación, recibo con
   encabezado, tabla acostada, fondo de seguridad, las capturas de prueba y una hoja bien fotografiada.
 - **Revisión (R1 y R2):** un diseño derecho y de luz pareja (fondo pastel, kraft, gris, rosa, una tarjeta sobre color) no se toca
-  aunque su fondo mida «tono», «oscura» o «grano»; y un JPEG con giro en su EXIF sale mejorado en JPEG.
+  aunque su fondo mida «tono», «oscura» o «grano», tampoco una tarjeta gris o kraft sobre un fondo liso (R3): en los dos caminos
+  hace falta que esté chueca o con sombra. Y un JPEG con giro en su EXIF sale mejorado en JPEG.
 
 ## Recomendaciones
 

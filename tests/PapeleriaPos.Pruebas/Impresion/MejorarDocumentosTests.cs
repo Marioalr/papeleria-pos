@@ -87,6 +87,8 @@ public class MejorarDocumentosTests(ITestOutputHelper salida)
     [InlineData(Digital.PaginaGris)]
     [InlineData(Digital.FormularioRosa)]
     [InlineData(Digital.ComprobanteDeTransferencia)]
+    [InlineData(Digital.TarjetaGrisSobreVerde)]
+    [InlineData(Digital.TarjetaKraftSobreNegro)]
     public void Lo_que_no_es_foto_de_una_hoja_no_se_toca_y_va_con_los_mismos_bytes(Digital cual)
     {
         var datos = DeWhatsApp(cual);
@@ -96,7 +98,8 @@ public class MejorarDocumentosTests(ITestOutputHelper salida)
     }
 
     // La invitación kraft y la página gris fotografiadas no se encuentran: el kraft es del tono de la mesa de prueba y el gris, con
-    // sombra, no se separa de ella. Es el mismo límite que la mesa clara (docs/propuestas/mejorar-documentos.md, «Dónde se queda corto»).
+    // sombra, no se separa de ella; tampoco la hoja gris de la tarjeta gris (R3). Es el mismo límite que la mesa clara
+    // (docs/propuestas/mejorar-documentos.md, «Dónde se queda corto»): se quedan sin tocar, que es el lado seguro.
     [Theory]
     [InlineData(Digital.VolantePastel)]
     [InlineData(Digital.FormularioRosa)]

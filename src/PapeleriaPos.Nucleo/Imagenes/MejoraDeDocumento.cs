@@ -169,14 +169,12 @@ public static class MejoraDeDocumento
         if (Math.Abs(grados) < GradosMinimos)
             grados = 0;
         grados = Math.Round(grados, 2);
-        // Corrección R1 de la revisión: un color, un gris o una textura de fondo puestos a propósito miden igual que «tono», «oscura» o
-        // «grano». Sin orillas de hoja, solo una foto sale chueca o con luz dispareja: sin eso, es un diseño derecho y no se toca.
-        if (camino == CaminoDeLaMejora.PapelConTinta
-            && (renglones < 5 || defectos == DefectosDeLaFoto.Ninguno || (grados == 0 && !defectos.HasFlag(DefectosDeLaFoto.Sombra))))
+        if (camino == CaminoDeLaMejora.PapelConTinta && (renglones < 5 || defectos == DefectosDeLaFoto.Ninguno))
             return null;
-        // Y una «hoja» derecha, al derecho y sin defectos, a la que solo habría que recortarle lo de alrededor, es una composición digital
-        // (una tarjeta blanca sobre un fondo de color, con el nombre del banco arriba): tampoco se toca.
-        if (grados == 0 && giro == 0 && defectos == DefectosDeLaFoto.Ninguno)
+        // Correcciones R1 y R3 de la revisión, para los dos caminos: un color, un gris o una textura puestos a propósito (el fondo de un
+        // volante, una tarjeta gris o kraft sobre un fondo liso) miden igual que «tono», «oscura» o «grano». Solo una foto sale chueca o
+        // con luz dispareja: si la imagen está derecha y sin sombra, es un diseño o una composición digital y no se toca.
+        if (grados == 0 && !defectos.HasFlag(DefectosDeLaFoto.Sombra))
             return null;
         return new AnalisisDeFoto(camino, grados, giro, hoja, defectos, w, h);
     }

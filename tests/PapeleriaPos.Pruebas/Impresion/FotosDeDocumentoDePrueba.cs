@@ -367,6 +367,12 @@ public static class FotosDeDocumentoDePrueba
 
         /// <summary>Un comprobante de transferencia: una tarjeta blanca sobre fondo gris azulado parejo, con el nombre del banco arriba (R1).</summary>
         ComprobanteDeTransferencia,
+
+        /// <summary>Una tarjeta gris (190) sobre verde liso, con un título arriba, en PNG (R3).</summary>
+        TarjetaGrisSobreVerde,
+
+        /// <summary>Una tarjeta con textura kraft sobre negro liso, en JPEG (R3).</summary>
+        TarjetaKraftSobreNegro,
     }
 
     /// <summary>Los diseños de color de la revisión (R1), como mapa de bits: para mandarlos tal cual o fotografiarlos.</summary>
@@ -382,6 +388,10 @@ public static class FotosDeDocumentoDePrueba
                 return HojaSobre(new SKColor(190, 190, 190), Contenido.Parrafos, AlineacionDelTexto.Izquierda, textura: 0);
             case Digital.FormularioRosa:
                 return HojaSobre(new SKColor(250, 190, 200), Contenido.Tabla, AlineacionDelTexto.Izquierda, textura: 0);
+            case Digital.TarjetaGrisSobreVerde:
+                return TarjetaSobre(new SKColor(40, 120, 70), new SKColor(190, 190, 190), 0, "Aviso de pago");
+            case Digital.TarjetaKraftSobreNegro:
+                return TarjetaSobre(SKColors.Black, new SKColor(203, 169, 124), 14, null);
             case Digital.ComprobanteDeTransferencia:
             {
                 var mapa = new SKBitmap(new SKImageInfo(1200, 1600, SKColorType.Rgba8888, SKAlphaType.Premul));
@@ -404,6 +414,25 @@ public static class FotosDeDocumentoDePrueba
             default:
                 throw new ArgumentOutOfRangeException(nameof(cual));
         }
+    }
+
+    /// <summary>Una tarjeta (la hoja de <see cref="HojaSobre"/> achicada) sobre un fondo liso de 1200 × 1600, con un título arriba si se da.</summary>
+    private static SKBitmap TarjetaSobre(SKColor fondo, SKColor tarjeta, int textura, string? titulo)
+    {
+        using var hoja = HojaSobre(tarjeta, Contenido.Parrafos, AlineacionDelTexto.Izquierda, textura);
+        var mapa = new SKBitmap(new SKImageInfo(1200, 1600, SKColorType.Rgba8888, SKAlphaType.Premul));
+        using var c = new SKCanvas(mapa);
+        c.Clear(fondo);
+        if (titulo is not null)
+        {
+            using var blanca = new SKPaint { Color = SKColors.White, IsAntialias = true };
+            using var grande = new SKFont(Letra(), 56);
+            c.DrawText(titulo, 600, 150, SKTextAlign.Center, grande, blanca);
+        }
+        using var imagen = SKImage.FromBitmap(hoja);
+        c.DrawImage(imagen, new SKRect(0, 0, hoja.Width, hoja.Height), new SKRect(120, 260, 1080, 260 + 960f * hoja.Height / hoja.Width),
+            new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear));
+        return mapa;
     }
 
     /// <summary>Una hoja con el texto de <see cref="Hoja"/> sobre un fondo de color (con textura si se pide), sin el blanco del papel.</summary>
@@ -434,7 +463,7 @@ public static class FotosDeDocumentoDePrueba
         if (cual >= Digital.VolantePastel)
         {
             using var diseno = Diseno(cual);
-            return Codificar(diseno, cual == Digital.InvitacionKraft ? SKEncodedImageFormat.Jpeg : SKEncodedImageFormat.Png, 85);
+            return Codificar(diseno, cual is Digital.InvitacionKraft or Digital.TarjetaKraftSobreNegro ? SKEncodedImageFormat.Jpeg : SKEncodedImageFormat.Png, 85);
         }
         switch (cual)
         {
