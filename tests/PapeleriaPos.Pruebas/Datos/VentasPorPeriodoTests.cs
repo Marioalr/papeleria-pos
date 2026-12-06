@@ -32,8 +32,9 @@ public sealed class VentasPorPeriodoTests
     /// Del lunes 19 al miércoles 21 de octubre de 2026, en la Caja 1 y la Caja 2:
     /// <list type="bullet">
     /// <item>Lunes 19, 10:00, Ana: un cuaderno ($40, por transferencia).</item>
-    /// <item>Martes 20, 17:00, Beto: tres plumas ($30); a las 23:59:30, Beto: una goma ($12.50; se cobran $13).</item>
-    /// <item>Hoy, 9:10, Beto: una goma ($12.50; se cobran $13: 50 centavos de redondeo).</item>
+    /// <item>Martes 20, 17:00, Beto: tres plumas ($30); a las 23:59:30, Beto: una goma ($12.50; cobrada al peso, como antes del 2026-12-05: se
+    /// cobraron $13, 50 centavos de redondeo).</item>
+    /// <item>Hoy, 9:10, Beto: una goma ($12.50, en efectivo exacto).</item>
     /// <item>Hoy, 10:15, Ana: dos plumas y un cuaderno ($60).</item>
     /// <item>Hoy, 11:40, Ana: un engargolado ($35, con tarjeta).</item>
     /// <item>Hoy, 12:00, Carmen en la Caja 2: dos gomas ($25).</item>
@@ -53,7 +54,7 @@ public sealed class VentasPorPeriodoTests
         var delLunes = await t.VenderAsync(delLunesDeAna, A(2026, 10, 19, 10), [(cuaderno, 1)], cobros: new CobroSolicitado(FormaPago.Transferencia, 4000, "SPEI 1"));
         var deAyerDeBeto = await t.TurnoAsync(t.Beto, A(2026, 10, 20, 16), A(2026, 10, 21, 0, 30));
         var dePlumas = await t.VenderAsync(deAyerDeBeto, A(2026, 10, 20, 17), [(pluma, 3)]);
-        var gomaDeMedianoche = await t.VenderAsync(deAyerDeBeto, A(2026, 10, 20, 23, 59, 30), [(goma, 1)]);
+        var gomaDeMedianoche = await t.VenderAlPesoDeAntesAsync(deAyerDeBeto, A(2026, 10, 20, 23, 59, 30), [(goma, 1)]);
         var deBeto = await t.TurnoAsync(t.Beto, A(2026, 10, 21, 8), A(2026, 10, 21, 10), diferencia: -2000);
         var deAna = await t.TurnoAsync(t.Ana, A(2026, 10, 21, 10));
         var deCarmen = await t.TurnoAsync(t.Carmen, A(2026, 10, 21, 9), caja: caja2);
@@ -160,8 +161,8 @@ public sealed class VentasPorPeriodoTests
         Assert.Equal([Forma(FormaPago.Efectivo, 9750), Forma(FormaPago.Tarjeta, 3500)], d.Dias[2].Formas);
 
         // Cada día, lo mismo que su corte del día: lo vendido, los tickets, lo devuelto, lo cancelado y cada forma de pago; el
-        // efectivo del corte trae el redondeo al peso (50 centavos de cada goma: la de la medianoche del martes y la de hoy).
-        var redondeo = new Dictionary<DateOnly, long> { [new DateOnly(2026, 10, 19)] = 0, [new DateOnly(2026, 10, 20)] = 50, [Hoy] = 50 };
+        // efectivo del corte trae el redondeo al peso de lo cobrado así (los 50 centavos de la goma de la medianoche del martes); la de hoy, exacta.
+        var redondeo = new Dictionary<DateOnly, long> { [new DateOnly(2026, 10, 19)] = 0, [new DateOnly(2026, 10, 20)] = 50, [Hoy] = 0 };
         foreach (var dia in d.Dias)
         {
             var corte = await s.Tienda.CorteDelDiaAsync(dia.Fecha!.Value);
@@ -273,7 +274,7 @@ public sealed class VentasPorPeriodoTests
 
     /// <summary>
     /// Lo que no cubría lo de arriba (la revisión del PR #134 lo probó): lo fiado (y lo devuelto a la cuenta), las impresiones
-    /// (que no se redondean), un pago mixto con redondeo y el artículo común, cada día contra su corte del día; y el resumen impreso
+    /// (que no se redondean), un pago mixto y el artículo común, cada día contra su corte del día; y el resumen impreso
     /// con nombres largos cabe en 48 columnas.
     /// </summary>
     [Fact]
@@ -295,7 +296,7 @@ public sealed class VentasPorPeriodoTests
             TiendaDeReportes.Agregar(v, t.Pluma, 3);
             v.FijarImpresiones(730, 200);
         }, new CobroSolicitado(FormaPago.Credito, 3730));
-        // Ayer: una goma y un cuaderno ($52.50): $20 con tarjeta y el resto en efectivo (al peso).
+        // Ayer: una goma y un cuaderno ($52.50): $20 con tarjeta y el resto en efectivo.
         var mixto = await t.CobrarAsync(ayer, A(2026, 10, 20, 11), v =>
         {
             TiendaDeReportes.Agregar(v, t.Goma, 1);
@@ -323,7 +324,7 @@ public sealed class VentasPorPeriodoTests
                 (dia.Tickets, dia.VendidoCentavos, dia.Devoluciones, dia.DevueltoCentavos, dia.Cancelados, dia.CanceladosCentavos));
             Assert.Equal((corte.TarjetaCentavos, corte.TransferenciaCentavos, corte.FiadoCentavos),
                 (Centavos(dia, FormaPago.Tarjeta), Centavos(dia, FormaPago.Transferencia), Centavos(dia, FormaPago.Credito)));
-            // Las formas suman lo vendido (el efectivo, sin el redondeo al peso).
+            // Las formas suman lo vendido.
             Assert.Equal(dia.VendidoCentavos, dia.Formas.Sum(f => f.Centavos));
         }
         Assert.Equal(d.Totales.VendidoCentavos, d.Totales.Formas.Sum(f => f.Centavos));
