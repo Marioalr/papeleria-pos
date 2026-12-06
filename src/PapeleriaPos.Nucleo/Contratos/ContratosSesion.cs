@@ -27,9 +27,33 @@ public sealed record LlaveEstrenadaDto(TipoEquipo Tipo);
 /// </summary>
 public sealed record EquipoDeCajaDto(Guid CajaId, TipoEquipo Tipo, bool LlaveDeAntes, DateTime? LlaveNuevaDesdeUtc);
 
+/// <summary>
+/// El PIN de quien entró, con su sesión (decisión 2, b, y A6-18): quien administra pone el nuevo de 6 cifras antes de cualquier otra cosa,
+/// distinto del de antes; un cajero, el suyo de 4 cuando quiera. Escrito dos veces, como en «Usuarios y permisos».
+/// </summary>
+public sealed record SolicitudMiPin(Guid UsuarioId, string Pin, string PinOtraVez);
+
+/// <summary>
+/// La huella larga de la llave del servicio (<c>HuellaLarga</c>), la que compara el dueño al dar de alta un equipo, y la llave completa
+/// (para el código QR que lee el celular).
+/// </summary>
+public sealed record HuellaDelServicioDto(string Huella, string LlaveDelServicio);
+
 /// <summary>Las rutas de la sesión y TLS que usan el servicio y sus clientes.</summary>
 public static class RutasDeLaRedCifrada
 {
+    /// <summary>Quien entró pone su PIN: <c>POST</c> con <see cref="SolicitudMiPin"/> y la sesión.</summary>
+    public static string MiPin(Guid cajaId) => $"api/cajas/{cajaId}/sesion/pin";
+
+    /// <summary>Salir: cierra la sesión que trae la petición (<c>POST</c> sin cuerpo).</summary>
+    public const string Salir = "api/sesion/salir";
+
+    /// <summary>La cabecera de la sesión, de ida y de vuelta (nunca en la dirección).</summary>
+    public const string EncabezadoSesion = "X-Sesion";
+
+    /// <summary>La que dice, al entrar, que quien administra tiene que poner su PIN nuevo antes de cualquier otra cosa.</summary>
+    public const string EncabezadoPinNuevo = "X-Sesion-Pin-Nuevo";
+
     /// <summary>El primer paso del cambio de llave: <c>POST</c> con <see cref="SolicitudLlaveNueva"/>.</summary>
     public static string LlaveNueva(Guid cajaId) => $"api/cajas/{cajaId}/llave-nueva";
 
@@ -38,4 +62,7 @@ public static class RutasDeLaRedCifrada
 
     /// <summary>Los equipos de las cajas (<see cref="EquipoDeCajaDto"/>).</summary>
     public const string Equipos = "api/cajas/equipos";
+
+    /// <summary>La huella larga del servicio (<see cref="HuellaDelServicioDto"/>).</summary>
+    public const string HuellaDelServicio = "api/red-cifrada/huella";
 }

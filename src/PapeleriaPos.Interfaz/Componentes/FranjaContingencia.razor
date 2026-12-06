@@ -7,6 +7,11 @@
 @inject ConexionCaja Conexion
 @inject IServiceProvider Servicios
 
+@if (Conexion is { ComoCelular: true, PideAlta: true })
+{
+    @* Una caja de PC que nunca abrió turno quedó como celular al estrenar su llave (auditoría 2, 2G): no abre turno ni habla por nadie. *@
+    <div class="franja-contingencia con-error" role="alert">Esta caja quedó como celular: pide al dueño que la dé de alta otra vez.</div>
+}
 @if (_contingencia is { } c)
 {
     var franja = AvisosDeRed.QueDice(Conexion.Servicio.IsLoopback, Conexion.SimularSinConexion, c.EstadoDeLaRed, c.RedDeLaPrincipal);
@@ -47,6 +52,11 @@
             <svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><path d="M2.5 9a14 14 0 0 1 19 0M5.5 12.5a9.5 9.5 0 0 1 13 0M8.6 16a5 5 0 0 1 6.8 0" /><circle cx="12" cy="19.3" r=".9" /></svg>
             <span><strong>@AvisosDeRed.Texto(franja)</strong></span>
         </div>
+    }
+    @if (c is { ServidorResponde: true, PrincipalSinCifrar: true })
+    {
+        @* Una caja principal de antes de la red cifrada (auditoría 2, 2G): esta caja sigue por HTTP, como antes. *@
+        <div class="franja-contingencia con-error">Sin cifrar: actualiza la caja principal.</div>
     }
     @if (c.ServidorResponde && franja != AvisosDeRed.Franja.Lenta && c.Pendientes > 0)
     {

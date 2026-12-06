@@ -133,7 +133,7 @@ public static partial class ApiCajas
         // transacción. Desde otra PC no: el PIN no pasa por la red ni por el instalador, y esa PC espera a que se termine aquí. Creada la
         // tienda, ya no se puede otra vez. Contesta lo mismo que el alta, y la sesión del dueño, que acaba de escribir su PIN.
         api.MapPost("/alta/tienda-nueva", async (SolicitudTiendaNueva s, PosDbContext db, LlavesDeCajas llaves, Lazy<LlaveDelServicio> llaveDelServicio,
-            HttpContext http, ILoggerFactory registros, LecturaEleventa lectura) =>
+            HttpContext http, ILoggerFactory registros, LecturaEleventa lectura, SesionesDeLaTienda sesiones) =>
         {
             if (!await RegistroTiendaNueva.EsNuevaAsync(db))
                 throw new RechazoConCodigo(TiendaNueva.YaExiste, TiendaNueva.CodigoYaExiste, StatusCodes.Status409Conflict);
@@ -157,7 +157,10 @@ public static partial class ApiCajas
                 sucursal.Nombre, caja.Nombre, caja.Equipo);
             var alta = new AltaCajaDto(new CajaDto(caja.Id, caja.Nombre, caja.Serie, sucursal.Id, sucursal.Nombre, caja.Equipo), llave,
                 llaveDelServicio.Value.Publica);
-            return new TiendaNuevaDto(alta, await new ServicioControl(db).SesionAsync(duenio, sucursal.Id));
+            var sesion = await new ServicioControl(db).SesionAsync(duenio, sucursal.Id);
+            // Su sesión en el servicio, como al entrar con su ficha (auditoría 2, 2G): ya puso su PIN nuevo, de 6 cifras.
+            ApiSesion.Abrir(http, sesiones, sesion, duenio.PinHash, s.Pin, SesionesDeLaTienda.Uso.Caja, deLaCajaNueva: llave);
+            return new TiendaNuevaDto(alta, sesion);
         });
 
         // Con llave, pero desde cualquier caja: quien entró con «Dar de alta y quitar cajas» quita el equipo de otra (una PC
@@ -214,6 +217,10 @@ public static partial class ApiCajas
         {
             var quien = await control.IdentificarAsync(usuario, pin, sucursalId, AccionControlada.AdministrarCajas);
             intentos.FueBueno(aparato);
+            // Quien da de alta administra: con un PIN de antes de la red cifrada (o de menos cifras), solo desde esta misma PC, que es el
+            // arranque de la caja principal (auditoría 2, 2G, decisión 2, b). Desde otro equipo, ese PIN no abre nada.
+            if (http.Connection.RemoteIpAddress is not null && !SeguridadCajas.DesdeEstaPc(http) && PinDeQuienAdministra.PorCambiar(true, quien.PinHash, pin))
+                throw new RechazoConCodigo(PinDeQuienAdministra.PonloEnLaPrincipal, PinDeQuienAdministra.CodigoPonloEnLaPrincipal, StatusCodes.Status403Forbidden);
             return quien;
         }
         catch (InvalidOperationException)

@@ -115,7 +115,12 @@ public sealed record SesionDto(Guid UsuarioId, string Nombre, Rol Rol, IReadOnly
 /// Todavía no tiene PIN (vino de eleventa, 2026-10-25): al tocar su ficha, la entrada dice que se lo pida al dueño
 /// (<see cref="FichasEntrada.SinPin"/>). Solo si tiene o no; nunca el PIN ni su hash.
 /// </param>
-public sealed record FichaUsuarioDto(Guid UsuarioId, string Nombre, string? Tecla, string Resumen, bool TurnoAbierto, bool HaceCorte, bool SinPin = false);
+/// <param name="CifrasPin">
+/// Las cifras de su PIN: 6 si administra (auditoría 2, A6-18), 4 si no. Con las suyas entra sola; quien administra y todavía tiene el de
+/// antes lo teclea y oprime Enter. Un servicio de antes no lo manda: 4.
+/// </param>
+public sealed record FichaUsuarioDto(Guid UsuarioId, string Nombre, string? Tecla, string Resumen, bool TurnoAbierto, bool HaceCorte, bool SinPin = false,
+    int CifrasPin = 4);
 
 /// <summary>Entrar con la ficha: el usuario se tocó en la caja; el PIN lo revisa el servicio (sin conexión, la caja con su copia).</summary>
 public sealed record SolicitudEntradaFicha(Guid UsuarioId, string Pin);

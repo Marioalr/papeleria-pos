@@ -34,6 +34,9 @@ internal sealed class FabricaDePrueba(Action<IWebHostBuilder> configurar) : WebA
         // Ni su registro en archivos (registros\servicio-….log): iría junto a la base, en la carpeta temporal que comparten todas.
         // La prueba que lo revisa lo prende con su propia carpeta (RegistroDelServicioTests).
         builder.UseSetting("Registro:Activo", "false");
+        // Ni la transición a la red cifrada al arrancar (auditoría 2, 2G): una base de prueba sin llaves de antes la cerraría, y luego no
+        // servirían las que preparan las pruebas. Las de la transición la llaman directo.
+        builder.UseSetting("Red:Transicion:Activa", "false");
         configurar(builder);
     }
 }
@@ -171,6 +174,8 @@ public sealed class ServicioDePrueba : IAsyncLifetime, IAsyncDisposable
         // que se fija en su primer saludo.
         ArchivosDePrueba.BorrarArchivo(Path.ChangeExtension(_ruta, ".llave"));
         ArchivosDePrueba.BorrarArchivo(Path.ChangeExtension(_ruta, ".controlprint"));
+        // Y lo de la transición a la red cifrada (auditoría 2, 2G): las llaves reemplazadas y si ya se cerró.
+        ArchivosDePrueba.BorrarArchivo(Path.ChangeExtension(_ruta, ".transicion"));
     }
 }
 

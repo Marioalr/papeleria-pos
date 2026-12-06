@@ -200,16 +200,30 @@ function Marca-En-Esa-Base([string]$base, [string]$que, [string]$texto) {
 }
 
 # Una llamada a la API del servicio, en JSON. Sin llave desde esta PC solo pasa lo de los scripts (SeguridadCajas.SinLlaveDesdeEstaPc);
-# para lo demás, la llave de una caja dada de alta (Api 'alta').
-function Api([string]$ruta, $cuerpo = $null, [string]$llave = '') {
-    $parametros = @{ Uri = "http://localhost:5080/api/$ruta"; UseBasicParsing = $true; TimeoutSec = 30 }
-    if ($llave) { $parametros.Headers = @{ 'X-Caja-Llave' = $llave } }
+# para lo demás, la llave de una caja dada de alta (Api 'alta?tipo=caja'). Lo que se hace a nombre de alguien (un usuarioId) lleva su
+# sesión (auditoría 2, 2G): la de Entrar, con la misma llave con que se entró.
+function Api([string]$ruta, $cuerpo = $null, [string]$llave = '', [string]$sesion = '') {
+    $parametros = @{ Uri = "http://localhost:5080/api/$ruta"; UseBasicParsing = $true; TimeoutSec = 30; Headers = @{} }
+    if ($llave) { $parametros.Headers['X-Caja-Llave'] = $llave }
+    if ($sesion) { $parametros.Headers['X-Sesion'] = $sesion }
     if ($null -ne $cuerpo) {
         $parametros.Method = 'Post'
         $parametros.ContentType = 'application/json; charset=utf-8'
         $parametros.Body = [Text.Encoding]::UTF8.GetBytes(($cuerpo | ConvertTo-Json -Compress))
     }
     Invoke-RestMethod @parametros
+}
+
+# Entrar con el usuario y el PIN desde esta PC (con la llave de una caja, si se da): lo que contesta el servicio (usuarioId…) y su sesión,
+# que el servicio manda en la cabecera X-Sesion (auditoría 2, 2G). Quien administra entra con su PIN de 6 cifras.
+function Entrar([string]$usuario, [string]$pin, [string]$llave = '') {
+    $parametros = @{ Uri = 'http://localhost:5080/api/sesion'; UseBasicParsing = $true; TimeoutSec = 30; Method = 'Post'; Headers = @{}
+        ContentType = 'application/json; charset=utf-8'; Body = [Text.Encoding]::UTF8.GetBytes((@{ usuario = $usuario; pin = $pin } | ConvertTo-Json -Compress)) }
+    if ($llave) { $parametros.Headers['X-Caja-Llave'] = $llave }
+    $respuesta = Invoke-WebRequest @parametros
+    $quien = $respuesta.Content | ConvertFrom-Json
+    $quien | Add-Member -NotePropertyName xSesion -NotePropertyValue ([string](@($respuesta.Headers['X-Sesion'])[0])) -Force
+    $quien
 }
 
 function Proceso-Del-Servicio { [int](Get-CimInstance -ClassName Win32_Service -Filter "Name='PapeleriaPos'").ProcessId }

@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -39,13 +40,15 @@ internal sealed class DesdeLaIp(string ip) : IStartupFilter
 /// </summary>
 public sealed class TiendaNuevaApiTests
 {
-    private static SolicitudTiendaNueva Solicitud(string pin = "4321", string usuario = "mario", string sucursal = "Matriz") =>
+    private static SolicitudTiendaNueva Solicitud(string pin = "482913", string usuario = "mario", string sucursal = "Matriz") =>
         new(sucursal, ["PAPELERÍA LA ESQUINA", "Calle 5 número 12"], ["Gracias por su compra"], "Mario Álvarez", usuario, pin, "Caja 1", "a",
             "PC-PRINCIPAL");
 
     private static HttpClient DesdeOtraPc(ServicioDePrueba servicio, string? llave = null)
     {
-        var http = servicio.Fabrica.WithWebHostBuilder(b => b.ConfigureServices(s => s.AddSingleton<IStartupFilter, DesdeLaRed>())).CreateClient();
+        // Por la red cifrada (auditoría 2, 2G): por el HTTP de la red ya no se da de alta.
+        var http = servicio.Fabrica.WithWebHostBuilder(b => b.ConfigureServices(s => s.AddSingleton<IStartupFilter, DesdeLaRed>()))
+            .CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://192.168.1.10:5082/") });
         if (llave is not null)
             http.DefaultRequestHeaders.Add(ClienteCaja.EncabezadoLlave, llave);
         return http;
@@ -73,8 +76,8 @@ public sealed class TiendaNuevaApiTests
 
         var estado = (await servicio.Fabrica.CreateClient().GetFromJsonAsync<EstadoServicioDto>("api/estado"))!;
         var otra = DesdeOtraPc(servicio);
-        var opciones = await otra.PostAsJsonAsync("api/alta/opciones", new SolicitudCredenciales("mario", "4321"));
-        var alta = await otra.PostAsJsonAsync("api/alta?tipo=caja", new SolicitudAltaCaja("mario", "4321", Guid.NewGuid(), null, "Caja 2", "B", "PC-2"));
+        var opciones = await otra.PostAsJsonAsync("api/alta/opciones", new SolicitudCredenciales("mario", "482913"));
+        var alta = await otra.PostAsJsonAsync("api/alta?tipo=caja", new SolicitudAltaCaja("mario", "482913", Guid.NewGuid(), null, "Caja 2", "B", "PC-2"));
         var crear = await otra.PostAsJsonAsync("api/alta/tienda-nueva", Solicitud());
 
         Assert.True(estado.TiendaNueva);
@@ -107,7 +110,7 @@ public sealed class TiendaNuevaApiTests
         Assert.All(Permisos.Acciones, a => Assert.True(creada.Sesion.Puede(a), $"Sin «{Permisos.Nombre(a)}»"));
         var fichas = await Leer<List<FichaUsuarioDto>>(await local.GetAsync($"api/cajas/{creada.Alta.Caja.Id}/usuarios"));
         Assert.Equal("Mario Álvarez", Assert.Single(fichas).Nombre);
-        await Leer<SesionDto>(await local.PostAsJsonAsync($"api/cajas/{creada.Alta.Caja.Id}/sesion", new SolicitudEntradaFicha(creada.Sesion.UsuarioId, "4321")));
+        await Leer<SesionDto>(await local.PostAsJsonAsync($"api/cajas/{creada.Alta.Caja.Id}/sesion", new SolicitudEntradaFicha(creada.Sesion.UsuarioId, "482913")));
         // El ticket, como se escribió.
         var ticket = (await local.GetFromJsonAsync<ConfiguracionTicketDto>($"api/sucursales/{creada.Alta.Caja.SucursalId}/ticket"))!;
         Assert.Equal(["PAPELERÍA LA ESQUINA", "Calle 5 número 12"], ticket.Encabezado);
@@ -131,7 +134,7 @@ public sealed class TiendaNuevaApiTests
                 bitacora.Select(b => b.Accion).Order());
             Assert.All(bitacora, b => Assert.Equal(dueno.Id, b.UsuarioId));
             Assert.Contains(bitacora, b => b.Detalle == "Primera cuenta: Mario Álvarez (usuario «mario»), con todos los permisos");
-            Assert.DoesNotContain(bitacora, b => b.Detalle.Contains("4321", StringComparison.Ordinal));
+            Assert.DoesNotContain(bitacora, b => b.Detalle.Contains("482913", StringComparison.Ordinal));
         }
 
         // Una sola vez: ni desde esta PC ni desde otra.
@@ -140,7 +143,7 @@ public sealed class TiendaNuevaApiTests
         Assert.Equal(TiendaNueva.CodigoYaExiste,
             (await RechazoAsync(await DesdeOtraPc(servicio).PostAsJsonAsync("api/alta/tienda-nueva", Solicitud()), HttpStatusCode.Conflict)).Codigo);
         // Las otras cajas, como siempre: con el usuario y el PIN del dueño.
-        var opciones = await Leer<List<SucursalAltaDto>>(await DesdeOtraPc(servicio).PostAsJsonAsync("api/alta/opciones", new SolicitudCredenciales("mario", "4321")));
+        var opciones = await Leer<List<SucursalAltaDto>>(await DesdeOtraPc(servicio).PostAsJsonAsync("api/alta/opciones", new SolicitudCredenciales("mario", "482913")));
         Assert.Equal("", Assert.Single(Assert.Single(opciones).Cajas).Serie);
     }
 
@@ -268,9 +271,9 @@ public sealed class TiendaNuevaApiTests
     }
 
     [Theory]
-    [InlineData("12", "mario", "Matriz", "El PIN es de 4 cifras.")]
-    [InlineData("4321", "ma rio", "Matriz", "El usuario va de 2 a 20 letras o números, sin espacios ni acentos: «mario», por ejemplo.")]
-    [InlineData("4321", "mario", " ", "Escribe el nombre de la sucursal: «Matriz», «Sucursal 2»…")]
+    [InlineData("1234", "mario", "Matriz", "Quien administra usa un PIN de 6 cifras.")]
+    [InlineData("482913", "ma rio", "Matriz", "El usuario va de 2 a 20 letras o números, sin espacios ni acentos: «mario», por ejemplo.")]
+    [InlineData("482913", "mario", " ", "Escribe el nombre de la sucursal: «Matriz», «Sucursal 2»…")]
     public async Task Lo_que_no_sirve_se_dice_y_no_crea_nada(string pin, string usuario, string sucursal, string mensaje)
     {
         await using var servicio = await ServicioDePrueba.CrearSinTiendaAsync();
@@ -301,8 +304,8 @@ public sealed class TiendaNuevaApiTests
         // La caja de esta PC, como siempre.
         Assert.Single(await Leer<List<SucursalAltaDto>>(await servicio.Fabrica.CreateClient().PostAsJsonAsync("api/alta/opciones",
             new SolicitudCredenciales("dueno", "3333"))));
-        // Y los celulares, por el 5080: el conteo se abre desde la red.
-        Assert.Equal(HttpStatusCode.OK, (await otra.GetAsync("conteo")).StatusCode);
+        // Los celulares, por la red cifrada; el conteo ya no se abre desde la red (auditoría 2, 2G): en el celular, la app.
+        Assert.Equal(HttpStatusCode.NotFound, (await otra.GetAsync("conteo")).StatusCode);
     }
 
     /// <summary>«true» como texto (o «True») vale; lo que no es un booleano no deja arrancar el servicio (como dice plantilla-servicio.json).</summary>

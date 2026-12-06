@@ -20,8 +20,11 @@ public sealed class LlavesDeCajas
 {
     public static readonly TimeSpan Vigencia = TimeSpan.FromMinutes(2);
 
-    /// <summary>La caja de una llave, y si su huella guardada es de la forma de antes.</summary>
-    public sealed record Conocida(Guid Caja, bool DeAntes);
+    /// <summary>
+    /// La caja de una llave, si su huella guardada es de la forma de antes y si es la principal de esta instalación (cerrada la transición,
+    /// su llave de antes le sigue sirviendo solo desde esta misma PC, para estrenar la nueva).
+    /// </summary>
+    public sealed record Conocida(Guid Caja, bool DeAntes, bool EsPrincipal = false);
 
     /// <summary>Por la huella de antes de la llave: una por llave, sea cual sea la forma en que está guardada.</summary>
     private readonly ConcurrentDictionary<string, (Conocida Caja, long Desde)> _conocidas = new();
@@ -44,8 +47,8 @@ public sealed class LlavesDeCajas
     /// <summary>Sin memoria: la caja activa con alguna de esas huellas (las formas de una misma llave).</summary>
     public static async Task<Conocida?> BuscarAsync(PosDbContext db, string[] guardadas, CancellationToken ct = default) =>
         await db.Cajas.AsNoTracking().Where(c => c.LlaveHuella != null && guardadas.Contains(c.LlaveHuella) && c.Activa)
-            .Select(c => new { c.Id, c.LlaveHuella }).SingleOrDefaultAsync(ct) is { } caja
-            ? new Conocida(caja.Id, LlaveCaja.EsDeAntes(caja.LlaveHuella!))
+            .Select(c => new { c.Id, c.LlaveHuella, c.EsPrincipal }).SingleOrDefaultAsync(ct) is { } caja
+            ? new Conocida(caja.Id, LlaveCaja.EsDeAntes(caja.LlaveHuella!), caja.EsPrincipal)
             : null;
 
     /// <summary>Cambió el equipo de una caja (alta, quitar, estrenar llave) o la base entera: se vuelven a leer.</summary>

@@ -53,12 +53,14 @@ public sealed class RedDeLaTiendaApiTests(ServicioDePrueba servicio) : IClassFix
     private async Task<AltaCajaDto> DarDeAltaAsync(WebApplicationFactory<Program> fabrica, string serie)
     {
         var sucursal = (await servicio.Fabrica.CreateClient().GetFromJsonAsync<List<CajaDto>>("api/cajas"))![0].SucursalId;
-        var respuesta = await fabrica.CreateClient().PostAsJsonAsync("api/alta?tipo=caja",
+        // El alta ya solo se hace cifrada (decisión 6): aquí, dentro del proceso; la red de la tienda es para lo que sigue.
+        var respuesta = await servicio.Fabrica.CreateClient().PostAsJsonAsync("api/alta?tipo=caja",
             new SolicitudAltaCaja("dueno", "3333", sucursal, null, $"Caja {serie}", serie, $"PC-{serie}"));
         Assert.True(respuesta.IsSuccessStatusCode, await respuesta.Content.ReadAsStringAsync());
         var alta = (await respuesta.Content.ReadFromJsonAsync<AltaCajaDto>())!;
         // Una caja de antes de la red cifrada: la identidad versión 1 solo es para su llave de antes.
         await LlaveDeAntes.PonerAsync(fabrica, alta.Caja.Id, alta.Llave);
+        servicio.Fabrica.Services.GetService<LlavesDeCajas>()?.Olvidar();
         return alta;
     }
 

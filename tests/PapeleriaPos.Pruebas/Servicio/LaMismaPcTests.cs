@@ -2,9 +2,12 @@ using System.Net;
 using System.Net.Http.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using PapeleriaPos.Interfaz;
 using PapeleriaPos.Nucleo.Contratos;
+using PapeleriaPos.Nucleo.Usuarios;
+using PapeleriaPos.Servicio;
 
 namespace PapeleriaPos.Pruebas.Servicio;
 
@@ -77,8 +80,13 @@ public class LaMismaPcTests(ServicioDePrueba servicio) : IClassFixture<ServicioD
             Assert.True((await http.GetAsync(ruta)).IsSuccessStatusCode, ruta);
         // juntar-datos-piloto: «Respaldar ahora», con el PIN de quien lo pide.
         Assert.NotEmpty(await http.GetFromJsonAsync<List<CajaDto>>("api/cajas") ?? []);
-        Assert.True((await http.PostAsJsonAsync("api/sesion", new SolicitudEntrada("dueno", "3333"))).IsSuccessStatusCode);
-        Assert.True((await http.GetAsync($"api/cajas/{caja.Id}/configuracion/respaldos?usuarioId={dueno}")).IsSuccessStatusCode);
+        var entrada = await http.PostAsJsonAsync("api/sesion", new SolicitudEntrada("dueno", "3333"));
+        Assert.True(entrada.IsSuccessStatusCode);
+        // Con su sesión llega a la ruta (auditoría 2, 2G): el dueño de prueba tiene un PIN de antes, así que primero pone el nuevo.
+        http.DefaultRequestHeaders.Add(SesionesDeLaTienda.Encabezado, entrada.Headers.GetValues(SesionesDeLaTienda.Encabezado).Single());
+        var respaldos = await http.GetAsync($"api/cajas/{caja.Id}/configuracion/respaldos?usuarioId={dueno}");
+        Assert.Equal(HttpStatusCode.Forbidden, respaldos.StatusCode);
+        Assert.Equal(PinDeQuienAdministra.CodigoPonloAntes, (await respaldos.Content.ReadFromJsonAsync<ErrorDto>())?.Codigo);
     }
 
     [Fact]
@@ -134,6 +142,12 @@ public class LaMismaPcTests(ServicioDePrueba servicio) : IClassFixture<ServicioD
 
         var alta = await (await http.PostAsJsonAsync("api/alta?tipo=caja", new SolicitudAltaCaja("dueno", "3333", caja.SucursalId, caja.Id, null, null, "PC-DE-PRUEBA"))).Content.ReadFromJsonAsync<AltaCajaDto>();
         var conLlave = EstaPc(otro: propio, llave: alta!.Llave);
+        // Con la llave, quien hace la acción es quien entró (auditoría 2, 2G): el dueño, con su PIN de 6 cifras, entra en esa caja.
+        await using (var db = propio.Base())
+            await db.Usuarios.Where(u => u.Id == dueno).ExecuteUpdateAsync(u => u.SetProperty(x => x.PinHash, Pin.Hash("482913")));
+        var entrada = await conLlave.PostAsJsonAsync($"api/cajas/{alta.Caja.Id}/sesion", new SolicitudEntradaFicha(dueno, "482913"));
+        Assert.True(entrada.IsSuccessStatusCode, await entrada.Content.ReadAsStringAsync());
+        conLlave.DefaultRequestHeaders.Add(SesionesDeLaTienda.Encabezado, entrada.Headers.GetValues(SesionesDeLaTienda.Encabezado).Single());
         Assert.True((await conLlave.GetAsync($"{respaldos}/lista?usuarioId={dueno}")).IsSuccessStatusCode);
         var rechazo = await conLlave.PostAsJsonAsync($"{respaldos}/restaurar", restaurar);
         Assert.Equal(HttpStatusCode.BadRequest, rechazo.StatusCode);

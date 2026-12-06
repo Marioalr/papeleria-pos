@@ -24,6 +24,15 @@ else
             Para agregar una caja, en la PC nueva corre el instalador y elige «Otra caja»: al abrir, el POS pide el usuario y el PIN de quien
             tiene «Dar de alta y quitar cajas» y se da de alta sola.
         </p>
+        @if (_huella is { } huella)
+        {
+            @* La huella larga de la caja principal (auditoría 2, 2G): el equipo nuevo enseña la suya antes de pedir el PIN, y tienen que ser
+               la misma. Una caja que vuelve a su PC se da de alta sobre la misma caja: como caja nueva, su llave de antes seguiría sirviendo. *@
+            <p class="vn-cfg-nota">
+                Huella de esta caja principal: <strong class="huella-larga">@huella.Huella</strong>. Al dar de alta un equipo, compara que
+                enseñe la misma antes de poner el PIN. Si vuelves a dar de alta una PC que ya estaba, elige su misma caja, no «Caja nueva».
+            </p>
+        }
     }
     <table class="vn-cfg-tabla">
         <thead><tr><th>Caja</th><th>Letra sin conexión</th><th>PC</th>@if (_equipos is not null)
@@ -78,6 +87,8 @@ else
     {
         <p class="vn-cfg-aviso" role="status">@_aviso</p>
     }
+    @* La transición a la red cifrada (auditoría 2, 2G, decisión 6): quién falta y «Cerrar el HTTP de la red». *@
+    <RedSinCifrar Sesion="Sesion" AlCerrar="AlCerrarLaRedAsync" />
 }
 
 @code {
@@ -99,6 +110,9 @@ else
 
     /// <summary>La caja cuya PC se va a quitar, mientras se pregunta.</summary>
     private Guid? _porQuitar;
+
+    /// <summary>La huella larga de la caja principal (vacía con una de antes, o sin conexión).</summary>
+    private HuellaDelServicioDto? _huella;
 
     private string? _error;
     private string? _aviso;
@@ -130,6 +144,14 @@ else
         }
         try
         {
+            _huella ??= await Cliente.HuellaDelServicioAsync();
+        }
+        catch (ErrorCaja)
+        {
+            // Una caja principal de antes: no la tiene.
+        }
+        try
+        {
             _equipos = (await Cliente.EquiposAsync()).ToDictionary(e => e.CajaId);
         }
         catch (ErrorCaja)
@@ -149,6 +171,12 @@ else
         { LlaveNuevaDesdeUtc: { } desde } => $"Sí, desde el {HoraMexico.ALocal(desde):dd/MM}",
         _ => "Sí",
     };
+
+    private async Task AlCerrarLaRedAsync()
+    {
+        await CargarAsync();
+        await AlGuardar.InvokeAsync();
+    }
 
     private void Preguntar(CajaDto caja)
     {

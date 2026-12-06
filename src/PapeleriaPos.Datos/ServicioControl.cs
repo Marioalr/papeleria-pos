@@ -88,15 +88,35 @@ public sealed class ServicioControl(PosDbContext db)
     /// Quien puede autorizar se identifica con su usuario y PIN (en la caja, con su ficha) para una acción. Si no puede
     /// autorizarla, queda en la bitácora como negada.
     /// </summary>
+    /// <param name="sinPinDeAntes">
+    /// Quien administra con un PIN de antes de la red cifrada (o de menos cifras) no autoriza hasta poner el nuevo (auditoría 2, 2G,
+    /// decisión 2, b). Lo pide el servicio; las pruebas dentro del mismo proceso, no.
+    /// </param>
     public async Task<Autorizacion> AutorizarAsync(
         AccionControlada accion, Guid sucursalId, Guid? cajaId, Guid solicitanteId, string usuario, string pin, long? monto, string detalle,
-        CancellationToken ct = default)
+        CancellationToken ct = default, bool sinPinDeAntes = false, bool porElHttpDeLaRed = false)
     {
         // El detalle lo arma la caja, y una de antes todavía nombra el documento: aquí se quita (revisión del PR #286).
         detalle = await SinNombreDeDocumento.LimpiarAsync(db, sucursalId, accion, detalle, ct);
         var nombre = usuario.Trim().ToLower();
         var (autorizador, resultado) = await VerificarPinAsync(u => u.NombreUsuario == nombre, pin, sucursalId, ct);
-        var puede = resultado == ResultadoPin.Correcto && Permisos.PuedeAutorizar(await PermisosAsync(autorizador!.Id, ct), accion, monto);
+        var permisos = resultado == ResultadoPin.Correcto ? await PermisosAsync(autorizador!.Id, ct) : null;
+        var puede = permisos is not null && Permisos.PuedeAutorizar(permisos, accion, monto);
+        // Quien administra no autoriza en una caja que todavía habla sin cifrar (auditoría 2, 2G, decisión 2, b): su PIN viajaría en claro.
+        if (puede && porElHttpDeLaRed && PinDeQuienAdministra.Administra(permisos!))
+        {
+            Registrar(sucursalId, cajaId, solicitanteId, accion, $"Autorización negada: {autorizador!.Nombre} no autoriza en una caja sin cifrar. {detalle}",
+                Permisos.MontoParaBitacora(accion, monto), null, autorizador.Id, ResultadoBitacora.Negado);
+            await db.SaveChangesAsync(ct);
+            throw new PermisoRequerido(accion, NivelPermiso.NoPermitido, PinDeQuienAdministra.ActualizaEstaCaja);
+        }
+        if (puede && sinPinDeAntes && PinDeQuienAdministra.PorCambiar(PinDeQuienAdministra.Administra(permisos!), autorizador!.PinHash, pin))
+        {
+            Registrar(sucursalId, cajaId, solicitanteId, accion, $"Autorización negada: {autorizador.Nombre} todavía no pone su PIN nuevo. {detalle}",
+                Permisos.MontoParaBitacora(accion, monto), null, autorizador.Id, ResultadoBitacora.Negado);
+            await db.SaveChangesAsync(ct);
+            throw new PermisoRequerido(accion, NivelPermiso.NoPermitido, PinDeQuienAdministra.PonloEnLaPrincipal);
+        }
 
         if (!puede)
         {
@@ -155,6 +175,10 @@ public sealed class ServicioControl(PosDbContext db)
 
         if (autorizacionId is not { } id || await db.Autorizaciones.FindAsync([id], ct) is not { } autorizacion)
             throw new PermisoRequerido(accion, NivelPermiso.RequiereAutorizacion, await QuienAutorizaAsync(usuarioId, sucursalId, accion, monto, ct));
+        // Solo la gasta quien la pidió y, si dice caja, en esa caja (auditoría 2, 2G, decisión 5): con la sesión, una autorización ajena
+        // no sirve.
+        if (autorizacion.SolicitanteId != usuarioId || (autorizacion.CajaId is { } suya && cajaId is { } esta && suya != esta))
+            throw new InvalidOperationException("Esa autorización la pidió otra persona, o en otra caja: pídela de nuevo.");
         autorizacion.Usar(accion, sucursalId, monto, Ahora);
         Registrar(sucursalId, cajaId, usuarioId, accion, autorizacion.PorTelegram ? $"{texto} (autorizado por Telegram)" : texto, registrado, ventaId,
             autorizacion.AutorizadorId, ResultadoBitacora.Autorizado);

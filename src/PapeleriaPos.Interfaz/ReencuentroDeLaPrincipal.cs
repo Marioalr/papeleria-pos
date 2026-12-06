@@ -431,6 +431,9 @@ public sealed class ReencuentroDeLaPrincipal(
     /// </summary>
     private async Task<Revision> RevisarAsync(Uri servicio, CancellationToken ct)
     {
+        // Con la llave nueva, solo la versión 2 por TLS (auditoría 2, A6-12): no baja nunca a la de antes.
+        if (conexion.LlaveNueva)
+            return await RevisarDosAsync(servicio, ct);
         if (Descubrimiento.Direccion(servicio) is not { } direccion || conexion.CajaId is not { } caja || conexion.Llave is not { } llave)
             return new Revision(servicio, Prueba.NoProbo);
         var reto = Descubrimiento.NuevoReto();
@@ -464,6 +467,58 @@ public sealed class ReencuentroDeLaPrincipal(
         catch (Exception ex) when (ex is HttpRequestException or IOException or OperationCanceledException)
         {
             // No contestó, o se cortó a media respuesta: no detiene la búsqueda, se revisa el siguiente.
+            return new Revision(servicio, Prueba.NoContesto);
+        }
+        catch (Exception ex) when (ex is JsonException or NotSupportedException or InvalidOperationException or ArgumentException)
+        {
+            return new Revision(servicio, Prueba.NoProbo);
+        }
+    }
+
+    /// <summary>
+    /// La versión 2 (docs/propuestas/sesion-y-tls.md, decisión 1): por TLS en el puerto cifrado, la prueba cubre también la llave del
+    /// certificado que vio esta caja en el saludo y ese puerto, y viene firmada. Aquí el certificado no se fija: se aprende para revisar la
+    /// prueba (nada secreto viaja en la pregunta), y así una que firma con otra llave sale como <see cref="Prueba.OtraIdentidad"/> y no
+    /// como «no contestó».
+    /// </summary>
+    private async Task<Revision> RevisarDosAsync(Uri servicio, CancellationToken ct)
+    {
+        var cifrada = conexion.Cifrada(servicio);
+        if (Descubrimiento.Direccion(cifrada) is not { } direccion || conexion.CajaId is not { } caja || conexion.Llave is not { } llave)
+            return new Revision(servicio, Prueba.NoProbo);
+        var reto = Descubrimiento.NuevoReto();
+        using var limite = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        limite.CancelAfter(EsperaPrueba + RedCaja.Saludo);
+        string? vista = null;
+        using var manejador = RedDeLaCaja.ManejadorDeLaPrueba();
+        manejador.ConnectTimeout = EsperaPrueba + RedCaja.Saludo;
+        manejador.SslOptions.RemoteCertificateValidationCallback = (_, certificado, _, _) => (vista = LlaveFijada.LlaveDe(certificado)) is not null;
+        using var cliente = new HttpClient(manejador) { Timeout = Timeout.InfiniteTimeSpan };
+        try
+        {
+            using var pregunta = new HttpRequestMessage(HttpMethod.Get,
+                new Uri(cifrada, $"{Descubrimiento.RutaIdentidadDos}?caja={caja:D}&reto={Uri.EscapeDataString(reto)}"));
+            using var respuesta = await cliente.SendAsync(pregunta, HttpCompletionOption.ResponseHeadersRead, limite.Token);
+            if (respuesta.StatusCode == HttpStatusCode.NotFound)
+            {
+                var error = await LeerAsync<ErrorDto>(respuesta, limite.Token);
+                return new Revision(servicio, error?.Codigo == "caja-sin-alta" ? Prueba.NoLaConoce : Prueba.NoProbo);
+            }
+            if (!respuesta.IsSuccessStatusCode || vista is null)
+                return new Revision(servicio, Prueba.NoProbo);
+            var identidad = await LeerAsync<IdentidadServicioDosDto>(respuesta, limite.Token);
+            if (identidad is null || identidad.PuertoCifrado != cifrada.Port || identidad.LlaveDelServicio != vista
+                || !Descubrimiento.EsLaPrueba(identidad.Prueba,
+                    Descubrimiento.PruebaDos(LlaveCaja.HuellaSinTipo(llave), caja, reto, direccion, vista, cifrada.Port))
+                || !Descubrimiento.FirmaValida(vista,
+                    Descubrimiento.MensajeFirmadoDos(caja, reto, direccion, vista, cifrada.Port, identidad.Prueba), identidad.Firma))
+                return new Revision(servicio, Prueba.NoProbo);
+            return conexion.LlaveDelServicio is { } conocida && vista != conocida
+                ? new Revision(servicio, Prueba.OtraIdentidad, vista)
+                : new Revision(servicio, Prueba.Probo, vista);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or IOException or OperationCanceledException)
+        {
             return new Revision(servicio, Prueba.NoContesto);
         }
         catch (Exception ex) when (ex is JsonException or NotSupportedException or InvalidOperationException or ArgumentException)

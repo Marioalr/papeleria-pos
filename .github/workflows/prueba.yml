@@ -661,11 +661,13 @@ jobs:
           # y la que mande una caja de antes (aqui la B) no se usa.
           $tienda = Api-En $ServicioDeEstaPc 'alta/tienda-nueva' @{
             sucursal = 'Matriz'; encabezado = @('PAPELERIA DE LA PRUEBA'); pie = @('Gracias por su compra'); nombre = 'Dueno'
-            usuario = 'dueno'; pin = '3333'; caja = 'Caja 2'; serie = 'B'; equipo = $env:COMPUTERNAME }
+            usuario = 'dueno'; pin = '333333'; caja = 'Caja 2'; serie = 'B'; equipo = $env:COMPUTERNAME } -ConSesion
           $llave = [string]$tienda.alta.llave
+          # Quien administra pone un PIN de 6 cifras, y la tienda nueva lo deja dentro con su sesion, con la llave de esta caja (2G).
+          $sesionDelDueno = [string]$tienda.xSesion
           $cajaId = [string]$tienda.alta.caja.id
           $duenoId = [string]$tienda.sesion.usuarioId
-          Que ($llave -and $cajaId -and $duenoId) 'se creo la tienda «Matriz», con la cuenta del dueno y esta caja dada de alta, con su llave'
+          Que ($llave -and $cajaId -and $duenoId -and $sesionDelDueno) 'se creo la tienda «Matriz», con la cuenta del dueno (y su sesion) y esta caja dada de alta, con su llave'
           Que ($tienda.alta.caja.nombre -eq 'Caja 2' -and $null -ne $tienda.alta.caja.serie -and $tienda.alta.caja.serie -ceq '' -and $tienda.alta.caja.equipo -eq $env:COMPUTERNAME) "es la «Caja 2», sin letra (la principal, aunque se mando la serie B), en esta PC (nombre='$($tienda.alta.caja.nombre)', serie='$($tienda.alta.caja.serie)', equipo='$($tienda.alta.caja.equipo)')"
           # caja.json como lo deja la caja al darse de alta: con su llave cifrada para esta PC (DPAPI de la maquina).
           Guardar-Alta-Como-La-Caja $cajaId $llave ([string]$tienda.alta.llaveDelServicio)
@@ -673,11 +675,11 @@ jobs:
           Que ($caja.Servicio -eq 'http://localhost:5080/' -and $caja.CajaId -eq $cajaId -and $caja.LlaveProtegida -and $caja.LlaveDelServicio) "caja.json quedo como lo deja la caja: en localhost, con su CajaId, su llave cifrada y la llave publica del servicio (Servicio='$($caja.Servicio)', CajaId='$($caja.CajaId)')"
           Que ($caja.LlaveProtegida -cne $llave -and (Llave-De-Esta-Caja) -ceq $llave) 'la llave va cifrada, y se abre en esta PC como la abre la caja (DPAPI de la maquina)'
           # Una venta de verdad, con la llave de la caja: abre su turno (que se queda abierto, como un dia cualquiera a media manana) y cobra.
-          $turno = Api-En $ServicioDeEstaPc 'turnos' @{ cajaId = $cajaId; cajeroId = $duenoId; fondoCentavos = 50000 } $llave
+          $turno = Api-En $ServicioDeEstaPc 'turnos' @{ cajaId = $cajaId; cajeroId = $duenoId; fondoCentavos = 50000 } $llave $sesionDelDueno
           $ticket = Api-En $ServicioDeEstaPc 'ventas' @{
             cajaId = $cajaId; turnoId = $turno.id; cajeroId = $duenoId
             lineas = @(@{ varianteId = $null; presentacionId = $null; cantidadMilesimas = 1000; descripcion = 'Lapiz de la prueba de mudanza'; precioCentavos = 1500 })
-            cobros = @(@{ forma = 0; montoCentavos = 2000 }) } $llave
+            cobros = @(@{ forma = 0; montoCentavos = 2000 }) } $llave $sesionDelDueno
           Que ($ticket.folio -cmatch '^[1-9]\d*$' -and $ticket.totalCentavos -eq 1500) "se cobro una venta con un folio sin letra, sin ceros a la izquierda (folio='$($ticket.folio)', total=$($ticket.totalCentavos) centavos)"
           Anotar 'turno' ([string]$turno.id)
           Anotar 'folio' ([string]$ticket.folio)
@@ -855,8 +857,10 @@ jobs:
             $sinLlave = Codigo-Http "$principal/api/cajas"
             Que ($sinLlave -eq 401) "por esa IP es otra PC: sin la llave de una caja no entra (contesto $sinLlave; se esperaba 401: un 200 seria que la toma por esta misma PC)"
             # Quien es, la principal solo se lo prueba a la red de la tienda; con esa prueba el instalador sabe que conoce la llave de esta caja.
-            $prueba = Codigo-Http "$principal/api/identidad?caja=$cajaId&reto=$([guid]::NewGuid().ToString('N'))"
-            Que ($prueba -eq 200) "y por esa IP le prueba a esta caja quien es (api/identidad contesto $prueba; se esperaba 200: un 403 seria que la tarjeta de red de esta PC no cuenta como la red de la tienda, y un 404, que la base del paquete no trae el alta de esta caja)"
+            # La llave de esta caja ya es de la forma nueva: la prueba es la version 2, por la red cifrada (auditoria 2, 2G).
+            $cifrada = "https://${ip}:$PuertoCifrado"
+            $prueba = Codigo-Http "$cifrada/api/identidad/2?caja=$cajaId&reto=$([guid]::NewGuid().ToString('N'))"
+            Que ($prueba -eq 200) "y por esa IP, cifrado, le prueba a esta caja quien es (api/identidad/2 contesto $prueba; se esperaba 200: un 403 seria que la tarjeta de red de esta PC no cuenta como la red de la tienda, un 404, que la base del paquete no trae el alta de esta caja, y 0, que no contesto cifrado)"
             # La USB todavia dice que este paquete NO se ha traido: trae su base y le falta el aviso traida.txt, que deja la PC que la trae.
             # Esa principal contesta con la misma tienda y conoce la llave de esta caja, pero eso tambien lo cumple una base de antes de la
             # misma tienda (la de un intento anterior): terminar se niega, y no cambia nada. El aviso puesta.txt (la base ya se puso alla,
@@ -913,12 +917,12 @@ jobs:
             $caja = Leer-Json $CajaJson
             Que (([uri]$caja.Servicio).AbsoluteUri -eq "$principal/" -and ([uri]$caja.DireccionDeConfianza).AbsoluteUri -eq "$principal/") "caja.json apunta a la principal nueva (Servicio='$($caja.Servicio)', DireccionDeConfianza='$($caja.DireccionDeConfianza)'; se esperaba $principal/)"
             Que ($caja.CajaId -eq $cajaAntes.CajaId -and $caja.LlaveProtegida -and $caja.LlaveProtegida -ceq $cajaAntes.LlaveProtegida) 'el alta quedo intacta: la misma caja y la misma llave cifrada'
-            $identidad = Api-En $principal "identidad?caja=$cajaId&reto=$([guid]::NewGuid().ToString('N'))"
+            $identidad = Api-En $cifrada "identidad/2?caja=$cajaId&reto=$([guid]::NewGuid().ToString('N'))"
             Que ($identidad.llaveDelServicio -and $caja.LlaveDelServicio -ceq $identidad.llaveDelServicio) "y recuerda la llave publica de la principal nueva (LlaveDelServicio de caja.json: '$($caja.LlaveDelServicio)'; la que presenta la principal: '$($identidad.llaveDelServicio)')"
             Que ($caja.LlaveDelServicio -cne $cajaAntes.LlaveDelServicio) 'que no es la del servicio de antes: la principal hizo la suya (pos.llave no se muda)'
             # La llave de la caja, abierta de su caja.json como la abre la caja, entra en la principal nueva: no hay que darla de alta otra vez.
             $llave = Llave-De-Esta-Caja
-            Que ((Api-En $principal "cajas/$cajaId/turno" $null $llave).id -eq (Anotado 'turno')) 'la llave de la caja entra en la principal nueva, y ahi sigue su turno abierto'
+            Que ((Api-En $cifrada "cajas/$cajaId/turno" $null $llave).id -eq (Anotado 'turno')) 'la llave de la caja entra en la principal nueva (por la red cifrada), y ahi sigue su turno abierto'
           } finally {
             Detener-Servicio-Suelto $suelto
           }
@@ -973,10 +977,10 @@ jobs:
           Que ($sinLlave -eq 401) "sin llave no se entra a lo de una caja (contesto $sinLlave; se esperaba 401)"
           Que ((Api-En $ServicioDeEstaPc "cajas/$cajaId/turno" $null $llave).id -eq (Anotado 'turno')) 'la llave de la caja 2 entra en la principal, y ahi sigue su turno abierto'
           Que ((Api-En $ServicioDeEstaPc "cajas/$cajaId/ultimo-ticket" $null $llave).folio -eq (Anotado 'folio')) "con su venta ($(Anotado 'folio'))"
-          $dueno = Api-En $ServicioDeEstaPc 'sesion' @{ usuario = 'dueno'; pin = '3333' }
-          Que ([bool]$dueno.usuarioId) 'el dueno entra con su usuario y su PIN de siempre'
+          $dueno = Api-En $ServicioDeEstaPc 'sesion' @{ usuario = 'dueno'; pin = '333333' } $llave -ConSesion
+          Que ([bool]$dueno.usuarioId -and [bool]$dueno.xSesion) 'el dueno entra con su usuario y su PIN de siempre, y su sesion'
           # (La lista llega como una sola cosa: ForEach-Object la deja renglon por renglon.)
-          $bitacora = @(Api-En $ServicioDeEstaPc "cajas/$cajaId/bitacora?usuarioId=$($dueno.usuarioId)&desde=$((Get-Date).AddDays(-2).ToString('yyyy-MM-dd'))&hasta=$((Get-Date).AddDays(2).ToString('yyyy-MM-dd'))" $null $llave | ForEach-Object { $_ })
+          $bitacora = @(Api-En $ServicioDeEstaPc "cajas/$cajaId/bitacora?usuarioId=$($dueno.usuarioId)&desde=$((Get-Date).AddDays(-2).ToString('yyyy-MM-dd'))&hasta=$((Get-Date).AddDays(2).ToString('yyyy-MM-dd'))" $null $llave $dueno.xSesion | ForEach-Object { $_ })
           $seMudo = @($bitacora | Where-Object { [string]$_.detalle -match 'Se mud. aqu. la base de' })
           Que ($seMudo.Count -eq 1 -and ([string]$seMudo[0].detalle).Contains($m['archivo'])) "la bitacora dice, una sola vez, que se mudo aqui la base, con el respaldo que se puso (de sus $($bitacora.Count) renglones, $($seMudo.Count): $(@($seMudo | ForEach-Object { $_.detalle }) -join ' | '); se esperaba uno con $($m['archivo']))"
           # El puente llega como estaba: escribiendo, con la caja 2 (la principal, sin letra: la clave «Principal») como la caja 3 de

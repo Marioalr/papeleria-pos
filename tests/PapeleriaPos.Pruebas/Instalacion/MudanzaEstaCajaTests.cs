@@ -103,7 +103,8 @@ public sealed class MudanzaEstaCajaTests : IClassFixture<ServicioDePrueba>, IDis
         var solicitud = caja is null
             ? new SolicitudAltaCaja("dueno", "3333", sucursal, null, $"Caja {serie}", serie, "CAJA2")
             : new SolicitudAltaCaja("dueno", "3333", sucursal, caja, null, null, "OTRA-PC");
-        var respuesta = await tienda.CreateClient().PostAsJsonAsync("api/alta?tipo=caja", solicitud);
+        // El alta ya no va por el HTTP de la red (auditoría 2, 2G): aquí, desde el mismo proceso, como desde la misma PC.
+        var respuesta = await _servicio.Fabrica.CreateClient().PostAsJsonAsync("api/alta?tipo=caja", solicitud);
         Assert.True(respuesta.IsSuccessStatusCode, await respuesta.Content.ReadAsStringAsync());
         var alta = (await respuesta.Content.ReadFromJsonAsync<AltaCajaDto>())!;
         // Una caja de antes de la red cifrada: la identidad versión 1 solo es para su llave de antes.

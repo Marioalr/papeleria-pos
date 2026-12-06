@@ -51,6 +51,10 @@ body { font-family: "Segoe UI", system-ui, sans-serif; font-size: 15px; color: v
 .centrado { flex: 1; display: grid; place-items: center; }
 .tarjeta { background: #fff; border: 1px solid var(--borde); border-radius: 8px; padding: 24px 28px; width: 380px; display: flex; flex-direction: column; gap: 12px; }
 .tarjeta.ancha { width: 640px; }
+/* Encima de lo que se llevaba (la venta sigue debajo): «Pon tu PIN para seguir» (auditoría 2, 2G). */
+.velo { position: fixed; inset: 0; background: rgb(0 0 0 / 35%); display: grid; place-items: center; z-index: 50; }
+/* La huella larga de la caja principal, para compararla letra por letra al dar de alta un equipo (auditoría 2, 2G). */
+.huella-larga { font-family: Consolas, "Cascadia Mono", monospace; letter-spacing: 0.06em; white-space: nowrap; }
 .tarjeta h2 { margin: 0; font-size: 20px; color: var(--azul); }
 label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--suave); }
 input { font: inherit; font-size: 17px; padding: 7px 9px; border: 1px solid var(--borde); border-radius: 4px; color: var(--texto); }

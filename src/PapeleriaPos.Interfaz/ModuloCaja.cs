@@ -210,8 +210,8 @@ public static class RegistroInterfaz
         // La red con la caja principal (entrega 5, parte 2): un cliente para lo que espera el cajero, con un plazo por operación
         // (lo de la venta, 800 ms leer y 2.5 s cobrar; lo de atrás, hasta 15 s), y otro para lo de fondo (el latido, el aviso
         // por SSE, la copia, la bandeja). Con keepalive de TCP: una conexión medio muerta tras reconectarse el Wi-Fi se nota en
-        // segundos. Si la caja principal está apagada, conectar falla en 2 s.
-        var redCaja = RedCaja.Crear();
+        // segundos. Si la caja principal está apagada, conectar falla en 2 s. A otra PC, por TLS con la llave del servicio fijada (2G).
+        var redCaja = RedCaja.Crear(conexion);
         servicios.AddSingleton(redCaja);
         // Lo que mide la caja de su rendimiento (entrega 5): los escaneos y lo que tarda, para el vigía de la pantalla.
         var rendimiento = new RendimientoCaja();

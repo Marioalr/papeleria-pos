@@ -82,7 +82,9 @@ public static class CajaJson
     /// la llave de un servicio); y <c>LlaveDelServicio</c>, la que presentó la PC nueva al probar quién es, o vacía para que la caja la
     /// aprenda al abrirla: la que tenía es la del servicio de esta PC, que no se muda (pos.llave), y con ella guardada la caja
     /// rechazaría a la PC nueva. <c>CajaId</c> y <c>LlaveProtegida</c> (su alta) se quedan, salvo que la PC nueva ya no reconozca esa
-    /// llave: entonces se vacían para que la caja pida su alta, en lugar de quedarse sin poder conectarse ni pedirla.
+    /// llave: entonces se vacían para que la caja pida su alta, en lugar de quedarse sin poder conectarse ni pedirla (con la llave nueva a
+    /// medio estrenar, si la había: auditoría 2, 2G). Lo de la red cifrada (<c>LlaveNueva</c>, <c>PuertoCifrado</c>) se queda: la base
+    /// mudada conoce la misma llave de la caja.
     /// </summary>
     private static void Convertir(JsonObject objetivo, ConversionDeLaCaja conversion)
     {
@@ -92,7 +94,7 @@ public static class CajaJson
         if (conversion.LlaveDelServicio is not null || Json.Valor(objetivo, "LlaveDelServicio") is not null)
             Json.Poner(objetivo, "LlaveDelServicio", conversion.LlaveDelServicio);
         if (conversion.AltaOtraVez)
-            foreach (var delAlta in new[] { "CajaId", "LlaveProtegida" })
+            foreach (var delAlta in new[] { "CajaId", "LlaveProtegida", "LlavePorEstrenarProtegida" })
                 if (Json.Valor(objetivo, delAlta) is not null)
                     Json.Poner(objetivo, delAlta, null);
     }

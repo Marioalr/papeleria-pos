@@ -221,7 +221,9 @@ public sealed class MudanzaDePuntaAPuntaTests : IDisposable
                 : null,
             LlaveDelServicio = guardada.LlaveDelServicio,
             DireccionDeConfianza = new Uri(guardada.DireccionDeConfianza ?? guardada.Servicio),
-            PideAlta = true,
+            // Una caja de antes de la red cifrada (la mudanza a mitad de la transición): no estrena su llave, que sigue siendo la del alta.
+            // El estreno, con TLS de verdad, lo prueban RedCifradaDeLaCajaTests; aquí el servicio es de memoria, sin certificado.
+            PideAlta = false,
             ServicioEnEstaPc = servicioEnEstaPc,
             AlGuardar = alGuardar,
         };

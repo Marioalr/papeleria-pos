@@ -65,16 +65,22 @@ public static class ApiUsuarios
             return await new RegistroUsuarios(db).NuevoAsync(cajaId, s);
         });
 
-        api.MapPut("/{id:guid}/pin", async (Guid cajaId, Guid id, SolicitudPinUsuario s, PosDbContext db) =>
+        // Cambiarle el PIN a alguien, o darlo de baja, cierra sus sesiones al momento (auditoría 2, 2G); la de quien lo hace, no.
+        api.MapPut("/{id:guid}/pin", async (Guid cajaId, Guid id, SolicitudPinUsuario s, PosDbContext db, SesionesDeLaTienda sesiones, HttpContext http) =>
         {
             await ConfirmarAsync(db, cajaId, s.UsuarioId, s.PinDeQuienEntro);
-            return await new RegistroUsuarios(db).CambiarPinAsync(cajaId, id, s);
+            var lista = await new RegistroUsuarios(db).CambiarPinAsync(cajaId, id, s);
+            sesiones.CerrarDe(id, excepto: http.Request.Headers[SesionesDeLaTienda.Encabezado].ToString());
+            return lista;
         });
 
-        api.MapPut("/{id:guid}/activo", async (Guid cajaId, Guid id, SolicitudActivarUsuario s, PosDbContext db) =>
+        api.MapPut("/{id:guid}/activo", async (Guid cajaId, Guid id, SolicitudActivarUsuario s, PosDbContext db, SesionesDeLaTienda sesiones) =>
         {
             await ConfirmarAsync(db, cajaId, s.UsuarioId, s.PinDeQuienEntro);
-            return await new RegistroUsuarios(db).ActivarAsync(cajaId, id, s);
+            var lista = await new RegistroUsuarios(db).ActivarAsync(cajaId, id, s);
+            if (!s.Activo)
+                sesiones.CerrarDe(id);
+            return lista;
         });
     }
 

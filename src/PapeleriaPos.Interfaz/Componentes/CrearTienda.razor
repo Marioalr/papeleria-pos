@@ -61,13 +61,13 @@
                                @onkeydown='e => AlTeclearAsync(e, "#tn-pin")' />
                         <small>Con él y tu PIN se dan de alta las otras cajas.</small>
                     </label>
-                    <label class="tn-campo">PIN de @FichasEntrada.CifrasPin cifras
-                        <input id="tn-pin" type="password" inputmode="numeric" autocomplete="off" maxlength="@FichasEntrada.CifrasPin" @bind="_pin"
+                    <label class="tn-campo">PIN de @PinDeQuienAdministra.Cifras cifras
+                        <input id="tn-pin" type="password" inputmode="numeric" autocomplete="off" maxlength="@PinDeQuienAdministra.Cifras" @bind="_pin"
                                @bind:event="oninput" @onkeydown='e => AlTeclearAsync(e, "#tn-pin2")' />
                         <small>Con él entras a la caja. No se lo des a nadie.</small>
                     </label>
                     <label class="tn-campo">El PIN otra vez
-                        <input id="tn-pin2" type="password" inputmode="numeric" autocomplete="off" maxlength="@FichasEntrada.CifrasPin" @bind="_pinOtraVez"
+                        <input id="tn-pin2" type="password" inputmode="numeric" autocomplete="off" maxlength="@PinDeQuienAdministra.Cifras" @bind="_pinOtraVez"
                                @bind:event="oninput" @onkeydown="e => AlTeclearAsync(e, null)" />
                     </label>
                 </div>
@@ -180,7 +180,7 @@
         1 => TiendaNueva.RevisarSucursal(_sucursal)
             ?? TiendaNueva.RevisarRenglones(TiendaNueva.Renglones(_encabezado), "encabezado")
             ?? TiendaNueva.RevisarRenglones(TiendaNueva.Renglones(_pie), "pie"),
-        2 => TiendaNueva.RevisarNombre(_nombre) ?? TiendaNueva.RevisarUsuario(_usuario) ?? FichasEntrada.RevisarPinNuevo(_pin, _pinOtraVez),
+        2 => TiendaNueva.RevisarNombre(_nombre) ?? TiendaNueva.RevisarUsuario(_usuario) ?? PinDeQuienAdministra.Revisar(_pin, _pinOtraVez, administra: true, ""),
         _ => TiendaNueva.RevisarCaja(_caja),
     };
 

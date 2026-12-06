@@ -47,6 +47,31 @@ public static class LlaveFijada
     }
 
     /// <summary>
+    /// La llave pública de un certificado como la guarda la caja (SubjectPublicKeyInfo en base64): la que se aprende en el alta, antes de
+    /// tener otra con qué compararla (decisión 1, «El alta de una caja o un celular nuevo»). Vacía si no se lee.
+    /// </summary>
+    public static string? LlaveDe(X509Certificate? certificado)
+    {
+        if (certificado is null)
+            return null;
+        var propio = certificado as X509Certificate2;
+        var leido = propio ?? X509CertificateLoader.LoadCertificate(certificado.GetRawCertData());
+        try
+        {
+            return Convert.ToBase64String(leido.PublicKey.ExportSubjectPublicKeyInfo());
+        }
+        catch (CryptographicException)
+        {
+            return null;
+        }
+        finally
+        {
+            if (propio is null)
+                leido.Dispose();
+        }
+    }
+
+    /// <summary>
     /// La revisión del certificado para un cliente de .NET (<see cref="SslClientAuthenticationOptions.RemoteCertificateValidationCallback"/>):
     /// solo la llave guardada, la que diga <paramref name="llaveDelServicio"/> en el momento del saludo (cambia al dar de alta otra
     /// vez o al cambiar la llave del servicio). Los errores de la cadena y del nombre se ignoran a propósito: lo fijado es la llave.

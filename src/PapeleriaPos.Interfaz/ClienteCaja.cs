@@ -62,7 +62,7 @@ public sealed record CodigoDeLaPrincipal(ProductoVentaDto? Producto, bool Contes
 }
 
 /// <summary>A qué servicio habla esta PC y como qué caja. La ventana de Windows la guarda al dar de alta la caja.</summary>
-public sealed class ConexionCaja
+public sealed partial class ConexionCaja
 {
     public required Uri Servicio { get; set; }
 
@@ -144,24 +144,46 @@ public sealed partial class ClienteCaja(HttpClient http, ConexionCaja conexion, 
 {
     public const string EncabezadoLlave = "X-Caja-Llave";
 
-    private readonly Transporte _http = new(http, conexion);
+    /// <summary>La sesión de quien entró en este circuito (auditoría 2, 2G) y las dos salidas que la llevan en cada llamada.</summary>
+    private readonly (SesionDelCircuito Sesion, Transporte Http, Transporte Archivos) _red = Armar(http, conexion, descargas);
 
-    private readonly Transporte _archivos = new(descargas ?? http, conexion);
+    private static (SesionDelCircuito, Transporte, Transporte) Armar(HttpClient http, ConexionCaja conexion, HttpClient? descargas)
+    {
+        var sesion = new SesionDelCircuito();
+        return (sesion, new Transporte(http, conexion, sesion), new Transporte(descargas ?? http, conexion, sesion));
+    }
+
+    /// <summary>La sesión de quien entró en este circuito (auditoría 2, 2G): la lleva cada llamada.</summary>
+    public SesionDelCircuito Sesion => _red.Sesion;
+
+    private Transporte _http => _red.Http;
+
+    private Transporte _archivos => _red.Archivos;
+
+    /// <summary>La conexión de esta caja, para las otras partes de la clase.</summary>
+    private ConexionCaja _conexion => conexion;
 
     public Task<List<CajaDto>> CajasAsync() =>
         ConRespaldoAsync(async () => (await _http.GetAsync<List<CajaDto>>("api/cajas"))!, l => l.Cajas());
 
-    public Task<SesionDto> EntrarAsync(string usuario, string pin) =>
-        ConRespaldoAsync(() => _http.PostAsync<SesionDto>("api/sesion", new SolicitudEntrada(usuario, pin)), l => l.Entrar(usuario, pin));
+    public Task<SesionDto> EntrarAsync(string usuario, string pin)
+    {
+        Sesion.Olvidar();
+        return ConRespaldoAsync(() => _http.PostAsync<SesionDto>("api/sesion", new SolicitudEntrada(usuario, pin)), l => l.Entrar(usuario, pin));
+    }
 
     /// <summary>Las fichas de la entrada: quién entra en esta caja, con su letra. Sin conexión, de la copia local.</summary>
     public Task<List<FichaUsuarioDto>> FichasAsync(Guid cajaId) =>
         ConRespaldoAsync(async () => await _http.GetAsync<List<FichaUsuarioDto>>($"api/cajas/{cajaId}/usuarios") ?? [], l => l.Fichas(cajaId));
 
     /// <summary>Entrar con la ficha que se tocó y el PIN. Sin conexión, el PIN se revisa con la copia local.</summary>
-    public Task<SesionDto> EntrarAsync(Guid cajaId, Guid usuarioId, string pin) =>
-        ConRespaldoAsync(() => _http.PostAsync<SesionDto>($"api/cajas/{cajaId}/sesion", new SolicitudEntradaFicha(usuarioId, pin)),
+    /// <remarks>La sesión del servicio (auditoría 2, 2G) llega en la cabecera de la respuesta; sin conexión no hay, y al volver se pide el PIN.</remarks>
+    public Task<SesionDto> EntrarAsync(Guid cajaId, Guid usuarioId, string pin)
+    {
+        Sesion.Olvidar();
+        return ConRespaldoAsync(() => _http.PostAsync<SesionDto>($"api/cajas/{cajaId}/sesion", new SolicitudEntradaFicha(usuarioId, pin)),
             l => l.Entrar(usuarioId, pin));
+    }
 
     /// <summary>
     /// Para abrir la caja sin esperar a la red (entrega 5, parte 3): esta caja y su turno como los conoce su copia, después de

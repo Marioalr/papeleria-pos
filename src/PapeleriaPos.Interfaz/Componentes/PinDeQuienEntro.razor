@@ -1,0 +1,116 @@
+@* El PIN de quien entró, otra vez (auditoría 2, 2G; docs/propuestas/sesion-y-tls.md, decisiones 2 y 4). Dos casos:
+   «Pon tu PIN nuevo»: quien administra entró con un PIN de antes de la red cifrada, o de menos de 6 cifras (A6-18), y antes de cualquier
+   otra cosa pone el nuevo, distinto, dos veces. «Pon tu PIN para seguir»: la caja principal ya no reconoce su sesión (se reinició, venció,
+   le cambiaron el PIN); lo que llevaba en la venta sigue debajo. Solo teclado: el foco va al PIN, Enter sigue y Esc sale a las fichas. *@
+@inject ClienteCaja Cliente
+@inject ModuloCaja Js
+
+<div class="@(Nuevo ? "centrado" : "velo")" role="dialog" aria-labelledby="pin-de-quien-entro">
+    <div class="tarjeta">
+        <h2 id="pin-de-quien-entro">@(Nuevo ? "Pon tu PIN nuevo" : "Pon tu PIN para seguir")</h2>
+        @if (Nuevo)
+        {
+            <p class="nota">
+                @Sesion.Nombre: quien administra usa un PIN de @PinDeQuienAdministra.Cifras cifras, distinto del de antes (el de antes pudo verse en
+                la red). Escríbelo dos veces.
+            </p>
+        }
+        else
+        {
+            <p class="nota">@Sesion.Nombre: la caja principal pide tu PIN otra vez. Lo que llevabas sigue aquí.</p>
+        }
+        <label>@(Nuevo ? "PIN nuevo" : "Tu PIN")
+            <input id="pin-quien-1" type="password" inputmode="numeric" autocomplete="off" maxlength="@PinDeQuienAdministra.Cifras" data-esc
+                   disabled="@_ocupado" value="@_pin" @oninput="e => _pin = e.Value?.ToString() ?? string.Empty"
+                   @onkeydown="e => TeclaAsync(e, primero: true)" />
+        </label>
+        @if (Nuevo)
+        {
+            <label>El PIN otra vez
+                <input id="pin-quien-2" type="password" inputmode="numeric" autocomplete="off" maxlength="@PinDeQuienAdministra.Cifras" data-esc
+                       disabled="@_ocupado" value="@_otraVez" @oninput="e => _otraVez = e.Value?.ToString() ?? string.Empty"
+                       @onkeydown="e => TeclaAsync(e, primero: false)" />
+            </label>
+        }
+        @if (_error is not null)
+        {
+            <p class="error" role="alert">@_error</p>
+        }
+        <div class="acciones">
+            <button class="boton" data-esc disabled="@_ocupado" @onclick="AlSalir">Salir</button>
+            <button class="boton principal" data-esc disabled="@_ocupado" @onclick="ListoAsync">@(Nuevo ? "Guardar" : "Seguir")</button>
+        </div>
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public CajaDto Caja { get; set; } = null!;
+    [Parameter, EditorRequired] public SesionDto Sesion { get; set; } = null!;
+
+    /// <summary>Quien administra pone su PIN nuevo; si no, el de siempre para seguir.</summary>
+    [Parameter] public bool Nuevo { get; set; }
+
+    [Parameter] public EventCallback AlListo { get; set; }
+    [Parameter] public EventCallback AlSalir { get; set; }
+
+    private string _pin = "";
+    private string _otraVez = "";
+    private string? _error;
+    private bool _ocupado;
+    private string? _enfocar = "#pin-quien-1";
+
+    protected override async Task OnAfterRenderAsync(bool primera)
+    {
+        if (_enfocar is { } selector)
+        {
+            _enfocar = null;
+            await Js.EnfocarAsync(selector);
+        }
+    }
+
+    private async Task TeclaAsync(KeyboardEventArgs e, bool primero)
+    {
+        if (e.Key == "Escape")
+            await AlSalir.InvokeAsync();
+        else if (e.Key == "Enter" && !e.Repeat)
+        {
+            if (Nuevo && primero)
+                _enfocar = "#pin-quien-2";
+            else
+                await ListoAsync();
+        }
+    }
+
+    private async Task ListoAsync()
+    {
+        if (_ocupado || _pin.Length == 0)
+            return;
+        (_ocupado, _error) = (true, null);
+        try
+        {
+            if (Nuevo)
+            {
+                if (PinDeQuienAdministra.Revisar(_pin, _otraVez, administra: true, "") is { } mal)
+                {
+                    (_error, _otraVez, _enfocar) = (mal, "", "#pin-quien-2");
+                    return;
+                }
+                await Cliente.PonerMiPinAsync(Caja.Id, Sesion.UsuarioId, _pin, _otraVez);
+            }
+            else
+            {
+                await Cliente.EntrarAsync(Caja.Id, Sesion.UsuarioId, _pin);
+            }
+            (_pin, _otraVez) = ("", "");
+            await AlListo.InvokeAsync();
+        }
+        catch (ErrorCaja ex)
+        {
+            (_error, _pin, _otraVez, _enfocar) = (ex.Message, "", "", "#pin-quien-1");
+        }
+        finally
+        {
+            _ocupado = false;
+        }
+    }
+}

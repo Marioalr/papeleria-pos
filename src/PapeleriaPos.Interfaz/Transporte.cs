@@ -6,8 +6,11 @@ using PapeleriaPos.Nucleo.Contratos;
 
 namespace PapeleriaPos.Interfaz;
 
-/// <summary>Las llamadas HTTP a la caja principal: cada una lleva la llave de esta caja y se convierte en <see cref="ErrorCaja"/> si falla.</summary>
-public sealed class Transporte(HttpClient http, ConexionCaja conexion)
+/// <summary>
+/// Las llamadas HTTP a la caja principal: cada una lleva la llave de esta caja y, si alguien entró, su sesión
+/// (<see cref="SesionDelCircuito"/>, auditoría 2, 2G); se convierte en <see cref="ErrorCaja"/> si falla.
+/// </summary>
+public sealed class Transporte(HttpClient http, ConexionCaja conexion, SesionDelCircuito? sesion = null)
 {
     /// <summary>
     /// Lo más que el cajero espera una lectura de la venta que también se puede hacer con la copia (entrar, el turno, los
@@ -44,10 +47,11 @@ public sealed class Transporte(HttpClient http, ConexionCaja conexion)
         return (await LeerAsync<T>(respuesta))!;
     }
 
+    /// <param name="conLlave">Otra llave de esta caja en lugar de la guardada: solo el estreno de la nueva (<see cref="EstrenoDeLaLlave"/>).</param>
     public async Task<T?> GetAsync<T>(
-        string url, bool nadaEsNulo = false, bool noEncontradoEsNulo = false, Uri? servicio = null, TimeSpan? espera = null)
+        string url, bool nadaEsNulo = false, bool noEncontradoEsNulo = false, Uri? servicio = null, TimeSpan? espera = null, string? conLlave = null)
     {
-        using var respuesta = await EnviarAsync(HttpMethod.Get, url, servicio: servicio, espera: espera);
+        using var respuesta = await EnviarAsync(HttpMethod.Get, url, servicio: servicio, espera: espera, conLlave: conLlave);
         if ((nadaEsNulo && respuesta.StatusCode == HttpStatusCode.NoContent) || (noEncontradoEsNulo && respuesta.StatusCode == HttpStatusCode.NotFound))
             return default;
         await RevisarAsync(respuesta);
@@ -99,9 +103,11 @@ public sealed class Transporte(HttpClient http, ConexionCaja conexion)
         return new ArchivoPorGuardar(nombre, tipo, await respuesta.Content.ReadAsByteArrayAsync());
     }
 
-    public async Task<T> PostAsync<T>(string url, object? cuerpo, bool sinRespuesta = false, Uri? servicio = null, TimeSpan? espera = null)
+    /// <param name="conLlave">Otra llave de esta caja en lugar de la guardada: solo el estreno de la nueva (<see cref="EstrenoDeLaLlave"/>).</param>
+    public async Task<T> PostAsync<T>(string url, object? cuerpo, bool sinRespuesta = false, Uri? servicio = null, TimeSpan? espera = null,
+        string? conLlave = null)
     {
-        using var respuesta = await EnviarAsync(HttpMethod.Post, url, cuerpo, servicio, espera);
+        using var respuesta = await EnviarAsync(HttpMethod.Post, url, cuerpo, servicio, espera, conLlave: conLlave);
         await RevisarAsync(respuesta);
         return sinRespuesta ? default! : (await LeerAsync<T>(respuesta))!;
     }
@@ -116,15 +122,20 @@ public sealed class Transporte(HttpClient http, ConexionCaja conexion)
     /// <summary>Cada llamada va a la caja principal guardada y lleva la llave de esta caja.</summary>
     private async Task<HttpResponseMessage> EnviarAsync(
         HttpMethod metodo, string url, object? cuerpo = null, Uri? servicio = null, TimeSpan? espera = null, HttpContent? contenido = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default, string? conLlave = null)
     {
         // La prueba con una persona real puede simular que no hay conexión (lo suyo, la guía y los avisos, sí contesta).
         if (conexion.SimularSinConexion && !url.StartsWith("api/prueba/", StringComparison.Ordinal))
             throw new ErrorCaja("No hay conexión con el servicio de la caja principal (simulado en la prueba).", "sin-conexion") { NoSeMando = true };
-        using var mensaje = new HttpRequestMessage(metodo, new Uri(servicio ?? conexion.Servicio, url));
+        using var mensaje = new HttpRequestMessage(metodo, new Uri(servicio ?? conexion.Destino, url));
         // Mientras la caja principal no pruebe otra vez quién es (después de una caída), la llave no sale (ConexionCaja.SinComprobar).
-        if ((conexion.Llave ?? conexion.LlaveDeLaPagina) is { } llave && !conexion.SinComprobar)
+        if ((conLlave ?? conexion.Llave ?? conexion.LlaveDeLaPagina) is { } llave && !conexion.SinComprobar)
+        {
             mensaje.Headers.Add(ClienteCaja.EncabezadoLlave, llave);
+            // La sesión va junto a la llave, nunca en la dirección (las direcciones van a registros), y sin la llave tampoco sale.
+            if (sesion?.Texto is { } deQuienEntro)
+                mensaje.Headers.Add(RutasDeLaRedCifrada.EncabezadoSesion, deQuienEntro);
+        }
         if (contenido is not null)
             mensaje.Content = contenido;
         else if (metodo != HttpMethod.Get)
@@ -135,7 +146,9 @@ public sealed class Transporte(HttpClient http, ConexionCaja conexion)
         limite.CancelAfter(espera ?? Timeout.InfiniteTimeSpan);
         try
         {
-            return await http.SendAsync(mensaje, limite.Token);
+            var respuesta = await http.SendAsync(mensaje, limite.Token);
+            sesion?.Recibir(respuesta);
+            return respuesta;
         }
         catch (TaskCanceledException)
         {
@@ -157,7 +170,7 @@ public sealed class Transporte(HttpClient http, ConexionCaja conexion)
     /// </summary>
     public async Task<HttpResponseMessage?> AbrirAvisoAsync(string url, TimeSpan espera, CancellationToken ct)
     {
-        using var mensaje = new HttpRequestMessage(HttpMethod.Get, new Uri(conexion.Servicio, url));
+        using var mensaje = new HttpRequestMessage(HttpMethod.Get, new Uri(conexion.Destino, url));
         if ((conexion.Llave ?? conexion.LlaveDeLaPagina) is { } llave && !conexion.SinComprobar)
             mensaje.Headers.Add(ClienteCaja.EncabezadoLlave, llave);
         mensaje.Headers.Accept.ParseAdd("text/event-stream");
@@ -189,7 +202,7 @@ public sealed class Transporte(HttpClient http, ConexionCaja conexion)
         return respuesta;
     }
 
-    private static async Task RevisarAsync(HttpResponseMessage respuesta)
+    private async Task RevisarAsync(HttpResponseMessage respuesta)
     {
         if (respuesta.IsSuccessStatusCode)
             return;
@@ -211,6 +224,9 @@ public sealed class Transporte(HttpClient http, ConexionCaja conexion)
         {
             // Sin mensaje del servicio: se usa el genérico.
         }
+        // La sesión ya no vale: la pantalla pide el PIN de la misma persona (auditoría 2, 2G).
+        if (respuesta.StatusCode == HttpStatusCode.Unauthorized && SesionDelCircuito.EsDeSesion(error?.Codigo))
+            sesion?.Perdida(error!.Codigo!);
         throw new ErrorCaja(error?.Mensaje ?? ((int)respuesta.StatusCode >= 500
             ? "Hubo un problema al guardar esto y quedó anotado. Vuelve a intentarlo; si sigue igual, avísale al dueño."
             : "Esta caja y el servicio no se entendieron (puede ser otra versión): avísale a quien instaló."), error?.Codigo)

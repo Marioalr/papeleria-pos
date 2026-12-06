@@ -42,7 +42,7 @@ public sealed record NoSubio(long Orden, string Que, DateTime FechaLocal, long? 
 /// como sin conexión hasta que esté buena.
 /// </para>
 /// </summary>
-public sealed class Contingencia
+public sealed partial class Contingencia
 {
     private static readonly TimeSpan Latido = TimeSpan.FromSeconds(5);
 
@@ -812,6 +812,43 @@ public sealed class Contingencia
         }
     }
 
+    /// <summary>Cada cuánto se vuelve a intentar estrenar la llave si no se pudo (una caja principal todavía sin la red cifrada).</summary>
+    public static readonly TimeSpan EstrenoOtraVez = TimeSpan.FromMinutes(5);
+
+    private long? _estrenoIntentado;
+
+    /// <summary>
+    /// La caja principal todavía no habla cifrado (una de antes de la red cifrada): esta caja sigue por HTTP con su llave de antes, y la
+    /// franja dice «Sin cifrar: actualiza la caja principal» (docs/propuestas/sesion-y-tls.md, decisión 6).
+    /// </summary>
+    public bool PrincipalSinCifrar { get; private set; }
+
+    /// <summary>
+    /// La primera vez que la caja principal ya probó quién es: la llave de esta caja se cambia por una nueva (auditoría 2, A6-12,
+    /// <see cref="EstrenoDeLaLlave"/>). Si no se puede, sigue con la de ahora y lo intenta otra vez en <see cref="EstrenoOtraVez"/>.
+    /// </summary>
+    private async Task EstrenarLaLlaveSiFaltaAsync()
+    {
+        if (!EstrenoDeLaLlave.Falta(_conexion) || (_estrenoIntentado is { } antes && _reloj.GetElapsedTime(antes) < EstrenoOtraVez))
+            return;
+        _estrenoIntentado = _reloj.GetTimestamp();
+        var sinCifrarAntes = PrincipalSinCifrar;
+        try
+        {
+            await EstrenoDeLaLlave.EstrenarAsync(_http, _conexion);
+            PrincipalSinCifrar = false;
+            Cambio?.Invoke();
+        }
+        catch (ErrorCaja ex)
+        {
+            // Sin la red cifrada todavía (o se cortó a la mitad): la llave de ahora sigue sirviendo. Si el puerto cifrado no contesta (o la
+            // ruta no existe) mientras el HTTP sí, la caja principal es de antes.
+            PrincipalSinCifrar = !_conexion.ServicioEsEstaPc && (ex.Codigo == "sin-conexion" || ex.Estado == 404);
+            if (PrincipalSinCifrar != sinCifrarAntes)
+                Cambio?.Invoke();
+        }
+    }
+
     /// <summary>
     /// Pregunta si la caja principal contesta; si sí, sube lo pendiente y renueva la copia si cambió. Corre fuera del hilo
     /// de la pantalla aunque lo pida ella (la franja de la prueba): bajar la copia y armar su foto no la detiene.
@@ -834,6 +871,7 @@ public sealed class Contingencia
             _redDeLaCaja?.Latido(null, _red.Estado, null);
             return;
         }
+        await EstrenarLaLlaveSiFaltaAsync();
         EstadoServicioDto? estado;
         var desde = _reloj.GetTimestamp();
         try

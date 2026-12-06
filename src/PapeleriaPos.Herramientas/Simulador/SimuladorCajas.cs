@@ -126,6 +126,12 @@ public sealed class SimuladorCajas(OpcionesSimulador opciones, Uri servicio, Fun
         return resultado;
     }
 
+    /// <summary>La caja del dueño en la simulación (la de la caja principal en la tienda).</summary>
+    internal const string NombreDeLaOficina = "Oficina del simulador";
+
+    /// <summary>De tres letras: las de las cajas simuladas son de dos (SA, SB…).</summary>
+    internal const string SerieDeLaOficina = "SOF";
+
     private async Task SimularAsync(ResultadoSimulacion resultado, DiaSimulado dia, string carpeta, HttpClient plano, MuestreoDeMemoria? memoria,
         HashSet<CajaSimulada> cerradas, CancellationToken ct)
     {
@@ -164,9 +170,13 @@ public sealed class SimuladorCajas(OpcionesSimulador opciones, Uri servicio, Fun
         await Task.WhenAll(cajas.Select(c => c.AbrirAsync(ct)));
         resultado.Notas.AddRange(cajas.Select(c => c.TurnoDeOtraCorrida).OfType<string>());
 
-        // El dueño, en la caja principal: cambia el precio a media jornada y al final ve el corte del día.
+        // El dueño, en la caja principal: cambia el precio a media jornada y al final ve el corte del día. Con su propia caja dada de alta: con
+        // la llave de una caja hay una sola sesión (auditoría 2, 2G), y entrar con la de la caja 1 sacaría a quien atiende ahí.
+        var dadaOficina = await alta.AltaAsync(servicio, new SolicitudAltaCaja(opciones.Dueno.Usuario, opciones.Dueno.Pin, sucursal.Id,
+            sucursal.Cajas.FirstOrDefault(c => c.Nombre == NombreDeLaOficina)?.Id, NombreDeLaOficina, SerieDeLaOficina,
+            $"{Environment.MachineName} (simulador, oficina)"));
         using var deLaOficina = new HttpClient(red(false)) { Timeout = TimeSpan.FromMinutes(2) };
-        var oficina = new ClienteCaja(deLaOficina, new ConexionCaja { Servicio = servicio, CajaId = cajas[0].Caja.Id, Llave = cajas[0].Conexion.Llave });
+        var oficina = new ClienteCaja(deLaOficina, new ConexionCaja { Servicio = servicio, CajaId = dadaOficina.Caja.Id, Llave = dadaOficina.Llave });
         var dueno = await oficina.EntrarAsync(opciones.Dueno.Usuario, opciones.Dueno.Pin);
 
         // ── El guion del día, con la copia recién bajada ──

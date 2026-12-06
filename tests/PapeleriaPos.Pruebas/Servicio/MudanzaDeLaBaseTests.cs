@@ -2086,13 +2086,13 @@ public sealed class MudanzaDeLaBaseTests(BaseParaMudar semilla) : IClassFixture<
         Assert.Contains("  Grave  MudanzaDeLaBase  La base de esta PC se sacó para mudarla a otra PC el ", delDia);
 
         // 3. pin-usuario con la marca: contesta lo suyo (le cambia el PIN al dueño), no lo de la marca.
-        var pin = await ProgramaDelServicioAsync(pc, puerto, [PinUsuario.Verbo, "--usuario", "dueno"], (PinUsuario.VariablePin, "2468"));
+        var pin = await ProgramaDelServicioAsync(pc, puerto, [PinUsuario.Verbo, "--usuario", "dueno"], (PinUsuario.VariablePin, "246813"));
 
         Assert.True(pin.Codigo == 0, pin.Todo);
         Assert.Contains("Listo: ", pin.Salida);
         Assert.DoesNotContain("para mudarla", pin.Todo);
         await using (var db = pc.Base())
-            Assert.Equal(ResultadoPin.Correcto, (await db.Usuarios.SingleAsync(u => u.NombreUsuario == "dueno")).VerificarPin("2468", DateTime.UtcNow));
+            Assert.Equal(ResultadoPin.Correcto, (await db.Usuarios.SingleAsync(u => u.NombreUsuario == "dueno")).VerificarPin("246813", DateTime.UtcNow));
 
         // 4. «Terminar la mudanza» aparta la base y deja la marca para el final: si se corta ahí, el programa tampoco arranca, y no hace
         // una base vacía en su lugar.

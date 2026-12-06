@@ -52,8 +52,20 @@ public sealed class RedCaja : IDisposable
         Fondo = new HttpClient(fondo) { Timeout = Timeout.InfiniteTimeSpan };
     }
 
-    /// <summary>La de la caja de verdad: conectar a la caja principal tarda en la red de la tienda milisegundos.</summary>
-    public static RedCaja Crear() => new(Manejador(TimeSpan.FromSeconds(2)), Manejador(TimeSpan.FromSeconds(3)));
+    /// <summary>
+    /// El saludo TLS con la caja principal (auditoría 2, A6-12; docs/propuestas/sesion-y-tls.md, «La primera conexión»): la primera
+    /// conexión del programa puede tardar mientras Windows prepara lo suyo. Va aparte de conectar: una caja principal apagada se nota
+    /// en lo que tarda conectar, como antes, y un saludo lento no se confunde con «sin conexión». Las operaciones de la venta llevan su
+    /// plazo, mucho menor; por eso la ventana calienta la primera conexión al abrir (<see cref="ClienteCaja.CalentarAsync"/>).
+    /// </summary>
+    public static readonly TimeSpan Saludo = TimeSpan.FromSeconds(15);
+
+    /// <summary>
+    /// La de la caja de verdad: conectar a la caja principal tarda en la red de la tienda milisegundos. Por TLS, con la llave del
+    /// servicio que tenga la conexión en ese momento; si cambia, las conexiones de antes se tiran.
+    /// </summary>
+    public static RedCaja Crear(ConexionCaja conexion) =>
+        new(new ManejadorDeLaPrincipal(conexion, TimeSpan.FromSeconds(2)), new ManejadorDeLaPrincipal(conexion, TimeSpan.FromSeconds(3)));
 
     public HttpClient Interactivo { get; }
 
@@ -64,26 +76,51 @@ public sealed class RedCaja : IDisposable
 
     /// <summary>Un manejador con el keepalive de TCP y las conexiones que se renuevan.</summary>
     /// <param name="conectar">Lo más que se espera a conectar (si la caja principal está apagada, falla en este tiempo).</param>
-    /// <remarks>Sin proxy: la llave de la caja (X-Caja-Llave) va directo a la caja principal, nunca a un proxy de la red (WPAD).</remarks>
-    public static SocketsHttpHandler Manejador(TimeSpan conectar) => new()
+    /// <param name="llaveDelServicio">
+    /// Para hablar por TLS: la llave pública del servicio, la única que se acepta (<see cref="LlaveFijada"/>). Entonces el plazo del
+    /// manejador es conectar más <see cref="Saludo"/>, y conectar (TCP) lleva el suyo dentro de <see cref="ConectarAsync"/>. Sin ella,
+    /// el manejador de siempre, y una dirección <c>https</c> no saluda con nadie.
+    /// </param>
+    /// <remarks>
+    /// Sin proxy: la llave de la caja (X-Caja-Llave) va directo a la caja principal, nunca a un proxy de la red (WPAD). Sin seguir
+    /// redirecciones: lo que cuenta es lo que contesta la caja principal, no a dónde mande.
+    /// </remarks>
+    /// <param name="saludo">Lo más que se espera el saludo TLS (las pruebas lo acortan); sin él, <see cref="Saludo"/>.</param>
+    public static SocketsHttpHandler Manejador(TimeSpan conectar, string? llaveDelServicio = null, TimeSpan? saludo = null) => new()
     {
         UseProxy = false,
-        ConnectTimeout = conectar,
+        AllowAutoRedirect = false,
+        ConnectTimeout = llaveDelServicio is null ? conectar : conectar + (saludo ?? Saludo),
         PooledConnectionLifetime = VidaDeLaConexion,
         PooledConnectionIdleTimeout = ConexionSinUsar,
         AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Brotli,
-        ConnectCallback = ConectarAsync,
+        ConnectCallback = llaveDelServicio is null ? ConectarAsync : (contexto, ct) => ConectarAsync(contexto, conectar, ct),
+        SslOptions = { RemoteCertificateValidationCallback = LlaveFijada.Revision(() => llaveDelServicio) },
     };
 
     /// <summary>Abre la conexión con el keepalive de TCP puesto (<see cref="ConKeepAlive"/>).</summary>
-    internal static async ValueTask<Stream> ConectarAsync(SocketsHttpConnectionContext contexto, CancellationToken ct)
+    internal static ValueTask<Stream> ConectarAsync(SocketsHttpConnectionContext contexto, CancellationToken ct) =>
+        ConectarAsync(contexto, Timeout.InfiniteTimeSpan, ct);
+
+    /// <summary>
+    /// Abre la conexión con el keepalive de TCP puesto, con su propio plazo para conectar (por TLS, el del manejador incluye el saludo).
+    /// Si no conecta a tiempo, es «no se pudo conectar», como una caja principal apagada.
+    /// </summary>
+    internal static async ValueTask<Stream> ConectarAsync(SocketsHttpConnectionContext contexto, TimeSpan conectar, CancellationToken ct)
     {
         var socket = new Socket(SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
+        using var plazo = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        plazo.CancelAfter(conectar);
         try
         {
             ConKeepAlive(socket);
-            await socket.ConnectAsync(contexto.DnsEndPoint, ct);
+            await socket.ConnectAsync(contexto.DnsEndPoint, plazo.Token);
             return new NetworkStream(socket, ownsSocket: true);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            socket.Dispose();
+            throw new SocketException((int)SocketError.TimedOut);
         }
         catch
         {
@@ -122,5 +159,56 @@ public sealed class RedCaja : IDisposable
         Descargas.Dispose();
         Interactivo.Dispose();
         Fondo.Dispose();
+    }
+}
+
+/// <summary>
+/// El manejador de una caja con su caja principal (auditoría 2, A6-12): el de <see cref="RedCaja.Manejador"/> con la llave del
+/// servicio que tenga la conexión, y uno nuevo cada vez que esa llave cambia (al darse de alta otra vez, o cuando el servicio cambia
+/// la suya): las conexiones abiertas con la llave de antes se tiran, nunca se reúsan con la nueva.
+/// </summary>
+internal sealed class ManejadorDeLaPrincipal(ConexionCaja conexion, TimeSpan conectar) : HttpMessageHandler
+{
+    private readonly Lock _candado = new();
+    private string? _llave;
+    private HttpMessageInvoker? _actual;
+    private volatile bool _cerrado;
+
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage peticion, CancellationToken ct)
+    {
+        try
+        {
+            return await Actual().SendAsync(peticion, ct);
+        }
+        catch (ObjectDisposedException ex) when (!_cerrado)
+        {
+            // Justo cambió la llave y este manejador se tiró antes de mandar: como si no hubiera conexión (la siguiente va por el nuevo).
+            throw new HttpRequestException(HttpRequestError.ConnectionError, "La llave del servicio cambió antes de mandar.", ex);
+        }
+    }
+
+    private HttpMessageInvoker Actual()
+    {
+        var llave = conexion.LlaveDelServicio;
+        lock (_candado)
+        {
+            if (_actual is null || _llave != llave)
+            {
+                _actual?.Dispose();
+                (_llave, _actual) = (llave, new HttpMessageInvoker(RedCaja.Manejador(conectar, llave), disposeHandler: true));
+            }
+            return _actual;
+        }
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+            lock (_candado)
+            {
+                _cerrado = true;
+                _actual?.Dispose();
+            }
+        base.Dispose(disposing);
     }
 }

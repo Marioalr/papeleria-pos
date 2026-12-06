@@ -22,11 +22,18 @@ public sealed class LlaveDelServicio : IDisposable
 
     private readonly ECDsa _privada;
 
-    private LlaveDelServicio(ECDsa privada)
+    private LlaveDelServicio(ECDsa privada, bool nueva = false)
     {
         _privada = privada;
         Publica = Convert.ToBase64String(privada.ExportSubjectPublicKeyInfo());
+        Nueva = nueva;
     }
+
+    /// <summary>
+    /// Se hizo al arrancar esta vez (no había, o la que había no se pudo leer: una PC nueva). Con una nueva no hay transición a la red
+    /// cifrada: las cajas con la llave de antes se dan de alta otra vez de todos modos (auditoría 2, decisión 6).
+    /// </summary>
+    public bool Nueva { get; }
 
     /// <summary>La llave pública, en base64 (SubjectPublicKeyInfo): la que recuerdan las cajas.</summary>
     public string Publica { get; }
@@ -61,7 +68,7 @@ public sealed class LlaveDelServicio : IDisposable
         }
         var nueva = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         Guardar(archivo, Cerrar(nueva.ExportPkcs8PrivateKey()));
-        return new LlaveDelServicio(nueva);
+        return new LlaveDelServicio(nueva, nueva: true);
     }
 
     private static byte[] Cerrar(byte[] pkcs8) =>

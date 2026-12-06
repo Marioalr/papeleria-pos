@@ -31,6 +31,15 @@ public static partial class SeguridadCajas
             return;
         }
 
+        // Por el HTTP de la red (decisión 6) solo habla una caja de antes, y el alta ya solo se hace cifrada, desde el primer arranque.
+        var porLaRed = PorElHttpDeLaRed(contexto);
+        if (porLaRed && ruta.StartsWithSegments("/api/alta"))
+        {
+            contexto.Response.StatusCode = StatusCodes.Status403Forbidden;
+            await contexto.Response.WriteAsJsonAsync(new ErrorDto(ApiCajas.ActualizaEsteEquipo, ApiCajas.CodigoActualizaEsteEquipo));
+            return;
+        }
+
         // Con llave, se sabe qué caja es (y que sigue viva: su latido pasa por aquí, para la alerta de caja sin conexión). La huella se
         // busca en sus dos formas (auditoría 2, A6-12): la de antes y la nueva.
         var llave = contexto.Request.Headers[Encabezado].ToString();
@@ -42,11 +51,26 @@ public static partial class SeguridadCajas
             var deLaLlave = llaves is not null ? await llaves.CajaAsync(db, llave) : await LlavesDeCajas.BuscarAsync(db, LlaveCaja.Guardadas(llave));
             if (deLaLlave is { } conocida)
             {
+                // Cerrado el HTTP de la red, una llave de antes ya no sirve para nada, tampoco por TLS: el equipo se da de alta otra vez. Solo
+                // la caja principal desde su misma PC, que la estrena en cuanto abre su ventana (decisión 6).
+                if (conocida.DeAntes && !(conocida.EsPrincipal && DesdeEstaPc(contexto)) && YaCerrada(contexto, db))
+                {
+                    contexto.Response.StatusCode = StatusCodes.Status401Unauthorized;
+                    await contexto.Response.WriteAsJsonAsync(new ErrorDto(LlaveDeAntesYaNoSirve, "caja-sin-alta"));
+                    return;
+                }
                 // Por TLS, una llave de antes (pudo verse en la red) solo sirve para estrenar la nueva (decisión 6).
                 if (conocida.DeAntes && contexto.Request.IsHttps && !EsElPrimerPasoDeLaLlaveNueva(ruta, conocida.Caja))
                 {
                     contexto.Response.StatusCode = StatusCodes.Status401Unauthorized;
                     await contexto.Response.WriteAsJsonAsync(new ErrorDto("Esta caja tiene que estrenar su llave antes de seguir.", CodigoEstrenaTuLlave));
+                    return;
+                }
+                // Y por el HTTP de la red, una llave nueva no sirve: ese equipo ya habla cifrado.
+                if (!conocida.DeAntes && porLaRed)
+                {
+                    contexto.Response.StatusCode = StatusCodes.Status401Unauthorized;
+                    await contexto.Response.WriteAsJsonAsync(new ErrorDto(LlaveNuevaSinCifrar, ApiLlavesDeLosEquipos.SoloCifrado));
                     return;
                 }
                 contexto.Items[CajaDeLaLlave] = conocida.Caja;
@@ -65,7 +89,7 @@ public static partial class SeguridadCajas
         // nueva: la ruta revisa que sea la que se anotó en el primero.
         if (contexto.Items.ContainsKey(CajaDeLaLlave) || ruta.StartsWithSegments("/api/estado") || ruta.StartsWithSegments("/api/alta")
             || ruta.StartsWithSegments("/api/identidad") || EsDeLaPagina(contexto, llave) || SinLlaveDesdeEstaPc(contexto)
-            || (llave.Length > 0 && HttpMethods.IsPost(contexto.Request.Method) && RutaDeConfirmarLlaveNueva().IsMatch(ruta.Value ?? "")))
+            || (llave.Length > 0 && !porLaRed && HttpMethods.IsPost(contexto.Request.Method) && RutaDeConfirmarLlaveNueva().IsMatch(ruta.Value ?? "")))
         {
             await siguiente(contexto);
             return;
@@ -73,6 +97,23 @@ public static partial class SeguridadCajas
         contexto.Response.StatusCode = StatusCodes.Status401Unauthorized;
         await contexto.Response.WriteAsJsonAsync(new ErrorDto("Esta PC no está dada de alta como caja: el dueño la da de alta con su PIN.", "caja-sin-alta"));
     });
+
+    /// <summary>Lo que se le contesta a una llave de antes con el HTTP de la red ya cerrado.</summary>
+    public const string LlaveDeAntesYaNoSirve =
+        "Esta caja se dio de alta antes de la red cifrada y ya no puede conectarse: actualízala y el dueño la da de alta otra vez.";
+
+    /// <summary>Lo que se le contesta a una llave nueva por el HTTP de la red.</summary>
+    public const string LlaveNuevaSinCifrar = "Este equipo ya habla cifrado: por aquí ya no se conecta.";
+
+    /// <summary>
+    /// Si la petición llega por el HTTP de la red (el 5080 desde otra PC, decisión 6): ni TLS ni desde esta misma PC. Sin dirección es una
+    /// llamada dentro del mismo proceso (las pruebas), como desde esta PC.
+    /// </summary>
+    internal static bool PorElHttpDeLaRed(HttpContext contexto) =>
+        contexto.Connection.RemoteIpAddress is not null && !contexto.Request.IsHttps && !DesdeEstaPc(contexto);
+
+    private static bool YaCerrada(HttpContext contexto, PosDbContext db) =>
+        contexto.RequestServices.GetService<TransicionDeLaRed>()?.EtapaA(db.Reloj.GetUtcNow().UtcDateTime) == TransicionDeLaRed.Etapa.Cerrada;
 
     /// <summary>Si la llave de esta petición es de la forma de antes (<see cref="LlavesDeCajas.Conocida.DeAntes"/>).</summary>
     internal const string LlaveDeAntes = "llave-de-antes";
@@ -203,6 +244,12 @@ public static partial class SeguridadCajas
             var pedidas = new List<Guid>();
             if (http.Request.RouteValues.TryGetValue("cajaId", out var caja) && Guid.TryParse(caja?.ToString(), out var cajaId))
                 pedidas.Add(cajaId);
+            // También la de la consulta (auditoría 2, 2G, decisión 5): «?cajaId=» de otra caja tampoco. Cualquiera de las que traiga.
+            if (http.Request.Query.TryGetValue("cajaId", out var enConsulta))
+            {
+                foreach (var texto in enConsulta)
+                    pedidas.Add(Guid.TryParse(texto, out var deConsulta) ? deConsulta : Guid.Empty);
+            }
             if (http.Request.RouteValues.TryGetValue("turnoId", out var turno) && Guid.TryParse(turno?.ToString(), out var turnoId))
             {
                 var db = http.RequestServices.GetRequiredService<PosDbContext>();

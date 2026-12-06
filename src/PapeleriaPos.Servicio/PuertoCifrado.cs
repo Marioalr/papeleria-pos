@@ -30,6 +30,11 @@ public static class PuertoCifrado
         var urls = builder.Configuration["urls"];
         if (string.IsNullOrWhiteSpace(urls) || urls.Contains("https://", StringComparison.OrdinalIgnoreCase))
             return;
+        // Cerrada la transición (decisión 6), el HTTP solo escucha en esta misma PC: la ventana de la caja principal y los scripts.
+        // Con una base por poner (la mudanza), la de una tienda nueva todavía no: puede traer llaves de antes (TransicionDeLaRed.Reabrir).
+        var laBase = Path.GetFullPath(new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder(RutasServicio.CadenaConexion(builder.Configuration)).DataSource);
+        if (TransicionDeLaRed.YaCerrada(TransicionDeLaRed.Archivo(laBase), laBase + ".restaurar"))
+            urls = SoloEnEstaPc(urls);
         builder.WebHost.UseUrls($"{urls};https://*:{Puerto(builder.Configuration)}");
         builder.WebHost.ConfigureKestrel(kestrel => kestrel.ConfigureHttpsDefaults(tls =>
         {
@@ -38,6 +43,14 @@ public static class PuertoCifrado
             tls.ServerCertificateSelector = (_, _) => kestrel.ApplicationServices.GetRequiredService<CertificadoDelServicio>().Certificado;
         }));
     }
+
+    /// <summary>
+    /// Las direcciones HTTP de la red, solo en esta misma PC: «http://*:5080» (o 0.0.0.0, «+», [::]) pasa a «http://localhost:5080». Las que
+    /// ya son de una IP o de un nombre se quedan como están (las puso alguien a propósito).
+    /// </summary>
+    public static string SoloEnEstaPc(string urls) => string.Join(';', urls.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+        .Select(url => System.Text.RegularExpressions.Regex.Replace(url, @"^(http://)(\*|\+|0\.0\.0\.0|\[::\])(:\d+)?", "${1}localhost$3",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase)));
 
     /// <summary>Por TLS, solo <c>/api</c>: lo demás contesta 404 sin llegar a la página.</summary>
     internal static IApplicationBuilder SoloLaApiPorTls(this IApplicationBuilder app) => app.Use(async (contexto, siguiente) =>

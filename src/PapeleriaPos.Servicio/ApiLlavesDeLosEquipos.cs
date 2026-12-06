@@ -89,6 +89,10 @@ public static class ApiLlavesDeLosEquipos
             return new LlaveEstrenadaDto(tipo);
         });
 
+        // Configuración › Cajas: la huella larga que el dueño compara con la del equipo nuevo al darlo de alta (decisión 1).
+        api.MapGet("/red-cifrada/huella", (Lazy<LlaveDelServicio> llave) =>
+            new HuellaDelServicioDto(HuellaLarga.De(llave.Value.Publica)!, llave.Value.Publica));
+
         // Configuración › Cajas: el tipo de cada equipo y si su llave ya es nueva.
         api.MapGet("/cajas/equipos", async (PosDbContext db, TransicionDeLaRed transicion) =>
         {

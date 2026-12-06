@@ -28,16 +28,19 @@ public static class PinUsuario
     /// escrito, o vacío si no hay teclado), con la regla de «Usuarios y permisos» (<see cref="FichasEntrada.RevisarPinNuevo"/>).
     /// Si no está bien, lo dice y lo vuelve a pedir, hasta <paramref name="intentos"/> veces. Vacío si no se pudo.
     /// </summary>
-    public static string? PedirPin(string nombre, Func<string, string?> pedir, TextWriter errores, int intentos = 3)
+    /// <param name="administra">Si administra: su PIN es de 6 cifras (A6-18).</param>
+    /// <param name="guardado">El hash que tiene ahora: si administra y es de antes de la red cifrada, el nuevo tiene que ser distinto.</param>
+    public static string? PedirPin(string nombre, Func<string, string?> pedir, TextWriter errores, int intentos = 3, bool administra = false,
+        string guardado = "")
     {
         for (var vez = 1; vez <= intentos; vez++)
         {
-            if (pedir($"PIN de {nombre} ({FichasEntrada.CifrasPin} cifras): ") is not { } pin || pedir("El PIN otra vez: ") is not { } otraVez)
+            if (pedir($"PIN de {nombre} ({PinDeQuienAdministra.CifrasPara(administra)} cifras): ") is not { } pin || pedir("El PIN otra vez: ") is not { } otraVez)
             {
                 errores.WriteLine(SinTeclado);
                 return null;
             }
-            if (FichasEntrada.RevisarPinNuevo(pin, otraVez) is not { } mal)
+            if (PinDeQuienAdministra.Revisar(pin, otraVez, administra, guardado) is not { } mal)
                 return pin;
             errores.WriteLine(mal);
         }
@@ -91,7 +94,8 @@ public static class PinUsuario
         }
         salida.WriteLine($"{usuario.Nombre} («{usuario.NombreUsuario}»{(usuario.EleventaId is { } n ? $", número {n} de eleventa" : "")}): "
             + (usuario.TienePin ? "ya tiene PIN; se le cambia." : "todavía no tiene PIN."));
-        if (PedirPin(usuario.Nombre, pedir, errores, intentos) is not { } pin)
+        var administra = PinDeQuienAdministra.Administra(await new ServicioControl(db).PermisosAsync(usuario.Id, ct));
+        if (PedirPin(usuario.Nombre, pedir, errores, intentos, administra, usuario.PinHash) is not { } pin)
             return 1;
         await PonerPinAsync(db, usuario, pin, ct);
         await db.SaveChangesAsync(ct);

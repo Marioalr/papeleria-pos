@@ -17,10 +17,19 @@ public static class RedCifrada
         builder.Services.AddSingleton(proveedor => new TransicionDeLaRed(
             TransicionDeLaRed.Archivo(new SqliteConnectionStringBuilder(cadena).DataSource), proveedor.GetRequiredService<ILogger<TransicionDeLaRed>>()));
         builder.Services.AddSingleton<LlavesPorEstrenar>();
+        builder.Services.AddSingleton<SesionesDeLaTienda>();
+        // La transición (decisión 6): empieza, avisa y se cierra sola; Configuración › Cajas la cierra antes.
+        builder.Services.AddSingleton<CierreDeLaRed>();
+        builder.Services.AddHostedService(proveedor => proveedor.GetRequiredService<CierreDeLaRed>());
     }
 
     /// <summary>Antes de todo: por TLS solo sale /api.</summary>
     public static IApplicationBuilder UsarRedCifrada(this IApplicationBuilder app) => app.SoloLaApiPorTls();
 
-    public static void MapearApiRedCifrada(this IEndpointRouteBuilder app) => app.MapearApiLlavesDeLosEquipos();
+    public static void MapearApiRedCifrada(this IEndpointRouteBuilder app)
+    {
+        app.MapearApiLlavesDeLosEquipos();
+        app.MapearApiSesion();
+        app.MapearApiTransicionDeLaRed();
+    }
 }

@@ -94,8 +94,10 @@ function Mensaje-De($registro) {
 }
 
 # Una llamada a la API del servicio de esta PC, en JSON (lo de aquí, desde la misma PC, no pide la llave de una caja: SeguridadCajas.SinLlaveDesdeEstaPc).
-function Api([string]$ruta, $cuerpo = $null) {
+# Lo que se hace a nombre de alguien lleva su sesión (auditoría 2, 2G): la que dio el servicio al entrar (Entrar).
+function Api([string]$ruta, $cuerpo = $null, [string]$sesion = '') {
     $parametros = @{ Uri = "$api/$ruta"; UseBasicParsing = $true; TimeoutSec = 30 }
+    if ($sesion) { $parametros.Headers = @{ 'X-Sesion' = $sesion } }
     if ($null -ne $cuerpo) {
         $parametros.Method = 'Post'
         $parametros.ContentType = 'application/json; charset=utf-8'
@@ -109,6 +111,18 @@ function Texto-De([securestring]$seguro) {
     try { [Runtime.InteropServices.Marshal]::PtrToStringBSTR($puntero) } finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($puntero) }
 }
 
+# Entrar con el usuario y el PIN: lo que contesta el servicio (usuarioId…) y la sesión que manda en la cabecera X-Sesion (auditoría 2, 2G).
+# Quien administra con un PIN de antes de la red cifrada (o de menos de 6 cifras) primero pone el nuevo en la caja principal.
+function Entrar([string]$usuario, [securestring]$pin) {
+    $parametros = @{ Uri = "$api/sesion"; UseBasicParsing = $true; TimeoutSec = 30; Method = 'Post'; ContentType = 'application/json; charset=utf-8'
+        Body = [Text.Encoding]::UTF8.GetBytes((@{ usuario = $usuario; pin = (Texto-De $pin) } | ConvertTo-Json -Compress)) }
+    $respuesta = Invoke-WebRequest @parametros
+    if (@($respuesta.Headers['X-Sesion-Pin-Nuevo']).Count -gt 0 -and "$(@($respuesta.Headers['X-Sesion-Pin-Nuevo'])[0])") {
+        throw "$usuario tiene que poner su PIN nuevo, de 6 cifras: entra con su ficha en la caja principal y ponlo ahí; luego corre esto otra vez."
+    }
+    [pscustomobject]@{ UsuarioId = ($respuesta.Content | ConvertFrom-Json).usuarioId; Sesion = [string](@($respuesta.Headers['X-Sesion'])[0]) }
+}
+
 # «Respaldar ahora», como en Configuración › Respaldos: la ruta del respaldo, o nada si no se pudo (y dice por qué).
 function Respaldar-Ahora([string]$usuario, [securestring]$pin) {
     try {
@@ -117,14 +131,14 @@ function Respaldar-Ahora([string]$usuario, [securestring]$pin) {
             Aviso 'El servicio no tiene cajas dadas de alta: se usa el respaldo mas reciente.'
             return $null
         }
-        $sesion = Api 'sesion' @{ usuario = $usuario; pin = (Texto-De $pin) }
+        $sesion = Entrar $usuario $pin
         $ruta = "cajas/$($cajas[0].id)/configuracion/respaldos"
         Write-Host 'Pidiendo una copia de la base al servicio (Respaldar ahora)...'
-        $estado = Api $ruta @{ usuarioId = $sesion.usuarioId }
+        $estado = Api $ruta @{ usuarioId = $sesion.UsuarioId } $sesion.Sesion
         $limite = (Get-Date).AddMinutes(10)
         while ($estado.ahora -and $estado.ahora.haciendo -and (Get-Date) -lt $limite) {
             Start-Sleep -Seconds 1
-            $estado = Api "$ruta`?usuarioId=$($sesion.usuarioId)"
+            $estado = Api "$ruta`?usuarioId=$($sesion.UsuarioId)" $null $sesion.Sesion
         }
         if ($estado.ahora -and $estado.ahora.hecho) {
             $script:deDonde = "una copia de este momento, que hizo el servicio al pedirla $usuario (Respaldar ahora)"

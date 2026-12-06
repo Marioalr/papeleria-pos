@@ -40,7 +40,8 @@ public sealed class RegistroTiendaNueva(PosDbContext db)
             ?? TiendaNueva.RevisarRenglones(pie, "pie")
             ?? TiendaNueva.RevisarNombre(nombre)
             ?? TiendaNueva.RevisarUsuario(s.Usuario)
-            ?? FichasEntrada.RevisarPinNuevo(s.Pin, s.Pin)
+            // El dueño administra: su PIN es de 6 cifras (A6-18).
+            ?? PinDeQuienAdministra.Revisar(s.Pin, s.Pin, administra: true, guardado: "")
             ?? TiendaNueva.RevisarCaja(nombreCaja);
         if (mal is not null)
             throw new ArgumentException(mal);

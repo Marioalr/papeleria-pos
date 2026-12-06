@@ -37,12 +37,14 @@ public sealed class LlaveDelServicioTests(ServicioDePrueba servicio) : IClassFix
     private async Task<AltaCajaDto> DarDeAltaAsync(WebApplicationFactory<Program> fabrica, string serie)
     {
         var sucursal = (await servicio.Fabrica.CreateClient().GetFromJsonAsync<List<CajaDto>>("api/cajas"))![0].SucursalId;
-        var respuesta = await fabrica.CreateClient().PostAsJsonAsync("api/alta?tipo=caja",
+        // El alta ya solo se hace cifrada (decisión 6): aquí, dentro del proceso; la red de la tienda es para lo que sigue.
+        var respuesta = await servicio.Fabrica.CreateClient().PostAsJsonAsync("api/alta?tipo=caja",
             new SolicitudAltaCaja("dueno", "3333", sucursal, null, $"Caja {serie}", serie, $"PC-{serie}"));
         Assert.True(respuesta.IsSuccessStatusCode, await respuesta.Content.ReadAsStringAsync());
         var alta = (await respuesta.Content.ReadFromJsonAsync<AltaCajaDto>())!;
         // Una caja de antes de la red cifrada: la identidad versión 1 solo es para su llave de antes.
         await LlaveDeAntes.PonerAsync(fabrica, alta.Caja.Id, alta.Llave);
+        servicio.Fabrica.Services.GetService<LlavesDeCajas>()?.Olvidar();
         return alta;
     }
 
@@ -99,7 +101,7 @@ public sealed class LlaveDelServicioTests(ServicioDePrueba servicio) : IClassFix
     {
         await using var tienda = EnLaTienda();
         var alta = await DarDeAltaAsync(tienda, "M");
-        await using var caja = Caja.Abrir(tienda, alta, _carpeta, conocida: alta.LlaveDelServicio);
+        await using var caja = Caja.Abrir(tienda, alta, _carpeta, conocida: alta.LlaveDelServicio, estrena: false);
 
         await caja.Contingencia.LatidoAsync();
         Assert.Equal(EstadoRed.Buena, caja.Contingencia.EstadoDeLaRed);
@@ -296,7 +298,12 @@ public sealed class LlaveDelServicioTests(ServicioDePrueba servicio) : IClassFix
         : IAsyncDisposable
     {
         /// <param name="conocida">La llave del servicio que la caja ya conoce; vacía: una caja de antes.</param>
-        public static Caja Abrir(WebApplicationFactory<Program> tienda, AltaCajaDto alta, CarpetaDePrueba carpeta, string? conocida)
+        /// <param name="estrena">
+        /// En falso, una caja que todavía no estrena su llave (auditoría 2, 2G): sigue con la de antes y la identidad versión 1. Con la llave
+        /// del servicio conocida, la de esta versión la estrenaría en el primer latido, y la versión 2 pide TLS de verdad (eso lo prueban
+        /// RedCifradaDeLaCajaTests).
+        /// </param>
+        public static Caja Abrir(WebApplicationFactory<Program> tienda, AltaCajaDto alta, CarpetaDePrueba carpeta, string? conocida, bool estrena = true)
         {
             var guardadas = new List<string?>();
             var conexion = new ConexionCaja
@@ -305,7 +312,7 @@ public sealed class LlaveDelServicioTests(ServicioDePrueba servicio) : IClassFix
                 CajaId = alta.Caja.Id,
                 Llave = alta.Llave,
                 LlaveDelServicio = conocida,
-                PideAlta = true,
+                PideAlta = estrena,
                 AlGuardar = c =>
                 {
                     lock (guardadas)

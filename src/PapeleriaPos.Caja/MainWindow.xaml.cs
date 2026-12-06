@@ -42,6 +42,14 @@ namespace PapeleriaPos.Caja;
 /// <param name="DireccionDeConfianza">
 /// La dirección que puso el dueño al darla de alta (en una caja de antes, la que ya tenía): solo ahí se aprende esa llave.
 /// </param>
+/// <param name="PuertoCifrado">
+/// El puerto TLS de la caja principal (auditoría 2, A6-12): el que firmó al probar quién es; sin él, el de siempre
+/// (<see cref="ConexionCaja.PuertoCifradoPorOmision"/>).
+/// </param>
+/// <param name="LlaveNueva">La llave de esta caja ya es de la forma nueva (la dio un alta por la red cifrada, o se estrenó).</param>
+/// <param name="YaHabloTls">Ya habló por TLS con su caja principal: no vuelve a bajar a HTTP ni a la identidad de antes.</param>
+/// <param name="LlavePorEstrenarProtegida">La llave nueva mientras se estrena, cifrada para esta PC como la otra.</param>
+/// <param name="ComoCelular">Al estrenar su llave quedó como celular: la caja lo dice hasta darla de alta otra vez.</param>
 /// <param name="Red">Lo de la bitácora de red: «"Red": { "DetalleWifi": true }» anota el Wi-Fi (apagado: ver <see cref="AjustesDeRed"/>).</param>
 /// <param name="Lector">
 /// El lector de códigos por puerto COM (piloto alfa): «"Lector": { "Puerto": "COM3", "Baudios": 9600 }» (ver <see cref="AjustesLector"/>).
@@ -51,7 +59,8 @@ namespace PapeleriaPos.Caja;
 public sealed record ConfiguracionCaja(
     string Servicio, Guid? CajaId, string? Impresora, string? LlaveProtegida = null, string? ColaImpresion = null, bool QuitarImpresos = true,
     bool Prueba = false, string? ServicioLocal = null, string? BaseInicial = null, string? CarpetaDatos = null, string? LlaveDelServicio = null,
-    string? DireccionDeConfianza = null, AjustesDeRed? Red = null, JsonElement? Lector = null, JsonElement? ColasImpresion = null)
+    string? DireccionDeConfianza = null, AjustesDeRed? Red = null, JsonElement? Lector = null, JsonElement? ColasImpresion = null,
+    int? PuertoCifrado = null, bool LlaveNueva = false, bool YaHabloTls = false, string? LlavePorEstrenarProtegida = null, bool ComoCelular = false)
 {
     private static readonly JsonSerializerOptions Json = new() { PropertyNameCaseInsensitive = true, WriteIndented = true };
 
@@ -91,19 +100,27 @@ public sealed record ConfiguracionCaja(
         File.Exists(ruta) ? JsonSerializer.Deserialize<ConfiguracionCaja>(File.ReadAllText(ruta), Json) : null;
 
     /// <summary>Si no se puede descifrar (el archivo viene de otra PC), la caja se vuelve a dar de alta.</summary>
-    public string? Llave()
+    public string? Llave() => Descifrar(LlaveProtegida);
+
+    /// <summary>La llave nueva que se estaba estrenando, si quedó a medias.</summary>
+    public string? LlavePorEstrenar() => Descifrar(LlavePorEstrenarProtegida);
+
+    private static string? Descifrar(string? protegida)
     {
-        if (LlaveProtegida is null)
+        if (protegida is null)
             return null;
         try
         {
-            return Encoding.UTF8.GetString(ProtectedData.Unprotect(Convert.FromBase64String(LlaveProtegida), null, DataProtectionScope.LocalMachine));
+            return Encoding.UTF8.GetString(ProtectedData.Unprotect(Convert.FromBase64String(protegida), null, DataProtectionScope.LocalMachine));
         }
         catch (Exception ex) when (ex is CryptographicException or FormatException)
         {
             return null;
         }
     }
+
+    private static string? Cifrar(string? llave) =>
+        llave is null ? null : Convert.ToBase64String(ProtectedData.Protect(Encoding.UTF8.GetBytes(llave), null, DataProtectionScope.LocalMachine));
 
     public ConfiguracionCaja Guardar(ConexionCaja conexion)
     {
@@ -113,9 +130,12 @@ public sealed record ConfiguracionCaja(
             CajaId = conexion.CajaId,
             LlaveDelServicio = conexion.LlaveDelServicio,
             DireccionDeConfianza = conexion.DireccionDeConfianza?.ToString(),
-            LlaveProtegida = conexion.Llave is { } llave
-                ? Convert.ToBase64String(ProtectedData.Protect(Encoding.UTF8.GetBytes(llave), null, DataProtectionScope.LocalMachine))
-                : null,
+            PuertoCifrado = conexion.PuertoCifrado == ConexionCaja.PuertoCifradoPorOmision ? null : conexion.PuertoCifrado,
+            LlaveNueva = conexion.LlaveNueva,
+            YaHabloTls = conexion.YaHabloTls,
+            ComoCelular = conexion.ComoCelular,
+            LlaveProtegida = Cifrar(conexion.Llave),
+            LlavePorEstrenarProtegida = Cifrar(conexion.LlavePorEstrenar),
         };
         Directory.CreateDirectory(Path.GetDirectoryName(Guardada)!);
         // Primero a un archivo aparte, hasta el disco, y después se cambia de un jalón: si se va la luz a media escritura (puede
@@ -175,6 +195,12 @@ public partial class MainWindow : Window
             LlaveDelServicio = prueba is null ? configuracion.LlaveDelServicio : null,
             // Una caja de antes (sin esto guardado): la dirección que ya tenía, la que puso el dueño.
             DireccionDeConfianza = new Uri(configuracion.DireccionDeConfianza ?? configuracion.Servicio),
+            // La red cifrada (auditoría 2, 2G): la prueba habla con su servicio en esta PC, sin TLS.
+            PuertoCifrado = configuracion.PuertoCifrado ?? ConexionCaja.PuertoCifradoPorOmision,
+            LlaveNueva = prueba is null && configuracion.LlaveNueva,
+            YaHabloTls = prueba is null && configuracion.YaHabloTls,
+            LlavePorEstrenar = prueba is null ? configuracion.LlavePorEstrenar() : null,
+            ComoCelular = prueba is null && configuracion.ComoCelular,
             PideAlta = prueba is null,
             // «Otra caja» instalada sin la IP de la caja principal se queda en localhost: sin el servicio aquí, la caja la busca en la red.
             ServicioEnEstaPc = prueba is not null || ConfiguracionCaja.HayServicioEnEstaPc,

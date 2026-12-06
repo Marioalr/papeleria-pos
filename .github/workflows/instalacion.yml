@@ -1023,6 +1023,11 @@ jobs:
           Que ($LASTEXITCODE -eq 0) 'se armo la base de la papeleria ficticia'
           & dotnet run --project src\PapeleriaPos.Herramientas -c Release --no-build -- preparar-caja --base $ficticia
           Que ($LASTEXITCODE -eq 0) 'con la caja 1 y los usuarios de prueba'
+          # Quien administra entra con un PIN de 6 cifras (auditoria 2, A6-18): el del dueno de prueba se cambia con pin-usuario, como en la tienda.
+          $env:POS_PIN = '333333'
+          try { & dotnet run --project src\PapeleriaPos.Herramientas -c Release --no-build -- pin-usuario --base $ficticia --usuario dueno }
+          finally { Remove-Item Env:POS_PIN -ErrorAction SilentlyContinue }
+          Que ($LASTEXITCODE -eq 0) 'y el dueno con su PIN de 6 cifras'
           # Como un respaldo del servicio: copia en linea de SQLite, en la carpeta de respaldos.
           $respaldos = Join-Path $Datos 'respaldos'
           New-Item -ItemType Directory -Force -Path $respaldos | Out-Null
@@ -1051,19 +1056,22 @@ jobs:
       - name: Restaurar desde la pantalla (la API) - el servicio se detiene y Windows lo vuelve a arrancar solo
         run: |
           . .github\instalacion\ayudas.ps1
-          $dueno = Api 'sesion' @{ usuario = 'dueno'; pin = '3333' }
           $caja = @(Api 'cajas')[0]
           # La lista y restaurar piden la llave de una caja, tambien desde esta PC. Antes del respaldo: la base restaurada tiene que conocerla.
-          $llave = (Api 'alta' @{ usuario = 'dueno'; pin = '3333'; sucursalId = $caja.sucursalId; cajaId = $caja.id; equipo = $env:COMPUTERNAME }).llave
+          # El alta dice el tipo de equipo (auditoria 2, 2G).
+          $llave = (Api 'alta?tipo=caja' @{ usuario = 'dueno'; pin = '333333'; sucursalId = $caja.sucursalId; cajaId = $caja.id; equipo = $env:COMPUTERNAME }).llave
           Que ([bool]$llave) 'la caja dada de alta, con su llave'
+          # Lo que se hace a nombre del dueno va con su sesion, con la llave de la caja con que entro (2G).
+          $dueno = Entrar 'dueno' '333333' $llave
+          Que ([bool]$dueno.xSesion) 'el dueno entra, con su sesion'
           $respaldos = "cajas/$($caja.id)/configuracion/respaldos"
           # Respaldar ahora, y que termine.
-          $r = Api $respaldos @{ usuarioId = $dueno.usuarioId }
+          $r = Api $respaldos @{ usuarioId = $dueno.usuarioId } $llave $dueno.xSesion
           $limite = (Get-Date).AddMinutes(2)
-          while ($r.ahora.haciendo -and (Get-Date) -lt $limite) { Start-Sleep -Seconds 1; $r = Api "$respaldos`?usuarioId=$($dueno.usuarioId)" }
+          while ($r.ahora.haciendo -and (Get-Date) -lt $limite) { Start-Sleep -Seconds 1; $r = Api "$respaldos`?usuarioId=$($dueno.usuarioId)" $null $llave $dueno.xSesion }
           Que ($null -ne $r.ahora.hecho) "Respaldar ahora termino ($($r.ahora.hecho.ruta))"
           $archivo = Split-Path -Leaf $r.ahora.hecho.ruta
-          $lista = Api "$respaldos/lista?usuarioId=$($dueno.usuarioId)" $null $llave
+          $lista = Api "$respaldos/lista?usuarioId=$($dueno.usuarioId)" $null $llave $dueno.xSesion
           # El tipo va como numero (TipoRespaldo: 0 diario, 1 corte Z, 2 Respaldar ahora).
           Que (@($lista.respaldos | Where-Object { $_.archivo -eq $archivo -and $_.tipo -eq 2 }).Count -eq 1) 'esta en la lista para restaurar'
           Que ($lista.reinicioAutomatico -eq $true) 'como servicio de Windows, con el reinicio automatico'
@@ -1074,10 +1082,10 @@ jobs:
           $pedido = Get-Date
           # Otro PIN no.
           $rechazo = $null
-          try { Api "$respaldos/restaurar" @{ usuarioId = $dueno.usuarioId; pin = '1111'; archivo = $archivo } $llave | Out-Null } catch { $rechazo = $_ }
+          try { Api "$respaldos/restaurar" @{ usuarioId = $dueno.usuarioId; pin = '1111'; archivo = $archivo } $llave $dueno.xSesion | Out-Null } catch { $rechazo = $_ }
           # 400: el PIN. Un 401 seria por la llave y no probaría esto.
           Que ($null -ne $rechazo -and [int]$rechazo.Exception.Response.StatusCode -eq 400) 'con otro PIN no se restaura'
-          $r = Api "$respaldos/restaurar" @{ usuarioId = $dueno.usuarioId; pin = '3333'; archivo = $archivo } $llave
+          $r = Api "$respaldos/restaurar" @{ usuarioId = $dueno.usuarioId; pin = '333333'; archivo = $archivo } $llave $dueno.xSesion
           Que ($r.restauracion.pendiente -eq $true -and $r.restauracion.reinicioAutomatico -eq $true) 'se pidio, y el servicio se reinicia solo'
           # Windows lo vuelve a arrancar con sus acciones de recuperacion (sc failure: a los 5 s, 5 s y luego al minuto).
           $limite = (Get-Date).AddMinutes(4)
@@ -1085,14 +1093,16 @@ jobs:
           Que ($null -ne $estado -and $estado.base -ne $baseAntes) "Windows lo volvio a arrancar solo, en $([int]((Get-Date) - $pedido).TotalSeconds) s"
           Que ((Proceso-Del-Servicio) -ne $procesoAntes) 'es otro proceso'
           Que (-not $estado.avisoBase) 'sin aviso de la base'
-          $r = Api "$respaldos`?usuarioId=$($dueno.usuarioId)"
+          # Las sesiones viven en la memoria del servicio: tras el reinicio se entra otra vez.
+          $dueno = Entrar 'dueno' '333333' $llave
+          $r = Api "$respaldos`?usuarioId=$($dueno.usuarioId)" $null $llave $dueno.xSesion
           Que ($r.restauracion.pendiente -eq $false -and $r.restauracion.hechaLocal) "dice que se restauro; la base de antes en $($r.restauracion.baseDeAntes)"
           Que (Marca revisar) 'la marca de antes del respaldo sigue'
           Que (-not (Marca revisar 'despues del respaldo')) 'la de despues ya no'
           Que ((Carpetas-De-Antes).Count -eq 2) 'la base de antes, aparte, junto a la otra'
           Que ((Get-Service -Name PapeleriaPos).Status -eq 'Running') 'el servicio en marcha'
           # Al arrancar con el respaldo hizo el suyo (TipoRespaldo 4, «Al restaurar»): lo mas reciente es de la base restaurada.
-          $lista = Api "$respaldos/lista?usuarioId=$($dueno.usuarioId)" $null $llave
+          $lista = Api "$respaldos/lista?usuarioId=$($dueno.usuarioId)" $null $llave $dueno.xSesion
           Que (@($lista.respaldos)[0].tipo -eq 4) "el mas reciente es el que hizo al restaurar ($(@($lista.respaldos)[0].archivo))"
           Write-Host 'Lo que dijo Windows del servicio:'
           Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Service Control Manager'; StartTime = $pedido } -MaxEvents 20 -ErrorAction SilentlyContinue |
@@ -1303,7 +1313,7 @@ jobs:
 
           # Con el usuario y el PIN del dueño: una copia de la base de este momento (Respaldar ahora).
           $destino = Join-Path $env:RUNNER_TEMP 'datos-del-piloto'
-          $salida = & $script -Destino $destino -Dias 3 -Usuario dueno -Pin (ConvertTo-SecureString '3333' -AsPlainText -Force) *>&1 | Out-String
+          $salida = & $script -Destino $destino -Dias 3 -Usuario dueno -Pin (ConvertTo-SecureString '333333' -AsPlainText -Force) *>&1 | Out-String
           $codigo = $LASTEXITCODE
           $global:LASTEXITCODE = 0
           Write-Host $salida
@@ -1341,7 +1351,7 @@ jobs:
             foreach ($nombre in $textos.Keys) {
               Que (-not $textos[$nombre].Contains('clave-de-prueba-ci-7319')) "$nombre no trae la clave de eleventa"
               Que (-not $textos[$nombre].Contains('llave-de-prueba-que-no-va')) "$nombre no trae la llave de la caja"
-              Que (-not $textos[$nombre].Contains('"pin":"3333"')) "$nombre no trae el PIN"
+              Que (-not $textos[$nombre].Contains('"pin":"333333"')) "$nombre no trae el PIN"
               Que (-not $textos[$nombre].Contains('CP-PRUEBA-CI-4410')) "$nombre no trae el codigo de Control Print"
             }
             Que ($textos['LEEME.txt'] -match 'sin los PIN') 'LEEME.txt dice que la base va sin los PIN'
