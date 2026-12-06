@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using PapeleriaPos.Datos;
@@ -481,14 +482,17 @@ public sealed class CambiosDeLaCopiaTests(ServicioDePrueba servicio) : IClassFix
     public async Task El_aviso_es_solo_para_su_caja()
     {
         await using var red = servicio.Fabrica.WithWebHostBuilder(b => b.ConfigureServices(s => s.AddSingleton<IStartupFilter, DesdeLaRed>()));
+        // Otra PC de la red habla por la red cifrada; el alta, desde la misma PC (auditoría 2, 2G: por el HTTP de la red ya no se da
+        // de alta, y el dueño de la base de prueba tiene un PIN de antes, que desde otra PC primero cambiaría en la caja principal).
+        HttpClient DesdeOtraPc() => red.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://192.168.1.10:5082/") });
         var principal = (await servicio.Fabrica.CreateClient().GetFromJsonAsync<List<CajaDto>>("api/cajas"))!.First();
-        var alta = await Leer<AltaCajaDto>(await red.CreateClient().PostAsJsonAsync("api/alta?tipo=caja",
+        var alta = await Leer<AltaCajaDto>(await servicio.Fabrica.CreateClient().PostAsJsonAsync("api/alta?tipo=caja",
             new SolicitudAltaCaja("dueno", "3333", principal.SucursalId, null, "Caja Avisos", "AV", "PC-AV")));
-        var conLlave = red.CreateClient();
+        var conLlave = DesdeOtraPc();
         conLlave.DefaultRequestHeaders.Add(ClienteCaja.EncabezadoLlave, alta.Llave);
 
         var deOtra = await conLlave.GetAsync($"api/cajas/{principal.Id}/avisos", HttpCompletionOption.ResponseHeadersRead);
-        var sinLlave = await red.CreateClient().GetAsync($"api/cajas/{alta.Caja.Id}/avisos", HttpCompletionOption.ResponseHeadersRead);
+        var sinLlave = await DesdeOtraPc().GetAsync($"api/cajas/{alta.Caja.Id}/avisos", HttpCompletionOption.ResponseHeadersRead);
         var cambiosDeOtra = await conLlave.GetAsync($"api/cajas/{principal.Id}/cambios?desde=0&existencias=0&base={Guid.NewGuid()}&formato=1");
         using var propia = await conLlave.GetAsync($"api/cajas/{alta.Caja.Id}/avisos", HttpCompletionOption.ResponseHeadersRead);
 

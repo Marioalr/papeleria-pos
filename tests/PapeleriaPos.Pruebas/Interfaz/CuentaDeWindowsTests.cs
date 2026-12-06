@@ -51,6 +51,11 @@ public sealed class CuentaDeWindowsTests : IDisposable
         // El trabajo «windows» del CI corre como administrador, igual que el ayudante del instalador.
         Assert.True(CuentaDeWindows.EsAdministradora());
         var datos = Path.Combine(_carpeta.Ruta, "PapeleriaPos");
+        // La caja de una cuenta, con su alta de antes del cambio: la de un alta nueva ya le habla a su PC, y el cambio que el instalador
+        // dejó antes no es para ella (CajaDeLaCuentaTests).
+        var caja = new CajaDeLaCuenta(Path.Combine(datos, "Caja"), Path.Combine(_carpeta.Ruta, "cuenta"), CambioParaLaCuenta.Carpeta(datos),
+            new ProteccionDePrueba("venta"), administradora: false, CuentaDeWindows.SoloLoEscribeUnAdministrador);
+        caja.GuardarEnLaCuenta(new() { ["Servicio"] = "http://192.0.2.10:5080/", ["CajaId"] = "5a1d4c3e-0000-4000-8000-000000000007" });
         CambioParaLaCuenta.Escribir(datos, new ConversionDeLaCaja(new Uri("http://192.0.2.50:5080/"), null, AltaOtraVez: false));
         var ruta = CambioParaLaCuenta.Ruta(datos);
 
@@ -65,9 +70,6 @@ public sealed class CuentaDeWindowsTests : IDisposable
         Assert.All(deUsuarios, r => Assert.Equal(0, (int)(r.FileSystemRights & (FileSystemRights.WriteData | FileSystemRights.Delete))));
 
         // La caja lo toma: con su forma.
-        var caja = new CajaDeLaCuenta(Path.Combine(datos, "Caja"), Path.Combine(_carpeta.Ruta, "cuenta"), CambioParaLaCuenta.Carpeta(datos),
-            new ProteccionDePrueba("venta"), administradora: false, CuentaDeWindows.SoloLoEscribeUnAdministrador);
-        caja.GuardarEnLaCuenta(new() { ["Servicio"] = "http://192.0.2.10:5080/", ["CajaId"] = "5a1d4c3e-0000-4000-8000-000000000007" });
         Assert.Equal("http://192.0.2.50:5080/", caja.Leer().Configuracion["Servicio"]!.GetValue<string>());
 
         // Uno escrito como cualquier archivo (heredando los permisos de la carpeta temporal de la cuenta) no cuenta.

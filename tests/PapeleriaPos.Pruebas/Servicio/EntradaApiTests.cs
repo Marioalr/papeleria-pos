@@ -49,11 +49,11 @@ public class EntradaApiTests(ServicioDePrueba servicio) : IClassFixture<Servicio
         var fichas = JsonSerializer.Deserialize<List<FichaUsuarioDto>>(json, JsonSerializerOptions.Web)!;
 
         // Solo lo de la ficha: nada del PIN (ni su hash) ni el usuario con que se entraba escribiéndolo. Si todavía no tiene PIN (vino
-        // de eleventa), solo eso: sí o no.
+        // de eleventa), solo eso: sí o no. Del PIN, solo cuántas cifras lleva (4, o 6 si administra: 2G, A6-18), no cuál.
         using (var documento = JsonDocument.Parse(json))
         {
             Assert.All(documento.RootElement.EnumerateArray(), f => Assert.Equal(
-                ["haceCorte", "nombre", "resumen", "sinPin", "tecla", "turnoAbierto", "usuarioId"], f.EnumerateObject().Select(p => p.Name).Order()));
+                ["cifrasPin", "haceCorte", "nombre", "resumen", "sinPin", "tecla", "turnoAbierto", "usuarioId"], f.EnumerateObject().Select(p => p.Name).Order()));
         }
         Assert.DoesNotContain("pbkdf2", json);
         Assert.DoesNotContain("\"encargado\"", json);

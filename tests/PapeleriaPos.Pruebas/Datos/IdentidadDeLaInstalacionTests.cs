@@ -113,7 +113,7 @@ public sealed class IdentidadDeLaInstalacionTests
             Assert.Null(await IdentidadDeLaInstalacion.EpocaAsync(db));
 
             var creada = await new RegistroTiendaNueva(db).CrearAsync(new SolicitudTiendaNueva("Sucursal 2", ["PAPELERÍA"], [], "Dueño de prueba", "dueno",
-                "3333", "Caja 1", "", "PC-PRINCIPAL"));
+                "333333", "Caja 1", "", "PC-PRINCIPAL"));
             var fila = await db.Instalacion.AsNoTracking().SingleAsync();
             Assert.Equal(creada.Sucursal.Id, fila.SucursalId);
             Assert.NotNull(await IdentidadDeLaInstalacion.EpocaAsync(db));
@@ -363,7 +363,7 @@ public sealed class IdentidadDeLaInstalacionTests
         await using (var db = b.Contexto())
         {
             matriz = (await new RegistroTiendaNueva(db).CrearAsync(new SolicitudTiendaNueva("Matriz", ["PAPELERÍA"], [], "Dueño de prueba", "dueno",
-                "3333", "Caja 1", "", "PC-PRINCIPAL"))).Sucursal;
+                "333333", "Caja 1", "", "PC-PRINCIPAL"))).Sucursal;
             db.Sucursales.Add(esta);
             await db.SaveChangesAsync();
             await db.Instalacion.ExecuteUpdateAsync(x => x.SetProperty(i => i.SucursalId, esta.Id));
