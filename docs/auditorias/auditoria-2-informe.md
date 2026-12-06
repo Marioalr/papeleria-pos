@@ -156,7 +156,7 @@ La app no cambió: todo lo del área 5 sigue.
 | ID | Gravedad | Área | Título corto | En `main` |
 |---|---|---|---|---|
 | A5-01 | **crítico** | 5 Celular | Un ticket «en duda» se cobra dos veces | sigue |
-| AD-01 | **alto** | Delta | Con una llave de caja y sin PIN, la sucursal se enlaza a un central ajeno y le sube la base | **nuevo** |
+| AD-01 | **alto** | Delta | Con una llave de caja y sin PIN, la sucursal se enlaza a un central ajeno y le sube la base | **nuevo** · arreglado (#324) |
 | A5-02 | **alto** | 5 Celular | Cerrar «Cobrar» mientras cobra borra lo escaneado después | sigue |
 | A6-01 | **alto** | 0 y 6 Datos | Datos reales de la tienda en repositorios públicos | a medias (2.0) |
 | A6-10 | **alto** · decisión | 6 Seguridad | Con una llave de caja se toma la tienda sin PIN | **crece** (AD-01) |
@@ -282,7 +282,7 @@ La app no cambió: todo lo del área 5 sigue.
 | A13-54 | bajo | 13 Compras | Lo que entró a costo 0 se promedia | sigue |
 | A13-55 | bajo | 13 Compras | Tres «Efectivo» para el mismo día | sigue |
 | A13-57 | bajo (grupo) | 13 Compras | Compras, facturas y cuadre, menores | sigue |
-| AD-02 | bajo | Delta | La tarjeta «Central» sale en toda sucursal | **nuevo** |
+| AD-02 | bajo | Delta | La tarjeta «Central» sale en toda sucursal | **nuevo** · arreglado (#324) |
 | A1-08 | por comprobar | 1 Teclado | Al volver a la caja, quizá el foco no regresa solo | sigue |
 | A5-D1 | decisión | 5 Celular | Lo cobrado en el celular sale a nombre del cajero de la PC | sigue |
 
@@ -589,7 +589,7 @@ como del celular (`principal/Cobro.kt:244-247`; POS `ApiCobroDelCelular.cs:205-2
 - **De dónde sale una llave:** ver A6-12, A6-13 y A5-07.
 - **Regla:** R-C4. El dueño pospuso «pedir el PIN para administrar usuarios» (2026-10-15).
   - Lo nuevo: el alcance llega a toda ruta con `usuarioId`, no solo a usuarios y PIN.
-  - En `main` crece con las rutas del central (AD-01).
+  - En `main` crece con las rutas del central (AD-01, arreglado por el #324).
 - **Arreglo.**
   - **De fondo (grande):** una sesión en el servicio. Al entrar con PIN, un token con vencimiento, atado a la caja; el
     `usuarioId` de la petición deja de contar.
@@ -1081,7 +1081,7 @@ La suite es amplia. Los huecos que importan son partes enteras que nunca corren 
 | H6 | La bandeja sin conexión | Nadie prueba que respete los permisos (A9-01) | Va con su arreglo |
 | H7 | Una impresión cobrada mientras otra caja la cambia | La carrera A8-01 | Va con su arreglo |
 | H8 | Instalación | Ninguna prueba corta una migración a la mitad (A12-02), arranca una versión vieja sobre base nueva (A12-05) o interrumpe `actualizar.ps1` (A12-03). El filtro del actualizador no se prueba con corridas ajenas (A12-01) | Una prueba por cada una; la de `actualizar.ps1`, en el CI de Windows cuando #315 lo permita |
-| H9 | Enlazar el central | Sin PIN y con la llave del celular (AD-01) | Va con su arreglo |
+| H9 | Enlazar el central | Sin PIN y con la llave del celular (AD-01) | Va con su arreglo (hecho en el #324) |
 | H10 | La app | Ver A5-12: el contrato contra el POS solo corre con un POS levantado | Correrlo en el CI con una instancia de prueba (mediano) |
 | H11 | Periféricos reales | La impresora térmica, el lector y el USB que se desconecta | Solo la parte B (no es hueco de código) |
 
