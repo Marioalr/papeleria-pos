@@ -1,0 +1,76 @@
+@* «Para revisar hoy» del corte del día (auditoría 2, A9-50; dueño, 2026-12-03, D6): lo que juntaba Telegram, por persona, con quién lo
+   autorizó y en qué caja. Va en Reportes › Hoy, después de «Movimientos de efectivo». Solo pinta: lo pide CorteDelDiaVisto después
+   del corte, y si falla el corte se queda y aquí se dice por qué. Solo texto: no tiene nada que oprimir. *@
+
+@{
+    var elDia = Corte.EsHoy ? "hoy" : "ese día";
+}
+<h3 class="vn-rep-subtitulo">@(Corte.EsHoy ? "Para revisar hoy" : "Para revisar ese día")</h3>
+@if (Corte.ErrorParaRevisar is { } error)
+{
+    <p class="vn-corte-error" id="@($"{Id}-error")">@error</p>
+}
+else if (Corte.ParaRevisar is not { } p)
+{
+    <p class="vn-corte-nota">Cargando…</p>
+}
+else
+{
+    <div class="vn-corte-desliza">
+    <table class="vn-corte-tabla" id="@Id">
+        <thead><tr><th>Hora</th><th>Qué</th><th>Detalle</th><th class="num">Monto</th><th>Caja</th><th>Autorizó</th></tr></thead>
+        <tbody>
+            @if (p.Total == 0)
+            {
+                <tr><td colspan="6" class="vn-corte-vacio">@Nada(Corte.EsHoy)</td></tr>
+            }
+            @foreach (var persona in p.Personas)
+            {
+                <tr><td class="grupo" colspan="6">@persona.Nombre · @ParaRevisar.Resumen(Resumen(persona))</td></tr>
+                @foreach (var r in persona.Renglones)
+                {
+                    <tr>
+                        <td>@r.HoraLocal.ToString("HH:mm")</td>
+                        <td>@ParaRevisar.Titulo(r.Que)@(r.SinConexion ? " · sin conexión" : "")</td>
+                        <td>@r.Detalle</td>
+                        <td class="num">@(r.MontoCentavos is { } m ? Formato.Dinero(m) : "")</td>
+                        <td>@r.Caja</td>
+                        <td>@r.Autorizo</td>
+                    </tr>
+                }
+                @if (ContoYAtendio(persona))
+                {
+                    <tr><td colspan="6" class="vn-corte-nota" id="@($"{Id}-conteo")">@ConteoDeQuienAtendio(persona.Nombre, elDia)</td></tr>
+                }
+            }
+        </tbody>
+    </table>
+    </div>
+    @if (!p.ConCostos && p.Total > 0)
+    {
+        <p class="vn-corte-nota" id="@($"{Id}-sin-costos")">@ConsultaBitacora.SinCostos</p>
+    }
+}
+
+@code {
+    [Parameter, EditorRequired] public CorteDelDiaVisto Corte { get; set; } = null!;
+
+    [Parameter] public string? Id { get; set; }
+
+    /// <summary>Sin nada que revisar.</summary>
+    public static string Nada(bool hoy) =>
+        $"{(hoy ? "Hoy" : "Ese día")} no hubo cancelaciones, descuentos, precios cambiados, devoluciones, mermas ni conteos.";
+
+    /// <summary>
+    /// A9-53 (dueño, 2026-12-03: «dejarlo, a la vista, rotarlo por procedimiento»): quien contó también atendió un turno ese día. No se
+    /// impide: se dice, para que el conteo lo haga alguien más.
+    /// </summary>
+    public static string ConteoDeQuienAtendio(string nombre, string elDia) =>
+        $"{nombre} contó y también atendió un turno {elDia}: el conteo conviene que lo haga alguien que no atendió la caja.";
+
+    public static bool ContoYAtendio(PersonaParaRevisarDto persona) =>
+        persona.AtendioUnTurno && persona.Renglones.Any(r => r.Que == QueRevisar.Conteo);
+
+    private static IReadOnlyList<(QueRevisar Que, int Cuantos)> Resumen(PersonaParaRevisarDto persona) =>
+        new ParaRevisarDto(default, [persona], true).Cuantos();
+}

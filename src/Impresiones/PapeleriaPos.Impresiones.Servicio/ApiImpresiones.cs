@@ -60,10 +60,15 @@ public static class ApiImpresiones
 
         // Marcar como servicio (2026-11-28; docs/propuestas/servicios-en-las-impresiones.md): una o varias impresiones por cobrar, con lo que se
         // cobró. Solo para medir: se siguen cobrando en «Impresiones». Regresa cómo quedaron.
+        // Nunca debajo de lo que cuesta imprimirlas, como Ctrl+E (dueño, 2026-12-03, D5: «recomendado»; auditoría 2, A8-02), y con su renglón
+        // en la bitácora, sin el costo y sin pedir ningún permiso: lo hace cualquier cajero, como hasta hoy. Se guarda junto con el servicio.
         api.MapPost("/sucursales/{sucursalId:guid}/impresiones/servicio", async (Guid sucursalId, SolicitudServicioImpresion s, PosDbContext db,
             HttpContext http) =>
         {
-            var marcadas = await ImpresionesDelPos.Servicios(db).MarcarAsync(sucursalId, s);
+            var marcadas = await ImpresionesDelPos.Servicios(db).MarcarAsync(sucursalId, s,
+                (trabajos, antes) => new ServicioControl(db).Registrar(sucursalId, trabajos[0].CajaId, s.UsuarioId, AccionControlada.CambiarPrecio,
+                    $"{ApiPrecioDeImpresiones.Detalle(trabajos, antes, s.CobradoCentavos)} (servicio: {ServiciosReconocidos.PorClave(s.Clave)?.Nombre ?? s.Clave})",
+                    s.CobradoCentavos));
             return await PorCobrarDeAsync(db, sucursalId, s.UsuarioId, marcadas, ProductosDe(http));
         });
 
@@ -108,8 +113,16 @@ public static class ApiImpresiones
         // Cómo ve este servicio a Control Print (sin el código): lo lee poner-codigo-controlprint.ps1 después de poner el código.
         api.MapGet("/controlprint", (ControlPrintEnElServicio controlPrint, PosDbContext db) => controlPrint.EstadoParaVerAsync(db));
 
+        // Cualquier cajero, sin autorización (pocas reglas), pero con su renglón en la bitácora y en «Para revisar hoy» (auditoría 2, A9-52):
+        // una impresión que no se cobró ya no desaparece sin rastro. Va como merma (lo que costó imprimirla se perdió), con ese costo como monto
+        // (lo ve quien ve los costos) y lo que no se cobró en el texto. Se guarda junto con la marca.
         api.MapPost("/impresiones/{id:guid}/no-vendida", async (Guid id, SolicitudNoVendida s, PosDbContext db) =>
         {
+            if (await db.Set<TrabajoImpresion>().FindAsync(id) is { Cobro: EstadoCobroImpresion.PorCobrar } trabajo)
+                new ServicioControl(db).Registrar(trabajo.SucursalId, trabajo.CajaId, s.UsuarioId, AccionControlada.Merma,
+                    ParaRevisar.NoVendida(TrabajoImpresion.NombreEnTexto(trabajo.NumeroDelDia), TextosDeImpresionesPorPeriodo.Motivo(s.Motivo).ToLowerInvariant(),
+                        trabajo.PrecioCentavos, s.Nota),
+                    trabajo.CostoCentavos);
             await ImpresionesDelPos.Registro(db).NoVendidaAsync(id, s);
             return Results.NoContent();
         });

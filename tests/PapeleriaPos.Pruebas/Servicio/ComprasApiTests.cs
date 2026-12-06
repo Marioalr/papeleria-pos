@@ -163,6 +163,11 @@ public class ComprasApiTests(ServicioDePrueba servicio) : IClassFixture<Servicio
         var aviso = await base_.MensajesTelegram.AsNoTracking().SingleAsync(m => m.ChatId == 5151 && m.Tipo == TipoAlerta.Compra && m.Texto.Contains(compra.Folio));
         Assert.Contains("«Folder de prueba margen»: margen 20 % (mínimo 30 %), precio $15.00 → sugerido $17.50", aviso.Texto);
         Assert.Contains(await base_.Bitacora.AsNoTracking().Select(b => b.Detalle).ToListAsync(), d => d == "Precio de «Folder de prueba margen»: $15.00 → $17.50");
+
+        // Sin Telegram también se sabe: el renglón de la compra en la bitácora dice cuántos quedaron debajo del margen, y va a «Para revisar hoy».
+        var cierre = await base_.Bitacora.AsNoTracking().SingleAsync(b => b.Detalle.Contains(compra.Folio) && b.Detalle.Contains(ParaRevisar.MarcaMargenBajo));
+        Assert.EndsWith(". Debajo del margen mínimo: 1 producto (el precio no cambió)", cierre.Detalle);
+        Assert.Equal(QueRevisar.Compra, ParaRevisar.De(cierre.Accion, cierre.Detalle));
     }
 
     [Fact]
