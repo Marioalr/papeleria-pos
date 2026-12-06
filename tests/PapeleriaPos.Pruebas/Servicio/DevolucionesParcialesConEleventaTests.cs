@@ -21,7 +21,7 @@ public sealed class DevolucionesParcialesConEleventaTests
 {
     /// <summary>
     /// Tres plumas con 1.05 % de descuento (Ctrl+D, lo que el cajero da solo): con la pluma a $9, $26.72, que no se reparte
-    /// parejo entre tres. Se cobra al peso.
+    /// parejo entre tres. El efectivo se cobra exacto.
     /// </summary>
     private static async Task<TicketDto> TresConDescuentoAsync(Caja c) =>
         await Leer<TicketDto>(await c.Http.PostAsJsonAsync("api/ventas", new SolicitudCobro(c.Datos.Id, c.Turno.Id, c.Sesion.UsuarioId,
@@ -112,7 +112,7 @@ public sealed class DevolucionesParcialesConEleventaTests
             var venta = await db.Ventas.Include(v => v.Lineas).SingleAsync(v => v.Id == ticket.VentaId);
             var importe = venta.Lineas.Single().ImporteCentavos;
             var devoluciones = await db.Devoluciones.Include(d => d.Lineas).Where(d => d.VentaId == venta.Id).OrderBy(d => d.FechaUtc).ToListAsync();
-            // Aquí: lo de la regla de la caja, y en efectivo al peso, lo que se cobró.
+            // Aquí: lo de la regla de la caja, y en efectivo, lo que se cobró.
             Assert.Equal([Pieza(importe, 0), Pieza(importe, 1), Pieza(importe, 2)], devoluciones.Select(d => d.TotalCentavos));
             Assert.Equal(venta.TotalCobradoCentavos, devoluciones.Sum(d => d.ReembolsoEfectivoCentavos));
             Assert.Equal(comprobantes.Select(x => x.ReembolsoEfectivoCentavos), devoluciones.Select(d => d.ReembolsoEfectivoCentavos));

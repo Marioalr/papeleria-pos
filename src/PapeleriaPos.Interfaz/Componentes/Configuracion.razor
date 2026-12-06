@@ -238,14 +238,24 @@
         }
     }
 
-    /// <summary>La caja de prueba se actualiza desde aquí (Acerca de › Actualización).</summary>
+    /// <summary>La caja de prueba y la de la tienda se actualizan desde aquí (Acerca de › Actualización).</summary>
     private bool HayActualizacion => Servicios.GetService<GitHubPrueba>() is not null;
+
+    /// <summary>Es la caja de la tienda (no la de prueba): «Actualización» solo con «Configuración de la tienda».</summary>
+    private bool ActualizaLaTienda => Servicios.GetService<GitHubPrueba>() is { Tienda: true };
+
+    /// <summary>
+    /// Lo que la venta y la trastienda le pasan a <see cref="HayQueVer"/>: solo la caja de prueba abre la Configuración a cualquiera para
+    /// actualizarse. En la de la tienda, «Actualización» es de «Configuración de la tienda», que ya cuenta (auditoría 2, A12-08).
+    /// </summary>
+    public static bool SeActualizaSinPermiso(IServiceProvider servicios) => servicios.GetService<GitHubPrueba>() is { Tienda: false };
 
     /// <summary>
     /// Si la venta ofrece la Configuración (su pestaña y «/»): con algún grupo con su permiso, o en la caja de prueba (para
     /// actualizarla). Las mismas reglas que los grupos de aquí.
     /// </summary>
     /// <param name="puede">Lo puede hacer quien entró, sin pedir autorización.</param>
+    /// <param name="hayActualizacion">Es la caja de prueba, que se actualiza desde aquí (<see cref="SeActualizaSinPermiso"/>): ahí la ve cualquiera.</param>
     public static bool HayQueVer(Func<AccionControlada, bool> puede, bool hayActualizacion) =>
         hayActualizacion
         || new[]
@@ -966,10 +976,11 @@
                     SoloEstaCaja = true,
                     Bloque = @<ResumenDeRed />,
                 },
+                // En la caja de la tienda, solo quien tiene «Configuración de la tienda» (auditoría 2, A12-08, D10); en la caja de prueba, cualquiera.
                 new("actualizacion", "Actualización")
                 {
                     Ayuda = "Bajar e instalar una versión nueva de las que arma GitHub, sin iniciar sesión en GitHub en esta PC.",
-                    Ve = () => HayActualizacion,
+                    Ve = () => HayActualizacion && (!ActualizaLaTienda || Sesion.Puede(AccionControlada.ConfigurarTienda)),
                     Palabras = "instalar instalador version",
                     Bloque = @<div class="vn-cfg-antes"><ActualizacionPrueba AntesDeInstalar="AntesDeInstalar" /></div>,
                 },

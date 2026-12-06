@@ -258,7 +258,7 @@ else
                     <div class="vn-rep-columna">
                         <h3 class="vn-rep-subtitulo">Quién vendió</h3>
                         <table class="vn-tabla" id="rep-cajeros">
-                            <thead><tr><th>Cajero</th><th class="num">Tickets</th><th class="num">Venta</th><th class="num">Promedio</th><th class="num">Diferencias</th></tr></thead>
+                            <thead><tr><th>Cajero</th><th class="num">Tickets</th><th class="num">Venta</th><th class="num">Promedio</th><th class="num">Diferencias</th><th class="num" title="Lo que devolvió él, del ticket de quien sea: lo devuelto se le resta a quien vendió">Devolvió</th></tr></thead>
                             <tbody>
                                 @foreach (var c in r.Cajeros)
                                 {
@@ -270,11 +270,12 @@ else
                                         <td class="num @(c.DiferenciaCentavos < 0 ? "vn-dif-mal" : null)" title="@Diferencias(c)">
                                             @(c.Cortes == 0 ? "—" : Formato.ConSigno(c.DiferenciaCentavos))
                                         </td>
+                                        <td class="num">@(c.DevolvioCentavos == 0 ? "—" : Formato.Dinero(c.DevolvioCentavos))</td>
                                     </tr>
                                 }
                                 @if (r.Cajeros.Count == 0)
                                 {
-                                    <tr><td colspan="5" class="vn-rep-vacio">Nadie cobró aquí en este periodo.</td></tr>
+                                    <tr><td colspan="6" class="vn-rep-vacio">Nadie cobró aquí en este periodo.</td></tr>
                                 }
                             </tbody>
                         </table>

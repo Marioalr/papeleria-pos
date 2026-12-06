@@ -11,7 +11,9 @@ namespace PapeleriaPos.Servicio;
 /// fallar, para que muchos a la vez no se cuelen. Quien sigue insistiendo espera el doble cada vez, hasta <see cref="EsperaMaxima"/>: con una
 /// espera fija, un programa probaba unos 720 PIN al día y sacaba uno de 4 dígitos en unos días; así, unos 18 al día. Vuelve a cero con un PIN
 /// bueno o a <see cref="Olvido"/> sin intentos. De memoria: al reiniciar el servicio vuelve a cero, y la cuenta sigue con los suyos.
-/// Lo que queda: cambiar de dirección IP empieza de cero, y quien tiene un PIN bueno propio puede volver a cero el aparato con él.
+/// Cambiar de dirección IP empieza de cero el aparato, pero no la cuenta: su espera también crece con cada bloqueo seguido, desde cualquier
+/// aparato (<see cref="Nucleo.Usuarios.Usuario.TiempoDeBloqueo"/>, auditoría 2, A6-18). Lo que queda: quien tiene un PIN bueno propio puede
+/// volver a cero el aparato con él, y quien insiste con la cuenta de otro la deja esperando (el aviso en el «!» llega después, con 2B).
 /// </summary>
 public sealed class IntentosPorAparato(IServiceScopeFactory alcances, ILogger<IntentosPorAparato> log, TimeProvider reloj)
 {

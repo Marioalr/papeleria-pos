@@ -83,7 +83,7 @@ public sealed class PermisosSinConexionTests(ServicioDePrueba servicio) : IClass
                  })
         {
             (await servicio.Fabrica.CreateClient().PutAsJsonAsync($"api/cajas/{caja.Id}/usuarios-y-permisos/{quien}",
-                new SolicitudPermisoUsuario(dueno.UsuarioId, accion, nivel))).EnsureSuccessStatusCode();
+                new SolicitudPermisoUsuario(dueno.UsuarioId, accion, nivel, PinDeQuienEntro: "3333"))).EnsureSuccessStatusCode();
         }
         await ConConexionAsync(contingencia);
         Assert.NotNull(contingencia.Paquete!.Permisos);

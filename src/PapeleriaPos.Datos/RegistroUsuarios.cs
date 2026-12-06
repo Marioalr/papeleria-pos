@@ -10,9 +10,10 @@ namespace PapeleriaPos.Datos;
 
 /// <summary>
 /// «Usuarios y permisos» (entrega 1, docs/propuesta-interfaz.md): dar de alta usuarios, cambiarles los permisos y el PIN,
-/// y darlos de baja. Lo hace quien entró a la caja con «Usuarios y permisos» en «Puede», sin volver a escribir su PIN (como
-/// el corte): cada cambio se guarda al momento y queda en la bitácora de la sucursal de esa caja. Siempre queda alguien
-/// activo con «Usuarios y permisos».
+/// y darlos de baja. Lo hace quien entró a la caja con «Usuarios y permisos» en «Puede»: cada cambio se guarda al momento y
+/// queda en la bitácora de la sucursal de esa caja. Siempre queda alguien activo con «Usuarios y permisos». Por la red, cada
+/// cambio pide además el PIN de quien entró (auditoría 2, A6-10, lo mínimo): lo revisa la ruta (<c>ApiUsuarios</c>) con
+/// <see cref="ExigirParaCambiarAsync"/> antes de llamar aquí.
 /// </summary>
 public sealed class RegistroUsuarios(PosDbContext db)
 {
@@ -209,6 +210,13 @@ public sealed class RegistroUsuarios(PosDbContext db)
                 return $"{palabras[0]}{i}";
         }
     }
+
+    /// <summary>
+    /// Antes de un cambio: quien entró tiene «Usuarios y permisos» en «Puede» (si no, el intento queda en la bitácora y el error dice
+    /// quién sí). Regresa la caja, para revisar después el PIN de quien entró en su sucursal.
+    /// </summary>
+    public Task<Caja> ExigirParaCambiarAsync(Guid cajaId, Guid sesionId, CancellationToken ct = default) =>
+        ExigirAsync(cajaId, sesionId, registrar: true, ct);
 
     // ── Apoyo ────────────────────────────────────────────────────────────────
 

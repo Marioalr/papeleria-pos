@@ -66,7 +66,7 @@ bitácora.
 | 1 | Agregar un producto con el lector | En casi cada venta | Cuadro de captura con el cursor siempre ahí. La línea se ilumina (sin sonidos por ahora) y, si ya estaba, suma uno. Sin red de por medio |
 | 2 | Agregar servicios sin código: copias, engargolado, enmicado | Muchas veces al día | **Rápidos** en una fila, con Alt+1 a Alt+6. Un número antes es la cantidad: `20` y Alt+1 son veinte copias |
 | 3 | Cobrar en efectivo y dar el cambio | En cada venta | **El panel del total es el cobro.** F12 apaga lo demás y deja el cursor en «Pagó con», con el exacto en gris: Enter cobra exacto; si se escribe lo que dio, Enter cobra y muestra el cambio |
-| 4 | Ver el total mientras se agregan cosas | Todo el tiempo | El total grande a la derecha, con el ahorro por mayoreo y el redondeo al peso |
+| 4 | Ver el total mientras se agregan cosas | Todo el tiempo | El total grande a la derecha, con el ahorro por mayoreo. Se cobra exacto (el redondeo al peso se quitó el 2026-12-05: solo se redondean las impresiones) |
 | 5 | Cobrar la impresión que se acaba de hacer en esa PC | Muchas veces al día | **La bandeja:** la miniatura de la primera hoja de cada trabajo de esa PC, en lotes, siempre a la vista bajo el cobro, en dos columnas. Se toca la que se tiene en la mano, o F2 agrega el lote más nuevo |
 | 6 | Agregar lo que no se escanea (suelto, chico, sin código o con el código dañado) | Muy seguido | La etiqueta del cajón, el código corto o el principio de dos palabras en cualquier orden; fichas para afinar y los colores en un renglón ([abajo](#lo-que-no-se-escanea-y-casi-no-se-vende)) |
 | 7 | Buscar por el camino de siempre: F10, el nombre que se recuerda y bajar hasta el producto | Muy seguido | Igual que hoy, en la misma lista y hasta 30 resultados; lo que se eligió con ese texto sale primero la vez siguiente ([abajo](#el-camino-de-siempre)) |
@@ -682,7 +682,7 @@ entrega 9 ya está: la parte 1, todo lo de arriba menos exportar a Excel, y la p
 
 Con muchas más opciones, se ordena para encontrarlas:
 
-- **Un buscador** arriba: «redondeo», «fondo» o «impresora» llevan al ajuste aunque no se sepa en qué grupo está.
+- **Un buscador** arriba: «comisión», «fondo» o «impresora» llevan al ajuste aunque no se sepa en qué grupo está.
 - **Grupos a la izquierda**, cada uno visible solo con su permiso.
 - **Cada ajuste dice su alcance:** «Toda la tienda» o «Solo esta caja».
 - **Se guarda solo,** sin botón de guardar; arriba dice a qué hora fue el último cambio.
@@ -692,7 +692,7 @@ Opciones propuestas (las que ya existen en el POS y las comunes en una caja):
 | Grupo | Ajustes |
 |---|---|
 | Tienda | Nombre, dirección, teléfono, horario (para avisar si no abre o no se cerró el día), logotipo |
-| Venta y cobro | Cobrar el efectivo al peso, formas de pago, comisión de la tarjeta, pedir la referencia de la terminal, si avisa al vender sin existencia (la venta nunca se detiene), sinónimos de la búsqueda, existencia en el ticket cuando queden pocas, tickets en espera, rápidos, días para devolver |
+| Venta y cobro | Formas de pago, comisión de la tarjeta, pedir la referencia de la terminal, si avisa al vender sin existencia (la venta nunca se detiene), sinónimos de la búsqueda, existencia en el ticket cuando queden pocas, tickets en espera, rápidos, días para devolver |
 | Efectivo y corte | Límite de efectivo en caja, fondo sugerido, umbral de diferencia que avisa, para qué son las salidas, comprobante de salidas (cerrar el día se recuerda a la hora de cierre de Tienda, 2026-10-17) |
 | Ticket | Encabezado y pie, ahorro por mayoreo, qué hacer al cobrar (imprimir, preguntar, no imprimir), ticket de prueba, vista previa |
 | Impresoras e impresiones | Impresora de tickets, precio por hoja (blanco y negro y color), cómo se avisa lo impreso en esa PC (bandeja con miniaturas, tarjeta con tiempo o solo el contador; por caja), recordarlo al cobrar, impresoras de inyección |
@@ -709,7 +709,7 @@ Opciones propuestas (las que ya existen en el POS y las comunes en una caja):
 | Bitácora | Lo sensible: quitar, descuentos, autorizaciones, reimpresiones, cortes |
 | Acerca de | Versión, buscar actualización, soporte a distancia |
 
-En el prototipo, los ajustes marcados «cambia el prototipo» se aplican al momento: el redondeo, las formas de pago, los
+En el prototipo, los ajustes marcados «cambia el prototipo» se aplican al momento: los días para devolver, las formas de pago, los
 tickets en espera, los rápidos, el límite de efectivo, el aviso de impresión, el panel del total, la letra y los
 sonidos, entre otros.
 

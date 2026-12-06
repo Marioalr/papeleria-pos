@@ -85,20 +85,20 @@ public sealed partial class SubidaAlCentral(
     public const string Avisos = "subida:";
 
     /// <summary>Lo que dice la tarjeta (y el aviso) cuando el central no acepta lo que se mandó: en palabras del dueño, con qué hacer.</summary>
-    public const string NoAcepto = "El central no aceptó lo que mandó esta tienda. Avísale a quien lleva el sistema; mientras, lo de la tienda se guarda aquí y no se pierde.";
+    public const string NoAcepto = "El central no aceptó lo que mandó esta tienda. Avísale al dueño; mientras, lo de la tienda se guarda aquí y no se pierde.";
 
     /// <summary>Cuando la llave ya no sirve.</summary>
     public const string EnlazarOtraVez = "El central ya no reconoce a esta tienda: hay que enlazarla otra vez, con un código nuevo del central (central-codigo --reenlazar).";
 
     /// <summary>Cuando un lote no se puede armar (una marca de una tabla que ya no viaja, un valor que no se puede mandar).</summary>
-    public const string NoSeArma = "Algo de lo que guarda esta tienda no se puede mandar al central. Avísale a quien lleva el sistema; mientras, lo de la tienda se guarda aquí y no se pierde.";
+    public const string NoSeArma = "Algo de lo que guarda esta tienda no se puede mandar al central. Avísale al dueño; mientras, lo de la tienda se guarda aquí y no se pierde.";
 
     /// <summary>Cuando el archivo del enlace está pero no sirve (de otra PC, dañado).</summary>
     public const string EnlaceDanado = "El enlace con el central de esta PC no sirve (¿se copió de otra PC?): hay que enlazarla otra vez, con un código nuevo del central (central-codigo --reenlazar).";
 
     /// <summary>Cuando la tienda tuvo que empezar sola demasiadas épocas en un día (<see cref="EpocasPropiasPorDia"/>).</summary>
     public const string MuchasEpocas = "La tienda tuvo que volver a subir todo al central varias veces hoy: algo no cuadra entre la tienda y el central. "
-        + "Avísale a quien lleva el sistema; mientras, lo de la tienda se guarda aquí y no se pierde.";
+        + "Avísale al dueño; mientras, lo de la tienda se guarda aquí y no se pierde.";
 
     /// <summary>
     /// Cuántas épocas puede empezar la tienda por su cuenta en un día (una copia vieja de la base, un central restaurado, una época que el
@@ -117,7 +117,7 @@ public sealed partial class SubidaAlCentral(
     /// <summary>Cuando no se puede escribir lo confirmado fuera de la base (<see cref="ConfirmadoFueraDeLaBase"/>).</summary>
     public const string NoSeEscribeConfirmado = $"No se puede escribir {ConfirmadoFueraDeLaBase.NombreDelArchivo} junto a la base (¿un permiso, el "
         + "antivirus, el disco?). Lo de la tienda sube y no se pierde, pero sin la protección contra una copia vieja de la base puesta a mano. "
-        + "Avísale a quien lleva el sistema.";
+        + "Avísale al dueño.";
 
     /// <summary>
     /// Con tantas vueltas seguidas que fallan igual (el archivo del enlace o el de lo confirmado que no se abren, algo que truena), el aviso
@@ -281,13 +281,13 @@ public sealed partial class SubidaAlCentral(
             // Pasajero: no es «sin enlace» (eso apagaría la bandeja).
             EnlaceQueNoSeLeyo => ("El enlace con el central de esta PC no se pudo abrir ahora: se reintenta solo.",
                 $"El archivo del enlace con el central ({EnlaceConElCentral.NombreDelArchivo}, junto a la base) no se puede abrir (¿un permiso, el antivirus?): "
-                + "mientras, no se sube nada. Lo de la tienda se guarda aquí y no se pierde; avísale a quien lleva el sistema."),
+                + "mientras, no se sube nada. Lo de la tienda se guarda aquí y no se pierde; avísale al dueño."),
             ConfirmadoQueNoSeLeyo => ("Lo que el central ya confirmó no se pudo leer ahora: se reintenta solo.",
                 $"El archivo {ConfirmadoFueraDeLaBase.NombreDelArchivo} (junto a la base) no se puede abrir (¿un permiso, el antivirus?): mientras, no se "
-                + "sube nada. Lo de la tienda se guarda aquí y no se pierde; avísale a quien lleva el sistema."),
+                + "sube nada. Lo de la tienda se guarda aquí y no se pierde; avísale al dueño."),
             _ => ("Algo falló al armar o mandar el lote; se reintenta solo.",
-                "Algo en esta PC impide subir al central y se reintenta solo sin lograrlo. Lo de la tienda se guarda aquí y no se pierde; avísale a "
-                + "quien lleva el sistema."),
+                "Algo en esta PC impide subir al central y se reintenta solo sin lograrlo. Lo de la tienda se guarda aquí y no se pierde; avísale al "
+                + "dueño."),
         };
         if (ex is EnlaceQueNoSeLeyo or ConfirmadoQueNoSeLeyo)
             log.LogWarning("Subida al central: {Motivo} ({Veces} seguidas)", motivo, _fallas);
@@ -741,7 +741,7 @@ public sealed partial class SubidaAlCentral(
             return;
         var titulo = $"La tienda lleva más de un día sin subir al central (desde el {HoraMexico.ALocal(desde):dd/MM HH:mm})";
         const string texto = "La venta sigue igual, pero lo de la tienda no tiene copia fuera. Revisa que haya internet y que NetBird esté conectado "
-            + "en la caja principal; si sigue igual, avísale a quien lleva el sistema.";
+            + "en la caja principal; si sigue igual, avísale al dueño.";
         // Con el archivo del enlace que no se abre no se sabe cuál es: se avisa a la sucursal de la base.
         if (enlazada is not null)
             await AvisarAsync(db, enlazada, "callada", titulo, texto, ct);

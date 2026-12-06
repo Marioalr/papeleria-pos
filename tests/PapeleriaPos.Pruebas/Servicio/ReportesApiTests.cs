@@ -88,7 +88,7 @@ public sealed class ReportesApiTests(ServicioDePrueba servicio) : IClassFixture<
         await VentasAsync(servicio, p);
         // El encargado, con los reportes y sin «Ver costos, utilidad y margen».
         await Leer<UsuariosYPermisosDto>(await p.Http.PutAsJsonAsync($"api/cajas/{p.Caja.Id}/usuarios-y-permisos/{p.Encargado.UsuarioId}",
-            new SolicitudPermisoUsuario(p.Dueno.UsuarioId, AccionControlada.VerReportes, NivelPermiso.Permitido)));
+            new SolicitudPermisoUsuario(p.Dueno.UsuarioId, AccionControlada.VerReportes, NivelPermiso.Permitido, PinDeQuienEntro: "3333")));
 
         var delEncargado = await p.Http.GetStringAsync(p.Ruta(p.Encargado));
         var delDueno = await p.Http.GetStringAsync(p.Ruta(p.Dueno));

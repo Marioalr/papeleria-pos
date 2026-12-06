@@ -48,7 +48,7 @@ public sealed class CorteDelDiaComoEleventaTests
 
         public async Task CambiarAsync(SesionDto de, AccionControlada accion, NivelPermiso nivel) =>
             await Leer<UsuariosYPermisosDto>(await Http.PutAsJsonAsync($"api/cajas/{Caja.Id}/usuarios-y-permisos/{de.UsuarioId}",
-                new SolicitudPermisoUsuario(Dueno.UsuarioId, accion, nivel)));
+                new SolicitudPermisoUsuario(Dueno.UsuarioId, accion, nivel, PinDeQuienEntro: "3333")));
     }
 
     private static async Task<Puesto> PuestoAsync(ServicioDePrueba servicio)

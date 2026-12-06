@@ -223,7 +223,7 @@ public class RegistroCreditoTests : IAsyncLifetime
         var devuelto = await DevolverAsync(_dueno, visto: -15040, id: id);
         var otraVez = await DevolverAsync(_dueno, visto: -15040, id: id);
 
-        Assert.Equal((TipoAbono.SaldoDevuelto, 15040L, -40L, 15000L), (devuelto.Tipo, devuelto.MontoCentavos, devuelto.RedondeoCentavos, devuelto.CobradoCentavos));
+        Assert.Equal((TipoAbono.SaldoDevuelto, 15040L, 0L, 15040L), (devuelto.Tipo, devuelto.MontoCentavos, devuelto.RedondeoCentavos, devuelto.CobradoCentavos));
         Assert.Equal((-15040L, 0L), (devuelto.SaldoAnteriorCentavos, devuelto.SaldoCentavos));
         Assert.StartsWith("DS-", devuelto.Folio);
         Assert.Equal(devuelto.Id, otraVez.Id);
@@ -232,10 +232,11 @@ public class RegistroCreditoTests : IAsyncLifetime
         var movimiento = await db.MovimientosCredito.SingleAsync(m => m.Id == devuelto.Id);
         Assert.Equal((TipoMovimientoCredito.SaldoDevuelto, Hoy.AddDays(30)), (movimiento.Tipo, movimiento.Vence));
         Assert.Single(await db.AperturasCajon.Where(a => a.TurnoId == _turno.Id && a.Motivo == MotivoApertura.Abono).ToListAsync());
-        Assert.Contains("Devolvió $150.00 en efectivo del saldo a favor de «Arq. Ramírez» (tenía $150.40 a favor)",
+        // Exacto, con sus centavos (2026-12-05).
+        Assert.Contains("Devolvió $150.40 en efectivo del saldo a favor de «Arq. Ramírez» (tenía $150.40 a favor)",
             await db.Bitacora.Where(b => b.Accion == AccionControlada.DevolverSaldoAFavor).Select(b => b.Detalle).ToListAsync());
         var corte = await new RegistroCaja(db).CorteXAsync(_turno.Id, _dueno.Id);
-        Assert.Equal((15000L, 50000L - 15000L, 0), (corte.SaldoDevueltoCentavos, corte.EsperadoCentavos, corte.Abonos));
+        Assert.Equal((15040L, 50000L - 15040L, 0), (corte.SaldoDevueltoCentavos, corte.EsperadoCentavos, corte.Abonos));
     }
 
     [Fact]
