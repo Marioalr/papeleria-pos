@@ -240,7 +240,7 @@
     {
         try
         {
-            _avisos = await Cliente.AvisosAsync(Caja.SucursalId, Caja.Id);
+            _avisos = await Cliente.AvisosAsync(Caja.SucursalId, Caja.Id, Sesion.UsuarioId);
         }
         catch (ErrorCaja)
         {

@@ -89,7 +89,13 @@ public static class ModulosDeAvisos
     /// <summary>La subida al central (paso 5): cuando se detiene o lleva un día sin subir.</summary>
     public static readonly ModuloDeAvisos Central = new("central", "Central", "red");
 
-    public static IReadOnlyList<ModuloDeAvisos> Todos { get; } = [Impresiones, Inventario, Eleventa, Central];
+    /// <summary>
+    /// «Para revisar hoy» (auditoría 2, A9-50; D6): lo que antes solo avisaba Telegram. Solo lo ve quien tiene «Ver y cerrar el corte del día»,
+    /// y no se guarda: el servicio lo calcula al pedir los avisos.
+    /// </summary>
+    public static readonly ModuloDeAvisos Control = new("control", "Para revisar", "alerta");
+
+    public static IReadOnlyList<ModuloDeAvisos> Todos { get; } = [Impresiones, Inventario, Eleventa, Central, Control];
 
     public static ModuloDeAvisos De(string clave) =>
         Todos.FirstOrDefault(m => string.Equals(m.Clave, clave, StringComparison.OrdinalIgnoreCase)) ?? new(clave, clave, "alerta");

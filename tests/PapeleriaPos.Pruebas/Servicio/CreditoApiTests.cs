@@ -241,9 +241,9 @@ public sealed class CreditoApiTests(ServicioDePrueba servicio) : IClassFixture<S
         Assert.Equal((80000L, 0L), (rechazada.SaldoCentavos, rechazada.PorVerificarCentavos));
         Assert.Contains(EnLaBase(db => db.Bitacora.Where(b => b.Accion == AccionControlada.VerificarTransferencia).Select(b => b.Detalle).ToList()),
             d => d.StartsWith($"Rechazó la transferencia del abono {abono.Folio}", StringComparison.Ordinal));
-        // En el corte del día ya no cuenta como abono, y dice que se rechazó.
+        // En el corte del día sigue en los abonos de su día (un día cortado no cambia), y dice que se rechazó (auditoría 2, A13-05).
         var dia = (await CorteDelDiaAsync())!;
-        Assert.Equal((antes.Abonos - 1, antes.AbonosCentavos - 50000, antes.TransferenciasRechazadas + 1, antes.TransferenciasRechazadasCentavos + 50000),
+        Assert.Equal((antes.Abonos, antes.AbonosCentavos, antes.TransferenciasRechazadas + 1, antes.TransferenciasRechazadasCentavos + 50000),
             (dia.Abonos, dia.AbonosCentavos, dia.TransferenciasRechazadas, dia.TransferenciasRechazadasCentavos));
     }
 

@@ -191,7 +191,7 @@ public sealed class ReportesTests(ServicioDePrueba servicio) : IClassFixture<Ser
             await encargado.OprimirAsync(await encargado.ElementoAsync(e => e.Etiqueta == "button" && PantallaSinNavegador.Limpio(e.Texto) == "Reportes", "la pestaña Reportes"));
             await encargado.EsperarElementoAsync("historial-lista");
             var elementos = (await encargado.LeerAsync()).Elementos;
-            Assert.DoesNotContain(elementos, e => e.Id is "hc-volver" or "reportes" or "rep-kpi-venta" or "corte-dia");
+            Assert.DoesNotContain(elementos, e => e.Id is "hc-volver" or "reportes" or "rep-kpi-venta" or "corte-dia" or "rep-para-revisar");
             Assert.Contains("Historial de cortes", await encargado.TextoAsync());
             // Esc: no hay nada adentro que cerrar; regresa a la venta.
             await TeclaAsync(encargado, ventaDelEncargado, "Escape");
@@ -210,6 +210,11 @@ public sealed class ReportesTests(ServicioDePrueba servicio) : IClassFixture<Ser
         Assert.Contains("debe haber en las cajas", await TextoDeAsync(p, "rep-kpi-efectivo"));
         Assert.StartsWith("Movimientos de efectivo", await TextoDeAsync(p, "rep-movimientos"));
         Assert.Contains("Turno abierto", await TextoDeAsync(p, "corte-dia"));
+        // «Para revisar hoy» (auditoría 2, A9-50), después de los movimientos: solo texto, sin nada que oprimir (lo de cada renglón se prueba
+        // en ParaRevisarHoyTests).
+        await p.EsperarElementoAsync("para-revisar");
+        Assert.StartsWith("Para revisar hoy", await TextoDeAsync(p, "rep-para-revisar"));
+        Assert.StartsWith("HoraQuéDetalleMontoCajaAutorizó", await TextoDeAsync(p, "para-revisar"));
         // Las ventas por departamento, una sola vez: la tabla de Reportes, con la utilidad (el dueño la ve).
         Assert.DoesNotContain("Ventas por departamento", await p.TextoAsync());
         Assert.Contains("Utilidad", await TextoDeAsync(p, "rep-departamentos"));

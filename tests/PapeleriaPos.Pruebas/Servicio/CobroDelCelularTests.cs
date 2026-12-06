@@ -88,8 +88,12 @@ public sealed class CobroDelCelularTests
         return (await new RegistroInventario(db).ExistenciaAsync(t.SucursalId, varianteId))?.Cantidad.Milesimas ?? 0;
     }
 
-    private static async Task<long> EsperadoAsync(Tienda t) =>
-        (await Leer<EfectivoCajaDto>(await t.Principal.GetAsync($"api/turnos/{t.Turno.Id}/efectivo"))).EsperadoCentavos;
+    /// <summary>Lo que debería haber en el turno (la API ya no lo dice: auditoría 2, A9-54).</summary>
+    private static async Task<long> EsperadoAsync(Tienda t)
+    {
+        await using var db = t.Servicio.Base();
+        return (await new RegistroCaja(db).EfectivoAsync(t.Turno.Id)).Esperado;
+    }
 
     [Fact]
     public async Task Cobra_en_efectivo_en_el_turno_de_la_caja_principal_al_peso_con_cambio_y_otra_vez_no_lo_duplica()
