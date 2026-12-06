@@ -36,7 +36,7 @@ public sealed class FirebirdDeLaTiendaTests
         var segunda = await CobrarAsync(c);
         var esperando = await EsperarAsync(() => EnviosAsync(c), x => x.PorAtender.Any(p => p.Intentos >= 1 && p.Error is not null));
         Assert.Equal(HttpStatusCode.Accepted, (await c.Http.PostAsync("api/eleventa/enviar", null)).StatusCode);
-        var otraVez = await EsperarAsync(() => EnviosAsync(c), x => x.PorAtender.Any(p => p.Intentos >= 2));
+        var otraVez = await EsperarElIntentoCompletoAsync(servicio, () => EnviosAsync(c), x => x.PorAtender.Any(p => p.Intentos >= 2));
 
         Assert.True(proxy.Callado);
         Assert.Null(segunda.FolioEleventa);
@@ -101,7 +101,7 @@ public sealed class FirebirdDeLaTiendaTests
         {
             Assert.Equal(HttpStatusCode.Accepted, (await c.Http.PostAsync("api/eleventa/enviar", null)).StatusCode);
             var intentos = vuelta;
-            var sinSaber = await EsperarAsync(() => EnviosAsync(c), x => x.PorAtender.Any(p => p.Tipo == TipoEnvioEleventa.Venta && p.Intentos >= intentos));
+            var sinSaber = await EsperarElIntentoCompletoAsync(servicio, () => EnviosAsync(c), x => x.PorAtender.Any(p => p.Tipo == TipoEnvioEleventa.Venta && p.Intentos >= intentos));
             Assert.Equal(EstadoEnvioEleventa.Pendiente, sinSaber.PorAtender.Single(p => p.Tipo == TipoEnvioEleventa.Venta).Estado);
         }
 
@@ -141,13 +141,14 @@ public sealed class FirebirdDeLaTiendaTests
         var ticket = await CobrarAsync(c, plumas: 2);
         await EsperarAsync(() => EnviosAsync(c), x => x.PorAtender.Any(p => p.Tipo == TipoEnvioEleventa.Venta && p.Intentos >= 1 && p.Error is not null));
         Assert.Equal(HttpStatusCode.Accepted, (await c.Http.PostAsync("api/eleventa/enviar", null)).StatusCode);
-        await EsperarAsync(() => EnviosAsync(c), x => x.PorAtender.Any(p => p.Tipo == TipoEnvioEleventa.Venta && p.Intentos >= 2));
+        // El segundo intento, completo: es el que «ni se conectó».
+        await EsperarElIntentoCompletoAsync(servicio, () => EnviosAsync(c), x => x.PorAtender.Any(p => p.Tipo == TipoEnvioEleventa.Venta && p.Intentos >= 2));
 
         // Aquí se cancela; mientras eleventa no contesta no se descarta, aunque el último intento no se haya conectado.
         await Leer<ComprobanteDevolucionDto>(await c.Http.PostAsJsonAsync($"api/ventas/{ticket.VentaId}/cancelacion",
             new SolicitudCancelacion(c.Encargado.UsuarioId, c.Datos.Id, "Se arrepintió")));
         Assert.Equal(HttpStatusCode.Accepted, (await c.Http.PostAsync("api/eleventa/enviar", null)).StatusCode);
-        var sinSaber = await EsperarAsync(() => EnviosAsync(c), x => x.PorAtender.Any(p => p.Tipo == TipoEnvioEleventa.Venta && p.Intentos >= 4));
+        var sinSaber = await EsperarElIntentoCompletoAsync(servicio, () => EnviosAsync(c), x => x.PorAtender.Any(p => p.Tipo == TipoEnvioEleventa.Venta && p.Intentos >= 4));
         Assert.Equal(EstadoEnvioEleventa.Pendiente, sinSaber.PorAtender.Single(p => p.Tipo == TipoEnvioEleventa.Venta).Estado);
 
         // Vuelve la red: la encuentra por su marca, queda enviada y su cancelación también llega.

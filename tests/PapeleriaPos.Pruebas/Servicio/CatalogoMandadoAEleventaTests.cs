@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Net.Http.Json;
 using Microsoft.EntityFrameworkCore;
@@ -253,12 +254,17 @@ public sealed class CatalogoMandadoAEleventaTests
         var (e, servicio, c) = await TiendaAsync(posManda: true);
         await using var _ = e;
         await using var __ = servicio;
-        // Sesenta del catálogo sembrado en la bandeja a la vez (como la primera pasada, en chico).
+        // Sesenta del catálogo sembrado en la bandeja a la vez (como la primera pasada, en chico). Solo altas, de lo que eleventa todavía no
+        // tiene: un alta va antes que lo demás de la bandeja, así lo que quede de los sesenta va al principio de la siguiente vuelta. Un cambio
+        // a lo que eleventa ya tiene va al final a propósito (VueltaAsync; central-catalogo-unico.md, paso A3): quedaría detrás de toda la
+        // primera pasada del catálogo sembrado (unos doscientos), y con carga no cabía en la espera (59 de 60, 2026-12-06).
         var sesenta = new List<Guid>();
         await using (var db = servicio.Base())
         {
-            var variantes = await db.Variantes.Where(v => v.JuntadaEnId == null && db.Productos.Any(p => p.Id == v.ProductoId && p.Tipo == TipoProducto.Mercancia))
+            var variantes = await db.Variantes.Where(v => v.JuntadaEnId == null && db.Productos.Any(p => p.Id == v.ProductoId && p.Tipo == TipoProducto.Mercancia)
+                    && !db.MapeosImportacion.Any(m => m.Origen == SincronizacionEleventa.Origen && m.Entidad == nameof(Variante) && m.IdNuevo == v.Id))
                 .OrderBy(v => v.Id).Take(60).Select(v => v.Id).ToListAsync();
+            Assert.Equal(60, variantes.Count);
             foreach (var v in variantes)
             {
                 var envio = new EnvioAEleventa { Tipo = TipoEnvioEleventa.Producto, VarianteId = v, CreadoUtc = DateTime.UtcNow };
@@ -275,17 +281,81 @@ public sealed class CatalogoMandadoAEleventaTests
                 && (x.Estado != EstadoEnvioEleventa.Pendiente || x.Intentos > 0 || x.Error != null));
         }
 
-        // Una vuelta (solo la pide la prueba): cincuenta, y lo demás espera a la siguiente.
+        // Una vuelta (solo la pide la prueba): cincuenta, y lo demás espera a la siguiente. Mientras avance, con el último intento completo
+        // (un intento lento ya no parece el fin de la vuelta); y un momento después, que la vuelta no haya tomado más.
         Assert.Equal(HttpStatusCode.Accepted, (await c.Http.PostAsync("api/eleventa/enviar", null)).StatusCode);
-        var (antes, ahora, limite) = (-1, 0, DateTime.UtcNow.AddMinutes(3));
-        while ((ahora == 0 || ahora != antes) && DateTime.UtcNow < limite)
+        await MientrasAvanceAsync(servicio, c, sesenta, AtendidosAsync, EnvioVentasEleventa.CatalogoPorVuelta, pedirVueltas: false);
+        var ahora = await SinIntentoAMediasAsync(servicio.Fabrica.Services, AtendidosAsync);
+        await Task.Delay(1500);
+        Assert.Equal((EnvioVentasEleventa.CatalogoPorVuelta, EnvioVentasEleventa.CatalogoPorVuelta), (ahora, await AtendidosAsync()));
+        // Lo demás, en las vueltas que pide la prueba; también mientras avance.
+        Assert.Equal(60, await MientrasAvanceAsync(servicio, c, sesenta, AtendidosAsync, 60, pedirVueltas: true));
+    }
+
+    /// <summary>
+    /// Espera a que lo atendido de la prueba llegue a <paramref name="meta"/> y, si se dice, pide la vuelta de la bandeja mientras. Sin un tope
+    /// fijo: con carga, cada intento tarda lo que tarde. Falla solo si la bandeja deja de avanzar, si en <see cref="SinAvanzar"/> no atiende
+    /// ni un renglón más (de la prueba o no), y entonces dice cómo quedó.
+    /// </summary>
+    private static async Task<int> MientrasAvanceAsync(ServicioDePrueba servicio, Caja c, IReadOnlyCollection<Guid> deLaPrueba,
+        Func<Task<int>> atendidos, int meta, bool pedirVueltas)
+    {
+        var sinAvanzar = SinAvanzar(servicio);
+        var (antes, desde) = (-1, DateTime.UtcNow);
+        while (true)
         {
-            antes = ahora;
-            await Task.Delay(1500);
-            ahora = await AtendidosAsync();
+            if (pedirVueltas)
+                await c.Http.PostAsync("api/eleventa/enviar", null);
+            await Task.Delay(300);
+            var ahora = await atendidos();
+            if (ahora >= meta)
+                return ahora;
+            var avance = await AtendidosEnLaBandejaAsync(servicio);
+            if (avance != antes)
+                (antes, desde) = (avance, DateTime.UtcNow);
+            else if (DateTime.UtcNow - desde > sinAvanzar)
+            {
+                var bandeja = await ComoQuedoLaBandejaAsync(servicio, deLaPrueba);
+                Assert.Fail(string.Create(CultureInfo.InvariantCulture,
+                    $"Se quedó en {ahora} de {meta}: en {sinAvanzar.TotalMinutes:0.#} min la bandeja no atendió ni un renglón más.\n{bandeja}"));
+            }
         }
-        Assert.Equal(EnvioVentasEleventa.CatalogoPorVuelta, ahora);
-        Assert.Equal(60, await EnEleventaDespuesAsync(c, AtendidosAsync, n => n == 60));
+    }
+
+    /// <summary>
+    /// Lo atendido de toda la bandeja: con al menos un intento, con error o ya no pendiente. Solo crece, y no más que los renglones que hay: aunque
+    /// se reintente lo mismo vuelta tras vuelta, la espera termina.
+    /// </summary>
+    private static async Task<int> AtendidosEnLaBandejaAsync(ServicioDePrueba servicio)
+    {
+        await using var db = servicio.Base();
+        return await db.EnviosAEleventa.CountAsync(x => x.Estado != EstadoEnvioEleventa.Pendiente || x.Intentos > 0 || x.Error != null);
+    }
+
+    /// <summary>
+    /// Lo más que la bandeja puede pasar trabajando sin empezar otro intento del catálogo (un intento cuenta desde que empieza): un intento
+    /// que se da por vencido (<see cref="OpcionesEleventa.EsperaMaxima"/>, dos minutos en las pruebas) se toma como falla de red, y
+    /// entonces el catálogo espera <see cref="EnvioVentasEleventa.SinRedPor"/> (un minuto). Más un minuto de holgura.
+    /// </summary>
+    private static TimeSpan SinAvanzar(ServicioDePrueba servicio) =>
+        servicio.Fabrica.Services.GetRequiredService<OpcionesEleventa>().EsperaMaxima + EnvioVentasEleventa.SinRedPor + TimeSpan.FromMinutes(1);
+
+    /// <summary>
+    /// Cada renglón de la bandeja que sigue pendiente o que tuvo error, primero los de la prueba y los pendientes, y si es un cambio a lo que
+    /// eleventa ya tiene (va al final de la vuelta): que una falla diga qué la atrasó.
+    /// </summary>
+    private static async Task<string> ComoQuedoLaBandejaAsync(ServicioDePrueba servicio, IReadOnlyCollection<Guid> deLaPrueba)
+    {
+        await using var db = servicio.Base();
+        var renglones = await db.EnviosAEleventa.AsNoTracking()
+            .Where(x => x.Estado == EstadoEnvioEleventa.Pendiente || x.Error != null).ToListAsync();
+        var cambios = (await db.MapeosImportacion.AsNoTracking().Where(m => m.Origen == SincronizacionEleventa.Origen && m.Entidad == nameof(Variante))
+            .Select(m => m.IdNuevo).ToListAsync()).ToHashSet();
+        renglones = [.. renglones.OrderBy(x => !deLaPrueba.Contains(x.Id)).ThenBy(x => x.Estado != EstadoEnvioEleventa.Pendiente).ThenBy(x => x.CreadoUtc)];
+        var lineas = renglones.Take(100).Select(x => string.Create(CultureInfo.InvariantCulture,
+            $"{(deLaPrueba.Contains(x.Id) ? "de la prueba" : "otro")}, {x.Tipo}{(x.VarianteId is { } v && cambios.Contains(v) ? " (cambio)" : "")}: {x.Estado}, intentos {x.Intentos}, el último {x.UltimoIntentoUtc:HH:mm:ss}, error: {x.Error ?? "-"}"));
+        return string.Create(CultureInfo.InvariantCulture, $"La bandeja a las {DateTime.UtcNow:HH:mm:ss} (UTC), {renglones.Count} pendientes o con error:\n")
+            + string.Join('\n', lineas) + (renglones.Count > 100 ? string.Create(CultureInfo.InvariantCulture, $"\n… y {renglones.Count - 100} más") : "");
     }
 
     [FactConFirebird]
@@ -304,16 +374,18 @@ public sealed class CatalogoMandadoAEleventaTests
         }
 
         // Una vuelta, un rechazo. Pendiente, aunque lleve tres o más, no es lo que detiene la bandeja: no se da por atorado.
-        for (var rechazos = 1; rechazos < EnvioVentasEleventa.RechazosDelCatalogo; rechazos++)
+        // Cada vez, la vuelta que pide la prueba y su intento completo. Se para con lo que dice el renglón, no con las veces que se pidió: la
+        // vuelta con la que arranca el servicio, si se atrasara hasta después del alta, sería un intento que la prueba no pidió.
+        EnvioAEleventa? envio = null;
+        for (var vueltas = 0; envio is not { Rechazos: >= EnvioVentasEleventa.RechazosDelCatalogo - 1 } && vueltas < EnvioVentasEleventa.RechazosDelCatalogo; vueltas++)
         {
+            var antes = envio?.Intentos ?? 0;
             Assert.Equal(HttpStatusCode.Accepted, (await c.Http.PostAsync("api/eleventa/enviar", null)).StatusCode);
-            var hasta = rechazos;
-            await EsperarAsync(EnvioAsync, x => x?.Intentos >= hasta);
+            envio = await EsperarElIntentoCompletoAsync(servicio, EnvioAsync, x => x?.Intentos > antes);
         }
-        // Una vuelta por cada vez que la prueba la pide: cuatro rechazos, guardados en su renglón, y sigue pendiente.
-        var envio = (await EnvioAsync())!;
+        // Cuatro rechazos, uno por intento, guardados en su renglón, y sigue pendiente.
         Assert.Equal((EstadoEnvioEleventa.Pendiente, EnvioVentasEleventa.RechazosDelCatalogo - 1, EnvioVentasEleventa.RechazosDelCatalogo - 1),
-            (envio.Estado, envio.Intentos, envio.Rechazos));
+            (envio!.Estado, envio.Intentos, envio.Rechazos));
         Assert.Null((await c.Http.GetFromJsonAsync<PuenteEleventaDto>("api/eleventa/pantalla"))!.Atorado);
 
         // Al quinto rechazo, por revisar, con lo que dijo eleventa.
