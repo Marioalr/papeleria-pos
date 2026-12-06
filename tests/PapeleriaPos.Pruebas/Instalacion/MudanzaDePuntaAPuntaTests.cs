@@ -497,7 +497,8 @@ public sealed class MudanzaDePuntaAPuntaTests : IDisposable
             Assert.Equal(cajero, (await cliente.EntrarAsync("cajero", "1111")).UsuarioId);
             conLaCopia = await cliente.CobrarAsync(cobro(2));
             Assert.True(conLaCopia.EnContingencia);
-            Assert.Equal((1, Folio(enLinea) + 1), (sinSuServicio.Pendientes, Folio(conLaCopia)));
+            // Sin conexión la caja principal cobra con la P (D7): su consecutivo sin letra no se toca.
+            Assert.Equal((1, Folios.Texto(Folios.PrincipalSinConexion, 1)), (sinSuServicio.Pendientes, conLaCopia.Folio));
         }
         finally
         {
@@ -788,7 +789,7 @@ public sealed class MudanzaDePuntaAPuntaTests : IDisposable
             Assert.Equal(turno.Id, (await cliente.TurnoAsync(caja.Id))!.Id);
             var siguiente = await cliente.CobrarAsync(cobro(1));
             Assert.False(siguiente.EnContingencia);
-            Assert.Equal(Folio(conLaCopia) + 1, Folio(siguiente));
+            Assert.Equal(Folio(enLinea) + 1, Folio(siguiente));
             await using (var db = new PosDbContext(BaseDeDatos.Opciones($"Data Source={laBaseNueva};Pooling=False")))
             {
                 var folios = await db.Ventas.AsNoTracking().Where(v => v.TurnoId == turno.Id && v.PagadaUtc != null).Select(v => v.FolioTexto).ToListAsync();

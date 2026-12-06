@@ -577,7 +577,19 @@ public sealed class Contingencia
     /// La serie de lo que esta caja cobra sin conexión, la de <see cref="UltimoFolio"/>: la suya o, en la caja principal, la
     /// <see cref="Folios.PrincipalSinConexion"/> (D7, 2026-12-03). Vacía mientras no hay copia: el servicio toma la de la caja.
     /// </summary>
-    private string? SerieSinConexion => _copia?.Paquete.Caja.Serie is { } serie ? Folios.SinConexion(serie) : null;
+    private string? SerieSinConexion => CopiaCargada()?.Paquete.Caja.Serie is { } serie ? Folios.SinConexion(serie) : null;
+
+    /// <summary>
+    /// En la caja principal, el último folio sin letra que imprimió en línea: sin conexión ya usa la P (D7), así que
+    /// <see cref="UltimoFolio"/> ya no lo lleva. Si se restaura un respaldo, el consecutivo sin letra regresa; al volver se le dice este
+    /// (<see cref="SiCambioLaBaseAsync"/>) para no dar otra vez el folio de un ticket que ya salió.
+    /// </summary>
+    private int UltimoFolioEnLinea => _almacen.Leer<int?>(ClaveFolioEnLinea) ?? 0;
+
+    private const string ClaveFolioEnLinea = "folio-en-linea";
+
+    /// <summary>Esta caja es la principal, según su copia (sin copia no se sabe).</summary>
+    private bool EsLaPrincipal => CopiaCargada()?.Paquete.Caja.Serie == Folios.SinLetra;
 
     private const string ClaveTramite = "tramite";
 
@@ -957,6 +969,8 @@ public sealed class Contingencia
                 await GuardarTurnoSinAltaAsync(turno, porque);
             if (UltimoFolio > 0)
                 await _http.PostAsync<object>($"api/cajas/{caja}/folio-usado", new FolioUsadoDto(UltimoFolio, SerieSinConexion), sinRespuesta: true, espera: EsperaSubida);
+            if (EsLaPrincipal && UltimoFolioEnLinea > 0)
+                await _http.PostAsync<object>($"api/cajas/{caja}/folio-usado", new FolioUsadoDto(UltimoFolioEnLinea, Folios.SinLetra), sinRespuesta: true, espera: EsperaSubida);
         }
         catch (ErrorCaja ex) when (ex.Codigo == "sin-conexion")
         {
@@ -2441,6 +2455,8 @@ public sealed class Contingencia
         var folio = Folios.Leer(ticket.Folio) is { } leido && (leido.Serie ?? Folios.SinLetra) == SerieSinConexion
             ? leido.Numero
             : 0;
+        // La caja principal guarda también el último sin letra, para decirlo si al volver la base es otra (un respaldo restaurado).
+        var enLinea = EsLaPrincipal && Folios.Leer(ticket.Folio) is { Serie: null or "" } sinLetra ? sinLetra.Numero : 0;
         // Lo fiado ya estaba anotado: con el vencimiento que puso el servicio, y que el siguiente latido confirme que ya lo tiene.
         var fiado = ticket.VentaId is { } ventaId && ticket.Credito is { } credito ? (ventaId, credito.Vence) : ((Guid, DateOnly?)?)null;
         if (fiado is not null)
@@ -2460,6 +2476,8 @@ public sealed class Contingencia
             if (sabido is { } quitar && lote.Leer<Dictionary<Guid, bool>>(ClaveSinConfirmar) is { } registro && registro.Remove(quitar))
                 _ = registro.Count == 0 ? lote.Borrar(ClaveSinConfirmar) : lote.Guardar(ClaveSinConfirmar, registro);
             lote.Anotar(Anotacion(turnoId, ticket)).Guardar("folio", Math.Max(lote.Leer<int?>("folio") ?? 0, folio));
+            if (enLinea > 0)
+                lote.Guardar(ClaveFolioEnLinea, Math.Max(lote.Leer<int?>(ClaveFolioEnLinea) ?? 0, enLinea));
         }, "un cobro");
     }
 

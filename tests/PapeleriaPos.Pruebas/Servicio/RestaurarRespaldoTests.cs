@@ -830,10 +830,11 @@ public sealed class RestaurarRespaldoTests
             await using (var db = p.Servicio.Base())
                 Assert.Equal(1, await db.Ventas.CountAsync(v => v.Id == sinConexion.VentaId));
 
-            // La serie sigue después de lo que ya imprimió la caja: el folio de la venta perdida no se vuelve a dar.
+            // La serie sigue después de lo que ya imprimió la caja: el folio de la venta perdida no se vuelve a dar. Sin conexión cobró
+            // con la P (D7); en línea, sin letra, sigue después de la venta perdida.
+            Assert.Equal(Folios.Texto(Folios.PrincipalSinConexion, 1), sinConexion.Folio);
             var siguiente = await cliente.CobrarAsync(Cobro(1));
-            Assert.Equal(Folio(sinConexion) + 1, Folio(siguiente));
-            Assert.True(Folio(enLinea) < Folio(sinConexion));
+            Assert.Equal(Folio(enLinea) + 1, Folio(siguiente));
             Assert.Equal(turno.Id, (await cliente.TurnoAsync(datos.Id))!.Id);
         }
         finally
