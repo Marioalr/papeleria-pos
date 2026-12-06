@@ -832,10 +832,11 @@ public sealed class RestaurarRespaldoTests
             await using (var db = p.Servicio.Base())
                 Assert.Equal(1, await db.Ventas.CountAsync(v => v.Id == sinConexion.VentaId));
 
-            // La serie sigue después de lo que ya imprimió la caja: el folio de la venta perdida no se vuelve a dar.
+            // La serie sigue después de lo que ya imprimió la caja: el folio de la venta perdida no se vuelve a dar. Sin conexión cobró
+            // con la P (D7); en línea, sin letra, sigue después de la venta perdida.
+            Assert.Equal(Folios.Texto(Folios.PrincipalSinConexion, 1), sinConexion.Folio);
             var siguiente = await cliente.CobrarAsync(Cobro(1));
-            Assert.Equal(Folio(sinConexion) + 1, Folio(siguiente));
-            Assert.True(Folio(enLinea) < Folio(sinConexion));
+            Assert.Equal(Folio(enLinea) + 1, Folio(siguiente));
             Assert.Equal(turno.Id, (await cliente.TurnoAsync(datos.Id))!.Id);
         }
         finally
@@ -853,6 +854,75 @@ public sealed class RestaurarRespaldoTests
         {
             AlMandar?.Invoke(request);
             return base.SendAsync(request, cancellationToken);
+        }
+    }
+
+    /// <summary>
+    /// Revisión del PR #358. La caja principal recién actualizada: su último folio sin letra está en «folio», donde lo guardaba la versión
+    /// de antes, y todavía no cobra en línea con esta. Si se restaura un respaldo, al volver lo dice igual como sin letra: el siguiente
+    /// cobro en línea va después de él y no repite el folio de un ticket que ya salió. (En el respaldo ya hay cobros sin letra, como en
+    /// la tienda: si no, el consecutivo sin letra empezaría después del más alto de cualquier serie y no se vería.)
+    /// </summary>
+    [Fact]
+    public async Task La_principal_recien_actualizada_dice_su_ultimo_folio_sin_letra_al_volver_de_un_respaldo()
+    {
+        await using var p = await PrincipalQueSeRestaura.CrearAsync();
+        var http = p.Arrancar();
+        var datos = (await http.GetFromJsonAsync<List<CajaDto>>("api/cajas"))!.Single();
+        var dueno = await Leer<SesionDto>(await http.PostAsJsonAsync("api/sesion", new SolicitudEntrada("dueno", "3333")));
+        if (await http.GetAsync($"api/cajas/{datos.Id}/turno") is { StatusCode: HttpStatusCode.OK } yaHabia)
+            await Leer<CorteDto>(await http.PostAsJsonAsync($"api/turnos/{(await Leer<TurnoDto>(yaHabia)).Id}/corte-z", new SolicitudCorteZ(dueno.UsuarioId, 0, Pin: "3333")));
+        var baseLocal = Path.Combine(p.Carpeta, "caja-local.db");
+        var conexion = new ConexionCaja { Servicio = new Uri("http://localhost/"), CajaId = datos.Id };
+        var deLaCaja = new HttpClient(p.ParaLasCajas, disposeHandler: false);
+
+        // Cobra en línea antes del respaldo y después de él.
+        Func<SolicitudCobro> cobro;
+        string archivo;
+        int impreso;
+        var antes = new Contingencia(new AlmacenLocal(baseLocal), deLaCaja, conexion);
+        try
+        {
+            var cliente = new ClienteCaja(deLaCaja, conexion, antes);
+            await antes.LatidoAsync();
+            var cajero = await cliente.EntrarAsync("cajero", "1111");
+            var turno = await cliente.AbrirTurnoAsync(datos.Id, cajero.UsuarioId, 50000);
+            var busqueda = (await cliente.BuscarAsync("pluma punto fino", datos.SucursalId)).First(r => r.Codigo is not null);
+            var pluma = (await cliente.PorCodigoAsync(busqueda.Codigo!, datos.SucursalId))!;
+            cobro = () => new(datos.Id, turno.Id, cajero.UsuarioId,
+                [new LineaSolicitada(pluma.VarianteId, pluma.Presentacion.Id, 1000L, pluma.Descripcion)], [new CobroSolicitado(FormaPago.Efectivo, 100000)]);
+            var respaldado = Folio(await cliente.CobrarAsync(cobro()));
+            archivo = p.Respaldar(Hace(10), "ahora-1010");
+            impreso = Folio(await cliente.CobrarAsync(cobro()));
+            Assert.Equal(respaldado + 1, impreso);
+        }
+        finally
+        {
+            antes.Cerrar(TimeSpan.FromSeconds(20));
+        }
+        // Su base local, como la dejó la versión de antes: el último sin letra en «folio», y nada aparte.
+        var almacen = new AlmacenLocal(baseLocal);
+        await almacen.EscribirAsync(l => l.Borrar("folio-en-linea").Guardar("folio", impreso), "como la versión de antes");
+
+        // Se restaura el respaldo de antes del segundo cobro, y la caja (ya actualizada) vuelve a abrir.
+        await Leer<RespaldosDto>(await http.PostAsJsonAsync($"api/cajas/{datos.Id}/configuracion/respaldos/restaurar",
+            new SolicitudRestaurar(dueno.UsuarioId, "3333", archivo)));
+        await p.Reinicio.Pedido.WaitAsync(TimeSpan.FromSeconds(20));
+        await p.DetenerAsync();
+        // Ya contesta (el latido espera poco, y con carga la primera llamada tras restaurar tarda más), como en las de arriba.
+        await Leer<EstadoServicioDto>(await p.Arrancar().GetAsync("api/estado"));
+        var despues = new Contingencia(almacen, deLaCaja, conexion);
+        try
+        {
+            var cliente = new ClienteCaja(deLaCaja, conexion, despues);
+            await despues.LatidoAsync();
+            Assert.True(despues.EnLinea);
+
+            Assert.Equal(impreso + 1, Folio(await cliente.CobrarAsync(cobro())));
+        }
+        finally
+        {
+            despues.Cerrar(TimeSpan.FromSeconds(20));
         }
     }
 

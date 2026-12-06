@@ -109,7 +109,10 @@ public sealed class ContingenciaTests(ServicioDePrueba servicio) : IClassFixture
 
         Assert.Equal(cajero.UsuarioId, otraVez.UsuarioId);
         Assert.Equal("requiere-autorizacion", requiere.Codigo);
-        Assert.Equal([Folio(enLinea) + 1, Folio(enLinea) + 2, Folio(enLinea) + 3], new[] { sinConexion1, sinConexion2, conPrecio }.Select(Folio));
+        // Sin conexión, la caja principal cobra con su letra (D7), seguidos; en línea seguía sin letra.
+        Assert.Null(Folios.Leer(enLinea.Folio)!.Serie);
+        Assert.All(new[] { sinConexion1, sinConexion2, conPrecio }, t => Assert.Equal(Folios.PrincipalSinConexion, Folios.Leer(t.Folio)!.Serie));
+        Assert.Equal([Folio(sinConexion1), Folio(sinConexion1) + 1, Folio(sinConexion1) + 2], new[] { sinConexion1, sinConexion2, conPrecio }.Select(Folio));
         Assert.Equal(1500, conPrecio.TotalCentavos);
         Assert.True(corteLocal.EnContingencia);
         Assert.Equal("sin-conexion", sinOtrasCosas.Codigo);
@@ -140,10 +143,17 @@ public sealed class ContingenciaTests(ServicioDePrueba servicio) : IClassFixture
             + $"&desde={DateTime.Today.AddDays(-1):yyyy-MM-dd}&hasta={DateTime.Today.AddDays(1):yyyy-MM-dd}");
         Assert.Contains(bitacora!, b => b.Accion == AccionControlada.CambiarPrecio && b.Autorizo == "Dueño de prueba" && b.Resultado == ResultadoBitacora.Autorizado);
         Assert.Contains(bitacora!, b => b.Accion == AccionControlada.CambiarPrecio && b.Resultado == ResultadoBitacora.Negado);
+        // Lo que la caja cobró con sus permisos (el precio, con el PIN del dueño) el servicio lo vuelve a revisar y pasa limpio (A9-01).
+        await using (var db = servicio.Base())
+        {
+            var cobradas = new[] { sinConexion1, sinConexion2, conPrecio }.Select(t => t.VentaId).ToList();
+            Assert.False(await db.Bitacora.AnyAsync(b => b.Resultado == ResultadoBitacora.PorRevisar && cobradas.Contains(b.VentaId)));
+        }
 
-        // En línea, la serie sigue después de los folios que se usaron sin conexión.
+        // En línea, la serie sin letra sigue después de la suya: los folios de sin conexión son de otra serie y no la mueven.
         var despues = await cliente.CobrarAsync(Cobro(caja, turno, cajero, pluma, 1));
-        Assert.Equal(Folio(conPrecio) + 1, Folio(despues));
+        Assert.Null(Folios.Leer(despues.Folio)!.Serie);
+        Assert.Equal(Folio(enLinea) + 1, Folio(despues));
 
         // Corte Z sin conexión: la caja cierra con su cuenta e imprime; al volver, el servicio cierra el turno igual.
         interruptor.Caido = true;
@@ -178,7 +188,8 @@ public sealed class ContingenciaTests(ServicioDePrueba servicio) : IClassFixture
         var interruptor = new Interruptor(servicio.Fabrica.Server.CreateHandler());
         var http = new HttpClient(interruptor);
         var conexion = new ConexionCaja { Servicio = new Uri("http://localhost/"), CajaId = caja.Id };
-        var contingencia = new Contingencia(new AlmacenLocal(_baseLocal), http, conexion);
+        var reloj = new RelojQueAvanza();
+        var contingencia = new Contingencia(new AlmacenLocal(_baseLocal), http, conexion, reloj);
         var cliente = new ClienteCaja(http, conexion, contingencia);
         await contingencia.LatidoAsync();
         var cajero = await cliente.EntrarAsync("cajero", "1111");
@@ -186,19 +197,26 @@ public sealed class ContingenciaTests(ServicioDePrueba servicio) : IClassFixture
         var busqueda = (await cliente.BuscarAsync("pluma punto fino", caja.SucursalId)).First(r => r.Codigo is not null);
         var pluma = (await cliente.PorCodigoAsync(busqueda.Codigo!, caja.SucursalId))!;
 
-        // Sin conexión: una venta en efectivo, una salida (F8) y el corte Z con lo que se contó.
+        // Sin conexión: una venta en efectivo y una salida (F8); el corte X dice cuánto debe haber.
         interruptor.Caido = true;
         await contingencia.LatidoAsync();
         var venta = await cliente.CobrarAsync(Cobro(caja, turno, cajero, pluma, 2));
         await cliente.MovimientoAsync(turno.Id, new SolicitudMovimiento(TipoMovimientoCaja.Salida, 10000, "Pago al de la basura", cajero.UsuarioId));
-        var encargado = await cliente.EntrarAsync("encargado", "2222");
-        var corteLocal = await cliente.CorteZAsync(turno.Id, new SolicitudCorteZ(encargado.UsuarioId, 30000, Pin: "2222"));
+        var corteLocal = await cliente.CorteXAsync(turno.Id, (await cliente.EntrarAsync("dueno", "3333")).UsuarioId);
 
-        // Vuelve, pero la venta y la salida no se pudieron guardar esa vez; el corte Z sí sube y cierra el turno sin ellas.
+        // Vuelve, pero la venta y la salida no se pueden guardar. La salida, de su turno, espera un rato detrás de la venta (A3-54);
+        // como no pasa, sube (y tampoco se guarda) y la caja ya trabaja en línea: el corte Z, en línea, cierra el turno sin ellas.
         interruptor.Rechaza = r => r.RequestUri!.AbsolutePath == "/api/bandeja/ventas" || r.RequestUri.AbsolutePath.EndsWith("/movimientos");
         interruptor.Caido = false;
         await contingencia.LatidoAsync();
+        Assert.Equal(1, contingencia.ConError);
+        Assert.False(contingencia.EnLinea);
+        reloj.Adelanto = Contingencia.EsperaDetrasDeUnError + TimeSpan.FromSeconds(1);
+        await contingencia.LatidoAsync();
         Assert.Equal(2, contingencia.ConError);
+        Assert.True(contingencia.EnLinea);
+        var encargado = await cliente.EntrarAsync("encargado", "2222");
+        await cliente.CorteZAsync(turno.Id, new SolicitudCorteZ(encargado.UsuarioId, 30000, Pin: "2222"));
         using var alcance1 = servicio.Fabrica.Services.CreateScope();
         var antes = await alcance1.ServiceProvider.GetRequiredService<PosDbContext>().Cortes.AsNoTracking()
             .SingleAsync(c => c.TurnoId == turno.Id && c.Tipo == TipoCorte.Z);
@@ -249,7 +267,7 @@ public sealed class ContingenciaTests(ServicioDePrueba servicio) : IClassFixture
         var precio = producto.Precios.Where(x => x.PresentacionId == null).MinBy(x => x.CantidadMinimaMilesimas)!.PrecioCentavos;
         var venta = new VentaContingenciaDto(Guid.NewGuid(), caja.Id, turno.Id, cajero.UsuarioId, paquete.UltimoFolio + 1, DateTime.UtcNow,
             [new LineaContingenciaDto(producto.VarianteId, producto.Presentacion.Id, producto.Descripcion, 1000, precio)],
-            [new CobroSolicitado(FormaPago.Efectivo, precio)]);
+            [new CobroSolicitado(FormaPago.Efectivo, precio)], Serie: Folios.SinConexion(caja.Serie));
 
         var primera = await local.PostAsJsonAsync("api/bandeja/ventas", venta);
         var segunda = await local.PostAsJsonAsync("api/bandeja/ventas", venta);
@@ -264,7 +282,7 @@ public sealed class ContingenciaTests(ServicioDePrueba servicio) : IClassFixture
         Assert.True(mismoFolio.IsSuccessStatusCode, await mismoFolio.Content.ReadAsStringAsync());
         await using var db = servicio.Base();
         var conOtroFolio = await db.Ventas.AsNoTracking().SingleAsync(v => v.TurnoId == turno.Id && v.Id != venta.Id && v.Folio == venta.Folio + 1000);
-        Assert.Contains($"folio {Folios.Texto(caja.Serie, venta.Folio)}.", conOtroFolio.Nota);
+        Assert.Contains($"folio {Folios.Texto(venta.Serie, venta.Folio)}.", conOtroFolio.Nota);
     }
 
     /// <summary>Caja, cajero, turno y su copia, directo contra el servicio: lo que sube la bandeja, sin pasar por el cobro de la caja.</summary>
@@ -292,7 +310,7 @@ public sealed class ContingenciaTests(ServicioDePrueba servicio) : IClassFixture
         var precio = producto.Precios.Where(x => x.PresentacionId == null).MinBy(x => x.CantidadMinimaMilesimas)!.PrecioCentavos;
         var venta = new VentaContingenciaDto(Guid.NewGuid(), caja.Id, turno.Id, cajero.UsuarioId, paquete.UltimoFolio + 1, DateTime.UtcNow,
             [new LineaContingenciaDto(producto.VarianteId, producto.Presentacion.Id, producto.Descripcion, 2000, precio)],
-            [new CobroSolicitado(FormaPago.Efectivo, 2 * precio)]);
+            [new CobroSolicitado(FormaPago.Efectivo, 2 * precio)], Serie: Folios.SinConexion(caja.Serie));
         await CambiarVarianteAsync(producto.VarianteId, activa: false);
         try
         {
@@ -335,7 +353,7 @@ public sealed class ContingenciaTests(ServicioDePrueba servicio) : IClassFixture
         var delCliente = new LineaContingenciaDto(producto.VarianteId, Guid.NewGuid(), "Caja de gomas", 2000, 5000, DescuentoCentesimas: 1000, MotivoDescuento: $"{ClienteRegistrado.PrefijoMotivo}Ana",
             PromocionId: Guid.NewGuid(), Promocion: "2x1", AhorroPromocionCentavos: 1500);
         var venta = new VentaContingenciaDto(Guid.NewGuid(), caja.Id, turno.Id, cajero.UsuarioId, paquete.UltimoFolio + 1, DateTime.UtcNow,
-            [presentacionQuitada, fraccion, conPorcentaje, delCliente], [new CobroSolicitado(FormaPago.Efectivo, 25650)]);
+            [presentacionQuitada, fraccion, conPorcentaje, delCliente], [new CobroSolicitado(FormaPago.Efectivo, 25650)], Serie: Folios.SinConexion(caja.Serie));
 
         var subio = await local.PostAsJsonAsync("api/bandeja/ventas", venta);
         var otraVez = await local.PostAsJsonAsync("api/bandeja/ventas", venta);
@@ -385,7 +403,7 @@ public sealed class ContingenciaTests(ServicioDePrueba servicio) : IClassFixture
         var precio = producto.Precios.Where(x => x.PresentacionId == null).MinBy(x => x.CantidadMinimaMilesimas)!.PrecioCentavos;
         var linea = new LineaContingenciaDto(producto.VarianteId, producto.Presentacion.Id, producto.Descripcion, 1000, precio);
         var venta = new VentaContingenciaDto(Guid.NewGuid(), caja.Id, turno.Id, cajero.UsuarioId, paquete.UltimoFolio + 1, DateTime.UtcNow,
-            [linea], [new CobroSolicitado(FormaPago.Efectivo, precio)]);
+            [linea], [new CobroSolicitado(FormaPago.Efectivo, precio)], Serie: Folios.SinConexion(caja.Serie));
 
         var primera = await local.PostAsJsonAsync("api/bandeja/ventas", venta);
         var distinta = await local.PostAsJsonAsync("api/bandeja/ventas", venta with
@@ -398,8 +416,8 @@ public sealed class ContingenciaTests(ServicioDePrueba servicio) : IClassFixture
         Assert.Equal(System.Net.HttpStatusCode.BadRequest, distinta.StatusCode);
         var porRevisar = (await distinta.Content.ReadFromJsonAsync<ErrorDto>())!.Mensaje;
         Assert.Contains("hay que revisarla", porRevisar);
-        Assert.Contains(Folios.Texto(caja.Serie, venta.Folio), porRevisar);
-        Assert.Contains(Folios.Texto(caja.Serie, venta.Folio + 1), porRevisar);
+        Assert.Contains(Folios.Texto(venta.Serie, venta.Folio), porRevisar);
+        Assert.Contains(Folios.Texto(venta.Serie, venta.Folio + 1), porRevisar);
         Assert.True(igual.IsSuccessStatusCode);
         await using var db = servicio.Base();
         var guardada = await db.Ventas.AsNoTracking().Include(x => x.Lineas).SingleAsync(x => x.Id == venta.Id);
@@ -416,10 +434,10 @@ public sealed class ContingenciaTests(ServicioDePrueba servicio) : IClassFixture
         var (local, caja, cajero, turno, paquete) = await ParaSubirAsync();
         var producto = paquete.Productos.First(p => p.Precios.Any(x => x.PresentacionId == null));
         var precio = producto.Precios.Where(x => x.PresentacionId == null).MinBy(x => x.CantidadMinimaMilesimas)!.PrecioCentavos;
-        var folio = paquete.UltimoFolio + 1;
+        var (serie, folio) = (Folios.SinConexion(caja.Serie), paquete.UltimoFolio + 1);
         VentaContingenciaDto Con(int impreso) => new(Guid.NewGuid(), caja.Id, turno.Id, cajero.UsuarioId, impreso, DateTime.UtcNow,
             [new LineaContingenciaDto(producto.VarianteId, producto.Presentacion.Id, producto.Descripcion, 1000, precio)],
-            [new CobroSolicitado(FormaPago.Efectivo, precio)]);
+            [new CobroSolicitado(FormaPago.Efectivo, precio)], Serie: serie);
         var (ocupa, primera, segunda, tercera) = (Con(folio), Con(folio), Con(folio + 1), Con(folio + 2));
         foreach (var venta in new[] { ocupa, primera, segunda, tercera })
         {
@@ -429,11 +447,11 @@ public sealed class ContingenciaTests(ServicioDePrueba servicio) : IClassFixture
 
         await using var db = servicio.Base();
         var registro = new RegistroDevoluciones(db);
-        Assert.Equal(ocupa.Id, (await registro.PorFolioAsync(caja.SucursalId, $"{caja.Serie}-{folio:000000}"))!.Id);
-        Assert.Equal(segunda.Id, (await registro.PorFolioAsync(caja.SucursalId, $"{caja.Serie}-{folio + 1:000000}"))!.Id);
-        Assert.Equal(tercera.Id, (await registro.PorFolioAsync(caja.SucursalId, $"{caja.Serie}-{folio + 2:000000}"))!.Id);
+        Assert.Equal(ocupa.Id, (await registro.PorFolioAsync(caja.SucursalId, $"{serie}-{folio:000000}"))!.Id);
+        Assert.Equal(segunda.Id, (await registro.PorFolioAsync(caja.SucursalId, $"{serie}-{folio + 1:000000}"))!.Id);
+        Assert.Equal(tercera.Id, (await registro.PorFolioAsync(caja.SucursalId, $"{serie}-{folio + 2:000000}"))!.Id);
         var laQueChoco = await db.Ventas.AsNoTracking().SingleAsync(v => v.Id == primera.Id);
-        Assert.Contains($"salió con el folio {Folios.Texto(caja.Serie, folio)}", laQueChoco.Nota);
+        Assert.Contains($"salió con el folio {Folios.Texto(serie, folio)}", laQueChoco.Nota);
         Assert.Equal(folio + 1000, laQueChoco.Folio);
     }
 }
