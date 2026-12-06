@@ -46,7 +46,7 @@ public static partial class ApiCajas
             return new EstadoServicioDto("Papelería POS", Version, sucursales, versiones.Catalogo, prueba.Activo, versiones.Credito, eleventa.SoloEfectivo,
                 revision.Aviso, versiones.Existencias, versiones.Base, versiones.Formato, red, tiendaNueva, instalacion.UnaSolaCaja,
                 revision.AvisoSinRevisar ?? respaldos.Aviso ?? EspacioEnDisco.Aviso(disco.Libre(respaldos.Carpeta)) ?? respaldos.AvisoSegunda,
-                eleventa.SinEscribir ? OpcionesEleventa.AvisoSinEscribir : await CajasDelPuente.AvisoSinSuCajaAsync(eleventa, db, caja),
+                eleventa.SinEscribir ? await CajasDelPuente.AvisoSinEscribirAsync(db) : await CajasDelPuente.AvisoSinSuCajaAsync(eleventa, db, caja),
                 eleventa.ConTurnoPropio);
         });
 

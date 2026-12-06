@@ -319,6 +319,9 @@ public static class LectorEleventa
             Usuarios = await Leer(c, tx, ConsultaUsuarios,
                 r => new FilaUsuario(Entero(r, 0), Texto(r, 1), Texto(r, 2), Texto(r, 3) is not ("0" or "f" or "F" or "n" or "N"), !r.IsDBNull(4)), ct),
             UltimoFolio = (await Leer(c, tx, "SELECT MAX(FOLIO) FROM VENTATICKETS", r => r.IsDBNull(0) ? (int?)null : Entero(r, 0), ct)).FirstOrDefault(),
+            // Si eleventa se actualizó a una versión en la que el puente no se probó, no se le escribe (auditoría 2, A11-54); la lectura sigue.
+            VersionDeLaBase = await VersionDeEleventa.LeerAsync(c, tx, ct),
+            HoraDelServidor = (await Leer(c, tx, "SELECT CURRENT_TIMESTAMP FROM RDB$DATABASE", r => (DateTime?)r.GetDateTime(0), ct)).FirstOrDefault(),
         };
 
     /// <summary>
@@ -346,16 +349,35 @@ public static class LectorEleventa
                     OR DESCRIPCION STARTING WITH 'Efectivo sobrante al cerrar turno')
                 """,
                 r => new FilaCierreDeTurno(Entero(r, 0), Texto(r, 1) == "Salida", Convert.ToDecimal(r.GetValue(2), System.Globalization.CultureInfo.InvariantCulture)), ct));
-        // La vuelta: lo que se devolvió o canceló en eleventa de los tickets que mandó la caja 2.
-        var devoluciones = consulta.Tickets is { Count: > 0 } tickets ? await TicketsDeEleventa.DevolucionesAsync(c, tx, tickets, ct) : [];
+        // La vuelta: lo que se devolvió o canceló en eleventa de los tickets que mandó la caja 2. También, por su fecha, lo devuelto a cualquier
+        // ticket de sus cajas de eleventa: la de un ticket del POS de más días también llega (auditoría 2, A11-04; la vuelta deja lo que no es suyo).
+        var tickets = new HashSet<int>(consulta.Tickets ?? []);
+        if (consulta.DevolucionesDesde is { } desde && consulta.Cajas.Count > 0)
+            tickets.UnionWith(await Leer(c, tx, $"""
+                SELECT DISTINCT D.TICKET_ID FROM DEVOLUCIONES D JOIN VENTATICKETS T ON T.ID = D.TICKET_ID
+                WHERE D.DEVUELTO_EN >= CAST('{desde.ToString("yyyy-MM-dd HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture)}' AS TIMESTAMP)
+                    AND T.CAJA_ID IN ({string.Join(",", consulta.Cajas)})
+                """, r => Entero(r, 0), ct));
+        var devoluciones = tickets.Count > 0 ? await TicketsDeEleventa.DevolucionesAsync(c, tx, tickets, ct) : [];
+        // Lo contado en eleventa mientras aquí había algo sin llegar allá: al llegar se cuenta dos veces (auditoría 2, A11-55). Solo la tabla de
+        // los ajustes, que es corta (no el kardex). Un recibo (F4) suma lo recibido: no se cuenta dos veces con lo de aquí.
+        var ajustes = consulta.AjustesDesde is { } ajustesDesde
+            ? await Leer(c, tx, $"""
+                SELECT ID, PRODUCTO_ID, CUANDO_FUE FROM INVENTARIO_AJUSTES
+                WHERE CUANDO_FUE >= CAST('{ajustesDesde.ToString("yyyy-MM-dd HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture)}' AS TIMESTAMP)
+                """, r => new FilaAjusteDeEleventa(Entero(r, 0), Entero(r, 1), r.GetDateTime(2)), ct)
+            : [];
         // Los respaldos de eleventa: que siga ahí lo que escribió el puente (si no, no se aplica nada de esta foto).
         var restauracion = consulta.Huella is { } huella ? await RestauracionDeEleventa.RevisarAsync(c, tx, huella, ct) : null;
-        // Un número de caja que no existe allá nunca tendrá turno: se avisa desde la lectura, antes de que alguien cobre.
-        var existen = consulta.Cajas.Count == 0 ? [] : await Leer(c, tx, $"SELECT ID FROM CAJAS WHERE ID IN ({string.Join(",", consulta.Cajas)})", r => Entero(r, 0), ct);
+        // Un número de caja que no existe allá nunca tendrá turno: se avisa desde la lectura, antes de que alguien cobre. Una eliminada en eleventa
+        // («Administrar cajas») sigue ahí, pero lo que se le escribe puede no salir en sus reportes: también se avisa (auditoría 2, A11-58).
+        var existen = consulta.Cajas.Count == 0 ? []
+            : await Leer(c, tx, $"SELECT ID, ELIMINADA_EN FROM CAJAS WHERE ID IN ({string.Join(",", consulta.Cajas)})", r => (Id: Entero(r, 0), Eliminada: !r.IsDBNull(1)), ct);
         return new DatosDelPiloto
         {
-            Turnos = turnos, Cierres = cierres, Devoluciones = devoluciones, Restauracion = restauracion,
-            CajasQueNoExisten = [.. consulta.Cajas.Except(existen).Order()],
+            Turnos = turnos, Cierres = cierres, Devoluciones = devoluciones, Restauracion = restauracion, Ajustes = ajustes,
+            CajasQueNoExisten = [.. consulta.Cajas.Except(existen.Select(x => x.Id)).Order()],
+            CajasEliminadas = [.. existen.Where(x => x.Eliminada).Select(x => x.Id).Distinct().Order()],
         };
     }
 

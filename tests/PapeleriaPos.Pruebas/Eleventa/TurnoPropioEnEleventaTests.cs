@@ -19,7 +19,7 @@ public class TurnoPropioEnEleventaTests
     /// <summary>El turno del puente, como lo anota el servicio antes de abrirlo: su hora de inicio y el fondo; todavía sin número.</summary>
     private static readonly TurnoPropio DelPuente = new(Abierto, DineroInicial: 500);
 
-    /// <summary>El POS con turno propio: la caja 4 de eleventa («Cajero3»), que ningún eleventa tiene abierta.</summary>
+    /// <summary>El POS con turno propio: la caja 4 de eleventa («Mostrador B»), que ningún eleventa tiene abierta.</summary>
     private static readonly CajaEnEleventa Propia = new(CajaPropia, CajeroId: 7, Ip: "10.0.0.20") { TurnoPropio = DelPuente, SoloTurnoPropio = true };
 
     /// <summary>El turno de la caja del POS que manda (cada caja tiene el suyo): con turno propio no decide a qué turno de eleventa va.</summary>
@@ -37,8 +37,8 @@ public class TurnoPropioEnEleventaTests
     {
         var e = await EleventaDePrueba.CrearAsync();
         await e.EjecutarAsync("INSERT INTO CAJAS (ID, NOMBRE, ULTIMA_IP) VALUES (1, 'Principal', '10.0.0.10')");
-        await e.EjecutarAsync("INSERT INTO CAJAS (ID, NOMBRE, ULTIMA_IP, ULTIMO_INGRESO) VALUES (4, 'Cajero3', '10.0.0.19', @ingreso)",
-            ("ingreso", new DateTime(2025, 8, 20, 7, 23, 8)));
+        await e.EjecutarAsync("INSERT INTO CAJAS (ID, NOMBRE, ULTIMA_IP, ULTIMO_INGRESO) VALUES (4, 'Mostrador B', '10.0.0.19', @ingreso)",
+            ("ingreso", new DateTime(2025, 6, 11, 6, 41, 52)));
         await e.EjecutarAsync("INSERT INTO USUARIOS (ID, NOMBRE_COMPLETO, USUARIO) VALUES (7, 'Ana Ruiz', 'cajera2')");
         await e.EjecutarAsync("INSERT INTO DEPARTAMENTOS (ID, NOMBRE) VALUES (5, 'Papelería')");
         await e.EjecutarAsync("INSERT INTO DEPARTAMENTOS (ID, NOMBRE) VALUES (9, @nombre)", ("nombre", EnvioEleventa.DepartamentoComunes));
@@ -313,13 +313,88 @@ public class TurnoPropioEnEleventaTests
         Assert.Equal(2, await EnteroAsync(e, "SELECT COUNT(*) FROM VENTATICKETS WHERE CAJA_ID = 4 AND ESTA_ABIERTO = 'f'"));
     }
 
+    /// <summary>
+    /// La base del POS se restauró a un respaldo de antes de abrir su turno en eleventa (el del corte Z de la noche): ya no lo tiene anotado y el
+    /// siguiente cobro anota uno nuevo, con otra hora. El puente reconoce el suyo por lo que dejó en la caja al abrirlo (su hora y la IP de esta
+    /// PC, y nadie entró después) y sigue en él; el corte Z lo cierra (auditoría 2, A11-51).
+    /// </summary>
+    [FactConFirebird]
+    public async Task Su_turno_que_la_base_del_pos_ya_no_recuerda_se_reconoce_y_se_sigue_usando()
+    {
+        var (e, _) = await TiendaAsync();
+        await using var __ = e;
+        var turno = (await EnvioEleventa.MandarAsync(e.Conexion, Propia, Venta(new DateTime(2026, 3, 9, 9, 0, 0)))).Turno!.Id;
+        var olvidado = Propia with { TurnoPropio = new TurnoPropio(new DateTime(2026, 3, 9, 11, 0, 0), DineroInicial: 500) };
+
+        var despues = await EnvioEleventa.MandarAsync(e.Conexion, olvidado, Venta(new DateTime(2026, 3, 9, 11, 0, 5)));
+        await EnvioEleventa.MoverEfectivoAsync(e.Conexion, olvidado, new MovimientoParaEleventa(true, 200, "Cambio del banco", new DateTime(2026, 3, 9, 11, 30, 0), Turno));
+
+        Assert.Equal((turno, Abierto), (despues.Turno!.Id, despues.Turno.InicioLocal));
+        Assert.Equal((60m, 60m, 2), await AcumuladosAsync(e, turno));
+        Assert.Equal(1, await EnteroAsync(e, "SELECT COUNT(*) FROM TURNOS WHERE ID_CAJA = 4"));
+        Assert.Equal(1, await EnteroAsync(e, "SELECT COUNT(*) FROM CORTE_MOVIMIENTOS WHERE ID_TURNO = @t", ("t", turno)));
+        // El corte Z (de después de abrirlo) lo cierra también sin su número: por la caja y la hora, como lo de arriba.
+        var cierre = await EnvioEleventa.CerrarTurnoAsync(e.Conexion, olvidado, new DateTime(2026, 3, 9, 20, 0, 0), 0, corte: Corte(cierra: true));
+        Assert.Equal((turno, false), (cierre.TurnoId, cierre.YaEstaba));
+        Assert.Equal(new DateTime(2026, 3, 9, 20, 0, 0), await e.ValorAsync("SELECT TERMINO_EN FROM TURNOS WHERE ID = @id", ("id", turno)));
+    }
+
+    /// <summary>
+    /// Un cierre de antes del turno que el puente reconoce por la caja y la hora no lo cierra ni le anota nada: es el corte de un turno anterior
+    /// (la base del POS restaurada lo traía pendiente) y ese turno ya se cerró. El de ahora sigue abierto, con su ticket abierto, y lo que se
+    /// cobre sigue entrando ahí (auditoría 2, A11-51).
+    /// </summary>
+    [FactConFirebird]
+    public async Task Un_cierre_de_antes_del_turno_que_se_reconoce_por_la_caja_no_lo_cierra()
+    {
+        var (e, _) = await TiendaAsync();
+        await using var __ = e;
+        var ayer = (await EnvioEleventa.MandarAsync(e.Conexion, Propia, Venta(new DateTime(2026, 3, 9, 9, 0, 0)))).Turno!.Id;
+        var noche = new DateTime(2026, 3, 9, 20, 0, 0);
+        var conElDeAyer = Propia with { TurnoPropio = DelPuente with { TurnoId = ayer } };
+        await EnvioEleventa.CerrarTurnoAsync(e.Conexion, conElDeAyer, noche, 0, corte: Corte(cierra: true));
+        var hoy = Propia with { TurnoPropio = new TurnoPropio(new DateTime(2026, 3, 10, 8, 5, 0), DineroInicial: 300) };
+        var deHoy = (await EnvioEleventa.MandarAsync(e.Conexion, hoy, Venta(new DateTime(2026, 3, 10, 9, 0, 0)))).Turno!.Id;
+
+        // La base del POS vuelve a la de anoche: recuerda el turno de ayer, y su corte y el de otra caja de esa noche, todavía por mandar,
+        // se mandan otra vez.
+        var repetido = await EnvioEleventa.CerrarTurnoAsync(e.Conexion, conElDeAyer, noche, -25, corte: Corte(cierra: true));
+        var deOtraCaja = await EnvioEleventa.CerrarTurnoAsync(e.Conexion, conElDeAyer, noche.AddMinutes(-30), 10, corte: Corte(cierra: true));
+
+        Assert.Equal(((int?)null, true), (repetido.TurnoId, repetido.YaEstaba));
+        Assert.Equal(((int?)null, true), (deOtraCaja.TurnoId, deOtraCaja.YaEstaba));
+        Assert.Null(await e.ValorAsync("SELECT TERMINO_EN FROM TURNOS WHERE ID = @id", ("id", deHoy)));
+        Assert.Equal(1, await EnteroAsync(e, "SELECT COUNT(*) FROM VENTATICKETS WHERE TURNO_ID = @t AND ESTA_ABIERTO = 't'", ("t", deHoy)));
+        Assert.Equal(0, await EnteroAsync(e, "SELECT COUNT(*) FROM CORTE_MOVIMIENTOS WHERE ID_TURNO = @t", ("t", deHoy)));
+        Assert.Equal(noche, await e.ValorAsync("SELECT TERMINO_EN FROM TURNOS WHERE ID = @id", ("id", ayer)));
+        var despues = await EnvioEleventa.MandarAsync(e.Conexion, conElDeAyer, Venta(new DateTime(2026, 3, 10, 12, 0, 0)));
+        Assert.Equal(deHoy, despues.Turno!.Id);
+    }
+
+    /// <summary>Un turno con la misma hora en la caja, pero desde otra PC, no se toma por el del puente: espera, como cualquier turno ajeno.</summary>
+    [FactConFirebird]
+    public async Task Un_turno_con_la_hora_de_la_caja_pero_de_otra_pc_no_se_toma_por_el_del_puente()
+    {
+        var (e, _) = await TiendaAsync();
+        await using var __ = e;
+        var turno = (await EnvioEleventa.MandarAsync(e.Conexion, Propia, Venta(new DateTime(2026, 3, 9, 9, 0, 0)))).Turno!.Id;
+        await e.EjecutarAsync("UPDATE CAJAS SET ULTIMA_IP = '10.0.0.99' WHERE ID = 4");
+        var olvidado = Propia with { TurnoPropio = new TurnoPropio(new DateTime(2026, 3, 9, 11, 0, 0), DineroInicial: 500) };
+
+        var espera = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            EnvioEleventa.MandarAsync(e.Conexion, olvidado, Venta(new DateTime(2026, 3, 9, 11, 0, 5))));
+
+        Assert.Equal(TurnoPropioEnEleventa.TurnoAjeno(CajaPropia, Abierto), espera.Message);
+        Assert.Equal((30m, 30m, 1), await AcumuladosAsync(e, turno));
+    }
+
     [FactConFirebird]
     public async Task Con_un_turno_ajeno_abierto_en_su_caja_no_escribe_nada_y_entra_solo_cuando_se_cierra()
     {
         var (e, _) = await TiendaAsync();
         await using var __ = e;
         // La caja que se le dio trae un turno que quedó abierto desde hace meses (o eleventa está abierto ahí).
-        var viejo = await e.AbrirCajaAsync(CajaPropia, 7, new DateTime(2025, 8, 20, 7, 30, 17), fondo: 0);
+        var viejo = await e.AbrirCajaAsync(CajaPropia, 7, new DateTime(2025, 6, 11, 6, 49, 3), fondo: 0);
         var venta = Venta(new DateTime(2026, 3, 9, 10, 0, 0));
         var fotoDelViejo = (await e.FilasAsync("SELECT * FROM TURNOS WHERE ID = @id", ("id", viejo))).Single();
 
@@ -331,8 +406,8 @@ public class TurnoPropioEnEleventaTests
             EnvioEleventa.CerrarTurnoAsync(e.Conexion, Propia, new DateTime(2026, 3, 9, 20, 0, 0), -25, corte: Corte(cierra: true)));
 
         // Es una espera, dicha para la cajera y el dueño; no un choque: no queda por revisar.
-        Assert.Equal(TurnoPropioEnEleventa.TurnoAjeno(CajaPropia, new DateTime(2025, 8, 20, 7, 30, 17)), espera.Message);
-        Assert.StartsWith("En eleventa la caja 4 tiene un turno abierto que no es de esta caja (abierto el 20/08 07:30): eleventa está abierto ahí o quedó un turno viejo.",
+        Assert.Equal(TurnoPropioEnEleventa.TurnoAjeno(CajaPropia, new DateTime(2025, 6, 11, 6, 49, 3)), espera.Message);
+        Assert.StartsWith("En eleventa la caja 4 tiene un turno abierto que no es de esta caja (abierto el 11/06 06:49): eleventa está abierto ahí o quedó un turno viejo.",
             espera.Message);
         Assert.Equal((espera.Message, espera.Message), (entrada.Message, cierre.Message));
         Assert.IsNotType<ChoqueConEleventa>(espera);
@@ -405,8 +480,8 @@ public class TurnoPropioEnEleventaTests
     {
         var (e, principal) = await TiendaAsync();
         await using var _ = e;
-        var viejo = await e.AbrirCajaAsync(CajaPropia, 7, new DateTime(2025, 8, 20, 7, 30, 17), fondo: 0);
-        await e.EjecutarAsync("UPDATE CAJAS SET ULTIMO_INGRESO = @ingreso WHERE ID = 4", ("ingreso", new DateTime(2025, 8, 20, 7, 23, 8)));
+        var viejo = await e.AbrirCajaAsync(CajaPropia, 7, new DateTime(2025, 6, 11, 6, 49, 3), fondo: 0);
+        await e.EjecutarAsync("UPDATE CAJAS SET ULTIMO_INGRESO = @ingreso WHERE ID = 4", ("ingreso", new DateTime(2025, 6, 11, 6, 41, 52)));
         var hoy = new DateTime(2026, 3, 9, 12, 0, 0);
 
         var deLaPrincipal = await TurnoViejoDeEleventa.VerAsync(e.Conexion, 1);
@@ -419,7 +494,7 @@ public class TurnoPropioEnEleventaTests
         Assert.Null(await e.ValorAsync("SELECT TERMINO_EN FROM TURNOS WHERE ID = @id", ("id", principal)));
         Assert.Equal("Eleventa no tiene la caja 9.", TurnoViejoDeEleventa.PorQueNo(await TurnoViejoDeEleventa.VerAsync(e.Conexion, 9), 9, hoy));
         // La elegida: cuándo se abrió, de quién y cuántas ventas tiene; se confirma escribiendo «CERRAR 4».
-        Assert.Equal((viejo, new DateTime(2025, 8, 20, 7, 30, 17), "Ana Ruiz", 0, 0m, new DateTime(2025, 8, 20, 7, 23, 8)),
+        Assert.Equal((viejo, new DateTime(2025, 6, 11, 6, 49, 3), "Ana Ruiz", 0, 0m, new DateTime(2025, 6, 11, 6, 41, 52)),
             (visto!.TurnoId, visto.Inicio, visto.Cajero, visto.Ventas, visto.Vendido, visto.UltimoIngreso));
         Assert.Null(TurnoViejoDeEleventa.PorQueNo(visto, CajaPropia, hoy));
         Assert.Equal("CERRAR 4", TurnoViejoDeEleventa.Confirmacion(CajaPropia));
@@ -432,8 +507,8 @@ public class TurnoPropioEnEleventaTests
         Assert.Equal(0, await EnteroAsync(e, "SELECT COUNT(*) FROM VENTATICKETS WHERE TURNO_ID = @t", ("t", viejo)));
         Assert.Equal(0, await EnteroAsync(e, "SELECT COUNT(*) FROM CORTE_MOVIMIENTOS"));
         // No tocó la hora en que entraron a la caja: el puente todavía la ve sin uso y abre ahí su turno.
-        Assert.Equal(new DateTime(2025, 8, 20, 7, 23, 8), await e.ValorAsync("SELECT ULTIMO_INGRESO FROM CAJAS WHERE ID = 4"));
-        Assert.StartsWith("La caja 4 («Cajero3») no tiene ningún turno abierto", TurnoViejoDeEleventa.PorQueNo(await TurnoViejoDeEleventa.VerAsync(e.Conexion, CajaPropia), 4, hoy));
+        Assert.Equal(new DateTime(2025, 6, 11, 6, 41, 52), await e.ValorAsync("SELECT ULTIMO_INGRESO FROM CAJAS WHERE ID = 4"));
+        Assert.StartsWith("La caja 4 («Mostrador B») no tiene ningún turno abierto", TurnoViejoDeEleventa.PorQueNo(await TurnoViejoDeEleventa.VerAsync(e.Conexion, CajaPropia), 4, hoy));
         var r = await EnvioEleventa.MandarAsync(e.Conexion, Propia, Venta(new DateTime(2026, 3, 9, 13, 0, 0)));
         Assert.Equal(Abierto, r.Turno!.InicioLocal);
     }
