@@ -35,7 +35,7 @@ ConfiguracionDeLaPc.Agregar(builder.Configuration, RutasServicio.ConfiguracionDe
 // desconocido no arranca; los verbos de la tienda, en el central, no hacen nada (no arranca el servidor en su lugar).
 if (ModoCentral.Activo(builder.Configuration))
 {
-    if (args is [PinUsuario.Verbo or MudanzaDeLaBase.Verbo, ..])
+    if (args is [PinUsuario.Verbo or MudanzaDeLaBase.Verbo or RescateDeLaBase.Verbo, ..])
     {
         await Console.Error.WriteLineAsync(ModoCentral.SinVerbosDeLaTienda(args[0]));
         return 2;
@@ -49,8 +49,11 @@ if (ModoCentral.Activo(builder.Configuration))
     // Las réplicas apartadas: listarlas y borrar una a mano, con confirmación. Nunca se borran solas.
     if (args is [PapeleriaPos.Servicio.Central.ApartadasEnLaConsola.Verbo, .. var apartadas])
         return await PapeleriaPos.Servicio.Central.ApartadasEnLaConsola.CorrerAsync(builder.Configuration, apartadas, Console.In, Console.Out, Console.Error);
-    await ModoCentral.Armar(builder).RunAsync();
-    return 0;
+    var central = ModoCentral.Armar(builder);
+    // Como en la tienda: un trabajo de fondo que truena sale con 1, y systemd lo vuelve a arrancar (auditoría 2, A3-03).
+    var caidosDelCentral = TrabajosDeFondoCaidos.Vigilar(central);
+    await central.RunAsync();
+    return caidosDelCentral.Codigo;
 }
 // Y el del central, en la tienda, tampoco arranca el servicio en su lugar.
 if (args is [PapeleriaPos.Datos.Central.EnlaceDeSucursales.Verbo or PapeleriaPos.Servicio.Central.AvisosDelCentralEnLaConsola.Verbo
@@ -69,6 +72,10 @@ if (args is [PinUsuario.Verbo, .. var pinUsuario])
 // paquete de mudanza en la carpeta que se le diga (la USB) y, junto a la base, la marca con la que este servicio ya no arranca (abajo).
 if (args is [MudanzaDeLaBase.Verbo, .. var mudanzaSacar])
     return await MudanzaDeLaBase.CorrerAsync(builder.Configuration, mudanzaSacar, Console.Out, Console.Error);
+// Rescatar lo que se hizo después de un respaldo restaurado (auditoría 2, A12-06 y D9): compara la base que se apartó con la de ahora y deja
+// un Excel con lo que falta. Solo lee, también con el servicio en marcha.
+if (args is [RescateDeLaBase.Verbo, .. var rescatar])
+    return await RescateDeLaBase.CorrerAsync(RutasServicio.CadenaConexion(builder.Configuration), rescatar, Console.Out, Console.Error);
 builder.Host.UseWindowsService(o => o.ServiceName = "PapeleriaPos");
 // La caja de la prueba (la que pasa esta opción) guarda lo que escribe este servicio en su registro
 // (registros\servicio-….log): en UTF-8, para que lleguen los acentos; si no, sale en la página de códigos de la consola.
@@ -225,6 +232,9 @@ builder.Services.AddSingleton<PapeleriaPos.Servicio.Central.SubidaAlCentral>();
 builder.Services.AddHostedService(proveedor => proveedor.GetRequiredService<PapeleriaPos.Servicio.Central.SubidaAlCentral>());
 builder.Services.AddSingleton<EnvioVentasEleventa>();
 builder.Services.AddHostedService(proveedor => proveedor.GetRequiredService<EnvioVentasEleventa>());
+// Un trabajo de fondo que tronó y reinició el servicio: lo anota junto a la base y el arranque siguiente lo dice en el «!» (revisión del #356, C3).
+builder.Services.AddSingleton(proveedor => new AvisoDeTrabajoCaido(AvisoDeTrabajoCaido.CarpetaDe(cadena), proveedor.GetRequiredService<IServiceScopeFactory>(),
+    proveedor.GetRequiredService<ILogger<AvisoDeTrabajoCaido>>()));
 // El camino del cobro, una vuelta al arrancar (se deshace): el primer cobro del día no pasa del plazo de la caja.
 if (builder.Configuration.GetValue("Cobro:Calentar", true))
     builder.Services.AddHostedService<CalentarElCobro>();
@@ -265,7 +275,7 @@ builder.Services.Insert(0, ServiceDescriptor.Singleton<IHostedService>(proveedor
     ct.ThrowIfCancellationRequested();
     // Después la base de la prueba, si falta: antes de restaurar ocuparía el lugar de la base de antes (revisión del PR #136).
     prueba.PrepararBase();
-    // Antes de migrar, la revisión si se apagó de golpe.
+    // Antes de migrar, la revisión rápida de la base (en cada arranque: auditoría 2, A12-09 d).
     var revision = proveedor.GetRequiredService<RevisionAlArrancar>();
     revision.Revisar();
     using var alcance = proveedor.CreateScope();
@@ -341,14 +351,20 @@ builder.Services.Insert(0, ServiceDescriptor.Singleton<IHostedService>(proveedor
     if (await restauracion.DespuesDeMigrarAsync(db, ct))
         proveedor.GetRequiredService<ServicioRespaldos>().HacerAlRestaurar();
 })));
+// Justo después de preparar la base y antes de todos los demás trabajos: la primera pasada del aviso de un trabajo que tronó (revisión del
+// #356, R1). Así un trabajo que truena en cuanto arranca ya no alcanza a cancelarla.
+builder.Services.Insert(1, ServiceDescriptor.Singleton<IHostedService>(proveedor => proveedor.GetRequiredService<AvisoDeTrabajoCaido>()));
 
 var app = builder.Build();
 
 // Al detenerse bien (también al apagar Windows), se quita la marca de que el servicio está corriendo.
 var alDetenerse = app.Services.GetRequiredService<RevisionAlArrancar>();
-// Detenido para restaurar (servicio de Windows): al final del apagado sale con 1 y Windows lo vuelve a arrancar.
+// Un trabajo de fondo que truena detiene el servicio: el programa sale con 1, no con 0 (auditoría 2, A3-03).
+var caidos = TrabajosDeFondoCaidos.Vigilar(app);
+// Detenido para restaurar, o por un trabajo de fondo que tronó (servicio de Windows): al final del apagado sale con 1 y Windows lo vuelve
+// a arrancar.
 if (app.Services.GetRequiredService<IReinicioDelServicio>() is ReinicioComoServicioDeWindows reinicio)
-    app.Lifetime.ApplicationStopped.Register(() => reinicio.AlDetenerse(alDetenerse.Detenido));
+    app.Lifetime.ApplicationStopped.Register(() => reinicio.AlDetenerse(alDetenerse.Detenido, caidos.Cual));
 app.Lifetime.ApplicationStopped.Register(alDetenerse.Detenido);
 // La caja de la prueba arranca este servicio y, al cerrarse, le cierra la entrada: se detiene bien y quita la marca.
 if (builder.Configuration.GetValue("Prueba:DetenerAlCerrarEntrada", false))
@@ -406,7 +422,7 @@ catch (OperationCanceledException) when (app.Lifetime.ApplicationStopping.IsCanc
     // Lo detuvieron a media preparación (Windows ya lo deja: antes de avisarle, no). La marca se queda y el siguiente arranque revisa la base.
     app.Logger.LogWarning("El servicio se detuvo antes de terminar de preparar la base.");
 }
-return 0;
+return caidos.Codigo;
 
 /// <summary>Para las pruebas de la API (WebApplicationFactory).</summary>
 public partial class Program;

@@ -140,7 +140,9 @@ public sealed class RespaldosEnConfiguracionTests : IDisposable
         var advertencia = PantallaSinNavegador.Limpio(await pantalla.TextoAsync());
         Assert.Contains(Path.GetFileName(masReciente), advertencia);
         Assert.Contains("Lo que se vendió o se cambió después de ese respaldo se pierde", advertencia);
-        Assert.Contains("La base de ahora no se borra: se guarda aparte en la caja principal", advertencia);
+        // Lo apartado se borra pasados los días de los respaldos, y la pantalla lo dice (auditoría 2, A12-09 b).
+        Assert.Contains("La base de ahora se guarda aparte en la caja principal, por si hay que rescatar algo: los mismos días que los respaldos, y "
+            + "luego se borra sola.", advertencia);
         Assert.Contains("La caja principal se reinicia sola (unos segundos): mientras, las cajas venden sin conexión.", advertencia);
         Assert.Contains("Lo que las cajas tengan por subir sube después, ya al respaldo.", advertencia);
         // Lo que queda «con error» y el turno de después del respaldo, y que revisarlo tarda (revisión del PR #136).
@@ -169,7 +171,8 @@ public sealed class RespaldosEnConfiguracionTests : IDisposable
         var hecha = PantallaSinNavegador.Limpio(await pantalla.TextoAsync());
         var delRespaldo = HoraMexico.ALocal(File.GetLastWriteTimeUtc(Path.Combine(p.CarpetaRespaldos, masReciente)));
         Assert.Contains($"Se restauró el respaldo del {delRespaldo.ToString("d 'de' MMMM 'a las' HH:mm", Formato.Mexico)} (respaldar ahora)", hecha);
-        Assert.Contains($"La base de antes quedó en {p.BaseDeAntes()}: no se borra.", hecha);
+        Assert.Contains($"La base de antes quedó en {p.BaseDeAntes()}: se guarda los mismos días que los respaldos y luego se borra sola.", hecha);
+        Assert.Contains("«PapeleriaPos.Servicio.exe rescatar» en la caja principal", hecha);
         Assert.Empty(pantalla.Errores);
     }
 

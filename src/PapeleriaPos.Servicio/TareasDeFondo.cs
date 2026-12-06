@@ -111,6 +111,11 @@ public sealed record OpcionesRespaldos(string? SegundaCarpeta, long Tope, long T
     public static OpcionesRespaldos De(IConfiguration configuracion, string carpeta, string? carpetaDeLaBase)
     {
         var problemas = new List<string>();
+        // Los días los lee Program.cs; uno de 0 o menos no detiene nada, pero se dice qué pasa con él (revisión del #356, C2).
+        if (configuracion["Respaldos:Dias"] is { } dias && int.TryParse(dias, System.Globalization.NumberStyles.Integer,
+                System.Globalization.CultureInfo.InvariantCulture, out var numero) && numero < 1)
+            problemas.Add($"Respaldos:Dias («{dias}») tiene que ser 1 o más: de los respaldos se quedan solo los {Respaldos.SiempreSeQuedan} más recientes, "
+                + $"y las bases apartadas y las copias de rescate, {Respaldos.DiasMinimosDeLoApartado} días.");
         var tope = Gb(configuracion["Respaldos:TopeGb"], "Respaldos:TopeGb", Respaldos.TopePorOmision, problemas);
         var topeSegunda = Gb(configuracion["Respaldos:SegundaTopeGb"], "Respaldos:SegundaTopeGb", tope, problemas);
         string? segunda = null;
@@ -660,6 +665,122 @@ public sealed class ServicioRespaldos(string cadenaConexion, string carpeta, int
             QuitarMiniaturasViejas();
             Hacer();
         }
+        LimpiarLoApartado();
+    }
+
+    // ── El de cada hora y el de rescate (auditoría 2, A12-06 y D9) ──
+
+    /// <summary>Lo más seguido que sale el de cada hora (o el de rescate).</summary>
+    public static readonly TimeSpan CadaHora = TimeSpan.FromHours(1);
+
+    /// <summary>Dónde van los de rescate (<see cref="Respaldos.HacerRescate"/>), dentro de la carpeta de los respaldos.</summary>
+    public string CarpetaDeRescate => Path.Combine(carpeta, Respaldos.CarpetaDeRescate);
+
+    /// <summary>Para las pruebas: si esa hora (de México) va en el horario de la tienda, en lugar de leerlo de la base.</summary>
+    internal Func<DateTime, bool>? EnHorario { get; init; }
+
+    private DateTime _ultimoDeCadaHoraUtc = DateTime.MinValue;
+
+    /// <summary>
+    /// Un respaldo cada hora en el horario de la tienda (auditoría 2, A12-06): antes había uno al día y uno por corte Z, y restaurar perdía hasta
+    /// un día de ventas. Sale si el último (de cualquier tipo) tiene una hora o más, y si no se intentó en la última hora (uno que falla lo dice
+    /// la franja y se reintenta a la hora). Es la copia en línea de siempre: unas décimas de segundo, sin detener la venta. Con la base dañada
+    /// no se hacen respaldos (saldrían dañados y la limpieza se llevaría los buenos): en su lugar, uno de rescate (D9,
+    /// <see cref="Respaldos.HacerRescate"/>), con lo que se venda mientras el dueño restaura. Lo llama <see cref="RespaldoDiario"/> cada cuarto
+    /// de hora.
+    /// </summary>
+    public void CadaHoraSiToca()
+    {
+        if (!Activo)
+            return;
+        var ahoraUtc = AhoraUtc();
+        if (Reciente(_ultimoDeCadaHoraUtc, ahoraUtc))
+            return;
+        var danada = Revision is { BaseDanada: true };
+        try
+        {
+            if ((danada ? Respaldos.UltimoRescate(CarpetaDeRescate) : Respaldos.Ultima(carpeta)) is { } ultimo && Reciente(File.GetLastWriteTimeUtc(ultimo), ahoraUtc))
+                return;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // No se pudo ver cuál es el último: se intenta la copia, que dice lo que pase.
+        }
+        var local = HoraMexico.ALocal(ahoraUtc);
+        if (!EnElHorario(local))
+            return;
+        _ultimoDeCadaHoraUtc = ahoraUtc;
+        if (danada)
+            HacerRescate(local);
+        else
+            Hacer(hora => $"{Respaldos.CadaHora}-{hora:HHmm}", "de cada hora");
+    }
+
+    /// <summary>De hace menos de una hora (una hora del futuro, con el reloj de la PC atrasado después, no cuenta como reciente).</summary>
+    private static bool Reciente(DateTime desdeUtc, DateTime ahoraUtc) => ahoraUtc - desdeUtc is var paso && paso >= TimeSpan.Zero && paso < CadaHora;
+
+    /// <summary>
+    /// En el horario de la tienda (Configuración › Tienda), o en la hora después del cierre: lo que se vende al cerrar también se respalda (el
+    /// corte Z hace el suyo). Si no se puede leer (la base dañada), sí: es lo seguro.
+    /// </summary>
+    private bool EnElHorario(DateTime local)
+    {
+        if (EnHorario is { } enHorario)
+            return enHorario(local);
+        PapeleriaPos.Nucleo.Configuracion.ConfiguracionSucursal configuracion;
+        try
+        {
+            using var db = new PosDbContext(BaseDeDatos.Opciones(cadenaConexion));
+            configuracion = IdentidadDeLaInstalacion.SucursalAsync(db).GetAwaiter().GetResult() is { } sucursal
+                ? AlertasTelegram.Configuracion(db, sucursal)
+                : new PapeleriaPos.Nucleo.Configuracion.ConfiguracionSucursal();
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            log.LogDebug(ex, "No se pudo leer el horario de la tienda: se hace el respaldo de cada hora.");
+            return true;
+        }
+        return !configuracion.FueraDeHorario(local) || !configuracion.FueraDeHorario(local.AddHours(-1));
+    }
+
+    private void HacerRescate(DateTime local)
+    {
+        try
+        {
+            if (NoCabeLaCopia() is { } noCabe)
+                throw new CopiaNoCabeException(noCabe);
+            string ruta;
+            lock (_candado)
+                ruta = Respaldos.HacerRescate(cadenaConexion, CarpetaDeRescate, local);
+            log.LogWarning("La base está dañada y no se hacen respaldos: copia de rescate en {Ruta} ({Tamano}). Con ella se saca después lo que se "
+                + "vendió mientras tanto (PapeleriaPos.Servicio.exe rescatar).", ruta, EnvioVentasEleventa.Tamano(ruta));
+            Respaldos.PodarRescate(CarpetaDeRescate, DateOnly.FromDateTime(local), dias, ruta);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            log.LogError(ex, "No se pudo hacer la copia de rescate de la base dañada en {Carpeta}.", CarpetaDeRescate);
+        }
+    }
+
+    /// <summary>
+    /// Lo que se apartó y ya no hace falta (auditoría 2, A12-09 b): las bases de antes de restaurar o de mudar, y los de rescate, de hace los días
+    /// de historia o más (<see cref="Respaldos.LimpiarApartadas"/>, <see cref="Respaldos.PodarRescate"/>). Cada hora, con la del día.
+    /// </summary>
+    private void LimpiarLoApartado()
+    {
+        var hoy = HoyLocal;
+        try
+        {
+            if (CarpetaDeLaBase is { } deLaBase && Respaldos.LimpiarApartadas(deLaBase, hoy, dias) is { Count: > 0 } borradas)
+                log.LogInformation("Se borraron {Borradas}, de hace {Dias} días o más (Respaldos:Dias, nunca menos de {Minimo}).", string.Join(", ", borradas),
+                    Math.Max(dias, Respaldos.DiasMinimosDeLoApartado), Respaldos.DiasMinimosDeLoApartado);
+            if (Respaldos.PodarRescate(CarpetaDeRescate, hoy, dias) is > 0 and var rescates)
+                log.LogInformation("Se borraron {Rescates} copias de rescate viejas de {Carpeta}.", rescates, CarpetaDeRescate);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            log.LogWarning(ex, "No se pudo limpiar lo apartado (bases de antes de restaurar o de mudar, copias de rescate).");
+        }
     }
 
     // ── La segunda carpeta (auditoría 2, A12-04; revisiones del #326 y del #329) ──
@@ -1184,7 +1305,7 @@ public sealed class LimiteDeRespuestas(int porEquipo = LimiteDeRespuestas.PorEqu
 
 /// <summary>
 /// Revisa cada hora si ya está la copia del día; así sale aunque la PC se prenda tarde. Después, la de la segunda carpeta, si hay
-/// (auditoría 2, A12-04).
+/// (auditoría 2, A12-04). Y cada cuarto de hora, si toca la de cada hora (A12-06).
 /// </summary>
 public sealed class RespaldoDiario : BackgroundService
 {
@@ -1202,17 +1323,28 @@ public sealed class RespaldoDiario : BackgroundService
             log.LogWarning("Lo de los respaldos en servicio.json que no sirve: {Problema}", problema);
     }
 
+    /// <summary>Cada cuánto se revisa si toca el de cada hora (auditoría 2, A12-06): sale a más tardar un cuarto de hora después de cumplirla.</summary>
+    internal static readonly TimeSpan Revisar = TimeSpan.FromMinutes(15);
+
     protected override async Task ExecuteAsync(CancellationToken ct)
     {
-        using var reloj = new PeriodicTimer(TimeSpan.FromHours(1));
+        using var reloj = new PeriodicTimer(Revisar);
+        long? ultimaVuelta = null;
         do
         {
             // Un error que nadie esperaba no detiene el ciclo: sin él, ya no habría respaldo diario hasta que el servicio reiniciara.
             try
             {
-                await Task.Run(_respaldos.DiarioSiFalta, ct);
-                // La de la segunda carpeta va sola: el ciclo no la espera.
-                _ = _respaldos.SegundaCopiaSiFalta();
+                // La del día y la de la segunda carpeta, cada hora como siempre (un respaldo que falla se reintenta a la hora).
+                if (ultimaVuelta is not { } vuelta || System.Diagnostics.Stopwatch.GetElapsedTime(vuelta) >= ServicioRespaldos.CadaHora - TimeSpan.FromMinutes(1))
+                {
+                    ultimaVuelta = System.Diagnostics.Stopwatch.GetTimestamp();
+                    await Task.Run(_respaldos.DiarioSiFalta, ct);
+                    // La de la segunda carpeta va sola: el ciclo no la espera.
+                    _ = _respaldos.SegundaCopiaSiFalta();
+                }
+                // El de cada hora en el horario de la tienda, o el de rescate con la base dañada.
+                await Task.Run(_respaldos.CadaHoraSiToca, ct);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {

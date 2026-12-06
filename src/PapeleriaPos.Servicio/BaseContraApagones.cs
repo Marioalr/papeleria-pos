@@ -92,6 +92,10 @@ public sealed class PreparacionAlArrancar(Func<CancellationToken, Task> preparar
 /// apagón antes de seguir encima de una base dañada. La venta no se detiene; lo decide el dueño. La base dañada deja su
 /// propia marca, que solo se quita cuando otra revisión sale bien: mientras tanto, cada arranque vuelve a revisar y a
 /// avisar, aunque el servicio se haya detenido bien (la tienda apaga las PC cada noche).
+/// <para>
+/// La revisión rápida se hace en cada arranque, también después de detenerse bien (auditoría 2, A12-09 d): una base que se dañó sin
+/// apagón (un sector malo del disco) antes solo la encontraba el respaldo del día. Con una base de un año tarda unas décimas de segundo.
+/// </para>
 /// </summary>
 /// <param name="telegram">Solo si Telegram está activo: para avisar directo cuando la base ni siquiera se puede migrar.</param>
 public sealed class RevisionAlArrancar(
@@ -99,6 +103,12 @@ public sealed class RevisionAlArrancar(
 {
     /// <summary>Cómo empieza lo que dice el estado del servicio (y la franja de la caja) mientras la base esté dañada.</summary>
     public const string AvisoBaseDanada = "La base no pasó la revisión después de apagarse de golpe";
+
+    /// <summary>Lo mismo, cuando la base se encontró dañada sin que se hubiera apagado de golpe (A12-09 d).</summary>
+    public const string AvisoBaseDanadaAlArrancar = "La base no pasó la revisión al arrancar";
+
+    /// <summary>Lo que lleva la marca de la base dañada cuando se encontró sin apagón: los arranques de después lo siguen diciendo así.</summary>
+    private const string SinApagon = "(sin apagón)";
 
     /// <summary>Lo más que se espera a Telegram cuando la base ni se puede migrar (el servicio no arranca de todos modos).</summary>
     private static readonly TimeSpan EsperaTelegram = TimeSpan.FromSeconds(20);
@@ -129,8 +139,14 @@ public sealed class RevisionAlArrancar(
     /// <summary>Al arrancar seguía la marca de la base dañada: un arranque anterior ya la encontró así.</summary>
     public bool SeguiaDanada { get; private set; }
 
-    /// <summary>Lo que dijo la revisión rápida; nada si no hizo falta revisar.</summary>
+    /// <summary>Lo que dijo la revisión rápida (en cada arranque); nada si la base está en memoria.</summary>
     public IReadOnlyList<string>? Revision { get; private set; }
+
+    /// <summary>La base está dañada y no fue por un apagón: la revisión la encontró así en un arranque normal (A12-09 d).</summary>
+    public bool DanadaSinApagon { get; private set; }
+
+    /// <summary>«de antes del apagón» o, si se dañó sin apagón, «más reciente»: el respaldo que hay que restaurar.</summary>
+    private string CualRespaldo => DanadaSinApagon ? "más reciente" : "de antes del apagón";
 
     /// <summary>
     /// El respaldo más reciente al revisar: el de antes del apagón, porque mientras la base esté dañada no se hacen otros.
@@ -151,15 +167,16 @@ public sealed class RevisionAlArrancar(
     public string? Aviso => !BaseDanada
         ? null
         : Respaldo is { } respaldo
-            ? $"{AvisoBaseDanada}: avisa al dueño, hay que restaurar el respaldo de antes del apagón ({Path.GetFileName(respaldo)}) en Configuración › Respaldos."
-            : $"{AvisoBaseDanada} y no hay respaldo: avisa al dueño.";
+            ? $"{(DanadaSinApagon ? AvisoBaseDanadaAlArrancar : AvisoBaseDanada)}: avisa al dueño, hay que restaurar el respaldo {CualRespaldo} ({Path.GetFileName(respaldo)}) en Configuración › Respaldos."
+            : $"{(DanadaSinApagon ? AvisoBaseDanadaAlArrancar : AvisoBaseDanada)} y no hay respaldo: avisa al dueño.";
 
     /// <summary>
     /// No se pudo leer la base al revisarla, y puede estar sana (disco lleno, otro programa con ella). La franja lo dice, en el campo de los
     /// respaldos: con el de arriba, <c>actualizar.ps1</c> regresaba la actualización como si la base estuviera dañada (revisión, 2026-11-06).
     /// </summary>
     public string? AvisoSinRevisar => !BaseDanada && Revision is { } revision && BaseDeDatos.NoSePudoRevisar(revision)
-        ? "No se pudo revisar la base después de apagarse de golpe: avisa al dueño, hay que mirar si el disco está lleno o si otro programa la tiene abierta."
+        ? $"No se pudo revisar la base {(SeApagoDeGolpe ? "después de apagarse de golpe" : "al arrancar")}: avisa al dueño, hay que mirar si el disco está lleno o si "
+            + "otro programa la tiene abierta."
         : null;
 
     private static string? Archivo(string cadenaConexion)
@@ -170,9 +187,9 @@ public sealed class RevisionAlArrancar(
 
     /// <summary>
     /// Al arrancar, antes de migrar: si una migración anterior no terminó, regresa la base de antes de migrar
-    /// (<see cref="MigracionConRespaldo.AlArrancar"/>; si no se puede, el servicio no arranca). Después, si quedó la marca (o la de la base
-    /// dañada), revisa la base. Al final deja la marca de este arranque, escrita en el disco de una vez (si se va la luz un segundo
-    /// después, ya está).
+    /// (<see cref="MigracionConRespaldo.AlArrancar"/>; si no se puede, el servicio no arranca). Después revisa la base: en cada arranque
+    /// (A12-09 d), y lo dice distinto si quedó la marca (se apagó de golpe) o la de la base dañada. Al final deja la marca de este
+    /// arranque, escrita en el disco de una vez (si se va la luz un segundo después, ya está).
     /// </summary>
     public void Revisar()
     {
@@ -191,22 +208,25 @@ public sealed class RevisionAlArrancar(
         }
         SeApagoDeGolpe = File.Exists(marca);
         SeguiaDanada = File.Exists(marcaDanada);
-        if (SeApagoDeGolpe || SeguiaDanada)
+        if (SeApagoDeGolpe)
+            log.LogWarning("El servicio no se detuvo bien la vez anterior ({Anterior}): se revisa la base antes de seguir.", Leer(marca));
+        else if (SeguiaDanada)
+            log.LogWarning("La base no había pasado la revisión ({Anterior}): se vuelve a revisar.", Leer(marcaDanada));
+        // Una base que todavía no existe (la primera vez) no se revisa: abrirla aquí la haría, vacía, antes de tiempo.
+        if (File.Exists(_base))
         {
-            if (SeApagoDeGolpe)
-                log.LogWarning("El servicio no se detuvo bien la vez anterior ({Anterior}): se revisa la base antes de seguir.", Leer(marca));
-            else
-                log.LogWarning("La base no había pasado la revisión ({Anterior}): se vuelve a revisar.", Leer(marcaDanada));
             Respaldo = UltimoRespaldo();
             var reloj = Stopwatch.StartNew();
             Revision = revisionRapida.Revisar(cadenaConexion);
+            DanadaSinApagon = BaseDanada && (SeguiaDanada ? Leer(marcaDanada).Contains(SinApagon, StringComparison.Ordinal) : !SeApagoDeGolpe);
             if (BaseDanada)
             {
-                log.LogError("La base no pasó la revisión rápida (PRAGMA quick_check, {Ms} ms). Hay que restaurar el respaldo de antes del apagón ({Respaldo}); "
-                    + "mientras tanto no se hacen respaldos. Encontró: {Revision}", reloj.ElapsedMilliseconds, NombreRespaldo(), string.Join(" | ", Revision));
+                log.LogError("La base no pasó la revisión rápida (PRAGMA quick_check, {Ms} ms). Hay que restaurar el respaldo {Cual} ({Respaldo}); "
+                    + "mientras tanto no se hacen respaldos. Encontró: {Revision}", reloj.ElapsedMilliseconds, CualRespaldo, NombreRespaldo(),
+                    string.Join(" | ", Revision));
                 // La primera vez; si ya estaba, se queda como está (con la fecha y los avisos que lleva).
                 if (!SeguiaDanada)
-                    Escribir(marcaDanada, $"no pasó la revisión el {ArrancoUtc:O}: {Revision.FirstOrDefault()}",
+                    Escribir(marcaDanada, $"no pasó la revisión el {ArrancoUtc:O}{(DanadaSinApagon ? " " + SinApagon : "")}: {Revision.FirstOrDefault()}",
                         "si el servicio se detiene, al volver a arrancar no se sabrá que la base sigue dañada");
             }
             else if (BaseDeDatos.NoSePudoRevisar(Revision))
@@ -277,8 +297,8 @@ public sealed class RevisionAlArrancar(
         {
             // Si ya migraba, también cuenta para la migración (al volver a arrancar se regresa su respaldo).
             Migracion.Fallo(ex);
-            log.LogCritical(ex, "La base está tan dañada que el servicio no puede arrancar. Hay que restaurar el respaldo de antes del apagón ({Respaldo}).",
-                NombreRespaldo());
+            log.LogCritical(ex, "La base está tan dañada que el servicio no puede arrancar. Hay que restaurar el respaldo {Cual} ({Respaldo}).",
+                CualRespaldo, NombreRespaldo());
             await AvisarSinColaAsync(db, ct);
             throw;
         }
@@ -440,27 +460,31 @@ public sealed class RevisionAlArrancar(
     }
 
     /// <param name="arranca">El servicio sigue (con la base dañada) o no puede arrancar.</param>
-    private string TextoAlerta(bool arranca)
+    internal string TextoAlerta(bool arranca = true)
     {
         var texto = new StringBuilder(AlertasTelegram.Titulo(TipoAlerta.BaseDanada)).AppendLine();
         texto.AppendLine(SeguiaDanada && !SeApagoDeGolpe
             ? "La base sigue sin pasar la revisión rápida al arrancar el servicio (todavía no se restaura el respaldo). Encontró:"
-            : "El servicio se apagó de golpe (un apagón o un cierre forzado) y, al volver a arrancar, la revisión rápida de la base encontró:");
+            : SeApagoDeGolpe
+                ? "El servicio se apagó de golpe (un apagón o un cierre forzado) y, al volver a arrancar, la revisión rápida de la base encontró:"
+                : "Al arrancar el servicio, la revisión rápida de la base encontró (sin que se hubiera apagado de golpe: puede ser el disco):");
         foreach (var renglon in Revision!.Take(3))
             texto.AppendLine($"«{renglon}»");
         if (!arranca)
             texto.AppendLine("Está tan dañada que el servicio no puede arrancar: las cajas venden sin conexión hasta que se restaure.");
         texto.AppendLine(Respaldo is { } respaldo
-            ? $"Hay que restaurar el respaldo de antes del apagón: {Path.GetFileName(respaldo)} ({HoraMexico.ALocal(File.GetLastWriteTimeUtc(respaldo)):dd/MM/yyyy HH:mm}), en {carpetaRespaldos}."
-                + (arranca ? " Mientras tanto no se hacen respaldos nuevos: saldrían dañados." : "")
+            ? $"Hay que restaurar el respaldo {CualRespaldo}: {Path.GetFileName(respaldo)} ({HoraMexico.ALocal(File.GetLastWriteTimeUtc(respaldo)):dd/MM/yyyy HH:mm}), en {carpetaRespaldos}."
+                + (arranca ? " Mientras tanto no se hacen respaldos nuevos (saldrían dañados): cada hora, una copia de rescate con lo que se venda." : "")
             : $"Hay que restaurar un respaldo, pero no hay ninguno en {carpetaRespaldos}.");
         // Las dos formas (2026-10-23): la pantalla, con el servicio en marcha, y restaurar.ps1 si ni arranca. Las dos apartan la
-        // base dañada con su -wal y su -shm (SQLite aplicaría ese -wal encima del respaldo) y no la borran.
+        // base dañada con su -wal y su -shm (SQLite aplicaría ese -wal encima del respaldo); el servicio la borra pasados los días de historia
+        // de los respaldos (auditoría 2, A12-09 b).
         var nombre = Path.GetFileName(_base);
         texto.Append(arranca
             ? "Para restaurarlo: en una caja, Configuración › Respaldos › «Restaurar un respaldo»; la caja principal se reinicia sola. "
             : "Para restaurarlo: en la caja principal, como administrador, restaurar.ps1 (en C:\\Program Files\\PapeleriaPos\\Servicio). ");
-        texto.Append($"La base dañada ({nombre}, con su -wal y su -shm) se aparta en una carpeta, por si hay que rescatar algo. "
+        texto.Append($"La base dañada ({nombre}, con su -wal y su -shm) se aparta en una carpeta, por si hay que rescatar algo (PapeleriaPos.Servicio.exe "
+            + $"{RescateDeLaBase.Verbo}); se borra sola pasados los días de historia de los respaldos. "
             + "Al arrancar se revisa otra vez y, si ya está bien, se quita el aviso.");
         return texto.ToString();
     }

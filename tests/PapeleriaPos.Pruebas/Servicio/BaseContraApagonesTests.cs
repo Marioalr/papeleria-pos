@@ -186,26 +186,57 @@ public sealed class BaseContraApagonesTests : IDisposable
         }
     }
 
+    /// <summary>Auditoría 2, A12-09 d: también sin apagón se revisa al arrancar (antes, solo después de uno). Con la base sana, nada que avisar.</summary>
     [Fact]
-    public async Task Si_se_detuvo_bien_no_revisa_y_la_marca_solo_esta_mientras_corre()
+    public async Task Si_se_detuvo_bien_igual_revisa_al_arrancar_y_la_marca_solo_esta_mientras_corre()
     {
         await CrearBaseAsync();
-        var danada = new RevisionDanada();
 
-        var primera = Revision(danada);
+        var primera = Revision();
         primera.Revisar();
         Assert.True(File.Exists(primera.Marca));
         primera.Detenido();
-        var segunda = Revision(danada);
+        var segunda = Revision();
         segunda.Revisar();
 
         Assert.Equal(Ruta + ".en-uso", segunda.Marca);
         Assert.False(segunda.SeApagoDeGolpe);
-        Assert.Null(segunda.Revision);
-        Assert.Equal(0, danada.Veces);
+        Assert.Equal(["ok"], segunda.Revision);
+        Assert.False(segunda.BaseDanada);
         Assert.Null(segunda.Aviso);
         segunda.Detenido();
         Assert.False(File.Exists(segunda.Marca));
+    }
+
+    /// <summary>
+    /// Auditoría 2, A12-09 d: una base que se dañó sin apagón de por medio (el disco) se encuentra al arrancar, aunque el servicio se
+    /// haya detenido bien. Se avisa igual que después de un apagón, diciendo que fue al arrancar, y se sigue avisando hasta que se restaure.
+    /// </summary>
+    [Fact]
+    public async Task Una_base_que_se_dano_sin_apagon_se_encuentra_al_arrancar_y_se_sigue_avisando()
+    {
+        await CrearBaseAsync();
+        var antes = Revision();
+        antes.Revisar();
+        antes.Detenido();
+        DanarPagina(Ruta, 5);
+
+        var alArrancar = Revision();
+        alArrancar.Revisar();
+
+        Assert.False(alArrancar.SeApagoDeGolpe);
+        Assert.True(alArrancar.BaseDanada);
+        Assert.True(alArrancar.DanadaSinApagon);
+        Assert.StartsWith(RevisionAlArrancar.AvisoBaseDanadaAlArrancar, alArrancar.Aviso);
+        Assert.Contains("(sin apagón)", await File.ReadAllTextAsync(alArrancar.MarcaDanada!));
+        Assert.Contains("Al arrancar el servicio", alArrancar.TextoAlerta());
+
+        alArrancar.Detenido();
+        var otroDia = Revision();
+        otroDia.Revisar();
+        Assert.True(otroDia.SeguiaDanada);
+        Assert.True(otroDia.DanadaSinApagon);
+        Assert.StartsWith(RevisionAlArrancar.AvisoBaseDanadaAlArrancar, otroDia.Aviso);
     }
 
     [Fact]
@@ -250,7 +281,7 @@ public sealed class BaseContraApagonesTests : IDisposable
         Assert.StartsWith(RevisionAlArrancar.AvisoBaseDanada, otroDia.Aviso);
         Assert.Equal(2, danada.Veces);
 
-        // Se restauró el respaldo: la revisión sale bien, se quita la marca y el aviso, y ya no se revisa al arrancar.
+        // Se restauró el respaldo: la revisión sale bien, se quita la marca y el aviso, y al arrancar ya no sigue dañada.
         otroDia.Detenido();
         var restaurada = Revision();
         restaurada.Revisar();
@@ -259,10 +290,11 @@ public sealed class BaseContraApagonesTests : IDisposable
         Assert.Null(restaurada.Aviso);
         Assert.False(File.Exists(restaurada.MarcaDanada));
         restaurada.Detenido();
-        var siguiente = Revision(danada);
+        var siguiente = Revision();
         siguiente.Revisar();
-        Assert.Null(siguiente.Revision);
-        Assert.Equal(2, danada.Veces);
+        Assert.False(siguiente.SeguiaDanada);
+        Assert.Equal(["ok"], siguiente.Revision);
+        Assert.Null(siguiente.Aviso);
     }
 
     [Fact]
@@ -529,6 +561,11 @@ public sealed class BaseContraApagonesTests : IDisposable
         public IReadOnlyList<string> Revisar(string cadenaConexion) => [BaseDeDatos.SinPoderRevisar + "SQLite Error 13: 'database or disk is full'."];
     }
 
+    private sealed class RevisionSana : IRevisionRapida
+    {
+        public IReadOnlyList<string> Revisar(string cadenaConexion) => ["ok"];
+    }
+
     /// <summary>
     /// Disco lleno, otro programa con la base o un antivirus al arrancar tras un apagón: la base puede estar sana. Pedir restaurar haría
     /// perder sin necesidad lo vendido desde el respaldo.
@@ -587,9 +624,10 @@ public sealed class BaseContraApagonesTests : IDisposable
     [Fact]
     public async Task Si_no_se_puede_preparar_una_base_sin_marca_el_registro_dice_que_mirar_el_disco()
     {
+        // Migrar truena (aquí, porque el archivo no es una base); la revisión, que solo lee, pasó: así queda con el disco lleno.
         File.WriteAllBytes(Ruta, Enumerable.Repeat((byte)0x42, 8192).ToArray());
         var registro = new RegistroDePrueba<RevisionAlArrancar>();
-        var revision = Revision(registro: registro);
+        var revision = Revision(new RevisionSana(), registro: registro);
 
         revision.Revisar();
         await using var db = new PosDbContext(BaseDeDatos.Opciones(Cadena));

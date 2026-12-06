@@ -19,6 +19,12 @@ public static class Respaldos
     /// </summary>
     public const string AntesDeMigrar = "antes-de-migrar";
 
+    /// <summary>
+    /// La etiqueta del respaldo de cada hora en el horario de la tienda (<c>pos-AAAA-MM-DD-hora-HHmm.db</c>, auditoría 2, A12-06): restaurar
+    /// pierde a lo más una hora. Solo se quedan los de hoy; de los días anteriores, solo si es el último de su día.
+    /// </summary>
+    public const string CadaHora = "hora";
+
     /// <summary>Copia la base a <c>pos-AAAA-MM-DD[-etiqueta].db</c> y devuelve la ruta.</summary>
     /// <remarks>
     /// Si la copia falla, su temporal (y su -wal o -shm) se borra ahí mismo (revisión del PR #133): con el nombre por minuto de
@@ -50,6 +56,7 @@ public static class Respaldos
                 BaseDeDatos.Ajustar(copia);
                 origen.BackupDatabase(copia);
             }
+            SinWal(temporal);
             // Sin el pool: con la conexión abierta, Windows no dejaría renombrar el archivo.
             var revision = BaseDeDatos.RevisionCompleta(new SqliteConnectionStringBuilder { DataSource = temporal, Pooling = false }.ToString());
             if (BaseDeDatos.NoSePudoRevisar(revision))
@@ -67,6 +74,25 @@ public static class Respaldos
             BorrarTemporal(temporal);
         }
     }
+
+    /// <summary>
+    /// La copia sale con el modo de la base (WAL), y un archivo en ese modo deja su <c>-wal</c> y su <c>-shm</c> junto a él en cuanto alguien
+    /// lo abre (un visor de SQLite): entonces restaurar.ps1 lo rechazaba («no terminó de escribirse») y la limpieza no los borraba (auditoría
+    /// 2, A12-09 c). Se deja en el modo de siempre de SQLite, con todo dentro del archivo. Al restaurarlo, el servicio lo vuelve a poner en WAL
+    /// al arrancar (<see cref="BaseDeDatos.PrepararAsync"/>).
+    /// </summary>
+    private static void SinWal(string archivo)
+    {
+        using var conexion = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = archivo, Pooling = false }.ToString());
+        conexion.Open();
+        using var comando = conexion.CreateCommand();
+        comando.CommandText = "PRAGMA journal_mode=DELETE;";
+        if (comando.ExecuteScalar() is not string modo || !modo.Equals("delete", StringComparison.OrdinalIgnoreCase))
+            throw new IOException("La copia no se pudo dejar sin WAL.");
+    }
+
+    /// <summary>Lo que SQLite deja junto a un archivo de base mientras está abierto.</summary>
+    private static readonly string[] DeJunto = ["-wal", "-shm", "-journal"];
 
     /// <summary>Dónde queda la copia de <see cref="Hacer"/> con esa fecha y esa etiqueta (si ya hay una ahí, <see cref="Hacer"/> la reemplaza).</summary>
     public static string Ruta(string carpeta, DateTime fechaLocal, string? etiqueta = null) =>
@@ -187,16 +213,20 @@ public static class Respaldos
     /// <summary>El temporal y lo que SQLite deja junto a él; lo que no se puede borrar (ocupado), se queda para la limpieza.</summary>
     private static void BorrarTemporal(string temporal)
     {
-        foreach (var archivo in new[] { temporal, temporal + "-wal", temporal + "-shm", temporal + "-journal" })
+        BorrarSiSePuede(temporal);
+        foreach (var fin in DeJunto)
+            BorrarSiSePuede(temporal + fin);
+    }
+
+    private static void BorrarSiSePuede(string archivo)
+    {
+        try
         {
-            try
-            {
-                File.Delete(archivo);
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                // Lo borra la limpieza al día siguiente.
-            }
+            File.Delete(archivo);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Lo borra la limpieza al día siguiente.
         }
     }
 
@@ -215,7 +245,7 @@ public static class Respaldos
         File.Exists(Path.Combine(carpeta, $"{Prefijo}{fecha:yyyy-MM-dd}.db"));
 
     /// <summary>Cuántas copias se quedan siempre, sean de cuando sean: con la fecha de la PC adelantada, si no, se irían todas (auditoría, 2026-11-04).</summary>
-    private const int SiempreSeQuedan = 5;
+    public const int SiempreSeQuedan = 5;
 
     /// <summary>
     /// Los días en que se quedan todas las copias (la del día, las de cada corte Z, las de «Respaldar ahora»). De ahí para atrás, y
@@ -223,6 +253,16 @@ public static class Respaldos
     /// completas.
     /// </summary>
     public const int DiasConTodas = 7;
+
+    /// <summary>
+    /// Lo menos que se guardan las bases apartadas (<see cref="LimpiarApartadas"/>) y las copias de rescate (<see cref="PodarRescate"/>), diga
+    /// lo que diga Respaldos:Dias (revisión del #356, C2): son la única copia de lo que se hizo después del respaldo. Con 0 en servicio.json, la
+    /// base que una restauración apartó hoy se habría borrado en la siguiente hora.
+    /// </summary>
+    public const int DiasMinimosDeLoApartado = DiasConTodas;
+
+    /// <summary>Lo apartado de esta fecha o antes ya se puede borrar: hace los días de historia, y nunca menos de <see cref="DiasMinimosDeLoApartado"/>.</summary>
+    private static DateOnly LimiteDeLoApartado(DateOnly hoy, int dias) => hoy.AddDays(-Math.Max(dias, DiasMinimosDeLoApartado));
 
     /// <summary>
     /// Lo más que ocupan las copias de una carpeta si no se dice otra cosa (<c>Respaldos:TopeGb</c>, auditoría 2, A12-09 a). Con la base
@@ -248,7 +288,8 @@ public static class Respaldos
     /// La limpieza de una carpeta de respaldos. También corre cuando la copia de hoy falla, y nunca se queda sin ninguna. En orden:
     /// <list type="number">
     /// <item>las de hace <paramref name="dias"/> días o más;</item>
-    /// <item>de hace más de <see cref="DiasConTodas"/> días, las que no son la última de su día (auditoría 2, A12-09 a);</item>
+    /// <item>de hace más de <see cref="DiasConTodas"/> días, las que no son la última de su día (auditoría 2, A12-09 a); y las de cada hora
+    /// (<see cref="CadaHora"/>) de un día anterior a hoy, igual (A12-06): sirven para perder a lo más una hora el día que se restaura;</item>
     /// <item>si aun así pasan de <paramref name="tope"/> bytes: primero las de más de una por día (de la más vieja a la más nueva), y solo
     /// después días enteros, del más viejo (revisión del #326);</item>
     /// <item>los temporales que se quedaron de un día anterior (una copia que se cortó: un apagón a media copia), que ya nadie va a terminar
@@ -282,7 +323,8 @@ public static class Respaldos
         foreach (var archivo in porHora)
         {
             var fecha = FechaDe(archivo.Name)!.Value;
-            var sobra = fecha <= limite || (fecha <= conTodas && laDelDia[fecha] != archivo.FullName);
+            var noEsLaDelDia = laDelDia[fecha] != archivo.FullName;
+            var sobra = fecha <= limite || (fecha <= conTodas && noEsLaDelDia) || (fecha < hoy && noEsLaDelDia && TipoDe(archivo.Name) == TipoRespaldo.CadaHora);
             if (sobra && !cuidadas.Contains(archivo.FullName) && Borrar(archivo.FullName))
                 borradas++;
             else
@@ -314,6 +356,16 @@ public static class Respaldos
         {
             if (FechaDe(archivo) is { } fecha && (fecha < hoy || fecha <= limite))
                 Borrar(archivo);
+        }
+        // Lo que SQLite dejó junto a un respaldo que ya no está (alguien lo abrió con un visor; auditoría 2, A12-09 c): solo ocupaba lugar.
+        // Los de un respaldo que sigue se quedan: quien lo tenga abierto los usa.
+        foreach (var fin in DeJunto)
+        {
+            foreach (var suelto in Directory.EnumerateFiles(carpeta, Prefijo + "*.db" + fin).ToList())
+            {
+                if (!File.Exists(suelto[..^fin.Length]))
+                    BorrarSiSePuede(suelto);
+            }
         }
         if (ocupado is not null)
             System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(ocupado);
@@ -355,7 +407,8 @@ public static class Respaldos
     /// <summary>
     /// De qué es, por su nombre: <c>pos-AAAA-MM-DD.db</c> el del día, <c>…-z-HHmm.db</c> el de un corte Z, <c>…-ahora-HHmm.db</c> el
     /// de «Respaldar ahora», <c>…-restaurado-HHmm.db</c> el de al arrancar con un respaldo restaurado (<see cref="Hacer"/>) y
-    /// <c>…-antes-de-migrar-HHmmss.db</c> el que hace el servicio antes de migrar la base de una versión anterior (auditoría 2, A12-02).
+    /// <c>…-antes-de-migrar-HHmmss.db</c> el que hace el servicio antes de migrar la base de una versión anterior (auditoría 2, A12-02) y
+    /// <c>…-hora-HHmm.db</c> el de cada hora en el horario de la tienda (A12-06).
     /// </summary>
     public static TipoRespaldo TipoDe(string archivo)
     {
@@ -370,6 +423,7 @@ public static class Respaldos
             _ when System.Text.RegularExpressions.Regex.IsMatch(etiqueta, @"^-ahora-\d{4}$") => TipoRespaldo.Ahora,
             _ when System.Text.RegularExpressions.Regex.IsMatch(etiqueta, @"^-restaurado-\d{4}$") => TipoRespaldo.Restaurado,
             _ when System.Text.RegularExpressions.Regex.IsMatch(etiqueta, @"^-" + AntesDeMigrar + @"-\d{6}(-\d+)?$") => TipoRespaldo.AntesDeMigrar,
+            _ when System.Text.RegularExpressions.Regex.IsMatch(etiqueta, @"^-" + CadaHora + @"-\d{4}$") => TipoRespaldo.CadaHora,
             _ => TipoRespaldo.Otro,
         };
     }
@@ -389,13 +443,161 @@ public static class Respaldos
     }
 
     /// <summary>La fecha del nombre (<c>pos-AAAA-MM-DD…</c>); vacía si no la tiene.</summary>
-    private static DateOnly? FechaDe(string archivo)
+    private static DateOnly? FechaDe(string archivo) => FechaTras(archivo, Prefijo);
+
+    /// <summary>La fecha del nombre, justo después de <paramref name="principio"/> (<c>principioAAAA-MM-DD…</c>); vacía si no la tiene.</summary>
+    private static DateOnly? FechaTras(string ruta, string principio)
     {
-        var nombre = Path.GetFileName(archivo);
-        return nombre.Length >= Prefijo.Length + 10
-            && DateOnly.TryParseExact(nombre.AsSpan(Prefijo.Length, 10), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var fecha)
+        var nombre = Path.GetFileName(ruta);
+        return nombre.Length >= principio.Length + 10 && nombre.StartsWith(principio, StringComparison.OrdinalIgnoreCase)
+            && DateOnly.TryParseExact(nombre.AsSpan(principio.Length, 10), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var fecha)
             ? fecha
             : null;
+    }
+
+    // ── Con la base dañada: los de rescate (auditoría 2, A12-06 y D9) ──
+
+    /// <summary>
+    /// La carpeta de los de rescate, dentro de la de respaldos: no son <c>pos-…</c>, así que nunca salen en la lista para restaurar, ni los
+    /// cuenta la limpieza de los buenos, ni van a la segunda carpeta.
+    /// </summary>
+    public const string CarpetaDeRescate = "rescate";
+
+    private const string PrefijoRescate = "rescate-";
+
+    /// <summary>
+    /// Cuántos de rescate se quedan (los más recientes, por hora de escritura), mientras no pasen los días de historia. Además, el primero que
+    /// queda en esos días (<see cref="PodarRescate"/>).
+    /// </summary>
+    public const int RescatesQueSeQuedan = 5;
+
+    /// <summary>
+    /// Una copia de la base dañada, tal como está (<c>rescate/rescate-AAAA-MM-DD-HHmm.db</c>), sin la revisión: no la pasaría. Con la base
+    /// dañada la venta sigue (lo decide el dueño) y los respaldos de siempre se detienen; si la base dañada empeora, en estas queda lo que se
+    /// vendió mientras tanto, para sacarlo con la herramienta de rescate después de restaurar (<c>PapeleriaPos.Servicio.exe rescatar</c>).
+    /// Nunca se ofrecen para restaurar.
+    /// </summary>
+    public static string HacerRescate(string cadenaConexion, string carpetaDeRescate, DateTime fechaLocal)
+    {
+        Directory.CreateDirectory(carpetaDeRescate);
+        var destino = Path.Combine(carpetaDeRescate, $"{PrefijoRescate}{fechaLocal:yyyy-MM-dd-HHmm}.db");
+        var temporal = destino + Temporal;
+        BorrarTemporal(temporal);
+        try
+        {
+            using (var origen = new SqliteConnection(cadenaConexion))
+            using (var copia = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = temporal, Pooling = false }.ToString()))
+            {
+                origen.Open();
+                copia.Open();
+                // La copia en línea de SQLite copia las páginas como están, dañadas o no: no revisa lo que llevan.
+                origen.BackupDatabase(copia);
+            }
+            try
+            {
+                SinWal(temporal);
+            }
+            catch (Exception ex) when (ex is SqliteException or IOException)
+            {
+                // Con la base dañada puede no dejarse; la copia ya tiene todo dentro del archivo.
+            }
+            Renombrar(temporal, destino);
+            return destino;
+        }
+        finally
+        {
+            BorrarTemporal(temporal);
+        }
+    }
+
+    /// <summary>El de rescate más reciente (por hora de escritura); vacío si no hay.</summary>
+    public static string? UltimoRescate(string carpetaDeRescate) =>
+        Directory.Exists(carpetaDeRescate)
+            ? Directory.EnumerateFiles(carpetaDeRescate, PrefijoRescate + "*.db").OrderByDescending(File.GetLastWriteTimeUtc).FirstOrDefault()
+            : null;
+
+    /// <summary>
+    /// Se quedan los <see cref="RescatesQueSeQuedan"/> de rescate más recientes y el primero (el más viejo que queda), y ninguno de hace
+    /// <paramref name="dias"/> días o más (nunca menos de <see cref="DiasMinimosDeLoApartado"/>): para entonces, lo que llevaban ya se rescató
+    /// o ya no se va a rescatar. El primero es el de cuando empezó el daño: si el daño crece, es el menos dañado (revisión del #356, N3). Nunca <paramref name="recienHecho"/>. También los temporales de un
+    /// día anterior. Devuelve cuántos borró.
+    /// </summary>
+    public static int PodarRescate(string carpetaDeRescate, DateOnly hoy, int dias, string? recienHecho = null)
+    {
+        if (!Directory.Exists(carpetaDeRescate))
+            return 0;
+        var limite = LimiteDeLoApartado(hoy, dias);
+        var borrados = 0;
+        var porHora = Directory.EnumerateFiles(carpetaDeRescate, PrefijoRescate + "*.db").Select(ruta => new FileInfo(ruta))
+            .OrderByDescending(a => a.LastWriteTimeUtc).ThenByDescending(a => a.Name, StringComparer.Ordinal).ToList();
+        bool Viejo(FileInfo archivo) => FechaTras(archivo.Name, PrefijoRescate) is { } fecha && fecha <= limite;
+        var primero = porHora.LastOrDefault(a => !Viejo(a));
+        for (var i = 0; i < porHora.Count; i++)
+        {
+            var archivo = porHora[i];
+            var viejo = Viejo(archivo);
+            if ((i >= RescatesQueSeQuedan || viejo) && archivo != primero && !string.Equals(archivo.FullName, recienHecho is null ? null : Path.GetFullPath(recienHecho), StringComparison.Ordinal)
+                && Borrado(archivo.FullName))
+                borrados++;
+        }
+        foreach (var temporal in Directory.EnumerateFiles(carpetaDeRescate, PrefijoRescate + "*.db" + Temporal + "*").ToList())
+        {
+            if (FechaTras(temporal, PrefijoRescate) is { } fecha && fecha < hoy)
+                BorrarSiSePuede(temporal);
+        }
+        return borrados;
+    }
+
+    /// <summary>
+    /// Las carpetas con la base que había antes de restaurar un respaldo (<c>antes-de-restaurar-AAAA-MM-DD_…</c>) o antes de traer la de otra
+    /// PC (<c>antes-de-mudar-AAAA-MM-DD-…</c>), junto a la base. Antes no se borraban nunca y nada lo decía (auditoría 2, A12-09 b).
+    /// </summary>
+    public static readonly string[] PrincipiosDeApartadas = ["antes-de-restaurar-", "antes-de-mudar-"];
+
+    /// <summary>
+    /// Borra las carpetas apartadas (<see cref="PrincipiosDeApartadas"/>) de hace <paramref name="dias"/> días o más, por la fecha de su nombre
+    /// (una que no la tenga no se toca): como los respaldos, se guardan los días de historia (Respaldos:Dias), y nunca menos de
+    /// <see cref="DiasMinimosDeLoApartado"/>. Para entonces, lo de después del
+    /// respaldo ya se rescató, o ya no se va a rescatar. Lo que no se puede borrar (ocupado) se queda para la siguiente vez. Devuelve sus
+    /// nombres.
+    /// </summary>
+    public static IReadOnlyList<string> LimpiarApartadas(string carpetaDeLaBase, DateOnly hoy, int dias)
+    {
+        if (!Directory.Exists(carpetaDeLaBase))
+            return [];
+        var limite = LimiteDeLoApartado(hoy, dias);
+        var borradas = new List<string>();
+        foreach (var principio in PrincipiosDeApartadas)
+        {
+            foreach (var carpeta in Directory.EnumerateDirectories(carpetaDeLaBase, principio + "*").ToList())
+            {
+                if (FechaTras(carpeta, principio) is not { } fecha || fecha > limite)
+                    continue;
+                try
+                {
+                    Directory.Delete(carpeta, recursive: true);
+                    borradas.Add(Path.GetFileName(carpeta));
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    // Se vuelve a intentar a la siguiente.
+                }
+            }
+        }
+        return borradas;
+    }
+
+    private static bool Borrado(string archivo)
+    {
+        try
+        {
+            File.Delete(archivo);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
     }
 }
 
