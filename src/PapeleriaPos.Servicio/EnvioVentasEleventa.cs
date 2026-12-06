@@ -79,6 +79,38 @@ public sealed class EnvioVentasEleventa(
     private volatile Rechazo? _rechazado;
     // Si ya se comparó, en este arranque, la base a la que se escribe con la de la bandeja.
     private volatile bool _baseRevisada;
+    // Eleventa tiene una versión de su base en la que el puente no se probó (VersionDeEleventa): no se le escribe. Vacío si la última vista sí.
+    private volatile VersionSinProbar? _versionSinProbar;
+
+    private sealed record VersionSinProbar(int? Version, DateTime RevisarDespuesUtc);
+
+    /// <summary>Cada cuánto vuelve a intentar la bandeja con una versión de eleventa sin probar (la lectura la vuelve a ver en cada vuelta).</summary>
+    public static readonly TimeSpan RevisarLaVersion = TimeSpan.FromMinutes(5);
+
+    /// <summary>
+    /// La versión de la base de eleventa que vio la lectura (o un intento de escribir): si no es una probada, la bandeja deja de escribir (lo que va
+    /// a eleventa espera) y la caja lo dice; si es una probada, vuelve a escribir (auditoría 2, A11-54).
+    /// </summary>
+    public void VersionLeida(int? version)
+    {
+        var probadas = opciones.Probadas();
+        if (version is { } v && probadas.Contains(v))
+        {
+            if (_versionSinProbar is not null)
+            {
+                _versionSinProbar = null;
+                log.LogInformation("Puente con eleventa · eleventa tiene la versión {Version} de su base, probada: se le vuelve a escribir", v);
+                Despertar();
+            }
+            return;
+        }
+        if (_versionSinProbar is null)
+            log.LogError("Puente con eleventa · {Motivo}", VersionDeEleventa.NoProbada(version, probadas));
+        _versionSinProbar = new VersionSinProbar(version, reloj.GetUtcNow().UtcDateTime + RevisarLaVersion);
+    }
+
+    /// <summary>Lo que dice la pantalla si eleventa tiene una versión de su base que el puente no conoce; vacío si no.</summary>
+    public string? VersionSinProbarTexto() => _versionSinProbar is { } sin ? VersionDeEleventa.NoProbada(sin.Version, opciones.Probadas()) : null;
 
     // El respaldo de eleventa del día: cuándo se intentó, por qué no se pudo y cuándo se vuelve a intentar.
     private DateOnly? _respaldoIntentado;
@@ -899,7 +931,7 @@ public sealed class EnvioVentasEleventa(
             var ahora = reloj.GetUtcNow().UtcDateTime;
             // Sin red hace poco: la vuelta lo vuelve a intentar; aquí no se espera otra vez a que no conteste. Con el puente
             // detenido (eleventa se restauró), sus números ya no dicen qué es de quién.
-            if (ahora < _sinRedHastaUtc || await RestauracionDeEleventa.DetencionAsync(db, ct) is not null
+            if (ahora < _sinRedHastaUtc || _versionSinProbar is not null || await RestauracionDeEleventa.DetencionAsync(db, ct) is not null
                 || await FoliosRepetidos.PorRevisarAsync(db, ahora, ct) is not { Count: > 0 } enviadas)
                 return true;
             // Con un límite: una llamada colgada no detiene la bandeja (es como si no hubiera red). Se deja de esperar, sin
@@ -976,6 +1008,9 @@ public sealed class EnvioVentasEleventa(
             await RespaldarAsync(hoy, ct);
         _respaldarPronto = false;
         if (!PuedeEscribir(hoy))
+            return;
+        // Eleventa tiene una versión de su base que no se probó: lo de la bandeja espera; cada tanto se vuelve a intentar (lo primero revisa la versión).
+        if (_versionSinProbar is { } sinProbar && reloj.GetUtcNow().UtcDateTime < sinProbar.RevisarDespuesUtc)
             return;
         // Cada caja del POS con su fila (el modo multicaja con el puente, 2026-11-09): si lo de una no entra (su eleventa no tiene turno
         // abierto, le falta su caja de allá), lo suyo espera y lo de las demás sigue. La devolución de una venta que no entró también
@@ -1192,6 +1227,11 @@ public sealed class EnvioVentasEleventa(
                 resultado = (null, "falta el respaldo de eleventa del día: se manda en cuanto esté");
                 return true;
             }
+            if (_versionSinProbar is not null)
+            {
+                resultado = (null, "eleventa tiene una versión de su base en la que el puente no se probó: espera en la bandeja");
+                return true;
+            }
             // Lo que estaba antes en la bandeja va primero: se pide la vuelta y el ticket sale con el folio de la caja.
             if (await HayAlgoAntesAsync(db, envio, ct))
             {
@@ -1269,6 +1309,8 @@ public sealed class EnvioVentasEleventa(
         {
             Huella = await RestauracionDeEleventa.HuellaAsync(db, reloj.GetUtcNow().UtcDateTime, RestauracionDeEleventa.AlEscribir, ct),
             SigueEsperando = () => Volatile.Read(ref perdido) == 0,
+            // Y solo en una versión de su base en la que el puente se probó (auditoría 2, A11-54).
+            Versiones = opciones.Probadas(),
         };
         // El turno propio (TurnoPropioEnEleventa): todas las cajas del POS escriben en el turno que abrió el puente, anotado en esta base.
         // Lo que lleva turno lo toma de ahí (o lo anota, con su hora de inicio, antes de abrirlo allá: se guarda abajo, antes de escribir);
@@ -1670,6 +1712,16 @@ public sealed class EnvioVentasEleventa(
             // Eleventa sí contestó: el cobro puede volver a esperarlo.
             _sinRedHastaUtc = default;
             (nivel, resultado) = (LogLevel.Warning, $"por revisar ({ex.Motivo}): {ex.Message}");
+        }
+        catch (EleventaDeOtraVersion ex)
+        {
+            // Eleventa se actualizó a una versión de su base en la que el puente no se probó: no se escribió nada. No es un rechazo (nada queda
+            // por revisar) ni cuenta como lo atorado: esto y lo demás espera hasta que se pruebe esa versión.
+            envio.Error = Recortar(ex.Message);
+            EnCurso.Rechazado(envio.Id);
+            _sinRedHastaUtc = default;
+            VersionLeida(ex.Version);
+            (nivel, resultado) = (LogLevel.Error, $"no se escribió: {ex.Message}");
         }
         catch (EleventaRestaurada ex)
         {

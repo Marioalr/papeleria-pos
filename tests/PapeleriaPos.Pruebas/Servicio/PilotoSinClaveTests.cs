@@ -2,6 +2,7 @@ using System.Net.Http.Json;
 using Microsoft.EntityFrameworkCore;
 using PapeleriaPos.Nucleo.Contratos;
 using PapeleriaPos.Nucleo.Ventas;
+using PapeleriaPos.Servicio;
 using static PapeleriaPos.Pruebas.Servicio.PilotoDePrueba;
 
 namespace PapeleriaPos.Pruebas.Servicio;
@@ -43,5 +44,34 @@ public sealed class PilotoSinClaveTests
 
         Assert.Equal(0, (await EnviosAsync(c)).Pendientes);
         Assert.Empty((await c.Http.GetFromJsonAsync<PuenteEleventaDto>("api/eleventa/pantalla"))!.Avisos);
+    }
+
+    /// <summary>
+    /// Auditoría 2, A11-52: «Escribir» apagado con algo en la bandeja. Eso ya no se manda solo, y antes ni la franja ni la pantalla lo decían
+    /// (la pendiente sin error no tenía aviso). Ahora las dos dicen cuántas quedaron.
+    /// </summary>
+    [Fact]
+    public async Task Sin_Escribir_lo_que_quedo_en_la_bandeja_lo_dicen_la_franja_y_la_pantalla()
+    {
+        var ajustes = Ajustes().Select(a => a.Item1 == "Eleventa:Escribir" ? (a.Item1, "false") : a).ToArray();
+        await using var servicio = await ServicioDePrueba.CrearAsync(ajustes);
+        var c = await AbrirAsync(servicio, await MapearAsync(servicio));
+        var ticket = await CobrarAsync(c);
+        Assert.Equal(OpcionesEleventa.AvisoSinEscribir, (await c.Http.GetFromJsonAsync<EstadoServicioDto>("api/estado"))!.AvisoEleventa);
+        // Lo que se cobró cuando todavía escribía y no alcanzó a llegar.
+        await using (var db = servicio.Base())
+        {
+            db.EnviosAEleventa.Add(new EnvioAEleventa
+            {
+                Tipo = TipoEnvioEleventa.Venta, VentaId = ticket.VentaId, Estado = EstadoEnvioEleventa.Pendiente, CreadoUtc = DateTime.UtcNow.AddHours(-1),
+            });
+            await db.SaveChangesAsync();
+        }
+
+        Assert.Equal($"{OpcionesEleventa.AvisoSinEscribir} {CajasDelPuente.QuedaronEnLaBandeja(1)}",
+            (await c.Http.GetFromJsonAsync<EstadoServicioDto>("api/estado"))!.AvisoEleventa);
+        var pantalla = (await c.Http.GetFromJsonAsync<PuenteEleventaDto>("api/eleventa/pantalla"))!;
+        Assert.Equal([CajasDelPuente.QuedaronEnLaBandeja(1)], pantalla.Avisos);
+        Assert.Equal(1, pantalla.PorMandar);
     }
 }

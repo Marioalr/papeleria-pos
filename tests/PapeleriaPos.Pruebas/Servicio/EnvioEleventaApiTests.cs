@@ -372,6 +372,42 @@ public class EnvioEleventaApiTests
         Assert.Null((await e.FilasAsync("SELECT * FROM TURNOS")).Single()["TERMINO_EN"]);
     }
 
+    /// <summary>
+    /// Eleventa se actualizó a una versión de su base en la que el puente no se probó (auditoría 2, A11-54): el cobro no escribe nada, lo vendido
+    /// espera en la bandeja (no queda por revisar) y la pantalla de la caja lo dice. Con la versión probada, se manda solo.
+    /// </summary>
+    [FactConFirebird]
+    public async Task Con_una_version_de_eleventa_sin_probar_lo_vendido_espera_y_la_caja_lo_dice()
+    {
+        await using var e = await EleventaAsync();
+        await e.EjecutarAsync("UPDATE SCHEMA_INFO SET VERSION_DB = 217");
+        await using var servicio = await ServicioDePrueba.CrearAsync(Ajustes(e.Servidor));
+        var c = await AbrirAsync(servicio);
+        await MapearAsync(servicio, c.Producto.VarianteId);
+
+        var ticket = await CobrarAsync(c);
+
+        Assert.Null(ticket.FolioEleventa);
+        var envios = await EnviosAsync(c);
+        Assert.Equal((1, 0), (envios.Pendientes, envios.PorRevisar));
+        Assert.StartsWith("Eleventa tiene la versión 217 de su base", envios.PorAtender.Single().Error);
+        Assert.Equal(0, Convert.ToInt32(await e.ValorAsync("SELECT COUNT(*) FROM VENTATICKETS WHERE CAJA_ID = @c AND ESTA_ABIERTO = 'f'", ("c", CajaEleventa))));
+        var pantalla = await Leer<PuenteEleventaDto>(await c.Http.GetAsync("api/eleventa/pantalla"));
+        Assert.Contains(pantalla.Avisos, a => a.StartsWith("Eleventa tiene la versión 217 de su base", StringComparison.Ordinal));
+        // El siguiente cobro ni lo intenta: espera detrás.
+        Assert.Null((await CobrarAsync(c)).FolioEleventa);
+        Assert.Equal(2, (await EnviosAsync(c)).Pendientes);
+
+        // Se probó esa versión (o eleventa volvió a la de antes): la lectura la ve y la bandeja vuelve a escribir.
+        await e.EjecutarAsync("UPDATE SCHEMA_INFO SET VERSION_DB = 216");
+        servicio.Fabrica.Services.GetRequiredService<EnvioVentasEleventa>().VersionLeida(216);
+        var despues = await EsperarAsync(c, x => x.Pendientes == 0);
+        Assert.Equal((0, 0), (despues.Pendientes, despues.PorRevisar));
+        Assert.Equal(2, Convert.ToInt32(await e.ValorAsync("SELECT COUNT(*) FROM VENTATICKETS WHERE CAJA_ID = @c AND ESTA_ABIERTO = 'f'", ("c", CajaEleventa))));
+        Assert.DoesNotContain((await Leer<PuenteEleventaDto>(await c.Http.GetAsync("api/eleventa/pantalla"))).Avisos,
+            a => a.StartsWith("Eleventa tiene la versión", StringComparison.Ordinal));
+    }
+
     [Fact]
     public async Task Lo_cancelado_antes_de_intentar_mandarlo_ya_no_se_manda()
     {

@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.EntityFrameworkCore;
 using PapeleriaPos.Datos;
 using PapeleriaPos.Nucleo;
@@ -453,6 +454,7 @@ public static class SincronizacionEleventa
             var bandeja = await BandejaAsync(db, sucursal.Id, mandados?.Mandados() ?? new HashSet<Guid>(),
                 mandados?.Rechazados() ?? new HashSet<Guid>(), retenidas, ct);
             await ExistenciasAsync(db, r, sucursal.Id, activas, nuevas, existenciaDe, productos, bandeja, ahoraUtc, ct);
+            await ContadoConAlgoSinLlegarAsync(db, r, e, activas, productos, bandeja, ct);
             await db.SaveChangesAsync(ct);
             if (propia is not null)
                 await propia.CommitAsync(ct);
@@ -804,7 +806,63 @@ public static class SincronizacionEleventa
 
     /// <param name="SinLlegar">Lo que esta caja movió de cada variante y eleventa no tiene, con su signo (una venta resta).</param>
     /// <param name="EnCamino">Las variantes de algo que pudo haber entrado a eleventa sin que aquí se sepa todavía.</param>
-    private sealed record Bandeja(Dictionary<Guid, Cantidad> SinLlegar, HashSet<Guid> EnCamino);
+    /// <param name="Desde">De cada variante de <paramref name="SinLlegar"/>, desde cuándo (UTC) espera lo más viejo que no ha llegado.</param>
+    private sealed record Bandeja(Dictionary<Guid, Cantidad> SinLlegar, HashSet<Guid> EnCamino, Dictionary<Guid, DateTime> Desde)
+    {
+        public void Sumar(Guid variante, Cantidad cantidad, DateTime creadoUtc)
+        {
+            SinLlegar[variante] = SinLlegar.GetValueOrDefault(variante) + cantidad;
+            if (!Desde.TryGetValue(variante, out var desde) || creadoUtc < desde)
+                Desde[variante] = creadoUtc;
+        }
+    }
+
+    /// <summary>Con qué empieza el aviso de <see cref="ContadoConAlgoSinLlegar"/>.</summary>
+    public const string InicioContadoConAlgoSinLlegar = "En eleventa se contó o se recibió ";
+
+    /// <summary>Cuántos productos se nombran en el aviso de <see cref="ContadoConAlgoSinLlegar"/>.</summary>
+    private const int ContadosQueSeNombran = 5;
+
+    /// <summary>
+    /// Un ajuste o un recibo de inventario hecho en eleventa de un producto con algo de aquí que todavía no llega allá (auditoría 2, A11-55): el
+    /// conteo o la captura ya incluye lo de aquí, y al llegar se cuenta otra vez.
+    /// </summary>
+    public static string ContadoConAlgoSinLlegar(IReadOnlyList<string> nombres) =>
+        $"{InicioContadoConAlgoSinLlegar}{string.Join(", ", nombres.Take(ContadosQueSeNombran))}"
+        + (nombres.Count > ContadosQueSeNombran ? $" y {nombres.Count - ContadosQueSeNombran} más" : "")
+        + " mientras aquí había ventas, conteos o recepciones que no han llegado allá: al llegar, su existencia puede quedar contada dos veces. "
+        + "Revísala con un conteo cuando la bandeja se vacíe.";
+
+    /// <summary>
+    /// Lo contado o recibido en eleventa (<see cref="DatosDelPiloto.AMano"/>, sin lo que escribió el puente) de un producto con algo de aquí que
+    /// sigue sin llegar desde antes: <see cref="ContadoConAlgoSinLlegar"/> (auditoría 2, A11-55).
+    /// </summary>
+    private static async Task ContadoConAlgoSinLlegarAsync(PosDbContext db, ResultadoSincronizacion r, DatosEleventa e, Dictionary<int, Variante> activas,
+        Dictionary<Guid, Producto> productos, Bandeja bandeja, CancellationToken ct)
+    {
+        if (e.Piloto?.AMano is not { Count: > 0 } aMano || bandeja.Desde.Count == 0)
+            return;
+        var ajustes = aMano.Where(m => m.AjusteId is not null).Select(m => m.AjusteId!.Value).Distinct().ToList();
+        var recibos = aMano.Where(m => m.ReciboId is not null).Select(m => m.ReciboId!.Value).Distinct().ToList();
+        var ajustesDelPuente = (await db.EnviosAEleventa.AsNoTracking()
+            .Where(x => x.Tipo == TipoEnvioEleventa.AjusteDeConteo && x.IdEleventa != null && ajustes.Contains(x.IdEleventa.Value))
+            .Select(x => x.IdEleventa!.Value).ToListAsync(ct)).ToHashSet();
+        var recibosDelPuente = (await db.RecepcionesEnEleventa.AsNoTracking()
+            .Where(x => x.ReciboEleventa != null && recibos.Contains(x.ReciboEleventa.Value))
+            .Select(x => x.ReciboEleventa!.Value).ToListAsync(ct)).ToHashSet();
+        var nombres = new List<string>();
+        foreach (var (idEleventa, variante) in activas.OrderBy(a => a.Key))
+        {
+            if (bandeja.SinLlegar.GetValueOrDefault(variante.Id).Milesimas == 0 || !bandeja.Desde.TryGetValue(variante.Id, out var desdeUtc))
+                continue;
+            var desde = HoraMexico.ALocal(desdeUtc);
+            if (aMano.Any(m => m.ProductoId == idEleventa && m.Cuando >= desde
+                    && (m.AjusteId is { } ajuste ? !ajustesDelPuente.Contains(ajuste) : m.ReciboId is { } recibo && !recibosDelPuente.Contains(recibo))))
+                nombres.Add(productos.TryGetValue(variante.ProductoId, out var producto) ? producto.Nombre : idEleventa.ToString(CultureInfo.InvariantCulture));
+        }
+        if (nombres.Count > 0)
+            r.Avisar(ContadoConAlgoSinLlegar(nombres));
+    }
 
     /// <summary>
     /// Lo que eleventa no tiene de esta caja, para que la lectura no lo deshaga: las ventas, cancelaciones y devoluciones
@@ -838,12 +896,12 @@ public static class SincronizacionEleventa
                 || vistos.Contains(x.Id))
             .Select(x => new
             {
-                x.Id, x.Estado, x.Intentos,
+                x.Id, x.Estado, x.Intentos, x.CreadoUtc,
                 // La devolución de un ticket de eleventa (la ida) movió el kardex con su propio documento.
                 Documento = x.Tipo == TipoEnvioEleventa.Venta ? x.VentaId : x.Tipo == TipoEnvioEleventa.DevolucionDeEleventa ? x.DevolucionDeEleventaId : x.DevolucionId,
             })
             .ToListAsync(ct);
-        var bandeja = new Bandeja([], []);
+        var bandeja = new Bandeja([], [], []);
         await AjustesDeConteosAsync(db, bandeja, mandados, rechazados, ct);
         await RecepcionesAsync(db, bandeja, mandados, rechazados, ct);
         if (envios.Count == 0)
@@ -853,6 +911,7 @@ public static class SincronizacionEleventa
                 || x.Estado == EstadoEnvioEleventa.Pendiente && x.Intentos > 0 && !rechazados.Contains(x.Id))
             .Select(x => x.Documento).ToHashSet();
         var documentos = envios.Where(x => x.Documento is not null).Select(x => x.Documento!.Value).Distinct().ToList();
+        var creado = envios.Where(x => x.Documento is not null).GroupBy(x => x.Documento!.Value).ToDictionary(g => g.Key, g => g.Min(x => x.CreadoUtc));
         var movimientos = await db.MovimientosInventario.AsNoTracking()
             .Where(m => m.SucursalId == sucursalId
                 && (m.DocumentoTipo == nameof(Venta) || m.DocumentoTipo == nameof(Devolucion) || m.DocumentoTipo == nameof(DevolucionDeEleventa))
@@ -864,7 +923,7 @@ public static class SincronizacionEleventa
             if (enCamino.Contains(m.DocumentoId))
                 bandeja.EnCamino.Add(m.VarianteId);
             else
-                bandeja.SinLlegar[m.VarianteId] = bandeja.SinLlegar.GetValueOrDefault(m.VarianteId) + m.Cantidad;
+                bandeja.Sumar(m.VarianteId, m.Cantidad, creado[m.DocumentoId!.Value]);
         }
         foreach (var retenida in retenidas)
         {
@@ -895,13 +954,13 @@ public static class SincronizacionEleventa
         var ajustes = await (from x in db.EnviosAEleventa.AsNoTracking()
                              join r in db.ConteosDelCelularRenglones.AsNoTracking() on x.ConteoRenglonId equals r.Id
                              where x.Tipo == TipoEnvioEleventa.AjusteDeConteo && (x.Estado == EstadoEnvioEleventa.Pendiente || vistos.Contains(x.Id))
-                             select new { x.Id, x.Estado, x.Intentos, r.VarianteId, r.Aceptado, r.Desde, r.Sistema }).ToListAsync(ct);
+                             select new { x.Id, x.Estado, x.Intentos, x.CreadoUtc, r.VarianteId, r.Aceptado, r.Desde, r.Sistema }).ToListAsync(ct);
         foreach (var a in ajustes)
         {
             if (mandados.Contains(a.Id) || a.Intentos > 0 && !rechazados.Contains(a.Id))
                 bandeja.EnCamino.Add(a.VarianteId);
             else if (a.Aceptado + a.Desde - a.Sistema is { } diferencia)
-                bandeja.SinLlegar[a.VarianteId] = bandeja.SinLlegar.GetValueOrDefault(a.VarianteId) + diferencia;
+                bandeja.Sumar(a.VarianteId, diferencia, a.CreadoUtc);
         }
     }
 
@@ -921,13 +980,13 @@ public static class SincronizacionEleventa
                                join r in db.RecepcionesEnEleventa.AsNoTracking() on x.Id equals r.EnvioId
                                where x.Tipo == TipoEnvioEleventa.Recepcion && r.QuitadoUtc == null
                                    && (x.Estado == EstadoEnvioEleventa.Pendiente || x.Estado == EstadoEnvioEleventa.PorRevisar || vistos.Contains(x.Id))
-                               select new { x.Id, x.Estado, x.Intentos, r.VarianteId, r.Cantidad }).ToListAsync(ct);
+                               select new { x.Id, x.Estado, x.Intentos, x.CreadoUtc, r.VarianteId, r.Cantidad }).ToListAsync(ct);
         foreach (var r in recibidos)
         {
             if (mandados.Contains(r.Id) || r.Estado == EstadoEnvioEleventa.Pendiente && r.Intentos > 0 && !rechazados.Contains(r.Id))
                 bandeja.EnCamino.Add(r.VarianteId);
             else
-                bandeja.SinLlegar[r.VarianteId] = bandeja.SinLlegar.GetValueOrDefault(r.VarianteId) + r.Cantidad;
+                bandeja.Sumar(r.VarianteId, r.Cantidad, r.CreadoUtc);
         }
     }
 }

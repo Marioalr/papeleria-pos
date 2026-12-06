@@ -18,6 +18,9 @@ public sealed record FilaProducto(
 
 public sealed record FilaExistencia(int ProductoId, double Cantidad);
 
+/// <summary>Un ajuste (<paramref name="AjusteId"/>) o un recibo (<paramref name="ReciboId"/>) de inventario de eleventa, con su hora (la de la tienda).</summary>
+public sealed record FilaMovimientoAMano(int ProductoId, DateTime Cuando, int? AjusteId, int? ReciboId);
+
 /// <summary>
 /// Un usuario de eleventa (<c>USUARIOS</c>; el piloto alfa, 2026-10-25): solo su número, su usuario, su nombre y si sigue
 /// activo. Su clave (<c>CLAVE</c>) y sus permisos (<c>PERMISOS</c>) nunca se leen: en el POS cada quien tiene su PIN y sus
@@ -95,6 +98,15 @@ public sealed class DatosEleventa
 
     /// <summary>Lo del piloto que la lectura trae en la misma foto (vacío si no se pidió).</summary>
     public DatosDelPiloto? Piloto { get; init; }
+
+    /// <summary>La versión de la base de eleventa (<see cref="VersionDeEleventa"/>), en la misma foto; vacía si no se pudo leer.</summary>
+    public int? VersionDeLaBase { get; init; }
+
+    /// <summary>
+    /// La hora de la PC de eleventa (el servidor de Firebird), al leer: el puente escribe con la de esta PC, así que se comparan (auditoría 2,
+    /// A11-57). Vacía si no se leyó.
+    /// </summary>
+    public DateTime? HoraDelServidor { get; init; }
 }
 
 // ── Solo del piloto (el puente): lo que la lectura de cada pocos minutos trae además del catálogo ──
@@ -109,6 +121,18 @@ public sealed class DatosEleventa
 /// <param name="Huella">Lo que escribió el puente: si eleventa ya no lo tiene, se restauró un respaldo (<see cref="RestauracionDeEleventa"/>).</param>
 public sealed record ConsultaDelPiloto(IReadOnlyCollection<int> Cajas, IReadOnlyCollection<int> Turnos, IReadOnlyCollection<int>? Tickets = null, HuellaDelPuente? Huella = null)
 {
+    /// <summary>
+    /// Desde cuándo (hora de la tienda) se traen también las devoluciones hechas en eleventa a cualquier ticket de <see cref="Cajas"/>, por su
+    /// fecha: así llega la de un ticket del POS de más días que <see cref="Tickets"/> (auditoría 2, A11-04). Vacío, solo las de esos tickets.
+    /// </summary>
+    public DateTime? DevolucionesDesde { get; init; }
+
+    /// <summary>
+    /// Desde cuándo (hora de la tienda) se traen los ajustes y los recibos de inventario hechos en eleventa (<see cref="DatosDelPiloto.AMano"/>):
+    /// desde lo más viejo que sigue sin llegar allá (auditoría 2, A11-55). Vacío, no se traen.
+    /// </summary>
+    public DateTime? AMandoDesde { get; init; }
+
     /// <summary>Con una sola caja de eleventa, como el piloto en la caja 2.</summary>
     public ConsultaDelPiloto(int cajaId, IReadOnlyCollection<int> turnos, IReadOnlyCollection<int>? tickets = null, HuellaDelPuente? huella = null)
         : this([cajaId], turnos, tickets, huella)
@@ -153,6 +177,18 @@ public sealed class DatosDelPiloto
 
     /// <summary>Las cajas de la consulta que no están en <c>CAJAS</c> de eleventa: el número de la configuración está mal.</summary>
     public List<int> CajasQueNoExisten { get; init; } = [];
+
+    /// <summary>
+    /// Los ajustes (Inventario › Ajustes) y los recibos (F4) de inventario de eleventa desde <see cref="ConsultaDelPiloto.AMandoDesde"/>, con
+    /// los que escribió el puente: la lectura deja fuera los suyos (auditoría 2, A11-55).
+    /// </summary>
+    public List<FilaMovimientoAMano> AMano { get; init; } = [];
+
+    /// <summary>
+    /// Las cajas de la consulta que están eliminadas en eleventa («Administrar cajas», <c>CAJAS.ELIMINADA_EN</c>): lo que el puente escribe ahí
+    /// puede no salir en sus reportes (auditoría 2, A11-58).
+    /// </summary>
+    public List<int> CajasEliminadas { get; init; } = [];
 
     /// <summary>Las devoluciones y cancelaciones de los tickets que mandó la caja 2 (las suyas también: la vuelta las reconoce).</summary>
     public List<DevolucionLeida> Devoluciones { get; init; } = [];

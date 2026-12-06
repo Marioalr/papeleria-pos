@@ -40,6 +40,12 @@ public sealed record CajaEnEleventa(int CajaId, int CajeroId, string? Ip = null,
     public HuellaDelPuente? Huella { get; init; }
 
     /// <summary>
+    /// Las versiones de la base de eleventa en las que se escribe (<see cref="VersionDeEleventa"/>): antes de escribir, en la misma transacción, se
+    /// lee la de la base; si no es una de estas, no se escribe nada (<see cref="EleventaDeOtraVersion"/>). Vacía, no se revisa (las herramientas).
+    /// </summary>
+    public IReadOnlySet<int>? Versiones { get; init; }
+
+    /// <summary>
     /// Si quien manda todavía espera esta escritura. Se pregunta justo antes de confirmarla en eleventa: si ya la dio por
     /// perdida (tardó más de la cuenta y se dejó de esperar), se deshace en vez de confirmarse, para que no entre tarde,
     /// cuando aquí ya se decidió sin ella (revisión del 2026-10-17). Vacía, se confirma siempre.
@@ -818,6 +824,9 @@ public static partial class EnvioEleventa
 
     private static async Task RevisarHuellaAsync(FbConnection c, FbTransaction tx, CajaEnEleventa caja, CancellationToken ct)
     {
+        // La versión de la base, antes que nada: en una que no se probó, ni la huella se sabe leer.
+        if (caja.Versiones is { } versiones && await VersionDeEleventa.LeerAsync(c, tx, ct) is var version && (version is null || !versiones.Contains(version.Value)))
+            throw new EleventaDeOtraVersion(version, versiones);
         if (caja.Huella is { } huella && await RestauracionDeEleventa.RevisarAsync(c, tx, huella, ct) is { } restauracion)
             throw new EleventaRestaurada(restauracion);
     }
