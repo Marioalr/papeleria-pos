@@ -8,6 +8,11 @@ public enum ResultadoBitacora
     Autorizado,
     /// <summary>Alguien intentó autorizar sin poder hacerlo (PIN incorrecto o sin permiso).</summary>
     Negado,
+    /// <summary>
+    /// Subió sin conexión algo que con los permisos del servicio no habría pasado (auditoría 2, A9-01 y A9-02). Ya pasó (se cobró, salió
+    /// el efectivo) y se guardó, pero queda para que alguien lo revise (decisión del dueño D3, 2026-12-03): se ve en el corte del día.
+    /// </summary>
+    PorRevisar,
 }
 
 /// <summary>Registro de lo sensible: quién, qué, cuánto, cuándo y quién lo autorizó. Solo se agregan registros.</summary>
@@ -106,4 +111,10 @@ public sealed class PermisoRequerido(AccionControlada accion, NivelPermiso nivel
 {
     public AccionControlada Accion { get; } = accion;
     public NivelPermiso Nivel { get; } = nivel;
+
+    /// <summary>
+    /// Lo que dice el cobro con un artículo común de quien no lo tiene en «Puede» (auditoría 2, A9-03): en línea, sin conexión y en el
+    /// celular. No tiene ventana para autorizarlo.
+    /// </summary>
+    public const string SinArticuloComun = "Quien cobra no tiene permiso para el artículo común: quítalo del ticket o que cobre quien sí puede (Ctrl+U).";
 }

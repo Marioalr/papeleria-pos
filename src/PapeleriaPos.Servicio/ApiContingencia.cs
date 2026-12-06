@@ -36,7 +36,7 @@ public static class ApiContingencia
 
         api.MapPost("/cajas/{cajaId:guid}/folio-usado", async (Guid cajaId, FolioUsadoDto f, PosDbContext db) =>
         {
-            await new RegistroCaja(db).FolioUsadoAsync(cajaId, f.Folio);
+            await new RegistroCaja(db).FolioUsadoAsync(cajaId, f.Folio, serie: f.Serie);
             return Results.NoContent();
         });
 
@@ -48,17 +48,26 @@ public static class ApiContingencia
         bandeja.MapPost("/ventas", async (VentaContingenciaDto v, PosDbContext db, CatalogoEnMemoria catalogo, EnvioVentasEleventa eleventa, ILoggerFactory registros,
             TimeProvider reloj) =>
         {
-            // Ya está (subió antes, o se cobró en línea y la caja no supo): una vez. Si es otra con el mismo Id (la caja la cobró
-            // otra vez, cambiada, sin saber que la primera había quedado), no se descarta callada: queda por revisar.
-            if (await db.Ventas.AsNoTracking().Include(x => x.Lineas).SingleOrDefaultAsync(x => x.Id == v.Id) is { } yaEsta)
-                return MismaVenta(yaEsta, v) ? Results.NoContent() : throw new InvalidOperationException(VentaDistinta(yaEsta, v));
             var caja = await db.Cajas.FindAsync(v.CajaId) ?? throw new InvalidOperationException("La caja no existe.");
+            // La serie del folio impreso: la de la caja o, en la principal, la suya para sin conexión (D7); una caja de antes no la dice.
+            var serie = RegistroCaja.SerieSinConexion(caja, v.Serie);
+            // Ya está (subió antes, o se cobró en línea y la caja no supo): una vez. Si es otra con el mismo Id (la caja la cobró
+            // otra vez, cambiada, sin saber que la primera había quedado), no se descarta callada: queda por revisar. Si su ticket salió
+            // con otro folio, la nota lo dice para que ese folio la encuentre (auditoría 2, A3-50).
+            if (await db.Ventas.AsNoTracking().Include(x => x.Lineas).SingleOrDefaultAsync(x => x.Id == v.Id) is { } yaEsta)
+            {
+                if (!MismaVenta(yaEsta, v))
+                    throw new InvalidOperationException(VentaDistinta(yaEsta, serie, v));
+                await new RegistroCaja(db).FolioImpresoAsync(yaEsta.Id, serie, v.Folio);
+                return Results.NoContent();
+            }
             var lineas = v.Lineas.Select(l => new LineaSolicitada(l.VarianteId, l.PresentacionId, l.CantidadMilesimas, l.Descripcion, l.PrecioCentavos,
                 DescuentoCentesimas: l.DescuentoCentesimas, DescuentoCentavos: l.DescuentoCentavos, MotivoDescuento: l.MotivoDescuento,
                 PromocionId: l.PromocionId, AhorroPromocionCentavos: l.AhorroPromocionCentavos, Promocion: l.Promocion)).ToList();
             // El precio que se cobró manda, y la promoción con que se cobró (fase 3), aunque aquí ya haya cambiado o terminado; el
             // mayoreo del cliente (el que usó la caja) solo sirve para que el ticket diga el ahorro.
             var venta = await ApiCaja.ArmarVentaAsync(db, catalogo, caja, v.TurnoId, v.CajeroId, v.Id, lineas, v.MayoreoDeCliente == true, comoSeCobro: true);
+            venta.Serie = serie;
             venta.ClienteId = v.ClienteId;
             // Su nota, como se imprimió; ya se cobró, así que no se rechaza por ella.
             venta.PonerNota(NotaDelTicket.Recortada(v.Nota));
@@ -68,8 +77,10 @@ public static class ApiContingencia
             try
             {
                 // Si fió: con lo que sabía la caja (una caja de antes no fía sin conexión; si llegara, se revisa con el saldo real).
+                // Con los permisos del servicio: lo que no habría pasado queda «Por revisar» (auditoría 2, A9-01), sin rechazarla.
                 await new RegistroCaja(db).CobroDeContingenciaAsync(venta, v.Cobros, v.Folio, v.PagadaUtc, redondear: v.RedondeoCentavos is not null,
-                    fiado: v.SaldoConocidoCentavos is { } conocido ? new FiadoSinConexion(conocido, v.ExcesoAutorizadoCentavos, v.VenceCredito) : null);
+                    fiado: v.SaldoConocidoCentavos is { } conocido ? new FiadoSinConexion(conocido, v.ExcesoAutorizadoCentavos, v.VenceCredito) : null,
+                    revision: RevisionDeLaVenta.De(v));
             }
             catch (Exception ex) when (ex is DbUpdateException or InvalidOperationException)
             {
@@ -77,6 +88,7 @@ public static class ApiContingencia
                 // sin letra; sin conexión, con la serie de la caja): ya está, una vez.
                 if (await ApiCaja.YaCobradaAsync(db, v.Id) is null)
                     throw;
+                await new RegistroCaja(db).FolioImpresoAsync(v.Id, serie, v.Folio);
                 return Results.NoContent();
             }
             eleventa.Despertar();
@@ -107,9 +119,10 @@ public static class ApiContingencia
             return Results.NoContent();
         });
 
-        bandeja.MapPost("/bitacora", async (BitacoraContingenciaDto b, PosDbContext db) =>
+        // Lo de administración, el cierre del día o lo que no cuadra con los permisos del servicio entra «Por revisar» (auditoría 2, A9-02).
+        bandeja.MapPost("/bitacora", async (BitacoraContingenciaDto b, PosDbContext db, HttpContext http) =>
         {
-            await new ServicioControl(db).RegistrarDeContingenciaAsync(b);
+            await new ServicioControl(db).RegistrarDeContingenciaAsync(b, CajaDeLaLlave(http) ?? b.CajaId);
             return Results.NoContent();
         });
 
@@ -153,10 +166,14 @@ public static class ApiContingencia
         return alla.Order(StringComparer.Ordinal).SequenceEqual(subio.Order(StringComparer.Ordinal));
     }
 
-    private static string VentaDistinta(Venta yaEsta, VentaContingenciaDto v) =>
+    private static string VentaDistinta(Venta yaEsta, string serie, VentaContingenciaDto v) =>
         $"La venta {yaEsta.FolioTexto} ya estaba en la caja principal ({AlertasTelegram.Dinero(yaEsta.TotalCentavos)}, "
         + $"{yaEsta.Lineas.Count} {(yaEsta.Lineas.Count == 1 ? "línea" : "líneas")}), y esta caja la cobró otra vez sin conexión con otras "
-        + $"líneas, con el folio {Folios.Texto(yaEsta.Serie, v.Folio)}: no se guardó dos veces; hay que revisarla.";
+        + $"líneas, con el folio {Folios.Texto(serie, v.Folio)}: no se guardó dos veces; hay que revisarla.";
+
+    /// <summary>La caja de la llave con que llegó (el filtro <c>SoloSuCaja</c> ya revisó que es la del cuerpo); vacía sin llave.</summary>
+    private static Guid? CajaDeLaLlave(HttpContext http) =>
+        http.Items.TryGetValue(SeguridadCajas.CajaDeLaLlave, out var valor) && valor is Guid caja ? caja : null;
 
     /// <summary>
     /// Si algo de la bandeja no se puede guardar, el dueño se entera por Telegram (una vez por cada cosa, aunque la caja

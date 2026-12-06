@@ -40,7 +40,7 @@ else
                             {
                                 <span class="vn-cfg-pregunta">
                                     @(c.Id == Caja.Id ? "Esta PC deja de vender" : $"«{c.Equipo}» deja de vender") hasta darla de alta otra vez.
-                                    <button class="vn-boton chico peligro" disabled="@_ocupado" @onclick="() => QuitarAsync(caja)">Quitar la PC</button>
+                                    <button class="vn-boton chico peligro" disabled="@_ocupado" @onclick="() => QuitarAsync(caja)">@(_aunAsi == c.Id ? "Quitar la PC de todos modos" : "Quitar la PC")</button>
                                     <button class="vn-boton chico" disabled="@_ocupado" @onclick="() => _porQuitar = null">No</button>
                                 </span>
                             }
@@ -81,6 +81,9 @@ else
     /// <summary>La caja cuya PC se va a quitar, mientras se pregunta.</summary>
     private Guid? _porQuitar;
 
+    /// <summary>La que dijo que tiene algo por subir (auditoría 2, A3-54): el siguiente clic la quita de todos modos.</summary>
+    private Guid? _aunAsi;
+
     private string? _error;
     private string? _aviso;
     private bool _ocupado;
@@ -106,14 +109,14 @@ else
         }
     }
 
-    private void Preguntar(CajaDto caja) => (_porQuitar, _error, _aviso) = (caja.Id, null, null);
+    private void Preguntar(CajaDto caja) => (_porQuitar, _error, _aviso, _aunAsi) = (caja.Id, null, null, null);
 
     private async Task QuitarAsync(CajaDto caja)
     {
         (_error, _aviso, _ocupado) = (null, null, true);
         try
         {
-            await Cliente.QuitarEquipoAsync(caja.Id, new SolicitudQuitarEquipo(Sesion.UsuarioId));
+            await Cliente.QuitarEquipoAsync(caja.Id, new SolicitudQuitarEquipo(Sesion.UsuarioId, Confirmado: _aunAsi == caja.Id));
             _aviso = $"«{caja.Equipo}» ya no puede usar {caja.Nombre}. Para volver a usarla, se da de alta otra vez.";
             _porQuitar = null;
             await CargarAsync();
@@ -122,6 +125,8 @@ else
         catch (ErrorCaja ex)
         {
             _error = ex.Message;
+            if (ex.Codigo == SolicitudQuitarEquipo.CodigoPorSubir)
+                _aunAsi = caja.Id;
         }
         finally
         {
