@@ -237,23 +237,23 @@ public sealed class RegistroCaja(PosDbContext db)
     /// <paramref name="revision"/>, lo que con los permisos del servicio no habría pasado queda «Por revisar» (auditoría 2, A9-01:
     /// <see cref="RevisionDeLaBandeja.VentaAsync"/>).
     /// </summary>
-    /// <param name="redondear">Falso para lo que la caja cobró antes de que existiera el redondeo al peso: se cobra exacto.</param>
+    /// <param name="alPesoDeAntes">Lo cobró una caja de antes con el redondeo al peso (hasta el 2026-12-05): se guarda como se cobró.</param>
     /// <param name="fiado">Si fió: lo que sabía la caja (el cargo guarda lo que se imprimió y lo que no cuadre queda por revisar).</param>
     public Task<Venta> CobroDeContingenciaAsync(
-        Venta venta, IReadOnlyList<CobroSolicitado> cobros, int folio, DateTime pagadaUtc, CancellationToken ct = default, bool redondear = true,
+        Venta venta, IReadOnlyList<CobroSolicitado> cobros, int folio, DateTime pagadaUtc, CancellationToken ct = default, bool alPesoDeAntes = false,
         FiadoSinConexion? fiado = null, RevisionDeLaVenta? revision = null) =>
-        GuardarCobroAsync(venta, cobros, folio, pagadaUtc, ct, redondear: redondear, fiado: fiado, revision: revision);
+        GuardarCobroAsync(venta, cobros, folio, pagadaUtc, ct, alPesoDeAntes: alPesoDeAntes, fiado: fiado, revision: revision);
 
     private async Task<Venta> GuardarCobroAsync(
         Venta venta, IReadOnlyList<CobroSolicitado> cobros, int? folioDeLaCaja, DateTime ahora, CancellationToken ct, IReadOnlyList<TrabajoImpresion>? impresiones = null,
-        bool redondear = true, FiadoSinConexion? fiado = null, IReadOnlyList<TrabajoControlPrintParaCobrar>? deControlPrint = null,
+        bool alPesoDeAntes = false, FiadoSinConexion? fiado = null, IReadOnlyList<TrabajoControlPrintParaCobrar>? deControlPrint = null,
         RevisionDeLaVenta? revision = null)
     {
         var turno = folioDeLaCaja is null ? await TurnoAbiertoPorIdAsync(venta.TurnoId, ct) : await TurnoPorIdAsync(venta.TurnoId, ct);
         if (turno.CajaId != venta.CajaId || turno.SucursalId != venta.SucursalId)
             throw new InvalidOperationException("La venta no es del turno abierto de esta caja.");
 
-        venta.ValidarCobros(cobros, redondear);
+        venta.ValidarCobros(cobros, alPesoDeAntes);
 
         // Lo que el cobro solo lee va antes de tomar el candado de escritura (entrega 5, parte 2): dos cobros a la vez ya no se
         // esperan mientras se leen los productos y sus costos. Dentro queda lo que se lee para escribir: el folio y la existencia.
@@ -334,7 +334,7 @@ public sealed class RegistroCaja(PosDbContext db)
             if (impresiones is { Count: > 0 })
                 await PapelDeImpresiones.SacarAsync(db, inventario, venta, impresiones, ahora, ct);
 
-            venta.Pagar(folio, cobros, ahora, redondear);
+            venta.Pagar(folio, cobros, ahora, alPesoDeAntes);
             await new RegistroCredito(db).CargarAsync(venta, turno, fiado, ct);
             // Dentro del candado: si otro cobro se las llevó mientras tanto, no se cobra nada (2026-11-28, el cobro doble).
             await ImpresionesDelPos.EnLaVenta(db).CobrarAsync(impresiones ?? [], venta.Id, ahora, ct);
@@ -726,6 +726,13 @@ public sealed class RegistroCaja(PosDbContext db)
 
         var control = new ServicioControl(db);
         await control.ExigirDeLaSesionAsync(usuarioId, venta.SucursalId, null, AccionControlada.VerificarTransferencia, ct);
+
+        // Se vuelve a revisar dentro de la transacción, como la de un abono (auditoría 2, A13-03): otra caja pudo revisarla mientras tanto,
+        // y entonces la segunda no pasa en lugar de dejar la bitácora con las dos cosas.
+        await using var tx = await TransaccionPropiaAsync(ct);
+        await db.Entry(cobro).ReloadAsync(ct);
+        if (cobro.Verificacion != Verificacion.PorVerificar)
+            throw new InvalidOperationException("Esa transferencia ya se revisó.");
         cobro.Verificacion = llego ? Verificacion.Verificada : Verificacion.Rechazada;
         cobro.VerificadoPorId = usuarioId;
         cobro.VerificadoUtc = Ahora;
@@ -733,6 +740,8 @@ public sealed class RegistroCaja(PosDbContext db)
             $"{(llego ? "Verificó" : "Rechazó")} la transferencia del ticket {venta.FolioTexto}" + (cobro.Referencia is { } r ? $" (ref. {r})" : ""),
             cobro.MontoCentavos, venta.Id);
         await db.SaveChangesAsync(ct);
+        if (tx is not null)
+            await tx.CommitAsync(ct);
         return cobro;
     }
 

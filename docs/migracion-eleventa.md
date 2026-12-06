@@ -532,7 +532,8 @@ dotnet run --project src/PapeleriaPos.Herramientas -- probar-envio-eleventa --se
   intento. Mandarlo otra vez no lo duplica (la marca de arriba). Pero «nunca se intentó» ya no quiere decir «no está en
   eleventa»: al restaurar, todo lo pendiente queda con al menos un intento, así cancelarlo aquí, dejarlo por revisar, la
   lectura de las existencias y la búsqueda de un folio también lo buscan allá antes.
-- **El redondeo del efectivo** va en la línea más grande, para que el total de eleventa sea lo que entró a la caja.
+- **El redondeo del efectivo** va en la línea más grande, para que el total de eleventa sea lo que entró a la caja. Solo lo
+  trae lo que se cobró al peso, hasta el 2026-12-05: desde entonces el efectivo se cobra exacto y no hay redondeo.
 - **Cómo va:** `GET /api/eleventa/envios` dice cuántas ventas están pendientes y por revisar, el último error («No
   contesta el eleventa de…») y los folios repetidos. `POST /api/eleventa/enviar` hace la vuelta ya.
 
@@ -1305,8 +1306,8 @@ puente: vive en `PapeleriaPos.Eleventa` y en tablas del puente, y se quita al de
       redondeo de eleventa, y aquí), sin pasarse de lo que le queda. Antes cada parte se redondeaba por su lado: de tres
       plumas por $20.00, devolver dos de una en una daba $13.34 y juntas $13.33. La ventana pide autorizar justo eso.
       Así el ticket de eleventa queda en cero al devolverlo todo (nunca abajo) y lo que sale del cajón es lo que eleventa
-      anota como devuelto. Al peso, como en las ventas de la caja nueva (que se cobraron ya redondeadas), un ticket de
-      $9.50 devuelto completo salía en $10 y dejaba el de eleventa en −$0.50. Al escribirla, si eleventa cambió desde que
+      anota como devuelto. Al peso (como cobraba la caja nueva hasta el 2026-12-05), un ticket de $9.50 devuelto completo
+      salía en $10 y dejaba el de eleventa en −$0.50. Al escribirla, si eleventa cambió desde que
       se devolvió aquí y ya no le queda tanto a ese renglón, queda por revisar.
     - **Solo lo del turno de ahora** (revisión del 2026-10-17; decidido, por revisar con el dueño). El puente solo sabe
       escribir la devolución de un ticket del turno que eleventa tiene abierto en la caja 2: así la hace eleventa en la
@@ -1391,7 +1392,7 @@ puente: vive en `PapeleriaPos.Eleventa` y en tablas del puente, y se quita al de
       Ligada, la de aquí no impide devolver aquí lo que queda: su dinero salió de esta caja.
     - **Antes de devolver aquí** un ticket de la caja 2 que ya está en eleventa, se leen en vivo sus devoluciones allá
       (con el candado de la bandeja, hasta 3 segundos) y entran primero. Si eleventa ya le devolvió algo, lo que queda se
-      devuelve en eleventa: el reembolso de aquí se redondea con lo que salió de esta caja, y lo de eleventa no salió de
+      devuelve en eleventa: el reembolso de aquí se calcula con lo que salió de esta caja, y lo de eleventa no salió de
       ella. Si eleventa no contesta, se deja pasar; si al mandarla choca, queda por revisar.
     - **Por revisar, en la pantalla de la caja 2:** arriba, junto al estado de la caja, sale «Eleventa · 2 por revisar»
       cuando hay algo. Ahí está lo que la bandeja dejó por revisar, con el porqué, y las devoluciones de eleventa que no
@@ -1788,7 +1789,7 @@ dotnet run --project src/PapeleriaPos.Herramientas -- importar-eleventa --fdb C:
 - **Lo que no se decide solo queda en una lista, para revisarlo a mano** (decidido el 2026-10-17, por revisar: no se quita
   ni se aplica nada por adivinar):
   - una venta de la caja 2 que se anotó a mano en eleventa, o que quedó para anotarse: allá no lleva la marca y se trae
-    como de eleventa; si se anotó, cuenta dos veces. Dice qué tickets de eleventa pueden ser (el mismo total, al peso,
+    como de eleventa; si se anotó, cuenta dos veces. Dice qué tickets de eleventa pueden ser (el mismo total cobrado,
     cobrados después);
   - una que se mandó y eleventa ya no tiene (¿se restauró un respaldo?), o que eleventa tiene dos veces;
   - una que aquí se canceló antes de llegar, o que sigue pendiente, y que eleventa sí tiene (no se trae). Desde el

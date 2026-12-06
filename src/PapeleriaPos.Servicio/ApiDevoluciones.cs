@@ -44,10 +44,18 @@ public static class ApiDevoluciones
             // Cancelada o vencida, la ventana ya lo dice.
             if (noSeDevuelve is null && venta.Estado == EstadoVenta.Pagada && dias > 0)
                 noSeDevuelve = deOtroTurno;
+            // Lo ya devuelto (el tope es por ticket, A9-51) y cómo se regresa lo pagado por transferencia (D4, 2026-12-03).
+            var devuelto = await db.Devoluciones.Where(d => d.VentaId == venta.Id).SumAsync(d => (long?)d.TotalCentavos) ?? 0;
+            var transferencias = venta.Cobros.Where(c => c.Forma == FormaPago.Transferencia).ToList();
+            var noLlego = transferencias.Where(c => c.Verificacion == Verificacion.Rechazada).Sum(c => c.MontoCentavos);
+            var verifican = transferencias.Any(c => c.Verificacion == Verificacion.PorVerificar)
+                ? (await new ServicioControl(db).QuienesPuedenAsync(sucursalId, AccionControlada.VerificarTransferencia)).Select(q => q.Usuario).ToList()
+                : null;
             return Results.Ok(new VentaParaDevolverDto(venta.Id, venta.FolioTexto!, HoraMexico.ALocal(venta.PagadaUtc.Value), venta.Estado, venta.TotalCentavos,
                 venta.Lineas.Select(l => new LineaDevolucionDto(l.Id, l.Descripcion, l.Cantidad.Milesimas, l.CantidadDevuelta.Milesimas, l.ImporteCentavos, l.LlevaInventario,
                     EsImpresiones: l.EsDeImpresiones)).ToList(),
-                seCancela && venta.Estado == EstadoVenta.Pagada, Math.Max(0, dias), venta.CreditoCentavos, cliente, noSeDevuelve));
+                seCancela && venta.Estado == EstadoVenta.Pagada, Math.Max(0, dias), venta.CreditoCentavos, cliente, noSeDevuelve,
+                devuelto, transferencias.Sum(c => c.MontoCentavos) - noLlego, noLlego, verifican));
         });
 
         // Si la venta pasó a eleventa, la cancelación o devolución ya está en la bandeja: que vaya ya. En el piloto con
@@ -83,26 +91,31 @@ public static class ApiDevoluciones
             return await ComprobanteAsync(db, devolucion, opciones.Value);
         });
 
+        // Las por verificar, todas y primero las más viejas: nunca desaparecen de la lista (auditoría 2, A13-01). Las ya revisadas, las de los
+        // últimos 30 días.
         api.MapGet("/sucursales/{sucursalId:guid}/transferencias", async (Guid sucursalId, PosDbContext db) =>
         {
-            var desde = db.Reloj.GetUtcNow().UtcDateTime.AddDays(-30);
+            var desde = db.Reloj.GetUtcNow().UtcDateTime.AddDays(-TransferenciasPorVerificar.DiasEnLaLista);
             var transferencias = await (from c in db.Cobros
                                         join v in db.Ventas on c.VentaId equals v.Id
                                         join u in db.Usuarios on v.CajeroId equals u.Id
-                                        where v.SucursalId == sucursalId && v.Estado == EstadoVenta.Pagada && c.Forma == FormaPago.Transferencia && v.PagadaUtc >= desde
+                                        where v.SucursalId == sucursalId && v.Estado == EstadoVenta.Pagada && c.Forma == FormaPago.Transferencia
+                                            && (v.PagadaUtc >= desde || c.Verificacion == Verificacion.PorVerificar)
                                         select new { Cobro = c, Venta = v, Cajero = u.Nombre }).ToListAsync();
             // También las de los abonos de clientes (fase 3): se verifican igual, por su propia ruta.
             var abonos = await (from a in db.Abonos
                                 join c in db.ClientesRegistrados on a.ClienteId equals c.Id
                                 join u in db.Usuarios on a.UsuarioId equals u.Id
-                                where a.SucursalId == sucursalId && a.Forma == FormaPago.Transferencia && a.FechaUtc >= desde && a.CanceladoUtc == null
+                                where a.SucursalId == sucursalId && a.Forma == FormaPago.Transferencia && a.CanceladoUtc == null
+                                    && (a.FechaUtc >= desde || a.Verificacion == Verificacion.PorVerificar)
                                 select new { Abono = a, Cliente = c.Nombre, Cajero = u.Nombre }).ToListAsync();
             return transferencias
                 .Select(t => (Fecha: t.Venta.PagadaUtc!.Value, Dto: new TransferenciaDto(t.Cobro.Id, t.Venta.FolioTexto!, HoraMexico.ALocal(t.Venta.PagadaUtc!.Value),
                     t.Cobro.MontoCentavos, t.Cobro.Referencia, t.Cajero, t.Cobro.Verificacion)))
                 .Concat(abonos.Select(a => (Fecha: a.Abono.FechaUtc, Dto: new TransferenciaDto(a.Abono.Id, a.Abono.Folio, HoraMexico.ALocal(a.Abono.FechaUtc),
                     a.Abono.MontoCentavos, a.Abono.Referencia, a.Cajero, a.Abono.Verificacion, EsAbono: true, Cliente: a.Cliente))))
-                .OrderBy(t => t.Dto.Verificacion != Verificacion.PorVerificar).ThenByDescending(t => t.Fecha)
+                .OrderBy(t => t.Dto.Verificacion != Verificacion.PorVerificar)
+                .ThenBy(t => t.Dto.Verificacion == Verificacion.PorVerificar ? t.Fecha.Ticks : -t.Fecha.Ticks)
                 .Select(t => t.Dto)
                 .ToList();
         });
@@ -165,15 +178,19 @@ public static class ApiDevoluciones
             var cantidad = new VentaLinea { Descripcion = linea.Descripcion, Unidad = linea.Unidad, Cantidad = l.Cantidad };
             return new LineaTicketDto(ArmadoTicket.CantidadTexto(cantidad, esBase: true), linea.Descripcion, linea.PrecioEnElTicketCentavos, l.ImporteCentavos);
         }).ToList();
-        // Lo que se regresa por su medio de pago es la tarjeta y la transferencia; lo fiado baja la cuenta del cliente.
+        // Lo que se regresa por su medio de pago: al cancelar, la tarjeta y la transferencia; al devolver, la transferencia (D4). Lo de una
+        // transferencia rechazada no se regresa. Lo fiado baja la cuenta del cliente.
         var cliente = venta.ClienteId is { } clienteId ? (await db.ClientesRegistrados.FindAsync(clienteId))?.Nombre : null;
+        var porSuMedio = CalculoDevolucion.PorSuMedio(venta, d, await db.Devoluciones.AsNoTracking().Where(x => x.VentaId == venta.Id).ToListAsync());
         return new ComprobanteDevolucionDto(venta.FolioTexto!, d.EsCancelacion, d.TotalCentavos, d.ReembolsoEfectivoCentavos, d.Motivo,
             HoraMexico.ALocal(d.FechaUtc), caja!.Nombre, nombres[d.UsuarioId], d.AutorizoId is { } a ? nombres.GetValueOrDefault(a) : null, lineas, encabezado,
-            d.RedondeoCentavos,
-            d.EsCancelacion ? venta.Cobros.Where(c => c.Forma is FormaPago.Tarjeta or FormaPago.Transferencia).Sum(c => c.MontoCentavos) : 0,
+            d.RedondeoCentavos, porSuMedio.PorSuMedioCentavos,
             d.AlCreditoCentavos, cliente, d.AlCreditoCentavos > 0 ? await new RegistroCredito(db).SaldoDespuesDeAsync(d.Id) : null,
-            // Lo que una cancelación deja de contar en el corte (la caja lleva su propia cuenta del turno).
+            // Lo que una cancelación deja de contar en el corte (la caja lleva su propia cuenta del turno); la transferencia rechazada ya no
+            // contaba (A13-05).
             d.EsCancelacion ? venta.Cobros.Where(c => c.Forma == FormaPago.Tarjeta).Sum(c => c.MontoCentavos) : 0,
-            d.EsCancelacion ? venta.Cobros.Where(c => c.Forma == FormaPago.Transferencia).Sum(c => c.MontoCentavos) : 0);
+            d.EsCancelacion
+                ? venta.Cobros.Where(c => c.Forma == FormaPago.Transferencia && c.Verificacion != Verificacion.Rechazada).Sum(c => c.MontoCentavos) : 0,
+            porSuMedio.NoLlegoCentavos);
     }
 }

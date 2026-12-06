@@ -400,10 +400,10 @@ public sealed class BandejaRevisadaTests(ServicioDePrueba servicio) : IClassFixt
         await Bien(await suya.GetAsync($"api/estado?caja={alta.Caja.Id}&porSubir=2&conError=1"));
 
         var quitar = await RechazoAsync(await p.Http.PostAsJsonAsync($"api/cajas/{alta.Caja.Id}/quitar-equipo",
-            new SolicitudQuitarEquipo(p.Dueno.UsuarioId)), HttpStatusCode.Conflict);
+            new SolicitudQuitarEquipo(p.Dueno.UsuarioId, "3333")), HttpStatusCode.Conflict);
         var reemplazar = await RechazoAsync(await p.Http.PostAsJsonAsync("api/alta", Alta(alta.Caja.Id)), HttpStatusCode.Conflict);
         var sigue = await DesdeOtraPc(alta.Llave).GetAsync("api/cajas");
-        var confirmado = await p.Http.PostAsJsonAsync($"api/cajas/{alta.Caja.Id}/quitar-equipo", new SolicitudQuitarEquipo(p.Dueno.UsuarioId, Confirmado: true));
+        var confirmado = await p.Http.PostAsJsonAsync($"api/cajas/{alta.Caja.Id}/quitar-equipo", new SolicitudQuitarEquipo(p.Dueno.UsuarioId, "3333", Confirmado: true));
 
         Assert.Equal((SolicitudQuitarEquipo.CodigoPorSubir, SolicitudQuitarEquipo.CodigoPorSubir), (quitar.Codigo, reemplazar.Codigo));
         Assert.Contains("3 cosas por subir", quitar.Mensaje);

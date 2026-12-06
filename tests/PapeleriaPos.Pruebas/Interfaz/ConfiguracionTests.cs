@@ -28,8 +28,10 @@ public sealed class ConfiguracionTests(ServicioDePrueba servicio) : IClassFixtur
     /// <param name="alNoGuardar">Lo que dice la venta si al cerrar no se pudo guardar lo escrito.</param>
     /// <param name="rendimiento">Lo que mide la caja (entrega 5); sin él, la Configuración dice que todavía no hay medidas.</param>
     /// <param name="pagina">La página, para ver lo que se le pidió (a dónde va el cursor).</param>
+    /// <param name="github">De dónde se actualiza la caja (la de prueba o la de la tienda); sin él, no se actualiza desde aquí.</param>
     private async Task<Abierta> AbrirAsync(
-        string usuario, string pin, Action<string>? alNoGuardar = null, RendimientoCaja? rendimiento = null, PaginaQueContesta? pagina = null)
+        string usuario, string pin, Action<string>? alNoGuardar = null, RendimientoCaja? rendimiento = null, PaginaQueContesta? pagina = null,
+        GitHubPrueba? github = null)
     {
         var http = servicio.Fabrica.CreateClient();
         var caja = (await http.GetFromJsonAsync<List<CajaDto>>("api/cajas"))!.Single();
@@ -41,9 +43,10 @@ public sealed class ConfiguracionTests(ServicioDePrueba servicio) : IClassFixtur
             .AddSingleton<IImpresora>(new SinImpresora())
             .AddSingleton<IJSRuntime>(pagina ?? new PaginaQueContesta())
             .AddScoped<ModuloCaja>()
-            .AddSingleton(rendimiento ?? new RendimientoCaja())
-            .BuildServiceProvider();
-        var pantalla = new PantallaSinNavegador(servicios);
+            .AddSingleton(rendimiento ?? new RendimientoCaja());
+        if (github is not null)
+            servicios.AddSingleton(github).AddSingleton<IEquipoPrueba>(new EquipoDeNavegador());
+        var pantalla = new PantallaSinNavegador(servicios.BuildServiceProvider());
         var cambios = 0;
         await pantalla.AbrirAsync<Configuracion>(new()
         {
@@ -90,6 +93,49 @@ public sealed class ConfiguracionTests(ServicioDePrueba servicio) : IClassFixtur
         Assert.Equal(grupos.Split(','), await GruposAsync(a.Pantalla));
         Assert.True(Configuracion.HayQueVer(a.Sesion.Puede, hayActualizacion: false));
         Assert.Empty(a.Pantalla.Errores);
+    }
+
+    /// <summary>Sin GitHub de verdad: todo lo que se le pida contesta que no existe.</summary>
+    private sealed class SinGitHub : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage pedido, CancellationToken ct) =>
+            Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.NotFound));
+    }
+
+    private static GitHubPrueba GitHub(bool tienda) =>
+        new(new HttpClient(new SinGitHub()) { BaseAddress = new Uri("https://api.github.com/") }, GitHubPrueba.RepositorioPorOmision, tienda);
+
+    /// <summary>
+    /// En la caja de la tienda, «Actualización» (Acerca de) es de quien tiene «Configuración de la tienda» (auditoría 2, A12-08): quien no
+    /// la tiene no la ve, y la venta no le abre la Configuración solo por ella. En la caja de prueba la ve cualquiera, como antes.
+    /// </summary>
+    [Fact]
+    public async Task En_la_caja_de_la_tienda_la_actualizacion_es_de_quien_configura_la_tienda()
+    {
+        var http = servicio.Fabrica.CreateClient();
+        var cajero = (await (await http.PostAsJsonAsync("api/sesion", new SolicitudEntrada("cajero", "1111"))).Content.ReadFromJsonAsync<SesionDto>())!;
+        static bool SeActualizaSinPermiso(GitHubPrueba? github)
+        {
+            var servicios = new ServiceCollection();
+            if (github is not null)
+                servicios.AddSingleton(github);
+            return Configuracion.SeActualizaSinPermiso(servicios.BuildServiceProvider());
+        }
+
+        // La venta: al cajero (sin ningún grupo) la caja de la tienda no le abre la Configuración; la de prueba, sí.
+        Assert.False(Configuracion.HayQueVer(cajero.Puede, SeActualizaSinPermiso(GitHub(tienda: true))));
+        Assert.True(Configuracion.HayQueVer(cajero.Puede, SeActualizaSinPermiso(GitHub(tienda: false))));
+        Assert.False(Configuracion.HayQueVer(cajero.Puede, SeActualizaSinPermiso(null)));
+
+        // En «Acerca de»: en la de la tienda, el encargado (sin «Configuración de la tienda») no la ve y el dueño sí; en la de prueba, sí.
+        foreach (var (usuario, pin, tienda, ve) in new[] { ("encargado", "2222", true, false), ("dueno", "3333", true, true), ("encargado", "2222", false, true) })
+        {
+            await using var a = await AbrirAsync(usuario, pin, github: GitHub(tienda));
+            await GrupoAsync(a.Pantalla, "Acerca de");
+            var texto = PantallaSinNavegador.Limpio(await a.Pantalla.TextoAsync());
+            Assert.True(ve == texto.Contains("Bajar e instalar una versión nueva", StringComparison.Ordinal), $"{usuario}, tienda: {tienda}");
+            Assert.Empty(a.Pantalla.Errores);
+        }
     }
 
     [Fact]

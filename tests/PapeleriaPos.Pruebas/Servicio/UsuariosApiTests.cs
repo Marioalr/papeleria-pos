@@ -66,7 +66,7 @@ public class UsuariosApiTests(ServicioDePrueba servicio) : IClassFixture<Servici
         var antes = await c.Http.GetFromJsonAsync<List<FichaUsuarioDto>>($"api/cajas/{c.Caja.Id}/usuarios");
 
         var lista = await LeerAsync<UsuariosYPermisosDto>(await c.Http.PostAsJsonAsync(Url(c, "/usuarios"),
-            new SolicitudNuevoUsuario(c.Dueno.UsuarioId, "Ximena Ruiz", "4321")));
+            new SolicitudNuevoUsuario(c.Dueno.UsuarioId, "Ximena Ruiz", "4321", "3333")));
         var ximena = lista.Usuarios.Single(u => u.Id == lista.Elegido);
 
         var fichas = (await c.Http.GetFromJsonAsync<List<FichaUsuarioDto>>($"api/cajas/{c.Caja.Id}/usuarios"))!;
@@ -78,7 +78,7 @@ public class UsuariosApiTests(ServicioDePrueba servicio) : IClassFixture<Servici
 
         // El corte del turno, al momento: su ficha y su sesión lo dicen, y el servicio lo deja hacer.
         await LeerAsync<UsuariosYPermisosDto>(await c.Http.PutAsJsonAsync(Url(c, $"/{ximena.Id}"),
-            new SolicitudPermisoUsuario(c.Dueno.UsuarioId, AccionControlada.CorteZ, NivelPermiso.Permitido)));
+            new SolicitudPermisoUsuario(c.Dueno.UsuarioId, AccionControlada.CorteZ, NivelPermiso.Permitido, PinDeQuienEntro: "3333")));
         Assert.True((await c.Http.GetFromJsonAsync<List<FichaUsuarioDto>>($"api/cajas/{c.Caja.Id}/usuarios"))!.Single(f => f.UsuarioId == ximena.Id).HaceCorte);
         var conCorte = await LeerAsync<SesionDto>(await c.Http.PostAsJsonAsync($"api/cajas/{c.Caja.Id}/sesion", new SolicitudEntradaFicha(ximena.Id, "4321")));
         Assert.Equal(("Corte de turno", true), (conCorte.Resumen, conCorte.Puede(AccionControlada.CorteZ)));
@@ -87,12 +87,12 @@ public class UsuariosApiTests(ServicioDePrueba servicio) : IClassFixture<Servici
         Assert.Equal(NivelPermiso.Permitido, decision.Nivel);
 
         // El PIN nuevo entra; el de antes, no.
-        await LeerAsync<UsuariosYPermisosDto>(await c.Http.PutAsJsonAsync(Url(c, $"/{ximena.Id}/pin"), new SolicitudPinUsuario(c.Dueno.UsuarioId, "8765")));
+        await LeerAsync<UsuariosYPermisosDto>(await c.Http.PutAsJsonAsync(Url(c, $"/{ximena.Id}/pin"), new SolicitudPinUsuario(c.Dueno.UsuarioId, "8765", "3333")));
         Assert.Equal(HttpStatusCode.BadRequest, (await c.Http.PostAsJsonAsync($"api/cajas/{c.Caja.Id}/sesion", new SolicitudEntradaFicha(ximena.Id, "4321"))).StatusCode);
         await LeerAsync<SesionDto>(await c.Http.PostAsJsonAsync($"api/cajas/{c.Caja.Id}/sesion", new SolicitudEntradaFicha(ximena.Id, "8765")));
 
         // De baja: su ficha se va (sin moverle la letra a nadie) y ya no entra.
-        await LeerAsync<UsuariosYPermisosDto>(await c.Http.PutAsJsonAsync(Url(c, $"/{ximena.Id}/activo"), new SolicitudActivarUsuario(c.Dueno.UsuarioId, false)));
+        await LeerAsync<UsuariosYPermisosDto>(await c.Http.PutAsJsonAsync(Url(c, $"/{ximena.Id}/activo"), new SolicitudActivarUsuario(c.Dueno.UsuarioId, false, "3333")));
         var sinElla = (await c.Http.GetFromJsonAsync<List<FichaUsuarioDto>>($"api/cajas/{c.Caja.Id}/usuarios"))!;
         Assert.DoesNotContain(sinElla, f => f.UsuarioId == ximena.Id);
         Assert.All(sinElla, f => Assert.Equal(fichas.Single(x => x.UsuarioId == f.UsuarioId).Tecla, f.Tecla));
@@ -115,10 +115,10 @@ public class UsuariosApiTests(ServicioDePrueba servicio) : IClassFixture<Servici
         var c = await PrepararAsync();
 
         var quitarselo = await c.Http.PutAsJsonAsync(Url(c, $"/{c.Dueno.UsuarioId}"),
-            new SolicitudPermisoUsuario(c.Dueno.UsuarioId, AccionControlada.EditarReglas, NivelPermiso.NoPermitido));
-        var losDeDefecto = await c.Http.PostAsJsonAsync(Url(c, $"/{c.Dueno.UsuarioId}/defecto"), new SolicitudUsuarios(c.Dueno.UsuarioId));
+            new SolicitudPermisoUsuario(c.Dueno.UsuarioId, AccionControlada.EditarReglas, NivelPermiso.NoPermitido, PinDeQuienEntro: "3333"));
+        var losDeDefecto = await c.Http.PostAsJsonAsync(Url(c, $"/{c.Dueno.UsuarioId}/defecto"), new SolicitudUsuarios(c.Dueno.UsuarioId, "3333"));
         var defecto = await LeerAsync<UsuariosYPermisosDto>(await c.Http.PutAsJsonAsync(Url(c, "/defecto"),
-            new SolicitudPermisoUsuario(c.Dueno.UsuarioId, AccionControlada.AltaRapida, NivelPermiso.RequiereAutorizacion)));
+            new SolicitudPermisoUsuario(c.Dueno.UsuarioId, AccionControlada.AltaRapida, NivelPermiso.RequiereAutorizacion, PinDeQuienEntro: "3333")));
         var soloDefecto = await LeerAsync<List<Permiso>>(await c.Http.GetAsync(Url(c, $"/defecto?usuarioId={c.Dueno.UsuarioId}")));
 
         Assert.Equal(RegistroUsuarios.SiempreAlguien, await ErrorAsync(quitarselo));
@@ -130,7 +130,7 @@ public class UsuariosApiTests(ServicioDePrueba servicio) : IClassFixture<Servici
         Assert.Equal(NivelPermiso.Permitido, defecto.Usuarios.Single(u => u.Usuario == "cajero").Permisos.Single(p => p.Accion == AccionControlada.AltaRapida).Nivel);
 
         await LeerAsync<UsuariosYPermisosDto>(await c.Http.PutAsJsonAsync(Url(c, "/defecto"),
-            new SolicitudPermisoUsuario(c.Dueno.UsuarioId, AccionControlada.AltaRapida, NivelPermiso.Permitido)));
+            new SolicitudPermisoUsuario(c.Dueno.UsuarioId, AccionControlada.AltaRapida, NivelPermiso.Permitido, PinDeQuienEntro: "3333")));
     }
 
     [Fact]
@@ -141,9 +141,9 @@ public class UsuariosApiTests(ServicioDePrueba servicio) : IClassFixture<Servici
             .Usuarios.Single(u => u.Nombre == "Encargado de prueba");
 
         var enAdministracion = await c.Http.PutAsJsonAsync(Url(c, $"/{encargado.Id}"),
-            new SolicitudPermisoUsuario(c.Dueno.UsuarioId, AccionControlada.ConfigurarTicket, NivelPermiso.RequiereAutorizacion));
+            new SolicitudPermisoUsuario(c.Dueno.UsuarioId, AccionControlada.ConfigurarTicket, NivelPermiso.RequiereAutorizacion, PinDeQuienEntro: "3333"));
         var enLosDeDefecto = await c.Http.PutAsJsonAsync(Url(c, "/defecto"),
-            new SolicitudPermisoUsuario(c.Dueno.UsuarioId, AccionControlada.AdministrarCajas, NivelPermiso.RequiereAutorizacion));
+            new SolicitudPermisoUsuario(c.Dueno.UsuarioId, AccionControlada.AdministrarCajas, NivelPermiso.RequiereAutorizacion, PinDeQuienEntro: "3333"));
 
         const string mensaje = "En Administración, cada permiso es «Puede» o «No»: quien no puede le pide a quien sí que entre a la caja.";
         Assert.Equal(mensaje, await ErrorAsync(enAdministracion));
@@ -222,7 +222,7 @@ public class UsuariosAlMismoTiempoTests(ServicioDePrueba servicio) : IClassFixtu
         var dueno = await EntrarAsync("dueno", "3333");
         var encargado = await EntrarAsync("encargado", "2222");
         string Url(SesionDto de) => $"api/cajas/{caja.Id}/usuarios-y-permisos/{de.UsuarioId}";
-        (await http.PutAsJsonAsync(Url(encargado), new SolicitudPermisoUsuario(dueno.UsuarioId, AccionControlada.EditarReglas, NivelPermiso.Permitido)))
+        (await http.PutAsJsonAsync(Url(encargado), new SolicitudPermisoUsuario(dueno.UsuarioId, AccionControlada.EditarReglas, NivelPermiso.Permitido, PinDeQuienEntro: "3333")))
             .EnsureSuccessStatusCode();
 
         // El dueño le quita «Usuarios y permisos» al encargado: ya revisó que queda él y está guardándolo.
@@ -233,7 +233,7 @@ public class UsuariosAlMismoTiempoTests(ServicioDePrueba servicio) : IClassFixtu
                 .ExecuteUpdateAsync(p => p.SetProperty(x => x.Nivel, NivelPermiso.NoPermitido));
 
             // Al mismo tiempo, desde otra caja, el encargado se lo quita al dueño: espera su turno.
-            var segundo = http.PutAsJsonAsync(Url(dueno), new SolicitudPermisoUsuario(encargado.UsuarioId, AccionControlada.EditarReglas, NivelPermiso.NoPermitido));
+            var segundo = http.PutAsJsonAsync(Url(dueno), new SolicitudPermisoUsuario(encargado.UsuarioId, AccionControlada.EditarReglas, NivelPermiso.NoPermitido, PinDeQuienEntro: "2222"));
             await Task.Delay(500);
             Assert.False(segundo.IsCompleted);
             await turno.CommitAsync();

@@ -9,7 +9,7 @@
 @if (_autorizar is { } pendiente)
 {
     <AutorizarAccion Accion="pendiente.Accion" Detalle="@pendiente.Detalle" MontoCentavos="pendiente.Monto" Caja="Caja" Sesion="Sesion"
-                     AlAutorizar="a => pendiente.Reintentar(a.Id)" AlCancelar="() => _autorizar = null" />
+                     Solo="pendiente.Solo" AlAutorizar="a => pendiente.Reintentar(a.Id)" AlCancelar="() => _autorizar = null" />
 }
 else
 {
@@ -65,6 +65,10 @@ else
         else if (v.CreditoCentavos > 0)
         {
             <p class="aviso">Este ticket se fió (@Formato.Dinero(v.CreditoCentavos) a «@v.Cliente»): lo devuelto baja primero su cuenta, y solo sale en efectivo lo que pagó.</p>
+        }
+        @if (v.NoSeDevuelveEnElPiloto is null && Transferencia(v) is { } transferencia)
+        {
+            <p class="aviso" id="devolver-transferencia">@transferencia</p>
         }
         <div class="resultados lineas-por-devolver">
             <table>
@@ -125,7 +129,7 @@ else
                 <button class="boton antes-del-principal" disabled="@_ocupado" @onclick="() => CancelarAsync(null)">Cancelar todo el ticket</button>
             }
         </div>
-        <p class="nota">Cancelar es todo el ticket y solo en el mismo turno; después es devolución (con ticket y hasta 7 días). El reembolso sale en efectivo.</p>
+        <p class="nota">Cancelar es todo el ticket y solo en el mismo turno; después es devolución (con ticket y hasta 7 días). El reembolso sale en efectivo@(venta.TransferenciaCentavos + venta.NoLlegoCentavos > 0 ? ", salvo lo pagado por transferencia" : "").</p>
         @if (PilotoEleventa)
         {
             @if (DevuelveTodo(venta))
@@ -153,7 +157,8 @@ else
     /// <summary>En el piloto, la caja lleva en eleventa su propio turno (2026-11-28): se cancela en el mismo turno, como siempre.</summary>
     [CascadingParameter(Name = PilotoConEleventa.CascadaTurnoPropio)] public bool TurnoPropioEleventa { get; set; }
 
-    private sealed record Pendiente(AccionControlada Accion, string Detalle, long Monto, Func<Guid, Task> Reintentar);
+    /// <param name="Solo">Si lo autoriza solo quien verifica transferencias (D4): sus usuarios.</param>
+    private sealed record Pendiente(AccionControlada Accion, string Detalle, long Monto, Func<Guid, Task> Reintentar, IReadOnlyCollection<string>? Solo = null);
 
     private string _folio = "";
     private string _motivo = "";
@@ -360,7 +365,8 @@ else
     }
 
     /// <summary>
-    /// Lo que está escrito: las líneas, cuánto se regresa (lo exacto, sin el redondeo al peso que pone el servicio) y, si algo no se
+    /// Lo que está escrito: las líneas, cuánto se regresa (lo devuelto; de una venta cobrada al peso antes del 2026-12-05, el servicio
+    /// ajusta la última al redondeo que entró) y, si algo no se
     /// entiende, qué.
     /// </summary>
     private (List<LineaDevolucionSolicitada> Lineas, long Monto, string? Error) Marcado(VentaParaDevolverDto venta)
@@ -403,8 +409,13 @@ else
             return;
         }
         var solicitud = new SolicitudDevolucion(Sesion.UsuarioId, Caja.Id, _motivo, lineas, autorizacionId, _operacion);
+        // El tope es por ticket (auditoría 2, A9-51): se autoriza lo que suma con lo ya devuelto, como lo revisa el servicio.
+        var yaDevuelto = YaDevuelto(venta);
+        var detalle = yaDevuelto > 0
+            ? $"Devolución del ticket {venta.Folio}: {Formato.Dinero(monto)}, con lo ya devuelto de él"
+            : $"Devolución del ticket {venta.Folio}";
         // La ida: un ticket de eleventa se devuelve por el puente (sale de esta caja y va a eleventa por la bandeja).
-        await EjecutarAsync(AccionControlada.Devolucion, $"Devolución del ticket {venta.Folio}", monto, DevolverAsync,
+        await EjecutarAsync(AccionControlada.Devolucion, detalle, yaDevuelto + monto, DevolverAsync,
             _ticketEleventa is { } deEleventa && Servicios.GetService<ClientePuente>() is { } puente
                 ? () => puente.DevolverAsync(deEleventa, solicitud)
                 : () => Cliente.DevolverAsync(venta.Id, solicitud));
@@ -431,7 +442,7 @@ else
         }
         catch (ErrorCaja ex) when (ex.Codigo == "requiere-autorizacion")
         {
-            _autorizar = new Pendiente(accion, detalle, monto, id => repetir(id));
+            _autorizar = new Pendiente(accion, detalle, monto, id => repetir(id), SoloQuienVerifica(_venta));
         }
         catch (ErrorCaja ex)
         {
@@ -443,4 +454,40 @@ else
             _ocupado = false;
         }
     }
+
+    /// <summary>
+    /// Lo que ya se devolvió del ticket: de uno de la caja lo dice el servicio; de uno de eleventa (la ida), lo que ya salió de cada línea.
+    /// </summary>
+    private static long YaDevuelto(VentaParaDevolverDto v) => v.DevueltoCentavos + v.Lineas.Sum(l => l.DevueltoCentavos ?? 0);
+
+    /// <summary>
+    /// Cómo se regresa lo pagado por transferencia (D4, 2026-12-03), antes de devolver: no sale del cajón. Vacío si no se pagó así.
+    /// </summary>
+    private string? Transferencia(VentaParaDevolverDto v)
+    {
+        if (v.NoLlegoCentavos > 0)
+            return $"La transferencia de este ticket ({Formato.Dinero(v.NoLlegoCentavos)}) se rechazó: no llegó, así que lo devuelto de ella no se regresa."
+                + (v.TransferenciaCentavos > 0 ? $" Lo de la otra ({Formato.Dinero(v.TransferenciaCentavos)}) se regresa por transferencia." : "");
+        if (v.TransferenciaCentavos == 0)
+            return null;
+        var texto = $"Se pagó por transferencia ({Formato.Dinero(v.TransferenciaCentavos)}): lo devuelto de ella se regresa por transferencia, no del cajón.";
+        return v.VerificanTransferencias is null ? texto
+            : SoloQuienVerifica(v) is null ? $"{texto} Todavía no se verifica: revisa en el banco que haya llegado."
+            : $"{texto} Todavía no se verifica: lo autoriza quien verifica transferencias.";
+    }
+
+    /// <summary>
+    /// Con la transferencia por verificar, si quien entró no la puede verificar, la autorización es de quien sí (D4): solo ellos se ofrecen.
+    /// </summary>
+    private IReadOnlyCollection<string>? SoloQuienVerifica(VentaParaDevolverDto? v) =>
+        v?.VerificanTransferencias is { } verifican && Sesion.Permiso(AccionControlada.VerificarTransferencia)?.Nivel != NivelPermiso.Permitido
+            ? verifican : null;
+
+    /// <summary>Lo que se le dice al cajero al terminar: qué entrega en efectivo y qué no sale del cajón.</summary>
+    public static string Resumen(ComprobanteDevolucionDto c) =>
+        $"{(c.EsCancelacion ? "Ticket cancelado" : "Devolución registrada")}: entrega {Formato.Dinero(c.ReembolsoEfectivoCentavos)} en efectivo"
+        + (c.AlCreditoCentavos > 0 ? $" y baja {Formato.Dinero(c.AlCreditoCentavos)} de la cuenta de «{c.Cliente}»" : "")
+        + (c.CobradoSinEfectivoCentavos > 0 && !c.EsCancelacion ? $"; {Formato.Dinero(c.CobradoSinEfectivoCentavos)} se regresan por transferencia" : "")
+        + (c.NoLlegoCentavos > 0 ? $"; {Formato.Dinero(c.NoLlegoCentavos)} de una transferencia rechazada no se regresan" : "")
+        + ".";
 }

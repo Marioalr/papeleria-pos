@@ -133,11 +133,15 @@ public sealed class ReplicasDelCentral
         return problemas;
     }
 
-    /// <summary>Si el archivo empieza como una base de SQLite («SQLite format 3»). Uno vacío o de otra cosa, no.</summary>
+    /// <summary>
+    /// Si el archivo empieza como una base de SQLite («SQLite format 3»). Uno vacío o de otra cosa, no. Se abre sin estorbar: la réplica
+    /// puede estar abierta en otra conexión (un cuadre, alguien que la lee), y en Windows abrirla solo para leer, sin dejar que otros
+    /// escriban, falla mientras SQLite la tenga abierta.
+    /// </summary>
     public static bool EsSqlite(string ruta)
     {
         Span<byte> cabecera = stackalloc byte[16];
-        using var archivo = File.OpenRead(ruta);
+        using var archivo = new FileStream(ruta, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
         return archivo.ReadAtLeast(cabecera, 16, throwOnEndOfStream: false) == 16 && cabecera.SequenceEqual("SQLite format 3\0"u8);
     }
 

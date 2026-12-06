@@ -5,8 +5,8 @@
 > (`4fbfdff0`). Lo marcado **«decidido, por revisar»** es recomendación mía que el dueño todavía no contesta. Aquí no se
 > enciende nada: el central sigue apagado hasta su compuerta.
 >
-> **Cómo va** (2026-12-05). El dueño aprobó el diseño. Los pasos 6a (PR #335) y 6b (PR #339) están en `main`; el 6c (la
-> tienda manda el resumen y repara) viene con esta versión del documento. Faltan 6d, 6e y 6f. Cada paso dejó anotado aquí lo
+> **Cómo va** (2026-12-05). El dueño aprobó el diseño. Los pasos 6a (PR #335), 6b (PR #339) y 6c (PR #349) están en
+> `main`; el 6d (el día como negocio) viene con esta versión del documento. Faltan 6e y 6f. Cada paso dejó anotado aquí lo
 > que su código fijó.
 
 ## Qué entrega
@@ -437,6 +437,54 @@ puente. Cuando las ventas de eleventa lleguen al historial del POS, sus tablas e
 porque es genérica. En la base ficticia de la medición ya van las tablas del historial y se compararon. Si además se quiere
 como partida del día, es una partida más.
 
+**Lo que el código dejó fijo (paso 6d).**
+
+- **Un solo código para los dos lados**, `src/PapeleriaPos.Datos/Central/DiasDelCuadre.cs`: arma el corte de los 8 días con
+  el reloj fijo en `tomadoUtc` y con el «piloto» que dice la tienda. La tienda lo corre dentro de la lectura de su resumen
+  (`ResumenDeLaBase.DeLaTiendaAsync`), con la misma prioridad baja. El central lo corre sobre la réplica, con el candado de
+  la sucursal y la conexión abierta solo para leer (`PRAGMA query_only`). Una prueba comprueba que cuadrar no escribe en la
+  réplica.
+- **Las partidas** (`src/PapeleriaPos.Nucleo/Central/PartidasDelCorte.cs`). De nombre fijo: `ventas.tickets` y
+  `ventas.vendido`; `cobros.efectivo`, `.tarjeta`, `.transferencia`, `.fiado`, `.porVerificar`, `.rechazadas` y
+  `.rechazadasImporte`; `movimientos.entradas`, `.salidas` y `.salidasImporte`; `devoluciones`, `cancelaciones` y `abonos`
+  (cuántos e importe); `impresiones.importe`; `dia.cerrado`; `turnos.cuantos`; `utilidad.venta`, `.costo` y
+  `.serviciosSinCosto`; `departamentos.cuantos`, `.impresiones`, `.impresionesCosto` y `.articuloComun`. Por turno,
+  `turnos.<Id>.` con tickets, vendido, tarjeta, transferencia, esperado, contado, diferencia, cerrado y contingencia. Por
+  departamento, `departamentos.<huella>.venta` y `.costo`.
+- Un sí o un no va como 1 o 0. Lo que el corte no trae (lo contado de un turno abierto) no es una partida en cero: no está.
+  Una partida que está en un lado y en el otro no, no coincide.
+- **Lo excluido** lleva su razón en el código, propiedad por propiedad: textos y nombres, horas, lo que depende del momento
+  y lo que sale de otras partidas (la utilidad y el margen salen de la venta y del costo).
+- **Cómo se dice:** `PartidasDelCorte.EnPalabras` da «2026-12-03 (cobros en efectivo, lo vendido)». De un turno o de un
+  departamento no dice cuál («lo esperado de un turno»). A lo más 6 partidas por día, y de las demás cuántas son.
+- **Lo que el corte lee sí sube.** Una prueba le pregunta a SQLite qué tablas y qué columnas lee el corte de los 8 días (con
+  devoluciones, cortando aquí y en eleventa, y con el rastreo de copias encendido) y las busca entre las que suben
+  (`ResumenDeLaBase.Tablas`). Hoy lee 19 tablas y todas suben. Lee 4 columnas que no suben: el PIN, los intentos y el
+  bloqueo de un usuario, y la llave del equipo de una caja. Llegan con la fila entera y ninguna partida las usa. Están
+  anotadas en la prueba con su razón, y la prueba comprueba que el día coincide aunque la tienda y la réplica tengan ahí
+  valores distintos.
+
+Lo que decidí al programarlo. *Decidido, por revisar.*
+
+1. **Los nombres de las partidas** de arriba. Tres no estaban en la lista del diseño: `dia.cerrado`, `turnos.cuantos` y
+   `contingencia` de cada turno.
+2. **El nombre de un departamento no viaja en el nombre de su partida:** va una huella de 16 caracteres. Dos departamentos
+   con el mismo nombre suman en la misma partida.
+3. **Un nombre de partida que este programa no conoce** se dice «desconocida». Su texto lo eligió quien lo mandó: no se
+   guarda ni se repite.
+4. **Los días van solo en la petición sin tramos.** Mientras una tabla se corrige con tramos, esa petición no lleva días.
+5. **Se comparan solo las fechas que armaron los dos lados.** Con la misma versión y la misma hora son las mismas 8.
+6. **Si el corte no se puede armar**, el día queda sin comparar y las filas se comparan igual. En la tienda: manda `dias`
+   vacío y lo deja en su registro. En el central: lo deja en su registro, con el tipo de la falla y nada más.
+7. **El aviso del día se pone solo con las filas iguales.** Con tablas distintas, que el día no coincida es lo esperado y se
+   arregla al corregirlas. Lo quita solo un cuadre que comparó el día y coincide, también después de un reinicio.
+8. **La tienda no puede corregir un día que no coincide con las filas iguales:** no hay fila que volver a subir. Solo
+   avisa, sin rondas y con su cadencia normal. Queda como «diferencia» sin tablas, con los días en
+   `SubidaAlCentral.Cuadre.Dias`, para la tarjeta del paso 6e.
+9. **Un `distinto` que solo es del día cuenta como cuadre comparado** para el plazo de 36 horas: las tablas sí cuadraron.
+10. **Un día con más de 1,000 partidas no se manda ni se compara**, en ninguno de los dos lados; los demás días sí. Harían
+    falta más de cien turnos en un día. Si se mandara, el central rechazaría el resumen entero, con todo y sus filas.
+
 ### 4. El contrato
 
 **Una ruta nueva: `POST /api/central/cuadre`.** Igual que los lotes: `Authorization: Bearer <llave>`, JSON con gzip. Sus
@@ -481,6 +529,7 @@ Lo que contesta el central:
   "distintas": ["Marcas"],
   "sinComparar": [],
   "dias": [ { "fecha": "2026-12-03", "partidas": ["cobros.efectivo"] } ],
+  "diasComparados": 8,
   "detalle": [ { "tabla": "Marcas", "completo": true,
                  "tramos": [ { "tramo": 1, "llaves": [[["0F8FAD5B-…"], "a41c…"]] } ] } ]
 }
@@ -489,7 +538,7 @@ Lo que contesta el central:
 | `resultado` | Qué significa | Qué hace la tienda |
 |---|---|---|
 | `cuadra` | Todo lo comparado coincide | Lo anota; quita su aviso si lo había |
-| `distinto` | Hay tablas o partidas que no coinciden | Pide el detalle, marca y sube |
+| `distinto` | Hay tablas o partidas que no coinciden | Pide el detalle, marca y sube. Si solo es el día, avisa |
 | `otroInstante` | La réplica va en otro cambio o en otra época | Reintenta; si el central va atrás, sube todo |
 | `sinComparar` | Versiones distintas | Lo dice en la tarjeta; reintenta al día siguiente |
 | `espera` | El central no conoce esa estructura o esa versión del cuadre | Reintenta después, como la cuarentena |
@@ -512,7 +561,13 @@ Lo que el código dejó fijo (paso 6b, `src/PapeleriaPos.Datos/Central/CuadreDel
   (`BytesDelDetalleMaximos`); lo demás de la respuesta cabe de sobra en lo que falta para los 4 MB. Los dos son techos
   duros: un tramo que no cabe no va, aunque no vaya ningún otro, y entonces su tabla va con `completo: false`. Una tabla
   que llegó con sus tramos y coincide en todos va con `completo: true` y sin tramos.
-- `dias` se acepta y se revisa su forma, pero el central todavía no lo compara: contesta `dias` vacío hasta el paso 6d.
+- `dias` se compara desde el paso 6d: el central arma el corte sobre la réplica y contesta, de cada día que no coincide, su
+  fecha y los nombres de sus partidas. Solo con la misma versión del programa (`programa`) y solo en un cuadre que se
+  comparó. Un día que no coincide da `distinto`, aunque todas las tablas coincidan.
+- `diasComparados` (paso 6d, opcional): cuántos días comparó. Va solo si comparó alguno. Sin él, la respuesta no dice nada
+  del día: `dias` vacío no es «el día coincide». En `central.db` tiene tres valores. Nada: el resumen no traía `dias` (una
+  petición con tramos, o una tienda de antes). Cero: traía `dias` y no se comparó ninguno (otra versión, `dias` vacío, o el
+  corte no se pudo armar). O el número de días comparados.
 - El tope por hora va por sucursal: se cuenta con la sucursal de la llave, ya revisada. Contesta `Retry-After` con lo que
   falta de esa hora; otro cuadre a medias, con 5 segundos. Tiene que ser 1 o más (`Central:CuadresPorHora`): con cero nadie
   podría cuadrar nunca, así que el central no arranca y lo dice.
@@ -530,7 +585,12 @@ Lo que el código dejó fijo del lado de la tienda (paso 6c, `SubidaAlCentral.Cu
 - **`sinComparar`:** se repite a las 24 horas. Una tabla que viene en `sinComparar` dentro de un cuadre que sí se comparó
   se queda como venía, y no se piden sus tramos.
 - **El plazo** es de 2 minutos para toda la petición, también para leer la respuesta.
-- **Lo que todavía no va:** la tienda no manda `dias` (paso 6d) y lee `ahoraUtc` sin usarlo (el aviso del reloj, paso 6d).
+- **El día (paso 6d):** la tienda manda `dias` en la petición sin tramos, leídos en la misma lectura que el resumen. Si no
+  pudo armar su corte, manda `dias` vacío y las filas se cuadran igual. Un día que no coincide con las filas iguales pone el
+  aviso `cuadre:dia` («El corte del día no da lo mismo en el central»), con el día y las partidas en palabras. Se quita
+  cuando un cuadre compara el día y coincide.
+- **`ahoraUtc` (paso 6d):** se revisa con cada respuesta del contrato, sea cual sea su resultado
+  ([el reloj de la PC](#5-casos-difíciles)).
 - `tomadoUtc` es el reloj de la PC, y `programa` la versión del programa; si no tiene la forma del contrato, «0».
 
 **La versión del protocolo no sube.** `ContratoDeSubida.Protocolo` se queda en 1: subirlo mandaría a cuarentena los lotes
@@ -616,10 +676,13 @@ restauración normal, con época nueva.
 diferencias falsas. Pero las ventas quedarían en el día equivocado, y eso sí importa. El central contesta su hora
 (`ahoraUtc`); si difiere más de 10 minutos de la de la PC, la tienda pone un aviso en el «!»: «El reloj de esta PC está mal:
 revisa la fecha y la hora de Windows». Se quita solo. El central nunca usa el reloj de la tienda para sus propias cuentas.
-Este aviso no viene en el paso 6c: va con el 6d, que es donde la hora decide algo (en qué día cae una venta). *Por
-revisar.* Lo que sí hace el 6c: si el reloj estaba adelantado y se corrige, la hora del último cuadre o de una pausa queda
-en el futuro. El trabajador cuenta entonces desde ahora, así que como mucho pasa un día sin cuadre, y no hasta el
-siguiente reinicio.
+El aviso viene con el paso 6d, que es donde la hora decide algo (en qué día cae una venta). Lo que el código dejó fijo: es
+el aviso `cuadre:reloj`, se revisa con cada respuesta del contrato y se quita con la primera que venga a menos de 10
+minutos. *Decidido, por revisar:* dice «El reloj de la PC del servicio está mal» y pide revisar la fecha y la hora de
+Windows en la caja principal, porque el aviso sale en todas las cajas y el reloj que cuenta es el de esa PC. Si el reloj
+que está mal es el del central, lo dirán todas sus tiendas a la vez: esa es la pista. Lo que ya hacía el 6c: si el reloj
+estaba adelantado y se corrige, la hora del último cuadre o de una pausa queda en el futuro. El trabajador cuenta entonces
+desde ahora, así que como mucho pasa un día sin cuadre, y no hasta el siguiente reinicio.
 
 **El día cruza la medianoche.** Los días son fechas de la hora de la tienda (`HoraMexico`), y los dos lados usan el mismo
 instante. Una venta de las 23:59 y un cuadre de las 00:00 caen igual en los dos. La ventana de 8 días hace que «ayer» se
@@ -647,6 +710,13 @@ nunca cuadró, y sin esto nadie lo vería. Se cuentan desde su primer cuadre, y 
 suyo, un lote o un resumen; el estado dice desde cuándo. La tienda que todavía no manda resúmenes no entra. Todos los plazos
 (los del latido, las 36 horas de una diferencia y el borrado de los 90 días) confían en el reloj del central: si se atrasa
 o se adelanta, se mueven con él.
+
+**El día, en el latido** (paso 6d). Falla por dos cosas. Una: hay un día que no coincide con las filas iguales (el aviso
+`cuadre-dia` del central, sin resolver); el estado dice qué días y qué partidas. Dos: la tienda manda sus días y el central
+lleva 7 días sin comparar ninguno, con la tienda todavía ahí; el estado dice desde cuándo. Lo normal es que falte
+actualizar uno de los dos lados; con la misma versión, el corte no se pudo armar y el registro dice en cuál. No cuentan los
+cuadres que no traían días: los de antes de este paso, los de una tienda que todavía no los manda y las peticiones con
+tramos. *Decidido, por revisar.*
 
 **La réplica está dañada o apartada.** Dañada: el central contesta 503, como a los lotes, con el aviso que ya existe; no
 hay cuadre, y la tienda lo ve en la tarjeta sin poner «!». Las apartadas nunca se comparan ni se tocan. Hay un caso que solo
@@ -717,8 +787,11 @@ sumas ni importes. Los de más de 90 días los borra el mismo central cada vez q
 con una sola orden: no hace falta un reloj aparte, y dos cuadres a la par no se estorban. De cada sucursal queda siempre su
 último cuadre, aunque sea viejo: es el que dice qué tablas seguían distintas. Y queda su último cuadre comparado: desde él se
 cuenta «sin cuadrar», y si se borrara dejaría de fallar sin que nada se hubiera arreglado. Las filas quitadas por un choque
-se borran cuando su tabla coincide, y solo las de la época de ese cuadre. Lo del día como negocio todavía no tiene dónde
-guardarse: el paso 6d trae su propia migración.
+se borran cuando su tabla coincide, y solo las de la época de ese cuadre.
+
+Desde el paso 6d, `Cuadres` tiene dos columnas más, con su migración de `central.db` (`DiaDelCuadre`): cuántos días se
+compararon y cuáles no coincidieron, con los nombres de sus partidas. Las dos pueden ir vacías: los cuadres de antes no
+dicen nada del día. Ni un importe: los números de la tienda se comparan y se sueltan. La base de la tienda no cambia.
 
 ### 7. Lo medido
 
@@ -840,7 +913,30 @@ Las que debe traer el código, por tema:
   duplica; una llave sin la forma de su tabla no se marca; una tabla que no sube no se marca; con demasiadas filas por
   marcar, la tabla entera.
 
-Lo que sigue pendiente de esta lista: el día (6d), lo que se ve (6e) y lo que no debe estar (6f).
+**Lo que trajo el paso 6d, y dónde.** Todo con datos inventados.
+
+- `PartidasDelCorteTests.cs`: cada propiedad del corte es una partida o está excluida a propósito (también las de los
+  turnos, las salidas, la utilidad y los departamentos); cambiar lo que entra cambia las partidas y cambiar lo excluido no;
+  los nombres tienen la forma del contrato y se dicen en palabras sin un número.
+- `CuadreDelDiaTests.cs`: una tienda con una semana inventada que tiene de todo, subida a un central de prueba con lotes de
+  verdad. El corte sobre la réplica da las mismas partidas; el central usa la hora y el piloto que dice la tienda, también
+  con su reloj adelantado, atrasado y en la medianoche; una
+  cuenta distinta se dice con su día y su partida y el importe no aparece en la respuesta, en `central.db`, en el aviso ni en
+  el registro (la prueba busca el número); con las filas distintas el día no pone su aviso; con otra versión queda sin
+  comparar y a los 7 días falla el latido; si el corte no se puede armar se comparan las filas; cuadrar no escribe en la
+  réplica; y todo lo que el corte lee sube.
+- `SubidaAlCentralRespuestasTests.Dia.cs`: el trabajador contra un central de mentiras. Los días van solo sin tramos; el
+  aviso del día se pone, y solo lo quita un cuadre que comparó el día, también después de reiniciar; lo que invente el
+  central de un día no pasa de su nombre; el aviso del reloj se pone y se quita solo; cada aviso se quita por lo suyo y al
+  desenlazar se quitan todos.
+- `SubidaAlCentralTests.cs`: el día de punta a punta, con el trabajador y un central de verdad en memoria.
+- `CentralDbMigracionesTests.cs`: un central que ya cuadraba pasa a la migración del día sin perder sus cuadres.
+- `CentralRecibeTests.cs`: un lote se recibe con la réplica abierta en otra conexión. La prueba de que cuadrar no
+  escribe deja una conexión abierta en la réplica mientras llega un lote, y en Windows el lote no entraba: el central
+  abría el archivo para ver si era de SQLite sin dejar que otros lo tuvieran abierto para escribir. Se corrigió en
+  `ReplicasDelCentral.cs` (viene del paso 4). En Linux no hay ese candado: lo decide la corrida de Windows.
+
+Lo que sigue pendiente de esta lista: lo que se ve (6e) y lo que no debe estar (6f).
 
 ### 9. El plan de PR
 
@@ -853,7 +949,7 @@ Lo que sigue pendiente de esta lista: el día (6d), lo que se ve (6e) y lo que n
 | 6a | El resumen y los tramos: el cálculo y su contrato | Nuevos: `Nucleo/Central/ContratoDelCuadre.cs`, `Datos/Central/ResumenDeLaBase.cs`, sus pruebas | No |
 | 6b | El central cuadra: la ruta, comparar, el detalle, guardar el resultado, sus avisos | Nuevo: `Datos/Central/CuadreDelCentral.cs`. Cambian: `CentralDbContext.cs` y una migración de `central.db`, `ReceptorDeLotes.cs` (presta su candado), `ApiCentral.cs` (ruta y tope), `ModoCentral.cs` | No |
 | 6c | La tienda manda el resumen y repara | Cambian: `SubidaAlCentral.cs`, `BandejaDelCentral.cs` (marcar llaves sueltas), `SubidaAlCentralTests.cs`. Al programarlo, además: `SubidaAlCentral.Cuadre.cs` (nuevo: la misma clase, en otro archivo), `ContratoDelCuadre.cs` (el dato opcional `cobraEnEleventa`) y sus pruebas | **Sí** |
-| 6d | El día como negocio | Nuevo: `Nucleo/Central/PartidasDelCorte.cs`. Cambian: `CuadreDelCentral.cs`, `SubidaAlCentral.cs` | **Sí**, por `SubidaAlCentral.cs` |
+| 6d | El día como negocio | Nuevo: `Nucleo/Central/PartidasDelCorte.cs`. Cambian: `CuadreDelCentral.cs`, `SubidaAlCentral.Cuadre.cs`. Al programarlo, además: `Datos/Central/DiasDelCuadre.cs` (nuevo: el corte de los 8 días, para los dos lados), `ResumenDeLaBase.cs` (los días en la misma lectura), `ContratoDelCuadre.cs` (`diasComparados` y la versión del programa), `CentralDbContext.cs` y una migración de `central.db`, `ReplicasDelCentral.cs` (abrir el archivo de la réplica sin estorbar a otra conexión) y sus pruebas, con `CentralRecibeTests.cs`. `SubidaAlCentral.cs` no cambió | **Sí**, por `SubidaAlCentral.cs` |
 | 6e | Lo que se ve | Nuevo: `Servicio/Central/CuadreEnLaConsola.cs`. Cambian: `ContratosCentral.cs`, `ApiCentralDeLaTienda.cs`, `CentralConfiguracion.razor`, `Program.cs` (el verbo), `CentralEnLaCajaTests.cs` | **Sí** |
 | 6f | Lo que no debe estar y las referencias | Cambian: `ReplicasDelCentral.cs` (vaciar al preparar) y `CuadreDelCentral.cs` | No |
 
@@ -864,7 +960,8 @@ diseño.
 
 El #324 ya está en `main`, y el dueño aprobó el diseño: el 6c se programó sobre eso. En `SubidaAlCentral.cs` el 6c deja
 solo los puntos de enganche (dónde se cuadra, dónde se olvida lo pendiente y dónde se anota que algo subió); lo demás va
-en `SubidaAlCentral.Cuadre.cs`, para estorbar lo menos posible a quien tenga abierto el primero.
+en `SubidaAlCentral.Cuadre.cs`, para estorbar lo menos posible a quien tenga abierto el primero. El 6d no necesitó otro
+enganche: `SubidaAlCentral.cs` quedó como estaba.
 
 **Los archivos de paso** que comparten otros grupos:
 

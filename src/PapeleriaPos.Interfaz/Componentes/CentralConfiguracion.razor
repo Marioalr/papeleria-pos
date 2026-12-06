@@ -3,9 +3,11 @@
    «Desenlazar». Con «Configuración de la tienda». Solo se enlaza desde la ventana de la caja principal, en la PC del servicio (lo dice el
    servicio: SeEnlazaAqui); desde otra caja la tarjeta dice dónde. La llave nunca llega aquí. Se pone al día sola cada pocos segundos mientras
    está abierta. Solo teclado: Enter pasa de la dirección al código y del código al PIN, y enlaza cuando ya están los tres (dejarlo oprimido no
-   repite); al enlazar, el foco va a «Desenlazar»; «Desenlazar» pide confirmar (Esc cancela sin cerrar la Configuración: data-esc) y después
-   el foco vuelve a la dirección. Si algo falla, el PIN se borra, el foco va a lo que hay que corregir (la dirección, el código o el PIN) y el
-   error se queda hasta la siguiente acción (no lo borra ponerse al día). *@
+   repite); al enlazar, el foco va a «Desenlazar»; «Desenlazar» pide confirmar con el PIN (el foco va al PIN; Enter desenlaza; Esc cancela sin
+   cerrar la Configuración: data-esc) y después el foco vuelve a la dirección. «Reintentar» y «Desenlazar» también solo se ofrecen en la ventana
+   de la caja principal (auditoría 2: la llave del celular, sin administración); desde otra caja la tarjeta dice dónde. Si algo falla, el PIN se
+   borra, el foco va a lo que hay que corregir (la dirección, el código o el PIN) y el error se queda hasta la siguiente acción (no lo borra
+   ponerse al día). *@
 @implements IDisposable
 @inject ClienteCaja Cliente
 @inject ModuloCaja Js
@@ -29,7 +31,8 @@ else if (!_estado.Enlazada)
     {
         <p class="vn-cfg-nota">Esta tienda no está enlazada: no sube nada. En el central se genera un código con «central-codigo» (si esta sucursal ya
             estuvo enlazada, con «central-codigo --reenlazar @Caja.SucursalId»); vale 30 minutos y una vez. La dirección es la IP de NetBird del
-            central, con su puerto. Al enlazar, todas las cajas lo ven en el «!».</p>
+            central, con su puerto; también sirve su dirección con https://, si su certificado es válido. Al enlazar, todas las cajas lo
+            ven en el «!».</p>
         <div class="vn-cfg-campos">
             <label class="en-linea">Dirección del central
                 <input id="central-direccion" class="vn-ctl" type="url" placeholder="http://100.64.0.10:5080" disabled="@_ocupado"
@@ -52,7 +55,12 @@ else
 {
     <p class="vn-cfg-nota">Enlazada con <strong>@_estado.Direccion</strong>.@(_estado.BandejaEncendida ? "" : " La bandeja está apagada en esta PC (Central:Bandeja): no se marca ni se sube nada.")</p>
     <p id="central-estado" class="@(_estado.Como == "Detenida" ? "vn-cfg-error" : "vn-cfg-nota")" role="status">@Describir(_estado)</p>
-    @if (!_confirmando)
+    @if (!_estado.SeEnlazaAqui)
+    {
+        <p id="central-donde" class="vn-cfg-nota" tabindex="-1">Se reintenta y se desenlaza desde la caja principal, en la PC del servicio: ahí, en
+            Configuración › Central, con tu PIN.</p>
+    }
+    else if (!_confirmando)
     {
         <div class="vn-botonera">
             @if (_estado.Como == "Detenida")
@@ -70,6 +78,13 @@ else
             <p class="vn-cfg-nota">¿Desenlazar? Deja de subir y se apaga la bandeja. Lo pendiente se queda en la tienda. Para enlazar otra vez hace
                 falta un código del central con «central-codigo --reenlazar @Caja.SucursalId», y se sube todo de nuevo: el central aparta lo que tenía
                 de esta tienda (guarda a lo más 5) y pide 10 minutos entre una subida completa y otra.</p>
+            <div class="vn-cfg-campos">
+                <label class="en-linea">Tu PIN
+                    <input id="central-pin-desenlazar" class="vn-ctl" type="password" inputmode="numeric" maxlength="12" data-esc disabled="@_ocupado"
+                           aria-label="Tu PIN para desenlazar" value="@_pin" @oninput="e => _pin = e.Value?.ToString() ?? string.Empty"
+                           @onkeydown="AlTeclearPinDesenlazar" autocomplete="off" />
+                </label>
+            </div>
             <div class="vn-botonera">
                 <button id="central-confirmar" class="vn-boton chico" data-esc disabled="@_ocupado" @onclick="DesenlazarAsync">Sí, desenlazar</button>
                 <button id="central-cancelar" class="vn-boton chico" data-esc disabled="@_ocupado" @onclick="Cancelar">Cancelar</button>
@@ -102,7 +117,7 @@ else
     private string? _errorDeAccion;
     private string _direccion = "";
     private string _codigo = "";
-    /// <summary>El PIN de quien enlaza: se borra después de cada intento, salga bien o mal.</summary>
+    /// <summary>El PIN de quien enlaza o desenlaza: se borra después de cada intento, salga bien o mal, y al cancelar.</summary>
     private string _pin = "";
     private bool _ocupado;
     private bool _confirmando;
@@ -239,14 +254,21 @@ else
 
     private void Desenlazar()
     {
-        _confirmando = true;
-        _enfocar = "#central-cancelar";
+        (_confirmando, _pin, _errorDeAccion) = (true, "", null);
+        _enfocar = "#central-pin-desenlazar";
     }
 
     private void Cancelar()
     {
-        _confirmando = false;
+        (_confirmando, _pin) = (false, "");
         _enfocar = "#central-desenlazar";
+    }
+
+    private async Task AlTeclearPinDesenlazar(KeyboardEventArgs e)
+    {
+        // Como al enlazar: dejar Enter oprimido no lo manda una y otra vez.
+        if (e.Key == "Enter" && !e.Repeat && _pin.Length > 0)
+            await DesenlazarAsync();
     }
 
     private void AlTeclearConfirmacion(KeyboardEventArgs e)
@@ -264,9 +286,11 @@ else
         _errorDeAccion = null;
         // El botón se deshabilita y perdería el foco (al body, donde Escape cierra la Configuración): mientras, lo tiene la confirmación.
         _enfocar = "#central-confirmacion";
+        var pin = _pin;
+        _pin = "";
         try
         {
-            _estado = await Cliente.DesenlazarCentralAsync(Caja.Id, new SolicitudDelCentral(Sesion.UsuarioId));
+            _estado = await Cliente.DesenlazarCentralAsync(Caja.Id, new SolicitudDelCentral(Sesion.UsuarioId, pin));
             _confirmando = false;
             // Desde otra caja no hay campos para enlazar: el foco va a lo que dice dónde se enlaza.
             _enfocar = _estado.SeEnlazaAqui ? "#central-direccion" : "#central-donde";
@@ -274,7 +298,8 @@ else
         catch (ErrorCaja ex)
         {
             _errorDeAccion = ex.Message;
-            _enfocar = "#central-confirmar";
+            // El PIN malo (o que faltaba): se escribe otra vez ahí mismo.
+            _enfocar = ex.Codigo == RechazosDelEnlace.Pin ? "#central-pin-desenlazar" : "#central-confirmar";
         }
         finally
         {

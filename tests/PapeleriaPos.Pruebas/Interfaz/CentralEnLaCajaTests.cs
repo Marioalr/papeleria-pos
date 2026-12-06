@@ -21,8 +21,8 @@ namespace PapeleriaPos.Pruebas.Interfaz;
 /// <summary>
 /// Configuración › Central (docs/propuestas/central-subida-y-cuadre.md, «La tarjeta «Central»»), solo con el teclado: Enter en el código pasa
 /// al PIN; un código que no sirve lo dice y regresa al código; un PIN equivocado lo dice, se borra y regresa al PIN; Enter en el PIN enlaza y
-/// el foco va a «Desenlazar»; «Desenlazar» pide confirmar, Esc cancela, y al desenlazar el foco vuelve a la dirección. Solo se enlaza desde la
-/// ventana de la caja principal, y la tarjeta solo sale con el central encendido en la PC del servicio. Con un central de verdad en memoria.
+/// el foco va a «Desenlazar»; «Desenlazar» pide confirmar con el PIN (el foco va a él), Esc cancela, y al desenlazar el foco vuelve a la
+/// dirección. Solo se enlaza, se reintenta y se desenlaza desde la ventana de la caja principal, y la tarjeta solo sale con el central encendido en la PC del servicio. Con un central de verdad en memoria.
 /// </summary>
 public sealed class CentralEnLaCajaTests : IAsyncLifetime
 {
@@ -179,22 +179,38 @@ public sealed class CentralEnLaCajaTests : IAsyncLifetime
         await p.OprimirAsync(await p.PorIdAsync("central-reintentar"));
         Assert.Equal("#central-desenlazar", Enfocado());
 
-        // «Desenlazar…» pide confirmar, con lo que cuesta enlazar otra vez. Esc es de la confirmación (data-esc en ella y en sus botones: la
-        // caja no cierra la Configuración), la cancela y el foco regresa, esté donde esté el foco adentro.
+        // «Desenlazar…» pide confirmar con el PIN, con lo que cuesta enlazar otra vez: el foco va al PIN. Esc es de la confirmación (data-esc
+        // en ella, en el PIN y en sus botones: la caja no cierra la Configuración), la cancela, borra el PIN y el foco regresa, esté donde esté
+        // el foco adentro.
         await p.OprimirAsync(await p.PorIdAsync("central-desenlazar"));
-        Assert.Equal("#central-cancelar", Enfocado());
+        Assert.Equal("#central-pin-desenlazar", Enfocado());
         var confirmacion = PantallaSinNavegador.Limpio((await p.PorIdAsync("central-confirmacion")).Texto);
         Assert.Contains($"central-codigo --reenlazar {sucursal}", confirmacion);
         Assert.Contains("10 minutos", confirmacion);
+        Assert.Contains("Tu PIN", confirmacion);
+        Assert.Equal("password", (await p.PorIdAsync("central-pin-desenlazar")).Atributos["type"]);
         // En el navegador, el Esc de un botón sube a la confirmación (aquí no sube solo: se manda a ella).
-        foreach (var id in new[] { "central-confirmacion", "central-cancelar", "central-confirmar" })
+        foreach (var id in new[] { "central-confirmacion", "central-pin-desenlazar", "central-cancelar", "central-confirmar" })
             Assert.True((await p.PorIdAsync(id)).Atributos.ContainsKey("data-esc"), id);
         Assert.True((await p.PorIdAsync("central-confirmacion")).Eventos.ContainsKey("onkeydown"));
+        await p.EscribirAsync("central-pin-desenlazar", "3333");
         await p.TeclaAsync("central-confirmacion", "Escape");
         Assert.Equal("#central-desenlazar", Enfocado());
         Assert.DoesNotContain((await p.LeerAsync()).Elementos, e => e.Id == "central-confirmacion");
+
+        // Al volver, el PIN está vacío. Un PIN que no es el suyo: lo dice, se borra, el foco regresa al PIN y sigue enlazada.
         await p.OprimirAsync(await p.PorIdAsync("central-desenlazar"));
-        await p.OprimirAsync(await p.PorIdAsync("central-confirmar"));
+        Assert.Equal("", (await p.PorIdAsync("central-pin-desenlazar")).Valor);
+        await p.EscribirAsync("central-pin-desenlazar", "1111");
+        await p.TeclaAsync("central-pin-desenlazar", "Enter");
+        await p.EsperarAsync(t => t.Contains("Ese no es tu PIN."), "el PIN equivocado al desenlazar");
+        Assert.Equal("#central-pin-desenlazar", Enfocado());
+        Assert.Equal("", (await p.PorIdAsync("central-pin-desenlazar")).Valor);
+        Assert.Contains("Enlazada con", PantallaSinNavegador.Limpio(await p.TextoAsync()));
+
+        // Con el suyo, Enter en el PIN desenlaza y el foco vuelve a la dirección.
+        await p.EscribirAsync("central-pin-desenlazar", "3333");
+        await p.TeclaAsync("central-pin-desenlazar", "Enter");
         await p.EsperarElementoAsync("central-direccion");
         Assert.Equal("#central-direccion", Enfocado());
         Assert.Empty(p.Errores);

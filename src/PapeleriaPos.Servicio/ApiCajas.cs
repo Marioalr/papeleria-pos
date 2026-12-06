@@ -164,7 +164,8 @@ public static partial class ApiCajas
         });
 
         // Con llave, pero desde cualquier caja: quien entró con «Dar de alta y quitar cajas» quita el equipo de otra (una PC
-        // robada o reemplazada), sin volver a escribir su PIN (la Configuración nueva, entrega 7).
+        // robada o reemplazada; la Configuración nueva, entrega 7), con su PIN otra vez (auditoría 2, A6-10, lo mínimo), y nunca con la
+        // llave del celular.
         api.MapPost("/cajas/{id:guid}/quitar-equipo", async (Guid id, SolicitudQuitarEquipo s, PosDbContext db, LlavesDeCajas llaves, PresenciaCajas presencia) =>
         {
             var caja = await db.Cajas.FindAsync(id) ?? throw new InvalidOperationException("La caja no existe.");
@@ -172,13 +173,26 @@ public static partial class ApiCajas
             await control.ExigirDeLaSesionAsync(s.UsuarioId, caja.SucursalId, caja.Id, AccionControlada.AdministrarCajas);
             if (!caja.TieneEquipo)
                 throw new InvalidOperationException($"{caja.Nombre} no tiene equipo dado de alta.");
+            // Lo que tiene por subir, antes del PIN: así el PIN se revisa una sola vez, cuando ya se confirmó (auditoría 2, A3-54).
             RevisarLoQueTienePorSubir(presencia, caja, s.Confirmado);
+            // El PIN después de saber que hay qué quitar; sin PIN (una caja de antes) no cuenta como intento.
+            if (string.IsNullOrWhiteSpace(s.Pin))
+                throw new RechazoConCodigo(RechazosDeQuitarEquipo.EscribeTuPin, RechazosDeQuitarEquipo.Pin);
+            try
+            {
+                await control.ConfirmarPinAsync(s.UsuarioId, s.Pin, caja.SucursalId, caja.Id, AccionControlada.AdministrarCajas,
+                    $"quitar el equipo «{caja.Equipo}» de {caja.Nombre}");
+            }
+            catch (InvalidOperationException ex) when (ex is not (RechazoConCodigo or PermisoRequerido))
+            {
+                throw new RechazoConCodigo(ex.Message, RechazosDeQuitarEquipo.Pin);
+            }
             control.Registrar(caja.SucursalId, caja.Id, s.UsuarioId, AccionControlada.AdministrarCajas, $"Quitó el equipo «{caja.Equipo}» de {caja.Nombre}");
             caja.QuitarEquipo();
             await db.SaveChangesAsync();
             llaves.Olvidar();
             return Results.NoContent();
-        });
+        }).SinLaLlaveDelCelular();
     }
 
     /// <summary>

@@ -125,7 +125,8 @@ public static class DisenoTicket
             e.Add(new Renglon($"Total: {Dinero(t.TotalCentavos)}", Alineacion.Derecha, Negrita: resaltado, Grande: resaltado));
         else
         {
-            // El efectivo se cobra al peso: el total exacto, el redondeo y lo que se pagó.
+            // Una venta que se cobró al peso (antes del 2026-12-05; desde entonces el efectivo va exacto): el total exacto, el
+            // redondeo y lo que se pagó.
             e.Add(new Renglon($"Total: {Dinero(t.TotalCentavos)}", Alineacion.Derecha));
             e.Add(new Renglon($"Redondeo: {(t.RedondeoCentavos > 0 ? "+" : "-")}{Dinero(Math.Abs(t.RedondeoCentavos))}", Alineacion.Derecha));
             e.Add(new Renglon($"Total a pagar: {Dinero(t.TotalCobradoCentavos)}", Alineacion.Derecha, Negrita: resaltado, Grande: resaltado));

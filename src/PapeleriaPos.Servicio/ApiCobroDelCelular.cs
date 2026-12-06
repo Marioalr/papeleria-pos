@@ -249,7 +249,7 @@ public static class ApiCobroDelCelular
 
     /// <summary>
     /// Lo que se cobra con esos cobros (el mismo cálculo que el cobro: <see cref="Venta.Efectivo"/>): tarjeta y transferencia exactas y sin
-    /// pasar del total; el efectivo cubre lo demás, al peso.
+    /// pasar del total; el efectivo cubre lo demás, exacto (2026-12-05).
     /// </summary>
     internal static PagoCotizadoDto Pago(Venta venta, IReadOnlyList<CobroSolicitado> cobros)
     {

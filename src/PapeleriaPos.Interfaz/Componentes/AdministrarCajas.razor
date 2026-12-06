@@ -1,7 +1,10 @@
 @* Configuración › Cajas: las cajas de la sucursal y qué PC usa cada una. Quien entró con «Dar de alta y quitar cajas» quita
-   una PC (robada, reemplazada o que ya no se usa) sin volver a escribir su PIN; como ya no lo pide, el botón primero
-   pregunta, ahí mismo. Instalada como «La única caja» (2026-10-31), no se ofrece dar de alta otra PC: se dice cómo cambiarlo. *@
+   una PC (robada, reemplazada o que ya no se usa): el botón primero pregunta, ahí mismo, con su PIN otra vez (auditoría 2,
+   A6-10, lo mínimo). Si en su último latido dijo que tiene algo por subir, se dice y el foco vuelve al PIN: con él otra vez, el botón
+   la quita de todos modos (auditoría 2, A3-54). Solo teclado: al preguntar, el foco va al PIN; Enter la quita y Esc no (sin cerrar
+   la Configuración: data-esc). Instalada como «La única caja» (2026-10-31), no se ofrece dar de alta otra PC: se dice cómo cambiarlo. *@
 @inject ClienteCaja Cliente
+@inject ModuloCaja Js
 
 @if (_cajas is null)
 {
@@ -40,13 +43,18 @@ else
                             {
                                 <span class="vn-cfg-pregunta">
                                     @(c.Id == Caja.Id ? "Esta PC deja de vender" : $"«{c.Equipo}» deja de vender") hasta darla de alta otra vez.
-                                    <button class="vn-boton chico peligro" disabled="@_ocupado" @onclick="() => QuitarAsync(caja)">@(_aunAsi == c.Id ? "Quitar la PC de todos modos" : "Quitar la PC")</button>
-                                    <button class="vn-boton chico" disabled="@_ocupado" @onclick="() => _porQuitar = null">No</button>
+                                    <label class="en-linea">Tu PIN
+                                        <input id="cajas-pin" class="vn-ctl" type="password" inputmode="numeric" maxlength="12" autocomplete="off" data-esc
+                                               disabled="@_ocupado" aria-label="Tu PIN para quitar la PC" value="@_pin"
+                                               @oninput="e => _pin = e.Value?.ToString() ?? string.Empty" @onkeydown="e => AlTeclearPinAsync(e, caja)" />
+                                    </label>
+                                    <button class="vn-boton chico peligro" data-esc disabled="@(_ocupado || _pin.Length == 0)" @onclick="() => QuitarAsync(caja)">@(_aunAsi == c.Id ? "Quitar la PC de todos modos" : "Quitar la PC")</button>
+                                    <button class="vn-boton chico" data-esc disabled="@_ocupado" @onclick="NoQuitar">No</button>
                                 </span>
                             }
                             else
                             {
-                                <button class="vn-boton chico" disabled="@_ocupado" @onclick="() => Preguntar(caja)">Quitar PC</button>
+                                <button id="@($"cajas-quitar-{c.Id:N}")" class="vn-boton chico" disabled="@_ocupado" @onclick="() => Preguntar(caja)">Quitar PC</button>
                             }
                         }
                     </td>
@@ -88,6 +96,11 @@ else
     private string? _aviso;
     private bool _ocupado;
 
+    /// <summary>El PIN de quien quita la PC: se borra después de cada intento y al no quitarla.</summary>
+    private string _pin = "";
+
+    private string? _enfocar;
+
     private bool Puede => Sesion.Puede(AccionControlada.AdministrarCajas);
 
     protected override async Task OnInitializedAsync()
@@ -109,14 +122,48 @@ else
         }
     }
 
-    private void Preguntar(CajaDto caja) => (_porQuitar, _error, _aviso, _aunAsi) = (caja.Id, null, null, null);
+    private void Preguntar(CajaDto caja)
+    {
+        (_porQuitar, _error, _aviso, _pin, _aunAsi) = (caja.Id, null, null, "", null);
+        _enfocar = "#cajas-pin";
+    }
+
+    private void NoQuitar()
+    {
+        var cual = _porQuitar;
+        (_porQuitar, _pin, _aunAsi) = (null, "", null);
+        if (cual is { } id)
+            _enfocar = $"#cajas-quitar-{id:N}";
+    }
+
+    private async Task AlTeclearPinAsync(KeyboardEventArgs e, CajaDto caja)
+    {
+        if (e.Key == "Escape")
+            NoQuitar();
+        // Dejar Enter oprimido no lo manda una y otra vez.
+        else if (e.Key == "Enter" && !e.Repeat && _pin.Length > 0)
+            await QuitarAsync(caja);
+    }
+
+    protected override async Task OnAfterRenderAsync(bool primera)
+    {
+        if (_enfocar is { } selector)
+        {
+            _enfocar = null;
+            await Js.EnfocarAsync(selector);
+        }
+    }
 
     private async Task QuitarAsync(CajaDto caja)
     {
+        if (_ocupado)
+            return;
         (_error, _aviso, _ocupado) = (null, null, true);
+        var pin = _pin;
+        _pin = "";
         try
         {
-            await Cliente.QuitarEquipoAsync(caja.Id, new SolicitudQuitarEquipo(Sesion.UsuarioId, Confirmado: _aunAsi == caja.Id));
+            await Cliente.QuitarEquipoAsync(caja.Id, new SolicitudQuitarEquipo(Sesion.UsuarioId, pin, Confirmado: _aunAsi == caja.Id));
             _aviso = $"«{caja.Equipo}» ya no puede usar {caja.Nombre}. Para volver a usarla, se da de alta otra vez.";
             _porQuitar = null;
             await CargarAsync();
@@ -125,8 +172,12 @@ else
         catch (ErrorCaja ex)
         {
             _error = ex.Message;
+            // El PIN malo (o que faltaba): se escribe otra vez ahí mismo. Si tiene algo por subir, se dice y, con el PIN otra vez, el
+            // botón la quita de todos modos (auditoría 2, A3-54).
             if (ex.Codigo == SolicitudQuitarEquipo.CodigoPorSubir)
                 _aunAsi = caja.Id;
+            if (ex.Codigo is RechazosDeQuitarEquipo.Pin or SolicitudQuitarEquipo.CodigoPorSubir)
+                _enfocar = "#cajas-pin";
         }
         finally
         {

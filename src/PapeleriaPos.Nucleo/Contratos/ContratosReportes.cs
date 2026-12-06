@@ -151,8 +151,13 @@ public sealed record DepartamentoReporteDto(
 /// <param name="DiferenciaCentavos">La suma de sus diferencias de corte: negativo, faltó.</param>
 /// <param name="FaltanteCentavos">Lo que faltó en los cortes en que faltó.</param>
 /// <param name="SobranteCentavos">Lo que sobró en los cortes en que sobró.</param>
+/// <param name="DevolvioCentavos">
+/// Lo que devolvió él en el periodo, del ticket de quien sea (auditoría 2, A9-55): lo devuelto de un ticket se le resta a quien lo vendió,
+/// y aquí se ve quién lo devolvió. Sin las cancelaciones, como lo restado.
+/// </param>
 public sealed record CajeroReporteDto(
-    Guid Id, string Nombre, int Tickets, long VentaCentavos, int Cortes, long DiferenciaCentavos, long FaltanteCentavos, long SobranteCentavos);
+    Guid Id, string Nombre, int Tickets, long VentaCentavos, int Cortes, long DiferenciaCentavos, long FaltanteCentavos, long SobranteCentavos,
+    long DevolvioCentavos = 0);
 
 /// <summary>Lo de una forma de pago: lo cobrado así (el efectivo, sin el redondeo al peso), menos lo devuelto así.</summary>
 public sealed record FormaPagoReporteDto(FormaPago Forma, long Centavos);
@@ -209,9 +214,13 @@ public sealed record VentasPorPeriodoDto(
 /// </param>
 /// <param name="CanceladosCentavos">Lo que sumaban esos tickets.</param>
 /// <param name="Formas">Cómo se pagó lo vendido (el efectivo, sin el redondeo al peso): suman <paramref name="VendidoCentavos"/>.</param>
+/// <param name="RedondeoCentavos">
+/// El redondeo al peso de lo que se cobró así hasta el 2026-12-05 (desde entonces, el efectivo va exacto): ya restado del efectivo de
+/// <paramref name="Formas"/>. Con cero, las notas no hablan del redondeo.
+/// </param>
 public sealed record ResumenDeVentasDto(
     DateOnly? Fecha, int Tickets, long VendidoCentavos, int Devoluciones, long DevueltoCentavos, int Cancelados, long CanceladosCentavos,
-    IReadOnlyList<FormaPagoReporteDto> Formas)
+    IReadOnlyList<FormaPagoReporteDto> Formas, long RedondeoCentavos = 0)
 {
     /// <summary>La venta neta, como en los reportes: lo vendido menos lo devuelto.</summary>
     [JsonIgnore]

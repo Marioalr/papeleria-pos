@@ -70,8 +70,14 @@ public static class ResumenDeLaBase
     /// Un nombre que no es de una tabla que sube no hace nada.
     /// </param>
     /// <param name="alLeerTabla">Para las pruebas (algo que pasa a media lectura): se llama al terminar cada tabla, con su nombre.</param>
+    /// <param name="losDias">
+    /// Lo que además se lee de esa misma lectura, con la conexión, la lectura y la sucursal de la base: el día como negocio
+    /// (<see cref="DiasDelCuadre"/>, paso 6d). Corre en el mismo hilo de prioridad baja, después de las tablas. Lo que devuelva queda
+    /// en <see cref="LecturaDelCuadre.Dias"/>.
+    /// </param>
     public static Task<LecturaDelCuadre?> DeLaTiendaAsync(PosDbContext db, IReadOnlyCollection<string>? conTramos = null,
-        CancellationToken ct = default, Action<string>? alLeerTabla = null) =>
+        CancellationToken ct = default, Action<string>? alLeerTabla = null,
+        Func<SqliteConnection, SqliteTransaction, Guid, IReadOnlyList<DiaDelCuadre>?>? losDias = null) =>
         ReportesDeVentas.EnUnMismoMomentoAsync<LecturaDelCuadre?>(db, async () =>
         {
             if (await db.Instalacion.AsNoTracking().Select(i => new { i.SucursalId, i.Epoca }).SingleOrDefaultAsync(ct) is not { } instalacion)
@@ -83,7 +89,8 @@ public static class ResumenDeLaBase
             var lectura = (SqliteTransaction)db.Database.CurrentTransaction!.GetDbTransaction();
             var estructura = Estructura(conexion, lectura);
             var leido = await EnPrioridadBajaAsync(() => Leer(conexion, lectura, conTramos, null, 0, 0, alLeerTabla, ct));
-            return new LecturaDelCuadre(instalacion.SucursalId, instalacion.Epoca, hasta, estructura, leido.Tablas, leido.Tramos);
+            var dias = losDias is null ? null : await EnPrioridadBajaAsync(() => losDias(conexion, lectura, instalacion.SucursalId));
+            return new LecturaDelCuadre(instalacion.SucursalId, instalacion.Epoca, hasta, estructura, leido.Tablas, leido.Tramos) { Dias = dias };
         }, ct);
 
     /// <summary>
@@ -375,4 +382,8 @@ public sealed record InstanteDeLaReplica(Guid Sucursal, Guid Epoca, long Hasta, 
 /// <param name="Tablas">Cada tabla que sube, por nombre.</param>
 /// <param name="Tramos">Los tramos de las tablas que se pidieron (vacío si ninguna).</param>
 public sealed record LecturaDelCuadre(Guid Sucursal, Guid Epoca, long Hasta, string Estructura,
-    IReadOnlyList<TablaDelResumen> Tablas, IReadOnlyList<TramosDeUnaTabla> Tramos);
+    IReadOnlyList<TablaDelResumen> Tablas, IReadOnlyList<TramosDeUnaTabla> Tramos)
+{
+    /// <summary>El día como negocio, de esa misma lectura, si se pidió (<see cref="DiasDelCuadre"/>); nulo si no.</summary>
+    public IReadOnlyList<DiaDelCuadre>? Dias { get; init; }
+}

@@ -1,5 +1,7 @@
 using System.Net.Http.Json;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.JSInterop;
+using PapeleriaPos.Impresion;
 using PapeleriaPos.Interfaz;
 using PapeleriaPos.Interfaz.Componentes;
 using PapeleriaPos.Nucleo.Contratos;
@@ -9,8 +11,10 @@ namespace PapeleriaPos.Pruebas.Interfaz;
 
 /// <summary>
 /// Quitar la PC de una caja, o dar de alta otra PC como esa caja, cuando en su latido dijo que tiene algo por subir de cuando estuvo sin
-/// conexión (auditoría 2, A3-54), en las pantallas de verdad contra el servicio de verdad y solo con el teclado (botones de la página: Enter
-/// los oprime, y el foco se queda en el mismo botón): la primera vez se dice, y el mismo botón, ya con «de todos modos», lo hace.
+/// conexión (auditoría 2, A3-54), en las pantallas de verdad contra el servicio de verdad y solo con el teclado: la primera vez se dice, y
+/// el mismo botón, ya con «de todos modos», lo hace. Quitarla va con el PIN de quien entró (A6-10): Enter en el PIN la quita; si tiene
+/// algo por subir, se dice, el PIN se borra y el foco se queda en él, y Enter con el PIN otra vez la quita de todos modos. Al dar de alta,
+/// son botones de la página (Enter los oprime y el foco se queda en el mismo botón).
 /// </summary>
 public sealed class PcConAlgoPorSubirTests(ServicioDePrueba servicio) : IClassFixture<ServicioDePrueba>
 {
@@ -37,21 +41,30 @@ public sealed class PcConAlgoPorSubirTests(ServicioDePrueba servicio) : IClassFi
         var http = servicio.Fabrica.CreateClient();
         var principal = (await http.GetFromJsonAsync<List<CajaDto>>("api/cajas"))!.Single(c => c.Serie == "");
         var conexion = new ConexionCaja { Servicio = new Uri("http://localhost/"), CajaId = principal.Id };
-        await using var servicios = new ServiceCollection().AddSingleton(conexion).AddSingleton(new ClienteCaja(http, conexion)).BuildServiceProvider();
+        var pagina = new PaginaQueContesta();
+        await using var servicios = new ServiceCollection().AddSingleton(conexion).AddSingleton(new ClienteCaja(http, conexion))
+            .AddSingleton<IImpresora>(new SinImpresora()).AddSingleton<IJSRuntime>(pagina).AddScoped<ModuloCaja>().BuildServiceProvider();
         var dueno = await servicios.GetRequiredService<ClienteCaja>().EntrarAsync("dueno", "3333");
         var p = new PantallaSinNavegador(servicios);
         await using var _ = p;
         await p.AbrirAsync<AdministrarCajas>(new() { [nameof(AdministrarCajas.Caja)] = principal, [nameof(AdministrarCajas.Sesion)] = dueno });
         await p.EsperarAsync(t => t.Contains("PC-T"), "la caja con su PC");
+        string? Enfocado() => (string?)pagina.Llamadas.LastOrDefault(l => l.Funcion == "enfocar").Argumentos?[0];
 
-        await p.OprimirAsync(await p.BotonAsync("Quitar PC"));
-        await p.OprimirAsync(await p.BotonAsync("Quitar la PC"));
+        await p.OprimirAsync(await p.PorIdAsync($"cajas-quitar-{alta.Caja.Id:N}"));
+        Assert.Equal("#cajas-pin", Enfocado());
+        await p.EscribirAsync("cajas-pin", "3333");
+        await p.TeclaAsync("cajas-pin", "Enter");
         await p.EsperarAsync(t => t.Contains("2 cosas por subir"), "que tiene algo por subir");
-        var deTodosModos = await p.BotonAsync("Quitar la PC de todos modos");
-        Assert.False(deTodosModos.Desactivado);
+        // El PIN se borra y el foco se queda en él; el botón ya dice «de todos modos» (sin PIN, no se puede oprimir).
+        Assert.Equal("#cajas-pin", Enfocado());
+        Assert.Equal("", (await p.PorIdAsync("cajas-pin")).Valor ?? "");
+        Assert.True((await p.BotonAsync("Quitar la PC de todos modos")).Desactivado);
         Assert.Equal("PC-T", (await http.GetFromJsonAsync<List<CajaDto>>("api/cajas"))!.Single(c => c.Id == alta.Caja.Id).Equipo);
 
-        await p.OprimirAsync(deTodosModos);
+        await p.EscribirAsync("cajas-pin", "3333");
+        Assert.False((await p.BotonAsync("Quitar la PC de todos modos")).Desactivado);
+        await p.TeclaAsync("cajas-pin", "Enter");
         await p.EsperarAsync(t => t.Contains("ya no puede usar"), "que se quitó");
 
         Assert.Null((await http.GetFromJsonAsync<List<CajaDto>>("api/cajas"))!.Single(c => c.Id == alta.Caja.Id).Equipo);

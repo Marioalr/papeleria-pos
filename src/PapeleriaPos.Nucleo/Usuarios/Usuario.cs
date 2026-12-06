@@ -28,8 +28,22 @@ public enum ResultadoPin
 /// <summary>Quien usa el POS. En la caja entra con su usuario y un PIN corto, para cambiar de cajero rápido.</summary>
 public class Usuario : IVersionado
 {
+    /// <summary>Los PIN malos seguidos de cada vuelta: al quinto, la cuenta espera.</summary>
     public const int IntentosPermitidos = 5;
+
+    /// <summary>
+    /// La primera espera. El freno es de la cuenta, desde cualquier aparato o dirección (auditoría 2, A6-18): cada bloqueo seguido espera el
+    /// doble (5, 10, 20… minutos) hasta <see cref="EsperaMaxima"/>, como el freno de cada aparato. Así, quien prueba PIN desde varias
+    /// direcciones ya no saca unos 1,440 al día, sino unos 30. Vuelve a cero con un PIN bueno, con uno nuevo o a <see cref="Olvido"/> sin
+    /// bloquearse.
+    /// </summary>
     public static readonly TimeSpan TiempoDeBloqueo = TimeSpan.FromMinutes(5);
+
+    /// <summary>Lo más que espera la cuenta: de ahí en adelante, cinco PIN cada vez.</summary>
+    public static readonly TimeSpan EsperaMaxima = TimeSpan.FromHours(4);
+
+    /// <summary>Sin bloquearse este tiempo desde que terminó la última espera, la cuenta empieza otra vez con la primera.</summary>
+    public static readonly TimeSpan Olvido = TimeSpan.FromDays(1);
 
     public Guid Id { get; set; } = Ids.Nuevo();
     public required string Nombre { get; set; }
@@ -60,8 +74,24 @@ public class Usuario : IVersionado
     public int? EleventaId { get; set; }
 
     public bool Activo { get; set; } = true;
-    public int IntentosFallidos { get; private set; }
+
+    /// <summary>
+    /// En la base (la columna <c>IntentosFallidos</c>, sin migración): los PIN malos seguidos desde el último bueno, de todas las vueltas.
+    /// De ahí salen los de esta vuelta (<see cref="IntentosFallidos"/>) y cuántas veces se ha bloqueado seguidas (<see cref="Bloqueos"/>).
+    /// </summary>
+    private int _intentosFallidos;
+
+    /// <summary>Los PIN malos de esta vuelta (de 0 a 4): lo que dice «te quedan N intentos».</summary>
+    public int IntentosFallidos => _intentosFallidos % IntentosPermitidos;
+
+    /// <summary>Cuántas veces seguidas se ha bloqueado la cuenta desde su último PIN bueno.</summary>
+    public int Bloqueos => _intentosFallidos / IntentosPermitidos;
+
     public DateTime? BloqueadoHastaUtc { get; private set; }
+
+    /// <summary>Lo que espera la cuenta en su bloqueo número <paramref name="bloqueo"/> (el primero, 1): el doble cada vez, hasta <see cref="EsperaMaxima"/>.</summary>
+    public static TimeSpan EsperaDelBloqueo(int bloqueo) =>
+        bloqueo >= 7 ? EsperaMaxima : TimeSpan.FromTicks(Math.Min(TiempoDeBloqueo.Ticks << Math.Max(bloqueo - 1, 0), EsperaMaxima.Ticks));
 
     public long Version { get; set; }
     public DateTime ModificadoUtc { get; set; }
@@ -76,7 +106,7 @@ public class Usuario : IVersionado
     public void EstablecerPin(string pin)
     {
         PinHash = Pin.Hash(pin);
-        (IntentosFallidos, BloqueadoHastaUtc) = (0, null);
+        (_intentosFallidos, BloqueadoHastaUtc) = (0, null);
     }
 
     public ResultadoPin VerificarPin(string pin, DateTime ahoraUtc)
@@ -93,16 +123,21 @@ public class Usuario : IVersionado
 
         if (Pin.Verificar(pin, PinHash))
         {
-            IntentosFallidos = 0;
+            _intentosFallidos = 0;
             BloqueadoHastaUtc = null;
             return ResultadoPin.Correcto;
         }
 
-        IntentosFallidos++;
-        if (IntentosFallidos >= IntentosPermitidos)
+        // Un día sin bloquearse desde la última espera: empieza otra vez con la primera (los de esta vuelta se quedan).
+        if (BloqueadoHastaUtc is { } ultima && ahoraUtc - ultima >= Olvido)
         {
-            BloqueadoHastaUtc = ahoraUtc + TiempoDeBloqueo;
-            IntentosFallidos = 0;
+            _intentosFallidos = IntentosFallidos;
+            BloqueadoHastaUtc = null;
+        }
+        _intentosFallidos++;
+        if (IntentosFallidos == 0)
+        {
+            BloqueadoHastaUtc = ahoraUtc + EsperaDelBloqueo(Bloqueos);
             return ResultadoPin.Bloqueado;
         }
         return ResultadoPin.Incorrecto;
