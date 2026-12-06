@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using PapeleriaPos.Datos;
 using PapeleriaPos.Eleventa;
 using PapeleriaPos.Nucleo;
@@ -82,6 +83,18 @@ public sealed class RecibirConEleventaApiTests
         t.Http.PostAsJsonAsync("api/inventario/agregar",
             new SolicitudAgregarInventario(Guid.NewGuid(), t.Dueno.UsuarioId, t.Caja.SucursalId, t.De(producto), piezas * 1000L, costo, t.Caja.Id));
 
+    /// <summary>
+    /// Lo mismo que <see cref="AgregarAsync"/>, pero sin pedir la vuelta de la bandeja: la recepción se queda pendiente hasta que la prueba la manda
+    /// (<see cref="MandarAsync"/>). «Agregar inventario» pide la vuelta enseguida, y una prueba que revisa algo con la recepción todavía en la
+    /// bandeja (y que no puede tomar el candado de la bandeja, porque la lectura también lo usa) competiría con ella.
+    /// </summary>
+    private static async Task<AgregadoDto> AgregarSinPedirLaVueltaAsync(Tienda t, int producto, int piezas, long costo)
+    {
+        await using var db = t.Servicio.Base();
+        return await new RegistroAgregarInventario(db, lecturaDeEleventa: true, aEleventa: true).AgregarAsync(
+            new SolicitudAgregarInventario(Guid.NewGuid(), t.Dueno.UsuarioId, t.Caja.SucursalId, t.De(producto), piezas * 1000L, costo, t.Caja.Id));
+    }
+
     /// <summary>Pide una vuelta de la bandeja y espera a que esa recepción ya no esté pendiente (o espere con algo que decir).</summary>
     private static async Task<EnvioAEleventa> MandarAsync(Tienda t, Guid envio)
     {
@@ -130,7 +143,7 @@ public sealed class RecibirConEleventaApiTests
         await using var t = await TiendaAsync();
 
         var deLaLectura = await MovimientosDeLaLecturaAsync(t, Cuaderno);
-        await Leer<AgregadoDto>(await AgregarAsync(t, Cuaderno, 5, 2000));
+        await AgregarSinPedirLaVueltaAsync(t, Cuaderno, 5, 2000);
         var envio = await UltimaRecepcionAsync(t);
         // La existencia de aquí sube ya. Mientras la recepción espera, la lectura la cuenta como «lo que esta caja movió»: no la regresa a 12.
         Assert.Equal(17m, await HayAsync(t, Cuaderno));
@@ -193,9 +206,14 @@ public sealed class RecibirConEleventaApiTests
     public async Task Si_se_apaga_el_interruptor_la_recepcion_espera_en_la_bandeja_hasta_prenderlo()
     {
         await using var t = await TiendaAsync();
-        await Leer<AgregadoDto>(await AgregarAsync(t, Cuaderno, 5, 2000));
-        var envio = await UltimaRecepcionAsync(t);
-        await InterruptorAsync(t, t.Dueno, false);
+        // Con el candado de la bandeja: la vuelta que pide «Agregar inventario» espera a que el interruptor ya esté apagado.
+        Guid envio;
+        using (await t.Servicio.Fabrica.Services.GetRequiredService<PapeleriaPos.Servicio.EnvioVentasEleventa>().CandadoAsync(default))
+        {
+            await Leer<AgregadoDto>(await AgregarAsync(t, Cuaderno, 5, 2000));
+            envio = await UltimaRecepcionAsync(t);
+            await InterruptorAsync(t, t.Dueno, false);
+        }
 
         var esperando = await MandarAsync(t, envio);
 

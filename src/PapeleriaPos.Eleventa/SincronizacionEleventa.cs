@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.EntityFrameworkCore;
 using PapeleriaPos.Datos;
 using PapeleriaPos.Nucleo;
@@ -453,6 +454,7 @@ public static class SincronizacionEleventa
             var bandeja = await BandejaAsync(db, sucursal.Id, mandados?.Mandados() ?? new HashSet<Guid>(),
                 mandados?.Rechazados() ?? new HashSet<Guid>(), retenidas, ct);
             await ExistenciasAsync(db, r, sucursal.Id, activas, nuevas, existenciaDe, productos, bandeja, ahoraUtc, ct);
+            await ContadoConAlgoSinLlegarAsync(db, r, e, sucursal.Id, activas, productos, ct);
             await db.SaveChangesAsync(ct);
             if (propia is not null)
                 await propia.CommitAsync(ct);
@@ -805,6 +807,150 @@ public static class SincronizacionEleventa
     /// <param name="SinLlegar">Lo que esta caja movió de cada variante y eleventa no tiene, con su signo (una venta resta).</param>
     /// <param name="EnCamino">Las variantes de algo que pudo haber entrado a eleventa sin que aquí se sepa todavía.</param>
     private sealed record Bandeja(Dictionary<Guid, Cantidad> SinLlegar, HashSet<Guid> EnCamino);
+
+    /// <summary>Con qué empieza el aviso de <see cref="ContadoConAlgoSinLlegar"/>.</summary>
+    public const string InicioContadoConAlgoSinLlegar = "En eleventa se contó ";
+
+    /// <summary>
+    /// Cuántos días se sigue diciendo de un conteo en eleventa al que después le llegó algo de aquí, si nadie vuelve a contar ese producto
+    /// (<see cref="ContadoConAlgoSinLlegar"/>): el «!» no se queda para siempre con lo que nadie va a revisar.
+    /// </summary>
+    public const int DiasDelConteoEnEleventa = 7;
+
+    /// <summary>Cuántos productos se nombran en el aviso de <see cref="ContadoConAlgoSinLlegar"/>.</summary>
+    private const int ContadosQueSeNombran = 5;
+
+    /// <summary>
+    /// Un conteo hecho en eleventa (Inventario › Ajustes) de un producto con algo de aquí que todavía no llegaba allá (auditoría 2, A11-55): el
+    /// conteo ya incluye lo de aquí, y al llegar se cuenta otra vez.
+    /// </summary>
+    public static string ContadoConAlgoSinLlegar(IReadOnlyList<string> nombres) =>
+        $"{InicioContadoConAlgoSinLlegar}{string.Join(", ", nombres.Take(ContadosQueSeNombran))}"
+        + (nombres.Count > ContadosQueSeNombran ? $" y {nombres.Count - ContadosQueSeNombran} más" : "")
+        + " mientras aquí había ventas, conteos o recepciones que no habían llegado allá: al llegar, su existencia puede quedar contada dos veces. "
+        + "Cuando la bandeja se vacíe, revísala con otro conteo (aquí o en eleventa): con él se quita este aviso.";
+
+    /// <summary>
+    /// Lo contado en eleventa (<see cref="DatosDelPiloto.Ajustes"/>, sin lo que escribió el puente) de un producto con algo de aquí que no había
+    /// llegado: <see cref="ContadoConAlgoSinLlegar"/> (auditoría 2, A11-55).
+    /// <para>
+    /// Vale el último conteo en eleventa de cada producto: uno posterior, con todo ya allá, cubre al anterior. El aviso sigue después de que lo de
+    /// aquí llega, que es cuando hay que revisarlo, hasta otro conteo del producto (allá, o aquí cuando ya llegó todo) o hasta que ese conteo
+    /// queda fuera de los días que se leen (<see cref="DiasDelConteoEnEleventa"/>). Un recibo (F4) no cuenta: suma lo recibido, y una venta
+    /// de aquí que llega después no lo cuenta dos veces.
+    /// </para>
+    /// </summary>
+    private static async Task ContadoConAlgoSinLlegarAsync(PosDbContext db, ResultadoSincronizacion r, DatosEleventa e, Guid sucursalId,
+        Dictionary<int, Variante> activas, Dictionary<Guid, Producto> productos, CancellationToken ct)
+    {
+        if (e.Piloto?.Ajustes is not { Count: > 0 } ajustes)
+            return;
+        // Los ajustes que escribió el puente son los conteos de aquí: llevan la diferencia de aquí, no son un conteo de eleventa.
+        var delPuente = new HashSet<int>();
+        foreach (var grupo in ajustes.Select(a => a.Id).Distinct().Chunk(500))
+            delPuente.UnionWith(await db.EnviosAEleventa.AsNoTracking()
+                .Where(x => x.Tipo == TipoEnvioEleventa.AjusteDeConteo && x.IdEleventa != null && grupo.Contains(x.IdEleventa.Value))
+                .Select(x => x.IdEleventa!.Value).ToListAsync(ct));
+        var contado = ajustes.Where(a => !delPuente.Contains(a.Id) && activas.ContainsKey(a.ProductoId))
+            .GroupBy(a => activas[a.ProductoId].Id).ToDictionary(g => g.Key, g => HoraMexico.AUtc(g.Max(a => a.Cuando)));
+        if (contado.Count == 0)
+            return;
+        var deAqui = await LoQueMovioDeAquiAsync(db, sucursalId, contado, ct);
+        var nombres = new List<string>();
+        foreach (var (idEleventa, variante) in activas.OrderBy(a => a.Key))
+        {
+            if (!contado.TryGetValue(variante.Id, out var cuando) || !deAqui.TryGetValue(variante.Id, out var movido))
+                continue;
+            var tarde = movido.Where(m => m.CreadoUtc < cuando && (m.LlegoUtc is not { } llego || llego > cuando)).ToList();
+            if (tarde.Count == 0)
+                continue;
+            // Contado otra vez aquí cuando ya había llegado todo: la existencia ya se corrigió.
+            if (tarde.All(m => m.LlegoUtc is not null) && movido.Any(m => m.EsConteo && m.CreadoUtc > tarde.Max(t => t.LlegoUtc!.Value)))
+                continue;
+            nombres.Add(productos.TryGetValue(variante.ProductoId, out var producto) ? producto.Nombre : idEleventa.ToString(CultureInfo.InvariantCulture));
+        }
+        if (nombres.Count > 0)
+            r.Avisar(ContadoConAlgoSinLlegar(nombres));
+    }
+
+    /// <param name="CreadoUtc">Cuándo se puso en la bandeja.</param>
+    /// <param name="LlegoUtc">Cuándo llegó a eleventa (o se marcó como anotado a mano allá); vacío si todavía no llega.</param>
+    /// <param name="EsConteo">Un conteo de aquí (su ajuste).</param>
+    private sealed record MovidoDeAqui(DateTime CreadoUtc, DateTime? LlegoUtc, bool EsConteo);
+
+    /// <summary>
+    /// Lo de aquí que mueve existencias de esas variantes y que, al contarlas en eleventa (<paramref name="contado"/>), no había llegado allá: lo
+    /// pendiente y lo por revisar, y lo que llegó después de alguno de esos conteos (también lo anotado a mano allá, a la hora en que se marcó);
+    /// también los conteos de aquí desde entonces. Lo descartado nunca llega. Lo marcado a mano antes de que se guardara esa hora no cuenta.
+    /// </summary>
+    private static async Task<Dictionary<Guid, List<MovidoDeAqui>>> LoQueMovioDeAquiAsync(PosDbContext db, Guid sucursalId, Dictionary<Guid, DateTime> contado,
+        CancellationToken ct)
+    {
+        var horas = contado.Values.Distinct().Order().ToArray();
+        TipoEnvioEleventa[] tipos = [TipoEnvioEleventa.Venta, TipoEnvioEleventa.Cancelacion, TipoEnvioEleventa.Devolucion, TipoEnvioEleventa.DevolucionDeEleventa,
+            TipoEnvioEleventa.AjusteDeConteo, TipoEnvioEleventa.Recepcion];
+        var desde = horas[0];
+        var envios = (await db.EnviosAEleventa.AsNoTracking()
+                .Where(x => tipos.Contains(x.Tipo) && (x.Estado == EstadoEnvioEleventa.Pendiente || x.Estado == EstadoEnvioEleventa.PorRevisar
+                    || (x.Estado == EstadoEnvioEleventa.Enviada || x.Estado == EstadoEnvioEleventa.AMano) && x.EnviadaUtc > desde))
+                .Select(x => new
+                {
+                    x.Id, x.Tipo, x.Estado, x.CreadoUtc, x.EnviadaUtc, x.ConteoRenglonId,
+                    Documento = x.Tipo == TipoEnvioEleventa.Venta ? x.VentaId : x.Tipo == TipoEnvioEleventa.DevolucionDeEleventa ? x.DevolucionDeEleventaId : x.DevolucionId,
+                })
+                .ToListAsync(ct))
+            // Un conteo de aquí que quedó por revisar ya regresó su diferencia aquí: no va a llegar.
+            .Where(x => !(x.Tipo == TipoEnvioEleventa.AjusteDeConteo && x.Estado == EstadoEnvioEleventa.PorRevisar))
+            .Select(x => (x.Id, x.Tipo, x.Documento, x.ConteoRenglonId,
+                Movido: new MovidoDeAqui(x.CreadoUtc, x.Estado is EstadoEnvioEleventa.Enviada or EstadoEnvioEleventa.AMano ? x.EnviadaUtc : null,
+                    x.Tipo == TipoEnvioEleventa.AjusteDeConteo)))
+            // Lo que llegó al momento (casi todo) no estaba en camino al contar: solo lo que esperó mientras se contaba, y los conteos de aquí.
+            .Where(x => x.Movido.EsConteo || x.Movido.LlegoUtc is not { } llego || EnCaminoAlContar(x.Movido.CreadoUtc, llego))
+            .ToList();
+        var variantes = contado.Keys.ToList();
+        var porVariante = new Dictionary<Guid, List<MovidoDeAqui>>();
+        void Agregar(Guid variante, MovidoDeAqui movido)
+        {
+            if (!porVariante.TryGetValue(variante, out var lista))
+                porVariante[variante] = lista = [];
+            lista.Add(movido);
+        }
+
+        var porDocumento = envios.Where(x => x.Tipo is not (TipoEnvioEleventa.AjusteDeConteo or TipoEnvioEleventa.Recepcion) && x.Documento is not null)
+            .ToLookup(x => x.Documento!.Value, x => x.Movido);
+        foreach (var grupo in porDocumento.Select(g => g.Key).Chunk(500))
+            foreach (var m in await db.MovimientosInventario.AsNoTracking()
+                         .Where(m => m.SucursalId == sucursalId
+                             && (m.DocumentoTipo == nameof(Venta) || m.DocumentoTipo == nameof(Devolucion) || m.DocumentoTipo == nameof(DevolucionDeEleventa))
+                             && m.DocumentoId != null && grupo.Contains(m.DocumentoId.Value) && variantes.Contains(m.VarianteId))
+                         .Select(m => new { m.DocumentoId, m.VarianteId }).Distinct().ToListAsync(ct))
+                foreach (var movido in porDocumento[m.DocumentoId!.Value])
+                    Agregar(m.VarianteId, movido);
+
+        var porRenglon = envios.Where(x => x.Tipo == TipoEnvioEleventa.AjusteDeConteo && x.ConteoRenglonId is not null).ToLookup(x => x.ConteoRenglonId!.Value, x => x.Movido);
+        foreach (var grupo in porRenglon.Select(g => g.Key).Chunk(500))
+            foreach (var renglon in await db.ConteosDelCelularRenglones.AsNoTracking().Where(x => grupo.Contains(x.Id) && variantes.Contains(x.VarianteId))
+                         .Select(x => new { x.Id, x.VarianteId }).ToListAsync(ct))
+                foreach (var movido in porRenglon[renglon.Id])
+                    Agregar(renglon.VarianteId, movido);
+
+        var porRecepcion = envios.Where(x => x.Tipo == TipoEnvioEleventa.Recepcion).ToLookup(x => x.Id, x => x.Movido);
+        foreach (var grupo in porRecepcion.Select(g => g.Key).Chunk(500))
+            foreach (var renglon in await db.RecepcionesEnEleventa.AsNoTracking()
+                         .Where(x => x.QuitadoUtc == null && grupo.Contains(x.EnvioId) && variantes.Contains(x.VarianteId))
+                         .Select(x => new { x.EnvioId, x.VarianteId }).Distinct().ToListAsync(ct))
+                foreach (var movido in porRecepcion[renglon.EnvioId])
+                    Agregar(renglon.VarianteId, movido);
+        return porVariante;
+
+        // Si alguno de los conteos fue entre que se puso en la bandeja y que llegó.
+        bool EnCaminoAlContar(DateTime creado, DateTime llego)
+        {
+            var i = Array.BinarySearch(horas, creado);
+            var siguiente = i >= 0 ? i + 1 : ~i;
+            return siguiente < horas.Length && horas[siguiente] < llego;
+        }
+    }
 
     /// <summary>
     /// Lo que eleventa no tiene de esta caja, para que la lectura no lo deshaga: las ventas, cancelaciones y devoluciones

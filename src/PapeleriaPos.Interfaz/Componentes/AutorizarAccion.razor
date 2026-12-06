@@ -91,7 +91,14 @@
     /// (entrega 1). Sin ellos (sin los permisos), se escribe el usuario.
     /// </summary>
     private IReadOnlyList<QuienAutoriza>? Fichas =>
-        (PermisosDeSesion?.GetValueOrDefault(Accion) ?? Sesion.Permiso(Accion))?.Autorizan is { Count: > 0 } autorizan ? autorizan : null;
+        (PermisosDeSesion?.GetValueOrDefault(Accion) ?? Sesion.Permiso(Accion))?.Autorizan is { Count: > 0 } autorizan
+        && (Solo is null ? autorizan : autorizan.Where(a => Solo.Contains(a.Usuario)).ToList()) is { Count: > 0 } quienes ? quienes : null;
+
+    /// <summary>
+    /// Si esta vez solo autorizan algunos (sus usuarios): devolver lo de una transferencia por verificar lo autoriza quien verifica
+    /// transferencias (auditoría 2, D4). Vacío: quien pueda autorizar la acción.
+    /// </summary>
+    [Parameter] public IReadOnlyCollection<string>? Solo { get; set; }
 
     private string _usuario = "";
     private string _pin = "";

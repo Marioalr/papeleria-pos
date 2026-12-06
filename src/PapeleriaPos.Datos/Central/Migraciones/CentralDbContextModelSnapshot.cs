@@ -99,6 +99,12 @@ namespace PapeleriaPos.Datos.Central.Migraciones
                     b.Property<int>("Desconocidas")
                         .HasColumnType("INTEGER");
 
+                    b.Property<string>("Dias")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("DiasComparados")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("Distintas")
                         .IsRequired()
                         .HasColumnType("TEXT");

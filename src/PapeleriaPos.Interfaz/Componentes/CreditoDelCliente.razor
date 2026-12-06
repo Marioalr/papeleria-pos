@@ -213,7 +213,7 @@ else
                 }
                 <label>Cuánto (vacío: todo)
                     <input id="devolver-monto" inputmode="decimal" @bind="_devolver" @bind:event="oninput" autocomplete="off"
-                           placeholder="@($"Todo: {Formato.Dinero(Redondeo.AlPeso(credito.DevolvibleCentavos))}")" />
+                           placeholder="@($"Todo: {Formato.Dinero(credito.DevolvibleCentavos)}")" />
                 </label>
                 @if (Devolucion is { } devolucion)
                 {

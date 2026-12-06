@@ -144,7 +144,7 @@ public class ControlApiTests(ServicioDePrueba servicio) : IClassFixture<Servicio
         Assert.Equal(NivelPermiso.Permitido, antes.Single(p => p.Accion == AccionControlada.Reimprimir).Nivel);
 
         var porEncargado = await http.PutAsJsonAsync(url, new SolicitudPermisoUsuario(encargado.UsuarioId, AccionControlada.Reimprimir, NivelPermiso.NoPermitido));
-        var porDueno = await http.PutAsJsonAsync(url, new SolicitudPermisoUsuario(dueno.UsuarioId, AccionControlada.Reimprimir, NivelPermiso.NoPermitido));
+        var porDueno = await http.PutAsJsonAsync(url, new SolicitudPermisoUsuario(dueno.UsuarioId, AccionControlada.Reimprimir, NivelPermiso.NoPermitido, PinDeQuienEntro: "3333"));
         var decision = await (await http.PostAsJsonAsync("api/permisos", new SolicitudPermiso(cajero.UsuarioId, caja.SucursalId, AccionControlada.Reimprimir)))
             .Content.ReadFromJsonAsync<DecisionDto>();
 
@@ -152,6 +152,6 @@ public class ControlApiTests(ServicioDePrueba servicio) : IClassFixture<Servicio
         Assert.True(porDueno.IsSuccessStatusCode, await porDueno.Content.ReadAsStringAsync());
         Assert.Equal(NivelPermiso.NoPermitido, decision!.Nivel);
 
-        (await http.PutAsJsonAsync(url, new SolicitudPermisoUsuario(dueno.UsuarioId, AccionControlada.Reimprimir, NivelPermiso.Permitido))).EnsureSuccessStatusCode();
+        (await http.PutAsJsonAsync(url, new SolicitudPermisoUsuario(dueno.UsuarioId, AccionControlada.Reimprimir, NivelPermiso.Permitido, PinDeQuienEntro: "3333"))).EnsureSuccessStatusCode();
     }
 }

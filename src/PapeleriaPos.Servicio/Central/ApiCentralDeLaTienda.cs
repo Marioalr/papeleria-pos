@@ -17,7 +17,8 @@ namespace PapeleriaPos.Servicio.Central;
 /// esta PC (<see cref="EnlaceConElCentral.ClaveActivo"/>, apagado de fábrica); se enlaza solo desde la ventana de la caja principal, en la PC
 /// del servicio (<see cref="DesdeLaPrincipal"/>), nunca con la llave del celular ni de otra caja; quien enlaza vuelve a escribir su PIN, como
 /// al restaurar un respaldo; la dirección es la IP de NetBird del central o una con <c>https://</c> y un certificado válido
-/// (<see cref="Direccion"/>); y enlazar o desenlazar deja un aviso en el «!» de todas las cajas.
+/// (<see cref="Direccion"/>); y enlazar o desenlazar deja un aviso en el «!» de todas las cajas. Desenlazar y reintentar, también solo desde la
+/// ventana de la caja principal (auditoría 2, la llave del celular sin administración), y desenlazar con el PIN otra vez.
 /// </para>
 /// </summary>
 public static class ApiCentralDeLaTienda
@@ -25,8 +26,15 @@ public static class ApiCentralDeLaTienda
     /// <summary>A quien quiere enlazar desde otro lado que la ventana de la caja principal en la PC del servicio.</summary>
     public const string SoloLaPrincipal = "Se enlaza desde la caja principal, en la PC del servicio, con tu PIN: no desde otra caja, el celular ni el navegador.";
 
-    /// <summary>El código de <see cref="SoloLaPrincipal"/>.</summary>
+    /// <summary>El código de <see cref="SoloLaPrincipal"/> y de <see cref="SoloLaPrincipalLoDemas"/>.</summary>
     public const string CodigoSoloLaPrincipal = RechazosDelEnlace.SoloLaPrincipal;
+
+    /// <summary>A quien quiere desenlazar o reintentar desde otro lado que la ventana de la caja principal en la PC del servicio.</summary>
+    public const string SoloLaPrincipalLoDemas =
+        "Se desenlaza y se reintenta desde la caja principal, en la PC del servicio: no desde otra caja, el celular ni el navegador.";
+
+    /// <summary>Desenlazar sin el PIN (una caja de antes, que no lo pide): no cuenta como intento.</summary>
+    public const string EscribeTuPinParaDesenlazar = "Escribe tu PIN para desenlazar. Si esta caja no te lo pide, actualízala.";
 
     /// <summary>
     /// La clave de los avisos de enlazar y desenlazar (módulo «central»), aparte de los de la subida (<see cref="SubidaAlCentral.Avisos"/>):
@@ -74,13 +82,7 @@ public static class ApiCentralDeLaTienda
             var caja = await ExigirAsync(db, cajaId, s.UsuarioId, ct);
             var control = new ServicioControl(db);
             // Antes que nada más: desde otro lado no se revisa ni la dirección ni el PIN. El intento queda en la bitácora, con la caja de la llave.
-            if (!DesdeLaPrincipal(http, caja))
-            {
-                control.Registrar(caja.SucursalId, caja.Id, s.UsuarioId, AccionControlada.ConfigurarTienda,
-                    $"Intentó enlazar con el central desde {DeDonde(http, caja)}", resultado: ResultadoBitacora.Negado);
-                await db.SaveChangesAsync(ct);
-                throw new RechazoConCodigo(SoloLaPrincipal, CodigoSoloLaPrincipal, StatusCodes.Status403Forbidden);
-            }
+            await ExigirLaPrincipalAsync(http, db, caja, s.UsuarioId, "enlazar con el central", SoloLaPrincipal, ct);
             if (prueba.Activo)
                 throw new InvalidOperationException("En el modo de prueba no se enlaza con el central: su base no es la de la tienda.");
             // La dirección antes del PIN: escribirla mal no gasta un intento. El PIN antes de hablarle al central: sin él, el código no se gasta.
@@ -123,7 +125,7 @@ public static class ApiCentralDeLaTienda
                 : $"La tienda se enlazó con el central en {direccion}",
                 (antes is not null && antes != direccion ? $"Antes subía a {antes}. " : "")
                 + "Desde ahora le sube todo lo de la tienda (ventas, clientes, cortes, inventario). Si no lo hizo alguien de la tienda, desenlázala en "
-                + "Configuración › Central y avísale a quien lleva el sistema.", ct);
+                + "Configuración › Central y avísale al dueño.", ct);
             await db.SaveChangesAsync(ct);
             if (EnlaceConElCentral.BandejaEncendida(configuracion, enlazada: true, prueba.Activo))
                 await BandejaDelCentral.EncenderAsync(db, ct);
@@ -136,6 +138,19 @@ public static class ApiCentralDeLaTienda
             SubidaAlCentral subida, ModoPrueba prueba, IConfiguration configuracion, TimeProvider reloj, CancellationToken ct) =>
         {
             var caja = await ExigirAsync(db, cajaId, s.UsuarioId, ct);
+            await ExigirLaPrincipalAsync(http, db, caja, s.UsuarioId, "desenlazar la sucursal del central", SoloLaPrincipalLoDemas, ct);
+            // Desenlazar deja de subir y, al enlazar otra vez, se sube todo de nuevo: con el PIN de quien desenlaza, como al enlazar.
+            if (string.IsNullOrWhiteSpace(s.Pin))
+                throw new RechazoConCodigo(EscribeTuPinParaDesenlazar, RechazosDelEnlace.Pin);
+            try
+            {
+                await new ServicioControl(db).ConfirmarPinAsync(s.UsuarioId, s.Pin, caja.SucursalId, caja.Id, AccionControlada.ConfigurarTienda,
+                    "desenlazar la sucursal del central", ct);
+            }
+            catch (InvalidOperationException ex) when (ex is not RechazoConCodigo)
+            {
+                throw new RechazoConCodigo(ex.Message, RechazosDelEnlace.Pin);
+            }
             var (antes, ilegible) = enlace.LeerSinFallar();
             if (antes is not null || ilegible || enlace.Danado)
             {
@@ -146,21 +161,22 @@ public static class ApiCentralDeLaTienda
                     antes is null ? "Desenlazó la sucursal del central (su enlace no se podía leer)" : $"Desenlazó la sucursal del central en {antes.Direccion}");
                 await AvisarAsync(db, caja, s.UsuarioId, reloj,
                     antes is null ? "La tienda se desenlazó del central" : $"La tienda se desenlazó del central en {antes.Direccion}",
-                    "Ya no le sube nada hasta que se enlace otra vez. Si no lo hizo alguien de la tienda, avísale a quien lleva el sistema.", ct);
+                    "Ya no le sube nada hasta que se enlace otra vez. Si no lo hizo alguien de la tienda, avísale al dueño.", ct);
                 await db.SaveChangesAsync(ct);
             }
             if (!EnlaceConElCentral.BandejaEncendida(configuracion, enlazada: false, prueba.Activo))
                 await BandejaDelCentral.ApagarAsync(db, ct);
             subida.AlDesenlazar();
-            return await EstadoAsync(db, enlace, subida, ct, DesdeLaPrincipal(http, caja));
+            return await EstadoAsync(db, enlace, subida, ct, seEnlazaAqui: true);
         });
 
         api.MapPost("/reintentar", async (Guid cajaId, SolicitudDelCentral s, HttpContext http, PosDbContext db, EnlaceConElCentral enlace,
             SubidaAlCentral subida, CancellationToken ct) =>
         {
             var caja = await ExigirAsync(db, cajaId, s.UsuarioId, ct);
+            await ExigirLaPrincipalAsync(http, db, caja, s.UsuarioId, "reintentar la subida al central", SoloLaPrincipalLoDemas, ct);
             subida.Reintentar();
-            return await EstadoAsync(db, enlace, subida, ct, DesdeLaPrincipal(http, caja));
+            return await EstadoAsync(db, enlace, subida, ct, seEnlazaAqui: true);
         });
     }
 
@@ -184,7 +200,23 @@ public static class ApiCentralDeLaTienda
         && http.Items.TryGetValue(SeguridadCajas.CajaDeLaLlave, out var deLaLlave) && deLaLlave is Guid propia && propia == caja.Id
         && SeguridadCajas.EsLaMismaPc(http.Connection.RemoteIpAddress);
 
-    /// <summary>Para la bitácora: desde dónde se intentó enlazar, si no fue desde la ventana de la caja principal.</summary>
+    /// <summary>
+    /// Enlazar, desenlazar y reintentar, solo desde la ventana de la caja principal (<see cref="DesdeLaPrincipal"/>). Desde otro lado, el intento
+    /// queda en la bitácora con la caja de la llave y no se revisa nada más (ni la dirección ni el PIN).
+    /// </summary>
+    /// <param name="que">Lo que se intentó, para la bitácora: «desenlazar la sucursal del central».</param>
+    private static async Task ExigirLaPrincipalAsync(HttpContext http, PosDbContext db, Nucleo.Turnos.Caja caja, Guid usuarioId, string que, string mensaje,
+        CancellationToken ct)
+    {
+        if (DesdeLaPrincipal(http, caja))
+            return;
+        new ServicioControl(db).Registrar(caja.SucursalId, caja.Id, usuarioId, AccionControlada.ConfigurarTienda,
+            $"Intentó {que} desde {DeDonde(http, caja)}", resultado: ResultadoBitacora.Negado);
+        await db.SaveChangesAsync(ct);
+        throw new RechazoConCodigo(mensaje, CodigoSoloLaPrincipal, StatusCodes.Status403Forbidden);
+    }
+
+    /// <summary>Para la bitácora: desde dónde se intentó enlazar, desenlazar o reintentar, si no fue desde la ventana de la caja principal.</summary>
     private static string DeDonde(HttpContext http, Nucleo.Turnos.Caja caja)
     {
         if (!http.Items.ContainsKey(SeguridadCajas.CajaDeLaLlave))

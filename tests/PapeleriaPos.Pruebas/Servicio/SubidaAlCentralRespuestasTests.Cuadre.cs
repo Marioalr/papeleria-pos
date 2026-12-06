@@ -22,22 +22,24 @@ public sealed partial class SubidaAlCentralRespuestasTests
     private static HttpResponseMessage DelCuadre<T>(T cuerpo, HttpStatusCode codigo = HttpStatusCode.OK) =>
         new(codigo) { Content = JsonContent.Create(cuerpo, options: ContratoDelCuadre.Json) };
 
+    // El central de mentiras tiene la hora de la tienda (la que dice su resumen): así ninguna prueba que adelante el reloj pone el
+    // aviso de «el reloj está mal». Las que lo prueban dicen otra hora a propósito.
     private static HttpResponseMessage Cuadra(ResumenDelCuadre resumen) =>
-        DelCuadre(new RespuestaDelCuadre(ResultadoDelCuadre.Cuadra, resumen.Epoca, resumen.Hasta, DateTime.UtcNow, [], [], [], []));
+        DelCuadre(new RespuestaDelCuadre(ResultadoDelCuadre.Cuadra, resumen.Epoca, resumen.Hasta, resumen.TomadoUtc, [], [], [], []));
 
     /// <summary>
     /// «Distinto» en esas tablas. De las que llegaron con sus tramos va su detalle: el que diga <paramref name="detalle"/> o, sin él, uno
     /// que no cupo (sin tramos y sin estar completo).
     /// </summary>
     private static HttpResponseMessage Distinto(ResumenDelCuadre resumen, string[] tablas, Func<string, DetalleDeUnaTabla>? detalle = null) =>
-        DelCuadre(new RespuestaDelCuadre(ResultadoDelCuadre.Distinto, resumen.Epoca, resumen.Hasta, DateTime.UtcNow, tablas, [], [],
+        DelCuadre(new RespuestaDelCuadre(ResultadoDelCuadre.Distinto, resumen.Epoca, resumen.Hasta, resumen.TomadoUtc, tablas, [], [],
             (resumen.Tramos ?? []).Where(t => tablas.Contains(t.Tabla)).Select(t => detalle?.Invoke(t.Tabla) ?? new DetalleDeUnaTabla(t.Tabla, false, []))
             .ToList()));
 
     private static HttpResponseMessage Distinto(ResumenDelCuadre resumen, string tabla) => Distinto(resumen, [tabla]);
 
-    private static HttpResponseMessage OtroInstante(Guid epoca, long hasta) =>
-        DelCuadre(new RespuestaDelCuadre(ResultadoDelCuadre.OtroInstante, epoca, hasta, DateTime.UtcNow, [], [], [], []));
+    private static HttpResponseMessage OtroInstante(ResumenDelCuadre resumen, long hasta) =>
+        DelCuadre(new RespuestaDelCuadre(ResultadoDelCuadre.OtroInstante, resumen.Epoca, hasta, resumen.TomadoUtc, [], [], [], []));
 
     private static Task<TimeSpan> VueltaAsync(SubidaAlCentral subida) => subida.VueltaAsync(CancellationToken.None);
 
@@ -137,8 +139,11 @@ public sealed partial class SubidaAlCentralRespuestasTests
         Assert.Equal(ResumenDeLaBase.Tablas.Select(t => t.Nombre), resumen.Tablas.Select(t => t.Tabla));
         Assert.True(resumen.Tablas.Sum(t => t.Filas) > 1000);
         Assert.Null(resumen.Tramos);
-        Assert.Null(resumen.Dias);
         Assert.Equal(reloj.AhoraUtc, resumen.TomadoUtc);
+        // Con el resumen va el día como negocio (paso 6d): hoy y los 7 anteriores en la hora de la tienda, cada uno con sus partidas.
+        var hoy = DateOnly.FromDateTime(PapeleriaPos.Nucleo.HoraMexico.ALocal(reloj.AhoraUtc));
+        Assert.Equal(Enumerable.Range(0, ContratoDelCuadre.DiasMaximos).Select(i => hoy.AddDays(-i)), resumen.Dias!.Select(d => d.Fecha));
+        Assert.All(resumen.Dias!, d => Assert.True(d.Partidas.ContainsKey("ventas.tickets") && d.Partidas.ContainsKey("cobros.efectivo")));
         // Como viene, sin eleventa: ni corta ni cobra allá.
         Assert.Equal((false, (bool?)false), (resumen.Piloto, resumen.CobraEnEleventa));
         Assert.Equal((ComoVaElCuadre.Coincide, (DateTime?)reloj.AhoraUtc), (subida.Cuadre.Como, subida.Cuadre.UltimoUtc));
@@ -485,7 +490,7 @@ public sealed partial class SubidaAlCentralRespuestasTests
         await EpocaDeHaceRatoAsync();
 
         // El central va atrás de lo que ya le había confirmado a esta base: perdió algo que la tienda ya no tiene marcado.
-        _central.Cuadres.Enqueue(r => OtroInstante(r.Epoca, r.Hasta - 1));
+        _central.Cuadres.Enqueue(r => OtroInstante(r, r.Hasta - 1));
         reloj.Avanzar(SubidaAlCentral.CuadreAlMenosCada);
         await VueltaAsync(subida);
         Assert.Equal(ComoVaLaSubida.Subiendo, subida.Estado.Como);
@@ -505,7 +510,7 @@ public sealed partial class SubidaAlCentralRespuestasTests
     [Fact]
     public async Task Con_otro_instante_y_el_central_adelante_no_es_una_diferencia_y_reintenta_con_pausas_que_crecen()
     {
-        _central.CuadreSiNoHayCola = r => OtroInstante(r.Epoca, r.Hasta + 5);
+        _central.CuadreSiNoHayCola = r => OtroInstante(r, r.Hasta + 5);
         var reloj = new RelojDePrueba(DateTime.UtcNow);
         var subida = Subida(reloj);
         await HastaAlDiaAsync(subida);
@@ -540,9 +545,9 @@ public sealed partial class SubidaAlCentralRespuestasTests
             "llaves" => Texto("{}"),
             "cortado" => Texto($$"""{"resultado":"cuadra","epoca":"{{r.Epoca}}","hasta":{{r.Hasta}},"distintas":["""),
             "numeros" => Texto($$"""{"resultado":0,"epoca":"{{r.Epoca}}","hasta":{{r.Hasta}}}"""),
-            "otro-cambio" => DelCuadre(new RespuestaDelCuadre(ResultadoDelCuadre.Cuadra, r.Epoca, r.Hasta - 1, DateTime.UtcNow, [], [], [], [])),
-            "otra-epoca" => DelCuadre(new RespuestaDelCuadre(ResultadoDelCuadre.Distinto, Guid.NewGuid(), r.Hasta, DateTime.UtcNow, ["Departamentos"], [], [], [])),
-            "cuadra-con-distintas" => DelCuadre(new RespuestaDelCuadre(ResultadoDelCuadre.Cuadra, r.Epoca, r.Hasta, DateTime.UtcNow, ["Departamentos"], [], [], [])),
+            "otro-cambio" => DelCuadre(new RespuestaDelCuadre(ResultadoDelCuadre.Cuadra, r.Epoca, r.Hasta - 1, r.TomadoUtc, [], [], [], [])),
+            "otra-epoca" => DelCuadre(new RespuestaDelCuadre(ResultadoDelCuadre.Distinto, Guid.NewGuid(), r.Hasta, r.TomadoUtc, ["Departamentos"], [], [], [])),
+            "cuadra-con-distintas" => DelCuadre(new RespuestaDelCuadre(ResultadoDelCuadre.Cuadra, r.Epoca, r.Hasta, r.TomadoUtc, ["Departamentos"], [], [], [])),
             "resultado-inventado" => Texto($$"""{"resultado":"todoBien","epoca":"{{r.Epoca}}","hasta":{{r.Hasta}}}"""),
             "sin-cambio" => Texto($$"""{"resultado":"cuadra","epoca":"{{r.Epoca}}"}"""),
             "500" => new HttpResponseMessage(HttpStatusCode.InternalServerError),
@@ -618,7 +623,7 @@ public sealed partial class SubidaAlCentralRespuestasTests
         var reloj = new RelojDePrueba(DateTime.UtcNow);
         var subida = Subida(reloj);
         // «Sin comparar»: versiones distintas. Se intenta otra vez al día siguiente.
-        _central.Cuadres.Enqueue(r => DelCuadre(new RespuestaDelCuadre(ResultadoDelCuadre.SinComparar, r.Epoca, r.Hasta, DateTime.UtcNow, [], [], [], [])));
+        _central.Cuadres.Enqueue(r => DelCuadre(new RespuestaDelCuadre(ResultadoDelCuadre.SinComparar, r.Epoca, r.Hasta, r.TomadoUtc, [], [], [], [])));
         await HastaAlDiaAsync(subida);
         Assert.Equal(ComoVaElCuadre.VersionesDistintas, subida.Cuadre.Como);
         Assert.Empty(await AvisosAsync());
@@ -627,7 +632,7 @@ public sealed partial class SubidaAlCentralRespuestasTests
         Assert.Single(_central.Resumenes);
 
         // «Espera»: el central no conoce todavía esta versión. Como la cuarentena de un lote: en 15 minutos.
-        _central.Cuadres.Enqueue(r => DelCuadre(new RespuestaDelCuadre(ResultadoDelCuadre.Espera, r.Epoca, r.Hasta, DateTime.UtcNow, [], [], [], [])));
+        _central.Cuadres.Enqueue(r => DelCuadre(new RespuestaDelCuadre(ResultadoDelCuadre.Espera, r.Epoca, r.Hasta, r.TomadoUtc, [], [], [], [])));
         reloj.Avanzar(TimeSpan.FromMinutes(1));
         await VueltaAsync(subida);
         Assert.Equal((2, ComoVaElCuadre.VersionesDistintas), (_central.Resumenes.Count, subida.Cuadre.Como));
@@ -669,7 +674,7 @@ public sealed partial class SubidaAlCentralRespuestasTests
         // existen, el detalle de una tabla que nadie pidió y una llave bien formada que nadie tiene.
         string[] tablas = ["Departamentos", "NoExiste", "Avisos", "Secuencias", "PorSubir", "Ventas\"; DROP TABLE \"Ventas"];
         FilaDelDetalle Fila(params ValorDeFila[] llave) => new(llave, new SumaDelCuadre(1, 2));
-        HttpResponseMessage Mentira(ResumenDelCuadre r) => DelCuadre(new RespuestaDelCuadre(ResultadoDelCuadre.Distinto, r.Epoca, r.Hasta, DateTime.UtcNow,
+        HttpResponseMessage Mentira(ResumenDelCuadre r) => DelCuadre(new RespuestaDelCuadre(ResultadoDelCuadre.Distinto, r.Epoca, r.Hasta, r.TomadoUtc,
             tablas, ["NoExiste", "Usuarios"], [],
             r.Tramos is null ? [] :
             [

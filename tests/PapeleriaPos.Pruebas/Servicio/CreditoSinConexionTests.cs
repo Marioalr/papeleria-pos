@@ -127,7 +127,7 @@ public sealed class CreditoSinConexionTests(ServicioDePrueba servicio) : IClassF
         var inicio = (await Local.GetFromJsonAsync<CorteDto>($"api/turnos/{p.Turno.Id}/resumen"))!;
         await SinConexionAsync(p);
 
-        // Liquidar en efectivo, al peso: debe $137.45, se cobran $137.
+        // Liquidar en efectivo, exacto (2026-12-05): se cobra lo que debe, con sus centavos.
         var abono = await p.Cliente.AbonarAsync(p.Abono(cliente.Id, FormaPago.Efectivo, null, 20000));
         var fiado = await p.Cliente.CobrarAsync(p.Venta(cliente.Id, 60000, new CobroSolicitado(FormaPago.Credito, 60000)));
         // Debe $600 de $1,000: fiar $500 pasa el límite por $100 y el cajero lo pide.
@@ -139,7 +139,7 @@ public sealed class CreditoSinConexionTests(ServicioDePrueba servicio) : IClassF
         var corteLocal = await p.Cliente.CorteXAsync(p.Turno.Id, p.Dueno.UsuarioId);
         await VuelveAsync(p);
 
-        Assert.Equal((13745L, -45L, 13700L, 6300L, 13745L, 0L, true), (abono.MontoCentavos, abono.RedondeoCentavos, abono.CobradoCentavos,
+        Assert.Equal((13745L, 0L, 13745L, 6255L, 13745L, 0L, true), (abono.MontoCentavos, abono.RedondeoCentavos, abono.CobradoCentavos,
             abono.CambioCentavos, abono.SaldoAnteriorCentavos, abono.SaldoCentavos, abono.Estimado));
         Assert.Equal(new CreditoTicketDto(60000, 60000, Hoy.AddDays(30), Estimado: true), fiado.Credito);
         Assert.Equal("requiere-autorizacion", requiere.Codigo);
@@ -164,7 +164,7 @@ public sealed class CreditoSinConexionTests(ServicioDePrueba servicio) : IClassF
         var resumen = (await Local.GetFromJsonAsync<CorteDto>($"api/turnos/{p.Turno.Id}/resumen"))!;
         Assert.Equal((resumen.EsperadoCentavos, resumen.CreditoCentavos, resumen.Abonos, resumen.AbonosEfectivoCentavos, resumen.RedondeoCentavos),
             (corteLocal.EsperadoCentavos, corteLocal.CreditoCentavos, corteLocal.Abonos, corteLocal.AbonosEfectivoCentavos, corteLocal.RedondeoCentavos));
-        Assert.Equal((110000L, 1, 13700L), (resumen.CreditoCentavos - inicio.CreditoCentavos, resumen.Abonos - inicio.Abonos,
+        Assert.Equal((110000L, 1, 13745L), (resumen.CreditoCentavos - inicio.CreditoCentavos, resumen.Abonos - inicio.Abonos,
             resumen.AbonosEfectivoCentavos - inicio.AbonosEfectivoCentavos));
     }
 
@@ -252,13 +252,13 @@ public sealed class CreditoSinConexionTests(ServicioDePrueba servicio) : IClassF
         await p.Contingencia.LatidoAsync();
         await SinConexionAsync(p);
         var abono = await p.Cliente.AbonarAsync(p.Abono(cliente.Id, FormaPago.Efectivo, 10000, 10000));
-        var encargado = await p.Cliente.EntrarAsync("encargado", "2222");
-        await p.Cliente.CorteZAsync(p.Turno.Id, new SolicitudCorteZ(encargado.UsuarioId, 60000, Pin: "2222"));
-        // Al volver, el abono no sube (falla una vez) pero el corte Z sí.
+        // Al volver, el abono no sube (falla una vez); ya en línea, el corte Z cierra el turno sin él.
         p.Red.Rechaza = r => r.RequestUri!.AbsolutePath == "/api/bandeja/abonos";
         p.Red.Caido = false;
         await p.Contingencia.LatidoAsync();
         Assert.Equal(1, p.Contingencia.ConError);
+        var encargado = await p.Cliente.EntrarAsync("encargado", "2222");
+        await p.Cliente.CorteZAsync(p.Turno.Id, new SolicitudCorteZ(encargado.UsuarioId, 60000, Pin: "2222"));
         var corte = await EnLaBaseAsync(db => db.Cortes.AsNoTracking().SingleAsync(c => c.TurnoId == p.Turno.Id && c.Tipo == TipoCorte.Z));
         p.Red.Rechaza = null;
         await p.Contingencia.SubirAsync();

@@ -286,7 +286,7 @@ public sealed class AgregarInventarioApiTests(ServicioDePrueba servicio) : IClas
         var e = await PrepararAsync();
         var producto = await ProductoAsync(e, "Agregar sin permiso de prueba", 3, 700);
         Task<HttpResponseMessage> PonerAsync(NivelPermiso nivel) => e.Http.PutAsJsonAsync($"api/cajas/{e.Caja.Id}/usuarios-y-permisos/{e.Cajero.UsuarioId}",
-            new SolicitudPermisoUsuario(e.Dueno.UsuarioId, AccionControlada.AgregarInventario, nivel));
+            new SolicitudPermisoUsuario(e.Dueno.UsuarioId, AccionControlada.AgregarInventario, nivel, PinDeQuienEntro: "3333"));
 
         // En «Usuarios y permisos» es «Puede» o «No»: no se pide autorización.
         var conAutorizacion = await PonerAsync(NivelPermiso.RequiereAutorizacion);

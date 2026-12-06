@@ -306,8 +306,8 @@ public static class DevolucionesConEleventa
     /// (<see cref="CalculoDevolucion.ParteDe(long, Cantidad, Cantidad, Cantidad, long)"/>). Antes cada parte se redondeaba por
     /// su lado: de tres por $20.00, devolver dos de una en una daba $13.34, uno más que juntas. Así el ticket de eleventa nunca
     /// queda abajo de cero, queda en cero al devolverlo todo, y lo que sale del cajón es lo que eleventa anota como devuelto.
-    /// Redondear al peso, como en las ventas de la caja nueva (que se cobraron ya redondeadas), lo dejaría en −$0.50 o con un
-    /// total sin artículos.
+    /// Redondear al peso (como cobraba el efectivo la caja nueva hasta el 2026-12-05) lo dejaría en −$0.50 o con un total sin
+    /// artículos.
     /// </para>
     /// </summary>
     public static async Task<(DevolucionDeEleventa Devolucion, MovimientoCaja? Salida)> DevolverAsync(
@@ -348,8 +348,10 @@ public static class DevolucionesConEleventa
         var reembolso = total;
 
         var control = new ServicioControl(db);
-        await control.RequerirAsync(s.UsuarioId, caja.SucursalId, caja.Id, AccionControlada.Devolucion, total,
-            $"Devolución del ticket #{t.Folio} de eleventa ({t.Caja})", s.AutorizacionId, s.Motivo, ct: ct);
+        // El tope es por ticket, como en los de la caja (auditoría 2, A9-51): cuenta lo que ya salió de él, aquí y allá.
+        var yaDevuelto = t.Articulos.Sum(a => ParaDevolverDe(t, a, aqui.GetValueOrDefault(a.Id)).YaSalio);
+        await control.RequerirAsync(s.UsuarioId, caja.SucursalId, caja.Id, AccionControlada.Devolucion, yaDevuelto + total,
+            $"Devolución del ticket #{t.Folio} de eleventa ({t.Caja})", s.AutorizacionId, s.Motivo, ct: ct, montoBitacora: total);
 
         var devolucion = new DevolucionDeEleventa
         {
@@ -455,13 +457,24 @@ public static class DevolucionesConEleventa
     {
         var desde = ahoraUtc.AddDays(-DiasDeLaVuelta);
         // También los de más días con una devolución de aquí que espera su anotación a mano: lo que eleventa le devolvió se
-        // sigue viendo (y reteniendo) hasta que se decida (cuarta revisión).
-        var esperan = db.EnviosAEleventa.Where(e => (e.Tipo == TipoEnvioEleventa.Devolucion || e.Tipo == TipoEnvioEleventa.Cancelacion)
-            && e.Estado == EstadoEnvioEleventa.PorRevisar && e.PorRevisarPorque == MotivoPorRevisar.AnotarAMano).Select(e => e.VentaId);
-        return await db.EnviosAEleventa.AsNoTracking()
-            .Where(e => e.Tipo == TipoEnvioEleventa.Venta && e.Estado == EstadoEnvioEleventa.Enviada && e.TicketEleventa != null
-                && (e.EnviadaUtc >= desde || esperan.Contains(e.VentaId)))
-            .Select(e => e.TicketEleventa!.Value).Distinct().ToListAsync(ct);
+        // sigue viendo (y reteniendo) hasta que se decida (cuarta revisión). Esas ventas son pocas y se leen antes, como lista: dentro de
+        // la consulta, SQLite recorría todo lo por revisar por cada venta mandada del historial, y con meses de uso tardaba segundos
+        // con el candado de la bandeja tomado (auditoría 2, A11-50).
+        var esperan = await db.EnviosAEleventa.AsNoTracking()
+            .Where(e => (e.Tipo == TipoEnvioEleventa.Devolucion || e.Tipo == TipoEnvioEleventa.Cancelacion)
+                && e.Estado == EstadoEnvioEleventa.PorRevisar && e.PorRevisarPorque == MotivoPorRevisar.AnotarAMano && e.VentaId != null)
+            .Select(e => e.VentaId!.Value).Distinct().ToListAsync(ct);
+        var recientes = await db.EnviosAEleventa.AsNoTracking()
+            .Where(e => e.Tipo == TipoEnvioEleventa.Venta && e.Estado == EstadoEnvioEleventa.Enviada && e.TicketEleventa != null && e.EnviadaUtc >= desde)
+            .Select(e => e.TicketEleventa!.Value).ToListAsync(ct);
+        // Las que esperan, por su venta (una a una por el índice de VentaId, en grupos para no pasar el límite de SQLite).
+        var viejas = new List<int>();
+        foreach (var grupo in esperan.Chunk(500))
+            viejas.AddRange(await db.EnviosAEleventa.AsNoTracking()
+                .Where(e => e.Tipo == TipoEnvioEleventa.Venta && e.Estado == EstadoEnvioEleventa.Enviada && e.TicketEleventa != null
+                    && e.VentaId != null && grupo.Contains(e.VentaId.Value))
+                .Select(e => e.TicketEleventa!.Value).ToListAsync(ct));
+        return recientes.Concat(viejas).Distinct().ToList();
     }
 
     /// <summary>

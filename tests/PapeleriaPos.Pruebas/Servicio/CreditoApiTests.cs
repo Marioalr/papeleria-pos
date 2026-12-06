@@ -197,7 +197,7 @@ public sealed class CreditoApiTests(ServicioDePrueba servicio) : IClassFixture<S
     }
 
     [Fact]
-    public async Task Abonar_en_efectivo_liquida_al_peso_entra_al_corte_y_no_se_guarda_dos_veces()
+    public async Task Abonar_en_efectivo_liquida_exacto_entra_al_corte_y_no_se_guarda_dos_veces()
     {
         var c = await CajaAsync();
         var cliente = await ClienteAsync(c, "Crédito: Abona", 100000);
@@ -211,11 +211,11 @@ public sealed class CreditoApiTests(ServicioDePrueba servicio) : IClassFixture<S
         var despues = await Leer<CorteDto>(await c.Http.GetAsync($"api/turnos/{c.Turno.Id}/resumen"));
 
         Assert.Contains("La tarjeta no da cambio: abona hasta $237.45", await Error(mucho));
-        Assert.Equal((23745L, -45L, 6300L, 23745L, 0L, true), (abono.MontoCentavos, abono.RedondeoCentavos, abono.CambioCentavos, abono.SaldoAnteriorCentavos,
+        Assert.Equal((23745L, 0L, 6255L, 23745L, 0L, true), (abono.MontoCentavos, abono.RedondeoCentavos, abono.CambioCentavos, abono.SaldoAnteriorCentavos,
             abono.SaldoCentavos, abono.AbreCajon));
         Assert.Equal((abono.AbonoId, abono.FechaLocal, abono.MontoCentavos, abono.SaldoCentavos),
             (otraVez.AbonoId, otraVez.FechaLocal, otraVez.MontoCentavos, otraVez.SaldoCentavos));
-        Assert.Equal((antes.Abonos + 1, antes.AbonosEfectivoCentavos + 23700, antes.EsperadoCentavos + 23700, antes.RedondeoCentavos - 45),
+        Assert.Equal((antes.Abonos + 1, antes.AbonosEfectivoCentavos + 23745, antes.EsperadoCentavos + 23745, antes.RedondeoCentavos),
             (despues.Abonos, despues.AbonosEfectivoCentavos, despues.EsperadoCentavos, despues.RedondeoCentavos));
         Assert.Equal(0, (await CuentaAsync(c, cliente)).Credito.SaldoCentavos);
         Assert.Equal(1, EnLaBase(db => db.MovimientosCredito.Count(m => m.AbonoId == id)));

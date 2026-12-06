@@ -141,12 +141,12 @@ public class DevolucionDeEleventa
     /// <summary>Lo devuelto, exacto.</summary>
     public long TotalCentavos { get; set; }
 
-    /// <summary>Lo que salió de la caja: redondeado al peso, como el reembolso de siempre.</summary>
+    /// <summary>Lo que salió de la caja: exacto, lo devuelto (<c>DevolucionesConEleventa.DevolverAsync</c>).</summary>
     public long ReembolsoEfectivoCentavos { get; set; }
 
     public long RedondeoCentavos { get; set; }
 
-    /// <summary>La salida de efectivo del turno de la caja nueva; vacía si al redondear no salió nada.</summary>
+    /// <summary>La salida de efectivo del turno de la caja nueva; vacía si no salió nada.</summary>
     public Guid? MovimientoId { get; set; }
 }
 

@@ -56,7 +56,7 @@ public sealed class CajaCreditoTests(ServicioDePrueba servicio) : IClassFixture<
             new CobroSolicitado(FormaPago.Transferencia, 3000, "R-1")));
         await cliente.CancelarAsync(conTarjeta.VentaId!.Value, cancelacion);
 
-        // Abonos: en efectivo, con tarjeta, uno por transferencia que se cancela, y liquidar al peso ($7.45 → $7).
+        // Abonos: en efectivo, con tarjeta, uno por transferencia que se cancela, y liquidar exacto ($7.45, 2026-12-05).
         await Abonar(FormaPago.Efectivo, 2000, 5000);
         await Abonar(FormaPago.Tarjeta, 1000);
         var equivocado = await Abonar(FormaPago.Transferencia, 500);
@@ -70,9 +70,9 @@ public sealed class CajaCreditoTests(ServicioDePrueba servicio) : IClassFixture<
         var resumen = (await local.GetFromJsonAsync<CorteDto>($"api/turnos/{turno.Id}/resumen"))!;
 
         Assert.Equal(3745, fiado.CreditoCentavos);
-        Assert.Equal((745L, -45L, 0L), (liquida.MontoCentavos, liquida.RedondeoCentavos, liquida.SaldoCentavos));
+        Assert.Equal((745L, 0L, 0L), (liquida.MontoCentavos, liquida.RedondeoCentavos, liquida.SaldoCentavos));
         Assert.True(corteLocal.EnContingencia);
-        Assert.Equal((3745L, 3, 2700L, 1000L, 0L), (resumen.CreditoCentavos - inicio.CreditoCentavos, resumen.Abonos - inicio.Abonos,
+        Assert.Equal((3745L, 3, 2745L, 1000L, 0L), (resumen.CreditoCentavos - inicio.CreditoCentavos, resumen.Abonos - inicio.Abonos,
             resumen.AbonosEfectivoCentavos - inicio.AbonosEfectivoCentavos, resumen.AbonosTarjetaCentavos - inicio.AbonosTarjetaCentavos,
             resumen.AbonosTransferenciaCentavos - inicio.AbonosTransferenciaCentavos));
         Assert.Equal(

@@ -174,7 +174,13 @@ public static class ApiPuenteEleventa
         if (estado.Problema is { } problema)
             avisos.Add(problema);
         var porMandar = 0;
-        if (estado.Pendientes > 0 && (estado.PorAtender.FirstOrDefault(e => e.Estado == EstadoEnvioEleventa.Pendiente)?.Error ?? estado.UltimoError) is { } espera)
+        // Con «Escribir» apagado lo que quedó en la bandeja no se manda solo, y sin un error nada lo decía (auditoría 2, A11-52).
+        if (estado.Pendientes > 0 && !envios.EntraALaBandeja)
+        {
+            avisos.Add(CajasDelPuente.QuedaronEnLaBandeja(estado.Pendientes));
+            porMandar = estado.Pendientes;
+        }
+        else if (estado.Pendientes > 0 && (estado.PorAtender.FirstOrDefault(e => e.Estado == EstadoEnvioEleventa.Pendiente)?.Error ?? estado.UltimoError) is { } espera)
         {
             avisos.Add($"{estado.Pendientes} por mandar a eleventa: {espera}");
             porMandar = estado.Pendientes;
@@ -187,6 +193,9 @@ public static class ApiPuenteEleventa
         // El turno propio: el turno del POS en eleventa lleva más de la cuenta abierto (algún turno de aquí sigue sin su corte).
         if (await TurnoPropioEnEleventa.AvisoAsync(db, db.Reloj.GetUtcNow().UtcDateTime) is { } turnoPropio)
             avisos.Add(turnoPropio);
+        // Eleventa se actualizó a una versión de su base en la que el puente no se probó: no se le escribe (auditoría 2, A11-54).
+        if (envios.VersionSinProbarTexto() is { } version)
+            avisos.Add(version);
         // Si lo último que fue a eleventa quedó en el turno de otro cajero (revisión del PR #144).
         if (envios.AvisoDelTurno(cajaDelPos) is { } turnoDeOtro)
             avisos.Add(turnoDeOtro);

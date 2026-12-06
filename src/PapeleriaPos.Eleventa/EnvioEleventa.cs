@@ -40,6 +40,13 @@ public sealed record CajaEnEleventa(int CajaId, int CajeroId, string? Ip = null,
     public HuellaDelPuente? Huella { get; init; }
 
     /// <summary>
+    /// Las versiones de la base de eleventa en las que se escribe (<see cref="VersionDeEleventa"/>): antes de escribir, en la misma transacción, se
+    /// lee la de la base; si no es una de estas, no se escribe nada (<see cref="EleventaDeOtraVersion"/>). Sin lista (<c>null</c>), no se revisa
+    /// (las herramientas); con la lista vacía no se escribe en ninguna.
+    /// </summary>
+    public IReadOnlySet<int>? Versiones { get; init; }
+
+    /// <summary>
     /// Si quien manda todavía espera esta escritura. Se pregunta justo antes de confirmarla en eleventa: si ya la dio por
     /// perdida (tardó más de la cuenta y se dejó de esperar), se deshace en vez de confirmarse, para que no entre tarde,
     /// cuando aquí ya se decidió sin ella (revisión del 2026-10-17). Vacía, se confirma siempre.
@@ -526,12 +533,13 @@ public static partial class EnvioEleventa
     private static async Task<(TurnoDeEleventa Turno, int? Cajero)> TurnoPropioAsync(Sql sql, CajaEnEleventa caja, TurnoPropio propio, int cajero)
     {
         var abiertos = await sql.FilasAsync("SELECT ID, INICIO_EN, ID_CAJERO FROM TURNOS WHERE ID_CAJA = @caja AND TERMINO_EN IS NULL ORDER BY ID", [("caja", caja.CajaId)]);
-        if (abiertos.FirstOrDefault(t => !propio.Es(Convert.ToInt32(t[0]), (DateTime)t[1])) is { } ajeno)
+        var suyo = await DelPuenteAsync(sql, caja, propio);
+        if (abiertos.FirstOrDefault(t => !suyo(Convert.ToInt32(t[0]), (DateTime)t[1])) is { } ajeno)
             throw new InvalidOperationException(TurnoPropioEnEleventa.TurnoAjeno(caja.CajaId, (DateTime)ajeno[1]));
-        if (abiertos is [var suyo, ..])
+        if (abiertos is [var abierto, ..])
         {
-            await NadieEntroAsync(sql, caja.CajaId, (DateTime)suyo[1]);
-            return (new TurnoDeEleventa(Convert.ToInt32(suyo[0]), (DateTime)suyo[1]), suyo[2] is DBNull ? null : Convert.ToInt32(suyo[2]));
+            await NadieEntroAsync(sql, caja.CajaId, (DateTime)abierto[1]);
+            return (new TurnoDeEleventa(Convert.ToInt32(abierto[0]), (DateTime)abierto[1]), abierto[2] is DBNull ? null : Convert.ToInt32(abierto[2]));
         }
 
         var (desde, hasta) = TurnoPropioEnEleventa.Margen(propio.AbiertoLocal);
@@ -551,6 +559,22 @@ public static partial class EnvioEleventa
                 throw new InvalidOperationException(TurnoPropioEnEleventa.CajaEnUso(caja.CajaId, ingreso));
         }
         return (await AbrirTurnoAsync(sql, caja, new TurnoParaEleventa(propio.AbiertoLocal, propio.DineroInicial), cajero), cajero);
+    }
+
+    /// <summary>
+    /// Si un turno abierto de la caja del POS en eleventa es el del puente: el que está anotado en la base del POS (<see cref="TurnoPropio.Es"/>),
+    /// o uno que abrió el puente y que la base del POS ya no recuerda. Ese se reconoce porque al abrirlo el puente deja en la caja su misma hora
+    /// de inicio (<c>CAJAS.ULTIMO_INGRESO</c>; eleventa entra antes de abrir el suyo) y la IP de esta PC (<c>CAJAS.ULTIMA_IP</c>), y nadie ha
+    /// entrado a eleventa ahí desde entonces. Pasa al restaurar un respaldo del POS de antes de ese turno (el del corte Z de la noche anterior):
+    /// sin esto, el puente tomaba su propio turno por ajeno y lo del día esperaba hasta cerrarlo a mano (auditoría 2, A11-51). Quien manda lo
+    /// adopta: anota su número y su hora. Sin la IP de esta PC no se adopta nada.
+    /// </summary>
+    private static async Task<Func<int, DateTime, bool>> DelPuenteAsync(Sql sql, CajaEnEleventa caja, TurnoPropio propio)
+    {
+        var fila = caja.Ip is null ? null : await sql.FilaAsync("SELECT ULTIMO_INGRESO, ULTIMA_IP FROM CAJAS WHERE ID = @caja", [("caja", caja.CajaId)]);
+        var ingreso = fila?[0] as DateTime?;
+        var deEstaPc = fila?[1] is string ip && string.Equals(ip.Trim(), caja.Ip, StringComparison.OrdinalIgnoreCase);
+        return (id, inicio) => propio.Es(id, inicio) || deEstaPc && ingreso is { } i && TurnoPropioEnEleventa.EsElMismo(inicio, i);
     }
 
     /// <summary>
@@ -801,6 +825,9 @@ public static partial class EnvioEleventa
 
     private static async Task RevisarHuellaAsync(FbConnection c, FbTransaction tx, CajaEnEleventa caja, CancellationToken ct)
     {
+        // La versión de la base, antes que nada: en una que no se probó, ni la huella se sabe leer.
+        if (caja.Versiones is { } versiones && await VersionDeEleventa.LeerAsync(c, tx, ct) is var version && (version is null || !versiones.Contains(version.Value)))
+            throw new EleventaDeOtraVersion(version, versiones);
         if (caja.Huella is { } huella && await RestauracionDeEleventa.RevisarAsync(c, tx, huella, ct) is { } restauracion)
             throw new EleventaRestaurada(restauracion);
     }

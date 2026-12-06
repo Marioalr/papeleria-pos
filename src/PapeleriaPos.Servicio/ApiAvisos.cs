@@ -12,7 +12,8 @@ namespace PapeleriaPos.Servicio;
 
 /// <summary>
 /// Los avisos de la caja (el «!» de arriba, 2026-11-28): los que tiene puestos cada módulo (<see cref="RegistroAvisos"/>), para la caja que
-/// pregunta. Los pone y los quita cada módulo: aquí solo se leen.
+/// pregunta. Los pone y los quita cada módulo: aquí solo se leen, salvo el de las transferencias sin verificar, que depende de la hora y se
+/// revisa al leer (<see cref="TransferenciasSinVerificar"/>).
 /// <para>
 /// Y, para quien entró con «Ver y cerrar el corte del día», los de «Para revisar» (<see cref="ModulosDeAvisos.Control"/>; auditoría 2, A9-50,
 /// A3-52 y A13-56; D6): lo que antes solo avisaba Telegram, que está en pausa. No se guardan: se calculan al pedirlos con lo que ya guarda la
@@ -28,6 +29,19 @@ public static class ApiAvisos
         api.MapGet("/sucursales/{sucursalId:guid}/avisos", async (Guid sucursalId, Guid? cajaId, Guid? usuarioId, PosDbContext db, PresenciaCajas presencia,
             ILoggerFactory registros) =>
         {
+            // Lo que depende solo del paso del tiempo se revisa al leer (auditoría 2, A13-01): las transferencias sin verificar. Leer
+            // los avisos no depende de esa escritura: si no se puede guardar (dos cajas ponen el primero a la vez, o la base está
+            // ocupada), se anota y la siguiente lectura lo vuelve a revisar.
+            try
+            {
+                await TransferenciasSinVerificar.RevisarAvisoAsync(db, sucursalId);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                db.ChangeTracker.Clear();
+                registros.CreateLogger(nameof(ApiAvisos)).LogWarning(ex,
+                    "Avisos · no se pudo revisar el de las transferencias sin verificar: {Motivo} Se revisa en la siguiente lectura.", ex.Message);
+            }
             var avisos = (await new RegistroAvisos(db).VigentesAsync(sucursalId, cajaId)).Select(AvisoDto.De).ToList();
             // Los calculados no tapan a los guardados: si fallan, el «!» sigue con los de los demás módulos (y queda en el registro).
             try

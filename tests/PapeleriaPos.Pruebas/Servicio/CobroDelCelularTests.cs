@@ -96,7 +96,7 @@ public sealed class CobroDelCelularTests
     }
 
     [Fact]
-    public async Task Cobra_en_efectivo_en_el_turno_de_la_caja_principal_al_peso_con_cambio_y_otra_vez_no_lo_duplica()
+    public async Task Cobra_en_efectivo_en_el_turno_de_la_caja_principal_exacto_con_cambio_y_otra_vez_no_lo_duplica()
     {
         await using var t = await TiendaAsync();
         // Una venta de la caja antes: la del celular toma el folio que sigue de la misma serie.
@@ -105,25 +105,25 @@ public sealed class CobroDelCelularTests
         var existencia = await ExistenciaAsync(t, t.Producto.VarianteId);
         var esperado = await EsperadoAsync(t);
 
-        // Por variante y por código (con la regla del UPC): una sola línea de 3 a $23.50 = $70.50; en efectivo, $71.
+        // Por variante y por código (con la regla del UPC): una sola línea de 3 a $23.50 = $70.50; en efectivo, exacto (2026-12-05).
         var renglones = new[] { new RenglonMandado(t.Producto.VarianteId, t.Producto.Presentacion.Id, null, 2000), new RenglonMandado(null, null, "0" + Codigo, 1000) };
         var cotizado = await Leer<CotizacionDelCelularDto>(await t.Cotizar(Efectivo(Guid.Empty, renglones, 10000)));
-        Assert.Equal((1, 3m, 7050L, 7100L, 50L), (cotizado.Renglones, cotizado.Articulos, cotizado.TotalCentavos, cotizado.EfectivoCentavos, cotizado.RedondeoCentavos));
-        Assert.Equal(new PagoCotizadoDto(0, 7100, 50, 10000, 0, 2900), cotizado.Pago);
+        Assert.Equal((1, 3m, 7050L, 7050L, 0L), (cotizado.Renglones, cotizado.Articulos, cotizado.TotalCentavos, cotizado.EfectivoCentavos, cotizado.RedondeoCentavos));
+        Assert.Equal(new PagoCotizadoDto(0, 7050, 0, 10000, 0, 2950), cotizado.Pago);
         var linea = Assert.Single(cotizado.Lineas);
         Assert.Equal((t.Producto.VarianteId, 3000L, Precio, 7050L, false), (linea.VarianteId!.Value, linea.CantidadMilesimas, linea.PrecioCentavos, linea.ImporteCentavos, linea.ArticuloComun));
         // Con menos de lo que se cobra, la cotización dice cuánto falta.
-        Assert.Equal(1100, (await Leer<CotizacionDelCelularDto>(await t.Cotizar(Efectivo(Guid.Empty, renglones, 6000)))).Pago!.FaltanCentavos);
+        Assert.Equal(1050, (await Leer<CotizacionDelCelularDto>(await t.Cotizar(Efectivo(Guid.Empty, renglones, 6000)))).Pago!.FaltanCentavos);
 
         var id = Ids.Nuevo();
         var cobrado = await Leer<CobroDelCelularDto>(await t.Cobrar(Efectivo(id, renglones, 10000, visto: 7050)));
         Assert.False(cobrado.YaCobrada);
-        Assert.Equal((id, t.Caja.Id, t.Caja.Nombre, 7050L, 50L, 7100L, 10000L, 2900L), (cobrado.Id, cobrado.CajaId, cobrado.Caja, cobrado.TotalCentavos,
+        Assert.Equal((id, t.Caja.Id, t.Caja.Nombre, 7050L, 0L, 7050L, 10000L, 2950L), (cobrado.Id, cobrado.CajaId, cobrado.Caja, cobrado.TotalCentavos,
             cobrado.RedondeoCentavos, cobrado.CobradoCentavos, cobrado.RecibidoCentavos, cobrado.CambioCentavos));
         Assert.StartsWith("Encargado", cobrado.Cajero);
         Assert.Equal(cobrado.Folio, cobrado.Ticket.Folio);
         var efectivo = Assert.Single(cobrado.Cobros);
-        Assert.Equal((FormaPago.Efectivo, 7100L, 10000L, 2900L), (efectivo.Forma, efectivo.MontoCentavos, efectivo.RecibidoCentavos, efectivo.CambioCentavos));
+        Assert.Equal((FormaPago.Efectivo, 7050L, 10000L, 2950L), (efectivo.Forma, efectivo.MontoCentavos, efectivo.RecibidoCentavos, efectivo.CambioCentavos));
 
         // Otra vez el mismo (se perdió la respuesta): la misma venta, sin cobrar otra.
         var otraVez = await Leer<CobroDelCelularDto>(await t.Cobrar(Efectivo(id, renglones, 10000)));
@@ -143,7 +143,7 @@ public sealed class CobroDelCelularTests
         Assert.Equal(1, await db.Ventas.CountAsync(v => v.TurnoId == t.Turno.Id && v.Id != anterior.Id));
         // El inventario baja una vez; el efectivo cuenta en el corte de ese turno.
         Assert.Equal(existencia - 3000, await ExistenciaAsync(t, t.Producto.VarianteId));
-        Assert.Equal(esperado + 7100, await EsperadoAsync(t));
+        Assert.Equal(esperado + 7050, await EsperadoAsync(t));
         // En «Ventas del día» de la caja principal y en la bitácora, con el celular.
         var delDia = await Leer<List<VentaDelDiaDto>>(await t.Principal.GetAsync($"api/cajas/{t.Caja.Id}/ventas-del-dia"));
         Assert.Contains(delDia, v => v.Id == id && v.Folio == cobrado.Folio && v.TotalCentavos == 7050);
@@ -379,14 +379,14 @@ public sealed class CobroDelCelularTests
     {
         await using var t = await TiendaAsync();
         var renglones = new[] { new RenglonMandado(t.Producto.VarianteId, null, null, 3000) };
-        // $70.50: $20 con tarjeta, $30 por transferencia y lo demás ($20.50) en efectivo, al peso: $21.
+        // $70.50: $20 con tarjeta, $30 por transferencia y lo demás ($20.50) en efectivo, exacto.
         var cobros = new[] { new CobroSolicitado(FormaPago.Tarjeta, 2000, "4321"), new CobroSolicitado(FormaPago.Transferencia, 3000),
             new CobroSolicitado(FormaPago.Efectivo, 5000) };
-        Assert.Equal(new PagoCotizadoDto(5000, 2100, 50, 5000, 0, 2900),
+        Assert.Equal(new PagoCotizadoDto(5000, 2050, 0, 5000, 0, 2950),
             (await Leer<CotizacionDelCelularDto>(await t.Cotizar(new SolicitudCobroDelCelular(Guid.Empty, renglones, cobros)))).Pago);
         var id = Ids.Nuevo();
         var cobrado = await Leer<CobroDelCelularDto>(await t.Cobrar(new SolicitudCobroDelCelular(id, renglones, cobros)));
-        Assert.Equal((7050L, 50L, 7100L, 2900L), (cobrado.TotalCentavos, cobrado.RedondeoCentavos, cobrado.CobradoCentavos, cobrado.CambioCentavos));
+        Assert.Equal((7050L, 0L, 7050L, 2950L), (cobrado.TotalCentavos, cobrado.RedondeoCentavos, cobrado.CobradoCentavos, cobrado.CambioCentavos));
         // Solo con tarjeta: exacto, sin redondeo ni cambio.
         var conTarjeta = await Leer<CobroDelCelularDto>(await t.Cobrar(new SolicitudCobroDelCelular(Ids.Nuevo(), renglones,
             [new CobroSolicitado(FormaPago.Tarjeta, 7050)])));
@@ -397,7 +397,7 @@ public sealed class CobroDelCelularTests
         Assert.Equal(("4321", Verificacion.NoAplica), deLaVenta.Single(c => c.Forma == FormaPago.Tarjeta) is var tj ? (tj.Referencia, tj.Verificacion) : default);
         Assert.Equal(Verificacion.PorVerificar, deLaVenta.Single(c => c.Forma == FormaPago.Transferencia).Verificacion);
         var corte = await Leer<CorteDto>(await t.Principal.PostAsync($"api/turnos/{t.Turno.Id}/corte-x?usuarioId={t.Dueno.UsuarioId}", null));
-        Assert.Equal((2000L + 7050, 3000L, 2100L), (corte.TarjetaCentavos, corte.TransferenciaCentavos, corte.EfectivoVentasCentavos));
+        Assert.Equal((2000L + 7050, 3000L, 2050L), (corte.TarjetaCentavos, corte.TransferenciaCentavos, corte.EfectivoVentasCentavos));
 
         // Lo que no cuadra, en español y con su código.
         async Task<(string?, string)> Rechazo(IReadOnlyList<CobroSolicitado>? c)
@@ -406,7 +406,7 @@ public sealed class CobroDelCelularTests
             return (e.Codigo, e.Mensaje);
         }
         Assert.Equal(("pasa-del-total", "Tarjeta y transferencia no pueden pasar del total: no dan cambio."), await Rechazo([new CobroSolicitado(FormaPago.Tarjeta, 7100)]));
-        Assert.Equal(("falta", "Faltan $1.00 por cobrar."), await Rechazo([new CobroSolicitado(FormaPago.Efectivo, 7000)]));
+        Assert.Equal(("falta", "Faltan $0.50 por cobrar."), await Rechazo([new CobroSolicitado(FormaPago.Efectivo, 7000)]));
         Assert.Equal(("sin-cobro", "Falta cómo paga: efectivo, tarjeta o transferencia."), await Rechazo(null));
         Assert.Equal(("forma", "Desde el celular se cobra en efectivo, tarjeta o transferencia: lo fiado, en una caja."),
             await Rechazo([new CobroSolicitado(FormaPago.Credito, 7050)]));

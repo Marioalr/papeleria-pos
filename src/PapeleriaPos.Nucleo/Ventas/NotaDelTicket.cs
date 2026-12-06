@@ -30,6 +30,12 @@ public static class NotaDelTicket
     public static string? Recortada(string? nota) => Limpia(nota) is { } limpia ? limpia.Length > Maximo ? limpia[..Maximo].TrimEnd() : limpia : null;
 
     /// <summary>
+    /// Lo que va al principio de la nota de una venta cuyo ticket salió con otro folio que el suyo (sin conexión, con la serie de la caja):
+    /// buscar ese folio la encuentra (auditoría 2, A3-50).
+    /// </summary>
+    public static string FolioImpreso(string serie, int folio) => $"Su ticket salió con el folio {Folios.Texto(serie, folio)}.";
+
+    /// <summary>
     /// Sin caracteres de control (revisión del PR #133: llegarían a la impresora como comandos, como abrir el cajón) ni espacios
     /// de más: cada uno cuenta como un espacio.
     /// </summary>

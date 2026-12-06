@@ -132,6 +132,8 @@ public sealed class ServicioDePrueba : IAsyncLifetime, IAsyncDisposable
         Fabrica = new FabricaDePrueba(b =>
         {
             b.UseSetting("ConnectionStrings:Pos", $"Data Source={_ruta};Pooling=False").UseSetting("Respaldos:Activo", "false").UseSetting("Telegram:Activo", "false");
+            // El Firebird de las pruebas tiene la hora UTC: la de eleventa se compara solo en la prueba que lo pide (LecturaQueAvisaTests).
+            b.UseSetting("Eleventa:MinutosDeHoraDistinta", "0");
             foreach (var (clave, valor) in _ajustes)
                 b.UseSetting(clave, valor);
             if (_servicios is { } servicios)

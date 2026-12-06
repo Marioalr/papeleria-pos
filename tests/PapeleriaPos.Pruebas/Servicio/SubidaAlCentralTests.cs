@@ -207,7 +207,7 @@ public sealed class SubidaAlCentralTests : IAsyncLifetime
             Assert.DoesNotContain("Llave", System.Text.Encoding.UTF8.GetString(await File.ReadAllBytesAsync(archivo)), StringComparison.Ordinal);
 
         // Desenlazar: se borra el enlace y se apaga la bandeja.
-        var desenlazada = await (await http.PostAsJsonAsync($"{url}/desenlazar", new SolicitudDelCentral(dueno.UsuarioId))).Content.ReadFromJsonAsync<EstadoDelCentralDto>();
+        var desenlazada = await (await http.PostAsJsonAsync($"{url}/desenlazar", new SolicitudDelCentral(dueno.UsuarioId, "3333"))).Content.ReadFromJsonAsync<EstadoDelCentralDto>();
         Assert.Equal((false, false), (desenlazada!.Enlazada, desenlazada.BandejaEncendida));
         Assert.False(File.Exists(archivo));
     }
@@ -390,6 +390,14 @@ public sealed class SubidaAlCentralTests : IAsyncLifetime
             return await db.Cuadres.AsNoTracking().Where(c => c.SucursalId == sucursal).OrderBy(c => c.Id).Select(c => c.Resultado).ToListAsync();
         }
 
+        /// <summary>De cada cuadre que guardó el central, en orden: cuántos días comparó y cuáles no coincidieron (paso 6d).</summary>
+        public async Task<List<(int? Comparados, string? Distintos)>> DiasDeLosCuadresDelCentralAsync()
+        {
+            await using var db = new CentralDbContext(CentralDbContext.Opciones(carpetaDelCentral));
+            return (await db.Cuadres.AsNoTracking().Where(c => c.SucursalId == sucursal).OrderBy(c => c.Id).Select(c => new { c.DiasComparados, c.Dias }).ToListAsync())
+                .Select(c => (c.DiasComparados, c.Dias)).ToList();
+        }
+
         /// <summary>El motivo de cada aviso que el central tiene sin resolver (uno que se quita queda resuelto, no se borra).</summary>
         public async Task<List<string?>> AvisosDelCentralAsync()
         {
@@ -534,6 +542,66 @@ public sealed class SubidaAlCentralTests : IAsyncLifetime
 
         // Sin época nueva, sin aviso en la caja y sin aviso en el central.
         Assert.Equal(epoca, await e.EpocaAsync());
+        Assert.Empty(await e.AvisosDelCuadreEnLaTiendaAsync());
+        Assert.Empty(await e.AvisosDelCentralAsync());
+    }
+
+    /// <summary>
+    /// El día como negocio de punta a punta (docs/propuestas/central-cuadre.md, paso 6d), con el trabajador y el central de verdad: los dos
+    /// dicen la misma versión del programa, así que el central arma el corte de los 8 días sobre la réplica y coincide. Si la réplica
+    /// cambia por fuera en algo que el corte lee, no coinciden ni las filas ni el día: la tienda corrige la fila por el camino de
+    /// siempre, el día vuelve a coincidir y en ningún lado quedó un aviso del día.
+    /// </summary>
+    [Fact]
+    public async Task El_dia_se_compara_de_punta_a_punta_y_al_corregirse_la_fila_vuelve_a_coincidir()
+    {
+        await using var e = await EnlazadasParaElCuadreAsync("dia");
+        var (tienda, subida, reloj) = (e.Tienda, e.Subida, e.Reloj);
+        // Un turno abierto hace una hora: el corte de hoy ya tiene lo esperado en su caja.
+        Guid turno;
+        await using (var db = tienda.Base())
+        {
+            var sucursal = await IdentidadDeLaInstalacion.SucursalRequeridaAsync(db);
+            var abierto = new PapeleriaPos.Nucleo.Turnos.Turno
+            {
+                SucursalId = sucursal, CajaId = (await db.Cajas.AsNoTracking().OrderBy(c => c.Nombre).FirstAsync(c => c.SucursalId == sucursal)).Id,
+                CajeroId = (await db.Usuarios.AsNoTracking().OrderBy(u => u.Nombre).FirstAsync()).Id, AbiertoUtc = reloj.AhoraUtc.AddHours(-1), FondoCentavos = 50_000,
+            };
+            db.Turnos.Add(abierto);
+            await db.SaveChangesAsync();
+            turno = abierto.Id;
+        }
+
+        // Sube todo y cuadra: las filas y los 8 días.
+        await e.HastaAlDiaAsync();
+        Assert.Equal(ComoVaElCuadre.Coincide, subida.Cuadre.Como);
+        Assert.Equal(["cuadra"], await e.CuadresDelCentralAsync());
+        Assert.Equal([((int?)8, (string?)"[]")], await e.DiasDeLosCuadresDelCentralAsync());
+        Assert.Empty(subida.Cuadre.Dias);
+
+        // En la réplica cambia el fondo de ese turno: ya no coinciden ni la fila ni lo esperado de hoy.
+        Assert.Equal(1, await e.AlterarLaReplicaAsync("UPDATE \"Turnos\" SET \"FondoCentavos\" = \"FondoCentavos\" + 100"));
+        reloj.Avanzar(SubidaAlCentral.CuadreAlMenosCada);
+        await subida.VueltaAsync(CancellationToken.None);
+        Assert.Equal(["cuadra", "distinto", "distinto"], await e.CuadresDelCentralAsync());
+        var dias = await e.DiasDeLosCuadresDelCentralAsync();
+        // El que comparó el día dice el día y la partida, sin importes; el de los tramos no lleva días.
+        var hoy = DateOnly.FromDateTime(PapeleriaPos.Nucleo.HoraMexico.ALocal(reloj.AhoraUtc));
+        Assert.Equal(((int?)8, (string?)$"[{{\"fecha\":\"{hoy:yyyy-MM-dd}\",\"partidas\":[\"turnos.{turno:D}.esperado\"]}}]"), dias[1]);
+        Assert.Equal(((int?)null, (string?)null), dias[2]);
+        // Las filas lo explican: se corrige, y nadie avisa del día.
+        Assert.Equal((ComoVaElCuadre.Corrigiendo, 0), (subida.Cuadre.Como, subida.Cuadre.Dias.Count));
+        Assert.Equal(["Turnos"], await e.MarcasAsync());
+        Assert.Empty(await e.AvisosDelCuadreEnLaTiendaAsync());
+        Assert.Empty(await e.AvisosDelCentralAsync());
+
+        // Sube la fila y, al minuto, cuadran otra vez las filas y los 8 días.
+        await e.HastaAlDiaAsync();
+        reloj.Avanzar(SubidaAlCentral.EntreCuadres);
+        await subida.VueltaAsync(CancellationToken.None);
+        Assert.Equal(["cuadra", "distinto", "distinto", "cuadra"], await e.CuadresDelCentralAsync());
+        Assert.Equal(((int?)8, (string?)"[]"), (await e.DiasDeLosCuadresDelCentralAsync())[^1]);
+        Assert.Equal(ComoVaElCuadre.Coincide, subida.Cuadre.Como);
         Assert.Empty(await e.AvisosDelCuadreEnLaTiendaAsync());
         Assert.Empty(await e.AvisosDelCentralAsync());
     }

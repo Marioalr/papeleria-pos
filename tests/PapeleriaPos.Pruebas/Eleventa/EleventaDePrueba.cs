@@ -1,24 +1,41 @@
 using FirebirdSql.Data.FirebirdClient;
 using PapeleriaPos.Eleventa;
+using Xunit.Abstractions;
+using Xunit.Sdk;
 
 namespace PapeleriaPos.Pruebas.Eleventa;
 
 /// <summary>
 /// Una prueba contra un Firebird de verdad. Solo corre donde hay uno de prueba en esta misma PC (nunca el de la tienda),
 /// dicho en la variable <c>PRUEBAS_FIREBIRD</c> como «servidor:puerto» (por ejemplo «127.0.0.1:3055»); la clave va en
-/// <c>PRUEBAS_FIREBIRD_CLAVE</c> o es la de omisión de Firebird. En el CI no hay: ahí se salta.
+/// <c>PRUEBAS_FIREBIRD_CLAVE</c> o es la de omisión de Firebird. Sin la variable se salta.
 /// <para>
 /// Las bases de prueba las crea el servidor, en su propio disco: en la carpeta temporal de esta PC, o en la que diga
 /// <c>PRUEBAS_FIREBIRD_CARPETA</c> si el Firebird corre en un contenedor (por ejemplo «/firebird/data» con
 /// jacobalberty/firebird:2.5-ss, publicado solo en 127.0.0.1).
 /// </para>
+/// <para>
+/// En el CI corren en su propio trabajo, «firebird» (<c>.github/workflows/pruebas.yml</c>), con un Firebird 2.5 en un
+/// contenedor; en «linux» y «windows» se saltan. Ese trabajo las escoge por la marca <c>Category=Firebird</c> que les pone
+/// este atributo, así que toda prueba nueva con <c>[FactConFirebird]</c> entra sola.
+/// </para>
 /// </summary>
-public sealed class FactConFirebirdAttribute : FactAttribute
+[TraitDiscoverer("PapeleriaPos.Pruebas.Eleventa.MarcaDeFirebird", "PapeleriaPos.Pruebas")]
+public sealed class FactConFirebirdAttribute : FactAttribute, ITraitAttribute
 {
     public FactConFirebirdAttribute()
     {
         if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("PRUEBAS_FIREBIRD")))
             Skip = "Sin Firebird de prueba (variable PRUEBAS_FIREBIRD).";
+    }
+}
+
+/// <summary>La marca <c>Category=Firebird</c> de cada <see cref="FactConFirebirdAttribute"/>, para escogerlas con <c>--filter</c>.</summary>
+public sealed class MarcaDeFirebird : ITraitDiscoverer
+{
+    public IEnumerable<KeyValuePair<string, string>> GetTraits(IAttributeInfo traitAttribute)
+    {
+        yield return new("Category", "Firebird");
     }
 }
 
@@ -55,6 +72,8 @@ public sealed class EleventaDePrueba : IAsyncDisposable
         await conexion.OpenAsync();
         foreach (var sentencia in Esquema)
             await EjecutarAsync(conexion, sentencia);
+        // La versión de la base, la de la tienda: el puente solo escribe en una versión probada (VersionDeEleventa).
+        await EjecutarAsync(conexion, $"INSERT INTO SCHEMA_INFO (VERSION_DB) VALUES ({VersionDeEleventa.DeLaTienda})");
         return new EleventaDePrueba(servidor, conexion);
     }
 
@@ -335,6 +354,8 @@ public sealed class EleventaDePrueba : IAsyncDisposable
         CREATE TABLE CORTE_VENTAS_DEPTO_OPERACIONES (ID TLLAVE NOT NULL, ID_DEPARTAMENTO TLLAVE, ACUMULADO_VENTAS TMONEDA, ID_OPERACION TLLAVE,
             ACUMULADO_GANANCIAS TCURRENCY DEFAULT 0, CONSTRAINT PK_CORTE_VENTAS_DEPTO_OPERACION PRIMARY KEY (ID))
         """,
+        // La versión de la base (SCHEMA_INFO.VERSION_DB), como en la tienda.
+        "CREATE TABLE SCHEMA_INFO (VERSION_DB INTEGER)",
         .. Generadores.Select(g => $"CREATE GENERATOR {g}"),
         .. Triggers.Select(t => $"""
             CREATE TRIGGER {t.Generador[4..^3]}_BI FOR {t.Tabla} ACTIVE BEFORE INSERT POSITION 0

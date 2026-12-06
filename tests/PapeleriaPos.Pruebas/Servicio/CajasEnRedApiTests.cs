@@ -108,7 +108,7 @@ public class CajasEnRedApiTests(ServicioDePrueba servicio) : IClassFixture<Servi
         var dueno = (await (await Local().PostAsJsonAsync("api/sesion", new SolicitudEntrada("dueno", "3333"))).Content.ReadFromJsonAsync<SesionDto>())!;
         var cajero = (await (await Local().PostAsJsonAsync("api/sesion", new SolicitudEntrada("cajero", "1111"))).Content.ReadFromJsonAsync<SesionDto>())!;
         var sinPermiso = await Local().PostAsJsonAsync($"api/cajas/{primera.Caja.Id}/quitar-equipo", new SolicitudQuitarEquipo(cajero.UsuarioId));
-        var quitar = await Local().PostAsJsonAsync($"api/cajas/{primera.Caja.Id}/quitar-equipo", new SolicitudQuitarEquipo(dueno.UsuarioId));
+        var quitar = await Local().PostAsJsonAsync($"api/cajas/{primera.Caja.Id}/quitar-equipo", new SolicitudQuitarEquipo(dueno.UsuarioId, "3333"));
         var despues = await DesdeOtraPc(reemplazo.Llave).GetAsync("api/cajas");
 
         Assert.Equal(primera.Caja.Id, reemplazo.Caja.Id);

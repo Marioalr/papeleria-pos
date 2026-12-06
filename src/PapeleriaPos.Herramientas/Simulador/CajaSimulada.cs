@@ -160,12 +160,17 @@ public sealed class CajaSimulada
     // ── Abrir la caja ───────────────────────────────────────────────────────
 
     /// <summary>
-    /// Como al abrir la caja nueva: el latido y el aviso empiezan, baja su copia completa y arma su foto; quien atiende entra
-    /// (las fichas y su PIN) y abre su turno; la pantalla de venta pide lo suyo. Si quedó abierto un turno de otra corrida, el
-    /// encargado lo cierra antes con lo que debe haber.
+    /// Como al abrir la caja nueva: dice qué impresora de tickets tiene (como la ventana), el latido y el aviso empiezan, baja su
+    /// copia completa y arma su foto; quien atiende entra (las fichas y su PIN) y abre su turno; la pantalla de venta pide lo suyo.
+    /// Si quedó abierto un turno de otra corrida, el encargado lo cierra antes con lo que debe haber.
     /// </summary>
     public async Task AbrirAsync(CancellationToken ct)
     {
+        // La ventana de una PC lo dice al abrir y cada 2 s (CanalDelCelular); la caja simulada no tiene impresora: "". Sin esto, la caja
+        // principal la toma por el celular (TipoDeEquipo, auditoría 2, A6-11) y su copia viene sin los PIN: con la red lenta, ni quien
+        // atiende entra ni el encargado autoriza con ella.
+        await new CanalDelCelular(_red.Fondo, Conexion).PorImprimirAsync(Caja.Id);
+
         var inicio = Stopwatch.GetTimestamp();
         Contingencia.Iniciar();
         while (Contingencia.Foto is null)
@@ -563,7 +568,7 @@ public sealed class CajaSimulada
         }
     }
 
-    /// <summary>Lo que dio el cliente: tarjeta o transferencia exactas; en efectivo, lo redondeado al peso o un billete que alcance.</summary>
+    /// <summary>Lo que dio el cliente: tarjeta o transferencia exactas; en efectivo, lo exacto o un billete que alcance.</summary>
     private List<CobroSolicitado> Cobros(Venta venta, TicketDelGuion t)
     {
         var referencia = $"SIM{Numero}-{t.Numero:0000}";
@@ -784,7 +789,8 @@ public sealed class CajaSimulada
         ComprobanteDevolucionDto comprobante;
         try
         {
-            comprobante = await ConAutorizacionAsync(AccionControlada.Devolucion, suyo.ImporteCentavos, $"Devolución del ticket {venta.Folio}",
+            // El tope del cajero es por ticket: la autorización es por lo ya devuelto de él más lo de ahora.
+            comprobante = await ConAutorizacionAsync(AccionControlada.Devolucion, encontrada.DevueltoCentavos + suyo.ImporteCentavos, $"Devolución del ticket {venta.Folio}",
                 id => Cliente.DevolverAsync(encontrada.Id, solicitud with { AutorizacionId = id }));
         }
         catch (ErrorCaja ex) when (ex.Codigo == "sin-conexion")
@@ -864,7 +870,12 @@ public sealed class CajaSimulada
         return true;
     }
 
-    /// <summary>Lo hace quien atiende; si la caja principal pide autorización, el encargado la da con su PIN y se hace otra vez.</summary>
+    /// <summary>
+    /// Lo hace quien atiende; si la caja principal pide autorización, el encargado la da con su PIN y se hace otra vez. Lo que pasa por
+    /// aquí (devolver, cancelar) solo se hace con la caja principal, y una autorización hecha con la copia no le vale: si la red quedó lenta
+    /// o se cayó en medio, la autorización saldría de la copia y la caja principal la pediría otra vez. Entonces se espera, como sin
+    /// conexión, y se intenta de nuevo con la caja principal (lo que haría quien atiende).
+    /// </summary>
     private async Task<T> ConAutorizacionAsync<T>(AccionControlada accion, long montoCentavos, string detalle, Func<Guid?, Task<T>> hacer)
     {
         try
@@ -873,13 +884,20 @@ public sealed class CajaSimulada
         }
         catch (ErrorCaja ex) when (ex.Codigo == "requiere-autorizacion")
         {
+            if (!Contingencia.EnLinea)
+                throw new ErrorCaja(AutorizacionConLaCopia, "sin-conexion");
             var inicio = Stopwatch.GetTimestamp();
             var autorizacion = await Cliente.AutorizarAsync(new SolicitudAutorizacion(accion, Caja.SucursalId, Caja.Id, Cajero.UsuarioId,
                 _opciones.Encargado.Usuario, _opciones.Encargado.Pin, montoCentavos, detalle));
+            // Pasó su plazo y se hizo con la copia (la red quedó lenta mientras tanto): tampoco le vale a la caja principal.
+            if (!Contingencia.EnLinea)
+                throw new ErrorCaja(AutorizacionConLaCopia, "sin-conexion");
             _mediciones.Anotar(Operacion.Autorizar, inicio);
             return await hacer(autorizacion.Id);
         }
     }
+
+    private const string AutorizacionConLaCopia = "La caja principal no contesta a tiempo: la autorización se hace con ella, otro rato.";
 
     // ── Lo que espera a la caja principal ───────────────────────────────────
 

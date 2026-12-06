@@ -8,6 +8,11 @@
 # se salta todo el flujo (con paths-ignore las dos se quedaban esperando y el PR no se podía fusionar, como el #81): las
 # dos se saltan con su condición, y GitHub cuenta un trabajo saltado como aprobado. Por lo mismo, solo se saltan si
 # «cambios» dijo que es solo documentación: si «cambios» falla, corren (si no, un PR con código pasaría sin pruebas).
+#
+# Las pruebas del puente contra un Firebird de verdad ([FactConFirebird]: lo que el puente escribe en eleventa) se saltan
+# en «windows» y «linux», que no tienen Firebird. Corren en su propio trabajo, «firebird», con un Firebird 2.5 en un
+# contenedor (auditoría 2, A3-01). Ese trabajo NO está en la regla: si sale inestable, se ve en rojo en el PR pero no
+# impide fusionar. Usa solo bases inventadas que crean las mismas pruebas, nunca una de la tienda.
 name: Pruebas
 
 on:
@@ -110,5 +115,84 @@ jobs:
         with:
           name: tiempos-linux
           path: resultados-pruebas/*.trx
+          retention-days: 5
+          if-no-files-found: ignore
+
+  # Las pruebas del puente contra Firebird (A3-01). Aparte de «linux», y fuera de la regla «Pruebas antes de fusionar»,
+  # al menos al principio: si con carga sale inestable, no detiene todos los PR. Firebird 2.5 (SuperServer, Linux, 64
+  # bits), la misma imagen que el contenedor de prueba de la PC de desarrollo, fijada por su huella para que no cambie
+  # sola. Cada prueba crea su base vacía, con las tablas de eleventa, dentro del contenedor (/firebird/data), y la borra
+  # al terminar. La clave es la de omisión de Firebird: el contenedor solo vive lo que dura el trabajo.
+  firebird:
+    needs: cambios
+    if: ${{ !cancelled() && needs.cambios.outputs.codigo != 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      firebird:
+        image: jacobalberty/firebird@sha256:6efd02fc057818e3f9b5da77d56997bafd883a582e666cf7e5371aefec7f84ac
+        env:
+          ISC_PASSWORD: masterkey
+        ports:
+          - 3050:3050
+    env:
+      PRUEBAS_FIREBIRD: 127.0.0.1:3050
+      PRUEBAS_FIREBIRD_CLAVE: masterkey
+      PRUEBAS_FIREBIRD_CARPETA: /firebird/data
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      # Al arrancar, el contenedor prende Firebird una vez para poner la clave, lo apaga y lo vuelve a prender: el puerto
+      # abierto no basta. Listo es: ya corre el Firebird definitivo (fbguard sin «-daemon») y acepta la clave.
+      - name: Esperar a que Firebird acepte la clave
+        env:
+          CONTENEDOR: ${{ job.services.firebird.id }}
+        run: |
+          for intento in $(seq 1 60); do
+            if docker exec "$CONTENEDOR" sh -c 'ps -eo args | grep -qx /usr/local/firebird/bin/fbguard' \
+              && docker exec "$CONTENEDOR" /usr/local/firebird/bin/gsec -user SYSDBA -password "$PRUEBAS_FIREBIRD_CLAVE" -display > /dev/null; then
+              echo "Firebird listo (intento $intento)."
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "Firebird no quedó listo en 2 minutos."
+          docker logs "$CONTENEDOR" || true
+          exit 1
+
+      # Solo las [FactConFirebird] (marca Category=Firebird): las demás ya corren en «linux».
+      - name: Pruebas con Firebird
+        run: dotnet test tests/PapeleriaPos.Pruebas -c Release --filter "Category=Firebird" --logger trx --results-directory resultados-firebird
+
+      # Una prueba saltada sale «aprobada»: si faltara la variable, o si la marca dejara de escogerlas, el trabajo saldría
+      # en verde sin probar nada. Aquí se exige que haya corrido al menos una y que todas hayan pasado.
+      - name: Revisar que sí corrieron
+        run: |
+          shopt -s nullglob
+          archivos=(resultados-firebird/*.trx)
+          if [ "${#archivos[@]}" -ne 1 ]; then
+            echo "Se esperaba un .trx y hay ${#archivos[@]}."
+            exit 1
+          fi
+          contadores=$(grep -o '<Counters [^>]*>' "${archivos[0]}")
+          echo "$contadores"
+          total=$(echo "$contadores" | grep -oE ' total="[0-9]+"' | grep -oE '[0-9]+')
+          pasaron=$(echo "$contadores" | grep -oE ' passed="[0-9]+"' | grep -oE '[0-9]+')
+          if [ -z "$total" ] || [ -z "$pasaron" ] || [ "$total" -eq 0 ] || [ "$pasaron" -ne "$total" ]; then
+            echo "Se esperaba que corrieran y pasaran todas: pasaron $pasaron de $total."
+            exit 1
+          fi
+          echo "Corrieron y pasaron $pasaron de $total."
+
+      - name: Guardar los tiempos de las pruebas
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tiempos-firebird
+          path: resultados-firebird/*.trx
           retention-days: 5
           if-no-files-found: ignore

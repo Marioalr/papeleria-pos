@@ -53,7 +53,7 @@ else
 
     <h4>Alertas</h4>
     <div class="alertas">
-        @* La base dañada después de un apagón siempre se avisa: no se ofrece apagarla. *@
+        @* La base dañada (revisada en cada arranque) siempre se avisa: no se ofrece apagarla. *@
         @foreach (var tipo in Enum.GetValues<TipoAlerta>().Where(t => t != TipoAlerta.BaseDanada))
         {
             var t = tipo;
@@ -223,7 +223,7 @@ else
         TipoAlerta.Credito => "Crédito: fiar arriba del límite, ajustes de saldo y lo de sin conexión que no cuadró (no avisa los tuyos)",
         TipoAlerta.FueraDeCorte => "Venta, abono o entrada/salida sin conexión que llegó cuando su turno ya tenía corte",
         TipoAlerta.CreditoVencido => "Crédito vencido: lo fiado que pasó su plazo sin pagarse (una vez por compra, en horario)",
-        TipoAlerta.BaseDanada => "La base no pasó la revisión después de un apagón (siempre se avisa)",
+        TipoAlerta.BaseDanada => "La base no pasó la revisión al arrancar (siempre se avisa)",
         TipoAlerta.CobradaDosVeces => "Impresión de Control Print cobrada dos veces: en la caja 2 y en la caja principal",
         _ => "Resumen del día (con el último corte)",
     };

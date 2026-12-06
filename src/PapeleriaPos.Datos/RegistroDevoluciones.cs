@@ -49,7 +49,9 @@ public sealed class RegistroDevoluciones(PosDbContext db)
         var numero = leido.Numero;
         var ventas = db.Ventas.Include(v => v.Lineas).Include(v => v.Cobros).Where(v => v.SucursalId == sucursalId);
         if (leido.Serie is { } serie)
-            return await ventas.SingleOrDefaultAsync(v => v.Serie == serie && v.Folio == numero, ct);
+            return await ventas.SingleOrDefaultAsync(v => v.Serie == serie && v.Folio == numero, ct)
+                // El ticket salió con ese folio de la caja, pero la venta ya estaba con otro (auditoría 2, A3-50): su nota lo dice.
+                ?? await ventas.Where(RegistroCaja.ConFolioImpreso(serie, numero)).OrderByDescending(v => v.PagadaUtc).FirstOrDefaultAsync(ct);
 
         // En el piloto, el ticket impreso lleva el folio de eleventa (solo número) si eleventa contestó a tiempo; si no, el de
         // la caja, ahora sin letra. Si eleventa repitió el folio en otra caja, o es a la vez de eleventa y sin letra de aquí, la caja
@@ -145,8 +147,17 @@ public sealed class RegistroDevoluciones(PosDbContext db)
                 throw new InvalidOperationException("El ticket cambió mientras tanto (se canceló o se devolvió algo en otra caja): vuelve a buscarlo.");
 
             var control = new ServicioControl(db);
-            await control.RequerirAsync(devolucion.UsuarioId, venta.SucursalId, devolucion.CajaId, accion, devolucion.TotalCentavos, detalle,
-                autorizacionId, devolucion.Motivo, venta.Id, ct);
+            // El tope del permiso es por ticket (auditoría 2, A9-51): cuenta lo que ya se devolvió de él. La bitácora guarda lo de esta.
+            var anteriores = await db.Devoluciones.AsNoTracking().Where(d => d.VentaId == venta.Id).ToListAsync(ct);
+            var monto = anteriores.Sum(d => d.TotalCentavos) + devolucion.TotalCentavos;
+            detalle += Desglose(venta, devolucion, anteriores, monto);
+            // Lo de una transferencia que sigue por verificar se regresa con la autorización de quien las verifica (D4, 2026-12-03).
+            if (CalculoDevolucion.RegresaUnaPorVerificar(venta, devolucion, anteriores)
+                && !await control.PuedeAsync(devolucion.UsuarioId, AccionControlada.VerificarTransferencia, ct))
+                await ConQuienVerificaAsync(control, venta, devolucion, accion, monto, detalle, autorizacionId, ct);
+            else
+                await control.RequerirAsync(devolucion.UsuarioId, venta.SucursalId, devolucion.CajaId, accion, monto, detalle,
+                    autorizacionId, devolucion.Motivo, venta.Id, ct, montoBitacora: devolucion.TotalCentavos);
             devolucion.AutorizoId = autorizacionId is { } id ? (await db.Autorizaciones.FindAsync([id], ct))?.AutorizadorId : null;
 
             var inventario = new RegistroInventario(db);
@@ -207,6 +218,47 @@ public sealed class RegistroDevoluciones(PosDbContext db)
             db.ChangeTracker.Clear();
             throw;
         }
+    }
+
+    /// <summary>
+    /// Lo que la bitácora dice además de qué ticket: lo que suman las devoluciones del ticket si ya tenía alguna (con eso se revisó el
+    /// permiso), y lo que no sale de la caja por cómo se pagó (D4).
+    /// </summary>
+    private static string Desglose(Venta venta, Devolucion devolucion, IReadOnlyList<Devolucion> anteriores, long monto)
+    {
+        var partes = new List<string>();
+        if (anteriores.Count > 0)
+            partes.Add($"con lo ya devuelto del ticket, {AlertasTelegram.Dinero(monto)}");
+        var porSuMedio = CalculoDevolucion.PorSuMedio(venta, devolucion, anteriores);
+        if (!devolucion.EsCancelacion && porSuMedio.PorSuMedioCentavos > 0)
+            partes.Add($"se regresan {AlertasTelegram.Dinero(porSuMedio.PorSuMedioCentavos)} por transferencia");
+        if (porSuMedio.NoLlegoCentavos > 0)
+            partes.Add($"la transferencia se rechazó: no se regresan {AlertasTelegram.Dinero(porSuMedio.NoLlegoCentavos)}");
+        return partes.Count == 0 ? "" : $" ({string.Join("; ", partes)})";
+    }
+
+    /// <summary>
+    /// Se regresa por transferencia algo de una que sigue por verificar y quien lo hace no verifica transferencias (D4, 2026-12-03): la
+    /// autorización tiene que ser de quien sí las verifica, aunque lo devuelto quepa en su tope. Se gasta aquí y queda en la bitácora a
+    /// nombre de quien autorizó. Quien autoriza ya mostró que puede hacerlo por ese monto al dar su PIN (ServicioControl.AutorizarAsync).
+    /// </summary>
+    private async Task ConQuienVerificaAsync(ServicioControl control, Venta venta, Devolucion devolucion, AccionControlada accion, long monto, string detalle,
+        Guid? autorizacionId, CancellationToken ct)
+    {
+        if ((await control.EvaluarAsync(devolucion.UsuarioId, venta.SucursalId, accion, monto, ct)).Nivel == NivelPermiso.NoPermitido)
+            throw new PermisoRequerido(accion, NivelPermiso.NoPermitido, Permisos.SinPermiso(accion));
+        var verifican = (await control.QuienesPuedenAsync(venta.SucursalId, AccionControlada.VerificarTransferencia, ct)).ToList();
+        var porque = $"La transferencia de este ticket sigue por verificar: lo autoriza quien verifica transferencias ({Permisos.Nombres(verifican)}).";
+        if (autorizacionId is not { } id || await db.Autorizaciones.FindAsync([id], ct) is not { } autorizacion)
+            throw new PermisoRequerido(accion, NivelPermiso.RequiereAutorizacion, porque);
+        if (!await control.PuedeAsync(autorizacion.AutorizadorId, AccionControlada.VerificarTransferencia, ct))
+        {
+            var quien = (await db.Usuarios.FindAsync([autorizacion.AutorizadorId], ct))?.Nombre ?? "Quien autorizó";
+            throw new PermisoRequerido(accion, NivelPermiso.RequiereAutorizacion, $"{quien} no verifica transferencias. {porque}");
+        }
+        autorizacion.Usar(accion, venta.SucursalId, monto, Ahora);
+        control.Registrar(venta.SucursalId, devolucion.CajaId, devolucion.UsuarioId, accion, $"{detalle}. Motivo: {devolucion.Motivo}",
+            devolucion.TotalCentavos, venta.Id, autorizacion.AutorizadorId, ResultadoBitacora.Autorizado);
     }
 
     private async Task<Venta> VentaAsync(Guid ventaId, CancellationToken ct) =>

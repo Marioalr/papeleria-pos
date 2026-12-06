@@ -573,6 +573,26 @@ public sealed class Contingencia
     public SaldosCreditoDto? Saldos => _saldos;
     public int UltimoFolio => _almacen.Leer<int?>("folio") ?? 0;
 
+    /// <summary>
+    /// La serie de lo que esta caja cobra sin conexión, la de <see cref="UltimoFolio"/>: la suya o, en la caja principal, la
+    /// <see cref="Folios.PrincipalSinConexion"/> (D7, 2026-12-03). Vacía mientras no hay copia: el servicio toma la de la caja.
+    /// </summary>
+    private string? SerieSinConexion => CopiaCargada()?.Paquete.Caja.Serie is { } serie ? Folios.SinConexion(serie) : null;
+
+    /// <summary>
+    /// En la caja principal, el último folio sin letra que imprimió en línea: sin conexión ya usa la P (D7), así que
+    /// <see cref="UltimoFolio"/> ya no lo lleva. Si se restaura un respaldo, el consecutivo sin letra regresa; al volver se le dice este
+    /// (<see cref="SiCambioLaBaseAsync"/>) para no dar otra vez el folio de un ticket que ya salió. Recién actualizada, hasta su primer
+    /// cobro en línea, no lo tiene aparte: el de antes era el de <see cref="UltimoFolio"/>, y se toma ese (el servicio se queda con el
+    /// mayor: si ya era de la P, un salto en el consecutivo es mejor que un folio repetido).
+    /// </summary>
+    private int UltimoFolioEnLinea => _almacen.Leer<int?>(ClaveFolioEnLinea) ?? UltimoFolio;
+
+    private const string ClaveFolioEnLinea = "folio-en-linea";
+
+    /// <summary>Esta caja es la principal, según su copia (sin copia no se sabe).</summary>
+    private bool EsLaPrincipal => CopiaCargada()?.Paquete.Caja.Serie == Folios.SinLetra;
+
     private const string ClaveTramite = "tramite";
 
     private readonly SemaphoreSlim _folioDeTramite = new(1, 1);
@@ -950,7 +970,9 @@ public sealed class Contingencia
             if (TurnoGuardado(caja) is { } turno && !_almacen.SinSubir(turno.Id) && await DarDeAltaElTurnoAsync(turno) is { } porque)
                 await GuardarTurnoSinAltaAsync(turno, porque);
             if (UltimoFolio > 0)
-                await _http.PostAsync<object>($"api/cajas/{caja}/folio-usado", new FolioUsadoDto(UltimoFolio), sinRespuesta: true, espera: EsperaSubida);
+                await _http.PostAsync<object>($"api/cajas/{caja}/folio-usado", new FolioUsadoDto(UltimoFolio, SerieSinConexion), sinRespuesta: true, espera: EsperaSubida);
+            if (EsLaPrincipal && UltimoFolioEnLinea is > 0 and var sinLetra)
+                await _http.PostAsync<object>($"api/cajas/{caja}/folio-usado", new FolioUsadoDto(sinLetra, Folios.SinLetra), sinRespuesta: true, espera: EsperaSubida);
         }
         catch (ErrorCaja ex) when (ex.Codigo == "sin-conexion")
         {
@@ -1203,7 +1225,11 @@ public sealed class Contingencia
 
     /// <summary>
     /// Sube la bandeja en orden. Lo que el servicio rechaza queda marcado con su motivo (para revisarlo) y se reintenta
-    /// más tarde; nada se borra. Al final avisa el último folio usado, para que la serie siga después de él.
+    /// más tarde; nada se borra. Al final avisa el último folio usado, para que la serie siga después de él. Lo que sigue de un
+    /// turno en el que algo no pudo subir espera detrás de lo que falló (auditoría 2, A3-54): si no, su corte subía antes que eso, y eso
+    /// entraba después fuera del corte. Un turno que se abrió después también espera (la caja principal no abre otro mientras ese siga
+    /// abierto). Lo que no es de un turno (la bitácora) sigue subiendo. Espera <see cref="EsperaDetrasDeUnError"/>, como lo demás por
+    /// subir: la caja sigue sin conexión y lo reintenta con cada latido.
     /// </summary>
     public async Task SubirAsync()
     {
@@ -1212,20 +1238,32 @@ public sealed class Contingencia
         try
         {
             _ultimoReintentoUtc = Ahora;
+            var detenidos = new HashSet<Guid>();
             foreach (var elemento in _almacen.PorSubir(conErrores: true))
             {
+                var turno = TurnoDe(elemento);
+                if (turno is { } esperando && (detenidos.Contains(esperando) || (elemento.Ruta == RutaAbrirTurno && detenidos.Count > 0)))
+                {
+                    detenidos.Add(esperando);
+                    continue;
+                }
                 try
                 {
                     await _http.PostJsonAsync(elemento.Ruta, elemento.Json, EsperaSubida);
                     await _almacen.MarcarSubidoAsync(elemento.Orden, Ahora);
+                    _fallaDesde.Remove(elemento.Orden);
                 }
                 catch (ErrorCaja ex) when (ex.Codigo != "sin-conexion")
                 {
                     await _almacen.MarcarErrorAsync(elemento.Orden, ex.Message);
+                    if (!_fallaDesde.TryGetValue(elemento.Orden, out var desde))
+                        _fallaDesde[elemento.Orden] = desde = Ahora;
+                    if (turno is { } conError && Ahora - desde < EsperaDetrasDeUnError)
+                        detenidos.Add(conError);
                 }
             }
             if (_conexion.CajaId is { } caja && UltimoFolio > 0)
-                await _http.PostAsync<object>($"api/cajas/{caja}/folio-usado", new FolioUsadoDto(UltimoFolio), sinRespuesta: true, espera: EsperaSubida);
+                await _http.PostAsync<object>($"api/cajas/{caja}/folio-usado", new FolioUsadoDto(UltimoFolio, SerieSinConexion), sinRespuesta: true, espera: EsperaSubida);
         }
         catch (ErrorCaja ex) when (ex.Codigo == "sin-conexion")
         {
@@ -1239,6 +1277,47 @@ public sealed class Contingencia
         {
             _subida.Release();
             Recontar();
+        }
+    }
+
+    private const string RutaAbrirTurno = "api/bandeja/turnos";
+
+    /// <summary>
+    /// Cuánto espera lo que sigue de un turno detrás de lo que no pudo subir (A3-54). Un error que no es de red suele pasar solo (la base
+    /// ocupada, el servicio que se reinicia). Si sigue, lo demás sube como antes y lo que falló entra después «fuera de corte», con su
+    /// aviso: la caja no se queda sin conexión por un renglón que alguien tiene que revisar.
+    /// </summary>
+    internal static readonly TimeSpan EsperaDetrasDeUnError = TimeSpan.FromMinutes(2);
+
+    /// <summary>Desde cuándo falla cada renglón de la bandeja (por su orden), mientras no sube.</summary>
+    private readonly Dictionary<long, DateTime> _fallaDesde = [];
+
+    /// <summary>
+    /// El turno de lo que sube (abrirlo, una venta, un abono, una entrada o salida, su corte); vacío en lo que no es de un turno (la
+    /// bitácora) o si no se puede leer.
+    /// </summary>
+    internal static Guid? TurnoDe(ElementoBandeja elemento)
+    {
+        const string Turnos = "api/bandeja/turnos/";
+        if (elemento.Ruta.StartsWith(Turnos, StringComparison.Ordinal) && elemento.Ruta.Length > Turnos.Length
+            && Guid.TryParse(elemento.Ruta.AsSpan(Turnos.Length).ToString().Split('/')[0], out var deLaRuta))
+            return deLaRuta;
+        var propiedad = elemento.Ruta switch
+        {
+            RutaAbrirTurno => "id",
+            "api/bandeja/ventas" or "api/bandeja/abonos" => "turnoId",
+            _ => null,
+        };
+        if (propiedad is null)
+            return null;
+        try
+        {
+            using var json = JsonDocument.Parse(elemento.Json);
+            return json.RootElement.TryGetProperty(propiedad, out var valor) && valor.TryGetGuid(out var turno) ? turno : null;
+        }
+        catch (JsonException)
+        {
+            return null;
         }
     }
 
@@ -2013,7 +2092,9 @@ public sealed class Contingencia
             : null;
         var venta = new Venta
         {
-            Id = s.VentaId ?? Ids.Nuevo(), SucursalId = caja.SucursalId, CajaId = caja.Id, TurnoId = turno.Id, CajeroId = s.CajeroId, Serie = caja.Serie,
+            Id = s.VentaId ?? Ids.Nuevo(), SucursalId = caja.SucursalId, CajaId = caja.Id, TurnoId = turno.Id, CajeroId = s.CajeroId,
+            // La de la caja o, en la principal, la suya para sin conexión (D7): en línea, mientras tanto, se sigue cobrando sin letra.
+            Serie = Folios.SinConexion(caja.Serie),
             CreadaUtc = ahora, ClienteId = cliente?.Id, MayoreoDeCliente = cliente is not null && s.MayoreoDeCliente == true, Promociones = conPromociones,
         };
         // Un descuento que no entra en su línea se dice después de revisar la promoción (como en el servicio).
@@ -2059,6 +2140,10 @@ public sealed class Contingencia
         venta.ValidarCobros(s.Cobros);
         // La nota del ticket (F4 al cobrar), como en línea.
         venta.PonerNota(s.Nota);
+
+        // El artículo común, como en línea y en el celular: solo quien lo tiene en «Puede» (auditoría 2, A9-03).
+        if (venta.Lineas.Any(l => l.VarianteId is null) && Evaluar(s.CajeroId, AccionControlada.ArticuloComun, null).Nivel != NivelPermiso.Permitido)
+            throw new ErrorCaja(PermisoRequerido.SinArticuloComun, "no-permitido");
 
         var bitacora = new List<BitacoraContingenciaDto>();
         var usadas = new List<Guid>();
@@ -2155,7 +2240,11 @@ public sealed class Contingencia
             venta.Lineas.Select(x => new LineaContingenciaDto(x.VarianteId, x.PresentacionId, x.Descripcion, x.Cantidad.Milesimas, x.PrecioCentavos,
                 x.DescuentoCentesimas, x.DescuentoCentesimas is null && x.TieneDescuento ? x.DescuentoCentavos : null, x.MotivoDescuento,
                 x.PromocionId, x.Promocion, x.AhorroPromocionCentavos)).ToList(),
-            s.Cobros, venta.ClienteId, venta.RedondeoCentavos, venta.MayoreoDeCliente, cuenta?.SaldoCentavos, excesoAutorizado, vence, venta.Nota);
+            s.Cobros, venta.ClienteId, venta.RedondeoCentavos, venta.MayoreoDeCliente, cuenta?.SaldoCentavos, excesoAutorizado, vence, venta.Nota,
+            // Quién autorizó qué, para que el servicio lo revise con sus permisos (auditoría 2, A9-01), y la serie del folio impreso (D7).
+            bitacora.Where(b => b.AutorizoId is not null && b.Resultado == ResultadoBitacora.Autorizado)
+                .Select(b => new AutorizacionSinConexionDto(b.Accion, b.AutorizoId!.Value)).ToList(),
+            venta.Serie);
 
         _almacen.Escribir(lote =>
         {
@@ -2363,11 +2452,13 @@ public sealed class Contingencia
 
     public Task CobroEnLineaAsync(Guid turnoId, TicketDto ticket)
     {
-        // El último folio de esta caja es el de su serie (el que sigue sin conexión): en línea sale sin letra (Folios, 2026-11-22), así
-        // que en una caja secundaria, que tiene letra, el de en línea no lo mueve; en la caja principal (sin letra) es el mismo.
-        var folio = Folios.Leer(ticket.Folio) is { } leido && (leido.Serie ?? Folios.SinLetra) == (_copia?.Paquete.Caja.Serie ?? Folios.SinLetra)
+        // El último folio de esta caja es el de su serie para sin conexión: en línea sale sin letra (Folios, 2026-11-22), así que el de en
+        // línea no lo mueve, tampoco en la caja principal, que sin conexión usa la suya (D7, 2026-12-03).
+        var folio = Folios.Leer(ticket.Folio) is { } leido && (leido.Serie ?? Folios.SinLetra) == SerieSinConexion
             ? leido.Numero
             : 0;
+        // La caja principal guarda también el último sin letra, para decirlo si al volver la base es otra (un respaldo restaurado).
+        var enLinea = EsLaPrincipal && Folios.Leer(ticket.Folio) is { Serie: null or "" } sinLetra ? sinLetra.Numero : 0;
         // Lo fiado ya estaba anotado: con el vencimiento que puso el servicio, y que el siguiente latido confirme que ya lo tiene.
         var fiado = ticket.VentaId is { } ventaId && ticket.Credito is { } credito ? (ventaId, credito.Vence) : ((Guid, DateOnly?)?)null;
         if (fiado is not null)
@@ -2387,6 +2478,8 @@ public sealed class Contingencia
             if (sabido is { } quitar && lote.Leer<Dictionary<Guid, bool>>(ClaveSinConfirmar) is { } registro && registro.Remove(quitar))
                 _ = registro.Count == 0 ? lote.Borrar(ClaveSinConfirmar) : lote.Guardar(ClaveSinConfirmar, registro);
             lote.Anotar(Anotacion(turnoId, ticket)).Guardar("folio", Math.Max(lote.Leer<int?>("folio") ?? 0, folio));
+            if (enLinea > 0)
+                lote.Guardar(ClaveFolioEnLinea, Math.Max(lote.Leer<int?>(ClaveFolioEnLinea) ?? 0, enLinea));
         }, "un cobro");
     }
 

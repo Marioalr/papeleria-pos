@@ -311,7 +311,7 @@ public static class LoQueMandoElPuente
         }
     }
 
-    /// <summary>Qué ticket de eleventa puede ser una venta de aquí anotada a mano: con su total (al peso) y cobrado desde un poco antes.</summary>
+    /// <summary>Qué ticket de eleventa puede ser una venta de aquí anotada a mano: con lo que se cobró y cobrado desde un poco antes.</summary>
     private static string SiSeAnoto(VentaMandada v, List<FilaTicket> propios)
     {
         var desde = HoraMexico.ALocal(v.PagadaUtc ?? v.CreadaUtc) - DevolucionesConEleventa.HolguraDeHora;

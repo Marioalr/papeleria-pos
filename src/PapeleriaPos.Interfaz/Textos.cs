@@ -59,6 +59,7 @@ public static class Textos
     {
         ResultadoBitacora.Hecho => "Hecho",
         ResultadoBitacora.Autorizado => "Autorizado",
+        ResultadoBitacora.PorRevisar => "Por revisar",
         _ => "Negado",
     };
 

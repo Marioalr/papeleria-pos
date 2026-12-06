@@ -23,7 +23,10 @@ public enum Verificacion
 /// <summary>Lo que captura el cajero al cobrar. En efectivo, el monto es lo que entregó el cliente.</summary>
 public sealed record CobroSolicitado(FormaPago Forma, long MontoCentavos, string? Referencia = null);
 
-/// <summary>Lo que falta pagar en efectivo: exacto y ya redondeado al peso.</summary>
+/// <summary>
+/// Lo que falta pagar en efectivo: lo exacto y lo que se pide. Desde el 2026-12-05 son lo mismo (la mercancía se cobra exacta) y el
+/// redondeo es cero; solo una venta que una caja de antes cobró al peso sin conexión los trae distintos.
+/// </summary>
 public sealed record EfectivoACobrar(long ExactoCentavos, long ACobrarCentavos)
 {
     public long RedondeoCentavos => ACobrarCentavos - ExactoCentavos;

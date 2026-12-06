@@ -109,7 +109,7 @@ public sealed class CancelarMovimientoEnLaVentaTests(ServicioDePrueba servicio) 
         var (dueno, cajero) = (await Entrar("dueno", "3333"), await Entrar("cajero", "1111"));
         async Task PermisoAsync(NivelPermiso nivel) =>
             (await http.PutAsJsonAsync($"api/cajas/{caja.Id}/usuarios-y-permisos/{cajero.UsuarioId}",
-                new SolicitudPermisoUsuario(dueno.UsuarioId, AccionControlada.CancelarMovimiento, nivel))).EnsureSuccessStatusCode();
+                new SolicitudPermisoUsuario(dueno.UsuarioId, AccionControlada.CancelarMovimiento, nivel, PinDeQuienEntro: "3333"))).EnsureSuccessStatusCode();
         await PermisoAsync(NivelPermiso.RequiereAutorizacion);
         try
         {
