@@ -118,6 +118,8 @@ public sealed class CatalogoEnLaBandejaTests
         }
 
         Assert.True(intento, "lo del catálogo no se intentó");
-        Assert.Equal(default, servicio.Fabrica.Services.GetRequiredService<EnvioVentasEleventa>().SinRedHastaUtc);
+        // Con el intento completo: lo que deja la falla de red se anota al final del intento.
+        Assert.Equal(default, await SinIntentoAMediasAsync(servicio.Fabrica.Services,
+            () => Task.FromResult(servicio.Fabrica.Services.GetRequiredService<EnvioVentasEleventa>().SinRedHastaUtc)));
     }
 }
