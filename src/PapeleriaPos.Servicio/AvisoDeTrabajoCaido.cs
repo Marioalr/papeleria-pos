@@ -21,8 +21,8 @@ public sealed record CaidasDelDia(DateOnly Dia, int Veces, DateTime UltimaUtc, s
 /// enterara.
 /// <para>
 /// Al detenerse por eso, <see cref="TrabajosDeFondoCaidos"/> lo anota (<see cref="Anotar"/>) en una marca junto a la base: qué trabajo, cuándo
-/// y cuántas veces hoy. Al arrancar, esto la convierte en un aviso en el «!» de las cajas (el puerto de los avisos, <see cref="IAvisos"/>), y
-/// cada vez que vuelve a tronar el mismo aviso dice la cuenta nueva. Desde la tercera vez en el día es urgente. El aviso se quita solo
+/// y cuántas veces hoy. Al arrancar, antes que los demás trabajos, esto la convierte en un aviso en el «!» de las cajas (el puerto de los
+/// avisos, <see cref="IAvisos"/>), y cada vez que vuelve a tronar el mismo aviso dice la cuenta nueva: la de hasta el arranque anterior. Desde la tercera vez en el día es urgente. El aviso se quita solo
 /// <see cref="Vigencia"/> después de la última vez, y la marca con él.
 /// </para>
 /// </summary>
@@ -131,12 +131,46 @@ public sealed class AvisoDeTrabajoCaido(string? carpetaDeLaBase, IServiceScopeFa
         await db.SaveChangesAsync(ct);
     }
 
-    /// <summary>Al arrancar (la base ya se preparó) y luego cada cuarto de hora; si no se pudo, al minuto. Nunca truena.</summary>
+    /// <summary>Lo más que espera la primera pasada al arrancar.</summary>
+    public static readonly TimeSpan LimiteAlArrancar = TimeSpan.FromSeconds(15);
+
+    private volatile bool _primeraHecha;
+
+    /// <summary>
+    /// La primera pasada va aquí, al arrancar, y no en el trabajo de fondo (revisión del #356, R1): Program.cs registra esto justo después de
+    /// preparar la base y antes de todos los demás trabajos, así que uno que truena en cuanto arranca (lo que reinicia el servicio en ciclo) ya
+    /// no alcanza a cancelarla. Con su propio límite, y sin tronar nunca: no impide que el servicio arranque.
+    /// </summary>
+    public override async Task StartAsync(CancellationToken cancellationToken)
+    {
+        if (Leer() is not null)
+        {
+            using var limite = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            limite.CancelAfter(LimiteAlArrancar);
+            try
+            {
+                await using var alcance = alcances.CreateAsyncScope();
+                await RevisarAsync(alcance.ServiceProvider.GetRequiredService<PosDbContext>(), limite.Token);
+                _primeraHecha = true;
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                log.LogWarning(ex, "No se pudo poner al arrancar el aviso de un trabajo de fondo que tronó: lo intenta otra vez el trabajo de fondo.");
+            }
+        }
+        else
+        {
+            _primeraHecha = true;
+        }
+        await base.StartAsync(cancellationToken);
+    }
+
+    /// <summary>Después de la pasada al arrancar, cada cuarto de hora; si no se pudo, al minuto. Nunca truena.</summary>
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         if (Ruta is null)
             return;
-        var espera = TimeSpan.Zero;
+        var espera = _primeraHecha ? TimeSpan.FromMinutes(15) : TimeSpan.Zero;
         while (true)
         {
             try

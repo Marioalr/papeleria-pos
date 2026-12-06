@@ -219,32 +219,65 @@ public sealed class TrabajosDeFondoCaidosTests : IDisposable
     }
 
     /// <summary>
-    /// Con el programa de verdad: la primera vez que truena lo anota junto a la base; el arranque siguiente lo dice en el «!» de las cajas
-    /// antes de volver a tronar, y la cuenta sube a 2. Antes, el arranque siguiente era como cualquier otro.
+    /// Revisión del #356, R1: en el programa de verdad (sus servicios como los arma Program.cs), el aviso de un trabajo que tronó es el
+    /// segundo en arrancar, justo después de preparar la base y antes de todos los demás trabajos. El host los arranca uno por uno, así que
+    /// su primera pasada termina (o se rinde a los 15 s) antes de que arranque cualquier trabajo que pudiera tronar y detener el servicio.
     /// </summary>
     [Fact]
-    public async Task El_programa_de_verdad_lo_anota_y_el_arranque_siguiente_lo_dice_en_las_cajas()
+    public async Task En_el_programa_el_aviso_arranca_justo_despues_de_preparar_la_base_y_antes_de_los_demas_trabajos()
+    {
+        await using var servicio = await ServicioDePrueba.CrearAsync();
+
+        var orden = servicio.Fabrica.Services.GetServices<IHostedService>().ToList();
+
+        Assert.True(orden.Count > 5, $"{orden.Count} trabajos");
+        Assert.IsType<PreparacionAlArrancar>(orden[0]);
+        Assert.IsType<AvisoDeTrabajoCaido>(orden[1]);
+        Assert.Single(orden, t => t is AvisoDeTrabajoCaido);
+    }
+
+    /// <summary>
+    /// Con el programa de verdad, con un trabajo que truena en cuanto arranca (0 ms), en cada arranque: el ciclo que C3 quería quitar. La
+    /// primera vez lo anota junto a la base; desde la segunda, el aviso ya está en el «!» (la pasada al arrancar va antes que los demás
+    /// trabajos: revisión del #356, R1), con la cuenta de hasta el arranque anterior, y urgente desde la tercera. Antes, el arranque siguiente
+    /// era como cualquier otro.
+    /// </summary>
+    [Fact]
+    public async Task Con_un_trabajo_que_truena_en_cuanto_arranca_desde_el_segundo_arranque_lo_dicen_las_cajas()
     {
         await CrearBaseAsync();
         SqliteConnection.ClearAllPools();
         var gancho = ("DOTNET_STARTUP_HOOKS", typeof(global::StartupHook).Assembly.Location);
+        var deInmediato = ("PRUEBA_TRUENA_TRAS_MS", "0");
         var marca = Path.Combine(_carpeta, AvisoDeTrabajoCaido.Archivo);
+        int Veces() => System.Text.Json.JsonSerializer.Deserialize<CaidasDelDia>(File.ReadAllText(marca))!.Veces;
+        async Task<Aviso?> CorrerAsync()
+        {
+            var corrida = await ProgramaDelServicio.CorrerAsync(_carpeta, [], gancho, deInmediato);
+            Assert.True(corrida.Codigo == 1, corrida.Todo);
+            SqliteConnection.ClearAllPools();
+            return (await VigentesAsync()).SingleOrDefault();
+        }
 
-        var primera = await ProgramaDelServicio.CorrerAsync(_carpeta, [], gancho);
-
-        Assert.True(primera.Codigo == 1, primera.Todo);
+        // La primera: lo anota; todavía no hay aviso (nada había tronado antes de este arranque).
+        Assert.Null(await CorrerAsync());
         var caidas = System.Text.Json.JsonSerializer.Deserialize<CaidasDelDia>(File.ReadAllText(marca))!;
         Assert.Equal((nameof(TruenaAlArrancar), 1, nameof(InvalidOperationException)), (caidas.Ultimo, caidas.Veces, caidas.Error));
-        Assert.Empty(await VigentesAsync());
 
-        var segunda = await ProgramaDelServicio.CorrerAsync(_carpeta, [], gancho, ("PRUEBA_TRUENA_TRAS_MS", "5000"));
-
-        Assert.True(segunda.Codigo == 1, segunda.Todo);
-        SqliteConnection.ClearAllPools();
-        var aviso = Assert.Single(await VigentesAsync());
-        Assert.Equal((ModulosDeAvisos.Servicio.Clave, $"El servicio se volvió a arrancar: tronó «{nameof(TruenaAlArrancar)}»"), (aviso.Modulo, aviso.Titulo));
+        // La segunda: el aviso ya está, con la vez de antes.
+        var aviso = await CorrerAsync();
+        Assert.NotNull(aviso);
+        Assert.Equal((ModulosDeAvisos.Servicio.Clave, $"El servicio se volvió a arrancar: tronó «{nameof(TruenaAlArrancar)}»", NivelAviso.Atencion),
+            (aviso.Modulo, aviso.Titulo, aviso.Nivel));
         Assert.StartsWith("Hoy van 1 vez", aviso.Texto);
-        Assert.Equal(2, System.Text.Json.JsonSerializer.Deserialize<CaidasDelDia>(File.ReadAllText(marca))!.Veces);
+        Assert.Equal(2, Veces());
+
+        // La tercera y la cuarta: el mismo aviso, con la cuenta; en la cuarta, las tres de antes y urgente.
+        Assert.StartsWith("Hoy van 2 veces", (await CorrerAsync())!.Texto);
+        var cuarta = await CorrerAsync();
+        Assert.Equal((aviso.Id, NivelAviso.Urgente), (cuarta!.Id, cuarta.Nivel));
+        Assert.StartsWith("Hoy van 3 veces", cuarta.Texto);
+        Assert.Equal(4, Veces());
     }
 
     private string LoQueDijoElRegistro()
