@@ -3382,6 +3382,14 @@ excepto las impresiones»), pero se entendió al revés. Aprobó «Sí, cobrar e
 
 Detalle en la [fase 3](fase-3-precios-clientes.md#1-mayoreo-y-redondeo).
 
+### 2026-12-06: mejorar documentos que llegan en foto (estudio)
+
+El dueño pidió mejorar las fotos y capturas de documentos que mandan los clientes: hoy se recortan y giran a mano en Word, y lo ideal
+sería centrarlas como las apps de escaneo, sin buscar la perfección. La propuesta: dentro de «Capturas», las fotos (lo que no parece
+captura) se enderezan, se ponen al derecho, se recortan a la hoja y se les quita la sombra. `M` quita o pone la mejora de una, y el
+recorte va con `\piccrop*` para corregirlo en Word. La perspectiva (las cuatro esquinas) queda para después. El prototipo acierta con
+ocho fotos sintéticas; falta probarlo con fotos reales en la caja. [Propuesta](propuestas/mejorar-documentos.md), por decidir.
+
 ## Recomendaciones
 
 Lo que se propuso y el dueño dejó para después. Se retoma cuando toque, sin volver a preguntar lo que ya se contestó.
