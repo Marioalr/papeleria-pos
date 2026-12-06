@@ -241,6 +241,9 @@ builder.Services.AddSingleton<PapeleriaPos.Servicio.Central.SubidaAlCentral>();
 builder.Services.AddHostedService(proveedor => proveedor.GetRequiredService<PapeleriaPos.Servicio.Central.SubidaAlCentral>());
 builder.Services.AddSingleton<EnvioVentasEleventa>();
 builder.Services.AddHostedService(proveedor => proveedor.GetRequiredService<EnvioVentasEleventa>());
+// Un trabajo de fondo que tronó y reinició el servicio: lo anota junto a la base y el arranque siguiente lo dice en el «!» (revisión del #356, C3).
+builder.Services.AddSingleton(proveedor => new AvisoDeTrabajoCaido(AvisoDeTrabajoCaido.CarpetaDe(cadena), proveedor.GetRequiredService<IServiceScopeFactory>(),
+    proveedor.GetRequiredService<ILogger<AvisoDeTrabajoCaido>>()));
 // El camino del cobro, una vuelta al arrancar (se deshace): el primer cobro del día no pasa del plazo de la caja.
 if (builder.Configuration.GetValue("Cobro:Calentar", true))
     builder.Services.AddHostedService<CalentarElCobro>();
@@ -357,6 +360,9 @@ builder.Services.Insert(0, ServiceDescriptor.Singleton<IHostedService>(proveedor
     if (await restauracion.DespuesDeMigrarAsync(db, ct))
         proveedor.GetRequiredService<ServicioRespaldos>().HacerAlRestaurar();
 })));
+// Justo después de preparar la base y antes de todos los demás trabajos: la primera pasada del aviso de un trabajo que tronó (revisión del
+// #356, R1). Así un trabajo que truena en cuanto arranca ya no alcanza a cancelarla.
+builder.Services.Insert(1, ServiceDescriptor.Singleton<IHostedService>(proveedor => proveedor.GetRequiredService<AvisoDeTrabajoCaido>()));
 
 var app = builder.Build();
 

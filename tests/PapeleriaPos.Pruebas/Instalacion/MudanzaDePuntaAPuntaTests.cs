@@ -279,7 +279,7 @@ public sealed class MudanzaDePuntaAPuntaTests : IDisposable
     /// <summary>
     /// <c>restaurar.ps1 -Carpeta &lt;datos&gt;\respaldos -Respaldo &lt;archivo&gt; -Si -PorMudanza &lt;equipo&gt;</c> (instalacion/restaurar.ps1,
     /// «Restaurar», pasos 4 y 5), con el servicio ya detenido: aparta la base de ahora con lo que la acompaña en
-    /// <c>antes-de-restaurar-…</c> (nunca la borra), copia el respaldo junto a la base, deja la marca para revisarlo al arrancar y el pedido
+    /// <c>antes-de-restaurar-…</c> (que el servicio borra pasados los días de historia, Respaldos:Dias), copia el respaldo junto a la base, deja la marca para revisarlo al arrancar y el pedido
     /// (como lo escribe Windows PowerShell 5.1: ConvertTo-Json de su <c>[ordered]@{…}</c>, con <c>porMudanza</c> al final) y la copia pasa a
     /// ser pos.db. Devuelve la carpeta de la base de antes.
     /// </summary>

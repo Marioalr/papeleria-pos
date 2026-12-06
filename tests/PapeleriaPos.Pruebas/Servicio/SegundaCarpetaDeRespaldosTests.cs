@@ -394,6 +394,27 @@ public sealed class SegundaCarpetaDeRespaldosTests : IDisposable
         Assert.Contains(porque, respaldos.Fallo);
     }
 
+    /// <summary>
+    /// Revisión del #356, C2: unos días de 0 o menos (Respaldos:Dias, los lee Program.cs) van con lo demás de servicio.json que no sirve, y se
+    /// dice qué pasa con ellos; unos días buenos, no.
+    /// </summary>
+    [Theory]
+    [InlineData("0", true)]
+    [InlineData("-2", true)]
+    [InlineData("1", false)]
+    [InlineData("30", false)]
+    public void Unos_dias_de_0_o_menos_se_dicen_con_lo_que_no_sirve(string dias, bool noSirve)
+    {
+        var opciones = OpcionesRespaldos.De(Configuracion(("Respaldos:Dias", dias)), CarpetaRespaldos, _carpeta);
+
+        if (noSirve)
+            Assert.Equal($"Respaldos:Dias («{dias}») tiene que ser 1 o más: de los respaldos se quedan solo los 5 más recientes, y las bases "
+                + "apartadas y las copias de rescate, 7 días.", opciones.Problema);
+        else
+            Assert.Null(opciones.Problema);
+        Assert.Null(opciones.ProblemaSegunda);
+    }
+
     /// <summary>Revisión del #326 (B8 y B9): un tope que no es un número de GB mayor que 0 ya no impide que el servicio arranque: va el de fábrica.</summary>
     [Theory]
     [InlineData("0")]

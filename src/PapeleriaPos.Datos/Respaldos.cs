@@ -263,7 +263,7 @@ public static class Respaldos
         File.Exists(Path.Combine(carpeta, $"{Prefijo}{fecha:yyyy-MM-dd}.db"));
 
     /// <summary>Cuántas copias se quedan siempre, sean de cuando sean: con la fecha de la PC adelantada, si no, se irían todas (auditoría, 2026-11-04).</summary>
-    private const int SiempreSeQuedan = 5;
+    public const int SiempreSeQuedan = 5;
 
     /// <summary>
     /// Los días en que se quedan todas las copias (la del día, las de cada corte Z, las de «Respaldar ahora»). De ahí para atrás, y
@@ -271,6 +271,16 @@ public static class Respaldos
     /// completas.
     /// </summary>
     public const int DiasConTodas = 7;
+
+    /// <summary>
+    /// Lo menos que se guardan las bases apartadas (<see cref="LimpiarApartadas"/>) y las copias de rescate (<see cref="PodarRescate"/>), diga
+    /// lo que diga Respaldos:Dias (revisión del #356, C2): son la única copia de lo que se hizo después del respaldo. Con 0 en servicio.json, la
+    /// base que una restauración apartó hoy se habría borrado en la siguiente hora.
+    /// </summary>
+    public const int DiasMinimosDeLoApartado = DiasConTodas;
+
+    /// <summary>Lo apartado de esta fecha o antes ya se puede borrar: hace los días de historia, y nunca menos de <see cref="DiasMinimosDeLoApartado"/>.</summary>
+    private static DateOnly LimiteDeLoApartado(DateOnly hoy, int dias) => hoy.AddDays(-Math.Max(dias, DiasMinimosDeLoApartado));
 
     /// <summary>
     /// Lo más que ocupan las copias de una carpeta si no se dice otra cosa (<c>Respaldos:TopeGb</c>, auditoría 2, A12-09 a). Con la base
@@ -473,7 +483,10 @@ public static class Respaldos
 
     private const string PrefijoRescate = "rescate-";
 
-    /// <summary>Cuántos de rescate se quedan (los más recientes, por hora de escritura), mientras no pasen los días de historia.</summary>
+    /// <summary>
+    /// Cuántos de rescate se quedan (los más recientes, por hora de escritura), mientras no pasen los días de historia. Además, el primero que
+    /// queda en esos días (<see cref="PodarRescate"/>).
+    /// </summary>
     public const int RescatesQueSeQuedan = 5;
 
     /// <summary>
@@ -522,23 +535,26 @@ public static class Respaldos
             : null;
 
     /// <summary>
-    /// Se quedan los <see cref="RescatesQueSeQuedan"/> de rescate más recientes, y ninguno de hace <paramref name="dias"/> días o más: para
-    /// entonces, lo que llevaban ya se rescató o ya no se va a rescatar. Nunca <paramref name="recienHecho"/>. También los temporales de un
+    /// Se quedan los <see cref="RescatesQueSeQuedan"/> de rescate más recientes y el primero (el más viejo que queda), y ninguno de hace
+    /// <paramref name="dias"/> días o más (nunca menos de <see cref="DiasMinimosDeLoApartado"/>): para entonces, lo que llevaban ya se rescató
+    /// o ya no se va a rescatar. El primero es el de cuando empezó el daño: si el daño crece, es el menos dañado (revisión del #356, N3). Nunca <paramref name="recienHecho"/>. También los temporales de un
     /// día anterior. Devuelve cuántos borró.
     /// </summary>
     public static int PodarRescate(string carpetaDeRescate, DateOnly hoy, int dias, string? recienHecho = null)
     {
         if (!Directory.Exists(carpetaDeRescate))
             return 0;
-        var limite = hoy.AddDays(-dias);
+        var limite = LimiteDeLoApartado(hoy, dias);
         var borrados = 0;
         var porHora = Directory.EnumerateFiles(carpetaDeRescate, PrefijoRescate + "*.db").Select(ruta => new FileInfo(ruta))
             .OrderByDescending(a => a.LastWriteTimeUtc).ThenByDescending(a => a.Name, StringComparer.Ordinal).ToList();
+        bool Viejo(FileInfo archivo) => FechaTras(archivo.Name, PrefijoRescate) is { } fecha && fecha <= limite;
+        var primero = porHora.LastOrDefault(a => !Viejo(a));
         for (var i = 0; i < porHora.Count; i++)
         {
             var archivo = porHora[i];
-            var viejo = FechaTras(archivo.Name, PrefijoRescate) is { } fecha && fecha <= limite;
-            if ((i >= RescatesQueSeQuedan || viejo) && !string.Equals(archivo.FullName, recienHecho is null ? null : Path.GetFullPath(recienHecho), StringComparison.Ordinal)
+            var viejo = Viejo(archivo);
+            if ((i >= RescatesQueSeQuedan || viejo) && archivo != primero && !string.Equals(archivo.FullName, recienHecho is null ? null : Path.GetFullPath(recienHecho), StringComparison.Ordinal)
                 && Borrado(archivo.FullName))
                 borrados++;
         }
@@ -558,7 +574,8 @@ public static class Respaldos
 
     /// <summary>
     /// Borra las carpetas apartadas (<see cref="PrincipiosDeApartadas"/>) de hace <paramref name="dias"/> días o más, por la fecha de su nombre
-    /// (una que no la tenga no se toca): como los respaldos, se guardan los días de historia (Respaldos:Dias). Para entonces, lo de después del
+    /// (una que no la tenga no se toca): como los respaldos, se guardan los días de historia (Respaldos:Dias), y nunca menos de
+    /// <see cref="DiasMinimosDeLoApartado"/>. Para entonces, lo de después del
     /// respaldo ya se rescató, o ya no se va a rescatar. Lo que no se puede borrar (ocupado) se queda para la siguiente vez. Devuelve sus
     /// nombres.
     /// </summary>
@@ -566,7 +583,7 @@ public static class Respaldos
     {
         if (!Directory.Exists(carpetaDeLaBase))
             return [];
-        var limite = hoy.AddDays(-dias);
+        var limite = LimiteDeLoApartado(hoy, dias);
         var borradas = new List<string>();
         foreach (var principio in PrincipiosDeApartadas)
         {
