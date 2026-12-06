@@ -368,6 +368,14 @@ public sealed class HistorialPorTramosTests : IAsyncDisposable
         await using var db = _base.Contexto();
         Assert.Equal(new[] { conDos.Id, sinNinguno.Id }.Order(), (await db.MapeosImportacion.Where(x => x.Entidad == HistorialPorTramos.EntidadAManoSinDecidir)
             .Select(x => x.IdNuevo).ToListAsync()).Order());
+
+        // El «!» las dice, de la más vieja a la más nueva, con su folio, cuándo se cobraron y cuánto.
+        var sinDecidir = await HistorialPorTramos.AManoSinDecidirAsync(db);
+        Assert.Equal([conDos.Id, sinNinguno.Id], sinDecidir.Select(v => v.VentaId));
+        var aviso = HistorialPorTramos.AvisoAMano(sinDecidir);
+        Assert.StartsWith("2 ventas de la caja 2 se anotaron a mano en eleventa", aviso);
+        Assert.Contains($"{sinDecidir[0].Folio} del {HoraMexico.ALocal(conDos.PagadaUtc!.Value):dd/MM/yyyy HH:mm}, $15.00", aviso);
+        Assert.Contains(sinDecidir[1].Folio, aviso);
     }
 
     [Fact]

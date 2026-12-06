@@ -762,6 +762,10 @@ public sealed class LecturaEleventa(
                 delSigno.Add(("negativos", "Quedó existencia negativa en eleventa", negativos, NivelAviso.Atencion));
             if (resultado.Avisos.Keys.FirstOrDefault(a => a.StartsWith(SincronizacionEleventa.InicioContadoConAlgoSinLlegar, StringComparison.Ordinal)) is { } contado)
                 delSigno.Add(("contado", "Se contó en eleventa algo con lo de aquí sin llegar", contado, NivelAviso.Atencion));
+            // Las ventas «a mano» que el historial no pudo ligar a un solo ticket: quizá cuentan dos veces (auditoría 2, D12).
+            if (await HistorialPorTramos.AManoSinDecidirAsync(db, ct) is { Count: > 0 } sinDecidir)
+                delSigno.Add(("a-mano", "Ventas anotadas a mano en eleventa sin saber cuál ticket es cada una", HistorialPorTramos.AvisoAMano(sinDecidir),
+                    NivelAviso.Atencion));
             foreach (var deLaLectura in delSigno)
                 avisos[deLaLectura.Texto] = 1;
             // La lectura ya se aplicó: si no se pueden guardar los avisos, se dice en el registro y se intenta en la siguiente; no la tumba.

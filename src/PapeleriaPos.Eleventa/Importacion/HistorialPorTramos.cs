@@ -205,6 +205,48 @@ public static class HistorialPorTramos
     }
 
     /// <summary>
+    /// Las ventas «a mano» que quedaron sin decidir (varios tickets de eleventa podían ser cada una, o ninguno): esos tickets entraron al
+    /// historial y quizá una de ellas cuenta dos veces. Las dice el «!» (<see cref="AvisoAMano"/>). De la más vieja a la más nueva.
+    /// </summary>
+    public static async Task<List<VentaAManoPorDecidir>> AManoSinDecidirAsync(PosDbContext db, CancellationToken ct = default)
+    {
+        var ventas = await db.MapeosImportacion.AsNoTracking()
+            .Where(m => m.Origen == Origen && m.Entidad == EntidadAManoSinDecidir).Select(m => m.IdNuevo).ToListAsync(ct);
+        if (ventas.Count == 0)
+            return [];
+        var anotadas = new List<VentaAManoPorDecidir>();
+        foreach (var grupo in ventas.Chunk(Grupo))
+            anotadas.AddRange((await (from e in db.EnviosAEleventa.AsNoTracking()
+                                      join v in db.Ventas.AsNoTracking() on e.VentaId equals v.Id
+                                      where e.Tipo == TipoEnvioEleventa.Venta && grupo.Contains(v.Id) && v.PagadaUtc != null
+                                      select new { v.Id, v.Serie, v.Folio, v.PagadaUtc, e.EnviadaUtc, v.TotalCentavos, v.RedondeoCentavos })
+                    .ToListAsync(ct))
+                .Select(a => new VentaAManoPorDecidir(a.Id, Folios.Texto(a.Serie, a.Folio) ?? a.Serie, a.PagadaUtc!.Value, a.EnviadaUtc ?? a.PagadaUtc!.Value,
+                    a.TotalCentavos + a.RedondeoCentavos)));
+        return [.. anotadas.OrderBy(a => a.PagadaUtc)];
+    }
+
+    /// <summary>Cuántas ventas «a mano» sin decidir se nombran en el «!» (las demás se cuentan).</summary>
+    private const int EnElAviso = 3;
+
+    /// <summary>El «!» de las ventas «a mano» sin decidir (auditoría 2, D12): cuáles son y qué buscar en eleventa.</summary>
+    public static string AvisoAMano(IReadOnlyList<VentaAManoPorDecidir> sinDecidir)
+    {
+        var mexico = CultureInfo.GetCultureInfo("es-MX");
+        var cuales = string.Join("; ", sinDecidir.Take(EnElAviso).Select(v =>
+            $"{v.Folio} del {HoraMexico.ALocal(v.PagadaUtc).ToString("dd/MM/yyyy HH:mm", CultureInfo.InvariantCulture)}, "
+            + (v.CobradoCentavos / 100m).ToString("$#,##0.00", mexico)));
+        var mas = sinDecidir.Count > EnElAviso ? $" y {sinDecidir.Count - EnElAviso:N0} más" : "";
+        return sinDecidir.Count == 1
+            ? $"Una venta de la caja 2 se anotó a mano en eleventa y la lectura no supo cuál ticket de allá es ella (había varios con ese total "
+              + $"a esa hora, o ninguno): {cuales}. Los tickets de eleventa de esa hora entraron al historial y, si uno es ella, cuenta dos veces "
+              + "en los reportes."
+            : $"{sinDecidir.Count:N0} ventas de la caja 2 se anotaron a mano en eleventa y la lectura no supo cuál ticket de allá es cada una "
+              + $"(había varios con ese total a esa hora, o ninguno): {cuales}{mas}. Los tickets de eleventa de esas horas entraron al historial "
+              + "y, si uno es una de ellas, cuenta dos veces en los reportes.";
+    }
+
+    /// <summary>
     /// Aplica lo que trajo la lectura (<see cref="DatosEleventa.Historial"/>, con el catálogo de la misma foto) y mueve la marca. Si no
     /// hay una transacción abierta, abre la suya (SQLite: la base queda apartada para escribir desde antes de leerla).
     /// </summary>
