@@ -16,8 +16,8 @@ public sealed class LoAhorradoEnEleventaTests
 {
     /// <summary>
     /// Tres plumas de $9 con 1.05 % de descuento (Ctrl+D): $26.72, se ahorraron $0.28. Allá el ticket lleva lo ahorrado y el renglón
-    /// el porcentaje que de verdad bajó ($0.28 de $27, como lo calcula eleventa con el precio). El efectivo se redondeó al peso ($27):
-    /// ese redondeo va en el renglón, para que el total de eleventa sea lo que entró a la caja, y no cuenta como descuento.
+    /// el porcentaje que de verdad bajó ($0.28 de $27, como lo calcula eleventa con el precio). El efectivo se cobra exacto ($26.72):
+    /// el renglón y el total de eleventa son lo que entró a la caja, sin redondeo.
     /// </summary>
     [FactConFirebird]
     public async Task R139_Lo_ahorrado_con_un_descuento_de_la_caja_2_llega_al_TOTAL_AHORRADO_como_en_eleventa()
@@ -39,9 +39,9 @@ public sealed class LoAhorradoEnEleventaTests
         Assert.Equal(0.28, Math.Round(ahorrado, 2));
         var renglon = (await e.FilasAsync("SELECT PORCENTAJE_DESCUENTO, PRECIO_FINAL, TOTAL_ARTICULO, USA_MAYOREO FROM VENTATICKETS_ARTICULOS WHERE TICKET_ID = @t",
             ("t", enEleventa))).Single();
-        Assert.Equal((1.037, 9d, 27d, "f"), (Math.Round(Convert.ToDouble(renglon["PORCENTAJE_DESCUENTO"]), 4),
+        Assert.Equal((1.037, 8.9067, 26.72, "f"), (Math.Round(Convert.ToDouble(renglon["PORCENTAJE_DESCUENTO"]), 4),
             Math.Round(Convert.ToDouble(renglon["PRECIO_FINAL"]), 4), Math.Round(Convert.ToDouble(renglon["TOTAL_ARTICULO"]), 2), (string)renglon["USA_MAYOREO"]!));
-        Assert.Equal((27d, 28L), (Math.Round(Convert.ToDouble(await e.ValorAsync("SELECT TOTAL FROM VENTATICKETS WHERE ID = @t", ("t", enEleventa))), 2),
+        Assert.Equal((26.72, 0L), (Math.Round(Convert.ToDouble(await e.ValorAsync("SELECT TOTAL FROM VENTATICKETS WHERE ID = @t", ("t", enEleventa))), 2),
             ticket.RedondeoCentavos));
     }
 }
