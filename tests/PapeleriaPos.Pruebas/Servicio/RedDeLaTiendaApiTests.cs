@@ -61,6 +61,10 @@ public sealed class RedDeLaTiendaApiTests(ServicioDePrueba servicio) : IClassFix
         // Una caja de antes de la red cifrada: la identidad versión 1 solo es para su llave de antes.
         await LlaveDeAntes.PonerAsync(fabrica, alta.Caja.Id, alta.Llave);
         servicio.Fabrica.Services.GetService<LlavesDeCajas>()?.Olvidar();
+        // Una petición a este anfitrión antes de lo que se prueba, como cuando el alta pasaba por él: la primera de un anfitrión nuevo
+        // arma sus rutas (casi un segundo, también en main), y con la suite completa no cabe en los 2 s de la prueba de identidad ni en
+        // el plazo del latido.
+        Assert.True((await fabrica.CreateClient().GetAsync("api/estado")).IsSuccessStatusCode);
         return alta;
     }
 
