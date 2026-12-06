@@ -33,6 +33,10 @@ public static class CopiaDeLaCaja
     /// más vendido y lo que esta caja eligió antes con cada texto, con sus versiones. Y los exhibidores y las temporadas, con
     /// lo acomodado en ellos (entrega 13), y de qué producto es cada foto, con su huella (entrega 13, parte 2): las fotos no,
     /// esas se bajan aparte. Y las promociones de su sucursal que no han terminado, con sus fechas, con su huella (fase 3).
+    /// <para>
+    /// La del celular (<see cref="TipoDeEquipo"/>) va sin ningún hash de PIN y sin los clientes (auditoría 2, A6-11): la app no entra como
+    /// persona ni guarda clientes, así que no los usa, y no tienen por qué viajar por el Wi-Fi.
+    /// </para>
     /// </summary>
     /// <param name="reloj">El de los trabajos de fondo del servicio, para el día de las promociones (las pruebas lo cambian); sin él, el de la base.</param>
     public static async Task<PaqueteContingenciaDto> PaqueteAsync(
@@ -44,12 +48,13 @@ public static class CopiaDeLaCaja
         var versionExistencias = (await VersionesDeLaCopia.LeerAsync(db, versiones.Base, ct)).Existencias;
         var (version, productos, codigos, marcas, promociones) = await catalogo.TodosAsync(db, await ExistenciasAsync(db, caja.SucursalId, null, ct),
             caja.SucursalId, Hoy(reloj ?? db.Reloj), ct);
-        var (usuarios, permisos, reglas) = await UsuariosAsync(db, caja.SucursalId, ct);
+        var celular = await TipoDeEquipo.EsCelularAsync(db, caja, ct);
+        var (usuarios, permisos, reglas) = await UsuariosAsync(db, caja.SucursalId, ct, sinPin: celular);
         var ticket = await TicketAsync(db, caja.SucursalId, opciones, ct);
         // La configuración de la tienda (entrega 7): sin conexión, el nombre en la entrada, las fichas de la espera y el
         // fondo sugerido siguen como en línea.
         var configuracion = await new RegistroConfiguracion(db).LeerAsync(caja.SucursalId, ct);
-        var clientes = await ApiClientes.ParaLaCajaAsync(db, caja.SucursalId);
+        var clientes = celular ? [] : await ApiClientes.ParaLaCajaAsync(db, caja.SucursalId);
         var (versionVendidos, vendidos) = await catalogo.VendidosParaLaCopiaAsync(db, ct);
         var (versionElegidos, elegidos) = await catalogo.ElegidosAsync(db, caja.Id, ct: ct);
         return new PaqueteContingenciaDto(version, await CajaAsync(db, caja, ct), productos, codigos, usuarios, reglas, ticket.Encabezado, ticket.Pie,
@@ -81,6 +86,11 @@ public static class CopiaDeLaCaja
     /// que se terminó o la que ya pasó su último día), van completas.
     /// </param>
     /// <param name="reloj">El de los trabajos de fondo del servicio, para el día de las promociones; sin él, el de la base.</param>
+    /// <remarks>
+    /// Al celular, como en la copia completa: los usuarios sin el hash de su PIN y nunca los clientes. Si la caja cambió (también la primera
+    /// vez que la ventana de una PC recién dada de alta dice su impresora: deja de parecer celular), van otra vez los usuarios y los clientes,
+    /// completos: una copia que bajó cuando parecía celular queda como la de cualquier caja sin esperar a que cambien.
+    /// </remarks>
     public static async Task<CambiosCopiaDto> CambiosAsync(
         PosDbContext db, CatalogoEnMemoria catalogo, VersionesDeLaCopia versiones, Guid cajaId, long desde, long existencias, Guid base_, int formato,
         OpcionesTicket opciones, CancellationToken ct = default, long vendidos = 0, long elegidos = 0, string? promociones = null, TimeProvider? reloj = null)
@@ -93,6 +103,9 @@ public static class CopiaDeLaCaja
         {
             var actuales = await VersionesDeLaCopia.LeerAsync(db, base_, ct);
             var caja = await db.Cajas.AsNoTracking().SingleOrDefaultAsync(c => c.Id == cajaId, ct) ?? throw new InvalidOperationException("La caja no existe.");
+            var celular = await TipoDeEquipo.EsCelularAsync(db, caja, ct);
+            // La caja cambió desde su copia (su nombre, su equipo o, la primera vez, su impresora): con ella, los usuarios y los clientes otra vez.
+            var cambioLaCaja = caja.Version > desde;
             if (desde > actuales.Catalogo || existencias > actuales.Existencias)
                 return CambiosCopiaDto.Completo("La copia es más nueva que la base de la caja principal.");
             var quitados = await db.Borrados.AsNoTracking().Where(b => b.Version > desde).ToListAsync(ct);
@@ -129,19 +142,19 @@ public static class CopiaDeLaCaja
             if (variantes.Count > 0)
                 cambios = cambios with { Marcas = marcas };
 
-            if (await db.Usuarios.AnyAsync(u => u.Version > desde, ct) || await db.PermisosUsuario.AnyAsync(p => p.Version > desde, ct)
+            if (cambioLaCaja && !celular || await db.Usuarios.AnyAsync(u => u.Version > desde, ct) || await db.PermisosUsuario.AnyAsync(p => p.Version > desde, ct)
                 || await db.ReglasPermiso.AnyAsync(r => r.Version > desde, ct) || Quitado(nameof(Usuario), nameof(PermisoUsuario), nameof(ReglaPermiso)))
             {
-                var (usuarios, permisos, reglas) = await UsuariosAsync(db, caja.SucursalId, ct);
+                var (usuarios, permisos, reglas) = await UsuariosAsync(db, caja.SucursalId, ct, sinPin: celular);
                 cambios = cambios with { Usuarios = usuarios, Permisos = permisos, Reglas = reglas };
             }
-            if (caja.Version > desde || await db.Sucursales.AnyAsync(s => s.Id == caja.SucursalId && s.Version > desde, ct))
+            if (cambioLaCaja || await db.Sucursales.AnyAsync(s => s.Id == caja.SucursalId && s.Version > desde, ct))
                 cambios = cambios with { Caja = await CajaAsync(db, caja, ct) };
             if (await db.ConfiguracionesTicket.AnyAsync(c => c.SucursalId == caja.SucursalId && c.Version > desde, ct) || Quitado(nameof(ConfiguracionTicket)))
                 cambios = cambios with { Ticket = await TicketAsync(db, caja.SucursalId, opciones, ct) };
             if (await db.ConfiguracionesSucursal.AnyAsync(c => c.SucursalId == caja.SucursalId && c.Version > desde, ct) || Quitado(nameof(ConfiguracionSucursal)))
                 cambios = cambios with { Configuracion = await new RegistroConfiguracion(db).LeerAsync(caja.SucursalId, ct) };
-            if (await db.ClientesRegistrados.AnyAsync(c => c.Version > desde, ct) || Quitado(nameof(ClienteRegistrado)))
+            if (!celular && (cambioLaCaja || await db.ClientesRegistrados.AnyAsync(c => c.Version > desde, ct) || Quitado(nameof(ClienteRegistrado))))
             {
                 var clientes = await ApiClientes.ParaLaCajaAsync(db, caja.SucursalId);
                 cambios = cambios with { Clientes = ApiClientes.ParaCajasDeAntes(clientes), Registrados = clientes };
@@ -234,13 +247,15 @@ public static class CopiaDeLaCaja
     /// entran). Los permisos de cada activo y los de defecto (entrega 1); las reglas por rol, de antes, solo para una caja
     /// que todavía no se actualiza.
     /// </summary>
-    private static async Task<(List<UsuarioLocalDto>, List<PermisosLocalesDto>, IReadOnlyList<ReglaDto>)> UsuariosAsync(PosDbContext db, Guid sucursalId, CancellationToken ct)
+    /// <param name="sinPin">Para el celular: ninguno lleva el hash de su PIN (A6-11).</param>
+    private static async Task<(List<UsuarioLocalDto>, List<PermisosLocalesDto>, IReadOnlyList<ReglaDto>)> UsuariosAsync(PosDbContext db, Guid sucursalId,
+        CancellationToken ct, bool sinPin = false)
     {
         var usuarios = (await db.Usuarios.AsNoTracking()
                 .Where(u => u.SucursalId == null || u.SucursalId == sucursalId)
                 .Select(u => new UsuarioLocalDto(u.Id, u.NombreUsuario, u.Nombre, u.Rol, u.PinHash, u.Activo))
                 .ToListAsync(ct))
-            .Select(u => u.Activo ? u : u with { PinHash = "" })
+            .Select(u => u.Activo && !sinPin ? u : u with { PinHash = "" })
             .ToList();
         var control = new ServicioControl(db);
         var permisos = (await control.UsuariosQueEntranAsync(sucursalId, ct))

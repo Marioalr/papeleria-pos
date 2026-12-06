@@ -3,8 +3,19 @@ using PapeleriaPos.Nucleo.Control;
 namespace PapeleriaPos.Nucleo.Contratos;
 
 // ── Usuarios y permisos (entrega 1) ──────────────────────────────────────────
-// Todo lo hace quien entró a la caja (UsuarioId: el de la sesión) con «Usuarios y permisos» en «Puede», sin volver a
-// escribir su PIN, como el corte. Cada cambio se guarda al momento y queda en la bitácora.
+// Todo lo hace quien entró a la caja (UsuarioId: el de la sesión) con «Usuarios y permisos» en «Puede». Cada cambio se guarda al
+// momento y queda en la bitácora. Desde la auditoría 2 (A6-10, lo mínimo), cada cambio lleva otra vez el PIN de quien entró
+// (PinDeQuienEntro): la pantalla lo pide una vez y lo manda con cada cambio mientras esté abierta. Ver la lista no lo pide.
+
+/// <summary>Los códigos de lo que no deja cambiar usuarios y permisos: la pantalla vuelve a pedir el PIN.</summary>
+public static class RechazosDeUsuarios
+{
+    /// <summary>Faltó el PIN de quien entró, no es el suyo o ya fueron demasiados intentos.</summary>
+    public const string Pin = "pin-de-quien-entro";
+
+    /// <summary>Un cambio sin el PIN (una caja de antes, que no lo pide): no cuenta como intento.</summary>
+    public const string EscribeTuPin = "Escribe tu PIN para cambiar usuarios y permisos. Si esta caja no te lo pide, actualízala.";
+}
 
 /// <summary>
 /// La pantalla «Usuarios y permisos»: los usuarios de la tienda (los activos por nombre y al final los dados de baja), cada
@@ -32,19 +43,28 @@ public sealed record UsuarioYPermisosDto(
 /// autorización» y en «No» no se toma: se queda el que tenía, sin contar, para cuando vuelva a «Puede».
 /// </param>
 /// <param name="PideMotivo">Vacío: el que ya tenía.</param>
-public sealed record SolicitudPermisoUsuario(Guid UsuarioId, AccionControlada Accion, NivelPermiso Nivel, long? UmbralCentavos = null, bool? PideMotivo = null);
+/// <param name="PinDeQuienEntro">El PIN de quien entró (<see cref="UsuarioId"/>), otra vez.</param>
+public sealed record SolicitudPermisoUsuario(Guid UsuarioId, AccionControlada Accion, NivelPermiso Nivel, long? UmbralCentavos = null, bool? PideMotivo = null,
+    string? PinDeQuienEntro = null);
 
 /// <summary>«Copiar los permisos de…»: todos los de <paramref name="DeUsuarioId"/>.</summary>
-public sealed record SolicitudCopiarPermisos(Guid UsuarioId, Guid DeUsuarioId);
+/// <param name="PinDeQuienEntro">El PIN de quien entró (<see cref="UsuarioId"/>), otra vez.</param>
+public sealed record SolicitudCopiarPermisos(Guid UsuarioId, Guid DeUsuarioId, string? PinDeQuienEntro = null);
 
-/// <summary>«Todos» y «Los de defecto»: solo quién lo hace.</summary>
-public sealed record SolicitudUsuarios(Guid UsuarioId);
+/// <summary>«Todos» y «Los de defecto»: quién lo hace.</summary>
+/// <param name="PinDeQuienEntro">El PIN de quien entró (<see cref="UsuarioId"/>), otra vez.</param>
+public sealed record SolicitudUsuarios(Guid UsuarioId, string? PinDeQuienEntro = null);
 
 /// <summary>Un usuario nuevo: su nombre y su PIN de 4 cifras. Empieza con los permisos por defecto.</summary>
-public sealed record SolicitudNuevoUsuario(Guid UsuarioId, string Nombre, string Pin);
+/// <param name="Pin">El del usuario nuevo.</param>
+/// <param name="PinDeQuienEntro">El PIN de quien entró (<see cref="UsuarioId"/>), otra vez.</param>
+public sealed record SolicitudNuevoUsuario(Guid UsuarioId, string Nombre, string Pin, string? PinDeQuienEntro = null);
 
 /// <summary>El PIN nuevo de un usuario (la pantalla lo pide dos veces).</summary>
-public sealed record SolicitudPinUsuario(Guid UsuarioId, string Pin);
+/// <param name="Pin">El nuevo, del usuario de la ruta.</param>
+/// <param name="PinDeQuienEntro">El PIN de quien entró (<see cref="UsuarioId"/>), otra vez.</param>
+public sealed record SolicitudPinUsuario(Guid UsuarioId, string Pin, string? PinDeQuienEntro = null);
 
 /// <summary>Dar de baja a un usuario (ya no entra ni autoriza) o volverlo a dar de alta.</summary>
-public sealed record SolicitudActivarUsuario(Guid UsuarioId, bool Activo);
+/// <param name="PinDeQuienEntro">El PIN de quien entró (<see cref="UsuarioId"/>), otra vez.</param>
+public sealed record SolicitudActivarUsuario(Guid UsuarioId, bool Activo, string? PinDeQuienEntro = null);

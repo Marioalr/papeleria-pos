@@ -403,7 +403,7 @@ public sealed class CorteDelDiaTests
         var c = await PrepararAsync(servicio);
         var conImpresora = await PrepararAsync(servicio, papel);
         // El encargado ve el corte del día, pero no la utilidad.
-        await c.Cliente.CambiarPermisoAsync(c.Datos.Id, c.Encargado.UsuarioId, new SolicitudPermisoUsuario(c.Dueno.UsuarioId, AccionControlada.CorteDelDia, NivelPermiso.Permitido));
+        await c.Cliente.CambiarPermisoAsync(c.Datos.Id, c.Encargado.UsuarioId, new SolicitudPermisoUsuario(c.Dueno.UsuarioId, AccionControlada.CorteDelDia, NivelPermiso.Permitido, PinDeQuienEntro: "3333"));
         // Con el permiso nuevo en su sesión (Reportes pinta con los permisos de quien entró).
         var encargado = await c.Cliente.EntrarAsync("encargado", "2222");
         var (hoy, ayer) = (Hoy, Hoy.AddDays(-1));

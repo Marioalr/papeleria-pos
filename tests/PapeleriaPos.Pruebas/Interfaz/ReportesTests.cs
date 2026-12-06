@@ -294,7 +294,7 @@ public sealed class ReportesTests(ServicioDePrueba servicio) : IClassFixture<Ser
         // El encargado, con los reportes (al migrar, solo el dueño los tiene) y sin «Ver costos, utilidad y margen».
         var http = servicio.Fabrica.CreateClient();
         var cambio = await http.PutAsJsonAsync($"api/cajas/{c.Datos.Id}/usuarios-y-permisos/{c.Encargado.UsuarioId}",
-            new SolicitudPermisoUsuario(c.Dueno.UsuarioId, AccionControlada.VerReportes, NivelPermiso.Permitido));
+            new SolicitudPermisoUsuario(c.Dueno.UsuarioId, AccionControlada.VerReportes, NivelPermiso.Permitido, PinDeQuienEntro: "3333"));
         Assert.True(cambio.IsSuccessStatusCode, await cambio.Content.ReadAsStringAsync());
         var encargado = await c.Cliente.EntrarAsync("encargado", "2222");
         var (p, venta) = await VentaAsync(c, encargado);

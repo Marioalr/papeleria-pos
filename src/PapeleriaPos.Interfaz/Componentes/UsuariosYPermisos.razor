@@ -1,9 +1,13 @@
 @* «Usuarios y permisos» (entrega 1, htmlUsuarios del prototipo): sin roles, cada usuario tiene sus permisos. A la izquierda
    los de defecto, cada usuario (con su letra, su resumen y si es la primera cuenta) y «Nuevo usuario»; a la derecha, los
    permisos del elegido por grupos, con «Puede», «Con autorización» o «No» y el límite («hasta $…» o «hasta …%») donde va.
-   Cada cambio se guarda al momento, sin «Guardar», y lo revisa el servicio con el usuario de la sesión (sin volver a pedir
-   su PIN); siempre queda alguien con «Usuarios y permisos». Por ahora es una pestaña de la Configuración de antes: la
-   entrega 7 la lleva a la Configuración nueva tal cual. *@
+   Cada cambio se guarda al momento, sin «Guardar», y lo revisa el servicio con el usuario de la sesión; siempre queda alguien
+   con «Usuarios y permisos». Por ahora es una pestaña de la Configuración de antes: la entrega 7 la lleva a la Configuración
+   nueva tal cual.
+   El PIN de quien entró (auditoría 2, A6-10, lo mínimo): el primer cambio lo pide arriba («Tu PIN, para guardar») y se guarda
+   en cuanto se escribe; después va con cada cambio mientras la pantalla esté abierta, sin pedirlo otra vez. Si el servicio dice
+   que no es (o faltó), lo pide otra vez con lo que se iba a guardar. Solo teclado: al pedirlo, el foco va al PIN; Enter guarda,
+   Esc no guarda (sin cerrar la Configuración: data-esc). Ver la lista no lo pide. *@
 @inject ClienteCaja Cliente
 
 <div class="vn-usuarios">
@@ -20,6 +24,21 @@
     @if (_error is not null)
     {
         <div class="vn-alerta error" role="alert"><Ico Nombre="alerta" /><div><span>@_error</span></div></div>
+    }
+    @if (_pendiente is not null)
+    {
+        <div class="vn-usuarios-forma" role="group" aria-label="Tu PIN, para guardar">
+            <label>Tu PIN, para guardar
+                <input id="usuarios-mi-pin" @ref="_campoMiPin" type="password" inputmode="numeric" maxlength="12" autocomplete="off" data-esc disabled="@_ocupado"
+                       aria-label="Tu PIN, para guardar el cambio" value="@_miPinEscrito" @oninput="e => _miPinEscrito = e.Value?.ToString() ?? string.Empty"
+                       @onkeydown="AlTeclearMiPinAsync" />
+            </label>
+        </div>
+        <div class="vn-botonera">
+            <button id="usuarios-mi-pin-guardar" class="vn-boton primario" data-esc disabled="@(_ocupado || _miPinEscrito.Length == 0)" @onclick="ConMiPinAsync">Guardar</button>
+            <button class="vn-boton" data-esc disabled="@_ocupado" @onclick="NoGuardar">No guardar</button>
+        </div>
+        <p class="vn-usuarios-nota">Se pide una vez: mientras sigas en Usuarios y permisos, lo demás que cambies se guarda con él.</p>
     }
     @if (_datos is not { } datos)
     {
@@ -208,6 +227,18 @@
 
     private ElementReference _campoNombre;
     private ElementReference _campoPin;
+    private ElementReference _campoMiPin;
+
+    /// <summary>El PIN de quien entró, ya revisado por el servicio: va con cada cambio mientras la pantalla está abierta.</summary>
+    private string? _miPin;
+
+    /// <summary>Lo que se escribe en «Tu PIN, para guardar».</summary>
+    private string _miPinEscrito = "";
+
+    /// <summary>El cambio que espera el PIN de quien entró (y lo que se hace después), mientras se pide.</summary>
+    private (Func<string, Task<UsuariosYPermisosDto>> Cambio, Action<UsuariosYPermisosDto>? Despues)? _pendiente;
+
+    private bool _enfocarMiPin;
 
     /// <summary>Al abrir «Nuevo usuario» o «Ponerle/Cambiar PIN», el cursor va solo a su primer campo (solo teclado, 2026-12-01).</summary>
     private Vista? _enfocar;
@@ -239,6 +270,8 @@
     {
         (_elegido, _vista, _error) = (usuarioId, Vista.Permisos, null);
         (_nombre, _pin1, _pin2) = ("", "", "");
+        // Lo que esperaba el PIN se queda sin guardar: era de lo que se veía antes.
+        (_pendiente, _miPinEscrito) = (null, "");
     }
 
     private void AbrirNuevo()
@@ -255,6 +288,12 @@
 
     protected override async Task OnAfterRenderAsync(bool primera)
     {
+        if (_enfocarMiPin)
+        {
+            _enfocarMiPin = false;
+            await _campoMiPin.FocusAsync();
+            return;
+        }
         if (_enfocar is not { } vista || vista != _vista)
             return;
         _enfocar = null;
@@ -263,21 +302,37 @@
             await campo.FocusAsync();
     }
 
-    /// <summary>Cada cambio: al servicio, que regresa la lista completa; aquí se enseña con la hora en que quedó.</summary>
-    private async Task GuardarAsync(Func<Task<UsuariosYPermisosDto>> cambio, Action<UsuariosYPermisosDto>? despues = null)
+    /// <summary>
+    /// Cada cambio: al servicio, con el PIN de quien entró, y regresa la lista completa; aquí se enseña con la hora en que quedó. Sin el
+    /// PIN todavía, o si el servicio dice que no es, primero se pide y el cambio espera.
+    /// </summary>
+    private async Task GuardarAsync(Func<string, Task<UsuariosYPermisosDto>> cambio, Action<UsuariosYPermisosDto>? despues = null)
     {
         if (_ocupado)
             return;
+        if (_miPin is not { } pin)
+        {
+            PedirMiPin(cambio, despues);
+            return;
+        }
         (_ocupado, _error) = (true, null);
         try
         {
-            _datos = await cambio();
+            _datos = await cambio(pin);
             _guardado = HoraMexico.ALocal(DateTime.UtcNow).ToString("HH:mm");
+            _pendiente = null;
             despues?.Invoke(_datos);
+        }
+        catch (ErrorCaja ex) when (ex.Codigo == RechazosDeUsuarios.Pin)
+        {
+            _miPin = null;
+            _error = ex.Message;
+            PedirMiPin(cambio, despues);
         }
         catch (ErrorCaja ex)
         {
             _error = ex.Message;
+            _pendiente = null;
         }
         finally
         {
@@ -286,14 +341,42 @@
         }
     }
 
+    private void PedirMiPin(Func<string, Task<UsuariosYPermisosDto>> cambio, Action<UsuariosYPermisosDto>? despues)
+    {
+        (_pendiente, _miPinEscrito, _enfocarMiPin) = ((cambio, despues), "", true);
+        // Lo que se movió en la pantalla (el límite escrito) vuelve a lo guardado mientras tanto.
+        _vuelta++;
+    }
+
+    /// <summary>«Guardar» con el PIN escrito: el cambio que esperaba se manda con él; si sale bien, se queda para lo demás.</summary>
+    private async Task ConMiPinAsync()
+    {
+        if (_pendiente is not { } pendiente || _miPinEscrito.Length == 0 || _ocupado)
+            return;
+        (_miPin, _miPinEscrito) = (_miPinEscrito, "");
+        await GuardarAsync(pendiente.Cambio, pendiente.Despues);
+    }
+
+    private void NoGuardar() => (_pendiente, _miPinEscrito, _error) = (null, "", null);
+
+    private async Task AlTeclearMiPinAsync(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape")
+            NoGuardar();
+        // Dejar Enter oprimido no lo manda una y otra vez (cada PIN malo cuenta).
+        else if (e.Key == "Enter" && !e.Repeat)
+            await ConMiPinAsync();
+    }
+
     private Task CambiarAsync(AccionControlada accion, NivelPermiso nivel)
     {
         var actual = PermisoDe(accion);
         if (actual.Nivel == nivel)
             return Task.CompletedTask;
         // Al volver a «Puede», con el límite que tenía (si lo tenía): fuera de «Puede» se queda guardado, sin contar.
-        return GuardarAsync(() => Cliente.CambiarPermisoAsync(Caja.Id, _elegido,
-            new SolicitudPermisoUsuario(Sesion.UsuarioId, accion, nivel, nivel == NivelPermiso.Permitido ? actual.UmbralCentavos : null)));
+        var elegido = _elegido;
+        return GuardarAsync(pin => Cliente.CambiarPermisoAsync(Caja.Id, elegido,
+            new SolicitudPermisoUsuario(Sesion.UsuarioId, accion, nivel, nivel == NivelPermiso.Permitido ? actual.UmbralCentavos : null, PinDeQuienEntro: pin)));
     }
 
     private Task CambiarUmbralAsync(AccionControlada accion, string? texto)
@@ -317,27 +400,28 @@
         }
         if (PermisoDe(accion).UmbralCentavos == umbral)
             return Task.CompletedTask;
-        return GuardarAsync(() => Cliente.CambiarPermisoAsync(Caja.Id, _elegido,
-            new SolicitudPermisoUsuario(Sesion.UsuarioId, accion, NivelPermiso.Permitido, umbral)));
+        var elegido = _elegido;
+        return GuardarAsync(pin => Cliente.CambiarPermisoAsync(Caja.Id, elegido,
+            new SolicitudPermisoUsuario(Sesion.UsuarioId, accion, NivelPermiso.Permitido, umbral, PinDeQuienEntro: pin)));
     }
 
     private Task CopiarAsync(ChangeEventArgs e)
     {
         if (_elegido is not { } usuario || !Guid.TryParse(e.Value?.ToString(), out var de))
             return Task.CompletedTask;
-        return GuardarAsync(() => Cliente.CopiarPermisosAsync(Caja.Id, usuario, new SolicitudCopiarPermisos(Sesion.UsuarioId, de)));
+        return GuardarAsync(pin => Cliente.CopiarPermisosAsync(Caja.Id, usuario, new SolicitudCopiarPermisos(Sesion.UsuarioId, de, pin)));
     }
 
     private Task TodosAsync() => _elegido is { } usuario
-        ? GuardarAsync(() => Cliente.TodosLosPermisosAsync(Caja.Id, usuario, new SolicitudUsuarios(Sesion.UsuarioId)))
+        ? GuardarAsync(pin => Cliente.TodosLosPermisosAsync(Caja.Id, usuario, new SolicitudUsuarios(Sesion.UsuarioId, pin)))
         : Task.CompletedTask;
 
     private Task DeDefectoAsync() => _elegido is { } usuario
-        ? GuardarAsync(() => Cliente.PermisosDeDefectoAsync(Caja.Id, usuario, new SolicitudUsuarios(Sesion.UsuarioId)))
+        ? GuardarAsync(pin => Cliente.PermisosDeDefectoAsync(Caja.Id, usuario, new SolicitudUsuarios(Sesion.UsuarioId, pin)))
         : Task.CompletedTask;
 
     private Task ActivarAsync(bool activo) => _elegido is { } usuario
-        ? GuardarAsync(() => Cliente.ActivarUsuarioAsync(Caja.Id, usuario, new SolicitudActivarUsuario(Sesion.UsuarioId, activo)))
+        ? GuardarAsync(pin => Cliente.ActivarUsuarioAsync(Caja.Id, usuario, new SolicitudActivarUsuario(Sesion.UsuarioId, activo, pin)))
         : Task.CompletedTask;
 
     /// <summary>
@@ -358,7 +442,8 @@
             (_error, _pin1, _pin2) = (mal, "", "");
             return Task.CompletedTask;
         }
-        return GuardarAsync(() => Cliente.NuevoUsuarioAsync(Caja.Id, new SolicitudNuevoUsuario(Sesion.UsuarioId, _nombre, _pin1)),
+        var (nombre, nuevo) = (_nombre, _pin1);
+        return GuardarAsync(pin => Cliente.NuevoUsuarioAsync(Caja.Id, new SolicitudNuevoUsuario(Sesion.UsuarioId, nombre, nuevo, pin)),
             datos => Elegir(datos.Elegido));
     }
 
@@ -371,6 +456,7 @@
             (_error, _pin1, _pin2) = (mal, "", "");
             return Task.CompletedTask;
         }
-        return GuardarAsync(() => Cliente.CambiarPinAsync(Caja.Id, usuario, new SolicitudPinUsuario(Sesion.UsuarioId, _pin1)), _ => Elegir(usuario));
+        var nuevo = _pin1;
+        return GuardarAsync(pin => Cliente.CambiarPinAsync(Caja.Id, usuario, new SolicitudPinUsuario(Sesion.UsuarioId, nuevo, pin)), _ => Elegir(usuario));
     }
 }

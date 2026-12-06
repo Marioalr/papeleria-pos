@@ -187,7 +187,7 @@ public sealed class PromocionesEnProductosTests(ServicioDePrueba servicio) : ICl
         var pegamento = await ProductoAsync(c, $"Pegamento {ficha}", 1000);
         await CostoAsync(propio, pegamento, 700);
         await c.Cliente.CambiarPermisoAsync(c.Datos.Id, c.Encargado.UsuarioId,
-            new SolicitudPermisoUsuario(c.Dueno.UsuarioId, AccionControlada.VenderBajoCosto, NivelPermiso.RequiereAutorizacion));
+            new SolicitudPermisoUsuario(c.Dueno.UsuarioId, AccionControlada.VenderBajoCosto, NivelPermiso.RequiereAutorizacion, PinDeQuienEntro: "3333"));
         // Con la sesión de ahora, que dice quién lo autoriza.
         var encargado = await c.Cliente.EntrarAsync("encargado", "2222");
         var (p, _) = await PromocionesAsync(c, encargado, ficha);

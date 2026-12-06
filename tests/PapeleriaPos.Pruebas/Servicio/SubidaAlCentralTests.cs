@@ -207,7 +207,7 @@ public sealed class SubidaAlCentralTests : IAsyncLifetime
             Assert.DoesNotContain("Llave", System.Text.Encoding.UTF8.GetString(await File.ReadAllBytesAsync(archivo)), StringComparison.Ordinal);
 
         // Desenlazar: se borra el enlace y se apaga la bandeja.
-        var desenlazada = await (await http.PostAsJsonAsync($"{url}/desenlazar", new SolicitudDelCentral(dueno.UsuarioId))).Content.ReadFromJsonAsync<EstadoDelCentralDto>();
+        var desenlazada = await (await http.PostAsJsonAsync($"{url}/desenlazar", new SolicitudDelCentral(dueno.UsuarioId, "3333"))).Content.ReadFromJsonAsync<EstadoDelCentralDto>();
         Assert.Equal((false, false), (desenlazada!.Enlazada, desenlazada.BandejaEncendida));
         Assert.False(File.Exists(archivo));
     }

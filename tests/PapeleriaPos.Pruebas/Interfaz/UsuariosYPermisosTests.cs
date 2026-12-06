@@ -23,7 +23,7 @@ public sealed class UsuariosYPermisosTests(ServicioDePrueba servicio) : IClassFi
 {
 #pragma warning disable BL0006 // El renderizador de las pruebas: sin navegador.
     /// <summary>Dibuja un componente y deja leer su texto y oprimir sus botones, como lo haría quien la usa.</summary>
-    private sealed record Control(string Elemento, string Texto, string? Clase, ulong Clic, ulong Cambio);
+    private sealed record Control(string Elemento, string Texto, string? Clase, ulong Clic, ulong Cambio, string? Id = null, ulong Escribe = 0, ulong Tecla = 0, string? Valor = null);
 
     /// <summary>Sin navegador: lo que la pantalla le pida a la página (subir un logotipo, el foco) no hace nada.</summary>
     private sealed class SinNavegador : Microsoft.JSInterop.IJSRuntime
@@ -104,8 +104,8 @@ public sealed class UsuariosYPermisosTests(ServicioDePrueba servicio) : IClassFi
                 var m = marcos[i];
                 if (m.FrameType != RenderTreeFrameType.Element || m.ElementName is not ("button" or "input" or "select"))
                     continue;
-                string? clase = null;
-                ulong clic = 0, cambio = 0;
+                string? clase = null, id = null, valor = null;
+                ulong clic = 0, cambio = 0, escribe = 0, tecla = 0;
                 var j = i + 1;
                 // Sus atributos van primero; después, lo que tiene adentro.
                 for (; j < i + m.ElementSubtreeLength && marcos[j].FrameType == RenderTreeFrameType.Attribute; j++)
@@ -115,8 +115,16 @@ public sealed class UsuariosYPermisosTests(ServicioDePrueba servicio) : IClassFi
                         clic = a.AttributeEventHandlerId;
                     else if (a.AttributeName == "onchange")
                         cambio = a.AttributeEventHandlerId;
+                    else if (a.AttributeName == "oninput")
+                        escribe = a.AttributeEventHandlerId;
+                    else if (a.AttributeName == "onkeydown")
+                        tecla = a.AttributeEventHandlerId;
                     else if (a.AttributeName == "class")
                         clase = a.AttributeValue?.ToString();
+                    else if (a.AttributeName == "id")
+                        id = a.AttributeValue?.ToString();
+                    else if (a.AttributeName == "value")
+                        valor = a.AttributeValue?.ToString();
                 }
                 var texto = new StringBuilder();
                 for (; j < i + m.ElementSubtreeLength; j++)
@@ -124,7 +132,7 @@ public sealed class UsuariosYPermisosTests(ServicioDePrueba servicio) : IClassFi
                     if (TextoDe(marcos[j]) is { } t)
                         texto.Append(t);
                 }
-                controles.Add(new Control(m.ElementName, texto.ToString().Trim(), clase, clic, cambio));
+                controles.Add(new Control(m.ElementName, texto.ToString().Trim(), clase, clic, cambio, id, escribe, tecla, valor));
             }
             return controles;
         }
@@ -133,6 +141,9 @@ public sealed class UsuariosYPermisosTests(ServicioDePrueba servicio) : IClassFi
 
         public Task CambiarAsync(ulong manejador, string valor) =>
             Dispatcher.InvokeAsync(() => DispatchEventAsync(manejador, null, new ChangeEventArgs { Value = valor }));
+
+        public Task TeclaAsync(ulong manejador, string tecla) =>
+            Dispatcher.InvokeAsync(() => DispatchEventAsync(manejador, null, new KeyboardEventArgs { Key = tecla }));
     }
 #pragma warning restore BL0006
 
@@ -170,6 +181,19 @@ public sealed class UsuariosYPermisosTests(ServicioDePrueba servicio) : IClassFi
         static int Botones(AccionControlada a) => Permisos.SoloPuedeONo(a) ? 2 : 3;
         var antes = Permisos.EnPantalla.TakeWhile(a => a != accion).Sum(Botones);
         return [.. p.Controles().Where(c => c.Elemento == "button" && c.Texto is "Puede" or "Con autorización" or "No").Skip(antes).Take(Botones(accion))];
+    }
+
+    /// <summary>El de ese id.</summary>
+    private static Control PorId(Pantalla p, string id) => p.Controles().Single(c => c.Id == id);
+
+    /// <summary>
+    /// El primer cambio pide el PIN de quien entró («Tu PIN, para guardar»): se escribe y se oprime «Guardar», y el cambio que esperaba se
+    /// guarda con él.
+    /// </summary>
+    private static async Task MiPinAsync(Pantalla p, string pin = "3333")
+    {
+        await p.CambiarAsync(PorId(p, "usuarios-mi-pin").Escribe, pin);
+        await p.OprimirAsync(PorId(p, "usuarios-mi-pin-guardar").Clic);
     }
 
     /// <summary>Los campos del límite («hasta $…», «hasta …%»), en el orden de la pantalla.</summary>
@@ -224,7 +248,7 @@ public sealed class UsuariosYPermisosTests(ServicioDePrueba servicio) : IClassFi
         var http = servicio.Fabrica.CreateClient();
         var dueno = (await (await http.PostAsJsonAsync("api/sesion", new SolicitudEntrada("dueno", "3333"))).Content.ReadFromJsonAsync<SesionDto>())!;
         var caja = (await http.GetFromJsonAsync<List<CajaDto>>("api/cajas"))!.Single();
-        (await http.PostAsJsonAsync($"api/cajas/{caja.Id}/usuarios-y-permisos/usuarios", new SolicitudNuevoUsuario(dueno.UsuarioId, "Beto Clics", "5151")))
+        (await http.PostAsJsonAsync($"api/cajas/{caja.Id}/usuarios-y-permisos/usuarios", new SolicitudNuevoUsuario(dueno.UsuarioId, "Beto Clics", "5151", "3333")))
             .EnsureSuccessStatusCode();
         async Task<UsuarioYPermisosDto> BetoAsync() =>
             (await http.GetFromJsonAsync<UsuariosYPermisosDto>($"api/cajas/{caja.Id}/usuarios-y-permisos?usuarioId={dueno.UsuarioId}"))!
@@ -235,6 +259,9 @@ public sealed class UsuariosYPermisosTests(ServicioDePrueba servicio) : IClassFi
         await p.OprimirAsync(DeLaLista(p, "Beto Clics").Clic);
         Assert.Contains("el suyo es «beto»", p.Texto());
         await p.OprimirAsync(Segmento(p, AccionControlada.Reimprimir)[2].Clic);
+        // El primer cambio pide el PIN de quien entró; con él se guarda, y lo demás ya no lo pide.
+        Assert.DoesNotContain("Guardado a las", p.Texto());
+        await MiPinAsync(p);
         Assert.Contains("Guardado a las", p.Texto());
         Assert.Equal("on n", Segmento(p, AccionControlada.Reimprimir)[2].Clase);
         Assert.Equal(NivelPermiso.NoPermitido, (await BetoAsync()).Permisos.Single(x => x.Accion == AccionControlada.Reimprimir).Nivel);
@@ -300,6 +327,7 @@ public sealed class UsuariosYPermisosTests(ServicioDePrueba servicio) : IClassFi
         await EscribirAsync(1, "4321");
         await EscribirAsync(2, "4321");
         await p.OprimirAsync(Boton(p, "Dar de alta").Clic);
+        await MiPinAsync(p);
 
         var texto = p.Texto();
         Assert.Contains("Guardado a las", texto);
@@ -318,6 +346,66 @@ public sealed class UsuariosYPermisosTests(ServicioDePrueba servicio) : IClassFi
         var fichas = (await http.GetFromJsonAsync<List<FichaUsuarioDto>>($"api/cajas/{caja.Id}/usuarios"))!;
         Assert.True((await http.PostAsJsonAsync($"api/cajas/{caja.Id}/sesion",
             new SolicitudEntradaFicha(fichas.Single(f => f.Nombre == "Zoe Prueba").UsuarioId, "1234"))).IsSuccessStatusCode);
+    }
+
+    /// <summary>
+    /// Cambiar usuarios y permisos pide el PIN de quien entró (auditoría 2, A6-10), una vez por visita y solo con el teclado: al pedirlo el
+    /// foco va a él; Esc no guarda; un PIN que no es lo dice, se borra y lo pide otra vez sin guardar; Enter con el suyo guarda lo que
+    /// esperaba, y lo que sigue ya no lo pide.
+    /// </summary>
+    [Fact]
+    public async Task El_primer_cambio_pide_el_pin_de_quien_entro_una_vez_y_con_el_teclado()
+    {
+        var http = servicio.Fabrica.CreateClient();
+        var dueno = (await (await http.PostAsJsonAsync("api/sesion", new SolicitudEntrada("dueno", "3333"))).Content.ReadFromJsonAsync<SesionDto>())!;
+        var caja = (await http.GetFromJsonAsync<List<CajaDto>>("api/cajas"))!.Single();
+        (await http.PostAsJsonAsync($"api/cajas/{caja.Id}/usuarios-y-permisos/usuarios", new SolicitudNuevoUsuario(dueno.UsuarioId, "Lalo Teclas", "6161", "3333")))
+            .EnsureSuccessStatusCode();
+        async Task<NivelPermiso> ReimprimirAsync() =>
+            (await http.GetFromJsonAsync<UsuariosYPermisosDto>($"api/cajas/{caja.Id}/usuarios-y-permisos?usuarioId={dueno.UsuarioId}"))!
+                .Usuarios.Single(u => u.Nombre == "Lalo Teclas").Permisos.Single(x => x.Accion == AccionControlada.Reimprimir).Nivel;
+        var antes = await ReimprimirAsync();
+        Assert.NotEqual(NivelPermiso.NoPermitido, antes);
+        var (p, _, _) = await AbrirAsync("dueno", "3333");
+        var pagina = (SinNavegador)p.Servicios.GetRequiredService<Microsoft.JSInterop.IJSRuntime>();
+        const string Enfocar = "Blazor._internal.domWrapper.focus";
+        await p.OprimirAsync(DeLaLista(p, "Lalo Teclas").Clic);
+
+        // Ver no lo pide; el primer cambio, sí: arriba, sin que se vea lo escrito, con el foco en él.
+        Assert.DoesNotContain(p.Controles(), c => c.Id == "usuarios-mi-pin");
+        pagina.Pedidos.Clear();
+        await p.OprimirAsync(Segmento(p, AccionControlada.Reimprimir)[2].Clic);
+        Assert.Contains("Tu PIN, para guardar", p.Texto());
+        Assert.Single(pagina.Pedidos, x => x.Que == Enfocar);
+        Assert.Equal(antes, await ReimprimirAsync());
+
+        // Esc no guarda, y la pantalla sigue como estaba.
+        await p.TeclaAsync(PorId(p, "usuarios-mi-pin").Tecla, "Escape");
+        Assert.DoesNotContain(p.Controles(), c => c.Id == "usuarios-mi-pin");
+        Assert.NotEqual("on n", Segmento(p, AccionControlada.Reimprimir)[2].Clase);
+        Assert.Equal(antes, await ReimprimirAsync());
+
+        // Un PIN que no es el suyo: lo dice, lo pide otra vez (vacío, con el foco en él) y no guarda.
+        await p.OprimirAsync(Segmento(p, AccionControlada.Reimprimir)[2].Clic);
+        await p.CambiarAsync(PorId(p, "usuarios-mi-pin").Escribe, "1111");
+        pagina.Pedidos.Clear();
+        await p.TeclaAsync(PorId(p, "usuarios-mi-pin").Tecla, "Enter");
+        Assert.Contains("Ese no es tu PIN.", p.Texto());
+        Assert.Equal("", PorId(p, "usuarios-mi-pin").Valor ?? "");
+        Assert.Single(pagina.Pedidos, x => x.Que == Enfocar);
+        Assert.Equal(antes, await ReimprimirAsync());
+
+        // Con el suyo, Enter guarda lo que esperaba.
+        await p.CambiarAsync(PorId(p, "usuarios-mi-pin").Escribe, "3333");
+        await p.TeclaAsync(PorId(p, "usuarios-mi-pin").Tecla, "Enter");
+        Assert.Contains("Guardado a las", p.Texto());
+        Assert.DoesNotContain(p.Controles(), c => c.Id == "usuarios-mi-pin");
+        Assert.Equal(NivelPermiso.NoPermitido, await ReimprimirAsync());
+
+        // Lo que sigue ya no lo pide.
+        await p.OprimirAsync(Segmento(p, AccionControlada.Reimprimir)[0].Clic);
+        Assert.DoesNotContain(p.Controles(), c => c.Id == "usuarios-mi-pin");
+        Assert.Equal(NivelPermiso.Permitido, await ReimprimirAsync());
     }
 
     /// <summary>
@@ -349,6 +437,7 @@ public sealed class UsuariosYPermisosTests(ServicioDePrueba servicio) : IClassFi
         await EscribirAsync(0, "2468");
         await EscribirAsync(1, "2468");
         await p.OprimirAsync(p.Controles().Last(c => c.Texto == "Ponerle PIN").Clic);
+        await MiPinAsync(p);
 
         Assert.Contains("Guardado a las", p.Texto());
         Assert.DoesNotContain("sin PIN", p.Texto());

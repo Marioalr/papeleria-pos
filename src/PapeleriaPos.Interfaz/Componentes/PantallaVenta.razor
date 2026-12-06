@@ -1580,7 +1580,7 @@
     /// </summary>
     private bool VeConfiguracion =>
         Configuracion.HayQueVer(accion => _permisosPedidos && (Permiso(accion)?.Nivel ?? NivelPermiso.Permitido) == NivelPermiso.Permitido,
-            Servicios.GetService<GitHubPrueba>() is not null);
+            Configuracion.SeActualizaSinPermiso(Servicios));
 
     private async Task CargarPermisosAsync()
     {
