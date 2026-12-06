@@ -48,7 +48,7 @@ de perspectiva y la guarda en JPEG. Ninguna es de la tienda.
 | Foto | Giro real | Qué hizo | Error |
 |---|---|---|---|
 | 1. Chueca sobre la mesa | 7° | enderezó, recortó, quitó sombra | 0° |
-| 2. De lado | 93° | enderezó, giró 270°, recortó | 1.2° (por la perspectiva) |
+| 2. De lado | 93° | enderezó, giró 270°, recortó | 0° |
 | 3. De cabeza | 182° | enderezó, giró 180°, recortó | 0° |
 | 4. Sombra fuerte y un sello azul | −4° | enderezó, recortó; el azul se conserva | 0° |
 | 5. Ya derecha y llena (como escaneada) | 0° | nada más quitó la sombra | 0° |
@@ -60,9 +60,9 @@ de perspectiva y la guarda en JPEG. Ninguna es de la tienda.
 
 **Dónde se queda corto:**
 - Una hoja sobre una mesa clara no se recorta (foto 7). Se queda con la mesa alrededor, que sale casi blanca tras quitar la sombra.
-- Con perspectiva fuerte, la hoja queda un poco trapezoide y con una esquina de mesa (foto 2).
+- Con perspectiva, la hoja queda un poco trapezoide (todas traen un 4 %): si es fuerte, puede quedar una esquina de mesa.
 
-**El tiempo.** Entre 1 y 3.5 s por foto, en Python y en la PC de desarrollo. Casi todo ese tiempo se va en un recorrido píxel por
+**El tiempo.** Entre 0.7 y 2 s por foto, en Python y en la PC de desarrollo. Casi todo ese tiempo se va en un recorrido píxel por
 píxel que en C# es mucho más rápido. Todo se calcula sobre una copia de 700 px, y solo el giro, el recorte y la sombra se hacen en
 la original. Se espera menos de medio segundo en la caja 2, y se hace en segundo plano al copiar, como el recorte de capturas.
 **Hay que medirlo.**
