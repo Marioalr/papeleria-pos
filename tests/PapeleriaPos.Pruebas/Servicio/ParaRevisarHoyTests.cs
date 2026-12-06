@@ -284,6 +284,74 @@ public sealed class ParaRevisarHoyTests
         Assert.Equal((NivelAviso.Atencion, "Hoy: 1 por revisar"), (aviso.Nivel, aviso.Titulo));
     }
 
+    /// <summary>Lo que subiría la bandeja de la caja: un renglón de su bitácora, anotado a esa hora.</summary>
+    private static async Task SubirAsync(Tienda t, params BitacoraContingenciaDto[] renglones)
+    {
+        foreach (var renglon in renglones)
+        {
+            var subida = await t.Http.PostAsJsonAsync("api/bandeja/bitacora", renglon);
+            Assert.True(subida.IsSuccessStatusCode, await subida.Content.ReadAsStringAsync());
+        }
+    }
+
+    private static string Dia(DateOnly fecha) => fecha.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture);
+
+    /// <summary>
+    /// Lo que la caja anotó otro día y sube hoy (revisión del #354, C5): si queda «Por revisar», sale hoy en «Para revisar hoy» y en el «!»,
+    /// sea de ayer o de hace meses, con la hora de la caja en su detalle; el renglón de la caja se queda en su día. Lo de hoy sale una sola
+    /// vez, y lo que sube dos veces no se repite.
+    /// </summary>
+    [Fact]
+    public async Task Lo_por_revisar_que_sube_con_fecha_de_otro_dia_sale_el_dia_que_llega()
+    {
+        var hoy = await LejosDeLaMedianoche.HoyAsync();
+        await using var t = await AbrirAsync();
+        BitacoraContingenciaDto Renglon(string detalle, DateTime fechaUtc) => new(Guid.NewGuid(), t.Caja.SucursalId, t.Caja.Id, t.Cajero.UsuarioId,
+            AccionControlada.AdministrarCajas, detalle, null, null, ResultadoBitacora.Hecho, fechaUtc);
+        var (deAyer, deMeses, deHoy) = (Renglon("Prueba de ayer", A(hoy.AddDays(-1), 21, 40)), Renglon("Prueba de hace meses", A(hoy.AddMonths(-3), 10)),
+            Renglon("Prueba de hoy", DateTime.UtcNow.AddMinutes(-5)));
+
+        await SubirAsync(t, deAyer, deMeses, deHoy, deAyer);
+
+        var renglones = Assert.Single((await ParaRevisarAsync(t, t.Dueno)).Personas, p => p.Nombre == t.Cajero.Nombre).Renglones;
+        Assert.Equal(3, renglones.Count);
+        Assert.All(renglones, r => Assert.Equal((QueRevisar.PorRevisar, true, t.Caja.Nombre), (r.Que, r.SinConexion, r.Caja)));
+        Assert.Contains(renglones, r => r.Detalle.StartsWith("Prueba de hoy") && !r.Detalle.Contains("lo anotó la caja"));
+        Assert.Contains(renglones, r => r.Detalle.StartsWith("Prueba de ayer") && r.Detalle.Contains($"lo anotó la caja el {Dia(hoy.AddDays(-1))} a las 21:40"));
+        Assert.Contains(renglones, r => r.Detalle.StartsWith("Prueba de hace meses") && r.Detalle.Contains($"lo anotó la caja el {Dia(hoy.AddMonths(-3))} a las 10:00"));
+        var aviso = Assert.Single(await AvisosAsync(t, t.Dueno), a => a.Modulo == ModulosDeAvisos.Control.Clave);
+        Assert.Equal((NivelAviso.Atencion, "Hoy: 3 por revisar"), (aviso.Nivel, aviso.Titulo));
+
+        var deSuDia = Assert.Single(Assert.Single((await ParaRevisarAsync(t, t.Dueno, hoy.AddDays(-1))).Personas, p => p.Nombre == t.Cajero.Nombre).Renglones);
+        Assert.Equal((QueRevisar.PorRevisar, new TimeOnly(21, 40)), (deSuDia.Que, TimeOnly.FromDateTime(deSuDia.HoraLocal)));
+        Assert.DoesNotContain("lo anotó la caja", deSuDia.Detalle);
+    }
+
+    /// <summary>
+    /// Lo demás que se junta en «Para revisar hoy» y la caja anotó otro día también sale el día que llega (revisión del #354, C5; decidido,
+    /// por revisar): un eliminado de ayer cuenta hoy como eliminado, en el aviso informativo. Lo negado y lo que no se junta (una salida de
+    /// efectivo, que se revisa con su movimiento) no.
+    /// </summary>
+    [Fact]
+    public async Task Lo_para_revisar_que_sube_con_fecha_de_otro_dia_tambien_sale_el_dia_que_llega()
+    {
+        var hoy = await LejosDeLaMedianoche.HoyAsync();
+        await using var t = await AbrirAsync();
+        BitacoraContingenciaDto Renglon(AccionControlada accion, ResultadoBitacora resultado, string detalle, long monto) =>
+            new(Guid.NewGuid(), t.Caja.SucursalId, t.Caja.Id, t.Cajero.UsuarioId, accion, detalle, monto, null, resultado, A(hoy.AddDays(-1), 20, 15));
+
+        await SubirAsync(t,
+            Renglon(AccionControlada.QuitarProducto, ResultadoBitacora.Hecho, "Quitó un renglón de prueba", 2500),
+            Renglon(AccionControlada.QuitarProducto, ResultadoBitacora.Negado, "Intentó quitar otro renglón de prueba", 900),
+            Renglon(AccionControlada.SalidaEfectivo, ResultadoBitacora.Hecho, "Salida de prueba", 1000));
+
+        var renglon = Assert.Single(Assert.Single((await ParaRevisarAsync(t, t.Dueno)).Personas, p => p.Nombre == t.Cajero.Nombre).Renglones);
+        Assert.Equal((QueRevisar.Eliminado, 2500L, true), (renglon.Que, renglon.MontoCentavos, renglon.SinConexion));
+        Assert.Contains($"lo anotó la caja el {Dia(hoy.AddDays(-1))} a las 20:15", renglon.Detalle);
+        var aviso = Assert.Single(await AvisosAsync(t, t.Dueno), a => a.Modulo == ModulosDeAvisos.Control.Clave);
+        Assert.Equal((NivelAviso.Informativo, "Hoy: 1 eliminado antes de cobrar"), (aviso.Nivel, aviso.Titulo));
+    }
+
     /// <summary>
     /// Lo que una devolución regresa por transferencia no sale de la caja (D4): lo hace quien maneja la cuenta del banco. «Para revisar hoy»
     /// lo dice en el renglón de la devolución, a nombre de quien devolvió.

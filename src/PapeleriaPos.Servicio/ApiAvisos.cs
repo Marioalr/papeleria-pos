@@ -39,7 +39,7 @@ public static class ApiAvisos
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 db.ChangeTracker.Clear();
-                registros.CreateLogger(nameof(ApiAvisos)).LogWarning(ex,
+                registros.CreateLogger(typeof(ApiAvisos)).LogWarning(ex,
                     "Avisos · no se pudo revisar el de las transferencias sin verificar: {Motivo} Se revisa en la siguiente lectura.", ex.Message);
             }
             var avisos = (await new RegistroAvisos(db).VigentesAsync(sucursalId, cajaId)).Select(AvisoDto.De).ToList();
