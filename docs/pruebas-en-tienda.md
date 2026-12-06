@@ -425,6 +425,18 @@ en un archivo ni en `servicio.json`. La pone un script, sin que se vea:
 
   Lo pide dos veces y sin que se vea, y queda en la bitácora (sin el PIN); sirve al momento, aunque el servicio esté
   corriendo. Si dice que la base no está al día, se arranca el servicio (la pone al día) y se corre otra vez.
+- **Cambiar la llave del servicio, planeado** (auditoría 2, 2G): en la caja principal, con el mismo programa y como
+  administrador. Solo con la transición a la red cifrada ya cerrada (Configuración › Cajas), y una vez cada 7 días como mucho:
+
+  ```
+  & "C:\Program Files\PapeleriaPos\Servicio\PapeleriaPos.Servicio.exe" cambiar-llave
+  Restart-Service PapeleriaPos
+  ```
+
+  La de ahora queda junto a la base como `pos.llave.anterior` y el servicio firma la nueva con ella: cada caja y cada celular
+  que ya habla cifrado la aprende solo al conectarse (la caja lo anota en su bitácora de red). Uno que no se conecte antes del
+  siguiente cambio se da de alta otra vez. **No sirve si se sospecha que la llave se filtró:** entonces, con el servicio
+  detenido, se quita `pos.llave` (al arrancar hace otra, y aparta la anterior) y todos los equipos se dan de alta otra vez.
 
 ### El lector de la caja 2 por puerto COM (piloto alfa)
 

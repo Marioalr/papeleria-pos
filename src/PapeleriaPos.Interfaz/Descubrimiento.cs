@@ -198,6 +198,20 @@ public static class Descubrimiento
     public static byte[] MensajeFirmadoDos(Guid cajaId, string reto, string direccion, string llaveDelCertificado, int puertoCifrado, string prueba) =>
         Encoding.UTF8.GetBytes($"{VersionDeLaFirmaDos}\n{cajaId:D}\n{reto}\n{direccion}\n{llaveDelCertificado}\n{puertoCifrado}\n{prueba}");
 
+    /// <summary>Con qué empieza lo que firma la llave de antes del servicio al cambiarla (auditoría 2, 2G, paso 8).</summary>
+    private const string VersionDelCambioDeLlave = "papeleria-pos/cambio-de-llave-del-servicio/1";
+
+    /// <summary>Lo que firma la llave de antes del servicio en un cambio de llave planeado: las dos llaves públicas.</summary>
+    public static byte[] MensajeDelCambioDeLlave(string anterior, string nueva) =>
+        Encoding.UTF8.GetBytes($"{VersionDelCambioDeLlave}\n{anterior}\n{nueva}");
+
+    /// <summary>
+    /// Si <paramref name="nueva"/> es la llave del servicio que sigue a <paramref name="anterior"/>: firmada con la de antes (decisión 1,
+    /// «un cambio de llave firmado por la anterior»). La misma llave no es un cambio.
+    /// </summary>
+    public static bool CambioDeLlaveValido(string anterior, string nueva, string? firma) =>
+        !string.Equals(anterior, nueva, StringComparison.Ordinal) && FirmaValida(anterior, MensajeDelCambioDeLlave(anterior, nueva), firma);
+
     /// <summary>Si <paramref name="firma"/> es de esa llave pública (en base64) sobre ese mensaje; cualquier cosa rara, no.</summary>
     public static bool FirmaValida(string? llavePublica, byte[] mensaje, string? firma)
     {

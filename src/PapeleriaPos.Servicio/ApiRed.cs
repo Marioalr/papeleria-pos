@@ -89,8 +89,10 @@ public static class ApiRed
             var direccion = Descubrimiento.Direccion(local, puerto);
             var publica = llave.Value.Publica;
             var prueba = Descubrimiento.PruebaDos(sinTipo, cajaId, reto!, direccion, publica, puerto);
+            // Después de un cambio de llave planeado, también la de antes y su firma de la de ahora (2G, paso 8).
             return Results.Ok(new IdentidadServicioDosDto(prueba, publica, puerto,
-                llave.Value.Firmar(Descubrimiento.MensajeFirmadoDos(cajaId, reto!, direccion, publica, puerto, prueba))));
+                llave.Value.Firmar(Descubrimiento.MensajeFirmadoDos(cajaId, reto!, direccion, publica, puerto, prueba)), llave.Value.Anterior,
+                llave.Value.FirmaDelCambio));
         });
 
         // Con llave (o desde esta PC): las últimas caídas de la bitácora de red de la caja principal y lo que ve ahora.

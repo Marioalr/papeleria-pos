@@ -64,6 +64,10 @@ if (args is [PapeleriaPos.Datos.Central.EnlaceDeSucursales.Verbo or PapeleriaPos
 if (args is [PinUsuario.Verbo, .. var pinUsuario])
     return await PinUsuarioDelServicio.CorrerAsync(RutasServicio.CadenaConexion(builder.Configuration), pinUsuario, PinUsuario.Leer,
         PinUsuario.Intentos, Console.Out, Console.Error);
+// Cambiar la llave del servicio, planeado (cambiar-llave; auditoría 2, 2G): el mismo programa, sin arrancar el servicio. La nueva se usa al
+// arrancarlo otra vez, firmada con la de antes: los equipos que ya hablan cifrado la aprenden solos.
+if (args is [CambioDeLaLlave.Verbo, .. var cambiarLlave])
+    return CambioDeLaLlave.Correr(RutasServicio.CadenaConexion(builder.Configuration), cambiarLlave, TimeProvider.System, Console.Out, Console.Error);
 // Sacar la base para mudarla a otra PC (mudanza-sacar, 2026-11-11; docs/instalacion.md, «La base de la tienda»): el mismo programa, sin
 // arrancar el servicio y con la configuración de esta PC. Lo corre el instalador como administrador, con el servicio ya detenido: deja el
 // paquete de mudanza en la carpeta que se le diga (la USB) y, junto a la base, la marca con la que este servicio ya no arranca (abajo).

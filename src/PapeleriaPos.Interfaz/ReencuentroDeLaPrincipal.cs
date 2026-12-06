@@ -230,8 +230,11 @@ public sealed class ReencuentroDeLaPrincipal(
         if (revisiones.FirstOrDefault(r => r.Resultado == Prueba.Probo) is { } probo)
         {
             resultado = Comprobacion.Es;
+            // Cambió su llave y la nueva viene firmada con la que esta caja conoce (2G, paso 8): la recuerda desde ahora.
+            if (probo.CambioDeLlave && probo.LlaveDelServicio is { } nueva)
+                await CambiarLaLlaveAsync(nueva, guardada);
             // La primera vez, solo en la dirección que puso el dueño: no en una que la caja encontró sola.
-            if (conexion.LlaveDelServicio is null && probo.LlaveDelServicio is { } llave && MismaDireccion(guardada, conexion.DireccionDeConfianza ?? _conLaQueAbrio))
+            else if (conexion.LlaveDelServicio is null && probo.LlaveDelServicio is { } llave && MismaDireccion(guardada, conexion.DireccionDeConfianza ?? _conLaQueAbrio))
                 await RecordarAsync(llave, guardada);
         }
         else if (revisiones.Any(r => r.Resultado == Prueba.OtraIdentidad))
@@ -323,12 +326,26 @@ public sealed class ReencuentroDeLaPrincipal(
             var otras = deOtra.GroupBy(r => r.LlaveDelServicio ?? r.Direccion.Authority).Count();
             // La dirección guardada cuenta como «la misma» solo si prueba quién es: una respuesta falsa desde su IP no detiene nada.
             var laMisma = probaron.Any(p => MismaDireccion(p.Direccion, guardada));
+            // La caja principal cambió su llave, firmada con la que esta caja conoce (2G, paso 8): con una sola que lo pruebe, se recuerda la
+            // nueva. Si sigue en la misma dirección, con eso vuelve a conectar (el latido la prueba al momento).
+            var cambiaronLaLlave = principales.Count == 1 && principales[0].Any(r => r.CambioDeLlave) ? principales[0].Key : null;
             if (!laMisma && principales.Count == 1)
             {
                 if (copias.Count > 0 && bitacora is not null)
                     bitacora.Anotar($"También contestó {Textos.Lista(copias)}, que sabe de esta caja pero no firma con la llave de su caja principal "
                                     + "(una copia de su base): no se usa. Avisa al dueño.");
+                if (cambiaronLaLlave is not null)
+                    AnotarElCambioDeLlave(cambiaronLaLlave, principales[0].First().Direccion);
                 cambio = await CambiarAAsync(guardada, principales[0].First().Direccion);
+                return cambio;
+            }
+            if (laMisma && cambiaronLaLlave is not null)
+            {
+                await CambiarLaLlaveAsync(cambiaronLaLlave, guardada);
+                lock (_candado)
+                    (Resultado, AltaPorque) = ($"La caja principal cambió su llave y probó quién es en {guardada.Authority}: la caja vuelve a conectar.", null);
+                SeCambio?.Invoke(guardada);
+                cambio = true;
                 return cambio;
             }
             string clave, linea;
@@ -422,7 +439,8 @@ public sealed class ReencuentroDeLaPrincipal(
     }
 
     /// <param name="LlaveDelServicio">La llave del servicio, si la trajo con una firma que cuadra.</param>
-    internal sealed record Revision(Uri Direccion, Prueba Resultado, string? LlaveDelServicio = null);
+    /// <param name="CambioDeLlave">La llave del servicio es otra que la que conoce esta caja, y viene firmada con esa (2G, paso 8).</param>
+    internal sealed record Revision(Uri Direccion, Prueba Resultado, string? LlaveDelServicio = null, bool CambioDeLlave = false);
 
     /// <summary>
     /// Le pide al servicio que pruebe que es la caja principal de esta caja: un reto nuevo, sin mandarle la llave (a alguien que
@@ -513,9 +531,12 @@ public sealed class ReencuentroDeLaPrincipal(
                 || !Descubrimiento.FirmaValida(vista,
                     Descubrimiento.MensajeFirmadoDos(caja, reto, direccion, vista, cifrada.Port, identidad.Prueba), identidad.Firma))
                 return new Revision(servicio, Prueba.NoProbo);
-            return conexion.LlaveDelServicio is { } conocida && vista != conocida
-                ? new Revision(servicio, Prueba.OtraIdentidad, vista)
-                : new Revision(servicio, Prueba.Probo, vista);
+            if (conexion.LlaveDelServicio is not { } conocida || vista == conocida)
+                return new Revision(servicio, Prueba.Probo, vista);
+            // Otra llave: es la misma caja principal solo si la nueva viene firmada con la que esta caja conoce (un cambio planeado).
+            return identidad.LlaveAnterior == conocida && Descubrimiento.CambioDeLlaveValido(conocida, vista, identidad.FirmaDelCambio)
+                ? new Revision(servicio, Prueba.Probo, vista, CambioDeLlave: true)
+                : new Revision(servicio, Prueba.OtraIdentidad, vista);
         }
         catch (Exception ex) when (ex is HttpRequestException or IOException or OperationCanceledException)
         {
@@ -567,12 +588,37 @@ public sealed class ReencuentroDeLaPrincipal(
         }
     }
 
+    /// <summary>
+    /// Su caja principal cambió su llave y la nueva viene firmada con la que esta caja conocía (2G, paso 8; <c>cambiar-llave</c> en la
+    /// caja principal): desde ahora solo la nueva, y se guarda.
+    /// </summary>
+    private async Task CambiarLaLlaveAsync(string nueva, Uri donde)
+    {
+        AnotarElCambioDeLlave(nueva, donde);
+        await GuardarAsync("la llave nueva de la caja principal", "se vuelve a aprender al abrir la caja, firmada con la de antes");
+    }
+
+    private void AnotarElCambioDeLlave(string nueva, Uri donde)
+    {
+        var antes = conexion.LlaveDelServicio;
+        conexion.LlaveDelServicio = nueva;
+        bitacora?.Anotar($"La caja principal cambió su llave ({(antes is null ? "" : Descubrimiento.HuellaDeLaLlave(antes) + " → ")}"
+                         + $"{Descubrimiento.HuellaDeLaLlave(nueva)}, en {donde.Authority}) y la nueva viene firmada con la de antes: esta caja la "
+                         + "recuerda desde ahora.");
+    }
+
     /// <summary>La primera vez que su caja principal prueba quién es (con su dirección de siempre), esta caja recuerda su llave.</summary>
     private async Task RecordarAsync(string llave, Uri guardada)
     {
         conexion.LlaveDelServicio = llave;
         bitacora?.Anotar($"Esta caja recuerda la llave de su caja principal ({Descubrimiento.HuellaDeLaLlave(llave)}, en {guardada.Authority}): desde "
                          + "ahora solo se cambia a una que firme con ella.");
+        await GuardarAsync("la llave de la caja principal", "se vuelve a aprender al abrir la caja");
+    }
+
+    /// <summary>Guarda la conexión (caja.json); si no se puede, se usa igual mientras la caja siga abierta, y se anota.</summary>
+    private async Task GuardarAsync(string que, string entonces)
+    {
         try
         {
             if (conexion.AlGuardar is { } guardar)
@@ -582,7 +628,7 @@ public sealed class ReencuentroDeLaPrincipal(
                                        or System.Security.Cryptography.CryptographicException)
         {
             // Se recuerda mientras la caja siga abierta; al abrirla otra vez, se vuelve a aprender igual.
-            bitacora?.Anotar($"No se pudo guardar la llave de la caja principal ({ex.Message}): se vuelve a aprender al abrir la caja.");
+            bitacora?.Anotar($"No se pudo guardar {que} ({ex.Message}): {entonces}.");
         }
     }
 

@@ -92,6 +92,17 @@ public sealed class ServicioDePrueba : IAsyncLifetime, IAsyncDisposable
         return servicio;
     }
 
+    /// <summary>Como <see cref="CrearConKestrelAsync"/>, con su base en una carpeta suya (<c>pos.db</c>) para poner algo junto a ella antes.</summary>
+    public static async Task<ServicioDePrueba> CrearConKestrelEnCarpetaAsync(string carpeta, params (string Clave, string Valor)[] ajustes)
+    {
+        Directory.CreateDirectory(carpeta);
+        var servicio = new ServicioDePrueba([("Urls", "http://127.0.0.1:0"), ("Red:PuertoCifrado", "0"), .. ajustes], null, Path.Combine(carpeta, "pos.db"));
+        await servicio.InitializeAsync();
+        servicio.Fabrica.UseKestrel();
+        servicio.Fabrica.StartServer();
+        return servicio;
+    }
+
     /// <summary>Las direcciones en que escucha (con Kestrel de verdad), en su orden: primero el HTTP.</summary>
     public IReadOnlyList<Uri> Direcciones => Fabrica.Services.GetRequiredService<Microsoft.AspNetCore.Hosting.Server.IServer>().Features
         .Get<Microsoft.AspNetCore.Hosting.Server.Features.IServerAddressesFeature>()!.Addresses.Select(a => new Uri(a)).ToList();

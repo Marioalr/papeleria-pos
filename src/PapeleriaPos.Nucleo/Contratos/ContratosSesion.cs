@@ -7,9 +7,12 @@ namespace PapeleriaPos.Nucleo.Contratos;
 
 /// <summary>
 /// La prueba de identidad versión 2 (<c>api/identidad/2</c>, solo por TLS): la prueba (HMAC, <c>Descubrimiento.PruebaDos</c>), la llave
-/// pública del servicio, el puerto TLS en que contestó y la firma de todo eso con la llave del servicio.
+/// pública del servicio, el puerto TLS en que contestó y la firma de todo eso con la llave del servicio. Después de un cambio de llave
+/// planeado, además la llave de antes y la firma con ella de la de ahora (<c>Descubrimiento.MensajeDelCambioDeLlave</c>): un equipo que
+/// todavía conoce la de antes aprende la nueva sin darse de alta otra vez.
 /// </summary>
-public sealed record IdentidadServicioDosDto(string Prueba, string LlaveDelServicio, int PuertoCifrado, string Firma);
+public sealed record IdentidadServicioDosDto(string Prueba, string LlaveDelServicio, int PuertoCifrado, string Firma, string? LlaveAnterior = null,
+    string? FirmaDelCambio = null);
 
 /// <summary>
 /// El primer paso del cambio de llave de un equipo (decisión 2): con su llave de ahora, por TLS (o desde la misma PC, la ventana de la

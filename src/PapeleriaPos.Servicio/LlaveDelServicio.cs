@@ -22,11 +22,12 @@ public sealed class LlaveDelServicio : IDisposable
 
     private readonly ECDsa _privada;
 
-    private LlaveDelServicio(ECDsa privada, bool nueva = false)
+    private LlaveDelServicio(ECDsa privada, bool nueva = false, string? anterior = null, string? firmaDelCambio = null)
     {
         _privada = privada;
         Publica = Convert.ToBase64String(privada.ExportSubjectPublicKeyInfo());
         Nueva = nueva;
+        (Anterior, FirmaDelCambio) = (anterior, firmaDelCambio);
     }
 
     /// <summary>
@@ -38,8 +39,46 @@ public sealed class LlaveDelServicio : IDisposable
     /// <summary>La llave pública, en base64 (SubjectPublicKeyInfo): la que recuerdan las cajas.</summary>
     public string Publica { get; }
 
+    /// <summary>
+    /// Después de un cambio de llave planeado (<see cref="Cambiar"/>; auditoría 2, 2G, paso 8): la llave pública de antes, y la firma con
+    /// ella de la de ahora (<see cref="Descubrimiento.MensajeDelCambioDeLlave"/>). Van en la identidad versión 2: un equipo que todavía
+    /// conoce la de antes aprende la nueva sin darse de alta otra vez. Vacías si no hubo cambio.
+    /// </summary>
+    public string? Anterior { get; }
+
+    /// <inheritdoc cref="Anterior"/>
+    public string? FirmaDelCambio { get; }
+
     /// <summary>Junto a la base: «pos.db» → «pos.llave».</summary>
     public static string Archivo(string rutaDeLaBase) => Path.ChangeExtension(Path.GetFullPath(rutaDeLaBase), ".llave");
+
+    /// <summary>La de antes de un cambio de llave planeado: «pos.llave» → «pos.llave.anterior», cifrada igual.</summary>
+    public static string ArchivoAnterior(string archivo) => archivo + ".anterior";
+
+    /// <summary>
+    /// El cambio de llave planeado (<c>cambiar-llave</c>, <see cref="CambioDeLaLlave"/>): la de ahora pasa tal cual a
+    /// <see cref="ArchivoAnterior"/> (la que hubiera ahí se va: solo se guarda una) y se hace una nueva. El servicio la usa al arrancar otra
+    /// vez. Si la de ahora no se puede leer (no hay, o viene de otra PC), no hay nada que cambiar y no se toca nada: CryptographicException,
+    /// IOException.
+    /// </summary>
+    public static void Cambiar(string archivo)
+    {
+        var guardada = File.ReadAllBytes(archivo);
+        // Fuera de Windows lo guardado es la llave misma: se revisa (y se borra de la memoria) una copia, y lo guardado pasa tal cual.
+        var pkcs8 = Abrir((byte[])guardada.Clone());
+        try
+        {
+            using var actual = ECDsa.Create();
+            actual.ImportPkcs8PrivateKey(pkcs8, out _);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(pkcs8);
+        }
+        Guardar(ArchivoAnterior(archivo), guardada);
+        using var nueva = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        Guardar(archivo, Cerrar(nueva.ExportPkcs8PrivateKey()));
+    }
 
     /// <summary>La firma (SHA-256, IEEE P1363) de ese mensaje, en base64.</summary>
     public string Firmar(byte[] mensaje) =>
@@ -58,7 +97,9 @@ public sealed class LlaveDelServicio : IDisposable
             {
                 var privada = ECDsa.Create();
                 privada.ImportPkcs8PrivateKey(Abrir(File.ReadAllBytes(archivo)), out _);
-                return new LlaveDelServicio(privada);
+                var publica = Convert.ToBase64String(privada.ExportSubjectPublicKeyInfo());
+                var (anterior, firma) = DelCambio(ArchivoAnterior(archivo), publica, noSeLeyo);
+                return new LlaveDelServicio(privada, anterior: anterior, firmaDelCambio: firma);
             }
             catch (Exception ex) when (ex is CryptographicException or IOException or UnauthorizedAccessException or ArgumentException)
             {
@@ -66,9 +107,46 @@ public sealed class LlaveDelServicio : IDisposable
                 Apartar(archivo);
             }
         }
+        // Una nueva sin cambio planeado (se perdió, o se quitó porque pudo filtrarse): la de antes de un cambio anterior no la avala.
+        if (File.Exists(ArchivoAnterior(archivo)))
+            Apartar(ArchivoAnterior(archivo));
         var nueva = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         Guardar(archivo, Cerrar(nueva.ExportPkcs8PrivateKey()));
         return new LlaveDelServicio(nueva, nueva: true);
+    }
+
+    /// <summary>
+    /// La llave pública de antes y su firma de la de ahora, si hubo un cambio planeado; vacías si no (o si la de antes no se puede leer:
+    /// entonces se avisa y los equipos que solo conocen la de antes se dan de alta otra vez).
+    /// </summary>
+    private static (string? Anterior, string? Firma) DelCambio(string archivo, string publica, Action<Exception>? noSeLeyo)
+    {
+        if (!File.Exists(archivo))
+            return (null, null);
+        try
+        {
+            using var anterior = ECDsa.Create();
+            var pkcs8 = Abrir(File.ReadAllBytes(archivo));
+            try
+            {
+                anterior.ImportPkcs8PrivateKey(pkcs8, out _);
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(pkcs8);
+            }
+            var suya = Convert.ToBase64String(anterior.ExportSubjectPublicKeyInfo());
+            if (suya == publica)
+                return (null, null);
+            var firma = anterior.SignData(Descubrimiento.MensajeDelCambioDeLlave(suya, publica), HashAlgorithmName.SHA256,
+                DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
+            return (suya, Convert.ToBase64String(firma));
+        }
+        catch (Exception ex) when (ex is CryptographicException or IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            noSeLeyo?.Invoke(ex);
+            return (null, null);
+        }
     }
 
     private static byte[] Cerrar(byte[] pkcs8) =>
