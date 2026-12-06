@@ -347,6 +347,25 @@ Todos `{"mensaje", "codigo"}`, con el mensaje para enseñarse tal cual:
 Un 400 sin código es una regla del cobro de la caja que se colaba (por ejemplo, el turno se cerró justo en ese momento): se
 enseña el mensaje. Un 5xx o sin respuesta: se manda otra vez con el **mismo** `id`.
 
+#### ¿Ya se cobró?: `GET /api/cajas/{id}/cobrar/{ticketId}`
+
+Desde el #325 (auditoría 2, A5-01). Cuando un cobro del celular se quedó sin respuesta, antes de cobrar ese ticket otra vez la app pregunta si ya es una venta.
+**Solo lee:** no cobra, no imprime y no toca los tickets mandados. Pide la llave del celular, como `cobrar` (los mismos 401 y
+403), y busca el Id como lo busca el cobro, en cualquier caja: así la pregunta y un cobro repetido dicen lo mismo.
+
+- `{"id": "…", "cobrado": false, "venta": null}`: en esta base no hay ninguna venta con ese Id. La app solo concluye «no se
+  cobró» con esta respuesta.
+- `{"id": "…", "cobrado": true, "venta": {…}}`: ya es una venta (cobrada en el celular o en una caja). `venta` es lo que
+  contesta el cobro repetido (`yaCobrada: true`), con su ticket: «Su ticket ya salió» o «Su ticket no ha salido: pídelo aquí si
+  lo quieren».
+- **`cancelada`** (desde el #337), en la venta que contestan esta pregunta y el cobro repetido: con `true`, se cobró y después
+  la cancelaron en una caja. El celular no la vuelve a cobrar y lo dice («Se canceló en la caja», app 0.5.10); un POS de antes no
+  lo manda, y la app la ve como cobrada.
+- Un POS de antes de esta ruta contesta 404: la app no sabe, y el ticket se queda «en duda» con el mismo Id. Cobrarlo otra vez
+  no lo cobra dos veces (el mismo `id` contesta `yaCobrada`). Nunca detiene la venta.
+
+La prueba: `Preguntar_por_el_Id_del_ticket_dice_si_ya_es_una_venta_sin_cobrar_ni_imprimir`, en `CobroDelCelularTests.cs`.
+
 #### Qué se decidió (decidido, por revisar; el dueño no estaba)
 
 - **El turno y el corte:** el celular nunca abre un turno. Lo que cobra entra en **el turno abierto de una caja de su

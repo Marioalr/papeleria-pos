@@ -112,6 +112,6 @@ En la configuración de la sucursal: el límite de efectivo en caja.
 | Artículo varios / común | Libre | Sin autorización; cada uso va a la bitácora |
 | Salidas de efectivo | El cajero retira solo | Se guardan y se imprime comprobante; sin umbral |
 | Límite de efectivo | Pedir retiro al llegar a un monto configurable | Aviso en la caja hasta que se retira |
-| Devoluciones | Solo con ticket, hasta 7 días, en efectivo | Así se valida al devolver |
+| Devoluciones | Solo con ticket, hasta 7 días, ~~en efectivo~~ **lo cambió el dueño el 2026-12-03** (D4 de la auditoría 2): lo pagado por transferencia que llegó, por el mismo medio; sin verificar, con la autorización de quien verifica transferencias; rechazada, nunca en efectivo ([plan](plan.md#2026-12-03-lo-que-decidió-el-dueño-sobre-la-auditoría-2); por hacer) | Así se valida al devolver |
 | Editar las reglas | Solo el dueño | Con el PIN del dueño |
 | Descuentos | Por hacer hasta integrar el módulo de impresión | Fuera de la entrega 2; se definen en la entrega 5 |

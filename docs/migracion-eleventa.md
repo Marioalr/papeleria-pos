@@ -1668,7 +1668,7 @@ desde el 2026-10-12), cada venta de eleventa borra del turno lo que el puente le
 quedan bien; el corte de eleventa sale corto. Compartiendo el turno no tiene arreglo.
 
 **La decisión del dueño (2026-11-28).** El POS tiene en eleventa **su propia caja y su propio turno**: una caja de `CAJAS` que
-ningún eleventa tiene abierta (en la matriz, la 4 «Cajero3», que ya no usa ninguna PC). Las cajas y los celulares conectados al POS
+ningún eleventa tiene abierta (en la matriz, la 4, la que ya no usa ninguna PC). Las cajas y los celulares conectados al POS
 le reportan al POS, y es el POS quien le manda a eleventa: en el piloto lo importante es que la base de eleventa quede bien, no a
 nombre de qué caja queda cada venta. Se prende con `Eleventa:TurnoPropio` (apagado por omisión: sin él, todo sigue como arriba).
 

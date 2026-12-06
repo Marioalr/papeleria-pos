@@ -61,8 +61,14 @@ Se separa de `Eleventa:Activo` en dos preguntas distintas:
 - Vive en la base, por sucursal, para que viaje con el central y se vea en el panel. Lo cambia el dueño.
 - Encenderlo **no necesita el central**: la matriz puede pasar a «el POS manda» en cuanto el puente sepa escribir
   productos, antes o después de la 6.1. Esa es la parte que cumple «en cualquier momento».
-- **Se puede regresar:** como el puente mantiene eleventa al día, volver a «eleventa manda» no pierde nada de lo que
-  eleventa sabe guardar. Lo que eleventa no sabe guardar (variantes, presentaciones, fotos) nunca vino de allá y se queda.
+- **Se puede regresar,** pero **lo que todavía no llegó a eleventa se pierde** (así quedó programado, paso A3): lo que
+  espera en la bandeja, lo que quedó por revisar y lo cambiado después de ponerlo ahí. Al apagarlo, la pantalla dice
+  cuántos cambios se pierden y cuántos productos nuevos quedan solo en el POS, y pide confirmarlo
+  (`ApiConfiguracion.cs`; [migración](../migracion-eleventa.md#el-catálogo-mandado-a-eleventa-el-catálogo-único-paso-a3)).
+  Lo que eleventa no sabe guardar (variantes, presentaciones, fotos) nunca vino de allá y se queda en el POS. **Falta lo
+  que pidió el dueño** en la compuerta de la auditoría 2 (P2, 2026-12-03): que antes de descartar ofrezca esperar a que se
+  vacíe la bandeja. Hoy no lo ofrece: es el A11-53 del [informe](../auditorias/auditoria-2-informe.md), en la ola 2 de su
+  corrección.
 
 ### 3. Con el POS mandando, el puente mantiene eleventa al día
 
@@ -243,6 +249,8 @@ PR en serie; ver `docs/migracion-eleventa.md`, «El catálogo, mandado a elevent
 
 - La opción de la PC `Eleventa:CatalogoDesdeElPos`, apagada de fábrica: sin ella, la bandeja no pone nada del catálogo y el interruptor
   no se ve.
+- **Con «Recibir mercancía en el POS»:** «al prender uno se prenden los dos» (dueño, 2026-12-03). Hoy el catálogo se puede prender
+  sin el otro (A0-01 del [informe](../auditorias/auditoria-2-informe.md)): por hacer ([plan](../plan.md#2026-12-03-lo-que-decidió-el-dueño-sobre-la-auditoría-2)).
 - `CatalogoParaEleventa.FaltaParaEncender`: vacía. Con el A4 la lectura ya no pisa y el ensayo en seco existe, y con R2 la mercancía se
   recibe en el POS («Recibir mercancía en el POS», Configuración › Inventario). Si algún paso vuelve a poner algo, mientras falte, la
   bandeja no pone nada del catálogo aunque alguien prenda el interruptor a mano.
@@ -273,7 +281,8 @@ corresponde en `plan.md` y `paridad-eleventa.md`.
 - Tras unir a la sucursal 2, ningún producto quedó duplicado ni emparejado con otro: el informe de diferencias en
   cero pendientes.
 - Con el POS mandando y eleventa todavía cobrando en una caja, las dos cajas cobran lo mismo por el mismo producto.
-- Regresar el interruptor a «eleventa manda» no pierde ningún dato.
+- Regresar el interruptor a «eleventa manda» sin nada pendiente ni por revisar no pierde ningún dato. Con algo sin llegar a
+  eleventa, se pierde solo eso, y la pantalla lo dice antes; ofrecer esperar falta (arriba, decisión 2).
 
 ## Por revisar con el dueño
 
