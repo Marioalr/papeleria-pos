@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore;
 using PapeleriaPos.Datos;
 using PapeleriaPos.Interfaz;
 using PapeleriaPos.Nucleo.Contratos;
+using PapeleriaPos.Nucleo.Turnos;
 using PapeleriaPos.Servicio.Telegram;
 
 namespace PapeleriaPos.Servicio;
@@ -58,12 +59,38 @@ public static class ApiRed
             if (http.Connection.LocalIpAddress is not { } local)
                 return Results.Json(new ErrorDto("No se sabe en qué dirección llegó la pregunta.", "sin-direccion"), statusCode: StatusCodes.Status503ServiceUnavailable);
             var huella = await db.Cajas.AsNoTracking().Where(c => c.Id == cajaId && c.Activa && c.LlaveHuella != null).Select(c => c.LlaveHuella).SingleOrDefaultAsync();
-            if (huella is null)
+            // La versión 1 solo para una llave de la forma de antes (auditoría 2, A6-12): una caja que ya estrenó llave por TLS pregunta la 2.
+            // Así una caja nueva solo baja a HTTP con la firma de una principal que de verdad no habla TLS (decisión 1, «Bajar a HTTP»).
+            if (huella is null || !LlaveCaja.EsDeAntes(huella))
                 return Results.Json(new ErrorDto("Esa caja no está dada de alta en este servicio.", "caja-sin-alta"), statusCode: StatusCodes.Status404NotFound);
             var direccion = Descubrimiento.Direccion(local, http.Connection.LocalPort);
             var prueba = Descubrimiento.Prueba(huella, cajaId, reto!, direccion);
             // Y lo mismo firmado con la llave propia del servicio: una copia de la base en otra PC no la tiene.
             return Results.Ok(new IdentidadServicioDto(prueba, llave.Value.Publica, llave.Value.Firmar(Descubrimiento.MensajeFirmado(cajaId, reto!, direccion, prueba))));
+        });
+
+        // La versión 2 (auditoría 2, A6-12; docs/propuestas/sesion-y-tls.md, decisión 1): solo por TLS y solo para una caja con la llave de la
+        // forma nueva. La prueba cubre también la llave del certificado de esta conexión (la del servicio: el certificado sale de ella) y el
+        // puerto TLS, firmado: alguien en medio con otro certificado no la puede pasar. Lo demás, como la versión 1.
+        api.MapGet("/identidad/2", async (Guid? caja, string? reto, HttpContext http, PosDbContext db, RedLocalDelServicio redLocal, Lazy<LlaveDelServicio> llave) =>
+        {
+            if (!redLocal.EsDeLaRedLocal(http.Connection.RemoteIpAddress))
+                return Results.Json(new ErrorDto("Solo desde la red de la tienda.", "fuera-de-la-red"), statusCode: StatusCodes.Status403Forbidden);
+            if (!http.Request.IsHttps)
+                return Results.Json(new ErrorDto("La versión 2 solo se contesta cifrada.", "solo-cifrado"), statusCode: StatusCodes.Status400BadRequest);
+            if (caja is not { } cajaId || !Descubrimiento.EsRetoValido(reto))
+                return Results.Json(new ErrorDto("Falta la caja o el reto.", "sin-reto"), statusCode: StatusCodes.Status400BadRequest);
+            if (http.Connection.LocalIpAddress is not { } local)
+                return Results.Json(new ErrorDto("No se sabe en qué dirección llegó la pregunta.", "sin-direccion"), statusCode: StatusCodes.Status503ServiceUnavailable);
+            var huella = await db.Cajas.AsNoTracking().Where(c => c.Id == cajaId && c.Activa && c.LlaveHuella != null).Select(c => c.LlaveHuella).SingleOrDefaultAsync();
+            if (huella is null || LlaveCaja.SinTipo(huella) is not { } sinTipo)
+                return Results.Json(new ErrorDto("Esa caja no está dada de alta en este servicio.", "caja-sin-alta"), statusCode: StatusCodes.Status404NotFound);
+            var puerto = http.Connection.LocalPort;
+            var direccion = Descubrimiento.Direccion(local, puerto);
+            var publica = llave.Value.Publica;
+            var prueba = Descubrimiento.PruebaDos(sinTipo, cajaId, reto!, direccion, publica, puerto);
+            return Results.Ok(new IdentidadServicioDosDto(prueba, publica, puerto,
+                llave.Value.Firmar(Descubrimiento.MensajeFirmadoDos(cajaId, reto!, direccion, publica, puerto, prueba))));
         });
 
         // Con llave (o desde esta PC): las últimas caídas de la bitácora de red de la caja principal y lo que ve ahora.

@@ -35,7 +35,7 @@ public static partial class SeguridadCajas
         var llave = contexto.Request.Headers[Encabezado].ToString();
         if (llave.Length > 0)
         {
-            var huella = LlaveCaja.Huella(llave);
+            var huella = LlaveCaja.HuellaDeAntes(llave);
             var db = contexto.RequestServices.GetRequiredService<PosDbContext>();
             // De memoria (entrega 5, parte 2): el latido, el aviso y el cobro de cada caja ya no leen la base para esto.
             var llaves = contexto.RequestServices.GetService<LlavesDeCajas>();

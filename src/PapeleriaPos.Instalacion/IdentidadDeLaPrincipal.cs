@@ -306,7 +306,7 @@ public static class IdentidadDeLaPrincipal
         Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
 
     /// <summary>
-    /// La huella de la llave de una caja (SHA-256 en hexadecimal), como LlaveCaja.Huella: es lo que guarda el servicio. Recibe la llave
+    /// La huella de la llave de una caja (SHA-256 en hexadecimal), como LlaveCaja.HuellaDeAntes: es lo que guarda el servicio. Recibe la llave
     /// abierta (sus bytes en UTF-8) y la lee como la lee la caja, que la tiene como texto.
     /// </summary>
     public static string Huella(ReadOnlySpan<byte> llave) =>

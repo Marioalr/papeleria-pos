@@ -70,10 +70,10 @@ public sealed class RedDeLaTiendaApiTests(ServicioDePrueba servicio) : IClassFix
 
         Assert.Equal(HttpStatusCode.OK, respuesta.StatusCode);
         var identidad = (await respuesta.Content.ReadFromJsonAsync<IdentidadServicioDto>())!;
-        Assert.True(Descubrimiento.EsLaPrueba(identidad.Prueba, Descubrimiento.Prueba(LlaveCaja.Huella(alta.Llave), alta.Caja.Id, reto, "192.168.1.10:5080")));
+        Assert.True(Descubrimiento.EsLaPrueba(identidad.Prueba, Descubrimiento.Prueba(LlaveCaja.HuellaDeAntes(alta.Llave), alta.Caja.Id, reto, "192.168.1.10:5080")));
         // Ni la llave ni su huella salen en la respuesta.
         var cuerpo = await respuesta.Content.ReadAsStringAsync();
-        Assert.DoesNotContain(LlaveCaja.Huella(alta.Llave), cuerpo, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(LlaveCaja.HuellaDeAntes(alta.Llave), cuerpo, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain(alta.Llave, cuerpo, StringComparison.Ordinal);
     }
 

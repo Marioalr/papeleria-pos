@@ -59,7 +59,7 @@ public class Caja : IVersionado
     public string DarDeAlta(string equipo, DateTime ahoraUtc)
     {
         var llave = LlaveCaja.Nueva();
-        LlaveHuella = LlaveCaja.Huella(llave);
+        LlaveHuella = LlaveCaja.HuellaDeAntes(llave);
         Equipo = string.IsNullOrWhiteSpace(equipo) ? null : equipo.Trim();
         AltaUtc = ahoraUtc;
         return llave;
@@ -76,15 +76,68 @@ public class Caja : IVersionado
     public bool TieneEquipo => LlaveHuella is not null;
 }
 
+/// <summary>Qué es el equipo dado de alta como una caja: una PC (la ventana de la caja) o el celular (la app).</summary>
+public enum TipoEquipo
+{
+    Caja,
+    Celular,
+}
+
 /// <summary>
 /// La llave con que una caja se identifica ante el servicio. El servicio solo guarda su huella (SHA-256): con la base
 /// en la mano no se puede hacer pasar por una caja.
+/// <para>
+/// La huella tiene dos formas, en la misma columna (<see cref="Caja.LlaveHuella"/>, sin migración; auditoría 2, A6-12,
+/// docs/propuestas/sesion-y-tls.md, decisión 2). La de antes (<see cref="HuellaDeAntes"/>, 64 cifras hexadecimales) es de una
+/// llave que pudo verse en la red, cuando todo viajaba en claro. La nueva (<see cref="Huella(string, TipoEquipo)"/>) es de una
+/// llave que nació o se estrenó por TLS: lleva el tipo de equipo («caja:» o «cel:») y otra codificación del SHA-256 con su propio
+/// contexto. Así la forma dice, sin otra columna, si la llave es de antes y qué equipo es.
+/// </para>
 /// </summary>
 public static class LlaveCaja
 {
+    /// <summary>Con qué se calcula la huella nueva: una huella de otro uso no coincide nunca con esta.</summary>
+    private const string Contexto = "papeleria-pos/llave-de-caja/2\n";
+
+    private const string DeCaja = "caja:";
+    private const string DeCelular = "cel:";
+
     public static string Nueva() => Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
 
-    public static string Huella(string llave) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(llave)));
+    /// <summary>La forma nueva: el tipo y el SHA-256 de la llave con su contexto, en base64 para URL (de 47 o 48 letras).</summary>
+    public static string Huella(string llave, TipoEquipo tipo) => (tipo == TipoEquipo.Celular ? DeCelular : DeCaja) + HuellaSinTipo(llave);
+
+    /// <summary>
+    /// La forma nueva sin el tipo: la llave del HMAC de la identidad versión 2 (<c>Descubrimiento.PruebaDos</c>). La calculan igual el
+    /// servicio, la caja y la app (<c>Identidad.kt</c>), con los mismos casos de prueba.
+    /// </summary>
+    public static string HuellaSinTipo(string llave) =>
+        Convert.ToBase64String(SHA256.HashData(Encoding.UTF8.GetBytes(Contexto + llave))).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+
+    /// <summary>La forma de antes de TLS (SHA-256 en hexadecimal): la de las llaves que pudieron verse en la red.</summary>
+    public static string HuellaDeAntes(string llave) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(llave)));
+
+    /// <summary>Las formas en que puede estar guardada la huella de esa llave: la de antes y la nueva de cada tipo.</summary>
+    public static string[] Guardadas(string llave)
+    {
+        var sinTipo = HuellaSinTipo(llave);
+        return [HuellaDeAntes(llave), DeCaja + sinTipo, DeCelular + sinTipo];
+    }
+
+    /// <summary>Si la huella guardada es de la forma de antes (la llave pudo verse en la red).</summary>
+    public static bool EsDeAntes(string huella) => !huella.StartsWith(DeCaja, StringComparison.Ordinal) && !huella.StartsWith(DeCelular, StringComparison.Ordinal);
+
+    /// <summary>El tipo que dice una huella de la forma nueva; null en una de antes.</summary>
+    public static TipoEquipo? TipoDe(string huella) =>
+        huella.StartsWith(DeCelular, StringComparison.Ordinal) ? TipoEquipo.Celular
+        : huella.StartsWith(DeCaja, StringComparison.Ordinal) ? TipoEquipo.Caja
+        : null;
+
+    /// <summary>De una huella de la forma nueva, la parte sin el tipo (<see cref="HuellaSinTipo"/>); null en una de antes.</summary>
+    public static string? SinTipo(string huella) =>
+        huella.StartsWith(DeCelular, StringComparison.Ordinal) ? huella[DeCelular.Length..]
+        : huella.StartsWith(DeCaja, StringComparison.Ordinal) ? huella[DeCaja.Length..]
+        : null;
 }
 
 /// <summary>El tiempo de un cajero en una caja, desde que cuenta el fondo hasta el corte Z del encargado.</summary>

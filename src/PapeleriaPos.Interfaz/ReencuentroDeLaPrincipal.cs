@@ -450,7 +450,7 @@ public sealed class ReencuentroDeLaPrincipal(
             if (!respuesta.IsSuccessStatusCode)
                 return new Revision(servicio, Prueba.NoProbo);
             var identidad = await LeerAsync<IdentidadServicioDto>(respuesta, limite.Token);
-            if (identidad is null || !Descubrimiento.EsLaPrueba(identidad.Prueba, Descubrimiento.Prueba(LlaveCaja.Huella(llave), caja, reto, direccion)))
+            if (identidad is null || !Descubrimiento.EsLaPrueba(identidad.Prueba, Descubrimiento.Prueba(LlaveCaja.HuellaDeAntes(llave), caja, reto, direccion)))
                 return new Revision(servicio, Prueba.NoProbo);
             // La llave del servicio cuenta solo con una firma que cuadra con este reto y esta dirección.
             var suya = identidad.LlaveDelServicio is { } publica

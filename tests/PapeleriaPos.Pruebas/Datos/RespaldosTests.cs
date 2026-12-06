@@ -317,7 +317,7 @@ public sealed class RespaldosTests : IDisposable
         var huella = caja.LlaveHuella;
         var otra = caja.DarDeAlta("PC-NUEVA", new DateTime(2026, 10, 5, 18, 0, 0, DateTimeKind.Utc));
 
-        Assert.Equal(LlaveCaja.Huella(llave), huella);
+        Assert.Equal(LlaveCaja.HuellaDeAntes(llave), huella);
         Assert.DoesNotContain(llave, huella!);
         Assert.NotEqual(llave, otra);
         Assert.Equal("PC-NUEVA", caja.Equipo);

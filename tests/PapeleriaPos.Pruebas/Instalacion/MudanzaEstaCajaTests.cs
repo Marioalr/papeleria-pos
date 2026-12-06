@@ -306,7 +306,7 @@ public sealed class MudanzaEstaCajaTests : IClassFixture<ServicioDePrueba>, IDis
         foreach (var texto in red.Pedidas.Append(File.ReadAllText(Salida)))
         {
             Assert.DoesNotContain(llave, texto, StringComparison.Ordinal);
-            Assert.DoesNotContain(LlaveCaja.Huella(llave), texto, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain(LlaveCaja.HuellaDeAntes(llave), texto, StringComparison.OrdinalIgnoreCase);
             Assert.DoesNotContain(protegida, texto, StringComparison.Ordinal);
             Assert.DoesNotContain(ClienteCaja.EncabezadoLlave, texto, StringComparison.OrdinalIgnoreCase);
         }
@@ -835,7 +835,7 @@ public sealed class MudanzaEstaCajaTests : IClassFixture<ServicioDePrueba>, IDis
         for (var i = 0; i < 20; i++)
         {
             var llave = LlaveCaja.Nueva();
-            var huella = LlaveCaja.Huella(llave);
+            var huella = LlaveCaja.HuellaDeAntes(llave);
             Assert.Equal(huella, IdentidadDeLaPrincipal.Huella(Encoding.UTF8.GetBytes(llave)));
             var caja = Guid.NewGuid();
             var reto = IdentidadDeLaPrincipal.NuevoReto();
@@ -890,7 +890,7 @@ public sealed class MudanzaEstaCajaTests : IClassFixture<ServicioDePrueba>, IDis
         var guardada = ProtectedData.Protect(Encoding.UTF8.GetBytes(llave), null, DataProtectionScope.LocalMachine);
 
         Assert.Equal(llave, Encoding.UTF8.GetString(equipo.AbrirLoDeEstaPc(guardada)!));
-        Assert.Equal(LlaveCaja.Huella(llave), IdentidadDeLaPrincipal.Huella(equipo.AbrirLoDeEstaPc(guardada)));
+        Assert.Equal(LlaveCaja.HuellaDeAntes(llave), IdentidadDeLaPrincipal.Huella(equipo.AbrirLoDeEstaPc(guardada)));
 
         guardada[^1] ^= 0xFF;
         Assert.Null(equipo.AbrirLoDeEstaPc(guardada));

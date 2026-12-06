@@ -57,7 +57,7 @@ public sealed class DescubrimientoTests
     [Fact]
     public void La_prueba_es_de_esa_llave_esa_caja_ese_reto_y_esa_direccion()
     {
-        var huella = LlaveCaja.Huella(LlaveCaja.Nueva());
+        var huella = LlaveCaja.HuellaDeAntes(LlaveCaja.Nueva());
         var caja = Guid.NewGuid();
         var reto = Descubrimiento.NuevoReto();
         var prueba = Descubrimiento.Prueba(huella, caja, reto, "192.168.0.10:5080");
@@ -66,7 +66,7 @@ public sealed class DescubrimientoTests
         Assert.True(Descubrimiento.EsLaPrueba(prueba.ToLowerInvariant(), prueba));
         string[] otras =
         [
-            Descubrimiento.Prueba(LlaveCaja.Huella(LlaveCaja.Nueva()), caja, reto, "192.168.0.10:5080"),
+            Descubrimiento.Prueba(LlaveCaja.HuellaDeAntes(LlaveCaja.Nueva()), caja, reto, "192.168.0.10:5080"),
             Descubrimiento.Prueba(huella, Guid.NewGuid(), reto, "192.168.0.10:5080"),
             Descubrimiento.Prueba(huella, caja, Descubrimiento.NuevoReto(), "192.168.0.10:5080"),
             Descubrimiento.Prueba(huella, caja, reto, "192.168.0.66:5080"),

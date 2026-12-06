@@ -424,7 +424,7 @@ public sealed class MudanzaEntreDosPcTests : IDisposable
         // La prueba de identidad de siempre: la principal nueva conoce la llave de ESTA caja (su huella viajó en la base)…
         var reto = Descubrimiento.NuevoReto();
         var identidad = await Leer<IdentidadServicioDto>(await desdeLaCaja.GetAsync($"api/identidad?caja={caja.Id}&reto={reto}"));
-        Assert.True(Descubrimiento.EsLaPrueba(identidad.Prueba, Descubrimiento.Prueba(LlaveCaja.Huella(alta.Llave), caja.Id, reto, "192.0.2.10:5080")));
+        Assert.True(Descubrimiento.EsLaPrueba(identidad.Prueba, Descubrimiento.Prueba(LlaveCaja.HuellaDeAntes(alta.Llave), caja.Id, reto, "192.0.2.10:5080")));
         // …y firma con su propia llave, que no es la de la PC vieja: pos.llave no se muda.
         Assert.True(Descubrimiento.FirmaValida(identidad.LlaveDelServicio, Descubrimiento.MensajeFirmado(caja.Id, reto, "192.0.2.10:5080", identidad.Prueba), identidad.Firma));
         Assert.NotEqual(alta.LlaveDelServicio, identidad.LlaveDelServicio);
