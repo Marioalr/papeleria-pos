@@ -134,7 +134,7 @@ def girar(im, a, relleno=None):
     return im.rotate(a, resample=Image.BICUBIC, expand=True, fillcolor=relleno)
 
 
-def mejorar(ruta, aclarar=True):
+def mejorar(ruta, aclarar=True, recortar=True):
     t0 = time.perf_counter()
     original = Image.open(ruta).convert("RGB")
     f = LADO / max(original.size)
@@ -184,7 +184,7 @@ def mejorar(ruta, aclarar=True):
 
     # 3. En la original: girar, recortar la hoja (un poquito hacia adentro) y quitar la sombra.
     im = girar(original, giro)
-    if hay_hoja:
+    if hay_hoja and recortar:
         k = 1 / f
         x0, y0, x1, y1 = [round(v * k) for v in caja]
         adentro = round(0.006 * max(im.size))
