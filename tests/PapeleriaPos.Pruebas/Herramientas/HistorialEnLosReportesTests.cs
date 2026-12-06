@@ -8,6 +8,7 @@ using PapeleriaPos.Nucleo;
 using PapeleriaPos.Nucleo.Catalogo;
 using PapeleriaPos.Nucleo.Contratos;
 using PapeleriaPos.Nucleo.Control;
+using PapeleriaPos.Nucleo.Historico;
 using PapeleriaPos.Nucleo.Turnos;
 using PapeleriaPos.Nucleo.Usuarios;
 using PapeleriaPos.Nucleo.Ventas;
@@ -57,10 +58,10 @@ public sealed class HistorialEnLosReportesTests : IAsyncDisposable
         return (new Tienda(sucursal.Id, caja, dueno), importado);
     }
 
-    private async Task<ReporteVentasDto> ReporteAsync(Tienda t, DateOnly? fecha = null)
+    private async Task<ReporteVentasDto> ReporteAsync(Tienda t, DateOnly? fecha = null, bool piloto = false)
     {
         await using var db = _base!.Contexto();
-        return await new ReportesDeVentas(db).ArmarAsync(t.Caja.Id, t.Dueno.Id, PeriodoReporte.Hoy, fecha);
+        return await new ReportesDeVentas(db).ArmarAsync(t.Caja.Id, t.Dueno.Id, PeriodoReporte.Hoy, fecha, piloto);
     }
 
     /// <summary>
@@ -174,5 +175,136 @@ public sealed class HistorialEnLosReportesTests : IAsyncDisposable
         Assert.Equal(anioPasado.Actual.VentaCentavos, anioPasado.Departamentos.Sum(d => d.VentaCentavos));
         Assert.Equal((500L, (long?)null), (anioPasado.Departamentos.Single(d => d.Clase == ClaseVenta.SinDesglose).VentaCentavos,
             anioPasado.Departamentos.Single(d => d.Clase == ClaseVenta.SinDesglose).CostoCentavos));
+    }
+
+    /// <summary>
+    /// En el piloto, con la marca del historial de eleventa (auditoría 2, D12): lo cobrado allá cuenta dentro de ella, junto con lo de
+    /// esta caja, y el reporte lo dice; contra el año pasado solo se compara cuando ese día cae entero dentro de la marca. Sin marca, como
+    /// antes: solo lo de esta caja y sin comparar.
+    /// </summary>
+    [Fact]
+    public async Task En_el_piloto_lo_de_eleventa_cuenta_dentro_de_la_marca_y_el_anio_pasado_solo_si_cae_entero_dentro()
+    {
+        var hoy = Ahora.Date;
+        var (t, _) = await ImportarAsync(new DatosEleventa
+        {
+            Departamentos = [new(1, "Escritura", true)],
+            Productos = [new FilaProducto(1, "P1", "Pluma", 'U', 1, 4, 10, 0, 1, false)],
+            // El año pasado, hoy a las 9:00 y a las 12:30 (después de la marca), y hace dos semanas (antes de la marca).
+            Tickets = [new FilaTicket(10, 100, HaceUnAnio, 25, false), new FilaTicket(11, 101, hoy.AddHours(9), 10, false),
+                new FilaTicket(12, 102, hoy.AddHours(12.5), 7, false), new FilaTicket(13, 103, hoy.AddDays(-14).AddHours(10), 5, false)],
+        });
+        await using (var db = _base!.Contexto())
+        {
+            // Hoy a las 10:00, en esta caja, $25.
+            var turno = new Turno { SucursalId = t.SucursalId, CajaId = t.Caja.Id, CajeroId = t.Dueno.Id, AbiertoUtc = TiendaDeReportes.A(2026, 10, 21, 8) };
+            db.Turnos.Add(turno);
+            var venta = new Venta { SucursalId = t.SucursalId, CajaId = t.Caja.Id, TurnoId = turno.Id, CajeroId = t.Dueno.Id, Serie = "A", CreadaUtc = TiendaDeReportes.A(2026, 10, 21, 10) };
+            venta.AgregarArticuloComun("Recuerdo", 2500, Cantidad.Piezas(1));
+            venta.Pagar(1, [new CobroSolicitado(FormaPago.Efectivo, 2500)], TiendaDeReportes.A(2026, 10, 21, 10));
+            db.Ventas.Add(venta);
+            await db.SaveChangesAsync();
+        }
+
+        // Sin marca: solo lo de esta caja.
+        var sinMarca = await ReporteAsync(t, piloto: true);
+        Assert.Equal((2500L, false, (HistorialEnElReporteDto?)null), (sinMarca.Actual.VentaCentavos, sinMarca.Compara, sinMarca.Historial));
+        Assert.Equal(PapeleriaPos.Interfaz.PilotoConEleventa.ReportesDeLaCaja2, PapeleriaPos.Interfaz.PilotoConEleventa.Reportes(sinMarca));
+
+        // La lectura ya trajo desde hace diez días hasta las 12:00 de hoy: cuentan las 9:00, no las 12:30 ni lo de hace dos semanas.
+        var marca = new HistorialDeEleventa
+        {
+            SucursalId = t.SucursalId, CompletoDesdeUtc = HoraMexico.AUtc(hoy.AddDays(-10)), HastaUtc = HoraMexico.AUtc(hoy.AddHours(12)),
+        };
+        await using (var db = _base.Contexto())
+        {
+            db.HistorialesDeEleventa.Add(marca);
+            await db.SaveChangesAsync();
+        }
+        var conMarca = await ReporteAsync(t, piloto: true);
+        Assert.Equal((3500L, 2, false), (conMarca.Actual.VentaCentavos, conMarca.Actual.Tickets, conMarca.Compara));
+        Assert.Null(conMarca.Anterior);
+        Assert.Equal(new HistorialEnElReporteDto(hoy.AddDays(-10), hoy.AddHours(12), false), conMarca.Historial);
+        var texto = PapeleriaPos.Interfaz.PilotoConEleventa.Reportes(conMarca);
+        Assert.Contains("hasta hoy 12:00", texto);
+        Assert.Contains("No se compara contra el año pasado", texto);
+
+        // Ya llegó al primer ticket: el año pasado cae entero dentro, y se compara.
+        await using (var db = _base.Contexto())
+            await db.HistorialesDeEleventa.ExecuteUpdateAsync(u => u.SetProperty(h => h.LlegoAlInicio, true));
+        var completo = await ReporteAsync(t, piloto: true);
+        Assert.Equal((3500L, 2500L, true), (completo.Actual.VentaCentavos, completo.Anterior!.VentaCentavos, completo.Compara));
+        Assert.DoesNotContain("No se compara", PapeleriaPos.Interfaz.PilotoConEleventa.Reportes(completo));
+
+        // Fuera del piloto, todo el historial, como siempre.
+        Assert.Equal(4200L, (await ReporteAsync(t)).Actual.VentaCentavos);
+    }
+
+    /// <summary>En «Ventas por período» del piloto, con la marca: lo de eleventa que se dice aparte es el de dentro de ella.</summary>
+    [Fact]
+    public async Task En_ventas_por_periodo_del_piloto_lo_de_eleventa_es_el_de_dentro_de_la_marca()
+    {
+        var hoy = Ahora.Date;
+        var (t, _) = await ImportarAsync(new DatosEleventa
+        {
+            Departamentos = [new(1, "Escritura", true)],
+            Productos = [new FilaProducto(1, "P1", "Pluma", 'U', 1, 4, 10, 0, 1, false)],
+            Tickets = [new FilaTicket(11, 101, hoy.AddHours(9), 10, false), new FilaTicket(13, 103, hoy.AddDays(-14).AddHours(10), 5, false)],
+        });
+        async Task<VentasPorPeriodoDto> VentasAsync()
+        {
+            await using var db = _base!.Contexto();
+            return await new ReporteVentasPorPeriodo(db).ArmarAsync(t.Caja.Id, t.Dueno.Id, DateOnly.FromDateTime(hoy.AddDays(-20)),
+                DateOnly.FromDateTime(hoy), null, piloto: true);
+        }
+
+        Assert.Equal((0, (HistorialEnElReporteDto?)null), ((await VentasAsync()).DelHistorialTickets, (await VentasAsync()).Historial));
+        await using (var db = _base!.Contexto())
+        {
+            db.HistorialesDeEleventa.Add(new HistorialDeEleventa
+            {
+                SucursalId = t.SucursalId, CompletoDesdeUtc = HoraMexico.AUtc(hoy.AddDays(-10)), HastaUtc = HoraMexico.AUtc(hoy.AddHours(12)),
+            });
+            await db.SaveChangesAsync();
+        }
+        var d = await VentasAsync();
+        Assert.Equal((1, 1000L), (d.DelHistorialTickets, d.DelHistorialCentavos));
+        Assert.Contains("lo de antes todavía no llega", PapeleriaPos.Interfaz.PilotoConEleventa.VentasPorPeriodo(d));
+    }
+
+    /// <summary>
+    /// El sugerido del piloto (A11-02): sin la marca dice que lo cobrado en eleventa no llega; con la marca a medio año, desde cuándo
+    /// llega; ya completo (o fuera del piloto), nada.
+    /// </summary>
+    [Fact]
+    public async Task El_sugerido_del_piloto_dice_si_lo_de_eleventa_todavia_no_esta_completo()
+    {
+        var hoy = Ahora.Date;
+        var (t, _) = await ImportarAsync(new DatosEleventa
+        {
+            Departamentos = [new(1, "Escritura", true)],
+            Productos = [new FilaProducto(1, "P1", "Pluma", 'U', 1, 4, 10, 0, 1, false)],
+            Tickets = [new FilaTicket(11, 101, hoy.AddHours(9), 10, false)],
+        });
+        async Task<string?> NotaAsync(bool piloto = true)
+        {
+            await using var db = _base!.Contexto();
+            return (await new RegistroSugerido(db).CalcularAsync(t.SucursalId, t.Dueno.Id, piloto)).Nota;
+        }
+
+        Assert.Contains("todavía no llega al historial", await NotaAsync());
+        Assert.Null(await NotaAsync(piloto: false));
+        await using (var db = _base!.Contexto())
+        {
+            db.HistorialesDeEleventa.Add(new HistorialDeEleventa
+            {
+                SucursalId = t.SucursalId, CompletoDesdeUtc = HoraMexico.AUtc(hoy.AddDays(-180)), HastaUtc = HoraMexico.AUtc(hoy.AddHours(12)),
+            });
+            await db.SaveChangesAsync();
+        }
+        Assert.Contains($"desde el {hoy.AddDays(-180):dd/MM/yyyy}", await NotaAsync());
+        await using (var db = _base!.Contexto())
+            await db.HistorialesDeEleventa.ExecuteUpdateAsync(u => u.SetProperty(h => h.LlegoAlInicio, true));
+        Assert.Null(await NotaAsync());
     }
 }

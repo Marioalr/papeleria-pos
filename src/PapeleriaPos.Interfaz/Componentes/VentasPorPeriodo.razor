@@ -51,7 +51,7 @@
         </div>
         @if (_datos is { Piloto: true })
         {
-            <div class="vn-alerta info" id="vpp-piloto"><Ico Nombre="info" /><div><span>@PilotoConEleventa.VentasPorPeriodoDeLaCaja2</span></div></div>
+            <div class="vn-alerta info" id="vpp-piloto"><Ico Nombre="info" /><div><span>@PilotoConEleventa.VentasPorPeriodo(_datos)</span></div></div>
         }
         @if (_trabajo is { } trabajo)
         {

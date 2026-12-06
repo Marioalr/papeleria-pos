@@ -156,7 +156,7 @@ else
     {
         @if (r?.Piloto == true || (r is null && d?.Piloto == true))
         {
-            <div class="vn-alerta info" id="rep-piloto"><Ico Nombre="info" /><div><span>@PilotoConEleventa.ReportesDeLaCaja2</span></div></div>
+            <div class="vn-alerta info" id="rep-piloto"><Ico Nombre="info" /><div><span>@(r is not null ? PilotoConEleventa.Reportes(r) : PilotoConEleventa.ReportesDeLaCaja2)</span></div></div>
         }
         <div class="vn-rep-cuerpo @(_cargando ? "cargando" : null)">
             @if (d is { DeOtroDia: false, Cierre: { } cierre })

@@ -1626,7 +1626,11 @@ public sealed record RenglonSugeridoDto(
 /// <param name="ProveedorId">Vacío: productos sin proveedor ligado (se elige al hacer la orden).</param>
 public sealed record ProveedorSugeridoDto(Guid? ProveedorId, string Proveedor, IReadOnlyList<RenglonSugeridoDto> Renglones, long TotalCentavos);
 
-public sealed record SugeridoDto(DateOnly Fecha, ParametrosSugeridoDto Parametros, IReadOnlyList<ProveedorSugeridoDto> Proveedores);
+/// <param name="Nota">
+/// En el piloto con eleventa, si lo cobrado allá todavía no está completo en el historial (auditoría 2, A11-02): el sugerido puede pedir de
+/// menos. Vacía si está completo, o fuera del piloto.
+/// </param>
+public sealed record SugeridoDto(DateOnly Fecha, ParametrosSugeridoDto Parametros, IReadOnlyList<ProveedorSugeridoDto> Proveedores, string? Nota = null);
 
 public sealed record RenglonOrdenSugeridaDto(Guid VarianteId, Guid PresentacionId, int Paquetes);
 
