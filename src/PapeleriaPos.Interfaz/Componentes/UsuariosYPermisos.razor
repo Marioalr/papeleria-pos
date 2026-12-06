@@ -146,6 +146,14 @@
                             </p>
                         }
                     }
+                    @if (elegido is not null && Administra(elegido))
+                    {
+                        <p class="vn-usuarios-nota" id="usuarios-administra">
+                            Administra (tiene en «Puede» @PermisosDeQuienAdministra): su PIN es de @PinDeQuienAdministra.Cifras cifras. Si entró con uno
+                            de @FichasEntrada.CifrasPin, su sesión se cierra y al entrar otra vez lo cambia en la caja principal; en las demás cajas no
+                            entra ni autoriza hasta hacerlo.
+                        </p>
+                    }
                     @if (elegido?.PrimeraCuenta == true)
                     {
                         <p class="vn-usuarios-nota">La primera cuenta: se creó al instalar, con todos los permisos. Siempre debe quedar alguien con «Usuarios y permisos».</p>
@@ -459,6 +467,11 @@
     /// <summary>Quien administra usa un PIN de 6 cifras (auditoría 2, A6-18): el que tiene alguno de esos permisos en «Puede».</summary>
     private static bool Administra(UsuarioYPermisosDto usuario) =>
         PinDeQuienAdministra.Acciones.Any(a => usuario.Permisos.Any(p => p.Accion == a && p.Nivel == NivelPermiso.Permitido));
+
+    /// <summary>«Usuarios y permisos», «Dar de alta y quitar cajas» o «Configuración de la tienda»: los de <see cref="PinDeQuienAdministra.Acciones"/>.</summary>
+    private static readonly string PermisosDeQuienAdministra =
+        string.Join(", ", PinDeQuienAdministra.Acciones.SkipLast(1).Select(a => $"«{Textos.Accion(a)}»"))
+        + $" o «{Textos.Accion(PinDeQuienAdministra.Acciones[^1])}»";
 
     private static int CifrasDe(UsuarioYPermisosDto usuario) => PinDeQuienAdministra.CifrasPara(Administra(usuario));
 

@@ -333,6 +333,39 @@ public sealed class UsuariosYPermisosTests(ServicioDePrueba servicio) : IClassFi
         Assert.True((await BetoAsync()).Activo);
     }
 
+    /// <summary>
+    /// Quien administra (A6-18) se cuenta con los permisos de ahora: al ponerle uno de esos en «Puede», la pantalla dice que su PIN es de 6
+    /// cifras y que lo cambia en la caja principal; al quitárselo, ya no.
+    /// </summary>
+    [Fact]
+    public async Task Al_darle_un_permiso_de_quien_administra_dice_que_su_pin_es_de_6_cifras()
+    {
+        var http = servicio.Fabrica.CreateClient();
+        var dueno = (await (await http.PostAsJsonAsync("api/sesion", new SolicitudEntrada("dueno", "3333"))).Content.ReadFromJsonAsync<SesionDto>())!;
+        var caja = (await http.GetFromJsonAsync<List<CajaDto>>("api/cajas"))!.Single();
+        (await http.PostAsJsonAsync($"api/cajas/{caja.Id}/usuarios-y-permisos/usuarios", new SolicitudNuevoUsuario(dueno.UsuarioId, "Lola Ascenso", "6262", "3333")))
+            .EnsureSuccessStatusCode();
+        const string Nota = "Administra (tiene en «Puede» «Usuarios y permisos», «Dar de alta y quitar cajas» o «Configuración de la tienda»): su PIN es "
+                            + "de 6 cifras. Si entró con uno de 4, su sesión se cierra y al entrar otra vez lo cambia en la caja principal; en las demás "
+                            + "cajas no entra ni autoriza hasta hacerlo.";
+        string Texto(Pantalla p) => System.Text.RegularExpressions.Regex.Replace(p.Texto(), @"\s+", " ");
+        var (p, _, _) = await AbrirAsync("dueno", "3333");
+
+        await p.OprimirAsync(DeLaLista(p, "Lola Ascenso").Clic);
+        Assert.DoesNotContain("Administra (tiene", Texto(p));
+        await p.OprimirAsync(Segmento(p, AccionControlada.EditarReglas)[0].Clic);
+        await MiPinAsync(p);
+        Assert.Contains(Nota, Texto(p));
+        // Su PIN nuevo ya se pide de 6 cifras.
+        await p.OprimirAsync(Boton(p, "Cambiar PIN").Clic);
+        Assert.Contains("PIN nuevo de Lola Ascenso (6 cifras)", Texto(p));
+        await p.OprimirAsync(Boton(p, "Cancelar").Clic);
+
+        // Sin el permiso, otra vez cajero (y los demás de esta clase no la ven con «Usuarios y permisos»).
+        await p.OprimirAsync(Segmento(p, AccionControlada.EditarReglas)[1].Clic);
+        Assert.DoesNotContain("Administra (tiene", Texto(p));
+    }
+
     [Fact]
     public async Task Un_usuario_nuevo_con_su_pin_dos_veces_y_el_que_no_coincide_se_dice()
     {

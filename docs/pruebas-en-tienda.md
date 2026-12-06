@@ -416,6 +416,13 @@ en un archivo ni en `servicio.json`. La pone un script, sin que se vea:
   caja nueva va de todos modos a nombre de quien lo vendió, y lo dicen la caja 2, en el chip «Eleventa» de arriba, y el
   registro del servicio (cada envío dice además el cajero de eleventa con que se escribió). **Mirar:** que en eleventa una
   venta de la caja 2 diga el cajero de quien la cobró (el ticket y el reporte de ventas por cajero).
+- **Al instalar la versión con la red cifrada (auditoría 2, 2G), cada quien que administra pone su PIN nuevo de 6 cifras en la
+  caja principal,** justo después de instalar y antes de abrir: entra con su ficha y su PIN de antes, y la caja le pide el nuevo
+  (dos veces, distinto del de antes) antes de cualquier otra cosa. Administra quien tiene en «Puede» «Usuarios y permisos», «Dar
+  de alta y quitar cajas» o «Configuración de la tienda». Hasta ponerlo no entra ni autoriza en las demás cajas (la caja le dice
+  que lo ponga en la principal), y en una caja sin actualizar tampoco entra. Los cajeros siguen con su PIN de 4. Si después se le
+  da uno de esos permisos a un cajero, se le cierra la sesión y al entrar otra vez pone el suyo de 6 en la principal. Si nadie
+  puede entrar ahí (se le olvidó el PIN de antes), `pin-usuario` le pone uno de 6 cifras (abajo).
 - **Si a alguien se le olvida el PIN (también al dueño),** en la caja 2, con el programa del servicio que ya está instalado
   ahí y su misma base (no hacen falta las herramientas). En Inicio › «PowerShell» › «Ejecutar como administrador»:
 

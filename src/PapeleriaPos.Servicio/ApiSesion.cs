@@ -82,8 +82,8 @@ public static class ApiSesion
         if (SeguridadCajas.PorElHttpDeLaRed(http) && Administra(quien))
             return Results.Json(new ErrorDto(PinDeQuienAdministra.ActualizaEstaCaja, PinDeQuienAdministra.CodigoActualizaEstaCaja),
                 statusCode: StatusCodes.Status403Forbidden);
-        var porCambiar = !SeguridadCajas.SinDireccionDeLasPruebas(http) && http.RequestServices.GetService<ModoPrueba>()?.Activo != true
-            && PinDeQuienAdministra.PorCambiar(Administra(quien), pinHash, pinTecleado);
+        var exenta = SeguridadCajas.SinDireccionDeLasPruebas(http) || http.RequestServices.GetService<ModoPrueba>()?.Activo == true;
+        var porCambiar = !exenta && PinDeQuienAdministra.PorCambiar(Administra(quien), pinHash, pinTecleado);
         if (porCambiar && !estaPc)
             return Results.Json(new ErrorDto(PinDeQuienAdministra.PonloEnLaPrincipal, PinDeQuienAdministra.CodigoPonloEnLaPrincipal),
                 statusCode: StatusCodes.Status403Forbidden);
@@ -92,7 +92,8 @@ public static class ApiSesion
         var llave = deLaCajaNueva ?? http.Request.Headers[SeguridadCajas.Encabezado].ToString();
         // Con la llave de una caja, una sola sesión; con la de la página (la caja en el navegador y el conteo), una por circuito.
         var deUnaCaja = deLaCajaNueva is not null || http.Items.ContainsKey(SeguridadCajas.CajaDeLaLlave);
-        var sesion = sesiones.Abrir(quien.UsuarioId, SesionesDeLaTienda.HuellaDeLaLlave(llave), uso, unaPorLlave: deUnaCaja, pinHash, porCambiar);
+        var sesion = sesiones.Abrir(quien.UsuarioId, SesionesDeLaTienda.HuellaDeLaLlave(llave), uso, unaPorLlave: deUnaCaja, pinHash, porCambiar,
+            pinDeQuienAdministra: exenta || !PinDeQuienAdministra.PorCambiar(true, pinHash, pinTecleado));
         http.Response.Headers[SesionesDeLaTienda.Encabezado] = sesion;
         if (porCambiar)
             http.Response.Headers[SesionesDeLaTienda.EncabezadoPinNuevo] = "1";

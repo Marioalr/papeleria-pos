@@ -224,6 +224,93 @@ public sealed class SesionDeLaTiendaTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Fuera_de_la_principal_el_pin_malo_de_quien_administra_cuenta_y_el_aviso_solo_sale_con_el_bueno()
+    {
+        var caja = await CajaAsync();
+        var dueno = await IdAsync("dueno");
+        async Task<HttpResponseMessage> EntrarAsync(string pin) =>
+            await _red.PorTls(caja.Llave).PostAsJsonAsync($"api/cajas/{caja.Caja.Id}/sesion", new SolicitudEntradaFicha(dueno, pin));
+
+        // Con uno malo no se dice «ponlo en la principal» (diría que el usuario administra): «PIN incorrecto», y cuenta para el freno.
+        for (var i = 1; i < Usuario.IntentosPermitidos; i++)
+        {
+            var mala = await EntrarAsync("9999");
+            Assert.Equal(HttpStatusCode.BadRequest, mala.StatusCode);
+            Assert.Null(await CodigoAsync(mala));
+        }
+        var ultima = await EntrarAsync("9999");
+        Assert.Equal(FichasEntrada.DemasiadosIntentos, (await ultima.Content.ReadFromJsonAsync<ErrorDto>())!.Mensaje);
+        // Ya frenado, ni el bueno llega al aviso.
+        var buena = await EntrarAsync("3333");
+        Assert.Equal(HttpStatusCode.BadRequest, buena.StatusCode);
+        Assert.Equal(FichasEntrada.DemasiadosIntentos, (await buena.Content.ReadFromJsonAsync<ErrorDto>())!.Mensaje);
+        await using var db = _servicio.Base();
+        Assert.NotNull(await db.Usuarios.Where(u => u.Id == dueno).Select(u => u.BloqueadoHastaUtc).SingleAsync());
+    }
+
+    [Fact]
+    public async Task A_quien_le_dan_un_permiso_de_quien_administra_se_le_cierra_la_sesion_y_pone_el_pin_de_6_cifras()
+    {
+        var caja = await CajaAsync();
+        var cajero = await IdAsync("cajero");
+        var dueno = await IdAsync("dueno");
+        var principal = await PrincipalAsync();
+        var enLaPrincipal = _red.DesdeEstaPc(principal.Llave);
+        ConSesion(enLaPrincipal, Sesion(await enLaPrincipal.PostAsJsonAsync($"api/cajas/{principal.Id}/sesion", new SolicitudEntradaFicha(dueno, "3333"))));
+        Assert.True((await enLaPrincipal.PostAsJsonAsync(RutasDeLaRedCifrada.MiPin(principal.Id), new SolicitudMiPin(dueno, "482913", "482913"))).IsSuccessStatusCode);
+        var delCajero = Sesion(await _red.PorTls(caja.Llave).PostAsJsonAsync($"api/cajas/{caja.Caja.Id}/sesion", new SolicitudEntradaFicha(cajero, "1111")));
+        Assert.True((await PermisosAsync(ConSesion(_red.PorTls(caja.Llave), delCajero), cajero)).IsSuccessStatusCode);
+
+        // Le dan «Usuarios y permisos»: su sesión, abierta con el PIN de cajero, se cierra al momento.
+        var permiso = await enLaPrincipal.PutAsJsonAsync($"api/cajas/{principal.Id}/usuarios-y-permisos/{cajero}",
+            new SolicitudPermisoUsuario(dueno, AccionControlada.EditarReglas, NivelPermiso.Permitido, PinDeQuienEntro: "482913"));
+        Assert.True(permiso.IsSuccessStatusCode, await permiso.Content.ReadAsStringAsync());
+        var cerrada = await PermisosAsync(ConSesion(_red.PorTls(caja.Llave), delCajero), cajero);
+        Assert.Equal(HttpStatusCode.Unauthorized, cerrada.StatusCode);
+        Assert.Equal(SesionEnLasRutas.CodigoSesionVencida, await CodigoAsync(cerrada));
+        // La de quien se lo dio (ya con el de 6 cifras) sigue.
+        Assert.True((await PermisosAsync(enLaPrincipal, dueno)).IsSuccessStatusCode);
+
+        // Se cuenta con los permisos de ahora: con el de 4 cifras ya no entra en otra caja, y en la principal lo primero es el nuevo.
+        var otraVez = await _red.PorTls(caja.Llave).PostAsJsonAsync($"api/cajas/{caja.Caja.Id}/sesion", new SolicitudEntradaFicha(cajero, "1111"));
+        Assert.Equal(HttpStatusCode.Forbidden, otraVez.StatusCode);
+        Assert.Equal(PinDeQuienAdministra.CodigoPonloEnLaPrincipal, await CodigoAsync(otraVez));
+        var principalDelCajero = _red.DesdeEstaPc(principal.Llave);
+        var entrada = await principalDelCajero.PostAsJsonAsync($"api/cajas/{principal.Id}/sesion", new SolicitudEntradaFicha(cajero, "1111"));
+        Assert.True(entrada.Headers.Contains(SesionesDeLaTienda.EncabezadoPinNuevo), await entrada.Content.ReadAsStringAsync());
+        ConSesion(principalDelCajero, Sesion(entrada));
+        Assert.Equal(PinDeQuienAdministra.CodigoPonloAntes, await CodigoAsync(await PermisosAsync(principalDelCajero, cajero)));
+        Assert.Equal(HttpStatusCode.BadRequest, (await principalDelCajero.PostAsJsonAsync(RutasDeLaRedCifrada.MiPin(principal.Id),
+            new SolicitudMiPin(cajero, "4444", "4444"))).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await principalDelCajero.PostAsJsonAsync(RutasDeLaRedCifrada.MiPin(principal.Id),
+            new SolicitudMiPin(cajero, "573920", "573920"))).StatusCode);
+        Assert.True((await _red.PorTls(caja.Llave).PostAsJsonAsync($"api/cajas/{caja.Caja.Id}/sesion", new SolicitudEntradaFicha(cajero, "573920")))
+            .IsSuccessStatusCode);
+    }
+
+    [Fact]
+    public async Task Sin_entrar_en_la_principal_pin_usuario_le_pone_a_quien_administra_uno_de_6_cifras_y_entra_en_cualquier_caja()
+    {
+        var caja = await CajaAsync();
+        var dueno = await IdAsync("dueno");
+        string cadena;
+        await using (var db = _servicio.Base())
+            cadena = db.Database.GetConnectionString()!;
+        var (salida, errores) = (new StringWriter(), new StringWriter());
+        var teclado = new Queue<string>(["4444", "4444", "735142", "735142"]);
+
+        // El de 4 no lo toma (administra); el de 6, sí.
+        Assert.Equal(0, await PinUsuarioDelServicio.CorrerAsync(cadena, ["--usuario", "dueno"], _ => teclado.Count > 0 ? teclado.Dequeue() : null, 3,
+            salida, errores));
+        Assert.Contains("Quien administra usa un PIN de 6 cifras.", errores.ToString());
+
+        // Con él entra en otra caja por TLS, sin pasar por la principal.
+        var entrada = await _red.PorTls(caja.Llave).PostAsJsonAsync($"api/cajas/{caja.Caja.Id}/sesion", new SolicitudEntradaFicha(dueno, "735142"));
+        Assert.True(entrada.IsSuccessStatusCode, await entrada.Content.ReadAsStringAsync());
+        Assert.False(entrada.Headers.Contains(SesionesDeLaTienda.EncabezadoPinNuevo));
+    }
+
+    [Fact]
     public async Task Cambiarle_el_pin_a_alguien_o_darlo_de_baja_cierra_sus_sesiones()
     {
         var caja = await CajaAsync();
