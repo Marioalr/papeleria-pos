@@ -353,13 +353,15 @@ else
                         var clase = "imp-tarjeta" + (Elegida(t) ? " elegida" : "") + (t.DeControlPrint is null ? " de-aqui con-x" : "")
                                     + (SeCobraAqui(t) ? "" : " no-aqui") + (t.EnTicketDe is null ? "" : " en-celular")
                                     + (_desglosadas.Contains(t.Clave) ? " desglosada" : _volvio == t.Clave ? " volvio" : "");
-                        <div class="@clase" @key="t.Clave" id="@IdDe(t)" tabindex="0" data-tarjeta @onclick="() => ClicEnLaTarjeta(tarjeta)" @ondblclick="() => DobleClicAsync(tarjeta)"
+                        <div class="@clase" @key="t.Clave" id="@IdDe(t)" tabindex="0" data-tarjeta @onclick="e => ClicEnLaTarjeta(e, tarjeta)" @ondblclick="() => DobleClicAsync(tarjeta)"
                              @onkeydown="e => AlTeclearAsync(e, tarjeta)" @onfocus="() => _cursor = tarjeta.Clave"
                              role="checkbox" aria-checked="@(Elegida(t) ? "true" : "false")" aria-disabled="@(SeCobraAqui(t) ? "false" : "true")"
                              aria-label="@t.Etiqueta">
                             @* La palomita (auditoría 2, A2-02: la elegida casi no se distinguía): una casilla en cada tarjeta, llena y verde en las
                                elegidas; el cursor es otra cosa, un contorno azul (caja.css). *@
-                            <span class="imp-marca" aria-hidden="true">
+                            @* Con el mouse, la palomita es lo que elige (2026-12-07, el dueño): un clic en la tarjeta solo la señala. *@
+                            <span class="imp-marca" id="@($"imp-marca-{t.Clave}")" aria-hidden="true" title="@(Elegida(t) ? "Quitarla de las elegidas (Espacio)" : "Elegirla (Espacio)")"
+                                  @onclick="() => ClicEnLaPalomita(tarjeta)" @onclick:stopPropagation="true" @ondblclick:stopPropagation="true">
                                 @if (Elegida(t))
                                 {
                                     <Ico Nombre="check" />
@@ -574,7 +576,7 @@ else
                                 var abierto = _desglosadas.Contains(t.Clave);
                                 <button class="imp-flecha" id="@($"imp-desglose-{t.Clave}")" tabindex="-1" title="@(abierto ? "Regresar (←)" : "Su desglose (→)")"
                                         aria-label="@(abierto ? "Regresar a la tarjeta" : "Ver su desglose")" aria-expanded="@(abierto ? "true" : "false")"
-                                        @onclick:stopPropagation="true" @onclick="() => AlternarDesgloseAsync(tarjeta)">
+                                        @onclick:stopPropagation="true" @ondblclick:stopPropagation="true" @onclick="() => FlechaDelDesgloseAsync(tarjeta)">
                                     <Ico Nombre="@(abierto ? "izquierda" : "derecha")" />
                                 </button>
                                 @if (abierto)
@@ -702,7 +704,7 @@ else
     }
     @if (_lotes.Count > 0)
     {
-        <div class="vn-panel-ayuda imp-teclas"><span><kbd>↑</kbd> <kbd>↓</kbd> pasar</span><span><kbd>Espacio</kbd> elegir</span><span><kbd>Ctrl+Espacio</kbd> ver en grande</span><span><kbd>→</kbd> desglose · <kbd>←</kbd> regresar</span><span><kbd>S</kbd> servicio</span><span><kbd>P</kbd> papel</span><span><kbd>Ctrl+E</kbd> precio</span><span><kbd>Enter</kbd> agregar al ticket</span><span><kbd>F12</kbd> cobrar el ticket y volver</span><span><kbd>Esc</kbd> cerrar</span></div>
+        <div class="vn-panel-ayuda imp-teclas"><span><kbd>↑</kbd> <kbd>↓</kbd> pasar</span><span>Clic: señalar · doble clic: al ticket</span><span><kbd>Espacio</kbd> o su casilla: elegir</span><span><kbd>Ctrl+Espacio</kbd> ver en grande</span><span><kbd>→</kbd> desglose · <kbd>←</kbd> regresar</span><span><kbd>S</kbd> servicio</span><span><kbd>P</kbd> papel</span><span><kbd>Ctrl+E</kbd> precio</span><span><kbd>Enter</kbd> agregar al ticket</span><span><kbd>F12</kbd> cobrar el ticket y volver</span><span><kbd>Esc</kbd> cerrar</span></div>
     }
     @* El pie con la misma altura haya o no elegidas (A2-01: al elegir una, la lista se encogía un renglón); con elegidas, el total en verde
        y con su palomita, como las tarjetas (A2-02). *@
@@ -712,9 +714,11 @@ else
                 <Ico Nombre="check" />
             }@CuantasElegidas elegidas · @Formato.Dinero(TotalElegido)@(PaginasElegidas switch { 0 => "", 1 => " · 1 pág", var n => $" · {n} págs" })</span>
         <button class="boton" @onclick="AbrirCopiasAsync">Copias del panel</button>
-        <button id="imp-servicio" class="boton" title="Marcar las elegidas como un servicio (S en una tarjeta)" disabled="@(ElegidasParaServicio.Count == 0)"
-                @onclick="() => AbrirServicioAsync(null)">Servicio</button>
-        <button class="boton principal" disabled="@(CuantasElegidas == 0 && EnElTicket.Count + EnElTicketControlPrint.Count == 0)" @onclick="AgregarAsync">Agregar al ticket</button>
+        <button id="imp-servicio" class="boton" title="Marcar las elegidas como un servicio; sin elegidas, la señalada (S)"
+                disabled="@(ElegidasParaServicio.Count == 0 && !ServicioParaLaApuntada)" @onclick="ServicioDelBotonAsync">Servicio</button>
+        <button id="imp-agregar" class="boton principal" title="Agregar las elegidas; sin elegidas, la señalada (Enter)"
+                disabled="@NadaQueAgregar"
+                @onclick="AgregarDelBotonAsync">Agregar al ticket</button>
     </div>
 }
 
@@ -960,7 +964,7 @@ else
     /// Antes de agregar al ticket: espera a que se confirme la lista con la que abrió. Si cambió, no agrega (lo que se tenía enfrente ya no
     /// era lo de ahora) y lo dice; la siguiente vez sí.
     /// </summary>
-    private async Task<bool> ListaConfirmadaAsync()
+    private async Task<bool> ListaConfirmadaAsync(bool conElMouse = false)
     {
         // La última vez no hubo red: se vuelve a preguntar ahora.
         if (_reconfirmar)
@@ -995,12 +999,12 @@ else
                 return true;
             case Confirmacion.Cambio:
                 _confirmacion = null;
-                _error = ListaCambio;
+                _error = conElMouse ? ListaCambioConElBoton : ListaCambio;
                 return false;
             default:
                 // Sin la caja principal no se sabe si sigue igual: no se agrega lo guardado; el siguiente Enter vuelve a preguntar.
                 (_confirmacion, _reconfirmar) = (null, true);
-                _error = SinConfirmar;
+                _error = conElMouse ? SinConfirmarConElMouse : SinConfirmar;
                 return false;
         }
     }
@@ -1057,6 +1061,8 @@ else
         }
         return true;
     }
+
+    public const string ListaCambioConElBoton = "La lista cambió al abrir F2: revisa y vuelve a darle «Agregar al ticket».";
 
     public const string YaNoEstaPorCobrar = "Esa impresión ya no está por cobrar.";
 
@@ -1476,13 +1482,68 @@ else
     /// </summary>
     private (string? Clave, int Seguidos) _clics;
 
-    /// <summary>Un clic en la tarjeta: la elige o la quita, como Espacio, y se cuenta para el doble clic.</summary>
-    private void ClicEnLaTarjeta(Tarjeta t)
+    /// <summary>
+    /// Un clic en la tarjeta la señala (2026-12-07, el dueño): el cursor queda en ella, como con ↑ ↓, y no la elige (eso es Espacio o su
+    /// palomita). Así → abre su desglose, S la marca como servicio y Enter la agrega, solo a ella. El navegador dice cuántos clics van
+    /// seguidos (<see cref="MouseEventArgs.Detail"/>): el doble clic cuenta si el primero y el segundo cayeron en esta tarjeta.
+    /// </summary>
+    private void ClicEnLaTarjeta(MouseEventArgs e, Tarjeta t)
     {
         _entro = null;
-        _clics = _clics.Clave == t.Clave ? (t.Clave, _clics.Seguidos + 1) : (t.Clave, 1);
+        _cursor = t.Clave;
+        _clics = e.Detail <= 1 ? (t.Clave, 1) : _clics.Clave == t.Clave && _clics.Seguidos >= 1 ? (t.Clave, 2) : (t.Clave, 0);
+    }
+
+    /// <summary>La palomita de la tarjeta: la elige o la quita, como Espacio. No cuenta para el doble clic de la tarjeta.</summary>
+    private void ClicEnLaPalomita(Tarjeta t)
+    {
+        _entro = null;
+        _cursor = t.Clave;
         Alternar(t);
     }
+
+    /// <summary>
+    /// La flecha de la tarjeta abre o regresa su desglose, como → y ←, y el cursor se queda en la tarjeta (no en la flecha): así Esc la regresa
+    /// y las teclas siguen siendo de ella. No la elige ni cuenta para el doble clic.
+    /// </summary>
+    private async Task FlechaDelDesgloseAsync(Tarjeta t)
+    {
+        _entro = null;
+        _cursor = t.Clave;
+        await AlternarDesgloseAsync(t);
+        await EnfocarAsync(t);
+    }
+
+    /// <summary>La tarjeta que señala el cursor (un clic, ↑ ↓ o el foco), si sigue a la vista.</summary>
+    private Tarjeta? Apuntada => _cursor is { } clave ? _visibles.SelectMany(l => l.Trabajos).FirstOrDefault(x => x.Clave == clave) : null;
+
+    /// <summary>«Agregar al ticket»: lo elegido; sin nada elegido, la señalada, como Enter.</summary>
+    private async Task AgregarDelBotonAsync()
+    {
+        if (!await ListaConfirmadaAsync(conElMouse: true))
+            return;
+        _vistazo = null;
+        if (NadaElegidoFueraDelTicket && Apuntada is { } apuntada && !Elegida(apuntada) && SeCobraAqui(apuntada))
+            Alternar(apuntada);
+        if (CuantasElegidas > 0 || EnElTicket.Count + EnElTicketControlPrint.Count > 0)
+            await AgregarSinConfirmarAsync();
+    }
+
+    /// <summary>«Servicio»: las elegidas; sin elegidas, la señalada, como S.</summary>
+    private Task ServicioDelBotonAsync() =>
+        ElegidasParaServicio.Any(i => !EnElTicket.Contains(i.Id)) || Apuntada is not { } apuntada ? AbrirServicioAsync(null) : AbrirServicioAsync(apuntada);
+
+    /// <summary>
+    /// No hay nada elegido fuera de lo que ya va en el ticket (2026-12-07): con F2 abierto tras un doble clic, la que entró sigue elegida, y Enter
+    /// o «Agregar al ticket» en otra señalada la tienen que agregar a ella (antes solo agregaban lo elegido y la señalada se quedaba fuera).
+    /// </summary>
+    private bool NadaElegidoFueraDelTicket => !_lotes.SelectMany(l => l.Trabajos).Any(t => Elegida(t) && !EstaEnElTicket(t));
+
+    /// <summary>«Agregar al ticket» no tiene qué agregar: nada elegido, nada en el ticket y ninguna señalada que se cobre aquí.</summary>
+    private bool NadaQueAgregar => CuantasElegidas == 0 && EnElTicket.Count + EnElTicketControlPrint.Count == 0 && !(Apuntada is { } s && SeCobraAqui(s));
+
+    /// <summary>Con nada elegido, «Servicio» marca la señalada (si se puede marcar).</summary>
+    private bool ServicioParaLaApuntada => Apuntada is { } s && SeMarcaComoServicio(s) && SeCobraAqui(s);
 
     /// <summary>
     /// Doble clic en una tarjeta (el dueño, 2026-11-29): la agrega al ticket, con las demás que estén elegidas, como Enter. Sus dos clics ya la
@@ -1596,7 +1657,7 @@ else
                 if (!await ListaConfirmadaAsync())
                     break;
                 _vistazo = null;
-                if (CuantasElegidas == 0 && SeCobraAqui(t))
+                if (NadaElegidoFueraDelTicket && !Elegida(t) && SeCobraAqui(t))
                     Alternar(t);
                 if (CuantasElegidas > 0 || EnElTicket.Count + EnElTicketControlPrint.Count > 0)
                     await AgregarAsync();

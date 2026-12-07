@@ -507,7 +507,7 @@ public sealed class F2AlInstanteTests(ServicioConVariasImpresoras servicio) : IC
         Assert.Contains("2 elegidas", PantallaSinNavegador.Limpio(await p.TextoAsync()));
         await await DobleClicAsync(p, Tarjeta(doble));
         // Entra la del doble clic con lo que ya iba en el ticket; la elegida con Espacio no.
-        Assert.Equal([doble.Id, enTicket.Id], Assert.Single(agregadas).DelModulo.Select(t => t.Id).Order());
+        Assert.Equal(new[] { doble.Id, enTicket.Id }.Order(), Assert.Single(agregadas).DelModulo.Select(t => t.Id).Order());
         Assert.Equal("true", (await p.PorIdAsync(Tarjeta(conEspacio))).Atributos["aria-checked"]);
         Assert.Contains("3 elegidas", PantallaSinNavegador.Limpio(await p.TextoAsync()));
 
@@ -523,5 +523,130 @@ public sealed class F2AlInstanteTests(ServicioConVariasImpresoras servicio) : IC
         Assert.False(todas.SigueAbierto);
         Assert.Equal(new[] { conEspacio.Id, doble.Id, enTicket.Id }.Order(), todas.DelModulo.Select(t => t.Id).Order());
         Assert.Empty(p.Errores);
+    }
+
+    // ── Un clic señala, no elige (2026-12-07, el dueño: «asegúrate que señalar signifique que pueda usar flecha al lado para ver la info») ──
+
+    private static async Task ClicAsync(PantallaSinNavegador p, string id, long cuantos = 1) =>
+        await p.DispararAsync(await p.PorIdAsync(id), "onclick", new MouseEventArgs { Detail = cuantos });
+
+    private static async Task<bool> DesglosadaAsync(PantallaSinNavegador p, string id) => (await p.PorIdAsync(id)).Clase?.Contains("desglosada") == true;
+
+    [Fact]
+    public async Task Un_clic_senala_la_tarjeta_y_la_flecha_abre_su_desglose_sin_elegirla()
+    {
+        var (http, caja, servicios, _, _, sesion) = await PrepararAsync();
+        var subidos = await SubirAsync(http, caja, ("La señalada.pdf", 10), ("Otra cualquiera.pdf", 5));
+        var senalada = subidos[0];
+        await using var _s = servicios;
+        var agregadas = new List<ImpresionesPorCobrar.Elegidas>();
+        await using var p = await AbrirAsync(servicios, Parametros(caja, sesion, agregadas.Add), senalada.Documento);
+        var id = Tarjeta(senalada);
+
+        // El clic la señala: no la elige.
+        await ClicAsync(p, id);
+        Assert.Equal("false", (await p.PorIdAsync(id)).Atributos["aria-checked"]);
+        Assert.Contains("0 elegidas", PantallaSinNavegador.Limpio(await p.TextoAsync()));
+        // → abre su desglose y ← lo regresa, sin otro clic.
+        await p.TeclaAsync(id, "ArrowRight");
+        Assert.True(await DesglosadaAsync(p, id));
+        await p.TeclaAsync(id, "ArrowLeft");
+        Assert.False(await DesglosadaAsync(p, id));
+
+        // La flecha de la tarjeta lo abre y lo regresa; no la elige ni agrega nada, y dos clics seguidos en ella no son un doble clic.
+        var flecha = $"imp-desglose-m{senalada.Id:N}";
+        await ClicAsync(p, flecha);
+        Assert.True(await DesglosadaAsync(p, id));
+        await ClicAsync(p, flecha, 2);
+        // En el navegador el doble clic de la flecha no sube a la tarjeta (stopPropagation); aunque subiera, sus clics no fueron en la tarjeta.
+        Assert.DoesNotContain("ondblclick", (await p.PorIdAsync(flecha)).Eventos.Keys);
+        await p.DispararAsync(await p.PorIdAsync(id), "ondblclick", new MouseEventArgs { Detail = 2 });
+        Assert.False(await DesglosadaAsync(p, id));
+        Assert.Equal("false", (await p.PorIdAsync(id)).Atributos["aria-checked"]);
+        Assert.Empty(agregadas);
+
+        // Espacio y la palomita la eligen; Enter la agrega a ella.
+        await p.TeclaAsync(id, " ");
+        Assert.Equal("true", (await p.PorIdAsync(id)).Atributos["aria-checked"]);
+        await p.OprimirAsync(await p.PorIdAsync($"imp-marca-m{senalada.Id:N}"));
+        Assert.Equal("false", (await p.PorIdAsync(id)).Atributos["aria-checked"]);
+        await p.TeclaAsync(id, "Enter");
+        Assert.Equal(senalada.Id, Assert.Single(Assert.Single(agregadas).DelModulo).Id);
+        Assert.Empty(p.Errores);
+    }
+
+    [Fact]
+    public async Task Sin_elegidas_Agregar_al_ticket_y_Servicio_son_para_la_senalada()
+    {
+        var (http, caja, servicios, _, _, sesion) = await PrepararAsync();
+        var subidos = await SubirAsync(http, caja, ("Primera de la lista.pdf", 10), ("La del botón.pdf", 5));
+        var delBoton = subidos[1];
+        await using var _s = servicios;
+        var agregadas = new List<ImpresionesPorCobrar.Elegidas>();
+        await using var p = await AbrirAsync(servicios, Parametros(caja, sesion, agregadas.Add), delBoton.Documento);
+
+        await ClicAsync(p, Tarjeta(delBoton));
+        await p.OprimirAsync(await p.PorIdAsync("imp-servicio"));
+        Assert.Contains($"Marcar como servicio: «{delBoton.Documento}»", PantallaSinNavegador.Limpio((await p.EsperarElementoAsync("imp-servicio-titulo")).Texto));
+        Assert.DoesNotContain("más", PantallaSinNavegador.Limpio((await p.EsperarElementoAsync("imp-servicio-titulo")).Texto).Split('(')[0]);
+        await p.OprimirAsync(await p.PorIdAsync("imp-servicio-volver"));
+
+        await ClicAsync(p, Tarjeta(delBoton));
+        await p.OprimirAsync(await p.PorIdAsync("imp-agregar"));
+        Assert.Equal(delBoton.Id, Assert.Single(Assert.Single(agregadas).DelModulo).Id);
+        Assert.Empty(p.Errores);
+    }
+
+    [Fact]
+    public async Task Lo_del_dueno_clic_en_una_clic_en_otra_y_S_marca_solo_la_segunda()
+    {
+        var (http, caja, servicios, cliente, _, sesion) = await PrepararAsync();
+        var subidos = await SubirAsync(http, caja, ("La que se cobra normal.pdf", 10), ("La del servicio.pdf", 5));
+        var (normal, delServicio) = (subidos[0], subidos[1]);
+        await using var _s = servicios;
+        var agregadas = new List<ImpresionesPorCobrar.Elegidas>();
+        await using var p = await AbrirAsync(servicios, Parametros(caja, sesion, agregadas.Add), normal.Documento);
+
+        // Antes, los dos clics elegían las dos y S las marcaba juntas, con el mismo precio.
+        await ClicAsync(p, Tarjeta(normal));
+        await ClicAsync(p, Tarjeta(delServicio));
+        await p.TeclaAsync(Tarjeta(delServicio), "s");
+        var titulo = PantallaSinNavegador.Limpio((await p.EsperarElementoAsync("imp-servicio-titulo")).Texto);
+        Assert.Contains($"«{delServicio.Documento}»", titulo);
+        Assert.DoesNotContain(normal.Documento, titulo);
+        Assert.DoesNotContain(" y 1 más", titulo);
+        await p.EscribirAsync("imp-servicio-cobrado", "35");
+        await p.TeclaAsync("imp-servicio-cobrado", "Enter");
+        await CajaConVariasImpresoras.EsperarAsync(async () => (await cliente.ImpresionesPorCobrarAsync(caja.SucursalId, sesion.UsuarioId))
+            .Single(t => t.Id == delServicio.Id).Servicio is { CobradoCentavos: 3500 }, "la del servicio marcada");
+        Assert.Null((await cliente.ImpresionesPorCobrarAsync(caja.SucursalId, sesion.UsuarioId)).Single(t => t.Id == normal.Id).Servicio);
+        Assert.Empty(agregadas);
+        Assert.Empty(p.Errores);
+    }
+
+    [Fact]
+    public async Task Con_otra_ya_en_el_ticket_Enter_y_Agregar_al_ticket_agregan_la_senalada()
+    {
+        // Tras el doble clic F2 sigue abierto y la que entró sigue elegida: Enter (o el botón) en otra señalada la agrega a ella también.
+        var (http, caja, servicios, _, _, sesion) = await PrepararAsync();
+        var subidos = await SubirAsync(http, caja, ("La que ya entró.pdf", 10), ("La señalada después.pdf", 5), ("La del botón después.pdf", 3));
+        var (yaEntro, conEnter, conBoton) = (subidos[0], subidos[1], subidos[2]);
+        await using var _s = servicios;
+        var agregadas = new List<ImpresionesPorCobrar.Elegidas>();
+        await using (var p = await AbrirAsync(servicios, Parametros(caja, sesion, agregadas.Add, [yaEntro.Id]), conEnter.Documento))
+        {
+            await ClicAsync(p, Tarjeta(conEnter));
+            await p.TeclaAsync(Tarjeta(conEnter), "Enter");
+            Assert.Equal(new[] { yaEntro.Id, conEnter.Id }.Order(), Assert.Single(agregadas).DelModulo.Select(t => t.Id).Order());
+            Assert.Empty(p.Errores);
+        }
+        agregadas.Clear();
+        await using (var p = await AbrirAsync(servicios, Parametros(caja, sesion, agregadas.Add, [yaEntro.Id]), conBoton.Documento))
+        {
+            await ClicAsync(p, Tarjeta(conBoton));
+            await p.OprimirAsync(await p.PorIdAsync("imp-agregar"));
+            Assert.Equal(new[] { yaEntro.Id, conBoton.Id }.Order(), Assert.Single(agregadas).DelModulo.Select(t => t.Id).Order());
+            Assert.Empty(p.Errores);
+        }
     }
 }

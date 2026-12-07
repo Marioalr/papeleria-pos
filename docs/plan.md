@@ -3413,9 +3413,12 @@ rechazaba con «La lista cambió al abrir F2: revisa y vuelve a dar Enter», y l
 - **Ahora** el doble clic compara la tarjeta como se veía al darle el doble clic contra la lista confirmada: igual, entra; cambió de
   precio, lo dice y el siguiente la agrega; ya no está o sin la caja principal, no entra. Los mensajes no hablan de Enter.
 - **Solo esa tarjeta** entra al ticket y **F2 sigue abierto** («En el ticket» en la tarjeta y una línea abajo); lo elegido con Espacio
-  se queda para Enter. Si F2 se cierra o no tras el doble clic lo decide el dueño (por revisar).
+  se queda para Enter (el dueño lo aprobó ese día).
 - **Los dos clics en la misma tarjeta:** si una nueva recorre la lista entre uno y otro, no se agrega nada.
-- Pendiente del dueño: si un clic deja de elegir (Espacio sería lo único que elige) para que S no tome también las elegidas con clic.
+- **Un clic señala, no elige** (el dueño: «asegúrate que señalar signifique que pueda usar flecha al lado para ver la info»): el
+  cursor queda en la tarjeta; → o su flecha abren el desglose y Esc o ← lo regresan; S, Enter y Espacio son para ella. Eligen Espacio
+  y la palomita. Con nada elegido fuera del ticket, «Agregar al ticket» y «Servicio» son para la señalada, como Enter y S. Así clic en
+  una, clic en otra y S marca solo la segunda (antes las marcaba juntas, con el mismo precio).
 
 ## Recomendaciones
 

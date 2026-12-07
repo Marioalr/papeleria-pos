@@ -1186,6 +1186,9 @@ button.vn-chip-estado:hover { border-color: var(--vn-tinta-medio); }
 .vn-panel .imp-tarjeta:focus { outline: 3px solid var(--vn-tinta); outline-offset: 1px; }
 .vn-panel .imp-marca { grid-column: 1; grid-row: 1 / span 2; align-self: center; display: grid; place-items: center; width: 18px; height: 18px; border: 2px solid var(--vn-tenue); border-radius: 5px; background: var(--vn-hoja); }
 .vn-panel .imp-tarjeta.elegida .imp-marca { color: #fff; background: var(--vn-cobro); border-color: var(--vn-cobro); }
+/* La palomita elige con el mouse (2026-12-07): un clic en la tarjeta solo la señala. Su área para el clic es más grande que el cuadro. */
+.vn-panel .imp-marca { cursor: pointer; position: relative; }
+.vn-panel .imp-marca::after { content: ""; position: absolute; inset: -10px; }
 .vn-panel .imp-marca .ico { width: 14px; height: 14px; stroke-width: 3; }
 .vn-panel .imp-tarjeta.no-aqui .imp-marca { border-style: dashed; }
 .vn-panel .imp-mini { grid-column: 2; grid-row: 1 / span 2; display: grid; place-items: center; width: 30px; height: 38px; overflow: hidden; background: #fff; border: 1px solid var(--vn-linea); border-radius: 3px; }

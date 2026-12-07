@@ -546,6 +546,9 @@ correcto») y «un papel por defecto en configuración, ese papel se elige si no
   completo. No se rechaza porque la lista cambió al abrir si la tarjeta, como se veía al darle el doble clic, sigue igual en la lista
   confirmada; si cambió de precio lo dice con el de ahora y el siguiente doble clic la agrega; si ya no está o no se pudo confirmar, no
   entra. Solo cuenta si los dos clics cayeron en la misma tarjeta (una nueva que llega arriba recorre la lista).
+- **Un clic en una tarjeta de F2 la señala** (2026-12-07): el cursor queda en ella, como con ↑ ↓, y no la elige. → o la flecha de la
+  tarjeta abren su desglose (Esc o ← lo regresan) y S, Enter y Espacio son para ella. Eligen Espacio y la palomita de la tarjeta. Con
+  nada elegido fuera de lo que ya va en el ticket, «Agregar al ticket» agrega la señalada y «Servicio» la marca, como Enter y S.
 - **Su desglose:** la flecha de la tarjeta (o → con el cursor en ella) desliza sobre toda la tarjeta su ficha (2026-12-02: antes se
   desplegaba abajo, apretada): cuánto sale cada hoja (el total entre sus hojas), cada cara y cada copia, y el desglose de Control Print;
   ← (o la flecha) la regresa. El precio por hoja es el promedio: cada página lleva su tinta. Ver «El desglose de una impresión». Las listas de papel de F2 y Cotizar dicen lo que se cobra por la hoja de cada
