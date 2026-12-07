@@ -85,6 +85,28 @@ public static class PilotoConEleventa
     public const string VentasPorPeriodoDeLaCaja2 =
         "Solo lo que vendió la caja 2: los tickets de la caja principal están en eleventa (F3 › Ventas por período).";
 
+    /// <summary>
+    /// En los reportes de ventas, con la marca del historial de eleventa (auditoría 2, D12): lo cobrado allá ya cuenta, hasta dónde llega,
+    /// y por qué no se compara contra el año pasado si no se compara. Sin marca, <see cref="ReportesDeLaCaja2"/>.
+    /// </summary>
+    public static string Reportes(Nucleo.Contratos.ReporteVentasDto r) => r.Historial is not { } h ? ReportesDeLaCaja2
+        : $"Con lo cobrado en eleventa hasta {Cuando(h.HastaLocal, r.Hoy)}: es de toda la tienda. De lo de eleventa no se sabe quién cobró ni cómo se "
+          + "pagó."
+          + (h.DesdeLocal is { } desde && r.Desde < DateOnly.FromDateTime(desde)
+              ? $" Lo de eleventa de antes del {desde:dd/MM/yyyy} todavía no llega: la caja lo va trayendo."
+              : "")
+          + (h.Compara ? "" : " No se compara contra el año pasado: lo de eleventa de entonces todavía no llega.");
+
+    /// <summary>En «Ventas por período», con la marca del historial: los tickets son de la caja 2, y lo de eleventa se dice aparte.</summary>
+    public static string VentasPorPeriodo(Nucleo.Contratos.VentasPorPeriodoDto d) => d.Historial is not { } h ? VentasPorPeriodoDeLaCaja2
+        : $"Se listan los tickets de la caja 2: los de la caja principal están en eleventa (F3 › Ventas por período). Lo cobrado en eleventa, "
+          + $"hasta {Cuando(h.HastaLocal, d.Hoy)}, se dice abajo"
+          + (h.DesdeLocal is { } desde && d.Desde < DateOnly.FromDateTime(desde) ? $" (desde el {desde:dd/MM/yyyy}; lo de antes todavía no llega)." : ".");
+
+    /// <summary>«hoy 10:35», o con la fecha si no es de hoy.</summary>
+    private static string Cuando(DateTime local, DateOnly hoy) =>
+        DateOnly.FromDateTime(local) == hoy ? $"hoy {local:HH:mm}" : $"el {local:dd/MM/yyyy HH:mm}";
+
     /// <summary>En la ventana de devoluciones: el turno de esta caja no se cierra aquí y duraría días.</summary>
     public const string SoloSeCancelaElMismoDia =
         "Mientras dure el piloto, el corte de esta caja se hace en eleventa: solo se cancela un ticket del mismo día; después, es devolución.";

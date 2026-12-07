@@ -7,9 +7,13 @@ namespace PapeleriaPos.Interfaz;
 /// puente de su servicio. Va aparte de <see cref="ClienteCaja"/>: nada de esto se hace sin conexión (necesita al servicio, y
 /// el servicio a eleventa).
 /// </summary>
-public sealed class ClientePuente(HttpClient http, ConexionCaja conexion)
+/// <param name="sesion">
+/// La de quien entró, la misma de <see cref="ClienteCaja"/>: casi todo lo de aquí lo hace una persona, y el servicio lo compara con su
+/// sesión. Sin ella, todo eso contestaba «Pon tu PIN para seguir» en cualquier caja y no salía el recuadro (revisión del #365).
+/// </param>
+public sealed class ClientePuente(HttpClient http, ConexionCaja conexion, SesionDelCircuito sesion)
 {
-    private readonly Transporte _http = new(http, conexion);
+    private readonly Transporte _http = new(http, conexion, sesion);
 
     /// <summary>Los tickets con ese folio de eleventa (el impreso), para devolver: si hay más de uno, se elige por la hora y el total.</summary>
     public async Task<FolioEleventaDto> FolioAsync(int folio) => (await _http.GetAsync<FolioEleventaDto>($"api/eleventa/folio/{folio}"))!;
@@ -68,4 +72,15 @@ public sealed class ClientePuente(HttpClient http, ConexionCaja conexion)
     /// <summary>Una devolución de eleventa que no se pudo pasar a su venta, ya revisada.</summary>
     public Task VueltaRevisadaAsync(Guid vueltaId, SolicitudRevision solicitud) =>
         _http.PostAsync<object>($"api/eleventa/vuelta/{vueltaId}/revisada", solicitud, sinRespuesta: true);
+
+    /// <summary>
+    /// Una venta anotada a mano en eleventa que el historial no pudo ligar a un solo ticket: los de allá que podían ser ella, en vivo. Con
+    /// «Configuración de la tienda», de quien la revisa.
+    /// </summary>
+    public async Task<RevisionAManoDto> RevisionAManoAsync(Guid ventaId, Guid usuarioId) =>
+        (await _http.GetAsync<RevisionAManoDto>($"api/eleventa/a-mano/{ventaId}?usuarioId={usuarioId}"))!;
+
+    /// <summary>Lo que se decidió de esa venta: el ticket de eleventa que es ella, o ninguno. Se puede volver a decidir.</summary>
+    public Task DecidirAManoAsync(Guid ventaId, SolicitudDecisionAMano solicitud) =>
+        _http.PostAsync<object>($"api/eleventa/a-mano/{ventaId}/decision", solicitud, sinRespuesta: true);
 }

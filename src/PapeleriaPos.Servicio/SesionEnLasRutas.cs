@@ -174,7 +174,7 @@ public static class SesionEnLasRutas
         {
             var http = invocacion.HttpContext;
             var trato = TratoDe(http.GetEndpoint());
-            if (trato == Trato.Exenta || (plan.Vacio && trato is not (Trato.PideSesion or Trato.CompararQuienAtendio)))
+            if (SeHaceSinSesion(trato, plan))
                 return await siguiente(invocacion);
             // Por el HTTP de la red (con su dirección): una caja de antes, como hoy. Sin dirección no es eso: se revisa.
             if (SeguridadCajas.PorElHttpDeLaRed(http))
@@ -216,6 +216,13 @@ public static class SesionEnLasRutas
                 return No(StatusCodes.Status403Forbidden, "Esto lo hace quien entró en esta caja: sal y entra con tu PIN.", CodigoOtraPersona);
             return await siguiente(invocacion);
         };
+
+    /// <summary>
+    /// La ruta pasa sin mirar la sesión: exenta, o sin persona en la ruta ni en el cuerpo (y no la pide de todos modos). Lo usa el filtro, y
+    /// las pruebas de los clientes de la caja que van sin sesión (revisión del #365).
+    /// </summary>
+    internal static bool SeHaceSinSesion(Trato trato, Plan plan) =>
+        trato == Trato.Exenta || (plan.Vacio && trato is not (Trato.PideSesion or Trato.CompararQuienAtendio));
 
     private static IResult No(int estado, string mensaje, string codigo) => Results.Json(new ErrorDto(mensaje, codigo), statusCode: estado);
 

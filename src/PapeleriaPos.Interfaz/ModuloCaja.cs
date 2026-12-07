@@ -259,8 +259,8 @@ public static class RegistroInterfaz
         });
         // Solo del piloto con eleventa: lo que la caja 2 le pide al puente (se quita al dejarlo). Por el cliente de lo que
         // espera el cajero, con su tope (RedCaja.TopeInteractivo), sin los plazos cortos de la venta: nada de esto se hace sin
-        // conexión.
-        servicios.AddScoped(_ => new ClientePuente(redCaja.Interactivo, conexion));
+        // conexión. Con la sesión de quien entró, la de su ClienteCaja (revisión del #365).
+        servicios.AddScoped(sp => new ClientePuente(redCaja.Interactivo, conexion, sp.GetRequiredService<ClienteCaja>().Sesion));
         servicios.AddSingleton(impresora);
         servicios.AddScoped<ModuloCaja>();
         // Guardar un archivo (el Excel de los reportes, entrega 9, parte 2): la ventana de Windows ya puso su «Guardar como»; si

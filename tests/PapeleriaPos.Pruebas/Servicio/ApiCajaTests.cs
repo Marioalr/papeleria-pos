@@ -4,10 +4,10 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
+using PapeleriaPos.Datos.Importacion;
 using PapeleriaPos.Datos;
 using PapeleriaPos.Herramientas;
 using PapeleriaPos.Herramientas.Ficticios;
-using PapeleriaPos.Herramientas.Importacion;
 using PapeleriaPos.Nucleo.Configuracion;
 using PapeleriaPos.Nucleo.Contratos;
 using PapeleriaPos.Nucleo.Ventas;
@@ -187,6 +187,9 @@ public sealed class ServicioDePrueba : IAsyncLifetime, IAsyncDisposable
             b.UseSetting("ConnectionStrings:Pos", $"Data Source={_ruta};Pooling=False").UseSetting("Respaldos:Activo", "false").UseSetting("Telegram:Activo", "false");
             // El Firebird de las pruebas tiene la hora UTC: la de eleventa se compara solo en la prueba que lo pide (LecturaQueAvisaTests).
             b.UseSetting("Eleventa:MinutosDeHoraDistinta", "0");
+            // Sin el historial poco a poco en la lectura (traería al historial lo cobrado en eleventa de cada prueba): lo prueban las que
+            // lo piden (HistorialPorTramosTests).
+            b.UseSetting("Eleventa:DiasDeHistorialPorVuelta", "0");
             foreach (var (clave, valor) in _ajustes)
                 b.UseSetting(clave, valor);
             if (_servicios is { } servicios)

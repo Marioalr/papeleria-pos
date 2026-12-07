@@ -3,7 +3,7 @@ using PapeleriaPos.Nucleo.Historico;
 using PapeleriaPos.Nucleo.Importacion;
 using PapeleriaPos.Nucleo.Inventario;
 
-namespace PapeleriaPos.Herramientas.Importacion;
+namespace PapeleriaPos.Datos.Importacion;
 
 /// <summary>
 /// Datos listos para guardar en una base nueva: catálogo, histórico de ventas y existencias. Lo llenan el generador
@@ -11,7 +11,7 @@ namespace PapeleriaPos.Herramientas.Importacion;
 /// </summary>
 public class LoteDeDatos
 {
-    public Sucursal Matriz { get; internal set; } = null!;
+    public Sucursal Matriz { get; set; } = null!;
     public List<Sucursal> Sucursales { get; } = [];
     public List<Departamento> Departamentos { get; } = [];
     public List<Marca> Marcas { get; } = [];

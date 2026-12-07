@@ -22,7 +22,15 @@ public sealed class EstructuraMinimaTests
     private static readonly Dictionary<string, string> Decididas = new(StringComparer.Ordinal);
 
     /// <summary>Lo que una lista de operaciones quita o renombra de lo que viaja, en palabras (vacío si nada).</summary>
-    internal static IReadOnlyList<string> LoQueQuitaDeLoQueViaja(IEnumerable<MigrationOperation> operaciones) => operaciones.SelectMany<MigrationOperation, string>(o => o switch
+    internal static IReadOnlyList<string> LoQueQuitaDeLoQueViaja(IEnumerable<MigrationOperation> operaciones)
+    {
+        var lista = operaciones.ToList();
+        // Las tablas que la misma migración crea: ninguna tienda de antes tiene filas en ellas que puedan chocar con un índice único.
+        var nuevas = lista.OfType<CreateTableOperation>().Select(t => t.Name).ToHashSet(StringComparer.Ordinal);
+        return LoQueQuita(lista, nuevas);
+    }
+
+    private static List<string> LoQueQuita(List<MigrationOperation> operaciones, HashSet<string> nuevas) => operaciones.SelectMany<MigrationOperation, string>(o => o switch
     {
         DropColumnOperation c when Viaja(c.Table) => [$"quita la columna {c.Table}.{c.Name}"],
         RenameColumnOperation c when Viaja(c.Table) => [$"renombra la columna {c.Table}.{c.Name} a {c.NewName}"],
@@ -30,8 +38,9 @@ public sealed class EstructuraMinimaTests
         AlterColumnOperation c when Viaja(c.Table) && (c.ClrType != c.OldColumn.ClrType || c.ColumnType != c.OldColumn.ColumnType)
             => [$"cambia el tipo de la columna {c.Table}.{c.Name}"],
         AlterColumnOperation c when Viaja(c.Table) && !c.IsNullable && c.OldColumn.IsNullable => [$"deja sin nulos la columna {c.Table}.{c.Name}"],
-        // Un índice único nuevo: dos filas de una tienda de antes pueden chocar en el central (paso 5).
-        CreateIndexOperation i when i.IsUnique && Viaja(i.Table) => [$"pone el índice único {i.Name} en {i.Table}"],
+        // Un índice único nuevo: dos filas de una tienda de antes pueden chocar en el central (paso 5). En una tabla que nace en la misma
+        // migración no hay filas de antes.
+        CreateIndexOperation i when i.IsUnique && Viaja(i.Table) && !nuevas.Contains(i.Table) => [$"pone el índice único {i.Name} en {i.Table}"],
         // De una tabla que se quita o se renombra no se sabe si viajaba (ya no está en el modelo): cuenta, salvo si se sabe que no viaja.
         DropTableOperation t when !NoViaja(t.Name) => [$"quita la tabla {t.Name}"],
         RenameTableOperation t when !NoViaja(t.Name) => [$"renombra la tabla {t.Name} a {t.NewName ?? t.Name}"],
@@ -98,6 +107,9 @@ public sealed class EstructuraMinimaTests
                 new AddColumnOperation { Table = "Ventas", Name = "Nueva", ClrType = typeof(int) },
                 // Un índice que no es único, o un cambio que no cambia el tipo ni quita los nulos, tampoco.
                 new CreateIndexOperation { Name = "IX_Ventas_Otra", Table = "Ventas", Columns = ["Nota"] },
+                // Ni un índice único en una tabla que viaja y que nace en la misma migración (no hay filas de antes).
+                new CreateTableOperation { Name = "HistorialesDeEleventa" },
+                new CreateIndexOperation { Name = "IX_HistorialesDeEleventa_SucursalId", Table = "HistorialesDeEleventa", Columns = ["SucursalId"], IsUnique = true },
                 new AlterColumnOperation
                 {
                     Table = "Ventas", Name = "Nota", ClrType = typeof(string), ColumnType = "TEXT", IsNullable = true,

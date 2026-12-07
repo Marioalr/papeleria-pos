@@ -47,6 +47,17 @@ internal sealed class VentaHistoricaConfiguracion : IEntityTypeConfiguration<Ven
     }
 }
 
+internal sealed class HistorialDeEleventaConfiguracion : IEntityTypeConfiguration<HistorialDeEleventa>
+{
+    public void Configure(EntityTypeBuilder<HistorialDeEleventa> b)
+    {
+        b.ToTable("HistorialesDeEleventa");
+        b.HasOne<Sucursal>().WithMany().HasForeignKey(h => h.SucursalId);
+        // Una marca por sucursal.
+        b.HasIndex(h => h.SucursalId).IsUnique();
+    }
+}
+
 internal sealed class VentaHistoricaLineaConfiguracion : IEntityTypeConfiguration<VentaHistoricaLinea>
 {
     public void Configure(EntityTypeBuilder<VentaHistoricaLinea> b)

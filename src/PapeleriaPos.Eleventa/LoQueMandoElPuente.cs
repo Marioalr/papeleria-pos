@@ -51,6 +51,12 @@ public sealed class PuenteEnLaBase
     /// si ya no está la bandeja (se quitó el puente): con ella se vuelve a reconocer todo.
     /// </summary>
     public Dictionary<int, Guid> Reconocidos { get; init; } = [];
+
+    /// <summary>
+    /// Las ventas de aquí anotadas a mano en eleventa que la lectura del piloto ya ligó a su ticket, porque solo uno podía ser ella (la
+    /// venta → <c>VENTATICKETS.ID</c>, en los mapeos; auditoría 2, D12): con la bandeja, ese ticket también es de aquí.
+    /// </summary>
+    public Dictionary<Guid, int> AManoLigadas { get; init; } = [];
 }
 
 /// <summary>Lo que la importación final no trae de eleventa porque ya está en la base, y lo que no se puede decidir solo.</summary>
@@ -72,6 +78,9 @@ public sealed class LoDelPuenteEnEleventa
 
     /// <summary>Los que tienen devoluciones o una cancelación en eleventa.</summary>
     public int ConDevoluciones { get; internal set; }
+
+    /// <summary>De esos, las ventas anotadas a mano allá (sin la marca) que la lectura del piloto ligó a su ticket.</summary>
+    public int AManoLigadas { get; internal set; }
 
     /// <summary>De sus devoluciones y cancelaciones, las que hizo la caja 2 (o se hicieron aquí y se anotaron a mano allá).</summary>
     public int DevolucionesDeAqui { get; internal set; }
@@ -126,7 +135,7 @@ public static class LoQueMandoElPuente
     private const int Sugeridos = 3;
 
     /// <summary>Lo que se le puede ir al total de una venta anotada a mano en eleventa: el redondeo del efectivo, que allá no va.</summary>
-    private const long HolguraDeTotal = 100;
+    internal const long HolguraDeTotal = 100;
 
     private static readonly CultureInfo Mexico = CultureInfo.GetCultureInfo("es-MX");
 
@@ -168,6 +177,10 @@ public static class LoQueMandoElPuente
             .Where(m => m.Origen == SincronizacionEleventa.Origen && m.Entidad == EntidadMapeo)
             .Select(m => new { m.IdOrigen, m.IdNuevo })
             .ToListAsync(ct);
+        var aMano = await db.MapeosImportacion.AsNoTracking()
+            .Where(m => m.Origen == SincronizacionEleventa.Origen && m.Entidad == Importacion.HistorialPorTramos.EntidadAMano)
+            .Select(m => new { m.IdOrigen, m.IdNuevo })
+            .ToListAsync(ct);
 
         return new PuenteEnLaBase
         {
@@ -178,6 +191,8 @@ public static class LoQueMandoElPuente
             Idas = idas.Select(d => new IdaMandada(d.TicketEleventa, d.CajaNombre, d.FechaUtc, d.TotalCentavos, d.Estado, d.Error)).ToList(),
             Reconocidos = reconocidos.Where(m => int.TryParse(m.IdOrigen, CultureInfo.InvariantCulture, out _))
                 .GroupBy(m => int.Parse(m.IdOrigen, CultureInfo.InvariantCulture)).ToDictionary(g => g.Key, g => g.First().IdNuevo),
+            AManoLigadas = aMano.Where(m => int.TryParse(m.IdOrigen, CultureInfo.InvariantCulture, out _))
+                .GroupBy(m => m.IdNuevo).ToDictionary(g => g.Key, g => int.Parse(g.First().IdOrigen, CultureInfo.InvariantCulture)),
         };
     }
 
@@ -265,6 +280,15 @@ public static class LoQueMandoElPuente
                 deCadaVenta[venta.VentaId] = suyos = [];
             suyos.Add(t);
         }
+
+        // Las anotadas a mano allá que la lectura del piloto ya ligó a su ticket (solo uno podía ser ella): ese ticket también es de aquí.
+        foreach (var v in puente.Ventas.Where(v => v.Estado == EstadoEnvioEleventa.AMano && !deCadaVenta.ContainsKey(v.VentaId)))
+            if (puente.AManoLigadas.TryGetValue(v.VentaId, out var id) && cobrados.TryGetValue(id, out var t) && !r.Tickets.ContainsKey(id))
+            {
+                r.Tickets[id] = v.VentaId;
+                r.AManoLigadas++;
+                deCadaVenta[v.VentaId] = [t];
+            }
 
         // Los tickets de eleventa que se importan: entre ellos estaría una venta de aquí que se anotó a mano allá.
         var propios = cobrados.Values.Where(t => !r.Tickets.ContainsKey(t.Id) && !t.Cancelado).OrderBy(t => t.VendidoEn).ToList();

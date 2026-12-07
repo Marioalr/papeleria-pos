@@ -1654,7 +1654,11 @@ public sealed record RenglonSugeridoDto(
 /// <param name="ProveedorId">Vacío: productos sin proveedor ligado (se elige al hacer la orden).</param>
 public sealed record ProveedorSugeridoDto(Guid? ProveedorId, string Proveedor, IReadOnlyList<RenglonSugeridoDto> Renglones, long TotalCentavos);
 
-public sealed record SugeridoDto(DateOnly Fecha, ParametrosSugeridoDto Parametros, IReadOnlyList<ProveedorSugeridoDto> Proveedores);
+/// <param name="Nota">
+/// En el piloto con eleventa, si lo cobrado allá todavía no está completo en el historial (auditoría 2, A11-02): el sugerido puede pedir de
+/// menos. Vacía si está completo, o fuera del piloto.
+/// </param>
+public sealed record SugeridoDto(DateOnly Fecha, ParametrosSugeridoDto Parametros, IReadOnlyList<ProveedorSugeridoDto> Proveedores, string? Nota = null);
 
 public sealed record RenglonOrdenSugeridaDto(Guid VarianteId, Guid PresentacionId, int Paquetes);
 
@@ -1847,8 +1851,34 @@ public sealed record TicketConFolioDto(string Caja, DateTime? FechaLocal, long T
 /// <param name="RespaldoDetalle">Lo mismo con lo técnico (gbak, la configuración), para quien tiene «Configuración de la tienda».</param>
 /// <param name="Atorado">Lo que eleventa rechaza una y otra vez (no es la red) y detiene lo que sigue en la bandeja; vacío si nada.</param>
 /// <param name="PorMandar">Cuántas esperan porque eleventa no las recibe (un corte a la vista); cero si van pasando solas.</param>
+/// <param name="AManoRevisadas">Las ventas «a mano» ya revisadas (las más nuevas), con lo que se decidió: se pueden volver a decidir.</param>
 public sealed record PuenteEleventaDto(IReadOnlyList<PorRevisarEleventaDto> PorRevisar, IReadOnlyList<string> Avisos, string? Detenido = null,
-    string? Respaldo = null, string? RespaldoDetalle = null, AtoradoEnEleventaDto? Atorado = null, int PorMandar = 0);
+    string? Respaldo = null, string? RespaldoDetalle = null, AtoradoEnEleventaDto? Atorado = null, int PorMandar = 0,
+    IReadOnlyList<AManoRevisadaDto>? AManoRevisadas = null);
+
+/// <summary>Una venta de aquí anotada a mano en eleventa que ya se revisó: qué se decidió («Es el ticket …» o «Ninguna es»).</summary>
+public sealed record AManoRevisadaDto(Guid VentaId, string Descripcion, DateTime FechaLocal, long TotalCentavos, string Decision);
+
+/// <summary>
+/// Para revisar una venta «a mano» (auditoría 2, D12): los tickets de eleventa que podían ser ella, leídos en vivo, y lo que ya se decidió.
+/// </summary>
+/// <param name="SoloNingunaEs">
+/// Solo se puede decir «Ninguna es»: no había ningún ticket que pudiera ser ella, alguno ya no está en eleventa, o eleventa no se pudo leer
+/// (<paramref name="Nota"/> dice cuál).
+/// </param>
+/// <param name="NingunaElegida">Ya se había decidido «Ninguna es».</param>
+public sealed record RevisionAManoDto(Guid VentaId, string Descripcion, IReadOnlyList<CandidatoAManoDto> Candidatos, bool SoloNingunaEs, string? Nota,
+    bool NingunaElegida);
+
+/// <summary>Un ticket de eleventa que podía ser una venta «a mano».</summary>
+/// <param name="Ticket"><c>VENTATICKETS.ID</c>.</param>
+/// <param name="VendidoLocal">Cuándo se cobró allá (hora de la tienda); vacío si ya no está.</param>
+/// <param name="YaNoEsta">Ya no está en eleventa (se borró o se canceló después de leerse).</param>
+/// <param name="Elegido">Es el que se eligió antes («Es esta»).</param>
+public sealed record CandidatoAManoDto(int Ticket, int? Folio, DateTime? VendidoLocal, long? TotalCentavos, bool YaNoEsta, bool Elegido);
+
+/// <summary>Lo que se decide de una venta «a mano», con «Configuración de la tienda»: el ticket de eleventa que es ella, o vacío si ninguno.</summary>
+public sealed record SolicitudDecisionAMano(Guid UsuarioId, int? Ticket);
 
 /// <summary>Lo primero de la bandeja, que eleventa rechaza: quien tiene «Configuración de la tienda» lo deja por revisar para que pase lo demás.</summary>
 public sealed record AtoradoEnEleventaDto(Guid EnvioId, string Descripcion, DateTime FechaLocal, long TotalCentavos, int Intentos);
@@ -1872,8 +1902,12 @@ public sealed record SolicitudReanudarPuente(Guid UsuarioId, Guid CajaId, string
 /// <param name="Pendiente">
 /// Una recepción que sigue en la bandeja esperando (el interruptor apagado, el alta de un producto): sin «Reintentar», con las demás salidas.
 /// </param>
+/// <param name="AManoId">
+/// Una venta de aquí anotada a mano en eleventa que el historial no pudo ligar a un solo ticket de allá (auditoría 2, D12): se revisa en eleventa y
+/// se dice cuál ticket es ella, o que ninguno (<see cref="RevisionAManoDto"/>).
+/// </param>
 public sealed record PorRevisarEleventaDto(Guid? EnvioId, Guid? VueltaId, string Descripcion, DateTime FechaLocal, long TotalCentavos, string Motivo,
-    bool EligeAnotacion = false, IReadOnlyList<ProductoDeRecepcionDto>? Recepcion = null, bool Pendiente = false);
+    bool EligeAnotacion = false, IReadOnlyList<ProductoDeRecepcionDto>? Recepcion = null, bool Pendiente = false, Guid? AManoId = null);
 
 /// <summary>Un producto de una recepción que no entró a eleventa.</summary>
 /// <param name="SeQuita">Eleventa ya no lo tiene y no es el último: se puede quitar de la recepción.</param>

@@ -34,6 +34,8 @@ public static class MigracionesQueEscriben
         ["20261202190512_ServiciosConSuProducto"] = [],
         // Variantes compactas (docs/propuestas/variantes-compactas.md): una columna de ConfiguracionesSucursal, apagada por omisión.
         ["20261204182422_VariantesCompactas"] = [],
+        // La marca del historial de eleventa: una tabla nueva y vacía (la llena la lectura, con la bandeja encendida).
+        ["20261206212244_HistorialDeEleventa"] = [],
     };
 
     /// <summary>Las migraciones declaradas (para la prueba).</summary>

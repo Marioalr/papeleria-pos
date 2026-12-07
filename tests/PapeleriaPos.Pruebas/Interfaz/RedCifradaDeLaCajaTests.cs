@@ -293,7 +293,7 @@ public sealed class EstrenoDeLaLlaveTests(ServicioDePrueba servicio) : IClassFix
                 return Task.CompletedTask;
             },
         };
-        return (conexion, new Transporte(_red.DesdeEstaPc(), conexion), guardadas);
+        return (conexion, new Transporte(_red.DesdeEstaPc(), conexion, sesion: null), guardadas);
     }
 
     private async Task<string?> HuellaAsync(Guid caja)

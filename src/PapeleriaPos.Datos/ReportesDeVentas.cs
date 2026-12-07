@@ -28,7 +28,10 @@ namespace PapeleriaPos.Datos;
 /// </para>
 /// <para>
 /// En el piloto con eleventa solo está lo que vendió la caja 2 (lo de la caja principal está en eleventa): el reporte es de lo
-/// suyo, sin el historial (es de toda la tienda) y sin comparar contra el año pasado (decidido el 2026-10-22, por revisar).
+/// suyo, sin el historial (es de toda la tienda) y sin comparar contra el año pasado (decidido el 2026-10-22, por revisar). Con la
+/// marca del historial (<see cref="Nucleo.Historico.HistorialDeEleventa"/>: la lectura trae lo cobrado en eleventa poco a poco, sin lo
+/// del puente), el historial cuenta dentro de ella y el reporte es de toda la tienda; contra el año pasado solo se compara si ese
+/// periodo cae entero dentro de la marca (auditoría 2, D12; decidido por 2E, por revisar).
 /// </para>
 /// <para>
 /// Se suma en la base, no en memoria: por hora (UTC) lo de cada día, y por variante lo de cada renglón; aquí solo se acomoda lo
@@ -47,7 +50,10 @@ public sealed class ReportesDeVentas(PosDbContext db)
     /// El reporte de <paramref name="tipo"/> del día <paramref name="fecha"/> (vacío: hoy), visto desde <paramref name="cajaId"/>
     /// por <paramref name="usuarioId"/>, quien entró a esa caja.
     /// </summary>
-    /// <param name="piloto">El piloto con eleventa: solo lo de esta caja, sin el historial ni el año pasado.</param>
+    /// <param name="piloto">
+    /// El piloto con eleventa: solo lo de esta caja, sin el historial ni el año pasado; con la marca del historial, lo de eleventa dentro
+    /// de ella, y el año pasado si cae entero dentro.
+    /// </param>
     public async Task<ReporteVentasDto> ArmarAsync(
         Guid cajaId, Guid usuarioId, PeriodoReporte tipo, DateOnly? fecha = null, bool piloto = false, CancellationToken ct = default)
     {
@@ -96,7 +102,9 @@ public sealed class ReportesDeVentas(PosDbContext db)
 
     private async Task<ReporteVentasDto> LeerAsync(Guid sucursal, PeriodoDeReporte p, DateOnly hoy, bool conUtilidad, bool piloto, CancellationToken ct)
     {
-        var conHistorial = !piloto;
+        // En el piloto, el historial de eleventa cuenta dentro de su marca; sin marca, no cuenta (solo lo de esta caja).
+        var marca = piloto ? await MarcaAsync(db, sucursal, ct) : null;
+        var conHistorial = !piloto ? HistorialQueCuenta.Todo : HistorialQueCuenta.De(marca);
 
         // El periodo, completo: si es a la fecha, después de ahora no hay nada (y lo que una caja cobró con su reloj un poco
         // adelantado también cuenta).
@@ -105,12 +113,13 @@ public sealed class ReportesDeVentas(PosDbContext db)
         var renglones = await RenglonesAsync(sucursal, actual, conHistorial, ct);
 
         // El año pasado: la gráfica con el periodo completo; las cifras, hasta el mismo momento. Sin nada en todo ese periodo,
-        // no hay con qué comparar.
+        // no hay con qué comparar. En el piloto, solo si ese periodo cae entero dentro de la marca.
         Dictionary<DateTime, DeUnaHora>? horasAnterior = null, horasAlCorte = null;
         List<Renglon>? renglonesAnterior = null;
-        if (!piloto)
+        var completo = Rango.De(p.DesdeAnterior, p.HastaAnterior);
+        var compara = !piloto || marca is not null && marca.CubreEntero(completo.DesdeUtc, completo.HastaUtc);
+        if (compara)
         {
-            var completo = Rango.De(p.DesdeAnterior, p.HastaAnterior);
             horasAnterior = await PorHoraAsync(sucursal, completo, conHistorial, ct);
             if (horasAnterior.Count == 0)
                 horasAnterior = null;
@@ -135,7 +144,32 @@ public sealed class ReportesDeVentas(PosDbContext db)
         return new ReporteVentasDto(p.Tipo, p.Desde, p.Hasta.AddDays(-1), hoy, p.Ahora, p.DesdeAnterior, p.HastaAnterior.AddDays(-1),
             p.CorteAnterior, cifras, cifrasAnteriores, await SerieAsync(sucursal, p, horas, horasAnterior, ct),
             Departamentos(porDepartamento, anterior?.PorDepartamento, conUtilidad, sinDesglose, sinDesgloseAnterior), await CajerosAsync(sucursal, actual, ct),
-            await FormasDePagoAsync(sucursal, actual, horas.Values, ct), LoMasVendido(renglones, catalogo), conUtilidad, piloto);
+            await FormasDePagoAsync(sucursal, actual, horas.Values, ct), LoMasVendido(renglones, catalogo), conUtilidad, piloto,
+            EnElReporte(marca, compara));
+    }
+
+    /// <summary>La marca del historial de eleventa de la sucursal (hasta dónde está completo); vacía si la lectura todavía no lo trae.</summary>
+    internal static Task<Nucleo.Historico.HistorialDeEleventa?> MarcaAsync(PosDbContext db, Guid sucursal, CancellationToken ct) =>
+        db.HistorialesDeEleventa.AsNoTracking().FirstOrDefaultAsync(h => h.SucursalId == sucursal, ct);
+
+    /// <summary>Lo que el reporte dice de la marca: desde y hasta cuándo cuenta lo de eleventa, y si se comparó contra el año pasado.</summary>
+    internal static HistorialEnElReporteDto? EnElReporte(Nucleo.Historico.HistorialDeEleventa? marca, bool compara) => marca is null ? null
+        : new HistorialEnElReporteDto(marca.LlegoAlInicio ? null : HoraMexico.ALocal(marca.CompletoDesdeUtc), HoraMexico.ALocal(marca.HastaUtc), compara);
+
+    /// <summary>
+    /// Qué parte del historial de eleventa cuenta: todo (fuera del piloto) o, en el piloto, lo que cubre su marca (desde su orilla de abajo,
+    /// si todavía no llega al primer ticket, hasta la de arriba). Vacío (null): nada.
+    /// </summary>
+    internal sealed record HistorialQueCuenta(DateTime? DesdeUtc, DateTime? HastaUtc)
+    {
+        public static readonly HistorialQueCuenta Todo = new(null, null);
+
+        public static HistorialQueCuenta? De(Nucleo.Historico.HistorialDeEleventa? marca) =>
+            marca is null ? null : new(marca.LlegoAlInicio ? null : marca.CompletoDesdeUtc, marca.HastaUtc);
+
+        /// <summary>El rango [desde, hasta) recortado a lo que cuenta (puede quedar vacío).</summary>
+        public (DateTime DesdeUtc, DateTime HastaUtc) Recortar(DateTime desdeUtc, DateTime hastaUtc) =>
+            (DesdeUtc is { } d && d > desdeUtc ? d : desdeUtc, HastaUtc is { } h && h < hastaUtc ? h : hastaUtc);
     }
 
     /// <summary>
@@ -214,7 +248,7 @@ public sealed class ReportesDeVentas(PosDbContext db)
 
     private sealed record HistorialPorHora(string Hora, long Tickets, long Centavos);
 
-    private async Task<Dictionary<DateTime, DeUnaHora>> PorHoraAsync(Guid sucursal, Rango r, bool conHistorial, CancellationToken ct)
+    private async Task<Dictionary<DateTime, DeUnaHora>> PorHoraAsync(Guid sucursal, Rango r, HistorialQueCuenta? conHistorial, CancellationToken ct)
     {
         var horas = new Dictionary<DateTime, DeUnaHora>();
         DeUnaHora De(string hora)
@@ -235,9 +269,9 @@ public sealed class ReportesDeVentas(PosDbContext db)
             (de.Devoluciones, de.Devuelto, de.DevueltoAlCredito, de.DevueltoPorTransferencia, de.Cancelados, de.CanceladosCentavos) =
                 (d.Devoluciones, d.Centavos, d.AlCredito, d.PorTransferencia, d.Cancelaciones, d.Cancelado);
         }
-        if (conHistorial)
+        if (conHistorial?.Recortar(r.DesdeUtc, r.HastaUtc) is (var desde, var hasta) && desde < hasta)
         {
-            foreach (var h in await db.Database.SqlQueryRaw<HistorialPorHora>(HistorialPorHoraSql, sucursal, r.DesdeUtc, r.HastaUtc).ToListAsync(ct))
+            foreach (var h in await db.Database.SqlQueryRaw<HistorialPorHora>(HistorialPorHoraSql, sucursal, desde, hasta).ToListAsync(ct))
             {
                 var de = De(h.Hora);
                 (de.TicketsHistorial, de.Historial) = (h.Tickets, h.Centavos);
@@ -293,7 +327,7 @@ public sealed class ReportesDeVentas(PosDbContext db)
     /// <param name="DelHistorial">Del historial de eleventa (para lo que sus tickets suman sin desglose).</param>
     private sealed record Renglon(RenglonVendido Vendido, long Cantidad, bool DelHistorial = false);
 
-    private async Task<List<Renglon>> RenglonesAsync(Guid sucursal, Rango r, bool conHistorial, CancellationToken ct)
+    private async Task<List<Renglon>> RenglonesAsync(Guid sucursal, Rango r, HistorialQueCuenta? conHistorial, CancellationToken ct)
     {
         var renglones = (await db.Database.SqlQueryRaw<LineasAgrupadas>(LineasSql, sucursal, r.DesdeUtc, r.HastaUtc).ToListAsync(ct))
             .Select(l => new Renglon(new RenglonVendido(l.VarianteId, l.EsImpresiones, l.Importe, l.Costo, l.SinCosto), l.Cantidad))
@@ -301,8 +335,8 @@ public sealed class ReportesDeVentas(PosDbContext db)
                 .Select(l => new Renglon(new RenglonVendido(l.VarianteId, l.EsImpresiones, -l.Importe, -l.Costo, -l.SinCosto), -l.Cantidad)))
             .ToList();
         // El artículo común de eleventa (sin variante) va como el de aquí: aparte y sin costo, fuera de la utilidad.
-        if (conHistorial)
-            renglones.AddRange((await db.Database.SqlQueryRaw<LineasDelHistorial>(LineasHistorialSql, sucursal, r.DesdeUtc, r.HastaUtc).ToListAsync(ct))
+        if (conHistorial?.Recortar(r.DesdeUtc, r.HastaUtc) is (var desde, var hasta) && desde < hasta)
+            renglones.AddRange((await db.Database.SqlQueryRaw<LineasDelHistorial>(LineasHistorialSql, sucursal, desde, hasta).ToListAsync(ct))
                 .Select(l => new Renglon(new RenglonVendido(l.VarianteId, false, l.Importe, l.VarianteId is null ? 0 : l.Costo, 0), l.Cantidad, DelHistorial: true)));
         return renglones;
     }

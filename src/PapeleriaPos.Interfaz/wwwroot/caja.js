@@ -730,6 +730,7 @@ function alPresionar(e) {
     // Con el PIN de quien entró a la vista, las teclas son suyas (teclaDelPin, antes que esto): nada va a la venta ni a su página.
     if (veloDelPin()) return;
     if (teclaDeLosAvisos(e)) return;
+    if (teclaDeLaRevisionAMano(e)) return;
     quitarAvisoDelLectorConLaTecla(e);
     esconderFotoFlotante();
     const tecla = e.key;
@@ -1430,6 +1431,19 @@ function teclaDeLosAvisos(e) {
         return true;
     }
     return tecla === 'Escape' && avisos.dataset.abierto !== undefined;
+}
+
+// La revisión de una venta «a mano» en el recuadro del chip de eleventa (PuenteEleventa, auditoría 2, D12; revisión del PR #371): en su
+// lista, ↑ ↓, Inicio, Fin, Enter y Esc son de ella (su @onkeydown), con o sin una página abierta. Sin esto, ↑ ↓ movían el renglón del
+// ticket de atrás y Esc cerraba todo el recuadro; ahora Esc cancela solo la revisión y el cursor regresa a su botón. Que las flechas,
+// Inicio y Fin tampoco desplacen la página.
+const TECLAS_DE_LA_REVISION = ['ArrowDown', 'ArrowUp', 'Home', 'End', 'Enter', 'Escape'];
+function teclaDeLaRevisionAMano(e) {
+    const donde = e.target instanceof HTMLElement ? e.target : null;
+    if (!donde?.closest('.vn-puente [role="listbox"]') || e.ctrlKey || e.altKey || e.metaKey) return false;
+    if (!TECLAS_DE_LA_REVISION.includes(e.key)) return false;
+    e.preventDefault();
+    return true;
 }
 
 export function regresarDeLosAvisos() {
