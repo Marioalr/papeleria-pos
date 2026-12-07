@@ -63,7 +63,11 @@ public sealed class RegistroSugerido(PosDbContext db)
     }
 
     /// <summary>Lo que hay que pedir hoy, por proveedor; lo más urgente primero.</summary>
-    public async Task<SugeridoDto> CalcularAsync(Guid sucursalId, Guid usuarioId, CancellationToken ct = default)
+    /// <param name="piloto">
+    /// La tienda cobra también en eleventa: si lo de allá todavía no está completo en el historial (su marca), el sugerido lo dice
+    /// (<see cref="SugeridoDto.Nota"/>).
+    /// </param>
+    public async Task<SugeridoDto> CalcularAsync(Guid sucursalId, Guid usuarioId, bool piloto = false, CancellationToken ct = default)
     {
         await new ServicioControl(db).ExigirAsync(usuarioId, sucursalId, AccionControlada.PedirCompra, Mensaje, ct);
         var parametros = await ParametrosAsync(sucursalId, ct);
@@ -95,7 +99,7 @@ public sealed class RegistroSugerido(PosDbContext db)
                 g.Sum(x => (x.Renglon.CostoPaqueteCentavos ?? 0) * x.Renglon.Paquetes)))
             .OrderBy(g => g.ProveedorId is null).ThenByDescending(g => g.Renglones.Count(r => r.Urgente)).ThenBy(g => g.Proveedor, StringComparer.CurrentCultureIgnoreCase)
             .ToList();
-        return new SugeridoDto(hoy, parametros, grupos);
+        return new SugeridoDto(hoy, parametros, grupos, piloto ? await NotaDelPilotoAsync(sucursalId, hoy, ct) : null);
     }
 
     /// <summary>Lo que dice el sugerido de cada variante: en qué presentación se compra, su existencia, lo que viene y el cálculo.</summary>
@@ -138,6 +142,36 @@ public sealed class RegistroSugerido(PosDbContext db)
     }
 
     /// <summary>
+    /// Desde cuánto atraso de la marca del historial lo dice el sugerido: un día sin traer lo de eleventa ya se nota en lo que pide; una
+    /// noche con la PC apagada, no (2026-12-07, revisión del PR #371: «por revisar»).
+    /// </summary>
+    public static readonly TimeSpan AtrasoDelHistorial = TimeSpan.FromHours(24);
+
+    /// <summary>
+    /// En el piloto: si lo cobrado en eleventa no está completo en el historial desde donde el sugerido cuenta lo vendido (un año y las
+    /// semanas recientes), o se quedó atrás (la marca no avanza: la lectura no lo puede aplicar, o el historial se apagó), lo dice; el
+    /// sugerido pediría de menos lo que se vende en eleventa (auditoría 2, A11-02).
+    /// </summary>
+    private async Task<string?> NotaDelPilotoAsync(Guid sucursalId, DateOnly hoy, CancellationToken ct)
+    {
+        var desde = HoraMexico.AUtc(DesdeDeLasVentas(hoy).ToDateTime(TimeOnly.MinValue));
+        if (await ReportesDeVentas.MarcaAsync(db, sucursalId, ct) is not { } marca)
+            return "La tienda cobra también en eleventa, y lo cobrado allá todavía no llega al historial de esta caja: el sugerido cuenta lo "
+                + "vendido aquí y lo de eleventa de cuando se armó la base, y puede pedir de menos.";
+        var notas = new List<string>();
+        if (!marca.LlegoAlInicio && marca.CompletoDesdeUtc > desde)
+            notas.Add($"Lo cobrado en eleventa llega al historial desde el {HoraMexico.ALocal(marca.CompletoDesdeUtc):dd/MM/yyyy} (la caja lo va "
+                + "trayendo): lo de antes, que el sugerido usa para la temporada, todavía no está completo y puede pedir de menos.");
+        if (Ahora - marca.HastaUtc > AtrasoDelHistorial)
+            notas.Add($"Lo cobrado en eleventa está en el historial solo hasta el {HoraMexico.ALocal(marca.HastaUtc):dd/MM/yyyy HH:mm}: lo vendido "
+                + "allá después no cuenta, y el sugerido puede pedir de menos.");
+        return notas.Count > 0 ? string.Join(" ", notas) : null;
+    }
+
+    /// <summary>Desde qué día cuenta lo vendido: un año y las semanas recientes (la temporada).</summary>
+    private static DateOnly DesdeDeLasVentas(DateOnly hoy) => hoy.AddYears(-1).AddDays(-SugeridoCompra.DiasRecientes - 1);
+
+    /// <summary>
     /// El cálculo de cada variante activa que se vendió en el último año o tiene su mínimo o su máximo propio (de
     /// <paramref name="soloEstas"/>, si vienen): lo vendido, su existencia, lo que ya viene en órdenes abiertas, la presentación
     /// en que se compra y los de su ficha.
@@ -145,8 +179,7 @@ public sealed class RegistroSugerido(PosDbContext db)
     private async Task<List<CalculoSugerido>> CalcularVariantesAsync(
         Guid sucursalId, ParametrosSugeridoDto parametros, DateOnly hoy, IReadOnlyCollection<Guid>? soloEstas, CancellationToken ct)
     {
-        var desdeLocal = hoy.AddYears(-1).AddDays(-SugeridoCompra.DiasRecientes - 1);
-        var desde = HoraMexico.AUtc(desdeLocal.ToDateTime(TimeOnly.MinValue));
+        var desde = HoraMexico.AUtc(DesdeDeLasVentas(hoy).ToDateTime(TimeOnly.MinValue));
 
         var ventas = await VentasAsync(sucursalId, desde, soloEstas, ct);
         var vendidas = ventas.Keys.ToList();

@@ -1,7 +1,7 @@
 using PapeleriaPos.Datos;
 using PapeleriaPos.Nucleo;
 
-namespace PapeleriaPos.Herramientas.Importacion;
+namespace PapeleriaPos.Datos.Importacion;
 
 public static class GuardadoLote
 {
