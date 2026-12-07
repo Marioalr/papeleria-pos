@@ -194,6 +194,17 @@ public sealed class CambioDeLaLlaveEnLaCajaTests : IAsyncLifetime
             _deAntes = antes.Publica;
         LlaveDelServicio.Cambiar(archivo);
         _servicio = await ServicioDePrueba.CrearConKestrelEnCarpetaAsync(_carpeta.Ruta);
+        // Un saludo a su puerto cifrado antes de lo que se prueba, como el que hace el servicio solo al arrancar (CalentarElSaludo): el
+        // primero de un anfitrión nuevo hace su certificado (en Windows, con la llave en el almacén de llaves), y en un CI de Windows
+        // lento pasó de los 17 s de la prueba de identidad (no contestó). Fija la llave nueva, como el servicio; lo que cada prueba
+        // revisa no cambia.
+        using var manejador = new SocketsHttpHandler
+        {
+            UseProxy = false,
+            SslOptions = { RemoteCertificateValidationCallback = LlaveFijada.Revision(() => LaNueva) },
+        };
+        using var calentar = new HttpClient(manejador) { Timeout = CalentarElSaludo.PlazoPrimera };
+        Assert.True((await calentar.GetAsync(new Uri(Direccion(Uri.UriSchemeHttps), "api/estado"))).IsSuccessStatusCode);
     }
 
     public async Task DisposeAsync()
