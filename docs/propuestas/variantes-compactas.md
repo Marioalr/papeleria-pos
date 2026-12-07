@@ -195,7 +195,8 @@ por el modo: apagado, la venta sigue el mismo camino de hoy.
 - Nada por producto: el modo es igual para todas las familias.
 - Ninguna autorización ni permiso nuevo.
 - Ninguna tecla nueva: solo cambia lo que hacen → ← ↑ ↓, Av Pág, Re Pág y Esc dentro de las fichitas. Inicio y Fin no se
-  agregan.
+  agregan. (Después, el 2026-12-07, el dueño pidió una: Mayús+↓ despliega la lista completa y Mayús+↑ regresa a las fichitas;
+  está en `docs/propuestas/variantes-compactas-lista-completa.md`.)
 - No se toca cómo el menú desplegado (el modo apagado) mueve al elegido al escribir una cantidad: ahí hoy también salta a
   lo que agrega Enter. Si se corrige, va aparte.
 - No cambia cómo se agrupan las familias ni qué agrega Enter.

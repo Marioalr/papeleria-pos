@@ -225,11 +225,14 @@
                                 var abierta = indiceRenglon == _abierta;
                                 var eje = renglon.Eje!.Value;
                                 @* El modo compacto (docs/propuestas/variantes-compactas.md): con la familia abierta no hay un renglón por variante; las
-                                   fichitas se ven todas, ← → eligen entre ellas y el precio y la existencia son los de la elegida. *@
-                                var compacta = abierta && _variantesCompactas;
+                                   fichitas se ven todas, ← → eligen entre ellas y el precio y la existencia son los de la elegida. Con Mayús+↓, la lista
+                                   completa (docs/propuestas/variantes-compactas-lista-completa.md): los renglones de siempre, con el cursor en la elegida,
+                                   que es lo que agrega Enter; el renglón de la familia, como cerrado, sin el contorno de «agrega» ni «y N más →». *@
+                                var completa = abierta && _variantesCompactas && _listaCompleta;
+                                var compacta = abierta && _variantesCompactas && !completa;
                                 var aLaVista = compacta ? FichitaALaVista() : -1;
                                 var laElegida = aLaVista >= 0 ? renglon.Valores[aLaVista].Elemento : null;
-                                <div id="res-@idRenglon" class="vn-res vn-fam @(activo ? "activa" : "")" role="option" @onclick="e => ClicEnLaListaAsync(e, indiceRenglon, -1)">
+                                <div id="res-@idRenglon" class="vn-res vn-fam @(activo && !completa ? "activa" : "")" role="option" @onclick="e => ClicEnLaListaAsync(e, indiceRenglon, -1)">
                                     <div class="vn-res-texto">
                                         <div class="vn-res-nombre">@Marcado(renglon.Titulo!)@PorSinonimo(r)</div>
                                         <div class="vn-valores">
@@ -238,17 +241,21 @@
                                                 if (compacta && !PasaElFiltro(renglon, v))
                                                     continue;
                                                 var indiceValor = v;
-                                                <button id="@(compacta ? $"fichita-{indiceRenglon}-{v}" : null)" class="@ClaseDeFichita(renglon, v, compacta, aLaVista)" tabindex="-1" title="@ValorTitulo(renglon, v)"
+                                                <button id="@(compacta ? $"fichita-{indiceRenglon}-{v}" : null)" class="@ClaseDeFichita(renglon, v, compacta, aLaVista, completa)" tabindex="-1" title="@ValorTitulo(renglon, v)"
                                                         @onclick="e => ClicEnLaListaAsync(e, indiceRenglon, indiceValor)" @onclick:stopPropagation="true" @onclick:preventDefault="true">
                                                     @Globito(renglon.Valores[v].Elemento)@Punto(eje, renglon.Valores[v].Clave)@Marcado(ValorTexto(renglon, v))
                                                 </button>
                                             }
-                                            @if (!compacta && renglon.Valores.Count > ValoresALaVista)
+                                            @if (!compacta && !completa && renglon.Valores.Count > ValoresALaVista)
                                             {
                                                 <span class="vn-mas-valores">y @(renglon.Valores.Count - ValoresALaVista) más <kbd>→</kbd></span>
                                             }
                                         </div>
-                                        @if (!compacta)
+                                        @if (completa)
+                                        {
+                                            <div class="vn-res-sub">@renglon.Valores.Count @PluralDeEje(eje) · <kbd>Mayús+↑</kbd> regresa a las fichitas</div>
+                                        }
+                                        else if (!compacta)
                                         {
                                             <div class="vn-res-sub">@renglon.Valores.Count @PluralDeEje(eje) · Enter agrega @ValorTexto(renglon, renglon.Agrega), @PorQue(renglon.PorQue)</div>
                                         }
@@ -276,7 +283,7 @@
                                     {
                                         <div class="vn-res-precio">@PrecioDeFamilia(renglon)</div>
                                         <button class="vn-fam-flecha" tabindex="-1"
-                                                title="@(abierta ? "Cerrar (←)" : _variantesCompactas ? "Elegir entre sus fichitas (→)" : "Ver cada uno con su precio y existencia (→)")"
+                                                title="@(completa ? "Regresar a las fichitas (Mayús+↑)" : abierta ? "Cerrar (←)" : _variantesCompactas ? "Elegir entre sus fichitas (→)" : "Ver cada uno con su precio y existencia (→)")"
                                                 @onclick="() => AlternarFamilia(indiceRenglon)" @onclick:stopPropagation="true" @onclick:preventDefault="true">
                                             <Ico Nombre="@(abierta ? "abajo" : "derecha")" />
                                         </button>
@@ -302,11 +309,23 @@
                                             {
                                                 <span>«@_filtroFamilia»: @visibles de @renglon.Valores.Count</span>
                                             }
-                                            @if (compacta)
+                                            @if (compacta || completa)
                                             {
-                                                @* Con el mouse también se sale sin agregar: la flecha del renglón no se ve mientras se elige. *@
+                                                @* Con el mouse también se sale sin agregar: la flecha del renglón no se ve mientras se elige. Y se pasa de las fichitas
+                                                   a la lista completa y de regreso, como con Mayús+↓ y Mayús+↑. *@
                                                 <small>
-                                                    <kbd>←</kbd> <kbd>→</kbd> elegir ·
+                                                    @if (compacta)
+                                                    {
+                                                        <text><kbd>←</kbd> <kbd>→</kbd> elegir · </text>
+                                                        <button id="ver-lista-completa" class="vn-salir-fichitas vn-ver-lista" tabindex="-1" title="Ver la lista completa (Mayús+↓)"
+                                                                @onclick="() => VerListaCompleta(true)" @onclick:stopPropagation="true" @onclick:preventDefault="true"><kbd>Mayús+↓</kbd> lista completa</button><text> · </text>
+                                                    }
+                                                    else
+                                                    {
+                                                        <text><kbd>↑</kbd> <kbd>↓</kbd> elegir · </text>
+                                                        <button id="ver-fichitas" class="vn-salir-fichitas vn-ver-lista" tabindex="-1" title="Regresar a las fichitas (Mayús+↑)"
+                                                                @onclick="() => VerListaCompleta(false)" @onclick:stopPropagation="true" @onclick:preventDefault="true"><kbd>Mayús+↑</kbd> fichitas</button><text> · </text>
+                                                    }
                                                     <button class="vn-salir-fichitas" tabindex="-1" title="Salir de las fichitas sin agregar (Esc)"
                                                             @onclick="SalirDeLasFichitas" @onclick:stopPropagation="true" @onclick:preventDefault="true"><kbd>Esc</kbd> regresa a «@_textoBuscado»</button>
                                                 </small>
@@ -323,10 +342,12 @@
                                             continue;
                                         var indiceValor = v;
                                         var valor = renglon.Valores[v].Elemento;
-                                        var activoValor = n == _indiceResultado;
-                                        var idValor = n++;
+                                        // En la lista completa, su propio id: no corren los res-N, que son el lugar de cada renglón entre lo que recorren
+                                        // ↑ ↓ (Navegables no los cuenta en el modo compacto), y el cursor es la elegida.
+                                        var activoValor = completa ? v == FichitaALaVista() : n == _indiceResultado;
+                                        var idValor = completa ? $"completa-{indiceRenglon}-{v}" : $"res-{n++}";
                                         var fotoValor = Cliente.Fotos.Direccion(valor.VarianteId);
-                                        <div id="res-@idValor" class="vn-res vn-res-valor @(fotoValor is null ? "" : "con-foto") @(activoValor ? "activa" : "")" role="option" @onclick="e => ClicEnLaListaAsync(e, indiceRenglon, indiceValor)">
+                                        <div id="@idValor" class="vn-res vn-res-valor @(fotoValor is null ? "" : "con-foto") @(activoValor ? "activa" : "")" role="option" @onclick="e => ClicEnLaListaAsync(e, indiceRenglon, indiceValor)">
                                             @if (fotoValor is not null)
                                             {
                                                 <img class="vn-res-foto" src="@fotoValor" alt="" data-foto="@fotoValor" data-foto-nombre="@valor.Descripcion" />
@@ -359,7 +380,7 @@
                             <span><kbd>↑</kbd> <kbd>↓</kbd> elegir</span>
                             @if (familias.Ejes.Count > 0 && _variantesCompactas)
                             {
-                                <span><kbd>→</kbd> fichitas · <kbd>←</kbd> <kbd>→</kbd> elegir · <kbd>Esc</kbd> regresa</span>
+                                <span><kbd>→</kbd> fichitas · <kbd>←</kbd> <kbd>→</kbd> elegir · <kbd>Mayús+↓</kbd> lista completa · <kbd>Esc</kbd> regresa</span>
                             }
                             else if (familias.Ejes.Count > 0)
                             {
@@ -3573,7 +3594,7 @@
         {
             _mostrarFichita = false;
             if (FichitaALaVista() is >= 0 and var fichita)
-                _ = Js.MostrarAsync($"#fichita-{_abierta}-{fichita}");
+                _ = Js.MostrarAsync(_listaCompleta ? $"#completa-{_abierta}-{fichita}" : $"#fichita-{_abierta}-{fichita}");
         }
         // La página oficial de un trámite, encima del lugar del ticket (la ventana de Windows): caja.js dice dónde está.
         if (!primera)
@@ -3935,8 +3956,116 @@
     /// <summary>Al terminar de dibujar, la lista se mueve hasta la fichita elegida.</summary>
     private bool _mostrarFichita;
 
-    /// <summary>Hay una familia abierta en el modo compacto: sus fichitas tienen el cursor.</summary>
+    /// <summary>
+    /// Hay una familia abierta en el modo compacto: sus fichitas tienen el cursor, también en la lista completa (Mayús+↓), donde solo
+    /// cambia cómo se ven.
+    /// </summary>
     private bool EnLasFichitas => _variantesCompactas && _abierta >= 0;
+
+    // ── La lista completa (el dueño, 2026-12-07; docs/propuestas/variantes-compactas-lista-completa.md) ──
+    // Con el modo prendido, Mayús+↓ despliega la familia abierta como el modo apagado, un renglón por variante con su código, precio y
+    // existencia, y Mayús+↑ regresa a las fichitas. La elegida sigue siendo _fichita: Enter, Ctrl+Enter, Supr, F12, el lector, la foto y
+    // el clic no cambian. ↑ ↓ la mueven y en las orillas salen de la familia; Av Pág y Re Pág, de cinco en cinco; ← → no hacen nada.
+
+    /// <summary>La familia abierta en el modo compacto se ve como lista completa. Se limpia donde se limpia <see cref="_fichita"/>.</summary>
+    private bool _listaCompleta;
+
+    private bool EnLaListaCompleta => EnLasFichitas && _listaCompleta;
+
+    /// <summary>
+    /// Lo que hace Mayús+↑ o Mayús+↓ (caja.js las manda así con la lista de familias en la pantalla; la tabla «Lo que hacen en cada lugar»
+    /// de la propuesta): el mismo nombre en las fichitas, en la lista completa y, Mayús+↓, en el renglón de una familia con la lista de lo
+    /// escrito. En lo demás son ↑ y ↓, y van por el mismo camino (el lector que espera, sin ventana, la foto): el modo apagado, «/», un
+    /// renglón suelto, la lista que ya no está, otra ventana encima o lo escrito que todavía no se busca (la flecha llegó antes que la
+    /// lista nueva: busca y mueve, como ↓).
+    /// </summary>
+    private string TeclaConMayus(string tecla, string? texto)
+    {
+        var flecha = tecla == "Shift+ArrowUp" ? "ArrowUp" : "ArrowDown";
+        if (!_variantesCompactas || _pagina != Pagina.Venta || _ventana != Ventanas.Ninguna || _eligiendo is not null || _resultados is null
+            || _familias is not { } familias || texto is null || FiltroDeAcciones(texto) is not null)
+            return flecha;
+        if (EnLasFichitas)
+            return tecla;
+        if (tecla == "Shift+ArrowUp" || SepararCantidad(texto).Texto != _textoBuscado)
+            return flecha;
+        var lista = Navegables();
+        return _indiceResultado >= 0 && _indiceResultado < lista.Count && lista[_indiceResultado] is (var renglon, -1)
+               && familias.Renglones[renglon].EsFamilia
+            ? tecla
+            : flecha;
+    }
+
+    /// <summary>
+    /// Mayús+↓: despliega la lista completa, desde las fichitas o desde el renglón de una familia (entra primero, en la que agrega Enter).
+    /// Dentro de ella no hace nada, para que sostenida no mueva el cursor.
+    /// </summary>
+    private void AbrirListaCompleta(string? texto)
+    {
+        if (EnLasFichitas)
+        {
+            if (texto is not null)
+                FiltrarFamilia(texto);
+        }
+        else
+        {
+            AbrirSeleccionada(texto);
+        }
+        if (EnLasFichitas)
+            (_listaCompleta, _mostrarFichita) = (true, true);
+    }
+
+    /// <summary>Mayús+↑ (o su banda o la flecha del renglón): regresa a las fichitas, en la que tenía el cursor. En las fichitas, nada.</summary>
+    private void RegresarALasFichitas()
+    {
+        if (!EnLaListaCompleta)
+            return;
+        (_listaCompleta, _mostrarFichita) = (false, true);
+    }
+
+    /// <summary>
+    /// ↑ ↓ en la lista completa: la variante de arriba o de abajo entre las que se ven, que pasa a ser la elegida. En las orillas el cursor da
+    /// un paso más, al renglón que se ve junto, y la familia se cierra (lo buscado regresa al cuadro): ↑ en la primera lo deja en el renglón
+    /// de la familia, justo arriba, y ↓ en la última lo pasa al de abajo. Av Pág y Re Pág (<paramref name="sinSalir"/>) saltan de cinco en
+    /// cinco y no salen.
+    /// </summary>
+    private void MoverEnLaListaCompleta(int paso, bool sinSalir)
+    {
+        if (!EnLaListaCompleta || _familias is not { } familias)
+            return;
+        var renglon = familias.Renglones[_abierta];
+        var visibles = Enumerable.Range(0, renglon.Valores.Count).Where(v => PasaElFiltro(renglon, v)).ToList();
+        var otro = visibles.IndexOf(FichitaALaVista()) + paso;
+        if (sinSalir)
+        {
+            if (visibles.Count > 0)
+                _fichita = visibles[Math.Clamp(otro, 0, visibles.Count - 1)];
+        }
+        else if (otro < 0 || otro >= visibles.Count)
+        {
+            CerrarFamilia();
+            if (paso > 0)
+                MoverResultado(1);
+            else
+                _ = Js.MostrarAsync($"#res-{_indiceResultado}");
+            return;
+        }
+        else
+        {
+            _fichita = visibles[otro];
+        }
+        (_navegado, _mostrarFichita) = (true, true);
+    }
+
+    /// <summary>La banda de la lista completa o de las fichitas, con el mouse: como Mayús+↓ o Mayús+↑.</summary>
+    private void VerListaCompleta(bool completa)
+    {
+        if (completa)
+            AbrirListaCompleta(null);
+        else
+            RegresarALasFichitas();
+        _enfocar = "#codigo";
+    }
 
     /// <summary>
     /// La fichita que se ve elegida: la elegida, si lo escrito la deja a la vista; si la tapa («ro» con el Negro elegido), la primera que
@@ -3979,11 +4108,12 @@
 
     /// <summary>
     /// Cómo se ve una fichita: con el contorno la que agrega Enter; en las fichitas, rellena la elegida. Con el modo prendido, la que no
-    /// tiene existencia va marcada (decisión 4 del dueño), para verla sin llegar a ella; los servicios no llevan existencia.
+    /// tiene existencia va marcada (decisión 4 del dueño), para verla sin llegar a ella; los servicios no llevan existencia. Con la lista
+    /// completa abierta, el renglón de la familia va sin el contorno: Enter agrega la variante del cursor, que puede no caber en él.
     /// </summary>
-    private string ClaseDeFichita(RenglonDeFamilia<ResultadoBusquedaDto> renglon, int v, bool compacta, int aLaVista)
+    private string ClaseDeFichita(RenglonDeFamilia<ResultadoBusquedaDto> renglon, int v, bool compacta, int aLaVista, bool completa = false)
     {
-        var clase = compacta ? v == aLaVista ? "vn-valor elegida" : "vn-valor" : v == renglon.Agrega ? "vn-valor agrega" : "vn-valor ";
+        var clase = compacta ? v == aLaVista ? "vn-valor elegida" : "vn-valor" : v == renglon.Agrega && !completa ? "vn-valor agrega" : "vn-valor ";
         return _variantesCompactas && renglon.Valores[v].Elemento.Existencia is <= 0 ? clase.TrimEnd() + " sin" : clase;
     }
 
@@ -3992,7 +4122,7 @@
 
     private void Agrupar()
     {
-        (_textoAlDesplegar, _filtroFamilia, _fichita) = (null, "", -1);
+        (_textoAlDesplegar, _filtroFamilia, _fichita, _listaCompleta) = (null, "", -1, false);
         if (_resultados is not { } resultados)
         {
             (_familias, _abierta) = (null, -1);
@@ -4223,7 +4353,7 @@
             || !familias.Renglones[renglon].EsFamilia)
             return;
         DejarDeFiltrar(regresar: false);
-        _abierta = renglon;
+        (_abierta, _listaCompleta) = (renglon, false);
         var escrito = texto ?? _captura.Texto;
         var asterisco = escrito.IndexOf('*');
         var cantidad = asterisco > 0 && CantidadEscrita(escrito[..asterisco]) is not null ? escrito[..(asterisco + 1)] : "";
@@ -4248,13 +4378,18 @@
             return;
         var renglon = _abierta;
         DejarDeFiltrar(regresar: true);
-        (_abierta, _fichita) = (-1, -1);
+        (_abierta, _fichita, _listaCompleta) = (-1, -1, false);
         _indiceResultado = Navegables().IndexOf((renglon, -1));
     }
 
     private void AlternarFamilia(int renglon)
     {
-        if (_abierta == renglon)
+        // En la lista completa, la flecha regresa a las fichitas, como Mayús+↑.
+        if (_abierta == renglon && EnLaListaCompleta)
+        {
+            RegresarALasFichitas();
+        }
+        else if (_abierta == renglon)
         {
             CerrarFamilia();
         }
@@ -4655,6 +4790,10 @@
 
     private async Task TeclaAsync(string tecla, string? texto, double? cuando)
     {
+        // Antes que nada: Mayús+↑ y Mayús+↓ son ↑ y ↓ donde no abren la lista completa ni regresan de ella (con el modo apagado, siempre),
+        // como Escape-familia es Esc sin familia. Un nombre que nada conoce cerraría la lista («cualquier otra tecla», abajo).
+        if (tecla is "Shift+ArrowUp" or "Shift+ArrowDown")
+            tecla = TeclaConMayus(tecla, texto);
         if (texto is not null)
             _captura.Texto = texto;
         // El cuadro ya está vacío, o caja.js lo vació con la tecla (alPresionar): lo rechazado que había regresado ya no está ahí.
@@ -4744,6 +4883,28 @@
         var cuadroSinVaciar = tecla == "Escape-familia";
         if (cuadroSinVaciar && _abierta < 0)
             tecla = "Escape";
+        // La lista completa (TeclaConMayus ya dejó estos nombres solo donde abren o regresan): Mayús+↓ la despliega y Mayús+↑ regresa a
+        // las fichitas; la otra no hace nada, para que sostenida no mueva el cursor. Dentro, ↑ ↓ y las páginas recorren sus variantes (con
+        // lo escrito al día) y ← → no hacen nada: es una lista de arriba abajo.
+        if (tecla is "Shift+ArrowDown" or "Shift+ArrowUp")
+        {
+            if (tecla == "Shift+ArrowDown")
+                AbrirListaCompleta(texto);
+            else
+                RegresarALasFichitas();
+            StateHasChanged();
+            return;
+        }
+        if (EnLaListaCompleta && tecla is "ArrowRight" or "ArrowLeft")
+            return;
+        if (EnLaListaCompleta && tecla is "ArrowUp" or "ArrowDown" or "PageUp" or "PageDown")
+        {
+            if (texto is not null)
+                FiltrarFamilia(texto);
+            MoverEnLaListaCompleta(tecla switch { "ArrowUp" => -1, "ArrowDown" => 1, "PageUp" => -5, _ => 5 }, sinSalir: tecla is "PageUp" or "PageDown");
+            StateHasChanged();
+            return;
+        }
         // En el modo compacto, con las fichitas abiertas: → y ← pasan de una a otra (con lo escrito al día, por si la tecla llegó antes
         // que el filtro), y ↑ ↓, Av Pág y Re Pág salen de ellas, como Esc, y mueven por los renglones.
         if (EnLasFichitas && tecla is "ArrowRight" or "ArrowLeft")
