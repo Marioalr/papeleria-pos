@@ -459,7 +459,8 @@ siguen por `http://localhost:5080`, que no sale de la PC. La caja de prueba (el 
   «Pon tu PIN para volver a la caja principal» y la caja sigue vendiendo sin conexión hasta que lo ponga. No bloquea la venta.
 - **Quedarse sin conexión a propósito** sería trabajar el turno entero por la bandeja, sin sesión. Si una caja manda por la
   bandeja más de **15 minutos** de un turno mientras la principal estaba encendida y la caja latía, el servicio lo marca en ese
-  turno y lo avisa en el corte del día. Esa marca es la que 2B usa para dejarlo «por revisar» (A9-01).
+  turno y lo avisa en el corte del día. La marca misma queda «por revisar»; qué se hace con ella es de 2B (A9-01). Cómo quedó, en
+  [el segundo PR](#lo-que-hace-el-segundo-pr).
 
 **Lo que no cambia:**
 
@@ -517,8 +518,8 @@ usa esa misma cuenta. Por eso, *decidido (dueño)*:
   franja.
 - **Cuánto puede envejecer:** 7 días sin conexión. Después, la caja sigue vendiendo pero no deja entrar a nadie nuevo sin
   conexión, y lo dice.
-- **Cada cosa hecha sin conexión anota con qué versión de la copia se decidió.** 2B lo usa para dejar «por revisar» lo que
-  se decidió con una copia vieja.
+- **Cada cosa hecha sin conexión anota con qué versión de la copia se decidió.** Lo que se decidió con una copia vieja queda
+  «por revisar» ([el segundo PR](#lo-que-hace-el-segundo-pr)).
 
 **De quién es la caja en Windows (A6-13).** Hoy cualquier cuenta de la PC lee la llave de la caja y cambia su copia, y la
 instalación dice que la caja sirve igual para cualquier cuenta (`docs/plan.md`, «Instalación y usuarios de Windows»).
@@ -907,6 +908,42 @@ del #354 (2D), porque la primera sale en el corte del día:
   panel): la raíz en una laptop con Windows y en un celular con Android, y quitarla.
 - **El ensayo de actualización de la compuerta** ya incluye 2G.
 
+#### Lo que hace el segundo PR
+
+*2026-12-07, por revisar.* Sin migración: la versión de la copia viaja en lo que sube, el latido vive en memoria y la marca es un
+renglón de la bitácora.
+
+- **Con qué copia se decidió.** La caja anota en cada cosa que va a la bandeja (abrir el turno, la venta, el abono, la entrada o
+  salida, lo que anota en la bitácora y el corte) la versión de la copia con que la decidió, tomada al decidirla y no al subirla.
+  Al llegar, si quien lo hizo o lo autorizó tuvo después de esa versión un cambio en su usuario o en sus permisos, queda un
+  renglón «Por revisar», uno por turno y persona, con un texto que no dice qué cambió. Solo decide la versión, no la hora de la
+  última escritura: un PIN mal tecleado en línea no es un cambio.
+- **Lo que no deja nada:** lo que llega sin versión (de una caja de antes, o lo que ya estaba en su bandeja al actualizarla) y lo
+  que trae una versión más nueva que la de la base (de otra base, o de antes de restaurar un respaldo). Solo se cuenta, por caja,
+  en el registro del servicio.
+- **Un permiso que se quitó** no lo cuenta esta regla: la revisión de 2B compara lo que llega con los permisos de hoy y ya lo deja
+  «Por revisar».
+- **El latido con historia.** El servicio recuerda los tramos en que latió cada caja, con el reloj de la caja: los latidos a
+  menos de 30 segundos van en un tramo; uno de red lenta no cuenta y corta el tramo; se recuerda un día y a lo más 1000 tramos
+  por caja. Solo cuenta el latido de una caja de ahora, de sí misma (con su llave, o desde la misma PC) y que no llega por el
+  HTTP de la red; uno que no dice su reloj no cuenta.
+- **La marca de 15 minutos.** Cada vez que llega algo de un turno hecho sin conexión, el servicio vuelve a contar con lo que ya
+  está guardado de ese turno, así que da lo mismo en qué orden suba. De lo que cae en cada tramo del latido, con un minuto de
+  holgura a cada lado, cuenta del primero al último, y suma los tramos. Con más de 15 minutos deja la marca en ese turno, una
+  vez, a nombre del cajero y sin monto. El corte del día la dice en sus avisos, y sale en «Para revisar hoy» y en el «!».
+- **En la bitácora se ve como «Hacer el corte del turno de otro», «Por revisar».** Usa esa acción porque ya va con el turno y no
+  pide un permiso nuevo. Su texto empieza «Marca de la bandeja (no es un corte)» y no lleva minutos ni cuentas. No es un corte:
+  Telegram no la avisa como diferencia, y el corte del día y el historial de cortes no cambian con ella.
+
+**Lo que no cubre:**
+
+- El reloj de la caja y si su red está lenta los dice la caja. Una caja alterada puede decirlos mal y no quedar marcada, como
+  la que deja de latir ([los riesgos](#los-riesgos)).
+- El latido vive en memoria: al reiniciar el servicio se pierde lo que se sabía de antes, y eso falla hacia no marcar.
+- Una caja de antes, por el HTTP de la red, no tiene sesión que esquivar: su latido no cuenta.
+- El aviso del corte del día sale donde salen los demás avisos de ese corte: en «Cerrar el día» de hoy, mientras no se ha
+  cerrado y fuera del piloto con eleventa. La marca está además en «Para revisar» del día en que se marcó y, ese día, en el «!».
+
 ## Los riesgos
 
 - **Lo que ya se vio en la red antes de 2G.** El cambio de llaves lo cierra para cada equipo que lo haga. El PIN de quien
@@ -932,8 +969,8 @@ del #354 (2D), porque la primera sale en el corte del día:
   caja mientras dure la transición: falla hacia el lado seguro.
 - **Reiniciar el servicio pide el PIN otra vez.** Es el precio de no tocar la base; se mide en el ensayo.
 - **Una caja que trabaja por la bandeja a propósito** queda marcada a los 15 minutos, pero solo si sigue latiendo. La que
-  también corta el latido no queda marcada: lo que hizo llega por la bandeja, y lo cuidan 2B y la vejez de la copia. Decidir
-  qué hacer con las dos es de 2B.
+  también corta el latido, o dice que su red está lenta, no queda marcada: lo que hizo llega por la bandeja, y lo cuidan 2B y la
+  vejez de la copia. Decidir qué hacer con las dos es de 2B.
 - **La raíz del panel en un celular personal** solo responde por el central, porque su llave ya no existe.
 - **Chrome en Android y la raíz instalada a mano:** se comprueba con el primer celular antes de P1b.
 - **Windows y su almacén de llaves:** si cargar el certificado deja copias legibles, la prueba de Windows lo detiene antes de
