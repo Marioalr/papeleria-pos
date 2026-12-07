@@ -421,9 +421,9 @@
         {
             _ocupado = false;
         }
-        StateHasChanged();
         if (_revisando?.VentaId == venta)
-            await EnfocarAsync($"#amano-{venta}-elegir");
+            _enfocar = $"#amano-{venta}-elegir";
+        StateHasChanged();
     }
 
     /// <summary>En la revisión: las flechas mueven el cursor, Enter (una tecla nueva, no la sostenida) elige, Escape cancela.</summary>
@@ -456,11 +456,12 @@
     }
 
     /// <summary>Cierra la revisión sin decidir y regresa el cursor al botón que la abrió.</summary>
-    private async Task CancelarAManoAsync(Guid venta)
+    private Task CancelarAManoAsync(Guid venta)
     {
         _revisando = null;
+        _enfocar = $"#amano-{venta}-revisar";
         StateHasChanged();
-        await EnfocarAsync($"#amano-{venta}-revisar");
+        return Task.CompletedTask;
     }
 
     /// <summary>«Es esta» (ese ticket sale del historial) o «Ninguna es»: apaga su «!»; se puede volver a decidir.</summary>
@@ -474,6 +475,8 @@
         {
             await Puente!.DecidirAManoAsync(r.VentaId, new SolicitudDecisionAMano(Sesion.UsuarioId, opciones[opcion]?.Ticket));
             _revisando = null;
+            // El cursor, a su «Volver a decidir» (el mismo Id): sin la lista, se quedaba en ninguna parte.
+            _enfocar = $"#amano-{r.VentaId}-revisar";
             await ActualizarAsync();
         }
         catch (ErrorCaja ex)
@@ -483,6 +486,19 @@
         finally
         {
             _ocupado = false;
+        }
+    }
+
+    // A dónde va el cursor de la revisión «a mano» después de pintar (como en AdministrarCajas): pedirlo antes de que el navegador tenga lo
+    // pintado lo pierde, porque el elemento todavía no está (con teclas reales, Esc dejaba el cursor en ninguna parte; revisión del #371).
+    private string? _enfocar;
+
+    protected override async Task OnAfterRenderAsync(bool primera)
+    {
+        if (_enfocar is { } selector)
+        {
+            _enfocar = null;
+            await EnfocarAsync(selector);
         }
     }
 

@@ -143,8 +143,11 @@ public sealed class RevisarAManoEnPantallaTests
         await p.TeclaAsync(elegir, "ArrowDown");
         await p.DispararAsync(await p.PorIdAsync(elegir), "onkeydown", new KeyboardEventArgs { Key = "Enter", Repeat = true });
         Assert.Empty(eleventa.Decisiones);
+        var alBoton = pagina.Llamadas.Count(l => l.Funcion == "enfocar" && l.Argumentos?[0] as string == $"#{revisar}");
         await p.TeclaAsync(elegir, "Enter");
         Assert.Equal([31], eleventa.Decisiones);
+        // Ya decidida, el cursor va a su «Volver a decidir» (el mismo botón), no a ninguna parte.
+        Assert.Equal(alBoton + 1, pagina.Llamadas.Count(l => l.Funcion == "enfocar" && l.Argumentos?[0] as string == $"#{revisar}"));
 
         // «Ninguna es», al final (End).
         await p.OprimirAsync(await p.EsperarElementoAsync(revisar));
