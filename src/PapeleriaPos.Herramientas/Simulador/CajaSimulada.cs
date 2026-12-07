@@ -190,7 +190,8 @@ public sealed class CajaSimulada
         if (await Cliente.TurnoAsync(Caja.Id) is { } abierto)
         {
             var encargado = await Cliente.EntrarAsync(_opciones.Encargado.Usuario, _opciones.Encargado.Pin);
-            var esperado = (await Cliente.EfectivoAsync(abierto.Id))?.EsperadoCentavos ?? 0;
+            // Lo que debería haber, del corte X del encargado: el aviso de retiro ya no lo dice (auditoría 2, A9-54).
+            var esperado = (await Cliente.CorteXAsync(abierto.Id, encargado.UsuarioId)).EsperadoCentavos;
             await Cliente.CorteZAsync(abierto.Id, new SolicitudCorteZ(encargado.UsuarioId, Math.Max(0, esperado), Pin: _opciones.Encargado.Pin));
             TurnoDeOtraCorrida = $"La {Nombre} tenía abierto un turno de otra corrida (desde las {abierto.AbiertoLocal:HH:mm}): el encargado lo "
                 + "cerró antes de empezar, con lo que debía haber.";
@@ -232,8 +233,8 @@ public sealed class CajaSimulada
             try
             {
                 await AtenderPendientesAsync();
-                if (Interlocked.Exchange(ref _pideRetiro, null) is { } retiro)
-                    await RetiroAsync(retiro);
+                if (Interlocked.Exchange(ref _pideRetiro, null) is not null)
+                    await RetiroAsync();
                 if (t.Movimiento is { } movimiento)
                     await MovimientoAsync(movimiento);
                 if (t.Devolver)
@@ -689,10 +690,13 @@ public sealed class CajaSimulada
         }
     }
 
-    /// <summary>El aviso de retiro: se saca lo que pasa del fondo, en billetes de $100 (una salida, F8).</summary>
-    private async Task RetiroAsync(EfectivoCajaDto efectivo)
+    /// <summary>
+    /// El aviso de retiro: se saca lo que pasa del fondo, en billetes de $100 (una salida, F8). Con lo que la caja lleva contado: el aviso ya
+    /// no dice cuánto hay (auditoría 2, A9-54).
+    /// </summary>
+    private async Task RetiroAsync()
     {
-        var monto = (Math.Min(efectivo.EsperadoCentavos, EfectivoEnCaja) - Turno.FondoCentavos) / 10_000 * 10_000;
+        var monto = (EfectivoEnCaja - Turno.FondoCentavos) / 10_000 * 10_000;
         if (monto <= 0)
             return;
         Retiros++;

@@ -108,6 +108,11 @@ public sealed class InventarioAlDarDeAltaApiTests(ServicioDePrueba servicio) : I
         var agregado = await lectura.Bitacora.AsNoTracking().SingleAsync(b => b.Accion == AccionControlada.AgregarInventario && b.Detalle.Contains(nombre));
         Assert.StartsWith($"Agregó 12 «{nombre}» (había 0, quedan 12)", agregado.Detalle);
         Assert.Equal(((Guid?)e.Encargado.UsuarioId, (long?)34_200), (agregado.UsuarioId, agregado.MontoCentavos));
+        // Los renglones que dicen un costo, como los escribió el servicio, se leen sin él para quien no ve los costos (auditoría 2, A0-02).
+        var costo = await lectura.Bitacora.AsNoTracking().SingleAsync(b => b.Accion == AccionControlada.EditarCatalogo && b.Detalle.StartsWith("Costo de «") && b.Detalle.Contains(nombre));
+        Assert.Equal($"Costo de «{nombre}»: $28.50", costo.Detalle);
+        Assert.Equal($"Costo de «{nombre}»: {CostosEnLaBitacora.Oculto}", CostosEnLaBitacora.SinCostos(costo.Detalle));
+        Assert.DoesNotContain("$", CostosEnLaBitacora.SinCostos(agregado.Detalle));
         // Y su costo es el escrito.
         Assert.Equal(2850, ficha.Variantes[0].CostoCentavos);
         Assert.Empty(await new RegistroInventario(lectura).VerificarExistenciasAsync());

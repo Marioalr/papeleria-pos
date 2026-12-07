@@ -152,6 +152,8 @@ public sealed class AgregarInventarioApiTests(ServicioDePrueba servicio) : IClas
         // La bitácora: quién, qué, cuántos y el costo de antes y el de después.
         var bitacora = await lectura.Bitacora.AsNoTracking().SingleAsync(b => b.Accion == AccionControlada.AgregarInventario && b.Detalle.Contains("Agregar promedio de prueba"));
         Assert.Equal("Agregó 10 «Agregar promedio de prueba» (había 10, quedan 20). Costo: $10.00 → $11.50", bitacora.Detalle);
+        // Quien no ve los costos lo lee sin ellos (auditoría 2, A0-02).
+        Assert.Equal("Agregó 10 «Agregar promedio de prueba» (había 10, quedan 20). Cambió su costo", CostosEnLaBitacora.SinCostos(bitacora.Detalle));
         Assert.Equal(((Guid?)e.Encargado.UsuarioId, (Guid?)e.Caja.Id, (long?)13_000, ResultadoBitacora.Hecho),
             (bitacora.UsuarioId, bitacora.CajaId, bitacora.MontoCentavos, bitacora.Resultado));
         // La existencia nueva lleva una versión de las existencias más nueva: así llega a las cajas con su aviso.

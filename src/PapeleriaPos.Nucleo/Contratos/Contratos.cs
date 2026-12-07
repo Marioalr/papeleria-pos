@@ -400,8 +400,9 @@ public sealed record CorteInformativoDto(
 /// utilidad, solo para quien ve la utilidad. Vacío desde una caja principal de antes.
 /// </param>
 /// <param name="TransferenciasRechazadas">
-/// Las de las ventas y los abonos de ese día que el encargado rechazó porque no llegaron. Las de las ventas siguen en lo vendido y
-/// en «Transferencia» (la venta no se deshace), así que esto dice cuánto de eso no llegó; las de los abonos ya no cuentan en «Abonos».
+/// Las que el encargado rechazó ese día porque no llegaron, de ventas y abonos de ese día o de antes (auditoría 2, A13-05: cuentan el
+/// día del rechazo). Las ventas y los abonos siguen en su día, en lo vendido, en «Transferencia» y en «Abonos» (un día cortado no
+/// cambia), así que esto dice cuánto de eso no llegó.
 /// </param>
 public sealed record CorteDelDiaDto(
     DateOnly Fecha, IReadOnlyList<TurnoDelDiaDto> Turnos, long VendidoCentavos, int Tickets, long EfectivoCentavos, long TarjetaCentavos,

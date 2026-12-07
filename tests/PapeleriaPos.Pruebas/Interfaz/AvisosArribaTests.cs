@@ -154,6 +154,68 @@ public sealed class AvisosArribaTests : IAsyncLifetime
         Assert.Empty(pantalla.Errores);
     }
 
+    /// <summary>
+    /// Los de «Para revisar» (auditoría 2, A9-50): solo para quien ve el corte del día, se recorren igual con el teclado y no tienen acción
+    /// (Enter no hace nada: dicen dónde verlo).
+    /// </summary>
+    [Fact]
+    public async Task Lo_para_revisar_lo_ve_quien_ve_el_corte_y_se_recorre_con_el_teclado()
+    {
+        await LejosDeLaMedianoche.HoyAsync();
+        var http = _servicio.Fabrica.CreateClient();
+        var caja = (await http.GetFromJsonAsync<List<CajaDto>>("api/cajas"))!.Single();
+        var cajero = await Leer<SesionDto>(await http.PostAsJsonAsync("api/sesion", new SolicitudEntrada("cajero", "1111")));
+        var dueno = await Leer<SesionDto>(await http.PostAsJsonAsync("api/sesion", new SolicitudEntrada("dueno", "3333")));
+        using (var alcance = _servicio.Fabrica.Services.CreateScope())
+        {
+            var db = alcance.ServiceProvider.GetRequiredService<PosDbContext>();
+            db.Bitacora.Add(new PapeleriaPos.Nucleo.Control.Bitacora { SucursalId = caja.SucursalId, CajaId = caja.Id, UsuarioId = cajero.UsuarioId,
+                Accion = PapeleriaPos.Nucleo.Control.AccionControlada.Descuento, Detalle = "Descuento de $10.00 en la venta A-3", MontoCentavos = 1000,
+                Resultado = PapeleriaPos.Nucleo.Control.ResultadoBitacora.Hecho, FechaUtc = DateTime.UtcNow });
+            await db.SaveChangesAsync();
+        }
+        _servicio.Fabrica.Services.GetRequiredService<PapeleriaPos.Servicio.Telegram.PresenciaCajas>().Bandeja(caja.Id, 0, 1, DateTime.UtcNow);
+
+        async Task<(PantallaSinNavegador, PaginaQueContesta, ServiceProvider)> AbrirAsync(SesionDto sesion)
+        {
+            var pagina = new PaginaQueContesta();
+            var conexion = new ConexionCaja { Servicio = new Uri("http://localhost/"), CajaId = caja.Id };
+            var servicios = new ServiceCollection().AddSingleton(conexion)
+                .AddSingleton(new ClienteCaja(_servicio.Fabrica.CreateClient(), conexion)).AddSingleton<IJSRuntime>(pagina).AddScoped<ModuloCaja>()
+                .BuildServiceProvider();
+            var pantalla = new PantallaSinNavegador(servicios);
+            await pantalla.AbrirAsync<AvisosArriba>(new() { [nameof(AvisosArriba.Caja)] = caja, [nameof(AvisosArriba.Sesion)] = sesion });
+            return (pantalla, pagina, servicios);
+        }
+
+        // El cajero no ve el corte del día: nada.
+        var (delCajero, _, serviciosDelCajero) = await AbrirAsync(cajero);
+        await using (serviciosDelCajero)
+        await using (delCajero)
+            await EsperarAsync(delCajero, "Avisos: ninguno (Alt+A)");
+
+        // El dueño: lo que no subió cuenta (atención); el resumen del día, en el menú sin contarse.
+        var (pantalla, pagina, servicios) = await AbrirAsync(dueno);
+        await using var _ = servicios;
+        await using var __ = pantalla;
+        await EsperarAsync(pantalla, "Avisos: 1 por atender (Alt+A)");
+        await pantalla.TeclaAsync("boton-avisos", "ArrowDown");
+        Assert.Equal("#aviso-0", UltimoFoco(pagina));
+        var texto = PantallaSinNavegador.Limpio(await pantalla.TextoAsync());
+        Assert.Contains("Para revisar · desde las", texto);
+        Assert.Contains("1 cosa no pudo subir", texto);
+        Assert.Contains("Hoy: 1 descuento", texto);
+        Assert.Contains("Para revisar", (await pantalla.PorIdAsync("aviso-1")).Atributos["aria-label"]?.ToString());
+        await pantalla.TeclaAsync("aviso-0", "ArrowDown");
+        Assert.Equal("#aviso-1", UltimoFoco(pagina));
+        // Enter no hace nada: no tiene acción.
+        await pantalla.TeclaAsync("aviso-1", "Enter");
+        Assert.DoesNotContain("Anotar el papel que pusiste", await pantalla.TextoAsync());
+        await pantalla.TeclaAsync("aviso-1", "Escape");
+        Assert.Equal("regresarDeLosAvisos", UltimoFoco(pagina));
+        Assert.Empty(pantalla.Errores);
+    }
+
     private static async Task<ElementoDibujado> EsperarAsync(PantallaSinNavegador pantalla, string etiqueta)
     {
         var limite = DateTime.UtcNow.AddSeconds(30);

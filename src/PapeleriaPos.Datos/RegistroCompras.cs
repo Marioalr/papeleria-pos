@@ -673,7 +673,11 @@ public sealed class RegistroCompras(PosDbContext db, bool lecturaDeEleventa = fa
               + (moverExistencias ? "" : " (piloto con eleventa: sin mover existencias)")
             : $"Cerró la compra {compra.FolioTexto} de «{proveedor}»{(compra.Documento is { } d ? $" (nota {d})" : "")}: {cuantos}";
         if (diferencias.Count > 0)
-            detalle += $". Diferencias: {string.Join("; ", diferencias)}";
+            detalle += $"{ParaRevisar.MarcaDiferencias}{string.Join("; ", diferencias)}";
+        // Cuántos quedaron debajo del margen mínimo, sin el margen (la bitácora la ven más que los costos): así llega a «Para revisar hoy»
+        // lo que antes solo avisaba Telegram (auditoría 2, A13-56).
+        if (margenBajo.Count > 0)
+            detalle += $"{ParaRevisar.MarcaMargenBajo}{margenBajo.Count} {(margenBajo.Count == 1 ? "producto" : "productos")} (el precio no cambió)";
         new ServicioControl(db).Registrar(compra.SucursalId, cajaId, usuarioId, accion, detalle, moverExistencias ? total : null);
 
         if (diferencias.Count > 0 || margenBajo.Count > 0)
