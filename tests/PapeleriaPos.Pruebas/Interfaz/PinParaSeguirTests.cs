@@ -1,0 +1,175 @@
+using System.Net.Http.Json;
+using Microsoft.AspNetCore.Components;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.JSInterop;
+using PapeleriaPos.Impresion;
+using PapeleriaPos.Interfaz;
+using PapeleriaPos.Interfaz.Componentes;
+using PapeleriaPos.Nucleo.Contratos;
+using PapeleriaPos.Pruebas.Servicio;
+using PapeleriaPos.Servicio;
+
+namespace PapeleriaPos.Pruebas.Interfaz;
+
+/// <summary>
+/// «Pon tu PIN para seguir» (auditoría 2, 2G; revisión C1 del #365): la caja principal ya no reconoce la sesión de quien está vendiendo (se
+/// reinició, se le cambió el PIN). Lo levanta lo que hace la persona, no una lectura de fondo; sale encima del ticket, que sigue como
+/// estaba; un PIN malo lo dice y con el bueno se sigue. Que ninguna tecla llegue a lo de abajo y que lo que teclea el lector en el PIN no se
+/// mande es de caja.js (pinAbierto): eso se prueba con teclas de verdad en el navegador, no aquí.
+/// </summary>
+public sealed class PinParaSeguirTests
+{
+    private sealed class NavegacionDePrueba : NavigationManager
+    {
+        public NavegacionDePrueba() => Initialize("http://localhost/", "http://localhost/");
+
+        protected override void NavigateToCore(string uri, bool forceLoad)
+        {
+        }
+    }
+
+    private static async Task<Guid> IdAsync(ServicioDePrueba servicio, string usuario)
+    {
+        await using var db = servicio.Base();
+        return await db.Usuarios.Where(u => u.NombreUsuario == usuario).Select(u => u.Id).SingleAsync();
+    }
+
+    /// <summary>
+    /// La caja principal en su misma PC, dada de alta ahí (su ventana habla con su servicio por localhost, con su llave): con dirección, para
+    /// que el servicio revise la sesión (sin ella, en las pruebas, una llamada es del mismo proceso). Es otro servidor sobre la misma base,
+    /// con sus sesiones.
+    /// </summary>
+    private static async Task<(WebApplicationFactory<Program> Red, CajaDto Caja, ConexionCaja Conexion, string Llave)> PrincipalAsync(ServicioDePrueba servicio)
+    {
+        var red = servicio.ConDirecciones();
+        var caja = (await red.DesdeEstaPc().GetFromJsonAsync<List<CajaDto>>("api/cajas"))!.First(c => c.Serie == "");
+        var alta = await red.DesdeEstaPc().PostAsJsonAsync("api/alta?tipo=caja",
+            new SolicitudAltaCaja("dueno", "3333", caja.SucursalId, caja.Id, null, null, "PC-PRINCIPAL"));
+        Assert.True(alta.IsSuccessStatusCode, await alta.Content.ReadAsStringAsync());
+        var llave = (await alta.Content.ReadFromJsonAsync<AltaCajaDto>())!.Llave;
+        return (red, caja, new ConexionCaja { Servicio = new Uri("http://localhost:5080/"), CajaId = caja.Id, Llave = llave }, llave);
+    }
+
+    /// <summary>
+    /// El «!» y el recordatorio del corte cada tanto, lo que cuentan los demás en un conteo, cómo va el central: con la sesión cerrada, una
+    /// lectura de fondo falla sin pedir el PIN (no lo levanta a media captura) y la sesión se queda para lo siguiente; lo que hace la
+    /// persona, sí lo pide.
+    /// </summary>
+    [Fact]
+    public async Task Una_lectura_de_fondo_con_la_sesion_cerrada_no_pide_el_pin_y_lo_que_hace_la_persona_si()
+    {
+        await using var servicio = await ServicioDePrueba.CrearAsync();
+        var (red, caja, conexion, _) = await PrincipalAsync(servicio);
+        var cliente = new ClienteCaja(red.DesdeEstaPc(), conexion);
+        var cajero = await cliente.EntrarAsync(caja.Id, await IdAsync(servicio, "cajero"), "1111");
+        var perdidas = new List<string>();
+        cliente.Sesion.SePerdio += perdidas.Add;
+        await cliente.AvisosAsync(caja.SucursalId, caja.Id, cajero.UsuarioId);
+
+        // La caja principal la cierra, como cuando a esa persona le cambian el PIN.
+        red.Services.GetRequiredService<SesionesDeLaTienda>().CerrarDe(cajero.UsuarioId);
+
+        using (SesionDelCircuito.DeFondo())
+        {
+            var deFondo = await Assert.ThrowsAsync<ErrorCaja>(() => cliente.AvisosAsync(caja.SucursalId, caja.Id, cajero.UsuarioId));
+            Assert.Equal(SesionEnLasRutas.CodigoSesionVencida, deFondo.Codigo);
+        }
+        Assert.Empty(perdidas);
+        Assert.NotNull(cliente.Sesion.Texto);
+
+        // Fuera del bloque ya no es de fondo: lo que hace la persona (abrir el «!»), sí lo pide.
+        var suyo = await Assert.ThrowsAsync<ErrorCaja>(() => cliente.AvisosAsync(caja.SucursalId, caja.Id, cajero.UsuarioId));
+        Assert.Equal(SesionEnLasRutas.CodigoSesionVencida, suyo.Codigo);
+        Assert.Equal([SesionEnLasRutas.CodigoSesionVencida], perdidas);
+        Assert.Null(cliente.Sesion.Texto);
+    }
+
+    /// <summary>
+    /// En la venta, con un ticket a medias: la caja principal cierra la sesión y la cajera abre el «!». Sale «Pon tu PIN para seguir»
+    /// encima, caja.js se entera (le da las teclas) y el ticket sigue igual. Esc no hace nada; un PIN malo lo dice y el recuadro se queda;
+    /// con el bueno se va, la venta sigue con su ticket como estaba y caja.js lo suelta.
+    /// </summary>
+    [Fact]
+    public async Task Con_la_sesion_cerrada_el_pin_sale_encima_del_ticket_uno_malo_lo_dice_y_con_el_bueno_sigue_como_estaba()
+    {
+        await using var servicio = await ServicioDePrueba.CrearAsync();
+        var (red, caja, conexion, _) = await PrincipalAsync(servicio);
+        var cajeroId = await IdAsync(servicio, "cajero");
+        string nombre, codigo;
+        await using (var db = servicio.Base())
+        {
+            nombre = await db.Usuarios.Where(u => u.Id == cajeroId).Select(u => u.Nombre).SingleAsync();
+            codigo = await db.CodigosBarras.OrderBy(c => c.Codigo).Select(c => c.Codigo).FirstAsync();
+        }
+        // Su turno, ya abierto: al entrar va directo a la venta.
+        var antes = new ClienteCaja(red.DesdeEstaPc(), conexion);
+        var cajero = await antes.EntrarAsync(caja.Id, cajeroId, "1111");
+        if (await antes.TurnoAsync(caja.Id) is null)
+            await antes.AbrirTurnoAsync(caja.Id, cajero.UsuarioId, 50000);
+
+        var pagina = new PaginaQueContesta();
+        var cliente = new ClienteCaja(red.DesdeEstaPc(), conexion);
+        var servicios = new ServiceCollection()
+            .AddSingleton(conexion)
+            .AddSingleton(cliente)
+            .AddSingleton<IImpresora>(new SinImpresora())
+            .AddSingleton<IJSRuntime>(pagina)
+            .AddScoped<ModuloCaja>()
+            .AddSingleton(new RendimientoCaja())
+            .AddSingleton(new InstalacionDeLaCaja(null))
+            .AddSingleton<NavigationManager>(new NavegacionDePrueba())
+            .BuildServiceProvider();
+        await using var p = new PantallaSinNavegador(servicios);
+        await p.AbrirAsync<PantallaCaja>([]);
+
+        // Entra con su ficha y su PIN, con los botones de la entrada.
+        await VentaConCopia.EsperarAsync(() => p.LeerAsync().Result.Elementos.Any(e => e.Clase?.Contains("ficha-entrada") == true), "las fichas");
+        await p.OprimirAsync(await p.ElementoAsync(e => e.Clase?.Contains("ficha-entrada") == true && e.Texto.Contains(nombre), "su ficha"));
+        foreach (var cifra in "1111")
+            await p.OprimirAsync(await p.ElementoAsync(e => e.Etiqueta == "button" && PantallaSinNavegador.Limpio(e.Texto) == cifra.ToString(), $"la cifra {cifra}"));
+        await VentaConCopia.EsperarAsync(() => p.ComponenteAsync<PantallaVenta>().Result is not null, "la venta");
+        var venta = (await p.ComponenteAsync<PantallaVenta>())!;
+        await p.Dispatcher.InvokeAsync(() => venta.Escaneado(codigo));
+        await VentaConCopia.EsperarAsync(() => VentaConCopia.RenglonesAsync(p).Result is [var r] && !r.Contains("buscando", StringComparison.OrdinalIgnoreCase),
+            "el renglón del ticket");
+        var ticket = await VentaConCopia.RenglonesAsync(p);
+        Assert.DoesNotContain("Pon tu PIN para seguir", await p.TextoAsync());
+
+        // La caja principal cierra su sesión, y la cajera abre el «!»: lo que hace ella sí lo pide.
+        red.Services.GetRequiredService<SesionesDeLaTienda>().CerrarDe(cajeroId);
+        await p.OprimirAsync(await p.PorIdAsync("boton-avisos"));
+        await p.EsperarAsync(t => t.Contains("Pon tu PIN para seguir"), "el PIN para seguir");
+        Assert.Equal("dialog", (await p.PorIdAsync("pin-quien")).Atributos.GetValueOrDefault("role"));
+        Assert.Equal("true", (await p.PorIdAsync("pin-quien")).Atributos.GetValueOrDefault("aria-modal"));
+        await VentaConCopia.EsperarAsync(() => pagina.Llamadas.Any(l => l.Funcion == "pinAbierto" && l.Argumentos?[0] as string == "#pin-quien"),
+            "que caja.js se entere del recuadro");
+        Assert.Equal(ticket, await VentaConCopia.RenglonesAsync(p));
+        Assert.Null(cliente.Sesion.Texto);
+
+        // Esc no hace nada: el recuadro se queda (para salir, «Salir»).
+        await p.TeclaAsync("pin-quien-1", "Escape");
+        Assert.Contains("Pon tu PIN para seguir", await p.TextoAsync());
+
+        // Un PIN malo lo dice, y el recuadro se queda con el campo vacío.
+        await p.EscribirAsync("pin-quien-1", "9999");
+        await p.TeclaAsync("pin-quien-1", "Enter");
+        await VentaConCopia.EsperarAsync(() => p.LeerAsync().Result.Elementos.Any(e => e.Clase == "error" && e.Atributos.GetValueOrDefault("role") as string == "alert"),
+            "el aviso del PIN malo");
+        Assert.Contains("Pon tu PIN para seguir", await p.TextoAsync());
+        Assert.Equal("", (await p.PorIdAsync("pin-quien-1")).Valor ?? "");
+        Assert.Null(cliente.Sesion.Texto);
+
+        // Con el bueno se va, y la venta sigue con su ticket como estaba.
+        await p.EscribirAsync("pin-quien-1", "1111");
+        await p.TeclaAsync("pin-quien-1", "Enter");
+        await p.EsperarAsync(t => !t.Contains("Pon tu PIN para seguir"), "que se quite el recuadro");
+        Assert.NotNull(cliente.Sesion.Texto);
+        Assert.Equal(ticket, await VentaConCopia.RenglonesAsync(p));
+        Assert.Same(venta, await p.ComponenteAsync<PantallaVenta>());
+        await VentaConCopia.EsperarAsync(() => pagina.Llamadas.Any(l => l.Funcion == "pinCerrado" && l.Argumentos?[0] as string == "#pin-quien"),
+            "que caja.js suelte las teclas");
+        Assert.Empty(p.Errores);
+    }
+}

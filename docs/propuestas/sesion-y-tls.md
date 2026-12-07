@@ -453,8 +453,12 @@ siguen por `http://localhost:5080`, que no sale de la PC. La caja de prueba (el 
 
 - Sin sesión, en una ruta que la pide: 401 `sesion-requerida`. Vencida o cerrada: 401 `sesion-vencida`. Con la sesión de
   otra persona: 403 `otra-persona`.
-- La caja, al ver un 401, pide el PIN de quien estaba. Mientras, si está sin la principal, sigue vendiendo sin conexión como
-  hoy.
+- La caja, al ver un 401 de algo que hizo la persona, pide el PIN de quien estaba. Mientras, si está sin la principal, sigue
+  vendiendo sin conexión como hoy. Una lectura de fondo (el «!» y el recordatorio del corte cada tanto, lo que cuentan los demás
+  en un conteo, cómo va el central) no lo pide: lo pide lo siguiente que haga la persona, así no sale a media captura.
+- Mientras el PIN está a la vista, ninguna tecla llega a lo de abajo (la venta, su página o su ventana), ni Esc: para salir a las
+  fichas está «Salir», y el ticket en curso queda en espera. Lo que teclea el lector de teclado en el PIN no se manda como PIN
+  (no cuenta para el freno de la cuenta): el campo vuelve a lo que tenía y se dice arriba, como con el lector por puerto.
 - **Quien entró sin conexión** (la caja 2 revisó el PIN con su copia) no tiene sesión. Al volver la principal, la franja dice
   «Pon tu PIN para volver a la caja principal» y la caja sigue vendiendo sin conexión hasta que lo ponga. No bloquea la venta.
 - **Quedarse sin conexión a propósito** sería trabajar el turno entero por la bandeja, sin sesión. Si una caja manda por la

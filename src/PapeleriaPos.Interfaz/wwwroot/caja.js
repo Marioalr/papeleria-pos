@@ -727,6 +727,8 @@ function alCuadroDeCaptura(e) {
 
 function alPresionar(e) {
     if (!pantalla) return;
+    // Con el PIN de quien entró a la vista, las teclas son suyas (teclaDelPin, antes que esto): nada va a la venta ni a su página.
+    if (pinAbiertoEn) return;
     if (teclaDeLosAvisos(e)) return;
     quitarAvisoDelLectorConLaTecla(e);
     esconderFotoFlotante();
@@ -1096,6 +1098,151 @@ function nombreDelCampo(campo) {
 
 function visibles(selector) {
     return [...document.querySelectorAll(selector)].filter(e => e.offsetParent !== null);
+}
+
+// ── El PIN de quien entró (auditoría 2, 2G; revisión C1 del #365) ──
+// «Pon tu PIN para seguir» va encima de la venta o de Administración, y «Pon tu PIN nuevo» en lugar de ellas. Mientras está, ninguna
+// tecla llega a lo de abajo (la venta, su página, su ventana, ni otro programa de la página): se atienden aquí, en la ventana y antes
+// que nadie, y no siguen. Las cifras, Retroceso, Supr, ← →, Inicio y Fin escriben en su campo; Enter en un campo sigue (PinDeQuienEntro.Enter)
+// y en un botón lo oprime, como Espacio; Tab y Mayús+Tab dan la vuelta dentro del recuadro. Esc no hace nada: para salir, «Salir».
+// Lo demás (las F, Ctrl, Alt, Ins, ↑ ↓) tampoco. Una tecla con el cursor fuera del recuadro no hace nada y el cursor regresa al PIN.
+// El lector de teclado: lo que teclea en un campo del PIN nunca se manda como PIN (sería un PIN malo, que cuenta para el freno de la
+// cuenta). Al terminar su ráfaga, con su Enter o sin él, el campo vuelve a lo que tenía y se dice arriba, como con el lector por puerto
+// (sinLugar). Con el cursor en un botón, su ráfaga no escribe y su Enter no lo oprime (ni «Salir» ni «Seguir»): también se dice arriba.
+// El lector por puerto ya lo hace: con el cursor en un campo que no es de códigos, sinLugar.
+// Al quitarse, el cursor regresa a donde estaba (la captura de la venta, el campo de su página o de su ventana), si sigue ahí y nadie más
+// lo tomó; si no, a la captura de la venta, si se ve.
+let pinAbiertoEn = null;
+let pinDeQuienEntro = null;
+let rafagaDelPin = null;
+let focoAntesDelPin = null;
+
+export function pinAbierto(selector, referencia) {
+    if (!pinAbiertoEn) {
+        window.addEventListener('keydown', teclaDelPin, true);
+        const antes = document.activeElement;
+        const recuadro = document.querySelector(selector);
+        focoAntesDelPin = antes instanceof HTMLElement && antes !== document.body && !recuadro?.contains(antes) ? antes : null;
+    }
+    pinAbiertoEn = selector;
+    pinDeQuienEntro = referencia;
+    olvidarRafagaDelPin();
+}
+
+export function pinCerrado(selector) {
+    if (pinAbiertoEn !== selector) return;
+    window.removeEventListener('keydown', teclaDelPin, true);
+    olvidarRafagaDelPin();
+    pinAbiertoEn = null;
+    pinDeQuienEntro = null;
+    const antes = focoAntesDelPin;
+    focoAntesDelPin = null;
+    // Esto puede llegar antes de que la página quite el recuadro: se espera a que ya no esté (a lo más medio segundo).
+    let vueltas = 0;
+    const regresar = () => {
+        if (pinAbiertoEn) return;
+        if (document.querySelector(selector) && vueltas++ < 30) {
+            requestAnimationFrame(regresar);
+            return;
+        }
+        const ahora = document.activeElement;
+        if (ahora && ahora !== document.body && ahora.isConnected) return;
+        if (antes?.isConnected && antes.offsetParent !== null && !antes.disabled) antes.focus();
+        if (document.activeElement !== antes) visibles('[data-captura]')[0]?.focus();
+    };
+    requestAnimationFrame(regresar);
+}
+
+function esCampoDelPin(elemento) {
+    return elemento instanceof HTMLInputElement && elemento.dataset.pin !== undefined;
+}
+
+function olvidarRafagaDelPin() {
+    clearTimeout(rafagaDelPin?.reloj);
+    rafagaDelPin = null;
+}
+
+// La ráfaga terminó (su Enter, o ya no llegó otra tecla): si fue del lector, el campo vuelve a lo que tenía. Devuelve si lo fue.
+function terminarRafagaDelPin() {
+    const r = rafagaDelPin;
+    olvidarRafagaDelPin();
+    if (!r || r.texto.length < RAFAGA_MINIMO) return false;
+    if (r.antes === null) {
+        sinLugar(r.texto, null);
+        return true;
+    }
+    if (r.donde.isConnected) {
+        r.donde.value = r.antes;
+        r.donde.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    sinLugar(r.texto, r.donde);
+    return true;
+}
+
+function teclaDelPin(e) {
+    const recuadro = pinAbiertoEn ? document.querySelector(pinAbiertoEn) : null;
+    if (!recuadro) return;
+    e.stopPropagation();
+    quitarAvisoDelLectorConLaTecla(e);
+    const tecla = e.key;
+    if (tecla === 'Shift' || tecla === 'Control' || tecla === 'Alt' || tecla === 'Meta') return;
+    const donde = e.target instanceof HTMLElement && recuadro.contains(e.target) ? e.target : null;
+    const enfocables = [...recuadro.querySelectorAll('input, button')].filter(c => !c.disabled && c.offsetParent !== null);
+    if (!donde) {
+        e.preventDefault();
+        enfocables[0]?.focus();
+        return;
+    }
+    if (tecla === 'Tab' && !e.ctrlKey && !e.altKey && !e.metaKey) {
+        e.preventDefault();
+        if (enfocables.length === 0) return;
+        const aqui = enfocables.indexOf(donde);
+        enfocables[(aqui + (e.shiftKey ? -1 : 1) + enfocables.length) % enfocables.length].focus();
+        return;
+    }
+    const conModificador = e.ctrlKey || e.altKey || e.metaKey;
+    const enCampo = esCampoDelPin(donde);
+    const enBoton = donde instanceof HTMLButtonElement;
+    // Lo que teclea el lector se junta en su ráfaga, en un campo (ahí se escribe) o en un botón (ahí no, pero su Enter no lo oprime).
+    if (!conModificador && tecla.length === 1 && (enCampo || (enBoton && tecla !== ' '))) {
+        const hora = e.timeStamp;
+        const seguida = rafagaDelPin && rafagaDelPin.donde === donde && hora - rafagaDelPin.ultima <= RAFAGA_MS;
+        if (seguida) {
+            clearTimeout(rafagaDelPin.reloj);
+            rafagaDelPin.texto += tecla;
+            rafagaDelPin.ultima = hora;
+        } else {
+            olvidarRafagaDelPin();
+            rafagaDelPin = { donde, antes: enCampo ? donde.value : null, texto: tecla, ultima: hora, reloj: null };
+        }
+        const esta = rafagaDelPin;
+        esta.reloj = setTimeout(() => {
+            if (rafagaDelPin === esta) terminarRafagaDelPin();
+        }, RAFAGA_MS * 3);
+        if (!enCampo) e.preventDefault();
+        return;
+    }
+    if (tecla === 'Enter' && !conModificador && terminarRafagaDelPin()) {
+        e.preventDefault();
+        return;
+    }
+    if (enCampo && !conModificador) {
+        if (tecla === 'Enter') {
+            e.preventDefault();
+            if (!e.repeat) pinDeQuienEntro?.invokeMethodAsync('Enter', donde.id);
+            return;
+        }
+        if (['Backspace', 'Delete', 'ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(tecla)) {
+            olvidarRafagaDelPin();
+            return;
+        }
+    }
+    // Enter y Espacio en un botón lo oprimen (el clic del navegador, que sí llega a la página).
+    if (enBoton && !conModificador && (tecla === 'Enter' || tecla === ' ')) {
+        olvidarRafagaDelPin();
+        return;
+    }
+    e.preventDefault();
 }
 
 // El aviso del lector por puerto, arriba al centro, hasta la siguiente tecla o el siguiente escaneo: ese código no entró a ningún lado, y a
