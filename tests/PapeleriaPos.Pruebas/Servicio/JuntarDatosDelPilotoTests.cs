@@ -7,6 +7,7 @@ using PapeleriaPos.Nucleo;
 using PapeleriaPos.Nucleo.Contratos;
 using PapeleriaPos.Nucleo.Telegram;
 using PapeleriaPos.Nucleo.Usuarios;
+using PapeleriaPos.Nucleo.Ventas;
 using PapeleriaPos.Servicio;
 using static PapeleriaPos.Pruebas.Servicio.PilotoDePrueba;
 using PapeleriaPos.Nucleo.Turnos;
@@ -75,6 +76,36 @@ public sealed class JuntarDatosDelPilotoTests : IDisposable
 
         var bitacora = File.ReadAllText(Path.Combine(salida, "bitacora.csv"), Encoding.UTF8).Split("\r\n", StringSplitOptions.RemoveEmptyEntries);
         Assert.Equal("Fecha,Caja,Usuario,Acción,Resultado,Detalle,Monto,Venta,Autorizó,Sin conexión", bitacora[0].TrimStart('﻿'));
+    }
+
+    /// <summary>
+    /// Lo anotado a mano en eleventa no se envió: su hora de «Enviado» es la de la marca, y los segundos dirían cuánto tardó alguien
+    /// en marcarlo (revisión del #357, N1). Esa celda queda vacía; la de lo que sí se envió, no.
+    /// </summary>
+    [Fact]
+    public async Task Lo_anotado_a_mano_no_dice_cuantos_segundos_tardo_en_enviarse()
+    {
+        await using var servicio = await ServicioDePrueba.CrearAsync(Ajustes());
+        var c = await AbrirAsync(servicio, await MapearAsync(servicio));
+        await CobrarAsync(c);
+        await CobrarAsync(c, plumas: 2);
+        await using (var db = servicio.Base())
+        {
+            var envios = await db.EnviosAEleventa.OrderBy(e => e.CreadoUtc).ToListAsync();
+            (envios[0].Estado, envios[0].EnviadaUtc) = (EstadoEnvioEleventa.AMano, envios[0].CreadoUtc.AddMinutes(30));
+            (envios[1].Estado, envios[1].EnviadaUtc) = (EstadoEnvioEleventa.Enviada, envios[1].CreadoUtc.AddSeconds(2));
+            await db.SaveChangesAsync();
+        }
+        var copia = Respaldos.Hacer($"Data Source={servicio.Ruta};Pooling=False", Path.Combine(_carpeta, "respaldos"), HoraMexico.ALocal(DateTime.UtcNow), "ahora-0000");
+        var salida = Path.Combine(_carpeta, "csv");
+
+        await JuntarDatosDelPiloto.ExportarAsync(copia, null, Hoy, salida);
+
+        var filas = File.ReadAllText(Path.Combine(salida, "envios-a-eleventa.csv"), Encoding.UTF8).TrimStart('﻿')
+            .Split("\r\n", StringSplitOptions.RemoveEmptyEntries).Select(f => f.Split(',')).ToList();
+        var (estado, segundos) = (Array.IndexOf(filas[0], "Estado"), Array.IndexOf(filas[0], "Segundos hasta enviarse"));
+        Assert.Equal(("AMano", ""), (filas[1][estado], filas[1][segundos]));
+        Assert.Equal(("Enviada", "2.0"), (filas[2][estado], filas[2][segundos]));
     }
 
     [Fact]

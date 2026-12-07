@@ -109,8 +109,9 @@ public static class ApiCompras
 
         // ── Sugerido de compra (entrega 4, parte 3) ──
 
-        api.MapGet("/sucursales/{sucursalId:guid}/sugerido", (Guid sucursalId, Guid usuarioId, PosDbContext db) =>
-            new RegistroSugerido(db).CalcularAsync(sucursalId, usuarioId));
+        // En el piloto dice si lo cobrado en eleventa todavía no está completo en el historial (auditoría 2, A11-02).
+        api.MapGet("/sucursales/{sucursalId:guid}/sugerido", (Guid sucursalId, Guid usuarioId, PosDbContext db, OpcionesEleventa eleventa) =>
+            new RegistroSugerido(db).CalcularAsync(sucursalId, usuarioId, eleventa.Piloto));
 
         // Cuánto cubre el sugerido: se ve y se cambia en Configuración › Inventario (entrega 7), sin calcular el sugerido.
         api.MapGet("/sucursales/{sucursalId:guid}/sugerido/parametros", (Guid sucursalId, PosDbContext db) =>

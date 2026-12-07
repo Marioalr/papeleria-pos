@@ -7,7 +7,8 @@
 @inject ClienteCaja Cliente
 @inject IServiceProvider Servicios
 
-@if ((_puente ?? SinNoticias) is { } p && (p.PorRevisar.Count > 0 || p.Avisos.Count > 0 || p.Detenido is not null || p.Respaldo is not null || _noSubio.Count > 0 || _baseSinRevisar is not null))
+@if ((_puente ?? SinNoticias) is { } p && (p.PorRevisar.Count > 0 || p.Avisos.Count > 0 || p.Detenido is not null || p.Respaldo is not null || _noSubio.Count > 0 || _baseSinRevisar is not null
+    || p.AManoRevisadas is { Count: > 0 }))
 {
     <div class="vn-puente">
         @* Un aviso de arriba: si no cabe todo, se corta el final de su texto (caja.css, .vn-chips); completo, en su aria-label. *@
@@ -121,6 +122,18 @@
                                     @* Si lo anotado allá no cuadra con nada que se pueda elegir. *@
                                     <button class="vn-boton chico" disabled="@_ocupado" title="@ResolverTitulo" @onclick="() => ResolverAsync(revisar)">Resolverlo a mano</button>
                                 }
+                                else if (PuedeMarcar && item.AManoId is { } aMano)
+                                {
+                                    @* Una venta «a mano» sin decidir (auditoría 2, D12): se busca en eleventa y se dice cuál ticket es ella, o que ninguno. *@
+                                    @if (_revisando?.VentaId == aMano)
+                                    {
+                                        @ElegirAMano(_revisando)
+                                    }
+                                    else
+                                    {
+                                        <button id="amano-@aMano-revisar" class="vn-boton chico" disabled="@_ocupado" @onclick="() => RevisarAManoAsync(aMano)">Revisar en eleventa</button>
+                                    }
+                                }
                                 else if (PuedeMarcar)
                                 {
                                     <button class="vn-boton chico" disabled="@_ocupado" @onclick="() => item.EligeAnotacion ? ElegirAnotacionAsync(revisar) : MarcarAsync(revisar)">
@@ -130,6 +143,27 @@
                                     {
                                         <button class="vn-boton chico" disabled="@_ocupado" title="@ResolverTitulo" @onclick="() => ResolverAsync(revisar)">Resolverlo a mano</button>
                                     }
+                                }
+                            </li>
+                        }
+                    </ul>
+                }
+                @if (PuedeMarcar && p.AManoRevisadas is { Count: > 0 } revisadas)
+                {
+                    <p class="vn-puente-nota">Ventas anotadas a mano ya revisadas (esta semana): se puede volver a decidir.</p>
+                    <ul class="vn-puente-lista">
+                        @foreach (var r in revisadas)
+                        {
+                            var aMano = r.VentaId;
+                            <li>
+                                <div><strong>@r.Descripcion</strong> · @r.FechaLocal.ToString("dd/MM HH:mm") · @Formato.Dinero(r.TotalCentavos) · @r.Decision</div>
+                                @if (_revisando?.VentaId == aMano)
+                                {
+                                    @ElegirAMano(_revisando)
+                                }
+                                else
+                                {
+                                    <button id="amano-@aMano-revisar" class="vn-boton chico" disabled="@_ocupado" @onclick="() => RevisarAManoAsync(aMano)">Volver a decidir</button>
                                 }
                             </li>
                         }
@@ -332,6 +366,141 @@
         Salida.NoVa => "Sí, no va a eleventa",
         _ => "Sí, quitarlo",
     };
+
+    // La venta «a mano» que se está revisando (lo leído en eleventa) y la opción en la que va el cursor: los tickets y, al final, «Ninguna es».
+    private RevisionAManoDto? _revisando;
+    private int _opcion;
+
+    /// <summary>Lo que se puede elegir: cada ticket que podía ser ella («Es esta») y «Ninguna es» (vacío); si no, solo «Ninguna es».</summary>
+    private static List<CandidatoAManoDto?> OpcionesDe(RevisionAManoDto r) =>
+        [.. r.SoloNingunaEs ? [] : r.Candidatos.Where(c => !c.YaNoEsta).Cast<CandidatoAManoDto?>(), null];
+
+    private static string TextoDe(CandidatoAManoDto? c, RevisionAManoDto r) => c is null
+        ? $"Ninguna es{(r.NingunaElegida ? " (lo decidido)" : "")}"
+        : $"Es esta: #{c.Folio ?? c.Ticket}{(c.VendidoLocal is { } vendido ? $" · {vendido:dd/MM HH:mm}" : "")}"
+          + $"{(c.TotalCentavos is { } total ? $" · {Formato.Dinero(total)}" : "")}{(c.Elegido ? " (la elegida)" : "")}";
+
+    /// <summary>
+    /// Los tickets de eleventa que pueden ser la venta, leídos en vivo, para elegir solo con el teclado: flechas para moverse, Enter para
+    /// elegir, Escape para cancelar. Toma el cursor al abrirse (ella, no una opción: un Enter sostenido no elige nada).
+    /// </summary>
+    private RenderFragment ElegirAMano(RevisionAManoDto r) => __builder =>
+    {
+        var opciones = OpcionesDe(r);
+        <div id="amano-@r.VentaId-elegir" class="vn-puente-confirmar" role="listbox" tabindex="-1" aria-label="¿Cuál ticket de eleventa es la venta?"
+             aria-activedescendant="amano-@r.VentaId-op-@_opcion" data-esc @onkeydown="e => TeclaEnLaRevisionAsync(e, r)" @onkeydown:stopPropagation>
+            <div class="vn-puente-motivo">@(r.Nota ?? "¿Cuál de estos tickets de eleventa es la venta? Flechas para escoger, Enter para elegir, Esc para cancelar.")</div>
+            @for (var i = 0; i < opciones.Count; i++)
+            {
+                var n = i;
+                <div id="amano-@r.VentaId-op-@n" role="option" aria-selected="@(n == _opcion ? "true" : "false")"
+                     class="vn-puente-opcion@(n == _opcion ? " activa" : "")" @onclick="() => DecidirAManoAsync(r, n)">@TextoDe(opciones[n], r)</div>
+            }
+        </div>
+    };
+
+    /// <summary>Abre la revisión de una venta «a mano»: lee en eleventa sus tickets y le pasa el cursor; empieza en lo ya decidido.</summary>
+    private async Task RevisarAManoAsync(Guid venta)
+    {
+        if (_ocupado)
+            return;
+        _error = null;
+        _ocupado = true;
+        try
+        {
+            var r = await Puente!.RevisionAManoAsync(venta, Sesion.UsuarioId);
+            var opciones = OpcionesDe(r);
+            _opcion = Math.Max(0, r.NingunaElegida ? opciones.Count - 1 : opciones.FindIndex(c => c?.Elegido == true));
+            _revisando = r;
+        }
+        catch (ErrorCaja ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _ocupado = false;
+        }
+        if (_revisando?.VentaId == venta)
+            _enfocar = $"#amano-{venta}-elegir";
+        StateHasChanged();
+    }
+
+    /// <summary>En la revisión: las flechas mueven el cursor, Enter (una tecla nueva, no la sostenida) elige, Escape cancela.</summary>
+    private Task TeclaEnLaRevisionAsync(KeyboardEventArgs e, RevisionAManoDto r)
+    {
+        if (_ocupado)
+            return Task.CompletedTask;
+        var cuantas = OpcionesDe(r).Count;
+        switch (e.Key)
+        {
+            case "ArrowDown":
+                _opcion = Math.Min(cuantas - 1, _opcion + 1);
+                return Task.CompletedTask;
+            case "ArrowUp":
+                _opcion = Math.Max(0, _opcion - 1);
+                return Task.CompletedTask;
+            case "Home":
+                _opcion = 0;
+                return Task.CompletedTask;
+            case "End":
+                _opcion = cuantas - 1;
+                return Task.CompletedTask;
+            case "Enter" when !e.Repeat:
+                return DecidirAManoAsync(r, _opcion);
+            case "Escape" when !e.Repeat:
+                return CancelarAManoAsync(r.VentaId);
+            default:
+                return Task.CompletedTask;
+        }
+    }
+
+    /// <summary>Cierra la revisión sin decidir y regresa el cursor al botón que la abrió.</summary>
+    private Task CancelarAManoAsync(Guid venta)
+    {
+        _revisando = null;
+        _enfocar = $"#amano-{venta}-revisar";
+        StateHasChanged();
+        return Task.CompletedTask;
+    }
+
+    /// <summary>«Es esta» (ese ticket sale del historial) o «Ninguna es»: apaga su «!»; se puede volver a decidir.</summary>
+    private async Task DecidirAManoAsync(RevisionAManoDto r, int opcion)
+    {
+        if (_ocupado || OpcionesDe(r) is not { } opciones || opcion < 0 || opcion >= opciones.Count)
+            return;
+        _error = null;
+        _ocupado = true;
+        try
+        {
+            await Puente!.DecidirAManoAsync(r.VentaId, new SolicitudDecisionAMano(Sesion.UsuarioId, opciones[opcion]?.Ticket));
+            _revisando = null;
+            // El cursor, a su «Volver a decidir» (el mismo Id): sin la lista, se quedaba en ninguna parte.
+            _enfocar = $"#amano-{r.VentaId}-revisar";
+            await ActualizarAsync();
+        }
+        catch (ErrorCaja ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _ocupado = false;
+        }
+    }
+
+    // A dónde va el cursor de la revisión «a mano» después de pintar (como en AdministrarCajas): pedirlo antes de que el navegador tenga lo
+    // pintado lo pierde, porque el elemento todavía no está (con teclas reales, Esc dejaba el cursor en ninguna parte; revisión del #371).
+    private string? _enfocar;
+
+    protected override async Task OnAfterRenderAsync(bool primera)
+    {
+        if (_enfocar is { } selector)
+        {
+            _enfocar = null;
+            await EnfocarAsync(selector);
+        }
+    }
 
     /// <summary>Le pasa el cursor a ese elemento (si la pantalla tiene con qué: sin él, se sigue con Tab).</summary>
     private async Task EnfocarAsync(string selector)

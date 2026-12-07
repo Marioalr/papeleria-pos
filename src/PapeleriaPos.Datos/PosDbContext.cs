@@ -34,6 +34,7 @@ public class PosDbContext(DbContextOptions<PosDbContext> options) : DbContext(op
     public DbSet<Existencia> Existencias => Set<Existencia>();
     public DbSet<VentaHistorica> VentasHistoricas => Set<VentaHistorica>();
     public DbSet<VentaHistoricaLinea> VentasHistoricasLineas => Set<VentaHistoricaLinea>();
+    public DbSet<HistorialDeEleventa> HistorialesDeEleventa => Set<HistorialDeEleventa>();
     public DbSet<MapeoImportacion> MapeosImportacion => Set<MapeoImportacion>();
     public DbSet<Secuencia> Secuencias => Set<Secuencia>();
     public DbSet<Usuario> Usuarios => Set<Usuario>();

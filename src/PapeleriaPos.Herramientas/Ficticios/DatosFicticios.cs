@@ -1,4 +1,4 @@
-using PapeleriaPos.Herramientas.Importacion;
+using PapeleriaPos.Datos.Importacion;
 using PapeleriaPos.Nucleo;
 
 namespace PapeleriaPos.Herramientas.Ficticios;

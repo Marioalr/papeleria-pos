@@ -57,16 +57,31 @@ public enum PeriodoReporte
 /// <param name="MasVendidos">Lo que más se vende en el periodo, por lo vendido.</param>
 /// <param name="ConUtilidad">Quien lo pidió ve costos, utilidad y margen: si no, no viene ninguno.</param>
 /// <param name="Piloto">El piloto con eleventa: solo lo que vendió la caja 2; lo de la caja principal está en los reportes de eleventa.</param>
+/// <param name="Historial">
+/// En el piloto, con la marca del historial de eleventa: lo cobrado allá cuenta dentro de ella (el reporte es de toda la tienda). Vacío
+/// fuera del piloto (todo el historial cuenta) o sin marca (no cuenta).
+/// </param>
 public sealed record ReporteVentasDto(
     PeriodoReporte Periodo, DateOnly Desde, DateOnly Hasta, DateOnly Hoy, DateTime? AhoraLocal, DateOnly DesdeAnterior, DateOnly HastaAnterior,
     DateTime? CorteAnteriorLocal, CifrasReporteDto Actual, CifrasReporteDto? Anterior, IReadOnlyList<PuntoReporteDto> Serie,
     IReadOnlyList<DepartamentoReporteDto> Departamentos, IReadOnlyList<CajeroReporteDto> Cajeros, IReadOnlyList<FormaPagoReporteDto> FormasDePago,
-    IReadOnlyList<ProductoReporteDto> MasVendidos, bool ConUtilidad, bool Piloto)
+    IReadOnlyList<ProductoReporteDto> MasVendidos, bool ConUtilidad, bool Piloto, HistorialEnElReporteDto? Historial = null)
 {
     /// <summary>El periodo incluye hoy: va hasta ahora, y el año pasado se compara hasta el mismo momento.</summary>
     [JsonIgnore]
     public bool ALaFecha => AhoraLocal is not null;
+
+    /// <summary>Se compara contra el año pasado: fuera del piloto, o en él si ese periodo cae entero dentro de la marca del historial.</summary>
+    [JsonIgnore]
+    public bool Compara => !Piloto || Historial is { Compara: true };
 }
+
+/// <summary>
+/// La marca del historial de eleventa en un reporte del piloto (auditoría 2, D12): lo cobrado en eleventa cuenta desde
+/// <paramref name="DesdeLocal"/> (vacío: desde su primer ticket) hasta <paramref name="HastaLocal"/>.
+/// </summary>
+/// <param name="Compara">Se comparó contra el año pasado: ese periodo cae entero dentro de la marca.</param>
+public sealed record HistorialEnElReporteDto(DateTime? DesdeLocal, DateTime HastaLocal, bool Compara);
 
 /// <summary>
 /// Las cifras de un periodo. La venta neta es la del corte del día: lo cobrado en los tickets que no se cancelaron menos lo
@@ -197,7 +212,7 @@ public sealed record ProductoReporteDto(Guid VarianteId, string Nombre, UnidadBa
 public sealed record VentasPorPeriodoDto(
     DateOnly Desde, DateOnly Hasta, DateOnly Hoy, Guid? CajaId, IReadOnlyList<OpcionFiltroDto> Cajas, IReadOnlyList<VentaDeUnDiaDto> Ventas, int Total,
     int Pagina, int Tamano, ResumenDeVentasDto Totales, IReadOnlyList<ResumenDeVentasDto> Dias, int DelHistorialTickets, long DelHistorialCentavos,
-    bool Piloto);
+    bool Piloto, HistorialEnElReporteDto? Historial = null);
 
 /// <summary>
 /// Lo de un día de «Ventas por período», o de todos sus días, como en el corte del día: lo vendido en los tickets que no se

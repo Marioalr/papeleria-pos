@@ -45,7 +45,8 @@ public sealed record FilaPromocion(string Codigo, double Desde, double PrecioCon
 /// Cuándo se abrió el ticket (hora de la tienda). En los que escribió el puente es su marca: cuándo se empezó la venta en la
 /// caja nueva, en diezmilésimas de segundo (la importación final la usa para no traerlos dos veces).
 /// </param>
-public sealed record FilaTicket(int Id, int? Folio, DateTime? VendidoEn, double Total, bool Cancelado, DateTime? CreadoEn = null);
+/// <param name="CajaId"><c>CAJA_ID</c>: en qué caja de eleventa se cobró. Solo lo lee el historial por tramos (<see cref="DatosDelHistorial"/>).</param>
+public sealed record FilaTicket(int Id, int? Folio, DateTime? VendidoEn, double Total, bool Cancelado, DateTime? CreadoEn = null, int? CajaId = null);
 
 /// <param name="TotalArticulo">Vacío en las líneas viejas: entonces el importe es precio × cantidad.</param>
 /// <param name="PrecioFinal">
@@ -98,6 +99,9 @@ public sealed class DatosEleventa
 
     /// <summary>Lo del piloto que la lectura trae en la misma foto (vacío si no se pidió).</summary>
     public DatosDelPiloto? Piloto { get; init; }
+
+    /// <summary>Lo cobrado en eleventa que la lectura trae para el historial, en la misma foto (vacío si no se pidió).</summary>
+    public DatosDelHistorial? Historial { get; init; }
 
     /// <summary>La versión de la base de eleventa (<see cref="VersionDeEleventa"/>), en la misma foto; vacía si no se pudo leer.</summary>
     public int? VersionDeLaBase { get; init; }
@@ -198,6 +202,34 @@ public sealed class DatosDelPiloto
     /// y el puente se detiene. Vacío si todo sigue ahí (o no se pidió revisarlo).
     /// </summary>
     public Restauracion? Restauracion { get; init; }
+}
+
+// ── El historial poco a poco: lo cobrado en eleventa, por tramos (auditoría 2, D12) ──
+
+/// <summary>
+/// Los tickets cobrados en un tramo, por su hora de cobro (<c>VENDIDO_EN</c>, hora de la tienda): desde <paramref name="Desde"/> (incluido)
+/// hasta <paramref name="Hasta"/> (sin incluirlo); sin hasta, todo lo de después.
+/// </summary>
+public sealed record TramoDeTickets(DateTime Desde, DateTime? Hasta = null);
+
+/// <summary>
+/// Lo que la lectura pide para el historial, en la misma foto que el catálogo: los tickets cobrados en esos tramos (por el índice de
+/// <c>VENDIDO_EN</c>), los que tuvieron una devolución o cancelación desde <paramref name="DevolucionesDesde"/> (eleventa les bajó su
+/// total) y sus renglones; y, si se pide, cuándo se cobró el primer ticket de eleventa.
+/// </summary>
+public sealed record ConsultaDelHistorial(IReadOnlyList<TramoDeTickets> Tramos, DateTime? DevolucionesDesde = null, bool PrimerTicket = false);
+
+/// <summary>Lo que trajo la consulta del historial (<see cref="ConsultaDelHistorial"/>).</summary>
+public sealed class DatosDelHistorial
+{
+    /// <summary>Los tickets de los tramos y los que tuvieron una devolución, cada uno una vez, con su caja.</summary>
+    public List<FilaTicket> Tickets { get; init; } = [];
+
+    /// <summary>Los renglones de esos tickets.</summary>
+    public List<FilaLinea> Lineas { get; init; } = [];
+
+    /// <summary>Cuándo se cobró el primer ticket de eleventa (hora de la tienda); vacío si no se pidió o si no hay ninguno.</summary>
+    public DateTime? PrimerTicket { get; init; }
 }
 
 /// <summary>
