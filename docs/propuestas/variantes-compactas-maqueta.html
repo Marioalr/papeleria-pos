@@ -231,7 +231,7 @@ code { font: 12px var(--f-codigo); }
                     <li>Escribe <kbd>3*</kbd> y <kbd>Ctrl+Enter</kbd>: aparta 3. <kbd>→</kbd> <kbd>→</kbd> y aparta otra. Borra el <kbd>3*</kbd>: la elegida no se mueve. <kbd>→</kbd> y aparta 1; <kbd>Enter</kbd> agrega los apartados.</li>
                     <li>Escribe «ro» dentro de las fichitas: quedan las que lo dicen. <kbd>Esc</kbd> regresa a «pluma gel».</li>
                     <li><kbd>↓</kbd> sale de las fichitas y baja al siguiente renglón; <kbd>Tab</kbd> agrupa por marca.</li>
-                    <li class="nuevo-paso"><b>Nuevo:</b> en las fichitas, <kbd>Mayús+↓</kbd> despliega la lista completa (un renglón por color, con código, precio y existencia), con el cursor en la elegida. <kbd>↑</kbd> <kbd>↓</kbd> recorren la lista; <kbd>Mayús+↑</kbd> regresa a las fichitas en la que quedó el cursor. También funciona desde el renglón sin entrar antes.</li>
+                    <li class="nuevo-paso"><b>Nuevo:</b> en las fichitas, <kbd>Mayús+↓</kbd> despliega la lista completa (un renglón por color, con código, precio y existencia), con el cursor en la elegida. <kbd>↑</kbd> <kbd>↓</kbd> recorren la lista; <kbd>Mayús+↑</kbd> regresa a las fichitas en la que quedó el cursor. También funciona desde el renglón sin entrar antes. En la lista, <kbd>↑</kbd> en la primera deja el cursor en el renglón de la familia, ya cerrada.</li>
                     <li>Arriba, «Apagado (como hoy)»: la misma lista, con el menú desplegado de siempre.</li>
                 </ol>
             </div>
@@ -502,8 +502,9 @@ code { font: 12px var(--f-codigo); }
         estado.fichita = visibles[Math.max(0, Math.min(visibles.length - 1, donde + paso))];
     }
 
-    // La lista completa (Mayús+↓): ↑ ↓ pasan a la variante de arriba o de abajo, que queda como la elegida. Más allá de la primera o
-    // de la última se sale de la familia, como ↑ ↓ desde las fichitas. Av Pág y Re Pág saltan de cinco en cinco sin salir.
+    // La lista completa (Mayús+↓): ↑ ↓ pasan a la variante de arriba o de abajo, que queda como la elegida. En las orillas el cursor da
+    // un paso más, al renglón que se ve junto, y la familia se cierra: ↑ en la primera lo deja en el renglón de la familia (justo
+    // arriba, como en el modo apagado) y ↓ en la última lo pasa al de abajo. Av Pág y Re Pág saltan de cinco en cinco sin salir.
     function moverEnLaLista(paso, sinSalir) {
         var g = estado.renglones[estado.abierta];
         var visibles = [];
@@ -618,10 +619,12 @@ code { font: 12px var(--f-codigo); }
         } else if (t === 'Delete' && estado.apartados.length > 0 && alFinal) {
             estado.apartados.pop();
         } else if (hayLista && modo === 'compacto' && e.shiftKey && t === 'ArrowDown') {
-            // Nuevo: la lista completa. Con el modo apagado, Mayús+↓ sigue siendo ↓, como hoy.
+            // Nuevo: la lista completa (la tabla del documento). Con el modo apagado, Mayús+↓ sigue siendo ↓, como hoy. Dentro de la
+            // lista no hace nada: sostenida, no mueve el cursor ni lo saca de la familia.
             if (!estado.completa) listaCompleta();
-        } else if (hayLista && modo === 'compacto' && e.shiftKey && t === 'ArrowUp') {
-            // Regresa a las fichitas, en la que tenía el cursor; no se pierde lo escrito ni la cantidad.
+        } else if (hayLista && modo === 'compacto' && e.shiftKey && t === 'ArrowUp' && estado.abierta >= 0) {
+            // Regresa a las fichitas, en la que tenía el cursor; no se pierde lo escrito ni la cantidad. En las fichitas no hace
+            // nada: sostenida, no sale de ellas. Sin familia abierta, Mayús+↑ sigue siendo ↑ (más abajo).
             estado.completa = false;
         } else if (hayLista && estado.completa && (t === 'ArrowRight' || t === 'ArrowLeft')) {
             // En la lista completa, ← → no hacen nada: es una lista de arriba abajo y así no se sale por error.
@@ -761,12 +764,13 @@ code { font: 12px var(--f-codigo); }
                     for (var i = 0; i < tope; i++) {
                         var v = g.valores[i];
                         if (compacta && !pasaElFiltro(g, v)) continue;
-                        var clase = (compacta ? (i === aLaVista ? ' elegida' : '') : (i === g.agrega ? ' agrega' : ''))
+                        // Con la lista completa abierta, el encabezado va sin el contorno de «agrega»: Enter agrega la del cursor.
+                        var clase = (compacta ? (i === aLaVista ? ' elegida' : '') : (i === g.agrega && !completa ? ' agrega' : ''))
                             + (modo === 'compacto' && v.existencia <= 0 ? ' sin' : '');
                         fichas += '<button class="vn-valor' + clase + '" id="ficha-' + k + '-' + i + '" tabindex="-1" data-renglon="' + k + '" data-ficha="' + i + '" title="' + esc(v.nombre + ' · ' + pesos(v.precio) + ' · ' + existencia(v.existencia)) + '">'
                             + globito(v) + punto(g, v) + esc(etiqueta(g, v)) + '</button>';
                     }
-                    if (!compacta && g.valores.length > ALA_VISTA) fichas += '<span class="vn-mas-valores">y ' + (g.valores.length - ALA_VISTA) + ' más <kbd>→</kbd></span>';
+                    if (!compacta && !completa && g.valores.length > ALA_VISTA) fichas += '<span class="vn-mas-valores">y ' + (g.valores.length - ALA_VISTA) + ' más <kbd>→</kbd></span>';
                     var sub = compacta
                         ? (elegida ? 'Enter agrega ' + esc(elegida.nombre) + ' · <code>' + elegida.codigo + '</code>' + (aLaVista === g.masVendido ? ' <span class="vn-etiq">más vendido</span>' : '') : 'Ninguno a la vista')
                         : completa ? g.valores.length + ' ' + plural(g.eje) + ' · <kbd>Mayús+↑</kbd> regresa a las fichitas'
@@ -794,8 +798,9 @@ code { font: 12px var(--f-codigo); }
                         g.valores.forEach(function (v, i) {
                             if (!pasaElFiltro(g, v)) return;
                             var act = completa ? i === fichitaALaVista() : lista[estado.indice] && lista[estado.indice][0] === k && lista[estado.indice][1] === i;
-                            var idv = nav++;
-                            html += '<div id="res-' + idv + '" class="vn-res vn-res-valor' + (act ? ' activa' : '') + '" data-renglon="' + k + '" data-valor="' + i + '"><div class="vn-res-texto"><div class="vn-res-nombre">'
+                            // En la lista completa, su propio id: no corren los res-N, que son el lugar entre lo que recorren ↑ ↓.
+                            var idv = completa ? 'completa-' + k + '-' + i : 'res-' + nav++;
+                            html += '<div id="' + idv + '" class="vn-res vn-res-valor' + (act ? ' activa' : '') + '" data-renglon="' + k + '" data-valor="' + i + '"><div class="vn-res-texto"><div class="vn-res-nombre">'
                                 + globito(v) + punto(g, v) + ' ' + esc(etiqueta(g, v)) + (i === g.masVendido ? ' <span class="vn-etiq">más vendido</span>' : '') + '</div>'
                                 + '<div class="vn-res-sub"><code>' + v.codigo + '</code></div></div><div class="vn-res-precio">' + pesos(v.precio) + '</div>'
                                 + '<div class="vn-res-exist ' + existenciaClase(v.existencia) + '">' + existencia(v.existencia) + '</div></div>';
