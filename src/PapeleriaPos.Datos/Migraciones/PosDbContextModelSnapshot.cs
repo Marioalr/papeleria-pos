@@ -2637,6 +2637,35 @@ namespace PapeleriaPos.Datos.Migraciones
                     b.ToTable("ReglasPermiso", (string)null);
                 });
 
+            modelBuilder.Entity("PapeleriaPos.Nucleo.Historico.HistorialDeEleventa", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("ActualizadoUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("CompletoDesdeUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("HastaUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("LlegoAlInicio")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<Guid>("SucursalId")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("SucursalId")
+                        .IsUnique();
+
+                    b.ToTable("HistorialesDeEleventa", (string)null);
+                });
+
             modelBuilder.Entity("PapeleriaPos.Nucleo.Historico.VentaHistorica", b =>
                 {
                     b.Property<Guid>("Id")
@@ -5722,6 +5751,15 @@ namespace PapeleriaPos.Datos.Migraciones
                         .WithMany()
                         .HasForeignKey("SucursalId")
                         .OnDelete(DeleteBehavior.Restrict);
+                });
+
+            modelBuilder.Entity("PapeleriaPos.Nucleo.Historico.HistorialDeEleventa", b =>
+                {
+                    b.HasOne("PapeleriaPos.Nucleo.Catalogo.Sucursal", null)
+                        .WithMany()
+                        .HasForeignKey("SucursalId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("PapeleriaPos.Nucleo.Historico.VentaHistorica", b =>

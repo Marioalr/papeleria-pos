@@ -229,22 +229,16 @@ public partial class BandejaDelCentralTests
     [Fact]
     public async Task Preparar_la_base_con_una_migracion_pendiente_y_la_bandeja_puesta_no_pierde_marcas_ni_la_subida_completa()
     {
-        // La base de una versión anterior (le falta la última migración), con la bandeja encendida y algo marcado.
+        // La base de una versión anterior (le falta la última migración), con la bandeja encendida, todo subido y algo marcado. Se
+        // regresa con la bandeja puesta: la última migración puede traer una tabla nueva que viaja (la marca del historial de eleventa),
+        // y apagarla, regresar y volver a ponerla con el modelo de hoy (como antes) le pondría disparadores a una tabla que esa versión no
+        // tiene. Al regresar, SQLite quita los de la tabla que ya no está.
         await SubirTodoYConfirmarAsync();
         await using (var db = _base.Contexto())
         {
-            await ApagarAsync(db);
             await db.GetService<IMigrator>().MigrateAsync(db.Database.GetMigrations().ToList()[^2]);
-            await AplicarAsync(db, encendida: true);
-            await db.Database.ExecuteSqlRawAsync("UPDATE \"Departamentos\" SET \"Nombre\" = 'Antes de actualizar'");
-            Assert.Single(await db.Database.GetPendingMigrationsAsync());
-        }
-        // Volver a subir todo por haberla apagado no es lo que se prueba aquí: se da por subida.
-        await using (var db = _base.Contexto())
-        {
-            var (epoca, hasta) = await EmpezarSubidaCompletaAsync(db);
-            await LotesDeLaTienda.AlConfirmarAsync(db, epoca, hasta);
             await db.Database.ExecuteSqlRawAsync("UPDATE \"Departamentos\" SET \"Nombre\" = 'Pendiente'");
+            Assert.Single(await db.Database.GetPendingMigrationsAsync());
         }
 
         await using (var db = _base.Contexto())

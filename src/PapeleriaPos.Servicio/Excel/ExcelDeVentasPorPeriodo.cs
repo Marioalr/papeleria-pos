@@ -38,7 +38,7 @@ internal static class ExcelDeVentasPorPeriodo
     public static List<string?> Notas(VentasPorPeriodoDto d) =>
     [
         d.CajaId is { } caja ? $"De la caja: {d.Cajas.FirstOrDefault(c => c.Id == caja)?.Nombre ?? "—"}." : "De todas las cajas.",
-        d.Piloto ? PilotoConEleventa.VentasPorPeriodoDeLaCaja2 : null,
+        d.Piloto ? PilotoConEleventa.VentasPorPeriodo(d) : null,
         TextosDeReportes.ComoCuentaVentasPorPeriodo(d),
         d.DelHistorialTickets > 0
             ? $"Además, el historial de eleventa tiene {Formato.Numero(d.DelHistorialTickets)} {(d.DelHistorialTickets == 1 ? "ticket" : "tickets")} ({Formato.Dinero(d.DelHistorialCentavos)}) de "

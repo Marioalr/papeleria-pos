@@ -87,8 +87,9 @@ public static class TextosDeReportes
     /// </summary>
     public static string Comparacion(ReporteVentasDto r)
     {
-        if (r.Piloto)
-            return "Sin comparar: en el piloto aquí solo está lo de esta caja";
+        if (!r.Compara)
+            return r.Historial is null ? "Sin comparar: en el piloto aquí solo está lo de esta caja"
+                : "Sin comparar: lo de eleventa del año pasado todavía no llega";
         var contra = r.Periodo switch
         {
             PeriodoReporte.Hoy => $"el {Dia(r.DesdeAnterior)}",
@@ -128,7 +129,7 @@ public static class TextosDeReportes
     /// <param name="enPesos">Es dinero: lo del año pasado que no es cero ni sirve para sacar el porcentaje se dice con su cifra.</param>
     public static string? SinCambio(ReporteVentasDto r, long? actual, long? anterior, string sinNada, bool enPesos = false)
     {
-        if (r.Piloto)
+        if (!r.Compara)
             return "sin comparar en el piloto";
         if (r.Anterior is null)
             return "sin ventas el año pasado";
