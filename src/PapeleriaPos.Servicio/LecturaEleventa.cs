@@ -7,6 +7,7 @@ using PapeleriaPos.Eleventa.Importacion;
 using PapeleriaPos.Nucleo;
 using PapeleriaPos.Nucleo.Avisos;
 using PapeleriaPos.Nucleo.Contratos;
+using PapeleriaPos.Nucleo.Historico;
 using PapeleriaPos.Nucleo.Ventas;
 
 namespace PapeleriaPos.Servicio;
@@ -599,38 +600,56 @@ public sealed class LecturaEleventa(
         }
     }
 
-    /// <summary>Pone en el «!» lo que vio esta lectura y quita lo que ya no se ve.</summary>
-    private static async Task AvisarAsync(PosDbContext db, IReadOnlyList<(string Clave, string Titulo, string Texto, NivelAviso Nivel)> avisos, CancellationToken ct)
+    /// <summary>Pone en el «!» lo que vio esta lectura y quita lo que ya no se ve, salvo lo de <paramref name="sinRevisar"/>.</summary>
+    /// <param name="sinRevisar">Claves que esta lectura no revisó (el historial, en una lectura sin él): se quedan como estaban.</param>
+    private static async Task AvisarAsync(PosDbContext db, IReadOnlyList<(string Clave, string Titulo, string Texto, NivelAviso Nivel)> avisos,
+        IReadOnlyList<string> sinRevisar, CancellationToken ct)
     {
         if (await IdentidadDeLaInstalacion.SucursalAsync(db, ct) is not { } sucursal)
             return;
         var registro = new RegistroAvisos(db);
         foreach (var (clave, titulo, texto, nivel) in avisos)
             await registro.PonerAsync(new AvisoNuevo(sucursal, ModulosDeAvisos.Eleventa.Clave, ClaveDeLaLectura + clave, nivel, titulo, texto), ct);
-        await registro.QuitarAsync(sucursal, ModulosDeAvisos.Eleventa.Clave, ClaveDeLaLectura, [.. avisos.Select(a => ClaveDeLaLectura + a.Clave)], ct);
+        await registro.QuitarAsync(sucursal, ModulosDeAvisos.Eleventa.Clave, ClaveDeLaLectura,
+            [.. avisos.Select(a => ClaveDeLaLectura + a.Clave), .. sinRevisar.Select(c => ClaveDeLaLectura + c)], ct);
         await db.SaveChangesAsync(ct);
     }
 
     /// <summary>
     /// Lo cobrado en eleventa que trajo esta lectura, al historial (<see cref="HistorialPorTramos"/>), en su propio alcance (la importación
     /// guarda por lotes y limpia lo que sigue el contexto). Si falla, se dice en el registro y la marca del historial no se mueve: la
-    /// siguiente vuelta lo vuelve a intentar.
+    /// siguiente vuelta lo vuelve a intentar, y mientras tanto lo dice el «!» (<see cref="SinAplicarElHistorial"/>).
     /// </summary>
-    private async Task<ResultadoDelHistorial?> HistorialAsync(VueltaDelHistorial vuelta, DatosEleventa datos, IReadOnlyCollection<int>? cajas,
-        DateTime fotoUtc, DateTime ahora, CancellationToken ct)
+    /// <returns>Lo que hizo, o por qué no se pudo aplicar.</returns>
+    private async Task<(ResultadoDelHistorial? Resultado, string? Error)> HistorialAsync(VueltaDelHistorial vuelta, DatosEleventa datos,
+        IReadOnlyCollection<int>? cajas, DateTime fotoUtc, DateTime ahora, CancellationToken ct)
     {
         try
         {
             using var alcance = alcances.CreateScope();
             var db = alcance.ServiceProvider.GetRequiredService<PosDbContext>();
-            return await HistorialPorTramos.AplicarAsync(db, vuelta, datos, cajas, fotoUtc, ahora, ct);
+            return (await HistorialPorTramos.AplicarAsync(db, vuelta, datos, cajas, fotoUtc, ahora, ct), null);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             log.LogWarning(ex, "Lectura de eleventa · el historial no se pudo aplicar (la lectura sí; la marca del historial no se movió): {Error}", ex.Message);
-            return null;
+            return (null, ex.Message);
         }
     }
+
+    private const string ClaveHistorial = "historial";
+    private const string TituloHistorial = "Lo cobrado en eleventa no se pudo pasar al historial";
+
+    /// <summary>
+    /// El texto del «!» cuando la lectura se aplicó y el historial no (auditoría 2, D12; revisión del PR #371): la marca se detiene, y los
+    /// reportes y el sugerido dejan de contar lo nuevo de eleventa. Se quita con la primera lectura que lo aplica.
+    /// </summary>
+    public static string SinAplicarElHistorial(HistorialDeEleventa? marca) =>
+        (marca is { } m
+            ? $"Los reportes y el sugerido cuentan lo cobrado en eleventa solo hasta el {HoraMexico.ALocal(m.HastaUtc):dd/MM/yyyy HH:mm}: "
+            : "Los reportes y el sugerido todavía no cuentan lo cobrado en eleventa: ")
+        + "la lectura trae precios y existencias, pero lo cobrado allá no se pudo pasar al historial de esta caja. Se vuelve a intentar en cada "
+        + "lectura; el motivo está en el registro del servicio.";
 
     private readonly SemaphoreSlim _ahora = new(0, 1);
     // Una lectura a la vez: la de cada vuelta y la que pide quien acepta un conteo (ILecturaFresca) no se enciman.
@@ -853,8 +872,8 @@ public sealed class LecturaEleventa(
             // El historial, ya sin el candado de la bandeja: lo que escribió el puente se reconoce por su marca, esté quieta o no. Aparte: si
             // no se puede aplicar, la lectura ya se aplicó y la marca del historial no se mueve.
             candado?.Dispose();
-            var delHistorial = historial is not null && datos.Historial is not null
-                ? await HistorialAsync(historial, datos, cajas?.Todas, antesDeLeer, ahora, ct) : null;
+            var (delHistorial, sinHistorial) = historial is not null && datos.Historial is not null
+                ? await HistorialAsync(historial, datos, cajas?.Todas, antesDeLeer, ahora, ct) : (null, null);
             var avisos = new Dictionary<string, int>(resultado.Avisos);
             foreach (var (aviso, veces) in delHistorial?.Avisos ?? [])
                 avisos[aviso] = avisos.GetValueOrDefault(aviso) + veces;
@@ -883,12 +902,16 @@ public sealed class LecturaEleventa(
             // Las ventas «a mano» que el historial no pudo ligar a un solo ticket: quizá cuentan dos veces (auditoría 2, D12).
             if (await HistorialPorTramos.AManoSinDecidirAsync(db, ct) is { Count: > 0 } sinDecidir)
                 delSigno.Add((ClaveAMano, TituloAMano, HistorialPorTramos.AvisoAMano(sinDecidir), NivelAviso.Atencion));
+            // El historial se pidió y no se pudo aplicar: la marca no se mueve, y los reportes y el sugerido dejan de contar lo nuevo de eleventa
+            // (auditoría 2, D12; revisión del PR #371). Una lectura sin el historial (la que pide quien acepta un conteo) no lo quita: no lo probó.
+            if (sinHistorial is not null)
+                delSigno.Add((ClaveHistorial, TituloHistorial, SinAplicarElHistorial(historial!.Marca), NivelAviso.Atencion));
             foreach (var deLaLectura in delSigno)
                 avisos[deLaLectura.Texto] = 1;
             // La lectura ya se aplicó: si no se pueden guardar los avisos, se dice en el registro y se intenta en la siguiente; no la tumba.
             try
             {
-                await AvisarAsync(db, delSigno, ct);
+                await AvisarAsync(db, delSigno, conHistorial ? [] : [ClaveHistorial], ct);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {

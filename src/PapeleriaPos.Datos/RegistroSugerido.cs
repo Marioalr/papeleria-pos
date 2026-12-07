@@ -142,21 +142,30 @@ public sealed class RegistroSugerido(PosDbContext db)
     }
 
     /// <summary>
+    /// Desde cuánto atraso de la marca del historial lo dice el sugerido: un día sin traer lo de eleventa ya se nota en lo que pide; una
+    /// noche con la PC apagada, no (2026-12-07, revisión del PR #371: «por revisar»).
+    /// </summary>
+    public static readonly TimeSpan AtrasoDelHistorial = TimeSpan.FromHours(24);
+
+    /// <summary>
     /// En el piloto: si lo cobrado en eleventa no está completo en el historial desde donde el sugerido cuenta lo vendido (un año y las
-    /// semanas recientes), lo dice; el sugerido pediría de menos lo que se vende en eleventa (auditoría 2, A11-02).
+    /// semanas recientes), o se quedó atrás (la marca no avanza: la lectura no lo puede aplicar, o el historial se apagó), lo dice; el
+    /// sugerido pediría de menos lo que se vende en eleventa (auditoría 2, A11-02).
     /// </summary>
     private async Task<string?> NotaDelPilotoAsync(Guid sucursalId, DateOnly hoy, CancellationToken ct)
     {
         var desde = HoraMexico.AUtc(DesdeDeLasVentas(hoy).ToDateTime(TimeOnly.MinValue));
-        return await ReportesDeVentas.MarcaAsync(db, sucursalId, ct) switch
-        {
-            null => "La tienda cobra también en eleventa, y lo cobrado allá todavía no llega al historial de esta caja: el sugerido cuenta lo "
-                + "vendido aquí y lo de eleventa de cuando se armó la base, y puede pedir de menos.",
-            { LlegoAlInicio: false } marca when marca.CompletoDesdeUtc > desde =>
-                $"Lo cobrado en eleventa llega al historial desde el {HoraMexico.ALocal(marca.CompletoDesdeUtc):dd/MM/yyyy} (la caja lo va "
-                + "trayendo): lo de antes, que el sugerido usa para la temporada, todavía no está completo y puede pedir de menos.",
-            _ => null,
-        };
+        if (await ReportesDeVentas.MarcaAsync(db, sucursalId, ct) is not { } marca)
+            return "La tienda cobra también en eleventa, y lo cobrado allá todavía no llega al historial de esta caja: el sugerido cuenta lo "
+                + "vendido aquí y lo de eleventa de cuando se armó la base, y puede pedir de menos.";
+        var notas = new List<string>();
+        if (!marca.LlegoAlInicio && marca.CompletoDesdeUtc > desde)
+            notas.Add($"Lo cobrado en eleventa llega al historial desde el {HoraMexico.ALocal(marca.CompletoDesdeUtc):dd/MM/yyyy} (la caja lo va "
+                + "trayendo): lo de antes, que el sugerido usa para la temporada, todavía no está completo y puede pedir de menos.");
+        if (Ahora - marca.HastaUtc > AtrasoDelHistorial)
+            notas.Add($"Lo cobrado en eleventa está en el historial solo hasta el {HoraMexico.ALocal(marca.HastaUtc):dd/MM/yyyy HH:mm}: lo vendido "
+                + "allá después no cuenta, y el sugerido puede pedir de menos.");
+        return notas.Count > 0 ? string.Join(" ", notas) : null;
     }
 
     /// <summary>Desde qué día cuenta lo vendido: un año y las semanas recientes (la temporada).</summary>

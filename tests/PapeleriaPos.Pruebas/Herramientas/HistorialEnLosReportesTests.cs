@@ -307,4 +307,52 @@ public sealed class HistorialEnLosReportesTests : IAsyncDisposable
             await db.HistorialesDeEleventa.ExecuteUpdateAsync(u => u.SetProperty(h => h.LlegoAlInicio, true));
         Assert.Null(await NotaAsync());
     }
+
+    /// <summary>
+    /// El sugerido del piloto cuando la marca se quedó atrás (revisión del PR #371): la lectura no ha podido aplicar el historial, o se apagó.
+    /// Con más de un día sin lo de eleventa (<see cref="RegistroSugerido.AtrasoDelHistorial"/>) lo dice, con hasta cuándo; con menos (una
+    /// noche con la PC apagada), no. Si además lo de antes no está completo, dice las dos cosas.
+    /// </summary>
+    [Fact]
+    public async Task El_sugerido_del_piloto_dice_si_lo_de_eleventa_se_quedo_atras()
+    {
+        var hoy = Ahora.Date;
+        var (t, _) = await ImportarAsync(new DatosEleventa
+        {
+            Departamentos = [new(1, "Escritura", true)],
+            Productos = [new FilaProducto(1, "P1", "Pluma", 'U', 1, 4, 10, 0, 1, false)],
+            Tickets = [new FilaTicket(11, 101, hoy.AddHours(9), 10, false)],
+        });
+        async Task<string?> NotaAsync()
+        {
+            await using var db = _base!.Contexto();
+            return (await new RegistroSugerido(db).CalcularAsync(t.SucursalId, t.Dueno.Id, true)).Nota;
+        }
+        async Task MarcaHastaAsync(DateTime hasta)
+        {
+            await using var db = _base!.Contexto();
+            await db.HistorialesDeEleventa.ExecuteUpdateAsync(u => u.SetProperty(h => h.HastaUtc, HoraMexico.AUtc(hasta)));
+        }
+        await using (var db = _base!.Contexto())
+        {
+            db.HistorialesDeEleventa.Add(new HistorialDeEleventa
+            {
+                SucursalId = t.SucursalId, CompletoDesdeUtc = HoraMexico.AUtc(hoy.AddDays(-400)), HastaUtc = HoraMexico.AUtc(Ahora.AddHours(-23)),
+                LlegoAlInicio = true,
+            });
+            await db.SaveChangesAsync();
+        }
+
+        Assert.Null(await NotaAsync());
+        await MarcaHastaAsync(Ahora.AddHours(-30));
+        var atrasada = await NotaAsync();
+        Assert.Contains($"solo hasta el {Ahora.AddHours(-30):dd/MM/yyyy HH:mm}", atrasada);
+        Assert.Contains("pedir de menos", atrasada);
+        await using (var db = _base!.Contexto())
+            await db.HistorialesDeEleventa.ExecuteUpdateAsync(u => u.SetProperty(h => h.LlegoAlInicio, false)
+                .SetProperty(h => h.CompletoDesdeUtc, HoraMexico.AUtc(hoy.AddDays(-180))));
+        var lasDos = await NotaAsync();
+        Assert.Contains($"desde el {hoy.AddDays(-180):dd/MM/yyyy}", lasDos);
+        Assert.Contains($"solo hasta el {Ahora.AddHours(-30):dd/MM/yyyy HH:mm}", lasDos);
+    }
 }

@@ -164,6 +164,55 @@ public sealed class HistorialPorTramosConEleventaTests
     }
 
     /// <summary>
+    /// La lectura se aplica pero el historial no (revisión del PR #371): la marca no se mueve, lo cobrado no entra y el «!» lo dice, con hasta
+    /// cuándo cuentan lo de eleventa los reportes y el sugerido. Una lectura sin el historial (la de quien acepta un conteo) no lo quita, porque
+    /// no lo probó; la primera que sí lo aplica, sí.
+    /// </summary>
+    [FactConFirebird]
+    public async Task Si_el_historial_no_se_puede_aplicar_la_marca_no_se_mueve_y_el_signo_lo_dice_hasta_que_se_aplica()
+    {
+        var (e, _) = await PilotoDePrueba.EleventaAsync();
+        await using var eleventa = e;
+        await using var servicio = await ServicioDePrueba.CrearAsync(ConHistorial(e.Servidor));
+        var c = await AbrirAsync(servicio, await MapearAsync(servicio));
+        await EsperarPrimeraLecturaAsync(c);
+        var antes = (await MarcaAsync(servicio))!;
+        async Task<List<AvisoDto>> SignoAsync() =>
+            [.. (await c.Http.GetFromJsonAsync<List<AvisoDto>>($"api/sucursales/{c.Datos.SucursalId}/avisos?cajaId={c.Datos.Id}"))!
+                .Where(a => a.Clave == LecturaEleventa.ClaveDeLaLectura + "historial")];
+        async Task MarcaQueTruenaAsync(bool truena)
+        {
+            await using var db = servicio.Base();
+            await db.Database.ExecuteSqlRawAsync(truena
+                ? "CREATE TRIGGER prueba_la_marca_truena BEFORE UPDATE ON HistorialesDeEleventa BEGIN SELECT RAISE(ABORT, 'la marca no se puede guardar'); END"
+                : "DROP TRIGGER prueba_la_marca_truena");
+        }
+
+        // Algo que hace tronar el guardado del historial y nada más (la marca va en la misma transacción que lo cobrado).
+        await MarcaQueTruenaAsync(true);
+        var nuevo = await EnvioEleventa.MandarAsync(e.Conexion, Principal, Plumas(HoraLocal(0), 1));
+        await LeerAsync(c);
+
+        var sinAplicar = (await MarcaAsync(servicio))!;
+        Assert.Equal((antes.HastaUtc, antes.ActualizadoUtc), (sinAplicar.HastaUtc, sinAplicar.ActualizadoUtc));
+        Assert.DoesNotContain(nuevo.TicketId, (await HistorialAsync(servicio)).Keys);
+        var aviso = Assert.Single(await SignoAsync());
+        Assert.Equal(NivelAviso.Atencion, aviso.Nivel);
+        Assert.Contains($"solo hasta el {HoraMexico.ALocal(antes.HastaUtc):dd/MM/yyyy HH:mm}", aviso.Texto);
+
+        // Una lectura sin el historial no lo quita.
+        Assert.Null(await ((ILecturaFresca)servicio.Fabrica.Services.GetRequiredService<LecturaEleventa>()).LeerAsync(CancellationToken.None));
+        Assert.Single(await SignoAsync());
+
+        // Ya se puede guardar: la siguiente lectura lo aplica, la marca avanza y el «!» se quita.
+        await MarcaQueTruenaAsync(false);
+        await LeerAsync(c);
+        Assert.True((await MarcaAsync(servicio))!.HastaUtc > antes.HastaUtc);
+        Assert.Contains(nuevo.TicketId, (await HistorialAsync(servicio)).Keys);
+        Assert.Empty(await SignoAsync());
+    }
+
+    /// <summary>
     /// Una venta de la caja 2 que alguien anotó a mano en eleventa, y dos tickets de allá (de la caja del puente, con su total, a esa hora) que
     /// pueden ser ella (auditoría 2, D12): los dos entran al historial y el «!» lo dice. En la pantalla del puente se leen en vivo: «Es esta» saca
     /// ese del historial y apaga el «!»; volver a decidir regresa el de antes; si uno ya no está en eleventa, solo queda «Ninguna es», que trae de
