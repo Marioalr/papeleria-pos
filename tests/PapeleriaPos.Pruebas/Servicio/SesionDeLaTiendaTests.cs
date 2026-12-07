@@ -122,6 +122,32 @@ public sealed class SesionDeLaTiendaTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Los_avisos_del_signo_se_leen_con_la_llave_y_los_de_para_revisar_solo_con_la_sesion_de_quien_los_pide()
+    {
+        var caja = await CajaAsync();
+        var cajero = await IdAsync("cajero");
+        var encargado = await IdAsync("encargado");
+        string Avisos(Guid? usuarioId = null) =>
+            $"api/sucursales/{_sucursal}/avisos?cajaId={caja.Caja.Id}{(usuarioId is { } u ? $"&usuarioId={u}" : "")}";
+
+        // Sin decir quién (lo de antes del #354): basta la llave de la caja, sin sesión.
+        Assert.True((await _red.PorTls(caja.Llave).GetAsync(Avisos())).IsSuccessStatusCode);
+
+        // Diciendo quién (los de «Para revisar» los ve quien entró): sin sesión, no; con la de otra persona, tampoco.
+        var sinSesion = await _red.PorTls(caja.Llave).GetAsync(Avisos(encargado));
+        Assert.Equal(HttpStatusCode.Unauthorized, sinSesion.StatusCode);
+        Assert.Equal(SesionEnLasRutas.CodigoSesionRequerida, await CodigoAsync(sinSesion));
+        var entrada = await _red.PorTls(caja.Llave).PostAsJsonAsync($"api/cajas/{caja.Caja.Id}/sesion", new SolicitudEntradaFicha(cajero, "1111"));
+        Assert.True(entrada.IsSuccessStatusCode, await entrada.Content.ReadAsStringAsync());
+        var deOtro = await ConSesion(_red.PorTls(caja.Llave), Sesion(entrada)).GetAsync(Avisos(encargado));
+        Assert.Equal(HttpStatusCode.Forbidden, deOtro.StatusCode);
+        Assert.Equal(SesionEnLasRutas.CodigoOtraPersona, await CodigoAsync(deOtro));
+
+        // Con la suya, sí.
+        Assert.True((await ConSesion(_red.PorTls(caja.Llave), Sesion(entrada)).GetAsync(Avisos(cajero))).IsSuccessStatusCode);
+    }
+
+    [Fact]
     public async Task Por_el_HTTP_de_la_red_no_se_entrega_sesion_y_escribiendo_el_usuario_solo_se_entra_en_esta_pc()
     {
         var caja = await CajaAsync();
