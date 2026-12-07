@@ -166,10 +166,28 @@ public sealed partial class ClienteCaja(HttpClient http, ConexionCaja conexion, 
     public Task<List<CajaDto>> CajasAsync() =>
         ConRespaldoAsync(async () => (await _http.GetAsync<List<CajaDto>>("api/cajas"))!, l => l.Cajas());
 
-    public Task<SesionDto> EntrarAsync(string usuario, string pin)
+    public async Task<SesionDto> EntrarAsync(string usuario, string pin)
     {
         Sesion.Olvidar();
-        return ConRespaldoAsync(() => _http.PostAsync<SesionDto>("api/sesion", new SolicitudEntrada(usuario, pin)), l => l.Entrar(usuario, pin));
+        QuienEntro = null;
+        var sesion = await ConRespaldoAsync(() => _http.PostAsync<SesionDto>("api/sesion", new SolicitudEntrada(usuario, pin)), l => l.Entrar(usuario, pin));
+        Entro(sesion.UsuarioId);
+        return sesion;
+    }
+
+    /// <summary>
+    /// Quien entró en este circuito (revisión del #365, Q1). Lo ponen entrar con el PIN (también sin conexión, con la copia) y crear la
+    /// tienda; lo quita salir. Si la sesión se pierde, sigue siendo la misma persona hasta que salga o entre otra. Lo que la caja lee sola
+    /// con el id de alguien (la lista de F2) lo revisa contra esto: la sesión del circuito no dice de quién es.
+    /// </summary>
+    public Guid? QuienEntro { get; private set; }
+
+    /// <summary>Entró esta persona: la lista de F2 de otra (lleva costos) se olvida aquí.</summary>
+    private void Entro(Guid usuarioId)
+    {
+        QuienEntro = usuarioId;
+        if (UltimaListaDeF2 is { } lista && lista.UsuarioId != usuarioId)
+            UltimaListaDeF2 = null;
     }
 
     /// <summary>Las fichas de la entrada: quién entra en esta caja, con su letra. Sin conexión, de la copia local.</summary>
@@ -178,11 +196,14 @@ public sealed partial class ClienteCaja(HttpClient http, ConexionCaja conexion, 
 
     /// <summary>Entrar con la ficha que se tocó y el PIN. Sin conexión, el PIN se revisa con la copia local.</summary>
     /// <remarks>La sesión del servicio (auditoría 2, 2G) llega en la cabecera de la respuesta; sin conexión no hay, y al volver se pide el PIN.</remarks>
-    public Task<SesionDto> EntrarAsync(Guid cajaId, Guid usuarioId, string pin)
+    public async Task<SesionDto> EntrarAsync(Guid cajaId, Guid usuarioId, string pin)
     {
         Sesion.Olvidar();
-        return ConRespaldoAsync(() => _http.PostAsync<SesionDto>($"api/cajas/{cajaId}/sesion", new SolicitudEntradaFicha(usuarioId, pin)),
+        QuienEntro = null;
+        var sesion = await ConRespaldoAsync(() => _http.PostAsync<SesionDto>($"api/cajas/{cajaId}/sesion", new SolicitudEntradaFicha(usuarioId, pin)),
             l => l.Entrar(usuarioId, pin));
+        Entro(sesion.UsuarioId);
+        return sesion;
     }
 
     /// <summary>
@@ -1734,12 +1755,24 @@ public sealed partial class ClienteCaja(HttpClient http, ConexionCaja conexion, 
     /// </summary>
     public async Task PonerAlDiaListaDeF2Async(Guid sucursalId, ResumenPorCobrarDto resumen)
     {
+        // Solo con la persona que entró (revisión del #365, Q1): la lista es de quien la vio, y leerla con su id y la sesión de otra persona
+        // la frena el filtro (otra-persona). Si ya no es suya, se olvida: F2 tampoco la usaría.
+        if (UltimaListaDeF2 is { } deOtra && deOtra.UsuarioId != QuienEntro)
+        {
+            if (ReferenceEquals(UltimaListaDeF2, deOtra))
+                UltimaListaDeF2 = null;
+            return;
+        }
         if (UltimaListaDeF2 is not { } antes || antes.SucursalId != sucursalId || antes.Firma == resumen.FirmaDeLaSucursal
             || Interlocked.Exchange(ref _poniendoAlDiaF2, 1) == 1)
             return;
         try
         {
-            var trabajos = await ImpresionesPorCobrarAsync(antes.SucursalId, antes.UsuarioId, antes.Todas);
+            List<ImpresionPorCobrarDto> trabajos;
+            // De fondo: nadie la pidió (el chip de arriba, con su reloj y después de cobrar). Si la sesión ya no vale, no levanta «Pon tu PIN
+            // para seguir»: lo pide lo siguiente que haga la persona.
+            using (SesionDelCircuito.DeFondo())
+                trabajos = await ImpresionesPorCobrarAsync(antes.SucursalId, antes.UsuarioId, antes.Todas);
             // Si F2 la cambió mientras tanto, se queda la de F2.
             if (ReferenceEquals(UltimaListaDeF2, antes))
                 UltimaListaDeF2 = antes with { Trabajos = trabajos, Firma = resumen.FirmaDeLaSucursal, DeLaSucursal = resumen.DeLaSucursal };
@@ -2093,8 +2126,13 @@ public sealed partial class ClienteCaja(HttpClient http, ConexionCaja conexion, 
     /// La tienda que empieza de cero (2026-10-31): en una base nueva, la sucursal, la cuenta del dueño y esta caja, de una vez. Solo la
     /// caja de la misma PC del servicio; desde otra, el servicio dice que se termine primero en la caja principal.
     /// </summary>
-    public Task<TiendaNuevaDto> TiendaNuevaAsync(Uri servicio, SolicitudTiendaNueva solicitud) =>
-        _http.PostAsync<TiendaNuevaDto>("api/alta/tienda-nueva", solicitud, servicio: servicio);
+    public async Task<TiendaNuevaDto> TiendaNuevaAsync(Uri servicio, SolicitudTiendaNueva solicitud)
+    {
+        var creada = await _http.PostAsync<TiendaNuevaDto>("api/alta/tienda-nueva", solicitud, servicio: servicio);
+        // Crea al dueño y su sesión, que llega en la respuesta: el dueño entra (QuienEntro).
+        Entro(creada.Sesion.UsuarioId);
+        return creada;
+    }
 
     /// <summary>
     /// Lo que dice de sí misma la caja principal (Configuración › Acerca de y › Cajas: su versión y si es «La única caja», 2026-10-31).

@@ -142,14 +142,14 @@ public sealed class PuenteConSesionTests
         }
     }
 
-    private static async Task<Guid> IdAsync(ServicioDePrueba servicio, string usuario)
+    internal static async Task<Guid> IdAsync(ServicioDePrueba servicio, string usuario)
     {
         await using var db = servicio.Base();
         return await db.Usuarios.Where(u => u.NombreUsuario == usuario).Select(u => u.Id).SingleAsync();
     }
 
     /// <summary>La caja principal dada de alta en su misma PC, que habla con su servicio por localhost, con dirección y con su llave.</summary>
-    private static async Task<(WebApplicationFactory<Program> Red, CajaDto Caja, ConexionCaja Conexion)> PrincipalAsync(ServicioDePrueba servicio)
+    internal static async Task<(WebApplicationFactory<Program> Red, CajaDto Caja, ConexionCaja Conexion)> PrincipalAsync(ServicioDePrueba servicio)
     {
         var red = servicio.ConDirecciones();
         var caja = (await red.DesdeEstaPc().GetFromJsonAsync<List<CajaDto>>("api/cajas"))!.First(c => c.Serie == "");

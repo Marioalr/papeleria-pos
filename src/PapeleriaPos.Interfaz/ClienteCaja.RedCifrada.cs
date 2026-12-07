@@ -47,10 +47,11 @@ public sealed partial class ClienteCaja
 
     /// <summary>
     /// Salir: el servicio cierra la sesión de este circuito (las de otros navegadores con la misma llave siguen). Si no contesta, se olvida
-    /// aquí igual: vence sola.
+    /// aquí igual: vence sola. Ya no hay nadie en el circuito (<see cref="ClienteCaja.QuienEntro"/>).
     /// </summary>
     public async Task SalirAsync()
     {
+        QuienEntro = null;
         if (Sesion.Texto is null)
             return;
         try
