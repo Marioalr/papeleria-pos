@@ -149,8 +149,10 @@ public static class ApiControl
             await control.ExigirParaVerAsync(usuarioId, caja.SucursalId, AccionControlada.ConsultarBitacora);
             var registros = await control.ConsultarAsync(caja.SucursalId,
                 HoraMexico.AUtc(desde.ToDateTime(TimeOnly.MinValue)), HoraMexico.AUtc(hasta.AddDays(1).ToDateTime(TimeOnly.MinValue)));
-            // Los que traen lo completo de lo que cambiaron (las importaciones de Excel): son pocos, se leen todos.
-            var conDetalle = (await db.DetallesBitacora.AsNoTracking().Select(d => d.BitacoraId).ToListAsync()).ToHashSet();
+            // Los que traen lo completo de lo que cambiaron (las importaciones de Excel): son pocos, se leen todos. La marca de la bandeja (2G)
+            // también lleva su detalle (de qué turno es), pero no un Excel.
+            var conDetalle = (await db.DetallesBitacora.AsNoTracking().Where(d => d.Tipo == DetalleBitacora.ImportacionDeExcel).Select(d => d.BitacoraId)
+                .ToListAsync()).ToHashSet();
             // Sin «Ver costos, utilidad y margen», sin los costos: ni el monto que es un costo ni los que dice el texto (auditoría 2, A0-02).
             var conCostos = await control.PuedeAsync(usuarioId, AccionControlada.VerUtilidad);
             return registros.Select(r => new BitacoraDto(HoraMexico.ALocal(r.Registro.FechaUtc), r.Usuario, r.Registro.Accion,

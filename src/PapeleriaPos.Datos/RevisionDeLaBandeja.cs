@@ -40,6 +40,9 @@ public sealed class RevisionDeLaBandeja(PosDbContext db)
     /// <summary>Al final del detalle de todo lo que sube con la bandeja: la consulta de la bitácora lo enseña así.</summary>
     public const string SubioSinConexion = " · subió sin conexión";
 
+    /// <summary>En el renglón del día que llega (<see cref="ElDiaQueLlega"/>): su hora es la de la caja principal, no la de la caja.</summary>
+    public const string LoAnotoLaCaja = " · lo anotó la caja el ";
+
     /// <summary>
     /// Lo que la caja anota sin conexión (<c>Contingencia</c>): lo del cobro, las entradas y salidas, quitar un renglón y las dos notas de
     /// «Configuración de la tienda» (lo que no subió y ya se anotó en eleventa, la base dañada que ya se revisó). Un intento negado puede ser
@@ -214,7 +217,7 @@ public sealed class RevisionDeLaBandeja(PosDbContext db)
         return new Bitacora
         {
             SucursalId = renglon.SucursalId, CajaId = renglon.CajaId, UsuarioId = renglon.UsuarioId, Accion = renglon.Accion,
-            Detalle = $"{renglon.Detalle[..^SubioSinConexion.Length]} · lo anotó la caja el "
+            Detalle = $"{renglon.Detalle[..^SubioSinConexion.Length]}{LoAnotoLaCaja}"
                 + $"{anotado.ToString("dd/MM/yyyy 'a las' HH:mm", CultureInfo.InvariantCulture)}{SubioSinConexion}",
             MontoCentavos = renglon.MontoCentavos, VentaId = renglon.VentaId, AutorizoId = renglon.AutorizoId, Resultado = renglon.Resultado,
             FechaUtc = ahora, EnContingencia = true,

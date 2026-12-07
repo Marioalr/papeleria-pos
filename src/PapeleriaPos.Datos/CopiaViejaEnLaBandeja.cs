@@ -119,13 +119,21 @@ public sealed class CopiaViejaEnLaBandeja(PosDbContext db)
             quienes.Add(new QuienDecidio(quien, [b.Accion]));
         if (b.Resultado == ResultadoBitacora.Autorizado && b.AutorizoId is { } autorizo)
             quienes.Add(new QuienDecidio(autorizo, [b.Accion]));
+        return await RevisarAsync(sucursalId, cajaId, await TurnoDelRenglonAsync(db, b, cajaId, ct), b.CopiaVersion, quienes, ct, b.FechaUtc);
+    }
+
+    /// <summary>
+    /// El turno de un renglón que anotó la caja sin conexión: el de su venta o, sin ella, el de la caja abierto a esa hora (con el reloj de la
+    /// caja); vacío si no hay ninguno.
+    /// </summary>
+    public static async Task<Guid?> TurnoDelRenglonAsync(PosDbContext db, BitacoraContingenciaDto b, Guid cajaId, CancellationToken ct = default)
+    {
         var turno = b.VentaId is { } ventaId
             ? await db.Ventas.AsNoTracking().Where(v => v.Id == ventaId && v.CajaId == cajaId).Select(v => (Guid?)v.TurnoId).FirstOrDefaultAsync(ct)
             : null;
-        turno ??= await db.Turnos.AsNoTracking()
+        return turno ?? await db.Turnos.AsNoTracking()
             .Where(t => t.CajaId == cajaId && t.AbiertoUtc <= b.FechaUtc && (t.CerradoUtc == null || t.CerradoUtc >= b.FechaUtc))
             .OrderByDescending(t => t.AbiertoUtc).Select(t => (Guid?)t.Id).FirstOrDefaultAsync(ct);
-        return await RevisarAsync(sucursalId, cajaId, turno, b.CopiaVersion, quienes, ct, b.FechaUtc);
     }
 
     /// <param name="cuandoUtc">Sin turno: la hora de lo hecho, para el día con que se amarra el renglón.</param>
