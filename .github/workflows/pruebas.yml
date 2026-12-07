@@ -1,8 +1,10 @@
 # Las pruebas en cada PR, también en los apilados sobre otro PR. En Windows corren todas (la tienda es Windows); en
 # Linux, porque ahí se programa, las del POS (PapeleriaPos.Pruebas) y las del módulo de impresión que no necesitan
 # Windows (tests/Impresiones/PapeleriaPos.Impresiones.Pruebas; las de su agente son solo de Windows). Los PR que solo
-# cambian documentación no las corren, y un push nuevo cancela la corrida anterior del mismo PR: el repositorio es
-# privado y los minutos de Windows cuentan doble.
+# cambian documentación no las corren, y un push nuevo cancela la corrida anterior del mismo PR. No es por costo: el
+# repositorio es público y en los runners estándar de GitHub no se cobran minutos (según la documentación de facturación
+# de GitHub Actions, revisada el 2026-12-06). Es para no gastar en corridas que ya no sirven los trabajos que la cuenta
+# puede correr a la vez (GitHub les pone un tope), ni el tiempo de los demás PR.
 #
 # La regla «Pruebas antes de fusionar» de main pide que «windows» y «linux» pasen. Por eso un PR de solo documentación no
 # se salta todo el flujo (con paths-ignore las dos se quedaban esperando y el PR no se podía fusionar, como el #81): las
@@ -65,7 +67,12 @@ jobs:
     # Con la mudanza (2026-11-13) pasa de 40: con 45 se cortó a la mitad de las pruebas, sin ninguna falla. Y según el runner, el paso
     # de las pruebas va de 28 a 50 minutos (corridas del 9 al 13 de noviembre): con 60 quedaba justa.
     # El 2026-11-30 el trabajo completo ya tarda de 69 a 73 minutos y con 75 se canceló dos veces sin ninguna falla.
-    timeout-minutes: 110
+    # El 2026-12-06, en PR sin nada raro, tardó de 54 a 93 minutos según la máquina que tocó, y el #365 se cortó en 110 sin ninguna
+    # prueba colgada. Ahora 150. Lo que sí se cuelga lo corta --blame-hang (en el paso de las pruebas), y ese corte NO es por prueba
+    # sino por inactividad: corta cuando en 10 minutos ninguna prueba empieza ni termina. Por eso una prueba colgada se corta 10
+    # minutos después de que terminan las demás, y este plazo tiene que quedar arriba de lo que tarda la suite + 10. Si un PR sin
+    # nada raro vuelve a llegar a unos 120 minutos (el 80 % de 150), lo que sigue es partir la suite, no volver a subir el plazo.
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
 
@@ -75,8 +82,12 @@ jobs:
 
       # El tiempo de cada prueba, en un .trx por proyecto (2026-12-01: con la bandeja del central, #269, el paso pasó de 55-65 a 95-105
       # minutos solo en Windows, y la salida normal no dice qué pruebas tardan). Se guarda unos días para comparar corridas.
+      # El corte por inactividad (--blame-hang; ver el plazo del trabajo): si en 10 minutos ninguna prueba empieza ni termina, corta
+      # las pruebas y dice en este paso cuál seguía corriendo (el .trx no la nombra: solo trae las que terminaron). Sin volcado de
+      # memoria: pesa mucho y el repositorio es público. En las corridas buenas del 2026-12-06 la prueba más lenta tardó 2.5 minutos,
+      # y nunca pasó más de 1.3 sin que alguna empezara o terminara.
       - name: Pruebas
-        run: dotnet test -c Release --logger trx --results-directory resultados-pruebas
+        run: dotnet test -c Release --blame-hang --blame-hang-timeout 10m --blame-hang-dump-type none --logger trx --results-directory resultados-pruebas
 
       - name: Guardar los tiempos de las pruebas
         # También si se pasa del límite: es cuando más hace falta saber qué tardó.
@@ -94,7 +105,11 @@ jobs:
     runs-on: ubuntu-latest
     # Con la mudanza (2026-11-13) tardó hasta 39 de sus 45 minutos, y después se sumó la prueba de punta a punta.
     # El 2026-11-30 llegó a 54 minutos.
-    timeout-minutes: 80
+    # El 2026-12-06, en PR sin nada raro, tardó de 48 a 74 minutos según la máquina que tocó, y el #365 se cortó en 80 sin ninguna
+    # prueba colgada. Ahora 110. El mismo corte por inactividad que «windows» (no por prueba): una prueba colgada se corta 10 minutos
+    # después de que terminan las demás, así que este plazo tiene que quedar arriba de lo que tardan las dos suites + 10. Si un PR
+    # sin nada raro vuelve a llegar a unos 88 minutos (el 80 % de 110), lo que sigue es partir la suite, no volver a subir el plazo.
+    timeout-minutes: 110
     steps:
       - uses: actions/checkout@v4
 
@@ -102,11 +117,12 @@ jobs:
         with:
           dotnet-version: '10.0.x'
 
+      # El mismo corte por inactividad que en «windows» (--blame-hang, sin volcado).
       - name: Pruebas
-        run: dotnet test tests/PapeleriaPos.Pruebas -c Release --logger trx --results-directory resultados-pruebas
+        run: dotnet test tests/PapeleriaPos.Pruebas -c Release --blame-hang --blame-hang-timeout 10m --blame-hang-dump-type none --logger trx --results-directory resultados-pruebas
 
       - name: Pruebas del módulo de impresión
-        run: dotnet test tests/Impresiones/PapeleriaPos.Impresiones.Pruebas -c Release --logger trx --results-directory resultados-pruebas
+        run: dotnet test tests/Impresiones/PapeleriaPos.Impresiones.Pruebas -c Release --blame-hang --blame-hang-timeout 10m --blame-hang-dump-type none --logger trx --results-directory resultados-pruebas
 
       - name: Guardar los tiempos de las pruebas
         # También si se pasa del límite: es cuando más hace falta saber qué tardó.
@@ -127,6 +143,9 @@ jobs:
     needs: cambios
     if: ${{ !cancelled() && needs.cambios.outputs.codigo != 'false' }}
     runs-on: ubuntu-latest
+    # El 2026-12-06 tardó de 8 a 12 minutos. El mismo corte por inactividad que «windows» (no por prueba): una prueba colgada se
+    # corta 10 minutos después de que terminan las demás, así que este plazo tiene que quedar arriba de lo que tarda + 10. Si un PR
+    # sin nada raro llega a unos 20 minutos, eso ya no cabe en 30: subir este plazo antes de que pase.
     timeout-minutes: 30
     services:
       firebird:
@@ -165,9 +184,10 @@ jobs:
           exit 1
 
       # Solo las [FactConFirebird] (marca Category=Firebird): las demás ya corren en «linux». Con la salida normal, no la
-      # mínima: así se ve aquí lo que las pruebas escriben, como el reintento de EleventaDePrueba.CrearAsync.
+      # mínima: así se ve aquí lo que las pruebas escriben, como el reintento de EleventaDePrueba.CrearAsync. El mismo corte por
+      # inactividad que en «windows» (--blame-hang, sin volcado).
       - name: Pruebas con Firebird
-        run: dotnet test tests/PapeleriaPos.Pruebas -c Release --filter "Category=Firebird" --logger "console;verbosity=normal" --logger trx --results-directory resultados-firebird
+        run: dotnet test tests/PapeleriaPos.Pruebas -c Release --filter "Category=Firebird" --blame-hang --blame-hang-timeout 10m --blame-hang-dump-type none --logger "console;verbosity=normal" --logger trx --results-directory resultados-firebird
 
       # La bitácora de Firebird, siempre, pase lo que pase con las pruebas. Si el servidor terminó (fbguard lo vuelve a
       # levantar solo y lo anota como «fbserver terminated»), o si alguna prueba perdió la conexión al crear su base y
