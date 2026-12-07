@@ -89,8 +89,9 @@ Al cobrar, el servicio vuelve a revisar los precios de cada línea contra las re
 ## Verificar transferencias
 
 Lista de transferencias por verificar, con folio, monto y referencia. El encargado confirma que el dinero llegó a la
-cuenta o la rechaza. Las rechazadas quedan marcadas en el corte del día, en pantalla y en papel, con cuántas y cuánto: la venta sigue
-en lo vendido (se la llevó el cliente) y un abono rechazado ya no cuenta como abono.
+cuenta o la rechaza. Las rechazadas quedan marcadas en el corte del día en que se rechazaron, en pantalla y en papel, con cuántas y
+cuánto, aunque sean de ventas o abonos de otro día (auditoría 2, A13-05). El día de la venta o del abono no cambia: la venta sigue en
+lo vendido (se la llevó el cliente) y el abono sigue en los «Abonos» de su día; ese día ya no la cuenta como por verificar.
 
 ## Datos nuevos
 

@@ -11,6 +11,11 @@
         <span class="vn-cfg-nota">@(_registros.Count == 1 ? "1 registro" : $"{_registros.Count:N0} registros")</span>
     }
 </div>
+@if (!Sesion.Puede(AccionControlada.VerUtilidad))
+{
+    @* Auditoría 2, A0-02: sin el permiso, el servicio no manda los costos. *@
+    <p class="vn-cfg-nota" id="bitacora-sin-costos">@SinCostos</p>
+}
 @if (_error is not null)
 {
     <p class="vn-cfg-error" role="alert">@_error</p>
@@ -62,6 +67,10 @@ else if (_error is null)
 
     /// <summary>Quien entró: el servicio revisa con su «Consultar la bitácora».</summary>
     [Parameter, EditorRequired] public SesionDto Sesion { get; set; } = null!;
+
+    /// <summary>Lo que se dice a quien no ve los costos: los renglones van sin ellos.</summary>
+    public static readonly string SinCostos =
+        $"Los costos (de una merma, un conteo, una compra…) solo los ve quien tiene «{Permisos.Nombre(AccionControlada.VerUtilidad)}».";
 
     private DateOnly _desde = Hoy();
     private DateOnly _hasta = Hoy();

@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.EntityFrameworkCore;
 using PapeleriaPos.Nucleo;
 using PapeleriaPos.Nucleo.Clientes;
@@ -27,7 +28,8 @@ public sealed record RevisionDeLaVenta(IReadOnlyList<AutorizacionSinConexionDto>
 /// La bandeja sin conexión (auditoría 2, A9-01 y A9-02). Lo que sube ya pasó en la caja (se cobró, salió el efectivo, se cerró el turno) y no
 /// se rechaza: se perdería lo que sí pasó. Pero el servicio lo revisa con sus permisos, como si hubiera llegado en línea, y lo que no habría
 /// pasado queda en la bitácora «Por revisar» (<see cref="ResultadoBitacora.PorRevisar"/>; decisión del dueño D3, 2026-12-03), con la hora en
-/// que llegó, para que lo vea quien revisa el corte de ese día. La caja de verdad revisa lo mismo con su copia, así que lo que ella hace
+/// que llegó, para que lo vea quien revisa el corte de ese día. Lo que la caja anotó en su bitácora se guarda con su hora y, si es de otro
+/// día y es algo para revisar, sale también el día que llega (<see cref="ElDiaQueLlega"/>). La caja de verdad revisa lo mismo con su copia, así que lo que ella hace
 /// sin conexión pasa limpio; lo que no, se mandó a mano con su llave. No pide PIN ni autorizaciones nuevas. Quien llama guarda.
 /// </summary>
 public sealed class RevisionDeLaBandeja(PosDbContext db)
@@ -153,7 +155,8 @@ public sealed class RevisionDeLaBandeja(PosDbContext db)
     /// conexión» al final. Queda «Por revisar», y ya no cuenta como lo que dice (un «Cerró el día» no cierra el día), lo que la caja no anota
     /// sin conexión (lo de administración, el cierre del día), una autorización que la caja no da o que dio quien no la puede dar, lo que
     /// pide un permiso que quien lo hizo no tiene, y lo que trae una hora que todavía no llegaba. Lo del cobro (con su venta) y las entradas
-    /// y salidas se revisan con lo suyo (<see cref="VentaAsync"/>, <see cref="MovimientoAsync"/>).
+    /// y salidas se revisan con lo suyo (<see cref="VentaAsync"/>, <see cref="MovimientoAsync"/>). Si es de otro día y es algo para revisar,
+    /// agrega además, sin guardar, el renglón del día que llega (<see cref="ElDiaQueLlega"/>).
     /// </summary>
     public async Task<Bitacora> RenglonAsync(BitacoraContingenciaDto b, Guid sucursalId, string detalle, CancellationToken ct = default)
     {
@@ -183,12 +186,38 @@ public sealed class RevisionDeLaBandeja(PosDbContext db)
             usuario = null;
             porque ??= "lo hizo alguien que no es un usuario de la tienda";
         }
-        return new Bitacora
+        var renglon = new Bitacora
         {
             Id = b.Id, SucursalId = sucursalId, CajaId = b.CajaId, UsuarioId = usuario, Accion = b.Accion,
             Detalle = porque is null ? $"{detalle}{SubioSinConexion}" : $"{detalle} · por revisar: {porque}{SubioSinConexion}",
             MontoCentavos = b.MontoCentavos, VentaId = b.VentaId, AutorizoId = b.AutorizoId,
             Resultado = porque is null ? b.Resultado : ResultadoBitacora.PorRevisar, FechaUtc = b.FechaUtc, EnContingencia = true,
+        };
+        if (ElDiaQueLlega(renglon) is { } hoy)
+            db.Bitacora.Add(hoy);
+        return renglon;
+    }
+
+    /// <summary>
+    /// Lo que la caja anotó otro día y llega hoy (revisión del #354, C5): el renglón de la caja se guarda con su hora, y «Para revisar hoy» y
+    /// el «!» leen la bitácora por día. Si es algo para revisar (lo que queda «Por revisar», o lo que se junta ahí: un descuento, un
+    /// eliminado, un precio cambiado…), el servicio agrega otro renglón igual con la hora en que llegó, que dice cuándo lo anotó la caja,
+    /// para que salga hoy. Si es de hoy, no hace falta: ya sale. Lo negado no, porque no se hizo. Sin guardar: va con el de la caja.
+    /// </summary>
+    private Bitacora? ElDiaQueLlega(Bitacora renglon)
+    {
+        var ahora = Ahora;
+        var anotado = HoraMexico.ALocal(renglon.FechaUtc);
+        if (anotado.Date == HoraMexico.ALocal(ahora).Date || renglon.Resultado == ResultadoBitacora.Negado
+            || ParaRevisar.De(renglon.Accion, renglon.Detalle, renglon.Resultado) is null)
+            return null;
+        return new Bitacora
+        {
+            SucursalId = renglon.SucursalId, CajaId = renglon.CajaId, UsuarioId = renglon.UsuarioId, Accion = renglon.Accion,
+            Detalle = $"{renglon.Detalle[..^SubioSinConexion.Length]} · lo anotó la caja el "
+                + $"{anotado.ToString("dd/MM/yyyy 'a las' HH:mm", CultureInfo.InvariantCulture)}{SubioSinConexion}",
+            MontoCentavos = renglon.MontoCentavos, VentaId = renglon.VentaId, AutorizoId = renglon.AutorizoId, Resultado = renglon.Resultado,
+            FechaUtc = ahora, EnContingencia = true,
         };
     }
 

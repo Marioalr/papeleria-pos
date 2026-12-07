@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using PapeleriaPos.Datos;
 using PapeleriaPos.Interfaz;
 using PapeleriaPos.Nucleo.Contratos;
 using PapeleriaPos.Nucleo.Turnos;
@@ -82,7 +83,9 @@ public sealed class CancelarMovimientoApiTests(ServicioDePrueba servicio) : ICla
         Assert.NotEqual(HttpStatusCode.OK, ajena.StatusCode);
 
         // El corte Z: la entrada cancelada no cuenta, y dice cuántas se cancelaron (la pantalla y el papel).
-        var esperado = (await c.Http.GetFromJsonAsync<EfectivoCajaDto>($"api/turnos/{c.Turno.Id}/efectivo"))!.EsperadoCentavos;
+        long esperado;
+        await using (var db = servicio.Base())
+            esperado = (await new RegistroCaja(db).EfectivoAsync(c.Turno.Id)).Esperado;
         var corte = await Leer<CorteDto>(await c.Http.PostAsJsonAsync($"api/turnos/{c.Turno.Id}/corte-z", new SolicitudCorteZ(c.Encargado.UsuarioId, esperado, Pin: "2222")));
         Assert.Equal((1, 0, 0L), (corte.EntradasCanceladas, corte.SalidasCanceladas, corte.DiferenciaCentavos ?? 0));
         Assert.Equal(esperado, corte.EsperadoCentavos);

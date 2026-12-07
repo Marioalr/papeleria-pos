@@ -118,10 +118,25 @@ public static class ApiControl
             return Results.Ok();
         });
 
+        // Si ya hay que hacer un retiro, sin decir cuánto debería haber (auditoría 2, A9-54: el corte es a ciegas). Va lo que una caja de
+        // antes necesita para pedir el retiro: el límite si ya se llegó a él, o cero; nunca lo esperado.
         api.MapGet("/turnos/{turnoId:guid}/efectivo", async (Guid turnoId, PosDbContext db) =>
         {
             var (esperado, limite) = await new RegistroCaja(db).EfectivoAsync(turnoId);
-            return new EfectivoCajaDto(esperado, limite);
+            return new EfectivoCajaDto(limite is { } tope && esperado >= tope ? tope : 0, limite);
+        });
+
+        // «Para revisar hoy» (auditoría 2, A9-50; D6): lo del día por persona, junto al corte del día y para quien lo ve. Los costos, solo
+        // para quien tiene «Ver costos, utilidad y margen» (A0-02).
+        api.MapGet("/cajas/{cajaId:guid}/corte-del-dia/para-revisar", async (Guid cajaId, Guid usuarioId, DateOnly? fecha, PosDbContext db) =>
+        {
+            var caja = await db.Cajas.FindAsync(cajaId) ?? throw new InvalidOperationException("La caja no existe.");
+            var control = new ServicioControl(db);
+            await control.ExigirAsync(usuarioId, caja.SucursalId, AccionControlada.CorteDelDia, "El corte del día lo ve quien tiene ese permiso.");
+            var hoy = new RegistroCorteDelDia(db).Hoy;
+            if (fecha > hoy)
+                throw new InvalidOperationException(RegistroCorteDelDia.TodaviaNoLlega);
+            return await new RegistroParaRevisar(db).ArmarAsync(caja.SucursalId, fecha ?? hoy, await control.PuedeAsync(usuarioId, AccionControlada.VerUtilidad));
         });
 
         // La bitácora de la sucursal de esa caja, para quien entró con «Consultar la bitácora» (sin volver a escribir su PIN).
@@ -136,8 +151,12 @@ public static class ApiControl
                 HoraMexico.AUtc(desde.ToDateTime(TimeOnly.MinValue)), HoraMexico.AUtc(hasta.AddDays(1).ToDateTime(TimeOnly.MinValue)));
             // Los que traen lo completo de lo que cambiaron (las importaciones de Excel): son pocos, se leen todos.
             var conDetalle = (await db.DetallesBitacora.AsNoTracking().Select(d => d.BitacoraId).ToListAsync()).ToHashSet();
-            return registros.Select(r => new BitacoraDto(HoraMexico.ALocal(r.Registro.FechaUtc), r.Usuario, r.Registro.Accion, r.Registro.Detalle,
-                r.Registro.MontoCentavos, r.Autorizo, r.Registro.Resultado, r.Registro.Id, conDetalle.Contains(r.Registro.Id))).ToList();
+            // Sin «Ver costos, utilidad y margen», sin los costos: ni el monto que es un costo ni los que dice el texto (auditoría 2, A0-02).
+            var conCostos = await control.PuedeAsync(usuarioId, AccionControlada.VerUtilidad);
+            return registros.Select(r => new BitacoraDto(HoraMexico.ALocal(r.Registro.FechaUtc), r.Usuario, r.Registro.Accion,
+                conCostos ? r.Registro.Detalle : CostosEnLaBitacora.SinCostos(r.Registro.Detalle),
+                conCostos || !CostosEnLaBitacora.MontoEsCosto(r.Registro.Accion) ? r.Registro.MontoCentavos : null,
+                r.Autorizo, r.Registro.Resultado, r.Registro.Id, conDetalle.Contains(r.Registro.Id))).ToList();
         });
 
         // Lo completo de un renglón de la bitácora que cambió muchas cosas a la vez (una importación de Excel: cada producto con lo de

@@ -657,11 +657,11 @@
                     <Ico Nombre="escaner" />
                     <div><span>Listo para el siguiente cliente: lo que escanees empieza su ticket.@(cobrado.CambioCentavos > 0 ? " El cambio se queda aquí hasta entonces." : "")</span></div>
                 </div>
-                @if (Retiro is { } efectivoC)
+                @if (Retiro is not null)
                 {
                     <div class="vn-alerta">
                         <Ico Nombre="efectivo" />
-                        <div><span>Hay <strong>@Formato.Dinero(efectivoC.EsperadoCentavos)</strong> en efectivo y el límite es @Formato.Dinero(efectivoC.LimiteCentavos ?? 0): haz un retiro.</span></div>
+                        <div><span>@RetiroTexto</span></div>
                     </div>
                 }
                 <div class="vn-ultimo"><span></span><button class="vn-enlace" @onclick="VolverAlTotal">Volver al total</button></div>
@@ -853,12 +853,12 @@
                         </div>
                     </div>
                 }
-                @if (Retiro is { } efectivoN)
+                @if (Retiro is not null)
                 {
                     <div class="vn-alerta">
                         <Ico Nombre="efectivo" />
                         <div>
-                            <span>Hay <strong>@Formato.Dinero(efectivoN.EsperadoCentavos)</strong> en efectivo y el límite es @Formato.Dinero(efectivoN.LimiteCentavos ?? 0): haz un retiro.</span>
+                            <span>@RetiroTexto</span>
                             @if (Ve(AccionControlada.SalidaEfectivo))
                             {
                                 <span><button class="vn-boton chico" @onclick="() => Abrir(Ventanas.Salida)">Salida <kbd>F8</kbd></button></span>
@@ -7208,6 +7208,12 @@
     /// sale: el cajón y el turno son de esta caja, y la salida va a su turno de eleventa.
     /// </summary>
     private EfectivoCajaDto? Retiro => !CorteEnEleventa && _efectivo is { PideRetiro: true } efectivo ? efectivo : null;
+
+    /// <summary>
+    /// El aviso de retiro sin montos (auditoría 2, A9-54): ni lo que debería haber ni el límite, que juntos lo dicen. El corte del turno es a
+    /// ciegas, y esto lo rompía.
+    /// </summary>
+    public const string RetiroTexto = "Ya hay mucho efectivo en la caja: haz un retiro.";
 
     private async Task MovimientoRegistrado(ComprobanteMovimientoDto comprobante)
     {

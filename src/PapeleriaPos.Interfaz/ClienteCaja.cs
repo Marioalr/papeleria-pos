@@ -472,6 +472,17 @@ public sealed partial class ClienteCaja(HttpClient http, ConexionCaja conexion, 
     }
 
     /// <summary>
+    /// «Para revisar hoy» de un día (auditoría 2, A9-50): lo del día por persona, junto al corte del día. Necesita la caja principal, como él.
+    /// </summary>
+    public async Task<ParaRevisarDto> ParaRevisarAsync(Guid cajaId, Guid usuarioId, DateOnly fecha)
+    {
+        if (contingencia is { ServidorResponde: false })
+            throw new ErrorCaja(CorteDelDiaSinConexion, "sin-conexion");
+        return (await _http.GetAsync<ParaRevisarDto>(
+            $"api/cajas/{cajaId}/corte-del-dia/para-revisar?usuarioId={usuarioId}&fecha={fecha.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}"))!;
+    }
+
+    /// <summary>
     /// El recordatorio de cerrar el día (2026-10-17): vacío si no toca (antes de la hora de cierre, el día ya cerrado, sin el
     /// permiso o en el piloto) y sin conexión con la caja principal, que es la que sabe si el día se cerró.
     /// </summary>
@@ -1850,8 +1861,10 @@ public sealed partial class ClienteCaja(HttpClient http, ConexionCaja conexion, 
         ConRespaldoAsync(() => _http.GetAsync<List<ImpresoraDto>>($"api/sucursales/{sucursalId}/impresoras", noEncontradoEsNulo: true));
 
     /// <summary>Los avisos que ve esta caja en el «!» de arriba (2026-11-28): los de cada módulo, del más urgente al más tranquilo.</summary>
-    public Task<List<PapeleriaPos.Nucleo.Avisos.AvisoDto>> AvisosAsync(Guid sucursalId, Guid cajaId) =>
-        ConRespaldoAsync(async () => await _http.GetAsync<List<PapeleriaPos.Nucleo.Avisos.AvisoDto>>($"api/sucursales/{sucursalId}/avisos?cajaId={cajaId}") ?? []);
+    /// <param name="usuarioId">Quien entró: a quien ve el corte del día también le llegan los de «Para revisar» (auditoría 2, A9-50).</param>
+    public Task<List<PapeleriaPos.Nucleo.Avisos.AvisoDto>> AvisosAsync(Guid sucursalId, Guid cajaId, Guid? usuarioId = null) =>
+        ConRespaldoAsync(async () => await _http.GetAsync<List<PapeleriaPos.Nucleo.Avisos.AvisoDto>>(
+            $"api/sucursales/{sucursalId}/avisos?cajaId={cajaId}{(usuarioId is { } u ? $"&usuarioId={u}" : "")}") ?? []);
 
     /// <summary>El papel en las charolas de cada impresora activa (2026-11-28).</summary>
     public Task<List<PapelImpresoraDto>> PapelAsync(Guid sucursalId) =>

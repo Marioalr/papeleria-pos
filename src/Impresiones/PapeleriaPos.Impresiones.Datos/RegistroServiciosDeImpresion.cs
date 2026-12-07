@@ -14,11 +14,20 @@ public sealed class RegistroServiciosDeImpresion(DbContext db, IPosParaImpresion
     private DbSet<TrabajoImpresion> Trabajos => db.Set<TrabajoImpresion>();
     private DbSet<ServicioDeImpresion> Servicios => db.Set<ServicioDeImpresion>();
 
+    /// <summary>Lo que se dice si lo cobrado deja una impresión debajo de lo que cuesta imprimirla (sin decir el costo: no todos lo ven).</summary>
+    public const string DebajoDelCosto = "Con eso, la impresión queda debajo de lo que cuesta imprimirla: no se puede.";
+
     /// <summary>
     /// Marca esas impresiones (por cobrar, de la sucursal) como un servicio, con lo que se cobró en total. Las que ya estaban en otro servicio lo
-    /// dejan, y ese otro se quita completo (sus demás impresiones vuelven a su precio): un servicio no se queda a medias.
+    /// dejan, y ese otro se quita completo (sus demás impresiones vuelven a su precio): un servicio no se queda a medias. Ninguna queda debajo
+    /// de lo que cuesta imprimirla, como con Ctrl+E (dueño, 2026-12-03, D5; auditoría 2, A8-02).
     /// </summary>
-    public async Task<List<TrabajoImpresion>> MarcarAsync(Guid sucursalId, SolicitudServicioImpresion s, CancellationToken ct = default)
+    /// <param name="alMarcar">
+    /// Lo que quien llama agrega para guardarse junto con el servicio (su renglón en la bitácora), con las impresiones en orden y lo que se
+    /// cobraba por imprimirlas.
+    /// </param>
+    public async Task<List<TrabajoImpresion>> MarcarAsync(Guid sucursalId, SolicitudServicioImpresion s,
+        Action<IReadOnlyList<TrabajoImpresion>, long>? alMarcar = null, CancellationToken ct = default)
     {
         var ids = (s.Impresiones ?? []).Distinct().ToList();
         if (ids.Count == 0)
@@ -53,7 +62,12 @@ public sealed class RegistroServiciosDeImpresion(DbContext db, IPosParaImpresion
         Servicios.Add(nuevo);
         var partes = ServicioDeImpresion.Repartir(s.CobradoCentavos, [.. orden.Select(t => t.PrecioDeLaImpresionCentavos)]);
         for (var i = 0; i < orden.Count; i++)
+            if (orden[i].DebajoDelCosto(partes[i]))
+                throw new InvalidOperationException(orden.Count == 1 ? DebajoDelCosto
+                    : $"Repartido entre ellas, «{orden[i].Documento}» queda debajo de lo que cuesta imprimirla: no se puede.");
+        for (var i = 0; i < orden.Count; i++)
             orden[i].MarcarServicio(nuevo.Id, partes[i]);
+        alMarcar?.Invoke(orden, nuevo.PrecioImpresionCentavos);
         await db.SaveChangesAsync(ct);
         return orden;
     }

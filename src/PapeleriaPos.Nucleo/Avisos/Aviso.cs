@@ -98,7 +98,13 @@ public static class ModulosDeAvisos
     /// <summary>El servicio de la caja principal: un trabajo de fondo que tronó y lo hizo volver a arrancar (revisión del #356, C3).</summary>
     public static readonly ModuloDeAvisos Servicio = new("servicio", "Servicio", "alerta");
 
-    public static IReadOnlyList<ModuloDeAvisos> Todos { get; } = [Impresiones, Inventario, Eleventa, Central, Transferencias, Red, Servicio];
+    /// <summary>
+    /// «Para revisar hoy» (auditoría 2, A9-50; D6): lo que antes solo avisaba Telegram. Solo lo ve quien tiene «Ver y cerrar el corte del día»,
+    /// y no se guarda: el servicio lo calcula al pedir los avisos.
+    /// </summary>
+    public static readonly ModuloDeAvisos Control = new("control", "Para revisar", "alerta");
+
+    public static IReadOnlyList<ModuloDeAvisos> Todos { get; } = [Impresiones, Inventario, Eleventa, Central, Transferencias, Red, Servicio, Control];
 
     public static ModuloDeAvisos De(string clave) =>
         Todos.FirstOrDefault(m => string.Equals(m.Clave, clave, StringComparison.OrdinalIgnoreCase)) ?? new(clave, clave, "alerta");

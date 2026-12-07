@@ -138,10 +138,18 @@ public sealed class RegistroCorteDelDia(PosDbContext db)
         }).ToList();
 
         var cobrosDelDia = vigentesDelDia.SelectMany(v => v.Cobros).ToList();
-        var abonosRechazados = abonosDelDia.Where(a => a.Tipo == TipoAbono.Abono && a.CanceladoUtc == null && a.Verificacion == Verificacion.Rechazada).ToList();
-        // Un abono rechazado ya no cuenta: el cliente volvió a deberlo.
-        var deClientes = abonosDelDia.Where(a => a.Tipo == TipoAbono.Abono && a.CanceladoUtc == null && a.Verificacion != Verificacion.Rechazada).ToList();
-        var cobrosRechazados = cobrosDelDia.Where(c => c.Forma == FormaPago.Transferencia && c.Verificacion == Verificacion.Rechazada).ToList();
+        // Las transferencias rechazadas cuentan el día en que se rechazaron (auditoría 2, A13-05), de ventas y abonos de cualquier día: el día
+        // de la venta o del abono ya se cortó y no cambia (un abono rechazado sigue en «Abonos» de su día), y el de hoy dice lo que no llegó.
+        var abonosRechazados = await db.Abonos.AsNoTracking()
+            .Where(a => a.SucursalId == sucursalId && a.Tipo == TipoAbono.Abono && a.CanceladoUtc == null && a.Forma == FormaPago.Transferencia
+                && a.Verificacion == Verificacion.Rechazada && a.VerificadoUtc >= desde && a.VerificadoUtc < hasta)
+            .ToListAsync(ct);
+        var deClientes = abonosDelDia.Where(a => a.Tipo == TipoAbono.Abono && a.CanceladoUtc == null).ToList();
+        var cobrosRechazados = await (from c in db.Cobros.AsNoTracking()
+                                      join v in db.Ventas on c.VentaId equals v.Id
+                                      where v.SucursalId == sucursalId && v.Estado == EstadoVenta.Pagada && c.Forma == FormaPago.Transferencia
+                                          && c.Verificacion == Verificacion.Rechazada && c.VerificadoUtc >= desde && c.VerificadoUtc < hasta
+                                      select c).ToListAsync(ct);
         var porVerificar = cobrosDelDia.Count(c => c.Forma == FormaPago.Transferencia && c.Verificacion == Verificacion.PorVerificar)
             + deClientes.Count(a => a.Forma == FormaPago.Transferencia && a.Verificacion == Verificacion.PorVerificar);
         // El motivo de una salida se escribe libre: las que dicen lo mismo (sin importar mayúsculas ni espacios) van juntas.
@@ -241,16 +249,22 @@ public sealed class RegistroCorteDelDia(PosDbContext db)
         if (!await new ServicioControl(db).PuedeAsync(usuarioId, AccionControlada.CorteDelDia, ct))
             return null;
         var hoy = DateOnly.FromDateTime(local);
-        var (desde, hasta) = Rango(hoy);
-        if (await UltimoCierreAsync(sucursalId, desde, hasta, ct) is { } cierre)
-        {
-            var hayAbiertos = await db.Turnos.AnyAsync(t => t.SucursalId == sucursalId && t.CerradoUtc == null, ct);
-            var abiertosDespues = await db.Turnos.AsNoTracking()
-                .Where(t => t.SucursalId == sucursalId && t.AbiertoUtc > cierre.FechaUtc && t.AbiertoUtc < hasta).Select(t => t.AbiertoUtc).ToListAsync(ct);
-            if (SigueCerrado(cierre, hayAbiertos, abiertosDespues))
-                return null;
-        }
-        return new RecordatorioCierreDto(hoy, horaCierre);
+        return await CerradoAsync(sucursalId, hoy, ct) ? null : new RecordatorioCierreDto(hoy, horaCierre);
+    }
+
+    /// <summary>
+    /// Si el día ya se cerró y sigue cerrado (como en el corte del día: no quedó turno abierto ni se abrió otro después). Para que «Para
+    /// revisar hoy» deje de avisar en el «!» cuando ya se revisó al cerrarlo (auditoría 2, A9-50).
+    /// </summary>
+    public async Task<bool> CerradoAsync(Guid sucursalId, DateOnly fecha, CancellationToken ct = default)
+    {
+        var (desde, hasta) = Rango(fecha);
+        if (await UltimoCierreAsync(sucursalId, desde, hasta, ct) is not { } cierre)
+            return false;
+        var hayAbiertos = await db.Turnos.AnyAsync(t => t.SucursalId == sucursalId && t.CerradoUtc == null, ct);
+        var abiertosDespues = await db.Turnos.AsNoTracking()
+            .Where(t => t.SucursalId == sucursalId && t.AbiertoUtc > cierre.FechaUtc && t.AbiertoUtc < hasta).Select(t => t.AbiertoUtc).ToListAsync(ct);
+        return SigueCerrado(cierre, hayAbiertos, abiertosDespues);
     }
 
     /// <summary>De la medianoche a la medianoche del día, en hora de México, como UTC.</summary>

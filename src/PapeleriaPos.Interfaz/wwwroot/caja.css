@@ -526,6 +526,8 @@ td.acciones-renglon { white-space: nowrap; text-align: right; }
 .vn-corte-tabla tfoot td { font-weight: 700; background: var(--vn-renglon); border-top: 1px solid var(--vn-linea); border-bottom: 0; }
 .vn-corte-vacio { text-align: center; color: var(--vn-suave); padding: 14px 12px; }
 .vn-corte-desliza { min-width: 0; overflow-x: auto; }
+/* «Para revisar hoy»: el detalle es texto libre; se parte en renglones antes de empujar la tabla de lado. */
+.vn-para-revisar td.detalle { min-width: 18ch; overflow-wrap: anywhere; }
 .vn-corte-dos { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; align-items: start; }
 /* Angosto (la tarjeta del turno de otro cajero): una columna. */
 @container (max-width: 760px) {

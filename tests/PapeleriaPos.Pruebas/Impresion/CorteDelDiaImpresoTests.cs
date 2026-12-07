@@ -60,9 +60,14 @@ public class CorteDelDiaImpresoTests
     {
         Assert.DoesNotContain("Rechazadas", Imprimir(Dia()).Seguido);
 
-        var (_, renglones) = Imprimir(Dia() with { TransferenciasRechazadas = 2, TransferenciasRechazadasCentavos = 50000 });
+        var (_, renglones) = Imprimir(Dia(deOtroDia: false) with { TransferenciasRechazadas = 2, TransferenciasRechazadasCentavos = 50000 });
 
-        Assert.Contains(renglones, r => r.StartsWith("Rechazadas, no llegaron (2)") && r.EndsWith("$500.00"));
+        // Las de ese día, de ventas o abonos de ese día o de antes (auditoría 2, A13-05).
+        var i = Array.FindIndex(renglones, r => r.StartsWith("Rechazadas hoy (2)") && r.EndsWith("$500.00"));
+        Assert.True(i >= 0, string.Join("\n", renglones));
+        Assert.Equal(DisenoComprobante.TransferenciasRechazadasDeAntes.TrimEnd(), renglones[i + 1].TrimEnd());
+        Assert.Contains(Imprimir(Dia() with { TransferenciasRechazadas = 1, TransferenciasRechazadasCentavos = 100 }).Renglones,
+            r => r.StartsWith("Rechazadas ese día (1)"));
     }
 
     [Fact]
