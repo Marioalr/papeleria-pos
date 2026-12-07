@@ -145,6 +145,16 @@ public sealed partial class VariantesCompactasTests
         await v.Pantalla.OprimirAsync(await v.Pantalla.PorIdAsync("completa-0-1"));
         Assert.StartsWith($"2 {Boligrafo("Negro")}", Assert.Single(await VentaConCopia.RenglonesAsync(v.Pantalla)));
         Assert.Empty(await ListaCompletaAsync(v));
+
+        // Mayús+↑ con lo escrito al día: «ro» tecleado justo antes no llegó como «Escribiendo» (caja.js lo deja sin mandar por el camino
+        // de ↑ ↓), y aun así las fichitas salen filtradas. En las fichitas, donde no hace nada, también lo pone al día.
+        await EscribirAsync(v, Boligrafos);
+        await MayusAbajoAsync(v, Boligrafos);
+        await MayusArribaAsync(v, "ro");
+        Assert.Equal(["Rojo", "Rosa"], await FichitasVisiblesAsync(v));
+        Assert.StartsWith("«ro»: 2 de 10", await FiltroAsync(v));
+        await MayusArribaAsync(v, "");
+        Assert.Equal(10, (await FichitasAsync(v)).Count);
         Assert.Empty(v.Pantalla.Errores);
     }
 

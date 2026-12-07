@@ -4889,9 +4889,17 @@
         if (tecla is "Shift+ArrowDown" or "Shift+ArrowUp")
         {
             if (tecla == "Shift+ArrowDown")
+            {
                 AbrirListaCompleta(texto);
+            }
             else
+            {
+                // Con lo escrito al día: caja.js manda esta tecla por el camino de ↑ ↓, que deja sin mandar el «Escribiendo» pendiente
+                // (revisión del #370).
+                if (texto is not null)
+                    FiltrarFamilia(texto);
                 RegresarALasFichitas();
+            }
             StateHasChanged();
             return;
         }
