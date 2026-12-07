@@ -14,13 +14,17 @@ namespace PapeleriaPos.Pruebas.Servicio;
 
 /// <summary>
 /// El latido con historia (auditoría 2, 2G; docs/propuestas/sesion-y-tls.md, la marca de 15 minutos por la bandeja): el servicio recuerda en
-/// memoria los tramos en que latió cada caja, con el reloj de la caja. Los latidos a menos de 30 s van juntos; uno en red lenta no cuenta y
-/// corta el tramo; se recuerda un día y a lo más 1000 tramos por caja. Solo cuenta el de una caja de ahora, de sí misma (su llave o esta
-/// misma PC) y no por el HTTP de la red, y solo si dice su reloj. La caja lo manda con su reloj y, si la red no está buena, con «lenta».
+/// memoria los tramos en que cada caja latió con la red buena y algo en la bandeja, con el reloj de la caja. Los latidos a menos de 30 s van
+/// juntos; uno que no cuenta (en red lenta, con la bandeja vacía o con un reloj a más de un día del de la caja principal) corta el tramo; se
+/// recuerda un día y a lo más 1000 tramos por caja. Solo cuenta el de una caja de ahora, de sí misma (su llave o esta misma PC) y no por el
+/// HTTP de la red, y solo si dice su reloj. La caja lo manda con su reloj, lo que tiene por subir y, si la red no está buena, con «lenta».
 /// </summary>
 public sealed class LatidoConHistoriaTests : IAsyncLifetime
 {
     private static readonly DateTime Inicio = new(2026, 12, 7, 17, 0, 0, DateTimeKind.Utc);
+
+    /// <summary>El reloj de la caja principal: a la hora en que empiezan los latidos de las pruebas.</summary>
+    private readonly RelojDePrueba _reloj = new(Inicio);
     private readonly string _baseLocal = Path.Combine(Path.GetTempPath(), $"caja-latido-{Guid.NewGuid():N}.db");
     private ServicioDePrueba _servicio = null!;
     private WebApplicationFactory<Program> _red = null!;
@@ -28,7 +32,7 @@ public sealed class LatidoConHistoriaTests : IAsyncLifetime
 
     public async Task InitializeAsync()
     {
-        _servicio = await ServicioDePrueba.CrearAsync();
+        _servicio = await ServicioDePrueba.CrearAsync(s => _reloj.UsarEnElServicio(s));
         _red = _servicio.ConDirecciones();
         await using var db = _servicio.Base();
         _sucursal = (await db.Sucursales.FirstAsync()).Id;
@@ -45,21 +49,21 @@ public sealed class LatidoConHistoriaTests : IAsyncLifetime
     private static PresenciaCajas.Tramo Tramo(int desde, int hasta) => new(A(desde), A(hasta));
 
     [Fact]
-    public void Los_latidos_a_menos_de_30_segundos_van_en_un_tramo_y_uno_en_red_lenta_lo_corta()
+    public void Los_latidos_a_menos_de_30_segundos_van_en_un_tramo_y_uno_que_no_cuenta_lo_corta()
     {
         var presencia = new PresenciaCajas();
         var caja = Guid.NewGuid();
         foreach (var s in new[] { 0, 5, 10, 40 })
-            presencia.Latio(caja, A(s), lenta: false);
-        presencia.Latio(caja, A(45), lenta: true);
-        presencia.Latio(caja, A(50), lenta: false);
-        presencia.Latio(caja, A(55), lenta: false);
+            presencia.Latio(caja, A(s), porLaBandeja: true);
+        presencia.Latio(caja, A(45), porLaBandeja: false);
+        presencia.Latio(caja, A(50), porLaBandeja: true);
+        presencia.Latio(caja, A(55), porLaBandeja: true);
 
         Assert.Equal([Tramo(0, 10), Tramo(40, 40), Tramo(50, 55)], presencia.Tramos(caja));
         Assert.Empty(presencia.Tramos(Guid.NewGuid()));
 
         // Uno que llega tarde, entre los dos primeros, los junta.
-        presencia.Latio(caja, A(25), lenta: false);
+        presencia.Latio(caja, A(25), porLaBandeja: true);
         Assert.Equal([Tramo(0, 40), Tramo(50, 55)], presencia.Tramos(caja));
     }
 
@@ -68,14 +72,14 @@ public sealed class LatidoConHistoriaTests : IAsyncLifetime
     {
         var presencia = new PresenciaCajas();
         var caja = Guid.NewGuid();
-        presencia.Latio(caja, A(0), lenta: false);
-        presencia.Latio(caja, Inicio + PresenciaCajas.Historia + TimeSpan.FromMinutes(1), lenta: false);
+        presencia.Latio(caja, A(0), porLaBandeja: true);
+        presencia.Latio(caja, Inicio + PresenciaCajas.Historia + TimeSpan.FromMinutes(1), porLaBandeja: true);
         Assert.Equal([new PresenciaCajas.Tramo(Inicio + PresenciaCajas.Historia + TimeSpan.FromMinutes(1), Inicio + PresenciaCajas.Historia + TimeSpan.FromMinutes(1))],
             presencia.Tramos(caja));
 
         var otra = Guid.NewGuid();
         for (var i = 0; i < PresenciaCajas.TramosPorCaja + 100; i++)
-            presencia.Latio(otra, A(i * 31), lenta: false);
+            presencia.Latio(otra, A(i * 31), porLaBandeja: true);
         var tramos = presencia.Tramos(otra);
         Assert.Equal(PresenciaCajas.TramosPorCaja, tramos.Count);
         Assert.Equal(A((PresenciaCajas.TramosPorCaja + 99) * 31), tramos[^1].DesdeUtc);
@@ -90,14 +94,16 @@ public sealed class LatidoConHistoriaTests : IAsyncLifetime
 
     private static string Reloj(DateTime utc) => Uri.EscapeDataString(utc.ToString("O", CultureInfo.InvariantCulture));
 
-    private static async Task LatirAsync(HttpClient http, Guid caja, DateTime? reloj, bool lenta = false) =>
-        Assert.True((await http.GetAsync($"api/estado?caja={caja}&porSubir=0&conError=0" + (reloj is { } r ? $"&reloj={Reloj(r)}" : "")
+    /// <summary>Un latido, de ordinario con algo en la bandeja (<paramref name="porSubir"/>).</summary>
+    private static async Task LatirAsync(HttpClient http, Guid caja, DateTime? reloj, bool lenta = false, int porSubir = 1, int conError = 0) =>
+        Assert.True((await http.GetAsync($"api/estado?caja={caja}&porSubir={porSubir}&conError={conError}" + (reloj is { } r ? $"&reloj={Reloj(r)}" : "")
             + (lenta ? "&lenta=1" : ""))).IsSuccessStatusCode);
 
     /// <summary>
     /// Cuenta el latido de una caja de ahora con su propia llave por TLS (y el de la principal desde su misma PC); no el que dice ser de otra
     /// caja, ni el que llega sin llave desde otra PC, ni el de una caja de antes por el HTTP de la red, ni el que no dice su reloj. Con
-    /// «lenta» no cuenta y el siguiente empieza otro tramo.
+    /// «lenta» no cuenta y el siguiente empieza otro tramo; con la bandeja vacía, igual, aunque tenga algo que no pudo subir (eso no la saca
+    /// de en línea).
     /// </summary>
     [Fact]
     public async Task Solo_cuenta_el_latido_de_la_caja_misma_por_TLS_con_su_reloj()
@@ -128,6 +134,39 @@ public sealed class LatidoConHistoriaTests : IAsyncLifetime
         await LatirAsync(_red.PorTls(q.Llave), q.Caja.Id, A(10));
         await LatirAsync(_red.PorTls(q.Llave), q.Caja.Id, A(15));
         Assert.Equal([Tramo(0, 0), Tramo(10, 15)], presencia.Tramos(q.Caja.Id));
+
+        await LatirAsync(_red.PorTls(q.Llave), q.Caja.Id, A(20), porSubir: 0);
+        await LatirAsync(_red.PorTls(q.Llave), q.Caja.Id, A(25));
+        await LatirAsync(_red.PorTls(q.Llave), q.Caja.Id, A(30), porSubir: 0, conError: 2);
+        await LatirAsync(_red.PorTls(q.Llave), q.Caja.Id, A(35), porSubir: 3);
+        await LatirAsync(_red.PorTls(q.Llave), q.Caja.Id, A(40), porSubir: 2, conError: 2);
+        Assert.Equal([Tramo(0, 0), Tramo(10, 15), Tramo(25, 25), Tramo(35, 40)], presencia.Tramos(q.Caja.Id));
+    }
+
+    /// <summary>
+    /// Un latido con el reloj de la caja a más de un día del de la caja principal, adelantado o atrasado, no cuenta y corta el tramo: si
+    /// contara, dejaría un tramo en el futuro, y lo de hoy se olvidaría como si fuera de hace más de un día. A un día justo, cuenta.
+    /// </summary>
+    [Fact]
+    public async Task Un_reloj_a_mas_de_un_dia_no_cuenta_y_no_hace_olvidar_lo_de_hoy()
+    {
+        var presencia = _red.Services.GetRequiredService<PresenciaCajas>();
+        var q = await Leer<AltaCajaDto>(await _red.DesdeEstaPc().PostAsJsonAsync("api/alta?tipo=caja",
+            new SolicitudAltaCaja("dueno", "3333", _sucursal, null, "Caja Q", "Q", "PC-Q")));
+        var http = _red.PorTls(q.Llave);
+        var unDia = PresenciaCajas.RelojLejos;
+
+        await LatirAsync(http, q.Caja.Id, A(0));
+        await LatirAsync(http, q.Caja.Id, A(5));
+        await LatirAsync(http, q.Caja.Id, Inicio + unDia + TimeSpan.FromSeconds(1));
+        await LatirAsync(http, q.Caja.Id, Inicio - unDia - TimeSpan.FromSeconds(1));
+        await LatirAsync(http, q.Caja.Id, A(10));
+        Assert.Equal([Tramo(0, 5), Tramo(10, 10)], presencia.Tramos(q.Caja.Id));
+
+        var otra = await Leer<AltaCajaDto>(await _red.DesdeEstaPc().PostAsJsonAsync("api/alta?tipo=caja",
+            new SolicitudAltaCaja("dueno", "3333", _sucursal, null, "Caja R", "R", "PC-R")));
+        await LatirAsync(_red.PorTls(otra.Llave), otra.Caja.Id, Inicio - unDia);
+        Assert.Equal([new PresenciaCajas.Tramo(Inicio - unDia, Inicio - unDia)], presencia.Tramos(otra.Caja.Id));
     }
 
     /// <summary>Una caja nueva de otra PC con una llave de la forma de antes (como en <see cref="LlaveNuevaTests"/>).</summary>

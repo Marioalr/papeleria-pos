@@ -22,10 +22,12 @@ namespace PapeleriaPos.Pruebas.Servicio;
 /// más de 15 minutos de un turno mientras latía con la caja principal a la vista deja el turno marcado una vez, «Por revisar», y el corte
 /// del día lo avisa.
 /// <list type="bullet">
-/// <item>se cuenta con lo que ya está guardado del turno, cada vez que llega algo, por tramo de latido (del primero al último, con un minuto
-/// de holgura) y sumando los tramos: da lo mismo el orden en que suba;</item>
+/// <item>se cuenta con lo que ya está guardado del turno, cada vez que llega algo, por tramo en que la caja latió con la red buena y algo en
+/// la bandeja (del primero al último, con un minuto de holgura) y sumando los tramos: da lo mismo el orden en que suba;</item>
 /// <item>todo con el reloj de la caja, adelantado o atrasado;</item>
-/// <item>sin latido que cuente (sin reloj, en red lenta, o de antes de reiniciar el servicio) no hay marca;</item>
+/// <item>sin latido que cuente (sin reloj, en red lenta, con la bandeja vacía, o de antes de reiniciar el servicio) no hay marca: dos
+/// tropiezos cortos de red, horas aparte en el mismo turno, no la dejan; una bandeja que no se vacía más de 15 minutos con la red buena,
+/// sí;</item>
 /// <item>la marca va con <see cref="AccionControlada.CorteZ"/> y sin monto, pero no es un corte: no avisa por Telegram como diferencia ni
 /// cambia el corte del día ni el historial de cortes.</item>
 /// </list>
@@ -77,14 +79,28 @@ public sealed class BandejaConLatidoTests : IAsyncLifetime
         return new CajaNueva(alta.Caja.Id, alta.Caja.Nombre, alta.Llave, _red.PorTls(alta.Llave));
     }
 
-    /// <summary>Su latido cada 20 s, de <paramref name="desde"/> a <paramref name="hasta"/>, con su reloj (o sin decirlo) y, si se pide, «lenta».</summary>
-    private static async Task LatirAsync(CajaNueva caja, DateTime desde, DateTime hasta, bool lenta = false, bool conReloj = true)
+    /// <summary>
+    /// Su latido cada 20 s, de <paramref name="desde"/> a <paramref name="hasta"/>, con su reloj (o sin decirlo), lo que tiene por subir (de
+    /// ordinario, algo: trabaja por la bandeja) y, si se pide, «lenta».
+    /// </summary>
+    private static async Task LatirAsync(CajaNueva caja, DateTime desde, DateTime hasta, bool lenta = false, bool conReloj = true, int porSubir = 1)
     {
         for (var hora = desde; hora <= hasta; hora += CadaLatido)
         {
             var reloj = conReloj ? $"&reloj={Uri.EscapeDataString(hora.ToString("O", CultureInfo.InvariantCulture))}" : "";
-            Assert.True((await caja.Http.GetAsync($"api/estado?caja={caja.Id}&porSubir=0&conError=0{reloj}{(lenta ? "&lenta=1" : "")}")).IsSuccessStatusCode);
+            Assert.True((await caja.Http.GetAsync($"api/estado?caja={caja.Id}&porSubir={porSubir}&conError=0{reloj}{(lenta ? "&lenta=1" : "")}")).IsSuccessStatusCode);
         }
+    }
+
+    /// <summary>El turno que el cajero abrió en línea, con la hora de la caja principal (las pruebas, sin dirección: sin sesión).</summary>
+    private async Task<Guid> AbrirEnLineaAsync(Guid cajaId) =>
+        (await Leer<TurnoDto>(await _red.CreateClient().PostAsJsonAsync("api/turnos", new SolicitudTurno(cajaId, _cajero, 50000)))).Id;
+
+    /// <summary>Adelanta el reloj de la caja principal hasta esa hora (de la caja, que va igual).</summary>
+    private void Principal(DateTime hasta)
+    {
+        if (hasta > _reloj.AhoraUtc)
+            _reloj.Avanzar(hasta - _reloj.AhoraUtc);
     }
 
     private static async Task SubirAsync<T>(HttpClient http, string ruta, T cuerpo)
@@ -243,31 +259,102 @@ public sealed class BandejaConLatidoTests : IAsyncLifetime
     }
 
     /// <summary>
-    /// Sin latido que cuente no hay marca, con lo mismo que marcaría: Q late sin decir su reloj; R late en red lenta; S late del 0 al 5 y del
-    /// 20 al 25, y lo de en medio no cuenta (5 + 5 minutos); T late cada 20 s del 0 al 20, pero en el 7:10 dijo «lenta» y eso corta el tramo
-/// aunque el siguiente llegue a tiempo (6 + 7½).
+    /// Sin latido que cuente no hay marca, con lo mismo que marcaría: Q late sin decir su reloj; R late en red lenta; U late con la bandeja
+    /// vacía; S late del 0 al 5 y del 20 al 25, y lo de en medio no cuenta (5 + 5 minutos); T late cada 20 s del 0 al 20, pero en el 7:10
+    /// dijo «lenta» y eso corta el tramo aunque el siguiente llegue a tiempo (6 + 7½); V, igual, pero en el 7:10 su bandeja estaba vacía.
     /// </summary>
     [Fact]
     public async Task Sin_latido_que_cuente_no_hay_marca()
     {
         var (q, r, s, t) = (await CajaAsync("Q"), await CajaAsync("R"), await CajaAsync("S"), await CajaAsync("T"));
+        var (u, v) = (await CajaAsync("U"), await CajaAsync("V"));
         await LatirAsync(q, C(0), C(20), conReloj: false);
         await LatirAsync(r, C(0), C(20), lenta: true);
+        await LatirAsync(u, C(0), C(20), porSubir: 0);
         await LatirAsync(s, C(0), C(5));
         await LatirAsync(s, C(20), C(25));
         await LatirAsync(t, C(0), C(7));
         await LatirAsync(t, C(7).AddSeconds(10), C(7).AddSeconds(10), lenta: true);
         await LatirAsync(t, C(7).AddSeconds(20), C(20));
+        await LatirAsync(v, C(0), C(7));
+        await LatirAsync(v, C(7).AddSeconds(10), C(7).AddSeconds(10), porSubir: 0);
+        await LatirAsync(v, C(7).AddSeconds(20), C(20));
 
-        foreach (var (caja, minutos) in new (CajaNueva, double[])[] { (q, [8, 16, 20]), (r, [8, 16, 20]), (s, [5, 10, 15, 20, 25]), (t, [6, 9, 16.5]) })
+        foreach (var (caja, minutos) in new (CajaNueva, double[])[]
+            { (q, [8, 16, 20]), (r, [8, 16, 20]), (u, [8, 16, 20]), (s, [5, 10, 15, 20, 25]), (t, [6, 9, 16.5]), (v, [6, 9, 16.5]) })
         {
             var turno = Guid.NewGuid();
             await AbrirAsync(caja.Http, caja.Id, turno, C(0));
             foreach (var minuto in minutos)
                 await SubirAsync(caja.Http, turno, Entrada(C(minuto)));
         }
-        foreach (var caja in new[] { q, r, s, t })
+        foreach (var caja in new[] { q, r, u, s, t, v })
             Assert.Empty(await MarcasAsync(caja.Id));
+    }
+
+    /// <summary>
+    /// Dos tropiezos cortos de red, horas aparte en el mismo turno (abierto en línea), no marcan: la caja late con la bandeja vacía, la red
+    /// se pone lenta y en el minuto antes de que vuelva se hace una entrada; vuelve, late una vez con ella en la bandeja y sube. Horas
+    /// después, otra vez, con la entrada justo después del último latido bueno. Entre los dos, solo latidos con la bandeja vacía: no hay un
+    /// tramo que las junte (con cada latido contando, sí: del 72½ al 150½, y marcaba). Sube cada una al volver la red y, al final, otra vez
+    /// las dos: nada.
+    /// </summary>
+    [Fact]
+    public async Task Dos_tropiezos_cortos_de_red_horas_aparte_en_el_turno_no_marcan()
+    {
+        var q = await CajaAsync("Q");
+        _cero = _reloj.AhoraUtc;
+        var turno = await AbrirEnLineaAsync(q.Id);
+        await LatirAsync(q, C(0), C(70), porSubir: 0);
+
+        // El primero: lenta del 70:20 al 72:40, la entrada en el 72:30, y en el 73 vuelve con ella por subir.
+        await LatirAsync(q, C(70).AddSeconds(20), C(72).AddSeconds(40), lenta: true);
+        var primera = Entrada(C(72.5));
+        await LatirAsync(q, C(73), C(73));
+        Principal(C(73));
+        await SubirAsync(q.Http, turno, primera);
+        Assert.Empty(await MarcasAsync(q.Id));
+        await LatirAsync(q, C(73).AddSeconds(20), C(150), porSubir: 0);
+
+        // El segundo: el último latido bueno fue en el 150; lenta del 150:20 al 151:40, la entrada en el 150:30, y en el 152 vuelve.
+        await LatirAsync(q, C(150).AddSeconds(20), C(151).AddSeconds(40), lenta: true);
+        var segunda = Entrada(C(150.5));
+        await LatirAsync(q, C(152), C(152));
+        Principal(C(152));
+        await SubirAsync(q.Http, turno, segunda);
+        Assert.Empty(await MarcasAsync(q.Id));
+        await LatirAsync(q, C(152).AddSeconds(20), C(180), porSubir: 0);
+
+        Principal(C(180));
+        await SubirAsync(q.Http, turno, primera);
+        await SubirAsync(q.Http, turno, segunda);
+        Assert.Empty(await MarcasAsync(q.Id));
+    }
+
+    /// <summary>
+    /// Con la red buena y la bandeja sin vaciarse más de 15 minutos, con cosas hechas mientras, marca una vez: el turno se abrió en línea;
+    /// desde el minuto 2 lo que se hace se queda en la bandeja (late diciendo cuántas lleva) y sube todo junto en el 21. Del 2 al 18 son 16
+    /// minutos. Lo que sube otra vez no deja otra marca.
+    /// </summary>
+    [Fact]
+    public async Task Con_la_red_buena_y_la_bandeja_sin_vaciarse_mas_de_15_minutos_marca_una_vez()
+    {
+        var q = await CajaAsync("Q");
+        _cero = _reloj.AhoraUtc;
+        var turno = await AbrirEnLineaAsync(q.Id);
+        double[] minutos = [2, 7, 12, 18];
+        await LatirAsync(q, C(0), C(2).AddSeconds(-20), porSubir: 0);
+        for (var i = 0; i < minutos.Length; i++)
+            await LatirAsync(q, C(minutos[i]), (i + 1 < minutos.Length ? C(minutos[i + 1]) : C(21)).AddSeconds(-20), porSubir: i + 1);
+
+        Principal(C(21));
+        var entradas = minutos.Select(m => Entrada(C(m))).ToList();
+        foreach (var entrada in entradas)
+            await SubirAsync(q.Http, turno, entrada);
+        Assert.Single(await MarcasAsync(q.Id));
+        await SubirAsync(q.Http, turno, entradas[^1]);
+        await SubirAsync(q.Http, turno, Entrada(C(20)));
+        Assert.Single(await MarcasAsync(q.Id));
     }
 
     /// <summary>

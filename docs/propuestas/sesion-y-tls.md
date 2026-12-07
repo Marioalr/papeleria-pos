@@ -458,8 +458,8 @@ siguen por `http://localhost:5080`, que no sale de la PC. La caja de prueba (el 
 - **Quien entró sin conexión** (la caja 2 revisó el PIN con su copia) no tiene sesión. Al volver la principal, la franja dice
   «Pon tu PIN para volver a la caja principal» y la caja sigue vendiendo sin conexión hasta que lo ponga. No bloquea la venta.
 - **Quedarse sin conexión a propósito** sería trabajar el turno entero por la bandeja, sin sesión. Si una caja manda por la
-  bandeja más de **15 minutos** de un turno mientras la principal estaba encendida y la caja latía, el servicio lo marca en ese
-  turno y lo avisa en el corte del día. La marca misma queda «por revisar»; qué se hace con ella es de 2B (A9-01). Cómo quedó, en
+  bandeja más de **15 minutos** de un turno mientras la caja latía con la red buena y la principal a la vista, sin vaciar su
+  bandeja, el servicio lo marca en ese turno y lo avisa en el corte del día. La marca misma queda «por revisar»; qué se hace con ella es de 2B (A9-01). Cómo quedó, en
   [el segundo PR](#lo-que-hace-el-segundo-pr).
 
 **Lo que no cambia:**
@@ -868,7 +868,7 @@ del #354 (2D), porque la primera sale en el corte del día:
   - una autorización pedida por otra persona, o en otra caja, no se gasta;
   - una autorización con PIN de otra persona sigue igual;
   - la bandeja entra sin sesión; con la llave de un celular no abre turno; más de 15 minutos por la bandeja con la principal
-    encendida deja la marca;
+    a la vista deja la marca, y dos tropiezos cortos de red en el mismo turno no;
   - el celular con un id de persona: 403;
   - la sesión vence a sus horas (con el reloj fijo), entrar otra persona en una caja cierra la anterior, quitar el equipo la
     cierra, cambiar el PIN la cierra (por la caja al momento; con `pin-usuario`, a lo más en 2 minutos);
@@ -923,22 +923,28 @@ renglón de la bitácora.
   en el registro del servicio.
 - **Un permiso que se quitó** no lo cuenta esta regla: la revisión de 2B compara lo que llega con los permisos de hoy y ya lo deja
   «Por revisar».
-- **El latido con historia.** El servicio recuerda los tramos en que latió cada caja, con el reloj de la caja: los latidos a
-  menos de 30 segundos van en un tramo; uno de red lenta no cuenta y corta el tramo; se recuerda un día y a lo más 1000 tramos
-  por caja. Solo cuenta el latido de una caja de ahora, de sí misma (con su llave, o desde la misma PC) y que no llega por el
-  HTTP de la red; uno que no dice su reloj no cuenta.
+- **El latido con historia.** El servicio recuerda los tramos en que cada caja trabajó por la bandeja con la principal a la
+  vista: latía con la red buena y con algo por subir en la bandeja. Van con el reloj de la caja; los latidos a menos de 30
+  segundos van en un tramo; se recuerda un día y a lo más 1000 tramos por caja. Un latido que no cuenta corta el tramo: el de
+  red lenta (ahí la bandeja se usa con razón), el de la bandeja vacía (lo que hace va en línea; lo que no pudo subir se queda
+  aparte y no la saca de en línea) y el de un reloj a más de un día del de la principal (dejaría un tramo en el futuro y lo
+  de hoy se olvidaría). Así, dos tropiezos cortos de red, horas aparte en el mismo turno, no se juntan en un tramo. Solo
+  cuenta el latido de una caja de ahora, de sí misma (con su llave, o desde la misma PC) y que no llega por el HTTP de la red;
+  uno que no dice su reloj no cuenta.
 - **La marca de 15 minutos.** Cada vez que llega algo de un turno hecho sin conexión, el servicio vuelve a contar con lo que ya
-  está guardado de ese turno, así que da lo mismo en qué orden suba. De lo que cae en cada tramo del latido, con un minuto de
-  holgura a cada lado, cuenta del primero al último, y suma los tramos. Con más de 15 minutos deja la marca en ese turno, una
-  vez, a nombre del cajero y sin monto. El corte del día la dice en sus avisos, y sale en «Para revisar hoy» y en el «!».
+  está guardado de ese turno, así que da lo mismo en qué orden suba. De lo que cae en cada tramo, con un minuto de holgura a
+  cada lado, cuenta del primero al último, y suma los tramos. De la bitácora, todo lo «Por revisar» se deja fuera, también lo
+  que anotó la caja y quedó así al llegar, aunque conserve su hora: falla hacia no marcar. Con más de 15 minutos deja la marca
+  en ese turno, una vez, a nombre del cajero y sin monto. El corte del día la dice en sus avisos, y sale en «Para revisar hoy»
+  y en el «!».
 - **En la bitácora se ve como «Hacer el corte del turno de otro», «Por revisar».** Usa esa acción porque ya va con el turno y no
   pide un permiso nuevo. Su texto empieza «Marca de la bandeja (no es un corte)» y no lleva minutos ni cuentas. No es un corte:
   Telegram no la avisa como diferencia, y el corte del día y el historial de cortes no cambian con ella.
 
 **Lo que no cubre:**
 
-- El reloj de la caja y si su red está lenta los dice la caja. Una caja alterada puede decirlos mal y no quedar marcada, como
-  la que deja de latir ([los riesgos](#los-riesgos)).
+- El reloj de la caja, si su red está lenta y lo que tiene por subir los dice la caja. Una caja alterada puede decirlos mal
+  (decir que su bandeja está vacía, por ejemplo) y no quedar marcada, como la que deja de latir ([los riesgos](#los-riesgos)).
 - El latido vive en memoria: al reiniciar el servicio se pierde lo que se sabía de antes, y eso falla hacia no marcar.
 - Una caja de antes, por el HTTP de la red, no tiene sesión que esquivar: su latido no cuenta.
 - El aviso del corte del día sale donde salen los demás avisos de ese corte: en «Cerrar el día» de hoy, mientras no se ha
@@ -969,8 +975,8 @@ renglón de la bitácora.
   caja mientras dure la transición: falla hacia el lado seguro.
 - **Reiniciar el servicio pide el PIN otra vez.** Es el precio de no tocar la base; se mide en el ensayo.
 - **Una caja que trabaja por la bandeja a propósito** queda marcada a los 15 minutos, pero solo si sigue latiendo. La que
-  también corta el latido, o dice que su red está lenta, no queda marcada: lo que hizo llega por la bandeja, y lo cuidan 2B y la
-  vejez de la copia. Decidir qué hacer con las dos es de 2B.
+  también corta el latido, o dice que su red está lenta o que su bandeja está vacía, no queda marcada: lo que hizo llega por la
+  bandeja, y lo cuidan 2B y la vejez de la copia. Decidir qué hacer con las dos es de 2B.
 - **La raíz del panel en un celular personal** solo responde por el central, porque su llave ya no existe.
 - **Chrome en Android y la raíz instalada a mano:** se comprueba con el primer celular antes de P1b.
 - **Windows y su almacén de llaves:** si cargar el certificado deja copias legibles, la prueba de Windows lo detiene antes de

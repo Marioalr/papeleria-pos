@@ -36,13 +36,17 @@ public static partial class ApiCajas
                 && (http.Items.TryGetValue(SeguridadCajas.CajaDeLaLlave, out var deLaLlave)
                     ? deLaLlave is Guid propia && propia == id
                     : SeguridadCajas.EsLaMismaPc(http));
+            var ahora = db.Reloj.GetUtcNow().UtcDateTime;
             if (deSiMisma && porSubir is { } cuantas)
-                presencia.Bandeja(caja!.Value, cuantas, conError ?? 0, db.Reloj.GetUtcNow().UtcDateTime);
+                presencia.Bandeja(caja!.Value, cuantas, conError ?? 0, ahora);
             // El latido con historia (auditoría 2, 2G: la marca de 15 minutos por la bandeja), con el reloj de la caja. Cuenta solo el de una
             // caja de ahora, de sí misma y no por el HTTP de la red: una caja de antes no tiene sesión que esquivar, y nadie más hace que una
-            // caja parezca a la vista. Con «lenta», la caja trabaja como sin conexión con razón: no cuenta y corta el tramo.
+            // caja parezca a la vista. Y solo con la red buena y algo en la bandeja (lo que no ha subido; lo que no pudo subir se queda
+            // aparte y no la saca de en línea): ahí trabaja por la bandeja con la caja principal a la vista. Con «lenta» la bandeja se usa
+            // con razón, y con la bandeja vacía lo que hace va en línea: no cuenta y corta el tramo (revisión C1 del #369). Un reloj a más
+            // de un día del de aquí, tampoco: dejaría tramos en el futuro que harían olvidar los de hoy (nota N1 del #369).
             if (deSiMisma && !SeguridadCajas.PorElHttpDeLaRed(http) && RelojDeLaCaja(reloj) is { } suReloj)
-                presencia.Latio(caja!.Value, suReloj, lenta == 1);
+                presencia.Latio(caja!.Value, suReloj, porLaBandeja: lenta != 1 && porSubir > 0 && (suReloj - ahora).Duration() <= PresenciaCajas.RelojLejos);
             // Las versiones, de memoria (entrega 5, parte 2): con ellas la caja sabe si pedir lo que cambió.
             var versiones = await versionesCopia.ActualesAsync();
             // La red vista desde aquí (si hay internet y si contesta el router): la franja de las cajas (la red de la tienda en el POS).

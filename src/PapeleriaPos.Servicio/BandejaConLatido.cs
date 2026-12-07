@@ -14,13 +14,16 @@ namespace PapeleriaPos.Servicio;
 /// Se revisa cada vez que llega algo del turno por cualquiera de las seis rutas de la bandeja (<see cref="ApiContingencia"/>), con lo que ya
 /// está guardado de ese turno y no con una cuenta en memoria: así da lo mismo en qué orden suba, y lo que sube dos veces cuenta una. De lo
 /// hecho sin conexión (las ventas por la hora en que se cobraron, las entradas y salidas, los abonos, lo que la caja anotó en la bitácora, la
-/// apertura del turno si se abrió sin conexión y su corte si se hizo así), se toma lo que cae en un tramo en que la caja latía
-/// (<see cref="PresenciaCajas.Tramos"/>), con un minuto de holgura a cada lado. En cada tramo cuenta del primero al último; se suman los
-/// tramos, y con más de 15 minutos se marca. Todo con el reloj de la caja: lo que sube y el latido lo traen de ella.
+/// apertura del turno si se abrió sin conexión y su corte si se hizo así), se toma lo que cae en un tramo en que la caja latía con la red
+/// buena y algo en la bandeja (<see cref="PresenciaCajas.Tramos"/>), con un minuto de holgura a cada lado. En cada tramo cuenta del primero
+/// al último; se suman los tramos, y con más de 15 minutos se marca. Un latido con la bandeja vacía corta el tramo como uno en red lenta: dos
+/// tropiezos cortos de red en el mismo turno no se juntan (revisión C1 del #369). Todo con el reloj de la caja: lo que sube y el latido lo
+/// traen de ella.
 /// </para>
 /// <para>
-/// Lo que no cubre (va en la propuesta): el latido y «lenta» los dice la caja, así que una caja alterada puede dejar de latir o decir que está
-/// lenta; lo del latido vive en memoria y se pierde al reiniciar el servicio (falla hacia no marcar).
+/// Lo que no cubre (va en la propuesta): el latido, «lenta» y lo que tiene por subir los dice la caja, así que una caja alterada puede dejar
+/// de latir, decir que está lenta o que su bandeja está vacía; lo del latido vive en memoria y se pierde al reiniciar el servicio (falla
+/// hacia no marcar).
 /// </para>
 /// </summary>
 public static class BandejaConLatido
@@ -32,8 +35,8 @@ public static class BandejaConLatido
     public static readonly TimeSpan Holgura = TimeSpan.FromMinutes(1);
 
     /// <summary>
-    /// Revisa el turno con lo que ya llegó de él y, si toca, le pone la marca (una vez). Sin tramos de su caja (no latió, o el servicio se
-    /// reinició), no hay nada que revisar.
+    /// Revisa el turno con lo que ya llegó de él y, si toca, le pone la marca (una vez). Sin tramos de su caja (no latió con algo en la
+    /// bandeja, o el servicio se reinició), no hay nada que revisar.
     /// </summary>
     public static async Task RevisarAsync(PosDbContext db, PresenciaCajas presencia, Guid turnoId, CancellationToken ct = default)
     {
@@ -47,7 +50,8 @@ public static class BandejaConLatido
     }
 
     /// <summary>
-    /// Cuánto de lo hecho cae en los tramos en que latió la caja: en cada tramo (con su holgura), del primero al último, y la suma de todos.
+    /// Cuánto de lo hecho cae en los tramos en que la caja latió con algo en la bandeja: en cada tramo (con su holgura), del primero al último,
+    /// y la suma de todos.
     /// Cada hora cuenta en un solo tramo. Los tramos van en orden y no se enciman (<see cref="PresenciaCajas.Latio"/>).
     /// </summary>
     public static TimeSpan ConLatido(IEnumerable<DateTime> horas, IReadOnlyList<PresenciaCajas.Tramo> tramos)
@@ -73,7 +77,9 @@ public static class BandejaConLatido
 
     /// <summary>
     /// La hora de cada cosa del turno hecha sin conexión, como está guardada (con el reloj de la caja). De la bitácora, solo lo que anotó la
-    /// caja: no lo que el servicio escribió al revisarlo (lo «Por revisar», el renglón del día que llega), que lleva la hora de la caja principal.
+    /// caja: no lo que el servicio escribió al revisarlo (el renglón del día que llega, lo pasado que queda «Por revisar»), que lleva la hora
+    /// de la caja principal. Todo lo «Por revisar» se deja fuera, también el renglón que anotó la caja y el servicio pasó a «Por revisar» al
+    /// recibirlo, aunque ese conserva la hora de la caja: falla hacia no marcar (nota N2 del #369).
     /// </summary>
     private static async Task<List<DateTime>> HorasSinConexionAsync(PosDbContext db, Turno turno, CancellationToken ct)
     {

@@ -11,10 +11,10 @@ namespace PapeleriaPos.Servicio.Telegram;
 /// por subir de cuando estuvo sin conexión (el corte del día espera a que suba). Vive en memoria: al arrancar el servicio
 /// no se sabe nada hasta el siguiente latido.
 /// <para>
-/// Y los tramos en que latió cada caja (auditoría 2, 2G; docs/propuestas/sesion-y-tls.md, la marca de 15 minutos por la bandeja): con
-/// ellos se sabe si lo que subió por la bandeja se hizo mientras la caja tenía a la caja principal a la vista (<see cref="Latio"/>). Van
-/// con el reloj de la caja, como lo que sube, para compararse sin las diferencias de reloj entre las PC. También en memoria: si el servicio
-/// se reinicia, lo de antes no se sabe y no se marca (falla hacia no marcar).
+/// Y los tramos en que cada caja trabajó por la bandeja con la caja principal a la vista (auditoría 2, 2G; docs/propuestas/sesion-y-tls.md,
+/// la marca de 15 minutos por la bandeja): latía con la red buena y con algo en la bandeja (<see cref="Latio"/>). Con ellos se sabe si lo
+/// que subió por la bandeja se hizo así. Van con el reloj de la caja, como lo que sube, para compararse sin las diferencias de reloj entre
+/// las PC. También en memoria: si el servicio se reinicia, lo de antes no se sabe y no se marca (falla hacia no marcar).
 /// </para>
 /// </summary>
 public sealed class PresenciaCajas
@@ -23,7 +23,10 @@ public sealed class PresenciaCajas
     private readonly ConcurrentDictionary<Guid, (int PorSubir, int ConError, DateTime DichoUtc)> _bandejas = new();
     private readonly ConcurrentDictionary<Guid, Latidos> _latidos = new();
 
-    /// <summary>Un tramo en que la caja latió sin pausas de más de <see cref="JuntarLatidos"/>, con el reloj de la caja.</summary>
+    /// <summary>
+    /// Un tramo en que la caja latió con la red buena y algo en la bandeja, sin pausas de más de <see cref="JuntarLatidos"/>, con el reloj
+    /// de la caja.
+    /// </summary>
     public readonly record struct Tramo(DateTime DesdeUtc, DateTime HastaUtc);
 
     /// <summary>Latidos a menos de esto (la caja late cada 5 s) van en el mismo tramo.</summary>
@@ -39,22 +42,27 @@ public sealed class PresenciaCajas
     {
         public readonly List<Tramo> Tramos = [];
 
-        /// <summary>Un latido en red lenta cortó el último tramo: el siguiente empieza otro.</summary>
+        /// <summary>Un latido que no cuenta (red lenta o bandeja vacía) cortó el último tramo: el siguiente empieza otro.</summary>
         public bool Cortado;
     }
 
+    /// <summary>Un latido con el reloj de la caja más lejos que esto del de la caja principal no cuenta (lo revisa quien llama).</summary>
+    public static readonly TimeSpan RelojLejos = TimeSpan.FromDays(1);
+
     /// <summary>
-    /// Un latido de la caja, con su reloj, que cuenta para la marca de la bandeja (quien llama ya revisó que es de esa caja: su llave o esta
-    /// misma PC, y no por el HTTP de la red). Con <paramref name="lenta"/> (la caja trabaja como sin conexión porque la red está lenta o no
-    /// contesta a tiempo), no cuenta y corta el tramo: ahí la bandeja se usa con razón.
+    /// Un latido de la caja, con su reloj (quien llama ya revisó que es de esa caja: su llave o esta misma PC, y no por el HTTP de la red).
+    /// Cuenta para la marca de la bandeja solo <paramref name="porLaBandeja"/>: con la red buena y algo en la bandeja, la caja trabaja por la
+    /// bandeja con la caja principal a la vista. Si no, no cuenta y corta el tramo: con la red lenta (o sin contestar a tiempo) la bandeja se
+    /// usa con razón, y con la bandeja vacía lo que hace va en línea (revisión C1 del #369: dos tropiezos cortos de red, horas aparte, no se
+    /// juntan en un tramo).
     /// </summary>
-    public void Latio(Guid cajaId, DateTime relojUtc, bool lenta)
+    public void Latio(Guid cajaId, DateTime relojUtc, bool porLaBandeja)
     {
         var suyos = _latidos.GetOrAdd(cajaId, _ => new Latidos());
         lock (suyos)
         {
             var tramos = suyos.Tramos;
-            if (lenta)
+            if (!porLaBandeja)
             {
                 suyos.Cortado = true;
                 return;
