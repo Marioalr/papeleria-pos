@@ -94,9 +94,14 @@ public static class ApiPuenteEleventa
         });
 
         // Una venta «a mano» que el historial no pudo ligar a un solo ticket de eleventa (auditoría 2, D12): los tickets de allá que podían
-        // ser ella, leídos en vivo, para revisarla.
-        api.MapGet("/a-mano/{ventaId:guid}", (Guid ventaId, PosDbContext db, LecturaEleventa lectura, CancellationToken ct) =>
-            lectura.RevisionAManoAsync(db, ventaId, ct));
+        // ser ella, leídos en vivo, para revisarla. Con «Configuración de la tienda», como decidirla, antes de abrir la conexión a eleventa
+        // (revisión del PR #371).
+        api.MapGet("/a-mano/{ventaId:guid}", async (Guid ventaId, Guid usuarioId, PosDbContext db, LecturaEleventa lectura, CancellationToken ct) =>
+        {
+            var venta = await db.Ventas.FindAsync([ventaId], ct) ?? throw new InvalidOperationException(LecturaEleventa.AManoNoEstaPorRevisar);
+            await new ServicioControl(db).ExigirDeLaSesionAsync(usuarioId, venta.SucursalId, null, AccionControlada.ConfigurarTienda, ct);
+            return await lectura.RevisionAManoAsync(db, ventaId, ct);
+        });
 
         // Y lo que se decidió: cuál ticket es ella («Es esta»: sale del historial) o ninguno («Ninguna es»). Apaga su «!» y se puede volver a
         // decidir. Con «Configuración de la tienda», como lo devuelto en eleventa que no se pudo pasar; queda en la bitácora.

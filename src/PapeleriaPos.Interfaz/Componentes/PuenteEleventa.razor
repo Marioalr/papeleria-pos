@@ -408,7 +408,7 @@
         _ocupado = true;
         try
         {
-            var r = await Puente!.RevisionAManoAsync(venta);
+            var r = await Puente!.RevisionAManoAsync(venta, Sesion.UsuarioId);
             var opciones = OpcionesDe(r);
             _opcion = Math.Max(0, r.NingunaElegida ? opciones.Count - 1 : opciones.FindIndex(c => c?.Elegido == true));
             _revisando = r;

@@ -575,16 +575,20 @@ public class EnvioEleventaApiTests
                 .Where(a => a.Clave == LecturaEleventa.ClaveDeLaLectura + "a-mano")];
         Task<HttpResponseMessage> DecidirAsync(Guid venta, SesionDto quien, int? ticket = null) =>
             c.Http.PostAsJsonAsync($"api/eleventa/a-mano/{venta}/decision", new SolicitudDecisionAMano(quien.UsuarioId, ticket));
+        Task<HttpResponseMessage> RevisarAsync(Guid venta, SesionDto quien) => c.Http.GetAsync($"api/eleventa/a-mano/{venta}?usuarioId={quien.UsuarioId}");
 
         var antes = await PantallaAsync();
         Assert.Equal([conUno, sinNinguno], antes.PorRevisar.Where(p => p.AManoId is not null).Select(p => p.AManoId!.Value));
         Assert.All(antes.PorRevisar.Where(p => p.AManoId is not null), p => Assert.Equal(HistorialPorTramos.PorRevisarAMano, p.Motivo));
+        // El cajero no la puede ver (solo quien tiene «Configuración de la tienda»), y sin decir quién tampoco.
+        Assert.Equal((HttpStatusCode.Forbidden, HttpStatusCode.BadRequest),
+            ((await RevisarAsync(conUno, c.Sesion)).StatusCode, (await c.Http.GetAsync($"api/eleventa/a-mano/{conUno}")).StatusCode));
         // Sin poder leer eleventa (aquí no hay), o sin ningún ticket, solo «Ninguna es».
-        var conUnoEnVivo = await Leer<RevisionAManoDto>(await c.Http.GetAsync($"api/eleventa/a-mano/{conUno}"));
+        var conUnoEnVivo = await Leer<RevisionAManoDto>(await RevisarAsync(conUno, dueno));
         Assert.Equal((true, 900, (int?)77, false), (conUnoEnVivo.SoloNingunaEs, Assert.Single(conUnoEnVivo.Candidatos).Ticket, conUnoEnVivo.Candidatos[0].Folio,
             conUnoEnVivo.Candidatos[0].YaNoEsta));
         Assert.StartsWith("No se pudo leer eleventa", conUnoEnVivo.Nota);
-        var sinNingunoEnVivo = await Leer<RevisionAManoDto>(await c.Http.GetAsync($"api/eleventa/a-mano/{sinNinguno}"));
+        var sinNingunoEnVivo = await Leer<RevisionAManoDto>(await RevisarAsync(sinNinguno, dueno));
         Assert.Equal((true, 0), (sinNingunoEnVivo.SoloNingunaEs, sinNingunoEnVivo.Candidatos.Count));
         Assert.StartsWith("En eleventa no había un ticket con ese total", sinNingunoEnVivo.Nota);
 
@@ -604,14 +608,14 @@ public class EnvioEleventaApiTests
         Assert.Contains($"o ninguno): {folios[1]} del ", aviso.Texto);
         Assert.DoesNotContain($" {folios[0]} del ", aviso.Texto);
         // Ya revisada, se puede volver a decidir; la que se revisó dice lo decidido.
-        Assert.True((await Leer<RevisionAManoDto>(await c.Http.GetAsync($"api/eleventa/a-mano/{conUno}"))).NingunaElegida);
+        Assert.True((await Leer<RevisionAManoDto>(await RevisarAsync(conUno, dueno))).NingunaElegida);
         Assert.Equal(HttpStatusCode.NoContent, (await DecidirAsync(conUno, dueno)).StatusCode);
 
         Assert.Equal(HttpStatusCode.NoContent, (await DecidirAsync(sinNinguno, dueno)).StatusCode);
         Assert.Empty((await PantallaAsync()).PorRevisar.Where(p => p.AManoId is not null));
         Assert.Equal(2, (await PantallaAsync()).AManoRevisadas!.Count);
         Assert.Empty(await SignoAsync());
-        Assert.Equal(HttpStatusCode.BadRequest, (await c.Http.GetAsync($"api/eleventa/a-mano/{Guid.NewGuid()}")).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await c.Http.GetAsync($"api/eleventa/a-mano/{Guid.NewGuid()}?usuarioId={dueno.UsuarioId}")).StatusCode);
         await using var revision = servicio.Base();
         Assert.Equal(2, await revision.MapeosImportacion.CountAsync(m => m.Entidad == HistorialPorTramos.EntidadAManoRevisada));
         Assert.Equal(historial, await revision.VentasHistoricas.CountAsync());

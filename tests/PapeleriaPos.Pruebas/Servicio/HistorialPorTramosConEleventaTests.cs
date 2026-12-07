@@ -194,7 +194,7 @@ public sealed class HistorialPorTramosConEleventaTests
         async Task<List<AvisoDto>> SignoAsync() =>
             [.. (await c.Http.GetFromJsonAsync<List<AvisoDto>>($"api/sucursales/{c.Datos.SucursalId}/avisos?cajaId={c.Datos.Id}"))!
                 .Where(a => a.Clave == LecturaEleventa.ClaveDeLaLectura + "a-mano")];
-        async Task<RevisionAManoDto> RevisionAsync() => await Leer<RevisionAManoDto>(await c.Http.GetAsync($"api/eleventa/a-mano/{venta}"));
+        async Task<RevisionAManoDto> RevisionAsync() => await Leer<RevisionAManoDto>(await c.Http.GetAsync($"api/eleventa/a-mano/{venta}?usuarioId={dueno.UsuarioId}"));
         Task<HttpResponseMessage> DecidirAsync(int? ticket) =>
             c.Http.PostAsJsonAsync($"api/eleventa/a-mano/{venta}/decision", new SolicitudDecisionAMano(dueno.UsuarioId, ticket));
 
