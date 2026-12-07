@@ -11,7 +11,7 @@
    o Esc regresan al resumen.
    «Venta de hoy» (docs/propuestas/corte-y-salir.md, 2026-11-20): Reportes abre siempre en Hoy, y en Hoy está también lo que
    era «Corte › Del día» para quien tiene «Ver y cerrar el corte del día»: el efectivo y las diferencias arriba, los turnos y
-   sus cortes, los movimientos de efectivo, «Imprimir el corte del día» y, al final, «Cerrar el día» (las partes del corte del
+   sus cortes, los movimientos de efectivo, «Para revisar hoy» (auditoría 2, A9-50), «Imprimir el corte del día» y, al final, «Cerrar el día» (las partes del corte del
    día, con lo mismo que se le pide al servicio). «Historial de cortes» se abre aquí mismo, como «Ventas por período». La
    pestaña sale con cualquiera de los tres permisos y cada quien ve lo suyo: las ventas, el corte del día o el historial. *@
 @implements IPagina
@@ -310,7 +310,8 @@ else
                         </table>
                         @if (d is { TransferenciasRechazadas: > 0 })
                         {
-                            <p class="vn-rep-nota-tabla vn-dif-mal" id="rep-rechazadas">@d.TransferenciasRechazadas @(d.TransferenciasRechazadas == 1 ? "transferencia rechazada" : "transferencias rechazadas"), no llegó: @Formato.Pesos(d.TransferenciasRechazadasCentavos).</p>
+                            @* Las que se rechazaron ese día, de ventas o abonos de ese día o de antes (auditoría 2, A13-05): sus días no cambian. *@
+                            <p class="vn-rep-nota-tabla vn-dif-mal" id="rep-rechazadas">@d.TransferenciasRechazadas @(d.TransferenciasRechazadas == 1 ? "transferencia rechazada" : "transferencias rechazadas") @(d.DeOtroDia ? "ese día" : "hoy"): @Formato.Pesos(d.TransferenciasRechazadasCentavos). Pueden ser de ventas o abonos de otro día.</p>
                         }
                     </div>
                 </div>
@@ -407,6 +408,12 @@ else
                     @* Su encabezado lo dice: «Movimientos de efectivo» o, sin las formas de pago de Reportes, «Formas de pago y movimientos». *@
                     <MovimientosDelDia Dia="d" ConFormasDePago="r is null" />
                 </section>
+                @if (_corte is { } revisar)
+                {
+                    <section class="vn-rep-corte" id="rep-para-revisar">
+                        <ParaRevisarHoy Datos="revisar.ParaRevisar" Error="@revisar.ErrorParaRevisar" EsHoy="revisar.EsHoy" Id="para-revisar" />
+                    </section>
+                }
             }
 
             @if (r is not null)

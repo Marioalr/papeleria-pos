@@ -30,6 +30,14 @@ public sealed class CorteDelDiaVisto(ClienteCaja cliente, IImpresora impresora, 
     /// <summary>Qué pasó con el resumen al cerrar el día (solo justo después de cerrarlo).</summary>
     public EnvioResumen? Resumen { get; private set; }
 
+    /// <summary>
+    /// «Para revisar hoy» del día que se ve (auditoría 2, A9-50): llega después del corte; vacío mientras, o si no se pudo pedir (lo dice
+    /// <see cref="ErrorParaRevisar"/>, sin tapar el corte).
+    /// </summary>
+    public ParaRevisarDto? ParaRevisar { get; private set; }
+
+    public string? ErrorParaRevisar { get; private set; }
+
     public string? Error { get; private set; }
 
     /// <summary>Cerrando el día: el botón no se oprime dos veces.</summary>
@@ -76,6 +84,26 @@ public sealed class CorteDelDiaVisto(ClienteCaja cliente, IImpresora impresora, 
         {
             if (carga == _cargas)
                 Error = ex.Message;
+            return;
+        }
+        await CargarParaRevisarAsync(carga);
+    }
+
+    /// <summary>«Para revisar hoy» del día que llegó: si falla, el corte se queda y el bloque dice por qué.</summary>
+    private async Task CargarParaRevisarAsync(int carga)
+    {
+        if (Dia is not { } dia)
+            return;
+        try
+        {
+            var revisar = await cliente.ParaRevisarAsync(cajaId, sesion.UsuarioId, dia.Fecha);
+            if (carga == _cargas)
+                (ParaRevisar, ErrorParaRevisar) = (revisar, null);
+        }
+        catch (ErrorCaja ex)
+        {
+            if (carga == _cargas)
+                (ParaRevisar, ErrorParaRevisar) = (null, ex.Message);
         }
     }
 
@@ -86,7 +114,7 @@ public sealed class CorteDelDiaVisto(ClienteCaja cliente, IImpresora impresora, 
     public Task IrAAsync(DateOnly? fecha)
     {
         Pedido = fecha is { } dia && (Hoy is not { } hoy || dia < hoy) ? dia : null;
-        (Dia, Resumen, VistaPrevia, Impreso, Trabajo) = (null, null, null, null, null);
+        (Dia, Resumen, VistaPrevia, Impreso, Trabajo, ParaRevisar, ErrorParaRevisar) = (null, null, null, null, null, null, null);
         return CargarAsync();
     }
 
