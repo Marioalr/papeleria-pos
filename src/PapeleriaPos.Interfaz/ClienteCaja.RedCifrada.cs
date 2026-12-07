@@ -52,6 +52,7 @@ public sealed partial class ClienteCaja
     public async Task SalirAsync()
     {
         QuienEntro = null;
+        _esperaLaRestauracion = null;
         if (Sesion.Texto is null)
             return;
         try

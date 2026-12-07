@@ -861,7 +861,7 @@
         },
         // Respaldos (2026-10-22, como el del prototipo): el último, «Respaldar ahora» y, desde el 2026-10-23, «Restaurar un respaldo»
         // (RestaurarRespaldo). Cada cuánto y cuántos días los decide la caja principal.
-        new("respaldos", "Respaldos", "respaldo")
+        new(GrupoRespaldos, "Respaldos", "respaldo")
         {
             Descripcion = "La caja principal copia la base sola, una vez al día y con cada corte Z, sin detener la venta. Aquí se respalda en el momento y se restaura uno.",
             SeGuarda = false,
@@ -1992,6 +1992,9 @@
 
     /// <summary>El grupo de «Terminar la instalación».</summary>
     public const string GrupoInstalacion = "instalacion";
+
+    /// <summary>Respaldos: ahí se ve cómo quedó una restauración (revisión del #365, R3).</summary>
+    public const string GrupoRespaldos = "respaldos";
 
     /// <summary>Lo que ya se probó en esta caja para terminar la instalación (sin ella, en las pruebas, el grupo no sale).</summary>
     private InstalacionDeLaCaja? Instalacion => Servicios.GetService<InstalacionDeLaCaja>();

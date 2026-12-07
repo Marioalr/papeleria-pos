@@ -182,6 +182,28 @@ public sealed partial class ClienteCaja(HttpClient http, ConexionCaja conexion, 
     /// </summary>
     public Guid? QuienEntro { get; private set; }
 
+    /// <summary>
+    /// Se espera a que vuelva la caja principal después de restaurar un respaldo (revisión del #365, R1 y R3). Al volver ya no conoce
+    /// ninguna sesión: el recuadro del PIN dice cuál sirve, y si quien administra tiene que poner su PIN nuevo, al ponerlo la caja vuelve a
+    /// Configuración › Respaldos, donde se ve cómo quedó. Lo ponen y lo quitan RestaurarRespaldo y salir.
+    /// </summary>
+    public bool EsperandoRestauracion => _esperaLaRestauracion is not null;
+
+    private object? _esperaLaRestauracion;
+
+    /// <summary>La pantalla <paramref name="quien"/> empezó a esperar la restauración.</summary>
+    public void EsperaLaRestauracion(object quien) => _esperaLaRestauracion = quien;
+
+    /// <summary>
+    /// Ya no se espera: se supo cómo quedó (sin <paramref name="quien"/>), o se cerró la pantalla que la esperaba. Si para entonces ya la
+    /// espera otra (la misma pantalla, dibujada otra vez), se queda.
+    /// </summary>
+    public void YaNoEsperaLaRestauracion(object? quien = null)
+    {
+        if (quien is null || ReferenceEquals(_esperaLaRestauracion, quien))
+            _esperaLaRestauracion = null;
+    }
+
     /// <summary>Entró esta persona: la lista de F2 de otra (lleva costos) se olvida aquí.</summary>
     private void Entro(Guid usuarioId)
     {

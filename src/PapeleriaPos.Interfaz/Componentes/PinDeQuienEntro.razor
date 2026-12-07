@@ -17,10 +17,22 @@
                 @Sesion.Nombre: quien administra usa un PIN de @PinDeQuienAdministra.Cifras cifras, distinto del de antes (el de antes pudo verse en
                 la red). Escríbelo dos veces.
             </p>
+            @if (Cliente.EsperandoRestauracion)
+            {
+                <p class="nota">Al guardarlo vuelves a Configuración › Respaldos, donde se ve cómo quedó la restauración.</p>
+            }
         }
         else
         {
             <p class="nota">@Sesion.Nombre: la caja principal pide tu PIN otra vez. Lo que llevabas sigue aquí.</p>
+            @if (Cliente.EsperandoRestauracion)
+            {
+                @* Después de restaurar un respaldo (revisión del #365, R1): el PIN que sirve es el de ese día, y quizá esa persona no está. *@
+                <p class="nota">
+                    Se restauró un respaldo: tu PIN es el que tenías el día de ese respaldo. Si no lo acepta, o tu usuario se dio de alta después,
+                    oprime «Salir» y entra con otra persona. Cómo quedó la restauración se ve en Configuración › Respaldos al volver.
+                </p>
+            }
         }
         <label>@(Nuevo ? "PIN nuevo" : "Tu PIN")
             <input id="pin-quien-1" type="password" inputmode="numeric" autocomplete="off" maxlength="@PinDeQuienAdministra.Cifras" data-pin
@@ -40,7 +52,7 @@
             <p class="error" role="alert">@_error</p>
         }
         <div class="acciones">
-            <button class="boton" disabled="@_ocupado" @onclick="AlSalir">Salir</button>
+            <button id="pin-quien-salir" class="boton" disabled="@_ocupado" @onclick="AlSalir">Salir</button>
             <button class="boton principal" disabled="@_ocupado" @onclick="ListoAsync">@(Nuevo ? "Guardar" : "Seguir")</button>
         </div>
     </div>

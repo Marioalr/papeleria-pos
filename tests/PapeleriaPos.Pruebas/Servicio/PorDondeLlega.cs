@@ -34,6 +34,9 @@ internal static class PorDondeLlega
         };
     }
 
+    /// <summary>El filtro que pone la dirección, para un servidor que arma la prueba (el que se reinicia al restaurar un respaldo).</summary>
+    public static void PonerDirecciones(this IServiceCollection servicios) => servicios.AddSingleton<IStartupFilter, DesdeLaIp>();
+
     /// <summary>El mismo servicio (la misma base) con el filtro que pone la dirección. Es otro servidor: su memoria es la suya.</summary>
     public static WebApplicationFactory<Program> ConDirecciones(this ServicioDePrueba servicio) =>
         servicio.Fabrica.WithWebHostBuilder(b => b.ConfigureServices(s => s.AddSingleton<IStartupFilter, DesdeLaIp>()));
