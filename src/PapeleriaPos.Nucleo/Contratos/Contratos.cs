@@ -1025,7 +1025,12 @@ public sealed record PaqueteContingenciaDto(
 
 // Lo que sube con la bandeja. Cada cosa lleva el ID que le dio la caja: si llega dos veces, se guarda una.
 
-public sealed record TurnoContingenciaDto(Guid Id, Guid CajaId, Guid CajeroId, long FondoCentavos, DateTime AbiertoUtc);
+/// <param name="CopiaVersion">
+/// La versión de la copia con que la caja lo decidió sin conexión (<see cref="PaqueteContingenciaDto.Version"/>), tomada al decidirlo y no al
+/// subirlo (auditoría 2, 2G, A9-06): con ella el servicio sabe si se decidió con una copia de antes de un cambio en el usuario o los permisos
+/// de quien lo hizo o lo autorizó. Vacío en una caja de antes, y en lo que ya estaba en la bandeja al actualizarla.
+/// </param>
+public sealed record TurnoContingenciaDto(Guid Id, Guid CajaId, Guid CajeroId, long FondoCentavos, DateTime AbiertoUtc, long? CopiaVersion = null);
 
 /// <param name="PrecioCentavos">El que se cobró (por presentación, con IVA): manda sobre el del catálogo.</param>
 /// <param name="PromocionId">
@@ -1052,28 +1057,49 @@ public sealed record LineaContingenciaDto(
 /// La del folio impreso: la de la caja o, en la principal, <see cref="Folios.PrincipalSinConexion"/> (D7). Vacío en una caja de
 /// antes: la de la caja.
 /// </param>
+/// <param name="CopiaVersion">
+/// La versión de la copia con que la caja lo decidió sin conexión (<see cref="PaqueteContingenciaDto.Version"/>), tomada al decidirlo y no al
+/// subirlo (auditoría 2, 2G, A9-06): con ella el servicio sabe si se decidió con una copia de antes de un cambio en el usuario o los permisos
+/// de quien lo hizo o lo autorizó. Vacío en una caja de antes, y en lo que ya estaba en la bandeja al actualizarla.
+/// </param>
 public sealed record VentaContingenciaDto(
     Guid Id, Guid CajaId, Guid TurnoId, Guid CajeroId, int Folio, DateTime PagadaUtc, IReadOnlyList<LineaContingenciaDto> Lineas,
     IReadOnlyList<CobroSolicitado> Cobros, [property: JsonPropertyName("clienteEspecialId")] Guid? ClienteId = null, long? RedondeoCentavos = null,
     bool? MayoreoDeCliente = null, long? SaldoConocidoCentavos = null, long ExcesoAutorizadoCentavos = 0, DateOnly? VenceCredito = null,
-    string? Nota = null, IReadOnlyList<AutorizacionSinConexionDto>? Autorizaciones = null, string? Serie = null);
+    string? Nota = null, IReadOnlyList<AutorizacionSinConexionDto>? Autorizaciones = null, string? Serie = null, long? CopiaVersion = null);
 
 /// <summary>Una autorización que dio alguien en una caja sin conexión para un cobro (A9-01).</summary>
 public sealed record AutorizacionSinConexionDto(AccionControlada Accion, Guid AutorizoId);
 
-public sealed record MovimientoContingenciaDto(Guid Id, TipoMovimientoCaja Tipo, long MontoCentavos, string Motivo, Guid UsuarioId, DateTime FechaUtc);
+/// <param name="CopiaVersion">
+/// La versión de la copia con que la caja lo decidió sin conexión (<see cref="PaqueteContingenciaDto.Version"/>), tomada al decidirlo y no al
+/// subirlo (auditoría 2, 2G, A9-06): con ella el servicio sabe si se decidió con una copia de antes de un cambio en el usuario o los permisos
+/// de quien lo hizo o lo autorizó. Vacío en una caja de antes, y en lo que ya estaba en la bandeja al actualizarla.
+/// </param>
+public sealed record MovimientoContingenciaDto(
+    Guid Id, TipoMovimientoCaja Tipo, long MontoCentavos, string Motivo, Guid UsuarioId, DateTime FechaUtc, long? CopiaVersion = null);
 
+/// <param name="CopiaVersion">
+/// La versión de la copia con que la caja lo decidió sin conexión (<see cref="PaqueteContingenciaDto.Version"/>), tomada al decidirlo y no al
+/// subirlo (auditoría 2, 2G, A9-06): con ella el servicio sabe si se decidió con una copia de antes de un cambio en el usuario o los permisos
+/// de quien lo hizo o lo autorizó. Vacío en una caja de antes, y en lo que ya estaba en la bandeja al actualizarla.
+/// </param>
 public sealed record BitacoraContingenciaDto(
     Guid Id, Guid SucursalId, Guid CajaId, Guid? UsuarioId, AccionControlada Accion, string Detalle, long? MontoCentavos, Guid? AutorizoId,
-    ResultadoBitacora Resultado, DateTime FechaUtc, Guid? VentaId = null);
+    ResultadoBitacora Resultado, DateTime FechaUtc, Guid? VentaId = null, long? CopiaVersion = null);
 
 /// <summary>El corte del turno que hizo la caja sin conexión.</summary>
 /// <param name="RealizadoPorId">Quien lo hizo («encargadoId» desde antes del 2026-10-14).</param>
 /// <param name="Conteo">Billete por billete: lo que manda una caja de antes del 2026-10-14. Las de ahora mandan <paramref name="ContadoCentavos"/>.</param>
 /// <param name="ContadoCentavos">El total que se contó.</param>
+/// <param name="CopiaVersion">
+/// La versión de la copia con que la caja lo decidió sin conexión (<see cref="PaqueteContingenciaDto.Version"/>), tomada al decidirlo y no al
+/// subirlo (auditoría 2, 2G, A9-06): con ella el servicio sabe si se decidió con una copia de antes de un cambio en el usuario o los permisos
+/// de quien lo hizo o lo autorizó. Vacío en una caja de antes, y en lo que ya estaba en la bandeja al actualizarla.
+/// </param>
 public sealed record CorteContingenciaDto(
     Guid Id, [property: JsonPropertyName("encargadoId")] Guid RealizadoPorId, IReadOnlyDictionary<long, int>? Conteo, DateTime FechaUtc,
-    long? ContadoCentavos = null);
+    long? ContadoCentavos = null, long? CopiaVersion = null);
 
 /// <summary>El último folio que usó la caja (aunque alguna venta no haya podido subir): la serie sigue después de él.</summary>
 /// <param name="Serie">La de ese folio (en la principal, <see cref="Folios.PrincipalSinConexion"/>); vacía en una caja de antes: la de la caja.</param>
@@ -1757,9 +1783,15 @@ public sealed record SaldosCreditoDto(long Version, IReadOnlyList<CreditoCliente
 
 /// <summary>Un abono hecho sin conexión: el servicio lo guarda tal cual (ya se cobró) y revisa lo que no cuadre.</summary>
 /// <param name="SaldoConocidoCentavos">Lo que la caja creía que debía (con eso imprimió el comprobante).</param>
+/// <param name="CopiaVersion">
+/// La versión de la copia con que la caja lo decidió sin conexión (<see cref="PaqueteContingenciaDto.Version"/>), tomada al decidirlo y no al
+/// subirlo (auditoría 2, 2G, A9-06): con ella el servicio sabe si se decidió con una copia de antes de un cambio en el usuario o los permisos
+/// de quien lo hizo o lo autorizó. Vacío en una caja de antes, y en lo que ya estaba en la bandeja al actualizarla.
+/// </param>
 public sealed record AbonoContingenciaDto(
     Guid Id, Guid CajaId, Guid TurnoId, Guid UsuarioId, Guid ClienteId, FormaPago Forma, long MontoCentavos, long RedondeoCentavos,
-    long RecibidoCentavos, long CambioCentavos, string? Referencia, DateTime FechaUtc, long SaldoConocidoCentavos, DateOnly? Vence = null);
+    long RecibidoCentavos, long CambioCentavos, string? Referencia, DateTime FechaUtc, long SaldoConocidoCentavos, DateOnly? Vence = null,
+    long? CopiaVersion = null);
 
 /// <summary>Lo de crédito que no cuadró al volver la conexión, para que el encargado o el dueño lo revisen.</summary>
 public sealed record RevisionCreditoDto(
