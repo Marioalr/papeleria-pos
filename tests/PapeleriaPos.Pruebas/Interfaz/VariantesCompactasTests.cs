@@ -17,7 +17,7 @@ namespace PapeleriaPos.Pruebas.Interfaz;
 /// existencia y el gris con 2), unos cordones de cuatro medidas que se venden por metro y unos listones con medida y color (dos
 /// ejes, para Tab).
 /// </summary>
-public sealed class VariantesCompactasTests : IAsyncLifetime
+public sealed partial class VariantesCompactasTests : IAsyncLifetime
 {
     private readonly string _baseLocal = Path.Combine(Path.GetTempPath(), $"caja-compactas-{Guid.NewGuid():N}.db");
 
@@ -27,6 +27,9 @@ public sealed class VariantesCompactasTests : IAsyncLifetime
     private HttpClient _http = null!;
     private CajaDto _caja = null!;
     private SesionDto _dueno = null!;
+
+    /// <summary>Los bolígrafos por color, como se dieron de alta.</summary>
+    private readonly Dictionary<string, VarianteFichaDto> _boligrafos = [];
 
     /// <summary>En este orden salen: los cuatro primeros por lo vendido (5, 4, 3 y 2); los demás no se han vendido.</summary>
     private static readonly string[] Colores = ["Azul", "Negro", "Rojo", "Verde", "Morado", "Rosa", "Naranja", "Amarillo", "Gris", "Blanco"];
@@ -71,7 +74,7 @@ public sealed class VariantesCompactasTests : IAsyncLifetime
             return ficha.Variantes[0];
         }
 
-        var boligrafos = new Dictionary<string, VarianteFichaDto>();
+        var boligrafos = _boligrafos;
         foreach (var color in Colores)
             boligrafos[color] = await CrearAsync(Boligrafo(color), CodigoDeBoligrafo(color), UnidadBase.Pieza, "Pieza", 1500);
         var otros = new List<VarianteFichaDto>();
@@ -217,7 +220,7 @@ public sealed class VariantesCompactasTests : IAsyncLifetime
         var (texto, elementos) = await v.Pantalla.LeerAsync();
         Assert.Equal(8, elementos.Count(e => TieneClase(e, "vn-valor")));
         Assert.Contains("y 2 más", PantallaSinNavegador.Limpio(texto));
-        Assert.Contains("→ fichitas · ← → elegir · Esc regresa", PantallaSinNavegador.Limpio(texto));
+        Assert.Contains("→ fichitas · ← → elegir · Mayús+↓ lista completa · Esc regresa", PantallaSinNavegador.Limpio(texto));
         Assert.Empty(await FichitasAsync(v));
 
         // → entra en la que agrega Enter (el azul, el más vendido): se ven las diez, sin «y N más» y sin un renglón por variante.
@@ -233,7 +236,7 @@ public sealed class VariantesCompactasTests : IAsyncLifetime
         var queAgrega = await QueAgregaAsync(v);
         Assert.StartsWith($"Enter agrega {Boligrafo("Azul")} · {CodigoDeBoligrafo("Azul")}", queAgrega);
         Assert.EndsWith("más vendido", queAgrega);
-        Assert.StartsWith("Escribe para buscar entre estos colores ← → elegir · Esc regresa a «boligrafo zarcillo»", await FiltroAsync(v));
+        Assert.StartsWith("Escribe para buscar entre estos colores ← → elegir · Mayús+↓ lista completa · Esc regresa a «boligrafo zarcillo»", await FiltroAsync(v));
         Assert.Equal("", Cuadro(pagina));
         Assert.Equal("res-0", await RenglonActivoAsync(v));
         // El precio y la existencia son los de la elegida, en las columnas del renglón; la flecha del renglón no se ve.
