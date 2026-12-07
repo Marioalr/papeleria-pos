@@ -99,7 +99,7 @@ public sealed class ServicioQueNoPuedeGuardarTests : IDisposable
         await using var v = await VentaConCopia.AbrirAsync(servicio, _baseLocal);
         v.Red.Truena = ruta => ruta.Contains("/turnos", StringComparison.Ordinal);
 
-        var error = await Assert.ThrowsAsync<ErrorCaja>(() => new Transporte(new HttpClient(v.Red), new ConexionCaja { Servicio = new Uri("http://localhost/") })
+        var error = await Assert.ThrowsAsync<ErrorCaja>(() => new Transporte(new HttpClient(v.Red), new ConexionCaja { Servicio = new Uri("http://localhost/") }, sesion: null)
             .GetAsync<object>("api/turnos/x"));
 
         Assert.Equal(500, error.Estado);
@@ -172,7 +172,7 @@ public sealed class ServicioQueNoPuedeGuardarTests : IDisposable
     [Fact]
     public async Task Lo_que_no_se_entiende_es_un_error_que_se_dice()
     {
-        var transporte = new Transporte(new HttpClient(new ContestaHtml()), new ConexionCaja { Servicio = new Uri("http://localhost/") });
+        var transporte = new Transporte(new HttpClient(new ContestaHtml()), new ConexionCaja { Servicio = new Uri("http://localhost/") }, sesion: null);
 
         var error = await Assert.ThrowsAsync<ErrorCaja>(() => transporte.GetAsync<SesionDto>("api/algo"));
         var alMandar = await Assert.ThrowsAsync<ErrorCaja>(() => transporte.PostAsync<SesionDto>("api/algo", new { }));
@@ -272,7 +272,7 @@ public sealed class ServicioQueNoPuedeGuardarTests : IDisposable
         await using var servicios = new ServiceCollection()
             .AddSingleton(v.Contingencia)
             .AddSingleton(v.Cliente)
-            .AddSingleton(new ClientePuente(new HttpClient(servicio.Fabrica.Server.CreateHandler()), conexion))
+            .AddSingleton(sp => new ClientePuente(new HttpClient(servicio.Fabrica.Server.CreateHandler()), conexion, sp.GetRequiredService<ClienteCaja>().Sesion))
             .AddSingleton<IJSRuntime>(new PaginaQueContesta())
             .BuildServiceProvider();
         await using var pantalla = new PantallaSinNavegador(servicios);
@@ -361,7 +361,7 @@ public sealed class ServicioQueNoPuedeGuardarTests : IDisposable
         var servicios = new ServiceCollection()
             .AddSingleton(v.Contingencia)
             .AddSingleton(v.Cliente)
-            .AddSingleton(new ClientePuente(new HttpClient(servicio.Fabrica.Server.CreateHandler()), conexion))
+            .AddSingleton(sp => new ClientePuente(new HttpClient(servicio.Fabrica.Server.CreateHandler()), conexion, sp.GetRequiredService<ClienteCaja>().Sesion))
             .AddSingleton<IJSRuntime>(new PaginaQueContesta())
             .BuildServiceProvider();
         var pantalla = new PantallaSinNavegador(servicios);

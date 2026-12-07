@@ -399,7 +399,7 @@ public sealed class DevolucionesIdaYVueltaTests
         var conexion = new ConexionCaja { Servicio = new Uri("http://localhost/"), CajaId = c.Datos.Id };
         await using var servicios = new ServiceCollection()
             .AddSingleton(new ClienteCaja(new HttpClient(servicio.Fabrica.Server.CreateHandler()), conexion))
-            .AddSingleton(new ClientePuente(new HttpClient(servicio.Fabrica.Server.CreateHandler()), conexion))
+            .AddSingleton(sp => new ClientePuente(new HttpClient(servicio.Fabrica.Server.CreateHandler()), conexion, sp.GetRequiredService<ClienteCaja>().Sesion))
             .AddSingleton<IImpresora>(new SinImpresora())
             .AddSingleton<IJSRuntime>(new PaginaQueContesta())
             .AddScoped<ModuloCaja>()
@@ -452,6 +452,96 @@ public sealed class DevolucionesIdaYVueltaTests
         Assert.Empty(pantalla.Errores);
         await using var db = servicio.Base();
         Assert.Equal(deLaCaja2.TicketId, (await db.Set<DevolucionDeEleventa>().SingleAsync()).TicketEleventa);
+    }
+
+    /// <summary>
+    /// La devolución de un ticket de eleventa en la caja 2 cuando la caja principal ya no reconoce la sesión (revisión del #365: el puente
+    /// iba sin sesión, y lo que hacía la persona contestaba «Pon tu PIN para seguir» sin el recuadro). Por localhost, con dirección y con la
+    /// llave de la caja, como su ventana: sin dirección el anfitrión de las pruebas no revisa la sesión. La ventana dice que primero va el
+    /// PIN (nada de eleventa ni de la conexión), se avisa que se perdió la sesión (sale el recuadro) y no se devuelve nada; con el PIN,
+    /// «Devolver lo marcado» otra vez devuelve una vez. Dos veces: con la sesión cerrada por la principal, y sin sesión, como quien entró
+    /// sin conexión (la copia no da una).
+    /// </summary>
+    [FactConFirebird]
+    public async Task La_devolucion_de_un_ticket_de_eleventa_sin_sesion_dice_que_primero_va_el_pin_y_con_el_se_devuelve_una_vez()
+    {
+        var (e, _) = await EleventaAsync();
+        await using var eleventa = e;
+        var cobrada = HoraLocal(20);
+        var ticket = await EnvioEleventa.MandarAsync(e.Conexion, new CajaEnEleventa(CajaEleventa, 7, AbreTurno: false),
+            new VentaParaEleventa(cobrada.AddMinutes(-1), cobrada, 100, new TurnoParaEleventa(HoraLocal(120), 300), [new ArticuloParaEleventa(10, "Pluma", 3, 18)]));
+        await using var servicio = await ServicioDePrueba.CrearAsync(Ajustes(e.Servidor));
+        var c = await AbrirAsync(servicio, await MapearAsync(servicio));
+        // La caja 2 por localhost, con su llave, como su ventana.
+        var red = servicio.ConDirecciones();
+        var alta = await Leer<AltaCajaDto>(await red.DesdeEstaPc().PostAsJsonAsync("api/alta?tipo=caja",
+            new SolicitudAltaCaja("dueno", "3333", c.Datos.SucursalId, c.Datos.Id, null, null, "PC-DE-PRUEBA")));
+        var conexion = new ConexionCaja { Servicio = new Uri("http://localhost:5080/"), CajaId = c.Datos.Id, Llave = alta.Llave };
+        var cliente = new ClienteCaja(red.DesdeEstaPc(), conexion);
+        var cajero = await cliente.EntrarAsync(c.Datos.Id, c.Sesion.UsuarioId, "1111");
+        var perdidas = new List<string>();
+        cliente.Sesion.SePerdio += perdidas.Add;
+        await using var servicios = new ServiceCollection()
+            .AddSingleton(cliente)
+            .AddSingleton(sp => new ClientePuente(red.DesdeEstaPc(), conexion, sp.GetRequiredService<ClienteCaja>().Sesion))
+            .AddSingleton<IImpresora>(new SinImpresora())
+            .AddSingleton<IJSRuntime>(new PaginaQueContesta())
+            .AddScoped<ModuloCaja>()
+            .BuildServiceProvider();
+
+        async Task<int> DevueltasAsync()
+        {
+            await using var db = servicio.Base();
+            return await db.Set<DevolucionDeEleventa>().CountAsync();
+        }
+
+        foreach (var (como, quitar, codigo) in new (string, Action, string)[]
+        {
+            ("cerrada por la principal", () => red.Services.GetRequiredService<global::PapeleriaPos.Servicio.SesionesDeLaTienda>().CerrarDe(cajero.UsuarioId),
+                global::PapeleriaPos.Servicio.SesionEnLasRutas.CodigoSesionVencida),
+            ("sin sesión, como quien entró sin conexión", () => cliente.Sesion.Olvidar(), global::PapeleriaPos.Servicio.SesionEnLasRutas.CodigoSesionRequerida),
+        })
+        {
+            var antes = await DevueltasAsync();
+            await using var alcance = servicios.CreateAsyncScope();
+            var pantalla = new PantallaSinNavegador(alcance.ServiceProvider);
+            ComprobanteDevolucionDto? comprobante = null;
+            await pantalla.AbrirAsync<CascadingValue<bool>>(new()
+            {
+                ["Name"] = PilotoConEleventa.Cascada, ["Value"] = true,
+                ["ChildContent"] = (RenderFragment)(b =>
+                {
+                    b.OpenComponent<DevolverCancelar>(0);
+                    b.AddAttribute(1, nameof(DevolverCancelar.Caja), c.Datos);
+                    b.AddAttribute(2, nameof(DevolverCancelar.Sesion), cajero);
+                    b.AddAttribute(3, nameof(DevolverCancelar.AlTerminar), EventCallback.Factory.Create<ComprobanteDevolucionDto>(new object(), r => comprobante = r));
+                    b.CloseComponent();
+                }),
+            });
+            await pantalla.EscribirAsync("folio", ticket.Folio.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            await pantalla.TeclaAsync("folio", "Enter");
+            await pantalla.EsperarAsync(t => t.Contains("Caja 2 (eleventa)"), $"{como}: el ticket del eleventa de la caja 2");
+            var cantidad = await pantalla.ElementoAsync(x => x.Clase == "cantidad-devolver", "la cantidad de la pluma");
+            await pantalla.DispararAsync(cantidad, "onchange", new ChangeEventArgs { Value = "1" });
+            var motivo = await pantalla.ElementoAsync(x => x.Etiqueta == "input" && x.Eventos.ContainsKey("oninput") && x.Id != "folio", "el motivo");
+            await pantalla.DispararAsync(motivo, "oninput", new ChangeEventArgs { Value = "No pinta" });
+
+            quitar();
+            perdidas.Clear();
+            await pantalla.OprimirAsync(await pantalla.BotonAsync("Devolver lo marcado"));
+            await pantalla.EsperarAsync(t => PantallaSinNavegador.Limpio(t).Contains(Transporte.NoSeHizoPorElPin), $"{como}: el aviso del PIN");
+            Assert.DoesNotContain("conexión", PantallaSinNavegador.Limpio(await pantalla.TextoAsync()));
+            Assert.Equal([codigo], perdidas);
+            Assert.Null(comprobante);
+            Assert.Equal(antes, await DevueltasAsync());
+
+            // Con su PIN (lo que hace «Pon tu PIN para seguir»), otra vez: una devolución, con lo que ya estaba marcado.
+            await cliente.EntrarAsync(c.Datos.Id, cajero.UsuarioId, "1111");
+            await pantalla.OprimirAsync(await pantalla.BotonAsync("Devolver lo marcado"));
+            await EsperarAsync(() => Task.FromResult(comprobante), x => x is not null);
+            Assert.Equal(antes + 1, await DevueltasAsync());
+            Assert.Empty(pantalla.Errores);
+        }
     }
 
     private static async Task<int> TicketEnEleventaAsync(ServicioDePrueba servicio, TicketDto ticket)
@@ -606,7 +696,7 @@ public sealed class DevolucionesIdaYVueltaTests
         var conexion = new ConexionCaja { Servicio = new Uri("http://localhost/"), CajaId = c.Datos.Id };
         await using var servicios = new ServiceCollection()
             .AddSingleton(new ClienteCaja(new HttpClient(servicio.Fabrica.Server.CreateHandler()), conexion))
-            .AddSingleton(new ClientePuente(new HttpClient(servicio.Fabrica.Server.CreateHandler()), conexion))
+            .AddSingleton(sp => new ClientePuente(new HttpClient(servicio.Fabrica.Server.CreateHandler()), conexion, sp.GetRequiredService<ClienteCaja>().Sesion))
             .AddSingleton<IJSRuntime>(new PaginaQueContesta())
             .BuildServiceProvider();
         await using var pantalla = new PantallaSinNavegador(servicios);
@@ -1403,7 +1493,7 @@ public sealed class DevolucionesIdaYVueltaTests
             var conexion = new ConexionCaja { Servicio = new Uri("http://localhost/"), CajaId = c.Datos.Id };
             var servicios = new ServiceCollection()
                 .AddSingleton(new ClienteCaja(new HttpClient(servicio.Fabrica.Server.CreateHandler()), conexion))
-                .AddSingleton(new ClientePuente(new HttpClient(servicio.Fabrica.Server.CreateHandler()), conexion))
+                .AddSingleton(sp => new ClientePuente(new HttpClient(servicio.Fabrica.Server.CreateHandler()), conexion, sp.GetRequiredService<ClienteCaja>().Sesion))
                 .AddSingleton<IJSRuntime>(new PaginaQueContesta())
                 .BuildServiceProvider();
             var pantalla = new PantallaSinNavegador(servicios);

@@ -46,7 +46,7 @@ public sealed class RecibirEnElPosEnPantallaTests
         return new ServiceCollection()
             .AddSingleton(conexion)
             .AddSingleton(new ClienteCaja(servicio.Fabrica.CreateClient(), conexion))
-            .AddSingleton(new ClientePuente(puente is null ? servicio.Fabrica.CreateClient() : servicio.Fabrica.CreateDefaultClient(new Uri("http://localhost/"), puente), conexion))
+            .AddSingleton(sp => new ClientePuente(puente is null ? servicio.Fabrica.CreateClient() : servicio.Fabrica.CreateDefaultClient(new Uri("http://localhost/"), puente), conexion, sp.GetRequiredService<ClienteCaja>().Sesion))
             .AddSingleton<IImpresora>(new SinImpresora())
             .AddSingleton<IJSRuntime>(pagina)
             .AddScoped<ModuloCaja>()

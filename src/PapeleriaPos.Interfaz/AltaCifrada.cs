@@ -20,8 +20,9 @@ public sealed class AltaCifrada : IDisposable
         (Direccion, LlaveDelServicio) = (direccion, llaveDelServicio);
         _propio = http is null;
         _http = http ?? new HttpClient(RedCaja.Manejador(TimeSpan.FromSeconds(2), llaveDelServicio)) { Timeout = RedCaja.TopeInteractivo + RedCaja.Saludo };
-        // Sin la llave de esta caja: el alta no la necesita, y una de antes no pasa por TLS.
-        _transporte = new Transporte(_http, new ConexionCaja { Servicio = direccion });
+        // Sin la llave de esta caja: el alta no la necesita, y una de antes no pasa por TLS. Sin sesión: todavía no entró nadie, y sus
+        // rutas (el estado, las opciones y el alta) llevan usuario y PIN en la misma petición.
+        _transporte = new Transporte(_http, new ConexionCaja { Servicio = direccion }, sesion: null);
     }
 
     /// <summary>La dirección TLS de <paramref name="servicio"/>: su IP con el puerto cifrado.</summary>

@@ -311,7 +311,9 @@ public sealed partial class Contingencia
                 reencuentro.SeCambio += _ => LatirYa();
         }
         _rendimiento = rendimiento;
-        _http = new Transporte(http, conexion);
+        // Sin sesión: lo de fondo de la caja (el latido, la copia, la bandeja, los créditos) es de la caja, no de quien entró, y lo que sube
+        // la bandeja se hizo sin conexión, sin sesión.
+        _http = new Transporte(http, conexion, sesion: null);
         _conexion = conexion;
         _reloj = reloj ?? TimeProvider.System;
         _red = new CalidadDeLaRed(reglas ?? ReglasDeLaRed.SoloSiContesta, _reloj);

@@ -10,7 +10,12 @@ namespace PapeleriaPos.Interfaz;
 /// Las llamadas HTTP a la caja principal: cada una lleva la llave de esta caja y, si alguien entró, su sesión
 /// (<see cref="SesionDelCircuito"/>, auditoría 2, 2G); se convierte en <see cref="ErrorCaja"/> si falla.
 /// </summary>
-public sealed class Transporte(HttpClient http, ConexionCaja conexion, SesionDelCircuito? sesion = null)
+/// <param name="sesion">
+/// La de quien entró (la de <see cref="ClienteCaja"/>). Se pasa siempre, también vacía: un cliente sin ella escribe <c>sesion: null</c> y
+/// dice por qué, y solo llama rutas que no la piden (lo fija SinSesionSoloRutasSinPersonaTests). Antes era opcional, y el puente de
+/// eleventa se quedó sin ella sin que nadie lo notara (revisión del #365).
+/// </param>
+public sealed class Transporte(HttpClient http, ConexionCaja conexion, SesionDelCircuito? sesion)
 {
     /// <summary>
     /// Lo más que el cajero espera una lectura de la venta que también se puede hacer con la copia (entrar, el turno, los
