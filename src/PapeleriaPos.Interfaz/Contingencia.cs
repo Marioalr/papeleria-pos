@@ -1245,7 +1245,14 @@ public sealed partial class Contingencia
     }
 
     /// <summary>El latido, con lo que esta caja tiene por subir y lo que no pudo subir (entrega 6).</summary>
-    private string RutaEstado => _conexion.CajaId is { } esta ? $"api/estado?caja={esta}&porSubir={Pendientes}&conError={ConError}" : "api/estado";
+    /// <remarks>
+    /// Con su reloj (en UTC) y, si la red no está buena (lenta, o no contestó a tiempo: trabaja como sin conexión con razón), «lenta»: con eso
+    /// el servicio sabe en qué tramos tenía a la caja principal a la vista, para la marca de 15 minutos por la bandeja (auditoría 2, 2G).
+    /// </remarks>
+    private string RutaEstado => _conexion.CajaId is { } esta
+        ? $"api/estado?caja={esta}&porSubir={Pendientes}&conError={ConError}&reloj={Uri.EscapeDataString(Ahora.ToString("O", System.Globalization.CultureInfo.InvariantCulture))}"
+            + (_red.Estado == EstadoRed.Buena ? "" : "&lenta=1")
+        : "api/estado";
 
     /// <summary>
     /// Acaba de subir lo que tenía: el servicio lo sabe ya, no hasta el siguiente latido. Si la caja se apaga en esos

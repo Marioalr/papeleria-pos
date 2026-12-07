@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Reflection;
 using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
@@ -27,15 +28,21 @@ public static partial class ApiCajas
         // Con el piloto con eleventa: la caja solo ofrece el efectivo, y el corte se hace en eleventa.
         api.MapGet("/estado", async (PosDbContext db, ModoPrueba prueba, OpcionesEleventa eleventa, RevisionAlArrancar revision, HttpContext http,
             PresenciaCajas presencia, VersionesDeLaCopia versionesCopia, OpcionesInstalacion instalacion, IEspacioEnDisco disco, ServicioRespaldos respaldos,
-            Guid? caja, int? porSubir, int? conError) =>
+            Guid? caja, int? porSubir, int? conError, string? reloj, int? lenta) =>
         {
             // En su latido, la caja dice lo que tiene por subir de cuando estuvo sin conexión (entrega 6): el corte del día
             // espera a que suba. Solo de sí misma (con su llave) o desde la PC del servicio.
-            if (caja is { } id && porSubir is { } cuantas
+            var deSiMisma = caja is { } id
                 && (http.Items.TryGetValue(SeguridadCajas.CajaDeLaLlave, out var deLaLlave)
                     ? deLaLlave is Guid propia && propia == id
-                    : SeguridadCajas.EsLaMismaPc(http)))
-                presencia.Bandeja(id, cuantas, conError ?? 0, db.Reloj.GetUtcNow().UtcDateTime);
+                    : SeguridadCajas.EsLaMismaPc(http));
+            if (deSiMisma && porSubir is { } cuantas)
+                presencia.Bandeja(caja!.Value, cuantas, conError ?? 0, db.Reloj.GetUtcNow().UtcDateTime);
+            // El latido con historia (auditoría 2, 2G: la marca de 15 minutos por la bandeja), con el reloj de la caja. Cuenta solo el de una
+            // caja de ahora, de sí misma y no por el HTTP de la red: una caja de antes no tiene sesión que esquivar, y nadie más hace que una
+            // caja parezca a la vista. Con «lenta», la caja trabaja como sin conexión con razón: no cuenta y corta el tramo.
+            if (deSiMisma && !SeguridadCajas.PorElHttpDeLaRed(http) && RelojDeLaCaja(reloj) is { } suReloj)
+                presencia.Latio(caja!.Value, suReloj, lenta == 1);
             // Las versiones, de memoria (entrega 5, parte 2): con ellas la caja sabe si pedir lo que cambió.
             var versiones = await versionesCopia.ActualesAsync();
             // La red vista desde aquí (si hay internet y si contesta el router): la franja de las cajas (la red de la tienda en el POS).
@@ -214,6 +221,15 @@ public static partial class ApiCajas
         "celular" => TipoEquipo.Celular,
         _ => throw new RechazoConCodigo(ActualizaEsteEquipo, CodigoActualizaEsteEquipo),
     };
+
+    /// <summary>
+    /// La hora de la caja en su latido (ISO 8601, en UTC: <c>reloj=</c>), para el latido con historia (2G); vacía si no la dice (una caja de
+    /// antes) o no se entiende: entonces ese latido no cuenta para la marca de la bandeja.
+    /// </summary>
+    private static DateTime? RelojDeLaCaja(string? reloj) =>
+        DateTime.TryParse(reloj, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var hora)
+            ? DateTime.SpecifyKind(hora, DateTimeKind.Utc)
+            : null;
 
     /// <summary>
     /// Quitar o reemplazar la PC de una caja que, en su último latido, dijo que tenía algo por subir de cuando estuvo sin conexión (auditoría 2,
