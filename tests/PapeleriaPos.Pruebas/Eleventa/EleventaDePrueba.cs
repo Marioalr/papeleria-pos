@@ -57,24 +57,78 @@ public sealed class EleventaDePrueba : IAsyncDisposable
         _cadena = servidor.Cadena();
     }
 
+    // Los dos errores de Firebird de una conexión perdida: isc_net_read_err e isc_net_write_err (IscCodes no es pública).
+    private const int ConexionPerdidaAlLeer = 335544726;
+    private const int ConexionPerdidaAlEscribir = 335544727;
+    private const int ReintentosAlCrear = 2;
+
+    /// <summary>
+    /// Crea la base y le pone el esquema. Si en eso se pierde la conexión, espera un segundo y empieza de nuevo con otro nombre,
+    /// hasta <see cref="ReintentosAlCrear"/> veces, y cada vez deja una línea en la salida de la prueba. En el CI, una vez, las
+    /// cuatro primeras pruebas perdieron la conexión a la vez justo aquí, y las que siguieron pasaron. Solo aquí: si la conexión
+    /// se pierde a media prueba, la prueba falla.
+    /// </summary>
     public static async Task<EleventaDePrueba> CrearAsync()
+    {
+        for (var reintento = 0; ; reintento++)
+        {
+            var servidor = NuevoServidor();
+            FbConnection? conexion = null;
+            try
+            {
+                await FbConnection.CreateDatabaseAsync(servidor.Cadena(), pageSize: 4096, forcedWrites: false);
+                conexion = new FbConnection(servidor.Cadena());
+                await conexion.OpenAsync();
+                foreach (var sentencia in Esquema)
+                    await EjecutarAsync(conexion, sentencia);
+                // La versión de la base, la de la tienda: el puente solo escribe en una versión probada (VersionDeEleventa).
+                await EjecutarAsync(conexion, $"INSERT INTO SCHEMA_INFO (VERSION_DB) VALUES ({VersionDeEleventa.DeLaTienda})");
+                return new EleventaDePrueba(servidor, conexion);
+            }
+            catch (FbException e) when (reintento < ReintentosAlCrear
+                && e.Errors.Any(x => x.Number is ConexionPerdidaAlLeer or ConexionPerdidaAlEscribir))
+            {
+                // Con la consola: el runner la guarda en la salida de la prueba (el .trx; en «dotnet test» desde la verbosidad normal).
+                Console.WriteLine($"Se perdió la conexión al crear la base de prueba; reintento {reintento + 1} de {ReintentosAlCrear} " +
+                    $"(error {e.ErrorCode}: {e.Message.ReplaceLineEndings(" ")}).");
+                await DescartarAsync(conexion, servidor.Cadena());
+            }
+        }
+    }
+
+    private static ServidorEleventa NuevoServidor()
     {
         var variable = Environment.GetEnvironmentVariable("PRUEBAS_FIREBIRD")!.Split(':');
         var nombre = $"eleventa-prueba-{Guid.NewGuid():N}.fdb";
         var archivo = Environment.GetEnvironmentVariable("PRUEBAS_FIREBIRD_CARPETA") is { Length: > 0 } carpeta
             ? $"{carpeta.TrimEnd('/', '\\')}/{nombre}"
             : Path.Combine(Path.GetTempPath(), nombre);
-        var servidor = new ServidorEleventa(variable[0], archivo, "SYSDBA",
+        return new ServidorEleventa(variable[0], archivo, "SYSDBA",
             Environment.GetEnvironmentVariable("PRUEBAS_FIREBIRD_CLAVE") is { Length: > 0 } clave ? clave : "masterkey",
             variable.Length > 1 ? int.Parse(variable[1]) : 3050);
-        await FbConnection.CreateDatabaseAsync(servidor.Cadena(), pageSize: 4096, forcedWrites: false);
-        var conexion = new FbConnection(servidor.Cadena());
-        await conexion.OpenAsync();
-        foreach (var sentencia in Esquema)
-            await EjecutarAsync(conexion, sentencia);
-        // La versión de la base, la de la tienda: el puente solo escribe en una versión probada (VersionDeEleventa).
-        await EjecutarAsync(conexion, $"INSERT INTO SCHEMA_INFO (VERSION_DB) VALUES ({VersionDeEleventa.DeLaTienda})");
-        return new EleventaDePrueba(servidor, conexion);
+    }
+
+    // Lo que dejó el intento cortado: la conexión rota y la base a medias. Primero el segundo de espera, para que el servidor vuelva.
+    // Borrarla es solo por limpieza y puede fallar de cualquier modo (con la base a medias, el cliente de Firebird llegó a tirar
+    // NullReferenceException al borrarla): si falla, se queda en la carpeta de prueba y el reintento sigue con otro nombre.
+    private static async Task DescartarAsync(FbConnection? conexion, string cadena)
+    {
+        try
+        {
+            if (conexion is not null)
+                await conexion.DisposeAsync();
+        }
+        catch (Exception)
+        {
+        }
+        await Task.Delay(TimeSpan.FromSeconds(1));
+        try
+        {
+            await FbConnection.DropDatabaseAsync(cadena);
+        }
+        catch (Exception)
+        {
+        }
     }
 
     public Task EjecutarAsync(string sql, params (string Nombre, object? Valor)[] parametros) => EjecutarAsync(Conexion, sql, parametros);
