@@ -97,11 +97,14 @@ public static class GuiaPrueba
             + "otra cosa (por ejemplo, la marca) y la próxima vez con ese texto se despliega igual."),
         new("variantes-compactas", "Vender",
             "Prende Configuración › Venta y cobro › «Modo compacto de las variantes». Escribe «pluma gel» y oprime → (flecha derecha); "
-            + "muévete con ← →, escribe 3* y oprime Ctrl+Enter, muévete a otra y oprime Ctrl+Enter; luego Enter. Al terminar, apágalo otra vez.",
+            + "muévete con ← →, escribe 3* y oprime Ctrl+Enter, muévete a otra y oprime Ctrl+Enter; luego Enter. Escribe otra vez «pluma gel», "
+            + "oprime Mayús+↓, muévete con ↑ ↓ y oprime Mayús+↑. Al terminar, apágalo otra vez.",
             "→ ya no despliega: el cursor entra a las fichitas del mismo renglón, en la que agrega Enter, y ← → pasan de una a otra (se ven "
             + "todas, aunque sean más de 8). A la derecha salen el precio y la existencia de la elegida, y abajo su nombre completo; la que no "
             + "tiene existencia va con borde punteado rojo. Escribir o borrar la cantidad no mueve la elegida. Ctrl+Enter aparta con su "
-            + "cantidad y Enter agrega los apartados. ↑ ↓ y Esc salen de las fichitas. Apagado, todo como siempre."),
+            + "cantidad y Enter agrega los apartados. ↑ ↓ y Esc salen de las fichitas. Mayús+↓ despliega la lista completa, un renglón por "
+            + "variante con su código, precio y existencia, con el cursor en la elegida; ↑ ↓ la recorren y Mayús+↑ regresa a las fichitas, "
+            + "en la que quedó el cursor. Apagado, todo como siempre."),
         new("afinar", "Vender",
             "Escribe «folder» y toca una de las fichas de «Afinar» (por ejemplo «oficio»). Después escribe con un error de dedo: «sobre manial» "
             + "y luego «cuadreno».",
