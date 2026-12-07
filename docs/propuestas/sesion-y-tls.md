@@ -940,7 +940,9 @@ renglón de la bitácora.
   cada lado, cuenta del primero al último, y suma los tramos. De la bitácora, todo lo «Por revisar» se deja fuera, también lo
   que anotó la caja y quedó así al llegar, aunque conserve su hora: falla hacia no marcar. Con más de 15 minutos deja la marca
   en ese turno, una vez, a nombre del cajero y sin monto. El corte del día la dice en sus avisos, y sale en «Para revisar hoy»
-  y en el «!».
+  y en el «!». Una caja sin alterar solo llega a la marca si su bandeja se queda más de 15 minutos sin vaciarse con la red
+  buena; por eso, quien lea una marca primero busca si a esa caja se le atoró algo al subir (lo que tenía por subir o con
+  error ese día) antes de pensar que se quedó sin conexión a propósito.
 - **En la bitácora se ve como «Hacer el corte del turno de otro», «Por revisar».** Usa esa acción porque ya va con el turno y no
   pide un permiso nuevo. Su texto empieza «Marca de la bandeja (no es un corte)» y no lleva minutos ni cuentas. No es un corte:
   Telegram no la avisa como diferencia, y el corte del día y el historial de cortes no cambian con ella.
