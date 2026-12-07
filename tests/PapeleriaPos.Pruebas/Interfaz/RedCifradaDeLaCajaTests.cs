@@ -344,6 +344,67 @@ public sealed class EstrenoDeLaLlaveTests(ServicioDePrueba servicio) : IClassFix
         Assert.Null(conexion.LlavePorEstrenar);
     }
 
+    /// <summary>
+    /// Revisión de la app #47 (C1), también aquí: la confirmación llegó y la pendiente ya es la única que sirve, pero la respuesta se perdió;
+    /// en el siguiente latido el servicio está arrancando u ocupado. Antes cualquier error de la sonda tiraba la pendiente, y el primer paso
+    /// con la de antes (que ya murió) dejaba la caja fuera para siempre. Solo «no la conozco» (401 <c>caja-sin-alta</c>) la tira.
+    /// </summary>
+    [Theory]
+    [InlineData(500, null)]
+    [InlineData(503, null)]
+    [InlineData(403, "no-permitido")]
+    [InlineData(409, "otra-cosa")]
+    [InlineData(401, "otra-cosa")]
+    public async Task Si_la_sonda_no_dice_que_no_la_conoce_se_queda_con_la_pendiente_y_no_pide_otra(int estado, string? codigo)
+    {
+        var vieja = LlaveCaja.Nueva();
+        var (conexion, _, _) = await CajaConLlaveDeAntesAsync(vieja);
+        // El servicio ya la estrenó (la de antes ya no sirve), y aquí no se alcanzó a guardar.
+        var nueva = LlaveCaja.Nueva();
+        await using (var db = servicio.Base())
+            await db.Cajas.Where(c => c.Id == conexion.CajaId).ExecuteUpdateAsync(c => c.SetProperty(x => x.LlaveHuella, LlaveCaja.Huella(nueva, TipoEquipo.Caja)));
+        _red.Services.GetRequiredService<LlavesDeCajas>().Olvidar();
+        conexion.LlavePorEstrenar = nueva;
+        var sonda = new SondaQueFallaUnaVez(estado, codigo);
+        var cliente = _red.CreateDefaultClient(new Uri("http://localhost:5080/"), sonda);
+        cliente.DefaultRequestHeaders.Add(PorDondeLlega.Encabezado, "127.0.0.1");
+        var http = new Transporte(cliente, conexion, sesion: null);
+
+        // Este latido: la sonda contesta mal. No se pide otra llave y la pendiente sigue guardada.
+        await Assert.ThrowsAsync<ErrorCaja>(() => EstrenoDeLaLlave.EstrenarAsync(http, conexion));
+        Assert.Equal(nueva, conexion.LlavePorEstrenar);
+        Assert.Equal(vieja, conexion.Llave);
+        Assert.False(conexion.LlaveNueva);
+        Assert.DoesNotContain(sonda.Pedidas, p => p.Contains("llave-nueva"));
+        Assert.Equal(LlaveCaja.Huella(nueva, TipoEquipo.Caja), await HuellaAsync(conexion.CajaId!.Value));
+
+        // El siguiente: contesta, y termina con esa misma.
+        Assert.Equal(TipoEquipo.Caja, await EstrenoDeLaLlave.EstrenarAsync(http, conexion));
+        Assert.Equal(nueva, conexion.Llave);
+        Assert.True(conexion.LlaveNueva);
+        Assert.Null(conexion.LlavePorEstrenar);
+        Assert.DoesNotContain(sonda.Pedidas, p => p.Contains("llave-nueva"));
+        Assert.Equal(2, sonda.Pedidas.Count(p => p.EndsWith(RutasDeLaRedCifrada.Equipos)));
+    }
+
+    /// <summary>La primera vez que se pregunta por los equipos contesta <c>estado</c> (con su código, si trae), sin pasar al servicio.</summary>
+    private sealed class SondaQueFallaUnaVez(int estado, string? codigo) : DelegatingHandler
+    {
+        public List<string> Pedidas { get; } = [];
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage pedido, CancellationToken cancelar)
+        {
+            var ruta = pedido.RequestUri!.AbsolutePath.Trim('/');
+            Pedidas.Add(ruta);
+            if (ruta.EndsWith(RutasDeLaRedCifrada.Equipos) && Pedidas.Count(p => p.EndsWith(RutasDeLaRedCifrada.Equipos)) == 1)
+                return Task.FromResult(new HttpResponseMessage((HttpStatusCode)estado)
+                {
+                    Content = codigo is null ? new StringContent("") : JsonContent.Create(new ErrorDto("No ahora.", codigo)),
+                });
+            return base.SendAsync(pedido, cancelar);
+        }
+    }
+
     [Fact]
     public async Task Si_se_corto_antes_del_segundo_paso_empieza_otra_vez_con_otra()
     {
