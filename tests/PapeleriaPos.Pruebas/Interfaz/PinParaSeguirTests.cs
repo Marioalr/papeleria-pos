@@ -1,5 +1,6 @@
 using System.Net.Http.Json;
 using Microsoft.AspNetCore.Components;
+using Microsoft.AspNetCore.Components.Web;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -7,6 +8,7 @@ using Microsoft.JSInterop;
 using PapeleriaPos.Impresion;
 using PapeleriaPos.Interfaz;
 using PapeleriaPos.Interfaz.Componentes;
+using PapeleriaPos.Nucleo.Catalogo;
 using PapeleriaPos.Nucleo.Contratos;
 using PapeleriaPos.Pruebas.Servicio;
 using PapeleriaPos.Servicio;
@@ -16,11 +18,16 @@ namespace PapeleriaPos.Pruebas.Interfaz;
 /// <summary>
 /// «Pon tu PIN para seguir» (auditoría 2, 2G; revisión C1 del #365): la caja principal ya no reconoce la sesión de quien está vendiendo (se
 /// reinició, se le cambió el PIN). Lo levanta lo que hace la persona, no una lectura de fondo; sale encima del ticket, que sigue como
-/// estaba; un PIN malo lo dice y con el bueno se sigue. Que ninguna tecla llegue a lo de abajo y que lo que teclea el lector en el PIN no se
-/// mande es de caja.js (pinAbierto): eso se prueba con teclas de verdad en el navegador, no aquí.
+/// estaba; un PIN malo lo dice y con el bueno se sigue. Que ninguna tecla llegue a lo de abajo, que lo que teclea el lector en el PIN no se
+/// mande y que el lector por puerto no escriba en ningún lado es de caja.js (pinAbierto): eso lo prueba CajaJsTests (el apartado del PIN
+/// de prueba-caja.mjs), no aquí.
 /// </summary>
-public sealed class PinParaSeguirTests
+public sealed class PinParaSeguirTests : IDisposable
 {
+    private readonly string _baseLocal = Path.Combine(Path.GetTempPath(), $"caja-pin-para-seguir-{Guid.NewGuid():N}.db");
+
+    public void Dispose() => ArchivosDePrueba.BorrarBase(_baseLocal);
+
     private sealed class NavegacionDePrueba : NavigationManager
     {
         public NavegacionDePrueba() => Initialize("http://localhost/", "http://localhost/");
@@ -171,5 +178,129 @@ public sealed class PinParaSeguirTests
         await VentaConCopia.EsperarAsync(() => pagina.Llamadas.Any(l => l.Funcion == "pinCerrado" && l.Argumentos?[0] as string == "#pin-quien"),
             "que caja.js suelte las teclas");
         Assert.Empty(p.Errores);
+    }
+
+    /// <summary>
+    /// Quien entró sin conexión (la caja 2 revisó el PIN con su copia) no tiene sesión. Al volver la caja principal, lo que se hizo sin
+    /// conexión sube sin ella (la bandeja no la pide) y la caja vuelve a estar en línea; lo siguiente que va a la principal pide el PIN. Aquí,
+    /// el cobro: F12 saca «Pon tu PIN para seguir», el ticket se queda y nada va a la bandeja (un 401 no es «sin conexión»); el panel dice
+    /// que no se hizo y que primero va el PIN. Con el PIN, el segundo F12 cobra, una sola vez. El diseño decía que la caja seguía vendiendo
+    /// sin conexión hasta que se pusiera (revisión N4 del #365).
+    /// </summary>
+    [Fact]
+    public async Task Quien_entro_sin_conexion_al_volver_la_principal_pone_su_pin_al_cobrar_y_se_cobra_una_vez()
+    {
+        await using var servicio = await ServicioDePrueba.CrearAsync();
+        var fabrica = servicio.ConDirecciones();
+        var principal = (await servicio.Fabrica.CreateClient().GetFromJsonAsync<List<CajaDto>>("api/cajas"))!.Single(c => c.Serie == "");
+        var respuesta = await servicio.Fabrica.CreateClient().PostAsJsonAsync("api/alta?tipo=caja",
+            new SolicitudAltaCaja("dueno", "3333", principal.SucursalId, null, "Caja N", "N", "PC-N"));
+        Assert.True(respuesta.IsSuccessStatusCode, await respuesta.Content.ReadAsStringAsync());
+        var alta = (await respuesta.Content.ReadFromJsonAsync<AltaCajaDto>())!;
+        var cajeroId = await IdAsync(servicio, "cajero");
+        string nombre;
+        await using (var db = servicio.Base())
+            nombre = await db.Usuarios.Where(u => u.Id == cajeroId).Select(u => u.Nombre).SingleAsync();
+
+        // La caja 2, por TLS desde otra PC de la red, con su llave y su copia; la red se puede cortar.
+        var red = new RedDePrueba(fabrica.Server.CreateHandler());
+        var http = new HttpClient(red) { BaseAddress = new Uri("https://192.168.1.10:5082/") };
+        http.DefaultRequestHeaders.Add(PorDondeLlega.Encabezado, PorDondeLlega.OtraPc);
+        var conexion = new ConexionCaja { Servicio = http.BaseAddress, CajaId = alta.Caja.Id, Llave = alta.Llave };
+        var contingencia = new Contingencia(new AlmacenLocal(_baseLocal), http, conexion);
+        var cliente = new ClienteCaja(http, conexion, contingencia);
+        // Su turno, ya abierto en línea; luego baja la copia.
+        var antes = await cliente.EntrarAsync(alta.Caja.Id, cajeroId, "1111");
+        Assert.NotNull(cliente.Sesion.Texto);
+        if (await cliente.TurnoAsync(alta.Caja.Id) is null)
+            await cliente.AbrirTurnoAsync(alta.Caja.Id, antes.UsuarioId, 50000);
+        cliente.Sesion.Olvidar();
+        var hasta = DateTime.UtcNow.AddSeconds(20);
+        do
+            await contingencia.LatidoAsync();
+        while (contingencia.Foto is null && DateTime.UtcNow < hasta);
+        Assert.NotNull(contingencia.Foto);
+        // Un producto de la copia que se vende por pieza, con su precio (como VentaConCopia.DeLaCopia).
+        var paquete = contingencia.Paquete!;
+        var codigo = paquete.Codigos
+            .Where(c => paquete.Productos.FirstOrDefault(x => x.VarianteId == c.VarianteId) is { Unidad: UnidadBase.Pieza } x
+                        && x.Presentacion.Id == c.PresentacionId && x.Precios.Any(precio => precio.PresentacionId is null) && x.Codigo == c.Codigo)
+            .OrderBy(c => c.VarianteId)
+            .First().Codigo;
+
+        // La caja principal se apaga, y la cajera entra con su ficha y su PIN: la caja lo revisa con su copia, sin sesión.
+        red.Caida = true;
+        var pagina = new PaginaQueContesta();
+        var servicios = new ServiceCollection()
+            .AddSingleton(conexion)
+            .AddSingleton(cliente)
+            .AddSingleton(contingencia)
+            .AddSingleton<IImpresora>(new SinImpresora())
+            .AddSingleton<IJSRuntime>(pagina)
+            .AddScoped<ModuloCaja>()
+            .AddSingleton(new RendimientoCaja())
+            .AddSingleton(new InstalacionDeLaCaja(null))
+            .AddSingleton<NavigationManager>(new NavegacionDePrueba())
+            .BuildServiceProvider();
+        try
+        {
+            await using var p = new PantallaSinNavegador(servicios);
+            await p.AbrirAsync<PantallaCaja>([]);
+            await VentaConCopia.EsperarAsync(() => p.LeerAsync().Result.Elementos.Any(e => e.Clase?.Contains("ficha-entrada") == true && e.Texto.Contains(nombre)),
+                "su ficha");
+            await p.OprimirAsync(await p.ElementoAsync(e => e.Clase?.Contains("ficha-entrada") == true && e.Texto.Contains(nombre), "su ficha"));
+            foreach (var cifra in "1111")
+                await p.OprimirAsync(await p.ElementoAsync(e => e.Etiqueta == "button" && PantallaSinNavegador.Limpio(e.Texto) == cifra.ToString(), $"la cifra {cifra}"));
+            await VentaConCopia.EsperarAsync(() => p.ComponenteAsync<PantallaVenta>().Result is not null, "la venta");
+            Assert.Null(cliente.Sesion.Texto);
+            Assert.False(contingencia.EnLinea);
+            var venta = (await p.ComponenteAsync<PantallaVenta>())!;
+            await p.Dispatcher.InvokeAsync(() => venta.Escaneado(codigo));
+            await VentaConCopia.EsperarAsync(() => VentaConCopia.RenglonesAsync(p).Result is [var r] && !r.Contains("buscando", StringComparison.OrdinalIgnoreCase),
+                "el renglón del ticket");
+            var ticket = await VentaConCopia.RenglonesAsync(p);
+
+            // Vuelve la caja principal: lo que se hizo sin conexión sube sin sesión, y la caja vuelve a estar en línea.
+            red.Caida = false;
+            for (var i = 0; i < 5 && !contingencia.EnLinea; i++)
+                await contingencia.LatidoAsync();
+            Assert.True(contingencia.EnLinea);
+            Assert.Equal((0, 0), (contingencia.Pendientes, contingencia.ConError));
+            Assert.DoesNotContain("Pon tu PIN para seguir", await p.TextoAsync());
+
+            // F12 lleva al cobro y el segundo cobra: va a la principal, que pide la sesión. Sale el PIN encima del ticket, que se queda; el
+            // cobro no se hizo ni fue a la bandeja, y el panel lo dice de modo que siga valiendo ya puesto el PIN.
+            await p.Dispatcher.InvokeAsync(() => venta.Tecla("F12", ""));
+            await p.DispararAsync(await p.EsperarElementoAsync("pago-nuevo"), "onfocus", new FocusEventArgs { Type = "focus" });
+            await p.Dispatcher.InvokeAsync(() => venta.Tecla("F12", ""));
+            await p.EsperarAsync(t => t.Contains("Pon tu PIN para seguir"), "el PIN para seguir");
+            Assert.Contains(Transporte.NoSeHizoPorElPin, PantallaSinNavegador.Limpio(await p.TextoAsync()));
+            Assert.Equal(ticket, await VentaConCopia.RenglonesAsync(p));
+            Assert.Same(venta, await p.ComponenteAsync<PantallaVenta>());
+            Assert.Equal((0, 0), (contingencia.Pendientes, contingencia.ConError));
+            await using (var db = servicio.Base())
+                Assert.Equal(0, await db.Ventas.CountAsync(v => v.CajaId == alta.Caja.Id));
+
+            // Con su PIN se va; el cursor regresa a «Pagó con» y el segundo F12 cobra, una sola vez.
+            await p.EscribirAsync("pin-quien-1", "1111");
+            await p.TeclaAsync("pin-quien-1", "Enter");
+            await p.EsperarAsync(t => !t.Contains("Pon tu PIN para seguir"), "que se quite el recuadro");
+            Assert.NotNull(cliente.Sesion.Texto);
+            Assert.Equal(ticket, await VentaConCopia.RenglonesAsync(p));
+            Assert.Contains(Transporte.NoSeHizoPorElPin, PantallaSinNavegador.Limpio(await p.TextoAsync()));
+            await p.DispararAsync(await p.EsperarElementoAsync("pago-nuevo"), "onfocus", new FocusEventArgs { Type = "focus" });
+            await p.Dispatcher.InvokeAsync(() => venta.Tecla("F12", ""));
+            await p.EsperarAsync(t => t.Contains("Cobrado"), "el cobro");
+            Assert.Equal((0, 0), (contingencia.Pendientes, contingencia.ConError));
+            await using (var db = servicio.Base())
+                Assert.Equal(1, await db.Ventas.CountAsync(v => v.CajaId == alta.Caja.Id));
+            Assert.Empty(p.Errores);
+        }
+        finally
+        {
+            contingencia.Detener();
+            contingencia.Cerrar(TimeSpan.FromSeconds(20));
+            await servicios.DisposeAsync();
+        }
     }
 }

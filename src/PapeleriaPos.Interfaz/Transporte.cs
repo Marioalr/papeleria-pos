@@ -202,6 +202,13 @@ public sealed class Transporte(HttpClient http, ConexionCaja conexion, SesionDel
         return respuesta;
     }
 
+    /// <summary>
+    /// Lo que dice lo que se hacía (el cobro, el «!», una página) cuando la caja principal pidió el PIN: «Pon tu PIN para seguir» sale
+    /// encima, y esto se queda abajo también después de ponerlo, así que dice lo que pasó y lo que sigue (auditoría 2, 2G; revisión N4 del
+    /// #365).
+    /// </summary>
+    public const string NoSeHizoPorElPin = "No se hizo: primero va tu PIN. Ya con él, hazlo otra vez.";
+
     private async Task RevisarAsync(HttpResponseMessage respuesta)
     {
         if (respuesta.IsSuccessStatusCode)
@@ -225,10 +232,13 @@ public sealed class Transporte(HttpClient http, ConexionCaja conexion, SesionDel
             // Sin mensaje del servicio: se usa el genérico.
         }
         // La sesión ya no vale: la pantalla pide el PIN de la misma persona (auditoría 2, 2G). Una lectura de fondo no lo pide: lo pide lo
-        // siguiente que haga la persona (revisión C1 del #365).
-        if (respuesta.StatusCode == HttpStatusCode.Unauthorized && SesionDelCircuito.EsDeSesion(error?.Codigo) && !SesionDelCircuito.EsDeFondo)
-            sesion?.Perdida(error!.Codigo!);
-        throw new ErrorCaja(error?.Mensaje ?? ((int)respuesta.StatusCode >= 500
+        // siguiente que haga la persona (revisión C1 del #365). Lo que se hacía lo dice con NoSeHizoPorElPin, no con «Pon tu PIN para
+        // seguir.», que se quedaría ahí ya puesto el PIN (revisión N4).
+        var pidePin = sesion is not null && respuesta.StatusCode == HttpStatusCode.Unauthorized && SesionDelCircuito.EsDeSesion(error?.Codigo)
+            && !SesionDelCircuito.EsDeFondo;
+        if (pidePin)
+            sesion!.Perdida(error!.Codigo!);
+        throw new ErrorCaja(pidePin ? NoSeHizoPorElPin : error?.Mensaje ?? ((int)respuesta.StatusCode >= 500
             ? "Hubo un problema al guardar esto y quedó anotado. Vuelve a intentarlo; si sigue igual, avísale al dueño."
             : "Esta caja y el servicio no se entendieron (puede ser otra versión): avísale a quien instaló."), error?.Codigo)
         {
