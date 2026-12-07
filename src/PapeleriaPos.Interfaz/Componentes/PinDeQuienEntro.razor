@@ -1,11 +1,14 @@
 @* El PIN de quien entró, otra vez (auditoría 2, 2G; docs/propuestas/sesion-y-tls.md, decisiones 2 y 4). Dos casos:
    «Pon tu PIN nuevo»: quien administra entró con un PIN de antes de la red cifrada, o de menos de 6 cifras (A6-18), y antes de cualquier
    otra cosa pone el nuevo, distinto, dos veces. «Pon tu PIN para seguir»: la caja principal ya no reconoce su sesión (se reinició, venció,
-   le cambiaron el PIN); lo que llevaba en la venta sigue debajo. Solo teclado: el foco va al PIN, Enter sigue y Esc sale a las fichas. *@
+   le cambiaron el PIN); lo que llevaba en la venta sigue debajo. Solo teclado: el foco va al PIN, Enter sigue y Tab da la vuelta dentro
+   del recuadro. Mientras está, ninguna tecla llega a lo de abajo, ni Esc: para salir a las fichas, «Salir» (el ticket en curso queda en
+   espera, como al cambiar de usuario). Lo que teclea el lector de teclado en el PIN no se manda (caja.js, pinAbierto; revisión C1 del #365). *@
+@implements IAsyncDisposable
 @inject ClienteCaja Cliente
 @inject ModuloCaja Js
 
-<div class="@(Nuevo ? "centrado" : "velo")" role="dialog" aria-labelledby="pin-de-quien-entro">
+<div id="@Recuadro" class="@(Nuevo ? "centrado" : "velo")" role="dialog" aria-modal="true" aria-labelledby="pin-de-quien-entro">
     <div class="tarjeta">
         <h2 id="pin-de-quien-entro">@(Nuevo ? "Pon tu PIN nuevo" : "Pon tu PIN para seguir")</h2>
         @if (Nuevo)
@@ -20,14 +23,14 @@
             <p class="nota">@Sesion.Nombre: la caja principal pide tu PIN otra vez. Lo que llevabas sigue aquí.</p>
         }
         <label>@(Nuevo ? "PIN nuevo" : "Tu PIN")
-            <input id="pin-quien-1" type="password" inputmode="numeric" autocomplete="off" maxlength="@PinDeQuienAdministra.Cifras" data-esc
+            <input id="pin-quien-1" type="password" inputmode="numeric" autocomplete="off" maxlength="@PinDeQuienAdministra.Cifras" data-pin
                    disabled="@_ocupado" value="@_pin" @oninput="e => _pin = e.Value?.ToString() ?? string.Empty"
                    @onkeydown="e => TeclaAsync(e, primero: true)" />
         </label>
         @if (Nuevo)
         {
             <label>El PIN otra vez
-                <input id="pin-quien-2" type="password" inputmode="numeric" autocomplete="off" maxlength="@PinDeQuienAdministra.Cifras" data-esc
+                <input id="pin-quien-2" type="password" inputmode="numeric" autocomplete="off" maxlength="@PinDeQuienAdministra.Cifras" data-pin
                        disabled="@_ocupado" value="@_otraVez" @oninput="e => _otraVez = e.Value?.ToString() ?? string.Empty"
                        @onkeydown="e => TeclaAsync(e, primero: false)" />
             </label>
@@ -37,8 +40,8 @@
             <p class="error" role="alert">@_error</p>
         }
         <div class="acciones">
-            <button class="boton" data-esc disabled="@_ocupado" @onclick="AlSalir">Salir</button>
-            <button class="boton principal" data-esc disabled="@_ocupado" @onclick="ListoAsync">@(Nuevo ? "Guardar" : "Seguir")</button>
+            <button class="boton" disabled="@_ocupado" @onclick="AlSalir">Salir</button>
+            <button class="boton principal" disabled="@_ocupado" @onclick="ListoAsync">@(Nuevo ? "Guardar" : "Seguir")</button>
         </div>
     </div>
 </div>
@@ -59,8 +62,18 @@
     private bool _ocupado;
     private string? _enfocar = "#pin-quien-1";
 
+    /// <summary>El recuadro: caja.js le da las teclas mientras está (<see cref="ModuloCaja.PinAbiertoAsync"/>).</summary>
+    private const string Recuadro = "pin-quien";
+
+    private DotNetObjectReference<PinDeQuienEntro>? _referencia;
+
     protected override async Task OnAfterRenderAsync(bool primera)
     {
+        if (primera)
+        {
+            _referencia = DotNetObjectReference.Create(this);
+            await Js.PinAbiertoAsync("#" + Recuadro, _referencia);
+        }
         if (_enfocar is { } selector)
         {
             _enfocar = null;
@@ -68,17 +81,35 @@
         }
     }
 
+    /// <summary>Enter en un campo del PIN (caja.js, que ya quitó lo del lector): en el primero de «Pon tu PIN nuevo» pasa al segundo.</summary>
+    [JSInvokable]
+    public async Task Enter(string campo)
+    {
+        if (Nuevo && campo == "pin-quien-1")
+            _enfocar = "#pin-quien-2";
+        else
+            await ListoAsync();
+        StateHasChanged();
+    }
+
+    /// <summary>Sin caja.js (las pruebas): Enter en un campo, como <see cref="Enter"/>. Esc no hace nada.</summary>
     private async Task TeclaAsync(KeyboardEventArgs e, bool primero)
     {
-        if (e.Key == "Escape")
-            await AlSalir.InvokeAsync();
-        else if (e.Key == "Enter" && !e.Repeat)
+        if (e.Key == "Enter" && !e.Repeat)
+            await Enter(primero ? "pin-quien-1" : "pin-quien-2");
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        try
         {
-            if (Nuevo && primero)
-                _enfocar = "#pin-quien-2";
-            else
-                await ListoAsync();
+            await Js.PinCerradoAsync("#" + Recuadro);
         }
+        catch (Exception ex) when (ex is JSDisconnectedException or JSException or TaskCanceledException or InvalidOperationException)
+        {
+            // El navegador ya se cerró, o la página se está volviendo a cargar.
+        }
+        _referencia?.Dispose();
     }
 
     private async Task ListoAsync()

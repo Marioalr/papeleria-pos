@@ -160,6 +160,25 @@ public sealed class PantallaSinNavegador(IServiceProvider servicios) : Renderer(
 
     public Task<ElementoDibujado> PorIdAsync(string id) => ElementoAsync(e => e.Id == id, $"«#{id}»");
 
+    /// <summary>El primer componente de ese tipo que está en la pantalla (dentro de lo que se abrió), o nada.</summary>
+    public Task<T?> ComponenteAsync<T>() where T : class, IComponent => Dispatcher.InvokeAsync(() => Buscar<T>(_raiz));
+
+    private T? Buscar<T>(int componente) where T : class, IComponent
+    {
+        var marcos = GetCurrentRenderTreeFrames(componente);
+        for (var i = 0; i < marcos.Count; i++)
+        {
+            var m = marcos.Array[i];
+            if (m.FrameType != RenderTreeFrameType.Component)
+                continue;
+            if (m.Component is T encontrado)
+                return encontrado;
+            if (Buscar<T>(m.ComponentId) is { } dentro)
+                return dentro;
+        }
+        return null;
+    }
+
     /// <summary>El botón cuyo texto (sin espacios de más) empieza así.</summary>
     public Task<ElementoDibujado> BotonAsync(string texto) =>
         ElementoAsync(e => e.Etiqueta == "button" && Limpio(e.Texto).StartsWith(texto, StringComparison.Ordinal), $"el botón «{texto}»");

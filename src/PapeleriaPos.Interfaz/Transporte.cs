@@ -224,8 +224,9 @@ public sealed class Transporte(HttpClient http, ConexionCaja conexion, SesionDel
         {
             // Sin mensaje del servicio: se usa el genérico.
         }
-        // La sesión ya no vale: la pantalla pide el PIN de la misma persona (auditoría 2, 2G).
-        if (respuesta.StatusCode == HttpStatusCode.Unauthorized && SesionDelCircuito.EsDeSesion(error?.Codigo))
+        // La sesión ya no vale: la pantalla pide el PIN de la misma persona (auditoría 2, 2G). Una lectura de fondo no lo pide: lo pide lo
+        // siguiente que haga la persona (revisión C1 del #365).
+        if (respuesta.StatusCode == HttpStatusCode.Unauthorized && SesionDelCircuito.EsDeSesion(error?.Codigo) && !SesionDelCircuito.EsDeFondo)
             sesion?.Perdida(error!.Codigo!);
         throw new ErrorCaja(error?.Mensaje ?? ((int)respuesta.StatusCode >= 500
             ? "Hubo un problema al guardar esto y quedó anotado. Vuelve a intentarlo; si sigue igual, avísale al dueño."

@@ -129,6 +129,15 @@ public sealed class ModuloCaja(IJSRuntime js) : IAsyncDisposable
     public async Task EnfocarAsync(string selector) => await (await Modulo).InvokeVoidAsync("enfocar", selector);
 
     /// <summary>
+    /// El PIN de quien entró está a la vista (<c>PinDeQuienEntro</c>, auditoría 2, 2G): mientras, caja.js atiende todas las teclas en ese
+    /// recuadro y ninguna llega a lo de abajo; lo que teclea el lector en el PIN no se manda, y Enter en un campo va a <c>Enter</c>.
+    /// </summary>
+    public async Task PinAbiertoAsync<T>(string selector, DotNetObjectReference<T> pin) where T : class =>
+        await (await Modulo).InvokeVoidAsync("pinAbierto", selector, pin);
+
+    public async Task PinCerradoAsync(string selector) => await (await Modulo).InvokeVoidAsync("pinCerrado", selector);
+
+    /// <summary>
     /// El cursor a ese campo solo si se perdió (quedó en la página, sin campo): al mover un renglón se pierde; si se hizo clic en otro lado, no
     /// se lo lleva (las curvas del margen, 2026-11-22).
     /// </summary>

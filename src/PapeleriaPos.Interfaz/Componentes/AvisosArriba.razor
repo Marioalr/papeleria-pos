@@ -226,7 +226,12 @@
         try
         {
             do
-                await InvokeAsync(ActualizarAsync);
+                await InvokeAsync(async () =>
+                {
+                    // De fondo: si la sesión ya no vale, el «!» no levanta el PIN a media captura (revisión C1 del #365).
+                    using var deFondo = SesionDelCircuito.DeFondo();
+                    await ActualizarAsync();
+                });
             while (await reloj.WaitForNextTickAsync(alto));
         }
         catch (OperationCanceledException)

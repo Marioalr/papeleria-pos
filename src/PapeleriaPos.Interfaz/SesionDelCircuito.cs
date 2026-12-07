@@ -61,4 +61,26 @@ public sealed class SesionDelCircuito
 
     /// <summary>Los códigos del servicio que dicen que la sesión no vale.</summary>
     public static bool EsDeSesion(string? codigo) => codigo is "sesion-requerida" or "sesion-vencida";
+
+    private static readonly AsyncLocal<bool> _deFondo = new();
+
+    /// <summary>
+    /// Lo que se pide con esto puesto es una lectura de fondo (el «!» y el recordatorio del corte cada tanto, lo que cuentan los demás en
+    /// un conteo, cómo va el central): si la sesión ya no vale, no se avisa (<see cref="SePerdio"/>), y «Pon tu PIN para seguir» no sale a
+    /// media captura ni se lleva el cursor. Lo pide lo siguiente que haga la persona (revisión C1 del #365).
+    /// </summary>
+    public static IDisposable DeFondo()
+    {
+        var antes = _deFondo.Value;
+        _deFondo.Value = true;
+        return new Regreso(antes);
+    }
+
+    /// <summary>Si lo que se está pidiendo es de fondo (<see cref="DeFondo"/>).</summary>
+    internal static bool EsDeFondo => _deFondo.Value;
+
+    private sealed class Regreso(bool antes) : IDisposable
+    {
+        public void Dispose() => _deFondo.Value = antes;
+    }
 }
