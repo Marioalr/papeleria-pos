@@ -63,6 +63,10 @@ internal static class Node
 /// antes va solo el código); y caja.js le dice a la venta dónde está el lugar del ticket, donde va la página oficial de un trámite.
 /// Donde no van códigos (data-sin-codigos, la ficha del producto, 2026-11-26), la ráfaga del lector no se queda en el campo: va a su
 /// campo de códigos, sin repetirlo y sin quitarle el cursor al campo; sin uno a la mano, solo no se escribe y se dice.
+/// Con «Pon tu PIN para seguir» a la vista (pinAbierto; auditoría 2, 2G, revisión C2 del #365) ninguna tecla llega a la venta; la
+/// ráfaga del lector en el PIN deja el campo como estaba y no lo manda, ni oprime «Salir» o «Seguir»; lo tecleado a mano sí; y el
+/// lector por puerto no escribe en ningún lado ni mueve el cursor, sea cual sea la venta, página o ventana de abajo; y si lo de abajo pide
+/// el cursor (el cobro que no se hizo), se queda en el recuadro y al quitarse va ahí.
 /// </summary>
 public sealed class CajaJsTests
 {

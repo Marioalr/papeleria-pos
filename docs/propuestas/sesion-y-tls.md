@@ -458,9 +458,16 @@ siguen por `http://localhost:5080`, que no sale de la PC. La caja de prueba (el 
   en un conteo, cómo va el central) no lo pide: lo pide lo siguiente que haga la persona, así no sale a media captura.
 - Mientras el PIN está a la vista, ninguna tecla llega a lo de abajo (la venta, su página o su ventana), ni Esc: para salir a las
   fichas está «Salir», y el ticket en curso queda en espera. Lo que teclea el lector de teclado en el PIN no se manda como PIN
-  (no cuenta para el freno de la cuenta): el campo vuelve a lo que tenía y se dice arriba, como con el lector por puerto.
-- **Quien entró sin conexión** (la caja 2 revisó el PIN con su copia) no tiene sesión. Al volver la principal, la franja dice
-  «Pon tu PIN para volver a la caja principal» y la caja sigue vendiendo sin conexión hasta que lo ponga. No bloquea la venta.
+  (no cuenta para el freno de la cuenta): el campo vuelve a lo que tenía y se dice arriba. El lector por puerto, mientras, no
+  escribe en ningún lado ni mueve el cursor, y lo dice igual. El cursor no sale del recuadro: si lo de abajo lo pide (el cobro
+  que no se hizo lo pone en «Pagó con»), ahí regresa al quitarse. Lo que se hacía dice «No se hizo: primero va tu PIN. Ya con
+  él, hazlo otra vez.», que sigue valiendo ya puesto el PIN.
+- **Quien entró sin conexión** (la caja 2 revisó el PIN con su copia) no tiene sesión. Mientras la principal no está, vende sin
+  conexión como hoy. Al volver, lo que hizo sin conexión sube sin sesión (la bandeja no la pide) y la caja vuelve a estar en
+  línea: lo siguiente que haga la persona con la principal (cobrar, por ejemplo) saca «Pon tu PIN para seguir» encima del
+  ticket, que se queda, hasta que ponga el PIN o salga con «Salir». Con el PIN, el cobro se hace una vez. No hay franja que lo
+  avise antes. Al principio el diseño decía otra cosa: una franja «Pon tu PIN para volver a la caja principal» y seguir
+  vendiendo sin conexión hasta ponerlo; el código es más estricto, y así se aceptó por revisar (revisión N4 del #365).
 - **Quedarse sin conexión a propósito** sería trabajar el turno entero por la bandeja, sin sesión. Si una caja manda por la
   bandeja más de **15 minutos** de un turno mientras la principal estaba encendida y la caja latía, el servicio lo marca en ese
   turno y lo avisa en el corte del día. Esa marca es la que 2B usa para dejarlo «por revisar» (A9-01).
