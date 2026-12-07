@@ -193,6 +193,9 @@ jobs:
       # levantar solo y lo anota como «fbserver terminated»), o si alguna prueba perdió la conexión al crear su base y
       # reintentó, el trabajo lleva un aviso aunque todas hayan pasado. En la corrida 47708774744 las cuatro primeras
       # pruebas perdieron la conexión a la vez y, sin esta bitácora, no quedó cómo saber si el servidor se había caído.
+      # También cuenta las bases de prueba que seguían en uso al borrarlas (EleventaDePrueba.DisposeAsync esperó a que se
+      # soltaran, o se rindió a los 30 s y esa prueba falló): cada una es una conexión que alguien dejó abierta. El número no
+      # tumba el trabajo; quien reporte la corrida dice qué base esperó (la línea, en el paso «Pruebas con Firebird», la nombra).
       - name: Bitácora de Firebird
         if: always()
         env:
@@ -211,7 +214,11 @@ jobs:
           if [ "$reintentos" -gt 0 ]; then
             echo "::warning title=Firebird perdió la conexión::Al crear su base, las pruebas perdieron la conexión y reintentaron ($reintentos en total). Las líneas están en el paso «Pruebas con Firebird»."
           fi
-          echo "Terminó el servidor: $caidas. Reintentos al crear una base de prueba: $reintentos."
+          esperas=$(cat resultados-firebird/*.trx /dev/null | grep -o 'seguía en uso al borrarla' | wc -l)
+          if [ "$esperas" -gt 0 ]; then
+            echo "::warning title=Base de prueba en uso::Al borrar su base, $esperas pruebas la encontraron todavía en uso. Las líneas están en el paso «Pruebas con Firebird»."
+          fi
+          echo "Terminó el servidor: $caidas. Reintentos al crear una base de prueba: $reintentos. Esperas al borrar una base de prueba: $esperas."
 
       # Una prueba saltada sale «aprobada»: si faltara la variable, o si la marca dejara de escogerlas, el trabajo saldría
       # en verde sin probar nada. Aquí se exige que haya corrido al menos una y que todas hayan pasado.
