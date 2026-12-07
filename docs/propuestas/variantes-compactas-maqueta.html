@@ -69,6 +69,8 @@ code { font: 12px var(--f-codigo); }
 .chip.modo { color: var(--tinta); border-color: var(--tinta-medio); background: var(--tinta-claro); font-weight: 600; }
 .anotacion { margin: 8px 12px 0; padding: 8px 12px; font-size: 13px; background: var(--nota-fondo); border: 1px dashed var(--nota-borde); border-radius: 8px; color: var(--texto); }
 .anotacion b { color: var(--aviso); }
+.probar li.nuevo-paso { background: var(--nota-fondo); border-left: 3px solid var(--aviso); padding: 4px 6px; border-radius: 4px; }
+.probar li.nuevo-paso b { color: var(--aviso); }
 
 /* La venta */
 .cuerpo { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr) 320px; min-height: 600px; }
@@ -188,7 +190,7 @@ code { font: 12px var(--f-codigo); }
         <button data-modo="compacto" aria-pressed="true">Modo compacto: prendido</button>
         <button data-modo="desplegar" aria-pressed="false">Apagado (como hoy)</button>
     </nav>
-    <p class="demo-nota">Productos inventados. En la venta, escribe en el cuadro como en la caja: <kbd>↑</kbd> <kbd>↓</kbd> <kbd>→</kbd> <kbd>←</kbd> <kbd>Enter</kbd> <kbd>Ctrl+Enter</kbd> <kbd>Supr</kbd> <kbd>Esc</kbd> <kbd>Tab</kbd>, y <kbd>3*</kbd> para la cantidad. El mouse es extra.</p>
+    <p class="demo-nota">Productos inventados. En la venta, escribe en el cuadro como en la caja: <kbd>↑</kbd> <kbd>↓</kbd> <kbd>→</kbd> <kbd>←</kbd> <kbd>Enter</kbd> <kbd>Ctrl+Enter</kbd> <kbd>Supr</kbd> <kbd>Esc</kbd> <kbd>Tab</kbd> <kbd>Mayús+↓</kbd> <kbd>Mayús+↑</kbd>, y <kbd>3*</kbd> para la cantidad. El mouse es extra.</p>
 </header>
 
 <!-- ═════════════ 1 · La venta ═════════════ -->
@@ -229,6 +231,7 @@ code { font: 12px var(--f-codigo); }
                     <li>Escribe <kbd>3*</kbd> y <kbd>Ctrl+Enter</kbd>: aparta 3. <kbd>→</kbd> <kbd>→</kbd> y aparta otra. Borra el <kbd>3*</kbd>: la elegida no se mueve. <kbd>→</kbd> y aparta 1; <kbd>Enter</kbd> agrega los apartados.</li>
                     <li>Escribe «ro» dentro de las fichitas: quedan las que lo dicen. <kbd>Esc</kbd> regresa a «pluma gel».</li>
                     <li><kbd>↓</kbd> sale de las fichitas y baja al siguiente renglón; <kbd>Tab</kbd> agrupa por marca.</li>
+                    <li class="nuevo-paso"><b>Nuevo:</b> en las fichitas, <kbd>Mayús+↓</kbd> despliega la lista completa (un renglón por color, con código, precio y existencia), con el cursor en la elegida. <kbd>↑</kbd> <kbd>↓</kbd> recorren la lista; <kbd>Mayús+↑</kbd> regresa a las fichitas en la que quedó el cursor. También funciona desde el renglón sin entrar antes.</li>
                     <li>Arriba, «Apagado (como hoy)»: la misma lista, con el menú desplegado de siempre.</li>
                 </ol>
             </div>
@@ -316,7 +319,7 @@ code { font: 12px var(--f-codigo); }
     var modo = 'compacto';
     var estado = {
         texto: '', resultados: null, renglones: [], ejes: [], eje: null, indice: 0, navegado: false,
-        abierta: -1, fichita: -1, textoAlDesplegar: null, filtro: '',
+        abierta: -1, fichita: -1, textoAlDesplegar: null, filtro: '', completa: false,
         apartados: [], ticket: [], aviso: '', avisoClase: 'info',
     };
     var ejePorTexto = {};
@@ -387,6 +390,7 @@ code { font: 12px var(--f-codigo); }
         estado.eje = eje;
         estado.abierta = -1;
         estado.fichita = -1;
+        estado.completa = false;
         estado.textoAlDesplegar = null;
         estado.filtro = '';
     }
@@ -464,6 +468,7 @@ code { font: 12px var(--f-codigo); }
         estado.filtro = '';
         estado.abierta = -1;
         estado.fichita = -1;
+        estado.completa = false;
         estado.indice = navegables().findIndex(function (y) { return y[0] === k && y[1] === -1; });
     }
 
@@ -497,6 +502,35 @@ code { font: 12px var(--f-codigo); }
         estado.fichita = visibles[Math.max(0, Math.min(visibles.length - 1, donde + paso))];
     }
 
+    // La lista completa (Mayús+↓): ↑ ↓ pasan a la variante de arriba o de abajo, que queda como la elegida. Más allá de la primera o
+    // de la última se sale de la familia, como ↑ ↓ desde las fichitas. Av Pág y Re Pág saltan de cinco en cinco sin salir.
+    function moverEnLaLista(paso, sinSalir) {
+        var g = estado.renglones[estado.abierta];
+        var visibles = [];
+        g.valores.forEach(function (v, i) { if (pasaElFiltro(g, v)) visibles.push(i); });
+        var donde = visibles.indexOf(fichitaALaVista()), otro = donde + paso;
+        if (sinSalir) {
+            if (visibles.length > 0) estado.fichita = visibles[Math.max(0, Math.min(visibles.length - 1, otro))];
+            return;
+        }
+        if (otro < 0 || otro >= visibles.length) {
+            cerrar();
+            if (paso > 0) mover(1);
+            return;
+        }
+        estado.fichita = visibles[otro];
+    }
+
+    // Mayús+↓: desde las fichitas, o desde el renglón de una familia (entra primero). En un renglón que no es familia, como ↓.
+    function listaCompleta() {
+        if (estado.abierta < 0) {
+            var x = navegables()[estado.indice];
+            if (!x || !estado.renglones[x[0]].esFamilia) { mover(1); return; }
+            abrir();
+        }
+        estado.completa = true;
+    }
+
     function cambiarEje(paso) {
         if (estado.ejes.length < 2) return;
         if (estado.abierta >= 0) cerrar();
@@ -519,6 +553,7 @@ code { font: 12px var(--f-codigo); }
         estado.renglones = [];
         estado.abierta = -1;
         estado.fichita = -1;
+        estado.completa = false;
         estado.textoAlDesplegar = null;
         estado.filtro = '';
         estado.navegado = false;
@@ -582,14 +617,26 @@ code { font: 12px var(--f-codigo); }
             enter();
         } else if (t === 'Delete' && estado.apartados.length > 0 && alFinal) {
             estado.apartados.pop();
+        } else if (hayLista && modo === 'compacto' && e.shiftKey && t === 'ArrowDown') {
+            // Nuevo: la lista completa. Con el modo apagado, Mayús+↓ sigue siendo ↓, como hoy.
+            if (!estado.completa) listaCompleta();
+        } else if (hayLista && modo === 'compacto' && e.shiftKey && t === 'ArrowUp') {
+            // Regresa a las fichitas, en la que tenía el cursor; no se pierde lo escrito ni la cantidad.
+            estado.completa = false;
+        } else if (hayLista && estado.completa && (t === 'ArrowRight' || t === 'ArrowLeft')) {
+            // En la lista completa, ← → no hacen nada: es una lista de arriba abajo y así no se sale por error.
         } else if (hayLista && t === 'ArrowRight' && alFinal && !e.shiftKey) {
             if (modo === 'compacto' && estado.abierta >= 0) moverFichita(1); else abrir();
         } else if (hayLista && t === 'ArrowLeft' && estado.abierta >= 0 && !e.shiftKey) {
             if (modo === 'compacto') moverFichita(-1); else cerrar();
+        } else if (hayLista && estado.completa && (t === 'ArrowUp' || t === 'ArrowDown')) {
+            moverEnLaLista(t === 'ArrowUp' ? -1 : 1);
         } else if (hayLista && (t === 'ArrowUp' || t === 'ArrowDown')) {
             if (estado.abierta >= 0 && modo === 'compacto') cerrar();
             else if (estado.abierta >= 0) filtrar();
             mover(t === 'ArrowUp' ? -1 : 1);
+        } else if (hayLista && estado.completa && (t === 'PageUp' || t === 'PageDown')) {
+            moverEnLaLista(t === 'PageUp' ? -5 : 5, true);
         } else if (hayLista && (t === 'PageUp' || t === 'PageDown')) {
             // De cinco en cinco, como hoy; en el compacto, primero sale de las fichitas.
             if (estado.abierta >= 0 && modo === 'compacto') cerrar();
@@ -627,16 +674,24 @@ code { font: 12px var(--f-codigo); }
     $('lista').addEventListener('click', function (e) {
         var ficha = e.target.closest('[data-ficha]'), flecha = e.target.closest('[data-flecha]'), renglon = e.target.closest('[data-renglon]');
         var eje = e.target.closest('[data-eje]'), salir = e.target.closest('[data-salir]');
+        var completa = e.target.closest('[data-completa]'), recoger = e.target.closest('[data-recoger]');
         estado.aviso = '';
         if (salir) cerrar();
+        else if (completa) estado.completa = true;
+        else if (recoger) estado.completa = false;
         else if (eje) { ejePorTexto[normal(estado.textoBuscado)] = eje.dataset.eje; if (estado.abierta >= 0) cerrar(); agrupar(); estado.indice = 0; }
         else if (flecha) {
             var k = Number(flecha.dataset.flecha);
-            if (estado.abierta === k) cerrar();
+            if (estado.abierta === k && estado.completa) estado.completa = false;
+            else if (estado.abierta === k) cerrar();
             else { if (estado.abierta >= 0) cerrar(); estado.indice = navegables().findIndex(function (y) { return y[0] === k && y[1] === -1; }); abrir(); }
         } else if (ficha || renglon) {
             var el = ficha || renglon, g = estado.renglones[Number(el.dataset.renglon)];
-            var p = ficha ? g.valores[Number(ficha.dataset.ficha)] : el.dataset.valor ? g.valores[Number(el.dataset.valor)] : g.valores[g.agrega];
+            // En el compacto, el renglón abierto es la elegida, como Enter (revisión del #343); sin ninguna a la vista, nada.
+            var enLaAbierta = modo === 'compacto' && Number(el.dataset.renglon) === estado.abierta && !ficha && !el.dataset.valor;
+            if (enLaAbierta && fichitaALaVista() < 0) { cuadro.focus(); pintar(); return; }
+            var p = ficha ? g.valores[Number(ficha.dataset.ficha)] : el.dataset.valor ? g.valores[Number(el.dataset.valor)]
+                : enLaAbierta ? g.valores[fichitaALaVista()] : g.valores[g.agrega];
             if (e.ctrlKey) {
                 var a = estado.apartados.find(function (x) { return x.p.id === p.id; });
                 var c = separarCantidad(cuadro.value).cantidad;
@@ -687,7 +742,8 @@ code { font: 12px var(--f-codigo); }
                 }
                 var nav = 0;
                 estado.renglones.forEach(function (g, k) {
-                    var activo = lista[estado.indice] && lista[estado.indice][0] === k && lista[estado.indice][1] === -1;
+                    var activo = lista[estado.indice] && lista[estado.indice][0] === k && lista[estado.indice][1] === -1
+                        && !(estado.completa && k === estado.abierta);
                     var id = nav++;
                     if (!g.esFamilia) {
                         var r = g.valores[0];
@@ -696,7 +752,8 @@ code { font: 12px var(--f-codigo); }
                             + '<div class="vn-res-exist ' + existenciaClase(r.existencia) + '">' + existencia(r.existencia) + '</div></div>';
                         return;
                     }
-                    var abierta = k === estado.abierta, compacta = abierta && modo === 'compacto';
+                    var abierta = k === estado.abierta, compacta = abierta && modo === 'compacto' && !estado.completa;
+                    var completa = abierta && modo === 'compacto' && estado.completa;
                     var aLaVista = compacta ? fichitaALaVista() : -1;
                     var elegida = aLaVista >= 0 ? g.valores[aLaVista] : null;
                     var fichas = '';
@@ -712,6 +769,7 @@ code { font: 12px var(--f-codigo); }
                     if (!compacta && g.valores.length > ALA_VISTA) fichas += '<span class="vn-mas-valores">y ' + (g.valores.length - ALA_VISTA) + ' más <kbd>→</kbd></span>';
                     var sub = compacta
                         ? (elegida ? 'Enter agrega ' + esc(elegida.nombre) + ' · <code>' + elegida.codigo + '</code>' + (aLaVista === g.masVendido ? ' <span class="vn-etiq">más vendido</span>' : '') : 'Ninguno a la vista')
+                        : completa ? g.valores.length + ' ' + plural(g.eje) + ' · <kbd>Mayús+↑</kbd> regresa a las fichitas'
                         : g.valores.length + ' ' + plural(g.eje) + ' · Enter agrega ' + esc(etiqueta(g, g.valores[g.agrega])) + ', ' + g.porQue;
                     html += '<div id="res-' + id + '" class="vn-res vn-fam' + (activo ? ' activa' : '') + '" data-renglon="' + k + '"><div class="vn-res-texto">'
                         + '<div class="vn-res-nombre">' + marcado(g.titulo) + '</div><div class="vn-valores">' + fichas + '</div><div class="vn-res-sub">' + sub + '</div></div>';
@@ -720,19 +778,22 @@ code { font: 12px var(--f-codigo); }
                             + '<div class="vn-res-exist ' + (elegida ? existenciaClase(elegida.existencia) : '') + '">' + (elegida ? existencia(elegida.existencia) : '') + '</div></div>';
                     } else {
                         html += '<div class="vn-res-precio">' + precioDeFamilia(g) + '</div><button class="vn-fam-flecha" tabindex="-1" data-flecha="' + k + '" title="'
-                            + (abierta ? 'Cerrar (←)' : modo === 'compacto' ? 'Elegir entre sus fichitas (→)' : 'Ver cada uno con su precio y existencia (→)') + '"><svg class="ico"><use href="#i-' + (abierta ? 'abajo' : 'derecha') + '"/></svg></button></div>';
+                            + (completa ? 'Regresar a las fichitas (Mayús+↑)' : abierta ? 'Cerrar (←)' : modo === 'compacto' ? 'Elegir entre sus fichitas (→)' : 'Ver cada uno con su precio y existencia (→)')
+                            + '"><svg class="ico"><use href="#i-' + (abierta ? 'abajo' : 'derecha') + '"/></svg></button></div>';
                     }
                     if (abierta) {
                         var visibles = g.valores.filter(function (v) { return pasaElFiltro(g, v); }).length;
                         html += '<div class="vn-res-filtro"><span>' + (estado.filtro === '' ? 'Escribe para buscar entre estos ' + plural(g.eje)
                             : visibles === 0 ? 'Ninguno dice «' + esc(estado.filtro) + '»: Enter lo toma como código' : '«' + esc(estado.filtro) + '»: ' + visibles + ' de ' + g.valores.length)
-                            + '</span><small>' + (compacta ? '<kbd>←</kbd> <kbd>→</kbd> elegir · <button class="salir-fichitas" data-salir tabindex="-1" title="Salir de las fichitas sin agregar (Esc)">' : '')
-                            + '<kbd>Esc</kbd>' + (compacta ? '' : ' o <kbd>←</kbd>') + ' regresa a «' + esc(estado.textoAlDesplegar) + '»' + (compacta ? '</button>' : '') + '</small></div>';
+                            + '</span><small>' + (compacta ? '<kbd>←</kbd> <kbd>→</kbd> elegir · <button class="salir-fichitas" data-completa tabindex="-1" title="Ver la lista completa (Mayús+↓)"><kbd>Mayús+↓</kbd> lista completa</button> · ' : '')
+                            + (completa ? '<kbd>↑</kbd> <kbd>↓</kbd> elegir · <button class="salir-fichitas" data-recoger tabindex="-1" title="Regresar a las fichitas (Mayús+↑)"><kbd>Mayús+↑</kbd> fichitas</button> · ' : '')
+                            + (compacta || completa ? '<button class="salir-fichitas" data-salir tabindex="-1" title="Salir sin agregar (Esc)">' : '')
+                            + '<kbd>Esc</kbd>' + (compacta || completa ? '' : ' o <kbd>←</kbd>') + ' regresa a «' + esc(estado.textoAlDesplegar) + '»' + (compacta || completa ? '</button>' : '') + '</small></div>';
                     }
                     if (abierta && !compacta) {
                         g.valores.forEach(function (v, i) {
                             if (!pasaElFiltro(g, v)) return;
-                            var act = lista[estado.indice] && lista[estado.indice][0] === k && lista[estado.indice][1] === i;
+                            var act = completa ? i === fichitaALaVista() : lista[estado.indice] && lista[estado.indice][0] === k && lista[estado.indice][1] === i;
                             var idv = nav++;
                             html += '<div id="res-' + idv + '" class="vn-res vn-res-valor' + (act ? ' activa' : '') + '" data-renglon="' + k + '" data-valor="' + i + '"><div class="vn-res-texto"><div class="vn-res-nombre">'
                                 + globito(v) + punto(g, v) + ' ' + esc(etiqueta(g, v)) + (i === g.masVendido ? ' <span class="vn-etiq">más vendido</span>' : '') + '</div>'
@@ -743,7 +804,7 @@ code { font: 12px var(--f-codigo); }
                 });
             }
             html += '<div class="vn-res-ayuda"><span><kbd>↑</kbd> <kbd>↓</kbd> elegir</span>'
-                + (modo === 'compacto' ? '<span class="nuevo"><kbd>→</kbd> fichitas · <kbd>←</kbd> <kbd>→</kbd> elegir · <kbd>Esc</kbd> regresa</span>' : '<span><kbd>→</kbd> desplegar · <kbd>←</kbd> cerrar</span>')
+                + (modo === 'compacto' ? '<span class="nuevo"><kbd>→</kbd> fichitas · <kbd>←</kbd> <kbd>→</kbd> elegir · <kbd>Mayús+↓</kbd> lista completa · <kbd>Esc</kbd> regresa</span>' : '<span><kbd>→</kbd> desplegar · <kbd>←</kbd> cerrar</span>')
                 + '<span><kbd>Enter</kbd> agregar</span><span><kbd>Ctrl+Enter</kbd> apartar otro</span><span><kbd>Ctrl+Espacio</kbd> foto</span><span><kbd>Esc</kbd> cerrar</span>'
                 + '<span><kbd>3*</kbd> antes del texto = cantidad</span><span><kbd>$20*</kbd> lo que alcanza</span></div>';
             html += '</div>';
@@ -752,7 +813,8 @@ code { font: 12px var(--f-codigo); }
         }
         $('lista').innerHTML = html;
         // Lo elegido, a la vista.
-        var foco = estado.abierta >= 0 && modo === 'compacto' ? $('ficha-' + estado.abierta + '-' + fichitaALaVista()) : $('res-' + estado.indice);
+        var foco = estado.completa ? document.querySelector('[data-renglon="' + estado.abierta + '"][data-valor="' + fichitaALaVista() + '"]')
+            : estado.abierta >= 0 && modo === 'compacto' ? $('ficha-' + estado.abierta + '-' + fichitaALaVista()) : $('res-' + estado.indice);
         if (foco) foco.scrollIntoView({ block: 'nearest' });
 
         var aviso = $('aviso');
@@ -781,7 +843,7 @@ code { font: 12px var(--f-codigo); }
         });
         $('chip-modo').hidden = m !== 'compacto';
         $('anotacion').innerHTML = m === 'compacto'
-            ? '<b>Modo compacto prendido:</b> → entra a las fichitas del renglón y ← → eligen entre ellas; ↑ ↓ siguen cambiando de renglón. Todo lo demás, como en el menú desplegado. La que no tiene existencia va con borde punteado rojo (el Verde).'
+            ? '<b>Modo compacto prendido:</b> → entra a las fichitas del renglón y ← → eligen entre ellas; ↑ ↓ siguen cambiando de renglón. Todo lo demás, como en el menú desplegado. La que no tiene existencia va con borde punteado rojo (el Verde). <b>Nuevo:</b> Mayús+↓ despliega la lista completa y Mayús+↑ regresa a las fichitas.'
             : '<b>Modo apagado:</b> exactamente como hoy. → despliega un renglón por cada variante; ← o Esc lo cierran.';
         if (estado.resultados) { estado.indice = 0; agrupar(); }
         pintar();
