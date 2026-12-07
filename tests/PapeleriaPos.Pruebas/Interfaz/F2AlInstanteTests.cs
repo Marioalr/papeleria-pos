@@ -416,9 +416,12 @@ public sealed class F2AlInstanteTests(ServicioConVariasImpresoras servicio) : IC
         Assert.Contains($"«{antes.Documento}» cambió de precio: ahora {Formato.Dinero(4300)}", texto);
         Assert.DoesNotContain("Enter", texto.Split("cambió de precio")[1].Split('.')[0]);
 
-        // Ya con el precio de ahora a la vista, el siguiente doble clic la agrega.
+        // Ya con el precio de ahora a la vista, el siguiente doble clic la agrega, y lo de antes ya no se dice (revisión C2).
         await await DobleClicAsync(p, Tarjeta(antes));
         Assert.Equal(4300, Assert.Single(Assert.Single(agregadas).DelModulo).PrecioCentavos);
+        texto = PantallaSinNavegador.Limpio(await p.TextoAsync());
+        Assert.Contains("ya está en el ticket", texto);
+        Assert.DoesNotContain("Dale doble clic otra vez", texto);
         Assert.Empty(p.Errores);
     }
 
@@ -467,6 +470,9 @@ public sealed class F2AlInstanteTests(ServicioConVariasImpresoras servicio) : IC
         compuerta.SinRed = false;
         await await DobleClicAsync(p, Tarjeta(antes));
         Assert.Equal(antes.Id, Assert.Single(Assert.Single(agregadas).DelModulo).Id);
+        var texto = PantallaSinNavegador.Limpio(await p.TextoAsync());
+        Assert.Contains("ya está en el ticket", texto);
+        Assert.DoesNotContain(ImpresionesPorCobrar.SinConfirmarConElMouse, texto);
         Assert.Empty(p.Errores);
     }
 
@@ -646,6 +652,136 @@ public sealed class F2AlInstanteTests(ServicioConVariasImpresoras servicio) : IC
             await ClicAsync(p, Tarjeta(conBoton));
             await p.OprimirAsync(await p.PorIdAsync("imp-agregar"));
             Assert.Equal(new[] { yaEntro.Id, conBoton.Id }.Order(), Assert.Single(agregadas).DelModulo.Select(t => t.Id).Order());
+            Assert.Empty(p.Errores);
+        }
+    }
+
+    // ── Revisión C1: abierto desde un ticket, quitarle la palomita a una del ticket la saca, y Enter o los botones sin tocar nada no agregan la
+    // que F2 enfocó solo. Solo toman la que el cajero señaló en esta vez (clic, ↑ ↓ o su flecha). ──
+
+    private static async Task<List<Guid>> AgregadasAsync(List<ImpresionesPorCobrar.Elegidas> agregadas) =>
+        Assert.Single(agregadas).DelModulo.Select(t => t.Id).Order().ToList();
+
+    private async Task<(CajaDto Caja, ServiceProvider Servicios, SesionDto Sesion, TrabajoMedidoDto A, TrabajoMedidoDto B, TrabajoMedidoDto Y, TrabajoMedidoDto C)>
+        CuatroAsync()
+    {
+        var (http, caja, servicios, _, _, sesion) = await PrepararAsync();
+        // C es la más nueva: en ella pone F2 el cursor al abrir.
+        var t = await SubirAsync(http, caja, ("A del ticket.pdf", 20), ("B del ticket.pdf", 15), ("Y otra.pdf", 10), ("C la más nueva.pdf", 1));
+        return (caja, servicios, sesion, t[0], t[1], t[2], t[3]);
+    }
+
+    [Fact]
+    public async Task Abierto_desde_el_ticket_quitarle_la_palomita_a_una_la_saca_con_Enter_o_con_el_boton()
+    {
+        var (caja, servicios, sesion, a, b, _, c) = await CuatroAsync();
+        await using var _s = servicios;
+        var agregadas = new List<ImpresionesPorCobrar.Elegidas>();
+
+        // Ticket {A, B}: Espacio en A y Enter en A → {B}.
+        await using (var p = await AbrirAsync(servicios, Parametros(caja, sesion, agregadas.Add, [a.Id, b.Id]), c.Documento))
+        {
+            await p.TeclaAsync(Tarjeta(a), " ");
+            await p.TeclaAsync(Tarjeta(a), "Enter");
+            Assert.Equal([b.Id], await AgregadasAsync(agregadas));
+            Assert.Empty(p.Errores);
+        }
+        // Ticket {A, B}: la palomita de A y «Agregar al ticket» → {B}.
+        agregadas.Clear();
+        await using (var p = await AbrirAsync(servicios, Parametros(caja, sesion, agregadas.Add, [a.Id, b.Id]), c.Documento))
+        {
+            await p.OprimirAsync(await p.PorIdAsync($"imp-marca-m{a.Id:N}"));
+            await p.OprimirAsync(await p.PorIdAsync("imp-agregar"));
+            Assert.Equal([b.Id], await AgregadasAsync(agregadas));
+            Assert.Empty(p.Errores);
+        }
+        // Ticket {A}: la palomita de A y el botón → no queda ninguna.
+        agregadas.Clear();
+        await using (var p = await AbrirAsync(servicios, Parametros(caja, sesion, agregadas.Add, [a.Id]), c.Documento))
+        {
+            await p.OprimirAsync(await p.PorIdAsync($"imp-marca-m{a.Id:N}"));
+            await p.OprimirAsync(await p.PorIdAsync("imp-agregar"));
+            Assert.Empty(await AgregadasAsync(agregadas));
+            Assert.Empty(p.Errores);
+        }
+    }
+
+    [Fact]
+    public async Task Abierto_desde_el_ticket_sin_tocar_nada_Enter_y_los_botones_no_toman_la_que_F2_enfoco_solo()
+    {
+        var (caja, servicios, sesion, a, _, _, c) = await CuatroAsync();
+        await using var _s = servicios;
+        var agregadas = new List<ImpresionesPorCobrar.Elegidas>();
+
+        // Ticket {A}; el cursor quedó solo en C. Enter → {A}.
+        await using (var p = await AbrirAsync(servicios, Parametros(caja, sesion, agregadas.Add, [a.Id]), c.Documento))
+        {
+            await p.TeclaAsync(Tarjeta(c), "Enter");
+            Assert.Equal([a.Id], await AgregadasAsync(agregadas));
+        }
+        // «Agregar al ticket» → {A}.
+        agregadas.Clear();
+        await using (var p = await AbrirAsync(servicios, Parametros(caja, sesion, agregadas.Add, [a.Id]), c.Documento))
+        {
+            await p.DispararAsync(await p.PorIdAsync(Tarjeta(c)), "onfocus", new FocusEventArgs());
+            await p.OprimirAsync(await p.PorIdAsync("imp-agregar"));
+            Assert.Equal([a.Id], await AgregadasAsync(agregadas));
+        }
+        // «Servicio» → el cuadro de A.
+        agregadas.Clear();
+        await using (var p = await AbrirAsync(servicios, Parametros(caja, sesion, agregadas.Add, [a.Id]), c.Documento))
+        {
+            await p.DispararAsync(await p.PorIdAsync(Tarjeta(c)), "onfocus", new FocusEventArgs());
+            await p.OprimirAsync(await p.PorIdAsync("imp-servicio"));
+            var titulo = PantallaSinNavegador.Limpio((await p.EsperarElementoAsync("imp-servicio-titulo")).Texto);
+            Assert.Contains($"«{a.Documento}»", titulo);
+            Assert.DoesNotContain(c.Documento, titulo);
+            Assert.Empty(agregadas);
+            Assert.Empty(p.Errores);
+        }
+    }
+
+    [Fact]
+    public async Task Abierto_desde_el_ticket_la_que_el_cajero_senala_si_la_toman_Enter_y_los_botones()
+    {
+        var (caja, servicios, sesion, a, _, y, c) = await CuatroAsync();
+        await using var _s = servicios;
+        var agregadas = new List<ImpresionesPorCobrar.Elegidas>();
+
+        // Ticket {A}; ↓ hasta Y (como en el navegador, el foco llega a Y) y Enter → {A, Y}.
+        async Task BajarHastaYAsync(PantallaSinNavegador p)
+        {
+            var orden = (await p.LeerAsync()).Elementos.Where(e => e.Atributos.GetValueOrDefault("data-tarjeta") is not null)
+                .Select(e => e.Atributos["id"]?.ToString()).ToList();
+            for (var i = orden.IndexOf(Tarjeta(c)); i < orden.IndexOf(Tarjeta(y)); i++)
+            {
+                await p.TeclaAsync(orden[i]!, "ArrowDown");
+                await p.DispararAsync(await p.PorIdAsync(orden[i + 1]!), "onfocus", new FocusEventArgs());
+            }
+        }
+        await using (var p = await AbrirAsync(servicios, Parametros(caja, sesion, agregadas.Add, [a.Id]), c.Documento))
+        {
+            await BajarHastaYAsync(p);
+            await p.TeclaAsync(Tarjeta(y), "Enter");
+            Assert.Equal(new[] { a.Id, y.Id }.Order(), await AgregadasAsync(agregadas));
+        }
+        // Con un clic en Y y «Agregar al ticket» → {A, Y}.
+        agregadas.Clear();
+        await using (var p = await AbrirAsync(servicios, Parametros(caja, sesion, agregadas.Add, [a.Id]), c.Documento))
+        {
+            await ClicAsync(p, Tarjeta(y));
+            await p.OprimirAsync(await p.PorIdAsync("imp-agregar"));
+            Assert.Equal(new[] { a.Id, y.Id }.Order(), await AgregadasAsync(agregadas));
+        }
+        // ↓ hasta Y y «Servicio» → el cuadro de Y.
+        agregadas.Clear();
+        await using (var p = await AbrirAsync(servicios, Parametros(caja, sesion, agregadas.Add, [a.Id]), c.Documento))
+        {
+            await BajarHastaYAsync(p);
+            await p.OprimirAsync(await p.PorIdAsync("imp-servicio"));
+            var titulo = PantallaSinNavegador.Limpio((await p.EsperarElementoAsync("imp-servicio-titulo")).Texto);
+            Assert.Contains($"«{y.Documento}»", titulo);
+            Assert.DoesNotContain(a.Documento, titulo);
             Assert.Empty(p.Errores);
         }
     }

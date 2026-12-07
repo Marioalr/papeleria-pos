@@ -1015,14 +1015,14 @@ else
     /// abrir: quien da el doble clic la está viendo (la recién impresa llega con la confirmación). Si cambió de precio, se dice el de ahora y el
     /// siguiente doble clic la agrega; si ya no está o no se pudo confirmar, no entra, como con Enter. Los mensajes no hablan de Enter.
     /// </summary>
-    private async Task<bool> TarjetaConfirmadaAsync(Tarjeta vista)
+    private async Task<Tarjeta?> TarjetaConfirmadaAsync(Tarjeta vista)
     {
         if (_reconfirmar)
             (_reconfirmar, _confirmacion) = (false, ConfirmarAlAbrirAsync());
         if (_confirmacion is { } confirmacion)
         {
             if (_confirmando)
-                return false;
+                return null;
             _confirmando = !confirmacion.IsCompleted;
             Confirmacion como;
             try
@@ -1036,7 +1036,7 @@ else
                 _confirmando = false;
             }
             if (_alto.IsCancellationRequested)
-                return false;
+                return null;
             if (ReferenceEquals(_confirmacion, confirmacion))
             {
                 _confirmacion = null;
@@ -1044,7 +1044,7 @@ else
                 {
                     _reconfirmar = true;
                     _error = SinConfirmarConElMouse;
-                    return false;
+                    return null;
                 }
             }
         }
@@ -1052,14 +1052,14 @@ else
         if (ahora is null)
         {
             _error = YaNoEstaPorCobrar;
-            return false;
+            return null;
         }
         if (ahora.PrecioCentavos != vista.PrecioCentavos)
         {
             _error = PrecioCambioAlDobleClic(ahora);
-            return false;
+            return null;
         }
-        return true;
+        return ahora;
     }
 
     public const string ListaCambioConElBoton = "La lista cambió al abrir F2: revisa y vuelve a darle «Agregar al ticket».";
@@ -1490,7 +1490,7 @@ else
     private void ClicEnLaTarjeta(MouseEventArgs e, Tarjeta t)
     {
         _entro = null;
-        _cursor = t.Clave;
+        (_cursor, _apuntadaPorElCajero) = (t.Clave, t.Clave);
         _clics = e.Detail <= 1 ? (t.Clave, 1) : _clics.Clave == t.Clave && _clics.Seguidos >= 1 ? (t.Clave, 2) : (t.Clave, 0);
     }
 
@@ -1498,7 +1498,7 @@ else
     private void ClicEnLaPalomita(Tarjeta t)
     {
         _entro = null;
-        _cursor = t.Clave;
+        (_cursor, _apuntadaPorElCajero) = (t.Clave, t.Clave);
         Alternar(t);
     }
 
@@ -1509,21 +1509,36 @@ else
     private async Task FlechaDelDesgloseAsync(Tarjeta t)
     {
         _entro = null;
-        _cursor = t.Clave;
+        (_cursor, _apuntadaPorElCajero) = (t.Clave, t.Clave);
         await AlternarDesgloseAsync(t);
         await EnfocarAsync(t);
     }
 
+    /// <summary>
+    /// La que el cajero señaló en esta vez (un clic, ↑ ↓ o su flecha), no la que F2 enfocó solo al abrir o al confirmar (revisión C1): con algo ya
+    /// en el ticket, Enter y los botones solo toman a la señalada así.
+    /// </summary>
+    private string? _apuntadaPorElCajero;
+
+    /// <summary>
+    /// Enter, «Agregar al ticket» y «Servicio» toman la señalada, sin elegirla antes (revisión C1, 2026-12-07): nunca una que ya va en el ticket
+    /// (quitarle la palomita es para sacarla); solo si no hay nada elegido fuera del ticket; y, con algo ya en el ticket, solo si el cajero la
+    /// señaló en esta vez. Con el ticket sin impresiones y nada elegido, es como siempre: la del cursor.
+    /// </summary>
+    private bool LaApuntadaVale(Tarjeta t) =>
+        SeCobraAqui(t) && !EstaEnElTicket(t) && !Elegida(t) && NadaElegidoFueraDelTicket
+        && (EnElTicket.Count + EnElTicketControlPrint.Count == 0 || _apuntadaPorElCajero == t.Clave);
+
     /// <summary>La tarjeta que señala el cursor (un clic, ↑ ↓ o el foco), si sigue a la vista.</summary>
     private Tarjeta? Apuntada => _cursor is { } clave ? _visibles.SelectMany(l => l.Trabajos).FirstOrDefault(x => x.Clave == clave) : null;
 
-    /// <summary>«Agregar al ticket»: lo elegido; sin nada elegido, la señalada, como Enter.</summary>
+    /// <summary>«Agregar al ticket»: lo elegido y, si vale (<see cref="LaApuntadaVale"/>), la señalada, como Enter.</summary>
     private async Task AgregarDelBotonAsync()
     {
         if (!await ListaConfirmadaAsync(conElMouse: true))
             return;
         _vistazo = null;
-        if (NadaElegidoFueraDelTicket && Apuntada is { } apuntada && !Elegida(apuntada) && SeCobraAqui(apuntada))
+        if (Apuntada is { } apuntada && LaApuntadaVale(apuntada))
             Alternar(apuntada);
         if (CuantasElegidas > 0 || EnElTicket.Count + EnElTicketControlPrint.Count > 0)
             await AgregarSinConfirmarAsync();
@@ -1531,7 +1546,7 @@ else
 
     /// <summary>«Servicio»: las elegidas; sin elegidas, la señalada, como S.</summary>
     private Task ServicioDelBotonAsync() =>
-        ElegidasParaServicio.Any(i => !EnElTicket.Contains(i.Id)) || Apuntada is not { } apuntada ? AbrirServicioAsync(null) : AbrirServicioAsync(apuntada);
+        Apuntada is { } apuntada && LaApuntadaVale(apuntada) && SeMarcaComoServicio(apuntada) ? AbrirServicioAsync(apuntada) : AbrirServicioAsync(null);
 
     /// <summary>
     /// No hay nada elegido fuera de lo que ya va en el ticket (2026-12-07): con F2 abierto tras un doble clic, la que entró sigue elegida, y Enter
@@ -1543,7 +1558,7 @@ else
     private bool NadaQueAgregar => CuantasElegidas == 0 && EnElTicket.Count + EnElTicketControlPrint.Count == 0 && !(Apuntada is { } s && SeCobraAqui(s));
 
     /// <summary>Con nada elegido, «Servicio» marca la señalada (si se puede marcar).</summary>
-    private bool ServicioParaLaApuntada => Apuntada is { } s && SeMarcaComoServicio(s) && SeCobraAqui(s);
+    private bool ServicioParaLaApuntada => Apuntada is { } s && LaApuntadaVale(s) && SeMarcaComoServicio(s);
 
     /// <summary>
     /// Doble clic en una tarjeta (el dueño, 2026-11-29): la agrega al ticket, con las demás que estén elegidas, como Enter. Sus dos clics ya la
@@ -1555,12 +1570,13 @@ else
         var dosEnEsta = _clics.Clave == t.Clave && _clics.Seguidos >= 2;
         _clics = default;
         // La que ya está en el ticket se queda (sus dos clics la quitaron y la volvieron a poner); la que no se cobra aquí, nada.
-        if (!dosEnEsta || _ocupado || !SeCobraAqui(t) || EstaEnElTicket(t) || !await TarjetaConfirmadaAsync(t))
+        if (!dosEnEsta || _ocupado || !SeCobraAqui(t) || EstaEnElTicket(t) || await TarjetaConfirmadaAsync(t) is not { } confirmada)
             return;
+        // La confirmada (revisión N1): si mientras tanto quedó en un servicio con su producto, entra completo.
         _vistazo = null;
-        if (!Elegida(t))
-            Alternar(t);
-        await AgregarSoloEstaAsync(t);
+        if (!Elegida(confirmada))
+            Alternar(confirmada);
+        await AgregarSoloEstaAsync(confirmada);
     }
 
     /// <summary>
@@ -1589,6 +1605,8 @@ else
             if (ServicioQueSeCobraCompleto(t.DelModulo!) is { } servicio)
                 delModulo.UnionWith(DelServicio(servicio));
         }
+        // Lo que se dijo antes (otro precio, sin la caja principal, ya no estaba) ya no vale: entró (revisión C2).
+        _error = null;
         _entro = CierraAlDobleClic ? null : $"«{t.Titulo}» ya está en el ticket.";
         return AlAgregar.InvokeAsync(new Elegidas(_trabajos!.Where(x => delModulo.Contains(x.Id)).ToList(), DeControlPrint(deControlPrint),
             SigueAbierto: !CierraAlDobleClic));
@@ -1597,7 +1615,10 @@ else
     /// <summary>Lo que dice la banda tras un doble clic con F2 abierto: qué tarjeta entró al ticket. Se va con el siguiente clic o tecla.</summary>
     private string? _entro;
 
-    /// <summary>↑ ↓ pasan a la de al lado; Espacio la elige o la quita; Enter agrega al ticket (sin nada elegido, esta).</summary>
+    /// <summary>
+    /// ↑ ↓ pasan a la de al lado; Espacio la elige o la quita; Enter agrega al ticket lo elegido y, si la tarjeta vale como señalada
+    /// (<see cref="LaApuntadaVale"/>), también esta.
+    /// </summary>
     private async Task AlTeclearAsync(KeyboardEventArgs e, Tarjeta t)
     {
         _entro = null;
@@ -1629,6 +1650,7 @@ else
                     // Con el vistazo abierto, sigue a la tarjeta del cursor.
                     if (_vistazo is not null)
                         _vistazo = todas[otra].Clave;
+                    _apuntadaPorElCajero = todas[otra].Clave;
                     await EnfocarAsync(todas[otra]);
                 }
                 else if (otra < 0 && Grande)
@@ -1657,7 +1679,7 @@ else
                 if (!await ListaConfirmadaAsync())
                     break;
                 _vistazo = null;
-                if (NadaElegidoFueraDelTicket && !Elegida(t) && SeCobraAqui(t))
+                if (LaApuntadaVale(t))
                     Alternar(t);
                 if (CuantasElegidas > 0 || EnElTicket.Count + EnElTicketControlPrint.Count > 0)
                     await AgregarAsync();

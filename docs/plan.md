@@ -3419,6 +3419,10 @@ rechazaba con «La lista cambió al abrir F2: revisa y vuelve a dar Enter», y l
   cursor queda en la tarjeta; → o su flecha abren el desglose y Esc o ← lo regresan; S, Enter y Espacio son para ella. Eligen Espacio
   y la palomita. Con nada elegido fuera del ticket, «Agregar al ticket» y «Servicio» son para la señalada, como Enter y S. Así clic en
   una, clic en otra y S marca solo la segunda (antes las marcaba juntas, con el mismo precio).
+- **La señalada, cuando ya hay impresiones en el ticket** (revisión C1): Enter y los botones nunca toman una que ya va en el ticket
+  (quitarle la palomita la saca) y solo toman la que el cajero señaló en esa vez (clic, ↑ ↓ o su flecha), no la que F2 enfocó solo.
+  Para el teclado, lo único distinto de antes: abierto F2 desde un ticket, pasar a otra tarjeta y dar Enter ahora la agrega; antes
+  cerraba sin agregarla.
 
 ## Recomendaciones
 

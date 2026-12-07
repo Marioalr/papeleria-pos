@@ -848,7 +848,7 @@ Si de todos modos se cobra dos veces, la caja 2 lo nota en cuanto Control Print 
   «Elegir 3 · $25», que elige todo el lote. Del más nuevo al más viejo. A diferencia de Control Print, un lote es de una sola PC y una
   sola impresora: lo de la caja principal y lo de la caja 2 a la misma hora son de dos clientes (auditoría, 2026-11-04).
 - **Con el teclado** (revisión de #155): al abrir F2 el cursor está en la tarjeta más nueva; ↑ ↓ pasan a otra, Espacio la elige y
-  Enter agrega lo elegido (sin nada elegido, la que tiene el cursor). Un escaneo con el cursor en una tarjeta entra al ticket, como
+  Enter agrega lo elegido (sin nada elegido, la que tiene el cursor; con impresiones ya en el ticket, solo si el cajero la señaló con un clic o con ↑ ↓, y nunca una que ya va en el ticket, desde el 2026-12-07). Un escaneo con el cursor en una tarjeta entra al ticket, como
   con el cursor en el cuadro.
 - **Las de la caja 2** dicen «Terminó con error» si la impresora las detuvo (aunque no se lea el contador), «Precio estimado» si no
   se pudieron medir, y su nota. Su resumen dice B/N si no llevan tinta de color, aunque el driver estuviera en color. La lista trae
