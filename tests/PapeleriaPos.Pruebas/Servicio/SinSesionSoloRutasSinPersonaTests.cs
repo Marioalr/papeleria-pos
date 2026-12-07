@@ -95,6 +95,27 @@ public sealed class SinSesionSoloRutasSinPersonaTests(ServicioDePrueba servicio)
         }
     }
 
+    /// <summary>
+    /// Cada archivo de la caja que arma un transporte sin sesión (<c>sesion: null</c>, o un <c>null</c> sin nombre al final) está en la
+    /// lista: un cliente nuevo sin sesión no entra sin que sus rutas se revisen aquí.
+    /// </summary>
+    [Fact]
+    public void Cada_archivo_de_la_caja_que_va_sin_sesion_esta_en_la_lista()
+    {
+        var carpeta = Path.Combine(ServicioJsonTests.RaizDelRepositorio(), "src", "PapeleriaPos.Interfaz");
+        var sinSesion = Directory.EnumerateFiles(carpeta, "*.*", SearchOption.AllDirectories)
+            .Select(f => Path.GetRelativePath(carpeta, f).Replace('\\', '/'))
+            .Where(f => (f.EndsWith(".cs") || f.EndsWith(".razor")) && !f.StartsWith("bin/") && !f.StartsWith("obj/"))
+            .Where(f => File.ReadLines(Path.Combine(carpeta, f)).Any(l => !l.TrimStart().StartsWith("//") && TransporteSinSesion.IsMatch(l)))
+            .ToHashSet();
+        var enLaLista = Llamadas.Select(l => l.Archivo).ToHashSet();
+        Assert.NotEmpty(sinSesion);
+        Assert.True(sinSesion.IsSubsetOf(enLaLista), $"Van sin sesión y no están en la lista: {string.Join(", ", sinSesion.Except(enLaLista))}");
+    }
+
+    private static readonly Regex TransporteSinSesion =
+        new(@"sesion:\s*null|(new\s+Transporte\s*\(|Transporte\??\s+\w+\s*=\s*new\s*\()[^;]*,\s*null\s*\)");
+
     /// <summary>La ruta de una constante o un método de <see cref="RutasDeLaRedCifrada"/>, normalizada (la caja como «{}»).</summary>
     private static string DeLaRedCifrada(string nombre)
     {

@@ -43,10 +43,14 @@ public static class EstrenoDeLaLlave
                 await QuedoAsync(conexion, pendiente, tipo);
                 return tipo;
             }
-            catch (ErrorCaja ex) when (ex.Codigo != "sin-conexion")
+            catch (ErrorCaja ex) when (NoLaConoce(ex))
             {
                 // No sirve: el servicio no la conoce. Se empieza otra vez con una nueva.
             }
+            // Con cualquier otra respuesta (sin conexión, el servicio arrancando u ocupado, algo que no se entiende) la pendiente se queda y
+            // se vuelve a preguntar en el siguiente latido (revisión de la app #47, C1). Si el servicio ya la estrenó y se perdió su
+            // respuesta, es la única que sirve: cambiarla por otra mandaría el primer paso con la de antes, que ya murió, y la caja quedaría
+            // fuera hasta darla de alta otra vez con el PIN de quien administra.
         }
         var nueva = LlaveCaja.Nueva();
         conexion.LlavePorEstrenar = nueva;
@@ -58,6 +62,12 @@ public static class EstrenoDeLaLlave
         await QuedoAsync(conexion, nueva, estrenada.Tipo);
         return estrenada.Tipo;
     }
+
+    /// <summary>
+    /// El servicio no conoce esa llave: 401 con <c>caja-sin-alta</c> (<c>SeguridadCajas</c>). Solo así se tira una pendiente; olvidarla es
+    /// lo único de aquí que no se deshace.
+    /// </summary>
+    private static bool NoLaConoce(ErrorCaja ex) => ex is { Estado: 401, Codigo: "caja-sin-alta" };
 
     private static async Task QuedoAsync(ConexionCaja conexion, string nueva, TipoEquipo tipo)
     {

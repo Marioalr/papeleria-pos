@@ -44,7 +44,7 @@
     else if (Cliente.Sesion.PidePinNuevo)
     {
         @* Quien administra con un PIN de antes o corto: antes de cualquier otra cosa, el nuevo (auditoría 2, 2G y A6-18). *@
-        <PinDeQuienEntro Caja="_caja" Sesion="_sesion" Nuevo="true" AlListo="StateHasChanged" AlSalir="Salir" />
+        <PinDeQuienEntro Caja="_caja" Sesion="_sesion" Nuevo="true" AlListo="PinNuevoPuesto" AlSalir="Salir" />
     }
     else if (_administrar)
     {
@@ -100,6 +100,16 @@
     private Pagina _paginaInicial = Pagina.Inventario;
 
     private void Administrar(Pagina pagina) => (_administrar, _paginaInicial) = (true, pagina);
+
+    /// <summary>
+    /// Quien administra ya puso su PIN nuevo. Si fue al volver de restaurar un respaldo con su PIN de antes (revisión del #365, R3), «Pon tu
+    /// PIN nuevo» reemplazó la Administración y su espera: se vuelve a Configuración › Respaldos, donde se ve cómo quedó.
+    /// </summary>
+    private void PinNuevoPuesto()
+    {
+        if (Cliente.EsperandoRestauracion)
+            (_administrar, _configuracionAbierta) = (true, Configuracion.GrupoRespaldos);
+    }
     private bool _alta;
     private string? _avisoAlta;
 
