@@ -3405,6 +3405,18 @@ cálculo, sin pantalla: la herramienta «Capturas» todavía no lo usa (entrega 
   aunque su fondo mida «tono», «oscura» o «grano», tampoco una tarjeta gris o kraft sobre un fondo liso (R3): en los dos caminos
   hace falta que esté chueca o con sombra. Y un JPEG con giro en su EXIF sale mejorado en JPEG.
 
+### 2026-12-07: el doble clic en F2 agrega solo esa tarjeta
+
+El dueño: recién impresa, con el mouse en la mano, el doble clic no la agregaba al ticket. La causa: F2 abre con la lista guardada y la
+confirma con la caja principal; si llegó una impresión después de guardarla (justo lo recién impreso), el primer intento de agregar se
+rechazaba con «La lista cambió al abrir F2: revisa y vuelve a dar Enter», y los dos clics del doble clic la elegían y la quitaban.
+- **Ahora** el doble clic compara la tarjeta como se veía al darle el doble clic contra la lista confirmada: igual, entra; cambió de
+  precio, lo dice y el siguiente la agrega; ya no está o sin la caja principal, no entra. Los mensajes no hablan de Enter.
+- **Solo esa tarjeta** entra al ticket y **F2 sigue abierto** («En el ticket» en la tarjeta y una línea abajo); lo elegido con Espacio
+  se queda para Enter. Si F2 se cierra o no tras el doble clic lo decide el dueño (por revisar).
+- **Los dos clics en la misma tarjeta:** si una nueva recorre la lista entre uno y otro, no se agrega nada.
+- Pendiente del dueño: si un clic deja de elegir (Espacio sería lo único que elige) para que S no tome también las elegidas con clic.
+
 ## Recomendaciones
 
 Lo que se propuso y el dueño dejó para después. Se retoma cuando toque, sin volver a preguntar lo que ya se contestó.

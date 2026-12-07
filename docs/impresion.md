@@ -540,7 +540,12 @@ correcto») y «un papel por defecto en configuración, ese papel se elige si no
   driver mandaría.
 - **El papel por omisión no cambia la tinta** (2026-11-30): cuando se cobra con él, solo cambia el papel que se cobra; la tinta es la del tipo
   que mandó el driver.
-- **Doble clic en una tarjeta de F2** la agrega al ticket (con las demás que estén elegidas), como Enter.
+- **Doble clic en una tarjeta de F2** la agrega al ticket. Desde el 2026-12-07 (el dueño: recién impresa no entraba) solo entra esa
+  tarjeta, con lo que ya iba en el ticket, y F2 sigue abierto: la tarjeta dice «En el ticket» y abajo sale «… ya está en el ticket». Lo
+  elegido con Espacio se queda elegido y fuera, y Enter lo agrega después (y cierra, como siempre). Un servicio con su producto entra
+  completo. No se rechaza porque la lista cambió al abrir si la tarjeta, como se veía al darle el doble clic, sigue igual en la lista
+  confirmada; si cambió de precio lo dice con el de ahora y el siguiente doble clic la agrega; si ya no está o no se pudo confirmar, no
+  entra. Solo cuenta si los dos clics cayeron en la misma tarjeta (una nueva que llega arriba recorre la lista).
 - **Su desglose:** la flecha de la tarjeta (o → con el cursor en ella) desliza sobre toda la tarjeta su ficha (2026-12-02: antes se
   desplegaba abajo, apretada): cuánto sale cada hoja (el total entre sus hojas), cada cara y cada copia, y el desglose de Control Print;
   ← (o la flecha) la regresa. El precio por hoja es el promedio: cada página lleva su tinta. Ver «El desglose de una impresión». Las listas de papel de F2 y Cotizar dicen lo que se cobra por la hoja de cada

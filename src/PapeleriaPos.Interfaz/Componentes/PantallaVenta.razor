@@ -6947,7 +6947,9 @@
     {
         // Ya empezó el siguiente cliente: el cambio del anterior deja el panel.
         _cobrado = null;
-        await Cerrar();
+        // El doble clic en F2 (2026-12-07) la pone en el ticket sin cerrarlo.
+        if (!elegidas.SigueAbierto)
+            await Cerrar();
         Actual.Impresiones.Clear();
         Actual.Impresiones.AddRange(elegidas.DelModulo);
         Actual.ImpresionesControlPrint.Clear();

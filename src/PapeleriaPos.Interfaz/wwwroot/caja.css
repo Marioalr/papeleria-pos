@@ -2400,6 +2400,11 @@ img.vn-foto { display: block; object-fit: contain; }
 
 /* Una impresión que lleva un ticket del celular (2026-11-28): en gris y con su chip; se puede elegir igual (solo avisa). */
 .imp-tarjeta.en-celular:not(.elegida) { opacity: .72; }
+/* El doble clic en una tarjeta de F2 (2026-12-07) no selecciona su texto. */
+.imp-tarjeta { user-select: none; }
+.imp-chip.imp-chip-en-ticket { color: var(--vn-cobro); background: var(--vn-cobro-claro); font-weight: 600; }
+.imp-entro { display: flex; align-items: center; gap: 6px; margin: 4px 0; color: var(--vn-cobro); font-weight: 600; }
+.imp-entro .ico { width: 14px; height: 14px; }
 .imp-chip.imp-chip-celular { display: inline-flex; align-items: center; gap: 4px; color: var(--vn-tinta); background: var(--vn-tinta-claro); }
 .imp-chip.imp-chip-celular .ico { width: 12px; height: 12px; }
 /* El precio por hoja de una tarjeta de F2 (2026-11-29): su flecha abajo a la derecha, como la de las variantes en la venta, y lo desplegado. */
