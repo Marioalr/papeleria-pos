@@ -112,6 +112,8 @@ public static class SesionEnLasRutas
         ("POST", "/api/impresiones/copias", Trato.CompararQuienAtendio, "Quien hace la acción llega como AtendioId"),
         ("POST", "/api/cajas/{cajaId:guid}/cotizar", Trato.PorLaLlaveSoloConsulta, "El celular; solo consulta"),
         ("POST", "/api/impresiones/cotizar", Trato.PorLaLlaveSoloConsulta, "Solo consulta"),
+        ("GET", "/api/sucursales/{sucursalId:guid}/avisos", Trato.PorLaLlaveSoloConsulta,
+            "Los avisos del «!», con la llave; los de «Para revisar» (#354) solo con la sesión de quien los pide"),
         ("POST", "/api/cajas/{cajaId:guid}/cobrar", Trato.PorLaLlave, "El celular"),
         ("POST", "/api/cajas/{cajaId:guid}/ventas/{ventaId:guid}/imprimir", Trato.PorLaLlave, "El celular"),
         ("POST", "/api/cajas/{cajaId:guid}/mandar-conteo", Trato.PorLaLlave, "El celular"),
