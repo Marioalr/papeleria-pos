@@ -924,6 +924,10 @@ function alPresionar(e) {
     // ventana: el panel del abono también es data-cobro, y ahí F4 sigue siendo Inventario, como en lo demás de la venta
     // (revisión del PR #133).
     if (tecla === 'F4' && !hayVentana && esDelCobro(e.target)) nombre = 'F4-cobro';
+    // Mayús+↑ ↓ con la lista de familias (la lista completa del modo compacto, docs/propuestas/variantes-compactas-lista-completa.md):
+    // la venta decide si abren la lista completa, regresan a las fichitas o son ↑ ↓, como antes. Va por aquí, el camino de ↑ ↓, que
+    // ya dejó de esperar el «Escribiendo» pendiente; no por el bloque de las familias, que no lo detiene.
+    if ((tecla === 'ArrowUp' || tecla === 'ArrowDown') && e.shiftKey && !e.ctrlKey && !e.altKey && lista) nombre = 'Shift+' + tecla;
     // F1 y F2 con el cursor en el cobro (2026-11-22): son del cobro, no de la venta ni de las impresiones. F1 vende e imprime el ticket,
     // F2 vende sin imprimirlo (con su permiso). Como Enter ahí, con lo que se quedó escrito en el cuadro y la hora de la tecla. Solo sin
     // ventana: con el abono (también data-cobro) siguen siendo las de siempre.
