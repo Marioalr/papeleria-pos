@@ -81,9 +81,14 @@ public sealed class AltaCifrada : IDisposable
         return new AltaCifrada(direccion, vista ?? throw new ErrorCaja(SinCifrar, "sin-red-cifrada"));
     }
 
-    /// <summary>Lo que dice la caja cuando la principal no contesta cifrado.</summary>
+    /// <summary>
+    /// Lo que dice la caja cuando la principal no contesta cifrado: puede ser una de antes, o una ya actualizada que no deja entrar por su
+    /// puerto cifrado (su firewall, casi siempre). Desde aquí no se distinguen, así que la frase dice qué hacer en los dos casos. Cabe en
+    /// tres renglones de la tarjeta del alta (FranjaSinCifrarTests).
+    /// </summary>
     public const string SinCifrar =
-        "La caja principal no contesta por la red cifrada. Actualízala primero: el alta de una caja ya solo va cifrada.";
+        "La caja principal no contesta por la red cifrada, y el alta de una caja ya solo va cifrada: actualízala o, si ya está actualizada, "
+        + "vuelve a correr ahí su actualización (abre el 5082).";
 
     /// <summary>El estado de la caja principal, por esta misma conexión.</summary>
     public Task<EstadoServicioDto?> EstadoAsync() => _transporte.GetAsync<EstadoServicioDto>("api/estado");

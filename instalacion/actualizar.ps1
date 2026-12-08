@@ -23,8 +23,8 @@
        la plantilla, sin ajustes).
     7. Arranca el servicio y espera a que http://localhost:5080/api/estado conteste con la versión nueva.
     8. Ya contestando, abre en el firewall el 5082 (la red cifrada de las cajas y los celulares) para la red local, si no estaba: la
-       misma regla que pone instalar-servicio.ps1. Si no puede, lo dice con qué hacer y no regresa: la caja ya quedó. También al
-       terminar una actualización cortada y con «ya está instalada».
+       misma regla que pone instalar-servicio.ps1. Si no puede, lo dice con qué hacer; por eso no regresa ni cambia cómo termina.
+       También al terminar una actualización cortada y con «ya está instalada».
     9. Si no contesta, se detiene solo o la revisión de la base al arrancar dice que está dañada, regresa solo a la versión de
        antes: las carpetas y también la base del respaldo (las migraciones pudieron cambiarla). Dice dónde quedó el registro.
 
@@ -307,7 +307,7 @@ function Abrir-El-Cifrado {
         $ErrorActionPreference = $antes
         $global:LASTEXITCODE = 0
     }
-    Escribir 'AVISO: no se pudo abrir en el firewall el puerto cifrado (5082). La caja quedo actualizada y vende, pero las otras cajas y los celulares no entran por la red cifrada hasta abrirlo.' 'Yellow'
+    Escribir 'AVISO: no se pudo abrir en el firewall el puerto cifrado (5082): las otras cajas y los celulares no entran por la red cifrada hasta abrirlo.' 'Yellow'
     if ($dijo) { Escribir "  Lo que dijo netsh: $dijo" 'Yellow' }
     Escribir '  Para abrirlo, en PowerShell como administrador:' 'Yellow'
     Escribir "  netsh advfirewall firewall add rule name=`"$reglaCifrado`" dir=in action=allow protocol=TCP localport=5082 remoteip=localsubnet profile=any" 'Yellow'
@@ -322,7 +322,7 @@ function Otro-Firewall {
             ForEach-Object { "$($_.displayName)".Trim() } | Where-Object { $_ })
     } catch { return }
     if ($otros.Count -eq 0) { return }
-    Escribir "Ojo: esta PC tiene otro firewall ($($otros -join ', ')). Si ese es el que manda, abre ahi el puerto TCP 5082 para la red local; si no, las otras cajas y los celulares no entran por la red cifrada." 'Yellow'
+    Escribir "Ojo: esta PC tiene otro firewall ($($otros -join ', ')). Abre ahi tambien el puerto TCP 5082 para la red local: hasta abrirlo, las otras cajas y los celulares no entran por la red cifrada." 'Yellow'
 }
 
 # ── La nota de la actualización en curso (actualizando.txt) ──
