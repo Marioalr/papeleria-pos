@@ -1,9 +1,13 @@
+using System.Collections.Concurrent;
+using System.Globalization;
 using System.Net;
 using System.Net.Http.Json;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using PapeleriaPos.Datos.Importacion;
 using PapeleriaPos.Datos;
 using PapeleriaPos.Herramientas;
@@ -11,6 +15,7 @@ using PapeleriaPos.Herramientas.Ficticios;
 using PapeleriaPos.Nucleo.Configuracion;
 using PapeleriaPos.Nucleo.Contratos;
 using PapeleriaPos.Nucleo.Ventas;
+using PapeleriaPos.Pruebas.Eleventa;
 
 namespace PapeleriaPos.Pruebas.Servicio;
 
@@ -35,6 +40,19 @@ internal sealed class FabricaDePrueba(Action<IWebHostBuilder> configurar) : WebA
         // La prueba que lo revisa lo prende con su propia carpeta (RegistroDelServicioTests).
         builder.UseSetting("Registro:Activo", "false");
         configurar(builder);
+    }
+
+    /// <summary>
+    /// Los anfitriones que arrancó, también los de <see cref="WebApplicationFactory{TEntryPoint}.WithWebHostBuilder"/> (los derivados
+    /// arman el suyo con este mismo <see cref="CreateHost"/>): al detenerlos, <see cref="ServicioDePrueba"/> espera la vuelta de su bandeja.
+    /// </summary>
+    public ConcurrentQueue<IHost> Anfitriones { get; } = new();
+
+    protected override IHost CreateHost(IHostBuilder builder)
+    {
+        var anfitrion = base.CreateHost(builder);
+        Anfitriones.Enqueue(anfitrion);
+        return anfitrion;
     }
 }
 
@@ -150,15 +168,72 @@ public sealed class ServicioDePrueba : IAsyncLifetime, IAsyncDisposable
     /// Detiene el servicio (y los que las pruebas armaron encima), suelta la conexión guardada de su base y la borra con sus
     /// marcas. Un trabajo de fondo que terminaba puede tener el archivo abierto un instante: se reintenta, y si no, se queda en
     /// la carpeta temporal.
+    /// <para>
+    /// Con un eleventa de prueba de verdad (<see cref="EleventaDePrueba"/>), antes de detenerlo espera a que termine la vuelta de
+    /// su bandeja: toma su candado, como <see cref="PilotoDePrueba.SinIntentoAMediasAsync"/>, y no lo suelta hasta que el servicio
+    /// se detuvo, para que tampoco empiece otra. Si no, al detenerse la bandeja deja de esperar a Firebird sin cancelar la llamada
+    /// que iba (<see cref="PapeleriaPos.Eleventa.FirebirdSinCancelar"/>), esa llamada sigue con la base de eleventa abierta, y la
+    /// prueba ya no puede borrarla (en el CI, con la revisión tardía de los folios). Solo con esa base: con las demás, la bandeja
+    /// no habla con nadie.
+    /// </para>
     /// </summary>
     public async Task DisposeAsync()
     {
-        await Fabrica.DisposeAsync();
+        var candados = await BandejasQuietasAsync();
+        try
+        {
+            await Fabrica.DisposeAsync();
+        }
+        finally
+        {
+            foreach (var candado in candados)
+                candado.Dispose();
+        }
         ArchivosDePrueba.BorrarBase(_ruta, ".en-uso", ".danada");
         // También la llave propia del servicio, que se hace junto a la base la primera vez que se usa, y la huella de Control Print
         // que se fija en su primer saludo.
         ArchivosDePrueba.BorrarArchivo(Path.ChangeExtension(_ruta, ".llave"));
         ArchivosDePrueba.BorrarArchivo(Path.ChangeExtension(_ruta, ".controlprint"));
+    }
+
+    /// <summary>
+    /// Lo más que se espera la vuelta de una bandeja. Pasado eso se dice en la salida de la prueba y se detiene igual: si la base
+    /// de eleventa sigue abierta, lo decide <see cref="EleventaDePrueba.DisposeAsync"/>.
+    /// </summary>
+    private static readonly TimeSpan EsperaDeLaVuelta = TimeSpan.FromSeconds(30);
+
+    /// <summary>El candado de la bandeja de cada anfitrión que escribe en un <see cref="EleventaDePrueba"/>, ya sin vuelta a medias.</summary>
+    private async Task<List<IDisposable>> BandejasQuietasAsync()
+    {
+        var candados = new List<IDisposable>();
+        if (Fabrica is not FabricaDePrueba fabrica)
+            return candados;
+        var numero = 0;
+        foreach (var anfitrion in fabrica.Anfitriones)
+        {
+            numero++;
+            string? baseDeEleventa;
+            PapeleriaPos.Servicio.EnvioVentasEleventa? bandeja;
+            try
+            {
+                baseDeEleventa = anfitrion.Services.GetRequiredService<IConfiguration>()["Eleventa:Base"];
+                bandeja = anfitrion.Services.GetService<PapeleriaPos.Servicio.EnvioVentasEleventa>();
+            }
+            catch (ObjectDisposedException)
+            {
+                // Uno que la prueba ya detuvo a media prueba (para arrancar otro con otros ajustes): su bandeja ya no corre.
+                continue;
+            }
+            if (bandeja is not { Activo: true } || !EleventaDePrueba.EsDePrueba(baseDeEleventa))
+                continue;
+            if (await bandeja.IntentarCandadoAsync(EsperaDeLaVuelta) is { } candado)
+                candados.Add(candado);
+            else
+                // Con la consola, como los reintentos de EleventaDePrueba: el runner la guarda en la salida de la prueba (el .trx).
+                Console.WriteLine($"La bandeja del servicio {numero} de la prueba (eleventa de prueba {Path.GetFileName(baseDeEleventa)}) " +
+                    $"no soltó su candado en {EsperaDeLaVuelta.TotalSeconds.ToString(CultureInfo.InvariantCulture)} s: se detiene a media vuelta.");
+        }
+        return candados;
     }
 }
 
