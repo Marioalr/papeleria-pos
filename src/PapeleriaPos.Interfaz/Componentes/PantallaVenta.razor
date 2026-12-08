@@ -4156,7 +4156,11 @@
         return buscado.Split(' ', StringSplitOptions.RemoveEmptyEntries).All(b => palabras.Any(p => p.StartsWith(b, StringComparison.Ordinal)));
     }
 
-    /// <summary>Lo escrito con la familia desplegada: la filtra y el cursor se queda donde estaba si sigue a la vista; si no, en el primero.</summary>
+    /// <summary>
+    /// Lo escrito con la familia desplegada: la filtra y el cursor se queda donde estaba si sigue a la vista. Solo se recoloca (en lo que
+    /// agrega Enter o en el primero que queda) si ya no está a la vista, o si lo escrito cambió y no estaba en uno de sus valores. Con lo
+    /// mismo escrito, ↑ ↓ siguen desde donde está: al salir de la familia y regresar, y por encima de ella (el dueño, 2026-12-07).
+    /// </summary>
     private void FiltrarFamilia(string texto)
     {
         if (_textoAlDesplegar is null || _familias is not { } familias || _abierta < 0)
@@ -4169,10 +4173,11 @@
             return;
         }
         (int Renglon, int Valor) antes = Navegables() is var lista && _indiceResultado >= 0 && _indiceResultado < lista.Count ? lista[_indiceResultado] : (_abierta, -1);
+        var filtroDeAntes = _filtroFamilia;
         _filtroFamilia = SepararCantidad(texto).Texto;
         var ahora = Navegables();
         var indice = ahora.IndexOf(antes);
-        if (indice < 0 || antes.Valor < 0)
+        if (indice < 0 || (_filtroFamilia != filtroDeAntes && antes.Valor < 0))
             indice = ahora.IndexOf((_abierta, familias.Renglones[_abierta].Agrega)) is >= 0 and var agrega && _filtroFamilia.Length == 0
                 ? agrega
                 : ahora.FindIndex(x => x.Renglon == _abierta && x.Valor >= 0);
@@ -6947,7 +6952,9 @@
     {
         // Ya empezó el siguiente cliente: el cambio del anterior deja el panel.
         _cobrado = null;
-        await Cerrar();
+        // El doble clic en F2 (2026-12-07) la pone en el ticket sin cerrarlo.
+        if (!elegidas.SigueAbierto)
+            await Cerrar();
         Actual.Impresiones.Clear();
         Actual.Impresiones.AddRange(elegidas.DelModulo);
         Actual.ImpresionesControlPrint.Clear();
