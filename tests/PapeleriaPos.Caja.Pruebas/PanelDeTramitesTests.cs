@@ -22,7 +22,7 @@ namespace PapeleriaPos.Caja.Pruebas;
 /// </summary>
 public sealed class PanelDeTramitesTests(ITestOutputHelper salida) : IDisposable
 {
-    private static readonly TimeSpan Plazo = TimeSpan.FromSeconds(90);
+    private static readonly TimeSpan Plazo = TimeSpan.FromSeconds(180);
 
     private readonly string _carpeta = Directory.CreateTempSubdirectory("panel-tramites-").FullName;
 
@@ -88,6 +88,90 @@ public sealed class PanelDeTramitesTests(ITestOutputHelper salida) : IDisposable
         {
             TramiteEnCurso.EsperaDelCierre = antes;
         }
+    }
+
+    /// <summary>Cuántos clientes seguidos en la prueba de la hora pico.</summary>
+    private const int Clientes = 15;
+
+    [Fact]
+    public async Task En_la_hora_pico_cada_cliente_abre_su_tramite_en_cuanto_se_cierra_el_de_antes()
+    {
+        // El dueño (2026-12-08): un par de horas seguidas, CURP tras CURP (bajarla, imprimirla, una o dos copias, cobrar, el siguiente).
+        // El siguiente /curp se pide en cuanto se cobró: el panel de antes todavía se está cerrando (borrando lo de su perfil) y el
+        // nuevo espera a que termine (hasta EsperaDelCierre). Cada vuelta abre y carga, con el mismo navegador.
+        var resultado = await EnUnaVentanaAsync(async (ventana, vista, capa) =>
+        {
+            var panel = Panel(ventana, vista, capa);
+            var vueltas = new List<(Abierto Abierto, int Navegador, double MegasDelNavegador)>();
+            var primero = await AbrirAsync(panel, capa);
+            vueltas.Add((primero, NavegadorDe(capa), Megas(primero.Entorno)));
+            for (var i = 1; i < Clientes; i++)
+            {
+                _ = panel.CerrarAsync();
+                var abierto = await AbrirAsync(panel, capa);
+                vueltas.Add((abierto, NavegadorDe(capa), Megas(abierto.Entorno)));
+            }
+            // Lo que tarda el cierre solo (borrar lo del perfil), esperándolo.
+            var reloj = Stopwatch.StartNew();
+            await panel.CerrarAsync();
+            var cierre = reloj.Elapsed;
+            // Sin panel un rato (entre clientes, sin prisa): ¿su navegador sigue vivo, o el siguiente lo vuelve a arrancar?
+            var navegadorAntes = vueltas[^1].Navegador;
+            await Task.Delay(TimeSpan.FromSeconds(5));
+            var sigueVivo = Vivo(navegadorAntes);
+            var despues = await AbrirAsync(panel, capa);
+            var navegadorDespues = NavegadorDe(capa);
+            await panel.CerrarAsync();
+            return (vueltas, cierre, sigueVivo, despues, navegadorAntes, navegadorDespues, Caja: vista.WebView.CoreWebView2.Environment.UserDataFolder);
+        });
+
+        var (vueltas, cierre, sigueVivo, despues, navegadorAntes, navegadorDespues, caja) = resultado;
+        for (var i = 0; i < vueltas.Count; i++)
+            salida.WriteLine($"HORA PICO cliente {i + 1}: {vueltas[i].Abierto.Tardo.TotalMilliseconds:0} ms hasta la página lista; navegador {vueltas[i].Navegador}; "
+                + $"memoria del navegador del panel {vueltas[i].MegasDelNavegador:0} MB");
+        salida.WriteLine($"HORA PICO cierre solo (ClearBrowsingDataAsync y soltar el panel): {cierre.TotalMilliseconds:0} ms");
+        salida.WriteLine($"HORA PICO 5 s sin panel: navegador {(sigueVivo ? "sigue vivo" : "terminó")}; el siguiente tardó {despues.Tardo.TotalMilliseconds:0} ms "
+            + $"({(navegadorAntes == navegadorDespues ? "mismo navegador" : "navegador nuevo")})");
+        foreach (var (abierto, _, _) in vueltas)
+        {
+            Revisar(abierto, caja);
+            Assert.Same(vueltas[0].Abierto.Entorno, abierto.Entorno);
+        }
+        Revisar(despues, caja);
+    }
+
+    /// <summary>El proceso del navegador del panel abierto.</summary>
+    private static int NavegadorDe(Canvas capa) => (int)capa.Children.OfType<WebView2>().Last().CoreWebView2.BrowserProcessId;
+
+    private static bool Vivo(int proceso)
+    {
+        try
+        {
+            return !Process.GetProcessById(proceso).HasExited;
+        }
+        catch (ArgumentException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>La memoria (working set) de todos los procesos del navegador del panel.</summary>
+    private static double Megas(CoreWebView2Environment? entorno)
+    {
+        if (entorno is null)
+            return 0;
+        long total = 0;
+        foreach (var info in entorno.GetProcessInfos())
+        {
+            try
+            {
+                total += Process.GetProcessById(info.ProcessId).WorkingSet64;
+            }
+            catch (ArgumentException)
+            {
+            }
+        }
+        return total / 1024.0 / 1024.0;
     }
 
     [Fact]
