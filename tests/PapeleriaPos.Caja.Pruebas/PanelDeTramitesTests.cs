@@ -25,19 +25,34 @@ public sealed class PanelDeTramitesTests
         var carpeta = Directory.CreateTempSubdirectory("panel-tramites-").FullName;
         try
         {
-            var atrapa = await EnUnaVentanaAsync(async (ventana, vista, capa) =>
+            var (alAbrirElPanel, resultado) = await EnUnaVentanaAsync(async (ventana, vista, capa) =>
             {
                 var registro = new RegistroDiario(carpeta, "caja");
                 var panel = new PanelDeTramitesDeWindows(ventana, capa, () => vista.WebView?.CoreWebView2, () => vista.WebView?.ZoomFactor ?? 1,
                     () => vista.WebView?.Focus(), [], null, registro);
                 var atrapa = new LoQueDiceElPanel();
-                await panel.AbrirAsync(new Uri("about:blank"), new PoliticaDeNavegacion(["localhost"]), atrapa);
-                await atrapa.Termino.Task;
+                // La política deja about:blank (PoliticaDeNavegacion.Permite): que la página no cargue o se bloquee no sería por ella.
+                Assert.True(new PoliticaDeNavegacion(["localhost"]).Permite(new Uri("about:blank")));
+                // Lo de la tienda: AbrirAsync truena al crear el panel. Esto, aparte de que la página cargue.
+                Exception? alAbrir = null;
+                try
+                {
+                    await panel.AbrirAsync(new Uri("about:blank"), new PoliticaDeNavegacion(["localhost"]), atrapa);
+                }
+                catch (Exception ex)
+                {
+                    alAbrir = ex;
+                }
+                if (alAbrir is null)
+                    await atrapa.Termino.Task;
                 await panel.CerrarAsync();
-                return atrapa;
+                return (alAbrir, atrapa.Resultado);
             });
 
-            Assert.Equal("cargó", atrapa.Resultado);
+            // Primero: abrir el panel no truena (con el error completo, si truena).
+            Assert.True(alAbrirElPanel is null, $"El panel no abrió: {alAbrirElPanel}");
+            // Después: la página cargó.
+            Assert.Equal("cargó", resultado);
         }
         finally
         {
