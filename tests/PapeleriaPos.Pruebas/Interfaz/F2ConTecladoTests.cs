@@ -92,12 +92,14 @@ public sealed class F2ConTecladoTests(ServicioConVariasImpresoras servicio) : IC
         await p.TeclaAsync(primera, "Enter");
         Assert.Equal([atorada.Id], agregadas!.DelModulo.Select(t => t.Id));
 
-        // Doble clic (2026-11-29): la agrega al ticket. Sus dos clics la eligen y la quitan; el doble clic la deja elegida.
+        // Doble clic (2026-11-29): la agrega al ticket. Desde el 2026-12-07 un clic solo la señala (no la elige) y el doble clic agrega solo
+        // esa; como el navegador, el segundo clic llega con Detail = 2.
+        var comoEstaba = (await p.PorIdAsync(primera)).Atributos["aria-checked"];
         await p.OprimirAsync(await p.PorIdAsync(primera));
-        await p.OprimirAsync(await p.PorIdAsync(primera));
+        Assert.Equal(comoEstaba, (await p.PorIdAsync(primera)).Atributos["aria-checked"]);
         agregadas = null;
-        await p.DispararAsync(await p.PorIdAsync(segunda), "onclick", new MouseEventArgs());
-        await p.DispararAsync(await p.PorIdAsync(segunda), "onclick", new MouseEventArgs());
+        await p.DispararAsync(await p.PorIdAsync(segunda), "onclick", new MouseEventArgs { Detail = 1 });
+        await p.DispararAsync(await p.PorIdAsync(segunda), "onclick", new MouseEventArgs { Detail = 2 });
         await p.DispararAsync(await p.PorIdAsync(segunda), "ondblclick", new MouseEventArgs { Detail = 2 });
         Assert.Contains(vieja.Id, agregadas!.DelModulo.Select(t => t.Id));
         Assert.Equal("true", (await p.PorIdAsync(segunda)).Atributos["aria-checked"]);

@@ -353,13 +353,15 @@ else
                         var clase = "imp-tarjeta" + (Elegida(t) ? " elegida" : "") + (t.DeControlPrint is null ? " de-aqui con-x" : "")
                                     + (SeCobraAqui(t) ? "" : " no-aqui") + (t.EnTicketDe is null ? "" : " en-celular")
                                     + (_desglosadas.Contains(t.Clave) ? " desglosada" : _volvio == t.Clave ? " volvio" : "");
-                        <div class="@clase" @key="t.Clave" id="@IdDe(t)" tabindex="0" data-tarjeta @onclick="() => Alternar(tarjeta)" @ondblclick="() => DobleClicAsync(tarjeta)"
+                        <div class="@clase" @key="t.Clave" id="@IdDe(t)" tabindex="0" data-tarjeta @onclick="e => ClicEnLaTarjeta(e, tarjeta)" @ondblclick="() => DobleClicAsync(tarjeta)"
                              @onkeydown="e => AlTeclearAsync(e, tarjeta)" @onfocus="() => _cursor = tarjeta.Clave"
                              role="checkbox" aria-checked="@(Elegida(t) ? "true" : "false")" aria-disabled="@(SeCobraAqui(t) ? "false" : "true")"
                              aria-label="@t.Etiqueta">
                             @* La palomita (auditoría 2, A2-02: la elegida casi no se distinguía): una casilla en cada tarjeta, llena y verde en las
                                elegidas; el cursor es otra cosa, un contorno azul (caja.css). *@
-                            <span class="imp-marca" aria-hidden="true">
+                            @* Con el mouse, la palomita es lo que elige (2026-12-07, el dueño): un clic en la tarjeta solo la señala. *@
+                            <span class="imp-marca" id="@($"imp-marca-{t.Clave}")" aria-hidden="true" title="@(Elegida(t) ? "Quitarla de las elegidas (Espacio)" : "Elegirla (Espacio)")"
+                                  @onclick="() => ClicEnLaPalomita(tarjeta)" @onclick:stopPropagation="true" @ondblclick:stopPropagation="true">
                                 @if (Elegida(t))
                                 {
                                     <Ico Nombre="check" />
@@ -389,6 +391,10 @@ else
                                         @* Su «Impresión N» (revisión del PR #286): así la nombran la bitácora y las autorizaciones. Va en los chips para que
                                            el nombre del documento tenga todo el renglón (A2-01). *@
                                         <span class="imp-chip imp-numero" title="Así se nombra en la bitácora y en las autorizaciones">Impresión @n</span>
+                                    }
+                                    @if (EstaEnElTicket(t))
+                                    {
+                                        <span class="imp-chip imp-chip-en-ticket" title="Ya va en el ticket que se está armando">En el ticket</span>
                                     }
                                     @if (t.EnTicketDe is { } celular)
                                     {
@@ -570,7 +576,7 @@ else
                                 var abierto = _desglosadas.Contains(t.Clave);
                                 <button class="imp-flecha" id="@($"imp-desglose-{t.Clave}")" tabindex="-1" title="@(abierto ? "Regresar (←)" : "Su desglose (→)")"
                                         aria-label="@(abierto ? "Regresar a la tarjeta" : "Ver su desglose")" aria-expanded="@(abierto ? "true" : "false")"
-                                        @onclick:stopPropagation="true" @onclick="() => AlternarDesgloseAsync(tarjeta)">
+                                        @onclick:stopPropagation="true" @ondblclick:stopPropagation="true" @onclick="() => FlechaDelDesgloseAsync(tarjeta)">
                                     <Ico Nombre="@(abierto ? "izquierda" : "derecha")" />
                                 </button>
                                 @if (abierto)
@@ -691,9 +697,14 @@ else
     {
         <p class="error">@_error</p>
     }
+    else if (_entro is not null)
+    {
+        @* El doble clic con F2 abierto (2026-12-07): la ventana sigue ahí, así que se dice que entró; su tarjeta dice «En el ticket». *@
+        <p class="imp-entro" id="imp-entro" role="status"><Ico Nombre="check" /> @_entro</p>
+    }
     @if (_lotes.Count > 0)
     {
-        <div class="vn-panel-ayuda imp-teclas"><span><kbd>↑</kbd> <kbd>↓</kbd> pasar</span><span><kbd>Espacio</kbd> elegir</span><span><kbd>Ctrl+Espacio</kbd> ver en grande</span><span><kbd>→</kbd> desglose · <kbd>←</kbd> regresar</span><span><kbd>S</kbd> servicio</span><span><kbd>P</kbd> papel</span><span><kbd>Ctrl+E</kbd> precio</span><span><kbd>Enter</kbd> agregar al ticket</span><span><kbd>F12</kbd> cobrar el ticket y volver</span><span><kbd>Esc</kbd> cerrar</span></div>
+        <div class="vn-panel-ayuda imp-teclas"><span><kbd>↑</kbd> <kbd>↓</kbd> pasar</span><span>Clic: señalar · doble clic: al ticket</span><span><kbd>Espacio</kbd> o su casilla: elegir</span><span><kbd>Ctrl+Espacio</kbd> ver en grande</span><span><kbd>→</kbd> desglose · <kbd>←</kbd> regresar</span><span><kbd>S</kbd> servicio</span><span><kbd>P</kbd> papel</span><span><kbd>Ctrl+E</kbd> precio</span><span><kbd>Enter</kbd> agregar al ticket</span><span><kbd>F12</kbd> cobrar el ticket y volver</span><span><kbd>Esc</kbd> cerrar</span></div>
     }
     @* El pie con la misma altura haya o no elegidas (A2-01: al elegir una, la lista se encogía un renglón); con elegidas, el total en verde
        y con su palomita, como las tarjetas (A2-02). *@
@@ -703,9 +714,11 @@ else
                 <Ico Nombre="check" />
             }@CuantasElegidas elegidas · @Formato.Dinero(TotalElegido)@(PaginasElegidas switch { 0 => "", 1 => " · 1 pág", var n => $" · {n} págs" })</span>
         <button class="boton" @onclick="AbrirCopiasAsync">Copias del panel</button>
-        <button id="imp-servicio" class="boton" title="Marcar las elegidas como un servicio (S en una tarjeta)" disabled="@(ElegidasParaServicio.Count == 0)"
-                @onclick="() => AbrirServicioAsync(null)">Servicio</button>
-        <button class="boton principal" disabled="@(CuantasElegidas == 0 && EnElTicket.Count + EnElTicketControlPrint.Count == 0)" @onclick="AgregarAsync">Agregar al ticket</button>
+        <button id="imp-servicio" class="boton" title="Marcar las elegidas como un servicio; sin elegidas, la señalada (S)"
+                disabled="@(ElegidasParaServicio.Count == 0 && !ServicioParaLaApuntada)" @onclick="ServicioDelBotonAsync">Servicio</button>
+        <button id="imp-agregar" class="boton principal" title="Agregar las elegidas; sin elegidas, la señalada (Enter)"
+                disabled="@NadaQueAgregar"
+                @onclick="AgregarDelBotonAsync">Agregar al ticket</button>
     </div>
 }
 
@@ -731,8 +744,12 @@ else
     /// <summary>Las elegidas (reemplazan a las que había en el ticket).</summary>
     [Parameter] public EventCallback<Elegidas> AlAgregar { get; set; }
 
-    /// <summary>Lo que se eligió: las del módulo y las tarjetas de Control Print.</summary>
-    public sealed record Elegidas(IReadOnlyList<ImpresionPorCobrarDto> DelModulo, IReadOnlyList<TrabajoControlPrintDto> DeControlPrint);
+    /// <summary>
+    /// Lo que se eligió: las del módulo y las tarjetas de Control Print. Con <paramref name="SigueAbierto"/> (el doble clic, 2026-12-07), entran
+    /// al ticket y F2 no se cierra.
+    /// </summary>
+    public sealed record Elegidas(IReadOnlyList<ImpresionPorCobrarDto> DelModulo, IReadOnlyList<TrabajoControlPrintDto> DeControlPrint,
+        bool SigueAbierto = false);
 
     /// <summary>
     /// La vista grande (2026-11-26, el botón «Agrandar» del panel): todas las que faltan, no solo las más nuevas, y la barra para buscar.
@@ -947,7 +964,7 @@ else
     /// Antes de agregar al ticket: espera a que se confirme la lista con la que abrió. Si cambió, no agrega (lo que se tenía enfrente ya no
     /// era lo de ahora) y lo dice; la siguiente vez sí.
     /// </summary>
-    private async Task<bool> ListaConfirmadaAsync()
+    private async Task<bool> ListaConfirmadaAsync(bool conElMouse = false)
     {
         // La última vez no hubo red: se vuelve a preguntar ahora.
         if (_reconfirmar)
@@ -982,15 +999,77 @@ else
                 return true;
             case Confirmacion.Cambio:
                 _confirmacion = null;
-                _error = ListaCambio;
+                _error = conElMouse ? ListaCambioConElBoton : ListaCambio;
                 return false;
             default:
                 // Sin la caja principal no se sabe si sigue igual: no se agrega lo guardado; el siguiente Enter vuelve a preguntar.
                 (_confirmacion, _reconfirmar) = (null, true);
-                _error = SinConfirmar;
+                _error = conElMouse ? SinConfirmarConElMouse : SinConfirmar;
                 return false;
         }
     }
+
+    /// <summary>
+    /// Antes del doble clic (2026-12-07, revisión A1): la tarjeta como se veía al darle el doble clic (<paramref name="vista"/>, la del dibujo
+    /// sobre el que cayó) tiene que estar en la lista confirmada con el mismo precio. Si está igual, entra aunque la lista haya cambiado al
+    /// abrir: quien da el doble clic la está viendo (la recién impresa llega con la confirmación). Si cambió de precio, se dice el de ahora y el
+    /// siguiente doble clic la agrega; si ya no está o no se pudo confirmar, no entra, como con Enter. Los mensajes no hablan de Enter.
+    /// </summary>
+    private async Task<Tarjeta?> TarjetaConfirmadaAsync(Tarjeta vista)
+    {
+        if (_reconfirmar)
+            (_reconfirmar, _confirmacion) = (false, ConfirmarAlAbrirAsync());
+        if (_confirmacion is { } confirmacion)
+        {
+            if (_confirmando)
+                return null;
+            _confirmando = !confirmacion.IsCompleted;
+            Confirmacion como;
+            try
+            {
+                if (_confirmando)
+                    StateHasChanged();
+                como = await confirmacion;
+            }
+            finally
+            {
+                _confirmando = false;
+            }
+            if (_alto.IsCancellationRequested)
+                return null;
+            if (ReferenceEquals(_confirmacion, confirmacion))
+            {
+                _confirmacion = null;
+                if (como == Confirmacion.SinRed)
+                {
+                    _reconfirmar = true;
+                    _error = SinConfirmarConElMouse;
+                    return null;
+                }
+            }
+        }
+        var ahora = _lotes.SelectMany(l => l.Trabajos).FirstOrDefault(x => x.Clave == vista.Clave);
+        if (ahora is null)
+        {
+            _error = YaNoEstaPorCobrar;
+            return null;
+        }
+        if (ahora.PrecioCentavos != vista.PrecioCentavos)
+        {
+            _error = PrecioCambioAlDobleClic(ahora);
+            return null;
+        }
+        return ahora;
+    }
+
+    public const string ListaCambioConElBoton = "La lista cambió al abrir F2: revisa y vuelve a darle «Agregar al ticket».";
+
+    public const string YaNoEstaPorCobrar = "Esa impresión ya no está por cobrar.";
+
+    public const string SinConfirmarConElMouse = "No se pudo confirmar la lista con la caja principal: espera a que vuelva e inténtalo otra vez.";
+
+    private static string PrecioCambioAlDobleClic(Tarjeta t) =>
+        $"«{t.Titulo}» cambió de precio: ahora {Formato.Dinero(t.PrecioCentavos)}. Dale doble clic otra vez para agregarla.";
 
     public const string ListaCambio = "La lista cambió al abrir F2: revisa y vuelve a dar Enter.";
 
@@ -1337,12 +1416,14 @@ else
     private Task AgregarSinConfirmarAsync()
     {
         var delModulo = ConSusServiciosCompletos();
-        return AlAgregar.InvokeAsync(new Elegidas(
-            _trabajos!.Where(t => delModulo.Contains(t.Id)).ToList(),
-            _cola is { Configurado: true, Contesta: not true }
-                ? _elegidosControlPrint.Select(id => _vistasControlPrint.GetValueOrDefault(id)).OfType<TrabajoControlPrintDto>().ToList()
-                : (_cola?.Trabajos ?? []).Where(t => _elegidosControlPrint.Contains(t.Id)).ToList()));
+        return AlAgregar.InvokeAsync(new Elegidas(_trabajos!.Where(t => delModulo.Contains(t.Id)).ToList(), DeControlPrint(_elegidosControlPrint)));
     }
+
+    /// <summary>Las tarjetas de Control Print de esos números: con Control Print sin contestar, con lo último que se leyó de ellas.</summary>
+    private List<TrabajoControlPrintDto> DeControlPrint(IReadOnlySet<long> ids) =>
+        _cola is { Configurado: true, Contesta: not true }
+            ? ids.Select(id => _vistasControlPrint.GetValueOrDefault(id)).OfType<TrabajoControlPrintDto>().ToList()
+            : (_cola?.Trabajos ?? []).Where(t => ids.Contains(t.Id)).ToList();
 
     // ── Con el teclado (revisión de #155) ───────────────────────────────────
 
@@ -1402,22 +1483,151 @@ else
     }
 
     /// <summary>
+    /// Los clics seguidos sobre la misma tarjeta (2026-12-07, revisión A2): recién impresa, una tarjeta nueva llega arriba y empuja las demás;
+    /// si llega entre los dos clics, el segundo cae en otra tarjeta. El doble clic solo cuenta si sus dos clics fueron en la que lo recibe.
+    /// </summary>
+    private (string? Clave, int Seguidos) _clics;
+
+    /// <summary>
+    /// Un clic en la tarjeta la señala (2026-12-07, el dueño): el cursor queda en ella, como con ↑ ↓, y no la elige (eso es Espacio o su
+    /// palomita). Así → abre su desglose, S la marca como servicio y Enter la agrega, solo a ella. El navegador dice cuántos clics van
+    /// seguidos (<see cref="MouseEventArgs.Detail"/>): el doble clic cuenta si el primero y el segundo cayeron en esta tarjeta.
+    /// </summary>
+    private void ClicEnLaTarjeta(MouseEventArgs e, Tarjeta t)
+    {
+        _entro = null;
+        (_cursor, _apuntadaPorElCajero) = (t.Clave, t.Clave);
+        _clics = e.Detail <= 1 ? (t.Clave, 1) : _clics.Clave == t.Clave && _clics.Seguidos >= 1 ? (t.Clave, 2) : (t.Clave, 0);
+    }
+
+    /// <summary>La palomita de la tarjeta: la elige o la quita, como Espacio. No cuenta para el doble clic de la tarjeta.</summary>
+    private void ClicEnLaPalomita(Tarjeta t)
+    {
+        _entro = null;
+        (_cursor, _apuntadaPorElCajero) = (t.Clave, t.Clave);
+        Alternar(t);
+    }
+
+    /// <summary>
+    /// La flecha de la tarjeta abre o regresa su desglose, como → y ←, y el cursor se queda en la tarjeta (no en la flecha): así Esc la regresa
+    /// y las teclas siguen siendo de ella. No la elige ni cuenta para el doble clic.
+    /// </summary>
+    private async Task FlechaDelDesgloseAsync(Tarjeta t)
+    {
+        _entro = null;
+        (_cursor, _apuntadaPorElCajero) = (t.Clave, t.Clave);
+        await AlternarDesgloseAsync(t);
+        await EnfocarAsync(t);
+    }
+
+    /// <summary>
+    /// La que el cajero señaló en esta vez (un clic, ↑ ↓ o su flecha), no la que F2 enfocó solo al abrir o al confirmar (revisión C1): con algo ya
+    /// en el ticket, Enter y los botones solo toman a la señalada así.
+    /// </summary>
+    private string? _apuntadaPorElCajero;
+
+    /// <summary>
+    /// Enter, «Agregar al ticket» y «Servicio» toman la señalada, sin elegirla antes (revisión C1, 2026-12-07): nunca una que ya va en el ticket
+    /// (quitarle la palomita es para sacarla); solo si no hay nada elegido fuera del ticket; y, con algo ya en el ticket, solo si el cajero la
+    /// señaló en esta vez. Con el ticket sin impresiones y nada elegido, es como siempre: la del cursor.
+    /// </summary>
+    private bool LaApuntadaVale(Tarjeta t) =>
+        SeCobraAqui(t) && !EstaEnElTicket(t) && !Elegida(t) && NadaElegidoFueraDelTicket
+        && (EnElTicket.Count + EnElTicketControlPrint.Count == 0 || _apuntadaPorElCajero == t.Clave);
+
+    /// <summary>La tarjeta que señala el cursor (un clic, ↑ ↓ o el foco), si sigue a la vista.</summary>
+    private Tarjeta? Apuntada => _cursor is { } clave ? _visibles.SelectMany(l => l.Trabajos).FirstOrDefault(x => x.Clave == clave) : null;
+
+    /// <summary>«Agregar al ticket»: lo elegido y, si vale (<see cref="LaApuntadaVale"/>), la señalada, como Enter.</summary>
+    private async Task AgregarDelBotonAsync()
+    {
+        if (!await ListaConfirmadaAsync(conElMouse: true))
+            return;
+        _vistazo = null;
+        if (Apuntada is { } apuntada && LaApuntadaVale(apuntada))
+            Alternar(apuntada);
+        if (CuantasElegidas > 0 || EnElTicket.Count + EnElTicketControlPrint.Count > 0)
+            await AgregarSinConfirmarAsync();
+    }
+
+    /// <summary>«Servicio»: las elegidas; sin elegidas, la señalada, como S.</summary>
+    private Task ServicioDelBotonAsync() =>
+        Apuntada is { } apuntada && LaApuntadaVale(apuntada) && SeMarcaComoServicio(apuntada) ? AbrirServicioAsync(apuntada) : AbrirServicioAsync(null);
+
+    /// <summary>
+    /// No hay nada elegido fuera de lo que ya va en el ticket (2026-12-07): con F2 abierto tras un doble clic, la que entró sigue elegida, y Enter
+    /// o «Agregar al ticket» en otra señalada la tienen que agregar a ella (antes solo agregaban lo elegido y la señalada se quedaba fuera).
+    /// </summary>
+    private bool NadaElegidoFueraDelTicket => !_lotes.SelectMany(l => l.Trabajos).Any(t => Elegida(t) && !EstaEnElTicket(t));
+
+    /// <summary>«Agregar al ticket» no tiene qué agregar: nada elegido, nada en el ticket y ninguna señalada que se cobre aquí.</summary>
+    private bool NadaQueAgregar => CuantasElegidas == 0 && EnElTicket.Count + EnElTicketControlPrint.Count == 0 && !(Apuntada is { } s && SeCobraAqui(s));
+
+    /// <summary>Con nada elegido, «Servicio» marca la señalada (si se puede marcar).</summary>
+    private bool ServicioParaLaApuntada => Apuntada is { } s && LaApuntadaVale(s) && SeMarcaComoServicio(s);
+
+    /// <summary>
     /// Doble clic en una tarjeta (el dueño, 2026-11-29): la agrega al ticket, con las demás que estén elegidas, como Enter. Sus dos clics ya la
-    /// eligieron y la quitaron: aquí se deja elegida.
+    /// eligieron y la quitaron: aquí se deja elegida. Recién impresa, con F2 abierto (2026-12-07): no se rechaza porque la lista cambió al abrir
+    /// si esta tarjeta, como se veía al darle el doble clic, sigue igual en la lista confirmada (<see cref="TarjetaConfirmadaAsync"/>).
     /// </summary>
     private async Task DobleClicAsync(Tarjeta t)
     {
-        if (_ocupado || !SeCobraAqui(t) || !await ListaConfirmadaAsync())
+        var dosEnEsta = _clics.Clave == t.Clave && _clics.Seguidos >= 2;
+        _clics = default;
+        // La que ya está en el ticket se queda (sus dos clics la quitaron y la volvieron a poner); la que no se cobra aquí, nada.
+        if (!dosEnEsta || _ocupado || !SeCobraAqui(t) || EstaEnElTicket(t) || await TarjetaConfirmadaAsync(t) is not { } confirmada)
             return;
+        // La confirmada (revisión N1): si mientras tanto quedó en un servicio con su producto, entra completo.
         _vistazo = null;
-        if (!Elegida(t))
-            Alternar(t);
-        await AgregarAsync();
+        if (!Elegida(confirmada))
+            Alternar(confirmada);
+        await AgregarSoloEstaAsync(confirmada);
     }
 
-    /// <summary>↑ ↓ pasan a la de al lado; Espacio la elige o la quita; Enter agrega al ticket (sin nada elegido, esta).</summary>
+    /// <summary>
+    /// Si el doble clic cierra F2 (como Enter) o lo deja abierto con la tarjeta ya en el ticket: lo decide el dueño (2026-12-07). Abierto, lo
+    /// elegido con Espacio se queda elegido y fuera del ticket, y Enter lo agrega después.
+    /// </summary>
+    private static bool CierraAlDobleClic => false;
+
+    /// <summary>Ya va en el ticket que se está armando.</summary>
+    private bool EstaEnElTicket(Tarjeta t) =>
+        t.DeControlPrint is { } cp ? EnElTicketControlPrint.Contains(cp.Id) : EnElTicket.Contains(t.DelModulo!.Id);
+
+    /// <summary>
+    /// El doble clic (2026-12-07, revisión A4): solo esta tarjeta entra al ticket, con lo que ya estaba en él; las demás elegidas se quedan
+    /// elegidas y fuera. Un servicio con su producto entra completo, como al elegirlo.
+    /// </summary>
+    private Task AgregarSoloEstaAsync(Tarjeta t)
+    {
+        var delModulo = new HashSet<Guid>(EnElTicket);
+        var deControlPrint = new HashSet<long>(EnElTicketControlPrint);
+        if (t.DeControlPrint is { } cp)
+            deControlPrint.Add(cp.Id);
+        else
+        {
+            delModulo.Add(t.DelModulo!.Id);
+            if (ServicioQueSeCobraCompleto(t.DelModulo!) is { } servicio)
+                delModulo.UnionWith(DelServicio(servicio));
+        }
+        // Lo que se dijo antes (otro precio, sin la caja principal, ya no estaba) ya no vale: entró (revisión C2).
+        _error = null;
+        _entro = CierraAlDobleClic ? null : $"«{t.Titulo}» ya está en el ticket.";
+        return AlAgregar.InvokeAsync(new Elegidas(_trabajos!.Where(x => delModulo.Contains(x.Id)).ToList(), DeControlPrint(deControlPrint),
+            SigueAbierto: !CierraAlDobleClic));
+    }
+
+    /// <summary>Lo que dice la banda tras un doble clic con F2 abierto: qué tarjeta entró al ticket. Se va con el siguiente clic o tecla.</summary>
+    private string? _entro;
+
+    /// <summary>
+    /// ↑ ↓ pasan a la de al lado; Espacio la elige o la quita; Enter agrega al ticket lo elegido y, si la tarjeta vale como señalada
+    /// (<see cref="LaApuntadaVale"/>), también esta.
+    /// </summary>
     private async Task AlTeclearAsync(KeyboardEventArgs e, Tarjeta t)
     {
+        _entro = null;
         // Ctrl+Espacio (2026-11-28): el vistazo de esta tarjeta; abierto, lo cierra. No la elige.
         if (e.Key is " " or "Spacebar" && e.CtrlKey && !e.AltKey && !e.ShiftKey && !e.MetaKey)
         {
@@ -1446,6 +1656,7 @@ else
                     // Con el vistazo abierto, sigue a la tarjeta del cursor.
                     if (_vistazo is not null)
                         _vistazo = todas[otra].Clave;
+                    _apuntadaPorElCajero = todas[otra].Clave;
                     await EnfocarAsync(todas[otra]);
                 }
                 else if (otra < 0 && Grande)
@@ -1474,7 +1685,7 @@ else
                 if (!await ListaConfirmadaAsync())
                     break;
                 _vistazo = null;
-                if (CuantasElegidas == 0 && SeCobraAqui(t))
+                if (LaApuntadaVale(t))
                     Alternar(t);
                 if (CuantasElegidas > 0 || EnElTicket.Count + EnElTicketControlPrint.Count > 0)
                     await AgregarAsync();
