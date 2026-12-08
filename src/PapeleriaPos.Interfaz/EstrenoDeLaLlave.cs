@@ -26,11 +26,16 @@ public static class EstrenoDeLaLlave
     /// Estrena la llave si falta. Si no se puede ahora (sin conexión, una caja principal sin la red cifrada), un <see cref="ErrorCaja"/>
     /// y se intenta en otro latido; la de ahora sigue sirviendo.
     /// </summary>
+    /// <param name="espera">
+    /// Lo más que espera cada uno de los tres pasos; si no se da, <see cref="Espera"/>. En la caja nadie lo da: solo las pruebas, las que no
+    /// tratan del plazo (un runner lento no las tira) y las que lo prueban con uno corto.
+    /// </param>
     /// <returns>El tipo de equipo con que quedó, o vacío si no faltaba.</returns>
-    public static async Task<TipoEquipo?> EstrenarAsync(Transporte http, ConexionCaja conexion)
+    public static async Task<TipoEquipo?> EstrenarAsync(Transporte http, ConexionCaja conexion, TimeSpan? espera = null)
     {
         if (!Falta(conexion))
             return null;
+        var plazo = espera ?? Espera;
         var caja = conexion.CajaId!.Value;
         var destino = conexion.ServicioEsEstaPc ? conexion.Servicio : conexion.Cifrada(conexion.Servicio);
         // Una nueva que quedó a medias: si ya sirve, el servicio la estrenó y aquí no se alcanzó a guardar.
@@ -38,7 +43,7 @@ public static class EstrenoDeLaLlave
         {
             try
             {
-                var equipos = await http.GetAsync<List<EquipoDeCajaDto>>(RutasDeLaRedCifrada.Equipos, servicio: destino, espera: Espera, conLlave: pendiente);
+                var equipos = await http.GetAsync<List<EquipoDeCajaDto>>(RutasDeLaRedCifrada.Equipos, servicio: destino, espera: plazo, conLlave: pendiente);
                 var tipo = equipos?.FirstOrDefault(e => e.CajaId == caja)?.Tipo ?? TipoEquipo.Caja;
                 await QuedoAsync(conexion, pendiente, tipo);
                 return tipo;
@@ -56,9 +61,9 @@ public static class EstrenoDeLaLlave
         conexion.LlavePorEstrenar = nueva;
         await GuardarAsync(conexion);
         await http.PostAsync<object>(RutasDeLaRedCifrada.LlaveNueva(caja), new SolicitudLlaveNueva(LlaveCaja.HuellaSinTipo(nueva)),
-            sinRespuesta: true, servicio: destino, espera: Espera);
+            sinRespuesta: true, servicio: destino, espera: plazo);
         var estrenada = await http.PostAsync<LlaveEstrenadaDto>(RutasDeLaRedCifrada.ConfirmarLlaveNueva(caja), null, servicio: destino,
-            espera: Espera, conLlave: nueva);
+            espera: plazo, conLlave: nueva);
         await QuedoAsync(conexion, nueva, estrenada.Tipo);
         return estrenada.Tipo;
     }

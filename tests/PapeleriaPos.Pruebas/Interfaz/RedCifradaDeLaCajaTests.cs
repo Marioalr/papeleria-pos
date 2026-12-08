@@ -278,6 +278,13 @@ public sealed class EstrenoDeLaLlaveTests(ServicioDePrueba servicio) : IClassFix
 
     public void Dispose() => _red.Dispose();
 
+    /// <summary>
+    /// La espera de los pasos en las pruebas que no tratan del plazo. Con la de la caja (<see cref="EstrenoDeLaLlave.Espera"/>, 18 s), un
+    /// runner lento las tiraba con «no contestó a tiempo» sin que nada fallara: en un CI de Windows que iba 1.75 veces más lento, dos casos
+    /// de la sonda, en 39 y 46 s. Las que tratan del plazo, al final, usan una corta o la de la caja.
+    /// </summary>
+    private static readonly TimeSpan SinApuro = TimeSpan.FromMinutes(2);
+
     private async Task<(ConexionCaja Conexion, Transporte Http, List<string?> Guardadas)> CajaConLlaveDeAntesAsync(string vieja)
     {
         await using var db = servicio.Base();
@@ -309,7 +316,7 @@ public sealed class EstrenoDeLaLlaveTests(ServicioDePrueba servicio) : IClassFix
         var (conexion, http, guardadas) = await CajaConLlaveDeAntesAsync(vieja);
         Assert.True(EstrenoDeLaLlave.Falta(conexion));
 
-        var tipo = await EstrenoDeLaLlave.EstrenarAsync(http, conexion);
+        var tipo = await EstrenoDeLaLlave.EstrenarAsync(http, conexion, SinApuro);
 
         Assert.NotNull(tipo);
         Assert.NotEqual(vieja, conexion.Llave);
@@ -337,7 +344,7 @@ public sealed class EstrenoDeLaLlaveTests(ServicioDePrueba servicio) : IClassFix
         _red.Services.GetRequiredService<LlavesDeCajas>().Olvidar();
         conexion.LlavePorEstrenar = nueva;
 
-        Assert.Equal(TipoEquipo.Caja, await EstrenoDeLaLlave.EstrenarAsync(http, conexion));
+        Assert.Equal(TipoEquipo.Caja, await EstrenoDeLaLlave.EstrenarAsync(http, conexion, SinApuro));
 
         Assert.Equal(nueva, conexion.Llave);
         Assert.True(conexion.LlaveNueva);
@@ -371,7 +378,7 @@ public sealed class EstrenoDeLaLlaveTests(ServicioDePrueba servicio) : IClassFix
         var http = new Transporte(cliente, conexion, sesion: null);
 
         // Este latido: la sonda contesta mal. No se pide otra llave y la pendiente sigue guardada.
-        await Assert.ThrowsAsync<ErrorCaja>(() => EstrenoDeLaLlave.EstrenarAsync(http, conexion));
+        await Assert.ThrowsAsync<ErrorCaja>(() => EstrenoDeLaLlave.EstrenarAsync(http, conexion, SinApuro));
         Assert.Equal(nueva, conexion.LlavePorEstrenar);
         Assert.Equal(vieja, conexion.Llave);
         Assert.False(conexion.LlaveNueva);
@@ -379,7 +386,7 @@ public sealed class EstrenoDeLaLlaveTests(ServicioDePrueba servicio) : IClassFix
         Assert.Equal(LlaveCaja.Huella(nueva, TipoEquipo.Caja), await HuellaAsync(conexion.CajaId!.Value));
 
         // El siguiente: contesta, y termina con esa misma.
-        Assert.Equal(TipoEquipo.Caja, await EstrenoDeLaLlave.EstrenarAsync(http, conexion));
+        Assert.Equal(TipoEquipo.Caja, await EstrenoDeLaLlave.EstrenarAsync(http, conexion, SinApuro));
         Assert.Equal(nueva, conexion.Llave);
         Assert.True(conexion.LlaveNueva);
         Assert.Null(conexion.LlavePorEstrenar);
@@ -413,11 +420,94 @@ public sealed class EstrenoDeLaLlaveTests(ServicioDePrueba servicio) : IClassFix
         var aMedias = LlaveCaja.Nueva();
         conexion.LlavePorEstrenar = aMedias;
 
-        await EstrenoDeLaLlave.EstrenarAsync(http, conexion);
+        await EstrenoDeLaLlave.EstrenarAsync(http, conexion, SinApuro);
 
         Assert.NotEqual(vieja, conexion.Llave);
         Assert.NotEqual(aMedias, conexion.Llave);
         Assert.True(conexion.LlaveNueva);
         Assert.Equal(LlaveCaja.HuellaSinTipo(conexion.Llave!), LlaveCaja.SinTipo((await HuellaAsync(conexion.CajaId!.Value))!));
+    }
+
+    /// <summary>
+    /// El plazo de cada uno de los tres pasos: si uno no contesta, el estreno termina en «no contestó a tiempo» y la pendiente se queda para
+    /// el siguiente latido. Con una espera corta, para no esperar los 18 s de la caja; que termine antes de esos 18 s dice que la espera que
+    /// se dio llegó a ese paso.
+    /// </summary>
+    [Theory]
+    [InlineData("equipos")]
+    [InlineData("llave-nueva")]
+    [InlineData("confirmar")]
+    public async Task Si_un_paso_no_contesta_en_su_espera_dice_que_no_contesto_y_la_pendiente_se_queda(string paso)
+    {
+        var vieja = LlaveCaja.Nueva();
+        var (conexion, _, guardadas) = await CajaConLlaveDeAntesAsync(vieja);
+        // La pregunta por los equipos solo va cuando quedó una pendiente de antes.
+        var deAntes = paso == "equipos" ? LlaveCaja.Nueva() : null;
+        conexion.LlavePorEstrenar = deAntes;
+        using var cliente = new HttpClient(new SondaQueNoContesta(conexion.CajaId!.Value, paso));
+
+        var reloj = System.Diagnostics.Stopwatch.StartNew();
+        var error = await Assert.ThrowsAsync<ErrorCaja>(
+            () => EstrenoDeLaLlave.EstrenarAsync(new Transporte(cliente, conexion, sesion: null), conexion, TimeSpan.FromSeconds(1)));
+        reloj.Stop();
+
+        Assert.Contains("no contestó a tiempo", error.Message);
+        Assert.True(error.PorPlazo);
+        Assert.True(reloj.Elapsed < EstrenoDeLaLlave.Espera, $"Tardó {reloj.Elapsed}: ese paso no usó la espera que se le dio.");
+        Assert.Equal(vieja, conexion.Llave);
+        Assert.False(conexion.LlaveNueva);
+        var pendiente = Assert.IsType<string>(conexion.LlavePorEstrenar);
+        Assert.NotEqual(vieja, pendiente);
+        if (deAntes is not null)
+            Assert.Equal(deAntes, pendiente);
+        else
+            Assert.Equal(pendiente, guardadas.Last());
+    }
+
+    /// <summary>
+    /// Lo mismo con la espera de la caja, la que no se da: al pasar el plazo, el estreno hace lo mismo. Para no esperar 18 s, lo corta antes
+    /// el tope del cliente, que <see cref="Transporte"/> trata igual.
+    /// </summary>
+    [Fact]
+    public async Task Con_la_espera_de_la_caja_si_un_paso_no_contesta_dice_que_no_contesto_y_la_pendiente_se_queda()
+    {
+        var vieja = LlaveCaja.Nueva();
+        var (conexion, _, _) = await CajaConLlaveDeAntesAsync(vieja);
+        var pendiente = LlaveCaja.Nueva();
+        conexion.LlavePorEstrenar = pendiente;
+        using var cliente = new HttpClient(new SondaQueNoContesta(conexion.CajaId!.Value, "equipos")) { Timeout = TimeSpan.FromSeconds(1) };
+
+        var error = await Assert.ThrowsAsync<ErrorCaja>(() => EstrenoDeLaLlave.EstrenarAsync(new Transporte(cliente, conexion, sesion: null), conexion));
+
+        Assert.Contains("no contestó a tiempo", error.Message);
+        Assert.Equal(pendiente, conexion.LlavePorEstrenar);
+        Assert.Equal(vieja, conexion.Llave);
+        Assert.False(conexion.LlaveNueva);
+    }
+
+    /// <summary>
+    /// Sin servicio: el paso <c>paso</c> no contesta hasta que lo cancelan. Si ese paso es la confirmación, el de antes (la llave nueva)
+    /// contesta 202 como el servicio. Cualquier otra pregunta es un error de la prueba.
+    /// </summary>
+    private sealed class SondaQueNoContesta(Guid caja, string paso) : HttpMessageHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage pedido, CancellationToken cancelar)
+        {
+            var ruta = pedido.RequestUri!.AbsolutePath.Trim('/');
+            var este = paso switch
+            {
+                "equipos" => RutasDeLaRedCifrada.Equipos,
+                "llave-nueva" => RutasDeLaRedCifrada.LlaveNueva(caja),
+                _ => RutasDeLaRedCifrada.ConfirmarLlaveNueva(caja),
+            };
+            if (ruta == este)
+            {
+                await Task.Delay(Timeout.InfiniteTimeSpan, cancelar);
+                throw new InvalidOperationException("Task.Delay sin fin terminó sin cancelarse.");
+            }
+            if (paso == "confirmar" && ruta == RutasDeLaRedCifrada.LlaveNueva(caja))
+                return new HttpResponseMessage(HttpStatusCode.Accepted);
+            throw new InvalidOperationException($"La prueba no esperaba la pregunta {ruta}.");
+        }
     }
 }
