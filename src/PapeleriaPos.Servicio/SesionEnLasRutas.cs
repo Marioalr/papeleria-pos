@@ -127,8 +127,6 @@ public static class SesionEnLasRutas
     /// <summary>Lo que se guarda en la petición: la sesión de quien entró, si la revisó este filtro.</summary>
     public const string SesionDeLaPeticion = "sesion-de-la-peticion";
 
-    private static readonly ConcurrentDictionary<Endpoint, Trato> TratoPorRuta = new();
-
     /// <summary>Cómo trata el filtro esa ruta (de la tabla; si no está, <see cref="Trato.Comparar"/>).</summary>
     public static Trato TratoDe(string metodo, string ruta)
     {
@@ -143,16 +141,40 @@ public static class SesionEnLasRutas
 
     private static string Normal(string ruta) => "/" + ruta.Trim('/').ToLowerInvariant();
 
-    private static Trato TratoDe(Endpoint? ruta)
+    /// <summary>
+    /// Cómo trata el filtro esa ruta: el de la tabla si todos sus métodos dan el mismo; si no, o si no es una ruta,
+    /// <see cref="Trato.Comparar"/>. No guarda nada: lo guarda el filtro de cada ruta (<see cref="DeEstaRuta"/>), que se va con ella.
+    /// </summary>
+    internal static Trato TratoDe(Endpoint? ruta)
     {
         if (ruta is not RouteEndpoint conRuta)
             return Trato.Comparar;
-        return TratoPorRuta.GetOrAdd(ruta, _ =>
-        {
-            var metodos = conRuta.Metadata.GetMetadata<HttpMethodMetadata>()?.HttpMethods ?? [];
-            var tratos = metodos.Select(m => TratoDe(m, conRuta.RoutePattern.RawText ?? "")).Distinct().ToList();
-            return tratos.Count == 1 ? tratos[0] : Trato.Comparar;
-        });
+        var metodos = conRuta.Metadata.GetMetadata<HttpMethodMetadata>()?.HttpMethods ?? [];
+        var tratos = metodos.Select(m => TratoDe(m, conRuta.RoutePattern.RawText ?? "")).Distinct().ToList();
+        return tratos.Count == 1 ? tratos[0] : Trato.Comparar;
+    }
+
+    /// <summary>El trato de una ruta, junto con la ruta de la que es: solo sirve para esa misma.</summary>
+    internal sealed class TratoGuardado(Endpoint ruta, Trato trato)
+    {
+        public Endpoint Ruta { get; } = ruta;
+        public Trato Trato { get; } = trato;
+    }
+
+    /// <summary>
+    /// El trato de la ruta de este filtro, una sola vez. Cada ruta arma su filtro (<see cref="Fabrica"/>), así que se guarda en él y se va
+    /// con la ruta: nada estático que deje vivo al servicio después de desecharlo, como pasaba con las pruebas que arman muchos (auditoría 2, 2G).
+    /// Se guarda con su ruta y solo se usa para esa misma: si por el mismo filtro pasara otra, se calcula la suya y no se guarda. Así lo
+    /// cerrado por omisión no depende de cómo se arman hoy los filtros. Sin ruta no se guarda nada.
+    /// </summary>
+    internal static Trato DeEstaRuta(ref TratoGuardado? guardado, Endpoint? ruta)
+    {
+        if (Volatile.Read(ref guardado) is { } yaVisto && ReferenceEquals(yaVisto.Ruta, ruta))
+            return yaVisto.Trato;
+        var trato = TratoDe(ruta);
+        if (ruta is RouteEndpoint)
+            Interlocked.CompareExchange(ref guardado, new TratoGuardado(ruta, trato), null);
+        return trato;
     }
 
     /// <summary>
@@ -169,11 +191,13 @@ public static class SesionEnLasRutas
         return invocacion => invocacion.HttpContext.Connection.RemoteIpAddress is null ? siguiente(invocacion) : filtro(invocacion);
     }
 
-    private static EndpointFilterDelegate Filtro(Plan plan, EndpointFilterDelegate siguiente) =>
-        async invocacion =>
+    private static EndpointFilterDelegate Filtro(Plan plan, EndpointFilterDelegate siguiente)
+    {
+        TratoGuardado? deEstaRuta = null;
+        return async invocacion =>
         {
             var http = invocacion.HttpContext;
-            var trato = TratoDe(http.GetEndpoint());
+            var trato = DeEstaRuta(ref deEstaRuta, http.GetEndpoint());
             if (SeHaceSinSesion(trato, plan))
                 return await siguiente(invocacion);
             // Por el HTTP de la red (con su dirección): una caja de antes, como hoy. Sin dirección no es eso: se revisa.
@@ -216,6 +240,7 @@ public static class SesionEnLasRutas
                 return No(StatusCodes.Status403Forbidden, "Esto lo hace quien entró en esta caja: sal y entra con tu PIN.", CodigoOtraPersona);
             return await siguiente(invocacion);
         };
+    }
 
     /// <summary>
     /// La ruta pasa sin mirar la sesión: exenta, o sin persona en la ruta ni en el cuerpo (y no la pide de todos modos). Lo usa el filtro, y

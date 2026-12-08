@@ -41,11 +41,22 @@ public sealed class SesionDelCircuito
         PidePinNuevo = respuesta.Headers.Contains(RutasDeLaRedCifrada.EncabezadoPinNuevo);
     }
 
-    /// <summary>El servicio contestó que la sesión ya no vale: se olvida y se avisa.</summary>
-    internal void Perdida(string codigo)
+    /// <summary>
+    /// El servicio contestó que la sesión ya no vale: se olvida y se avisa, pero solo si es la misma con la que salió esa petición
+    /// (<paramref name="enviada"/>, vacía si salió sin sesión). Una respuesta que llega tarde, cuando ya se puso el PIN bueno y hay otra,
+    /// no la borra ni vuelve a pedir el PIN (auditoría 2, 2G). Devuelve si se olvidó.
+    /// </summary>
+    internal bool Perdida(string codigo, string? enviada)
     {
-        Olvidar();
+        lock (_candado)
+        {
+            if (!string.Equals(_texto, enviada, StringComparison.Ordinal))
+                return false;
+            _texto = null;
+        }
+        PidePinNuevo = false;
         SePerdio?.Invoke(codigo);
+        return true;
     }
 
     /// <summary>Quien administra ya puso su PIN nuevo: la sesión sigue.</summary>

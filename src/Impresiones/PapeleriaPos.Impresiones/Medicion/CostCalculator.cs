@@ -378,6 +378,18 @@ public static class CostCalculator
         }, cfg, Math.Round(average, 2), tier, RoundUp(raw, cfg.RoundTo, result.Total));
     }
 
+    /// <summary>
+    /// Lo que cuesta de tinta, según el modelo, una hoja carta llena de negro a calidad normal en papel normal (P4 de la investigación de los
+    /// mosaicos, 2026-12-07): para que el dueño lo compare con lo que sabe que cuesta. Es la misma cuenta que un trabajo de una página con K al
+    /// 100 % (con los factores de calidad, papel y limpiezas, y la calibración del negro), sin papel ni lo demás. Solo se muestra: no calibra nada.
+    /// </summary>
+    public static decimal FullBlackLetterSheetInk(CostSettings cfg) =>
+        Calculate(new JobAnalysis(new JobSettings { Quality = "Standard", MediaType = "Plain", Color = true },
+            [new PageCoverage(0, 0, 0, 1, 1, LetterAreaSqIn, false)], AnalysisLevel.Measured, null, null, TimeSpan.Zero), cfg).InkCostK;
+
+    /// <summary>El área de una hoja carta (8.5 × 11 in).</summary>
+    public const double LetterAreaSqIn = 8.5 * 11;
+
     /// <summary>Tinta de un cartucho completo en in² cubiertas al 100 % (rendimiento ISO × cobertura ISO × área).</summary>
     public static double Capacity(CostSettings cfg, InkChannel ch) =>
         cfg.Ink(ch).IsoYield * cfg.IsoCoveragePercent / 100.0 * cfg.IsoPageAreaSqIn;
