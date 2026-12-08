@@ -3405,6 +3405,19 @@ cálculo, sin pantalla: la herramienta «Capturas» todavía no lo usa (entrega 
   aunque su fondo mida «tono», «oscura» o «grano», tampoco una tarjeta gris o kraft sobre un fondo liso (R3): en los dos caminos
   hace falta que esté chueca o con sombra. Y un JPEG con giro en su EXIF sale mejorado en JPEG.
 
+### 2026-12-07: ↑ ↓ al salir de la familia desplegada
+
+El dueño, en el modo extendido: con la familia desplegada, ↓ pasa del último valor al producto de abajo, pero ↑ ya no regresa al
+último valor: salta al de arriba de la familia, y si uno se pasa tantito no puede volver rápido. La causa: con el cursor en cualquier
+renglón (abajo de la familia o en el suyo), cada flecha lo regresaba primero a lo que agrega Enter, y de ahí daba su paso. Por eso
+tampoco se podía bajar del renglón de abajo ni subir por encima de la familia.
+- **Ahora** el cursor solo se recoloca si ya no está a la vista, o si lo escrito cambió y no estaba en uno de los valores. Con lo
+  mismo escrito, ↑ ↓ siguen desde donde está.
+- **También Enter y Ctrl+Enter:** con la familia desplegada y el cursor en otro renglón, agregan o apartan ese renglón (antes, lo
+  que agrega la familia). En el renglón de la familia, Enter sigue agregando lo que dice su renglón.
+- **Igual que antes:** escribir dentro de la familia la filtra y lleva el cursor a lo que queda, aunque esté en otro renglón; la
+  cantidad («3», «3*») se escribe como siempre, y el modo compacto no cambia.
+
 ## Recomendaciones
 
 Lo que se propuso y el dueño dejó para después. Se retoma cuando toque, sin volver a preguntar lo que ya se contestó.
