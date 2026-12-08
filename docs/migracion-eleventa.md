@@ -415,7 +415,12 @@ Lo demás:
   producto admite 50; en la tienda el más largo tiene 20 (2026-10-24). La caja 2 no lo recorta (sería otro producto): una
   venta con un código más largo queda por revisar, para anotarla a mano, y la bandeja sigue. Un producto sin descripción
   o sin departamento allá va con el nombre de aquí y en el «- Sin Departamento -» de eleventa.
-- Todos los productos de la tienda llevan inventario (`USA_INVENTARIO`) y no hay kits.
+- No hay kits. En la tienda todos los productos llevan inventario (`USA_INVENTARIO`), pero quien administra puede marcar uno
+  «no usa inventario» (un servicio, por ejemplo). Con `USA_INVENTARIO` en `f`, el puente escribe el ticket, su renglón, el
+  turno, el día y lo de cada departamento, pero no le resta existencia ni le escribe kardex, como eleventa al darlo de alta
+  (abajo, «Alta sin inventario»); tampoco al devolverlo o cancelarlo. Solo `f` (sin importar mayúsculas) cuenta como «no
+  usa»: vacío o cualquier otra cosa resta como antes. Vale lo que dice eleventa al escribir, no al cobrar (auditoría 2,
+  A11-01). Qué escribe eleventa al venderlo está por observar; si fuera distinto, el puente se cambia antes de usarlo.
 - Las cantidades y los montos son `FLOAT` (unas 7 cifras); los acumulados del corte, `NUMERIC(18,4)`.
 - Al cobrar no queda ningún apartado: se quitan los de ese ticket.
 
@@ -769,7 +774,9 @@ ajuste (que es su folio), si ya estaba, lo que había y lo que quedó.
 - El usuario del ajuste es siempre el cajero de la configuración de la caja, no el de quien aceptó (en las ventas sí va
   quien cobró): es lo que pidió el dueño, que no quede el nombre de nadie.
 - Un producto sin renglón en `INVENTARIO_BALANCES` parte de cero y se le crea, como en una venta. En la tienda todos lo tienen.
-- No se revisa `PRODUCTOS.USA_INVENTARIO`: en la tienda todos los productos llevan inventario, y las ventas tampoco lo revisan.
+- Un producto con `PRODUCTOS.USA_INVENTARIO` en `f` no se ajusta: queda por revisar como «otra cosa» («no lleva inventario en
+  eleventa: su conteo no se manda»), sin escribir nada, como en la recepción. No se ha visto qué hace Inventario › Ajustes de
+  eleventa con un producto así (auditoría 2, A11-01).
 - Un ajuste sin diferencia no se escribe (eleventa no tiene ajustes en cero): es un error de quien llama.
 - El producto borrado queda por revisar como «otra cosa»; el ajustado a mano después, como «eleventa ya lo tenía»
   (`MotivoPorRevisar`): no se agregaron motivos nuevos.
