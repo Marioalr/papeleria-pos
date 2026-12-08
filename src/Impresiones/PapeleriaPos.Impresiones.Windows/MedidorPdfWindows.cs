@@ -73,7 +73,8 @@ public sealed class MedidorPdfWindows : IMedidorPdf
                 var (pixeles, ancho, alto) = await DibujarAsync(pagina, Lado(anchoPulg * dpi), Lado(altoPulg * dpi));
                 // La medición recorre millones de píxeles: fuera del hilo de la pantalla.
                 // Con su tamaño: al cotizar se ajusta a la hoja como lo hace el programa que imprime (2026-11-08).
-                paginas.Add(await Task.Run(() => PageRasterizer.Analyze(Pixeles(pixeles, ancho, alto), anchoPulg * altoPulg), ct)
+                // Siempre con sus celdas (P3-a, 2026-12-07): el póster se elige después de medir, y con ellas salen sus hojas sin volver a dibujar.
+                paginas.Add(await Task.Run(() => PageRasterizer.Analyze(Pixeles(pixeles, ancho, alto), anchoPulg * altoPulg, new InkCells((int)ancho, (int)alto)), ct)
                     with { WidthIn = anchoPulg, HeightIn = altoPulg });
                 if (i == 0)
                     miniatura = await MiniaturaAsync(pagina);

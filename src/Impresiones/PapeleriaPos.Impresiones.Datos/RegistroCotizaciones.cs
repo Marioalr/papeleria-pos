@@ -52,7 +52,7 @@ public sealed class RegistroCotizaciones(DbContext db, IPosParaImpresiones pos)
         };
         var medidas = s.Paginas.Select(p => new PageCoverage(p.C, p.M, p.Y, p.K, p.Gris, p.AreaPulg2, p.ConColor)
         {
-            WidthIn = p.AnchoPulg, HeightIn = p.AltoPulg,
+            WidthIn = p.AnchoPulg, HeightIn = p.AltoPulg, Sheets = p.HojasMedidas(),
         }).ToList();
         var r = QuoteCalculator.Calculate(medidas, opciones, costos);
         var c = r.Cost;

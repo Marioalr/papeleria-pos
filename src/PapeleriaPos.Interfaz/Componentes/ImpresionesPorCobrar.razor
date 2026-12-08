@@ -626,6 +626,10 @@ else
                                             {
                                                 <small class="imp-desglose-aviso">@delCalculo</small>
                                             }
+                                            @if (desglose.Poster is { } delPoster)
+                                            {
+                                                <small class="imp-desglose-poster">@delPoster</small>
+                                            }
                                             <small>@desglose.Medicion@(PorHoja(t) is null ? "" : " · el precio por hoja es el promedio: cada página lleva su tinta").</small>
                                             @if (desglose.ConCostosDeHoy)
                                             {
