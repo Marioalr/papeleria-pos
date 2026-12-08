@@ -3418,6 +3418,25 @@ tampoco se podía bajar del renglón de abajo ni subir por encima de la familia.
 - **Igual que antes:** escribir dentro de la familia la filtra y lleva el cursor a lo que queda, aunque esté en otro renglón; la
   cantidad («3», «3*») se escribe como siempre, y el modo compacto no cambia.
 
+### 2026-12-07: el doble clic en F2 agrega solo esa tarjeta
+
+El dueño: recién impresa, con el mouse en la mano, el doble clic no la agregaba al ticket. La causa: F2 abre con la lista guardada y la
+confirma con la caja principal; si llegó una impresión después de guardarla (justo lo recién impreso), el primer intento de agregar se
+rechazaba con «La lista cambió al abrir F2: revisa y vuelve a dar Enter», y los dos clics del doble clic la elegían y la quitaban.
+- **Ahora** el doble clic compara la tarjeta como se veía al darle el doble clic contra la lista confirmada: igual, entra; cambió de
+  precio, lo dice y el siguiente la agrega; ya no está o sin la caja principal, no entra. Los mensajes no hablan de Enter.
+- **Solo esa tarjeta** entra al ticket y **F2 sigue abierto** («En el ticket» en la tarjeta y una línea abajo); lo elegido con Espacio
+  se queda para Enter (el dueño lo aprobó ese día).
+- **Los dos clics en la misma tarjeta:** si una nueva recorre la lista entre uno y otro, no se agrega nada.
+- **Un clic señala, no elige** (el dueño: «asegúrate que señalar signifique que pueda usar flecha al lado para ver la info»): el
+  cursor queda en la tarjeta; → o su flecha abren el desglose y Esc o ← lo regresan; S, Enter y Espacio son para ella. Eligen Espacio
+  y la palomita. Con nada elegido fuera del ticket, «Agregar al ticket» y «Servicio» son para la señalada, como Enter y S. Así clic en
+  una, clic en otra y S marca solo la segunda (antes las marcaba juntas, con el mismo precio).
+- **La señalada, cuando ya hay impresiones en el ticket** (revisión C1): Enter y los botones nunca toman una que ya va en el ticket
+  (quitarle la palomita la saca) y solo toman la que el cajero señaló en esa vez (clic, ↑ ↓ o su flecha), no la que F2 enfocó solo.
+  Para el teclado, lo único distinto de antes: abierto F2 desde un ticket, pasar a otra tarjeta y dar Enter ahora la agrega; antes
+  cerraba sin agregarla.
+
 ## Recomendaciones
 
 Lo que se propuso y el dueño dejó para después. Se retoma cuando toque, sin volver a preguntar lo que ya se contestó.
@@ -3483,6 +3502,7 @@ Lo que se propuso y el dueño dejó para después. Se retoma cuando toque, sin v
 | **El precio especial de las impresiones** (el de Control Print: un margen especial sobre el costo, para ciertos clientes; el cálculo ya está en el módulo, `CostCalculator.SpecialPrice`, sin pantalla) | Se usó 2 veces en 8 semanas en Control Print; el cambio de precio a mano (Ctrl+E en F2, 2026-11-29) cubre el ajuste de cada día ([propuesta](propuestas/cambiar-precio-de-una-impresion.md)). Con nombre escrito no: con los clientes registrados del POS | El dueño (2026-11-29): vuelve cuando se configuren bien los clientes, que el piloto no contempla |
 | **Un paquete dentro del departamento de papel, elegido con P en F2** (revisión del PR #258, 2026-11-30) | P supone que el producto es la hoja: su precio de menudeo es por hoja y al cobrar baja una por hoja. Un «Paquete de 500» elegido así se cobraría y descontaría como si fuera una hoja. El catálogo no dice cuántas hojas trae un paquete (solo su presentación), así que no se puede detectar bien sin una regla. Opciones: que los departamentos de papel solo tengan productos por hoja (y el paquete se abra con «Abrir un paquete»), o que P no ofrezca los que no tienen presentación «Hoja» | Por decidir con el dueño |
 | **«Cambiar código» en la tarjeta «Central»:** enlazar con un código nuevo sin desenlazar antes (la ruta `/enlace` ya lo acepta), para cambiar la llave de una sucursal | Hoy, para cambiar la llave se desenlaza y se enlaza otra vez, y eso empieza una época nueva y sube todo; con «cambiar código» la época sigue y no se sube nada de más (`central-codigo --reenlazar` en el central solo cambia la llave). Lo propuso la tercera revisión del paso 5 del central ([diseño](propuestas/central-subida-y-cuadre.md#la-tarjeta-central)) | Para después (2026-12-02). Sigue valiendo con el #324: enlazar encima de un enlace se puede, ahora con el PIN y con su aviso |
+| **El celular, al volver del segundo plano: si el primer latido falla por la conexión vieja, repetirlo enseguida.** Hoy, al volver de 70 s en segundo plano, el primer latido falla («Software caused connection abort»: la conexión que la app dejó abierta ya no sirve) y la app marca la red como caída hasta el siguiente latido, 30 s después, que abre otra conexión y contesta. La idea, para quien lo tome: al volver al frente, un latido que falla así se repite en ese momento, en vez de esperar al siguiente. Falla, en vez de que OkHttp abra otra conexión por su cuenta, porque `ClienteCaja.clienteBase()` de la app pone `retryOnConnectionFailure(false)`: el arreglo va en el latido (repetir ese GET al volver al frente), no en prender ese reintento para todo, que incluiría los cobros | Medido en el emulador contra un POS de prueba (2026-12-07, al revisar [el PR 47 de `papeleria-pos-android`](https://github.com/Marioalr/papeleria-pos-android/pull/47)): vuelve a contestar a unos 30.7 s por HTTP y a unos 31.8 s por TLS; es el siguiente latido, más el saludo TLS. Pasa igual con la 0.5.12, el código de la publicada (compilada de su etiqueta). Mientras, el menú «Este celular» dice «… · sin conexión» y la pantalla «La conexión», «Sin conexión» (con su causa, si la app ve una, como otra red); la pantalla de venta no cambia y escanear sigue con la copia. Un cobro en ese rato sí pasa (corrido dos veces, una venta cada vez): el envío del cobro no reusa la conexión muerta (OkHttp, con el que habla la app, revisa la conexión antes de un envío que no es una lectura), y si se quedara sin respuesta, la app lo deja «en duda» con su Id y el POS no cobra dos veces el mismo Id (`CobroTest` en la app; `ApiCaja.YaCobradaAsync` y `ContraElPosTest`) | Por hacer (2026-12-07). Es de la app (`Conexion.kt`) y viene de antes de 2G |
 
 ## Pendientes
 

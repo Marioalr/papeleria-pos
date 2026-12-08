@@ -540,7 +540,15 @@ correcto») y «un papel por defecto en configuración, ese papel se elige si no
   driver mandaría.
 - **El papel por omisión no cambia la tinta** (2026-11-30): cuando se cobra con él, solo cambia el papel que se cobra; la tinta es la del tipo
   que mandó el driver.
-- **Doble clic en una tarjeta de F2** la agrega al ticket (con las demás que estén elegidas), como Enter.
+- **Doble clic en una tarjeta de F2** la agrega al ticket. Desde el 2026-12-07 (el dueño: recién impresa no entraba) solo entra esa
+  tarjeta, con lo que ya iba en el ticket, y F2 sigue abierto: la tarjeta dice «En el ticket» y abajo sale «… ya está en el ticket». Lo
+  elegido con Espacio se queda elegido y fuera, y Enter lo agrega después (y cierra, como siempre). Un servicio con su producto entra
+  completo. No se rechaza porque la lista cambió al abrir si la tarjeta, como se veía al darle el doble clic, sigue igual en la lista
+  confirmada; si cambió de precio lo dice con el de ahora y el siguiente doble clic la agrega; si ya no está o no se pudo confirmar, no
+  entra. Solo cuenta si los dos clics cayeron en la misma tarjeta (una nueva que llega arriba recorre la lista).
+- **Un clic en una tarjeta de F2 la señala** (2026-12-07): el cursor queda en ella, como con ↑ ↓, y no la elige. → o la flecha de la
+  tarjeta abren su desglose (Esc o ← lo regresan) y S, Enter y Espacio son para ella. Eligen Espacio y la palomita de la tarjeta. Con
+  nada elegido fuera de lo que ya va en el ticket, «Agregar al ticket» agrega la señalada y «Servicio» la marca, como Enter y S.
 - **Su desglose:** la flecha de la tarjeta (o → con el cursor en ella) desliza sobre toda la tarjeta su ficha (2026-12-02: antes se
   desplegaba abajo, apretada): cuánto sale cada hoja (el total entre sus hojas), cada cara y cada copia, y el desglose de Control Print;
   ← (o la flecha) la regresa. El precio por hoja es el promedio: cada página lleva su tinta. Ver «El desglose de una impresión». Las listas de papel de F2 y Cotizar dicen lo que se cobra por la hoja de cada
@@ -840,7 +848,7 @@ Si de todos modos se cobra dos veces, la caja 2 lo nota en cuanto Control Print 
   «Elegir 3 · $25», que elige todo el lote. Del más nuevo al más viejo. A diferencia de Control Print, un lote es de una sola PC y una
   sola impresora: lo de la caja principal y lo de la caja 2 a la misma hora son de dos clientes (auditoría, 2026-11-04).
 - **Con el teclado** (revisión de #155): al abrir F2 el cursor está en la tarjeta más nueva; ↑ ↓ pasan a otra, Espacio la elige y
-  Enter agrega lo elegido (sin nada elegido, la que tiene el cursor). Un escaneo con el cursor en una tarjeta entra al ticket, como
+  Enter agrega lo elegido (sin nada elegido, la que tiene el cursor; con impresiones ya en el ticket, solo si el cajero la señaló con un clic o con ↑ ↓, y nunca una que ya va en el ticket, desde el 2026-12-07). Un escaneo con el cursor en una tarjeta entra al ticket, como
   con el cursor en el cuadro.
 - **Las de la caja 2** dicen «Terminó con error» si la impresora las detuvo (aunque no se lea el contador), «Precio estimado» si no
   se pudieron medir, y su nota. Su resumen dice B/N si no llevan tinta de color, aunque el driver estuviera en color. La lista trae
