@@ -38,13 +38,15 @@
     }
     else if (_sesion is null)
     {
-        @* ¿Quién atiende?: las fichas y el PIN (entrega 6). Aquí llegan «Cambiar de usuario» (Ctrl+U) y «Salir». *@
-        <Entrada Caja="_caja" Turno="_turno" Aviso="@(_recordarCorte ? PilotoConEleventa.CorteAlCerrar(Servicios.GetService<Contingencia>()?.FaltanEnEleventa ?? 0) : null)" AlEntrar="Entrar" />
+        @* ¿Quién atiende?: las fichas y el PIN (entrega 6). Aquí llegan «Cambiar de usuario» (Ctrl+U) y «Salir». Sin nadie en la caja, si la
+           caja principal ya no conoce esta PC, la ventana de Windows va al alta, como al abrir (revisión del #365, P1). *@
+        <Entrada Caja="_caja" Turno="_turno" Aviso="@(_recordarCorte ? PilotoConEleventa.CorteAlCerrar(Servicios.GetService<Contingencia>()?.FaltanEnEleventa ?? 0) : null)" AlEntrar="Entrar"
+                 AlSinAlta="@(Conexion.PideAlta ? EventCallback.Factory.Create<string>(this, DarDeAlta) : default)" />
     }
     else if (Cliente.Sesion.PidePinNuevo)
     {
         @* Quien administra con un PIN de antes o corto: antes de cualquier otra cosa, el nuevo (auditoría 2, 2G y A6-18). *@
-        <PinDeQuienEntro Caja="_caja" Sesion="_sesion" Nuevo="true" AlListo="PinNuevoPuesto" AlSalir="Salir" />
+        <PinDeQuienEntro Caja="_caja" Sesion="_sesion" Nuevo="true" PideAlta="Conexion.PideAlta" AlListo="PinNuevoPuesto" AlSalir="Salir" />
     }
     else if (_administrar)
     {
@@ -71,7 +73,7 @@
     @if (_pinOtraVez && _caja is not null && _sesion is not null && !Cliente.Sesion.PidePinNuevo)
     {
         @* La caja principal ya no reconoce la sesión: el PIN de la misma persona, encima de lo que llevaba (auditoría 2, 2G). *@
-        <PinDeQuienEntro Caja="_caja" Sesion="_sesion" AlListo="() => _pinOtraVez = false" AlSalir="Salir" />
+        <PinDeQuienEntro Caja="_caja" Sesion="_sesion" PideAlta="Conexion.PideAlta" AlListo="() => _pinOtraVez = false" AlSalir="Salir" />
     }
 </div>
 
