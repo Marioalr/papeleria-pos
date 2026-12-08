@@ -47,8 +47,9 @@ public sealed class Transporte(HttpClient http, ConexionCaja conexion, SesionDel
 
     public async Task<T> PutAsync<T>(string url, object cuerpo)
     {
-        using var respuesta = await EnviarAsync(HttpMethod.Put, url, cuerpo);
-        await RevisarAsync(respuesta);
+        using var enviado = await EnviarAsync(HttpMethod.Put, url, cuerpo);
+        var respuesta = enviado.Respuesta;
+        await RevisarAsync(enviado);
         return (await LeerAsync<T>(respuesta))!;
     }
 
@@ -56,10 +57,11 @@ public sealed class Transporte(HttpClient http, ConexionCaja conexion, SesionDel
     public async Task<T?> GetAsync<T>(
         string url, bool nadaEsNulo = false, bool noEncontradoEsNulo = false, Uri? servicio = null, TimeSpan? espera = null, string? conLlave = null)
     {
-        using var respuesta = await EnviarAsync(HttpMethod.Get, url, servicio: servicio, espera: espera, conLlave: conLlave);
+        using var enviado = await EnviarAsync(HttpMethod.Get, url, servicio: servicio, espera: espera, conLlave: conLlave);
+        var respuesta = enviado.Respuesta;
         if ((nadaEsNulo && respuesta.StatusCode == HttpStatusCode.NoContent) || (noEncontradoEsNulo && respuesta.StatusCode == HttpStatusCode.NotFound))
             return default;
-        await RevisarAsync(respuesta);
+        await RevisarAsync(enviado);
         return await LeerAsync<T>(respuesta);
     }
 
@@ -86,10 +88,11 @@ public sealed class Transporte(HttpClient http, ConexionCaja conexion, SesionDel
     /// <param name="ct">Para soltarla antes (se cierra la caja): sale como si no hubiera contestado a tiempo.</param>
     public async Task<byte[]?> GetBytesAsync(string url, TimeSpan? espera = null, int maximo = int.MaxValue, CancellationToken ct = default)
     {
-        using var respuesta = await EnviarAsync(HttpMethod.Get, url, espera: espera, ct: ct);
+        using var enviado = await EnviarAsync(HttpMethod.Get, url, espera: espera, ct: ct);
+        var respuesta = enviado.Respuesta;
         if (respuesta.StatusCode == HttpStatusCode.NotFound)
             return null;
-        await RevisarAsync(respuesta);
+        await RevisarAsync(enviado);
         var datos = await respuesta.Content.ReadAsByteArrayAsync();
         return datos.Length <= maximo ? datos : throw new ErrorCaja($"La caja principal contestó con algo demasiado grande ({datos.Length:N0} bytes).");
     }
@@ -100,8 +103,9 @@ public sealed class Transporte(HttpClient http, ConexionCaja conexion, SesionDel
     /// </summary>
     public async Task<ArchivoPorGuardar> GetArchivoAsync(string url)
     {
-        using var respuesta = await EnviarAsync(HttpMethod.Get, url);
-        await RevisarAsync(respuesta);
+        using var enviado = await EnviarAsync(HttpMethod.Get, url);
+        var respuesta = enviado.Respuesta;
+        await RevisarAsync(enviado);
         var encabezado = respuesta.Content.Headers.ContentDisposition;
         var nombre = encabezado?.FileNameStar ?? encabezado?.FileName?.Trim('"') ?? "archivo";
         var tipo = respuesta.Content.Headers.ContentType?.MediaType ?? "application/octet-stream";
@@ -112,20 +116,30 @@ public sealed class Transporte(HttpClient http, ConexionCaja conexion, SesionDel
     public async Task<T> PostAsync<T>(string url, object? cuerpo, bool sinRespuesta = false, Uri? servicio = null, TimeSpan? espera = null,
         string? conLlave = null)
     {
-        using var respuesta = await EnviarAsync(HttpMethod.Post, url, cuerpo, servicio, espera, conLlave: conLlave);
-        await RevisarAsync(respuesta);
+        using var enviado = await EnviarAsync(HttpMethod.Post, url, cuerpo, servicio, espera, conLlave: conLlave);
+        var respuesta = enviado.Respuesta;
+        await RevisarAsync(enviado);
         return sinRespuesta ? default! : (await LeerAsync<T>(respuesta))!;
     }
 
     /// <summary>Para la bandeja: el cuerpo ya va en JSON, tal como se guardó.</summary>
     public async Task PostJsonAsync(string url, string json, TimeSpan? espera = null)
     {
-        using var respuesta = await EnviarAsync(HttpMethod.Post, url, espera: espera, contenido: new StringContent(json, Encoding.UTF8, "application/json"));
-        await RevisarAsync(respuesta);
+        using var enviado = await EnviarAsync(HttpMethod.Post, url, espera: espera, contenido: new StringContent(json, Encoding.UTF8, "application/json"));
+        await RevisarAsync(enviado);
+    }
+
+    /// <summary>
+    /// Lo que contestó la caja principal y la sesión con que salió la petición (vacía si salió sin ella): un 401 de sesión solo borra la
+    /// sesión si sigue siendo esa (<see cref="SesionDelCircuito.Perdida"/>).
+    /// </summary>
+    private readonly record struct Enviado(HttpResponseMessage Respuesta, string? Sesion) : IDisposable
+    {
+        public void Dispose() => Respuesta.Dispose();
     }
 
     /// <summary>Cada llamada va a la caja principal guardada y lleva la llave de esta caja.</summary>
-    private async Task<HttpResponseMessage> EnviarAsync(
+    private async Task<Enviado> EnviarAsync(
         HttpMethod metodo, string url, object? cuerpo = null, Uri? servicio = null, TimeSpan? espera = null, HttpContent? contenido = null,
         CancellationToken ct = default, string? conLlave = null)
     {
@@ -133,13 +147,17 @@ public sealed class Transporte(HttpClient http, ConexionCaja conexion, SesionDel
         if (conexion.SimularSinConexion && !url.StartsWith("api/prueba/", StringComparison.Ordinal))
             throw new ErrorCaja("No hay conexión con el servicio de la caja principal (simulado en la prueba).", "sin-conexion") { NoSeMando = true };
         using var mensaje = new HttpRequestMessage(metodo, new Uri(servicio ?? conexion.Destino, url));
+        string? conSesion = null;
         // Mientras la caja principal no pruebe otra vez quién es (después de una caída), la llave no sale (ConexionCaja.SinComprobar).
         if ((conLlave ?? conexion.Llave ?? conexion.LlaveDeLaPagina) is { } llave && !conexion.SinComprobar)
         {
             mensaje.Headers.Add(ClienteCaja.EncabezadoLlave, llave);
             // La sesión va junto a la llave, nunca en la dirección (las direcciones van a registros), y sin la llave tampoco sale.
             if (sesion?.Texto is { } deQuienEntro)
+            {
                 mensaje.Headers.Add(RutasDeLaRedCifrada.EncabezadoSesion, deQuienEntro);
+                conSesion = deQuienEntro;
+            }
         }
         if (contenido is not null)
             mensaje.Content = contenido;
@@ -153,7 +171,7 @@ public sealed class Transporte(HttpClient http, ConexionCaja conexion, SesionDel
         {
             var respuesta = await http.SendAsync(mensaje, limite.Token);
             sesion?.Recibir(respuesta);
-            return respuesta;
+            return new Enviado(respuesta, conSesion);
         }
         catch (TaskCanceledException)
         {
@@ -197,7 +215,7 @@ public sealed class Transporte(HttpClient http, ConexionCaja conexion, SesionDel
         }
         try
         {
-            await RevisarAsync(respuesta);
+            await RevisarAsync(new Enviado(respuesta, Sesion: null));
         }
         catch
         {
@@ -214,8 +232,9 @@ public sealed class Transporte(HttpClient http, ConexionCaja conexion, SesionDel
     /// </summary>
     public const string NoSeHizoPorElPin = "No se hizo: primero va tu PIN. Ya con él, hazlo otra vez.";
 
-    private async Task RevisarAsync(HttpResponseMessage respuesta)
+    private async Task RevisarAsync(Enviado enviado)
     {
+        var respuesta = enviado.Respuesta;
         if (respuesta.IsSuccessStatusCode)
             return;
         ErrorDto? error = null;
@@ -238,11 +257,12 @@ public sealed class Transporte(HttpClient http, ConexionCaja conexion, SesionDel
         }
         // La sesión ya no vale: la pantalla pide el PIN de la misma persona (auditoría 2, 2G). Una lectura de fondo no lo pide: lo pide lo
         // siguiente que haga la persona (revisión C1 del #365). Lo que se hacía lo dice con NoSeHizoPorElPin, no con «Pon tu PIN para
-        // seguir.», que se quedaría ahí ya puesto el PIN (revisión N4).
+        // seguir.», que se quedaría ahí ya puesto el PIN (revisión N4). Solo si la sesión sigue siendo la que salió con la petición: un 401
+        // que llega tarde, ya puesto el PIN bueno, no borra la nueva (Perdida lo revisa).
         var pidePin = sesion is not null && respuesta.StatusCode == HttpStatusCode.Unauthorized && SesionDelCircuito.EsDeSesion(error?.Codigo)
             && !SesionDelCircuito.EsDeFondo;
         if (pidePin)
-            sesion!.Perdida(error!.Codigo!);
+            sesion!.Perdida(error!.Codigo!, enviado.Sesion);
         throw new ErrorCaja(pidePin ? NoSeHizoPorElPin : error?.Mensaje ?? ((int)respuesta.StatusCode >= 500
             ? "Hubo un problema al guardar esto y quedó anotado. Vuelve a intentarlo; si sigue igual, avísale al dueño."
             : "Esta caja y el servicio no se entendieron (puede ser otra versión): avísale a quien instaló."), error?.Codigo)
