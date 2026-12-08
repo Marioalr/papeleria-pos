@@ -77,6 +77,12 @@ public sealed class PanelDeTramitesDeWindows(
     /// </summary>
     private Task<CoreWebView2Environment>? _entorno;
 
+    /// <summary>
+    /// Cuántas veces creó su navegador: sube solo cuando CreateAsync regresó. Solo para las pruebas (en la hora pico es uno solo); nada
+    /// de la caja lo lee. Se toca solo en el hilo de la ventana de la caja, como <see cref="_entorno"/>.
+    /// </summary>
+    internal int NavegadoresCreados { get; private set; }
+
     /// <summary>Se instaló un WebView2 nuevo con la caja abierta: el siguiente trámite, sin panel abierto, ya usa el nuevo.</summary>
     private bool _entornoViejo;
 
@@ -159,6 +165,7 @@ public sealed class PanelDeTramitesDeWindows(
         var carpeta = carpetaDelNavegador ?? CarpetaDelNavegadorDeTramites.DeLaPc;
         Directory.CreateDirectory(carpeta);
         var entorno = await CoreWebView2Environment.CreateAsync(browserExecutableFolder: null, userDataFolder: carpeta);
+        NavegadoresCreados++;
         entorno.NewBrowserVersionAvailable += (_, _) => _entornoViejo = true;
         entorno.BrowserProcessExited += (_, e) =>
         {
