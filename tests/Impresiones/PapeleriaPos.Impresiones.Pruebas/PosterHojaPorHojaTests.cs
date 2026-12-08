@@ -75,37 +75,6 @@ public class PosterHojaPorHojaTests
         Assert.Null(PosterGrid.Sheets(Celdas(12, 12, (_, _) => 1), 3));
     }
 
-    [Fact]
-    public void En_Cotizar_una_pagina_del_tamano_del_area_imprimible_da_lo_mismo_que_el_corte_directo()
-    {
-        // 3×3: 6 hojas al 80 % y 3 (la fila de abajo) al 20 %.
-        int ancho = 120, alto = 156;
-        var celdas = Celdas(ancho, alto, (_, y) => y < InkCells.Borde(alto, 2, 3) ? 0.8 : 0.2);
-        var (imprimibleAncho, imprimibleAlto) = QuoteCalculator.PrintableIn(PaperSize.Carta);
-
-        var directo = PosterGrid.Sheets(celdas, 9)!;
-        var ajustado = PosterGrid.SheetsOfFittedPage(celdas, imprimibleAncho, imprimibleAlto, imprimibleAncho, imprimibleAlto, 9)!;
-
-        Assert.Equal(directo.Select(h => Math.Round(h.K, 9)), ajustado.Select(h => Math.Round(h.K, 9)));
-        Assert.Equal([0.8, 0.8, 0.8, 0.8, 0.8, 0.8, 0.2, 0.2, 0.2], directo.Select(h => Math.Round(h.K, 9)));
-    }
-
-    [Fact]
-    public void En_Cotizar_una_pagina_que_no_es_carta_conserva_su_tinta_ajustada()
-    {
-        // Una página A4 acostada, llena al 50 %, en carta: lo de las 4 hojas suma la tinta de la página por el área que ocupa ya ajustada.
-        double anchoPulg = 297 / 25.4, altoPulg = 210 / 25.4;
-        var celdas = Celdas(240, 170, (_, _) => 0.5);
-        var (imprimibleAncho, imprimibleAlto) = QuoteCalculator.PrintableIn(PaperSize.Carta);
-
-        var hojas = PosterGrid.SheetsOfFittedPage(celdas, anchoPulg, altoPulg, imprimibleAncho, imprimibleAlto, 4)!;
-
-        double areaHoja = imprimibleAncho * imprimibleAlto / 4;
-        double ocupa = QuoteCalculator.PrintedArea(new PageCoverage(0, 0, 0, 0.5, 0.5, 1, false) { WidthIn = anchoPulg, HeightIn = altoPulg },
-            imprimibleAncho, imprimibleAlto);
-        Assert.Equal(0.5 * ocupa, hojas.Sum(h => h.K * areaHoja), 6);
-    }
-
     [Theory]
     [InlineData(4, new[] { 0.6, 0.62, 0.58, 0.6 }, "Póster 2×2: las 4 hojas con ≈60 % de tinta.")]
     [InlineData(9, new[] { 0.8, 0.8, 0.8, 0.8, 0.8, 0.8, 0.2, 0.2, 0.2 }, "Póster 3×3: 6 hojas con ≈80 % de tinta y 3 con ≈20 %.")]

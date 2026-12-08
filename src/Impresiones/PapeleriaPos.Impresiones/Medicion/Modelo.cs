@@ -47,7 +47,7 @@ public sealed record PageCoverage(double C, double M, double Y, double K, double
     public double? HeightIn { get; init; }
 
     /// <summary>
-    /// La tinta de la página en 12×12 celdas, mientras se mide (P3-a, 2026-12-07): el agente las pide solo con póster y Cotizar siempre. No se
+    /// La tinta de la página en 12×12 celdas, mientras se mide (P3-a, 2026-12-07): el agente las pide solo con póster (Cotizar todavía no). No se
     /// guarda ni viaja: de ellas salen <see cref="Sheets"/>.
     /// </summary>
     [System.Text.Json.Serialization.JsonIgnore]

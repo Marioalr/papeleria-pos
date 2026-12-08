@@ -6,7 +6,7 @@ namespace PapeleriaPos.Impresiones.Medicion;
 /// La tinta de una página en 12×12 celdas (P3-a de la investigación de los mosaicos, 2026-12-07): la suma, por canal, de la fracción de tinta de
 /// cada píxel de la celda, y cuántos píxeles tiene. 12 se divide entre 2, 3 y 4, así que con las mismas celdas salen las hojas de un póster
 /// 2×2, 3×3, 4×4 y 2×1 (en cualquier dirección), con los mismos bordes que si se cortara directo (<see cref="Borde"/>). La llena el dibujo de la
-/// página (el agente y Cotizar, en Windows); aquí se juntan en hojas.
+/// página (el agente, en Windows, solo con póster); aquí se juntan en hojas. Cotizar todavía no las usa: llegan con el P3 completo.
 /// </summary>
 public sealed class InkCells
 {
@@ -100,49 +100,6 @@ public static class PosterGrid
                 resultado.Add(pixeles == 0 ? new SheetCoverage(0, 0, 0, 0, 0) : new SheetCoverage(c / pixeles, m / pixeles, y / pixeles, k / pixeles, g / pixeles));
             }
         return resultado;
-    }
-
-    /// <summary>
-    /// Las hojas de una página de Cotizar: la página del PDF (<paramref name="anchoPulg"/> × <paramref name="altoPulg"/>) se ajusta al área
-    /// imprimible como lo hace el programa que imprime (<see cref="QuoteCalculator.PrintedArea"/>: de pie o acostada, lo que quede más grande, y
-    /// centrada), y cada celda va completa a la hoja donde cae su centro. Su tinta se conserva; el error queda en las celdas del borde entre
-    /// hojas (1/12 del lado). La cobertura de cada hoja es su tinta entre el área de la hoja (el área imprimible entre las hojas).
-    /// </summary>
-    public static IReadOnlyList<SheetCoverage>? SheetsOfFittedPage(InkCells celdas, double anchoPulg, double altoPulg, double imprimibleAncho,
-        double imprimibleAlto, int hojas)
-    {
-        if (anchoPulg <= 0 || altoPulg <= 0 || imprimibleAncho <= 0 || imprimibleAlto <= 0
-            || Layout(hojas, imprimibleAlto >= imprimibleAncho) is not var (filas, columnas))
-            return null;
-        double dePie = Math.Min(imprimibleAncho / anchoPulg, imprimibleAlto / altoPulg);
-        double acostada = Math.Min(imprimibleAncho / altoPulg, imprimibleAlto / anchoPulg);
-        bool girada = acostada > dePie;
-        double escala = Math.Max(dePie, acostada);
-        // Lo que ocupa la página ya ajustada, centrada en el área imprimible.
-        double ocupaAncho = (girada ? altoPulg : anchoPulg) * escala, ocupaAlto = (girada ? anchoPulg : altoPulg) * escala;
-        double x0 = (imprimibleAncho - ocupaAncho) / 2, y0 = (imprimibleAlto - ocupaAlto) / 2;
-        double areaPagina = ocupaAncho * ocupaAlto, totalPixeles = (double)celdas.Width * celdas.Height;
-        var tinta = new double[filas * columnas, 5];
-        for (int f = 0; f < InkCells.N; f++)
-            for (int col = 0; col < InkCells.N; col++)
-            {
-                // El centro de la celda en la página (fracción 0..1), y en el área imprimible (girada 90° a la derecha si va acostada).
-                double u = (InkCells.Borde(celdas.Width, col) + InkCells.Borde(celdas.Width, col + 1)) / 2.0 / celdas.Width;
-                double v = (InkCells.Borde(celdas.Height, f) + InkCells.Borde(celdas.Height, f + 1)) / 2.0 / celdas.Height;
-                double x = x0 + (girada ? 1 - v : u) * ocupaAncho, y = y0 + (girada ? u : v) * ocupaAlto;
-                int r = Math.Clamp((int)(y / imprimibleAlto * filas), 0, filas - 1), q = Math.Clamp((int)(x / imprimibleAncho * columnas), 0, columnas - 1);
-                int i = f * InkCells.N + col, hoja = r * columnas + q;
-                // Tinta de la celda en in² cubiertas: su suma de fracciones entre los píxeles de la página, por el área que ocupa la página.
-                double aIn2 = areaPagina / totalPixeles;
-                tinta[hoja, 0] += celdas.C[i] * aIn2;
-                tinta[hoja, 1] += celdas.M[i] * aIn2;
-                tinta[hoja, 2] += celdas.Y[i] * aIn2;
-                tinta[hoja, 3] += celdas.K[i] * aIn2;
-                tinta[hoja, 4] += celdas.Gray[i] * aIn2;
-            }
-        double areaHoja = imprimibleAncho * imprimibleAlto / (filas * columnas);
-        return [.. Enumerable.Range(0, filas * columnas).Select(h =>
-            new SheetCoverage(tinta[h, 0] / areaHoja, tinta[h, 1] / areaHoja, tinta[h, 2] / areaHoja, tinta[h, 3] / areaHoja, tinta[h, 4] / areaHoja))];
     }
 
     /// <summary>

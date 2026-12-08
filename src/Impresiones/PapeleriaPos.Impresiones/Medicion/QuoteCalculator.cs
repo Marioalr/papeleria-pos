@@ -55,17 +55,6 @@ public static class QuoteCalculator
         _ => (215.9, 279.4, "NorthAmericaLetter"),
     };
 
-    /// <summary>El área imprimible de una hoja, en pulgadas: 3 mm menos por cada lado.</summary>
-    public static (double Ancho, double Alto) PrintableIn(double widthMm, double heightMm) =>
-        (Math.Max(0, widthMm - 6) / 25.4, Math.Max(0, heightMm - 6) / 25.4);
-
-    /// <summary>El área imprimible de ese tamaño de hoja, en pulgadas (como la usa <see cref="Calculate"/>).</summary>
-    public static (double Ancho, double Alto) PrintableIn(PaperSize size)
-    {
-        var (w, h, _) = Dimensions(size);
-        return PrintableIn(w, h);
-    }
-
     public static JobSettings SettingsFor(QuoteOptions o)
     {
         var (w, h, name) = Dimensions(o.Size);
@@ -96,7 +85,7 @@ public static class QuoteCalculator
         if (measured.Count == 0) throw new ArgumentException("El documento no tiene páginas.");
         var pages = ParsePageRange(options.PageRange, measured.Count);
         var settings = SettingsFor(options);
-        var (printableW, printableH) = PrintableIn(settings.MediaWidthMm, settings.MediaHeightMm);
+        double printableW = Math.Max(0, settings.MediaWidthMm - 6) / 25.4, printableH = Math.Max(0, settings.MediaHeightMm - 6) / 25.4;
         double factor = options.CorrectionFactor is > 0 and < 10 ? options.CorrectionFactor : 1.0;
         var coverage = pages.Select(p => Corrected(measured[p - 1], factor) with { AreaSqIn = PrintedArea(measured[p - 1], printableW, printableH) })
             .ToList();

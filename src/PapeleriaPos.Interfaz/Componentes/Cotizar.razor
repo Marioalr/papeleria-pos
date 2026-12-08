@@ -271,12 +271,6 @@ else
 
     private List<CotizacionGuardadaDto>? _guardadas;
     private IReadOnlyList<CoberturaPaginaDto>? _paginas;
-
-    /// <summary>
-    /// Lo medido, con la tinta de cada página en 12×12 celdas (P3-a, 2026-12-07): el póster se elige después de medir, y con las celdas salen sus
-    /// hojas sin volver a dibujar el PDF. Se cotiza con <see cref="PaginasParaCotizar"/>.
-    /// </summary>
-    private IReadOnlyList<PageCoverage>? _medidas;
     private CotizacionDto? _cotizacion;
     private CancellationTokenSource? _midiendo;
     private int _pedido;
@@ -553,7 +547,7 @@ else
     {
         _midiendo?.Cancel();
         var cts = _midiendo = new CancellationTokenSource();
-        (_paginas, _medidas, _cotizacion, _miniatura, _error, _aviso, _parcial, _delDriver) = (null, null, null, null, null, null, null, null);
+        (_paginas, _cotizacion, _miniatura, _error, _aviso, _parcial, _delDriver) = (null, null, null, null, null, null, null);
         // Otro PDF, otra cotización, y sin el póster del anterior (revisión del PR #272: sin «lo habitual» se quedaba).
         Poster = 1;
         _id = Guid.NewGuid();
@@ -586,7 +580,7 @@ else
             if (_midiendo != cts)
                 return;
             _parcial = null;
-            (_paginas, _medidas) = (medido.Paginas.Select(p => Dto(p, 1)).ToList(), medido.Paginas);
+            _paginas = medido.Paginas.Select(Dto).ToList();
             _miniatura = medido.MiniaturaPng is { } png ? Convert.ToBase64String(png) : null;
             var conColor = medido.Paginas.Count(p => p.HasColor);
             _resumen = $"{Plural(medido.Paginas.Count, "página", "páginas")}" + (conColor == 0 ? " · todas en blanco y negro" : $" · {conColor} con color");
@@ -627,7 +621,7 @@ else
         try
         {
             // Con su Id y el nombre del archivo se guarda (2026-11-08); cada cambio de opciones la vuelve a guardar.
-            var cotizacion = await Cliente.CotizarAsync(new SolicitudCotizacion(Caja.SucursalId, Sesion.UsuarioId, PaginasParaCotizar(),
+            var cotizacion = await Cliente.CotizarAsync(new SolicitudCotizacion(Caja.SucursalId, Sesion.UsuarioId, _paginas,
                 new OpcionesCotizacionDto(TipoPapel, Tamano, Color, Calidad, Duplex, Copias, PaginasPorHoja, Rango, Poster), Impresora, _id, _nombre,
                 _paginas.Count, Caja.Id));
             if (pedido == _pedido)
@@ -653,7 +647,7 @@ else
         var pedido = ++_pedido;
         try
         {
-            var cotizacion = await Cliente.CotizarAsync(new SolicitudCotizacion(Caja.SucursalId, Sesion.UsuarioId, a.Medidas.Select(p => Dto(p, Poster)).ToList(),
+            var cotizacion = await Cliente.CotizarAsync(new SolicitudCotizacion(Caja.SucursalId, Sesion.UsuarioId, a.Medidas.Select(Dto).ToList(),
                 new OpcionesCotizacionDto(TipoPapel, Tamano, Color, Calidad, Duplex, Copias, PaginasPorHoja, HojasDelPoster: Poster), Impresora, CajaId: Caja.Id, Parcial: true));
             if (pedido == _pedido && _midiendo == cts && _paginas is null)
                 (_cotizacion, _parcial) = (cotizacion, a);
@@ -676,24 +670,7 @@ else
     private string PosterTexto(string antes) =>
         DevModeDelDriver.NombreDelPoster(Poster) is { } p ? $"{antes}póster {p} ({Poster} hojas por página)" : "";
 
-    /// <summary>Lo medido para cotizarlo: con póster, cada página con la tinta de sus hojas.</summary>
-    private IReadOnlyList<CoberturaPaginaDto> PaginasParaCotizar() =>
-        Poster > 1 && _medidas is { } medidas ? medidas.Select(p => Dto(p, Poster)).ToList() : _paginas!;
-
-    /// <summary>
-    /// Una página medida para el servicio. Con póster (P3-a, 2026-12-07), sus hojas: la página ajustada al área imprimible del tamaño elegido y
-    /// partida con <see cref="PosterGrid.SheetsOfFittedPage"/>; solo se ven, el precio no cambia.
-    /// </summary>
-    private CoberturaPaginaDto Dto(PageCoverage p, int poster)
-    {
-        IReadOnlyList<CoberturaHojaDto>? hojas = null;
-        if (poster > 1 && p.Cells is { } celdas && Enum.TryParse<PaperSize>(Tamano, true, out var tamano))
-        {
-            var (ancho, alto) = QuoteCalculator.PrintableIn(tamano);
-            hojas = CoberturaPaginaDto.HojasDe(PosterGrid.SheetsOfFittedPage(celdas, p.WidthIn ?? ancho, p.HeightIn ?? alto, ancho, alto, poster));
-        }
-        return new(p.C, p.M, p.Y, p.K, p.Gray, p.AreaSqIn, p.HasColor, p.WidthIn, p.HeightIn, hojas);
-    }
+    private static CoberturaPaginaDto Dto(PageCoverage p) => new(p.C, p.M, p.Y, p.K, p.Gray, p.AreaSqIn, p.HasColor, p.WidthIn, p.HeightIn);
 
     private string Detalle(CotizacionDto c) =>
         $"{Plural(c.Paginas, "página", "páginas")}" + (c.Copias > 1 ? $" × {c.Copias} copias" : "")
