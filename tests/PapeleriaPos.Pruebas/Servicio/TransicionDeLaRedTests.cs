@@ -246,6 +246,9 @@ public sealed class TransicionDeLaRedTests : IAsyncLifetime
         var avisos = await AvisosAsync();
         Assert.Equal([CierreDeLaRed.ClaveDelAviso(principal.Id), CierreDeLaRed.ClaveDelAviso(vieja.Caja.Id)], avisos.Select(a => a.Clave).Order());
         Assert.Contains(avisos, a => a.Titulo == "«PC-V» (Caja V) todavía habla sin cifrar" && a.Nivel == NivelAviso.Urgente);
+        // Si ya se actualizó y no entra por el puerto cifrado, qué hacer (auditoría 2, 2G): la caja principal tampoco distingue los dos casos.
+        Assert.All(avisos, a => Assert.EndsWith("Si ya está actualizado, no está entrando por el puerto cifrado (5082): vuelve a correr la "
+            + "actualización en la caja principal, que lo abre.", a.Texto, StringComparison.Ordinal));
 
         // Si una ya estrenó, su aviso se quita en la siguiente vuelta.
         await using (var db = _servicio.Base())

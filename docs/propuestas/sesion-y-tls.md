@@ -729,6 +729,10 @@ Cuando ya no queda ninguna llave de la forma vieja en un equipo activo, el HTTP 
 **Una caja o un celular nuevos frente a una principal vieja:** intentan TLS. Si no contesta, solo hablan por HTTP si la
 principal les prueba con su firma que es una versión sin TLS ([decisión 1](#1-tls-con-el-certificado-propio-del-servicio-fijado),
 «Bajar a HTTP»), y la franja dice «Sin cifrar: actualiza la caja principal». En cuanto la ven una vez por TLS, ya no bajan.
+Si la principal ya es nueva y escucha cifrado, pero no se puede entrar por su puerto (su firewall, casi siempre), su estado lo dice
+(`puertoCifrado`) y la franja cambia de frase: «Sin cifrar: no se pudo entrar por el puerto cifrado (5082) de la caja principal. Avisa
+al dueño: hay que volver a correr ahí la actualización.» Ese campo solo escoge la frase: no cambia por dónde va la caja, ni el estreno
+de su llave, ni su llave. Sin él (una principal de antes) o con la ruta del estreno que no existe (404), la frase de siempre.
 
 **Los que preguntan por el 5080 de otra PC** (hallazgo 14):
 

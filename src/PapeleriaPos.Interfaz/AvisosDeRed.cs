@@ -62,6 +62,21 @@ public static class AvisosDeRed
 
     public const string Lenta = "La red con la caja principal está lenta: se vende con la copia de esta caja hasta que mejore.";
 
+    /// <summary>
+    /// La caja principal todavía no habla cifrado con esta caja y no dice que escuche cifrado (una de antes de la red cifrada): esta caja
+    /// sigue por HTTP, con su llave de antes (docs/propuestas/sesion-y-tls.md, decisión 6).
+    /// </summary>
+    public const string SinCifrar = "Sin cifrar: actualiza la caja principal.";
+
+    /// <summary>
+    /// Esta caja no entró por el puerto cifrado de la caja principal, y ella dice que escucha en él (auditoría 2, 2G): falta dejar entrar.
+    /// Casi siempre es el firewall de la caja principal, y volver a correr ahí la actualización lo abre; no dice de quién es la culpa, porque
+    /// también puede ser algo de este lado o en medio. Lo que hace quien está en la caja es avisar. Cabe en un renglón de la franja en la
+    /// ventana de 1366 px (FranjaSinCifrarTests).
+    /// </summary>
+    public static string SinEntrarAlCifrado(int puerto) =>
+        $"Sin cifrar: no se pudo entrar por el puerto cifrado ({puerto}) de la caja principal. Avisa al dueño: hay que volver a correr ahí la actualización.";
+
     /// <summary>Qué dice la franja de la red (o nada).</summary>
     public enum Franja
     {

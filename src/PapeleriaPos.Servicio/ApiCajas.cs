@@ -1,5 +1,6 @@
 using System.Reflection;
 using System.Text.RegularExpressions;
+using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.EntityFrameworkCore;
 using PapeleriaPos.Datos;
 using PapeleriaPos.Interfaz;
@@ -43,11 +44,13 @@ public static partial class ApiCajas
             var sucursales = await db.Sucursales.OrderBy(s => s.Nombre).Select(s => s.Nombre).ToListAsync();
             // La base nueva (2026-10-31), sin sucursal ni usuarios: la caja de esta PC pide la tienda. Con sucursal, sin otra consulta.
             var tiendaNueva = sucursales.Count == 0 && !await db.Usuarios.AnyAsync();
+            // El puerto TLS en que de verdad escucha (auditoría 2, 2G): solo para la frase de la franja de una caja que no entra por él.
+            var cifrado = http.RequestServices.GetService<IServer>() is { } servidor ? PuertoCifrado.Escuchando(servidor) : null;
             return new EstadoServicioDto("Papelería POS", Version, sucursales, versiones.Catalogo, prueba.Activo, versiones.Credito, eleventa.SoloEfectivo,
                 revision.Aviso, versiones.Existencias, versiones.Base, versiones.Formato, red, tiendaNueva, instalacion.UnaSolaCaja,
                 revision.AvisoSinRevisar ?? respaldos.Aviso ?? EspacioEnDisco.Aviso(disco.Libre(respaldos.Carpeta)) ?? respaldos.AvisoSegunda,
                 eleventa.SinEscribir ? await CajasDelPuente.AvisoSinEscribirAsync(db) : await CajasDelPuente.AvisoSinSuCajaAsync(eleventa, db, caja),
-                eleventa.ConTurnoPropio);
+                eleventa.ConTurnoPropio, cifrado);
         });
 
         // Abierto, pero solo contesta con el PIN del dueño: qué sucursales y cajas hay para elegir. A quien está de baja o no tiene

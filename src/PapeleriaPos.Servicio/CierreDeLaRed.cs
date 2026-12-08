@@ -131,7 +131,8 @@ public sealed class CierreDeLaRed(IServiceScopeFactory alcances, TransicionDeLaR
                 await avisos.PonerAsync(new AvisoNuevo(caja.SucursalId, ModulosDeAvisos.Red.Clave, ClaveDelAviso(caja.Id), NivelAviso.Urgente,
                     $"«{equipo}» ({caja.Nombre}) todavía habla sin cifrar",
                     $"Actualízalo antes del {HoraMexico.ALocal(transicion.SeCierraUtc ?? ahora):dd/MM}: ese día se cierra el HTTP de la red y, si no, se le quita "
-                    + "el equipo. Si ya no se usa, quítale el equipo en Configuración › Cajas."), ct);
+                    + "el equipo. Si ya no se usa, quítale el equipo en Configuración › Cajas. Si ya está actualizado, no está entrando por el "
+                    + $"puerto cifrado ({PuertoCifrado.PuertoPorOmision}): vuelve a correr la actualización en la caja principal, que lo abre."), ct);
             }
             await avisos.QuitarAsync(porSucursal.Key, ModulosDeAvisos.Red.Clave, PrefijoDelAviso,
                 [.. porSucursal.Select(c => ClaveDelAviso(c.Id))], ct);

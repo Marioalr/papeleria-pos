@@ -840,10 +840,30 @@ public sealed partial class Contingencia
     private long? _estrenoIntentado;
 
     /// <summary>
-    /// La caja principal todavía no habla cifrado (una de antes de la red cifrada): esta caja sigue por HTTP con su llave de antes, y la
-    /// franja dice «Sin cifrar: actualiza la caja principal» (docs/propuestas/sesion-y-tls.md, decisión 6).
+    /// La caja principal todavía no habla cifrado con esta caja (una de antes de la red cifrada, o una que no deja entrar por su puerto
+    /// cifrado): esta caja sigue por HTTP con su llave de antes, y la franja lo dice con <see cref="SinCifrar"/>
+    /// (docs/propuestas/sesion-y-tls.md, decisión 6).
     /// </summary>
     public bool PrincipalSinCifrar { get; private set; }
+
+    /// <summary>El último estreno que no se pudo no entró por el puerto cifrado (sin conexión, o no contestó a tiempo); falso con un 404.</summary>
+    private bool _sinEntrarAlCifrado;
+
+    /// <summary>
+    /// El puerto en que la caja principal dijo, en su último estado, que escucha cifrado (<see cref="EstadoServicioDto.PuertoCifrado"/>); vacío
+    /// si no lo dijo. Solo escoge la frase de <see cref="SinCifrar"/>: no cambia por dónde va esta caja, ni su estreno, ni su llave.
+    /// </summary>
+    private int? _cifradoDeLaPrincipal;
+
+    /// <summary>
+    /// Lo que dice la franja mientras la caja principal no habla cifrado con esta caja (auditoría 2, 2G); vacío si sí. Si el estreno no entró
+    /// por el puerto cifrado y la caja principal dice que escucha en él, <see cref="AvisosDeRed.SinEntrarAlCifrado"/>: lo que falta es dejar
+    /// entrar, y volver a correr su actualización lo abre. Si no (una de antes que no lo dice, o la ruta del estreno no existe),
+    /// <see cref="AvisosDeRed.SinCifrar"/>. Sale de lo último que se supo de los dos, así que no importa cuál llegó primero.
+    /// </summary>
+    public string? SinCifrar => !PrincipalSinCifrar ? null
+        : _sinEntrarAlCifrado && _cifradoDeLaPrincipal is not null ? AvisosDeRed.SinEntrarAlCifrado(_conexion.PuertoCifrado)
+        : AvisosDeRed.SinCifrar;
 
     /// <summary>
     /// La primera vez que la caja principal ya probó quién es: la llave de esta caja se cambia por una nueva (auditoría 2, A6-12,
@@ -854,7 +874,7 @@ public sealed partial class Contingencia
         if (!EstrenoDeLaLlave.Falta(_conexion) || (_estrenoIntentado is { } antes && _reloj.GetElapsedTime(antes) < EstrenoOtraVez))
             return;
         _estrenoIntentado = _reloj.GetTimestamp();
-        var sinCifrarAntes = PrincipalSinCifrar;
+        var dichoAntes = SinCifrar;
         try
         {
             await EstrenoDeLaLlave.EstrenarAsync(_http, _conexion);
@@ -864,9 +884,10 @@ public sealed partial class Contingencia
         catch (ErrorCaja ex)
         {
             // Sin la red cifrada todavía (o se cortó a la mitad): la llave de ahora sigue sirviendo. Si el puerto cifrado no contesta (o la
-            // ruta no existe) mientras el HTTP sí, la caja principal es de antes.
+            // ruta no existe) mientras el HTTP sí, la caja principal es de antes, o no deja entrar por él (lo distingue su estado).
             PrincipalSinCifrar = !_conexion.ServicioEsEstaPc && (ex.Codigo == "sin-conexion" || ex.Estado == 404);
-            if (PrincipalSinCifrar != sinCifrarAntes)
+            _sinEntrarAlCifrado = ex.Codigo == "sin-conexion";
+            if (SinCifrar != dichoAntes)
                 Cambio?.Invoke();
         }
     }
@@ -911,6 +932,11 @@ public sealed partial class Contingencia
             _redDeLaCaja?.Latido(null, _red.Estado, null);
             return;
         }
+        // Si la caja principal ya escucha cifrado: solo para la frase de la franja (auditoría 2, 2G).
+        var dichoAntes = SinCifrar;
+        _cifradoDeLaPrincipal = estado?.PuertoCifrado;
+        if (SinCifrar != dichoAntes)
+            Cambio?.Invoke();
         // Lo que tardó en contestar decide si la red está buena o lenta (con histéresis); el chip de arriba lo dice en ms.
         var antes = _red.Latencia;
         var tardo = _reloj.GetElapsedTime(desde);
