@@ -9,7 +9,7 @@
         <thead>
             <tr>
                 <th>@Cabeza</th><th class="num">Este año</th>
-                @if (!Reporte.Piloto)
+                @if (Reporte.Compara)
                 {
                     <th class="num">Año pasado</th><th class="num">Cambio</th>
                 }
@@ -21,7 +21,7 @@
                 <tr class="@(p.EnCurso ? "en-curso" : null)">
                     <td>@TextosDeReportes.Detalle(Reporte.Periodo, p.InicioLocal)@(p.EnCurso ? " (va en curso)" : "")</td>
                     <td class="num">@(p.ActualCentavos is { } a ? Formato.ConSigno(a) : "—")</td>
-                    @if (!Reporte.Piloto)
+                    @if (Reporte.Compara)
                     {
                         <td class="num">@(p.AnteriorCentavos is { } b ? Formato.ConSigno(b) : "—")</td>
                         <td class="num">@(p.ActualCentavos is { } x && !p.EnCurso ? TextosDeReportes.CambioCorto(x, p.AnteriorCentavos) : "—")</td>
@@ -34,7 +34,7 @@
 else
 {
     <div class="vn-grafica-lienzo">
-        <svg viewBox="0 0 @Ancho @Alto" role="img" aria-label="@($"Venta de este año{(Reporte.Piloto ? "" : " contra el año pasado")}")">
+        <svg viewBox="0 0 @Ancho @Alto" role="img" aria-label="@($"Venta de este año{(Reporte.Compara ? " contra el año pasado" : "")}")">
             @* Cada <text> de SVG va dentro de su <g>: suelto en un bloque de código, Razor lo tomaría como el suyo. *@
             @foreach (var (valor, y) in Rejilla)
             {
@@ -78,7 +78,7 @@ else
                     <div class="vn-rep-tip" role="tooltip">
                         <b>@TextosDeReportes.Detalle(Reporte.Periodo, p.InicioLocal)</b>
                         <span>Este año: <b>@(p.ActualCentavos is { } a ? Formato.ConSigno(a) : "—")</b>@(p.EnCurso ? " (va en curso)" : "")</span>
-                        @if (!Reporte.Piloto && p.InicioAnteriorLocal is { } antes)
+                        @if (Reporte.Compara && p.InicioAnteriorLocal is { } antes)
                         {
                             <span>
                                 Año pasado (@TextosDeReportes.DetalleAnterior(Reporte.Periodo, antes, Reporte.Desde)): <b>@(p.AnteriorCentavos is { } b ? Formato.ConSigno(b) : "—")</b>

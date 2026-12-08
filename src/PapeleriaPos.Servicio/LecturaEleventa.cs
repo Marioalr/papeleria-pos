@@ -3,9 +3,11 @@ using System.Globalization;
 using Microsoft.EntityFrameworkCore;
 using PapeleriaPos.Datos;
 using PapeleriaPos.Eleventa;
+using PapeleriaPos.Eleventa.Importacion;
 using PapeleriaPos.Nucleo;
 using PapeleriaPos.Nucleo.Avisos;
 using PapeleriaPos.Nucleo.Contratos;
+using PapeleriaPos.Nucleo.Historico;
 using PapeleriaPos.Nucleo.Ventas;
 
 namespace PapeleriaPos.Servicio;
@@ -144,6 +146,13 @@ public sealed class OpcionesEleventa
 
     /// <summary>Cada cuánto se lee.</summary>
     public int Minutos { get; set; } = 5;
+
+    /// <summary>
+    /// Cuántos días de lo cobrado en eleventa trae al historial cada vuelta hacia atrás, hasta llegar al primer ticket (auditoría 2, D12;
+    /// <see cref="HistorialPorTramos"/>): hacia adelante cada vuelta trae lo nuevo, y con 14 un año se completa en unas 26 vueltas. 0 lo
+    /// apaga: el historial y su marca se quedan donde iban.
+    /// </summary>
+    public int DiasDeHistorialPorVuelta { get; set; } = 14;
 
     /// <summary>
     /// Cuántos minutos puede ir adelantada o atrasada la hora de la PC de eleventa (la del servidor de Firebird) respecto a la de esta PC
@@ -473,17 +482,174 @@ public sealed class LecturaEleventa(
     /// <summary>Con qué empiezan las claves de los avisos de la lectura en el «!» (módulo de eleventa).</summary>
     public const string ClaveDeLaLectura = "lectura:";
 
-    /// <summary>Pone en el «!» lo que vio esta lectura y quita lo que ya no se ve.</summary>
-    private static async Task AvisarAsync(PosDbContext db, IReadOnlyList<(string Clave, string Titulo, string Texto, NivelAviso Nivel)> avisos, CancellationToken ct)
+    private const string ClaveAMano = "a-mano";
+    private const string TituloAMano = "Ventas anotadas a mano en eleventa sin saber cuál ticket es cada una";
+
+    /// <summary>
+    /// El «!» de las ventas «a mano» sin decidir, al momento (al revisar una en la pantalla del puente): con las que quedan, o se quita. Lo
+    /// demás lo pone cada lectura.
+    /// </summary>
+    internal static async Task AvisoAManoAsync(PosDbContext db, CancellationToken ct = default)
+    {
+        if (await IdentidadDeLaInstalacion.SucursalAsync(db, ct) is not { } sucursal)
+            return;
+        var registro = new RegistroAvisos(db);
+        if (await HistorialPorTramos.AManoSinDecidirAsync(db, ct) is { Count: > 0 } sinDecidir)
+            await registro.PonerAsync(new AvisoNuevo(sucursal, ModulosDeAvisos.Eleventa.Clave, ClaveDeLaLectura + ClaveAMano, NivelAviso.Atencion, TituloAMano,
+                HistorialPorTramos.AvisoAMano(sinDecidir)), ct);
+        else
+            await registro.QuitarAsync(sucursal, ModulosDeAvisos.Eleventa.Clave, ClaveDeLaLectura + ClaveAMano, null, ct);
+        await db.SaveChangesAsync(ct);
+    }
+
+    /// <summary>Lo que dice la pantalla del puente de una venta que ya no está por revisar (o nunca lo estuvo).</summary>
+    public const string AManoNoEstaPorRevisar = "Esa venta no es de las anotadas a mano por revisar.";
+
+    /// <summary>
+    /// Para revisar una venta «a mano» en la pantalla del puente: los tickets de eleventa que podían ser ella, leídos ahora en eleventa (si
+    /// alguno ya no está, o no se puede leer, solo queda «Ninguna es»), y lo que ya se había decidido.
+    /// </summary>
+    internal async Task<RevisionAManoDto> RevisionAManoAsync(PosDbContext db, Guid ventaId, CancellationToken ct)
+    {
+        var revision = await HistorialPorTramos.AManoEnRevisionAsync(db, ventaId, ct) ?? throw new InvalidOperationException(AManoNoEstaPorRevisar);
+        List<FilaTicket>? enVivo = null;
+        string? sinLeer = null;
+        if (revision.Candidatos.Count > 0)
+        {
+            if (_servidor is not { } servidor)
+                sinLeer = "esta caja no lee eleventa";
+            else
+                try
+                {
+                    // Sin cancelarla: con Firebird 2.0 cancelar truena el servicio (FirebirdSinCancelar).
+                    enVivo = await LectorEleventa.LeerTicketsAsync(servidor, [.. revision.Candidatos.Select(c => c.Id)], FirebirdSinCancelar.Nunca)
+                        .WaitAsync(opciones.EsperaMaxima, ct);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+                {
+                    sinLeer = LectorEleventa.Explicar(ex, servidor);
+                    log.LogWarning("Lectura de eleventa · no se pudieron leer los tickets de una venta «a mano»: {Error}{Detalle}", sinLeer,
+                        LectorEleventa.DetalleParaElRegistro(ex, servidor));
+                }
+        }
+        var candidatos = revision.Candidatos.Select(c =>
+        {
+            var vivo = enVivo?.FirstOrDefault(t => t.Id == c.Id);
+            var yaNoEsta = enVivo is not null && vivo is not { VendidoEn: not null, Cancelado: false };
+            return new CandidatoAManoDto(c.Id, vivo?.Folio ?? c.Folio, vivo?.VendidoEn, vivo is null ? null : ReglasEleventa.Centavos(vivo.Total), yaNoEsta,
+                revision.Elegido == c.Id);
+        }).ToList();
+        var noEstan = candidatos.Where(c => c.YaNoEsta).Select(c => $"#{c.Folio ?? c.Ticket}").ToList();
+        var nota = sinLeer is not null ? $"No se pudo leer eleventa ({sinLeer.TrimEnd('.')}): sin ver cómo están allá, solo se puede decir «Ninguna es»."
+            : noEstan.Count > 0 ? $"{(noEstan.Count == 1 ? $"El ticket {noEstan[0]} ya no está" : $"Los tickets {string.Join(", ", noEstan)} ya no están")} "
+                + "en eleventa (se borró o se canceló después de leerse): solo se puede decir «Ninguna es»."
+            : candidatos.Count == 0 ? "En eleventa no había un ticket con ese total a esa hora: solo se puede decir «Ninguna es»."
+            : null;
+        return new RevisionAManoDto(ventaId, $"Venta {revision.Venta.Folio} anotada a mano", candidatos, nota is not null, nota,
+            revision is { Revisada: true, Elegido: null });
+    }
+
+    /// <summary>
+    /// Decide, o vuelve a decidir, una venta «a mano» (<see cref="HistorialPorTramos.DecidirAManoAsync"/>) y corrige el historial al momento:
+    /// si cambia, vuelve a leer su tramo en eleventa (con el ticket elegido, que tiene que seguir allá). Una a la vez con la lectura de cada
+    /// vuelta. Regresa lo que se decidió, para la bitácora.
+    /// </summary>
+    internal async Task<string> DecidirAManoAsync(Guid ventaId, int? ticket, CancellationToken ct)
+    {
+        await _unaALaVez.WaitAsync(ct);
+        try
+        {
+            using var alcance = alcances.CreateScope();
+            var db = alcance.ServiceProvider.GetRequiredService<PosDbContext>();
+            var revision = await HistorialPorTramos.AManoEnRevisionAsync(db, ventaId, ct) ?? throw new InvalidOperationException(AManoNoEstaPorRevisar);
+            var antesDeLeer = reloj.GetUtcNow().UtcDateTime;
+            DatosEleventa? datos = null;
+            if (revision.Elegido != ticket)
+            {
+                if (_servidor is not { } servidor)
+                    throw new InvalidOperationException("No se pudo leer eleventa: esta caja no la lee.");
+                try
+                {
+                    datos = await LectorEleventa.LeerCatalogoAsync(servidor, null, new ConsultaDelHistorial([revision.Venta.Tramo]), FirebirdSinCancelar.Nunca)
+                        .WaitAsync(opciones.EsperaMaxima, ct);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+                {
+                    log.LogWarning("Lectura de eleventa · no se pudo leer el tramo de una venta «a mano»: {Error}{Detalle}", LectorEleventa.Explicar(ex, servidor),
+                        LectorEleventa.DetalleParaElRegistro(ex, servidor));
+                    throw new InvalidOperationException($"No se pudo leer eleventa: {LectorEleventa.Explicar(ex, servidor)}");
+                }
+                if (ticket is { } elegido && datos.Historial!.Tickets.FirstOrDefault(t => t.Id == elegido) is not { VendidoEn: not null, Cancelado: false })
+                    throw new InvalidOperationException("Ese ticket ya no está en eleventa (se borró o se canceló): ya no se puede elegir.");
+            }
+            await using (var tx = await db.Database.BeginTransactionAsync(ct))
+            {
+                var vuelta = await HistorialPorTramos.DecidirAManoAsync(db, revision, ticket, reloj.GetUtcNow().UtcDateTime, ct);
+                await db.SaveChangesAsync(ct);
+                if (vuelta is not null)
+                    await HistorialPorTramos.AplicarAsync(db, vuelta, datos!, null, antesDeLeer, reloj.GetUtcNow().UtcDateTime, ct);
+                await tx.CommitAsync(ct);
+            }
+            return ticket is { } suyo
+                ? $"es el ticket #{revision.Candidatos.First(c => c.Id == suyo).Folio ?? suyo} de eleventa, que sale del historial de ventas"
+                : "ninguno de eleventa es ella; el historial de ventas se queda con todos";
+        }
+        finally
+        {
+            _unaALaVez.Release();
+        }
+    }
+
+    /// <summary>Pone en el «!» lo que vio esta lectura y quita lo que ya no se ve, salvo lo de <paramref name="sinRevisar"/>.</summary>
+    /// <param name="sinRevisar">Claves que esta lectura no revisó (el historial, en una lectura sin él): se quedan como estaban.</param>
+    private static async Task AvisarAsync(PosDbContext db, IReadOnlyList<(string Clave, string Titulo, string Texto, NivelAviso Nivel)> avisos,
+        IReadOnlyList<string> sinRevisar, CancellationToken ct)
     {
         if (await IdentidadDeLaInstalacion.SucursalAsync(db, ct) is not { } sucursal)
             return;
         var registro = new RegistroAvisos(db);
         foreach (var (clave, titulo, texto, nivel) in avisos)
             await registro.PonerAsync(new AvisoNuevo(sucursal, ModulosDeAvisos.Eleventa.Clave, ClaveDeLaLectura + clave, nivel, titulo, texto), ct);
-        await registro.QuitarAsync(sucursal, ModulosDeAvisos.Eleventa.Clave, ClaveDeLaLectura, [.. avisos.Select(a => ClaveDeLaLectura + a.Clave)], ct);
+        await registro.QuitarAsync(sucursal, ModulosDeAvisos.Eleventa.Clave, ClaveDeLaLectura,
+            [.. avisos.Select(a => ClaveDeLaLectura + a.Clave), .. sinRevisar.Select(c => ClaveDeLaLectura + c)], ct);
         await db.SaveChangesAsync(ct);
     }
+
+    /// <summary>
+    /// Lo cobrado en eleventa que trajo esta lectura, al historial (<see cref="HistorialPorTramos"/>), en su propio alcance (la importación
+    /// guarda por lotes y limpia lo que sigue el contexto). Si falla, se dice en el registro y la marca del historial no se mueve: la
+    /// siguiente vuelta lo vuelve a intentar, y mientras tanto lo dice el «!» (<see cref="SinAplicarElHistorial"/>).
+    /// </summary>
+    /// <returns>Lo que hizo, o por qué no se pudo aplicar.</returns>
+    private async Task<(ResultadoDelHistorial? Resultado, string? Error)> HistorialAsync(VueltaDelHistorial vuelta, DatosEleventa datos,
+        IReadOnlyCollection<int>? cajas, DateTime fotoUtc, DateTime ahora, CancellationToken ct)
+    {
+        try
+        {
+            using var alcance = alcances.CreateScope();
+            var db = alcance.ServiceProvider.GetRequiredService<PosDbContext>();
+            return (await HistorialPorTramos.AplicarAsync(db, vuelta, datos, cajas, fotoUtc, ahora, ct), null);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            log.LogWarning(ex, "Lectura de eleventa · el historial no se pudo aplicar (la lectura sí; la marca del historial no se movió): {Error}", ex.Message);
+            return (null, ex.Message);
+        }
+    }
+
+    private const string ClaveHistorial = "historial";
+    private const string TituloHistorial = "Lo cobrado en eleventa no se pudo pasar al historial";
+
+    /// <summary>
+    /// El texto del «!» cuando la lectura se aplicó y el historial no (auditoría 2, D12; revisión del PR #371): la marca se detiene, y los
+    /// reportes y el sugerido dejan de contar lo nuevo de eleventa. Se quita con la primera lectura que lo aplica.
+    /// </summary>
+    public static string SinAplicarElHistorial(HistorialDeEleventa? marca) =>
+        (marca is { } m
+            ? $"Los reportes y el sugerido cuentan lo cobrado en eleventa solo hasta el {HoraMexico.ALocal(m.HastaUtc):dd/MM/yyyy HH:mm}: "
+            : "Los reportes y el sugerido todavía no cuentan lo cobrado en eleventa: ")
+        + "la lectura trae precios y existencias, pero lo cobrado allá no se pudo pasar al historial de esta caja. Se vuelve a intentar en cada "
+        + "lectura; el motivo está en el registro del servicio.";
 
     private readonly SemaphoreSlim _ahora = new(0, 1);
     // Una lectura a la vez: la de cada vuelta y la que pide quien acepta un conteo (ILecturaFresca) no se enciman.
@@ -525,7 +691,7 @@ public sealed class LecturaEleventa(
         {
             try
             {
-                await UnaAsync(servidor, espera, ct);
+                await UnaAsync(servidor, espera, conHistorial: true, ct);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
@@ -542,12 +708,12 @@ public sealed class LecturaEleventa(
         }
     }
 
-    private async Task<bool> UnaAsync(ServidorEleventa servidor, TimeSpan espera, CancellationToken ct)
+    private async Task<bool> UnaAsync(ServidorEleventa servidor, TimeSpan espera, bool conHistorial, CancellationToken ct)
     {
         await _unaALaVez.WaitAsync(ct);
         try
         {
-            return await LeerAsync(servidor, espera, ct);
+            return await LeerAsync(servidor, espera, conHistorial, ct);
         }
         finally
         {
@@ -564,7 +730,8 @@ public sealed class LecturaEleventa(
     {
         if (_servidor is not { } servidor)
             return Estado.Error ?? "La lectura de eleventa no está configurada.";
-        return await UnaAsync(servidor, TimeSpan.FromMinutes(Math.Max(1, opciones.Minutos)), ct)
+        // Sin el historial: quien espera solo necesita la existencia, y el historial lo trae la vuelta siguiente.
+        return await UnaAsync(servidor, TimeSpan.FromMinutes(Math.Max(1, opciones.Minutos)), conHistorial: false, ct)
             ? null
             : _estado?.Error ?? "Eleventa no se pudo leer.";
     }
@@ -602,7 +769,8 @@ public sealed class LecturaEleventa(
     /// para poder juntarlos después: «Lectura de eleventa · 830 ms · 1,950 productos · 3 precios, 12 existencias · avisos: …», o
     /// por qué no se leyó o no se aplicó. Lo que pasa con los turnos del piloto (adoptar el de eleventa, tomar su corte) va aparte.
     /// </summary>
-    private async Task<bool> LeerAsync(ServidorEleventa servidor, TimeSpan espera, CancellationToken ct)
+    /// <param name="conHistorial">Si trae también lo cobrado en eleventa al historial (<see cref="HistorialPorTramos"/>).</param>
+    private async Task<bool> LeerAsync(ServidorEleventa servidor, TimeSpan espera, bool conHistorial, CancellationToken ct)
     {
         var inicio = reloj.GetUtcNow().UtcDateTime;
         var cronometro = Stopwatch.StartNew();
@@ -671,10 +839,14 @@ public sealed class LecturaEleventa(
                     && (huella.Tickets.Count > 0 || huella.Mayores.Count > 0)
                     ? new ConsultaDelPiloto([], [], Huella: huella)
                     : null;
+            // Lo cobrado en eleventa que va al historial, en la misma foto (auditoría 2, D12): con la lectura prendida, escriba o no (la
+            // sucursal 2 solo lee).
+            var historial = conHistorial ? await HistorialPorTramos.VueltaAsync(db, opciones.DiasDeHistorialPorVuelta, ahora, ct) : null;
             // Con un límite: si eleventa se queda callado a media lectura, se deja de esperar y se vuelve a intentar en la siguiente
             // vuelta. Sin cancelarla: con Firebird 2.0 cancelar truena el servicio (FirebirdSinCancelar).
             var antesDeLeer = reloj.GetUtcNow().UtcDateTime;
-            var datos = await LectorEleventa.LeerCatalogoAsync(servidor, consulta, FirebirdSinCancelar.Nunca).WaitAsync(opciones.EsperaMaxima, ct);
+            var datos = await LectorEleventa.LeerCatalogoAsync(servidor, consulta, historial?.Consulta, FirebirdSinCancelar.Nunca)
+                .WaitAsync(opciones.EsperaMaxima, ct);
             ahora = reloj.GetUtcNow().UtcDateTime;
             // La versión de la base: en una que no se probó la bandeja no escribe; la lectura sigue (auditoría 2, A11-54).
             if (envios.Activo)
@@ -697,7 +869,14 @@ public sealed class LecturaEleventa(
             // transacción: una devolución de la caja que no esperó el candado no se pierde.
             var vuelta = datos.Piloto is { } conDevoluciones ? await DevolucionesConEleventa.PasarVueltaAsync(db, conDevoluciones.Devoluciones, ahora, ct) : null;
             var resultado = await SincronizacionEleventa.AplicarAsync(db, datos, ahora, mandados, ct);
+            // El historial, ya sin el candado de la bandeja: lo que escribió el puente se reconoce por su marca, esté quieta o no. Aparte: si
+            // no se puede aplicar, la lectura ya se aplicó y la marca del historial no se mueve.
+            candado?.Dispose();
+            var (delHistorial, sinHistorial) = historial is not null && datos.Historial is not null
+                ? await HistorialAsync(historial, datos, cajas?.Todas, antesDeLeer, ahora, ct) : (null, null);
             var avisos = new Dictionary<string, int>(resultado.Avisos);
+            foreach (var (aviso, veces) in delHistorial?.Avisos ?? [])
+                avisos[aviso] = avisos.GetValueOrDefault(aviso) + veces;
             foreach (var aviso in turnos?.Avisos ?? [])
                 avisos[aviso] = avisos.GetValueOrDefault(aviso) + 1;
             foreach (var caja in datos.Piloto?.CajasQueNoExisten ?? [])
@@ -720,12 +899,19 @@ public sealed class LecturaEleventa(
                 delSigno.Add(("negativos", "Quedó existencia negativa en eleventa", negativos, NivelAviso.Atencion));
             if (resultado.Avisos.Keys.FirstOrDefault(a => a.StartsWith(SincronizacionEleventa.InicioContadoConAlgoSinLlegar, StringComparison.Ordinal)) is { } contado)
                 delSigno.Add(("contado", "Se contó en eleventa algo con lo de aquí sin llegar", contado, NivelAviso.Atencion));
+            // Las ventas «a mano» que el historial no pudo ligar a un solo ticket: quizá cuentan dos veces (auditoría 2, D12).
+            if (await HistorialPorTramos.AManoSinDecidirAsync(db, ct) is { Count: > 0 } sinDecidir)
+                delSigno.Add((ClaveAMano, TituloAMano, HistorialPorTramos.AvisoAMano(sinDecidir), NivelAviso.Atencion));
+            // El historial se pidió y no se pudo aplicar: la marca no se mueve, y los reportes y el sugerido dejan de contar lo nuevo de eleventa
+            // (auditoría 2, D12; revisión del PR #371). Una lectura sin el historial (la que pide quien acepta un conteo) no lo quita: no lo probó.
+            if (sinHistorial is not null)
+                delSigno.Add((ClaveHistorial, TituloHistorial, SinAplicarElHistorial(historial!.Marca), NivelAviso.Atencion));
             foreach (var deLaLectura in delSigno)
                 avisos[deLaLectura.Texto] = 1;
             // La lectura ya se aplicó: si no se pueden guardar los avisos, se dice en el registro y se intenta en la siguiente; no la tumba.
             try
             {
-                await AvisarAsync(db, delSigno, ct);
+                await AvisarAsync(db, delSigno, conHistorial ? [] : [ClaveHistorial], ct);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -738,6 +924,8 @@ public sealed class LecturaEleventa(
             if (vuelta is { Retenidas: > 0 } retenidas)
                 avisos[DevolucionesConEleventa.VueltaRetenida] = avisos.GetValueOrDefault(DevolucionesConEleventa.VueltaRetenida) + retenidas.Retenidas;
             var texto = resultado.ToString();
+            if (delHistorial is not null)
+                texto += $"; {delHistorial}";
             if (turnos is { Cortes: > 0 } conCorte)
                 texto += $"; {conCorte.Cortes} {(conCorte.Cortes == 1 ? "turno cerrado" : "turnos cerrados")} con el corte de eleventa";
             if (vuelta is { Pasadas: > 0 } pasadas)

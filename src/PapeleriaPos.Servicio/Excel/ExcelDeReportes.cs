@@ -32,7 +32,7 @@ internal static class ExcelDeReportes
         using var libro = LibroExcel.Nuevo();
         var titulo = $"Reporte de ventas: {TextosDeReportes.Titulo(r)}";
         // Arriba de cada hoja: contra qué se compara y, en el piloto, que solo es lo de la caja 2.
-        var notas = new List<string?> { TextosDeReportes.Comparacion(r), r.Piloto ? PilotoConEleventa.ReportesDeLaCaja2 : null };
+        var notas = new List<string?> { TextosDeReportes.Comparacion(r), r.Piloto ? PilotoConEleventa.Reportes(r) : null };
 
         Resumen(libro.AddWorksheet(HojaResumen), r, quien, titulo, notas);
         Serie(libro.AddWorksheet(HojaDeLaSerie(r.Periodo)), r, quien, titulo, notas);

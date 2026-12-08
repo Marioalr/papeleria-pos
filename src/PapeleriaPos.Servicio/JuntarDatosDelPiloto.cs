@@ -217,7 +217,10 @@ public static class JuntarDatosDelPiloto
             [
                 e.Id.ToString(), e.Tipo.ToString(), que, folio, venta is null ? "" : Pesos(venta.Total), e.Estado.ToString(), Hora(e.CreadoUtc),
                 e.Intentos.ToString(CultureInfo.InvariantCulture), Hora(e.UltimoIntentoUtc), Hora(e.EnviadaUtc),
-                e.EnviadaUtc is { } enviada ? (enviada - e.CreadoUtc).TotalSeconds.ToString("0.0", CultureInfo.InvariantCulture) : "",
+                // Lo anotado a mano no se envió: su hora es la de la marca, y los segundos dirían cuánto tardó alguien en marcarlo
+                // (revisión del #357, N1). El estado de la misma fila dice cuál es cuál.
+                e.EnviadaUtc is { } enviada && e.Estado != EstadoEnvioEleventa.AMano
+                    ? (enviada - e.CreadoUtc).TotalSeconds.ToString("0.0", CultureInfo.InvariantCulture) : "",
                 Numero(e.FolioEleventa), Numero(e.TicketEleventa), Numero(e.IdEleventa), e.FolioRepetido ? "sí" : "", e.PorRevisarPorque?.ToString() ?? "",
                 Hora(e.PorRevisarUtc), e.Error ?? "",
             ]);

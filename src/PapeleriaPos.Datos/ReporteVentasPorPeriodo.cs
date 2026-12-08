@@ -24,7 +24,8 @@ namespace PapeleriaPos.Datos;
 /// <para>
 /// Solo los tickets de este POS: el historial de eleventa no trae caja, cajero ni forma de pago, así que no se lista; se dice
 /// cuánto hay de él en esos días (cuenta en los reportes). En el piloto con eleventa la base de la caja 2 solo tiene lo suyo, y
-/// el historial (de toda la tienda) no se cuenta (decidido el 2026-10-22, por revisar).
+/// el historial (de toda la tienda) no se cuenta (decidido el 2026-10-22, por revisar); con la marca del historial (la lectura trae lo
+/// cobrado en eleventa poco a poco), se dice cuánto hay de él dentro de ella, como en los reportes (auditoría 2, D12).
 /// </para>
 /// <para>
 /// Rápido con un mes de unos 1,800 tickets: los totales se suman en la base, por hora (UTC: cada una es una sola hora de la
@@ -110,11 +111,16 @@ public sealed class ReporteVentasPorPeriodo(PosDbContext db)
                 throw new ArgumentException(
                     $"Son {listados.ToString("N0", CultureInfo.GetCultureInfo("es-MX"))} tickets, y el Excel lleva hasta "
                     + $"{maximo.ToString("N0", CultureInfo.GetCultureInfo("es-MX"))}: elige menos días o una caja.");
-            var (historialTickets, historialCentavos) = piloto ? (0, 0L) : await HistorialAsync(sucursal, rango, ct);
+            // En el piloto, lo de eleventa dentro de la marca del historial; sin marca, nada.
+            var marca = piloto ? await ReportesDeVentas.MarcaAsync(db, sucursal, ct) : null;
+            var cuenta = !piloto ? ReportesDeVentas.HistorialQueCuenta.Todo : ReportesDeVentas.HistorialQueCuenta.De(marca);
+            var (historialTickets, historialCentavos) = cuenta?.Recortar(rango.DesdeUtc, rango.HastaUtc) is (var desde, var hasta) && desde < hasta
+                ? await HistorialAsync(sucursal, new Rango(desde, hasta), ct)
+                : (0, 0L);
             var tamano = pagina is null ? Math.Max(listados, 1) : TicketsPorPagina;
             var ventas = await TicketsAsync(sucursal, rango, deCaja, pagina is { } p ? (p * TicketsPorPagina, TicketsPorPagina) : null, ct);
             return new VentasPorPeriodoDto(primero, ultimo, hoy, deCaja, cajas, ventas, listados, pagina ?? 0, tamano, totales, dias, historialTickets,
-                historialCentavos, piloto);
+                historialCentavos, piloto, ReportesDeVentas.EnElReporte(marca, compara: false));
         }, ct);
     }
 

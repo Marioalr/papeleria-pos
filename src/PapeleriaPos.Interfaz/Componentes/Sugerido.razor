@@ -33,6 +33,10 @@
         </span>
     </div>
 
+    @if (_sugerido?.Nota is { } nota)
+    {
+        <div class="vn-alerta info" id="sug-piloto"><Ico Nombre="info" /><div><span>@nota</span></div></div>
+    }
     @if (_sugerido is null)
     {
         <p class="@(_error is null ? "" : "error")">@(_error ?? "Calculando…")</p>

@@ -1909,6 +1909,9 @@ img.vn-foto { display: block; object-fit: contain; }
 .vn-puente-lista li { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 8px; border: 1px solid var(--vn-linea); border-radius: 6px; font-size: 13px; }
 .vn-puente-motivo { color: var(--vn-suave); }
 .vn-puente-anotacion { display: flex; align-items: flex-start; gap: 6px; }
+/* La revisión de una venta «a mano»: los tickets de eleventa que pueden ser ella, con el cursor en uno (flechas y Enter). */
+.vn-puente-opcion { padding: 4px 6px; border-radius: 4px; cursor: pointer; }
+.vn-puente-opcion.activa { background: var(--vn-renglon); outline: 2px solid var(--vn-borde); font-weight: 600; }
 
 /* ── Productos › Temporadas y Tarjetas de precio (entrega 13, parte 3): la lista del año pasado con sus precios, la hoja, las
    tarjetas y el resumen al terminarla. Tablas como las de las páginas (.vn-tabla), con el lugar de la mesa como grupo. ── */

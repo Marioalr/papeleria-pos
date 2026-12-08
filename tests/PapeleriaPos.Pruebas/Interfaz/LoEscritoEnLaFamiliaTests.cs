@@ -24,7 +24,12 @@ public sealed class LoEscritoEnLaFamiliaTests : IAsyncLifetime
     [
         ("Encaje 1.0 V Colores X Metro", "9900000011001"), ("Encaje 1.5 V/Colores X Metro", "9900000011002"),
         ("Encaje 12.0 V Colores X Metro", "9900000011003"),
+        // Para las flechas: con «colores metro» salen arriba y abajo de los encajes (la cinta también se vendió, y por su nombre va antes; el tul, después).
+        (Cinta, "9900000011004"), (Tul, "9900000011005"),
     ];
+
+    private const string Cinta = "Cinta Roja Colores X Metro";
+    private const string Tul = "Tul Blanco Colores X Metro";
 
     private const string ElDe1 = "Encaje 1.0 V Colores X Metro";
     private const string ElMasVendido = "Encaje 1.5 V/Colores X Metro";
@@ -55,8 +60,10 @@ public sealed class LoEscritoEnLaFamiliaTests : IAsyncLifetime
             ? await Leer<TurnoDto>(await http.PostAsJsonAsync("api/turnos", new SolicitudTurno(caja.Id, cajero.UsuarioId, 50000)))
             : await Leer<TurnoDto>(respuesta);
         var masVendido = variantes[ElMasVendido];
+        var cinta = variantes[Cinta];
         await Leer<TicketDto>(await http.PostAsJsonAsync("api/ventas", new SolicitudCobro(caja.Id, turno.Id, cajero.UsuarioId,
-            [new LineaSolicitada(masVendido.Id!.Value, masVendido.Presentaciones[0].Id!.Value, 2000)], [new CobroSolicitado(FormaPago.Efectivo, 2000)])));
+            [new LineaSolicitada(masVendido.Id!.Value, masVendido.Presentaciones[0].Id!.Value, 2000),
+                new LineaSolicitada(cinta.Id!.Value, cinta.Presentaciones[0].Id!.Value, 5000)], [new CobroSolicitado(FormaPago.Efectivo, 7000)])));
         // Lo vendido se cuenta una vez al día; aquí, como si fuera otro día.
         _servicio.Fabrica.Services.GetRequiredService<PapeleriaPos.Servicio.CatalogoEnMemoria>().Invalidar();
         await _servicio.CatalogoAlDiaAsync();
@@ -254,6 +261,131 @@ public sealed class LoEscritoEnLaFamiliaTests : IAsyncLifetime
         Assert.DoesNotContain((await v.Pantalla.LeerAsync()).Elementos, e => e.Clase == "vn-apartados");
         await v.EscanearAsync("");
         Assert.Single(await VentaConCopia.RenglonesAsync(v.Pantalla));
+        Assert.Empty(v.Pantalla.Errores);
+    }
+
+    // ── ↑ ↓ con la familia desplegada, al salir de ella y al regresar (el dueño, 2026-12-07: «si te pasas un poco no puedes volver
+    // rápido al final del menú»). Con «colores metro» la lista es la cinta, los encajes y el tul. ──
+
+    private const string Buscado = "colores metro";
+
+    /// <summary>Lo que tiene el cursor: «familia», «Cinta…», «Tul…» o el valor («1.0», «1.5», «12.0»).</summary>
+    private static async Task<string> CursorAsync(VentaConCopia v)
+    {
+        var activo = (await v.Pantalla.LeerAsync()).Elementos.Single(e => e.Clase?.Split(' ') is { } c && c.Contains("vn-res") && c.Contains("activa"));
+        var clases = activo.Clase!.Split(' ');
+        var texto = PantallaSinNavegador.Limpio(activo.Texto);
+        if (clases.Contains("vn-fam"))
+            return "familia";
+        if (clases.Contains("vn-res-valor"))
+            return texto.Split(' ')[0].Replace("más", "", StringComparison.Ordinal);
+        return texto.StartsWith(Cinta, StringComparison.Ordinal) ? Cinta : texto.StartsWith(Tul, StringComparison.Ordinal) ? Tul : texto;
+    }
+
+    /// <summary>Busca, baja hasta los encajes y los despliega: el cursor queda en el 1.5, lo que agrega Enter.</summary>
+    private static async Task DesplegarLosEncajesAsync(VentaConCopia v)
+    {
+        await EscribirAsync(v, Buscado);
+        Assert.Equal(Cinta, await CursorAsync(v));
+        await TeclaAsync(v, "ArrowDown", Buscado);
+        Assert.Equal("familia", await CursorAsync(v));
+        await TeclaAsync(v, "ArrowRight", Buscado);
+        Assert.Equal("1.5", await CursorAsync(v));
+    }
+
+    /// <summary>Las teclas, con el cuadro vacío; dice dónde quedó el cursor tras cada una.</summary>
+    private static Task<List<string>> FlechasAsync(VentaConCopia v, params string[] teclas) => FlechasConAsync(v, "", teclas);
+
+    /// <summary>Las teclas con <paramref name="enElCuadro"/> en el cuadro, como las manda caja.js.</summary>
+    private static async Task<List<string>> FlechasConAsync(VentaConCopia v, string enElCuadro, params string[] teclas)
+    {
+        var donde = new List<string>();
+        foreach (var tecla in teclas)
+        {
+            await TeclaAsync(v, tecla, enElCuadro);
+            donde.Add(await CursorAsync(v));
+        }
+        return donde;
+    }
+
+    [Fact]
+    public async Task Con_la_familia_desplegada_las_flechas_salen_de_ella_y_regresan_a_su_ultimo_valor()
+    {
+        await using var v = await VentaConCopia.AbrirAsync(_servicio, _baseLocal);
+        await DesplegarLosEncajesAsync(v);
+        // ↓ pasa del último valor al tul y no regresa a la familia; ↑ vuelve al último valor (antes saltaba al primero).
+        Assert.Equal(["12.0", Tul, Tul], await FlechasAsync(v, "ArrowDown", "ArrowDown", "ArrowDown"));
+        Assert.Equal(["12.0", "1.5", "1.0", "familia", Cinta, Cinta], await FlechasAsync(v, "ArrowUp", "ArrowUp", "ArrowUp", "ArrowUp", "ArrowUp", "ArrowUp"));
+        // De arriba hacia abajo otra vez, por toda la familia.
+        Assert.Equal(["familia", "1.0", "1.5", "12.0", Tul], await FlechasAsync(v, "ArrowDown", "ArrowDown", "ArrowDown", "ArrowDown", "ArrowDown"));
+        Assert.Empty(v.Pantalla.Errores);
+    }
+
+    [Fact]
+    public async Task Con_la_familia_desplegada_Enter_y_Ctrl_Enter_usan_el_renglon_del_cursor_aunque_este_fuera_de_ella()
+    {
+        await using var v = await VentaConCopia.AbrirAsync(_servicio, _baseLocal);
+        // Enter en el tul, abajo de la familia: el tul (antes agregaba el 1.5).
+        await DesplegarLosEncajesAsync(v);
+        await FlechasAsync(v, "ArrowDown", "ArrowDown");
+        await v.EscanearAsync("");
+        Assert.StartsWith($"1 {Tul}", Assert.Single(await VentaConCopia.RenglonesAsync(v.Pantalla)));
+
+        // Ctrl+Enter en la cinta, arriba de la familia, la aparta a ella; Enter agrega solo lo apartado.
+        await DesplegarLosEncajesAsync(v);
+        await FlechasAsync(v, "ArrowUp", "ArrowUp", "ArrowUp");
+        await TeclaAsync(v, "Ctrl+Enter", "");
+        await v.EscanearAsync("");
+        var renglones = await VentaConCopia.RenglonesAsync(v.Pantalla);
+        Assert.Equal(2, renglones.Count);
+        Assert.Contains(renglones, r => r.StartsWith($"1 {Cinta}", StringComparison.Ordinal));
+
+        // Enter en el renglón de la familia: lo que dice su renglón, el 1.5.
+        await DesplegarLosEncajesAsync(v);
+        Assert.Equal(["1.0", "familia"], await FlechasAsync(v, "ArrowUp", "ArrowUp"));
+        await v.EscanearAsync("");
+        renglones = await VentaConCopia.RenglonesAsync(v.Pantalla);
+        Assert.Equal(3, renglones.Count);
+        Assert.Contains(renglones, r => r.StartsWith($"1 {ElMasVendido}", StringComparison.Ordinal));
+        Assert.Empty(v.Pantalla.Errores);
+    }
+
+    [Fact]
+    public async Task Con_el_cursor_fuera_de_la_familia_lo_escrito_sigue_buscando_dentro_de_ella()
+    {
+        await using var v = await VentaConCopia.AbrirAsync(_servicio, _baseLocal);
+        // Escribir con el cursor en el tul lo lleva a lo que queda de la familia.
+        await DesplegarLosEncajesAsync(v);
+        await FlechasAsync(v, "ArrowDown", "ArrowDown");
+        await EscribirAsync(v, "12");
+        Assert.Equal("12.0", await CursorAsync(v));
+        // Ya filtrado, ↓ ↑ siguen desde ahí.
+        Assert.Equal([Tul, "12.0", "familia"], await FlechasConAsync(v, "12", "ArrowDown", "ArrowUp", "ArrowUp"));
+
+        // Una flecha que llega con lo escrito sin filtrar todavía: primero se filtra (el cursor va al 12.0) y luego da su paso.
+        await TeclaAsync(v, "Escape", "12");
+        await DesplegarLosEncajesAsync(v);
+        await FlechasAsync(v, "ArrowDown", "ArrowDown");
+        Assert.Equal(Tul, await CursorAsync(v));
+        await TeclaAsync(v, "ArrowUp", "12");
+        Assert.Equal("familia", await CursorAsync(v));
+        Assert.Empty(v.Pantalla.Errores);
+    }
+
+    [Fact]
+    public async Task Con_el_cursor_fuera_de_la_familia_la_cantidad_se_escribe_como_siempre()
+    {
+        await using var v = await VentaConCopia.AbrirAsync(_servicio, _baseLocal);
+        await DesplegarLosEncajesAsync(v);
+        await FlechasAsync(v, "ArrowDown", "ArrowDown");
+        // «3» todavía es filtro (ningún tamaño empieza con 3: el cursor va al renglón de la familia); «3*» ya es la cantidad y el cursor
+        // vuelve a lo que agrega Enter.
+        await EscribirAsync(v, "3");
+        Assert.Equal("familia", await CursorAsync(v));
+        await EscribirAsync(v, "3*");
+        Assert.Equal("1.5", await CursorAsync(v));
+        await v.EscanearAsync("3*");
+        Assert.StartsWith($"3 {ElMasVendido}", Assert.Single(await VentaConCopia.RenglonesAsync(v.Pantalla)));
         Assert.Empty(v.Pantalla.Errores);
     }
 }
