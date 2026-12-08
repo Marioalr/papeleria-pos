@@ -153,6 +153,7 @@ public sealed class RedCifradaDeLaCajaTests : IAsyncLifetime
     {
         var error = await Assert.ThrowsAsync<ErrorCaja>(() => AltaCifrada.AbrirAsync(Direccion(Uri.UriSchemeHttp), Direccion(Uri.UriSchemeHttp).Port));
         Assert.Equal("sin-red-cifrada", error.Codigo);
+        Assert.Equal(AltaCifrada.SinCifrar, error.Message);
     }
 
     /// <summary>La caja con la llave nueva prueba a su caja principal con la identidad versión 2, por TLS (y no baja a la de antes).</summary>

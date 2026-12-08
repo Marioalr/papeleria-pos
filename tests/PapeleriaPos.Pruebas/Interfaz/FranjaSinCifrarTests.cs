@@ -153,6 +153,14 @@ public sealed class FranjaSinCifrarTests : IDisposable
         Assert.Contains(".franja-contingencia { padding: 6px 12px; font-weight: 600; text-align: center; }", css, StringComparison.Ordinal);
         Assert.Contains("body { font-family: \"Segoe UI\", system-ui, sans-serif; font-size: 15px;", css, StringComparison.Ordinal);
         Assert.Contains(".caja { height: 100vh; display: flex; flex-direction: column; }", css, StringComparison.Ordinal);
+        // La tarjeta del alta (ConfigurarCaja: «tarjeta ancha»): 640 px con su relleno y su borde adentro; el error, en la letra del cuerpo.
+        Assert.Contains("* { box-sizing: border-box; }", css, StringComparison.Ordinal);
+        Assert.Contains(".tarjeta { background: #fff; border: 1px solid var(--borde); border-radius: 8px; padding: 24px 28px; width: 380px;", css,
+            StringComparison.Ordinal);
+        Assert.Contains(".tarjeta.ancha { width: 640px; }", css, StringComparison.Ordinal);
+        Assert.Contains(".error { color: var(--error); margin: 4px 0; }", css, StringComparison.Ordinal);
+        Assert.Contains("<div class=\"tarjeta ancha configurar-caja\">",
+            ContratoDelInstaladorTests.Leer("src", "PapeleriaPos.Interfaz", "Componentes", "ConfigurarCaja.razor"), StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -163,7 +171,7 @@ public sealed class FranjaSinCifrarTests : IDisposable
     [Fact]
     public void Las_frases_de_sin_cifrar_caben_en_un_renglon_de_la_franja()
     {
-        using var letra = new SKFont(LetraDeLaFranja(), TamanoDeLetra);
+        using var letra = new SKFont(Letra("seguisb.ttf", "DejaVuSans-Bold.ttf"), TamanoDeLetra);
         foreach (var frase in new[] { AvisosDeRed.SinCifrar, AvisosDeRed.SinEntrarAlCifrado(5082) })
         {
             Assert.True(Renglones(frase, AnchoDeLaVentana - Relleno, letra) == 1,
@@ -172,7 +180,25 @@ public sealed class FranjaSinCifrarTests : IDisposable
         }
     }
 
-    /// <summary>Los renglones de un texto centrado que se parte por los espacios, como lo hace el navegador.</summary>
+    /// <summary>Lo de adentro de la tarjeta del alta: 640 px menos su relleno (28 a cada lado) y su borde (1 a cada lado).</summary>
+    private const float AnchoDeLaTarjetaDelAlta = 640 - 2 * 28 - 2 * 1;
+
+    /// <summary>
+    /// Lo que dice el alta cuando la caja principal no contesta cifrado: una frase para los dos casos (una de antes, o una actualizada que no
+    /// deja entrar por su puerto), porque desde ahí no se distinguen. Sale solo en la tarjeta del alta, en la letra del cuerpo: cabe en tres
+    /// renglones, contados con Segoe UI donde está y con DejaVu Sans, más ancha, donde no. Con la de antes eran dos.
+    /// </summary>
+    [Fact]
+    public void La_frase_del_alta_sin_red_cifrada_dice_que_hacer_en_los_dos_casos_y_cabe_en_tres_renglones()
+    {
+        Assert.Equal("La caja principal no contesta por la red cifrada, y el alta de una caja ya solo va cifrada: actualízala o, si ya está "
+            + "actualizada, vuelve a correr ahí su actualización (abre el 5082).", AltaCifrada.SinCifrar);
+        using var letra = new SKFont(Letra("segoeui.ttf", "DejaVuSans.ttf"), TamanoDeLetra);
+        var renglones = Renglones(AltaCifrada.SinCifrar, AnchoDeLaTarjetaDelAlta, letra);
+        Assert.True(renglones <= 3, $"La frase del alta va en {renglones} renglones de {AnchoDeLaTarjetaDelAlta:N0} px.");
+    }
+
+    /// <summary>Los renglones de un texto que se parte por los espacios, como lo hace el navegador.</summary>
     private static int Renglones(string texto, float ancho, SKFont letra)
     {
         var renglones = 1;
@@ -192,24 +218,24 @@ public sealed class FranjaSinCifrarTests : IDisposable
     }
 
     /// <summary>
-    /// La letra de la franja: Segoe UI Semibold, la de la caja, donde está (Windows); si no, DejaVu Sans Bold, más ancha (el SkiaSharp de Linux
-    /// de este repo no trae quién busque las fuentes del sistema: se lee del archivo).
+    /// Una letra de la caja, de su archivo: la de Windows donde está (Segoe UI), y si no, la de DejaVu Sans que se le da, más ancha (el SkiaSharp
+    /// de Linux de este repo no trae quién busque las fuentes del sistema).
     /// </summary>
-    private static SKTypeface LetraDeLaFranja()
+    private static SKTypeface Letra(string enWindows, string enLinux)
     {
         var candidatas = new List<string>
         {
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Fonts), "seguisb.ttf"),
-            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-            "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf",
-            "/usr/share/fonts/dejavu/DejaVuSans-Bold.ttf",
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Fonts), enWindows),
+            $"/usr/share/fonts/truetype/dejavu/{enLinux}",
+            $"/usr/share/fonts/TTF/{enLinux}",
+            $"/usr/share/fonts/dejavu/{enLinux}",
         };
         if (Directory.Exists("/usr/share/fonts"))
-            candidatas.AddRange(Directory.EnumerateFiles("/usr/share/fonts", "DejaVuSans-Bold.ttf", SearchOption.AllDirectories));
+            candidatas.AddRange(Directory.EnumerateFiles("/usr/share/fonts", enLinux, SearchOption.AllDirectories));
         foreach (var ruta in candidatas)
             if (Path.IsPathRooted(ruta) && File.Exists(ruta) && SKTypeface.FromFile(ruta) is { } letra)
                 return letra;
-        throw new InvalidOperationException("No se encontró la letra para medir la franja (Segoe UI Semibold o DejaVu Sans Bold).");
+        throw new InvalidOperationException($"No se encontró la letra para medir ({enWindows} o {enLinux}).");
     }
 
     // ── La caja y su caja principal de mentiras ──

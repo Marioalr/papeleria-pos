@@ -52,7 +52,7 @@ public sealed class ReglaDelPuertoCifradoTests
         // Si falta la revisa antes (no la pone dos veces) y después (si no quedó, no la da por puesta).
         Assert.Equal(2, Regex.Matches(abrir, @"\(Regla(-Esta)? \$reglaCifrado\)").Count);
         // Si no quedó: el aviso, lo que dijo netsh y la línea para abrirla a mano.
-        Assert.Contains("AVISO: no se pudo abrir en el firewall el puerto cifrado (5082).", abrir);
+        Assert.Contains("AVISO: no se pudo abrir en el firewall el puerto cifrado (5082)", abrir);
         Assert.Contains("Lo que dijo netsh: $dijo", abrir);
         Assert.Contains("en PowerShell como administrador", abrir);
         Assert.Contains(ParaCopiar, abrir);
@@ -73,6 +73,33 @@ public sealed class ReglaDelPuertoCifradoTests
         var quitar = Regex.Match(Script("instalar-servicio.ps1"), @"^if \(\$Quitar\) \{.*?^\}", RegexOptions.Multiline | RegexOptions.Singleline);
         Assert.True(quitar.Success, "No está «if ($Quitar)» en instalar-servicio.ps1");
         Assert.Contains("netsh advfirewall firewall delete rule name=\"$reglaCifrado\"", quitar.Value);
+    }
+
+    /// <summary>
+    /// En actualizar.ps1 el aviso solo dice qué falló y qué quiere decir, no cómo quedó la caja: también sale con «ya está instalada», con el
+    /// servicio que puede estar detenido. Lo de otro firewall es una pista: dice sin condiciones que ahí también hay que abrirlo, y nunca
+    /// detiene nada ni avienta un error hacia afuera.
+    /// </summary>
+    [Fact]
+    public void En_actualizar_el_aviso_no_dice_como_quedo_y_la_pista_de_otro_firewall_no_detiene_nada()
+    {
+        var script = Script("actualizar.ps1");
+        var abrir = Funcion(script, "Abrir-El-Cifrado");
+        Assert.Contains("'AVISO: no se pudo abrir en el firewall el puerto cifrado (5082): las otras cajas y los celulares no entran por la red "
+            + "cifrada hasta abrirlo.'", abrir);
+        Assert.DoesNotMatch(@"AVISO:[^\n]*\b(quedo|vende|actualizada|instalad)", abrir);
+
+        var otro = Funcion(script, "Otro-Firewall");
+        Assert.Contains("\"Ojo: esta PC tiene otro firewall ($($otros -join ', ')). Abre ahi tambien el puerto TCP 5082 para la red local: hasta "
+            + "abrirlo, las otras cajas y los celulares no entran por la red cifrada.\"", otro);
+        Assert.DoesNotMatch(@"\b(Terminar|Salir|Regresar|Fallo|exit|throw|break)\b", otro);
+        // Lo único que puede fallar (leer Windows Security) va dentro de su try, y su catch solo regresa.
+        var intento = Regex.Match(otro, @"try \{(?<dentro>.*?)\} catch \{ return \}", RegexOptions.Singleline);
+        Assert.True(intento.Success, "Otro-Firewall sin «try { … } catch { return }»");
+        Assert.Contains("Get-CimInstance", intento.Groups["dentro"].Value);
+        Assert.Contains("-ErrorAction Stop", intento.Groups["dentro"].Value);
+        Assert.DoesNotContain("-ErrorAction Stop", otro.Replace(intento.Value, ""));
+        Assert.DoesNotMatch("[áéíóúñÁÉÍÓÚÑ]", otro);
     }
 
     [Fact]
