@@ -48,7 +48,8 @@ public sealed class MarcaDelCelularEnF2Tests
         Assert.Contains("En el ticket de Celular de Luis", PantallaSinNavegador.Limpio(tarjeta.Texto));
         Assert.Contains("va en el ticket de Celular de Luis", tarjeta.Atributos["aria-label"]?.ToString());
         Assert.Equal("false", tarjeta.Atributos["aria-disabled"]?.ToString());
-        await p.OprimirAsync(tarjeta);
+        // Con el mouse se elige con su palomita (2026-12-07: un clic en la tarjeta solo la señala).
+        await p.OprimirAsync(await p.PorIdAsync($"imp-marca-m{trabajo.Id:N}"));
         Assert.Equal("true", (await p.PorIdAsync($"imp-m{trabajo.Id:N}")).Atributos["aria-checked"]?.ToString());
         Assert.Empty(p.Errores);
     }
