@@ -282,6 +282,32 @@ function Regla([string]$cual) {
     $esta
 }
 
+# El 5082 (TLS) para la red local, si falta: la misma regla que actualizar.ps1 e instalar-servicio.ps1. Si no se puede, lo dice con que
+# hacer y sigue (auditoria 2, 2G): el programa queda puesto y las cajas siguen por el 5080 hasta abrirlo.
+function Abrir-El-Cifrado {
+    $antes = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    $dijo = ''
+    try {
+        if (Regla $reglaCifrado) { return }
+        $dijo = @(netsh advfirewall firewall add rule name="$reglaCifrado" dir=in action=allow protocol=TCP localport=5082 remoteip=localsubnet profile=any 2>&1 |
+            ForEach-Object { "$_".Trim() } | Where-Object { $_ }) -join ' '
+        if (Regla $reglaCifrado) {
+            Escribir "Firewall: se abrio el 5082 para la red local, cifrado ($reglaCifrado)."
+            return
+        }
+    } catch {
+        $dijo = "$dijo $(Mensaje $_)".Trim()
+    } finally {
+        $ErrorActionPreference = $antes
+        $global:LASTEXITCODE = 0
+    }
+    Escribir 'AVISO: no se pudo abrir en el firewall el puerto cifrado (5082). El programa quedo puesto, pero las otras cajas y los celulares no entran por la red cifrada hasta abrirlo.'
+    if ($dijo) { Escribir "  Lo que dijo netsh: $dijo" }
+    Escribir '  Para abrirlo, en PowerShell como administrador:'
+    Escribir "  netsh advfirewall firewall add rule name=`"$reglaCifrado`" dir=in action=allow protocol=TCP localport=5082 remoteip=localsubnet profile=any"
+}
+
 function Leer-Estado {
     try { Invoke-RestMethod -Uri $estadoUrl -UseBasicParsing -TimeoutSec 5 } catch { $null }
 }
@@ -1604,10 +1630,7 @@ function Instalar {
             netsh advfirewall firewall add rule name="$reglaCajas" dir=in action=allow protocol=TCP localport=5080 remoteip=localsubnet profile=any | Out-Null
             Escribir "Firewall: se abrio el 5080 para la red local ($reglaCajas)."
         }
-        if (-not (Regla $reglaCifrado)) {
-            netsh advfirewall firewall add rule name="$reglaCifrado" dir=in action=allow protocol=TCP localport=5082 remoteip=localsubnet profile=any | Out-Null
-            Escribir "Firewall: se abrio el 5082 para la red local, cifrado ($reglaCifrado)."
-        }
+        Abrir-El-Cifrado
         if ($rol -eq 'unica') {
             if (Regla $reglaBuscar) {
                 netsh advfirewall firewall delete rule name="$reglaBuscar" | Out-Null

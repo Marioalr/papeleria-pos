@@ -38,6 +38,37 @@ $destino = Join-Path $env:ProgramFiles 'PapeleriaPos\Servicio'
 $datos = Join-Path $env:ProgramData 'PapeleriaPos'
 $configuracion = Join-Path $datos 'servicio.json'
 
+# Si esta la regla del firewall con ese nombre.
+function Regla-Esta([string]$cual) {
+    netsh advfirewall firewall show rule name="$cual" | Out-Null
+    $esta = $LASTEXITCODE -eq 0
+    $global:LASTEXITCODE = 0
+    $esta
+}
+
+# El 5082 (TLS) para la red local, si falta: la misma regla que actualizar.ps1 e instalar-pc.ps1. Si no se puede, lo dice con que hacer y
+# sigue (auditoria 2, 2G): el servicio queda instalado y las cajas siguen por el 5080 hasta abrirlo.
+function Abrir-El-Cifrado {
+    $antes = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    $dijo = ''
+    try {
+        if (Regla-Esta $reglaCifrado) { return }
+        $dijo = @(netsh advfirewall firewall add rule name="$reglaCifrado" dir=in action=allow protocol=TCP localport=5082 remoteip=localsubnet profile=any 2>&1 |
+            ForEach-Object { "$_".Trim() } | Where-Object { $_ }) -join ' '
+        if (Regla-Esta $reglaCifrado) { return }
+    } catch {
+        $dijo = "$dijo $($_.Exception.Message)".Trim()
+    } finally {
+        $ErrorActionPreference = $antes
+        $global:LASTEXITCODE = 0
+    }
+    Write-Host 'AVISO: no se pudo abrir en el firewall el puerto cifrado (5082). El servicio quedo instalado, pero las otras cajas y los celulares no entran por la red cifrada hasta abrirlo.' -ForegroundColor Yellow
+    if ($dijo) { Write-Host "  Lo que dijo netsh: $dijo" -ForegroundColor Yellow }
+    Write-Host '  Para abrirlo, en PowerShell como administrador:' -ForegroundColor Yellow
+    Write-Host "  netsh advfirewall firewall add rule name=`"$reglaCifrado`" dir=in action=allow protocol=TCP localport=5082 remoteip=localsubnet profile=any" -ForegroundColor Yellow
+}
+
 if ([Environment]::Is64BitOperatingSystem -and -not [Environment]::Is64BitProcess) {
     throw 'Esta es la ventana de PowerShell de 32 bits (x86): abre Windows PowerShell (sin x86) como administrador.'
 }
@@ -108,7 +139,7 @@ sc.exe failureflag $nombre 1 | Out-Null
 
 netsh advfirewall firewall add rule name="$reglaCajas" dir=in action=allow protocol=TCP localport=5080 remoteip=localsubnet profile=any | Out-Null
 # La red de la tienda cifrada (TLS con el certificado propio del servicio; docs/propuestas/sesion-y-tls.md), solo la red local, como el 5080.
-netsh advfirewall firewall add rule name="$reglaCifrado" dir=in action=allow protocol=TCP localport=5082 remoteip=localsubnet profile=any | Out-Null
+Abrir-El-Cifrado
 if ($SinBuscarEnLaRed) {
     # «La única caja»: nadie la busca en la red (la de una instalación de antes, si quedó, se quita).
     netsh advfirewall firewall delete rule name="$reglaBuscar" | Out-Null
