@@ -1,3 +1,6 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Globalization;
 using FirebirdSql.Data.FirebirdClient;
 using PapeleriaPos.Eleventa;
 using Xunit.Abstractions;
@@ -62,6 +65,17 @@ public sealed class EleventaDePrueba : IAsyncDisposable
     private const int ConexionPerdidaAlEscribir = 335544727;
     private const int ReintentosAlCrear = 2;
 
+    // Los dos errores de Firebird al borrar una base que otra conexión tiene abierta: isc_lock_timeout e isc_obj_in_use.
+    private const int EsperaDelCandado = 335544510;
+    private const int BaseEnUso = 335544453;
+    private static readonly TimeSpan EsperaAlBorrar = TimeSpan.FromSeconds(30);
+
+    /// <summary>Las bases que existen ahora (su archivo en el servidor), para que <see cref="EsDePrueba"/> las reconozca.</summary>
+    private static readonly ConcurrentDictionary<string, byte> Vivas = new(StringComparer.Ordinal);
+
+    /// <summary>Si es la base de un eleventa de prueba que sigue vivo (<c>Eleventa:Base</c> de un servicio de prueba).</summary>
+    public static bool EsDePrueba(string? archivo) => archivo is not null && Vivas.ContainsKey(archivo);
+
     /// <summary>
     /// Crea la base y le pone el esquema. Si en eso se pierde la conexión, espera un segundo y empieza de nuevo con otro nombre,
     /// hasta <see cref="ReintentosAlCrear"/> veces, y cada vez deja una línea en la salida de la prueba. En el CI, una vez, las
@@ -83,6 +97,7 @@ public sealed class EleventaDePrueba : IAsyncDisposable
                     await EjecutarAsync(conexion, sentencia);
                 // La versión de la base, la de la tienda: el puente solo escribe en una versión probada (VersionDeEleventa).
                 await EjecutarAsync(conexion, $"INSERT INTO SCHEMA_INFO (VERSION_DB) VALUES ({VersionDeEleventa.DeLaTienda})");
+                Vivas[servidor.Base] = 0;
                 return new EleventaDePrueba(servidor, conexion);
             }
             catch (FbException e) when (reintento < ReintentosAlCrear
@@ -216,12 +231,46 @@ public sealed class EleventaDePrueba : IAsyncDisposable
     /// todas (<c>FbConnection.ClearAllPools</c>), como en las de SQLite (<see cref="ArchivosDePrueba"/>). Hoy ninguna se
     /// guarda (<see cref="ServidorEleventa.Cadena"/> va sin pool), así que no le movía nada a las demás pruebas; esto solo
     /// evita que lo haga si un día se guardan.
+    /// <para>
+    /// Si otra conexión todavía tiene la base abierta, vuelve a intentarlo cada cuarto de segundo, hasta <see cref="EsperaAlBorrar"/>.
+    /// Es la segunda línea: el servicio de prueba ya espera la vuelta de su bandeja antes de detenerse
+    /// (<see cref="Servicio.ServicioDePrueba.DisposeAsync"/>), pero otra llamada a Firebird que el servicio dejó de esperar sin cancelarla
+    /// (<see cref="FirebirdSinCancelar"/>) puede seguir un momento. Cuando espera, deja una línea en la salida de la prueba; pasado el
+    /// límite, deja también su línea y la prueba falla diciendo que la base seguía en uso, para que no se esconda una conexión que
+    /// alguien deja abierta. El trabajo «firebird» cuenta esas líneas en la última de su paso «Bitácora de Firebird».
+    /// </para>
     /// </summary>
     public async ValueTask DisposeAsync()
     {
         await Conexion.DisposeAsync();
         FbConnection.ClearPool(_cadena);
-        await FbConnection.DropDatabaseAsync(_cadena);
+        var desde = Stopwatch.StartNew();
+        for (var intento = 1; ; intento++)
+        {
+            try
+            {
+                await FbConnection.DropDatabaseAsync(_cadena);
+                Vivas.TryRemove(Servidor.Base, out _);
+                if (intento > 1)
+                    // Con la consola, como el reintento de CrearAsync: el runner la guarda en la salida de la prueba (el .trx).
+                    Console.WriteLine($"La base de prueba seguía en uso al borrarla ({Path.GetFileName(Servidor.Base)}); se borró en el " +
+                        $"intento {intento}, a los {desde.Elapsed.TotalSeconds.ToString("0.0", CultureInfo.InvariantCulture)} s.");
+                return;
+            }
+            catch (FbException e) when (e.Errors.Any(x => x.Number is EsperaDelCandado or BaseEnUso))
+            {
+                if (desde.Elapsed >= EsperaAlBorrar)
+                {
+                    Console.WriteLine($"La base de prueba seguía en uso al borrarla ({Path.GetFileName(Servidor.Base)}); se dejó de intentar " +
+                        $"en el intento {intento}, a los {desde.Elapsed.TotalSeconds.ToString("0.0", CultureInfo.InvariantCulture)} s.");
+                    throw new InvalidOperationException(
+                        $"La base de prueba {Path.GetFileName(Servidor.Base)} seguía en uso después de " +
+                        $"{EsperaAlBorrar.TotalSeconds.ToString(CultureInfo.InvariantCulture)} s y {intento} intentos de borrarla: alguna " +
+                        "conexión a ella quedó abierta.", e);
+                }
+                await Task.Delay(TimeSpan.FromMilliseconds(250));
+            }
+        }
     }
 
     private static async Task EjecutarAsync(FbConnection c, string sql, params (string Nombre, object? Valor)[] parametros)
