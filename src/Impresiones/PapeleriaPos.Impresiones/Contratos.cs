@@ -480,9 +480,19 @@ public sealed record SolicitudPapelImpresion(Guid UsuarioId, Guid VarianteId);
 /// Las impresoras activas con sus propios consumibles (2026-11-03: la L5590, con sus botellas): las demás usan los de arriba. Esos se
 /// cambian aquí aunque haya Control Print (allá no están), con «Configurar la impresora».
 /// </param>
+/// <param name="HojasLlenas">
+/// Por cada impresora activa, lo que cuesta de tinta una hoja carta llena de negro según el modelo (2026-12-07): solo se muestra. Vacío en un
+/// servicio de antes.
+/// </param>
 public sealed record EstadoCostosImpresionDto(
     CostosImpresionDto Costos, bool DeControlPrint, DateTime? LeidosLocal, DateTime? GuardadosLocal, string? Aviso, IReadOnlyList<string> Faltan,
-    bool PuedeCambiar, IReadOnlyList<ConsumiblesImpresoraDto>? Impresoras = null);
+    bool PuedeCambiar, IReadOnlyList<ConsumiblesImpresoraDto>? Impresoras = null, IReadOnlyList<HojaLlenaDto>? HojasLlenas = null);
+
+/// <summary>
+/// Lo que cuesta de tinta, según el modelo, una hoja carta llena de negro en esa impresora, a calidad normal en papel normal, con sus cartuchos
+/// (o botellas) y su calibración (<see cref="Medicion.CostCalculator.FullBlackLetterSheetInk"/>).
+/// </summary>
+public sealed record HojaLlenaDto(int Numero, string Nombre, long TintaCentavos);
 
 /// <summary>Los consumibles propios de una impresora (2026-11-03): la tinta de la L5590 va en botellas y no usa los cartuchos de la sucursal.</summary>
 /// <param name="Numero">El de la impresora.</param>

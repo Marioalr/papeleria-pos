@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using PapeleriaPos.Eleventa;
@@ -101,36 +102,72 @@ public sealed class HistorialPorTramosConEleventaTests
         Assert.Equal(historial.Count, despues.Count);
     }
 
+    /// <summary>Lo que dice la pantalla del puente con el respaldo de eleventa obligatorio y sin la ruta de gbak: no se le manda nada.</summary>
+    private const string SinRespaldo = "No se manda nada a eleventa: falta configurar su respaldo. La venta sigue; avísale al dueño.";
+
+    /// <summary>
+    /// La orilla: el puente ya escribió la venta en eleventa (con su marca), pero la bandeja no guarda su número (como si la red se hubiera
+    /// cortado justo después de escribirla). La lectura no la mete al historial.
+    /// <para>
+    /// Dos vidas del servicio sobre la misma base. En la primera se cobra y el puente la escribe. Al desecharla se detienen su bandeja y su
+    /// lectura, y ya nada de ella corre. Entonces la prueba le quita a la bandeja el número. La segunda vida lee con el respaldo de eleventa
+    /// obligatorio y sin la ruta de gbak: así no escribe en eleventa (<see cref="OpcionesEleventa.RespaldoObligatorio"/>; lo dice la
+    /// pantalla del puente). Su bandeja corre, pero no busca la venta por su marca ni le vuelve a poner su número antes de la lectura. Con un
+    /// solo servicio, la vuelta que despertó «mandar» podía leer la bandeja después de que la prueba le quitó el número y ponérselo otra vez
+    /// (la carrera que salió en el CI, siempre en el guardia de abajo).
+    /// </para>
+    /// </summary>
     [FactConFirebird]
     public async Task Un_ticket_que_ya_esta_en_eleventa_con_la_marca_del_puente_sin_que_la_bandeja_guarde_su_numero_no_entra_al_historial()
     {
         var (e, _) = await PilotoDePrueba.EleventaAsync();
         await using var eleventa = e;
         await using var servicio = await ServicioDePrueba.CrearAsync(ConHistorial(e.Servidor));
-        var c = await AbrirAsync(servicio, await MapearAsync(servicio));
-        await EsperarPrimeraLecturaAsync(c);
-        var venta = await CobrarAsync(c, plumas: 2);
-        await MandarAsync(c);
+        var variante = await MapearAsync(servicio);
+        async Task<EnvioAEleventa> EnvioAsync(Guid venta)
+        {
+            await using var db = servicio.Base();
+            return await db.EnviosAEleventa.AsNoTracking().SingleAsync(x => x.Tipo == TipoEnvioEleventa.Venta && x.VentaId == venta);
+        }
+
+        // La primera vida: el puente la escribe en eleventa y la bandeja guarda su número.
+        Caja c;
+        Guid venta;
         int ticket;
-        // La orilla: el puente ya la escribió en eleventa (con su marca), pero la bandeja todavía no guarda su número (como si la red se
-        // hubiera cortado justo después de escribirla).
+        await using (var primera = servicio.Fabrica.WithWebHostBuilder(_ => { }))
+        {
+            c = await AbrirAsync(primera.CreateClient(), variante);
+            await EsperarPrimeraLecturaAsync(c);
+            venta = (await CobrarAsync(c, plumas: 2)).VentaId!.Value;
+            await MandarAsync(c);
+            ticket = Assert.IsType<int>((await EnvioAsync(venta)).TicketEleventa);
+        }
+
+        // Ya sin la primera vida, la orilla: la bandeja no guarda su número.
         await using (var db = servicio.Base())
         {
-            var envio = await db.EnviosAEleventa.SingleAsync(x => x.Tipo == TipoEnvioEleventa.Venta && x.VentaId == venta.VentaId);
-            ticket = envio.TicketEleventa!.Value;
+            var envio = await db.EnviosAEleventa.SingleAsync(x => x.Tipo == TipoEnvioEleventa.Venta && x.VentaId == venta);
             (envio.Estado, envio.TicketEleventa, envio.FolioEleventa, envio.EnviadaUtc) = (EstadoEnvioEleventa.Pendiente, null, null, null);
             await db.SaveChangesAsync();
         }
         var deEleventa = await EnvioEleventa.MandarAsync(e.Conexion, Principal, Plumas(HoraLocal(0), 1));
 
+        // La segunda vida no escribe en eleventa. Si algún día su bandeja la buscara por su marca aun sin respaldo, la prueba falla aquí y
+        // no en el guardia de abajo.
+        await using var segunda = servicio.Fabrica.WithWebHostBuilder(b => b.UseSetting("Eleventa:RespaldoObligatorio", "true").UseSetting("Eleventa:Gbak", ""));
+        c = c with { Http = segunda.CreateClient() };
+        var pantalla = await Leer<PuenteEleventaDto>(await c.Http.GetAsync("api/eleventa/pantalla"));
+        Assert.True(pantalla.Respaldo == SinRespaldo,
+            $"La segunda vida tenía que quedarse sin escribir en eleventa (respaldo obligatorio y sin gbak); la pantalla dice: «{pantalla.Respaldo}».");
+        await EsperarPrimeraLecturaAsync(c);
+        var antes = await EnvioAsync(venta);
+        Assert.True(antes is { Estado: EstadoEnvioEleventa.Pendiente, TicketEleventa: null },
+            $"La bandeja de la segunda vida no debía tocar la venta: quedó {antes.Estado}, con el ticket {antes.TicketEleventa}.");
+
         await LeerAsync(c);
 
         // La bandeja seguía sin su número cuando se leyó.
-        Assert.Null(await SinIntentoAMediasAsync(servicio.Fabrica.Services, async () =>
-        {
-            await using var db = servicio.Base();
-            return await db.EnviosAEleventa.Where(x => x.Tipo == TipoEnvioEleventa.Venta && x.VentaId == venta.VentaId).Select(x => x.TicketEleventa).SingleAsync();
-        }));
+        Assert.Null(await SinIntentoAMediasAsync(segunda.Services, async () => (await EnvioAsync(venta)).TicketEleventa));
         var historial = await HistorialAsync(servicio);
         Assert.DoesNotContain(ticket, historial.Keys);
         Assert.Contains(deEleventa.TicketId, historial.Keys);

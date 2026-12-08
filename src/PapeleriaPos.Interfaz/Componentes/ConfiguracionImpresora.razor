@@ -195,6 +195,17 @@ else
                     <p class="nota">Mientras le falte un precio, lo que sale de la @propia.Nombre se cobra como en una WF-6590 (con los cartuchos de arriba), nunca gratis.</p>
                 }
             }
+            @* Lo que cuesta de tinta una hoja llena de negro en cada impresora, según el modelo (2026-12-07): para compararlo con lo que se sabe en
+               la tienda. Solo se ve; no calibra nada. *@
+            @if (costos.HojasLlenas is { Count: > 0 } hojasLlenas)
+            {
+                <div class="vn-cfg-antes" id="hoja-llena">
+                    @foreach (var hoja in hojasLlenas)
+                    {
+                        <p class="nota">Según el modelo, una hoja carta llena de negro cuesta @Formato.Dinero(hoja.TintaCentavos) de tinta en la @hoja.Nombre (calidad normal, papel normal).</p>
+                    }
+                </div>
+            }
             <table class="vn-cfg-tabla vn-costos">
                 @* Cada papel con su margen (o el precio por hoja que se quiere cobrar por él) y su producto del inventario, que baja con las hojas
                    que se cobran (el dueño, 2026-11-16). *@

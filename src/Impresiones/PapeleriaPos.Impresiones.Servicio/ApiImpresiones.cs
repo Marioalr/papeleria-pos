@@ -541,10 +541,16 @@ public static class ApiImpresiones
             : estado.AvisoCostos ?? (estado.Contesta == false ? "Control Print no contesta: se cobra con los últimos costos que dio." : null);
         var puede = !deControlPrint && await new ServicioControl(db).PuedeAsync(usuarioId, AccionControlada.ConfigurarImpresora);
         // Los consumibles propios de cada impresora (la L5590) van aparte, y lo que les falta también se dice arriba (2026-11-03).
-        var propios = await ImpresionesDelPos.Impresora(db).ConsumiblesPropiosAsync(sucursalId);
+        var impresoras = ImpresionesDelPos.Impresora(db);
+        var propios = await impresoras.ConsumiblesPropiosAsync(sucursalId);
+        // Lo que cuesta de tinta una hoja llena de negro en cada impresora, con lo suyo y su calibración (2026-12-07): solo para verlo.
+        var hojasLlenas = new List<HojaLlenaDto>();
+        foreach (var impresora in await impresoras.ImpresorasAsync(sucursalId))
+            hojasLlenas.Add(new HojaLlenaDto(impresora.Numero, impresora.Nombre,
+                (long)Math.Round(CostCalculator.FullBlackLetterSheetInk(await impresoras.CostosAsync(impresora, costos)) * 100m, MidpointRounding.AwayFromZero)));
         return new EstadoCostosImpresionDto(CostosEnLaConfiguracion.De(costos), deControlPrint, leidos is { } l ? HoraMexico.ALocal(l.UtcDateTime) : null,
             guardados is { } g && g != default ? HoraMexico.ALocal(g) : null, aviso,
-            [.. CostosEnLaConfiguracion.Faltan(costos), .. propios.SelectMany(p => p.Faltan)], puede, propios);
+            [.. CostosEnLaConfiguracion.Faltan(costos), .. propios.SelectMany(p => p.Faltan)], puede, propios, hojasLlenas);
     }
 
     /// <summary>La impresora con ese número en la sucursal; si no hay, un error para el cajero.</summary>
