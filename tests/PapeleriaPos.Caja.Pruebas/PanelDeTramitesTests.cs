@@ -77,6 +77,9 @@ public sealed class PanelDeTramitesTests
         {
             var despachador = Dispatcher.CurrentDispatcher;
             SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(despachador));
+            // Como la caja (App.xaml): BlazorWebView toma el despachador de Application.Current al crearse, y sin ella truena
+            // (NullReferenceException en su constructor, la primera corrida del #379). Una por proceso, en este hilo.
+            _ = Application.Current ?? new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
             despachador.InvokeAsync(async () =>
             {
                 Window? ventana = null;
