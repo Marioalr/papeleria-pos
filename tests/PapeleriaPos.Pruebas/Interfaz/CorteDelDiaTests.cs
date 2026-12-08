@@ -530,6 +530,7 @@ public sealed class CorteDelDiaTests
         Assert.DoesNotContain("Así sale impreso", await p.TextoAsync());
 
         Volatile.Write(ref sinPapel, false);
+        await PapeleriaPos.Pruebas.Impresion.TicketeraDePrueba.EsperarDetenidaAsync(ColaDeImpresion.De(impresora));
         await p.OprimirAsync(await p.BotonAsync("Reintentar"));
         await p.EsperarAsync(t => t.Contains($"{titulo} impreso"), "el corte del día impreso");
         Assert.Single(impresora.Salieron);

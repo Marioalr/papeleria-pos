@@ -2,6 +2,7 @@ using System.Net.Http.Json;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Components.Web;
 using Microsoft.EntityFrameworkCore;
+using PapeleriaPos.Impresion;
 using PapeleriaPos.Nucleo.Configuracion;
 using PapeleriaPos.Nucleo.Contratos;
 using PapeleriaPos.Nucleo.Control;
@@ -140,6 +141,7 @@ public sealed class PrimeraImpresionEnLaVentaTests(ServicioDePrueba servicio) : 
         Assert.False(await SinImprimirAsync(id));
 
         await v.Pantalla.EsperarAsync(t => t.Contains($"No salió «Ticket {folio}»"), "el ticket que no salió");
+        await TicketeraDePrueba.EsperarDetenidaAsync(ColaDeImpresion.De(impresora));
         await v.Pantalla.OprimirAsync(await v.Pantalla.BotonAsync("No imprimirlo"));
         await EsperarAsync(() => SinImprimirAsync(id), "el aviso a la caja principal");
 
