@@ -126,9 +126,9 @@ public sealed class PanelDeTramitesTests
             Termino.TrySetResult();
         }
 
-        public void NoCargo(FallaDeLaPagina falla)
+        public void NoCargo(FallaDeLaPagina falla, string? motivo = null)
         {
-            Resultado ??= $"no cargó: {falla}";
+            Resultado ??= $"no cargó: {falla} ({motivo})";
             Termino.TrySetResult();
         }
 

@@ -603,15 +603,18 @@ public sealed class PanelDeTramitesDeWindows(
             case CoreWebView2WebErrorStatus.OperationCanceled:
                 return;
             case CoreWebView2WebErrorStatus.HostNameNotResolved or CoreWebView2WebErrorStatus.Disconnected:
-                _atrapa?.NoCargo(FallaDeLaPagina.SinInternet);
+                _atrapa?.NoCargo(FallaDeLaPagina.SinInternet, Motivo(e));
                 break;
             default:
-                _atrapa?.NoCargo(FallaDeLaPagina.NoContesta);
+                _atrapa?.NoCargo(FallaDeLaPagina.NoContesta, Motivo(e));
                 break;
         }
         // El teclado a la caja: ahí Enter es «Reintentar».
         volverALaCaja();
     }
+
+    /// <summary>Por qué no cargó, para el registro: el estado del navegador y el código HTTP, nunca la dirección (puede traer datos).</summary>
+    private static string Motivo(CoreWebView2NavigationCompletedEventArgs e) => $"{e.WebErrorStatus}, HTTP {e.HttpStatusCode}";
 
     private void AlDescargar(object? sender, CoreWebView2DownloadStartingEventArgs e)
     {

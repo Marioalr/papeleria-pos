@@ -101,7 +101,11 @@ public interface IAtrapaDocumentos
     void Cargo();
 
     /// <summary>La página no cargó: sin internet, o el sitio no contestó.</summary>
-    void NoCargo(FallaDeLaPagina falla);
+    /// <param name="motivo">
+    /// Lo que dijo el navegador, para el registro (2026-12-08: /curp nunca abrió y no quedaba por qué): solo su estado y el código HTTP
+    /// («ConnectionAborted, HTTP 0»), nunca la dirección.
+    /// </param>
+    void NoCargo(FallaDeLaPagina falla, string? motivo = null);
 
     /// <summary>Se quiso ir a un sitio que no es del trámite: no se abrió.</summary>
     void Bloqueado();
