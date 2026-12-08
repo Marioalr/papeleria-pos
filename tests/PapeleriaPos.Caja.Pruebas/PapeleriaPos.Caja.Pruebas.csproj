@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Pruebas de la ventana de la caja (PapeleriaPos.Caja) que solo corren en Windows: lo que necesita WPF y WebView2 de verdad, como
+       el panel de los trámites (2026-12-08: /curp nunca abrió en la tienda y ninguna prueba creaba el panel). Corren en el trabajo
+       «windows» de las pruebas (dotnet test de la solución). Nunca van a internet: la página es local o en blanco. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <SupportedOSPlatformVersion>10.0.17763.0</SupportedOSPlatformVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UseWPF>true</UseWPF>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+    <None Include="wwwroot\**" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\PapeleriaPos.Caja\PapeleriaPos.Caja.csproj" />
+  </ItemGroup>
+
+</Project>

@@ -17,6 +17,7 @@
     <Project Path="src/Impresiones/PapeleriaPos.Impresiones/PapeleriaPos.Impresiones.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/PapeleriaPos.Caja.Pruebas/PapeleriaPos.Caja.Pruebas.csproj" />
     <Project Path="tests/PapeleriaPos.Pruebas/PapeleriaPos.Pruebas.csproj" />
   </Folder>
   <Folder Name="/tests/Impresiones/">
