@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Components.Web;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.JSInterop;
 using PapeleriaPos.Impresion;
 using PapeleriaPos.Interfaz;
@@ -26,7 +27,14 @@ public sealed class PinParaSeguirTests : IDisposable
 {
     private readonly string _baseLocal = Path.Combine(Path.GetTempPath(), $"caja-pin-para-seguir-{Guid.NewGuid():N}.db");
 
-    public void Dispose() => ArchivosDePrueba.BorrarBase(_baseLocal);
+    /// <summary>Los respaldos de «Respaldar ahora», en la prueba que los hace.</summary>
+    private readonly string _respaldos = Path.Combine(Path.GetTempPath(), $"respaldos-pin-para-seguir-{Guid.NewGuid():N}");
+
+    public void Dispose()
+    {
+        ArchivosDePrueba.BorrarBase(_baseLocal);
+        ArchivosDePrueba.BorrarCarpeta(_respaldos);
+    }
 
     private sealed class NavegacionDePrueba : NavigationManager
     {
@@ -301,6 +309,102 @@ public sealed class PinParaSeguirTests : IDisposable
             contingencia.Detener();
             contingencia.Cerrar(TimeSpan.FromSeconds(20));
             await servicios.DisposeAsync();
+        }
+    }
+
+    /// <summary>
+    /// Revisión del #365, N1: un PIN equivocado de la misma persona, al ponerlo otra vez, no quita quién entró (la lista de F2 se compara con
+    /// eso). Por los dos caminos de entrar, la ficha y el usuario. Con el bueno sigue siendo ella, y salir sí lo quita.
+    /// </summary>
+    [Fact]
+    public async Task Un_pin_equivocado_de_la_misma_persona_no_quita_quien_entro()
+    {
+        await using var servicio = await ServicioDePrueba.CrearAsync();
+        var (red, caja, conexion, _) = await PrincipalAsync(servicio);
+        var cliente = new ClienteCaja(red.DesdeEstaPc(), conexion);
+        var cajero = await cliente.EntrarAsync(caja.Id, await IdAsync(servicio, "cajero"), "1111");
+        Assert.Equal(cajero.UsuarioId, cliente.QuienEntro);
+
+        await Assert.ThrowsAsync<ErrorCaja>(() => cliente.EntrarAsync(caja.Id, cajero.UsuarioId, "9999"));
+        Assert.Equal(cajero.UsuarioId, cliente.QuienEntro);
+        await Assert.ThrowsAsync<ErrorCaja>(() => cliente.EntrarAsync("cajero", "9999"));
+        Assert.Equal(cajero.UsuarioId, cliente.QuienEntro);
+
+        await cliente.EntrarAsync(caja.Id, cajero.UsuarioId, "1111");
+        Assert.Equal(cajero.UsuarioId, cliente.QuienEntro);
+        await cliente.SalirAsync();
+        Assert.Null(cliente.QuienEntro);
+    }
+
+    /// <summary>
+    /// Revisión del #365, N3: la espera de «Respaldar ahora» pregunta de fondo. Si la sesión se cierra mientras (aquí, con el respaldo detenido
+    /// en la caja principal), su línea no se lee como un respaldo fallido: dice que sigue y dónde se ve cómo terminó, sin error. No pide el
+    /// PIN (es de fondo): lo pide lo siguiente que haga la persona.
+    /// </summary>
+    [Fact]
+    public async Task Si_la_sesion_se_cierra_mientras_se_respalda_la_linea_dice_que_el_respaldo_sigue()
+    {
+        await using var servicio = await ServicioDePrueba.CrearAsync(
+            s => s.Remove(s.Single(d => d.ServiceType == typeof(IHostedService) && d.ImplementationType == typeof(RespaldoDiario))),
+            ("Respaldos:Activo", "true"), ("Respaldos:Carpeta", _respaldos));
+        var (red, caja, conexion, _) = await PrincipalAsync(servicio);
+        var duenoId = await IdAsync(servicio, "dueno");
+        await using (var db = servicio.Base())
+        {
+            (await db.Usuarios.SingleAsync(u => u.Id == duenoId)).EstablecerPin("482193");
+            await db.SaveChangesAsync();
+        }
+        var cliente = new ClienteCaja(red.DesdeEstaPc(), conexion);
+        var dueno = await cliente.EntrarAsync(caja.Id, duenoId, "482193");
+        var perdidas = new List<string>();
+        cliente.Sesion.SePerdio += perdidas.Add;
+        // La caja principal empieza el respaldo (ya contestó a quien lo pidió, con su sesión) y se detiene ahí, «haciéndose».
+        var empezado = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var detenido = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        red.Services.GetRequiredService<ServicioRespaldos>().AntesDeCopiarAhora = () =>
+        {
+            empezado.TrySetResult();
+            return detenido.Task;
+        };
+        await using var servicios = new ServiceCollection()
+            .AddSingleton(conexion)
+            .AddSingleton(cliente)
+            .AddSingleton<IImpresora>(new SinImpresora())
+            .AddSingleton<IJSRuntime>(new PaginaQueContesta())
+            .AddScoped<ModuloCaja>()
+            .AddSingleton(new RendimientoCaja())
+            .BuildServiceProvider();
+        await using var p = new PantallaSinNavegador(servicios);
+        Task? oprimir = null;
+        try
+        {
+            await p.AbrirAsync<Configuracion>(new()
+            {
+                [nameof(Configuracion.Caja)] = caja,
+                [nameof(Configuracion.Sesion)] = dueno,
+                [nameof(Configuracion.GrupoInicial)] = Configuracion.GrupoRespaldos,
+                [nameof(Configuracion.AlCambiar)] = new EventCallback(null, (Action)(() => { })),
+                [nameof(Configuracion.AlNoGuardar)] = new EventCallback<string>(null, (Action<string>)(_ => { })),
+            });
+            await p.EsperarAsync(t => t.Contains("Elegir respaldo…"), "Respaldos");
+
+            // «Respaldar ahora» espera mientras se hace: no se espera aquí.
+            oprimir = p.OprimirAsync(await p.PorIdAsync("aj-respaldar"));
+            await empezado.Task.WaitAsync(TimeSpan.FromSeconds(20));
+            await p.EsperarAsync(t => t.Contains("Respaldando…"), "el respaldo en camino");
+            red.Services.GetRequiredService<SesionesDeLaTienda>().CerrarDe(duenoId);
+            await p.EsperarAsync(t => t.Contains(Configuracion.RespaldoSinLaSesion), "la línea del respaldo");
+            await oprimir.WaitAsync(TimeSpan.FromSeconds(20));
+            Assert.DoesNotContain((await p.LeerAsync()).Elementos, e => e.Clase?.Contains("vn-ajuste-error") == true);
+            Assert.Empty(perdidas);
+            Assert.NotNull(cliente.Sesion.Texto);
+            Assert.Empty(p.Errores);
+        }
+        finally
+        {
+            detenido.TrySetResult();
+            if (oprimir is not null)
+                await oprimir.WaitAsync(TimeSpan.FromSeconds(20));
         }
     }
 }

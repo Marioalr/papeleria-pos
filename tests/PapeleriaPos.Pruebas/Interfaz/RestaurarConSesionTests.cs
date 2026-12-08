@@ -36,17 +36,25 @@ public sealed class RestaurarConSesionTests
         }
     }
 
-    /// <summary>Cuenta las veces que la caja preguntó por los respaldos (la espera) y la caja principal contestó, con lo que fuera.</summary>
+    /// <summary>
+    /// Cuenta las veces que la caja preguntó por los respaldos (la espera) y la caja principal contestó, con lo que fuera. Con
+    /// <see cref="Detenidas"/>, esas preguntas esperan a que se suelte, sin contestar.
+    /// </summary>
     private sealed class Contador(HttpMessageHandler principal) : DelegatingHandler(principal)
     {
         private int _respaldos;
 
         public int Respaldos => Volatile.Read(ref _respaldos);
 
+        public TaskCompletionSource? Detenidas { get; set; }
+
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage pedido, CancellationToken cancelar)
         {
+            var deRespaldos = pedido.Method == HttpMethod.Get && pedido.RequestUri!.AbsolutePath.EndsWith("/configuracion/respaldos", StringComparison.Ordinal);
+            if (deRespaldos && Detenidas is { } detenidas)
+                await detenidas.Task.WaitAsync(cancelar);
             var respuesta = await base.SendAsync(pedido, cancelar);
-            if (pedido.Method == HttpMethod.Get && pedido.RequestUri!.AbsolutePath.EndsWith("/configuracion/respaldos", StringComparison.Ordinal))
+            if (deRespaldos)
                 Interlocked.Increment(ref _respaldos);
             return respuesta;
         }
@@ -305,6 +313,45 @@ public sealed class RestaurarConSesionTests
         Assert.Equal(preguntas, caja.Contador.Respaldos);
         Assert.DoesNotContain("Pon tu PIN para seguir", await TextoAsync(pantalla));
         Assert.Empty(pantalla.Errores);
+    }
+
+    /// <summary>
+    /// Revisión del #365, N2: con el PIN ya aceptado, la marca de restaurar no se queda aunque la siguiente pregunta de la espera no haya
+    /// contestado. Aquí esa pregunta se detiene y, en ese momento, se cierra la Configuración (Esc): la marca se va con ella, y un «Pon tu PIN
+    /// para seguir» de después ya no hablaría de restaurar.
+    /// </summary>
+    [Fact]
+    public async Task Con_el_pin_aceptado_cerrar_la_configuracion_quita_la_marca_de_restaurar()
+    {
+        await using var p = await PrincipalQueSeRestaura.CrearAsync();
+        var caja = await PrepararAsync(p);
+        await using var pantalla = await RestaurarDesdeLaPantallaAsync(p, caja);
+        await p.DetenerAsync();
+        p.Arrancar(s => s.PonerDirecciones());
+        await pantalla.EsperarAsync(t => t.Contains("Pon tu PIN para seguir"), "el PIN para seguir", PlazoDelReinicio);
+
+        var detenidas = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        caja.Contador.Detenidas = detenidas;
+        var contestadas = caja.Contador.Respaldos;
+        try
+        {
+            await pantalla.EscribirAsync("pin-quien-1", PinDeSeis);
+            await pantalla.TeclaAsync("pin-quien-1", "Enter");
+            await pantalla.EsperarAsync(t => !t.Contains("Pon tu PIN para seguir"), "que se quite el recuadro");
+            Assert.True(caja.Cliente.EsperandoRestauracion);
+
+            var administracion = (await pantalla.ComponenteAsync<Administracion>())!;
+            await pantalla.Dispatcher.InvokeAsync(() => administracion.Tecla("Escape", null));
+            Assert.Null(await pantalla.ComponenteAsync<RestaurarRespaldo>());
+            Assert.Equal(contestadas, caja.Contador.Respaldos);
+            Assert.False(caja.Cliente.EsperandoRestauracion);
+            Assert.Empty(pantalla.Errores);
+        }
+        finally
+        {
+            caja.Contador.Detenidas = null;
+            detenidas.TrySetResult();
+        }
     }
 
     /// <summary>
