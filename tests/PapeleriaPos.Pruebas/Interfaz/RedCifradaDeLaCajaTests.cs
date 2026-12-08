@@ -93,6 +93,25 @@ public sealed class RedCifradaDeLaCajaTests : IAsyncLifetime
             await Assert.ThrowsAsync<HttpRequestException>(() => sinLlave.GetAsync(estado));
     }
 
+    /// <summary>
+    /// Su estado, por el HTTP de siempre, dice el puerto en que escucha cifrado de verdad (el de Kestrel, no uno configurado): con él la
+    /// franja de una caja que no entra por ese puerto sabe que lo que falta es dejarla entrar. Sin el puerto cifrado, no dice ninguno.
+    /// </summary>
+    [Fact]
+    public async Task El_estado_dice_el_puerto_en_que_escucha_cifrado_y_sin_cifrado_ninguno()
+    {
+        using var http = new HttpClient();
+        var estado = await http.GetFromJsonAsync<EstadoServicioDto>(new Uri(Direccion(Uri.UriSchemeHttp), "api/estado"));
+        Assert.Equal(Direccion(Uri.UriSchemeHttps).Port, estado!.PuertoCifrado);
+        Assert.NotEqual(PuertoCifrado.PuertoPorOmision, estado.PuertoCifrado);
+
+        await using var sinCifrado = await ServicioDePrueba.CrearConKestrelAsync(("Red:Cifrado", "false"));
+        var soloHttp = sinCifrado.Direcciones.Single();
+        Assert.Equal(Uri.UriSchemeHttp, soloHttp.Scheme);
+        var sinPuerto = await http.GetFromJsonAsync<EstadoServicioDto>(new Uri(new UriBuilder(soloHttp) { Host = "127.0.0.1" }.Uri, "api/estado"));
+        Assert.Null(sinPuerto!.PuertoCifrado);
+    }
+
     /// <summary>Al cambiar la llave del servicio guardada, las conexiones de antes no se reúsan: la que ya no es, ya no habla.</summary>
     [Fact]
     public async Task Al_cambiar_la_llave_guardada_se_tiran_las_conexiones_de_antes()

@@ -359,6 +359,37 @@ function Regla-Cifrada {
     $esta
 }
 
+# Que la regla del 5082 sea una sola y como la ponen los scripts: entrada, permitir, habilitada, cualquier perfil, TCP 5082, solo la red local.
+function Regla-Cifrada-Como-Debe {
+    $reglas = @(Get-NetFirewallRule -DisplayName 'Papeleria POS - cajas cifrado' -ErrorAction SilentlyContinue)
+    if ($reglas.Count -ne 1) { Write-Host "  Reglas del 5082: $($reglas.Count)"; return $false }
+    $regla = $reglas[0]
+    $puertos = $regla | Get-NetFirewallPortFilter
+    $desde = $regla | Get-NetFirewallAddressFilter
+    Write-Host "  La regla del 5082: $($regla.Direction), $($regla.Action), habilitada $($regla.Enabled), perfil $($regla.Profile), $($puertos.Protocol) $($puertos.LocalPort), desde $($desde.RemoteAddress)"
+    "$($regla.Direction)" -eq 'Inbound' -and "$($regla.Action)" -eq 'Allow' -and "$($regla.Enabled)" -eq 'True' -and "$($regla.Profile)" -eq 'Any' -and
+        "$($puertos.Protocol)" -eq 'TCP' -and "$($puertos.LocalPort)" -eq '5082' -and "$($desde.RemoteAddress)" -eq 'LocalSubnet'
+}
+
+# Corre $Accion con un netsh que no puede, primero en PATH (para el aviso de los scripts): «show rule» dice que no está y «add rule» falla
+# con un mensaje. Solo para esa corrida: al terminar, PATH regresa como estaba.
+function Con-Netsh-Que-No-Puede([scriptblock]$Accion) {
+    $carpeta = Join-Path $env:RUNNER_TEMP ('netsh-que-no-puede-{0}' -f [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Force -Path $carpeta | Out-Null
+    $cmd = "@echo off`r`nif /i ""%3""==""add"" (`r`n  echo Prueba: el firewall no dejo agregar la regla.`r`n  exit /b 1`r`n)`r`n" +
+        "echo No rules match the specified criteria.`r`nexit /b 1`r`n"
+    [IO.File]::WriteAllText((Join-Path $carpeta 'netsh.cmd'), $cmd, [Text.Encoding]::ASCII)
+    $antes = $env:PATH
+    $env:PATH = "$carpeta;$antes"
+    try {
+        Write-Host "  netsh ahora es: $((Get-Command netsh).Source)"
+        & $Accion
+    } finally {
+        $env:PATH = $antes
+        Remove-Item -LiteralPath $carpeta -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
 function Esperar-Sin-Servicio {
     $limite = (Get-Date).AddSeconds(60)
     while ((Get-Service -Name PapeleriaPos -ErrorAction SilentlyContinue) -and (Get-Date) -lt $limite) { Start-Sleep -Seconds 1 }

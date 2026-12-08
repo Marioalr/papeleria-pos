@@ -835,11 +835,19 @@ public sealed record BitacoraDto(DateTime FechaLocal, string? Usuario, AccionCon
 /// así que su corte se hace aquí (el corte Z) y no en eleventa. Lo de solo efectivo sigue con <see cref="PilotoEleventa"/>. Falso en un
 /// servicio de antes: el corte se hace en eleventa, como hasta ahora. Solo para convivir con eleventa: se quita al dejarlo.
 /// </param>
+/// <param name="PuertoCifrado">
+/// El puerto en que este servicio escucha de verdad con TLS (la red cifrada de la tienda); vacío si no escucha (auditoría 2, 2G). Solo
+/// escoge las palabras de la franja de una caja que no pudo estrenar su llave porque no entró por su puerto cifrado: con un puerto aquí,
+/// la caja principal ya escucha y lo que falta es dejar entrar (su firewall casi siempre); sin él, la caja principal es de antes. Nunca
+/// cambia por dónde va la caja (TLS o HTTP), ni a qué puerto va, ni el estreno de su llave, ni su llave: llega por el HTTP sin cifrar, así
+/// que uno falso solo cambia esa frase. Vacío (un servicio de antes no lo manda), sin el campo, o con la ruta del estreno que no existe
+/// (404): la frase de siempre, «actualiza la caja principal».
+/// </param>
 public sealed record EstadoServicioDto(
     string Servicio, string Version, IReadOnlyList<string> Sucursales, long VersionDatos = 0, bool Prueba = false, long VersionCredito = 0,
     bool PilotoEleventa = false, string? AvisoBase = null, long? VersionExistencias = null, Guid? Base = null, int? FormatoCopia = null,
     RedDeLaPrincipalDto? Red = null, bool TiendaNueva = false, bool UnaSolaCaja = false, string? AvisoRespaldos = null, string? AvisoEleventa = null,
-    bool TurnoPropioEleventa = false);
+    bool TurnoPropioEleventa = false, int? PuertoCifrado = null);
 
 /// <summary>Cómo ve la red la caja principal: lo revisa sola cada medio minuto (docs/arquitectura.md, «La red de la matriz»).</summary>
 /// <param name="Internet">Si contesta algo de internet; vacío: todavía no se sabe.</param>

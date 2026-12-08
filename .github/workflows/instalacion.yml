@@ -168,6 +168,32 @@ jobs:
           Que ((Respaldos).Count -eq 1) 'sin tocar nada: ni un respaldo nuevo'
           Que ((Estado).version -eq '1.0.2') 'el servicio sigue en la 1.0.2'
 
+      # El 5082 (auditoría 2, 2G): actualizar.ps1 lo abre si falta, también con «ya está instalada», como en una PC actualizada a mano antes
+      # de esto. Y si netsh no puede (uno de mentiras primero en PATH, solo para esa corrida), lo dice con qué hacer y termina bien.
+      - name: La misma version abre el 5082 si falta, y si netsh no puede lo dice y termina bien
+        run: |
+          . .github\instalacion\ayudas.ps1
+          netsh advfirewall firewall delete rule name='Papeleria POS - cajas cifrado' | Out-Null
+          $global:LASTEXITCODE = 0
+          Que (-not (Regla-Cifrada)) 'sin la regla del 5082'
+          $r = Con-Netsh-Que-No-Puede { Correr (Join-Path $Paquetes 'v2\actualizar.ps1') }
+          Que ($r.Codigo -eq 0) 'con un netsh que no puede, termino bien (0)'
+          Que ($r.Texto -match 'Ya esta instalada') 'dijo que ya esta instalada'
+          Que ($r.Texto -match 'AVISO: no se pudo abrir en el firewall el puerto cifrado \(5082\)') 'dijo que no pudo abrir el 5082'
+          Que ($r.Texto -match 'Lo que dijo netsh: Prueba: el firewall no dejo agregar la regla\.') 'con lo que dijo netsh'
+          $linea = 'netsh advfirewall firewall add rule name="Papeleria POS - cajas cifrado" dir=in action=allow protocol=TCP localport=5082 remoteip=localsubnet profile=any'
+          Que ($r.Texto -match [regex]::Escape($linea)) 'y la linea para abrirlo'
+          Que ($null -ne (Esperar-Version '1.0.2' 30)) 'el servicio sigue contestando con la 1.0.2'
+          Que (-not (Regla-Cifrada)) 'y la regla no esta'
+          $r = Correr (Join-Path $Paquetes 'v2\actualizar.ps1')
+          Que ($r.Codigo -eq 0) 'con netsh de verdad, termino bien'
+          Que ($r.Texto -match 'Firewall: se abrio el 5082 para la red local') 'dijo que abrio el 5082'
+          Que (-not ($r.Texto -match 'AVISO')) 'sin aviso'
+          Que (Regla-Cifrada-Como-Debe) 'la regla del 5082 es una y como la ponen los scripts'
+          $r = Correr (Join-Path $Paquetes 'v2\actualizar.ps1')
+          Que ($r.Codigo -eq 0 -and -not ($r.Texto -match 'se abrio el 5082')) 'otra vez: ya estaba y no dice nada'
+          Que (Regla-Cifrada-Como-Debe) 'y sigue siendo una sola'
+
       - name: La misma version, solo con -Forzar
         run: |
           . .github\instalacion\ayudas.ps1
@@ -179,6 +205,7 @@ jobs:
           Que ($r.Codigo -eq 0) 'con -Forzar la volvio a poner'
           Que ($r.Texto -match 'Actualizado de 1\.0\.2 a 1\.0\.2') 'dice: Actualizado de 1.0.2 a 1.0.2'
           Que ((Respaldos).Count -eq 2) 'con su respaldo'
+          Que (Regla-Cifrada-Como-Debe) 'la regla del 5082 sigue siendo una'
           Que (Marca revisar) 'la marca sigue en la base'
 
       - name: Una actualizacion que no arranca regresa sola a la 1.0.2
@@ -196,6 +223,7 @@ jobs:
           Que (Marca revisar) 'la marca sigue en la base'
           Que ((Huella-De-ServicioJson) -eq (Get-Content -LiteralPath $HuellaServicioJson)) 'servicio.json quedo igual'
           Que ((Respaldos).Count -eq 3) 'quedo el respaldo de este intento'
+          Que (Regla-Cifrada-Como-Debe) 'la vuelta atras no toca la regla del 5082'
 
       # Auditoría 2, A12-03: un corte (se va la luz) a media actualización, de la 1.0.1 a la 1.0.2, con los programas nuevos ya puestos. Se
       # corta actualizar.ps1 como un apagón al ir a arrancar el servicio nuevo, y lo que el apagón le hace al servicio se hace aquí
@@ -211,6 +239,9 @@ jobs:
           Que ((Version-De $ExeServicio) -eq '1.0.2' -and (Version-De $ExeCaja) -eq '1.0.2') 'el servicio y la caja ya eran los 1.0.2'
           Que ($null -eq (Estado)) 'y el servicio, deshabilitado, no contesta'
           Write-Host "  La nota de la actualizacion: $(Test-Path -LiteralPath $NotaDeActualizacion)"
+          netsh advfirewall firewall delete rule name='Papeleria POS - cajas cifrado' | Out-Null
+          $global:LASTEXITCODE = 0
+          Que (-not (Regla-Cifrada)) 'sin la regla del 5082'
           $r = Correr (Join-Path $Paquetes 'v2\actualizar.ps1')
           $ensena = Lo-Que-Ensena-El-Instalador $r
           Write-Host "  El instalador ensenaria: $ensena"
@@ -220,6 +251,7 @@ jobs:
           Que ($null -ne $estado -and $estado.pilotoEleventa) 'api/estado contesta con la 1.0.2 y lee servicio.json'
           Que ((Get-Service -Name PapeleriaPos).StartType -eq 'Automatic') 'el servicio quedo automatico otra vez'
           Que (-not (Test-Path -LiteralPath $NotaDeActualizacion)) 'sin la nota'
+          Que (Regla-Cifrada-Como-Debe) 'al terminar la que se habia cortado, abrio el 5082 que faltaba'
           Que (Marca revisar) 'la marca sigue en la base'
           Que ((Huella-De-ServicioJson) -eq (Get-Content -LiteralPath $HuellaServicioJson)) 'servicio.json quedo igual'
 
@@ -994,6 +1026,7 @@ jobs:
           $r = Correr (Join-Path $Paquetes 'v2\actualizar.ps1')
           Que ($r.Codigo -eq 1) 'con un ajuste propio en appsettings.json, actualizar.ps1 no sigue'
           Que ($r.Texto -match 'Respaldos:Dias') 'y dice cual se perderia'
+          Que (-not (Regla-Cifrada)) 'una corrida que no cambia nada no abre el 5082'
           Que ((Ruta-Del-Servicio) -like '*PapeleriaPos-de-antes*') 'el servicio sigue donde estaba'
           Que ((Respaldos).Count -eq 3) 'sin respaldo nuevo'
           [IO.File]::WriteAllText($appsettings, $original, (New-Object System.Text.UTF8Encoding $false))
@@ -1003,6 +1036,8 @@ jobs:
           Que ($r.Codigo -eq 0) 'actualizar.ps1 -Forzar termino bien'
           Que ($r.Texto -match 'Actualizado de 1\.0\.1 a 1\.0\.2') 'dice: Actualizado de 1.0.1 a 1.0.2'
           Que ($caja.HasExited) 'cerro la caja a la fuerza (-Forzar)'
+          Que ($r.Texto -match 'Firewall: se abrio el 5082 para la red local') 'abrio el 5082, que esta PC instalada como antes no tenia'
+          Que (Regla-Cifrada-Como-Debe) 'una sola regla del 5082, como la ponen los scripts'
           Que ((Ruta-Del-Servicio) -eq "`"$ExeServicio`"") 'el servicio ahora corre desde Archivos de programa'
           Que (Test-Path "$viejo\PapeleriaPos.Servicio.exe") 'la carpeta de antes no se toco'
           $estado = Esperar-Version '1.0.2' 30

@@ -374,6 +374,9 @@ causas posibles y qué se junta en la próxima caída están en [notas](notas.md
   servicio y espera a que `api/estado` conteste con la versión nueva. Si no contesta, se detiene solo o la revisión de la base
   al arrancar la encuentra dañada, regresa los programas y también la base (las migraciones pudieron cambiarla) y arranca la
   versión de antes.
+- **El puerto cifrado:** ya con la versión nueva contestando, abre en el firewall el 5082 (la red cifrada de las cajas y los celulares)
+  para la red local si falta, con la misma regla que `instalar-servicio.ps1`; si no puede, lo dice con qué hacer y no regresa. La regla
+  se queda aunque después se regrese a una versión sin TLS (ahí no escucha nada) y se quita al desinstalar.
 - **Detener el servicio no pierde nada del puente.** La bandeja de salida (`EnviosAEleventa`) vive en `pos.db`: cada venta
   entra a la bandeja en la misma transacción que la venta, y lo que va a eleventa sigue pendiente hasta que eleventa lo
   confirma. Al detenerse, el servicio deja de esperar lo que iba en camino sin cancelarlo en Firebird (Firebird 2.0 no lo

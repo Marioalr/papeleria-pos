@@ -1664,11 +1664,18 @@ un rato tranquilo y, mientras, se cobra en el eleventa que sigue abierto en esa 
      ```
 
   3. Dice la versión que hay y la que pone, respalda, cambia y espera a que el servicio conteste: unos minutos. No cerrar la
-     ventana mientras tanto.
-- **Sale bien si** termina con «Actualizado de 1.0.x a 1.0.y» y «Ya se puede abrir la caja». Después, en la caja:
+     ventana mientras tanto. Al final, si falta, abre en el firewall el puerto cifrado (5082) para la red local: lo dice una vez
+     («Firewall: se abrio el 5082…»).
+- **Sale bien si** dice «Actualizado de 1.0.x a 1.0.y» y «Ya se puede abrir la caja» (la primera vez, después, «Firewall: se abrio el
+  5082…»). Después, en la caja:
   - entrar con la ficha y el PIN: Configuración › Acerca de dice la versión nueva, y regresan los tickets en espera;
   - con el puente prendido, la primera venta sale con el folio de eleventa (si la caja principal contesta) y arriba no hay avisos
     nuevos del puente: su configuración sigue. Con el puente apagado no se vende: la franja dice «Esta caja no le manda a eleventa».
+- **Si dice «AVISO: no se pudo abrir en el firewall el puerto cifrado (5082)»:** la caja quedó actualizada y vende, pero las otras
+  cajas y los celulares siguen sin cifrar (su franja lo dice) hasta abrirlo. Copiar en PowerShell como administrador la línea de
+  `netsh` que da el aviso; si la PC tiene otro firewall (el de un antivirus), abrir ahí el TCP 5082 para la red local. Correr
+  `actualizar.ps1` otra vez también lo intenta. Hay 7 días desde que se actualizó la caja principal: después, al equipo que no entró
+  por la red cifrada se le quita y se da de alta otra vez.
 - **Si dice que se regresó a la versión de antes:** la caja 2 quedó como estaba, con su base, y se sigue vendiendo. El arreglo
   no quedó: se trae `actualizar.log` (al final dice dónde está) para revisarlo entre semana.
 - **Si dice que se abrió la caja o que algo tiene abierta una carpeta del programa** y regresó a la de antes: no se perdió nada. Antes de
@@ -1691,7 +1698,8 @@ un rato tranquilo y, mientras, se cobra en el eleventa que sigue abierto en esa 
   (`servicio.json`, en la misma carpeta), la clave de eleventa y el código de Control Print (van solo en variables de entorno
   del servicio) y lo de la caja (su alta, su copia y los tickets en espera, en el perfil de la cuenta de Windows que la usa,
   `%LocalAppData%\PapeleriaPos\Caja`, o en `C:\ProgramData\PapeleriaPos\Caja` si todavía no se abre desde ella).
-- **Otras veces:** con la misma versión no cambia nada; si el servicio está habilitado y detenido, lo arranca, y si no contesta
+- **Otras veces:** con la misma versión no cambia nada (si falta el 5082 en el firewall, lo abre); si el servicio está habilitado y
+  detenido, lo arranca, y si no contesta
   dice «NO VENDAS EN ESTA CAJA» (#347). Una anterior solo la pone con `-Forzar`. La primera vez, sin el
   servicio en esa PC, se instala con `servicio\instalar-servicio.ps1` y `caja\instalar-caja.ps1` del mismo paquete.
 

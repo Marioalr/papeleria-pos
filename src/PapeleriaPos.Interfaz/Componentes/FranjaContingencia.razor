@@ -63,10 +63,11 @@
         @* La copia firmada (auditoría 2, A9-06): sin conexión, con ella se decide quién entra o autoriza; si no cuadra, o es vieja, nadie. *@
         <div class="franja-contingencia con-error">@sinFirma</div>
     }
-    @if (c is { ServidorResponde: true, PrincipalSinCifrar: true })
+    @if (c is { ServidorResponde: true, SinCifrar: { } sinCifrar })
     {
-        @* Una caja principal de antes de la red cifrada (auditoría 2, 2G): esta caja sigue por HTTP, como antes. *@
-        <div class="franja-contingencia con-error">Sin cifrar: actualiza la caja principal.</div>
+        @* La caja principal todavía no habla cifrado con esta caja (auditoría 2, 2G): esta caja sigue por HTTP, como antes. Una de antes,
+           que se actualice; una que ya escucha y no deja entrar, que se vuelva a correr su actualización (abre el puerto). *@
+        <div class="franja-contingencia con-error">@sinCifrar</div>
     }
     @if (c.ServidorResponde && franja != AvisosDeRed.Franja.Lenta && c.Pendientes > 0)
     {

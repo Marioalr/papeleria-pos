@@ -725,8 +725,8 @@ dice `mudada` (detenido a propósito), no `no-contesta`, y `eleventa` y `control
   las respuestas. Corre como administrador, para todas las cuentas, en Windows de 64 bits.
 - **El trabajo lo hacen los scripts de siempre,** con `instalacion/instalar-pc.ps1`: la primera vez `instalar-servicio.ps1`
   (con `-SinBuscarEnLaRed` en «La única caja») e `instalar-caja.ps1`; si ya estaba, `actualizar.ps1`. Después, el firewall según
-  lo que es la PC: el 5080 para la red local en «Caja principal» y «La única caja», y el 5081 (buscarla en la red) solo en la
-  caja principal. Los revisa `poner-clave-eleventa.ps1` y `poner-codigo-controlprint.ps1` con `-SoloRevisar` (sin pasarles la
+  lo que es la PC: el 5080 y el 5082 (cifrado) para la red local en «Caja principal» y «La única caja», y el 5081 (buscarla en la
+  red) solo en la caja principal. Si no se puede abrir el 5082, lo dice en su registro con qué hacer y sigue. Los revisa `poner-clave-eleventa.ps1` y `poner-codigo-controlprint.ps1` con `-SoloRevisar` (sin pasarles la
   clave).
 - **`servicio.json` y `caja.json`** los lee y los escribe su ayudante, `PapeleriaPos.Instalacion.exe`
   (`src/PapeleriaPos.Instalacion`, con sus pruebas en Linux), que también busca la caja principal en la red y dice qué
