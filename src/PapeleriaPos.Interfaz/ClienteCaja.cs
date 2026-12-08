@@ -169,7 +169,6 @@ public sealed partial class ClienteCaja(HttpClient http, ConexionCaja conexion, 
     public async Task<SesionDto> EntrarAsync(string usuario, string pin)
     {
         Sesion.Olvidar();
-        QuienEntro = null;
         var sesion = await ConRespaldoAsync(() => _http.PostAsync<SesionDto>("api/sesion", new SolicitudEntrada(usuario, pin)), l => l.Entrar(usuario, pin));
         Entro(sesion.UsuarioId);
         return sesion;
@@ -177,8 +176,9 @@ public sealed partial class ClienteCaja(HttpClient http, ConexionCaja conexion, 
 
     /// <summary>
     /// Quien entró en este circuito (revisión del #365, Q1). Lo ponen entrar con el PIN (también sin conexión, con la copia) y crear la
-    /// tienda; lo quita salir. Si la sesión se pierde, sigue siendo la misma persona hasta que salga o entre otra. Lo que la caja lee sola
-    /// con el id de alguien (la lista de F2) lo revisa contra esto: la sesión del circuito no dice de quién es.
+    /// tienda; lo quita salir. Si la sesión se pierde, sigue siendo la misma persona hasta que salga o entre otra; un PIN equivocado al
+    /// ponerlo otra vez no lo quita (revisión del #365, N1). Lo que la caja lee sola con el id de alguien (la lista de F2) lo revisa contra
+    /// esto: la sesión del circuito no dice de quién es.
     /// </summary>
     public Guid? QuienEntro { get; private set; }
 
@@ -221,7 +221,6 @@ public sealed partial class ClienteCaja(HttpClient http, ConexionCaja conexion, 
     public async Task<SesionDto> EntrarAsync(Guid cajaId, Guid usuarioId, string pin)
     {
         Sesion.Olvidar();
-        QuienEntro = null;
         var sesion = await ConRespaldoAsync(() => _http.PostAsync<SesionDto>($"api/cajas/{cajaId}/sesion", new SolicitudEntradaFicha(usuarioId, pin)),
             l => l.Entrar(usuarioId, pin));
         Entro(sesion.UsuarioId);

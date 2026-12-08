@@ -1257,6 +1257,10 @@
         await EsperarRespaldoAsync();
     }
 
+    /// <summary>La espera de «Respaldar ahora» se quedó sin la sesión: el respaldo sigue, y dónde se ve cómo terminó.</summary>
+    internal const string RespaldoSinLaSesion =
+        "El respaldo sigue en la caja principal. Cómo terminó se ve aquí al volver a abrir esta pantalla: en «Último respaldo», o en la Bitácora si no se pudo.";
+
     /// <summary>
     /// Mientras se hace «Respaldar ahora» (pedido aquí, o ya en camino al abrir la Configuración), pregunta cada segundo cómo va;
     /// al cerrar la Configuración deja de preguntar. Al terminar dice dónde quedó y cuánto mide (y aparte, si no se pudieron
@@ -1279,6 +1283,13 @@
                     // el PIN lo pide lo siguiente que haga la persona.
                     using (SesionDelCircuito.DeFondo())
                         _respaldos = await Cliente.RespaldosAsync(Caja.Id, Sesion.UsuarioId);
+                }
+                catch (ErrorCaja ex) when (SesionDelCircuito.EsDeSesion(ex.Codigo))
+                {
+                    // Lo que no vale es la sesión, no el respaldo (revisión del #365, N3): la caja principal lo sigue haciendo. Su resultado
+                    // queda en «Último respaldo» y, si no se pudo, en la Bitácora; la espera sigue al volver a abrir esta pantalla.
+                    _avisos[Respaldar] = RespaldoSinLaSesion;
+                    return;
                 }
                 catch (ErrorCaja ex)
                 {

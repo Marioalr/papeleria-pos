@@ -3,7 +3,9 @@
    otra cosa pone el nuevo, distinto, dos veces. «Pon tu PIN para seguir»: la caja principal ya no reconoce su sesión (se reinició, venció,
    le cambiaron el PIN); lo que llevaba en la venta sigue debajo. Solo teclado: el foco va al PIN, Enter sigue y Tab da la vuelta dentro
    del recuadro. Mientras está, ninguna tecla llega a lo de abajo, ni Esc: para salir a las fichas, «Salir» (el ticket en curso queda en
-   espera, como al cambiar de usuario). Lo que teclea el lector de teclado en el PIN no se manda (caja.js, pinAbierto; revisión C1 del #365). *@
+   espera, como al cambiar de usuario). Lo que teclea el lector de teclado en el PIN no se manda (caja.js, pinAbierto; revisión C1 del #365).
+   Si la caja principal ya no conoce esta PC (caja-sin-alta, por ejemplo con un respaldo de antes del cambio de llaves; revisión del #365,
+   P1), en la ventana que se da de alta el recuadro no salta solo al alta: dice qué pasó y deja solo «Salir», que lleva ahí. *@
 @implements IAsyncDisposable
 @inject ClienteCaja Cliente
 @inject ModuloCaja Js
@@ -17,7 +19,11 @@
                 @Sesion.Nombre: quien administra usa un PIN de @PinDeQuienAdministra.Cifras cifras, distinto del de antes (el de antes pudo verse en
                 la red). Escríbelo dos veces.
             </p>
-            @if (Cliente.EsperandoRestauracion)
+            @if (_sinAlta)
+            {
+                <p class="error" role="alert">@SinAlta</p>
+            }
+            else if (Cliente.EsperandoRestauracion)
             {
                 <p class="nota">Al guardarlo vuelves a Configuración › Respaldos, donde se ve cómo quedó la restauración.</p>
             }
@@ -25,7 +31,11 @@
         else
         {
             <p class="nota">@Sesion.Nombre: la caja principal pide tu PIN otra vez. Lo que llevabas sigue aquí.</p>
-            @if (Cliente.EsperandoRestauracion)
+            @if (_sinAlta)
+            {
+                <p class="error" role="alert">@SinAlta</p>
+            }
+            else if (Cliente.EsperandoRestauracion)
             {
                 @* Después de restaurar un respaldo (revisión del #365, R1): el PIN que sirve es el de ese día, y quizá esa persona no está. *@
                 <p class="nota">
@@ -34,12 +44,15 @@
                 </p>
             }
         }
-        <label>@(Nuevo ? "PIN nuevo" : "Tu PIN")
-            <input id="pin-quien-1" type="password" inputmode="numeric" autocomplete="off" maxlength="@PinDeQuienAdministra.Cifras" data-pin
-                   disabled="@_ocupado" value="@_pin" @oninput="e => _pin = e.Value?.ToString() ?? string.Empty"
-                   @onkeydown="e => TeclaAsync(e, primero: true)" />
-        </label>
-        @if (Nuevo)
+        @if (!_sinAlta)
+        {
+            <label>@(Nuevo ? "PIN nuevo" : "Tu PIN")
+                <input id="pin-quien-1" type="password" inputmode="numeric" autocomplete="off" maxlength="@PinDeQuienAdministra.Cifras" data-pin
+                       disabled="@_ocupado" value="@_pin" @oninput="e => _pin = e.Value?.ToString() ?? string.Empty"
+                       @onkeydown="e => TeclaAsync(e, primero: true)" />
+            </label>
+        }
+        @if (Nuevo && !_sinAlta)
         {
             <label>El PIN otra vez
                 <input id="pin-quien-2" type="password" inputmode="numeric" autocomplete="off" maxlength="@PinDeQuienAdministra.Cifras" data-pin
@@ -52,8 +65,11 @@
             <p class="error" role="alert">@_error</p>
         }
         <div class="acciones">
-            <button id="pin-quien-salir" class="boton" disabled="@_ocupado" @onclick="AlSalir">Salir</button>
-            <button class="boton principal" disabled="@_ocupado" @onclick="ListoAsync">@(Nuevo ? "Guardar" : "Seguir")</button>
+            <button id="pin-quien-salir" class="@(_sinAlta ? "boton principal" : "boton")" disabled="@_ocupado" @onclick="AlSalir">Salir</button>
+            @if (!_sinAlta)
+            {
+                <button class="boton principal" disabled="@_ocupado" @onclick="ListoAsync">@(Nuevo ? "Guardar" : "Seguir")</button>
+            }
         </div>
     </div>
 </div>
@@ -67,6 +83,24 @@
 
     [Parameter] public EventCallback AlListo { get; set; }
     [Parameter] public EventCallback AlSalir { get; set; }
+
+    /// <summary>
+    /// La ventana de Windows, que se da de alta como caja (<see cref="ConexionCaja.PideAlta"/>): si la caja principal ya no conoce esta PC,
+    /// se dice y «Salir» lleva al alta. Sin esto (el navegador), lo que contesta se dice como cualquier error.
+    /// </summary>
+    [Parameter] public bool PideAlta { get; set; }
+
+    /// <summary>La caja principal contestó <c>caja-sin-alta</c> (revisión del #365, P1): el PIN ya no sirve aquí; queda «Salir».</summary>
+    private bool _sinAlta;
+
+    /// <summary>
+    /// Qué pasó y qué oprimir. Después de restaurar, el respaldo es de antes de que esta PC se diera de alta (o de antes del cambio de llaves);
+    /// el alta se hace con el PIN de ese día, el que trae el respaldo.
+    /// </summary>
+    private string SinAlta => Cliente.EsperandoRestauracion
+        ? "Esta PC no está en ese respaldo: oprime «Salir» y la caja te lleva a darla de alta, con el PIN que tenías ese día. Después, cómo "
+            + "quedó la restauración se ve en Configuración › Respaldos."
+        : "Esta PC ya no está dada de alta como caja: oprime «Salir» y la caja te lleva a darla de alta.";
 
     private string _pin = "";
     private string _otraVez = "";
@@ -146,6 +180,11 @@
             }
             (_pin, _otraVez) = ("", "");
             await AlListo.InvokeAsync();
+        }
+        catch (ErrorCaja ex) when (ex.Codigo == "caja-sin-alta" && PideAlta)
+        {
+            // Hay alguien en la caja: no se le saca al alta por encima de lo que lleva. «Salir» hace lo de siempre y las fichas llevan al alta.
+            (_sinAlta, _error, _pin, _otraVez, _enfocar) = (true, null, "", "", "#pin-quien-salir");
         }
         catch (ErrorCaja ex)
         {

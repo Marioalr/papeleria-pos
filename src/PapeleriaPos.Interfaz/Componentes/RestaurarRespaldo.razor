@@ -205,6 +205,12 @@
     /// </summary>
     private bool _pideElPin;
 
+    /// <summary>
+    /// Todavía falta el PIN: el recuadro lo pide (sin sesión) o quien administra tiene que poner el nuevo. En cuanto se acepta ya no, aunque
+    /// la siguiente pregunta no haya contestado (<see cref="_pideElPin"/> se quita con ella).
+    /// </summary>
+    private bool FaltaElPin => _pideElPin && (Cliente.Sesion.Texto is null || Cliente.Sesion.PidePinNuevo);
+
     private IEnumerable<RespaldoGuardadoDto> Visibles => _todos ? _lista!.Respaldos : _lista!.Respaldos.Take(Primeros);
 
     protected override async Task OnInitializedAsync()
@@ -306,7 +312,7 @@
                 return;
             }
             // Sin sesión (o con el PIN nuevo por poner) no se pregunta: el recuadro está pidiendo el PIN, y preguntar solo daría otro 401.
-            if (_pideElPin && (Cliente.Sesion.Texto is null || Cliente.Sesion.PidePinNuevo))
+            if (FaltaElPin)
                 continue;
             _tardaDemasiado = !_pideElPin && DateTime.UtcNow - desde > TardaDemasiado;
             try
@@ -387,9 +393,10 @@
 
     public void Dispose()
     {
-        // Si se va mientras el recuadro pide el PIN (quien administra con su PIN de antes, «Pon tu PIN nuevo», reemplaza la Administración:
-        // R3), la marca se queda: al ponerlo, la caja vuelve a Configuración › Respaldos. Salir la quita (ClienteCaja.SalirAsync).
-        if (!_pideElPin)
+        // Si se va mientras falta el PIN (quien administra con su PIN de antes, «Pon tu PIN nuevo», reemplaza la Administración: R3), la marca
+        // se queda: al ponerlo, la caja vuelve a Configuración › Respaldos. Salir la quita (ClienteCaja.SalirAsync). Con el PIN ya aceptado no
+        // se queda, aunque la siguiente pregunta no haya contestado: si no, un «Pon tu PIN para seguir» de después hablaría de restaurar (N2).
+        if (!FaltaElPin)
             Cliente.YaNoEsperaLaRestauracion(this);
         _cerrada.Cancel();
         _cerrada.Dispose();

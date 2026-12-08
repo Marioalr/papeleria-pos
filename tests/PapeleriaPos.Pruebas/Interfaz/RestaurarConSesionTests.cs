@@ -36,17 +36,25 @@ public sealed class RestaurarConSesionTests
         }
     }
 
-    /// <summary>Cuenta las veces que la caja preguntó por los respaldos (la espera) y la caja principal contestó, con lo que fuera.</summary>
+    /// <summary>
+    /// Cuenta las veces que la caja preguntó por los respaldos (la espera) y la caja principal contestó, con lo que fuera. Con
+    /// <see cref="Detenidas"/>, esas preguntas esperan a que se suelte, sin contestar.
+    /// </summary>
     private sealed class Contador(HttpMessageHandler principal) : DelegatingHandler(principal)
     {
         private int _respaldos;
 
         public int Respaldos => Volatile.Read(ref _respaldos);
 
+        public TaskCompletionSource? Detenidas { get; set; }
+
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage pedido, CancellationToken cancelar)
         {
+            var deRespaldos = pedido.Method == HttpMethod.Get && pedido.RequestUri!.AbsolutePath.EndsWith("/configuracion/respaldos", StringComparison.Ordinal);
+            if (deRespaldos && Detenidas is { } detenidas)
+                await detenidas.Task.WaitAsync(cancelar);
             var respuesta = await base.SendAsync(pedido, cancelar);
-            if (pedido.Method == HttpMethod.Get && pedido.RequestUri!.AbsolutePath.EndsWith("/configuracion/respaldos", StringComparison.Ordinal))
+            if (deRespaldos)
                 Interlocked.Increment(ref _respaldos);
             return respuesta;
         }
@@ -93,14 +101,62 @@ public sealed class RestaurarConSesionTests
         return new Caja(new ClienteCaja(local, conexion), conexion, contador, caja, dueno);
     }
 
+    /// <summary>
+    /// Revisión del #365, P1: el respaldo es de antes del cambio de llaves. Al arrancar con él, con la transición ya cerrada, la caja principal
+    /// quita las llaves de antes, también la de su propia caja (CierreDeLaRed; lo prueba TransicionDeLaRedTests): su ventana ya no está dada
+    /// de alta. Aquí el respaldo ya trae la caja principal sin equipo, como la deja ese arranque, y el PIN de 4 cifras de ese día; la ventana
+    /// tiene la llave de después, y la base de ahora, el PIN de 6.
+    /// </summary>
+    private static async Task<Caja> PrepararSinLaPrincipalAsync(PrincipalQueSeRestaura p, bool pideAlta)
+    {
+        var http = p.Arrancar(s => s.PonerDirecciones());
+        var datos = (await http.GetFromJsonAsync<List<CajaDto>>("api/cajas"))!.Single();
+        var contador = new Contador(p.ParaLasCajas);
+        var local = new HttpClient(contador, disposeHandler: false) { BaseAddress = new Uri("http://localhost:5080/") };
+        local.DefaultRequestHeaders.Add(PorDondeLlega.Encabezado, "127.0.0.1");
+        Guid dueno;
+        await using (var db = p.Servicio.Base())
+            dueno = await db.Usuarios.Where(u => u.NombreUsuario == "dueno").Select(u => u.Id).SingleAsync();
+        var alta = await local.PostAsJsonAsync("api/alta?tipo=caja", new SolicitudAltaCaja("dueno", "3333", datos.SucursalId, datos.Id, null, null, "PC-PRINCIPAL"));
+        Assert.True(alta.IsSuccessStatusCode, await alta.Content.ReadAsStringAsync());
+        var llave = (await alta.Content.ReadFromJsonAsync<AltaCajaDto>())!.Llave;
+        string? huella, equipo;
+        DateTime? altaUtc;
+        await using (var db = p.Servicio.Base())
+        {
+            var principal = await db.Cajas.SingleAsync(c => c.Id == datos.Id);
+            (huella, equipo, altaUtc) = (principal.LlaveHuella, principal.Equipo, principal.AltaUtc);
+            principal.QuitarEquipo();
+            await db.SaveChangesAsync();
+        }
+        p.Respaldar(RestaurarRespaldoTests.Hace(30), "ahora-1010");
+        await using (var db = p.Servicio.Base())
+        {
+            await db.Cajas.Where(c => c.Id == datos.Id).ExecuteUpdateAsync(u => u
+                .SetProperty(c => c.LlaveHuella, huella).SetProperty(c => c.Equipo, equipo).SetProperty(c => c.AltaUtc, altaUtc));
+            (await db.Usuarios.SingleAsync(u => u.Id == dueno)).EstablecerPin(PinDeSeis);
+            await db.SaveChangesAsync();
+        }
+        var conexion = new ConexionCaja { Servicio = new Uri("http://localhost:5080/"), CajaId = datos.Id, Llave = llave, PideAlta = pideAlta };
+        return new Caja(new ClienteCaja(local, conexion), conexion, contador, datos, dueno);
+    }
+
+    /// <summary>Las cifras del PIN en el teclado de las fichas, una por una.</summary>
+    private static async Task TeclearEnLasFichasAsync(PantallaSinNavegador pantalla, string pin)
+    {
+        foreach (var cifra in pin)
+            await pantalla.OprimirAsync(await pantalla.ElementoAsync(
+                e => e.Etiqueta == "button" && PantallaSinNavegador.Limpio(e.Texto) == cifra.ToString(), $"la cifra {cifra}"));
+    }
+
     /// <summary>La pantalla de la caja: el dueño entra con su ficha y su PIN, va a Configuración › Respaldos y restaura el respaldo.</summary>
-    private static async Task<PantallaSinNavegador> RestaurarDesdeLaPantallaAsync(PrincipalQueSeRestaura p, Caja caja)
+    private static async Task<PantallaSinNavegador> RestaurarDesdeLaPantallaAsync(PrincipalQueSeRestaura p, Caja caja, PaginaQueContesta? pagina = null)
     {
         var servicios = new ServiceCollection()
             .AddSingleton(caja.Conexion)
             .AddSingleton(caja.Cliente)
             .AddSingleton<IImpresora>(new SinImpresora())
-            .AddSingleton<IJSRuntime>(new PaginaQueContesta())
+            .AddSingleton<IJSRuntime>(pagina ?? new PaginaQueContesta())
             .AddScoped<ModuloCaja>()
             .AddSingleton(new RendimientoCaja())
             .AddSingleton(new InstalacionDeLaCaja(null))
@@ -113,16 +169,8 @@ public sealed class RestaurarConSesionTests
             nombre = await db.Usuarios.Where(u => u.Id == caja.Dueno).Select(u => u.Nombre).SingleAsync();
         await VentaConCopia.EsperarAsync(() => pantalla.LeerAsync().Result.Elementos.Any(e => e.Clase?.Contains("ficha-entrada") == true), "las fichas");
         await pantalla.OprimirAsync(await pantalla.ElementoAsync(e => e.Clase?.Contains("ficha-entrada") == true && e.Texto.Contains(nombre), "su ficha"));
-        foreach (var cifra in PinDeSeis)
-            await pantalla.OprimirAsync(await pantalla.ElementoAsync(
-                e => e.Etiqueta == "button" && PantallaSinNavegador.Limpio(e.Texto) == cifra.ToString(), $"la cifra {cifra}"));
-        await pantalla.EsperarAsync(t => t.Contains("Productos e inventario, sin"), "lo de antes del turno");
-        await pantalla.OprimirAsync(await pantalla.BotonAsync("Productos e inventario, sin"));
-        await pantalla.OprimirAsync(await pantalla.ElementoAsync(
-            e => e.Etiqueta == "button" && PantallaSinNavegador.Limpio(e.Texto) == "Configuración", "el botón «Configuración»"));
-        await pantalla.EsperarAsync(t => !t.Contains("Cargando…"), "lo guardado");
-        await pantalla.OprimirAsync(await pantalla.ElementoAsync(
-            e => e.Atributos.GetValueOrDefault("role") as string == "tab" && PantallaSinNavegador.Limpio(e.Texto) == "Respaldos", "el grupo «Respaldos»"));
+        await TeclearEnLasFichasAsync(pantalla, PinDeSeis);
+        await IrARespaldosAsync(pantalla);
         await pantalla.OprimirAsync(await pantalla.PorIdAsync("aj-restaurar"));
         await pantalla.EsperarAsync(t => t.Contains("Restaurar este"), "la lista de los respaldos");
         await pantalla.OprimirAsync(await pantalla.PorIdAsync("restaurar-0"));
@@ -134,7 +182,28 @@ public sealed class RestaurarConSesionTests
         return pantalla;
     }
 
+    /// <summary>Desde lo de antes del turno: «Productos e inventario, sin vender», Configuración y su grupo «Respaldos».</summary>
+    private static async Task IrARespaldosAsync(PantallaSinNavegador pantalla)
+    {
+        await pantalla.EsperarAsync(t => t.Contains("Productos e inventario, sin"), "lo de antes del turno");
+        await pantalla.OprimirAsync(await pantalla.BotonAsync("Productos e inventario, sin"));
+        await pantalla.OprimirAsync(await pantalla.ElementoAsync(
+            e => e.Etiqueta == "button" && PantallaSinNavegador.Limpio(e.Texto) == "Configuración", "el botón «Configuración»"));
+        await pantalla.EsperarAsync(t => !t.Contains("Cargando…"), "lo guardado");
+        await pantalla.OprimirAsync(await pantalla.ElementoAsync(
+            e => e.Atributos.GetValueOrDefault("role") as string == "tab" && PantallaSinNavegador.Limpio(e.Texto) == "Respaldos", "el grupo «Respaldos»"));
+    }
+
     private static async Task<string> TextoAsync(PantallaSinNavegador pantalla) => PantallaSinNavegador.Limpio(await pantalla.TextoAsync());
+
+    /// <summary>La línea del recuadro después de restaurar, la de siempre (R1).</summary>
+    private const string LineaDeRestaurar = "Se restauró un respaldo: tu PIN es el que tenías el día de ese respaldo. Si no lo acepta, o tu usuario se dio de alta "
+        + "después, oprime «Salir» y entra con otra persona. Cómo quedó la restauración se ve en Configuración › Respaldos al volver.";
+
+    /// <summary>Lo que contesta la caja principal a una llave que no conoce (SeguridadCajas), y lo que dicen las fichas en el navegador.</summary>
+    private const string SinAltaDelServicio = "Esta PC no está dada de alta como caja: el dueño la da de alta con su PIN.";
+
+    private static async Task<bool> HayAsync(PantallaSinNavegador pantalla, string id) => (await pantalla.LeerAsync()).Elementos.Any(e => e.Id == id);
 
     /// <summary>
     /// R5 (a), R1 y R4: la caja principal vuelve sin la sesión. Sale el recuadro del PIN, que dice cuál PIN sirve y qué hacer si no; la
@@ -247,6 +316,45 @@ public sealed class RestaurarConSesionTests
     }
 
     /// <summary>
+    /// Revisión del #365, N2: con el PIN ya aceptado, la marca de restaurar no se queda aunque la siguiente pregunta de la espera no haya
+    /// contestado. Aquí esa pregunta se detiene y, en ese momento, se cierra la Configuración (Esc): la marca se va con ella, y un «Pon tu PIN
+    /// para seguir» de después ya no hablaría de restaurar.
+    /// </summary>
+    [Fact]
+    public async Task Con_el_pin_aceptado_cerrar_la_configuracion_quita_la_marca_de_restaurar()
+    {
+        await using var p = await PrincipalQueSeRestaura.CrearAsync();
+        var caja = await PrepararAsync(p);
+        await using var pantalla = await RestaurarDesdeLaPantallaAsync(p, caja);
+        await p.DetenerAsync();
+        p.Arrancar(s => s.PonerDirecciones());
+        await pantalla.EsperarAsync(t => t.Contains("Pon tu PIN para seguir"), "el PIN para seguir", PlazoDelReinicio);
+
+        var detenidas = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        caja.Contador.Detenidas = detenidas;
+        var contestadas = caja.Contador.Respaldos;
+        try
+        {
+            await pantalla.EscribirAsync("pin-quien-1", PinDeSeis);
+            await pantalla.TeclaAsync("pin-quien-1", "Enter");
+            await pantalla.EsperarAsync(t => !t.Contains("Pon tu PIN para seguir"), "que se quite el recuadro");
+            Assert.True(caja.Cliente.EsperandoRestauracion);
+
+            var administracion = (await pantalla.ComponenteAsync<Administracion>())!;
+            await pantalla.Dispatcher.InvokeAsync(() => administracion.Tecla("Escape", null));
+            Assert.Null(await pantalla.ComponenteAsync<RestaurarRespaldo>());
+            Assert.Equal(contestadas, caja.Contador.Respaldos);
+            Assert.False(caja.Cliente.EsperandoRestauracion);
+            Assert.Empty(pantalla.Errores);
+        }
+        finally
+        {
+            caja.Contador.Detenidas = null;
+            detenidas.TrySetResult();
+        }
+    }
+
+    /// <summary>
     /// R5 (b): una caja de otra PC, por TLS, dada de alta después del respaldo. Al volver, la caja principal no conoce su llave (401
     /// <c>caja-sin-alta</c>, antes de revisar la sesión): la espera termina como antes, con lo que hay que hacer, y no pide el PIN. En la
     /// ventana de la caja principal no pasa: desde esta PC, la ruta de los respaldos no pide la llave (la usa juntar-datos-piloto.ps1), y lo
@@ -313,6 +421,128 @@ public sealed class RestaurarConSesionTests
             await TextoAsync(pantalla));
         Assert.Empty(perdidas);
         Assert.False(cliente.EsperandoRestauracion);
+        Assert.Empty(pantalla.Errores);
+    }
+
+    /// <summary>Lo que dice el recuadro cuando la caja principal no conoce esta PC, después de restaurar (revisión del #365, P1).</summary>
+    private const string SinAltaTrasRestaurar = "Esta PC no está en ese respaldo: oprime «Salir» y la caja te lleva a darla de alta, con el PIN que "
+        + "tenías ese día. Después, cómo quedó la restauración se ve en Configuración › Respaldos.";
+
+    /// <summary>
+    /// P1, de punta a punta: el respaldo no tiene esta PC (<see cref="PrepararSinLaPrincipalAsync"/>). La caja principal se reinicia con él y
+    /// sale el recuadro, como en cualquier restauración. Con el PIN de ese día, la caja principal contesta <c>caja-sin-alta</c>: el recuadro
+    /// no salta solo (hay alguien en la caja), dice qué pasó y deja solo «Salir», con el cursor ahí. «Salir» hace lo de siempre (la sesión,
+    /// la espera y su marca) y las fichas, sin nadie, llevan solas a «Dar de alta esta PC como caja». El alta se hace desde esta misma PC con
+    /// el usuario y el PIN de ese día; luego las fichas, el mismo PIN, «Pon tu PIN nuevo» y la caja sirve otra vez. Cómo quedó la
+    /// restauración se ve en Configuración › Respaldos.
+    /// </summary>
+    [Fact]
+    public async Task Si_el_respaldo_no_tiene_esta_pc_salir_lleva_al_alta_y_con_el_pin_de_ese_dia_la_caja_vuelve_a_servir()
+    {
+        await using var p = await PrincipalQueSeRestaura.CrearAsync();
+        var caja = await PrepararSinLaPrincipalAsync(p, pideAlta: true);
+        var llaveDeAntes = caja.Conexion.Llave;
+        var pagina = new PaginaQueContesta();
+        await using var pantalla = await RestaurarDesdeLaPantallaAsync(p, caja, pagina);
+        await p.DetenerAsync();
+        p.Arrancar(s => s.PonerDirecciones());
+        await pantalla.EsperarAsync(t => t.Contains("Pon tu PIN para seguir"), "el PIN para seguir", PlazoDelReinicio);
+        Assert.Contains(LineaDeRestaurar, PantallaSinNavegador.Limpio((await pantalla.PorIdAsync("pin-quien")).Texto));
+
+        // El PIN de ese día: la caja principal no conoce esta PC. El recuadro se queda encima de lo que había, con lo que pasó y «Salir».
+        await pantalla.EscribirAsync("pin-quien-1", "3333");
+        await pantalla.TeclaAsync("pin-quien-1", "Enter");
+        await pantalla.EsperarAsync(t => t.Contains("Esta PC no está en ese respaldo"), "lo que pasó, en el recuadro");
+        var recuadro = PantallaSinNavegador.Limpio((await pantalla.PorIdAsync("pin-quien")).Texto);
+        Assert.Contains(SinAltaTrasRestaurar, recuadro);
+        Assert.DoesNotContain("Si no lo acepta", recuadro);
+        Assert.DoesNotContain(SinAltaDelServicio, recuadro);
+        // Sin el PIN ni «Seguir», que ya no servirían: solo «Salir».
+        Assert.False(await HayAsync(pantalla, "pin-quien-1"));
+        Assert.EndsWith(SinAltaTrasRestaurar + " Salir", recuadro);
+        Assert.DoesNotContain((await pantalla.LeerAsync()).Elementos, e => e.Etiqueta == "button" && PantallaSinNavegador.Limpio(e.Texto) == "Seguir");
+        Assert.Equal("#pin-quien-salir", pagina.Llamadas.LastOrDefault(l => l.Funcion == "enfocar").Argumentos?.FirstOrDefault()?.ToString());
+        Assert.Contains("La caja principal ya volvió y pide tu PIN", await TextoAsync(pantalla));
+        Assert.True(caja.Cliente.EsperandoRestauracion);
+        Assert.DoesNotContain("Dar de alta esta PC como caja", await TextoAsync(pantalla));
+
+        // «Salir»: lo de siempre, y las fichas, sin nadie en la caja, llevan solas al alta. No se puede volver sin darla de alta.
+        await pantalla.OprimirAsync(await pantalla.PorIdAsync("pin-quien-salir"));
+        await pantalla.EsperarAsync(t => t.Contains("Dar de alta esta PC como caja"), "el alta");
+        var texto = await TextoAsync(pantalla);
+        Assert.Contains(SinAltaDelServicio, texto);
+        Assert.Contains("¿Dónde está la caja principal? En esta misma PC es «localhost»", texto);
+        Assert.DoesNotContain("Volver sin dar de alta", texto);
+        Assert.DoesNotContain("Pon tu PIN", texto);
+        Assert.Null(await pantalla.ComponenteAsync<RestaurarRespaldo>());
+        Assert.False(caja.Cliente.EsperandoRestauracion);
+        Assert.Null(caja.Cliente.QuienEntro);
+        Assert.Null(caja.Cliente.Sesion.Texto);
+
+        // El alta, desde esta misma PC, con el usuario y el PIN de ese día: vuelve a ser la caja principal.
+        Assert.Equal("localhost", (await pantalla.PorIdAsync("direccion")).Valor);
+        await pantalla.OprimirAsync(await pantalla.BotonAsync("Conectar"));
+        await pantalla.EsperarAsync(t => t.Contains("Lo autoriza quien tiene"), "el usuario y el PIN");
+        await pantalla.EscribirAsync("alta-usuario", "dueno");
+        await pantalla.EscribirAsync("alta-pin", "3333");
+        await pantalla.TeclaAsync("alta-pin", "Enter");
+        await pantalla.EsperarAsync(t => t.Contains("¿Qué caja es esta PC"), "la lista de cajas");
+        Assert.Contains($"{caja.Datos.Nombre} (la principal, sin letra)", await TextoAsync(pantalla));
+        await pantalla.OprimirAsync(await pantalla.BotonAsync("Dar de alta"));
+        await VentaConCopia.EsperarAsync(() => pantalla.LeerAsync().Result.Elementos.Any(e => e.Clase?.Contains("ficha-entrada") == true), "las fichas");
+        Assert.Equal(caja.Datos.Id, caja.Conexion.CajaId);
+        Assert.NotEqual(llaveDeAntes, caja.Conexion.Llave);
+        await using (var db = p.Servicio.Base())
+            Assert.True((await db.Cajas.AsNoTracking().SingleAsync(c => c.Id == caja.Datos.Id)).TieneEquipo);
+
+        // Las fichas, el PIN de ese día y «Pon tu PIN nuevo»: la caja sirve otra vez.
+        string nombre;
+        await using (var db = p.Servicio.Base())
+            nombre = await db.Usuarios.Where(u => u.Id == caja.Dueno).Select(u => u.Nombre).SingleAsync();
+        await pantalla.OprimirAsync(await pantalla.ElementoAsync(e => e.Clase?.Contains("ficha-entrada") == true && e.Texto.Contains(nombre), "su ficha"));
+        await TeclearEnLasFichasAsync(pantalla, "3333");
+        await pantalla.OprimirAsync(await pantalla.ElementoAsync(e => e.Etiqueta == "button" && PantallaSinNavegador.Limpio(e.Texto) == "Entrar", "«Entrar»"));
+        await pantalla.EsperarAsync(t => t.Contains("Pon tu PIN nuevo"), "el PIN nuevo");
+        await pantalla.EscribirAsync("pin-quien-1", PinDeSeis);
+        await pantalla.EscribirAsync("pin-quien-2", PinDeSeis);
+        await pantalla.TeclaAsync("pin-quien-2", "Enter");
+
+        // Y cómo quedó la restauración, en Configuración › Respaldos.
+        await IrARespaldosAsync(pantalla);
+        await pantalla.EsperarAsync(t => t.Contains("Se restauró el respaldo del"), "cómo quedó la restauración");
+        Assert.Equal(caja.Dueno, caja.Cliente.QuienEntro);
+        Assert.Empty(pantalla.Errores);
+    }
+
+    /// <summary>
+    /// P1 (G2): en una ventana que no se da de alta (el navegador), lo de hoy: el recuadro dice lo que contesta la caja principal y deja el
+    /// PIN; las fichas, el mismo mensaje con «Reintentar», y no lleva al alta.
+    /// </summary>
+    [Fact]
+    public async Task Si_la_ventana_no_da_de_alta_se_quedan_el_mensaje_y_reintentar()
+    {
+        await using var p = await PrincipalQueSeRestaura.CrearAsync();
+        var caja = await PrepararSinLaPrincipalAsync(p, pideAlta: false);
+        await using var pantalla = await RestaurarDesdeLaPantallaAsync(p, caja);
+        await p.DetenerAsync();
+        p.Arrancar(s => s.PonerDirecciones());
+        await pantalla.EsperarAsync(t => t.Contains("Pon tu PIN para seguir"), "el PIN para seguir", PlazoDelReinicio);
+
+        await pantalla.EscribirAsync("pin-quien-1", "3333");
+        await pantalla.TeclaAsync("pin-quien-1", "Enter");
+        await pantalla.EsperarAsync(t => t.Contains(SinAltaDelServicio), "lo que contestó");
+        var recuadro = PantallaSinNavegador.Limpio((await pantalla.PorIdAsync("pin-quien")).Texto);
+        Assert.Contains(LineaDeRestaurar, recuadro);
+        Assert.DoesNotContain("Esta PC no está en ese respaldo", recuadro);
+        Assert.True(await HayAsync(pantalla, "pin-quien-1"));
+
+        await pantalla.OprimirAsync(await pantalla.PorIdAsync("pin-quien-salir"));
+        await pantalla.EsperarAsync(t => t.Contains("Reintentar"), "las fichas con «Reintentar»");
+        Assert.Contains(SinAltaDelServicio, await TextoAsync(pantalla));
+        await pantalla.OprimirAsync(await pantalla.BotonAsync("Reintentar"));
+        var texto = await TextoAsync(pantalla);
+        Assert.Contains($"{SinAltaDelServicio} Reintentar", texto);
+        Assert.DoesNotContain("Dar de alta esta PC como caja", texto);
         Assert.Empty(pantalla.Errores);
     }
 }
