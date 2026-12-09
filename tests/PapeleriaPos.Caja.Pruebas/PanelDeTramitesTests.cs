@@ -555,7 +555,7 @@ public sealed class PanelDeTramitesTests(ITestOutputHelper salida) : IDisposable
     private sealed record Abierto(Exception? AlAbrir, string? Resultado, string? Perfil, bool? Privado, string? Carpeta, CoreWebView2Environment? Entorno, TimeSpan Tardo);
 
     private PanelDeTramitesDeWindows Panel(Window ventana, VistaDeLaCaja vista, Canvas capa) =>
-        new(ventana, capa, () => vista.WebView?.ZoomFactor ?? 1, () => vista.WebView?.Focus(), [], null, Registro, CarpetaDelNavegador);
+        new(ventana, capa, () => vista.WebView?.ZoomFactor ?? 1, () => vista.WebView?.Focus(), () => [], null, Registro, CarpetaDelNavegador);
 
     private RegistroDiario Registro => new(Path.Combine(_carpeta, "registros"), "caja");
 

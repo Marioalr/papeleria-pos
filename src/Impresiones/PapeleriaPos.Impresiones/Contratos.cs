@@ -606,6 +606,35 @@ public sealed record SolicitudCambioImpresora(
     Guid UsuarioId, ConfiguracionImpresoraDto? Configuracion = null, string? Nombre = null, bool? Activa = null, AjustesContadorDto? Contador = null,
     double? FactorCotizacion = null);
 
+/// <summary>Qué se hizo en «Colas de esta PC» (2026-12-09), para la bitácora.</summary>
+public enum AccionColaDeCaja
+{
+    /// <summary>Cambió de qué impresora es la cola (o si se vigila).</summary>
+    Vigilar,
+
+    /// <summary>Se activó «Conservar documentos impresos».</summary>
+    Conservar,
+
+    /// <summary>Se quitó «Conservar documentos impresos».</summary>
+    QuitarConservar,
+
+    /// <summary>Se borraron los documentos ya impresos que la cola guardaba.</summary>
+    BorrarImpresos,
+}
+
+/// <summary>
+/// Lo que se hizo en «Colas de esta PC» de una caja (2026-12-09), solo para anotarlo en la bitácora: la configuración vive en el caja.json
+/// de esa PC. El texto lo arma el servicio con estos campos; nunca lleva nombres de documentos, solo cuentas.
+/// </summary>
+/// <param name="Antes">El número de impresora de antes; vacío: no se vigilaba.</param>
+/// <param name="Despues">El de después; vacío: ya no se vigila.</param>
+/// <param name="Quedo">Si quedó (con «Conservar» o al borrar: si Windows lo dejó).</param>
+/// <param name="Borrados">Al borrar: cuántos se quitaron.</param>
+/// <param name="Quedaron">Al borrar: cuántos no dejó quitar Windows.</param>
+public sealed record SolicitudColaDeCaja(
+    Guid UsuarioId, Guid CajaId, string Cola, AccionColaDeCaja Accion, int? Antes = null, int? Despues = null, bool Quedo = true, int Borrados = 0,
+    int Quedaron = 0);
+
 /// <param name="Canal">Negro, Cian, Magenta o Amarillo.</param>
 /// <param name="Observado">Puntos de nivel que bajó el cartucho en la impresora.</param>
 /// <param name="Estimado">Puntos que estimó el modelo para los mismos periodos.</param>

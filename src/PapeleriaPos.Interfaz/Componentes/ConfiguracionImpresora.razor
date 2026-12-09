@@ -52,7 +52,7 @@ else
             <div class="vn-ajuste">
                 <div class="vn-ajuste-txt">
                     <strong>Otra impresora de inyección</strong>
-                    <small>Con su nombre, su modelo y su IP. Cada PC dice en caja.json qué impresora es cada cola (su número).</small>
+                    <small>Con su nombre, su modelo y su IP. Cada PC dice qué impresora es cada una de sus colas en «Colas de esta PC», más abajo.</small>
                     <span class="vn-ajuste-meta">Toda la tienda</span>
                     @if (_agregando)
                     {
@@ -115,6 +115,9 @@ else
             }
         </div>
     }
+
+    @* Qué cola de esta PC es qué impresora (2026-12-09): sin editar caja.json. Solo en la ventana de Windows. *@
+    <ColasDeEstaPc Caja="Caja" Sesion="Sesion" Impresoras="Activas" ConControlPrint="@(_costos?.DeControlPrint == true)" />
 
     @if (VeCosto)
     {
@@ -695,8 +698,8 @@ else
                     _calibraciones[nueva.Numero] = await Cliente.CalibracionAsync(Caja.SucursalId, nueva.Numero);
                     _agregada = $"Agregada como la impresora {nueva.Numero}"
                         + (nueva.Estado.Error is not null ? ", pero no contestó (abajo dice qué revisar)" : "")
-                        + $". Falta decirle a cada PC que imprime en ella cuál de sus colas es: hoy lo hace quien instaló la caja (en su caja.json, "
-                        + $"con \"Impresora\": {nueva.Numero}); mientras, lo que se imprima en ella no llega a F2.";
+                        + $". Falta decirle a cada PC que imprime en ella cuál de sus colas es: en esa PC, «Colas de esta PC» (aquí abajo) con la "
+                        + $"impresora {nueva.Numero}; mientras, lo que se imprima en ella no llega a F2.";
                 }))
                 (_nuevaNombre, _nuevaHost) = ("", "");
             await CargarCostosAsync();

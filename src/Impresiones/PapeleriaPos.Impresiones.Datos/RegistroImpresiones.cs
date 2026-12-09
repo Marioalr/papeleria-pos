@@ -100,7 +100,7 @@ public sealed class RegistroImpresiones(DbContext db, IPosParaImpresiones pos)
             // Un caja.json con un número que no es de la sucursal (o de una dada de baja): el trabajo no se pierde, y se avisa una vez por caja y número.
             pos.Avisar(caja.SucursalId, AvisoImpresiones.Impresora,
                 $"Impresora que no se usa\nLa {caja.Nombre} manda trabajos de la impresora {numero}, que no existe en la sucursal o está dada de baja: se "
-                + $"anotan en la {impresora.Numero} ({impresora.Nombre}). Revisa «ColasImpresion» en su caja.json.",
+                + $"anotan en la {impresora.Numero} ({impresora.Nombre}). Revísalo en esa caja: Configuración › Impresoras › «Colas de esta PC».",
                 $"impresora:no-existe:{caja.Id:N}:{numero}");
         var deLaImpresora = await impresoras.CostosAsync(impresora, costos, ct);
         var costo = CostCalculator.Calculate(Analisis(t), deLaImpresora);

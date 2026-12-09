@@ -1,0 +1,478 @@
+@* Configuración › Impresoras › «Colas de esta PC» (2026-12-09; el dueño: «se debe abrir el notepad cada vez? parece poco intuitivo que no este
+   directamente en el panel de configuracion»): qué cola de Windows de esta PC es qué impresora de la sucursal, sin editar caja.json. Lo de
+   cada cola como lo daba Get-Printer en PowerShell, «Conservar documentos impresos» (con los derechos de la caja y, si Windows no deja, con
+   su ventana de administrador), los documentos impresos que se juntan y la de los trámites. Solo en la ventana de Windows. Todo con
+   teclado: Tab entre los controles; en una fila, la flecha a la derecha abre su detalle y la izquierda lo cierra; la barra espaciadora la
+   marca como la de los trámites; Esc con cambios sin guardar avisa antes. Nunca enseña nombres de documentos, solo cuentas. *@
+@implements IDisposable
+@inject IServiceProvider Servicios
+@inject ClienteCaja Cliente
+
+@if (_pc is not null)
+{
+    <section class="vn-cfg-antes" id="colas-de-esta-pc" aria-labelledby="colas-de-esta-pc-titulo">
+        <h3 id="colas-de-esta-pc-titulo">Colas de esta PC</h3>
+        <p class="vn-cfg-nota">Qué cola de Windows de esta PC es qué impresora. Lo que se imprime en una cola vigilada llega a F2 para cobrarse.</p>
+        @if (_pc.EsPrueba)
+        {
+            <p class="vn-cfg-nota" id="colas-solo-lectura">En la caja de prueba no se cambia: usa la de la tienda.</p>
+        }
+        else if (!PuedeConfigurar)
+        {
+            <p class="vn-cfg-nota" id="colas-solo-lectura">Las cambia quien tiene «Configurar la impresora».</p>
+        }
+        @if (!_pc.QuitarImpresos)
+        {
+            <p class="vn-cfg-error" id="colas-no-quita">Esta caja no quita de la cola lo que mide («QuitarImpresos» en su caja.json): los documentos impresos se juntan.</p>
+        }
+        @if (ConControlPrint)
+        {
+            <p class="vn-cfg-nota" id="colas-control-print">Esta sucursal cobra con Control Print: no vigiles con el POS una cola que mida Control Print, porque el POS quita lo que mide.</p>
+        }
+        @if (_filas.Count == 0)
+        {
+            <p class="vn-cfg-nota">Windows no tiene colas de impresión en esta PC.</p>
+        }
+        else
+        {
+            <table class="vn-cfg-tabla" id="colas-tabla">
+                <thead><tr><th>Cola</th><th>Es la impresora</th><th>Trámites</th><th>Conserva impresos</th><th>EMF o RAW</th><th>El agente</th></tr></thead>
+                <tbody>
+                    @for (var i = 0; i < _filas.Count; i++)
+                    {
+                        var fila = _filas[i];
+                        var indice = i;
+                        var vigilada = _numero.GetValueOrDefault(fila.Nombre) is not null;
+                        <tr id="cola-@indice" tabindex="0" data-esc="@(Cambiado ? "" : null)" aria-expanded="@(_abierta == fila.Nombre ? "true" : "false")"
+                            @onkeydown="e => TeclaEnLaFilaAsync(e, fila, indice)">
+                            <td>
+                                <strong>@fila.Nombre</strong>
+                                @foreach (var aviso in RojosDe(fila))
+                                {
+                                    <p class="vn-cfg-error" role="note">@aviso</p>
+                                }
+                            </td>
+                            <td>
+                                <select id="cola-@indice-numero" aria-label="De qué impresora es «@fila.Nombre»" disabled="@(!PuedeCambiar || !fila.DeEstaPc)"
+                                        data-esc="@(Cambiado ? "" : null)" @onkeydown="e => TeclaEnLaFilaAsync(e, fila, indice, enUnControl: true)"
+                                        @onchange="e => CambiarNumero(fila.Nombre, e.Value as string)">
+                                    <option value="" selected="@(!vigilada)">No se vigila</option>
+                                    @foreach (var impresora in Impresoras)
+                                    {
+                                        <option value="@impresora.Numero" selected="@(_numero.GetValueOrDefault(fila.Nombre) == impresora.Numero)">@impresora.Numero · @impresora.Nombre</option>
+                                    }
+                                </select>
+                            </td>
+                            <td>
+                                @if (vigilada)
+                                {
+                                    <label>
+                                        <input type="radio" name="colas-tramites" id="cola-@indice-tramites" checked="@(_tramites == fila.Nombre)" disabled="@(!PuedeCambiar)"
+                                               data-esc="@(Cambiado ? "" : null)" @onchange="() => MarcarTramites(fila.Nombre)" />
+                                        @(_tramites == fila.Nombre ? "Trámites" : "")
+                                    </label>
+                                }
+                            </td>
+                            <td class="@(fila.Conserva ? "" : "vn-cfg-error")">@(fila.Conserva ? "sí" : "no")</td>
+                            <td class="@(fila.SoloRaw ? "vn-cfg-error" : "")">@(fila.SoloRaw ? "RAW: no se puede medir" : "EMF")</td>
+                            <td>@(_pc.DelAgente(fila.Nombre) ?? (vigilada && !_guardadas.ContainsKey(fila.Nombre) ? "Empieza al guardar" : "—"))</td>
+                        </tr>
+                        @if (_abierta == fila.Nombre)
+                        {
+                            <tr class="vn-cola-detalle" id="cola-@indice-detalle">
+                                <td colspan="6">
+                                    <p class="vn-cfg-nota">Driver: @(fila.Driver.Length > 0 ? fila.Driver : "—") · Puerto: @fila.Puerto (@fila.DireccionTexto) · @(fila.DeEstaPc ? "de esta PC" : "compartida desde otra PC")</p>
+                                    <p class="vn-cfg-nota">Documentos impresos que guarda: @fila.Impresos (de las últimas 24 horas: @fila.ImpresosRecientes).</p>
+                                    @foreach (var aviso in fila.Avisos)
+                                    {
+                                        <p class="vn-cfg-error">@aviso</p>
+                                    }
+                                    @if (_mensajes.GetValueOrDefault(fila.Nombre) is { } mensaje)
+                                    {
+                                        <p class="vn-cfg-nota" role="status" id="cola-@indice-mensaje">@mensaje</p>
+                                    }
+                                    @if (PuedeCambiar && fila.DeEstaPc)
+                                    {
+                                        <div class="vn-cfg-botones">
+                                            @if (_esperando == fila.Nombre)
+                                            {
+                                                <span role="status">Esperando la ventana de administrador de Windows…</span>
+                                                <button class="vn-boton chico" id="cola-@indice-dejar" data-esc @onkeydown="e => DejarDeEsperarConEsc(e)" @onclick="DejarDeEsperar">Dejar de esperar (Esc)</button>
+                                            }
+                                            else
+                                            {
+                                                <button class="vn-boton chico" id="cola-@indice-conservar" @onclick="() => ConservarAsync(fila, !fila.Conserva)">
+                                                    @(fila.Conserva ? "Quitar «Conservar documentos impresos»" : "Activar «Conservar documentos impresos»")
+                                                </button>
+                                                @if (_denegado == fila.Nombre)
+                                                {
+                                                    <button class="vn-boton chico" id="cola-@indice-administrador" @onclick="() => ComoAdministradorAsync(fila, !fila.Conserva)">Hacerlo como administrador de Windows</button>
+                                                }
+                                                @if (fila.Impresos > 0 && !ConControlPrint)
+                                                {
+                                                    <button class="vn-boton chico" id="cola-@indice-borrar" @onclick="() => _borrar = fila.Nombre">Borrar los @fila.Impresos documentos impresos</button>
+                                                }
+                                            }
+                                        </div>
+                                        @if (_borrar == fila.Nombre)
+                                        {
+                                            @* data-esc: Escape es de la confirmación (la cancela) y no cierra la Configuración. *@
+                                            <div class="vn-cfg-confirmar" id="cola-@indice-confirmar-borrar" tabindex="0" data-esc
+                                                 @onkeydown="e => ConfirmarBorrarAsync(e, fila)" @onkeydown:stopPropagation>
+                                                <p>Se borran @fila.Impresos documentos ya impresos de «@fila.Nombre» (los que esperan o se imprimen, no). No se recuperan.</p>
+                                                <small>Enter los borra · Escape cancela</small>
+                                            </div>
+                                        }
+                                    }
+                                </td>
+                            </tr>
+                        }
+                    }
+                </tbody>
+            </table>
+        }
+        @if (_avisoAlSalir)
+        {
+            <p class="vn-cfg-error" role="status" id="colas-sin-guardar">Hay cambios sin guardar en las colas de esta PC: Esc otra vez para dejarlas como estaban, o «Guardar las colas de esta PC».</p>
+        }
+        @if (_confirmar is { Count: > 0 } confirmar)
+        {
+            <div class="vn-cfg-confirmar" id="colas-confirmar" tabindex="0" data-esc @onkeydown="ConfirmarGuardarAsync" @onkeydown:stopPropagation>
+                @foreach (var texto in confirmar)
+                {
+                    <p>@texto</p>
+                }
+                <small>Enter guarda · Escape cancela</small>
+            </div>
+        }
+        @if (PuedeCambiar && _filas.Count > 0)
+        {
+            <div class="vn-cfg-botones">
+                <button class="vn-boton" id="colas-guardar" disabled="@(!Cambiado || _guardando)" data-esc="@(Cambiado ? "" : null)"
+                        @onkeydown="e => TeclaEnLaFilaAsync(e, null, -1, enUnControl: true)" @onclick="GuardarAsync">Guardar las colas de esta PC</button>
+                <button class="vn-boton chico" id="colas-releer" @onclick="Releer">Volver a leer las colas</button>
+            </div>
+        }
+        @if (_resultado is { } resultado)
+        {
+            <p class="vn-cfg-nota" role="status" id="colas-resultado">@resultado</p>
+        }
+    </section>
+}
+
+@code {
+    [Parameter, EditorRequired] public CajaDto Caja { get; set; } = null!;
+    [Parameter, EditorRequired] public SesionDto Sesion { get; set; } = null!;
+
+    /// <summary>Las impresoras activas de la sucursal: los números que se pueden elegir.</summary>
+    [Parameter] public IReadOnlyList<ImpresoraDto> Impresoras { get; set; } = [];
+
+    /// <summary>La sucursal cobra con Control Print (C3): no se ofrece borrar ni se dice que nada los quita.</summary>
+    [Parameter] public bool ConControlPrint { get; set; }
+
+    private IColasDeEstaPc? _pc;
+    private List<ColaDeWindows> _filas = [];
+
+    /// <summary>Lo guardado: cola → número.</summary>
+    private Dictionary<string, int?> _guardadas = new(StringComparer.OrdinalIgnoreCase);
+    private string? _tramitesGuardada;
+
+    /// <summary>Lo que se está eligiendo.</summary>
+    private Dictionary<string, int?> _numero = new(StringComparer.OrdinalIgnoreCase);
+    private string? _tramites;
+
+    private readonly Dictionary<string, string> _mensajes = new(StringComparer.OrdinalIgnoreCase);
+    private string? _abierta;
+    private string? _denegado;
+    private string? _esperando;
+    private CancellationTokenSource? _dejarDeEsperar;
+    private string? _borrar;
+    private List<string>? _confirmar;
+    private bool _avisoAlSalir;
+    private bool _guardando;
+    private string? _resultado;
+
+    private bool PuedeConfigurar => Sesion.Puede(AccionControlada.ConfigurarImpresora);
+
+    private bool PuedeCambiar => PuedeConfigurar && _pc is { EsPrueba: false };
+
+    private bool Cambiado =>
+        _numero.Any(p => _guardadas.GetValueOrDefault(p.Key) != p.Value) || _guardadas.Any(p => !_numero.ContainsKey(p.Key))
+        || !string.Equals(_tramites, _tramitesGuardada, StringComparison.OrdinalIgnoreCase);
+
+    protected override void OnInitialized()
+    {
+        _pc = Servicios.GetService<IColasDeEstaPc>();
+        if (_pc is null)
+            return;
+        _pc.Vigiladas.Cambio += AlCambiarVigiladas;
+        Releer();
+    }
+
+    private void AlCambiarVigiladas() => _ = InvokeAsync(StateHasChanged);
+
+    /// <summary>Lee las colas de Windows y lo guardado; lo que se estaba eligiendo se pierde.</summary>
+    private void Releer()
+    {
+        if (_pc is null)
+            return;
+        var vigiladas = _pc.Vigiladas.Colas;
+        _guardadas = vigiladas.ToDictionary(c => c.Cola, c => (int?)(c.Impresora ?? 1), StringComparer.OrdinalIgnoreCase);
+        _tramitesGuardada = _pc.Vigiladas.DeTramites;
+        _filas = [.. _pc.Leer()];
+        // Una vigilada que Windows ya no tiene (o compartida desde otra PC) también sale, para quitarla.
+        foreach (var cola in vigiladas.Where(c => !_filas.Any(f => string.Equals(f.Nombre, c.Cola, StringComparison.OrdinalIgnoreCase))))
+            _filas.Add(new ColaDeWindows(cola.Cola, "", "Windows no la tiene", PuertoDeLaCola.Otro, null, false, false, 0, 0));
+        _numero = new Dictionary<string, int?>(_guardadas, StringComparer.OrdinalIgnoreCase);
+        _tramites = _tramitesGuardada;
+        _avisoAlSalir = false;
+        _confirmar = null;
+    }
+
+    private IEnumerable<string> RojosDe(ColaDeWindows fila)
+    {
+        var vigilada = _numero.GetValueOrDefault(fila.Nombre) is not null;
+        if (vigilada)
+            foreach (var aviso in fila.Avisos)
+                yield return aviso;
+        if (TextosDeColas.SeJuntan(fila, vigilada, ConControlPrint) is { } seJuntan)
+            yield return seJuntan;
+        if (TextosDeColas.Duplicada(fila, _filas, c => _numero.GetValueOrDefault(c) is not null) is { } duplicada)
+            yield return duplicada;
+        if (fila.Driver.Length == 0)
+            yield return "Windows ya no tiene esta cola: quítala («No se vigila») y guarda.";
+    }
+
+    private void CambiarNumero(string cola, string? valor)
+    {
+        _numero[cola] = int.TryParse(valor, out var n) ? n : null;
+        // B5: con colas vigiladas siempre hay una de los trámites (la primera que quede), y se dice cuando cambia sola.
+        var vigiladas = _filas.Where(f => _numero.GetValueOrDefault(f.Nombre) is not null).Select(f => f.Nombre).ToList();
+        if (_tramites is null || !vigiladas.Contains(_tramites, StringComparer.OrdinalIgnoreCase))
+        {
+            var antes = _tramites;
+            _tramites = vigiladas.FirstOrDefault();
+            if (antes is not null && _tramites is not null)
+                _resultado = $"Los trámites ahora usan «{_tramites}».";
+        }
+        _avisoAlSalir = false;
+    }
+
+    private void MarcarTramites(string cola)
+    {
+        if (PuedeCambiar && _numero.GetValueOrDefault(cola) is not null)
+            _tramites = cola;
+    }
+
+    private async Task TeclaEnLaFilaAsync(KeyboardEventArgs e, ColaDeWindows? fila, int indice, bool enUnControl = false)
+    {
+        switch (e.Key)
+        {
+            case "Escape" when Cambiado:
+                if (_avisoAlSalir)
+                {
+                    Releer();
+                    _resultado = "Las colas se quedaron como estaban; Esc otra vez sale.";
+                }
+                else
+                {
+                    _avisoAlSalir = true;
+                }
+                return;
+            case "ArrowRight" when fila is not null && !enUnControl:
+                _abierta = fila.Nombre;
+                return;
+            case "ArrowLeft" when fila is not null && !enUnControl:
+                _abierta = null;
+                return;
+            case " " when fila is not null && !enUnControl:
+                MarcarTramites(fila.Nombre);
+                return;
+            case "ArrowDown" when !enUnControl && indice + 1 < _filas.Count:
+                await EnfocarAsync($"#cola-{indice + 1}");
+                return;
+            case "ArrowUp" when !enUnControl && indice > 0:
+                await EnfocarAsync($"#cola-{indice - 1}");
+                return;
+        }
+    }
+
+    private async Task EnfocarAsync(string selector)
+    {
+        if (Servicios.GetService<ModuloCaja>() is { } modulo)
+            await modulo.EnfocarAsync(selector);
+    }
+
+    // ── Guardar ──
+
+    private IReadOnlyList<ColaVigilada> Elegidas()
+    {
+        var vigiladas = _filas.Where(f => _numero.GetValueOrDefault(f.Nombre) is not null)
+            .Select(f => new ColaVigilada(f.Nombre, _numero[f.Nombre])).ToList();
+        // La de los trámites primero (B5): se escribe en ColaImpresion y, con su número, también en la lista.
+        return [.. vigiladas.OrderBy(c => string.Equals(c.Cola, _tramites, StringComparison.OrdinalIgnoreCase) ? 0 : 1)];
+    }
+
+    private async Task GuardarAsync()
+    {
+        if (!PuedeCambiar || !Cambiado || _guardando)
+            return;
+        // B1: antes de vigilar una cola que ya guarda impresos, qué les pasa.
+        var nuevas = _filas.Where(f => _numero.GetValueOrDefault(f.Nombre) is not null && !_guardadas.ContainsKey(f.Nombre))
+            .Select(TextosDeColas.AlVigilar).OfType<string>().ToList();
+        if (nuevas.Count > 0 && _confirmar is null)
+        {
+            _confirmar = nuevas;
+            StateHasChanged();
+            await EnfocarAsync("#colas-confirmar");
+            return;
+        }
+        await GuardarYaAsync();
+    }
+
+    private async Task ConfirmarGuardarAsync(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter")
+            await GuardarYaAsync();
+        else if (e.Key == "Escape")
+            _confirmar = null;
+    }
+
+    private async Task GuardarYaAsync()
+    {
+        _confirmar = null;
+        _guardando = true;
+        try
+        {
+            var antes = new Dictionary<string, int?>(_guardadas, StringComparer.OrdinalIgnoreCase);
+            var problemas = await _pc!.GuardarAsync(Elegidas());
+            var cambios = _numero.Where(p => antes.GetValueOrDefault(p.Key) != p.Value).Select(p => (Cola: p.Key, Antes: antes.GetValueOrDefault(p.Key), Despues: p.Value))
+                .Concat(antes.Where(p => !_numero.ContainsKey(p.Key)).Select(p => (Cola: p.Key, Antes: p.Value, Despues: (int?)null))).ToList();
+            var bitacora = true;
+            foreach (var (cola, de, a) in cambios)
+            {
+                Anotar($"Colas de esta PC: {Sesion.Nombre} puso «{cola}» {(a is { } n ? $"como la impresora {n}" : "sin vigilar")} (antes: {(de is { } m ? $"la impresora {m}" : "no se vigilaba")}); guardado.");
+                bitacora &= await BitacoraAsync(new SolicitudColaDeCaja(Sesion.UsuarioId, Caja.Id, cola, AccionColaDeCaja.Vigilar, de, a));
+            }
+            Releer();
+            _resultado = "Guardado: la caja ya vigila estas colas, sin cerrarla."
+                + (problemas.Count > 0 ? " " + string.Join(" ", problemas) + " Cierra y abre la caja." : "")
+                + (bitacora ? "" : " No se anotó en la bitácora: sin conexión con la caja principal, o es de una versión de antes.");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _resultado = $"No se guardó: {ex.Message}";
+            Anotar($"Colas de esta PC: {Sesion.Nombre} no pudo guardar: {ex.GetType().Name}.");
+        }
+        finally
+        {
+            _guardando = false;
+        }
+    }
+
+    private void Anotar(string texto) => Servicios.GetService<RegistroDiario>()?.Anotar(texto);
+
+    private async Task<bool> BitacoraAsync(SolicitudColaDeCaja solicitud)
+    {
+        try
+        {
+            await Cliente.AnotarColaDeCajaAsync(Caja.SucursalId, solicitud);
+            return true;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return false;
+        }
+    }
+
+    // ── «Conservar documentos impresos» ──
+
+    private async Task ConservarAsync(ColaDeWindows fila, bool conservar)
+    {
+        var resultado = await _pc!.ConservarAsync(fila.Nombre, conservar);
+        _denegado = resultado == ResultadoConservar.Denegado ? fila.Nombre : null;
+        await TerminarConservarAsync(fila, conservar, resultado, comoAdministrador: false);
+    }
+
+    private async Task ComoAdministradorAsync(ColaDeWindows fila, bool conservar)
+    {
+        _esperando = fila.Nombre;
+        _dejarDeEsperar = new CancellationTokenSource();
+        _mensajes[fila.Nombre] = $"Windows va a preguntar si dejas que «PapeleriaPos.Caja» haga cambios (editor desconocido). Es esta caja: solo cambia «Conservar documentos impresos» en «{fila.Nombre}».";
+        StateHasChanged();
+        await EnfocarAsync($"#cola-{_filas.IndexOf(fila)}-dejar");
+        ResultadoConservar resultado;
+        try
+        {
+            resultado = await _pc!.ConservarComoAdministradorAsync(fila.Nombre, conservar, _dejarDeEsperar.Token);
+        }
+        finally
+        {
+            _esperando = null;
+        }
+        _denegado = null;
+        await TerminarConservarAsync(fila, conservar, resultado, comoAdministrador: true);
+    }
+
+    private void DejarDeEsperar() => _dejarDeEsperar?.Cancel();
+
+    private void DejarDeEsperarConEsc(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape")
+            DejarDeEsperar();
+    }
+
+    private async Task TerminarConservarAsync(ColaDeWindows fila, bool conservar, ResultadoConservar resultado, bool comoAdministrador)
+    {
+        // Siempre se vuelve a leer: se dice lo que quedó, no lo que se pidió.
+        var nombre = fila.Nombre;
+        _filas = [.. _pc!.Leer().Concat(_filas.Where(f => f.Driver.Length == 0))];
+        var ahora = _filas.FirstOrDefault(f => f.Nombre == nombre);
+        var quedo = ahora?.Conserva == conservar;
+        var que = conservar ? "Activar «Conservar documentos impresos»" : "Quitar «Conservar documentos impresos»";
+        _mensajes[nombre] = resultado switch
+        {
+            _ when quedo => $"Conserva impresos: {(ahora!.Conserva ? "sí" : "no")}.",
+            ResultadoConservar.Denegado => "Windows no deja cambiarlo con los derechos de la caja: «Hacerlo como administrador de Windows» pide su contraseña de administrador en la ventana de Windows.",
+            ResultadoConservar.Cancelado => "No se cambió: se canceló la ventana de administrador.",
+            ResultadoConservar.SinPermisoDePedir => "No se cambió: Windows no dejó pedir permiso de administrador en esta cuenta. Hazlo con el instalador o con Set-Printer como administrador.",
+            ResultadoConservar.NoEsDeEstaPc => "No se cambió: no es una cola de esta PC.",
+            _ => $"No se sabe si quedó: se volvió a leer la cola. Conserva impresos: {(ahora?.Conserva == true ? "sí" : "no")}.",
+        };
+        if (resultado != ResultadoConservar.Denegado || comoAdministrador)
+        {
+            Anotar($"Colas de esta PC: {Sesion.Nombre}, {que} en «{nombre}»{(comoAdministrador ? " como administrador" : "")}: {(quedo ? "quedó" : $"no quedó ({resultado})")}.");
+            if (!await BitacoraAsync(new SolicitudColaDeCaja(Sesion.UsuarioId, Caja.Id, nombre,
+                    conservar ? AccionColaDeCaja.Conservar : AccionColaDeCaja.QuitarConservar, Quedo: quedo)))
+                _mensajes[nombre] += " No se anotó en la bitácora.";
+        }
+    }
+
+    // ── Borrar los documentos impresos (B1, C3) ──
+
+    private async Task ConfirmarBorrarAsync(KeyboardEventArgs e, ColaDeWindows fila)
+    {
+        if (e.Key == "Escape")
+        {
+            _borrar = null;
+            return;
+        }
+        if (e.Key != "Enter")
+            return;
+        _borrar = null;
+        var (borrados, quedaron) = await _pc!.BorrarImpresosAsync(fila.Nombre);
+        _filas = [.. _pc.Leer().Concat(_filas.Where(f => f.Driver.Length == 0))];
+        _mensajes[fila.Nombre] = $"Se borraron {borrados}." + (quedaron > 0 ? $" Windows no dejó borrar {quedaron}." : "");
+        Anotar($"Colas de esta PC: {Sesion.Nombre} borró {borrados} documentos impresos de «{fila.Nombre}»{(quedaron > 0 ? $"; {quedaron} no los dejó borrar Windows" : "")}.");
+        if (!await BitacoraAsync(new SolicitudColaDeCaja(Sesion.UsuarioId, Caja.Id, fila.Nombre, AccionColaDeCaja.BorrarImpresos,
+                Quedo: quedaron == 0, Borrados: borrados, Quedaron: quedaron)))
+            _mensajes[fila.Nombre] += " No se anotó en la bitácora.";
+    }
+
+    public void Dispose()
+    {
+        if (_pc is not null)
+            _pc.Vigiladas.Cambio -= AlCambiarVigiladas;
+        _dejarDeEsperar?.Dispose();
+    }
+}
