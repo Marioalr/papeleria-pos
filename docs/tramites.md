@@ -225,6 +225,23 @@ los trámites; al cerrar cada trámite se borra lo de su perfil, y al abrir la c
 tiene abierta, para la siguiente vez). Como está en otra carpeta, cerrar un trámite nunca toca lo de la página de la caja. Lo que
 confirma el arreglo es probar `/curp` en la tienda un fin de semana.
 
+Lo que tarda el panel solo, con una página en blanco (CI de GitHub, Windows; PR #379 en afbfda9a, corrida 48187288707). Lo que tarda
+la página oficial en cargar va encima y solo se mide en la tienda:
+
+- El primer trámite de la caja crea el navegador: 0.5 a 1 s.
+- El segundo, pedido en cuanto se cobró el primero: unos 1.9 s, casi todo esperando el primer cierre (borrar lo del perfil la primera
+  vez). Se paga una vez por caja: después de que el navegador terminó por estar 5 s sin panel y arrancó otro, el cliente siguiente
+  esperó 0.15 s.
+- Los demás: unos 0.2 s cada uno (0.15 s esperando el cierre del de antes y 0.06 s abriendo el suyo), en 15 y en 100 clientes
+  seguidos, con un solo navegador y su memoria entre 230 y 260 MB.
+- Si el navegador del panel se cae, con el panel abierto o sin él, el siguiente trámite crea otro y abre en 0.4 s.
+
+Por eso no se mantiene vivo el navegador entre clientes ni se quita el borrado al cerrar.
+
+Medido también: el SDK da un objeto nuevo cada vez que se le pide `CoreWebView2.Environment`, aunque sea el mismo panel
+(`ReferenceEquals` da falso). Para saber si dos paneles usan el mismo navegador no se comparan esos objetos: el panel cuenta cuántas
+veces creó el suyo.
+
 ### (a) El cajero escribe o (b) el POS llena
 
 | | (a) El cajero escribe en la página oficial | (b) Un formulario del POS llena la página |
