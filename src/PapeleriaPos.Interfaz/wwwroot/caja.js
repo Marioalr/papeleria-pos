@@ -1222,7 +1222,7 @@ function focoDelPin(e) {
 
 // Lo del lector (del puerto o del teclado) con el recuadro a la vista: no se escribe en ningún lado, y se dice arriba.
 function pinPrimero(codigo) {
-    avisarDelLector(`Se leyó «${codigo}», pero primero va tu PIN: no se escribió en ningún lado. Pon tu PIN y vuelve a escanear.`);
+    avisarDelLector(`Se leyó ${loLeido(codigo)}, pero primero va tu PIN: no se escribió en ningún lado. Pon tu PIN y vuelve a escanear.`);
     return 'sin-lugar:pin';
 }
 
