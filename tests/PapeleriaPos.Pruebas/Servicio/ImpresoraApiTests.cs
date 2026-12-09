@@ -170,6 +170,10 @@ public class ImpresoraApiTests(ServicioConImpresora servicio) : IClassFixture<Se
     {
         var (http, caja, cajero, _) = await PrepararAsync();
         servicio.Reloj.Avanzar(TimeSpan.FromMinutes(20));
+        await LeerImpresoraAsync(http, caja);
+        // Lo que quedó de otras pruebas de esta clase (un trabajo que nunca salió queda corto) se olvida antes de contar (A3: si no, lo que
+        // nadie registró se le acreditaría, dentro de su ventana de 10 minutos).
+        servicio.Reloj.Avanzar(CortosPendientes.SinAcreditar + TimeSpan.FromMinutes(1));
         var antes = await LeerImpresoraAsync(http, caja);
 
         var precio = await Leer<PrecioCopiasDto>(await http.PostAsJsonAsync("api/impresiones/copias/precio",

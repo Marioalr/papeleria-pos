@@ -391,6 +391,52 @@ public class TrabajoImpresion
     private static readonly JsonSerializerOptions ComoSeEscribe = new() { WriteIndented = true };
 
     /// <summary>
+    /// Caras que la impresora contó tarde (A3, 2026-12-09; <see cref="Medicion.CortosPendientes"/>): suben <see cref="CarasContadas"/>, hasta
+    /// <see cref="Caras"/>. Mientras está por cobrar, el costo y la tinta vuelven a lo que salió, desde lo guardado en «SinVerificar» (si no
+    /// está, se quedan). Ya cobrado, solo cambia la cuenta: el costo se queda como se cobró, igual que en la venta. Resuelto por una persona
+    /// («No vendida» o «Cobrar lo que salió») no cambia nada. El precio nunca. Devuelve cuántas caras se le acreditaron.
+    /// </summary>
+    public int AcreditarCarasTardias(int caras)
+    {
+        if (caras <= 0 || CarasContadas is not { } antes || antes >= Caras || Resuelto)
+            return 0;
+        var ahora = Math.Min(Caras, antes + caras);
+        CarasContadas = ahora;
+        if (Cobro == EstadoCobroImpresion.PorCobrar && LoDeAntes() is { } o)
+        {
+            var f = (double)ahora / Caras;
+            (TintaC, TintaM, TintaY, TintaK) = (o.TintaC * f, o.TintaM * f, o.TintaY * f, o.TintaK * f);
+            long Escalar(long centavos) => (long)Math.Round(centavos * f, MidpointRounding.AwayFromZero);
+            (CostoTintaCentavos, CostoPapelCentavos, CostoOtrosCentavos) =
+                (Escalar(o.CostoTintaCentavos), Escalar(o.CostoPapelCentavos), Escalar(o.CostoOtrosCentavos));
+            CostoCentavos = CostoTintaCentavos + CostoPapelCentavos + CostoOtrosCentavos;
+            CarasColor = Math.Min(o.CarasColor, ahora);
+        }
+        return ahora - antes;
+    }
+
+    /// <summary>Una persona ya lo resolvió como «no salió»: «No vendida», o «Cobrar lo que salió».</summary>
+    public bool Resuelto => Cobro == EstadoCobroImpresion.NoVendida || PrecioCompletoCentavos is not null;
+
+    private sealed record ComoSeMidio(double TintaC, double TintaM, double TintaY, double TintaK, long CostoTintaCentavos, long CostoPapelCentavos,
+        long CostoOtrosCentavos, int CarasColor);
+
+    /// <summary>Lo que guardó <see cref="GuardarSinVerificar"/>; vacío si no está o no se puede leer.</summary>
+    private ComoSeMidio? LoDeAntes()
+    {
+        try
+        {
+            return JsonNode.Parse(DetalleJson) is JsonObject detalle && detalle[SinVerificar] is JsonObject guardado
+                ? guardado.Deserialize<ComoSeMidio>()
+                : null;
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
     /// Lo que dice «Revisar hojas» en F2 cuando la impresora contó menos caras. No da por hecho un atasco: una impresión lenta (una foto en la
     /// L5590) puede salir después de que se cerró la cuenta (2026-12-09, propuesta aprobada por la revisora). Quien cobra ve la hoja.
     /// </summary>
