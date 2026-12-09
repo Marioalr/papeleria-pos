@@ -36,6 +36,8 @@ public static class MigracionesQueEscriben
         ["20261204182422_VariantesCompactas"] = [],
         // La marca del historial de eleventa: una tabla nueva y vacía (la llena la lectura, con la bandeja encendida).
         ["20261206212244_HistorialDeEleventa"] = [],
+        // A11-61: una columna de EnviosAEleventa y su índice. Su UPDATE escribe en la bandeja hacia eleventa, que no viaja.
+        ["20261209081710_TurnoDelPuenteDeCadaEnvio"] = [],
     };
 
     /// <summary>Las migraciones declaradas (para la prueba).</summary>

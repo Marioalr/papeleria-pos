@@ -2,9 +2,12 @@ using System.Net;
 using System.Net.Http.Json;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using PapeleriaPos.Datos;
 using PapeleriaPos.Eleventa;
 using PapeleriaPos.Interfaz;
 using PapeleriaPos.Nucleo;
+using PapeleriaPos.Nucleo.Avisos;
 using PapeleriaPos.Nucleo.Contratos;
 using PapeleriaPos.Nucleo.Ventas;
 using PapeleriaPos.Pruebas.Eleventa;
@@ -438,34 +441,73 @@ public sealed class TurnoPropioTests : IDisposable
         Assert.Equal(1, Convert.ToInt32((await TurnoDeEleventaAsync(e, primero))["NUMERO_VENTAS"]));
     }
 
+    /// <summary>
+    /// El aviso de 36 h dice lo que de veras tiene abierto el turno del puente (auditoría 2, A11-61): solo los turnos de aquí que escribieron en él
+    /// y siguen abiertos; sin ninguno, el corte que falta que llegue o lo que falta confirmar; y si ya terminó, que el puente lo cierra en cuanto
+    /// pueda escribir, o por qué no pudo.
+    /// </summary>
     [Fact]
-    public async Task El_turno_de_eleventa_que_lleva_dias_abierto_se_avisa_con_el_turno_de_aqui_que_falta_cortar()
+    public async Task El_turno_de_eleventa_que_lleva_dias_abierto_dice_que_lo_tiene_abierto()
     {
         await using var servicio = await ServicioDePrueba.CrearAsync(ConTurnoPropio());
         var c = await AbrirAsync(servicio, await MapearAsync(servicio));
+        // Mientras la prueba tiene el candado de la bandeja, el puente no manda ni decide nada: la base queda como la deja la prueba.
+        using var candado = await servicio.Fabrica.Services.GetRequiredService<EnvioVentasEleventa>().CandadoAsync(CancellationToken.None);
         var ahora = DateTime.UtcNow;
         await using var db = servicio.Base();
         var anotado = await TurnoPropioEnEleventa.ParaEscribirAsync(db, 4, 50000, ahora.AddHours(-40));
         anotado.TurnoEleventa = 960;
         await db.SaveChangesAsync();
+        const string Termino = ": ya no le queda ningún turno abierto aquí: el puente lo cierra solo en cuanto pueda escribir en eleventa.";
 
-        // El mismo mientras siga abierto (no se anota otro), y el aviso dice de quién es el turno de aquí que lo tiene abierto.
+        // El mismo mientras siga abierto (no se anota otro), y antes de 36 h no se avisa.
         Assert.Same(anotado, await TurnoPropioEnEleventa.ParaEscribirAsync(db, 4, 30000, ahora));
-        var aviso = await TurnoPropioEnEleventa.AvisoAsync(db, ahora);
-        Assert.StartsWith("El turno del POS en eleventa lleva abierto desde el ", aviso);
-        Assert.EndsWith("(el de Cajero de prueba en «Caja 1»). Haz ese corte.", aviso);
         Assert.Null(await TurnoPropioEnEleventa.AvisoAsync(db, ahora.AddHours(-10)));
-        // Con ese turno de aquí abierto, el corte de otro no cierra el de eleventa; sin ninguno abierto ni nada por mandar, sí.
-        Assert.False(await TurnoPropioEnEleventa.SeCierraAsync(db, Guid.NewGuid()));
+        // El turno de aquí está abierto pero no escribió en él: no lo detiene ni se nombra. Ya terminó.
+        Assert.StartsWith("El turno del POS en eleventa lleva abierto desde el ", await TurnoPropioEnEleventa.AvisoAsync(db, ahora));
+        Assert.EndsWith(Termino, await TurnoPropioEnEleventa.AvisoAsync(db, ahora));
+
+        // Una venta suya que entró en él: ya es uno de sus turnos y, abierto, se nombra.
+        var venta = await CobrarAsync(c);
+        var deLaVenta = await db.EnviosAEleventa.SingleAsync(e => e.Tipo == TipoEnvioEleventa.Venta && e.VentaId == venta.VentaId);
+        (deLaVenta.Estado, deLaVenta.TurnoPropioId) = (EstadoEnvioEleventa.Enviada, anotado.Id);
+        await db.SaveChangesAsync();
+        Assert.EndsWith(": se cierra con el corte del último turno que escribió en él y sigue abierto aquí (el de Cajero de prueba en «Caja 1»). "
+            + "Si ese corte ya se hizo sin conexión, se cierra en cuanto llegue.", await TurnoPropioEnEleventa.AvisoAsync(db, ahora));
+        Assert.False((await TurnoPropioEnEleventa.ComoVaAsync(db, anotado.Id)).Huerfano);
+
+        // Cortado aquí, con su cierre por llegar: lo retiene, y se dice cuál.
         (await db.Turnos.SingleAsync(t => t.Id == c.Turno.Id)).CerradoUtc = ahora;
+        var cierre = new EnvioAEleventa { Tipo = TipoEnvioEleventa.CierreDeTurno, TurnoId = c.Turno.Id, CreadoUtc = ahora };
+        db.EnviosAEleventa.Add(cierre);
         await db.SaveChangesAsync();
-        Assert.True(await TurnoPropioEnEleventa.SeCierraAsync(db, Guid.NewGuid()));
-        db.EnviosAEleventa.Add(new EnvioAEleventa { Tipo = TipoEnvioEleventa.MovimientoDeCaja, CreadoUtc = ahora });
+        Assert.EndsWith(": ya no le queda ningún turno abierto aquí: se cierra solo en cuanto llegue a eleventa el corte del turno de Cajero de prueba en «Caja 1».",
+            await TurnoPropioEnEleventa.AvisoAsync(db, ahora));
+        // Sin contar ese cierre (es el que se manda), terminó.
+        Assert.True((await TurnoPropioEnEleventa.ComoVaAsync(db, anotado.Id, cierre.Id)).Termino);
+
+        // Llegó el cierre; algo que se intentó escribir en él sin confirmarse también lo retiene. Por revisar ya no.
+        cierre.Estado = EstadoEnvioEleventa.Enviada;
+        var sinConfirmar = new EnvioAEleventa { Tipo = TipoEnvioEleventa.MovimientoDeCaja, CreadoUtc = ahora, Intentos = 1, TurnoPropioId = anotado.Id };
+        db.EnviosAEleventa.Add(sinConfirmar);
         await db.SaveChangesAsync();
-        Assert.False(await TurnoPropioEnEleventa.SeCierraAsync(db, Guid.NewGuid()));
-        // Cerrado, el siguiente es otro, con otra hora.
+        Assert.EndsWith(": ya no le queda ningún turno abierto aquí: se cierra solo en cuanto se confirme en eleventa lo que se le intentó mandar (1 por mandar).",
+            await TurnoPropioEnEleventa.AvisoAsync(db, ahora));
+        sinConfirmar.Estado = EstadoEnvioEleventa.PorRevisar;
+        await db.SaveChangesAsync();
+        Assert.EndsWith(Termino, await TurnoPropioEnEleventa.AvisoAsync(db, ahora));
+
+        // El puente lo intentó cerrar y eleventa no lo dejó: lo dice, con el motivo de su aviso.
+        await new RegistroAvisos(db).PonerAsync(new AvisoNuevo(c.Datos.SucursalId, ModulosDeAvisos.Eleventa.Clave, TurnoPropioEnEleventa.ClaveSinCerrar,
+            NivelAviso.Atencion, TurnoPropioEnEleventa.SinCerrarTitulo, TurnoPropioEnEleventa.SinCerrar("Eleventa no dejó cerrar el turno.")));
+        await db.SaveChangesAsync();
+        Assert.EndsWith(": el puente no lo pudo cerrar: Eleventa no dejó cerrar el turno. Se vuelve a intentar solo en cada vuelta.",
+            await TurnoPropioEnEleventa.AvisoAsync(db, ahora));
+
+        // Cerrado, no se avisa, y el siguiente es otro, con otra hora.
         anotado.CerradoUtc = ahora;
         await db.SaveChangesAsync();
+        Assert.Null(await TurnoPropioEnEleventa.AvisoAsync(db, ahora));
         var otro = await TurnoPropioEnEleventa.ParaEscribirAsync(db, 4, 30000, ahora);
         Assert.NotEqual((anotado.Id, anotado.InicioUtc), (otro.Id, otro.InicioUtc));
     }

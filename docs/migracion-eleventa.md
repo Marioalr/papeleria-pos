@@ -1679,7 +1679,8 @@ Con `Eleventa:Escribir` y `Eleventa:TurnoPropio` (`TurnoPropioEnEleventa`, tabla
   lo que cobra el celular) escriben como `Eleventa:Caja` y en un solo turno de eleventa, aunque cada caja tenga su turno en el POS.
   `Eleventa:Cajas` (el mapa por serie) no se usa: si trae algo, el chip «Eleventa» dice que se quite. Cada cosa sigue a nombre de
   quien la hizo (`CAJERO_ID`, como antes); el turno de eleventa es de quien hizo lo primero, y su fondo, el del turno del POS que
-  lo abrió (los fondos de las demás cajas no van a eleventa).
+  lo abrió (los fondos de las demás cajas no van a eleventa), o 0 si algo de ese turno del POS ya llegó a eleventa (su fondo ya
+  está en otro turno del puente).
 - **El puente abre el turno,** como lo abre eleventa (`TURNOS` en ceros con su `ID_OPERACION_INICIO`, el renglón del día en
   `CORTE_OPERACIONES`, su «Ticket 1» abierto y `CAJAS.ULTIMO_INGRESO`), con lo primero que haya que mandar. Antes de escribir anota
   en la base del POS la hora de inicio que le va a poner (`INICIO_EN`); después, su `TURNOS.ID`. Si se corta entre una cosa y la
@@ -1703,20 +1704,35 @@ Con `Eleventa:Escribir` y `Eleventa:TurnoPropio` (`TurnoPropioEnEleventa`, tabla
 - **El corte de un turno de aquí que no escribió en el turno del puente no le anota su diferencia.** Ese día se cortó también un
   turno del POS que venía del modo compartido (del día anterior), y su faltante de $375 quedó como salida en el turno nuevo de
   eleventa, que cerró con efectivo negativo. Desde entonces, lo que faltó o sobró solo se anota si alguna venta, movimiento o
-  devolución de ese turno llegó a eleventa desde que el puente anotó su turno; si no, queda solo en el corte de aquí. Aun así, el
-  cambio de modo se hace sin turno abierto en el POS.
+  devolución de ese turno (también la de un ticket cobrado en eleventa) entró en ese turno del puente: cada envío anota en qué turno
+  del puente entró (auditoría 2, A11-61); si no, queda solo en el corte de aquí. Aun así, el cambio de modo se hace sin turno abierto
+  en el POS.
 - **Lo que se vio al cerrar un turno en eleventa** (matriz, 2026-11-28, turnos 1019 y 1020 de la caja 2): solo `TERMINO_EN` y
   `EFECTIVO_AL_CIERRE` en `TURNOS`, y se borra su ticket abierto; `ID_OPERACION_FIN` queda vacío y `CORTE_OPERACIONES` no cambia.
   Es lo que escribe el puente. Al abrir, eleventa reutiliza el renglón del día de esa caja en `CORTE_OPERACIONES`, pone `INICIO_EN`
   unos minutos después del ingreso (al capturar el fondo) y crea su ticket medio segundo antes; el puente pone la misma hora en todo.
 - **El corte se hace en el POS,** no en eleventa: el corte Z de cada caja, como siempre (la pantalla ya no dice «el corte se hace
   en eleventa», tampoco sin conexión). El cierre de cada turno del POS va a la bandeja: anota en el turno de eleventa lo que faltó
-  o sobró («Efectivo faltante al cerrar turno de <cajero> del <día>», como eleventa) y **lo cierra solo si ya no queda ningún
-  turno del POS abierto** ni nada más por mandar; si no, lo cierra el corte de la última caja. El turno de eleventa queda con su
+  o sobró («Efectivo faltante al cerrar turno de <cajero> del <día>», como eleventa). El turno de eleventa queda con su
   `TERMINO_EN` y su `EFECTIVO_AL_CIERRE` (el fondo, más el efectivo, menos lo devuelto, más entradas y menos salidas: con las
   diferencias, lo que se contó entre todas). El celular no tiene turno (lo que cobra entra en el de una caja): no lo retiene.
-  Si un turno del POS se queda abierto más de 36 horas, el chip avisa de quién es («El turno del POS en eleventa lleva abierto
-  desde…»).
+- **Quién cierra el turno del puente** (auditoría 2, A11-61). Cada turno del puente es de los turnos del POS que escribieron en él
+  (por el envío, no por la hora). **Terminó** cuando ninguno de ellos sigue abierto aquí y no falta nada suyo por llegar: el cierre
+  de uno de ellos, o algo que se intentó escribir en él sin confirmarse (pudo quedar allá). Lo que queda por revisar, se anota a mano
+  o se descarta no lo retiene. Entonces se cierra, sin diferencia y solo ese (por su número o su `INICIO_EN`):
+  - con el cierre del último de sus turnos, como antes;
+  - al final de la vuelta, si se quedó sin nadie que lo cierre (lo de un turno que sube después de su corte abre uno suyo, con fondo
+    0, y la vuelta lo cierra en cuanto entra);
+  - o antes de abrir otro, si lo que sigue es de un turno que no escribió en él.
+
+  Lo de un turno del POS nuevo nunca cae en un turno del puente que ya terminó: va en uno suyo, con su fondo. Mientras uno no
+  termina, lo de otro turno lo comparte (no espera); al cobrar, solo va lo que es una escritura (abrir con la venta, o escribir en
+  uno con un turno abierto), y lo que cierra o comparte uno sin turnos abiertos va en la vuelta. Si eleventa no lo deja cerrar
+  (alguien entró a esa caja, hay un turno ajeno, o lo rechaza), lo dice un aviso del módulo Eleventa, que se quita cuando se cierra;
+  sin red no hay aviso: el puente ya dice que eleventa no contesta. Un turno del POS que escribió en él y se queda abierto días (el
+  de un celular) lo mantiene abierto esos días, como antes; si pasa de 36 horas, el chip dice desde cuándo y por qué sigue abierto
+  («El turno del POS en eleventa lleva abierto desde…»): qué turno lo tiene, qué cierre falta que llegue, qué falta confirmar, o por
+  qué el puente no lo pudo cerrar.
 - **Lo que no cambia:** solo efectivo mientras se escriba en eleventa; las entradas y salidas no se cancelan; lo devuelto en
   eleventa de un ticket del POS sigue entrando con la lectura. Lo que sí: se cancela en el mismo turno, como siempre (no «solo lo
   del día»); sale el aviso de retiro; el corte del día se cierra aquí; el turno de aquí no adopta el de eleventa ni toma su corte.

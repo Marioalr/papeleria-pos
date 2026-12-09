@@ -99,6 +99,21 @@ internal static class PilotoDePrueba
         return await EsperarAsync(() => EnviosAsync(c), x => x.Pendientes == 0 && x.PorAtender.All(e => e.Estado != EstadoEnvioEleventa.Pendiente));
     }
 
+    /// <summary>
+    /// Que la bandeja dé una vuelta completa, ya, y esperar a que termine una que empezó después de pedirla: con lo de después de recorrerla (el
+    /// cierre del turno del puente que terminó, A11-61), que <see cref="MandarAsync"/> no espera porque la bandeja ya se vació antes.
+    /// </summary>
+    /// <param name="servicios">Los del servicio que manda: uno reiniciado tiene su propia bandeja.</param>
+    public static async Task<EstadoEnviosEleventaDto> VueltaCompletaAsync(IServiceProvider servicios, Caja c)
+    {
+        var envios = servicios.GetRequiredService<PapeleriaPos.Servicio.EnvioVentasEleventa>();
+        var antes = envios.Vueltas.Iniciadas;
+        Assert.Equal(HttpStatusCode.Accepted, (await c.Http.PostAsync("api/eleventa/enviar", null)).StatusCode);
+        await EsperarAsync(() => Task.FromResult(envios.Vueltas.Terminada), terminada => terminada > antes);
+        Assert.True(envios.Vueltas.Terminada > antes, "La bandeja no terminó en un minuto una vuelta pedida.");
+        return await EnviosAsync(c);
+    }
+
     /// <summary>La lectura de eleventa, ya: espera a que termine la que se pidió.</summary>
     public static async Task LeerAsync(Caja c)
     {

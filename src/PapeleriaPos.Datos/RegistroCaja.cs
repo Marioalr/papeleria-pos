@@ -602,7 +602,11 @@ public sealed class RegistroCaja(PosDbContext db)
             db.EnviosAEleventa.Add(new EnvioAEleventa { Tipo = TipoEnvioEleventa.CierreDeTurno, TurnoId = turno.Id, CreadoUtc = Ahora });
     }
 
-    /// <summary>Si algo del turno está en la bandeja hacia eleventa: una venta, una devolución o una entrada o salida.</summary>
+    /// <summary>
+    /// Si algo del turno está en la bandeja hacia eleventa: una venta, una devolución, una entrada o salida, o la devolución de un ticket de
+    /// eleventa (auditoría 2, A11-61: también esa mueve el efectivo del turno de eleventa; sin ella, el turno cuya única escritura fue una no
+    /// tenía cierre y su diferencia nunca llegaba).
+    /// </summary>
     private async Task<bool> TurnoVaAEleventaAsync(Guid turnoId, CancellationToken ct)
     {
         var ventas = from e in db.EnviosAEleventa
@@ -617,7 +621,11 @@ public sealed class RegistroCaja(PosDbContext db)
                           join m in db.MovimientosCaja on e.MovimientoId equals m.Id
                           where m.TurnoId == turnoId
                           select e.Id;
-        return await ventas.AnyAsync(ct) || await devoluciones.AnyAsync(ct) || await movimientos.AnyAsync(ct);
+        var deEleventa = from e in db.EnviosAEleventa
+                         join d in db.Set<DevolucionDeEleventa>() on e.DevolucionDeEleventaId equals d.Id
+                         where e.Tipo == TipoEnvioEleventa.DevolucionDeEleventa && d.TurnoId == turnoId
+                         select e.Id;
+        return await ventas.AnyAsync(ct) || await devoluciones.AnyAsync(ct) || await movimientos.AnyAsync(ct) || await deEleventa.AnyAsync(ct);
     }
 
     /// <summary>Lo que debería haber en efectivo en la caja ahora, y si ya pasó del límite de la sucursal.</summary>
