@@ -129,6 +129,8 @@ internal sealed class ColasDeEstaPcDeWindows(
         {
             UseShellExecute = true,
             Verb = "runas",
+            // Como todo lo que abre la caja: en la carpeta del programa (Program Files), no en la de quien la abrió.
+            WorkingDirectory = Path.GetDirectoryName(programa) ?? AppContext.BaseDirectory,
         };
         // Lanzarlo espera la ventana de Windows: fuera del hilo de la pantalla, y se puede dejar de esperar.
         var lanzado = Task.Run(() => Process.Start(inicio), CancellationToken.None);
