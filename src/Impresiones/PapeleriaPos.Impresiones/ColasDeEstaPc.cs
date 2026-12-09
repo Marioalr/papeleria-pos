@@ -96,6 +96,12 @@ public static class ModoConservar
     /// <summary>Windows no lo dejó cambiar.</summary>
     public const int WindowsNoLoDejo = 3;
 
+    /// <summary>
+    /// Algo que no se esperaba (revisión del #400): con el spooler detenido, leer las colas falla con un tipo que no es de los de arriba. El
+    /// lado elevado siempre termina con un código, nunca con una excepción sin atrapar (todavía no hay manejadores en ese momento).
+    /// </summary>
+    public const int Inesperado = 4;
+
     public static IReadOnlyList<string> Argumentos(string cola, bool conservar) =>
         [Argumento, Convert.ToBase64String(Encoding.UTF8.GetBytes(cola)), conservar ? "si" : "no"];
 
@@ -123,18 +129,23 @@ public static class ModoConservar
     /// </summary>
     public static int Hacer(IReadOnlyList<string> args, Func<IReadOnlyList<string>> colasDeEstaPc, Action<string, bool> cambiar)
     {
-        if (Leer(args) is not var (cola, conservar))
-            return MalPedido;
-        if (AvisosDeUnaCola.EsCompartida(cola) || !colasDeEstaPc().Contains(cola, StringComparer.Ordinal))
-            return NoEsDeEstaPc;
         try
         {
+            if (Leer(args) is not var (cola, conservar))
+                return MalPedido;
+            if (AvisosDeUnaCola.EsCompartida(cola) || !colasDeEstaPc().Contains(cola, StringComparer.Ordinal))
+                return NoEsDeEstaPc;
             cambiar(cola, conservar);
             return Quedo;
         }
         catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or UnauthorizedAccessException or InvalidOperationException)
         {
             return WindowsNoLoDejo;
+        }
+        catch (Exception)
+        {
+            // Lo que sea (también leer las colas): un código, y la caja que lo pidió vuelve a leer la cola y dice lo que quedó.
+            return Inesperado;
         }
     }
 }
@@ -215,6 +226,17 @@ public static class TextosDeColas
         return otra is null ? null
             : $"Va a la misma impresora que «{otra}»: lo que se imprima por esta cola no se mide y no sale en F2. Quítala de Windows o vigílala también.";
     }
+
+    /// <summary>
+    /// «Borrar» no se ofrece en una cola que esta caja vigila (revisión del #400): ahí, los impresos que se conservan son los que el agente
+    /// todavía no mide, y borrados no llegarían a F2. Si se juntan (sin «QuitarImpresos»), primero «No se vigila» y guardar.
+    /// </summary>
+    public static bool SeVigila(ColasDeEstaCaja vigiladas, string cola) =>
+        vigiladas.Colas.Any(c => string.Equals(c.Cola, cola, StringComparison.OrdinalIgnoreCase));
+
+    public static string NoSeBorraVigilada(string cola) =>
+        $"No se borran los impresos de «{cola}»: esta caja la vigila, y los que conserva son los que todavía no mide. Para borrarlos, primero "
+        + "«No se vigila» y guarda.";
 
     private static string Documentos(int n) => n == 1 ? "1 documento" : $"{n} documentos";
 }

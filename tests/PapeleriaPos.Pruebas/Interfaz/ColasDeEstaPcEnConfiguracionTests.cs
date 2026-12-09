@@ -71,8 +71,13 @@ public sealed class ColasDeEstaPcEnConfiguracionTests(ServicioDePrueba servicio)
             return Task.FromResult(ComoAdministrador);
         }
 
+        /// <summary>Lo que lanza Windows al borrar (la cola se quitó, el spooler se detuvo); vacío, borra.</summary>
+        public Exception? AlBorrar { get; set; }
+
         public Task<(int Borrados, int Quedaron)> BorrarImpresosAsync(string cola)
         {
+            if (AlBorrar is not null)
+                return Task.FromException<(int, int)>(AlBorrar);
             Borradas.Add(cola);
             var i = Lista.FindIndex(c => c.Nombre == cola);
             var antes = Lista[i].Impresos;
@@ -322,6 +327,55 @@ public sealed class ColasDeEstaPcEnConfiguracionTests(ServicioDePrueba servicio)
             Assert.DoesNotContain("nada los quita", texto);
             Assert.Contains("Esta sucursal cobra con Control Print: no vigiles con el POS una cola que mida Control Print", texto);
         }
+    }
+
+    /// <summary>
+    /// Revisión del #400 (A2): en una cola que esta caja vigila, los impresos que conserva son los que el agente todavía no mide; borrados no
+    /// llegarían a F2. Cuenta lo guardado, no lo que se está eligiendo.
+    /// </summary>
+    [Fact]
+    public async Task Borrar_no_se_ofrece_en_una_cola_que_esta_caja_vigila()
+    {
+        var (caja, sesion, _) = await EntrarAsync();
+        var colas = new ColasFalsas([Wf, L5590], [new ColaVigilada("WF-6590 de mostrador", 1), new ColaVigilada("EPSON L5590 Series", 2)]);
+        await using var servicios = Servicios(colas);
+        await using var p = await AbrirAsync(servicios, caja, sesion);
+
+        await p.TeclaAsync("cola-1", "ArrowRight");
+        Assert.Contains("Documentos impresos que guarda: 37", await p.TextoAsync());
+        Assert.DoesNotContain("Borrar los", await p.TextoAsync());
+        // Elegir «No se vigila» sin guardar todavía no lo ofrece: el agente la sigue vigilando.
+        await ElegirAsync(p, "cola-1-numero", "");
+        Assert.DoesNotContain("Borrar los", await p.TextoAsync());
+        await p.OprimirAsync(await p.PorIdAsync("colas-guardar"));
+        Assert.Equal([new ColaVigilada("WF-6590 de mostrador", 1)], colas.Guardadas.Last());
+        await p.TeclaAsync("cola-1", "ArrowRight");
+        Assert.Contains("Borrar los 37 documentos impresos", PantallaSinNavegador.Limpio(await p.TextoAsync()));
+        Assert.Empty(p.Errores);
+    }
+
+    /// <summary>Revisión del #400 (L5): si Windows falla al borrar, se dice en la fila; la pantalla no se cae.</summary>
+    [Fact]
+    public async Task Si_Windows_falla_al_borrar_se_dice_en_la_fila()
+    {
+        var (caja, sesion, _) = await EntrarAsync();
+        var colas = new ColasFalsas([Wf, L5590], [new ColaVigilada("WF-6590 de mostrador", 1)]) { AlBorrar = new System.ComponentModel.Win32Exception(1801) };
+        await using var servicios = Servicios(colas);
+        await using var p = await AbrirAsync(servicios, caja, sesion);
+
+        await p.TeclaAsync("cola-1", "ArrowRight");
+        await p.OprimirAsync(await p.PorIdAsync("cola-1-borrar"));
+        await p.TeclaAsync("cola-1-confirmar-borrar", "Enter");
+        Assert.Equal("No se borró nada: Windows no dejó leer la cola (Win32Exception). Vuelve a leer las colas.",
+            PantallaSinNavegador.Limpio((await p.PorIdAsync("cola-1-mensaje")).Texto));
+        Assert.Contains("no pudo borrar los impresos de «EPSON L5590 Series»: Win32Exception.", File.ReadAllText(Directory.GetFiles(_carpeta).Single()));
+
+        // Y si otra pantalla ya la vigila (el lado de Windows lo rechaza), su propio texto.
+        colas.AlBorrar = new InvalidOperationException(TextosDeColas.NoSeBorraVigilada("EPSON L5590 Series"));
+        await p.OprimirAsync(await p.PorIdAsync("cola-1-borrar"));
+        await p.TeclaAsync("cola-1-confirmar-borrar", "Enter");
+        Assert.Equal(TextosDeColas.NoSeBorraVigilada("EPSON L5590 Series"), PantallaSinNavegador.Limpio((await p.PorIdAsync("cola-1-mensaje")).Texto));
+        Assert.Empty(p.Errores);
     }
 
     [Fact]

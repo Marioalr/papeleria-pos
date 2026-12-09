@@ -109,4 +109,17 @@ public sealed class ColasDeEstaPcEnWindowsTests
         Assert.All(leidas, c => Assert.False(string.IsNullOrEmpty(c.Nombre)));
         Assert.All(leidas, c => Assert.True(c.Impresos >= c.ImpresosRecientes));
     }
+
+    /// <summary>Revisión del #400 (A2): la clase de Windows también lo rechaza, antes de tocar la cola (en el runner no existe).</summary>
+    [Fact]
+    public async Task No_borra_los_impresos_de_una_cola_que_vigila()
+    {
+        var colas = new ColasDeEstaCaja([new ColaVigilada("Cola vigilada 7f3a", 1)]);
+        var lector = new ColasDeEstaPcDeWindows(colas, new AgentesDeLasColas(colas, (_, _) => throw new InvalidOperationException()), _ => throw new InvalidOperationException(),
+            esPrueba: false, quitarImpresos: true, impresoraDeTickets: null);
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => lector.BorrarImpresosAsync("cola vigilada 7F3A"));
+        Assert.Equal(TextosDeColas.NoSeBorraVigilada("cola vigilada 7F3A"), ex.Message);
+        Assert.Equal((0, 0), await lector.BorrarImpresosAsync("Cola que no existe 7f3a"));
+    }
 }

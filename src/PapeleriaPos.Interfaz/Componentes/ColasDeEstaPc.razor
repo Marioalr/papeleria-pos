@@ -114,7 +114,8 @@
                                                 {
                                                     <button class="vn-boton chico" id="cola-@indice-administrador" @onclick="() => ComoAdministradorAsync(fila, !fila.Conserva)">Hacerlo como administrador de Windows</button>
                                                 }
-                                                @if (fila.Impresos > 0 && !ConControlPrint)
+                                                @* Nunca en una que esta caja vigila ahora (lo guardado): esos impresos son los que el agente todavía no mide. *@
+                                                @if (fila.Impresos > 0 && !ConControlPrint && !TextosDeColas.SeVigila(_pc.Vigiladas, fila.Nombre))
                                                 {
                                                     <button class="vn-boton chico" id="cola-@indice-borrar" @onclick="() => _borrar = fila.Nombre">Borrar los @fila.Impresos documentos impresos</button>
                                                 }
@@ -466,8 +467,20 @@
         if (e.Key != "Enter")
             return;
         _borrar = null;
-        var (borrados, quedaron) = await _pc!.BorrarImpresosAsync(fila.Nombre);
-        _filas = [.. _pc.Leer().Concat(_filas.Where(f => f.Driver.Length == 0))];
+        int borrados, quedaron;
+        try
+        {
+            (borrados, quedaron) = await _pc!.BorrarImpresosAsync(fila.Nombre);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // La cola se quitó mientras tanto, el spooler se detuvo o ya se vigila: se dice en su fila, y se vuelve a leer (revisión del #400, L5).
+            _mensajes[fila.Nombre] = ex.Message == TextosDeColas.NoSeBorraVigilada(fila.Nombre)
+                ? ex.Message : $"No se borró nada: Windows no dejó leer la cola ({ex.GetType().Name}). Vuelve a leer las colas.";
+            Anotar($"Colas de esta PC: {Sesion.Nombre} no pudo borrar los impresos de «{fila.Nombre}»: {ex.GetType().Name}.");
+            return;
+        }
+        _filas = [.. _pc!.Leer().Concat(_filas.Where(f => f.Driver.Length == 0))];
         _mensajes[fila.Nombre] = $"Se borraron {borrados}." + (quedaron > 0 ? $" Windows no dejó borrar {quedaron}." : "");
         Anotar($"Colas de esta PC: {Sesion.Nombre} borró {borrados} documentos impresos de «{fila.Nombre}»{(quedaron > 0 ? $"; {quedaron} no los dejó borrar Windows" : "")}.");
         if (!await BitacoraAsync(new SolicitudColaDeCaja(Sesion.UsuarioId, Caja.Id, fila.Nombre, AccionColaDeCaja.BorrarImpresos,

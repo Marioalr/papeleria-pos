@@ -166,6 +166,9 @@ internal sealed class ColasDeEstaPcDeWindows(
 
     public Task<(int Borrados, int Quedaron)> BorrarImpresosAsync(string cola) => Task.Run(() =>
     {
+        // Lo guardado, no lo que se está eligiendo: lo que vigila el agente ahora.
+        if (TextosDeColas.SeVigila(vigiladas, cola))
+            throw new InvalidOperationException(TextosDeColas.NoSeBorraVigilada(cola));
         if (!EsDeEstaPc(cola))
             return (0, 0);
         using var cliente = new PrintQueueClient(cola);

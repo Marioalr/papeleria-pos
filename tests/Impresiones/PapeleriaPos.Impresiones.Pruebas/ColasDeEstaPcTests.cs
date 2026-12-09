@@ -188,4 +188,27 @@ public class ColasDeEstaPcTests
         Assert.Equal([AvisosDeUnaCola.NoConserva("L5590"), AvisosDeUnaCola.SoloRaw("L5590")], cola.Avisos);
         Assert.Equal("La cola «L5590» no conserva los documentos impresos: el costo se estimará por páginas.", AvisosDeUnaCola.NoConserva("L5590"));
     }
+
+    /// <summary>
+    /// Revisión del #400 (A3): el lado elevado siempre termina con un código. Leer las colas con el spooler detenido falla con un tipo que no
+    /// es de Windows, y cambiar el atributo puede fallar con otro.
+    /// </summary>
+    [Fact]
+    public void El_lado_elevado_siempre_termina_con_un_codigo()
+    {
+        var args = ModoConservar.Argumentos("EPSON L5590 Series", true);
+        Assert.Equal(ModoConservar.Inesperado, ModoConservar.Hacer(args, () => throw new NotSupportedException("spooler detenido"), (_, _) => { }));
+        Assert.Equal(ModoConservar.Inesperado, ModoConservar.Hacer(args, () => ["EPSON L5590 Series"], (_, _) => throw new IOException("otra cosa")));
+        Assert.Equal(ModoConservar.WindowsNoLoDejo, ModoConservar.Hacer(args, () => throw new UnauthorizedAccessException(), (_, _) => { }));
+    }
+
+    [Fact]
+    public void Se_vigila_ve_lo_guardado_sin_mayusculas_y_el_texto_dice_que_hacer()
+    {
+        var vigiladas = new ColasDeEstaCaja([new ColaVigilada("EPSON L5590 Series", 2)]);
+        Assert.True(TextosDeColas.SeVigila(vigiladas, "epson l5590 series"));
+        Assert.False(TextosDeColas.SeVigila(vigiladas, "WF-6590 de mostrador"));
+        Assert.Equal("No se borran los impresos de «X»: esta caja la vigila, y los que conserva son los que todavía no mide. Para borrarlos, "
+            + "primero «No se vigila» y guarda.", TextosDeColas.NoSeBorraVigilada("X"));
+    }
 }
