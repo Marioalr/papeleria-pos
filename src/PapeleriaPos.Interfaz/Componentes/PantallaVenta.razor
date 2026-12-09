@@ -1907,7 +1907,11 @@
     /// Abre un trámite (desde «Servicios», «/curp», su rápido o la búsqueda): su folio, el panel de la derecha y, en la ventana de
     /// Windows, la página oficial en el lugar del ticket. Uno abierto se termina antes (con lo suyo borrado).
     /// </summary>
-    private async Task AbrirTramiteAsync(Tramite tramite)
+    /// <param name="curp">
+    /// La CURP escaneada o tecleada que lo abre: se le da en cuanto existe, antes de abrir el panel. Si llega otra mientras este se abre,
+    /// la última es la que se queda (como con el trámite ya en su página).
+    /// </param>
+    private async Task AbrirTramiteAsync(Tramite tramite, string? curp = null)
     {
         // Otro encima del que imprime o entregó sin cobrar (Alt+2, «/curp»): no, y se dice por qué (cuarta revisión).
         if (TramiteQueNoSeDeja is { } tramiteQueNoSeDeja)
@@ -1921,17 +1925,73 @@
             AvisarEnElPanel(espera);
             return;
         }
-        // El de antes, aunque se haya terminado al dejar su panel (sin esperarlo): su perfil se limpia antes de abrir el nuevo. Con límite
-        // (segunda revisión): si no termina, se anota y se abre el nuevo; el panel suelta al de antes.
-        var deAntes = TerminarTramiteAsync();
-        if (await Task.WhenAny(deAntes, Task.Delay(TramiteEnCurso.EsperaDelCierre)) != deAntes)
-            Servicios.GetService<RegistroDiario>()?.Anotar(
-                $"Trámites: el de antes no terminó de cerrarse en {TramiteEnCurso.EsperaDelCierre.TotalSeconds:0} s; se abre el nuevo.");
-        var numero = Servicios.GetService<Contingencia>() is { } contingencia
-            ? await contingencia.SiguienteTramiteAsync()
-            : Interlocked.Increment(ref _tramitesSinBase);
+        // Uno a la vez (propuesta (b), 2026-12-09): otra llamada mientras este espera el cierre del de antes no abre otro (el primero se
+        // quedaba huérfano: su folio sin línea en el registro y su CURP sin quitar). Si trae una CURP, es para el que se abre: la última.
+        if (_abriendoTramite)
+        {
+            if (curp is not null)
+                _curpQueEspera = curp;
+            return;
+        }
+        (_abriendoTramite, _curpQueEspera) = (true, curp);
+        TramiteEnCurso nuevo;
+        Task abriendoLaVentana;
+        string? folioSinTramite = null;
+        try
+        {
+            // El de antes, aunque se haya terminado al dejar su panel (sin esperarlo): su perfil se limpia antes de abrir el nuevo. Con
+            // límite (segunda revisión): si no termina, se anota y se abre el nuevo; el panel suelta al de antes.
+            var deAntes = TerminarTramiteAsync();
+            if (await Task.WhenAny(deAntes, Task.Delay(TramiteEnCurso.EsperaDelCierre)) != deAntes)
+                Servicios.GetService<RegistroDiario>()?.Anotar(
+                    $"Trámites: el de antes no terminó de cerrarse en {TramiteEnCurso.EsperaDelCierre.TotalSeconds:0} s; se abre el nuevo.");
+            // La venta se fue mientras esperaba (P2): nada de folio ni de panel sobre lo que venga después.
+            if (_seFue)
+                return;
+            var numero = Servicios.GetService<Contingencia>() is { } contingencia
+                ? await contingencia.SiguienteTramiteAsync()
+                : Interlocked.Increment(ref _tramitesSinBase);
+            if (_seFue)
+                return;
+            folioSinTramite = TramiteEnCurso.FolioDe(numero);
+            nuevo = CrearTramite(tramite, folioSinTramite);
+            _tramite = nuevo;
+            folioSinTramite = null;
+            // Sin nada que espere entre los dos: Abrir pone la ventana del trámite antes de su primer await, así lo que llegue después
+            // (una CURP) ya lo encuentra.
+            abriendoLaVentana = Abrir(Ventanas.Tramite);
+            if (_curpQueEspera is { } laUltima && tramite == Tramites.Curp)
+                nuevo.UsarCurp(laUltima);
+        }
+        catch (Exception ex) when (folioSinTramite is not null && ex is not OutOfMemoryException)
+        {
+            // Ningún folio sin su línea: tomado y sin trámite, se dice (solo el tipo del error: nada del cliente).
+            Servicios.GetService<RegistroDiario>()?.Anotar($"Trámite {folioSinTramite} · {tramite.Nombre}: no se abrió ({ex.GetType().Name}).");
+            throw;
+        }
+        finally
+        {
+            // En cuanto el trámite está a la vista (o no se abrió), no cuando abre el panel: un panel que no termina no deja nada trabado.
+            (_abriendoTramite, _curpQueEspera) = (false, null);
+        }
+        await abriendoLaVentana;
+        await nuevo.AbrirAsync();
+        if (Cliente.Foto is null)
+            await CargarPrecioDelTramiteAsync(tramite);
+        StateHasChanged();
+    }
+
+    /// <summary>Uno abierto ahora mismo, entre que se termina el de antes y que el nuevo está a la vista (propuesta (b)).</summary>
+    private bool _abriendoTramite;
+
+    /// <summary>La CURP para el que se está abriendo (la última que llegó); solo mientras <see cref="_abriendoTramite"/>.</summary>
+    private string? _curpQueEspera;
+
+    /// <summary>El trámite nuevo con lo que le toca de la venta: sus teclas desde la página y las copias que salen tarde.</summary>
+    private TramiteEnCurso CrearTramite(Tramite tramite, string folio)
+    {
         var rapido = RapidoDelTramite(tramite);
-        var nuevo = new TramiteEnCurso(tramite, TramiteEnCurso.FolioDe(numero), Servicios.GetService<IPanelDeTramites>(),
+        var nuevo = new TramiteEnCurso(tramite, folio, Servicios.GetService<IPanelDeTramites>(),
             Servicios.GetService<ArchivosDeTramites>() ?? new ArchivosDeTramites(ArchivosDeTramites.CarpetaDeLaPc), () => CobrarTramiteAsync(tramite),
             rapido is null ? null : SoloCobrarAsync, Servicios.GetService<RegistroDiario>(), Servicios.GetService<TimeProvider>(),
             Servicios.GetService<TrabajosDeTramites>());
@@ -1960,12 +2020,7 @@
                 StateHasChanged();
             });
         };
-        _tramite = nuevo;
-        await Abrir(Ventanas.Tramite);
-        await nuevo.AbrirAsync();
-        if (Cliente.Foto is null)
-            await CargarPrecioDelTramiteAsync(tramite);
-        StateHasChanged();
+        return nuevo;
     }
 
     /// <summary>
@@ -2006,10 +2061,8 @@
         }
         if (_pagina != Pagina.Venta)
             await IrAAsync(Pagina.Venta);
-        var antes = _tramite;
-        await AbrirTramiteAsync(Tramites.Curp);
-        if (_tramite is { } nuevo && !ReferenceEquals(nuevo, antes))
-            nuevo.UsarCurp(curp);
+        // La CURP va con él: se le da en cuanto existe (antes de abrir el panel), o es la última para el que ya se está abriendo.
+        await AbrirTramiteAsync(Tramites.Curp, curp);
         StateHasChanged();
     }
 
@@ -7573,7 +7626,7 @@
         case Ventanas.Servicios:
             @* «/servicios» (2026-10-31): los trámites en su página oficial, con su precio y cómo se abren. *@
             <Ventana Titulo="Servicios" Clase="servicios" AlCerrar="Cerrar">
-                <ListaDeServicios Lista="ServiciosALaVista()" AlAbrir="AbrirTramiteAsync" />
+                <ListaDeServicios Lista="ServiciosALaVista()" AlAbrir="(Tramite t) => AbrirTramiteAsync(t)" />
             </Ventana>
             break;
         case Ventanas.Tramite when _tramite is { } tramite:
