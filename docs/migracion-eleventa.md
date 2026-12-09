@@ -420,7 +420,9 @@ Lo demás:
   turno, el día y lo de cada departamento, pero no le resta existencia ni le escribe kardex, como eleventa al darlo de alta
   (abajo, «Alta sin inventario»); tampoco al devolverlo o cancelarlo. Solo `f` (sin importar mayúsculas) cuenta como «no
   usa»: vacío o cualquier otra cosa resta como antes. Vale lo que dice eleventa al escribir, no al cobrar (auditoría 2,
-  A11-01). Qué escribe eleventa al venderlo está por observar; si fuera distinto, el puente se cambia antes de usarlo.
+  A11-01), con sus dos consecuencias: vendido cuando usaba inventario, cambiado a «no usa» y devuelto, no regresa nada;
+  vendido como «no usa», cambiado a «sí usa» y devuelto, regresa una pieza que nunca salió. Eleventa, al venderlo, tampoco
+  le escribe existencia, kardex ni apartado (abajo, «Vender uno que no usa inventario»).
 - Las cantidades y los montos son `FLOAT` (unas 7 cifras); los acumulados del corte, `NUMERIC(18,4)`.
 - Al cobrar no queda ningún apartado: se quitan los de ese ticket.
 
@@ -958,6 +960,8 @@ existencia y el kardex nuevo lo siguen (van por `ID`), lo demás no.
 | **Alta**, con inventario y sin existencia | `PRODUCTOS` (abajo); `INVENTARIO_BALANCES` en 0; un recibo «Alta inicial de producto» (abajo) | Visto (28 y 30) |
 | **Alta a granel** con existencia | Lo mismo, con `TVENTA` `D` y su medida (`MEDIDA_ID` 3, metro, en lo observado); el balance, el recibo y el kardex con la existencia | Visto (28) |
 | **Alta sin inventario** | Solo `PRODUCTOS`, con `USA_INVENTARIO` `f`: sin balance, recibo ni kardex | Visto (28) |
+| **Vender uno que no usa inventario** | El ticket, sus renglones y las sumas; nada en `INVENTARIO_BALANCES`, `INVENTARIO_HISTORIAL` ni `INVENTARIO_APARTADO`, aunque tenga un renglón de existencia en negativo, y sin ningún mensaje | Visto en la VM de ensayo (2026-12-09: eleventa 5.10.3.21, base 216, productos inventados) |
+| **Cambiar a «no usa inventario» uno en −1** | Solo `PRODUCTOS`: `USA_INVENTARIO` a `f` (y `CHECADO_EN`, como abajo). Su renglón de existencia se quedó en −1, sin kardex. Después, F4 › Agregar y el kardex ya no lo dejan: «Producto sin uso de inventario» | Visto en la VM de ensayo (2026-12-09) |
 | **Cambiar el nombre** | Solo `PRODUCTOS.DESCRIPCION` | Visto (27) |
 | **Cambiar el departamento** | Solo `PRODUCTOS.DEPT` | Visto (27 y 30) |
 | **Cambiar el código** | Cambia `PRODUCTOS.CODIGO` y conserva el `ID` (lo demás sigue con el código de antes: arriba) | Visto (27) |
