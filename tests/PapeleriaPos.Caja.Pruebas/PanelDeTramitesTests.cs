@@ -153,6 +153,38 @@ public sealed class PanelDeTramitesTests(ITestOutputHelper salida) : IDisposable
         Assert.Equal(0, quedanPaneles);
     }
 
+    /// <summary>NO FUSIONAR: el paso que se fuerza a no regresar (empieza con esto).</summary>
+    private string? _colgarEn;
+
+    // NO FUSIONAR: un paso que no regresa en el cliente 37 de la vuelta larga. Debe salir rojo en ~1 min, con el cliente y el paso.
+    [Fact]
+    public async Task Forzado_un_paso_que_no_regresa_en_el_cliente_37()
+    {
+        _colgarEn = "cliente 37: abrir el suyo";
+        await EnUnaVentanaAsync(async (ventana, vista, capa) =>
+        {
+            var panel = Panel(ventana, vista, capa);
+            await AbrirAsync(panel, capa, "cliente 1");
+            for (var i = 1; i < ClientesDeLaVueltaLarga; i++)
+                await SiguienteClienteAsync(panel, capa, $"cliente {i + 1}");
+            await CerrarAsync(panel, $"cliente {ClientesDeLaVueltaLarga}");
+            return 0;
+        }, PlazoDeLaVueltaLarga);
+    }
+
+    // NO FUSIONAR: el hilo de la ventana bloqueado (no esperando) 45 s, con 30 s de límite de la prueba: el límite del paso no puede
+    // hablar; el de la prueba debe decir el último paso que empezó. El hilo se suelta solo después, para las pruebas que siguen.
+    [Fact]
+    public async Task Forzado_el_hilo_de_la_ventana_bloqueado()
+    {
+        await EnUnaVentanaAsync((ventana, vista, capa) =>
+        {
+            Marcar("forzado: el hilo de la ventana bloqueado 45 s (Thread.Sleep)");
+            Thread.Sleep(TimeSpan.FromSeconds(45));
+            return Task.FromResult(0);
+        }, TimeSpan.FromSeconds(30));
+    }
+
     /// <summary>Cuántos clientes seguidos en la vuelta larga.</summary>
     private const int ClientesDeLaVueltaLarga = 100;
 
@@ -162,9 +194,21 @@ public sealed class PanelDeTramitesTests(ITestOutputHelper salida) : IDisposable
     /// </summary>
     private static readonly TimeSpan PlazoDeLaVueltaLarga = TimeSpan.FromMinutes(8);
 
-    [Fact]
-    public async Task Cien_clientes_seguidos_no_dejan_paneles_en_la_capa()
+    // NO FUSIONAR: la vuelta larga diez veces, con los límites puestos.
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    [InlineData(4)]
+    [InlineData(5)]
+    [InlineData(6)]
+    [InlineData(7)]
+    [InlineData(8)]
+    [InlineData(9)]
+    [InlineData(10)]
+    public async Task Cien_clientes_seguidos_no_dejan_paneles_en_la_capa(int vez)
     {
+        salida.WriteLine($"CIEN vez {vez}");
         // Solo se anota la memoria (no hay un límite de MB que pedir); lo único que se pide es que al final no quede ningún panel.
         var resultado = await EnUnaVentanaAsync(async (ventana, vista, capa) =>
         {
@@ -460,6 +504,9 @@ public sealed class PanelDeTramitesTests(ITestOutputHelper salida) : IDisposable
     /// </summary>
     private async Task PasoAsync(string paso, Task tarea, TimeSpan? limite = null, Func<string>? estado = null, bool marcar = true)
     {
+        // NO FUSIONAR: el paso que se fuerza no regresa nunca.
+        if (_colgarEn is { } colgar && paso.StartsWith(colgar, StringComparison.Ordinal))
+            tarea = new TaskCompletionSource().Task;
         if (marcar)
             Marcar(paso);
         var plazo = limite ?? PlazoDelPaso;
