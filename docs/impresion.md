@@ -188,7 +188,9 @@ llevaba una por sucursal.
   - una hoja de prueba subió el contador exactamente 1;
   - sus niveles llegan como números en los consumibles 1 a 4;
   - no tiene caja de mantenimiento (visto en la impresora; la ficha de Epson lista una, la C12C934461, pero esta no la trae);
-  - su cola tiene `RawOnly` en `False`: Windows guarda sus trabajos en EMF y se pueden medir.
+  - su cola tiene `RawOnly` en `False`. Eso deja que Windows guarde sus trabajos en EMF, pero que se puedan medir todavía no se ha visto:
+    lo prueban el «EMF: sí» en el registro de la caja y la hoja de prueba en F2 con su precio (pasos 4 y 5 de «Medir lo que imprime la
+    L5590» en `docs/pruebas-en-tienda.md`).
 - **Cada PC dice qué impresora es cada cola** en su `caja.json`, con el número de la impresora:
 
   ```json
@@ -199,8 +201,11 @@ llevaba una por sucursal.
   ```
 
   **En `caja.json` ya hay un renglón `"ColasImpresion": null`** (la caja lo escribe al guardar, casi siempre al final): se cambia ese
-  renglón, no se agrega otro. Solo si no existe, se agrega. **Nunca dos:** gana el de abajo, y si es el `null`, la caja vigila solo
-  `ColaImpresion` sin avisar. Para ver que lo tomó, el registro de la caja (`registros\caja-AAAA-MM-DD.log`) dice, por cada cola,
+  renglón, no se agrega otro. Solo si no existe, se agrega antes de la `}` final. Casi siempre es el último ajuste y va sin coma; una coma
+  de más o de menos deja a la caja sin abrir («La caja no pudo abrir.»). Cuando la caja vuelve a guardar `caja.json`, la lista queda en
+  varios renglones: para agregar otra cola se cambia ese bloque. **Nunca dos:** gana el de abajo, y si es el `null`, la caja vigila solo
+  `ColaImpresion` sin avisar. Para ver que lo tomó, el registro de la caja
+  (`%LocalAppData%\PapeleriaPos\registros\caja-AAAA-MM-DD.log`, de la cuenta de Windows con que se usa la caja) dice, por cada cola,
   «Agente de impresión:» y abajo «Vigilando «<cola>» (driver …, puerto …, conserva impresos: …, EMF: …).», con « (impresora N)» al final
   en las que vienen de `ColasImpresion`.
 

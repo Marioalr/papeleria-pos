@@ -1932,9 +1932,13 @@ repositorio.
       "ColasImpresion": [ { "Cola": "<cola de la L5590>", "Impresora": 2 } ]
       ```
 
-      con la coma al final si el renglón de abajo sigue. Solo si no hay ningún renglón `"ColasImpresion"`, se agrega. **Nunca dos:** gana
-      el de abajo, y si es el `null`, la caja vigila solo `ColaImpresion` y no avisa (así pasó el 2026-12-09).
-   4. Abrir la caja y revisar que lo tomó: en `registros\caja-AAAA-MM-DD.log` sale un «Agente de impresión:» por cada cola, y en el
+      **La coma:** casi siempre es el último renglón antes de la `}` final, y va **sin coma**. Solo lleva coma al final si abajo sigue
+      otro ajuste. Si no hay ningún renglón `"ColasImpresion"`, se agrega antes de la `}` final, y el renglón de arriba debe terminar en
+      coma. Una coma de más o de menos y la caja dice «La caja no pudo abrir.» y se cierra: se regresa `caja.json.antes` y se vuelve a
+      intentar. **Nunca dos `"ColasImpresion"`:** gana el de abajo, y si es el `null`, la caja vigila solo `ColaImpresion` y no avisa
+      (así pasó el 2026-12-09).
+   4. Abrir la caja y revisar que lo tomó: en su registro, `%LocalAppData%\PapeleriaPos\registros\caja-AAAA-MM-DD.log` de la cuenta de
+      Windows con que se usa la caja, sale un «Agente de impresión:» por cada cola, y en el
       renglón de abajo:
 
       ```
@@ -1946,7 +1950,9 @@ repositorio.
       Con «EMF: no», su driver no deja medir: se estima por páginas (anotarlo).
    5. Una hoja de prueba en la L5590 desde la caja 2: en F2 sale con el chip «L5590» y su precio; en la Configuración, su contador sube
       (o no, si no lo da). Marcarla «No vendida» al terminar.
-   6. Para quitarlo: regresar `caja.json.antes` a `caja.json` (o dejar ese renglón otra vez como `"ColasImpresion": null`), quitar «Conservar documentos
+   6. Para quitarlo: regresar `caja.json.antes` a `caja.json` (o dejar `ColasImpresion` otra vez como `"ColasImpresion": null`; si la
+      caja ya guardó `caja.json`, al darse de alta o al aprender otra dirección de la caja principal, la lista ya no está en un renglón
+      sino en varios, de `"ColasImpresion": [` a su `]`, y se cambia todo ese bloque), quitar «Conservar documentos
       impresos» de esa cola (`Set-Printer -Name "<cola>" -KeepPrintedJobs $false`) y dar de baja la L5590 en la Configuración.
 6. **Lo de las WF-6590 con el POS** (cuando se instale donde se imprime en ellas): cada cola en `ColasImpresion` con el número de su
    impresora, y la IP de cada una en la Configuración. La de `ColaImpresion` sigue siendo la 1.
