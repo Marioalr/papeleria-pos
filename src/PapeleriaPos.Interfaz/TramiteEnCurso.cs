@@ -454,7 +454,7 @@ public sealed class TramiteEnCurso : IAtrapaDocumentos
         // además el panel se cayera bajándola, se borraría lo ya entregado). Otro documento es otro trámite.
         if (Impreso || Compartido || Cobrado)
         {
-            Avisar("Este documento ya se entregó: otra descarga no lo reemplaza. Para otro, termina este trámite (F1) y abre otro.", error: true);
+            Avisar("Este documento ya se entregó y se queda: otra descarga no lo reemplaza. Para otra copia, «Imprimir» otra vez; para bajarlo de nuevo, F1 (o Esc) y abre otro trámite.", error: true);
             Cambiar();
             return null;
         }

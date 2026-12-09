@@ -1464,7 +1464,7 @@ public sealed class TramitesTests : IDisposable
         Assert.Null(_panel.Atrapa!.DondeGuardar(".pdf", "application/pdf"));
 
         Assert.Equal(EstadoTramite.Listo, tramite.Estado);
-        Assert.StartsWith("Este documento ya se entregó: otra descarga no lo reemplaza.", tramite.Aviso);
+        Assert.Equal("Este documento ya se entregó y se queda: otra descarga no lo reemplaza. Para otra copia, «Imprimir» otra vez; para bajarlo de nuevo, F1 (o Esc) y abre otro trámite.", tramite.Aviso);
         _panel.SeCae();
         Assert.Equal(EstadoTramite.Listo, tramite.Estado);
         Assert.True(File.Exists(documento));

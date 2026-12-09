@@ -124,6 +124,12 @@ public sealed class CurpTests : IDisposable
                      "api/productos/buscar?", "/ventas/folio/", "&folio=", "movimientos", "bajos" })
             Assert.Contains(conCuaderno, p => p.Contains(direccion, StringComparison.Ordinal) && p.Contains("cuaderno", StringComparison.Ordinal));
         Assert.True(metodos > 15, $"Solo {metodos} métodos con texto: ¿cambió ClienteCaja?");
+
+        // Las páginas (Productos, Inventario, un folio, Ventas del día) enseñan el mensaje del error tal cual: nunca lo escrito.
+        var cliente = new ClienteCaja(new HttpClient(new RedQueAnota()), new ConexionCaja { Servicio = new Uri("http://localhost/") });
+        var error = await Assert.ThrowsAsync<ErrorCaja>(() => cliente.ExcelProductosAsync(Guid.NewGuid(), Guid.NewGuid(), Hombre1980, default, null, false));
+        Assert.Equal(Transporte.MensajeConCurp, error.Message);
+        Assert.DoesNotContain("XXXX", error.Message);
     }
 
     /// <summary>Llama cada método público de <see cref="ClienteCaja"/> que lleva un texto (suelto o dentro de un filtro) con ese texto.</summary>

@@ -449,13 +449,15 @@ Lo que cuida:
   página oficial. Por el puerto, la caja la manda a la venta; con el lector de teclado, en la barra también. **Con el lector de
   teclado y el cursor en la página oficial**, la CURP (o el QR entero) se teclea en el campo de la página donde esté el cursor, como
   cualquier teclado: la caja no la ve. Ningún aviso del lector la enseña: dicen «una CURP».
-- **Ya entregado, otra descarga no reemplaza el documento** (ni lo copiado para WhatsApp): dice que para otro se termine este (F1).
+- **Ya entregado, otra descarga no reemplaza el documento** (ni lo copiado para WhatsApp). La barra dice qué hacer: para otra copia,
+  «Imprimir» otra vez; para bajarlo de nuevo, F1 (o Esc) y abrir otro trámite. F1, Esc y F12 siguen como siempre.
 - **Del QR solo se toma el primer campo** (la CURP); el nombre, el sexo, la fecha y la entidad se tiran ahí mismo, también en el
   lector por puerto (antes ese QR se descartaba entero por largo). Nunca se enseñan, se guardan ni se anotan.
 - **No va a ninguna búsqueda:** ni a la de productos de la venta (en el servicio ni en la copia), ni al registro de búsquedas, ni se
   le pregunta a la caja principal por su código. En la venta, tampoco lo que se va tecleando, desde que trae las iniciales, la fecha
   y el sexo. **Y ninguna dirección que sale de la caja lleva una CURP completa** (Productos, Inventario, los folios: donde el lector
-  la teclee): no se manda y dice «Lo escrito trae una CURP: no se busca ni se manda a la caja principal». Ahí cuenta solo la completa,
+  la teclee): no se manda, y la página dice «Eso es una CURP: aquí no se busca y no sale de esta caja. Una CURP se escanea o se teclea
+  en la venta, que abre su trámite.», sin repetir lo escrito. Ahí cuenta solo la completa,
   porque el principio puede ser un código de verdad.
 - **No queda** en el ticket, el registro, el nombre del trabajo («T-0042 · CURP» como siempre) ni en el diagnóstico del lector
   (Configuración › Acerca de › Lector dice «una CURP (no se enseña)»). La copia del portapapeles va marcada para no entrar al

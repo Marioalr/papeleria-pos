@@ -14,6 +14,12 @@ public sealed class Transporte(HttpClient http, ConexionCaja conexion)
     /// permisos, la configuración; entrega 5, parte 2): pasado esto, se hace con la copia y la red cuenta como lenta. En la red
     /// de la tienda una lectura tarda milisegundos; 800 ms ya no es la red buena.
     /// </summary>
+    /// <summary>
+    /// Lo que dice la página (Productos, Inventario, un folio, Ventas del día) cuando lo escrito trae una CURP: las páginas enseñan el
+    /// mensaje del error tal cual, así que nunca lleva lo escrito, y dice qué hacer en cualquiera de ellas.
+    /// </summary>
+    public const string MensajeConCurp = "Eso es una CURP: aquí no se busca y no sale de esta caja. Una CURP se escanea o se teclea en la venta, que abre su trámite.";
+
     public static readonly TimeSpan PlazoLectura = TimeSpan.FromMilliseconds(800);
 
     /// <summary>
@@ -125,7 +131,7 @@ public sealed class Transporte(HttpClient http, ConexionCaja conexion)
         // lector la tecleó, que iría en claro por la red de la tienda. Una completa (Curp.Contiene); el principio no, que puede ser un
         // código de verdad.
         if (Curp.Contiene(url) || Curp.Contiene(Uri.UnescapeDataString(url)))
-            throw new ErrorCaja("Lo escrito trae una CURP: no se busca ni se manda a la caja principal.", "curp") { NoSeMando = true };
+            throw new ErrorCaja(MensajeConCurp, "curp") { NoSeMando = true };
         using var mensaje = new HttpRequestMessage(metodo, new Uri(servicio ?? conexion.Servicio, url));
         // Mientras la caja principal no pruebe otra vez quién es (después de una caída), la llave no sale (ConexionCaja.SinComprobar).
         if ((conexion.Llave ?? conexion.LlaveDeLaPagina) is { } llave && !conexion.SinComprobar)

@@ -677,6 +677,41 @@ public sealed class ServiciosEnLaVentaTests(ServicioDePrueba servicio) : IClassF
         Assert.Empty(v.Pantalla.Errores);
     }
 
+    /// <summary>
+    /// Revisión de #387: ya entregado, otra descarga se rechaza y la barra dice qué hacer si el cliente lo necesita otra vez; después F1
+    /// (desde la página), Esc (desde la caja) y F12 (desde la página) siguen sirviendo como siempre.
+    /// </summary>
+    [Fact]
+    public async Task Ya_entregado_la_otra_descarga_se_rechaza_dice_que_hacer_y_F1_Esc_y_F12_siguen_sirviendo()
+    {
+        await ConElProductoCurpAsync();
+        var panel = new PanelDeTramitesFalso();
+        await using var v = await AbrirAsync(panel);
+        foreach (var tecla in new[] { "F1", "Escape", "F12" })
+        {
+            await EnterAsync(v, "/curp");
+            await v.Pantalla.Dispatcher.InvokeAsync(() => panel.Atrapa!.Cargo());
+            await v.Pantalla.Dispatcher.InvokeAsync(() => panel.DescargarAsync());
+            await v.Pantalla.EsperarAsync(t => t.Contains("Documento listo"), $"{tecla}: el documento");
+            await v.Pantalla.OprimirAsync(await v.Pantalla.PorIdAsync("tramite-imprimir"));
+            await v.Pantalla.EsperarAsync(t => t.Contains("ya está en el ticket"), $"{tecla}: la CURP en el ticket");
+
+            Assert.Null(await v.Pantalla.Dispatcher.InvokeAsync(() => panel.Atrapa!.DondeGuardar(".pdf", "application/pdf")));
+            await v.Pantalla.EsperarAsync(t => t.Contains("Para otra copia, «Imprimir» otra vez; para bajarlo de nuevo, F1 (o Esc) y abre otro trámite."),
+                $"{tecla}: qué hacer");
+
+            if (tecla == "Escape")
+                await TeclaAsync(v, "Escape", null);
+            else
+                Assert.True(await v.Pantalla.Dispatcher.InvokeAsync(() => panel.Atrapa!.Tecla(tecla)));
+            await VentaConCopia.EsperarAsync(() => panel.Cerrado, $"{tecla}: que se cierre el panel");
+            Assert.False(await TramiteAbiertoAsync(v));
+            if (tecla == "F12")
+                await v.Pantalla.EsperarAsync(t => t.Contains("Pagó con") || t.Contains("Cobrar"), "F12: el cobro");
+        }
+        Assert.Empty(v.Pantalla.Errores);
+    }
+
     [Fact]
     public async Task F1_con_la_curp_entregada_termina_el_tramite_y_deja_la_venta_y_sin_entregar_dice_por_que()
     {
