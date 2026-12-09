@@ -680,6 +680,197 @@ public sealed class ServiciosEnLaVentaTests(ServicioDePrueba servicio) : IClassF
         Assert.Empty(v.Pantalla.Errores);
     }
 
+    // ── Una sola apertura a la vez (propuesta (b), 2026-12-09). Mientras el trámite de antes se cierra (su perfil se limpia, hasta
+    //    EsperaDelCierre), AbrirTramiteAsync espera; una segunda llamada en ese rato abría otro trámite más, y el primero quedaba
+    //    huérfano: su folio sin línea en el registro y su CURP sin quitar. Aquí el cierre es lento hasta que la prueba lo suelta. ──
+
+    /// <summary>Otra inventada, con su dígito bien (nacida en 2005 en Puebla).</summary>
+    private const string OtraCurpInventada = "XXXX050615MPLRNTA4";
+
+    private static int Aperturas(PanelDeTramitesFalso panel) => panel.Pedido.Count(p => p.StartsWith("abrir ", StringComparison.Ordinal));
+
+    /// <summary>El folio del trámite que se ve («CURP · T-0003» → 3); 0 si no hay.</summary>
+    private static async Task<int> FolioALaVistaAsync(VentaConCopia v) =>
+        System.Text.RegularExpressions.Regex.Match(await TextoAsync(v), @"CURP · T-(\d{4})") is { Success: true } m ? int.Parse(m.Groups[1].Value) : 0;
+
+    /// <summary>
+    /// Lo que se pide al final de cada secuencia: una sola apertura nueva, el trámite que se ve se termina (Esc), cada folio usado tiene su
+    /// línea en el registro, ninguna CURP en el registro ni en lo pedido al panel, y el portapapeles queda vacío.
+    /// </summary>
+    private async Task RevisarAlFinalAsync(VentaConCopia v, PanelDeTramitesFalso panel, int aperturasAntes)
+    {
+        Assert.Equal(1, Aperturas(panel) - aperturasAntes);
+        var folio = await FolioALaVistaAsync(v);
+        Assert.True(folio > 0, "No quedó ningún trámite a la vista.");
+        await TeclaAsync(v, "Escape", null);
+        await VentaConCopia.EsperarAsync(() => File.Exists(Registro.ArchivoDeHoy) && File.ReadAllText(Registro.ArchivoDeHoy).Contains($"Trámite T-{folio:0000} ·"),
+            $"la línea de T-{folio:0000}");
+        var anotado = File.ReadAllText(Registro.ArchivoDeHoy);
+        for (var n = 1; n <= folio; n++)
+            Assert.True(anotado.Contains($"Trámite T-{n:0000} ·"), $"El folio T-{n:0000} se usó sin su línea en el registro.");
+        Assert.DoesNotContain("XXXX", anotado);
+        Assert.DoesNotContain(panel.Pedido, p => p.Contains("XXXX", StringComparison.Ordinal));
+        Assert.Null(panel.TextoCopiado);
+        Assert.Empty(v.Pantalla.Errores);
+    }
+
+    /// <summary>Un trámite de la CURP abierto y en su página; desde aquí, el cierre del panel es lento hasta que se suelte.</summary>
+    private static async Task<int> UnoAbiertoConCierreLentoAsync(VentaConCopia v, PanelDeTramitesFalso panel)
+    {
+        await AbrirLaCurpAsync(v, panel);
+        panel.CierreLento = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        return Aperturas(panel);
+    }
+
+    /// <summary>El de la CURP entregado (impreso y en el ticket); desde aquí, el cierre del panel es lento hasta que se suelte.</summary>
+    private static async Task<int> UnoEntregadoConCierreLentoAsync(VentaConCopia v, PanelDeTramitesFalso panel)
+    {
+        await AbrirLaCurpAsync(v, panel);
+        await v.Pantalla.Dispatcher.InvokeAsync(() => panel.DescargarAsync());
+        await v.Pantalla.EsperarAsync(t => t.Contains("Documento listo"), "el documento");
+        await v.Pantalla.OprimirAsync(await v.Pantalla.PorIdAsync("tramite-imprimir"));
+        await v.Pantalla.EsperarAsync(t => t.Contains("ya está en el ticket"), "la CURP en el ticket");
+        panel.CierreLento = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        return Aperturas(panel);
+    }
+
+    /// <summary>Suelta el cierre lento, espera lo que se pidió y un momento más (lo que la venta siga haciendo).</summary>
+    private static async Task SoltarYEsperarAsync(PanelDeTramitesFalso panel, params Task[] pedidas)
+    {
+        await Task.Delay(200);
+        panel.CierreLento!.SetResult();
+        foreach (var pedida in pedidas)
+            await pedida;
+        await Task.Delay(200);
+    }
+
+    [Theory]
+    [InlineData("Alt+2")]
+    [InlineData("/curp")]
+    public async Task Esc_y_la_tecla_del_tramite_dos_veces_mientras_se_cierra_el_de_antes_abren_uno_solo(string tecla)
+    {
+        await ConElProductoCurpAsync();
+        var panel = new PanelDeTramitesFalso();
+        await using var v = await AbrirAsync(panel);
+        var antes = await UnoAbiertoConCierreLentoAsync(v, panel);
+
+        await TeclaAsync(v, "Escape", null);
+        Task Oprimir() => tecla.StartsWith('/') ? EnterAsync(v, tecla) : TeclaAsync(v, tecla);
+        await SoltarYEsperarAsync(panel, Oprimir(), Oprimir());
+
+        await RevisarAlFinalAsync(v, panel, antes);
+    }
+
+    [Fact]
+    public async Task Esc_la_tecla_y_una_curp_mientras_se_cierra_el_de_antes_abren_uno_con_esa_curp()
+    {
+        await ConElProductoCurpAsync();
+        var panel = new PanelDeTramitesFalso();
+        await using var v = await AbrirAsync(panel);
+        var antes = await UnoAbiertoConCierreLentoAsync(v, panel);
+
+        await TeclaAsync(v, "Escape", null);
+        await SoltarYEsperarAsync(panel, TeclaAsync(v, "Alt+2"), EnterAsync(v, CurpInventada, delLector: true));
+
+        Assert.Equal(CurpInventada, panel.TextoCopiado);
+        await RevisarAlFinalAsync(v, panel, antes);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Entregado_y_dos_curp_mientras_se_cierra_abren_uno_con_la_ultima_sin_aviso(bool laMisma)
+    {
+        await ConElProductoCurpAsync();
+        var panel = new PanelDeTramitesFalso();
+        await using var v = await AbrirAsync(panel);
+        var antes = await UnoEntregadoConCierreLentoAsync(v, panel);
+        var segunda = laMisma ? CurpInventada : OtraCurpInventada;
+
+        await SoltarYEsperarAsync(panel, EnterAsync(v, CurpInventada, delLector: true), EnterAsync(v, segunda, delLector: true));
+
+        // La última que se escaneó (como con el trámite ya en su página), y nada que diga que una no se usó.
+        Assert.Equal(segunda, panel.TextoCopiado);
+        Assert.DoesNotContain("no se usó", await TextoAsync(v));
+        await RevisarAlFinalAsync(v, panel, antes);
+    }
+
+    [Fact]
+    public async Task Una_curp_y_la_tecla_mientras_se_cierra_el_de_antes_abren_uno_con_esa_curp()
+    {
+        await ConElProductoCurpAsync();
+        var panel = new PanelDeTramitesFalso();
+        await using var v = await AbrirAsync(panel);
+        var antes = await UnoAbiertoConCierreLentoAsync(v, panel);
+
+        await TeclaAsync(v, "Escape", null);
+        await SoltarYEsperarAsync(panel, EnterAsync(v, CurpInventada, delLector: true), TeclaAsync(v, "Alt+2"));
+
+        Assert.Equal(CurpInventada, panel.TextoCopiado);
+        await RevisarAlFinalAsync(v, panel, antes);
+    }
+
+    [Fact]
+    public async Task Otra_curp_con_el_tramite_ya_creado_y_el_panel_abriendo_es_la_que_se_queda_copiada()
+    {
+        await ConElProductoCurpAsync();
+        var panel = new PanelDeTramitesFalso { AperturaLenta = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously) };
+        await using var v = await AbrirAsync(panel);
+
+        var primera = EnterAsync(v, CurpInventada, delLector: true);
+        await v.Pantalla.EsperarAsync(t => t.Contains("CURP · T-0001"), "el trámite");
+        await EnterAsync(v, OtraCurpInventada, delLector: true);
+        panel.AperturaLenta.SetResult();
+        await primera;
+        await Task.Delay(200);
+
+        Assert.Equal(OtraCurpInventada, panel.TextoCopiado);
+        await RevisarAlFinalAsync(v, panel, 0);
+    }
+
+    [Fact]
+    public async Task Con_el_panel_que_nunca_termina_de_abrir_Esc_y_la_tecla_abren_otro()
+    {
+        // Lo que ordena las aperturas se suelta en cuanto el trámite está a la vista, no cuando el panel abre.
+        await ConElProductoCurpAsync();
+        var panel = new PanelDeTramitesFalso { AperturaLenta = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously) };
+        await using var v = await AbrirAsync(panel);
+        _ = TeclaAsync(v, "Alt+2");
+        await v.Pantalla.EsperarAsync(t => t.Contains("CURP · T-0001"), "el trámite");
+
+        await TeclaAsync(v, "Escape", null);
+        _ = TeclaAsync(v, "Alt+2");
+
+        await v.Pantalla.EsperarAsync(t => t.Contains("CURP · T-0002"), "el siguiente");
+        Assert.Equal(2, Aperturas(panel));
+        panel.AperturaLenta.SetResult();
+    }
+
+    [Fact]
+    public async Task Si_la_venta_se_va_mientras_se_cierra_el_de_antes_no_abre_otro_ni_toma_folio()
+    {
+        // P2: la apertura que esperaba el cierre no sigue sobre la pantalla que venga después.
+        await ConElProductoCurpAsync();
+        var panel = new PanelDeTramitesFalso();
+        var v = await AbrirAsync(panel);
+        var antes = await UnoAbiertoConCierreLentoAsync(v, panel);
+
+        await TeclaAsync(v, "Escape", null);
+        var otra = TeclaAsync(v, "Alt+2");
+        await Task.Delay(200);
+        var yendose = v.Pantalla.Dispatcher.InvokeAsync(async () => await v.Venta.DisposeAsync());
+        await Task.Delay(200);
+        panel.CierreLento!.SetResult();
+        await otra;
+        await yendose;
+        await Task.Delay(300);
+
+        Assert.Equal(antes, Aperturas(panel));
+        var anotado = File.Exists(Registro.ArchivoDeHoy) ? File.ReadAllText(Registro.ArchivoDeHoy) : "";
+        Assert.DoesNotContain("T-0002", anotado);
+        await v.DisposeAsync();
+    }
+
     // ── P1 (2026-12-09): el aviso de la CURP que no cuadra se queda aunque cargue la página ──
 
     [Fact]
