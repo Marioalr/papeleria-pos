@@ -311,7 +311,8 @@ public sealed class RegistroImpresiones(DbContext db, IPosParaImpresiones pos)
         if (papel.PrecioHojaCentavos <= 0)
             throw new ArgumentException($"«{papel.Nombre}» no tiene precio en el inventario: ponle su precio por hoja antes.");
         // A medias, la tinta y lo demás ya se escalaron a lo que salió, pero el papel sería el de todas las hojas: quedaba más barato (revisión
-        // del PR #258). Se resuelve antes con «solo lo que salió» o «no vendida».
+        // del PR #258). Si salió completa, se cambia el precio (Ctrl+E); si no, «Cobrar lo que salió» o «No vendida» (SalioAMedias lo dice).
+        // Una hoja que la impresora cuenta tarde quita el bloqueo sola (A3, CortosPendientes).
         if (trabajo.FaltaronCaras && trabajo.Tipo != TipoTrabajoImpresion.Contador)
             throw new InvalidOperationException(SalioAMedias(trabajo));
         var costos = await CostosDelTrabajoAsync(trabajo, ct);
