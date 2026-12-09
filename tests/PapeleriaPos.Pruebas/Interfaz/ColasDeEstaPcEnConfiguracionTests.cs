@@ -354,6 +354,25 @@ public sealed class ColasDeEstaPcEnConfiguracionTests(ServicioDePrueba servicio)
         Assert.Empty(p.Errores);
     }
 
+    /// <summary>Revisión del #400 (L2): vigilada con un número que no está entre las activas; también ColaImpresion sin número sin la 1.</summary>
+    [Fact]
+    public async Task Un_numero_que_no_esta_activo_se_ve_con_su_linea_roja()
+    {
+        var (caja, sesion, _) = await EntrarAsync();
+        var colas = new ColasFalsas([Wf, L5590], [new ColaVigilada("WF-6590 de mostrador", 1), new ColaVigilada("EPSON L5590 Series", 7)]);
+        await using var servicios = Servicios(colas);
+        await using var p = await AbrirAsync(servicios, caja, sesion);
+
+        Assert.Equal("7", (await p.PorIdAsync("cola-1-numero")).Valor);
+        var texto = PantallaSinNavegador.Limpio(await p.TextoAsync());
+        Assert.Contains("7 · no está activa", texto);
+        Assert.Contains("Está como la impresora 7, que no está activa en esta sucursal: elige otra o «No se vigila», y guarda.", texto);
+        // Las activas (1 y 2) no la traen.
+        Assert.Equal("1", (await p.PorIdAsync("cola-0-numero")).Valor);
+        Assert.DoesNotContain("1 · no está activa", texto);
+        Assert.Empty(p.Errores);
+    }
+
     /// <summary>Revisión del #400 (L5): si Windows falla al borrar, se dice en la fila; la pantalla no se cae.</summary>
     [Fact]
     public async Task Si_Windows_falla_al_borrar_se_dice_en_la_fila()

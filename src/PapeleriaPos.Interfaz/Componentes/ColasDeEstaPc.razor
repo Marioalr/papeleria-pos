@@ -66,6 +66,12 @@
                                     {
                                         <option value="@impresora.Numero" selected="@(_numero.GetValueOrDefault(fila.Nombre) == impresora.Numero)">@impresora.Numero · @impresora.Nombre</option>
                                     }
+                                    @* Un número que ya no está entre las activas (dada de baja, o ColaImpresion sin número y sin la 1) también se ve: si no,
+                                       la lista diría «No se vigila» mientras el agente la sigue vigilando (revisión del #400, L2). *@
+                                    @if (NumeroNoActivo(fila.Nombre) is { } suyo)
+                                    {
+                                        <option value="@suyo" selected>@suyo · no está activa</option>
+                                    }
                                 </select>
                             </td>
                             <td>
@@ -248,7 +254,12 @@
             yield return duplicada;
         if (fila.Driver.Length == 0)
             yield return "Windows ya no tiene esta cola: quítala («No se vigila») y guarda.";
+        if (NumeroNoActivo(fila.Nombre) is { } suyo)
+            yield return $"Está como la impresora {suyo}, que no está activa en esta sucursal: elige otra o «No se vigila», y guarda.";
     }
+
+    private int? NumeroNoActivo(string cola) =>
+        _numero.GetValueOrDefault(cola) is { } n && Impresoras.All(i => i.Numero != n) ? n : null;
 
     private void CambiarNumero(string cola, string? valor)
     {

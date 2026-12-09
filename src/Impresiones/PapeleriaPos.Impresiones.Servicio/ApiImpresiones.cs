@@ -566,7 +566,6 @@ public static class ApiImpresiones
             [.. CostosEnLaConfiguracion.Faltan(costos), .. propios.SelectMany(p => p.Faltan)], puede, propios, hojasLlenas);
     }
 
-    /// <summary>La impresora con ese número en la sucursal; si no hay, un error para el cajero.</summary>
     /// <summary>
     /// Lo que se anota de «Colas de esta PC» (2026-12-09): con los campos y un tope (el nombre de la cola, a lo más 80; el renglón, a lo
     /// más 300), nunca con texto libre de la caja ni con nombres de documentos.
@@ -588,6 +587,7 @@ public static class ApiImpresiones
         return Corto(texto, 300);
     }
 
+    /// <summary>La impresora con ese número en la sucursal; si no hay, un error para el cajero.</summary>
     private static async Task<Impresora> ImpresoraAsync(PosDbContext db, Guid sucursalId, int numero) =>
         await ImpresionesDelPos.Impresora(db).ImpresoraAsync(sucursalId, numero)
         ?? throw new InvalidOperationException($"La sucursal no tiene la impresora {numero}.");
