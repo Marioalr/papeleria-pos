@@ -28,9 +28,11 @@ public sealed class TextosDeCarasContadasTests : IAsyncLifetime
     [Fact]
     public void Revisar_hojas_dice_que_hacer_si_la_hoja_si_salio()
     {
-        Assert.Equal("La impresora contó 0 de 1 caras. Si la hoja salió completa, cóbrala como siempre; si no salió, márcala como no vendida.",
+        Assert.Equal("La impresora contó 0 de 1 caras. Si salió completa, cóbrala como siempre; si no salió nada, márcala como no vendida.",
             TrabajoImpresion.RevisarHojas(0, 1));
-        Assert.Equal("La impresora contó 1 de 3 caras. Si salieron todas, cóbrala como siempre; si no, cobra solo lo que salió.",
+        Assert.Equal("La impresora contó 0 de 4 caras. Si salió completa, cóbrala como siempre; si no salió nada, márcala como no vendida.",
+            TrabajoImpresion.RevisarHojas(0, 4));
+        Assert.Equal("La impresora contó 1 de 3 caras. Si salió completa, cóbrala como siempre; si faltaron caras, cobra solo lo que salió.",
             TrabajoImpresion.RevisarHojas(1, 3));
         Assert.DoesNotContain("atasco", TrabajoImpresion.RevisarHojas(0, 1));
     }
@@ -47,13 +49,28 @@ public sealed class TextosDeCarasContadasTests : IAsyncLifetime
         await _base.Impresora(db).AplicarVerificacionAsync([new PageAuditor.JobCount(medido.Id, 1, 0)]);
 
         var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => _base.Registro(db).SoloLoQueSalioAsync(medido.Id));
-        Assert.Equal("La impresora no contó ninguna cara. Si la hoja salió, cóbrala como siempre; si no, márcala como no vendida.", ex.Message);
+        Assert.Equal("La impresora no contó ninguna cara. Si salió completa, cóbrala como siempre; si no salió nada, márcala como no vendida.", ex.Message);
         var aviso = Assert.Single(_base.Pos.Avisos);
-        Assert.EndsWith(" Puede ser un atasco, una cancelación en el panel, o una impresión lenta que la impresora contó tarde.", aviso.Texto);
+        Assert.EndsWith(" Puede ser un atasco, una cancelación en el panel o una impresión lenta que la impresora contó tarde: revisa si salió.", aviso.Texto);
         Assert.Contains("contó 0 de 1 caras.", aviso.Texto);
         // Lo de siempre, sin cambios: el precio se queda y el trabajo sigue por cobrar.
         Assert.Equal(0, trabajo.CarasContadas);
         Assert.Equal(precio, trabajo.PrecioCentavos);
         Assert.Equal(EstadoCobroImpresion.PorCobrar, trabajo.Cobro);
+    }
+
+    [Fact]
+    public async Task En_un_poster_el_aviso_dice_lo_mismo_al_final()
+    {
+        var caja = _base.Pos.NuevaCaja("Caja 1");
+        var medido = Trabajo(caja, "Mosaico de prueba.pdf", Ahora, paginas: 4);
+        await using var db = _base.Contexto();
+        var trabajo = await _base.Registro(db).RegistrarAsync(medido);
+        trabajo.Nota = "Póster 2 × 2";
+
+        await _base.Impresora(db).AplicarVerificacionAsync([new PageAuditor.JobCount(medido.Id, 4, 2)]);
+
+        Assert.EndsWith(" Es un póster: puede que en el driver se quitaran algunos pedazos, o un atasco, una cancelación en el panel o una "
+            + "impresión lenta que la impresora contó tarde: revisa si salió.", Assert.Single(_base.Pos.Avisos).Texto);
     }
 }

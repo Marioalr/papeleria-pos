@@ -604,7 +604,7 @@ public sealed class RegistroImpresiones(DbContext db, IPosParaImpresiones pos)
     }
 
     /// <summary>Lo que se midió de un trabajo guardado (su detalle), para volver a ponerle precio; vacío si no se puede leer.</summary>
-    private static JobAnalysis? AnalisisGuardado(TipoTrabajoImpresion tipo, string detalleJson, bool medido, int paginas, bool color, bool duplex, string tamano)
+    internal static JobAnalysis? AnalisisGuardado(TipoTrabajoImpresion tipo, string detalleJson, bool medido, int paginas, bool color, bool duplex, string tamano)
     {
         try
         {
@@ -858,7 +858,7 @@ public sealed class RegistroImpresiones(DbContext db, IPosParaImpresiones pos)
         bool SoloLoQueSalio);
 
     /// <summary>De dónde salió el margen de un trabajo («curva: …», «mayoreo: …»; 2026-11-08), guardado con su detalle; vacío en los de antes.</summary>
-    private static string? Margen(string? detalleJson)
+    internal static string? Margen(string? detalleJson)
     {
         if (detalleJson is null || !detalleJson.Contains("\"Margen\"", StringComparison.Ordinal))
             return null;
