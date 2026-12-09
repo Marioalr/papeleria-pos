@@ -55,6 +55,9 @@ public partial class App : Application
             // Si se cerró sin «Se cerró la caja» ni un error, la apagaron o la cerró Windows a la fuerza.
             _registro.Anotar($"Se abrió la caja{(GitHubPrueba.CommitInstalado(typeof(App).Assembly) is { } c ? $" (commit {c[..7]})" : "")}"
                 + (configuracion.Prueba ? ", la de la prueba." : "."));
+            // Una llave repetida en caja.json (2026-12-09): la caja usa la de abajo, como siempre, pero ya no en silencio.
+            foreach (var aviso in configuracion.AvisosDelArchivo)
+                _registro.Anotar($"caja.json: {aviso}");
             _ventana = new MainWindow(configuracion, _registro);
             _ventana.Closed += (_, _) => _cerrada = true;
             MainWindow = _ventana;

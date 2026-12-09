@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Windows;
 using Microsoft.AspNetCore.Components.WebView;
 using Microsoft.Extensions.DependencyInjection;
@@ -87,8 +88,30 @@ public sealed record ConfiguracionCaja(
         return Deserializar(ruta) ?? throw new InvalidOperationException($"{ruta} está vacío.");
     }
 
-    private static ConfiguracionCaja? Deserializar(string ruta) =>
-        File.Exists(ruta) ? JsonSerializer.Deserialize<ConfiguracionCaja>(File.ReadAllText(ruta), Json) : null;
+    /// <summary>
+    /// Ese archivo, con su ruta y sus llaves repetidas (<see cref="LlavesRepetidas"/>, 2026-12-09): se buscan en los mismos bytes que se leen,
+    /// así que siempre son las del archivo que se usó (el de la prueba, el de la carpeta Caja o el de antes). Como siempre, con una llave
+    /// repetida gana la de abajo; la caja abre igual y lo dice.
+    /// </summary>
+    internal static ConfiguracionCaja? Deserializar(string ruta)
+    {
+        if (!File.Exists(ruta))
+            return null;
+        var bytes = File.ReadAllBytes(ruta);
+        // Como File.ReadAllText: UTF-8, o lo que diga su marca al principio (el Bloc de notas puede dejarla).
+        using var texto = new StreamReader(new MemoryStream(bytes), Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+        return JsonSerializer.Deserialize<ConfiguracionCaja>(texto.ReadToEnd(), Json) is { } leida
+            ? leida with { Archivo = ruta, AvisosDelArchivo = [.. LlavesRepetidas.Buscar(bytes).Select(r => LlavesRepetidas.Aviso(ruta, r))] }
+            : null;
+    }
+
+    /// <summary>El archivo de donde se leyó (vacío si no se leyó de uno). No se guarda.</summary>
+    [JsonIgnore]
+    public string? Archivo { get; init; }
+
+    /// <summary>Lo que tiene mal ese archivo y la caja aguanta: hoy, sus llaves repetidas. No se guarda.</summary>
+    [JsonIgnore]
+    public IReadOnlyList<string> AvisosDelArchivo { get; init; } = [];
 
     /// <summary>Si no se puede descifrar (el archivo viene de otra PC), la caja se vuelve a dar de alta.</summary>
     public string? Llave()
@@ -116,6 +139,9 @@ public sealed record ConfiguracionCaja(
             LlaveProtegida = conexion.Llave is { } llave
                 ? Convert.ToBase64String(ProtectedData.Protect(Encoding.UTF8.GetBytes(llave), null, DataProtectionScope.LocalMachine))
                 : null,
+            // Se escribe entero, con cada llave una vez.
+            Archivo = Guardada,
+            AvisosDelArchivo = [],
         };
         Directory.CreateDirectory(Path.GetDirectoryName(Guardada)!);
         // Primero a un archivo aparte, hasta el disco, y después se cambia de un jalón: si se va la luz a media escritura (puede
@@ -195,6 +221,8 @@ public partial class MainWindow : Window
         servicios.AddSingleton<IVentanaDeLaCaja>(ventanaDeWindows);
         servicios.AddSingleton(registro);
         servicios.AddSingleton(_recarga);
+        // El caja.json que se leyó y sus llaves repetidas (2026-12-09): el chip de arriba y Configuración › Acerca de.
+        servicios.AddSingleton(new ArchivoDeLaCaja(configuracion.Archivo ?? "", configuracion.AvisosDelArchivo));
         // Guardar un archivo (el Excel de los reportes, entrega 9, parte 2): «Guardar como» de Windows, en Documentos. Antes de la
         // interfaz: si no, la caja lo descargaría como en el navegador. Abrir uno (el Excel de los productos que se importa,
         // 2026-10-22): «Abrir» de Windows. Los dos empiezan en la carpeta del último que se guardó o se abrió: el Excel que se acaba de

@@ -969,6 +969,20 @@
                     Ve = () => Servicios.GetService<LectorPorPuerto>() is not null,
                     Bloque = @<DiagnosticoLector />,
                 },
+                // Una llave repetida en caja.json (2026-12-09): solo en la ventana de Windows, y solo si la hay.
+                new("caja-json", "caja.json")
+                {
+                    Ayuda = "El archivo de esta caja trae una llave repetida. La caja usa la de abajo; se arregla con el Bloc de notas, con la caja cerrada.",
+                    Palabras = "archivo configuracion repetida llave colasimpresion bloc notas",
+                    SoloEstaCaja = true,
+                    Ve = () => Servicios.GetService<ArchivoDeLaCaja>() is { Avisos.Count: > 0 },
+                    Bloque = @<div class="vn-cfg-antes" id="caja-json-avisos">
+                        @foreach (var aviso in Servicios.GetService<ArchivoDeLaCaja>()?.Avisos ?? [])
+                        {
+                            <p class="vn-cfg-nota">@aviso</p>
+                        }
+                    </div>,
+                },
                 new("red", "Red")
                 {
                     Ayuda = "Cómo está ahora y sus últimas caídas, de la bitácora de red, que se anota sola.",
