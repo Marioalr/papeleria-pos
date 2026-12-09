@@ -183,6 +183,18 @@ public sealed class PantallaSinNavegador(IServiceProvider servicios) : Renderer(
             await DispararAsync(campo, "onblur", new FocusEventArgs { Type = "blur" });
     }
 
+    /// <summary>
+    /// El cursor pasa de un campo a otro (Tab o un clic): el «onblur» del primero y el «onfocus» del segundo, en una sola vuelta del
+    /// despachador. El segundo se busca después del primero, en lo que ya se volvió a dibujar. Así, una espera que empieza al salir de un
+    /// campo (la de los renglones de la Configuración, que guarda si el cursor no pasó a otro campo del mismo renglón) no puede terminar entre
+    /// los dos, aunque la PC esté cargada: en el navegador, el segundo llega enseguida.
+    /// </summary>
+    public Task PasarAsync(string de, string a) => Dispatcher.InvokeAsync(async () =>
+    {
+        await DispararAsync(await PorIdAsync(de), "onblur", new FocusEventArgs { Type = "blur" });
+        await DispararAsync(await PorIdAsync(a), "onfocus", new FocusEventArgs { Type = "focus" });
+    });
+
     public async Task TeclaAsync(string id, string tecla) =>
         await DispararAsync(await PorIdAsync(id), "onkeydown", new KeyboardEventArgs { Key = tecla });
 
