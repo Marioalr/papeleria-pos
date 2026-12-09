@@ -466,6 +466,13 @@ Lo que cuida:
   abrirla.
 - **Por probar en la tienda:** cuántos Tab o qué clic lleva el cursor al campo de la página oficial (su página no lo enfoca sola), y
   que el lector de la tienda mande el QR completo (la barra «|» depende de cómo esté configurado).
+- **Uno a la vez (2026-12-09):** mientras el trámite de antes se cierra (su perfil se limpia, hasta 10 s), otra tecla del
+  trámite, «/curp», «Servicios» o la búsqueda no abren otro: el que viene ya está en camino. Una CURP que llega en ese rato es para
+  el que se abre, y se queda la última (como con el trámite ya en su página). La CURP se le da en cuanto el trámite existe, antes
+  de abrir el panel. Antes, dos llamadas en ese rato abrían dos trámites y el primero quedaba sin terminar (su folio sin línea en el
+  registro).
+- **El aviso de la CURP se queda:** si no cuadra o no se pudo copiar, cargar la página oficial ya no lo borra. Si abrir falla, se
+  dice eso, y al cargar después vuelve el aviso de la CURP.
 
 ### El pico (hasta 100 al día)
 

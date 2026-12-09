@@ -217,6 +217,10 @@ public sealed class TramiteEnCurso : IAtrapaDocumentos
             return;
         _curp = curp;
         var noCuadra = Curp.Revisar(curp);
+        // Lo que se dijo de la CURP de antes ya no aplica a esta.
+        if (_avisoDeLaCurp is { } deAntes && Aviso == deAntes)
+            Limpiar();
+        _avisoDeLaCurp = null;
         if (_panel is null)
         {
             Avisar(noCuadra ?? "La CURP cuadra: escríbela en la página oficial (esta caja no la copia).", error: noCuadra is not null);
@@ -233,14 +237,25 @@ public sealed class TramiteEnCurso : IAtrapaDocumentos
             // Sin el mensaje: el portapapeles no dice nada útil, y así nunca trae la CURP.
             _registro?.AnotarSinRepetir("Trámites: no se copió la CURP", ex.GetType().Name);
             CurpCopiada = false;
-            Avisar("No se pudo copiar la CURP: escríbela en la página oficial, o escanéala otra vez.", error: true);
+            _avisoDeLaCurp = "No se pudo copiar la CURP: escríbela en la página oficial, o escanéala otra vez.";
+            Avisar(_avisoDeLaCurp, error: true);
             Cambiar();
             return;
         }
         if (noCuadra is not null)
-            Avisar($"{noCuadra} Está copiada por si de todos modos quieres buscarla.", error: true);
+        {
+            _avisoDeLaCurp = $"{noCuadra} Está copiada por si de todos modos quieres buscarla.";
+            Avisar(_avisoDeLaCurp, error: true);
+        }
         Cambiar();
     }
+
+    /// <summary>
+    /// Lo que se dijo de la CURP (que no cuadra, o que no se pudo copiar), mientras siga siendo cierto: cargar la página lo vuelve a
+    /// poner (P1, 2026-12-09). Antes, la primera carga lo borraba, y con la CURP escaneada antes de que cargara (lo normal) el cajero no
+    /// lo alcanzaba a ver. Si abrir falla, se dice eso mientras aplica, y al cargar después vuelve esto.
+    /// </summary>
+    private string? _avisoDeLaCurp;
 
     /// <summary>Ctrl+K: la CURP otra vez al portapapeles (si se copió otra cosa encima).</summary>
     public void CopiarCurpOtraVez()
@@ -372,6 +387,8 @@ public sealed class TramiteEnCurso : IAtrapaDocumentos
         {
             (Estado, _falla) = (EstadoTramite.EnLaPagina, null);
             Limpiar();
+            if (_avisoDeLaCurp is { } deLaCurp)
+                Avisar(deLaCurp, error: true);
         }
         Cambiar();
     }
@@ -1034,6 +1051,7 @@ public sealed class TramiteEnCurso : IAtrapaDocumentos
     /// <summary>La CURP copiada se quita del portapapeles al terminar (si sigue ahí), y se olvida.</summary>
     private void QuitarLaCurp()
     {
+        _avisoDeLaCurp = null;
         if (_curp is not { } curp)
             return;
         (_curp, CurpCopiada) = (null, false);

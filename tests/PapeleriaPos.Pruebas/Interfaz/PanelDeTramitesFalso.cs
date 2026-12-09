@@ -96,14 +96,18 @@ internal sealed class PanelDeTramitesFalso : IPanelDeTramites
             _pedido.Add(que);
     }
 
-    public Task AbrirAsync(Uri direccion, PoliticaDeNavegacion politica, IAtrapaDocumentos atrapa)
+    /// <summary>Que abrir tarde hasta que se le diga (el WebView2 arrancando): la página ya se pidió, la apertura no ha regresado.</summary>
+    public TaskCompletionSource? AperturaLenta { get; set; }
+
+    public async Task AbrirAsync(Uri direccion, PoliticaDeNavegacion politica, IAtrapaDocumentos atrapa)
     {
         Anotar($"abrir {direccion}");
         if (FallaAlAbrir)
             throw new InvalidOperationException("El WebView2 no arrancó.");
         (Abierta, Politica, Atrapa, Cerrado) = (direccion, politica, atrapa, false);
         AlAbrir?.Invoke();
-        return Task.CompletedTask;
+        if (AperturaLenta is { } lenta)
+            await lenta.Task;
     }
 
     public void Colocar(LugarEnPantalla lugar)
