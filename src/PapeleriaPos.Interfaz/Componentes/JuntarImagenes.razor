@@ -32,16 +32,19 @@
                     @if (EnMedidas)
                     {
                         @* «Medidas» (el dueño, 2026-12-09): el alto, el ancho o los dos. Con uno solo no se deforman; con los dos quedan justo así. *@
-                        <label class="jn-numero">
-                            <span>Alto</span>
-                            <input id="jn-num" type="text" inputmode="decimal" autocomplete="off" value="@_texto" @oninput="AlEscribir" />
-                            <span>cm</span>
-                        </label>
-                        <label class="jn-numero">
-                            <span>Ancho</span>
-                            <input id="jn-ancho" type="text" inputmode="decimal" autocomplete="off" value="@_textoAncho" @oninput="AlEscribirElAncho" />
-                            <span>cm <kbd>Alt+N</kbd></span>
-                        </label>
+                        @* En su propio renglón, debajo de los modos: los dos campos juntos (en la ventanita de 840 no caben al lado). *@
+                        <div class="jn-medidas">
+                            <label class="jn-numero">
+                                <span>Alto</span>
+                                <input id="jn-num" type="text" inputmode="decimal" autocomplete="off" value="@_texto" @oninput="AlEscribir" />
+                                <span>cm</span>
+                            </label>
+                            <label class="jn-numero">
+                                <span>Ancho</span>
+                                <input id="jn-ancho" type="text" inputmode="decimal" autocomplete="off" value="@_textoAncho" @oninput="AlEscribirElAncho" />
+                                <span>cm <kbd>Alt+N</kbd></span>
+                            </label>
+                        </div>
                     }
                     else
                     {
