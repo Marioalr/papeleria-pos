@@ -55,6 +55,15 @@ internal sealed class TicketeraDePrueba : IImpresora
             await Task.Delay(10);
         }
     }
+
+    /// <summary>
+    /// Espera a que la cola suelte lo que ya salió. <see cref="Salieron"/> no basta: se anota dentro del envío, y la cola
+    /// quita el trabajo de sus pendientes después, ya con el candado; tampoco basta el «… impreso» de la pantalla, que
+    /// sale del estado del trabajo, puesto también antes de quitarlo. Los pendientes se leen con ese mismo candado: vacíos,
+    /// ya se quitó. Solo después de algo que muestre que el trabajo entró a la cola (la espera de lo que salió o se mandó,
+    /// o el «impreso» de la pantalla): antes, la cola vacía es cierta sin probar nada.
+    /// </summary>
+    public static Task EsperarVaciaAsync(ColaDeImpresion cola) => EsperarAsync(() => cola.Pendientes.Count == 0, "la cola vacía");
 }
 
 /// <summary>
