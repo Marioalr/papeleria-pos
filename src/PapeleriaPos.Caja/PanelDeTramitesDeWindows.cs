@@ -28,7 +28,7 @@ namespace PapeleriaPos.Caja;
 /// (su carpeta, <see cref="CarpetaDelNavegadorDeTramites"/>: con el de la caja, crear el panel truena siempre; PR #379) y <b>su perfil,
 /// InPrivate</b>: lo que guarda vive en memoria y no se comparte con la caja ni con Edge. Sin autollenado ni contraseñas, sin herramientas ni atajos del navegador (Ctrl+P o Ctrl+S
 /// imprimirían o guardarían la página con los datos del cliente), sin más permisos que el de varias descargas, y con el menú del clic
-/// derecho solo para cortar, copiar y pegar. F12 con el cursor ahí va a la caja; Esc, la segunda seguida (la primera es de la página).</item>
+/// derecho solo para cortar, copiar y pegar. F12 y F1 con el cursor ahí van a la caja; Esc, la segunda seguida (la primera es de la página).</item>
 /// <item><b>Solo navega a donde dice la política</b> (los sitios del trámite y los marcos del reCAPTCHA); las ventanas nuevas que abra
 /// la página se quedan en el panel o no se abren.</item>
 /// <item><b>Atrapa lo que descarga</b> (DownloadStarting): lo guarda donde dice el trámite, con su nombre neutro, sin la ventanita de
@@ -665,11 +665,12 @@ public sealed class PanelDeTramitesDeWindows(
         {
             Key.Escape => "Escape",
             Key.F12 => "F12",
+            Key.F1 => "F1",
             _ => null,
         };
         if (tecla is null || _atrapa is not { } atrapa)
             return;
-        // F12 siempre es de la caja; Esc, la segunda seguida (la primera sigue a la página: cierra sus listas). Lo decide el trámite.
+        // F12 y F1 siempre son de la caja; Esc, la segunda seguida (la primera sigue a la página: cierra sus listas). Lo decide el trámite.
         e.Handled = atrapa.Tecla(tecla);
     }
 

@@ -79,7 +79,9 @@ por revisar.
      cliente…» y no abre nada. «Copiar para WhatsApp» (se pega con Ctrl+V en el chat del cliente).
   4. Con la primera entrega, la CURP entra al ticket una vez. Si no entra (no hay producto, o la caja principal no contesta), lo
      dice y «Agregar la CURP al ticket» la vuelve a intentar sin imprimir otra vez. **F12** termina el trámite y va al cobro, ya
-     con la CURP en el ticket; **Esc** lo termina (si no se cobró, sin cobrar nada). F12 sirve igual con el cursor en la página
+     con la CURP en el ticket; **F1** lo termina y deja la venta a la vista, con la CURP en el ticket sin cobrar (para la siguiente
+     CURP, o cobrar varias juntas con F12; el dueño, 2026-12-08); **Esc** lo termina (si no se cobró, sin cobrar nada). Antes de
+     entregarla, F1 no lo termina: dice qué falta, como las demás teclas. F12 y F1 sirven igual con el cursor en la página
      oficial; Esc ahí es primero de la página (cierra sus listas) y la caja dice «Esc otra vez para terminar el trámite»: la segunda,
      antes de 2 segundos, lo termina. Antes de entregar, las demás teclas no lo cierran: se perdería lo escrito en la página.
      Mientras se imprime, o con la CURP entregada sin cobrar, nada que abra otra ventana (las pestañas, Ctrl+U, otro trámite) lo

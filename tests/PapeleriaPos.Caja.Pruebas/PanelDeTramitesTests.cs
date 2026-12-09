@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Threading;
 using Microsoft.AspNetCore.Components.WebView.Wpf;
 using Microsoft.Extensions.DependencyInjection;
@@ -465,6 +466,31 @@ public sealed class PanelDeTramitesTests(ITestOutputHelper salida) : IDisposable
         Assert.Contains("el panel se cerró solo (RenderProcessExited", LoQueSeAnoto());
     }
 
+    [Fact]
+    public async Task F1_F12_y_Esc_con_el_cursor_en_la_pagina_oficial_llegan_a_la_caja_y_las_demas_no()
+    {
+        // La tecla como la recibe WPF del WebView2 (sus teclas «aceleradoras»); no es una tecla oprimida de verdad en la página.
+        var resultado = await EnUnaVentanaAsync(async (ventana, vista, capa) =>
+        {
+            var panel = Panel(ventana, vista, capa);
+            var atrapa = new LoQueDiceElPanel();
+            await panel.AbrirAsync(new Uri("about:blank"), new PoliticaDeNavegacion(["localhost"]), atrapa);
+            await atrapa.Termino.Task;
+            var web = capa.Children.OfType<WebView2>().Last();
+            var tomadas = new List<(Key, bool)>();
+            foreach (var tecla in new[] { Key.F1, Key.F12, Key.Escape, Key.F2, Key.A })
+            {
+                var e = new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(web)!, 0, tecla) { RoutedEvent = Keyboard.PreviewKeyDownEvent };
+                web.RaiseEvent(e);
+                tomadas.Add((tecla, e.Handled));
+            }
+            await panel.CerrarAsync();
+            return (atrapa.Teclas, tomadas);
+        });
+        Assert.Equal(["F1", "F12", "Escape"], resultado.Teclas);
+        Assert.Equal([(Key.F1, true), (Key.F12, true), (Key.Escape, false), (Key.F2, false), (Key.A, false)], resultado.tomadas);
+    }
+
     private sealed record Abierto(Exception? AlAbrir, string? Resultado, string? Perfil, bool? Privado, string? Carpeta, CoreWebView2Environment? Entorno, TimeSpan Tardo);
 
     private PanelDeTramitesDeWindows Panel(Window ventana, VistaDeLaCaja vista, Canvas capa) =>
@@ -622,6 +648,13 @@ public sealed class PanelDeTramitesTests(ITestOutputHelper salida) : IDisposable
         {
         }
 
-        public bool Tecla(string tecla) => false;
+        /// <summary>Las teclas que el panel le pasó a la caja.</summary>
+        public List<string> Teclas { get; } = [];
+
+        public bool Tecla(string tecla)
+        {
+            Teclas.Add(tecla);
+            return tecla is "F1" or "F12";
+        }
     }
 }

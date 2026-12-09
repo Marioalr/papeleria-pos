@@ -5193,10 +5193,20 @@
             return true;
         }
         // F1 es la pestaña «Venta»: desde lo que va encima (el corte, la Configuración, también sobre una página) regresa a
-        // vender, como Esc (el prototipo va a la venta desde cualquier vista). Con un panel ya se está en la venta: no hace nada.
+        // vender, como Esc (el prototipo va a la venta desde cualquier vista). Con un panel ya se está en la venta: no hace nada,
+        // salvo el trámite (el dueño, 2026-12-08: CURP tras CURP, «F1» y la siguiente): ya entregado, lo termina y deja la venta a la
+        // vista, con su renglón sin cobrar (F12 cobra); sin entregar no, y dice por qué, como cualquier otra tecla (Esc sigue siendo la
+        // salida a propósito). También desde la página oficial.
         if (tecla == "F1")
         {
-            if (!VaEnPanel)
+            if (_ventana == Ventanas.Tramite)
+            {
+                if (PorQueNoSeDeja is { } sinEntregar)
+                    AvisarEnElPanel(sinEntregar);
+                else
+                    await Cerrar();
+            }
+            else if (!VaEnPanel)
             {
                 await Cerrar();
                 if (_pagina != Pagina.Venta)

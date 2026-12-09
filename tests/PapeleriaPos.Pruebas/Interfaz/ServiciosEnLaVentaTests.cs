@@ -465,6 +465,60 @@ public sealed class ServiciosEnLaVentaTests(ServicioDePrueba servicio) : IClassF
         Assert.Empty(v.Pantalla.Errores);
     }
 
+    [Fact]
+    public async Task F1_con_la_curp_entregada_termina_el_tramite_y_deja_la_venta_y_sin_entregar_dice_por_que()
+    {
+        // El dueño (2026-12-08): en la hora pico, CURP tras CURP, «F1» y la siguiente. Desde la caja y desde la página oficial.
+        await ConElProductoCurpAsync();
+        var panel = new PanelDeTramitesFalso();
+        await using var v = await AbrirAsync(panel);
+        await EnterAsync(v, "/curp");
+        await v.Pantalla.Dispatcher.InvokeAsync(() => panel.Atrapa!.Cargo());
+        var atrapa = panel.Atrapa!;
+
+        // Sin entregar: F1 no lo termina y dice lo que ya dice el guardia; ni desde la caja ni desde la página.
+        await TeclaAsync(v, "F1", null);
+        await v.Pantalla.EsperarAsync(t => t.Contains("Primero termina el trámite"), "el aviso de F1 desde la caja");
+        Assert.True(await TramiteAbiertoAsync(v));
+        await v.Pantalla.Dispatcher.InvokeAsync(() => v.Venta.Tecla("Escape", null));
+        await EnterAsync(v, "/curp");
+        await v.Pantalla.Dispatcher.InvokeAsync(() => panel.Atrapa!.Cargo());
+        atrapa = panel.Atrapa!;
+        Assert.True(await v.Pantalla.Dispatcher.InvokeAsync(() => atrapa.Tecla("F1")));
+        await v.Pantalla.EsperarAsync(t => t.Contains("Primero termina el trámite"), "el aviso de F1 desde la página");
+        Assert.True(await TramiteAbiertoAsync(v));
+        Assert.False(panel.Cerrado);
+        // La barra todavía no nombra F1: no serviría.
+        Assert.DoesNotContain("F1 o Esc termina el trámite", await TextoAsync(v));
+
+        // Entregada (impresa y en el ticket): la barra lo dice, y F1 desde la página lo termina y deja la venta, sin cobrar.
+        await v.Pantalla.Dispatcher.InvokeAsync(() => panel.DescargarAsync());
+        await v.Pantalla.EsperarAsync(t => t.Contains("Documento listo"), "el documento");
+        await v.Pantalla.OprimirAsync(await v.Pantalla.PorIdAsync("tramite-imprimir"));
+        await v.Pantalla.EsperarAsync(t => t.Contains("ya está en el ticket"), "la CURP en el ticket");
+        Assert.Contains("F1 o Esc termina el trámite; F12 cobra.", await TextoAsync(v));
+        Assert.True(await v.Pantalla.Dispatcher.InvokeAsync(() => panel.Atrapa!.Tecla("F1")));
+
+        await VentaConCopia.EsperarAsync(() => panel.Cerrado, "que se cierre el panel");
+        Assert.False(await TramiteAbiertoAsync(v));
+        Assert.Contains("CURP", Assert.Single(await TicketAsync(v)));
+
+        // La siguiente, desde la caja: F1 la termina igual, y su renglón se suma al ticket sin cobrar.
+        await EnterAsync(v, "/curp");
+        await v.Pantalla.Dispatcher.InvokeAsync(() => panel.Atrapa!.Cargo());
+        await v.Pantalla.Dispatcher.InvokeAsync(() => panel.DescargarAsync());
+        await v.Pantalla.EsperarAsync(t => t.Contains("Documento listo"), "el segundo documento");
+        await v.Pantalla.OprimirAsync(await v.Pantalla.PorIdAsync("tramite-imprimir"));
+        await v.Pantalla.EsperarAsync(t => t.Contains("ya está en el ticket"), "la segunda CURP en el ticket");
+        await TeclaAsync(v, "F1", null);
+
+        await VentaConCopia.EsperarAsync(() => panel.Cerrado, "que se cierre el segundo panel");
+        Assert.False(await TramiteAbiertoAsync(v));
+        Assert.Contains("CURP", Assert.Single(await TicketAsync(v)));
+        Assert.Contains("2", (await TicketAsync(v))[0]);
+        Assert.Empty(v.Pantalla.Errores);
+    }
+
     /// <summary>
     /// Revisión de la rama junta (2026-11-06): cambiar de usuario con un trámite abierto y volver a entrar antes de que se limpie su perfil.
     /// La pantalla que se iba soltaba las teclas al terminar de limpiarse, ya con la nueva encima: el escaneo y F12 dejaban de hacer

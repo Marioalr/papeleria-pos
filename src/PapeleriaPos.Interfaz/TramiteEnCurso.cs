@@ -212,7 +212,7 @@ public sealed class TramiteEnCurso : IAtrapaDocumentos
     /// <summary>Cambió algo que se ve: el panel se vuelve a pintar.</summary>
     public event Action? Cambio;
 
-    /// <summary>Esc o F12 con el cursor en la página oficial: la caja las atiende como si se oprimieran en ella.</summary>
+    /// <summary>Esc, F12 o F1 con el cursor en la página oficial: la caja las atiende como si se oprimieran en ella.</summary>
     public event Action<string>? TeclaDeLaPagina;
 
     /// <summary>
@@ -416,7 +416,8 @@ public sealed class TramiteEnCurso : IAtrapaDocumentos
     {
         if (Terminado)
             return false;
-        if (tecla == "F12")
+        // F12 y F1 siempre son de la caja (F1: terminar el trámite ya entregado, 2026-12-08; si no se entregó, la caja dice por qué).
+        if (tecla is "F12" or "F1")
         {
             TeclaDeLaPagina?.Invoke(tecla);
             return true;
