@@ -43,6 +43,12 @@ public class DetalleBitacora
     /// <summary>Lo que hay en <see cref="Contenido"/> de una importación de Excel (un <c>DetalleDeImportacionDto</c>).</summary>
     public const string ImportacionDeExcel = "ImportacionDeExcel";
 
+    /// <summary>
+    /// La marca de 15 minutos por la bandeja con la caja principal a la vista (auditoría 2, 2G): <see cref="Contenido"/> dice de qué turno es
+    /// (<c>{"turnoId": …}</c>), y con eso el corte del día la avisa en ese turno.
+    /// </summary>
+    public const string MarcaDeLaBandeja = "MarcaDeLaBandeja";
+
     /// <summary>El renglón de la bitácora del que es (uno por renglón).</summary>
     public Guid BitacoraId { get; init; }
 

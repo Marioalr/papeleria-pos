@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
@@ -9,6 +10,7 @@ using PapeleriaPos.Nucleo.Contratos;
 using PapeleriaPos.Nucleo.Control;
 using PapeleriaPos.Nucleo.Telegram;
 using PapeleriaPos.Nucleo.Ventas;
+using PapeleriaPos.Servicio.Telegram;
 
 namespace PapeleriaPos.Servicio;
 
@@ -42,18 +44,27 @@ public static class ApiContingencia
 
         // ── La bandeja: sube en el orden en que pasó ─────────────────────────────
 
-        bandeja.MapPost("/turnos", async (TurnoContingenciaDto t, PosDbContext db) =>
+        // Lo que se decidió con una copia vieja queda «Por revisar» (auditoría 2, 2G, A9-06): cada ruta lo revisa después de guardar lo suyo
+        // (CopiaAsync), y solo con lo que se decidió sin conexión. Y cada una revisa su turno con el latido de la caja: más de 15 minutos por la
+        // bandeja con la caja principal a la vista lo marca (BandejaConLatido).
+        bandeja.MapPost("/turnos", async (TurnoContingenciaDto t, PosDbContext db, ILoggerFactory registros, CopiaSinVersion sinVersion, PresenciaCajas presencia) =>
         {
             // Un celular no abre turnos (R-D5), tampoco por la bandeja, que nunca usa (auditoría 2, A9-01). Se le conoce con la misma regla
             // que su copia y la administración (TipoDeEquipo): una caja de Windows nueva que abre su primer turno sin conexión sí entra,
             // porque su ventana ya dijo su impresora de tickets. Un turno que ya subió es de una caja con turnos: no es celular.
             if (await db.Cajas.FindAsync(t.CajaId) is { } caja && await TipoDeEquipo.EsCelularAsync(db, caja))
                 throw new InvalidOperationException(RegistroCaja.UnCelularNoAbreTurnos(caja.Nombre));
-            return await ApiCaja.TurnoDtoAsync(db, await new RegistroCaja(db).TurnoDeContingenciaAsync(t));
+            var turno = await new RegistroCaja(db).TurnoDeContingenciaAsync(t);
+            if (turno.AbiertoEnContingencia)
+            {
+                await CopiaAsync(db, registros, sinVersion, turno.CajaId, "la apertura de un turno", c => c.TurnoAsync(turno, t));
+                await BandejaConLatido.RevisarAsync(db, presencia, turno.Id);
+            }
+            return await ApiCaja.TurnoDtoAsync(db, turno);
         });
 
         bandeja.MapPost("/ventas", async (VentaContingenciaDto v, PosDbContext db, CatalogoEnMemoria catalogo, EnvioVentasEleventa eleventa, ILoggerFactory registros,
-            TimeProvider reloj) =>
+            TimeProvider reloj, CopiaSinVersion sinVersion, PresenciaCajas presencia) =>
         {
             var caja = await db.Cajas.FindAsync(v.CajaId) ?? throw new InvalidOperationException("La caja no existe.");
             // La serie del folio impreso: la de la caja o, en la principal, la suya para sin conexión (D7); una caja de antes no la dice.
@@ -66,6 +77,12 @@ public static class ApiContingencia
                 if (!MismaVenta(yaEsta, v))
                     throw new InvalidOperationException(VentaDistinta(yaEsta, serie, v));
                 await new RegistroCaja(db).FolioImpresoAsync(yaEsta.Id, serie, v.Folio);
+                // La que ya subió (y la copia no se pudo revisar entonces) se revisa otra vez; la que se cobró en línea, no: no se decidió con la copia.
+                if (yaEsta.EnContingencia)
+                {
+                    await CopiaAsync(db, registros, sinVersion, caja.Id, $"la venta {yaEsta.FolioTexto}", c => c.VentaAsync(yaEsta, v));
+                    await BandejaConLatido.RevisarAsync(db, presencia, yaEsta.TurnoId);
+                }
                 return Results.NoContent();
             }
             var lineas = v.Lineas.Select(l => new LineaSolicitada(l.VarianteId, l.PresentacionId, l.CantidadMilesimas, l.Descripcion, l.PrecioCentavos,
@@ -100,6 +117,8 @@ public static class ApiContingencia
                 await new RegistroCaja(db).FolioImpresoAsync(v.Id, serie, v.Folio);
                 return Results.NoContent();
             }
+            await CopiaAsync(db, registros, sinVersion, caja.Id, $"la venta {venta.FolioTexto}", c => c.VentaAsync(venta, v));
+            await BandejaConLatido.RevisarAsync(db, presencia, venta.TurnoId);
             eleventa.Despertar();
             // Cuánto tardó en subir lo que se vendió sin conexión (el piloto alfa: juntar datos).
             Registro(registros).LogInformation("Contingencia · subió la venta {Folio} de «{Caja}», cobrada sin conexión a las {Cobrada} · {Despues} después",
@@ -110,17 +129,27 @@ public static class ApiContingencia
 
         // Un abono sin conexión: se guarda siempre (ya se cobró, también en el piloto con eleventa); lo que no cuadre queda
         // por revisar.
-        bandeja.MapPost("/abonos", async (AbonoContingenciaDto a, PosDbContext db) =>
+        bandeja.MapPost("/abonos", async (AbonoContingenciaDto a, PosDbContext db, ILoggerFactory registros, CopiaSinVersion sinVersion, PresenciaCajas presencia) =>
         {
-            await new RegistroCredito(db).AbonoDeContingenciaAsync(a);
+            var abono = await new RegistroCredito(db).AbonoDeContingenciaAsync(a);
+            if (abono.EnContingencia)
+            {
+                await CopiaAsync(db, registros, sinVersion, abono.CajaId, $"el abono {abono.Folio}", c => c.AbonoAsync(abono, a));
+                await BandejaConLatido.RevisarAsync(db, presencia, abono.TurnoId);
+            }
             return Results.NoContent();
         });
 
         bandeja.MapPost("/turnos/{turnoId:guid}/movimientos", async (Guid turnoId, MovimientoContingenciaDto m, PosDbContext db, EnvioVentasEleventa eleventa,
-            ILoggerFactory registros) =>
+            ILoggerFactory registros, CopiaSinVersion sinVersion, PresenciaCajas presencia) =>
         {
             // También va a eleventa (el piloto), como la que se hace en línea.
-            await new RegistroCaja(db).MovimientoDeContingenciaAsync(turnoId, m, aEleventa: eleventa.EntraALaBandeja);
+            var movimiento = await new RegistroCaja(db).MovimientoDeContingenciaAsync(turnoId, m, aEleventa: eleventa.EntraALaBandeja);
+            if (movimiento.EnContingencia && await db.Turnos.AsNoTracking().FirstOrDefaultAsync(x => x.Id == movimiento.TurnoId) is { } turno)
+            {
+                await CopiaAsync(db, registros, sinVersion, turno.CajaId, "una entrada o salida de efectivo", c => c.MovimientoAsync(turno, m));
+                await BandejaConLatido.RevisarAsync(db, presencia, turno.Id);
+            }
             eleventa.Despertar();
             Registro(registros).LogInformation("Contingencia · subió una {Que} de efectivo de {Monto} hecha sin conexión a las {Cuando}",
                 m.Tipo == Nucleo.Turnos.TipoMovimientoCaja.Salida ? "salida" : "entrada", (m.MontoCentavos / 100m).ToString("$#,##0.00", CultureInfo.InvariantCulture),
@@ -129,19 +158,35 @@ public static class ApiContingencia
         });
 
         // Lo de administración, el cierre del día o lo que no cuadra con los permisos del servicio entra «Por revisar» (auditoría 2, A9-02).
-        bandeja.MapPost("/bitacora", async (BitacoraContingenciaDto b, PosDbContext db, HttpContext http) =>
+        bandeja.MapPost("/bitacora", async (BitacoraContingenciaDto b, PosDbContext db, HttpContext http, ILoggerFactory registros, CopiaSinVersion sinVersion,
+            PresenciaCajas presencia) =>
         {
-            await new ServicioControl(db).RegistrarDeContingenciaAsync(b, CajaDeLaLlave(http) ?? b.CajaId);
+            var cajaId = CajaDeLaLlave(http) ?? b.CajaId;
+            await new ServicioControl(db).RegistrarDeContingenciaAsync(b, cajaId);
+            // Solo si quedó como lo de la caja: lo que anotó el cobro de una venta que sí quedó en línea no se guarda.
+            if (await db.Bitacora.AsNoTracking().Where(x => x.Id == b.Id && x.EnContingencia).Select(x => (Guid?)x.SucursalId).FirstOrDefaultAsync() is { } sucursalId)
+            {
+                await CopiaAsync(db, registros, sinVersion, cajaId, "un renglón de la bitácora", c => c.RenglonAsync(b, sucursalId, cajaId));
+                if (await CopiaViejaEnLaBandeja.TurnoDelRenglonAsync(db, b, cajaId) is { } turnoId)
+                    await BandejaConLatido.RevisarAsync(db, presencia, turnoId);
+            }
             return Results.NoContent();
         });
 
         bandeja.MapPost("/turnos/{turnoId:guid}/corte-z", async (Guid turnoId, CorteContingenciaDto c, PosDbContext db, ServicioRespaldos respaldos, EnvioVentasEleventa eleventa,
-            ILoggerFactory registros) =>
+            ILoggerFactory registros, CopiaSinVersion sinVersion, PresenciaCajas presencia) =>
         {
             // En el piloto con eleventa la caja ya no hace el corte sin conexión (se hace en eleventa). Si llega uno (una caja
             // de antes, o de antes del piloto), ya pasó: se guarda, porque lo que la caja hizo después va en otro turno y no
             // entraría. El cierre del turno de eleventa que encola, el puente no lo manda: queda por revisar (CorteEnElPiloto).
-            var corte = await ApiCaja.CorteDtoAsync(db, await new RegistroCaja(db).CorteZDeContingenciaAsync(turnoId, c));
+            var guardado = await new RegistroCaja(db).CorteZDeContingenciaAsync(turnoId, c);
+            // El que ya estaba porque se hizo en línea (con el mismo Id) no se decidió con la copia.
+            if (guardado.EnContingencia && await db.Turnos.AsNoTracking().FirstOrDefaultAsync(x => x.Id == guardado.TurnoId) is { } turno)
+            {
+                await CopiaAsync(db, registros, sinVersion, turno.CajaId, "el corte de un turno", x => x.CorteAsync(turno, c));
+                await BandejaConLatido.RevisarAsync(db, presencia, turno.Id);
+            }
+            var corte = await ApiCaja.CorteDtoAsync(db, guardado);
             eleventa.Despertar();
             Registro(registros).LogInformation("Contingencia · subió el corte Z del turno de {Cajero}, hecho sin conexión a las {Cuando}", corte.Cajero,
                 corte.FechaLocal.ToString("dd/MM HH:mm:ss", CultureInfo.InvariantCulture));
@@ -152,6 +197,27 @@ public static class ApiContingencia
 
     /// <summary>Lo que sube de las cajas que vendieron sin conexión, en el registro del servicio (el piloto alfa: juntar datos).</summary>
     private static ILogger Registro(ILoggerFactory registros) => registros.CreateLogger("PapeleriaPos.Servicio.Contingencia");
+
+    /// <summary>
+    /// Con qué copia se decidió lo que acaba de guardarse (auditoría 2, 2G, A9-06: <see cref="CopiaViejaEnLaBandeja"/>): lo decidido con una
+    /// copia de antes de un cambio de quien lo hizo o lo autorizó queda «Por revisar». Lo que llega sin versión (una caja de antes, o lo que ya
+    /// estaba en su bandeja al actualizarla) o con la de otra base no deja nada: solo se cuenta aquí, por caja, en el registro del servicio. Si
+    /// no se puede escribir, la subida falla y la caja la reintenta: lo que ya se guardó lo encuentra, y se revisa otra vez.
+    /// </summary>
+    private static async Task CopiaAsync(PosDbContext db, ILoggerFactory registros, CopiaSinVersion sinVersion, Guid cajaId, string que,
+        Func<CopiaViejaEnLaBandeja, Task<CopiaDeLoQueSubio>> revisar)
+    {
+        var resultado = await revisar(new CopiaViejaEnLaBandeja(db));
+        if (resultado is not (CopiaDeLoQueSubio.SinVersion or CopiaDeLoQueSubio.DeOtraBase))
+            return;
+        var caja = await db.Cajas.AsNoTracking().Where(c => c.Id == cajaId).Select(c => c.Nombre).FirstOrDefaultAsync() ?? cajaId.ToString();
+        Registro(registros).LogInformation(
+            "Contingencia · {Que} de «{Caja}» subió {Como}: no se revisa con qué copia se decidió y no deja nada por revisar. Van {Cuantas} así de esa caja desde que arrancó el servicio.",
+            que, caja, resultado == CopiaDeLoQueSubio.SinVersion
+                ? "sin la versión de su copia (una caja de antes, o lo que ya estaba en su bandeja al actualizarla)"
+                : "con la versión de una copia más nueva que esta base (de otra base, o de antes de restaurar un respaldo)",
+            sinVersion.Contar(cajaId));
+    }
 
     /// <summary>
     /// Lo que subió es la venta que ya está: las mismas líneas (producto, presentación, cantidad, precio, lo que se ahorró por la
@@ -211,4 +277,19 @@ public static class ApiContingencia
             throw;
         }
     }
+}
+
+/// <summary>
+/// Cuántas cosas subieron de cada caja sin la versión de su copia (o con la de otra base) desde que arrancó el servicio (auditoría 2, 2G): no
+/// dejan nada «por revisar» (no se sabe con qué copia se decidieron), solo se cuentan en el registro del servicio. Vive en memoria.
+/// </summary>
+public sealed class CopiaSinVersion
+{
+    private readonly ConcurrentDictionary<Guid, int> _porCaja = new();
+
+    /// <summary>Una más de esa caja: regresa cuántas van.</summary>
+    public int Contar(Guid cajaId) => _porCaja.AddOrUpdate(cajaId, 1, (_, cuantas) => cuantas + 1);
+
+    /// <summary>Cuántas van de esa caja.</summary>
+    public int Cuantas(Guid cajaId) => _porCaja.GetValueOrDefault(cajaId);
 }

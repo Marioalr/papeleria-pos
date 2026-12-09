@@ -1273,7 +1273,14 @@ public sealed partial class Contingencia
     }
 
     /// <summary>El latido, con lo que esta caja tiene por subir y lo que no pudo subir (entrega 6).</summary>
-    private string RutaEstado => _conexion.CajaId is { } esta ? $"api/estado?caja={esta}&porSubir={Pendientes}&conError={ConError}" : "api/estado";
+    /// <remarks>
+    /// Con su reloj (en UTC) y, si la red no está buena (lenta, o no contestó a tiempo: trabaja como sin conexión con razón), «lenta»: con eso
+    /// el servicio sabe en qué tramos tenía a la caja principal a la vista, para la marca de 15 minutos por la bandeja (auditoría 2, 2G).
+    /// </remarks>
+    private string RutaEstado => _conexion.CajaId is { } esta
+        ? $"api/estado?caja={esta}&porSubir={Pendientes}&conError={ConError}&reloj={Uri.EscapeDataString(Ahora.ToString("O", System.Globalization.CultureInfo.InvariantCulture))}"
+            + (_red.Estado == EstadoRed.Buena ? "" : "&lenta=1")
+        : "api/estado";
 
     /// <summary>
     /// Acaba de subir lo que tenía: el servicio lo sabe ya, no hasta el siguiente latido. Si la caja se apaga en esos
@@ -1429,7 +1436,8 @@ public sealed partial class Contingencia
     public async Task YaSeAnotoAsync(NoSubio cual, Guid usuarioId)
     {
         var registro = new BitacoraContingenciaDto(Ids.Nuevo(), Caja.SucursalId, Caja.Id, usuarioId, AccionControlada.ConfigurarTienda,
-            $"No pudo subir y se marcó como ya anotado en eleventa: {cual.Que} ({cual.Motivo})", cual.Centavos, null, ResultadoBitacora.Hecho, Ahora);
+            $"No pudo subir y se marcó como ya anotado en eleventa: {cual.Que} ({cual.Motivo})", cual.Centavos, null, ResultadoBitacora.Hecho, Ahora,
+            CopiaVersion: VersionDeLaCopia);
         await _almacen.EscribirAsync(l => l.YaAnotado(cual.Orden, Ahora, $"Ya anotado en eleventa: {cual.Motivo}").Encolar(registro.Id, "api/bandeja/bitacora", registro), "la bandeja");
         Recontar();
     }
@@ -1441,7 +1449,8 @@ public sealed partial class Contingencia
     public async Task YaSeRevisoLaBaseAsync(Guid usuarioId)
     {
         var registro = new BitacoraContingenciaDto(Ids.Nuevo(), Caja.SucursalId, Caja.Id, usuarioId, AccionControlada.ConfigurarTienda,
-            $"Se revisó lo que no se pudo rescatar de la base dañada: {BaseSinRevisar}", null, null, ResultadoBitacora.Hecho, Ahora);
+            $"Se revisó lo que no se pudo rescatar de la base dañada: {BaseSinRevisar}", null, null, ResultadoBitacora.Hecho, Ahora,
+            CopiaVersion: VersionDeLaCopia);
         await _almacen.EscribirAsync(l => l.Encolar(registro.Id, "api/bandeja/bitacora", registro), "la bandeja");
         await _almacen.QuitarAvisoDeBaseAsync();
         Recontar();
@@ -1878,6 +1887,13 @@ public sealed partial class Contingencia
 
     private CajaDto Caja => Datos.Paquete.Caja;
 
+    /// <summary>
+    /// La versión de la copia con que se decide ahora (auditoría 2, 2G, A9-06): cada cosa que va a la bandeja la lleva, tomada al decidirla y
+    /// no al subirla. Lo que decide en varios pasos la toma antes del primero: si la copia se renueva a la mitad, se queda la más vieja de
+    /// las dos (con ella el servicio a lo más marca de más, nunca de menos).
+    /// </summary>
+    private long VersionDeLaCopia => Datos.Paquete.Version;
+
     public List<CajaDto> Cajas() => [Caja];
 
     public SesionDto Entrar(string usuario, string pin) => Sesion(Identificar(usuario, pin));
@@ -1932,7 +1948,8 @@ public sealed partial class Contingencia
         var ahora = Ahora;
         var id = s.Id ?? Ids.Nuevo();
         var turno = new TurnoDto(id, s.CajaId, s.CajeroId, Nombre(s.CajeroId), HoraMexico.ALocal(ahora), s.FondoCentavos);
-        _almacen.Escribir(lote => lote.Encolar(id, "api/bandeja/turnos", new TurnoContingenciaDto(id, s.CajaId, s.CajeroId, s.FondoCentavos, ahora))
+        var version = VersionDeLaCopia;
+        _almacen.Escribir(lote => lote.Encolar(id, "api/bandeja/turnos", new TurnoContingenciaDto(id, s.CajaId, s.CajeroId, s.FondoCentavos, ahora, version))
             .Guardar("turno", turno)
             .Guardar("base", new BaseTurno(id, s.FondoCentavos, new AnotacionDiario(Guid.Empty, id)))
             .LimpiarDiario(), "abrir el turno sin conexión");
@@ -1949,14 +1966,15 @@ public sealed partial class Contingencia
             throw new InvalidOperationException("Toda entrada o salida de efectivo lleva motivo.");
         var entrada = m.Tipo == TipoMovimientoCaja.Entrada;
         var accion = entrada ? AccionControlada.EntradaEfectivo : AccionControlada.SalidaEfectivo;
+        var version = VersionDeLaCopia;
         Requerir(Evaluar(m.UsuarioId, accion, m.MontoCentavos));
 
         var ahora = Ahora;
         var id = m.Id ?? Ids.Nuevo();
         var motivo = m.Motivo.Trim();
-        var bitacora = Registro(m.UsuarioId, accion, $"{(entrada ? "Entrada" : "Salida")} de efectivo. Motivo: {motivo}", m.MontoCentavos);
+        var bitacora = Registro(m.UsuarioId, accion, $"{(entrada ? "Entrada" : "Salida")} de efectivo. Motivo: {motivo}", m.MontoCentavos, copia: version);
         _almacen.Escribir(lote => lote
-            .Encolar(id, $"api/bandeja/turnos/{turnoId}/movimientos", new MovimientoContingenciaDto(id, m.Tipo, m.MontoCentavos, motivo, m.UsuarioId, ahora))
+            .Encolar(id, $"api/bandeja/turnos/{turnoId}/movimientos", new MovimientoContingenciaDto(id, m.Tipo, m.MontoCentavos, motivo, m.UsuarioId, ahora, version))
             .Encolar(bitacora.Id, "api/bandeja/bitacora", bitacora)
             .Anotar(new AnotacionDiario(id, turnoId, Entradas: entrada ? m.MontoCentavos : 0, Salidas: entrada ? 0 : m.MontoCentavos)),
             "una entrada o salida sin conexión");
@@ -2088,6 +2106,7 @@ public sealed partial class Contingencia
         if (CorteEnEleventa)
             throw new InvalidOperationException(PilotoConEleventa.CorteEnEleventa);
         var turno = TurnoRequerido(turnoId);
+        var version = VersionDeLaCopia;
         if (!PuedeCortar(turno, s.UsuarioId))
         {
             Encolar(Registro(s.UsuarioId, AccionControlada.CorteZ, "Intento sin permiso", null, resultado: ResultadoBitacora.Negado));
@@ -2107,7 +2126,8 @@ public sealed partial class Contingencia
         // El mismo Id con que se mandó en línea: si la caja principal sí lo guardó, al subir ya está.
         var id = s.Id ?? Ids.Nuevo();
         var ahora = Ahora;
-        _almacen.Escribir(lote => lote.Encolar(id, $"api/bandeja/turnos/{turnoId}/corte-z", new CorteContingenciaDto(id, s.UsuarioId, null, ahora, s.ContadoCentavos))
+        _almacen.Escribir(lote => lote.Encolar(id, $"api/bandeja/turnos/{turnoId}/corte-z",
+                new CorteContingenciaDto(id, s.UsuarioId, null, ahora, s.ContadoCentavos, version))
             .Borrar("turno").Borrar("base").LimpiarDiario(), "el corte sin conexión");
         Recontar();
         return corte;
@@ -2135,6 +2155,8 @@ public sealed partial class Contingencia
         if (s.VentaId is { } enviada && CobroSinConfirmar(enviada))
             throw ErrorSinConfirmar(enviada, s.Cobros.Any(c => c.Forma == FormaPago.Credito));
         var datos = Datos;
+        // Con la versión de esta copia se decide todo el cobro, y con ella suben la venta y lo que anota en la bitácora (2G).
+        var version = datos.Paquete.Version;
         var caja = Caja;
         var turno = TurnoRequerido(s.TurnoId);
         // También las de Control Print: se revisan allá justo antes de cobrarlas, y sin conexión no se puede.
@@ -2226,7 +2248,7 @@ public sealed partial class Contingencia
                 Requerir(decision);
             bitacora.Add(Registro(s.CajeroId, AccionControlada.CambiarPrecio,
                 $"Precio de «{cambiada.Descripcion}»: {Formato.Dinero(cambiada.PrecioOriginalCentavos.GetValueOrDefault())} → {Formato.Dinero(cambiada.PrecioCentavos)}",
-                cambiada.ImporteCentavos, autorizo, autorizo is null ? ResultadoBitacora.Hecho : ResultadoBitacora.Autorizado, venta.Id));
+                cambiada.ImporteCentavos, autorizo, autorizo is null ? ResultadoBitacora.Hecho : ResultadoBitacora.Autorizado, venta.Id, version));
         }
 
         // Descuentos: el mismo permiso con la copia local. Sin conexión no se sabe el costo: eso no se revisa aquí.
@@ -2249,7 +2271,7 @@ public sealed partial class Contingencia
             bitacora.Add(Registro(s.CajeroId, AccionControlada.Descuento,
                 $"Descuento de {Formato.Dinero(venta.DescuentoCentavos)}" + (cliente is null ? "" : $" a {cliente.Nombre}, cliente registrado")
                 + $": {string.Join("; ", venta.Lineas.Where(l => l.TieneDescuento).Select(l => l.MotivoDescuento ?? "sin motivo").Distinct())}",
-                venta.DescuentoCentavos, autorizo, autorizo is null ? ResultadoBitacora.Hecho : ResultadoBitacora.Autorizado, venta.Id));
+                venta.DescuentoCentavos, autorizo, autorizo is null ? ResultadoBitacora.Hecho : ResultadoBitacora.Autorizado, venta.Id, version));
         }
 
         // Lo fiado: con el saldo que conoce esta caja (sin esta misma venta, si ya se había anotado al mandarla en línea).
@@ -2279,7 +2301,7 @@ public sealed partial class Contingencia
                 bitacora.Add(Registro(s.CajeroId, AccionControlada.ExcederLimiteCredito,
                     $"Fió {Formato.Dinero(aCredito)} a «{cliente.Nombre}» pasando el límite por {Formato.Dinero(exceso)} "
                     + $"(según esta caja debía {Formato.Dinero(cuenta.SaldoCentavos)}, límite {Formato.Dinero(cuenta.LimiteCentavos)})",
-                    exceso, autorizo, autorizo is null ? ResultadoBitacora.Hecho : ResultadoBitacora.Autorizado, venta.Id));
+                    exceso, autorizo, autorizo is null ? ResultadoBitacora.Hecho : ResultadoBitacora.Autorizado, venta.Id, version));
             }
             vence = CuentaCredito.Vence(ahora, cuenta.PlazoDias);
         }
@@ -2291,7 +2313,7 @@ public sealed partial class Contingencia
             if (aCredito > 0)
                 throw new ArgumentException(TicketDto.FiadoConTicket);
             Requerir(Evaluar(s.CajeroId, AccionControlada.CobrarSinTicket, null));
-            bitacora.Add(Registro(s.CajeroId, AccionControlada.CobrarSinTicket, "Cobró sin imprimir el ticket", null, ventaId: venta.Id));
+            bitacora.Add(Registro(s.CajeroId, AccionControlada.CobrarSinTicket, "Cobró sin imprimir el ticket", null, ventaId: venta.Id, copia: version));
         }
 
         var folio = UltimoFolio + 1;
@@ -2312,7 +2334,7 @@ public sealed partial class Contingencia
             // Quién autorizó qué, para que el servicio lo revise con sus permisos (auditoría 2, A9-01), y la serie del folio impreso (D7).
             bitacora.Where(b => b.AutorizoId is not null && b.Resultado == ResultadoBitacora.Autorizado)
                 .Select(b => new AutorizacionSinConexionDto(b.Accion, b.AutorizoId!.Value)).ToList(),
-            venta.Serie);
+            venta.Serie, version);
 
         _almacen.Escribir(lote =>
         {
@@ -2363,6 +2385,7 @@ public sealed partial class Contingencia
     public ComprobanteAbonoDto Abonar(SolicitudAbono s)
     {
         var datos = Datos;
+        var version = datos.Paquete.Version;
         var caja = Caja;
         var turno = TurnoRequerido(s.TurnoId);
         if (s.CajaId != caja.Id)
@@ -2390,7 +2413,7 @@ public sealed partial class Contingencia
             despues.SaldoCentavos, vence, datos.Paquete.Encabezado, Estimado: true);
         _almacen.Escribir(lote => lote
             .Encolar(s.Id, "api/bandeja/abonos", new AbonoContingenciaDto(s.Id, caja.Id, turno.Id, s.UsuarioId, cliente.Id, s.Forma, calculo.MontoCentavos,
-                calculo.RedondeoCentavos, recibido, calculo.CambioCentavos, referencia, ahora, cuenta.SaldoCentavos, vence))
+                calculo.RedondeoCentavos, recibido, calculo.CambioCentavos, referencia, ahora, cuenta.SaldoCentavos, vence, version))
             .Credito(s.Id, cliente.Id, -calculo.MontoCentavos, ahora, null, transferencia)
             .Anotar(AnotacionAbono(s.Id, turno.Id, comprobante, 1)), "un abono sin conexión");
         Recontar();
@@ -2737,10 +2760,13 @@ public sealed partial class Contingencia
         }
     }
 
+    /// <param name="copia">
+    /// La versión de la copia con que se decidió (<see cref="VersionDeLaCopia"/>), si se tomó antes de empezar a decidir; sin ella, la de ahora.
+    /// </param>
     private BitacoraContingenciaDto Registro(
         Guid? usuarioId, AccionControlada accion, string detalle, long? monto, Guid? autorizo = null, ResultadoBitacora resultado = ResultadoBitacora.Hecho,
-        Guid? ventaId = null) =>
-        new(Ids.Nuevo(), Caja.SucursalId, Caja.Id, usuarioId, accion, detalle, monto, autorizo, resultado, Ahora, ventaId);
+        Guid? ventaId = null, long? copia = null) =>
+        new(Ids.Nuevo(), Caja.SucursalId, Caja.Id, usuarioId, accion, detalle, monto, autorizo, resultado, Ahora, ventaId, copia ?? VersionDeLaCopia);
 
     private void Encolar(BitacoraContingenciaDto registro)
     {

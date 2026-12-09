@@ -10,11 +10,103 @@ namespace PapeleriaPos.Servicio.Telegram;
 /// Cuándo se supo por última vez de cada caja dada de alta (su latido trae la llave) y lo que dijo en su latido que tiene
 /// por subir de cuando estuvo sin conexión (el corte del día espera a que suba). Vive en memoria: al arrancar el servicio
 /// no se sabe nada hasta el siguiente latido.
+/// <para>
+/// Y los tramos en que cada caja trabajó por la bandeja con la caja principal a la vista (auditoría 2, 2G; docs/propuestas/sesion-y-tls.md,
+/// la marca de 15 minutos por la bandeja): latía con la red buena y con algo en la bandeja (<see cref="Latio"/>). Con ellos se sabe si lo
+/// que subió por la bandeja se hizo así. Van con el reloj de la caja, como lo que sube, para compararse sin las diferencias de reloj entre
+/// las PC. También en memoria: si el servicio se reinicia, lo de antes no se sabe y no se marca (falla hacia no marcar).
+/// </para>
 /// </summary>
 public sealed class PresenciaCajas
 {
     private readonly ConcurrentDictionary<Guid, DateTime> _ultimaVez = new();
     private readonly ConcurrentDictionary<Guid, (int PorSubir, int ConError, DateTime DichoUtc)> _bandejas = new();
+    private readonly ConcurrentDictionary<Guid, Latidos> _latidos = new();
+
+    /// <summary>
+    /// Un tramo en que la caja latió con la red buena y algo en la bandeja, sin pausas de más de <see cref="JuntarLatidos"/>, con el reloj
+    /// de la caja.
+    /// </summary>
+    public readonly record struct Tramo(DateTime DesdeUtc, DateTime HastaUtc);
+
+    /// <summary>Latidos a menos de esto (la caja late cada 5 s) van en el mismo tramo.</summary>
+    public static readonly TimeSpan JuntarLatidos = TimeSpan.FromSeconds(30);
+
+    /// <summary>Cuánto se recuerda de cada caja: lo de un turno largo.</summary>
+    public static readonly TimeSpan Historia = TimeSpan.FromHours(24);
+
+    /// <summary>Lo más que se recuerda de cada caja, aunque sean de menos de un día: una caja con un reloj que va y viene no llena la memoria.</summary>
+    public const int TramosPorCaja = 1000;
+
+    private sealed class Latidos
+    {
+        public readonly List<Tramo> Tramos = [];
+
+        /// <summary>Un latido que no cuenta (red lenta o bandeja vacía) cortó el último tramo: el siguiente empieza otro.</summary>
+        public bool Cortado;
+    }
+
+    /// <summary>Un latido con el reloj de la caja más lejos que esto del de la caja principal no cuenta (lo revisa quien llama).</summary>
+    public static readonly TimeSpan RelojLejos = TimeSpan.FromDays(1);
+
+    /// <summary>
+    /// Un latido de la caja, con su reloj (quien llama ya revisó que es de esa caja: su llave o esta misma PC, y no por el HTTP de la red).
+    /// Cuenta para la marca de la bandeja solo <paramref name="porLaBandeja"/>: con la red buena y algo en la bandeja, la caja trabaja por la
+    /// bandeja con la caja principal a la vista. Si no, no cuenta y corta el tramo: con la red lenta (o sin contestar a tiempo) la bandeja se
+    /// usa con razón, y con la bandeja vacía lo que hace va en línea (revisión C1 del #369: dos tropiezos cortos de red, horas aparte, no se
+    /// juntan en un tramo).
+    /// </summary>
+    public void Latio(Guid cajaId, DateTime relojUtc, bool porLaBandeja)
+    {
+        var suyos = _latidos.GetOrAdd(cajaId, _ => new Latidos());
+        lock (suyos)
+        {
+            var tramos = suyos.Tramos;
+            if (!porLaBandeja)
+            {
+                suyos.Cortado = true;
+                return;
+            }
+            // Casi siempre va al final; uno que llega fuera de orden (o un reloj que se regresó) va en su lugar.
+            var i = tramos.Count;
+            while (i > 0 && tramos[i - 1].DesdeUtc > relojUtc)
+                i--;
+            var alFinal = i == tramos.Count;
+            if (i > 0 && relojUtc <= tramos[i - 1].HastaUtc)
+            {
+                suyos.Cortado &= !alFinal;
+                return;
+            }
+            var conElAnterior = i > 0 && relojUtc - tramos[i - 1].HastaUtc < JuntarLatidos && !(alFinal && suyos.Cortado);
+            var conElSiguiente = i < tramos.Count && tramos[i].DesdeUtc - relojUtc < JuntarLatidos;
+            if (conElAnterior && conElSiguiente)
+            {
+                tramos[i - 1] = tramos[i - 1] with { HastaUtc = tramos[i].HastaUtc };
+                tramos.RemoveAt(i);
+            }
+            else if (conElAnterior)
+                tramos[i - 1] = tramos[i - 1] with { HastaUtc = relojUtc };
+            else if (conElSiguiente)
+                tramos[i] = tramos[i] with { DesdeUtc = relojUtc };
+            else
+                tramos.Insert(i, new Tramo(relojUtc, relojUtc));
+            if (alFinal)
+                suyos.Cortado = false;
+            var limite = tramos[^1].HastaUtc - Historia;
+            tramos.RemoveAll(t => t.HastaUtc < limite);
+            if (tramos.Count > TramosPorCaja)
+                tramos.RemoveRange(0, tramos.Count - TramosPorCaja);
+        }
+    }
+
+    /// <summary>Los tramos en que latió la caja, del más viejo al más nuevo, con su reloj; vacío si no se sabe desde que arrancó el servicio.</summary>
+    public IReadOnlyList<Tramo> Tramos(Guid cajaId)
+    {
+        if (!_latidos.TryGetValue(cajaId, out var suyos))
+            return [];
+        lock (suyos)
+            return [.. suyos.Tramos];
+    }
 
     public void Visto(Guid cajaId, DateTime ahoraUtc) => _ultimaVez[cajaId] = ahoraUtc;
 

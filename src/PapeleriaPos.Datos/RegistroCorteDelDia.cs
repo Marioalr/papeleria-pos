@@ -174,6 +174,9 @@ public sealed class RegistroCorteDelDia(PosDbContext db)
             (porQueNo, avisos) = Revisar(abiertos, cajas, conTurnos, presencias, nombres, ahora, AlertasTelegram.Configuracion(db, sucursalId).MinutosSinConexion);
             hayAbiertos = abiertos.Count > 0;
         }
+        // Los turnos que trabajaron más de 15 minutos por la bandeja con la caja principal a la vista (auditoría 2, 2G), también en un día que ya
+        // pasó: lo dice la marca de cada uno, que ya está en «Para revisar».
+        avisos.AddRange(await MarcaDeLaBandeja.AvisosAsync(db, turnos, ct));
 
         var cierre = await UltimoCierreAsync(sucursalId, desde, hasta, ct);
         var cerrado = SigueCerrado(cierre, hayAbiertos, turnos.Select(t => t.AbiertoUtc))
