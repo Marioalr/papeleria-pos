@@ -182,9 +182,15 @@ llevaba una por sucursal.
 - **La L5590** llega con sus botellas T544 y lo que rinden según la ficha de Epson (la negra hasta 4,300 páginas, las de color hasta
   7,300), sin precios, sin caja de mantenimiento, con 12 W y sin depreciación. **Mientras le falte el precio de una botella cobra como
   una WF-6590, nunca gratis, y no se calibra.** Sus precios se escriben en los costos de la Configuración, debajo de los cartuchos;
-  con Control Print también se cambian aquí, porque allá no están. **Por verificar en la tienda:** si Windows guarda sus trabajos en
-  EMF, qué contesta por SNMP y si tiene caja de mantenimiento (Control Print dice que no; la ficha de Epson lista una que se cambia,
-  la C12C934461). Si la tiene, se le pone en sus costos de la Configuración, con su precio y las caras que dura.
+  con Control Print también se cambian aquí, porque allá no están. **Lo que reportó el dueño el 2026-12-09** (lo vio él en la tienda;
+  falta ver el renglón del registro de la caja):
+  - por SNMP contesta como las WF-6590: modelo, número de serie, contador, y el «st» de color más el de B/N da el total;
+  - una hoja de prueba subió el contador exactamente 1;
+  - sus niveles llegan como números en los consumibles 1 a 4;
+  - no tiene caja de mantenimiento (visto en la impresora; la ficha de Epson lista una, la C12C934461, pero esta no la trae);
+  - su cola tiene `RawOnly` en `False`. Eso deja que Windows guarde sus trabajos en EMF, pero que se puedan medir todavía no se ha visto:
+    lo prueban el «EMF: sí» en el registro de la caja y la hoja de prueba en F2 con su precio (pasos 4 y 5 de «Medir lo que imprime la
+    L5590» en `docs/pruebas-en-tienda.md`).
 - **Cada PC dice qué impresora es cada cola** en su `caja.json`, con el número de la impresora:
 
   ```json
@@ -193,6 +199,15 @@ llevaba una por sucursal.
     { "Cola": "EPSON L5590 Series", "Impresora": 3 }
   ]
   ```
+
+  **En `caja.json` ya hay un renglón `"ColasImpresion": null`** (la caja lo escribe al guardar, casi siempre al final): se cambia ese
+  renglón, no se agrega otro. Solo si no existe, se agrega antes de la `}` final. Casi siempre es el último ajuste y va sin coma; una coma
+  de más o de menos deja a la caja sin abrir («La caja no pudo abrir.»). Cuando la caja vuelve a guardar `caja.json`, la lista queda en
+  varios renglones: para agregar otra cola se cambia ese bloque. **Nunca dos:** gana el de abajo, y si es el `null`, la caja vigila solo
+  `ColaImpresion` sin avisar. Para ver que lo tomó, el registro de la caja
+  (`%LocalAppData%\PapeleriaPos\registros\caja-AAAA-MM-DD.log`, de la cuenta de Windows con que se usa la caja) dice, por cada cola,
+  «Agente de impresión:» y abajo «Vigilando «<cola>» (driver …, puerto …, conserva impresos: …, EMF: …).», con « (impresora N)» al final
+  en las que vienen de `ColasImpresion`.
 
   El agente vigila todas a la vez y manda cada trabajo con su número. `"ColaImpresion": "<cola>"` sigue igual: una cola, de la impresora
   1 (la primera activa). **La caja 2 del piloto no cambia nada.** Un número que no existe en la sucursal, o el de una dada de baja, no
