@@ -333,6 +333,23 @@ public sealed class CurpTests : IDisposable
     }
 
     [Fact]
+    public async Task Cargar_la_pagina_no_borra_el_aviso_de_que_no_se_pudo_copiar()
+    {
+        // El otro aviso que UsarCurp deja mientras la página carga (revisión K1 de #395).
+        var panel = new PanelDeTramitesFalso { FallaAlCopiar = true };
+        var tramite = Tramite(panel);
+        tramite.UsarCurp(Mujer2005);
+        await tramite.AbrirAsync();
+
+        panel.Atrapa!.Cargo();
+
+        Assert.Equal(EstadoTramite.EnLaPagina, tramite.Estado);
+        Assert.False(tramite.CurpCopiada);
+        Assert.Equal("No se pudo copiar la CURP: escríbela en la página oficial, o escanéala otra vez.", tramite.Aviso);
+        Assert.True(tramite.AvisoEsError);
+    }
+
+    [Fact]
     public async Task Si_no_se_puede_copiar_lo_dice_y_lo_anota_sin_la_curp_y_sin_panel_solo_dice_si_cuadra()
     {
         var panel = new PanelDeTramitesFalso { FallaAlCopiar = true };
