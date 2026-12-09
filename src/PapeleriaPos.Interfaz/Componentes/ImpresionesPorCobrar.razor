@@ -1197,7 +1197,7 @@ else
         foreach (var t in _trabajos ?? [])
         {
             var revisar = t.CarasContadas is { } contadas && contadas < t.Caras
-                ? $"La impresora contó {contadas} de {t.Caras} caras: atasco o cancelación." : null;
+                ? TrabajoImpresion.RevisarHojas(contadas, t.Caras) : null;
             tarjetas.Add(new Tarjeta($"m{t.Id:N}", HoraMexico.AUtc(t.FechaLocal), t.Documento, Resumen(t),
                 t.FechaLocal.ToString("HH:mm", CultureInfo.InvariantCulture),
                 t.Tipo == TipoTrabajoImpresion.Contador ? "Celular o copias" : t.Atendio is { } quien ? $"{t.Pc} · {quien}" : t.Pc,

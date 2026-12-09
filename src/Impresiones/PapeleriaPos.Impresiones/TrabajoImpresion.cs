@@ -356,6 +356,18 @@ public class TrabajoImpresion
         CarasColor = Math.Min(CarasColor, contadas);
     }
 
+    /// <summary>
+    /// Lo que dice «Revisar hojas» en F2 cuando la impresora contó menos caras. No da por hecho un atasco: una impresión lenta (una foto en la
+    /// L5590) puede salir después de que se cerró la cuenta (2026-12-09, propuesta aprobada por la revisora). Quien cobra ve la hoja.
+    /// </summary>
+    public static string RevisarHojas(int contadas, int caras) => contadas == 0
+        ? $"La impresora contó 0 de {caras} caras. Si la hoja salió completa, cóbrala como siempre; si no salió, márcala como no vendida."
+        : $"La impresora contó {contadas} de {caras} caras. Si salieron todas, cóbrala como siempre; si no, cobra solo lo que salió.";
+
+    /// <summary>Por qué «solo lo que salió» no se puede con cero caras contadas.</summary>
+    public const string NoContoNinguna =
+        "La impresora no contó ninguna cara. Si la hoja salió, cóbrala como siempre; si no, márcala como no vendida.";
+
     /// <summary>Con un atasco o una cancelación, se cobran solo las caras que salieron (el precio lo calcula quien llama).</summary>
     public void CobrarSoloLoQueSalio(long precioCentavos)
     {
@@ -363,7 +375,7 @@ public class TrabajoImpresion
             throw new InvalidOperationException($"«{Documento}» ya no está por cobrar.");
         if (!FaltaronCaras || CarasContadas == 0)
             throw new InvalidOperationException(CarasContadas == 0
-                ? "No salió ninguna cara: márcala como no vendida (atasco)."
+                ? NoContoNinguna
                 : "La impresora contó todas las caras de este trabajo.");
         if (PrecioCompletoCentavos is not null)
             throw new InvalidOperationException("Ya se cobra solo lo que salió.");
