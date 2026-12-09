@@ -28,7 +28,7 @@ namespace PapeleriaPos.Caja;
 /// (su carpeta, <see cref="CarpetaDelNavegadorDeTramites"/>: con el de la caja, crear el panel truena siempre; PR #379) y <b>su perfil,
 /// InPrivate</b>: lo que guarda vive en memoria y no se comparte con la caja ni con Edge. Sin autollenado ni contraseñas, sin herramientas ni atajos del navegador (Ctrl+P o Ctrl+S
 /// imprimirían o guardarían la página con los datos del cliente), sin más permisos que el de varias descargas, y con el menú del clic
-/// derecho solo para cortar, copiar y pegar. F12 con el cursor ahí va a la caja; Esc, la segunda seguida (la primera es de la página).</item>
+/// derecho solo para cortar, copiar y pegar. F12 y F1 con el cursor ahí van a la caja; Esc, la segunda seguida (la primera es de la página).</item>
 /// <item><b>Solo navega a donde dice la política</b> (los sitios del trámite y los marcos del reCAPTCHA); las ventanas nuevas que abra
 /// la página se quedan en el panel o no se abren.</item>
 /// <item><b>Atrapa lo que descarga</b> (DownloadStarting): lo guarda donde dice el trámite, con su nombre neutro, sin la ventanita de
@@ -224,6 +224,8 @@ public sealed class PanelDeTramitesDeWindows(
         pagina.DownloadStarting += AlDescargar;
         pagina.PermissionRequested += AlPedirPermiso;
         pagina.ContextMenuRequested += AlPedirMenu;
+        // Su navegador o el proceso de la página se cayeron con el trámite abierto (2026-12-08): se quita y se le dice al trámite.
+        pagina.ProcessFailed += (_, e) => AlFallarUnProceso(web, e);
         // Esc y F12 con el cursor en la página oficial (le llegan a WPF como teclas «aceleradoras»): a la caja, como si se oprimieran ahí.
         web.PreviewKeyDown += AlOprimirEnLaPagina;
         pagina.Navigate(direccion.AbsoluteUri);
@@ -490,6 +492,43 @@ public sealed class PanelDeTramitesDeWindows(
         _copiado = archivo;
     }
 
+    public void CopiarTexto(string texto)
+    {
+        var datos = new DataObject();
+        datos.SetText(texto, TextDataFormat.UnicodeText);
+        // Como el archivo para WhatsApp: ni el historial (Win+V), ni la nube, ni los programas que vigilan el portapapeles.
+        datos.SetData("CanIncludeInClipboardHistory", new MemoryStream(BitConverter.GetBytes(0)));
+        datos.SetData("CanUploadToCloudClipboard", new MemoryStream(BitConverter.GetBytes(0)));
+        datos.SetData("ExcludeClipboardContentFromMonitorProcessing", new MemoryStream(BitConverter.GetBytes(0)));
+        Clipboard.SetDataObject(datos, copy: true);
+    }
+
+    public void QuitarTexto(string texto)
+    {
+        if (Clipboard.ContainsText() && Clipboard.GetText() == texto)
+            Clipboard.Clear();
+    }
+
+    /// <summary>
+    /// Al abrir la caja (P2 de la revisión, 2026-12-08): si quedó una CURP en el portapapeles (la caja se cerró con un trámite abierto, o
+    /// se fue la luz), se quita. Lo demás que haya no se toca. Devuelve qué anotar (nunca la CURP), o vacío.
+    /// </summary>
+    public static string? QuitarCurpQueQuedo()
+    {
+        try
+        {
+            if (!Clipboard.ContainsText() || !Curp.Contiene(Clipboard.GetText()))
+                return null;
+            Clipboard.Clear();
+            return "Trámites: quedó una CURP en el portapapeles; se quitó al abrir la caja.";
+        }
+        catch (ExternalException ex)
+        {
+            // Otro programa lo tiene abierto: se intenta la próxima vez.
+            return $"Trámites: no se pudo revisar el portapapeles al abrir la caja ({ex.GetType().Name}).";
+        }
+    }
+
     public void AbrirEnElNavegador(Uri direccion)
     {
         try
@@ -559,7 +598,11 @@ public sealed class PanelDeTramitesDeWindows(
         return _cerrando = CerrarAsync(web);
     }
 
-    private async Task CerrarAsync(WebView2 web)
+    /// <param name="seCayoElNavegador">
+    /// Su navegador ya no está (revisión de #387): no hay perfil que limpiar (es InPrivate: se fue con él), y probarlo solo anotaba otra
+    /// falla en el registro de la caída.
+    /// </param>
+    private async Task CerrarAsync(WebView2 web, bool seCayoElNavegador = false)
     {
         web.PreviewKeyDown -= AlOprimirEnLaPagina;
         // Mientras se limpia ya no tapa el ticket ni se queda con el teclado: lo que se teclee o se escanee va a la caja.
@@ -567,7 +610,7 @@ public sealed class PanelDeTramitesDeWindows(
         volverALaCaja();
         try
         {
-            if (web.CoreWebView2 is { } pagina)
+            if (!seCayoElNavegador && web.CoreWebView2 is { } pagina)
                 await pagina.Profile.ClearBrowsingDataAsync();
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
@@ -607,6 +650,37 @@ public sealed class PanelDeTramitesDeWindows(
         }
     }
 
+    /// <summary>
+    /// Un proceso del panel falló (2026-12-08; docs/tramites.md, «Si el panel se cae con un trámite abierto»). Solo dos cierran el panel:
+    /// su navegador, o el proceso de la página (el del marco principal). Los demás solo se anotan, una vez: la página que tarda en
+    /// contestar (en la caja 2, que es lenta, puede volver), el de un marco (el reCAPTCHA), la GPU y los de utilidades.
+    /// </summary>
+    private void AlFallarUnProceso(WebView2 web, CoreWebView2ProcessFailedEventArgs e)
+    {
+        // El tipo, la razón y el código de salida: nunca los marcos ni las direcciones.
+        var motivo = $"{e.ProcessFailedKind}, {e.Reason}, código {e.ExitCode}";
+        if (e.ProcessFailedKind is not (CoreWebView2ProcessFailedKind.BrowserProcessExited or CoreWebView2ProcessFailedKind.RenderProcessExited))
+        {
+            registro.AnotarSinRepetir("Trámites: falló un proceso del panel (se queda abierto)", motivo);
+            return;
+        }
+        // Solo el que está abierto: uno que ya se estaba cerrando no le importa a nadie.
+        if (_web != web)
+            return;
+        if (e.ProcessFailedKind == CoreWebView2ProcessFailedKind.BrowserProcessExited && _entorno is not null)
+        {
+            // Su navegador ya no está: se suelta ahora, para que «Reintentar» cree otro, sin esperar el aviso del entorno.
+            (_entorno, _entornoViejo) = (null, false);
+            registro.Anotar("Trámites: el navegador del panel se cayó; el siguiente trámite abre otro.");
+        }
+        var atrapa = _atrapa;
+        // Se quita como al cerrarlo, pero sin tocar el portapapeles: lo copiado para WhatsApp se queda hasta terminar el trámite.
+        (_web, _politica, _atrapa) = (null, null, null);
+        (_cerrandose, _cerrandoseDesde) = (web, DateTime.UtcNow);
+        _cerrando = CerrarAsync(web, seCayoElNavegador: e.ProcessFailedKind == CoreWebView2ProcessFailedKind.BrowserProcessExited);
+        atrapa?.SeCerroElPanel(motivo);
+    }
+
     /// <summary>Lo que se copió para WhatsApp, si sigue en el portapapeles: el archivo ya no va a estar.</summary>
     private void QuitarDelPortapapeles()
     {
@@ -632,11 +706,13 @@ public sealed class PanelDeTramitesDeWindows(
         {
             Key.Escape => "Escape",
             Key.F12 => "F12",
+            Key.F1 => "F1",
+            Key.K when Keyboard.Modifiers == ModifierKeys.Control => "Ctrl+K",
             _ => null,
         };
         if (tecla is null || _atrapa is not { } atrapa)
             return;
-        // F12 siempre es de la caja; Esc, la segunda seguida (la primera sigue a la página: cierra sus listas). Lo decide el trámite.
+        // F12 y F1 siempre son de la caja; Esc, la segunda seguida (la primera sigue a la página: cierra sus listas). Lo decide el trámite.
         e.Handled = atrapa.Tecla(tecla);
     }
 

@@ -92,6 +92,15 @@ public sealed class TramiteEnCurso : IAtrapaDocumentos
     private readonly PoliticaDeNavegacion _politica;
     private readonly TrabajosDeTramites? _trabajos;
     private bool _abierto;
+
+    /// <summary>
+    /// Cuántas veces se cerró solo su panel (<see cref="IAtrapaDocumentos.SeCerroElPanel"/>): lo que esperaba al panel ve si se cayó mientras
+    /// tanto. «Reintentar» abre otro (<see cref="_abierto"/> en falso), nunca vuelve al muerto.
+    /// </summary>
+    private int _caidas;
+
+    /// <summary>El documento ya llegó y se está revisando: eso no usa el navegador, así que una caída no lo detiene.</summary>
+    private bool _revisando;
     private FallaDeLaPagina? _falla;
     private bool _noAbrio;
     private int _copias;
@@ -110,6 +119,12 @@ public sealed class TramiteEnCurso : IAtrapaDocumentos
 
     private PdfDeEdge _deEdge;
     private string? _elegido;
+
+    /// <summary>
+    /// La CURP que se escaneó o tecleó en la caja para este trámite (2026-12-08): solo en memoria, para volver a copiarla (Ctrl+K) y para
+    /// quitarla del portapapeles al terminar. Nunca se enseña, se anota ni se guarda.
+    /// </summary>
+    private string? _curp;
 
     /// <summary>La última Esc en la página oficial: la segunda seguida termina el trámite.</summary>
     private DateTimeOffset? _escEnLaPagina;
@@ -180,6 +195,60 @@ public sealed class TramiteEnCurso : IAtrapaDocumentos
     /// <summary>Se ofrece «Solo cobrar»: hay rápido y todavía no se cobró nada.</summary>
     public bool PuedeSoloCobrar => _soloCobrar is not null && !Cobrado && !SoloCobrado && !Terminado;
 
+    /// <summary>
+    /// Todavía en la página (abriendo, en ella, o con «Reintentar» a la mano: sin internet, no contestó, no abrió, tras una caída del
+    /// panel; o en Edge u otra pestaña): una CURP que se escanea ahora es para buscarla aquí (revisión de #387, C1). Con el documento ya
+    /// aquí, no.
+    /// </summary>
+    public bool TomaLaCurp => !Terminado && Estado is EstadoTramite.Abriendo or EstadoTramite.EnLaPagina or EstadoTramite.SinInternet
+        or EstadoTramite.NoContesta or EstadoTramite.NoAbre or EstadoTramite.EnElNavegador or EstadoTramite.EnOtraPestana;
+
+    /// <summary>La CURP escaneada o tecleada en la caja está en el portapapeles: la barra lo dice, con Ctrl+K para copiarla otra vez.</summary>
+    public bool CurpCopiada { get; private set; }
+
+    /// <summary>
+    /// La CURP que se escaneó o tecleó en la caja (2026-12-08; docs/tramites.md, «La CURP, escaneada o tecleada en la caja»): se revisa
+    /// y se copia; el cajero la pega con Ctrl+V en la página oficial y da Enter. El POS nunca llena la página. Si algo no cuadra, lo
+    /// dice, y se puede pegar igual: RENAPO es la autoridad. Sin panel (la caja del navegador) no se copia: se dice si cuadra.
+    /// </summary>
+    public void UsarCurp(string curp)
+    {
+        if (Terminado)
+            return;
+        _curp = curp;
+        var noCuadra = Curp.Revisar(curp);
+        if (_panel is null)
+        {
+            Avisar(noCuadra ?? "La CURP cuadra: escríbela en la página oficial (esta caja no la copia).", error: noCuadra is not null);
+            Cambiar();
+            return;
+        }
+        try
+        {
+            _panel.CopiarTexto(curp);
+            CurpCopiada = true;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            // Sin el mensaje: el portapapeles no dice nada útil, y así nunca trae la CURP.
+            _registro?.AnotarSinRepetir("Trámites: no se copió la CURP", ex.GetType().Name);
+            CurpCopiada = false;
+            Avisar("No se pudo copiar la CURP: escríbela en la página oficial, o escanéala otra vez.", error: true);
+            Cambiar();
+            return;
+        }
+        if (noCuadra is not null)
+            Avisar($"{noCuadra} Está copiada por si de todos modos quieres buscarla.", error: true);
+        Cambiar();
+    }
+
+    /// <summary>Ctrl+K: la CURP otra vez al portapapeles (si se copió otra cosa encima).</summary>
+    public void CopiarCurpOtraVez()
+    {
+        if (_curp is { } curp)
+            UsarCurp(curp);
+    }
+
     /// <summary>Las páginas del documento atrapado.</summary>
     public int Paginas { get; private set; }
 
@@ -203,7 +272,7 @@ public sealed class TramiteEnCurso : IAtrapaDocumentos
     /// <summary>Cambió algo que se ve: el panel se vuelve a pintar.</summary>
     public event Action? Cambio;
 
-    /// <summary>Esc o F12 con el cursor en la página oficial: la caja las atiende como si se oprimieran en ella.</summary>
+    /// <summary>Esc, F12 o F1 con el cursor en la página oficial: la caja las atiende como si se oprimieran en ella.</summary>
     public event Action<string>? TeclaDeLaPagina;
 
     /// <summary>
@@ -238,10 +307,12 @@ public sealed class TramiteEnCurso : IAtrapaDocumentos
         }
         Estado = EstadoTramite.Abriendo;
         Cambiar();
+        var caidas = _caidas;
         try
         {
             await _panel.AbrirAsync(Tramite.Direccion, _politica, this);
-            _abierto = true;
+            // Si se cayó mientras abría, ya no hay a dónde volver: «Reintentar» abre otro.
+            _abierto = _caidas == caidas;
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
@@ -330,6 +401,45 @@ public sealed class TramiteEnCurso : IAtrapaDocumentos
         Cambiar();
     }
 
+    /// <summary>La frase de la caída: nunca culpa a la página oficial ni dice que no hay nada que cobrar (el renglón puede ya estar en el ticket).</summary>
+    private const string SeCerro = "El panel de la página se cerró solo (falla de esta PC, no de la página oficial).";
+
+    /// <summary>
+    /// Su panel se cerró solo (2026-12-08; docs/tramites.md, «Si el panel se cae con un trámite abierto»): ya no está en pantalla. Lo
+    /// que se dice y lo que se queda depende de cómo iba: sin documento, «Reintentar» abre un panel nuevo; con el documento aquí, nada se
+    /// pierde.
+    /// </summary>
+    void IAtrapaDocumentos.SeCerroElPanel(string motivo)
+    {
+        if (Terminado)
+            return;
+        _abierto = false;
+        _caidas++;
+        _registro?.Anotar($"Trámite {Folio} · {Tramite.Nombre}: el panel se cerró solo ({motivo}).");
+        switch (Estado)
+        {
+            case EstadoTramite.Abriendo or EstadoTramite.EnLaPagina:
+                (Estado, _falla) = (EstadoTramite.NoContesta, FallaDeLaPagina.SeCerroElPanel);
+                Avisar($"{SeCerro} «Reintentar» lo abre otra vez; lo que se había escrito ahí hay que escribirlo de nuevo.", error: true);
+                break;
+            case EstadoTramite.Atrapando when !_revisando:
+                // Bajaba el PDF (o «Ya salió» lo guardaba): ya no va a llegar. Lo que quedó a medias se borra; no se espera más.
+                _archivos.Borrar(Folio);
+                (Estado, _falla) = (EstadoTramite.NoContesta, FallaDeLaPagina.SeCerroElPanel);
+                Avisar("El panel de la página se cerró solo mientras llegaba el documento (falla de esta PC, no de la página oficial): no llegó. "
+                    + "«Reintentar» abre la página otra vez para bajarlo de nuevo.", error: true);
+                break;
+            case EstadoTramite.Listo:
+                Avisar($"{SeCerro} {DocumentoAqui}", error: false);
+                break;
+            // Revisando el documento (queda Listo y lo dice ahí), o ya sin página (sin internet, no contestó, no abrió, en Edge): lo que se
+            // dijo se queda; «Reintentar», donde se ofrece, abre un panel nuevo.
+        }
+        Cambiar();
+    }
+
+    private const string DocumentoAqui = "El documento ya está aquí: se imprime y se comparte igual.";
+
     string? IAtrapaDocumentos.DondeGuardar(string? extension, string? tipo)
     {
         if (Terminado)
@@ -337,6 +447,14 @@ public sealed class TramiteEnCurso : IAtrapaDocumentos
         if (!string.Equals(extension, ".pdf", StringComparison.OrdinalIgnoreCase) && !string.Equals(tipo, "application/pdf", StringComparison.OrdinalIgnoreCase))
         {
             Avisar("La página quiso descargar algo que no es un PDF: no se guardó.", error: true);
+            Cambiar();
+            return null;
+        }
+        // Ya se entregó (impreso, compartido o cobrado): otra descarga no reemplaza ese documento ni lo de WhatsApp (revisión de #387: si
+        // además el panel se cayera bajándola, se borraría lo ya entregado). Otro documento es otro trámite.
+        if (Impreso || Compartido || Cobrado)
+        {
+            Avisar("Este documento ya se entregó y se queda: otra descarga no lo reemplaza. Para otra copia, «Imprimir» otra vez; para bajarlo de nuevo, F1 (o Esc) y abre otro trámite.", error: true);
             Cambiar();
             return null;
         }
@@ -366,7 +484,9 @@ public sealed class TramiteEnCurso : IAtrapaDocumentos
     {
         if (Terminado)
             return false;
-        if (tecla == "F12")
+        // F12 y F1 siempre son de la caja (F1: terminar el trámite ya entregado, 2026-12-08; si no se entregó, la caja dice por qué), y
+        // Ctrl+K: la CURP otra vez al portapapeles.
+        if (tecla is "F12" or "F1" or "Ctrl+K")
         {
             TeclaDeLaPagina?.Invoke(tecla);
             return true;
@@ -410,6 +530,20 @@ public sealed class TramiteEnCurso : IAtrapaDocumentos
         Estado = EstadoTramite.Atrapando;
         Limpiar();
         Cambiar();
+        _revisando = true;
+        try
+        {
+            await RevisarElDocumentoAsync(_caidas);
+        }
+        finally
+        {
+            _revisando = false;
+        }
+    }
+
+    /// <param name="caidas">Cuántas caídas del panel iban al llegar el documento.</param>
+    private async Task RevisarElDocumentoAsync(int caidas)
+    {
         int? paginas = null;
         if (ArchivosDeTramites.EsPdf(Documento))
         {
@@ -437,6 +571,13 @@ public sealed class TramiteEnCurso : IAtrapaDocumentos
         (Paginas, Estado) = (paginas.Value, EstadoTramite.Listo);
         if (Paginas > PaginasMaximas)
             Avisar($"El documento tiene {Paginas} páginas: se imprimen las primeras {PaginasMaximas}.", error: false);
+        // El panel se cerró mientras se revisaba: no se enseña aquí, pero el documento ya está.
+        if (_caidas != caidas)
+        {
+            Avisar(Aviso is { } antes ? $"{SeCerro} {DocumentoAqui} {antes}" : $"{SeCerro} {DocumentoAqui}", error: false);
+            Cambiar();
+            return;
+        }
         try
         {
             await _panel!.MostrarDocumentoAsync(Documento);
@@ -454,11 +595,13 @@ public sealed class TramiteEnCurso : IAtrapaDocumentos
     /// <summary>«Ya salió»: la página enseña el documento sin descargarlo (una página para imprimir); se guarda como PDF y sigue igual.</summary>
     public async Task YaSalioAsync()
     {
-        if (_panel is null || Ocupado || Estado is not (EstadoTramite.EnLaPagina or EstadoTramite.NoAbre))
+        // Sin página (su panel se cerró solo): no hay qué guardar; «Reintentar» la abre.
+        if (_panel is null || Ocupado || !_abierto || Estado is not (EstadoTramite.EnLaPagina or EstadoTramite.NoAbre))
             return;
         var destino = _archivos.NuevoDocumento(Folio);
         _politica.PermitirArchivo(destino);
         (Estado, Ocupado) = (EstadoTramite.Atrapando, true);
+        var caidas = _caidas;
         Limpiar();
         Cambiar();
         bool guardada;
@@ -471,7 +614,8 @@ public sealed class TramiteEnCurso : IAtrapaDocumentos
             guardada = false;
         }
         Ocupado = false;
-        if (Terminado)
+        // Se cerró el panel mientras guardaba la página: ya lo dijo (SeCerroElPanel), y no hay página a la cual volver.
+        if (Terminado || _caidas != caidas)
             return;
         if (!guardada)
         {
@@ -854,6 +998,7 @@ public sealed class TramiteEnCurso : IAtrapaDocumentos
             if (await Task.WhenAny(cierre, Task.Delay(EsperaDelCierre)) != cierre)
                 _registro?.Anotar($"Trámites: el panel de {Folio} no terminó de cerrarse en {EsperaDelCierre.TotalSeconds:0} s; lo del trámite se borró igual.");
         }
+        QuitarLaCurp();
         var borrado = _archivos.Borrar(Folio);
         _registro?.Anotar(Resumen(borrado));
         AnotarLoYaBorrado();
@@ -884,6 +1029,22 @@ public sealed class TramiteEnCurso : IAtrapaDocumentos
     {
         if (_archivos.VolverABorrar() is { Count: > 0 } folios)
             _registro?.Anotar($"Trámites: ya se borró lo que quedó de {string.Join(", ", folios)}.");
+    }
+
+    /// <summary>La CURP copiada se quita del portapapeles al terminar (si sigue ahí), y se olvida.</summary>
+    private void QuitarLaCurp()
+    {
+        if (_curp is not { } curp)
+            return;
+        (_curp, CurpCopiada) = (null, false);
+        try
+        {
+            _panel?.QuitarTexto(curp);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            _registro?.AnotarSinRepetir("Trámites: no se quitó la CURP del portapapeles", ex.GetType().Name);
+        }
     }
 
     private async Task CerrarElPanelAsync()
@@ -919,6 +1080,7 @@ public sealed class TramiteEnCurso : IAtrapaDocumentos
             partes.Add(_noAbrio ? "sin documento (el PDF no abrió)"
                 : _falla == FallaDeLaPagina.SinInternet ? "sin documento (sin internet)"
                 : _falla == FallaDeLaPagina.NoContesta ? "sin documento (la página no contestó)"
+                : _falla == FallaDeLaPagina.SeCerroElPanel ? "sin documento (el panel se cerró solo)"
                 : "sin documento");
         var que = partes.Count == 1 ? partes[0] : $"{string.Join(", ", partes[..^1])} y {partes[^1]}";
         if (_deEdge != PdfDeEdge.NoHay)

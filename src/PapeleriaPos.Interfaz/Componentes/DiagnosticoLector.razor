@@ -21,8 +21,17 @@
                     <tr>
                         <td>@lectura.Hora.ToString("HH:mm:ss", Formato.Mexico)</td>
                         @* Como texto, con lo que no se ve por su nombre; en hexadecimal al pasar el ratón (para el manual del lector). *@
-                        <td><code title="@lectura.Hex">@lectura.VisibleCorto</code></td>
-                        <td>@(lectura.Codigo ?? $"se descartó: {lectura.Descartada}")</td>
+                        @if (lectura.TraeUnaCurp)
+                        {
+                            @* Una CURP (2026-12-08): ni ella ni sus bytes se enseñan aquí. *@
+                            <td><code>una CURP (no se enseña)</code></td>
+                            <td>una CURP</td>
+                        }
+                        else
+                        {
+                            <td><code title="@lectura.Hex">@lectura.VisibleCorto</code></td>
+                            <td>@(lectura.Codigo ?? $"se descartó: {lectura.Descartada}")</td>
+                        }
                         <td class="num">@Ms(lectura.Tardo)</td>
                         <td>@lectura.FinTexto</td>
                         <td>@(lectura.Entrega ?? (lectura.Codigo is null ? "" : "…"))</td>

@@ -572,19 +572,19 @@ function aLosCodigos(campo, codigo) {
     const nombre = nombreDelCampo(campo) || 'ese campo';
     const destino = codigosDe(campo);
     if (!destino) {
-        avisarDelLector(`Eso fue un código de barras (${codigo}): no va en «${nombre}», no se escribió.`);
+        avisarDelLector(`Eso fue ${codigoDicho(codigo)}: no va en «${nombre}», no se escribió.`);
         return `sin-codigos:${nombre}`;
     }
     const donde = nombreDelCampo(destino) || 'el código';
     const tenia = (destino.value ?? '').split(/[\s,]+/).filter(c => c !== '');
     if (tenia.some(c => c.toLowerCase() === codigo.toLowerCase())) {
-        avisarDelLector(`Eso fue un código de barras (${codigo}): no va en «${nombre}», y ya estaba en «${donde}».`);
+        avisarDelLector(`Eso fue ${codigoDicho(codigo)}: no va en «${nombre}», y ya estaba en «${donde}».`);
         return `ya-estaba:${donde}`;
     }
     destino.value = conElCodigo(destino, codigo);
     destino.dispatchEvent(new Event('input', { bubbles: true }));
     destino.dispatchEvent(new Event('change', { bubbles: true }));
-    avisarDelLector(`Eso fue un código de barras (${codigo}): no va en «${nombre}». Se puso en «${donde}».`);
+    avisarDelLector(`Eso fue ${codigoDicho(codigo)}: no va en «${nombre}». Se puso en «${donde}».`);
     return `codigos:${donde}`;
 }
 
@@ -651,7 +651,7 @@ function rafagaDelLector(e) {
             // El campo vuelve a lo que tenía (y .NET se entera por su @bind); su Enter no guarda.
             donde.value = r.antes;
             donde.dispatchEvent(new Event('input', { bubbles: true }));
-            avisarDelLector(`Se leyó «${r.texto}» con el cursor en «${nombreDelCampo(donde) || 'un número'}»: un código no es una cantidad, no se escribió ni se guardó.`);
+            avisarDelLector(`Se leyó ${loLeido(r.texto)} con el cursor en «${nombreDelCampo(donde) || 'un número'}»: un código no es una cantidad, no se escribió ni se guardó.`);
             return true;
         }
         if (!esDeRafaga(donde) && !esDelCobro(donde)) {
@@ -842,6 +842,8 @@ function alPresionar(e) {
     // Ctrl+I: imprimir el ticket que se ofrece al cobrar (Configuración › Ticket › «Al cobrar»: «Ofrecerlo»). Sin ventana,
     // como los rápidos: el ticket que se ofrece está en el panel del total.
     const ctrlI = e.ctrlKey && !e.altKey && (tecla === 'i' || tecla === 'I');
+    // Ctrl+K con un trámite abierto: la CURP otra vez al portapapeles (2026-12-08). Solo con una ventana: sin ella no hace nada.
+    const ctrlK = hayVentana && e.ctrlKey && !e.altKey && !e.shiftKey && (tecla === 'k' || tecla === 'K');
     // En el cobro, sin el ratón (2026-11-21): Alt+T tarjeta, Alt+R transferencia, Alt+C crédito o saldo a favor y Alt+S vende sin imprimir
     // el ticket (como F2 desde el 2026-11-22). Solo sin ventana y con el cursor en el cobro (después de F12): fuera de él, Alt sigue como siempre.
     const altCobro = !hayVentana && e.altKey && !e.ctrlKey && !e.metaKey && /^[trcsTRCS]$/.test(tecla) && esDelCobro(e.target);
@@ -883,7 +885,7 @@ function alPresionar(e) {
 
     let atrapar;
     if (hayVentana) {
-        atrapar = tecla === 'Escape' || funcion || ctrlP || ctrlE || ctrlD || ctrlL || ctrlB || ctrlH || ctrlM || ctrlShiftM || ctrlU || ctrlS || (hayPanel && tecla === 'Insert');
+        atrapar = tecla === 'Escape' || funcion || ctrlP || ctrlE || ctrlD || ctrlL || ctrlB || ctrlH || ctrlM || ctrlShiftM || ctrlU || ctrlS || ctrlK || (hayPanel && tecla === 'Insert');
     } else {
         atrapar = funcion || ctrlP || ctrlE || ctrlD || ctrlL || ctrlB || ctrlH || ctrlM || ctrlShiftM || ctrlU || ctrlS || ctrlI || rapido || altCobro || ctrlEspacio || tecla === 'Escape' || tecla === 'Insert'
             || (tecla === 'Delete' && vacio && !enPago)
@@ -908,7 +910,7 @@ function alPresionar(e) {
         texto = loEscritoEnElCuadro();
     }
     let nombre = ctrlP ? 'Ctrl+P' : ctrlE ? 'Ctrl+E' : ctrlD ? 'Ctrl+D' : ctrlL ? 'Ctrl+L' : ctrlB ? 'Ctrl+B' : ctrlH ? 'Ctrl+H' : ctrlM ? 'Ctrl+M' : ctrlShiftM ? 'Ctrl+Shift+M' : ctrlU ? 'Ctrl+U' : ctrlS ? 'Ctrl+S'
-        : ctrlI ? 'Ctrl+I' : ctrlEspacio ? 'Ctrl+Espacio' : rapido ? 'Alt+' + tecla : altCobro ? 'Alt+' + tecla.toUpperCase() : tecla;
+        : ctrlI ? 'Ctrl+I' : ctrlK ? 'Ctrl+K' : ctrlEspacio ? 'Ctrl+Espacio' : rapido ? 'Alt+' + tecla : altCobro ? 'Alt+' + tecla.toUpperCase() : tecla;
     // F12: el cursor pasa a «Pagó con» aquí mismo, sin esperar la vuelta a .NET, para que lo que se teclee enseguida
     // (lo que dio el cliente) caiga ahí y no en el cuadro de captura. .NET sabe que ya se movió.
     if (tecla === 'F12' && !hayVentana && !enPago) {
@@ -984,13 +986,21 @@ function entregarDelPuerto(texto) {
     // como el siguiente producto, o EscaneoEnPago cerraba el corte para agregarlo al ticket.
     const encima = hayVentana ? loDeEncima() : null;
     const esDeLoDeEncima = elemento => !hayVentana || (encima !== null && encima.contains(elemento));
+    // Una CURP con un panel de la venta abierto (revisión de #387, C2 y su sugerencia): a la venta, esté el cursor donde esté (en un botón
+    // de la barra del trámite, «Imprimir» lo toma al llegar el documento; en la página oficial, el foco de la caja se queda en lo último
+    // que tuvo; en «Servicios»). La venta decide con lo que ya cuida: el trámite abierto según cómo va, un panel que se deja se cierra y
+    // abre el suyo, uno que no se deja dice por qué. Antes caía en «no hay dónde escribirlo». Un código de producto, como antes.
+    if (pantalla && hayPanel && !hayVarios && !hayMostrador && curpLeida(texto) !== null) {
+        pantalla.invokeMethodAsync('Escaneado', texto, hora, null, true);
+        return 'curp';
+    }
     if (esDeRafaga(donde) || esDelCobro(donde)) {
         return esDeLoDeEncima(donde) ? rafagaEnCampo(donde, texto, donde instanceof HTMLInputElement ? donde.value : '', hora)
             : sinLugar(texto, donde);
     }
     if (donde instanceof HTMLInputElement && donde.dataset.protegido !== undefined) {
         const nombre = nombreDelCampo(donde) || 'Efectivo contado';
-        avisarDelLector(`Se leyó «${texto}» con el cursor en «${nombre}»: un código no se toma como dinero. Escribe ahí lo que contaste.`);
+        avisarDelLector(`Se leyó ${loLeido(texto)} con el cursor en «${nombre}»: un código no se toma como dinero. Escribe ahí lo que contaste.`);
         return `protegido:${nombre}`;
     }
     // Donde no van códigos (data-sin-codigos: la ficha del producto), como la ráfaga del teclado: a sus códigos. Del puerto no se
@@ -1084,11 +1094,29 @@ function teclearCodigo(campo, codigo, como = 'campo') {
 }
 
 // Un campo donde no va un código: no se escribe nada, y se dice arriba.
+// Una CURP leída (Curp.DeLoLeido): los 18 caracteres solos, o el primer campo del QR de RENAPO; en mayúsculas. null si no es.
+const CURP_SOLA = /^[A-Z]{4}[0-9]{6}[HMX][A-Z]{5}[0-9A-Z][0-9]$/;
+// Trae una CURP en cualquier parte (Curp.Contiene): con el lector de teclado, el QR entero (con el nombre) llega como un solo texto.
+const CURP_DENTRO = /[A-Z]{4}[0-9]{6}[HMX][A-Z]{5}[0-9A-Z][0-9]/i;
+function curpLeida(texto) {
+    const primero = String(texto ?? '').trim().split('|')[0].trim().toUpperCase();
+    return CURP_SOLA.test(primero) ? primero : null;
+}
+
+// Cómo dice un aviso lo que se leyó: una CURP nunca se enseña (revisión de #387, C2), ni lo demás de su QR.
+function loLeido(texto) {
+    return CURP_DENTRO.test(String(texto ?? '')) ? 'una CURP' : `«${texto}»`;
+}
+
+function codigoDicho(codigo) {
+    return CURP_DENTRO.test(String(codigo ?? '')) ? 'una CURP' : `un código de barras (${codigo})`;
+}
+
 function sinLugar(codigo, campo) {
     const nombre = campo ? nombreDelCampo(campo) : '';
     avisarDelLector(campo
-        ? `Se leyó «${codigo}» con el cursor en «${nombre || 'otro campo'}», donde no va un código: no se escribió. Pon el cursor donde va el código (o cierra esto) y vuelve a escanear.`
-        : `Se leyó «${codigo}», pero aquí no hay dónde escribirlo: pon el cursor donde va el código y vuelve a escanear.`);
+        ? `Se leyó ${loLeido(codigo)} con el cursor en «${nombre || 'otro campo'}», donde no va un código: no se escribió. Pon el cursor donde va el código (o cierra esto) y vuelve a escanear.`
+        : `Se leyó ${loLeido(codigo)}, pero aquí no hay dónde escribirlo: pon el cursor donde va el código y vuelve a escanear.`);
     return nombre ? `sin-lugar:${nombre}` : 'sin-lugar';
 }
 

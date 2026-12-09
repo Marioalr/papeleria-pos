@@ -233,6 +233,9 @@ public partial class MainWindow : Window
         // El navegador propio del panel (PR #379): su carpeta, vacía entera o entera como estaba, antes de que haya panel.
         if (CarpetaDelNavegadorDeTramites.VaciarAlArrancar(CarpetaDelNavegadorDeTramites.DeLaPc) is { } delNavegador)
             registro.Anotar(delNavegador);
+        // Una CURP que quedó en el portapapeles (la caja se cerró con un trámite abierto): se quita (P2, 2026-12-08).
+        if (PanelDeTramitesDeWindows.QuitarCurpQueQuedo() is { } curpQueQuedo)
+            registro.Anotar(curpQueQuedo);
         // Con varias colas (2026-11-03), el trámite ofrece primero la primera (ColaImpresion si está), y en todas las copias de más salen en F2.
         var colasDelAgente = ColasDeLaCaja.Leer(configuracion.ColaImpresion, configuracion.ColasImpresion).Colas.Select(c => c.Cola).ToList();
         var panelDeTramites = new PanelDeTramitesDeWindows(this, CapaDelTramite, () => Vista.WebView?.ZoomFactor ?? 1,

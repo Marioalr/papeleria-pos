@@ -471,8 +471,9 @@ public sealed partial class ClienteCaja(HttpClient http, ConexionCaja conexion, 
         return await _http.GetAsync<RecordatorioCierreDto>($"api/cajas/{cajaId}/corte-del-dia/recordatorio?usuarioId={usuarioId}", nadaEsNulo: true);
     }
 
+    /// <remarks>Una CURP (<see cref="Curp.Contiene"/>) solo se busca en la copia: nunca sale de la caja (P1, 2026-12-08).</remarks>
     public Task<ProductoVentaDto?> PorCodigoAsync(string codigo, Guid sucursalId) =>
-        ConRespaldoAsync(() => _http.GetAsync<ProductoVentaDto>($"api/productos/codigo/{Uri.EscapeDataString(codigo)}?sucursalId={sucursalId}",
+        Curp.Contiene(codigo) ? Task.FromResult(Foto?.PorCodigo(codigo)) : ConRespaldoAsync(() => _http.GetAsync<ProductoVentaDto>($"api/productos/codigo/{Uri.EscapeDataString(codigo)}?sucursalId={sucursalId}",
             noEncontradoEsNulo: true), l => l.PorCodigo(codigo));
 
     /// <summary>
@@ -554,6 +555,9 @@ public sealed partial class ClienteCaja(HttpClient http, ConexionCaja conexion, 
     {
         if (contingencia is { EnLinea: false })
             return CodigoDeLaPrincipal.SinConexion;
+        // Una CURP no se le pregunta a nadie (P1, 2026-12-08): si no es un producto de la copia, no existe.
+        if (Curp.Contiene(codigo))
+            return CodigoDeLaPrincipal.NoExiste;
         try
         {
             var producto = await _http.GetAsync<ProductoVentaDto>($"api/productos/codigo/{Uri.EscapeDataString(codigo)}?sucursalId={sucursalId}",
@@ -575,8 +579,12 @@ public sealed partial class ClienteCaja(HttpClient http, ConexionCaja conexion, 
 
     /// <param name="cajaId">Con la caja, lo que ella eligió antes con ese texto sale primero.</param>
     /// <param name="maximo">Cuántos productos: la pantalla de venta pide más, para juntar las familias completas.</param>
+    /// <remarks>
+    /// Lo que trae una CURP, o el principio de una (lo que se va tecleando), no se busca (P1, 2026-12-08; <see cref="Curp.Parece"/>): ni en
+    /// el servicio ni en la copia. Así no sale de la caja ni queda en lo que la copia aprende.
+    /// </remarks>
     public Task<List<ResultadoBusquedaDto>> BuscarAsync(string texto, Guid sucursalId, Guid? cajaId = null, int maximo = 30) =>
-        ConRespaldoAsync(async () => await _http.GetAsync<List<ResultadoBusquedaDto>>(
+        Curp.Parece(texto) ? Task.FromResult(new List<ResultadoBusquedaDto>()) : ConRespaldoAsync(async () => await _http.GetAsync<List<ResultadoBusquedaDto>>(
             $"api/productos/buscar?q={Uri.EscapeDataString(texto)}&sucursalId={sucursalId}{(cajaId is { } caja ? $"&cajaId={caja}" : "")}&maximo={maximo}") ?? [],
             l => l.Buscar(texto, maximo));
 
@@ -586,7 +594,9 @@ public sealed partial class ClienteCaja(HttpClient http, ConexionCaja conexion, 
     /// local): entonces se le pregunta al servicio con <see cref="BuscarAsync"/>.
     /// </summary>
     public List<ResultadoBusquedaDto>? BuscarEnLaCopia(string texto, int maximo = 30) =>
-        Foto is { SeBusca: true } foto ? foto.Buscar(texto, maximo, elegidoAqui: contingencia?.ElegidoAqui(texto)) : null;
+        // Una CURP: vacía, no null (null le preguntaría al servicio). Ver BuscarAsync.
+        Curp.Parece(texto) ? []
+        : Foto is { SeBusca: true } foto ? foto.Buscar(texto, maximo, elegidoAqui: contingencia?.ElegidoAqui(texto)) : null;
 
     /// <summary>
     /// Lo que se buscó y qué se eligió. Es para aprender (el orden, lo que falta en el catálogo): sin conexión no se
@@ -595,7 +605,8 @@ public sealed partial class ClienteCaja(HttpClient http, ConexionCaja conexion, 
     /// </summary>
     public async Task RegistrarBusquedaAsync(SolicitudBusqueda busqueda)
     {
-        if (contingencia is { EnLinea: false })
+        // Una CURP (o el principio de una) no se registra (P1, 2026-12-08): el registro de búsquedas vive en el servicio y aprende de él.
+        if (contingencia is { EnLinea: false } || Curp.Parece(busqueda.Texto))
             return;
         try
         {

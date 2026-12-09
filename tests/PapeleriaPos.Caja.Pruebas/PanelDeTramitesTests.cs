@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Threading;
 using Microsoft.AspNetCore.Components.WebView.Wpf;
 using Microsoft.Extensions.DependencyInjection;
@@ -374,6 +375,171 @@ public sealed class PanelDeTramitesTests(ITestOutputHelper salida) : IDisposable
         Revisar(resultado.segundo, resultado.Caja);
     }
 
+    /// <summary>Un trámite de verdad (TramiteEnCurso) con el panel de verdad, en una página en blanco: nunca va a internet.</summary>
+    private TramiteEnCurso TramiteEnBlanco(PanelDeTramitesDeWindows panel) =>
+        new(Tramites.Curp with { Direccion = new Uri("about:blank") }, "T-0001", panel, new ArchivosDeTramites(Path.Combine(_carpeta, "tramites")),
+            () => Task.FromResult<string?>(null), registro: Registro);
+
+    /// <summary>Espera, hasta 30 s, a que el trámite llegue a ese estado (en el hilo de la ventana); dice cuánto tardó.</summary>
+    private static async Task<TimeSpan> HastaAsync(TramiteEnCurso tramite, Func<TramiteEnCurso, bool> listo)
+    {
+        var reloj = Stopwatch.StartNew();
+        while (!listo(tramite) && reloj.Elapsed < TimeSpan.FromSeconds(30))
+            await Task.Delay(20);
+        return reloj.Elapsed;
+    }
+
+    /// <param name="todoElArbol">
+    /// Con sus procesos de página, GPU y utilidades, o solo el proceso principal del navegador (revisión de #387, C4): así los suyos se
+    /// quedan un momento y el primer «Reintentar» llega mientras se van. Si ese falla, se reporta tal cual: no se agrega una espera.
+    /// </param>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Si_su_navegador_se_cae_con_un_tramite_abierto_el_tramite_lo_sabe_y_Reintentar_abre_otro_panel(bool todoElArbol)
+    {
+        var resultado = await EnUnaVentanaAsync(async (ventana, vista, capa) =>
+        {
+            var panel = Panel(ventana, vista, capa);
+            var tramite = TramiteEnBlanco(panel);
+            await tramite.AbrirAsync();
+            await HastaAsync(tramite, t => t.Estado == EstadoTramite.EnLaPagina);
+            var cargo = tramite.Estado;
+            var navegador = NavegadorDe(capa);
+            var deLaCaja = (int)vista.WebView.CoreWebView2.BrowserProcessId;
+            Assert.NotEqual(deLaCaja, navegador);
+            Process.GetProcessById(navegador).Kill(entireProcessTree: todoElArbol);
+            // En cuanto el trámite se entera, «Reintentar», sin esperar a que se anote «se cayó».
+            var seEntero = await HastaAsync(tramite, t => t.Estado == EstadoTramite.NoContesta);
+            var dijo = tramite.Aviso;
+            var paneles = capa.Children.OfType<WebView2>().Count(w => w.Visibility == Visibility.Visible);
+            var reloj = Stopwatch.StartNew();
+            await tramite.ReintentarAsync();
+            await HastaAsync(tramite, t => t.Estado != EstadoTramite.Abriendo);
+            var reintento = (tramite.Estado, reloj.Elapsed, tramite.Aviso);
+            var navegadorNuevo = tramite.Estado == EstadoTramite.EnLaPagina ? NavegadorDe(capa) : 0;
+            await tramite.TerminarAsync();
+            return (cargo, seEntero, dijo, paneles, reintento, navegador, navegadorNuevo, Creados: panel.NavegadoresCreados);
+        });
+        var cual = todoElArbol ? "todo el árbol" : "solo el principal";
+        salida.WriteLine($"CAÍDA CON TRÁMITE ({cual}): se enteró en {resultado.seEntero.TotalMilliseconds:0} ms; dijo «{resultado.dijo}»; paneles a la vista {resultado.paneles}");
+        salida.WriteLine($"CAÍDA CON TRÁMITE ({cual}): «Reintentar» → {resultado.reintento.Estado} en {resultado.reintento.Elapsed.TotalMilliseconds:0} ms"
+            + $" ({resultado.reintento.Aviso}); navegador {resultado.navegador} → {resultado.navegadorNuevo}; creados {resultado.Creados}");
+        salida.WriteLine($"CAÍDA CON TRÁMITE ({cual}) registro:{Environment.NewLine}{LoQueSeAnoto()}");
+        Assert.Equal(EstadoTramite.EnLaPagina, resultado.cargo);
+        Assert.StartsWith("El panel de la página se cerró solo", resultado.dijo);
+        // El muerto ya no se ve.
+        Assert.Equal(0, resultado.paneles);
+        // El primer «Reintentar», sin esperar nada: abre y carga con otro navegador.
+        Assert.Equal(EstadoTramite.EnLaPagina, resultado.reintento.Estado);
+        Assert.NotEqual(resultado.navegador, resultado.navegadorNuevo);
+        Assert.Equal(2, resultado.Creados);
+        Assert.Contains("el panel se cerró solo (BrowserProcessExited", LoQueSeAnoto());
+        Assert.DoesNotContain("about:blank", LoQueSeAnoto());
+        // Su perfil (InPrivate) se fue con el navegador: no se intenta limpiar, y el registro de la caída no trae otra falla.
+        Assert.DoesNotContain("no se borró lo del perfil", LoQueSeAnoto());
+    }
+
+    [Fact]
+    public async Task Si_se_cae_solo_el_proceso_de_la_pagina_Reintentar_abre_otro_panel_con_el_mismo_navegador()
+    {
+        var resultado = await EnUnaVentanaAsync(async (ventana, vista, capa) =>
+        {
+            var panel = Panel(ventana, vista, capa);
+            var tramite = TramiteEnBlanco(panel);
+            await tramite.AbrirAsync();
+            await HastaAsync(tramite, t => t.Estado == EstadoTramite.EnLaPagina);
+            var web = capa.Children.OfType<WebView2>().Last();
+            var navegador = (int)web.CoreWebView2.BrowserProcessId;
+            // Los procesos de página de su navegador (con una sola página abierta, el suyo): se matan; el navegador sigue.
+            var paginas = web.CoreWebView2.Environment.GetProcessInfos().Where(p => p.Kind == CoreWebView2ProcessKind.Renderer).Select(p => p.ProcessId).ToList();
+            foreach (var id in paginas)
+                Process.GetProcessById(id).Kill();
+            var seEntero = await HastaAsync(tramite, t => t.Estado == EstadoTramite.NoContesta);
+            var estado = tramite.Estado;
+            await tramite.ReintentarAsync();
+            await HastaAsync(tramite, t => t.Estado != EstadoTramite.Abriendo);
+            var reintento = tramite.Estado;
+            var navegadorDespues = reintento == EstadoTramite.EnLaPagina ? NavegadorDe(capa) : 0;
+            await tramite.TerminarAsync();
+            return (paginas.Count, seEntero, estado, reintento, navegador, navegadorDespues, Creados: panel.NavegadoresCreados);
+        });
+        salida.WriteLine($"CAÍDA DE LA PÁGINA: {resultado.Count} procesos de página; se enteró en {resultado.seEntero.TotalMilliseconds:0} ms ({resultado.estado}); "
+            + $"«Reintentar» → {resultado.reintento}; navegador {resultado.navegador} → {resultado.navegadorDespues}; creados {resultado.Creados}");
+        salida.WriteLine($"CAÍDA DE LA PÁGINA registro:{Environment.NewLine}{LoQueSeAnoto()}");
+        Assert.True(resultado.Count > 0, "No había proceso de página que matar.");
+        Assert.Equal(EstadoTramite.NoContesta, resultado.estado);
+        Assert.Equal(EstadoTramite.EnLaPagina, resultado.reintento);
+        Assert.Equal(resultado.navegador, resultado.navegadorDespues);
+        Assert.Equal(1, resultado.Creados);
+        Assert.Contains("el panel se cerró solo (RenderProcessExited", LoQueSeAnoto());
+    }
+
+    [Fact]
+    public async Task La_curp_se_copia_sin_historial_se_quita_al_terminar_y_la_que_quedo_se_quita_al_abrir_la_caja()
+    {
+        // Inventada (empieza con XXXX), con su dígito bien calculado.
+        const string curp = "XXXX800101HDFBCD05";
+        var resultado = await EnUnaVentanaAsync((ventana, vista, capa) =>
+        {
+            var panel = Panel(ventana, vista, capa);
+            panel.CopiarTexto(curp);
+            var copiada = Clipboard.GetText();
+            var datos = Clipboard.GetDataObject();
+            var marcas = new[] { "CanIncludeInClipboardHistory", "CanUploadToCloudClipboard", "ExcludeClipboardContentFromMonitorProcessing" }
+                .Select(datos.GetDataPresent).ToList();
+            // Lo que se copió después no se toca.
+            Clipboard.SetText("lo que copió el cajero");
+            panel.QuitarTexto(curp);
+            var otraSeQueda = Clipboard.GetText();
+            panel.CopiarTexto(curp);
+            panel.QuitarTexto(curp);
+            var quitada = !Clipboard.ContainsText();
+            // Al abrir la caja: una CURP que quedó se quita; lo demás no.
+            Clipboard.SetText(curp);
+            var dijo = PanelDeTramitesDeWindows.QuitarCurpQueQuedo();
+            var quitadaAlAbrir = !Clipboard.ContainsText();
+            Clipboard.SetText("otra cosa");
+            var nada = PanelDeTramitesDeWindows.QuitarCurpQueQuedo();
+            var otraAlAbrir = Clipboard.GetText();
+            Clipboard.Clear();
+            return Task.FromResult((copiada, marcas, otraSeQueda, quitada, dijo, quitadaAlAbrir, nada, otraAlAbrir));
+        });
+        Assert.Equal(curp, resultado.copiada);
+        Assert.Equal([true, true, true], resultado.marcas);
+        Assert.Equal("lo que copió el cajero", resultado.otraSeQueda);
+        Assert.True(resultado.quitada);
+        Assert.Equal("Trámites: quedó una CURP en el portapapeles; se quitó al abrir la caja.", resultado.dijo);
+        Assert.True(resultado.quitadaAlAbrir);
+        Assert.Null(resultado.nada);
+        Assert.Equal("otra cosa", resultado.otraAlAbrir);
+    }
+
+    [Fact]
+    public async Task F1_F12_y_Esc_con_el_cursor_en_la_pagina_oficial_llegan_a_la_caja_y_las_demas_no()
+    {
+        // La tecla como la recibe WPF del WebView2 (sus teclas «aceleradoras»); no es una tecla oprimida de verdad en la página.
+        var resultado = await EnUnaVentanaAsync(async (ventana, vista, capa) =>
+        {
+            var panel = Panel(ventana, vista, capa);
+            var atrapa = new LoQueDiceElPanel();
+            await panel.AbrirAsync(new Uri("about:blank"), new PoliticaDeNavegacion(["localhost"]), atrapa);
+            await atrapa.Termino.Task;
+            var web = capa.Children.OfType<WebView2>().Last();
+            var tomadas = new List<(Key, bool)>();
+            foreach (var tecla in new[] { Key.F1, Key.F12, Key.Escape, Key.F2, Key.A })
+            {
+                var e = new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(web)!, 0, tecla) { RoutedEvent = Keyboard.PreviewKeyDownEvent };
+                web.RaiseEvent(e);
+                tomadas.Add((tecla, e.Handled));
+            }
+            await panel.CerrarAsync();
+            return (atrapa.Teclas, tomadas);
+        });
+        Assert.Equal(["F1", "F12", "Escape"], resultado.Teclas);
+        Assert.Equal([(Key.F1, true), (Key.F12, true), (Key.Escape, false), (Key.F2, false), (Key.A, false)], resultado.tomadas);
+    }
+
     private sealed record Abierto(Exception? AlAbrir, string? Resultado, string? Perfil, bool? Privado, string? Carpeta, CoreWebView2Environment? Entorno, TimeSpan Tardo);
 
     private PanelDeTramitesDeWindows Panel(Window ventana, VistaDeLaCaja vista, Canvas capa) =>
@@ -517,6 +683,12 @@ public sealed class PanelDeTramitesTests(ITestOutputHelper salida) : IDisposable
             Termino.TrySetResult();
         }
 
+        public void SeCerroElPanel(string motivo)
+        {
+            Resultado ??= $"se cerró: {motivo}";
+            Termino.TrySetResult();
+        }
+
         public string? DondeGuardar(string? extension, string? tipo) => null;
 
         public Task DescargadoAsync(string archivo) => Task.CompletedTask;
@@ -525,6 +697,13 @@ public sealed class PanelDeTramitesTests(ITestOutputHelper salida) : IDisposable
         {
         }
 
-        public bool Tecla(string tecla) => false;
+        /// <summary>Las teclas que el panel le pasó a la caja.</summary>
+        public List<string> Teclas { get; } = [];
+
+        public bool Tecla(string tecla)
+        {
+            Teclas.Add(tecla);
+            return tecla is "F1" or "F12";
+        }
     }
 }

@@ -61,6 +61,9 @@ public sealed class Lectura
     /// <summary>Si la pantalla lo usó (vacío mientras no se sabe).</summary>
     public bool? Usada { get; internal set; }
 
+    /// <summary>Trae una CURP (2026-12-08): el diagnóstico no la enseña, ni sus bytes.</summary>
+    public bool TraeUnaCurp => Curp.Contiene(Visible) || Curp.Contiene(Codigo);
+
     /// <summary>«37 35 30 31 0D»: los bytes en hexadecimal, como para compararlos con el manual del lector.</summary>
     public string Hex => DecodificadorLector.Hex(Crudo);
 
@@ -262,6 +265,11 @@ public sealed class DecodificadorLector(FinDelCodigo fin, TimeSpan silencio)
             if (b is >= 0x20 and <= 0x7E)
                 texto.Append((char)b);
         var codigo = texto.ToString().Trim();
+        // Una CURP (2026-12-08): del QR de la CURP impresa («CURP||apellido|…», más largo que un código y con acentos) solo vale el primer
+        // campo; lo demás (nombre, fecha, entidad) se tira aquí mismo, también de lo que se guarda para el diagnóstico.
+        var esCurp = false;
+        if (Curp.DeLoLeido(codigo) is { } curp)
+            (codigo, crudo, _conBasura, esCurp) = (curp, Encoding.ASCII.GetBytes(curp), false, true);
         string? descartada = _conBasura ? "trae caracteres que no son de un código (¿el puerto a otra velocidad o con otra paridad?)"
             : codigo.Length == 0 ? "no trae nada"
             : codigo.Length > LargoMaximo ? $"es más largo que un código ({codigo.Length} caracteres)"
@@ -271,7 +279,7 @@ public sealed class DecodificadorLector(FinDelCodigo fin, TimeSpan silencio)
             Codigo = descartada is null ? codigo : null,
             Descartada = descartada,
             Crudo = crudo,
-            Largo = crudo.Length,
+            Largo = esCurp ? _crudo.Count : crudo.Length,
             Tardo = hasta - _desde,
             Desde = _desde,
             Fin = como,

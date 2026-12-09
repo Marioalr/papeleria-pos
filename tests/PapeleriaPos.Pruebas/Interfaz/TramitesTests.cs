@@ -978,6 +978,8 @@ public sealed class TramitesTests : IDisposable
         public string? CarpetaDeDescargas => panel.CarpetaDeDescargas;
         public void CopiarArchivo(string archivo) => panel.CopiarArchivo(archivo);
         public void AbrirEnElNavegador(Uri direccion) => panel.AbrirEnElNavegador(direccion);
+        public void CopiarTexto(string texto) => panel.CopiarTexto(texto);
+        public void QuitarTexto(string texto) => panel.QuitarTexto(texto);
         public Task CerrarAsync() => panel.CerrarAsync();
     }
 
@@ -1311,6 +1313,221 @@ public sealed class TramitesTests : IDisposable
         // Terminar dos veces no anota dos veces.
         await tramite.TerminarAsync();
         Assert.Single(LoQueSeAnoto().Split('\n'), l => l.Contains("Trámite T-0042"));
+    }
+
+    // ── Si el panel se cae con un trámite abierto (2026-12-08; docs/tramites.md) ──
+
+    private const string SeCerro = "El panel de la página se cerró solo (falla de esta PC, no de la página oficial).";
+
+    /// <summary>Lo que nunca dice una caída: no culpa a la página oficial ni dice que no hay nada que cobrar.</summary>
+    private static void NoCulpaALaPagina(string? aviso)
+    {
+        Assert.NotNull(aviso);
+        Assert.DoesNotContain("no hay nada que cobrar", aviso);
+        Assert.DoesNotContain("no contesta", aviso);
+        Assert.DoesNotContain("puede estar caída", aviso);
+    }
+
+    [Fact]
+    public async Task Si_el_panel_se_cae_abriendo_o_en_la_pagina_lo_dice_sin_culpar_a_la_pagina_y_Reintentar_abre_otro_panel()
+    {
+        foreach (var cargo in new[] { false, true })
+        {
+            var panel = new PanelDeTramitesFalso();
+            var tramite = Tramite(panel);
+            await tramite.AbrirAsync();
+            if (cargo)
+                panel.Atrapa!.Cargo();
+
+            panel.SeCae();
+
+            Assert.Equal(EstadoTramite.NoContesta, tramite.Estado);
+            Assert.Equal($"{SeCerro} «Reintentar» lo abre otra vez; lo que se había escrito ahí hay que escribirlo de nuevo.", tramite.Aviso);
+            Assert.True(tramite.AvisoEsError);
+            NoCulpaALaPagina(tramite.Aviso);
+            // «Ya salió» no tiene página que guardar.
+            await tramite.YaSalioAsync();
+            Assert.DoesNotContain(panel.Pedido, p => p.StartsWith("guardar la página", StringComparison.Ordinal));
+
+            // «Reintentar»: un panel nuevo, nunca «ir a» en el muerto.
+            await tramite.ReintentarAsync();
+
+            Assert.Equal(2, panel.Pedido.Count(p => p == "abrir https://www.gob.mx/curp/"));
+            Assert.DoesNotContain(panel.Pedido, p => p.StartsWith("ir a", StringComparison.Ordinal));
+            Assert.Equal(EstadoTramite.Abriendo, tramite.Estado);
+            panel.Atrapa!.Cargo();
+            Assert.Equal(EstadoTramite.EnLaPagina, tramite.Estado);
+            Assert.Null(tramite.Aviso);
+            await tramite.TerminarAsync();
+        }
+        var anotado = LoQueSeAnoto();
+        Assert.Contains("Trámite T-0042 · CURP: el panel se cerró solo (BrowserProcessExited, Unexpected, código -1).", anotado);
+        Assert.DoesNotContain("gob.mx", anotado);
+    }
+
+    [Fact]
+    public async Task Si_el_panel_se_cae_mientras_baja_el_pdf_no_se_espera_la_descarga_y_lo_bajado_a_medias_se_borra()
+    {
+        var tramite = Tramite(_panel);
+        await tramite.AbrirAsync();
+        _panel.Atrapa!.Cargo();
+        // La página empieza a bajar el PDF: ya hay un archivo a medias en la carpeta del trámite.
+        var destino = _panel.Atrapa!.DondeGuardar(".pdf", "application/pdf")!;
+        await File.WriteAllBytesAsync(destino, "%PDF-1.4\n"u8.ToArray());
+        Assert.Equal(EstadoTramite.Atrapando, tramite.Estado);
+
+        _panel.SeCae();
+
+        Assert.Equal(EstadoTramite.NoContesta, tramite.Estado);
+        Assert.Equal("El panel de la página se cerró solo mientras llegaba el documento (falla de esta PC, no de la página oficial): no llegó. "
+            + "«Reintentar» abre la página otra vez para bajarlo de nuevo.", tramite.Aviso);
+        NoCulpaALaPagina(tramite.Aviso);
+        Assert.False(File.Exists(destino));
+        await tramite.TerminarAsync();
+        Assert.Contains("Trámite T-0042 · CURP · sin documento (el panel se cerró solo)", LoQueSeAnoto());
+        Assert.Equal(0, _cobros);
+    }
+
+    [Fact]
+    public async Task Si_el_panel_se_cae_mientras_Ya_salio_guarda_la_pagina_no_regresa_a_la_pagina_muerta()
+    {
+        var tramite = Tramite(_panel);
+        await tramite.AbrirAsync();
+        _panel.Atrapa!.Cargo();
+        _panel.GuardadoLento = new TaskCompletionSource();
+        var guardando = tramite.YaSalioAsync();
+        Assert.Equal(EstadoTramite.Atrapando, tramite.Estado);
+
+        _panel.SeCae();
+        _panel.GuardadoLento.SetResult();
+        await guardando;
+
+        Assert.Equal(EstadoTramite.NoContesta, tramite.Estado);
+        Assert.StartsWith("El panel de la página se cerró solo mientras llegaba el documento", tramite.Aviso);
+        Assert.False(tramite.Ocupado);
+        await tramite.TerminarAsync();
+    }
+
+    [Fact]
+    public async Task Si_el_panel_se_cae_con_el_documento_ya_aqui_nada_se_pierde()
+    {
+        // Mientras se revisa: la revisión no usa el navegador, sigue y queda listo.
+        var tramite = Tramite(_panel);
+        await tramite.AbrirAsync();
+        _panel.Atrapa!.Cargo();
+        _panel.RevisionLenta = new TaskCompletionSource();
+        var bajando = _panel.DescargarAsync();
+        // Ya bajó y se está revisando (escribir el archivo puede tardar un poco).
+        while (!_panel.Revisando)
+            await Task.Delay(1);
+        Assert.Equal(EstadoTramite.Atrapando, tramite.Estado);
+        _panel.SeCae();
+        _panel.RevisionLenta.SetResult();
+        await bajando;
+
+        Assert.Equal(EstadoTramite.Listo, tramite.Estado);
+        Assert.Equal($"{SeCerro} El documento ya está aquí: se imprime y se comparte igual.", tramite.Aviso);
+        Assert.False(tramite.AvisoEsError);
+
+        // Se imprime igual y entra al ticket; otra caída (no pasa, pero si pasa) con el renglón ya en el ticket no dice nada de cobrar.
+        await tramite.ImprimirAsync("EPSON WF-6590 Series", 1);
+        Assert.Equal(1, _cobros);
+        Assert.True(tramite.Entregado);
+        await tramite.CopiarParaWhatsAppAsync();
+        ((IAtrapaDocumentos)tramite).SeCerroElPanel("RenderProcessExited, Crashed, código 1");
+        Assert.Equal(EstadoTramite.Listo, tramite.Estado);
+        Assert.Equal($"{SeCerro} El documento ya está aquí: se imprime y se comparte igual.", tramite.Aviso);
+        NoCulpaALaPagina(tramite.Aviso);
+        Assert.True(tramite.Cobrado);
+        // Lo copiado para WhatsApp sigue en el portapapeles: la caída no lo quita.
+        Assert.False(_panel.PortapapelesLimpio);
+        await tramite.ImprimirAsync("EPSON WF-6590 Series", 1);
+        Assert.Equal(1, _cobros);
+        Assert.Equal(2, tramite.Copias);
+        await tramite.TerminarAsync();
+    }
+
+    [Fact]
+    public async Task Ya_entregado_otra_descarga_no_reemplaza_el_documento_y_una_caida_no_borra_lo_entregado()
+    {
+        // Revisión de #387: DondeGuardar no miraba el estado; una segunda descarga ya entregado borraba el documento, y si el panel se caía
+        // bajándola, SeCerroElPanel borraba la carpeta (con lo copiado para WhatsApp).
+        var tramite = Tramite(_panel);
+        await tramite.AbrirAsync();
+        _panel.Atrapa!.Cargo();
+        var documento = await _panel.DescargarAsync();
+        await tramite.ImprimirAsync("EPSON WF-6590 Series", 1);
+        await tramite.CopiarParaWhatsAppAsync();
+        var paraWhatsApp = _panel.Copiado!;
+        Assert.True(tramite.Entregado);
+
+        Assert.Null(_panel.Atrapa!.DondeGuardar(".pdf", "application/pdf"));
+
+        Assert.Equal(EstadoTramite.Listo, tramite.Estado);
+        Assert.Equal("Este documento ya se entregó y se queda: otra descarga no lo reemplaza. Para otra copia, «Imprimir» otra vez; para bajarlo de nuevo, F1 (o Esc) y abre otro trámite.", tramite.Aviso);
+        _panel.SeCae();
+        Assert.Equal(EstadoTramite.Listo, tramite.Estado);
+        Assert.True(File.Exists(documento));
+        Assert.True(File.Exists(paraWhatsApp));
+        await tramite.TerminarAsync();
+    }
+
+    [Fact]
+    public async Task Si_el_panel_se_cae_ya_sin_pagina_lo_que_se_dijo_se_queda_y_Reintentar_abre_otro()
+    {
+        var tramite = Tramite(_panel);
+        await tramite.AbrirAsync();
+        _panel.Atrapa!.NoCargo(FallaDeLaPagina.NoContesta, "ConnectionAborted, HTTP 0");
+        var antes = tramite.Aviso;
+
+        _panel.SeCae();
+
+        Assert.Equal(EstadoTramite.NoContesta, tramite.Estado);
+        Assert.Equal(antes, tramite.Aviso);
+        await tramite.ReintentarAsync();
+        Assert.Equal(2, _panel.Pedido.Count(p => p == "abrir https://www.gob.mx/curp/"));
+        Assert.DoesNotContain(_panel.Pedido, p => p.StartsWith("ir a", StringComparison.Ordinal));
+        await tramite.TerminarAsync();
+
+        // En Edge, igual: se queda como estaba.
+        var panel = new PanelDeTramitesFalso();
+        var enEdge = Tramite(panel, folio: "T-0043");
+        await enEdge.AbrirAsync();
+        enEdge.AbrirEnElNavegador();
+        var deEdge = enEdge.Aviso;
+        panel.SeCae();
+        Assert.Equal(EstadoTramite.EnElNavegador, enEdge.Estado);
+        Assert.Equal(deEdge, enEdge.Aviso);
+        await enEdge.TerminarAsync();
+
+        // Ya terminado: nada.
+        var panel3 = new PanelDeTramitesFalso();
+        var terminado = Tramite(panel3, folio: "T-0044");
+        await terminado.AbrirAsync();
+        var atrapa = panel3.Atrapa!;
+        await terminado.TerminarAsync();
+        atrapa.SeCerroElPanel("BrowserProcessExited, Unexpected, código -1");
+        Assert.Equal(EstadoTramite.Terminado, terminado.Estado);
+        Assert.DoesNotContain("T-0044 · CURP: el panel se cerró solo", LoQueSeAnoto());
+    }
+
+    [Fact]
+    public async Task Si_el_panel_se_cae_mientras_abre_Reintentar_abre_otro_en_lugar_de_volver_al_muerto()
+    {
+        // Ya le dio su atrapa al panel, y se cae antes de que abrir regrese.
+        _panel.AlAbrir = () =>
+        {
+            _panel.AlAbrir = null;
+            _panel.SeCae();
+        };
+        var tramite = Tramite(_panel);
+        await tramite.AbrirAsync();
+
+        Assert.Equal(EstadoTramite.NoContesta, tramite.Estado);
+        await tramite.ReintentarAsync();
+        Assert.DoesNotContain(_panel.Pedido, p => p.StartsWith("ir a", StringComparison.Ordinal));
+        Assert.Equal(2, _panel.Pedido.Count(p => p == "abrir https://www.gob.mx/curp/"));
+        await tramite.TerminarAsync();
     }
 
     [Fact]
