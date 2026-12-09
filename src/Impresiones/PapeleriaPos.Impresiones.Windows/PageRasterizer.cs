@@ -50,8 +50,9 @@ public static class PageRasterizer
     const int HALFTONE = 4, SRCCOPY = 0x00CC0020;
 
     /// <summary>Rasteriza la página a <paramref name="dpi"/> y mide la cobertura. Opcionalmente genera una miniatura PNG.</summary>
+    /// <param name="cells">Con póster (P3-a, 2026-12-07): también la tinta en 12×12 celdas (<see cref="PageCoverage.Cells"/>).</param>
     public static unsafe PageCoverage Measure(byte[] emf, double dpi, int thumbnailMaxSide, out byte[]? thumbnailPng,
-        bool grayscaleThumbnail = false)
+        bool grayscaleThumbnail = false, bool cells = false)
     {
         thumbnailPng = null;
         var hemf = SetEnhMetaFileBits((uint)emf.Length, emf);
@@ -83,7 +84,9 @@ public static class PageRasterizer
             };
             PlayEnhMetaFile(dc, hemf, ref rect);
 
-            var coverage = Analyze(new ReadOnlySpan<uint>((void*)bits, w * ht), wIn * hIn);
+            var coverage = cells
+                ? Analyze(new ReadOnlySpan<uint>((void*)bits, w * ht), wIn * hIn, new InkCells(w, ht))
+                : Analyze(new ReadOnlySpan<uint>((void*)bits, w * ht), wIn * hIn);
             if (thumbnailMaxSide > 0) thumbnailPng = Thumbnail(dc, w, ht, thumbnailMaxSide, grayscaleThumbnail);
             return coverage;
         }
@@ -119,6 +122,51 @@ public static class PageRasterizer
         }
         double n = pixels.Length;
         return new PageCoverage(sc / n, sm / n, sy / n, sk / n, sg / n, areaSqIn, color);
+    }
+
+    /// <summary>
+    /// Lo mismo que <see cref="Analyze(ReadOnlySpan{uint}, double)"/> (los mismos totales, sumados en el mismo orden: la cobertura de la página
+    /// sale idéntica) y, además, la tinta de cada una de las 12×12 celdas de <paramref name="cells"/> (P3-a, 2026-12-07), que ya trae el ancho y
+    /// el alto de lo dibujado. Las celdas se juntan en hojas con <see cref="PosterGrid"/>.
+    /// </summary>
+    public static PageCoverage Analyze(ReadOnlySpan<uint> pixels, double areaSqIn, InkCells cells)
+    {
+        int w = cells.Width, h = cells.Height;
+        if (pixels.Length != w * h) throw new ArgumentException("Las celdas no son de esta página.", nameof(cells));
+        var fila = InkCells.CeldaDe(h);
+        var columna = InkCells.CeldaDe(w);
+        double sc = 0, sm = 0, sy = 0, sk = 0, sg = 0;
+        bool color = false;
+        for (int py = 0; py < h; py++)
+        {
+            int baseCelda = fila[py] * InkCells.N;
+            var renglon = pixels.Slice(py * w, w);
+            for (int px = 0; px < w; px++)
+            {
+                uint v = renglon[px];
+                if ((v & 0x00FFFFFF) == 0x00FFFFFF) continue;
+                int b = (int)(v & 0xFF), g = (int)((v >> 8) & 0xFF), r = (int)((v >> 16) & 0xFF);
+                int max = Math.Max(r, Math.Max(g, b));
+                int i = baseCelda + columna[px];
+                double gris = 1 - (0.299 * r + 0.587 * g + 0.114 * b) / 255.0, k = 1 - max / 255.0;
+                sg += gris;
+                sk += k;
+                cells.Gray[i] += gris;
+                cells.K[i] += k;
+                if (max == 0) continue;
+                if (r != g || g != b) color = true;
+                double scale = 1.0 / 255.0;
+                double c = (max - r) * scale, m = (max - g) * scale, y = (max - b) * scale;
+                sc += c;
+                sm += m;
+                sy += y;
+                cells.C[i] += c;
+                cells.M[i] += m;
+                cells.Y[i] += y;
+            }
+        }
+        double n = pixels.Length;
+        return new PageCoverage(sc / n, sm / n, sy / n, sk / n, sg / n, areaSqIn, color) { Cells = cells };
     }
 
     static unsafe IntPtr CreateDib(IntPtr dc, int w, int h, out IntPtr bits)
