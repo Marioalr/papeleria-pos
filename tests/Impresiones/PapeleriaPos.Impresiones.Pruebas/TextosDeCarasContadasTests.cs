@@ -32,7 +32,7 @@ public sealed class TextosDeCarasContadasTests : IAsyncLifetime
             TrabajoImpresion.RevisarHojas(0, 1));
         Assert.Equal("La impresora contó 0 de 4 caras. Si salió completa, cóbrala como siempre; si no salió nada, márcala como no vendida.",
             TrabajoImpresion.RevisarHojas(0, 4));
-        Assert.Equal("La impresora contó 1 de 3 caras. Si salió completa, cóbrala como siempre; si faltaron caras, cobra solo lo que salió.",
+        Assert.Equal("La impresora contó 1 de 3 caras. Si salió completa, cóbrala como siempre; si faltaron caras, cobra lo que salió.",
             TrabajoImpresion.RevisarHojas(1, 3));
         Assert.DoesNotContain("atasco", TrabajoImpresion.RevisarHojas(0, 1));
     }

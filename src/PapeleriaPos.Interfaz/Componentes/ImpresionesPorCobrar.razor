@@ -483,7 +483,7 @@ else
                                     else if (t.DelModulo is { Estado: EstadoTrabajo.TerminoConError })
                                     {
                                         @* Sin la IP de la impresora no hay contador que lo verifique: lo dice el agente (revisión de #155). *@
-                                        <span class="imp-chip revisar" title="La impresora lo detuvo (atasco o cancelación): revisa cuántas hojas salieron">Terminó con error</span>
+                                        <span class="imp-chip revisar" title="@TerminoConError">Terminó con error</span>
                                     }
                                     @if (t.DelModulo is { Tipo: TipoTrabajoImpresion.Contador, Contador: { } delContador })
                                     {
@@ -601,6 +601,16 @@ else
                                                 <small>@desglose.Ajustes</small>
                                             }
                                         </span>
+                                        @* Lo que el chip dice solo al pasar el mouse, aquí con la flecha (la revisora, 2026-12-09; la regla del dueño del
+                                           2026-12-07: lo que se ve al señalar se lee con la flecha). En su propio renglón, que se parte si no cabe. *@
+                                        @if (t.RevisarHojas is { } paraLeer)
+                                        {
+                                            <small class="imp-desglose-revisar" id="@($"imp-revisar-{t.Clave}")">@paraLeer</small>
+                                        }
+                                        else if (paraDesglose.Estado == EstadoTrabajo.TerminoConError)
+                                        {
+                                            <small class="imp-desglose-revisar" id="@($"imp-revisar-{t.Clave}")">@TerminoConError</small>
+                                        }
                                         @if (PorHoja(t) is { } porHoja)
                                         {
                                             <span class="imp-por-hoja">
@@ -1330,6 +1340,9 @@ else
     /// Si se puede cobrar en esta caja: una de Control Print con «Revisar hojas» no (2026-10-29, decidido, por revisar). Aquí solo se
     /// cobraría completa y el cliente pagaría hojas que no salieron: se resuelve en la caja principal y después sale para cobrarse.
     /// </summary>
+    /// <summary>Lo que dice el chip «Terminó con error» (lo dijo Windows, no el contador).</summary>
+    private const string TerminoConError = "La impresora lo detuvo (atasco o cancelación): revisa cuántas hojas salieron";
+
     private static bool SeCobraAqui(Tarjeta t) => t.DeControlPrint?.RevisarHojas is null;
 
     /// <summary>

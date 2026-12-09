@@ -2433,6 +2433,7 @@ img.vn-foto { display: block; object-fit: contain; }
 .vn-panel .imp-costos .monto { text-align: right; font-variant-numeric: tabular-nums; }
 .vn-panel .imp-costos .resaltado > span { font-weight: 600; }
 .vn-panel .imp-desglose .imp-desglose-aviso { color: var(--vn-error); }
+.vn-panel .imp-desglose .imp-desglose-revisar { color: var(--vn-aviso); font-weight: 600; overflow-wrap: anywhere; }
 .vn-panel .imp-tarjeta.volvio > .imp-marca, .vn-panel .imp-tarjeta.volvio > .imp-mini, .vn-panel .imp-tarjeta.volvio > .imp-cuerpo > * { animation: imp-vuelve-tarjeta .16s ease-out; }
 @keyframes imp-entra-desglose { from { transform: translateX(40%); opacity: 0; } to { transform: none; opacity: 1; } }
 @keyframes imp-vuelve-tarjeta { from { transform: translateX(-40%); opacity: 0; } to { transform: none; opacity: 1; } }

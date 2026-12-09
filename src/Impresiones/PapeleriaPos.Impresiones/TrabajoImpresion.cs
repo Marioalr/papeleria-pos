@@ -396,7 +396,7 @@ public class TrabajoImpresion
     /// </summary>
     public static string RevisarHojas(int contadas, int caras) => contadas == 0
         ? $"La impresora contó 0 de {caras} caras. Si salió completa, cóbrala como siempre; si no salió nada, márcala como no vendida."
-        : $"La impresora contó {contadas} de {caras} caras. Si salió completa, cóbrala como siempre; si faltaron caras, cobra solo lo que salió.";
+        : $"La impresora contó {contadas} de {caras} caras. Si salió completa, cóbrala como siempre; si faltaron caras, cobra lo que salió.";
 
     /// <summary>Por qué «solo lo que salió» no se puede con cero caras contadas.</summary>
     public const string NoContoNinguna =
