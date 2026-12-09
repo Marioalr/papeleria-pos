@@ -29,6 +29,13 @@ public sealed partial class ConexionCaja
     public string? LlavePorEstrenar { get; set; }
 
     /// <summary>
+    /// Un solo estreno de la llave a la vez (<see cref="EstrenoDeLaLlave"/>). También lo esperan las peticiones que recibieron 401
+    /// <c>caja-sin-alta</c> (<see cref="Transporte"/>): si un estreno cambió la llave mientras iban, el 401 era para la de antes. Es un
+    /// campo, no una propiedad: no va a caja.json.
+    /// </summary>
+    internal readonly SemaphoreSlim UnEstreno = new(1, 1);
+
+    /// <summary>
     /// Al estrenar su llave, el servicio dijo que este equipo es un celular (una caja de PC que nunca abrió turno): no abre turno ni
     /// habla por nadie hasta que el dueño la dé de alta otra vez desde esta PC.
     /// </summary>

@@ -125,33 +125,99 @@ public sealed class Transporte(HttpClient http, ConexionCaja conexion, SesionDel
     /// <summary>Para la bandeja: el cuerpo ya va en JSON, tal como se guardó.</summary>
     public async Task PostJsonAsync(string url, string json, TimeSpan? espera = null)
     {
-        using var enviado = await EnviarAsync(HttpMethod.Post, url, espera: espera, contenido: new StringContent(json, Encoding.UTF8, "application/json"));
+        using var enviado = await EnviarAsync(HttpMethod.Post, url, espera: espera, contenido: () => new StringContent(json, Encoding.UTF8, "application/json"));
         await RevisarAsync(enviado);
     }
 
     /// <summary>
     /// Lo que contestó la caja principal y la sesión con que salió la petición (vacía si salió sin ella): un 401 de sesión solo borra la
-    /// sesión si sigue siendo esa (<see cref="SesionDelCircuito.Perdida"/>).
+    /// sesión si sigue siendo esa (<see cref="SesionDelCircuito.Perdida"/>). Y la llave de la caja con que salió, si salió con ella (no con
+    /// otra dicha en <c>conLlave</c>, como los pasos del estreno).
     /// </summary>
-    private readonly record struct Enviado(HttpResponseMessage Respuesta, string? Sesion) : IDisposable
+    private readonly record struct Enviado(HttpResponseMessage Respuesta, string? Sesion, string? LlaveDeLaCaja = null) : IDisposable
     {
         public void Dispose() => Respuesta.Dispose();
     }
 
-    /// <summary>Cada llamada va a la caja principal guardada y lleva la llave de esta caja.</summary>
+    /// <summary>Lo que dice una petición que pasó su plazo: la caja principal está, pero no contestó a tiempo.</summary>
+    internal static ErrorCaja NoContestoATiempo() =>
+        new("La caja principal no contestó a tiempo. Vuelve a intentarlo en un momento.", "sin-conexion") { PorPlazo = true };
+
+    /// <summary>
+    /// Cada llamada va a la caja principal guardada y lleva la llave de esta caja. Un 401 <c>caja-sin-alta</c> para la llave con que salió
+    /// solo llega a la pantalla (que da de alta la caja otra vez, o lo dice) si esa sigue siendo la llave de la caja cuando termina el
+    /// estreno que vaya (<see cref="EstrenoDeLaLlave.YaEsOtraAsync"/>). Si un estreno la cambió mientras la petición iba, el 401 era para
+    /// la de antes, y la petición va otra vez, una sola, con la de ahora. Se puede repetir: el servicio da ese 401 en la puerta
+    /// (<c>SeguridadCajas</c>), antes de la ruta, o, en las rutas que también lo dan, al revisar lo que llegó, antes de escribir nada. Lo
+    /// que se espera al estreno sale del plazo de la petición (el de la venta, si lo tiene); pasado, termina como cualquier petición que
+    /// no contestó a tiempo.
+    /// </summary>
+    /// <param name="contenido">Lo que se manda, ya armado (la bandeja). Se arma otra vez para repetirla: se va con el primer mensaje.</param>
     private async Task<Enviado> EnviarAsync(
-        HttpMethod metodo, string url, object? cuerpo = null, Uri? servicio = null, TimeSpan? espera = null, HttpContent? contenido = null,
+        HttpMethod metodo, string url, object? cuerpo = null, Uri? servicio = null, TimeSpan? espera = null, Func<HttpContent>? contenido = null,
         CancellationToken ct = default, string? conLlave = null)
     {
         // La prueba con una persona real puede simular que no hay conexión (lo suyo, la guía y los avisos, sí contesta).
         if (conexion.SimularSinConexion && !url.StartsWith("api/prueba/", StringComparison.Ordinal))
             throw new ErrorCaja("No hay conexión con el servicio de la caja principal (simulado en la prueba).", "sin-conexion") { NoSeMando = true };
+        if (espera is null && PlazosDeLaVenta is { } plazos)
+            espera = metodo == HttpMethod.Get ? plazos.Lectura : plazos.Escritura;
+        var reloj = System.Diagnostics.Stopwatch.StartNew();
+        var enviado = await EnviarUnaVezAsync(metodo, url, cuerpo, servicio, espera, contenido, ct, conLlave);
+        if (enviado.LlaveDeLaCaja is not { } rechazada || !await EsCajaSinAltaAsync(enviado.Respuesta))
+            return enviado;
+        bool otraVez;
+        try
+        {
+            otraVez = await EstrenoDeLaLlave.YaEsOtraAsync(this, conexion, rechazada, Restante(espera, reloj) ?? EstrenoDeLaLlave.Espera);
+        }
+        catch
+        {
+            enviado.Dispose();
+            throw;
+        }
+        if (!otraVez)
+            return enviado;
+        enviado.Dispose();
+        if (Restante(espera, reloj) is { } queda && queda <= TimeSpan.Zero)
+            throw NoContestoATiempo();
+        return await EnviarUnaVezAsync(metodo, url, cuerpo, servicio, Restante(espera, reloj), contenido, ct, conLlave);
+    }
+
+    /// <summary>Lo que le queda al plazo de la petición; vacío si no tiene.</summary>
+    private static TimeSpan? Restante(TimeSpan? espera, System.Diagnostics.Stopwatch reloj) => espera - reloj.Elapsed;
+
+    /// <summary>
+    /// Si es un 401 <c>caja-sin-alta</c>: la caja principal no conoce la llave con que salió. Lee el cuerpo, que ya está en memoria
+    /// (<see cref="RevisarAsync"/> lo lee otra vez).
+    /// </summary>
+    private static async Task<bool> EsCajaSinAltaAsync(HttpResponseMessage respuesta)
+    {
+        if (respuesta.StatusCode != HttpStatusCode.Unauthorized)
+            return false;
+        try
+        {
+            return JsonSerializer.Deserialize<ErrorDto>(await respuesta.Content.ReadAsStringAsync(), JsonSerializerOptions.Web)?.Codigo == "caja-sin-alta";
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
+    private async Task<Enviado> EnviarUnaVezAsync(
+        HttpMethod metodo, string url, object? cuerpo, Uri? servicio, TimeSpan? espera, Func<HttpContent>? contenido, CancellationToken ct,
+        string? conLlave)
+    {
         using var mensaje = new HttpRequestMessage(metodo, new Uri(servicio ?? conexion.Destino, url));
         string? conSesion = null;
+        string? deLaCaja = null;
         // Mientras la caja principal no pruebe otra vez quién es (después de una caída), la llave no sale (ConexionCaja.SinComprobar).
-        if ((conLlave ?? conexion.Llave ?? conexion.LlaveDeLaPagina) is { } llave && !conexion.SinComprobar)
+        var laDeLaCaja = conLlave is null ? conexion.Llave : null;
+        if ((conLlave ?? laDeLaCaja ?? conexion.LlaveDeLaPagina) is { } llave && !conexion.SinComprobar)
         {
             mensaje.Headers.Add(ClienteCaja.EncabezadoLlave, llave);
+            deLaCaja = laDeLaCaja;
             // La sesión va junto a la llave, nunca en la dirección (las direcciones van a registros), y sin la llave tampoco sale.
             if (sesion?.Texto is { } deQuienEntro)
             {
@@ -160,23 +226,21 @@ public sealed class Transporte(HttpClient http, ConexionCaja conexion, SesionDel
             }
         }
         if (contenido is not null)
-            mensaje.Content = contenido;
+            mensaje.Content = contenido();
         else if (metodo != HttpMethod.Get)
             mensaje.Content = JsonContent.Create(cuerpo, cuerpo?.GetType() ?? typeof(object));
-        if (espera is null && PlazosDeLaVenta is { } plazos)
-            espera = metodo == HttpMethod.Get ? plazos.Lectura : plazos.Escritura;
         using var limite = CancellationTokenSource.CreateLinkedTokenSource(ct);
         limite.CancelAfter(espera ?? Timeout.InfiniteTimeSpan);
         try
         {
             var respuesta = await http.SendAsync(mensaje, limite.Token);
             sesion?.Recibir(respuesta);
-            return new Enviado(respuesta, conSesion);
+            return new Enviado(respuesta, conSesion, deLaCaja);
         }
         catch (TaskCanceledException)
         {
             // Pasó su plazo (o el tope del cliente): la caja principal está, pero no contestó a tiempo.
-            throw new ErrorCaja("La caja principal no contestó a tiempo. Vuelve a intentarlo en un momento.", "sin-conexion") { PorPlazo = true };
+            throw NoContestoATiempo();
         }
         catch (HttpRequestException ex)
         {
