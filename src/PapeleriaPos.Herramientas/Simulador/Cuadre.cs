@@ -31,23 +31,43 @@ public sealed record LibroDeCaja(
 /// <param name="Bandejas">Lo que quedó en la bandeja de salida de cada caja.</param>
 /// <param name="ExistenciasDistintasEnLaBase">Toda la base: las existencias que no son la suma de su kardex (vacío si no se revisó la base).</param>
 /// <param name="FoliosRepetidosEnLaBase">Toda la base: los folios que están dos veces.</param>
+/// <param name="Tickets">
+/// De cada venta que una caja cobró con su copia y que la caja principal tiene con otro folio: lo que encuentra el folio de su ticket
+/// (por el Id de la venta; <see cref="SimuladorCajas.BuscarSusTicketsAsync"/>).
+/// </param>
 public sealed record DelServicio(
     IReadOnlyDictionary<int, IReadOnlyList<VentaDelDiaDto>> Ventas, IReadOnlyDictionary<int, CorteDto?> Resumenes,
     IReadOnlyDictionary<int, bool> TurnosAbiertos, CorteDelDiaDto? CorteDelDia, IReadOnlyDictionary<Guid, decimal> Existencias,
     IReadOnlyDictionary<Guid, decimal> Kardex, IReadOnlyDictionary<int, IReadOnlyDictionary<Guid, decimal>> Copias,
     IReadOnlyDictionary<int, long?> PreciosEnLaCopia, IReadOnlyDictionary<int, IReadOnlyList<ElementoDeLaBandeja>> Bandejas,
-    IReadOnlyList<string>? ExistenciasDistintasEnLaBase = null, IReadOnlyList<string>? FoliosRepetidosEnLaBase = null);
+    IReadOnlyList<string>? ExistenciasDistintasEnLaBase = null, IReadOnlyList<string>? FoliosRepetidosEnLaBase = null,
+    IReadOnlyDictionary<Guid, LoQueEncuentraElTicket>? Tickets = null);
 
-/// <summary>Una revisión del cuadre: qué se revisó, si cuadra y, si no, cada diferencia.</summary>
+/// <summary>
+/// Lo que encuentra en la caja principal el folio impreso en un ticket, como lo busca quien atiende para devolver
+/// (api/sucursales/{id}/ventas/folio/{folio}).
+/// </summary>
+/// <param name="Id">La venta que encontró; ninguna, null.</param>
+/// <param name="Folio">El folio de esa venta en la caja principal.</param>
+/// <param name="Error">Si no se pudo buscar: lo que contestó.</param>
+public sealed record LoQueEncuentraElTicket(Guid? Id, string? Folio, string? Error = null);
+
+/// <summary>
+/// Una revisión del cuadre: qué se revisó, si cuadra y, si no, cada diferencia. Las notas son lo que cuadra pero conviene ver
+/// (la venta que la caja principal tiene con otro folio, que su ticket encuentra): no cambian si cuadra.
+/// </summary>
 public sealed record Revision(string Que, bool Bien, IReadOnlyList<string> Detalles)
 {
-    public static Revision De(string que, List<string> diferencias, string? siCuadra = null) =>
-        new(que, diferencias.Count == 0, diferencias.Count == 0 && siCuadra is not null ? [siCuadra] : diferencias);
+    public IReadOnlyList<string> Notas { get; init; } = [];
+
+    public static Revision De(string que, List<string> diferencias, string? siCuadra = null, IReadOnlyList<string>? notas = null) =>
+        new(que, diferencias.Count == 0, diferencias.Count == 0 && siCuadra is not null ? [siCuadra] : diferencias) { Notas = notas ?? [] };
 }
 
 /// <summary>
 /// El cuadre del día (docs/prueba-sucursales-linux.md, «Cuadre»: ninguna venta perdida ni duplicada; tickets, cortes y
-/// existencias cuadran): lo que cada caja cobró está una vez en la caja principal, con su folio y su total; los folios de cada
+/// existencias cuadran): lo que cada caja cobró está una vez en la caja principal, con su folio y su total (o con otro, con una
+/// nota, si la caja la cobró con su copia y el folio de su ticket la encuentra: <see cref="Ventas"/>); los folios de cada
 /// caja van seguidos; lo que vendió sin conexión subió una vez; la cuenta de cada turno es la del libro de la caja y su corte
 /// cuadra al centavo; y cada producto que se movió bajó lo que se vendió menos lo que se devolvió, con su existencia igual a la
 /// suma de su kardex, también en la copia de cada caja.
@@ -61,7 +81,7 @@ public static class Cuadre
         var revisiones = new List<Revision>();
         foreach (var caja in cajas)
         {
-            revisiones.Add(Ventas(caja, servicio.Ventas.GetValueOrDefault(caja.Numero) ?? []));
+            revisiones.Add(Ventas(caja, servicio.Ventas.GetValueOrDefault(caja.Numero) ?? [], servicio.Tickets));
             revisiones.Add(Folios(caja));
             revisiones.Add(Bandeja(caja, servicio.Bandejas.GetValueOrDefault(caja.Numero) ?? []));
             revisiones.Add(Turno(caja, servicio.Resumenes.GetValueOrDefault(caja.Numero), servicio.TurnosAbiertos.GetValueOrDefault(caja.Numero)));
@@ -78,10 +98,16 @@ public static class Cuadre
         return revisiones;
     }
 
-    /// <summary>Lo que cobró la caja está en la caja principal una vez, con su folio, su total y si se canceló; y nada de más.</summary>
-    public static Revision Ventas(LibroDeCaja caja, IReadOnlyList<VentaDelDiaDto> delServicio)
+    /// <summary>
+    /// Lo que cobró la caja está en la caja principal una vez, con su folio, su total y si se canceló; y nada de más. Con otro folio
+    /// solo cuadra lo que dice <see cref="OtroFolio"/>, con una nota; su total y si se canceló se revisan igual.
+    /// </summary>
+    /// <param name="tickets">Lo que encuentra el folio del ticket de cada venta que se buscó (<see cref="DelServicio.Tickets"/>).</param>
+    public static Revision Ventas(LibroDeCaja caja, IReadOnlyList<VentaDelDiaDto> delServicio,
+        IReadOnlyDictionary<Guid, LoQueEncuentraElTicket>? tickets = null)
     {
         var diferencias = new List<string>();
+        var notas = new List<string>();
         var alla = delServicio.GroupBy(v => v.Id).ToDictionary(g => g.Key, g => g.ToList());
         foreach (var dobles in caja.Ventas.GroupBy(v => v.VentaId).Where(g => g.Count() > 1))
             diferencias.Add($"La caja anotó dos veces la venta {dobles.First().Folio}.");
@@ -97,7 +123,13 @@ public static class Cuadre
                 diferencias.Add($"Duplicada: la venta {venta.Folio} está {suyas.Count} veces en la caja principal.");
             var suya = suyas[0];
             if (suya.Folio != venta.Folio)
-                diferencias.Add($"La venta {venta.Folio} quedó en la caja principal con el folio {suya.Folio}.");
+            {
+                if (OtroFolio(venta, suya, tickets?.GetValueOrDefault(venta.VentaId)) is { } diferencia)
+                    diferencias.Add(diferencia);
+                else
+                    notas.Add($"La venta {venta.Folio} quedó en la caja principal con el folio {suya.Folio}; su ticket la encuentra.");
+            }
+            // Con la nota también: el folio no dice nada de su total ni de si se canceló.
             if (suya.TotalCentavos != venta.TotalCentavos)
                 diferencias.Add($"La venta {venta.Folio}: la caja cobró {Formato.Dinero(venta.TotalCentavos)}, "
                     + $"la caja principal dice {Formato.Dinero(suya.TotalCentavos)}.");
@@ -114,8 +146,32 @@ public static class Cuadre
         return Revision.De($"{caja.Nombre}: ninguna venta perdida ni duplicada", diferencias,
             $"{Cuantas(caja.Ventas.Count, "La venta que cobró", "Las {0} ventas que cobró")} ({sinConexion} sin conexión) "
             + $"{(caja.Ventas.Count == 1 ? "está" : "están")} "
-            + $"una vez en la caja principal, con su folio y su total, y no tiene ninguna de más "
-            + $"({Cuantas(caja.Ventas.Count(v => v.Cancelada), "ninguna cancelada", "una cancelada", "{0} canceladas")}, como allá).");
+            + $"una vez en la caja principal, con su folio y su total"
+            + (notas.Count == 0 ? "" : $" ({Cuantas(notas.Count, "una", "{0}")} con otro folio en la caja principal, que su ticket encuentra)")
+            + $", y no tiene ninguna de más "
+            + $"({Cuantas(caja.Ventas.Count(v => v.Cancelada), "ninguna cancelada", "una cancelada", "{0} canceladas")}, como allá).", notas);
+    }
+
+    /// <summary>
+    /// La venta está en la caja principal con otro folio que el de su ticket. Cuadra, con una nota, solo si la caja la cobró con su
+    /// copia y el folio de su ticket la encuentra a ella: pasó el plazo del cobro y la caja principal sí la había guardado; al subir,
+    /// anotó el folio impreso (auditoría 2, A3-50). Si no, la diferencia y por qué (null: cuadra).
+    /// </summary>
+    private static string? OtroFolio(VentaSimulada venta, VentaDelDiaDto suya, LoQueEncuentraElTicket? ticket)
+    {
+        var otro = $"La venta {venta.Folio} quedó en la caja principal con el folio {suya.Folio}";
+        if (venta.EnLinea)
+            return $"{otro}, y se cobró en línea.";
+        if (ticket is null)
+            return $"{otro}; no se buscó qué encuentra su ticket.";
+        if (ticket.Error is { } error)
+            return $"{otro}; no se pudo buscar su ticket {venta.Folio}: {error}";
+        if (ticket.Id is not { } id)
+            return $"{otro}, y su ticket {venta.Folio} no la encuentra.";
+        if (id != venta.VentaId)
+            return $"{otro}, y su ticket {venta.Folio} encuentra otra venta: la del folio {ticket.Folio} ({id}), "
+                + $"no esta, la del folio {suya.Folio} ({venta.VentaId}).";
+        return null;
     }
 
     /// <summary>

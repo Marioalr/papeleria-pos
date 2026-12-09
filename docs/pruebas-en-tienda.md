@@ -1924,19 +1924,35 @@ repositorio.
    ella cada trabajo que ya midió (por eso la cola conserva los documentos). Solo hojas de prueba:
    1. En la Configuración de la caja 2, «Agregar una impresora»: la L5590, con su IP. Sale con su número (la 2 si la caja 2 tenía una).
    2. Su cola en la caja 2 con «Conservar documentos impresos» (como administrador: `Set-Printer -Name "<cola>" -KeepPrintedJobs $true`).
-   3. Cerrar la caja, **copiar `C:\ProgramData\PapeleriaPos\Caja\caja.json` a `caja.json.antes`** (para regresarlo tal cual) y, en
-      `caja.json`, junto a `ColaImpresion` (que se queda igual):
+   3. Cerrar la caja, **copiar `C:\ProgramData\PapeleriaPos\Caja\caja.json` a `caja.json.antes`** (para regresarlo tal cual) y abrir
+      `caja.json` con el Bloc de notas. `ColaImpresion` se queda igual. **Buscar `"ColasImpresion": null`** (la caja lo deja ahí al
+      guardar, casi siempre en el último renglón) y cambiar ese renglón por este, con el número que dio la Configuración:
 
       ```json
       "ColasImpresion": [ { "Cola": "<cola de la L5590>", "Impresora": 2 } ]
       ```
 
-      con el número que dio la Configuración.
-   4. Abrir la caja: en `registros\caja-AAAA-MM-DD.log`, «Vigilando «…» (driver EPSON L5590 Series, …, EMF: sí) (impresora 2)». Con
-      «EMF: no», su driver no deja medir: se estima por páginas (anotarlo).
+      **La coma:** casi siempre es el último renglón antes de la `}` final, y va **sin coma**. Solo lleva coma al final si abajo sigue
+      otro ajuste. Si no hay ningún renglón `"ColasImpresion"`, se agrega antes de la `}` final, y el renglón de arriba debe terminar en
+      coma. Una coma de más o de menos y la caja dice «La caja no pudo abrir.» y se cierra: se regresa `caja.json.antes` y se vuelve a
+      intentar. **Nunca dos `"ColasImpresion"`:** gana el de abajo, y si es el `null`, la caja vigila solo `ColaImpresion` y no avisa
+      (así pasó el 2026-12-09).
+   4. Abrir la caja y revisar que lo tomó: en su registro, `%LocalAppData%\PapeleriaPos\registros\caja-AAAA-MM-DD.log` de la cuenta de
+      Windows con que se usa la caja, sale un «Agente de impresión:» por cada cola, y en el
+      renglón de abajo:
+
+      ```
+      Vigilando «<cola de la L5590>» (driver EPSON L5590 Series, puerto <puerto>, conserva impresos: sí, EMF: sí). (impresora 2)
+      ```
+
+      El « (impresora 2)» al final dice que la tomó de `ColasImpresion`. Si solo sale el «Vigilando» de la cola de `ColaImpresion` (sin
+      «(impresora …)»), la caja no leyó la lista: revisar que no haya dos `"ColasImpresion"`. Con «conserva impresos: no», falta el paso 2.
+      Con «EMF: no», su driver no deja medir: se estima por páginas (anotarlo).
    5. Una hoja de prueba en la L5590 desde la caja 2: en F2 sale con el chip «L5590» y su precio; en la Configuración, su contador sube
       (o no, si no lo da). Marcarla «No vendida» al terminar.
-   6. Para quitarlo: regresar `caja.json.antes` a `caja.json` (o borrar la línea de `ColasImpresion`), quitar «Conservar documentos
+   6. Para quitarlo: regresar `caja.json.antes` a `caja.json` (o dejar `ColasImpresion` otra vez como `"ColasImpresion": null`; si la
+      caja ya guardó `caja.json`, al darse de alta o al aprender otra dirección de la caja principal, la lista ya no está en un renglón
+      sino en varios, de `"ColasImpresion": [` a su `]`, y se cambia todo ese bloque), quitar «Conservar documentos
       impresos» de esa cola (`Set-Printer -Name "<cola>" -KeepPrintedJobs $false`) y dar de baja la L5590 en la Configuración.
 6. **Lo de las WF-6590 con el POS** (cuando se instale donde se imprime en ellas): cada cola en `ColasImpresion` con el número de su
    impresora, y la IP de cada una en la Configuración. La de `ColaImpresion` sigue siendo la 1.

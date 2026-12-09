@@ -10,6 +10,7 @@ using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.Wpf;
 using PapeleriaPos.Interfaz;
 using Xunit.Abstractions;
+using Xunit.Sdk;
 using ComponentBase = Microsoft.AspNetCore.Components.ComponentBase;
 
 namespace PapeleriaPos.Caja.Pruebas;
@@ -47,13 +48,13 @@ public sealed class PanelDeTramitesTests(ITestOutputHelper salida) : IDisposable
         var resultado = await EnUnaVentanaAsync(async (ventana, vista, capa) =>
         {
             var panel = Panel(ventana, vista, capa);
-            var primero = await AbrirAsync(panel, capa);
+            var primero = await AbrirAsync(panel, capa, "el primero");
             // Medido, no supuesto: ¿el SDK da el mismo objeto si se le pide dos veces el entorno del MISMO panel abierto?
             var pagina = capa.Children.OfType<WebView2>().Last().CoreWebView2;
             var mismoObjeto = ReferenceEquals(pagina.Environment, pagina.Environment);
-            await panel.CerrarAsync();
-            var segundo = await AbrirAsync(panel, capa);
-            await panel.CerrarAsync();
+            await CerrarAsync(panel, "el primero");
+            var segundo = await AbrirAsync(panel, capa, "el segundo");
+            await CerrarAsync(panel, "el segundo");
             return (primero, segundo, mismoObjeto, Caja: vista.WebView.CoreWebView2.Environment.UserDataFolder, Creados: panel.NavegadoresCreados);
         });
 
@@ -78,14 +79,14 @@ public sealed class PanelDeTramitesTests(ITestOutputHelper salida) : IDisposable
             {
                 var panel = Panel(ventana, vista, capa);
                 // Con su espera de siempre: el nuevo espera a que el de antes termine de cerrarse.
-                await AbrirAsync(panel, capa);
+                await AbrirAsync(panel, capa, "el primero");
                 _ = panel.CerrarAsync();
-                var esperando = await AbrirAsync(panel, capa);
+                var esperando = await AbrirAsync(panel, capa, "el que espera el cierre");
                 // Sin espera: el de antes se suelta como esté (SoltarElDeAntes) y el nuevo abre igual.
                 TramiteEnCurso.EsperaDelCierre = TimeSpan.Zero;
                 _ = panel.CerrarAsync();
-                var soltando = await AbrirAsync(panel, capa);
-                await panel.CerrarAsync();
+                var soltando = await AbrirAsync(panel, capa, "el que suelta al de antes");
+                await CerrarAsync(panel, "el que suelta al de antes");
                 return (esperando, soltando, Caja: vista.WebView.CoreWebView2.Environment.UserDataFolder);
             });
             Revisar(resultado.esperando, resultado.Caja);
@@ -112,24 +113,24 @@ public sealed class PanelDeTramitesTests(ITestOutputHelper salida) : IDisposable
         {
             var panel = Panel(ventana, vista, capa);
             var vueltas = new List<Vuelta>();
-            var primero = await AbrirAsync(panel, capa);
+            var primero = await AbrirAsync(panel, capa, "cliente 1");
             vueltas.Add(new Vuelta(primero, TimeSpan.Zero, NavegadorDe(capa), Megas(primero.Entorno)));
             for (var i = 1; i < Clientes; i++)
-                vueltas.Add(await SiguienteClienteAsync(panel, capa));
+                vueltas.Add(await SiguienteClienteAsync(panel, capa, $"cliente {i + 1}"));
             // Lo que tarda el cierre solo (borrar lo del perfil), esperándolo.
             var reloj = Stopwatch.StartNew();
-            await panel.CerrarAsync();
+            await CerrarAsync(panel, $"cliente {Clientes}");
             var cierre = reloj.Elapsed;
             // Sin panel un rato (entre clientes, sin prisa): ¿su navegador sigue vivo, o el siguiente lo vuelve a arrancar?
             var navegadorAntes = vueltas[^1].Navegador;
             await Task.Delay(TimeSpan.FromSeconds(5));
             var sigueVivo = Vivo(navegadorAntes);
-            var despues = await AbrirAsync(panel, capa);
+            var despues = await AbrirAsync(panel, capa, "el de después de 5 s sin panel");
             var navegadorDespues = NavegadorDe(capa);
             // Y el cliente que sigue en cuanto se cobró: ¿los ~2 s del cliente 2 se pagan una vez por caja, o cada vez que el navegador
             // vuelve a arrancar tras estar sin panel?
-            var siguienteDespues = await SiguienteClienteAsync(panel, capa);
-            await panel.CerrarAsync();
+            var siguienteDespues = await SiguienteClienteAsync(panel, capa, "el siguiente, en cuanto se cobró");
+            await CerrarAsync(panel, "el siguiente, en cuanto se cobró");
             return (vueltas, cierre, sigueVivo, despues, siguienteDespues, navegadorAntes, navegadorDespues,
                 Caja: vista.WebView.CoreWebView2.Environment.UserDataFolder, Creados: panel.NavegadoresCreados,
                 QuedanPaneles: capa.Children.OfType<WebView2>().Count());
@@ -156,6 +157,12 @@ public sealed class PanelDeTramitesTests(ITestOutputHelper salida) : IDisposable
     /// <summary>Cuántos clientes seguidos en la vuelta larga.</summary>
     private const int ClientesDeLaVueltaLarga = 100;
 
+    /// <summary>
+    /// La vuelta larga entera: por debajo del corte por inactividad del CI (10 min, --blame-hang), para que una espera que no regresa
+    /// falle aquí, con su paso, y no en el corte sin decir nada (Pruebas 48274475025). Cada cliente tarda ~0.2 s.
+    /// </summary>
+    private static readonly TimeSpan PlazoDeLaVueltaLarga = TimeSpan.FromMinutes(8);
+
     [Fact]
     public async Task Cien_clientes_seguidos_no_dejan_paneles_en_la_capa()
     {
@@ -163,14 +170,14 @@ public sealed class PanelDeTramitesTests(ITestOutputHelper salida) : IDisposable
         var resultado = await EnUnaVentanaAsync(async (ventana, vista, capa) =>
         {
             var panel = Panel(ventana, vista, capa);
-            var primero = await AbrirAsync(panel, capa);
+            var primero = await AbrirAsync(panel, capa, "cliente 1");
             var vueltas = new List<Vuelta> { new(primero, TimeSpan.Zero, NavegadorDe(capa), Megas(primero.Entorno)) };
             for (var i = 1; i < ClientesDeLaVueltaLarga; i++)
-                vueltas.Add(await SiguienteClienteAsync(panel, capa));
-            await panel.CerrarAsync();
+                vueltas.Add(await SiguienteClienteAsync(panel, capa, $"cliente {i + 1}"));
+            await CerrarAsync(panel, $"cliente {ClientesDeLaVueltaLarga}");
             return (vueltas, Caja: vista.WebView.CoreWebView2.Environment.UserDataFolder, Creados: panel.NavegadoresCreados,
                 QuedanPaneles: capa.Children.OfType<WebView2>().Count());
-        }, TimeSpan.FromMinutes(10));
+        }, PlazoDeLaVueltaLarga);
 
         var (vueltas, caja, creados, quedanPaneles) = resultado;
         foreach (var n in new[] { 1, 25, 50, 75, 100 })
@@ -186,12 +193,17 @@ public sealed class PanelDeTramitesTests(ITestOutputHelper salida) : IDisposable
     /// <summary>Un cliente de la hora pico: el de antes se cierra y el siguiente se pide en seguida, sin esperar el cierre.</summary>
     private sealed record Vuelta(Abierto Abierto, TimeSpan EsperandoElCierre, int Navegador, double Megas);
 
-    private static async Task<Vuelta> SiguienteClienteAsync(PanelDeTramitesDeWindows panel, Canvas capa)
+    /// <summary>
+    /// <paramref name="quien"/> pide el suyo en cuanto se cobró: el de antes se cierra mientras abre el suyo. El cierre de antes se espera
+    /// con el límite de la caja (<see cref="LimiteDelCierre"/>), no sin límite: en la caja nadie lo espera más que eso.
+    /// </summary>
+    private async Task<Vuelta> SiguienteClienteAsync(PanelDeTramitesDeWindows panel, Canvas capa, string quien)
     {
         var desde = Stopwatch.StartNew();
         var cierreDeAntes = panel.CerrarAsync();
-        var abriendo = AbrirAsync(panel, capa);
-        await cierreDeAntes;
+        var abriendo = AbrirAsync(panel, capa, quien, mientrasSeCierra: true);
+        // Sin marcar: el último paso que empezó sigue siendo abrir el suyo (que también espera ese cierre, dentro del panel).
+        await PasoAsync($"{quien}: esperar que se cierre el de antes (ClearBrowsingDataAsync)", cierreDeAntes, LimiteDelCierre, marcar: false);
         var espera = desde.Elapsed;
         var abierto = await abriendo;
         return new Vuelta(abierto, espera, NavegadorDe(capa), Megas(abierto.Entorno));
@@ -211,22 +223,22 @@ public sealed class PanelDeTramitesTests(ITestOutputHelper salida) : IDisposable
         var resultado = await EnUnaVentanaAsync(async (ventana, vista, capa) =>
         {
             var panel = Panel(ventana, vista, capa);
-            var primero = await AbrirAsync(panel, capa);
+            var primero = await AbrirAsync(panel, capa, "el de la versión de antes");
             var navegador = NavegadorDe(capa);
             panel.SeInstaloUnWebView2Nuevo();
             var vueltas = new List<Vuelta>();
             for (var i = 0; i < 3; i++)
-                vueltas.Add(await SiguienteClienteAsync(panel, capa));
+                vueltas.Add(await SiguienteClienteAsync(panel, capa, $"cliente {i + 2} con la versión nueva instalada"));
             var creadosEnLaHoraPico = panel.NavegadoresCreados;
-            await panel.CerrarAsync();
+            await CerrarAsync(panel, "el último con la versión nueva instalada");
             // Sin panel: su navegador termina solo (en la hora pico terminó en menos de 5 s) y el panel lo suelta.
             var reloj = Stopwatch.StartNew();
             while (reloj.Elapsed < TimeSpan.FromSeconds(30) && !LoQueSeAnoto().Contains("el siguiente trámite usa el WebView2 nuevo"))
                 await Task.Delay(100);
             var solto = reloj.Elapsed;
-            var despues = await AbrirAsync(panel, capa);
+            var despues = await AbrirAsync(panel, capa, "el de después de que terminó el de antes");
             var navegadorDespues = NavegadorDe(capa);
-            await panel.CerrarAsync();
+            await CerrarAsync(panel, "el de después de que terminó el de antes");
             return (primero, vueltas, creadosEnLaHoraPico, solto, despues, navegador, navegadorDespues,
                 Caja: vista.WebView.CoreWebView2.Environment.UserDataFolder, Creados: panel.NavegadoresCreados);
         });
@@ -253,14 +265,14 @@ public sealed class PanelDeTramitesTests(ITestOutputHelper salida) : IDisposable
         var resultado = await EnUnaVentanaAsync(async (ventana, vista, capa) =>
         {
             var panel = Panel(ventana, vista, capa);
-            await AbrirAsync(panel, capa);
+            await AbrirAsync(panel, capa, "el primero");
             var navegador = NavegadorDe(capa);
             var deLaCaja = (int)vista.WebView.CoreWebView2.BrowserProcessId;
-            await panel.CerrarAsync();
+            await CerrarAsync(panel, "el primero");
             // En seguida, antes de que termine solo por estar sin panel (en la hora pico terminó en menos de 5 s).
             var anotado = await MatarAsync(navegador, deLaCaja);
-            var siguiente = await AbrirAsync(panel, capa);
-            await panel.CerrarAsync();
+            var siguiente = await AbrirAsync(panel, capa, "el siguiente");
+            await CerrarAsync(panel, "el siguiente");
             return (anotado, siguiente, Caja: vista.WebView.CoreWebView2.Environment.UserDataFolder, Creados: panel.NavegadoresCreados);
         });
         salida.WriteLine($"CAÍDA SIN PANEL: «se cayó» anotado en {resultado.anotado.TotalMilliseconds:0} ms; el siguiente tardó {resultado.siguiente.Tardo.TotalMilliseconds:0} ms; creados {resultado.Creados}");
@@ -275,14 +287,14 @@ public sealed class PanelDeTramitesTests(ITestOutputHelper salida) : IDisposable
         var resultado = await EnUnaVentanaAsync(async (ventana, vista, capa) =>
         {
             var panel = Panel(ventana, vista, capa);
-            var primero = await AbrirAsync(panel, capa);
+            var primero = await AbrirAsync(panel, capa, "el primero");
             var navegador = NavegadorDe(capa);
             var deLaCaja = (int)vista.WebView.CoreWebView2.BrowserProcessId;
             var anotado = await MatarAsync(navegador, deLaCaja);
             // Lo que haría quien atiende: pide el siguiente trámite (abrir cierra el de antes).
-            var siguiente = await AbrirAsync(panel, capa);
+            var siguiente = await AbrirAsync(panel, capa, "el siguiente");
             var paneles = capa.Children.OfType<WebView2>().Count();
-            await panel.CerrarAsync();
+            await CerrarAsync(panel, "el siguiente");
             return (primero, anotado, siguiente, paneles, Caja: vista.WebView.CoreWebView2.Environment.UserDataFolder, Creados: panel.NavegadoresCreados);
         });
         salida.WriteLine($"CAÍDA CON PANEL: el primero tardó {resultado.primero.Tardo.TotalMilliseconds:0} ms; «se cayó» anotado en {resultado.anotado.TotalMilliseconds:0} ms; "
@@ -365,8 +377,8 @@ public sealed class PanelDeTramitesTests(ITestOutputHelper salida) : IDisposable
             }
             File.Delete(CarpetaDelNavegador);
             // «Reintentar»: el navegador que falló no se quedó guardado; se crea otro.
-            var segundo = await AbrirAsync(panel, capa);
-            await panel.CerrarAsync();
+            var segundo = await AbrirAsync(panel, capa, "el de Reintentar");
+            await CerrarAsync(panel, "el de Reintentar");
             return (primero, segundo, Caja: vista.WebView.CoreWebView2.Environment.UserDataFolder, Creados: panel.NavegadoresCreados);
         });
         Assert.NotNull(resultado.primero);
@@ -806,27 +818,98 @@ public sealed class PanelDeTramitesTests(ITestOutputHelper salida) : IDisposable
 
     private string LoQueSeAnoto() => File.Exists(Registro.ArchivoDeHoy) ? File.ReadAllText(Registro.ArchivoDeHoy) : "";
 
-    /// <summary>Abre un trámite en blanco y dice qué pasó: si abrir tronó, si la página cargó, y el perfil y la carpeta que tuvo el panel.</summary>
-    private static async Task<Abierto> AbrirAsync(PanelDeTramitesDeWindows panel, Canvas capa)
+    /// <summary>
+    /// Abre un trámite en blanco y dice qué pasó: si abrir tronó, si la página cargó, y el perfil y la carpeta que tuvo el panel. Abrir y
+    /// cargar son dos pasos con su límite (<see cref="PasoAsync"/>): si uno no regresa, la prueba falla diciendo de quién y en cuál.
+    /// </summary>
+    private async Task<Abierto> AbrirAsync(PanelDeTramitesDeWindows panel, Canvas capa, string quien, bool mientrasSeCierra = false)
     {
         // La política deja about:blank (PoliticaDeNavegacion.Permite): que la página no cargue o se bloquee no sería por ella.
         Assert.True(new PoliticaDeNavegacion(["localhost"]).Permite(new Uri("about:blank")));
         var atrapa = new LoQueDiceElPanel();
         var reloj = Stopwatch.StartNew();
+        var (creadosAntes, panelesAntes) = (panel.NavegadoresCreados, capa.Children.OfType<WebView2>().ToHashSet());
+        var abrir = $"{quien}: abrir el suyo{(mientrasSeCierra ? " mientras se cierra el de antes" : "")} "
+            + "(panel.AbrirAsync: el cierre de antes, CreateAsync, EnsureCoreWebView2Async)";
         try
         {
-            await panel.AbrirAsync(new Uri("about:blank"), new PoliticaDeNavegacion(["localhost"]), atrapa);
+            Marcar(abrir);
+            await PasoAsync(abrir, panel.AbrirAsync(new Uri("about:blank"), new PoliticaDeNavegacion(["localhost"]), atrapa),
+                estado: () => ComoVaElPanel(panel, capa, creadosAntes, panelesAntes));
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not XunitException)
         {
             return new Abierto(ex, null, null, null, null, null, reloj.Elapsed);
         }
-        await atrapa.Termino.Task;
+        await PasoAsync($"{quien}: cargar about:blank (NavigationCompleted)", atrapa.Termino.Task,
+            estado: () => $"Lo que dijo el panel: {atrapa.Resultado ?? "nada"}.");
         var tardo = reloj.Elapsed;
         var pagina = capa.Children.OfType<WebView2>().Last().CoreWebView2;
         return new Abierto(null, atrapa.Resultado, pagina.Profile.ProfileName, pagina.Profile.IsInPrivateModeEnabled, pagina.Environment.UserDataFolder,
             pagina.Environment, tardo);
     }
+
+    // ── Los pasos con nombre y su límite (Pruebas 48274475025: la vuelta larga se quedó esperando 10 min y el corte del CI la mató sin
+    //    decir dónde). Cada paso tiene su límite y, si no regresa, la prueba falla con quién y cuál. El último que empezó queda marcado,
+    //    para el límite de toda la prueba: si el hilo de la ventana está bloqueado (no esperando), el límite del paso no puede hablar,
+    //    porque regresa en ese hilo; el de la prueba sí. ──
+
+    /// <summary>Lo que se espera a un paso: abrir, cargar about:blank, la página de la caja. En el CI cada uno tarda menos de 3 s.</summary>
+    private static readonly TimeSpan PlazoDelPaso = TimeSpan.FromSeconds(60);
+
+    /// <summary>
+    /// El cierre de un panel (ClearBrowsingDataAsync): la espera de la caja (TramiteEnCurso.EsperaDelCierre, 10 s) y 5 s de margen. Fija:
+    /// una prueba cambia EsperaDelCierre mientras corre.
+    /// </summary>
+    private static readonly TimeSpan LimiteDelCierre = TimeSpan.FromSeconds(15);
+
+    /// <summary>El último paso que empezó y cuándo: se escribe en el hilo de la ventana y se lee desde el límite de la prueba, en otro.</summary>
+    private volatile string _paso = "ninguno todavía";
+
+    private long _pasoDesde = Stopwatch.GetTimestamp();
+
+    private void Marcar(string paso)
+    {
+        _paso = paso;
+        Interlocked.Exchange(ref _pasoDesde, Stopwatch.GetTimestamp());
+    }
+
+    /// <summary>El último paso que empezó (o «después de» él, si ya regresó), para el mensaje del límite de la prueba.</summary>
+    private string UltimoPaso() => $"«{_paso}», hace {Stopwatch.GetElapsedTime(Interlocked.Read(ref _pasoDesde)).TotalSeconds:0} s";
+
+    /// <summary>
+    /// Un paso con nombre: si no regresa en <paramref name="limite"/> (<see cref="PlazoDelPaso"/>), la prueba falla diciendo cuál, y
+    /// <paramref name="estado"/> lo que se ve en ese momento.
+    /// </summary>
+    private async Task PasoAsync(string paso, Task tarea, TimeSpan? limite = null, Func<string>? estado = null, bool marcar = true)
+    {
+        if (marcar)
+            Marcar(paso);
+        var plazo = limite ?? PlazoDelPaso;
+        if (await Task.WhenAny(tarea, Task.Delay(plazo)) != tarea)
+            throw new XunitException($"Se quedó en «{paso}»: no regresó en {plazo.TotalSeconds:0} s.{(estado is null ? "" : " " + estado())}");
+        await tarea;
+        // Ya regresó: lo que siga (una espera sin nombre, o el hilo ocupado en lo de la prueba) es después de él, no él.
+        if (marcar)
+            Marcar($"después de «{paso}»");
+    }
+
+    /// <summary>Cómo va el panel cuando abrir no regresó: si ya creó su navegador, si ya puso el suyo en la capa y si ese ya tiene CoreWebView2.</summary>
+    /// <remarks>El suyo es el que no estaba antes de abrir: el de antes puede seguir en la capa mientras se cierra, o ya no.</remarks>
+    private static string ComoVaElPanel(PanelDeTramitesDeWindows panel, Canvas capa, int creadosAntes, IReadOnlySet<WebView2> panelesAntes)
+    {
+        var paneles = capa.Children.OfType<WebView2>().ToList();
+        var ultimo = paneles.LastOrDefault(p => !panelesAntes.Contains(p));
+        var suyo = ultimo is null ? "el suyo todavía no está en la capa (antes de EnsureCoreWebView2Async: el cierre de antes o CreateAsync)"
+            : ultimo.CoreWebView2 is null ? "el suyo está en la capa sin CoreWebView2 (EnsureCoreWebView2Async no regresó)"
+            : "el suyo ya tiene CoreWebView2";
+        return $"Navegadores creados por el panel: {creadosAntes} antes, {panel.NavegadoresCreados} ahora; paneles en la capa: {panelesAntes.Count} antes, "
+            + $"{paneles.Count} ahora; {suyo}.";
+    }
+
+    /// <summary>Cierra el panel esperando el cierre como mucho <see cref="LimiteDelCierre"/>.</summary>
+    private Task CerrarAsync(PanelDeTramitesDeWindows panel, string quien) =>
+        PasoAsync($"{quien}: cerrar el panel (ClearBrowsingDataAsync)", panel.CerrarAsync(), LimiteDelCierre);
 
     /// <summary>Abrió y cargó, con el perfil «Tramites» InPrivate y en otra carpeta que la de la página de la caja.</summary>
     private void Revisar(Abierto abierto, string carpetaDeLaCaja)
@@ -845,14 +928,23 @@ public sealed class PanelDeTramitesTests(ITestOutputHelper salida) : IDisposable
     /// Una ventana como la de la caja (la página de la caja y la capa del trámite encima), en el hilo de WPF de las pruebas: lo de
     /// adentro corre ahí, ya con la página de la caja lista. Lo que tarde más de <see cref="Plazo"/> falla en lugar de esperar para siempre.
     /// </summary>
-    private static async Task<T> EnUnaVentanaAsync<T>(Func<Window, VistaDeLaCaja, Canvas, Task<T>> prueba, TimeSpan? plazo = null)
+    /// <remarks>
+    /// Si no termina, el mensaje dice el último paso que empezó (<see cref="Marcar"/>): lo de cada prueba que use los pasos con nombre
+    /// (<see cref="AbrirAsync"/>, <see cref="CerrarAsync(PanelDeTramitesDeWindows, string)"/>, la vuelta de cada cliente), y si no, lo de
+    /// aquí. Si cerrar la ventana al final truena (un WebView2 a medias) en una prueba que ya falló, se anota y se queda el mensaje de la
+    /// prueba; en una que pasó, la hace fallar, como siempre.
+    /// </remarks>
+    private async Task<T> EnUnaVentanaAsync<T>(Func<Window, VistaDeLaCaja, Canvas, Task<T>> prueba, TimeSpan? plazo = null)
     {
         var limite = plazo ?? Plazo;
+        Marcar("esperar el hilo de la ventana de las pruebas (lo de la prueba de antes no lo soltó)");
         var tarea = HiloDeWpf.Despachador.InvokeAsync(async () =>
         {
             Window? ventana = null;
+            Exception? fallo = null;
             try
             {
+                Marcar("crear la ventana y la página de la caja");
                 var vista = new VistaDeLaCaja { HostPage = Path.Combine(AppContext.BaseDirectory, "wwwroot", "index.html") };
                 vista.RootComponents.Add(new RootComponent { Selector = "#app", ComponentType = typeof(PaginaVacia) });
                 var servicios = new ServiceCollection();
@@ -870,17 +962,47 @@ public sealed class PanelDeTramitesTests(ITestOutputHelper salida) : IDisposable
                     Content = rejilla,
                 };
                 ventana.Show();
-                await lista.Task;
+                await PasoAsync("la página de la caja (BlazorWebViewInitialized)", lista.Task);
+                Marcar("lo de la prueba (sin pasos con nombre)");
                 return await prueba(ventana, vista, capa);
+            }
+            catch (Exception ex)
+            {
+                fallo = ex;
+                throw;
             }
             finally
             {
-                ventana?.Close();
+                var antes = _paso;
+                Marcar($"cerrar la ventana de la prueba (después de «{antes}»)");
+                try
+                {
+                    ventana?.Close();
+                }
+                // Si lo de la prueba ya falló, su mensaje se queda y esto solo se anota. Si pasó, que cerrar truene la hace fallar, como siempre.
+                catch (Exception ex) when (fallo is not null && ex is not OutOfMemoryException)
+                {
+                    Anotar($"Al cerrar la ventana de la prueba (que ya había fallado): {ex.GetType().Name}: {ex.Message}.");
+                }
             }
         }).Task.Unwrap();
         if (await Task.WhenAny(tarea, Task.Delay(limite)) != tarea)
-            Assert.Fail($"El panel no terminó en {limite.TotalSeconds:0} s (¿se quedó esperando a WebView2?).");
+            Assert.Fail($"La prueba no terminó en {limite.TotalSeconds:0} s. Por dónde iba: {UltimoPaso()}. Cada paso tiene su "
+                + $"límite ({PlazoDelPaso.TotalSeconds:0} s; el cierre, {LimiteDelCierre.TotalSeconds:0} s): si el suyo no lo dijo, el hilo de la "
+                + "ventana no está libre (algo lo bloquea), o el paso no tiene límite.");
         return await tarea;
+    }
+
+    /// <summary>A la salida de la prueba, si todavía hay a quién: al final de una prueba que ya falló por tiempo, ya no.</summary>
+    private void Anotar(string linea)
+    {
+        try
+        {
+            salida.WriteLine(linea);
+        }
+        catch (InvalidOperationException)
+        {
+        }
     }
 
     /// <summary>

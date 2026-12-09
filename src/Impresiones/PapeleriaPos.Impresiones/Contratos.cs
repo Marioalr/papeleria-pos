@@ -17,8 +17,26 @@ public sealed record AjustesTrabajoDto(
 
 /// <summary>Cobertura de tinta de una página (fracciones 0..1) y su área en pulgadas cuadradas.</summary>
 /// <param name="AnchoPulg">Al cotizar (2026-11-08), el tamaño de la página del PDF: se ajusta a la hoja como al imprimirla. El agente no lo manda.</param>
+/// <param name="Hojas">
+/// Con póster, la cobertura de cada una de sus hojas, de izquierda a derecha y de arriba abajo (P3-a, 2026-12-07): solo para verla en F2. Vacía
+/// sin póster, de un agente de antes o de una página estimada; un servicio de antes la ignora.
+/// </param>
 public sealed record CoberturaPaginaDto(
-    double C, double M, double Y, double K, double Gris, double AreaPulg2, bool ConColor, double? AnchoPulg = null, double? AltoPulg = null);
+    double C, double M, double Y, double K, double Gris, double AreaPulg2, bool ConColor, double? AnchoPulg = null, double? AltoPulg = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    IReadOnlyList<CoberturaHojaDto>? Hojas = null)
+{
+    /// <summary>Las hojas en los términos del cálculo; vacías si no hay.</summary>
+    public IReadOnlyList<Medicion.SheetCoverage>? HojasMedidas() =>
+        Hojas is { Count: > 0 } h ? [.. h.Select(x => new Medicion.SheetCoverage(x.C, x.M, x.Y, x.K, x.Gris))] : null;
+
+    /// <summary>Las hojas para mandarlas; vacías si no hay.</summary>
+    public static IReadOnlyList<CoberturaHojaDto>? HojasDe(IReadOnlyList<Medicion.SheetCoverage>? hojas) =>
+        hojas is { Count: > 0 } h ? [.. h.Select(x => new CoberturaHojaDto(x.C, x.M, x.Y, x.K, x.Gray))] : null;
+}
+
+/// <summary>La cobertura de una hoja de un póster (fracciones 0..1 sobre la hoja).</summary>
+public sealed record CoberturaHojaDto(double C, double M, double Y, double K, double Gris);
 
 /// <summary>Lo que manda el agente de una caja por cada trabajo impreso; el servicio le pone costo y precio.</summary>
 /// <param name="Id">Fijo para ese trabajo (PC, cola, número y hora): si se manda dos veces, se guarda una.</param>
@@ -84,8 +102,12 @@ public sealed record ImpresionPorCobrarDto(
 /// El reparto dentro de cada grupo, la calibración, el factor de tinta y los avisos salen de volver a calcularla con los costos de hoy (los
 /// montos de cada grupo, el costo y el precio son los guardados): F2 lo dice (revisión del PR #311).
 /// </param>
+/// <param name="Poster">
+/// Con póster, cuánta tinta lleva cada una de sus hojas (P3-a, 2026-12-07): «Póster 3×3: 6 hojas con ≈80 % de tinta y 3 con ≈20 %.». Vacío sin
+/// póster o sin la cobertura de sus hojas. Solo se ve: el precio sigue saliendo del promedio de la página.
+/// </param>
 public sealed record DesgloseImpresionDto(string Ajustes, string Medicion, IReadOnlyList<RenglonDesgloseDto> Costo, IReadOnlyList<string> Avisos,
-    bool ConCostosDeHoy = false);
+    bool ConCostosDeHoy = false, string? Poster = null);
 
 /// <summary>Un renglón del desglose: «Tinta cian · 1.2 in² · $0.35». <paramref name="Resaltado"/>: el costo y el precio, en negritas.</summary>
 public sealed record RenglonDesgloseDto(string Nombre, string Detalle, decimal Pesos, bool Resaltado = false);

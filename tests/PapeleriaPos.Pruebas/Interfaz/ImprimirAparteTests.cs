@@ -115,7 +115,7 @@ public sealed class ImprimirAparteTests(ServicioDePrueba servicio) : IClassFixtu
             "el aviso de que no salió");
         Assert.NotNull(await v.Pantalla.BotonAsync("Reintentar"));
         Assert.NotNull(await v.Pantalla.BotonAsync("Verlo en pantalla"));
-        Assert.Contains("Tickets · no salió", await v.Pantalla.TextoAsync());
+        await v.Pantalla.EsperarAsync(t => t.Contains("Tickets · no salió"), "el estado de arriba");
 
         // El siguiente cliente se cobra igual; su ticket espera detrás del que no salió.
         var segundo = await CobrarAsync(v, b.Codigo!);
@@ -131,6 +131,7 @@ public sealed class ImprimirAparteTests(ServicioDePrueba servicio) : IClassFixtu
         Assert.Empty(impresora.Salieron);
 
         sinPapel = false;
+        await TicketeraDePrueba.EsperarDetenidaAsync(cola);
         await v.Pantalla.OprimirAsync(await v.Pantalla.BotonAsync("Reintentar"));
         await TicketeraDePrueba.EsperarAsync(() => impresora.Salieron.Count == 3, "los tres papeles");
         var salieron = impresora.Salieron.ToList();
@@ -138,7 +139,7 @@ public sealed class ImprimirAparteTests(ServicioDePrueba servicio) : IClassFixtu
         Assert.Contains(segundo, salieron[1]);
         Assert.Contains(segundo, salieron[2]);
         await v.Pantalla.EsperarAsync(t => !t.Contains("No salió") && !t.Contains("Tickets · no salió"), "el aviso fuera");
-        Assert.Empty(cola.Pendientes);
+        await TicketeraDePrueba.EsperarVaciaAsync(cola);
         Assert.Empty(v.Pantalla.Errores);
     }
 
@@ -164,6 +165,7 @@ public sealed class ImprimirAparteTests(ServicioDePrueba servicio) : IClassFixtu
             await v.Pantalla.EsperarAsync(t => t.Contains($"«Ticket {segundo}» espera su turno: antes no salió «Ticket {primero}»."), "el segundo en espera");
             Assert.Equal(1, impresora.Intentos);
 
+            await TicketeraDePrueba.EsperarDetenidaAsync(ColaDeImpresion.De(impresora));
             await v.Pantalla.OprimirAsync(await v.Pantalla.BotonAsync("No imprimirlo"));
 
             await TicketeraDePrueba.EsperarAsync(() => impresora.Salieron.Count == 1, "el segundo ticket");
@@ -171,7 +173,7 @@ public sealed class ImprimirAparteTests(ServicioDePrueba servicio) : IClassFixtu
             Assert.Equal(2, impresora.Intentos);
             await v.Pantalla.EsperarAsync(t => t.Contains($"Ticket {segundo} impreso") && !t.Contains("no salió") && !t.Contains("No imprimirlo"),
                 "el segundo impreso, sin aviso");
-            Assert.Empty(ColaDeImpresion.De(impresora).Pendientes);
+            await TicketeraDePrueba.EsperarVaciaAsync(ColaDeImpresion.De(impresora));
             Assert.Contains($"Se dejó sin imprimir «Ticket {primero}» («No imprimirlo»): no salió porque la impresora de tickets no confirmó que lo recibió.",
                 File.ReadAllText(registro.ArchivoDeHoy));
             Assert.Empty(v.Pantalla.Errores);

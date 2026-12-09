@@ -150,6 +150,11 @@ public static class Informe
                 if (revision.Detalles.Count > 30)
                     t.AppendLine($"  - … y {revision.Detalles.Count - 30} más.");
             }
+            // Lo que cuadra pero conviene ver (Revision.Notas): una corrida donde pasa mucho se nota aquí.
+            foreach (var nota in revision.Notas.Take(30))
+                t.AppendLine($"  - Nota: {nota}");
+            if (revision.Notas.Count > 30)
+                t.AppendLine($"  - … y {revision.Notas.Count - 30} notas más.");
         }
         t.AppendLine();
         if (errores.Count > 0)

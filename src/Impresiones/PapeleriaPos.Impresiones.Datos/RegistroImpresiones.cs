@@ -157,7 +157,8 @@ public sealed class RegistroImpresiones(DbContext db, IPosParaImpresiones pos)
             // Solo los que da el driver (revisión del PR #264), como Cotizar.
             PosterSheets = a.HojasDelPoster is 2 or 4 or 9 or 16 ? a.HojasDelPoster : 1,
         };
-        var paginas = paginasMedidas.Select(p => new PageCoverage(p.C, p.M, p.Y, p.K, p.Gris, p.AreaPulg2, p.ConColor)).ToList();
+        var paginas = paginasMedidas.Select(p => new PageCoverage(p.C, p.M, p.Y, p.K, p.Gris, p.AreaPulg2, p.ConColor) { Sheets = p.HojasMedidas() })
+            .ToList();
         return new JobAnalysis(ajustes, paginas, medido ? AnalysisLevel.Measured : AnalysisLevel.Estimated, null, nota, TimeSpan.Zero);
     }
 
@@ -771,8 +772,12 @@ public sealed class RegistroImpresiones(DbContext db, IPosParaImpresiones pos)
             return new DesgloseImpresionDto(string.Join(" · ", ajustes), medicion, [], []);
 
         CostBreakdown? c = null;
+        string? poster = null;
         if (AnalisisGuardado(t.Tipo, t.DetalleJson, t.Medido, t.Paginas, t.Color, t.Duplex, t.Tamano) is { } analisis)
+        {
             c = CostCalculator.Calculate(analisis, await CostosDelTrabajoAsync(t.ImpresoraId, t.SucursalId, ct));
+            poster = DelPoster(analisis);
+        }
         var renglones = new List<RenglonDesgloseDto>();
         // Reparte lo guardado de un grupo entre sus renglones, en proporción a lo que da el cálculo de hoy: en centavos, y lo que sobra del
         // redondeo va al mayor.
@@ -830,7 +835,19 @@ public sealed class RegistroImpresiones(DbContext db, IPosParaImpresiones pos)
         renglones.Add(new("Ganancia", conSuMargen ? Margen(t.DetalleJson) ?? $"{t.MargenPorcentaje:0.#} %" : "",
             (t.PrecioCentavos - t.CostoCentavos) / 100m));
         renglones.Add(new("Precio", precio, t.PrecioCentavos / 100m, true));
-        return new DesgloseImpresionDto(string.Join(" · ", ajustes), medicion, renglones, c?.Warnings ?? [], ConCostosDeHoy: c is not null);
+        return new DesgloseImpresionDto(string.Join(" · ", ajustes), medicion, renglones, c?.Warnings ?? [], ConCostosDeHoy: c is not null, poster);
+    }
+
+    /// <summary>
+    /// Con póster, cuánta tinta lleva cada hoja (P3-a, 2026-12-07; <see cref="PosterGrid.Texto"/>): solo si todas sus páginas traen sus hojas
+    /// (un agente de antes o una página estimada no las traen). Solo se ve; el precio sigue saliendo del promedio de cada página.
+    /// </summary>
+    internal static string? DelPoster(JobAnalysis analisis)
+    {
+        int poster = analisis.Settings.PosterSheets;
+        if (poster < 2 || analisis.Pages.Any(p => p.Sheets?.Count != poster))
+            return null;
+        return PosterGrid.Texto(poster, [.. analisis.Pages.SelectMany(p => p.Sheets!)], analisis.Settings.Color);
     }
 
     /// <summary>Lo que lee el desglose de una impresión (sin su miniatura).</summary>
