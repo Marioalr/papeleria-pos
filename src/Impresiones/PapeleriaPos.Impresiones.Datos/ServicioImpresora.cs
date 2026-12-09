@@ -513,10 +513,6 @@ public sealed class ServicioImpresora(DbContext db, IPosParaImpresiones pos)
     }
 
     /// <summary>
-    /// Lo que contó una impresora para un lote de sus trabajos (<see cref="PageAuditor"/>). Si faltaron caras, el costo baja a lo que
-    /// salió y se avisa: puede ser un atasco o una cancelación en el panel de la impresora.
-    /// </summary>
-    /// <summary>
     /// La última frase del aviso «Impresión incompleta» (2026-12-09): una impresión lenta también la da, si salió después de que se cerró la
     /// cuenta.
     /// </summary>
@@ -526,6 +522,10 @@ public sealed class ServicioImpresora(DbContext db, IPosParaImpresiones pos)
     public const string AvisoPuedeSerPoster = "Es un póster: puede que en el driver se quitaran algunos pedazos, o un atasco, una cancelación en el panel "
         + "o una impresión lenta que la impresora contó tarde: revisa si salió.";
 
+    /// <summary>
+    /// Lo que contó una impresora para un lote de sus trabajos (<see cref="PageAuditor"/>). Si faltaron caras, el costo baja a lo que
+    /// salió y se avisa: puede ser un atasco o una cancelación en el panel de la impresora.
+    /// </summary>
     public async Task AplicarVerificacionAsync(IReadOnlyList<PageAuditor.JobCount> conteo, Impresora? impresora = null, CancellationToken ct = default)
     {
         var cual = impresora is not null && await VariasAsync(impresora.SucursalId, ct) ? $"la {impresora.Nombre}" : "la impresora";

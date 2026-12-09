@@ -1336,13 +1336,13 @@ else
         }
     }
 
+    /// <summary>Lo que dice el chip «Terminó con error» (lo dijo Windows, no el contador).</summary>
+    private const string TerminoConError = "La impresora lo detuvo (atasco o cancelación): revisa cuántas hojas salieron";
+
     /// <summary>
     /// Si se puede cobrar en esta caja: una de Control Print con «Revisar hojas» no (2026-10-29, decidido, por revisar). Aquí solo se
     /// cobraría completa y el cliente pagaría hojas que no salieron: se resuelve en la caja principal y después sale para cobrarse.
     /// </summary>
-    /// <summary>Lo que dice el chip «Terminó con error» (lo dijo Windows, no el contador).</summary>
-    private const string TerminoConError = "La impresora lo detuvo (atasco o cancelación): revisa cuántas hojas salieron";
-
     private static bool SeCobraAqui(Tarjeta t) => t.DeControlPrint?.RevisarHojas is null;
 
     /// <summary>

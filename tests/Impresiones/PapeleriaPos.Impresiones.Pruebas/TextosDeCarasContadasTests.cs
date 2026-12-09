@@ -73,4 +73,28 @@ public sealed class TextosDeCarasContadasTests : IAsyncLifetime
         Assert.EndsWith(" Es un póster: puede que en el driver se quitaran algunos pedazos, o un atasco, una cancelación en el panel o una "
             + "impresión lenta que la impresora contó tarde: revisa si salió.", Assert.Single(_base.Pos.Avisos).Texto);
     }
+
+    /// <summary>
+    /// El papel no se cambia con una cuenta corta (`CambiarPapelAsync`), pero el precio sí (revisión del #398, R1): el texto ya no da por
+    /// hecho que salió a medias y dice cómo salir si sí salió.
+    /// </summary>
+    [Fact]
+    public void Con_una_cuenta_corta_el_papel_no_se_cambia_y_se_dice_que_hacer()
+    {
+        TrabajoImpresion Contado(int caras, int contadas)
+        {
+            var t = new TrabajoImpresion
+            {
+                Tipo = TipoTrabajoImpresion.Impresion, Documento = "Uno", Pc = "", Cola = "", Tamano = "Carta", TipoPapel = "Normal", Calidad = "Normal",
+                DetalleJson = "{}", Caras = caras,
+            };
+            t.AplicarCarasContadas(contadas);
+            return t;
+        }
+
+        Assert.Equal("La impresora contó 0 de 1 caras, y con esa cuenta el papel no se cambia. Si salió completa y era otro papel, cámbiale el "
+            + "precio (Ctrl+E); si no salió nada, márcala como no vendida.", RegistroImpresiones.SalioAMedias(Contado(1, 0)));
+        Assert.Equal("La impresora contó 2 de 6 caras, y con esa cuenta el papel no se cambia. Si salió completa y era otro papel, cámbiale el "
+            + "precio (Ctrl+E); si faltaron caras, cobra lo que salió.", RegistroImpresiones.SalioAMedias(Contado(6, 2)));
+    }
 }
