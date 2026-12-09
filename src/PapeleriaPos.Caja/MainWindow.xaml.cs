@@ -230,9 +230,12 @@ public partial class MainWindow : Window
         if (tramites.Atorados is var atorados and > 0)
             registro.Anotar($"Trámites: quedó sin borrar lo de {atorados} {(atorados == 1 ? "trámite" : "trámites")} de antes (otro programa lo tiene abierto): se vuelve a intentar al terminar el siguiente trámite.");
         servicios.AddSingleton(tramites);
+        // El navegador propio del panel (PR #379): su carpeta, vacía entera o entera como estaba, antes de que haya panel.
+        if (CarpetaDelNavegadorDeTramites.VaciarAlArrancar(CarpetaDelNavegadorDeTramites.DeLaPc) is { } delNavegador)
+            registro.Anotar(delNavegador);
         // Con varias colas (2026-11-03), el trámite ofrece primero la primera (ColaImpresion si está), y en todas las copias de más salen en F2.
         var colasDelAgente = ColasDeLaCaja.Leer(configuracion.ColaImpresion, configuracion.ColasImpresion).Colas.Select(c => c.Cola).ToList();
-        var panelDeTramites = new PanelDeTramitesDeWindows(this, CapaDelTramite, () => Vista.WebView?.CoreWebView2, () => Vista.WebView?.ZoomFactor ?? 1,
+        var panelDeTramites = new PanelDeTramitesDeWindows(this, CapaDelTramite, () => Vista.WebView?.ZoomFactor ?? 1,
             () => Vista.WebView?.Focus(), colasDelAgente, configuracion.Impresora, registro);
         servicios.AddSingleton<IPanelDeTramites>(panelDeTramites);
         // Lo que el panel manda a imprimir: el agente de esta caja (el mismo proceso) reconoce así sus trabajos y los manda marcados.

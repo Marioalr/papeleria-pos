@@ -11,6 +11,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="PapeleriaPos.Caja.Pruebas" />
+  </ItemGroup>
+
+  <ItemGroup>
     <Content Update="caja.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\instalacion\instalar-caja.ps1" Link="instalar-caja.ps1" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>

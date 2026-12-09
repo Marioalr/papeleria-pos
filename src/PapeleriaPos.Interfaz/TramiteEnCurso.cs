@@ -305,11 +305,14 @@ public sealed class TramiteEnCurso : IAtrapaDocumentos
         Cambiar();
     }
 
-    void IAtrapaDocumentos.NoCargo(FallaDeLaPagina falla)
+    void IAtrapaDocumentos.NoCargo(FallaDeLaPagina falla, string? motivo)
     {
         // Con el documento ya aquí, que la página falle después no cambia nada.
         if (Estado is EstadoTramite.Atrapando or EstadoTramite.Listo or EstadoTramite.Terminado or EstadoTramite.EnElNavegador)
             return;
+        // Por qué, en el registro (2026-12-08): solo el estado del navegador y el código HTTP, con el folio y el nombre del trámite.
+        if (motivo is { Length: > 0 })
+            _registro?.Anotar($"Trámite {Folio} · {Tramite.Nombre}: la página no cargó ({motivo}).");
         _falla = falla;
         Estado = falla == FallaDeLaPagina.SinInternet ? EstadoTramite.SinInternet : EstadoTramite.NoContesta;
         Avisar(falla == FallaDeLaPagina.SinInternet

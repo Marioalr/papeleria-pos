@@ -24,9 +24,9 @@ namespace PapeleriaPos.Caja;
 /// puede hacer, y nada más. Las decisiones (el folio, el nombre neutro, revisar el PDF, en qué impresora, cobrar una vez, borrar, el
 /// registro) son de <see cref="TramiteEnCurso"/>, que se prueba en Linux.
 /// <list type="bullet">
-/// <item><b>La página oficial</b> en un WebView2 aparte, encima del lugar del ticket (<see cref="Colocar"/>), con el mismo navegador de la
-/// caja (su carpeta de datos, para no levantar otro en la caja 2) y <b>otro perfil, InPrivate</b>: lo que guarda vive en memoria y no se
-/// comparte con la caja ni con Edge. Sin autollenado ni contraseñas, sin herramientas ni atajos del navegador (Ctrl+P o Ctrl+S
+/// <item><b>La página oficial</b> en un WebView2 aparte, encima del lugar del ticket (<see cref="Colocar"/>), con <b>su propio navegador</b>
+/// (su carpeta, <see cref="CarpetaDelNavegadorDeTramites"/>: con el de la caja, crear el panel truena siempre; PR #379) y <b>su perfil,
+/// InPrivate</b>: lo que guarda vive en memoria y no se comparte con la caja ni con Edge. Sin autollenado ni contraseñas, sin herramientas ni atajos del navegador (Ctrl+P o Ctrl+S
 /// imprimirían o guardarían la página con los datos del cliente), sin más permisos que el de varias descargas, y con el menú del clic
 /// derecho solo para cortar, copiar y pegar. F12 con el cursor ahí va a la caja; Esc, la segunda seguida (la primera es de la página).</item>
 /// <item><b>Solo navega a donde dice la política</b> (los sitios del trámite y los marcos del reCAPTCHA); las ventanas nuevas que abra
@@ -45,14 +45,17 @@ namespace PapeleriaPos.Caja;
 /// </summary>
 /// <param name="ventana">La de la caja: es la dueña de los diálogos.</param>
 /// <param name="capa">Donde va el WebView2 del trámite: encima de la página de la caja, en sus mismas coordenadas.</param>
-/// <param name="paginaDeLaCaja">La página de la caja (su WebView2): su navegador es el mismo para los dos.</param>
 /// <param name="zoomDeLaCaja">El zoom de la página de la caja: con él se pasan sus píxeles a los de WPF.</param>
 /// <param name="volverALaCaja">Regresa el teclado a la página de la caja.</param>
 /// <param name="colasDelAgente">Las colas que vigila el agente de impresión (ColaImpresion y ColasImpresion): donde las copias de más llegan a F2.</param>
 /// <param name="impresoraDeTickets">La de los tickets (Impresora en caja.json): no se ofrece para un trámite.</param>
+/// <param name="carpetaDelNavegador">
+/// La carpeta de datos del navegador propio del panel; sin ella, <see cref="CarpetaDelNavegadorDeTramites.DeLaPc"/>. Las pruebas dan una
+/// temporal: nunca escriben en la de la PC.
+/// </param>
 public sealed class PanelDeTramitesDeWindows(
-    Window ventana, Canvas capa, Func<CoreWebView2?> paginaDeLaCaja, Func<double> zoomDeLaCaja, Action volverALaCaja, IReadOnlyList<string> colasDelAgente,
-    string? impresoraDeTickets, RegistroDiario registro) : IPanelDeTramites
+    Window ventana, Canvas capa, Func<double> zoomDeLaCaja, Action volverALaCaja, IReadOnlyList<string> colasDelAgente,
+    string? impresoraDeTickets, RegistroDiario registro, string? carpetaDelNavegador = null) : IPanelDeTramites
 {
     /// <summary>El perfil del panel: aparte del de la caja (el de siempre) y del de Edge.</summary>
     public const string Perfil = "Tramites";
@@ -67,6 +70,29 @@ public sealed class PanelDeTramitesDeWindows(
     private static readonly HashSet<string> DelMenu = new(StringComparer.OrdinalIgnoreCase) { "cut", "copy", "paste", "pasteAndMatchStyle", "selectAll", "undo", "redo" };
 
     private WebView2? _web;
+
+    /// <summary>
+    /// El navegador propio del panel (2026-12-08, PR #379): se crea con el primer trámite y sirve a los que siguen. Se suelta (y el
+    /// siguiente trámite crea otro) si crear el panel falla, si su navegador se cae, o si se instaló un WebView2 nuevo y el suyo ya terminó.
+    /// </summary>
+    private Task<CoreWebView2Environment>? _entorno;
+
+    /// <summary>
+    /// Cuántas veces creó su navegador: sube solo cuando CreateAsync regresó. Solo para las pruebas (en la hora pico es uno solo); nada
+    /// de la caja lo lee. Se toca solo en el hilo de la ventana de la caja, como <see cref="_entorno"/>.
+    /// </summary>
+    internal int NavegadoresCreados { get; private set; }
+
+    /// <summary>
+    /// Se instaló un WebView2 nuevo con la caja abierta: el navegador de antes se suelta cuando termina (BrowserProcessExited), no
+    /// antes. Microsoft pide esperar ese evento: si se crea el nuevo con el de antes vivo en la misma carpeta, cambiar de versión
+    /// puede fallar. En la hora pico la caja sigue con la versión de antes hasta que su navegador termine solo, en un rato sin panel.
+    /// </summary>
+    private bool _entornoViejo;
+
+    /// <summary>Lo mismo que el aviso del navegador de un WebView2 nuevo (NewBrowserVersionAvailable): para las pruebas.</summary>
+    internal void SeInstaloUnWebView2Nuevo() => _entornoViejo = true;
+
     private PoliticaDeNavegacion? _politica;
     private IAtrapaDocumentos? _atrapa;
     private LugarEnPantalla _lugar;
@@ -98,7 +124,19 @@ public sealed class PanelDeTramitesDeWindows(
             SoltarElDeAntes();
         else if (cierre.IsFaulted)
             registro.AnotarSinRepetir("Trámites: el panel de antes no se cerró bien", cierre.Exception!.InnerException?.GetType().Name ?? "");
-        var entorno = paginaDeLaCaja()?.Environment ?? throw new InvalidOperationException("La página de la caja todavía no está lista.");
+        // El navegador propio del panel, no el de la página de la caja: con el de la caja, crear el panel truena siempre (0x8007139F),
+        // aun sin perfil propio ni InPrivate (medido en Windows, PR #379; docs/tramites.md). Si se cae al crearlo, se suelta: «Reintentar»
+        // crea otro.
+        CoreWebView2Environment entorno;
+        try
+        {
+            entorno = await EntornoAsync();
+        }
+        catch (Exception)
+        {
+            _entorno = null;
+            throw;
+        }
         (_politica, _atrapa) = (politica, atrapa);
         var web = new WebView2();
         _web = web;
@@ -110,9 +148,49 @@ public sealed class PanelDeTramitesDeWindows(
         catch (Exception) when (_web == web)
         {
             // Que no se quede encima del ticket ni guardando el trámite: la caja dice «no abrió» y ofrece Reintentar o Edge. Sin esperarlo.
+            // Y el navegador se suelta: si es él el que ya no sirve, «Reintentar» crea otro en lugar de fallar igual hasta reiniciar la caja.
+            _entorno = null;
             _ = CerrarAsync();
             throw;
         }
+    }
+
+    /// <summary>
+    /// El navegador del panel: su propia carpeta y las opciones de siempre (sin argumentos de más para el navegador ni el inicio de sesión
+    /// de Windows en las páginas). El mismo WebView2 instalado que usa la caja.
+    /// </summary>
+    private Task<CoreWebView2Environment> EntornoAsync()
+    {
+        // Con un WebView2 nuevo instalado, el de antes se sigue usando hasta que su navegador termine (ver _entornoViejo).
+        return _entorno ??= CrearEntornoAsync();
+    }
+
+    private async Task<CoreWebView2Environment> CrearEntornoAsync()
+    {
+        var carpeta = carpetaDelNavegador ?? CarpetaDelNavegadorDeTramites.DeLaPc;
+        Directory.CreateDirectory(carpeta);
+        var entorno = await CoreWebView2Environment.CreateAsync(browserExecutableFolder: null, userDataFolder: carpeta);
+        NavegadoresCreados++;
+        entorno.NewBrowserVersionAvailable += (_, _) => SeInstaloUnWebView2Nuevo();
+        entorno.BrowserProcessExited += (_, e) =>
+        {
+            if (_entorno is not { IsCompletedSuccessfully: true } actual || !ReferenceEquals(actual.Result, entorno))
+                return;
+            // Se cayó: el siguiente trámite crea otro.
+            if (e.BrowserProcessExitKind == CoreWebView2BrowserProcessExitKind.Failed)
+            {
+                (_entorno, _entornoViejo) = (null, false);
+                registro.Anotar("Trámites: el navegador del panel se cayó; el siguiente trámite abre otro.");
+            }
+            // Terminó solo (sin panel un rato) con un WebView2 nuevo instalado: ya no tiene la carpeta, el siguiente usa el nuevo.
+            else if (_entornoViejo)
+            {
+                (_entorno, _entornoViejo) = (null, false);
+                registro.Anotar("Trámites: el navegador del panel terminó; el siguiente trámite usa el WebView2 nuevo.");
+            }
+            // Que termine solo sin nada nuevo instalado no es problema: el siguiente trámite lo vuelve a arrancar.
+        };
+        return entorno;
     }
 
     private async Task ArrancarAsync(WebView2 web, CoreWebView2Environment entorno, Uri direccion)
@@ -603,15 +681,18 @@ public sealed class PanelDeTramitesDeWindows(
             case CoreWebView2WebErrorStatus.OperationCanceled:
                 return;
             case CoreWebView2WebErrorStatus.HostNameNotResolved or CoreWebView2WebErrorStatus.Disconnected:
-                _atrapa?.NoCargo(FallaDeLaPagina.SinInternet);
+                _atrapa?.NoCargo(FallaDeLaPagina.SinInternet, Motivo(e));
                 break;
             default:
-                _atrapa?.NoCargo(FallaDeLaPagina.NoContesta);
+                _atrapa?.NoCargo(FallaDeLaPagina.NoContesta, Motivo(e));
                 break;
         }
         // El teclado a la caja: ahí Enter es «Reintentar».
         volverALaCaja();
     }
+
+    /// <summary>Por qué no cargó, para el registro: el estado del navegador y el código HTTP, nunca la dirección (puede traer datos).</summary>
+    private static string Motivo(CoreWebView2NavigationCompletedEventArgs e) => $"{e.WebErrorStatus}, HTTP {e.HttpStatusCode}";
 
     private void AlDescargar(object? sender, CoreWebView2DownloadStartingEventArgs e)
     {

@@ -354,6 +354,21 @@ public sealed class TramitesTests : IDisposable
     }
 
     [Fact]
+    public async Task Si_la_pagina_no_carga_el_registro_dice_por_que_con_el_folio_y_sin_la_direccion()
+    {
+        var tramite = Tramite(_panel);
+        await tramite.AbrirAsync();
+
+        _panel.Atrapa!.NoCargo(FallaDeLaPagina.NoContesta, "ConnectionAborted, HTTP 0");
+
+        Assert.Equal(EstadoTramite.NoContesta, tramite.Estado);
+        var anotado = LoQueSeAnoto();
+        Assert.Contains("Trámite T-0042 · CURP: la página no cargó (ConnectionAborted, HTTP 0).", anotado);
+        Assert.DoesNotContain("gob.mx", anotado);
+        await tramite.TerminarAsync();
+    }
+
+    [Fact]
     public async Task Si_el_panel_no_abre_se_dice_y_en_Edge_el_pdf_descargado_se_elige_aqui_se_imprime_con_su_folio_y_al_entregarlo_se_borra_de_descargas()
     {
         _panel.FallaAlAbrir = true;

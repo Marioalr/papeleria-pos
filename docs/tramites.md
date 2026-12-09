@@ -102,8 +102,9 @@ por revisar.
 
 - **El folio** (`TramiteEnCurso`): T-0001, T-0002… por caja, guardado en su base. Va en el archivo y en el trabajo de impresión,
   nunca el nombre ni la CURP de la persona.
-- **El panel** (`PanelDeTramitesDeWindows`, lo único de Windows): un WebView2 aparte, con el navegador de la caja y **otro perfil,
-  InPrivate**, sin autollenado ni contraseñas, sin herramientas ni atajos del navegador (Ctrl+P o Ctrl+S sacarían la página con los
+- **El panel** (`PanelDeTramitesDeWindows`, lo único de Windows): un WebView2 aparte, con **su propio navegador** (su carpeta,
+  `%LocalAppData%\PapeleriaPos\tramites-navegador`; ver [abajo](#el-panel-tiene-su-propio-navegador-medido-2026-12-08)) y **su
+  perfil «Tramites», InPrivate**, sin autollenado ni contraseñas, sin herramientas ni atajos del navegador (Ctrl+P o Ctrl+S sacarían la página con los
   datos del cliente fuera del trámite), con el clic derecho solo para cortar, copiar y pegar. F12 en la página va a la caja; Esc,
   la segunda seguida (la primera sigue a la página).
   De los permisos, solo «varias descargas seguidas» (para el segundo PDF del mismo trámite). **Solo navega** a gob.mx, www.gob.mx
@@ -192,9 +193,58 @@ ya usa por dentro. La caja en el navegador va [aparte](#en-la-caja-del-navegador
   curp.gob.mx, imss.gob.mx, issste.gob.mx y puebla.gob.mx. Un enlace a otro sitio no se abre ahí. Lo que cada página
   carga de otros lados (el reCAPTCHA de Google, por ejemplo) sí se deja, y las ventanas nuevas que abra el sitio se
   quedan en el panel.
-- **Ligero para la caja 2:** lo recomendado es la misma carpeta de datos de la caja, con otro perfil. Microsoft
-  recomienda perfiles en lugar de carpetas aparte porque cada carpeta arranca su propio navegador, que pesa en memoria.
-  Cuánto pesa en la caja 2, que tiene pocos recursos, se mide en la tienda.
+- **Ligero para la caja 2:** lo recomendado era la misma carpeta de datos de la caja, con otro perfil (Microsoft
+  recomienda perfiles en lugar de carpetas aparte porque cada carpeta arranca su propio navegador, que pesa en memoria).
+  **No funcionó:** con el navegador de la página de la caja, el panel no se puede crear ([abajo](#el-panel-tiene-su-propio-navegador-medido-2026-12-08)).
+  El panel tiene su propio navegador, y cuánto pesa en la caja 2, que tiene pocos recursos, se mide en la tienda.
+
+#### El panel tiene su propio navegador (medido, 2026-12-08)
+
+`/curp` nunca abrió en la tienda: la caja decía «La página oficial no abrió aquí». Una prueba en Windows que crea el panel de verdad
+(PR #379, `tests/PapeleriaPos.Caja.Pruebas`) dio el error: `COMException 0x8007139F` («The group or resource is not in the correct
+state…») al crear el panel con el navegador de la página de la caja (`CreateCoreWebView2ControllerAsync`).
+
+Se midió cambiando una cosa a la vez, en dos corridas de usar y tirar en el CI de GitHub: la 48164313338 (todos los casos en un
+proceso; job 147824914884) y la 48164550826 (cada caso en su propio proceso; job 147825771100). Windows Server 2025 (10.0.26100),
+WebView2 Runtime 158.0.4370.45, SDK `Microsoft.Web.WebView2` 1.0.3179.45, `Microsoft.AspNetCore.Components.WebView.Wpf` 10.0.110.
+
+| Caso | Con el navegador de la página de la caja | Resultado (las dos corridas) |
+|---|---|---|
+| A | perfil «Tramites» + InPrivate (lo de antes) | truena 0x8007139F |
+| B | sin nombre de perfil, InPrivate | truena 0x8007139F |
+| C | perfil «Tramites», sin InPrivate | truena 0x8007139F |
+| D | sin ninguna opción (el perfil de la caja) | truena 0x8007139F |
+| F | como A, después de que el control cargó | truena 0x8007139F |
+| E | **su propio navegador** (otra carpeta), perfil «Tramites» + InPrivate | **abre**, con perfil «Tramites» e InPrivate |
+
+Es lo medido con esas versiones, no una regla de WebView2: **todavía no se sabe por qué** falla hasta el caso D, sin ninguna opción.
+Desde entonces el panel crea su propio navegador (con las opciones de siempre: sin argumentos de más ni el inicio de sesión de
+Windows en las páginas), lo usa para todos los trámites mientras la caja está abierta y crea otro si falla al crear un panel o si su
+navegador se cae. Si se instaló un WebView2 nuevo con la caja abierta, sigue con el de antes hasta que su navegador termina solo, en
+un rato sin panel, y el siguiente trámite crea uno con la versión nueva: Microsoft pide esperar a que termine
+([Handling process-related events in WebView2](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/process-related-events)),
+porque con el de antes vivo en la misma carpeta el cambio de versión puede fallar. En la hora pico la caja sigue con la versión de
+antes. Una actualización real de WebView2 no se probó nunca; la prueba marca el aviso a mano. Su carpeta es del usuario de Windows de la caja, como la de los documentos de
+los trámites; al cerrar cada trámite se borra lo de su perfil, y al abrir la caja se vacía entera (o se deja entera si algo la
+tiene abierta, para la siguiente vez). Como está en otra carpeta, cerrar un trámite nunca toca lo de la página de la caja. Lo que
+confirma el arreglo es probar `/curp` en la tienda un fin de semana.
+
+Lo que tarda el panel solo, con una página en blanco (CI de GitHub, Windows; PR #379 en afbfda9a, corrida 48187288707). Lo que tarda
+la página oficial en cargar va encima y solo se mide en la tienda:
+
+- El primer trámite de la caja crea el navegador: 0.5 a 1 s.
+- El segundo, pedido en cuanto se cobró el primero: unos 1.9 s, casi todo esperando el primer cierre (borrar lo del perfil la primera
+  vez). Se paga una vez por caja: después de que el navegador terminó por estar 5 s sin panel y arrancó otro, el cliente siguiente
+  esperó 0.15 s.
+- Los demás: unos 0.2 s cada uno (0.15 s esperando el cierre del de antes y 0.06 s abriendo el suyo), en 15 y en 100 clientes
+  seguidos, con un solo navegador y su memoria entre 230 y 260 MB.
+- Si el navegador del panel se cae, con el panel abierto o sin él, el siguiente trámite crea otro y abre en 0.4 s.
+
+Por eso no se mantiene vivo el navegador entre clientes ni se quita el borrado al cerrar.
+
+Medido también: el SDK da un objeto nuevo cada vez que se le pide `CoreWebView2.Environment`, aunque sea el mismo panel
+(`ReferenceEquals` da falso). Para saber si dos paneles usan el mismo navegador no se comparan esos objetos: el panel cuenta cuántas
+veces creó el suyo.
 
 ### (a) El cajero escribe o (b) el POS llena
 
