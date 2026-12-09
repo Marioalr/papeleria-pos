@@ -72,9 +72,34 @@ jobs:
     # sino por inactividad: corta cuando en 10 minutos ninguna prueba empieza ni termina. Por eso una prueba colgada se corta 10
     # minutos después de que terminan las demás, y este plazo tiene que quedar arriba de lo que tarda la suite + 10. Si un PR sin
     # nada raro vuelve a llegar a unos 120 minutos (el 80 % de 150), lo que sigue es partir la suite, no volver a subir el plazo.
+    # El último paso, «Minutos del trabajo», lo dice en cada corrida: si pasó de 120, deja un aviso con el procesador que tocó.
+    # Con el paso «Máquina» se distingue la máquina del código (2026-12-08: sin código raro, de 58 a 95 minutos según el procesador).
     timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
+
+      # La máquina que tocó: el mismo PR tarda de 54 a 89 minutos de suite según el procesador del runner (2026-12-07 y 08), y sin
+      # esta línea no se sabe si una corrida lenta fue la máquina o el código. Solo el modelo del procesador, los núcleos, los
+      # procesadores lógicos, la memoria y si Defender revisa en tiempo real: nada del nombre de la máquina, del usuario ni
+      # direcciones. Cada dato se lee aparte y, si no se puede, dice «sin dato». Nunca tumba ni detiene el trabajo. También anota
+      # la hora de inicio para «Minutos del trabajo».
+      - name: Máquina
+        continue-on-error: true
+        timeout-minutes: 2
+        shell: pwsh
+        run: |
+          "INICIO_DEL_TRABAJO=$([DateTimeOffset]::UtcNow.ToUnixTimeSeconds())" >> $env:GITHUB_ENV
+          $cpu = 'sin dato'; $nucleos = 'sin dato'; $logicos = 'sin dato'; $memoria = 'sin dato'; $defender = 'sin dato'
+          try {
+            $p = @(Get-CimInstance Win32_Processor -ErrorAction Stop)
+            $cpu = $p[0].Name.Trim()
+            $nucleos = ($p | Measure-Object NumberOfCores -Sum).Sum
+            $logicos = ($p | Measure-Object NumberOfLogicalProcessors -Sum).Sum
+          } catch { }
+          try { $memoria = '{0:N1} GB' -f ((Get-CimInstance Win32_ComputerSystem -ErrorAction Stop).TotalPhysicalMemory / 1GB) } catch { }
+          try { $defender = if ((Get-MpComputerStatus -ErrorAction Stop).RealTimeProtectionEnabled) { 'sí' } else { 'no' } } catch { }
+          "PROCESADOR_DEL_TRABAJO=$cpu" >> $env:GITHUB_ENV
+          "Máquina: $cpu; $nucleos núcleos, $logicos lógicos; $memoria; Defender en tiempo real: $defender."
 
       - uses: actions/setup-dotnet@v4
         with:
@@ -99,6 +124,25 @@ jobs:
           retention-days: 5
           if-no-files-found: ignore
 
+      # La regla del 80 % a la vista (ver el plazo del trabajo): cuántos minutos lleva el trabajo desde el paso «Máquina» y, si pasó
+      # de 120, un aviso con el procesador que tocó. También si se pasó del límite o falló. Solo avisa: nunca tumba el trabajo.
+      - name: Minutos del trabajo
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 1
+        shell: pwsh
+        env:
+          AVISO_DESDE_MINUTOS: 120
+        run: |
+          if (-not $env:INICIO_DEL_TRABAJO) { "Minutos del trabajo: sin dato (el paso «Máquina» no anotó la hora)."; exit 0 }
+          $minutos = [math]::Round(([DateTimeOffset]::UtcNow.ToUnixTimeSeconds() - [long]$env:INICIO_DEL_TRABAJO) / 60, 1)
+          $cpu = if ($env:PROCESADOR_DEL_TRABAJO) { $env:PROCESADOR_DEL_TRABAJO } else { 'sin dato' }
+          "Minutos del trabajo: $minutos (desde el paso «Máquina»), en $cpu."
+          if ($minutos -gt [double]$env:AVISO_DESDE_MINUTOS) {
+            $texto = "windows pasó de $($env:AVISO_DESDE_MINUTOS) min en ${cpu}: partir la suite en dos trabajos, no subir el límite"
+            "::warning title=Más de $($env:AVISO_DESDE_MINUTOS) minutos::$($texto.Replace('%', '%25'))"
+          }
+
   linux:
     needs: cambios
     if: ${{ !cancelled() && needs.cambios.outputs.codigo != 'false' }}
@@ -112,6 +156,19 @@ jobs:
     timeout-minutes: 110
     steps:
       - uses: actions/checkout@v4
+
+      # La máquina que tocó, como en «windows»: solo el modelo del procesador, núcleos, procesadores lógicos y memoria.
+      - name: Máquina
+        continue-on-error: true
+        timeout-minutes: 1
+        run: |
+          set +e
+          cpu=$(LC_ALL=C lscpu 2>/dev/null | sed -n 's/^Model name:[[:space:]]*//p' | head -1)
+          nucleos=$(LC_ALL=C lscpu -p=Core,Socket 2>/dev/null | grep -v '^#' | sort -u | wc -l)
+          [ "$nucleos" -gt 0 ] 2>/dev/null || nucleos=
+          logicos=$(nproc 2>/dev/null)
+          memoria=$(free -m 2>/dev/null | awk '/^Mem:/ { printf "%.1f GB", $2 / 1024 }')
+          echo "Máquina: ${cpu:-sin dato}; ${nucleos:-sin dato} núcleos, ${logicos:-sin dato} lógicos; ${memoria:-sin dato}."
 
       - uses: actions/setup-dotnet@v4
         with:
@@ -160,6 +217,19 @@ jobs:
       PRUEBAS_FIREBIRD_CARPETA: /firebird/data
     steps:
       - uses: actions/checkout@v4
+
+      # La máquina que tocó, como en «windows»: solo el modelo del procesador, núcleos, procesadores lógicos y memoria.
+      - name: Máquina
+        continue-on-error: true
+        timeout-minutes: 1
+        run: |
+          set +e
+          cpu=$(LC_ALL=C lscpu 2>/dev/null | sed -n 's/^Model name:[[:space:]]*//p' | head -1)
+          nucleos=$(LC_ALL=C lscpu -p=Core,Socket 2>/dev/null | grep -v '^#' | sort -u | wc -l)
+          [ "$nucleos" -gt 0 ] 2>/dev/null || nucleos=
+          logicos=$(nproc 2>/dev/null)
+          memoria=$(free -m 2>/dev/null | awk '/^Mem:/ { printf "%.1f GB", $2 / 1024 }')
+          echo "Máquina: ${cpu:-sin dato}; ${nucleos:-sin dato} núcleos, ${logicos:-sin dato} lógicos; ${memoria:-sin dato}."
 
       - uses: actions/setup-dotnet@v4
         with:

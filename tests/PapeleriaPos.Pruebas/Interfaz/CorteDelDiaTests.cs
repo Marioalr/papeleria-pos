@@ -533,7 +533,7 @@ public sealed class CorteDelDiaTests
         await p.OprimirAsync(await p.BotonAsync("Reintentar"));
         await p.EsperarAsync(t => t.Contains($"{titulo} impreso"), "el corte del día impreso");
         Assert.Single(impresora.Salieron);
-        Assert.Empty(ColaDeImpresion.De(impresora).Pendientes);
+        await PapeleriaPos.Pruebas.Impresion.TicketeraDePrueba.EsperarVaciaAsync(ColaDeImpresion.De(impresora));
         Assert.Empty(p.Errores);
     }
 
