@@ -545,8 +545,7 @@ public sealed class TiendaNuevaEnLaCajaTests(ServicioDePrueba servicio) : IClass
                     await db.Bitacora.CountAsync(b => b.Accion == AccionControlada.ConfigurarImpresora));
             await p.DispararAsync(await p.PorIdAsync("costo-cartucho-2"), "onfocus", new FocusEventArgs { Type = "focus" });
             await p.EscribirAsync("costo-cartucho-2", "1,100");
-            await p.DispararAsync(await p.PorIdAsync("costo-cartucho-2"), "onblur", new FocusEventArgs { Type = "blur" });
-            await p.DispararAsync(await p.PorIdAsync("costo-rinde-2"), "onfocus", new FocusEventArgs { Type = "focus" });
+            await p.PasarAsync("costo-cartucho-2", "costo-rinde-2");
             await p.EscribirAsync("costo-rinde-2", "6,500");
             await Task.Delay(400);
             Assert.Equal(1200m, (await cliente.CostosImpresionAsync(caja.SucursalId, dueno.UsuarioId))!.Costos.Cartuchos[2].Precio);
@@ -569,8 +568,7 @@ public sealed class TiendaNuevaEnLaCajaTests(ServicioDePrueba servicio) : IClass
             // cualquiera de sus campos, sí, lo que tenga escrito.
             await p.DispararAsync(await p.PorIdAsync("costo-cartucho-3"), "onfocus", new FocusEventArgs { Type = "focus" });
             await p.EscribirAsync("costo-cartucho-3", "1,050");
-            await p.DispararAsync(await p.PorIdAsync("costo-cartucho-3"), "onblur", new FocusEventArgs { Type = "blur" });
-            await p.DispararAsync(await p.PorIdAsync("costo-rinde-3"), "onfocus", new FocusEventArgs { Type = "focus" });
+            await p.PasarAsync("costo-cartucho-3", "costo-rinde-3");
             await Task.Delay(TimeSpan.FromSeconds(3));
             Assert.Equal(new CartuchoCostoDto("Amarillo", 1200, 7000), (await cliente.CostosImpresionAsync(caja.SucursalId, dueno.UsuarioId))!.Costos.Cartuchos[3]);
             await p.TeclaAsync("costo-rinde-3", "Enter");
@@ -630,8 +628,7 @@ public sealed class TiendaNuevaEnLaCajaTests(ServicioDePrueba servicio) : IClass
 
         await p.DispararAsync(await p.PorIdAsync("costo-cartucho-0"), "onfocus", new FocusEventArgs { Type = "focus" });
         await p.EscribirAsync("costo-cartucho-0", "1,150");
-        await p.DispararAsync(await p.PorIdAsync("costo-cartucho-0"), "onblur", new FocusEventArgs { Type = "blur" });
-        await p.DispararAsync(await p.PorIdAsync("costo-rinde-0"), "onfocus", new FocusEventArgs { Type = "focus" });
+        await p.PasarAsync("costo-cartucho-0", "costo-rinde-0");
         // Lo busca en la caja del cartucho, con el cursor en su campo (8 s: con la máquina ocupada, una pausa tardaría más en notarse).
         var hasta = DateTime.UtcNow.AddSeconds(8);
         CartuchoCostoDto mientras;
