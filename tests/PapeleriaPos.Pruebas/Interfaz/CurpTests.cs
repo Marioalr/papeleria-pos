@@ -297,6 +297,26 @@ public sealed class CurpTests : IDisposable
     }
 
     [Fact]
+    public async Task Una_curp_buena_despues_de_una_que_no_cuadra_quita_el_aviso_y_cargar_no_lo_regresa()
+    {
+        // Revisión K4 de #395: lo que el aviso recordado podría hacer mal. Antes del arreglo, el aviso de la de antes se quedaba a la
+        // vista con la buena.
+        var panel = new PanelDeTramitesFalso();
+        var tramite = Tramite(panel);
+        tramite.UsarCurp(Hombre1980MalDigito);
+        await tramite.AbrirAsync();
+        tramite.UsarCurp(Mujer2005);
+        Assert.Null(tramite.Aviso);
+
+        panel.Atrapa!.Cargo();
+
+        Assert.Equal(EstadoTramite.EnLaPagina, tramite.Estado);
+        Assert.True(tramite.CurpCopiada);
+        Assert.Null(tramite.Aviso);
+        Assert.False(tramite.AvisoEsError);
+    }
+
+    [Fact]
     public async Task Con_la_curp_dada_antes_de_abrir_el_aviso_sigue_al_cargar()
     {
         // Como la da la venta con el arreglo: en cuanto el trámite existe, antes de abrir el panel.
