@@ -376,8 +376,7 @@ public sealed class VigilanciaImpresora(IServiceScopeFactory alcances, ILectorIm
         if (creditos.Count > 0)
             foreach (var c in await servicio.AcreditarCarasTardiasAsync(creditos, ct))
                 // Solo al registro del servicio, sin el nombre del documento; a la bitácora no (no es algo que alguien hizo).
-                log.LogInformation("La impresora {Numero} contó tarde: {Trabajo} de {Pc} ya cuenta {Contadas} de {Caras}{Cobrada}.", impresora.Numero,
-                    c.Trabajo, c.Pc, c.Contadas, c.Caras, c.Cobro == EstadoCobroImpresion.Cobrada ? " (ya cobrada: el costo se queda como se cobró)" : "");
+                log.LogInformation("{Renglon}", c.Renglon(impresora.Numero));
         // Mientras haya cortos pendientes, se lee como con un lote abierto, con tarjetas o sin ellas.
         if (e.Cortos.HayPendientes)
         {

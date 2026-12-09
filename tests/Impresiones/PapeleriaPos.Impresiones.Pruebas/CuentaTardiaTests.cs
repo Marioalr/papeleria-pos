@@ -40,8 +40,11 @@ public sealed class CuentaTardiaTests : IAsyncLifetime
 
         var cambio = Assert.Single(await _base.Impresora(db).AcreditarCarasTardiasAsync([new CortosPendientes.Credito(medido.Id, 1)]));
 
-        Assert.Equal((1, 1, EstadoCobroImpresion.PorCobrar), (cambio.Contadas, cambio.Caras, cambio.Cobro));
-        Assert.DoesNotContain("Foto lenta", cambio.Trabajo + cambio.Pc);
+        Assert.Equal((1, 1, 1, EstadoCobroImpresion.PorCobrar), (cambio.Acreditadas, cambio.Contadas, cambio.Caras, cambio.Cobro));
+        // El renglón del registro: el número del día, la PC, cuántas caras y las cuentas; nunca el nombre del documento.
+        Assert.Equal($"La impresora 2 contó tarde 1 cara de {TrabajoImpresion.NombreEnTexto(trabajo.NumeroDelDia)} (PC «PC-PRUEBA»): ya cuenta 1 de 1.",
+            cambio.Renglon(2));
+        Assert.DoesNotContain("Foto lenta", cambio.Renglon(2));
         Assert.Equal(1, trabajo.CarasContadas);
         Assert.False(trabajo.FaltaronCaras);
         Assert.Equal(completo, Costos(trabajo));
@@ -99,6 +102,45 @@ public sealed class CuentaTardiaTests : IAsyncLifetime
         deAntes.DetalleJson = "{}";
         Assert.Equal(1, deAntes.AcreditarCarasTardias(1));
         Assert.Equal((2, 130L), (deAntes.CarasContadas!.Value, deAntes.CostoCentavos));
+    }
+
+    [Fact]
+    public void El_renglon_de_varias_caras_y_de_una_cobrada()
+    {
+        var cobrada = new ServicioImpresora.CuentaTardia(Guid.NewGuid(), "«Impresión 12»", "CAJA2", 3, 5, 5, EstadoCobroImpresion.Cobrada);
+        Assert.Equal("La impresora 1 contó tarde 3 caras de «Impresión 12» (PC «CAJA2»): ya cuenta 5 de 5; ya cobrada, el costo se queda como se "
+            + "cobró.", cobrada.Renglon(1));
+    }
+
+    /// <summary>
+    /// La revisora (2026-12-09): lo que una persona ya resolvió como «no salió» no recibe caras después, ni con «No vendida» ni con «Cobrar lo
+    /// que salió». Sale de los pendientes, y si aun así le llegara un crédito, no cambia.
+    /// </summary>
+    [Fact]
+    public async Task No_vendida_o_con_solo_lo_que_salio_no_recibe_caras_despues()
+    {
+        var caja = _base.Pos.NuevaCaja("Caja 1");
+        await using var db = _base.Contexto();
+        var registro = _base.Registro(db);
+        var (noVendida, parcial) = (Trabajo(caja, "No salió.pdf", Ahora, paginas: 1), Trabajo(caja, "A medias.pdf", Ahora, paginas: 3));
+        await registro.RegistrarAsync(noVendida);
+        await registro.RegistrarAsync(parcial);
+        await _base.Impresora(db).AplicarVerificacionAsync([new(noVendida.Id, 1, 0), new(parcial.Id, 3, 1)]);
+        var cortos = new CortosPendientes();
+        cortos.AlCerrar([new(noVendida.Id, 1, 0), new(parcial.Id, 3, 1)], 1000, 1001, Ahora);
+        (await db.Set<TrabajoImpresion>().FindAsync(noVendida.Id))!.Cobro = EstadoCobroImpresion.NoVendida;
+        await registro.SoloLoQueSalioAsync(parcial.Id);
+        await db.SaveChangesAsync();
+
+        // Como la vigilancia: antes de acreditar, los resueltos salen de los pendientes.
+        foreach (var id in await _base.Impresora(db).YaNoEsperanAsync(cortos.Pendientes))
+            cortos.Quitar(id);
+        Assert.False(cortos.HayPendientes);
+        Assert.Empty(cortos.AlLeerSinLote(1004, Ahora.AddSeconds(30)));
+        // Y aunque llegara un crédito, no cambia nada.
+        Assert.Empty(await _base.Impresora(db).AcreditarCarasTardiasAsync([new(noVendida.Id, 1), new(parcial.Id, 2)]));
+        Assert.Equal((0, 1), ((await db.Set<TrabajoImpresion>().FindAsync(noVendida.Id))!.CarasContadas!.Value,
+            (await db.Set<TrabajoImpresion>().FindAsync(parcial.Id))!.CarasContadas!.Value));
     }
 
     [Fact]

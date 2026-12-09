@@ -547,7 +547,16 @@ public sealed class ServicioImpresora(DbContext db, IPosParaImpresiones pos)
     }
 
     /// <summary>Una cara contada tarde, para el registro del servicio: sin el nombre del documento (es de un cliente).</summary>
-    public sealed record CuentaTardia(Guid Id, string Trabajo, string Pc, int Contadas, int Caras, EstadoCobroImpresion Cobro);
+    public sealed record CuentaTardia(Guid Id, string Trabajo, string Pc, int Acreditadas, int Contadas, int Caras, EstadoCobroImpresion Cobro)
+    {
+        /// <summary>
+        /// El renglón del registro del servicio (la revisora, 2026-12-09: solo ahí, no en la bitácora): el número del día, la PC, cuántas caras
+        /// y las cuentas. Nunca el nombre del documento.
+        /// </summary>
+        public string Renglon(int impresora) =>
+            $"La impresora {impresora} contó tarde {Acreditadas} {(Acreditadas == 1 ? "cara" : "caras")} de {Trabajo} (PC «{Pc}»): ya cuenta "
+            + $"{Contadas} de {Caras}{(Cobro == EstadoCobroImpresion.Cobrada ? "; ya cobrada, el costo se queda como se cobró" : "")}.";
+    }
 
     /// <summary>
     /// Las caras que la impresora contó tarde (A3, 2026-12-09; <see cref="CortosPendientes"/>): a cada trabajo, con
@@ -559,10 +568,10 @@ public sealed class ServicioImpresora(DbContext db, IPosParaImpresiones pos)
         var cambiaron = new List<CuentaTardia>();
         foreach (var c in creditos)
         {
-            if (await Trabajos.FindAsync([c.JobId], ct) is not { } trabajo || trabajo.AcreditarCarasTardias(c.Caras) == 0)
+            if (await Trabajos.FindAsync([c.JobId], ct) is not { } trabajo || trabajo.AcreditarCarasTardias(c.Caras) is not (> 0 and var acreditadas))
                 continue;
-            cambiaron.Add(new CuentaTardia(trabajo.Id, TrabajoImpresion.NombreEnTexto(trabajo.NumeroDelDia), trabajo.Pc, trabajo.CarasContadas!.Value,
-                trabajo.Caras, trabajo.Cobro));
+            cambiaron.Add(new CuentaTardia(trabajo.Id, TrabajoImpresion.NombreEnTexto(trabajo.NumeroDelDia), trabajo.Pc, acreditadas,
+                trabajo.CarasContadas!.Value, trabajo.Caras, trabajo.Cobro));
         }
         if (cambiaron.Count > 0)
             await db.SaveChangesAsync(ct);
