@@ -122,7 +122,7 @@ public sealed record ConfiguracionCaja(
     }
 
     /// <summary>
-    /// Las colas que vigila, desde Configuración › Impresoras › «Colas de esta PC» (2026-12-09): la primera, la de los trámites, en
+    /// Las colas que vigila, desde Configuración › Impresoras e impresiones › «Colas de esta PC» (2026-12-09): la primera, la de los trámites, en
     /// <c>ColaImpresion</c>; todas, esa incluida, con su número en <c>ColasImpresion</c> (así nada depende de «la primera activa»). Se escribe
     /// entero, con cada llave una vez. Nunca en la caja de prueba: su caja.json es otro y aquí se escribiría el de la caja de verdad.
     /// </summary>
@@ -250,7 +250,7 @@ public partial class MainWindow : Window
         // Cotizar: el PDF se mide aquí, en la PC donde está; el precio lo pone la caja principal.
         servicios.AddSingleton<IMedidorPdf, MedidorPdfWindows>();
         // Y el cuadro del driver (2026-11-29): cotizar con lo que se elige en las Preferencias de impresión de Epson.
-        // Las colas que vigila esta caja (2026-12-09): una sola lista que cambia desde Configuración › Impresoras › «Colas de esta PC», sin
+        // Las colas que vigila esta caja (2026-12-09): una sola lista que cambia desde Configuración › Impresoras e impresiones › «Colas de esta PC», sin
         // cerrar la caja. La leen el cuadro del driver, el panel de los trámites y los agentes, cada vez.
         var colasDeEstaCaja = ColasDeEstaCaja.De(configuracion.ColaImpresion, configuracion.ColasImpresion);
         _agentesDeLasColas = new AgentesDeLasColas(colasDeEstaCaja, (cola, ultimo) =>

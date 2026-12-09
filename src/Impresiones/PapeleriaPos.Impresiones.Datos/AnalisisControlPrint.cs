@@ -158,7 +158,7 @@ public static partial class AnalisisControlPrint
             0 => "No hay impresiones desde las PC.",
             1 => "Todo salió de una sola cola.",
             _ => $"Se imprimió en {colas.Count} colas: {string.Join(", ", colas.Select(x => $"«{x}»"))}. Una cola es de una PC: dos colas pueden ser de la "
-                + "misma impresora. En el módulo, cada PC dice de qué impresora es cada una de sus colas (Configuración › Impresoras › «Colas de esta PC» en esa PC).",
+                + "misma impresora. En el módulo, cada PC dice de qué impresora es cada una de sus colas (Configuración › Impresoras e impresiones › «Colas de esta PC» en esa PC).",
         });
         t.AppendLine();
     }

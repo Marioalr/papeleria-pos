@@ -15,7 +15,7 @@ using PapeleriaPos.Pruebas.Servicio;
 namespace PapeleriaPos.Pruebas.Interfaz;
 
 /// <summary>
-/// Configuración › Impresoras › «Colas de esta PC» (2026-12-09; el dueño: «se debe abrir el notepad cada vez?»): qué cola de esta PC es qué
+/// Configuración › Impresoras e impresiones › «Colas de esta PC» (2026-12-09; el dueño: «se debe abrir el notepad cada vez?»): qué cola de esta PC es qué
 /// impresora, sin editar caja.json, todo con teclado. Con unas colas falsas (lo de Windows se prueba en su trabajo del CI y en la tienda).
 /// Nombres inventados.
 /// </summary>
