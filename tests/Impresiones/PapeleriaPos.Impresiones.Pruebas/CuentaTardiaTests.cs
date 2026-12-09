@@ -102,6 +102,10 @@ public sealed class CuentaTardiaTests : IAsyncLifetime
         deAntes.DetalleJson = "{}";
         Assert.Equal(1, deAntes.AcreditarCarasTardias(1));
         Assert.Equal((2, 130L), (deAntes.CarasContadas!.Value, deAntes.CostoCentavos));
+        // En un trámite, con «SinVerificar»: su costo no se copió a ninguna venta, así que vuelve (revisión del #401).
+        var tramite = Corta(EstadoCobroImpresion.EnTramite);
+        Assert.Equal(1, tramite.AcreditarCarasTardias(1));
+        Assert.Equal((2, 260L), (tramite.CarasContadas!.Value, tramite.CostoCentavos));
     }
 
     [Fact]

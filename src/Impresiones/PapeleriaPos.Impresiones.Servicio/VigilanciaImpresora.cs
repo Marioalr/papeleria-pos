@@ -61,6 +61,9 @@ public sealed class VigilanciaImpresora(IServiceScopeFactory alcances, ILectorIm
         public PageAuditor Auditor = new();
         public DateTime? BaseUtc;
 
+        /// <summary>El contador de copias del panel en la lectura base del lote (si la impresora lo da).</summary>
+        public long? BaseCopias;
+
         /// <summary>Los trabajos que quedaron cortos y lo ya repartido del contador (A3, 2026-12-09): lo que se cuenta tarde se les acredita.</summary>
         public CortosPendientes Cortos = new();
         public DateTime SiguientePeriodica = DateTime.MinValue;
@@ -126,7 +129,13 @@ public sealed class VigilanciaImpresora(IServiceScopeFactory alcances, ILectorIm
                 return;
             }
             if (!e.Auditor.IsOpen)
-                e.BaseUtc = antes?.TomadaUtc;
+            {
+                (e.BaseUtc, e.BaseCopias) = (antes?.TomadaUtc, antes?.ContadorCopias);
+                // Un lote nuevo tiene sus 90 s (revisión del #401, R3): la lectura que pidieron los cortos se olvida; lo de ellos se acredita
+                // al cerrar este lote.
+                if (e.Cortos.HayPendientes)
+                    e.SiguientePronto = null;
+            }
             // Lo que ya se repartió no vuelve a contar para el lote nuevo (A3).
             e.Auditor.JobDetected(t.Id, antes?.Contador is { } base0 ? e.Cortos.BaseMinima(base0, enviado - MargenDeReloj) : null, Ahora);
             e.Auditor.JobFinished(Ahora);
@@ -349,17 +358,29 @@ public sealed class VigilanciaImpresora(IServiceScopeFactory alcances, ILectorIm
     {
         var servicio = ImpresionesDelPos.Impresora(db);
         IReadOnlyList<CortosPendientes.Credito> creditos = [];
+        e.Cortos.Vencer(Ahora);
+        // Las copias del panel desde un punto (revisión del #401, R2): con el contador de copias de la impresora en las dos lecturas, lo que
+        // subió; sin él en ninguna, las registradas en el POS. Si solo una lo trae (una lectura cuyas filas no cuadraron), no se sabe: no se
+        // acredita nada.
+        async Task<long> CopiasDesdeAsync(DateTime? desdeUtc, long? desdeCopias) => (lectura.CopyCount, desdeCopias) switch
+        {
+            ({ } copias, { } d) => Math.Max(0, copias - d),
+            (null, null) => desdeUtc is { } utc ? await servicio.CopiasRegistradasDesdeAsync(impresora, utc, ct) : 0,
+            _ => NoSeSabe,
+        };
         if (lectura.LifeCount is { } contador && e.Auditor.IsOpen)
         {
             var info = await servicio.InfoAsync(e.Auditor.Jobs, ct);
             PageAuditor.JobInfo Info(Guid id) => info.GetValueOrDefault(id, new PageAuditor.JobInfo(0, false, Finished: true));
-            var baseDelLote = e.Auditor.Baseline!.Value;
+            var (baseDelLote, baseUtc, baseCopias) = (e.Auditor.Baseline!.Value, e.BaseUtc, e.BaseCopias);
             if (e.Auditor.OnCounter(contador, Ahora, Info) is { } conteo)
             {
-                e.BaseUtc = null;
+                (e.BaseUtc, e.BaseCopias) = (null, null);
                 await servicio.AplicarVerificacionAsync(conteo, impresora, ct);
                 await SinLosResueltosAsync(servicio, e, ct);
-                creditos = e.Cortos.AlCerrar(conteo, baseDelLote, contador, Ahora);
+                var (desdeUtc, desdeCopias) = e.Cortos.DesdeDondeSobra(baseDelLote, baseUtc, baseCopias);
+                var explicadas = e.Cortos.HayPendientes ? await CopiasDesdeAsync(desdeUtc, desdeCopias) : 0;
+                creditos = e.Cortos.AlCerrar(conteo, baseDelLote, contador, Ahora, explicadas, lectura.CopyCount);
             }
             else if (e.Auditor.WantsReading(Info))
             {
@@ -369,16 +390,17 @@ public sealed class VigilanciaImpresora(IServiceScopeFactory alcances, ILectorIm
         else if (lectura.LifeCount is { } sinLote && e.Cortos.HayPendientes)
         {
             await SinLosResueltosAsync(servicio, e, ct);
-            var explicadas = e.Cortos.RepartidoUtc is { } desde ? await servicio.CopiasRegistradasDesdeAsync(impresora, desde, ct) : 0;
-            creditos = e.Cortos.AlLeerSinLote(sinLote, Ahora, explicadas);
+            var explicadas = await CopiasDesdeAsync(e.Cortos.RepartidoUtc, e.Cortos.RepartidoCopias);
+            creditos = e.Cortos.AlLeerSinLote(sinLote, Ahora, explicadas, lectura.CopyCount);
         }
         // Lo que la impresora contó tarde (A3): antes de las tarjetas «Copias o celular», para que no salga como copia.
         if (creditos.Count > 0)
             foreach (var c in await servicio.AcreditarCarasTardiasAsync(creditos, ct))
                 // Solo al registro del servicio, sin el nombre del documento; a la bitácora no (no es algo que alguien hizo).
                 log.LogInformation("{Renglon}", c.Renglon(impresora.Numero));
-        // Mientras haya cortos pendientes, se lee como con un lote abierto, con tarjetas o sin ellas.
-        if (e.Cortos.HayPendientes)
+        // Mientras haya cortos pendientes y ningún lote abierto, se lee como con un lote abierto, con tarjetas o sin ellas. Con un lote
+        // abierto, manda el lote (revisión del #401, R3): no se adelanta su lectura, y los cortos se acreditan al cerrarlo.
+        if (e.Cortos.HayPendientes && !e.Auditor.IsOpen)
         {
             Pronto(e, MientrasSeVerifica);
             if (AjustesDelContador.De(impresora).Activas)
@@ -397,6 +419,9 @@ public sealed class VigilanciaImpresora(IServiceScopeFactory alcances, ILectorIm
             log.LogError(ex, "Error al revisar las tarjetas del contador de la impresora {Numero}.", impresora.Numero);
         }
     }
+
+    /// <summary>Tantas copias que nada se acredita.</summary>
+    private const long NoSeSabe = long.MaxValue / 4;
 
     /// <summary>Los cortos que una persona ya resolvió («No vendida», «Cobrar lo que salió»), o que ya no esperan, salen de los pendientes.</summary>
     private static async Task SinLosResueltosAsync(ServicioImpresora servicio, Estado e, CancellationToken ct)

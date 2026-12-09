@@ -392,7 +392,7 @@ public class TrabajoImpresion
 
     /// <summary>
     /// Caras que la impresora contó tarde (A3, 2026-12-09; <see cref="Medicion.CortosPendientes"/>): suben <see cref="CarasContadas"/>, hasta
-    /// <see cref="Caras"/>. Mientras está por cobrar, el costo y la tinta vuelven a lo que salió, desde lo guardado en «SinVerificar» (si no
+    /// <see cref="Caras"/>. Mientras está por cobrar (o en un trámite), el costo y la tinta vuelven a lo que salió, desde lo guardado en «SinVerificar» (si no
     /// está, se quedan). Ya cobrado, solo cambia la cuenta: el costo se queda como se cobró, igual que en la venta. Resuelto por una persona
     /// («No vendida» o «Cobrar lo que salió») no cambia nada. El precio nunca. Devuelve cuántas caras se le acreditaron.
     /// </summary>
@@ -402,7 +402,9 @@ public class TrabajoImpresion
             return 0;
         var ahora = Math.Min(Caras, antes + caras);
         CarasContadas = ahora;
-        if (Cobro == EstadoCobroImpresion.PorCobrar && LoDeAntes() is { } o)
+        // Por cobrar, o en un trámite (su costo no se copia a una venta: el reporte lo lee del trabajo), el costo vuelve; cobrada, se queda
+        // como se cobró (revisión del #401).
+        if (Cobro is EstadoCobroImpresion.PorCobrar or EstadoCobroImpresion.EnTramite && LoDeAntes() is { } o)
         {
             var f = (double)ahora / Caras;
             (TintaC, TintaM, TintaY, TintaK) = (o.TintaC * f, o.TintaM * f, o.TintaY * f, o.TintaK * f);
