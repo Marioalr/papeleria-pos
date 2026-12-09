@@ -89,19 +89,19 @@ public sealed record ConfiguracionCaja(
     }
 
     /// <summary>
-    /// Ese archivo, con su ruta y sus llaves repetidas (<see cref="LlavesRepetidas"/>, 2026-12-09): se buscan en los mismos bytes que se leen,
-    /// así que siempre son las del archivo que se usó (el de la prueba, el de la carpeta Caja o el de antes). Como siempre, con una llave
-    /// repetida gana la de abajo; la caja abre igual y lo dice.
+    /// Ese archivo, con su ruta y sus llaves repetidas (<see cref="LlavesRepetidas"/>, 2026-12-09). Se buscan en el mismo texto que se
+    /// entendió (revisión del #397: el Bloc de notas puede guardarlo en UTF-16 o en ANSI), así que siempre son las del archivo que se usó
+    /// (el de la prueba, el de la carpeta Caja o el de antes). Como siempre, con una llave repetida gana la de abajo; la caja abre igual y lo
+    /// dice. Buscarlas nunca impide abrir.
     /// </summary>
     internal static ConfiguracionCaja? Deserializar(string ruta)
     {
         if (!File.Exists(ruta))
             return null;
-        var bytes = File.ReadAllBytes(ruta);
-        // Como File.ReadAllText: UTF-8, o lo que diga su marca al principio (el Bloc de notas puede dejarla).
-        using var texto = new StreamReader(new MemoryStream(bytes), Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
-        return JsonSerializer.Deserialize<ConfiguracionCaja>(texto.ReadToEnd(), Json) is { } leida
-            ? leida with { Archivo = ruta, AvisosDelArchivo = [.. LlavesRepetidas.Buscar(bytes).Select(r => LlavesRepetidas.Aviso(ruta, r))] }
+        // Como File.ReadAllText: UTF-8, o lo que diga su marca al principio.
+        var texto = File.ReadAllText(ruta);
+        return JsonSerializer.Deserialize<ConfiguracionCaja>(texto, Json) is { } leida
+            ? leida with { Archivo = ruta, LlavesDelArchivo = LlavesRepetidas.Buscar(texto) }
             : null;
     }
 
@@ -111,7 +111,11 @@ public sealed record ConfiguracionCaja(
 
     /// <summary>Lo que tiene mal ese archivo y la caja aguanta: hoy, sus llaves repetidas. No se guarda.</summary>
     [JsonIgnore]
-    public IReadOnlyList<string> AvisosDelArchivo { get; init; } = [];
+    public IReadOnlyList<LlaveRepetida> LlavesDelArchivo { get; init; } = [];
+
+    /// <summary>Cómo se dice cada una (para el registro al abrir).</summary>
+    [JsonIgnore]
+    public IReadOnlyList<string> AvisosDelArchivo => [.. LlavesDelArchivo.Select(r => LlavesRepetidas.Aviso(Archivo ?? "caja.json", r))];
 
     /// <summary>Si no se puede descifrar (el archivo viene de otra PC), la caja se vuelve a dar de alta.</summary>
     public string? Llave()
@@ -141,7 +145,7 @@ public sealed record ConfiguracionCaja(
                 : null,
             // Se escribe entero, con cada llave una vez.
             Archivo = Guardada,
-            AvisosDelArchivo = [],
+            LlavesDelArchivo = [],
         };
         Directory.CreateDirectory(Path.GetDirectoryName(Guardada)!);
         // Primero a un archivo aparte, hasta el disco, y después se cambia de un jalón: si se va la luz a media escritura (puede
@@ -193,6 +197,8 @@ public partial class MainWindow : Window
             _ = prueba.Listo.ContinueWith(t => registro.AnotarError("El servicio de la prueba no arrancó", t.Exception!.InnerException ?? t.Exception),
                 TaskContinuationOptions.OnlyOnFaulted);
         }
+        // El caja.json que se leyó y sus llaves repetidas (2026-12-09): el chip de arriba y Configuración › Acerca de.
+        var archivoDeLaCaja = new ArchivoDeLaCaja(configuracion.Archivo ?? "", configuracion.LlavesDelArchivo);
         var conexion = new ConexionCaja
         {
             Servicio = new Uri(configuracion.Servicio),
@@ -208,8 +214,15 @@ public partial class MainWindow : Window
             AlGuardar = c =>
             {
                 // Lo guarda el alta (en la ventana) y también la caja sola, de fondo, al encontrar la caja principal en otra IP.
+                string guardada;
                 lock (_guardando)
+                {
                     configuracion = configuracion.Guardar(c);
+                    guardada = configuracion.Archivo!;
+                }
+                // Se escribió entero, con cada llave una vez: el aviso de una llave repetida se quita ya, y se anota qué valor quedó.
+                if (archivoDeLaCaja.SeEscribioEntero(guardada) is { } escrito)
+                    registro.Anotar(escrito);
                 return Task.CompletedTask;
             },
         };
@@ -221,8 +234,7 @@ public partial class MainWindow : Window
         servicios.AddSingleton<IVentanaDeLaCaja>(ventanaDeWindows);
         servicios.AddSingleton(registro);
         servicios.AddSingleton(_recarga);
-        // El caja.json que se leyó y sus llaves repetidas (2026-12-09): el chip de arriba y Configuración › Acerca de.
-        servicios.AddSingleton(new ArchivoDeLaCaja(configuracion.Archivo ?? "", configuracion.AvisosDelArchivo));
+        servicios.AddSingleton(archivoDeLaCaja);
         // Guardar un archivo (el Excel de los reportes, entrega 9, parte 2): «Guardar como» de Windows, en Documentos. Antes de la
         // interfaz: si no, la caja lo descargaría como en el navegador. Abrir uno (el Excel de los productos que se importa,
         // 2026-10-22): «Abrir» de Windows. Los dos empiezan en la carpeta del último que se guardó o se abrió: el Excel que se acaba de

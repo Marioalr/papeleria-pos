@@ -58,7 +58,7 @@ public sealed class LlavesRepetidasTests(ServicioDePrueba servicio) : IClassFixt
         }
         """;
 
-    private static IReadOnlyList<LlaveRepetida> Buscar(string json) => LlavesRepetidas.Buscar(Encoding.UTF8.GetBytes(json));
+    private static IReadOnlyList<LlaveRepetida> Buscar(string json) => LlavesRepetidas.Buscar(json);
 
     [Fact]
     public void La_lista_agregada_junto_a_ColaImpresion_y_el_null_de_abajo_se_dicen_con_sus_renglones()
@@ -113,12 +113,39 @@ public sealed class LlavesRepetidasTests(ServicioDePrueba servicio) : IClassFixt
     public void Sin_repetidas_con_marca_al_principio_o_mal_escrito_no_hay_nada_que_decir_ni_truena()
     {
         Assert.Empty(Buscar(ComoQuedo.Replace("\"ColasImpresion\": null", "\"Otra\": null")));
-        // El Bloc de notas puede dejar la marca de UTF-8 al principio: los renglones se cuentan igual.
-        var conMarca = Encoding.UTF8.GetPreamble().Concat(Encoding.UTF8.GetBytes(ComoQuedo)).ToArray();
-        Assert.Equal([7, 17], Assert.Single(LlavesRepetidas.Buscar(conMarca)).Renglones);
+        // Si la marca llega en el texto, los renglones se cuentan igual.
+        Assert.Equal([7, 17], Assert.Single(Buscar("\uFEFF" + ComoQuedo)).Renglones);
         // Mal escrito, la caja no abre y lo dice ella; aquí, lo que se alcanzó a leer.
         Assert.Empty(Buscar("{ \"Servicio\": "));
         Assert.Single(Buscar("{ \"A\": 1, \"a\": 2, \"B\": "));
+    }
+
+    /// <summary>
+    /// Revisión del #397: se busca en el texto que la caja ya leyó, no en los bytes. El Bloc de notas guarda en UTF-16 (con su marca) o en
+    /// ANSI: lo que la caja lee de ahí, aquí. En ANSI, una letra con acento llega a la caja como «�» (la caja lee UTF-8), en una llave o en un
+    /// valor; antes eso tronaba al buscar y la caja no abría.
+    /// </summary>
+    [Fact]
+    public void En_UTF16_o_en_ANSI_con_acentos_se_encuentra_igual_y_nunca_truena()
+    {
+        Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+        var ansi = Encoding.GetEncoding(1252);
+        string ComoLaLeeLaCaja(byte[] bytes)
+        {
+            using var lector = new StreamReader(new MemoryStream(bytes), Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+            return lector.ReadToEnd();
+        }
+
+        var utf16 = Encoding.Unicode.GetPreamble().Concat(Encoding.Unicode.GetBytes(ComoQuedo)).ToArray();
+        Assert.Equal([7, 17], Assert.Single(Buscar(ComoLaLeeLaCaja(utf16))).Renglones);
+
+        var conAcentoEnLlave = ComoQuedo.Replace("\"QuitarImpresos\"", "\"QuitarImpresión\"");
+        Assert.Equal([7, 17], Assert.Single(Buscar(ComoLaLeeLaCaja(ansi.GetBytes(conAcentoEnLlave)))).Renglones);
+        var conAcentoEnValor = ComoQuedo.Replace("\"Cola de la 1\"", "\"Cola de la impresión 1\"");
+        Assert.Equal([7, 17], Assert.Single(Buscar(ComoLaLeeLaCaja(ansi.GetBytes(conAcentoEnValor)))).Renglones);
+        // Ni con un pedazo de carácter suelto: escrito con «\u» (no se puede leer esa llave: se deja de buscar, sin tronar) o tal cual.
+        Assert.Empty(Buscar("{ \"A\\uD800\": 1, \"Z\": 2, \"z\": 3 }"));
+        Assert.Single(Buscar("{ \"A\uD800\": 1, \"Z\": 2, \"z\": 3 }"));
     }
 
     private async Task<(CajaDto Caja, SesionDto Sesion, ServiceProvider Servicios)> PrepararAsync(ArchivoDeLaCaja? archivo)
@@ -160,7 +187,7 @@ public sealed class LlavesRepetidasTests(ServicioDePrueba servicio) : IClassFixt
     public async Task Arriba_un_chip_y_en_Acerca_de_el_aviso_completo()
     {
         var aviso = LlavesRepetidas.Aviso(@"C:\ProgramData\PapeleriaPos\Caja\caja.json", Assert.Single(Buscar(ComoQuedo)));
-        var (caja, sesion, servicios) = await PrepararAsync(new ArchivoDeLaCaja(@"C:\ProgramData\PapeleriaPos\Caja\caja.json", [aviso]));
+        var (caja, sesion, servicios) = await PrepararAsync(new ArchivoDeLaCaja(@"C:\ProgramData\PapeleriaPos\Caja\caja.json", Buscar(ComoQuedo)));
         await using var _ = servicios;
 
         await using (var arriba = new PantallaSinNavegador(servicios))
@@ -196,5 +223,35 @@ public sealed class LlavesRepetidasTests(ServicioDePrueba servicio) : IClassFixt
             await using var pantalla = await AbrirAcercaDeAsync(caja, sesion, servicios);
             Assert.DoesNotContain("llave repetida", await pantalla.TextoAsync());
         }
+    }
+
+    /// <summary>
+    /// Revisión del #397: la caja vuelve a escribir caja.json entero (al darse de alta, o sola al encontrar la caja principal en otra IP), con
+    /// cada llave una vez. El chip y Acerca de se quitan al momento, sin cerrar la caja, y el registro dice qué valor quedó.
+    /// </summary>
+    [Fact]
+    public async Task Cuando_la_caja_reescribe_el_archivo_el_aviso_se_quita_y_el_registro_dice_que_quedo()
+    {
+        const string ruta = @"C:\ProgramData\PapeleriaPos\Caja\caja.json";
+        var archivo = new ArchivoDeLaCaja(ruta, Buscar(ComoQuedo));
+        var (caja, sesion, servicios) = await PrepararAsync(archivo);
+        await using var _ = servicios;
+        await using var arriba = new PantallaSinNavegador(servicios);
+        await arriba.AbrirAsync<EstadoCaja>(new() { [nameof(EstadoCaja.Caja)] = caja, [nameof(EstadoCaja.Sesion)] = sesion });
+        await using var pantalla = await AbrirAcercaDeAsync(caja, sesion, servicios);
+        Assert.Contains("caja.json con una llave repetida", await arriba.TextoAsync());
+        Assert.Contains("llave repetida", await pantalla.TextoAsync());
+
+        var renglon = archivo.SeEscribioEntero(ruta);
+
+        Assert.Equal($"caja.json se escribió entero en {ruta}, con cada llave una vez: de «ColasImpresion» quedó la del renglón 17 (la de abajo, "
+            + "la que la caja usaba). Ya no hay llaves repetidas.", renglon);
+        await arriba.EsperarAsync(t => !t.Contains("caja.json"), "que se quite el chip");
+        await pantalla.EsperarAsync(t => !t.Contains("llave repetida"), "que se quite de Acerca de");
+        Assert.Empty(archivo.Avisos);
+        // Otra vez, ya sin repetidas: nada que anotar.
+        Assert.Null(archivo.SeEscribioEntero(ruta));
+        Assert.Empty(arriba.Errores);
+        Assert.Empty(pantalla.Errores);
     }
 }

@@ -18,17 +18,19 @@ public sealed record LlaveRepetida(string Llave, IReadOnlyList<int> Renglones, b
 /// </summary>
 public static class LlavesRepetidas
 {
-    /// <summary>Las llaves repetidas del primer nivel, en el orden en que salen. Si el archivo está mal escrito, lo que se alcanzó a leer.</summary>
-    public static IReadOnlyList<LlaveRepetida> Buscar(ReadOnlySpan<byte> json)
+    /// <summary>
+    /// Las llaves repetidas del primer nivel, en el orden en que salen, en el texto que la caja ya leyó y entendió. Se busca en ese texto y no
+    /// en los bytes del archivo (revisión del #397): guardado en UTF-16 o en ANSI desde el Bloc de notas, la caja lo lee y los bytes no son
+    /// UTF-8. Nunca truena: es solo un aviso y no debe impedir que la caja abra; si algo falla, lo que se alcanzó a leer.
+    /// </summary>
+    public static IReadOnlyList<LlaveRepetida> Buscar(string texto)
     {
-        var bom = Encoding.UTF8.Preamble;
-        if (json.StartsWith(bom))
-            json = json[bom.Length..];
         var vistas = new Dictionary<string, List<(string Escrita, int Renglon)>>(StringComparer.OrdinalIgnoreCase);
         var orden = new List<string>();
-        var lector = new Utf8JsonReader(json, new JsonReaderOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true });
         try
         {
+            ReadOnlySpan<byte> json = Encoding.UTF8.GetBytes(texto.TrimStart('\uFEFF'));
+            var lector = new Utf8JsonReader(json, new JsonReaderOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true });
             while (lector.Read())
             {
                 if (lector.TokenType != JsonTokenType.PropertyName || lector.CurrentDepth != 1)
@@ -43,9 +45,9 @@ public static class LlavesRepetidas
                 veces.Add((llave, renglon));
             }
         }
-        catch (JsonException)
+        catch (Exception)
         {
-            // Mal escrito: la caja no abrirá y lo dice ella; aquí basta lo que se leyó.
+            // Mal escrito (la caja no abre y lo dice ella) o cualquier otra cosa: el aviso nunca detiene la caja. Basta lo que se leyó.
         }
         return [.. orden.Select(l => vistas[l]).Where(v => v.Count > 1).Select(v => new LlaveRepetida(
             v[^1].Escrita, [.. v.Select(x => x.Renglon)], v.Select(x => x.Escrita).Distinct(StringComparer.Ordinal).Count() > 1))];
@@ -68,7 +70,51 @@ public static class LlavesRepetidas
 }
 
 /// <summary>
-/// El caja.json que leyó la ventana de Windows al abrir (el de la prueba, el de la carpeta Caja o el de antes) y sus llaves repetidas
-/// (<see cref="LlavesRepetidas"/>), para el chip de arriba y Configuración › Acerca de. No está en el navegador.
+/// El caja.json de la ventana de Windows (el de la prueba, el de la carpeta Caja o el de antes) y sus llaves repetidas
+/// (<see cref="LlavesRepetidas"/>), para el chip de arriba y Configuración › Acerca de. No está en el navegador. Cuando la caja vuelve a
+/// escribir el archivo (al darse de alta, o sola al encontrar la caja principal en otra IP) lo escribe entero, con cada llave una vez: el
+/// aviso se quita al momento (revisión del #397).
 /// </summary>
-public sealed record ArchivoDeLaCaja(string Ruta, IReadOnlyList<string> Avisos);
+public sealed class ArchivoDeLaCaja(string ruta, IReadOnlyList<LlaveRepetida> repetidas)
+{
+    private readonly Lock _candado = new();
+
+    public string Ruta { get; private set; } = ruta;
+
+    public IReadOnlyList<LlaveRepetida> Repetidas { get; private set; } = repetidas;
+
+    /// <summary>Lo que se anota y se enseña de cada una (vacío si no hay).</summary>
+    public IReadOnlyList<string> Avisos
+    {
+        get
+        {
+            lock (_candado)
+                return [.. Repetidas.Select(r => LlavesRepetidas.Aviso(Ruta, r))];
+        }
+    }
+
+    /// <summary>Cuando cambia lo que hay que decir (el chip y Acerca de se vuelven a dibujar). Puede llegar desde otro hilo.</summary>
+    public event Action? Cambio;
+
+    /// <summary>
+    /// La caja escribió el archivo entero en <paramref name="guardada"/>, con cada llave una vez. Devuelve el renglón para el registro si
+    /// había llaves repetidas: qué valor quedó (el de abajo, el que la caja usaba). Null si no había nada que decir.
+    /// </summary>
+    public string? SeEscribioEntero(string guardada)
+    {
+        string renglon;
+        lock (_candado)
+        {
+            var antes = Repetidas;
+            Ruta = guardada;
+            Repetidas = [];
+            if (antes.Count == 0)
+                return null;
+            renglon = $"caja.json se escribió entero en {guardada}, con cada llave una vez: "
+                + string.Join("; ", antes.Select(r => $"de «{r.Llave}» quedó la del renglón {r.Renglones[^1]} (la de abajo, la que la caja usaba)"))
+                + ". Ya no hay llaves repetidas.";
+        }
+        Cambio?.Invoke();
+        return renglon;
+    }
+}

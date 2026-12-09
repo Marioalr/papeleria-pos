@@ -271,6 +271,9 @@
         _elegido = GrupoInicial ?? "";
         if (Instalacion is { } instalacion)
             instalacion.Cambio += AlCambiarLaInstalacion;
+        // Si la caja reescribe caja.json mientras está abierta, el aviso de la llave repetida se quita (revisión del #397).
+        if (Servicios.GetService<ArchivoDeLaCaja>() is { } archivo)
+            archivo.Cambio += AlCambiarLaInstalacion;
         await Task.WhenAll(
             CargarAsync(async () => _tienda = await Cliente.ConfiguracionSucursalAsync(Caja.SucursalId), e => _errorTienda = e),
             CargarAsync(async () => _ticket = await Cliente.ConfiguracionTicketAsync(Caja.SucursalId), e => _errorTicket = e),
@@ -972,7 +975,9 @@
                 // Una llave repetida en caja.json (2026-12-09): solo en la ventana de Windows, y solo si la hay.
                 new("caja-json", "caja.json")
                 {
-                    Ayuda = "El archivo de esta caja trae una llave repetida. La caja usa la de abajo; se arregla con el Bloc de notas, con la caja cerrada.",
+                    Ayuda = "El archivo de esta caja trae una llave repetida. La caja usa la de abajo; se arregla con el Bloc de notas, con la caja cerrada. "
+                        + "Si la caja vuelve a escribir el archivo (al darse de alta, o sola al encontrar la caja principal en otra IP), queda con cada "
+                        + "llave una vez y esto se quita.",
                     Palabras = "archivo configuracion repetida llave colasimpresion bloc notas",
                     SoloEstaCaja = true,
                     Ve = () => Servicios.GetService<ArchivoDeLaCaja>() is { Avisos.Count: > 0 },
@@ -2018,6 +2023,8 @@
     {
         if (Instalacion is { } instalacion)
             instalacion.Cambio -= AlCambiarLaInstalacion;
+        if (Servicios.GetService<ArchivoDeLaCaja>() is { } archivo)
+            archivo.Cambio -= AlCambiarLaInstalacion;
         await base.DisposeAsync();
     }
 

@@ -67,4 +67,31 @@ public sealed class CajaJsonConLlaveRepetidaTests : IDisposable
         Assert.Empty(leida.AvisosDelArchivo);
         Assert.Null(ConfiguracionCaja.Deserializar(Path.Combine(_carpeta, "no-esta.json")));
     }
+
+    /// <summary>
+    /// Revisión del #397: guardado desde el Bloc de notas en UTF-16 (con su marca) o en ANSI, con un acento en una llave del primer nivel o en
+    /// un valor. La caja lo lee como siempre y el aviso sale igual; antes, en UTF-16 no se veía y con el acento en una llave la caja no abría.
+    /// </summary>
+    [Theory]
+    [InlineData("utf-16", null)]
+    [InlineData("ansi", "\"QuitarImpresión\"")]
+    [InlineData("ansi", "\"Cola de la impresión 1\"")]
+    public void En_UTF16_o_en_ANSI_abre_igual_y_avisa(string guardado, string? conAcento)
+    {
+        Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+        var ruta = Path.Combine(_carpeta, "caja.json");
+        var texto = conAcento switch
+        {
+            null => ComoQuedo,
+            var a when a.Contains("Quitar") => ComoQuedo.Replace("\"QuitarImpresos\"", a),
+            var a => ComoQuedo.Replace("\"Cola de la 1\"", a),
+        };
+        File.WriteAllText(ruta, texto, guardado == "utf-16" ? Encoding.Unicode : Encoding.GetEncoding(1252));
+
+        var leida = ConfiguracionCaja.Deserializar(ruta)!;
+
+        Assert.Null(leida.ColasImpresion);
+        Assert.Equal([$"{ruta} trae dos veces «ColasImpresion» (renglones 6 y 8): la caja usa la de abajo, la del renglón 8. Deja solo una."],
+            leida.AvisosDelArchivo);
+    }
 }
