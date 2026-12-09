@@ -556,7 +556,7 @@ public sealed class PanelDeTramitesTests(ITestOutputHelper salida) : IDisposable
         salida.WriteLine($"F1 {caso}: el primero {r.Primero}; le dijo «{r.DijoAlPrimero ?? "nada"}»; al segundo «{r.DijoAlSegundo}»; quedan {r.Queda.Paneles} "
             + $"paneles ({r.Queda.Visibles} a la vista, con su página: {r.Queda.ConPagina}); llegó a haber {r.Vigilado.Mas} a la vez");
         salida.WriteLine($"F1 {caso}: cuando la primera regresó su tarea, paneles en la capa {r.TrasElPrimero.Paneles}, navegadores creados {r.TrasElPrimero.Creados}; "
-            + $"quedó atrás {EnCualQuedoAtras() ?? "(no se anotó)"}");
+            + $"quedó atrás {LoQueQuedoAtras(donde) ?? "(no se anotó)"}");
         salida.WriteLine($"F1 {caso} registro:{Environment.NewLine}{LoQueSeAnoto()}");
         Assert.Equal("cargó", r.DijoAlSegundo);
         Assert.Null(r.DijoAlPrimero);
@@ -574,6 +574,13 @@ public sealed class PanelDeTramitesTests(ITestOutputHelper salida) : IDisposable
     /// En cuál espera quedó atrás la apertura según el registro, entre las dos donde puede pasar en la primera apertura (sin navegador todavía): si la creación
     /// cede, «creando el navegador»; si regresa sin ceder (lo que mostró el CI), «arrancando el panel».
     /// </summary>
+    /// <summary>
+    /// Lo que se escribe en la salida: la espera pedida si el registro la tiene (como «esperando el cierre del de antes», que no está
+    /// entre las dos de <see cref="EnCualQuedoAtras"/>); si no, cualquiera de esas dos.
+    /// </summary>
+    private string? LoQueQuedoAtras(string? donde) =>
+        donde is not null && LoQueSeAnoto().Contains($"una apertura del panel quedó atrás {donde}") ? donde : EnCualQuedoAtras();
+
     private string? EnCualQuedoAtras() =>
         new[] { "creando el navegador", "arrancando el panel" }
             .FirstOrDefault(d => LoQueSeAnoto().Contains($"una apertura del panel quedó atrás {d}"));
