@@ -680,6 +680,26 @@ public sealed class ServiciosEnLaVentaTests(ServicioDePrueba servicio) : IClassF
         Assert.Empty(v.Pantalla.Errores);
     }
 
+    // ── P1 (2026-12-09): el aviso de la CURP que no cuadra se queda aunque cargue la página ──
+
+    [Fact]
+    public async Task La_curp_que_no_cuadra_sigue_avisando_despues_de_que_carga_la_pagina()
+    {
+        // P1 desde la venta: el aviso se queda aunque la página cargue (antes, Cargo() lo borraba).
+        await ConElProductoCurpAsync();
+        var panel = new PanelDeTramitesFalso();
+        await using var v = await AbrirAsync(panel);
+
+        await EnterAsync(v, "XXXX800101HDFBCD06", delLector: true);
+        await v.Pantalla.EsperarAsync(t => t.Contains("CURP · T-0001"), "el trámite");
+        await v.Pantalla.Dispatcher.InvokeAsync(() => panel.Atrapa!.Cargo());
+
+        var texto = await TextoAsync(v);
+        Assert.Contains("El último dígito no cuadra", texto);
+        Assert.Contains("La CURP está copiada", texto);
+        Assert.DoesNotContain("XXXX", texto);
+    }
+
     [Fact]
     public async Task Con_el_documento_aqui_sin_entregar_o_imprimiendose_la_curp_no_se_usa_ni_se_recuerda_y_se_dice_por_que()
     {

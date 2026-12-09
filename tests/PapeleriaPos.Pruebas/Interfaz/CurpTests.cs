@@ -273,6 +273,65 @@ public sealed class CurpTests : IDisposable
         Assert.Equal("lo que copió el cajero", panel.TextoCopiado);
     }
 
+    // ── P1 (revisión de la propuesta (b), 2026-12-09): cargar la página no borra el aviso de la CURP ──
+
+    /// <summary>Una inventada con el último dígito mal (la buena termina en 05).</summary>
+    private const string Hombre1980MalDigito = "XXXX800101HDFBCD06";
+
+    private const string NoCuadra = "El último dígito no cuadra: revisa la CURP. Está copiada por si de todos modos quieres buscarla.";
+
+    [Fact]
+    public async Task Cargar_la_pagina_no_borra_el_aviso_de_la_curp_que_no_cuadra()
+    {
+        var panel = new PanelDeTramitesFalso();
+        var tramite = Tramite(panel);
+        await tramite.AbrirAsync();
+        tramite.UsarCurp(Hombre1980MalDigito);
+
+        panel.Atrapa!.Cargo();
+
+        Assert.Equal(EstadoTramite.EnLaPagina, tramite.Estado);
+        Assert.True(tramite.CurpCopiada);
+        Assert.Equal(NoCuadra, tramite.Aviso);
+        Assert.True(tramite.AvisoEsError);
+    }
+
+    [Fact]
+    public async Task Con_la_curp_dada_antes_de_abrir_el_aviso_sigue_al_cargar()
+    {
+        // Como la da la venta con el arreglo: en cuanto el trámite existe, antes de abrir el panel.
+        var panel = new PanelDeTramitesFalso();
+        var tramite = Tramite(panel);
+        tramite.UsarCurp(Hombre1980MalDigito);
+        await tramite.AbrirAsync();
+
+        panel.Atrapa!.Cargo();
+
+        Assert.Equal(NoCuadra, tramite.Aviso);
+    }
+
+    [Fact]
+    public async Task Si_abrir_falla_se_dice_eso_y_al_cargar_despues_vuelve_el_aviso_de_la_curp()
+    {
+        var panel = new PanelDeTramitesFalso { FallaAlAbrir = true };
+        var tramite = Tramite(panel);
+        tramite.UsarCurp(Hombre1980MalDigito);
+        await tramite.AbrirAsync();
+
+        // Mientras no abrió: lo de no abrir (es lo que hay que hacer ahora).
+        Assert.Equal(EstadoTramite.NoContesta, tramite.Estado);
+        Assert.Equal("La página oficial no abrió aquí: «Reintentar», o ábrela en el navegador.", tramite.Aviso);
+
+        panel.FallaAlAbrir = false;
+        await tramite.ReintentarAsync();
+        panel.Atrapa!.Cargo();
+
+        // Ya en la página: otra vez lo de la CURP, que sigue copiada.
+        Assert.Equal(EstadoTramite.EnLaPagina, tramite.Estado);
+        Assert.True(tramite.CurpCopiada);
+        Assert.Equal(NoCuadra, tramite.Aviso);
+    }
+
     [Fact]
     public async Task Si_no_se_puede_copiar_lo_dice_y_lo_anota_sin_la_curp_y_sin_panel_solo_dice_si_cuadra()
     {
