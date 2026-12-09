@@ -14,7 +14,9 @@ namespace PapeleriaPos.Pruebas.Herramientas;
 /// <summary>
 /// El simulador de cajas (simular-cajas, docs/prueba-sucursales-linux.md): cajas de verdad sin la pantalla contra el servicio de
 /// verdad en el mismo proceso. Lo que se revisa es el cuadre, no los tiempos: la caída va por tickets (no por segundos) y lo
-/// demás se espera con su límite, así que no depende de lo que tarde la PC.
+/// demás se espera con su límite. Lo que tarde la PC cambia las notas, no el veredicto: un cobro que pasa su plazo (2.5 s) se
+/// hace con la copia, y si la caja principal sí lo había guardado, el cuadre lo dice en una nota (su ticket la encuentra), no
+/// como diferencia.
 /// </summary>
 public sealed class SimuladorCajasTests(ServicioDePrueba servicio) : IClassFixture<ServicioDePrueba>
 {
@@ -115,6 +117,89 @@ public sealed class SimuladorCajasTests(ServicioDePrueba servicio) : IClassFixtu
         Assert.Contains(revision.Detalles, d => d.Contains("SA-3") && d.Contains("$9.00") && d.Contains("$10.00"));
         Assert.Contains(revision.Detalles, d => d.StartsWith("De más: la caja principal tiene la venta SA-4", StringComparison.Ordinal));
         Assert.True(Cuadre.Ventas(Libro([a, b, c]), Alla([a, b, c])).Bien);
+    }
+
+    // ── Con otro folio en la caja principal ─────────────────────────────────
+
+    /// <summary>La venta SA-1, cobrada con la copia, que la caja principal tiene con el folio 7.</summary>
+    private static (VentaSimulada Venta, List<VentaDelDiaDto> Alla) ConOtroFolio(bool enLinea = false)
+    {
+        var venta = Venta(1, 1500, enLinea);
+        var alla = Alla([venta]);
+        alla[0] = alla[0] with { Folio = "7" };
+        return (venta, alla);
+    }
+
+    private static Dictionary<Guid, LoQueEncuentraElTicket> Encuentra(VentaSimulada venta, Guid? id, string? folio, string? error = null) =>
+        new() { [venta.VentaId] = new LoQueEncuentraElTicket(id, folio, error) };
+
+    /// <summary>
+    /// El cobro pasó su plazo, la caja lo hizo con su copia (SA-1) y la caja principal sí lo había guardado (7): al subir, anotó el folio
+    /// impreso (auditoría 2, A3-50) y el de su ticket la encuentra. Cuadra, y el informe lo dice en una nota.
+    /// </summary>
+    [Fact]
+    public void Una_venta_con_otro_folio_que_su_ticket_encuentra_cuadra_con_una_nota()
+    {
+        var (venta, alla) = ConOtroFolio();
+
+        var revision = Cuadre.Ventas(Libro([venta]), alla, Encuentra(venta, venta.VentaId, "7"));
+
+        Assert.True(revision.Bien, string.Join(" / ", revision.Detalles));
+        Assert.Equal(["La venta SA-1 quedó en la caja principal con el folio 7; su ticket la encuentra."], revision.Notas);
+        Assert.Contains("con su folio y su total (una con otro folio en la caja principal, que su ticket encuentra)", Assert.Single(revision.Detalles));
+        Assert.Empty(Cuadre.Ventas(Libro([venta]), Alla([venta])).Notas);
+        var resultado = new ResultadoSimulacion { Opciones = new OpcionesSimulador(), Servicio = new Uri("http://localhost/"), Mediciones = new Mediciones() };
+        resultado.Cuadre = [revision];
+        Assert.Contains("  - Nota: La venta SA-1 quedó en la caja principal con el folio 7; su ticket la encuentra.", Informe.Markdown(resultado));
+    }
+
+    [Fact]
+    public void Con_otro_folio_no_cuadra_si_su_ticket_no_la_encuentra_o_se_cobro_en_linea()
+    {
+        var (venta, alla) = ConOtroFolio();
+        string Diferencia(Revision revision)
+        {
+            Assert.False(revision.Bien);
+            Assert.Empty(revision.Notas);
+            return Assert.Single(revision.Detalles);
+        }
+
+        Assert.Equal("La venta SA-1 quedó en la caja principal con el folio 7, y su ticket SA-1 no la encuentra.",
+            Diferencia(Cuadre.Ventas(Libro([venta]), alla, Encuentra(venta, null, null))));
+        // Una colisión de verdad se lee en el informe: las dos ventas, la que encontró y la que se esperaba.
+        var otra = Guid.NewGuid();
+        Assert.Equal($"La venta SA-1 quedó en la caja principal con el folio 7, y su ticket SA-1 encuentra otra venta: la del folio 9 ({otra}), "
+            + $"no esta, la del folio 7 ({venta.VentaId}).", Diferencia(Cuadre.Ventas(Libro([venta]), alla, Encuentra(venta, otra, "9"))));
+        Assert.Equal("La venta SA-1 quedó en la caja principal con el folio 7; no se pudo buscar su ticket SA-1: 500 (Internal Server Error)",
+            Diferencia(Cuadre.Ventas(Libro([venta]), alla, Encuentra(venta, null, null, "500 (Internal Server Error)"))));
+        Assert.Equal("La venta SA-1 quedó en la caja principal con el folio 7; no se buscó qué encuentra su ticket.",
+            Diferencia(Cuadre.Ventas(Libro([venta]), alla)));
+        // En línea, el folio es el que dio la caja principal: otro no lo explica su ticket.
+        var (enLinea, suya) = ConOtroFolio(enLinea: true);
+        Assert.Equal("La venta SA-1 quedó en la caja principal con el folio 7, y se cobró en línea.",
+            Diferencia(Cuadre.Ventas(Libro([enLinea]), suya, Encuentra(enLinea, enLinea.VentaId, "7"))));
+        // Que su ticket la encuentre no quita que esté dos veces.
+        var duplicada = Cuadre.Ventas(Libro([venta]), [alla[0], alla[0]], Encuentra(venta, venta.VentaId, "7"));
+        Assert.False(duplicada.Bien);
+        Assert.Contains("Duplicada: la venta SA-1 está 2 veces en la caja principal.", duplicada.Detalles);
+    }
+
+    /// <summary>La nota es solo del folio: el total y si se canceló se revisan igual.</summary>
+    [Fact]
+    public void Con_la_nota_el_total_y_la_cancelacion_se_revisan_igual()
+    {
+        var (venta, alla) = ConOtroFolio();
+        var ticket = Encuentra(venta, venta.VentaId, "7");
+
+        var otroTotal = Cuadre.Ventas(Libro([venta]), [alla[0] with { TotalCentavos = 1000 }], ticket);
+        var cancelada = Cuadre.Ventas(Libro([venta]), [alla[0] with { Cancelada = true }], ticket);
+
+        Assert.False(otroTotal.Bien);
+        Assert.Equal(["La venta SA-1: la caja cobró $15.00, la caja principal dice $10.00."], otroTotal.Detalles);
+        Assert.Single(otroTotal.Notas);
+        Assert.False(cancelada.Bien);
+        Assert.Equal(["La venta SA-1 no se canceló, pero la caja principal dice que sí."], cancelada.Detalles);
+        Assert.Single(cancelada.Notas);
     }
 
     [Fact]

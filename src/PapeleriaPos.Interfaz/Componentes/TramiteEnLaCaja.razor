@@ -24,6 +24,12 @@
             <div><span>@aviso</span></div>
         </div>
     }
+    @if (T.CurpCopiada && T.TomaLaCurp)
+    {
+        @* La CURP escaneada o tecleada en la caja (2026-12-08): copiada, nunca a la vista. *@
+        <p id="tramite-curp-copiada" class="vn-tramite-cobrado" role="status"><Ico Nombre="check" />La CURP está copiada: pégala con <kbd>Ctrl+V</kbd> en la página
+            oficial y da <kbd>Enter</kbd>. Se borra del portapapeles al terminar. <kbd>Ctrl+K</kbd> la copia otra vez.</p>
+    }
     @if (T.Pista is { } pista)
     {
         @* Aparte del aviso (tercera revisión): lo que decía el panel se queda; esto se va solo. *@
@@ -119,7 +125,7 @@
     }
     @if (T.Cobrado)
     {
-        <div class="vn-tramite-cobrado"><Ico Nombre="check" />La @T.Tramite.Nombre ya está en el ticket@(PrecioCentavos is { } cobrado ? $" ({Formato.Dinero(cobrado)})" : ""). <kbd>F12</kbd> cobra; <kbd>Esc</kbd> termina el trámite.</div>
+        <div class="vn-tramite-cobrado"><Ico Nombre="check" />La @T.Tramite.Nombre ya está en el ticket@(PrecioCentavos is { } cobrado ? $" ({Formato.Dinero(cobrado)})" : ""). <kbd>F1</kbd> o <kbd>Esc</kbd> termina el trámite; <kbd>F12</kbd> cobra.</div>
     }
 
     <div class="vn-tramite-pie">

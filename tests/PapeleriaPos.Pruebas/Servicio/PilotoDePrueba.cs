@@ -89,7 +89,10 @@ internal static class PilotoDePrueba
 
     public static async Task<EstadoEnviosEleventaDto> EnviosAsync(Caja c) => (await c.Http.GetFromJsonAsync<EstadoEnviosEleventaDto>("api/eleventa/envios"))!;
 
-    /// <summary>Que la bandeja mande ya lo pendiente y esperar a que no quede nada (el estado se lee en dos consultas: las dos).</summary>
+    /// <summary>
+    /// Que la bandeja mande ya lo pendiente y esperar a que no quede nada. El estado sale de una sola foto (auditoría 2, A11-59); la lista se
+    /// revisa además de la cuenta porque no cuesta nada: la cuenta es de todo y la lista, de los más viejos.
+    /// </summary>
     public static async Task<EstadoEnviosEleventaDto> MandarAsync(Caja c)
     {
         Assert.Equal(HttpStatusCode.Accepted, (await c.Http.PostAsync("api/eleventa/enviar", null)).StatusCode);

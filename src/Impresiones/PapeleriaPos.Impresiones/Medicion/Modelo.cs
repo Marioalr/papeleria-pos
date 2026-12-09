@@ -46,6 +46,20 @@ public sealed record PageCoverage(double C, double M, double Y, double K, double
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public double? HeightIn { get; init; }
 
+    /// <summary>
+    /// La tinta de la página en 12×12 celdas, mientras se mide (P3-a, 2026-12-07): el agente las pide solo con póster (Cotizar todavía no). No se
+    /// guarda ni viaja: de ellas salen <see cref="Sheets"/>.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public InkCells? Cells { get; init; }
+
+    /// <summary>
+    /// Con póster, la cobertura de cada una de sus hojas (P3-a, 2026-12-07; <see cref="PosterGrid"/>). Solo para verla en la ficha: el cálculo
+    /// del costo y el precio no la lee (cada hoja sigue llevando la cobertura de la página). Vacía sin póster o de un agente de antes.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<SheetCoverage>? Sheets { get; init; }
+
     public static PageCoverage Estimated(double areaSqIn, bool color, double fraction) =>
         color ? new(fraction, fraction, fraction, fraction, fraction, areaSqIn, true)
               : new(0, 0, 0, fraction, fraction, areaSqIn, false);

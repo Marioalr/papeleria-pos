@@ -661,10 +661,11 @@ public sealed class OtrosDiasTests
         Assert.Empty(impresora.Salieron);
 
         Volatile.Write(ref sinPapel, false);
+        await PapeleriaPos.Pruebas.Impresion.TicketeraDePrueba.EsperarDetenidaAsync(ColaDeImpresion.De(impresora));
         await p.OprimirAsync(await p.BotonAsync("Reintentar"));
         await p.EsperarAsync(t => t.Contains("Corte del turno de Cajero de prueba impreso"), "el corte impreso");
         Assert.Contains("CORTE DEL TURNO (Z)", Assert.Single(impresora.Salieron));
-        Assert.Empty(ColaDeImpresion.De(impresora).Pendientes);
+        await PapeleriaPos.Pruebas.Impresion.TicketeraDePrueba.EsperarVaciaAsync(ColaDeImpresion.De(impresora));
         Assert.Empty(p.Errores);
     }
 

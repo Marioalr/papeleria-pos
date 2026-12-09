@@ -60,6 +60,9 @@ por revisar.
   un comando:** lo del puerto, y la ráfaga del lector de teclado (4 caracteres o más, como en el cobro), aunque empiece con «/»; con
   la lista de «/» abierta entra al ticket. Un código del lector de teclado de menos de 4 caracteres no se distingue de alguien que
   teclea rápido: después de un «/» a mano se toma como lo escrito. «curp» y Enter sigue agregando el producto CURP, como antes.
+  **Escanear la CURP impresa** (su código de barras o su QR) **o teclearla** en el cuadro y Enter también abre el trámite, con la
+  CURP ya revisada y copiada: se pega con Ctrl+V en la página oficial ([La CURP, escaneada o tecleada en la
+  caja](#la-curp-escaneada-o-tecleada-en-la-caja)).
 - **En la caja de Windows,** la página oficial (gob.mx/curp) se abre en el lugar del ticket y a la derecha queda la barra del POS:
   la CURP con su folio («CURP · T-0042»), **la dirección oficial en grande**, cómo va y los botones.
   1. El cajero escribe (o pega) la CURP en la página oficial y da «Buscar»; si el cliente no la sabe, «Datos personales». El POS
@@ -79,7 +82,9 @@ por revisar.
      cliente…» y no abre nada. «Copiar para WhatsApp» (se pega con Ctrl+V en el chat del cliente).
   4. Con la primera entrega, la CURP entra al ticket una vez. Si no entra (no hay producto, o la caja principal no contesta), lo
      dice y «Agregar la CURP al ticket» la vuelve a intentar sin imprimir otra vez. **F12** termina el trámite y va al cobro, ya
-     con la CURP en el ticket; **Esc** lo termina (si no se cobró, sin cobrar nada). F12 sirve igual con el cursor en la página
+     con la CURP en el ticket; **F1** lo termina y deja la venta a la vista, con la CURP en el ticket sin cobrar (para la siguiente
+     CURP, o cobrar varias juntas con F12; el dueño, 2026-12-08); **Esc** lo termina (si no se cobró, sin cobrar nada). Antes de
+     entregarla, F1 no lo termina: dice qué falta, como las demás teclas. F12 y F1 sirven igual con el cursor en la página
      oficial; Esc ahí es primero de la página (cierra sus listas) y la caja dice «Esc otra vez para terminar el trámite»: la segunda,
      antes de 2 segundos, lo termina. Antes de entregar, las demás teclas no lo cierran: se perdería lo escrito en la página.
      Mientras se imprime, o con la CURP entregada sin cobrar, nada que abra otra ventana (las pestañas, Ctrl+U, otro trámite) lo
@@ -102,8 +107,9 @@ por revisar.
 
 - **El folio** (`TramiteEnCurso`): T-0001, T-0002… por caja, guardado en su base. Va en el archivo y en el trabajo de impresión,
   nunca el nombre ni la CURP de la persona.
-- **El panel** (`PanelDeTramitesDeWindows`, lo único de Windows): un WebView2 aparte, con el navegador de la caja y **otro perfil,
-  InPrivate**, sin autollenado ni contraseñas, sin herramientas ni atajos del navegador (Ctrl+P o Ctrl+S sacarían la página con los
+- **El panel** (`PanelDeTramitesDeWindows`, lo único de Windows): un WebView2 aparte, con **su propio navegador** (su carpeta,
+  `%LocalAppData%\PapeleriaPos\tramites-navegador`; ver [abajo](#el-panel-tiene-su-propio-navegador-medido-2026-12-08)) y **su
+  perfil «Tramites», InPrivate**, sin autollenado ni contraseñas, sin herramientas ni atajos del navegador (Ctrl+P o Ctrl+S sacarían la página con los
   datos del cliente fuera del trámite), con el clic derecho solo para cortar, copiar y pegar. F12 en la página va a la caja; Esc,
   la segunda seguida (la primera sigue a la página).
   De los permisos, solo «varias descargas seguidas» (para el segundo PDF del mismo trámite). **Solo navega** a gob.mx, www.gob.mx
@@ -192,9 +198,58 @@ ya usa por dentro. La caja en el navegador va [aparte](#en-la-caja-del-navegador
   curp.gob.mx, imss.gob.mx, issste.gob.mx y puebla.gob.mx. Un enlace a otro sitio no se abre ahí. Lo que cada página
   carga de otros lados (el reCAPTCHA de Google, por ejemplo) sí se deja, y las ventanas nuevas que abra el sitio se
   quedan en el panel.
-- **Ligero para la caja 2:** lo recomendado es la misma carpeta de datos de la caja, con otro perfil. Microsoft
-  recomienda perfiles en lugar de carpetas aparte porque cada carpeta arranca su propio navegador, que pesa en memoria.
-  Cuánto pesa en la caja 2, que tiene pocos recursos, se mide en la tienda.
+- **Ligero para la caja 2:** lo recomendado era la misma carpeta de datos de la caja, con otro perfil (Microsoft
+  recomienda perfiles en lugar de carpetas aparte porque cada carpeta arranca su propio navegador, que pesa en memoria).
+  **No funcionó:** con el navegador de la página de la caja, el panel no se puede crear ([abajo](#el-panel-tiene-su-propio-navegador-medido-2026-12-08)).
+  El panel tiene su propio navegador, y cuánto pesa en la caja 2, que tiene pocos recursos, se mide en la tienda.
+
+#### El panel tiene su propio navegador (medido, 2026-12-08)
+
+`/curp` nunca abrió en la tienda: la caja decía «La página oficial no abrió aquí». Una prueba en Windows que crea el panel de verdad
+(PR #379, `tests/PapeleriaPos.Caja.Pruebas`) dio el error: `COMException 0x8007139F` («The group or resource is not in the correct
+state…») al crear el panel con el navegador de la página de la caja (`CreateCoreWebView2ControllerAsync`).
+
+Se midió cambiando una cosa a la vez, en dos corridas de usar y tirar en el CI de GitHub: la 48164313338 (todos los casos en un
+proceso; job 147824914884) y la 48164550826 (cada caso en su propio proceso; job 147825771100). Windows Server 2025 (10.0.26100),
+WebView2 Runtime 158.0.4370.45, SDK `Microsoft.Web.WebView2` 1.0.3179.45, `Microsoft.AspNetCore.Components.WebView.Wpf` 10.0.110.
+
+| Caso | Con el navegador de la página de la caja | Resultado (las dos corridas) |
+|---|---|---|
+| A | perfil «Tramites» + InPrivate (lo de antes) | truena 0x8007139F |
+| B | sin nombre de perfil, InPrivate | truena 0x8007139F |
+| C | perfil «Tramites», sin InPrivate | truena 0x8007139F |
+| D | sin ninguna opción (el perfil de la caja) | truena 0x8007139F |
+| F | como A, después de que el control cargó | truena 0x8007139F |
+| E | **su propio navegador** (otra carpeta), perfil «Tramites» + InPrivate | **abre**, con perfil «Tramites» e InPrivate |
+
+Es lo medido con esas versiones, no una regla de WebView2: **todavía no se sabe por qué** falla hasta el caso D, sin ninguna opción.
+Desde entonces el panel crea su propio navegador (con las opciones de siempre: sin argumentos de más ni el inicio de sesión de
+Windows en las páginas), lo usa para todos los trámites mientras la caja está abierta y crea otro si falla al crear un panel o si su
+navegador se cae. Si se instaló un WebView2 nuevo con la caja abierta, sigue con el de antes hasta que su navegador termina solo, en
+un rato sin panel, y el siguiente trámite crea uno con la versión nueva: Microsoft pide esperar a que termine
+([Handling process-related events in WebView2](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/process-related-events)),
+porque con el de antes vivo en la misma carpeta el cambio de versión puede fallar. En la hora pico la caja sigue con la versión de
+antes. Una actualización real de WebView2 no se probó nunca; la prueba marca el aviso a mano. Su carpeta es del usuario de Windows de la caja, como la de los documentos de
+los trámites; al cerrar cada trámite se borra lo de su perfil, y al abrir la caja se vacía entera (o se deja entera si algo la
+tiene abierta, para la siguiente vez). Como está en otra carpeta, cerrar un trámite nunca toca lo de la página de la caja. Lo que
+confirma el arreglo es probar `/curp` en la tienda un fin de semana.
+
+Lo que tarda el panel solo, con una página en blanco (CI de GitHub, Windows; PR #379 en afbfda9a, corrida 48187288707). Lo que tarda
+la página oficial en cargar va encima y solo se mide en la tienda:
+
+- El primer trámite de la caja crea el navegador: 0.5 a 1 s.
+- El segundo, pedido en cuanto se cobró el primero: unos 1.9 s, casi todo esperando el primer cierre (borrar lo del perfil la primera
+  vez). Se paga una vez por caja: después de que el navegador terminó por estar 5 s sin panel y arrancó otro, el cliente siguiente
+  esperó 0.15 s.
+- Los demás: unos 0.2 s cada uno (0.15 s esperando el cierre del de antes y 0.06 s abriendo el suyo), en 15 y en 100 clientes
+  seguidos, con un solo navegador y su memoria entre 230 y 260 MB.
+- Si el navegador del panel se cae, con el panel abierto o sin él, el siguiente trámite crea otro y abre en 0.4 s.
+
+Por eso no se mantiene vivo el navegador entre clientes ni se quita el borrado al cerrar.
+
+Medido también: el SDK da un objeto nuevo cada vez que se le pide `CoreWebView2.Environment`, aunque sea el mismo panel
+(`ReferenceEquals` da falso). Para saber si dos paneles usan el mismo navegador no se comparan esos objetos: el panel cuenta cuántas
+veces creó el suyo.
 
 ### (a) El cajero escribe o (b) el POS llena
 
@@ -304,6 +359,26 @@ galería del celular lo que manda y recibe. El correo, solo si se pide seguido. 
   casos es «El servicio no está disponible, por favor intenta más tarde.».
 - **En el pico,** la cola guarda los pendientes para cuando el sitio vuelva.
 
+### Si el panel se cae con un trámite abierto
+
+(2026-12-08, con el PR de la CURP rápida.) Si se cae el navegador del panel, o el proceso de la página (el del marco principal), el
+panel se quita de la pantalla y el trámite lo dice. La frase nunca culpa a la página oficial ni dice que no hay nada que cobrar:
+
+| Cómo iba | Lo que dice | Lo que se queda | «Reintentar» |
+|---|---|---|---|
+| Abriendo, o en la página | «El panel de la página se cerró solo (falla de esta PC, no de la página oficial). «Reintentar» lo abre otra vez; lo que se había escrito ahí hay que escribirlo de nuevo.» | El folio; nada entró al ticket | Abre un panel nuevo |
+| Bajando el PDF, o «Ya salió» guardándolo | «El panel de la página se cerró solo mientras llegaba el documento (falla de esta PC, no de la página oficial): no llegó. «Reintentar» abre la página otra vez para bajarlo de nuevo.» | El folio; lo bajado a medias se borra y ya no se espera | Abre un panel nuevo |
+| El documento ya aquí (revisándolo, listo, impreso o compartido) | «El panel de la página se cerró solo (falla de esta PC, no de la página oficial). El documento ya está aquí: se imprime y se comparte igual.» | Todo: el documento, las copias, el renglón del ticket y lo copiado para WhatsApp | No hace falta |
+| Ya sin página (sin internet, no contestó, no abrió, en Edge) | Lo que ya decía | Lo que ya tenía | Abre un panel nuevo |
+
+- **Qué la dispara:** solo la caída del navegador o del proceso de la página. Una página que tarda en contestar no cierra nada (la
+  caja 2 es lenta y puede volver); tampoco un marco (el reCAPTCHA), la GPU ni los procesos de utilidades. Esos solo se anotan, una
+  vez.
+- **El registro** lleva el tipo, la razón y el código de salida («el panel se cerró solo (BrowserProcessExited, Unexpected, código
+  -1)»), con el folio: nunca marcos, direcciones ni nada de lo escrito.
+- **«Reintentar» nunca vuelve al panel muerto:** abre uno nuevo. Si se cayó el navegador, el panel lo suelta en ese momento y el
+  nuevo trae otro navegador.
+
 ### En la caja del navegador
 
 - **Los sitios oficiales no se dejan meter en otra página** (un iframe). Lo revisado el 2026-10-30:
@@ -326,8 +401,9 @@ galería del celular lo que manda y recibe. El correo, solo si se pide seguido. 
 
 1. El cajero abre el trámite CURP (hoy el rápido CURP, Alt+2, vende 10 impresiones; el dueño decide si pasa a abrir el
    trámite). Se abre gob.mx/curp en el panel.
-2. Escribe la CURP en la página oficial. Si el cliente no la sabe, usa la pestaña «Datos personales»: nombre, apellidos,
-   día, mes y año de nacimiento, sexo y estado de nacimiento.
+2. Pega la CURP en la página oficial (Ctrl+V: se escaneó o se tecleó en la caja, que la revisó y la copió; ver abajo) o
+   escríbela ahí. Si el cliente no la sabe, usa la pestaña «Datos personales»: nombre, apellidos, día, mes y año de
+   nacimiento, sexo y estado de nacimiento.
 3. Da **Buscar**. El reCAPTCHA es invisible: no hay casilla ni imágenes. Si Google duda de la sesión, la página dice que
    no se pudo y se vuelve a intentar; si sigue fallando, **Abrir en el navegador**.
 4. **Revisa con el cliente** el nombre y la fecha que muestra la página: con «Datos personales» puede salir otra persona
@@ -338,6 +414,58 @@ galería del celular lo que manda y recibe. El correo, solo si se pide seguido. 
 8. **Terminar** (o se termina solo al imprimir y compartir): se borran el PDF y lo del perfil del panel.
 
 A ojo, uno o dos minutos por CURP si el sitio responde bien; se mide en la tienda.
+
+### La CURP, escaneada o tecleada en la caja
+
+(2026-12-08, opción 2 del dueño; decisión 3.) En la hora pico el ciclo es: bajar la CURP, imprimirla, una o dos copias, F1, la
+siguiente. Lo lento era teclear los 18 caracteres en la página oficial y, si había un error (sobre todo leyendo la INE), corregir
+hasta que RENAPO contestara. Ahora:
+
+1. **En la venta se escanea la CURP impresa** (el código de barras o el QR; la INE no sirve: sus QR van cifrados) **o se teclea**
+   en el cuadro de captura y Enter. Abre el trámite de la CURP, como `/curp`: su cobro entra al ticket que esté en curso.
+2. **La caja la revisa y la copia.** La revisión avisa, nunca frena (RENAPO es la autoridad): la fecha, el sexo (H, M o X), la
+   entidad (las 32 o NE, nacido en el extranjero), tres consonantes y el dígito verificador. Si no cuadra, lo dice («El último
+   dígito no cuadra: revisa la CURP») y queda copiada igual.
+3. **El cajero la pega** con Ctrl+V en el campo de la página oficial y da Enter. Buscar y el captcha siguen siendo suyos: el POS
+   nunca escribe en la página. La barra dice «La CURP está copiada… Se borra del portapapeles al terminar»; **Ctrl+K** la copia
+   otra vez (desde la caja o desde la página), por si se copió otra cosa encima.
+4. Bajar, imprimir, y **F1** termina el trámite y deja la venta a la vista para la siguiente (el renglón se queda sin cobrar; F12
+   cobra). O, de una vez, **se escanea la siguiente CURP**: termina la de antes como F1 y abre la nueva con ella.
+
+Lo que cuida:
+
+- **Un producto con ese mismo código gana** (se revisa en la copia de la caja, sin la red). Con otra ventana que no se deja (F2, un
+  cuadro con algo a medias), no abre y dice por qué, como `/curp`; en el cobro, dice que no se usó. En ningún caso se recuerda como lo
+  que no entró.
+- **Con un trámite ya abierto**, según cómo va:
+
+  | Cómo va | La CURP |
+  |---|---|
+  | Entregado (impreso, compartido o cobrado) | Lo termina como F1 y abre el nuevo con ella, de una vez |
+  | Todavía en la página: abriendo, en ella, sin internet, no contestó, no abrió el PDF, tras una caída del panel, o en Edge | Es para ese: se copia y la barra lo dice |
+  | El documento ya aquí sin entregar, o imprimiéndose | No se usa ni se recuerda; dice por qué, como F1 |
+
+  **Llega esté el cursor donde esté:** en el cuadro, en un botón de la barra («Imprimir» lo toma al llegar el documento) o en la
+  página oficial. Por el puerto, la caja la manda a la venta; con el lector de teclado, en la barra también. Lo mismo con otro panel
+  de la venta abierto: «Servicios» se cierra y abre el trámite con ella; uno que no se deja (F2 con algo a medias) dice por qué. **Con el lector de
+  teclado y el cursor en la página oficial**, la CURP (o el QR entero) se teclea en el campo de la página donde esté el cursor, como
+  cualquier teclado: la caja no la ve. Ningún aviso del lector la enseña: dicen «una CURP».
+- **Ya entregado, otra descarga no reemplaza el documento** (ni lo copiado para WhatsApp). La barra dice qué hacer: para otra copia,
+  «Imprimir» otra vez; para bajarlo de nuevo, F1 (o Esc) y abrir otro trámite. F1, Esc y F12 siguen como siempre.
+- **Del QR solo se toma el primer campo** (la CURP); el nombre, el sexo, la fecha y la entidad se tiran ahí mismo, también en el
+  lector por puerto (antes ese QR se descartaba entero por largo). Nunca se enseñan, se guardan ni se anotan.
+- **No va a ninguna búsqueda:** ni a la de productos de la venta (en el servicio ni en la copia), ni al registro de búsquedas, ni se
+  le pregunta a la caja principal por su código. En la venta, tampoco lo que se va tecleando, desde que trae las iniciales, la fecha
+  y el sexo. **Y ninguna dirección que sale de la caja lleva una CURP completa** (Productos, Inventario, los folios: donde el lector
+  la teclee): no se manda, y la página dice «Eso es una CURP: aquí no se busca y no sale de esta caja. Una CURP se escanea o se teclea
+  en la venta, que abre su trámite.», sin repetir lo escrito. Ahí cuenta solo la completa,
+  porque el principio puede ser un código de verdad.
+- **No queda** en el ticket, el registro, el nombre del trabajo («T-0042 · CURP» como siempre) ni en el diagnóstico del lector
+  (Configuración › Acerca de › Lector dice «una CURP (no se enseña)»). La copia del portapapeles va marcada para no entrar al
+  historial de Windows (Win+V) ni a la nube, se quita al terminar el trámite (si sigue ahí) y, si la caja se cerró con una, al
+  abrirla.
+- **Por probar en la tienda:** cuántos Tab o qué clic lleva el cursor al campo de la página oficial (su página no lo enfoca sola), y
+  que el lector de la tienda mande el QR completo (la barra «|» depende de cómo esté configurado).
 
 ### El pico (hasta 100 al día)
 
@@ -648,6 +776,9 @@ Sábado o domingo, en la caja 2, con un cliente real que esté de acuerdo (o con
 9. **Qué piden los clientes:** ISSSTEP o ISSSTE, cuántos piden compartir y por dónde.
 10. **CFE:** lo que piden hoy la app y MiCFE, que revisa el dueño con la cuenta y el servicio de la tienda: la lista en
     [recibo de CFE](recibo-cfe.md#lo-que-solo-se-sabe-con-una-sesión-real).
+11. **La CURP escaneada en la caja:** cuántos Tab o qué clic llevan el cursor al campo de la página oficial para pegarla, que el
+    lector mande completo el QR de la CURP impresa, y cuánto tarda una CURP con el ciclo nuevo
+    ([La CURP, escaneada o tecleada en la caja](#la-curp-escaneada-o-tecleada-en-la-caja)).
 
 Lo de la CURP ya está en la [guía del fin de semana](pruebas-en-tienda.md#la-curp-en-la-caja-2) (2026-10-31).
 
@@ -674,7 +805,7 @@ que él ya decidió. La 13, el recibo de CFE, es de un estudio sin código: qued
 |---|---|---|---|
 | 1 | Cuáles entran y en qué orden | CURP y cita de verificación primero. Después el IMSS (con el correo del cliente) y la no afiliación del ISSSTE. El recibo de CFE, en el celular del cliente (decisión 13). Acta, SAT, INFONAVIT y antecedentes, no: se imprime lo que el cliente traiga | Decidido, por revisar. Hoy solo la CURP (lo pidió el dueño); la verificación sigue, como una entrada más |
 | 2 | Cuándo | Después de alcanzar a eleventa, porque eleventa no tiene trámites. Si el piloto lo permite, la CURP lista antes del pico de febrero de 2027 | Decidido, por revisar: la CURP ya está (el dueño la pidió hoy como función extra); lo demás, después de alcanzar a eleventa |
-| 3 | (a) o (b) | (a): el cajero escribe en la página oficial; para el pico, la cola con copiar y pegar. Nada de llenar por script | Decidido, por revisar: (a). La cola del pico, todavía no |
+| 3 | (a) o (b) | (a): el cajero escribe en la página oficial; para el pico, la cola con copiar y pegar. Nada de llenar por script | Decidido, por revisar: (a). La cola del pico, todavía no. **2026-12-08, el dueño: opción 2.** La CURP se escanea o se teclea en la caja; el POS la revisa y la copia; el cajero da Ctrl+V y Enter en la página oficial ([La CURP, escaneada o tecleada en la caja](#la-curp-escaneada-o-tecleada-en-la-caja)). El POS nunca llena la página: la opción 3 (llenarla por script) quedó cerrada |
 | 4 | Qué incluye el precio | La CURP a $10 con la primera copia; las copias extra, al precio de la impresión. «Solo compartir», también $10: el servicio es el mismo | Decidido, por revisar, así: la primera copia va como «T-0042 · CURP» (incluida) y las de más, en F2. Revisión de servicios/curp: en F2 solo en la impresora que mide el agente; en otra de la caja, la caja dice que se cobren a mano. Segunda revisión: lo anotado se recuerda un día, también en la base de la caja; lo que salga después, en F2 (sin miniatura). |
 | 5 | Los productos en eleventa | CURP y RECIBO ya existen; para lo nuevo, un producto por trámite (se ve mejor en los reportes que un «TRÁMITE» general) | Decidido, por revisar: la CURP se cobra con el producto de código «CURP» |
 | 6 | El rápido CURP (Alt+2) | Que abra el trámite, con un «Solo cobrar» para cuando el cliente trae su propio archivo (vende las 10 impresiones, como hoy) | Decidido, por revisar, así. Con la cantidad antes («2» y Alt+2) cobra directo, como antes |

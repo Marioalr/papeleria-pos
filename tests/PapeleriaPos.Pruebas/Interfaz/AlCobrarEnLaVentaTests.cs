@@ -143,6 +143,7 @@ public sealed class AlCobrarEnLaVentaTests(ServicioDePrueba servicio) : IClassFi
             Assert.Contains(folio, impresora.Salieron.Single());
             Assert.False(impresora.Mandados.Single().AsSpan().StartsWith(TicketEscPos.AbrirCajon()));
             await v.Pantalla.EsperarAsync(t => t.Contains($"Ticket {folio} impreso"), "el ticket impreso en el panel");
+            await TicketeraDePrueba.EsperarVaciaAsync(cola);
 
             // La siguiente venta se ofrece hasta que se escanea lo del siguiente cliente.
             var segundo = await CobrarAsync(v, b.Codigo!);
@@ -184,6 +185,7 @@ public sealed class AlCobrarEnLaVentaTests(ServicioDePrueba servicio) : IClassFi
             await v.Pantalla.DispararAsync(await v.Pantalla.PorIdAsync("motivo"), "onkeydown", new KeyboardEventArgs { Key = "Enter" });
 
             await TicketeraDePrueba.EsperarAsync(() => impresora.Salieron.Count == 1, "la reimpresión");
+            await TicketeraDePrueba.EsperarVaciaAsync(ColaDeImpresion.De(impresora));
             Assert.Contains(folio, impresora.Salieron.Single());
             Assert.False(await SeOfreceAsync(v));
             await TeclaAsync(v, "Ctrl+I");
@@ -370,6 +372,7 @@ public sealed class AlCobrarEnLaVentaTests(ServicioDePrueba servicio) : IClassFi
             await v.Pantalla.OprimirAsync(await v.Pantalla.BotonAsync("Cancelar todo el ticket"));
             await v.Pantalla.EsperarAsync(t => t.Contains("Ticket cancelado"), "la cancelación");
             await TicketeraDePrueba.EsperarAsync(() => impresora.Salieron.Count == 1, "el comprobante de la cancelación");
+            await TicketeraDePrueba.EsperarVaciaAsync(ColaDeImpresion.De(impresora));
             Assert.Contains(folio, impresora.Salieron.Single());
 
             Assert.False(await SeOfreceAsync(v));

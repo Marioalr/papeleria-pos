@@ -42,8 +42,8 @@ public static class Tramites
     public static Tramite Curp { get; } = new(
         "curp", "CURP", "Consultar e imprimir la CURP en la página oficial (RENAPO). La consulta es gratis: se cobra el servicio.",
         new Uri("https://www.gob.mx/curp/"), "gob.mx/curp", ["gob.mx", "www.gob.mx", "curp.gob.mx", "*.curp.gob.mx"], "CURP", "CURP.pdf",
-        "Escribe (o pega) la CURP en la página oficial y da «Buscar»; si el cliente no la sabe, usa «Datos personales». Revisa con el "
-        + "cliente el nombre y la fecha que salen, y da «Descargar pdf».");
+        "Pega la CURP en la página oficial (Ctrl+V, si se escaneó o tecleó en la caja) o escríbela, y da «Buscar»; si el cliente no la "
+        + "sabe, usa «Datos personales». Revisa con el cliente el nombre y la fecha que salen, y da «Descargar pdf».");
 
     public static IReadOnlyList<Tramite> Todos { get; } = [Curp];
 

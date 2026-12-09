@@ -76,9 +76,11 @@ public sealed class ReportesDeVentas(PosDbContext db)
     /// <summary>
     /// Todo se lee de un mismo momento de la base: una lectura diferida (sin el candado de escritura, así que no detiene ningún
     /// cobro), con la conexión abierta para todas las sumas. Lo que se cobre mientras tanto no cambia unas cifras sí y otras no:
-    /// la venta neta, los departamentos y las formas de pago suman lo mismo. También lo usan las ventas por período.
+    /// la venta neta, los departamentos y las formas de pago suman lo mismo. También lo usan las ventas y las impresiones por período,
+    /// lo del central y, desde el servicio (por eso es pública), el estado de la bandeja del puente con eleventa (auditoría 2, A11-59).
+    /// Al terminar quita la transacción y cierra la conexión: quien guarda después con el mismo contexto guarda como siempre.
     /// </summary>
-    internal static async Task<T> EnUnMismoMomentoAsync<T>(PosDbContext db, Func<Task<T>> leer, CancellationToken ct)
+    public static async Task<T> EnUnMismoMomentoAsync<T>(PosDbContext db, Func<Task<T>> leer, CancellationToken ct)
     {
         await db.Database.OpenConnectionAsync(ct);
         try
