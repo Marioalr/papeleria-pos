@@ -111,6 +111,13 @@ public interface IAtrapaDocumentos
     void Bloqueado();
 
     /// <summary>
+    /// El panel se cerró solo (2026-12-08): se cayó su navegador o el proceso de la página. El panel ya lo quitó; el trámite decide qué se
+    /// dice y qué se queda (docs/tramites.md, «Si el panel se cae con un trámite abierto»).
+    /// </summary>
+    /// <param name="motivo">Para el registro: el tipo, la razón y el código de salida. Nunca marcos ni direcciones.</param>
+    void SeCerroElPanel(string motivo);
+
+    /// <summary>
     /// La página empezó a descargar algo: dónde guardarlo (con su nombre neutro), o vacío para no dejarlo (lo que no es un PDF). Solo se
     /// dice su extensión y su tipo.
     /// </summary>
@@ -160,4 +167,7 @@ public enum FallaDeLaPagina
 
     /// <summary>Hay internet pero el sitio no contestó o contestó con error.</summary>
     NoContesta,
+
+    /// <summary>El panel se cerró solo (su navegador o el proceso de la página se cayeron): falla de la PC, no de la página oficial.</summary>
+    SeCerroElPanel,
 }

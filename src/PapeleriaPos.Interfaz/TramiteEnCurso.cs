@@ -92,6 +92,15 @@ public sealed class TramiteEnCurso : IAtrapaDocumentos
     private readonly PoliticaDeNavegacion _politica;
     private readonly TrabajosDeTramites? _trabajos;
     private bool _abierto;
+
+    /// <summary>
+    /// Cuántas veces se cerró solo su panel (<see cref="IAtrapaDocumentos.SeCerroElPanel"/>): lo que esperaba al panel ve si se cayó mientras
+    /// tanto. «Reintentar» abre otro (<see cref="_abierto"/> en falso), nunca vuelve al muerto.
+    /// </summary>
+    private int _caidas;
+
+    /// <summary>El documento ya llegó y se está revisando: eso no usa el navegador, así que una caída no lo detiene.</summary>
+    private bool _revisando;
     private FallaDeLaPagina? _falla;
     private bool _noAbrio;
     private int _copias;
@@ -238,10 +247,12 @@ public sealed class TramiteEnCurso : IAtrapaDocumentos
         }
         Estado = EstadoTramite.Abriendo;
         Cambiar();
+        var caidas = _caidas;
         try
         {
             await _panel.AbrirAsync(Tramite.Direccion, _politica, this);
-            _abierto = true;
+            // Si se cayó mientras abría, ya no hay a dónde volver: «Reintentar» abre otro.
+            _abierto = _caidas == caidas;
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
@@ -330,6 +341,45 @@ public sealed class TramiteEnCurso : IAtrapaDocumentos
         Cambiar();
     }
 
+    /// <summary>La frase de la caída: nunca culpa a la página oficial ni dice que no hay nada que cobrar (el renglón puede ya estar en el ticket).</summary>
+    private const string SeCerro = "El panel de la página se cerró solo (falla de esta PC, no de la página oficial).";
+
+    /// <summary>
+    /// Su panel se cerró solo (2026-12-08; docs/tramites.md, «Si el panel se cae con un trámite abierto»): ya no está en pantalla. Lo
+    /// que se dice y lo que se queda depende de cómo iba: sin documento, «Reintentar» abre un panel nuevo; con el documento aquí, nada se
+    /// pierde.
+    /// </summary>
+    void IAtrapaDocumentos.SeCerroElPanel(string motivo)
+    {
+        if (Terminado)
+            return;
+        _abierto = false;
+        _caidas++;
+        _registro?.Anotar($"Trámite {Folio} · {Tramite.Nombre}: el panel se cerró solo ({motivo}).");
+        switch (Estado)
+        {
+            case EstadoTramite.Abriendo or EstadoTramite.EnLaPagina:
+                (Estado, _falla) = (EstadoTramite.NoContesta, FallaDeLaPagina.SeCerroElPanel);
+                Avisar($"{SeCerro} «Reintentar» lo abre otra vez; lo que se había escrito ahí hay que escribirlo de nuevo.", error: true);
+                break;
+            case EstadoTramite.Atrapando when !_revisando:
+                // Bajaba el PDF (o «Ya salió» lo guardaba): ya no va a llegar. Lo que quedó a medias se borra; no se espera más.
+                _archivos.Borrar(Folio);
+                (Estado, _falla) = (EstadoTramite.NoContesta, FallaDeLaPagina.SeCerroElPanel);
+                Avisar("El panel de la página se cerró solo mientras llegaba el documento (falla de esta PC, no de la página oficial): no llegó. "
+                    + "«Reintentar» abre la página otra vez para bajarlo de nuevo.", error: true);
+                break;
+            case EstadoTramite.Listo:
+                Avisar($"{SeCerro} {DocumentoAqui}", error: false);
+                break;
+            // Revisando el documento (queda Listo y lo dice ahí), o ya sin página (sin internet, no contestó, no abrió, en Edge): lo que se
+            // dijo se queda; «Reintentar», donde se ofrece, abre un panel nuevo.
+        }
+        Cambiar();
+    }
+
+    private const string DocumentoAqui = "El documento ya está aquí: se imprime y se comparte igual.";
+
     string? IAtrapaDocumentos.DondeGuardar(string? extension, string? tipo)
     {
         if (Terminado)
@@ -410,6 +460,20 @@ public sealed class TramiteEnCurso : IAtrapaDocumentos
         Estado = EstadoTramite.Atrapando;
         Limpiar();
         Cambiar();
+        _revisando = true;
+        try
+        {
+            await RevisarElDocumentoAsync(_caidas);
+        }
+        finally
+        {
+            _revisando = false;
+        }
+    }
+
+    /// <param name="caidas">Cuántas caídas del panel iban al llegar el documento.</param>
+    private async Task RevisarElDocumentoAsync(int caidas)
+    {
         int? paginas = null;
         if (ArchivosDeTramites.EsPdf(Documento))
         {
@@ -437,6 +501,13 @@ public sealed class TramiteEnCurso : IAtrapaDocumentos
         (Paginas, Estado) = (paginas.Value, EstadoTramite.Listo);
         if (Paginas > PaginasMaximas)
             Avisar($"El documento tiene {Paginas} páginas: se imprimen las primeras {PaginasMaximas}.", error: false);
+        // El panel se cerró mientras se revisaba: no se enseña aquí, pero el documento ya está.
+        if (_caidas != caidas)
+        {
+            Avisar(Aviso is { } antes ? $"{SeCerro} {DocumentoAqui} {antes}" : $"{SeCerro} {DocumentoAqui}", error: false);
+            Cambiar();
+            return;
+        }
         try
         {
             await _panel!.MostrarDocumentoAsync(Documento);
@@ -454,11 +525,13 @@ public sealed class TramiteEnCurso : IAtrapaDocumentos
     /// <summary>«Ya salió»: la página enseña el documento sin descargarlo (una página para imprimir); se guarda como PDF y sigue igual.</summary>
     public async Task YaSalioAsync()
     {
-        if (_panel is null || Ocupado || Estado is not (EstadoTramite.EnLaPagina or EstadoTramite.NoAbre))
+        // Sin página (su panel se cerró solo): no hay qué guardar; «Reintentar» la abre.
+        if (_panel is null || Ocupado || !_abierto || Estado is not (EstadoTramite.EnLaPagina or EstadoTramite.NoAbre))
             return;
         var destino = _archivos.NuevoDocumento(Folio);
         _politica.PermitirArchivo(destino);
         (Estado, Ocupado) = (EstadoTramite.Atrapando, true);
+        var caidas = _caidas;
         Limpiar();
         Cambiar();
         bool guardada;
@@ -471,7 +544,8 @@ public sealed class TramiteEnCurso : IAtrapaDocumentos
             guardada = false;
         }
         Ocupado = false;
-        if (Terminado)
+        // Se cerró el panel mientras guardaba la página: ya lo dijo (SeCerroElPanel), y no hay página a la cual volver.
+        if (Terminado || _caidas != caidas)
             return;
         if (!guardada)
         {
@@ -919,6 +993,7 @@ public sealed class TramiteEnCurso : IAtrapaDocumentos
             partes.Add(_noAbrio ? "sin documento (el PDF no abrió)"
                 : _falla == FallaDeLaPagina.SinInternet ? "sin documento (sin internet)"
                 : _falla == FallaDeLaPagina.NoContesta ? "sin documento (la página no contestó)"
+                : _falla == FallaDeLaPagina.SeCerroElPanel ? "sin documento (el panel se cerró solo)"
                 : "sin documento");
         var que = partes.Count == 1 ? partes[0] : $"{string.Join(", ", partes[..^1])} y {partes[^1]}";
         if (_deEdge != PdfDeEdge.NoHay)

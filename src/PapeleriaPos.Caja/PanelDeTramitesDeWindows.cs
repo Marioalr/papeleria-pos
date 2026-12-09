@@ -224,6 +224,8 @@ public sealed class PanelDeTramitesDeWindows(
         pagina.DownloadStarting += AlDescargar;
         pagina.PermissionRequested += AlPedirPermiso;
         pagina.ContextMenuRequested += AlPedirMenu;
+        // Su navegador o el proceso de la página se cayeron con el trámite abierto (2026-12-08): se quita y se le dice al trámite.
+        pagina.ProcessFailed += (_, e) => AlFallarUnProceso(web, e);
         // Esc y F12 con el cursor en la página oficial (le llegan a WPF como teclas «aceleradoras»): a la caja, como si se oprimieran ahí.
         web.PreviewKeyDown += AlOprimirEnLaPagina;
         pagina.Navigate(direccion.AbsoluteUri);
@@ -605,6 +607,37 @@ public sealed class PanelDeTramitesDeWindows(
         {
             registro.AnotarSinRepetir("Trámites: el panel de antes no se soltó bien", ex.GetType().Name);
         }
+    }
+
+    /// <summary>
+    /// Un proceso del panel falló (2026-12-08; docs/tramites.md, «Si el panel se cae con un trámite abierto»). Solo dos cierran el panel:
+    /// su navegador, o el proceso de la página (el del marco principal). Los demás solo se anotan, una vez: la página que tarda en
+    /// contestar (en la caja 2, que es lenta, puede volver), el de un marco (el reCAPTCHA), la GPU y los de utilidades.
+    /// </summary>
+    private void AlFallarUnProceso(WebView2 web, CoreWebView2ProcessFailedEventArgs e)
+    {
+        // El tipo, la razón y el código de salida: nunca los marcos ni las direcciones.
+        var motivo = $"{e.ProcessFailedKind}, {e.Reason}, código {e.ExitCode}";
+        if (e.ProcessFailedKind is not (CoreWebView2ProcessFailedKind.BrowserProcessExited or CoreWebView2ProcessFailedKind.RenderProcessExited))
+        {
+            registro.AnotarSinRepetir("Trámites: falló un proceso del panel (se queda abierto)", motivo);
+            return;
+        }
+        // Solo el que está abierto: uno que ya se estaba cerrando no le importa a nadie.
+        if (_web != web)
+            return;
+        if (e.ProcessFailedKind == CoreWebView2ProcessFailedKind.BrowserProcessExited && _entorno is not null)
+        {
+            // Su navegador ya no está: se suelta ahora, para que «Reintentar» cree otro, sin esperar el aviso del entorno.
+            (_entorno, _entornoViejo) = (null, false);
+            registro.Anotar("Trámites: el navegador del panel se cayó; el siguiente trámite abre otro.");
+        }
+        var atrapa = _atrapa;
+        // Se quita como al cerrarlo, pero sin tocar el portapapeles: lo copiado para WhatsApp se queda hasta terminar el trámite.
+        (_web, _politica, _atrapa) = (null, null, null);
+        (_cerrandose, _cerrandoseDesde) = (web, DateTime.UtcNow);
+        _cerrando = CerrarAsync(web);
+        atrapa?.SeCerroElPanel(motivo);
     }
 
     /// <summary>Lo que se copió para WhatsApp, si sigue en el portapapeles: el archivo ya no va a estar.</summary>

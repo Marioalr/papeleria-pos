@@ -354,6 +354,26 @@ galería del celular lo que manda y recibe. El correo, solo si se pide seguido. 
   casos es «El servicio no está disponible, por favor intenta más tarde.».
 - **En el pico,** la cola guarda los pendientes para cuando el sitio vuelva.
 
+### Si el panel se cae con un trámite abierto
+
+(2026-12-08, con el PR de la CURP rápida.) Si se cae el navegador del panel, o el proceso de la página (el del marco principal), el
+panel se quita de la pantalla y el trámite lo dice. La frase nunca culpa a la página oficial ni dice que no hay nada que cobrar:
+
+| Cómo iba | Lo que dice | Lo que se queda | «Reintentar» |
+|---|---|---|---|
+| Abriendo, o en la página | «El panel de la página se cerró solo (falla de esta PC, no de la página oficial). «Reintentar» lo abre otra vez; lo que se había escrito ahí hay que escribirlo de nuevo.» | El folio; nada entró al ticket | Abre un panel nuevo |
+| Bajando el PDF, o «Ya salió» guardándolo | «El panel de la página se cerró solo mientras llegaba el documento (falla de esta PC, no de la página oficial): no llegó. «Reintentar» abre la página otra vez para bajarlo de nuevo.» | El folio; lo bajado a medias se borra y ya no se espera | Abre un panel nuevo |
+| El documento ya aquí (revisándolo, listo, impreso o compartido) | «El panel de la página se cerró solo (falla de esta PC, no de la página oficial). El documento ya está aquí: se imprime y se comparte igual.» | Todo: el documento, las copias, el renglón del ticket y lo copiado para WhatsApp | No hace falta |
+| Ya sin página (sin internet, no contestó, no abrió, en Edge) | Lo que ya decía | Lo que ya tenía | Abre un panel nuevo |
+
+- **Qué la dispara:** solo la caída del navegador o del proceso de la página. Una página que tarda en contestar no cierra nada (la
+  caja 2 es lenta y puede volver); tampoco un marco (el reCAPTCHA), la GPU ni los procesos de utilidades. Esos solo se anotan, una
+  vez.
+- **El registro** lleva el tipo, la razón y el código de salida («el panel se cerró solo (BrowserProcessExited, Unexpected, código
+  -1)»), con el folio: nunca marcos, direcciones ni nada de lo escrito.
+- **«Reintentar» nunca vuelve al panel muerto:** abre uno nuevo. Si se cayó el navegador, el panel lo suelta en ese momento y el
+  nuevo trae otro navegador.
+
 ### En la caja del navegador
 
 - **Los sitios oficiales no se dejan meter en otra página** (un iframe). Lo revisado el 2026-10-30:

@@ -374,6 +374,97 @@ public sealed class PanelDeTramitesTests(ITestOutputHelper salida) : IDisposable
         Revisar(resultado.segundo, resultado.Caja);
     }
 
+    /// <summary>Un trámite de verdad (TramiteEnCurso) con el panel de verdad, en una página en blanco: nunca va a internet.</summary>
+    private TramiteEnCurso TramiteEnBlanco(PanelDeTramitesDeWindows panel) =>
+        new(Tramites.Curp with { Direccion = new Uri("about:blank") }, "T-0001", panel, new ArchivosDeTramites(Path.Combine(_carpeta, "tramites")),
+            () => Task.FromResult<string?>(null), registro: Registro);
+
+    /// <summary>Espera, hasta 30 s, a que el trámite llegue a ese estado (en el hilo de la ventana); dice cuánto tardó.</summary>
+    private static async Task<TimeSpan> HastaAsync(TramiteEnCurso tramite, Func<TramiteEnCurso, bool> listo)
+    {
+        var reloj = Stopwatch.StartNew();
+        while (!listo(tramite) && reloj.Elapsed < TimeSpan.FromSeconds(30))
+            await Task.Delay(20);
+        return reloj.Elapsed;
+    }
+
+    [Fact]
+    public async Task Si_su_navegador_se_cae_con_un_tramite_abierto_el_tramite_lo_sabe_y_Reintentar_abre_otro_panel()
+    {
+        var resultado = await EnUnaVentanaAsync(async (ventana, vista, capa) =>
+        {
+            var panel = Panel(ventana, vista, capa);
+            var tramite = TramiteEnBlanco(panel);
+            await tramite.AbrirAsync();
+            await HastaAsync(tramite, t => t.Estado == EstadoTramite.EnLaPagina);
+            var cargo = tramite.Estado;
+            var navegador = NavegadorDe(capa);
+            var deLaCaja = (int)vista.WebView.CoreWebView2.BrowserProcessId;
+            Assert.NotEqual(deLaCaja, navegador);
+            Process.GetProcessById(navegador).Kill(entireProcessTree: true);
+            // En cuanto el trámite se entera, «Reintentar», sin esperar a que se anote «se cayó».
+            var seEntero = await HastaAsync(tramite, t => t.Estado == EstadoTramite.NoContesta);
+            var dijo = tramite.Aviso;
+            var paneles = capa.Children.OfType<WebView2>().Count(w => w.Visibility == Visibility.Visible);
+            var reloj = Stopwatch.StartNew();
+            await tramite.ReintentarAsync();
+            await HastaAsync(tramite, t => t.Estado != EstadoTramite.Abriendo);
+            var reintento = (tramite.Estado, reloj.Elapsed, tramite.Aviso);
+            var navegadorNuevo = tramite.Estado == EstadoTramite.EnLaPagina ? NavegadorDe(capa) : 0;
+            await tramite.TerminarAsync();
+            return (cargo, seEntero, dijo, paneles, reintento, navegador, navegadorNuevo, Creados: panel.NavegadoresCreados);
+        });
+        salida.WriteLine($"CAÍDA CON TRÁMITE: se enteró en {resultado.seEntero.TotalMilliseconds:0} ms; dijo «{resultado.dijo}»; paneles a la vista {resultado.paneles}");
+        salida.WriteLine($"CAÍDA CON TRÁMITE: «Reintentar» → {resultado.reintento.Estado} en {resultado.reintento.Elapsed.TotalMilliseconds:0} ms"
+            + $" ({resultado.reintento.Aviso}); navegador {resultado.navegador} → {resultado.navegadorNuevo}; creados {resultado.Creados}");
+        salida.WriteLine($"CAÍDA CON TRÁMITE registro:{Environment.NewLine}{LoQueSeAnoto()}");
+        Assert.Equal(EstadoTramite.EnLaPagina, resultado.cargo);
+        Assert.StartsWith("El panel de la página se cerró solo", resultado.dijo);
+        // El muerto ya no se ve.
+        Assert.Equal(0, resultado.paneles);
+        // El primer «Reintentar», sin esperar nada: abre y carga con otro navegador.
+        Assert.Equal(EstadoTramite.EnLaPagina, resultado.reintento.Estado);
+        Assert.NotEqual(resultado.navegador, resultado.navegadorNuevo);
+        Assert.Equal(2, resultado.Creados);
+        Assert.Contains("el panel se cerró solo (BrowserProcessExited", LoQueSeAnoto());
+        Assert.DoesNotContain("about:blank", LoQueSeAnoto());
+    }
+
+    [Fact]
+    public async Task Si_se_cae_solo_el_proceso_de_la_pagina_Reintentar_abre_otro_panel_con_el_mismo_navegador()
+    {
+        var resultado = await EnUnaVentanaAsync(async (ventana, vista, capa) =>
+        {
+            var panel = Panel(ventana, vista, capa);
+            var tramite = TramiteEnBlanco(panel);
+            await tramite.AbrirAsync();
+            await HastaAsync(tramite, t => t.Estado == EstadoTramite.EnLaPagina);
+            var web = capa.Children.OfType<WebView2>().Last();
+            var navegador = (int)web.CoreWebView2.BrowserProcessId;
+            // Los procesos de página de su navegador (con una sola página abierta, el suyo): se matan; el navegador sigue.
+            var paginas = web.CoreWebView2.Environment.GetProcessInfos().Where(p => p.Kind == CoreWebView2ProcessKind.Renderer).Select(p => p.ProcessId).ToList();
+            foreach (var id in paginas)
+                Process.GetProcessById(id).Kill();
+            var seEntero = await HastaAsync(tramite, t => t.Estado == EstadoTramite.NoContesta);
+            var estado = tramite.Estado;
+            await tramite.ReintentarAsync();
+            await HastaAsync(tramite, t => t.Estado != EstadoTramite.Abriendo);
+            var reintento = tramite.Estado;
+            var navegadorDespues = reintento == EstadoTramite.EnLaPagina ? NavegadorDe(capa) : 0;
+            await tramite.TerminarAsync();
+            return (paginas.Count, seEntero, estado, reintento, navegador, navegadorDespues, Creados: panel.NavegadoresCreados);
+        });
+        salida.WriteLine($"CAÍDA DE LA PÁGINA: {resultado.Count} procesos de página; se enteró en {resultado.seEntero.TotalMilliseconds:0} ms ({resultado.estado}); "
+            + $"«Reintentar» → {resultado.reintento}; navegador {resultado.navegador} → {resultado.navegadorDespues}; creados {resultado.Creados}");
+        salida.WriteLine($"CAÍDA DE LA PÁGINA registro:{Environment.NewLine}{LoQueSeAnoto()}");
+        Assert.True(resultado.Count > 0, "No había proceso de página que matar.");
+        Assert.Equal(EstadoTramite.NoContesta, resultado.estado);
+        Assert.Equal(EstadoTramite.EnLaPagina, resultado.reintento);
+        Assert.Equal(resultado.navegador, resultado.navegadorDespues);
+        Assert.Equal(1, resultado.Creados);
+        Assert.Contains("el panel se cerró solo (RenderProcessExited", LoQueSeAnoto());
+    }
+
     private sealed record Abierto(Exception? AlAbrir, string? Resultado, string? Perfil, bool? Privado, string? Carpeta, CoreWebView2Environment? Entorno, TimeSpan Tardo);
 
     private PanelDeTramitesDeWindows Panel(Window ventana, VistaDeLaCaja vista, Canvas capa) =>
@@ -514,6 +605,12 @@ public sealed class PanelDeTramitesTests(ITestOutputHelper salida) : IDisposable
         public void Bloqueado()
         {
             Resultado ??= "bloqueado";
+            Termino.TrySetResult();
+        }
+
+        public void SeCerroElPanel(string motivo)
+        {
+            Resultado ??= $"se cerró: {motivo}";
             Termino.TrySetResult();
         }
 

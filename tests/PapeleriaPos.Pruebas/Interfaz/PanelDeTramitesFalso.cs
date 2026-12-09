@@ -56,6 +56,9 @@ internal sealed class PanelDeTramitesFalso : IPanelDeTramites
 
     public bool Cerrado { get; private set; }
 
+    /// <summary>Lo que pasa al abrir, ya con el trámite como su atrapa y antes de regresar (una caída mientras abre).</summary>
+    public Action? AlAbrir { get; set; }
+
     /// <summary>Que abrir falle (el WebView2 no arranca).</summary>
     public bool FallaAlAbrir { get; set; }
 
@@ -99,6 +102,7 @@ internal sealed class PanelDeTramitesFalso : IPanelDeTramites
         if (FallaAlAbrir)
             throw new InvalidOperationException("El WebView2 no arrancó.");
         (Abierta, Politica, Atrapa, Cerrado) = (direccion, politica, atrapa, false);
+        AlAbrir?.Invoke();
         return Task.CompletedTask;
     }
 
@@ -114,14 +118,48 @@ internal sealed class PanelDeTramitesFalso : IPanelDeTramites
         return Task.CompletedTask;
     }
 
-    public Task<bool> GuardarPaginaComoPdfAsync(string destino)
+    /// <summary>Mientras está puesta, «Ya salió» (guardar la página como PDF) espera a que se suelte.</summary>
+    public TaskCompletionSource? GuardadoLento { get; set; }
+
+    /// <summary>Mientras está puesta, revisar el PDF (contar sus páginas) espera a que se suelte.</summary>
+    public TaskCompletionSource? RevisionLenta { get; set; }
+
+    public async Task<bool> GuardarPaginaComoPdfAsync(string destino)
     {
+        if (GuardadoLento is { } lento)
+        {
+            await lento.Task;
+            // Si el panel se cayó mientras tanto, ya no hay página que guardar.
+            if (Atrapa is null)
+                return false;
+        }
         Anotar($"guardar la página como {Path.GetFileName(destino)}");
-        File.WriteAllBytes(destino, Pdf);
-        return Task.FromResult(true);
+        await File.WriteAllBytesAsync(destino, Pdf);
+        return true;
     }
 
-    public Task<int?> PaginasAsync(string archivo) => Task.FromResult(PaginasDelPdf);
+    /// <summary>Ya llegó a revisar un PDF (contar sus páginas).</summary>
+    public bool Revisando { get; private set; }
+
+    public async Task<int?> PaginasAsync(string archivo)
+    {
+        Revisando = true;
+        if (RevisionLenta is { } lenta)
+            await lenta.Task;
+        return PaginasDelPdf;
+    }
+
+    /// <summary>
+    /// Su navegador (o el proceso de la página) se cae con el trámite abierto: el panel ya no está, sin tocar el portapapeles, y se lo
+    /// dice al trámite, como el de Windows.
+    /// </summary>
+    public void SeCae(string motivo = "BrowserProcessExited, Unexpected, código -1")
+    {
+        var atrapa = Atrapa;
+        (Atrapa, Politica) = (null, null);
+        Anotar("se cayó");
+        atrapa?.SeCerroElPanel(motivo);
+    }
 
     public Task MostrarDocumentoAsync(string archivo)
     {
