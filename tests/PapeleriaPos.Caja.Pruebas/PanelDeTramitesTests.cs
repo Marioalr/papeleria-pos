@@ -389,8 +389,14 @@ public sealed class PanelDeTramitesTests(ITestOutputHelper salida) : IDisposable
         return reloj.Elapsed;
     }
 
-    [Fact]
-    public async Task Si_su_navegador_se_cae_con_un_tramite_abierto_el_tramite_lo_sabe_y_Reintentar_abre_otro_panel()
+    /// <param name="todoElArbol">
+    /// Con sus procesos de página, GPU y utilidades, o solo el proceso principal del navegador (revisión de #387, C4): así los suyos se
+    /// quedan un momento y el primer «Reintentar» llega mientras se van. Si ese falla, se reporta tal cual: no se agrega una espera.
+    /// </param>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Si_su_navegador_se_cae_con_un_tramite_abierto_el_tramite_lo_sabe_y_Reintentar_abre_otro_panel(bool todoElArbol)
     {
         var resultado = await EnUnaVentanaAsync(async (ventana, vista, capa) =>
         {
@@ -402,7 +408,7 @@ public sealed class PanelDeTramitesTests(ITestOutputHelper salida) : IDisposable
             var navegador = NavegadorDe(capa);
             var deLaCaja = (int)vista.WebView.CoreWebView2.BrowserProcessId;
             Assert.NotEqual(deLaCaja, navegador);
-            Process.GetProcessById(navegador).Kill(entireProcessTree: true);
+            Process.GetProcessById(navegador).Kill(entireProcessTree: todoElArbol);
             // En cuanto el trámite se entera, «Reintentar», sin esperar a que se anote «se cayó».
             var seEntero = await HastaAsync(tramite, t => t.Estado == EstadoTramite.NoContesta);
             var dijo = tramite.Aviso;
@@ -415,10 +421,11 @@ public sealed class PanelDeTramitesTests(ITestOutputHelper salida) : IDisposable
             await tramite.TerminarAsync();
             return (cargo, seEntero, dijo, paneles, reintento, navegador, navegadorNuevo, Creados: panel.NavegadoresCreados);
         });
-        salida.WriteLine($"CAÍDA CON TRÁMITE: se enteró en {resultado.seEntero.TotalMilliseconds:0} ms; dijo «{resultado.dijo}»; paneles a la vista {resultado.paneles}");
-        salida.WriteLine($"CAÍDA CON TRÁMITE: «Reintentar» → {resultado.reintento.Estado} en {resultado.reintento.Elapsed.TotalMilliseconds:0} ms"
+        var cual = todoElArbol ? "todo el árbol" : "solo el principal";
+        salida.WriteLine($"CAÍDA CON TRÁMITE ({cual}): se enteró en {resultado.seEntero.TotalMilliseconds:0} ms; dijo «{resultado.dijo}»; paneles a la vista {resultado.paneles}");
+        salida.WriteLine($"CAÍDA CON TRÁMITE ({cual}): «Reintentar» → {resultado.reintento.Estado} en {resultado.reintento.Elapsed.TotalMilliseconds:0} ms"
             + $" ({resultado.reintento.Aviso}); navegador {resultado.navegador} → {resultado.navegadorNuevo}; creados {resultado.Creados}");
-        salida.WriteLine($"CAÍDA CON TRÁMITE registro:{Environment.NewLine}{LoQueSeAnoto()}");
+        salida.WriteLine($"CAÍDA CON TRÁMITE ({cual}) registro:{Environment.NewLine}{LoQueSeAnoto()}");
         Assert.Equal(EstadoTramite.EnLaPagina, resultado.cargo);
         Assert.StartsWith("El panel de la página se cerró solo", resultado.dijo);
         // El muerto ya no se ve.

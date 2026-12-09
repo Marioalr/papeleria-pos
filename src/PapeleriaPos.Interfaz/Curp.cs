@@ -21,15 +21,15 @@ public static partial class Curp
     ];
 
     /// <summary>Con la forma de una CURP, aunque no cuadre en lo fino: 4 letras, 6 cifras, el sexo, 5 letras, una letra o cifra y una cifra.</summary>
-    [GeneratedRegex(@"[A-Z]{4}\d{6}[HMX][A-Z]{5}[0-9A-Z]\d", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"[A-Z]{4}[0-9]{6}[HMX][A-Z]{5}[0-9A-Z][0-9]", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Forma();
 
     /// <summary>Lo mismo, y nada más.</summary>
-    [GeneratedRegex(@"^[A-Z]{4}\d{6}[HMX][A-Z]{5}[0-9A-Z]\d$", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^[A-Z]{4}[0-9]{6}[HMX][A-Z]{5}[0-9A-Z][0-9]$", RegexOptions.CultureInvariant)]
     private static partial Regex Sola();
 
     /// <summary>El principio de una (4 letras, 6 cifras y el sexo): lo que se va tecleando a mano ya trae las iniciales y la fecha.</summary>
-    [GeneratedRegex(@"[A-Z]{4}\d{6}[HMX]", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"[A-Z]{4}[0-9]{6}[HMX]", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Principio();
 
     /// <summary>

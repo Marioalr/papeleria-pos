@@ -24,7 +24,7 @@
             <div><span>@aviso</span></div>
         </div>
     }
-    @if (T.CurpCopiada && T.Estado is EstadoTramite.Abriendo or EstadoTramite.EnLaPagina)
+    @if (T.CurpCopiada && T.TomaLaCurp)
     {
         @* La CURP escaneada o tecleada en la caja (2026-12-08): copiada, nunca a la vista. *@
         <p id="tramite-curp-copiada" class="vn-tramite-cobrado" role="status"><Ico Nombre="check" />La CURP está copiada: pégala con <kbd>Ctrl+V</kbd> en la página

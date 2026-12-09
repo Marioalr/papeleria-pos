@@ -576,6 +576,107 @@ public sealed class ServiciosEnLaVentaTests(ServicioDePrueba servicio) : IClassF
         Assert.Empty(v.Pantalla.Errores);
     }
 
+    // ── C1 (revisión de #387): una CURP escaneada con un trámite ya abierto, según cómo va ──
+
+    /// <summary>Abre «/curp» con el panel de mentiras y deja la página cargada.</summary>
+    private static async Task AbrirLaCurpAsync(VentaConCopia v, PanelDeTramitesFalso panel)
+    {
+        await EnterAsync(v, "/curp");
+        await v.Pantalla.Dispatcher.InvokeAsync(() => panel.Atrapa!.Cargo());
+    }
+
+    [Fact]
+    public async Task Con_la_curp_de_antes_entregada_otra_curp_la_termina_como_F1_y_abre_la_nueva_con_ella()
+    {
+        await ConElProductoCurpAsync();
+        var panel = new PanelDeTramitesFalso();
+        await using var v = await AbrirAsync(panel);
+        await AbrirLaCurpAsync(v, panel);
+        await v.Pantalla.Dispatcher.InvokeAsync(() => panel.DescargarAsync());
+        await v.Pantalla.EsperarAsync(t => t.Contains("Documento listo"), "el documento");
+        await v.Pantalla.OprimirAsync(await v.Pantalla.PorIdAsync("tramite-imprimir"));
+        await v.Pantalla.EsperarAsync(t => t.Contains("ya está en el ticket"), "la CURP en el ticket");
+
+        await EnterAsync(v, CurpInventada, delLector: true);
+
+        await v.Pantalla.EsperarAsync(t => t.Contains("CURP · T-0002"), "el trámite nuevo");
+        Assert.Equal(CurpInventada, panel.TextoCopiado);
+        Assert.Contains("La CURP está copiada", await TextoAsync(v));
+        // El de antes se terminó como con F1: su renglón se queda sin cobrar.
+        Assert.Contains("CURP", Assert.Single(await TicketAsync(v)));
+        Assert.Contains("Trámite T-0001 · CURP · impreso", await AnotadoAsync("Trámite T-0001"));
+        Assert.Empty(v.Pantalla.Errores);
+    }
+
+    [Fact]
+    public async Task Con_el_documento_aqui_sin_entregar_o_imprimiendose_la_curp_no_se_usa_ni_se_recuerda_y_se_dice_por_que()
+    {
+        await ConElProductoCurpAsync();
+        var panel = new PanelDeTramitesFalso();
+        await using var v = await AbrirAsync(panel);
+        await AbrirLaCurpAsync(v, panel);
+        await v.Pantalla.Dispatcher.InvokeAsync(() => panel.DescargarAsync());
+        await v.Pantalla.EsperarAsync(t => t.Contains("Documento listo"), "el documento");
+
+        // Listo, sin entregar.
+        await EnterAsync(v, CurpInventada, delLector: true);
+
+        Assert.Null(panel.TextoCopiado);
+        Assert.Contains("Primero termina el trámite: imprime o comparte el documento", await TextoAsync(v));
+        Assert.Contains("CURP · T-0001", await TextoAsync(v));
+
+        // Imprimiéndose.
+        panel.ImpresionLenta = new TaskCompletionSource();
+        // Sin esperar el clic: la hoja se queda en camino hasta soltarla.
+        var imprimiendo = v.Pantalla.OprimirAsync(await v.Pantalla.PorIdAsync("tramite-imprimir"));
+        await EnterAsync(v, CurpInventada, delLector: true);
+        Assert.Null(panel.TextoCopiado);
+        await v.Pantalla.EsperarAsync(t => t.Contains("se está imprimiendo: espera a que salga"), "el aviso de que imprime");
+        panel.ImpresionLenta.SetResult();
+        await imprimiendo;
+        await v.Pantalla.EsperarAsync(t => t.Contains("ya está en el ticket"), "la CURP en el ticket");
+        Assert.DoesNotContain("XXXX", await TextoAsync(v));
+        Assert.Empty(v.Pantalla.Errores);
+    }
+
+    [Fact]
+    public async Task Todavia_en_la_pagina_la_curp_se_copia_para_ese_tramite_y_la_barra_lo_dice_en_cada_estado()
+    {
+        var panel = new PanelDeTramitesFalso();
+        await using var v = await AbrirAsync(panel);
+        var estados = new (string Nombre, Func<Task> Llevar)[]
+        {
+            ("en la página", () => Task.CompletedTask),
+            ("no contestó", () => v.Pantalla.Dispatcher.InvokeAsync(() => panel.Atrapa!.NoCargo(FallaDeLaPagina.NoContesta, "ConnectionAborted, HTTP 0"))),
+            ("sin internet", () => v.Pantalla.Dispatcher.InvokeAsync(() => panel.Atrapa!.NoCargo(FallaDeLaPagina.SinInternet))),
+            ("tras una caída del panel", () => v.Pantalla.Dispatcher.InvokeAsync(() => panel.SeCae())),
+            ("no abrió el PDF", async () =>
+            {
+                panel.PaginasDelPdf = null;
+                await v.Pantalla.Dispatcher.InvokeAsync(() => panel.DescargarAsync());
+                panel.PaginasDelPdf = 1;
+            }),
+            ("en Edge", async () => await v.Pantalla.OprimirAsync(await v.Pantalla.BotonAsync("Abrir en el navegador"))),
+        };
+        foreach (var (nombre, llevar) in estados)
+        {
+            await AbrirLaCurpAsync(v, panel);
+            await llevar();
+            Assert.Contains("CURP · T-", await TextoAsync(v));
+            panel.TextoCopiado = null;
+
+            await EnterAsync(v, CurpInventada, delLector: true);
+
+            Assert.True(CurpInventada == panel.TextoCopiado, $"{nombre}: no se copió");
+            var texto = await TextoAsync(v);
+            Assert.True(texto.Contains("La CURP está copiada"), $"{nombre}: la barra no lo dice");
+            Assert.DoesNotContain("XXXX", texto);
+            await TeclaAsync(v, "Escape", null);
+            await VentaConCopia.EsperarAsync(() => panel.Cerrado, $"{nombre}: que se cierre");
+        }
+        Assert.Empty(v.Pantalla.Errores);
+    }
+
     [Fact]
     public async Task F1_con_la_curp_entregada_termina_el_tramite_y_deja_la_venta_y_sin_entregar_dice_por_que()
     {

@@ -430,17 +430,33 @@ hasta que RENAPO contestara. Ahora:
    nunca escribe en la página. La barra dice «La CURP está copiada… Se borra del portapapeles al terminar»; **Ctrl+K** la copia
    otra vez (desde la caja o desde la página), por si se copió otra cosa encima.
 4. Bajar, imprimir, y **F1** termina el trámite y deja la venta a la vista para la siguiente (el renglón se queda sin cobrar; F12
-   cobra).
+   cobra). O, de una vez, **se escanea la siguiente CURP**: termina la de antes como F1 y abre la nueva con ella.
 
 Lo que cuida:
 
-- **Un producto con ese mismo código gana** (se revisa en la copia de la caja, sin la red). Con un trámite ya abierto, la CURP va
-  a ese y no abre otro. Con otra ventana que no se deja (F2, un cuadro con algo a medias), no abre y dice por qué, como `/curp`; en
-  el cobro, dice que no se usó. En ningún caso se recuerda como lo que no entró.
+- **Un producto con ese mismo código gana** (se revisa en la copia de la caja, sin la red). Con otra ventana que no se deja (F2, un
+  cuadro con algo a medias), no abre y dice por qué, como `/curp`; en el cobro, dice que no se usó. En ningún caso se recuerda como lo
+  que no entró.
+- **Con un trámite ya abierto**, según cómo va:
+
+  | Cómo va | La CURP |
+  |---|---|
+  | Entregado (impreso, compartido o cobrado) | Lo termina como F1 y abre el nuevo con ella, de una vez |
+  | Todavía en la página: abriendo, en ella, sin internet, no contestó, no abrió el PDF, tras una caída del panel, o en Edge | Es para ese: se copia y la barra lo dice |
+  | El documento ya aquí sin entregar, o imprimiéndose | No se usa ni se recuerda; dice por qué, como F1 |
+
+  **Llega esté el cursor donde esté:** en el cuadro, en un botón de la barra («Imprimir» lo toma al llegar el documento) o en la
+  página oficial. Por el puerto, la caja la manda a la venta; con el lector de teclado, en la barra también. **Con el lector de
+  teclado y el cursor en la página oficial**, la CURP (o el QR entero) se teclea en el campo de la página donde esté el cursor, como
+  cualquier teclado: la caja no la ve. Ningún aviso del lector la enseña: dicen «una CURP».
+- **Ya entregado, otra descarga no reemplaza el documento** (ni lo copiado para WhatsApp): dice que para otro se termine este (F1).
 - **Del QR solo se toma el primer campo** (la CURP); el nombre, el sexo, la fecha y la entidad se tiran ahí mismo, también en el
   lector por puerto (antes ese QR se descartaba entero por largo). Nunca se enseñan, se guardan ni se anotan.
-- **No va a ninguna búsqueda:** ni a la de productos (en el servicio ni en la copia), ni al registro de búsquedas, ni se le pregunta
-  a la caja principal por su código. Tampoco lo que se va tecleando, desde que trae las iniciales, la fecha y el sexo.
+- **No va a ninguna búsqueda:** ni a la de productos de la venta (en el servicio ni en la copia), ni al registro de búsquedas, ni se
+  le pregunta a la caja principal por su código. En la venta, tampoco lo que se va tecleando, desde que trae las iniciales, la fecha
+  y el sexo. **Y ninguna dirección que sale de la caja lleva una CURP completa** (Productos, Inventario, los folios: donde el lector
+  la teclee): no se manda y dice «Lo escrito trae una CURP: no se busca ni se manda a la caja principal». Ahí cuenta solo la completa,
+  porque el principio puede ser un código de verdad.
 - **No queda** en el ticket, el registro, el nombre del trabajo («T-0042 · CURP» como siempre) ni en el diagnóstico del lector
   (Configuración › Acerca de › Lector dice «una CURP (no se enseña)»). La copia del portapapeles va marcada para no entrar al
   historial de Windows (Win+V) ni a la nube, se quita al terminar el trámite (si sigue ahí) y, si la caja se cerró con una, al

@@ -121,6 +121,11 @@ public sealed class Transporte(HttpClient http, ConexionCaja conexion)
         // La prueba con una persona real puede simular que no hay conexión (lo suyo, la guía y los avisos, sí contesta).
         if (conexion.SimularSinConexion && !url.StartsWith("api/prueba/", StringComparison.Ordinal))
             throw new ErrorCaja("No hay conexión con el servicio de la caja principal (simulado en la prueba).", "sin-conexion") { NoSeMando = true };
+        // Ninguna dirección con una CURP sale de la caja (revisión de #387, C3): ni una búsqueda de Productos, Inventario o un folio donde el
+        // lector la tecleó, que iría en claro por la red de la tienda. Una completa (Curp.Contiene); el principio no, que puede ser un
+        // código de verdad.
+        if (Curp.Contiene(url) || Curp.Contiene(Uri.UnescapeDataString(url)))
+            throw new ErrorCaja("Lo escrito trae una CURP: no se busca ni se manda a la caja principal.", "curp") { NoSeMando = true };
         using var mensaje = new HttpRequestMessage(metodo, new Uri(servicio ?? conexion.Servicio, url));
         // Mientras la caja principal no pruebe otra vez quién es (después de una caída), la llave no sale (ConexionCaja.SinComprobar).
         if ((conexion.Llave ?? conexion.LlaveDeLaPagina) is { } llave && !conexion.SinComprobar)

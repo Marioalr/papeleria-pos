@@ -1448,6 +1448,31 @@ public sealed class TramitesTests : IDisposable
     }
 
     [Fact]
+    public async Task Ya_entregado_otra_descarga_no_reemplaza_el_documento_y_una_caida_no_borra_lo_entregado()
+    {
+        // Revisión de #387: DondeGuardar no miraba el estado; una segunda descarga ya entregado borraba el documento, y si el panel se caía
+        // bajándola, SeCerroElPanel borraba la carpeta (con lo copiado para WhatsApp).
+        var tramite = Tramite(_panel);
+        await tramite.AbrirAsync();
+        _panel.Atrapa!.Cargo();
+        var documento = await _panel.DescargarAsync();
+        await tramite.ImprimirAsync("EPSON WF-6590 Series", 1);
+        await tramite.CopiarParaWhatsAppAsync();
+        var paraWhatsApp = _panel.Copiado!;
+        Assert.True(tramite.Entregado);
+
+        Assert.Null(_panel.Atrapa!.DondeGuardar(".pdf", "application/pdf"));
+
+        Assert.Equal(EstadoTramite.Listo, tramite.Estado);
+        Assert.StartsWith("Este documento ya se entregó: otra descarga no lo reemplaza.", tramite.Aviso);
+        _panel.SeCae();
+        Assert.Equal(EstadoTramite.Listo, tramite.Estado);
+        Assert.True(File.Exists(documento));
+        Assert.True(File.Exists(paraWhatsApp));
+        await tramite.TerminarAsync();
+    }
+
+    [Fact]
     public async Task Si_el_panel_se_cae_ya_sin_pagina_lo_que_se_dijo_se_queda_y_Reintentar_abre_otro()
     {
         var tramite = Tramite(_panel);

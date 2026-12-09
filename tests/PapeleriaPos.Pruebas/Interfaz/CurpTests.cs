@@ -39,6 +39,8 @@ public sealed class CurpTests : IDisposable
     [InlineData("XXXX800101HDFBCD0", null)]
     [InlineData("XXXX800101HDFBCD055", null)]
     [InlineData("XXXX800101ZDFBCD05", null)]
+    // Cifras de otra escritura (árabes orientales) no son cifras de una CURP: antes truena al revisarla en el Enter de la venta.
+    [InlineData("XXXX\u0668\u0660\u0660\u0661\u0660\u0661HDFBCD05", null)]
     [InlineData("", null)]
     [InlineData(null, null)]
     public void Se_reconoce_sola_o_como_primer_campo_del_qr_y_lo_demas_no_sale(string? leido, string? curp) =>
@@ -101,6 +103,73 @@ public sealed class CurpTests : IDisposable
         await cliente.BuscarAsync("cuaderno", sucursal);
         await cliente.RegistrarBusquedaAsync(new SolicitudBusqueda(Guid.NewGuid(), "cuaderno", 0, null));
         Assert.Equal(2, red.Pedidos.Count);
+    }
+
+    /// <summary>
+    /// C3 de la revisión de #387: no solo la búsqueda de la venta. Cada método de <see cref="ClienteCaja"/> con un texto (las listas y el
+    /// Excel de Productos, las variantes, las búsquedas con «q=», los folios), con una CURP en cada texto: ninguna dirección que sale la
+    /// trae. Lo que trae una CURP no sale; lo demás sí (así se ve que el recorrido llega a la red).
+    /// </summary>
+    [Fact]
+    public async Task Ninguna_direccion_que_sale_de_la_caja_trae_una_curp_desde_ningun_metodo()
+    {
+        // Con la CURP en cada texto (también el de un filtro, como FiltroMovimientosDto.Texto): nada sale con ella.
+        var (metodos, conCurp) = await RecorrerAsync(Hombre1980);
+        Assert.DoesNotContain(conCurp, p => Curp.Contiene(Uri.UnescapeDataString(p)));
+        // Con un texto de siempre, el mismo recorrido sí llega a la red: el de arriba no salió vacío por tronar antes.
+        var (_, conCuaderno) = await RecorrerAsync("cuaderno");
+        Assert.True(conCuaderno.Count(p => p.Contains("cuaderno", StringComparison.Ordinal)) >= 10, string.Join("\n", conCuaderno));
+        // Los nombrados en la revisión, por su dirección.
+        foreach (var direccion in new[] { "api/catalogo/lista?", "api/catalogo/lista/excel?", "api/catalogo/productos?", "api/catalogo/variantes?",
+                     "api/productos/buscar?", "/ventas/folio/", "&folio=", "movimientos", "bajos" })
+            Assert.Contains(conCuaderno, p => p.Contains(direccion, StringComparison.Ordinal) && p.Contains("cuaderno", StringComparison.Ordinal));
+        Assert.True(metodos > 15, $"Solo {metodos} métodos con texto: ¿cambió ClienteCaja?");
+    }
+
+    /// <summary>Llama cada método público de <see cref="ClienteCaja"/> que lleva un texto (suelto o dentro de un filtro) con ese texto.</summary>
+    private static async Task<(int Metodos, List<string> Pedidos)> RecorrerAsync(string texto)
+    {
+        var red = new RedQueAnota();
+        var cliente = new ClienteCaja(new HttpClient(red), new ConexionCaja { Servicio = new Uri("http://localhost/") });
+        var metodos = typeof(ClienteCaja).GetMethods(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance)
+            .Where(m => m.DeclaringType == typeof(ClienteCaja) && !m.IsSpecialName && m.GetParameters().Any(p => LlevaTexto(p.ParameterType)))
+            .ToList();
+        foreach (var metodo in metodos)
+        {
+            var argumentos = metodo.GetParameters().Select(p => Argumento(p.ParameterType, texto, 0)).ToArray();
+            try
+            {
+                if (metodo.Invoke(cliente, argumentos) is Task tarea)
+                    await tarea.WaitAsync(TimeSpan.FromSeconds(10));
+            }
+            catch (Exception)
+            {
+                // Que truene con argumentos de mentira (o porque no salió) no importa: solo a dónde pidió.
+            }
+        }
+        lock (red.Pedidos)
+            return (metodos.Count, [.. red.Pedidos]);
+    }
+
+    private static bool LlevaTexto(Type tipo) =>
+        tipo == typeof(string) || (tipo.IsClass && tipo != typeof(object) && tipo.Namespace?.StartsWith("PapeleriaPos", StringComparison.Ordinal) == true
+            && tipo.GetConstructors().Any(c => c.GetParameters().Any(p => p.ParameterType == typeof(string))));
+
+    private static object? Argumento(Type tipo, string texto, int hondo)
+    {
+        if (tipo == typeof(string))
+            return texto;
+        if (tipo == typeof(CancellationToken))
+            return new CancellationTokenSource(TimeSpan.FromSeconds(5)).Token;
+        if (Nullable.GetUnderlyingType(tipo) is not null)
+            return null;
+        if (tipo == typeof(Guid))
+            return Guid.NewGuid();
+        if (tipo.IsValueType)
+            return Activator.CreateInstance(tipo);
+        if (hondo < 2 && LlevaTexto(tipo) && tipo.GetConstructors().MaxBy(c => c.GetParameters().Length) is { } constructor)
+            return constructor.Invoke([.. constructor.GetParameters().Select(p => Argumento(p.ParameterType, texto, hondo + 1))]);
+        return null;
     }
 
     /// <summary>La red de la caja: anota a dónde se pidió (sin cuerpos) y contesta vacío.</summary>

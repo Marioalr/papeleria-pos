@@ -1979,15 +1979,20 @@
     private const string CurpQueNoSeUso = "Se leyó una CURP en el cobro: no se usó. Cobra y luego escanéala otra vez.";
 
     /// <summary>
-    /// Una CURP escaneada o tecleada en la caja (opción 2 del dueño, 2026-12-08): con un trámite abierto, va al portapapeles de ese; si
-    /// no, abre su trámite como «/curp» (su cobro entra al ticket en curso) y va al portapapeles del nuevo. Con otra ventana que no se
-    /// deja, no abre y dice por qué, como «/curp». Nunca va a una búsqueda, al ticket, al registro ni a lo que recuerda el cuadro.
+    /// Una CURP escaneada o tecleada en la caja (opción 2 del dueño, 2026-12-08): abre su trámite como «/curp» (su cobro entra al ticket
+    /// en curso) y va al portapapeles del nuevo. Con un trámite abierto (revisión de #387, C1): ya entregado, se termina como con F1 y se
+    /// abre el nuevo con ella, de una vez (el ciclo de la hora pico); todavía en la página, es para ese (se copia); con el documento aquí
+    /// sin entregar, o imprimiendo, no se usa ni se recuerda, y se dice por qué. Con otra ventana que no se deja, no abre y dice por qué,
+    /// como «/curp». Nunca va a una búsqueda, al ticket, al registro ni a lo que recuerda el cuadro.
     /// </summary>
     private async Task CurpEnLaCajaAsync(string curp)
     {
-        if (_ventana == Ventanas.Tramite && _tramite is { Terminado: false } abierto)
+        if (_ventana == Ventanas.Tramite && _tramite is { Terminado: false } abierto && !TramiteEntregado)
         {
-            abierto.UsarCurp(curp);
+            if (abierto.TomaLaCurp && TramiteQueNoSeDeja is null)
+                abierto.UsarCurp(curp);
+            else
+                AvisarEnElPanel(PorQueNoSeDeja ?? "Primero termina el trámite: imprime o comparte el documento, o Esc para cerrarlo sin cobrar.");
             StateHasChanged();
             return;
         }

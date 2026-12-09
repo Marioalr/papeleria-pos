@@ -195,6 +195,14 @@ public sealed class TramiteEnCurso : IAtrapaDocumentos
     /// <summary>Se ofrece «Solo cobrar»: hay rápido y todavía no se cobró nada.</summary>
     public bool PuedeSoloCobrar => _soloCobrar is not null && !Cobrado && !SoloCobrado && !Terminado;
 
+    /// <summary>
+    /// Todavía en la página (abriendo, en ella, o con «Reintentar» a la mano: sin internet, no contestó, no abrió, tras una caída del
+    /// panel; o en Edge u otra pestaña): una CURP que se escanea ahora es para buscarla aquí (revisión de #387, C1). Con el documento ya
+    /// aquí, no.
+    /// </summary>
+    public bool TomaLaCurp => !Terminado && Estado is EstadoTramite.Abriendo or EstadoTramite.EnLaPagina or EstadoTramite.SinInternet
+        or EstadoTramite.NoContesta or EstadoTramite.NoAbre or EstadoTramite.EnElNavegador or EstadoTramite.EnOtraPestana;
+
     /// <summary>La CURP escaneada o tecleada en la caja está en el portapapeles: la barra lo dice, con Ctrl+K para copiarla otra vez.</summary>
     public bool CurpCopiada { get; private set; }
 
@@ -439,6 +447,14 @@ public sealed class TramiteEnCurso : IAtrapaDocumentos
         if (!string.Equals(extension, ".pdf", StringComparison.OrdinalIgnoreCase) && !string.Equals(tipo, "application/pdf", StringComparison.OrdinalIgnoreCase))
         {
             Avisar("La página quiso descargar algo que no es un PDF: no se guardó.", error: true);
+            Cambiar();
+            return null;
+        }
+        // Ya se entregó (impreso, compartido o cobrado): otra descarga no reemplaza ese documento ni lo de WhatsApp (revisión de #387: si
+        // además el panel se cayera bajándola, se borraría lo ya entregado). Otro documento es otro trámite.
+        if (Impreso || Compartido || Cobrado)
+        {
+            Avisar("Este documento ya se entregó: otra descarga no lo reemplaza. Para otro, termina este trámite (F1) y abre otro.", error: true);
             Cambiar();
             return null;
         }
