@@ -451,7 +451,7 @@ public sealed class PanelDeTramitesTests(ITestOutputHelper salida) : IDisposable
         Interlocked.Exchange(ref _pasoDesde, Stopwatch.GetTimestamp());
     }
 
-    /// <summary>El último paso que empezó, para el mensaje del límite de la prueba.</summary>
+    /// <summary>El último paso que empezó (o «después de» él, si ya regresó), para el mensaje del límite de la prueba.</summary>
     private string UltimoPaso() => $"«{_paso}», hace {Stopwatch.GetElapsedTime(Interlocked.Read(ref _pasoDesde)).TotalSeconds:0} s";
 
     /// <summary>
@@ -466,6 +466,9 @@ public sealed class PanelDeTramitesTests(ITestOutputHelper salida) : IDisposable
         if (await Task.WhenAny(tarea, Task.Delay(plazo)) != tarea)
             throw new XunitException($"Se quedó en «{paso}»: no regresó en {plazo.TotalSeconds:0} s.{(estado is null ? "" : " " + estado())}");
         await tarea;
+        // Ya regresó: lo que siga (una espera sin nombre, o el hilo ocupado en lo de la prueba) es después de él, no él.
+        if (marcar)
+            Marcar($"después de «{paso}»");
     }
 
     /// <summary>Cómo va el panel cuando abrir no regresó: si ya creó su navegador, si ya puso el suyo en la capa y si ese ya tiene CoreWebView2.</summary>
@@ -505,7 +508,8 @@ public sealed class PanelDeTramitesTests(ITestOutputHelper salida) : IDisposable
     /// <remarks>
     /// Si no termina, el mensaje dice el último paso que empezó (<see cref="Marcar"/>): lo de cada prueba que use los pasos con nombre
     /// (<see cref="AbrirAsync"/>, <see cref="CerrarAsync(PanelDeTramitesDeWindows, string)"/>, la vuelta de cada cliente), y si no, lo de
-    /// aquí. Cerrar la ventana al final no cambia el resultado de la prueba: si truena (un WebView2 a medias), se anota y ya.
+    /// aquí. Si cerrar la ventana al final truena (un WebView2 a medias) en una prueba que ya falló, se anota y se queda el mensaje de la
+    /// prueba; en una que pasó, la hace fallar, como siempre.
     /// </remarks>
     private async Task<T> EnUnaVentanaAsync<T>(Func<Window, VistaDeLaCaja, Canvas, Task<T>> prueba, TimeSpan? plazo = null)
     {
@@ -514,6 +518,7 @@ public sealed class PanelDeTramitesTests(ITestOutputHelper salida) : IDisposable
         var tarea = HiloDeWpf.Despachador.InvokeAsync(async () =>
         {
             Window? ventana = null;
+            Exception? fallo = null;
             try
             {
                 Marcar("crear la ventana y la página de la caja");
@@ -538,6 +543,11 @@ public sealed class PanelDeTramitesTests(ITestOutputHelper salida) : IDisposable
                 Marcar("lo de la prueba (sin pasos con nombre)");
                 return await prueba(ventana, vista, capa);
             }
+            catch (Exception ex)
+            {
+                fallo = ex;
+                throw;
+            }
             finally
             {
                 var antes = _paso;
@@ -546,14 +556,15 @@ public sealed class PanelDeTramitesTests(ITestOutputHelper salida) : IDisposable
                 {
                     ventana?.Close();
                 }
-                catch (Exception ex) when (ex is not OutOfMemoryException)
+                // Si lo de la prueba ya falló, su mensaje se queda y esto solo se anota. Si pasó, que cerrar truene la hace fallar, como siempre.
+                catch (Exception ex) when (fallo is not null && ex is not OutOfMemoryException)
                 {
-                    Anotar($"Al cerrar la ventana de la prueba: {ex.GetType().Name}: {ex.Message} (no cambia el resultado).");
+                    Anotar($"Al cerrar la ventana de la prueba (que ya había fallado): {ex.GetType().Name}: {ex.Message}.");
                 }
             }
         }).Task.Unwrap();
         if (await Task.WhenAny(tarea, Task.Delay(limite)) != tarea)
-            Assert.Fail($"La prueba no terminó en {limite.TotalSeconds:0} s. El último paso que empezó: {UltimoPaso()}. Cada paso tiene su "
+            Assert.Fail($"La prueba no terminó en {limite.TotalSeconds:0} s. Por dónde iba: {UltimoPaso()}. Cada paso tiene su "
                 + $"límite ({PlazoDelPaso.TotalSeconds:0} s; el cierre, {LimiteDelCierre.TotalSeconds:0} s): si el suyo no lo dijo, el hilo de la "
                 + "ventana no está libre (algo lo bloquea), o el paso no tiene límite.");
         return await tarea;
