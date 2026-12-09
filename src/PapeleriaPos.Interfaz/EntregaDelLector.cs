@@ -92,9 +92,12 @@ public sealed class EntregaDelLector : IAsyncDisposable
         _lector.Entregado(lectura, texto, usada);
     }
 
-    /// <summary>Si caja.js se lo dio a la venta (el cuadro de captura, el cobro, «Varios» o el mostrador): ella dice cuándo lo recibió.</summary>
+    /// <summary>
+    /// Si caja.js se lo dio a la venta (el cuadro de captura, el cobro, «Varios», el mostrador, o una CURP con un panel abierto, que va
+    /// por Escaneado como la del cuadro): ella dice cuándo lo recibió.
+    /// </summary>
     public static bool VaALaVenta(string? resultado) =>
-        (resultado?.Split(':', 2)[0]) is "captura" or "cobro" or "varios" or "mostrador";
+        (resultado?.Split(':', 2)[0]) is "captura" or "cobro" or "varios" or "mostrador" or "curp";
 
     /// <summary>Lo que dice la entrega cuando la ventana de la caja no está al frente.</summary>
     public const string SegundoPlano = "segundo-plano";
@@ -114,6 +117,7 @@ public sealed class EntregaDelLector : IAsyncDisposable
             "cobro" => ("al ticket, desde el cobro (nunca como dinero)", true),
             "varios" => ("a «Varios» (Ins)", true),
             "mostrador" => ("al mostrador (Ctrl+M)", true),
+            "curp" => ("a la venta, como una CURP (con un panel abierto): abre su trámite, va al que está abierto o la venta dice por qué no", true),
             "numeros" => ($"a la página, como el siguiente producto{(en.Length > 0 ? $" (el cursor estaba en{en})" : "")}", true),
             "campo" => ($"al campo{en}", true),
             "busqueda" => ($"a la búsqueda de la página{en}", true),

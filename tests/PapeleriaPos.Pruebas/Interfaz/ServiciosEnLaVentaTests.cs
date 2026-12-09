@@ -553,6 +553,55 @@ public sealed class ServiciosEnLaVentaTests(ServicioDePrueba servicio) : IClassF
         Assert.Empty(v.Pantalla.Errores);
     }
 
+    /// <summary>
+    /// La CURP por el puerto con «Servicios» abierto (revisión de #387, K1): caja.js contesta «curp» (la manda a la venta por Escaneado
+    /// y luego dice que la recibió). Configuración › Acerca de › Lector la cuenta como usada, la venta es la que dice que la recibió, y
+    /// el registro no anota «no se usó» (antes caía en «la página no contestó»: cada CURP de la hora pico, como un código perdido).
+    /// </summary>
+    [Fact]
+    public async Task Por_el_puerto_con_servicios_abierto_la_curp_se_cuenta_como_usada_y_el_registro_no_dice_que_no_se_uso()
+    {
+        await ConElProductoCurpAsync();
+        var panel = new PanelDeTramitesFalso();
+        var puertos = new PuertosDeMentira();
+        await using var lector = new LectorPorPuerto(new AjustesLector("COM3"), null, puertos, reintento: TimeSpan.FromMilliseconds(30));
+        await using var v = await VentaConCopia.AbrirAsync(servicio, _baseLocal, fondoAparte: true, registro: Registro, tramites: panel,
+            archivos: new ArchivosDeTramites(Path.Combine(_carpeta, "tramites")), lector: lector);
+        long? suNumero = null;
+        await using var entrega = new EntregaDelLector(lector, async (codigo, id) =>
+        {
+            // Como caja.js con un panel abierto y una CURP (entregarDelPuerto): a la venta por Escaneado. El acuse de la venta
+            // (LectorRecibido) lo da la prueba después, para ver que la entrega no la dio por recibida antes.
+            await v.Pantalla.Dispatcher.InvokeAsync(() => v.Venta.Escaneado(codigo, null, null, true));
+            suNumero = id;
+            return "curp";
+        }, Registro);
+        entrega.Iniciar();
+        lector.Iniciar();
+        await VentaConCopia.EsperarAsync(() => lector.Estado.Situacion == SituacionLector.Listo, "el puerto abierto");
+        await EnterAsync(v, "/servicios");
+        await v.Pantalla.PorIdAsync("servicio-curp");
+
+        puertos.Abierto!.Mandar(CurpInventada + "\r");
+
+        await v.Pantalla.EsperarAsync(t => t.Contains("CURP · T-0001"), "el trámite");
+        await VentaConCopia.EsperarAsync(() => lector.Ultimas.FirstOrDefault()?.Entrega is not null, "la entrega anotada");
+        var lectura = lector.Ultimas[0];
+        Assert.True(lectura.Usada);
+        Assert.StartsWith("a la venta, como una CURP", lectura.Entrega);
+        Assert.Equal(0, lector.SinUsar);
+        // La recibe cuando la venta lo dice, no la entrega.
+        Assert.True(lector.HayEnCamino, "La entrega dio por recibida la CURP antes que la venta.");
+        await v.Pantalla.Dispatcher.InvokeAsync(() => v.Venta.LectorRecibido(suNumero!.Value));
+        Assert.False(lector.HayEnCamino);
+        Assert.Equal(CurpInventada, panel.TextoCopiado);
+        var anotado = File.Exists(Registro.ArchivoDeHoy) ? File.ReadAllText(Registro.ArchivoDeHoy) : "";
+        Assert.DoesNotContain("no se usó", anotado);
+        Assert.DoesNotContain("la página no contestó", anotado);
+        Assert.DoesNotContain("XXXX", anotado);
+        Assert.Empty(v.Pantalla.Errores);
+    }
+
     [Fact]
     public async Task Con_F2_abierto_la_curp_no_abre_su_tramite_lo_dice_y_no_se_recuerda()
     {
