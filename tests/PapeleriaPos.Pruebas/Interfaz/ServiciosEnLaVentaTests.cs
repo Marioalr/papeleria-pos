@@ -868,6 +868,8 @@ public sealed class ServiciosEnLaVentaTests(ServicioDePrueba servicio) : IClassF
         Assert.Equal(antes, Aperturas(panel));
         var anotado = File.Exists(Registro.ArchivoDeHoy) ? File.ReadAllText(Registro.ArchivoDeHoy) : "";
         Assert.DoesNotContain("T-0002", anotado);
+        // Ni un folio tomado en silencio: el siguiente de esta caja sigue siendo el 2 (el 1 fue el de antes).
+        Assert.Equal(2, await v.Contingencia.SiguienteTramiteAsync());
         await v.DisposeAsync();
     }
 
