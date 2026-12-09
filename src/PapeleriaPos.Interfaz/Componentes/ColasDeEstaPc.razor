@@ -43,6 +43,8 @@
                         var fila = _filas[i];
                         var indice = i;
                         var vigilada = _numero.GetValueOrDefault(fila.Nombre) is not null;
+                        @* Las teclas de la fila son de la fila: lo que se oprime en su lista o en su radio no sube a ella (stopPropagation), o un
+                           Esc quitaría los cambios sin avisar y ↓ cambiaría de fila en vez de opción (revisión del #400). *@
                         <tr id="cola-@indice" tabindex="0" data-esc="@(Cambiado ? "" : null)" aria-expanded="@(_abierta == fila.Nombre ? "true" : "false")"
                             @onkeydown="e => TeclaEnLaFilaAsync(e, fila, indice)">
                             <td>
@@ -53,9 +55,12 @@
                                 }
                             </td>
                             <td>
+                                @* value en la lista (no solo «selected» en las opciones): ya elegida a mano, el navegador no hace caso de «selected», y al
+                                   volver a leer seguía enseñando lo elegido (medido en Firefox, revisión del #400). *@
                                 <select id="cola-@indice-numero" aria-label="De qué impresora es «@fila.Nombre»" disabled="@(!PuedeCambiar || !fila.DeEstaPc)"
+                                        value="@(_numero.GetValueOrDefault(fila.Nombre)?.ToString(CultureInfo.InvariantCulture) ?? "")"
                                         data-esc="@(Cambiado ? "" : null)" @onkeydown="e => TeclaEnLaFilaAsync(e, fila, indice, enUnControl: true)"
-                                        @onchange="e => CambiarNumero(fila.Nombre, e.Value as string)">
+                                        @onkeydown:stopPropagation @onchange="e => CambiarNumero(fila.Nombre, e.Value as string)">
                                     <option value="" selected="@(!vigilada)">No se vigila</option>
                                     @foreach (var impresora in Impresoras)
                                     {
@@ -68,7 +73,8 @@
                                 {
                                     <label>
                                         <input type="radio" name="colas-tramites" id="cola-@indice-tramites" checked="@(_tramites == fila.Nombre)" disabled="@(!PuedeCambiar)"
-                                               data-esc="@(Cambiado ? "" : null)" @onchange="() => MarcarTramites(fila.Nombre)" />
+                                               data-esc="@(Cambiado ? "" : null)" @onkeydown="e => TeclaEnLaFilaAsync(e, fila, indice, enUnControl: true)"
+                                               @onkeydown:stopPropagation @onchange="() => MarcarTramites(fila.Nombre)" />
                                         @(_tramites == fila.Nombre ? "Trámites" : "")
                                     </label>
                                 }

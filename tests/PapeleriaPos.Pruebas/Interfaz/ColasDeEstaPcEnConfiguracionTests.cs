@@ -1,5 +1,6 @@
 using System.Net.Http.Json;
 using Microsoft.AspNetCore.Components;
+using Microsoft.AspNetCore.Components.Web;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.JSInterop;
@@ -225,6 +226,50 @@ public sealed class ColasDeEstaPcEnConfiguracionTests(ServicioDePrueba servicio)
         Assert.Contains("Las colas se quedaron como estaban; Esc otra vez sale.", await p.TextoAsync());
         Assert.False((await p.PorIdAsync("cola-1")).Atributos.ContainsKey("data-esc"));
         Assert.Empty(colas.Guardadas);
+    }
+
+    /// <summary>
+    /// Una tecla en un control de la fila como en el navegador (revisión del #400): primero el keydown del control; si no lo detiene, sube al
+    /// de la fila que lo contiene. <see cref="PantallaSinNavegador.TeclaAsync"/> solo lo da al elemento que se le pide.
+    /// </summary>
+    private static async Task TeclaEnUnControlAsync(PantallaSinNavegador p, string control, string fila, string tecla)
+    {
+        var suyo = await p.PorIdAsync(control);
+        var datos = new KeyboardEventArgs { Key = tecla };
+        if (suyo.Eventos.ContainsKey("onkeydown"))
+            await p.DispararAsync(suyo, "onkeydown", datos);
+        if (suyo.Atributos.GetValueOrDefault("__internal_stopPropagation_onkeydown") is not true)
+            await p.DispararAsync(await p.PorIdAsync(fila), "onkeydown", datos);
+    }
+
+    [Fact]
+    public async Task Las_teclas_en_la_lista_o_el_radio_de_una_fila_no_suben_a_la_fila()
+    {
+        var (caja, sesion, _) = await EntrarAsync();
+        var colas = new ColasFalsas([Wf, L5590, Copia], [new ColaVigilada("WF-6590 de mostrador", 1)]);
+        await using var servicios = Servicios(colas);
+        await using var p = await AbrirAsync(servicios, caja, sesion);
+
+        // Recién elegido el número, el foco sigue en la lista: un Esc avisa y el cambio sigue ahí.
+        await ElegirAsync(p, "cola-1-numero", "2");
+        await TeclaEnUnControlAsync(p, "cola-1-numero", "cola-1", "Escape");
+        Assert.Contains("Hay cambios sin guardar en las colas de esta PC", await p.TextoAsync());
+        Assert.Equal("2", (await p.PorIdAsync("cola-1-numero")).Valor);
+        // Las flechas y la barra son de la lista: ni abren el detalle ni marcan los trámites.
+        foreach (var tecla in new[] { "ArrowRight", " ", "ArrowDown" })
+            await TeclaEnUnControlAsync(p, "cola-1-numero", "cola-1", tecla);
+        Assert.Equal("false", (await p.PorIdAsync("cola-1")).Atributos.GetValueOrDefault("aria-expanded"));
+        Assert.False((await p.PorIdAsync("cola-1-tramites")).Atributos.ContainsKey("checked"));
+        // En el radio, igual: las flechas no abren el detalle.
+        await TeclaEnUnControlAsync(p, "cola-1-tramites", "cola-1", "ArrowRight");
+        Assert.Equal("false", (await p.PorIdAsync("cola-1")).Atributos.GetValueOrDefault("aria-expanded"));
+        // Esc otra vez, en la lista: lo deja como estaba.
+        await TeclaEnUnControlAsync(p, "cola-1-numero", "cola-1", "Escape");
+        Assert.Contains("Las colas se quedaron como estaban; Esc otra vez sale.", await p.TextoAsync());
+        // La lista vuelve a «No se vigila» por su value: ya elegida a mano, el navegador no hace caso de «selected» en las opciones.
+        Assert.Equal("", (await p.PorIdAsync("cola-1-numero")).Valor);
+        Assert.Empty(colas.Guardadas);
+        Assert.Empty(p.Errores);
     }
 
     [Fact]
