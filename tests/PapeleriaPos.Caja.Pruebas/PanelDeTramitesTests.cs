@@ -480,8 +480,9 @@ public sealed class PanelDeTramitesTests(ITestOutputHelper salida) : IDisposable
     //    siguiente. Las llamadas van seguidas, sin esperar entre ellas, en el hilo de la ventana. Lo que mostró el CI (#394, antes del
     //    arreglo): esperando el mismo cierre del de antes, las dos llegan a la misma espera y quedaban dos paneles (la prueba roja);
     //    con el navegador ya creado, la primera llega de una vez a EnsureCoreWebView2Async y el cierre de en medio suelta su WebView2;
-    //    con el navegador creándose, la creación regresó sin ceder, así que la primera ya tenía su panel cuando corrió el cierre. Esas
-    //    pruebas se quedan como fijación de ese comportamiento: anotan en cuál espera quedó atrás. ──
+    //    en la primera apertura (sin navegador todavía), crearlo regresó sin ceder, así que la primera ya tenía su panel cuando corrió
+    //    el cierre. Esas pruebas fijan el comportamiento (un panel con su página, o nada en la capa) y anotan en cuál espera quedó
+    //    atrás; no prueban la revisión después de crear el navegador, que no tiene prueba hasta que haya una costura para la creación. ──
 
     private static readonly Uri EnBlanco = new("about:blank");
 
@@ -570,7 +571,7 @@ public sealed class PanelDeTramitesTests(ITestOutputHelper salida) : IDisposable
     }
 
     /// <summary>
-    /// En cuál espera quedó atrás la apertura según el registro, entre las dos donde puede pasar con el navegador creándose: si la creación
+    /// En cuál espera quedó atrás la apertura según el registro, entre las dos donde puede pasar en la primera apertura (sin navegador todavía): si la creación
     /// cede, «creando el navegador»; si regresa sin ceder (lo que mostró el CI), «arrancando el panel».
     /// </summary>
     private string? EnCualQuedoAtras() =>
@@ -578,7 +579,7 @@ public sealed class PanelDeTramitesTests(ITestOutputHelper salida) : IDisposable
             .FirstOrDefault(d => LoQueSeAnoto().Contains($"una apertura del panel quedó atrás {d}"));
 
     [Fact]
-    public async Task F1_con_el_navegador_creandose_otra_apertura_encima_deja_un_solo_panel_el_suyo()
+    public async Task F1_en_la_primera_apertura_sin_navegador_otra_apertura_encima_deja_un_solo_panel_el_suyo()
     {
         var resultado = await EnUnaVentanaAsync(async (ventana, vista, capa) =>
         {
@@ -586,7 +587,7 @@ public sealed class PanelDeTramitesTests(ITestOutputHelper salida) : IDisposable
             var r = await UnoYOtroEncimaAsync(panel, capa);
             return (r, Creados: panel.NavegadoresCreados);
         });
-        Revisar("creándose el navegador", null, resultado.r);
+        Revisar("primera apertura, sin navegador", null, resultado.r);
         Assert.Equal(1, resultado.Creados);
     }
 
@@ -666,7 +667,7 @@ public sealed class PanelDeTramitesTests(ITestOutputHelper salida) : IDisposable
             await t2.TerminarAsync();
             return (primero, estado, queda, visto, Creados: panel.NavegadoresCreados, trasElPrimero);
         });
-        var caso = conElNavegadorYaCreado ? "dos trámites, arrancando el panel" : "dos trámites, creándose el navegador";
+        var caso = conElNavegadorYaCreado ? "dos trámites, arrancando el panel" : "dos trámites, primera apertura sin navegador";
         salida.WriteLine($"F1 {caso}: el primero {resultado.primero}; el segundo {resultado.estado}; quedan {resultado.queda}; llegó a haber "
             + $"{resultado.visto.MasPaneles} a la vez");
         salida.WriteLine($"F1 {caso}: cuando el primero regresó su tarea, paneles en la capa {resultado.trasElPrimero.Paneles}, navegadores creados "
@@ -677,7 +678,7 @@ public sealed class PanelDeTramitesTests(ITestOutputHelper salida) : IDisposable
         Assert.Equal(1, resultado.visto.MasPaneles);
         Assert.Equal(1, resultado.Creados);
         Assert.DoesNotContain("T-0001 · CURP: el panel no abrió", LoQueSeAnoto());
-        // Con el navegador ya creado, arrancando el panel; creándose, cualquiera de las dos (se anota cuál).
+        // Con el navegador ya creado, arrancando el panel; en la primera apertura, cualquiera de las dos (se anota cuál).
         if (conElNavegadorYaCreado)
             Assert.Contains("una apertura del panel quedó atrás arrancando el panel", LoQueSeAnoto());
         else
@@ -685,11 +686,11 @@ public sealed class PanelDeTramitesTests(ITestOutputHelper salida) : IDisposable
     }
 
     /// <summary>
-    /// Esc solo: el primer trámite del día se termina mientras se crea el navegador y nadie pide otro. Cuando la creación regresa, nada
+    /// Esc solo: el primer trámite del día (sin navegador todavía) se termina mientras abre y nadie pide otro. Cuando su apertura regresa, nada
     /// entra a la capa, no se pide la página oficial y el teclado se queda en la caja.
     /// </summary>
     [Fact]
-    public async Task F1_terminado_mientras_se_crea_el_navegador_al_regresar_no_entra_nada_a_la_capa()
+    public async Task F1_terminado_en_la_primera_apertura_sin_navegador_al_regresar_no_entra_nada_a_la_capa()
     {
         var resultado = await EnUnaVentanaAsync(async (ventana, vista, capa) =>
         {
