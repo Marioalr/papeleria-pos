@@ -79,19 +79,23 @@ public sealed class PanelDeTramitesTests(ITestOutputHelper salida) : IDisposable
             {
                 var panel = Panel(ventana, vista, capa);
                 // Con su espera de siempre: el nuevo espera a que el de antes termine de cerrarse.
-                await AbrirAsync(panel, capa, "el primero");
-                _ = panel.CerrarAsync();
-                var esperando = await AbrirAsync(panel, capa, "el que espera el cierre");
-                // Sin espera: el de antes se suelta como esté (SoltarElDeAntes) y el nuevo abre igual.
+                var primero = await PrimerClienteAsync(panel, capa, "el primero");
+                var esperando = await SiguienteClienteAsync(panel, capa, "el que espera el cierre");
+                // Sin espera: el de antes se suelta como esté (SoltarElDeAntes) y el nuevo abre igual. Es el camino de un cierre que no
+                // regresa (corrida 48376735110), forzado en cada corrida: aquí el borrado apenas empezó, no está atorado.
                 TramiteEnCurso.EsperaDelCierre = TimeSpan.Zero;
-                _ = panel.CerrarAsync();
-                var soltando = await AbrirAsync(panel, capa, "el que suelta al de antes");
+                var soltando = await SiguienteClienteAsync(panel, capa, "el que suelta al de antes");
                 await CerrarAsync(panel, "el que suelta al de antes");
-                return (esperando, soltando, Caja: vista.WebView.CoreWebView2.Environment.UserDataFolder);
+                return (Vueltas: new List<Vuelta> { primero, esperando, soltando }, Caja: vista.WebView.CoreWebView2.Environment.UserDataFolder);
             });
-            Revisar(resultado.esperando, resultado.Caja);
-            Revisar(resultado.soltando, resultado.Caja);
+            var (vueltas, caja) = resultado;
+            // El forzado escribe su renglón (y si el borrado pendiente regresó después de soltarlo). Se acepta además uno que no se forzó.
+            CierresSoltados("SOLTAR", vueltas, CierresSoltadosQueSeAceptan + 1);
+            Assert.True(vueltas[2].SeSoltoElDeAntes, "Con EsperaDelCierre en cero, la caja no soltó el de antes.");
             Assert.Contains("se soltó para abrir otro", LoQueSeAnoto());
+            // Cada uno, también el que abrió tras soltar el de antes: el de antes fuera de la capa y nada del cliente de antes en el suyo.
+            foreach (var vuelta in vueltas)
+                Revisar(vuelta, caja);
         }
         finally
         {
@@ -195,15 +199,15 @@ public sealed class PanelDeTramitesTests(ITestOutputHelper salida) : IDisposable
     private const int CierresSoltadosQueSeAceptan = 1;
 
     /// <summary>Escribe cada cierre que la caja soltó, con lo que esperó ese cliente, y falla si son más de los que se aceptan.</summary>
-    private void CierresSoltados(string prueba, IReadOnlyList<Vuelta> vueltas)
+    private void CierresSoltados(string prueba, IReadOnlyList<Vuelta> vueltas, int aceptados = CierresSoltadosQueSeAceptan)
     {
         var soltados = vueltas.Where(v => v.SeSoltoElDeAntes).ToList();
         foreach (var vuelta in soltados)
             salida.WriteLine($"{prueba} {vuelta.Quien}: el de antes no se cerró en {TramiteEnCurso.EsperaDelCierre.TotalSeconds:0} s y la caja lo soltó "
                 + $"(«se soltó para abrir otro»); este cliente esperó {vuelta.Abierto.Tardo.TotalMilliseconds:0} ms hasta la página lista; el cierre "
                 + (vuelta.CerroElDeAntes ? $"regresó a los {vuelta.EsperandoElCierre.TotalMilliseconds:0} ms" : $"no regresó en {LimiteDelCierre.TotalSeconds:0} s"));
-        Assert.True(soltados.Count <= CierresSoltadosQueSeAceptan,
-            $"La caja soltó {soltados.Count} cierres del de antes ({string.Join(", ", soltados.Select(v => v.Quien))}); se aceptan {CierresSoltadosQueSeAceptan}.");
+        Assert.True(soltados.Count <= aceptados,
+            $"La caja soltó {soltados.Count} cierres del de antes ({string.Join(", ", soltados.Select(v => v.Quien))}); se aceptan {aceptados}.");
     }
 
     /// <summary>
@@ -213,11 +217,15 @@ public sealed class PanelDeTramitesTests(ITestOutputHelper salida) : IDisposable
     private sealed record Vuelta(string Quien, Abierto Abierto, int Navegador, double Megas, int RastroPropio, TimeSpan EsperandoElCierre = default,
         bool CerroElDeAntes = true, bool SeSoltoElDeAntes = false, bool QuedoElDeAntes = false, int RastroDeAntes = 0);
 
-    /// <summary>El primero (o el primero tras un rato sin panel): abre sin otro cerrándose y deja su rastro para el siguiente.</summary>
+    /// <summary>
+    /// El primero (o el primero tras un rato sin panel): abre sin otro cerrándose, revisa que no traiga nada de un cliente de antes (tras
+    /// un cierre esperado) y deja su rastro para el siguiente.
+    /// </summary>
     private async Task<Vuelta> PrimerClienteAsync(PanelDeTramitesDeWindows panel, Canvas capa, string quien)
     {
         var abierto = await AbrirAsync(panel, capa, quien);
-        return new Vuelta(quien, abierto, NavegadorDe(capa), Megas(abierto.Entorno), await DejarRastroAsync(abierto, capa));
+        var rastroDeAntes = abierto.AlAbrir is null && abierto.Resultado == "cargó" ? await RastroAsync(capa) : 0;
+        return new Vuelta(quien, abierto, NavegadorDe(capa), Megas(abierto.Entorno), await DejarRastroAsync(abierto, capa), RastroDeAntes: rastroDeAntes);
     }
 
     /// <summary>
