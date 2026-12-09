@@ -17,6 +17,24 @@ namespace PapeleriaPos.Pruebas.Interfaz;
 public sealed class LoEscritoEnLaFamiliaTests : IAsyncLifetime
 {
     private readonly string _baseLocal = Path.Combine(Path.GetTempPath(), $"caja-familia-{Guid.NewGuid():N}.db");
+
+    /// <summary>
+    /// Lo que ya se buscó en esta prueba, con la clave de «lo elegido antes» (<see cref="IndiceDeBusqueda.Clave"/>, sin la cantidad, como
+    /// <c>_textoBuscado</c>). Elegir algo de la lista lo aprende la caja (sin esperarlo: <c>RegistrarBusquedaAsync</c>) y la siguiente
+    /// búsqueda con ese mismo texto lo pone primero y cambia lo que agrega Enter en una familia. Si la prueba repitiera el texto, su
+    /// resultado dependería de si eso ya llegó (#378, 2026-12-08: en el CI llegó y el tul salió antes que la cinta). Por eso cada búsqueda
+    /// de una prueba lleva su propio texto, y repetir uno truena siempre, haya llegado o no. xUnit arma una instancia por prueba.
+    /// </summary>
+    private readonly HashSet<string> _buscados = [];
+
+    /// <summary>Lo escrito como búsqueda: truena si su clave ya se buscó en esta prueba.</summary>
+    private string Nueva(string texto)
+    {
+        var sinCantidad = texto.IndexOf('*') is var asterisco and > 0 ? texto[(asterisco + 1)..] : texto;
+        var clave = IndiceDeBusqueda.Clave(sinCantidad);
+        Assert.True(_buscados.Add(clave), $"«{texto}» ya se buscó en esta prueba (clave «{clave}»): usa otro texto.");
+        return texto;
+    }
     private ServicioDePrueba _servicio = null!;
 
     /// <summary>Los tres encajes, nombrados como en eleventa, con un código cada uno.</summary>
@@ -106,12 +124,12 @@ public sealed class LoEscritoEnLaFamiliaTests : IAsyncLifetime
     {
         await using var v = await VentaConCopia.AbrirAsync(_servicio, _baseLocal);
         // Enter antes de que salga la lista (como el lector de la PC lenta): el nombre se busca ahí mismo, con la misma regla.
-        await v.EscanearAsync("1.5*encaje 1 colores");
+        await v.EscanearAsync(Nueva("1.5*encaje 1 colores"));
         Assert.StartsWith($"1.5 {ElDe1}", Assert.Single(await VentaConCopia.RenglonesAsync(v.Pantalla)));
 
-        // → despliega la familia con el cursor en lo que agrega Enter; la etiqueta «más vendido» se queda en el 1.5.
-        await v.Pantalla.Dispatcher.InvokeAsync(() => v.Venta.Escribiendo("encaje 1 colores"));
-        await v.Pantalla.Dispatcher.InvokeAsync(() => v.Venta.Tecla("ArrowRight", "encaje 1 colores"));
+        // → despliega la familia con el cursor en lo que agrega Enter; la etiqueta «más vendido» se queda en el 1.5. Con otro texto: el de
+        // arriba ya eligió el 1.0 (ver _buscados).
+        await DesplegarAsync(v, "colores encaje 1");
         var (_, elementos) = await v.Pantalla.LeerAsync();
         var activo = elementos.Single(e => e.Clase?.Split(' ') is { } c && c.Contains("vn-res-valor") && c.Contains("activa"));
         Assert.Contains("1.0", PantallaSinNavegador.Limpio(activo.Texto));
@@ -131,8 +149,9 @@ public sealed class LoEscritoEnLaFamiliaTests : IAsyncLifetime
     private static async Task<int> ValoresALaVistaAsync(VentaConCopia v) =>
         (await v.Pantalla.LeerAsync()).Elementos.Count(e => e.Clase?.Split(' ').Contains("vn-res-valor") == true);
 
-    private static Task DesplegarAsync(VentaConCopia v, string texto) => v.Pantalla.Dispatcher.InvokeAsync(async () =>
+    private Task DesplegarAsync(VentaConCopia v, string texto) => v.Pantalla.Dispatcher.InvokeAsync(async () =>
     {
+        Nueva(texto);
         await v.Venta.Escribiendo(texto);
         await v.Venta.Tecla("ArrowRight", texto);
     });
@@ -176,8 +195,9 @@ public sealed class LoEscritoEnLaFamiliaTests : IAsyncLifetime
         await v.EscanearAsync("2*12");
         Assert.StartsWith($"2 {ElDe12}", Assert.Single(await VentaConCopia.RenglonesAsync(v.Pantalla)));
 
-        // Sin escribir nada después de desplegar, Enter (el cuadro vacío) agrega donde está el cursor: lo que agrega su renglón.
-        await DesplegarAsync(v, "encaje colores");
+        // Sin escribir nada después de desplegar, Enter (el cuadro vacío) agrega donde está el cursor: lo que agrega su renglón. Con otro
+        // texto: con «encaje colores» otra vez, lo elegido arriba (el 12.0) sería lo que agrega (ver _buscados).
+        await DesplegarAsync(v, "colores encaje");
         await v.EscanearAsync("");
         Assert.Equal(2, (await VentaConCopia.RenglonesAsync(v.Pantalla)).Count);
         Assert.Contains(await VentaConCopia.RenglonesAsync(v.Pantalla), r => r.StartsWith($"1 {ElMasVendido}", StringComparison.Ordinal));
@@ -255,7 +275,8 @@ public sealed class LoEscritoEnLaFamiliaTests : IAsyncLifetime
         await v.EscanearAsync("1.0");
         Assert.StartsWith($"1 {ElDe12}", Assert.Single(await VentaConCopia.RenglonesAsync(v.Pantalla)));
 
-        await DesplegarAsync(v, "encaje colores");
+        // Otro texto: «encaje colores» ya eligió arriba (ver _buscados).
+        await DesplegarAsync(v, "colores encaje");
         await TeclaAsync(v, "Ctrl+Enter", "");
         await TeclaAsync(v, "Escape", "");
         Assert.DoesNotContain((await v.Pantalla.LeerAsync()).Elementos, e => e.Clase == "vn-apartados");
@@ -267,7 +288,18 @@ public sealed class LoEscritoEnLaFamiliaTests : IAsyncLifetime
     // ── ↑ ↓ con la familia desplegada, al salir de ella y al regresar (el dueño, 2026-12-07: «si te pasas un poco no puedes volver
     // rápido al final del menú»). Con «colores metro» la lista es la cinta, los encajes y el tul. ──
 
-    private const string Buscado = "colores metro";
+    /// <summary>
+    /// Textos que dan la misma lista (la cinta, los encajes y el tul, en ese orden) con claves distintas: cada búsqueda de una prueba lleva
+    /// el suyo (ver <see cref="_buscados"/>). No juntarlos en uno.
+    /// </summary>
+    private static readonly string[] ColoresMetro = ["colores metro", "metro colores", "colores x metro"];
+
+    /// <summary>Los renglones de la lista, como los dice <see cref="CursorAsync"/>.</summary>
+    private static async Task<List<string>> ListaAsync(VentaConCopia v) =>
+        (await v.Pantalla.LeerAsync()).Elementos.Where(e => e.Clase?.Split(' ') is { } c && c.Contains("vn-res") && !c.Contains("vn-res-valor"))
+            .Select(e => e.Clase!.Split(' ').Contains("vn-fam") ? "familia" : PantallaSinNavegador.Limpio(e.Texto) is var texto
+                && texto.StartsWith(Cinta, StringComparison.Ordinal) ? Cinta : texto.StartsWith(Tul, StringComparison.Ordinal) ? Tul : texto)
+            .ToList();
 
     /// <summary>Lo que tiene el cursor: «familia», «Cinta…», «Tul…» o el valor («1.0», «1.5», «12.0»).</summary>
     private static async Task<string> CursorAsync(VentaConCopia v)
@@ -282,14 +314,20 @@ public sealed class LoEscritoEnLaFamiliaTests : IAsyncLifetime
         return texto.StartsWith(Cinta, StringComparison.Ordinal) ? Cinta : texto.StartsWith(Tul, StringComparison.Ordinal) ? Tul : texto;
     }
 
-    /// <summary>Busca, baja hasta los encajes y los despliega: el cursor queda en el 1.5, lo que agrega Enter.</summary>
-    private static async Task DesplegarLosEncajesAsync(VentaConCopia v)
+    /// <summary>
+    /// Busca con el <paramref name="vez"/>-ésimo texto de <see cref="ColoresMetro"/> (uno nuevo cada vez: ver <see cref="_buscados"/>),
+    /// revisa que la lista sea la cinta, los encajes y el tul, baja hasta los encajes y los despliega: el cursor queda en el 1.5, lo que
+    /// agrega Enter.
+    /// </summary>
+    private async Task DesplegarLosEncajesAsync(VentaConCopia v, int vez)
     {
-        await EscribirAsync(v, Buscado);
+        var buscado = Nueva(ColoresMetro[vez]);
+        await EscribirAsync(v, buscado);
+        Assert.Equal([Cinta, "familia", Tul], await ListaAsync(v));
         Assert.Equal(Cinta, await CursorAsync(v));
-        await TeclaAsync(v, "ArrowDown", Buscado);
+        await TeclaAsync(v, "ArrowDown", buscado);
         Assert.Equal("familia", await CursorAsync(v));
-        await TeclaAsync(v, "ArrowRight", Buscado);
+        await TeclaAsync(v, "ArrowRight", buscado);
         Assert.Equal("1.5", await CursorAsync(v));
     }
 
@@ -312,7 +350,7 @@ public sealed class LoEscritoEnLaFamiliaTests : IAsyncLifetime
     public async Task Con_la_familia_desplegada_las_flechas_salen_de_ella_y_regresan_a_su_ultimo_valor()
     {
         await using var v = await VentaConCopia.AbrirAsync(_servicio, _baseLocal);
-        await DesplegarLosEncajesAsync(v);
+        await DesplegarLosEncajesAsync(v, 0);
         // ↓ pasa del último valor al tul y no regresa a la familia; ↑ vuelve al último valor (antes saltaba al primero).
         Assert.Equal(["12.0", Tul, Tul], await FlechasAsync(v, "ArrowDown", "ArrowDown", "ArrowDown"));
         Assert.Equal(["12.0", "1.5", "1.0", "familia", Cinta, Cinta], await FlechasAsync(v, "ArrowUp", "ArrowUp", "ArrowUp", "ArrowUp", "ArrowUp", "ArrowUp"));
@@ -326,13 +364,13 @@ public sealed class LoEscritoEnLaFamiliaTests : IAsyncLifetime
     {
         await using var v = await VentaConCopia.AbrirAsync(_servicio, _baseLocal);
         // Enter en el tul, abajo de la familia: el tul (antes agregaba el 1.5).
-        await DesplegarLosEncajesAsync(v);
+        await DesplegarLosEncajesAsync(v, 0);
         await FlechasAsync(v, "ArrowDown", "ArrowDown");
         await v.EscanearAsync("");
         Assert.StartsWith($"1 {Tul}", Assert.Single(await VentaConCopia.RenglonesAsync(v.Pantalla)));
 
         // Ctrl+Enter en la cinta, arriba de la familia, la aparta a ella; Enter agrega solo lo apartado.
-        await DesplegarLosEncajesAsync(v);
+        await DesplegarLosEncajesAsync(v, 1);
         await FlechasAsync(v, "ArrowUp", "ArrowUp", "ArrowUp");
         await TeclaAsync(v, "Ctrl+Enter", "");
         await v.EscanearAsync("");
@@ -341,7 +379,7 @@ public sealed class LoEscritoEnLaFamiliaTests : IAsyncLifetime
         Assert.Contains(renglones, r => r.StartsWith($"1 {Cinta}", StringComparison.Ordinal));
 
         // Enter en el renglón de la familia: lo que dice su renglón, el 1.5.
-        await DesplegarLosEncajesAsync(v);
+        await DesplegarLosEncajesAsync(v, 2);
         Assert.Equal(["1.0", "familia"], await FlechasAsync(v, "ArrowUp", "ArrowUp"));
         await v.EscanearAsync("");
         renglones = await VentaConCopia.RenglonesAsync(v.Pantalla);
@@ -355,7 +393,7 @@ public sealed class LoEscritoEnLaFamiliaTests : IAsyncLifetime
     {
         await using var v = await VentaConCopia.AbrirAsync(_servicio, _baseLocal);
         // Escribir con el cursor en el tul lo lleva a lo que queda de la familia.
-        await DesplegarLosEncajesAsync(v);
+        await DesplegarLosEncajesAsync(v, 0);
         await FlechasAsync(v, "ArrowDown", "ArrowDown");
         await EscribirAsync(v, "12");
         Assert.Equal("12.0", await CursorAsync(v));
@@ -364,7 +402,7 @@ public sealed class LoEscritoEnLaFamiliaTests : IAsyncLifetime
 
         // Una flecha que llega con lo escrito sin filtrar todavía: primero se filtra (el cursor va al 12.0) y luego da su paso.
         await TeclaAsync(v, "Escape", "12");
-        await DesplegarLosEncajesAsync(v);
+        await DesplegarLosEncajesAsync(v, 1);
         await FlechasAsync(v, "ArrowDown", "ArrowDown");
         Assert.Equal(Tul, await CursorAsync(v));
         await TeclaAsync(v, "ArrowUp", "12");
@@ -376,7 +414,7 @@ public sealed class LoEscritoEnLaFamiliaTests : IAsyncLifetime
     public async Task Con_el_cursor_fuera_de_la_familia_la_cantidad_se_escribe_como_siempre()
     {
         await using var v = await VentaConCopia.AbrirAsync(_servicio, _baseLocal);
-        await DesplegarLosEncajesAsync(v);
+        await DesplegarLosEncajesAsync(v, 0);
         await FlechasAsync(v, "ArrowDown", "ArrowDown");
         // «3» todavía es filtro (ningún tamaño empieza con 3: el cursor va al renglón de la familia); «3*» ya es la cantidad y el cursor
         // vuelve a lo que agrega Enter.
