@@ -574,16 +574,16 @@ public sealed class PanelDeTramitesTests(ITestOutputHelper salida) : IDisposable
     /// En cuál espera quedó atrás la apertura según el registro, entre las dos donde puede pasar en la primera apertura (sin navegador todavía): si la creación
     /// cede, «creando el navegador»; si regresa sin ceder (lo que mostró el CI), «arrancando el panel».
     /// </summary>
+    private string? EnCualQuedoAtras() =>
+        new[] { "creando el navegador", "arrancando el panel" }
+            .FirstOrDefault(d => LoQueSeAnoto().Contains($"una apertura del panel quedó atrás {d}"));
+
     /// <summary>
     /// Lo que se escribe en la salida: la espera pedida si el registro la tiene (como «esperando el cierre del de antes», que no está
     /// entre las dos de <see cref="EnCualQuedoAtras"/>); si no, cualquiera de esas dos.
     /// </summary>
     private string? LoQueQuedoAtras(string? donde) =>
         donde is not null && LoQueSeAnoto().Contains($"una apertura del panel quedó atrás {donde}") ? donde : EnCualQuedoAtras();
-
-    private string? EnCualQuedoAtras() =>
-        new[] { "creando el navegador", "arrancando el panel" }
-            .FirstOrDefault(d => LoQueSeAnoto().Contains($"una apertura del panel quedó atrás {d}"));
 
     [Fact]
     public async Task F1_en_la_primera_apertura_sin_navegador_otra_apertura_encima_deja_un_solo_panel_el_suyo()
