@@ -359,6 +359,15 @@ galería del celular lo que manda y recibe. El correo, solo si se pide seguido. 
   casos es «El servicio no está disponible, por favor intenta más tarde.».
 - **En el pico,** la cola guarda los pendientes para cuando el sitio vuelva.
 
+### Si se termina el trámite mientras el panel abre (F1, 2026-12-09)
+
+Mientras el panel crea su navegador (el primer trámite del día), arranca o espera el cierre del de antes, Esc (o la tecla del
+trámite otra vez) termina el trámite, y se puede pedir otro en seguida. Cada apertura lleva un número, que suben cada apertura
+y cada cierre; después de cada espera, una apertura que ya no es la vigente no pone su panel ni le dice nada a su trámite, y el
+registro anota «una apertura del panel quedó atrás» con en cuál espera (sin datos del cliente). Así el panel del siguiente es
+el único en la pantalla, y el trámite terminado no lo cierra después. Si un trámite que sigue abierto se queda sin su apertura,
+no se queda en «Abriendo»: dice «La página oficial no abrió aquí» y ofrece «Reintentar».
+
 ### Si el panel se cae con un trámite abierto
 
 (2026-12-08, con el PR de la CURP rápida.) Si se cae el navegador del panel, o el proceso de la página (el del marco principal), el
