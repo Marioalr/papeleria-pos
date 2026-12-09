@@ -475,10 +475,13 @@ public sealed class PanelDeTramitesTests(ITestOutputHelper salida) : IDisposable
         Assert.Contains("el panel se cerró solo (RenderProcessExited", LoQueSeAnoto());
     }
 
-    // ── F1: dos aperturas encimadas (revisión de la espera de apertura, 2026-12-09). Mientras el panel crea su navegador (el primer
-    //    trámite del día), arranca un WebView2 o espera el cierre del de antes, el trámite se termina y se pide otro: la apertura de
-    //    antes no debe dejar un panel en la capa ni cerrar el del siguiente. Las llamadas van seguidas, sin esperar entre ellas, en el
-    //    hilo de la ventana: así llegan las dos a la misma espera. ──
+    // ── F1: dos aperturas encimadas (revisión de la espera de apertura, 2026-12-09). Se termina un trámite (o se cierra el panel)
+    //    mientras su apertura todavía espera, y se pide otro: la apertura de antes no debe dejar un panel en la capa ni cerrar el del
+    //    siguiente. Las llamadas van seguidas, sin esperar entre ellas, en el hilo de la ventana. Lo que mostró el CI (#394, antes del
+    //    arreglo): esperando el mismo cierre del de antes, las dos llegan a la misma espera y quedaban dos paneles (la prueba roja);
+    //    con el navegador ya creado, la primera llega de una vez a EnsureCoreWebView2Async y el cierre de en medio suelta su WebView2;
+    //    con el navegador creándose, la creación regresó sin ceder, así que la primera ya tenía su panel cuando corrió el cierre. Esas
+    //    pruebas se quedan como fijación de ese comportamiento: anotan en cuál espera quedó atrás. ──
 
     private static readonly Uri EnBlanco = new("about:blank");
 
@@ -527,11 +530,13 @@ public sealed class PanelDeTramitesTests(ITestOutputHelper salida) : IDisposable
     }
 
     /// <summary>Uno, otro encima (con el cierre de en medio): el segundo se queda, el primero no deja nada ni recibe nada.</summary>
-    private static async Task<(string Primero, string? DijoAlPrimero, string? DijoAlSegundo, (int, int, bool) Queda, (int, bool) Vigilado)>
-        UnoYOtroEncimaAsync(PanelDeTramitesDeWindows panel, Canvas capa)
+    private static async Task<(string Primero, string? DijoAlPrimero, string? DijoAlSegundo, (int, int, bool) Queda, (int, bool) Vigilado,
+        (int Paneles, int Creados) TrasElPrimero)> UnoYOtroEncimaAsync(PanelDeTramitesDeWindows panel, Canvas capa)
     {
         var (atrapaA, atrapaB) = (new LoQueDiceElPanel(), new LoQueDiceElPanel());
         var a = panel.AbrirAsync(EnBlanco, Politica(), atrapaA);
+        // Medido: ¿la primera ya puso su panel (y ya creó el navegador) cuando regresa su tarea?
+        var trasElPrimero = (Paneles: capa.Children.OfType<WebView2>().Count(), Creados: panel.NavegadoresCreados);
         var cierre = panel.CerrarAsync();
         var b = panel.AbrirAsync(EnBlanco, Politica(), atrapaB);
         var vigilado = VigilarAsync(capa, Task.WhenAll(ComoTerminoAsync(a), ComoTerminoAsync(b), ComoTerminoAsync(cierre)));
@@ -541,13 +546,16 @@ public sealed class PanelDeTramitesTests(ITestOutputHelper salida) : IDisposable
         var visto = await vigilado;
         var queda = LoQueQueda(capa);
         await panel.CerrarAsync();
-        return (primero, atrapaA.Resultado, atrapaB.Resultado, queda, (visto.MasPaneles, visto.TecladoEnUnPanel));
+        return (primero, atrapaA.Resultado, atrapaB.Resultado, queda, (visto.MasPaneles, visto.TecladoEnUnPanel), trasElPrimero);
     }
 
-    private void Revisar(string caso, string donde, (string Primero, string? DijoAlPrimero, string? DijoAlSegundo, (int Paneles, int Visibles, bool ConPagina) Queda, (int Mas, bool Teclado) Vigilado) r)
+    /// <param name="donde">La espera en la que la primera debe quedar atrás; null: cualquiera de las dos donde puede (se anota cuál).</param>
+    private void Revisar(string caso, string? donde, (string Primero, string? DijoAlPrimero, string? DijoAlSegundo, (int Paneles, int Visibles, bool ConPagina) Queda, (int Mas, bool Teclado) Vigilado, (int Paneles, int Creados) TrasElPrimero) r)
     {
         salida.WriteLine($"F1 {caso}: el primero {r.Primero}; le dijo «{r.DijoAlPrimero ?? "nada"}»; al segundo «{r.DijoAlSegundo}»; quedan {r.Queda.Paneles} "
             + $"paneles ({r.Queda.Visibles} a la vista, con su página: {r.Queda.ConPagina}); llegó a haber {r.Vigilado.Mas} a la vez");
+        salida.WriteLine($"F1 {caso}: cuando la primera regresó su tarea, paneles en la capa {r.TrasElPrimero.Paneles}, navegadores creados {r.TrasElPrimero.Creados}; "
+            + $"quedó atrás {EnCualQuedoAtras() ?? "(no se anotó)"}");
         salida.WriteLine($"F1 {caso} registro:{Environment.NewLine}{LoQueSeAnoto()}");
         Assert.Equal("cargó", r.DijoAlSegundo);
         Assert.Null(r.DijoAlPrimero);
@@ -555,8 +563,19 @@ public sealed class PanelDeTramitesTests(ITestOutputHelper salida) : IDisposable
         Assert.Equal(1, r.Vigilado.Mas);
         // El primero quedó atrás: no regresó normal, y se anotó en cuál espera (sin datos del cliente).
         Assert.StartsWith(nameof(AperturaSuperada), r.Primero);
-        Assert.Contains($"una apertura del panel quedó atrás {donde}", LoQueSeAnoto());
+        if (donde is null)
+            Assert.NotNull(EnCualQuedoAtras());
+        else
+            Assert.Contains($"una apertura del panel quedó atrás {donde}", LoQueSeAnoto());
     }
+
+    /// <summary>
+    /// En cuál espera quedó atrás la apertura según el registro, entre las dos donde puede pasar con el navegador creándose: si la creación
+    /// cede, «creando el navegador»; si regresa sin ceder (lo que mostró el CI), «arrancando el panel».
+    /// </summary>
+    private string? EnCualQuedoAtras() =>
+        new[] { "creando el navegador", "arrancando el panel" }
+            .FirstOrDefault(d => LoQueSeAnoto().Contains($"una apertura del panel quedó atrás {d}"));
 
     [Fact]
     public async Task F1_con_el_navegador_creandose_otra_apertura_encima_deja_un_solo_panel_el_suyo()
@@ -567,7 +586,7 @@ public sealed class PanelDeTramitesTests(ITestOutputHelper salida) : IDisposable
             var r = await UnoYOtroEncimaAsync(panel, capa);
             return (r, Creados: panel.NavegadoresCreados);
         });
-        Revisar("creándose el navegador", "creando el navegador", resultado.r);
+        Revisar("creándose el navegador", null, resultado.r);
         Assert.Equal(1, resultado.Creados);
     }
 
@@ -633,6 +652,7 @@ public sealed class PanelDeTramitesTests(ITestOutputHelper salida) : IDisposable
             }
             var t1 = TramiteEnBlanco(panel, "T-0001");
             var abre1 = t1.AbrirAsync();
+            var trasElPrimero = (Paneles: capa.Children.OfType<WebView2>().Count(), Creados: panel.NavegadoresCreados);
             await t1.TerminarAsync();
             var t2 = TramiteEnBlanco(panel, "T-0002");
             var abre2 = t2.AbrirAsync();
@@ -644,18 +664,24 @@ public sealed class PanelDeTramitesTests(ITestOutputHelper salida) : IDisposable
             // Después del regreso tardío del primero (ya pasó: vigilado espera medio segundo más).
             var (estado, queda) = (t2.Estado, LoQueQueda(capa));
             await t2.TerminarAsync();
-            return (primero, estado, queda, visto, Creados: panel.NavegadoresCreados);
+            return (primero, estado, queda, visto, Creados: panel.NavegadoresCreados, trasElPrimero);
         });
         var caso = conElNavegadorYaCreado ? "dos trámites, arrancando el panel" : "dos trámites, creándose el navegador";
         salida.WriteLine($"F1 {caso}: el primero {resultado.primero}; el segundo {resultado.estado}; quedan {resultado.queda}; llegó a haber "
             + $"{resultado.visto.MasPaneles} a la vez");
+        salida.WriteLine($"F1 {caso}: cuando el primero regresó su tarea, paneles en la capa {resultado.trasElPrimero.Paneles}, navegadores creados "
+            + $"{resultado.trasElPrimero.Creados}; quedó atrás {EnCualQuedoAtras() ?? "(no se anotó)"}");
         salida.WriteLine($"F1 {caso} registro:{Environment.NewLine}{LoQueSeAnoto()}");
         Assert.Equal(EstadoTramite.EnLaPagina, resultado.estado);
         Assert.Equal((1, 1, true), resultado.queda);
         Assert.Equal(1, resultado.visto.MasPaneles);
         Assert.Equal(1, resultado.Creados);
         Assert.DoesNotContain("T-0001 · CURP: el panel no abrió", LoQueSeAnoto());
-        Assert.Contains($"una apertura del panel quedó atrás {(conElNavegadorYaCreado ? "arrancando el panel" : "creando el navegador")}", LoQueSeAnoto());
+        // Con el navegador ya creado, arrancando el panel; creándose, cualquiera de las dos (se anota cuál).
+        if (conElNavegadorYaCreado)
+            Assert.Contains("una apertura del panel quedó atrás arrancando el panel", LoQueSeAnoto());
+        else
+            Assert.NotNull(EnCualQuedoAtras());
     }
 
     /// <summary>
@@ -670,19 +696,23 @@ public sealed class PanelDeTramitesTests(ITestOutputHelper salida) : IDisposable
             var panel = Panel(ventana, vista, capa);
             var t1 = TramiteEnBlanco(panel);
             var abre = t1.AbrirAsync();
+            var trasAbrir = (Paneles: capa.Children.OfType<WebView2>().Count(), Creados: panel.NavegadoresCreados);
             await t1.TerminarAsync();
             var visto = await VigilarAsync(capa, ComoTerminoAsync(abre));
             var creado = await HastaNavegadorAsync(panel);
-            return (visto, creado, Queda: capa.Children.OfType<WebView2>().Count(), t1.Estado);
+            return (visto, creado, Queda: capa.Children.OfType<WebView2>().Count(), t1.Estado, trasAbrir);
         });
-        salida.WriteLine($"F1 ESC SOLO: llegó a haber {resultado.visto.MasPaneles} paneles; teclado en un panel: {resultado.visto.TecladoEnUnPanel}; "
-            + $"navegador creado: {resultado.creado}; quedan {resultado.Queda}; {resultado.Estado}");
+        // El vigía empieza después de TerminarAsync: si el panel ya estaba y Esc lo quitó, aquí no se ve (lo dice «trasAbrir»).
+        salida.WriteLine($"F1 ESC SOLO: cuando abrir regresó su tarea, paneles en la capa {resultado.trasAbrir.Paneles}, navegadores creados "
+            + $"{resultado.trasAbrir.Creados}; después de Esc llegó a haber {resultado.visto.MasPaneles} paneles; teclado en un panel: "
+            + $"{resultado.visto.TecladoEnUnPanel}; navegador creado: {resultado.creado}; quedan {resultado.Queda}; {resultado.Estado}; "
+            + $"quedó atrás {EnCualQuedoAtras() ?? "(no se anotó)"}");
         Assert.True(resultado.creado, "La creación del navegador no regresó: la prueba no probó nada.");
         Assert.Equal(0, resultado.visto.MasPaneles);
         Assert.False(resultado.visto.TecladoEnUnPanel);
         Assert.Equal(0, resultado.Queda);
         Assert.Equal(EstadoTramite.Terminado, resultado.Estado);
-        Assert.Contains("una apertura del panel quedó atrás creando el navegador", LoQueSeAnoto());
+        Assert.NotNull(EnCualQuedoAtras());
     }
 
     /// <summary>Si el panel ya creó su navegador (hasta 30 s).</summary>

@@ -15,6 +15,11 @@ public interface IPanelDeTramites
     /// sin autollenado ni contraseñas), sin los atajos del navegador (imprimir o guardar la página la dejarían con los datos del
     /// cliente fuera del trámite) y sin permisos (cámara, ubicación, avisos). Solo navega a donde <paramref name="politica"/> deja
     /// (la página, sus marcos y sus ventanas nuevas, que se quedan en el panel). Lo que pasa se lo dice a <paramref name="atrapa"/>.
+    /// <para>
+    /// Puede lanzar <see cref="AperturaSuperada"/> si otra apertura o un cierre la dejaron atrás mientras esperaba (F1). Entonces no
+    /// dejó nada en la pantalla, no le dijo ni le va a decir nada a <paramref name="atrapa"/>, y el panel de ahora (si hay) no es de
+    /// esta apertura: quien llamó no debe cerrarlo por ella.
+    /// </para>
     /// </summary>
     Task AbrirAsync(Uri direccion, PoliticaDeNavegacion politica, IAtrapaDocumentos atrapa);
 

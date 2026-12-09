@@ -361,12 +361,14 @@ galería del celular lo que manda y recibe. El correo, solo si se pide seguido. 
 
 ### Si se termina el trámite mientras el panel abre (F1, 2026-12-09)
 
-Mientras el panel crea su navegador (el primer trámite del día), arranca o espera el cierre del de antes, Esc (o la tecla del
-trámite otra vez) termina el trámite, y se puede pedir otro en seguida. Cada apertura lleva un número, que suben cada apertura
-y cada cierre; después de cada espera, una apertura que ya no es la vigente no pone su panel ni le dice nada a su trámite, y el
-registro anota «una apertura del panel quedó atrás» con en cuál espera (sin datos del cliente). Así el panel del siguiente es
-el único en la pantalla, y el trámite terminado no lo cierra después. Si un trámite que sigue abierto se queda sin su apertura,
-no se queda en «Abriendo»: dice «La página oficial no abrió aquí» y ofrece «Reintentar».
+Si el panel recibe otra apertura (o un cierre) mientras una todavía espera, la de antes ya no debe dejar nada. Medido en Windows
+(#394): con dos aperturas que esperaban el mismo cierre del de antes, quedaban dos paneles, y la primera regresaba como si
+hubiera abierto. Con el navegador ya creado, la segunda cierra el WebView2 de la primera mientras arranca. Con el navegador
+creándose, la creación regresó sin ceder en el CI, así que ese caso no se vio. Cada apertura lleva un número, que suben cada
+apertura y cada cierre. Después de cada espera (el cierre del de antes, crear el navegador, arrancar el panel), una apertura que
+ya no es la vigente no pone su panel ni le dice nada a su trámite, y el registro anota «una apertura del panel quedó atrás» con
+en cuál espera (sin datos del cliente). Si un trámite que sigue abierto se queda sin su apertura, no se queda en «Abriendo»:
+dice «La página oficial no abrió aquí» y ofrece «Reintentar».
 
 ### Si el panel se cae con un trámite abierto
 

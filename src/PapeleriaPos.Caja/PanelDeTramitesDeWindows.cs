@@ -102,8 +102,11 @@ public sealed class PanelDeTramitesDeWindows(
     /// El número de la apertura vigente (F1, 2026-12-09): lo suben cada <see cref="AbrirAsync"/> (después de su propio cierre) y cada
     /// <see cref="CerrarAsync()"/>. Una apertura lo revisa después de cada espera (el cierre del de antes, crear el navegador, arrancar el
     /// panel): si ya no es el suyo, otra apertura o un cierre la dejaron atrás, y no deja nada ni le dice nada a su trámite
-    /// (<see cref="AperturaSuperada"/>). Antes, dos aperturas que esperaban la misma creación ponían cada una su panel: el primero se
-    /// quedaba en blanco encima del ticket y su trámite, ya terminado, cerraba después el del siguiente. Solo en el hilo de la ventana.
+    /// (<see cref="AperturaSuperada"/>). Antes, dos aperturas que esperaban el mismo cierre del de antes ponían cada una su panel: el
+    /// primero se quedaba en blanco encima del ticket y regresaba como si hubiera abierto (medido en Windows, #394). Con el navegador ya
+    /// creado, la segunda apertura cierra el WebView2 de la primera mientras arranca. Con el navegador creándose, en el CI la creación
+    /// regresó sin ceder, así que dos aperturas no llegaron a esperarla juntas; la revisión después de crearlo queda por si cede (sin
+    /// prueba que la fuerce). Solo en el hilo de la ventana.
     /// </summary>
     private long _vigente;
 
