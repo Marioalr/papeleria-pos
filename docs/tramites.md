@@ -466,6 +466,8 @@ Lo que cuida:
   abrirla.
 - **Por probar en la tienda:** cuántos Tab o qué clic lleva el cursor al campo de la página oficial (su página no lo enfoca sola), y
   que el lector de la tienda mande el QR completo (la barra «|» depende de cómo esté configurado).
+- **El aviso de la CURP se queda:** si no cuadra o no se pudo copiar, cargar la página oficial ya no lo borra. Si abrir falla, se
+  dice eso, y al cargar después vuelve el aviso de la CURP.
 
 ### El pico (hasta 100 al día)
 
