@@ -986,12 +986,13 @@ function entregarDelPuerto(texto) {
     // como el siguiente producto, o EscaneoEnPago cerraba el corte para agregarlo al ticket.
     const encima = hayVentana ? loDeEncima() : null;
     const esDeLoDeEncima = elemento => !hayVentana || (encima !== null && encima.contains(elemento));
-    // Una CURP con el trámite abierto (revisión de #387, C2): a la venta, que la manda a ese trámite (o termina el entregado y abre otro),
-    // esté el cursor donde esté: en un botón de la barra («Imprimir» lo toma al llegar el documento) o en la página oficial (el foco de
-    // la caja se queda en lo último que tuvo). Antes caía en «no hay dónde escribirlo» y no se usaba. Un código de producto, como antes.
-    if (pantalla && hayPanel && !hayVarios && !hayMostrador && curpLeida(texto) !== null && document.querySelector('.vn-tramite')) {
+    // Una CURP con un panel de la venta abierto (revisión de #387, C2 y su sugerencia): a la venta, esté el cursor donde esté (en un botón
+    // de la barra del trámite, «Imprimir» lo toma al llegar el documento; en la página oficial, el foco de la caja se queda en lo último
+    // que tuvo; en «Servicios»). La venta decide con lo que ya cuida: el trámite abierto según cómo va, un panel que se deja se cierra y
+    // abre el suyo, uno que no se deja dice por qué. Antes caía en «no hay dónde escribirlo». Un código de producto, como antes.
+    if (pantalla && hayPanel && !hayVarios && !hayMostrador && curpLeida(texto) !== null) {
         pantalla.invokeMethodAsync('Escaneado', texto, hora, null, true);
-        return 'tramite';
+        return 'curp';
     }
     if (esDeRafaga(donde) || esDelCobro(donde)) {
         return esDeLoDeEncima(donde) ? rafagaEnCampo(donde, texto, donde instanceof HTMLInputElement ? donde.value : '', hora)

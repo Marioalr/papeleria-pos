@@ -436,6 +436,8 @@ public sealed class PanelDeTramitesTests(ITestOutputHelper salida) : IDisposable
         Assert.Equal(2, resultado.Creados);
         Assert.Contains("el panel se cerró solo (BrowserProcessExited", LoQueSeAnoto());
         Assert.DoesNotContain("about:blank", LoQueSeAnoto());
+        // Su perfil (InPrivate) se fue con el navegador: no se intenta limpiar, y el registro de la caída no trae otra falla.
+        Assert.DoesNotContain("no se borró lo del perfil", LoQueSeAnoto());
     }
 
     [Fact]

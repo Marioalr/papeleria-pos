@@ -446,7 +446,8 @@ Lo que cuida:
   | El documento ya aquí sin entregar, o imprimiéndose | No se usa ni se recuerda; dice por qué, como F1 |
 
   **Llega esté el cursor donde esté:** en el cuadro, en un botón de la barra («Imprimir» lo toma al llegar el documento) o en la
-  página oficial. Por el puerto, la caja la manda a la venta; con el lector de teclado, en la barra también. **Con el lector de
+  página oficial. Por el puerto, la caja la manda a la venta; con el lector de teclado, en la barra también. Lo mismo con otro panel
+  de la venta abierto: «Servicios» se cierra y abre el trámite con ella; uno que no se deja (F2 con algo a medias) dice por qué. **Con el lector de
   teclado y el cursor en la página oficial**, la CURP (o el QR entero) se teclea en el campo de la página donde esté el cursor, como
   cualquier teclado: la caja no la ve. Ningún aviso del lector la enseña: dicen «una CURP».
 - **Ya entregado, otra descarga no reemplaza el documento** (ni lo copiado para WhatsApp). La barra dice qué hacer: para otra copia,

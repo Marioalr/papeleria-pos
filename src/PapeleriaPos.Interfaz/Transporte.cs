@@ -10,16 +10,16 @@ namespace PapeleriaPos.Interfaz;
 public sealed class Transporte(HttpClient http, ConexionCaja conexion)
 {
     /// <summary>
-    /// Lo más que el cajero espera una lectura de la venta que también se puede hacer con la copia (entrar, el turno, los
-    /// permisos, la configuración; entrega 5, parte 2): pasado esto, se hace con la copia y la red cuenta como lenta. En la red
-    /// de la tienda una lectura tarda milisegundos; 800 ms ya no es la red buena.
-    /// </summary>
-    /// <summary>
     /// Lo que dice la página (Productos, Inventario, un folio, Ventas del día) cuando lo escrito trae una CURP: las páginas enseñan el
     /// mensaje del error tal cual, así que nunca lleva lo escrito, y dice qué hacer en cualquiera de ellas.
     /// </summary>
     public const string MensajeConCurp = "Eso es una CURP: aquí no se busca y no sale de esta caja. Una CURP se escanea o se teclea en la venta, que abre su trámite.";
 
+    /// <summary>
+    /// Lo más que el cajero espera una lectura de la venta que también se puede hacer con la copia (entrar, el turno, los
+    /// permisos, la configuración; entrega 5, parte 2): pasado esto, se hace con la copia y la red cuenta como lenta. En la red
+    /// de la tienda una lectura tarda milisegundos; 800 ms ya no es la red buena.
+    /// </summary>
     public static readonly TimeSpan PlazoLectura = TimeSpan.FromMilliseconds(800);
 
     /// <summary>

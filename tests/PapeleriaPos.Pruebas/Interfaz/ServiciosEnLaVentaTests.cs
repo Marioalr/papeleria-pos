@@ -530,6 +530,29 @@ public sealed class ServiciosEnLaVentaTests(ServicioDePrueba servicio) : IClassF
         Assert.Empty(v.Pantalla.Errores);
     }
 
+    /// <summary>
+    /// Sugerencia de la revisión de #387: con «Servicios» abierto (un panel que se deja), una CURP leída (caja.js la manda a la venta con el
+    /// cursor en su botón) cierra ese panel y abre el trámite con ella, copiada. Con un panel que no se deja (F2), la prueba de abajo.
+    /// </summary>
+    [Fact]
+    public async Task Con_servicios_abierto_la_curp_lo_cierra_y_abre_su_tramite_copiada()
+    {
+        await ConElProductoCurpAsync();
+        var panel = new PanelDeTramitesFalso();
+        await using var v = await AbrirAsync(panel);
+        await EnterAsync(v, "/servicios");
+        await v.Pantalla.PorIdAsync("servicio-curp");
+
+        await EnterAsync(v, CurpInventada, delLector: true);
+
+        await v.Pantalla.EsperarAsync(t => t.Contains("CURP · T-0001"), "el trámite");
+        Assert.Equal(CurpInventada, panel.TextoCopiado);
+        var texto = await TextoAsync(v);
+        Assert.Contains("La CURP está copiada", texto);
+        Assert.DoesNotContain("XXXX", texto);
+        Assert.Empty(v.Pantalla.Errores);
+    }
+
     [Fact]
     public async Task Con_F2_abierto_la_curp_no_abre_su_tramite_lo_dice_y_no_se_recuerda()
     {

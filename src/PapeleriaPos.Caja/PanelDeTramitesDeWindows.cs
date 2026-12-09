@@ -598,7 +598,11 @@ public sealed class PanelDeTramitesDeWindows(
         return _cerrando = CerrarAsync(web);
     }
 
-    private async Task CerrarAsync(WebView2 web)
+    /// <param name="seCayoElNavegador">
+    /// Su navegador ya no está (revisión de #387): no hay perfil que limpiar (es InPrivate: se fue con él), y probarlo solo anotaba otra
+    /// falla en el registro de la caída.
+    /// </param>
+    private async Task CerrarAsync(WebView2 web, bool seCayoElNavegador = false)
     {
         web.PreviewKeyDown -= AlOprimirEnLaPagina;
         // Mientras se limpia ya no tapa el ticket ni se queda con el teclado: lo que se teclee o se escanee va a la caja.
@@ -606,7 +610,7 @@ public sealed class PanelDeTramitesDeWindows(
         volverALaCaja();
         try
         {
-            if (web.CoreWebView2 is { } pagina)
+            if (!seCayoElNavegador && web.CoreWebView2 is { } pagina)
                 await pagina.Profile.ClearBrowsingDataAsync();
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
@@ -673,7 +677,7 @@ public sealed class PanelDeTramitesDeWindows(
         // Se quita como al cerrarlo, pero sin tocar el portapapeles: lo copiado para WhatsApp se queda hasta terminar el trámite.
         (_web, _politica, _atrapa) = (null, null, null);
         (_cerrandose, _cerrandoseDesde) = (web, DateTime.UtcNow);
-        _cerrando = CerrarAsync(web);
+        _cerrando = CerrarAsync(web, seCayoElNavegador: e.ProcessFailedKind == CoreWebView2ProcessFailedKind.BrowserProcessExited);
         atrapa?.SeCerroElPanel(motivo);
     }
 
