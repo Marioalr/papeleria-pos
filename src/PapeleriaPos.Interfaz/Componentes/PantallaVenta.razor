@@ -1952,7 +1952,11 @@
                 ? await contingencia.SiguienteTramiteAsync()
                 : Interlocked.Increment(ref _tramitesSinBase);
             if (_seFue)
+            {
+                // Se fue mientras se tomaba el folio (revisión K3 de #395): ya se tomó, así que lleva su línea. Solo el folio y el trámite.
+                Servicios.GetService<RegistroDiario>()?.Anotar($"Trámite {TramiteEnCurso.FolioDe(numero)} · {tramite.Nombre}: no se abrió (la venta se cerró).");
                 return;
+            }
             folioSinTramite = TramiteEnCurso.FolioDe(numero);
             nuevo = CrearTramite(tramite, folioSinTramite);
             _tramite = nuevo;
