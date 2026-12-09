@@ -1,6 +1,6 @@
 @* «Juntar imágenes para Word» (docs/propuestas/juntar-imagenes.md y juntar-imagenes-interfaz.md): la ventanita que se abre al terminar de
-   juntar. Lo de todos los días: el cursor ya está en el número, se escribe el alto y Enter copia. Todo con el teclado: Alt+A, Alt+N,
-   Alt+H y Alt+P (por hoja) cambian el modo, Alt+C hoja completa
+   juntar. Lo de todos los días: el cursor ya está en el número, se escribe el alto y Enter copia. Todo con el teclado: Alt+A (Medidas, en el
+   alto), Alt+N (Medidas, en el ancho), Alt+H y Alt+P (por hoja) cambian el modo, Alt+C hoja completa
    y Alt+G girar; en las miniaturas, flechas, Alt+flechas, Supr, R, Ctrl+Z y Espacio; Ctrl+O abre en Word; Alt+M minimiza (sin perder nada); Esc cancela (pregunta
    si hay más de 3). En «Capturas» (docs/propuestas/recorte-de-capturas.md) es la misma, con el recorte automático en cada captura: X en una
    miniatura lo quita o lo pone, y Espacio enseña la completa con el recorte punteado. Las teclas las atrapa juntar.js y llegan a TeclaAsync, para que el navegador no haga lo suyo con ellas. *@
@@ -21,17 +21,36 @@
             <div>
                 <div class="jn-tam">
                     <div class="jn-segmento" role="group" aria-label="Modo del tamaño">
-                        @foreach (var (modo, texto, tecla) in Modos)
+                        @foreach (var (modo, id, texto, tecla) in Modos)
                         {
-                            <button type="button" id="@($"jn-modo-{modo}")" tabindex="-1" aria-pressed="@(_ajustes.Modo == modo ? "true" : "false")"
-                                    @onclick="() => CambiarModoAsync(modo)">@texto <kbd>@tecla</kbd></button>
+                            var este = modo;
+                            var elegido = este == ModoDelTamano.Alto ? EnMedidas : _ajustes.Modo == este;
+                            <button type="button" id="@($"jn-modo-{id}")" tabindex="-1" aria-pressed="@(elegido ? "true" : "false")"
+                                    @onclick="() => CambiarModoAsync(este == ModoDelTamano.Alto ? _ajustes.ModoDeLasMedidas : este)">@texto <kbd>@tecla</kbd></button>
                         }
                     </div>
-                    <label class="jn-numero">
-                        <span class="jn-oculto">@EtiquetaDelNumero</span>
-                        <input id="jn-num" type="text" inputmode="decimal" autocomplete="off" value="@_texto" @oninput="AlEscribir" />
-                        <span id="jn-unidad">@Unidad</span>
-                    </label>
+                    @if (EnMedidas)
+                    {
+                        @* «Medidas» (el dueño, 2026-12-09): el alto, el ancho o los dos. Con uno solo no se deforman; con los dos quedan justo así. *@
+                        <label class="jn-numero">
+                            <span>Alto</span>
+                            <input id="jn-num" type="text" inputmode="decimal" autocomplete="off" value="@_texto" @oninput="AlEscribir" />
+                            <span>cm</span>
+                        </label>
+                        <label class="jn-numero">
+                            <span>Ancho</span>
+                            <input id="jn-ancho" type="text" inputmode="decimal" autocomplete="off" value="@_textoAncho" @oninput="AlEscribirElAncho" />
+                            <span>cm <kbd>Alt+N</kbd></span>
+                        </label>
+                    }
+                    else
+                    {
+                        <label class="jn-numero">
+                            <span class="jn-oculto">@EtiquetaDelNumero</span>
+                            <input id="jn-num" type="text" inputmode="decimal" autocomplete="off" value="@_texto" @oninput="AlEscribir" />
+                            <span id="jn-unidad">@Unidad</span>
+                        </label>
+                    }
                     @if (_ajustes.Modo == ModoDelTamano.EnHojas)
                     {
                         <label><input type="checkbox" id="jn-completa" checked="@_ajustes.HojaCompleta" @onchange="e => Cambiar(_ajustes with { HojaCompleta = e.Value is true })" /> Hoja completa <kbd>Alt+C</kbd></label>
@@ -42,6 +61,10 @@
                     }
                 </div>
                 <p id="jn-resultado" class="@(_acomodo is null || _acomodo.NoCaben ? "jn-resultado jn-mal" : "jn-resultado")">@Resultado</p>
+                @if (EnMedidas)
+                {
+                    <p id="jn-medidas-ayuda" class="jn-suave">@AyudaDeLasMedidas</p>
+                }
             </div>
         </div>
         <div class="jn-fila">
@@ -242,18 +265,22 @@
     /// <summary>Más que esto se dice «y N más»: con 100 imágenes chicas salen pocas hojas, pero con muchas grandes, decenas.</summary>
     private const int MaximoDeHojasDibujadas = 12;
 
-    private static readonly (ModoDelTamano Modo, string Texto, string Tecla)[] Modos =
+    /// <summary>Los botones del modo: «Medidas» (aquí con Alto) es uno solo para el alto, el ancho o los dos.</summary>
+    private static readonly (ModoDelTamano Modo, string Id, string Texto, string Tecla)[] Modos =
     [
-        (ModoDelTamano.Alto, "Alto", "Alt+A"),
-        (ModoDelTamano.Ancho, "Ancho", "Alt+N"),
-        (ModoDelTamano.EnHojas, "En hojas", "Alt+H"),
-        (ModoDelTamano.PorHoja, "Por hoja", "Alt+P"),
+        (ModoDelTamano.Alto, "Medidas", "Medidas", "Alt+A"),
+        (ModoDelTamano.EnHojas, "EnHojas", "En hojas", "Alt+H"),
+        (ModoDelTamano.PorHoja, "PorHoja", "Por hoja", "Alt+P"),
     ];
 
     private AjustesDeJuntarImagenes _ajustes = new();
     private List<ImagenOrdenada> _orden = [];
     private readonly Stack<List<ImagenOrdenada>> _deshacer = new();
+    /// <summary>Lo escrito en «#jn-num»: el alto en «Medidas», el número del modo en los otros.</summary>
     private string _texto = "";
+
+    /// <summary>Lo escrito en el ancho de «Medidas» («#jn-ancho»).</summary>
+    private string _textoAncho = "";
     private Acomodo? _acomodo;
     private int _foco;
     private int? _grande;
@@ -336,9 +363,26 @@
         var anteriores = Juntar.Orden ?? [];
         _orden = anteriores.Where(o => o.Indice < Juntar.Imagenes.Count).ToList();
         _orden.AddRange(Enumerable.Range(0, Juntar.Imagenes.Count).Where(i => _orden.All(o => o.Indice != i)).Select(i => new ImagenOrdenada(i, 0)));
-        _texto = Numero(_ajustes.Valor);
+        PonerLosTextos();
         Recalcular();
     }
+
+    /// <summary>Los textos de los campos según el modo: en «Medidas», solo las medidas que se usaron (la otra, vacía).</summary>
+    private void PonerLosTextos()
+    {
+        if (!EnMedidas)
+        {
+            _texto = Numero(_ajustes.Valor);
+            return;
+        }
+        _texto = _ajustes.Modo == ModoDelTamano.Ancho ? "" : Numero(_ajustes.Alto);
+        _textoAncho = _ajustes.Modo == ModoDelTamano.Alto ? "" : Numero(_ajustes.Ancho);
+    }
+
+    private bool EnMedidas => AjustesDeJuntarImagenes.EsDeMedidas(_ajustes.Modo);
+
+    /// <summary>Dónde va el cursor: el número, o en «Medidas» solo con el ancho, el ancho.</summary>
+    private string CampoDelModo => _ajustes.Modo == ModoDelTamano.Ancho ? "#jn-ancho" : "#jn-num";
 
     protected override async Task OnAfterRenderAsync(bool primera)
     {
@@ -348,7 +392,7 @@
         try
         {
             await Js.PrepararAsync(_referencia);
-            await Js.EnfocarAsync("#jn-num");
+            await Js.EnfocarAsync(CampoDelModo);
         }
         catch (JSDisconnectedException)
         {
@@ -380,15 +424,15 @@
                 await NoCancelarAsync();
             return;
         }
-        if (alt && !ctrl && tecla.ToLowerInvariant() is "a" or "n" or "h" or "p")
+        // Alt+A y Alt+N: «Medidas», con el cursor en el alto o en el ancho (lo escrito en el otro se queda).
+        if (alt && !ctrl && tecla.ToLowerInvariant() is "a" or "n")
         {
-            await CambiarModoAsync(tecla.ToLowerInvariant() switch
-            {
-                "a" => ModoDelTamano.Alto,
-                "n" => ModoDelTamano.Ancho,
-                "p" => ModoDelTamano.PorHoja,
-                _ => ModoDelTamano.EnHojas,
-            });
+            await IrALasMedidasAsync(tecla.ToLowerInvariant() == "a" ? "#jn-num" : "#jn-ancho");
+            return;
+        }
+        if (alt && !ctrl && tecla.ToLowerInvariant() is "h" or "p")
+        {
+            await CambiarModoAsync(tecla.ToLowerInvariant() == "p" ? ModoDelTamano.PorHoja : ModoDelTamano.EnHojas);
             return;
         }
         if (alt && !ctrl && tecla.ToLowerInvariant() == "g")
@@ -523,15 +567,30 @@
             var (w, h) = vista.Medidas(o.Recortada(vista));
             return o.Giro % 180 == 0 ? new ImagenPorAcomodar(w, h) : new ImagenPorAcomodar(h, w);
         }).ToList();
-        _acomodo = LeerNumero(_texto) is { } valor ? _ajustes.ConValor(valor).Acomodar(imagenes) : null;
+        if (EnMedidas)
+        {
+            var (alto, ancho) = (LeerNumero(_texto), LeerNumero(_textoAncho));
+            _acomodo = alto is null && ancho is null ? null : _ajustes.ConMedidas(alto, ancho).Acomodar(imagenes);
+        }
+        else
+            _acomodo = LeerNumero(_texto) is { } valor ? _ajustes.ConValor(valor).Acomodar(imagenes) : null;
         _giradas = _acomodo?.Piezas.Count(p => p.Girada) ?? 0;
     }
 
     private void AlEscribir(ChangeEventArgs e)
     {
         _texto = e.Value?.ToString() ?? "";
-        if (LeerNumero(_texto) is { } valor)
+        if (EnMedidas)
+            _ajustes = _ajustes.ConMedidas(LeerNumero(_texto), LeerNumero(_textoAncho));
+        else if (LeerNumero(_texto) is { } valor)
             _ajustes = _ajustes.ConValor(valor);
+        Recalcular();
+    }
+
+    private void AlEscribirElAncho(ChangeEventArgs e)
+    {
+        _textoAncho = e.Value?.ToString() ?? "";
+        _ajustes = _ajustes.ConMedidas(LeerNumero(_texto), LeerNumero(_textoAncho));
         Recalcular();
     }
 
@@ -595,13 +654,35 @@
 
     private async Task CambiarModoAsync(ModoDelTamano modo)
     {
-        _ajustes = _ajustes with { Modo = modo };
-        _texto = Numero(_ajustes.Valor);
-        Recalcular();
+        // Ya en «Medidas», su botón no borra lo escrito.
+        if (!(EnMedidas && AjustesDeJuntarImagenes.EsDeMedidas(modo)))
+        {
+            _ajustes = _ajustes with { Modo = modo };
+            PonerLosTextos();
+            Recalcular();
+        }
         StateHasChanged();
+        await EnfocarAsync(CampoDelModo);
+    }
+
+    /// <summary>Alt+A o Alt+N: a «Medidas» (como se usaron la última vez, si se venía de otro modo) y el cursor en <paramref name="campo"/>.</summary>
+    private async Task IrALasMedidasAsync(string campo)
+    {
+        if (!EnMedidas)
+        {
+            _ajustes = _ajustes with { Modo = _ajustes.ModoDeLasMedidas };
+            PonerLosTextos();
+            Recalcular();
+        }
+        StateHasChanged();
+        await EnfocarAsync(campo);
+    }
+
+    private async Task EnfocarAsync(string campo)
+    {
         try
         {
-            await Js.EnfocarAsync("#jn-num");
+            await Js.EnfocarAsync(campo);
         }
         catch (JSDisconnectedException)
         {
@@ -662,13 +743,7 @@
     {
         _preguntando = false;
         StateHasChanged();
-        try
-        {
-            await Js.EnfocarAsync("#jn-num");
-        }
-        catch (JSDisconnectedException)
-        {
-        }
+        await EnfocarAsync(CampoDelModo);
     }
 
     private void Cancelar() => Juntar.Cancelar();
@@ -720,7 +795,11 @@
             if (_orden.Count == 0)
                 return "No quedó ninguna imagen: Ctrl+Z para deshacer o Juntar más.";
             if (_acomodo is not { } a)
-                return LeerNumero(_texto) is null ? "Escribe un número" : "No caben así: revisa la separación y los márgenes";
+            {
+                var sinNumero = EnMedidas ? LeerNumero(_texto) is null && LeerNumero(_textoAncho) is null : LeerNumero(_texto) is null;
+                return !sinNumero ? "No caben así: revisa la separación y los márgenes"
+                    : EnMedidas ? "Escribe el alto, el ancho o los dos" : "Escribe un número";
+            }
             if (_ajustes.Modo == ModoDelTamano.PorHoja)
                 return $"{(_ajustes.PorHoja == 1 ? "Una por hoja, a hoja completa" : $"{_ajustes.PorHoja} por hoja, lo más grandes que caben")} · {Plural(a.Hojas, "hoja", "hojas")}"
                     + Giradas;
@@ -734,6 +813,11 @@
             return a.Hojas == 1 ? $"Cabe en 1 hoja · queda {llenado}" : $"Salen {a.Hojas} hojas · la última, {llenado}";
         }
     }
+
+    /// <summary>Debajo de «Medidas»: qué pasa con lo escrito.</summary>
+    private string AyudaDeLasMedidas => _ajustes.Modo == ModoDelTamano.AltoYAncho && LeerNumero(_texto) is not null && LeerNumero(_textoAncho) is not null
+        ? "Con el alto y el ancho quedan justo de esa medida, aunque se deformen. Con uno solo no se deforman."
+        : "Con una sola medida no se deforman. Escribe las dos para que queden justo de esa medida.";
 
     private string TextoDeMargenes
     {
