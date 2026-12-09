@@ -60,8 +60,16 @@ public sealed class ConteosDelCelularTests
 
     private static Task<Tienda> TiendaAsync(params (string, string)[] ajustes) => TiendaAsync(null, ajustes);
 
+    /// <summary>
+    /// Lo más viejo que estas pruebas anotan y luego leen con su hora («contado a las…», «contada a las…»): 5 minutos. El servicio dice
+    /// «el dd/MM a las…» de lo que no es de hoy; por eso cada prueba empieza por lo menos ese rato después de la medianoche de México (y lejos de
+    /// la siguiente). No más de <see cref="LejosDeLaMedianoche.AtrasMaximo"/>.
+    /// </summary>
+    private static readonly TimeSpan HaceUnRato = TimeSpan.FromMinutes(5);
+
     private static async Task<Tienda> TiendaAsync(LecturaDePrueba? lectura, params (string, string)[] ajustes)
     {
+        await LejosDeLaMedianoche.HoyAsync(HaceUnRato);
         var servicio = lectura is null
             ? await ServicioDePrueba.CrearAsync(ajustes)
             : await ServicioDePrueba.CrearAsync(s => s.AddSingleton<PapeleriaPos.Servicio.ILecturaFresca>(lectura), ajustes);
@@ -293,7 +301,7 @@ public sealed class ConteosDelCelularTests
         var otro = await ProductoAsync(t, "Cuaderno que no se contó", 9);
         // Se vendieron 2 antes de contar (el anaquel ya no los tiene), se contaron 15 (faltaban 3) y después se vendieron 3 más.
         await MoverAsync(t, p.VarianteId, TipoMovimiento.Venta, -2, DateTime.UtcNow.AddMinutes(-30));
-        var s = Lista(t, DateTime.UtcNow.AddMinutes(-10), Piezas(p, 15));
+        var s = Lista(t, DateTime.UtcNow.AddMinutes(-3), Piezas(p, 15));
         await Leer<EstadoConteoDto>(await MandarAsync(t, s));
         await VenderAsync(t, p, 3);
 
@@ -381,17 +389,17 @@ public sealed class ConteosDelCelularTests
         var p = await ProductoAsync(t, "Pegamento en barra", 20);
         var q = await ProductoAsync(t, "Pegamento líquido", 20);
         var ajustado = await ProductoAsync(t, "Pegamento blanco", 20);
-        // La vieja: 10 de cada uno hace 20 minutos. Se vende 1. La nueva: 7 hace 10 minutos. Se vende 1 más.
-        var vieja = Lista(t, DateTime.UtcNow.AddMinutes(-20), Piezas(p, 10), Piezas(q, 10), Piezas(ajustado, 10));
+        // La vieja: 10 de cada uno hace 5 minutos. Se vende 1. La nueva: 7 hace 3 minutos. Se vende 1 más.
+        var vieja = Lista(t, DateTime.UtcNow.AddMinutes(-5), Piezas(p, 10), Piezas(q, 10), Piezas(ajustado, 10));
         await Leer<EstadoConteoDto>(await MandarAsync(t, vieja));
-        await MoverAsync(t, p.VarianteId, TipoMovimiento.Venta, -1, DateTime.UtcNow.AddMinutes(-15));
-        await MoverAsync(t, q.VarianteId, TipoMovimiento.Venta, -1, DateTime.UtcNow.AddMinutes(-15));
-        var nueva = Lista(t, DateTime.UtcNow.AddMinutes(-10), Piezas(p, 7), Piezas(q, 7));
+        await MoverAsync(t, p.VarianteId, TipoMovimiento.Venta, -1, DateTime.UtcNow.AddMinutes(-4));
+        await MoverAsync(t, q.VarianteId, TipoMovimiento.Venta, -1, DateTime.UtcNow.AddMinutes(-4));
+        var nueva = Lista(t, DateTime.UtcNow.AddMinutes(-3), Piezas(p, 7), Piezas(q, 7));
         await Leer<EstadoConteoDto>(await MandarAsync(t, nueva));
         await VenderAsync(t, p, 1);
         await VenderAsync(t, q, 1);
         // Del blanco, un ajuste después de la vieja: vale el ajuste.
-        await MoverAsync(t, ajustado.VarianteId, TipoMovimiento.Ajuste, -5, DateTime.UtcNow.AddMinutes(-5), nameof(AjusteInventario));
+        await MoverAsync(t, ajustado.VarianteId, TipoMovimiento.Ajuste, -5, DateTime.UtcNow.AddMinutes(-2), nameof(AjusteInventario));
 
         // De la barra, primero la nueva y luego la vieja: la vieja ya no cambia nada de ella.
         await Leer<EstadoConteoDto>(await AceptarAsync(t, nueva.Id, t.Encargado.UsuarioId, Queda(p, 7)));
@@ -407,9 +415,9 @@ public sealed class ConteosDelCelularTests
         Assert.Equal(6m, await HayAsync(t, p.VarianteId));
         Assert.Equal(15m, await HayAsync(t, ajustado.VarianteId));
         // Del líquido (en la nueva lo quitaron), la vieja quedó aplicada: 10, menos los 2 vendidos después, 8. Otra lista contada
-        // después (hace 10 minutos, 7) y aceptada al final manda: lo de la vieja no cuenta como movimiento, solo lo vendido, 7 − 1 = 6.
+        // después (hace 3 minutos, 7) y aceptada al final manda: lo de la vieja no cuenta como movimiento, solo lo vendido, 7 − 1 = 6.
         Assert.Equal(8m, await HayAsync(t, q.VarianteId));
-        var delLiquido = await Leer<EstadoConteoDto>(await MandarAsync(t, Lista(t, DateTime.UtcNow.AddMinutes(-10), Piezas(q, 7))));
+        var delLiquido = await Leer<EstadoConteoDto>(await MandarAsync(t, Lista(t, DateTime.UtcNow.AddMinutes(-3), Piezas(q, 7))));
         await Leer<EstadoConteoDto>(await AceptarAsync(t, delLiquido.Id, t.Encargado.UsuarioId, Queda(q, 7)));
         Assert.Equal(6m, await HayAsync(t, q.VarianteId));
         await using var db = t.Servicio.Base();
@@ -476,7 +484,7 @@ public sealed class ConteosDelCelularTests
         // El celular pregunta: la Caja 2 recibe, como fuera del piloto, y la lista llega.
         var caja2 = Assert.Single(await Leer<List<CajaParaContarDto>>(await t.Celular.GetAsync(t.Ruta("para-contar"))), c => c.Id == t.Caja2Dto.Id);
         Assert.Equal((true, (string?)null, (string?)null), (caja2.Recibe, caja2.Codigo, caja2.PorQue));
-        var s = Lista(t, DateTime.UtcNow.AddMinutes(-10), Piezas(cuaderno, 15), Piezas(goma, 9), Piezas(deAqui, 3));
+        var s = Lista(t, DateTime.UtcNow.AddMinutes(-3), Piezas(cuaderno, 15), Piezas(goma, 9), Piezas(deAqui, 3));
         Assert.Equal("recibida", (await Leer<EstadoConteoDto>(await MandarAsync(t, s))).Estado);
         // Después de contar: esta caja vendió 1 cuaderno, y eleventa vendió 3 que la lectura de cada 5 minutos todavía no trae.
         await VenderAsync(t, cuaderno, 1);
@@ -597,14 +605,14 @@ public sealed class ConteosDelCelularTests
         await using var t = await PilotoAsync(lectura);
         var p = await DeEleventaAsync(t, await ProductoAsync(t, "Pegamento del piloto", 20));
         var q = await DeEleventaAsync(t, await ProductoAsync(t, "Silicón del piloto", 20));
-        // La vieja (hace 20 minutos): 17 y 17. Aceptada: −3 y −3 por capturar.
-        var vieja = Lista(t, DateTime.UtcNow.AddMinutes(-20), Piezas(p, 17), Piezas(q, 17));
+        // La vieja (hace 5 minutos): 17 y 17. Aceptada: −3 y −3 por capturar.
+        var vieja = Lista(t, DateTime.UtcNow.AddMinutes(-5), Piezas(p, 17), Piezas(q, 17));
         await Leer<EstadoConteoDto>(await MandarAsync(t, vieja));
         await Leer<EstadoConteoDto>(await AceptarAsync(t, vieja.Id, t.Encargado.UsuarioId, Queda(p, 17), Queda(q, 17)));
         Assert.Equal([-3m, -3m], Assert.Single(await PorCapturarAsync(t)).Renglones.Select(r => r.Diferencia));
 
-        // La nueva (hace 5 minutos) trae el pegamento otra vez, 16: la caja avisa que reemplaza a la otra, y al aceptarla aquella ya no se captura.
-        var nueva = Lista(t, DateTime.UtcNow.AddMinutes(-5), Piezas(p, 16));
+        // La nueva (hace 3 minutos) trae el pegamento otra vez, 16: la caja avisa que reemplaza a la otra, y al aceptarla aquella ya no se captura.
+        var nueva = Lista(t, DateTime.UtcNow.AddMinutes(-3), Piezas(p, 16));
         await Leer<EstadoConteoDto>(await MandarAsync(t, nueva));
         var revisar = await Leer<ConteoPorRevisarDto>(await t.Caja2.GetAsync(t.DeLaCaja2($"conteos-recibidos/{nueva.Id}")));
         Assert.Null(revisar.Renglones[0].Superado);

@@ -51,6 +51,9 @@ public sealed class ConteosDelCelularEnLaCajaTests : IDisposable
     /// <param name="escribe">Además, el puente escribiendo (<c>Eleventa:Escribir</c>), sin eleventa que conteste: lo que entra a la bandeja espera.</param>
     private static async Task<Caja> PrepararAsync(LecturaDePrueba? piloto = null, bool escribe = false)
     {
+        // Las listas que manda MandarAsync se contaron hace 5 minutos, y la pantalla dice «contado a las…» solo de lo de hoy: las pruebas
+        // que preparan aquí la caja empiezan por lo menos ese rato después de la medianoche de México.
+        await LejosDeLaMedianoche.HoyAsync(TimeSpan.FromMinutes(5));
         (string, string)[] ajustes = escribe ? [("Eleventa:Activo", "true"), ("Eleventa:Escribir", "true")] : [("Eleventa:Activo", "true")];
         var servicio = piloto is null
             ? await ServicioDePrueba.CrearAsync()
