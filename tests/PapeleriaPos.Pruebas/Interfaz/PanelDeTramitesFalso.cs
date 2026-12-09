@@ -203,6 +203,31 @@ internal sealed class PanelDeTramitesFalso : IPanelDeTramites
         Copiado = archivo;
     }
 
+    /// <summary>El texto en el portapapeles (la CURP copiada); vacío si no hay o se quitó.</summary>
+    public string? TextoCopiado { get; set; }
+
+    /// <summary>Que copiar al portapapeles falle (otro programa lo tiene abierto).</summary>
+    public bool FallaAlCopiar { get; set; }
+
+    /// <summary>Cuántas veces se copió texto.</summary>
+    public int TextosCopiados { get; private set; }
+
+    public void CopiarTexto(string texto)
+    {
+        if (FallaAlCopiar)
+            throw new System.Runtime.InteropServices.ExternalException("El portapapeles está ocupado.");
+        // Sin anotar el texto en lo pedido: es la CURP.
+        Anotar("copiar texto");
+        (TextoCopiado, TextosCopiados) = (texto, TextosCopiados + 1);
+    }
+
+    public void QuitarTexto(string texto)
+    {
+        Anotar("quitar texto");
+        if (TextoCopiado == texto)
+            TextoCopiado = null;
+    }
+
     public void AbrirEnElNavegador(Uri direccion) => Anotar($"abrir en el navegador {direccion}");
 
     public async Task CerrarAsync()

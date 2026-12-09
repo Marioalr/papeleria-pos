@@ -71,6 +71,16 @@ public interface IPanelDeTramites
     /// <summary>«Copiar para WhatsApp»: el archivo en el portapapeles, para pegarlo en el chat; marcado para no quedar en su historial.</summary>
     void CopiarArchivo(string archivo);
 
+    /// <summary>
+    /// La CURP ya revisada en el portapapeles (2026-12-08, opción 2 del dueño): el cajero la pega con Ctrl+V en la página oficial. Marcada
+    /// para no quedar en el historial del portapapeles (Win+V), ni subir a la nube, ni la lean los programas que lo vigilan. Aparte de lo
+    /// copiado para WhatsApp: cerrar el panel no la quita; la quita el trámite al terminar (<see cref="QuitarTexto"/>).
+    /// </summary>
+    void CopiarTexto(string texto);
+
+    /// <summary>Quita del portapapeles ese texto, si sigue ahí (lo que se copió después no se toca).</summary>
+    void QuitarTexto(string texto);
+
     /// <summary>«Abrir en el navegador», por si algo falla aquí: una ventana InPrivate de Edge.</summary>
     void AbrirEnElNavegador(Uri direccion);
 

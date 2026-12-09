@@ -842,6 +842,8 @@ function alPresionar(e) {
     // Ctrl+I: imprimir el ticket que se ofrece al cobrar (Configuración › Ticket › «Al cobrar»: «Ofrecerlo»). Sin ventana,
     // como los rápidos: el ticket que se ofrece está en el panel del total.
     const ctrlI = e.ctrlKey && !e.altKey && (tecla === 'i' || tecla === 'I');
+    // Ctrl+K con un trámite abierto: la CURP otra vez al portapapeles (2026-12-08). Solo con una ventana: sin ella no hace nada.
+    const ctrlK = hayVentana && e.ctrlKey && !e.altKey && !e.shiftKey && (tecla === 'k' || tecla === 'K');
     // En el cobro, sin el ratón (2026-11-21): Alt+T tarjeta, Alt+R transferencia, Alt+C crédito o saldo a favor y Alt+S vende sin imprimir
     // el ticket (como F2 desde el 2026-11-22). Solo sin ventana y con el cursor en el cobro (después de F12): fuera de él, Alt sigue como siempre.
     const altCobro = !hayVentana && e.altKey && !e.ctrlKey && !e.metaKey && /^[trcsTRCS]$/.test(tecla) && esDelCobro(e.target);
@@ -883,7 +885,7 @@ function alPresionar(e) {
 
     let atrapar;
     if (hayVentana) {
-        atrapar = tecla === 'Escape' || funcion || ctrlP || ctrlE || ctrlD || ctrlL || ctrlB || ctrlH || ctrlM || ctrlShiftM || ctrlU || ctrlS || (hayPanel && tecla === 'Insert');
+        atrapar = tecla === 'Escape' || funcion || ctrlP || ctrlE || ctrlD || ctrlL || ctrlB || ctrlH || ctrlM || ctrlShiftM || ctrlU || ctrlS || ctrlK || (hayPanel && tecla === 'Insert');
     } else {
         atrapar = funcion || ctrlP || ctrlE || ctrlD || ctrlL || ctrlB || ctrlH || ctrlM || ctrlShiftM || ctrlU || ctrlS || ctrlI || rapido || altCobro || ctrlEspacio || tecla === 'Escape' || tecla === 'Insert'
             || (tecla === 'Delete' && vacio && !enPago)
@@ -908,7 +910,7 @@ function alPresionar(e) {
         texto = loEscritoEnElCuadro();
     }
     let nombre = ctrlP ? 'Ctrl+P' : ctrlE ? 'Ctrl+E' : ctrlD ? 'Ctrl+D' : ctrlL ? 'Ctrl+L' : ctrlB ? 'Ctrl+B' : ctrlH ? 'Ctrl+H' : ctrlM ? 'Ctrl+M' : ctrlShiftM ? 'Ctrl+Shift+M' : ctrlU ? 'Ctrl+U' : ctrlS ? 'Ctrl+S'
-        : ctrlI ? 'Ctrl+I' : ctrlEspacio ? 'Ctrl+Espacio' : rapido ? 'Alt+' + tecla : altCobro ? 'Alt+' + tecla.toUpperCase() : tecla;
+        : ctrlI ? 'Ctrl+I' : ctrlK ? 'Ctrl+K' : ctrlEspacio ? 'Ctrl+Espacio' : rapido ? 'Alt+' + tecla : altCobro ? 'Alt+' + tecla.toUpperCase() : tecla;
     // F12: el cursor pasa a «Pagó con» aquí mismo, sin esperar la vuelta a .NET, para que lo que se teclee enseguida
     // (lo que dio el cliente) caiga ahí y no en el cuadro de captura. .NET sabe que ya se movió.
     if (tecla === 'F12' && !hayVentana && !enPago) {

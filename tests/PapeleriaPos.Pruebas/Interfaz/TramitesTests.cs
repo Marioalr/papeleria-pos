@@ -978,6 +978,8 @@ public sealed class TramitesTests : IDisposable
         public string? CarpetaDeDescargas => panel.CarpetaDeDescargas;
         public void CopiarArchivo(string archivo) => panel.CopiarArchivo(archivo);
         public void AbrirEnElNavegador(Uri direccion) => panel.AbrirEnElNavegador(direccion);
+        public void CopiarTexto(string texto) => panel.CopiarTexto(texto);
+        public void QuitarTexto(string texto) => panel.QuitarTexto(texto);
         public Task CerrarAsync() => panel.CerrarAsync();
     }
 

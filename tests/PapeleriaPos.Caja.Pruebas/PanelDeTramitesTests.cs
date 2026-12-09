@@ -467,6 +467,46 @@ public sealed class PanelDeTramitesTests(ITestOutputHelper salida) : IDisposable
     }
 
     [Fact]
+    public async Task La_curp_se_copia_sin_historial_se_quita_al_terminar_y_la_que_quedo_se_quita_al_abrir_la_caja()
+    {
+        // Inventada (empieza con XXXX), con su dígito bien calculado.
+        const string curp = "XXXX800101HDFBCD05";
+        var resultado = await EnUnaVentanaAsync((ventana, vista, capa) =>
+        {
+            var panel = Panel(ventana, vista, capa);
+            panel.CopiarTexto(curp);
+            var copiada = Clipboard.GetText();
+            var datos = Clipboard.GetDataObject();
+            var marcas = new[] { "CanIncludeInClipboardHistory", "CanUploadToCloudClipboard", "ExcludeClipboardContentFromMonitorProcessing" }
+                .Select(datos.GetDataPresent).ToList();
+            // Lo que se copió después no se toca.
+            Clipboard.SetText("lo que copió el cajero");
+            panel.QuitarTexto(curp);
+            var otraSeQueda = Clipboard.GetText();
+            panel.CopiarTexto(curp);
+            panel.QuitarTexto(curp);
+            var quitada = !Clipboard.ContainsText();
+            // Al abrir la caja: una CURP que quedó se quita; lo demás no.
+            Clipboard.SetText(curp);
+            var dijo = PanelDeTramitesDeWindows.QuitarCurpQueQuedo();
+            var quitadaAlAbrir = !Clipboard.ContainsText();
+            Clipboard.SetText("otra cosa");
+            var nada = PanelDeTramitesDeWindows.QuitarCurpQueQuedo();
+            var otraAlAbrir = Clipboard.GetText();
+            Clipboard.Clear();
+            return Task.FromResult((copiada, marcas, otraSeQueda, quitada, dijo, quitadaAlAbrir, nada, otraAlAbrir));
+        });
+        Assert.Equal(curp, resultado.copiada);
+        Assert.Equal([true, true, true], resultado.marcas);
+        Assert.Equal("lo que copió el cajero", resultado.otraSeQueda);
+        Assert.True(resultado.quitada);
+        Assert.Equal("Trámites: quedó una CURP en el portapapeles; se quitó al abrir la caja.", resultado.dijo);
+        Assert.True(resultado.quitadaAlAbrir);
+        Assert.Null(resultado.nada);
+        Assert.Equal("otra cosa", resultado.otraAlAbrir);
+    }
+
+    [Fact]
     public async Task F1_F12_y_Esc_con_el_cursor_en_la_pagina_oficial_llegan_a_la_caja_y_las_demas_no()
     {
         // La tecla como la recibe WPF del WebView2 (sus teclas «aceleradoras»); no es una tecla oprimida de verdad en la página.

@@ -492,6 +492,43 @@ public sealed class PanelDeTramitesDeWindows(
         _copiado = archivo;
     }
 
+    public void CopiarTexto(string texto)
+    {
+        var datos = new DataObject();
+        datos.SetText(texto, TextDataFormat.UnicodeText);
+        // Como el archivo para WhatsApp: ni el historial (Win+V), ni la nube, ni los programas que vigilan el portapapeles.
+        datos.SetData("CanIncludeInClipboardHistory", new MemoryStream(BitConverter.GetBytes(0)));
+        datos.SetData("CanUploadToCloudClipboard", new MemoryStream(BitConverter.GetBytes(0)));
+        datos.SetData("ExcludeClipboardContentFromMonitorProcessing", new MemoryStream(BitConverter.GetBytes(0)));
+        Clipboard.SetDataObject(datos, copy: true);
+    }
+
+    public void QuitarTexto(string texto)
+    {
+        if (Clipboard.ContainsText() && Clipboard.GetText() == texto)
+            Clipboard.Clear();
+    }
+
+    /// <summary>
+    /// Al abrir la caja (P2 de la revisión, 2026-12-08): si quedó una CURP en el portapapeles (la caja se cerró con un trámite abierto, o
+    /// se fue la luz), se quita. Lo demás que haya no se toca. Devuelve qué anotar (nunca la CURP), o vacío.
+    /// </summary>
+    public static string? QuitarCurpQueQuedo()
+    {
+        try
+        {
+            if (!Clipboard.ContainsText() || !Curp.Contiene(Clipboard.GetText()))
+                return null;
+            Clipboard.Clear();
+            return "Trámites: quedó una CURP en el portapapeles; se quitó al abrir la caja.";
+        }
+        catch (ExternalException ex)
+        {
+            // Otro programa lo tiene abierto: se intenta la próxima vez.
+            return $"Trámites: no se pudo revisar el portapapeles al abrir la caja ({ex.GetType().Name}).";
+        }
+    }
+
     public void AbrirEnElNavegador(Uri direccion)
     {
         try
@@ -666,6 +703,7 @@ public sealed class PanelDeTramitesDeWindows(
             Key.Escape => "Escape",
             Key.F12 => "F12",
             Key.F1 => "F1",
+            Key.K when Keyboard.Modifiers == ModifierKeys.Control => "Ctrl+K",
             _ => null,
         };
         if (tecla is null || _atrapa is not { } atrapa)

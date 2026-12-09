@@ -120,6 +120,12 @@ public sealed class TramiteEnCurso : IAtrapaDocumentos
     private PdfDeEdge _deEdge;
     private string? _elegido;
 
+    /// <summary>
+    /// La CURP que se escaneó o tecleó en la caja para este trámite (2026-12-08): solo en memoria, para volver a copiarla (Ctrl+K) y para
+    /// quitarla del portapapeles al terminar. Nunca se enseña, se anota ni se guarda.
+    /// </summary>
+    private string? _curp;
+
     /// <summary>La última Esc en la página oficial: la segunda seguida termina el trámite.</summary>
     private DateTimeOffset? _escEnLaPagina;
 
@@ -188,6 +194,52 @@ public sealed class TramiteEnCurso : IAtrapaDocumentos
 
     /// <summary>Se ofrece «Solo cobrar»: hay rápido y todavía no se cobró nada.</summary>
     public bool PuedeSoloCobrar => _soloCobrar is not null && !Cobrado && !SoloCobrado && !Terminado;
+
+    /// <summary>La CURP escaneada o tecleada en la caja está en el portapapeles: la barra lo dice, con Ctrl+K para copiarla otra vez.</summary>
+    public bool CurpCopiada { get; private set; }
+
+    /// <summary>
+    /// La CURP que se escaneó o tecleó en la caja (2026-12-08; docs/tramites.md, «La CURP, escaneada o tecleada en la caja»): se revisa
+    /// y se copia; el cajero la pega con Ctrl+V en la página oficial y da Enter. El POS nunca llena la página. Si algo no cuadra, lo
+    /// dice, y se puede pegar igual: RENAPO es la autoridad. Sin panel (la caja del navegador) no se copia: se dice si cuadra.
+    /// </summary>
+    public void UsarCurp(string curp)
+    {
+        if (Terminado)
+            return;
+        _curp = curp;
+        var noCuadra = Curp.Revisar(curp);
+        if (_panel is null)
+        {
+            Avisar(noCuadra ?? "La CURP cuadra: escríbela en la página oficial (esta caja no la copia).", error: noCuadra is not null);
+            Cambiar();
+            return;
+        }
+        try
+        {
+            _panel.CopiarTexto(curp);
+            CurpCopiada = true;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            // Sin el mensaje: el portapapeles no dice nada útil, y así nunca trae la CURP.
+            _registro?.AnotarSinRepetir("Trámites: no se copió la CURP", ex.GetType().Name);
+            CurpCopiada = false;
+            Avisar("No se pudo copiar la CURP: escríbela en la página oficial, o escanéala otra vez.", error: true);
+            Cambiar();
+            return;
+        }
+        if (noCuadra is not null)
+            Avisar($"{noCuadra} Está copiada por si de todos modos quieres buscarla.", error: true);
+        Cambiar();
+    }
+
+    /// <summary>Ctrl+K: la CURP otra vez al portapapeles (si se copió otra cosa encima).</summary>
+    public void CopiarCurpOtraVez()
+    {
+        if (_curp is { } curp)
+            UsarCurp(curp);
+    }
 
     /// <summary>Las páginas del documento atrapado.</summary>
     public int Paginas { get; private set; }
@@ -416,8 +468,9 @@ public sealed class TramiteEnCurso : IAtrapaDocumentos
     {
         if (Terminado)
             return false;
-        // F12 y F1 siempre son de la caja (F1: terminar el trámite ya entregado, 2026-12-08; si no se entregó, la caja dice por qué).
-        if (tecla is "F12" or "F1")
+        // F12 y F1 siempre son de la caja (F1: terminar el trámite ya entregado, 2026-12-08; si no se entregó, la caja dice por qué), y
+        // Ctrl+K: la CURP otra vez al portapapeles.
+        if (tecla is "F12" or "F1" or "Ctrl+K")
         {
             TeclaDeLaPagina?.Invoke(tecla);
             return true;
@@ -929,6 +982,7 @@ public sealed class TramiteEnCurso : IAtrapaDocumentos
             if (await Task.WhenAny(cierre, Task.Delay(EsperaDelCierre)) != cierre)
                 _registro?.Anotar($"Trámites: el panel de {Folio} no terminó de cerrarse en {EsperaDelCierre.TotalSeconds:0} s; lo del trámite se borró igual.");
         }
+        QuitarLaCurp();
         var borrado = _archivos.Borrar(Folio);
         _registro?.Anotar(Resumen(borrado));
         AnotarLoYaBorrado();
@@ -959,6 +1013,22 @@ public sealed class TramiteEnCurso : IAtrapaDocumentos
     {
         if (_archivos.VolverABorrar() is { Count: > 0 } folios)
             _registro?.Anotar($"Trámites: ya se borró lo que quedó de {string.Join(", ", folios)}.");
+    }
+
+    /// <summary>La CURP copiada se quita del portapapeles al terminar (si sigue ahí), y se olvida.</summary>
+    private void QuitarLaCurp()
+    {
+        if (_curp is not { } curp)
+            return;
+        (_curp, CurpCopiada) = (null, false);
+        try
+        {
+            _panel?.QuitarTexto(curp);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            _registro?.AnotarSinRepetir("Trámites: no se quitó la CURP del portapapeles", ex.GetType().Name);
+        }
     }
 
     private async Task CerrarElPanelAsync()

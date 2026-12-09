@@ -1968,6 +1968,46 @@
         StateHasChanged();
     }
 
+    /// <summary>
+    /// La CURP en lo que llegó (escaneado o tecleado en la caja; 2026-12-08, docs/tramites.md «La CURP, escaneada o tecleada en la
+    /// caja»): los 18 caracteres solos, o el primer campo del QR de RENAPO (lo demás se tira ahí mismo). Un producto con ese mismo código
+    /// gana: se revisa en la copia de la caja, sin la red. Vacía si no es una CURP.
+    /// </summary>
+    private string? CurpLeida(string? texto) =>
+        Curp.DeLoLeido(texto) is { } curp && Cliente.Foto?.PorCodigo(texto!.Trim()) is null ? curp : null;
+
+    private const string CurpQueNoSeUso = "Se leyó una CURP en el cobro: no se usó. Cobra y luego escanéala otra vez.";
+
+    /// <summary>
+    /// Una CURP escaneada o tecleada en la caja (opción 2 del dueño, 2026-12-08): con un trámite abierto, va al portapapeles de ese; si
+    /// no, abre su trámite como «/curp» (su cobro entra al ticket en curso) y va al portapapeles del nuevo. Con otra ventana que no se
+    /// deja, no abre y dice por qué, como «/curp». Nunca va a una búsqueda, al ticket, al registro ni a lo que recuerda el cuadro.
+    /// </summary>
+    private async Task CurpEnLaCajaAsync(string curp)
+    {
+        if (_ventana == Ventanas.Tramite && _tramite is { Terminado: false } abierto)
+        {
+            abierto.UsarCurp(curp);
+            StateHasChanged();
+            return;
+        }
+        if (_enPago || _cobrando)
+        {
+            Avisar(CurpQueNoSeUso);
+            if (_enPago)
+                _avisoDelCobro = CurpQueNoSeUso;
+            StateHasChanged();
+            return;
+        }
+        if (_pagina != Pagina.Venta)
+            await IrAAsync(Pagina.Venta);
+        var antes = _tramite;
+        await AbrirTramiteAsync(Tramites.Curp);
+        if (_tramite is { } nuevo && !ReferenceEquals(nuevo, antes))
+            nuevo.UsarCurp(curp);
+        StateHasChanged();
+    }
+
     /// <summary>Termina el trámite abierto (su panel se cerró, o la pantalla se va): se borra lo suyo y se anota.</summary>
     private Task TerminarTramiteAsync()
     {
@@ -3679,6 +3719,9 @@
             _eligiendo = null;
             // La foto en grande se cierra con lo que entra (o con la acción de «/» que la vuelve a abrir).
             _fotoGrande = null;
+            // Una CURP (escaneada o tecleada): antes que cualquier búsqueda, abre su trámite (2026-12-08).
+            if (CurpLeida(texto) is { } curp)
+                return CurpEnLaCajaAsync(curp);
             return EscaneadoAsync(texto, hora, cuando, despuesDe: null, delLector);
         });
 
@@ -3844,6 +3887,15 @@
 
     private async Task EscaneoEnPagoAsync(string codigo, double? hora)
     {
+        // Una CURP en el cobro: no se usa ni se recuerda; se dice.
+        if (CurpLeida(codigo) is not null)
+        {
+            Avisar(CurpQueNoSeUso);
+            if (_enPago)
+                _avisoDelCobro = CurpQueNoSeUso;
+            StateHasChanged();
+            return;
+        }
         _vigia?.Escaneo();
         var cobrando = _cobrando;
         var enAbono = _ventana is Ventanas.Abono || _pagina == Pagina.Clientes;
@@ -5175,6 +5227,13 @@
         if (EsTeclaSinVentana(tecla))
         {
             await AvisarTeclasAsync();
+            return false;
+        }
+        // Ctrl+K con un trámite abierto: la CURP otra vez al portapapeles (si se copió otra cosa encima). Con otra ventana, nada.
+        if (tecla == "Ctrl+K")
+        {
+            if (_ventana == Ventanas.Tramite && _tramite is { } conCurp)
+                conCurp.CopiarCurpOtraVez();
             return false;
         }
         // Ctrl+U cambia de usuario desde donde se esté («Ctrl+U cambia de usuario», docs/propuesta-interfaz.md; el prototipo
@@ -7796,6 +7855,12 @@
 
     private async Task EnMostradorAsync(string tecla, string texto, double? hora, bool rafaga)
     {
+        // Una CURP: como si se escaneara en la venta (el mostrador se deja y se abre su trámite).
+        if (tecla == "Enter" && CurpLeida(texto) is { } curp)
+        {
+            await CurpEnLaCajaAsync(curp);
+            return;
+        }
         // Con Enter, caja.js ya vació el cuadro: lo escrito se usa aquí mismo (la cantidad o el escaneo) o se descarta.
         _captura.Texto = tecla == "Enter" ? "" : texto;
         if (tecla == "Enter")
@@ -7941,6 +8006,12 @@
 
     private async Task EnVariosAsync(string texto, double? hora, bool rafaga)
     {
+        // Una CURP: como si se escaneara en la venta (abre su trámite si «Varios» se deja; si no, lo dice).
+        if (CurpLeida(texto) is { } curp)
+        {
+            await CurpEnLaCajaAsync(curp);
+            return;
+        }
         if (_ventana != Ventanas.Varios || _pagina != Pagina.Venta || _varios is not { } varios)
         {
             // caja.js no supo a tiempo que el panel ya no está: se le vuelve a decir, y lo escrito va como siempre.

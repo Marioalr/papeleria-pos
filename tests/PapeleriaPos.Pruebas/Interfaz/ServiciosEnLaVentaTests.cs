@@ -465,6 +465,117 @@ public sealed class ServiciosEnLaVentaTests(ServicioDePrueba servicio) : IClassF
         Assert.Empty(v.Pantalla.Errores);
     }
 
+    // ── La CURP escaneada o tecleada en la caja (2026-12-08; inventadas, con su dígito bien calculado) ──
+
+    private const string CurpInventada = "XXXX800101HDFBCD05";
+
+    /// <summary>El QR de la CURP impresa de RENAPO, inventado: la CURP y luego los datos de la persona.</summary>
+    private const string QrInventado = CurpInventada + "||INVENTADO|INVENTADA|NOMBRE INVENTADO|HOMBRE|01/01/1980|CIUDAD DE MEXICO|09|";
+
+    [Fact]
+    public async Task Escanear_la_curp_en_la_venta_abre_su_tramite_y_la_copia_sin_buscarla_ni_ensenarla()
+    {
+        var panel = new PanelDeTramitesFalso();
+        await using var v = await AbrirAsync(panel);
+
+        await EnterAsync(v, QrInventado, delLector: true);
+
+        Assert.True(await TramiteAbiertoAsync(v));
+        Assert.Equal(new Uri("https://www.gob.mx/curp/"), panel.Abierta);
+        Assert.Equal(CurpInventada, panel.TextoCopiado);
+        var texto = await TextoAsync(v);
+        Assert.Contains("La CURP está copiada: pégala con Ctrl+V en la página oficial y da Enter. Se borra del portapapeles al terminar.", texto);
+        Assert.Contains("Ctrl+K la copia otra vez", texto);
+        // Ni la CURP ni lo demás del QR se ven, ni van al ticket.
+        Assert.DoesNotContain("XXXX", texto);
+        Assert.DoesNotContain("INVENTAD", texto);
+        Assert.Empty(await TicketAsync(v));
+
+        // Otra vez con el trámite abierto (el cliente trae otra): va a ese, no abre otro.
+        await EnterAsync(v, "XXXX050615MPLRNTA4", delLector: true);
+        Assert.Equal("XXXX050615MPLRNTA4", panel.TextoCopiado);
+        Assert.Contains("CURP · T-0001", await TextoAsync(v));
+        // Se copió otra cosa encima: Ctrl+K, desde la caja y desde la página, la vuelve a copiar.
+        panel.TextoCopiado = "otra cosa";
+        await TeclaAsync(v, "Ctrl+K", null);
+        Assert.Equal("XXXX050615MPLRNTA4", panel.TextoCopiado);
+        panel.TextoCopiado = "otra cosa";
+        await v.Pantalla.Dispatcher.InvokeAsync(() => panel.Atrapa!.Tecla("Ctrl+K"));
+        await VentaConCopia.EsperarAsync(() => panel.TextoCopiado == "XXXX050615MPLRNTA4", "la CURP otra vez en el portapapeles");
+
+        // Al terminar se quita del portapapeles, y el registro no la tiene.
+        await TeclaAsync(v, "Escape", null);
+        await VentaConCopia.EsperarAsync(() => panel.Cerrado, "que se cierre el panel");
+        Assert.Null(panel.TextoCopiado);
+        var anotado = await AnotadoAsync("Trámite T-0001");
+        Assert.DoesNotContain("XXXX", anotado);
+        Assert.DoesNotContain("INVENTAD", anotado);
+        Assert.Empty(v.Pantalla.Errores);
+    }
+
+    [Fact]
+    public async Task Teclear_la_curp_en_el_cuadro_y_Enter_abre_su_tramite_y_lo_que_no_cuadra_se_dice()
+    {
+        var panel = new PanelDeTramitesFalso();
+        await using var v = await AbrirAsync(panel);
+
+        // En minúsculas, como se teclea, y con el último dígito mal.
+        await EnterAsync(v, "xxxx800101hdfbcd06");
+
+        Assert.True(await TramiteAbiertoAsync(v));
+        Assert.Equal("XXXX800101HDFBCD06", panel.TextoCopiado);
+        Assert.Contains("El último dígito no cuadra: revisa la CURP. Está copiada por si de todos modos quieres buscarla.", await TextoAsync(v));
+        Assert.DoesNotContain("XXXX", await TextoAsync(v));
+        Assert.Empty(await TicketAsync(v));
+        Assert.Empty(v.Pantalla.Errores);
+    }
+
+    [Fact]
+    public async Task Con_F2_abierto_la_curp_no_abre_su_tramite_lo_dice_y_no_se_recuerda()
+    {
+        var panel = new PanelDeTramitesFalso();
+        await using var v = await AbrirAsync(panel);
+        await TeclaAsync(v, "F2", null);
+        await v.Pantalla.EsperarAsync(t => t.Contains("Impresiones por cobrar") || t.Contains("impresiones"), "F2");
+
+        await EnterAsync(v, CurpInventada, delLector: true);
+
+        Assert.False(await TramiteAbiertoAsync(v));
+        Assert.Null(panel.Abierta);
+        Assert.Null(panel.TextoCopiado);
+        var texto = await TextoAsync(v);
+        Assert.Contains("Primero termina aquí", texto);
+        Assert.DoesNotContain("XXXX", texto);
+        Assert.Empty(v.Pantalla.Errores);
+    }
+
+    [Fact]
+    public async Task Un_producto_con_el_mismo_codigo_que_una_curp_gana_el_producto()
+    {
+        // Nadie da de alta un producto con un código de CURP, pero si existe, manda (se revisa en la copia, sin la red).
+        const string codigo = "XXXX720229HPLSTR06";
+        await using (var db = servicio.Base())
+        {
+            if (!await db.CodigosBarras.AnyAsync(c => c.Codigo == codigo))
+            {
+                var variante = await db.Variantes.FirstAsync(v => v.Producto!.Nombre == "Trámite" && v.Descripcion == "CURP");
+                var presentacion = await db.Presentaciones.FirstAsync(p => p.VarianteId == variante.Id && p.EsBase);
+                db.CodigosBarras.Add(new CodigoBarras { Codigo = codigo, PresentacionId = presentacion.Id, Origen = OrigenCodigo.Interno });
+                await db.SaveChangesAsync();
+            }
+        }
+        await servicio.CatalogoAlDiaAsync();
+        var panel = new PanelDeTramitesFalso();
+        await using var v = await AbrirAsync(panel);
+
+        await EnterAsync(v, codigo, delLector: true);
+
+        await VentaConCopia.EsperarAsync(() => VentaConCopia.RenglonesAsync(v.Pantalla).Result.Count == 1, "el producto en el ticket");
+        Assert.False(await TramiteAbiertoAsync(v));
+        Assert.Null(panel.TextoCopiado);
+        Assert.Empty(v.Pantalla.Errores);
+    }
+
     [Fact]
     public async Task F1_con_la_curp_entregada_termina_el_tramite_y_deja_la_venta_y_sin_entregar_dice_por_que()
     {
