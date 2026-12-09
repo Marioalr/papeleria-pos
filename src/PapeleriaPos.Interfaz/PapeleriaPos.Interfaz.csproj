@@ -26,6 +26,7 @@
   <ItemGroup>
     <!-- Las pruebas ven con qué plazos sale cada petición (Transporte.PlazosDeLaVenta). -->
     <InternalsVisibleTo Include="PapeleriaPos.Pruebas" />
+    <InternalsVisibleTo Include="PapeleriaPos.Caja.Pruebas" />
   </ItemGroup>
 
 </Project>

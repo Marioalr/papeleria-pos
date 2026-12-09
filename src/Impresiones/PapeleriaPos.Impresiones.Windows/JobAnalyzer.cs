@@ -53,8 +53,11 @@ public static class JobAnalyzer
             {
                 // Miniatura: la primera página con contenido (se buscan hasta 10 páginas).
                 bool wantThumb = thumbnail is null || (thumbnailBlank && pages.Count < 10);
+                // Con póster (P3-a, 2026-12-07), también sus celdas, para la tinta de cada hoja; sin póster, nada de más.
                 var page = PageRasterizer.Measure(emf, options.Dpi, wantThumb ? options.ThumbnailMaxSide : 0, out var thumb,
-                    grayscaleThumbnail: !settings.Color);
+                    grayscaleThumbnail: !settings.Color, cells: settings.PosterSheets > 1);
+                if (page.Cells is { } celdas)
+                    page = page with { Sheets = PosterGrid.Sheets(celdas, settings.PosterSheets), Cells = null };
                 pages.Add(page);
                 if (wantThumb && thumb is not null && (thumbnail is null || !page.IsBlank))
                 {

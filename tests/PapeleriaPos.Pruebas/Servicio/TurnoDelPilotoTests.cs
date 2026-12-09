@@ -112,7 +112,8 @@ public sealed class TurnoDelPilotoTests
     private static async Task<EstadoEnviosEleventaDto> MandarAsync(Caja c)
     {
         Assert.Equal(HttpStatusCode.Accepted, (await c.Http.PostAsync("api/eleventa/enviar", null)).StatusCode);
-        // El estado se lee en dos consultas: se espera a que las dos lo digan.
+        // El estado sale de una sola foto (auditoría 2, A11-59); la lista se revisa además de la cuenta porque no cuesta nada: la cuenta es de
+        // todo y la lista, de los más viejos.
         return await EsperarAsync(() => EnviosAsync(c), x => x.Pendientes == 0 && x.PorAtender.All(e => e.Estado != EstadoEnvioEleventa.Pendiente));
     }
 

@@ -273,7 +273,8 @@ public sealed class SimuladorCajas(OpcionesSimulador opciones, Uri servicio, Fun
     }
 
     /// <summary>
-    /// Lo que dice la caja principal, por la API como lo pregunta cada caja (con su llave): sus ventas del día, la cuenta de su
+    /// Lo que dice la caja principal, por la API como lo pregunta cada caja (con su llave): sus ventas del día (y qué encuentra el
+    /// ticket de las que tiene con otro folio, <see cref="BuscarSusTicketsAsync"/>), la cuenta de su
     /// turno, si sigue abierto, el corte del día (el dueño), y de cada producto que se movió su existencia y su kardex. Antes, la
     /// copia de cada caja se pone al día (con el aviso o el latido) para comparar sus existencias. El corte del día, desde la caja
     /// de la oficina (<paramref name="cajaDeLaOficina"/>): con su llave solo se pregunta por ella, y el corte es de toda la sucursal.
@@ -284,9 +285,12 @@ public sealed class SimuladorCajas(OpcionesSimulador opciones, Uri servicio, Fun
         var ventas = new Dictionary<int, IReadOnlyList<VentaDelDiaDto>>();
         var resumenes = new Dictionary<int, CorteDto?>();
         var abiertos = new Dictionary<int, bool>();
+        var tickets = new Dictionary<Guid, LoQueEncuentraElTicket>();
         foreach (var caja in cajas)
         {
             ventas[caja.Numero] = await LeerAsync<List<VentaDelDiaDto>>(plano, caja, $"api/cajas/{caja.Caja.Id}/ventas-del-dia", ct) ?? [];
+            foreach (var (ventaId, ticket) in await BuscarSusTicketsAsync(plano, caja.Conexion.Llave, caja.Caja.SucursalId, caja.Ventas, ventas[caja.Numero], ct))
+                tickets[ventaId] = ticket;
             resumenes[caja.Numero] = await LeerAsync<CorteDto>(plano, caja, $"api/turnos/{caja.Turno.Id}/resumen", ct);
             abiertos[caja.Numero] = await LeerAsync<TurnoDto>(plano, caja, $"api/cajas/{caja.Caja.Id}/turno", ct) is not null;
         }
@@ -337,14 +341,51 @@ public sealed class SimuladorCajas(OpcionesSimulador opciones, Uri servicio, Fun
                 : null;
         }
         return new DelServicio(ventas, resumenes, abiertos, corteDelDia, existencias, kardex, copias, precios,
-            new Dictionary<int, IReadOnlyList<ElementoDeLaBandeja>>());
+            new Dictionary<int, IReadOnlyList<ElementoDeLaBandeja>>(), Tickets: tickets);
+    }
+
+    /// <summary>
+    /// De cada venta que la caja cobró con su copia y que la caja principal tiene con otro folio: lo que encuentra el folio de su
+    /// ticket, con la misma búsqueda que la devolución (<see cref="ClienteCaja.VentaPorFolioAsync"/>, sin la caja). Se le pregunta a
+    /// la caja principal por <paramref name="http"/>, sin la red simulada de la caja, para que no dependa de cómo quedó. Va después de
+    /// que la bandeja de la caja quedó vacía: lo que anota el folio impreso al subir ya contestó. Lo que no contesta (si un día cambia
+    /// la ruta, también) no la encuentra: el cuadre lo dice como diferencia.
+    /// </summary>
+    /// <param name="ventas">Las que cobró la caja, de su libro.</param>
+    /// <param name="alla">Las ventas del día de la caja en la caja principal.</param>
+    public static async Task<Dictionary<Guid, LoQueEncuentraElTicket>> BuscarSusTicketsAsync(
+        HttpClient http, string? llave, Guid sucursalId, IEnumerable<VentaSimulada> ventas, IReadOnlyList<VentaDelDiaDto> alla,
+        CancellationToken ct = default)
+    {
+        var folioAlla = alla.GroupBy(v => v.Id).ToDictionary(g => g.Key, g => g.First().Folio);
+        var tickets = new Dictionary<Guid, LoQueEncuentraElTicket>();
+        foreach (var venta in ventas.Where(v => !v.EnLinea).DistinctBy(v => v.VentaId))
+        {
+            if (!folioAlla.TryGetValue(venta.VentaId, out var folio) || folio == venta.Folio)
+                continue;
+            try
+            {
+                var encontrada = await LeerAsync<VentaParaDevolverDto>(http, llave,
+                    $"api/sucursales/{sucursalId}/ventas/folio/{Uri.EscapeDataString(venta.Folio)}", ct);
+                tickets[venta.VentaId] = new LoQueEncuentraElTicket(encontrada?.Id, encontrada?.Folio);
+            }
+            catch (Exception ex) when (ex is HttpRequestException or System.Text.Json.JsonException)
+            {
+                tickets[venta.VentaId] = new LoQueEncuentraElTicket(null, null, ex.Message);
+            }
+        }
+        return tickets;
     }
 
     /// <summary>Lee de la caja principal con la llave de esa caja; vacío si no hay (204 o 404).</summary>
-    private static async Task<T?> LeerAsync<T>(HttpClient http, CajaSimulada caja, string ruta, CancellationToken ct)
+    private static Task<T?> LeerAsync<T>(HttpClient http, CajaSimulada caja, string ruta, CancellationToken ct) =>
+        LeerAsync<T>(http, caja.Conexion.Llave, ruta, ct);
+
+    private static async Task<T?> LeerAsync<T>(HttpClient http, string? llave, string ruta, CancellationToken ct)
     {
         using var solicitud = new HttpRequestMessage(HttpMethod.Get, ruta);
-        solicitud.Headers.Add(ClienteCaja.EncabezadoLlave, caja.Conexion.Llave);
+        if (llave is not null)
+            solicitud.Headers.Add(ClienteCaja.EncabezadoLlave, llave);
         using var respuesta = await http.SendAsync(solicitud, ct);
         if (respuesta.StatusCode is HttpStatusCode.NoContent or HttpStatusCode.NotFound)
             return default;

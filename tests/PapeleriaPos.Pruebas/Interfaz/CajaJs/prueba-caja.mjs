@@ -1542,6 +1542,76 @@ console.log('ok 28: el signo doble manda «5++», «2--», «40**» y «$20**» 
     assert.equal(documento.activo, pagoCon);
     console.log('ok 29f: lo de abajo no saca el cursor del recuadro; al quitarse, va a donde lo pidió');
 
+    // g) Una CURP leída con el recuadro a la vista (el #365 con la CURP rápida del #387): con el trámite abierto en la venta, ni por el
+    // puerto ni por el lector de teclado abre nada, copia nada (Ctrl+K tampoco llega) ni se anota. A la venta solo le llega LectorRecibido,
+    // ningún campo queda escrito y el aviso de arriba no la enseña: dice «una CURP», como los demás avisos del lector (loLeido). Sin el
+    // recuadro, las mismas lecturas sí van a la venta (Escaneado, del lector): así se ve que lo de arriba es por el recuadro.
+    const curp = 'XXXX800101HDFBCD05';
+    const qr = `${curp}||INVENTADO|INVENTADA|NOMBRE|HOMBRE|01/01/1980|CIUDAD DE MEXICO|09|`;
+    const tramite = new HTMLElement({ id: 'tramite', clases: ['vn-tramite'], fijo: true });
+    conDatos.push(tramite);
+    documento.querySelector = selector => selector === '#pin-quien' ? (enLaPagina ? recuadro : null)
+        : selector === '.vn-tramite' ? tramite : selector === '[data-captura]' ? captura : buscarAntes(selector);
+    const sinLaCurp = (que) => {
+        assert.doesNotMatch(avisoDelLector().textContent, /XXXX800101HDFBCD05|INVENTAD/i, que);
+        assert.match(avisoDelLector().textContent, /una CURP/, que);
+    };
+    enLaPagina = true;
+    caja.ventanaAbierta(true, true);
+    caja.pinAbierto('#pin-quien', referencia);
+    pin.focus();
+    const n = llamadas.length;
+    // Por el puerto, sola y con su QR, con el cursor en el PIN, en un botón del recuadro y en la venta de abajo.
+    for (const cursor of [pin, seguir, captura]) {
+        for (const leido of [curp, qr]) {
+            for (const campo of [pin, captura]) campo.value = '';
+            cursor.focus();
+            const que = `puerto, cursor en ${cursor.id}, ${leido === curp ? 'sola' : 'con su QR'}`;
+            const m = llamadas.length;
+            assert.equal(caja.escaneoExterno(leido, ++id), 'sin-lugar:pin', que);
+            assert.deepEqual(llamadas.slice(m), [['LectorRecibido', id]], que);
+            assert.equal(pin.value, '', que);
+            assert.equal(captura.value, '', que);
+            sinLaCurp(que);
+        }
+    }
+    // Por el lector de teclado: en el PIN (con su Enter y sin él) y en el cuadro de captura de abajo; y Ctrl+K, que la volvería a copiar.
+    pin.focus();
+    pin.value = '';
+    t = teclearEnPin(pin, curp, 170000, 3);
+    assert.equal(pulsar(pin, 'Enter', t + 3).prevenido, true);
+    assert.equal(pin.value, '');
+    sinLaCurp('teclado, en el PIN, con su Enter');
+    avisoDelLector().textContent = '';
+    teclearEnPin(pin, curp, 171000, 3);
+    await espera(200);
+    assert.equal(pin.value, '');
+    sinLaCurp('teclado, en el PIN, sin su Enter');
+    captura.value = '';
+    t = teclearEnPin(captura, curp, 172000, 3);
+    assert.equal(pulsar(captura, 'Enter', t + 3).detenido, true);
+    assert.equal(captura.value, '');
+    assert.equal(pulsar(pin, 'k', 173000, { ctrlKey: true }).detenido, true);
+    assert.equal(pulsar(captura, 'k', 173100, { ctrlKey: true }).detenido, true);
+    assert.deepEqual(llamadas.slice(n).filter(l => l[0] !== 'LectorRecibido'), [], 'nada más que LectorRecibido llegó a la venta');
+    assert.deepEqual(deQuienEntro, [['Enter', 'pin-quien-1']], 'al PIN no le llegó nada de la CURP');
+
+    // Sin el recuadro: lo mismo sí va a la venta, del lector.
+    caja.pinCerrado('#pin-quien');
+    captura.value = '';
+    captura.focus();
+    assert.equal(caja.escaneoExterno(curp, ++id), 'curp');
+    assert.deepEqual(llamadas.slice(-2).map(l => l[0]), ['Escaneado', 'LectorRecibido']);
+    assert.deepEqual([llamadas.at(-2)[1], llamadas.at(-2)[4]], [curp, true]);
+    captura.focus();
+    t = teclear(captura, curp, 174000, 3);
+    tecla(captura, 'Enter', t + 3);
+    assert.equal(ultima()[0], 'Escaneado');
+    assert.equal(ultima()[1], curp);
+    caja.ventanaAbierta(false);
+    conDatos.splice(conDatos.indexOf(tramite), 1);
+    console.log('ok 29g: con el recuadro del PIN, una CURP leída no llega a la venta ni se enseña; sin él, sí llega');
+
     documento.querySelector = buscarAntes;
     conDatos.splice(0, conDatos.length, ...guardados);
 }

@@ -208,6 +208,79 @@ assert.equal(caja.escaneoExterno('7501234567890'), 'sin-lugar', 'control: el pue
 assert.equal(documento.elementos['aviso-lector']?.hidden, false, 'control: el puerto lo dice arriba');
 console.log('ok 5 (control): el lector por puerto con el cursor en «Imprimir» no oprime nada y lo dice');
 
+// 6) Revisión de #387 (C2): una CURP leída con el trámite abierto va a la venta (Escaneado, que la manda al trámite), esté el cursor en un
+// botón de la barra o en la página oficial (el foco de la caja se queda en lo último: aquí, nada). Un código de producto, como antes. Ningún
+// aviso del lector enseña una CURP (ni lo demás de su QR). Inventada: XXXX800101HDFBCD05.
+{
+    const CURP = 'XXXX800101HDFBCD05';
+    const QR = `${CURP}||XXXX|XXXX|NOMBRE INVENTADO|HOMBRE|01/01/1980|CIUDAD DE MEXICO|09|`;
+    const tramite = new HTMLElement({ clases: ['vn-tramite'], padre: panel });
+    const querySelectorDeAntes = documento.querySelector;
+    documento.querySelector = selector => selector === '.vn-tramite' ? tramite : null;
+    const aviso = () => documento.elementos['aviso-lector'];
+    const enLaVenta = texto => llamadas.some(l => l[0] === 'Escaneado' && l[1] === texto && l[4] === true);
+
+    const imprimirConTramite = new HTMLButtonElement({ id: 'tramite-imprimir', padre: tramite });
+    for (const [donde, foco] of [['en «Imprimir»', imprimirConTramite], ['en la página oficial', null]]) {
+        documento.activo = foco;
+        llamadas.length = 0;
+        aviso() && (aviso().hidden = true);
+        assert.equal(caja.escaneoExterno(CURP), 'curp', `puerto, ${donde}: la CURP no va a la venta`);
+        assert.ok(enLaVenta(CURP), `puerto, ${donde}: la CURP no llega a Escaneado (${JSON.stringify(llamadas)})`);
+        assert.notEqual(aviso()?.hidden, false, `puerto, ${donde}: se avisó como si no hubiera dónde`);
+        // Un código de producto en el mismo lugar, como antes: no hay dónde escribirlo, y se dice.
+        llamadas.length = 0;
+        assert.equal(caja.escaneoExterno('7501234567890'), 'sin-lugar', `puerto, ${donde}: un código de producto cambió de camino`);
+        assert.ok(!llamadas.some(l => l[0] === 'Escaneado'), `puerto, ${donde}: el código de producto fue a la venta`);
+    }
+    console.log('ok 6a: por el puerto, la CURP con el trámite abierto va a la venta, con el cursor en «Imprimir» o en la página oficial');
+
+    // El lector de teclado con el cursor en «Imprimir»: su Enter no imprime, y la CURP (también el QR entero) va a la venta.
+    imprimirConTramite.focus();
+    llamadas.length = 0;
+    assert.equal(escanear(imprimirConTramite, QR, 200000), true, 'teclado, «Imprimir»: el Enter de la CURP se oprime');
+    assert.ok(enLaVenta(QR), `teclado, «Imprimir»: el QR no llega a Escaneado (${JSON.stringify(llamadas)})`);
+    console.log('ok 6b: por el teclado, con el cursor en «Imprimir», el QR de la CURP va a la venta y no imprime');
+
+    // «Servicios» (otro panel de la venta) con el cursor en su botón «CURP»: también a la venta, que cierra ese panel y abre el trámite
+    // con ella (sugerencia de la revisión). Por el puerto y por el teclado; su Enter no oprime el botón.
+    documento.querySelector = querySelectorDeAntes;
+    const servicios = new HTMLElement({ clases: ['vn-panel'] });
+    const enServicios = new HTMLButtonElement({ id: 'servicio-curp', padre: servicios });
+    enServicios.focus();
+    llamadas.length = 0;
+    assert.equal(caja.escaneoExterno(CURP), 'curp', 'puerto, «Servicios»: la CURP no va a la venta');
+    assert.ok(enLaVenta(CURP), `puerto, «Servicios»: no llega a Escaneado (${JSON.stringify(llamadas)})`);
+    llamadas.length = 0;
+    assert.equal(escanear(enServicios, QR, 250000), true, 'teclado, «Servicios»: el Enter oprime el botón');
+    assert.ok(enLaVenta(QR), `teclado, «Servicios»: el QR no llega a Escaneado (${JSON.stringify(llamadas)})`);
+    console.log('ok 6b2: en «Servicios», la CURP va a la venta por el puerto y por el teclado');
+
+    // Una ventana que no es un panel de la venta (la Configuración): como antes, no hay dónde; el aviso dice «una CURP», nunca la CURP
+    // ni el nombre del QR.
+    caja.ventanaAbierta(true, false, false);
+    const ventana = new HTMLElement({ clases: ['fondo-ventana'], fijo: true });
+    const otro = new HTMLButtonElement({ id: 'config-guardar', padre: ventana });
+    otro.focus();
+    llamadas.length = 0;
+    assert.equal(escanear(otro, QR, 300000), true, 'teclado, otra ventana: el Enter se oprime');
+    assert.ok(!llamadas.some(l => l[0] === 'Escaneado'), 'teclado, otra ventana: fue a la venta');
+    assert.match(aviso()?.textContent ?? '', /una CURP/, 'otra ventana: el aviso no dice «una CURP»');
+    assert.doesNotMatch(aviso()?.textContent ?? '', /XXXX|NOMBRE/, `otra ventana: el aviso enseña la CURP: ${aviso()?.textContent}`);
+    // En «Efectivo contado» (data-protegido) y en un número: tampoco.
+    caja.ventanaAbierta(false);
+    const contado = new HTMLInputElement({ id: 'contado', dataset: { protegido: '' } });
+    contado.focus();
+    caja.escaneoExterno(CURP);
+    assert.match(aviso()?.textContent ?? '', /^Se leyó una CURP con el cursor/, `protegido: ${aviso()?.textContent}`);
+    const numero = new HTMLInputElement({ id: 'cuantos', dataset: { numero: '' } });
+    numero.focus();
+    escanear(numero, CURP, 400000);
+    assert.doesNotMatch(aviso()?.textContent ?? '', /XXXX/, `número: el aviso enseña la CURP: ${aviso()?.textContent}`);
+    caja.ventanaAbierta(true, true, false);
+    console.log('ok 6c: ningún aviso del lector enseña una CURP ni lo demás de su QR');
+}
+
 if (fallas.length > 0) {
     console.log(`FALLA: ${fallas.length} de ${casos.length}:\n- ${fallas.join('\n- ')}`);
     process.exit(1);

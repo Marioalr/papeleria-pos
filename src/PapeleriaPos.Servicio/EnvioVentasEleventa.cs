@@ -798,7 +798,23 @@ public sealed class EnvioVentasEleventa(
     /// <summary>Cuántos de cada cosa (por revisar, pendientes, folios repetidos) trae la lista de la bandeja, los más viejos.</summary>
     public const int MasViejosEnLaLista = 100;
 
-    public async Task<EstadoEnviosEleventaDto> EstadoAsync(PosDbContext db)
+    /// <summary>
+    /// Lo que hay en la bandeja, leído de un mismo momento de la base (auditoría 2, A11-59): las listas, sus cuentas y lo relacionado salen de
+    /// varias consultas, y sin una foto un envío que cambiaba entre una y otra faltaba en la lista o salía dos veces, y las cuentas no cuadraban
+    /// con ella. Es una lectura diferida (<see cref="ReportesDeVentas.EnUnMismoMomentoAsync"/>): sin el candado de escritura y, con la base en WAL
+    /// (<see cref="BaseDeDatos.PrepararAsync"/>, al arrancar), sin detener el cobro ni la bandeja. Todo lo que lee es de la base del POS: nada de
+    /// eleventa ni de la red. Si <paramref name="db"/> ya va dentro de una transacción, se lee en ella (SQLite no las anida).
+    /// <para>
+    /// Al regresar, la lectura ya quitó su transacción y cerró la conexión: quien guarda después con el mismo <paramref name="db"/> (anotarlo o
+    /// resolverlo a mano) guarda como siempre.
+    /// </para>
+    /// </summary>
+    public Task<EstadoEnviosEleventaDto> EstadoAsync(PosDbContext db) =>
+        db.Database.CurrentTransaction is not null
+            ? EstadoEnLaFotoAsync(db)
+            : ReportesDeVentas.EnUnMismoMomentoAsync(db, () => EstadoEnLaFotoAsync(db), CancellationToken.None);
+
+    private async Task<EstadoEnviosEleventaDto> EstadoEnLaFotoAsync(PosDbContext db)
     {
         // Un folio repetido se avisa lo que dura poder devolver ese ticket; sus reimpresiones siguen con la marca.
         var repetidosDesde = reloj.GetUtcNow().UtcDateTime.AddDays(-DiasDelFolioRepetido);
