@@ -45,14 +45,22 @@ public static class CarpetaDelNavegadorDeTramites
                 dijo = $"Trámites: la carpeta del navegador del panel sigue en uso ({ex.GetType().Name}); se deja entera y se vacía la próxima vez.";
             }
         }
-        // Lo apartado, ahora y de antes.
-        if (Directory.Exists(padre))
+        // Lo apartado, ahora y de antes. Si ni se puede leer la carpeta de arriba, no se detiene la caja: se intenta la próxima vez.
+        const string NoSeBorro = "Trámites: no se pudo borrar todo lo apartado del navegador del panel; se intenta la próxima vez.";
+        try
         {
-            foreach (var apartada in Directory.EnumerateDirectories(padre, Path.GetFileName(carpeta) + Apartada + "*"))
+            if (Directory.Exists(padre))
             {
-                if (!BorrarSinSeguirVinculos(apartada))
-                    dijo ??= "Trámites: no se pudo borrar todo lo apartado del navegador del panel; se intenta la próxima vez.";
+                foreach (var apartada in Directory.EnumerateDirectories(padre, Path.GetFileName(carpeta) + Apartada + "*"))
+                {
+                    if (!BorrarSinSeguirVinculos(apartada))
+                        dijo ??= NoSeBorro;
+                }
             }
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            dijo ??= NoSeBorro;
         }
         return dijo;
     }

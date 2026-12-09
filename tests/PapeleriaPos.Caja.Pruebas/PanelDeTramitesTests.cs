@@ -202,6 +202,51 @@ public sealed class PanelDeTramitesTests(ITestOutputHelper salida) : IDisposable
         + $" + {(vuelta.Abierto.Tardo - vuelta.EsperandoElCierre).TotalMilliseconds:0} ms abriendo el suyo";
 
     [Fact]
+    public async Task Con_un_WebView2_nuevo_instalado_sigue_con_el_de_antes_hasta_que_termina_solo()
+    {
+        // No es una actualización real de WebView2 (esa no se probó nunca): se marca como lo haría su aviso, NewBrowserVersionAvailable.
+        // Microsoft pide esperar a que el navegador de antes termine antes de crear otro en la misma carpeta; en la hora pico la caja
+        // sigue con el de antes.
+        var resultado = await EnUnaVentanaAsync(async (ventana, vista, capa) =>
+        {
+            var panel = Panel(ventana, vista, capa);
+            var primero = await AbrirAsync(panel, capa);
+            var navegador = NavegadorDe(capa);
+            panel.SeInstaloUnWebView2Nuevo();
+            var vueltas = new List<Vuelta>();
+            for (var i = 0; i < 3; i++)
+                vueltas.Add(await SiguienteClienteAsync(panel, capa));
+            var creadosEnLaHoraPico = panel.NavegadoresCreados;
+            await panel.CerrarAsync();
+            // Sin panel: su navegador termina solo (en la hora pico terminó en menos de 5 s) y el panel lo suelta.
+            var reloj = Stopwatch.StartNew();
+            while (reloj.Elapsed < TimeSpan.FromSeconds(30) && !LoQueSeAnoto().Contains("el siguiente trámite usa el WebView2 nuevo"))
+                await Task.Delay(100);
+            var solto = reloj.Elapsed;
+            var despues = await AbrirAsync(panel, capa);
+            var navegadorDespues = NavegadorDe(capa);
+            await panel.CerrarAsync();
+            return (primero, vueltas, creadosEnLaHoraPico, solto, despues, navegador, navegadorDespues,
+                Caja: vista.WebView.CoreWebView2.Environment.UserDataFolder, Creados: panel.NavegadoresCreados);
+        });
+        var (primero, vueltas, creadosEnLaHoraPico, solto, despues, navegador, navegadorDespues, caja, creados) = resultado;
+        foreach (var vuelta in vueltas)
+            salida.WriteLine($"VERSIÓN NUEVA cliente siguiente: {Partes(vuelta)}; navegador {vuelta.Navegador} (el de antes: {navegador})");
+        salida.WriteLine($"VERSIÓN NUEVA sin panel: se soltó a los {solto.TotalMilliseconds:0} ms; el siguiente tardó {despues.Tardo.TotalMilliseconds:0} ms; "
+            + $"navegador {navegadorDespues}; creados {creados}");
+        Revisar(primero, caja);
+        foreach (var vuelta in vueltas)
+        {
+            Revisar(vuelta.Abierto, caja);
+            Assert.Equal(navegador, vuelta.Navegador);
+        }
+        Assert.Equal(1, creadosEnLaHoraPico);
+        Assert.Contains("el siguiente trámite usa el WebView2 nuevo", LoQueSeAnoto());
+        Revisar(despues, caja);
+        Assert.Equal(2, creados);
+    }
+
+    [Fact]
     public async Task Si_su_navegador_se_cae_sin_panel_abierto_el_siguiente_tramite_crea_otro()
     {
         var resultado = await EnUnaVentanaAsync(async (ventana, vista, capa) =>

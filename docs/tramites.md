@@ -219,8 +219,12 @@ WebView2 Runtime 158.0.4370.45, SDK `Microsoft.Web.WebView2` 1.0.3179.45, `Micro
 
 Es lo medido con esas versiones, no una regla de WebView2: **todavía no se sabe por qué** falla hasta el caso D, sin ninguna opción.
 Desde entonces el panel crea su propio navegador (con las opciones de siempre: sin argumentos de más ni el inicio de sesión de
-Windows en las páginas), lo usa para todos los trámites mientras la caja está abierta y crea otro si falla al crear un panel, si su
-navegador se cae o si se instaló un WebView2 nuevo. Su carpeta es del usuario de Windows de la caja, como la de los documentos de
+Windows en las páginas), lo usa para todos los trámites mientras la caja está abierta y crea otro si falla al crear un panel o si su
+navegador se cae. Si se instaló un WebView2 nuevo con la caja abierta, sigue con el de antes hasta que su navegador termina solo, en
+un rato sin panel, y el siguiente trámite crea uno con la versión nueva: Microsoft pide esperar a que termine
+([Handling process-related events in WebView2](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/process-related-events)),
+porque con el de antes vivo en la misma carpeta el cambio de versión puede fallar. En la hora pico la caja sigue con la versión de
+antes. Una actualización real de WebView2 no se probó nunca; la prueba marca el aviso a mano. Su carpeta es del usuario de Windows de la caja, como la de los documentos de
 los trámites; al cerrar cada trámite se borra lo de su perfil, y al abrir la caja se vacía entera (o se deja entera si algo la
 tiene abierta, para la siguiente vez). Como está en otra carpeta, cerrar un trámite nunca toca lo de la página de la caja. Lo que
 confirma el arreglo es probar `/curp` en la tienda un fin de semana.

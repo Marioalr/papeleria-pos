@@ -73,7 +73,7 @@ public sealed class PanelDeTramitesDeWindows(
 
     /// <summary>
     /// El navegador propio del panel (2026-12-08, PR #379): se crea con el primer trámite y sirve a los que siguen. Se suelta (y el
-    /// siguiente trámite crea otro) si crear el panel falla, si su navegador se cae, o si se instaló un WebView2 nuevo.
+    /// siguiente trámite crea otro) si crear el panel falla, si su navegador se cae, o si se instaló un WebView2 nuevo y el suyo ya terminó.
     /// </summary>
     private Task<CoreWebView2Environment>? _entorno;
 
@@ -83,8 +83,15 @@ public sealed class PanelDeTramitesDeWindows(
     /// </summary>
     internal int NavegadoresCreados { get; private set; }
 
-    /// <summary>Se instaló un WebView2 nuevo con la caja abierta: el siguiente trámite, sin panel abierto, ya usa el nuevo.</summary>
+    /// <summary>
+    /// Se instaló un WebView2 nuevo con la caja abierta: el navegador de antes se suelta cuando termina (BrowserProcessExited), no
+    /// antes. Microsoft pide esperar ese evento: si se crea el nuevo con el de antes vivo en la misma carpeta, cambiar de versión
+    /// puede fallar. En la hora pico la caja sigue con la versión de antes hasta que su navegador termine solo, en un rato sin panel.
+    /// </summary>
     private bool _entornoViejo;
+
+    /// <summary>Lo mismo que el aviso del navegador de un WebView2 nuevo (NewBrowserVersionAvailable): para las pruebas.</summary>
+    internal void SeInstaloUnWebView2Nuevo() => _entornoViejo = true;
 
     private PoliticaDeNavegacion? _politica;
     private IAtrapaDocumentos? _atrapa;
@@ -154,9 +161,7 @@ public sealed class PanelDeTramitesDeWindows(
     /// </summary>
     private Task<CoreWebView2Environment> EntornoAsync()
     {
-        // Un WebView2 nuevo instalado con la caja abierta: el de antes se deja en cuanto no haya panel abierto.
-        if (_entornoViejo && _web is null && _cerrandose is null)
-            (_entorno, _entornoViejo) = (null, false);
+        // Con un WebView2 nuevo instalado, el de antes se sigue usando hasta que su navegador termine (ver _entornoViejo).
         return _entorno ??= CrearEntornoAsync();
     }
 
@@ -166,16 +171,24 @@ public sealed class PanelDeTramitesDeWindows(
         Directory.CreateDirectory(carpeta);
         var entorno = await CoreWebView2Environment.CreateAsync(browserExecutableFolder: null, userDataFolder: carpeta);
         NavegadoresCreados++;
-        entorno.NewBrowserVersionAvailable += (_, _) => _entornoViejo = true;
+        entorno.NewBrowserVersionAvailable += (_, _) => SeInstaloUnWebView2Nuevo();
         entorno.BrowserProcessExited += (_, e) =>
         {
-            // Que termine solo (ya no había panel) no es problema; si se cayó, el siguiente trámite crea otro.
-            if (e.BrowserProcessExitKind == CoreWebView2BrowserProcessExitKind.Failed && _entorno is { IsCompletedSuccessfully: true } actual
-                && ReferenceEquals(actual.Result, entorno))
+            if (_entorno is not { IsCompletedSuccessfully: true } actual || !ReferenceEquals(actual.Result, entorno))
+                return;
+            // Se cayó: el siguiente trámite crea otro.
+            if (e.BrowserProcessExitKind == CoreWebView2BrowserProcessExitKind.Failed)
             {
-                _entorno = null;
+                (_entorno, _entornoViejo) = (null, false);
                 registro.Anotar("Trámites: el navegador del panel se cayó; el siguiente trámite abre otro.");
             }
+            // Terminó solo (sin panel un rato) con un WebView2 nuevo instalado: ya no tiene la carpeta, el siguiente usa el nuevo.
+            else if (_entornoViejo)
+            {
+                (_entorno, _entornoViejo) = (null, false);
+                registro.Anotar("Trámites: el navegador del panel terminó; el siguiente trámite usa el WebView2 nuevo.");
+            }
+            // Que termine solo sin nada nuevo instalado no es problema: el siguiente trámite lo vuelve a arrancar.
         };
         return entorno;
     }
