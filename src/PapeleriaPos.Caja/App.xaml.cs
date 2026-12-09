@@ -28,6 +28,9 @@ public partial class App : Application
     /// <summary>Ya había una caja abierta: esta la trajo al frente, o dijo que no responde, y se va sin abrir nada.</summary>
     private bool _otraAbierta;
 
+    /// <summary>Se abrió solo para «Conservar documentos impresos» como administrador (<see cref="ModoDeUnSoloUso"/>): no escribe nada.</summary>
+    private bool _deUnSoloUso;
+
     protected override void OnStartup(StartupEventArgs e)
     {
         // «Conservar documentos impresos» como administrador (2026-12-09, C1 de la revisora): lo primero de todo. Este modo no lee caja.json,
@@ -35,6 +38,7 @@ public partial class App : Application
         // Windows, y lo que creara sería de esa cuenta). Solo cambia ese atributo de una cola de esta PC y contesta con su código de salida.
         if (ModoDeUnSoloUso(e.Args) is { } codigo)
         {
+            _deUnSoloUso = true;
             Shutdown(codigo);
             return;
         }
@@ -136,7 +140,8 @@ public partial class App : Application
 
     protected override void OnExit(ExitEventArgs e)
     {
-        if (_otraAbierta)
+        // El modo de un solo uso (C1) tampoco escribe «Se cerró la caja»: no abrió ninguna.
+        if (_otraAbierta || _deUnSoloUso)
         {
             base.OnExit(e);
             return;

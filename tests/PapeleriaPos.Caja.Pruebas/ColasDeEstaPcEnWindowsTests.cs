@@ -34,8 +34,12 @@ public sealed class ColasDeEstaPcEnWindowsTests
         Assert.True(modo > 0);
         foreach (var despues in new[] { "ConfiguracionCaja.Leer()", "new Mutex(", "_registro.", "base.OnStartup(e)", "UnhandledException +=" })
             Assert.True(cuerpo.IndexOf(despues, StringComparison.Ordinal) > modo, $"«{despues}» va después del modo elevado.");
-        // Entre el modo y su salida no hay nada más que Shutdown y return.
-        Assert.Matches(@"if \(ModoDeUnSoloUso\(e\.Args\) is \{ \} codigo\)\s*\{\s*Shutdown\(codigo\);\s*return;\s*\}", cuerpo);
+        // Entre el modo y su salida no hay nada más que la marca, Shutdown y return.
+        Assert.Matches(@"if \(ModoDeUnSoloUso\(e\.Args\) is \{ \} codigo\)\s*\{\s*_deUnSoloUso = true;\s*Shutdown\(codigo\);\s*return;\s*\}", cuerpo);
+        // Y al salir tampoco escribe «Se cerró la caja»: OnExit sale antes de tocar el registro.
+        var alSalir = app[app.IndexOf("protected override void OnExit(ExitEventArgs e)", StringComparison.Ordinal)..];
+        var marca = alSalir.IndexOf("_deUnSoloUso", StringComparison.Ordinal);
+        Assert.True(marca > 0 && marca < alSalir.IndexOf("_registro.", StringComparison.Ordinal), "OnExit sale antes del registro en el modo elevado.");
     }
 
     [Fact]
