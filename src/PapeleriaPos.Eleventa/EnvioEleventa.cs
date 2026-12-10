@@ -379,7 +379,8 @@ public static partial class EnvioEleventa
                  ("importe", (double)a.Importe), ("mayoreo", a.ConMayoreo ? "t" : "f"), ("descuento", (double)a.PorcentajeDescuento)]);
         }
 
-        foreach (var a in articulos.Where(a => a.ProductoId is not null))
+        // Lo que eleventa no lleva en inventario no se resta ni va al kardex, como cuando lo vende eleventa (A11-01).
+        foreach (var a in articulos.Where(a => a.ProductoId is not null && a.UsaInventario))
             await SacarDeInventarioAsync(sql, a, folio, ticket, cobrada, caja, cajero);
 
         await SumarAsync(sql, "TURNOS", "ID = @id", turno, total, ganancia);
@@ -649,9 +650,10 @@ public static partial class EnvioEleventa
     /// <param name="AhorroMayoreo">Lo que se ahorró con el mayoreo, para el <c>TOTAL_AHORRADO</c> del ticket.</param>
     /// <param name="Descuento">Lo que se rebajó abajo de su precio (<see cref="ArticuloParaEleventa.Descuento"/>).</param>
     /// <param name="Redondeo">El redondeo del efectivo que va en su importe (<see cref="ArticuloParaEleventa.Redondeo"/>).</param>
+    /// <param name="UsaInventario">Su producto de eleventa lleva inventario (<see cref="NoUsaInventario"/>), leído al escribir.</param>
     private sealed record Articulo(
         int? ProductoId, string? Codigo, string Nombre, int DepartamentoId, decimal Cantidad, decimal Importe, decimal Costo, bool AGranel,
-        bool ConMayoreo = false, decimal AhorroMayoreo = 0, decimal Descuento = 0, decimal Redondeo = 0)
+        bool ConMayoreo = false, decimal AhorroMayoreo = 0, decimal Descuento = 0, decimal Redondeo = 0, bool UsaInventario = true)
     {
         public decimal Precio => Importe / Cantidad;
 
@@ -699,7 +701,7 @@ public static partial class EnvioEleventa
                 throw new ArgumentException($"«{grupo.First().Nombre}» no tiene cantidad.", nameof(articulos));
 
             var producto = grupo.First().ProductoId is { } id
-                ? await sql.FilaAsync("SELECT CODIGO, DESCRIPCION, DEPT, PCOSTO, TVENTA FROM PRODUCTOS WHERE ID = @id AND ELIMINADO_EN IS NULL", [("id", id)])
+                ? await sql.FilaAsync("SELECT CODIGO, DESCRIPCION, DEPT, PCOSTO, TVENTA, USA_INVENTARIO FROM PRODUCTOS WHERE ID = @id AND ELIMINADO_EN IS NULL", [("id", id)])
                 : null;
             if (producto is not null)
             {
@@ -716,7 +718,7 @@ public static partial class EnvioEleventa
                     producto[2] is DBNull ? sinDepartamento ??= await SinDepartamentoAsync(sql) : Convert.ToInt32(producto[2]), cantidad, importe,
                     // PCOSTO es FLOAT: leído como tal da 3.6984 y no 3.69840002059937.
                     (decimal)Convert.ToSingle(producto[3] is DBNull ? 0 : producto[3]), producto[4] is string tv && tv.Trim() == "D", conMayoreo, ahorro,
-                    descuento, redondeo));
+                    descuento, redondeo, UsaInventario: !NoUsaInventario(producto[5])));
                 continue;
             }
 
@@ -755,6 +757,16 @@ public static partial class EnvioEleventa
         }
         return await ComunesAsync(sql);
     }
+
+    /// <summary>
+    /// El producto no lleva inventario en eleventa (<c>USA_INVENTARIO</c>; auditoría 2, A11-01): solo «f», sin espacios y sin importar
+    /// mayúsculas. Vacío o cualquier otra cosa cuenta como que sí lo lleva, como antes: un valor raro no deja de restar sin que nadie lo
+    /// vea. Se lee al escribir, en la misma transacción: si el dueño lo cambia mientras la venta espera en la bandeja, vale lo de ese
+    /// momento, como si eleventa lo vendiera entonces. Con «f», eleventa no le deja existencia ni kardex al darlo de alta
+    /// (docs/migracion-eleventa.md, «Cómo da de alta, edita y elimina eleventa un producto»), y el puente tampoco se los escribe al
+    /// vender, devolver ni cancelar; su conteo queda por revisar.
+    /// </summary>
+    public static bool NoUsaInventario(object? valor) => valor is string texto && texto.Trim().Equals("f", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// La salida de inventario: un renglón en el kardex («Venta #folio», a nombre de quien la cobró, como el ticket) y la

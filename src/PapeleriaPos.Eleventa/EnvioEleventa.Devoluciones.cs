@@ -359,11 +359,13 @@ public static partial class EnvioEleventa
 
     /// <summary>
     /// La entrada al inventario: «Devolución de venta #folio», con la cantidad en negativo, a nombre de quien devolvió, y la
-    /// existencia que sube.
+    /// existencia que sube. Si hoy el producto no lleva inventario en eleventa (<see cref="NoUsaInventario"/>), nada: vale lo de este
+    /// momento, aunque al venderlo sí lo llevara (y al revés, regresa aunque al venderlo no saliera), como lo haría eleventa ahora.
     /// </summary>
     private static async Task RegresarAlInventarioAsync(Sql sql, Devuelto x, int folio, int ticket, DateTime cuando, CajaEnEleventa caja, int cajero)
     {
-        if (await sql.FilaAsync("SELECT ID, PCOSTO FROM PRODUCTOS WHERE CODIGO = @codigo", [("codigo", x.Articulo.Codigo)]) is not { } producto)
+        if (await sql.FilaAsync("SELECT ID, PCOSTO, USA_INVENTARIO FROM PRODUCTOS WHERE CODIGO = @codigo", [("codigo", x.Articulo.Codigo)]) is not { } producto
+            || NoUsaInventario(producto[2]))
             return;
         var productoId = Convert.ToInt32(producto[0]);
         var costo = producto[1] is DBNull ? 0 : (decimal)Convert.ToSingle(producto[1]);

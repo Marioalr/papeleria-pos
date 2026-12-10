@@ -415,7 +415,14 @@ Lo demás:
   producto admite 50; en la tienda el más largo tiene 20 (2026-10-24). La caja 2 no lo recorta (sería otro producto): una
   venta con un código más largo queda por revisar, para anotarla a mano, y la bandeja sigue. Un producto sin descripción
   o sin departamento allá va con el nombre de aquí y en el «- Sin Departamento -» de eleventa.
-- Todos los productos de la tienda llevan inventario (`USA_INVENTARIO`) y no hay kits.
+- No hay kits. En la tienda todos los productos llevan inventario (`USA_INVENTARIO`), pero quien administra puede marcar uno
+  «no usa inventario» (un servicio, por ejemplo). Con `USA_INVENTARIO` en `f`, el puente escribe el ticket, su renglón, el
+  turno, el día y lo de cada departamento, pero no le resta existencia ni le escribe kardex, como eleventa al darlo de alta
+  (abajo, «Alta sin inventario»); tampoco al devolverlo o cancelarlo. Solo `f` (sin importar mayúsculas) cuenta como «no
+  usa»: vacío o cualquier otra cosa resta como antes. Vale lo que dice eleventa al escribir, no al cobrar (auditoría 2,
+  A11-01), con sus dos consecuencias: vendido cuando usaba inventario, cambiado a «no usa» y devuelto, no regresa nada;
+  vendido como «no usa», cambiado a «sí usa» y devuelto, regresa una pieza que nunca salió. Eleventa, al venderlo, tampoco
+  le escribe existencia, kardex ni apartado (abajo, «Vender uno que no usa inventario»).
 - Las cantidades y los montos son `FLOAT` (unas 7 cifras); los acumulados del corte, `NUMERIC(18,4)`.
 - Al cobrar no queda ningún apartado: se quitan los de ese ticket.
 
@@ -769,7 +776,9 @@ ajuste (que es su folio), si ya estaba, lo que había y lo que quedó.
 - El usuario del ajuste es siempre el cajero de la configuración de la caja, no el de quien aceptó (en las ventas sí va
   quien cobró): es lo que pidió el dueño, que no quede el nombre de nadie.
 - Un producto sin renglón en `INVENTARIO_BALANCES` parte de cero y se le crea, como en una venta. En la tienda todos lo tienen.
-- No se revisa `PRODUCTOS.USA_INVENTARIO`: en la tienda todos los productos llevan inventario, y las ventas tampoco lo revisan.
+- Un producto con `PRODUCTOS.USA_INVENTARIO` en `f` no se ajusta: queda por revisar como «otra cosa» («no lleva inventario en
+  eleventa: su conteo no se manda»), sin escribir nada, como en la recepción. No se ha visto qué hace Inventario › Ajustes de
+  eleventa con un producto así (auditoría 2, A11-01).
 - Un ajuste sin diferencia no se escribe (eleventa no tiene ajustes en cero): es un error de quien llama.
 - El producto borrado queda por revisar como «otra cosa»; el ajustado a mano después, como «eleventa ya lo tenía»
   (`MotivoPorRevisar`): no se agregaron motivos nuevos.
@@ -951,6 +960,8 @@ existencia y el kardex nuevo lo siguen (van por `ID`), lo demás no.
 | **Alta**, con inventario y sin existencia | `PRODUCTOS` (abajo); `INVENTARIO_BALANCES` en 0; un recibo «Alta inicial de producto» (abajo) | Visto (28 y 30) |
 | **Alta a granel** con existencia | Lo mismo, con `TVENTA` `D` y su medida (`MEDIDA_ID` 3, metro, en lo observado); el balance, el recibo y el kardex con la existencia | Visto (28) |
 | **Alta sin inventario** | Solo `PRODUCTOS`, con `USA_INVENTARIO` `f`: sin balance, recibo ni kardex | Visto (28) |
+| **Vender uno que no usa inventario** | El ticket, sus renglones y las sumas; nada en `INVENTARIO_BALANCES`, `INVENTARIO_HISTORIAL` ni `INVENTARIO_APARTADO`, aunque tenga un renglón de existencia en negativo, y sin ningún mensaje | Visto en la VM de ensayo (2026-12-09: eleventa 5.10.3.21, base 216, productos inventados) |
+| **Cambiar a «no usa inventario» uno en −1** | Solo `PRODUCTOS`: `USA_INVENTARIO` a `f` (y `CHECADO_EN`, como abajo). Su renglón de existencia se quedó en −1, sin kardex. Después, F4 › Agregar y el kardex ya no lo dejan: «Producto sin uso de inventario» | Visto en la VM de ensayo (2026-12-09) |
 | **Cambiar el nombre** | Solo `PRODUCTOS.DESCRIPCION` | Visto (27) |
 | **Cambiar el departamento** | Solo `PRODUCTOS.DEPT` | Visto (27 y 30) |
 | **Cambiar el código** | Cambia `PRODUCTOS.CODIGO` y conserva el `ID` (lo demás sigue con el código de antes: arriba) | Visto (27) |
