@@ -333,9 +333,11 @@ public sealed class RegistroImpresiones(DbContext db, IPosParaImpresiones pos)
         return trabajo;
     }
 
-    public static string SalioAMedias(TrabajoImpresion t) =>
-        $"Salió a medias (la impresora contó {t.CarasContadas} de {t.Caras} caras): cobra solo lo que salió o márcala como no vendida; el papel no se "
-        + "cambia en una impresión incompleta.";
+    public static string SalioAMedias(TrabajoImpresion t) => t.CarasContadas == 0
+        ? $"La impresora contó 0 de {t.Caras} caras, y con esa cuenta el papel no se cambia. Si salió completa y era otro papel, cámbiale el "
+            + "precio (Ctrl+E); si no salió nada, márcala como no vendida."
+        : $"La impresora contó {t.CarasContadas} de {t.Caras} caras, y con esa cuenta el papel no se cambia. Si salió completa y era otro papel, "
+            + "cámbiale el precio (Ctrl+E); si faltaron caras, cobra lo que salió.";
 
     private Task<CostSettings> CostosDelTrabajoAsync(TrabajoImpresion trabajo, CancellationToken ct) =>
         CostosDelTrabajoAsync(trabajo.ImpresoraId, trabajo.SucursalId, ct);
@@ -604,7 +606,7 @@ public sealed class RegistroImpresiones(DbContext db, IPosParaImpresiones pos)
     }
 
     /// <summary>Lo que se midió de un trabajo guardado (su detalle), para volver a ponerle precio; vacío si no se puede leer.</summary>
-    private static JobAnalysis? AnalisisGuardado(TipoTrabajoImpresion tipo, string detalleJson, bool medido, int paginas, bool color, bool duplex, string tamano)
+    internal static JobAnalysis? AnalisisGuardado(TipoTrabajoImpresion tipo, string detalleJson, bool medido, int paginas, bool color, bool duplex, string tamano)
     {
         try
         {
@@ -858,7 +860,7 @@ public sealed class RegistroImpresiones(DbContext db, IPosParaImpresiones pos)
         bool SoloLoQueSalio);
 
     /// <summary>De dónde salió el margen de un trabajo («curva: …», «mayoreo: …»; 2026-11-08), guardado con su detalle; vacío en los de antes.</summary>
-    private static string? Margen(string? detalleJson)
+    internal static string? Margen(string? detalleJson)
     {
         if (detalleJson is null || !detalleJson.Contains("\"Margen\"", StringComparison.Ordinal))
             return null;

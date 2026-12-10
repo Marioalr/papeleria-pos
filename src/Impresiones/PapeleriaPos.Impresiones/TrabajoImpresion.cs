@@ -1,3 +1,5 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using PapeleriaPos.Nucleo;
 
 namespace PapeleriaPos.Impresiones;
@@ -348,6 +350,7 @@ public class TrabajoImpresion
         CarasContadas = contadas;
         if (Caras <= 0 || contadas >= Caras)
             return;
+        GuardarSinVerificar();
         var f = (double)contadas / Caras;
         (TintaC, TintaM, TintaY, TintaK) = (TintaC * f, TintaM * f, TintaY * f, TintaK * f);
         long Escalar(long centavos) => (long)Math.Round(centavos * f, MidpointRounding.AwayFromZero);
@@ -356,6 +359,49 @@ public class TrabajoImpresion
         CarasColor = Math.Min(CarasColor, contadas);
     }
 
+    /// <summary>La propiedad de <see cref="DetalleJson"/> con lo de antes de escalar (<see cref="GuardarSinVerificar"/>).</summary>
+    public const string SinVerificar = "SinVerificar";
+
+    /// <summary>
+    /// Antes de escalar por las caras contadas (2026-12-09, aprobado por la revisora): la tinta, los tres costos y las caras a color como se
+    /// midieron, en <see cref="DetalleJson"/> bajo «SinVerificar». Hoy nada los lee; quedan para que una cuenta que llegue tarde (una foto lenta
+    /// en la L5590) pueda volver a poner el costo. Se agrega al objeto que ya está, sin tocar lo demás («Ajustes», «Paginas», «Margen»). Si el
+    /// detalle no es un objeto JSON, o ya lo tiene, no se hace nada y el escalado sigue como siempre: nunca truena.
+    /// </summary>
+    private void GuardarSinVerificar()
+    {
+        try
+        {
+            if (JsonNode.Parse(DetalleJson) is not JsonObject detalle || detalle.ContainsKey(SinVerificar))
+                return;
+            detalle[SinVerificar] = new JsonObject
+            {
+                ["TintaC"] = TintaC, ["TintaM"] = TintaM, ["TintaY"] = TintaY, ["TintaK"] = TintaK,
+                ["CostoTintaCentavos"] = CostoTintaCentavos, ["CostoPapelCentavos"] = CostoPapelCentavos, ["CostoOtrosCentavos"] = CostoOtrosCentavos,
+                ["CarasColor"] = CarasColor,
+            };
+            DetalleJson = detalle.ToJsonString(ComoSeEscribe);
+        }
+        catch (Exception)
+        {
+            // Lo guardado es un extra: sin él, el trabajo se escala como siempre.
+        }
+    }
+
+    private static readonly JsonSerializerOptions ComoSeEscribe = new() { WriteIndented = true };
+
+    /// <summary>
+    /// Lo que dice «Revisar hojas» en F2 cuando la impresora contó menos caras. No da por hecho un atasco: una impresión lenta (una foto en la
+    /// L5590) puede salir después de que se cerró la cuenta (2026-12-09, propuesta aprobada por la revisora). Quien cobra ve la hoja.
+    /// </summary>
+    public static string RevisarHojas(int contadas, int caras) => contadas == 0
+        ? $"La impresora contó 0 de {caras} caras. Si salió completa, cóbrala como siempre; si no salió nada, márcala como no vendida."
+        : $"La impresora contó {contadas} de {caras} caras. Si salió completa, cóbrala como siempre; si faltaron caras, cobra lo que salió.";
+
+    /// <summary>Por qué «solo lo que salió» no se puede con cero caras contadas.</summary>
+    public const string NoContoNinguna =
+        "La impresora no contó ninguna cara. Si salió completa, cóbrala como siempre; si no salió nada, márcala como no vendida.";
+
     /// <summary>Con un atasco o una cancelación, se cobran solo las caras que salieron (el precio lo calcula quien llama).</summary>
     public void CobrarSoloLoQueSalio(long precioCentavos)
     {
@@ -363,7 +409,7 @@ public class TrabajoImpresion
             throw new InvalidOperationException($"«{Documento}» ya no está por cobrar.");
         if (!FaltaronCaras || CarasContadas == 0)
             throw new InvalidOperationException(CarasContadas == 0
-                ? "No salió ninguna cara: márcala como no vendida (atasco)."
+                ? NoContoNinguna
                 : "La impresora contó todas las caras de este trabajo.");
         if (PrecioCompletoCentavos is not null)
             throw new InvalidOperationException("Ya se cobra solo lo que salió.");

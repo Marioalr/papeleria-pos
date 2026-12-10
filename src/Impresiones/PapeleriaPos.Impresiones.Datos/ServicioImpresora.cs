@@ -513,6 +513,16 @@ public sealed class ServicioImpresora(DbContext db, IPosParaImpresiones pos)
     }
 
     /// <summary>
+    /// La última frase del aviso «Impresión incompleta» (2026-12-09): una impresión lenta también la da, si salió después de que se cerró la
+    /// cuenta.
+    /// </summary>
+    public const string AvisoPuedeSer = "Puede ser un atasco, una cancelación en el panel o una impresión lenta que la impresora contó tarde: revisa si salió.";
+
+    /// <summary>La misma frase para un póster, donde el driver también deja quitar pedazos.</summary>
+    public const string AvisoPuedeSerPoster = "Es un póster: puede que en el driver se quitaran algunos pedazos, o un atasco, una cancelación en el panel "
+        + "o una impresión lenta que la impresora contó tarde: revisa si salió.";
+
+    /// <summary>
     /// Lo que contó una impresora para un lote de sus trabajos (<see cref="PageAuditor"/>). Si faltaron caras, el costo baja a lo que
     /// salió y se avisa: puede ser un atasco o una cancelación en el panel de la impresora.
     /// </summary>
@@ -529,8 +539,8 @@ public sealed class ServicioImpresora(DbContext db, IPosParaImpresiones pos)
                     $"Impresión incompleta · {trabajo.Pc}\n«{trabajo.Documento}»: {cual} contó {trabajo.CarasContadas} de {trabajo.Caras} caras. "
                     + (trabajo.Nota?.Contains("Póster", StringComparison.Ordinal) == true
                         // Revisión del PR #264: en el póster, el driver deja no imprimir algunos pedazos.
-                        ? "Es un póster: puede que en el driver se quitaran algunos pedazos, o un atasco o una cancelación en el panel."
-                        : "Puede ser un atasco o una cancelación en el panel."),
+                        ? AvisoPuedeSerPoster
+                        : AvisoPuedeSer),
                     $"hojas:{trabajo.Id}");
         }
         await db.SaveChangesAsync(ct);
