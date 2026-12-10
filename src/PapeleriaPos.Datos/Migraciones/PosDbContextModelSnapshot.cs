@@ -4711,6 +4711,9 @@ namespace PapeleriaPos.Datos.Migraciones
                     b.Property<Guid?>("TurnoId")
                         .HasColumnType("TEXT");
 
+                    b.Property<Guid?>("TurnoPropioId")
+                        .HasColumnType("TEXT");
+
                     b.Property<DateTime?>("UltimoIntentoUtc")
                         .HasColumnType("TEXT");
 
@@ -4746,6 +4749,8 @@ namespace PapeleriaPos.Datos.Migraciones
 
                     b.HasIndex("TurnoId")
                         .IsUnique();
+
+                    b.HasIndex("TurnoPropioId");
 
                     b.HasIndex("VarianteId");
 

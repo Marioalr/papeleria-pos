@@ -163,8 +163,11 @@ public sealed class RecibirConEleventaTests : IAsyncLifetime
         await RecibirConEleventa.EncolarAsync(db, null, entrada.Id, [new(_catalogo.Azul, Cantidad.Piezas(3), 1500)], _base.Reloj.Ahora.UtcDateTime);
         await db.SaveChangesAsync();
 
-        // No lleva turno: el corte Z del último turno cierra el del puente aunque la recepción espere (sin red con eleventa).
-        Assert.True(await TurnoPropioEnEleventa.SeCierraAsync(db, Guid.NewGuid()));
+        // No lleva turno: no queda anotada en el turno del puente ni lo retiene; el corte Z del último turno lo cierra aunque la recepción espere
+        // (sin red con eleventa).
+        var propio = await TurnoPropioEnEleventa.ParaEscribirAsync(db, 4, 0, _base.Reloj.Ahora.UtcDateTime);
+        await db.SaveChangesAsync();
+        Assert.True((await TurnoPropioEnEleventa.ComoVaAsync(db, propio.Id)).Termino);
         Assert.True(TipoEnvioEleventa.Recepcion.SinTurno());
     }
 

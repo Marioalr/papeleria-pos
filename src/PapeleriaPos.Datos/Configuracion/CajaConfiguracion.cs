@@ -138,6 +138,8 @@ internal sealed class EnvioAEleventaConfiguracion : IEntityTypeConfiguration<Env
         b.HasIndex(e => e.EntradaInventarioId).IsUnique();
         // La bandeja se recorre por estado y en orden; una devolución busca el ticket por el folio de eleventa.
         b.HasIndex(e => new { e.Estado, e.CreadoUtc });
+        // Lo que fue a cada turno del puente (A11-61): quién escribió en él y qué sigue sin confirmarse ahí.
+        b.HasIndex(e => e.TurnoPropioId);
         b.HasIndex(e => e.FolioEleventa);
         b.Property(e => e.Error).HasMaxLength(500);
     }

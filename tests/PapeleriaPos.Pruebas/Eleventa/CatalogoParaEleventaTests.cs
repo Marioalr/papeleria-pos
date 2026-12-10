@@ -341,8 +341,10 @@ public class CatalogoParaEleventaTests
             new EnvioAEleventa { Tipo = TipoEnvioEleventa.Departamento, DepartamentoId = c.Escritura.Id, CreadoUtc = Ahora });
         await db.SaveChangesAsync();
 
-        // Sin turnos abiertos aquí, el cierre que se manda cierra el turno del puente: el catálogo no lleva turno.
-        Assert.True(await TurnoPropioEnEleventa.SeCierraAsync(db, Ids.Nuevo()));
+        // El cierre que se manda cierra el turno del puente: el catálogo no lleva turno, no queda anotado en él ni lo retiene.
+        var propio = await TurnoPropioEnEleventa.ParaEscribirAsync(db, 4, 0, Ahora);
+        await db.SaveChangesAsync();
+        Assert.True((await TurnoPropioEnEleventa.ComoVaAsync(db, propio.Id, Ids.Nuevo())).Termino);
     }
 
     [Fact]

@@ -184,4 +184,12 @@ public class EnvioAEleventa
     /// recepción lleva un recibo por producto: van en <see cref="RecepcionEleventaRenglon.ReciboEleventa"/>.
     /// </summary>
     public int? IdEleventa { get; set; }
+
+    /// <summary>
+    /// Con turno propio, el turno del puente (<see cref="TurnoPropioDeEleventa.Id"/>) al que fue su último intento: el que escribió o el que
+    /// lo encontró allá («ya estaba» deja el del intento que lo escribió). Con esto se sabe qué turnos del POS escribieron en cada turno del
+    /// puente y qué pudo quedar allá sin confirmarse, sin comparar horas (auditoría 2, A11-61). Vacío si no se ha intentado, si no lleva
+    /// turno (<see cref="TiposDeEnvioEleventa.SinTurno"/>), sin turno propio, o si eleventa lo perdió al restaurarse.
+    /// </summary>
+    public Guid? TurnoPropioId { get; set; }
 }

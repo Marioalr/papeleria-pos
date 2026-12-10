@@ -117,7 +117,11 @@ public sealed class TurnoPropioCerrado(DateTime cerradoLocal) : InvalidOperation
 /// </param>
 /// <param name="Cajero">De quién es el turno del POS que se cortó: lo que dice el movimiento de lo que faltó o sobró.</param>
 /// <param name="AbiertoLocal">Cuándo se abrió ese turno del POS.</param>
-public sealed record CorteDelPos(bool CierraElTurno, string? Cajero = null, DateTime? AbiertoLocal = null);
+/// <param name="SoloEse">
+/// Sin corte del POS: el puente cierra su turno porque terminó (auditoría 2, A11-61). Solo ese, por su número o su <c>INICIO_EN</c>; si el
+/// abierto allá es otro (uno que esta base no recuerda), no hay nada que cerrar: a ese lo adopta lo siguiente que se escriba.
+/// </param>
+public sealed record CorteDelPos(bool CierraElTurno, string? Cajero = null, DateTime? AbiertoLocal = null, bool SoloEse = false);
 
 /// <param name="ProductoId"><c>PRODUCTOS.ID</c> de eleventa; vacío si eleventa no lo tiene: entonces va como artículo común.</param>
 /// <param name="Nombre">Para el artículo común; los de eleventa llevan su propio nombre.</param>
