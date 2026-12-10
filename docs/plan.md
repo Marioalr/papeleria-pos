@@ -3437,6 +3437,29 @@ rechazaba con «La lista cambió al abrir F2: revisa y vuelve a dar Enter», y l
   Para el teclado, lo único distinto de antes: abierto F2 desde un ticket, pasar a otra tarjeta y dar Enter ahora la agrega; antes
   cerraba sin agregarla.
 
+### 2026-12-09: la temporada vacacional en la matriz (depuración, conteo, fotos y temporada)
+
+El dueño pidió aprovechar la temporada vacacional (del 19–20 de diciembre al 5 de enero; fechas aproximadas) para
+avanzar la depuración y el conteo de la base de eleventa de la matriz y, también, la unión con el central. Pidió además
+ahorrar pasos sin dejar de recorrer toda la tienda. Lo que se decidió (el detalle, con los datos de la tienda, está fuera
+del repositorio):
+
+| Qué | Cómo | Estado |
+|---|---|---|
+| El conteo | Con el celular ([el conteo hacia eleventa](propuestas/conteo-del-celular-a-eleventa.md)), en un solo recorrido por zonas de la tienda y no por departamento: los departamentos de eleventa no reparten el trabajo y los nuevos esperan al central. Con la tienda abierta, en las horas tranquilas. Cuenta y acepta el dueño; con una persona, lo que no alcance en el periodo sigue en enero, de lo que más importa a lo que menos | Por hacer |
+| El toque | Cada producto se toca una vez: se cuenta completo en una sola lista (las listas no se suman), se le toma la foto si no tiene, y lo que pide una decisión del dueño se aparta para resolverlo en la PC. Ningún producto detiene el recorrido | Por hacer |
+| Lo pequeño que se vende suelto | En su propia lista y en ratos tranquilos. Primero se ordena: se separa lo mezclado y se acomoda lo regado. Los paquetes abiertos se rearman con su cuenta exacta y se sellan, y después se cuenta lo que queda suelto. Sin comprar nada | Por hacer |
+| Lo que ya se usa y lo nuevo | El conteo con el celular ya funciona en la matriz: las listas se aceptan en la caja principal y «Mandar los conteos a eleventa» está prendido. Se prendió el 2026-11-29 siguiendo la guía de ese día (tres productos); el dueño confirmó que funcionó. La entrega 4 de [la propuesta](propuestas/conteo-del-celular-a-eleventa.md) no se hizo: en la tienda no hay un eleventa de ensayo. Todavía no es periódico, y el recorrido es el primer conteo completo de la tienda. Lo nuevo es recorrerla toda, por partes y sin día D, con las fotos en el mismo toque; se prueba el 19–20 de diciembre en una estantería. Antes, una sesión ensaya una lista grande con una copia en la PC de desarrollo, y el dueño revisa en eleventa el kardex de un ajuste del POS | Por hacer |
+| Si algo no cuadra | Primero, listas del tamaño de las que ya funcionaron; si no basta, se apaga el interruptor y se sigue con la lista por capturar | — |
+| El aviso «ya contado hace poco» | Al abrir una lista en la caja, cada producto con un conteo del celular aceptado en los últimos 14 días dice cuándo y cuánto. Solo avisa: no cambia cómo se aplica | Por hacer, para el instalador del 19–20 |
+| Teclear en eleventa | Con el interruptor prendido no hace falta. Si se apaga, o para un producto que eleventa no tomó: ningún ajuste a mano, salvo sin nada de ese producto en camino a eleventa, y tecleando la diferencia de la lista sobre lo que eleventa dice en ese momento (auditoría 2, A11-55) | — |
+| Los nombres | El dueño los corrige a mano en eleventa, desde la PC y con la foto del producto, sin regresar al anaquel. Lo que el POS aún no lee sigue como mejora del POS | En curso desde el 2026-11-27 |
+| Los servicios | Se marcan «no usa inventario» en eleventa, primero uno. La mercancía no | Por hacer |
+| Las fotos y la temporada | Las fotos se toman en el mismo toque del conteo (la app escanea dentro de «Fotos de productos» desde la 0.5.12). Lo de Navidad se cuenta y se fotografía al quitar la mesa, y la temporada se termina después del 1 de enero | Por hacer |
+| Lo que no se contó | Al final, la lista de lo que tiene existencia en eleventa y no se contó, sacada de las listas aceptadas del POS (una copia de su respaldo, leída solo en las listas y borrada al terminar; fuera del repositorio), cuando termine el recorrido; el dueño decide cada uno | Después del periodo |
+| El central | No se enciende en el periodo. Lo que se limpie en la matriz es lo que tendrá su catálogo ([catálogo único, decisión 1](propuestas/central-catalogo-unico.md#1-el-catálogo-maestro-es-el-de-la-matriz)). Los departamentos se ordenan desde el central | — |
+| La tienda | En la matriz, mientras se cuenta, no se instala nada que toque el conteo, el puente ni la conexión de los celulares. Lo demás va en un instalador de fin de semana, con el sí del dueño | — |
+
 ## Recomendaciones
 
 Lo que se propuso y el dueño dejó para después. Se retoma cuando toque, sin volver a preguntar lo que ya se contestó.
@@ -3695,9 +3718,11 @@ Depuración del inventario (antes del piloto, [ver arriba](#depuración-del-inve
   (falta esa decisión en la depuración y la opción en la ficha; tampoco existe todavía la decisión «es equipo»)
 - [ ] ~~Conteo físico completo: reemplaza todas las existencias de eleventa~~ **Sin día D** (dueño, 2026-11-28): se cuenta
   por partes, con el conteo cíclico ([catálogo único](propuestas/central-catalogo-unico.md#5-las-existencias-no-necesitan-día-d))
+- [ ] La depuración y el conteo de la temporada vacacional, en un solo recorrido por zonas
+  ([2026-12-09](#2026-12-09-la-temporada-vacacional-en-la-matriz-depuración-conteo-fotos-y-temporada))
 - [ ] Revisar los productos con el mismo nombre: pueden ser el mismo dado de alta dos veces o productos distintos, y
-  varios tienen precio distinto (la lista, con los datos reales, está fuera del repositorio, junto a la copia de
-  eleventa, en `depuracion-pendientes.md`)
+  varios tienen precio distinto (la lista, con los datos reales, está fuera del repositorio: es la de la depuración de
+  nombres del 2026-11-27)
 - [ ] Para que las familias de la búsqueda salgan completas (análisis de los nombres, 2026-10-11):
   - corregir los errores de dedo (la lista está en el mismo archivo);
   - escribir el surtido de una sola forma (hoy hay más de diez) y las medidas igual («1.0 mm», «250 ml», «#9», «C/12»);
