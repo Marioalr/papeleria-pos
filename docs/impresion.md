@@ -678,8 +678,9 @@ al elegir un trabajo:
   permiso, etiqueta y búsqueda, y otros días en F2. Guardar cotizaciones ya está (2026-11-08).
 - **El detector de documentos comunes, el celular y las copias del panel sin registrar:** Control Print nunca los tuvo; van
   [abajo](#lo-que-control-print-nunca-tuvo-y-cómo-entraría).
-- **Varias impresoras:** las dos WF-6590 y la L5590, en esta vuelta. De la L5590 falta revisar en la tienda su spool, su SNMP y si
-  su página de estado da el nivel de su caja de mantenimiento (la tiene: la C9344).
+- **Varias impresoras:** las dos WF-6590 y la L5590, en esta vuelta. De la L5590 falta revisar en la tienda su renglón en el
+  registro de la caja, si sus trabajos se pueden medir (EMF) y si su página de estado da el nivel de su caja de mantenimiento (la tiene:
+  la C9344); lo que contesta por SNMP ya lo vio el dueño el 2026-12-09 ([arriba](#varias-impresoras)).
 - **Los avisos de hojas faltantes en la PC que imprimió:** hoy van a los avisos del dueño (en pausa con Telegram); la caja que
   imprimió no se entera. Desde el 2026-11-28 hay dónde: el «!» de arriba ([los avisos](#los-avisos-de-arriba-de-la-caja)) con un
   aviso solo para esa caja (`CajaId`); falta pasarlos ahí.
@@ -797,7 +798,8 @@ Print ([analizarlos](#analizarlos)).
     con [las curvas del margen](#las-curvas-del-margen).
   - La hora pico va de las 18:00 a las 21:00; lo más en 15 minutos fueron 23 trabajos.
 - **La tienda** (sábado y domingo): las colas de cada PC (nombre, driver, puerto y a qué impresora van), la IP, la serie y el
-  contador de las tres impresoras, qué contesta la L5590 por SNMP, si guarda los trabajos en EMF y qué dice de su caja de mantenimiento,
+  contador de las tres impresoras, de la L5590 su renglón en el registro de la caja, si guarda los trabajos en EMF y qué dice de su caja de
+  mantenimiento (por SNMP ya contestó, 2026-12-09),
   y cómo se usa Control Print en el mostrador: lo que no puede faltar el día que se quite. La lista está en [la guía del fin de
   semana](pruebas-en-tienda.md#varias-impresoras-y-control-print-en-la-caja-principal).
 - **Windows:** el agente con varias colas a la vez, medir el spool de la L5590, cotizar un PDF con contraseña de propietario y

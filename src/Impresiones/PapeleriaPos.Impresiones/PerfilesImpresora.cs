@@ -13,8 +13,8 @@ public sealed record PerfilDeImpresora(
 
 /// <summary>
 /// Los modelos de impresora que conoce el módulo (2026-11-03): la WF-6590, con la que nació Control Print y que se midió y se leyó en la
-/// tienda, y la EcoTank L5590, que todavía no del todo (su spool y si su página da el nivel de la caja se revisan en la tienda,
-/// docs/pruebas-en-tienda.md). La L5590 sí tiene caja de mantenimiento, la C9344 (C12C934461; el dueño, 2026-12-09, y el manual de Epson
+/// tienda, y la EcoTank L5590, que todavía no del todo: por SNMP contesta como la WF-6590 (el dueño, 2026-12-09), y su spool y si su página da
+/// el nivel de la caja se revisan en la tienda (docs/pruebas-en-tienda.md). La L5590 sí tiene caja de mantenimiento, la C9344 (C12C934461; el dueño, 2026-12-09, y el manual de Epson
 /// para Latinoamérica): su precio y cuántas caras dura los escribe el dueño en sus costos, porque Epson no dice cuánto dura. Los
 /// consumibles de la L5590 salen de la ficha de Epson para Latinoamérica (C11CK57301, consultada el 2026-11-03) sin precios: el precio de
 /// cada botella lo escribe el dueño en la Configuración.
@@ -26,8 +26,9 @@ public static class PerfilesImpresora
 
     public static readonly PerfilDeImpresora L5590 = new(PerfilImpresora.L5590, "Epson EcoTank L5590", "L5590", "EPSON L5590 Series",
         ConBotellas: true, ConCajaDeMantenimiento: true,
-        PorVerificar: "Por verificar en la tienda: si Windows guarda sus trabajos en EMF y si su página de estado da el nivel de su caja de "
-            + "mantenimiento (la C9344). Su caja no se cobra hasta que escribas su precio y cuántas caras dura en sus costos.");
+        PorVerificar: "Por verificar en la tienda: su renglón en el registro de la caja, si sus trabajos se pueden medir (EMF) y si su página "
+            + "de estado da el nivel de su caja de mantenimiento (la C9344). Su caja no se cobra hasta que escribas su precio y cuántas caras "
+            + "dura en sus costos.");
 
     public static IReadOnlyList<PerfilDeImpresora> Todos { get; } = [WF6590, L5590];
 
