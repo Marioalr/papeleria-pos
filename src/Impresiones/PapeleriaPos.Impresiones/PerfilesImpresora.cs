@@ -13,8 +13,9 @@ public sealed record PerfilDeImpresora(
 
 /// <summary>
 /// Los modelos de impresora que conoce el módulo (2026-11-03): la WF-6590, con la que nació Control Print y que se midió y se leyó en la
-/// tienda, y la EcoTank L5590, que todavía no (su spool, su SNMP y su caja de mantenimiento se revisan en la tienda,
-/// docs/pruebas-en-tienda.md; la ficha de Epson lista una que se cambia, la C12C934461, y la Configuración deja ponérsela). Los
+/// tienda, y la EcoTank L5590, que todavía no del todo: por SNMP contesta como la WF-6590 (el dueño, 2026-12-09), y su spool y si su página da
+/// el nivel de la caja se revisan en la tienda (docs/pruebas-en-tienda.md). La L5590 sí tiene caja de mantenimiento, la C9344 (C12C934461; el dueño, 2026-12-09, y el manual de Epson
+/// para Latinoamérica): su precio y cuántas caras dura los escribe el dueño en sus costos, porque Epson no dice cuánto dura. Los
 /// consumibles de la L5590 salen de la ficha de Epson para Latinoamérica (C11CK57301, consultada el 2026-11-03) sin precios: el precio de
 /// cada botella lo escribe el dueño en la Configuración.
 /// </summary>
@@ -24,10 +25,10 @@ public static class PerfilesImpresora
         ConBotellas: false, ConCajaDeMantenimiento: true, PorVerificar: null);
 
     public static readonly PerfilDeImpresora L5590 = new(PerfilImpresora.L5590, "Epson EcoTank L5590", "L5590", "EPSON L5590 Series",
-        ConBotellas: true, ConCajaDeMantenimiento: false,
-        PorVerificar: "Por verificar en la tienda: si Windows guarda sus trabajos en EMF, qué contesta por SNMP (niveles, contador, serie) y su "
-            + "caja de mantenimiento (Control Print dice que no tiene; la ficha de Epson lista una que se cambia, la C12C934461: si la tiene, "
-            + "escribe su precio y cuántas caras dura en sus costos).");
+        ConBotellas: true, ConCajaDeMantenimiento: true,
+        PorVerificar: "Por verificar en la tienda: su renglón en el registro de la caja, si sus trabajos se pueden medir (EMF) y si su página "
+            + "de estado da el nivel de su caja de mantenimiento (la C9344). Su caja no se cobra hasta que escribas su precio y cuántas caras "
+            + "dura en sus costos.");
 
     public static IReadOnlyList<PerfilDeImpresora> Todos { get; } = [WF6590, L5590];
 
@@ -44,7 +45,8 @@ public static class PerfilesImpresora
 
     /// <summary>
     /// Lo propio de una impresora nueva de ese modelo: la WF-6590 usa los consumibles de la sucursal (los mismos cartuchos que la otra);
-    /// la L5590, sus botellas, sin caja de mantenimiento, con lo que gasta de luz y sin precios (los escribe el dueño).
+    /// la L5590, sus botellas, con lo que gasta de luz y sin precios (los escribe el dueño); su caja de mantenimiento, también hasta que el dueño
+    /// escribe su precio y cuántas caras dura (Epson no dice cuánto dura una C9344 y no se inventa).
     /// </summary>
     public static CostosDeImpresora? CostosIniciales(PerfilImpresora perfil) => perfil switch
     {

@@ -229,7 +229,7 @@ public sealed class CostSettings
     {
         foreach (var c in new[] { Black, Cyan, Magenta, Yellow })
             if (c.Price <= 0) yield return $"Cartucho {c.Name}";
-        // Una impresora sin caja de mantenimiento (la L5590, 2026-11-03) no dura caras por caja: no le falta su precio.
+        // Una caja que no dura caras (no está en los costos: la L5590 hasta que se le escribe la suya) no cobra nada: no le falta su precio.
         if (Maintenance.PagesPerBox > 0 && Maintenance.BoxPrice <= 0) yield return "Caja de mantenimiento";
         foreach (var p in Papers.Where(p => p.Group == "Normal" && p.PricePerSheet <= 0))
             yield return $"Papel {p.Size} normal";

@@ -519,9 +519,9 @@ public sealed record HojaLlenaDto(int Numero, string Nombre, long TintaCentavos)
 /// <summary>Los consumibles propios de una impresora (2026-11-03): la tinta de la L5590 va en botellas y no usa los cartuchos de la sucursal.</summary>
 /// <param name="Numero">El de la impresora.</param>
 /// <param name="Tintas">Negro, Cian, Magenta y Amarillo: el precio de cada botella (o cartucho) y lo que rinde.</param>
-/// <param name="CajaMantenimiento">El precio de su caja de mantenimiento; vacío: no tiene.</param>
+/// <param name="CajaMantenimiento">El precio de su caja de mantenimiento; vacío: no está en sus costos (no se cobra).</param>
 /// <param name="Faltan">Los precios que le faltan (en cero).</param>
-/// <param name="PaginasPorCaja">Las caras que dura su caja de mantenimiento; vacío: no tiene.</param>
+/// <param name="PaginasPorCaja">Las caras que dura su caja de mantenimiento; vacío: no está en sus costos (no se cobra).</param>
 /// <param name="Margenes">Sus propios márgenes (2026-11-08); vacío: los de la sucursal.</param>
 public sealed record ConsumiblesImpresoraDto(
     int Numero, string Nombre, PerfilImpresora Perfil, IReadOnlyList<CartuchoCostoDto> Tintas, decimal? CajaMantenimiento, IReadOnlyList<string> Faltan,

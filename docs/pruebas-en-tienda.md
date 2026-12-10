@@ -1900,12 +1900,28 @@ repositorio.
    que dice ser, si da sus niveles, su contador, su serie, si el estado Epson «st» contesta (y si sus contadores de color y B/N suman
    el total) y si su página tiene la barra de la caja de mantenimiento. Las dos WF-6590 tienen que salir como la de Control Print.
 3. **La L5590, lo que está por verificar:**
-   - **Si tiene caja de mantenimiento:** Control Print dice que no; la ficha de Epson lista una que se cambia, la C12C934461. Mirar su
-     panel (estado de los consumibles) y la tapa. Si la tiene, anotar lo que dice que le queda; en el POS se le pone en
-     Configuración › Impresoras e impresiones › Costos, en el renglón «Caja de mantenimiento» de la L5590: su precio y cuántas caras
-     dura (los dos, y Enter).
-   - **Sus niveles:** si el diagnóstico da números o solo «-3: queda algo» (una EcoTank puede no medir su tinta: entonces no hay avisos
-     ni calibración de su tinta) y si «Black», «Cyan»… están en los suministros 1 a 4.
+   - **Su caja de mantenimiento (la tiene: la C9344).** Epson no dice cuántas caras dura, y sin ese número no se cobra. Anotar:
+     - si el diagnóstico de arriba dio la barra de su caja (entonces el POS ve su nivel y saca solo cuántas caras dura, como en la
+       WF-6590);
+     - qué dicen de la caja su panel y la utilidad de Epson en Windows (el estado de la impresora), y si es un número (un porcentaje) o
+       solo un dibujo o un aviso;
+     - si la caja puesta es con la que vino la impresora o ya se cambió alguna vez (y cuándo).
+
+     Cuántas caras dura, sin inventarlo:
+     - **Si la caja es la que traía la impresora** (nunca se ha cambiado): el contador de caras de la impresora de hoy se acerca a lo que
+       dura una caja, un poco de menos porque todavía no se llena. Una sola lectura, sin esperar: el contador está en la Configuración, en
+       el renglón «Leída a las … · contador N caras» de la L5590. El día que se cambie, el contador de ese día es lo que duró la caja
+       entera, y se corrige.
+     - **Si el panel o la utilidad dan un porcentaje:** anotar el porcentaje y el contador, y otra vez cuando haya subido al menos 5
+       puntos: caras por caja = las caras entre las dos lecturas ÷ los puntos que subió × 100 (ejemplo inventado: 4,000 caras en
+       8 puntos → 50,000 caras).
+     - **Sin porcentaje y ya cambiada:** con la que sigue, el contador el día que se pone y el día que la impresora pide cambiarla.
+
+     En el POS va en Configuración › Impresoras e impresiones › Costos, en el renglón «Caja de mantenimiento» de la L5590: su precio y
+     cuántas caras dura (los dos, y Enter). Solo cuenta cuando ya están los precios de sus botellas. Un precio de $0.00 con caras deja a
+     toda la L5590 cobrando como una WF-6590 («le falta un precio») hasta que se escribe el precio.
+   - **Sus niveles y su contador por SNMP:** ya se vieron (el dueño, 2026-12-09: números en los suministros 1 a 4, el contador sube 1
+     con una hoja de prueba); no hay que volver a verificarlos.
    - **Lo que cuestan sus botellas T544** (lo que paga el dueño), para escribirlo en Configuración › Impresoras e impresiones › Costos:
      mientras falten, lo que salga de la L5590 se cobra como en una WF-6590.
 4. **Las colas de cada PC que imprime** (en cada una, en PowerShell, solo leer; en la caja principal solo con el visto bueno del
@@ -2080,7 +2096,7 @@ lo que las haría confiables, con hojas de prueba. Se hace a la par de las accio
    vendida».
 
 **Qué anotar:** la IP y la serie de cada impresora y su número en el POS; qué cola de cada PC va a cuál; lo que contestó la L5590
-(niveles, contador, caja de mantenimiento, EMF); el precio de sus botellas; lo que no puede faltar de Control Print; lo que dijo el
+(niveles, contador, EMF, y de su caja de mantenimiento: lo que dicen su panel y la utilidad de Epson, y si es la de fábrica); el precio de sus botellas; lo que no puede faltar de Control Print; lo que dijo el
 análisis de sus datos; y de las tarjetas «Copias o celular»: si el contador de la L5590 subió bien, qué PC imprimen en ella, cuánto tardó
 cada tarjeta y si cuadró lo del día.
 
@@ -2305,7 +2321,8 @@ configuración y exportar el registro del Tenda (un reinicio lo borra).
    - de cada caja, los registros del Visor de eventos para buscar las caídas pasadas
      ([cuáles](notas.md#red-de-la-tienda)), y si el registro Dhcp-Client está activado.
 2. **Impresoras** (1 a 2 h):
-   - lectura SNMP de las dos WF-6590 y de la L5590 (serie, contador y niveles), la de la L5590 por primera vez, con
+   - lectura SNMP de las dos WF-6590 y de la L5590 (serie, contador y niveles; lo de la L5590 ya lo vio el dueño el 2026-12-09, aquí se
+     guarda su diagnóstico, que también dice si su página da la barra de la caja de mantenimiento), con
      `diagnosticar-impresoras` ([cómo](#varias-impresoras-y-control-print-en-la-caja-principal));
    - dos tickets al mismo tiempo desde las dos cajas a la impresora de tickets, para ver si espera o rechaza; con la
      caja nueva, que el segundo diga «espera a la impresora» y salga solo después, una sola vez; si alguno dice «no
