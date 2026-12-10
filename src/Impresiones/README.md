@@ -190,6 +190,15 @@ Lo que se ve y por qué: [docs/impresion.md](../../docs/impresion.md#varias-impr
   es una cola sin número (la primera impresora): la caja 2 del piloto no cambia. Los trámites ofrecen primero todas las colas de los
   agentes (`IPanelDeTramites.ColasDelAgente`, `ImpresorasParaTramites.ElegirDeVarias`; `PanelDeTramitesDeWindows` las recibe de
   `MainWindow`), todas con `LaMideElAgente`: las copias de más de cualquiera salen en F2.
+- **«Colas de esta PC» (2026-12-09):** desde Configuración › Impresoras, sin editar caja.json. Las colas vigiladas son una sola lista,
+  `ColasDeEstaCaja`, que piden cada vez el cuadro del driver (`OpcionesDelDriverDeWindows`), el panel de los trámites y los agentes
+  (`AgentesDeLasColas`: al guardar se detienen del todo los que salen o cambian de número y arrancan los nuevos, sin cerrar la caja). La
+  sección (`ColasDeEstaPc.razor`) habla con `IColasDeEstaPc`, que en Windows es `ColasDeEstaPcDeWindows`: lee las colas como Get-Printer,
+  guarda con `ConfiguracionCaja.GuardarColas` (la de los trámites en `ColaImpresion`; todas, con su número, en `ColasImpresion`) y cambia
+  «Conservar documentos impresos». Si Windows no lo deja con los derechos de la caja, la caja se lanza elevada con `--conservar`
+  (`ModoConservar`: la cola en Base64, atendido antes de todo en `App.OnStartup`; solo cambia ese atributo de una cola de esta PC). Los
+  avisos de cada cola son los de `AvisosDeUnaCola`, los mismos del agente. Lo que se cambia va al registro de la caja y a la bitácora
+  (`POST …/impresoras/colas-de-caja`), sin nombres de documentos.
 - **Lo que llega del agente** trae el número de su impresora (`TrabajoMedidoDto.Impresora`); `RegistroImpresiones.RegistrarAsync` lo
   busca (`ServicioImpresora.ParaElTrabajoAsync`): sin número, la primera; con uno que no existe, la primera con una nota y un aviso por el
   puerto (`AvisoImpresiones.Impresora`, una vez por caja y número). Las copias
@@ -426,7 +435,8 @@ una sola para toda la base.
 | `src/PapeleriaPos.Servicio/Program.cs` | Ya llama a `AgregarImpresiones` y monta la API: solo si eso cambia |
 | `src/PapeleriaPos.Interfaz` (`ClienteCaja.cs`, `Transporte.cs`, `TicketsEnEspera.cs`, `Componentes/ImpresionesPorCobrar.razor`, `TarjetaDelContador.razor`, `ConfiguracionImpresora.razor`, `ProbadorCurvas.razor` y `GraficaCurva.razor` (las curvas del margen), `Cotizar.razor`, `PantallaVenta.razor`, `EstadoCaja.razor`, `DevolverCancelar.razor`, `wwwroot/caja.css`) | Si cambian los contratos o la API que usa la interfaz: con quien la trabaja |
 | `src/PapeleriaPos.Interfaz/TramiteEnCurso.cs` (arma el nombre del trabajo de un trámite con `TrabajoDeTramite` y lo anota en `TrabajosDeTramites` antes de mandarlo), `src/PapeleriaPos.Caja/MainWindow.xaml.cs` (le da el mismo `TrabajosDeTramites` al agente) y `ConfiguracionImpresora.razor` («Incluida en su trámite») | Si cambia cómo se nombra, se anota o se reconoce el trabajo de un trámite |
-| `src/PapeleriaPos.Caja/MainWindow.xaml.cs` | Si cambia cómo se arrancan los agentes (uno por cola de `ColaImpresion` y `ColasImpresion`, con `ColasDeLaCaja`; sus avisos van al registro de la caja) o el medidor de PDF |
+| `src/PapeleriaPos.Caja/MainWindow.xaml.cs` | Si cambia cómo se arrancan los agentes (uno por cola de `ColasDeEstaCaja`, con `AgentesDeLasColas`; sus avisos van al registro de la caja) o el medidor de PDF |
+| `src/PapeleriaPos.Caja/ColasDeEstaPcDeWindows.cs`, `src/PapeleriaPos.Interfaz/Componentes/ColasDeEstaPc.razor` | Si cambia «Colas de esta PC»: cómo se leen las colas, cómo se guarda o cómo se pide «Conservar» como administrador |
 | `src/PapeleriaPos.Herramientas` (`Program.cs`: `importar-control-print`, `recopilar-control-print`, que solo pone el teclado y Ctrl+C, `analizar-control-print` y `diagnosticar-impresoras`, que solo pone la red; `Prueba/PreparacionPrueba.cs`: las 4 impresiones por cobrar de la base de la prueba) | Si cambia lo que usan |
 | `scripts/recopilar-control-print.cmd` y `.github/workflows/herramientas.yml` (las herramientas en un solo `.exe` para la caja 2) | Si cambian las opciones de `recopilar-control-print` |
 | `tests/PapeleriaPos.Pruebas` (`Servicio/ImpresionesApiTests.cs`, `ImpresoraApiTests.cs`, `PruebaApiTests.cs`, `ControlPrintEnLaCajaTests.cs`, `ImpresionesEnEleventaTests.cs`, `CostosImpresionApiTests.cs`, `CurvasDelMargenApiTests.cs`, `Interfaz/TarjetasControlPrintEnLaVentaTests.cs`, `TiendaNuevaEnLaCajaTests.cs` (el editor de costos), `CurvasDelMargenEnLaCajaTests.cs`; y `PapeleriaPos.Pruebas.csproj`, que enlaza el Control Print falso) | Si cambia lo que la API responde |

@@ -147,6 +147,37 @@ public sealed record ConfiguracionCaja(
             Archivo = Guardada,
             LlavesDelArchivo = [],
         };
+        nueva.Escribir();
+        return nueva;
+    }
+
+    /// <summary>
+    /// Las colas que vigila, desde Configuración › Impresoras e impresiones › «Colas de esta PC» (2026-12-09): la primera, la de los trámites, en
+    /// <c>ColaImpresion</c>; todas, esa incluida, con su número en <c>ColasImpresion</c> (así nada depende de «la primera activa»). Se escribe
+    /// entero, con cada llave una vez. Nunca en la caja de prueba: su caja.json es otro y aquí se escribiría el de la caja de verdad.
+    /// </summary>
+    public ConfiguracionCaja GuardarColas(IReadOnlyList<ColaVigilada> colas)
+    {
+        var nueva = ConColas(colas);
+        nueva.Escribir();
+        return nueva;
+    }
+
+    /// <summary>Con esas colas, sin escribirla (lo que <see cref="GuardarColas"/> escribe).</summary>
+    internal ConfiguracionCaja ConColas(IReadOnlyList<ColaVigilada> colas) =>
+        Prueba
+            ? throw new InvalidOperationException("En la caja de prueba las colas no se cambian desde aquí.")
+            : this with
+            {
+                ColaImpresion = colas.FirstOrDefault()?.Cola,
+                ColasImpresion = colas.Count == 0 ? null : JsonSerializer.SerializeToElement(colas.Select(c => new { c.Cola, c.Impresora })),
+            };
+
+    /// <summary>Como la escribe <see cref="Guardar"/>: el texto de caja.json.</summary>
+    internal string ComoTexto() => JsonSerializer.Serialize(this, Json);
+
+    private void Escribir()
+    {
         Directory.CreateDirectory(Path.GetDirectoryName(Guardada)!);
         // Primero a un archivo aparte, hasta el disco, y después se cambia de un jalón: si se va la luz a media escritura (puede
         // pasar cuando la caja guarda sola la dirección nueva de la caja principal, en plena falla de la red), caja.json no queda
@@ -154,11 +185,10 @@ public sealed record ConfiguracionCaja(
         var nuevoArchivo = Guardada + ".nuevo";
         using (var archivo = new FileStream(nuevoArchivo, FileMode.Create, FileAccess.Write, FileShare.None))
         {
-            archivo.Write(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(nueva, Json)));
+            archivo.Write(Encoding.UTF8.GetBytes(ComoTexto()));
             archivo.Flush(flushToDisk: true);
         }
         File.Move(nuevoArchivo, Guardada, overwrite: true);
-        return nueva;
     }
 }
 
@@ -260,8 +290,35 @@ public partial class MainWindow : Window
         // Cotizar: el PDF se mide aquí, en la PC donde está; el precio lo pone la caja principal.
         servicios.AddSingleton<IMedidorPdf, MedidorPdfWindows>();
         // Y el cuadro del driver (2026-11-29): cotizar con lo que se elige en las Preferencias de impresión de Epson.
-        servicios.AddSingleton<IOpcionesDelDriver>(new OpcionesDelDriverDeWindows(this,
-            ColasDeLaCaja.Leer(configuracion.ColaImpresion, configuracion.ColasImpresion).Colas, () => Vista.WebView?.Focus()));
+        // Las colas que vigila esta caja (2026-12-09): una sola lista que cambia desde Configuración › Impresoras e impresiones › «Colas de esta PC», sin
+        // cerrar la caja. La leen el cuadro del driver, el panel de los trámites y los agentes, cada vez.
+        var colasDeEstaCaja = ColasDeEstaCaja.De(configuracion.ColaImpresion, configuracion.ColasImpresion);
+        _agentesDeLasColas = new AgentesDeLasColas(colasDeEstaCaja, (cola, ultimo) =>
+        {
+            var contingencia = _contingenciaDelAgente ?? throw new InvalidOperationException("la caja todavía no abre su venta; empieza al abrirla.");
+            var agente = new AgenteImpresion(cola.Cola, trabajo =>
+            {
+                if (conexion.CajaId is not { } caja)
+                    throw new InvalidOperationException("La caja todavía no está dada de alta.");
+                contingencia.EncolarImpresion(trabajo with { CajaId = caja, AtendioId = conexion.UsuarioEnCaja });
+                return Task.CompletedTask;
+            }, configuracion.QuitarImpresos, _trabajosDeTramites, cola.Impresora);
+            // Al registro de la caja (registros\caja-….log): ahí se ve el fin de semana si cada cola se puede medir. Lo que se repite (la
+            // cola que no existe, cada 15 s) va una vez y luego contado. Lo último, también en «Colas de esta PC».
+            agente.Aviso += aviso =>
+            {
+                System.Diagnostics.Trace.TraceInformation(aviso);
+                _registro.AnotarSinRepetir("Agente de impresión", cola.Impresora is { } n ? $"{aviso} (impresora {n})" : aviso);
+                ultimo(aviso);
+            };
+            return agente;
+        });
+        servicios.AddSingleton<IColasDeEstaPc>(new ColasDeEstaPcDeWindows(colasDeEstaCaja, _agentesDeLasColas, colas =>
+        {
+            lock (_guardando)
+                configuracion = configuracion.GuardarColas(colas);
+        }, configuracion.Prueba, configuracion.QuitarImpresos, configuracion.Impresora));
+        servicios.AddSingleton<IOpcionesDelDriver>(new OpcionesDelDriverDeWindows(this, () => colasDeEstaCaja.Colas, () => Vista.WebView?.Focus()));
         // Los trámites («Servicios», la CURP; 2026-10-31): la página oficial en su propio perfil, encima del lugar del ticket. Lo que haya
         // quedado de uno (la caja se cerró a la mitad) se borra al abrir.
         var tramites = new ArchivosDeTramites(ArchivosDeTramites.CarpetaDeLaPc);
@@ -277,9 +334,8 @@ public partial class MainWindow : Window
         if (PanelDeTramitesDeWindows.QuitarCurpQueQuedo() is { } curpQueQuedo)
             registro.Anotar(curpQueQuedo);
         // Con varias colas (2026-11-03), el trámite ofrece primero la primera (ColaImpresion si está), y en todas las copias de más salen en F2.
-        var colasDelAgente = ColasDeLaCaja.Leer(configuracion.ColaImpresion, configuracion.ColasImpresion).Colas.Select(c => c.Cola).ToList();
         var panelDeTramites = new PanelDeTramitesDeWindows(this, CapaDelTramite, () => Vista.WebView?.ZoomFactor ?? 1,
-            () => Vista.WebView?.Focus(), colasDelAgente, configuracion.Impresora, registro);
+            () => Vista.WebView?.Focus(), () => [.. colasDeEstaCaja.Colas.Select(c => c.Cola)], configuracion.Impresora, registro);
         servicios.AddSingleton<IPanelDeTramites>(panelDeTramites);
         // Lo que el panel manda a imprimir: el agente de esta caja (el mismo proceso) reconoce así sus trabajos y los manda marcados.
         servicios.AddSingleton(_trabajosDeTramites);
@@ -619,8 +675,14 @@ public partial class MainWindow : Window
         return JsonSerializer.Deserialize<string?>(resultado);
     }
 
-    /// <summary>Un agente por cola que vigila esta PC (2026-11-03: varias, cada una de su impresora).</summary>
-    private readonly List<AgenteImpresion> _agentes = [];
+    /// <summary>
+    /// Un agente por cola que vigila esta PC (2026-11-03: varias, cada una de su impresora); desde «Colas de esta PC» (2026-12-09) cambian sin
+    /// cerrar la caja.
+    /// </summary>
+    private AgentesDeLasColas? _agentesDeLasColas;
+
+    /// <summary>La venta sin conexión, a donde el agente manda lo medido; los agentes arrancan cuando ya está.</summary>
+    private Contingencia? _contingenciaDelAgente;
 
     /// <summary>Lo que el panel de los trámites mandó a imprimir (2026-10-31): lo comparten el trámite y el agente de impresión.</summary>
     private readonly TrabajosDeTramites _trabajosDeTramites = new();
@@ -632,32 +694,15 @@ public partial class MainWindow : Window
     /// </summary>
     private void IniciarAgente(ConfiguracionCaja configuracion, ConexionCaja conexion, Contingencia contingencia)
     {
-        var (colas, avisos) = ColasDeLaCaja.Leer(configuracion.ColaImpresion, configuracion.ColasImpresion);
-        foreach (var aviso in avisos)
+        foreach (var aviso in ColasDeLaCaja.Leer(configuracion.ColaImpresion, configuracion.ColasImpresion).Avisos)
             _registro.AnotarSinRepetir("Agente de impresión", aviso);
-        foreach (var cola in colas)
+        _contingenciaDelAgente = contingencia;
+        _ = _agentesDeLasColas!.AjustarAsync().ContinueWith(t =>
         {
-            var agente = new AgenteImpresion(cola.Cola, trabajo =>
-            {
-                if (conexion.CajaId is not { } caja)
-                    throw new InvalidOperationException("La caja todavía no está dada de alta.");
-                contingencia.EncolarImpresion(trabajo with { CajaId = caja, AtendioId = conexion.UsuarioEnCaja });
-                return Task.CompletedTask;
-            }, configuracion.QuitarImpresos, _trabajosDeTramites, cola.Impresora);
-            // Al registro de la caja (registros\caja-….log): ahí se ve el fin de semana si cada cola se puede medir. Lo que se repite (la
-            // cola que no existe, cada 15 s) va una vez y luego contado.
-            agente.Aviso += aviso =>
-            {
-                System.Diagnostics.Trace.TraceInformation(aviso);
-                _registro.AnotarSinRepetir("Agente de impresión", cola.Impresora is { } n ? $"{aviso} (impresora {n})" : aviso);
-            };
-            agente.Iniciar();
-            _agentes.Add(agente);
-        }
-        Closed += async (_, _) =>
-        {
-            foreach (var agente in _agentes)
-                await agente.DisposeAsync();
-        };
+            foreach (var problema in t.Result)
+                _registro.AnotarSinRepetir("Agente de impresión", problema);
+        }, TaskContinuationOptions.OnlyOnRanToCompletion);
+        // Al cerrar la caja, los agentes de ese momento (C5).
+        Closed += async (_, _) => await _agentesDeLasColas!.DisposeAsync();
     }
 }

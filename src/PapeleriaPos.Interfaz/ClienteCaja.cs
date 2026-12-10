@@ -1873,6 +1873,13 @@ public sealed partial class ClienteCaja(HttpClient http, ConexionCaja conexion, 
     public Task<ImpresoraDto> CambiarImpresoraAsync(Guid sucursalId, int numero, SolicitudCambioImpresora solicitud) =>
         ConRespaldoAsync(() => _http.PutAsync<ImpresoraDto>($"api/sucursales/{sucursalId}/impresoras/{numero}", solicitud));
 
+    /// <summary>
+    /// Lo que se cambió en «Colas de esta PC» (2026-12-09), para la bitácora de la caja principal. Sin conexión, o con una caja principal de
+    /// antes que no lo tiene, truena: la caja lo dice («No se anotó en la bitácora») y lo cambiado se queda.
+    /// </summary>
+    public Task AnotarColaDeCajaAsync(Guid sucursalId, SolicitudColaDeCaja solicitud) =>
+        ConRespaldoAsync(() => _http.PostAsync<object>($"api/sucursales/{sucursalId}/impresoras/colas-de-caja", solicitud, sinRespuesta: true));
+
     public Task<ImpresoraDto> LeerImpresoraAsync(Guid sucursalId, int numero) =>
         ConRespaldoAsync(() => _http.PostAsync<ImpresoraDto>($"api/sucursales/{sucursalId}/impresoras/{numero}/leer", null));
 

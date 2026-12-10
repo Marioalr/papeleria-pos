@@ -47,14 +47,17 @@ namespace PapeleriaPos.Caja;
 /// <param name="capa">Donde va el WebView2 del trámite: encima de la página de la caja, en sus mismas coordenadas.</param>
 /// <param name="zoomDeLaCaja">El zoom de la página de la caja: con él se pasan sus píxeles a los de WPF.</param>
 /// <param name="volverALaCaja">Regresa el teclado a la página de la caja.</param>
-/// <param name="colasDelAgente">Las colas que vigila el agente de impresión (ColaImpresion y ColasImpresion): donde las copias de más llegan a F2.</param>
+/// <param name="colasDelAgente">
+/// Las colas que vigila el agente de impresión ahora (ColaImpresion y ColasImpresion): donde las copias de más llegan a F2. Se piden cada
+/// vez: desde «Colas de esta PC» (2026-12-09) cambian sin cerrar la caja.
+/// </param>
 /// <param name="impresoraDeTickets">La de los tickets (Impresora en caja.json): no se ofrece para un trámite.</param>
 /// <param name="carpetaDelNavegador">
 /// La carpeta de datos del navegador propio del panel; sin ella, <see cref="CarpetaDelNavegadorDeTramites.DeLaPc"/>. Las pruebas dan una
 /// temporal: nunca escriben en la de la PC.
 /// </param>
 public sealed class PanelDeTramitesDeWindows(
-    Window ventana, Canvas capa, Func<double> zoomDeLaCaja, Action volverALaCaja, IReadOnlyList<string> colasDelAgente,
+    Window ventana, Canvas capa, Func<double> zoomDeLaCaja, Action volverALaCaja, Func<IReadOnlyList<string>> colasDelAgente,
     string? impresoraDeTickets, RegistroDiario registro, string? carpetaDelNavegador = null) : IPanelDeTramites
 {
     /// <summary>El perfil del panel: aparte del de la caja (el de siempre) y del de Edge.</summary>
@@ -123,9 +126,9 @@ public sealed class PanelDeTramitesDeWindows(
     [DllImport("shell32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
     private static extern int SHGetKnownFolderPath([MarshalAs(UnmanagedType.LPStruct)] Guid rfid, uint dwFlags, IntPtr hToken, out IntPtr ppszPath);
 
-    public string? ColaDelAgente => colasDelAgente.FirstOrDefault();
+    public string? ColaDelAgente => colasDelAgente().FirstOrDefault();
 
-    public IReadOnlyList<string> ColasDelAgente => colasDelAgente;
+    public IReadOnlyList<string> ColasDelAgente => colasDelAgente();
 
     public async Task AbrirAsync(Uri direccion, PoliticaDeNavegacion politica, IAtrapaDocumentos atrapa)
     {

@@ -26,7 +26,7 @@ namespace PapeleriaPos.Impresiones.Windows;
 /// </param>
 public sealed class AgenteImpresion(string cola, Func<TrabajoMedidoDto, Task> mandar, bool quitarImpresos = true, TrabajosDeTramites? tramites = null,
     int? impresora = null)
-    : IAsyncDisposable
+    : IAgenteDeCola
 {
     /// <summary>Margen antes de quitar de la cola un trabajo que terminó con error (por si se quiere reiniciar).</summary>
     public static readonly TimeSpan MargenError = TimeSpan.FromMinutes(2);
@@ -127,19 +127,7 @@ public sealed class AgenteImpresion(string cola, Func<TrabajoMedidoDto, Task> ma
     /// documentos impresos, guardar los trabajos en EMF (no solo en RAW) y ser de esta PC (no la compartida desde otra). Sin eso, el
     /// costo se estima por páginas. Va al registro de la caja al empezar a vigilarla.
     /// </summary>
-    public static IReadOnlyList<string> AvisosDeLaCola(string cola, bool conserva, bool soloRaw)
-    {
-        var avisos = new List<string>();
-        if (!conserva)
-            avisos.Add($"La cola «{cola}» no conserva los documentos impresos: el costo se estimará por páginas.");
-        if (soloRaw)
-            avisos.Add($"La cola «{cola}» tiene apagadas las «Características de impresión avanzadas» (Propiedades de la impresora → Opciones " +
-                "avanzadas): Windows guarda los trabajos en RAW y la tinta no se puede medir; el costo se estimará por páginas.");
-        if (cola.StartsWith(@"\\", StringComparison.Ordinal))
-            avisos.Add($"«{cola}» es una impresora compartida desde otra PC: el agente necesita una cola de esta PC con su puerto TCP/IP a la " +
-                "impresora; con la compartida, la tinta no se puede medir.");
-        return avisos;
-    }
+    public static IReadOnlyList<string> AvisosDeLaCola(string cola, bool conserva, bool soloRaw) => AvisosDeUnaCola.De(cola, conserva, soloRaw);
 
     private void Desconectar()
     {

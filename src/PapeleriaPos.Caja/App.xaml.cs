@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Windows;
 using System.Windows.Threading;
+using PapeleriaPos.Impresiones;
 using PapeleriaPos.Interfaz;
 
 namespace PapeleriaPos.Caja;
@@ -27,8 +28,20 @@ public partial class App : Application
     /// <summary>Ya había una caja abierta: esta la trajo al frente, o dijo que no responde, y se va sin abrir nada.</summary>
     private bool _otraAbierta;
 
+    /// <summary>Se abrió solo para «Conservar documentos impresos» como administrador (<see cref="ModoDeUnSoloUso"/>): no escribe nada.</summary>
+    private bool _deUnSoloUso;
+
     protected override void OnStartup(StartupEventArgs e)
     {
+        // «Conservar documentos impresos» como administrador (2026-12-09, C1 de la revisora): lo primero de todo. Este modo no lee caja.json,
+        // no toma el candado de una sola caja, no abre ventana ni escribe en el registro ni en ningún archivo (puede correr con otra cuenta de
+        // Windows, y lo que creara sería de esa cuenta). Solo cambia ese atributo de una cola de esta PC y contesta con su código de salida.
+        if (ModoDeUnSoloUso(e.Args) is { } codigo)
+        {
+            _deUnSoloUso = true;
+            Shutdown(codigo);
+            return;
+        }
         base.OnStartup(e);
         // Dinero y números como en México, aunque Windows esté en otra región.
         System.Globalization.CultureInfo.CurrentCulture = System.Globalization.CultureInfo.DefaultThreadCurrentCulture = System.Globalization.CultureInfo.GetCultureInfo("es-MX");
@@ -70,6 +83,12 @@ public partial class App : Application
             Cerrar("La caja no pudo abrir.", NoAbre);
         }
     }
+
+    /// <summary>El código de salida si la caja se abrió en <see cref="ModoConservar"/>; vacío si abre como siempre.</summary>
+    internal static int? ModoDeUnSoloUso(IReadOnlyList<string> args) =>
+        ModoConservar.EsEsteModo(args)
+            ? ModoConservar.Hacer(args, ColasDeEstaPcDeWindows.NombresLocales, PapeleriaPos.Impresiones.Windows.PrintQueueClient.SetKeepPrintedJobs)
+            : null;
 
     /// <summary>
     /// Ya hay otra caja. Si contesta, se trae al frente y esta se va. Si se termina de cerrar mientras tanto, esta abre. Si pasa la espera y
@@ -124,7 +143,8 @@ public partial class App : Application
 
     protected override void OnExit(ExitEventArgs e)
     {
-        if (_otraAbierta)
+        // El modo de un solo uso (C1) tampoco escribe «Se cerró la caja»: no abrió ninguna.
+        if (_otraAbierta || _deUnSoloUso)
         {
             base.OnExit(e);
             return;

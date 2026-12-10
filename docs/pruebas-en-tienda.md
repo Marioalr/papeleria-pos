@@ -1939,39 +1939,54 @@ repositorio.
 5. **Medir lo que imprime la L5590** (con el visto bueno del dueño, en la caja 2). El agente del POS **no** solo lee la cola: borra de
    ella cada trabajo que ya midió (por eso la cola conserva los documentos). Solo hojas de prueba:
    1. En la Configuración de la caja 2, «Agregar una impresora»: la L5590, con su IP. Sale con su número (la 2 si la caja 2 tenía una).
-   2. Su cola en la caja 2 con «Conservar documentos impresos» (como administrador: `Set-Printer -Name "<cola>" -KeepPrintedJobs $true`).
-   3. Cerrar la caja, **copiar `C:\ProgramData\PapeleriaPos\Caja\caja.json` a `caja.json.antes`** (para regresarlo tal cual) y abrir
-      `caja.json` con el Bloc de notas. `ColaImpresion` se queda igual. **Buscar `"ColasImpresion": null`** (la caja lo deja ahí al
-      guardar, casi siempre en el último renglón) y cambiar ese renglón por este, con el número que dio la Configuración:
+   2. **En la caja 2, Configuración › Impresoras e impresiones › «Colas de esta PC»** (con la caja abierta, sin el Bloc de notas):
+      - Con ↑ y ↓, la cola de la L5590. En «Es la impresora», el número que dio la Configuración (la 2, por ejemplo). La de los
+        trámites no se toca: sigue siendo la de antes.
+      - **«Activar «Conservar documentos impresos»»:** → en la cola abre su detalle, y ahí está el botón. Si Windows no lo deja con los
+        derechos de la caja, sale «Hacerlo como administrador de Windows»: **el dueño escribe su contraseña de Windows en la ventana de Windows**. Ninguna sesión la pide
+        ni la escribe, y no se guarda en ningún lado. Sin la contraseña, se cancela y no cambia nada.
+      - **«Guardar las colas de esta PC».** Si la cola ya tenía documentos impresos, antes dice qué les pasa (los de las últimas 24
+        horas llegan a F2): Enter guarda.
+      - **Debe decir** «Guardado: la caja ya vigila estas colas, sin cerrarla.». La caja no se cierra.
+   3. **Solo si «Colas de esta PC» no está** (una caja de antes), a mano:
+      - **Respaldo y Bloc de notas:** cerrar la caja, **copiar `C:\ProgramData\PapeleriaPos\Caja\caja.json` a `caja.json.antes`**
+        (para regresarlo tal cual) y abrir `caja.json` con el Bloc de notas.
+      - **«Conservar documentos impresos»**, como administrador: `Set-Printer -Name "<cola>" -KeepPrintedJobs $true`.
+      - **La lista:** `ColaImpresion` se queda igual. **Buscar `"ColasImpresion": null`** (la caja lo deja ahí al guardar, casi siempre en
+        el último renglón) y cambiar ese renglón por este, con el número que dio la Configuración:
 
-      ```json
-      "ColasImpresion": [ { "Cola": "<cola de la L5590>", "Impresora": 2 } ]
-      ```
+        ```json
+        "ColasImpresion": [ { "Cola": "<cola de la L5590>", "Impresora": 2 } ]
+        ```
 
-      **La coma:** casi siempre es el último renglón antes de la `}` final, y va **sin coma**. Solo lleva coma al final si abajo sigue
-      otro ajuste. Si no hay ningún renglón `"ColasImpresion"`, se agrega antes de la `}` final, y el renglón de arriba debe terminar en
-      coma. Una coma de más o de menos y la caja dice «La caja no pudo abrir.» y se cierra: se regresa `caja.json.antes` y se vuelve a
-      intentar. **Nunca dos `"ColasImpresion"`:** gana el de abajo, y si es el `null`, la caja vigila solo `ColaImpresion` y no avisa
-      (así pasó el 2026-12-09).
-   4. Abrir la caja y revisar que lo tomó: en su registro, `%LocalAppData%\PapeleriaPos\registros\caja-AAAA-MM-DD.log` de la cuenta de
-      Windows con que se usa la caja, sale un «Agente de impresión:» por cada cola, y en el
-      renglón de abajo:
+      - **La coma:** casi siempre es el último renglón antes de la `}` final, y va **sin coma**. Solo lleva coma al final si abajo sigue
+        otro ajuste. Si no hay ningún renglón `"ColasImpresion"`, se agrega antes de la `}` final, y el renglón de arriba debe terminar
+        en coma. Una coma de más o de menos y la caja dice «La caja no pudo abrir.» y se cierra: se regresa `caja.json.antes` y se
+        vuelve a intentar.
+      - **Nunca dos `"ColasImpresion"`:** gana el de abajo (así pasó el 2026-12-09). Ahora la caja lo dice arriba, con el chip
+        «caja.json con una llave repetida», y en Configuración › Acerca de › caja.json, con los dos renglones.
+   4. Revisar que lo tomó: en su registro, `%LocalAppData%\PapeleriaPos\registros\caja-AAAA-MM-DD.log` de la cuenta de Windows con que
+      se usa la caja, sale un «Agente de impresión:» por cada cola, y en el renglón de abajo:
 
       ```
       Vigilando «<cola de la L5590>» (driver EPSON L5590 Series, puerto <puerto>, conserva impresos: sí, EMF: sí). (impresora 2)
       ```
 
-      El « (impresora 2)» al final dice que la tomó de `ColasImpresion`. Si solo sale el «Vigilando» de la cola de `ColaImpresion` (sin
-      «(impresora …)»), la caja no leyó la lista: revisar que no haya dos `"ColasImpresion"`. Con «conserva impresos: no», falta el paso 2.
-      Con «EMF: no», su driver no deja medir: se estima por páginas (anotarlo).
+      - **« (impresora 2)» al final** dice que la tomó de la lista.
+      - **Lo mismo se ve en «Colas de esta PC»,** en la columna «El agente» y en el detalle.
+      - **Si solo sale el «Vigilando» de la cola de los trámites** (sin «(impresora …)»), la caja no leyó la lista: revisar en «Colas de
+        esta PC» que esté elegida.
+      - **Con «conserva impresos: no»,** falta «Conservar documentos impresos».
+      - **Con «EMF: no»,** su driver no deja medir: se estima por páginas (anotarlo).
    5. Una hoja de prueba en la L5590 desde la caja 2: en F2 sale con el chip «L5590» y su precio; en la Configuración, su contador sube
       (o no, si no lo da). Marcarla «No vendida» al terminar.
-   6. Para quitarlo: regresar `caja.json.antes` a `caja.json` (o dejar `ColasImpresion` otra vez como `"ColasImpresion": null`; si la
-      caja ya guardó `caja.json`, al darse de alta o al aprender otra dirección de la caja principal, la lista ya no está en un renglón
-      sino en varios, de `"ColasImpresion": [` a su `]`, y se cambia todo ese bloque), quitar «Conservar documentos
-      impresos» de esa cola (`Set-Printer -Name "<cola>" -KeepPrintedJobs $false`) y dar de baja la L5590 en la Configuración.
-6. **Lo de las WF-6590 con el POS** (cuando se instale donde se imprime en ellas): cada cola en `ColasImpresion` con el número de su
-   impresora, y la IP de cada una en la Configuración. La de `ColaImpresion` sigue siendo la 1.
+   6. Para quitarlo:
+      - **En «Colas de esta PC»:** la cola de la L5590 en «No se vigila» y «Guardar las colas de esta PC». En su detalle,
+        «Quitar «Conservar documentos impresos»».
+      - **A mano:** regresar `caja.json.antes` a `caja.json`, y `Set-Printer -Name "<cola>" -KeepPrintedJobs $false`.
+      - **En los dos casos,** dar de baja la L5590 en la Configuración.
+6. **Lo de las WF-6590 con el POS** (cuando se instale donde se imprime en ellas): en «Colas de esta PC» de cada PC, cada cola con el
+   número de su impresora, y la IP de cada una en la Configuración. La de los trámites sigue siendo la de la 1.
 
 **2. Control Print en la caja principal (30 min, solo mirando)**
 

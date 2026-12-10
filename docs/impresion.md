@@ -198,7 +198,26 @@ llevaba una por sucursal.
   - su cola tiene `RawOnly` en `False`. Eso deja que Windows guarde sus trabajos en EMF, pero que se puedan medir todavía no se ha visto:
     lo prueban el «EMF: sí» en el registro de la caja y la hoja de prueba en F2 con su precio (pasos 4 y 5 de «Medir lo que imprime la
     L5590» en `docs/pruebas-en-tienda.md`).
-- **Cada PC dice qué impresora es cada cola** en su `caja.json`, con el número de la impresora:
+- **Cada PC dice qué impresora es cada cola** en **Configuración › Impresoras e impresiones › «Colas de esta PC»** (2026-12-09), en la
+  ventana de Windows de esa caja y con «Configurar la impresora». Sin cerrar la caja y sin el Bloc de notas:
+  - **La tabla** tiene cada cola de Windows de esa PC (menos la de los tickets), con lo que daba `Get-Printer`: su driver, su puerto y la
+    dirección del puerto, si conserva los documentos impresos, si Windows la guarda en EMF o en RAW, cuántos documentos impresos tiene y
+    lo que dice su agente. Los avisos de cada cola salen en rojo, como texto, en su renglón.
+  - **Se elige con el teclado.** ↑ y ↓ cambian de cola. En «Es la impresora» se elige el número (o «No se vigila»). La barra espaciadora
+    la hace la de los trámites. → abre el detalle de la cola y ← lo cierra.
+  - **«Guardar las colas de esta PC»** escribe `caja.json` con cada llave una vez: la de los trámites en `ColaImpresion` y todas, con su
+    número, en `ColasImpresion`. **La caja empieza a vigilarlas al momento, sin cerrarse.** Si una cola que se va a vigilar ya tiene
+    documentos impresos, antes de guardar dice qué les pasa: los de las últimas 24 horas llegan a F2 y los demás se quitan sin subir.
+    Escape con cambios avisa, y otra vez los deja como estaban.
+  - **«Activar «Conservar documentos impresos»»** está en el detalle de la cola. Si Windows no lo deja con los derechos de la caja,
+    ofrece «Hacerlo como administrador de Windows». Eso abre **la ventana de Windows** para escribir la contraseña de un administrador: nadie la escribe en el POS y
+    no se guarda en ningún lado.
+  - **«Borrar los N documentos impresos»** quita solo los ya impresos de una cola que no se vigila y que los junta. No aparece si la
+    sucursal cobra con Control Print.
+  - **Lo que se cambia** queda en el registro de la caja y en la bitácora, sin nombres de documentos.
+  - **En la caja de prueba** solo se lee.
+
+  **A mano, solo si la sección no está** (una caja de antes): en `caja.json`, con el número de la impresora:
 
   ```json
   "ColasImpresion": [
@@ -207,20 +226,21 @@ llevaba una por sucursal.
   ]
   ```
 
-  **En `caja.json` ya hay un renglón `"ColasImpresion": null`** (la caja lo escribe al guardar, casi siempre al final): se cambia ese
-  renglón, no se agrega otro. Solo si no existe, se agrega antes de la `}` final. Casi siempre es el último ajuste y va sin coma; una coma
-  de más o de menos deja a la caja sin abrir («La caja no pudo abrir.»). Cuando la caja vuelve a guardar `caja.json`, la lista queda en
-  varios renglones: para agregar otra cola se cambia ese bloque. **Nunca dos:** gana el de abajo, y si es el `null`, la caja vigila solo
-  `ColaImpresion` sin avisar. Para ver que lo tomó, el registro de la caja
-  (`%LocalAppData%\PapeleriaPos\registros\caja-AAAA-MM-DD.log`, de la cuenta de Windows con que se usa la caja) dice, por cada cola,
-  «Agente de impresión:» y abajo «Vigilando «<cola>» (driver …, puerto …, conserva impresos: …, EMF: …).», con « (impresora N)» al final
-  en las que vienen de `ColasImpresion`.
+  - **Ya hay un renglón `"ColasImpresion": null`** (la caja lo escribe al guardar, casi siempre al final): se cambia ese renglón, no se
+    agrega otro. Solo si no existe, se agrega antes de la `}` final.
+  - **La coma:** casi siempre es el último ajuste y va sin coma. Una coma de más o de menos deja a la caja sin abrir («La caja no pudo
+    abrir.»).
+  - **Nunca dos:** gana el de abajo. La caja lo dice arriba, con el chip «caja.json con una llave repetida», y en Configuración › Acerca
+    de.
+  - **Para ver que lo tomó:** el registro de la caja (`%LocalAppData%\PapeleriaPos\registros\caja-AAAA-MM-DD.log`, de la cuenta de
+    Windows con que se usa la caja) dice, por cada cola, «Agente de impresión:» y abajo «Vigilando «<cola>» (driver …, puerto …, conserva
+    impresos: …, EMF: …).», con « (impresora N)» al final en las que vienen de `ColasImpresion`.
 
   El agente vigila todas a la vez y manda cada trabajo con su número. `"ColaImpresion": "<cola>"` sigue igual: una cola, de la impresora
   1 (la primera activa). **La caja 2 del piloto no cambia nada.** Un número que no existe en la sucursal, o el de una dada de baja, no
   pierde el trabajo: se anota en la primera, con una nota que se ve en su tarjeta de F2, y sale un aviso (una vez por caja y número) para
-  corregir su `caja.json`. Hoy esto se escribe a mano en cada PC; que lo haga el instalador o la Configuración está en las
-  recomendaciones del plan. Cada cola necesita lo de siempre: «Conservar documentos impresos», EMF y su puerto TCP/IP.
+  corregirlo en «Colas de esta PC» de esa caja. Cada cola necesita lo de siempre: «Conservar documentos impresos», EMF y su puerto
+  TCP/IP.
 - **F2 y las tarjetas** dicen de qué impresora salió cada trabajo cuando la sucursal tiene más de una activa; con una sola (aunque
   haya otra de baja), como antes. Un lote nunca junta lo de dos impresoras ni lo de dos PC. Las de
   Control Print dicen su cola cuando lo que se ve viene de más de una. Las copias del panel se registran en la impresora donde se
@@ -235,9 +255,8 @@ llevaba una por sucursal.
 
 **Lo que necesitaría el instalador** (#150; en esta vuelta no se cambia):
 
-- preguntar, por cada cola de inyección de la PC, qué impresora es (su número) y escribir `ColasImpresion` (hoy escribe solo
-  `ColaImpresion`);
-- activar «Conservar documentos impresos» en cada cola que se mide (hoy solo en la de `ColaImpresion`);
+- lo que haría falta para cada cola de la PC (su número en `ColasImpresion`, «Conservar documentos impresos») ya está en la
+  Configuración, en «Colas de esta PC» (2026-12-09); el instalador sigue escribiendo solo `ColaImpresion`;
 - en la caja principal, dar de alta las impresoras con su IP y su modelo (o dejarlo a la Configuración);
 - al actualizar no estorba: `CajaJson` solo escribe sus claves y deja las demás, así que `ColasImpresion` se queda.
 
