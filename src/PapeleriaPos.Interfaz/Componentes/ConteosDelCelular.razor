@@ -9,7 +9,10 @@
    se alcanzan con Tab.
    Con «Mandar los conteos a eleventa» prendido (Configuración › Inventario; 2026-11-27): aceptarla cambia la existencia de aquí y manda
    cada diferencia a eleventa como ajuste. Queda abajo, en «Mandados a eleventa», y cada producto dice «Va a eleventa», «Ya quedó en
-   eleventa» o «Eleventa no lo tomó: …». Enter la abre con el cursor en «Actualizar», que vuelve a preguntar cómo va. *@
+   eleventa» o «Eleventa no lo tomó: …». Enter la abre con el cursor en «Actualizar», que vuelve a preguntar cómo va.
+   «Ya contado hace poco» (dueño, 2026-12-09: «Solo el aviso»): el producto que otra lista ya aceptada contó en los últimos 14 días
+   lleva una nota con cuándo, con qué celular y cuánto quedó, qué hace aceptar y las dos salidas (contarlo completo, o quitarlo y que se
+   quede el de antes); arriba de la tabla se dice cuántos son, y el «Listo…» al aceptarla también. Solo avisa: el teclado no cambia. *@
 @inject ClienteCaja Cliente
 @inject ModuloCaja Js
 
@@ -242,6 +245,10 @@ else
         {
             <p class="error" id="cel-sin-lectura">@sinLectura</p>
         }
+        @if (c.Renglones.Count(r => r.YaContado is not null) is var yaContados && yaContados > 0)
+        {
+            <p class="aviso" id="cel-ya-contados">@YaContadosArriba(yaContados)</p>
+        }
         <div class="resultados compra revision">
             <table>
                 <thead>
@@ -280,11 +287,16 @@ else
                             {
                                 <div class="nota" id="cel-aviso-@indice">@aviso</div>
                             }
+                            @if (r.Superado is null && r.YaContado is { } yaContado)
+                            {
+                                <div class="nota" id="cel-ya-contado-@indice">@YaContadoNota(yaContado, quitado)</div>
+                            }
                         </td>
                         <td class="num">
                             @if (r.Superado is null && !quitado)
                             {
                                 <input id="cel-cant-@indice" data-numero class="umbral" inputmode="decimal" aria-label="@($"Contado de «{r.Descripcion}»")"
+                                       aria-describedby="@(r.YaContado is null ? null : $"cel-ya-contado-{indice}")"
                                        value="@_cantidades.GetValueOrDefault(r.VarianteId)"
                                        @oninput="e => _cantidades[r.VarianteId] = e.Value?.ToString() ?? string.Empty"
                                        @onkeydown="e => AlTeclearAsync(e, indice)" />
@@ -658,8 +670,10 @@ else
         _error = null;
         try
         {
+            // Los que traían la nota de «ya se contó» y no se quitaron: con lo que ya trajo la lista, antes de cerrarla.
+            var yaContados = _abierta!.Renglones.Count(r => r.YaContado is not null && !_quitados.Contains(r.VarianteId));
             var estado = await resolver();
-            _hecho = Resultado(estado, _abierta!.Lista.De, _abierta.Eleventa is not null);
+            _hecho = Resultado(estado, _abierta!.Lista.De, _abierta.Eleventa is not null, yaContados);
             (_abierta, _rechazando, _motivo) = (null, false, "");
             await CargarAsync();
             // En el piloto, lo que sigue es capturarla: se abre ya su lista de diferencias, con el cursor en «Imprimir la lista».
@@ -682,7 +696,26 @@ else
         }
     }
 
-    private static string Resultado(EstadoConteoDto e, string de, bool enElPiloto)
+    /// <summary>
+    /// La nota de un producto que otra lista ya contó hace poco: lo que dice el servicio (cuándo, con qué celular y cuánto quedó) y qué
+    /// hace aceptar esta; si se quitó, lo que queda.
+    /// </summary>
+    private static string YaContadoNota(string yaContado, bool quitado) => quitado
+        ? $"{yaContado} Se queda ese conteo."
+        : $"{yaContado} Al aceptar, esta lista reemplaza ese conteo. Si aquí falta una parte, cuéntalo completo otra vez y escribe el total "
+          + "(queda ese total), o quítalo con Ctrl+Supr (se queda el conteo de antes).";
+
+    /// <summary>Arriba de la lista: cuántos productos ya se contaron hace poco en otra.</summary>
+    private static string YaContadosArriba(int n) =>
+        (n == 1 ? "1 producto de esta lista ya se contó" : $"{n} productos de esta lista ya se contaron")
+        + $" en los últimos {AvisoYaContado.Dias} días: revisa su nota.";
+
+    /// <summary>Lo que se agrega al «Listo…» al aceptarla: «, 3 ya se habían contado en los últimos 14 días (quedó lo de esta lista)».</summary>
+    private static string YaContadosAlAceptar(int n) =>
+        n == 0 ? "" : $", {n} ya se {(n == 1 ? "había" : "habían")} contado en los últimos {AvisoYaContado.Dias} días (quedó lo de esta lista)";
+
+    /// <param name="yaContados">Los productos con la nota de «ya se contó» que no se quitaron.</param>
+    private static string Resultado(EstadoConteoDto e, string de, bool enElPiloto, int yaContados)
     {
         if (e.Estado == "rechazada")
             return $"Listo: se rechazó la lista de {de}. El inventario no cambió.";
@@ -700,6 +733,7 @@ else
                 + (cuadran == 0 ? "" : $", {cuadran} {(cuadran == 1 ? "cuadró" : "cuadraron")}")
                 + cambios
                 + (noVan == 0 ? "" : $", {noVan} no se {(noVan == 1 ? "lleva" : "llevan")} (ya contado o ajustado después, o no está en eleventa)")
+                + YaContadosAlAceptar(yaContados)
                 + ". Abajo dice cómo va cada uno.";
         }
         if (enElPiloto)
@@ -712,11 +746,13 @@ else
                 + (e.Aplicados == 0 ? "" : porCapturar == 0 ? "" : $", {e.Aplicados} {(e.Aplicados == 1 ? "cuadró" : "cuadraron")}")
                 + cambios
                 + (noSeLlevan == 0 ? "" : $", {noSeLlevan} no se {(noSeLlevan == 1 ? "lleva" : "llevan")} (ya contado después o no está en eleventa)")
+                + YaContadosAlAceptar(yaContados)
                 + ". Aquí no cambió ninguna existencia.";
         }
         var despues = e.Renglones.Count(r => r.Aceptado is not null && !r.Aplicado);
         return $"Listo: se aplicó la lista de {de}: {Productos(e.Aplicados)}" + cambios
             + (despues == 0 ? "" : $", {despues} ya {(despues == 1 ? "estaba contado" : "estaban contados")} después")
+            + YaContadosAlAceptar(yaContados)
             + ".";
     }
 }

@@ -520,4 +520,143 @@ public sealed class ConteosDelCelularEnLaCajaTests : IDisposable
         Assert.Contains("Lo que se contó con el celular: revisarlo y aplicarlo.", await v.Pantalla.TextoAsync());
         Assert.Empty(v.Pantalla.Errores);
     }
+
+    // ── «Ya contado hace poco» (dueño, 2026-12-09: «Solo el aviso»): al abrir una lista, lo que otra ya contó en los últimos 14 días ──
+
+    /// <summary>Lo que la nota de un producto ya contado dice que hace aceptar, y las dos salidas.</summary>
+    private const string QueHaceAceptar = " Al aceptar, esta lista reemplaza ese conteo. Si aquí falta una parte, cuéntalo completo otra vez y escribe el total "
+        + "(queda ese total), o quítalo con Ctrl+Supr (se queda el conteo de antes).";
+
+    /// <summary>Una lista ya aceptada, como si se hubiera contado <paramref name="antes"/> más temprano. Da su hora nueva.</summary>
+    private static async Task<DateTime> ContadaAntesAsync(Caja c, Guid conteo, TimeSpan antes)
+    {
+        await using var db = c.Servicio.Base();
+        var hora = await db.ConteosDelCelular.Where(x => x.Id == conteo).Select(x => x.ContadoUtc).SingleAsync() - antes;
+        await db.ConteosDelCelular.Where(x => x.Id == conteo).ExecuteUpdateAsync(s => s.SetProperty(x => x.ContadoUtc, hora));
+        return hora;
+    }
+
+    /// <summary>«el 21/11 a las 10:42»: la hora de algo de otro día, como la dice la caja.</summary>
+    private static string ElDia(DateTime utc)
+    {
+        var local = HoraMexico.ALocal(utc);
+        return $"el {local:dd/MM} a las {local:HH:mm}";
+    }
+
+    /// <summary>
+    /// Con «Mandar los conteos a eleventa» prendido, como en la matriz, solo con el teclado: la primera lista se acepta (su diferencia
+    /// queda en la bandeja, «Va a eleventa») y, al abrir la segunda, cada producto que la primera contó dice cuándo, con qué celular y
+    /// cuánto quedó al aceptarla, qué hace aceptar esta y las dos salidas; arriba, cuántos son. Ctrl+Enter la acepta como siempre (la
+    /// misma diferencia va a eleventa) y el «Listo…» lo cuenta.
+    /// </summary>
+    [Fact]
+    public async Task Con_mandar_a_eleventa_prendido_la_lista_avisa_lo_ya_contado_y_aceptarla_manda_lo_de_siempre()
+    {
+        var lectura = new LecturaDePrueba();
+        await using var c = await PrepararAsync(lectura, escribe: true);
+        var dueno = await c.Cliente.EntrarAsync("dueno", "3333");
+        Assert.Equal(new MandarConteosDto(EnElPiloto: true, Mandar: true, PuenteEscribe: true),
+            await c.Cliente.GuardarMandarConteosAsync(c.Datos.Id, new SolicitudMandarConteos(dueno.UsuarioId, true)));
+        var lapiz = await DeEleventaAsync(c, await ProductoAsync(c, "Lápiz del piloto", 30));
+        var goma = await DeEleventaAsync(c, await ProductoAsync(c, "Goma del piloto", 4));
+        var regla = await DeEleventaAsync(c, await ProductoAsync(c, "Regla del piloto", 10));
+        // La primera: 27 lápices (en la caja los cambiaron a 26) y 4 gomas. Se acepta; lo del lápiz queda en la bandeja hacia eleventa.
+        var primera = await MandarAsync(c, c.Cajero.UsuarioId, new RenglonMandado(lapiz.VarianteId, lapiz.Pieza, null, 27_000),
+            new RenglonMandado(goma.VarianteId, goma.Pieza, null, 4000));
+        await c.Cliente.AceptarConteoAsync(c.Datos.Id, primera.Id, new SolicitudAceptarConteo(c.Encargado.UsuarioId,
+            [new RenglonAceptado(lapiz.VarianteId, 26_000), new RenglonAceptado(goma.VarianteId, 4000)]));
+        Assert.Equal(["pendiente", (string?)null], (await ComoVaAsync(c, primera.Id)).Renglones.Select(r => r.Eleventa));
+        var contada = await ContadaAntesAsync(c, primera.Id, TimeSpan.FromDays(3));
+        // La segunda trae los tres.
+        var segunda = await MandarAsync(c, c.Cajero.UsuarioId, new RenglonMandado(lapiz.VarianteId, lapiz.Pieza, null, 25_000),
+            new RenglonMandado(goma.VarianteId, goma.Pieza, null, 4000), new RenglonMandado(regla.VarianteId, regla.Pieza, null, 10_000));
+
+        await using var p = await InventarioAsync(c, c.Encargado, TareaInventario.ConteosDelCelular);
+        await p.EsperarElementoAsync("cel-lista-0");
+        await FocoEnAsync(c, "#cel-lista-0");
+        await p.OprimirAsync(await p.PorIdAsync("cel-lista-0"));
+        await p.EsperarElementoAsync("cel-cant-0");
+        await FocoEnAsync(c, "#cel-cant-0");
+        Assert.Equal("2 productos de esta lista ya se contaron en los últimos 14 días: revisa su nota.", await TextoDeAsync(p, "cel-ya-contados"));
+        // Lo que quedó al aceptar la primera (26), no lo que mandó el celular.
+        Assert.Equal(($"Ya se contó {ElDia(contada)} con Celular de Luis: 26." + QueHaceAceptar, $"Ya se contó {ElDia(contada)} con Celular de Luis: 4." + QueHaceAceptar),
+            (await TextoDeAsync(p, "cel-ya-contado-0"), await TextoDeAsync(p, "cel-ya-contado-1")));
+        // La regla no se había contado; y el aviso de «por capturar» no sale con el interruptor prendido.
+        Assert.DoesNotContain((await p.LeerAsync()).Elementos, e => e.Id is "cel-ya-contado-2" or "cel-aviso-0" or "cel-aviso-1");
+        // El campo de la cantidad lleva a su nota: se lee al llegar a él.
+        async Task<string?> DescritoPor(string id) => (await p.PorIdAsync(id)).Atributos.GetValueOrDefault("aria-describedby")?.ToString();
+        Assert.Equal(("cel-ya-contado-0", "cel-ya-contado-1", (string?)null), (await DescritoPor("cel-cant-0"), await DescritoPor("cel-cant-1"), await DescritoPor("cel-cant-2")));
+        // Lo de siempre: contó 25 y aquí hay 26 (lo que dejó la primera): −1.
+        Assert.Equal(("25", "-1"), (await TextoDeAsync(p, "cel-queda-0"), await TextoDeAsync(p, "cel-dif-0")));
+
+        // El teclado, igual: Enter pasa al siguiente y Ctrl+Enter la acepta, sin otra pregunta.
+        await p.TeclaAsync("cel-cant-0", "Enter");
+        await FocoEnAsync(c, "#cel-cant-1");
+        await CtrlAsync(p, "cel-cant-1", "Enter");
+        await p.EsperarAsync(t => t.Contains("Listo: se aceptó la lista de Celular de Luis: 1 producto con diferencia va a eleventa como ajuste, 2 cuadraron, "
+            + "2 ya se habían contado en los últimos 14 días (quedó lo de esta lista). Abajo dice cómo va cada uno."), "lo aceptado");
+        await FocoEnAsync(c, "#cel-eleventa-actualizar");
+        Assert.Equal((25m, 4m, 10m), (await HayAsync(c, lapiz), await HayAsync(c, goma), await HayAsync(c, regla)));
+        Assert.Matches(@"^▾ Celular de Luis · contó Cajero de prueba · contado a las \d\d:\d\d · 1 va a eleventa$", await TextoDeAsync(p, "cel-eleventa-0"));
+        Assert.Equal(("-1", "Va a eleventa"), (await TextoDeAsync(p, "cel-el-dif-0"), await TextoDeAsync(p, "cel-el-estado-0")));
+        Assert.Equal([("pendiente", false, "Va a eleventa: -1."), (null, true, null), (null, true, null)],
+            (await ComoVaAsync(c, segunda.Id)).Renglones.Select(r => (r.Eleventa, r.Aplicado, r.Nota)));
+        Assert.Empty(p.Errores);
+    }
+
+    /// <summary>
+    /// Sin el piloto, solo con el teclado: Ctrl+Supr quita el producto y su nota dice que se queda el conteo de antes («Regresar» la
+    /// deja como estaba); lo que ya se contó después dice eso y no lleva la nota; el «Listo…» cuenta solo lo que no se quitó.
+    /// </summary>
+    [Fact]
+    public async Task Sin_el_piloto_al_quitar_un_producto_ya_contado_su_nota_dice_que_se_queda_el_conteo_de_antes()
+    {
+        await using var c = await PrepararAsync();
+        var lapiz = await ProductoAsync(c, "Lápiz de la caja", 30);
+        var goma = await ProductoAsync(c, "Goma de la caja", 4);
+        var regla = await ProductoAsync(c, "Regla de la caja", 10);
+        var primera = await MandarAsync(c, null, new RenglonMandado(lapiz.VarianteId, lapiz.Pieza, null, 27_000),
+            new RenglonMandado(goma.VarianteId, goma.Pieza, null, 3000), new RenglonMandado(regla.VarianteId, regla.Pieza, null, 10_000));
+        await c.Cliente.AceptarConteoAsync(c.Datos.Id, primera.Id, new SolicitudAceptarConteo(c.Encargado.UsuarioId,
+            [new RenglonAceptado(lapiz.VarianteId, 27_000), new RenglonAceptado(goma.VarianteId, 3000), new RenglonAceptado(regla.VarianteId, 10_000)]));
+        var contada = await ContadaAntesAsync(c, primera.Id, TimeSpan.FromDays(3));
+        await MandarAsync(c, null, new RenglonMandado(lapiz.VarianteId, lapiz.Pieza, null, 25_000), new RenglonMandado(goma.VarianteId, goma.Pieza, null, 4000),
+            new RenglonMandado(regla.VarianteId, regla.Pieza, null, 9000));
+        // De la regla hubo otro conteo después de contar la segunda: no se aplica, como siempre, y no lleva la nota.
+        await MoverAsync(c, regla.VarianteId, 1, DateTime.UtcNow, TipoMovimiento.Conteo);
+
+        await using var p = await InventarioAsync(c, c.Encargado, TareaInventario.ConteosDelCelular);
+        await p.EsperarElementoAsync("cel-lista-0");
+        await p.OprimirAsync(await p.PorIdAsync("cel-lista-0"));
+        await p.EsperarElementoAsync("cel-cant-0");
+        await FocoEnAsync(c, "#cel-cant-0");
+        Assert.Equal("2 productos de esta lista ya se contaron en los últimos 14 días: revisa su nota.", await TextoDeAsync(p, "cel-ya-contados"));
+        Assert.Equal($"Ya se contó {ElDia(contada)} con Celular de Luis: 27." + QueHaceAceptar, await TextoDeAsync(p, "cel-ya-contado-0"));
+        Assert.Matches(@"^Ya se contó o se ajustó después, a las \d\d:\d\d: vale eso\.$", await TextoDeAsync(p, "cel-superado-2"));
+        Assert.DoesNotContain((await p.LeerAsync()).Elementos, e => e.Id == "cel-ya-contado-2");
+
+        // Ctrl+Supr quita el lápiz: no cambia, y la nota dice que se queda el conteo de antes. Lo de arriba no cambia.
+        await CtrlAsync(p, "cel-cant-0", "Delete");
+        await FocoEnAsync(c, "#cel-cant-1");
+        Assert.Contains("Quitado: no cambia.", await TextoDeAsync(p, "cel-renglon-0"));
+        Assert.Equal($"Ya se contó {ElDia(contada)} con Celular de Luis: 27. Se queda ese conteo.", await TextoDeAsync(p, "cel-ya-contado-0"));
+        Assert.Equal("2 productos de esta lista ya se contaron en los últimos 14 días: revisa su nota.", await TextoDeAsync(p, "cel-ya-contados"));
+        // «Regresar» (Enter en su botón) lo deja como estaba.
+        await p.OprimirAsync(await p.PorIdAsync("cel-quitar-0"));
+        await FocoEnAsync(c, "#cel-cant-0");
+        Assert.Equal($"Ya se contó {ElDia(contada)} con Celular de Luis: 27." + QueHaceAceptar, await TextoDeAsync(p, "cel-ya-contado-0"));
+
+        // Se quita la goma y Ctrl+Enter la aplica: el «Listo…» cuenta solo el lápiz.
+        await p.TeclaAsync("cel-cant-0", "Enter");
+        await FocoEnAsync(c, "#cel-cant-1");
+        await CtrlAsync(p, "cel-cant-1", "Delete");
+        await FocoEnAsync(c, "#cel-quitar-1");
+        Assert.Equal($"Ya se contó {ElDia(contada)} con Celular de Luis: 3. Se queda ese conteo.", await TextoDeAsync(p, "cel-ya-contado-1"));
+        await CtrlAsync(p, "cel-cant-0", "Enter");
+        await p.EsperarAsync(t => t.Contains("Listo: se aplicó la lista de Celular de Luis: 1 producto, 1 quitado, 1 ya estaba contado después, "
+            + "1 ya se había contado en los últimos 14 días (quedó lo de esta lista)."), "lo aplicado");
+        // Contó 25 lápices y había 27 (lo que dejó la primera); la goma se queda con lo de la primera.
+        Assert.Equal((25m, 3m), (await HayAsync(c, lapiz), await HayAsync(c, goma)));
+        Assert.Empty(p.Errores);
+    }
 }
