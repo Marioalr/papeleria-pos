@@ -85,6 +85,15 @@ recuerda dónde quedó.
    para Alto y Ancho, «hojas» para En hojas. Abajo, en una línea, **el resultado**:
    - Alto o Ancho: «Salen 3 hojas · la última, a la mitad».
    - En hojas: «Salen de 6.3 cm de alto».
+
+   > **Cambio del 2026-12-09 (el dueño): «Medidas».** Alto y Ancho son un solo botón, «Medidas» (`Alt+A`), con dos
+   > campos: **Alto** y **Ancho**, en cm. Se escribe uno o los dos. **Con uno solo no se deforman** (como antes Alto o
+   > Ancho); **con los dos quedan justo de esa medida**, aunque se deformen. Si con los dos no caben en la hoja, se
+   > achican sin deformarse más. `Alt+A` lleva el cursor al alto y `Alt+N` al ancho, sin borrar lo escrito en el otro.
+   > Debajo, una línea dice qué pasa con lo escrito. Sin ninguno: «Escribe el alto, el ancho o los dos». Los ajustes
+   > guardados con Alto o Ancho abren igual, con esa medida escrita y la otra vacía. Con las dos, la línea del resultado
+   > dice cuántas cambian de proporción («· 2 se deforman»). **Una junta nueva no abre deformando** (el dueño): después
+   > de una con las dos, la siguiente abre solo con el alto; al seguir la misma («Juntar más») se queda como estaba.
 2. **Hoja.** Lo que casi nunca cambia, en una línea: tamaño, orientación y los márgenes de Word en texto. «Cambiar»
    abre los cuatro márgenes ahí mismo. La separación y las dos casillas, debajo.
 3. **Cómo quedan las hojas.** Dibujos chicos de cada hoja con las imágenes en su lugar y en su proporción, para ver de
@@ -105,7 +114,8 @@ recuerda dónde quedó.
   miniaturas → botones. **Shift+Tab** regresa.
 - **`Enter` copia desde cualquier lugar** salvo dentro de las miniaturas (ahí no hace nada, para no copiar por error al
   estar reordenando) y dentro de una lista abierta (ahí elige).
-- **Alt+A, Alt+N, Alt+H** cambian el modo desde cualquier lugar y llevan el cursor al número.
+- **Alt+A, Alt+N, Alt+H** cambian el modo desde cualquier lugar y llevan el cursor al número (desde el 2026-12-09,
+  Alt+A y Alt+N van a «Medidas», al alto o al ancho).
 
 ### Después de copiar
 

@@ -33,6 +33,8 @@ kbd { font: 600 11px/1 var(--vn-f-codigo); padding: 3px 5px 2px; border: 1px sol
 .jn-numero input { width: 104px; font: 700 24px var(--vn-f-cifras); font-variant-numeric: tabular-nums; text-align: right; padding: 3px 10px; border: 2px solid var(--vn-tinta); border-radius: 9px; background: var(--vn-hoja); }
 .jn-numero input:focus { outline: 3px solid var(--vn-tinta-medio); }
 .jn-numero span { color: var(--vn-suave); }
+/* «Medidas»: el alto y el ancho en su renglón, debajo de los modos. */
+.jn-medidas { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 8px 22px; align-items: baseline; }
 .jn-resultado { margin: 4px 0 0; font-weight: 600; color: var(--vn-tinta); font-size: 14.5px; }
 .jn-resultado.jn-mal { color: var(--vn-error); }
 .jn-linea { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; font-size: 13.5px; margin-bottom: 6px; }

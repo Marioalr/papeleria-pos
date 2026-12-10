@@ -17,6 +17,13 @@ public enum ModoDelTamano
     /// (el dueño, 2026-11-29). Va al final: así se guarda en los ajustes.
     /// </summary>
     PorHoja,
+
+    /// <summary>
+    /// Todas de ese alto y ese ancho, en cm: quedan justo de esa medida aunque se deformen (el dueño, 2026-12-09: en «Medidas» se escribe
+    /// el alto, el ancho o los dos; con uno solo no se deforman, y es <see cref="Alto"/> o <see cref="Ancho"/>). Va al final, como
+    /// <see cref="PorHoja"/>.
+    /// </summary>
+    AltoYAncho,
 }
 
 public enum TamanoDeHoja
@@ -62,8 +69,9 @@ public sealed record ImagenPorAcomodar(int AnchoPx, int AltoPx)
 /// <param name="PuntosPorPulgada">Los píxeles que le tocan a cada pulgada impresa: abajo de 150 se ve borrosa.</param>
 /// <param name="Achicada">No cabía a lo ancho (o a lo alto) de la hoja con el tamaño pedido: se achicó a lo que da la hoja.</param>
 /// <param name="Girada">En «Por hoja» con «Girar»: va un cuarto de vuelta más que como se ve, porque así sale más grande.</param>
+/// <param name="Deformada">Con el alto y el ancho: su proporción cambia más de <see cref="AcomodoDeImagenes.DeformadaDesde"/>.</param>
 public sealed record PiezaAcomodada(int Indice, int HojaNumero, int Renglon, double X, double Y, double Ancho, double Alto, double PuntosPorPulgada, bool Achicada,
-    bool Girada = false)
+    bool Girada = false, bool Deformada = false)
 {
     public bool Borrosa => PuntosPorPulgada < AcomodoDeImagenes.Borrosa;
 
@@ -96,6 +104,9 @@ public static class AcomodoDeImagenes
     /// <summary>Puntos por pulgada abajo de los cuales una imagen se ve borrosa al imprimirla.</summary>
     public const double Borrosa = 150;
 
+    /// <summary>Con el alto y el ancho, una que cambia de proporción más que esto (2 %) cuenta como deformada; menos no se nota.</summary>
+    public const double DeformadaDesde = 0.02;
+
     /// <summary>Abajo de esto se ve muy mal (el aviso va en rojo).</summary>
     public const double MuyBorrosa = 100;
 
@@ -118,12 +129,19 @@ public static class AcomodoDeImagenes
     /// En «En hojas»: en vez de todas del mismo alto en renglones, se reparten parejas en las hojas y cada una ocupa lo más que puede de su
     /// lugar, como en «Por hoja» (el dueño, 2026-11-29).
     /// </param>
+    /// <param name="ancho">En <see cref="ModoDelTamano.AltoYAncho"/>, el ancho en cm (<paramref name="valor"/> es el alto); sin él, null.</param>
     public static Acomodo? Acomodar(IReadOnlyList<ImagenPorAcomodar> imagenes, Hoja hoja, ModoDelTamano modo, double valor, double separacion,
-        bool girar = false, bool hojaCompleta = false)
+        bool girar = false, bool hojaCompleta = false, double? ancho = null)
     {
         if (imagenes.Count == 0 || double.IsNaN(valor) || valor <= 0)
             return null;
         separacion = Math.Max(0, separacion);
+        if (modo == ModoDelTamano.AltoYAncho)
+        {
+            if (ancho is not { } a || double.IsNaN(a) || a <= 0)
+                return null;
+            return EnRenglones(imagenes, hoja, modo, valor, separacion, altoCalculado: null, noCaben: false, anchoPedido: a);
+        }
         var numero = Math.Max(1, (int)Math.Round(valor, MidpointRounding.AwayFromZero));
         if (modo == ModoDelTamano.PorHoja)
         {
@@ -241,8 +259,9 @@ public static class AcomodoDeImagenes
         return new Acomodo(mejor, hojas, null, false, llenado) { SaltoEnCadaHoja = true };
     }
 
+    /// <param name="anchoPedido">En <see cref="ModoDelTamano.AltoYAncho"/>: el ancho (<paramref name="valor"/> es el alto).</param>
     private static Acomodo EnRenglones(IReadOnlyList<ImagenPorAcomodar> imagenes, Hoja hoja, ModoDelTamano modo, double valor, double separacion,
-        double? altoCalculado, bool noCaben)
+        double? altoCalculado, bool noCaben, double anchoPedido = 0)
     {
         const double Tolerancia = 1e-6;
         double anchoUtil = hoja.AnchoUtil, altoUtil = hoja.AltoUtil;
@@ -252,9 +271,13 @@ public static class AcomodoDeImagenes
         for (var i = 0; i < imagenes.Count; i++)
         {
             var imagen = imagenes[i];
-            var proporcion = imagen.Proporcion;
+            // Con alto y ancho, la proporción es la de esas medidas (se deforma a ellas), no la de la imagen: si no cabe, se achica sin
+            // deformarla más.
+            var proporcion = modo == ModoDelTamano.AltoYAncho ? anchoPedido / valor : imagen.Proporcion;
             double ancho, alto;
-            if (modo == ModoDelTamano.Ancho)
+            if (modo == ModoDelTamano.AltoYAncho)
+                (ancho, alto) = (anchoPedido, valor);
+            else if (modo == ModoDelTamano.Ancho)
                 (ancho, alto) = (valor, valor / proporcion);
             else
                 (ancho, alto) = (valor * proporcion, valor);
@@ -288,8 +311,15 @@ public static class AcomodoDeImagenes
                     y = 0;
                 }
             }
-            var ppp = (modo == ModoDelTamano.Ancho ? imagen.AnchoPx / (ancho / 2.54) : imagen.AltoPx / (alto / 2.54));
-            piezas.Add(new PiezaAcomodada(i, numeroHoja, renglon, x, y, ancho, alto, ppp, achicada));
+            // Deformada, se ve borrosa por el lado donde le tocan menos píxeles.
+            var ppp = modo switch
+            {
+                ModoDelTamano.AltoYAncho => Math.Min(imagen.AnchoPx / (ancho / 2.54), imagen.AltoPx / (alto / 2.54)),
+                ModoDelTamano.Ancho => imagen.AnchoPx / (ancho / 2.54),
+                _ => imagen.AltoPx / (alto / 2.54),
+            };
+            var deformada = modo == ModoDelTamano.AltoYAncho && Math.Abs(ancho / alto / imagen.Proporcion - 1) > DeformadaDesde;
+            piezas.Add(new PiezaAcomodada(i, numeroHoja, renglon, x, y, ancho, alto, ppp, achicada, Deformada: deformada));
             x += ancho + separacion;
             altoDelRenglon = Math.Max(altoDelRenglon, alto);
         }

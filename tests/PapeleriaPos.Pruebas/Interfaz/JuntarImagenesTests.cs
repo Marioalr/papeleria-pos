@@ -135,10 +135,133 @@ public class JuntarImagenesTests
     {
         await using var a = await AbrirAsync(Capturas(3));
         await a.Pantalla.EscribirAsync("jn-num", "");
-        Assert.Equal("Escribe un número", a.Ventanita.Resultado);
+        Assert.Equal("Escribe el alto, el ancho o los dos", a.Ventanita.Resultado);
         Assert.True((await a.Pantalla.PorIdAsync("jn-copiar")).Desactivado);
         await a.TeclaAsync("Enter");
         Assert.Empty(a.Juntadas.Pedidos);
+    }
+
+    // ── Medidas (el dueño, 2026-12-09): el alto, el ancho o los dos ──
+
+    [Fact]
+    public async Task En_medidas_con_el_alto_y_el_ancho_quedan_justo_de_esa_medida_y_con_uno_no_se_deforman()
+    {
+        // Una alta (1 × 2) y una acostada (2 × 1).
+        await using var a = await AbrirAsync(new JuntadasDePrueba((1000, 2000), (2000, 1000)));
+        Assert.Equal("5", (await a.Pantalla.PorIdAsync("jn-num")).Valor);
+        Assert.Equal("", (await a.Pantalla.PorIdAsync("jn-ancho")).Valor);
+        Assert.Contains("Con una sola medida no se deforman", await a.Pantalla.TextoAsync());
+
+        // Alt+N: sigue en «Medidas», el cursor al ancho y el alto se queda.
+        await a.TeclaAsync("n", alt: true);
+        Assert.Equal("#jn-ancho", a.UltimoFoco);
+        Assert.Equal("5", (await a.Pantalla.PorIdAsync("jn-num")).Valor);
+        await a.Pantalla.EscribirAsync("jn-ancho", "8");
+        Assert.Equal(ModoDelTamano.AltoYAncho, a.Ventanita.Ajustes.Modo);
+        Assert.All(a.Ventanita.Acomodo!.Piezas, p => Assert.Equal((5.0, 8.0), (Math.Round(p.Alto, 6), Math.Round(p.Ancho, 6))));
+        Assert.Contains("aunque se deformen", await a.Pantalla.TextoAsync());
+        // A la vista, en la línea del resultado: las dos cambian de proporción.
+        Assert.EndsWith(" · 2 se deforman", a.Ventanita.Resultado);
+        await a.TeclaAsync("Enter");
+        var (_, _, ajustes) = Assert.Single(a.Juntadas.Pedidos);
+        Assert.Equal((ModoDelTamano.AltoYAncho, 5.0, 8.0), (ajustes!.Modo, ajustes.Alto, ajustes.Ancho));
+
+        // Sin el alto: solo el ancho, cada una con su proporción.
+        await a.Pantalla.EscribirAsync("jn-num", "");
+        Assert.Equal(ModoDelTamano.Ancho, a.Ventanita.Ajustes.Modo);
+        Assert.DoesNotContain("deform", a.Ventanita.Resultado);
+        Assert.Equal(16, a.Ventanita.Acomodo!.Piezas[0].Alto, 6);
+        Assert.Equal(4, a.Ventanita.Acomodo!.Piezas[1].Alto, 6);
+
+        // Sin ninguno: no hay qué copiar.
+        await a.Pantalla.EscribirAsync("jn-ancho", "");
+        Assert.Equal("Escribe el alto, el ancho o los dos", a.Ventanita.Resultado);
+        Assert.True((await a.Pantalla.PorIdAsync("jn-copiar")).Desactivado);
+
+        // Solo el alto otra vez: como siempre.
+        await a.Pantalla.EscribirAsync("jn-num", "6");
+        Assert.Equal(ModoDelTamano.Alto, a.Ventanita.Ajustes.Modo);
+        Assert.Equal(3, a.Ventanita.Acomodo!.Piezas[0].Ancho, 6);
+        Assert.Empty(a.Pantalla.Errores);
+    }
+
+    [Fact]
+    public async Task Medidas_regresa_como_se_dejo_despues_de_en_hojas_y_su_boton_no_borra_lo_escrito()
+    {
+        await using var a = await AbrirAsync(Capturas(3));
+        await a.TeclaAsync("n", alt: true);
+        await a.Pantalla.EscribirAsync("jn-ancho", "4");
+        await a.TeclaAsync("h", alt: true);
+        Assert.Equal(ModoDelTamano.EnHojas, a.Ventanita.Ajustes.Modo);
+        Assert.DoesNotContain((await a.Pantalla.LeerAsync()).Elementos, e => e.Id == "jn-ancho");
+
+        // Alt+A regresa a «Medidas» con las dos, el cursor en el alto.
+        await a.TeclaAsync("a", alt: true);
+        Assert.Equal(ModoDelTamano.AltoYAncho, a.Ventanita.Ajustes.Modo);
+        Assert.Equal(("5", "4"), ((await a.Pantalla.PorIdAsync("jn-num")).Valor, (await a.Pantalla.PorIdAsync("jn-ancho")).Valor));
+        Assert.Equal("#jn-num", a.UltimoFoco);
+
+        // El botón «Medidas», ya en Medidas, no cambia nada de lo escrito.
+        await a.Pantalla.OprimirAsync(await a.Pantalla.PorIdAsync("jn-modo-Medidas"));
+        Assert.Equal(("5", "4"), ((await a.Pantalla.PorIdAsync("jn-num")).Valor, (await a.Pantalla.PorIdAsync("jn-ancho")).Valor));
+        Assert.Equal("true", (await a.Pantalla.PorIdAsync("jn-modo-Medidas")).Atributos["aria-pressed"]?.ToString());
+    }
+
+    [Fact]
+    public async Task Una_junta_nueva_despues_de_una_con_alto_y_ancho_abre_solo_con_el_alto()
+    {
+        // El dueño (2026-12-09): la siguiente no abre deformando.
+        var conLasDos = new AjustesDeJuntarImagenes { Modo = ModoDelTamano.AltoYAncho, ModoDeLasMedidas = ModoDelTamano.AltoYAncho, Alto = 5, Ancho = 8 };
+        await using (var a = await AbrirAsync(new JuntadasDePrueba((100, 200), (200, 100)) { Ajustes = conLasDos }))
+        {
+            Assert.Equal(ModoDelTamano.Alto, a.Ventanita.Ajustes.Modo);
+            Assert.Equal(("5", ""), ((await a.Pantalla.PorIdAsync("jn-num")).Valor, (await a.Pantalla.PorIdAsync("jn-ancho")).Valor));
+            Assert.DoesNotContain("deform", a.Ventanita.Resultado);
+        }
+        // Igual si se dejó en En hojas después de usar las dos: al regresar a Medidas, solo el alto.
+        await using (var a = await AbrirAsync(new JuntadasDePrueba((100, 200)) { Ajustes = conLasDos with { Modo = ModoDelTamano.EnHojas } }))
+        {
+            await a.TeclaAsync("a", alt: true);
+            Assert.Equal(ModoDelTamano.Alto, a.Ventanita.Ajustes.Modo);
+            Assert.Equal("", (await a.Pantalla.PorIdAsync("jn-ancho")).Valor);
+        }
+        // Al seguir la misma junta («Juntar más»), se queda como estaba.
+        await using (var a = await AbrirAsync(new JuntadasDePrueba((100, 200), (200, 100)) { Ajustes = conLasDos, Orden = [new(0, 0)] }))
+        {
+            Assert.Equal(ModoDelTamano.AltoYAncho, a.Ventanita.Ajustes.Modo);
+            Assert.Equal(("5", "8"), ((await a.Pantalla.PorIdAsync("jn-num")).Valor, (await a.Pantalla.PorIdAsync("jn-ancho")).Valor));
+            Assert.EndsWith(" · 2 se deforman", a.Ventanita.Resultado);
+        }
+    }
+
+    [Fact]
+    public async Task Con_alto_y_ancho_de_su_misma_proporcion_no_dice_que_se_deformen()
+    {
+        await using var a = await AbrirAsync(new JuntadasDePrueba((1000, 1000), (500, 500)));
+        await a.TeclaAsync("n", alt: true);
+        await a.Pantalla.EscribirAsync("jn-ancho", "5");
+        Assert.Equal(ModoDelTamano.AltoYAncho, a.Ventanita.Ajustes.Modo);
+        Assert.DoesNotContain("deform", a.Ventanita.Resultado);
+    }
+
+    [Fact]
+    public async Task Con_ajustes_de_antes_solo_con_el_ancho_medidas_regresa_con_el_ancho_sin_escribir_nada()
+    {
+        // Guardados antes de «Medidas»: con el ancho y sin ModoDeLasMedidas (que entonces vale Alto).
+        await using var a = await AbrirAsync(new JuntadasDePrueba((100, 200), (200, 100))
+        {
+            Ajustes = new AjustesDeJuntarImagenes { Modo = ModoDelTamano.Ancho, Ancho = 7 },
+        });
+        await a.TeclaAsync("h", alt: true);
+        await a.TeclaAsync("n", alt: true);
+        Assert.Equal(ModoDelTamano.Ancho, a.Ventanita.Ajustes.Modo);
+        Assert.Equal(("", "7"), ((await a.Pantalla.PorIdAsync("jn-num")).Valor, (await a.Pantalla.PorIdAsync("jn-ancho")).Valor));
+        Assert.Equal("#jn-ancho", a.UltimoFoco);
+        // Y con Alt+A desde Por hoja, igual: el ancho, aunque el cursor vaya al alto.
+        await a.TeclaAsync("p", alt: true);
+        await a.TeclaAsync("a", alt: true);
+        Assert.Equal(ModoDelTamano.Ancho, a.Ventanita.Ajustes.Modo);
+        Assert.Equal(("", "7"), ((await a.Pantalla.PorIdAsync("jn-num")).Valor, (await a.Pantalla.PorIdAsync("jn-ancho")).Valor));
     }
 
     [Fact]
@@ -244,7 +367,10 @@ public class JuntarImagenesTests
         };
         await using var a = await AbrirAsync(juntadas);
         Assert.Equal([(2, 90), (0, 0), (1, 0), (3, 0)], a.Ventanita.Orden.Select(o => (o.Indice, o.Giro)));
-        Assert.Equal("7", (await a.Pantalla.PorIdAsync("jn-num")).Valor);
+        // Guardado con el ancho: en «Medidas», el ancho escrito y el alto vacío.
+        Assert.Equal("7", (await a.Pantalla.PorIdAsync("jn-ancho")).Valor);
+        Assert.Equal("", (await a.Pantalla.PorIdAsync("jn-num")).Valor);
+        Assert.Equal("#jn-ancho", a.UltimoFoco);
         Assert.Contains("4 imágenes · 1 repetida", await a.Pantalla.TextoAsync());
         await a.Pantalla.OprimirAsync(await a.Pantalla.PorIdAsync("jn-mas"));
         Assert.Equal("mas", Assert.Single(a.Juntadas.Pedidos).Que);

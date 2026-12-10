@@ -148,6 +148,72 @@ public class AcomodoDeImagenesTests
         Assert.Equal(2, ajustes.Valor);
     }
 
+    // ── Alto y ancho (el dueño, 2026-12-09: «Medidas» con las dos) ──
+
+    [Fact]
+    public void Con_alto_y_ancho_todas_quedan_justo_de_esa_medida_aunque_se_deformen()
+    {
+        var a = AcomodoDeImagenes.Acomodar([new(1000, 2000), new(2000, 1000)], Carta, ModoDelTamano.AltoYAncho, 5, 0.3, ancho: 4)!;
+        Assert.All(a.Piezas, p =>
+        {
+            Assert.Equal(5, p.Alto, 6);
+            Assert.Equal(4, p.Ancho, 6);
+            Assert.False(p.Achicada);
+        });
+        // Dos de 4 cm más la separación caben en un renglón.
+        Assert.Equal([0, 0], a.Piezas.Select(p => p.Renglon));
+        // Borrosa por el lado donde le tocan menos píxeles: la primera, 1000 px en 4 cm de ancho.
+        Assert.Equal(1000 / (4 / 2.54), a.Piezas[0].PuntosPorPulgada, 3);
+        Assert.Equal(1000 / (5 / 2.54), a.Piezas[1].PuntosPorPulgada, 3);
+        Assert.All(a.Piezas, p => Assert.True(p.Deformada));
+    }
+
+    [Fact]
+    public void Con_alto_y_ancho_de_su_misma_proporcion_o_casi_no_cuenta_como_deformada()
+    {
+        // 4 × 5 para una de 800 × 1000 es su proporción; 4.05 × 5 cambia 1.25 %, no se nota; 4.2 × 5, 5 %.
+        Assert.False(Assert.Single(AcomodoDeImagenes.Acomodar([new(800, 1000)], Carta, ModoDelTamano.AltoYAncho, 5, 0.3, ancho: 4)!.Piezas).Deformada);
+        Assert.False(Assert.Single(AcomodoDeImagenes.Acomodar([new(800, 1000)], Carta, ModoDelTamano.AltoYAncho, 5, 0.3, ancho: 4.05)!.Piezas).Deformada);
+        Assert.True(Assert.Single(AcomodoDeImagenes.Acomodar([new(800, 1000)], Carta, ModoDelTamano.AltoYAncho, 5, 0.3, ancho: 4.2)!.Piezas).Deformada);
+        // Con un solo número nunca.
+        Assert.All(AcomodoDeImagenes.Acomodar([new(800, 1000), new(1000, 300)], Carta, ModoDelTamano.Alto, 5, 0.3)!.Piezas, p => Assert.False(p.Deformada));
+    }
+
+    [Fact]
+    public void Con_alto_y_ancho_mas_grandes_que_la_hoja_se_achica_sin_deformarla_mas()
+    {
+        // 30 × 10 cm en una carta (15.59 útiles a lo ancho): se achica a lo ancho con la misma proporción, 3 a 1.
+        var a = AcomodoDeImagenes.Acomodar([new(500, 500)], Carta, ModoDelTamano.AltoYAncho, 10, 0.3, ancho: 30)!;
+        var p = Assert.Single(a.Piezas);
+        Assert.True(p.Achicada);
+        Assert.Equal(Carta.AnchoUtil, p.Ancho, 6);
+        Assert.Equal(Carta.AnchoUtil / 3, p.Alto, 6);
+    }
+
+    [Fact]
+    public void Con_alto_y_ancho_sin_el_ancho_no_hay_acomodo()
+    {
+        Assert.Null(AcomodoDeImagenes.Acomodar(Iguales(2, 100, 100), Carta, ModoDelTamano.AltoYAncho, 5, 0.3));
+        Assert.Null(AcomodoDeImagenes.Acomodar(Iguales(2, 100, 100), Carta, ModoDelTamano.AltoYAncho, 5, 0.3, ancho: 0));
+    }
+
+    [Fact]
+    public void Las_medidas_dicen_el_modo_segun_lo_escrito_y_lo_recuerdan()
+    {
+        var ajustes = new AjustesDeJuntarImagenes();
+        var dos = ajustes.ConMedidas(6, 9);
+        Assert.Equal((ModoDelTamano.AltoYAncho, ModoDelTamano.AltoYAncho, 6.0, 9.0), (dos.Modo, dos.ModoDeLasMedidas, dos.Alto, dos.Ancho));
+        var soloAncho = dos.ConMedidas(null, 7);
+        Assert.Equal((ModoDelTamano.Ancho, 6.0, 7.0), (soloAncho.Modo, soloAncho.Alto, soloAncho.Ancho));
+        Assert.Equal(ModoDelTamano.Alto, dos.ConMedidas(6, null).Modo);
+        // Sin ninguna, se queda como estaba.
+        Assert.Equal(ModoDelTamano.Ancho, soloAncho.ConMedidas(null, null).Modo);
+        // Con las dos, el acomodo usa el ancho guardado.
+        var p = Assert.Single(dos.Acomodar([new ImagenPorAcomodar(100, 100)])!.Piezas);
+        Assert.Equal((6.0, 9.0), (Math.Round(p.Alto, 6), Math.Round(p.Ancho, 6)));
+        Assert.Contains("alto 6 × ancho 9 cm", PapeleriaPos.Interfaz.JuntaDeImagenes.Resumen(1, dos));
+    }
+
     // ── Por hoja (el dueño, 2026-11-29) ──
 
     private static void DentroDeLaHoja(Acomodo a, Hoja hoja) => Assert.All(a.Piezas, p =>

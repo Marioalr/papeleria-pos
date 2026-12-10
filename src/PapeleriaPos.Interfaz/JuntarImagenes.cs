@@ -365,6 +365,8 @@ public sealed class JuntaDeImagenes
         $"{cuantas} {(capturas ? (cuantas == 1 ? "captura" : "capturas") : cuantas == 1 ? "imagen" : "imágenes")} · " + ajustes.Modo switch
         {
             ModoDelTamano.Ancho => $"ancho {ajustes.Ancho.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture)} cm",
+            ModoDelTamano.AltoYAncho => $"alto {ajustes.Alto.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture)} × ancho "
+                + $"{ajustes.Ancho.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture)} cm",
             ModoDelTamano.EnHojas => $"en {ajustes.Hojas} {(ajustes.Hojas == 1 ? "hoja" : "hojas")}{(ajustes.HojaCompleta ? ", hoja completa" : "")}",
             ModoDelTamano.PorHoja => $"{ajustes.PorHoja} por hoja{(ajustes.Girar ? "" : ", sin girar")}",
             _ => $"alto {ajustes.Alto.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture)} cm",
