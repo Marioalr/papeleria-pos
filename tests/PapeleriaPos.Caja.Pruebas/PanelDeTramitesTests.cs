@@ -12,6 +12,7 @@ using PapeleriaPos.Interfaz;
 using Xunit.Abstractions;
 using Xunit.Sdk;
 using ComponentBase = Microsoft.AspNetCore.Components.ComponentBase;
+using InjectAttribute = Microsoft.AspNetCore.Components.InjectAttribute;
 
 namespace PapeleriaPos.Caja.Pruebas;
 
@@ -690,8 +691,10 @@ public sealed class PanelDeTramitesTests(ITestOutputHelper salida) : IDisposable
                 Marcar("crear la ventana y la página de la caja");
                 var vista = new VistaDeLaCaja { HostPage = Path.Combine(AppContext.BaseDirectory, "wwwroot", "index.html") };
                 vista.RootComponents.Add(new RootComponent { Selector = "#app", ComponentType = typeof(PaginaVacia) });
+                var dibujada = new PaginaDibujada();
                 var servicios = new ServiceCollection();
                 servicios.AddWpfBlazorWebView();
+                servicios.AddSingleton(dibujada);
                 vista.Services = servicios.BuildServiceProvider();
                 var lista = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 vista.BlazorWebViewInitialized += (_, _) => lista.TrySetResult();
@@ -706,6 +709,11 @@ public sealed class PanelDeTramitesTests(ITestOutputHelper salida) : IDisposable
                 };
                 ventana.Show();
                 await PasoAsync("la página de la caja (BlazorWebViewInitialized)", lista.Task);
+                // Y ya dibujada. BlazorWebView pide la primera navegación de la página justo después de BlazorWebViewInitialized, en la
+                // cola de este hilo; después la página se conecta y se dibuja. Si la ventana se cerrara antes (una prueba que no espera
+                // nada, como la de la CURP), esa navegación tocaría un WebView2 ya cerrado y su error saldría aquí, en el hilo de la
+                // ventana, donde ninguna prueba lo atrapa: tumbaba el proceso con las pruebas de la caja que faltaban (corrida 48427200754).
+                await PasoAsync("la página de la caja dibujada (OnAfterRender)", dibujada.Ya.Task);
                 Marcar("lo de la prueba (sin pasos con nombre)");
                 return await prueba(ventana, vista, capa);
             }
@@ -777,8 +785,27 @@ public sealed class PanelDeTramitesTests(ITestOutputHelper salida) : IDisposable
         }
     }
 
-    /// <summary>La página de la caja, sin nada: aquí solo importa su navegador.</summary>
-    private sealed class PaginaVacia : ComponentBase;
+    /// <summary>La página de la caja, sin nada: aquí solo importa su navegador. Avisa cuando ya se dibujó.</summary>
+    private sealed class PaginaVacia : ComponentBase
+    {
+        [Inject]
+        public PaginaDibujada Dibujada { get; set; } = null!;
+
+        protected override void OnAfterRender(bool firstRender)
+        {
+            if (firstRender)
+                Dibujada.Ya.TrySetResult();
+        }
+    }
+
+    /// <summary>
+    /// Que la página de la caja de una ventana ya se dibujó: ya navegó y ya se conectó con su <see cref="VistaDeLaCaja"/>, así que
+    /// cerrar la ventana ya no deja nada de BlazorWebView pendiente en la cola del hilo.
+    /// </summary>
+    private sealed class PaginaDibujada
+    {
+        public TaskCompletionSource Ya { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
 
     /// <summary>Lo que el panel le dice al trámite: aquí solo si la página cargó o no, y por qué.</summary>
     private sealed class LoQueDiceElPanel : IAtrapaDocumentos
