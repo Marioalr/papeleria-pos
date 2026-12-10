@@ -639,4 +639,253 @@ public sealed class ConteosDelCelularTests
         Assert.Equal(nueva.Id, Assert.Single(await PorCapturarAsync(t)).Id);
         Assert.Equal((20m, 20m), (await HayAsync(t, p.VarianteId), await HayAsync(t, q.VarianteId)));
     }
+
+    // ── «Ya contado hace poco» (dueño, 2026-12-09: «Solo el aviso»): al abrir una lista, lo que otra ya contó en los últimos 14 días ──
+
+    /// <summary>La lista como la ve la caja al abrirla.</summary>
+    private static async Task<ConteoPorRevisarDto> RevisarAsync(Tienda t, Guid conteo) =>
+        await Leer<ConteoPorRevisarDto>(await t.Caja2.GetAsync(t.DeLaCaja2($"conteos-recibidos/{conteo}")));
+
+    /// <summary>
+    /// Una lista ya aceptada, como si se hubiera contado a otra hora (el celular no manda listas de hace más de 7 días): la de la lista
+    /// y, si se dan, la propia de algunos de sus renglones (su último escaneo).
+    /// </summary>
+    private static async Task ContadaElAsync(Tienda t, Guid conteo, DateTime lista, params (Producto Producto, DateTime Suya)[] renglones)
+    {
+        await using var db = t.Servicio.Base();
+        await db.ConteosDelCelular.Where(c => c.Id == conteo).ExecuteUpdateAsync(s => s.SetProperty(c => c.ContadoUtc, lista));
+        foreach (var (producto, suya) in renglones)
+            await db.ConteosDelCelularRenglones.Where(r => r.ConteoId == conteo && r.VarianteId == producto.VarianteId)
+                .ExecuteUpdateAsync(s => s.SetProperty(r => r.ContadoUtc, (DateTime?)suya));
+    }
+
+    /// <summary>La hora como la dice la caja: «a las 10:42» si fue hoy (en México); si no, «el 21/11 a las 10:42».</summary>
+    private static string HoraComoLaCaja(DateTime utc)
+    {
+        var local = HoraMexico.ALocal(utc);
+        return local.Date == HoraMexico.ALocal(DateTime.UtcNow).Date ? $"a las {local:HH:mm}" : $"el {local:dd/MM} a las {local:HH:mm}";
+    }
+
+    [Fact]
+    public async Task Al_abrirla_lo_que_otra_lista_ya_conto_dice_cuando_con_que_celular_y_lo_que_quedo_al_aceptarla()
+    {
+        await using var t = await TiendaAsync();
+        var lapiz = await ProductoAsync(t, "Lápiz contado hace tres días", 20);
+        var goma = await ProductoAsync(t, "Goma que no se había contado", 6);
+        // La de antes: el celular mandó 10 lápices y en la caja lo cambiaron a 12 al aceptarla. Se contó hace 3 días.
+        var antes = Lista(t, DateTime.UtcNow.AddMinutes(-10), Piezas(lapiz, 10));
+        await Leer<EstadoConteoDto>(await MandarAsync(t, antes));
+        await Leer<EstadoConteoDto>(await AceptarAsync(t, antes.Id, t.Encargado.UsuarioId, Queda(lapiz, 12)));
+        var haceTresDias = DateTime.UtcNow.AddDays(-3);
+        await ContadaElAsync(t, antes.Id, haceTresDias);
+
+        // La nueva trae el lápiz otra vez, y la goma: el lápiz dice lo que quedó al aceptar la otra (12), no lo que mandó el celular (10).
+        var nueva = Lista(t, DateTime.UtcNow.AddMinutes(-5), Piezas(lapiz, 15), Piezas(goma, 6));
+        await Leer<EstadoConteoDto>(await MandarAsync(t, nueva));
+        var revisar = await RevisarAsync(t, nueva.Id);
+        Assert.Equal([($"Ya se contó {HoraComoLaCaja(haceTresDias)} con Celular de Luis: 12.", (string?)null), ((string?)null, (string?)null)],
+            revisar.Renglones.Select(r => (r.YaContado, r.Superado)));
+
+        // Solo avisa: aceptarla da lo de siempre. Contó 15 y había 12 (lo que dejó la otra): +3, y quedan 15.
+        var aceptada = await Leer<EstadoConteoDto>(await AceptarAsync(t, nueva.Id, t.Encargado.UsuarioId, Queda(lapiz, 15), Queda(goma, 6)));
+        Assert.Equal(("aceptada", 2), (aceptada.Estado, aceptada.Aplicados));
+        Assert.Equal((15m, 6m), (await HayAsync(t, lapiz.VarianteId), await HayAsync(t, goma.VarianteId)));
+        await using var db = t.Servicio.Base();
+        Assert.Equal(3m, (await db.MovimientosInventario.AsNoTracking().SingleAsync(m => m.DocumentoId == nueva.Id && m.VarianteId == lapiz.VarianteId))
+            .Cantidad.EnUnidades);
+        Assert.False(await db.MovimientosInventario.AnyAsync(m => m.DocumentoId == nueva.Id && m.VarianteId == goma.VarianteId));
+        Assert.Empty(await new RegistroInventario(db).VerificarExistenciasAsync());
+    }
+
+    [Fact]
+    public async Task En_el_piloto_avisa_junto_a_lo_que_falta_capturar_y_no_cuenta_lo_que_nunca_se_aplico_en_eleventa()
+    {
+        var lectura = new LecturaDePrueba();
+        await using var t = await PilotoAsync(lectura);
+        var pegamento = await DeEleventaAsync(t, await ProductoAsync(t, "Pegamento contado antes", 20));
+        var noEstaba = await ProductoAsync(t, "Cinta que no estaba en eleventa", 4);
+        var noLoTomo = await DeEleventaAsync(t, await ProductoAsync(t, "Folder que eleventa no tomó", 20));
+        // La de antes, hace 3 días: el pegamento quedó por capturar (−3), la cinta no estaba en eleventa y el folder, como lo deja el
+        // puente cuando eleventa no lo toma. Después la cinta se dio de alta allá.
+        var antes = Lista(t, DateTime.UtcNow.AddMinutes(-10), Piezas(pegamento, 17), Piezas(noEstaba, 4), Piezas(noLoTomo, 18));
+        await Leer<EstadoConteoDto>(await MandarAsync(t, antes));
+        var aceptada = await Leer<EstadoConteoDto>(await AceptarAsync(t, antes.Id, t.Encargado.UsuarioId, Queda(pegamento, 17), Queda(noEstaba, 4),
+            Queda(noLoTomo, 18)));
+        Assert.Equal(["por-capturar", null, "por-capturar"], aceptada.Renglones.Select(r => r.Eleventa));
+        Assert.Equal(PapeleriaPos.Servicio.ApiConteosDelCelular.NoEstaEnEleventa, aceptada.Renglones[1].Nota);
+        var haceTresDias = DateTime.UtcNow.AddDays(-3);
+        await ContadaElAsync(t, antes.Id, haceTresDias);
+        await using (var db = t.Servicio.Base())
+            await db.ConteosDelCelularRenglones.Where(r => r.ConteoId == antes.Id && r.VarianteId == noLoTomo.VarianteId)
+                .ExecuteUpdateAsync(s => s.SetProperty(r => r.Eleventa, (ConteoEnEleventa?)ConteoEnEleventa.PorRevisar));
+        await DeEleventaAsync(t, noEstaba);
+
+        var nueva = Lista(t, DateTime.UtcNow.AddMinutes(-5), Piezas(pegamento, 16), Piezas(noEstaba, 3), Piezas(noLoTomo, 18));
+        await Leer<EstadoConteoDto>(await MandarAsync(t, nueva));
+        var revisar = await RevisarAsync(t, nueva.Id);
+        Assert.Equal(PapeleriaPos.Servicio.ApiConteosDelCelular.SeCapturaEnEleventa, revisar.Eleventa);
+        Assert.All(revisar.Renglones, r => Assert.Null(r.Superado));
+        // El pegamento: el aviso de siempre (su diferencia por capturar) y además el de que ya se contó, con lo que quedó.
+        Assert.Equal(($"Tiene una diferencia por capturar de otra lista (Celular de Luis, contada {HoraComoLaCaja(haceTresDias)}): al aceptar esta, aquella "
+            + "ya no se captura.", $"Ya se contó {HoraComoLaCaja(haceTresDias)} con Celular de Luis: 17."), (revisar.Renglones[0].Aviso, revisar.Renglones[0].YaContado));
+        // La cinta (no estaba en eleventa) y el folder (eleventa no lo tomó) nunca se aplicaron: no cuentan.
+        Assert.Equal([((string?)null, (string?)null), ((string?)null, (string?)null)], revisar.Renglones.Skip(1).Select(r => (r.Aviso, r.YaContado)));
+
+        // Solo avisa: aceptarla da lo de siempre. Todo queda por capturar contra lo que dice eleventa, y la de antes ya no se captura.
+        await Leer<EstadoConteoDto>(await AceptarAsync(t, nueva.Id, t.Encargado.UsuarioId, Queda(pegamento, 16), Queda(noEstaba, 3), Queda(noLoTomo, 18)));
+        var porCapturar = Assert.Single(await PorCapturarAsync(t));
+        Assert.Equal(nueva.Id, porCapturar.Id);
+        Assert.Equal([("Pegamento contado antes", -4m), ("Cinta que no estaba en eleventa", -1m), ("Folder que eleventa no tomó", -2m)],
+            porCapturar.Renglones.Select(r => (r.Descripcion, r.Diferencia)));
+        Assert.Equal((20m, 4m, 20m), (await HayAsync(t, pegamento.VarianteId), await HayAsync(t, noEstaba.VarianteId), await HayAsync(t, noLoTomo.VarianteId)));
+    }
+
+    [Fact]
+    public async Task No_avisa_de_listas_rechazadas_o_que_esperan_de_lo_quitado_o_contado_despues_ni_de_otra_sucursal()
+    {
+        await using var t = await TiendaAsync();
+        var rechazado = await ProductoAsync(t, "Marcador de la lista rechazada", 10);
+        var esperando = await ProductoAsync(t, "Marcador de la lista que espera", 10);
+        var quitado = await ProductoAsync(t, "Marcador quitado en la caja", 10);
+        var ajustado = await ProductoAsync(t, "Marcador ajustado después de contarlo", 10);
+        var deOtra = await ProductoAsync(t, "Marcador de otra sucursal", 10);
+        var contado = await ProductoAsync(t, "Marcador contado antes", 10);
+        var hace10 = DateTime.UtcNow.AddMinutes(-10);
+        // Una rechazada y otra que todavía espera.
+        var rechazada = Lista(t, hace10, Piezas(rechazado, 9));
+        await Leer<EstadoConteoDto>(await MandarAsync(t, rechazada));
+        await Leer<EstadoConteoDto>(await t.Caja2.PostAsJsonAsync(t.DeLaCaja2($"conteos-recibidos/{rechazada.Id}/rechazar"),
+            new SolicitudRechazarConteo(t.Encargado.UsuarioId, null)));
+        await Leer<EstadoConteoDto>(await MandarAsync(t, Lista(t, hace10, Piezas(esperando, 9))));
+        // Una aceptada: uno se quitó en la caja, otro tuvo un ajuste después de contarlo (vale el ajuste) y el último sí se aplicó.
+        var aceptada = Lista(t, hace10, Piezas(quitado, 9), Piezas(ajustado, 9), Piezas(contado, 9));
+        await Leer<EstadoConteoDto>(await MandarAsync(t, aceptada));
+        await MoverAsync(t, ajustado.VarianteId, TipoMovimiento.Ajuste, -1, DateTime.UtcNow.AddMinutes(-8), nameof(AjusteInventario));
+        var resultado = await Leer<EstadoConteoDto>(await AceptarAsync(t, aceptada.Id, t.Encargado.UsuarioId, Queda(ajustado, 9), Queda(contado, 9)));
+        Assert.Equal([((decimal?)null, false), (9m, false), (9m, true)], resultado.Renglones.Select(r => (r.Aceptado, r.Aplicado)));
+        // Y una aceptada en otra sucursal.
+        var otra = Lista(t, hace10, Piezas(deOtra, 9));
+        await Leer<EstadoConteoDto>(await MandarAsync(t, otra));
+        await Leer<EstadoConteoDto>(await AceptarAsync(t, otra.Id, t.Encargado.UsuarioId, Queda(deOtra, 9)));
+        await using (var db = t.Servicio.Base())
+        {
+            var sucursal = new Sucursal { Clave = "S2", Nombre = "Sucursal de prueba" };
+            db.Sucursales.Add(sucursal);
+            await db.SaveChangesAsync();
+            await db.ConteosDelCelular.Where(c => c.Id == otra.Id).ExecuteUpdateAsync(s => s.SetProperty(c => c.SucursalId, sucursal.Id));
+        }
+
+        var nueva = Lista(t, DateTime.UtcNow.AddMinutes(-5), Piezas(rechazado, 8), Piezas(esperando, 8), Piezas(quitado, 8), Piezas(ajustado, 8),
+            Piezas(deOtra, 8), Piezas(contado, 8));
+        await Leer<EstadoConteoDto>(await MandarAsync(t, nueva));
+        var revisar = await RevisarAsync(t, nueva.Id);
+        Assert.All(revisar.Renglones, r => Assert.Null(r.Superado));
+        Assert.Equal([null, null, null, null, null, $"Ya se contó {HoraComoLaCaja(hace10)} con Celular de Luis: 9."], revisar.Renglones.Select(r => r.YaContado));
+    }
+
+    [Fact]
+    public async Task Lo_que_ya_se_conto_despues_dice_eso_como_siempre_y_no_lleva_el_aviso()
+    {
+        await using var t = await TiendaAsync();
+        var despues = await ProductoAsync(t, "Carpeta contada después en otra lista", 10);
+        var antes = await ProductoAsync(t, "Carpeta contada antes en otra lista", 10);
+        // Antes de esta (hace 20 minutos) se contaron las dos; después (hace 5), otra vez la primera. Las dos se aceptaron.
+        var vieja = Lista(t, DateTime.UtcNow.AddMinutes(-20), Piezas(despues, 9), Piezas(antes, 9));
+        await Leer<EstadoConteoDto>(await MandarAsync(t, vieja));
+        await Leer<EstadoConteoDto>(await AceptarAsync(t, vieja.Id, t.Encargado.UsuarioId, Queda(despues, 9), Queda(antes, 9)));
+        var esta = Lista(t, DateTime.UtcNow.AddMinutes(-10), Piezas(despues, 8), Piezas(antes, 8));
+        await Leer<EstadoConteoDto>(await MandarAsync(t, esta));
+        var nueva = Lista(t, DateTime.UtcNow.AddMinutes(-5), Piezas(despues, 7));
+        await Leer<EstadoConteoDto>(await MandarAsync(t, nueva));
+        await Leer<EstadoConteoDto>(await AceptarAsync(t, nueva.Id, t.Encargado.UsuarioId, Queda(despues, 7)));
+
+        // La primera ya no se aplica: dice que se contó después, y no lleva el aviso de la vieja aunque también la contó antes.
+        var revisar = await RevisarAsync(t, esta.Id);
+        Assert.Equal([($"Ya se contó después con Celular de Luis, {HoraComoLaCaja(nueva.ContadoUtc!.Value)}: vale ese.", (string?)null),
+                ((string?)null, $"Ya se contó {HoraComoLaCaja(vieja.ContadoUtc!.Value)} con Celular de Luis: 9.")],
+            revisar.Renglones.Select(r => (r.Superado, r.YaContado)));
+    }
+
+    [Fact]
+    public async Task De_dos_listas_que_ya_lo_contaron_sale_la_que_se_conto_al_final()
+    {
+        await using var t = await TiendaAsync();
+        var cuaderno = await ProductoAsync(t, "Cuaderno contado dos veces", 20);
+        // Llega primero la contada al final (hace 15 minutos, 9) y luego la de antes (hace 20, 8). Se acepta primero la de antes, así
+        // que las dos se aplicaron.
+        var alFinal = Lista(t, DateTime.UtcNow.AddMinutes(-15), Piezas(cuaderno, 9));
+        var primero = Lista(t, DateTime.UtcNow.AddMinutes(-20), Piezas(cuaderno, 8));
+        await Leer<EstadoConteoDto>(await MandarAsync(t, alFinal));
+        await Leer<EstadoConteoDto>(await MandarAsync(t, primero));
+        Assert.True((await Leer<EstadoConteoDto>(await AceptarAsync(t, primero.Id, t.Encargado.UsuarioId, Queda(cuaderno, 8)))).Renglones[0].Aplicado);
+        Assert.True((await Leer<EstadoConteoDto>(await AceptarAsync(t, alFinal.Id, t.Encargado.UsuarioId, Queda(cuaderno, 9)))).Renglones[0].Aplicado);
+
+        var esta = Lista(t, DateTime.UtcNow.AddMinutes(-5), Piezas(cuaderno, 10));
+        await Leer<EstadoConteoDto>(await MandarAsync(t, esta));
+        Assert.Equal($"Ya se contó {HoraComoLaCaja(alFinal.ContadoUtc!.Value)} con Celular de Luis: 9.", Assert.Single((await RevisarAsync(t, esta.Id)).Renglones).YaContado);
+    }
+
+    /// <summary>
+    /// Los 14 días (de 24 horas, el borde cuenta) se miden con la hora de cada renglón, de los dos lados: la de su último escaneo o, sin
+    /// ella, la de su lista. Esta lista se cerró hace 10 minutos y algunos de sus productos se escanearon 2 horas antes.
+    /// </summary>
+    [Fact]
+    public async Task Los_14_dias_se_miden_con_la_hora_de_cada_renglon_de_los_dos_lados()
+    {
+        await using var t = await TiendaAsync();
+        var justo = await ProductoAsync(t, "Clip contado justo 14 días antes", 10);
+        var unMinutoMas = await ProductoAsync(t, "Clip contado 14 días y un minuto antes", 10);
+        var suRenglon = await ProductoAsync(t, "Clip fuera por la hora de su renglón", 10);
+        var suLista = await ProductoAsync(t, "Clip dentro por la hora de su lista", 10);
+        var antesDelBorde = await ProductoAsync(t, "Clip de una lista anterior al borde de esta", 10);
+        var cerroDespues = await ProductoAsync(t, "Clip de una lista que se cerró después de esta", 10);
+        var vieja = Lista(t, DateTime.UtcNow.AddMinutes(-30), Piezas(justo, 1), Piezas(unMinutoMas, 2), Piezas(suRenglon, 3), Piezas(suLista, 4));
+        await Leer<EstadoConteoDto>(await MandarAsync(t, vieja));
+        await Leer<EstadoConteoDto>(await AceptarAsync(t, vieja.Id, t.Encargado.UsuarioId, Queda(justo, 1), Queda(unMinutoMas, 2), Queda(suRenglon, 3),
+            Queda(suLista, 4)));
+        var anterior = Lista(t, DateTime.UtcNow.AddMinutes(-30), Piezas(antesDelBorde, 5));
+        await Leer<EstadoConteoDto>(await MandarAsync(t, anterior));
+        await Leer<EstadoConteoDto>(await AceptarAsync(t, anterior.Id, t.Encargado.UsuarioId, Queda(antesDelBorde, 5)));
+
+        var cerrada = DateTime.UtcNow.AddMinutes(-10);
+        var escaneado = cerrada.AddHours(-2);
+        var esta = Lista(t, cerrada, Piezas(justo, 1) with { ContadoUtc = escaneado }, Piezas(unMinutoMas, 2) with { ContadoUtc = escaneado },
+            Piezas(suRenglon, 3), Piezas(suLista, 4), Piezas(antesDelBorde, 5) with { ContadoUtc = escaneado }, Piezas(cerroDespues, 6) with { ContadoUtc = escaneado });
+        await Leer<EstadoConteoDto>(await MandarAsync(t, esta));
+        await using (var db = t.Servicio.Base())
+        {
+            // Las horas como se guardaron, para medir los bordes al minuto.
+            var guardada = await db.ConteosDelCelular.AsNoTracking().Include(c => c.Renglones).SingleAsync(c => c.Id == esta.Id);
+            (cerrada, escaneado) = (guardada.ContadoUtc, guardada.Renglones.Single(r => r.VarianteId == justo.VarianteId).ContadoUtc!.Value);
+            Assert.Equal(TimeSpan.FromHours(2), cerrada - escaneado);
+        }
+        var dias = TimeSpan.FromDays(14);
+        // La vieja se cerró 14 días menos 2 horas antes que esta. Su clip «justo» se escaneó 14 días justos antes que el de esta (sale);
+        // el siguiente, un minuto antes de eso (no sale); el de «su renglón», 14 días y un minuto antes que esta, aunque su lista quede
+        // dentro (no sale); el de «su lista» no trae hora propia y vale la de su lista (sale).
+        var viejaSeCerro = cerrada - dias + TimeSpan.FromHours(2);
+        await ContadaElAsync(t, vieja.Id, viejaSeCerro, (justo, escaneado - dias), (unMinutoMas, escaneado - dias - TimeSpan.FromMinutes(1)),
+            (suRenglon, cerrada - dias - TimeSpan.FromMinutes(1)));
+        // La anterior se cerró una hora antes de los 14 días de la hora de esta lista, pero dentro de los del renglón de esta (escaneado 2
+        // horas antes): la consulta no la puede dejar fuera por la hora de esta lista.
+        var anteriorSeCerro = escaneado - dias + TimeSpan.FromHours(1);
+        await ContadaElAsync(t, anterior.Id, anteriorSeCerro);
+        // Una que se cerró después que esta (hace 5 minutos), con su clip escaneado una hora antes que el de esta: se contó antes (sale, con
+        // la hora de su renglón), aunque su lista sea más nueva.
+        var despues = Lista(t, DateTime.UtcNow.AddMinutes(-5), Piezas(cerroDespues, 6) with { ContadoUtc = escaneado.AddHours(-1) });
+        await Leer<EstadoConteoDto>(await MandarAsync(t, despues));
+        await Leer<EstadoConteoDto>(await AceptarAsync(t, despues.Id, t.Encargado.UsuarioId, Queda(cerroDespues, 6)));
+
+        var revisar = await RevisarAsync(t, esta.Id);
+        Assert.All(revisar.Renglones, r => Assert.Null(r.Superado));
+        Assert.Equal([
+                $"Ya se contó {HoraComoLaCaja(escaneado - dias)} con Celular de Luis: 1.",
+                null,
+                null,
+                $"Ya se contó {HoraComoLaCaja(viejaSeCerro)} con Celular de Luis: 4.",
+                $"Ya se contó {HoraComoLaCaja(anteriorSeCerro)} con Celular de Luis: 5.",
+                $"Ya se contó {HoraComoLaCaja(escaneado.AddHours(-1))} con Celular de Luis: 6.",
+            ],
+            revisar.Renglones.Select(r => r.YaContado));
+    }
 }
