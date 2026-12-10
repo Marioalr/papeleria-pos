@@ -234,7 +234,7 @@ public sealed class TelegramTiempoTests(ServicioDePrueba servicio) : PruebaTeleg
             new SolicitudMovimiento(TipoMovimientoCaja.Salida, 90000, "Retiro grande", cajero.UsuarioId)));
 
         // Una caja dada de alta que dejó de mandar su latido hace 20 minutos, con turno abierto.
-        var alta = await Leer<AltaCajaDto>(await http.PostAsJsonAsync("api/alta",
+        var alta = await Leer<AltaCajaDto>(await http.PostAsJsonAsync("api/alta?tipo=caja",
             new SolicitudAltaCaja("dueno", "3333", caja.SucursalId, null, "Caja 9", "Z", "PC-9")));
         await Leer<TurnoDto>(await http.PostAsJsonAsync("api/turnos", new SolicitudTurno(alta.Caja.Id, cajero.UsuarioId, 0)));
         Fabrica.Services.GetRequiredService<PresenciaCajas>().Visto(alta.Caja.Id, DateTime.UtcNow.AddMinutes(-20));

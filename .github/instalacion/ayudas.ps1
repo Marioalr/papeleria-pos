@@ -200,16 +200,30 @@ function Marca-En-Esa-Base([string]$base, [string]$que, [string]$texto) {
 }
 
 # Una llamada a la API del servicio, en JSON. Sin llave desde esta PC solo pasa lo de los scripts (SeguridadCajas.SinLlaveDesdeEstaPc);
-# para lo demás, la llave de una caja dada de alta (Api 'alta').
-function Api([string]$ruta, $cuerpo = $null, [string]$llave = '') {
-    $parametros = @{ Uri = "http://localhost:5080/api/$ruta"; UseBasicParsing = $true; TimeoutSec = 30 }
-    if ($llave) { $parametros.Headers = @{ 'X-Caja-Llave' = $llave } }
+# para lo demás, la llave de una caja dada de alta (Api 'alta?tipo=caja'). Lo que se hace a nombre de alguien (un usuarioId) lleva su
+# sesión (auditoría 2, 2G): la de Entrar, con la misma llave con que se entró.
+function Api([string]$ruta, $cuerpo = $null, [string]$llave = '', [string]$sesion = '') {
+    $parametros = @{ Uri = "http://localhost:5080/api/$ruta"; UseBasicParsing = $true; TimeoutSec = 30; Headers = @{} }
+    if ($llave) { $parametros.Headers['X-Caja-Llave'] = $llave }
+    if ($sesion) { $parametros.Headers['X-Sesion'] = $sesion }
     if ($null -ne $cuerpo) {
         $parametros.Method = 'Post'
         $parametros.ContentType = 'application/json; charset=utf-8'
         $parametros.Body = [Text.Encoding]::UTF8.GetBytes(($cuerpo | ConvertTo-Json -Compress))
     }
     Invoke-RestMethod @parametros
+}
+
+# Entrar con el usuario y el PIN desde esta PC (con la llave de una caja, si se da): lo que contesta el servicio (usuarioId…) y su sesión,
+# que el servicio manda en la cabecera X-Sesion (auditoría 2, 2G). Quien administra entra con su PIN de 6 cifras.
+function Entrar([string]$usuario, [string]$pin, [string]$llave = '') {
+    $parametros = @{ Uri = 'http://localhost:5080/api/sesion'; UseBasicParsing = $true; TimeoutSec = 30; Method = 'Post'; Headers = @{}
+        ContentType = 'application/json; charset=utf-8'; Body = [Text.Encoding]::UTF8.GetBytes((@{ usuario = $usuario; pin = $pin } | ConvertTo-Json -Compress)) }
+    if ($llave) { $parametros.Headers['X-Caja-Llave'] = $llave }
+    $respuesta = Invoke-WebRequest @parametros
+    $quien = $respuesta.Content | ConvertFrom-Json
+    $quien | Add-Member -NotePropertyName xSesion -NotePropertyValue ([string](@($respuesta.Headers['X-Sesion'])[0])) -Force
+    $quien
 }
 
 function Proceso-Del-Servicio { [int](Get-CimInstance -ClassName Win32_Service -Filter "Name='PapeleriaPos'").ProcessId }
@@ -335,6 +349,45 @@ function Regla-Del-Firewall {
     $esta = $LASTEXITCODE -eq 0
     $global:LASTEXITCODE = 0
     $esta
+}
+
+# La del puerto cifrado (5082, TLS; docs/propuestas/sesion-y-tls.md): va y se quita junto con la del 5080.
+function Regla-Cifrada {
+    netsh advfirewall firewall show rule name='Papeleria POS - cajas cifrado' | Out-Null
+    $esta = $LASTEXITCODE -eq 0
+    $global:LASTEXITCODE = 0
+    $esta
+}
+
+# Que la regla del 5082 sea una sola y como la ponen los scripts: entrada, permitir, habilitada, cualquier perfil, TCP 5082, solo la red local.
+function Regla-Cifrada-Como-Debe {
+    $reglas = @(Get-NetFirewallRule -DisplayName 'Papeleria POS - cajas cifrado' -ErrorAction SilentlyContinue)
+    if ($reglas.Count -ne 1) { Write-Host "  Reglas del 5082: $($reglas.Count)"; return $false }
+    $regla = $reglas[0]
+    $puertos = $regla | Get-NetFirewallPortFilter
+    $desde = $regla | Get-NetFirewallAddressFilter
+    Write-Host "  La regla del 5082: $($regla.Direction), $($regla.Action), habilitada $($regla.Enabled), perfil $($regla.Profile), $($puertos.Protocol) $($puertos.LocalPort), desde $($desde.RemoteAddress)"
+    "$($regla.Direction)" -eq 'Inbound' -and "$($regla.Action)" -eq 'Allow' -and "$($regla.Enabled)" -eq 'True' -and "$($regla.Profile)" -eq 'Any' -and
+        "$($puertos.Protocol)" -eq 'TCP' -and "$($puertos.LocalPort)" -eq '5082' -and "$($desde.RemoteAddress)" -eq 'LocalSubnet'
+}
+
+# Corre $Accion con un netsh que no puede, primero en PATH (para el aviso de los scripts): «show rule» dice que no está y «add rule» falla
+# con un mensaje. Solo para esa corrida: al terminar, PATH regresa como estaba.
+function Con-Netsh-Que-No-Puede([scriptblock]$Accion) {
+    $carpeta = Join-Path $env:RUNNER_TEMP ('netsh-que-no-puede-{0}' -f [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Force -Path $carpeta | Out-Null
+    $cmd = "@echo off`r`nif /i ""%3""==""add"" (`r`n  echo Prueba: el firewall no dejo agregar la regla.`r`n  exit /b 1`r`n)`r`n" +
+        "echo No rules match the specified criteria.`r`nexit /b 1`r`n"
+    [IO.File]::WriteAllText((Join-Path $carpeta 'netsh.cmd'), $cmd, [Text.Encoding]::ASCII)
+    $antes = $env:PATH
+    $env:PATH = "$carpeta;$antes"
+    try {
+        Write-Host "  netsh ahora es: $((Get-Command netsh).Source)"
+        & $Accion
+    } finally {
+        $env:PATH = $antes
+        Remove-Item -LiteralPath $carpeta -Recurse -Force -ErrorAction SilentlyContinue
+    }
 }
 
 function Esperar-Sin-Servicio {

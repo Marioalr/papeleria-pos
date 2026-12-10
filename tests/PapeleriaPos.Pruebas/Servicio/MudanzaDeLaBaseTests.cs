@@ -268,7 +268,7 @@ public sealed class MudanzaDeLaBaseTests(BaseParaMudar semilla) : IClassFixture<
     {
         var caja = new Caja { SucursalId = (await CajaUnoAsync(db)).SucursalId, Nombre = nombre, Serie = serie };
         if (equipo is not null)
-            caja.DarDeAlta(equipo, DateTime.UtcNow);
+            caja.DarDeAlta(equipo, DateTime.UtcNow, TipoEquipo.Caja);
         db.Cajas.Add(caja);
         return caja;
     }
@@ -308,7 +308,7 @@ public sealed class MudanzaDeLaBaseTests(BaseParaMudar semilla) : IClassFixture<
         await using (var db = pc.Base())
         {
             var caja = await CajaUnoAsync(db);
-            caja.DarDeAlta(PcQueSeMuda.Equipo, DateTime.UtcNow);
+            caja.DarDeAlta(PcQueSeMuda.Equipo, DateTime.UtcNow, TipoEquipo.Caja);
             cajaUno = caja.Id;
             celular = (await OtraCajaAsync(db, "Celular", "C", "Redmi de Mario")).Id;
             // La bandeja del puente: las dos ventas, sin mandar; y una de antes que ya llegó (esa no cuenta).
@@ -746,7 +746,7 @@ public sealed class MudanzaDeLaBaseTests(BaseParaMudar semilla) : IClassFixture<
         await using (var db = pc.Base())
         {
             var caja = await CajaUnoAsync(db);
-            caja.DarDeAlta("caja-2", DateTime.UtcNow);
+            caja.DarDeAlta("caja-2", DateTime.UtcNow, TipoEquipo.Caja);
             await OtraCajaAsync(db, "Celular de Ana", "C", "Moto G");
             await OtraCajaAsync(db, "Mostrador", "M", "PC-MOSTRADOR");
             // Sin llave no es de ningún equipo.
@@ -2086,13 +2086,13 @@ public sealed class MudanzaDeLaBaseTests(BaseParaMudar semilla) : IClassFixture<
         Assert.Contains("  Grave  MudanzaDeLaBase  La base de esta PC se sacó para mudarla a otra PC el ", delDia);
 
         // 3. pin-usuario con la marca: contesta lo suyo (le cambia el PIN al dueño), no lo de la marca.
-        var pin = await ProgramaDelServicioAsync(pc, puerto, [PinUsuario.Verbo, "--usuario", "dueno"], (PinUsuario.VariablePin, "2468"));
+        var pin = await ProgramaDelServicioAsync(pc, puerto, [PinUsuario.Verbo, "--usuario", "dueno"], (PinUsuario.VariablePin, "246813"));
 
         Assert.True(pin.Codigo == 0, pin.Todo);
         Assert.Contains("Listo: ", pin.Salida);
         Assert.DoesNotContain("para mudarla", pin.Todo);
         await using (var db = pc.Base())
-            Assert.Equal(ResultadoPin.Correcto, (await db.Usuarios.SingleAsync(u => u.NombreUsuario == "dueno")).VerificarPin("2468", DateTime.UtcNow));
+            Assert.Equal(ResultadoPin.Correcto, (await db.Usuarios.SingleAsync(u => u.NombreUsuario == "dueno")).VerificarPin("246813", DateTime.UtcNow));
 
         // 4. «Terminar la mudanza» aparta la base y deja la marca para el final: si se corta ahí, el programa tampoco arranca, y no hace
         // una base vacía en su lugar.

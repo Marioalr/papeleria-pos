@@ -551,7 +551,13 @@ else
         try
         {
             while (await reloj.WaitForNextTickAsync(_fin.Token))
-                await InvokeAsync(RevisarElDiaAsync);
+                await InvokeAsync(async () =>
+                {
+                    // De fondo (revisión del #365, Q1): pasada la medianoche vuelve a pedir el corte del día y los reportes sin que nadie haga
+                    // nada. Si la sesión ya no vale, no levanta «Pon tu PIN para seguir»; lo pide lo siguiente que haga la persona.
+                    using var deFondo = SesionDelCircuito.DeFondo();
+                    await RevisarElDiaAsync();
+                });
         }
         catch (OperationCanceledException)
         {

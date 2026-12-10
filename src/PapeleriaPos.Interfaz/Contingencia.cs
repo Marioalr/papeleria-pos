@@ -42,7 +42,7 @@ public sealed record NoSubio(long Orden, string Que, DateTime FechaLocal, long? 
 /// como sin conexión hasta que esté buena.
 /// </para>
 /// </summary>
-public sealed class Contingencia
+public sealed partial class Contingencia
 {
     private static readonly TimeSpan Latido = TimeSpan.FromSeconds(5);
 
@@ -311,7 +311,9 @@ public sealed class Contingencia
                 reencuentro.SeCambio += _ => LatirYa();
         }
         _rendimiento = rendimiento;
-        _http = new Transporte(http, conexion);
+        // Sin sesión: lo de fondo de la caja (el latido, la copia, la bandeja, los créditos) es de la caja, no de quien entró, y lo que sube
+        // la bandeja se hizo sin conexión, sin sesión.
+        _http = new Transporte(http, conexion, sesion: null);
         _conexion = conexion;
         _reloj = reloj ?? TimeProvider.System;
         _red = new CalidadDeLaRed(reglas ?? ReglasDeLaRed.SoloSiContesta, _reloj);
@@ -832,6 +834,64 @@ public sealed class Contingencia
         }
     }
 
+    /// <summary>Cada cuánto se vuelve a intentar estrenar la llave si no se pudo (una caja principal todavía sin la red cifrada).</summary>
+    public static readonly TimeSpan EstrenoOtraVez = TimeSpan.FromMinutes(5);
+
+    private long? _estrenoIntentado;
+
+    /// <summary>
+    /// La caja principal todavía no habla cifrado con esta caja (una de antes de la red cifrada, o una que no deja entrar por su puerto
+    /// cifrado): esta caja sigue por HTTP con su llave de antes, y la franja lo dice con <see cref="SinCifrar"/>
+    /// (docs/propuestas/sesion-y-tls.md, decisión 6).
+    /// </summary>
+    public bool PrincipalSinCifrar { get; private set; }
+
+    /// <summary>El último estreno que no se pudo no entró por el puerto cifrado (sin conexión, o no contestó a tiempo); falso con un 404.</summary>
+    private bool _sinEntrarAlCifrado;
+
+    /// <summary>
+    /// El puerto en que la caja principal dijo, en su último estado, que escucha cifrado (<see cref="EstadoServicioDto.PuertoCifrado"/>); vacío
+    /// si no lo dijo. Solo escoge la frase de <see cref="SinCifrar"/>: no cambia por dónde va esta caja, ni su estreno, ni su llave.
+    /// </summary>
+    private int? _cifradoDeLaPrincipal;
+
+    /// <summary>
+    /// Lo que dice la franja mientras la caja principal no habla cifrado con esta caja (auditoría 2, 2G); vacío si sí. Si el estreno no entró
+    /// por el puerto cifrado y la caja principal dice que escucha en él, <see cref="AvisosDeRed.SinEntrarAlCifrado"/>: lo que falta es dejar
+    /// entrar, y volver a correr su actualización lo abre. Si no (una de antes que no lo dice, o la ruta del estreno no existe),
+    /// <see cref="AvisosDeRed.SinCifrar"/>. Sale de lo último que se supo de los dos, así que no importa cuál llegó primero.
+    /// </summary>
+    public string? SinCifrar => !PrincipalSinCifrar ? null
+        : _sinEntrarAlCifrado && _cifradoDeLaPrincipal is not null ? AvisosDeRed.SinEntrarAlCifrado(_conexion.PuertoCifrado)
+        : AvisosDeRed.SinCifrar;
+
+    /// <summary>
+    /// La primera vez que la caja principal ya probó quién es: la llave de esta caja se cambia por una nueva (auditoría 2, A6-12,
+    /// <see cref="EstrenoDeLaLlave"/>). Si no se puede, sigue con la de ahora y lo intenta otra vez en <see cref="EstrenoOtraVez"/>.
+    /// </summary>
+    private async Task EstrenarLaLlaveSiFaltaAsync()
+    {
+        if (!EstrenoDeLaLlave.Falta(_conexion) || (_estrenoIntentado is { } antes && _reloj.GetElapsedTime(antes) < EstrenoOtraVez))
+            return;
+        _estrenoIntentado = _reloj.GetTimestamp();
+        var dichoAntes = SinCifrar;
+        try
+        {
+            await EstrenoDeLaLlave.EstrenarAsync(_http, _conexion);
+            PrincipalSinCifrar = false;
+            Cambio?.Invoke();
+        }
+        catch (ErrorCaja ex)
+        {
+            // Sin la red cifrada todavía (o se cortó a la mitad): la llave de ahora sigue sirviendo. Si el puerto cifrado no contesta (o la
+            // ruta no existe) mientras el HTTP sí, la caja principal es de antes, o no deja entrar por él (lo distingue su estado).
+            PrincipalSinCifrar = !_conexion.ServicioEsEstaPc && (ex.Codigo == "sin-conexion" || ex.Estado == 404);
+            _sinEntrarAlCifrado = ex.Codigo == "sin-conexion";
+            if (SinCifrar != dichoAntes)
+                Cambio?.Invoke();
+        }
+    }
+
     /// <summary>
     /// Pregunta si la caja principal contesta; si sí, sube lo pendiente y renueva la copia si cambió. Corre fuera del hilo
     /// de la pantalla aunque lo pida ella (la franja de la prueba): bajar la copia y armar su foto no la detiene.
@@ -854,6 +914,7 @@ public sealed class Contingencia
             _redDeLaCaja?.Latido(null, _red.Estado, null);
             return;
         }
+        await EstrenarLaLlaveSiFaltaAsync();
         EstadoServicioDto? estado;
         var desde = _reloj.GetTimestamp();
         try
@@ -871,6 +932,11 @@ public sealed class Contingencia
             _redDeLaCaja?.Latido(null, _red.Estado, null);
             return;
         }
+        // Si la caja principal ya escucha cifrado: solo para la frase de la franja (auditoría 2, 2G).
+        var dichoAntes = SinCifrar;
+        _cifradoDeLaPrincipal = estado?.PuertoCifrado;
+        if (SinCifrar != dichoAntes)
+            Cambio?.Invoke();
         // Lo que tardó en contestar decide si la red está buena o lenta (con histéresis); el chip de arriba lo dice en ms.
         var antes = _red.Latencia;
         var tardo = _reloj.GetElapsedTime(desde);
@@ -944,6 +1010,8 @@ public sealed class Contingencia
         }
         else if (Paquete is null || Paquete.Version != estado.VersionDatos || Ahora - _paqueteBajadoUtc > PaqueteViejo)
             await ActualizarPaqueteAsync();
+        // La firma de lo que decide sin conexión (auditoría 2, A9-06), ya con la copia al día.
+        await FirmaAlDiaAsync();
         // Las fotos que no se pudieron bajar (no había conexión): otra vuelta, ya con la caja principal contestando.
         Fotos.SiFaltan();
     }
@@ -2637,12 +2705,20 @@ public sealed class Contingencia
     private UsuarioLocalDto Identificar(string usuario, string pin, Func<int, string>? incorrecto = null)
     {
         var clave = usuario.Trim().ToLowerInvariant();
+        // Con una copia que no firmó la caja principal (o con más de 7 días), sin conexión no entra ni autoriza nadie (A9-06).
+        RevisarLaFirma();
         lock (_candado)
         {
             // Sin PIN todavía (vino de eleventa), con su ficha: no hay nada que adivinar ni intentos que sumar, como en el servicio.
             // Escribiendo el usuario, lo mismo que a uno que no existe (revisión del PR #144, como el servicio).
-            if (incorrecto is not null && Datos.Usuarios.TryGetValue(clave, out var sinPin) && sinPin.Activo && sinPin.PinHash.Length == 0)
-                throw new InvalidOperationException(FichasEntrada.SinPin);
+            if (Datos.Usuarios.TryGetValue(clave, out var sinPin) && sinPin.Activo && sinPin.PinHash.Length == 0)
+            {
+                // Quien administra no viene con su PIN en la copia de una caja que no es la principal (auditoría 2, 2G): espera a la principal.
+                if (PinDeQuienAdministra.Administra(Datos.PermisosDe(sinPin.Id)))
+                    throw new InvalidOperationException(PinDeQuienAdministra.SinConexionNo);
+                if (incorrecto is not null)
+                    throw new InvalidOperationException(FichasEntrada.SinPin);
+            }
             var (fallos, hasta) = _intentos.GetValueOrDefault(clave);
             if (hasta is { } h && Ahora < h)
                 throw new InvalidOperationException(FichasEntrada.DemasiadosIntentos);

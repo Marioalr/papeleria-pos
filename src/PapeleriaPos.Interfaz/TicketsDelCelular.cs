@@ -14,7 +14,8 @@ namespace PapeleriaPos.Interfaz;
 /// </param>
 public sealed class CanalDelCelular(HttpClient fondo, ConexionCaja conexion, string? impresora = null)
 {
-    private readonly Transporte _http = new(fondo, conexion);
+    // Sin sesión: la caja recoge e imprime lo que cobró el celular, por su red de fondo; no es de quien entró.
+    private readonly Transporte _http = new(fondo, conexion, sesion: null);
 
     /// <summary>
     /// Los tickets del celular que esta caja ya puso en la cola de su impresora: si la caja principal los da otra vez (se perdió la

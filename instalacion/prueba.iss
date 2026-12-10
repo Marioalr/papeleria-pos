@@ -3,7 +3,7 @@
 ;
 ; - Como en la tienda (docs/plan.md, instalación y usuarios de Windows): lo instala el administrador para todos los
 ;   usuarios y quien prueba lo usa con una cuenta común de Windows. Sin servicio de Windows: la caja arranca su propio servicio
-;   (puerto 5180) y lo apaga al cerrarse.
+;   (puerto 5180, solo en esta PC) y lo apaga al cerrarse.
 ; - La base de prueba va en {app}\datos (solo lectura); la de trabajo y las respuestas, en
 ;   {commonappdata}\PapeleriaPos-Prueba, con escritura para los usuarios.
 ; - En el escritorio de todos: el acceso a la caja y la carpeta «Ejemplos de la prueba» (Léeme, factura XML y nota PDF).
@@ -53,10 +53,9 @@ Name: "{commondesktop}\Papelería POS (prueba)"; Filename: "{app}\Caja\Papeleria
 Name: "{commonprograms}\Papelería POS (prueba)"; Filename: "{app}\Caja\PapeleriaPos.Caja.exe"; WorkingDir: "{app}\Caja"
 
 [Run]
-; El conteo desde el celular: el servicio de la prueba recibe a los aparatos de la red local en el 5180. Se quita antes la
-; de una instalación anterior, para no juntar una regla por cada actualización.
+; El servicio de la prueba solo escucha en esta PC (auditoría 2, 2G: el conteo desde el navegador del celular ya no está): se quita la
+; regla del firewall que abría el 5180 a la red local en las instalaciones de antes.
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""Papeleria POS (prueba) - celulares"""; Flags: runhidden
-Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""Papeleria POS (prueba) - celulares"" dir=in action=allow program=""{app}\Servicio\PapeleriaPos.Servicio.exe"" protocol=TCP localport=5180 remoteip=localsubnet profile=any"; Flags: runhidden
 ; Como el usuario que lanzó el instalador, no como administrador.
 Filename: "{commondesktop}\Ejemplos de la prueba\Léeme.txt"; Description: "Leer las instrucciones (usuarios y PIN)"; Flags: postinstall shellexec skipifsilent runasoriginaluser
 Filename: "{app}\Caja\PapeleriaPos.Caja.exe"; Description: "Abrir la caja de prueba"; Flags: postinstall nowait skipifsilent runasoriginaluser

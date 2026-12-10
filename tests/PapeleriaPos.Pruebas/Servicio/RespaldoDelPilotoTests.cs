@@ -166,7 +166,7 @@ public sealed class RespaldoDelPilotoTests
         var conexion = new ConexionCaja { Servicio = new Uri("http://localhost/"), CajaId = c.Datos.Id };
         var servicios = new ServiceCollection()
             .AddSingleton(new ClienteCaja(new HttpClient(servicio.Fabrica.Server.CreateHandler()), conexion))
-            .AddSingleton(new ClientePuente(new HttpClient(servicio.Fabrica.Server.CreateHandler()), conexion))
+            .AddSingleton(sp => new ClientePuente(new HttpClient(servicio.Fabrica.Server.CreateHandler()), conexion, sp.GetRequiredService<ClienteCaja>().Sesion))
             .AddSingleton<IJSRuntime>(new PaginaQueContesta())
             .BuildServiceProvider();
         var pantalla = new PantallaSinNavegador(servicios);

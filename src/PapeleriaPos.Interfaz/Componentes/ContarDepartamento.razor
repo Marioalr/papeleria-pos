@@ -181,7 +181,9 @@ else
                     continue;
                 await InvokeAsync(async () =>
                 {
-                    await CargarAsync(silencioso: true);
+                    // De fondo: si la sesión ya no vale, no levanta el PIN a media captura (revisión C1 del #365).
+                    using (SesionDelCircuito.DeFondo())
+                        await CargarAsync(silencioso: true);
                     StateHasChanged();
                 });
             }

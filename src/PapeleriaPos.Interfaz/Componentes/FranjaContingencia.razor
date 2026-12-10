@@ -7,6 +7,16 @@
 @inject ConexionCaja Conexion
 @inject IServiceProvider Servicios
 
+@if (Conexion.AvisoDeLaCuenta is { } deLaCuenta)
+{
+    @* De qué cuenta de Windows es la caja (auditoría 2, A6-13): todavía de todas, o ya de otra. *@
+    <div class="franja-contingencia">@deLaCuenta</div>
+}
+@if (Conexion is { ComoCelular: true, PideAlta: true })
+{
+    @* Una caja de PC que nunca abrió turno quedó como celular al estrenar su llave (auditoría 2, 2G): no abre turno ni habla por nadie. *@
+    <div class="franja-contingencia con-error" role="alert">Esta caja quedó como celular: pide al dueño que la dé de alta otra vez.</div>
+}
 @if (_contingencia is { } c)
 {
     var franja = AvisosDeRed.QueDice(Conexion.Servicio.IsLoopback, Conexion.SimularSinConexion, c.EstadoDeLaRed, c.RedDeLaPrincipal);
@@ -47,6 +57,17 @@
             <svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><path d="M2.5 9a14 14 0 0 1 19 0M5.5 12.5a9.5 9.5 0 0 1 13 0M8.6 16a5 5 0 0 1 6.8 0" /><circle cx="12" cy="19.3" r=".9" /></svg>
             <span><strong>@AvisosDeRed.Texto(franja)</strong></span>
         </div>
+    }
+    @if (!c.ServidorResponde && c.CopiaSinFirma is { } sinFirma)
+    {
+        @* La copia firmada (auditoría 2, A9-06): sin conexión, con ella se decide quién entra o autoriza; si no cuadra, o es vieja, nadie. *@
+        <div class="franja-contingencia con-error">@sinFirma</div>
+    }
+    @if (c is { ServidorResponde: true, SinCifrar: { } sinCifrar })
+    {
+        @* La caja principal todavía no habla cifrado con esta caja (auditoría 2, 2G): esta caja sigue por HTTP, como antes. Una de antes,
+           que se actualice; una que ya escucha y no deja entrar, que se vuelva a correr su actualización (abre el puerto). *@
+        <div class="franja-contingencia con-error">@sinCifrar</div>
     }
     @if (c.ServidorResponde && franja != AvisosDeRed.Franja.Lenta && c.Pendientes > 0)
     {

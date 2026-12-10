@@ -77,14 +77,14 @@ public sealed class ConteosDelCelularTests
         var caja1 = (await principal.GetFromJsonAsync<List<CajaDto>>("api/cajas"))!.Single();
         var encargado = await Leer<SesionDto>(await principal.PostAsJsonAsync("api/sesion", new SolicitudEntrada("encargado", "2222")));
         var cajero = await Leer<SesionDto>(await principal.PostAsJsonAsync("api/sesion", new SolicitudEntrada("cajero", "1111")));
-        var alta2 = await Leer<AltaCajaDto>(await principal.PostAsJsonAsync("api/alta",
+        var alta2 = await Leer<AltaCajaDto>(await principal.PostAsJsonAsync("api/alta?tipo=caja",
             new SolicitudAltaCaja("dueno", "3333", caja1.SucursalId, null, "Caja 2", "B", "PC-2")));
         var caja2 = servicio.Fabrica.CreateClient();
         caja2.DefaultRequestHeaders.Add(ClienteCaja.EncabezadoLlave, alta2.Llave);
         var turno = await Leer<TurnoDto>(await caja2.PostAsJsonAsync("api/turnos", new SolicitudTurno(alta2.Caja.Id, encargado.UsuarioId, 0)));
 
         var celular = servicio.Fabrica.CreateClient();
-        var alta = await Leer<AltaCajaDto>(await celular.PostAsJsonAsync("api/alta",
+        var alta = await Leer<AltaCajaDto>(await celular.PostAsJsonAsync("api/alta?tipo=celular",
             new SolicitudAltaCaja("dueno", "3333", caja1.SucursalId, null, "Celular de Luis", "CEL", "Pixel 8")));
         celular.DefaultRequestHeaders.Add(ClienteCaja.EncabezadoLlave, alta.Llave);
         return new Tienda(servicio, principal, caja1, caja2, alta2.Caja, turno, celular, alta.Caja.Id, caja1.SucursalId, encargado, cajero);
@@ -233,7 +233,7 @@ public sealed class ConteosDelCelularTests
         await using (var db = t.Servicio.Base())
             Assert.Equal(1, await db.ConteosDelCelular.CountAsync(c => c.Id == s.Id));
         var otro = t.Servicio.Fabrica.CreateClient();
-        var alta = await Leer<AltaCajaDto>(await otro.PostAsJsonAsync("api/alta",
+        var alta = await Leer<AltaCajaDto>(await otro.PostAsJsonAsync("api/alta?tipo=caja",
             new SolicitudAltaCaja("dueno", "3333", t.SucursalId, null, "Celular de Ana", "CA", "Moto G")));
         otro.DefaultRequestHeaders.Add(ClienteCaja.EncabezadoLlave, alta.Llave);
         var deOtro = await Error(await otro.PostAsJsonAsync($"api/cajas/{alta.Caja.Id}/mandar-conteo", s), HttpStatusCode.Conflict);

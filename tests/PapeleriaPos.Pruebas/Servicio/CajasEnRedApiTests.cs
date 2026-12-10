@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using PapeleriaPos.Interfaz;
@@ -27,9 +28,11 @@ public class CajasEnRedApiTests(ServicioDePrueba servicio) : IClassFixture<Servi
 {
     private HttpClient Local() => servicio.Fabrica.CreateClient();
 
+    /// <summary>Otra PC de la red, por la red cifrada (auditoría 2, 2G: por el HTTP de la red solo habla una caja de antes).</summary>
     private HttpClient DesdeOtraPc(string? llave = null)
     {
-        var http = servicio.Fabrica.WithWebHostBuilder(b => b.ConfigureServices(s => s.AddSingleton<IStartupFilter, DesdeLaRed>())).CreateClient();
+        var http = servicio.Fabrica.WithWebHostBuilder(b => b.ConfigureServices(s => s.AddSingleton<IStartupFilter, DesdeLaRed>()))
+            .CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://192.168.1.10:5082/") });
         if (llave is not null)
             http.DefaultRequestHeaders.Add(ClienteCaja.EncabezadoLlave, llave);
         return http;
@@ -37,9 +40,13 @@ public class CajasEnRedApiTests(ServicioDePrueba servicio) : IClassFixture<Servi
 
     private async Task<Guid> SucursalAsync() => (await Local().GetFromJsonAsync<List<CajaDto>>("api/cajas"))![0].SucursalId;
 
+    /// <summary>
+    /// El alta, como desde la misma PC: el dueño de la base de prueba tiene un PIN de antes, y desde otra PC primero pondría el nuevo en la
+    /// caja principal (auditoría 2, 2G; eso lo prueba SesionDeLaTiendaTests).
+    /// </summary>
     private async Task<AltaCajaDto> DarDeAltaAsync(string serie, Guid? cajaId = null)
     {
-        var respuesta = await DesdeOtraPc().PostAsJsonAsync("api/alta",
+        var respuesta = await Local().PostAsJsonAsync("api/alta?tipo=caja",
             new SolicitudAltaCaja("dueno", "3333", await SucursalAsync(), cajaId, $"Caja {serie}", serie, $"PC-{serie}"));
         Assert.True(respuesta.IsSuccessStatusCode, await respuesta.Content.ReadAsStringAsync());
         return (await respuesta.Content.ReadFromJsonAsync<AltaCajaDto>())!;
@@ -67,8 +74,8 @@ public class CajasEnRedApiTests(ServicioDePrueba servicio) : IClassFixture<Servi
         var sucursal = await SucursalAsync();
 
         var encargado = await DesdeOtraPc().PostAsJsonAsync("api/alta/opciones", new SolicitudCredenciales("encargado", "2222"));
-        var alta = await DesdeOtraPc().PostAsJsonAsync("api/alta", new SolicitudAltaCaja("encargado", "2222", sucursal, null, "Caja X", "X", "PC-X"));
-        var opciones = await DesdeOtraPc().PostAsJsonAsync("api/alta/opciones", new SolicitudCredenciales("dueno", "3333"));
+        var alta = await DesdeOtraPc().PostAsJsonAsync("api/alta?tipo=caja", new SolicitudAltaCaja("encargado", "2222", sucursal, null, "Caja X", "X", "PC-X"));
+        var opciones = await Local().PostAsJsonAsync("api/alta/opciones", new SolicitudCredenciales("dueno", "3333"));
 
         Assert.Equal(HttpStatusCode.BadRequest, encargado.StatusCode);
         Assert.Equal("Esto lo hace quien tiene el permiso «Dar de alta y quitar cajas»: Dueño de prueba.",
@@ -82,7 +89,12 @@ public class CajasEnRedApiTests(ServicioDePrueba servicio) : IClassFixture<Servi
         var alta = await DarDeAltaAsync("B");
         var http = DesdeOtraPc(alta.Llave);
         var cajaA = (await Local().GetFromJsonAsync<List<CajaDto>>("api/cajas"))!.Single(c => c.Serie == "");
-        var cajero = (await (await http.PostAsJsonAsync("api/sesion", new SolicitudEntrada("cajero", "1111"))).Content.ReadFromJsonAsync<SesionDto>())!;
+        // El cajero entra con su ficha, y la sesión va en cada petición (auditoría 2, 2G).
+        var cajeroId = (await (await Local().PostAsJsonAsync("api/sesion", new SolicitudEntrada("cajero", "1111"))).Content.ReadFromJsonAsync<SesionDto>())!.UsuarioId;
+        var entrada = await http.PostAsJsonAsync($"api/cajas/{alta.Caja.Id}/sesion", new SolicitudEntradaFicha(cajeroId, "1111"));
+        Assert.True(entrada.IsSuccessStatusCode, await entrada.Content.ReadAsStringAsync());
+        http.DefaultRequestHeaders.Add(PapeleriaPos.Servicio.SesionesDeLaTienda.Encabezado, entrada.Headers.GetValues(PapeleriaPos.Servicio.SesionesDeLaTienda.Encabezado).Single());
+        var cajero = (await entrada.Content.ReadFromJsonAsync<SesionDto>())!;
 
         var cajas = await http.GetFromJsonAsync<List<CajaDto>>("api/cajas");
         var turnoPropio = await http.PostAsJsonAsync("api/turnos", new SolicitudTurno(alta.Caja.Id, cajero.UsuarioId, 50000));
@@ -123,7 +135,7 @@ public class CajasEnRedApiTests(ServicioDePrueba servicio) : IClassFixture<Servi
     public async Task La_serie_de_folios_no_se_repite()
     {
         await DarDeAltaAsync("R");
-        var respuesta = await DesdeOtraPc().PostAsJsonAsync("api/alta",
+        var respuesta = await Local().PostAsJsonAsync("api/alta?tipo=caja",
             new SolicitudAltaCaja("dueno", "3333", await SucursalAsync(), null, "Otra caja R", "R", "PC-Z"));
 
         Assert.Equal(HttpStatusCode.BadRequest, respuesta.StatusCode);
@@ -150,7 +162,7 @@ public class CajasEnRedApiTests(ServicioDePrueba servicio) : IClassFixture<Servi
             });
             await db.SaveChangesAsync();
         }
-        var respuesta = await DesdeOtraPc().PostAsJsonAsync("api/alta",
+        var respuesta = await Local().PostAsJsonAsync("api/alta?tipo=caja",
             new SolicitudAltaCaja("dueno", "3333", await SucursalAsync(), null, "Caja H", "H", "PC-H"));
 
         Assert.Equal(HttpStatusCode.BadRequest, respuesta.StatusCode);

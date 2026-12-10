@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -17,8 +18,23 @@ namespace PapeleriaPos.Pruebas.Servicio;
 /// <summary>Adivinar un PIN desde la red, sin llave (auditoría, 2026-11-04): lo que hace /api/alta y lo que cuenta cada intento.</summary>
 public class PinDesdeLaRedTests
 {
+    /// <summary>Otra PC, por la red cifrada (auditoría 2, 2G: por el HTTP de la red ya no se da de alta).</summary>
     private static HttpClient DesdeLaRedCliente(ServicioDePrueba servicio) =>
-        servicio.Fabrica.WithWebHostBuilder(b => b.ConfigureServices(s => s.AddSingleton<IStartupFilter, DesdeLaRed>())).CreateClient();
+        servicio.Fabrica.WithWebHostBuilder(b => b.ConfigureServices(s => s.AddSingleton<IStartupFilter, DesdeLaRed>())).CreateClient(PorTls);
+
+    private static readonly WebApplicationFactoryClientOptions PorTls = new() { BaseAddress = new Uri("https://192.168.1.10:5082/") };
+
+    /// <summary>
+    /// El PIN del dueño de prueba, de 6 cifras y con la marca de después de la red cifrada (auditoría 2, 2G, A6-18): con el de antes, desde
+    /// otra PC no entra ni da de alta; primero pone el nuevo en la caja principal.
+    /// </summary>
+    private const string PinNuevo = "482913";
+
+    private static async Task PonerPinNuevoAsync(ServicioDePrueba servicio)
+    {
+        await using var db = servicio.Base();
+        await db.Usuarios.Where(u => u.NombreUsuario == "dueno").ExecuteUpdateAsync(u => u.SetProperty(x => x.PinHash, Pin.Hash(PinNuevo)));
+    }
 
     private static async Task<(int Intentos, bool Bloqueado, int Renglones)> DuenoAsync(ServicioDePrueba servicio)
     {
@@ -35,8 +51,8 @@ public class PinDesdeLaRedTests
         await using var servicio = await ServicioDePrueba.CrearAsync();
         var http = DesdeLaRedCliente(servicio);
 
-        var malo = await http.PostAsJsonAsync("api/alta", Alta("0000", Guid.NewGuid()));
-        var bueno = await http.PostAsJsonAsync("api/alta", Alta("3333", Guid.NewGuid()));
+        var malo = await http.PostAsJsonAsync("api/alta?tipo=caja", Alta("0000", Guid.NewGuid()));
+        var bueno = await http.PostAsJsonAsync("api/alta?tipo=caja", Alta("3333", Guid.NewGuid()));
 
         Assert.Equal(HttpStatusCode.BadRequest, malo.StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, bueno.StatusCode);
@@ -119,7 +135,7 @@ public class PinDesdeLaRedTests
 
     private static Func<string, string, string, Task<HttpResponseMessage>> Aparatos(ServicioDePrueba servicio)
     {
-        var http = servicio.Fabrica.WithWebHostBuilder(b => b.ConfigureServices(s => s.AddSingleton<IStartupFilter, DesdeLaIp>())).CreateClient();
+        var http = servicio.Fabrica.WithWebHostBuilder(b => b.ConfigureServices(s => s.AddSingleton<IStartupFilter, DesdeLaIp>())).CreateClient(PorTls);
         return (ip, usuario, pin) =>
         {
             var pedido = new HttpRequestMessage(HttpMethod.Post, "api/alta/opciones") { Content = JsonContent.Create(new SolicitudCredenciales(usuario, pin)) };
@@ -132,6 +148,7 @@ public class PinDesdeLaRedTests
     public async Task Un_aparato_con_tres_pin_malos_espera_y_la_cuenta_sigue_entrando()
     {
         await using var servicio = await ServicioDePrueba.CrearAsync();
+        await PonerPinNuevoAsync(servicio);
         var intento = Aparatos(servicio);
 
         for (var i = 0; i < 3; i++)
@@ -140,7 +157,7 @@ public class PinDesdeLaRedTests
         Assert.DoesNotContain("otro usuario", FichasEntrada.DemasiadosIntentosDelAparato);
         Assert.DoesNotContain("5 minutos", FichasEntrada.DemasiadosIntentosDelAparato);
         // Ya ni se revisa, ni con el bueno: no suma a la cuenta.
-        Assert.Equal(FichasEntrada.DemasiadosIntentosDelAparato, (await (await intento("192.168.1.50", "dueno", "3333")).Content.ReadFromJsonAsync<ErrorDto>())!.Mensaje);
+        Assert.Equal(FichasEntrada.DemasiadosIntentosDelAparato, (await (await intento("192.168.1.50", "dueno", PinNuevo)).Content.ReadFromJsonAsync<ErrorDto>())!.Mensaje);
         Assert.Equal(FichasEntrada.DemasiadosIntentosDelAparato, (await (await intento("192.168.1.50", "noexiste", "0000")).Content.ReadFromJsonAsync<ErrorDto>())!.Mensaje);
         var dueno = await DuenoAsync(servicio);
         Assert.Equal(3, dueno.Intentos);
@@ -148,8 +165,8 @@ public class PinDesdeLaRedTests
 
         // La ficha de la caja entra, y otro aparato no paga lo del primero.
         var http = servicio.Fabrica.CreateClient();
-        Assert.True((await http.PostAsJsonAsync("api/sesion", new SolicitudEntrada("dueno", "3333"))).IsSuccessStatusCode);
-        Assert.True((await intento("192.168.1.51", "dueno", "3333")).IsSuccessStatusCode);
+        Assert.True((await http.PostAsJsonAsync("api/sesion", new SolicitudEntrada("dueno", PinNuevo))).IsSuccessStatusCode);
+        Assert.True((await intento("192.168.1.51", "dueno", PinNuevo)).IsSuccessStatusCode);
     }
 
     [Fact]
@@ -169,11 +186,12 @@ public class PinDesdeLaRedTests
     public async Task Al_llegar_al_tope_queda_un_renglon_con_la_direccion_y_el_pin_bueno_no_cuenta()
     {
         await using var servicio = await ServicioDePrueba.CrearAsync();
+        await PonerPinNuevoAsync(servicio);
         var intento = Aparatos(servicio);
 
         // El bueno no gasta intentos del aparato.
         for (var i = 0; i < 5; i++)
-            Assert.True((await intento("192.168.1.50", "dueno", "3333")).IsSuccessStatusCode);
+            Assert.True((await intento("192.168.1.50", "dueno", PinNuevo)).IsSuccessStatusCode);
         for (var i = 0; i < 6; i++)
             await intento("192.168.1.60", "noexiste", "0000");
 
@@ -188,11 +206,12 @@ public class PinDesdeLaRedTests
     public async Task El_alta_tambien_cuenta_por_aparato_y_desde_esta_pc_no()
     {
         await using var servicio = await ServicioDePrueba.CrearAsync();
+        await PonerPinNuevoAsync(servicio);
         var sucursal = (await servicio.Fabrica.CreateClient().GetFromJsonAsync<List<CajaDto>>("api/cajas"))![0].SucursalId;
         var red = DesdeLaRedCliente(servicio);
         for (var i = 0; i < 3; i++)
-            await red.PostAsJsonAsync("api/alta", Alta("0000", sucursal));
-        Assert.Equal(FichasEntrada.DemasiadosIntentosDelAparato, (await (await red.PostAsJsonAsync("api/alta", Alta("3333", sucursal))).Content.ReadFromJsonAsync<ErrorDto>())!.Mensaje);
+            await red.PostAsJsonAsync("api/alta?tipo=caja", Alta("0000", sucursal));
+        Assert.Equal(FichasEntrada.DemasiadosIntentosDelAparato, (await (await red.PostAsJsonAsync("api/alta?tipo=caja", Alta(PinNuevo, sucursal))).Content.ReadFromJsonAsync<ErrorDto>())!.Mensaje);
 
         // Desde esta misma PC no hay aparato que contar: a esa solo la frena el bloqueo de la cuenta.
         var aqui = servicio.Fabrica.CreateClient();

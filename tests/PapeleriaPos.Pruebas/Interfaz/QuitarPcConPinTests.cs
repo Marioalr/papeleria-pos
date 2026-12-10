@@ -23,7 +23,7 @@ public sealed class QuitarPcConPinTests(ServicioDePrueba servicio) : IClassFixtu
     {
         var http = servicio.Fabrica.CreateClient();
         var principal = (await http.GetFromJsonAsync<List<CajaDto>>("api/cajas"))!.Single();
-        var alta = await http.PostAsJsonAsync("api/alta",
+        var alta = await http.PostAsJsonAsync("api/alta?tipo=caja",
             new SolicitudAltaCaja("dueno", "3333", principal.SucursalId, null, "Caja de prueba", "Q", "Equipo de prueba"));
         Assert.True(alta.IsSuccessStatusCode, await alta.Content.ReadAsStringAsync());
         var otra = (await alta.Content.ReadFromJsonAsync<AltaCajaDto>())!.Caja;
@@ -55,6 +55,10 @@ public sealed class QuitarPcConPinTests(ServicioDePrueba servicio) : IClassFixtu
 
         // «Quitar PC» pregunta ahí mismo, con el PIN (sin que se vea lo escrito) y el foco en él.
         await p.EsperarElementoAsync(boton);
+        // Antes, el tipo de cada equipo y si ya habla por la red cifrada (auditoría 2, 2G): la recién dada de alta nació con la llave nueva.
+        var tabla = PantallaSinNavegador.Limpio(await p.TextoAsync());
+        Assert.Contains("Red cifrada", tabla);
+        Assert.Contains("Equipo de prueba Caja Sí, desde el", tabla);
         await p.OprimirAsync(await p.PorIdAsync(boton));
         Assert.Equal("#cajas-pin", Enfocado());
         Assert.Contains("«Equipo de prueba» deja de vender hasta darla de alta otra vez.", PantallaSinNavegador.Limpio(await p.TextoAsync()));

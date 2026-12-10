@@ -117,7 +117,8 @@ public static class FichasEntrada
             .OrderBy(u => u.Nombre.Trim(), StringComparer.Create(Mexico, ignoreCase: true))
             .ThenBy(u => u.Id)
             .Select(u => new FichaUsuarioDto(u.Id, u.Nombre.Trim(), teclas.GetValueOrDefault(u.Id), Resumen(u.Permisos, defecto),
-                u.Id == cajeroDelTurno, HaceCorte(u.Permisos), SinPin: !u.TienePin))
+                u.Id == cajeroDelTurno, HaceCorte(u.Permisos), SinPin: !u.TienePin,
+                CifrasPin: PinDeQuienAdministra.CifrasPara(PinDeQuienAdministra.Administra(u.Permisos))))
             .ToList();
     }
 

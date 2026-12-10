@@ -152,6 +152,45 @@ public sealed class F2AlInstanteTests(ServicioConVariasImpresoras servicio) : IC
         Assert.Equal(dueno.UsuarioId, cliente.UltimaListaDeF2!.UsuarioId);
     }
 
+    /// <summary>
+    /// 2G, Q1 (revisión del #365), en la pantalla: la última lista de F2 es de quien la vio y lleva sus costos. Si otra persona entra en la
+    /// misma ventana, esa lista se olvida (ClienteCaja.Entro): su F2 no abre al instante con la de antes sino como la primera vez,
+    /// «Cargando…» mientras contesta la caja principal; no se traba, y lo que dibuja es lo suyo, sin los costos de la otra persona.
+    /// </summary>
+    [Fact]
+    public async Task Si_entra_otra_persona_en_la_misma_ventana_su_F2_no_abre_con_la_lista_de_la_otra()
+    {
+        var (http, caja, _, _) = await ApiDeImpresoras.AbrirAsync(servicio.Fabrica);
+        var trabajo = ApiDeImpresoras.Trabajo(caja, "La que vio el dueño.pdf", 1, DateTime.UtcNow, null);
+        await ApiDeImpresoras.Leer<object>(await http.PostAsJsonAsync("api/impresiones", trabajo));
+        var (servicios, cliente, compuerta) = Caja(caja);
+        await using var _s = servicios;
+        var agregadas = new List<ImpresionesPorCobrar.Elegidas>();
+
+        // El dueño ve los costos: abre F2 y queda su lista.
+        var dueno = await cliente.EntrarAsync("dueno", "3333");
+        await using (var delDueno = await AbrirAsync(servicios, Parametros(caja, dueno, agregadas.Add), trabajo.Documento))
+        {
+            Assert.Contains("costo $", PantallaSinNavegador.Limpio(await delDueno.TextoAsync()));
+            Assert.Empty(delDueno.Errores);
+        }
+        Assert.Equal(dueno.UsuarioId, cliente.UltimaListaDeF2!.UsuarioId);
+
+        // Entra el cajero en la misma ventana: la lista del dueño se olvida, y su F2 espera la respuesta.
+        var cajero = await cliente.EntrarAsync("cajero", "1111");
+        Assert.Null(cliente.UltimaListaDeF2);
+        compuerta.Cerrar();
+        await using var p = new PantallaSinNavegador(servicios);
+        _ = p.AbrirAsync<ImpresionesPorCobrar>(Parametros(caja, cajero, agregadas.Add));
+        await p.EsperarAsync(t => t.Contains("Cargando"), "«Cargando…»");
+        Assert.DoesNotContain(trabajo.Documento, await p.TextoAsync());
+        compuerta.Abrir();
+        await p.EsperarAsync(t => t.Contains(trabajo.Documento), "la tarjeta, con la respuesta");
+        Assert.DoesNotContain("costo $", PantallaSinNavegador.Limpio(await p.TextoAsync()));
+        Assert.Equal(cajero.UsuarioId, cliente.UltimaListaDeF2!.UsuarioId);
+        Assert.Empty(p.Errores);
+    }
+
     [Fact]
     public async Task Con_F2_cerrado_el_chip_pone_al_dia_la_lista_si_cambio()
     {
@@ -403,9 +442,13 @@ public sealed class F2AlInstanteTests(ServicioConVariasImpresoras servicio) : IC
         await using (var primera = await AbrirAsync(servicios, Parametros(caja, sesion, agregadas.Add), antes.Documento))
             Assert.Empty(primera.Errores);
 
-        // Otro le cambió el precio: F2 abre con el de antes y el doble clic cae en ese dibujo.
-        var dueno = await cliente.EntrarAsync("dueno", "3333");
-        await cliente.CambiarPrecioImpresionesAsync(caja.SucursalId, new SolicitudPrecioImpresiones(dueno.UsuarioId, [antes.Id], 4300, CajaId: caja.Id));
+        // Otro le cambió el precio: F2 abre con el de antes y el doble clic cae en ese dibujo. El dueño lo cambia desde otra ventana, y en esta
+        // sigue el cajero: si el dueño entrara en esta, la última lista de F2, que es del cajero, se olvidaría (2G, Q1) y F2 ya no abriría al
+        // instante, que es lo que esta prueba necesita.
+        var (otraVentana, otra, _) = Caja(caja);
+        await using var _o = otraVentana;
+        var dueno = await otra.EntrarAsync("dueno", "3333");
+        await otra.CambiarPrecioImpresionesAsync(caja.SucursalId, new SolicitudPrecioImpresiones(dueno.UsuarioId, [antes.Id], 4300, CajaId: caja.Id));
         compuerta.Cerrar();
         await using var p = await AbrirAsync(servicios, Parametros(caja, sesion, agregadas.Add), antes.Documento);
         var doble = await DobleClicAsync(p, Tarjeta(antes));

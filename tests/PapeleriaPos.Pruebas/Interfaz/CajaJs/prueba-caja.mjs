@@ -1356,4 +1356,264 @@ console.log('ok 27: el «!» de los avisos con Alt+A y sus teclas');
 }
 console.log('ok 28: el signo doble manda «5++», «2--», «40**» y «$20**» sin Enter, nunca a media ráfaga');
 
+// 29) «Pon tu PIN para seguir» (auditoría 2, 2G; revisiones C1 y C2 del #365): mientras el recuadro está en la página (pinAbierto), sus
+// teclas se atienden en la ventana, antes que el documento, y no siguen: nada llega a la venta. En el campo del PIN, la ráfaga del lector
+// (con su Enter o sin él) deja el campo como estaba y no se manda; lo tecleado a mano y su Enter sí (una vez, aunque se sostenga). En
+// «Salir» y «Seguir», el Enter de una ráfaga no los oprime; el de una persona sí. El lector por puerto, con el recuadro a la vista, no
+// escribe en ningún lado, no mueve el cursor y no manda nada a la venta, sea lo que sea lo de abajo (la venta, una página o una ventana)
+// y esté donde esté el cursor; la venta sigue sabiendo que lo recibió (LectorRecibido). Sin pinCerrado, si el recuadro ya no está en la
+// página, las teclas vuelven a la venta (N5). Si lo de abajo pide el cursor, se queda en el recuadro y al quitarse va ahí (N4).
+{
+    const espera = ms => new Promise(listo => setTimeoutDeNode(listo, ms));
+    const escuchasVentana = {};
+    globalThis.window = {
+        addEventListener(tipo, fn) { escuchasVentana[tipo] = fn; },
+        removeEventListener(tipo, fn) { if (escuchasVentana[tipo] === fn) delete escuchasVentana[tipo]; },
+    };
+    // Como en el navegador: primero la ventana (en captura) y, si no la detuvo, el documento.
+    function pulsar(target, key, timeStamp, extra = {}) {
+        const r = { prevenido: false, detenido: false };
+        const e = { key, target, timeStamp, ctrlKey: false, altKey: false, metaKey: false, shiftKey: false, repeat: false, ...extra,
+            preventDefault() { r.prevenido = true; }, stopPropagation() { r.detenido = true; } };
+        escuchasVentana.keydown?.(e);
+        if (!r.detenido) escuchas.keydown(e);
+        return r;
+    }
+    // Como el navegador: lo que no se detuvo se escribe en el campo.
+    function teclearEnPin(campo, texto, desde, paso) {
+        let hora = desde;
+        for (const c of texto) {
+            if (!pulsar(campo, c, hora).prevenido) campo.value += c;
+            hora += paso;
+        }
+        return hora - paso;
+    }
+
+    // Lo de antes de esta parte se guarda y se regresa al final.
+    const guardados = conDatos.splice(0);
+    const buscarAntes = documento.querySelector;
+    caja.ventanaAbierta(false);
+    caja.paginaAbierta(false);
+    caja.mostradorAbierto(false);
+
+    const recuadro = new HTMLElement({ id: 'pin-quien' });
+    let enLaPagina = true;
+    documento.querySelector = selector => selector === '#pin-quien' ? (enLaPagina ? recuadro : null) : buscarAntes(selector);
+    const pin = new HTMLInputElement({ id: 'pin-quien-1', dataset: { pin: '' }, padre: recuadro });
+    pin.labels = [{ textContent: 'Tu PIN ' }];
+    const salir = new HTMLButtonElement({ id: 'pin-salir', padre: recuadro });
+    const seguir = new HTMLButtonElement({ id: 'pin-seguir', padre: recuadro });
+    recuadro.querySelectorAll = () => [pin, salir, seguir];
+    const deQuienEntro = [];
+    const referencia = { invokeMethodAsync: (...args) => { deQuienEntro.push(args); return Promise.resolve(); } };
+
+    // a) Las teclas con el recuadro: F12, Esc, Ins, una letra y una cifra no mandan nada a la venta, ni con el cursor en el PIN ni con el
+    // cursor fuera del recuadro (ahí regresa al PIN). Después de pinCerrado vuelven a pasar.
+    caja.pinAbierto('#pin-quien', referencia);
+    pin.focus();
+    let antes = llamadas.length;
+    for (const [donde, k] of [[pin, 'F12'], [pin, 'Escape'], [pin, 'Insert'], [captura, 'F12'], [captura, 'Escape'], [captura, 'Insert'],
+        [captura, 'a'], [captura, '7']]) {
+        const r = pulsar(donde, k, 160000);
+        assert.equal(r.detenido, true, k);
+        if (donde === captura) assert.equal(r.prevenido, true, k);
+    }
+    assert.equal(documento.activo, pin);
+    pulsar(pin, 'a', 160100);
+    pulsar(pin, '7', 160400);
+    assert.equal(llamadas.length, antes);
+    assert.deepEqual(deQuienEntro, []);
+    caja.pinCerrado('#pin-quien');
+    assert.equal(escuchasVentana.keydown, undefined);
+    captura.value = '';
+    pulsar(captura, 'F12', 160500);
+    assert.equal(ultima()[0], 'Tecla');
+    assert.match(ultima()[1], /^F12/);
+    console.log('ok 29a: con el recuadro del PIN, ninguna tecla llega a la venta; al cerrarlo, sí');
+
+    // b) El campo del PIN: la ráfaga del lector con su Enter regresa a lo que tenía, se dice arriba y no se manda; sin su Enter, igual al
+    // terminar; lo tecleado a mano antes se queda. A mano y Enter se manda una vez; el Enter sostenido no lo repite.
+    caja.pinAbierto('#pin-quien', referencia);
+    pin.focus();
+    pin.value = '';
+    let t = teclearEnPin(pin, '7501234567890', 161000, 3);
+    assert.equal(pulsar(pin, 'Enter', t + 3).prevenido, true);
+    assert.equal(pin.value, '');
+    assert.match(avisoDelLector().textContent, /«7501234567890»/);
+    assert.equal(avisoDelLector().hidden, false);
+    teclearEnPin(pin, '7501234567890', 162000, 3);
+    await espera(200);
+    assert.equal(pin.value, '');
+    t = teclearEnPin(pin, '12', 163000, 150);
+    t = teclearEnPin(pin, '7501234567890', t + 150, 3);
+    pulsar(pin, 'Enter', t + 3);
+    assert.equal(pin.value, '12');
+    assert.deepEqual(deQuienEntro, []);
+    pin.value = '';
+    t = teclearEnPin(pin, '1111', 164000, 150);
+    assert.equal(pulsar(pin, 'Enter', t + 150).prevenido, true);
+    assert.deepEqual(deQuienEntro, [['Enter', 'pin-quien-1']]);
+    pulsar(pin, 'Enter', t + 200, { repeat: true });
+    assert.equal(deQuienEntro.length, 1);
+    assert.equal(llamadas.length, antes + 1);
+    console.log('ok 29b: en el PIN, la ráfaga del lector no se manda y lo de la persona sí, una vez');
+
+    // c) «Salir» y «Seguir»: la ráfaga no escribe y su Enter no los oprime (se detiene); una tecla de una persona y Enter, sí (pasa al
+    // navegador, que hace el clic).
+    for (const boton of [salir, seguir]) {
+        boton.focus();
+        t = teclearEnPin(boton, '7501234567890', 165000, 3);
+        assert.equal(pulsar(boton, 'Enter', t + 3).prevenido, true, boton.id);
+        assert.equal(pulsar(boton, '5', 166000).prevenido, true, boton.id);
+        assert.equal(pulsar(boton, 'Enter', 166300).prevenido, false, boton.id);
+        assert.equal(pulsar(boton, ' ', 166600).prevenido, false, boton.id);
+    }
+    assert.deepEqual(deQuienEntro, [['Enter', 'pin-quien-1']]);
+    assert.equal(llamadas.length, antes + 1);
+    console.log('ok 29c: en «Salir» y «Seguir», el Enter de una ráfaga no los oprime; el de una persona sí');
+
+    // d) El lector por puerto con el recuadro: con el cursor en el PIN, en cada botón y en la página, sobre la venta, una página y una
+    // ventana: «sin lugar», nada a la venta (salvo LectorRecibido), ningún campo escrito y el cursor donde estaba.
+    const busca = new HTMLInputElement({ id: 'busca-prod', dataset: { busca: '' } });
+    const ventana = new HTMLElement({ id: 'ventana', clases: ['fondo-ventana'], fijo: true });
+    const folio = new HTMLInputElement({ id: 'ventas-folio', dataset: { escaneo: '' }, padre: ventana });
+    conDatos.push(busca, ventana, folio);
+    const debajo = {
+        'la venta': () => { caja.ventanaAbierta(false); caja.paginaAbierta(false); },
+        'una página': () => { caja.ventanaAbierta(false); caja.paginaAbierta(true); },
+        'una ventana': () => { caja.paginaAbierta(false); caja.ventanaAbierta(true); },
+    };
+    let id = 900;
+    for (const [nombre, poner] of Object.entries(debajo)) {
+        poner();
+        for (const cursor of [pin, salir, seguir, documento.body]) {
+            for (const campo of [pin, captura, busca, folio]) {
+                campo.value = '';
+                campo.eventos = [];
+            }
+            cursor.focus();
+            const n = llamadas.length;
+            const que = `${nombre}, cursor en ${cursor.id}`;
+            const resultado = caja.escaneoExterno('7501234567890', ++id);
+            assert.match(resultado, /^sin-lugar/, que);
+            assert.deepEqual(llamadas.slice(n), [['LectorRecibido', id]], que);
+            for (const campo of [pin, captura, busca, folio]) {
+                assert.equal(campo.value, '', `${que}: ${campo.id}`);
+                assert.deepEqual(campo.eventos, [], `${que}: ${campo.id}`);
+            }
+            assert.equal(documento.activo, cursor, que);
+            assert.match(avisoDelLector().textContent, /«7501234567890»/, que);
+        }
+    }
+    caja.ventanaAbierta(false);
+    caja.paginaAbierta(false);
+    console.log('ok 29d: el lector por puerto con el recuadro no escribe, no mueve el cursor y no manda nada a la venta');
+
+    // e) Si el recuadro ya no está en la página (un pinCerrado que no llegó), las teclas vuelven a la venta: no se queda sorda (N5).
+    enLaPagina = false;
+    captura.focus();
+    pulsar(captura, 'F12', 167000);
+    assert.equal(ultima()[0], 'Tecla');
+    assert.match(ultima()[1], /^F12/);
+    caja.pinCerrado('#pin-quien');
+    console.log('ok 29e: sin el recuadro en la página, las teclas regresan a la venta');
+
+    // f) Lo de abajo pide el cursor con el recuadro a la vista (el cobro que no se hizo por la sesión lo pone en «Pagó con»): se queda en
+    // el recuadro, donde estaba (el PIN o un botón), y al quitarse va a ese campo (N4). El navegador avisa con focusin.
+    const enfocar = elemento => {
+        elemento.focus();
+        escuchas.focusin?.({ target: elemento });
+    };
+    enLaPagina = true;
+    captura.focus();
+    caja.pinAbierto('#pin-quien', referencia);
+    enfocar(pin);
+    enfocar(pagoCon);
+    assert.equal(documento.activo, pin);
+    enfocar(seguir);
+    enfocar(captura);
+    assert.equal(documento.activo, seguir);
+    enfocar(pagoCon);
+    assert.equal(documento.activo, seguir);
+    // La página quita el recuadro: el cursor se queda en la página (body) y pinCerrado lo lleva a «Pagó con».
+    enLaPagina = false;
+    documento.activo = documento.body;
+    caja.pinCerrado('#pin-quien');
+    assert.equal(documento.activo, pagoCon);
+    console.log('ok 29f: lo de abajo no saca el cursor del recuadro; al quitarse, va a donde lo pidió');
+
+    // g) Una CURP leída con el recuadro a la vista (el #365 con la CURP rápida del #387): con el trámite abierto en la venta, ni por el
+    // puerto ni por el lector de teclado abre nada, copia nada (Ctrl+K tampoco llega) ni se anota. A la venta solo le llega LectorRecibido,
+    // ningún campo queda escrito y el aviso de arriba no la enseña: dice «una CURP», como los demás avisos del lector (loLeido). Sin el
+    // recuadro, las mismas lecturas sí van a la venta (Escaneado, del lector): así se ve que lo de arriba es por el recuadro.
+    const curp = 'XXXX800101HDFBCD05';
+    const qr = `${curp}||INVENTADO|INVENTADA|NOMBRE|HOMBRE|01/01/1980|CIUDAD DE MEXICO|09|`;
+    const tramite = new HTMLElement({ id: 'tramite', clases: ['vn-tramite'], fijo: true });
+    conDatos.push(tramite);
+    documento.querySelector = selector => selector === '#pin-quien' ? (enLaPagina ? recuadro : null)
+        : selector === '.vn-tramite' ? tramite : selector === '[data-captura]' ? captura : buscarAntes(selector);
+    const sinLaCurp = (que) => {
+        assert.doesNotMatch(avisoDelLector().textContent, /XXXX800101HDFBCD05|INVENTAD/i, que);
+        assert.match(avisoDelLector().textContent, /una CURP/, que);
+    };
+    enLaPagina = true;
+    caja.ventanaAbierta(true, true);
+    caja.pinAbierto('#pin-quien', referencia);
+    pin.focus();
+    const n = llamadas.length;
+    // Por el puerto, sola y con su QR, con el cursor en el PIN, en un botón del recuadro y en la venta de abajo.
+    for (const cursor of [pin, seguir, captura]) {
+        for (const leido of [curp, qr]) {
+            for (const campo of [pin, captura]) campo.value = '';
+            cursor.focus();
+            const que = `puerto, cursor en ${cursor.id}, ${leido === curp ? 'sola' : 'con su QR'}`;
+            const m = llamadas.length;
+            assert.equal(caja.escaneoExterno(leido, ++id), 'sin-lugar:pin', que);
+            assert.deepEqual(llamadas.slice(m), [['LectorRecibido', id]], que);
+            assert.equal(pin.value, '', que);
+            assert.equal(captura.value, '', que);
+            sinLaCurp(que);
+        }
+    }
+    // Por el lector de teclado: en el PIN (con su Enter y sin él) y en el cuadro de captura de abajo; y Ctrl+K, que la volvería a copiar.
+    pin.focus();
+    pin.value = '';
+    t = teclearEnPin(pin, curp, 170000, 3);
+    assert.equal(pulsar(pin, 'Enter', t + 3).prevenido, true);
+    assert.equal(pin.value, '');
+    sinLaCurp('teclado, en el PIN, con su Enter');
+    avisoDelLector().textContent = '';
+    teclearEnPin(pin, curp, 171000, 3);
+    await espera(200);
+    assert.equal(pin.value, '');
+    sinLaCurp('teclado, en el PIN, sin su Enter');
+    captura.value = '';
+    t = teclearEnPin(captura, curp, 172000, 3);
+    assert.equal(pulsar(captura, 'Enter', t + 3).detenido, true);
+    assert.equal(captura.value, '');
+    assert.equal(pulsar(pin, 'k', 173000, { ctrlKey: true }).detenido, true);
+    assert.equal(pulsar(captura, 'k', 173100, { ctrlKey: true }).detenido, true);
+    assert.deepEqual(llamadas.slice(n).filter(l => l[0] !== 'LectorRecibido'), [], 'nada más que LectorRecibido llegó a la venta');
+    assert.deepEqual(deQuienEntro, [['Enter', 'pin-quien-1']], 'al PIN no le llegó nada de la CURP');
+
+    // Sin el recuadro: lo mismo sí va a la venta, del lector.
+    caja.pinCerrado('#pin-quien');
+    captura.value = '';
+    captura.focus();
+    assert.equal(caja.escaneoExterno(curp, ++id), 'curp');
+    assert.deepEqual(llamadas.slice(-2).map(l => l[0]), ['Escaneado', 'LectorRecibido']);
+    assert.deepEqual([llamadas.at(-2)[1], llamadas.at(-2)[4]], [curp, true]);
+    captura.focus();
+    t = teclear(captura, curp, 174000, 3);
+    tecla(captura, 'Enter', t + 3);
+    assert.equal(ultima()[0], 'Escaneado');
+    assert.equal(ultima()[1], curp);
+    caja.ventanaAbierta(false);
+    conDatos.splice(conDatos.indexOf(tramite), 1);
+    console.log('ok 29g: con el recuadro del PIN, una CURP leída no llega a la venta ni se enseña; sin él, sí llega');
+
+    documento.querySelector = buscarAntes;
+    conDatos.splice(0, conDatos.length, ...guardados);
+}
+
 console.log('todo ok');

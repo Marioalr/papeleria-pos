@@ -46,7 +46,7 @@ public sealed class ImpresionesDelCelularTests
         var encargado = await Leer<SesionDto>(await principal.PostAsJsonAsync("api/sesion", new SolicitudEntrada("encargado", "2222")));
         await Leer<TurnoDto>(await principal.PostAsJsonAsync("api/turnos", new SolicitudTurno(caja.Id, encargado.UsuarioId, 50000)));
         var celular = servicio.Fabrica.CreateClient();
-        var alta = await Leer<AltaCajaDto>(await celular.PostAsJsonAsync("api/alta",
+        var alta = await Leer<AltaCajaDto>(await celular.PostAsJsonAsync("api/alta?tipo=celular",
             new SolicitudAltaCaja("dueno", "3333", caja.SucursalId, null, "Celular de Luis", "CEL", "Pixel 8")));
         celular.DefaultRequestHeaders.Add(ClienteCaja.EncabezadoLlave, alta.Llave);
         return new Tienda(servicio, principal, caja, encargado, celular, alta.Caja.Id);

@@ -126,6 +126,12 @@ public sealed class SimuladorCajas(OpcionesSimulador opciones, Uri servicio, Fun
         return resultado;
     }
 
+    /// <summary>La caja del dueño en la simulación (la de la caja principal en la tienda).</summary>
+    internal const string NombreDeLaOficina = "Oficina del simulador";
+
+    /// <summary>De tres letras: las de las cajas simuladas son de dos (SA, SB…).</summary>
+    internal const string SerieDeLaOficina = "SOF";
+
     private async Task SimularAsync(ResultadoSimulacion resultado, DiaSimulado dia, string carpeta, HttpClient plano, MuestreoDeMemoria? memoria,
         HashSet<CajaSimulada> cerradas, CancellationToken ct)
     {
@@ -164,9 +170,13 @@ public sealed class SimuladorCajas(OpcionesSimulador opciones, Uri servicio, Fun
         await Task.WhenAll(cajas.Select(c => c.AbrirAsync(ct)));
         resultado.Notas.AddRange(cajas.Select(c => c.TurnoDeOtraCorrida).OfType<string>());
 
-        // El dueño, en la caja principal: cambia el precio a media jornada y al final ve el corte del día.
+        // El dueño, en la caja principal: cambia el precio a media jornada y al final ve el corte del día. Con su propia caja dada de alta: con
+        // la llave de una caja hay una sola sesión (auditoría 2, 2G), y entrar con la de la caja 1 sacaría a quien atiende ahí.
+        var dadaOficina = await alta.AltaAsync(servicio, new SolicitudAltaCaja(opciones.Dueno.Usuario, opciones.Dueno.Pin, sucursal.Id,
+            sucursal.Cajas.FirstOrDefault(c => c.Nombre == NombreDeLaOficina)?.Id, NombreDeLaOficina, SerieDeLaOficina,
+            $"{Environment.MachineName} (simulador, oficina)"));
         using var deLaOficina = new HttpClient(red(false)) { Timeout = TimeSpan.FromMinutes(2) };
-        var oficina = new ClienteCaja(deLaOficina, new ConexionCaja { Servicio = servicio, CajaId = cajas[0].Caja.Id, Llave = cajas[0].Conexion.Llave });
+        var oficina = new ClienteCaja(deLaOficina, new ConexionCaja { Servicio = servicio, CajaId = dadaOficina.Caja.Id, Llave = dadaOficina.Llave });
         var dueno = await oficina.EntrarAsync(opciones.Dueno.Usuario, opciones.Dueno.Pin);
 
         // ── El guion del día, con la copia recién bajada ──
@@ -229,7 +239,7 @@ public sealed class SimuladorCajas(OpcionesSimulador opciones, Uri servicio, Fun
         // ── El cuadre: lo que dice la caja principal, lo que quedó en cada caja ──
         if (dia.ProductoNuevo.Task is { IsCompletedSuccessfully: true, Result: { } nuevo })
             nombres[nuevo.VarianteId] = nuevo.Descripcion;
-        var delServicio = await ConsultarAsync(cajas, plano, oficina, dueno, guion, ct);
+        var delServicio = await ConsultarAsync(cajas, plano, oficina, dadaOficina.Caja.Id, dueno, guion, ct);
         var libros = cajas.Select(LibroDeCaja.De).ToList();
         var bandejas = new Dictionary<int, IReadOnlyList<ElementoDeLaBandeja>>();
         foreach (var caja in cajas)
@@ -266,10 +276,11 @@ public sealed class SimuladorCajas(OpcionesSimulador opciones, Uri servicio, Fun
     /// Lo que dice la caja principal, por la API como lo pregunta cada caja (con su llave): sus ventas del día (y qué encuentra el
     /// ticket de las que tiene con otro folio, <see cref="BuscarSusTicketsAsync"/>), la cuenta de su
     /// turno, si sigue abierto, el corte del día (el dueño), y de cada producto que se movió su existencia y su kardex. Antes, la
-    /// copia de cada caja se pone al día (con el aviso o el latido) para comparar sus existencias.
+    /// copia de cada caja se pone al día (con el aviso o el latido) para comparar sus existencias. El corte del día, desde la caja
+    /// de la oficina (<paramref name="cajaDeLaOficina"/>): con su llave solo se pregunta por ella, y el corte es de toda la sucursal.
     /// </summary>
-    private async Task<DelServicio> ConsultarAsync(
-        IReadOnlyList<CajaSimulada> cajas, HttpClient plano, ClienteCaja oficina, SesionDto dueno, GuionDelDia guion, CancellationToken ct)
+    private async Task<DelServicio> ConsultarAsync(IReadOnlyList<CajaSimulada> cajas, HttpClient plano, ClienteCaja oficina, Guid cajaDeLaOficina,
+        SesionDto dueno, GuionDelDia guion, CancellationToken ct)
     {
         var ventas = new Dictionary<int, IReadOnlyList<VentaDelDiaDto>>();
         var resumenes = new Dictionary<int, CorteDto?>();
@@ -286,7 +297,7 @@ public sealed class SimuladorCajas(OpcionesSimulador opciones, Uri servicio, Fun
         CorteDelDiaDto? corteDelDia = null;
         try
         {
-            corteDelDia = await oficina.CorteDelDiaAsync(cajas[0].Caja.Id, dueno.UsuarioId);
+            corteDelDia = await oficina.CorteDelDiaAsync(cajaDeLaOficina, dueno.UsuarioId);
         }
         catch (ErrorCaja)
         {

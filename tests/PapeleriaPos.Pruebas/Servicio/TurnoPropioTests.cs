@@ -317,7 +317,7 @@ public sealed class TurnoPropioTests : IDisposable
         var c = await AbrirAsync(servicio, await MapearAsync(servicio));
         // Un celular dado de alta: no abre turno; lo que cobra entra en el turno abierto de la caja (docs/celular-como-caja.md).
         var celular = servicio.Fabrica.CreateClient();
-        var alta = await Leer<AltaCajaDto>(await celular.PostAsJsonAsync("api/alta",
+        var alta = await Leer<AltaCajaDto>(await celular.PostAsJsonAsync("api/alta?tipo=celular",
             new SolicitudAltaCaja("dueno", "3333", c.Datos.SucursalId, null, "Celular de Luis", "CEL", "Pixel 8")));
         celular.DefaultRequestHeaders.Add(ClienteCaja.EncabezadoLlave, alta.Llave);
         Task<HttpResponseMessage> CobrarEnElCelular() => celular.PostAsJsonAsync($"api/cajas/{alta.Caja.Id}/cobrar",

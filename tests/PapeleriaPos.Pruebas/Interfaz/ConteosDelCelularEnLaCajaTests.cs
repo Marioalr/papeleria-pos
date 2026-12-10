@@ -74,7 +74,7 @@ public sealed class ConteosDelCelularEnLaCajaTests : IDisposable
         var encargado = await cliente.EntrarAsync("encargado", "2222");
         await cliente.AbrirTurnoAsync(caja.Id, encargado.UsuarioId, 0);
         var celular = servicio.Fabrica.CreateClient();
-        var alta = await Leer<AltaCajaDto>(await celular.PostAsJsonAsync("api/alta",
+        var alta = await Leer<AltaCajaDto>(await celular.PostAsJsonAsync("api/alta?tipo=celular",
             new SolicitudAltaCaja("dueno", "3333", caja.SucursalId, null, "Celular de Luis", "CEL", "Pixel 8")));
         celular.DefaultRequestHeaders.Add(ClienteCaja.EncabezadoLlave, alta.Llave);
         return new Caja(servicio, cliente, caja, servicios, pagina, await cliente.EntrarAsync("cajero", "1111"), encargado, celular, alta.Caja.Id, guardado);
@@ -503,7 +503,7 @@ public sealed class ConteosDelCelularEnLaCajaTests : IDisposable
         Assert.DoesNotContain((await v.Pantalla.LeerAsync()).Elementos, e => e.Id == "chip-conteos-celular");
 
         var celular = servicio.Fabrica.CreateClient();
-        var alta = await Leer<AltaCajaDto>(await celular.PostAsJsonAsync("api/alta",
+        var alta = await Leer<AltaCajaDto>(await celular.PostAsJsonAsync("api/alta?tipo=celular",
             new SolicitudAltaCaja("dueno", "3333", v.Caja.SucursalId, null, "Celular de Luis", "CEL", "Pixel 8")));
         celular.DefaultRequestHeaders.Add(ClienteCaja.EncabezadoLlave, alta.Llave);
         await Leer<EstadoConteoDto>(await celular.PostAsJsonAsync($"api/cajas/{alta.Caja.Id}/mandar-conteo",

@@ -105,7 +105,7 @@ public sealed class EntradaSinPinTests(ServicioDePrueba servicio) : IClassFixtur
 
         var noExiste = await ErrorAsync(await http.PostAsJsonAsync("api/alta/opciones", new SolicitudCredenciales("nadie-se-llama-asi", "1234")));
         var existe = await ErrorAsync(await http.PostAsJsonAsync("api/alta/opciones", new SolicitudCredenciales(sinPin.NombreUsuario, "1234")));
-        var alta = await ErrorAsync(await http.PostAsJsonAsync("api/alta", new SolicitudAltaCaja(sinPin.NombreUsuario, "1234", caja.SucursalId, null,
+        var alta = await ErrorAsync(await http.PostAsJsonAsync("api/alta?tipo=caja", new SolicitudAltaCaja(sinPin.NombreUsuario, "1234", caja.SucursalId, null,
             "Caja nueva", "Z", "PC nueva")));
 
         Assert.Equal(noExiste, existe);

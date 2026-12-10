@@ -7,9 +7,13 @@ namespace PapeleriaPos.Interfaz;
 /// puente de su servicio. Va aparte de <see cref="ClienteCaja"/>: nada de esto se hace sin conexión (necesita al servicio, y
 /// el servicio a eleventa).
 /// </summary>
-public sealed class ClientePuente(HttpClient http, ConexionCaja conexion)
+/// <param name="sesion">
+/// La de quien entró, la misma de <see cref="ClienteCaja"/>: casi todo lo de aquí lo hace una persona, y el servicio lo compara con su
+/// sesión. Sin ella, todo eso contestaba «Pon tu PIN para seguir» en cualquier caja y no salía el recuadro (revisión del #365).
+/// </param>
+public sealed class ClientePuente(HttpClient http, ConexionCaja conexion, SesionDelCircuito sesion)
 {
-    private readonly Transporte _http = new(http, conexion);
+    private readonly Transporte _http = new(http, conexion, sesion);
 
     /// <summary>Los tickets con ese folio de eleventa (el impreso), para devolver: si hay más de uno, se elige por la hora y el total.</summary>
     public async Task<FolioEleventaDto> FolioAsync(int folio) => (await _http.GetAsync<FolioEleventaDto>($"api/eleventa/folio/{folio}"))!;

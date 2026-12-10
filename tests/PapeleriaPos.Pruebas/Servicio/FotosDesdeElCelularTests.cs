@@ -53,7 +53,7 @@ public sealed class FotosDesdeElCelularTests(ServicioDePrueba servicio) : IClass
         var n = Interlocked.Increment(ref _celulares);
         var serie = $"{(char)('C' + n / 26)}{(char)('A' + n % 26)}";
         var http = servicio.Fabrica.CreateClient();
-        var alta = await Leer<AltaCajaDto>(await http.PostAsJsonAsync("api/alta",
+        var alta = await Leer<AltaCajaDto>(await http.PostAsJsonAsync("api/alta?tipo=celular",
             new SolicitudAltaCaja("dueno", "3333", caja1.SucursalId, null, nombre, serie, "Pixel 8")));
         http.DefaultRequestHeaders.Add(ClienteCaja.EncabezadoLlave, alta.Llave);
         return new Celular(http, alta.Caja, principal, caja1);
@@ -194,7 +194,7 @@ public sealed class FotosDesdeElCelularTests(ServicioDePrueba servicio) : IClass
         var encargado = await SesionAsync(c.Principal, "encargado", "2222");
         // Una caja de Windows: dada de alta igual que el celular, pero abre su turno.
         var pc = servicio.Fabrica.CreateClient();
-        var alta = await Leer<AltaCajaDto>(await pc.PostAsJsonAsync("api/alta", new SolicitudAltaCaja("dueno", "3333", c.Caja1.SucursalId, null, "Caja 9", "Z", "PC-9")));
+        var alta = await Leer<AltaCajaDto>(await pc.PostAsJsonAsync("api/alta?tipo=caja", new SolicitudAltaCaja("dueno", "3333", c.Caja1.SucursalId, null, "Caja 9", "Z", "PC-9")));
         pc.DefaultRequestHeaders.Add(ClienteCaja.EncabezadoLlave, alta.Llave);
         await Leer<TurnoDto>(await pc.PostAsJsonAsync("api/turnos", new SolicitudTurno(alta.Caja.Id, encargado.UsuarioId, 0)));
 

@@ -29,7 +29,7 @@ public sealed class CajaNuevaEnElAltaTests(ServicioDePrueba servicio) : IClassFi
         foreach (var (nombre, serie) in cajas)
         {
             var caja = new Caja { SucursalId = sucursal, Nombre = nombre, Serie = serie };
-            caja.DarDeAlta("CAJA-2", DateTime.UtcNow);
+            caja.DarDeAlta("CAJA-2", DateTime.UtcNow, TipoEquipo.Caja);
             db.Cajas.Add(caja);
         }
         await db.SaveChangesAsync();
@@ -70,7 +70,7 @@ public sealed class CajaNuevaEnElAltaTests(ServicioDePrueba servicio) : IClassFi
     {
         await using var db = servicio.Base();
         var principal = new Caja { SucursalId = (await db.Cajas.FirstAsync()).SucursalId, Nombre = "Caja principal", Serie = "", EsPrincipal = true };
-        principal.DarDeAlta("PC-PRINCIPAL", DateTime.UtcNow);
+        principal.DarDeAlta("PC-PRINCIPAL", DateTime.UtcNow, TipoEquipo.Caja);
         db.Cajas.Add(principal);
         await db.SaveChangesAsync();
     }

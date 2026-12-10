@@ -1,8 +1,8 @@
 using System.IO;
 using System.Runtime.InteropServices;
-using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Windows;
 using Microsoft.AspNetCore.Components.WebView;
 using Microsoft.Extensions.DependencyInjection;
@@ -16,10 +16,10 @@ using PapeleriaPos.Interfaz;
 namespace PapeleriaPos.Caja;
 
 /// <summary>
-/// Configuración de esta PC. La primera vez sale de caja.json, junto al programa; al dar de alta la caja se guarda en
-/// ProgramData\PapeleriaPos\Caja con la llave cifrada por Windows. Esa carpeta la deja el instalador (administrador) con
-/// escritura para los usuarios: la caja se usa desde una cuenta común de Windows y sirve igual para cualquier cuenta de la PC
-/// (docs/plan.md, instalación y usuarios de Windows).
+/// Configuración de esta PC. La primera vez sale de caja.json, junto al programa; lo que pone el instalador (la impresora, las colas, el
+/// lector, la dirección para la primera vez) está en ProgramData\PapeleriaPos\Caja, que el instalador (administrador) deja con escritura
+/// para los usuarios. El alta (la llave, cifrada por Windows solo para la cuenta) y la copia son de la cuenta de Windows que usa la caja, en
+/// su perfil (auditoría 2, A6-13: <see cref="CajaDeLaCuenta"/>); una cuenta administradora sigue con la carpeta común, como antes.
 /// </summary>
 /// <param name="Impresora">"tcp://ip:9100" (impresora de red), el nombre de una impresora de Windows, o vacío para ver el ticket en pantalla.</param>
 /// <param name="LlaveProtegida">La llave de la caja cifrada para esta PC: copiada a otra no sirve.</param>
@@ -42,6 +42,14 @@ namespace PapeleriaPos.Caja;
 /// <param name="DireccionDeConfianza">
 /// La dirección que puso el dueño al darla de alta (en una caja de antes, la que ya tenía): solo ahí se aprende esa llave.
 /// </param>
+/// <param name="PuertoCifrado">
+/// El puerto TLS de la caja principal (auditoría 2, A6-12): el que firmó al probar quién es; sin él, el de siempre
+/// (<see cref="ConexionCaja.PuertoCifradoPorOmision"/>).
+/// </param>
+/// <param name="LlaveNueva">La llave de esta caja ya es de la forma nueva (la dio un alta por la red cifrada, o se estrenó).</param>
+/// <param name="YaHabloTls">Ya habló por TLS con su caja principal: no vuelve a bajar a HTTP ni a la identidad de antes.</param>
+/// <param name="LlavePorEstrenarProtegida">La llave nueva mientras se estrena, cifrada para esta PC como la otra.</param>
+/// <param name="ComoCelular">Al estrenar su llave quedó como celular: la caja lo dice hasta darla de alta otra vez.</param>
 /// <param name="Red">Lo de la bitácora de red: «"Red": { "DetalleWifi": true }» anota el Wi-Fi (apagado: ver <see cref="AjustesDeRed"/>).</param>
 /// <param name="Lector">
 /// El lector de códigos por puerto COM (piloto alfa): «"Lector": { "Puerto": "COM3", "Baudios": 9600 }» (ver <see cref="AjustesLector"/>).
@@ -51,9 +59,29 @@ namespace PapeleriaPos.Caja;
 public sealed record ConfiguracionCaja(
     string Servicio, Guid? CajaId, string? Impresora, string? LlaveProtegida = null, string? ColaImpresion = null, bool QuitarImpresos = true,
     bool Prueba = false, string? ServicioLocal = null, string? BaseInicial = null, string? CarpetaDatos = null, string? LlaveDelServicio = null,
-    string? DireccionDeConfianza = null, AjustesDeRed? Red = null, JsonElement? Lector = null, JsonElement? ColasImpresion = null)
+    string? DireccionDeConfianza = null, AjustesDeRed? Red = null, JsonElement? Lector = null, JsonElement? ColasImpresion = null,
+    int? PuertoCifrado = null, bool LlaveNueva = false, bool YaHabloTls = false, string? LlavePorEstrenarProtegida = null, bool ComoCelular = false)
 {
     private static readonly JsonSerializerOptions Json = new() { PropertyNameCaseInsensitive = true, WriteIndented = true };
+
+    /// <summary>Dónde quedó el alta al abrirla: en la carpeta común (una cuenta administradora) o en el perfil de esta cuenta.</summary>
+    [JsonIgnore]
+    public CajaDeLaCuenta.Donde Donde { get; init; } = CajaDeLaCuenta.Donde.Comun;
+
+    /// <summary>La base local de la caja (copia del catálogo, bandeja de salida y diario del turno): con el alta.</summary>
+    [JsonIgnore]
+    public string BaseLocal { get; init; } = Path.Combine(Carpeta, CajaDeLaCuenta.BaseLocal);
+
+    /// <summary>Lo que dice la franja de la caja de esta cuenta (CajaDeLaCuenta.Leida.Aviso); vacío si nada.</summary>
+    [JsonIgnore]
+    public string? AvisoDeLaCuenta { get; init; }
+
+    /// <summary>
+    /// La marca de la carpeta común (CajaDeLaCuenta.EnUnaCuenta): la caja ya es de una cuenta. Solo se lee en una cuenta administradora (en
+    /// la de la cuenta no va), para que al guardar ahí no se pierda: el instalador la necesita para saber dónde dejar el cambio de una mudanza.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? EnUnaCuenta { get; init; }
 
     private static string Raiz => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "PapeleriaPos");
 
@@ -64,10 +92,10 @@ public sealed record ConfiguracionCaja(
     /// <summary>Donde la guardaban las versiones anteriores (antes de la carpeta con permisos para los usuarios).</summary>
     private static string GuardadaAntes => Path.Combine(Raiz, "caja.json");
 
-    /// <summary>La base local de la caja: copia del catálogo, bandeja de salida y diario del turno.</summary>
-    public static string BaseLocal => Path.Combine(Carpeta, "caja-local.db");
-
-    /// <summary>La carpeta de la caja de la tienda (los usuarios escriben en ella): ahí va el token de GitHub de Actualización.</summary>
+    /// <summary>
+    /// La carpeta común de la caja de la tienda (los usuarios escriben en ella): ahí va el token de GitHub de Actualización y los ajustes del
+    /// panel de herramientas.
+    /// </summary>
     public static string CarpetaDeLaCaja => Carpeta;
 
     /// <summary>
@@ -77,33 +105,66 @@ public sealed record ConfiguracionCaja(
     /// </summary>
     public static bool HayServicioEnEstaPc => File.Exists(Path.Combine(Raiz, "servicio.json"));
 
-    public static ConfiguracionCaja Leer()
+    /// <param name="anotar">El registro de la caja: lo que pasó al pasarla a la cuenta.</param>
+    public static ConfiguracionCaja Leer(Action<string>? anotar = null)
     {
         // La de la prueba manda sobre la guardada: en la misma PC puede estar la caja de verdad.
         var junto = Path.Combine(AppContext.BaseDirectory, "caja.json");
         if (Deserializar(junto) is { Prueba: true } prueba)
             return prueba;
-        var ruta = File.Exists(Guardada) ? Guardada : File.Exists(GuardadaAntes) ? GuardadaAntes : junto;
-        return Deserializar(ruta) ?? throw new InvalidOperationException($"{ruta} está vacío.");
+        // Las versiones de antes la guardaban fuera de la carpeta Caja: se parte de esa (el instalador también la pasa).
+        if (!File.Exists(Guardada) && File.Exists(GuardadaAntes))
+        {
+            try
+            {
+                Directory.CreateDirectory(Carpeta);
+                File.Copy(GuardadaAntes, Guardada);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // Sin poder pasarla, se abre la de antes como antes (en la carpeta común); se intenta la próxima vez.
+                anotar?.Invoke($"No se pudo pasar caja.json a la carpeta Caja ({ex.Message}): se abre la de antes.");
+                return Deserializar(GuardadaAntes) ?? throw new InvalidOperationException($"{GuardadaAntes} está vacío.");
+            }
+        }
+        var leida = DeLaCuenta(anotar).Leer();
+        var configuracion = leida.Configuracion.Deserialize<ConfiguracionCaja>(Json) ?? throw new InvalidOperationException($"{Guardada} está vacío.");
+        return configuracion with { Donde = leida.Donde, BaseLocal = leida.BaseLocal, AvisoDeLaCuenta = leida.Aviso };
     }
+
+    /// <summary>La caja de esta cuenta de Windows (auditoría 2, A6-13).</summary>
+    private static CajaDeLaCuenta DeLaCuenta(Action<string>? anotar = null) =>
+        new(Carpeta, CuentaDeWindows.CarpetaDeLaCuenta, CuentaDeWindows.CarpetaDelInstalador, new CuentaDeWindows(), CuentaDeWindows.EsAdministradora(),
+            CuentaDeWindows.SoloLoEscribeUnAdministrador, anotar, porOmision: Path.Combine(AppContext.BaseDirectory, "caja.json"));
 
     private static ConfiguracionCaja? Deserializar(string ruta) =>
         File.Exists(ruta) ? JsonSerializer.Deserialize<ConfiguracionCaja>(File.ReadAllText(ruta), Json) : null;
 
-    /// <summary>Si no se puede descifrar (el archivo viene de otra PC), la caja se vuelve a dar de alta.</summary>
-    public string? Llave()
+    /// <summary>Si no se puede descifrar (el archivo viene de otra PC, o de otra cuenta), la caja se vuelve a dar de alta.</summary>
+    public string? Llave() => Descifrar(LlaveProtegida);
+
+    /// <summary>La llave nueva que se estaba estrenando, si quedó a medias.</summary>
+    public string? LlavePorEstrenar() => Descifrar(LlavePorEstrenarProtegida);
+
+    /// <summary>En el perfil de la cuenta, cifrada solo para ella; en la carpeta común, para toda la PC, como antes.</summary>
+    private string? Descifrar(string? protegida)
     {
-        if (LlaveProtegida is null)
+        if (protegida is null)
             return null;
         try
         {
-            return Encoding.UTF8.GetString(ProtectedData.Unprotect(Convert.FromBase64String(LlaveProtegida), null, DataProtectionScope.LocalMachine));
+            return new CuentaDeWindows().Abrir(Convert.FromBase64String(protegida), Donde == CajaDeLaCuenta.Donde.Cuenta) is { } abierta
+                ? Encoding.UTF8.GetString(abierta)
+                : null;
         }
-        catch (Exception ex) when (ex is CryptographicException or FormatException)
+        catch (FormatException)
         {
             return null;
         }
     }
+
+    private string? Cifrar(string? llave) =>
+        llave is null ? null : Convert.ToBase64String(new CuentaDeWindows().Proteger(Encoding.UTF8.GetBytes(llave), Donde == CajaDeLaCuenta.Donde.Cuenta));
 
     public ConfiguracionCaja Guardar(ConexionCaja conexion)
     {
@@ -113,10 +174,19 @@ public sealed record ConfiguracionCaja(
             CajaId = conexion.CajaId,
             LlaveDelServicio = conexion.LlaveDelServicio,
             DireccionDeConfianza = conexion.DireccionDeConfianza?.ToString(),
-            LlaveProtegida = conexion.Llave is { } llave
-                ? Convert.ToBase64String(ProtectedData.Protect(Encoding.UTF8.GetBytes(llave), null, DataProtectionScope.LocalMachine))
-                : null,
+            PuertoCifrado = conexion.PuertoCifrado == ConexionCaja.PuertoCifradoPorOmision ? null : conexion.PuertoCifrado,
+            LlaveNueva = conexion.LlaveNueva,
+            YaHabloTls = conexion.YaHabloTls,
+            ComoCelular = conexion.ComoCelular,
+            LlaveProtegida = Cifrar(conexion.Llave),
+            LlavePorEstrenarProtegida = Cifrar(conexion.LlavePorEstrenar),
         };
+        // En el perfil de la cuenta, solo lo del alta: lo demás es del instalador, en la común.
+        if (Donde == CajaDeLaCuenta.Donde.Cuenta)
+        {
+            DeLaCuenta().GuardarEnLaCuenta(JsonSerializer.SerializeToNode(nueva, Json)!.AsObject());
+            return nueva;
+        }
         Directory.CreateDirectory(Path.GetDirectoryName(Guardada)!);
         // Primero a un archivo aparte, hasta el disco, y después se cambia de un jalón: si se va la luz a media escritura (puede
         // pasar cuando la caja guarda sola la dirección nueva de la caja principal, en plena falla de la red), caja.json no queda
@@ -175,6 +245,14 @@ public partial class MainWindow : Window
             LlaveDelServicio = prueba is null ? configuracion.LlaveDelServicio : null,
             // Una caja de antes (sin esto guardado): la dirección que ya tenía, la que puso el dueño.
             DireccionDeConfianza = new Uri(configuracion.DireccionDeConfianza ?? configuracion.Servicio),
+            // La red cifrada (auditoría 2, 2G): la prueba habla con su servicio en esta PC, sin TLS.
+            PuertoCifrado = configuracion.PuertoCifrado ?? ConexionCaja.PuertoCifradoPorOmision,
+            LlaveNueva = prueba is null && configuracion.LlaveNueva,
+            YaHabloTls = prueba is null && configuracion.YaHabloTls,
+            LlavePorEstrenar = prueba is null ? configuracion.LlavePorEstrenar() : null,
+            ComoCelular = prueba is null && configuracion.ComoCelular,
+            // Una cuenta administradora con la caja todavía en la carpeta común (auditoría 2, A6-13): la franja dice que se abra desde la de la venta.
+            AvisoDeLaCuenta = prueba is null ? configuracion.AvisoDeLaCuenta : null,
             PideAlta = prueba is null,
             // «Otra caja» instalada sin la IP de la caja principal se queda en localhost: sin el servicio aquí, la caja la busca en la red.
             ServicioEnEstaPc = prueba is not null || ConfiguracionCaja.HayServicioEnEstaPc,
@@ -208,7 +286,7 @@ public partial class MainWindow : Window
         // tienda en el POS: la bitácora de red junto al registro de la caja (red-caja-AAAA-MM-DD.log), el Wi-Fi y la MAC del
         // router, y el puerto de la impresora de tickets (si es WSD o por nombre, el estado de arriba lo dice).
         servicios.AgregarInterfazCaja(conexion, impresora,
-            prueba is null ? ConfiguracionCaja.BaseLocal : Path.Combine(ServicioDePrueba.CarpetaDatos(configuracion), "caja-local.db"),
+            prueba is null ? configuracion.BaseLocal : Path.Combine(ServicioDePrueba.CarpetaDatos(configuracion), "caja-local.db"),
             new OpcionesRedDeLaCaja
             {
                 CarpetaBitacora = registro.Carpeta,
@@ -265,7 +343,7 @@ public partial class MainWindow : Window
         // El panel de herramientas (2026-11-28, docs/propuestas/quitar-fondo-interfaz.md): Ctrl+Alt+H en cualquier programa, y ahí juntar
         // imágenes para Word o quitar el fondo de una foto. Sus ajustes, junto a la configuración de la caja.
         var herramientas = new HerramientasDeWindows(registro,
-            prueba is null ? Path.GetDirectoryName(ConfiguracionCaja.BaseLocal)! : ServicioDePrueba.CarpetaDatos(configuracion));
+            prueba is null ? ConfiguracionCaja.CarpetaDeLaCaja : ServicioDePrueba.CarpetaDatos(configuracion));
         SourceInitialized += (_, _) => herramientas.Iniciar();
         Closed += (_, _) => herramientas.Dispose();
         var tiempos = proveedor.GetRequiredService<TiemposDeLaCaja>();

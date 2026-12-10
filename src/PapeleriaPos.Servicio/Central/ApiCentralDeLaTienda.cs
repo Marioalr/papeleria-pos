@@ -198,7 +198,7 @@ public static class ApiCentralDeLaTienda
     internal static bool DesdeLaPrincipal(HttpContext http, Nucleo.Turnos.Caja caja) =>
         caja is { EsPrincipal: true, Activa: true }
         && http.Items.TryGetValue(SeguridadCajas.CajaDeLaLlave, out var deLaLlave) && deLaLlave is Guid propia && propia == caja.Id
-        && SeguridadCajas.EsLaMismaPc(http.Connection.RemoteIpAddress);
+        && SeguridadCajas.EsLaMismaPc(http);
 
     /// <summary>
     /// Enlazar, desenlazar y reintentar, solo desde la ventana de la caja principal (<see cref="DesdeLaPrincipal"/>). Desde otro lado, el intento

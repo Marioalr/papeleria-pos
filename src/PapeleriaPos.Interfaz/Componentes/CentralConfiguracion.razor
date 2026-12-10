@@ -131,7 +131,10 @@ else
         {
             if (_ocupado || _confirmando)
                 return;
-            await LeerAsync();
+            // De fondo: si la sesión ya no vale, no levanta el PIN ni lo dice en la tarjeta; lo pide lo siguiente que se haga (revisión C1
+            // del #365).
+            using (SesionDelCircuito.DeFondo())
+                await LeerAsync();
             StateHasChanged();
         }), null, CadaCuanto, CadaCuanto);
     }
@@ -144,9 +147,13 @@ else
             if (_error is not null && !_ocupado)
                 _error = null;
         }
-        catch (ErrorCaja ex)
+        catch (ErrorCaja ex) when (!SesionDelCircuito.EsDeSesion(ex.Codigo))
         {
             _error = ex.Message;
+        }
+        catch (ErrorCaja)
+        {
+            // La sesión ya no vale: lo dice «Pon tu PIN para seguir», no la tarjeta.
         }
     }
 

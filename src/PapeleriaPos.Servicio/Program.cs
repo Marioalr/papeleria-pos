@@ -71,6 +71,10 @@ if (args is [PapeleriaPos.Datos.Central.EnlaceDeSucursales.Verbo or PapeleriaPos
 if (args is [PinUsuario.Verbo, .. var pinUsuario])
     return await PinUsuarioDelServicio.CorrerAsync(RutasServicio.CadenaConexion(builder.Configuration), pinUsuario, PinUsuario.Leer,
         PinUsuario.Intentos, Console.Out, Console.Error);
+// Cambiar la llave del servicio, planeado (cambiar-llave; auditoría 2, 2G): el mismo programa, sin arrancar el servicio. La nueva se usa al
+// arrancarlo otra vez, firmada con la de antes: los equipos que ya hablan cifrado la aprenden solos.
+if (args is [CambioDeLaLlave.Verbo, .. var cambiarLlave])
+    return CambioDeLaLlave.Correr(RutasServicio.CadenaConexion(builder.Configuration), cambiarLlave, TimeProvider.System, Console.Out, Console.Error);
 // Sacar la base para mudarla a otra PC (mudanza-sacar, 2026-11-11; docs/instalacion.md, «La base de la tienda»): el mismo programa, sin
 // arrancar el servicio y con la configuración de esta PC. Lo corre el instalador como administrador, con el servicio ya detenido: deja el
 // paquete de mudanza en la carpeta que se le diga (la USB) y, junto a la base, la marca con la que este servicio ya no arranca (abajo).
@@ -163,6 +167,8 @@ builder.Services.TryAddSingleton(proveedor => new Lazy<LlaveDelServicio>(() => L
     LlaveDelServicio.Archivo(new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder(cadena).DataSource),
     ex => proveedor.GetRequiredService<ILogger<LlaveDelServicio>>().LogWarning(ex,
         "La llave del servicio no se pudo leer (¿viene de otra PC?): se hizo otra. Las cajas que conocían la de antes se dan de alta otra vez."))));
+// TLS en la red de la tienda y la sesión (auditoría 2, 2G): el certificado sale de esa llave, en su propio puerto, además del HTTP de siempre.
+RedCifrada.Agregar(builder);
 // El papel de esta PC, del instalador (servicio.json, «Instalacion», 2026-10-31). Con «La única caja» no se contesta a quien busca el
 // servicio en la red: ninguna otra PC se da de alta como caja (ApiCajas). Los celulares entran por el 5080, como siempre.
 var instalacion = builder.Configuration.GetSection("Instalacion").Get<OpcionesInstalacion>() ?? new OpcionesInstalacion();
@@ -381,6 +387,7 @@ app.Lifetime.ApplicationStopped.Register(alDetenerse.Detenido);
 if (builder.Configuration.GetValue("Prueba:DetenerAlCerrarEntrada", false))
     ModoPrueba.DetenerAlCerrarEntrada(Console.OpenStandardInput(), app.Lifetime.StopApplication);
 
+app.UsarRedCifrada();
 app.UseAntiforgery();
 app.UsarLlavesDeCaja();
 app.MapStaticAssets();
@@ -405,6 +412,7 @@ app.MapearApiAvisos();
 app.MapGroup("/api").ConErrores().SoloSuCaja().MapearApiImpresiones();
 app.MapearApiServiciosDeImpresion();
 app.MapearApiRed();
+app.MapearApiRedCifrada();
 app.MapearApiDescuentos();
 app.MapearApiClientes();
 app.MapearApiCredito();

@@ -115,7 +115,12 @@ public sealed record SesionDto(Guid UsuarioId, string Nombre, Rol Rol, IReadOnly
 /// Todavía no tiene PIN (vino de eleventa, 2026-10-25): al tocar su ficha, la entrada dice que se lo pida al dueño
 /// (<see cref="FichasEntrada.SinPin"/>). Solo si tiene o no; nunca el PIN ni su hash.
 /// </param>
-public sealed record FichaUsuarioDto(Guid UsuarioId, string Nombre, string? Tecla, string Resumen, bool TurnoAbierto, bool HaceCorte, bool SinPin = false);
+/// <param name="CifrasPin">
+/// Las cifras de su PIN: 6 si administra (auditoría 2, A6-18), 4 si no. Con las suyas entra sola; quien administra y todavía tiene el de
+/// antes lo teclea y oprime Enter. Un servicio de antes no lo manda: 4.
+/// </param>
+public sealed record FichaUsuarioDto(Guid UsuarioId, string Nombre, string? Tecla, string Resumen, bool TurnoAbierto, bool HaceCorte, bool SinPin = false,
+    int CifrasPin = 4);
 
 /// <summary>Entrar con la ficha: el usuario se tocó en la caja; el PIN lo revisa el servicio (sin conexión, la caja con su copia).</summary>
 public sealed record SolicitudEntradaFicha(Guid UsuarioId, string Pin);
@@ -830,11 +835,19 @@ public sealed record BitacoraDto(DateTime FechaLocal, string? Usuario, AccionCon
 /// así que su corte se hace aquí (el corte Z) y no en eleventa. Lo de solo efectivo sigue con <see cref="PilotoEleventa"/>. Falso en un
 /// servicio de antes: el corte se hace en eleventa, como hasta ahora. Solo para convivir con eleventa: se quita al dejarlo.
 /// </param>
+/// <param name="PuertoCifrado">
+/// El puerto en que este servicio escucha de verdad con TLS (la red cifrada de la tienda); vacío si no escucha (auditoría 2, 2G). Solo
+/// escoge las palabras de la franja de una caja que no pudo estrenar su llave porque no entró por su puerto cifrado: con un puerto aquí,
+/// la caja principal ya escucha y lo que falta es dejar entrar (su firewall casi siempre); sin él, la caja principal es de antes. Nunca
+/// cambia por dónde va la caja (TLS o HTTP), ni a qué puerto va, ni el estreno de su llave, ni su llave: llega por el HTTP sin cifrar, así
+/// que uno falso solo cambia esa frase. Vacío (un servicio de antes no lo manda), sin el campo, o con la ruta del estreno que no existe
+/// (404): la frase de siempre, «actualiza la caja principal».
+/// </param>
 public sealed record EstadoServicioDto(
     string Servicio, string Version, IReadOnlyList<string> Sucursales, long VersionDatos = 0, bool Prueba = false, long VersionCredito = 0,
     bool PilotoEleventa = false, string? AvisoBase = null, long? VersionExistencias = null, Guid? Base = null, int? FormatoCopia = null,
     RedDeLaPrincipalDto? Red = null, bool TiendaNueva = false, bool UnaSolaCaja = false, string? AvisoRespaldos = null, string? AvisoEleventa = null,
-    bool TurnoPropioEleventa = false);
+    bool TurnoPropioEleventa = false, int? PuertoCifrado = null);
 
 /// <summary>Cómo ve la red la caja principal: lo revisa sola cada medio minuto (docs/arquitectura.md, «La red de la matriz»).</summary>
 /// <param name="Internet">Si contesta algo de internet; vacío: todavía no se sabe.</param>
@@ -1526,10 +1539,6 @@ public sealed record ConteoResumenDto(Guid Id, DateTime FechaLocal, string Usuar
 /// <summary>Un departamento en el conteo completo: si se está contando y cuándo se cerró el último.</summary>
 /// <param name="Productos">Los de inventario activos: lo que hay que contar.</param>
 public sealed record DepartamentoConteoDto(Guid DepartamentoId, string Departamento, int Productos, ConteoResumenDto? Abierto, ConteoResumenDto? UltimoCerrado);
-
-/// <summary>Cómo abrir la página del conteo en un celular conectado al wifi de la tienda.</summary>
-/// <param name="QrSvg">La primera dirección como código QR, para abrirla con la cámara.</param>
-public sealed record DireccionCelularDto(IReadOnlyList<string> Direcciones, string? QrSvg);
 
 /// <summary>Una presentación para contar por cajas o paquetes, con sus códigos para reconocer lo escaneado.</summary>
 public sealed record PresentacionConteoDto(string Nombre, long FactorMilesimas, bool EsBase, IReadOnlyList<string> Codigos);

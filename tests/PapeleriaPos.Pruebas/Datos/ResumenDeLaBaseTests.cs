@@ -51,7 +51,7 @@ public sealed class ResumenDeLaBaseTests(ITestOutputHelper salida) : IAsyncLifet
         cajero.EstablecerPin("1111");
         db.Usuarios.Add(cajero);
         var caja = new Caja { SucursalId = sucursal, Nombre = "Caja del cuadre", Serie = "Q" };
-        caja.DarDeAlta("equipo-de-prueba", new DateTime(2026, 12, 1, 15, 0, 0, DateTimeKind.Utc));
+        caja.DarDeAlta("equipo-de-prueba", new DateTime(2026, 12, 1, 15, 0, 0, DateTimeKind.Utc), TipoEquipo.Caja);
         db.Cajas.Add(caja);
         db.Add(new Impresora { SucursalId = sucursal, Numero = 9, Nombre = "Impresora de prueba", FactorCotizacion = 1.25 });
         db.FotosProducto.Add(new FotoProducto { VarianteId = variante, Datos = [0xFF, 0xD8, 0xFF, 0x00, 0x01], Huella = "00aa11bb22cc33dd", Ancho = 1, Alto = 1 });

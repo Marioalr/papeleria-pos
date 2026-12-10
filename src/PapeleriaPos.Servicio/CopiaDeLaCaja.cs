@@ -54,7 +54,7 @@ public static class CopiaDeLaCaja
         // copia saldría como la del celular con una versión que ya la incluye, y nada volvería a mandar los usuarios ni los clientes.
         caja = await db.Cajas.AsNoTracking().SingleOrDefaultAsync(c => c.Id == cajaId, ct) ?? throw new InvalidOperationException("La caja no existe.");
         var celular = await TipoDeEquipo.EsCelularAsync(db, caja, ct);
-        var (usuarios, permisos, reglas) = await UsuariosAsync(db, caja.SucursalId, ct, sinPin: celular);
+        var (usuarios, permisos, reglas) = await UsuariosAsync(db, caja.SucursalId, ct, sinPin: celular, sinPinDeQuienAdministra: !caja.EsPrincipal);
         var ticket = await TicketAsync(db, caja.SucursalId, opciones, ct);
         // La configuración de la tienda (entrega 7): sin conexión, el nombre en la entrada, las fichas de la espera y el
         // fondo sugerido siguen como en línea.
@@ -150,7 +150,7 @@ public static class CopiaDeLaCaja
             if (cambioLaCaja && !celular || await db.Usuarios.AnyAsync(u => u.Version > desde, ct) || await db.PermisosUsuario.AnyAsync(p => p.Version > desde, ct)
                 || await db.ReglasPermiso.AnyAsync(r => r.Version > desde, ct) || Quitado(nameof(Usuario), nameof(PermisoUsuario), nameof(ReglaPermiso)))
             {
-                var (usuarios, permisos, reglas) = await UsuariosAsync(db, caja.SucursalId, ct, sinPin: celular);
+                var (usuarios, permisos, reglas) = await UsuariosAsync(db, caja.SucursalId, ct, sinPin: celular, sinPinDeQuienAdministra: !caja.EsPrincipal);
                 cambios = cambios with { Usuarios = usuarios, Permisos = permisos, Reglas = reglas };
             }
             if (cambioLaCaja || await db.Sucursales.AnyAsync(s => s.Id == caja.SucursalId && s.Version > desde, ct))
@@ -247,23 +247,40 @@ public static class CopiaDeLaCaja
         return new CajaDto(caja.Id, caja.Nombre, caja.Serie, caja.SucursalId, sucursal, caja.Equipo);
     }
 
+    /// <summary>Los usuarios y permisos que van en la copia de esa caja, como en <see cref="PaqueteAsync"/>: lo que cubre su firma (A9-06).</summary>
+    internal static async Task<(List<UsuarioLocalDto>, List<PermisosLocalesDto>)> UsuariosDeLaCopiaAsync(PosDbContext db, Caja caja, CancellationToken ct)
+    {
+        var (usuarios, permisos, _) = await UsuariosAsync(db, caja.SucursalId, ct, sinPin: await TipoDeEquipo.EsCelularAsync(db, caja, ct),
+            sinPinDeQuienAdministra: !caja.EsPrincipal);
+        return (usuarios, permisos);
+    }
+
     /// <summary>
     /// Los usuarios de la sucursal: los dados de baja también, sin el hash de su PIN (sus letras no se le dan a otro, y no
     /// entran). Los permisos de cada activo y los de defecto (entrega 1); las reglas por rol, de antes, solo para una caja
     /// que todavía no se actualiza.
     /// </summary>
     /// <param name="sinPin">Para el celular: ninguno lleva el hash de su PIN (A6-11).</param>
+    /// <param name="sinPinDeQuienAdministra">
+    /// Para las cajas que no son la principal (auditoría 2, 2G; el dueño, 2026-12-04): quien tiene permisos de administración (A6-18) va sin
+    /// el hash de su PIN. Un PIN guardado fuera del servicio no tiene freno de intentos, y con él se administraría todo; sin conexión esa
+    /// persona espera a la principal. Los cajeros siguen con el suyo: sin él no se vende sin conexión.
+    /// </param>
     private static async Task<(List<UsuarioLocalDto>, List<PermisosLocalesDto>, IReadOnlyList<ReglaDto>)> UsuariosAsync(PosDbContext db, Guid sucursalId,
-        CancellationToken ct, bool sinPin = false)
+        CancellationToken ct, bool sinPin = false, bool sinPinDeQuienAdministra = false)
     {
+        var control = new ServicioControl(db);
+        var queEntran = await control.UsuariosQueEntranAsync(sucursalId, ct);
+        var administran = sinPinDeQuienAdministra
+            ? queEntran.Where(u => PinDeQuienAdministra.Administra(u.Permisos)).Select(u => u.Id).ToHashSet()
+            : [];
         var usuarios = (await db.Usuarios.AsNoTracking()
                 .Where(u => u.SucursalId == null || u.SucursalId == sucursalId)
                 .Select(u => new UsuarioLocalDto(u.Id, u.NombreUsuario, u.Nombre, u.Rol, u.PinHash, u.Activo))
                 .ToListAsync(ct))
-            .Select(u => u.Activo && !sinPin ? u : u with { PinHash = "" })
+            .Select(u => u.Activo && !sinPin && !administran.Contains(u.Id) ? u : u with { PinHash = "" })
             .ToList();
-        var control = new ServicioControl(db);
-        var permisos = (await control.UsuariosQueEntranAsync(sucursalId, ct))
+        var permisos = queEntran
             .Select(u => new PermisosLocalesDto(u.Id, u.Permisos.Lista()))
             .Append(new PermisosLocalesDto(null, (await control.DefectoAsync(ct)).Lista()))
             .ToList();

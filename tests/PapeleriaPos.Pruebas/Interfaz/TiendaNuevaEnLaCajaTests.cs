@@ -72,9 +72,12 @@ public sealed class TiendaNuevaEnLaCajaTests(ServicioDePrueba servicio) : IClass
         }
     }
 
-    private static ServiceProvider Servicios(ConexionCaja conexion, HttpClient http, IImpresora? impresora = null, PaginaQueContesta? pagina = null) =>
+    /// <param name="apertura">Con la caja principal «en otra PC»: el alta cifrada sobre el servicio en memoria (<see cref="AperturaEnMemoria"/>).</param>
+    private static ServiceProvider Servicios(ConexionCaja conexion, HttpClient http, IImpresora? impresora = null, PaginaQueContesta? pagina = null,
+        AperturaCifrada? apertura = null) =>
         new ServiceCollection()
             .AddSingleton(conexion)
+            .AddSingleton(apertura ?? new AperturaCifrada())
             .AddSingleton(new ClienteCaja(http, conexion))
             .AddSingleton(impresora ?? new SinImpresora())
             .AddSingleton<IJSRuntime>(pagina ?? new PaginaQueContesta())
@@ -110,13 +113,13 @@ public sealed class TiendaNuevaEnLaCajaTests(ServicioDePrueba servicio) : IClass
         await p.EsperarAsync(t => t.Contains("Tu nombre"), "el segundo paso");
         await p.EscribirAsync("tn-nombre", "Mario Álvarez");
         Assert.Equal("mario", (await p.PorIdAsync("tn-usuario")).Valor);
-        await p.EscribirAsync("tn-pin", "4321");
-        await p.EscribirAsync("tn-pin2", "4312");
+        await p.EscribirAsync("tn-pin", "482913");
+        await p.EscribirAsync("tn-pin2", "482931");
         await p.TeclaAsync("tn-pin2", "Enter");
         Assert.Contains("Los dos PIN no son iguales: escríbelo otra vez.", await p.TextoAsync());
         Assert.Equal("", (await p.PorIdAsync("tn-pin")).Valor);
-        await p.EscribirAsync("tn-pin", "4321");
-        await p.EscribirAsync("tn-pin2", "4321");
+        await p.EscribirAsync("tn-pin", "482913");
+        await p.EscribirAsync("tn-pin2", "482913");
         await p.TeclaAsync("tn-pin2", "Enter");
         // 3. Esta caja: «Caja 1», la principal, sin serie que escribir (sus folios salen sin letra, 2026-11-22); con Enter en su nombre se crea todo.
         await p.EsperarAsync(t => t.Contains("Esta caja"), "el tercer paso");
@@ -139,7 +142,8 @@ public sealed class TiendaNuevaEnLaCajaTests(ServicioDePrueba servicio) : IClass
     {
         await using var nueva = await ServicioDePrueba.CrearSinTiendaAsync();
         var conexion = new ConexionCaja { Servicio = new Uri("http://192.168.1.10:5080/"), PideAlta = true };
-        await using var servicios = Servicios(conexion, nueva.Fabrica.CreateDefaultClient(new SinServicioEnEstaPc()));
+        var http = nueva.Fabrica.CreateDefaultClient(new SinServicioEnEstaPc());
+        await using var servicios = Servicios(conexion, http, apertura: new AperturaEnMemoria(http, nueva.Fabrica));
         var p = new PantallaSinNavegador(servicios);
         await using var _ = p;
 
@@ -296,7 +300,7 @@ public sealed class TiendaNuevaEnLaCajaTests(ServicioDePrueba servicio) : IClass
         {
             Servicio = new Uri("http://192.168.1.10:5080/"), PideAlta = true, ServicioEnEstaPc = false, CajaId = cajaDeAntes, Llave = "la-de-antes",
         };
-        await using var servicios = Servicios(conexion, desdeLaRed);
+        await using var servicios = Servicios(conexion, desdeLaRed, apertura: new AperturaEnMemoria(desdeLaRed, vacia.Fabrica));
         var p = new PantallaSinNavegador(servicios);
         await using var _ = p;
 
@@ -343,7 +347,7 @@ public sealed class TiendaNuevaEnLaCajaTests(ServicioDePrueba servicio) : IClass
         var desdeLaRed = unica.Fabrica.WithWebHostBuilder(b => b.ConfigureServices(s => s.AddSingleton<IStartupFilter, DesdeLaRed>()))
             .CreateDefaultClient(new SinServicioEnEstaPc());
         var conexion = new ConexionCaja { Servicio = new Uri("http://192.168.1.10:5080/"), PideAlta = true };
-        await using var servicios = Servicios(conexion, desdeLaRed);
+        await using var servicios = Servicios(conexion, desdeLaRed, apertura: new AperturaEnMemoria(desdeLaRed, unica.Fabrica));
         var p = new PantallaSinNavegador(servicios);
         await using var _ = p;
 
@@ -378,8 +382,8 @@ public sealed class TiendaNuevaEnLaCajaTests(ServicioDePrueba servicio) : IClass
         await p.OprimirAsync(await p.BotonAsync("Siguiente"));
         await p.EsperarAsync(t => t.Contains("Tu nombre"), "el segundo paso");
         await p.EscribirAsync("tn-nombre", "Mario Álvarez");
-        await p.EscribirAsync("tn-pin", "4321");
-        await p.EscribirAsync("tn-pin2", "4312");
+        await p.EscribirAsync("tn-pin", "482913");
+        await p.EscribirAsync("tn-pin2", "482931");
 
         await p.TeclaAsync("tn-pin2", "Enter");
 

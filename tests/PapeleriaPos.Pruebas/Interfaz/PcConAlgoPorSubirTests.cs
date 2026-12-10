@@ -18,13 +18,14 @@ namespace PapeleriaPos.Pruebas.Interfaz;
 /// </summary>
 public sealed class PcConAlgoPorSubirTests(ServicioDePrueba servicio) : IClassFixture<ServicioDePrueba>
 {
-    /// <summary>Una caja nueva dada de alta desde otra PC, que en su latido dice que tiene 2 por subir.</summary>
+    /// <summary>
+    /// Una caja nueva que en su latido dice que tiene 2 por subir. Su alta, como desde la misma PC: el dueño de la base de prueba tiene un
+    /// PIN de antes, y desde otra PC primero pondría el nuevo en la caja principal (auditoría 2, 2G; eso lo prueba SesionDeLaTiendaTests).
+    /// </summary>
     private async Task<AltaCajaDto> CajaConAlgoPorSubirAsync(string serie)
     {
         var principal = (await servicio.Fabrica.CreateClient().GetFromJsonAsync<List<CajaDto>>("api/cajas"))!.Single(c => c.Serie == "");
-        var desdeLaRed = servicio.Fabrica.WithWebHostBuilder(b => b.ConfigureServices(s => s.AddSingleton<Microsoft.AspNetCore.Hosting.IStartupFilter, DesdeLaRed>()))
-            .CreateClient();
-        var respuesta = await desdeLaRed.PostAsJsonAsync("api/alta",
+        var respuesta = await servicio.Fabrica.CreateClient().PostAsJsonAsync("api/alta?tipo=caja",
             new SolicitudAltaCaja("dueno", "3333", principal.SucursalId, null, $"Caja {serie}", serie, $"PC-{serie}"));
         Assert.True(respuesta.IsSuccessStatusCode, await respuesta.Content.ReadAsStringAsync());
         var alta = (await respuesta.Content.ReadFromJsonAsync<AltaCajaDto>())!;

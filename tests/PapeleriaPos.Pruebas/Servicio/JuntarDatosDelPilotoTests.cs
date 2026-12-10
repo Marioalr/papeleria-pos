@@ -10,6 +10,7 @@ using PapeleriaPos.Nucleo.Usuarios;
 using PapeleriaPos.Nucleo.Ventas;
 using PapeleriaPos.Servicio;
 using static PapeleriaPos.Pruebas.Servicio.PilotoDePrueba;
+using PapeleriaPos.Nucleo.Turnos;
 
 namespace PapeleriaPos.Pruebas.Servicio;
 
@@ -250,7 +251,7 @@ public sealed class JuntarDatosDelPilotoTests : IDisposable
             await AbrirAsync(servicio, await MapearAsync(servicio));
             await using (var db = servicio.Base())
             {
-                (await db.Cajas.FirstAsync()).DarDeAlta("CAJA-2", DateTime.UtcNow);
+                (await db.Cajas.FirstAsync()).DarDeAlta("CAJA-2", DateTime.UtcNow, TipoEquipo.Caja);
                 var dueno = await db.Usuarios.SingleAsync(u => u.NombreUsuario == "dueno");
                 dueno.EstablecerPin("8264");
                 db.CodigosVinculacion.Add(new CodigoVinculacion { UsuarioId = dueno.Id, Codigo = "493017", VenceUtc = DateTime.UtcNow.AddMinutes(10) });

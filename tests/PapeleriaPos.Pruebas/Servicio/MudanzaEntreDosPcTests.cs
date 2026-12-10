@@ -100,7 +100,8 @@ public sealed class MudanzaEntreDosPcTests : IDisposable
 
         // pin-usuario no cambia: sigue sirviendo con la marca (es otra orden del mismo programa, no arranca el servicio).
         var (salida, errores) = (new StringWriter(), new StringWriter());
-        var pines = new Queue<string>(["2468", "2468"]);
+        // El dueño administra: su PIN es de 6 cifras (auditoría 2, A6-18).
+        var pines = new Queue<string>(["246813", "246813"]);
         Assert.Equal(0, await PinUsuarioDelServicio.CorrerAsync($"Data Source={p.Ruta};Pooling=False", ["--usuario", "dueno"], _ => pines.Dequeue(), 3, salida, errores));
         Assert.Equal("", errores.ToString());
 
@@ -109,7 +110,7 @@ public sealed class MudanzaEntreDosPcTests : IDisposable
         var http = p.Arrancar();
         var estado = await Leer<EstadoServicioDto>(await http.GetAsync("api/estado"));
         Assert.False(estado.TiendaNueva);
-        await Leer<SesionDto>(await http.PostAsJsonAsync("api/sesion", new SolicitudEntrada("dueno", "2468")));
+        await Leer<SesionDto>(await http.PostAsJsonAsync("api/sesion", new SolicitudEntrada("dueno", "246813")));
     }
 
     /// <summary>
@@ -319,7 +320,9 @@ public sealed class MudanzaEntreDosPcTests : IDisposable
         var ventas = await DosVentasAsync(vieja);
         var http = vieja.EnMarcha!.CreateClient();
         var caja = (await http.GetFromJsonAsync<List<CajaDto>>("api/cajas"))!.Single();
-        var alta = await Leer<AltaCajaDto>(await http.PostAsJsonAsync("api/alta", new SolicitudAltaCaja("dueno", "3333", caja.SucursalId, caja.Id, null, null, Equipo)));
+        var alta = await Leer<AltaCajaDto>(await http.PostAsJsonAsync("api/alta?tipo=caja", new SolicitudAltaCaja("dueno", "3333", caja.SucursalId, caja.Id, null, null, Equipo)));
+        // La base viene de antes de la red cifrada: la llave de la caja, en su forma de antes.
+        await LlaveDeAntes.PonerAsync(vieja.EnMarcha!, alta.Caja.Id, alta.Llave);
         var turno = await Leer<TurnoDto>(await http.GetAsync($"api/cajas/{caja.Id}/turno"));
         var tienda = (await Leer<EstadoServicioDto>(await http.GetAsync("api/estado"))).Sucursales;
 
@@ -328,7 +331,9 @@ public sealed class MudanzaEntreDosPcTests : IDisposable
         var baseLocal = Path.Combine(vieja.Carpeta, "caja-local.db");
         var conSuServicio = new ConexionCaja
         {
-            Servicio = new Uri("http://localhost/"), CajaId = caja.Id, Llave = alta.Llave, LlaveDelServicio = alta.LlaveDelServicio, PideAlta = true,
+            // Una caja de antes de la red cifrada (la mudanza a mitad de la transición): no estrena su llave (PideAlta en falso), que sigue
+            // siendo la del alta. El estreno, con TLS de verdad, lo prueban RedCifradaDeLaCajaTests.
+            Servicio = new Uri("http://localhost/"), CajaId = caja.Id, Llave = alta.Llave, LlaveDelServicio = alta.LlaveDelServicio, PideAlta = false,
         };
         var deLaCaja = new HttpClient(vieja.ParaLasCajas, disposeHandler: false);
         var enLaVieja = new Contingencia(new AlmacenLocal(baseLocal), deLaCaja, conSuServicio);
@@ -425,7 +430,7 @@ public sealed class MudanzaEntreDosPcTests : IDisposable
         // La prueba de identidad de siempre: la principal nueva conoce la llave de ESTA caja (su huella viajó en la base)…
         var reto = Descubrimiento.NuevoReto();
         var identidad = await Leer<IdentidadServicioDto>(await desdeLaCaja.GetAsync($"api/identidad?caja={caja.Id}&reto={reto}"));
-        Assert.True(Descubrimiento.EsLaPrueba(identidad.Prueba, Descubrimiento.Prueba(LlaveCaja.Huella(alta.Llave), caja.Id, reto, "192.0.2.10:5080")));
+        Assert.True(Descubrimiento.EsLaPrueba(identidad.Prueba, Descubrimiento.Prueba(LlaveCaja.HuellaDeAntes(alta.Llave), caja.Id, reto, "192.0.2.10:5080")));
         // …y firma con su propia llave, que no es la de la PC vieja: pos.llave no se muda.
         Assert.True(Descubrimiento.FirmaValida(identidad.LlaveDelServicio, Descubrimiento.MensajeFirmado(caja.Id, reto, "192.0.2.10:5080", identidad.Prueba), identidad.Firma));
         Assert.NotEqual(alta.LlaveDelServicio, identidad.LlaveDelServicio);
@@ -456,7 +461,8 @@ public sealed class MudanzaEntreDosPcTests : IDisposable
         var conLaPrincipal = new ConexionCaja
         {
             Servicio = principal, DireccionDeConfianza = principal, CajaId = caja.Id, Llave = alta.Llave, LlaveDelServicio = identidad.LlaveDelServicio,
-            PideAlta = true, ServicioEnEstaPc = false, SinComprobar = true,
+            // Sigue con su llave de antes: no estrena (como arriba), y la principal está a mitad de la transición.
+            PideAlta = false, ServicioEnEstaPc = false, SinComprobar = true,
         };
         var porLaRed = new HttpClient(servicio.Server.CreateHandler());
         var reencuentro = new ReencuentroDeLaPrincipal(conLaPrincipal, new NadieMasEnLaRed(), porLaRed, redes: () => RedDeLaTienda);

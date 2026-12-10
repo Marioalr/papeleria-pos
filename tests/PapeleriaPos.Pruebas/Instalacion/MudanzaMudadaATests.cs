@@ -534,4 +534,131 @@ public sealed class MudanzaMudadaATests : IDisposable
         Assert.False(caja.ContainsKey("LlaveDelServicio"));
         Assert.False(File.Exists(Ruta + ".anterior"));
     }
+
+    // ── La caja de una cuenta de Windows (auditoría 2, A6-13) ──
+
+    /// <summary>El caja.json común de una caja que ya pasó a la cuenta de la venta: sin su alta ni su confianza, con la marca.</summary>
+    private static string DeUnaCuenta => """
+        {
+          "Servicio": "http://localhost:5080/",
+          "Impresora": "tcp://192.0.2.100:9100",
+          "ColaImpresion": "WF-6590",
+          "EnUnaCuenta": true
+        }
+
+        """.ReplaceLineEndings(Environment.NewLine);
+
+    /// <summary>La caja de la cuenta de la venta, con su alta en su perfil (dada con el servicio de esta misma PC).</summary>
+    private PapeleriaPos.Interfaz.CajaDeLaCuenta CajaDeLaVenta()
+    {
+        var caja = new PapeleriaPos.Interfaz.CajaDeLaCuenta(Path.GetDirectoryName(Ruta)!, Path.Combine(_carpeta.Ruta, "perfil-venta"),
+            CambioParaLaCuenta.Carpeta(_pc.Datos), new ProteccionDePrueba("venta"), administradora: false, _ => true);
+        if (!File.Exists(Path.Combine(_carpeta.Ruta, "perfil-venta", "caja.json")))
+            caja.GuardarEnLaCuenta(new()
+            {
+                ["Servicio"] = "http://localhost:5080/", ["CajaId"] = CajaId, ["LlaveProtegida"] = LlaveProtegida, ["LlaveDelServicio"] = _deAntes,
+                ["DireccionDeConfianza"] = "http://localhost:5080/",
+            });
+        return caja;
+    }
+
+    /// <summary>
+    /// Su alta y su confianza están en el perfil de esa cuenta, que el instalador no lee: lo que cambia va además en el archivo del cambio
+    /// (sin la llave de la caja), y la caja de esa cuenta lo toma al abrirla: la dirección y la llave del servicio de la PC nueva, con su
+    /// alta de siempre. En la común cambia lo de siempre y la marca se queda.
+    /// </summary>
+    [Fact]
+    public async Task Con_la_caja_en_una_cuenta_deja_el_cambio_y_la_caja_de_esa_cuenta_lo_toma()
+    {
+        Empezar(DeUnaCuenta);
+        var caja = CajaDeLaVenta();
+
+        var dice = await EscribirAsync("--mudada-a", Principal, "--llave-del-servicio", _nueva);
+
+        var cambio = (JsonObject)JsonNode.Parse(File.ReadAllText(CambioParaLaCuenta.Ruta(_pc.Datos)))!;
+        Assert.Equal(["AltaOtraVez", "Id", "LlaveDelServicio", "Servicio"], cambio.Select(p => p.Key).Order(StringComparer.Ordinal));
+        Assert.True(Guid.TryParse((string?)cambio["Id"], out _));
+        Assert.Equal($"http://{Principal}:5080/", (string?)cambio["Servicio"]);
+        Assert.Equal(_nueva, (string?)cambio["LlaveDelServicio"]);
+        Assert.False((bool)cambio["AltaOtraVez"]!);
+        Assert.EndsWith($"cambio-de-la-caja.json: la caja de la cuenta de Windows que la usa le habla a http://{Principal}:5080/ al abrirla", dice["cambios"]);
+        Assert.True((bool)Leida()[CajaJson.EnUnaCuenta]!);
+        Assert.Equal($"http://{Principal}:5080/", (string?)Leida()["Servicio"]);
+
+        var leida = caja.Leer();
+        Assert.Equal($"http://{Principal}:5080/", (string?)leida.Configuracion["Servicio"]);
+        Assert.Equal($"http://{Principal}:5080/", (string?)leida.Configuracion["DireccionDeConfianza"]);
+        Assert.Equal(_nueva, (string?)leida.Configuracion["LlaveDelServicio"]);
+        Assert.Equal(CajaId, (string?)leida.Configuracion["CajaId"]);
+        Assert.Equal(LlaveProtegida, (string?)leida.Configuracion["LlaveProtegida"]);
+        Assert.Equal("tcp://192.0.2.100:9100", (string?)leida.Configuracion["Impresora"]);
+
+        // Otra corrida de «Terminar» deja otro cambio (otro Id), con lo mismo: la caja lo toma y queda igual.
+        await EscribirAsync("--mudada-a", Principal, "--llave-del-servicio", _nueva);
+        Assert.NotEqual((string?)cambio["Id"], (string?)JsonNode.Parse(File.ReadAllText(CambioParaLaCuenta.Ruta(_pc.Datos)))!["Id"]);
+        Assert.Equal(_nueva, (string?)caja.Leer().Configuracion["LlaveDelServicio"]);
+    }
+
+    /// <summary>Con <c>--alta otra-vez</c>, la caja de esa cuenta queda sin alta (la pide al abrirla).</summary>
+    [Fact]
+    public async Task Con_la_caja_en_una_cuenta_y_alta_otra_vez_la_caja_de_esa_cuenta_la_pide()
+    {
+        Empezar(DeUnaCuenta);
+        var caja = CajaDeLaVenta();
+
+        var dice = await EscribirAsync("--mudada-a", Principal, "--alta", "otra-vez");
+
+        Assert.EndsWith("al abrirla y pide su alta otra vez", dice["cambios"]);
+        var leida = caja.Leer();
+        Assert.Equal($"http://{Principal}:5080/", (string?)leida.Configuracion["Servicio"]);
+        Assert.Null(leida.Configuracion["CajaId"]);
+        Assert.Null(leida.Configuracion["LlaveProtegida"]);
+        Assert.Null(leida.Configuracion["LlaveDelServicio"]);
+    }
+
+    [Fact]
+    public async Task Revisar_dice_el_cambio_para_la_cuenta_sin_escribirlo()
+    {
+        Empezar(DeUnaCuenta);
+
+        var (codigo, dice) = await CorrerAsync("revisar", null, "--mudada-a", Principal);
+
+        Assert.True(codigo == 0 && dice["error"] == "", dice["error"]);
+        Assert.Contains($"{CambioParaLaCuenta.Archivo}: ", dice["cambios"]);
+        Assert.False(Directory.Exists(CambioParaLaCuenta.Carpeta(_pc.Datos)));
+        Assert.Equal(Encoding.UTF8.GetBytes(DeUnaCuenta), File.ReadAllBytes(Ruta));
+    }
+
+    /// <summary>Sin la marca (la caja sigue en la carpeta común), o sin <c>--mudada-a</c>, no hay cambio que dejar.</summary>
+    [Fact]
+    public async Task Sin_la_marca_o_sin_mudanza_no_deja_el_cambio()
+    {
+        Empezar(Antes);
+        var conAlta = await EscribirAsync("--mudada-a", Principal, "--llave-del-servicio", _nueva);
+        Empezar(DeUnaCuenta);
+        var sinMudanza = await EscribirAsync();
+
+        Assert.False(Directory.Exists(CambioParaLaCuenta.Carpeta(_pc.Datos)));
+        Assert.DoesNotContain(CambioParaLaCuenta.Archivo, conAlta["cambios"]);
+        Assert.DoesNotContain(CambioParaLaCuenta.Archivo, sinMudanza["cambios"]);
+    }
+
+    /// <summary>
+    /// La carpeta del cambio la podría crear antes como enlace una cuenta sin permisos de administrador (C:\ProgramData deja crear
+    /// carpetas): no escribe nada, ni caja.json.
+    /// </summary>
+    [FactConEnlaces]
+    public async Task Si_la_carpeta_del_cambio_es_un_enlace_no_escribe_nada()
+    {
+        Empezar(DeUnaCuenta);
+        var otroLado = Path.Combine(_carpeta.Ruta, "otro-lado");
+        Directory.CreateDirectory(otroLado);
+        Directory.CreateSymbolicLink(CambioParaLaCuenta.Carpeta(_pc.Datos), otroLado);
+
+        var (_, dice) = await CorrerAsync("escribir", null, "--mudada-a", Principal);
+
+        Assert.Contains("es un enlace", dice["error"]);
+        Assert.Empty(Directory.GetFileSystemEntries(otroLado));
+        Assert.Equal(Encoding.UTF8.GetBytes(DeUnaCuenta), File.ReadAllBytes(Ruta));
+    }
 }

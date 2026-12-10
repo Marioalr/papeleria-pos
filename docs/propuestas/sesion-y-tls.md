@@ -453,10 +453,21 @@ siguen por `http://localhost:5080`, que no sale de la PC. La caja de prueba (el 
 
 - Sin sesión, en una ruta que la pide: 401 `sesion-requerida`. Vencida o cerrada: 401 `sesion-vencida`. Con la sesión de
   otra persona: 403 `otra-persona`.
-- La caja, al ver un 401, pide el PIN de quien estaba. Mientras, si está sin la principal, sigue vendiendo sin conexión como
-  hoy.
-- **Quien entró sin conexión** (la caja 2 revisó el PIN con su copia) no tiene sesión. Al volver la principal, la franja dice
-  «Pon tu PIN para volver a la caja principal» y la caja sigue vendiendo sin conexión hasta que lo ponga. No bloquea la venta.
+- La caja, al ver un 401 de algo que hizo la persona, pide el PIN de quien estaba. Mientras, si está sin la principal, sigue
+  vendiendo sin conexión como hoy. Una lectura de fondo (el «!» y el recordatorio del corte cada tanto, lo que cuentan los demás
+  en un conteo, cómo va el central) no lo pide: lo pide lo siguiente que haga la persona, así no sale a media captura.
+- Mientras el PIN está a la vista, ninguna tecla llega a lo de abajo (la venta, su página o su ventana), ni Esc: para salir a las
+  fichas está «Salir», y el ticket en curso queda en espera. Lo que teclea el lector de teclado en el PIN no se manda como PIN
+  (no cuenta para el freno de la cuenta): el campo vuelve a lo que tenía y se dice arriba. El lector por puerto, mientras, no
+  escribe en ningún lado ni mueve el cursor, y lo dice igual. El cursor no sale del recuadro: si lo de abajo lo pide (el cobro
+  que no se hizo lo pone en «Pagó con»), ahí regresa al quitarse. Lo que se hacía dice «No se hizo: primero va tu PIN. Ya con
+  él, hazlo otra vez.», que sigue valiendo ya puesto el PIN.
+- **Quien entró sin conexión** (la caja 2 revisó el PIN con su copia) no tiene sesión. Mientras la principal no está, vende sin
+  conexión como hoy. Al volver, lo que hizo sin conexión sube sin sesión (la bandeja no la pide) y la caja vuelve a estar en
+  línea: lo siguiente que haga la persona con la principal (cobrar, por ejemplo) saca «Pon tu PIN para seguir» encima del
+  ticket, que se queda, hasta que ponga el PIN o salga con «Salir». Con el PIN, el cobro se hace una vez. No hay franja que lo
+  avise antes. Al principio el diseño decía otra cosa: una franja «Pon tu PIN para volver a la caja principal» y seguir
+  vendiendo sin conexión hasta ponerlo; el código es más estricto, y así se aceptó por revisar (revisión N4 del #365).
 - **Quedarse sin conexión a propósito** sería trabajar el turno entero por la bandeja, sin sesión. Si una caja manda por la
   bandeja más de **15 minutos** de un turno mientras la principal estaba encendida y la caja latía, el servicio lo marca en ese
   turno y lo avisa en el corte del día. Esa marca es la que 2B usa para dejarlo «por revisar» (A9-01).
@@ -718,6 +729,10 @@ Cuando ya no queda ninguna llave de la forma vieja en un equipo activo, el HTTP 
 **Una caja o un celular nuevos frente a una principal vieja:** intentan TLS. Si no contesta, solo hablan por HTTP si la
 principal les prueba con su firma que es una versión sin TLS ([decisión 1](#1-tls-con-el-certificado-propio-del-servicio-fijado),
 «Bajar a HTTP»), y la franja dice «Sin cifrar: actualiza la caja principal». En cuanto la ven una vez por TLS, ya no bajan.
+Si la principal ya es nueva y escucha cifrado, pero no se puede entrar por su puerto (su firewall, casi siempre), su estado lo dice
+(`puertoCifrado`) y la franja cambia de frase: «Sin cifrar: no se pudo entrar por el puerto cifrado (5082) de la caja principal. Avisa
+al dueño: hay que volver a correr ahí la actualización.» Ese campo solo escoge la frase: no cambia por dónde va la caja, ni el estreno
+de su llave, ni su llave. Sin él (una principal de antes) o con la ruta del estreno que no existe (404), la frase de siempre.
 
 **Los que preguntan por el 5080 de otra PC** (hallazgo 14):
 
@@ -792,7 +807,15 @@ Lo hace el agente de 2A, en el orden de abajo, cuando 2A esté fusionado. Entra 
 ola 2 (la lista está al final de la [decisión 5](#5-cada-ruta-que-hoy-recibe-usuarioid-r4)), y `SeguridadCajas.cs`, que 2A toca
 por A6-10. Se fusiona el último de la ola 2 (R4).
 
-**Los commits, en este orden** (un PR del POS y uno de la app; el de la app después):
+**Los commits, en este orden.** Son dos PR del POS y uno de la app (2026-12-06, por revisar): el primero lleva los puntos 1 a 9,
+menos dos cosas del punto 4 (de la [decisión 4](#4-la-sesión-de-las-cajas-la-app-y-los-guiones)) que van en el segundo, después
+del #354 (2D), porque la primera sale en el corte del día:
+
+- la marca de 15 minutos por la bandeja, en el turno y en el corte del día;
+- con qué versión de la copia se decidió cada cosa hecha sin conexión, y lo decidido con una copia vieja «por revisar».
+
+2G queda terminado con los dos PR del POS, y el instalador que lo lleve lleva los dos. El de la app va después del primero.
+
 
 1. **El certificado y el puerto.** Kestrel con TLS en el puerto nuevo (el 5080 sigue primero), solo `/api` por TLS, el
    certificado hecho con `pos.llave`, el plazo de saludo y el calentamiento. La regla del firewall en `instalar-servicio.ps1` e
@@ -805,7 +828,7 @@ por A6-10. Se fusiona el último de la ola 2 (R4).
 4. **La sesión en el servicio.** Las sesiones en memoria; las dos entradas con PIN la devuelven (nunca por el HTTP de la red);
    la cabecera `X-Sesion`; el filtro en `ConErrores` con su tabla y la prueba que recorre las rutas; `SoloSuCaja` leyendo la
    consulta; las autorizaciones ligadas a quien las pidió; el celular sin id de persona; cerrar las sesiones al cambiar un PIN;
-   lo de «desde la misma PC»; la marca de 15 minutos por la bandeja; la marca del PIN puesto después de 2G (`Pin.cs`, en el
+   lo de «desde la misma PC»; la marca de 15 minutos por la bandeja (en el segundo PR); la marca del PIN puesto después de 2G (`Pin.cs`, en el
    número de vueltas), que el nuevo sea distinto, lo de quien administra con un PIN de antes, y el arranque en la misma PC.
 5. **Los clientes de .NET.** `RedCaja` (TLS, la llave fijada, sin redirecciones, conectar y saludar aparte, el calentamiento,
    tirar las conexiones al cambiar la llave), `RedDeLaCaja.cs` y `Descubrimiento.cs` (TLS al buscar), `ClienteCaja` (la sesión por

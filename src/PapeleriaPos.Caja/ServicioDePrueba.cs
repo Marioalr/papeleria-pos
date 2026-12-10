@@ -80,8 +80,8 @@ internal sealed class ServicioDePrueba : IDisposable
         };
         foreach (var argumento in new[]
                  {
-                     // Escucha en la red para el conteo desde el celular; el instalador abrió el firewall solo a la red local.
-                     $"--Urls=http://*:{url.Port}", $"--Caja:Servicio={origen}", $"--ConnectionStrings:Pos=Data Source={Path.Combine(datos, "pos.db")}",
+                     // Solo en esta PC (auditoría 2, 2G): el conteo desde el navegador del celular ya no está, y sin el puerto cifrado.
+                     $"--Urls=http://localhost:{url.Port}", "--Red:Cifrado=false", $"--Caja:Servicio={origen}", $"--ConnectionStrings:Pos=Data Source={Path.Combine(datos, "pos.db")}",
                      "--Prueba:Activa=true", $"--Prueba:BaseInicial={inicial}", "--Telegram:Activo=false", "--Descubrimiento:Activo=false",
                      "--Impresora:Vigilar=false", "--Respaldos:Activo=false", "--Prueba:DetenerAlCerrarEntrada=true",
                  })

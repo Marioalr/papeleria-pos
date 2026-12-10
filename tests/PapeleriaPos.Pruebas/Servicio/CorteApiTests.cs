@@ -278,7 +278,7 @@ public sealed class CorteApiTests : IDisposable
     {
         await using var servicio = await ServicioDePrueba.CrearAsync();
         var p = await PuestoAsync(servicio);
-        var alta = await Leer<AltaCajaDto>(await p.Http.PostAsJsonAsync("api/alta",
+        var alta = await Leer<AltaCajaDto>(await p.Http.PostAsJsonAsync("api/alta?tipo=caja",
             new SolicitudAltaCaja("dueno", "3333", p.Caja.SucursalId, null, "Caja 2", "B", "PC-2")));
         var caja2 = servicio.Fabrica.CreateClient();
         caja2.DefaultRequestHeaders.Add(ClienteCaja.EncabezadoLlave, alta.Llave);
@@ -495,7 +495,7 @@ public sealed class CorteDelDiaTelegramSinConexionTests(ServicioDePrueba servici
         var http = Http();
         var dueno = await Leer<SesionDto>(await http.PostAsJsonAsync("api/sesion", new SolicitudEntrada("dueno", "3333")));
         var encargado = await Leer<SesionDto>(await http.PostAsJsonAsync("api/sesion", new SolicitudEntrada("encargado", "2222")));
-        var alta = await Leer<AltaCajaDto>(await http.PostAsJsonAsync("api/alta",
+        var alta = await Leer<AltaCajaDto>(await http.PostAsJsonAsync("api/alta?tipo=caja",
             new SolicitudAltaCaja("dueno", "3333", caja.SucursalId, null, "Caja 2", "B", "PC-2")));
         var caja2 = Fabrica.CreateClient();
         caja2.DefaultRequestHeaders.Add(ClienteCaja.EncabezadoLlave, alta.Llave);
