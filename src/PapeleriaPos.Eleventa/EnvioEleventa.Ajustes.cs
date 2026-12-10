@@ -109,9 +109,13 @@ public static partial class EnvioEleventa
         }
 
         // El nombre y el costo, los de eleventa en este momento. Si ya lo borró, no hay a qué ajustarle.
-        var producto = await sql.FilaAsync("SELECT DESCRIPCION, PCOSTO FROM PRODUCTOS WHERE ID = @id AND ELIMINADO_EN IS NULL", [("id", a.ProductoId)])
+        var producto = await sql.FilaAsync("SELECT DESCRIPCION, PCOSTO, USA_INVENTARIO FROM PRODUCTOS WHERE ID = @id AND ELIMINADO_EN IS NULL", [("id", a.ProductoId)])
             ?? throw new ChoqueConEleventa($"Eleventa ya no tiene el producto {a.ProductoId} (se borró allá): su conteo no se le puede mandar.");
         var nombre = producto[0] is string descripcion ? descripcion.Trim() : "";
+        // No se sabe qué hace Inventario › Ajustes de eleventa con un producto que no lleva inventario (A11-01): hasta verlo, por
+        // revisar y sin escribir nada, como la recepción.
+        if (NoUsaInventario(producto[2]))
+            throw new ChoqueConEleventa($"«{nombre}» no lleva inventario en eleventa: su conteo no se manda.");
         // PCOSTO es FLOAT: leído como tal da 3.6984 y no 3.69840002059937.
         var costo = (double)Cantidad(producto[1]);
 

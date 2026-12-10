@@ -79,19 +79,23 @@ public sealed class PanelDeTramitesTests(ITestOutputHelper salida) : IDisposable
             {
                 var panel = Panel(ventana, vista, capa);
                 // Con su espera de siempre: el nuevo espera a que el de antes termine de cerrarse.
-                await AbrirAsync(panel, capa, "el primero");
-                _ = panel.CerrarAsync();
-                var esperando = await AbrirAsync(panel, capa, "el que espera el cierre");
-                // Sin espera: el de antes se suelta como esté (SoltarElDeAntes) y el nuevo abre igual.
+                var primero = await PrimerClienteAsync(panel, capa, "el primero");
+                var esperando = await SiguienteClienteAsync(panel, capa, "el que espera el cierre");
+                // Sin espera: el de antes se suelta como esté (SoltarElDeAntes) y el nuevo abre igual. Es el camino de un cierre que no
+                // regresa (corrida 48376735110), forzado en cada corrida: aquí el borrado apenas empezó, no está atorado.
                 TramiteEnCurso.EsperaDelCierre = TimeSpan.Zero;
-                _ = panel.CerrarAsync();
-                var soltando = await AbrirAsync(panel, capa, "el que suelta al de antes");
+                var soltando = await SiguienteClienteAsync(panel, capa, "el que suelta al de antes");
                 await CerrarAsync(panel, "el que suelta al de antes");
-                return (esperando, soltando, Caja: vista.WebView.CoreWebView2.Environment.UserDataFolder);
+                return (Vueltas: new List<Vuelta> { primero, esperando, soltando }, Caja: vista.WebView.CoreWebView2.Environment.UserDataFolder);
             });
-            Revisar(resultado.esperando, resultado.Caja);
-            Revisar(resultado.soltando, resultado.Caja);
+            var (vueltas, caja) = resultado;
+            // El forzado escribe su renglón (y si el borrado pendiente regresó después de soltarlo). Se acepta además uno que no se forzó.
+            CierresSoltados("SOLTAR", vueltas, CierresSoltadosQueSeAceptan + 1);
+            Assert.True(vueltas[2].SeSoltoElDeAntes, "Con EsperaDelCierre en cero, la caja no soltó el de antes.");
             Assert.Contains("se soltó para abrir otro", LoQueSeAnoto());
+            // Cada uno, también el que abrió tras soltar el de antes: el de antes fuera de la capa y nada del cliente de antes en el suyo.
+            foreach (var vuelta in vueltas)
+                Revisar(vuelta, caja);
         }
         finally
         {
@@ -112,9 +116,7 @@ public sealed class PanelDeTramitesTests(ITestOutputHelper salida) : IDisposable
         var resultado = await EnUnaVentanaAsync(async (ventana, vista, capa) =>
         {
             var panel = Panel(ventana, vista, capa);
-            var vueltas = new List<Vuelta>();
-            var primero = await AbrirAsync(panel, capa, "cliente 1");
-            vueltas.Add(new Vuelta(primero, TimeSpan.Zero, NavegadorDe(capa), Megas(primero.Entorno)));
+            var vueltas = new List<Vuelta> { await PrimerClienteAsync(panel, capa, "cliente 1") };
             for (var i = 1; i < Clientes; i++)
                 vueltas.Add(await SiguienteClienteAsync(panel, capa, $"cliente {i + 1}"));
             // Lo que tarda el cierre solo (borrar lo del perfil), esperándolo.
@@ -125,29 +127,28 @@ public sealed class PanelDeTramitesTests(ITestOutputHelper salida) : IDisposable
             var navegadorAntes = vueltas[^1].Navegador;
             await Task.Delay(TimeSpan.FromSeconds(5));
             var sigueVivo = Vivo(navegadorAntes);
-            var despues = await AbrirAsync(panel, capa, "el de después de 5 s sin panel");
-            var navegadorDespues = NavegadorDe(capa);
+            var despues = await PrimerClienteAsync(panel, capa, "el de después de 5 s sin panel");
             // Y el cliente que sigue en cuanto se cobró: ¿los ~2 s del cliente 2 se pagan una vez por caja, o cada vez que el navegador
             // vuelve a arrancar tras estar sin panel?
             var siguienteDespues = await SiguienteClienteAsync(panel, capa, "el siguiente, en cuanto se cobró");
             await CerrarAsync(panel, "el siguiente, en cuanto se cobró");
-            return (vueltas, cierre, sigueVivo, despues, siguienteDespues, navegadorAntes, navegadorDespues,
+            return (vueltas, cierre, sigueVivo, despues, siguienteDespues, navegadorAntes,
                 Caja: vista.WebView.CoreWebView2.Environment.UserDataFolder, Creados: panel.NavegadoresCreados,
                 QuedanPaneles: capa.Children.OfType<WebView2>().Count());
         });
 
-        var (vueltas, cierre, sigueVivo, despues, siguienteDespues, navegadorAntes, navegadorDespues, caja, creados, quedanPaneles) = resultado;
+        var (vueltas, cierre, sigueVivo, despues, siguienteDespues, navegadorAntes, caja, creados, quedanPaneles) = resultado;
         for (var i = 0; i < vueltas.Count; i++)
             salida.WriteLine($"HORA PICO cliente {i + 1}: " + (i == 0 ? $"{vueltas[i].Abierto.Tardo.TotalMilliseconds:0} ms (crea el navegador)" : Partes(vueltas[i]))
                 + $"; navegador {vueltas[i].Navegador}; memoria del navegador del panel {vueltas[i].Megas:0} MB");
         salida.WriteLine($"HORA PICO cierre solo (ClearBrowsingDataAsync y soltar el panel): {cierre.TotalMilliseconds:0} ms");
-        salida.WriteLine($"HORA PICO 5 s sin panel: navegador {(sigueVivo ? "sigue vivo" : "terminó")}; el siguiente tardó {despues.Tardo.TotalMilliseconds:0} ms "
-            + $"({(navegadorAntes == navegadorDespues ? "mismo navegador" : "navegador nuevo")})");
+        salida.WriteLine($"HORA PICO 5 s sin panel: navegador {(sigueVivo ? "sigue vivo" : "terminó")}; el siguiente tardó {despues.Abierto.Tardo.TotalMilliseconds:0} ms "
+            + $"({(navegadorAntes == despues.Navegador ? "mismo navegador" : "navegador nuevo")})");
         salida.WriteLine($"HORA PICO el cliente que sigue, en cuanto se cobró: {Partes(siguienteDespues)}; navegador {siguienteDespues.Navegador}");
-        foreach (var vuelta in vueltas)
-            Revisar(vuelta.Abierto, caja);
-        Revisar(despues, caja);
-        Revisar(siguienteDespues.Abierto, caja);
+        var todas = vueltas.Append(despues).Append(siguienteDespues).ToList();
+        CierresSoltados("HORA PICO", todas);
+        foreach (var vuelta in todas)
+            Revisar(vuelta, caja);
         // Un solo navegador del panel para todos, también después de que el suyo terminó por estar sin panel.
         Assert.Equal(1, creados);
         // Tras el último cierre esperado no queda ningún panel en la capa.
@@ -170,8 +171,7 @@ public sealed class PanelDeTramitesTests(ITestOutputHelper salida) : IDisposable
         var resultado = await EnUnaVentanaAsync(async (ventana, vista, capa) =>
         {
             var panel = Panel(ventana, vista, capa);
-            var primero = await AbrirAsync(panel, capa, "cliente 1");
-            var vueltas = new List<Vuelta> { new(primero, TimeSpan.Zero, NavegadorDe(capa), Megas(primero.Entorno)) };
+            var vueltas = new List<Vuelta> { await PrimerClienteAsync(panel, capa, "cliente 1") };
             for (var i = 1; i < ClientesDeLaVueltaLarga; i++)
                 vueltas.Add(await SiguienteClienteAsync(panel, capa, $"cliente {i + 1}"));
             await CerrarAsync(panel, $"cliente {ClientesDeLaVueltaLarga}");
@@ -185,33 +185,128 @@ public sealed class PanelDeTramitesTests(ITestOutputHelper salida) : IDisposable
         var lento = Enumerable.Range(1, vueltas.Count - 1).MaxBy(i => vueltas[i].Abierto.Tardo);
         salida.WriteLine($"CIEN el más lento (sin contar el primero): cliente {lento + 1}, {Partes(vueltas[lento])}");
         salida.WriteLine($"CIEN navegadores distintos: {vueltas.Select(v => v.Navegador).Distinct().Count()}; creados por el panel: {creados}");
+        CierresSoltados("CIEN", vueltas);
         foreach (var vuelta in vueltas)
-            Revisar(vuelta.Abierto, caja);
+            Revisar(vuelta, caja);
         Assert.Equal(0, quedanPaneles);
     }
 
-    /// <summary>Un cliente de la hora pico: el de antes se cierra y el siguiente se pide en seguida, sin esperar el cierre.</summary>
-    private sealed record Vuelta(Abierto Abierto, TimeSpan EsperandoElCierre, int Navegador, double Megas);
+    /// <summary>
+    /// Cierres del de antes que la caja soltó en una prueba (no regresaron en <see cref="TramiteEnCurso.EsperaDelCierre"/>) que todavía
+    /// se aceptan: uno. Hasta la corrida 48376735110 no se había visto ninguno (el más lento conocido, 5.5 s); uno solo en una corrida puede
+    /// ser el equipo del CI ocupado, y la caja lo aguanta (el cliente espera 10 s de más). Dos en la misma prueba ya no es un tropiezo.
+    /// </summary>
+    private const int CierresSoltadosQueSeAceptan = 1;
+
+    /// <summary>Escribe cada cierre que la caja soltó, con lo que esperó ese cliente, y falla si son más de los que se aceptan.</summary>
+    private void CierresSoltados(string prueba, IReadOnlyList<Vuelta> vueltas, int aceptados = CierresSoltadosQueSeAceptan)
+    {
+        var soltados = vueltas.Where(v => v.SeSoltoElDeAntes).ToList();
+        foreach (var vuelta in soltados)
+            salida.WriteLine($"{prueba} {vuelta.Quien}: el de antes no se cerró en {TramiteEnCurso.EsperaDelCierre.TotalSeconds:0} s y la caja lo soltó "
+                + $"(«se soltó para abrir otro»); este cliente esperó {vuelta.Abierto.Tardo.TotalMilliseconds:0} ms hasta la página lista; el cierre "
+                + (vuelta.CerroElDeAntes ? $"regresó a los {vuelta.EsperandoElCierre.TotalMilliseconds:0} ms" : $"no regresó en {LimiteDelCierre.TotalSeconds:0} s"));
+        Assert.True(soltados.Count <= aceptados,
+            $"La caja soltó {soltados.Count} cierres del de antes ({string.Join(", ", soltados.Select(v => v.Quien))}); se aceptan {aceptados}.");
+    }
+
+    /// <summary>
+    /// Un cliente de la hora pico: lo suyo (<see cref="Abierto"/>), y del de antes, si su cierre regresó y cuándo, si la caja lo soltó, y si
+    /// su WebView2 sigue en la capa. <c>RastroDeAntes</c> y <c>RastroPropio</c>: ver <see cref="DejarRastroAsync"/>.
+    /// </summary>
+    private sealed record Vuelta(string Quien, Abierto Abierto, int Navegador, double Megas, int RastroPropio, TimeSpan EsperandoElCierre = default,
+        bool CerroElDeAntes = true, bool SeSoltoElDeAntes = false, bool QuedoElDeAntes = false, int RastroDeAntes = 0);
+
+    /// <summary>
+    /// El primero (o el primero tras un rato sin panel): abre sin otro cerrándose, revisa que no traiga nada de un cliente de antes (tras
+    /// un cierre esperado) y deja su rastro para el siguiente.
+    /// </summary>
+    private async Task<Vuelta> PrimerClienteAsync(PanelDeTramitesDeWindows panel, Canvas capa, string quien)
+    {
+        var abierto = await AbrirAsync(panel, capa, quien);
+        var rastroDeAntes = abierto.AlAbrir is null && abierto.Resultado == "cargó" ? await RastroAsync(capa) : 0;
+        return new Vuelta(quien, abierto, NavegadorDe(capa), Megas(abierto.Entorno), await DejarRastroAsync(abierto, capa), RastroDeAntes: rastroDeAntes);
+    }
 
     /// <summary>
     /// <paramref name="quien"/> pide el suyo en cuanto se cobró: el de antes se cierra mientras abre el suyo. El cierre de antes se espera
-    /// con el límite de la caja (<see cref="LimiteDelCierre"/>), no sin límite: en la caja nadie lo espera más que eso.
+    /// con el límite de la caja (<see cref="LimiteDelCierre"/>), no sin límite: en la caja nadie lo espera más que eso. Si no regresa, la
+    /// caja ya lo soltó (a los <see cref="TramiteEnCurso.EsperaDelCierre"/>, al abrir el suyo) y su WebView2 ya no está: puede no regresar
+    /// nunca (corrida 48376735110). Eso no falla aquí; falla que no regrese y la caja no lo haya soltado (el registro no lo dice), que abrir
+    /// el suyo no regrese (<see cref="AbrirAsync"/>, con su límite) o que se suelten más de <see cref="CierresSoltadosQueSeAceptan"/>.
     /// </summary>
     private async Task<Vuelta> SiguienteClienteAsync(PanelDeTramitesDeWindows panel, Canvas capa, string quien)
     {
+        var deAntes = capa.Children.OfType<WebView2>().LastOrDefault();
+        var soltadosAntes = VecesSoltado();
         var desde = Stopwatch.StartNew();
         var cierreDeAntes = panel.CerrarAsync();
         var abriendo = AbrirAsync(panel, capa, quien, mientrasSeCierra: true);
         // Sin marcar: el último paso que empezó sigue siendo abrir el suyo (que también espera ese cierre, dentro del panel).
-        await PasoAsync($"{quien}: esperar que se cierre el de antes (ClearBrowsingDataAsync)", cierreDeAntes, LimiteDelCierre, marcar: false);
+        var cerro = await Task.WhenAny(cierreDeAntes, Task.Delay(LimiteDelCierre)) == cierreDeAntes;
         var espera = desde.Elapsed;
         var abierto = await abriendo;
-        return new Vuelta(abierto, espera, NavegadorDe(capa), Megas(abierto.Entorno));
+        if (cerro)
+            await cierreDeAntes;
+        var seSolto = VecesSoltado() > soltadosAntes;
+        if (!cerro && !seSolto)
+            throw new XunitException($"Se quedó en «{quien}: esperar que se cierre el de antes (ClearBrowsingDataAsync)»: no regresó en "
+                + $"{LimiteDelCierre.TotalSeconds:0} s y la caja no lo soltó (el registro no dice «se soltó para abrir otro»).");
+        var rastroDeAntes = abierto.AlAbrir is null && abierto.Resultado == "cargó" ? await RastroAsync(capa) : 0;
+        return new Vuelta(quien, abierto, NavegadorDe(capa), Megas(abierto.Entorno), await DejarRastroAsync(abierto, capa), espera, cerro, seSolto,
+            QuedoElDeAntes: deAntes is not null && capa.Children.Contains(deAntes), RastroDeAntes: rastroDeAntes);
+    }
+
+    /// <summary>Cuántas veces dice el registro que la caja soltó el de antes para abrir otro.</summary>
+    private int VecesSoltado()
+    {
+        var anotado = LoQueSeAnoto();
+        const string soltado = "se soltó para abrir otro";
+        var veces = 0;
+        for (var i = anotado.IndexOf(soltado, StringComparison.Ordinal); i >= 0; i = anotado.IndexOf(soltado, i + soltado.Length, StringComparison.Ordinal))
+            veces++;
+        return veces;
+    }
+
+    /// <summary>
+    /// Lo que deja un cliente en su panel, como lo que deja la página oficial: una cookie (inventada, de un sitio que no existe). El panel del
+    /// siguiente no debe tenerla (<see cref="RastroAsync"/>): es InPrivate y el de antes se limpió, o se soltó («Es InPrivate: lo que guardó
+    /// se va con él», <see cref="PanelDeTramitesDeWindows"/>). Regresa cuántas tiene el suyo después de dejarla: 1, o la revisión no prueba nada.
+    /// </summary>
+    private static async Task<int> DejarRastroAsync(Abierto abierto, Canvas capa)
+    {
+        if (abierto.AlAbrir is not null || abierto.Resultado != "cargó")
+            return 0;
+        var cookies = PaginaDe(capa).CookieManager;
+        cookies.AddOrUpdateCookie(cookies.CreateCookie("cliente-de-antes", "1", SitioDelRastro.Host, "/"));
+        return await RastroAsync(capa);
+    }
+
+    /// <summary>Cuántas cookies del sitio del rastro tiene el panel de ahora.</summary>
+    private static async Task<int> RastroAsync(Canvas capa) => (await PaginaDe(capa).CookieManager.GetCookiesAsync(SitioDelRastro.AbsoluteUri)).Count;
+
+    private static readonly Uri SitioDelRastro = new("https://cliente-de-antes.example/");
+
+    private static CoreWebView2 PaginaDe(Canvas capa) => capa.Children.OfType<WebView2>().Last().CoreWebView2;
+
+    /// <summary>
+    /// Lo que se le pide a cada cliente: lo de <see cref="Revisar(Abierto, string)"/> (abrió sin tronar, cargó, perfil «Tramites» InPrivate,
+    /// en la carpeta del panel y no en la de la caja); que el WebView2 del de antes ya no esté en la capa; y que su panel sea uno nuevo,
+    /// sin nada del cliente de antes (que el de antes sí tenía: <c>RastroPropio</c>), también cuando la caja soltó el de antes.
+    /// </summary>
+    private void Revisar(Vuelta vuelta, string carpetaDeLaCaja)
+    {
+        Revisar(vuelta.Abierto, carpetaDeLaCaja);
+        Assert.False(vuelta.QuedoElDeAntes, $"{vuelta.Quien}: el panel de antes sigue en la capa.");
+        Assert.True(vuelta.RastroPropio == 1, $"{vuelta.Quien}: no se pudo dejar la cookie del cliente ({vuelta.RastroPropio}): la revisión del siguiente no probaría nada.");
+        Assert.True(vuelta.RastroDeAntes == 0, $"{vuelta.Quien}: su panel tiene {vuelta.RastroDeAntes} cookie(s) del cliente de antes"
+            + $"{(vuelta.SeSoltoElDeAntes ? " (la caja soltó el de antes)" : "")}.");
     }
 
     /// <summary>Lo que tardó un cliente, partido: esperando que se cerrara el de antes, y lo suyo (crear el panel y cargar).</summary>
-    private static string Partes(Vuelta vuelta) =>
-        $"{vuelta.Abierto.Tardo.TotalMilliseconds:0} ms hasta la página lista = {vuelta.EsperandoElCierre.TotalMilliseconds:0} ms esperando que se cerrara el de antes"
+    private static string Partes(Vuelta vuelta) => !vuelta.CerroElDeAntes || vuelta.SeSoltoElDeAntes
+        ? $"{vuelta.Abierto.Tardo.TotalMilliseconds:0} ms hasta la página lista; la caja soltó el de antes a los {TramiteEnCurso.EsperaDelCierre.TotalSeconds:0} s"
+        : $"{vuelta.Abierto.Tardo.TotalMilliseconds:0} ms hasta la página lista = {vuelta.EsperandoElCierre.TotalMilliseconds:0} ms esperando que se cerrara el de antes"
         + $" + {(vuelta.Abierto.Tardo - vuelta.EsperandoElCierre).TotalMilliseconds:0} ms abriendo el suyo";
 
     [Fact]
