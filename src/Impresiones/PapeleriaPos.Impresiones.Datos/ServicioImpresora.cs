@@ -546,6 +546,54 @@ public sealed class ServicioImpresora(DbContext db, IPosParaImpresiones pos)
         await db.SaveChangesAsync(ct);
     }
 
+    /// <summary>Una cara contada tarde, para el registro del servicio: sin el nombre del documento (es de un cliente).</summary>
+    public sealed record CuentaTardia(Guid Id, string Trabajo, string Pc, int Acreditadas, int Contadas, int Caras, EstadoCobroImpresion Cobro)
+    {
+        /// <summary>
+        /// El renglón del registro del servicio (la revisora, 2026-12-09: solo ahí, no en la bitácora): el número del día, la PC, cuántas caras
+        /// y las cuentas. Nunca el nombre del documento.
+        /// </summary>
+        public string Renglon(int impresora) =>
+            $"La impresora {impresora} contó tarde {Acreditadas} {(Acreditadas == 1 ? "cara" : "caras")} de {Trabajo} (PC «{Pc}»): ya cuenta "
+            + $"{Contadas} de {Caras}{(Cobro == EstadoCobroImpresion.Cobrada ? "; ya cobrada, el costo se queda como se cobró" : "")}.";
+    }
+
+    /// <summary>
+    /// Las caras que la impresora contó tarde (A3, 2026-12-09; <see cref="CortosPendientes"/>): a cada trabajo, con
+    /// <see cref="TrabajoImpresion.AcreditarCarasTardias"/>. Devuelve lo que cambió, para el registro del servicio.
+    /// </summary>
+    public async Task<IReadOnlyList<CuentaTardia>> AcreditarCarasTardiasAsync(IReadOnlyList<CortosPendientes.Credito> creditos,
+        CancellationToken ct = default)
+    {
+        var cambiaron = new List<CuentaTardia>();
+        foreach (var c in creditos)
+        {
+            if (await Trabajos.FindAsync([c.JobId], ct) is not { } trabajo || trabajo.AcreditarCarasTardias(c.Caras) is not (> 0 and var acreditadas))
+                continue;
+            cambiaron.Add(new CuentaTardia(trabajo.Id, TrabajoImpresion.NombreEnTexto(trabajo.NumeroDelDia), trabajo.Pc, acreditadas,
+                trabajo.CarasContadas!.Value, trabajo.Caras, trabajo.Cobro));
+        }
+        if (cambiaron.Count > 0)
+            await db.SaveChangesAsync(ct);
+        return cambiaron;
+    }
+
+    /// <summary>Las caras de las copias del panel registradas en el POS en esa impresora desde <paramref name="desdeUtc"/> (ya tienen dueño).</summary>
+    public async Task<int> CopiasRegistradasDesdeAsync(Impresora impresora, DateTime desdeUtc, CancellationToken ct = default) =>
+        await Trabajos.AsNoTracking()
+            .Where(t => t.ImpresoraId == impresora.Id && t.Tipo == TipoTrabajoImpresion.Copia && t.ImpresoUtc > desdeUtc)
+            .SumAsync(t => t.Caras, ct);
+
+    /// <summary>De los trabajos cortos pendientes, los que ya no esperan caras: resueltos por una persona, completos o que ya no están.</summary>
+    public async Task<IReadOnlyList<Guid>> YaNoEsperanAsync(IReadOnlyList<Guid> ids, CancellationToken ct = default)
+    {
+        var siguen = await Trabajos.AsNoTracking()
+            .Where(t => ids.Contains(t.Id) && t.Cobro != EstadoCobroImpresion.NoVendida && t.PrecioCompletoCentavos == null
+                && t.CarasContadas != null && t.CarasContadas < t.Caras)
+            .Select(t => t.Id).ToListAsync(ct);
+        return [.. ids.Except(siguen)];
+    }
+
     /// <summary>Lo que necesita la verificación de cada trabajo del lote: caras esperadas y si salió (todos ya terminaron en Windows).</summary>
     public async Task<Dictionary<Guid, PageAuditor.JobInfo>> InfoAsync(IReadOnlyList<Guid> ids, CancellationToken ct = default) =>
         await Trabajos.AsNoTracking().Where(t => ids.Contains(t.Id))
