@@ -99,6 +99,12 @@ public sealed class TramiteEnCurso : IAtrapaDocumentos
     /// </summary>
     private int _caidas;
 
+    /// <summary>
+    /// Cuántas veces pidió este trámite el panel (<see cref="AbrirAsync"/>, también desde «Reintentar»): lo que regresa tarde de una
+    /// apertura vieja no cambia lo que dijo la más nueva (F1, 2026-12-09).
+    /// </summary>
+    private int _aperturas;
+
     /// <summary>El documento ya llegó y se está revisando: eso no usa el navegador, así que una caída no lo detiene.</summary>
     private bool _revisando;
     private FallaDeLaPagina? _falla;
@@ -323,27 +329,46 @@ public sealed class TramiteEnCurso : IAtrapaDocumentos
         Estado = EstadoTramite.Abriendo;
         Cambiar();
         var caidas = _caidas;
+        var mia = ++_aperturas;
         try
         {
             await _panel.AbrirAsync(Tramite.Direccion, _politica, this);
             // Si se cayó mientras abría, ya no hay a dónde volver: «Reintentar» abre otro.
             _abierto = _caidas == caidas;
         }
+        catch (AperturaSuperada)
+        {
+            // Otra apertura o un cierre la dejó atrás (F1): no dejó nada en la pantalla. Esta llamada termina aquí, sin llegar al cierre
+            // tardío de abajo: _abierto es del trámite, no de la llamada («Reintentar» pudo ponerlo), y ese cierre cerraría el panel de
+            // otro. Si el trámite sigue y esta era su apertura más nueva, no se queda en «Abriendo» sin decir nada.
+            if (!Terminado && mia == _aperturas && Estado == EstadoTramite.Abriendo)
+            {
+                (Estado, _falla) = (EstadoTramite.NoContesta, FallaDeLaPagina.NoContesta);
+                Avisar(NoAbrioAqui, error: true);
+            }
+            Cambiar();
+            return;
+        }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            // Todavía no se escribió nada en la página: lo que diga el error no trae datos del cliente.
-            if (!Terminado)
+            // Todavía no se escribió nada en la página: lo que diga el error no trae datos del cliente. Una apertura vieja que falla
+            // tarde no cambia lo que dijo la más nueva.
+            if (!Terminado && mia == _aperturas)
             {
                 _registro?.AnotarError($"Trámite {Folio} · {Tramite.Nombre}: el panel no abrió", ex);
                 (Estado, _falla) = (EstadoTramite.NoContesta, FallaDeLaPagina.NoContesta);
-                Avisar("La página oficial no abrió aquí: «Reintentar», o ábrela en el navegador.", error: true);
+                Avisar(NoAbrioAqui, error: true);
             }
         }
-        // Se terminó mientras abría (Esc enseguida): el panel no se queda.
-        if (Terminado && _abierto)
+        // Se terminó mientras abría (Esc enseguida): el panel no se queda. Solo su apertura más nueva, que regresó normal: fue la vigente
+        // del panel hasta el final, así que nadie abrió en medio y el panel de ahora es el suyo.
+        if (Terminado && _abierto && mia == _aperturas)
             await CerrarElPanelAsync();
         Cambiar();
     }
+
+    /// <summary>Lo que se dice cuando el panel no abrió (la página oficial ni se pidió).</summary>
+    private const string NoAbrioAqui = "La página oficial no abrió aquí: «Reintentar», o ábrela en el navegador.";
 
     /// <summary>El lugar del ticket en la página de la caja: ahí va la página oficial.</summary>
     public void Colocar(LugarEnPantalla lugar)

@@ -98,6 +98,18 @@ public sealed class PanelDeTramitesDeWindows(
     private LugarEnPantalla _lugar;
     private string? _copiado;
 
+    /// <summary>
+    /// El número de la apertura vigente (F1, 2026-12-09): lo suben cada <see cref="AbrirAsync"/> (después de su propio cierre) y cada
+    /// <see cref="CerrarAsync()"/>. Una apertura lo revisa después de cada espera (el cierre del de antes, crear el navegador, arrancar el
+    /// panel): si ya no es el suyo, otra apertura o un cierre la dejaron atrás, y no deja nada ni le dice nada a su trámite
+    /// (<see cref="AperturaSuperada"/>). Antes, dos aperturas que esperaban el mismo cierre del de antes ponían cada una su panel: el
+    /// primero se quedaba en blanco encima del ticket y regresaba como si hubiera abierto (medido en Windows, #394). Con el navegador ya
+    /// creado, la segunda apertura cierra el WebView2 de la primera mientras arranca. Con el navegador creándose, en el CI la creación
+    /// regresó sin ceder, así que dos aperturas no llegaron a esperarla juntas; la revisión después de crearlo queda por si cede (sin
+    /// prueba que la fuerce). Solo en el hilo de la ventana.
+    /// </summary>
+    private long _vigente;
+
     /// <summary>El cierre del de antes (borrar lo del perfil): abrir otro lo espera, para no limpiar el perfil mientras carga el nuevo.</summary>
     private Task _cerrando = Task.CompletedTask;
 
@@ -118,9 +130,15 @@ public sealed class PanelDeTramitesDeWindows(
     public async Task AbrirAsync(Uri direccion, PoliticaDeNavegacion politica, IAtrapaDocumentos atrapa)
     {
         var cierre = CerrarAsync();
+        // Su número, después de su propio cierre (que también lo sube): una apertura no se deja atrás a sí misma.
+        var mia = ++_vigente;
         // El de antes, hasta el límite (contado desde que empezó a cerrarse): si no termina (ClearBrowsingDataAsync que no regresa), se suelta.
         var falta = TramiteEnCurso.EsperaDelCierre - (DateTime.UtcNow - _cerrandoseDesde);
-        if (!cierre.IsCompleted && await Task.WhenAny(cierre, Task.Delay(falta > TimeSpan.Zero ? falta : TimeSpan.Zero)) != cierre)
+        var vencio = !cierre.IsCompleted && await Task.WhenAny(cierre, Task.Delay(falta > TimeSpan.Zero ? falta : TimeSpan.Zero)) != cierre;
+        // Ya no es la vigente: el de antes lo maneja la que sí lo es (no se suelta dos veces).
+        if (mia != _vigente)
+            throw Superada("esperando el cierre del de antes");
+        if (vencio)
             SoltarElDeAntes();
         else if (cierre.IsFaulted)
             registro.AnotarSinRepetir("Trámites: el panel de antes no se cerró bien", cierre.Exception!.InnerException?.GetType().Name ?? "");
@@ -134,18 +152,22 @@ public sealed class PanelDeTramitesDeWindows(
         }
         catch (Exception)
         {
+            // Crear el navegador falló: se suelta, la vigente o no («Reintentar» crea otro).
             _entorno = null;
             throw;
         }
+        // Fuera del catch de arriba: una apertura que quedó atrás no suelta el navegador; se queda para la vigente.
+        if (mia != _vigente)
+            throw Superada("creando el navegador");
         (_politica, _atrapa) = (politica, atrapa);
         var web = new WebView2();
         _web = web;
         capa.Children.Add(web);
         try
         {
-            await ArrancarAsync(web, entorno, direccion);
+            await ArrancarAsync(web, entorno, direccion, mia);
         }
-        catch (Exception) when (_web == web)
+        catch (Exception) when (_web == web && mia == _vigente)
         {
             // Que no se quede encima del ticket ni guardando el trámite: la caja dice «no abrió» y ofrece Reintentar o Edge. Sin esperarlo.
             // Y el navegador se suelta: si es él el que ya no sirve, «Reintentar» crea otro en lugar de fallar igual hasta reiniciar la caja.
@@ -193,15 +215,28 @@ public sealed class PanelDeTramitesDeWindows(
         return entorno;
     }
 
-    private async Task ArrancarAsync(WebView2 web, CoreWebView2Environment entorno, Uri direccion)
+    private async Task ArrancarAsync(WebView2 web, CoreWebView2Environment entorno, Uri direccion, long mia)
     {
         Colocar(_lugar.SeVe ? _lugar : LugarDeRespaldo());
         var opciones = entorno.CreateCoreWebView2ControllerOptions();
         opciones.ProfileName = Perfil;
         opciones.IsInPrivateModeEnabled = true;
-        await web.EnsureCoreWebView2Async(entorno, opciones);
-        if (_web != web)
-            return;
+        try
+        {
+            await web.EnsureCoreWebView2Async(entorno, opciones);
+        }
+        catch (Exception) when (_web != web || mia != _vigente)
+        {
+            // Lo soltó un cierre mientras arrancaba (un WebView2 ya soltado puede tronar aquí): quedó atrás, no es una falla.
+            QuitarElQueQuedoAtras(web);
+            throw Superada("arrancando el panel");
+        }
+        // Las dos: que el panel de ahora sea otro, y que haya otra apertura o un cierre (aunque fuera el mismo WebView2).
+        if (_web != web || mia != _vigente)
+        {
+            QuitarElQueQuedoAtras(web);
+            throw Superada("arrancando el panel");
+        }
         var pagina = web.CoreWebView2;
         var ajustes = pagina.Settings;
         ajustes.IsGeneralAutofillEnabled = false;
@@ -588,6 +623,8 @@ public sealed class PanelDeTramitesDeWindows(
 
     public Task CerrarAsync()
     {
+        // La apertura que esté en camino queda atrás: terminar el trámite basta para que no deje nada.
+        _vigente++;
         var web = _web;
         (_web, _politica, _atrapa) = (null, null, null);
         QuitarDelPortapapeles();
@@ -627,6 +664,34 @@ public sealed class PanelDeTramitesDeWindows(
         // Si ya se abrió otro mientras tanto, el teclado se queda en él.
         if (_web is null)
             volverALaCaja();
+    }
+
+    /// <summary>Anota que una apertura quedó atrás (sin datos del cliente: solo en qué espera) y la da por superada.</summary>
+    private AperturaSuperada Superada(string donde)
+    {
+        registro.Anotar($"Trámites: una apertura del panel quedó atrás {donde}; no dejó nada.");
+        return new AperturaSuperada(donde);
+    }
+
+    /// <summary>
+    /// El WebView2 de una apertura que quedó atrás: fuera de la capa y soltado, si sigue ahí. Si todavía es el de ahora (otra apertura
+    /// la dejó atrás antes de ponerse), ya no lo es.
+    /// </summary>
+    private void QuitarElQueQuedoAtras(WebView2 web)
+    {
+        if (_web == web)
+            (_web, _politica, _atrapa) = (null, null, null);
+        if (_cerrandose == web)
+            return;
+        capa.Children.Remove(web);
+        try
+        {
+            web.Dispose();
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            registro.AnotarSinRepetir("Trámites: el panel que quedó atrás no se soltó bien", ex.GetType().Name);
+        }
     }
 
     /// <summary>

@@ -956,12 +956,81 @@ public sealed class TramitesTests : IDisposable
         Assert.Equal(EstadoTramite.Terminado, tramite.Estado);
     }
 
-    /// <summary>El panel de mentiras, que tarda en abrir hasta que se le diga (el WebView2 arrancando).</summary>
-    private sealed class PanelQueTardaEnAbrir(PanelDeTramitesFalso panel, Task listo) : IPanelDeTramites
+    // ── F1: una apertura que otra apertura o un cierre dejaron atrás (AperturaSuperada) ──
+
+    [Fact]
+    public async Task Terminado_mientras_abre_si_su_apertura_quedo_atras_no_vuelve_a_cerrar_el_panel()
     {
+        // G4: la llamada que quedó atrás termina ahí; el cierre tardío cerraría el panel del trámite que siguió.
+        var abriendo = new TaskCompletionSource();
+        var panel = new PanelQueTardaEnAbrir(_panel, abriendo.Task);
+        var tramite = Tramite(panel);
+
+        var abrir = tramite.AbrirAsync();
+        await tramite.TerminarAsync();
+        var cierres = _panel.Pedido.Count(p => p == "cerrar");
+        abriendo.SetException(new AperturaSuperada("creando el navegador"));
+        await abrir;
+
+        Assert.Equal(EstadoTramite.Terminado, tramite.Estado);
+        Assert.Equal(cierres, _panel.Pedido.Count(p => p == "cerrar"));
+        Assert.DoesNotContain("el panel no abrió", LoQueSeAnoto());
+    }
+
+    [Fact]
+    public async Task Si_su_apertura_queda_atras_sin_que_se_haya_terminado_no_se_queda_en_abriendo()
+    {
+        // G1: no se queda en «Abriendo» sin decir nada: NoContesta con el aviso de siempre, y «Reintentar» abre.
+        var abriendo = new TaskCompletionSource();
+        var panel = new PanelQueTardaEnAbrir(_panel, abriendo.Task, Task.CompletedTask);
+        var tramite = Tramite(panel);
+
+        var abrir = tramite.AbrirAsync();
+        Assert.Equal(EstadoTramite.Abriendo, tramite.Estado);
+        abriendo.SetException(new AperturaSuperada("creando el navegador"));
+        await abrir;
+
+        Assert.Equal(EstadoTramite.NoContesta, tramite.Estado);
+        Assert.Equal("La página oficial no abrió aquí: «Reintentar», o ábrela en el navegador.", tramite.Aviso);
+        await tramite.ReintentarAsync();
+        Assert.Same(tramite, _panel.Atrapa);
+    }
+
+    [Fact]
+    public async Task Una_apertura_vieja_que_queda_atras_no_cambia_lo_que_dijo_la_nueva()
+    {
+        // G1: con otra apertura suya más nueva (el panel se cayó mientras abría y «Reintentar» pidió otro), la vieja no dice nada.
+        var vieja = new TaskCompletionSource();
+        var panel = new PanelQueTardaEnAbrir(_panel, vieja.Task, Task.CompletedTask);
+        var tramite = Tramite(panel);
+
+        var abrir = tramite.AbrirAsync();
+        ((IAtrapaDocumentos)tramite).SeCerroElPanel("BrowserProcessExited, Unexpected, código -1");
+        await tramite.ReintentarAsync();
+        ((IAtrapaDocumentos)tramite).Cargo();
+        Assert.Equal(EstadoTramite.EnLaPagina, tramite.Estado);
+        var dijo = tramite.Aviso;
+        vieja.SetException(new AperturaSuperada("creando el navegador"));
+        await abrir;
+
+        Assert.Equal(EstadoTramite.EnLaPagina, tramite.Estado);
+        Assert.Equal(dijo, tramite.Aviso);
+        Assert.False(_panel.Cerrado);
+    }
+
+    /// <summary>
+    /// El panel de mentiras, que tarda en abrir hasta que se le diga (el WebView2 arrancando): cada apertura espera la que sigue de
+    /// <paramref name="listos"/>; las de después de la última, ninguna. Si la suya falla (una apertura que quedó atrás), falla igual.
+    /// </summary>
+    private sealed class PanelQueTardaEnAbrir(PanelDeTramitesFalso panel, params Task[] listos) : IPanelDeTramites
+    {
+        private int _aperturas;
+
         public async Task AbrirAsync(Uri direccion, PoliticaDeNavegacion politica, IAtrapaDocumentos atrapa)
         {
-            await listo;
+            var cual = _aperturas++;
+            if (cual < listos.Length)
+                await listos[cual];
             await panel.AbrirAsync(direccion, politica, atrapa);
         }
 

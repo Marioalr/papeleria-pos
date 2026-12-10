@@ -359,6 +359,17 @@ galería del celular lo que manda y recibe. El correo, solo si se pide seguido. 
   casos es «El servicio no está disponible, por favor intenta más tarde.».
 - **En el pico,** la cola guarda los pendientes para cuando el sitio vuelva.
 
+### Si se termina el trámite mientras el panel abre (F1, 2026-12-09)
+
+Si el panel recibe otra apertura (o un cierre) mientras una todavía espera, la de antes ya no debe dejar nada. Medido en Windows
+(#394): con dos aperturas que esperaban el mismo cierre del de antes, quedaban dos paneles, y la primera regresaba como si
+hubiera abierto. Con el navegador ya creado, la segunda cierra el WebView2 de la primera mientras arranca. Con el navegador
+creándose, la creación regresó sin ceder en el CI, así que ese caso no se vio. Cada apertura lleva un número, que suben cada
+apertura y cada cierre. Después de cada espera (el cierre del de antes, crear el navegador, arrancar el panel), una apertura que
+ya no es la vigente no pone su panel ni le dice nada a su trámite, y el registro anota «una apertura del panel quedó atrás» con
+en cuál espera (sin datos del cliente). Si un trámite que sigue abierto se queda sin su apertura, no se queda en «Abriendo»:
+dice «La página oficial no abrió aquí» y ofrece «Reintentar».
+
 ### Si el panel se cae con un trámite abierto
 
 (2026-12-08, con el PR de la CURP rápida.) Si se cae el navegador del panel, o el proceso de la página (el del marco principal), el
