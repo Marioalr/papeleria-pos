@@ -91,7 +91,9 @@ recuerda dónde quedó.
    > Ancho); **con los dos quedan justo de esa medida**, aunque se deformen. Si con los dos no caben en la hoja, se
    > achican sin deformarse más. `Alt+A` lleva el cursor al alto y `Alt+N` al ancho, sin borrar lo escrito en el otro.
    > Debajo, una línea dice qué pasa con lo escrito. Sin ninguno: «Escribe el alto, el ancho o los dos». Los ajustes
-   > guardados con Alto o Ancho abren igual, con esa medida escrita y la otra vacía.
+   > guardados con Alto o Ancho abren igual, con esa medida escrita y la otra vacía. Con las dos, la línea del resultado
+   > dice cuántas cambian de proporción («· 2 se deforman»). **Una junta nueva no abre deformando** (el dueño): después
+   > de una con las dos, la siguiente abre solo con el alto; al seguir la misma («Juntar más») se queda como estaba.
 2. **Hoja.** Lo que casi nunca cambia, en una línea: tamaño, orientación y los márgenes de Word en texto. «Cambiar»
    abre los cuatro márgenes ahí mismo. La separación y las dos casillas, debajo.
 3. **Cómo quedan las hojas.** Dibujos chicos de cada hoja con las imágenes en su lugar y en su proporción, para ver de

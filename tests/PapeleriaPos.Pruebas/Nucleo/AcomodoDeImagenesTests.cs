@@ -165,6 +165,18 @@ public class AcomodoDeImagenesTests
         // Borrosa por el lado donde le tocan menos píxeles: la primera, 1000 px en 4 cm de ancho.
         Assert.Equal(1000 / (4 / 2.54), a.Piezas[0].PuntosPorPulgada, 3);
         Assert.Equal(1000 / (5 / 2.54), a.Piezas[1].PuntosPorPulgada, 3);
+        Assert.All(a.Piezas, p => Assert.True(p.Deformada));
+    }
+
+    [Fact]
+    public void Con_alto_y_ancho_de_su_misma_proporcion_o_casi_no_cuenta_como_deformada()
+    {
+        // 4 × 5 para una de 800 × 1000 es su proporción; 4.05 × 5 cambia 1.25 %, no se nota; 4.2 × 5, 5 %.
+        Assert.False(Assert.Single(AcomodoDeImagenes.Acomodar([new(800, 1000)], Carta, ModoDelTamano.AltoYAncho, 5, 0.3, ancho: 4)!.Piezas).Deformada);
+        Assert.False(Assert.Single(AcomodoDeImagenes.Acomodar([new(800, 1000)], Carta, ModoDelTamano.AltoYAncho, 5, 0.3, ancho: 4.05)!.Piezas).Deformada);
+        Assert.True(Assert.Single(AcomodoDeImagenes.Acomodar([new(800, 1000)], Carta, ModoDelTamano.AltoYAncho, 5, 0.3, ancho: 4.2)!.Piezas).Deformada);
+        // Con un solo número nunca.
+        Assert.All(AcomodoDeImagenes.Acomodar([new(800, 1000), new(1000, 300)], Carta, ModoDelTamano.Alto, 5, 0.3)!.Piezas, p => Assert.False(p.Deformada));
     }
 
     [Fact]

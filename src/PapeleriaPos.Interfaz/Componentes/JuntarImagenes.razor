@@ -363,6 +363,14 @@
     protected override void OnInitialized()
     {
         _ajustes = Juntar.Ajustes;
+        // Una junta nueva no abre deformando (el dueño, 2026-12-09): después de una con el alto y el ancho, la siguiente abre solo con el
+        // alto; el ancho se escribe otra vez si se quiere. Al seguir la misma junta («Juntar más»), se queda como estaba.
+        if (Juntar.Orden is null && (_ajustes.Modo == ModoDelTamano.AltoYAncho || _ajustes.ModoDeLasMedidas == ModoDelTamano.AltoYAncho))
+            _ajustes = _ajustes with
+            {
+                Modo = _ajustes.Modo == ModoDelTamano.AltoYAncho ? ModoDelTamano.Alto : _ajustes.Modo,
+                ModoDeLasMedidas = ModoDelTamano.Alto,
+            };
         var anteriores = Juntar.Orden ?? [];
         _orden = anteriores.Where(o => o.Indice < Juntar.Imagenes.Count).ToList();
         _orden.AddRange(Enumerable.Range(0, Juntar.Imagenes.Count).Where(i => _orden.All(o => o.Indice != i)).Select(i => new ImagenOrdenada(i, 0)));
@@ -660,7 +668,8 @@
         // Ya en «Medidas», su botón no borra lo escrito.
         if (!(EnMedidas && AjustesDeJuntarImagenes.EsDeMedidas(modo)))
         {
-            _ajustes = _ajustes with { Modo = modo };
+            // Al salir de «Medidas» se recuerda cómo estaba (también con ajustes de antes, que no lo traían), para regresar igual.
+            _ajustes = _ajustes with { Modo = modo, ModoDeLasMedidas = EnMedidas ? _ajustes.Modo : _ajustes.ModoDeLasMedidas };
             PonerLosTextos();
             Recalcular();
         }
@@ -778,10 +787,8 @@
 
     private string EtiquetaDelNumero => _ajustes.Modo switch
     {
-        ModoDelTamano.Ancho => "Ancho en centímetros",
         ModoDelTamano.EnHojas => "En cuántas hojas",
-        ModoDelTamano.PorHoja => "Cuántas imágenes por hoja",
-        _ => "Alto en centímetros",
+        _ => "Cuántas imágenes por hoja",
     };
 
     private string Unidad => _ajustes.Modo switch
@@ -813,7 +820,10 @@
                     ? $"No caben en {Plural(_ajustes.Hojas, "hoja", "hojas")}: salen {a.Hojas}, aun de {Numero(a.AltoCalculado ?? 0)} cm"
                     : $"Salen de {Numero(a.AltoCalculado ?? 0)} cm de alto · {Plural(a.Hojas, "hoja", "hojas")}";
             var llenado = a.LlenadoDeLaUltima switch { > 0.85 => "casi llena", > 0.6 => "a tres cuartos", > 0.35 => "a la mitad", _ => "casi vacía" };
-            return a.Hojas == 1 ? $"Cabe en 1 hoja · queda {llenado}" : $"Salen {a.Hojas} hojas · la última, {llenado}";
+            // Con el alto y el ancho: cuántas cambian de proporción, a la vista (el ajuste se recuerda y la siguiente junta abre igual).
+            var deformadas = a.Piezas.Count(p => p.Deformada);
+            var seDeforman = deformadas > 0 ? $" · {deformadas} se {(deformadas == 1 ? "deforma" : "deforman")}" : "";
+            return (a.Hojas == 1 ? $"Cabe en 1 hoja · queda {llenado}" : $"Salen {a.Hojas} hojas · la última, {llenado}") + seDeforman;
         }
     }
 

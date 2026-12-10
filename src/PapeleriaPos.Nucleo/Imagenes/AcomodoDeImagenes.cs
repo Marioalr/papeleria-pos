@@ -69,8 +69,9 @@ public sealed record ImagenPorAcomodar(int AnchoPx, int AltoPx)
 /// <param name="PuntosPorPulgada">Los píxeles que le tocan a cada pulgada impresa: abajo de 150 se ve borrosa.</param>
 /// <param name="Achicada">No cabía a lo ancho (o a lo alto) de la hoja con el tamaño pedido: se achicó a lo que da la hoja.</param>
 /// <param name="Girada">En «Por hoja» con «Girar»: va un cuarto de vuelta más que como se ve, porque así sale más grande.</param>
+/// <param name="Deformada">Con el alto y el ancho: su proporción cambia más de <see cref="AcomodoDeImagenes.DeformadaDesde"/>.</param>
 public sealed record PiezaAcomodada(int Indice, int HojaNumero, int Renglon, double X, double Y, double Ancho, double Alto, double PuntosPorPulgada, bool Achicada,
-    bool Girada = false)
+    bool Girada = false, bool Deformada = false)
 {
     public bool Borrosa => PuntosPorPulgada < AcomodoDeImagenes.Borrosa;
 
@@ -103,6 +104,9 @@ public static class AcomodoDeImagenes
     /// <summary>Puntos por pulgada abajo de los cuales una imagen se ve borrosa al imprimirla.</summary>
     public const double Borrosa = 150;
 
+    /// <summary>Con el alto y el ancho, una que cambia de proporción más que esto (2 %) cuenta como deformada; menos no se nota.</summary>
+    public const double DeformadaDesde = 0.02;
+
     /// <summary>Abajo de esto se ve muy mal (el aviso va en rojo).</summary>
     public const double MuyBorrosa = 100;
 
@@ -131,13 +135,13 @@ public static class AcomodoDeImagenes
     {
         if (imagenes.Count == 0 || double.IsNaN(valor) || valor <= 0)
             return null;
+        separacion = Math.Max(0, separacion);
         if (modo == ModoDelTamano.AltoYAncho)
         {
             if (ancho is not { } a || double.IsNaN(a) || a <= 0)
                 return null;
             return EnRenglones(imagenes, hoja, modo, valor, separacion, altoCalculado: null, noCaben: false, anchoPedido: a);
         }
-        separacion = Math.Max(0, separacion);
         var numero = Math.Max(1, (int)Math.Round(valor, MidpointRounding.AwayFromZero));
         if (modo == ModoDelTamano.PorHoja)
         {
@@ -314,7 +318,8 @@ public static class AcomodoDeImagenes
                 ModoDelTamano.Ancho => imagen.AnchoPx / (ancho / 2.54),
                 _ => imagen.AltoPx / (alto / 2.54),
             };
-            piezas.Add(new PiezaAcomodada(i, numeroHoja, renglon, x, y, ancho, alto, ppp, achicada));
+            var deformada = modo == ModoDelTamano.AltoYAncho && Math.Abs(ancho / alto / imagen.Proporcion - 1) > DeformadaDesde;
+            piezas.Add(new PiezaAcomodada(i, numeroHoja, renglon, x, y, ancho, alto, ppp, achicada, Deformada: deformada));
             x += ancho + separacion;
             altoDelRenglon = Math.Max(altoDelRenglon, alto);
         }
