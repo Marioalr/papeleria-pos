@@ -1046,7 +1046,19 @@ public sealed class PanelDeTramitesTests(ITestOutputHelper salida) : IDisposable
                 servicios.AddWpfBlazorWebView();
                 vista.Services = servicios.BuildServiceProvider();
                 var lista = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-                vista.BlazorWebViewInitialized += (_, _) => lista.TrySetResult();
+                // La primera navegación de la página de la caja: la que BlazorWebView pide después de este evento. Una que termine
+                // en about:blank no es la suya. Si no carga, también termina la espera (y se anota).
+                var navego = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+                vista.BlazorWebViewInitialized += (_, e) =>
+                {
+                    var navegador = e.WebView;
+                    navegador.NavigationCompleted += (_, a) =>
+                    {
+                        if (navegador.Source is { } fuente && fuente.AbsoluteUri != "about:blank")
+                            navego.TrySetResult(a.IsSuccess ? null : $"{a.WebErrorStatus}");
+                    };
+                    lista.TrySetResult();
+                };
                 var capa = new Canvas();
                 var rejilla = new Grid();
                 rejilla.Children.Add(vista);
@@ -1058,6 +1070,16 @@ public sealed class PanelDeTramitesTests(ITestOutputHelper salida) : IDisposable
                 };
                 ventana.Show();
                 await PasoAsync("la página de la caja (BlazorWebViewInitialized)", lista.Task);
+                // Y su primera navegación, terminada. Después de BlazorWebViewInitialized, BlazorWebView hace una llamada más al
+                // navegador y luego deja en la cola de este hilo esa navegación. Si la ventana se cerraba justo entre las dos (una prueba
+                // que no espera nada, como la de la CURP), la navegación tocaba un WebView2 ya cerrado y su error salía aquí, en el hilo
+                // de la ventana, donde ninguna prueba lo atrapa: tumbaba el proceso con las pruebas de la caja que faltaban (corrida
+                // 48427200754). Después de esa navegación no hay nada más: esta página pide _framework/blazor.webview.js, pero
+                // window.Blazor se queda sin definir y la página nunca se conecta (corrida 48452716674). Si un día esta página arranca
+                // Blazor en las pruebas, esta espera ya no cubre lo que venga después de la navegación.
+                await PasoAsync("la primera navegación de la página de la caja (NavigationCompleted)", navego.Task);
+                if (navego.Task.Result is { } noCargo)
+                    Anotar($"La página de la caja no cargó ({noCargo}); la prueba sigue.");
                 Marcar("lo de la prueba (sin pasos con nombre)");
                 return await prueba(ventana, vista, capa);
             }
