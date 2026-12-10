@@ -709,10 +709,10 @@ public sealed class PanelDeTramitesTests(ITestOutputHelper salida) : IDisposable
                 };
                 ventana.Show();
                 await PasoAsync("la página de la caja (BlazorWebViewInitialized)", lista.Task);
-                // Y ya dibujada. BlazorWebView pide la primera navegación de la página justo después de BlazorWebViewInitialized, en la
-                // cola de este hilo; después la página se conecta y se dibuja. Si la ventana se cerrara antes (una prueba que no espera
-                // nada, como la de la CURP), esa navegación tocaría un WebView2 ya cerrado y su error saldría aquí, en el hilo de la
-                // ventana, donde ninguna prueba lo atrapa: tumbaba el proceso con las pruebas de la caja que faltaban (corrida 48427200754).
+                // Y ya dibujada. Después de BlazorWebViewInitialized, BlazorWebView hace una llamada más al navegador y luego deja en la
+                // cola de este hilo su primera navegación. Si la ventana se cerraba justo entre las dos (una prueba que no espera nada,
+                // como la de la CURP), esa navegación tocaba un WebView2 ya cerrado y su error salía aquí, en el hilo de la ventana,
+                // donde ninguna prueba lo atrapa: tumbaba el proceso con las pruebas de la caja que faltaban (corrida 48427200754).
                 await PasoAsync("la página de la caja dibujada (OnAfterRender)", dibujada.Ya.Task);
                 Marcar("lo de la prueba (sin pasos con nombre)");
                 return await prueba(ventana, vista, capa);
