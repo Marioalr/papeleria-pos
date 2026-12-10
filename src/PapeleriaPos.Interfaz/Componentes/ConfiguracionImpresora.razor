@@ -182,8 +182,8 @@ else
                             </tr>
                         }
                         <tr>
-                            @* Sin caja, sus campos vacíos: con su precio y lo que dura se le pone (la L5590, si en la tienda se ve que la tiene). *@
-                            <td>Caja de mantenimiento@(propia.CajaMantenimiento is null ? " (no tiene)" : "")</td>
+                            @* Sin caja en sus costos, sus campos vacíos: con su precio y lo que dura se le pone (la L5590 tiene la C9344; sin ellos no se cobra). *@
+                            <td>Caja de mantenimiento@(EtiquetaCaja(propia))</td>
                             <td class="num">@Campo(FilaCajaDe(propia.Numero), "precio", $"costo-impresora-caja-{propia.Numero}", $"Precio de la caja de mantenimiento de la {propia.Nombre}", propia.CajaMantenimiento is { } caja ? Dinero(caja) : "", "decimal", antes: "$", puede: PuedeConfigurar)</td>
                             <td class="num">@Campo(FilaCajaDe(propia.Numero), "caras", $"costo-impresora-caja-caras-{propia.Numero}", $"Caras que dura la caja de mantenimiento de la {propia.Nombre}", propia.PaginasPorCaja is { } dura ? Entero(dura) : "", "numeric", despues: "caras", puede: PuedeConfigurar)</td>
                         </tr>
@@ -540,7 +540,7 @@ else
     /// <summary>Con Control Print, la 1 se calibra allá: su corrección va en los costos de la sucursal, que vienen de allá.</summary>
     private bool CalibraEnControlPrint(ImpresoraDto impresora) => _hayControlPrint && impresora.Numero == 1 && !impresora.ConsumiblesPropios;
 
-    /// <summary>Si tiene caja de mantenimiento: su modelo (la WF-6590) o la impresora la dice (la L5590 no, según su perfil).</summary>
+    /// <summary>Si tiene caja de mantenimiento: su modelo (la WF-6590 y la L5590) o la impresora la dice.</summary>
     private static bool ConCaja(ImpresoraDto impresora) =>
         PerfilesImpresora.De(impresora.Perfil).ConCajaDeMantenimiento || impresora.Estado.Ultima?.Mantenimiento is not null;
 
@@ -1095,7 +1095,7 @@ else
         _costos = await Cliente.GuardarConsumiblesAsync(Caja.SucursalId, numero, new SolicitudConsumiblesImpresora(Sesion.UsuarioId, tintas));
     });
 
-    /// <summary>La caja de mantenimiento de una impresora con sus propios consumibles (si tiene).</summary>
+    /// <summary>La caja de mantenimiento de una impresora con sus propios consumibles (la C9344 de la L5590): su precio y cuántas caras dura.</summary>
     private Fila FilaCajaDe(int numero) => new($"impresora-{numero}-caja", (c, _) => c, async escrito =>
     {
         var actual = await ConsumiblesDeAsync(numero);
@@ -1865,8 +1865,7 @@ else
                         @if (PerfilesImpresora.De(impresora.Perfil).ConCajaDeMantenimiento || cal.PaginasPorCaja is not null)
                         {
                             <p class="nota">
-                                Caja de mantenimiento: @(cal.PaginasPorCaja is { } p ? $"{p:N0} caras por caja según la impresora" : "todavía sin datos")
-                                (hoy se calcula con @cal.PaginasPorCajaActual.ToString("N0")).
+                                Caja de mantenimiento: @(cal.PaginasPorCaja is { } p ? $"{p:N0} caras por caja según la impresora" : "todavía sin datos")@(CajaHoy(impresora, cal) is { } cajaHoy ? $" ({cajaHoy})." : ".")
                             </p>
                         }
                         @foreach (var cambio in cal.Cambios)
@@ -1908,12 +1907,16 @@ else
                     @if (_aMano == impresora.Numero)
                     {
                         var numero = impresora.Numero;
-                        var conCaja = PerfilesImpresora.De(impresora.Perfil).ConCajaDeMantenimiento || cal.PaginasPorCaja is not null;
+                        var conCaja = CajaEnSusCostos(impresora);
                         <div class="vn-cfg-antes" role="group" aria-label="La calibración escrita a mano">
                             <p class="nota">
                                 La corrección de cada tinta: lo que se multiplica la tinta que mide el POS (1 es sin corregir; de 0.2 a 6). Por ejemplo, la que
                                 midió Control Print en su impresora. Enter pasa al siguiente y en el último guarda; Esc deja todo como estaba. Después se puede
                                 aplicar lo que mida el POS encima.
+                                @if (!conCaja && PerfilesImpresora.De(impresora.Perfil).ConCajaDeMantenimiento)
+                                {
+                                    <text>Las caras por caja de mantenimiento se escriben aquí cuando su caja ya está en Costos, con su precio y lo que dura.</text>
+                                }
                             </p>
                             <div class="vn-cfg-mano">
                                 @foreach (var (clave, nombre) in CamposAMano(conCaja))
@@ -2169,6 +2172,44 @@ else
     /// <summary>Lo escrito en cada campo: «k», «c», «m», «y» y «caja».</summary>
     private readonly Dictionary<string, string> _aManoValores = [];
 
+    /// <summary>
+    /// Lo que dice el renglón de la caja en los costos propios de una impresora: nada si está en sus costos; si su modelo la tiene (la C9344
+    /// de la L5590), que falta su precio y lo que dura y que mientras no se cobra; si no, que no tiene.
+    /// </summary>
+    private static string EtiquetaCaja(ConsumiblesImpresoraDto propia) =>
+        propia.CajaMantenimiento is not null ? ""
+        : PerfilesImpresora.De(propia.Perfil).ConCajaDeMantenimiento ? " (falta su precio y cuántas caras dura: no se cobra)"
+        : " (no tiene)";
+
+    /// <summary>
+    /// Si su caja de mantenimiento está en los costos con que cobra (como lo revisa el servicio al escribir la calibración a mano): la WF-6590,
+    /// la de la sucursal; una con sus propios consumibles (la L5590), solo desde que su caja tiene las caras que dura en Costos.
+    /// </summary>
+    private bool CajaEnSusCostos(ImpresoraDto impresora) => !impresora.ConsumiblesPropios
+        ? PerfilesImpresora.De(impresora.Perfil) is { ConBotellas: false, ConCajaDeMantenimiento: true }
+        : _costos is null
+            ? PerfilesImpresora.De(impresora.Perfil).ConCajaDeMantenimiento
+            : _costos.Impresoras?.FirstOrDefault(p => p.Numero == impresora.Numero) is { PaginasPorCaja: > 0 };
+
+    /// <summary>
+    /// Con qué caras por caja se cobra hoy (revisión de la caja de la L5590, 2026-12-09): el número de los costos que valen solo es de su
+    /// caja si cobra con sus propios consumibles completos y con su caja. Mientras le falte un precio cobra como una WF-6590 (el número sería
+    /// el de la caja de esa), y completa sin caja no cobra ninguna (sería 0). Vacío: no se sabe (sin ver los costos).
+    /// </summary>
+    private string? CajaHoy(ImpresoraDto impresora, CalibracionDto cal)
+    {
+        var conEse = $"hoy se calcula con {cal.PaginasPorCajaActual:N0}";
+        if (!impresora.ConsumiblesPropios)
+            return conEse;
+        if (_costos?.Impresoras?.FirstOrDefault(p => p.Numero == impresora.Numero) is not { } propia)
+            return null;
+        if (propia.Faltan.Count > 0)
+            return "hoy no se cobra la suya: mientras le falte un precio, cobra como una WF-6590, con la caja de los costos de la sucursal";
+        if (propia.PaginasPorCaja is not > 0)
+            return "hoy no se cobra: escribe su precio y cuántas caras dura en Costos";
+        return conEse;
+    }
+
     private static IEnumerable<(string Clave, string Nombre)> CamposAMano(bool conCaja)
     {
         yield return ("k", "Negro");
@@ -2293,7 +2334,7 @@ else
         }
     }
 
-    /// <summary>Los niveles de una impresora; la de botellas (la L5590) sin la caja de mantenimiento si no la dice.</summary>
+    /// <summary>Los niveles de una impresora, con su caja de mantenimiento si su modelo la tiene o la impresora la dice («—» sin lectura).</summary>
     private static IEnumerable<(string Nombre, int? Nivel, string Color)> Niveles(LecturaImpresoraDto u, PerfilImpresora perfil)
     {
         yield return ("Negro", u.TintaK, "#222");

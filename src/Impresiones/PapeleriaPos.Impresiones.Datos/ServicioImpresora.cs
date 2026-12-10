@@ -363,7 +363,7 @@ public sealed class ServicioImpresora(DbContext db, IPosParaImpresiones pos)
             }
             else
             {
-                throw new ArgumentException($"La {impresora.Nombre} no tiene caja de mantenimiento: para ponérsela, di también cuántas caras dura.");
+                throw new ArgumentException($"Para ponerle su caja de mantenimiento a la {impresora.Nombre}, escribe también cuántas caras dura.");
             }
         }
         if (s.PaginasPorCaja is { } dura && consumibles.Maintenance is { } suCaja && suCaja.PagesPerBox != dura)
@@ -373,7 +373,7 @@ public sealed class ServicioImpresora(DbContext db, IPosParaImpresiones pos)
         }
         else if (s.PaginasPorCaja is not null && s.CajaMantenimiento is null && consumibles.Maintenance is null)
         {
-            throw new ArgumentException($"La {impresora.Nombre} no tiene caja de mantenimiento: para ponérsela, escribe también su precio.");
+            throw new ArgumentException($"Para ponerle su caja de mantenimiento a la {impresora.Nombre}, escribe también su precio.");
         }
         if (cambios.Count > 0)
         {
@@ -690,6 +690,15 @@ public sealed class ServicioImpresora(DbContext db, IPosParaImpresiones pos)
     public const int PaginasPorCajaMinimo = 1_000, PaginasPorCajaMaximo = 500_000;
 
     /// <summary>
+    /// Si su caja de mantenimiento está en los costos con que cobra: la de sus propios consumibles, con las caras que dura (la L5590, desde
+    /// que se le escribe en Costos), o la de la sucursal en una WF-6590. Sin ella, unas caras por caja escritas en la calibración no se
+    /// cobrarían y después taparían las que se escriban en Costos (revisión de la caja de la L5590, 2026-12-09).
+    /// </summary>
+    private bool CajaEnSusCostos(Impresora impresora) => Propios(impresora)?.Consumibles is { } suyos
+        ? suyos.Maintenance is { PagesPerBox: > 0 }
+        : PerfilesImpresora.De(impresora.Perfil) is { ConBotellas: false, ConCajaDeMantenimiento: true };
+
+    /// <summary>
     /// La calibración escrita a mano (el dueño, 2026-11-28: para no esperar a que el POS junte sus datos; por ejemplo, la que midió Control
     /// Print): los cuatro factores y, si se dan, las caras por caja de mantenimiento. Se guarda como «Aplicar» (la 1 en los costos de la
     /// sucursal, las demás en lo suyo) y la medición sigue igual: el factor que se mide es la tinta real entre la del modelo, sin el que está
@@ -705,8 +714,11 @@ public sealed class ServicioImpresora(DbContext db, IPosParaImpresiones pos)
                 throw new InvalidOperationException($"La corrección del {nombre} va de {FactorAManoMinimo:0.0} a {FactorAManoMaximo:0} (1 es sin corregir).");
         if (paginasPorCaja is { } p && (p < PaginasPorCajaMinimo || p > PaginasPorCajaMaximo))
             throw new InvalidOperationException($"Las caras por caja de mantenimiento van de {PaginasPorCajaMinimo:N0} a {PaginasPorCajaMaximo:N0}.");
-        if (paginasPorCaja is not null && !PerfilesImpresora.De(impresora.Perfil).ConCajaDeMantenimiento && Propios(impresora)?.Consumibles?.Maintenance is null)
-            throw new InvalidOperationException($"La {impresora.Nombre} no tiene caja de mantenimiento en sus costos.");
+        if (paginasPorCaja is not null && !CajaEnSusCostos(impresora))
+            throw new InvalidOperationException(PerfilesImpresora.De(impresora.Perfil).ConCajaDeMantenimiento
+                ? $"La {impresora.Nombre} todavía no tiene su caja de mantenimiento en los costos: escribe su precio y cuántas caras dura en "
+                    + $"Costos (renglón «Caja de mantenimiento» de la {impresora.Nombre}); después se corrigen aquí."
+                : $"La {impresora.Nombre} no tiene caja de mantenimiento en sus costos.");
         var (_, costos) = await CalcularCalibracionAsync(impresora, ct);
         var cal = costos.Calibration;
         (cal.K, cal.C, cal.M, cal.Y) = (Math.Round(k, 3), Math.Round(c, 3), Math.Round(m, 3), Math.Round(y, 3));

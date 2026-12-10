@@ -74,8 +74,8 @@ public sealed class RevisionVariasImpresorasEnLaCajaTests(ServicioConVariasImpre
 
     /// <summary>
     /// Con dos o más, un índice arriba, y «Terminar la instalación» sigue llevando a «Cómo se lee» (#como-se-lee, el de la primera). La
-    /// L5590: su ayuda del aviso no habla de la caja de mantenimiento que no tiene, y en sus costos se le puede poner una (la ficha de Epson
-    /// lista la C12C934461) con su precio y lo que dura.
+    /// L5590: tiene caja de mantenimiento (la C9344; el dueño, 2026-12-09), así que su ayuda del aviso también habla de ella, su renglón en los
+    /// costos dice que le falta su precio y lo que dura (no «no tiene»), y con los dos se le pone.
     /// </summary>
     [Fact]
     public async Task Con_varias_hay_indice_el_ancla_sigue_y_a_la_L5590_se_le_pone_su_caja_de_mantenimiento()
@@ -98,8 +98,10 @@ public sealed class RevisionVariasImpresorasEnLaCajaTests(ServicioConVariasImpre
         var texto = PantallaSinNavegador.Limpio(await p.TextoAsync());
         Assert.Contains("Costos", texto);
         Assert.Equal("Cómo se lee", PantallaSinNavegador.Limpio((await p.PorIdAsync("como-se-lee")).Texto));
-        Assert.Contains("Con la tinta en este porcentaje o menos", texto);
+        Assert.DoesNotContain("Con la tinta en este porcentaje o menos", texto);
         Assert.Contains("Con la tinta o la caja de mantenimiento en este porcentaje o menos", texto);
+        Assert.Contains("Caja de mantenimiento (falta su precio y cuántas caras dura: no se cobra)", texto);
+        Assert.DoesNotContain("(no tiene)", texto);
 
         await p.EscribirAsync(precio, "189");
         await p.EscribirAsync($"costo-impresora-caja-caras-{l5590.Numero}", "50000");
@@ -107,7 +109,51 @@ public sealed class RevisionVariasImpresorasEnLaCajaTests(ServicioConVariasImpre
         await CajaConVariasImpresoras.EsperarAsync(async () =>
             (await cliente.CostosImpresionAsync(caja.SucursalId, sesion.UsuarioId))!.Impresoras!.Single(i => i.Numero == l5590.Numero)
                 is { CajaMantenimiento: 189, PaginasPorCaja: 50000 }, "su caja de mantenimiento");
+        await p.EsperarAsync(t => !PantallaSinNavegador.Limpio(t).Contains("falta su precio y cuántas caras dura"), "el renglón ya sin lo que faltaba");
         Assert.Empty(p.Errores);
+    }
+
+    /// <summary>
+    /// La nota de la caja en la calibración de la L5590 (revisión de la caja de la L5590, 2026-12-09, C3): el número de «hoy se calcula con»
+    /// sale de los costos que valen, y solo es de su caja cuando cobra con sus botellas y con su caja. Sin los precios de sus botellas cobra como
+    /// una WF-6590; con ellos y sin caja, su caja no se cobra.
+    /// </summary>
+    [Fact]
+    public async Task La_nota_de_la_caja_de_la_L5590_dice_con_que_se_cobra_en_cada_caso()
+    {
+        var (http, caja, _, dueno) = await ApiDeImpresoras.AbrirAsync(servicio.Fabrica);
+        var ruta = ApiDeImpresoras.Ruta(caja);
+        await ApiDeImpresoras.Leer<EstadoImpresoraDto>(await http.PutAsJsonAsync($"api/sucursales/{caja.SucursalId}/impresora",
+            new SolicitudConfiguracionImpresora(dueno.UsuarioId, new ConfiguracionImpresoraDto("ip-1-nota-caja", 10, 5))));
+        var l5590 = await ApiDeImpresoras.Leer<ImpresoraDto>(await http.PostAsJsonAsync(ruta,
+            new SolicitudNuevaImpresora(dueno.UsuarioId, $"L5590 {Guid.NewGuid():N}"[..14], PerfilImpresora.L5590, null)));
+
+        await using var servicios = Servicios(caja);
+        var cliente = servicios.GetRequiredService<ClienteCaja>();
+        var sesion = await cliente.EntrarAsync("dueno", "3333");
+        async Task<string> NotaAsync()
+        {
+            await using var p = new PantallaSinNavegador(servicios);
+            await p.AbrirAsync<ConfiguracionImpresora>(new() { [nameof(ConfiguracionImpresora.Caja)] = caja, [nameof(ConfiguracionImpresora.Sesion)] = sesion });
+            await p.EsperarAsync(t => PantallaSinNavegador.Limpio(t).Contains("Caja de mantenimiento: todavía sin datos ("), "la nota de la caja");
+            var texto = PantallaSinNavegador.Limpio(await p.TextoAsync());
+            Assert.Empty(p.Errores);
+            // Van por número: la WF-6590 (la 1), que sigue con la caja de la sucursal, y al final esta L5590, la más nueva (la clase comparte la
+            // sucursal, así que puede haber otras en medio).
+            var notas = texto.Split("Caja de mantenimiento: todavía sin datos (").Skip(1).Select(n => n[..n.IndexOf(')')]).ToList();
+            Assert.StartsWith("hoy se calcula con", notas[0]);
+            return notas[^1];
+        }
+        SolicitudConsumiblesImpresora Botellas(decimal? cajaPrecio = null, int? caras = null) =>
+            new(sesion.UsuarioId, [new("Negro", 300, 4300), new("Cian", 300, 7300), new("Magenta", 300, 7300), new("Amarillo", 300, 7300)], cajaPrecio, caras);
+
+        Assert.Equal("hoy no se cobra la suya: mientras le falte un precio, cobra como una WF-6590, con la caja de los costos de la sucursal", await NotaAsync());
+
+        await cliente.GuardarConsumiblesAsync(caja.SucursalId, l5590.Numero, Botellas());
+        Assert.Equal("hoy no se cobra: escribe su precio y cuántas caras dura en Costos", await NotaAsync());
+
+        await cliente.GuardarConsumiblesAsync(caja.SucursalId, l5590.Numero, Botellas(189, 43_210));
+        Assert.Contains("hoy se calcula con 43", await NotaAsync());
     }
 }
 

@@ -180,14 +180,21 @@ llevaba una por sucursal.
   Lo que sale de cada impresora se cobra con sus costos y sus márgenes: el mismo documento puede costar distinto en la L5590 ([decisión
   2](#decisiones-para-el-dueño-control-print), del dueño).
 - **La L5590** llega con sus botellas T544 y lo que rinden según la ficha de Epson (la negra hasta 4,300 páginas, las de color hasta
-  7,300), sin precios, sin caja de mantenimiento, con 12 W y sin depreciación. **Mientras le falte el precio de una botella cobra como
+  7,300), sin precios, sin el precio ni lo que dura su caja de mantenimiento, con 12 W y sin depreciación. **Mientras le falte el precio de una botella cobra como
   una WF-6590, nunca gratis, y no se calibra.** Sus precios se escriben en los costos de la Configuración, debajo de los cartuchos;
   con Control Print también se cambian aquí, porque allá no están. **Lo que reportó el dueño el 2026-12-09** (lo vio él en la tienda;
   falta ver el renglón del registro de la caja):
   - por SNMP contesta como las WF-6590: modelo, número de serie, contador, y el «st» de color más el de B/N da el total;
   - una hoja de prueba subió el contador exactamente 1;
   - sus niveles llegan como números en los consumibles 1 a 4;
-  - no tiene caja de mantenimiento (visto en la impresora; la ficha de Epson lista una, la C12C934461, pero esta no la trae);
+  - **sí tiene caja de mantenimiento, la C9344** (lo corrigió el dueño el mismo día: antes había dicho que no la traía). Es el código que da
+    el manual de usuario de la L5590 para Latinoamérica ([sus códigos](https://files.support.epson.com/docid/cpd6/cpd62501/source/printers/source/ink_functions/reference/et4810_l5590/ink_part_numbers_latin_l5590.html)), y la C12C934461 que lista la ficha es la misma pieza (en
+    Epson EE. UU., la página de la C12C934461 lleva a la de la C9344). Según el mismo manual, la impresora deja de imprimir cuando la caja
+    llega a su límite y la cambia el usuario; cada cuándo depende del uso, y Epson no dice cuántas caras dura. En el POS no se cobra
+    hasta que se escriben su precio y cuántas caras dura en Configuración › Impresoras e impresiones › Costos, en el renglón «Caja de
+    mantenimiento» de la L5590 (que mientras dice «falta su precio y cuántas caras dura: no se cobra»), y ahí solo cuenta cuando ya están
+    los precios de sus botellas. Cómo sacar cuántas caras dura sin inventar un número: [la guía del fin de
+    semana](pruebas-en-tienda.md#varias-impresoras-y-control-print-en-la-caja-principal), paso 3;
   - su cola tiene `RawOnly` en `False`. Eso deja que Windows guarde sus trabajos en EMF, pero que se puedan medir todavía no se ha visto:
     lo prueban el «EMF: sí» en el registro de la caja y la hoja de prueba en F2 con su precio (pasos 4 y 5 de «Medir lo que imprime la
     L5590» en `docs/pruebas-en-tienda.md`).
@@ -672,7 +679,7 @@ al elegir un trabajo:
 - **El detector de documentos comunes, el celular y las copias del panel sin registrar:** Control Print nunca los tuvo; van
   [abajo](#lo-que-control-print-nunca-tuvo-y-cómo-entraría).
 - **Varias impresoras:** las dos WF-6590 y la L5590, en esta vuelta. De la L5590 falta revisar en la tienda su spool, su SNMP y si
-  tiene caja de mantenimiento (Control Print dice que no; la ficha de Epson lista la C12C934461).
+  su página de estado da el nivel de su caja de mantenimiento (la tiene: la C9344).
 - **Los avisos de hojas faltantes en la PC que imprimió:** hoy van a los avisos del dueño (en pausa con Telegram); la caja que
   imprimió no se entera. Desde el 2026-11-28 hay dónde: el «!» de arriba ([los avisos](#los-avisos-de-arriba-de-la-caja)) con un
   aviso solo para esa caja (`CajaId`); falta pasarlos ahí.
@@ -790,7 +797,7 @@ Print ([analizarlos](#analizarlos)).
     con [las curvas del margen](#las-curvas-del-margen).
   - La hora pico va de las 18:00 a las 21:00; lo más en 15 minutos fueron 23 trabajos.
 - **La tienda** (sábado y domingo): las colas de cada PC (nombre, driver, puerto y a qué impresora van), la IP, la serie y el
-  contador de las tres impresoras, qué contesta la L5590 por SNMP, si guarda los trabajos en EMF y si tiene caja de mantenimiento,
+  contador de las tres impresoras, qué contesta la L5590 por SNMP, si guarda los trabajos en EMF y qué dice de su caja de mantenimiento,
   y cómo se usa Control Print en el mostrador: lo que no puede faltar el día que se quite. La lista está en [la guía del fin de
   semana](pruebas-en-tienda.md#varias-impresoras-y-control-print-en-la-caja-principal).
 - **Windows:** el agente con varias colas a la vez, medir el spool de la L5590, cotizar un PDF con contraseña de propietario y

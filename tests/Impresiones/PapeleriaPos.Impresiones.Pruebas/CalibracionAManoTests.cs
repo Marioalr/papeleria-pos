@@ -1,3 +1,5 @@
+using PapeleriaPos.Impresiones.Contratos;
+using PapeleriaPos.Impresiones.Datos;
 using PapeleriaPos.Impresiones.Medicion;
 
 namespace PapeleriaPos.Impresiones.Pruebas;
@@ -57,5 +59,57 @@ public sealed class CalibracionAManoTests : IAsyncLifetime
         Assert.Contains("le faltan los precios de su tinta",
             (await Assert.ThrowsAsync<InvalidOperationException>(() => impresoras.PonerCalibracionAsync(l5590, 1, 1, 1, 1, null))).Message);
         Assert.Equal(1.0, (await _base.Registro(db).CostosAsync(PosDePrueba.Sucursal)).Calibration.C, 3);
+    }
+
+    private static SolicitudConsumiblesImpresora Botellas(decimal? caja = null, int? paginasPorCaja = null) =>
+        new(Guid.NewGuid(), [new("Negro", 300, 4300), new("Cian", 300, 7300), new("Magenta", 300, 7300), new("Amarillo", 300, 7300)],
+            caja, paginasPorCaja);
+
+    /// <summary>
+    /// La L5590 tiene caja de mantenimiento (la C9344; el dueño, 2026-12-09), pero hasta que su precio y lo que dura están en sus costos no se
+    /// cobra: escritas a mano, sus caras por caja se quedarían en la calibración sin cobrar nada y después taparían las que se escriban en
+    /// Costos (revisión, C2). Se rechazan diciendo dónde va; con su caja en los costos se aceptan y son las que se cobran.
+    /// </summary>
+    [Fact]
+    public async Task Las_caras_por_caja_de_la_L5590_a_mano_esperan_a_que_su_caja_este_en_los_costos()
+    {
+        await using var db = _base.Contexto();
+        var impresoras = _base.Impresora(db);
+        await impresoras.PrimeraAsync(PosDePrueba.Sucursal, crear: true);
+        var l5590 = await impresoras.AgregarAsync(PosDePrueba.Sucursal, "L5590", PerfilImpresora.L5590, null);
+        Assert.True(PerfilesImpresora.L5590.ConCajaDeMantenimiento);
+        Assert.Null(PerfilesImpresora.CostosIniciales(PerfilImpresora.L5590)!.Consumibles!.Maintenance);
+        await impresoras.GuardarConsumiblesAsync(l5590, Botellas());
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => impresoras.PonerCalibracionAsync(l5590, 1, 1, 1, 1, 50_000));
+        Assert.Equal("La L5590 todavía no tiene su caja de mantenimiento en los costos: escribe su precio y cuántas caras dura en Costos "
+            + "(renglón «Caja de mantenimiento» de la L5590); después se corrigen aquí.", error.Message);
+        Assert.Null(ServicioImpresora.Propios(l5590)!.Calibracion);
+        Assert.Equal(0, (await impresoras.CostosAsync(l5590)).Maintenance.PagesPerBox);
+        // Sin caras por caja, la corrección de la tinta sí se guarda.
+        await impresoras.PonerCalibracionAsync(l5590, 0.9, 1, 1, 1, null);
+        Assert.Null(ServicioImpresora.Propios(l5590)!.Calibracion!.PaginasPorCaja);
+
+        // Con su caja en los costos, las de la calibración son las que se cobran.
+        await impresoras.GuardarConsumiblesAsync(l5590, Botellas(189, 40_000));
+        Assert.Equal((189m, 40_000), ((await impresoras.CostosAsync(l5590)).Maintenance.BoxPrice, (await impresoras.CostosAsync(l5590)).Maintenance.PagesPerBox));
+        await impresoras.PonerCalibracionAsync(l5590, 0.9, 1, 1, 1, 50_000);
+        Assert.Equal(50_000, (await impresoras.CostosAsync(l5590)).Maintenance.PagesPerBox);
+    }
+
+    /// <summary>Ponerle su caja desde Costos pide los dos, el precio y lo que dura, y lo dice sin «no tiene» (revisión, C1).</summary>
+    [Fact]
+    public async Task Ponerle_su_caja_a_la_L5590_pide_el_precio_y_lo_que_dura()
+    {
+        await using var db = _base.Contexto();
+        var impresoras = _base.Impresora(db);
+        await impresoras.PrimeraAsync(PosDePrueba.Sucursal, crear: true);
+        var l5590 = await impresoras.AgregarAsync(PosDePrueba.Sucursal, "L5590", PerfilImpresora.L5590, null);
+
+        Assert.Equal("Para ponerle su caja de mantenimiento a la L5590, escribe también cuántas caras dura.",
+            (await Assert.ThrowsAsync<ArgumentException>(() => impresoras.GuardarConsumiblesAsync(l5590, Botellas(caja: 189)))).Message);
+        Assert.Equal("Para ponerle su caja de mantenimiento a la L5590, escribe también su precio.",
+            (await Assert.ThrowsAsync<ArgumentException>(() => impresoras.GuardarConsumiblesAsync(l5590, Botellas(paginasPorCaja: 40_000)))).Message);
+        Assert.Null(ServicioImpresora.Propios(l5590)!.Consumibles!.Maintenance);
     }
 }
