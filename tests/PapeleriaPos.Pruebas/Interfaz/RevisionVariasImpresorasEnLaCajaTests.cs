@@ -131,29 +131,38 @@ public sealed class RevisionVariasImpresorasEnLaCajaTests(ServicioConVariasImpre
         await using var servicios = Servicios(caja);
         var cliente = servicios.GetRequiredService<ClienteCaja>();
         var sesion = await cliente.EntrarAsync("dueno", "3333");
-        async Task<string> NotaAsync()
+        // La nota de esta L5590 por su id, esperando el texto que se espera de ella (revisión de #404, T1): la pantalla carga la calibración
+        // antes que los costos, y en medio la nota sale sin su paréntesis; otras impresoras de la sucursal (la clase la comparte) no cuentan.
+        async Task NotaAsync(string esperada)
         {
             await using var p = new PantallaSinNavegador(servicios);
             await p.AbrirAsync<ConfiguracionImpresora>(new() { [nameof(ConfiguracionImpresora.Caja)] = caja, [nameof(ConfiguracionImpresora.Sesion)] = sesion });
-            await p.EsperarAsync(t => PantallaSinNavegador.Limpio(t).Contains("Caja de mantenimiento: todavía sin datos ("), "la nota de la caja");
-            var texto = PantallaSinNavegador.Limpio(await p.TextoAsync());
+            var id = $"cal-caja-{l5590.Numero}";
+            string? vista = null;
+            try
+            {
+                await CajaConVariasImpresoras.EsperarAsync(async () =>
+                {
+                    vista = (await p.LeerAsync()).Elementos.FirstOrDefault(e => e.Id == id) is { } nota ? PantallaSinNavegador.Limpio(nota.Texto) : null;
+                    return vista == $"Caja de mantenimiento: todavía sin datos ({esperada}).";
+                }, "la nota de la caja de esta L5590");
+            }
+            catch (Exception ex)
+            {
+                throw new Xunit.Sdk.XunitException($"La nota de la L5590 decía «{vista}»; se esperaba «{esperada}». {ex.Message}");
+            }
             Assert.Empty(p.Errores);
-            // Van por número: la WF-6590 (la 1), que sigue con la caja de la sucursal, y al final esta L5590, la más nueva (la clase comparte la
-            // sucursal, así que puede haber otras en medio).
-            var notas = texto.Split("Caja de mantenimiento: todavía sin datos (").Skip(1).Select(n => n[..n.IndexOf(')')]).ToList();
-            Assert.StartsWith("hoy se calcula con", notas[0]);
-            return notas[^1];
         }
         SolicitudConsumiblesImpresora Botellas(decimal? cajaPrecio = null, int? caras = null) =>
             new(sesion.UsuarioId, [new("Negro", 300, 4300), new("Cian", 300, 7300), new("Magenta", 300, 7300), new("Amarillo", 300, 7300)], cajaPrecio, caras);
 
-        Assert.Equal("hoy no se cobra la suya: mientras le falte un precio, cobra como una WF-6590, con la caja de los costos de la sucursal", await NotaAsync());
+        await NotaAsync("hoy no se cobra la suya: mientras le falte un precio, cobra como una WF-6590, con la caja de los costos de la sucursal");
 
         await cliente.GuardarConsumiblesAsync(caja.SucursalId, l5590.Numero, Botellas());
-        Assert.Equal("hoy no se cobra: escribe su precio y cuántas caras dura en Costos", await NotaAsync());
+        await NotaAsync("hoy no se cobra: escribe su precio y cuántas caras dura en Costos");
 
         await cliente.GuardarConsumiblesAsync(caja.SucursalId, l5590.Numero, Botellas(189, 43_210));
-        Assert.Contains("hoy se calcula con 43", await NotaAsync());
+        await NotaAsync($"hoy se calcula con {43_210:N0}");
     }
 }
 

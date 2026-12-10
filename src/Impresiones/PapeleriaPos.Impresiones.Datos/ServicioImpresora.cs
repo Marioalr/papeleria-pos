@@ -248,6 +248,14 @@ public sealed class ServicioImpresora(DbContext db, IPosParaImpresiones pos)
     public async Task<CostSettings> CostosAsync(Impresora impresora, CostSettings? deLaSucursal = null, CancellationToken ct = default) =>
         CostosDeImpresora.Aplicar(deLaSucursal ?? await new RegistroImpresiones(db, pos).CostosAsync(impresora.SucursalId, ct), Propios(impresora));
 
+    /// <summary>
+    /// Las caras por caja con que se cobra una impresora con sus propios consumibles: las de su caja en Costos, salvo que una calibración de
+    /// antes de 2026-12-09 haya guardado las suyas aparte (<see cref="CostosDeImpresora.Aplicar"/> las pone encima). Vacío: sin caja.
+    /// </summary>
+    private static int? CarasEnVigor(CostosDeImpresora propios) =>
+        propios.Consumibles?.Maintenance is { PagesPerBox: > 0 } caja ? propios.Calibracion?.PaginasPorCaja ?? caja.PagesPerBox
+        : propios.Consumibles?.Maintenance?.PagesPerBox;
+
     /// <summary>Las impresoras activas con sus propios consumibles (la L5590): sus precios, para la Configuración.</summary>
     public async Task<List<ConsumiblesImpresoraDto>> ConsumiblesPropiosAsync(Guid sucursalId, CancellationToken ct = default)
     {
@@ -259,7 +267,7 @@ public sealed class ServicioImpresora(DbContext db, IPosParaImpresiones pos)
             var perfil = PerfilesImpresora.De(impresora.Perfil);
             lista.Add(new ConsumiblesImpresoraDto(impresora.Numero, impresora.Nombre, impresora.Perfil,
                 Canales.Select(t => new CartuchoCostoDto(Calibrator.Name(t), c.Tinta(t).Price, c.Tinta(t).IsoYield)).ToList(),
-                c.Maintenance?.BoxPrice, PerfilesImpresora.Faltan(impresora.Nombre, perfil, c).ToList(), c.Maintenance?.PagesPerBox,
+                c.Maintenance?.BoxPrice, PerfilesImpresora.Faltan(impresora.Nombre, perfil, c).ToList(), CarasEnVigor(Propios(impresora)!),
                 Propios(impresora)?.Margenes is { } m ? CostosEnLaConfiguracion.Margenes(m) : null));
         }
         return lista;
@@ -366,9 +374,12 @@ public sealed class ServicioImpresora(DbContext db, IPosParaImpresiones pos)
                 throw new ArgumentException($"Para ponerle su caja de mantenimiento a la {impresora.Nombre}, escribe también cuántas caras dura.");
             }
         }
-        if (s.PaginasPorCaja is { } dura && consumibles.Maintenance is { } suCaja && suCaja.PagesPerBox != dura)
+        if (s.PaginasPorCaja is { } dura && consumibles.Maintenance is { } suCaja && (suCaja.PagesPerBox != dura || propios.Calibracion?.PaginasPorCaja is not null))
         {
             suCaja.PagesPerBox = dura;
+            // Lo último que se escribe manda (revisión de #404, D2): unas caras que una calibración de antes guardó aparte ya no tapan estas.
+            if (propios.Calibracion is { PaginasPorCaja: not null } calibracion)
+                calibracion.PaginasPorCaja = null;
             cambios.Add($"lo que dura la caja de mantenimiento de la {impresora.Nombre}");
         }
         else if (s.PaginasPorCaja is not null && s.CajaMantenimiento is null && consumibles.Maintenance is null)
@@ -664,8 +675,16 @@ public sealed class ServicioImpresora(DbContext db, IPosParaImpresiones pos)
         var (r, costos) = await CalcularCalibracionAsync(impresora, ct);
         var canales = r.Channels.Where(c => c.Quality >= CalibrationQuality.Preliminary).ToList();
         var caja = r.MaintenanceQuality >= CalibrationQuality.Preliminary ? r.MaintenancePagesPerBox : null;
+        // Lo medido de la caja espera a que su caja esté en sus costos, como lo escrito a mano (revisión de #404, D1): guardado aparte, la
+        // primera vez que se escribiera la caja en Costos se cobraría con este número y no con el escrito.
+        var cajaSinCostos = caja is not null && !CajaEnSusCostos(impresora);
+        if (cajaSinCostos)
+            caja = null;
         if (canales.Count == 0 && caja is null)
-            throw new InvalidOperationException("Todavía no hay datos suficientes: los niveles de tinta tienen que bajar al menos 3 puntos.");
+            throw new InvalidOperationException(cajaSinCostos
+                ? $"Lo que se midió de la caja de mantenimiento de la {impresora.Nombre} espera a que su caja esté en Costos: escribe su precio y "
+                    + "cuántas caras dura (renglón «Caja de mantenimiento»), y luego aplica."
+                : "Todavía no hay datos suficientes: los niveles de tinta tienen que bajar al menos 3 puntos.");
         var cal = costos.Calibration;
         foreach (var c in canales)
         {
@@ -744,7 +763,23 @@ public sealed class ServicioImpresora(DbContext db, IPosParaImpresiones pos)
         else
         {
             var nuevos = propios?.Copia() ?? new CostosDeImpresora();
-            nuevos.Calibracion = new CalibracionDeImpresora { Calibration = cal, PaginasPorCaja = caja ?? nuevos.Calibracion?.PaginasPorCaja };
+            if (nuevos.Consumibles is { } suyos)
+            {
+                // Con sus propios consumibles, las caras por caja van en su caja de Costos, como las de la 1 en los de la sucursal: lo último que
+                // se escribe (aquí o en Costos) es lo que se cobra y lo que se ve (revisión de #404, D2). Sin caja en Costos no llegan aquí.
+                var enSuCaja = false;
+                if (caja is { } paginas && suyos.Maintenance is { PagesPerBox: > 0 } suCaja)
+                {
+                    suCaja.PagesPerBox = paginas;
+                    enSuCaja = true;
+                }
+                nuevos.Calibracion = new CalibracionDeImpresora
+                {
+                    Calibration = cal, PaginasPorCaja = enSuCaja ? null : caja ?? nuevos.Calibracion?.PaginasPorCaja,
+                };
+            }
+            else
+                nuevos.Calibracion = new CalibracionDeImpresora { Calibration = cal, PaginasPorCaja = caja ?? nuevos.Calibracion?.PaginasPorCaja };
             await GuardarPropiosAsync(impresora, nuevos, "Calibración", ct);
             await db.SaveChangesAsync(ct);
         }

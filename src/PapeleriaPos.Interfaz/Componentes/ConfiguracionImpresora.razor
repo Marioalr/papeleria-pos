@@ -1864,7 +1864,7 @@ else
                         </table>
                         @if (PerfilesImpresora.De(impresora.Perfil).ConCajaDeMantenimiento || cal.PaginasPorCaja is not null)
                         {
-                            <p class="nota">
+                            <p class="nota" id="@($"cal-caja-{impresora.Numero}")">
                                 Caja de mantenimiento: @(cal.PaginasPorCaja is { } p ? $"{p:N0} caras por caja según la impresora" : "todavía sin datos")@(CajaHoy(impresora, cal) is { } cajaHoy ? $" ({cajaHoy})." : ".")
                             </p>
                         }

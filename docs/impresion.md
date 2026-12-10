@@ -587,8 +587,10 @@ correcto») y «un papel por defecto en configuración, ese papel se elige si no
 El dueño (2026-11-28): para no esperar a que el POS junte sus propios datos (al menos 10 puntos por tinta), la calibración de cada impresora
 también se escribe a mano: Configuración › Impresoras e impresiones › Calibración de la tinta › «Escribir a mano». Lleva la corrección de
 cada tinta (1 es sin corregir; de 0.2 a 6, lo mismo que se permite con datos confiables) y, si tiene, las caras por caja de mantenimiento.
-Se guarda como «Aplicar» (la 1, con los cartuchos de la sucursal, en los costos de la sucursal; las demás en lo suyo) y la medición sigue
-igual: lo que mide el POS es la tinta real contra la del cálculo sin corregir, así que después se puede aplicar encima. Solo con
+Se guarda como «Aplicar» (la 1, con los cartuchos de la sucursal, en los costos de la sucursal; las demás en lo suyo).
+Las caras por caja, escritas o medidas, en una impresora con sus propios consumibles (la L5590) van a su caja de Costos y solo
+cuando su caja ya está ahí: lo último que se escribe, en Costos o aquí, es lo que se ve y lo que se cobra (revisión de #404). La medición
+sigue igual: lo que mide el POS es la tinta real contra la del cálculo sin corregir, así que después se puede aplicar encima. Solo con
 «Configurar la impresora»; lo que se puso va a la bitácora. Con Control Print en la caja 2, la 1 se sigue calibrando allá.
 
 Lo que midió Control Print en su WF-6590 (sus datos del 2026-11-20, de 137 a 140 puntos por tinta, «confiable»): negro 0.529, cian 3.995,
