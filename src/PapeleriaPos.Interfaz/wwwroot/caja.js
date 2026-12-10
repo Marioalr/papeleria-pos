@@ -396,6 +396,13 @@ function teclaDePagina(e) {
         e.preventDefault();
         return;
     }
+    // Ctrl+Supr en un campo con data-ctrl-supr (la cantidad de Inventario › Conteos del celular, 2026-12-10): es del campo, que quita el
+    // producto (su @onkeydown). Sin la tecla del navegador, que borraba el número (el cursor lo deja seleccionado al llegar) y «Regresar»
+    // lo traía vacío; pero sin detenerla: le llega a la página. Con Shift o Alt también, como la pantalla, que quita con Ctrl sin ver más.
+    if (tecla === 'Delete' && e.ctrlKey && e.target instanceof HTMLElement && e.target.dataset?.ctrlSupr !== undefined) {
+        e.preventDefault();
+        return;
+    }
     // Esc en un campo con data-esc (el nombre del departamento nuevo en la ficha, 2026-11-21): es del campo (cancela lo suyo), no
     // cierra la ficha ni la página.
     if (tecla === 'Escape' && e.target instanceof HTMLElement && e.target.dataset?.esc !== undefined) return;

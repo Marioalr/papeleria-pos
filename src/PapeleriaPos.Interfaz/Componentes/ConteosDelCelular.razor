@@ -295,7 +295,7 @@ else
                         <td class="num">
                             @if (r.Superado is null && !quitado)
                             {
-                                <input id="cel-cant-@indice" data-numero class="umbral" inputmode="decimal" aria-label="@($"Contado de «{r.Descripcion}»")"
+                                <input id="cel-cant-@indice" data-numero data-ctrl-supr class="umbral" inputmode="decimal" aria-label="@($"Contado de «{r.Descripcion}»")"
                                        aria-describedby="@(r.YaContado is null ? null : $"cel-ya-contado-{indice}")"
                                        value="@_cantidades.GetValueOrDefault(r.VarianteId)"
                                        @oninput="e => _cantidades[r.VarianteId] = e.Value?.ToString() ?? string.Empty"

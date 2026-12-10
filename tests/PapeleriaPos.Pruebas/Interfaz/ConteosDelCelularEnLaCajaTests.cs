@@ -659,4 +659,33 @@ public sealed class ConteosDelCelularEnLaCajaTests : IDisposable
         Assert.Equal((25m, 3m), (await HayAsync(c, lapiz), await HayAsync(c, goma)));
         Assert.Empty(p.Errores);
     }
+
+    /// <summary>
+    /// Cada cantidad lleva data-ctrl-supr (2026-12-10): con esa marca, caja.js no deja que el Ctrl+Supr del navegador borre el número
+    /// seleccionado antes de que la pantalla quite el producto (sin ella, «Regresar» lo traía vacío). La regla la fija el caso 29 de
+    /// CajaJs/prueba-caja.mjs; lo del navegador, Marionette (en el PR). Aquí no se ve: esta pantalla no hace lo del navegador.
+    /// </summary>
+    [Fact]
+    public async Task Cada_cantidad_lleva_la_marca_para_que_Ctrl_Supr_no_borre_el_numero()
+    {
+        await using var c = await PrepararAsync();
+        var goma = await ProductoAsync(c, "Goma de la caja", 4);
+        var regla = await ProductoAsync(c, "Regla de la caja", 10);
+        await MandarAsync(c, null, new RenglonMandado(goma.VarianteId, goma.Pieza, null, 3000), new RenglonMandado(regla.VarianteId, regla.Pieza, null, 9000));
+
+        await using var p = await InventarioAsync(c, c.Encargado, TareaInventario.ConteosDelCelular);
+        await p.EsperarElementoAsync("cel-lista-0");
+        await p.OprimirAsync(await p.PorIdAsync("cel-lista-0"));
+        await p.EsperarElementoAsync("cel-cant-0");
+        await FocoEnAsync(c, "#cel-cant-0");
+        async Task<object?> Marca(string id) => (await p.PorIdAsync(id)).Atributos.GetValueOrDefault("data-ctrl-supr");
+        Assert.Equal((true, true), (await Marca("cel-cant-0"), await Marca("cel-cant-1")));
+        // Quitado con Ctrl+Supr y de regreso («Regresar»): el campo vuelve con su número y con la marca.
+        await CtrlAsync(p, "cel-cant-0", "Delete");
+        await FocoEnAsync(c, "#cel-cant-1");
+        await p.OprimirAsync(await p.PorIdAsync("cel-quitar-0"));
+        await FocoEnAsync(c, "#cel-cant-0");
+        Assert.Equal(("3", true), ((await p.PorIdAsync("cel-cant-0")).Valor, await Marca("cel-cant-0")));
+        Assert.Empty(p.Errores);
+    }
 }
