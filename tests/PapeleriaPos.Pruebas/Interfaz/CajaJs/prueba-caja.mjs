@@ -1356,4 +1356,23 @@ console.log('ok 27: el «!» de los avisos con Alt+A y sus teclas');
 }
 console.log('ok 28: el signo doble manda «5++», «2--», «40**» y «$20**» sin Enter, nunca a media ráfaga');
 
+// 29) Ctrl+Supr en la cantidad de Inventario › Conteos del celular (data-ctrl-supr, 2026-12-10): es del campo, que quita el producto (su
+// @onkeydown); sin la tecla del navegador, que borraba el número seleccionado y «Regresar» lo traía vacío. Con Shift o Alt también, como
+// la pantalla. A la pantalla no va nada. En otro campo de la página, y Supr solo en el marcado, la tecla sigue siendo del navegador.
+caja.ventanaAbierta(false);
+caja.paginaAbierta(true);
+const laCantidadDelConteo = new HTMLInputElement({ id: 'cel-cant-0', dataset: { numero: '', ctrlSupr: '' }, value: '8' });
+documento.activo = laCantidadDelConteo;
+const antesDeCtrlSupr = llamadas.length;
+assert.equal(tecla(laCantidadDelConteo, 'Delete', 160000, { ctrlKey: true }), true);
+assert.equal(tecla(laCantidadDelConteo, 'Delete', 160100, { ctrlKey: true, shiftKey: true }), true);
+assert.equal(tecla(laCantidadDelConteo, 'Delete', 160200, { ctrlKey: true, altKey: true }), true);
+assert.equal(tecla(laCantidadDelConteo, 'Delete', 160300), false);
+const otroCampoSinMarca = new HTMLInputElement({ id: 'agregar-cantidad', dataset: { numero: '' }, value: '8' });
+documento.activo = otroCampoSinMarca;
+assert.equal(tecla(otroCampoSinMarca, 'Delete', 160400, { ctrlKey: true }), false);
+assert.equal(llamadas.length, antesDeCtrlSupr);
+caja.paginaAbierta(false);
+console.log('ok 29: Ctrl+Supr en la cantidad del conteo es del campo, sin la tecla del navegador');
+
 console.log('todo ok');
