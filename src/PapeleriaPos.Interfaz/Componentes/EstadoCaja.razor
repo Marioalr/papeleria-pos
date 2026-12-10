@@ -83,6 +83,15 @@
             <Ico Nombre="escaner" /><span class="vn-chip-texto">@lector.Chip</span>
         </span>
     }
+    @if (_archivo is { Avisos.Count: > 0 } archivo)
+    {
+        @* Una llave repetida en caja.json (2026-12-09): la caja usa la de abajo y abre igual, pero ya no en silencio. Como el del lector: si
+           arriba no cabe, se corta el final; completo en su aria-label y en su title, y en Configuración › Acerca de › caja.json. *@
+        <span class="vn-chip-estado aviso" id="chip-caja-json" aria-label="caja.json con una llave repetida"
+              title="@string.Join(" ", archivo.Avisos) Está completo en Configuración › Acerca de › caja.json.">
+            <Ico Nombre="alerta" /><span class="vn-chip-texto">caja.json con una llave repetida</span>
+        </span>
+    }
     @if (_porCobrar > 0)
     {
         @* Compacto queda «Impresiones» con su cuenta, como la tecla de abajo (F2 Impresiones), y si aun así falta, la cuenta. *@
@@ -238,8 +247,14 @@
         if (_lector is not null)
             _lector.CambioDeEstado += AlCambiar;
         Cola.Cambio += AlCambiar;
+        // Si la caja reescribe caja.json (al darse de alta o sola), el chip de la llave repetida se quita (revisión del #397).
+        _archivo = Servicios.GetService<ArchivoDeLaCaja>();
+        if (_archivo is not null)
+            _archivo.Cambio += AlCambiar;
         _ = VigilarAsync();
     }
+
+    private ArchivoDeLaCaja? _archivo;
 
     private void AlCambiar() => _ = InvokeAsync(Pintar);
 
@@ -296,6 +311,8 @@
         if (_lector is not null)
             _lector.CambioDeEstado -= AlCambiar;
         Cola.Cambio -= AlCambiar;
+        if (_archivo is not null)
+            _archivo.Cambio -= AlCambiar;
         await _alto.CancelAsync();
         _alto.Dispose();
     }

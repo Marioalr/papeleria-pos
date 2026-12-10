@@ -161,6 +161,26 @@ public sealed class CajaJsonTests : IDisposable
         Assert.True(File.Exists(CajaJson.RutaDeAntes(_datos.Ruta)));
     }
 
+    /// <summary>
+    /// Con una llave repetida (2026-12-09, la de la caja 2: «ColasImpresion» agregada y abajo el null), también con otras mayúsculas, el
+    /// instalador no la reescribe: lo dice y no cambia nada (<c>Json.Objeto</c>). Así no deja escoger por su cuenta cuál de las dos queda.
+    /// </summary>
+    [Theory]
+    [InlineData("\"ColasImpresion\": null", "trae una clave repetida")]
+    [InlineData("\"colasimpresion\": null", "trae dos veces «colasimpresion» (una con otras mayúsculas)")]
+    public void Con_una_llave_repetida_no_se_toca_y_lo_dice(string abajo, string dice)
+    {
+        var texto = PapeleriaPos.Pruebas.Interfaz.LlavesRepetidasTests.ComoQuedo.Replace("  \"ColasImpresion\": null", $"  {abajo}");
+        Escribir(texto);
+
+        var error = Assert.Throws<FormatException>(() => CajaJson.Escribir(_datos.Ruta, new Respuestas { Rol = RolDeLaPc.Principal, Cola = "Cola de la 1" }));
+
+        Assert.Contains("caja.json", error.Message);
+        Assert.Contains(dice, error.Message);
+        Assert.Equal(texto, File.ReadAllText(Ruta));
+        Assert.False(File.Exists(Ruta + ".anterior"));
+    }
+
     [Fact]
     public void Mal_escrita_no_se_toca()
     {
