@@ -1,2 +1,2 @@
 Capturas del PR #402 («Medidas» en Juntar imágenes). No se fusiona: solo imágenes.
-Tomadas con Firefox sin pantalla (Marionette), 840 × 600, con teclas de verdad, sobre a332b918 + el renglón propio.
+Tomadas con Firefox sin pantalla (Marionette), 840 × 600, con teclas de verdad, sobre 78481c37.
