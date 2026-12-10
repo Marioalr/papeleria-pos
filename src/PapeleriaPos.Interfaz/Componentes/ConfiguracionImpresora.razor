@@ -2288,6 +2288,8 @@ else
                     await Cliente.PonerCalibracionAsync(Caja.SucursalId, numero, new SolicitudCalibracionAMano(Sesion.UsuarioId, k, c, m, y, caja))))
             {
                 (_aMano, _avisoTexto) = (null, "Calibración guardada: las impresiones nuevas de esa impresora ya salen con ella.");
+                // Las caras por caja pudieron ir a su caja de Costos (revisión de #404, S1): el renglón muestra las que se cobran.
+                await CargarCostosAsync();
                 StateHasChanged();
                 await (_modulo ??= new ModuloCaja(Js)).EnfocarAsync($"#cal-mano-{numero}");
             }
@@ -2308,7 +2310,10 @@ else
             if (await HacerAsync(Campo(Calibracion, numero), async () => _calibraciones[numero] = ConLoDeSiempre
                     ? await Cliente.AplicarCalibracionAsync(Caja.SucursalId, new SolicitudCalibracion(Sesion.UsuarioId))
                     : await Cliente.AplicarCalibracionAsync(Caja.SucursalId, numero, new SolicitudCalibracion(Sesion.UsuarioId))))
+            {
                 (_porAplicar, _avisoTexto) = (null, "Corrección aplicada: las impresiones nuevas de esa impresora ya salen con ella.");
+                await CargarCostosAsync();
+            }
         }
         finally
         {
