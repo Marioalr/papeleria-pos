@@ -3360,7 +3360,7 @@ comillas, sus palabras. Salvo lo que dice otra cosa, está por hacer: va en las 
 | **D12. Qué agregar al puente** ([sección 8.3](auditorias/auditoria-2-informe.md#83-lo-que-conviene-agregar-al-puente-si-la-convivencia-se-alarga)) | «lo recomendado y las ventas de eleventa» | Los puntos 1 (aviso de lo cambiado en eleventa con el POS mandando) y 2 (lo que quedó negativo en eleventa) ya, y también el 3: las ventas cobradas en eleventa, al historial del POS |
 | **D13. Devolución parcial de una promoción** (A13-02) | «recomendado» | Se recalculan las promociones (3×2, segundo a mitad); el mayoreo, como eleventa mientras convivan |
 | **D15. La meta de memoria del servicio** (A4-01) | «la principal tiene memoria de sobra, pero la caja 2 no, aun así 500 no creo que sea problemático y más importante sería cuidar los recursos del cpu, aun así anota medir aunque dudo que se pueda hacer pronto» | La meta sube a unos 500 MB; importa más cuidar el procesador. Medir queda anotado, sin fecha |
-| **El catálogo y recibir, juntos** (A0-01) | «al prender uno se prenden los dos» | «El POS manda en el catálogo» y «Recibir mercancía en el POS» se prenden juntos ([catálogo único](propuestas/central-catalogo-unico.md)). **Reemplazado el 2026-12-04:** los dos pasan a ser un solo interruptor temporal ([terminar el puente](#2026-12-04-terminar-el-puente-con-eleventa)); el A0-01 desaparece con su PR 3 |
+| **El catálogo y recibir, juntos** (A0-01) | «al prender uno se prenden los dos» | «El POS manda en el catálogo» y «Recibir mercancía en el POS» se prenden juntos ([catálogo único](propuestas/central-catalogo-unico.md)) |
 | **El central por `https://`** (AD-01, punto 3 de su arreglo) | «https me parece bien» | `https://` se acepta, con la validación normal del certificado; `http://` sigue solo en NetBird o la misma PC. En `main` con el #324 |
 | **Las pruebas del puente en el CI** (A3-01) | «Opción a» | Firebird corre en el CI |
 | **Los pasos propios del central:** 6 (el cuadre), 8 (el servidor de verdad) y 9 (encenderlo) | «sí, arráncalo si ya se puede» | Se arrancan. Diseño del paso 6 aprobado por el dueño al fusionar el #327 ([el cuadre](propuestas/central-cuadre.md)); 6a (#335), 6b (#339) y 6c (#349) en `main`; 6d en programación. Para el 9, primero `"Central": { "Activo": true }` en el `servicio.json` de la caja principal |
@@ -3478,7 +3478,8 @@ El código arrancó el 2026-12-11 (el dueño: «Sí, arráncalo»).
 | Altas y paquetes | El POS da de alta en eleventa lo que se crea aquí, aunque el interruptor esté apagado, con su «Nombre en eleventa», y después le manda la existencia que ya tiene. En «Recibir con factura», la casilla «Producto propio en eleventa»; al convertir una caja que ya existe, «Preguntar cuántas hay». Se quita «Darlo de alta aquí» de Ventas (el dueño: «esa función no la necesito») | PR 5 |
 
 **Cuándo:** los cinco van dentro de 2E y antes del central (respuesta del dueño: «Sí, antes del central»). Antes del código, un PR
-de documentos. Del primer PR de 2E salieron A0-01, A11-53 y A11-03, que entran con los PR 2 y 3.
+de documentos. Del primer PR de 2E salieron A0-01, A11-53 y A11-03, que entran con los PR 2 y 3. Con el PR 3, «al prender
+uno se prenden los dos» (A0-01, [arriba](#2026-12-03-lo-que-decidió-el-dueño-sobre-la-auditoría-2)) queda en un solo interruptor.
 
 **Las otras respuestas del dueño:** si eleventa no contesta al prender, «Prender con aviso»; «Compras y notas» va bajo el
 interruptor junto con «Recibir mercancía» («Las dos»); «Recibir con factura» con el interruptor apagado pregunta al recibir
