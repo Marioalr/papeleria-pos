@@ -112,6 +112,63 @@ public sealed class CobroConTecladoTests : IDisposable
         Assert.Empty(v.Pantalla.Errores);
     }
 
+    [Fact]
+    public async Task F1_y_F2_dejan_de_cobrar_al_salir_del_cobro_o_llegar_a_otro_campo_sin_F12()
+    {
+        await using var servicio = await ServicioDePrueba.CrearAsync();
+        await using var v = await VentaConCopia.AbrirAsync(servicio, _baseLocal, quien: ("dueno", "3333"));
+        var (a, b) = v.DosDeLaCopia();
+        await v.EscanearAsync(a.Codigo!);
+
+        // Sin F12, llegar al botón «Cobrar» o a «Tarjeta» con Tab o clic no convierte F1 ni F2 en teclas de cobro.
+        await v.Pantalla.DispararAsync(await v.Pantalla.PorIdAsync("cobrar-nuevo"), "onfocus", new FocusEventArgs { Type = "focus" });
+        await Tecla(v, "F1-cobro", "");
+        await SinCobrarAsync(v, servicio, 0);
+        Assert.Contains("F1 y F2 cobran después de F12. Aquí, Enter cobra.", await Texto(v));
+        await Tecla(v, "F2-cobro", "");
+        await v.Pantalla.EsperarElementoAsync("imp-agrandar");
+        await Tecla(v, "Escape");
+
+        // F12 y luego volver al cuadro de captura: el F12 de antes se olvida.
+        await Tecla(v, "F12-pago", "");
+        await v.Pantalla.DispararAsync(await v.Pantalla.PorIdAsync("codigo"), "onfocus", new FocusEventArgs { Type = "focus" });
+        await SinF12EnPagoConAsync(v);
+        await Tecla(v, "F1-cobro", "");
+        await SinCobrarAsync(v, servicio, 0);
+
+        // F12 y abrir y cerrar un panel (Ctrl+L): al regresar al cobro con clic o Tab, F1 y F2 ya no cobran.
+        await Tecla(v, "F12-pago", "");
+        await Tecla(v, "Ctrl+L", "");
+        await v.Pantalla.EsperarAsync(t => t.Contains("Cliente del ticket"), "el panel de clientes");
+        await Tecla(v, "Escape");
+        await SinF12EnPagoConAsync(v);
+        await Tecla(v, "F2-cobro", "");
+        await v.Pantalla.EsperarElementoAsync("imp-agrandar");
+        await Tecla(v, "Escape");
+        await SinCobrarAsync(v, servicio, 0);
+
+        // F12 e ir a Productos (F3) y regresar (F1): también se olvida.
+        await Tecla(v, "F12-pago", "");
+        await Tecla(v, "F3", "");
+        await Tecla(v, "F1", "");
+        await SinF12EnPagoConAsync(v);
+        await Tecla(v, "F1-cobro", "");
+        await SinCobrarAsync(v, servicio, 0);
+
+        // F12 y escanear otro producto con el cursor en el cobro: regresa a la captura y olvida el F12.
+        await Tecla(v, "F12-pago", "");
+        await v.Pantalla.Dispatcher.InvokeAsync(() => v.Venta.EscaneoEnPago(b.Codigo!));
+        await v.Pantalla.EsperarAsync(t => t.Contains(b.Descripcion), "el segundo producto en el ticket");
+        await SinF12EnPagoConAsync(v);
+        await Tecla(v, "F1-cobro", "");
+        Assert.Equal(0, await CobradasAsync(servicio));
+
+        // Ya con el cursor en «Pagó con», F12 sí cobra.
+        await Tecla(v, "F12", "");
+        await EsperarCobradasAsync(servicio, 1);
+        Assert.Empty(v.Pantalla.Errores);
+    }
+
     // ── Esc en el cobro ─────────────────────────────────────────────────────
 
     [Fact]
@@ -145,6 +202,43 @@ public sealed class CobroConTecladoTests : IDisposable
         }
 
         // El siguiente F12 empieza en blanco: Enter cobra todo en efectivo, sin lo que se quitó.
+        await Tecla(v, "F12-pago", "");
+        await Tecla(v, "Enter-cobro");
+        await EsperarCobradasAsync(servicio, 1);
+        using var db = servicio.Base();
+        var venta = await db.Ventas.Include(x => x.Cobros).AsNoTracking().SingleAsync(x => x.PagadaUtc != null);
+        Assert.Equal(FormaPago.Efectivo, Assert.Single(venta.Cobros).Forma);
+        Assert.Empty(v.Pantalla.Errores);
+    }
+
+    [Fact]
+    public async Task Esc_en_el_cobro_quita_varias_formas_juntas_y_espera_si_la_nota_esta_abierta()
+    {
+        await using var servicio = await ServicioDePrueba.CrearAsync();
+        await using var v = await VentaConCopia.AbrirAsync(servicio, _baseLocal);
+        var (a, _) = v.DosDeLaCopia();
+        await v.EscanearAsync("5*" + a.Codigo!);
+
+        // Tarjeta por una parte y transferencia por el resto, más la nota abierta (F4).
+        await Tecla(v, "F12-pago", "");
+        await Tecla(v, "Alt+T");
+        await v.Pantalla.EscribirAsync("pago-monto-0", "1.00");
+        await Tecla(v, "Alt+R");
+        await v.Pantalla.PorIdAsync("pago-monto-1");
+        await Tecla(v, "F4-cobro");
+        await v.Pantalla.EsperarElementoAsync("nota-ticket");
+
+        // El primer Esc solo cierra la nota; el segundo sale del cobro y quita las dos formas.
+        await Tecla(v, "Escape");
+        Assert.DoesNotContain((await v.Pantalla.LeerAsync()).Elementos, e => e.Id == "nota-ticket");
+        Assert.Contains("Tarjeta (terminal)", await Texto(v));
+        Assert.Contains("Transferencia", await Texto(v));
+
+        await Tecla(v, "Escape");
+        Assert.DoesNotContain("Tarjeta (terminal)", await Texto(v));
+        Assert.DoesNotContain("Transferencia", await Texto(v));
+        await v.Pantalla.PorIdAsync("pago-nuevo");
+
         await Tecla(v, "F12-pago", "");
         await Tecla(v, "Enter-cobro");
         await EsperarCobradasAsync(servicio, 1);
@@ -190,6 +284,38 @@ public sealed class CobroConTecladoTests : IDisposable
         await v.Pantalla.EsperarAsync(t => t.Contains("Turno de Cajero de prueba cerrado"), "el turno cerrado");
         Assert.Null(await v.Cliente.TurnoAsync(v.Caja.Id));
         Assert.DoesNotContain((await v.Pantalla.LeerAsync()).Elementos, e => e.Id == "salir-impresiones");
+        Assert.Empty(v.Pantalla.Errores);
+    }
+
+    [Fact]
+    public async Task Salir_avisa_en_singular_una_impresion_de_otra_pc_y_no_avisa_sin_pendientes()
+    {
+        await using var servicio = await ServicioDePrueba.CrearAsync();
+        await using var v = await VentaConCopia.AbrirAsync(servicio, _baseLocal);
+
+        // Sin impresiones por cobrar no aparece el aviso.
+        await Tecla(v, "Ctrl+S");
+        await v.Pantalla.EsperarElementoAsync("corte-contado");
+        await Task.Delay(150);
+        Assert.DoesNotContain((await v.Pantalla.LeerAsync()).Elementos, e => e.Id == "salir-impresiones");
+        await Tecla(v, "Escape");
+
+        // Una sola impresión en otra caja de la misma sucursal: «Salir» la avisa en singular.
+        var otraCaja = new Caja { SucursalId = v.Caja.SucursalId, Nombre = "Caja de las copias", Serie = "Q" };
+        using (var db = servicio.Base())
+        {
+            db.Cajas.Add(otraCaja);
+            await db.SaveChangesAsync();
+        }
+        var http = servicio.Fabrica.CreateClient();
+        var deOtra = ApiDeImpresoras.Trabajo(v.Caja, "Solo en la otra caja.pdf", 1, DateTime.UtcNow, null) with { CajaId = otraCaja.Id, Pc = "OTRA-PC" };
+        await ApiDeImpresoras.Leer<object>(await http.PostAsJsonAsync("api/impresiones", deOtra));
+
+        await Tecla(v, "Ctrl+S");
+        await v.Pantalla.EsperarElementoAsync("corte-contado");
+        var aviso = await v.Pantalla.EsperarElementoAsync("salir-impresiones");
+        Assert.Equal("Queda 1 impresión por cobrar en la sucursal, de todas las PC (F2). El turno se puede cerrar igual.",
+            PantallaSinNavegador.Limpio(aviso.Texto));
         Assert.Empty(v.Pantalla.Errores);
     }
 }
