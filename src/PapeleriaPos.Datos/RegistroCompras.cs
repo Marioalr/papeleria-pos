@@ -246,6 +246,8 @@ public sealed class RegistroCompras(PosDbContext db, bool lecturaDeEleventa = fa
             throw new InvalidOperationException($"Esa factura ya se cargó en la compra {otra.FolioTexto}.");
 
         var avisos = leido.Avisos.ToList();
+        if (leido.Tipo == TipoDocumentoProveedor.Xml)
+            avisos.AddRange(await FacturasQueSeSustituyen.RevisarAlCargarAsync(db, compra.SucursalId, leido.Uuid, leido.RfcEmisor, leido.SustituyeA, ct));
         var proveedor = await db.Proveedores.FindAsync([compra.ProveedorId], ct) ?? throw new InvalidOperationException("El proveedor ya no existe.");
         if (leido.RfcEmisor is { } rfc)
         {
@@ -590,16 +592,29 @@ public sealed class RegistroCompras(PosDbContext db, bool lecturaDeEleventa = fa
     /// <summary>
     /// Lo contado entra al kardex con el costo de la nota (lo que faltó no entra ni se paga: se reclama; lo que no viene
     /// en la nota entra a su último costo). Cada proveedor guarda su último costo por unidad base. Las diferencias y lo
-    /// que quedó debajo del margen mínimo van a la bitácora y por Telegram al dueño. Las existencias se leen ya con el candado
-    /// de escritura tomado (revisión del PR #138): lo que se agregue o se venda mientras tanto espera, en lugar de perderse.
+    /// que quedó debajo del margen mínimo van a la bitácora y por Telegram al dueño. Con el candado de escritura tomado antes
+    /// de leer la compra (SQLite: BEGIN IMMEDIATE; auditoría 2, A13-50): dos cierres a la vez esperan en fila y el segundo
+    /// regresa la compra ya cerrada sin entrar otra vez al kardex.
     /// </summary>
     public async Task<CompraDto> CerrarAsync(Guid compraId, Guid usuarioId, CancellationToken ct = default)
     {
-        var compra = await CompraAsync(compraId, ct);
-        await RequerirCosteoAsync(usuarioId, compra.SucursalId, ct);
-        await RecibirConEleventa.RevisarAsync(db, lecturaDeEleventa, aEleventa, ct);
-        await CerrarAsync(compra, usuarioId, AccionControlada.CostearCompra, moverExistencias: true, cajaId: null, ct);
-        return (await DetalleAsync(compra.Id, usuarioId, ct))!;
+        await using var transaccion = await db.Database.BeginTransactionAsync(ct);
+        try
+        {
+            var compra = await CompraAsync(compraId, ct);
+            await RequerirCosteoAsync(usuarioId, compra.SucursalId, ct);
+            if (compra.Estado == EstadoCompra.Cerrada)
+                return (await DetalleAsync(compra.Id, usuarioId, ct))!;
+            await RecibirConEleventa.RevisarAsync(db, lecturaDeEleventa, aEleventa, ct);
+            await CerrarAsync(compra, usuarioId, AccionControlada.CostearCompra, moverExistencias: true, cajaId: null, ct);
+            await transaccion.CommitAsync(ct);
+            return (await DetalleAsync(compra.Id, usuarioId, ct))!;
+        }
+        catch
+        {
+            db.ChangeTracker.Clear();
+            throw;
+        }
     }
 
     /// <summary>

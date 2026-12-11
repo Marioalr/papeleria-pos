@@ -117,6 +117,7 @@ public sealed class RegistroFacturas(PosDbContext db, bool lecturaDeEleventa = f
             throw new InvalidOperationException($"Esa factura ya se cargó en la compra {otra.FolioTexto}{(otra.SucursalId == s.SucursalId ? "" : " de otra sucursal")}.");
 
         var avisos = leido.Avisos.ToList();
+        avisos.AddRange(await FacturasQueSeSustituyen.RevisarAlCargarAsync(db, s.SucursalId, uuid, rfc, leido.SustituyeA, ct));
         var proveedor = await ProveedorAsync(rfc, leido.NombreEmisor, s, avisos, ct);
         var compras = Compras;
         var renglones = await compras.RenglonesAsync(proveedor.Id, leido, avisos, ct);
@@ -231,6 +232,7 @@ public sealed class RegistroFacturas(PosDbContext db, bool lecturaDeEleventa = f
                     if (await db.ComprasDocumentos.AsNoTracking().Where(d => d.CompraId != compra.Id && uuids.Contains(d.Uuid))
                             .Join(db.Compras, d => d.CompraId, c => c.Id, (d, c) => c).FirstOrDefaultAsync(c => c.Estado == EstadoCompra.Cerrada, ct) is { } yaRecibida)
                         throw new InvalidOperationException($"Esa factura ya entró en la compra {yaRecibida.FolioTexto}: no se recibe dos veces.");
+                    await FacturasQueSeSustituyen.RevisarAlRecibirAsync(db, compra, ct);
                     // Lo emparejado a mano: la próxima factura de este proveedor ya llega así (y un código de barras nuevo, al producto).
                     var compras = Compras;
                     foreach (var r in compra.Renglones.Where(r => r is { DelDocumento: true, PresentacionId: { } } && r.PresentacionId != r.PresentacionReconocidaId))
