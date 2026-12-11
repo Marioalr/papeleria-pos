@@ -315,7 +315,9 @@ que no quede en el historial del portapapeles de Windows, y se borra al terminar
 - **Si el documento no sale** (el sitio falló, el PDF no abre, no apareció la persona), no se agrega nada.
 - **En el piloto, la línea llega a eleventa con su producto,** como hoy las impresiones llegan como IMP. CURP ($10) y
   RECIBO ($15) ya existen allá; los nuevos (cita de verificación, IMSS) necesitan su producto en eleventa o un
-  «TRÁMITE» general (decisión del dueño).
+  «TRÁMITE» general (decisión del dueño). Con la terminación del puente (su PR 5,
+  [plan](plan.md#2026-12-04-terminar-el-puente-con-eleventa)), el producto nuevo se crea en Productos (F3) y el POS lo da de alta
+  en eleventa con su «Nombre en eleventa», aunque el interruptor esté apagado: nadie lo captura dos veces.
 
 ### Compartir
 
@@ -825,7 +827,7 @@ que él ya decidió. La 13, el recibo de CFE, es de un estudio sin código: qued
 | 2 | Cuándo | Después de alcanzar a eleventa, porque eleventa no tiene trámites. Si el piloto lo permite, la CURP lista antes del pico de febrero de 2027 | Decidido, por revisar: la CURP ya está (el dueño la pidió hoy como función extra); lo demás, después de alcanzar a eleventa |
 | 3 | (a) o (b) | (a): el cajero escribe en la página oficial; para el pico, la cola con copiar y pegar. Nada de llenar por script | Decidido, por revisar: (a). La cola del pico, todavía no. **2026-12-08, el dueño: opción 2.** La CURP se escanea o se teclea en la caja; el POS la revisa y la copia; el cajero da Ctrl+V y Enter en la página oficial ([La CURP, escaneada o tecleada en la caja](#la-curp-escaneada-o-tecleada-en-la-caja)). El POS nunca llena la página: la opción 3 (llenarla por script) quedó cerrada |
 | 4 | Qué incluye el precio | La CURP a $10 con la primera copia; las copias extra, al precio de la impresión. «Solo compartir», también $10: el servicio es el mismo | Decidido, por revisar, así: la primera copia va como «T-0042 · CURP» (incluida) y las de más, en F2. Revisión de servicios/curp: en F2 solo en la impresora que mide el agente; en otra de la caja, la caja dice que se cobren a mano. Segunda revisión: lo anotado se recuerda un día, también en la base de la caja; lo que salga después, en F2 (sin miniatura). |
-| 5 | Los productos en eleventa | CURP y RECIBO ya existen; para lo nuevo, un producto por trámite (se ve mejor en los reportes que un «TRÁMITE» general) | Decidido, por revisar: la CURP se cobra con el producto de código «CURP» |
+| 5 | Los productos en eleventa | CURP y RECIBO ya existen; para lo nuevo, un producto por trámite (se ve mejor en los reportes que un «TRÁMITE» general) | Decidido, por revisar: la CURP se cobra con el producto de código «CURP». Con la terminación del puente, el producto de un trámite nuevo se crea en el POS y el POS lo da de alta en eleventa |
 | 6 | El rápido CURP (Alt+2) | Que abra el trámite, con un «Solo cobrar» para cuando el cliente trae su propio archivo (vende las 10 impresiones, como hoy) | Decidido, por revisar, así. Con la cantidad antes («2» y Alt+2) cobra directo, como antes |
 | 7 | Compartir | WhatsApp a mano y USB. El correo, después y solo si se pide. El QR por Wi-Fi, no | Decidido, por revisar: «Copiar para WhatsApp» y «Guardar en USB» (revisión de servicios/curp: directo a la memoria, sin ventana de «Guardar como»; sin memoria, no se entrega). Segunda revisión: dice en qué memoria (su nombre y su letra). |
 | 8 | Cuándo se cobra en el pico | Al entregar, como hoy: sin documento no hay cobro | Decidido, por revisar: al entregar (imprimir o compartir), también fuera del pico |
