@@ -85,13 +85,25 @@ public static class BaseDeDatos
     }
 
     /// <summary>
-    /// Pone los ajustes contra apagones (<see cref="AjustesContraApagones"/>: <c>synchronous=FULL</c> y <c>busy_timeout</c>)
-    /// en una conexión ya abierta, las que no pasan por EF Core (<see cref="PosDbContext"/> lo hace solo en las suyas).
+    /// Lo que se borra o se reemplaza queda en ceros en el archivo (auditoría 2, A6-14): sin esto, SQLite solo marca la página como libre
+    /// y lo de antes sigue ahí, y pasa a cada respaldo (que copia la base página por página, también las libres). Así la miniatura que se
+    /// quita a los 7 días se va de verdad, y también la copia de antes que deja cualquier cambio a esa impresión (cobrarla la reescribe).
+    /// Solo escribe de más al soltar páginas completas, lo que casi no pasa en la venta.
+    /// </summary>
+    public const string LoBorradoEnCeros = "PRAGMA secure_delete=ON;";
+
+    /// <summary>Lo que se ejecuta en cada conexión a la base al abrirla: los ajustes contra apagones y <see cref="LoBorradoEnCeros"/>.</summary>
+    internal static readonly string AlAbrir = $"{AjustesContraApagones.Pragmas} {LoBorradoEnCeros}";
+
+    /// <summary>
+    /// Pone los ajustes contra apagones (<see cref="AjustesContraApagones"/>: <c>synchronous=FULL</c> y <c>busy_timeout</c>) y
+    /// <see cref="LoBorradoEnCeros"/> en una conexión ya abierta, las que no pasan por EF Core (<see cref="PosDbContext"/> lo hace solo en las
+    /// suyas).
     /// </summary>
     public static void Ajustar(DbConnection conexion)
     {
         using var comando = conexion.CreateCommand();
-        comando.CommandText = AjustesContraApagones.Pragmas;
+        comando.CommandText = AlAbrir;
         comando.ExecuteNonQuery();
     }
 
@@ -273,7 +285,10 @@ public sealed class BaseDeOtraVersionException(IReadOnlyList<string> desconocida
     public IReadOnlyList<string> Desconocidas { get; } = desconocidas;
 }
 
-/// <summary>Pone los ajustes contra apagones (<see cref="AjustesContraApagones"/>) en cada conexión que abre EF Core.</summary>
+/// <summary>
+/// Pone los ajustes contra apagones (<see cref="AjustesContraApagones"/>) y <see cref="BaseDeDatos.LoBorradoEnCeros"/> en cada conexión que
+/// abre EF Core.
+/// </summary>
 internal sealed class AjustesAlAbrir : DbConnectionInterceptor
 {
     public static readonly AjustesAlAbrir Instancia = new();
@@ -283,7 +298,7 @@ internal sealed class AjustesAlAbrir : DbConnectionInterceptor
     public override async Task ConnectionOpenedAsync(DbConnection connection, ConnectionEndEventData eventData, CancellationToken cancellationToken = default)
     {
         await using var comando = connection.CreateCommand();
-        comando.CommandText = AjustesContraApagones.Pragmas;
+        comando.CommandText = BaseDeDatos.AlAbrir;
         await comando.ExecuteNonQueryAsync(cancellationToken);
     }
 }

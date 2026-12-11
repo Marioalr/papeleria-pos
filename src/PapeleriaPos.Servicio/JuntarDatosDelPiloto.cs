@@ -232,6 +232,8 @@ public static class JuntarDatosDelPiloto
     private static async Task<List<string[]>> BitacoraAsync(PosDbContext db, DateTime desdeUtc, DateTime hastaUtc, CancellationToken ct)
     {
         var renglones = await db.Bitacora.AsNoTracking().Where(b => b.FechaUtc >= desdeUtc && b.FechaUtc < hastaUtc).OrderBy(b => b.FechaUtc).ToListAsync(ct);
+        // Como en la copia de la base: cada cliente y proveedor con su seudónimo (auditoría 2, A6-16).
+        var seudonimos = await SeudonimosAsync(db, ct);
         var cajas = await db.Cajas.AsNoTracking().Select(c => new { c.Id, c.Nombre }).ToDictionaryAsync(c => c.Id, c => c.Nombre, ct);
         var usuarios = await db.Usuarios.AsNoTracking().Select(u => new { u.Id, u.Nombre }).ToDictionaryAsync(u => u.Id, u => u.Nombre, ct);
         var ventaIds = renglones.Where(b => b.VentaId is not null).Select(b => b.VentaId!.Value).Distinct().ToList();
@@ -245,7 +247,7 @@ public static class JuntarDatosDelPiloto
             filas.Add(
             [
                 Hora(b.FechaUtc), b.CajaId is { } c ? cajas.GetValueOrDefault(c, "") : "", b.UsuarioId is { } u ? usuarios.GetValueOrDefault(u, "") : "",
-                Permisos.Nombre(b.Accion), b.Resultado.ToString(), b.Detalle, b.MontoCentavos is { } monto ? Pesos(monto) : "",
+                Permisos.Nombre(b.Accion), b.Resultado.ToString(), SinNombres(b.Detalle, seudonimos), b.MontoCentavos is { } monto ? Pesos(monto) : "",
                 b.VentaId is { } v ? ventas.GetValueOrDefault(v, "") : "", b.AutorizoId is { } a ? usuarios.GetValueOrDefault(a, "") : "", b.EnContingencia ? "sí" : "",
             ]);
         return filas;
@@ -313,6 +315,10 @@ public static class JuntarDatosDelPiloto
                     await db.CodigosVinculacion.ExecuteDeleteAsync(ct);
                     // La miniatura de cada impresión es la primera página de lo que imprimió un cliente: no sale de la tienda.
                     await db.Set<TrabajoImpresion>().ExecuteUpdateAsync(t => t.SetProperty(x => x.Miniatura, (byte[]?)null), ct);
+                    // El nombre de lo que se imprimió también en el historial de Control Print y en las cotizaciones (auditoría 2, A6-15).
+                    await db.Set<TrabajoHistorialControlPrint>().ExecuteUpdateAsync(t => t.SetProperty(x => x.Documento, Quitado), ct);
+                    await db.Set<CotizacionImpresion>().ExecuteUpdateAsync(c => c.SetProperty(x => x.Documento, Quitado), ct);
+                    await SinDatosDeClientesAsync(db, conexion, ct);
                 }
                 // Los documentos de los clientes: el nombre (el de la página oficial lleva la CURP) y la miniatura (auditoría, 2026-11-04).
                 await EjecutarAsync(conexion, "UPDATE TrabajosImpresion SET Documento = '(quitado)', Miniatura = NULL;", ct);
@@ -339,6 +345,103 @@ public static class JuntarDatosDelPiloto
             }
             throw;
         }
+    }
+
+    /// <summary>Un cliente o un proveedor y cómo se llama en lo que sale de la tienda: «Cliente 3», «Proveedor 7».</summary>
+    internal sealed record Seudonimo(Guid Id, string Nombre, string EnElPaquete, bool EsCliente);
+
+    /// <summary>
+    /// Cada cliente y cada proveedor con su seudónimo, siempre el mismo para la misma base (por su Id): así la copia y la bitácora en CSV
+    /// dicen lo mismo. Los de nombre más largo primero, para que uno que empieza como otro («Ana» y «Ana María») no se cambie a medias.
+    /// </summary>
+    internal static async Task<List<Seudonimo>> SeudonimosAsync(PosDbContext db, CancellationToken ct = default)
+    {
+        var clientes = await db.ClientesRegistrados.AsNoTracking().OrderBy(c => c.Id).Select(c => new { c.Id, c.Nombre }).ToListAsync(ct);
+        var proveedores = await db.Proveedores.AsNoTracking().OrderBy(p => p.Id).Select(p => new { p.Id, p.Nombre }).ToListAsync(ct);
+        return
+        [
+            .. clientes.Select((c, i) => new Seudonimo(c.Id, c.Nombre, $"Cliente {i + 1}", EsCliente: true))
+                .Concat(proveedores.Select((p, i) => new Seudonimo(p.Id, p.Nombre, $"Proveedor {i + 1}", EsCliente: false)))
+                .Where(s => !string.IsNullOrWhiteSpace(s.Nombre))
+                .OrderByDescending(s => s.Nombre.Length),
+        ];
+    }
+
+    /// <summary>
+    /// Un texto guardado (la bitácora, una autorización, un aviso) con cada cliente y proveedor cambiado por su seudónimo: como los nombra el
+    /// POS, entre comillas («Nombre») y en el motivo del descuento de un cliente («Cliente: Nombre»).
+    /// </summary>
+    internal static string SinNombres(string texto, IReadOnlyList<Seudonimo> seudonimos)
+    {
+        foreach (var s in seudonimos)
+        {
+            texto = texto.Replace($"«{s.Nombre}»", $"«{s.EnElPaquete}»", StringComparison.Ordinal);
+            if (s.EsCliente)
+                texto = texto.Replace(Nucleo.Clientes.ClienteRegistrado.MotivoDescuento(s.Nombre), Nucleo.Clientes.ClienteRegistrado.MotivoDescuento(s.EnElPaquete),
+                    StringComparison.Ordinal);
+        }
+        return texto;
+    }
+
+    /// <summary>
+    /// Sin los datos de los clientes ni de los proveedores (auditoría 2, A6-16): el paquete sale de la tienda para revisarlo fuera. Cada uno se
+    /// queda con su Id y sus montos (sirven para el diagnóstico), pero con un seudónimo («Cliente 3») en lugar del nombre, también donde el POS
+    /// lo escribió en un texto, y sin teléfono, RFC ni notas. De la cuenta de cada cliente se quitan los motivos y las referencias escritas a
+    /// mano, y de las compras los documentos del proveedor (la factura trae también los datos fiscales de la tienda).
+    /// </summary>
+    private static async Task SinDatosDeClientesAsync(PosDbContext db, SqliteConnection conexion, CancellationToken ct)
+    {
+        var seudonimos = await SeudonimosAsync(db, ct);
+        await using var transaccion = await db.Database.BeginTransactionAsync(ct);
+        foreach (var s in seudonimos)
+        {
+            if (s.EsCliente)
+                await db.ClientesRegistrados.Where(c => c.Id == s.Id).ExecuteUpdateAsync(c => c
+                    .SetProperty(x => x.Nombre, s.EnElPaquete).SetProperty(x => x.Telefono, (string?)null).SetProperty(x => x.Nota, (string?)null), ct);
+            else
+                await db.Proveedores.Where(p => p.Id == s.Id).ExecuteUpdateAsync(p => p
+                    .SetProperty(x => x.Nombre, s.EnElPaquete).SetProperty(x => x.Telefono, (string?)null).SetProperty(x => x.Rfc, (string?)null)
+                    .SetProperty(x => x.Notas, (string?)null), ct);
+        }
+        // Los que no tenían nombre (no debería haber) tampoco se llevan lo demás.
+        await db.ClientesRegistrados.ExecuteUpdateAsync(c => c.SetProperty(x => x.Telefono, (string?)null).SetProperty(x => x.Nota, (string?)null), ct);
+        await db.Proveedores.ExecuteUpdateAsync(p => p.SetProperty(x => x.Telefono, (string?)null).SetProperty(x => x.Rfc, (string?)null)
+            .SetProperty(x => x.Notas, (string?)null), ct);
+        await db.MovimientosCredito.Where(m => m.Motivo != null).ExecuteUpdateAsync(m => m.SetProperty(x => x.Motivo, Quitado), ct);
+        await db.Abonos.Where(a => a.Referencia != null).ExecuteUpdateAsync(a => a.SetProperty(x => x.Referencia, Quitado), ct);
+        await db.Abonos.Where(a => a.MotivoCancelacion != null).ExecuteUpdateAsync(a => a.SetProperty(x => x.MotivoCancelacion, Quitado), ct);
+        await db.RevisionesCredito.Where(r => r.Nota != null).ExecuteUpdateAsync(r => r.SetProperty(x => x.Nota, Quitado), ct);
+        await db.ComprasDocumentos.ExecuteUpdateAsync(d => d.SetProperty(x => x.Nombre, Quitado).SetProperty(x => x.Contenido, Array.Empty<byte>())
+            .SetProperty(x => x.RfcEmisor, (string?)null), ct);
+
+        // Donde el POS escribió el nombre en un texto: una función de esta conexión, que cambia cada uno por su seudónimo.
+        conexion.CreateFunction("sin_nombres", (string? texto) => texto is null ? null : SinNombres(texto, seudonimos), isDeterministic: true);
+        foreach (var (tabla, columna) in new[]
+                 {
+                     Columna<Nucleo.Control.Bitacora>(db, nameof(Nucleo.Control.Bitacora.Detalle)),
+                     Columna<Nucleo.Control.Autorizacion>(db, nameof(Nucleo.Control.Autorizacion.Detalle)),
+                     Columna<Nucleo.Telegram.SolicitudRemota>(db, nameof(Nucleo.Telegram.SolicitudRemota.Detalle)),
+                     Columna<Nucleo.Turnos.AperturaCajon>(db, nameof(Nucleo.Turnos.AperturaCajon.Nota)),
+                     Columna<Nucleo.Clientes.RevisionCredito>(db, nameof(Nucleo.Clientes.RevisionCredito.Detalle)),
+                     Columna<Nucleo.Avisos.Aviso>(db, nameof(Nucleo.Avisos.Aviso.Texto)),
+                     Columna<VentaLinea>(db, nameof(VentaLinea.MotivoDescuento)),
+                 })
+        {
+            // Por EF, en la transacción. La tabla y la columna salen del modelo, no de lo escrito.
+            var sql = $"UPDATE \"{tabla}\" SET \"{columna}\" = sin_nombres(\"{columna}\") WHERE \"{columna}\" IS NOT sin_nombres(\"{columna}\");";
+            await db.Database.ExecuteSqlRawAsync(sql, ct);
+        }
+        await transaccion.CommitAsync(ct);
+    }
+
+    /// <summary>La tabla y la columna de esa propiedad, como las nombra el modelo.</summary>
+    private static (string Tabla, string Columna) Columna<T>(PosDbContext db, string propiedad)
+    {
+        var entidad = db.Model.FindEntityType(typeof(T)) ?? throw new InvalidOperationException($"{typeof(T).Name} no está en el modelo");
+        var tabla = entidad.GetTableName() ?? throw new InvalidOperationException($"{typeof(T).Name} no tiene tabla");
+        var columna = entidad.FindProperty(propiedad)?.GetColumnName(Microsoft.EntityFrameworkCore.Metadata.StoreObjectIdentifier.Table(tabla, null))
+                      ?? throw new InvalidOperationException($"{typeof(T).Name}.{propiedad} no tiene columna");
+        return (tabla, columna);
     }
 
     private static async Task EjecutarAsync(SqliteConnection conexion, string sql, CancellationToken ct)

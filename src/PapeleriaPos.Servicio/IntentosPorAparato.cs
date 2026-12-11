@@ -97,7 +97,10 @@ public sealed class IntentosPorAparato(IServiceScopeFactory alcances, ILogger<In
         }
     }
 
-    /// <summary>Era malo: al llegar al tope, una línea en el registro y un renglón en la bitácora, una vez por espera.</summary>
+    /// <summary>
+    /// Era malo: al llegar al tope, una línea en el registro y un renglón en la bitácora, una vez por espera. El usuario escrito se anota solo
+    /// si es uno de la tienda (auditoría 2, A6-19): quien escribe su PIN en el lugar del usuario lo dejaba anotado en los dos.
+    /// </summary>
     public async Task FueMaloAsync(string? aparato, string usuario)
     {
         if (aparato is null)
@@ -110,25 +113,32 @@ public sealed class IntentosPorAparato(IServiceScopeFactory alcances, ILogger<In
             cuenta.Anotado = true;
             espera = cuenta.EsperaQueToca;
         }
-        var escrito = usuario.Trim();
-        escrito = escrito.Length > 40 ? escrito[..40] : escrito;
-        log.LogWarning("Demasiados PIN malos desde {Aparato} (el último, con el usuario «{Usuario}»): ese aparato espera {Minutos} minutos.",
-            aparato, escrito, espera.TotalMinutes);
         try
         {
             using var alcance = alcances.CreateScope();
-            if (alcance.ServiceProvider.GetService<PosDbContext>() is not { } db
-                || await IdentidadDeLaInstalacion.SucursalAsync(db) is not { } sucursal)
+            var db = alcance.ServiceProvider.GetService<PosDbContext>();
+            var conQuien = UsuarioDeLaTienda(db, usuario) is { } nombre ? $"con el usuario «{nombre}»" : "con un usuario que no es de la tienda";
+            log.LogWarning("Demasiados PIN malos desde {Aparato} (el último, {ConQuien}): ese aparato espera {Minutos} minutos.",
+                aparato, conQuien, espera.TotalMinutes);
+            if (db is null || await IdentidadDeLaInstalacion.SucursalAsync(db) is not { } sucursal)
                 return;
             new ServicioControl(db).Registrar(sucursal, null, null, AccionControlada.AdministrarCajas,
-                $"Demasiados PIN malos desde el aparato {aparato} (el último, con el usuario «{escrito}»): espera {espera.TotalMinutes:0} minutos",
+                $"Demasiados PIN malos desde el aparato {aparato} (el último, {conQuien}): espera {espera.TotalMinutes:0} minutos",
                 resultado: ResultadoBitacora.Negado);
             await db.SaveChangesAsync();
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            // Ya está en el registro; la respuesta al aparato no depende de esto.
-            log.LogWarning(ex, "No se pudo anotar en la bitácora el tope de PIN malos de {Aparato}.", aparato);
+            // La respuesta al aparato no depende de esto. Sin lo escrito: no se supo si era un usuario.
+            log.LogWarning(ex, "Demasiados PIN malos desde {Aparato}: no se pudo anotar en la bitácora (ese aparato espera {Minutos} minutos).",
+                aparato, espera.TotalMinutes);
         }
+    }
+
+    /// <summary>El usuario como se escribió, si es uno de la tienda (como lo busca la entrada: sin espacios y en minúsculas); vacío si no.</summary>
+    private static string? UsuarioDeLaTienda(PosDbContext? db, string escrito)
+    {
+        var nombre = escrito.Trim().ToLower();
+        return db is not null && nombre.Length is > 0 and <= 40 && db.Usuarios.AsNoTracking().Any(u => u.NombreUsuario == nombre) ? nombre : null;
     }
 }

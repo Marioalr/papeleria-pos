@@ -5,6 +5,7 @@ using PapeleriaPos.Impresiones.Contratos;
 using PapeleriaPos.Nucleo;
 using PapeleriaPos.Nucleo.Control;
 using PapeleriaPos.Nucleo.Reportes;
+using PapeleriaPos.Nucleo.Ventas;
 
 namespace PapeleriaPos.Datos;
 
@@ -100,12 +101,84 @@ public sealed class ReporteImpresionesPorPeriodo(PosDbContext db)
                     t.PrecioCentavos, t.NotaDelPrecio, t.Cobro, t.NumeroDelDia))
                 .ToList();
             var bitacora = await new BitacoraDeCopiasDelPeriodo(db).ArmarAsync(sucursal, desdeUtc, hastaUtc, porMonto, ct);
-            return new ImpresionesPorPeriodoDto(primero, ultimo, hoy, veCosto, piloto, Sumar(null, null, trabajos, veCosto), dias,
+            var totales = Sumar(null, null, trabajos, veCosto);
+            var cuadre = await CuadreAsync(sucursal, desdeUtc, hastaUtc, totales, ct);
+            return new ImpresionesPorPeriodoDto(primero, ultimo, hoy, veCosto, piloto, totales, dias,
                 Grupos(trabajos, Quien, veCosto), Grupos(trabajos, t => t.Pc, veCosto),
                 Grupos(trabajos, t => impresora(t.ImpresoraId) ?? "—", veCosto),
                 trabajos.GroupBy(t => t.Tipo).OrderBy(g => g.Key).Select(g => Sumar(TextosDeImpresionesPorPeriodo.Tipo(g.Key), null, g, veCosto)).ToList(),
-                noVendidas, faltaron, detalle, servicios, porTipo, reconocidos, cambiados, bitacora);
+                noVendidas, faltaron, detalle, servicios, porTipo, reconocidos, cambiados, bitacora, cuadre);
         }, ct);
+    }
+
+    /// <summary>
+    /// Del «Cobrado» de estos días (por el día en que se imprimió, <paramref name="totales"/>) al «Impresiones» del corte de esos días (auditoría 2,
+    /// A8-07): las ventas que cuenta el corte (pagadas, no canceladas, por el día en que se cobraron), sus renglones «Impresiones» y «Copias», y
+    /// lo que dicen sus impresiones. Cada diferencia por diseño va en su paso; lo que queda, por venta, es para revisar.
+    /// </summary>
+    private async Task<CuadreConElCorteDto> CuadreAsync(Guid sucursal, DateTime desdeUtc, DateTime hastaUtc, ResumenImpresionesDto totales,
+        CancellationToken ct)
+    {
+        var ventas = db.Ventas.Where(v => v.SucursalId == sucursal && v.Estado == EstadoVenta.Pagada && v.PagadaUtc >= desdeUtc && v.PagadaUtc < hastaUtc)
+            .Select(v => v.Id);
+        // Los renglones de impresiones (los que suma el corte) y los de los servicios con su producto.
+        var lineas = await db.VentasLineas.AsNoTracking().Where(l => ventas.Contains(l.VentaId) && (l.EsImpresiones || l.ServicioDeImpresiones != null))
+            .Select(l => new { l.Id, l.VentaId, l.EsImpresiones, l.ServicioDeImpresiones, l.ImporteCentavos }).ToListAsync(ct);
+        var deImpresiones = lineas.Where(l => l.EsImpresiones).ToList();
+        var idsDeImpresiones = deImpresiones.Select(l => l.Id).ToList();
+        // Lo devuelto de esos renglones, cuando sea (sus impresiones volvieron a estar por cobrar).
+        var devueltos = idsDeImpresiones.Count == 0 ? []
+            : await db.DevolucionesLineas.AsNoTracking().Where(d => idsDeImpresiones.Contains(d.VentaLineaId))
+                .Select(d => new { d.VentaLineaId, d.ImporteCentavos }).ToListAsync(ct);
+        var ventaDeLaLinea = deImpresiones.ToDictionary(l => l.Id, l => l.VentaId);
+        // Las impresiones cobradas en esas ventas, y lo de Control Print que sigue cobrado en ellas.
+        var cobradas = await db.Set<TrabajoImpresion>().AsNoTracking()
+            .Where(t => t.SucursalId == sucursal && t.Cobro == EstadoCobroImpresion.Cobrada && t.VentaId != null && ventas.Contains(t.VentaId.Value))
+            .Select(t => new { t.ImpresoUtc, t.PrecioCentavos, t.ServicioId, VentaId = t.VentaId!.Value }).ToListAsync(ct);
+        var deControlPrint = await db.Set<TrabajoControlPrintCobrado>().AsNoTracking()
+            .Where(c => c.SucursalId == sucursal && c.LiberadoUtc == null && ventas.Contains(c.VentaId))
+            .Select(c => new { c.VentaId, c.PrecioCentavos }).ToListAsync(ct);
+        // Una impresión de un servicio va en su propio renglón si su venta lleva el renglón de ese servicio (si su producto no estaba, va en
+        // «Impresiones»).
+        var idsServicios = cobradas.Select(t => t.ServicioId).OfType<Guid>().Distinct().ToList();
+        var claves = idsServicios.Count == 0 ? []
+            : await db.Set<ServicioDeImpresion>().AsNoTracking().Where(x => idsServicios.Contains(x.Id)).ToDictionaryAsync(x => x.Id, x => x.Clave, ct);
+        var conSuRenglon = lineas.Where(l => l.ServicioDeImpresiones != null).Select(l => (l.VentaId, l.ServicioDeImpresiones!)).ToHashSet();
+        bool ConSuProducto(Guid? servicio, Guid venta) => servicio is { } id && claves.TryGetValue(id, out var clave) && conSuRenglon.Contains((venta, clave));
+
+        bool EnEstosDias(DateTime utc) => utc >= desdeUtc && utc < hastaUtc;
+        var deOtroDia = cobradas.Where(t => !EnEstosDias(t.ImpresoUtc)).ToList();
+        var deEstosDias = cobradas.Where(t => EnEstosDias(t.ImpresoUtc)).ToList();
+
+        // Por venta: lo de sus renglones contra lo que dicen sus impresiones. Con todo en orden, iguales.
+        var enElRenglon = deImpresiones.GroupBy(l => l.VentaId).ToDictionary(g => g.Key, g => g.Sum(l => l.ImporteCentavos));
+        var dicen = new Dictionary<Guid, long>();
+        void Anotar(Guid venta, long centavos) => dicen[venta] = dicen.GetValueOrDefault(venta) + centavos;
+        foreach (var t in cobradas.Where(t => !ConSuProducto(t.ServicioId, t.VentaId)))
+            Anotar(t.VentaId, t.PrecioCentavos);
+        foreach (var c in deControlPrint)
+            Anotar(c.VentaId, c.PrecioCentavos);
+        foreach (var d in devueltos)
+            Anotar(ventaDeLaLinea[d.VentaLineaId], d.ImporteCentavos);
+        var noCuadran = enElRenglon.Keys.Union(dicen.Keys)
+            .Select(v => (Venta: v, Renglon: enElRenglon.GetValueOrDefault(v), Dicen: dicen.GetValueOrDefault(v)))
+            .Where(x => x.Renglon != x.Dicen).ToList();
+        var porRevisar = new List<VentaQueNoCuadraDto>();
+        if (noCuadran.Count > 0)
+        {
+            var ids = noCuadran.Select(x => x.Venta).ToList();
+            var datos = await db.Ventas.AsNoTracking().Where(v => ids.Contains(v.Id)).Select(v => new { v.Id, v.Serie, v.Folio, v.PagadaUtc })
+                .ToDictionaryAsync(v => v.Id, ct);
+            porRevisar = [.. noCuadran.OrderBy(x => datos[x.Venta].PagadaUtc).Take(CuadreConElCorteDto.MaximoPorRevisar)
+                .Select(x => new VentaQueNoCuadraDto(x.Venta, Folios.Texto(datos[x.Venta].Serie, datos[x.Venta].Folio) ?? "",
+                    HoraMexico.ALocal(datos[x.Venta].PagadaUtc ?? desdeUtc), x.Renglon, x.Dicen))];
+        }
+
+        return new CuadreConElCorteDto(totales.CobradoCentavos,
+            totales.CobradoCentavos - deEstosDias.Sum(t => t.PrecioCentavos), totales.Cobradas - deEstosDias.Count,
+            deOtroDia.Sum(t => t.PrecioCentavos), deOtroDia.Count,
+            cobradas.Sum(t => t.PrecioCentavos), cobradas.Where(t => ConSuProducto(t.ServicioId, t.VentaId)).Sum(t => t.PrecioCentavos),
+            deControlPrint.Sum(c => c.PrecioCentavos), devueltos.Sum(d => d.ImporteCentavos), deImpresiones.Sum(l => l.ImporteCentavos), porRevisar);
     }
 
     public const string DelPos = "POS";

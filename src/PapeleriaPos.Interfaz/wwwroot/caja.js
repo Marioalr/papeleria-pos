@@ -390,6 +390,9 @@ function teclaDePagina(e) {
     const ctrlCaja = e.ctrlKey && !e.altKey && /^[pedlbuqmsPEDLBUQMS]$/.test(tecla);
     // Alt+N: «Nuevo producto» en Productos (la barra de Productos, por revisar), solo si su botón está (quien tiene el permiso).
     const altN = e.altKey && !e.ctrlKey && !e.metaKey && (tecla === 'n' || tecla === 'N') && document.getElementById('nuevo-producto') !== null;
+    // Alt+E: el «Interruptor con eleventa» (terminar el puente, sección 6), en las pantallas con su franja (data-interruptor). Como Alt+N, sin
+    // Ctrl ni Meta: AltGr+E, que en Windows llega como Ctrl+Alt+E, sigue escribiendo su letra.
+    const altE = e.altKey && !e.ctrlKey && !e.metaKey && (tecla === 'e' || tecla === 'E') && document.querySelector('[data-interruptor]') !== null;
     // F10 en un campo con data-f10 (el código de Inventario › «Agregar inventario», 2026-11-21): es del campo, que abre «Buscar por
     // nombre», como F10 «Buscar» en la venta. Sin la tecla del navegador, pero sin detenerla: le llega a la página (su @onkeydown).
     if (tecla === 'F10' && !e.ctrlKey && !e.altKey && e.target instanceof HTMLElement && e.target.dataset?.f10 !== undefined) {
@@ -406,11 +409,11 @@ function teclaDePagina(e) {
     // Esc en un campo con data-esc (el nombre del departamento nuevo en la ficha, 2026-11-21): es del campo (cancela lo suyo), no
     // cierra la ficha ni la página.
     if (tecla === 'Escape' && e.target instanceof HTMLElement && e.target.dataset?.esc !== undefined) return;
-    if (tecla === 'Escape' || funcion || ctrlCaja || altN) {
+    if (tecla === 'Escape' || funcion || ctrlCaja || altN || altE) {
         e.preventDefault();
         e.stopPropagation();
         // Con Shift, Ctrl+M es Ctrl+Shift+M: minimizar la caja (2026-11-21), no el mostrador.
-        const nombre = altN ? 'Alt+N' : ctrlCaja && e.shiftKey && (tecla === 'm' || tecla === 'M') ? 'Ctrl+Shift+M'
+        const nombre = altN ? 'Alt+N' : altE ? 'Alt+E' : ctrlCaja && e.shiftKey && (tecla === 'm' || tecla === 'M') ? 'Ctrl+Shift+M'
             : ctrlCaja ? 'Ctrl+' + tecla.toUpperCase() : tecla;
         pantalla.invokeMethodAsync('Tecla', nombre, null, horaDe(e));
         return;

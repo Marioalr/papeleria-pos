@@ -221,15 +221,19 @@ builder.Services.AddSingleton(proveedor => new PapeleriaPos.Eleventa.RespaldoDeE
     proveedor.GetRequiredService<PapeleriaPos.Eleventa.IEjecutorGbak>()));
 builder.Services.AddSingleton<LecturaEleventa>();
 builder.Services.AddHostedService(proveedor => proveedor.GetRequiredService<LecturaEleventa>());
+// El «Interruptor con eleventa» (terminar el puente, sección 6): en la memoria de este servicio; cada PosDbContext lo toma de aquí.
+// La lectura de antes de prenderlo (las pruebas ponen una de mentiras).
+builder.Services.TryAddSingleton<ILecturaParaPrender>(proveedor => proveedor.GetRequiredService<LecturaEleventa>());
+builder.Services.AddSingleton<InterruptorConEleventa>();
+builder.Services.AddSingleton<IInterruptorConEleventa>(proveedor => proveedor.GetRequiredService<InterruptorConEleventa>());
+builder.Services.AddHostedService(proveedor => proveedor.GetRequiredService<InterruptorConEleventa>());
 // La lectura pedida en el momento (aceptar un conteo del celular en el piloto); las pruebas ponen una de mentiras.
 builder.Services.TryAddSingleton<ILecturaFresca>(proveedor => proveedor.GetRequiredService<LecturaEleventa>());
 // El kardex de eleventa, leído al revisar o aceptar un conteo del celular en el piloto: lo que eleventa movió desde que se contó.
 builder.Services.AddSingleton<KardexDelConteo>();
 // Y manda cada venta a eleventa (solo si Eleventa:Escribir), con su bandeja de salida.
-// Lo que falta para poder prender «el POS manda en el catálogo» (las pruebas lo dan por resuelto para probar el camino de la bandeja).
+// Lo que falta para poder prender el interruptor con eleventa (las pruebas lo dan por resuelto para probar el camino de la bandeja).
 builder.Services.TryAddSingleton(RequisitosDelCatalogo.DelCodigo);
-// El ensayo en seco de prenderlo: una lectura en vivo a la vez (las pruebas ponen una de mentiras).
-builder.Services.TryAddSingleton<EnsayoEnVivo>();
 // La subida al central (docs/propuestas/central-subida-y-cuadre.md, «La tienda manda»): el enlace (central.enlace, junto a la base y
 // fuera de sus respaldos) y el trabajo que manda la bandeja. Sin enlace no hace nada.
 builder.Services.AddSingleton(proveedor => new PapeleriaPos.Servicio.Central.EnlaceConElCentral(
@@ -387,6 +391,7 @@ app.MapStaticAssets();
 app.MapearApiCajas();
 app.MapearApiCaja();
 app.MapearApiConfiguracion();
+app.MapearApiInterruptor();
 app.MapearApiControl();
 app.MapearApiUsuarios();
 app.MapearApiDevoluciones();

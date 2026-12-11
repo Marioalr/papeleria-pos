@@ -277,8 +277,10 @@ public static class LoQueSubeAlCentral
         [typeof(TurnoPropioDeEleventa)] = ["Id", "CajaEleventa", "CerradoUtc", "FondoCentavos", "InicioUtc", "TurnoEleventa"],
         [typeof(Usuario)] = ["Id", "Activo", "EleventaId", "ModificadoUtc", "Nombre", "NombreUsuario", "PrimeraCuenta", "Rol",
             "SucursalId", "Version"],
-        [typeof(Variante)] = ["Id", "Activa", "Descripcion", "InventarioMaximo", "InventarioMinimo", "JuntadaEnId", "ManejaCaducidad",
-            "ModificadoUtc", "ProductoId", "UnidadBase", "Version"],
+        // NombreEnEleventa (terminar el puente, «Para quien programe»): sube, como el mapeo de eleventa; a la 6.2 le sirve para emparejar los
+        // catálogos de las tiendas. El código y la hora del alta suben igual: son del puente, como Usuario.EleventaId.
+        [typeof(Variante)] = ["Id", "Activa", "CodigoDelAlta", "Descripcion", "HoraDelAltaUtc", "InventarioMaximo", "InventarioMinimo", "JuntadaEnId",
+            "ManejaCaducidad", "ModificadoUtc", "NombreEnEleventa", "ProductoId", "UnidadBase", "Version"],
         [typeof(Venta)] = ["Id", "AutorizacionBajoCostoId", "AutorizacionCreditoId", "AutorizacionDescuentoId", "CajaId", "CajeroId",
             "CanceladaPorId", "CanceladaUtc", "ClienteId", "CreadaUtc", "EnContingencia", "Estado", "Folio", "FueraDeCorteUtc",
             "IvaCentavos", "MotivoCancelacion", "Nota", "PagadaUtc", "RedondeoCentavos", "Serie", "SucursalId", "TicketImpresiones",
