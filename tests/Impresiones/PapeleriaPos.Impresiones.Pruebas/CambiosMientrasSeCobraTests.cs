@@ -235,6 +235,28 @@ public sealed class CambiosMientrasSeCobraTests : IAsyncLifetime
         Assert.Equal(EstadoCobroImpresion.Cobrada, (await LeerAsync(trabajo.Id)).Cobro);
     }
 
+    [Fact]
+    public async Task El_cobro_no_se_queda_con_el_papel_de_antes_si_otra_caja_lo_cambio()
+    {
+        var trabajo = await ImprimirAsync("Folleto.pdf", 3);
+        var opalina = new PapelDelInventario(Guid.NewGuid(), "Opalina carta 225 g", 350, 180);
+        await using var cobro = _base.Contexto();
+        var cargadas = await _base.EnLaVenta(cobro).ParaCobrarAsync(PosDePrueba.Sucursal, [trabajo.Id]);
+        await using (var db = _base.Contexto())
+            await _base.Registro(db).CambiarPapelAsync(trabajo.Id, opalina);
+
+        await using (var tx = await cobro.Database.BeginTransactionAsync())
+        {
+            var ex = await Assert.ThrowsAsync<ImpresionesYaNoPorCobrar>(() => _base.EnLaVenta(cobro).CobrarAsync(cargadas, Guid.NewGuid(), Ahora));
+            Assert.Equal([trabajo.Id], ex.Ids);
+        }
+
+        var t = await LeerAsync(trabajo.Id);
+        Assert.Equal((EstadoCobroImpresion.PorCobrar, opalina.VarianteId), (t.Cobro, t.PapelVarianteId));
+        await CobrarEnOtraCajaAsync(trabajo.Id);
+        Assert.Equal(EstadoCobroImpresion.Cobrada, (await LeerAsync(trabajo.Id)).Cobro);
+    }
+
     // ── Las tarjetas «Copias o celular» ─────────────────────────────────────
 
     private async Task<Impresora> ImpresoraAsync(string nombre = "WF-6590", string host = "192.0.2.10")

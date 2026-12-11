@@ -109,11 +109,34 @@ public sealed class ImpresionesPorPeriodoEnLaCajaTests(ServicioDePrueba servicio
             Assert.Contains(Formato.Dinero(cuadre.EnElCorte), await TextoDeAsync(p, "ipp-cuadre-corte"));
             Assert.Equal(TextosDeImpresionesPorPeriodo.ComoCuadra, await TextoDeAsync(p, "ipp-cuadre-nota"));
 
+            // Solo teclado en ImpresionesPorPeriodo: ← pasa a Ayer, → vuelve a Hoy, Esc regresa al resumen.
+            await p.TeclaAsync("impresiones-periodo", "ArrowLeft");
+            var ayer = Hoy.AddDays(-1);
+            await EsperarTextoAsync(p, "ipp-titulo", t => t == TextosDeReportes.Periodo(ayer, ayer, Hoy), "ayer");
+            Assert.Contains("on", (await p.PorIdAsync("ipp-Ayer")).Clase);
+            await p.TeclaAsync("impresiones-periodo", "ArrowRight");
+            await EsperarTextoAsync(p, "ipp-titulo", t => t == TextosDeReportes.Periodo(Hoy, Hoy, Hoy), "hoy");
+            Assert.Contains("on", (await p.PorIdAsync("ipp-Hoy")).Clase);
+
             // Esc regresa al resumen, con el cursor en su botón.
             Assert.True(await p.Dispatcher.InvokeAsync(() => reportes.CerrarAsync()));
             await p.EsperarElementoAsync("rep-kpi-venta");
             Assert.False(await p.Dispatcher.InvokeAsync(() => reportes.CerrarAsync()));
             Assert.Empty(p.Errores);
+        }
+    }
+
+    private static async Task EsperarTextoAsync(PantallaSinNavegador p, string id, Func<string, bool> condicion, string que)
+    {
+        var limite = DateTime.UtcNow.AddSeconds(20);
+        while (true)
+        {
+            if ((await p.LeerAsync()).Elementos.FirstOrDefault(e => e.Id == id) is { } elemento && PantallaSinNavegador.Limpio(elemento.Texto) is var texto
+                && condicion(texto) && !(await p.TextoAsync()).Contains("Cargando…"))
+                return;
+            if (DateTime.UtcNow > limite)
+                throw new Xunit.Sdk.XunitException($"No llegó {que}:\n{await p.TextoAsync()}");
+            await Task.Delay(20);
         }
     }
 

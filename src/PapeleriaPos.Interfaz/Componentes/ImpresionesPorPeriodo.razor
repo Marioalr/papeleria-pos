@@ -142,7 +142,7 @@
                         @Tabla("ipp-por-dia", null, d.Dias, d.VeCosto)
                     }
                 }
-                @if (d.Cuadre is { } cuadre && (cuadre.CobradoDeLoImpreso != 0 || cuadre.CobradoEnEstosDias != 0 || cuadre.EnElCorte != 0))
+                @if (d.Cuadre is { } cuadre && (cuadre.CobradoDeLoImpreso != 0 || cuadre.CobradoEnEstosDias != 0 || cuadre.EnElCorte != 0 || cuadre.PorRevisar != 0))
                 {
                     @Cuadre(cuadre)
                 }
