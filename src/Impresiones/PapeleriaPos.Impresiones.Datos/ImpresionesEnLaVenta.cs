@@ -46,17 +46,41 @@ public sealed class ImpresionesEnLaVenta(DbContext db, IPosParaImpresiones pos)
         ? $"«{yaNo[0].Documento}» ya no está por cobrar: quítala del ticket."
         : $"{yaNo.Count} impresiones ya no están por cobrar: quítalas del ticket.";
 
+    /// <summary>Lo que dice el cobro si en otra caja le cambiaron algo a una impresión del ticket mientras se cobraba (A8-01). No se cobró nada.</summary>
+    public static string CambioTexto(IReadOnlyList<TrabajoImpresion> cambiaron) => cambiaron.Count == 1
+        ? $"«{cambiaron[0].Documento}» cambió en otra caja mientras se cobraba (su precio, su papel o su servicio): quítala del ticket y vuelve a "
+          + "elegirla en F2. No se cobró nada."
+        : $"{cambiaron.Count} impresiones cambiaron en otra caja mientras se cobraba (su precio, su papel o su servicio): quítalas del ticket y "
+          + "vuelve a elegirlas en F2. No se cobró nada.";
+
+    /// <summary>De una impresión, lo que arma su cobro: el precio y el costo de la línea, su servicio y el papel que baja del inventario.</summary>
+    private sealed record LoQueSeCobra(Guid Id, long PrecioCentavos, long CostoCentavos, Guid? ServicioId, Guid? PapelVarianteId, int Hojas)
+    {
+        public static LoQueSeCobra De(TrabajoImpresion t) => new(t.Id, t.PrecioCentavos, t.CostoCentavos, t.ServicioId, t.PapelVarianteId, t.Hojas);
+    }
+
     /// <summary>
     /// Los que van en la línea «Impresiones» quedan cobrados con la venta (los que cargó <see cref="ParaCobrarAsync"/>). Va dentro de la
     /// transacción del cobro y revisa ahí mismo, en la base, que sigan por cobrar (2026-11-28, el hueco del cobro doble): se cargaron antes del
     /// candado, y otro cobro (otra caja, el celular) pudo cobrarlas mientras tanto. Si alguna ya no, <see cref="ImpresionesYaNoPorCobrar"/> y
     /// quien llama deshace todo el cobro.
+    /// <para>
+    /// También revisa que sigan como se cargaron (auditoría 2, A8-01): con lo que se cargó se armaron la línea (su precio y su costo), las de
+    /// los servicios con su producto y el papel que baja del inventario. Si en otra caja les cambiaron el precio, el papel o el servicio mientras
+    /// tanto, la venta llevaba un precio y la impresión otro. Entonces tampoco se cobra nada (<see cref="ImpresionesYaNoPorCobrar"/>, con el
+    /// texto de <see cref="CambioTexto"/>): la caja la quita y la vuelve a elegir en F2, ya con lo de ahora.
+    /// </para>
     /// </summary>
     public async Task CobrarAsync(IReadOnlyCollection<TrabajoImpresion> trabajos, Guid ventaId, DateTime ahoraUtc, CancellationToken ct = default)
     {
         if (trabajos.Count == 0)
             return;
         var ids = trabajos.Select(t => t.Id).ToList();
+        // Como están ahora (dentro del candado del cobro, nadie más escribe): las que siguen por cobrar, ¿con lo mismo que se cargó?
+        var enLaBase = await Trabajos.AsNoTracking().Where(t => ids.Contains(t.Id) && t.Cobro == EstadoCobroImpresion.PorCobrar)
+            .Select(t => new LoQueSeCobra(t.Id, t.PrecioCentavos, t.CostoCentavos, t.ServicioId, t.PapelVarianteId, t.Hojas)).ToListAsync(ct);
+        if (trabajos.Where(t => enLaBase.FirstOrDefault(a => a.Id == t.Id) is { } a && a != LoQueSeCobra.De(t)).ToList() is { Count: > 0 } cambiaron)
+            throw new ImpresionesYaNoPorCobrar(CambioTexto(cambiaron), [.. cambiaron.Select(t => t.Id)]);
         // Se marcan cobradas solo si siguen por cobrar, en un paso (nadie las toma entre leer y escribir). La venta todavía no está en la base:
         // se liga al guardar (abajo, en el contexto), con todo lo demás del cobro.
         var cobradas = await Trabajos.Where(t => ids.Contains(t.Id) && t.Cobro == EstadoCobroImpresion.PorCobrar)

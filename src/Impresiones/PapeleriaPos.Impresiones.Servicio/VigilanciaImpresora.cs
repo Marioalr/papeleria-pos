@@ -413,6 +413,14 @@ public sealed class VigilanciaImpresora(IServiceScopeFactory alcances, ILectorIm
             if (await new TarjetasDelContador(db, ImpresionesDelPos.Pos(db)).RevisarAsync(impresora.Id, lectura, controlPrint?.Cola.Configurado == true, ct))
                 Rapida(e);
         }
+        catch (ImpresionesYaNoPorCobrar)
+        {
+            // Otra caja cobró una tarjeta mientras se revisaba (auditoría 2, A8-01): no se guardó nada. La siguiente lectura, pronto, revisa
+            // con la tarjeta cobrada, que ya no se toca. No es un error.
+            log.LogInformation("Una tarjeta del contador de la impresora {Numero} se cobró mientras se revisaba: se revisa con la siguiente lectura.",
+                impresora.Numero);
+            Rapida(e);
+        }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             // Lo de las tarjetas no detiene la vigilancia: se vuelve a revisar con la siguiente lectura.
