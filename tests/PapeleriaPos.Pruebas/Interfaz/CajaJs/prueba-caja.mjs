@@ -1375,4 +1375,26 @@ assert.equal(llamadas.length, antesDeCtrlSupr);
 caja.paginaAbierta(false);
 console.log('ok 29: Ctrl+Supr en la cantidad del conteo es del campo, sin la tecla del navegador');
 
+// 30) Ctrl+Enter con la familia desplegada y buscando dentro de ella (.vn-res-filtro, el dueño 2026-12-10: en la pintura «ver», Ctrl+Enter,
+// y luego «blan» y Enter): manda lo escrito y vacía el cuadro al instante. Sin buscar dentro de una familia, lo escrito se queda.
+caja.ventanaAbierta(false);
+{
+    let filtrando = true;
+    documento.querySelector = selector => selector === '[data-familias], [data-apartados]' ? {} : selector === '.vn-res-filtro' && filtrando ? {} : null;
+    captura.value = 'ver';
+    captura.selectionStart = captura.selectionEnd = 3;
+    assert.equal(tecla(captura, 'Enter', 170000, { ctrlKey: true }), true);
+    assert.deepEqual(ultima().slice(0, 3), ['Tecla', 'Ctrl+Enter', 'ver']);
+    assert.equal(captura.value, '');
+    filtrando = false;
+    captura.value = 'pluma';
+    captura.selectionStart = captura.selectionEnd = 5;
+    assert.equal(tecla(captura, 'Enter', 170100, { ctrlKey: true }), true);
+    assert.deepEqual(ultima().slice(0, 3), ['Tecla', 'Ctrl+Enter', 'pluma']);
+    assert.equal(captura.value, 'pluma');
+    documento.querySelector = () => null;
+    captura.value = '';
+}
+console.log('ok 30: Ctrl+Enter buscando dentro de la familia vacía el cuadro; fuera de ella, no');
+
 console.log('todo ok');

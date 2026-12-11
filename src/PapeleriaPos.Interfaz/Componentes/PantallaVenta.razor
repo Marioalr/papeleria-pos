@@ -4321,6 +4321,8 @@
     // ── Elegir varios de la lista (el dueño, 2026-11-07) ──
     // Ctrl+Enter (o Ctrl+clic) aparta lo elegido sin cerrar la lista, con un globito con su número; Supr quita el último; Enter agrega
     // todos los apartados, y solo ellos (lo que tiene el cursor no, si no se apartó); Esc los quita.
+    // Con la familia desplegada, apartar también borra lo escrito para buscar el siguiente (el dueño, 2026-12-10: en la pintura, «ver»,
+    // Ctrl+Enter, y luego «blan» y Enter). caja.js lo borra al instante; aquí se deja de filtrar.
 
     private sealed record Apartado(ResultadoBusquedaDto Producto, Cantidad Cantidad, string Buscado, int Resultados);
 
@@ -4345,13 +4347,13 @@
               <small><kbd>Enter</kbd> los agrega · <kbd>Supr</kbd> quita el último · <kbd>Esc</kbd> los quita</small>
           </div>;
 
-    /// <summary>Ctrl+Enter o Ctrl+clic: aparta ese producto con la cantidad escrita («3*»); si ya estaba, le suma.</summary>
-    private void Apartar(ResultadoBusquedaDto? elegido, string texto)
+    /// <summary>Ctrl+Enter o Ctrl+clic: aparta ese producto con la cantidad escrita («3*»); si ya estaba, le suma. False: no había cuál.</summary>
+    private bool Apartar(ResultadoBusquedaDto? elegido, string texto)
     {
         if (elegido is null || _resultados is null)
         {
             Avisar("Ctrl+Enter aparta un producto de la lista: busca por nombre, elige con ↑ ↓ y luego Ctrl+Enter.");
-            return;
+            return false;
         }
         var cantidad = SepararCantidad(texto).Cantidad;
         var i = _apartados.FindIndex(a => a.Producto.VarianteId == elegido.VarianteId);
@@ -4360,6 +4362,28 @@
         else
             _apartados.Add(new Apartado(elegido, cantidad, _textoBuscado, _resultados.Count));
         _navegado = true;
+        return true;
+    }
+
+    /// <summary>
+    /// Tras apartar con la familia desplegada: el cuadro queda vacío y la familia, sin filtro, para buscar el siguiente. Si no se apartó
+    /// nada, lo escrito regresa al cuadro (caja.js ya lo había borrado). Con <paramref name="escribir"/> (Ctrl+clic), el cuadro se vacía
+    /// desde aquí; con Ctrl+Enter no: ya lo vació caja.js y lo que se escriba mientras no se pierde.
+    /// </summary>
+    private void LimpiarTrasApartar(bool aparto, string texto, bool escribir)
+    {
+        if (_textoAlDesplegar is null || _abierta < 0)
+            return;
+        if (!aparto)
+        {
+            if (!escribir)
+                _ = Js.EscribirCapturaAsync(texto);
+            return;
+        }
+        _captura.Texto = "";
+        FiltrarFamilia("");
+        if (escribir)
+            _ = Js.EscribirCapturaAsync("");
     }
 
     private string ApartadosAntesDeCobrar() => (_apartados.Count == 1 ? "Hay 1 producto apartado" : $"Hay {_apartados.Count} productos apartados")
@@ -4403,7 +4427,8 @@
             await AgregarDeLaListaAsync(renglon, valor);
             return;
         }
-        Apartar(DeLaLista(renglon, valor), _captura.Texto);
+        var escrito = _captura.Texto;
+        LimpiarTrasApartar(Apartar(DeLaLista(renglon, valor), escrito), escrito, escribir: true);
         _enfocar = "#codigo";
     }
 
@@ -5074,7 +5099,8 @@
         {
             if (texto is not null && _textoAlDesplegar is not null)
                 FiltrarFamilia(texto);
-            Apartar(Seleccionado(), texto ?? _captura.Texto);
+            var escrito = texto ?? _captura.Texto;
+            LimpiarTrasApartar(Apartar(Seleccionado(), escrito), escrito, escribir: false);
             StateHasChanged();
             return;
         }

@@ -243,6 +243,36 @@ public sealed class LoEscritoEnLaFamiliaTests : IAsyncLifetime
         Assert.Empty(v.Pantalla.Errores);
     }
 
+    /// <summary>
+    /// Apartar con la familia desplegada borra lo escrito para buscar el siguiente (el dueño, 2026-12-10: en la pintura «ver», Ctrl+Enter,
+    /// y luego «blan» y Enter). La familia sigue desplegada y completa, y el cursor, en el apartado.
+    /// </summary>
+    [Fact]
+    public async Task Apartar_en_la_familia_borra_lo_escrito_para_buscar_el_siguiente()
+    {
+        await using var v = await VentaConCopia.AbrirAsync(_servicio, _baseLocal);
+        await DesplegarAsync(v, "colores encaje");
+        await EscribirAsync(v, "1.0");
+        Assert.Equal(1, await ValoresALaVistaAsync(v));
+        await TeclaAsync(v, "Ctrl+Enter", "1.0");
+
+        Assert.StartsWith("Escribe para buscar entre estos tamaños", await FiltroAsync(v));
+        Assert.Equal(3, await ValoresALaVistaAsync(v));
+        Assert.Contains($"1{ElDe1}".Replace(" ", ""), PantallaSinNavegador.Limpio((await v.Pantalla.LeerAsync()).Elementos
+            .Single(e => e.Clase == "vn-apartados").Texto).Replace(" ", ""), StringComparison.Ordinal);
+
+        // El siguiente: «12» lo deja solo a él y Enter agrega los dos.
+        await EscribirAsync(v, "12");
+        Assert.Equal(1, await ValoresALaVistaAsync(v));
+        await TeclaAsync(v, "Ctrl+Enter", "12");
+        await v.EscanearAsync("");
+        var renglones = await VentaConCopia.RenglonesAsync(v.Pantalla);
+        Assert.Equal(2, renglones.Count);
+        Assert.Contains(renglones, r => r.StartsWith($"1 {ElDe1}", StringComparison.Ordinal));
+        Assert.Contains(renglones, r => r.StartsWith($"1 {ElDe12}", StringComparison.Ordinal));
+        Assert.Empty(v.Pantalla.Errores);
+    }
+
     [Fact]
     public async Task Con_apartados_F12_no_cobra_sin_ellos()
     {
