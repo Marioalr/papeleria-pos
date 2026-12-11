@@ -3486,7 +3486,9 @@ interruptor junto con «Recibir mercancía» («Las dos»); «Recibir con factur
 
 **Decidido sin el dueño, por revisar** (la lista completa, en la sección 12 del diseño): los tiempos del interruptor (se apaga 5
 minutos después de salir de sus pantallas o tras 15 sin guardar nada), renombrar y agrupar con el interruptor apagado, las altas
-aunque esté apagado y la existencia inicial como ajuste relativo después del alta.
+aunque esté apagado y la existencia inicial como ajuste relativo después del alta. Y, del 2026-12-11 (la sesión que fusiona, al
+revisar el modelo): al agrupar, la foto, el lugar en el exhibidor, las temporadas y las promociones son de la variante y se van
+con ella; el producto que queda vacío se desactiva sin nada.
 
 **Se le avisa, sin preguntar:** un producto que se renombra en el POS ya no toma las correcciones de nombre que se le hagan en
 eleventa (la depuración de nombres).
