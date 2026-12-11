@@ -8,7 +8,9 @@
 >
 > **2026-12-04, terminar el puente** (aprobado por el dueño; [diseño](puente-terminacion.md)): «El POS manda en el catálogo» y
 > «Recibir mercancía en el POS» se reemplazan por un solo interruptor temporal, el «Interruptor con eleventa». Cambian las
-> decisiones 2, 3 y 4 y los pasos de A (cada una lo dice abajo), y la 6.2 tiene una nota (B).
+> decisiones 2, 3 y 4 y los pasos de A (cada una lo dice abajo), y la 6.2 tiene una nota (B). **El interruptor entró con el PR 3
+> del puente:** «Quién manda en el catálogo», su ensayo en seco y sus rutas ya no existen, y `ElPosMandaEnElCatalogo` se queda en
+> falso, sin leerse, hasta la 6.2 ([migración](../migracion-eleventa.md#el-catálogo-mandado-a-eleventa-el-catálogo-único-paso-a3)).
 
 ## Qué entrega
 
@@ -310,7 +312,7 @@ entren los PR 2 y 3 de esta lista.
   no se ve.
 - **Con «Recibir mercancía en el POS»:** «al prender uno se prenden los dos» (dueño, 2026-12-03). Hoy el catálogo se puede prender
   sin el otro (A0-01 del [informe](../auditorias/auditoria-2-informe.md)): por hacer ([plan](../plan.md#2026-12-03-lo-que-decidió-el-dueño-sobre-la-auditoría-2)).
-  Con la terminación del puente son uno solo, y el A0-01 desaparece con su PR 3.
+  Con la terminación del puente son uno solo: el A0-01 se fue con su PR 3.
 - `CatalogoParaEleventa.FaltaParaEncender`: vacía. Con el A4 la lectura ya no pisa y el ensayo en seco existe, y con R2 la mercancía se
   recibe en el POS («Recibir mercancía en el POS», Configuración › Inventario). Si algún paso vuelve a poner algo, mientras falte, la
   bandeja no pone nada del catálogo aunque alguien prenda el interruptor a mano.

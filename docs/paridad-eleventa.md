@@ -27,6 +27,9 @@
 >   sucursal, apagado de fábrica; con él, las altas, los cambios, las bajas y los departamentos se hacen en el POS y el puente
 >   los escribe en eleventa ([catálogo único](propuestas/central-catalogo-unico.md),
 >   [migración](migracion-eleventa.md#el-catálogo-mandado-a-eleventa-el-catálogo-único-paso-a3)).
+> - **El «Interruptor con eleventa»** (terminar el puente, PR 3): reemplaza a los dos de arriba. Es uno por sucursal y temporal:
+>   se prende con Alt+E arriba de la pantalla donde se usa y se apaga solo. Lo nuevo se da de alta en eleventa aunque esté
+>   apagado ([diseño](propuestas/puente-terminacion.md)).
 > - **Los departamentos del POS** (2026-11-07): en el piloto los manda el POS (ya en la tabla, «Productos y precios»).
 
 ## Cómo leer la tabla
@@ -87,7 +90,7 @@
 
 | eleventa | Uso | El POS hoy | Falta | Dónde | Tamaño |
 |---|---|---|---|---|---|
-| Alta y cambios de productos: código, nombre, precios, costo, departamento, tipo de venta | La usan. En el piloto se siguen haciendo en eleventa (dueño, 2026-10-10), salvo con «El POS manda en el catálogo» prendido (2026-11-30): entonces en el POS, y el puente las escribe en eleventa. **El nombre se cambia siempre en el POS** desde la terminación del puente (2026-12-11): eleventa conserva el suyo, que la ficha enseña («En eleventa: …»), y «Mover a otro producto…» agrupa y separa ([diseño](propuestas/puente-terminacion.md)) | F3 Productos con lista y detalle, la ficha, alta rápida desde la venta y «por completar» | — | — | — |
+| Alta y cambios de productos: código, nombre, precios, costo, departamento, tipo de venta | La usan. En el piloto se siguen haciendo en eleventa (dueño, 2026-10-10), salvo con «El POS manda en el catálogo» prendido (2026-11-30; desde el PR 3 del puente, el «Interruptor con eleventa»): entonces en el POS, y el puente las escribe en eleventa. **El nombre se cambia siempre en el POS** desde la terminación del puente (2026-12-11): eleventa conserva el suyo, que la ficha enseña («En eleventa: …»), y «Mover a otro producto…» agrupa y separa ([diseño](propuestas/puente-terminacion.md)) | F3 Productos con lista y detalle, la ficha, alta rápida desde la venta y «por completar» | — | — | — |
 | Departamentos: nuevo, cambiar el nombre, eliminar | La usan | **Hecho (#104, 2026-10-17).** En Productos (F3): darlos de alta, cambiarles el nombre y desactivarlos (sus productos activos pasan a otro). **En el piloto, desde el 2026-11-07, son de aquí:** se dan de alta, se renombran y se desactivan en el POS, y la ficha y «Productos en Excel» cambian el departamento de cada producto; la lectura ya no los renombra ni mueve los productos que ya están aquí, solo crea el departamento nuevo de eleventa donde llega un producto nuevo. El puente sigue escribiendo en eleventa el departamento de allá | — | — | — |
 | Precio de costo, ganancia y precio de venta | La usan | Costo promedio y último costo por proveedor; margen mínimo con el precio sugerido al comprar | — | — | — |
 | Productos a granel (metro, kilo, litro) | La usan, con unidades mal puestas (base del 2026-10-24: unos 270 productos a granel; la mitad de los renglones vendidos son de ellos, sobre todo las impresiones con fracciones) | Fracciones; cambiar la unidad en la depuración. Las impresiones (a granel con la medida pieza en eleventa) pasan como «pieza a granel»: fracciones sin «kg» en el ticket (2026-10-24), y también lo que tiene la medida KG, desactivada en la tienda (revisión del PR #139): su unidad, en la depuración | Corregir las unidades | Depuración | Trabajo de la tienda |
