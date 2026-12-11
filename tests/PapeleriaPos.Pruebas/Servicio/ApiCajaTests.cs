@@ -328,10 +328,12 @@ public class ApiCajaTests(ServicioDePrueba servicio) : IClassFixture<ServicioDeP
         Assert.Equal(100000 - esperado, ticket.CambioCentavos);
         Assert.Contains(ticket.Lineas, l => l.Descripcion == "Recuerdo");
 
-        var delDia = await http.GetFromJsonAsync<List<VentaDelDiaDto>>($"api/cajas/{caja.Id}/ventas-del-dia");
-        Assert.Contains(delDia!, v => v.Folio == ticket.Folio);
-        var reimpreso = await Leer<TicketDto>(await http.GetAsync($"api/ventas/{delDia!.First(v => v.Folio == ticket.Folio).Id}/ticket"));
+        var delDia = (await http.GetFromJsonAsync<VentasDeUnDiaDto>($"api/cajas/{caja.Id}/ventas?usuarioId={sesion.UsuarioId}&caja={caja.Id}"))!.Ventas;
+        Assert.Contains(delDia, v => v.Folio == ticket.Folio);
+        var reimpreso = await Leer<TicketDto>(await http.GetAsync($"api/ventas/{delDia.First(v => v.Folio == ticket.Folio).Id}/ticket"));
         Assert.Equal(ticket.TotalCentavos, reimpreso.TotalCentavos);
+        // La ruta vieja sin permisos ya no existe (auditoría 2, A9-09).
+        Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync($"api/cajas/{caja.Id}/ventas-del-dia")).StatusCode);
     }
 
     [Fact]

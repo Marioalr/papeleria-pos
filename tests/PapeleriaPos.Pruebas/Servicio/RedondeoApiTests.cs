@@ -55,23 +55,24 @@ public sealed class RedondeoApiTests(ServicioDePrueba servicio) : IClassFixture<
         var caja = (await http.GetFromJsonAsync<List<CajaDto>>("api/cajas"))!.Single();
         var cajero = await Leer<SesionDto>(await http.PostAsJsonAsync("api/sesion", new SolicitudEntrada("cajero", "1111")));
         var encargado = await Leer<SesionDto>(await http.PostAsJsonAsync("api/sesion", new SolicitudEntrada("encargado", "2222")));
+        var dueno = await Leer<SesionDto>(await http.PostAsJsonAsync("api/sesion", new SolicitudEntrada("dueno", "3333")));
         var respuesta = await http.GetAsync($"api/cajas/{caja.Id}/turno");
         var turno = respuesta.StatusCode == HttpStatusCode.NoContent
             ? await Leer<TurnoDto>(await http.PostAsJsonAsync("api/turnos", new SolicitudTurno(caja.Id, cajero.UsuarioId, 50000)))
             : await Leer<TurnoDto>(respuesta);
         var (codigo, precio) = await ProductoConCincuentaCentavosAsync();
         var producto = await Leer<ProductoVentaDto>(await http.GetAsync($"api/productos/codigo/{codigo}?sucursalId={caja.SucursalId}"));
-        var antes = await Leer<CorteDto>(await http.GetAsync($"api/turnos/{turno.Id}/resumen"));
+        var antes = await Leer<CorteDto>(await http.GetAsync($"api/turnos/{turno.Id}/resumen?usuarioId={dueno.UsuarioId}"));
         SolicitudCobro Cobro(long efectivo) => new(caja.Id, turno.Id, cajero.UsuarioId,
             [new LineaSolicitada(producto.VarianteId, producto.Presentacion.Id, 1000, producto.Descripcion)], [new CobroSolicitado(FormaPago.Efectivo, efectivo)]);
 
         var falta = await http.PostAsJsonAsync("api/ventas", Cobro(precio - 50));
         var ticket = await Leer<TicketDto>(await http.PostAsJsonAsync("api/ventas", Cobro(precio)));
         var conCambio = await Leer<TicketDto>(await http.PostAsJsonAsync("api/ventas", Cobro(precio + 50)));
-        var conVenta = await Leer<CorteDto>(await http.GetAsync($"api/turnos/{turno.Id}/resumen"));
+        var conVenta = await Leer<CorteDto>(await http.GetAsync($"api/turnos/{turno.Id}/resumen?usuarioId={dueno.UsuarioId}"));
         var cancelacion = await Leer<ComprobanteDevolucionDto>(await http.PostAsJsonAsync($"api/ventas/{ticket.VentaId}/cancelacion",
             new SolicitudCancelacion(encargado.UsuarioId, caja.Id, "Se arrepintió", null)));
-        var despues = await Leer<CorteDto>(await http.GetAsync($"api/turnos/{turno.Id}/resumen"));
+        var despues = await Leer<CorteDto>(await http.GetAsync($"api/turnos/{turno.Id}/resumen?usuarioId={dueno.UsuarioId}"));
 
         Assert.Equal(HttpStatusCode.BadRequest, falta.StatusCode);
         Assert.Contains("0.50", (await falta.Content.ReadFromJsonAsync<ErrorDto>())!.Mensaje);
@@ -110,11 +111,12 @@ public sealed class RedondeoApiTests(ServicioDePrueba servicio) : IClassFixture<
         await contingencia.LatidoAsync();
         var ticket = await cliente.CobrarAsync(new SolicitudCobro(caja.Id, turno.Id, cajero.UsuarioId,
             [new LineaSolicitada(producto.VarianteId, producto.Presentacion.Id, 1000, producto.Descripcion)], [new CobroSolicitado(FormaPago.Efectivo, 20000)]));
-        var corteLocal = await cliente.CorteXAsync(turno.Id, (await cliente.EntrarAsync("dueno", "3333")).UsuarioId);
+        var dueno = await cliente.EntrarAsync("dueno", "3333");
+        var corteLocal = await cliente.CorteXAsync(turno.Id, dueno.UsuarioId);
 
         interruptor.Caido = false;
         await contingencia.LatidoAsync();
-        var resumen = (await local.GetFromJsonAsync<CorteDto>($"api/turnos/{turno.Id}/resumen"))!;
+        var resumen = (await local.GetFromJsonAsync<CorteDto>($"api/turnos/{turno.Id}/resumen?usuarioId={dueno.UsuarioId}"))!;
 
         Assert.Equal((0L, 20000 - precio), (ticket.RedondeoCentavos, ticket.CambioCentavos));
         Assert.True(corteLocal.EnContingencia);
@@ -135,6 +137,7 @@ public sealed class RedondeoApiTests(ServicioDePrueba servicio) : IClassFixture<
         var caja = (await http.GetFromJsonAsync<List<CajaDto>>("api/cajas"))!.Single();
         var cajero = await Leer<SesionDto>(await http.PostAsJsonAsync("api/sesion", new SolicitudEntrada("cajero", "1111")));
         var encargado = await Leer<SesionDto>(await http.PostAsJsonAsync("api/sesion", new SolicitudEntrada("encargado", "2222")));
+        var dueno = await Leer<SesionDto>(await http.PostAsJsonAsync("api/sesion", new SolicitudEntrada("dueno", "3333")));
         var respuesta = await http.GetAsync($"api/cajas/{caja.Id}/turno");
         var turno = respuesta.StatusCode == HttpStatusCode.NoContent
             ? await Leer<TurnoDto>(await http.PostAsJsonAsync("api/turnos", new SolicitudTurno(caja.Id, cajero.UsuarioId, 50000)))
@@ -142,7 +145,7 @@ public sealed class RedondeoApiTests(ServicioDePrueba servicio) : IClassFixture<
         var (codigo, precio) = await ProductoConCincuentaCentavosAsync();
         var producto = await Leer<ProductoVentaDto>(await http.GetAsync($"api/productos/codigo/{codigo}?sucursalId={caja.SucursalId}"));
         var paquete = (await http.GetFromJsonAsync<PaqueteContingenciaDto>($"api/cajas/{caja.Id}/paquete"))!;
-        var antes = await Leer<CorteDto>(await http.GetAsync($"api/turnos/{turno.Id}/resumen"));
+        var antes = await Leer<CorteDto>(await http.GetAsync($"api/turnos/{turno.Id}/resumen?usuarioId={dueno.UsuarioId}"));
         VentaContingenciaDto DeLaCaja(int folio, long redondeo) => new(Guid.NewGuid(), caja.Id, turno.Id, cajero.UsuarioId, folio, DateTime.UtcNow,
             [new LineaContingenciaDto(producto.VarianteId, producto.Presentacion.Id, producto.Descripcion, 1000, precio)],
             [new CobroSolicitado(FormaPago.Efectivo, 20000)], RedondeoCentavos: redondeo);
@@ -151,10 +154,10 @@ public sealed class RedondeoApiTests(ServicioDePrueba servicio) : IClassFixture<
 
         var subio = await http.PostAsJsonAsync("api/bandeja/ventas", deAntes);
         var subioExacta = await http.PostAsJsonAsync("api/bandeja/ventas", deAhora);
-        var conVentas = await Leer<CorteDto>(await http.GetAsync($"api/turnos/{turno.Id}/resumen"));
+        var conVentas = await Leer<CorteDto>(await http.GetAsync($"api/turnos/{turno.Id}/resumen?usuarioId={dueno.UsuarioId}"));
         var cancelacion = await Leer<ComprobanteDevolucionDto>(await http.PostAsJsonAsync($"api/ventas/{deAntes.Id}/cancelacion",
             new SolicitudCancelacion(encargado.UsuarioId, caja.Id, "Se arrepintió", null)));
-        var despues = await Leer<CorteDto>(await http.GetAsync($"api/turnos/{turno.Id}/resumen"));
+        var despues = await Leer<CorteDto>(await http.GetAsync($"api/turnos/{turno.Id}/resumen?usuarioId={dueno.UsuarioId}"));
 
         Assert.True(subio.IsSuccessStatusCode, await subio.Content.ReadAsStringAsync());
         Assert.True(subioExacta.IsSuccessStatusCode, await subioExacta.Content.ReadAsStringAsync());

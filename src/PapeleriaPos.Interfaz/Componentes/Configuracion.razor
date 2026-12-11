@@ -264,7 +264,7 @@
         {
             AccionControlada.ConfigurarTienda, AccionControlada.ConfigurarTicket, AccionControlada.EditarCatalogo, AccionControlada.ConfigurarImpresora,
             AccionControlada.ConfigurarMargen, AccionControlada.VerUtilidad, AccionControlada.PedirCompra, AccionControlada.EditarReglas,
-            AccionControlada.ConfigurarTelegram, AccionControlada.AdministrarCajas, AccionControlada.ConsultarBitacora,
+            AccionControlada.ConfigurarTelegram, AccionControlada.AdministrarCajas, AccionControlada.ConsultarBitacora, AccionControlada.VerReportes,
         }.Any(puede);
 
     protected override async Task OnInitializedAsync()
@@ -716,7 +716,7 @@
         new("impresoras", "Impresoras e impresiones", "impresora")
         {
             Descripcion = "Las impresoras de inyección vistas desde la caja principal: cuáles hay, cómo se lee cada una, la calibración de su tinta y lo impreso en el día.",
-            Visible = () => Sesion.Puede(AccionControlada.ConfigurarImpresora) || Sesion.Puede(AccionControlada.ConsultarBitacora)
+            Visible = () => Sesion.Puede(AccionControlada.ConfigurarImpresora) || Sesion.Puede(AccionControlada.VerReportes)
                 || Sesion.Puede(AccionControlada.VerUtilidad),
             Ajustes =
             [
@@ -1488,7 +1488,7 @@
                 var esta = opcion;
                 var elegida = _ticket?.AlCobrar == esta;
                 <button id="@($"aj-al-cobrar-{esta.ToString().ToLowerInvariant()}")" role="radio" aria-checked="@(elegida ? "true" : "false")"
-                        class="@(elegida ? "on x" : null)" disabled="@(!Sesion.Puede(AccionControlada.ConfigurarTicket))"
+                        class="@(elegida ? "on x" : null)" disabled="@(!Sesion.Puede(AccionControlada.ConfigurarTicket) || (esta != TicketAlCobrar.Imprimir && !Sesion.Puede(AccionControlada.CobrarSinTicket)))"
                         @onclick="() => GuardarAlCobrarAsync(esta)">@ConfiguracionTicket.Nombre(esta)</button>
             }
         </span>;

@@ -4,7 +4,7 @@
    Configuración nueva), agregar una y darla de baja; los costos de las impresiones (2026-10-31: los ve quien tiene «Ver costos,
    utilidad y margen» y los cambia quien además tiene «Configurar la impresora»; con Control Print vienen de allá y solo se ven; los
    consumibles propios de una impresora, como las botellas de la L5590, se cambian aquí aunque haya Control Print) y el desglose de las
-   impresiones del día (para quien tiene «Consultar la bitácora»; el costo, con «Ver costos, utilidad y margen»). Con una sola impresora
+   impresiones del día (para quien tiene «Ver reportes de ventas»; el costo, con «Ver costos, utilidad y margen»). Con una sola impresora
    se ve como antes; con una caja principal de antes (sin varias impresoras), solo la suya. En una tienda sin ninguna todavía, la 1 con
    su campo de la IP: se da de alta al escribirla. *@
 @inherits GuardadoAlMomento
@@ -2092,8 +2092,8 @@ else
     /// <summary>El desglose dice de qué impresora es cada trabajo cuando la sucursal tiene más de una (el servicio lo manda solo entonces).</summary>
     private bool ConImpresora => _dia?.Any(t => t.Impresora is not null) == true;
 
-    /// <summary>El desglose del día: con «Consultar la bitácora» (al migrar, el dueño y el encargado). El servicio lo vuelve a revisar.</summary>
-    private bool VeElDia => Sesion.Puede(AccionControlada.ConsultarBitacora);
+    /// <summary>El desglose del día: con «Ver reportes de ventas» (al migrar, el dueño; auditoría 2, A9-09). El servicio lo vuelve a revisar.</summary>
+    private bool VeElDia => Sesion.Puede(AccionControlada.VerReportes);
 
     /// <summary>El costo de cada impresión: con «Ver costos, utilidad y margen» (al migrar, el dueño). El servicio solo lo manda a quien lo ve.</summary>
     private bool VeCosto => Sesion.Puede(AccionControlada.VerUtilidad);

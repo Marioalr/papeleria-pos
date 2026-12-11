@@ -306,7 +306,7 @@ public class ImpresoraApiTests(ServicioConImpresora servicio) : IClassFixture<Se
     }
 
     [Fact]
-    public async Task El_desglose_del_dia_lo_ven_el_dueno_y_el_encargado_y_el_costo_solo_el_dueno()
+    public async Task El_desglose_del_dia_lo_ve_quien_ve_reportes_y_el_costo_quien_ve_utilidad()
     {
         var (http, caja, cajero, dueno) = await PrepararAsync();
         var encargado = await Leer<SesionDto>(await http.PostAsJsonAsync("api/sesion", new SolicitudEntrada("encargado", "2222")));
@@ -316,11 +316,11 @@ public class ImpresoraApiTests(ServicioConImpresora servicio) : IClassFixture<Se
         string Ruta(SesionDto quien) => $"api/sucursales/{caja.SucursalId}/impresiones?fecha={fecha}&usuarioId={quien.UsuarioId}";
 
         var paraDueno = await Leer<List<ImpresionDelDiaDto>>(await http.GetAsync(Ruta(dueno)));
-        var paraEncargado = await Leer<List<ImpresionDelDiaDto>>(await http.GetAsync(Ruta(encargado)));
+        var paraEncargado = await http.GetAsync(Ruta(encargado));
         var paraCajero = await http.GetAsync(Ruta(cajero));
 
         Assert.NotNull(paraDueno.Single(t => t.Id == trabajo.Id).Costo);
-        Assert.Null(paraEncargado.Single(t => t.Id == trabajo.Id).Costo);
+        Assert.Equal(HttpStatusCode.Forbidden, paraEncargado.StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, paraCajero.StatusCode);
     }
 

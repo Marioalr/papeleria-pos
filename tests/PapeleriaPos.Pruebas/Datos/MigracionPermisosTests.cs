@@ -207,6 +207,9 @@ public class MigracionPermisosTests : IAsyncLifetime
             await MigracionPermisos.AplicarAsync(db);
             var guardado = await db.PermisosUsuario.SingleAsync(p => p.UsuarioId == _encargado.Id && p.Accion == AccionControlada.ConsultarBitacora);
             guardado.Nivel = NivelPermiso.RequiereAutorizacion;
+            // «Quitar un producto» guardado en «Con autorización» pasa a «Puede», como ya funcionaba (auditoría 2, A9-05).
+            var quitar = await db.PermisosUsuario.SingleAsync(p => p.UsuarioId == _cajera.Id && p.Accion == AccionControlada.QuitarProducto);
+            quitar.Nivel = NivelPermiso.RequiereAutorizacion;
             await db.SaveChangesAsync();
         }
 
@@ -215,10 +218,11 @@ public class MigracionPermisosTests : IAsyncLifetime
 
         await using var datos = _base.Contexto();
         Assert.False(await datos.PermisosUsuario.AnyAsync(p => p.Nivel == NivelPermiso.RequiereAutorizacion
-            && (p.Accion == AccionControlada.ConfigurarTicket || p.Accion == AccionControlada.ConsultarBitacora)));
+            && (p.Accion == AccionControlada.ConfigurarTicket || p.Accion == AccionControlada.ConsultarBitacora || p.Accion == AccionControlada.QuitarProducto)));
         var permisos = await PermisosAsync();
         Assert.Equal(NivelPermiso.NoPermitido, permisos[_cajera.Id].De(AccionControlada.ConfigurarTicket).Nivel);
         Assert.Equal(NivelPermiso.NoPermitido, permisos[_encargado.Id].De(AccionControlada.ConsultarBitacora).Nivel);
+        Assert.Equal(NivelPermiso.Permitido, permisos[_cajera.Id].De(AccionControlada.QuitarProducto).Nivel);
         // En la venta, «Con autorización» se queda.
         Assert.Equal(NivelPermiso.RequiereAutorizacion, permisos[_cajera.Id].De(AccionControlada.CambiarPrecio).Nivel);
     }

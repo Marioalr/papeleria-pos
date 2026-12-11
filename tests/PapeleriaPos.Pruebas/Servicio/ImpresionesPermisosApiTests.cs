@@ -9,9 +9,9 @@ using PapeleriaPos.Nucleo.Control;
 namespace PapeleriaPos.Pruebas.Servicio;
 
 /// <summary>
-/// Las impresiones con los permisos por usuario (entrega 1): el costo lo ve quien tiene «Ver costos, utilidad y margen» y el
-/// desglose del día quien tiene «Consultar la bitácora». Con los usuarios de prueba, como antes (el costo, el dueño; el
-/// desglose, el dueño y el encargado); al cambiarlos en «Usuarios y permisos», al momento.
+/// Las impresiones con los permisos por usuario (entrega 1 y auditoría 2, A9-09): el costo lo ve quien tiene «Ver costos,
+/// utilidad y margen» y el desglose del día quien tiene «Ver reportes de ventas». Con los usuarios de prueba, ambos son del
+/// dueño; al cambiarlos en «Usuarios y permisos», al momento.
 /// </summary>
 public class ImpresionesPermisosApiTests(ServicioDePrueba servicio) : IClassFixture<ServicioDePrueba>
 {
@@ -46,22 +46,28 @@ public class ImpresionesPermisosApiTests(ServicioDePrueba servicio) : IClassFixt
             await Leer<UsuariosYPermisosDto>(await http.PutAsJsonAsync($"api/cajas/{caja.Id}/usuarios-y-permisos/{de.UsuarioId}",
                 new SolicitudPermisoUsuario(dueno.UsuarioId, accion, nivel, PinDeQuienEntro: "3333")));
 
-        // Como con los roles.
+        // Como con los roles: ni el cajero ni el encargado ven reportes, así que ninguno ve el desglose (tampoco con «Consultar la bitácora»).
         Assert.Null((await PorCobrarAsync(encargado)).Costo);
         Assert.NotNull((await PorCobrarAsync(dueno)).Costo);
-        var delCajero = await DelDiaAsync(cajero);
-        Assert.Equal(HttpStatusCode.Forbidden, delCajero.StatusCode);
-        Assert.Equal("El desglose de las impresiones lo ve quien tiene el permiso «Consultar la bitácora»: Encargado de prueba o Dueño de prueba.",
-            (await delCajero.Content.ReadFromJsonAsync<ErrorDto>())!.Mensaje);
+        foreach (var sinReportes in new[] { cajero, encargado })
+        {
+            var respuesta = await DelDiaAsync(sinReportes);
+            Assert.Equal(HttpStatusCode.Forbidden, respuesta.StatusCode);
+            Assert.Equal("El desglose de las impresiones lo ve quien tiene el permiso «Ver reportes de ventas»: Dueño de prueba.",
+                (await respuesta.Content.ReadFromJsonAsync<ErrorDto>())!.Mensaje);
+        }
+
+        // El encargado ya ve reportes de ventas: ve el desglose, todavía sin el costo.
+        await Cambiar(encargado, AccionControlada.VerReportes, NivelPermiso.Permitido);
         Assert.All(await Leer<List<ImpresionDelDiaDto>>(await DelDiaAsync(encargado)), t => Assert.Null(t.Costo));
 
-        // El encargado ya ve costos, utilidad y margen: el costo le llega también en el desglose.
+        // Ya ve también costos, utilidad y margen: el costo le llega en ambos lugares.
         await Cambiar(encargado, AccionControlada.VerUtilidad, NivelPermiso.Permitido);
         Assert.NotNull((await PorCobrarAsync(encargado)).Costo);
         Assert.Contains(await Leer<List<ImpresionDelDiaDto>>(await DelDiaAsync(encargado)), t => t.Id == trabajo.Id && t.Costo is not null);
 
-        // Y ya no consulta la bitácora: el desglose, tampoco.
-        await Cambiar(encargado, AccionControlada.ConsultarBitacora, NivelPermiso.NoPermitido);
+        // Y ya no ve reportes de ventas: el desglose, tampoco.
+        await Cambiar(encargado, AccionControlada.VerReportes, NivelPermiso.NoPermitido);
         Assert.Equal(HttpStatusCode.Forbidden, (await DelDiaAsync(encargado)).StatusCode);
     }
 }

@@ -189,4 +189,35 @@ public class ControlApiTests(ServicioDePrueba servicio) : IClassFixture<Servicio
 
         (await http.PutAsJsonAsync(url, new SolicitudPermisoUsuario(dueno.UsuarioId, AccionControlada.Reimprimir, NivelPermiso.Permitido, PinDeQuienEntro: "3333"))).EnsureSuccessStatusCode();
     }
+
+    /// <summary>
+    /// Sin «Ver y cerrar el corte del día» (o sin usuario), /turnos/{id}/resumen ya no da lo esperado ni la diferencia (auditoría 2,
+    /// A9-07), aunque la cuenta sin conexión de la caja sigue recibiendo lo que necesita; con el permiso, sí lo da.
+    /// </summary>
+    [Fact]
+    public async Task El_resumen_del_turno_solo_da_lo_esperado_a_quien_ve_el_corte_del_dia()
+    {
+        var (http, caja, cajero, turno) = await PrepararAsync();
+        var encargado = (await (await http.PostAsJsonAsync("api/sesion", new SolicitudEntrada("encargado", "2222"))).Content.ReadFromJsonAsync<SesionDto>())!;
+        var dueno = (await (await http.PostAsJsonAsync("api/sesion", new SolicitudEntrada("dueno", "3333"))).Content.ReadFromJsonAsync<SesionDto>())!;
+        (await http.PostAsJsonAsync("api/ventas", new SolicitudCobro(caja.Id, turno.Id, cajero.UsuarioId,
+            [new LineaSolicitada(null, null, 1000, "Recuerdo", 1200)], [new CobroSolicitado(FormaPago.Efectivo, 1200)]))).EnsureSuccessStatusCode();
+
+        var sinUsuario = (await http.GetFromJsonAsync<CorteDto>($"api/turnos/{turno.Id}/resumen"))!;
+        var deCajero = (await http.GetFromJsonAsync<CorteDto>($"api/turnos/{turno.Id}/resumen?usuarioId={cajero.UsuarioId}"))!;
+        var deEncargado = (await http.GetFromJsonAsync<CorteDto>($"api/turnos/{turno.Id}/resumen?usuarioId={encargado.UsuarioId}"))!;
+        var deDueno = (await http.GetFromJsonAsync<CorteDto>($"api/turnos/{turno.Id}/resumen?usuarioId={dueno.UsuarioId}"))!;
+
+        Assert.True(deDueno.EsperadoCentavos >= 1200);
+        Assert.Null(deDueno.DiferenciaCentavos);
+        foreach (var restringido in new[] { sinUsuario, deCajero, deEncargado })
+        {
+            Assert.Equal(0L, restringido.EsperadoCentavos);
+            Assert.Null(restringido.ContadoCentavos);
+            Assert.Null(restringido.DiferenciaCentavos);
+            // Lo que necesita la caja para llevar su cuenta sin conexión (BaseTurno) sigue llegando intacto.
+            Assert.Equal((deDueno.FondoCentavos, deDueno.EfectivoVentasCentavos, deDueno.Ventas),
+                (restringido.FondoCentavos, restringido.EfectivoVentasCentavos, restringido.Ventas));
+        }
+    }
 }

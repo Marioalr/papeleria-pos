@@ -691,11 +691,15 @@ public sealed class RegistroCaja(PosDbContext db)
         await db.SaveChangesAsync(ct);
     }
 
+    /// <summary>Plazo tras imprimir un ticket para marcar «No salió de la impresora» (auditoría 2, A9-08).</summary>
+    public static readonly TimeSpan PlazoSinImprimir = TimeSpan.FromMinutes(10);
+
     /// <summary>
     /// El ticket de una venta no salió y se dejó así («No imprimirlo» en la cola de la impresora de la caja): sigue sin salir y
     /// su primera impresión no pedirá motivo (<see cref="PrimeraImpresionAsync"/>). Solo si de verdad no salió otro (revisión
-    /// del PR #133): si después de ese trabajo se registró otra impresión (se reimprimió, u otra caja la imprimió), si ya está
-    /// marcada, o si se canceló o se devolvió algo, no cambia nada. Cuando la pone, queda en la bitácora.
+    /// del PR #133) y desde la caja que lo imprimió en los 10 minutos siguientes a esa impresión (auditoría 2, A9-08): si después de
+    /// ese trabajo se registró otra impresión (se reimprimió, u otra caja la imprimió), si ya está marcada, si viene de otra caja o
+    /// ya pasó el plazo, o si se canceló o se devolvió algo, no cambia nada. Cuando la pone, queda en la bitácora.
     /// </summary>
     /// <returns>Si la puso.</returns>
     public async Task<bool> TicketSinImprimirAsync(Guid ventaId, SolicitudTicketSinImprimir s, CancellationToken ct = default)
@@ -707,6 +711,9 @@ public sealed class RegistroCaja(PosDbContext db)
                 ?? throw new InvalidOperationException("La venta no existe.");
             if (venta.TicketSinImprimir || venta.TicketImpresiones > s.ImpresionesAntes || venta.Estado != EstadoVenta.Pagada
                 || venta.Lineas.Any(l => l.CantidadDevuelta.EsPositiva))
+                return false;
+            var impresion = await UltimaImpresionDeTicketAsync(venta, ct);
+            if (impresion is not { } ultima || ultima.CajaId != s.CajaId || Ahora - ultima.FechaUtc > PlazoSinImprimir)
                 return false;
             venta.TicketSinImprimir = true;
             new ServicioControl(db).Registrar(venta.SucursalId, s.CajaId, s.UsuarioId, AccionControlada.Reimprimir,
@@ -720,6 +727,22 @@ public sealed class RegistroCaja(PosDbContext db)
             db.ChangeTracker.Clear();
             throw;
         }
+    }
+
+    /// <summary>Cuál caja imprimió por última vez el ticket de esta venta (al cobrar, primera impresión o reimpresión) y cuándo.</summary>
+    private async Task<(Guid? CajaId, DateTime FechaUtc)?> UltimaImpresionDeTicketAsync(Venta venta, CancellationToken ct)
+    {
+        if (venta.TicketImpresiones == 0)
+            return venta.PagadaUtc is { } pagada ? (venta.CajaId, pagada) : null;
+        var ultima = await db.Bitacora.AsNoTracking()
+            .Where(b => b.VentaId == venta.Id && b.Accion == AccionControlada.Reimprimir
+                && (b.Resultado == ResultadoBitacora.Hecho || b.Resultado == ResultadoBitacora.Autorizado)
+                && (b.Detalle.StartsWith("Primera impresión") || b.Detalle.StartsWith("Reimpresión")))
+            .OrderByDescending(b => b.FechaUtc)
+            .ThenByDescending(b => b.Id)
+            .Select(b => new { b.CajaId, b.FechaUtc })
+            .FirstOrDefaultAsync(ct);
+        return ultima is null ? null : (ultima.CajaId, ultima.FechaUtc);
     }
 
     /// <summary>Quien entró a la caja, con «Verificar transferencias», confirma que una llegó a la cuenta o la rechaza. Queda en la bitácora.</summary>
