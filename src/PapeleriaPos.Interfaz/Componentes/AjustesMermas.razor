@@ -8,8 +8,8 @@
 
 @if (_autorizar is { } pendiente)
 {
-    <AutorizarAccion Accion="pendiente.Accion" Detalle="@pendiente.Detalle" Caja="Caja" Sesion="Sesion"
-                     AlAutorizar="a => GuardarAsync(a.Id)" AlCancelar="() => _autorizar = null" />
+    <AutorizarAccion @key="_vueltaAutorizar" Accion="pendiente.Accion" Detalle="@pendiente.Detalle" Caja="Caja" Sesion="Sesion"
+                     AlAutorizar="a => GuardarAsync(a.Id)" AlCancelar="() => (_autorizar, _error) = (null, null)" />
 }
 else if (_producto is null)
 {
@@ -112,6 +112,9 @@ else
     private CausaMerma _causa = CausaMerma.Danado;
     private string _motivo = "";
     private Pendiente? _autorizar;
+
+    /// <summary>Sube cuando la autorización no alcanzó: la ventana se vuelve a abrir nueva, sin el PIN de antes.</summary>
+    private int _vueltaAutorizar;
     private List<AjusteInventarioDto>? _recientes;
     private bool _ocupado;
     private string? _error;
@@ -249,6 +252,12 @@ else
         {
             _autorizar = new Pendiente(_merma ? AccionControlada.Merma : AccionControlada.AjustarInventario,
                 _merma ? $"Merma de {Formato.Numero(cantidad)} «{p.Descripcion}»" : $"Ajustar «{p.Descripcion}» a {Formato.Numero(cantidad)}");
+        }
+        catch (ErrorCaja ex) when (autorizacion is not null && _autorizar is { } pendiente && ex.Codigo == Autorizacion.CodigoYaNoSirve(pendiente.Accion))
+        {
+            // Quien autorizó no alcanza para lo que cuesta (auditoría 2, A9-04; la pantalla no ve el costo), o la autorización venció: se dice
+            // quién sí y la ventana se vuelve a abrir en blanco, con el PIN vacío.
+            (_error, _vueltaAutorizar) = (ex.Message, _vueltaAutorizar + 1);
         }
         catch (ErrorCaja ex)
         {

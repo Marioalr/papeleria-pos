@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using Microsoft.EntityFrameworkCore;
 using PapeleriaPos.Impresion;
 using PapeleriaPos.Nucleo.Contratos;
 using PapeleriaPos.Nucleo.Control;
@@ -107,6 +108,40 @@ public class ControlApiTests(ServicioDePrueba servicio) : IClassFixture<Servicio
 
         Assert.True(quitar.IsSuccessStatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, falsa.StatusCode);
+    }
+
+    /// <summary>
+    /// «Quitar un producto» guardado en «Con autorización» (se podía poner, y no tiene ventana): la caja lo quitaba sin pedir nada y el servicio
+    /// rechazaba su renglón, así que no quedaba rastro. Ahora vale «Puede» y el renglón queda (auditoría 2, A9-05).
+    /// </summary>
+    [Fact]
+    public async Task Quitar_un_producto_guardado_con_autorizacion_deja_su_renglon()
+    {
+        var (http, caja, cajero, _) = await PrepararAsync();
+        await PonerAsync(NivelPermiso.RequiereAutorizacion);
+        try
+        {
+            var permisos = (await http.GetFromJsonAsync<List<PermisoDeSesion>>($"api/usuarios/{cajero.UsuarioId}/permisos?sucursalId={caja.SucursalId}"))!;
+            var quitar = await http.PostAsJsonAsync("api/bitacora",
+                new SolicitudBitacora(cajero.UsuarioId, caja.SucursalId, caja.Id, AccionControlada.QuitarProducto, "Quitó un sacapuntas de prueba", 700));
+
+            Assert.Equal(NivelPermiso.Permitido, permisos.Single(p => p.Accion == AccionControlada.QuitarProducto).Nivel);
+            Assert.True(quitar.IsSuccessStatusCode, await quitar.Content.ReadAsStringAsync());
+            await using var db = servicio.Base();
+            Assert.True(await db.Bitacora.AnyAsync(b => b.UsuarioId == cajero.UsuarioId && b.Detalle == "Quitó un sacapuntas de prueba"
+                && b.Resultado == ResultadoBitacora.Hecho));
+        }
+        finally
+        {
+            await PonerAsync(NivelPermiso.Permitido);
+        }
+
+        async Task PonerAsync(NivelPermiso nivel)
+        {
+            await using var db = servicio.Base();
+            (await db.PermisosUsuario.SingleAsync(p => p.UsuarioId == cajero.UsuarioId && p.Accion == AccionControlada.QuitarProducto)).Nivel = nivel;
+            await db.SaveChangesAsync();
+        }
     }
 
     [Fact]

@@ -46,8 +46,9 @@ public class ParidadPermisosTests
         ],
         "de la sucursal" =>
         [
-            Regla(AccionControlada.Reimprimir, Rol.Cajero, NivelPermiso.RequiereAutorizacion),
-            Regla(AccionControlada.Reimprimir, Rol.Cajero, NivelPermiso.NoPermitido, sucursal: Matriz),
+            // Una acción con ventana para autorizar: desde la auditoría 2 (A9-05), «Con autorización» solo vale en esas.
+            Regla(AccionControlada.Devolucion, Rol.Cajero, NivelPermiso.RequiereAutorizacion),
+            Regla(AccionControlada.Devolucion, Rol.Cajero, NivelPermiso.NoPermitido, sucursal: Matriz),
             Regla(AccionControlada.CorteZ, Rol.Encargado, NivelPermiso.NoPermitido, sucursal: Matriz),
             Regla(AccionControlada.Merma, Rol.Encargado, NivelPermiso.Permitido, umbral: 30000, sucursal: Matriz),
             Regla(AccionControlada.CancelarTicket, Rol.Encargado, NivelPermiso.RequiereAutorizacion, sucursal: Matriz),

@@ -86,17 +86,36 @@ public class Autorizacion
     public bool PorTelegram { get; init; }
 
     /// <summary>La gasta en esta acción; falla si es de otra acción o sucursal, ya se usó, venció o el monto es mayor.</summary>
-    public void Usar(AccionControlada accion, Guid sucursalId, long? montoCentavos, DateTime ahoraUtc)
+    /// <param name="solicitanteId">
+    /// Quien la gasta: tiene que ser quien la pidió (auditoría 2, A9-10). Vacío solo en lo de antes que no lo sabe.
+    /// </param>
+    /// <param name="cajaId">La caja donde se gasta: si la autorización dice su caja y esta también, tienen que ser la misma (A9-10).</param>
+    public void Usar(AccionControlada accion, Guid sucursalId, long? montoCentavos, DateTime ahoraUtc, Guid? solicitanteId = null, Guid? cajaId = null)
+    {
+        Revisar(accion, sucursalId, montoCentavos, ahoraUtc, solicitanteId, cajaId);
+        UsadaUtc = ahoraUtc;
+    }
+
+    /// <summary>
+    /// Lo que revisa <see cref="Usar"/>, sin gastarla: para revisar otra cosa antes de gastarla (que quien la dio pueda por el monto de
+    /// verdad, A9-04) sin dejarla gastada si eso falla.
+    /// </summary>
+    public void Revisar(AccionControlada accion, Guid sucursalId, long? montoCentavos, DateTime ahoraUtc, Guid? solicitanteId = null, Guid? cajaId = null)
     {
         if (accion != Accion || sucursalId != SucursalId)
             throw new InvalidOperationException("La autorización es para otra cosa.");
         if (UsadaUtc is not null)
             throw new InvalidOperationException("La autorización ya se usó.");
+        // Ligada a quien la pidió y a su caja (auditoría 2, A9-10): otra sesión de la sucursal ya no la gasta en sus minutos. Con el código
+        // de «ya no sirve», el ticket la suelta y la vuelve a pedir (si cambió quien cobra, con Ctrl+U).
+        if (solicitanteId is { } quien && quien != SolicitanteId)
+            throw new AutorizacionYaNoSirve(Accion, "La autorización la pidió otra persona: pídela de nuevo.");
+        if (cajaId is { } caja && CajaId is { } suya && caja != suya)
+            throw new AutorizacionYaNoSirve(Accion, "La autorización es de otra caja: pídela de nuevo.");
         if (ahoraUtc > VenceUtc)
             throw new AutorizacionYaNoSirve(Accion, "La autorización venció: pídela de nuevo.");
         if (montoCentavos > MontoCentavos)
             throw new AutorizacionYaNoSirve(Accion, "El monto es mayor al que se autorizó.");
-        UsadaUtc = ahoraUtc;
     }
 }
 

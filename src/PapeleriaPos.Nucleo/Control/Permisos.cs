@@ -355,20 +355,33 @@ public static class Permisos
     /// ticket» (2026-11-21): tampoco tienen paso para pedirla («o puede o no puede»). Igual los dos de los traspasos
     /// (2026-11-26): quien no puede modificar lo que llegó lo marca para revisión, que es su forma de pedirlo. Y los dos de recibir
     /// con la factura (2026-11-27), por lo mismo.
+    /// <para>
+    /// Desde la auditoría 2 (A9-05; decidido mientras el dueño no estaba, por revisar), «Con autorización» solo se ofrece donde la caja
+    /// tiene la ventana para pedirla (<see cref="ConVentanaDeAutorizacion"/>): en las demás no había dónde autorizar, y según la acción
+    /// valía «Puede», «No» o quitaba un producto sin dejar rastro. Ahora todas esas son «Puede» o «No», como Administración.
+    /// </para>
     /// </summary>
-    public static bool SoloPuedeONo(AccionControlada accion) =>
-        accion is AccionControlada.ConfigurarTienda or AccionControlada.ConfigurarTicket or AccionControlada.ConfigurarImpresora
-            or AccionControlada.ConfigurarTelegram or AccionControlada.EditarReglas or AccionControlada.AdministrarCajas
-            or AccionControlada.ConsultarBitacora or AccionControlada.AgregarInventario or AccionControlada.CobrarSinTicket
-            or AccionControlada.Traspaso or AccionControlada.ModificarTraspaso or AccionControlada.RecibirConFactura
-            or AccionControlada.ModificarRecepcionConFactura;
+    public static bool SoloPuedeONo(AccionControlada accion) => !ConVentanaDeAutorizacion(accion);
+
+    /// <summary>
+    /// Las acciones que la caja sí sabe autorizar en el momento: tienen su ventana (<c>AutorizarAccion</c>), así que ahí «Con autorización»
+    /// pide el PIN de quien autoriza (auditoría 2, A9-05). Una prueba revisa que cada ventana de las pantallas sea de una de estas.
+    /// </summary>
+    public static bool ConVentanaDeAutorizacion(AccionControlada accion) =>
+        accion is AccionControlada.Devolucion or AccionControlada.CancelarTicket or AccionControlada.Descuento or AccionControlada.CambiarPrecio
+            or AccionControlada.VenderBajoCosto or AccionControlada.ExcederLimiteCredito or AccionControlada.CancelarAbono
+            or AccionControlada.DevolverSaldoAFavor or AccionControlada.CancelarMovimiento or AccionControlada.Merma
+            or AccionControlada.AjustarInventario;
 
     /// <summary>
     /// El permiso como vale: en las de <see cref="SoloPuedeONo"/>, «Con autorización» es «No» (una regla de antes, o la copia
-    /// de una caja que todavía no se actualiza, lo pueden traer así).
+    /// de una caja que todavía no se actualiza, lo pueden traer así). Salvo «Quitar un producto», que es «Puede»: con «Con autorización»
+    /// la caja ya lo dejaba quitar (sin ventana y sin rastro, auditoría 2, A9-05); así sigue igual, ahora con su renglón en la bitácora.
     /// </summary>
     public static Permiso Normalizado(Permiso permiso) =>
-        SoloPuedeONo(permiso.Accion) && permiso.Nivel == NivelPermiso.RequiereAutorizacion ? permiso with { Nivel = NivelPermiso.NoPermitido } : permiso;
+        SoloPuedeONo(permiso.Accion) && permiso.Nivel == NivelPermiso.RequiereAutorizacion
+            ? permiso with { Nivel = permiso.Accion == AccionControlada.QuitarProducto ? NivelPermiso.Permitido : NivelPermiso.NoPermitido }
+            : permiso;
 
     /// <summary>Cómo se llama cada permiso en pantalla, en la bitácora y en los mensajes (los del prototipo).</summary>
     /// <summary>Lo que se le dice a quien no tiene el permiso: o puede o no puede, y entra quien puede.</summary>

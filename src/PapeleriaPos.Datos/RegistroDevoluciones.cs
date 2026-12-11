@@ -256,7 +256,7 @@ public sealed class RegistroDevoluciones(PosDbContext db)
             var quien = (await db.Usuarios.FindAsync([autorizacion.AutorizadorId], ct))?.Nombre ?? "Quien autorizó";
             throw new PermisoRequerido(accion, NivelPermiso.RequiereAutorizacion, $"{quien} no verifica transferencias. {porque}");
         }
-        autorizacion.Usar(accion, venta.SucursalId, monto, Ahora);
+        autorizacion.Usar(accion, venta.SucursalId, monto, Ahora, devolucion.UsuarioId, devolucion.CajaId);
         control.Registrar(venta.SucursalId, devolucion.CajaId, devolucion.UsuarioId, accion, $"{detalle}. Motivo: {devolucion.Motivo}",
             devolucion.TotalCentavos, venta.Id, autorizacion.AutorizadorId, ResultadoBitacora.Autorizado);
     }
