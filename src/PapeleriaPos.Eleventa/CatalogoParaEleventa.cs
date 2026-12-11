@@ -424,10 +424,12 @@ public static class CatalogoParaEleventa
                     db.MapeosImportacion.Add(new MapeoImportacion { Origen = Origen, Entidad = nameof(Variante), IdOrigen = idOrigen, IdNuevo = varianteId });
             }
         }
-        // Cómo se llama allá: el nombre del alta, o el que ya tenía (el puente no lo cambia). Así la lectura siguiente sabe desde ya si aquí se
-        // renombra. No va en la copia de las cajas: no sube la versión.
+        // Cómo se llama allá: el nombre del alta, o en un cambio el que ya tenía (el puente no lo cambia), solo si aquí todavía no estaba
+        // guardado. Uno ya guardado solo lo mueve la lectura (terminar el puente, sección 7, 2026-12-11): si el envío lo moviera al entrar, la
+        // lectura siguiente tomaría la variante como renombrada aquí. No va en la copia de las cajas: no sube la versión.
         if (porRevisar is null && r.Nombre?.Trim() is { Length: > 0 } nombreAlla
-            && await db.Variantes.FirstOrDefaultAsync(v => v.Id == varianteId, ct) is { } variante && variante.NombreEnEleventa != nombreAlla)
+            && await db.Variantes.FirstOrDefaultAsync(v => v.Id == varianteId, ct) is { } variante && variante.NombreEnEleventa != nombreAlla
+            && (r.Alta || string.IsNullOrWhiteSpace(variante.NombreEnEleventa)))
             variante.NombreEnEleventa = nombreAlla;
         var departamentoId = await db.Variantes.AsNoTracking().Where(v => v.Id == varianteId).Select(v => v.Producto!.DepartamentoId).FirstOrDefaultAsync(ct);
         if (r.Departamento is { } depto && departamentoId != Guid.Empty

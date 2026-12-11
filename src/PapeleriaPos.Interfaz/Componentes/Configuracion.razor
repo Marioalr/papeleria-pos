@@ -1427,7 +1427,7 @@
             }
             @if (_recibirEnElPos is { Recibir: false, SinMandar: > 0 and var sinMandar })
             {
-                <small id="aj-@RecibirEnElPos-sin-mandar" class="error">Quedan @sinMandar @(sinMandar == 1 ? "recepción" : "recepciones") sin mandar: esperan en la bandeja. Préndelo para mandarlas, o márcalas en el puente con eleventa («Ya la capturé en eleventa» o «No va a eleventa»).</small>
+                <small id="aj-@RecibirEnElPos-sin-mandar">Quedan @sinMandar @(sinMandar == 1 ? "recepción" : "recepciones") por llegar a eleventa: se mandan aunque esté apagado.</small>
             }
         </text>;
 
@@ -1475,8 +1475,8 @@
 
     /// <summary>
     /// Un segmento como «Mandar los conteos a eleventa», pero nada se guarda con las flechas (solo mueven el cursor): elegir con Enter o Espacio
-    /// pide confirmarlo abajo. Prenderlo enseña la advertencia del dueño y el ensayo en seco; apagarlo con cambios del catálogo esperando ir a
-    /// eleventa dice cuántos se pierden. En la confirmación, Enter confirma y Escape cancela.
+    /// pide confirmarlo abajo. Prenderlo enseña la advertencia del dueño y lee eleventa (el ensayo en seco: sin leerlo no se prende); apagarlo
+    /// dice que no se pierde nada (terminar el puente, G2 a). En la confirmación, Enter confirma y Escape cancela.
     /// </summary>
     private RenderFragment ControlQuienMandaCatalogo =>
         @<text>
@@ -1509,33 +1509,23 @@
                         <p id="aj-@QuienMandaCatalogo-advertencia"><b>@AdvertenciaDelCatalogo.Texto</b></p>
                         @if (_ensayo is null)
                         {
-                            <p>Leyendo eleventa para ver qué cambiaría…</p>
+                            <p>Leyendo eleventa…</p>
                         }
                         else if (_ensayo.Error is { } error)
                         {
-                            <p id="aj-@QuienMandaCatalogo-ensayo" class="error">No se pudo leer eleventa: @error Sin ver qué cambiaría, no se prende.</p>
+                            <p id="aj-@QuienMandaCatalogo-ensayo" class="error">No se pudo leer eleventa: @error Sin leerlo, no se prende.</p>
                         }
                         else
                         {
-                            <p id="aj-@QuienMandaCatalogo-ensayo">La primera vez en eleventa: @_ensayo.Altas altas, @_ensayo.Cambios cambios, @_ensayo.Bajas bajas,
-                                @_ensayo.DepartamentosNuevos departamentos nuevos, @_ensayo.DepartamentosRenombrados departamentos renombrados,
-                                @_ensayo.DepartamentosBorrados departamentos borrados y @_ensayo.PorRevisar por revisar.</p>
-                            @if (_ensayo.Ejemplos.Count > 0)
-                            {
-                                <ul class="vn-ensayo">
-                                    @foreach (var ejemplo in _ensayo.Ejemplos)
-                                    {
-                                        <li>@ejemplo</li>
-                                    }
-                                </ul>
-                            }
+                            @* Terminar el puente, PR 2: prenderlo ya no manda «todo la primera vez»; lo que dice es lo que sí pasa. *@
+                            <p id="aj-@QuienMandaCatalogo-ensayo">@AdvertenciaDelCatalogo.AlPrender</p>
                         }
                         <small>@(EnsayoLeido ? "Enter lo enciende · Escape cancela" : _ensayo is null ? "Escape cancela" : "Escape cancela (vuelve a elegirlo para leer otra vez)")</small>
                     }
                     else
                     {
                         <p id="aj-@QuienMandaCatalogo-advertencia"><b>Al apagarlo: @AdvertenciaDelCatalogo.AlApagar(_catalogo?.PorMandar ?? 0, _catalogo?.ProductosNuevos ?? 0)</b></p>
-                        <small>Enter lo apaga de todos modos · Escape cancela</small>
+                        <small>Enter lo apaga · Escape cancela</small>
                     }
                 </div>
             }

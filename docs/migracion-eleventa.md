@@ -1579,6 +1579,11 @@ seco y confirmar la advertencia (abajo).
   Lo hace `PosDbContext` al guardar, junto con la versión del catálogo: vale para F3, agrupar, el menudeo al recibir, los códigos de una
   factura, el mayoreo y la depuración, sin que cada uno se acuerde. Antes una vuelta lo descubría por la versión cada 30 s, y un reinicio
   en ese rato lo dejaba solo en el POS;
+- **de lo que eleventa todavía no tiene**, solo entra el alta de una variante que se crea en ese guardado, o la de una cuya alta ya va en
+  camino (pendiente o por revisar: un cambio la vuelve a intentar). Lo que ya existía solo aquí no se da de alta ni al editarlo ni al
+  recibirlo, y su recepción se queda solo aquí: su alta, con su existencia inicial, llega con el PR 5 de terminar el puente (secciones
+  3.2 y 3.4). Si no, el alta entraría allá en cero y la lectura siguiente borraría la existencia que solo estaba aquí. Una recepción
+  espera el alta solo de lo que la tiene pendiente, así que ninguna queda por revisar por falta de alta;
 - lo que guardan **la lectura de eleventa y la importación** no entra (`PosDbContext.SinEncolarElCatalogo`): viene de eleventa;
 - **los departamentos ya no entran**: allá solo se crean dentro de un alta, y desde aquí nunca se renombran ni se borran (respuesta 2
   del dueño, «Solo en altas»).
@@ -1636,12 +1641,13 @@ capturado a mano. Los servicios y los cobros de terceros no van.
 - **Lo que no se hace todavía:** está en la propuesta del catálogo único, «Pendientes del paso A3».
 
 **La lectura con el POS mandando** (paso A4, `SincronizacionEleventa.AplicarAsync`). Sigue leyendo cada pocos minutos, pero del
-catálogo no escribe nada encima ni vuelve a mandar nada (terminar el puente, sección 5):
+catálogo no escribe nada encima:
 
 | Lo que encuentra | Qué hace |
 |---|---|
-| Un producto que el POS ya tiene, con otro precio, otro departamento, eliminado allá o que ya no viene | No lo toma ni lo vuelve a mandar: lo cambiado allá con el POS mandando es el riesgo de quien lo prendió. Lo que se cambia aquí entra a la bandeja al guardarse |
-| Un producto nuevo en eleventa (alguien lo dio de alta allá por costumbre) | Se toma aquí como alta normal, con su existencia, y avisa. Si su código es de uno de aquí que eleventa no tiene y sin alta en camino, con el mismo nombre, es el mismo: se emparejan y avisa |
+| Un producto que el POS ya tiene, con otro precio, eliminado allá o que ya no viene | No lo toma. Vuelve a la bandeja (el puente le pone lo de aquí: las cajas cobran lo mismo) y avisa «en eleventa cambiaron el precio o la baja…». Se va con el interruptor temporal (terminar el puente, PR 3; E1 de la revisión del PR 2) |
+| Un producto que el POS ya tiene, con otro departamento allá | Nada: a lo que ya está allá no se le cambia el departamento (terminar el puente, sección 5, «Solo en altas»), así que ya no cuenta como cambio |
+| Un producto nuevo en eleventa (alguien lo dio de alta allá por costumbre) | Se toma aquí como alta normal, con su existencia, y avisa. Si su código es de uno de aquí que eleventa no tiene y sin alta en camino, con el mismo nombre, es el mismo: se emparejan, vuelve a la bandeja y avisa |
 | Un departamento de allá que se llama como uno de aquí sin emparejar | Se emparejan (así el alta siguiente va a ese) y se quita el aviso de que faltaba; sus productos no vuelven a la bandeja |
 | Las promociones por cantidad, el mayoreo (F11), el costo, la unidad, el código | No se toman ni se comparan (el costo y el mayoreo guardan allá otra cosa que aquí; el código no se cambia) |
 
@@ -1667,8 +1673,10 @@ la instalación. Solo se ve con la opción de la PC y en el piloto, y lo cambia 
 teclado: las flechas mueven el foco, Enter o Espacio eligen.
 
 - **Al pedir prenderlo, el ensayo en seco** (sale junto a la confirmación; `GET …/catalogo/ensayo`, `CatalogoParaEleventa.EnsayoAsync`): lee eleventa y arma lo que se
-  mandaría, sin escribir nada ni poner nada en la bandeja. Dice cuántas altas, cambios, bajas, por revisar y departamentos nuevos,
-  con unos ejemplos (los departamentos de allá ya no se renombran ni se borran desde aquí). Cuenta como el
+  mandaría, sin escribir nada ni poner nada en la bandeja. Sin una lectura que haya leído eleventa no se prende. Desde terminar el
+  puente (PR 2) la pantalla ya no enseña sus cuentas de «la primera vez», que ya no pasa: dice lo que sí pasa al prenderlo
+  (`AdvertenciaDelCatalogo.AlPrender`): no se da de alta lo que solo está aquí, la lectura regresa el precio y si se vende de lo que
+  allá esté distinto, y desde ahí cada cambio que se guarde aquí baja a eleventa. Cuenta como el
   puente: sin código, con un código de más de 20, sin «- Sin Departamento -» activo allá (lo que no tiene departamento allá), o un alta a
   granel por litro o por pieza, es por revisar. Lo pide el dueño
   («Configuración de la tienda»), se lee una vez a la vez (quien lo pide mientras otro lee, espera esa lectura) y a Firebird nunca le

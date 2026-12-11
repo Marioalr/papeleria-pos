@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
 using PapeleriaPos.Nucleo.Catalogo;
+using PapeleriaPos.Nucleo.Importacion;
 using PapeleriaPos.Nucleo.Inventario;
 using PapeleriaPos.Nucleo.Ventas;
 
@@ -18,6 +19,12 @@ namespace PapeleriaPos.Datos;
 /// se le quita y su costo capturado. Es lo mismo que la vuelta descubría por versión. Lo hace <see cref="PosDbContext"/> al guardar, así
 /// cubre todos los caminos (la ficha, agrupar, el menudeo al recibir, los códigos de una factura, el mayoreo, la depuración) sin que cada
 /// uno se acuerde.
+/// </para>
+/// <para>
+/// De lo que eleventa todavía no tiene, solo entra el alta de una variante que se crea en ese guardado, o la de una cuya alta ya va en
+/// camino (pendiente o por revisar: un cambio la vuelve a intentar, como antes). Lo que ya existía solo aquí no se da de alta ni al editarlo
+/// ni al recibirlo: su alta, con su existencia inicial, llega con el PR 5 del puente (secciones 3.2 y 3.4; respuesta 2 de la revisora,
+/// 2026-12-11). Si no, el alta entraría allá en cero y la lectura siguiente borraría la existencia que solo estaba aquí.
 /// </para>
 /// <para>
 /// No encola lo que guarda la lectura de eleventa ni la importación (<see cref="PosDbContext.SinEncolarElCatalogo"/>): eso viene de
@@ -103,7 +110,42 @@ public static class BandejaDelCatalogo
             if (faltan.Count > 0)
                 variantes.UnionWith(await db.Presentaciones.AsNoTracking().Where(p => faltan.Contains(p.Id)).Select(p => p.VarianteId).ToListAsync(ct));
         }
-        await PonerAsync(db, variantes, db.Reloj.GetUtcNow().UtcDateTime, ct);
+        await PonerAsync(db, await SinAltasNuevasAsync(db, variantes, ct), db.Reloj.GetUtcNow().UtcDateTime, ct);
+    }
+
+    /// <summary>
+    /// De esas variantes, las que pueden ir a la bandeja al guardar: las que eleventa ya tiene, las que se crean en este guardado y las que
+    /// tienen su alta en camino (<see cref="AltasEnCaminoAsync"/>). Lo que ya existía solo aquí, no.
+    /// </summary>
+    private static async Task<List<Guid>> SinAltasNuevasAsync(PosDbContext db, HashSet<Guid> variantes, CancellationToken ct)
+    {
+        var creadas = db.ChangeTracker.Entries<Variante>().Where(e => e.State == EntityState.Added).Select(e => e.Entity.Id).ToHashSet();
+        var conEleventa = await TrastiendaEnElPiloto.DeEleventaAsync(db, variantes, ct);
+        conEleventa.UnionWith(db.ChangeTracker.Entries<MapeoImportacion>()
+            .Where(e => e.State == EntityState.Added && e.Entity.Origen == TrastiendaEnElPiloto.Eleventa && e.Entity.Entidad == nameof(Variante))
+            .Select(e => e.Entity.IdNuevo));
+        var porVer = variantes.Where(v => !conEleventa.Contains(v) && !creadas.Contains(v)).ToList();
+        var enCamino = porVer.Count == 0 ? [] : await AltasEnCaminoAsync(db, porVer, conPorRevisar: true, ct);
+        return variantes.Where(v => conEleventa.Contains(v) || creadas.Contains(v) || enCamino.Contains(v)).ToList();
+    }
+
+    /// <summary>
+    /// De esas variantes (que eleventa no tiene), las que tienen su alta en camino: su último envío del catálogo sigue pendiente (también uno
+    /// que se intentó y no se sabe si entró) o, con <paramref name="conPorRevisar"/>, quedó por revisar.
+    /// </summary>
+    public static async Task<HashSet<Guid>> AltasEnCaminoAsync(PosDbContext db, IReadOnlyCollection<Guid> variantes, bool conPorRevisar, CancellationToken ct = default)
+    {
+        var enCamino = new HashSet<Guid>();
+        foreach (var grupo in variantes.Distinct().Chunk(500))
+        {
+            var envios = await db.EnviosAEleventa.AsNoTracking()
+                .Where(e => e.Tipo == TipoEnvioEleventa.Producto && e.VarianteId != null && grupo.Contains(e.VarianteId.Value))
+                .Select(e => new { Variante = e.VarianteId!.Value, e.CreadoUtc, e.Estado }).ToListAsync(ct);
+            foreach (var ultimo in envios.GroupBy(e => e.Variante).Select(g => g.MaxBy(e => e.CreadoUtc)!))
+                if (ultimo.Estado == EstadoEnvioEleventa.Pendiente || conPorRevisar && ultimo.Estado == EstadoEnvioEleventa.PorRevisar)
+                    enCamino.Add(ultimo.Variante);
+        }
+        return enCamino;
     }
 
     /// <summary>De esas variantes, las de mercancía (lo demás no va a eleventa): con lo que este guardado agrega o cambia, y lo de la base.</summary>

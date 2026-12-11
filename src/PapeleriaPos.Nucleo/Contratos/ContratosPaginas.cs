@@ -108,9 +108,23 @@ public sealed record QuienMandaEnElCatalogoDto(bool EnElPiloto, bool ElPosManda,
 /// <summary>Lo que se dice al prender «el POS manda en el catálogo» (la advertencia del dueño, 2026-11-30: el riesgo es de quien lo prende).</summary>
 public static class AdvertenciaDelCatalogo
 {
+    /// <summary>
+    /// La advertencia del dueño al prenderlo. Desde terminar el puente (PR 2) dice lo que de verdad pasa: el precio y la baja el POS los vuelve
+    /// a poner (la lectura los regresa a la bandeja), y un nombre o un departamento cambiado allá ya no se pisa: se queda distinto.
+    /// </summary>
     public const string Texto =
-        "Mientras esté encendido, en eleventa no se modifican productos, precios ni departamentos ni se recibe mercancía: el POS lo pisa. "
+        "Mientras esté encendido, en eleventa no se modifican productos, precios ni departamentos ni se recibe mercancía. Si allá se cambia el "
+        + "precio o la baja, el POS le vuelve a poner lo suyo; un nombre o un departamento cambiado allá se queda distinto. "
         + "Si alguien lo hace en eleventa, el riesgo es de quien lo enciende.";
+
+    /// <summary>
+    /// Lo que pasa al prenderlo, en lugar de las cuentas de «la primera vez» del ensayo en seco: desde terminar el puente (PR 2) prenderlo ya no
+    /// da de alta lo que solo está aquí ni manda todo; la lectura regresa el precio y si se vende de lo que allá esté distinto (lo eliminado
+    /// allá se vuelve a dar de alta), y lo que se guarde aquí baja.
+    /// </summary>
+    public const string AlPrender =
+        "Prenderlo no da de alta en eleventa lo que solo está aquí. La lectura le regresa a eleventa el precio y si se vende de lo que allá "
+        + "esté distinto (lo eliminado allá se vuelve a dar de alta), y desde ahí cada cambio que se guarde aquí baja a eleventa.";
 
     /// <summary>Con lo que termina el rechazo de apagarlo sin confirmar: la pantalla abre la confirmación con lo que dice el servicio.</summary>
     public const string Confirmalo = "Confírmalo para apagarlo.";

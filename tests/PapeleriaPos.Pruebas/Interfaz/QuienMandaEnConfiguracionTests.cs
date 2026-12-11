@@ -129,21 +129,25 @@ public sealed class QuienMandaEnConfiguracionTests
         Assert.False((await ComoEstaAsync(http, caja)).ElPosManda);
         soltar.SetResult();
         await eligiendo;
-        await p.EsperarAsync(t => t.Contains("departamentos borrados"), "el ensayo");
-        await p.TeclaAsync("aj-catalogo-manda-confirmar", "Enter");
-        Assert.True((await ComoEstaAsync(http, caja)).ElPosManda);
-        Assert.Equal("true", (await p.PorIdAsync("aj-catalogo-manda-pos")).Atributos.GetValueOrDefault("aria-checked"));
-
-        // Apagarlo con lo de la pantalla viejo (decía que no había nada sin mandar): el servicio pide confirmarlo y la confirmación se abre
-        // con lo que dice ahora. Escape cancela; Enter lo apaga.
+        // Ya leído, dice lo que pasa al prenderlo, no las cuentas de «la primera vez», que ya no pasa (terminar el puente, PR 2).
+        await p.EsperarAsync(t => t.Contains(AdvertenciaDelCatalogo.AlPrender), "lo que pasa al prenderlo");
+        Assert.DoesNotContain("La primera vez en eleventa", await p.TextoAsync());
+        // Algo espera en la bandeja: la pantalla lo cuenta con lo que contesta el servicio al prenderlo.
         await using (var db = servicio.Base())
         {
             db.EnviosAEleventa.Add(new EnvioAEleventa { Tipo = TipoEnvioEleventa.Producto, VarianteId = await db.Variantes.Select(v => v.Id).FirstAsync(), CreadoUtc = DateTime.UtcNow });
             await db.SaveChangesAsync();
         }
+        await p.TeclaAsync("aj-catalogo-manda-confirmar", "Enter");
+        Assert.True((await ComoEstaAsync(http, caja)).ElPosManda);
+        Assert.Equal("true", (await p.PorIdAsync("aj-catalogo-manda-pos")).Atributos.GetValueOrDefault("aria-checked"));
+
+        // Apagarlo con algo en la bandeja: la confirmación dice que no se pierde nada (terminar el puente, G2 a). Escape cancela; Enter lo
+        // apaga.
         await p.OprimirAsync(await p.PorIdAsync("aj-catalogo-manda-eleventa"));
         Assert.True((await ComoEstaAsync(http, caja)).ElPosManda);
-        Assert.Matches("se pierde|queda solo en el POS", (await p.PorIdAsync("aj-catalogo-manda-advertencia")).Texto);
+        Assert.Contains("No se pierde nada", (await p.PorIdAsync("aj-catalogo-manda-advertencia")).Texto);
+        Assert.Contains("Enter lo apaga · Escape cancela", await p.TextoAsync());
         await p.TeclaAsync("aj-catalogo-manda-confirmar", "Escape");
         Assert.True((await ComoEstaAsync(http, caja)).ElPosManda);
         await p.OprimirAsync(await p.PorIdAsync("aj-catalogo-manda-eleventa"));
@@ -189,7 +193,7 @@ public sealed class QuienMandaEnConfiguracionTests
     }
 
     [Fact]
-    public async Task Al_apagar_con_lo_de_la_pantalla_viejo_pregunta_otra_vez_y_enter_sostenido_no_confirma()
+    public async Task Al_apagar_no_se_pierde_nada_y_enter_sostenido_no_confirma()
     {
         await using var servicio = await ServicioDePrueba.CrearAsync(s => s.AddSingleton(new RequisitosDelCatalogo([]))
                 .AddSingleton(new EnsayoEnVivo(TimeProvider.System) { Leer = (_, _) => Task.FromResult(new DatosEleventa()) }),
@@ -203,34 +207,28 @@ public sealed class QuienMandaEnConfiguracionTests
         await using var p = await ConfiguracionAsync(servicio, caja, dueno, new PaginaQueContesta());
         await p.OprimirAsync(await p.PorIdAsync("cfg-inventario"));
         await p.OprimirAsync(await p.PorIdAsync("aj-catalogo-manda-pos"));
-        await p.EsperarAsync(t => t.Contains("departamentos renombrados"), "el ensayo");
-        await p.TeclaAsync("aj-catalogo-manda-confirmar", "Enter");
-        Assert.True((await ComoEstaAsync(http, caja)).ElPosManda);
-        var variantes = await VariantesAsync(servicio);
-        async Task UnoMasAsync(Guid variante)
+        await p.EsperarAsync(t => t.Contains(AdvertenciaDelCatalogo.AlPrender), "lo que pasa al prenderlo");
+        // Algo espera en la bandeja: la pantalla lo cuenta con lo que contesta el servicio al prenderlo.
+        await using (var db = servicio.Base())
         {
-            await using var db = servicio.Base();
-            db.EnviosAEleventa.Add(new EnvioAEleventa { Tipo = TipoEnvioEleventa.Producto, VarianteId = variante, CreadoUtc = DateTime.UtcNow });
+            db.EnviosAEleventa.Add(new EnvioAEleventa { Tipo = TipoEnvioEleventa.Producto, VarianteId = (await VariantesAsync(servicio))[0], CreadoUtc = DateTime.UtcNow });
             await db.SaveChangesAsync();
         }
-
-        // La pantalla decía que no se perdía nada; ahora hay uno: el servicio pregunta y se abre la confirmación con uno.
-        await UnoMasAsync(variantes[0]);
-        await p.OprimirAsync(await p.PorIdAsync("aj-catalogo-manda-eleventa"));
-        var confirmacion = (await p.PorIdAsync("aj-catalogo-manda-advertencia")).Texto;
-        Assert.Matches("1 cambio que no llegó|1 producto nuevo", confirmacion);
-
-        // Mientras se confirma, llega otro: Enter manda lo que se veía (uno), y el servicio pregunta otra vez con dos.
-        await UnoMasAsync(variantes[1]);
         await p.TeclaAsync("aj-catalogo-manda-confirmar", "Enter");
         Assert.True((await ComoEstaAsync(http, caja)).ElPosManda);
-        Assert.DoesNotMatch("1 cambio que no llegó|1 producto nuevo", (await p.PorIdAsync("aj-catalogo-manda-advertencia")).Texto);
+
+        // Ya no se confirma ninguna pérdida: la confirmación de apagar lo dice, y el servicio no pregunta otra vez.
+        await p.OprimirAsync(await p.PorIdAsync("aj-catalogo-manda-eleventa"));
+        Assert.Contains("No se pierde nada", (await p.PorIdAsync("aj-catalogo-manda-advertencia")).Texto);
 
         // Enter sostenido no confirma; una tecla nueva, sí.
         await p.DispararAsync(await p.PorIdAsync("aj-catalogo-manda-confirmar"), "onkeydown", new KeyboardEventArgs { Key = "Enter", Repeat = true });
         Assert.True((await ComoEstaAsync(http, caja)).ElPosManda);
         await p.TeclaAsync("aj-catalogo-manda-confirmar", "Enter");
-        Assert.False((await ComoEstaAsync(http, caja)).ElPosManda);
+        var apagado = await ComoEstaAsync(http, caja);
+        Assert.False(apagado.ElPosManda);
+        // Lo que esperaba sigue en camino.
+        Assert.Equal(1, apagado.PorMandar + apagado.ProductosNuevos);
         Assert.Empty(p.Errores);
     }
 
