@@ -14,9 +14,10 @@ using PapeleriaPos.Pruebas.Datos;
 namespace PapeleriaPos.Pruebas.Herramientas;
 
 /// <summary>
-/// La lectura de eleventa cuando el POS manda en el catálogo (central-catalogo-unico.md, decisión 4, paso A4): no pisa lo de aquí, lo
-/// distinto vuelve a la bandeja (el puente le pone a eleventa lo de aquí) y se avisa, lo dado de alta allá se toma como alta normal, y los
-/// departamentos se emparejan por nombre. Las existencias se siguen leyendo igual. Apagado, como siempre.
+/// La lectura de eleventa cuando el POS manda en el catálogo (central-catalogo-unico.md, decisión 4, paso A4; terminar el puente, sección 5):
+/// no pisa lo de aquí ni vuelve a mandar nada, lo dado de alta allá se toma como alta normal, y los departamentos se emparejan por nombre.
+/// Las existencias se siguen leyendo igual. Apagado, como siempre, salvo lo que tiene un envío pendiente o por revisar, que no se pisa en
+/// ningún modo, y el código de un alta que va en camino, que se deja a un lado (N1 a).
 /// </summary>
 public sealed class LecturaConElPosMandandoTests : IAsyncDisposable
 {
@@ -41,7 +42,7 @@ public sealed class LecturaConElPosMandandoTests : IAsyncDisposable
         Promociones = [],
     };
 
-    /// <summary>Importada de eleventa, con el POS mandando y lo de hoy ya puesto en la bandeja y mandado (la marca ya avanzó).</summary>
+    /// <summary>Importada de eleventa, con el POS mandando: prenderlo no pone nada en la bandeja (terminar el puente, sección 5).</summary>
     private async Task ImportadaAsync(DatosEleventa inicial, bool posManda = true)
     {
         _base = await BaseEnMemoria.CrearAsync();
@@ -51,12 +52,21 @@ public sealed class LecturaConElPosMandandoTests : IAsyncDisposable
         foreach (var sucursal in await db.Sucursales.ToListAsync())
             db.ConfiguracionesSucursal.Add(new ConfiguracionSucursal { SucursalId = sucursal.Id, ElPosMandaEnElCatalogo = posManda });
         await db.SaveChangesAsync();
-        if (!posManda)
-            return;
-        await CatalogoParaEleventa.EncolarAsync(db, Ahora);
-        foreach (var envio in await db.EnviosAEleventa.ToListAsync())
-            envio.Estado = EstadoEnvioEleventa.Enviada;
+    }
+
+    /// <summary>Un lápiz de aquí que eleventa no tiene, con su código; sin <paramref name="alta"/>, sin su alta en la bandeja (de antes de mandar el POS).</summary>
+    private async Task<Guid> LapizDeAquiAsync(bool alta)
+    {
+        await using var db = _base!.Contexto();
+        using var sinEncolar = alta ? null : db.SinEncolarElCatalogo();
+        var departamento = await db.Departamentos.FirstAsync();
+        var producto = new Producto { Nombre = "Lápiz bicolor", DepartamentoId = departamento.Id };
+        var variante = new Variante { ProductoId = producto.Id };
+        var pieza = new Presentacion { VarianteId = variante.Id, Nombre = "Pieza", EsBase = true };
+        pieza.Codigos.Add(new CodigoBarras { Codigo = "LAP-BI" });
+        db.AddRange(producto, variante, pieza, new Precio { VarianteId = variante.Id, PrecioCentavos = 850 });
         await db.SaveChangesAsync();
+        return variante.Id;
     }
 
     private DateTime Ahora => _base!.Reloj.GetUtcNow().UtcDateTime;
@@ -78,18 +88,20 @@ public sealed class LecturaConElPosMandandoTests : IAsyncDisposable
         db.EnviosAEleventa.Where(e => e.Tipo == TipoEnvioEleventa.Producto && e.Estado == EstadoEnvioEleventa.Pendiente).Select(e => e.VarianteId!.Value).ToListAsync();
 
     [Fact]
-    public async Task Lo_cambiado_en_eleventa_no_se_toma_vuelve_a_la_bandeja_y_se_avisa()
+    public async Task Lo_cambiado_en_eleventa_no_se_toma_ni_vuelve_a_la_bandeja()
     {
         await ImportadaAsync(Datos([Producto(1, "A1", "Goma blanca", precio: 8), Producto(2, "B2", "Lápiz", precio: 6)]));
 
         var r = await LeerAsync(Datos([Producto(1, "A1-N", "Goma blanca Pelikan", precio: 9.5, costo: 4.4, departamento: 5), Producto(2, "B2", "Lápiz", precio: 6)]));
 
+        // Con el POS mandando, lo cambiado allá es el riesgo de quien lo prendió: no se le vuelve a poner lo de aquí (terminar el puente,
+        // sección 5).
         Assert.Equal((0, 0, 0), (r.Cambiados, r.Precios, r.Costos));
-        Assert.Equal(1, r.Avisos[SincronizacionEleventa.AvisoCambiadoEnEleventa]);
+        Assert.Empty(r.Avisos);
         await using var db = _base!.Contexto();
         var goma = await VarianteAsync(db, "A1");
         Assert.Equal(("Goma blanca", 800L), (goma.Producto!.Nombre, await MenudeoAsync(db, goma.Id)));
-        Assert.Equal([goma.Id], await EnLaBandejaAsync(db));
+        Assert.Empty(await EnLaBandejaAsync(db));
     }
 
     [Fact]
@@ -97,33 +109,37 @@ public sealed class LecturaConElPosMandandoTests : IAsyncDisposable
     {
         var datos = Datos([Producto(1, "A1", "Goma blanca", precio: 8)]);
         await ImportadaAsync(datos);
+        Guid goma;
         await using (var db = _base!.Contexto())
         {
-            var goma = await VarianteAsync(db, "A1");
-            (await db.Precios.SingleAsync(p => p.VarianteId == goma.Id)).PrecioCentavos = 900;
+            goma = (await VarianteAsync(db, "A1")).Id;
+            (await db.Precios.SingleAsync(p => p.VarianteId == goma)).PrecioCentavos = 900;
             await db.SaveChangesAsync();
         }
 
         var r = await LeerAsync(datos);
 
-        Assert.False(r.Avisos.ContainsKey(SincronizacionEleventa.AvisoCambiadoEnEleventa));
+        Assert.Equal(1, r.SinPisar);
         await using var lectura = _base.Contexto();
-        Assert.Equal(900L, await MenudeoAsync(lectura, (await VarianteAsync(lectura, "A1")).Id));
+        Assert.Equal(900L, await MenudeoAsync(lectura, goma));
+        // Entró a la bandeja al guardarse, y ahí sigue.
+        Assert.Equal([goma], await EnLaBandejaAsync(lectura));
     }
 
     [Fact]
-    public async Task Lo_eliminado_en_eleventa_sigue_aqui_y_vuelve_a_la_bandeja()
+    public async Task Lo_eliminado_en_eleventa_sigue_aqui_y_no_vuelve_a_la_bandeja()
     {
         await ImportadaAsync(Datos([Producto(1, "A1", "Goma blanca"), Producto(2, "B2", "Lápiz")]));
 
-        // Uno eliminado allá y otro que ya ni viene.
+        // Uno eliminado allá y otro que ya ni viene: con el POS mandando no se desactivan ni se vuelven a dar de alta (eliminar en eleventa lo
+        // que el POS manda es el riesgo de quien lo prendió).
         var r = await LeerAsync(Datos([Producto(1, "A1-XYZ", "Goma blanca", eliminado: true)]));
 
         Assert.Equal(0, r.Desactivados);
-        Assert.Equal(2, r.Avisos[SincronizacionEleventa.AvisoCambiadoEnEleventa]);
+        Assert.Empty(r.Avisos);
         await using var db = _base!.Contexto();
         Assert.True(await db.Variantes.AllAsync(v => v.Activa));
-        Assert.Equal(2, (await EnLaBandejaAsync(db)).Count);
+        Assert.Empty(await EnLaBandejaAsync(db));
     }
 
     [Fact]
@@ -138,37 +154,56 @@ public sealed class LecturaConElPosMandandoTests : IAsyncDisposable
         Assert.Equal(1, r.Avisos[SincronizacionEleventa.AvisoAdoptado]);
         await using var db = _base!.Contexto();
         var folder = await VarianteAsync(db, "7509876543210");
+        // Viene de eleventa: no se le regresa (terminar el puente, G3).
+        Assert.Empty(await EnLaBandejaAsync(db));
         Assert.Equal(("Folder carta", 450L), (folder.Producto!.Nombre, await MenudeoAsync(db, folder.Id)));
         // Su existencia llega como siempre: el inventario no cambia con el interruptor.
         Assert.Equal(Cantidad.Piezas(20), (await db.Existencias.SingleAsync(x => x.VarianteId == folder.Id)).Cantidad);
     }
 
     [Fact]
-    public async Task Lo_dado_de_alta_alla_con_el_codigo_de_uno_de_aqui_es_el_mismo()
+    public async Task Lo_dado_de_alta_alla_con_el_codigo_de_uno_de_aqui_sin_alta_en_camino_es_el_mismo()
     {
         await ImportadaAsync(Datos([Producto(1, "A1", "Goma blanca")]));
-        Guid lapiz;
-        await using (var db = _base!.Contexto())
-        {
-            // Un alta de aquí que todavía no llega a eleventa.
-            var departamento = await db.Departamentos.FirstAsync();
-            var producto = new Producto { Nombre = "Lápiz bicolor", DepartamentoId = departamento.Id };
-            var variante = new Variante { ProductoId = producto.Id };
-            var pieza = new Presentacion { VarianteId = variante.Id, Nombre = "Pieza", EsBase = true };
-            pieza.Codigos.Add(new CodigoBarras { Codigo = "LAP-BI" });
-            db.AddRange(producto, variante, pieza, new Precio { VarianteId = variante.Id, PrecioCentavos = 850 });
-            await db.SaveChangesAsync();
-            lapiz = variante.Id;
-        }
+        // De antes de mandar el POS: su alta no está en la bandeja.
+        var lapiz = await LapizDeAquiAsync(alta: false);
 
         var r = await LeerAsync(Datos([Producto(1, "A1", "Goma blanca"), Producto(8, "LAP-BI", "Lapiz bicolor", precio: 8)]));
 
         Assert.Equal(0, r.Nuevos);
         Assert.Equal(1, r.Avisos[SincronizacionEleventa.AvisoEmparejado]);
-        await using var lectura = _base.Contexto();
+        await using var lectura = _base!.Contexto();
         Assert.Equal(8, await CatalogoParaEleventa.ProductoDeEleventaAsync(lectura, lapiz));
         Assert.Equal(("Lápiz bicolor", 850L), ((await VarianteAsync(lectura, "LAP-BI")).Producto!.Nombre, await MenudeoAsync(lectura, lapiz)));
-        Assert.Contains(lapiz, await EnLaBandejaAsync(lectura));
+        // No se le vuelve a mandar lo de aquí (terminar el puente, sección 5).
+        Assert.Empty(await EnLaBandejaAsync(lectura));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task El_codigo_de_un_alta_que_va_en_camino_se_deja_a_un_lado_en_los_dos_modos(bool posManda)
+    {
+        await ImportadaAsync(Datos([Producto(1, "A1", "Goma blanca")]));
+        // Su alta entró a la bandeja al guardarlo, con el POS mandando; después quizá se apagó.
+        var lapiz = await LapizDeAquiAsync(alta: true);
+        await using (var db = _base!.Contexto())
+        {
+            (await db.ConfiguracionesSucursal.SingleAsync()).ElPosMandaEnElCatalogo = posManda;
+            await db.SaveChangesAsync();
+        }
+
+        // Allá ya está su código (un intento del alta que entró sin respuesta, o alguien lo dio de alta allá), con existencia.
+        var r = await LeerAsync(Datos([Producto(1, "A1", "Goma blanca"), Producto(8, "LAP-BI", "Lápiz bicolor", precio: 8)], existencias: [new(8, 7)]));
+
+        // No se toma como producto nuevo, no se empareja y no se le mueve la existencia: lo decide el envío (terminar el puente, sección 3.3).
+        Assert.Equal((0, 1), (r.Nuevos, r.AltasEnCamino));
+        Assert.False(r.Avisos.ContainsKey(SincronizacionEleventa.AvisoEmparejado));
+        await using var lectura = _base.Contexto();
+        Assert.Null(await CatalogoParaEleventa.ProductoDeEleventaAsync(lectura, lapiz));
+        Assert.Single(await lectura.Productos.Where(p => p.Nombre == "Lápiz bicolor").ToListAsync());
+        Assert.False(await lectura.Existencias.AnyAsync(x => x.VarianteId == lapiz));
+        Assert.Equal([lapiz], await EnLaBandejaAsync(lectura));
     }
 
     [Fact]
@@ -189,9 +224,6 @@ public sealed class LecturaConElPosMandandoTests : IAsyncDisposable
             await db.SaveChangesAsync();
             foreach (var envio in await db.EnviosAEleventa.ToListAsync())
                 envio.Estado = EstadoEnvioEleventa.Enviada;
-            await CatalogoParaEleventa.EncolarAsync(db, Ahora);
-            foreach (var envio in await db.EnviosAEleventa.ToListAsync())
-                envio.Estado = EstadoEnvioEleventa.Enviada;
             await db.SaveChangesAsync();
             arte = nuevo.Id;
         }
@@ -202,7 +234,9 @@ public sealed class LecturaConElPosMandandoTests : IAsyncDisposable
 
         await using var lectura = _base.Contexto();
         Assert.Equal("14", await lectura.MapeosImportacion.Where(m => m.Entidad == nameof(Departamento) && m.IdNuevo == arte).Select(m => m.IdOrigen).SingleAsync());
-        Assert.Equal([(await VarianteAsync(lectura, "A1")).Id], await EnLaBandejaAsync(lectura));
+        // Sus productos no vuelven a la bandeja: a lo que ya está allá no se le cambia el departamento (terminar el puente, sección 5). El
+        // emparejado sirve para las altas.
+        Assert.Empty(await EnLaBandejaAsync(lectura));
         Assert.False(await lectura.Avisos.AnyAsync(a => a.RetiradoUtc == null));
     }
 
@@ -214,7 +248,6 @@ public sealed class LecturaConElPosMandandoTests : IAsyncDisposable
         var r = await LeerAsync(Datos([Producto(1, "A1", "Goma blanca Pelikan", precio: 9.5)]));
 
         Assert.Equal((1, 1), (r.Cambiados, r.Precios));
-        Assert.False(r.Avisos.ContainsKey(SincronizacionEleventa.AvisoCambiadoEnEleventa));
         await using var db = _base!.Contexto();
         var goma = await VarianteAsync(db, "A1");
         Assert.Equal(("Goma blanca Pelikan", 950L), (goma.Producto!.Nombre, await MenudeoAsync(db, goma.Id)));
@@ -222,28 +255,45 @@ public sealed class LecturaConElPosMandandoTests : IAsyncDisposable
     }
 
     [Fact]
-    public async Task Al_dejar_de_mandar_lo_pendiente_se_descarta_y_al_volver_entra_todo()
-    {
-        await ImportadaAsync(Datos([Producto(1, "A1", "Goma blanca"), Producto(2, "B2", "Lápiz")]));
-        await using var db = _base!.Contexto();
-        var goma = await VarianteAsync(db, "A1");
-        (await db.Precios.SingleAsync(p => p.VarianteId == goma.Id)).PrecioCentavos = 1700;
-        await db.SaveChangesAsync();
-        Assert.Equal(1, await CatalogoParaEleventa.EncolarAsync(db, Ahora));
-
-        await CatalogoParaEleventa.SoltarAsync(db);
-        await db.SaveChangesAsync();
-
-        Assert.Empty(await EnLaBandejaAsync(db));
-        Assert.Equal(EstadoEnvioEleventa.Descartada, (await db.EnviosAEleventa.SingleAsync(e => e.VarianteId == goma.Id && e.Estado != EstadoEnvioEleventa.Enviada)).Estado);
-        // Se prende otra vez: la primera pasada, con todo (los dos productos y los dos departamentos emparejados).
-        Assert.Equal(4, await CatalogoParaEleventa.EncolarAsync(db, Ahora));
-    }
-
-    [Fact]
-    public async Task Lo_que_quedo_por_revisar_no_se_vuelve_a_poner_ni_avisa_en_cada_lectura()
+    public async Task Al_dejar_de_mandar_lo_pendiente_no_se_pisa_hasta_que_llega()
     {
         await ImportadaAsync(Datos([Producto(1, "A1", "Goma blanca", precio: 8)]));
+        Guid goma;
+        await using (var db = _base!.Contexto())
+        {
+            goma = (await VarianteAsync(db, "A1")).Id;
+            (await db.Precios.SingleAsync(p => p.VarianteId == goma)).PrecioCentavos = 1700;
+            await db.SaveChangesAsync();
+            (await db.ConfiguracionesSucursal.SingleAsync()).ElPosMandaEnElCatalogo = false;
+            await db.SaveChangesAsync();
+        }
+
+        // Eleventa manda otra vez y allá todavía tiene lo de antes: mientras el envío no llegue, no se pisa (terminar el puente, G2 c).
+        var r = await LeerAsync(Datos([Producto(1, "A1", "Goma Pelikan", precio: 8)]));
+        Assert.Equal((1, 0, 0), (r.SinPisar, r.Cambiados, r.Precios));
+        await using (var db = _base.Contexto())
+        {
+            Assert.Equal(1700L, await MenudeoAsync(db, goma));
+            Assert.Equal("Goma blanca", (await VarianteAsync(db, "A1")).Producto!.Nombre);
+            Assert.Equal([goma], await EnLaBandejaAsync(db));
+            // Llegó: la lectura siguiente vuelve a tomar lo de eleventa.
+            (await db.EnviosAEleventa.SingleAsync()).Estado = EstadoEnvioEleventa.Enviada;
+            await db.SaveChangesAsync();
+        }
+
+        r = await LeerAsync(Datos([Producto(1, "A1", "Goma Pelikan", precio: 17)]));
+
+        Assert.Equal(0, r.SinPisar);
+        await using var lectura = _base.Contexto();
+        Assert.Equal(("Goma Pelikan", 1700L), ((await VarianteAsync(lectura, "A1")).Producto!.Nombre, await MenudeoAsync(lectura, goma)));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Lo_que_quedo_por_revisar_no_se_pisa_en_los_dos_modos(bool posManda)
+    {
+        await ImportadaAsync(Datos([Producto(1, "A1", "Goma blanca", precio: 8)]), posManda);
         await using (var db = _base!.Contexto())
         {
             // El puente lo dejó por revisar (allá tiene otro código).
@@ -258,9 +308,10 @@ public sealed class LecturaConElPosMandandoTests : IAsyncDisposable
         var primera = await LeerAsync(distinto);
         var segunda = await LeerAsync(distinto);
 
-        Assert.False(primera.Avisos.ContainsKey(SincronizacionEleventa.AvisoCambiadoEnEleventa));
-        Assert.False(segunda.Avisos.ContainsKey(SincronizacionEleventa.AvisoCambiadoEnEleventa));
+        Assert.Equal((1, 1), (primera.SinPisar, segunda.SinPisar));
         await using var lectura = _base.Contexto();
+        var goma = await VarianteAsync(lectura, "A1");
+        Assert.Equal(("Goma blanca", 800L), (goma.Producto!.Nombre, await MenudeoAsync(lectura, goma.Id)));
         Assert.Empty(await EnLaBandejaAsync(lectura));
         Assert.Equal(1, await lectura.EnviosAEleventa.CountAsync(e => e.Estado == EstadoEnvioEleventa.PorRevisar));
     }
@@ -269,22 +320,13 @@ public sealed class LecturaConElPosMandandoTests : IAsyncDisposable
     public async Task El_mismo_codigo_con_otro_nombre_no_se_empareja_ni_se_toma()
     {
         await ImportadaAsync(Datos([Producto(1, "A1", "Goma blanca")]));
-        await using (var db = _base!.Contexto())
-        {
-            var departamento = await db.Departamentos.FirstAsync();
-            var producto = new Producto { Nombre = "Lápiz bicolor", DepartamentoId = departamento.Id };
-            var variante = new Variante { ProductoId = producto.Id };
-            var pieza = new Presentacion { VarianteId = variante.Id, Nombre = "Pieza", EsBase = true };
-            pieza.Codigos.Add(new CodigoBarras { Codigo = "LAP-BI" });
-            db.AddRange(producto, variante, pieza, new Precio { VarianteId = variante.Id, PrecioCentavos = 850 });
-            await db.SaveChangesAsync();
-        }
+        await LapizDeAquiAsync(alta: false);
 
         var r = await LeerAsync(Datos([Producto(1, "A1", "Goma blanca"), Producto(8, "LAP-BI", "Cuaderno rayado", precio: 30)]));
 
         Assert.Equal(0, r.Nuevos);
         Assert.Equal(1, r.Avisos[SincronizacionEleventa.AvisoMismoCodigoOtroNombre]);
-        await using var lectura = _base.Contexto();
+        await using var lectura = _base!.Contexto();
         Assert.False(await lectura.MapeosImportacion.AnyAsync(m => m.Entidad == nameof(Variante) && m.IdOrigen == "8"));
         Assert.False(await lectura.Productos.AnyAsync(p => p.Nombre == "Cuaderno rayado"));
     }
@@ -346,7 +388,7 @@ public sealed class LecturaConElPosMandandoTests : IAsyncDisposable
     }
 
     [Fact]
-    public async Task Desactivado_aqui_y_activo_alla_vuelve_a_la_bandeja_y_sigue_desactivado()
+    public async Task Desactivado_aqui_y_activo_alla_sigue_desactivado_sin_volver_a_la_bandeja()
     {
         await ImportadaAsync(Datos([Producto(1, "A1", "Goma blanca")]));
         await using (var db = _base!.Contexto())
@@ -354,7 +396,6 @@ public sealed class LecturaConElPosMandandoTests : IAsyncDisposable
             // Se desactivó aquí y su baja ya se mandó (allá alguien lo volvió a dar de alta, o no se pudo eliminar).
             (await VarianteAsync(db, "A1")).Producto!.Activo = false;
             await db.SaveChangesAsync();
-            await CatalogoParaEleventa.EncolarAsync(db, Ahora);
             foreach (var envio in await db.EnviosAEleventa.ToListAsync())
                 envio.Estado = EstadoEnvioEleventa.Enviada;
             await db.SaveChangesAsync();
@@ -362,11 +403,11 @@ public sealed class LecturaConElPosMandandoTests : IAsyncDisposable
 
         var r = await LeerAsync(Datos([Producto(1, "A1", "Goma blanca")]));
 
-        Assert.Equal(1, r.Avisos[SincronizacionEleventa.AvisoCambiadoEnEleventa]);
+        Assert.Empty(r.Avisos);
         await using var lectura = _base.Contexto();
         var goma = await VarianteAsync(lectura, "A1");
         Assert.False(goma.Producto!.Activo);
-        Assert.Equal([goma.Id], await EnLaBandejaAsync(lectura));
+        Assert.Empty(await EnLaBandejaAsync(lectura));
     }
 
     [Fact]
@@ -390,44 +431,6 @@ public sealed class LecturaConElPosMandandoTests : IAsyncDisposable
     }
 
     [Fact]
-    public async Task Con_dos_departamentos_de_alla_para_uno_de_aqui_compara_con_el_mismo_que_pone_el_puente()
-    {
-        await ImportadaAsync(Datos([Producto(1, "A1", "Goma blanca")]));
-        await using (var db = _base!.Contexto())
-        {
-            // Papelería (el 2 de allá) también quedó emparejada con el 1: el puente usa el de número más bajo.
-            var papeleria = await db.MapeosImportacion.SingleAsync(m => m.Entidad == nameof(Departamento) && m.IdOrigen == "2");
-            db.MapeosImportacion.Add(new MapeoImportacion { Origen = "eleventa", Entidad = nameof(Departamento), IdOrigen = "1", IdNuevo = papeleria.IdNuevo });
-            await db.SaveChangesAsync();
-        }
-        var departamentos = new List<FilaDepartamento> { new(1, "Papeleria", true), new(2, "Papelería", true), new(5, "Escolar", true) };
-
-        // En el 1, como lo dejó el puente: no es un cambio de allá. En el 2: sí.
-        var r = await LeerAsync(Datos([Producto(1, "A1", "Goma blanca", departamento: 1)], departamentos: departamentos));
-        Assert.False(r.Avisos.ContainsKey(SincronizacionEleventa.AvisoCambiadoEnEleventa));
-        r = await LeerAsync(Datos([Producto(1, "A1", "Goma blanca", departamento: 2)], departamentos: departamentos));
-        Assert.Equal(1, r.Avisos[SincronizacionEleventa.AvisoCambiadoEnEleventa]);
-    }
-
-    [Fact]
-    public async Task Con_el_mas_bajo_borrado_alla_compara_con_el_siguiente_activo()
-    {
-        await ImportadaAsync(Datos([Producto(1, "A1", "Goma blanca")]));
-        await using (var db = _base!.Contexto())
-        {
-            // Papelería (el 2) también quedó emparejada con el 1, que allá se borró: el puente usa el 2.
-            var papeleria = await db.MapeosImportacion.SingleAsync(m => m.Entidad == nameof(Departamento) && m.IdOrigen == "2");
-            db.MapeosImportacion.Add(new MapeoImportacion { Origen = "eleventa", Entidad = nameof(Departamento), IdOrigen = "1", IdNuevo = papeleria.IdNuevo });
-            await db.SaveChangesAsync();
-        }
-        var departamentos = new List<FilaDepartamento> { new(1, "Papeleria Eliminado 01/12/2026 10:00:00", false), new(2, "Papelería", true), new(5, "Escolar", true) };
-
-        var r = await LeerAsync(Datos([Producto(1, "A1", "Goma blanca", departamento: 2)], departamentos: departamentos));
-
-        Assert.False(r.Avisos.ContainsKey(SincronizacionEleventa.AvisoCambiadoEnEleventa));
-    }
-
-    [Fact]
     public async Task El_ensayo_cuenta_como_el_puente()
     {
         await ImportadaAsync(Datos([Producto(1, "A1", "Goma blanca")]));
@@ -448,7 +451,7 @@ public sealed class LecturaConElPosMandandoTests : IAsyncDisposable
             Nuevo("Tijeras", null, papeleria.Id);
             Nuevo("Cinta", "CIN-1", largo.Id);
             Nuevo("Alcohol", "ALC-1", papeleria.Id, UnidadBase.Litro);
-            // Renombrado aquí (allá sigue «Papelería»), y Escolar desactivado después de encender.
+            // Renombrado aquí (allá sigue «Papelería»), y Escolar desactivado: allá no cambian (terminar el puente, sección 5).
             papeleria.Nombre = "Papelería fina";
             (await db.Departamentos.SingleAsync(d => d.Nombre == "Escolar")).Activo = false;
             await db.SaveChangesAsync();
@@ -457,12 +460,12 @@ public sealed class LecturaConElPosMandandoTests : IAsyncDisposable
 
         // Sin «- Sin Departamento -» allá: la cinta (su departamento no cabe) no tiene dónde quedar.
         var sinElSuyo = await CatalogoParaEleventa.EnsayoAsync(lectura, Datos([Producto(1, "A1", "Goma blanca")]));
-        Assert.Equal((0, 1, 1), (sinElSuyo.Altas, sinElSuyo.DepartamentosRenombrados, sinElSuyo.DepartamentosBorrados));
+        Assert.Equal((0, 0, 0), (sinElSuyo.Altas, sinElSuyo.DepartamentosRenombrados, sinElSuyo.DepartamentosBorrados));
         // Las tijeras (sin código), el alcohol (alta por litro), el departamento largo y la cinta.
         Assert.Equal(4, sinElSuyo.PorRevisar);
         Assert.Contains(sinElSuyo.Ejemplos, x => x.Contains("Tijeras (sin código)"));
         Assert.Contains(sinElSuyo.Ejemplos, x => x.Contains("Cinta (sin «- Sin Departamento -»"));
-        Assert.Contains(sinElSuyo.Ejemplos, x => x.Contains("Departamento renombrado: «Papelería» → «Papelería fina»"));
+        Assert.DoesNotContain(sinElSuyo.Ejemplos, x => x.StartsWith("Departamento renombrado", StringComparison.Ordinal));
 
         // Con él, la cinta se da de alta (en el «- Sin Departamento -»).
         var conElSuyo = await CatalogoParaEleventa.EnsayoAsync(lectura, Datos([Producto(1, "A1", "Goma blanca")],
@@ -492,14 +495,14 @@ public sealed class LecturaConElPosMandandoTests : IAsyncDisposable
     }
 
     [Fact]
-    public async Task El_ensayo_no_renombra_un_especial_usa_el_codigo_de_fabrica_y_el_sin_departamento_emparejado()
+    public async Task El_ensayo_usa_el_codigo_de_fabrica_y_el_sin_departamento_emparejado()
     {
         await ImportadaAsync(Datos([Producto(1, "A1", "Goma blanca")],
             departamentos: [new(2, "Papelería", true), new(5, "Escolar", true), new(9, "Productos Comunes", true)]));
         await using (var db = _base!.Contexto())
         {
-            // «Productos Comunes» renombrado aquí; un producto con dos códigos (el de fábrica no es el primero por orden) en el «Sin departamento»
-            // de aquí, emparejado con uno activo de allá que no se llama así (el 12).
+            // «Productos Comunes» renombrado aquí (allá no se renombra: terminar el puente, sección 5); un producto con dos códigos (el de
+            // fábrica no es el primero por orden) en el «Sin departamento» de aquí, emparejado con uno activo de allá que no se llama así (el 12).
             (await db.Departamentos.SingleAsync(d => d.Nombre == "Productos Comunes")).Nombre = "Varios";
             var sin = new Departamento { Nombre = "Sin departamento" };
             db.Departamentos.Add(sin);
@@ -518,8 +521,9 @@ public sealed class LecturaConElPosMandandoTests : IAsyncDisposable
         var r = await CatalogoParaEleventa.EnsayoAsync(lectura, Datos([Producto(1, "A1", "Goma blanca")],
             departamentos: [new(2, "Papelería", true), new(5, "Escolar", true), new(9, "Productos Comunes", true), new(12, "General", true)]));
 
-        Assert.Equal((1, 0, 1), (r.Altas, r.DepartamentosRenombrados, r.PorRevisar));
+        Assert.Equal((1, 0, 0), (r.Altas, r.DepartamentosRenombrados, r.PorRevisar));
         Assert.Contains(r.Ejemplos, x => x == "Alta: Tijeras (7501234567895)");
-        Assert.Contains(r.Ejemplos, x => x.Contains("«Productos Comunes» es un departamento especial"));
     }
+
+
 }

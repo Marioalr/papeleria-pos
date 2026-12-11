@@ -171,6 +171,30 @@ public class PosDbContext(DbContextOptions<PosDbContext> options) : DbContext(op
     private List<Func<CancellationToken, Task>>? _alGuardar;
 
     /// <summary>
+    /// Si lo que se guarda del catálogo entra a la bandeja hacia eleventa (<see cref="BandejaDelCatalogo"/>), con el POS mandando en el
+    /// catálogo. Lo apagan la lectura de eleventa y la importación (<see cref="SinEncolarElCatalogo"/>): lo que guardan viene de eleventa.
+    /// </summary>
+    public bool EncolarElCatalogo { get; private set; } = true;
+
+    /// <summary>
+    /// Mientras no se suelte, lo que se guarde del catálogo no entra a la bandeja hacia eleventa: para lo que viene de eleventa (la lectura,
+    /// la importación). Al soltarlo, queda como estaba.
+    /// </summary>
+    public IDisposable SinEncolarElCatalogo()
+    {
+        var antes = EncolarElCatalogo;
+        EncolarElCatalogo = false;
+        return new AlSoltar(() => EncolarElCatalogo = antes);
+    }
+
+    private sealed class AlSoltar(Action soltar) : IDisposable
+    {
+        private Action? _soltar = soltar;
+
+        public void Dispose() => Interlocked.Exchange(ref _soltar, null)?.Invoke();
+    }
+
+    /// <summary>
     /// Lo que se decide al guardar, ya con el candado de escritura (revisión del PR #144): <paramref name="decidir"/> corre en la
     /// transacción del siguiente guardado, antes de mandar los cambios, y con lo que lee ahí decide lo que se guarda. Es para lo
     /// que se decidió con lo que se leyó antes y que otro guardado de en medio pudo cambiar: dar de baja a quien eleventa dio de
@@ -211,6 +235,8 @@ public class PosDbContext(DbContextOptions<PosDbContext> options) : DbContext(op
                 using var comando = ComandoParaSubir(nombre);
                 return Task.FromResult(Convert.ToInt64(comando.ExecuteScalar()));
             }).GetAwaiter().GetResult();
+        // SQLite no espera en lo asíncrono: esto termina al regresar, como el número del día de arriba.
+        BandejaDelCatalogo.AlGuardarAsync(this, versiones.DeLaCopia, versiones.VariantesQuitadas, default).GetAwaiter().GetResult();
         SinDetectar(() => SubirVersiones(versiones, nombre =>
         {
             using var comando = ComandoParaSubir(nombre);
@@ -270,6 +296,8 @@ public class PosDbContext(DbContextOptions<PosDbContext> options) : DbContext(op
                 await using var comando = ComandoParaSubir(nombre);
                 return Convert.ToInt64(await comando.ExecuteScalarAsync(cancellationToken));
             });
+        // Lo del catálogo, a la bandeja hacia eleventa en esta misma transacción (terminar el puente, G3).
+        await BandejaDelCatalogo.AlGuardarAsync(this, versiones.DeLaCopia, versiones.VariantesQuitadas, cancellationToken);
         SinDetectar(() => SubirVersiones(versiones, nombre => subidas[nombre]));
         var cambios = await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
         if (propia is not null)
@@ -356,10 +384,16 @@ public class PosDbContext(DbContextOptions<PosDbContext> options) : DbContext(op
 
         public bool Credito { get; init; }
 
+        /// <summary>Si se capturó un costo a mano (F3): no va en la copia, pero va a eleventa (<see cref="BandejaDelCatalogo"/>).</summary>
+        public bool Costos { get; init; }
+
+        /// <summary>Las variantes de lo quitado (o pasado a otra), ya leídas.</summary>
+        public IEnumerable<Guid> VariantesQuitadas => Quitados.Select(q => q.VarianteId).OfType<Guid>();
+
         /// <summary>Las impresiones nuevas que llevan su número del día (<see cref="NumeroDelDia"/>).</summary>
         public List<NumeroDelDia.PorNumerar> PorNumerar { get; } = [];
 
-        public bool Alguna => DeLaCopia.Count > 0 || Existencias.Count > 0 || Credito || PorNumerar.Count > 0;
+        public bool Alguna => DeLaCopia.Count > 0 || Existencias.Count > 0 || Credito || Costos || PorNumerar.Count > 0;
 
         public IEnumerable<string> PorSubir =>
             new[] { (DeLaCopia.Count > 0, Secuencia.Catalogo), (Existencias.Count > 0, Secuencia.Existencias), (Credito, Secuencia.Credito) }
@@ -401,7 +435,10 @@ public class PosDbContext(DbContextOptions<PosDbContext> options) : DbContext(op
 
         var versionados = ChangeTracker.Entries<IVersionado>()
             .Where(e => e.State is EntityState.Added or EntityState.Modified or EntityState.Deleted).ToList();
-        var versiones = new VersionesPorSubir { Credito = HayCambiosDeCredito() };
+        var versiones = new VersionesPorSubir
+        {
+            Credito = HayCambiosDeCredito(), Costos = ChangeTracker.Entries<CostoCapturado>().Any(e => e.State == EntityState.Added),
+        };
         foreach (var entrada in versionados.Where(LoQueLlevaLaCopia.Cuenta))
         {
             versiones.DeLaCopia.Add(entrada);

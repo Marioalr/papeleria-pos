@@ -203,7 +203,7 @@ public sealed class RecibirConEleventaApiTests
     }
 
     [FactConFirebird]
-    public async Task Si_se_apaga_el_interruptor_la_recepcion_espera_en_la_bandeja_hasta_prenderlo()
+    public async Task Si_se_apaga_el_interruptor_la_recepcion_que_ya_estaba_en_la_bandeja_llega_igual()
     {
         await using var t = await TiendaAsync();
         // Con el candado de la bandeja: la vuelta que pide «Agregar inventario» espera a que el interruptor ya esté apagado.
@@ -215,14 +215,11 @@ public sealed class RecibirConEleventaApiTests
             await InterruptorAsync(t, t.Dueno, false);
         }
 
-        var esperando = await MandarAsync(t, envio);
+        // Lo que está en la bandeja se manda siempre (terminar el puente, sección 5, G2 a): el interruptor solo decide si se recibe aquí.
+        var mandada = await EsperarAsync(() => MandarAsync(t, envio), e => e.Estado == EstadoEnvioEleventa.Enviada);
 
-        Assert.Equal((EstadoEnvioEleventa.Pendiente, RecepcionesParaEleventa.Apagado), (esperando.Estado, esperando.Error));
-        Assert.Equal((0, 12d, 17m), (await RecibosAsync(t), await EnEleventaAsync(t, Cuaderno), await HayAsync(t, Cuaderno)));
-
-        await InterruptorAsync(t, t.Dueno, true);
-        Assert.Equal(EstadoEnvioEleventa.Enviada, (await EsperarAsync(() => MandarAsync(t, envio), e => e.Estado == EstadoEnvioEleventa.Enviada)).Estado);
-        Assert.Equal(17d, await EnEleventaAsync(t, Cuaderno));
+        Assert.Equal(EstadoEnvioEleventa.Enviada, mandada.Estado);
+        Assert.Equal((1, 17d, 17m), (await RecibosAsync(t), await EnEleventaAsync(t, Cuaderno), await HayAsync(t, Cuaderno)));
     }
 
     [FactConFirebird]
