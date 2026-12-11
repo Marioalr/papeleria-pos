@@ -264,7 +264,7 @@ public sealed class EnvioVentasEleventa(
     /// cliente enfrente, y si la bandeja o la lectura van, se deja pasar.
     /// </summary>
     /// <summary>
-    /// Cuánto espera a la bandeja lo que pide la pantalla (dejar algo por revisar, apagar «el POS manda»): menos que lo que ella espera la
+    /// Cuánto espera a la bandeja lo que pide la pantalla (dejar algo por revisar): menos que lo que ella espera la
     /// respuesta (15 s), para que vea «la bandeja está mandando» y no un corte de red con el cambio hecho después.
     /// </summary>
     public static readonly TimeSpan EsperaDesdeLaPantalla = TimeSpan.FromSeconds(8);
@@ -995,11 +995,11 @@ public sealed class EnvioVentasEleventa(
                 return true;
             }, ct);
         // Lo del catálogo ya entró a la bandeja al guardarse (BandejaDelCatalogo, terminar el puente, G3). Aquí solo el aviso de que esta PC
-        // ya no lo deja bajar a eleventa, con el POS mandando o con algo del catálogo esperando.
+        // ya no lo deja bajar a eleventa, con algo del catálogo esperando (sin la opción, el interruptor con eleventa no se prende).
         await UnoAsync(async db =>
         {
-            await AvisoSinLaOpcionAsync(db, !CatalogoPermitido && (await CatalogoParaEleventa.ElPosMandaAsync(db, ct)
-                || await db.EnviosAEleventa.AsNoTracking().AnyAsync(e => e.Tipo == TipoEnvioEleventa.Producto && e.Estado == EstadoEnvioEleventa.Pendiente, ct)), ct);
+            await AvisoSinLaOpcionAsync(db, !CatalogoPermitido
+                && await db.EnviosAEleventa.AsNoTracking().AnyAsync(e => e.Tipo == TipoEnvioEleventa.Producto && e.Estado == EstadoEnvioEleventa.Pendiente, ct), ct);
             return true;
         }, ct, delCatalogo: true);
         List<EnPendiente> pendientes;
@@ -1074,7 +1074,7 @@ public sealed class EnvioVentasEleventa(
     }
 
     /// <summary>
-    /// Por qué lo del catálogo no se escribe ahora: a esta PC le falta la opción. Vacío, va. Que se haya apagado «El POS manda» ya no lo
+    /// Por qué lo del catálogo no se escribe ahora: a esta PC le falta la opción. Vacío, va. Que se haya apagado el interruptor con eleventa no lo
     /// detiene: lo que está en la bandeja se manda siempre (terminar el puente, sección 5, G2 a).
     /// </summary>
     private string? PorQueNoVaElCatalogo() => CatalogoPermitido ? null : CatalogoParaEleventa.SinLaOpcion;
@@ -1196,7 +1196,7 @@ public sealed class EnvioVentasEleventa(
     /// <summary>Si en la bandeja hay algo pendiente de esa misma caja del POS de antes que eso: va primero.</summary>
     private static async Task<bool> HayAlgoAntesAsync(PosDbContext db, EnvioAEleventa envio, CancellationToken ct)
     {
-        // Un producto de la venta que todavía no está en eleventa (el POS manda en el catálogo; su alta espera en la bandeja): va primero, en la
+        // Un producto de la venta que todavía no está en eleventa (su alta espera en la bandeja): va primero, en la
         // vuelta, para que la venta no vaya como artículo común. Un cambio a uno que eleventa ya tiene no la detiene.
         if (envio is { Tipo: TipoEnvioEleventa.Venta, VentaId: { } ventaId }
             && await db.EnviosAEleventa.AsNoTracking().AnyAsync(e => e.Tipo == TipoEnvioEleventa.Producto && e.Estado == EstadoEnvioEleventa.Pendiente
@@ -1666,7 +1666,7 @@ public sealed class EnvioVentasEleventa(
                     };
                 break;
             case TipoEnvioEleventa.Recepcion:
-                // Lo recibido aquí con «Recibir mercancía en el POS»: como el F4 de eleventa, un recibo por producto, todos o ninguno, a nombre de la
+                // Lo recibido aquí con el interruptor con eleventa: como el F4 de eleventa, un recibo por producto, todos o ninguno, a nombre de la
                 // caja y del cajero de la configuración (allá no se anota quién recibió). Va aunque después se haya apagado el interruptor: lo que
                 // está en la bandeja se manda siempre (terminar el puente, sección 5, G2 a).
                 cajero = null;
@@ -1708,8 +1708,9 @@ public sealed class EnvioVentasEleventa(
                     };
                 break;
             case TipoEnvioEleventa.Producto:
-                // Un producto del catálogo que se guardó con el POS mandando (CatalogoParaEleventa): lo que dice aquí al mandarlo, a nombre de la
-                // caja y del cajero de la configuración (su recibo de alta). Va aunque después se haya apagado «El POS manda» (G2 a).
+                // Un producto del catálogo que entró a la bandeja al guardarse (BandejaDelCatalogo): lo que dice aquí al mandarlo, a nombre de la
+                // caja y del cajero de la configuración (su recibo de alta). Va con el interruptor con eleventa como esté (G2 a); solo un alta que
+                // resulta cambio, con el interruptor apagado, se empareja sin escribir nada (M6).
                 cajero = null;
                 if (PorQueNoVaElCatalogo() is { } noVa)
                 {
@@ -1724,7 +1725,9 @@ public sealed class EnvioVentasEleventa(
                 // puente, sección 3.1, G4): desde ahí la lectura deja a un lado su código (N1 a) y el reintento se reconoce a sí mismo.
                 if (armado.Producto is { } alta)
                     await CatalogoParaEleventa.FijarElAltaAsync(db, envio.VarianteId!.Value, alta, armadoUtc, ct);
-                if (armado.Producto is { } paraPoner)
+                if (armado.Producto is { } armadoParaPoner)
+                {
+                    var paraPoner = armadoParaPoner with { SoloEmparejar = db.ElInterruptor == EstadoDelInterruptor.Apagado };
                     escribir = async () =>
                     {
                         await using var conexion = new FbConnection(servidor.Cadena());
@@ -1735,6 +1738,7 @@ public sealed class EnvioVentasEleventa(
                         escrito = productoPuesto.Alta || productoPuesto.Baja || productoPuesto.Cambios.Count > 0;
                         return null;
                     };
+                }
                 break;
             case TipoEnvioEleventa.Departamento:
                 // El nombre o el borrado de un departamento, de antes de terminar el puente: ya no se manda. Allá los departamentos solo se

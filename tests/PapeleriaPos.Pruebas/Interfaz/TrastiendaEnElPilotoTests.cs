@@ -102,12 +102,16 @@ public sealed class TrastiendaEnElPilotoTests(ServicioDePrueba servicio) : IClas
         var c = await PrepararAsync(piloto);
         var (nombre, codigo) = await MarcadorDeEleventaAsync(c);
         await using var p = await DetalleAsync(c, nombre);
-        // El detalle ya lo dice; la ficha, también, y enseña qué.
-        Assert.Contains(TrastiendaEnElPiloto.ProductosEnEleventa, await p.TextoAsync());
+        // El detalle ya lo dice, en la franja del «Interruptor con eleventa», apagado; la ficha, también, y enseña qué. La nota azul de antes
+        // se quitó: ya no era cierta (terminar el puente, maqueta 2a).
+        const string franja = "Eleventa manda: el precio, el costo, los códigos y si se vende de lo que ya está en eleventa se cambian allá.";
+        await p.EsperarAsync(t => PantallaSinNavegador.Limpio(t).Contains($"Interruptor con eleventa: apagado. {franja}"), "la franja apagada");
+        Assert.DoesNotContain(TrastiendaEnElPiloto.ProductosEnEleventa, await p.TextoAsync());
         await EditarAsync(p);
 
         var (texto, elementos) = await p.LeerAsync();
-        Assert.Contains(TrastiendaEnElPiloto.ProductosEnEleventa, texto);
+        Assert.Contains(franja, PantallaSinNavegador.Limpio(texto));
+        Assert.DoesNotContain(TrastiendaEnElPiloto.ProductosEnEleventa, texto);
         // Lo que pone la lectura se ve sin poder cambiarse: si se vende, si está activa, el código de la pieza (se agregan otros) y el
         // menudeo, sin «Quitar». El departamento es de aquí (2026-11-07), y el nombre también desde la terminación del puente: eleventa
         // conserva el suyo.
@@ -189,7 +193,7 @@ public sealed class TrastiendaEnElPilotoTests(ServicioDePrueba servicio) : IClas
         (await p.LeerAsync()).Elementos.Where(e => e.Id?.StartsWith("tarea-", StringComparison.Ordinal) == true).Select(e => e.Id!["tarea-".Length..]).ToList();
 
     [Fact]
-    public async Task En_el_piloto_Inventario_no_ofrece_lo_que_mueve_existencias_ni_lo_abre_desde_la_venta()
+    public async Task En_el_piloto_Inventario_enseña_las_del_interruptor_y_no_ofrece_lo_demas_que_mueve_existencias_ni_lo_abre_desde_la_venta()
     {
         await using var piloto = Piloto();
         var c = await PrepararAsync(piloto);
@@ -199,9 +203,12 @@ public sealed class TrastiendaEnElPilotoTests(ServicioDePrueba servicio) : IClas
             await p.EsperarAsync(t => t.Contains(TrastiendaEnElPiloto.InventarioEnEleventa), "la nota del piloto");
             // Los reportes (bajos en inventario y movimientos) solo leen: van también en el piloto. Y los traspasos por archivo
             // (2026-11-26): en el piloto son solo el documento, no mueven existencias. Y los conteos del celular (2026-11-27): en el
-            // piloto no mueven existencias, dejan la lista de diferencias por capturar en eleventa.
-            Assert.Equal(["Factura", "Traspasos", "Ordenes", "Sugerido", "Bajos", "Etiquetas", "HojaCodigos", "ConteosDelCelular", "Proveedores", "Movimientos"],
-                await TarjetasAsync(p));
+            // piloto no mueven existencias, dejan la lista de diferencias por capturar en eleventa. Las de las pantallas del «Interruptor con
+            // eleventa» («Agregar inventario», «Recibir mercancía» y «Compras y notas», además de «Recibir con factura») se ven siempre, también
+            // con él apagado: adentro se prende (terminar el puente, M8). Lo demás que mueve existencias (el conteo del día, las mermas, los
+            // ajustes, abrir un paquete y el conteo completo) sigue sin ofrecerse.
+            Assert.Equal(["Agregar", "Recibir", "Factura", "Traspasos", "Compras", "Ordenes", "Sugerido", "Bajos", "Etiquetas", "HojaCodigos", "ConteosDelCelular",
+                "Proveedores", "Movimientos"], await TarjetasAsync(p));
             Assert.Empty(p.Errores);
         }
         // El chip del conteo del día o «/» piden esa tarea: en el piloto queda en las tarjetas, con la nota.

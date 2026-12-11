@@ -17,9 +17,10 @@ namespace PapeleriaPos.Pruebas.Servicio;
 
 /// <summary>
 /// Recibir mercancía en el POS con eleventa activo, de punta a punta (docs/propuestas/recibir-mercancia-con-eleventa.md, R2), con un eleventa de
-/// verdad (el Firebird de prueba), la lectura y la bandeja de verdad: con «Recibir mercancía en el POS» prendido, lo agregado aquí sube la
-/// existencia ya y la bandeja lo escribe en eleventa como su F4; la lectura no lo deshace ni lo duplica; lo que no entra queda por revisar con
-/// su aviso, sin bajar la existencia de aquí, hasta que alguien decide. Los datos son inventados.
+/// verdad (el Firebird de prueba), la lectura y la bandeja de verdad: con el «Interruptor con eleventa» prendido (terminar el puente, sección 6;
+/// antes, «Recibir mercancía en el POS»), lo agregado aquí sube la existencia ya y la bandeja lo escribe en eleventa como su F4; la lectura no lo
+/// deshace ni lo duplica; lo que no entra queda por revisar con su aviso, sin bajar la existencia de aquí, hasta que alguien decide. Los datos
+/// son inventados.
 /// </summary>
 public sealed class RecibirConEleventaApiTests
 {
@@ -47,7 +48,9 @@ public sealed class RecibirConEleventaApiTests
         await e.EjecutarAsync("INSERT INTO CONFIGURACION (ID, PARAMETRO, CAJA_ID, VALOR) VALUES (31, 'inventarios.metodo_costo', -1, @v)",
             ("v", System.Text.Encoding.Latin1.GetBytes(EnvioEleventa.CostoPromedio)));
         await e.EjecutarAsync("SET GENERATOR GEN_INVENTARIO_RECIBOS_ID TO 830");
-        var ajustes = Ajustes(e.Servidor, leer: true).Select(a => a.Item1 == "Eleventa:Escribir" ? (a.Item1, escribir ? "true" : "false") : a).ToArray();
+        // Con la opción de la PC para el catálogo: sin ella el interruptor con eleventa no se prende.
+        var ajustes = Ajustes(e.Servidor, leer: true).Select(a => a.Item1 == "Eleventa:Escribir" ? (a.Item1, escribir ? "true" : "false") : a)
+            .Append(("Eleventa:CatalogoDesdeElPos", "true")).ToArray();
         var servicio = await ServicioDePrueba.CrearAsync(ajustes);
         await MapearAsync(servicio);
         var http = servicio.Fabrica.CreateClient();
@@ -62,13 +65,19 @@ public sealed class RecibirConEleventaApiTests
                 .Where(m => m.IdOrigen is "10" or "11").ToDictionary(m => int.Parse(m.IdOrigen), m => m.IdNuevo);
         var t = new Tienda(e, servicio, http, caja, dueno, cajero, variantes);
         if (recibir)
-            Assert.True((await InterruptorAsync(t, t.Dueno, true)).Recibir);
+            Assert.Equal(EstadoDelInterruptor.Prendido, (await PrenderAsync(t, t.Dueno)).Estado);
         return t;
     }
 
-    private static async Task<RecibirEnElPosDto> InterruptorAsync(Tienda t, SesionDto quien, bool recibir) =>
-        await Leer<RecibirEnElPosDto>(await t.Http.PutAsJsonAsync($"api/cajas/{t.Caja.Id}/configuracion/recibir-en-el-pos",
-            new SolicitudRecibirEnElPos(quien.UsuarioId, recibir)));
+    /// <summary>El interruptor con eleventa, prendido desde «Agregar inventario» (con la lectura de antes, de verdad).</summary>
+    private static Task<HttpResponseMessage> PrenderConRespuestaAsync(Tienda t, SesionDto quien,
+        PantallaDelInterruptor pantalla = PantallaDelInterruptor.AgregarInventario) =>
+        t.Http.PostAsJsonAsync($"api/cajas/{t.Caja.Id}/interruptor/prender", new SolicitudPrenderInterruptor(quien.UsuarioId, pantalla));
+
+    private static async Task<InterruptorDto> PrenderAsync(Tienda t, SesionDto quien) => await Leer<InterruptorDto>(await PrenderConRespuestaAsync(t, quien));
+
+    private static async Task<InterruptorDto> ApagarAsync(Tienda t) =>
+        await Leer<InterruptorDto>(await t.Http.PostAsJsonAsync($"api/cajas/{t.Caja.Id}/interruptor/apagar", new SolicitudApagarInterruptor(t.Dueno.UsuarioId, true)));
 
     private static async Task LeerEleventaAsync(HttpClient http)
     {
@@ -90,7 +99,7 @@ public sealed class RecibirConEleventaApiTests
     /// </summary>
     private static async Task<AgregadoDto> AgregarSinPedirLaVueltaAsync(Tienda t, int producto, int piezas, long costo)
     {
-        await using var db = t.Servicio.Base();
+        await using var db = t.Servicio.BaseConInterruptor();
         return await new RegistroAgregarInventario(db, lecturaDeEleventa: true, aEleventa: true).AgregarAsync(
             new SolicitudAgregarInventario(Guid.NewGuid(), t.Dueno.UsuarioId, t.Caja.SucursalId, t.De(producto), piezas * 1000L, costo, t.Caja.Id));
     }
@@ -169,32 +178,35 @@ public sealed class RecibirConEleventaApiTests
     }
 
     [FactConFirebird]
-    public async Task Apagado_recibir_sigue_cerrado_y_solo_lo_prende_quien_puede()
+    public async Task Apagado_recibir_sigue_cerrado_y_lo_prende_quien_tiene_el_permiso_de_la_pantalla()
     {
         await using var t = await TiendaAsync(recibir: false);
 
+        // Apagado: la caja principal no agrega, y lo dice con su código (la pantalla ofrece prenderlo; M8).
         var cerrado = await AgregarAsync(t, Cuaderno, 5, 2000);
-        Assert.False(cerrado.IsSuccessStatusCode);
-        Assert.Contains("Recibir mercancía en el POS", await cerrado.Content.ReadAsStringAsync());
+        Assert.Equal(HttpStatusCode.Conflict, cerrado.StatusCode);
+        Assert.Equal(TextosDelInterruptor.CodigoApagado, (await cerrado.Content.ReadFromJsonAsync<ErrorDto>())!.Codigo);
         Assert.False((await t.Http.GetFromJsonAsync<TrastiendaEnElPilotoDto>("api/catalogo/piloto"))!.SeRecibeAqui);
-        // El cajero no tiene «Configuración de la tienda».
-        Assert.Equal(HttpStatusCode.Forbidden, (await t.Http.PutAsJsonAsync($"api/cajas/{t.Caja.Id}/configuracion/recibir-en-el-pos",
-            new SolicitudRecibirEnElPos(t.Cajero.UsuarioId, true))).StatusCode);
+        // El cajero no tiene «Productos, precios y etiquetas»: desde Productos no lo prende.
+        Assert.Equal(HttpStatusCode.Forbidden, (await PrenderConRespuestaAsync(t, t.Cajero, PantallaDelInterruptor.Productos)).StatusCode);
 
-        Assert.True((await InterruptorAsync(t, t.Dueno, true)).Recibir);
+        // Desde «Agregar inventario» lo prende quien puede agregar inventario (respuesta 4 del dueño): también el cajero.
+        Assert.Equal(EstadoDelInterruptor.Prendido, (await Leer<InterruptorDto>(await PrenderConRespuestaAsync(t, t.Cajero))).Estado);
         Assert.True((await t.Http.GetFromJsonAsync<TrastiendaEnElPilotoDto>("api/catalogo/piloto"))!.SeRecibeAqui);
         await Leer<AgregadoDto>(await AgregarAsync(t, Cuaderno, 5, 2000));
         await using var db = t.Servicio.Base();
-        Assert.Contains(await db.Bitacora.AsNoTracking().Select(b => b.Detalle).ToListAsync(), d => d.StartsWith("Prendió «Recibir mercancía en el POS»", StringComparison.Ordinal));
+        Assert.Contains(await db.Bitacora.AsNoTracking().Where(b => b.UsuarioId == t.Cajero.UsuarioId).Select(b => b.Detalle).ToListAsync(),
+            d => d.StartsWith("Interruptor con eleventa · prendido · en «Agregar inventario»", StringComparison.Ordinal));
         // Los ajustes siguen cerrados: es otro candado.
         Assert.Equal(TrastiendaEnElPiloto.InventarioEnEleventa, (await t.Http.GetFromJsonAsync<TrastiendaEnElPilotoDto>("api/catalogo/piloto"))!.Inventario);
     }
 
     [FactConFirebird]
-    public async Task Con_el_puente_sin_escribir_el_interruptor_prendido_no_abre_recibir()
+    public async Task Con_el_puente_sin_escribir_el_interruptor_no_se_prende_y_recibir_sigue_cerrado()
     {
-        await using var t = await TiendaAsync(escribir: false);
+        await using var t = await TiendaAsync(recibir: false, escribir: false);
 
+        Assert.Contains("no le escribe a eleventa", await RechazoAsync(await PrenderConRespuestaAsync(t, t.Dueno)));
         var cerrado = await AgregarAsync(t, Cuaderno, 5, 2000);
 
         Assert.False(cerrado.IsSuccessStatusCode);
@@ -212,7 +224,9 @@ public sealed class RecibirConEleventaApiTests
         {
             await Leer<AgregadoDto>(await AgregarAsync(t, Cuaderno, 5, 2000));
             envio = await UltimaRecepcionAsync(t);
-            await InterruptorAsync(t, t.Dueno, false);
+            // Con la recepción esperando, apagarlo lo deja terminando de mandar (N2): la sostiene.
+            var apagado = await ApagarAsync(t);
+            Assert.Equal((EstadoDelInterruptor.TerminandoDeMandar, 1), (apagado.Estado, apagado.Faltan));
         }
 
         // Lo que está en la bandeja se manda siempre (terminar el puente, sección 5, G2 a): el interruptor solo decide si se recibe aquí.
@@ -220,6 +234,9 @@ public sealed class RecibirConEleventaApiTests
 
         Assert.Equal(EstadoEnvioEleventa.Enviada, mandada.Estado);
         Assert.Equal((1, 17d, 17m), (await RecibosAsync(t), await EnEleventaAsync(t, Cuaderno), await HayAsync(t, Cuaderno)));
+        // Ya llegó: en la siguiente revisión se apaga del todo.
+        await t.Servicio.Interruptor().RevisarAsync();
+        Assert.Equal(EstadoDelInterruptor.Apagado, t.Servicio.Interruptor().Estado);
     }
 
     [FactConFirebird]
@@ -380,7 +397,7 @@ public sealed class RecibirConEleventaApiTests
     public async Task Un_intento_que_entro_sin_saberse_se_encuentra_por_su_marca_aunque_el_interruptor_se_haya_apagado()
     {
         await using var t = await TiendaAsync();
-        await InterruptorAsync(t, t.Dueno, false);
+        await ApagarAsync(t);
         // Una recepción en la bandeja (como la pone el POS, sin pedir la vuelta) que un intento escribió en eleventa sin que aquí se supiera: sigue
         // pendiente, con un intento.
         Guid envio;

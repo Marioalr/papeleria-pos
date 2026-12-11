@@ -117,22 +117,29 @@ public static class SincronizacionEleventa
     public const string AvisoDesaparecido = "Producto que ya no está en eleventa: quedó inactivo";
 
     /// <summary>
-    /// Con el POS mandando en el catálogo: el precio o la baja de un producto se cambió en eleventa y no se toma (el puente le vuelve a poner lo
-    /// de aquí). El departamento ya no: a lo que ya está allá no se le cambia (terminar el puente, sección 5, «Solo en altas»). Se va con el
-    /// interruptor temporal (PR 3, E1 de la revisión).
+    /// Con el interruptor con eleventa prendido: alguien dio de alta un producto en eleventa (por costumbre) y se tomó aquí como alta normal.
     /// </summary>
-    public const string AvisoCambiadoEnEleventa =
-        "El POS manda en el catálogo: en eleventa cambiaron el precio o la baja de un producto. No se tomó: se le vuelve a poner lo de aquí";
+    public const string AvisoAdoptado = "Con el interruptor con eleventa prendido: un producto dado de alta en eleventa se tomó aquí. Revísalo en F3";
 
-    /// <summary>Con el POS mandando: alguien dio de alta un producto en eleventa (por costumbre) y se tomó aquí como alta normal.</summary>
-    public const string AvisoAdoptado = "El POS manda en el catálogo: un producto dado de alta en eleventa se tomó aquí. Revísalo en F3";
-
-    /// <summary>Con el POS mandando: un alta de eleventa con el código de uno de aquí, pero con otro nombre: ni se empareja ni se toma.</summary>
+    /// <summary>Con el interruptor prendido: un alta de eleventa con el código de uno de aquí, pero con otro nombre: ni se empareja ni se toma.</summary>
     public const string AvisoMismoCodigoOtroNombre =
-        "El POS manda en el catálogo: en eleventa dieron de alta un producto con el código de uno de aquí, pero con otro nombre. No se tomó: revísalo";
+        "Con el interruptor con eleventa prendido: en eleventa dieron de alta un producto con el código de uno de aquí, pero con otro nombre. No se "
+        + "tomó: revísalo";
 
-    /// <summary>Con el POS mandando: un producto dado de alta en eleventa con el código de uno de aquí que todavía no llegaba allá: se juntaron.</summary>
-    public const string AvisoEmparejado = "El POS manda en el catálogo: un producto dado de alta en eleventa tenía el código de uno de aquí: se tomaron por el mismo";
+    /// <summary>
+    /// Con el interruptor prendido: un producto dado de alta en eleventa con el código de uno de aquí que todavía no llegaba allá: se juntaron.
+    /// </summary>
+    public const string AvisoEmparejado =
+        "Con el interruptor con eleventa prendido: un producto dado de alta en eleventa tenía el código de uno de aquí: se tomaron por el mismo";
+
+    /// <summary>
+    /// El interruptor con eleventa cambió entre que la lectura empezó y su guardado (terminar el puente, E2 de la revisora del PR 3): la lectura
+    /// se vuelve a aplicar en el modo de ahora.
+    /// </summary>
+    private sealed class CambioElModo() : Exception("El interruptor con eleventa cambió mientras se aplicaba la lectura.");
+
+    /// <summary>Cuántas veces se vuelve a aplicar una lectura porque el interruptor cambió a media aplicación, antes de dejarla para otra vuelta.</summary>
+    private const int VecesPorElModo = 5;
     public const string AvisoPrecioCero = "Producto nuevo de eleventa sin precio";
     public const string AvisoMayoreoNuevo = "Producto nuevo de eleventa con mayoreo (F11): revisar en F3 desde cuántas piezas";
     public const string MotivoMayoreoNuevo = "Nuevo en eleventa: todavía no hay ventas con F11 para saber desde cuántas piezas";
@@ -152,8 +159,32 @@ public static class SincronizacionEleventa
     /// haber entrado allá sin que aquí se sepa todavía, y la existencia de sus productos se ajusta en otra lectura. También
     /// dice qué rechazó eleventa en su último intento. Sin ella, de lo pendiente que ya se intentó no se sabe si entró.
     /// </param>
+    /// <remarks>
+    /// El modo (si pisa el catálogo o no) es el del «Interruptor con eleventa» al guardar, no al empezar (E2 de la revisora del PR 3): se revisa
+    /// dentro del candado de escritura del guardado del catálogo, y si cambió desde que empezó, nada de eso se guarda y la lectura se vuelve a
+    /// aplicar con lo mismo que se leyó, en el modo de ahora. Así una lectura que empezó con el interruptor apagado no pisa lo que se edite
+    /// después de prenderlo. Sin el interruptor (la herramienta <c>sincronizar-eleventa</c>), está apagado: no se corre mientras el servicio
+    /// lo tiene prendido.
+    /// </remarks>
     public static async Task<ResultadoSincronizacion> AplicarAsync(PosDbContext db, DatosEleventa e, DateTime ahoraUtc,
         EnviosEnCurso.Vigilancia? mandados = null, CancellationToken ct = default)
+    {
+        for (var vez = 1; ; vez++)
+        {
+            try
+            {
+                return await AplicarUnaVezAsync(db, e, ahoraUtc, mandados, ct);
+            }
+            catch (CambioElModo) when (vez < VecesPorElModo)
+            {
+                // Nada se guardó: lo que se armó en el modo de antes se descarta.
+                db.ChangeTracker.Clear();
+            }
+        }
+    }
+
+    private static async Task<ResultadoSincronizacion> AplicarUnaVezAsync(PosDbContext db, DatosEleventa e, DateTime ahoraUtc,
+        EnviosEnCurso.Vigilancia? mandados, CancellationToken ct)
     {
         var r = new ResultadoSincronizacion();
         // Lo que guarda la lectura viene de eleventa: no entra a la bandeja hacia allá (terminar el puente, G3).
@@ -161,11 +192,11 @@ public static class SincronizacionEleventa
         // La de esta instalación (el servidor central, paso 1), no la primera: eleventa es de la tienda de esta PC.
         var sucursalId = await IdentidadDeLaInstalacion.SucursalRequeridaAsync(db, ct);
         var sucursal = await db.Sucursales.SingleAsync(s => s.Id == sucursalId, ct);
-        // El POS manda en el catálogo (central-catalogo-unico.md, decisión 4, paso A4): la lectura sigue, pero del catálogo no escribe nada
-        // encima. El precio o la baja distintos vuelven a la bandeja (el puente le pone a eleventa lo de aquí: las cajas cobran lo mismo) hasta
-        // el interruptor temporal (terminar el puente, PR 3; E1 de la revisión del PR 2). Lo dado de alta allá se toma como alta normal y los
-        // departamentos se emparejan por nombre. Lo que no es catálogo (existencias, folios, turnos, devoluciones, usuarios) sigue igual.
-        var posManda = await TrastiendaEnElPiloto.ElPosMandaAsync(db, sucursal.Id, ct);
+        // Con el interruptor con eleventa prendido o terminando de mandar (terminar el puente, secciones 5 y 6; M7), la lectura sigue, pero del
+        // catálogo no pisa ni vuelve a mandar nada: lo distinto allá se queda distinto (E1 se fue con el PR 3; A11-03). Lo dado de alta allá se
+        // toma como alta normal y los departamentos se emparejan por nombre. Lo que no es catálogo (existencias, folios, turnos, devoluciones,
+        // usuarios) sigue igual. El modo se vuelve a revisar al guardar (E2).
+        var noPisa = db.ElInterruptor != Nucleo.Contratos.EstadoDelInterruptor.Apagado;
         var aMandar = new HashSet<Guid>();
         // Lo que el POS ya guardó y todavía no llega allá, o quedó por revisar: en los dos modos, la lectura no le pisa nada del catálogo hasta
         // que se resuelva (terminar el puente, sección 5 y sección 7, G2 c). Lo revisa en la base: vale también para sincronizar-eleventa.
@@ -294,9 +325,9 @@ public static class SincronizacionEleventa
                     r.AltasEnCamino++;
                     continue;
                 }
-                // Con el POS mandando, el código de uno de aquí que todavía no está en eleventa: si se llama igual (sin acentos ni mayúsculas),
+                // Con el interruptor prendido, el código de uno de aquí que todavía no está en eleventa: si se llama igual (sin acentos ni mayúsculas),
                 // es el mismo (su alta se cruzó con la de allá); con otro nombre, no se empareja ni se toma: queda por revisar (decisión 6).
-                if (posManda && esDueno && porCodigo.TryGetValue(codigo, out var deAqui) && bases.Values.FirstOrDefault(b => b.Id == deAqui.PresentacionId) is { } suBase
+                if (noPisa && esDueno && porCodigo.TryGetValue(codigo, out var deAqui) && bases.Values.FirstOrDefault(b => b.Id == deAqui.PresentacionId) is { } suBase
                     && variantes.TryGetValue(suBase.VarianteId, out var sinEleventa) && !varianteDe.ContainsValue(sinEleventa.Id)
                     && productos.TryGetValue(sinEleventa.ProductoId, out var suProducto))
                 {
@@ -315,7 +346,7 @@ public static class SincronizacionEleventa
                     continue;
                 }
                 variante = Alta(fila, unidad, DepartamentoDe(fila.DepartamentoId), esDueno ? codigo : null);
-                if (posManda)
+                if (noPisa)
                     r.Avisar(AvisoAdoptado);
                 activas[fila.Id] = variante;
                 r.Nuevos++;
@@ -342,15 +373,10 @@ public static class SincronizacionEleventa
             var cambio = false;
             if (leDaNombre && nombreAntes != nombre)
                 (variante.NombreEnEleventa, cambio) = (nombre, nombreAntes is not null);
-            // Con el POS mandando, lo distinto allá no se toma: el precio o la baja vuelven a la bandeja (E1). Lo cambiado aquí ya está en ella
-            // desde que se guardó (sinPisar, arriba).
-            if (posManda)
+            // Con el interruptor prendido o terminando de mandar, lo distinto allá no se toma ni se vuelve a mandar: se queda distinto. Lo cambiado
+            // aquí ya está en la bandeja desde que se guardó (sinPisar, arriba).
+            if (noPisa)
             {
-                if (DistintoEnEleventa(fila, producto, variante))
-                {
-                    aMandar.Add(variante.Id);
-                    r.Avisar(AvisoCambiadoEnEleventa);
-                }
                 if (cambio)
                     r.Cambiados++;
                 continue;
@@ -442,13 +468,9 @@ public static class SincronizacionEleventa
             // Con un envío del catálogo pendiente o por revisar, no se toca: lo decide el envío.
             if (sinPisar.Contains(variante.Id))
                 continue;
-            // Con el POS mandando no se desactiva: el puente lo vuelve a dar de alta allá (E1, hasta el interruptor temporal).
-            if (posManda)
-            {
-                if (aMandar.Add(variante.Id))
-                    r.Avisar(AvisoCambiadoEnEleventa);
+            // Con el interruptor prendido o terminando de mandar no se desactiva: la lectura no pisa nada del catálogo.
+            if (noPisa)
                 continue;
-            }
             variante.Activa = false;
             if (productos.TryGetValue(variante.ProductoId, out var producto) && porProducto.GetValueOrDefault(producto.Id) == 1)
                 producto.Activo = false;
@@ -456,8 +478,8 @@ public static class SincronizacionEleventa
             r.Avisar(AvisoDesaparecido);
         }
 
-        // Las promociones por cantidad de eleventa son del catálogo: con el POS mandando, no se toman.
-        if (!posManda)
+        // Las promociones por cantidad de eleventa son del catálogo: con el interruptor prendido o terminando de mandar, no se toman.
+        if (!noPisa)
             Promociones(db, e, r, activas, duenoDelCodigo, precioDe, mapeos, Mapear, escalaDelF11);
         else
         {
@@ -484,6 +506,8 @@ public static class SincronizacionEleventa
         // aquí también. Si la lectura no los trajo, no se tocan. Las bajas se deciden al guardar, con el candado de escritura.
         if (e.Usuarios is { } usuarios)
             r.Usuarios = await UsuariosDeEleventa.AplicarAsync(db, usuarios, sucursal.Id, ct);
+        // El modo es el de al guardar (E2): con el candado de escritura, si el interruptor cambió desde que empezó, no se guarda nada de esto.
+        db.DecidirAlGuardar(_ => db.ElInterruptor != Nucleo.Contratos.EstadoDelInterruptor.Apagado != noPisa ? throw new CambioElModo() : Task.CompletedTask);
         await db.SaveChangesAsync(ct);
         foreach (var aviso in r.Usuarios.Avisos)
             r.Avisar(aviso);
@@ -530,24 +554,6 @@ public static class SincronizacionEleventa
             if (bases.GetValueOrDefault(variante.Id) is { Nombre: nameof(UnidadBase.Pieza) } presentacionBase)
                 presentacionBase.Nombre = ReglasEleventa.NombreDeLaPresentacion(unidad);
             return true;
-        }
-
-        // Con el POS mandando: lo que el puente le pone a eleventa (CatalogoParaEleventa.ArmarAsync) y allá está distinto: si se vende y el
-        // precio. El costo y el mayoreo no se comparan: eleventa guarda otra cosa aquí. El nombre tampoco: el puente ya no lo escribe en lo que
-        // está allá (terminar el puente, sección 1). Ni el departamento: a lo que ya está allá no se le cambia (sección 5, «Solo en altas»), así
-        // que volvería a la bandeja en cada lectura.
-        bool DistintoEnEleventa(FilaProducto fila, Producto producto, Variante variante)
-        {
-            // Lo que no es mercancía no va a eleventa.
-            if (producto.Tipo != TipoProducto.Mercancia)
-                return false;
-            var activo = producto.Activo && variante.Activa;
-            if (activo == fila.Eliminado)
-                return true;
-            if (!activo)
-                return false;
-            return precioDe[variante.Id].FirstOrDefault(p => p.CantidadMinima == Cantidad.Unidades(1)) is { } menudeo
-                && menudeo.PrecioCentavos != ReglasEleventa.Centavos(fila.Precio);
         }
 
         // Los códigos que puede llevar el alta de esas variantes, como los compara la lectura (sin espacios y sin distinguir mayúsculas): el
@@ -1109,7 +1115,7 @@ public static class SincronizacionEleventa
     }
 
     /// <summary>
-    /// Lo recibido aquí con «Recibir mercancía en el POS» (<see cref="RecepcionesParaEleventa"/>, recibir-mercancia-con-eleventa.md, R2): al
+    /// Lo recibido aquí con el interruptor con eleventa prendido (<see cref="RecepcionesParaEleventa"/>, recibir-mercancia-con-eleventa.md, R2): al
     /// recibir, la existencia de aquí ya subió, así que mientras su recepción siga pendiente cuenta como «lo que esta caja movió y allá todavía no
     /// está», igual que una venta (con el signo contrario). Cuando llega, eleventa ya trae la existencia nueva y no hay diferencia; mientras va en
     /// camino y no se sabe si entró, esa existencia no se ajusta. A diferencia de un conteo, la que quedó por revisar <b>sigue contando</b>: la

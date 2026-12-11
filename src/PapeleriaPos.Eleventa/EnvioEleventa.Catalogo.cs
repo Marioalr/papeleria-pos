@@ -41,8 +41,13 @@ namespace PapeleriaPos.Eleventa;
 /// </param>
 /// <param name="DarDeBaja">Aquí ya no se vende: si está en eleventa, se elimina como lo hace eleventa.</param>
 /// <param name="CuandoLocal">La hora del alta o la baja (la de la PC del servicio, hora de México).</param>
+/// <param name="SoloEmparejar">
+/// Con el «Interruptor con eleventa» apagado (terminar el puente, sección 3.2, M6): si el alta resulta ser un cambio (el producto ya estaba
+/// allá, sin la marca de esta alta), solo se empareja y allá no se cambia nada. Prendido o terminando de mandar, se escribe.
+/// </param>
 public sealed record ProductoParaEleventa(int? ProductoId, IReadOnlyList<string> Codigos, string Nombre, DepartamentoParaEleventa Departamento,
-    bool AGranel, int Medida, decimal Precio, decimal? Mayoreo, decimal? Costo, decimal? CostoAMano, bool UsaInventario, bool DarDeBaja, DateTime CuandoLocal);
+    bool AGranel, int Medida, decimal Precio, decimal? Mayoreo, decimal? Costo, decimal? CostoAMano, bool UsaInventario, bool DarDeBaja, DateTime CuandoLocal,
+    bool SoloEmparejar = false);
 
 /// <summary>
 /// El departamento de aquí, para el alta de un producto: allá los departamentos solo se crean dentro de un alta, y desde aquí nunca se
@@ -95,6 +100,12 @@ public static partial class EnvioEleventa
 {
     /// <summary>Lo que dice el kardex del recibo de un alta (docs/migracion-eleventa.md, «Cómo da de alta…»).</summary>
     public const string AltaInicial = "Alta inicial de producto";
+
+    /// <summary>
+    /// Con lo que termina lo que dice una baja que espera a que una caja de eleventa cobre la venta que tiene en pantalla
+    /// (<see cref="ProductoEnUnaVentaAbierta"/>): esa baja no sostiene «Terminando de mandar» (terminar el puente, sección 6, N2).
+    /// </summary>
+    public const string EsperaQueCobren = "se da de baja en cuanto esa caja cobre o lo quite.";
 
     /// <summary>Lo más largo que eleventa guarda como nombre de un departamento: corta lo demás (visto, 2026-11-30). Aquí no se corta.</summary>
     public const int LargoDelDepartamento = 20;
@@ -203,17 +214,26 @@ public static partial class EnvioEleventa
             throw new ChoqueConEleventa($"«{p.Nombre}» se vende a granel {(p.Medida switch { 5 => "por litro", 4 => "por kilo", _ => "por pieza" })}: un alta así "
                 + "no se ha observado en eleventa y no se le manda. Dalo de alta allá a mano, o revisa su unidad.");
 
-        // La marca: el código es la llave allá. Si ya hay uno con ese código y el mismo nombre, es el que dejó un intento que se cortó
-        // al confirmar: se toma y se pone al día. Con otro nombre, es otro producto: no se escribe.
+        // El código es la llave allá. Si ya hay uno con ese código y el mismo nombre (el «nombre en eleventa» fijo de esta alta), puede ser el que
+        // dejó un intento que se cortó al confirmar, o uno que ya estaba allá. Con otro nombre, es otro producto: no se escribe.
         if (await LeerProductoAsync(sql, "CODIGO = @codigo", ("codigo", codigo)) is { } ya)
         {
             if (ya.Eliminado || !string.Equals(ya.Nombre, Recortar(p.Nombre, 255), StringComparison.OrdinalIgnoreCase))
                 throw new ChoqueConEleventa(ya.Eliminado
                     ? $"El código «{codigo}» es de un producto eliminado en eleventa que no se pudo liberar: revísalo allá."
                     : $"El código «{codigo}» ya es de «{ya.Nombre}» en eleventa: «{p.Nombre}» no se dio de alta allá. Revisa cuál es el bueno.");
-            // Sigue siendo su alta: el departamento se pone como en el intento que se cortó.
-            var cambiado = await CambiarAsync(sql, p with { ProductoId = ya.Id }, ya, delAlta: true);
-            return cambiado with { Alta = true };
+            // Con la marca de esta alta (su recibo «Alta inicial», con su hora fija y la caja del puente; N1 b), es la suya: se pone al día y el
+            // departamento se pone como en el intento que se cortó.
+            if (await EsSuAltaAsync(sql, ya.Id, caja, AlSegundo(p.CuandoLocal)))
+            {
+                var cambiado = await CambiarAsync(sql, p with { ProductoId = ya.Id }, ya, delAlta: true);
+                return cambiado with { Alta = true };
+            }
+            // Sin ella, ya estaba allá: el alta resultó un cambio (M6). Con el interruptor apagado solo se empareja; prendido o terminando de
+            // mandar, se escribe como cualquier cambio (sin tocarle el departamento).
+            return p.SoloEmparejar
+                ? new ProductoEnEleventa(ya.Id, Alta: false, Baja: false, [], null, Nombre: ya.Nombre)
+                : await CambiarAsync(sql, p with { ProductoId = ya.Id }, ya);
         }
 
         var (departamento, creado, falta) = await DepartamentoAsync(sql, p.Departamento);
@@ -263,6 +283,16 @@ public static partial class EnvioEleventa
         }
         return new ProductoEnEleventa(id, Alta: true, Baja: false, [$"alta con el código {codigo}"], departamento, falta, creado, Recortar(p.Nombre, 255));
     }
+
+    /// <summary>
+    /// Si ese producto lleva la marca de esta alta (terminar el puente, sección 3.3, N1 b): el renglón «Alta inicial» del kardex con la hora
+    /// fija del alta y la caja del puente. Un producto que no lleva inventario no tiene recibo: sin marca, se toma por uno que ya estaba allá.
+    /// </summary>
+    private static async Task<bool> EsSuAltaAsync(Sql sql, int productoId, CajaEnEleventa caja, DateTime cuando) =>
+        await sql.ValorAsync("""
+            SELECT FIRST 1 1 FROM INVENTARIO_HISTORIAL
+            WHERE PRODUCTO_ID = @p AND DESCRIPCION = @alta AND CUANDO_FUE = @cuando AND CAJA_ID = @caja
+            """, [("p", productoId), ("alta", AltaInicial), ("cuando", cuando), ("caja", caja.CajaId)]) is not null;
 
     /// <param name="delAlta">
     /// El reintento de un alta que se cortó al confirmar: su departamento se pone como en el alta. En un cambio, no: allá se queda con el
@@ -334,8 +364,7 @@ public static partial class EnvioEleventa
                 SELECT FIRST 1 t.CAJA_ID FROM VENTATICKETS t JOIN VENTATICKETS_ARTICULOS a ON a.TICKET_ID = t.ID
                 WHERE t.ESTA_ABIERTO = 't' AND a.PRODUCTO_CODIGO = @codigo
                 """, [("codigo", f.Codigo)]) is { } cajaAbierta)
-            throw new ProductoEnUnaVentaAbierta($"«{f.Nombre}» está en la venta que la caja {cajaAbierta} de eleventa tiene en pantalla: se da de baja en "
-                + "cuanto esa caja cobre o lo quite.");
+            throw new ProductoEnUnaVentaAbierta($"«{f.Nombre}» está en la venta que la caja {cajaAbierta} de eleventa tiene en pantalla: {EsperaQueCobren}");
         string eliminado;
         do
             eliminado = ConCola(f.Codigo);

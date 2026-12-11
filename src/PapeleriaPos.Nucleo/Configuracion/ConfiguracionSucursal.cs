@@ -98,6 +98,9 @@ public class ConfiguracionSucursal : IVersionado
     public bool MandarConteosAEleventa { get; set; }
 
     /// <summary>
+    /// <b>Ya no se lee</b> desde el PR 3 de terminar el puente: lo reemplazó el «Interruptor con eleventa», en la memoria del servicio. El primer
+    /// arranque la deja en falso (una en verdadero sería una trampa al volver a la versión anterior) y se quita con la entrega 6.2 del central
+    /// (respuesta 3 de la revisora, 2026-12-11). Antes:
     /// «Quién manda en el catálogo» (docs/propuestas/central-catalogo-unico.md, decisión 2): solo cuenta en el piloto con eleventa, con
     /// su lectura prendida (<c>Eleventa:Activo</c>). Apagado (como llega), manda eleventa: el nombre, los códigos de la pieza, el precio
     /// de menudeo, el costo, si se vende y la baja de un producto de eleventa se hacen allá y la lectura los trae; aquí tienen candado.
@@ -107,6 +110,8 @@ public class ConfiguracionSucursal : IVersionado
     public bool ElPosMandaEnElCatalogo { get; set; }
 
     /// <summary>
+    /// <b>Ya no se lee</b> desde el PR 3 de terminar el puente, como <see cref="ElPosMandaEnElCatalogo"/>: se queda en falso y se quita con la
+    /// entrega 6.2 del central. Antes:
     /// «Recibir mercancía en el POS» (dueño, 2026-11-30; docs/propuestas/recibir-mercancia-con-eleventa.md, R2): solo en el piloto con eleventa,
     /// con su lectura prendida. Prendido, y con el puente escribiendo, las tres formas de recibir (agregar inventario, a ciegas y con factura) se
     /// abren aquí, la existencia sube al recibir y la bandeja le escribe a eleventa lo mismo que su F4. Apagado (como llega), recibir sigue

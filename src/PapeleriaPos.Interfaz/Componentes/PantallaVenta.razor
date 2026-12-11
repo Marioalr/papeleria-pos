@@ -1395,6 +1395,10 @@
             case "Alt+N" when _pagina == Pagina.Productos:
                 _productos?.NuevoProducto();
                 break;
+            // El «Interruptor con eleventa» de la pantalla abierta (terminar el puente, sección 6): lo atiende su franja.
+            case "Alt+E" when Js.AltE is { } altE:
+                await altE();
+                break;
             case "Escape" when Js.FranjaEncima:
                 // La guía de la prueba está encima: la página de abajo no se toca.
                 break;

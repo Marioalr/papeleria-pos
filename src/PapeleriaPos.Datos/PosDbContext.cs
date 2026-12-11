@@ -143,6 +143,41 @@ public class PosDbContext(DbContextOptions<PosDbContext> options) : DbContext(op
     /// <summary>Reloj para <see cref="IVersionado.ModificadoUtc"/> y el historial de precios; las pruebas lo fijan.</summary>
     public TimeProvider Reloj { get; init; } = TimeProvider.System;
 
+    private IInterruptorConEleventa? _interruptor;
+    private bool _interruptorBuscado;
+
+    /// <summary>
+    /// El «Interruptor con eleventa» de esta instalación (terminar el puente, sección 6; <see cref="IInterruptorConEleventa"/>): el del
+    /// servicio que creó este contexto, y vacío sin él (las herramientas y las pruebas de la base). Vacío es «apagado», y esta PC no da de alta
+    /// nada en eleventa: así nunca encolan nada del catálogo (respuesta 8 de la revisora). Las pruebas pueden poner uno.
+    /// </summary>
+    public IInterruptorConEleventa? Interruptor
+    {
+        get
+        {
+            if (!_interruptorBuscado)
+            {
+                _interruptorBuscado = true;
+                // El servicio lo registra; el contexto lo toma de quien lo creó, también si lo crea una prueba con las opciones del servicio.
+                _interruptor = Microsoft.EntityFrameworkCore.Infrastructure.AccessorExtensions.GetService<
+                        Microsoft.EntityFrameworkCore.Infrastructure.IDbContextOptions>(this)
+                    .FindExtension<Microsoft.EntityFrameworkCore.Infrastructure.CoreOptionsExtension>()?.ApplicationServiceProvider
+                    ?.GetService(typeof(IInterruptorConEleventa)) as IInterruptorConEleventa;
+            }
+            return _interruptor;
+        }
+        init => (_interruptor, _interruptorBuscado) = (value, true);
+    }
+
+    /// <summary>Cómo está el interruptor de esta instalación; sin él, apagado.</summary>
+    public Nucleo.Contratos.EstadoDelInterruptor ElInterruptor => Interruptor?.Estado ?? Nucleo.Contratos.EstadoDelInterruptor.Apagado;
+
+    /// <summary>
+    /// Lo que se guarda a continuación cambia algo de eleventa con el interruptor prendido (lo revisó quien guarda): si al guardar ya no está
+    /// prendido, no se guarda (<see cref="InterruptorApagado"/>), en lugar de guardarse aquí sin bajar a eleventa. Vale para un solo guardado.
+    /// </summary>
+    public bool ConElInterruptor { get; set; }
+
     /// <summary>
     /// Cada conexión que abre, con <c>synchronous=FULL</c> y <c>busy_timeout</c> (<see cref="AjustesContraApagones"/>),
     /// la cree quien la cree: el servicio, las herramientas o las pruebas.
@@ -171,8 +206,8 @@ public class PosDbContext(DbContextOptions<PosDbContext> options) : DbContext(op
     private List<Func<CancellationToken, Task>>? _alGuardar;
 
     /// <summary>
-    /// Si lo que se guarda del catálogo entra a la bandeja hacia eleventa (<see cref="BandejaDelCatalogo"/>), con el POS mandando en el
-    /// catálogo. Lo apagan la lectura de eleventa y la importación (<see cref="SinEncolarElCatalogo"/>): lo que guardan viene de eleventa.
+    /// Si lo que se guarda del catálogo entra a la bandeja hacia eleventa (<see cref="BandejaDelCatalogo"/>), con las reglas del interruptor con
+    /// eleventa. Lo apagan la lectura de eleventa y la importación (<see cref="SinEncolarElCatalogo"/>): lo que guardan viene de eleventa.
     /// </summary>
     public bool EncolarElCatalogo { get; private set; } = true;
 
@@ -207,6 +242,20 @@ public class PosDbContext(DbContextOptions<PosDbContext> options) : DbContext(op
     {
         if (_alGuardar is not null)
             throw new InvalidOperationException("Lo que se decide al guardar (DecidirAlGuardar) se guarda con SaveChangesAsync.");
+        var tomado = TomarElInterruptor();
+        try
+        {
+            return GuardarSinTomar(acceptAllChangesOnSuccess);
+        }
+        finally
+        {
+            if (tomado)
+                _guardaConElInterruptor = false;
+        }
+    }
+
+    private int GuardarSinTomar(bool acceptAllChangesOnSuccess)
+    {
         var versiones = Revisar();
         if (!versiones.Alguna)
             return base.SaveChanges(acceptAllChangesOnSuccess);
@@ -248,6 +297,44 @@ public class PosDbContext(DbContextOptions<PosDbContext> options) : DbContext(op
     }
 
     public override async Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
+    {
+        var tomado = TomarElInterruptor();
+        try
+        {
+            return await GuardarSinTomarAsync(acceptAllChangesOnSuccess, cancellationToken);
+        }
+        finally
+        {
+            if (tomado)
+                _guardaConElInterruptor = false;
+        }
+    }
+
+    private bool _guardaConElInterruptor;
+
+    /// <summary>
+    /// Si este guardado lo autorizó el interruptor prendido (<see cref="ConElInterruptor"/>): la bandeja encola lo de eleventa con esa decisión,
+    /// la de antes de tomar el candado de escritura, aunque el interruptor se apague mientras se espera ese candado (lo encolado se manda
+    /// siempre, G2 a). Si no, decide con cómo está el interruptor al encolar.
+    /// </summary>
+    internal bool GuardaConElInterruptor => _guardaConElInterruptor;
+
+    /// <summary>
+    /// Al entrar al guardado: si lo que se guarda pidió el interruptor prendido (<see cref="ConElInterruptor"/>) y ya no lo está, no se guarda
+    /// (sección 6, M8). Regresa si este guardado lo tomó (para soltarlo al terminar).
+    /// </summary>
+    private bool TomarElInterruptor()
+    {
+        if (!ConElInterruptor)
+            return false;
+        ConElInterruptor = false;
+        if (ElInterruptor != Nucleo.Contratos.EstadoDelInterruptor.Prendido)
+            throw new InterruptorApagado(Interruptor?.NoSeGuardo() ?? Nucleo.Contratos.TextosDelInterruptor.NoSeGuardo(null, ElInterruptor));
+        _guardaConElInterruptor = true;
+        return true;
+    }
+
+    private async Task<int> GuardarSinTomarAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken)
     {
         if (_alGuardar is { } decisiones)
         {

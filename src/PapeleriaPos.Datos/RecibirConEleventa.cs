@@ -7,52 +7,55 @@ using PapeleriaPos.Nucleo.Ventas;
 namespace PapeleriaPos.Datos;
 
 /// <summary>
-/// Recibir mercancía en el POS con eleventa activo (docs/propuestas/recibir-mercancia-con-eleventa.md, R2): el interruptor
-/// «Recibir mercancía en el POS» abre aquí las tres formas de recibir (agregar inventario, a ciegas y con factura), que con la lectura de
-/// eleventa prendida tienen el candado del inventario (<see cref="TrastiendaEnElPiloto"/>), y lo recibido entra a la bandeja hacia eleventa
-/// (<see cref="TipoEnvioEleventa.Recepcion"/>) en la misma transacción. Los ajustes, las mermas y los conteos siguen cerrados. Solo sirve para
-/// convivir con eleventa: se quita al dejarlo.
+/// Recibir mercancía en el POS con eleventa activo (docs/propuestas/recibir-mercancia-con-eleventa.md, R2): el «Interruptor con eleventa»
+/// prendido (terminar el puente, sección 6; antes, «Recibir mercancía en el POS») abre aquí las tres formas de recibir (agregar inventario, a
+/// ciegas y con factura), que con la lectura de eleventa prendida tienen el candado del inventario (<see cref="TrastiendaEnElPiloto"/>), y lo
+/// recibido entra a la bandeja hacia eleventa (<see cref="TipoEnvioEleventa.Recepcion"/>) en la misma transacción. Si al guardar ya no está
+/// prendido, no se guarda y la pantalla ofrece prenderlo otra vez (<see cref="InterruptorApagado"/>, M8). Los ajustes, las mermas y los
+/// conteos siguen cerrados. Solo sirve para convivir con eleventa: se quita al dejarlo.
 /// </summary>
 public static class RecibirConEleventa
 {
-    /// <summary>Lo que dice el candado cuando falta el interruptor o el puente no escribe.</summary>
+    /// <summary>Lo que dice el candado con el interruptor sin prender.</summary>
     public const string Cerrado = TrastiendaEnElPiloto.InventarioEnEleventa
-        + " Para recibir aquí, prende «Recibir mercancía en el POS» en Configuración › Inventario (con el puente escribiendo en eleventa).";
+        + " Para recibir aquí, prende el interruptor con eleventa arriba de la pantalla (Alt+E).";
 
-    /// <summary>
-    /// Si en la sucursal de esta instalación está prendido «Recibir mercancía en el POS». Sin la identidad de la instalación no se sabe cuál es:
-    /// apagado (revisión de #305: nunca truena por eso, ni toma «alguna» sucursal).
-    /// </summary>
-    public static async Task<bool> PrendidoAsync(PosDbContext db, CancellationToken ct = default) =>
-        await IdentidadDeLaInstalacion.SucursalAsync(db, ct) is { } sucursal
-        && await db.ConfiguracionesSucursal.AsNoTracking().Where(c => c.SucursalId == sucursal).Select(c => c.RecibirEnElPos).FirstOrDefaultAsync(ct);
+    /// <summary>Si el «Interruptor con eleventa» de esta instalación está prendido.</summary>
+    public static bool Prendido(PosDbContext db) => db.ElInterruptor == Nucleo.Contratos.EstadoDelInterruptor.Prendido;
 
     /// <summary>
     /// Si aquí se recibe: fuera del piloto, siempre (como siempre, sin preguntar nada a la base); con la lectura de eleventa prendida, solo con el
     /// puente escribiendo (<paramref name="escribe"/>, <c>Eleventa:Escribir</c>) y el interruptor prendido.
     /// </summary>
-    public static async Task<bool> SeRecibeAquiAsync(PosDbContext db, bool lecturaDeEleventa, bool escribe, CancellationToken ct = default) =>
-        !lecturaDeEleventa || escribe && await PrendidoAsync(db, ct);
+    public static Task<bool> SeRecibeAquiAsync(PosDbContext db, bool lecturaDeEleventa, bool escribe, CancellationToken ct = default) =>
+        Task.FromResult(!lecturaDeEleventa || escribe && Prendido(db));
 
     /// <summary>
-    /// Por qué aquí no se recibe, para la pantalla (sin tronar): vacío si se recibe. Sin la identidad de la instalación, su error.
+    /// Por qué aquí no se recibe, para la pantalla (sin tronar): vacío si se recibe. Sin la identidad de la instalación, su error. Si esta PC no
+    /// puede prender el interruptor (no le escribe a eleventa lo del catálogo), que el inventario se lleva allá.
     /// </summary>
     public static async Task<string?> PorQueNoAsync(PosDbContext db, bool lecturaDeEleventa, bool escribe, CancellationToken ct = default)
     {
         if (!lecturaDeEleventa)
             return null;
-        if (!escribe)
+        if (!escribe || db.Interruptor is not { DaDeAlta: true })
             return TrastiendaEnElPiloto.InventarioEnEleventa;
         if (await IdentidadDeLaInstalacion.SucursalAsync(db, ct) is null)
             return IdentidadDeLaInstalacion.SinSucursal;
-        return await PrendidoAsync(db, ct) ? null : Cerrado;
+        return Prendido(db) ? null : Cerrado;
     }
 
-    /// <summary>El candado de recibir: va después de revisar el permiso, que manda primero.</summary>
+    /// <summary>
+    /// El candado de recibir: va después de revisar el permiso, que manda primero. Con el interruptor sin prender, y esta PC pudiendo prenderlo,
+    /// es que se apagó a media captura (<see cref="InterruptorApagado"/>). Si pasa, lo que se guarde a continuación lo pide prendido
+    /// (<see cref="PosDbContext.ConElInterruptor"/>): si se apaga antes de guardar, no se guarda.
+    /// </summary>
     public static async Task RevisarAsync(PosDbContext db, bool lecturaDeEleventa, bool escribe, CancellationToken ct = default)
     {
         if (await PorQueNoAsync(db, lecturaDeEleventa, escribe, ct) is { } porque)
-            throw new InvalidOperationException(porque);
+            throw porque == Cerrado && db.Interruptor is { } interruptor ? new InterruptorApagado(interruptor.NoSeGuardo()) : new InvalidOperationException(porque);
+        if (lecturaDeEleventa)
+            db.ConElInterruptor = true;
     }
 
     /// <summary>Lo que llegó de una variante, como entró al kardex de aquí: en su unidad base, y lo que vale.</summary>
@@ -62,8 +65,8 @@ public static class RecibirConEleventa
     /// <summary>
     /// Pone una recepción en la bandeja hacia eleventa, sin guardar (lo guarda quien llama, con lo que recibió: se guardan los dos o
     /// ninguno). De cada variante, lo que llegó con su producto de eleventa y la marca de la recepción. Lo que eleventa no tiene se queda solo
-    /// aquí (su existencia ya vive solo aquí), salvo que su alta vaya en camino en la bandeja, o que se esté creando en este mismo guardado con
-    /// el POS mandando («¿Cuántas hay?»): entonces la recepción espera a su alta. Lo que ya existía solo aquí no se da de alta por recibirlo
+    /// aquí (su existencia ya vive solo aquí), salvo que su alta vaya en camino en la bandeja, o que se esté creando en este mismo guardado
+    /// («¿Cuántas hay?»; su alta entra en cualquier estado del interruptor): entonces la recepción espera a su alta. Lo que ya existía solo aquí no se da de alta por recibirlo
     /// (terminar el puente, PR 2; su alta, con su existencia inicial, llega con el PR 5), así que ninguna recepción queda por revisar por
     /// falta de alta. Lo que no lleva inventario no va. Si no queda nada, no entra nada a la bandeja. Regresa el envío, si entró.
     /// </summary>
@@ -76,8 +79,8 @@ public static class RecibirConEleventa
         var deEleventa = await ProductosDeEleventaAsync(db, recibido.Select(r => r.Variante.Id), ct);
         var sinEleventa = recibido.Select(r => r.Variante.Id).Where(v => !deEleventa.ContainsKey(v)).ToList();
         var altaEnCamino = sinEleventa.Count == 0 ? [] : await BandejaDelCatalogo.AltasEnCaminoAsync(db, sinEleventa, conPorRevisar: false, ct);
-        // La que se crea en este guardado (con el POS mandando, su alta entra al guardar, antes que esta recepción en la vuelta).
-        if (await TrastiendaEnElPiloto.ElPosMandaAquiAsync(db, ct))
+        // La que se crea en este guardado (su alta entra al guardar, en cualquier estado del interruptor, antes que esta recepción en la vuelta).
+        if (db.Interruptor is { DaDeAlta: true })
             altaEnCamino.UnionWith(recibido.Where(r => db.Entry(r.Variante).State == EntityState.Added).Select(r => r.Variante.Id));
         var productoIds = recibido.Select(r => r.Variante.ProductoId).Distinct().ToList();
         var productos = await db.Productos.AsNoTracking().Where(p => productoIds.Contains(p.Id)).ToDictionaryAsync(p => p.Id, p => p.LlevaInventario, ct);

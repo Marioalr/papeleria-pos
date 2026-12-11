@@ -16,7 +16,7 @@ namespace PapeleriaPos.Eleventa;
 public sealed record RecepcionArmada(RecepcionParaEleventa? Recepcion, string? Espera = null, bool Descartada = false, string? PorRevisar = null);
 
 /// <summary>
-/// Lo recibido en el POS con «Recibir mercancía en el POS» prendido, hacia eleventa (docs/propuestas/recibir-mercancia-con-eleventa.md, R2): la
+/// Lo recibido en el POS con el «Interruptor con eleventa» prendido, hacia eleventa (docs/propuestas/recibir-mercancia-con-eleventa.md, R2): la
 /// bandeja lo lleva como un envío más (<see cref="TipoEnvioEleventa.Recepcion"/>) y el puente lo escribe como el F4 de eleventa
 /// (<see cref="EnvioEleventa.RecibirAsync(FirebirdSql.Data.FirebirdClient.FbConnection, CajaEnEleventa, RecepcionParaEleventa, CancellationToken)"/>).
 /// Aquí está lo que une las dos puntas: armarla con lo que se fijó al recibir, dejar sus renglones como quedó el envío y el aviso de la que quedó
@@ -44,7 +44,7 @@ public static class RecepcionesParaEleventa
     /// <summary>
     /// La recepción como la entiende eleventa: de cada renglón que no se quitó, su producto de allá, lo que llegó y el costo de cada uno (lo que
     /// vale entre cuántos son, a cuatro decimales), con la marca que se fijó al recibir. Un producto cuya alta todavía espera en la bandeja hace
-    /// esperar a toda la recepción, aunque después se haya apagado «El POS manda»: lo que está en la bandeja se manda siempre (terminar el
+    /// esperar a toda la recepción, aunque después se haya apagado el interruptor: lo que está en la bandeja se manda siempre (terminar el
     /// puente, sección 5, G2 a). Llena el producto de eleventa del renglón que ya lo tiene (sin guardar: lo guarda quien llama).
     /// </summary>
     public static async Task<RecepcionArmada> ArmarAsync(PosDbContext db, EnvioAEleventa envio, CancellationToken ct = default)

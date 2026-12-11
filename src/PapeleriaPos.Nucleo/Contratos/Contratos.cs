@@ -1262,10 +1262,14 @@ public sealed record MinimoYMaximoDto(long? MinimoMilesimas, long? MaximoMilesim
 /// En el piloto con eleventa, cómo se llama allá una variante que ya está en eleventa (terminar el puente, sección 1): la ficha lo enseña
 /// de solo lectura, «En eleventa: …». Vacío si todavía no está allá o la lectura no lo ha traído. Al guardar no se lee.
 /// </param>
+/// <param name="EnEleventa">
+/// En el piloto, ya está en eleventa (tenga o no su candado): el código de su pieza no cambia desde aquí, ni con el interruptor con eleventa
+/// prendido, porque allá es la llave del producto (terminar el puente, sección 7). Se le pueden agregar otros.
+/// </param>
 public sealed record VarianteFichaDto(
     Guid? Id, string Descripcion, UnidadBase Unidad, bool Activa, IReadOnlyList<PresentacionFichaDto> Presentaciones, IReadOnlyList<PrecioFichaDto> Precios,
     decimal? Existencia = null, decimal? CostoPromedioCentavos = null, IReadOnlyList<ProveedorFichaDto>? Proveedores = null, bool DeEleventa = false,
-    MinimoYMaximoDto? MinimoYMaximo = null, long? CostoCentavos = null, long? HayMilesimas = null, string? NombreEnEleventa = null);
+    MinimoYMaximoDto? MinimoYMaximo = null, long? CostoCentavos = null, long? HayMilesimas = null, string? NombreEnEleventa = null, bool EnEleventa = false);
 
 /// <summary>La ficha de un producto en F3: lo que se edita junto (el producto, sus variantes, presentaciones, códigos y precios).</summary>
 /// <param name="Marca">Por nombre: si no existe, se da de alta.</param>

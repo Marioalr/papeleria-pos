@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using PapeleriaPos.Datos;
 using PapeleriaPos.Nucleo;
 using PapeleriaPos.Nucleo.Catalogo;
@@ -88,6 +89,11 @@ public sealed class FacturasApiTests(ServicioDePrueba matriz) : IClassFixture<Se
 
     private static Task<HttpResponseMessage> RecibirAsync(Escenario e, SesionDto quien, Guid id, PasoDeRecepcion paso, params RenglonDeFactura[] renglones) =>
         e.Http.PostAsJsonAsync($"api/facturas/{id}/recibir", new SolicitudRecibirFactura(quien.UsuarioId, e.Sucursal, renglones, paso, e.Caja.Id));
+
+    /// <summary>Recibirla eligiendo «Solo el documento» (el interruptor con eleventa apagado; respuesta 9 del dueño).</summary>
+    private static Task<HttpResponseMessage> SoloElDocumentoAsync(Escenario e, SesionDto quien, Guid id, params RenglonDeFactura[] renglones) =>
+        e.Http.PostAsJsonAsync($"api/facturas/{id}/recibir",
+            new SolicitudRecibirFactura(quien.UsuarioId, e.Sucursal, renglones, PasoDeRecepcion.Recibir, e.Caja.Id, SoloElDocumento: true));
 
     /// <summary>Todos los renglones como están, con lo que se cambia de algunos.</summary>
     private static RenglonDeFactura[] Como(FacturaDto f, Func<FacturaRenglonDto, RenglonDeFactura?>? cambio = null) =>
@@ -285,28 +291,27 @@ public sealed class FacturasApiTests(ServicioDePrueba matriz) : IClassFixture<Se
     }
 
     [Fact]
-    public async Task En_el_piloto_con_recibir_en_el_pos_la_factura_mueve_existencias_y_va_a_eleventa()
+    public async Task En_el_piloto_con_el_interruptor_prendido_la_factura_mueve_existencias_y_va_a_eleventa()
     {
         await using var propio = await ServicioDePrueba.CrearAsync();
         using var piloto = propio.Fabrica.WithWebHostBuilder(x =>
         {
             x.UseSetting("Eleventa:Activo", "true");
             x.UseSetting("Eleventa:Escribir", "true");
+            x.UseSetting("Eleventa:CatalogoDesdeElPos", "true");
         });
         var codigo = CodigoNuevo();
         var (lapiz, _, _) = await ProductoAsync(await PrepararAsync(propio), "Lápiz del piloto", codigo);
-        // El lápiz es de eleventa (su producto 40), y la sucursal tiene «Recibir mercancía en el POS» prendido (recibir-mercancia-con-eleventa.md, R2).
+        // El lápiz es de eleventa (su producto 40).
         await using (var db = propio.Base())
         {
             db.MapeosImportacion.Add(new MapeoImportacion { Origen = "eleventa", Entidad = nameof(Variante), IdOrigen = "40", IdNuevo = lapiz });
-            var sucursal = await IdentidadDeLaInstalacion.SucursalRequeridaAsync(db);
-            if (await db.ConfiguracionesSucursal.SingleOrDefaultAsync(c => c.SucursalId == sucursal) is { } ya)
-                ya.RecibirEnElPos = true;
-            else
-                db.ConfiguracionesSucursal.Add(new PapeleriaPos.Nucleo.Configuracion.ConfiguracionSucursal { SucursalId = sucursal, RecibirEnElPos = true });
             await db.SaveChangesAsync();
         }
         var e = await PrepararAsync(propio, piloto.CreateClient());
+        // El interruptor con eleventa, prendido (terminar el puente, sección 6; antes, «Recibir mercancía en el POS»).
+        piloto.Services.GetRequiredService<PapeleriaPos.Servicio.InterruptorConEleventa>().PrenderParaPruebas(e.Sucursal, e.Caja.Id,
+            PantallaDelInterruptor.RecibirConFactura);
 
         var cargada = await Leer<FacturaDto>(await CargarAsync(e, e.Cajero, CfdiDePrueba.Factura(Guid.NewGuid().ToString(), [new(codigo, "LAPIZ", 12, 3m)])));
         Assert.Null(cargada.Piloto);
@@ -320,6 +325,35 @@ public sealed class FacturasApiTests(ServicioDePrueba matriz) : IClassFixture<Se
         Assert.Equal(cargada.Id, envio.CompraId);
         var renglon = await db2.RecepcionesEnEleventa.AsNoTracking().SingleAsync(r => r.EnvioId == envio.Id);
         Assert.Equal((40, Cantidad.Piezas(12), 4176L), (renglon.ProductoEleventa, renglon.Cantidad, renglon.CostoCentavos));
+    }
+
+    [Fact]
+    public async Task Con_el_interruptor_apagado_recibir_no_es_solo_el_documento_sin_que_alguien_lo_elija()
+    {
+        await using var propio = await ServicioDePrueba.CrearAsync();
+        using var piloto = propio.Fabrica.WithWebHostBuilder(x =>
+        {
+            x.UseSetting("Eleventa:Activo", "true");
+            x.UseSetting("Eleventa:Escribir", "true");
+            x.UseSetting("Eleventa:CatalogoDesdeElPos", "true");
+        });
+        var codigo = CodigoNuevo();
+        var (lapiz, _, _) = await ProductoAsync(await PrepararAsync(propio), "Lápiz con el interruptor apagado", codigo);
+        var e = await PrepararAsync(propio, piloto.CreateClient());
+        var cargada = await Leer<FacturaDto>(await CargarAsync(e, e.Cajero, CfdiDePrueba.Factura(Guid.NewGuid().ToString(), [new(codigo, "LAPIZ", 12, 3m)])));
+
+        // «Recibir» sin elegir: no se recibe, con el código que la pantalla reconoce para preguntar (respuesta 9 del dueño; maqueta 4c).
+        var sinElegir = await RecibirAsync(e, e.Cajero, cargada.Id, PasoDeRecepcion.Recibir, Como(cargada));
+        Assert.Equal(HttpStatusCode.Conflict, sinElegir.StatusCode);
+        Assert.Equal(TextosDelInterruptor.CodigoApagado, (await sinElegir.Content.ReadFromJsonAsync<ErrorDto>())!.Codigo);
+        Assert.Equal(EstadoFactura.PorRecibir, (await Leer<FacturaDto>(await e.Http.GetAsync($"api/sucursales/{e.Sucursal}/facturas/{cargada.Id}?usuarioId={e.Cajero.UsuarioId}"))).Estado);
+
+        // «Solo el documento»: queda recibida sin mover existencias aquí.
+        var recibida = await Leer<FacturaDto>(await SoloElDocumentoAsync(e, e.Cajero, cargada.Id, Como(cargada)));
+        Assert.Equal((EstadoFactura.Recibida, false), (recibida.Estado, recibida.MovioExistencias));
+        Assert.Equal(2m, (await ExistenciaAsync(e, lapiz)).Cantidad);
+        await using var db = propio.Base();
+        Assert.False(await db.EnviosAEleventa.AnyAsync(x => x.Tipo == PapeleriaPos.Nucleo.Ventas.TipoEnvioEleventa.Recepcion));
     }
 
     [Fact]

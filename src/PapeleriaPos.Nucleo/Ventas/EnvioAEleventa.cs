@@ -58,7 +58,7 @@ public enum TipoEnvioEleventa
     AjusteDeConteo,
 
     /// <summary>
-    /// Un producto del catálogo cuando el POS manda en el catálogo (docs/propuestas/central-catalogo-unico.md, paso A3): pone en
+    /// Un producto del catálogo hacia eleventa (docs/propuestas/central-catalogo-unico.md, paso A3; terminar el puente, secciones 5 y 6): pone en
     /// eleventa lo que dice aquí la variante (<see cref="EnvioAEleventa.VarianteId"/>) al momento de mandarlo, no lo que decía al
     /// entrar a la bandeja. Si allá no está, la da de alta; si está, le cambia el nombre, el departamento, el precio, el mayoreo y el
     /// costo; si aquí ya no se vende, la da de baja. Por eso no se repite: mandarlo dos veces deja lo mismo. No lleva turno ni
@@ -67,13 +67,13 @@ public enum TipoEnvioEleventa
     Producto,
 
     /// <summary>
-    /// Un departamento ya emparejado con uno de eleventa, cuando el POS manda en el catálogo: su nombre, o el borrado suave si aquí se
-    /// desactivó (<see cref="EnvioAEleventa.DepartamentoId"/>). Crear uno que falta allá va con el primer producto que lo necesita.
+    /// Un departamento ya emparejado con uno de eleventa: su nombre, o el borrado suave si aquí se desactivó (<see cref="EnvioAEleventa.DepartamentoId"/>).
+    /// Desde terminar el puente (sección 5, «Solo en altas») ya no se manda: se descarta. Crear uno que falta allá va con el alta que lo necesita.
     /// </summary>
     Departamento,
 
     /// <summary>
-    /// Lo que se recibió en el POS con «Recibir mercancía en el POS» prendido (docs/propuestas/recibir-mercancia-con-eleventa.md, R2): una
+    /// Lo que se recibió en el POS con el «Interruptor con eleventa» prendido (docs/propuestas/recibir-mercancia-con-eleventa.md, R2): una
     /// compra cerrada, una factura recibida o una entrada de «Agregar inventario» (<see cref="EnvioAEleventa.CompraId"/> o
     /// <see cref="EnvioAEleventa.EntradaInventarioId"/>). Va a eleventa como su F4: un recibo por producto, todos o ninguno. Lo que lleva
     /// está en <see cref="RecepcionEleventaRenglon"/>. No lleva turno ni depende de nada más de la bandeja.

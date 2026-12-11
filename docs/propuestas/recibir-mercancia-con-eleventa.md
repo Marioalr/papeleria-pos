@@ -12,7 +12,8 @@ Los ejemplos son inventados. Aquí no va ningún nombre, folio, monto ni cantida
 ## Con la terminación del puente (2026-12-04)
 
 El dueño aprobó [terminar el puente con eleventa](puente-terminacion.md) el 2026-12-04 («Aprobada»). Para recibir cambia lo
-siguiente. Entra con los PR 2, 3 y 5 del puente; hasta entonces vale lo de abajo.
+siguiente. Entra con los PR 2, 3 y 5 del puente. **Con el PR 3 ya entraron el interruptor y lo del PR 2:** lo de abajo que dice
+«el interruptor» es el «Interruptor con eleventa». Lo del PR 5 (el alta con existencia) sigue por hacer.
 
 - **Un solo interruptor, temporal.** «Recibir mercancía en el POS» y «El POS manda en el catálogo» se reemplazan por el
   «Interruptor con eleventa», uno por sucursal.
@@ -20,7 +21,8 @@ siguiente. Entra con los PR 2, 3 y 5 del puente; hasta entonces vale lo de abajo
     «Recibir con factura». Lo prende quien tiene el permiso de esa pantalla (respuesta del dueño: «El de la pantalla»).
   - Se apaga solo: 5 minutos después de que nadie está en esas pantallas, o tras 15 minutos sin guardar nada (*por revisar*).
   - El aviso al prenderlo dice qué no se hace en eleventa mientras tanto, entre otras cosas recibir con F4.
-  - Lo de abajo que nombra los dos interruptores pasa a ese (PR 3).
+  - Lo de abajo que nombra los dos interruptores pasó a ese con el PR 3. Prenderlo pide, además del puente escribiendo, la
+    opción de la PC del catálogo desde el POS (`Eleventa:CatalogoDesdeElPos`), también para recibir.
 - **«Compras y notas» va bajo el interruptor** junto con «Recibir mercancía» (respuesta del dueño: «Las dos»): lo contado a
   ciegas entra al cerrar la compra ahí. Capturar la nota no lo pide; «Cerrar» sí.
 - **«Recibir con factura» apagado pregunta al «Recibir»** (respuesta del dueño: «Preguntar al recibir»): «Prenderlo y recibir
@@ -96,8 +98,9 @@ y el interruptor. Si falta una, todo sigue como hoy. Lo que ya está en la bande
 recepción, y apagado con algo en la bandeja, eso esperaba. **La sucursal es la de esta instalación**
 (`IdentidadDeLaInstalacion`): el interruptor se guarda y se lee en la fila de esa sucursal, y quien lo consulte (la pantalla,
 los registros, la bandeja) nunca toma «alguna» o «la primera» sucursal. Sin identidad, no se abre (el error de `SinSucursal`).
-**Con la terminación del puente** (PR 3) lo reemplaza el «Interruptor con eleventa», temporal, que vive en la memoria del
-servicio y deja cada cambio de estado en la bitácora ([arriba](#con-la-terminación-del-puente-2026-12-04)).
+**Desde el PR 3 de terminar el puente** lo reemplaza el «Interruptor con eleventa», temporal, que vive en la memoria del
+servicio y deja cada cambio de estado en la bitácora ([arriba](#con-la-terminación-del-puente-2026-12-04)). `RecibirEnElPos` se
+queda en falso y ya no se lee.
 
 **Con el interruptor prendido:**
 
@@ -296,7 +299,7 @@ en columnas de las compras**:
 
 | Qué | Dónde | Sube |
 |---|---|---|
-| El interruptor `RecibirEnElPos` | `ConfiguracionesSucursal` | Sí, con su fila, como `MandarConteosAEleventa`: es configuración de la sucursal y el panel la enseña. **Con la terminación del puente** el interruptor temporal vive en la memoria del servicio; lo que sube es la bitácora de cada cambio de estado, y el panel lo saca de ahí. La columna se quita después (quizá con su PR 3) |
+| El interruptor `RecibirEnElPos` | `ConfiguracionesSucursal` | Sí, con su fila, como `MandarConteosAEleventa`: es configuración de la sucursal y el panel la enseña. **Con la terminación del puente** el interruptor temporal vive en la memoria del servicio; lo que sube es la bitácora de cada cambio de estado, y el panel lo saca de ahí. Desde el PR 3 la columna se queda en falso y ya no se lee; se quita con la entrega 6.2 del central |
 | A qué compra o entrada pertenece el envío | `EnviosAEleventa` (columnas nuevas) | No: la tabla ya está en `NoViajan` |
 | La marca y el `ID` de eleventa de cada renglón | **Una tabla propia** (`RecepcionesEnEleventa`: el envío, la variante, el producto de eleventa, la marca, el recibo), en `NoViajan` | No: es la cola del puente y el emparejado con el eleventa de esa sucursal, que no viaja (catálogo único, decisión 6) |
 
