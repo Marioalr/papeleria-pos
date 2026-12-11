@@ -62,10 +62,14 @@ public static class BandejaDelCatalogo
     /// </summary>
     /// <param name="deLaCopia">Lo que cambió de lo que lleva la copia de las cajas: lo mismo que sube la versión del catálogo.</param>
     /// <param name="quitadas">Las variantes de lo que se quitó o pasó a otra (su variante de antes).</param>
+    /// <remarks>Corre con la detección de cambios apagada (lo seguido ya se comparó al entrar al guardado): no compara todo otra vez.</remarks>
     internal static async Task AlGuardarAsync(PosDbContext db, IReadOnlyList<EntityEntry> deLaCopia, IEnumerable<Guid> quitadas, CancellationToken ct)
     {
+        // Lo que viene de eleventa (la lectura, con decenas de miles de registros seguidos) ni se revisa.
+        if (!db.EncolarElCatalogo)
+            return;
         var costos = db.ChangeTracker.Entries<CostoCapturado>().Where(e => e.State == EntityState.Added).Select(e => e.Entity.VarianteId).ToList();
-        if (!db.EncolarElCatalogo || deLaCopia.Count == 0 && costos.Count == 0)
+        if (deLaCopia.Count == 0 && costos.Count == 0)
             return;
         var variantes = new HashSet<Guid>(costos);
         variantes.UnionWith(quitadas);

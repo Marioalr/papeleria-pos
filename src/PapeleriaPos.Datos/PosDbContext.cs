@@ -236,7 +236,7 @@ public class PosDbContext(DbContextOptions<PosDbContext> options) : DbContext(op
                 return Task.FromResult(Convert.ToInt64(comando.ExecuteScalar()));
             }).GetAwaiter().GetResult();
         // SQLite no espera en lo asíncrono: esto termina al regresar, como el número del día de arriba.
-        BandejaDelCatalogo.AlGuardarAsync(this, versiones.DeLaCopia, versiones.VariantesQuitadas, default).GetAwaiter().GetResult();
+        EncolarElCatalogoAsync(versiones, default).GetAwaiter().GetResult();
         SinDetectar(() => SubirVersiones(versiones, nombre =>
         {
             using var comando = ComandoParaSubir(nombre);
@@ -297,7 +297,7 @@ public class PosDbContext(DbContextOptions<PosDbContext> options) : DbContext(op
                 return Convert.ToInt64(await comando.ExecuteScalarAsync(cancellationToken));
             });
         // Lo del catálogo, a la bandeja hacia eleventa en esta misma transacción (terminar el puente, G3).
-        await BandejaDelCatalogo.AlGuardarAsync(this, versiones.DeLaCopia, versiones.VariantesQuitadas, cancellationToken);
+        await EncolarElCatalogoAsync(versiones, cancellationToken);
         SinDetectar(() => SubirVersiones(versiones, nombre => subidas[nombre]));
         var cambios = await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
         if (propia is not null)
@@ -322,6 +322,25 @@ public class PosDbContext(DbContextOptions<PosDbContext> options) : DbContext(op
             versiones = PrepararCambios();
         });
         return versiones;
+    }
+
+    /// <summary>
+    /// Lo del catálogo, a la bandeja hacia eleventa (<see cref="BandejaDelCatalogo"/>), sin volver a comparar lo seguido: lo que cambió ya se
+    /// comparó al entrar (<see cref="Revisar"/>), y cada <c>ChangeTracker.Entries</c> con la detección prendida lo volvería a comparar todo.
+    /// Después, la detección queda como estaba.
+    /// </summary>
+    private async Task EncolarElCatalogoAsync(VersionesPorSubir versiones, CancellationToken ct)
+    {
+        var antes = ChangeTracker.AutoDetectChangesEnabled;
+        ChangeTracker.AutoDetectChangesEnabled = false;
+        try
+        {
+            await BandejaDelCatalogo.AlGuardarAsync(this, versiones.DeLaCopia, versiones.VariantesQuitadas, ct);
+        }
+        finally
+        {
+            ChangeTracker.AutoDetectChangesEnabled = antes;
+        }
     }
 
     /// <summary>Corre <paramref name="revisar"/> sin volver a comparar lo seguido; después, la detección queda como estaba.</summary>
