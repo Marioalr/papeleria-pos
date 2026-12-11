@@ -1,0 +1,363 @@
+@* «Mover a otro producto…» (terminar el puente con eleventa, docs/propuestas/puente-terminacion.md, sección 2; maquetas 3a a 3e): agrupar
+   una variante en otro producto del mismo tipo o, si es de un producto con varias, separarla en uno nuevo («A un producto nuevo», la
+   primera de la lista). Va en «Otros datos» (con una variante) o en su «Mayoreo y cajas…» (con varias), junto a «Ver kardex», y se abre
+   ahí mismo, como «Juntar con otro…» de la depuración. Todo con el teclado: Enter en el botón abre la lista con el cursor en lo que se
+   busca; lo escrito busca mientras se escribe; ↑ ↓ eligen y Enter pasa a la confirmación; ahí el cursor está en el nombre que propone el
+   POS, Enter lo mueve con lo escrito y Esc cancela. Con algo sin guardar en la ficha no abre la lista: pide guardar primero, con el
+   cursor en el botón. Los dos campos llevan data-escaneo (su Enter es suyo: no salta a la sección siguiente, como la búsqueda de siempre)
+   y data-esc (Esc cancela esto, no cierra la ficha). *@
+@implements IDisposable
+@inject ClienteCaja Cliente
+@inject ModuloCaja Js
+
+<button id="@($"mover-{_id}")" type="button" class="boton chico" disabled="@_ocupado" @onclick="Abrir">Mover a otro producto…</button>
+@switch (_paso)
+{
+    case Paso.SinGuardar:
+        <div class="vn-alerta" role="alert"><Ico Nombre="alerta" /><div><span><b>Primero guarda lo que cambiaste.</b> «Mover a otro producto…»
+            trabaja con el producto como está guardado: guarda con <kbd>Ctrl+Enter</kbd> y vuelve a oprimirlo.</span></div></div>
+        break;
+
+    case Paso.Eligiendo:
+        <div class="depurar mover-variante">
+            <p>¿A qué producto se mueve «@Nombre»? Solo salen @LosDeSuTipo, como este.</p>
+            <input id="@($"mover-buscar-{_id}")" class="buscar-texto" data-escaneo data-esc placeholder="Nombre, código o marca…" autocomplete="off"
+                   aria-label="Busca el producto al que se mueve" @bind="_texto" @bind:event="oninput" @bind:after="Programar" @onkeydown="AlTeclearAsync" />
+            <div class="resultados">
+                @if (_destinos.Count == 0 && _texto.Trim().Length >= 2 && !Separable)
+                {
+                    <p class="vacia">@(_buscando ? "Buscando…" : $"Nada coincide con «{_texto}».")</p>
+                }
+                <table>
+                    @if (Separable)
+                    {
+                        <tr id="@($"mover-{_id}-0")" class="@(_seleccion == 0 ? "seleccionada" : "")" @onclick="() => ElegirAsync(0)">
+                            <td class="col-codigo">+</td>
+                            <td><b>A un producto nuevo</b> <span class="nota">· separar «@Descripcion» de «@Producto»</span></td>
+                            <td></td>
+                            <td></td>
+                        </tr>
+                    }
+                    @for (var i = 0; i < _destinos.Count; i++)
+                    {
+                        var d = _destinos[i];
+                        var indice = i + Primero;
+                        <tr id="@($"mover-{_id}-{indice}")" class="@(_seleccion == indice ? "seleccionada" : "")" @onclick="() => ElegirAsync(indice)">
+                            <td class="col-codigo">@d.Codigo</td>
+                            <td>@d.Descripcion</td>
+                            <td class="num">@Formato.Dinero(d.PrecioCentavos)</td>
+                            <td class="num">@(d.Existencia is { } e ? Formato.Numero(e) : "—")</td>
+                        </tr>
+                    }
+                </table>
+            </div>
+            <p class="nota">
+                @if (Separable)
+                {
+                    <text>«A un producto nuevo» va primero porque este producto tiene varias variantes; sus otras variantes no salen. </text>
+                }
+                Elige cualquiera de sus variantes: se mueve a su producto. <kbd>↑</kbd> <kbd>↓</kbd> elegir · <kbd>Enter</kbd> a ese producto ·
+                <kbd>Esc</kbd> cancela
+            </p>
+        </div>
+        break;
+
+    case Paso.Confirmando when _vista is { } vista:
+        var separar = vista.Destino is null;
+        <div class="depurar mover-variante" role="alertdialog" aria-labelledby="@($"mover-titulo-{_id}")">
+            <p id="@($"mover-titulo-{_id}")">
+                <strong>@(separar ? $"Separar «{Descripcion}» de «{vista.Origen}»: pasa a un producto nuevo" : $"Mover «{vista.Nombre}» a «{vista.Destino}»")</strong>
+            </p>
+            <label class="mover-nombre">
+                @(separar ? "El producto nuevo se llamará" : "Ahí se llamará")
+                <input id="@($"mover-nombre-{_id}")" data-escaneo data-esc autocomplete="off" maxlength="@(separar ? RegistroLargo : 150)"
+                       @bind="_nombre" @bind:event="oninput" @onkeydown="AlTeclearNombreAsync" />
+                <span class="nota">lo propone el POS; se puede cambiar</span>
+            </label>
+            @if (vista.Toma.Count > 0)
+            {
+                <table class="vn-tabla">
+                    <thead>
+                        <tr>
+                            <th>@(separar ? $"Copia de «{vista.Origen}»" : $"Toma de «{vista.Destino}»")</th>
+                            @if (!separar)
+                            {
+                                <th>Ahora</th>
+                            }
+                            <th>@(separar ? "El producto nuevo" : "Queda")</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var c in vista.Toma)
+                        {
+                            <tr>
+                                <td>@c.Que</td>
+                                @if (!separar)
+                                {
+                                    <td>@c.Ahora</td>
+                                }
+                                <td><b>@c.Queda</b></td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            }
+            <ul>
+                @foreach (var nota in vista.Notas)
+                {
+                    <li>@nota</li>
+                }
+            </ul>
+            <div class="acciones izquierda">
+                <button id="@($"mover-si-{_id}")" type="button" class="boton principal" data-esc disabled="@_ocupado" @onclick="MoverAsync"
+                        @onkeydown="AlTeclearBotonAsync">@(separar ? "Separarlo" : "Moverlo") <kbd>Enter</kbd></button>
+                <button type="button" class="boton" data-esc @onclick="CancelarAsync" @onkeydown="AlTeclearBotonAsync">Cancelar <kbd>Esc</kbd></button>
+            </div>
+        </div>
+        break;
+}
+@if (_error is not null)
+{
+    <p class="error" role="alert">@_error</p>
+}
+
+@code {
+    [Parameter, EditorRequired] public CajaDto Caja { get; set; } = null!;
+    [Parameter, EditorRequired] public SesionDto Sesion { get; set; } = null!;
+    [Parameter, EditorRequired] public Guid VarianteId { get; set; }
+
+    /// <summary>Su nombre completo («Cuaderno ejemplo 100 hojas blanco»).</summary>
+    [Parameter, EditorRequired] public string Nombre { get; set; } = "";
+
+    /// <summary>El nombre de su producto y su descripción ahí («Cuaderno ejemplo 100 hojas» y «Raya»): para «A un producto nuevo».</summary>
+    [Parameter] public string Producto { get; set; } = "";
+
+    [Parameter] public string Descripcion { get; set; } = "";
+
+    /// <summary>Su tipo: solo se mueve a un producto del mismo (la mercancía, a otra; un servicio, a otro servicio…).</summary>
+    [Parameter] public TipoProducto Tipo { get; set; } = TipoProducto.Mercancia;
+
+    private string LosDeSuTipo => Tipo switch
+    {
+        TipoProducto.Servicio => "los servicios",
+        TipoProducto.Kit => "los kits",
+        TipoProducto.CobroTerceros => "los cobros de terceros",
+        _ => "los que llevan inventario",
+    };
+
+    /// <summary>Es de un producto con varias variantes: se puede separar («A un producto nuevo», primero en la lista).</summary>
+    [Parameter] public bool Separable { get; set; }
+
+    /// <summary>Si la ficha tiene algo sin guardar: entonces no abre la lista y pide guardar primero.</summary>
+    [Parameter] public Func<bool> HaySinGuardar { get; set; } = () => false;
+
+    /// <summary>Se movió: el producto donde quedó (la página lo abre) y lo que se dice arriba.</summary>
+    [Parameter] public EventCallback<VarianteMovidaDto> AlMover { get; set; }
+
+    private const int RegistroLargo = 150;
+
+    private enum Paso { Ninguno, SinGuardar, Eligiendo, Confirmando }
+
+    private Paso _paso;
+    private string _id = "";
+    private string _texto = "";
+    private string _buscado = "";
+    private List<DestinoParaMoverDto> _destinos = [];
+    private int _seleccion;
+    private bool _buscando;
+    private bool _ocupado;
+    private string? _error;
+    private VistaDeMoverDto? _vista;
+    private Guid? _destino;
+    private string _nombre = "";
+    private string? _enfocar;
+    private CancellationTokenSource? _espera;
+
+    /// <summary>El primer renglón de los destinos: después de «A un producto nuevo», si se puede separar.</summary>
+    private int Primero => Separable ? 1 : 0;
+
+    /// <summary>
+    /// El renglón que queda elegido al llegar los destinos de lo escrito (maqueta 3c): si se encontró algo, el primero encontrado, como al
+    /// mover sin poder separar (3a); sin nada escrito, o si no se encontró nada, «A un producto nuevo». Así las mismas teclas (escribir y
+    /// Enter) mueven al primero encontrado se pueda separar o no. ↑ regresa a «A un producto nuevo».
+    /// </summary>
+    private int ElegidoAlBuscar => _destinos.Count > 0 ? Primero : 0;
+
+    private int Renglones => _destinos.Count + Primero;
+
+    // El Guid entero, como foto-{VarianteId:N}: son UUIDv7 y sus primeros 12 caracteres son la hora, que comparten las variantes que se
+    // guardaron juntas. Con dos «Mayoreo y cajas…» abiertos, el cursor iría al botón de la otra.
+    protected override void OnParametersSet() => _id = VarianteId.ToString("N");
+
+    protected override async Task OnAfterRenderAsync(bool primera)
+    {
+        if (_enfocar is { } selector)
+        {
+            _enfocar = null;
+            await Js.EnfocarAsync(selector);
+        }
+    }
+
+    private void Enfocar(string que) => _enfocar = $"#{que}-{_id}";
+
+    private void Abrir()
+    {
+        _error = null;
+        if (_paso == Paso.Eligiendo)
+        {
+            Enfocar("mover-buscar");
+            return;
+        }
+        if (HaySinGuardar())
+        {
+            (_paso, _enfocar) = (Paso.SinGuardar, $"#mover-{_id}");
+            return;
+        }
+        (_paso, _texto, _buscado, _destinos, _seleccion, _vista, _destino) = (Paso.Eligiendo, "", "", [], 0, null, null);
+        Enfocar("mover-buscar");
+    }
+
+    private async Task CancelarAsync()
+    {
+        _espera?.Cancel();
+        (_paso, _vista, _error) = (Paso.Ninguno, null, null);
+        _enfocar = $"#mover-{_id}";
+        await Task.CompletedTask;
+    }
+
+    /// <summary>Busca un momento después de dejar de teclear, como la búsqueda de siempre; lo que ya se ve no se elige si es de otro texto.</summary>
+    private async Task Programar()
+    {
+        _espera?.Cancel();
+        _espera = new CancellationTokenSource();
+        var token = _espera.Token;
+        var texto = _texto.Trim();
+        _buscando = texto.Length >= 2;
+        try
+        {
+            await Task.Delay(150, token);
+            var destinos = texto.Length >= 2 ? await Cliente.DestinosParaMoverAsync(VarianteId, texto, Caja.SucursalId) : [];
+            if (!token.IsCancellationRequested)
+            {
+                (_destinos, _buscado) = (destinos, texto);
+                _seleccion = ElegidoAlBuscar;
+            }
+        }
+        catch (TaskCanceledException)
+        {
+            // Se siguió tecleando.
+        }
+        catch (ErrorCaja ex)
+        {
+            if (!token.IsCancellationRequested)
+                (_destinos, _error) = ([], ex.Message);
+        }
+        finally
+        {
+            if (!token.IsCancellationRequested)
+                _buscando = false;
+        }
+    }
+
+    private async Task AlTeclearAsync(KeyboardEventArgs e)
+    {
+        switch (e.Key)
+        {
+            case "Escape":
+                await CancelarAsync();
+                break;
+            case "ArrowDown" when Renglones > 0:
+                _seleccion = Math.Min(_seleccion + 1, Renglones - 1);
+                await Js.MostrarAsync($"#mover-{_id}-{_seleccion}");
+                break;
+            case "ArrowUp" when Renglones > 0:
+                _seleccion = Math.Max(_seleccion - 1, 0);
+                await Js.MostrarAsync($"#mover-{_id}-{_seleccion}");
+                break;
+            case "Enter" when !e.CtrlKey && !e.MetaKey && !e.Repeat:
+                // Lo que se ve es de otro texto (se escribió y se dio Enter antes de que acabara): se busca ya lo escrito, como en la búsqueda
+                // de siempre, también si estaba elegida «A un producto nuevo», y queda elegido lo de la misma regla (ElegidoAlBuscar).
+                if (_texto.Trim() != _buscado)
+                {
+                    _espera?.Cancel();
+                    var texto = _texto.Trim();
+                    try
+                    {
+                        (_destinos, _buscado, _buscando) = (texto.Length >= 2 ? await Cliente.DestinosParaMoverAsync(VarianteId, texto, Caja.SucursalId) : [],
+                            texto, false);
+                        _seleccion = ElegidoAlBuscar;
+                    }
+                    catch (ErrorCaja ex)
+                    {
+                        (_destinos, _error, _buscando) = ([], ex.Message, false);
+                        return;
+                    }
+                }
+                if (Renglones > 0)
+                    await ElegirAsync(_seleccion);
+                break;
+        }
+    }
+
+    /// <summary>Elige a dónde: «A un producto nuevo» o el producto de esa variante. Pasa a la confirmación, con el cursor en el nombre.</summary>
+    private async Task ElegirAsync(int indice)
+    {
+        Guid? destino = Separable && indice == 0 ? null : _destinos[indice - Primero].ProductoId;
+        _seleccion = indice;
+        await HacerAsync(async () =>
+        {
+            var vista = await Cliente.VistaDeMoverAsync(new SolicitudMoverVariante(Sesion.UsuarioId, Caja.SucursalId, VarianteId, destino));
+            (_vista, _destino, _nombre, _paso) = (vista, destino, vista.Propuesto, Paso.Confirmando);
+            Enfocar("mover-nombre");
+        });
+    }
+
+    /// <summary>En el nombre: Enter lo mueve con lo escrito; Esc cancela (el cursor regresa al botón).</summary>
+    private async Task AlTeclearNombreAsync(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape")
+            await CancelarAsync();
+        else if (e.Key == "Enter" && !e.CtrlKey && !e.MetaKey && !e.Repeat)
+            await MoverAsync();
+    }
+
+    /// <summary>En los botones de la confirmación, Esc también cancela (no cierra la ficha).</summary>
+    private async Task AlTeclearBotonAsync(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape")
+            await CancelarAsync();
+    }
+
+    private async Task MoverAsync()
+    {
+        if (_ocupado || _vista is null)
+            return;
+        await HacerAsync(async () =>
+        {
+            var movida = await Cliente.MoverVarianteAsync(new SolicitudMoverVariante(Sesion.UsuarioId, Caja.SucursalId, VarianteId, _destino, _nombre.Trim()));
+            (_paso, _vista) = (Paso.Ninguno, null);
+            await AlMover.InvokeAsync(movida);
+        });
+    }
+
+    private async Task HacerAsync(Func<Task> accion)
+    {
+        (_error, _ocupado) = (null, true);
+        try
+        {
+            await accion();
+        }
+        catch (ErrorCaja ex)
+        {
+            _error = ex.Message;
+            if (_paso == Paso.Confirmando)
+                Enfocar("mover-nombre");
+        }
+        finally
+        {
+            _ocupado = false;
+        }
+    }
+
+    public void Dispose() => _espera?.Cancel();
+}

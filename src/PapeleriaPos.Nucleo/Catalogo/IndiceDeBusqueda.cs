@@ -7,7 +7,12 @@ namespace PapeleriaPos.Nucleo.Catalogo;
 /// <summary>Un producto como lo ve la búsqueda: su nombre, su código y todos sus códigos.</summary>
 /// <param name="Codigo">El que se enseña en la lista (el de su presentación base).</param>
 /// <param name="Codigos">Todos los suyos: los de sus presentaciones y los que comparte con otro producto.</param>
-public sealed record ProductoParaBuscar(Guid VarianteId, string Descripcion, string? Codigo, IEnumerable<string> Codigos);
+/// <param name="OtroNombre">
+/// Otro nombre por el que también se encuentra: el de eleventa cuando aquí se llama distinto (terminar el puente, sección 1), para quien
+/// lo busca por el de antes. Solo cuenta para encontrarlo: no se enseña, no se lee para las familias ni ordena. Solo en la búsqueda del
+/// servicio (la copia de las cajas no lo lleva).
+/// </param>
+public sealed record ProductoParaBuscar(Guid VarianteId, string Descripcion, string? Codigo, IEnumerable<string> Codigos, string? OtroNombre = null);
 
 /// <summary>Un producto ya listo para buscarlo.</summary>
 public sealed class ArticuloBuscable
@@ -145,7 +150,9 @@ public sealed partial class IndiceDeBusqueda
             var normalizado = Texto.Normalizar($"{p.Descripcion} {codigos}");
             articulos[i] = new ArticuloBuscable(i, p.VarianteId, p.Descripcion, p.Codigo, normalizado, partes,
                 Espanol.GetSortKey(p.Descripcion, CompareOptions.IgnoreCase).KeyData);
-            foreach (var palabra in Palabras(normalizado, partes))
+            // Con otro nombre (el de eleventa), sus palabras también lo encuentran; lo demás sigue con el de aquí.
+            var conOtro = string.IsNullOrWhiteSpace(p.OtroNombre) ? normalizado : $"{normalizado} {Texto.Normalizar(p.OtroNombre)}";
+            foreach (var palabra in Palabras(conOtro, partes))
             {
                 if (!conPalabra.TryGetValue(palabra, out var conEsta))
                     conPalabra[palabra] = conEsta = [];

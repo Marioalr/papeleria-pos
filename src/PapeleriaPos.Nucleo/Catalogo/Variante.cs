@@ -22,6 +22,15 @@ public class Variante : IVersionado
     public Guid? JuntadaEnId { get; set; }
 
     /// <summary>
+    /// Cómo se llama en eleventa (terminar el puente, docs/propuestas/puente-terminacion.md, sección 1): lo pone la lectura con la
+    /// descripción de su producto de eleventa (con dos, la del de número menor) y el puente con la que escribió al darlo de alta. Vacío
+    /// mientras no está allá o la lectura no ha pasado. Renombrar aquí no lo toca: así se sabe si el nombre de aquí ya no es el de
+    /// eleventa, y la lectura deja de seguirlo. No va en la copia de las cajas (no sube la versión del catálogo); sí sube al central, como
+    /// el mapeo de eleventa.
+    /// </summary>
+    public string? NombreEnEleventa { get; set; }
+
+    /// <summary>
     /// Su mínimo de inventario, en unidad base, como el «inventario mínimo» de eleventa: con eso o menos sale en «Poca
     /// existencia» (Productos, F3) y en «Bajos en inventario» (Inventario, F4). Vacío: la regla de siempre
     /// (<c>PocaExistencia.Hasta</c> o menos). El de un producto de eleventa (su <c>DINVMINIMO</c>) lo trae la importación y,

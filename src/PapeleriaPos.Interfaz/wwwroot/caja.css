@@ -317,6 +317,14 @@ input.codigos { width: 100%; font-size: 14px; }
 .kardex { max-height: 240px; }
 .depurar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--borde); }
 .depurar > p, .depurar > .dos-columnas, .depurar > .filtros-catalogo, .depurar > table { flex-basis: 100%; }
+/* Terminar el puente: cómo se llama en eleventa, de solo lectura, y «Mover a otro producto…» abierto debajo de su botón. */
+.ficha-en-eleventa { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--vn-suave); }
+.ficha-en-eleventa b { color: var(--vn-texto); font-weight: 600; }
+.mover-variante > *, .mover-variante > .resultados { flex-basis: 100%; }
+.mover-variante .buscar-texto { width: 100%; }
+.mover-variante .mover-nombre { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-weight: 600; }
+.mover-variante .mover-nombre input { min-width: 260px; flex: 1; font-weight: 400; }
+.mover-variante ul { margin: 0; padding-left: 20px; }
 .compra tr.diferencia td { color: var(--error); }
 .compra td.bajo { color: var(--error); font-weight: 600; }
 .compra input.umbral { width: 90px; font-size: 14px; padding: 3px 6px; text-align: right; }

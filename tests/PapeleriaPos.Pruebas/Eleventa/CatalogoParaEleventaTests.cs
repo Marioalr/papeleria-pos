@@ -680,4 +680,69 @@ public class CatalogoParaEleventaTests
         Assert.False(await db.EnviosAEleventa.AnyAsync(e => e.DepartamentoId == comunes.Id && e.Estado == EstadoEnvioEleventa.Pendiente));
         Assert.False(await db.Avisos.AnyAsync(a => a.RetiradoUtc == null));
     }
+
+    // ── Terminar el puente, sección 1: el nombre propio en el POS ──
+
+    [Fact]
+    public async Task El_alta_va_con_el_nombre_que_ya_tuvo_en_eleventa_y_al_entrar_se_guarda_sin_subir_la_version()
+    {
+        var (b, c) = await TiendaAsync();
+        await using var _ = b;
+        await using var db = b.Contexto();
+        // Sin el de eleventa guardado, el de aquí.
+        Assert.Equal("Pluma punto fino Azul", (await CatalogoParaEleventa.ArmarAsync(db, c.Azul.Id, Ahora)).Producto!.Nombre);
+        // Uno que estuvo allá y se eliminó: se vuelve a dar de alta con el suyo.
+        (await db.Variantes.SingleAsync(v => v.Id == c.Azul.Id)).NombreEnEleventa = "PLUMA PF AZUL";
+        await db.SaveChangesAsync();
+        Assert.Equal("PLUMA PF AZUL", (await CatalogoParaEleventa.ArmarAsync(db, c.Azul.Id, Ahora)).Producto!.Nombre);
+
+        var version = await db.Secuencias.Where(s => s.Nombre == Secuencia.Catalogo).Select(s => s.Valor).SingleAsync();
+        var envio = new EnvioAEleventa { Tipo = TipoEnvioEleventa.Producto, VarianteId = c.Azul.Id, CreadoUtc = Ahora };
+        db.EnviosAEleventa.Add(envio);
+        await CatalogoParaEleventa.AlEntrarAsync(db, envio, new ProductoEnEleventa(3176, Alta: true, Baja: false, ["alta"], 5, Nombre: "PLUMA P/F AZUL  "), Ahora);
+        await db.SaveChangesAsync();
+
+        await using var lectura = b.Contexto();
+        Assert.Equal("PLUMA P/F AZUL", (await lectura.Variantes.SingleAsync(v => v.Id == c.Azul.Id)).NombreEnEleventa);
+        // Es del puente: no va en la copia de las cajas.
+        Assert.Equal(version, await lectura.Secuencias.Where(s => s.Nombre == Secuencia.Catalogo).Select(s => s.Valor).SingleAsync());
+    }
+
+    [Fact]
+    public async Task La_bandeja_dice_tambien_el_nombre_de_eleventa_cuando_es_otro()
+    {
+        var (b, c) = await TiendaAsync();
+        await using var _ = b;
+        await using var db = b.Contexto();
+        var envio = new EnvioAEleventa { Tipo = TipoEnvioEleventa.Producto, VarianteId = c.Azul.Id, CreadoUtc = Ahora };
+
+        Assert.Equal("Producto «Pluma punto fino Azul»", await CatalogoParaEleventa.QueEsAsync(db, envio));
+        (await db.Variantes.SingleAsync(v => v.Id == c.Azul.Id)).NombreEnEleventa = "PLUMA PF AZUL";
+        await db.SaveChangesAsync();
+        Assert.Equal("Producto «Pluma punto fino Azul (en eleventa: PLUMA PF AZUL)»", await CatalogoParaEleventa.QueEsAsync(db, envio));
+    }
+
+    [Fact]
+    public async Task El_ensayo_no_cuenta_un_nombre_distinto_como_cambio()
+    {
+        var (b, c) = await TiendaAsync();
+        await using var _ = b;
+        await using var db = b.Contexto();
+        db.MapeosImportacion.AddRange(
+            new MapeoImportacion { Origen = "eleventa", Entidad = nameof(Variante), IdOrigen = "345", IdNuevo = c.Azul.Id },
+            new MapeoImportacion { Origen = "eleventa", Entidad = nameof(Departamento), IdOrigen = "5", IdNuevo = c.Escritura.Id });
+        (await db.CodigosBarras.SingleAsync()).Codigo = "PLU-AZ";
+        await db.SaveChangesAsync();
+        var e = new DatosEleventa
+        {
+            Departamentos = [new(5, "Escritura", true)],
+            Productos = [new(345, "PLU-AZ", "PLUMA PF AZUL", 'U', 1, 6, 12, 0, 5, false)],
+            Existencias = [],
+            Promociones = [],
+        };
+
+        var ensayo = await CatalogoParaEleventa.EnsayoAsync(db, e);
+
+        Assert.Equal(0, ensayo.Cambios);
+    }
 }

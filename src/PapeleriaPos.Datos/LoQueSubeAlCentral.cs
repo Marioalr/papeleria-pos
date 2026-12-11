@@ -277,8 +277,10 @@ public static class LoQueSubeAlCentral
         [typeof(TurnoPropioDeEleventa)] = ["Id", "CajaEleventa", "CerradoUtc", "FondoCentavos", "InicioUtc", "TurnoEleventa"],
         [typeof(Usuario)] = ["Id", "Activo", "EleventaId", "ModificadoUtc", "Nombre", "NombreUsuario", "PrimeraCuenta", "Rol",
             "SucursalId", "Version"],
+        // NombreEnEleventa (terminar el puente, «Para quien programe»): sube, como el mapeo de eleventa; a la 6.2 le sirve para emparejar los
+        // catálogos de las tiendas.
         [typeof(Variante)] = ["Id", "Activa", "Descripcion", "InventarioMaximo", "InventarioMinimo", "JuntadaEnId", "ManejaCaducidad",
-            "ModificadoUtc", "ProductoId", "UnidadBase", "Version"],
+            "ModificadoUtc", "NombreEnEleventa", "ProductoId", "UnidadBase", "Version"],
         [typeof(Venta)] = ["Id", "AutorizacionBajoCostoId", "AutorizacionCreditoId", "AutorizacionDescuentoId", "CajaId", "CajeroId",
             "CanceladaPorId", "CanceladaUtc", "ClienteId", "CreadaUtc", "EnContingencia", "Estado", "Folio", "FueraDeCorteUtc",
             "IvaCentavos", "MotivoCancelacion", "Nota", "PagadaUtc", "RedondeoCentavos", "Serie", "SucursalId", "TicketImpresiones",

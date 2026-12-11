@@ -123,7 +123,7 @@ tickets abiertos.
 |---|---|---|---|---|
 | `DEPARTAMENTOS` | Departamentos | Sí | — | Solo el nuevo de allá donde llega un producto nuevo (o el de aquí que se llama igual); los de aquí no se cambian (2026-11-07) |
 | `PRODUCTOS.CODIGO` | Código de la pieza | Sí (repetido, del primero) | — | Sí, si aquí no lo tiene otro producto |
-| `DESCRIPCION`, `ELIMINADO_EN` | Nombre, inactivo | Sí | — | Sí (el nombre, si es de una sola variante) |
+| `DESCRIPCION`, `ELIMINADO_EN` | Nombre, inactivo | Sí | — | Sí. El nombre de allá se guarda siempre aparte, en la variante (`Variante.NombreEnEleventa`, terminar el puente, 2026-12-11); el de aquí lo sigue si es de una sola variante y aquí no se renombró |
 | `DEPT` | Departamento | Sí | — | Solo en un producto nuevo; el de lo que ya está aquí no se mueve (2026-11-07) |
 | `TVENTA`, `MEDIDA_ID` | Unidad: pieza, pieza a granel, metro, litro (el kilo, en la depuración) | Sí | — | De `U` a `D`, una vez y con un aviso: toma metro, litro o pieza a granel (2026-11-07). De `D` a `U`, nada. También corrige el kilo de una importación de antes (2026-10-24) |
 | `PFINAL` | Precio de menudeo | Sí | — | Sí |
@@ -255,8 +255,21 @@ la caja principal por la red, como lo abre una caja de eleventa, y se pone al d�
     se vendió con fracciones, como las copias, dice `U` en eleventa y se queda así). También corrige lo que una importación de
     antes puso en kilo (a granel con la medida pieza, como las impresiones, o con la medida KG, desactivada en la tienda): pasa
     a pieza a granel, una vez y con un aviso, y el ticket deja de decir «kg». Lo que eleventa tiene en metros o litros no se toca;
-  - el nombre de un producto que la depuración ya agrupó;
+  - el nombre de un producto que la depuración ya agrupó, ni el de uno que se renombró aquí (terminar el puente, abajo);
   - lo juntado en la depuración.
+- **El nombre propio en el POS** (terminar el puente, 2026-12-11, PR 1; [diseño](propuestas/puente-terminacion.md), sección 1):
+  - cada lectura guarda en la variante cómo se llama en eleventa (`Variante.NombreEnEleventa`: su `DESCRIPCION` sin los espacios de los
+    lados; con dos productos de eleventa en una variante, la del de número menor). La primera vez solo lo llena: no cuenta como cambio.
+    No va en la copia de las cajas, así que no sube la versión del catálogo ni encola nada a eleventa; sí sube al central, como el mapeo;
+  - el nombre de aquí lo sigue solo si el producto es de una variante y aquí no se renombró: si el de aquí ya no es el de eleventa que se
+    tenía guardado (sin espacios de más), alguien lo renombró aquí y se queda. Sin el de eleventa guardado (recién migrada), cuenta como
+    no renombrado. Si cambia en los dos lados, gana el del POS (respuesta del dueño, 2026-12-04);
+  - al renombrar en la ficha un producto de eleventa que todavía no tiene el suyo guardado, se guarda antes el de ahora: así nada depende
+    de que la lectura ya haya pasado. Lo mismo al moverlo o separarlo;
+  - en el piloto, la ficha lo enseña de solo lectura («En eleventa: …») y, si ya es otro, «Renombrado aquí: ya no toma las correcciones
+    de nombre que le hagas en eleventa»; la bandeja del puente y la lista por capturar en eleventa dicen «(en eleventa: …)» cuando es
+    distinto; y la búsqueda de la caja principal también lo encuentra por el de allá (sin conexión, no: la copia no lo lleva);
+  - ya no hay aviso de «producto con varias variantes»: el nombre de eleventa de cada una queda guardado.
 - **Lo que necesita revisarse** queda como aviso, por ejemplo un código que aquí ya tiene otro producto. El mayoreo de
   un producto nuevo queda en F3 por revisar, porque todavía no tiene ventas con F11, y también el nuevo o cambiado de uno
   que aquí no tiene su escala.
@@ -1579,7 +1592,7 @@ primera vez) avanzan en la misma transacción. Al apagar se quitan todas, tambi�
 | Aquí | En eleventa |
 |---|---|
 | Sin su `PRODUCTOS.ID` (lo dado de alta aquí), o con uno que allá se eliminó | **Alta** (`EnvioEleventa.PonerProductoAsync`) como la vista el 30, con el último costo de aquí (`PCOSTO` y el recibo): la fila de `PRODUCTOS` (`CHECADO_EN` vacío; `UMEDIDA`, la del producto más reciente de allá; `PORCENTAJE_GANANCIA`, el que calcula eleventa en F4) y el recibo «Alta inicial de producto» en cero, a nombre de la caja y el cajero de la configuración. La existencia sigue siendo de eleventa: no se escribe ninguna. Su `PRODUCTOS.ID` se guarda como su mapeo y **desde ahí sus ventas y sus conteos ya no van como artículo común**. Si eleventa ya tiene ese código con el mismo nombre, es el que dejó un intento que se cortó: se toma. Con otro nombre, un código de más de 20 o sin código, queda por revisar |
-| Con su `PRODUCTOS.ID` | **Solo lo que cambió**: nombre, departamento, precio (`PVENTA` y `PFINAL`) y mayoreo (`MAYOREO` y `PMAYOREOFINAL`), con lo de antes en `*_ANTERIOR`, como al modificarlo en eleventa. **El costo, solo si se capturó a mano aquí después de lo último que se le mandó y de encender** (sin la marca de encender, ninguno del historial; con `PCOSTO_ANTERIOR`, como el cambio de costo a mano visto el 30); si no, el de eleventa no se toca: lo deja su recepción de mercancía (F4, con «Costo Promedio», sin tocar `PCOSTO_ANTERIOR`). Sin mayoreo decidido aquí, tampoco se toca |
+| Con su `PRODUCTOS.ID` | **Solo lo que cambió**: departamento, precio (`PVENTA` y `PFINAL`) y mayoreo (`MAYOREO` y `PMAYOREOFINAL`), con lo de antes en `*_ANTERIOR`, como al modificarlo en eleventa. El nombre no: eleventa conserva el suyo (terminar el puente, 2026-12-11), también en el reintento de un alta que se cortó. **El costo, solo si se capturó a mano aquí después de lo último que se le mandó y de encender** (sin la marca de encender, ninguno del historial; con `PCOSTO_ANTERIOR`, como el cambio de costo a mano visto el 30); si no, el de eleventa no se toca: lo deja su recepción de mercancía (F4, con «Costo Promedio», sin tocar `PCOSTO_ANTERIOR`). Sin mayoreo decidido aquí, tampoco se toca |
 | Con su `PRODUCTOS.ID`, pero allá con un código que aquí ya no tiene | **Nada**: queda por revisar (el código es la llave allá y sus ventas lo guardan como texto) |
 | Ya no se vende (el producto o la variante desactivados) | **Baja** como la de eleventa (código con cola, `ELIMINADO_EN`). Con existencia distinta de 0 allá no se elimina (eleventa tampoco): queda por revisar para ajustarla a 0; nada se ajusta solo. Si está en la venta en pantalla de una caja, espera y se reintenta. Si eleventa no lo tenía, no se manda |
 | Juntada con otra en la depuración | Nada: juntar mueve existencias, y eso sigue siendo de eleventa |
@@ -1587,7 +1600,9 @@ primera vez) avanzan en la misma transacción. Al apagar se quitan todas, tambi�
 | Un alta a granel por litro o por pieza a granel | Nada, por revisar: solo se observó el alta a granel por metro (el 28). Los cambios a uno que eleventa ya tiene sí van |
 | Se reactiva después de la baja | Alta otra vez (otro `PRODUCTOS.ID`); el mapeo viejo se quita |
 
-- **El nombre:** el del producto, más el de la variante si tiene. **Los códigos:** los de la pieza; el alta lleva el primero de fábrica.
+- **El nombre:** solo en un alta. El que la variante ya tuvo allá si lo tiene guardado (uno que se eliminó allá y se vuelve a dar de alta); si no,
+  el del producto más el de la variante si tiene. Al entrar se guarda como su nombre en eleventa. **Los códigos:** los de la pieza; el alta lleva
+  el primero de fábrica.
 - **El mayoreo (F11):** el precio de la escala que la lectura emparejó con el F11 de eleventa («Mayoreo por revisar»); sin ella, no se
   sabe y no se toca. «Sin mayoreo» (cero o el mismo menudeo) vale igual en los dos lados.
 - **El departamento:** el emparejado si sigue activo allá (con dos de allá para uno de aquí, el de número más bajo, el mismo con que
@@ -1630,7 +1645,7 @@ catálogo no escribe nada encima:
 
 | Lo que encuentra | Qué hace |
 |---|---|
-| Un producto que el POS ya tiene, con otro nombre, otro precio, otro departamento (ya emparejado), eliminado allá o que ya no viene | No lo toma. Vuelve a la bandeja (el puente le pone lo de aquí) y avisa «en eleventa cambiaron…». Lo que se cambió aquí y todavía no llega allá (en la bandeja, o cambiado después de la última vez que se puso en ella) no cuenta: es lo de aquí que va en camino |
+| Un producto que el POS ya tiene, con otro precio, otro departamento (ya emparejado), eliminado allá o que ya no viene | No lo toma. Vuelve a la bandeja (el puente le pone lo de aquí) y avisa «en eleventa cambiaron…». Lo que se cambió aquí y todavía no llega allá (en la bandeja, o cambiado después de la última vez que se puso en ella) no cuenta: es lo de aquí que va en camino |
 | Un producto nuevo en eleventa (alguien lo dio de alta allá por costumbre) | Se toma aquí como alta normal, con su existencia, y avisa. Si su código es de uno de aquí que todavía no llegaba allá (las dos altas se cruzaron), es el mismo: se emparejan y avisa |
 | Un departamento de allá que se llama como uno de aquí sin emparejar | Se emparejan; sus productos vuelven a la bandeja y se quita el aviso de que faltaba |
 | Las promociones por cantidad, el mayoreo (F11), el costo, la unidad, el código | No se toman ni se comparan (el costo y el mayoreo guardan allá otra cosa que aquí; el código no se cambia) |
@@ -1640,6 +1655,8 @@ catálogo no escribe nada encima:
 - **Un código que ya existe allá con otro nombre** (se comparan sin mayúsculas ni acentos, `Texto.Normalizar`) no se empareja ni se toma: avisa
   «mismo código, otro nombre». Así un código reusado allá no se lleva el producto de aquí.
 - Solo cuentan los **departamentos activos** de allá.
+- **Otro nombre allá** ya no cuenta como cambio (terminar el puente, 2026-12-11): el puente ya no escribe el nombre en lo que está allá.
+  Solo se guarda como su nombre en eleventa.
 
 Lo que no es catálogo se lee igual: existencias, folios, turnos, devoluciones y usuarios. Por revisar (decisión 4 del catálogo único):
 un cambio hecho en eleventa no se toma; la alternativa es ofrecer «tomar el de eleventa» en el aviso.
