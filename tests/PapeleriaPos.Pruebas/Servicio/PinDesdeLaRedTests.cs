@@ -180,7 +180,8 @@ public class PinDesdeLaRedTests
         await using var db = servicio.Base();
         var renglon = Assert.Single(await db.Bitacora.Where(b => b.Detalle.Contains("192.168.1.")).ToListAsync());
         Assert.Contains("192.168.1.60", renglon.Detalle);
-        Assert.Contains("noexiste", renglon.Detalle);
+        Assert.DoesNotContain("noexiste", renglon.Detalle);
+        Assert.Contains("un usuario que no es de la tienda", renglon.Detalle);
         Assert.Equal(ResultadoBitacora.Negado, renglon.Resultado);
     }
 

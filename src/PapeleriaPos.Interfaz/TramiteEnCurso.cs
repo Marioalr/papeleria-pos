@@ -856,6 +856,7 @@ public sealed class TramiteEnCurso : IAtrapaDocumentos
             if (await _panel.ElegirPdfDescargadoAsync() is not { } descargado)
                 return;
             (_elegido, _deEdge) = (null, PdfDeEdge.NoHay);
+            _archivos.OlvidarDescargado(Folio);
             _politica.PermitirArchivo(_archivos.Adoptar(Folio, descargado));
             await RevisarAsync();
             if (Estado == EstadoTramite.NoAbre)
@@ -867,6 +868,8 @@ public sealed class TramiteEnCurso : IAtrapaDocumentos
                 return;
             var enDescargas = ArchivosDeTramites.EstaEn(descargado, _panel.CarpetaDeDescargas);
             (_elegido, _deEdge) = (descargado, enDescargas ? PdfDeEdge.PorBorrar : PdfDeEdge.FueraDeDescargas);
+            if (enDescargas)
+                AnotarElDescargado(descargado);
             var elegido = enDescargas
                 ? $"Revisa con el cliente que sea el suyo. Al imprimirlo o compartirlo, la caja borra de Descargas «{Path.GetFileName(descargado)}»."
                 : "Ese PDF no está en Descargas: la caja no lo borra (si es del cliente, bórralo a mano). Revisa con el cliente que sea el suyo.";
@@ -887,6 +890,23 @@ public sealed class TramiteEnCurso : IAtrapaDocumentos
     }
 
     /// <summary>
+    /// Cuál se eligió en Descargas, en la carpeta del trámite (auditoría 2, A6-19): si la caja se cierra antes de entregarlo, se borra al volver
+    /// a abrirla (<see cref="ArchivosDeTramites.LimpiarAlArrancar"/>). Si no se pudo anotar, todo sigue igual: solo eso no se borraría.
+    /// </summary>
+    private void AnotarElDescargado(string descargado)
+    {
+        try
+        {
+            _archivos.AnotarDescargado(Folio, descargado);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Sin el mensaje: trae la ruta del PDF.
+            _registro?.AnotarSinRepetir("Trámites: no se pudo anotar el PDF elegido en Descargas", ex.GetType().Name);
+        }
+    }
+
+    /// <summary>
     /// La primera vez que se entrega (impreso o compartido) el PDF elegido en Edge: se borra de Descargas (sin la Papelera, que guardaría la
     /// CURP), ese archivo y solo si está ahí. Devuelve qué decir (con su nombre: es lo que se ve en la carpeta), o vacío.
     /// </summary>
@@ -898,6 +918,7 @@ public sealed class TramiteEnCurso : IAtrapaDocumentos
         if (ArchivosDeTramites.BorrarDescargado(elegido))
         {
             _deEdge = PdfDeEdge.Borrado;
+            _archivos.OlvidarDescargado(Folio);
             return $"Se borró de Descargas: «{nombre}».";
         }
         _deEdge = PdfDeEdge.NoSeBorro;
@@ -1041,6 +1062,9 @@ public sealed class TramiteEnCurso : IAtrapaDocumentos
                 _registro?.Anotar($"Trámites: el panel de {Folio} no terminó de cerrarse en {EsperaDelCierre.TotalSeconds:0} s; lo del trámite se borró igual.");
         }
         QuitarLaCurp();
+        // Sin entregarlo, el PDF elegido en Descargas se queda donde estaba (Esc): que abrir la caja no lo borre si la carpeta no se pudo borrar.
+        if (_deEdge == PdfDeEdge.PorBorrar)
+            _archivos.OlvidarDescargado(Folio);
         var borrado = _archivos.Borrar(Folio);
         _registro?.Anotar(Resumen(borrado));
         AnotarLoYaBorrado();
