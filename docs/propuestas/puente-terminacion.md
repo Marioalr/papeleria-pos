@@ -10,8 +10,6 @@
 >   fusiona al revisar el modelo, *por revisar* con el dueño: lo que decía antes no podía pasar.
 > - **2026-12-11, los textos de la trastienda del piloto** (sección 10). Son textos de la pantalla, no un documento: cambian con
 >   el código que cambia lo que dicen, los nombres en el PR 1 y el interruptor en el PR 3.
-> - **2026-12-11, `Variante.NombreEnEleventa` no sube al central** («Para quien programe»). Es estado del puente de cada tienda;
->   el central, la app y el ticket usan el nombre del POS. Lo decidió la sesión que fusiona.
 
 - **Estado:** segunda versión, 2026-12-04.
   - La primera la aprobó el dueño («Aprobada»).
@@ -572,15 +570,14 @@ generador también están fuera del repositorio.
 
 **El modelo:**
 - el nombre de eleventa va en la columna `Variante.NombreEnEleventa`:
-  - en `NoLleva` de la copia. ~~Y en las columnas de `Variante` que suben al central.~~ **No sube al central** (2026-12-11):
-    es estado del puente de cada tienda;
+  - en `NoLleva` de la copia, y en las columnas de `Variante` que suben al central;
   - con dos productos de eleventa en una variante, manda el de número menor;
 - el código y la hora del primer intento de alta también quedan fijos, y la hora es la del recibo «Alta inicial» (N1 b);
 - la marca de «renombrado aquí» se deduce: no se guarda. Una variante con `NombreEnEleventa` vacío, recién migrada, cuenta
   como «no renombrada aquí»: la lectura lo llena y sigue como hoy;
 - `CambiarAsync` deja de escribir `DESCRIPCION` (`EnvioEleventa.Catalogo.cs:255-260`), también en el camino del reintento;
 - `Presentacion.Activa`, `NombreEnEleventa` y las columnas fijas del alta se clasifican en `LoQueSubeAlCentral` y en la
-  copia: la prueba lo exige. ~~`NombreEnEleventa` sube al central~~ `NombreEnEleventa` no sube (2026-12-11);
+  copia: la prueba lo exige. `NombreEnEleventa` sube al central;
 - el interruptor vive en memoria. Su estado al arrancar sale de la bandeja;
 - la caja convertida se oculta con `Presentacion.Activa`;
 - hay dos tipos de envío nuevos, «existencia inicial» y «apertura de paquete», y los dos quedan como «del POS» para los
