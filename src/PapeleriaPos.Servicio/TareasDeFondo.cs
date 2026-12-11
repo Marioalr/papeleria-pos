@@ -666,7 +666,7 @@ public sealed class ServicioRespaldos(string cadenaConexion, string carpeta, int
         {
             log.LogWarning(ex, "No se pudo revisar si quedó algún respaldo apartado en {Carpeta}.", carpeta);
         }
-        // Lo de los clientes, una vez al día y antes de la copia del día (auditoría 2, A6-14), aunque los respaldos estén apagados o la
+        // Lo de los clientes, una vez al día y antes de la copia del día (auditoría 2, A6-14 y A6-15), aunque los respaldos estén apagados o la
         // copia del día ya esté (el servicio se reinició): no espera a la de mañana.
         QuitarLoDeLosClientesSiToca();
         if (Activo && (_fallida is not null || !Respaldos.HayDelDia(carpeta, DateOnly.FromDateTime(HoraMexico.ALocal(DateTime.UtcNow)))))
@@ -1263,9 +1263,9 @@ public sealed class ServicioRespaldos(string cadenaConexion, string carpeta, int
     private DateOnly? _quitadoElDia;
 
     /// <summary>
-    /// Una vez al día, antes de la copia: las miniaturas de lo impreso hace más de <see cref="DiasDeMiniaturas"/> días ya no van en ella,
-    /// y lo que ya estaba suelto en el archivo de antes de que lo borrado quedara en ceros se pone en ceros una vez (auditoría 2, A6-14,
-    /// <see cref="PaginasLibres"/>). Al arrancar se vuelve a revisar: lo ya quitado no se toca.
+    /// Una vez al día, antes de la copia: lo de los clientes en lo impreso hace más de <see cref="DiasDeMiniaturas"/> días ya no va en ella
+    /// (la miniatura y, desde la auditoría 2, A6-15, el nombre del documento), y lo que ya estaba suelto en el archivo de antes de que lo
+    /// borrado quedara en ceros, una vez (A6-14, <see cref="PaginasLibres"/>). Al arrancar se vuelve a revisar: lo ya quitado no se toca.
     /// </summary>
     private void QuitarLoDeLosClientesSiToca()
     {
@@ -1279,6 +1279,9 @@ public sealed class ServicioRespaldos(string cadenaConexion, string carpeta, int
             var quitadas = ImpresionesDelPos.QuitarMiniaturasViejas(db, antesUtc);
             if (quitadas > 0)
                 log.LogInformation("Se quitaron {Quitadas} miniaturas de impresiones cobradas hace más de {Dias} días.", quitadas, DiasDeMiniaturas);
+            var nombres = ImpresionesDelPos.QuitarNombresViejos(db, antesUtc);
+            if (nombres > 0)
+                log.LogInformation("Se quitó el nombre del documento de {Nombres} impresiones cobradas hace más de {Dias} días.", nombres, DiasDeMiniaturas);
             if (PaginasLibres.PonerEnCeros(db) is > 0 and var paginas)
                 log.LogInformation("Se pusieron en ceros {Paginas} páginas libres de la base (lo borrado antes de esta versión).", paginas);
         }
@@ -1286,7 +1289,7 @@ public sealed class ServicioRespaldos(string cadenaConexion, string carpeta, int
         {
             // Se reintenta al día siguiente (o al arrancar otra vez), y la copia no depende de esto (revisión del #329: ningún error de aquí
             // la detiene).
-            log.LogWarning(ex, "No se pudieron quitar las miniaturas viejas de las impresiones.");
+            log.LogWarning(ex, "No se pudo quitar lo viejo de los clientes en las impresiones.");
         }
     }
 }
