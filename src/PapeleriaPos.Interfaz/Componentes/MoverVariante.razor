@@ -178,7 +178,9 @@
 
     private int Renglones => _destinos.Count + Primero;
 
-    protected override void OnParametersSet() => _id = VarianteId.ToString("N")[..12];
+    // El Guid entero, como foto-{VarianteId:N}: son UUIDv7 y sus primeros 12 caracteres son la hora, que comparten las variantes que se
+    // guardaron juntas. Con dos «Mayoreo y cajas…» abiertos, el cursor iría al botón de la otra.
+    protected override void OnParametersSet() => _id = VarianteId.ToString("N");
 
     protected override async Task OnAfterRenderAsync(bool primera)
     {

@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.JSInterop;
+using System.Security.Cryptography;
 using PapeleriaPos.Interfaz;
 using PapeleriaPos.Interfaz.Componentes;
 using PapeleriaPos.Nucleo;
@@ -77,7 +78,7 @@ public sealed class MoverVarianteTests(ServicioDePrueba servicio) : IClassFixtur
         return p;
     }
 
-    private static string Id(Guid variante) => variante.ToString("N")[..12];
+    private static string Id(Guid variante) => variante.ToString("N");
 
     private static string? Enfocado(Caja c) => c.Pagina.Llamadas.LastOrDefault(l => l.Funcion == "enfocar").Argumentos?.FirstOrDefault()?.ToString();
 
@@ -185,6 +186,40 @@ public sealed class MoverVarianteTests(ServicioDePrueba servicio) : IClassFixtur
         await using var db = servicio.Base();
         var separada = await db.Variantes.AsNoTracking().Include(v => v.Producto).SingleAsync(v => v.Id == raya);
         Assert.Equal(($"{nombre} raya", ""), (separada.Producto!.Nombre, separada.Descripcion));
+    }
+
+    [Fact]
+    public async Task Dos_variantes_guardadas_juntas_tienen_cada_una_su_boton_y_esc_regresa_al_suyo()
+    {
+        var c = await PrepararAsync(servicio.Fabrica);
+        var nombre = $"Carpeta ejemplo {Guid.NewGuid():N}"[..24];
+        // Los ID son UUIDv7: los de un mismo guardado comparten su hora, los primeros 12 caracteres. Aquí, a propósito, la misma.
+        var momento = DateTimeOffset.UtcNow;
+        (Guid Producto, List<Guid> Variantes) producto;
+        using (Ids.Usar(() => Ids.Version7(momento, RandomNumberGenerator.GetBytes(10))))
+            producto = await ProductoAsync(nombre, "Azul", "Verde");
+        var (azul, verde) = (producto.Variantes[0], producto.Variantes[1]);
+        Assert.Equal(azul.ToString("N")[..12], verde.ToString("N")[..12]);
+        await using var p = await FichaAsync(c, nombre);
+
+        // Con los dos «Mayoreo y cajas…» abiertos hay un «Mover a otro producto…» por variante, cada uno con su id.
+        foreach (var i in new[] { 0, 1 })
+        {
+            var mas = (await p.LeerAsync()).Elementos.Where(e => e.Etiqueta == "button" && PantallaSinNavegador.Limpio(e.Texto) == "Mayoreo y cajas…").ToList();
+            await p.OprimirAsync(mas[i]);
+        }
+        var botones = (await p.LeerAsync()).Elementos
+            .Where(e => e.Etiqueta == "button" && PantallaSinNavegador.Limpio(e.Texto) == "Mover a otro producto…").Select(e => e.Id).ToList();
+        Assert.Equal(2, botones.Distinct().Count());
+        Assert.Equal([$"mover-{Id(azul)}", $"mover-{Id(verde)}"], botones);
+
+        // El de la segunda: Enter lo abre y Esc regresa el cursor a su botón, el único con ese id.
+        await p.OprimirAsync(await p.PorIdAsync($"mover-{Id(verde)}"));
+        await EsperarFocoAsync(c, $"#mover-buscar-{Id(verde)}");
+        await p.TeclaAsync($"mover-buscar-{Id(verde)}", "Escape");
+        await EsperarFocoAsync(c, $"#mover-{Id(verde)}");
+        Assert.Single((await p.LeerAsync()).Elementos, e => e.Id == $"mover-{Id(verde)}");
+        Assert.Empty(p.Errores);
     }
 
     [Fact]
