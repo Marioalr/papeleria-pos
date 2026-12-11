@@ -700,9 +700,18 @@ public sealed record ReglaDto(AccionControlada Accion, Rol Rol, NivelPermiso Niv
 /// <param name="EsImpresiones">
 /// La línea de impresiones o la de un servicio registrado (2026-12-02): se devuelve completa (2026-10-25) y sus trabajos vuelven a estar por cobrar.
 /// </param>
+/// <param name="Promocion">
+/// La línea se cobró con un 3×2 o un segundo a mitad que todavía da su ahorro (D13, auditoría 2, A13-02): lo que se devuelve ahora es
+/// <c>PromocionPorGrupos.Parte(...)</c> con <paramref name="YaDevueltoCentavos"/>, como lo calcula el servicio. Vacía: en proporción.
+/// </param>
+/// <param name="YaDevueltoCentavos">
+/// De una línea cobrada con una promoción: lo que ya salió de ella con las devoluciones de antes. Con <paramref name="Promocion"/>, lo
+/// que se queda se calcula con ella; sin ella (cambió después del cobro), lo de ahora es <c>CalculoDevolucion.ParteDe(..., YaDevueltoCentavos)</c>.
+/// Vacío en las demás.
+/// </param>
 public sealed record LineaDevolucionDto(
     Guid LineaId, string Descripcion, long CantidadMilesimas, long CantidadDevueltaMilesimas, long ImporteCentavos, bool LlevaInventario,
-    long? DevueltoCentavos = null, bool EsImpresiones = false);
+    long? DevueltoCentavos = null, bool EsImpresiones = false, PromocionPorGrupos? Promocion = null, long? YaDevueltoCentavos = null);
 
 /// <param name="PuedeCancelar">
 /// Si su turno sigue abierto (después, solo devolución). En el piloto con eleventa, además, si se cobró hoy: el turno de

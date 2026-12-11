@@ -1,4 +1,7 @@
 using System.Globalization;
+using System.Text.RegularExpressions;
+using Microsoft.AspNetCore.Components;
+using Microsoft.AspNetCore.Components.Web;
 using System.Net.Http.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -78,6 +81,116 @@ public sealed class PromocionesEnLaVentaTests(ServicioDePrueba servicio) : IClas
         var ticket = await UltimoTicketAsync(servicio, v);
         Assert.Equal(2 * precio, ticket.TotalCentavos);
         Assert.Equal(("3×2 de prueba", precio), (ticket.Lineas[0].Promocion, ticket.Lineas[0].AhorroPromocionCentavos));
+        Assert.Empty(v.Pantalla.Errores);
+    }
+
+    /// <summary>
+    /// D13 del dueño (auditoría 2, A13-02), solo con el teclado: en la ventana de devoluciones, una pieza de un 3×2 dice que con lo que
+    /// se queda ya no alcanza y que se regresan $0.00 (se devolvió la que iba gratis); el botón dice lo mismo y eso es lo que se devuelve.
+    /// </summary>
+    [Fact]
+    public async Task Al_devolver_una_pieza_de_un_tres_por_dos_la_ventana_dice_lo_que_se_regresa()
+    {
+        await using var v = await VentaConCopia.AbrirAsync(servicio, _baseLocal);
+        var producto = SinMayoreo(v)[8];
+        var promocion = await PromocionAsync(servicio, v, "3×2 al devolver", TipoPromocion.LlevaNPagaM, producto.VarianteId, lleva: 3, paga: 2);
+        await CopiaAlDiaAsync(v, promocion.Id);
+        await v.EscanearAsync($"3*{producto.Codigo}");
+        await v.Pantalla.OprimirAsync(await v.Pantalla.BotonAsync("Cobrar exacto")).WaitAsync(TimeSpan.FromSeconds(20));
+        var folio = Regex.Match(await v.Pantalla.TextoAsync(), @"Venta (\S+) cobrada").Groups[1].Value;
+        await v.EscanearAsync(Folios.Inequivoco(folio));
+        await v.Pantalla.EsperarAsync(t => t.Contains("Devolver lo marcado"), "la devolución de ese ticket");
+
+        var cantidad = (await v.Pantalla.LeerAsync()).Elementos.Single(e => e.Clase == "cantidad-devolver");
+        await v.Pantalla.DispararAsync(cantidad, "onchange", new ChangeEventArgs { Value = "1" });
+
+        Assert.Contains("Se queda con 2: ya no alcanza el 3×2. Se le regresan $0.00.", PantallaSinNavegador.Limpio(await v.Pantalla.TextoAsync()));
+        Assert.Equal("Devolver lo marcado · $0.00", PantallaSinNavegador.Limpio((await v.Pantalla.BotonAsync("Devolver lo marcado")).Texto));
+        var motivo = await v.Pantalla.ElementoAsync(e => e.Etiqueta == "input" && e.Clase == "motivo-devolver", "el motivo");
+        await v.Pantalla.DispararAsync(motivo, "oninput", new ChangeEventArgs { Value = "No le sirvió" });
+        await v.Pantalla.DispararAsync(await v.Pantalla.ElementoAsync(e => e.Etiqueta == "input" && e.Clase == "motivo-devolver", "el motivo"),
+            "onkeydown", new KeyboardEventArgs { Key = "Enter" });
+
+        await v.Pantalla.EsperarAsync(t => t.Contains("Devolución registrada: entrega $0.00 en efectivo"), "la devolución");
+        Assert.Empty(v.Pantalla.Errores);
+    }
+
+    /// <summary>
+    /// D13 del dueño (auditoría 2, A13-02), solo con el teclado y varias líneas / devoluciones repetidas: Enter pasa el cursor entre
+    /// las cantidades de cada renglón y al motivo; con 6 piezas en 3×2 muestra que le sigue tocando al devolver 1, el segundo a mitad
+    /// vuelve a su precio y al volver a buscar el mismo ticket refleja lo ya devuelto.
+    /// </summary>
+    [Fact]
+    public async Task Con_teclado_varias_lineas_y_devoluciones_repetidas_muestran_las_notas_y_el_total_del_boton()
+    {
+        await using var propio = await ServicioDePrueba.CrearAsync();
+        var pagina = new PaginaQueContesta();
+        await using var v = await VentaConCopia.AbrirAsync(propio, _baseLocal, pagina: pagina);
+        var lista = SinMayoreo(v);
+        var prodA = lista[0];
+        var prodB = lista[1];
+        var precioA = prodA.Precios[0].PrecioCentavos;
+        var precioB = prodB.Precios[0].PrecioCentavos;
+        var promo3x2 = await PromocionAsync(propio, v, "3×2 varios", TipoPromocion.LlevaNPagaM, prodA.VarianteId, lleva: 3, paga: 2);
+        var promo2do = await PromocionAsync(propio, v, "2do a mitad", TipoPromocion.SegundoAMitad, prodB.VarianteId);
+        await CopiaAlDiaAsync(v, promo3x2.Id);
+        await CopiaAlDiaAsync(v, promo2do.Id);
+
+        await v.EscanearAsync($"6*{prodA.Codigo}");
+        await v.EscanearAsync($"2*{prodB.Codigo}");
+        await v.Pantalla.OprimirAsync(await v.Pantalla.BotonAsync("Cobrar exacto")).WaitAsync(TimeSpan.FromSeconds(20));
+        var folio = Regex.Match(await v.Pantalla.TextoAsync(), @"Venta (\S+) cobrada").Groups[1].Value;
+
+        await v.EscanearAsync(Folios.Inequivoco(folio));
+        await v.Pantalla.EsperarAsync(t => t.Contains("Devolver lo marcado"), "la devolución del ticket");
+
+        var inputs = (await v.Pantalla.LeerAsync()).Elementos.Where(e => e.Clase == "cantidad-devolver").ToList();
+        Assert.Equal(2, inputs.Count);
+        var linea2Selector = $"[data-linea='{inputs[1].Atributos["data-linea"]}']";
+
+        // Enter en la primera cantidad pasa el cursor a la segunda; Enter en la segunda pasa al motivo.
+        await v.Pantalla.DispararAsync(inputs[0], "onchange", new ChangeEventArgs { Value = "1" });
+        await v.Pantalla.DispararAsync((await v.Pantalla.LeerAsync()).Elementos.Where(e => e.Clase == "cantidad-devolver").ElementAt(0),
+            "onkeydown", new KeyboardEventArgs { Key = "Enter" });
+        Assert.Equal(linea2Selector, pagina.Llamadas.LastOrDefault(l => l.Funcion == "enfocar").Argumentos?.FirstOrDefault()?.ToString());
+
+        await v.Pantalla.DispararAsync((await v.Pantalla.LeerAsync()).Elementos.Where(e => e.Clase == "cantidad-devolver").ElementAt(1),
+            "onchange", new ChangeEventArgs { Value = "1" });
+        await v.Pantalla.DispararAsync((await v.Pantalla.LeerAsync()).Elementos.Where(e => e.Clase == "cantidad-devolver").ElementAt(1),
+            "onkeydown", new KeyboardEventArgs { Key = "Enter" });
+        Assert.Equal(".motivo-devolver", pagina.Llamadas.LastOrDefault(l => l.Funcion == "enfocar").Argumentos?.FirstOrDefault()?.ToString());
+
+        var esperadoSegundo = precioB - Redondeo.Dividir(precioB, 2);
+        var texto1 = PantallaSinNavegador.Limpio(await v.Pantalla.TextoAsync());
+        Assert.Contains("Se queda con 5: le sigue tocando el 3×2. Se le regresan $0.00.", texto1);
+        Assert.Contains($"Se queda con 1: ya no alcanza el segundo a mitad. Se le regresan {Formato.Dinero(esperadoSegundo)}.", texto1);
+        Assert.Equal($"Devolver lo marcado · {Formato.Dinero(esperadoSegundo)}",
+            PantallaSinNavegador.Limpio((await v.Pantalla.BotonAsync("Devolver lo marcado")).Texto));
+
+        var motivo = await v.Pantalla.ElementoAsync(e => e.Etiqueta == "input" && e.Clase == "motivo-devolver", "el motivo");
+        await v.Pantalla.DispararAsync(motivo, "oninput", new ChangeEventArgs { Value = "Cambio" });
+        await v.Pantalla.DispararAsync(await v.Pantalla.ElementoAsync(e => e.Etiqueta == "input" && e.Clase == "motivo-devolver", "el motivo"),
+            "onkeydown", new KeyboardEventArgs { Key = "Enter" });
+        await v.Pantalla.EsperarAsync(t => t.Contains($"Devolución registrada: entrega {Formato.Dinero(esperadoSegundo)} en efectivo"), "la primera devolución");
+
+        // Segunda devolución sobre el mismo ticket: 4 piezas del 3×2 (queda 1, ya no alcanza) regresa 3 piezas de precio.
+        var lineaA = (await v.Cliente.VentaPorFolioAsync(v.Caja.SucursalId, Folios.Inequivoco(folio), v.Caja.Id))!
+            .Lineas.Single(l => l.Descripcion == prodA.Descripcion).LineaId.ToString();
+        await v.EscanearAsync(Folios.Inequivoco(folio));
+        await v.Pantalla.EsperarAsync(t => t.Contains("Devolver lo marcado"), "la segunda apertura del ticket");
+        var cantidadA = (await v.Pantalla.LeerAsync()).Elementos.Single(e => e.Clase == "cantidad-devolver"
+            && e.Atributos.GetValueOrDefault("data-linea")?.ToString() == lineaA);
+        await v.Pantalla.DispararAsync(cantidadA, "onchange", new ChangeEventArgs { Value = "4" });
+        var texto2 = PantallaSinNavegador.Limpio(await v.Pantalla.TextoAsync());
+        Assert.Contains($"Se queda con 1: ya no alcanza el 3×2. Se le regresan {Formato.Dinero(3 * precioA)}.", texto2);
+        Assert.Equal($"Devolver lo marcado · {Formato.Dinero(3 * precioA)}",
+            PantallaSinNavegador.Limpio((await v.Pantalla.BotonAsync("Devolver lo marcado")).Texto));
+
+        var motivo2 = await v.Pantalla.ElementoAsync(e => e.Etiqueta == "input" && e.Clase == "motivo-devolver", "el motivo");
+        await v.Pantalla.DispararAsync(motivo2, "oninput", new ChangeEventArgs { Value = "Sobraron" });
+        await v.Pantalla.DispararAsync(await v.Pantalla.ElementoAsync(e => e.Etiqueta == "input" && e.Clase == "motivo-devolver", "el motivo"),
+            "onkeydown", new KeyboardEventArgs { Key = "Enter" });
+        await v.Pantalla.EsperarAsync(t => t.Contains($"Devolución registrada: entrega {Formato.Dinero(3 * precioA)} en efectivo"), "la segunda devolución");
         Assert.Empty(v.Pantalla.Errores);
     }
 
