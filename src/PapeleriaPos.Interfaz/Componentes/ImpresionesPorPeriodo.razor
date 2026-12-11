@@ -142,6 +142,10 @@
                         @Tabla("ipp-por-dia", null, d.Dias, d.VeCosto)
                     }
                 }
+                @if (d.Cuadre is { } cuadre && (cuadre.CobradoDeLoImpreso != 0 || cuadre.CobradoEnEstosDias != 0 || cuadre.EnElCorte != 0))
+                {
+                    @Cuadre(cuadre)
+                }
                 @if (d.Bitacora is { } b)
                 {
                     @Bitacora(b, d.Piloto)
@@ -175,6 +179,62 @@
 </div>
 
 @code {
+    /// <summary>
+    /// Cómo cuadra con el corte (auditoría 2, A8-07): del «Cobrado» de estos días (por el día en que se imprimió) al «Impresiones» del corte
+    /// (por el día en que se cobró), paso por paso. Solo los pasos que llevan algo; lo que no se explica, con las ventas en que pasa.
+    /// </summary>
+    private static RenderFragment Cuadre(CuadreConElCorteDto c) => __builder =>
+    {
+        static string Cuantas(int n) => n == 1 ? "1 impresión" : $"{Formato.Numero(n)} impresiones";
+        <h3 class="vn-sub-titulo">Cómo cuadra con el corte</h3>
+        <table class="vn-tabla" id="ipp-cuadre">
+            <tbody>
+                <tr><td>Cobrado de lo impreso en estos días</td><td class="num">@Formato.Dinero(c.CobradoDeLoImpreso)</td></tr>
+                @if (c.CobradoOtroDia != 0)
+                {
+                    <tr id="ipp-cuadre-otro-dia"><td>− Se cobró en una venta de otro día (@Cuantas(c.CuantasCobradasOtroDia))</td><td class="num">−@Formato.Dinero(c.CobradoOtroDia)</td></tr>
+                }
+                @if (c.ImpresoOtroDia != 0)
+                {
+                    <tr id="ipp-cuadre-impreso-otro-dia"><td>+ Se imprimió otro día y se cobró en estos días (@Cuantas(c.CuantasImpresasOtroDia))</td><td class="num">+@Formato.Dinero(c.ImpresoOtroDia)</td></tr>
+                }
+                <tr><td><strong>Cobrado en las ventas de estos días</strong></td><td class="num"><strong>@Formato.Dinero(c.CobradoEnEstosDias)</strong></td></tr>
+                @if (c.ConSuProducto != 0)
+                {
+                    <tr id="ipp-cuadre-con-su-producto"><td>− Servicios con su producto (CURP, RECIBO, ACTA): van en su propio renglón</td><td class="num">−@Formato.Dinero(c.ConSuProducto)</td></tr>
+                }
+                @if (c.DeControlPrint != 0)
+                {
+                    <tr id="ipp-cuadre-control-print"><td>+ De Control Print, en los mismos renglones</td><td class="num">+@Formato.Dinero(c.DeControlPrint)</td></tr>
+                }
+                @if (c.Devuelto != 0)
+                {
+                    <tr id="ipp-cuadre-devuelto"><td>+ Devuelto después (el corte lo resta en las devoluciones)</td><td class="num">+@Formato.Dinero(c.Devuelto)</td></tr>
+                }
+                <tr id="ipp-cuadre-corte"><td><strong>En el corte: «Impresiones» y «Copias»</strong></td><td class="num"><strong>@Formato.Dinero(c.EnElCorte)</strong></td></tr>
+            </tbody>
+        </table>
+        <p class="nota" id="ipp-cuadre-nota">@TextosDeImpresionesPorPeriodo.ComoCuadra</p>
+        @if (c.PorRevisar != 0)
+        {
+            <div class="vn-alerta" role="status" id="ipp-cuadre-por-revisar"><Ico Nombre="alerta" /><div><span>@TextosDeImpresionesPorPeriodo.PorRevisar(Formato.Dinero(Math.Abs(c.PorRevisar)))</span></div></div>
+            <table class="vn-tabla" id="ipp-cuadre-ventas">
+                <thead><tr><th>Venta</th><th>Fecha y hora</th><th class="num">En el renglón</th><th class="num">Sus impresiones</th></tr></thead>
+                <tbody>
+                    @foreach (var v in c.VentasPorRevisar)
+                    {
+                        <tr @key="v.VentaId">
+                            <td>@v.Folio</td>
+                            <td class="cuando">@v.CobradaLocal.ToString("dd/MM/yyyy HH:mm", CultureInfo.InvariantCulture)</td>
+                            <td class="num">@Formato.Dinero(v.EnElRenglon)</td>
+                            <td class="num">@Formato.Dinero(v.DeSusImpresiones)</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        }
+    };
+
     /// <summary>
     /// La bitácora de copias (docs/propuestas/cuenta-de-copias.md, paso 1), con «Rastreo de copias» encendido: por hora y por día, lo que
     /// contaron las impresoras de toda la sucursal al lado de lo que se cobró. Las caras no son piezas: una copia a doble cara cuenta 2 y se

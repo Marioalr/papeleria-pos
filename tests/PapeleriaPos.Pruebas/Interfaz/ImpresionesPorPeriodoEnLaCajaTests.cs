@@ -103,6 +103,11 @@ public sealed class ImpresionesPorPeriodoEnLaCajaTests(ServicioDePrueba servicio
             Assert.Contains("Costo", await TextoDeAsync(p, "ipp-por-pc"));
             Assert.Contains("Salió mal", await TextoDeAsync(p, "ipp-no-vendidas"));
             Assert.Contains(TextosDeImpresionesPorPeriodo.ComoCuentaElCosto, await TextoDeAsync(p, "ipp-notas"));
+            // Cómo cuadra con el corte (auditoría 2, A8-07): de lo cobrado por el día en que se imprimió a lo del corte.
+            var cuadre = deHoy.Cuadre!;
+            Assert.Contains($"Cobrado de lo impreso en estos días {Formato.Dinero(cuadre.CobradoDeLoImpreso)}", await TextoDeAsync(p, "ipp-cuadre"));
+            Assert.Contains(Formato.Dinero(cuadre.EnElCorte), await TextoDeAsync(p, "ipp-cuadre-corte"));
+            Assert.Equal(TextosDeImpresionesPorPeriodo.ComoCuadra, await TextoDeAsync(p, "ipp-cuadre-nota"));
 
             // Esc regresa al resumen, con el cursor en su botón.
             Assert.True(await p.Dispatcher.InvokeAsync(() => reportes.CerrarAsync()));
@@ -129,7 +134,7 @@ public sealed class ImpresionesPorPeriodoEnLaCajaTests(ServicioDePrueba servicio
         Assert.Equal(($"Impresiones {Hoy:yyyy-MM-dd}.xlsx", ArchivosDeReportes.TipoExcel), (archivo.Nombre, archivo.Tipo));
         using var libro = new XLWorkbook(new MemoryStream(archivo.Datos));
         Assert.Equal(["Resumen", "Por día", "Por quién atendió", "Por PC", "Por impresora", "No vendidas", "Hojas que faltaron", "Precios cambiados",
-            "Impresiones", "Servicios", "Servicios por tipo", "Servicios reconocidos"],
+            "Cuadre con el corte", "Impresiones", "Servicios", "Servicios por tipo", "Servicios reconocidos"],
             libro.Worksheets.Select(h => h.Name));
         var impresiones = libro.Worksheet("Impresiones").Table("TablaImpresiones");
         Assert.Contains("Costo", impresiones.Fields.Select(f => f.Name));
