@@ -15,7 +15,7 @@ public class RecepcionEleventaRenglon
     public Guid VarianteId { get; set; }
 
     /// <summary>
-    /// El <c>PRODUCTOS.ID</c> de eleventa. Vacío mientras el alta de un producto nuevo espera en la bandeja (el POS manda en el catálogo):
+    /// El <c>PRODUCTOS.ID</c> de eleventa. Vacío mientras el alta de un producto nuevo espera en la bandeja:
     /// la recepción espera a que entre.
     /// </summary>
     public int? ProductoEleventa { get; set; }

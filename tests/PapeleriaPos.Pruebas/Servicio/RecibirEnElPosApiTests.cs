@@ -2,6 +2,8 @@ using System.Net;
 using System.Net.Http.Json;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.EntityFrameworkCore;
 using PapeleriaPos.Datos;
 using PapeleriaPos.Nucleo;
@@ -10,14 +12,15 @@ using PapeleriaPos.Nucleo.Configuracion;
 using PapeleriaPos.Nucleo.Contratos;
 using PapeleriaPos.Nucleo.Importacion;
 using PapeleriaPos.Nucleo.Ventas;
+using PapeleriaPos.Servicio;
 
 namespace PapeleriaPos.Pruebas.Servicio;
 
 /// <summary>
-/// «Recibir mercancía en el POS» por la API, sin eleventa de verdad (corren en el CI; docs/propuestas/recibir-mercancia-con-eleventa.md, R2): el
-/// interruptor y su permiso, el candado (apagado, sin el puente escribiendo, la sucursal de la instalación), lo que entra a la bandeja al agregar y
-/// al cerrar una compra, y el permiso de las salidas de una recepción por revisar. Lo que llega a eleventa lo prueban RecibirConEleventaApiTests
-/// (con el Firebird de prueba). Los datos son inventados.
+/// Recibir mercancía en el POS por la API, sin eleventa de verdad (corren en el CI; docs/propuestas/recibir-mercancia-con-eleventa.md, R2), con
+/// el «Interruptor con eleventa» (terminar el puente, sección 6; antes, «Recibir mercancía en el POS»): su permiso, el candado (apagado, sin el
+/// puente escribiendo, las columnas de antes), lo que entra a la bandeja al agregar y al cerrar una compra, y el permiso de las salidas de una
+/// recepción por revisar. Lo que llega a eleventa lo prueban RecibirConEleventaApiTests (con el Firebird de prueba). Los datos son inventados.
 /// </summary>
 public sealed class RecibirEnElPosApiTests
 {
@@ -61,6 +64,9 @@ public sealed class RecibirEnElPosApiTests
         {
             x.UseSetting("Eleventa:Activo", "true");
             x.UseSetting("Eleventa:Escribir", escribir ? "true" : "false");
+            // Sin la opción de la PC el interruptor no se prende; y la lectura de antes de prenderlo, de mentiras.
+            x.UseSetting("Eleventa:CatalogoDesdeElPos", "true");
+            x.ConfigureTestServices(s => s.AddSingleton<ILecturaParaPrender>(new LecturaParaPrenderDePrueba()));
         });
         var http = piloto.CreateClient();
         async Task<SesionDto> Entrar(string usuario, string pin) => await Leer<SesionDto>(await http.PostAsJsonAsync("api/sesion", new SolicitudEntrada(usuario, pin)));
@@ -68,8 +74,11 @@ public sealed class RecibirEnElPosApiTests
             variante, ficha.Variantes[0].Presentaciones[0].Id!.Value);
     }
 
-    private static Task<HttpResponseMessage> InterruptorAsync(Escenario e, SesionDto quien, bool recibir) =>
-        e.Http.PutAsJsonAsync($"api/cajas/{e.Caja.Id}/configuracion/recibir-en-el-pos", new SolicitudRecibirEnElPos(quien.UsuarioId, recibir));
+    private static Task<HttpResponseMessage> PrenderAsync(Escenario e, SesionDto quien, PantallaDelInterruptor pantalla = PantallaDelInterruptor.AgregarInventario) =>
+        e.Http.PostAsJsonAsync($"api/cajas/{e.Caja.Id}/interruptor/prender", new SolicitudPrenderInterruptor(quien.UsuarioId, pantalla));
+
+    private static Task<HttpResponseMessage> ApagarAsync(Escenario e, SesionDto quien) =>
+        e.Http.PostAsJsonAsync($"api/cajas/{e.Caja.Id}/interruptor/apagar", new SolicitudApagarInterruptor(quien.UsuarioId, AunqueSeUse: true));
 
     private static Task<HttpResponseMessage> AgregarAsync(Escenario e, int piezas = 5) =>
         e.Http.PostAsJsonAsync("api/inventario/agregar",
@@ -92,12 +101,14 @@ public sealed class RecibirEnElPosApiTests
     {
         await using var e = await PrepararAsync();
 
-        // Apagado de fábrica: cerrado, y dice dónde prenderlo.
-        Assert.Contains("Recibir mercancía en el POS", await RechazoAsync(await AgregarAsync(e)));
+        // Apagado al arrancar: no se guarda, con el código que la pantalla reconoce para ofrecer prenderlo (M8).
+        var cerrado = await AgregarAsync(e);
+        Assert.Equal(HttpStatusCode.Conflict, cerrado.StatusCode);
+        Assert.Equal(TextosDelInterruptor.CodigoApagado, (await cerrado.Content.ReadFromJsonAsync<ErrorDto>())!.Codigo);
         Assert.False((await e.Http.GetFromJsonAsync<TrastiendaEnElPilotoDto>("api/catalogo/piloto"))!.SeRecibeAqui);
-        // Sin «Configuración de la tienda» no se prende.
-        Assert.Equal(HttpStatusCode.Forbidden, (await InterruptorAsync(e, e.Cajero, true)).StatusCode);
-        Assert.True((await Leer<RecibirEnElPosDto>(await InterruptorAsync(e, e.Dueno, true))).Recibir);
+        // Sin el permiso de la pantalla no se prende: el cajero no edita el catálogo.
+        Assert.Equal(HttpStatusCode.Forbidden, (await PrenderAsync(e, e.Cajero, PantallaDelInterruptor.Productos)).StatusCode);
+        Assert.Equal(EstadoDelInterruptor.Prendido, (await Leer<InterruptorDto>(await PrenderAsync(e, e.Dueno))).Estado);
         Assert.True((await e.Http.GetFromJsonAsync<TrastiendaEnElPilotoDto>("api/catalogo/piloto"))!.SeRecibeAqui);
 
         // Agregar inventario: sube la existencia y entra a la bandeja con su entrada.
@@ -119,16 +130,18 @@ public sealed class RecibirEnElPosApiTests
         Assert.Equal((11, Cantidad.Piezas(3), 4500L), (renglon.ProductoEleventa, renglon.Cantidad, renglon.CostoCentavos));
         Assert.Equal(8m, (await db.Existencias.AsNoTracking().SingleAsync(x => x.VarianteId == e.Variante)).Cantidad.EnUnidades);
 
-        // Al apagarlo con recepciones sin mandar, lo dice.
-        Assert.Equal(2, (await Leer<RecibirEnElPosDto>(await InterruptorAsync(e, e.Dueno, false))).SinMandar);
-        Assert.Contains(await db.Bitacora.AsNoTracking().Select(b => b.Detalle).ToListAsync(), d => d.EndsWith("quedan 2 recepciones sin mandar en la bandeja", StringComparison.Ordinal));
+        // Al apagarlo con recepciones sin mandar, queda terminando de mandar: las dos lo sostienen (N2), y su renglón lo dice.
+        var apagado = await Leer<InterruptorDto>(await ApagarAsync(e, e.Dueno));
+        Assert.Equal((EstadoDelInterruptor.TerminandoDeMandar, 2), (apagado.Estado, apagado.Faltan));
+        Assert.Contains(await db.Bitacora.AsNoTracking().Select(b => b.Detalle).ToListAsync(),
+            d => d.StartsWith("Interruptor con eleventa · terminando de mandar · lo apagó", StringComparison.Ordinal) && d.EndsWith("faltan 2 cambios por llegar a eleventa", StringComparison.Ordinal));
     }
 
     [Fact]
-    public async Task Sin_el_puente_escribiendo_el_interruptor_prendido_no_abre_recibir()
+    public async Task Sin_el_puente_escribiendo_el_interruptor_no_se_prende_y_recibir_sigue_cerrado()
     {
         await using var e = await PrepararAsync(escribir: false);
-        Assert.True((await Leer<RecibirEnElPosDto>(await InterruptorAsync(e, e.Dueno, true))).Recibir);
+        Assert.Contains("no le escribe a eleventa", await RechazoAsync(await PrenderAsync(e, e.Dueno)));
 
         Assert.Equal(TrastiendaEnElPiloto.InventarioEnEleventa, await RechazoAsync(await AgregarAsync(e)));
         Assert.False((await e.Http.GetFromJsonAsync<TrastiendaEnElPilotoDto>("api/catalogo/piloto"))!.SeRecibeAqui);
@@ -136,27 +149,47 @@ public sealed class RecibirEnElPosApiTests
     }
 
     [Fact]
-    public async Task Con_dos_sucursales_vale_el_interruptor_de_la_sucursal_de_la_instalacion()
+    public async Task Las_columnas_de_antes_ya_no_abren_nada_y_el_primer_arranque_las_deja_en_falso_con_su_renglon()
     {
-        await using var e = await PrepararAsync();
-        // La otra sucursal lo tiene prendido; la de esta instalación, no.
-        await using (var db = e.Servicio.Base())
+        // Antes de que arranque el piloto, los dos interruptores de antes prendidos en la base (de una versión anterior).
+        var servicio = await ServicioDePrueba.CrearAsync();
+        await using var _ = servicio;
+        Guid sucursal;
+        await using (var db = servicio.Base())
         {
-            var otra = new Sucursal { Clave = "S2", Nombre = "Sucursal 2" };
-            db.Sucursales.Add(otra);
-            db.ConfiguracionesSucursal.Add(new ConfiguracionSucursal { SucursalId = otra.Id, RecibirEnElPos = true });
+            sucursal = await IdentidadDeLaInstalacion.SucursalRequeridaAsync(db);
+            if (await db.ConfiguracionesSucursal.SingleOrDefaultAsync(c => c.SucursalId == sucursal) is { } ya)
+                (ya.ElPosMandaEnElCatalogo, ya.RecibirEnElPos) = (true, true);
+            else
+                db.ConfiguracionesSucursal.Add(new ConfiguracionSucursal { SucursalId = sucursal, ElPosMandaEnElCatalogo = true, RecibirEnElPos = true });
             await db.SaveChangesAsync();
         }
+        await using var piloto = servicio.Fabrica.WithWebHostBuilder(x =>
+        {
+            x.UseSetting("Eleventa:Activo", "true");
+            x.UseSetting("Eleventa:Escribir", "true");
+            x.UseSetting("Eleventa:CatalogoDesdeElPos", "true");
+        });
+        var http = piloto.CreateClient();
+        await piloto.Services.GetRequiredService<InterruptorConEleventa>().RevisarAsync();
 
-        Assert.False((await e.Http.GetFromJsonAsync<RecibirEnElPosDto>($"api/cajas/{e.Caja.Id}/configuracion/recibir-en-el-pos"))!.Recibir);
-        Assert.Contains("Recibir mercancía en el POS", await RechazoAsync(await AgregarAsync(e)));
+        // Nada se abre con ellas: el interruptor arranca apagado.
+        Assert.False((await http.GetFromJsonAsync<TrastiendaEnElPilotoDto>("api/catalogo/piloto"))!.SeRecibeAqui);
+        Assert.Equal(EstadoDelInterruptor.Apagado, (await http.GetFromJsonAsync<InterruptorDto>(
+            $"api/cajas/{(await http.GetFromJsonAsync<List<CajaDto>>("api/cajas"))!.Single().Id}/interruptor"))!.Estado);
+        // Quedan en falso (respuesta 3 de la revisora: una en verdadero sería una trampa al volver a la versión anterior), con su renglón.
+        await using var lectura = servicio.Base();
+        var configuracion = await lectura.ConfiguracionesSucursal.AsNoTracking().SingleAsync(c => c.SucursalId == sucursal);
+        Assert.Equal((false, false), (configuracion.ElPosMandaEnElCatalogo, configuracion.RecibirEnElPos));
+        Assert.Single(await lectura.Bitacora.AsNoTracking().Where(b => b.UsuarioId == null).Select(b => b.Detalle).ToListAsync(),
+            d => d.StartsWith("Interruptor con eleventa: «El POS manda en el catálogo» y «Recibir mercancía en el POS» quedaron apagados", StringComparison.Ordinal));
     }
 
     [Fact]
     public async Task Las_salidas_de_una_recepcion_por_revisar_piden_su_permiso_y_no_se_quita_lo_que_eleventa_tiene_ni_el_ultimo()
     {
         await using var e = await PrepararAsync();
-        await Leer<RecibirEnElPosDto>(await InterruptorAsync(e, e.Dueno, true));
+        await Leer<InterruptorDto>(await PrenderAsync(e, e.Dueno));
         await Leer<AgregadoDto>(await AgregarAsync(e));
         var envio = Assert.Single(await RecepcionesAsync(e)).Id;
         await using (var db = e.Servicio.Base())
@@ -191,7 +224,7 @@ public sealed class RecibirEnElPosApiTests
     public async Task Lo_que_agrega_quien_no_ve_los_costos_va_a_eleventa_sin_costo_capturado()
     {
         await using var e = await PrepararAsync();
-        await Leer<RecibirEnElPosDto>(await InterruptorAsync(e, e.Dueno, true));
+        await Leer<InterruptorDto>(await PrenderAsync(e, e.Dueno));
 
         // El dueño escribe el costo; el cajero no ve los costos y agrega al costo de ahora del POS.
         var delDueno = await Leer<AgregadoDto>(await AgregarAsync(e));

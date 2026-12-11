@@ -113,6 +113,16 @@ public sealed class ServicioDePrueba : IAsyncLifetime, IAsyncDisposable
     /// <summary>La base del servicio, para preparar o revisar lo que la API no muestra.</summary>
     public PosDbContext Base() => new(BaseDeDatos.Opciones($"Data Source={_ruta};Pooling=False"));
 
+    /// <summary>
+    /// La base con el «Interruptor con eleventa» del servicio (terminar el puente, sección 6): lo que se guarde con ella entra a la bandeja
+    /// hacia eleventa como lo que se guarda desde la caja. <see cref="Base"/> no lo lleva, como las herramientas: no encola nada.
+    /// </summary>
+    public PosDbContext BaseConInterruptor() =>
+        new(BaseDeDatos.Opciones($"Data Source={_ruta};Pooling=False"))
+        {
+            Interruptor = Fabrica.Services.GetRequiredService<PapeleriaPos.Datos.IInterruptorConEleventa>(),
+        };
+
     /// <summary>El archivo de la base (junto a él quedan sus marcas, como la de un apagón).</summary>
     public string Ruta => _ruta;
 

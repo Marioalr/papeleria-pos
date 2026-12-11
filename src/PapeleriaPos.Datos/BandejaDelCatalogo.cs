@@ -10,8 +10,9 @@ namespace PapeleriaPos.Datos;
 /// <summary>
 /// Lo que el POS guarda del catálogo entra a la bandeja hacia eleventa en el mismo guardado, en la misma transacción (terminar el puente,
 /// docs/propuestas/puente-terminacion.md, sección 5, G3). Antes una vuelta lo descubría por versión cada 30 segundos, y un reinicio en ese
-/// rato lo dejaba solo en el POS. Solo con el POS mandando en el catálogo en la sucursal de esta instalación. Lo mandan el puente y
-/// <c>CatalogoParaEleventa.ArmarAsync</c>, con lo que diga el POS al mandarlo. Solo sirve para convivir con eleventa: se quita al dejarlo.
+/// rato lo dejaba solo en el POS. Solo si esta PC le escribe a eleventa lo del catálogo (<see cref="IInterruptorConEleventa.DaDeAlta"/>). Lo
+/// mandan el puente y <c>CatalogoParaEleventa.ArmarAsync</c>, con lo que diga el POS al mandarlo. Solo sirve para convivir con eleventa: se
+/// quita al dejarlo.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -21,10 +22,17 @@ namespace PapeleriaPos.Datos;
 /// uno se acuerde.
 /// </para>
 /// <para>
-/// De lo que eleventa todavía no tiene, solo entra el alta de una variante que se crea en ese guardado, o la de una cuya alta ya va en
-/// camino (pendiente o por revisar: un cambio la vuelve a intentar, como antes). Lo que ya existía solo aquí no se da de alta ni al editarlo
-/// ni al recibirlo: su alta, con su existencia inicial, llega con el PR 5 del puente (secciones 3.2 y 3.4; respuesta 2 de la revisora,
-/// 2026-12-11). Si no, el alta entraría allá en cero y la lectura siguiente borraría la existencia que solo estaba aquí.
+/// Lo que eleventa ya tiene entra solo con el «Interruptor con eleventa» prendido (sección 6; respuesta 1 de la revisora del PR 3,
+/// 2026-12-11): apagado, eleventa manda en eso, y cambiarlo aquí (el nombre, agrupar) no lo toca allá. Si quien guarda lo revisó con el
+/// interruptor prendido (<see cref="PosDbContext.ConElInterruptor"/>), entra aunque el interruptor se apague mientras espera el candado de
+/// escritura: lo encolado se manda siempre (G2 a).
+/// </para>
+/// <para>
+/// De lo que eleventa todavía no tiene, entra en cualquier estado del interruptor el alta de una variante que se crea en ese guardado, o la
+/// de una cuya alta ya va en camino (pendiente o por revisar: un cambio la vuelve a intentar, como antes). Lo que ya existía solo aquí no se
+/// da de alta ni al editarlo ni al recibirlo: su alta, con su existencia inicial, llega con el PR 5 del puente (secciones 3.2 y 3.4;
+/// respuesta 2 de la revisora del PR 2, 2026-12-11). Si no, el alta entraría allá en cero y la lectura siguiente borraría la existencia que
+/// solo estaba aquí.
 /// </para>
 /// <para>
 /// No encola lo que guarda la lectura de eleventa ni la importación (<see cref="PosDbContext.SinEncolarElCatalogo"/>): eso viene de
@@ -58,7 +66,7 @@ public static class BandejaDelCatalogo
 
     /// <summary>
     /// Al guardar (lo llama <see cref="PosDbContext"/>, ya en la transacción y antes de mandar los cambios): las variantes que toca este
-    /// guardado, a la bandeja, si el POS manda en el catálogo y quien guarda no lo apagó.
+    /// guardado, a la bandeja, si esta PC le escribe a eleventa lo del catálogo y quien guarda no lo apagó.
     /// </summary>
     /// <param name="deLaCopia">Lo que cambió de lo que lleva la copia de las cajas: lo mismo que sube la versión del catálogo.</param>
     /// <param name="quitadas">Las variantes de lo que se quitó o pasó a otra (su variante de antes).</param>
@@ -98,8 +106,11 @@ public static class BandejaDelCatalogo
         }
         if (variantes.Count == 0 && productos.Count == 0 && presentaciones.Count == 0)
             return;
-        if (!await TrastiendaEnElPiloto.ElPosMandaAquiAsync(db, ct))
+        // Fuera del piloto, o con esta PC sin escribirle a eleventa lo del catálogo, nada entra (respuesta 8 de la revisora del PR 3).
+        if (db.Interruptor is not { DaDeAlta: true })
             return;
+        // Lo que eleventa ya tiene, con el interruptor prendido: el que revisó quien guarda, o el de ahora.
+        var prendido = db.GuardaConElInterruptor || db.ElInterruptor == Nucleo.Contratos.EstadoDelInterruptor.Prendido;
         // Las de un producto que cambió, y las de la presentación de un código: lo que está en memoria y lo de la base.
         if (productos.Count > 0)
         {
@@ -114,14 +125,15 @@ public static class BandejaDelCatalogo
             if (faltan.Count > 0)
                 variantes.UnionWith(await db.Presentaciones.AsNoTracking().Where(p => faltan.Contains(p.Id)).Select(p => p.VarianteId).ToListAsync(ct));
         }
-        await PonerAsync(db, await SinAltasNuevasAsync(db, variantes, ct), db.Reloj.GetUtcNow().UtcDateTime, ct);
+        await PonerAsync(db, await LasQueEntranAsync(db, variantes, prendido, ct), db.Reloj.GetUtcNow().UtcDateTime, ct);
     }
 
     /// <summary>
-    /// De esas variantes, las que pueden ir a la bandeja al guardar: las que eleventa ya tiene, las que se crean en este guardado y las que
-    /// tienen su alta en camino (<see cref="AltasEnCaminoAsync"/>). Lo que ya existía solo aquí, no.
+    /// De esas variantes, las que pueden ir a la bandeja al guardar: las que se crean en este guardado y las que tienen su alta en camino
+    /// (<see cref="AltasEnCaminoAsync"/>), en cualquier estado del interruptor, y las que eleventa ya tiene, solo con él prendido
+    /// (<paramref name="prendido"/>). Lo que ya existía solo aquí, no.
     /// </summary>
-    private static async Task<List<Guid>> SinAltasNuevasAsync(PosDbContext db, HashSet<Guid> variantes, CancellationToken ct)
+    private static async Task<List<Guid>> LasQueEntranAsync(PosDbContext db, HashSet<Guid> variantes, bool prendido, CancellationToken ct)
     {
         var creadas = db.ChangeTracker.Entries<Variante>().Where(e => e.State == EntityState.Added).Select(e => e.Entity.Id).ToHashSet();
         var conEleventa = await TrastiendaEnElPiloto.DeEleventaAsync(db, variantes, ct);
@@ -130,7 +142,7 @@ public static class BandejaDelCatalogo
             .Select(e => e.Entity.IdNuevo));
         var porVer = variantes.Where(v => !conEleventa.Contains(v) && !creadas.Contains(v)).ToList();
         var enCamino = porVer.Count == 0 ? [] : await AltasEnCaminoAsync(db, porVer, conPorRevisar: true, ct);
-        return variantes.Where(v => conEleventa.Contains(v) || creadas.Contains(v) || enCamino.Contains(v)).ToList();
+        return variantes.Where(v => conEleventa.Contains(v) ? prendido : creadas.Contains(v) || enCamino.Contains(v)).ToList();
     }
 
     /// <summary>

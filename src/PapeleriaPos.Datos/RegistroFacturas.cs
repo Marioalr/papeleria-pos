@@ -24,8 +24,11 @@ namespace PapeleriaPos.Datos;
 /// lo que llegó entra al kardex con el costo de la factura (lo que faltó no entra ni se paga: se reclama), el último costo con el
 /// proveedor, y el aviso de margen bajo; el precio no cambia solo. Lo emparejado a mano se recuerda para la siguiente factura.</item>
 /// <item>En el piloto con eleventa (<paramref name="lecturaDeEleventa"/>) es solo el documento: no mueve existencias aquí, como los
-/// traspasos (<see cref="EnElPiloto"/>). Salvo con «Recibir mercancía en el POS» prendido y el puente escribiendo (<paramref name="aEleventa"/>):
-/// entonces se recibe como fuera del piloto y lo que llegó va a eleventa como su F4 (<see cref="RecibirConEleventa"/>).</item>
+/// traspasos (<see cref="EnElPiloto"/>). Salvo con el «Interruptor con eleventa» prendido y el puente escribiendo (<paramref name="aEleventa"/>):
+/// entonces se recibe como fuera del piloto y lo que llegó va a eleventa como su F4 (<see cref="RecibirConEleventa"/>). Con el interruptor
+/// apagado y esta PC pudiendo prenderlo, «Recibir» no es solo el documento sin que alguien lo elija (terminar el puente, sección 6, respuesta 9
+/// del dueño): sin <see cref="SolicitudRecibirFactura.SoloElDocumento"/>, no se recibe (<see cref="InterruptorApagado"/>) y la pantalla pregunta.
+/// Capturar, emparejar y guardar los renglones no pide el interruptor.</item>
 /// <item>Un cargo del proveedor que es parte del costo (2026-12-03), configurado en la PC
 /// (<paramref name="cargos"/>), no es un renglón: al cargarla se reparte en el importe de cada renglón de mercancía
 /// (<see cref="CargosQueSeReparten"/>) y la pantalla lo dice (<see cref="FacturaDto.Cargo"/>). Sin él en la factura (una promoción), no
@@ -229,9 +232,14 @@ public sealed class RegistroFacturas(PosDbContext db, bool lecturaDeEleventa = f
                     var antes = compra.Conteo.ToList();
                     compra.ConteoDeLaFactura(presentaciones.ToDictionary(p => p.Key, p => p.Value.Factor));
                     Sincronizar(antes, compra.Conteo);
+                    // En el piloto: aquí, con el interruptor prendido; con él apagado, solo si alguien eligió «Solo el documento».
+                    var aqui = await RecibirConEleventa.SeRecibeAquiAsync(db, lecturaDeEleventa, aEleventa, ct) && !(lecturaDeEleventa && s.SoloElDocumento);
+                    if (!aqui && lecturaDeEleventa && aEleventa && !s.SoloElDocumento && db.Interruptor is { DaDeAlta: true } interruptor)
+                        throw new InterruptorApagado(interruptor.NoSeGuardo());
+                    if (aqui && lecturaDeEleventa)
+                        db.ConElInterruptor = true;
                     await compras.CerrarAsync(compra, s.UsuarioId,
-                        cambios.Count > 0 ? AccionControlada.ModificarRecepcionConFactura : AccionControlada.RecibirConFactura,
-                        await RecibirConEleventa.SeRecibeAquiAsync(db, lecturaDeEleventa, aEleventa, ct), s.CajaId, ct);
+                        cambios.Count > 0 ? AccionControlada.ModificarRecepcionConFactura : AccionControlada.RecibirConFactura, aqui, s.CajaId, ct);
                     if (cambios.Count > 0)
                         control.Registrar(s.SucursalId, s.CajaId, s.UsuarioId, AccionControlada.ModificarRecepcionConFactura,
                             $"Recibió con cambios la factura {factura} (compra {compra.FolioTexto}): {Resumen(cambios, presentaciones)}");

@@ -6,7 +6,6 @@ using PapeleriaPos.Datos;
 using PapeleriaPos.Eleventa;
 using PapeleriaPos.Nucleo;
 using PapeleriaPos.Nucleo.Catalogo;
-using PapeleriaPos.Nucleo.Configuracion;
 using PapeleriaPos.Nucleo.Contratos;
 using PapeleriaPos.Nucleo.Ventas;
 using PapeleriaPos.Pruebas.Eleventa;
@@ -18,9 +17,9 @@ namespace PapeleriaPos.Pruebas.Servicio;
 
 /// <summary>
 /// El catálogo mandado a eleventa, de punta a punta (central-catalogo-unico.md, paso A3), con un eleventa de verdad (el Firebird de
-/// prueba) y la bandeja de verdad: con el POS mandando en el catálogo, un alta en F3 llega a eleventa, su venta ya no va como artículo
-/// común, un cambio de precio llega y una baja también. Con el interruptor apagado, nada del catálogo va a eleventa. Los datos son
-/// inventados.
+/// prueba) y la bandeja de verdad: con el «Interruptor con eleventa» prendido, un alta en F3 llega a eleventa, su venta ya no va como
+/// artículo común, un cambio de precio llega y una baja también. Con el interruptor apagado, lo nuevo se da de alta igual y un cambio de lo que
+/// ya está allá no va (terminar el puente, sección 3.2; respuesta 1 de la revisora del PR 3). Los datos son inventados.
 /// </summary>
 public sealed class CatalogoMandadoAEleventaTests
 {
@@ -38,11 +37,10 @@ public sealed class CatalogoMandadoAEleventaTests
                 s.AddSingleton(new RequisitosDelCatalogo([]));
         }, [.. Ajustes(e.Servidor), ("Eleventa:CatalogoDesdeElPos", guardaResuelta ? "true" : "false")]);
         var caja = await AbrirAsync(servicio, await MapearAsync(servicio));
+        // El interruptor con eleventa, prendido como si alguien lo prendiera en Productos (sin leer eleventa).
+        if (posManda)
+            await servicio.PrenderAsync();
         await using var db = servicio.Base();
-        if (await db.ConfiguracionesSucursal.SingleOrDefaultAsync(x => x.SucursalId == caja.Datos.SucursalId) is { } ya)
-            ya.ElPosMandaEnElCatalogo = posManda;
-        else
-            db.ConfiguracionesSucursal.Add(new ConfiguracionSucursal { SucursalId = caja.Datos.SucursalId, ElPosMandaEnElCatalogo = posManda });
         // Prenderlo no pone nada en la bandeja: entra lo que se guarde desde aquí (terminar el puente, sección 5). La marca de encender es
         // para el costo capturado a mano.
         db.Secuencias.Add(new Secuencia { Nombre = CatalogoParaEleventa.Encendido, Valor = DateTime.UtcNow.Ticks });
@@ -120,7 +118,7 @@ public sealed class CatalogoMandadoAEleventaTests
     }
 
     [FactConFirebird]
-    public async Task Con_la_guarda_de_fabrica_nada_del_catalogo_va_aunque_el_pos_mande()
+    public async Task Sin_la_opcion_de_la_pc_nada_del_catalogo_entra_a_la_bandeja_aunque_el_interruptor_este_prendido()
     {
         var (e, servicio, c) = await TiendaAsync(posManda: true, guardaResuelta: false);
         await using var _ = e;
@@ -132,11 +130,11 @@ public sealed class CatalogoMandadoAEleventaTests
         await EnEleventaDespuesAsync(c, () => e.ValorAsync("SELECT COUNT(*) FROM VENTATICKETS_ARTICULOS WHERE PRODUCTO_NOMBRE = 'Lápiz con guarda'"),
             n => Convert.ToInt32(n) > 0);
 
-        // Entró a la bandeja al guardarse (con el POS mandando), y ahí espera con su porqué: no se le escribe nada a eleventa.
+        // Sin la opción de la PC (Eleventa:CatalogoDesdeElPos), esta PC no le escribe a eleventa lo del catálogo: ni el alta entra a la bandeja,
+        // y la venta va como artículo común, como siempre.
         Assert.Null(await EnEleventaAsync(e, "LAP-GUARDA"));
         await using var db = servicio.Base();
-        var envio = await db.EnviosAEleventa.AsNoTracking().SingleAsync(x => x.Tipo == TipoEnvioEleventa.Producto && x.VarianteId == lapiz.Variantes[0].Id);
-        Assert.Equal((EstadoEnvioEleventa.Pendiente, 0, CatalogoParaEleventa.SinLaOpcion), (envio.Estado, envio.Intentos, envio.Error));
+        Assert.False(await db.EnviosAEleventa.AnyAsync(x => x.Tipo == TipoEnvioEleventa.Producto && x.VarianteId == lapiz.Variantes[0].Id));
     }
 
     [FactConFirebird]
@@ -179,34 +177,35 @@ public sealed class CatalogoMandadoAEleventaTests
     }
 
     [FactConFirebird]
-    public async Task Con_el_interruptor_apagado_lo_nuevo_no_va_y_lo_que_ya_esperaba_llega_igual()
+    public async Task Con_el_interruptor_apagado_lo_nuevo_se_da_de_alta_un_cambio_no_va_y_lo_que_ya_esperaba_llega_igual()
     {
         var (e, servicio, c) = await TiendaAsync(posManda: false);
         await using var _ = e;
         await using var __ = servicio;
-        var antes = Convert.ToInt32(await e.ValorAsync("SELECT COUNT(*) FROM PRODUCTOS"));
 
-        // Lo que se guarda con el POS sin mandar no entra a la bandeja: la venta va como artículo común, como siempre.
-        var lapiz = await AltaAsync(c, "LAP-APAGADO", "Lápiz sin mandar", 850);
-        await Leer<TicketDto>(await c.Http.PostAsJsonAsync("api/ventas", new SolicitudCobro(c.Datos.Id, c.Turno.Id, c.Sesion.UsuarioId,
-            [new LineaSolicitada(lapiz.Variantes[0].Id!.Value, null, 1000)], [new CobroSolicitado(FormaPago.Efectivo, 10000)])));
-        await EnEleventaDespuesAsync(c, () => e.ValorAsync("SELECT COUNT(*) FROM VENTATICKETS_ARTICULOS WHERE PRODUCTO_NOMBRE = 'Lápiz sin mandar'"),
-            n => Convert.ToInt32(n) > 0);
-        Assert.Equal(antes, Convert.ToInt32(await e.ValorAsync("SELECT COUNT(*) FROM PRODUCTOS")));
-        Assert.Null(await LeerIdAsync(servicio, lapiz.Variantes[0].Id!.Value));
-        Assert.Equal(0, Convert.ToInt32(await e.ValorAsync("SELECT COUNT(*) FROM VENTATICKETS_ARTICULOS WHERE PRODUCTO_CODIGO = 'LAP-APAGADO'")));
+        // Lo que se crea aquí se da de alta en eleventa aunque el interruptor esté apagado (sección 3.2; respuesta 1 de la revisora del PR 3).
+        var lapiz = await AltaAsync(c, "LAP-APAGADO", "Lápiz con el interruptor apagado", 850);
+        var fila = await EnEleventaDespuesAsync(c, () => EnEleventaAsync(e, "LAP-APAGADO"), f => f is not null);
+        Assert.Equal(8.5, Convert.ToDouble(fila!["PFINAL"]));
+        var varianteId = lapiz.Variantes[0].Id!.Value;
+        await EnEleventaDespuesAsync(c, () => LeerIdAsync(servicio, varianteId), id => id is not null);
+
+        // Un cambio de lo que eleventa ya tiene no entra a la bandeja con el interruptor apagado: ahí manda eleventa. (Esta prueba no lee
+        // eleventa, así que la ficha no tiene candados: el servicio lo guarda aquí y no lo manda.)
+        var ficha = await FichaAsync(c, lapiz);
+        await Leer<FichaProductoDto>(await GuardarAsync(c, ficha with { Variantes = [ficha.Variantes[0] with { Precios = [new PrecioFichaDto(null, 1000, 990)] }] }));
         await using (var db = servicio.Base())
-            Assert.False(await db.EnviosAEleventa.AnyAsync(x => x.Tipo == TipoEnvioEleventa.Producto));
+            Assert.False(await db.EnviosAEleventa.AnyAsync(x => x.Tipo == TipoEnvioEleventa.Producto && x.VarianteId == varianteId
+                && x.Estado == EstadoEnvioEleventa.Pendiente));
+        Assert.Equal(8.5, Convert.ToDouble((await EnEleventaAsync(e, "LAP-APAGADO"))!["PFINAL"]));
 
-        // Lo que ya esperaba en la bandeja (se guardó con el POS mandando y después se apagó) llega igual (terminar el puente, G2 a).
-        var borrador = await AltaAsync(c, "BOR-ESPERA", "Borrador que esperaba", 600);
+        // Lo que ya esperaba en la bandeja (se guardó con el interruptor prendido, que después se apagó) llega igual (G2 a): el cambio de precio.
         await using (var db = servicio.Base())
         {
-            db.EnviosAEleventa.Add(new EnvioAEleventa { Tipo = TipoEnvioEleventa.Producto, VarianteId = borrador.Variantes[0].Id!.Value, CreadoUtc = DateTime.UtcNow });
+            db.EnviosAEleventa.Add(new EnvioAEleventa { Tipo = TipoEnvioEleventa.Producto, VarianteId = varianteId, CreadoUtc = DateTime.UtcNow });
             await db.SaveChangesAsync();
         }
-        Assert.NotNull(await EnEleventaDespuesAsync(c, () => EnEleventaAsync(e, "BOR-ESPERA"), f => f is not null));
-        Assert.NotNull(await LeerIdAsync(servicio, borrador.Variantes[0].Id!.Value));
+        Assert.NotNull(await EnEleventaDespuesAsync(c, () => EnEleventaAsync(e, "LAP-APAGADO"), f => f is not null && Convert.ToDouble(f["PFINAL"]) == 9.9));
     }
 
     [FactConFirebird]
@@ -394,20 +393,21 @@ public sealed class CatalogoMandadoAEleventaTests
     [FactConFirebird]
     public async Task Los_rechazos_de_antes_de_reiniciar_el_servicio_cuentan()
     {
-        // Con el POS sin mandar, el alta no entra a la bandeja al guardarla: la pone la prueba, con sus rechazos. Lo que está en la bandeja se
-        // manda aunque el POS ya no mande (terminar el puente, G2 a).
+        // Con el interruptor apagado el alta entra igual a la bandeja al guardarla (sección 3.2); la prueba le pone sus rechazos de antes, con el
+        // candado de la bandeja para que no se intente antes. Lo que está en la bandeja se manda en cualquier estado (terminar el puente, G2 a).
         var (e, servicio, c) = await TiendaAsync(posManda: false);
         await using var _ = e;
         await using var __ = servicio;
         await e.EjecutarAsync("ALTER TABLE PRODUCTOS ADD CONSTRAINT CK_DE_LA_PRUEBA CHECK (CODIGO <> 'RECHAZO-2')");
-        var malo = (await AltaAsync(c, "RECHAZO-2", "Lo que eleventa ya rechazó", 850)).Variantes[0].Id!.Value;
-        // Ya en la bandeja, con cuatro rechazos de antes de que se reiniciara el servicio (este servicio no los vio).
-        await using (var db = servicio.Base())
+        Guid malo;
+        using (await servicio.Fabrica.Services.GetRequiredService<EnvioVentasEleventa>().CandadoAsync(default))
         {
-            db.EnviosAEleventa.Add(new EnvioAEleventa
-            {
-                Tipo = TipoEnvioEleventa.Producto, VarianteId = malo, CreadoUtc = DateTime.UtcNow, Rechazos = EnvioVentasEleventa.RechazosDelCatalogo - 1,
-            });
+            malo = (await AltaAsync(c, "RECHAZO-2", "Lo que eleventa ya rechazó", 850)).Variantes[0].Id!.Value;
+            // Ya en la bandeja, con cuatro rechazos de antes de que se reiniciara el servicio (este servicio no los vio).
+            await using var db = servicio.Base();
+            var alta = await db.EnviosAEleventa.SingleAsync(x => x.VarianteId == malo);
+            Assert.Equal(0, alta.Intentos);
+            alta.Rechazos = EnvioVentasEleventa.RechazosDelCatalogo - 1;
             await db.SaveChangesAsync();
         }
 

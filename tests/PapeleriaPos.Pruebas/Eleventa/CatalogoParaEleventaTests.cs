@@ -5,11 +5,13 @@ using PapeleriaPos.Nucleo;
 using PapeleriaPos.Nucleo.Avisos;
 using PapeleriaPos.Nucleo.Catalogo;
 using PapeleriaPos.Nucleo.Configuracion;
+using PapeleriaPos.Nucleo.Contratos;
 using PapeleriaPos.Nucleo.Importacion;
 using PapeleriaPos.Nucleo.Inventario;
 using PapeleriaPos.Nucleo.Usuarios;
 using PapeleriaPos.Nucleo.Ventas;
 using PapeleriaPos.Pruebas.Datos;
+using PapeleriaPos.Pruebas.Servicio;
 
 namespace PapeleriaPos.Pruebas.Eleventa;
 
@@ -25,6 +27,7 @@ public class CatalogoParaEleventaTests
     /// <summary>Quien captura los costos.</summary>
     private static readonly Usuario Encargado = new() { Nombre = "Luis", NombreUsuario = "luis" };
 
+    /// <param name="posManda">El «Interruptor con eleventa» prendido (si no, apagado). Esta PC le escribe a eleventa lo del catálogo.</param>
     private static async Task<(BaseEnMemoria Base, CatalogoMinimo Catalogo)> TiendaAsync(bool posManda = true)
     {
         var b = await BaseEnMemoria.CrearAsync();
@@ -33,9 +36,11 @@ public class CatalogoParaEleventaTests
         c.Agregar(db);
         db.Precios.AddRange(new Precio { VarianteId = c.Azul.Id, PrecioCentavos = 1200 },
             new Precio { VarianteId = c.Azul.Id, CantidadMinima = Cantidad.Piezas(12), PrecioCentavos = 1000 });
-        db.ConfiguracionesSucursal.Add(new ConfiguracionSucursal { SucursalId = c.Matriz.Id, ElPosMandaEnElCatalogo = posManda });
+        db.ConfiguracionesSucursal.Add(new ConfiguracionSucursal { SucursalId = c.Matriz.Id });
         db.Usuarios.Add(new Usuario { Id = Encargado.Id, Nombre = Encargado.Nombre, NombreUsuario = Encargado.NombreUsuario });
         await db.SaveChangesAsync();
+        // Ya sembrado (lo de antes no se manda): desde aquí, los contextos con el interruptor.
+        b.Interruptor = new InterruptorDePrueba(posManda ? EstadoDelInterruptor.Prendido : EstadoDelInterruptor.Apagado);
         return (b, c);
     }
 
@@ -43,7 +48,7 @@ public class CatalogoParaEleventaTests
         db.EnviosAEleventa.AsNoTracking().Where(e => e.Tipo == TipoEnvioEleventa.Producto).ToListAsync();
 
     [Fact]
-    public async Task Lo_que_se_guarda_con_el_pos_mandando_entra_a_la_bandeja_en_el_mismo_guardado()
+    public async Task Lo_que_se_guarda_con_el_interruptor_prendido_entra_a_la_bandeja_en_el_mismo_guardado()
     {
         var (b, c) = await TiendaAsync();
         await using var _ = b;
@@ -90,7 +95,9 @@ public class CatalogoParaEleventaTests
             Assert.Equal(otra, (await BandejaAsync(db)).Single(e => e.Estado == EstadoEnvioEleventa.Pendiente).VarianteId);
         }
 
-        // Con el POS sin mandar, o lo que viene de eleventa (la lectura, la importación), no entra.
+        // Lo que viene de eleventa (la lectura, la importación) no entra; con el interruptor apagado, el cambio de lo que eleventa ya tiene
+        // tampoco (respuesta 1 de la revisora del PR 3).
+        var interruptor = (InterruptorDePrueba)b.Interruptor!;
         await using (var db = b.Contexto())
         {
             foreach (var e in await db.EnviosAEleventa.ToListAsync())
@@ -102,11 +109,65 @@ public class CatalogoParaEleventaTests
                 await db.SaveChangesAsync();
             }
             Assert.True(db.EncolarElCatalogo);
-            (await db.ConfiguracionesSucursal.SingleAsync()).ElPosMandaEnElCatalogo = false;
+            foreach (var estado in new[] { EstadoDelInterruptor.Apagado, EstadoDelInterruptor.TerminandoDeMandar })
+            {
+                interruptor.Estado = estado;
+                (await db.Precios.SingleAsync(p => p.VarianteId == c.Azul.Id && p.CantidadMinima == Cantidad.Piezas(1))).PrecioCentavos += 100;
+                await db.SaveChangesAsync();
+                Assert.DoesNotContain(await BandejaAsync(db), e => e.Estado == EstadoEnvioEleventa.Pendiente);
+            }
+
+            // Lo que se crea sí: su alta va en cualquier estado del interruptor (sección 3.2).
+            var verde = new Variante { ProductoId = c.Pluma.Id, Descripcion = "Verde" };
+            db.Variantes.Add(verde);
             await db.SaveChangesAsync();
-            (await db.Precios.SingleAsync(p => p.VarianteId == c.Azul.Id && p.CantidadMinima == Cantidad.Piezas(1))).PrecioCentavos = 1600;
+            Assert.Equal(verde.Id, (await BandejaAsync(db)).Single(e => e.Estado == EstadoEnvioEleventa.Pendiente).VarianteId);
+        }
+
+        // Sin que esta PC le escriba a eleventa lo del catálogo (sin la opción de la PC), nada entra, ni lo que se crea.
+        (interruptor.Estado, interruptor.DaDeAlta) = (EstadoDelInterruptor.Prendido, false);
+        await using (var db = b.Contexto())
+        {
+            db.Variantes.Add(new Variante { ProductoId = c.Pluma.Id, Descripcion = "Morada" });
+            (await db.Precios.SingleAsync(p => p.VarianteId == c.Azul.Id && p.CantidadMinima == Cantidad.Piezas(1))).PrecioCentavos += 100;
             await db.SaveChangesAsync();
-            Assert.DoesNotContain(await BandejaAsync(db), e => e.Estado == EstadoEnvioEleventa.Pendiente);
+            Assert.Single(await BandejaAsync(db), e => e.Estado == EstadoEnvioEleventa.Pendiente);
+        }
+    }
+
+    [Fact]
+    public async Task Lo_que_se_guarda_pidiendo_el_interruptor_no_se_guarda_si_ya_no_esta_prendido()
+    {
+        var (b, c) = await TiendaAsync();
+        await using var _ = b;
+        var interruptor = (InterruptorDePrueba)b.Interruptor!;
+        await using (var db = b.Contexto())
+        {
+            db.MapeosImportacion.Add(new MapeoImportacion { Origen = "eleventa", Entidad = nameof(Variante), IdOrigen = "345", IdNuevo = c.Azul.Id });
+            await db.SaveChangesAsync();
+        }
+
+        // Quien guarda lo de eleventa con el interruptor prendido lo dice; si al guardar ya no lo está, no se guarda nada (M8).
+        await using (var db = b.Contexto())
+        {
+            (await db.Precios.SingleAsync(p => p.VarianteId == c.Azul.Id && p.CantidadMinima == Cantidad.Piezas(1))).PrecioCentavos = 1300;
+            db.ConElInterruptor = true;
+            interruptor.Estado = EstadoDelInterruptor.Apagado;
+            await Assert.ThrowsAsync<InterruptorApagado>(() => db.SaveChangesAsync());
+            Assert.False(db.ConElInterruptor);
+        }
+        await using (var db = b.Contexto())
+        {
+            Assert.Equal(1200, (await db.Precios.SingleAsync(p => p.VarianteId == c.Azul.Id && p.CantidadMinima == Cantidad.Piezas(1))).PrecioCentavos);
+            Assert.Empty(await BandejaAsync(db));
+
+            // Prendido, se guarda y entra a la bandeja; la marca es de un solo guardado.
+            interruptor.Estado = EstadoDelInterruptor.Prendido;
+            (await db.Precios.SingleAsync(p => p.VarianteId == c.Azul.Id && p.CantidadMinima == Cantidad.Piezas(1))).PrecioCentavos = 1300;
+            db.ConElInterruptor = true;
+            await db.SaveChangesAsync();
+            Assert.False(db.ConElInterruptor);
+            Assert.Equal(c.Azul.Id, (await BandejaAsync(db)).Single().VarianteId);
         }
     }
 
@@ -426,24 +487,28 @@ public class CatalogoParaEleventaTests
     }
 
     [Fact]
-    public async Task Manda_el_interruptor_de_la_sucursal_de_esta_instalacion()
+    public async Task El_candado_del_catalogo_sale_del_interruptor_y_dice_que_se_apago_si_se_podia_prender()
     {
-        var (b, c) = await TiendaAsync(posManda: false);
-        await using var _ = b;
+        var (b, _) = await TiendaAsync(posManda: false);
+        await using var __ = b;
+        var interruptor = (InterruptorDePrueba)b.Interruptor!;
         await using var db = b.Contexto();
-        // Otra sucursal en la base, con el POS mandando: no es la de esta instalación.
-        var otra = new Sucursal { Clave = "S2", Nombre = "Sucursal 2" };
-        db.Sucursales.Add(otra);
-        db.ConfiguracionesSucursal.Add(new ConfiguracionSucursal { SucursalId = otra.Id, ElPosMandaEnElCatalogo = true });
-        await IdentidadDeLaInstalacion.FijarAsync(db, c.Matriz.Id);
-        await db.SaveChangesAsync();
 
-        Assert.False(await CatalogoParaEleventa.ElPosMandaAsync(db));
-        Assert.True(await TrastiendaEnElPiloto.CatalogoEnEleventaAsync(db, otra.Id, lecturaDeEleventa: true));
+        // Fuera del piloto no hay candado; en el piloto, sin el interruptor prendido, sí (también terminando de mandar).
+        Assert.False(await TrastiendaEnElPiloto.CatalogoEnEleventaAsync(db, lecturaDeEleventa: false));
+        Assert.True(await TrastiendaEnElPiloto.CatalogoEnEleventaAsync(db, lecturaDeEleventa: true));
+        interruptor.Estado = EstadoDelInterruptor.TerminandoDeMandar;
+        Assert.True(await TrastiendaEnElPiloto.CatalogoEnEleventaAsync(db, lecturaDeEleventa: true));
+        interruptor.Estado = EstadoDelInterruptor.Prendido;
+        Assert.False(await TrastiendaEnElPiloto.CatalogoEnEleventaAsync(db, lecturaDeEleventa: true));
 
-        (await db.ConfiguracionesSucursal.SingleAsync(x => x.SucursalId == c.Matriz.Id)).ElPosMandaEnElCatalogo = true;
-        await db.SaveChangesAsync();
-        Assert.True(await CatalogoParaEleventa.ElPosMandaAsync(db));
+        // El «no» al guardar: si esta PC lo puede prender, se apagó a media captura (la pantalla ofrece prenderlo otra vez); si no, se hace allá.
+        Assert.IsType<InterruptorApagado>(TrastiendaEnElPiloto.CandadoDelCatalogo(db));
+        interruptor.DaDeAlta = false;
+        Assert.Equal(TrastiendaEnElPiloto.ProductosEnEleventa, Assert.IsType<InvalidOperationException>(TrastiendaEnElPiloto.CandadoDelCatalogo(db)).Message);
+        // Sin el interruptor (una herramienta): candado en el piloto, como apagado.
+        await using var sinInterruptor = new PosDbContext(new DbContextOptionsBuilder<PosDbContext>().UseSqlite(db.Database.GetDbConnection()).Options);
+        Assert.True(await TrastiendaEnElPiloto.CatalogoEnEleventaAsync(sinInterruptor, lecturaDeEleventa: true));
     }
 
     [Fact]
@@ -501,16 +566,6 @@ public class CatalogoParaEleventaTests
     }
 
     [Fact]
-    public async Task Sin_que_el_pos_mande_no_se_pregunta_nada_mas()
-    {
-        var (b, _) = await TiendaAsync(posManda: false);
-        await using var __ = b;
-        await using var db = b.Contexto();
-
-        Assert.False(await CatalogoParaEleventa.ElPosMandaAsync(db));
-    }
-
-    [Fact]
     public async Task Apagarlo_no_descarta_lo_que_espera_ni_su_costo_a_mano()
     {
         var (b, c) = await TiendaAsync();
@@ -520,16 +575,15 @@ public class CatalogoParaEleventaTests
         db.Secuencias.Add(new Secuencia { Nombre = CatalogoParaEleventa.Encendido, Valor = b.Reloj.GetUtcNow().UtcDateTime.Ticks });
         await db.SaveChangesAsync();
 
-        // Con el POS mandando: un costo capturado a mano entra a la bandeja.
+        // Con el interruptor prendido: un costo capturado a mano entra a la bandeja.
         b.Reloj.Ahora = b.Reloj.Ahora.AddMinutes(1);
         db.CostosCapturados.Add(new CostoCapturado { VarianteId = c.Azul.Id, CostoUnitarioCentavos = 640, UsuarioId = Encargado.Id, FechaUtc = b.Reloj.GetUtcNow().UtcDateTime });
         await db.SaveChangesAsync();
-        // Se apaga: sigue esperando y llega con su costo (terminar el puente, sección 5, G2 a).
-        (await db.ConfiguracionesSucursal.SingleAsync()).ElPosMandaEnElCatalogo = false;
-        await db.SaveChangesAsync();
+        // Se apaga: sigue esperando, sostiene «Terminando de mandar», y llega con su costo (terminar el puente, sección 5, G2 a).
+        ((InterruptorDePrueba)b.Interruptor!).Estado = EstadoDelInterruptor.Apagado;
 
         Assert.Equal(EstadoEnvioEleventa.Pendiente, (await BandejaAsync(db)).Single().Estado);
-        Assert.Equal(new CatalogoSinMandar(1, 0), await CatalogoParaEleventa.PendientesAsync(db));
+        Assert.Equal((1, (string?)null), await PapeleriaPos.Servicio.InterruptorConEleventa.LoQueSostieneAsync(db, null));
         Assert.Equal(6.4m, (await CatalogoParaEleventa.ArmarAsync(db, c.Azul.Id, Ahora)).Producto!.CostoAMano);
     }
 
@@ -582,12 +636,12 @@ public class CatalogoParaEleventaTests
     }
 
     [Fact]
-    public async Task Lo_que_va_en_camino_cuenta_lo_que_espera_en_la_bandeja()
+    public async Task Terminando_de_mandar_lo_sostienen_los_cambios_de_lo_que_eleventa_tiene_no_un_alta_sola_ni_lo_por_revisar()
     {
         var (b, c) = await TiendaAsync();
         await using var _ = b;
         await using var db = b.Contexto();
-        Assert.Equal(new CatalogoSinMandar(0, 0), await CatalogoParaEleventa.PendientesAsync(db));
+        Assert.Equal((0, (string?)null), await PapeleriaPos.Servicio.InterruptorConEleventa.LoQueSostieneAsync(db, null));
 
         // La pluma azul ya está en eleventa; una roja, nueva aquí; un lápiz que eleventa tiene y quedó por revisar.
         var roja = new Variante { ProductoId = c.Pluma.Id, Descripcion = "Roja" };
@@ -602,8 +656,13 @@ public class CatalogoParaEleventaTests
         (await db.EnviosAEleventa.SingleAsync(e => e.VarianteId == hb.Id)).Estado = EstadoEnvioEleventa.PorRevisar;
         await db.SaveChangesAsync();
 
-        // Lo por revisar no va en camino: lo protege la lectura hasta que se resuelva, pero no llega solo.
-        Assert.Equal(new CatalogoSinMandar(1, 1), await CatalogoParaEleventa.PendientesAsync(db));
+        // El cambio de la azul lo sostiene; el alta sola de la roja no (N2, respuesta 2 de la revisora del PR 3), ni lo por revisar del lápiz:
+        // no llega solo, y lo protege la lectura hasta que se resuelva.
+        Assert.Equal(3, await db.EnviosAEleventa.CountAsync());
+        Assert.Equal(1, (await PapeleriaPos.Servicio.InterruptorConEleventa.LoQueSostieneAsync(db, null)).Faltan);
+        // Si la lectura no puede leer eleventa, dice por qué tarda.
+        Assert.Equal("eleventa no contesta desde las 16:31",
+            (await PapeleriaPos.Servicio.InterruptorConEleventa.LoQueSostieneAsync(db, HoraMexico.AUtc(new DateTime(2026, 12, 11, 16, 31, 0)))).Tardan);
     }
 
     [Fact]
@@ -722,27 +781,4 @@ public class CatalogoParaEleventaTests
         Assert.Equal("Producto «Pluma punto fino Azul (en eleventa: PLUMA PF AZUL)»", await CatalogoParaEleventa.QueEsAsync(db, envio));
     }
 
-    [Fact]
-    public async Task El_ensayo_no_cuenta_un_nombre_distinto_como_cambio()
-    {
-        var (b, c) = await TiendaAsync();
-        await using var _ = b;
-        await using var db = b.Contexto();
-        db.MapeosImportacion.AddRange(
-            new MapeoImportacion { Origen = "eleventa", Entidad = nameof(Variante), IdOrigen = "345", IdNuevo = c.Azul.Id },
-            new MapeoImportacion { Origen = "eleventa", Entidad = nameof(Departamento), IdOrigen = "5", IdNuevo = c.Escritura.Id });
-        (await db.CodigosBarras.SingleAsync()).Codigo = "PLU-AZ";
-        await db.SaveChangesAsync();
-        var e = new DatosEleventa
-        {
-            Departamentos = [new(5, "Escritura", true)],
-            Productos = [new(345, "PLU-AZ", "PLUMA PF AZUL", 'U', 1, 6, 12, 0, 5, false)],
-            Existencias = [],
-            Promociones = [],
-        };
-
-        var ensayo = await CatalogoParaEleventa.EnsayoAsync(db, e);
-
-        Assert.Equal(0, ensayo.Cambios);
-    }
 }

@@ -642,7 +642,7 @@ public sealed class RegistroCompras(PosDbContext db, bool lecturaDeEleventa = fa
             // Lo que no venía en la nota entra aquí a su último costo; a eleventa va sin costo capturado.
             recibido.Add(new(variante, c.Contado, costo, c.Nota.EsPositiva));
         }
-        // En el piloto, con «Recibir mercancía en el POS» (quien llama ya lo revisó): lo que entró al kardex va también a eleventa, como su F4.
+        // En el piloto, con el interruptor con eleventa prendido (quien llama ya lo revisó): lo que entró al kardex va también a eleventa, como su F4.
         if (moverExistencias && lecturaDeEleventa)
             await RecibirConEleventa.EncolarAsync(db, compra.Id, null, recibido, Ahora, ct);
 

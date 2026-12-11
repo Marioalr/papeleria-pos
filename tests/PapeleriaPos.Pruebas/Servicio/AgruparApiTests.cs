@@ -250,16 +250,8 @@ public class AgruparApiTests(ServicioDePrueba servicio) : IClassFixture<Servicio
         var vista = await Leer<VistaDeMoverDto>(await http.PostAsJsonAsync("api/catalogo/mover/vista", solicitud));
         Assert.Contains("En eleventa no cambia nada: allá sigue siendo «GOMA EJ MIGAJON».", vista.Notas);
 
-        // Con el POS mandando en el catálogo, tampoco: el departamento nuevo no baja (terminar el puente, sección 5, «Solo en altas»).
-        Guid sucursal;
-        await using (var db = servicio.Base())
-        {
-            sucursal = (await IdentidadDeLaInstalacion.SucursalAsync(db))!.Value;
-            var configuracion = await db.ConfiguracionesSucursal.SingleOrDefaultAsync(c => c.SucursalId == sucursal)
-                ?? db.ConfiguracionesSucursal.Add(new ConfiguracionSucursal { SucursalId = sucursal }).Entity;
-            configuracion.ElPosMandaEnElCatalogo = true;
-            await db.SaveChangesAsync();
-        }
+        // Con el interruptor con eleventa prendido, tampoco: el departamento nuevo no baja (terminar el puente, sección 5, «Solo en altas»).
+        await servicio.PrenderAsync();
         try
         {
             var conElPos = await Leer<VistaDeMoverDto>(await http.PostAsJsonAsync("api/catalogo/mover/vista", solicitud));
@@ -268,9 +260,7 @@ public class AgruparApiTests(ServicioDePrueba servicio) : IClassFixture<Servicio
         }
         finally
         {
-            await using var db = servicio.Base();
-            (await db.ConfiguracionesSucursal.SingleAsync(c => c.SucursalId == sucursal)).ElPosMandaEnElCatalogo = false;
-            await db.SaveChangesAsync();
+            servicio.Interruptor().ApagarParaPruebas();
         }
     }
 

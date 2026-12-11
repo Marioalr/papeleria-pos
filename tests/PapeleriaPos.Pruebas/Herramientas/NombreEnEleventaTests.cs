@@ -38,18 +38,14 @@ public sealed class NombreEnEleventaTests : IAsyncDisposable
         Promociones = [],
     };
 
-    /// <summary>Importada de eleventa (con o sin el POS mandando en el catálogo): el punto de partida de cada lectura.</summary>
+    /// <summary>Importada de eleventa (con o sin el interruptor con eleventa prendido): el punto de partida de cada lectura.</summary>
     private async Task ImportadaAsync(DatosEleventa inicial, bool posManda = false)
     {
         _base = await BaseEnMemoria.CrearAsync();
         await using (var lote = _base.Contexto())
             await GuardadoLote.GuardarAsync(ImportadorEleventa.Importar(inicial), lote);
-        if (!posManda)
-            return;
-        await using var db = _base.Contexto();
-        foreach (var sucursal in await db.Sucursales.ToListAsync())
-            db.ConfiguracionesSucursal.Add(new ConfiguracionSucursal { SucursalId = sucursal.Id, ElPosMandaEnElCatalogo = true });
-        await db.SaveChangesAsync();
+        if (posManda)
+            _base.Interruptor = new PapeleriaPos.Pruebas.Servicio.InterruptorDePrueba();
     }
 
     private DateTime Ahora => _base!.Reloj.GetUtcNow().UtcDateTime;

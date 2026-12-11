@@ -3,7 +3,6 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using PapeleriaPos.Datos;
 using PapeleriaPos.Eleventa;
-using PapeleriaPos.Nucleo.Configuracion;
 using PapeleriaPos.Nucleo.Ventas;
 using PapeleriaPos.Servicio;
 using static PapeleriaPos.Pruebas.Servicio.PilotoDePrueba;
@@ -11,14 +10,14 @@ using static PapeleriaPos.Pruebas.Servicio.PilotoDePrueba;
 namespace PapeleriaPos.Pruebas.Servicio;
 
 /// <summary>
-/// Las guardas de la bandeja para el catálogo (central-catalogo-unico.md, paso A3; terminar el puente, sección 5), sin Firebird: con el
-/// POS mandando, lo que se guarda entra a la bandeja en el mismo guardado; sin la opción de la PC (<c>Eleventa:CatalogoDesdeElPos</c>,
-/// apagada de fábrica) o mientras falte algo para encender (<see cref="RequisitosDelCatalogo"/>), ahí espera con su porqué y no se le
-/// escribe nada a eleventa. Con las dos, se intenta.
+/// Las guardas de la bandeja para el catálogo (central-catalogo-unico.md, paso A3; terminar el puente, sección 5), sin Firebird: lo que ya
+/// está en la bandeja, sin la opción de la PC (<c>Eleventa:CatalogoDesdeElPos</c>, apagada de fábrica) o mientras falte algo para encender
+/// (<see cref="RequisitosDelCatalogo"/>), ahí espera con su porqué y no se le escribe nada a eleventa. Con las dos, se intenta. Desde el
+/// interruptor con eleventa (PR 3) esta PC no encola nada del catálogo sin la opción: lo de estas pruebas entró antes de quitársela.
 /// </summary>
 public sealed class CatalogoEnLaBandejaTests
 {
-    /// <summary>Con el POS mandando, se guarda un precio y se piden unas vueltas: cómo quedó su envío.</summary>
+    /// <summary>Un precio que ya espera en la bandeja, y unas vueltas pedidas: cómo quedó su envío.</summary>
     private static async Task<EnvioAEleventa> UnCambioAsync(bool opcion, bool sinRequisitos)
     {
         var ajustes = Ajustes().Append(("Eleventa:CatalogoDesdeElPos", opcion ? "true" : "false")).ToArray();
@@ -26,7 +25,6 @@ public sealed class CatalogoEnLaBandejaTests
         {
             s.AddSingleton(new RequisitosDelCatalogo(sinRequisitos ? [] : ["Algo por hacer antes de encender"]));
         }, ajustes);
-        await PrenderAsync(servicio);
         var variante = await UnPrecioAsync(servicio);
         var http = servicio.Fabrica.CreateClient();
         // Unas vueltas pedidas: si se va a intentar, se intenta en la primera.
@@ -43,21 +41,9 @@ public sealed class CatalogoEnLaBandejaTests
         return await lectura.EnviosAEleventa.AsNoTracking().SingleAsync(e => e.Tipo == TipoEnvioEleventa.Producto && e.VarianteId == variante);
     }
 
-    /// <summary>La sucursal de la instalación, con el POS mandando en el catálogo (prendido a mano en la base).</summary>
-    private static async Task PrenderAsync(ServicioDePrueba servicio)
-    {
-        await using var db = servicio.Base();
-        var sucursal = await IdentidadDeLaInstalacion.SucursalRequeridaAsync(db);
-        if (await db.ConfiguracionesSucursal.SingleOrDefaultAsync(c => c.SucursalId == sucursal) is { } ya)
-            ya.ElPosMandaEnElCatalogo = true;
-        else
-            db.ConfiguracionesSucursal.Add(new ConfiguracionSucursal { SucursalId = sucursal, ElPosMandaEnElCatalogo = true });
-        await db.SaveChangesAsync();
-    }
-
     /// <summary>
-    /// Un cambio de precio de una variante de mercancía del catálogo sembrado, que eleventa ya tiene (su emparejado va en el mismo guardado):
-    /// entra a la bandeja al guardarse.
+    /// Un cambio de precio de una variante de mercancía del catálogo sembrado, que eleventa ya tiene (su emparejado va en el mismo guardado),
+    /// y su envío en la bandeja, como si hubiera entrado con el interruptor prendido y la opción de la PC (que después se le quitó).
     /// </summary>
     private static async Task<Guid> UnPrecioAsync(ServicioDePrueba servicio)
     {
@@ -71,6 +57,7 @@ public sealed class CatalogoEnLaBandejaTests
                 Origen = "eleventa", Entidad = "Variante", IdOrigen = Random.Shared.Next(900_000, 999_999).ToString(), IdNuevo = precio.VarianteId,
             });
         precio.PrecioCentavos += 100;
+        await CatalogoParaEleventa.PonerAsync(db, [precio.VarianteId], DateTime.UtcNow, default);
         await db.SaveChangesAsync();
         return precio.VarianteId;
     }
@@ -84,11 +71,11 @@ public sealed class CatalogoEnLaBandejaTests
     }
 
     [Fact]
-    public async Task Prendido_pero_sin_la_opcion_de_la_pc_lo_dice_un_aviso_propio()
+    public async Task Sin_la_opcion_de_la_pc_y_con_algo_del_catalogo_esperando_lo_dice_un_aviso_propio()
     {
         var ajustes = Ajustes().Append(("Eleventa:CatalogoDesdeElPos", "false")).ToArray();
         await using var servicio = await ServicioDePrueba.CrearAsync(s => s.AddSingleton(new RequisitosDelCatalogo([])), ajustes);
-        await PrenderAsync(servicio);
+        await UnPrecioAsync(servicio);
         Guid sucursal;
         await using (var db = servicio.Base())
             sucursal = await IdentidadDeLaInstalacion.SucursalRequeridaAsync(db);
@@ -126,7 +113,7 @@ public sealed class CatalogoEnLaBandejaTests
     public void De_fabrica_la_opcion_esta_apagada_y_ya_no_falta_nada_para_encender()
     {
         Assert.False(new OpcionesEleventa().CatalogoDesdeElPos);
-        // Desde R2 la mercancía se recibe en el POS («Recibir mercancía en el POS»): ya no falta nada. La opción de la PC sigue apagada.
+        // Desde R2 la mercancía se recibe en el POS (hoy, con el interruptor con eleventa): ya no falta nada. La opción de la PC sigue apagada.
         Assert.Empty(RequisitosDelCatalogo.DelCodigo.Faltan);
     }
 
@@ -136,7 +123,6 @@ public sealed class CatalogoEnLaBandejaTests
         // Eleventa no contesta (el puerto 1): lo del catálogo falla por la red.
         var ajustes = Ajustes().Append(("Eleventa:CatalogoDesdeElPos", "true")).ToArray();
         await using var servicio = await ServicioDePrueba.CrearAsync(s => s.AddSingleton(new RequisitosDelCatalogo([])), ajustes);
-        await PrenderAsync(servicio);
         await UnPrecioAsync(servicio);
         var http = servicio.Fabrica.CreateClient();
         // Hasta tres minutos (con las dos suites a la vez, una vuelta puede tardar).

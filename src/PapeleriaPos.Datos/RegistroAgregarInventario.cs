@@ -20,7 +20,7 @@ namespace PapeleriaPos.Datos;
 /// <item>Con el permiso «Agregar inventario» en «Puede». El costo lo ve y lo cambia quien ve los costos
 /// (<see cref="RegistroCatalogo.VeCostosAsync"/>); los demás agregan al costo de ese momento, y si mandan uno se rechaza.</item>
 /// <item>En el piloto con eleventa (<paramref name="lecturaDeEleventa"/>) no se hace: el inventario se lleva en eleventa
-/// (<see cref="TrastiendaEnElPiloto"/>). El permiso va primero. Salvo con «Recibir mercancía en el POS» prendido y el puente escribiendo
+/// (<see cref="TrastiendaEnElPiloto"/>). El permiso va primero. Salvo con el «Interruptor con eleventa» prendido y el puente escribiendo
 /// (<paramref name="aEleventa"/>): entonces se agrega como fuera del piloto y va a eleventa como su F4 (<see cref="RecibirConEleventa"/>).</item>
 /// <item>No se deshace: lo equivocado se corrige con un ajuste, como en eleventa.</item>
 /// </list>
@@ -147,7 +147,7 @@ public sealed class RegistroAgregarInventario(PosDbContext db, bool lecturaDeEle
         await inventario.AgregarAsync(Kardex.Entrada(s.SucursalId, variante, TipoMovimiento.AgregarInventario, cantidad, entrada.CostoCentavos, ahora,
             documentoTipo: nameof(EntradaInventario), documentoId: entrada.Id), ct);
         db.EntradasInventario.Add(entrada);
-        // En el piloto, con «Recibir mercancía en el POS» (ya revisado en PuedeAsync): va también a eleventa, como su F4.
+        // En el piloto, con el interruptor con eleventa prendido (ya revisado en PuedeAsync): va también a eleventa, como su F4.
         if (lecturaDeEleventa)
             await RecibirConEleventa.EncolarAsync(db, null, entrada.Id, [new(variante, cantidad, entrada.CostoCentavos, entrada.CostoEscrito)], ahora, ct);
         var despues = await db.Existencias.FindAsync([s.SucursalId, variante.Id], ct)

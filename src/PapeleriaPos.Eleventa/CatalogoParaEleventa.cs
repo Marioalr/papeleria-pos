@@ -14,12 +14,13 @@ namespace PapeleriaPos.Eleventa;
 public sealed record ProductoArmado(ProductoParaEleventa? Producto, string? PorRevisar, bool Descartada = false);
 
 /// <summary>
-/// El catálogo hacia eleventa cuando el POS manda en él (docs/propuestas/central-catalogo-unico.md, decisión 3 y paso A3;
+/// El catálogo hacia eleventa desde el POS (docs/propuestas/central-catalogo-unico.md, decisión 3 y paso A3;
 /// docs/migracion-eleventa.md, «El catálogo, mandado a eleventa»; terminar el puente, docs/propuestas/puente-terminacion.md, sección 5):
 /// cada variante que se guarda aquí entra a la bandeja en el mismo guardado (<see cref="BandejaDelCatalogo"/>,
 /// <see cref="TipoEnvioEleventa.Producto"/>), y el puente la pone en eleventa con
 /// <see cref="EnvioEleventa.PonerProductoAsync(FirebirdSql.Data.FirebirdClient.FbConnection, CajaEnEleventa, ProductoParaEleventa, CancellationToken)"/>.
-/// Lo que está en la bandeja se manda siempre, aunque se apague. Los departamentos solo se crean allá dentro de un alta. Aquí está lo que
+/// Lo que está en la bandeja se manda siempre, con el «Interruptor con eleventa» como esté. Los departamentos solo se crean allá dentro de un
+/// alta. Aquí está lo que
 /// une las dos puntas: cómo se arma con lo que dice el POS al mandarlo, y qué se guarda al entrar (su <c>PRODUCTOS.ID</c>, el departamento
 /// emparejado). Todo es de la sucursal de esta instalación (<see cref="IdentidadDeLaInstalacion"/>), que es la de su eleventa. Solo sirve
 /// para convivir con eleventa: se quita al dejarlo.
@@ -28,8 +29,9 @@ public static class CatalogoParaEleventa
 {
     /// <summary>
     /// Cuándo (en ticks, UTC) mandó el POS en el catálogo por primera vez. Del costo de lo que ya está en eleventa solo cuenta uno capturado a
-    /// mano después (el de eleventa lo deja su recepción de mercancía, que con «Costo Promedio» lo recalcula). Se pone al prender «El POS
-    /// manda» si no estaba, y ya no se quita: lo que se guardó con el POS mandando llega aunque se apague (terminar el puente, sección 5).
+    /// mano después (el de eleventa lo deja su recepción de mercancía, que con «Costo Promedio» lo recalcula). Se pone al prender el
+    /// «Interruptor con eleventa» (antes, «El POS manda») si no estaba, y ya no se quita: lo que se guardó con él prendido llega aunque se
+    /// apague (terminar el puente, sección 5).
     /// </summary>
     public const string Encendido = "catalogo-encendido";
 
@@ -50,12 +52,12 @@ public static class CatalogoParaEleventa
     public const string ClaveSinLaOpcion = "catalogo-sin-la-opcion";
 
     /// <summary>
-    /// Lo que todavía falta para poder prender «el POS manda en el catálogo»: mientras haya algo, la bandeja no pone nada del catálogo
-    /// (aunque alguien prenda el interruptor a mano en la base). Además hace falta la opción de la PC (<c>Eleventa:CatalogoDesdeElPos</c>,
-    /// apagada de fábrica). Cada paso que lo resuelve lo quita (central-catalogo-unico.md, «Para poder encender»).
+    /// Lo que todavía falta para poder prender el «Interruptor con eleventa» (antes, «el POS manda en el catálogo»): mientras haya algo, la
+    /// bandeja no pone nada del catálogo. Además hace falta la opción de la PC (<c>Eleventa:CatalogoDesdeElPos</c>, apagada de fábrica). Cada
+    /// paso que lo resuelve lo quita (central-catalogo-unico.md, «Para poder encender»).
     /// </summary>
     /// <remarks>
-    /// Vacía desde R2 (docs/propuestas/recibir-mercancia-con-eleventa.md): con «Recibir mercancía en el POS» la mercancía ya se recibe aquí, así que
+    /// Vacía desde R2 (docs/propuestas/recibir-mercancia-con-eleventa.md): la mercancía ya se recibe aquí (hoy, con el interruptor prendido), así que
     /// la advertencia de no recibir en eleventa ya no deja la tienda sin dónde recibir. Lo que pedía la segunda revisión del #278 para quitarlo
     /// (los especiales de eleventa protegidos, la configuración que no cuenta como rechazo y el departamento desactivado que se empareja sin
     /// borrarse) entró con #302.
@@ -70,9 +72,6 @@ public static class CatalogoParaEleventa
     /// departamento y las ventas con artículo común. Desde aquí no se renombran ni se borran, aunque estén emparejados.
     /// </summary>
     public static bool EsEspecial(string nombre) => ReglasEleventa.EsSinDepartamento(nombre) || ReglasEleventa.EsDeComunes(nombre);
-
-    /// <summary>Si en la sucursal de esta instalación el POS manda en el catálogo: entonces el catálogo baja a eleventa.</summary>
-    public static Task<bool> ElPosMandaAsync(PosDbContext db, CancellationToken ct = default) => TrastiendaEnElPiloto.ElPosMandaAquiAsync(db, ct);
 
     /// <summary>
     /// Las variantes a las que la lectura no les pisa nada del catálogo, en los dos modos (terminar el puente, secciones 5 y 7, G2 c): las que
@@ -103,155 +102,9 @@ public static class CatalogoParaEleventa
         return porRevisar.Where(p => ultimoDe.GetValueOrDefault(p.Variante) == p.CreadoUtc).Select(p => p.Variante).ToHashSet();
     }
 
-    /// <summary>
-    /// El ensayo en seco de prender «el POS manda»: con lo que eleventa tiene ahora (<paramref name="e"/>, leído en vivo) y lo que dice el
-    /// POS, qué cambiaría la primera vez, sin escribir nada. Cuenta altas, cambios (nombre, precio, departamento), bajas, lo que quedaría por
-    /// revisar (código distinto, kilo, sin precio) y los departamentos que se crearían; con unos ejemplos para verlos.
-    /// </summary>
-    public static async Task<EnsayoDelCatalogo> EnsayoAsync(PosDbContext db, DatosEleventa e, int ejemplos = 40, CancellationToken ct = default)
-    {
-        var productos = await db.Productos.AsNoTracking().Where(p => p.Tipo == TipoProducto.Mercancia).ToDictionaryAsync(p => p.Id, ct);
-        var variantes = await db.Variantes.AsNoTracking().Where(v => v.JuntadaEnId == null && productos.Keys.Contains(v.ProductoId)).ToListAsync(ct);
-        // Como el puente (ArmarAsync): los de fábrica primero, que es el que lleva un alta.
-        var codigos = (await db.CodigosBarras.AsNoTracking().Where(c => c.Presentacion!.EsBase).Select(c => new { c.Presentacion!.VarianteId, c.Codigo, c.Origen })
-                .ToListAsync(ct))
-            .OrderBy(c => c.Origen != OrigenCodigo.Fabrica).ThenBy(c => c.Codigo, StringComparer.Ordinal).ToLookup(c => c.VarianteId, c => c.Codigo);
-        var menudeos = (await db.Precios.AsNoTracking().Where(p => p.SucursalId == null && p.PresentacionId == null).ToListAsync(ct))
-            .Where(p => p.CantidadMinima == Una).GroupBy(p => p.VarianteId).ToDictionary(g => g.Key, g => g.First().PrecioCentavos);
-        var mapeos = await db.MapeosImportacion.AsNoTracking().Where(m => m.Origen == Origen && (m.Entidad == nameof(Variante) || m.Entidad == nameof(Departamento)))
-            .ToListAsync(ct);
-        var deEleventa = mapeos.Where(m => m.Entidad == nameof(Variante)).GroupBy(m => m.IdNuevo).ToDictionary(g => g.Key, g => Primero(g.Select(m => m.IdOrigen)));
-        var departamentos = await db.Departamentos.AsNoTracking().ToDictionaryAsync(d => d.Id, ct);
-        var filas = e.Productos.GroupBy(f => f.Id).ToDictionary(g => g.Key, g => g.First());
-        var activosAlla = e.Departamentos.Where(d => d.Activo).ToList();
-        // El emparejado que usa el puente: de los de allá, el activo de número más bajo (EmparejadoActivo).
-        var deptoDe = mapeos.Where(m => m.Entidad == nameof(Departamento)).GroupBy(m => m.IdNuevo)
-            .ToDictionary(g => g.Key, g => EmparejadoActivo(Todos(g.Select(m => m.IdOrigen)), id => activosAlla.Any(a => a.Id == id)));
-        var sinAlla = activosAlla.Any(a => ReglasEleventa.EsSinDepartamento(a.Nombre));
-        var r = new EnsayoDelCatalogo();
-        var nuevos = new HashSet<Guid>();
-        void Ejemplo(string texto)
-        {
-            if (r.Ejemplos.Count < ejemplos)
-                r.Ejemplos.Add(texto);
-        }
-        // Como el puente (EnvioEleventa.DepartamentoAsync): el emparejado si sigue activo allá, el «- Sin Departamento -» para el de aquí sin
-        // departamento, o el activo que se llame igual.
-        int? DeptoAlla(Guid id)
-        {
-            if (deptoDe.GetValueOrDefault(id) is { } suyo)
-                return suyo;
-            if (!departamentos.TryGetValue(id, out var d))
-                return null;
-            if (ReglasEleventa.EsSinDepartamento(d.Nombre))
-                return activosAlla.Where(a => ReglasEleventa.EsSinDepartamento(a.Nombre)).OrderBy(a => a.Id).FirstOrDefault()?.Id;
-            return activosAlla.FirstOrDefault(a => Departamento.MismoNombre(a.Nombre, d.Nombre)) is { } igual ? igual.Id : null;
-        }
-        // Los departamentos de allá no se renombran ni se borran desde aquí (terminar el puente, sección 5, «Solo en altas»): solo se crean
-        // dentro de un alta.
-        foreach (var v in variantes.OrderBy(v => productos[v.ProductoId].Nombre, StringComparer.CurrentCulture))
-        {
-            var producto = productos[v.ProductoId];
-            var nombre = string.IsNullOrWhiteSpace(v.Descripcion) ? producto.Nombre.Trim() : $"{producto.Nombre.Trim()} {v.Descripcion.Trim()}";
-            var activo = producto.Activo && v.Activa;
-            var fila = deEleventa.GetValueOrDefault(v.Id) is { } id ? filas.GetValueOrDefault(id) : null;
-            if (!activo)
-            {
-                if (fila is { Eliminado: false })
-                {
-                    r.Bajas++;
-                    Ejemplo($"Baja: {nombre}");
-                }
-                continue;
-            }
-            if (v.UnidadBase == UnidadBase.Kilogramo || !menudeos.ContainsKey(v.Id))
-            {
-                r.PorRevisar++;
-                Ejemplo($"Por revisar: {nombre} ({(v.UnidadBase == UnidadBase.Kilogramo ? "por kilo" : "sin precio por pieza")})");
-                continue;
-            }
-            var depto = DeptoAlla(producto.DepartamentoId);
-            // Como el puente: lo de aquí sin departamento necesita el «- Sin Departamento -» activo de allá, y sin él no se escribe.
-            if (depto is null && !sinAlla && departamentos.TryGetValue(producto.DepartamentoId, out var suyoAqui) && ReglasEleventa.EsSinDepartamento(suyoAqui.Nombre))
-            {
-                r.PorRevisar++;
-                Ejemplo($"Por revisar: {nombre} (sin «- Sin Departamento -» activo en eleventa)");
-                continue;
-            }
-            if (depto is null && departamentos.TryGetValue(producto.DepartamentoId, out var dep) && nuevos.Add(dep.Id))
-            {
-                if (ReglasEleventa.EsSinDepartamento(dep.Nombre))
-                    Ejemplo("Sin «- Sin Departamento -» activo en eleventa: lo que no tiene departamento no se escribe");
-                else if (Departamento.NombreLimpio(dep.Nombre).Length > EnvioEleventa.LargoDelDepartamento)
-                {
-                    r.PorRevisar++;
-                    Ejemplo($"Departamento que no cabe en {EnvioEleventa.LargoDelDepartamento} letras (no se crea): {dep.Nombre}");
-                }
-                else
-                {
-                    r.DepartamentosNuevos++;
-                    Ejemplo($"Departamento nuevo: {dep.Nombre}");
-                }
-            }
-            if (fila is null || fila.Eliminado)
-            {
-                if (v.UnidadBase is UnidadBase.Litro or UnidadBase.PiezaAGranel)
-                {
-                    r.PorRevisar++;
-                    Ejemplo($"Por revisar: {nombre} (alta a granel por {(v.UnidadBase == UnidadBase.Litro ? "litro" : "pieza")}, sin observar en eleventa)");
-                    continue;
-                }
-                // Como el puente: sin código, o con uno que eleventa no vende, no se da de alta; y uno que se queda sin departamento allá
-                // (no cabe, o no hay) va al «- Sin Departamento -».
-                var codigo = codigos[v.Id].FirstOrDefault();
-                if (codigo is null || codigo.Length > EnvioEleventa.LargoDelCodigo || depto is null && !sinAlla)
-                {
-                    r.PorRevisar++;
-                    Ejemplo($"Por revisar: {nombre} ({(codigo is null ? "sin código" : codigo.Length > EnvioEleventa.LargoDelCodigo
-                        ? $"el código {codigo} es de más de {EnvioEleventa.LargoDelCodigo} letras" : "sin «- Sin Departamento -» activo en eleventa")})");
-                    continue;
-                }
-                r.Altas++;
-                Ejemplo($"Alta: {nombre} ({codigo})");
-                continue;
-            }
-            if (!codigos[v.Id].Contains(fila.Codigo.Trim(), StringComparer.Ordinal))
-            {
-                r.PorRevisar++;
-                Ejemplo($"Por revisar: {nombre} (en eleventa tiene el código {fila.Codigo.Trim()})");
-                continue;
-            }
-            // El nombre no cuenta: el puente ya no lo escribe en lo que está allá (terminar el puente, sección 1).
-            var que = new List<string>();
-            if (ReglasEleventa.Centavos(fila.Precio) != menudeos[v.Id])
-                que.Add($"precio {ReglasEleventa.Centavos(fila.Precio) / 100m:$#,##0.00} → {menudeos[v.Id] / 100m:$#,##0.00}");
-            // El departamento tampoco: a lo que ya está allá no se le cambia (sección 5, «Solo en altas»).
-            if (que.Count == 0)
-                continue;
-            r.Cambios++;
-            Ejemplo($"Cambio: {nombre}: {string.Join(", ", que)}");
-        }
-        return r;
-    }
-
     /// <summary>Pone en la bandeja esas variantes (solo las de mercancía que no esperan ya); no guarda. Regresa cuántas entraron.</summary>
     public static Task<int> PonerAsync(PosDbContext db, IReadOnlyCollection<Guid> variantes, DateTime ahoraUtc, CancellationToken ct) =>
         BandejaDelCatalogo.PonerAsync(db, variantes, ahoraUtc, ct);
-
-    /// <summary>
-    /// Lo del catálogo que todavía va en camino a eleventa: lo que espera en la bandeja. Apagar «El POS manda» ya no lo descarta: llega igual
-    /// (terminar el puente, sección 5, G2 a). De eso, los productos que eleventa todavía no tiene: van como alta.
-    /// </summary>
-    public static async Task<CatalogoSinMandar> PendientesAsync(PosDbContext db, CancellationToken ct = default)
-    {
-        var variantes = (await db.EnviosAEleventa.AsNoTracking()
-            .Where(e => e.Tipo == TipoEnvioEleventa.Producto && e.Estado == EstadoEnvioEleventa.Pendiente && e.VarianteId != null)
-            .Select(e => e.VarianteId!.Value).ToListAsync(ct)).ToHashSet();
-        var conEleventa = (await db.MapeosImportacion.AsNoTracking().Where(m => m.Origen == Origen && m.Entidad == nameof(Variante))
-            .Select(m => m.IdNuevo).Distinct().ToListAsync(ct)).ToHashSet();
-        var nuevos = variantes.Count(v => !conEleventa.Contains(v));
-        return new CatalogoSinMandar(variantes.Count - nuevos, nuevos);
-    }
 
     /// <summary>El <c>PRODUCTOS.ID</c> de eleventa de una variante (si la depuración juntó dos, el primero que se dio de alta allá).</summary>
     public static async Task<int?> ProductoDeEleventaAsync(PosDbContext db, Guid varianteId, CancellationToken ct = default) =>
@@ -483,32 +336,4 @@ public static class CatalogoParaEleventa
             ? "Producto del catálogo"
             : $"Producto «{NombresConEleventa.ConElDeEleventa(NombresConEleventa.DeAqui(v.Nombre, v.Descripcion), v.NombreEnEleventa)}»";
     }
-}
-
-/// <summary>Lo del catálogo que se pierde al apagar «el POS manda» (<see cref="CatalogoParaEleventa.PendientesAsync"/>).</summary>
-/// <param name="Cambios">Cambios (de productos que eleventa ya tiene y de departamentos) que no llegaron a eleventa.</param>
-/// <param name="Nuevos">Productos dados de alta aquí que eleventa no tiene: se quedan solo en el POS.</param>
-public sealed record CatalogoSinMandar(int Cambios, int Nuevos)
-{
-    public int Total => Cambios + Nuevos;
-}
-
-/// <summary>Lo que cambiaría en eleventa al prender «el POS manda» (<see cref="CatalogoParaEleventa.EnsayoAsync"/>).</summary>
-public sealed class EnsayoDelCatalogo
-{
-    public int Altas { get; set; }
-    public int Cambios { get; set; }
-    public int Bajas { get; set; }
-    public int PorRevisar { get; set; }
-
-    /// <summary>Los que se crearían allá (sin los de más de 20 letras, que no se crean: van en <see cref="PorRevisar"/>).</summary>
-    public int DepartamentosNuevos { get; set; }
-
-    /// <summary>Los emparejados que la primera pasada renombra allá.</summary>
-    public int DepartamentosRenombrados { get; set; }
-
-    /// <summary>Los emparejados que se borrarían allá (con sus productos al «- Sin Departamento -»).</summary>
-    public int DepartamentosBorrados { get; set; }
-
-    public List<string> Ejemplos { get; } = [];
 }
