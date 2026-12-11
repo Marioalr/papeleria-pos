@@ -72,7 +72,7 @@
 | Pruebas | xUnit. Lo que el puente escribe en eleventa se prueba contra un Firebird 2.5 que corre en el CI (dueño, 2026-12-03, A3-01: «Opción a»; por hacer) |
 | Datos reales | Nunca entran al repositorio. Viven fuera de él, en `Documents\TPV` de la máquina de desarrollo |
 | Reglas por producto | **Pocas** (dueño, 2026-12-01): nada de casillas ni descuentos automáticos que valgan para un producto y no para otro. Lo que hay que conciliar (copias, lo impreso sin PC, servicios) va como números lado a lado en un reporte o una bitácora, y el dueño los lee. Una regla nueva, solo si no hay una opción más simple, y diciendo por qué ([bitácora de copias](propuestas/cuenta-de-copias.md)) |
-| Migración | El inventario **se depura** al pasar al POS nuevo: el catálogo y las existencias de eleventa son punto de partida, no se conservan tal cual. Si un producto cambia de nombre, el de eleventa queda como su sinónimo, para que el que se recuerda lo siga encontrando (2026-10-10). ~~Las existencias de arranque salen del conteo físico.~~ **Sin día D (dueño, 2026-11-28 y 2026-11-30):** eleventa se deja poco a poco y las existencias no se reemplazan de un jalón: se cuentan por partes, con el conteo cíclico ([catálogo único, decisión 5](propuestas/central-catalogo-unico.md#5-las-existencias-no-necesitan-día-d)). Antes, el piloto: la caja 2 vende con el POS nuevo y manda cada venta a eleventa, que sigue siendo el oficial (2026-10-10, [convivencia](migracion-eleventa.md#el-piloto-convivencia-con-eleventa)) |
+| Migración | El inventario **se depura** al pasar al POS nuevo: el catálogo y las existencias de eleventa son punto de partida, no se conservan tal cual. Si un producto cambia de nombre, el de eleventa queda como su sinónimo, para que el que se recuerda lo siga encontrando (2026-10-10); con la terminación del puente, cada variante guarda su nombre en eleventa y la búsqueda también lo encuentra por él, con la caja principal en línea ([terminar el puente](#2026-12-04-terminar-el-puente-con-eleventa)). ~~Las existencias de arranque salen del conteo físico.~~ **Sin día D (dueño, 2026-11-28 y 2026-11-30):** eleventa se deja poco a poco y las existencias no se reemplazan de un jalón: se cuentan por partes, con el conteo cíclico ([catálogo único, decisión 5](propuestas/central-catalogo-unico.md#5-las-existencias-no-necesitan-día-d)). Antes, el piloto: la caja 2 vende con el POS nuevo y manda cada venta a eleventa, que sigue siendo el oficial (2026-10-10, [convivencia](migracion-eleventa.md#el-piloto-convivencia-con-eleventa)) |
 | Diagnóstico | Se entrega en Excel, una hoja por análisis |
 | Precios | Precio al público con IVA incluido; el desglose de impuestos se guarda aparte. Precio por unidad base: el paquete cuesta las piezas que trae, salvo excepción. Por sucursal: pospuesto con la multisucursal (el modelo ya lo permite) |
 | Impuestos | IVA 16 %, 0 % o exento; sin IEPS |
@@ -136,6 +136,7 @@ central y la 7 quedan pospuestos.
    - El historial de eleventa va en tablas propias de "histórico importado", sin mezclarse con las ventas del POS
      (no tiene folios por caja, turnos ni cortes).
    - Los productos se importan como variantes sueltas; agruparlas ("Lapicero azul" + "Lapicero rojo") se hace después.
+     Con la terminación del puente, en la ficha: «Mover a otro producto…» ([abajo](#2026-12-04-terminar-el-puente-con-eleventa)).
 2. **Diagnóstico en Excel**, primero sobre los datos ficticios.
 3. **Al final, prueba con datos reales:** importación desde una copia de eleventa y el diagnóstico con esos datos.
    - Fechas de eleventa: vienen en hora local; se pasan a UTC con la zona de Ciudad de México (con horario de verano
@@ -504,7 +505,8 @@ la ventana de cobro y la barra de eleventa. El menú del usuario tiene «Cambiar
 a la entrada. Ctrl+U cambia de usuario también con una ventana o un panel abiertos, y F1 regresa a vender desde lo que va
 encima del ticket. «Productos e inventario, sin cortar» lleva arriba la barra de la venta (Productos F3, Inventario F4,
 Clientes y el menú del usuario). Un código que no existe ofrece, según los permisos, «Darlo de alta aquí» y «Venderlo
-como artículo común».
+como artículo común». «Darlo de alta aquí» se quita con la terminación del puente (el dueño, 2026-12-04: «esa función no la necesito»;
+[abajo](#2026-12-04-terminar-el-puente-con-eleventa)).
 
 **Avance (2026-10-14), entrega 6: la entrada y el corte,** como en el [prototipo](propuesta-interfaz/prototipo.html):
 - **«¿Quién atiende?»:** una ficha por cada usuario activo de la sucursal (y el dueño), con su letra y lo que puede
@@ -2748,7 +2750,7 @@ eleventa y la lectura ponía sus mínimos cada vez).
 | Tema | Decisión | Estado | Dónde |
 |---|---|---|---|
 | Mínimo y máximo | En el piloto los pone el POS. La lectura ya no pone `DINVMINIMO` y `DINVMAXIMO` en lo que ya está aquí; un producto nuevo de eleventa toma los suyos una vez, como la importación final. La ficha (F3) y «Productos en Excel» los cambian | Del dueño | `SincronizacionEleventa.cs`, `RegistroCatalogo.cs` |
-| Departamentos | En el piloto el POS manda en el departamento de cada producto y en los departamentos mismos. La lectura no mueve lo que ya está aquí ni renombra, activa o desactiva un departamento de aquí; crea el departamento nuevo de eleventa cuando llega un producto nuevo en él, o usa el de aquí que se llama igual. F3 › Departamentos funciona en el piloto. El puente sigue escribiendo el `DEPT` de allá (`EnvioEleventa.cs`) | Del dueño | `SincronizacionEleventa.cs`, `RegistroDepartamentos.cs` |
+| Departamentos | En el piloto el POS manda en el departamento de cada producto y en los departamentos mismos. La lectura no mueve lo que ya está aquí ni renombra, activa o desactiva un departamento de aquí; crea el departamento nuevo de eleventa cuando llega un producto nuevo en él, o usa el de aquí que se llama igual. F3 › Departamentos funciona en el piloto. El puente sigue escribiendo el `DEPT` de allá (`EnvioEleventa.cs`). Con la terminación del puente, el departamento baja a eleventa solo en un alta (el dueño, 2026-12-04: «Solo en altas») | Del dueño | `SincronizacionEleventa.cs`, `RegistroDepartamentos.cs` |
 | Un departamento nuevo de eleventa sin productos nuevos | No se crea aquí: solo cuando llega un producto nuevo en él, para no regresar los departamentos viejos al reparto | Decidido, por revisar | `SincronizacionEleventa.cs` |
 | Un producto nuevo en un departamento que aquí se desactivó | Llega ahí, con un aviso para pasarlo a otro en F3 | Decidido, por revisar | `SincronizacionEleventa.cs` |
 | «Productos en Excel» en el piloto | Se importa solo el mínimo, el máximo, el departamento (también uno nuevo) y la marca de lo que ya está aquí; la vista lo dice una vez. Lo demás del archivo se ignora y un producto nuevo no se da de alta. La marca entra porque la lectura no la toca y F3 ya la cambiaba. El mayoreo no entra: sus columnas traen también las promociones de eleventa, que pone la lectura. La hoja «Presentaciones» tampoco: sus códigos y precios siguen en F3 | Lo de la marca, el mayoreo y las presentaciones: decidido, por revisar | `PlanDeImportacion.cs` |
@@ -3460,6 +3462,40 @@ del repositorio):
 | El central | No se enciende en el periodo. Lo que se limpie en la matriz es lo que tendrá su catálogo ([catálogo único, decisión 1](propuestas/central-catalogo-unico.md#1-el-catálogo-maestro-es-el-de-la-matriz)). Los departamentos se ordenan desde el central | — |
 | La tienda | En la matriz, mientras se cuenta, no se instala nada que toque el conteo, el puente ni la conexión de los celulares. Lo demás va en un instalador de fin de semana, con el sí del dueño | — |
 
+### 2026-12-04: terminar el puente con eleventa
+
+El dueño pidió el 2026-12-04 que se note todavía menos la diferencia entre usar el POS y usar eleventa. Aprobó el diseño
+(«Aprobada») y sus maquetas («Aprobadas»), con el visto bueno de la sesión que fusiona ([diseño](propuestas/puente-terminacion.md)).
+El código arrancó el 2026-12-11 (el dueño: «Sí, arráncalo»).
+
+| Qué | Cómo | Dónde |
+|---|---|---|
+| Los nombres | Cada producto tiene su nombre en el POS, y eleventa conserva el suyo: cada variante lo guarda aparte («En eleventa: …» en la ficha). Renombrar o agrupar aquí no toca eleventa, así que se puede siempre. El POS escribe el nombre en eleventa solo al darlo de alta. Si cambia en los dos lados, se queda el del POS (respuesta del dueño): lo que se corrige en eleventa sigue llegando a lo que no se renombró aquí | PR 1 |
+| Agrupar y separar | «Mover a otro producto…», en la ficha: la variante se va a otro producto del mismo tipo con su precio, sus códigos, su existencia y sus presentaciones, y toma la marca, el departamento, el impuesto y la clave SAT de su nuevo producto. «A un producto nuevo» la separa. En eleventa no cambia nada | PR 1 |
+| La bandeja | Cada guardado encola lo suyo, lo encolado se manda siempre y la lectura no pisa lo pendiente en ningún modo. Los departamentos bajan a eleventa solo en un alta (respuesta del dueño: «Solo en altas») | PR 2 |
+| Un solo interruptor, temporal | «Interruptor con eleventa», uno por sucursal: reemplaza a «El POS manda en el catálogo» y a «Recibir mercancía en el POS». Se prende con Alt+E en seis pantallas, con el permiso de cada una (respuesta del dueño: «El de la pantalla»): la ficha, «Agregar inventario», «Recibir mercancía», «Compras y notas», «Recibir con factura» y «Abrir un paquete». Avisa qué no hacer en eleventa, pone un «!» en Ventas y se apaga solo. «Mandar los conteos a eleventa» sigue aparte | PR 3 |
+| Abrir un paquete | En el POS, con el interruptor prendido (respuesta del dueño: «En el POS, ya»): en eleventa, dos ajustes en una sola transacción | PR 4 |
+| Altas y paquetes | El POS da de alta en eleventa lo que se crea aquí, aunque el interruptor esté apagado, con su «Nombre en eleventa», y después le manda la existencia que ya tiene. En «Recibir con factura», la casilla «Producto propio en eleventa»; al convertir una caja que ya existe, «Preguntar cuántas hay». Se quita «Darlo de alta aquí» de Ventas (el dueño: «esa función no la necesito») | PR 5 |
+
+**Cuándo:** los cinco van dentro de 2E y antes del central (respuesta del dueño: «Sí, antes del central»). Antes del código, un PR
+de documentos. Del primer PR de 2E salieron A0-01, A11-53 y A11-03, que entran con los PR 2 y 3. Con el PR 3, «al prender
+uno se prenden los dos» (A0-01, [arriba](#2026-12-03-lo-que-decidió-el-dueño-sobre-la-auditoría-2)) queda en un solo interruptor.
+
+**Las otras respuestas del dueño:** si eleventa no contesta al prender, «Prender con aviso»; «Compras y notas» va bajo el
+interruptor junto con «Recibir mercancía» («Las dos»); «Recibir con factura» con el interruptor apagado pregunta al recibir
+(«Preguntar al recibir»).
+
+**Decidido sin el dueño, por revisar** (la lista completa, en la sección 12 del diseño): los tiempos del interruptor (se apaga 5
+minutos después de salir de sus pantallas o tras 15 sin guardar nada), renombrar y agrupar con el interruptor apagado, las altas
+aunque esté apagado y la existencia inicial como ajuste relativo después del alta. Y, del 2026-12-11 (la sesión que fusiona, al
+revisar el modelo): al agrupar, la foto, el lugar en el exhibidor, las temporadas y las promociones son de la variante y se van
+con ella; el producto que queda vacío se desactiva sin nada.
+
+**Se le avisa, sin preguntar:** un producto que se renombra en el POS ya no toma las correcciones de nombre que se le hagan en
+eleventa (la depuración de nombres).
+
+**Por observar en eleventa,** un sábado o domingo, con el producto de prueba o sobre la copia: la sección 8 del diseño.
+
 ## Recomendaciones
 
 Lo que se propuso y el dueño dejó para después. Se retoma cuando toque, sin volver a preguntar lo que ya se contestó.
@@ -3616,6 +3652,8 @@ Piloto en la caja 2 ([ver arriba](#la-versión-unicaja-y-el-piloto-en-la-caja-2)
   ([guía](pruebas-en-tienda.md#fin-de-semana-del-17-y-18-de-octubre))
 - [ ] La primera escritura en el eleventa real, con el visto bueno del dueño
 - [ ] Paso 8: enseñar a quien atiende la caja 2
+- [ ] Terminar el puente con eleventa (dueño, 2026-12-04): cinco PR en 2E, antes del central
+  ([qué es](#2026-12-04-terminar-el-puente-con-eleventa))
 - [x] El modo multicaja con el puente (decisión del dueño, 2026-10-12, para al aprobar el piloto; el 2026-11-09 lo adelantó): en
   código, cada caja del POS con su caja y su turno de eleventa; falta instalarlo en la caja principal
   ([guía](pruebas-en-tienda.md#el-piloto-con-el-servicio-en-la-caja-principal)). Desde el 2026-11-11 la base se muda con el

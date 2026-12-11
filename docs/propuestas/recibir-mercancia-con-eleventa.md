@@ -9,6 +9,30 @@
 
 Los ejemplos son inventados. Aquí no va ningún nombre, folio, monto ni cantidad de la base de la tienda.
 
+## Con la terminación del puente (2026-12-04)
+
+El dueño aprobó [terminar el puente con eleventa](puente-terminacion.md) el 2026-12-04 («Aprobada»). Para recibir cambia lo
+siguiente. Entra con los PR 2, 3 y 5 del puente; hasta entonces vale lo de abajo.
+
+- **Un solo interruptor, temporal.** «Recibir mercancía en el POS» y «El POS manda en el catálogo» se reemplazan por el
+  «Interruptor con eleventa», uno por sucursal.
+  - Se prende con Alt+E arriba de cada pantalla donde se usa: «Agregar inventario», «Recibir mercancía», «Compras y notas» y
+    «Recibir con factura». Lo prende quien tiene el permiso de esa pantalla (respuesta del dueño: «El de la pantalla»).
+  - Se apaga solo: 5 minutos después de que nadie está en esas pantallas, o tras 15 minutos sin guardar nada (*por revisar*).
+  - El aviso al prenderlo dice qué no se hace en eleventa mientras tanto, entre otras cosas recibir con F4.
+  - Lo de abajo que nombra los dos interruptores pasa a ese (PR 3).
+- **«Compras y notas» va bajo el interruptor** junto con «Recibir mercancía» (respuesta del dueño: «Las dos»): lo contado a
+  ciegas entra al cerrar la compra ahí. Capturar la nota no lo pide; «Cerrar» sí.
+- **«Recibir con factura» apagado pregunta al «Recibir»** (respuesta del dueño: «Preguntar al recibir»): «Prenderlo y recibir
+  aquí» o «Solo el documento» ([recibir con factura](../recibir-con-factura.md#con-la-terminación-del-puente-por-hacer)). Nunca
+  queda solo el documento sin que alguien lo elija.
+- **Lo que está en la bandeja se manda siempre,** con el interruptor en cualquier estado y después de un reinicio (PR 2).
+  - Apagarlo ya no detiene ni descarta nada.
+  - La lectura no pisa la existencia de una variante con una recepción pendiente o por revisar, en los dos modos.
+- **Lo que solo está en el POS se da de alta en eleventa** cuando se reciba o se edite, aunque el interruptor esté apagado
+  (PR 5). Su recepción espera a que entre el alta, como hoy.
+- **La existencia del alta** cambia: abajo, «El alta con existencia».
+
 ## La respuesta corta
 
 Hoy no se puede: en el piloto las tres formas de recibir del POS están cerradas por el candado del inventario
@@ -24,7 +48,8 @@ La propuesta: **un interruptor por sucursal, «Recibir mercancía en el POS»,**
 cerrar una compra (o agregar inventario) la existencia del POS sube ya, y **un envío nuevo de la bandeja** escribe en
 eleventa lo mismo que su F4: un recibo por producto, su kardex, su existencia y el costo. Todo o nada, sin repetirse.
 Los ajustes, las mermas y los conteos siguen cerrados: es un candado aparte (decisión 5 de
-[catálogo único](central-catalogo-unico.md)).
+[catálogo único](central-catalogo-unico.md)). Desde el 2026-12-04 el interruptor es el temporal de
+[la terminación del puente](#con-la-terminación-del-puente-2026-12-04).
 
 ## Lo que hace eleventa en F4
 
@@ -69,7 +94,9 @@ de fábrica.** Con la lectura prendida, recibir se abre solo si están las tres 
 y el interruptor. Si falta una, todo sigue como hoy. Se revisa otra vez al mandar cada recepción: apagado con algo en la
 bandeja, eso espera. **La sucursal es la de esta instalación** (`IdentidadDeLaInstalacion`): el interruptor se guarda y
 se lee en la fila de esa sucursal, y quien lo consulte (la pantalla, los registros, la bandeja) nunca toma «alguna» o «la
-primera» sucursal. Sin identidad, no se abre (el error de `SinSucursal`).
+primera» sucursal. Sin identidad, no se abre (el error de `SinSucursal`). **Con la terminación del puente** (PR 3) lo
+reemplaza el «Interruptor con eleventa», temporal, que vive en la memoria del servicio y deja cada cambio de estado en la
+bitácora; «revisa otra vez al mandar» desaparece: lo encolado se manda siempre ([arriba](#con-la-terminación-del-puente-2026-12-04)).
 
 **Con el interruptor prendido:**
 
@@ -78,7 +105,7 @@ primera» sucursal. Sin identidad, no se abre (el error de `SinSucursal`).
 | «Agregar inventario» | Se ofrece como fuera del piloto. Cada entrada es una recepción |
 | «Recibir mercancía» a ciegas | Se abre, se cuenta y se cierra como fuera del piloto. Al cerrar, una recepción con lo contado |
 | «Recibir con factura» | Al recibirla mueve existencias (`moverExistencias: true`). Una recepción con lo que llegó |
-| «¿Cuántas hay?» al dar de alta | Solo con el POS mandando en el catálogo (el producto tiene que existir en eleventa). Ver abajo, «El alta con existencia» |
+| «¿Cuántas hay?» al dar de alta | Solo con el POS mandando en el catálogo (el producto tiene que existir en eleventa). Ver abajo, «El alta con existencia». Con la terminación del puente (PR 5), sale también con el interruptor apagado y va como existencia inicial |
 | Ajustes, mermas, abrir un paquete, conteo del día, conteo completo | **Siguen cerrados.** Los conteos del celular siguen con su propio interruptor |
 
 En el POS todo queda como hoy fuera del piloto: el kardex de tipo compra con el costo de la nota, el costo promedio de
@@ -87,17 +114,42 @@ aquí, el último costo con el proveedor, las diferencias para reclamar, la bit�
 **Los productos que eleventa no tiene** (dados de alta solo en el POS, sin `PRODUCTOS.ID`): su renglón entra solo al
 POS. Su existencia ya vive solo aquí (la lectura no la toca), así que no queda nada a medias; el comentario de
 `TrastiendaEnElPiloto` que dice lo contrario se corrige. Con el POS mandando en el catálogo, un producto cuya alta en
-eleventa todavía está en la bandeja hace esperar a la recepción hasta que entre (por revisar).
+eleventa todavía está en la bandeja hace esperar a la recepción hasta que entre (por revisar). **Con la terminación del
+puente** (PR 5), lo que solo está aquí se da de alta en eleventa al recibirlo o editarlo, aunque el interruptor esté apagado,
+y su recepción espera a que entre el alta.
 
 **El alta con existencia.** Hoy el alta de A3 (#275) escribe en eleventa el balance en 0 y el recibo «Alta inicial» en
 cero. Lo que se escriba en «¿Cuántas hay?» va **solo** como una recepción aparte, que espera a que el alta entre (necesita
 el `PRODUCTOS.ID`); el alta sigue en 0. Así nunca entra dos veces (la existencia inicial en el alta y además el recibo).
-Si A3 llegara a mandar la existencia inicial en el alta, «¿Cuántas hay?» deja de crear la recepción; se fija con una
-prueba que cuenta la existencia de eleventa después de los dos envíos.
+
+**El hueco** (estudio de la terminación del puente, 2026-12-04): **la existencia de lo que solo estaba en el POS se pierde al
+darlo de alta.** Desde la lectura siguiente, la variante ya cuenta entre las de eleventa, y su existencia se pone en la de
+eleventa (0) más lo que todavía no llega. Ejemplo inventado: había 8 solo en el POS y llegan 5 con factura. Eleventa queda
+con 5 y el POS baja de 13 a 5.
+
+**Con la terminación del puente** (PR 5; la recomendó la sesión que fusiona, G1, M1 y M2 de su revisión):
+- **El alta sigue en 0.** En la misma transacción del POS en que se guarda el emparejado, se encola un envío de **«existencia
+  inicial»**: un ajuste relativo, con su marca y sus reintentos, que no escribe en eleventa nada que no se haya observado.
+- **Cuánto lleva:** la existencia del POS menos lo que todavía no llega a eleventa de esa variante, con su signo: ventas,
+  devoluciones, recepciones y conteos. Se calcula con la misma función que usa la lectura, así que la lectura siguiente no
+  mueve nada.
+  - Ejemplo inventado: había 8 solo en el POS, se vendió 1 y llegan 5 con factura, así que el POS tiene 12. Todavía no llegan
+    la recepción (+5) ni la venta (−1), +4 en total. La existencia inicial es 12 − 4 = 8, y eleventa queda con
+    0 + 8 + 5 − 1 = 12.
+- **Si da 0 o menos,** no se manda nada y el alta se queda en 0: la lectura siguiente sí mueve el POS a lo de eleventa.
+- **Solo vale si el alta insertó de verdad:** en ese intento, o en un reintento que encuentra su propio recibo «Alta inicial».
+  Si el producto ya estaba allá y solo se emparejó, vale la existencia de eleventa.
+- **Mientras esté pendiente,** la lectura la cuenta como cualquier envío que todavía no llega.
+- **«¿Cuántas hay?»** en «Nuevo producto» es la existencia del POS y sale como existencia inicial, también con el interruptor
+  apagado. Deja de crear su recepción aparte.
+- **Para los conteos del celular,** el ajuste se guarda como «del POS», así que un conteo de antes del alta no lo toma por
+  «llegó mercancía a eleventa». El recibo «Alta inicial» sigue en 0.
 
 **No impide el F4 de eleventa.** Para la existencia no hay choque: lo que se reciba allá llega con la lectura como hoy. El
 único riesgo es capturar **la misma** entrega en los dos lados (se duplica). Por eso el aviso al prenderlo dice «lo que
-recibas aquí no lo captures en eleventa», y se puede empezar con un proveedor por costumbre, sin otro interruptor.
+recibas aquí no lo captures en eleventa», y se puede empezar con un proveedor por costumbre, sin otro interruptor. Con el
+interruptor temporal del puente, el aviso es el suyo: «No modifiques nada en eleventa mientras esté prendido», con recibir
+mercancía (F4) entre lo que no se hace allá.
 
 ## Qué escribe el puente
 
@@ -172,7 +224,8 @@ una copia y enseña qué cambió. `observar-eleventa` aprende a revisar cada rec
 - **El precio no cambia al recibir** hasta R4. El POS ya lo hace así: sugiere precio si el margen queda bajo y avisa.
   El dueño prende «el POS manda en el catálogo» junto con recibir en el POS (decidido), así que el precio se cambia en F3
   y lo baja A3; si en algún momento estuviera prendido solo recibir, el precio se cambia en la ventana de productos de
-  eleventa (no en su F4) y la lectura lo trae. Cambiar precio y mayoreo en la
+  eleventa (no en su F4) y la lectura lo trae. Con el interruptor temporal del puente es uno solo: prendido, el precio se
+  cambia en F3 y baja a eleventa. Cambiar precio y mayoreo en la
   misma pantalla de recibir, como el F4 de eleventa, es la entrega R4, inmediata después de R2, y solo con el POS mandando
   en el catálogo: así la lectura nunca regresa un precio recién puesto.
 - **`PORCENTAJE_GANANCIA`** se escribe porque F4 lo escribe. No se usa en el POS.
@@ -242,7 +295,7 @@ en columnas de las compras**:
 
 | Qué | Dónde | Sube |
 |---|---|---|
-| El interruptor `RecibirEnElPos` | `ConfiguracionesSucursal` | Sí, con su fila, como `MandarConteosAEleventa`: es configuración de la sucursal y el panel la enseña |
+| El interruptor `RecibirEnElPos` | `ConfiguracionesSucursal` | Sí, con su fila, como `MandarConteosAEleventa`: es configuración de la sucursal y el panel la enseña. **Con la terminación del puente** el interruptor temporal vive en la memoria del servicio; lo que sube es la bitácora de cada cambio de estado, y el panel lo saca de ahí. La columna se quita después (quizá con su PR 3) |
 | A qué compra o entrada pertenece el envío | `EnviosAEleventa` (columnas nuevas) | No: la tabla ya está en `NoViajan` |
 | La marca y el `ID` de eleventa de cada renglón | **Una tabla propia** (`RecepcionesEnEleventa`: el envío, la variante, el producto de eleventa, la marca, el recibo), en `NoViajan` | No: es la cola del puente y el emparejado con el eleventa de esa sucursal, que no viaja (catálogo único, decisión 6) |
 
@@ -350,7 +403,8 @@ Firebird en local.
   intentarla, queda por revisar (ya no a medias), pero sin fijarlos.
 - **El aviso arriba de las tarjetas de Inventario:** hoy sale en el «!» de la caja (los avisos), como lo demás; la propuesta decía arriba
   de las tarjetas. «¿Cuántas hay?» va a eleventa con el interruptor, aunque el POS no mande en el catálogo, si el producto es de
-  eleventa (lo nuevo solo aquí se queda aquí).
+  eleventa (lo nuevo solo aquí se queda aquí). Con la terminación del puente, lo nuevo también va: se da de alta y su existencia
+  sale como existencia inicial ([arriba](#con-la-terminación-del-puente-2026-12-04)).
 - **Confirmar contra la copia** que `USA_INVENTARIO` y `ES_KIT` solo son «t»/«f».
 - **R3. Ensayo** contra la copia en la PC de desarrollo, y la observación de arriba un sábado o domingo.
 - **R4. Cambiar precio y mayoreo al recibir,** como el F4 de eleventa, en las tres formas de recibir. Va justo después de
@@ -390,10 +444,12 @@ Contestó las cuatro en el PR #280: «Las recomendaciones me parecen bien».
 
 1. **Un solo interruptor por sucursal** para las tres formas de recibir (agregar inventario, a ciegas y con factura),
    apagado de fábrica, que lo prende el dueño y que advierte al prenderlo que lo recibido en el POS no se captura en
-   eleventa. Empezar con el mayor proveedor es costumbre, no otro interruptor.
+   eleventa. Empezar con el mayor proveedor es costumbre, no otro interruptor. **Reemplazado el 2026-12-04** por el
+   interruptor temporal de la terminación del puente, que lo prende quien tiene el permiso de la pantalla
+   ([arriba](#con-la-terminación-del-puente-2026-12-04)).
 2. **Eleventa se queda en «Costo Promedio».** El puente escribe lo mismo que haría su F4 y no escribe con otro método.
 3. **«El POS manda en el catálogo» se prende junto con recibir en el POS,** cuando #275 tenga sus correcciones. El precio
-   al recibir llega en R4, justo después de R2 y de A4.
+   al recibir llega en R4, justo después de R2 y de A4. Con la terminación del puente los dos son uno solo.
 4. **La observación la hace el dueño en la tienda,** con el paso a paso que le dio la sesión de revisión (unos 25
    minutos). Hasta entonces, lo que depende de ella sigue por revisar: el redondeo de `COSTO_DESPUES`, la existencia
    negativa y los costos en cero.
