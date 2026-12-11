@@ -100,6 +100,8 @@ public sealed class MoverVarianteTests(ServicioDePrueba servicio) : IClassFixtur
         var destino = $"Cuaderno ejemplo {Guid.NewGuid():N}"[..25];
         var origen = await ProductoAsync($"{destino} blanco");
         var (destinoId, _) = await ProductoAsync(destino, "Cuadro", "Raya");
+        // La búsqueda de siempre contesta con lo que tiene mientras se pone al día: que ya tenga lo recién dado de alta.
+        await servicio.CatalogoAlDiaAsync();
         await using var p = await FichaAsync(c, $"{destino} blanco");
         var id = Id(origen.Variantes[0]);
 
@@ -183,6 +185,44 @@ public sealed class MoverVarianteTests(ServicioDePrueba servicio) : IClassFixtur
         await using var db = servicio.Base();
         var separada = await db.Variantes.AsNoTracking().Include(v => v.Producto).SingleAsync(v => v.Id == raya);
         Assert.Equal(($"{nombre} raya", ""), (separada.Producto!.Nombre, separada.Descripcion));
+    }
+
+    [Fact]
+    public async Task El_producto_que_se_quedo_vacio_no_sale_con_los_inactivos_y_su_ficha_no_se_rompe()
+    {
+        var c = await PrepararAsync(servicio.Fabrica);
+        var destino = $"Sobre ejemplo {Guid.NewGuid():N}"[..22];
+        var origen = await ProductoAsync($"{destino} manila");
+        var (destinoId, _) = await ProductoAsync(destino, "Blanco", "Kraft");
+        await c.Cliente.MoverVarianteAsync(new SolicitudMoverVariante(c.Encargado.UsuarioId, c.Datos.SucursalId, origen.Variantes[0], destinoId));
+
+        // Productos con los inactivos a la vista, buscándolo por su nombre (el de destino no se llama así) y como si se hubiera quedado elegido:
+        // no sale nada.
+        await using var p = new PantallaSinNavegador(c.Servicios);
+        await p.AbrirAsync<Productos>(new()
+        {
+            [nameof(Productos.Caja)] = c.Datos,
+            [nameof(Productos.Sesion)] = c.Encargado,
+            [nameof(Productos.Acceso)] = new PermisosDePagina(c.Encargado, null),
+            [nameof(Productos.Estado)] = new ProductosVistos { Texto = $"{destino} manila", Inactivos = true, Elegido = origen.Producto },
+            [nameof(Productos.Etiquetas)] = new EtiquetasPorImprimir(),
+        });
+        await p.EsperarAsync(t => t.Contains("Nada coincide"), "la lista sin el vacío");
+        var (_, elementos) = await p.LeerAsync();
+        Assert.DoesNotContain(elementos, e => e.Id == "prod-0");
+
+        // Abierta directo (un enlace de antes), su ficha dice que ya no existe: no se rompe.
+        await using var ficha = new PantallaSinNavegador(c.Servicios);
+        await ficha.AbrirAsync<FichaProducto>(new()
+        {
+            [nameof(FichaProducto.Caja)] = c.Datos,
+            [nameof(FichaProducto.Sesion)] = c.Encargado,
+            [nameof(FichaProducto.Opciones)] = await c.Cliente.OpcionesCatalogoAsync(),
+            [nameof(FichaProducto.ProductoId)] = origen.Producto,
+        });
+        await ficha.EsperarAsync(t => t.Contains("El producto ya no existe."), "el aviso de que ya no existe");
+        Assert.Empty(p.Errores);
+        Assert.Empty(ficha.Errores);
     }
 
     [Fact]

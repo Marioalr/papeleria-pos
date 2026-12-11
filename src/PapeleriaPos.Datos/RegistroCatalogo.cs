@@ -27,6 +27,12 @@ public sealed class RegistroCatalogo(PosDbContext db, bool lecturaDeEleventa = f
     /// <summary>El candado del catálogo: lo de eleventa no se cambia aquí.</summary>
     private bool CatalogoDeEleventa => catalogoDeEleventa ?? lecturaDeEleventa;
 
+    /// <summary>
+    /// Un producto que se quedó sin variantes al agrupar («Mover a otro producto…», terminar el puente, sección 2): se desactivó y lo suyo
+    /// pasó a otro producto. No se lista ni se abre (la ficha no tiene qué enseñar) y no se edita: así no se reactiva vacío.
+    /// </summary>
+    public const string SeQuedoVacio = "Ese producto se quedó sin variantes al agruparlo: lo suyo pasó a otro producto, y este ya no se edita.";
+
     private const string SecuenciaCodigoInterno = "codigo-interno";
     private static readonly Cantidad Una = Cantidad.Unidades(1);
 
@@ -37,7 +43,8 @@ public sealed class RegistroCatalogo(PosDbContext db, bool lecturaDeEleventa = f
     public async Task<List<ProductoCatalogoDto>> BuscarAsync(
         Guid sucursalId, string? texto, Guid? departamentoId, bool soloPorCompletar, bool conInactivos, int maximo = 100, CancellationToken ct = default)
     {
-        var consulta = db.Productos.AsNoTracking().AsQueryable();
+        // Sin los que se quedaron vacíos al agrupar (SeQuedoVacio): no tienen nada que enseñar.
+        var consulta = db.Productos.AsNoTracking().Where(p => p.Variantes.Any());
         if (!conInactivos)
             consulta = consulta.Where(p => p.Activo);
         if (departamentoId is { } d)
@@ -162,7 +169,8 @@ public sealed class RegistroCatalogo(PosDbContext db, bool lecturaDeEleventa = f
         var p = await db.Productos.AsNoTracking().Include(x => x.Marca)
             .Include(x => x.Variantes).ThenInclude(v => v.Presentaciones).ThenInclude(pr => pr.Codigos)
             .AsSplitQuery().SingleOrDefaultAsync(x => x.Id == productoId, ct);
-        if (p is null)
+        // Uno que se quedó vacío al agrupar no se abre (SeQuedoVacio): para la caja, ya no existe.
+        if (p is null || p.Variantes.Count == 0)
             return null;
         var ids = p.Variantes.Select(v => v.Id).ToList();
         var precios = (await db.Precios.AsNoTracking().Where(x => ids.Contains(x.VarianteId) && x.SucursalId == null).ToListAsync(ct)).ToLookup(x => x.VarianteId);
@@ -256,7 +264,8 @@ public sealed class RegistroCatalogo(PosDbContext db, bool lecturaDeEleventa = f
                 "El margen lo ve quien tiene el permiso «Ver costos, utilidad y margen».");
         maximo = sinPaginas ? int.MaxValue : Math.Clamp(maximo, 1, 500);
 
-        var consulta = db.Productos.AsNoTracking().AsQueryable();
+        // Sin los que se quedaron vacíos al agrupar (SeQuedoVacio), tampoco con los inactivos: ni en la lista ni en su Excel.
+        var consulta = db.Productos.AsNoTracking().Where(p => p.Variantes.Any());
         if (!conInactivos)
             consulta = consulta.Where(p => p.Activo);
         var todos = await consulta
@@ -440,6 +449,9 @@ public sealed class RegistroCatalogo(PosDbContext db, bool lecturaDeEleventa = f
             ? await db.Productos.Include(p => p.Variantes).ThenInclude(v => v.Presentaciones).ThenInclude(p => p.Codigos).AsSplitQuery()
                 .SingleOrDefaultAsync(p => p.Id == id, ct) ?? throw new InvalidOperationException("El producto ya no existe.")
             : null;
+        // Uno que se quedó vacío al agrupar no se edita: ni se reactiva vacío ni se le agregan variantes (SeQuedoVacio).
+        if (producto is { Variantes.Count: 0 })
+            throw new InvalidOperationException(SeQuedoVacio);
         var nuevo = producto is null;
         // Un departamento desactivado (Productos › Departamentos) ya no se ofrece: no le llega un producto activo, ni nuevo, ni
         // que se cambie a él o se reactive en él. El que ya estaba ahí se sigue guardando mientras no cambie de departamento.

@@ -128,10 +128,17 @@ public class AgruparApiTests(ServicioDePrueba servicio) : IClassFixture<Servicio
         // La variante y los dos productos suben su versión: la copia de las cajas y el central se enteran.
         var despues = await VersionesAsync(variante, origen.Producto, destino.Producto);
         Assert.True(despues.Variante > antes.Variante && despues.Origen > antes.Origen && despues.Destino > antes.Destino, $"{antes} → {despues}");
-        // La búsqueda ya lo encuentra con su nombre nuevo.
-        var encontrados = await http.GetFromJsonAsync<List<ResultadoBusquedaDto>>(
-            $"api/productos/buscar?q={Uri.EscapeDataString(origen.Codigos[0])}&sucursalId={caja.SucursalId}");
-        Assert.Equal($"{destinoNombre} Marca ejemplo Blanco", Assert.Single(encontrados!).Descripcion);
+        // La búsqueda lo encuentra con su nombre nuevo: la versión subió y el índice se rearma (en segundo plano: mientras, contesta el de antes).
+        var nuevo = $"{destinoNombre} Marca ejemplo Blanco";
+        List<ResultadoBusquedaDto> encontrados = [];
+        for (var vez = 0; vez < 100 && !(encontrados.Count == 1 && encontrados[0].Descripcion == nuevo); vez++)
+        {
+            if (vez > 0)
+                await Task.Delay(100);
+            encontrados = (await http.GetFromJsonAsync<List<ResultadoBusquedaDto>>(
+                $"api/productos/buscar?q={Uri.EscapeDataString(origen.Codigos[0])}&sucursalId={caja.SucursalId}"))!;
+        }
+        Assert.Equal(nuevo, Assert.Single(encontrados).Descripcion);
     }
 
     [Fact]
@@ -187,7 +194,7 @@ public class AgruparApiTests(ServicioDePrueba servicio) : IClassFixture<Servicio
             Assert.True(!r.IsSuccessStatusCode && texto.Contains(esperado, StringComparison.Ordinal), $"{(int)r.StatusCode}: {texto}");
         }
 
-        await RechazaAsync("no lleva inventario y este sí", servicioDeAqui.Producto);
+        await RechazaAsync("es un servicio y este es mercancía", servicioDeAqui.Producto);
         await RechazaAsync("está desactivado", apagado.Producto);
         await RechazaAsync("Ya es de", origen.Producto);
         await RechazaAsync("Solo se separa una variante de un producto con varias", null);
@@ -265,6 +272,70 @@ public class AgruparApiTests(ServicioDePrueba servicio) : IClassFixture<Servicio
             (await db.ConfiguracionesSucursal.SingleAsync(c => c.SucursalId == sucursal)).ElPosMandaEnElCatalogo = false;
             await db.SaveChangesAsync();
         }
+    }
+
+    [Fact]
+    public async Task Un_servicio_no_pasa_a_un_cobro_de_terceros_aunque_ninguno_lleve_inventario()
+    {
+        var (http, caja, _, encargado) = await PrepararAsync(servicio.Fabrica);
+        var clave = Guid.NewGuid().ToString("N")[..8];
+        var engargolado = await ProductoAsync(caja.SucursalId, $"Engargolado ejemplo {clave}", null, "Servicios ejemplo", [("", 3000, 0)], TipoProducto.Servicio);
+        var recarga = await ProductoAsync(caja.SucursalId, $"Recarga ejemplo {clave}", null, "Servicios ejemplo", [("", 5000, 0)], TipoProducto.CobroTerceros);
+        var otroServicio = await ProductoAsync(caja.SucursalId, $"Enmicado ejemplo {clave}", null, "Servicios ejemplo", [("Carta", 2000, 0), ("Oficio", 2500, 0)],
+            TipoProducto.Servicio);
+
+        // El tipo es del producto: lo tomaría callado. En un cobro de terceros el dinero es del proveedor.
+        var r = await http.PostAsJsonAsync("api/catalogo/mover", new SolicitudMoverVariante(encargado.UsuarioId, caja.SucursalId, engargolado.Variantes[0], recarga.Producto));
+        var texto = await r.Content.ReadAsStringAsync();
+        Assert.True(!r.IsSuccessStatusCode && texto.Contains("es un cobro de terceros y este es un servicio", StringComparison.Ordinal), texto);
+
+        // Y en la lista solo salen los del mismo tipo: el otro servicio, no la recarga.
+        List<DestinoParaMoverDto> destinos = [];
+        for (var vez = 0; vez < 100 && destinos.Count == 0; vez++)
+        {
+            if (vez > 0)
+                await Task.Delay(100);
+            destinos = (await http.GetFromJsonAsync<List<DestinoParaMoverDto>>(
+                $"api/catalogo/mover/destinos?varianteId={engargolado.Variantes[0]}&q={clave}&sucursalId={caja.SucursalId}"))!;
+        }
+        Assert.Equal([otroServicio.Producto], destinos.Select(d => d.ProductoId).Distinct());
+        await using var db = servicio.Base();
+        Assert.Equal(engargolado.Producto, (await db.Variantes.AsNoTracking().SingleAsync(v => v.Id == engargolado.Variantes[0])).ProductoId);
+    }
+
+    [Fact]
+    public async Task El_producto_que_se_queda_vacio_no_se_lista_ni_se_abre_ni_se_edita()
+    {
+        var (http, caja, _, encargado) = await PrepararAsync(servicio.Fabrica);
+        var destinoNombre = Unico("Folder ejemplo");
+        var origen = await ProductoAsync(caja.SucursalId, $"{destinoNombre} rojo", null, "Papelería ejemplo", [("", 900, 2)]);
+        var destino = await ProductoAsync(caja.SucursalId, destinoNombre, null, "Papelería ejemplo", [("Azul", 900, 1), ("Verde", 900, 1)]);
+        await Leer<VarianteMovidaDto>(await http.PostAsJsonAsync("api/catalogo/mover",
+            new SolicitudMoverVariante(encargado.UsuarioId, caja.SucursalId, origen.Variantes[0], destino.Producto)));
+
+        // Se desactivó y no tiene variantes: no sale en la lista de Productos ni en su búsqueda de antes, tampoco con los inactivos (ni, por eso,
+        // en el Excel de la lista).
+        var lista = await Leer<ListaProductosDto>(await http.GetAsync(
+            $"api/catalogo/lista?sucursalId={caja.SucursalId}&usuarioId={encargado.UsuarioId}&q={Uri.EscapeDataString(destinoNombre)}&inactivos=true"));
+        Assert.Equal([destino.Producto], lista.Productos.Select(p => p.ProductoId));
+        var buscados = await Leer<List<ProductoCatalogoDto>>(await http.GetAsync(
+            $"api/catalogo/productos?sucursalId={caja.SucursalId}&q={Uri.EscapeDataString(destinoNombre)}&inactivos=true"));
+        Assert.DoesNotContain(buscados, p => p.ProductoId == origen.Producto);
+        // Su ficha ya no se abre: para la caja, ya no existe.
+        Assert.Equal(HttpStatusCode.NotFound,
+            (await http.GetAsync($"api/catalogo/productos/{origen.Producto}?sucursalId={caja.SucursalId}&usuarioId={encargado.UsuarioId}")).StatusCode);
+        // Y no se edita: ni reactivarlo ni darle una variante nueva.
+        Guid departamento;
+        await using (var db = servicio.Base())
+            departamento = (await db.Productos.AsNoTracking().SingleAsync(p => p.Id == origen.Producto)).DepartamentoId;
+        var ficha = new FichaProductoDto(origen.Producto, $"{destinoNombre} rojo", departamento, null, TipoProducto.Mercancia, Impuesto.Iva16, null, true, false,
+            [new VarianteFichaDto(null, "", UnidadBase.Pieza, true, [new PresentacionFichaDto(null, "Pieza", 1000, true, [])], [new PrecioFichaDto(null, 1000, 900)])]);
+        var editar = await http.PostAsJsonAsync("api/catalogo/productos", new SolicitudGuardarProducto(encargado.UsuarioId, caja.SucursalId, ficha));
+        Assert.Equal(HttpStatusCode.BadRequest, editar.StatusCode);
+        Assert.Contains(RegistroCatalogo.SeQuedoVacio, await editar.Content.ReadAsStringAsync());
+        await using var lectura = servicio.Base();
+        var vacio = await lectura.Productos.AsNoTracking().Include(p => p.Variantes).SingleAsync(p => p.Id == origen.Producto);
+        Assert.Equal((false, 0), (vacio.Activo, vacio.Variantes.Count));
     }
 
     [Theory]

@@ -9,8 +9,9 @@ namespace PapeleriaPos.Datos;
 
 /// <summary>
 /// «Mover a otro producto…» de la ficha (terminar el puente con eleventa, docs/propuestas/puente-terminacion.md, sección 2): agrupar una
-/// variante en otro producto del mismo tipo (los dos llevan inventario, o ninguno), o separarla en uno nuevo («A un producto nuevo», solo
-/// de un producto con varias). Solo cambia de qué producto es:
+/// variante en otro producto del mismo tipo, o separarla en uno nuevo («A un producto nuevo», solo de un producto con varias). El mismo tipo
+/// es el mismo <see cref="TipoProducto"/> (la revisión del PR 1, F2): así los dos llevan inventario o ninguno, como pide el diseño, y un
+/// servicio no pasa callado a cobro de terceros (allá el dinero es del proveedor) ni a kit. Solo cambia de qué producto es:
 /// <list type="bullet">
 /// <item>se lleva su precio, sus códigos, su existencia, sus presentaciones y lo que cuelga de ella: su foto, su lugar en el exhibidor,
 /// sus temporadas y sus promociones, que son de la variante y no del producto (2026-12-11, la sesión que fusiona; por revisar);</item>
@@ -35,8 +36,8 @@ public sealed class RegistroAgrupar(PosDbContext db, bool lecturaDeEleventa = fa
     private static readonly CultureInfo Mexico = CultureInfo.GetCultureInfo("es-MX");
 
     /// <summary>
-    /// De lo que encontró la búsqueda de siempre, a dónde se puede mover la variante: los productos activos del mismo tipo, sin el suyo.
-    /// Cualquier variante de un producto lleva a él.
+    /// De lo que encontró la búsqueda de siempre, a dónde se puede mover la variante: los productos activos del mismo tipo (el mismo
+    /// <see cref="TipoProducto"/>), sin el suyo. Cualquier variante de un producto lleva a él.
     /// </summary>
     public async Task<List<DestinoParaMoverDto>> DestinosAsync(Guid varianteId, IReadOnlyList<ResultadoBusquedaDto> encontrados, CancellationToken ct = default)
     {
@@ -46,8 +47,7 @@ public sealed class RegistroAgrupar(PosDbContext db, bool lecturaDeEleventa = fa
         var de = await db.Variantes.AsNoTracking().Where(v => ids.Contains(v.Id))
             .Select(v => new { v.Id, v.ProductoId, v.Producto!.Tipo, v.Producto.Activo }).ToDictionaryAsync(v => v.Id, ct);
         return encontrados
-            .Where(e => de.TryGetValue(e.VarianteId, out var x) && x.ProductoId != origen.ProductoId && x.Activo
-                && LlevaInventario(x.Tipo) == LlevaInventario(origen.Tipo))
+            .Where(e => de.TryGetValue(e.VarianteId, out var x) && x.ProductoId != origen.ProductoId && x.Activo && x.Tipo == origen.Tipo)
             .Select(e => new DestinoParaMoverDto(e.VarianteId, de[e.VarianteId].ProductoId, e.Descripcion, e.Codigo, e.PrecioCentavos, e.Existencia))
             .ToList();
     }
@@ -189,6 +189,15 @@ public sealed class RegistroAgrupar(PosDbContext db, bool lecturaDeEleventa = fa
 
     private static bool LlevaInventario(TipoProducto tipo) => tipo == TipoProducto.Mercancia;
 
+    /// <summary>«mercancía», «un servicio», «un kit», «un cobro de terceros»: para decir por qué no se mueve.</summary>
+    public static string ElTipo(TipoProducto tipo) => tipo switch
+    {
+        TipoProducto.Servicio => "un servicio",
+        TipoProducto.Kit => "un kit",
+        TipoProducto.CobroTerceros => "un cobro de terceros",
+        _ => "mercancía",
+    };
+
     private async Task RequerirAsync(SolicitudMoverVariante s, CancellationToken ct)
     {
         if ((await new ServicioControl(db).EvaluarAsync(s.UsuarioId, s.SucursalId, AccionControlada.EditarCatalogo, ct: ct)).Nivel != NivelPermiso.Permitido)
@@ -215,10 +224,9 @@ public sealed class RegistroAgrupar(PosDbContext db, bool lecturaDeEleventa = fa
             ?? throw new InvalidOperationException("El producto al que se mueve ya no existe.");
         if (!destino.Activo)
             throw new InvalidOperationException($"«{destino.Nombre}» está desactivado: elige otro.");
-        if (LlevaInventario(destino.Tipo) != LlevaInventario(origen.Tipo))
-            throw new InvalidOperationException(LlevaInventario(origen.Tipo)
-                ? $"«{destino.Nombre}» no lleva inventario y este sí: se mueve solo a uno del mismo tipo."
-                : $"«{destino.Nombre}» lleva inventario y este no: se mueve solo a uno del mismo tipo.");
+        if (destino.Tipo != origen.Tipo)
+            throw new InvalidOperationException(
+                $"«{destino.Nombre}» es {ElTipo(destino.Tipo)} y este es {ElTipo(origen.Tipo)}: se mueve solo a un producto del mismo tipo.");
         return (variante, origen, destino);
     }
 

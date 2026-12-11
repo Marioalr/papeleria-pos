@@ -1509,7 +1509,7 @@ else
             {
                 @* Agrupar o separar (terminar el puente, sección 2): con algo sin guardar, primero pide guardar. *@
                 <MoverVariante Caja="Caja" Sesion="Sesion" VarianteId="varianteId" Nombre="@nombre" Producto="@p.Nombre" Descripcion="@v.Descripcion"
-                               LlevaInventario="@(p.Tipo == TipoProducto.Mercancia)" Separable="@(p.Variantes.Count(x => x.Id is not null) > 1)"
+                               Tipo="@p.Tipo" Separable="@(p.Variantes.Count(x => x.Id is not null) > 1)"
                                HaySinGuardar="() => TieneCambios" AlMover="AlMover" />
             }
         </div>

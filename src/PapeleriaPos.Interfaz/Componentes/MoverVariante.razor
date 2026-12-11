@@ -20,7 +20,7 @@
 
     case Paso.Eligiendo:
         <div class="depurar mover-variante">
-            <p>¿A qué producto se mueve «@Nombre»? Solo salen los que @(LlevaInventario ? "llevan inventario" : "no llevan inventario"), como este.</p>
+            <p>¿A qué producto se mueve «@Nombre»? Solo salen @LosDeSuTipo, como este.</p>
             <input id="@($"mover-buscar-{_id}")" class="buscar-texto" data-escaneo data-esc placeholder="Nombre, código o marca…" autocomplete="off"
                    aria-label="Busca el producto al que se mueve" @bind="_texto" @bind:event="oninput" @bind:after="Programar" @onkeydown="AlTeclearAsync" />
             <div class="resultados">
@@ -134,8 +134,16 @@
 
     [Parameter] public string Descripcion { get; set; } = "";
 
-    /// <summary>Si lleva inventario: solo se mueve a uno del mismo tipo.</summary>
-    [Parameter] public bool LlevaInventario { get; set; } = true;
+    /// <summary>Su tipo: solo se mueve a un producto del mismo (la mercancía, a otra; un servicio, a otro servicio…).</summary>
+    [Parameter] public TipoProducto Tipo { get; set; } = TipoProducto.Mercancia;
+
+    private string LosDeSuTipo => Tipo switch
+    {
+        TipoProducto.Servicio => "los servicios",
+        TipoProducto.Kit => "los kits",
+        TipoProducto.CobroTerceros => "los cobros de terceros",
+        _ => "los que llevan inventario",
+    };
 
     /// <summary>Es de un producto con varias variantes: se puede separar («A un producto nuevo», primero en la lista).</summary>
     [Parameter] public bool Separable { get; set; }
