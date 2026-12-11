@@ -116,6 +116,14 @@ public static class SincronizacionEleventa
     public const string AvisoJuntada = "Producto juntado con otro en la depuración: no se toca";
     public const string AvisoDesaparecido = "Producto que ya no está en eleventa: quedó inactivo";
 
+    /// <summary>
+    /// Con el POS mandando en el catálogo: el precio o la baja de un producto se cambió en eleventa y no se toma (el puente le vuelve a poner lo
+    /// de aquí). El departamento ya no: a lo que ya está allá no se le cambia (terminar el puente, sección 5, «Solo en altas»). Se va con el
+    /// interruptor temporal (PR 3, E1 de la revisión).
+    /// </summary>
+    public const string AvisoCambiadoEnEleventa =
+        "El POS manda en el catálogo: en eleventa cambiaron el precio o la baja de un producto. No se tomó: se le vuelve a poner lo de aquí";
+
     /// <summary>Con el POS mandando: alguien dio de alta un producto en eleventa (por costumbre) y se tomó aquí como alta normal.</summary>
     public const string AvisoAdoptado = "El POS manda en el catálogo: un producto dado de alta en eleventa se tomó aquí. Revísalo en F3";
 
@@ -154,9 +162,11 @@ public static class SincronizacionEleventa
         var sucursalId = await IdentidadDeLaInstalacion.SucursalRequeridaAsync(db, ct);
         var sucursal = await db.Sucursales.SingleAsync(s => s.Id == sucursalId, ct);
         // El POS manda en el catálogo (central-catalogo-unico.md, decisión 4, paso A4): la lectura sigue, pero del catálogo no escribe nada
-        // encima ni vuelve a mandar nada (terminar el puente, sección 5): lo dado de alta allá se toma como alta normal y los departamentos
-        // se emparejan por nombre. Lo que no es catálogo (existencias, folios, turnos, devoluciones, usuarios) sigue igual.
+        // encima. El precio o la baja distintos vuelven a la bandeja (el puente le pone a eleventa lo de aquí: las cajas cobran lo mismo) hasta
+        // el interruptor temporal (terminar el puente, PR 3; E1 de la revisión del PR 2). Lo dado de alta allá se toma como alta normal y los
+        // departamentos se emparejan por nombre. Lo que no es catálogo (existencias, folios, turnos, devoluciones, usuarios) sigue igual.
         var posManda = await TrastiendaEnElPiloto.ElPosMandaAsync(db, sucursal.Id, ct);
+        var aMandar = new HashSet<Guid>();
         // Lo que el POS ya guardó y todavía no llega allá, o quedó por revisar: en los dos modos, la lectura no le pisa nada del catálogo hasta
         // que se resuelva (terminar el puente, sección 5 y sección 7, G2 c). Lo revisa en la base: vale también para sincronizar-eleventa.
         var sinPisar = await CatalogoParaEleventa.SinPisarAsync(db, ct);
@@ -300,6 +310,7 @@ public static class SincronizacionEleventa
                     varianteDe[fila.Id] = sinEleventa.Id;
                     sinEleventa.NombreEnEleventa = fila.Descripcion.Trim();
                     activas[fila.Id] = sinEleventa;
+                    aMandar.Add(sinEleventa.Id);
                     r.Avisar(AvisoEmparejado);
                     continue;
                 }
@@ -331,10 +342,15 @@ public static class SincronizacionEleventa
             var cambio = false;
             if (leDaNombre && nombreAntes != nombre)
                 (variante.NombreEnEleventa, cambio) = (nombre, nombreAntes is not null);
-            // Con el POS mandando, lo distinto allá no se toma ni se vuelve a mandar (terminar el puente, sección 5): lo cambiado aquí ya está
-            // en la bandeja desde que se guardó, y lo cambiado allá con el POS mandando es el riesgo de quien lo prendió.
+            // Con el POS mandando, lo distinto allá no se toma: el precio o la baja vuelven a la bandeja (E1). Lo cambiado aquí ya está en ella
+            // desde que se guardó (sinPisar, arriba).
             if (posManda)
             {
+                if (DistintoEnEleventa(fila, producto, variante))
+                {
+                    aMandar.Add(variante.Id);
+                    r.Avisar(AvisoCambiadoEnEleventa);
+                }
                 if (cambio)
                     r.Cambiados++;
                 continue;
@@ -423,10 +439,16 @@ public static class SincronizacionEleventa
         {
             if (enEleventa.Contains(idEleventa) || !variantes.TryGetValue(varianteId, out var variante) || !variante.Activa || variante.JuntadaEnId is not null)
                 continue;
-            // Con el POS mandando no se desactiva ni se vuelve a dar de alta allá (eliminar en eleventa lo que el POS manda es el riesgo de quien
-            // lo prendió); con un envío del catálogo pendiente o por revisar, tampoco: lo decide el envío.
-            if (posManda || sinPisar.Contains(variante.Id))
+            // Con un envío del catálogo pendiente o por revisar, no se toca: lo decide el envío.
+            if (sinPisar.Contains(variante.Id))
                 continue;
+            // Con el POS mandando no se desactiva: el puente lo vuelve a dar de alta allá (E1, hasta el interruptor temporal).
+            if (posManda)
+            {
+                if (aMandar.Add(variante.Id))
+                    r.Avisar(AvisoCambiadoEnEleventa);
+                continue;
+            }
             variante.Activa = false;
             if (productos.TryGetValue(variante.ProductoId, out var producto) && porProducto.GetValueOrDefault(producto.Id) == 1)
                 producto.Activo = false;
@@ -453,6 +475,7 @@ public static class SincronizacionEleventa
                 await new RegistroAvisos(db).QuitarAsync(sucursal.Id, Nucleo.Avisos.ModulosDeAvisos.Eleventa.Clave,
                     $"{CatalogoParaEleventa.ClaveDelDepartamento}{departamento.Id}", ct: ct);
             }
+            await CatalogoParaEleventa.PonerAsync(db, aMandar, ahoraUtc, ct);
         }
         // Los mínimos y máximos de eleventa ya están aquí: la importación final no los vuelve a poner (revisión del PR #139).
         if (!mapeos.Any(m => m.Entidad == ReglasEleventa.EntidadMinimosTraidos))
@@ -509,13 +532,34 @@ public static class SincronizacionEleventa
             return true;
         }
 
-        // Los códigos de la pieza de esas variantes (los que puede llevar su alta), como los compara la lectura: sin espacios y sin
-        // distinguir mayúsculas.
+        // Con el POS mandando: lo que el puente le pone a eleventa (CatalogoParaEleventa.ArmarAsync) y allá está distinto: si se vende y el
+        // precio. El costo y el mayoreo no se comparan: eleventa guarda otra cosa aquí. El nombre tampoco: el puente ya no lo escribe en lo que
+        // está allá (terminar el puente, sección 1). Ni el departamento: a lo que ya está allá no se le cambia (sección 5, «Solo en altas»), así
+        // que volvería a la bandeja en cada lectura.
+        bool DistintoEnEleventa(FilaProducto fila, Producto producto, Variante variante)
+        {
+            // Lo que no es mercancía no va a eleventa.
+            if (producto.Tipo != TipoProducto.Mercancia)
+                return false;
+            var activo = producto.Activo && variante.Activa;
+            if (activo == fila.Eliminado)
+                return true;
+            if (!activo)
+                return false;
+            return precioDe[variante.Id].FirstOrDefault(p => p.CantidadMinima == Cantidad.Unidades(1)) is { } menudeo
+                && menudeo.PrecioCentavos != ReglasEleventa.Centavos(fila.Precio);
+        }
+
+        // Los códigos que puede llevar el alta de esas variantes, como los compara la lectura (sin espacios y sin distinguir mayúsculas): el
+        // código fijo de su primer intento (Variante.CodigoDelAlta), aunque aquí ya no lo tenga, y los de su pieza.
         HashSet<string> CodigosDeAltasEnCamino(HashSet<Guid> enCamino)
         {
             var suyos = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             if (enCamino.Count == 0)
                 return suyos;
+            foreach (var v in enCamino)
+                if (variantes.GetValueOrDefault(v)?.CodigoDelAlta?.Trim() is { Length: > 0 } fijo)
+                    suyos.Add(fijo);
             var basesEnCamino = bases.Values.Where(b => enCamino.Contains(b.VarianteId)).Select(b => b.Id).ToHashSet();
             foreach (var c in codigos.Where(c => basesEnCamino.Contains(c.PresentacionId)))
                 suyos.Add(c.Codigo.Trim());

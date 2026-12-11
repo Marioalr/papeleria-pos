@@ -1,0 +1,99 @@
+using Microsoft.EntityFrameworkCore;
+using PapeleriaPos.Eleventa;
+using PapeleriaPos.Nucleo;
+using PapeleriaPos.Nucleo.Catalogo;
+using PapeleriaPos.Nucleo.Ventas;
+using PapeleriaPos.Pruebas.Datos;
+
+namespace PapeleriaPos.Pruebas.Eleventa;
+
+/// <summary>
+/// El alta que se reintenta, contra el Firebird de prueba (terminar el puente, sección 3.1, G4 y N1 b): desde su primer intento lleva fijos
+/// su nombre, su código y su hora, que es la de su recibo «Alta inicial». Un reintento cuyo primer intento no insertó escribe el recibo con
+/// esa hora; uno después de una inserción de verdad encuentra el producto y no escribe otro recibo, aunque entre los dos intentos se le
+/// agregue un código de fábrica y se renombre aquí. Lo arma <see cref="CatalogoParaEleventa.ArmarAsync"/> y lo escribe el puente. Los datos
+/// son inventados.
+/// </summary>
+public sealed class AltaFijaEnEleventaTests
+{
+    private static readonly CajaEnEleventa Caja = new(CajaId: 4, CajeroId: 7, Ip: "10.0.0.20");
+
+    /// <summary>La hora del primer intento; el reintento va horas después.</summary>
+    private static readonly DateTime PrimerIntentoUtc = new(2026, 12, 11, 15, 30, 42, DateTimeKind.Utc);
+
+    private static async Task<EleventaDePrueba> EleventaAsync()
+    {
+        var e = await EleventaDePrueba.CrearAsync();
+        await e.EjecutarAsync("INSERT INTO CAJAS (ID, NOMBRE, ULTIMA_IP) VALUES (4, 'Caja 2', '10.0.0.19')");
+        await e.EjecutarAsync("INSERT INTO USUARIOS (ID, NOMBRE_COMPLETO, USUARIO) VALUES (7, 'Ana Ruiz', 'cajera2')");
+        await e.EjecutarAsync("INSERT INTO DEPARTAMENTOS (ID, NOMBRE) VALUES (2, '- Sin Departamento -')");
+        await e.EjecutarAsync("INSERT INTO DEPARTAMENTOS (ID, NOMBRE) VALUES (5, 'Escritura')");
+        return e;
+    }
+
+    /// <summary>
+    /// El POS con la pluma azul solo aquí, con su precio, y su primer intento de alta ya fijado, como lo deja el puente antes de abrir la
+    /// transacción de Firebird.
+    /// </summary>
+    private static async Task<(BaseEnMemoria Pos, CatalogoMinimo Catalogo)> PosAsync()
+    {
+        var b = await BaseEnMemoria.CrearAsync();
+        var c = new CatalogoMinimo();
+        await using var db = b.Contexto();
+        c.Agregar(db);
+        db.Precios.Add(new Precio { VarianteId = c.Azul.Id, PrecioCentavos = 1200 });
+        await db.SaveChangesAsync();
+        var alta = (await CatalogoParaEleventa.ArmarAsync(db, c.Azul.Id, PrimerIntentoUtc)).Producto!;
+        await CatalogoParaEleventa.FijarElAltaAsync(db, c.Azul.Id, alta, PrimerIntentoUtc);
+        return (b, c);
+    }
+
+    [FactConFirebird]
+    public async Task Un_alta_reintentada_cuyo_primer_intento_no_inserto_escribe_su_recibo_con_la_hora_fija()
+    {
+        await using var e = await EleventaAsync();
+        var (b, c) = await PosAsync();
+        await using var _ = b;
+        await using var db = b.Contexto();
+
+        // El primer intento no llegó a insertar (se cortó la red antes): horas después, el reintento.
+        var reintento = (await CatalogoParaEleventa.ArmarAsync(db, c.Azul.Id, PrimerIntentoUtc.AddHours(3))).Producto!;
+        var r = await EnvioEleventa.PonerProductoAsync(e.Conexion, Caja, reintento);
+
+        Assert.True(r.Alta);
+        var hora = HoraMexico.ALocal(PrimerIntentoUtc);
+        var recibo = await e.ValorAsync("""
+            SELECT r.RECIBIDO_EN FROM INVENTARIO_RECIBOS r JOIN INVENTARIO_RECIBOS_DETALLE d ON d.INVENTARIO_RECIBO_ID = r.ID WHERE d.PRODUCTO_ID = @p
+            """, ("p", r.ProductoId));
+        Assert.Equal(hora, Convert.ToDateTime(recibo));
+        Assert.Equal(hora, Convert.ToDateTime(await e.ValorAsync("SELECT CUANDO_FUE FROM INVENTARIO_HISTORIAL WHERE PRODUCTO_ID = @p", ("p", r.ProductoId))));
+        var producto = (await e.FilasAsync("SELECT CODIGO, DESCRIPCION FROM PRODUCTOS WHERE ID = @p", ("p", r.ProductoId))).Single();
+        Assert.Equal(("7501234567890", "Pluma punto fino Azul"), (((string)producto["CODIGO"]!).Trim(), ((string)producto["DESCRIPCION"]!).Trim()));
+    }
+
+    [FactConFirebird]
+    public async Task Un_reintento_despues_de_una_insercion_de_verdad_encuentra_el_producto_y_no_escribe_otro_recibo()
+    {
+        await using var e = await EleventaAsync();
+        var (b, c) = await PosAsync();
+        await using var _ = b;
+        await using var db = b.Contexto();
+        // El primer intento sí insertó, pero la respuesta no llegó: aquí sigue sin su número de eleventa.
+        var primero = (await CatalogoParaEleventa.ArmarAsync(db, c.Azul.Id, PrimerIntentoUtc)).Producto!;
+        var insertado = await EnvioEleventa.PonerProductoAsync(e.Conexion, Caja, primero);
+        // Entre los dos intentos le agregan un código de fábrica que va antes por orden, y la renombran aquí.
+        db.CodigosBarras.Add(new CodigoBarras { Codigo = "7500000000017", Origen = OrigenCodigo.Fabrica, PresentacionId = c.Pieza.Id });
+        (await db.Productos.SingleAsync(p => p.Id == c.Pluma.Id)).Nombre = "Pluma fina";
+        await db.SaveChangesAsync();
+
+        var reintento = (await CatalogoParaEleventa.ArmarAsync(db, c.Azul.Id, PrimerIntentoUtc.AddHours(3))).Producto!;
+        var r = await EnvioEleventa.PonerProductoAsync(e.Conexion, Caja, reintento);
+
+        // Lo encuentra por su código y su nombre fijos: es el suyo, y no se escribe otro producto ni otro recibo.
+        Assert.Equal((insertado.ProductoId, true), (r.ProductoId, r.Alta));
+        Assert.Equal(1, Convert.ToInt32(await e.ValorAsync("SELECT COUNT(*) FROM PRODUCTOS WHERE DESCRIPCION = 'Pluma punto fino Azul'")));
+        Assert.Equal(0, Convert.ToInt32(await e.ValorAsync("SELECT COUNT(*) FROM PRODUCTOS WHERE CODIGO = '7500000000017'")));
+        Assert.Equal(1, Convert.ToInt32(await e.ValorAsync("SELECT COUNT(*) FROM INVENTARIO_RECIBOS_DETALLE WHERE PRODUCTO_ID = @p", ("p", r.ProductoId))));
+        Assert.Equal(1, Convert.ToInt32(await e.ValorAsync("SELECT COUNT(*) FROM INVENTARIO_HISTORIAL WHERE PRODUCTO_ID = @p", ("p", r.ProductoId))));
+    }
+}

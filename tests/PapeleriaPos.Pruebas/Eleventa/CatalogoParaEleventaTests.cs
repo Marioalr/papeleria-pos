@@ -50,9 +50,11 @@ public class CatalogoParaEleventaTests
         Guid otra;
         await using (var db = b.Contexto())
         {
-            // Prenderlo no pone nada: ni lo de antes ni «todo la primera vez» (terminar el puente, sección 5).
+            // La azul ya está en eleventa. Prenderlo no pone nada: ni lo de antes ni «todo la primera vez» (terminar el puente, sección 5).
+            db.MapeosImportacion.Add(new MapeoImportacion { Origen = "eleventa", Entidad = nameof(Variante), IdOrigen = "345", IdNuevo = c.Azul.Id });
+            await db.SaveChangesAsync();
             Assert.Empty(await BandejaAsync(db));
-            // Una segunda variante y un servicio, que no va a eleventa: entra solo la variante, al guardarla.
+            // Una segunda variante, nueva (su alta), y un servicio, que no va a eleventa: entra solo la variante, al guardarla.
             var roja = new Variante { ProductoId = c.Pluma.Id, Descripcion = "Roja" };
             var engargolado = new Producto { Nombre = "Engargolado", DepartamentoId = c.Escritura.Id, Tipo = TipoProducto.Servicio };
             db.AddRange(roja, engargolado, new Variante { ProductoId = engargolado.Id });
@@ -70,11 +72,12 @@ public class CatalogoParaEleventaTests
             Assert.Equal(new[] { c.Azul.Id, otra }.Order(), (await BandejaAsync(db)).Select(e => e.VarianteId!.Value).Order());
         }
 
-        // Ya llegaron: otro cambio de precio pone otra vez solo esa variante, y un costo capturado solo, también.
+        // Ya llegaron (la roja ya está en eleventa): otro cambio de precio pone otra vez solo esa variante, y un costo capturado solo, también.
         await using (var db = b.Contexto())
         {
             foreach (var e in await db.EnviosAEleventa.ToListAsync())
                 e.Estado = EstadoEnvioEleventa.Enviada;
+            db.MapeosImportacion.Add(new MapeoImportacion { Origen = "eleventa", Entidad = nameof(Variante), IdOrigen = "346", IdNuevo = otra });
             await db.SaveChangesAsync();
             (await db.Precios.SingleAsync(p => p.VarianteId == c.Azul.Id && p.CantidadMinima == Cantidad.Piezas(1))).PrecioCentavos = 1400;
             await db.SaveChangesAsync();
@@ -108,64 +111,36 @@ public class CatalogoParaEleventaTests
     }
 
     [Fact]
-    public async Task Un_codigo_una_presentacion_o_lo_que_se_quita_ponen_su_variante()
+    public async Task Lo_que_ya_existia_solo_aqui_no_se_da_de_alta_al_editarlo_y_un_alta_por_revisar_se_vuelve_a_intentar()
     {
         var (b, c) = await TiendaAsync();
         await using var _ = b;
-        Guid roja;
-        await using (var db = b.Contexto())
-        using (db.SinEncolarElCatalogo())
-        {
-            var v = new Variante { ProductoId = c.Pluma.Id, Descripcion = "Roja" };
-            db.AddRange(v, new Presentacion { VarianteId = v.Id, Nombre = "Pieza", EsBase = true, Factor = Cantidad.Piezas(1) });
-            await db.SaveChangesAsync();
-            roja = v.Id;
-        }
-        async Task<List<Guid>> EntraronAsync()
-        {
-            await using var db = b.Contexto();
-            var pendientes = await db.EnviosAEleventa.Where(e => e.Estado == EstadoEnvioEleventa.Pendiente).ToListAsync();
-            foreach (var e in pendientes)
-                e.Estado = EstadoEnvioEleventa.Enviada;
-            await db.SaveChangesAsync();
-            return pendientes.Select(e => e.VarianteId!.Value).Order().ToList();
-        }
+        await using var db = b.Contexto();
+        // La azul solo está aquí, desde antes de mandar el POS: su alta, con su existencia inicial, es del PR 5 del puente.
+        (await db.Precios.SingleAsync(p => p.VarianteId == c.Azul.Id && p.CantidadMinima == Cantidad.Piezas(1))).PrecioCentavos = 1300;
+        db.CodigosBarras.Add(new CodigoBarras { Codigo = "7509999999990", PresentacionId = c.Pieza.Id });
+        await db.SaveChangesAsync();
+        Assert.Empty(await BandejaAsync(db));
 
-        // Un código nuevo en la pieza de la azul (su presentación no está en memoria: se lee de la base).
-        await using (var db = b.Contexto())
-        {
-            db.CodigosBarras.Add(new CodigoBarras { Codigo = "7509999999990", PresentacionId = c.Pieza.Id });
-            await db.SaveChangesAsync();
-        }
-        Assert.Equal([c.Azul.Id], await EntraronAsync());
-        // Una caja nueva de la roja.
-        await using (var db = b.Contexto())
-        {
-            db.Presentaciones.Add(new Presentacion { VarianteId = roja, Nombre = "Caja", Factor = Cantidad.Piezas(12) });
-            await db.SaveChangesAsync();
-        }
-        Assert.Equal([roja], await EntraronAsync());
-        // Se quita el código: va la variante de la que era.
-        await using (var db = b.Contexto())
-        {
-            db.CodigosBarras.Remove(await db.CodigosBarras.SingleAsync(x => x.Codigo == "7509999999990"));
-            await db.SaveChangesAsync();
-        }
-        Assert.Equal([c.Azul.Id], await EntraronAsync());
-        // El producto (su nombre): van sus dos variantes.
-        await using (var db = b.Contexto())
-        {
-            (await db.Productos.SingleAsync(p => p.Id == c.Pluma.Id)).Nombre = "Pluma fina";
-            await db.SaveChangesAsync();
-        }
-        Assert.Equal(new[] { c.Azul.Id, roja }.Order(), await EntraronAsync());
-        // Lo que no va en la copia ni a eleventa (su nombre en eleventa), no.
-        await using (var db = b.Contexto())
-        {
-            (await db.Variantes.SingleAsync(v => v.Id == roja)).NombreEnEleventa = "PLUMA ROJA";
-            await db.SaveChangesAsync();
-        }
-        Assert.Empty(await EntraronAsync());
+        // Una nueva sí va (al crearla). Si su alta queda por revisar, un cambio la vuelve a intentar, como antes.
+        var roja = new Variante { ProductoId = c.Pluma.Id, Descripcion = "Roja" };
+        db.Variantes.Add(roja);
+        await db.SaveChangesAsync();
+        var alta = (await BandejaAsync(db)).Single();
+        Assert.Equal(roja.Id, alta.VarianteId);
+        (await db.EnviosAEleventa.SingleAsync(e => e.Id == alta.Id)).Estado = EstadoEnvioEleventa.PorRevisar;
+        await db.SaveChangesAsync();
+        db.Precios.Add(new Precio { VarianteId = roja.Id, PrecioCentavos = 1200 });
+        await db.SaveChangesAsync();
+        Assert.Equal([roja.Id], (await BandejaAsync(db)).Where(e => e.Estado == EstadoEnvioEleventa.Pendiente).Select(e => e.VarianteId!.Value));
+
+        // Una que el usuario dejó fuera («No va a eleventa») ya no.
+        foreach (var e in await db.EnviosAEleventa.Where(e => e.VarianteId == roja.Id).ToListAsync())
+            e.Estado = EstadoEnvioEleventa.Descartada;
+        await db.SaveChangesAsync();
+        (await db.Precios.SingleAsync(p => p.VarianteId == roja.Id)).PrecioCentavos = 1250;
+        await db.SaveChangesAsync();
+        Assert.DoesNotContain(await BandejaAsync(db), e => e.Estado == EstadoEnvioEleventa.Pendiente);
     }
 
     [Fact]
@@ -236,6 +211,70 @@ public class CatalogoParaEleventaTests
         Assert.True(sinEleventa.Descartada);
         Assert.Null(sinEleventa.Producto);
         Assert.Equal((345, true), (conEleventa.Producto!.ProductoId, conEleventa.Producto.DarDeBaja));
+    }
+
+    [Fact]
+    public async Task Un_codigo_una_presentacion_o_lo_que_se_quita_ponen_su_variante()
+    {
+        var (b, c) = await TiendaAsync();
+        await using var _ = b;
+        Guid roja;
+        await using (var db = b.Contexto())
+        using (db.SinEncolarElCatalogo())
+        {
+            var v = new Variante { ProductoId = c.Pluma.Id, Descripcion = "Roja" };
+            db.AddRange(v, new Presentacion { VarianteId = v.Id, Nombre = "Pieza", EsBase = true, Factor = Cantidad.Piezas(1) });
+            // Las dos ya están en eleventa: sus cambios van.
+            db.MapeosImportacion.AddRange(new MapeoImportacion { Origen = "eleventa", Entidad = nameof(Variante), IdOrigen = "345", IdNuevo = c.Azul.Id },
+                new MapeoImportacion { Origen = "eleventa", Entidad = nameof(Variante), IdOrigen = "346", IdNuevo = v.Id });
+            await db.SaveChangesAsync();
+            roja = v.Id;
+        }
+        async Task<List<Guid>> EntraronAsync()
+        {
+            await using var db = b.Contexto();
+            var pendientes = await db.EnviosAEleventa.Where(e => e.Estado == EstadoEnvioEleventa.Pendiente).ToListAsync();
+            foreach (var e in pendientes)
+                e.Estado = EstadoEnvioEleventa.Enviada;
+            await db.SaveChangesAsync();
+            return pendientes.Select(e => e.VarianteId!.Value).Order().ToList();
+        }
+
+        // Un código nuevo en la pieza de la azul (su presentación no está en memoria: se lee de la base).
+        await using (var db = b.Contexto())
+        {
+            db.CodigosBarras.Add(new CodigoBarras { Codigo = "7509999999990", PresentacionId = c.Pieza.Id });
+            await db.SaveChangesAsync();
+        }
+        Assert.Equal([c.Azul.Id], await EntraronAsync());
+        // Una caja nueva de la roja.
+        await using (var db = b.Contexto())
+        {
+            db.Presentaciones.Add(new Presentacion { VarianteId = roja, Nombre = "Caja", Factor = Cantidad.Piezas(12) });
+            await db.SaveChangesAsync();
+        }
+        Assert.Equal([roja], await EntraronAsync());
+        // Se quita el código: va la variante de la que era.
+        await using (var db = b.Contexto())
+        {
+            db.CodigosBarras.Remove(await db.CodigosBarras.SingleAsync(x => x.Codigo == "7509999999990"));
+            await db.SaveChangesAsync();
+        }
+        Assert.Equal([c.Azul.Id], await EntraronAsync());
+        // El producto (su nombre): van sus dos variantes.
+        await using (var db = b.Contexto())
+        {
+            (await db.Productos.SingleAsync(p => p.Id == c.Pluma.Id)).Nombre = "Pluma fina";
+            await db.SaveChangesAsync();
+        }
+        Assert.Equal(new[] { c.Azul.Id, roja }.Order(), await EntraronAsync());
+        // Lo que no va en la copia ni a eleventa (su nombre en eleventa), no.
+        await using (var db = b.Contexto())
+        {
+            (await db.Variantes.SingleAsync(v => v.Id == roja)).NombreEnEleventa = "PLUMA ROJA";
+            await db.SaveChangesAsync();
+        }
+        Assert.Empty(await EntraronAsync());
     }
 
     [Fact]
@@ -636,6 +675,37 @@ public class CatalogoParaEleventaTests
         Assert.Contains("7500000000017", reintento.Codigos);
         await using var despues = b.Contexto();
         Assert.Equal(Ahora, (await despues.Variantes.SingleAsync(v => v.Id == c.Azul.Id)).HoraDelAltaUtc);
+    }
+
+    [Fact]
+    public async Task Fijar_el_alta_sube_al_central_sin_mover_la_copia_ni_volver_a_encolar()
+    {
+        var (b, c) = await TiendaAsync();
+        await using var _ = b;
+        await using var db = b.Contexto();
+        // La roja, nueva: su alta entra al guardarla.
+        var roja = new Variante { ProductoId = c.Pluma.Id, Descripcion = "Roja" };
+        db.AddRange(roja, new Presentacion { VarianteId = roja.Id, Nombre = "Pieza", EsBase = true, Factor = Cantidad.Piezas(1) },
+            new Precio { VarianteId = roja.Id, PrecioCentavos = 1200 });
+        await db.SaveChangesAsync();
+        await BandejaDelCentral.AplicarAsync(db, encendida: true);
+        var version = await db.Secuencias.Where(s => s.Nombre == Secuencia.Catalogo).Select(s => s.Valor).SingleAsync();
+        db.PorSubir.RemoveRange(await db.PorSubir.ToListAsync());
+        await db.SaveChangesAsync();
+
+        // El primer intento de su alta.
+        var alta = (await CatalogoParaEleventa.ArmarAsync(db, roja.Id, Ahora)).Producto!;
+        await CatalogoParaEleventa.FijarElAltaAsync(db, roja.Id, alta, Ahora);
+
+        await using var lectura = b.Contexto();
+        // Las dos columnas suben (terminar el puente, respuesta 6 de la revisora), y la fila de la variante queda por subir.
+        Assert.True(LoQueSubeAlCentral.Sube(typeof(Variante), nameof(Variante.CodigoDelAlta)));
+        Assert.True(LoQueSubeAlCentral.Sube(typeof(Variante), nameof(Variante.HoraDelAltaUtc)));
+        Assert.Contains(await lectura.PorSubir.Select(m => new { m.Tabla, m.Llave }).ToListAsync(),
+            m => m.Tabla == "Variantes" && m.Llave == $"[\"{roja.Id.ToString().ToUpperInvariant()}\"]");
+        // No van en la copia de las cajas: la versión no sube, y la variante no vuelve a la bandeja.
+        Assert.Equal(version, await lectura.Secuencias.Where(s => s.Nombre == Secuencia.Catalogo).Select(s => s.Valor).SingleAsync());
+        Assert.Single(await lectura.EnviosAEleventa.Where(e => e.VarianteId == roja.Id).ToListAsync());
     }
 
     [Fact]

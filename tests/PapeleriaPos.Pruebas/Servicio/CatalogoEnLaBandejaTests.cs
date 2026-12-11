@@ -55,13 +55,21 @@ public sealed class CatalogoEnLaBandejaTests
         await db.SaveChangesAsync();
     }
 
-    /// <summary>Un cambio de precio de una variante de mercancía del catálogo sembrado: entra a la bandeja al guardarse.</summary>
+    /// <summary>
+    /// Un cambio de precio de una variante de mercancía del catálogo sembrado, que eleventa ya tiene (su emparejado va en el mismo guardado):
+    /// entra a la bandeja al guardarse.
+    /// </summary>
     private static async Task<Guid> UnPrecioAsync(ServicioDePrueba servicio)
     {
         await using var db = servicio.Base();
         var precio = await db.Precios.Where(p => p.SucursalId == null && p.PresentacionId == null
                 && db.Variantes.Any(v => v.Id == p.VarianteId && db.Productos.Any(x => x.Id == v.ProductoId && x.Tipo == PapeleriaPos.Nucleo.Catalogo.TipoProducto.Mercancia)))
             .OrderBy(p => p.Id).FirstAsync();
+        if (!await db.MapeosImportacion.AnyAsync(m => m.Origen == "eleventa" && m.Entidad == "Variante" && m.IdNuevo == precio.VarianteId))
+            db.MapeosImportacion.Add(new PapeleriaPos.Nucleo.Importacion.MapeoImportacion
+            {
+                Origen = "eleventa", Entidad = "Variante", IdOrigen = Random.Shared.Next(900_000, 999_999).ToString(), IdNuevo = precio.VarianteId,
+            });
         precio.PrecioCentavos += 100;
         await db.SaveChangesAsync();
         return precio.VarianteId;

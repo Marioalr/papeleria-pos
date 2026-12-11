@@ -113,7 +113,7 @@ public sealed class RecibirConEleventaTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Lo_dado_de_alta_solo_aqui_no_va_salvo_con_el_pos_mandando_en_el_catalogo()
+    public async Task Lo_que_solo_esta_aqui_entra_a_la_recepcion_solo_con_su_alta_en_camino()
     {
         await using var db = _base.Contexto();
         var (azul, negra) = (Entrada(_catalogo.Azul), Entrada(_negra));
@@ -125,24 +125,31 @@ public sealed class RecibirConEleventaTests : IAsyncLifetime
         await db.SaveChangesAsync();
         Assert.Equal(10, (await db.RecepcionesEnEleventa.SingleAsync(r => r.EnvioId == envio!.Id)).ProductoEleventa);
 
-        // Con el POS mandando en el catálogo, su alta va a eleventa: la recepción entra sin su producto y espera a que llegue.
+        // Con el POS mandando, tampoco: ya existía solo aquí, y su alta (con su existencia inicial) es del PR 5 del puente. Se queda solo aquí.
         await InterruptorAsync(db, elPosManda: true);
+        var sinAlta = Entrada(_negra);
+        db.EntradasInventario.Add(sinAlta);
+        Assert.Null(await RecibirConEleventa.EncolarAsync(db, null, sinAlta.Id, [new(_negra, Cantidad.Piezas(3), 1500)], _base.Reloj.Ahora.UtcDateTime));
+        await db.SaveChangesAsync();
+
+        // Con su alta esperando en la bandeja (se creó con el POS mandando), la recepción entra sin su producto y la espera.
+        var alta = new EnvioAEleventa { Tipo = TipoEnvioEleventa.Producto, VarianteId = _negra.Id, CreadoUtc = _base.Reloj.Ahora.UtcDateTime };
+        db.EnviosAEleventa.Add(alta);
+        await db.SaveChangesAsync();
         var otra = Entrada(_negra);
         db.EntradasInventario.Add(otra);
         var conAlta = await RecibirConEleventa.EncolarAsync(db, null, otra.Id, [new(_negra, Cantidad.Piezas(3), 1500)], _base.Reloj.Ahora.UtcDateTime);
         await db.SaveChangesAsync();
         Assert.Null((await db.RecepcionesEnEleventa.SingleAsync(r => r.EnvioId == conAlta!.Id)).ProductoEleventa);
-        // Sin su alta en la bandeja (quedó por revisar o se descartó), no va a llegar sola: por revisar, no una espera sin fin (revisión de #305).
         var armada = await RecepcionesParaEleventa.ArmarAsync(db, conAlta!);
-        Assert.Null(armada.Espera);
-        Assert.Contains("Eleventa no tiene «Pluma punto fino Negra» y su alta ya no está en la bandeja", armada.PorRevisar);
-        // Con su alta esperando en la bandeja, espera.
-        var alta = new EnvioAEleventa { Tipo = TipoEnvioEleventa.Producto, VarianteId = _negra.Id, CreadoUtc = _base.Reloj.Ahora.UtcDateTime };
-        db.EnviosAEleventa.Add(alta);
-        await db.SaveChangesAsync();
-        armada = await RecepcionesParaEleventa.ArmarAsync(db, conAlta!);
         Assert.Null(armada.Recepcion);
         Assert.Contains("Espera a que eleventa tenga «Pluma punto fino Negra»", armada.Espera);
+        // Si después su alta queda por revisar, la recepción no va a llegar sola: por revisar, no una espera sin fin (revisión de #305).
+        alta.Estado = EstadoEnvioEleventa.PorRevisar;
+        await db.SaveChangesAsync();
+        armada = await RecepcionesParaEleventa.ArmarAsync(db, conAlta!);
+        Assert.Null(armada.Espera);
+        Assert.Contains("Eleventa no tiene «Pluma punto fino Negra» y su alta ya no está en la bandeja", armada.PorRevisar);
         // Lo que no se puede quitar: el que eleventa sí tiene, ni el último de una recepción.
         await Assert.ThrowsAsync<InvalidOperationException>(() => RecepcionesParaEleventa.QuitarAsync(db, conAlta!, _negra.Id, _dueno.Id, _base.Reloj.Ahora.UtcDateTime));
         await Assert.ThrowsAsync<InvalidOperationException>(() => RecepcionesParaEleventa.QuitarAsync(db, envio!, _catalogo.Azul.Id, _dueno.Id, _base.Reloj.Ahora.UtcDateTime));
