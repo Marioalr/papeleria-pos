@@ -3358,11 +3358,18 @@ comillas, sus palabras. Salvo lo que dice otra cosa, está por hacer: va en las 
 | **D12. Qué agregar al puente** ([sección 8.3](auditorias/auditoria-2-informe.md#83-lo-que-conviene-agregar-al-puente-si-la-convivencia-se-alarga)) | «lo recomendado y las ventas de eleventa» | Los puntos 1 (aviso de lo cambiado en eleventa con el POS mandando) y 2 (lo que quedó negativo en eleventa) ya, y también el 3: las ventas cobradas en eleventa, al historial del POS |
 | **D13. Devolución parcial de una promoción** (A13-02) | «recomendado» | Se recalculan las promociones (3×2, segundo a mitad); el mayoreo, como eleventa mientras convivan |
 | **D15. La meta de memoria del servicio** (A4-01) | «la principal tiene memoria de sobra, pero la caja 2 no, aun así 500 no creo que sea problemático y más importante sería cuidar los recursos del cpu, aun así anota medir aunque dudo que se pueda hacer pronto» | La meta sube a unos 500 MB; importa más cuidar el procesador. Medir queda anotado, sin fecha |
+| **Apéndice B: F1 y F2 en el cobro** (A1-02) | «Sí a las tres (Recomendado)», el 2026-12-11 | F1 y F2 son del cobro solo después de F12, no tras un clic o un Tab. Va en la ola 3 (3A), antes del central |
+| **Apéndice B: Esc en el cobro** (A1-03) | La misma respuesta, el 2026-12-11 | Esc quita también la tarjeta, la transferencia o el crédito agregados en ese cobro. Ola 3 (3A), antes del central |
+| **Apéndice B: avisar al cerrar el turno** (A2-04) | La misma respuesta, el 2026-12-11 | Al cerrar el turno se avisan las impresiones por cobrar de toda la sucursal, sin bloquear. Ola 3 (3A), antes del central |
 | **El catálogo y recibir, juntos** (A0-01) | «al prender uno se prenden los dos» | «El POS manda en el catálogo» y «Recibir mercancía en el POS» se prenden juntos ([catálogo único](propuestas/central-catalogo-unico.md)) |
 | **El central por `https://`** (AD-01, punto 3 de su arreglo) | «https me parece bien» | `https://` se acepta, con la validación normal del certificado; `http://` sigue solo en NetBird o la misma PC. En `main` con el #324 |
 | **Las pruebas del puente en el CI** (A3-01) | «Opción a» | Firebird corre en el CI |
 | **Los pasos propios del central:** 6 (el cuadre), 8 (el servidor de verdad) y 9 (encenderlo) | «sí, arráncalo si ya se puede» | Se arrancan. Diseño del paso 6 aprobado por el dueño al fusionar el #327 ([el cuadre](propuestas/central-cuadre.md)); 6a (#335), 6b (#339) y 6c (#349) en `main`; 6d en programación. Para el 9, primero `"Central": { "Activo": true }` en el `servicio.json` de la caja principal |
 | **Una red aparte para los celulares de los empleados** | «no hace falta por ahora pero es algo que se debe cubrir» | Queda como pendiente, no como tarea ([pendientes](#pendientes)) |
+
+Las tres preguntas de teclado del
+[apéndice B](auditorias/auditoria-2-informe.md#apéndice-b--otras-preguntas-para-el-dueño) las contestó el 2026-12-11,
+en la sesión del coordinador, al arrancar la ola 3.
 
 **Siguen abiertas:** D14 (cuándo las propuestas; mientras, vale lo recomendado: después de los arreglos de la sección 1 del
 informe), la fecha para prender el central y la de la parte B.
