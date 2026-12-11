@@ -38,11 +38,12 @@ on:
 jobs:
   instalador:
     runs-on: windows-latest
-    # Las pruebas, dos publicaciones y dos instaladores de unos 150 MB con la compresión más alta. Las pruebas tardan de 28 a 50
-    # minutos según el runner (como en pruebas.yml), y publicar, armar los dos instaladores y subirlos otros 8 a 11 (el trabajo
-    # entero, 46 y 53 minutos en las corridas del 9 y el 13 de noviembre). Son los 75 que tiene la suite en pruebas.yml más lo demás:
-    # si sube aquel, sube este.
-    timeout-minutes: 90
+    # Las pruebas, dos publicaciones y dos instaladores de unos 150 MB con la compresión más alta. Las pruebas son la misma suite que
+    # «windows» en pruebas.yml: 57.8 y 70.3 minutos en las corridas 1.0.141 y 1.0.157 (2 y 3 de diciembre), y publicar, armar los dos
+    # instaladores y subirlos, otros 10 (el trabajo entero, 67.8 y 80.7 minutos). Con 90, las corridas 1.0.235 y 1.0.275 (6 y 10 de
+    # diciembre) se cortaron en el paso de las pruebas, sin instalador ni paquete. Son los 150 que tiene «windows» en pruebas.yml más
+    # 15: si sube aquel, sube este.
+    timeout-minutes: 165
     steps:
       - uses: actions/checkout@v4
 
