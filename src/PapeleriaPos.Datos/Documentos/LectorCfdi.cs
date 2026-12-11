@@ -69,13 +69,49 @@ public static class LectorCfdi
             avisos.Add($"La suma de los conceptos ({AlertasTelegram.Dinero(lineas.Sum(l => l.ImporteCentavos))}) no es el total de la factura ({AlertasTelegram.Dinero(totalDeLaFactura)}): "
                 + "puede traer retenciones o un descuento general. Revisa los costos.");
 
+        var sustituye = Sustituidos(raiz, cfd);
         var emisor = raiz.Element(cfd + "Emisor");
         var folio = $"{Texto(raiz, "Serie")}{Texto(raiz, "Folio")}";
         return new DocumentoLeido(TipoDocumentoProveedor.Xml, folio.Length == 0 ? null : folio,
             raiz.Descendants(Timbre + "TimbreFiscalDigital").Select(t => Texto(t, "UUID")).FirstOrDefault(u => u is not null)?.ToUpperInvariant(),
             emisor is null ? null : Texto(emisor, "Rfc")?.ToUpperInvariant(), emisor is null ? null : Texto(emisor, "Nombre"),
-            Numero(raiz, "Total") is { } total ? LectorDocumentos.Centavos(total * tipoCambio) : null, lineas, avisos);
+            Numero(raiz, "Total") is { } total ? LectorDocumentos.Centavos(total * tipoCambio) : null, lineas, avisos,
+            sustituye.Count == 0 ? null : sustituye);
     }
+
+    /// <summary>
+    /// Los folios fiscales que esta factura sustituye (<c>CfdiRelacionados</c> con <c>TipoRelacion="04"</c>), en mayúsculas.
+    /// Si el archivo no es un CFDI de ingreso válido, regresa vacío.
+    /// </summary>
+    internal static IReadOnlyList<string> Sustituidos(byte[] contenido)
+    {
+        if (contenido.Length == 0)
+            return [];
+        try
+        {
+            using var lector = XmlReader.Create(new MemoryStream(contenido), new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null });
+            var raiz = XDocument.Load(lector).Root;
+            if (raiz is null || raiz.Name.LocalName != "Comprobante" || !raiz.Name.NamespaceName.StartsWith("http://www.sat.gob.mx/cfd/", StringComparison.Ordinal))
+                return [];
+            if (Texto(raiz, "TipoDeComprobante") is { } tipo && tipo != "I")
+                return [];
+            return Sustituidos(raiz, raiz.Name.Namespace);
+        }
+        catch (XmlException)
+        {
+            return [];
+        }
+    }
+
+    private static IReadOnlyList<string> Sustituidos(XElement raiz, XNamespace cfd) =>
+        raiz.Elements(cfd + "CfdiRelacionados")
+            .Where(g => Texto(g, "TipoRelacion") == "04")
+            .Elements(cfd + "CfdiRelacionado")
+            .Select(r => Texto(r, "UUID")?.ToUpperInvariant())
+            .Where(u => u is not null)
+            .Cast<string>()
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
 
     /// <summary>
     /// Un servicio, no mercancía: la unidad de servicio (E48) o de actividad (ACT), o una clave de producto de las de servicios
