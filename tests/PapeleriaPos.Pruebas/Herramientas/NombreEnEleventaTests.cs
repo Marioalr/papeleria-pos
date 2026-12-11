@@ -50,10 +50,6 @@ public sealed class NombreEnEleventaTests : IAsyncDisposable
         foreach (var sucursal in await db.Sucursales.ToListAsync())
             db.ConfiguracionesSucursal.Add(new ConfiguracionSucursal { SucursalId = sucursal.Id, ElPosMandaEnElCatalogo = true });
         await db.SaveChangesAsync();
-        await CatalogoParaEleventa.EncolarAsync(db, Ahora);
-        foreach (var envio in await db.EnviosAEleventa.ToListAsync())
-            envio.Estado = EstadoEnvioEleventa.Enviada;
-        await db.SaveChangesAsync();
     }
 
     private DateTime Ahora => _base!.Reloj.GetUtcNow().UtcDateTime;
@@ -230,7 +226,7 @@ public sealed class NombreEnEleventaTests : IAsyncDisposable
         var goma = await VarianteAsync(db, "A1");
         Assert.Equal(("Goma blanca", "GOMA BCA"), (goma.Producto!.Nombre, goma.NombreEnEleventa));
         // El nombre ya no baja a eleventa: no es «cambiado allá» ni vuelve a la bandeja.
-        Assert.False(r.Avisos.ContainsKey(SincronizacionEleventa.AvisoCambiadoEnEleventa));
+        Assert.Empty(r.Avisos);
         Assert.Empty(await db.EnviosAEleventa.Where(e => e.Tipo == TipoEnvioEleventa.Producto && e.Estado == EstadoEnvioEleventa.Pendiente).ToListAsync());
     }
 
@@ -259,8 +255,7 @@ public sealed class NombreEnEleventaTests : IAsyncDisposable
             m => m.Tabla == "Variantes" && m.Llave == $"[\"{variante.ToString().ToUpperInvariant()}\"]");
         // No va en la copia de las cajas: la versión no sube.
         Assert.Equal(version, await VersionAsync(lectura));
-        // Y no encola nada a eleventa: ni la lectura ni la bandeja por versión.
-        Assert.Equal(0, await CatalogoParaEleventa.EncolarAsync(lectura, Ahora));
+        // Y no encola nada a eleventa: lo que guarda la lectura viene de eleventa (terminar el puente, G3).
         Assert.False(await lectura.EnviosAEleventa.AnyAsync(e => e.Tipo == TipoEnvioEleventa.Producto && e.Estado == EstadoEnvioEleventa.Pendiente));
     }
 

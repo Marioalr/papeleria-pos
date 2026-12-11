@@ -362,7 +362,8 @@ public sealed class QuienMandaEnElCatalogoTests(ServicioDePrueba servicio) : ICl
                 Assert.True(await db.Bitacora.AnyAsync(b => b.Detalle == $"Prendió «El POS manda en el catálogo», con la advertencia: {AdvertenciaDelCatalogo.Texto}"
                     && b.UsuarioId == dueno.UsuarioId));
 
-            // Con cambios del catálogo esperando ir a eleventa, apagarlo pide confirmar que se pierden.
+            // Con cambios del catálogo esperando ir a eleventa (la base es de toda la clase: otros pueden haber dejado algo).
+            var antes = Como(conPuente);
             await using (var db = servicio.Base())
             {
                 db.EnviosAEleventa.Add(new PapeleriaPos.Nucleo.Ventas.EnvioAEleventa
@@ -371,22 +372,18 @@ public sealed class QuienMandaEnElCatalogoTests(ServicioDePrueba servicio) : ICl
                 });
                 await db.SaveChangesAsync();
             }
-            // Si eleventa ya lo tiene es un cambio que se pierde; si no, un producto nuevo que queda solo en el POS.
             var como = Como(conPuente);
-            Assert.Equal(1, como.PorMandar + como.ProductosNuevos);
-            var rechazo = await RechazoAsync(await http.PutAsJsonAsync(ruta, new SolicitudQuienMandaEnElCatalogo(dueno.UsuarioId, false)));
-            Assert.Contains(AdvertenciaDelCatalogo.AlApagar(como.PorMandar, como.ProductosNuevos), rechazo);
-            Assert.EndsWith(AdvertenciaDelCatalogo.Confirmalo, rechazo);
-            Assert.True(Como(conPuente).ElPosManda);
+            Assert.Equal(antes.PorMandar + antes.ProductosNuevos + 1, como.PorMandar + como.ProductosNuevos);
         }
         finally
         {
-            // Confirmado, se apaga y lo pendiente se descarta (queda dicho en la bitácora). Apagarlo no pide el puente.
+            // Apagarlo no pide confirmar ni descarta nada: lo que espera en la bandeja llega igual (terminar el puente, G2 a). Tampoco pide
+            // el puente.
             Assert.False((await Leer<QuienMandaEnElCatalogoDto>(await http.PutAsJsonAsync(ruta,
-                new SolicitudQuienMandaEnElCatalogo(dueno.UsuarioId, false, AunqueSePierdan: true)))).ElPosManda);
+                new SolicitudQuienMandaEnElCatalogo(dueno.UsuarioId, false)))).ElPosManda);
         }
         await using var lectura = servicio.Base();
-        Assert.True(await lectura.Bitacora.AnyAsync(b => b.Detalle.Contains("se pierde") || b.Detalle.Contains("queda solo en el POS")));
-        Assert.Equal(0, Como(conPuente).PorMandar);
+        Assert.True(await lectura.Bitacora.AnyAsync(b => b.Detalle.Contains("No se pierde nada") && b.Detalle.Contains("llega")));
+        Assert.True(Como(conPuente).PorMandar + Como(conPuente).ProductosNuevos > 0);
     }
 }

@@ -115,23 +115,29 @@ public static class AdvertenciaDelCatalogo
     /// <summary>Con lo que termina el rechazo de apagarlo sin confirmar: la pantalla abre la confirmación con lo que dice el servicio.</summary>
     public const string Confirmalo = "Confírmalo para apagarlo.";
 
-    /// <summary>Lo que se pierde al apagarlo: «3 cambios que no llegaron a eleventa se pierden; 2 productos nuevos quedan solo en el POS».</summary>
+    /// <summary>
+    /// Lo que pasa con lo que espera en la bandeja al apagarlo: nada se pierde, llega igual a eleventa (terminar el puente, sección 5, G2 a).
+    /// «No se pierde nada: 3 cambios y 2 productos nuevos siguen en la bandeja y llegan igual a eleventa.»
+    /// </summary>
     public static string AlApagar(int cambios, int nuevos)
     {
         var partes = new List<string>();
         if (cambios > 0)
-            partes.Add(cambios == 1 ? "1 cambio que no llegó a eleventa se pierde" : $"{cambios} cambios que no llegaron a eleventa se pierden");
+            partes.Add(cambios == 1 ? "1 cambio" : $"{cambios} cambios");
         if (nuevos > 0)
-            partes.Add(nuevos == 1 ? "1 producto nuevo queda solo en el POS" : $"{nuevos} productos nuevos quedan solo en el POS");
-        return partes.Count == 0 ? "No se pierde nada del catálogo." : string.Join("; ", partes) + ".";
+            partes.Add(nuevos == 1 ? "1 producto nuevo" : $"{nuevos} productos nuevos");
+        return partes.Count == 0
+            ? "No se pierde nada del catálogo."
+            : $"No se pierde nada: {string.Join(" y ", partes)} {(cambios + nuevos == 1 ? "sigue" : "siguen")} en la bandeja y "
+              + $"{(cambios + nuevos == 1 ? "llega" : "llegan")} igual a eleventa.";
     }
 }
 
-/// <param name="AunqueSePierdan">Al apagarlo con cambios del catálogo esperando ir a eleventa: descartarlos (confirmado en la pantalla).</param>
-/// <param name="CambiosVistos">
-/// Con <paramref name="AunqueSePierdan"/>: lo que la pantalla decía que se perdía (cambios y productos nuevos). Si ya no es lo de ahora, no
-/// se apaga: se pregunta otra vez.
+/// <param name="AunqueSePierdan">
+/// Lo manda la pantalla al confirmar que lo apaga. Ya no cambia nada: apagarlo no descarta lo que espera en la bandeja (terminar el
+/// puente, G2 a). Se va con el interruptor de hoy, en el PR del interruptor temporal.
 /// </param>
+/// <param name="CambiosVistos">Como <paramref name="AunqueSePierdan"/>: ya no cambia nada.</param>
 public sealed record SolicitudQuienMandaEnElCatalogo(Guid UsuarioId, bool ElPosManda, bool AunqueSePierdan = false, int? CambiosVistos = null,
     int? NuevosVistos = null);
 

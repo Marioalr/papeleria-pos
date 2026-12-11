@@ -26,9 +26,23 @@ public class Variante : IVersionado
     /// descripción de su producto de eleventa (con dos, la del de número menor) y el puente con la que escribió al darlo de alta. Vacío
     /// mientras no está allá o la lectura no ha pasado. Renombrar aquí no lo toca: así se sabe si el nombre de aquí ya no es el de
     /// eleventa, y la lectura deja de seguirlo. No va en la copia de las cajas (no sube la versión del catálogo); sí sube al central, como
-    /// el mapeo de eleventa.
+    /// el mapeo de eleventa. Desde el primer intento de alta (<see cref="HoraDelAltaUtc"/>) es el nombre fijo del alta.
     /// </summary>
     public string? NombreEnEleventa { get; set; }
+
+    /// <summary>
+    /// El código con que se intentó darla de alta en eleventa por primera vez (terminar el puente, sección 3.1, G4). Desde ese intento el alta
+    /// va siempre con él, aunque después se le agregue un código de fábrica: así un alta que se reintenta se reconoce a sí misma. Vacío
+    /// mientras no haya habido intento. Solo lo usa el puente: no va en la copia de las cajas; sube al central, como su nombre en eleventa.
+    /// </summary>
+    public string? CodigoDelAlta { get; set; }
+
+    /// <summary>
+    /// La hora (UTC) del primer intento de alta en eleventa, que es la del recibo «Alta inicial» que deja allá (terminar el puente, sección
+    /// 3.3, N1 b). Se fija en ese intento, junto con <see cref="CodigoDelAlta"/> y <see cref="NombreEnEleventa"/>, antes de abrir la
+    /// transacción de Firebird. Vacía mientras no haya habido intento. Como el código, solo la usa el puente.
+    /// </summary>
+    public DateTime? HoraDelAltaUtc { get; set; }
 
     /// <summary>
     /// Su mínimo de inventario, en unidad base, como el «inventario mínimo» de eleventa: con eso o menos sale en «Poca

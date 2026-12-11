@@ -10,6 +10,9 @@
 >   fusiona al revisar el modelo, *por revisar* con el dueño: lo que decía antes no podía pasar.
 > - **2026-12-11, los textos de la trastienda del piloto** (sección 10). Son textos de la pantalla, no un documento: cambian con
 >   el código que cambia lo que dicen, los nombres en el PR 1 y el interruptor en el PR 3.
+> - **2026-12-11, agrupar dentro del mismo tipo** (sección 2). «Los dos llevan inventario, o ninguno» dejaba pasar un servicio a un
+>   cobro de terceros, que tampoco lleva inventario. Se mueve solo a un producto del mismo tipo (`TipoProducto`). Lo pidió la revisión
+>   del PR 1 (F2), y la sesión que fusiona dijo que sigue cumpliendo el diseño. Se corrige aquí con el PR 2.
 
 - **Estado:** segunda versión, 2026-12-04.
   - La primera la aprobó el dueño («Aprobada»).
@@ -90,7 +93,8 @@
 
 Es una operación nueva en la ficha: **«Mover a otro producto…»**.
 - **Cómo se elige el destino:** con el buscador de siempre, todo con el teclado. Solo se puede mover a un producto del mismo
-  tipo: los dos llevan inventario, o ninguno.
+  tipo, el mismo `TipoProducto`: mercancía con mercancía, servicio con servicio, kit con kit, y cobro de terceros con cobro de
+  terceros (2026-12-11).
 - **La descripción:** el POS propone la de la variante dentro de su nuevo producto. Enter la acepta y Esc cancela.
 - **Lo que se queda con la variante:** precio, códigos, existencia y presentaciones, y también lo que cuelga de ella (abajo).
 - **Lo que toma del producto de destino:** marca, departamento, impuesto y clave SAT. La marca sale en el nombre. Si algo de
@@ -110,9 +114,9 @@ Es una operación nueva en la ficha: **«Mover a otro producto…»**.
   - la confirmación propone el nombre del producto nuevo, que se puede cambiar, y enseña la marca, el departamento, el
     impuesto y la clave SAT, copiados del producto de origen. Un solo Enter.
 - **Con cambios sin guardar en la ficha,** «Mover…» pide guardar primero.
-- **En eleventa** no cambia nada. Hasta que entre el PR 2 («departamentos solo en altas»), con «El POS manda en el catálogo»
-  prendido, el departamento nuevo sí baja a eleventa, como cualquier cambio de departamento, y la confirmación lo dice
-  (2026-12-11). El PR 2 quita esa frase.
+- **En eleventa** no cambia nada, ni el departamento: desde el PR 2 («departamentos solo en altas»), un cambio de departamento ya
+  no baja a eleventa. Mientras el PR 2 no entraba, con «El POS manda en el catálogo» prendido el departamento nuevo sí bajaba, y la
+  confirmación lo decía; el PR 2 quitó esa frase (2026-12-11).
 - **Quién:** quien tiene «Productos, precios y etiquetas».
 
 ## 3. Altas en eleventa desde el POS
