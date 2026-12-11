@@ -2,7 +2,10 @@
    la comparación (faltó, sobró, no venía) y el margen con el costo nuevo, y la cierra: entra al inventario. Si un producto
    queda debajo del margen mínimo se sugiere precio, pero el precio no cambia solo.
    Un código que el lector teclee en una cantidad o en el importe (data-numero, caja.js; también en la tabla del conteo y en la
-   revisión de la nota) se quita y su Enter no guarda: los códigos van en el cuadro de arriba. *@
+   revisión de la nota) se quita y su Enter no guarda: los códigos van en el cuadro de arriba.
+   Terminar el puente con eleventa (sección 6): en el piloto, contar pide el «Interruptor con eleventa» prendido, y cerrar la compra también
+   (maqueta 6c: apagado, «Cerrar la compra» enseña cómo prenderlo, con el aviso, y ya prendido regresa a la confirmación de siempre: no se
+   cierra sola). Si se apaga a media captura, la caja principal no guarda y aquí se ofrece prenderlo otra vez (maqueta 7a). *@
 @inject ClienteCaja Cliente
 @inject ModuloCaja Js
 
@@ -21,8 +24,19 @@ else
         </span>
     </p>
 
+    @if (_seApago is { } seApago)
+    {
+        <SeApagoAMediaCaptura Mensaje="@seApago" Franja="Franja" AlPrender="PrendidoOtraVez" AlSalir="SalirSinGuardar" />
+    }
+
     @switch (c.Estado)
     {
+        case EstadoCompra.Recibiendo when Franja?.NoCaptura == true && _seApago is null:
+            <p id="contar-sin-interruptor" class="nota">@(Franja.Estado is { Estado: EstadoDelInterruptor.TerminandoDeMandar }
+                ? "Mientras termina de mandar, aquí no se cuenta. Si hace falta, préndelo otra vez arriba (Alt+E)."
+                : "Con el interruptor apagado no se cuenta aquí: préndelo arriba (Alt+E), o hazlo en eleventa.")</p>
+            <TablaConteo Conteo="c.Conteo" Editable="false" />
+            break;
         case EstadoCompra.Recibiendo:
             <ElegirProducto SucursalId="Caja.SucursalId" Accion="Contar" AlContar="ContarAsync" AlNoExiste="NoExiste" />
             @if (_desconocido is { } desconocido)
@@ -144,15 +158,31 @@ else
 
             <h5>Contra lo que llegó</h5>
             <TablaComparacion Comparacion="c.Comparacion!" />
-            @if (_confirmar == Confirmar.Cerrar)
+            @if (_confirmar == Confirmar.Prender)
+            {
+                @* Maqueta 6c: con el interruptor apagado, cerrar la compra lo pide. Enter lo prende (con el aviso y la lectura, en la franja); Esc, todavía no. *@
+                <div id="cerrar-prender" class="aviso-autorizacion" role="alertdialog" tabindex="-1" data-esc aria-label="Prender el interruptor para cerrar la compra"
+                     @onkeydown="TeclaAlPrenderAsync">
+                    <p>Para cerrar la compra hay que prender el interruptor. Al cerrarla, lo contado entra al inventario, aquí y en eleventa (como su F4). La nota que capturaste se queda como está.</p>
+                    <div class="acciones izquierda">
+                        <button id="cerrar-prender-si" class="boton principal" disabled="@_ocupado" @onclick="PrenderParaCerrarAsync">Prenderlo <kbd>Enter</kbd></button>
+                        <button class="boton" @onclick="() => _confirmar = Confirmar.Nada">Todavía no <kbd>Esc</kbd></button>
+                    </div>
+                </div>
+            }
+            else if (_confirmar == Confirmar.Cerrar)
             {
                 <p class="aviso-autorizacion">
                     Lo contado entra al inventario con el costo de la nota@(c.Comparacion!.Any(x => x.Diferencia != DiferenciaCompra.Ninguna)
                         ? "; las diferencias quedan para reclamarlas al proveedor y se le avisan al dueño" : "").
+                    @if (Franja?.Estado is { EnElPiloto: true })
+                    {
+                        <text> También entra a eleventa, como su F4: no lo captures allá.</text>
+                    }
                 </p>
                 <div class="acciones izquierda">
                     <button class="boton" @onclick="() => _confirmar = Confirmar.Nada">Todavía no</button>
-                    <button class="boton principal" disabled="@_ocupado" @onclick="CerrarAsync">Sí, cerrar la compra</button>
+                    <button id="cerrar-si" class="boton principal" disabled="@_ocupado" @onclick="CerrarAsync">Sí, cerrar la compra</button>
                 </div>
             }
             else
@@ -160,7 +190,7 @@ else
                 <div class="acciones izquierda">
                     <span class="nota">Total de la nota: <strong>@Formato.Dinero(c.TotalCentavos ?? 0)</strong></span>
                     <button class="boton principal" disabled="@(c.Renglones!.Count == 0 || c.Renglones.Any(x => x.VarianteId is null))"
-                            @onclick="() => _confirmar = Confirmar.Cerrar">Cerrar la compra</button>
+                            @onclick="PedirCerrar">Cerrar la compra</button>
                 </div>
             }
             break;
@@ -222,7 +252,16 @@ else
     [Parameter, EditorRequired] public Guid CompraId { get; set; }
     [Parameter] public EventCallback AlVolver { get; set; }
 
-    private enum Confirmar { Nada, TerminarConteo, Cerrar, Cancelar }
+    private enum Confirmar { Nada, TerminarConteo, Cerrar, Cancelar, Prender }
+
+    /// <summary>La franja del interruptor de la pantalla (en el piloto): cerrar y contar lo piden prendido.</summary>
+    [Parameter] public FranjaDelInterruptor? Franja { get; set; }
+
+    /// <summary>La caja principal no guardó porque el interruptor se apagó (M8): lo que dijo; vacío, nada.</summary>
+    private string? _seApago;
+
+    /// <summary>Lo que se hacía cuando se apagó: al prenderlo otra vez se regresa ahí (cerrar la compra regresa a su confirmación).</summary>
+    private Confirmar _alPrender;
 
     private sealed class RenglonEditable(ProductoVentaDto producto, Guid presentacionId)
     {
@@ -301,6 +340,11 @@ else
         {
             _compra = await operacion();
             _aviso = aviso;
+        }
+        catch (ErrorCaja ex) when (ex.Codigo == TextosDelInterruptor.CodigoApagado)
+        {
+            // El interruptor se apagó a media captura: no se guardó, y se ofrece prenderlo otra vez (M8).
+            (_seApago, _alPrender) = (ex.Message, _confirmar);
         }
         catch (ErrorCaja ex)
         {
@@ -477,8 +521,57 @@ else
     private async Task CerrarAsync()
     {
         await HacerAsync(() => Cliente.CerrarCompraAsync(CompraId, Sesion.UsuarioId), "La compra entró al inventario.");
-        _confirmar = Confirmar.Nada;
+        if (_seApago is null)
+            _confirmar = Confirmar.Nada;
     }
+
+    /// <summary>«Cerrar la compra»: con el interruptor sin prender (en el piloto), primero prenderlo (maqueta 6c); si no, la confirmación de siempre.</summary>
+    private void PedirCerrar()
+    {
+        if (Franja?.NoCaptura == true)
+            (_confirmar, _enfocar) = (Confirmar.Prender, "#cerrar-prender");
+        else
+            (_confirmar, _enfocar) = (Confirmar.Cerrar, "#cerrar-si");
+    }
+
+    private async Task TeclaAlPrenderAsync(KeyboardEventArgs e)
+    {
+        if (e.Repeat)
+            return;
+        if (e.Key == "Enter")
+            await PrenderParaCerrarAsync();
+        else if (e.Key == "Escape")
+            _confirmar = Confirmar.Nada;
+    }
+
+    /// <summary>Lo prende con el aviso (quien captura la nota no lo había visto) y la lectura; ya prendido, la confirmación de siempre.</summary>
+    private async Task PrenderParaCerrarAsync()
+    {
+        if (Franja is null || _ocupado)
+            return;
+        _ocupado = true;
+        try
+        {
+            if (await Franja.PrenderAsync(conAviso: true))
+                (_confirmar, _enfocar) = (Confirmar.Cerrar, "#cerrar-si");
+            else
+                _enfocar = "#cerrar-prender";
+        }
+        finally
+        {
+            _ocupado = false;
+        }
+    }
+
+    /// <summary>Ya prendido otra vez (maqueta 7a): de regreso a lo que se hacía; no se guarda solo.</summary>
+    private void PrendidoOtraVez()
+    {
+        (_seApago, _confirmar) = (null, _alPrender);
+        _aviso = "Ya está prendido otra vez: vuelve a hacerlo para guardarlo.";
+        _enfocar = _alPrender == Confirmar.Cerrar ? "#cerrar-si" : null;
+    }
+
+    private void SalirSinGuardar() => (_seApago, _confirmar) = (null, Confirmar.Nada);
 
     private async Task CancelarAsync()
     {

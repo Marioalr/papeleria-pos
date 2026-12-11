@@ -11,13 +11,21 @@
    · Un cargo del proveedor que es parte del costo (configurado en la PC) no es un renglón: llega repartido en el importe de
      cada uno, y una línea arriba dice cuánto y entre cuántos; si no es el porcentaje de siempre, un aviso (no detiene nada).
    Todo con el teclado: Enter en «Llegó» pasa al siguiente renglón; «Emparejar» lleva el cursor al código, y al elegir el producto
-   pasa al siguiente sin emparejar. Recibir no se deshace: pregunta antes. En el piloto con eleventa es solo el documento. *@
+   pasa al siguiente sin emparejar. Recibir no se deshace: pregunta antes. En el piloto con eleventa es solo el documento.
+   Terminar el puente con eleventa (sección 6; respuesta 9 del dueño): en el piloto, arriba va la franja del «Interruptor con eleventa»
+   (Alt+E). Con él apagado se carga el XML, se escribe lo que llegó, se empareja y se guarda, sin mover existencias; al «Recibir» pregunta
+   cómo, con las dos opciones a la vista (maqueta 4c): «Prenderlo y recibir aquí» (Enter: el aviso, la lectura y luego recibe) o «Solo el
+   documento» (Alt+D, nunca Enter); Esc cancela. Si se apagó mientras se capturaba, sale la misma pregunta y prenderlo no repite el aviso. *@
 @inject ClienteCaja Cliente
 @inject ModuloCaja Js
 @inject IServiceProvider Servicios
 
 <div class="vn-agregar vn-traspasos vn-facturas">
-    @if (_piloto is { } piloto)
+    <FranjaDelInterruptor @ref="_franja" Caja="Caja" Sesion="Sesion" Pantalla="PantallaDelInterruptor.RecibirConFactura"
+                          Apagado="Eleventa manda. Aquí sí se carga la factura, se escribe lo que llegó, se empareja y se guarda, sin mover existencias aquí ni allá. Un producto nuevo se da de alta al guardar su ficha. Al «Recibir», pregunta."
+                          AlCambiar="AlCambiarElInterruptor" />
+    @* Con la franja, lo del piloto lo dice ella; sin poder prender el interruptor desde aquí, «Recibir» es solo el documento, como antes. *@
+    @if (_piloto is { } piloto && !ConLaFranja)
     {
         <div class="vn-alerta info"><Ico Nombre="info" /><div><span>@piloto</span></div></div>
     }
@@ -282,7 +290,23 @@
         {
             var cambios = _renglones.Count(r => r.Cambio);
             <div class="vn-traspasos-acciones">
-                @if (_confirmar)
+                @if (_comoRecibir)
+                {
+                    @* Maqueta 4c: reemplaza a la confirmación de siempre. Enter, prenderlo y recibir aquí; Alt+D, solo el documento; Esc cancela. *@
+                    <div id="factura-como" class="vn-factura-como" role="alertdialog" tabindex="-1" data-esc aria-label="Cómo se recibe" @onkeydown="TeclaComoRecibirAsync">
+                        <p><b>¿Cómo se recibe? El interruptor con eleventa está apagado. Recibir no se deshace: después, la factura ya no se cambia.</b></p>
+                        <div class="vn-factura-como-opcion">
+                            <button id="factura-prender" class="vn-boton primario" disabled="@_ocupado" @onclick="PrenderYRecibirAsync">Prenderlo y recibir aquí <kbd>Enter</kbd></button>
+                            <small>@(_sinAviso ? "La lectura de eleventa" : "Primero el aviso de siempre y la lectura de eleventa"); luego recibe: entra lo que llegó, aquí y allá. Si un alta todavía va en camino, la recepción espera a que entre. No lo captures en eleventa.</small>
+                        </div>
+                        <div class="vn-factura-como-opcion">
+                            <button id="factura-solo-documento" class="vn-boton" disabled="@_ocupado" @onclick="SoloElDocumentoAsync">Solo el documento: la mercancía se captura en eleventa con su F4 <kbd>Alt+D</kbd></button>
+                            <small>Queda recibida sin mover existencias aquí. Los productos nuevos de esta factura ya están en eleventa (o van en camino): allá se captura lo que llegó.</small>
+                        </div>
+                        <small>Esc cancela: la factura se queda como está, sin recibir.</small>
+                    </div>
+                }
+                else if (_confirmar)
                 {
                     <span class="vn-traspaso-pregunta">
                         ¿Recibir @(cambios == 0 ? "como dice la factura" : cambios == 1 ? "con 1 cambio" : $"con {cambios} cambios")?
@@ -307,7 +331,7 @@
                         @(f.Estado == EstadoFactura.EnRevision ? "Marcar otra vez para revisión" : "Dejar marcada para revisión")
                     </button>
                 }
-                @if (!_confirmar)
+                @if (!_confirmar && !_comoRecibir)
                 {
                     <button id="factura-descartar" class="vn-boton" disabled="@_ocupado" @onclick="DescartarAsync">Descartar la factura</button>
                 }
@@ -482,6 +506,12 @@
         {
             await accion();
             return true;
+        }
+        catch (ErrorCaja ex) when (ex.Codigo == TextosDelInterruptor.CodigoApagado)
+        {
+            // Se apagó mientras se capturaba: «Recibir» pregunta cómo (CerrarAsync).
+            _seApago = true;
+            return false;
         }
         catch (ErrorCaja ex)
         {
@@ -745,6 +775,8 @@
         }
         else if (_porEmparejar is not null || _paraVariante is not null)
             CancelarEmparejar();
+        else if (_comoRecibir)
+            NoRecibir();
         else if (_confirmar)
             NoRecibir();
         else if (_abierta is not null)
@@ -813,20 +845,31 @@
         if (_renglones.FirstOrDefault(r => r.SinEmparejar) is { } falta)
             (_error, _enfocar) = ($"Falta emparejar «{falta.Descripcion}» con su producto de aquí, o poner 0 en lo que llegó "
                 + "(ya dado de alta en Productos, se agrega con «Agregar inventario»).", $"#{falta.Emparejar}");
+        // Con el interruptor sin prender (y pudiendo prenderlo): la pregunta de la maqueta 4c, en lugar de la confirmación de siempre.
+        else if (ConLaFranja && _franja?.NoCaptura == true)
+            (_comoRecibir, _sinAviso, _enfocar) = (true, false, "#factura-como");
         else
             (_confirmar, _enfocar) = (true, "#factura-si");
     }
 
-    private void NoRecibir() => (_confirmar, _enfocar) = (false, "#factura-recibir");
+    private void NoRecibir() => (_confirmar, _comoRecibir, _enfocar) = (false, false, "#factura-recibir");
 
     /// <summary>Recibirla (entra la mercancía) o dejarla marcada para revisión, con lo que está en pantalla.</summary>
-    private async Task CerrarAsync(PasoDeRecepcion paso)
+    /// <param name="soloElDocumento">Con el interruptor apagado, quien recibe eligió «Solo el documento».</param>
+    private async Task CerrarAsync(PasoDeRecepcion paso, bool soloElDocumento = false)
     {
         if (_abierta is not { } f)
             return;
+        _seApago = false;
         var hecho = await ConLaPrincipalAsync(async () =>
-            Ver(await Cliente.RecibirFacturaAsync(f.Id, new SolicitudRecibirFactura(Sesion.UsuarioId, Caja.SucursalId, LoRevisado(), paso, Caja.Id))));
-        _confirmar = false;
+            Ver(await Cliente.RecibirFacturaAsync(f.Id, new SolicitudRecibirFactura(Sesion.UsuarioId, Caja.SucursalId, LoRevisado(), paso, Caja.Id, soloElDocumento))));
+        (_confirmar, _comoRecibir) = (false, false);
+        // Se apagó mientras se capturaba (M8): la misma pregunta, y prenderlo no repite el aviso (maqueta 4c).
+        if (_seApago)
+        {
+            (_comoRecibir, _sinAviso, _enfocar, _seApago) = (true, true, "#factura-como", false);
+            return;
+        }
         if (!hecho)
             return;
         _aviso = paso == PasoDeRecepcion.MandarARevision
@@ -836,6 +879,50 @@
                 : "Recibida. En el piloto con eleventa no se movieron las existencias aquí: captúrala en eleventa.";
         _enfocar = "button.vn-boton.chico";
     }
+
+    private FranjaDelInterruptor? _franja;
+
+    /// <summary>Al «Recibir» con el interruptor apagado: la pregunta de cómo (maqueta 4c).</summary>
+    private bool _comoRecibir;
+
+    /// <summary>En la pregunta: el interruptor se apagó mientras se capturaba, así que prenderlo no repite el aviso.</summary>
+    private bool _sinAviso;
+
+    /// <summary>La caja principal no recibió porque el interruptor ya no está prendido (M8).</summary>
+    private bool _seApago;
+
+    /// <summary>En el piloto, con la franja del interruptor y esta caja principal pudiendo prenderlo: lo de recibir lo dice y lo decide ella.</summary>
+    private bool ConLaFranja => _franja?.Estado is { EnElPiloto: true, NoSePrende: null };
+
+    private void AlCambiarElInterruptor(InterruptorDto _) => StateHasChanged();
+
+    private async Task TeclaComoRecibirAsync(KeyboardEventArgs e)
+    {
+        if (e.Repeat || _ocupado)
+            return;
+        if (e.Key == "Enter" && !e.AltKey)
+            await PrenderYRecibirAsync();
+        else if (e.AltKey && !e.CtrlKey && e.Key is "d" or "D")
+            await SoloElDocumentoAsync();
+        else if (e.Key == "Escape")
+            NoRecibir();
+    }
+
+    /// <summary>«Prenderlo y recibir aquí»: el aviso (si no se apagó a media captura), la lectura y, ya prendido, recibe sin otra pregunta.</summary>
+    private async Task PrenderYRecibirAsync()
+    {
+        if (_franja is null || _ocupado)
+            return;
+        _comoRecibir = false;
+        if (await _franja.PrenderAsync(conAviso: !_sinAviso))
+            await CerrarAsync(PasoDeRecepcion.Recibir);
+        else
+            // Esc durante el aviso o la lectura: de regreso a la factura, sin recibir.
+            _enfocar = "#factura-recibir";
+    }
+
+    /// <summary>«Solo el documento»: queda recibida sin mover existencias aquí; la mercancía se captura en eleventa con su F4.</summary>
+    private Task SoloElDocumentoAsync() => CerrarAsync(PasoDeRecepcion.Recibir, soloElDocumento: true);
 
     private async Task DescartarAsync()
     {

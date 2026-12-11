@@ -1122,7 +1122,7 @@ public sealed partial class ClienteCaja(HttpClient http, ConexionCaja conexion, 
     /// En el piloto con eleventa (con su lectura prendida), lo que dicen Productos e Inventario: de los productos de eleventa
     /// no se cambia lo que pone la lectura, y no se ofrece lo que mueve existencias. Vacíos, fuera del piloto.
     /// </summary>
-    /// <summary>Con la sucursal, lo de Productos dice si el POS manda en su catálogo (central-catalogo-unico.md, decisión 2).</summary>
+    /// <summary>Lo que dicen Productos e Inventario en el piloto: con el interruptor con eleventa prendido, sin el candado del catálogo y con recibir abierto.</summary>
     public Task<TrastiendaEnElPilotoDto> TrastiendaEnElPilotoAsync(Guid? sucursalId = null) =>
         ConRespaldoAsync(async () => (await _http.GetAsync<TrastiendaEnElPilotoDto>(
             sucursalId is { } id ? $"api/catalogo/piloto?sucursalId={id}" : "api/catalogo/piloto"))!);

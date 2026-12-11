@@ -50,6 +50,12 @@ public sealed class ModuloCaja(IJSRuntime js) : IAsyncDisposable
     public bool FranjaEncima => _deLaFranja;
 
     /// <summary>
+    /// Alt+E (terminar el puente, sección 6): la franja del «Interruptor con eleventa» de la pantalla abierta lo atiende (prender o apagar).
+    /// Vacío, no hay franja. La pone y la quita la franja.
+    /// </summary>
+    public Func<Task>? AltE { get; set; }
+
+    /// <summary>
     /// Con una ventana abierta, caja.js solo atrapa las teclas que no escriben en sus campos. <paramref name="enPanel"/>: es
     /// un panel a la derecha (el ticket y la barra de teclas a la vista), y también Ins y Ctrl+Q son de la venta.
     /// <paramref name="varios"/>: es el de Ins («Varios», como en eleventa), con el cursor en el cuadro de captura, y su Enter

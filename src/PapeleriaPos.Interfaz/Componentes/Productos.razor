@@ -12,7 +12,9 @@
    en el verificador sin tarjeta y las de cada exhibidor), en el mismo lado. Y «Promociones» (fase 3): las de la tienda con sus
    fechas, en el mismo lado; mientras se arma una de productos, la lista marca como en «Cambiar precios». «Productos en
    Excel» (2026-10-22): exportar la lista como se ve e importarla ya cambiada, viendo antes qué cambia; para quien ve
-   Productos (importa quien cambia precios). *@
+   Productos (importa quien cambia precios).
+   Terminar el puente con eleventa (sección 6): en el piloto, arriba del detalle va la franja del «Interruptor con eleventa» (Alt+E). Cuenta la
+   página, con o sin la ficha abierta; la ficha vuelve a cargar sus candados cada vez que el interruptor cambia. *@
 @implements IPagina
 @implements IDisposable
 @inject ClienteCaja Cliente
@@ -207,6 +209,9 @@
     </section>
 
     <section class="vn-col-detalle">
+        <FranjaDelInterruptor @ref="_franja" Caja="Caja" Sesion="Sesion" Pantalla="PantallaDelInterruptor.Productos"
+                              Apagado="Eleventa manda: el precio, el costo, los códigos y si se vende de lo que ya está en eleventa se cambian allá. El nombre y lo nuevo, sí, aquí. Para cambiar lo demás aquí, préndelo."
+                              AlCambiar="AlCambiarElInterruptorAsync" AlSoltar="AlSoltarElInterruptorAsync" />
         @switch (_vista)
         {
             case Vista.Ficha when _opciones is not null:
@@ -257,7 +262,7 @@
                     <FichaProducto @ref="_fichaAbierta" @key="@((object?)_fichaDe ?? $"nuevo-{_vezDeNuevo}")" Caja="Caja" Sesion="Sesion" Opciones="_opciones" ProductoId="_fichaDe"
                                    DepartamentoInicial="@(_fichaDe is null ? _otroNuevo?.DepartamentoId : null)" MarcaInicial="@(_fichaDe is null ? _otroNuevo?.Marca : null)"
                                    TextoVolver="@(_fichaDe is null && _nuevoGuardado is null ? "Cancelar" : "Volver al producto")" AlVolver="VolverDeLaFichaAsync" AlGuardar="Guardado"
-                                   AlMover="VarianteMovidaAsync"
+                                   AlMover="VarianteMovidaAsync" Franja="_franja"
                                    AlCrearDepartamento="OpcionesDeNuevoAsync" />
                 </div>
                 break;
@@ -398,6 +403,17 @@
     private NuevoGuardado? _otroNuevo;
 
     private FichaProducto? _fichaAbierta;
+    private FranjaDelInterruptor? _franja;
+
+    /// <summary>Cambió el interruptor: la ficha abierta vuelve a cargar qué está bloqueado, sin perder lo tecleado.</summary>
+    private async Task AlCambiarElInterruptorAsync(InterruptorDto _)
+    {
+        if (_vista == Vista.Ficha && _fichaAbierta is { } ficha)
+            await ficha.RecargarCandadosAsync();
+    }
+
+    /// <summary>Tras Alt+E, el cursor regresa a la página (a la búsqueda).</summary>
+    private Task AlSoltarElInterruptorAsync() => EnfocarAsync();
 
     /// <summary>Lo que se tocó con la ficha cambiada: espera a «Guardar» o «Descartar» del aviso.</summary>
     private Func<Task>? _alDejarLaFicha;

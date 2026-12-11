@@ -19,9 +19,10 @@ using PapeleriaPos.Pruebas.Servicio;
 namespace PapeleriaPos.Pruebas.Interfaz;
 
 /// <summary>
-/// «Recibir mercancía en el POS» en la pantalla, solo con el teclado (docs/propuestas/recibir-mercancia-con-eleventa.md, R2; la regla del dueño):
-/// el interruptor en Configuración › Inventario, y en el puente con eleventa las salidas de una recepción por revisar, con sus confirmaciones que
-/// toman el cursor y se cancelan con Escape. Solo se ofrece quitar lo que eleventa ya no tiene. Los datos son inventados.
+/// Recibir mercancía en el POS, en la pantalla y solo con el teclado (docs/propuestas/recibir-mercancia-con-eleventa.md, R2; la regla del dueño):
+/// en el puente con eleventa, las salidas de una recepción por revisar, con sus confirmaciones que toman el cursor y se cancelan con Escape. Solo
+/// se ofrece quitar lo que eleventa ya no tiene. El interruptor que abre recibir es el «Interruptor con eleventa» (terminar el puente, PR 3), y
+/// su pantalla está en <see cref="InterruptorEnPantallaTests"/>. Los datos son inventados.
 /// </summary>
 public sealed class RecibirEnElPosEnPantallaTests
 {
@@ -118,50 +119,6 @@ public sealed class RecibirEnElPosEnPantallaTests
         await RecepcionesParaEleventa.SinProductoAsync(db, e, [20]);
         await db.SaveChangesAsync();
         return (e.Id, variantes[0].Id, variantes[1].Id);
-    }
-
-    private static async Task<RecibirEnElPosDto> ComoEstaAsync(HttpClient http, CajaDto caja) =>
-        (await http.GetFromJsonAsync<RecibirEnElPosDto>($"api/cajas/{caja.Id}/configuracion/recibir-en-el-pos"))!;
-
-    [Fact]
-    public async Task El_interruptor_llega_apagado_y_se_prende_y_se_apaga_solo_con_el_teclado()
-    {
-        await using var servicio = await ServicioDePrueba.CrearAsync(("Eleventa:Activo", "true"), ("Eleventa:Escribir", "true"));
-        var http = servicio.Fabrica.CreateClient();
-        var caja = (await http.GetFromJsonAsync<List<CajaDto>>("api/cajas"))!.Single();
-        var dueno = await Leer<SesionDto>(await http.PostAsJsonAsync("api/sesion", new SolicitudEntrada("dueno", "3333")));
-        var pagina = new PaginaQueContesta();
-        await using var p = new PantallaSinNavegador(Servicios(servicio, caja, pagina));
-        await p.AbrirAsync<Configuracion>(new()
-        {
-            [nameof(Configuracion.Caja)] = caja,
-            [nameof(Configuracion.Sesion)] = dueno,
-            [nameof(Configuracion.AlCambiar)] = new EventCallback(null, (Action)(() => { })),
-            [nameof(Configuracion.AlNoGuardar)] = new EventCallback<string>(null, (Action<string>)(_ => { })),
-        });
-        await p.EsperarAsync(t => !t.Contains("Cargando…"), "lo guardado");
-        await p.OprimirAsync(await p.PorIdAsync("cfg-inventario"));
-
-        var renglon = await p.ElementoAsync(e => e.Clase?.Trim() == "vn-ajuste"
-            && PantallaSinNavegador.Limpio(e.Texto).StartsWith("Recibir mercancía en el POS", StringComparison.Ordinal), "el renglón del interruptor");
-        Assert.Contains("Lo que recibas aquí no lo captures en eleventa", renglon.Texto);
-        foreach (var (opcion, elegida) in new[] { ("apagado", "true"), ("prendido", "false") })
-        {
-            var boton = await p.PorIdAsync($"aj-recibir-en-el-pos-{opcion}");
-            Assert.Equal(("button", "radio", elegida), (boton.Etiqueta, boton.Atributos.GetValueOrDefault("role") as string, boton.Atributos.GetValueOrDefault("aria-checked") as string));
-            Assert.True(boton.Eventos.ContainsKey("onkeydown"), $"«{opcion}» sin flechas");
-        }
-
-        // → lo prende, con el cursor en «Prendido», y dice que lo recibido aquí no se captura en eleventa; Tab no elige; ← lo apaga.
-        await p.TeclaAsync("aj-recibir-en-el-pos-apagado", "ArrowRight");
-        Assert.True((await ComoEstaAsync(http, caja)).Recibir);
-        Assert.Contains(pagina.Llamadas, l => l.Funcion == "enfocar" && l.Argumentos?[0] as string == "#aj-recibir-en-el-pos-prendido");
-        Assert.Contains("se lo escribe el puente", (await p.PorIdAsync("aj-recibir-en-el-pos-aviso")).Texto);
-        await p.TeclaAsync("aj-recibir-en-el-pos-prendido", "Tab");
-        Assert.True((await ComoEstaAsync(http, caja)).Recibir);
-        await p.TeclaAsync("aj-recibir-en-el-pos-prendido", "ArrowLeft");
-        Assert.False((await ComoEstaAsync(http, caja)).Recibir);
-        Assert.Empty(p.Errores);
     }
 
     [Fact]

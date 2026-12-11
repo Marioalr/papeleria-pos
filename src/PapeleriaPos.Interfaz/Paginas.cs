@@ -332,8 +332,9 @@ public static class PaginasDeAtras
     };
 
     /// <summary>
-    /// De lo que mueve existencias, lo que es recibir (agregar inventario, a ciegas y el cierre de la compra): en el piloto se abre con «Recibir
-    /// mercancía en el POS» (recibir-mercancia-con-eleventa.md, R2). «Recibir con factura» siempre se ofrece (en el piloto, sin él, es solo el documento).
+    /// De lo que mueve existencias, lo que es recibir (agregar inventario, a ciegas y el cierre de la compra): en el piloto se ofrecen siempre,
+    /// con la etiqueta del «Interruptor con eleventa», que adentro se prende (terminar el puente, sección 6, M8). «Recibir con factura» siempre
+    /// se ofrece.
     /// </summary>
     public static IReadOnlySet<TareaInventario> Reciben { get; } = new HashSet<TareaInventario>
     {

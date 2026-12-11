@@ -1,0 +1,314 @@
+@* La franja del «Interruptor con eleventa» (terminar el puente, docs/propuestas/puente-terminacion.md, sección 6; maquetas 1a a 1f), arriba
+   de sus pantallas: Productos, «Agregar inventario», «Recibir mercancía», «Compras y notas» y «Recibir con factura» («Abrir un paquete»,
+   con el PR 4). Dice cómo está y se maneja con Alt+E sin mouse: caja.js manda Alt+E aquí mientras la franja está (data-interruptor), como
+   lee Alt+N. Apagado o terminando de mandar, Alt+E abre el aviso en la misma franja (Enter lo prende, Esc no) y el cursor queda en ella;
+   luego lee eleventa («Leyendo eleventa…»: Esc cancela el prendido). Prendido, Alt+E lo apaga sin preguntar, salvo que otra caja esté
+   capturando en una de sus pantallas: entonces pregunta (Enter lo apaga de todos modos, Esc cancela). Mientras está abierta manda su latido
+   cada 30 segundos y al cerrarse avisa que salió: así la caja principal sabe dónde se está usando y desde cuándo nadie. Fuera del piloto
+   con eleventa no se ve. Solo sirve para convivir con eleventa: se quita al dejarlo. *@
+@implements IAsyncDisposable
+@inject ClienteCaja Cliente
+@inject ModuloCaja Js
+
+@if (_i is { EnElPiloto: true } i)
+{
+    @* data-esc: Esc en la franja es suyo (cancela el aviso, la lectura o la pregunta), no cierra la pantalla. *@
+    <div id="interruptor" class="vn-interruptor @Clase(i)" data-interruptor data-esc tabindex="-1" role="region" aria-label="@TextosDelInterruptor.Nombre"
+         @onkeydown="TeclaAsync">
+        @switch (_paso)
+        {
+            case Paso.Aviso:
+                <div id="interruptor-aviso" class="vn-interruptor-texto" role="alert">
+                    <b>@TextosDelInterruptor.Aviso[0]</b>
+                    @foreach (var renglon in TextosDelInterruptor.Aviso.Skip(1))
+                    {
+                        <span>@renglon</span>
+                    }
+                </div>
+                <small class="vn-interruptor-teclas">Enter lo prende · Esc no</small>
+                break;
+            case Paso.Leyendo:
+                <div id="interruptor-leyendo" class="vn-interruptor-texto" role="status">@TextosDelInterruptor.Leyendo</div>
+                <small class="vn-interruptor-teclas">Esc cancela</small>
+                break;
+            case Paso.EnUso:
+                <div id="interruptor-en-uso" class="vn-interruptor-texto" role="alert"><b>@_enUso</b></div>
+                <small class="vn-interruptor-teclas">Enter lo apaga de todos modos · Esc cancela</small>
+                break;
+            default:
+                <div id="interruptor-texto" class="vn-interruptor-texto" role="status">@Texto(i)</div>
+                @if (Boton(i) is { } boton)
+                {
+                    <button id="interruptor-boton" class="vn-boton chico" @onclick="AltEAsync">@boton <kbd>Alt+E</kbd></button>
+                }
+                else if (PorQueNo(i) is { } porQueNo)
+                {
+                    <small id="interruptor-no-se-prende" class="vn-interruptor-teclas">@porQueNo</small>
+                }
+                break;
+        }
+        @if (_error is { } error)
+        {
+            <span id="interruptor-error" class="error" role="alert">@error</span>
+        }
+    </div>
+}
+
+@code {
+    [Parameter, EditorRequired] public CajaDto Caja { get; set; } = null!;
+    [Parameter, EditorRequired] public SesionDto Sesion { get; set; } = null!;
+    [Parameter, EditorRequired] public PantallaDelInterruptor Pantalla { get; set; }
+
+    /// <summary>Lo que dice apagado en esta pantalla, después de «Interruptor con eleventa: apagado.» (maquetas 1a, 2a, 4b y 6c).</summary>
+    [Parameter, EditorRequired] public string Apagado { get; set; } = "";
+
+    /// <summary>Cambió cómo está (un latido, prenderlo, apagarlo): la ficha vuelve a cargar qué está bloqueado, y cada pantalla lo suyo.</summary>
+    [Parameter] public EventCallback<InterruptorDto> AlCambiar { get; set; }
+
+    /// <summary>La franja suelta el cursor tras Alt+E (se prendió, se apagó o se canceló): la pantalla lo pone donde se captura.</summary>
+    [Parameter] public EventCallback AlSoltar { get; set; }
+
+    /// <summary>Cada cuánto manda su latido mientras está abierta (InterruptorConEleventa.CadaLatido).</summary>
+    public static readonly TimeSpan CadaLatido = TimeSpan.FromSeconds(30);
+
+    private enum Paso { Normal, Aviso, Leyendo, EnUso }
+
+    private InterruptorDto? _i;
+    private Paso _paso;
+    private string? _enUso;
+    private string? _error;
+    private bool _otraVez;
+    private bool _desdeLaTecla;
+    private bool _enfocar;
+    private CancellationTokenSource? _lectura;
+    private TaskCompletionSource<bool>? _prendiendo;
+    private PeriodicTimer? _latidos;
+    private Func<Task>? _altE;
+
+    /// <summary>Cómo está, como lo dijo la caja principal la última vez; vacío mientras no contesta.</summary>
+    public InterruptorDto? Estado => _i;
+
+    /// <summary>En el piloto con eleventa y sin el interruptor prendido: la pantalla se ve, pero no captura.</summary>
+    public bool NoCaptura => _i is { EnElPiloto: true, Estado: not EstadoDelInterruptor.Prendido };
+
+    protected override async Task OnInitializedAsync()
+    {
+        _altE = AltEAsync;
+        Js.AltE = _altE;
+        await LatirAsync();
+        if (_i is { EnElPiloto: true })
+            _ = LatiendoAsync();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool primera)
+    {
+        if (_enfocar)
+        {
+            _enfocar = false;
+            await Js.EnfocarAsync("#interruptor");
+        }
+    }
+
+    private async Task LatiendoAsync()
+    {
+        _latidos = new PeriodicTimer(CadaLatido);
+        try
+        {
+            while (await _latidos.WaitForNextTickAsync())
+                await InvokeAsync(LatirAsync);
+        }
+        catch (ObjectDisposedException)
+        {
+            // La franja ya se fue.
+        }
+    }
+
+    private async Task LatirAsync()
+    {
+        try
+        {
+            var antes = _i?.Estado;
+            _i = await Cliente.LatidoDelInterruptorAsync(Caja.Id, new LatidoDelInterruptor(Pantalla));
+            if (antes != _i.Estado)
+                await AlCambiar.InvokeAsync(_i);
+            StateHasChanged();
+        }
+        catch (ErrorCaja)
+        {
+            // Sin la caja principal: lo dice su propia franja; el siguiente latido lo vuelve a intentar.
+        }
+    }
+
+    /// <summary>Alt+E (o su botón): prendido, lo apaga; apagado o terminando de mandar, abre el aviso para prenderlo.</summary>
+    public async Task AltEAsync()
+    {
+        if (_i is not { EnElPiloto: true } i || _paso != Paso.Normal)
+            return;
+        _error = null;
+        if (PorQueNo(i) is { } porQueNo)
+        {
+            _error = porQueNo;
+            StateHasChanged();
+            return;
+        }
+        if (i.Estado == EstadoDelInterruptor.Prendido)
+        {
+            _desdeLaTecla = true;
+            await ApagarAsync(aunqueSeUse: false);
+            return;
+        }
+        _desdeLaTecla = true;
+        _ = PrenderAsync(conAviso: true);
+    }
+
+    /// <summary>
+    /// Lo prende desde aquí, con el aviso (Enter lo prende, Esc no) o sin él: «Prenderlo otra vez» tras apagarse a media captura, porque quien
+    /// capturaba ya lo vio (maqueta 7a). Luego lee eleventa; Esc durante la lectura lo cancela. Regresa si quedó prendido.
+    /// </summary>
+    public Task<bool> PrenderAsync(bool conAviso)
+    {
+        if (_prendiendo is { } enCurso)
+            return enCurso.Task;
+        _prendiendo = new TaskCompletionSource<bool>();
+        (_otraVez, _error) = (!conAviso, null);
+        if (conAviso)
+        {
+            (_paso, _enfocar) = (Paso.Aviso, true);
+            StateHasChanged();
+        }
+        else
+            _ = LeerYPrenderAsync();
+        return _prendiendo.Task;
+    }
+
+    private async Task LeerYPrenderAsync()
+    {
+        (_paso, _enfocar) = (Paso.Leyendo, true);
+        StateHasChanged();
+        using var lectura = _lectura = new CancellationTokenSource();
+        var prendido = false;
+        try
+        {
+            _i = await Cliente.PrenderInterruptorAsync(Caja.Id, new SolicitudPrenderInterruptor(Sesion.UsuarioId, Pantalla, _otraVez), lectura.Token);
+            prendido = _i.Estado == EstadoDelInterruptor.Prendido;
+            await AlCambiar.InvokeAsync(_i);
+        }
+        catch (OperationCanceledException)
+        {
+            // Esc durante la lectura: no se prende.
+        }
+        catch (ErrorCaja ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _lectura = null;
+        }
+        await TerminarAsync(prendido);
+    }
+
+    private async Task TerminarAsync(bool prendido)
+    {
+        _paso = Paso.Normal;
+        var prendiendo = _prendiendo;
+        _prendiendo = null;
+        prendiendo?.TrySetResult(prendido);
+        StateHasChanged();
+        if (_desdeLaTecla)
+        {
+            _desdeLaTecla = false;
+            await AlSoltar.InvokeAsync();
+        }
+    }
+
+    private async Task TeclaAsync(KeyboardEventArgs e)
+    {
+        if (e.Repeat)
+            return;
+        switch (_paso, e.Key)
+        {
+            case (Paso.Aviso, "Enter"):
+                _ = LeerYPrenderAsync();
+                break;
+            case (Paso.Aviso, "Escape"):
+                await TerminarAsync(false);
+                break;
+            case (Paso.Leyendo, "Escape"):
+                _lectura?.Cancel();
+                break;
+            case (Paso.EnUso, "Enter"):
+                (_paso, _enUso) = (Paso.Normal, null);
+                await ApagarAsync(aunqueSeUse: true);
+                break;
+            case (Paso.EnUso, "Escape"):
+                (_paso, _enUso) = (Paso.Normal, null);
+                await TerminarAsync(false);
+                break;
+        }
+    }
+
+    private async Task ApagarAsync(bool aunqueSeUse)
+    {
+        try
+        {
+            _i = await Cliente.ApagarInterruptorAsync(Caja.Id, new SolicitudApagarInterruptor(Sesion.UsuarioId, aunqueSeUse));
+            await AlCambiar.InvokeAsync(_i);
+        }
+        catch (ErrorCaja ex) when (ex.Codigo == TextosDelInterruptor.CodigoEnUso)
+        {
+            // Otra caja está capturando en una de sus pantallas: lo dice y pregunta, aquí mismo.
+            (_paso, _enUso, _enfocar) = (Paso.EnUso, ex.Message, true);
+            StateHasChanged();
+            return;
+        }
+        catch (ErrorCaja ex)
+        {
+            _error = ex.Message;
+        }
+        await TerminarAsync(false);
+    }
+
+    private string Texto(InterruptorDto i) => TextosDelInterruptor.Franja(i) ?? $"{TextosDelInterruptor.Nombre}: apagado. {Apagado}";
+
+    private string? Boton(InterruptorDto i) => PorQueNo(i) is not null ? null : i.Estado switch
+    {
+        EstadoDelInterruptor.Prendido => "Apagarlo",
+        EstadoDelInterruptor.TerminandoDeMandar => "Prenderlo otra vez",
+        _ => "Prenderlo",
+    };
+
+    /// <summary>Por qué quien entró no lo puede prender ni apagar desde aquí: la caja principal no puede, o le falta el permiso de esta pantalla.</summary>
+    private string? PorQueNo(InterruptorDto i) =>
+        i.NoSePrende is { } noSe ? $"No se puede prender: {noSe}"
+        : !Sesion.Puede(TextosDelInterruptor.PermisoDe(Pantalla)) ? $"Lo prende quien tiene «{Permisos.Nombre(TextosDelInterruptor.PermisoDe(Pantalla))}»."
+        : null;
+
+    private static string Clase(InterruptorDto i) => i.Estado switch
+    {
+        EstadoDelInterruptor.Prendido => "prendido",
+        EstadoDelInterruptor.TerminandoDeMandar => "terminando",
+        _ => "apagado",
+    };
+
+    public async ValueTask DisposeAsync()
+    {
+        if (Js.AltE == _altE)
+            Js.AltE = null;
+        _latidos?.Dispose();
+        _lectura?.Cancel();
+        _prendiendo?.TrySetResult(false);
+        // Al cerrarla o dejarla lo dice: los 5 minutos sin nadie cuentan desde aquí (respuesta 5 de la revisora).
+        if (_i is { EnElPiloto: true })
+        {
+            try
+            {
+                await Cliente.LatidoDelInterruptorAsync(Caja.Id, new LatidoDelInterruptor(Pantalla, Salir: true));
+            }
+            catch (ErrorCaja)
+            {
+                // Sin la caja principal: deja de contar sola, 70 segundos después de su último latido.
+            }
+        }
+    }
+}

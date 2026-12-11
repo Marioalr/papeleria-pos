@@ -312,6 +312,8 @@
             case "F4" when !_configuracion: await IrAsync(Pagina.Inventario); break;
             // «Nuevo producto» (la barra de Productos, por revisar); sin el permiso no hace nada.
             case "Alt+N" when !_configuracion && _pagina == Pagina.Productos: _productos?.NuevoProducto(); break;
+            // El «Interruptor con eleventa» de la pantalla abierta (terminar el puente, sección 6): lo atiende su franja.
+            case "Alt+E" when !_configuracion && Js.AltE is { } altE: await altE(); break;
             // Ctrl+S, «Salir de Ana», como en la venta (2026-11-21); aquí no hay turno: las dos van a «¿Quién atiende?».
             case "Ctrl+U" or "Ctrl+S":
                 await SalirAsync();
