@@ -80,10 +80,26 @@ adenda, y la suma cuadra con el total.
 | El precio de venta | No cambia solo: si con el costo nuevo queda debajo del margen mínimo, el aviso de Telegram sugiere el precio, como en las compras | Hecho |
 | Quién ve los costos | Los importes y el total de la factura, solo quien tiene «Compras: la nota y los costos». Quien solo recibe ve qué y cuánto | Por revisar |
 | Que no se aplique dos veces | Por el folio fiscal: la misma factura otra vez abre la que ya estaba (y lo dice); al recibirla se revisa otra vez que no haya entrado en otra compra. Una que ya se cargó en una compra a ciegas no se carga aquí | Hecho |
-| **En el piloto con eleventa** | Como los traspasos: **es solo el documento**. Se carga, se empareja y se recibe igual, quedan el último costo con el proveedor y lo emparejado, pero **no mueve existencias** (la lectura de eleventa las regresaría) y la pantalla lo dice: lo que llegó se captura en eleventa. Al dejar eleventa, mueve las existencias sin cambiar nada | **Por revisar** (la más importante) |
+| **En el piloto con eleventa** | ~~Como los traspasos: **es solo el documento**.~~ Desde el 2026-12-02 (R2, #305), con «Recibir mercancía en el POS» prendido y el puente escribiendo, **mueve existencias aquí y manda la recepción a eleventa** como su F4 ([recibir mercancía con eleventa](propuestas/recibir-mercancia-con-eleventa.md)). Con el interruptor apagado, es solo el documento: se carga, se empareja y se recibe igual, quedan el último costo con el proveedor y lo emparejado, no mueve existencias (la lectura de eleventa las regresaría) y la pantalla lo dice. **Cambia con la terminación del puente** ([abajo](#con-la-terminación-del-puente-por-hacer)): nunca queda solo el documento sin que alguien lo elija | Hecho hasta R2; lo del puente, por hacer |
 | Sin la caja principal | No se hace, como «Agregar inventario» | Hecho |
 
 Límites: hasta 500 renglones por factura y hasta 10 MB de XML.
+
+## Con la terminación del puente (por hacer)
+
+El dueño aprobó el 2026-12-04 [terminar el puente con eleventa](propuestas/puente-terminacion.md): un solo interruptor temporal,
+el «Interruptor con eleventa», en lugar de «El POS manda en el catálogo» y «Recibir mercancía en el POS». Para esta pantalla
+cambia esto; entra en los PR 3 y 5 del puente, y hasta entonces todo sigue como arriba:
+
+| Qué | Cómo |
+|---|---|
+| Con el interruptor apagado (respuesta del dueño: «Preguntar al recibir») | Se carga el XML, se escribe «Llegó», se empareja y se guarda; nada va a eleventa ni mueve existencias, y esos guardados no cuentan para el reloj del interruptor. Al oprimir «Recibir» pregunta, con dos opciones a la vista: **«Prenderlo y recibir aquí»** (Enter: lee eleventa, lo prende y recibe, aquí y allá) o **«Solo el documento: la mercancía se captura en eleventa con su F4»** (Alt+D, nunca Enter). Esc cancela. Esta pregunta reemplaza la confirmación de «Recibir»; con el interruptor prendido sigue la de siempre |
+| Si se apaga a media captura | Lo dice al «Recibir» y ofrece prenderlo otra vez (Enter) o salir sin recibir (Esc). Lo capturado no se pierde |
+| «Nuevo producto» y «Variante de…» | Como hoy: al guardar su ficha el producto ya existe, y su alta en eleventa va en camino aunque el interruptor esté apagado. Al «Recibir», ese producto ya está en los dos lados o va en camino |
+| La casilla «Producto propio en eleventa» (Espacio) | Para que un paquete lleve su existencia aparte en eleventa. Con «Nuevo producto» o «Variante de…», la ficha precarga el paquete como su propia variante, en lugar de la pieza con su caja. Con un renglón emparejado con la caja de una pieza que ya existe, la caja se convierte al «Recibir»: la caja vieja se oculta con su historia, la variante nueva se lleva sus códigos, su liga con el proveedor y su precio (si no tenía, se pide en el renglón), y el POS pregunta «¿Cuántas cajas cerradas hay?» (respuesta del dueño: «Preguntar cuántas hay»). Con «Solo el documento» la caja no se convierte |
+| Antes de ofrecer la casilla | Si eleventa ya tiene ese código, ofrece «Emparejar con …» en vez de dar de alta otro. Ahí no se pregunta por las cajas: vale la existencia de eleventa |
+| «Nombre en eleventa» | En la ficha que se abre dentro de la factura, como en Productos. En la caja convertida, que no tiene ficha, es un campo en el renglón de abajo: se corrige hasta el «Recibir» |
+| «Solo emparejar» (grupo 3C) | No ofrece la casilla |
 
 ## Un cargo que se reparte en el costo (2026-12-03)
 
