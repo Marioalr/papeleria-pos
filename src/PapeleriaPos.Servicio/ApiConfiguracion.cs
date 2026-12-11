@@ -178,8 +178,8 @@ public static class ApiConfiguracion
         // de esta PC (Eleventa:CatalogoDesdeElPos, apagada de fábrica). Prendido, el catálogo se edita aquí, el puente lo escribe en eleventa y
         // la lectura ya no lo pisa. Apagado de fábrica. Verlo es libre; lo cambia quien entró con «Configuración de la tienda» (del dueño:
         // Puede/No). Prenderlo pide la opción de la PC, que esta caja le escriba a eleventa y que no falte nada de lo que falta para encender;
-        // la pantalla antes enseña el ensayo en seco y pide confirmar la advertencia del dueño. Apagarlo con cambios del catálogo esperando
-        // ir a eleventa pide confirmar que se pierden. Es de la sucursal de esta instalación.
+        // la pantalla antes enseña el ensayo en seco y pide confirmar la advertencia del dueño. Apagarlo no descarta nada: lo que espera en la
+        // bandeja llega igual a eleventa (terminar el puente, sección 5, G2 a). Es de la sucursal de esta instalación.
         api.MapGet("/catalogo", async (Guid cajaId, PosDbContext db, OpcionesEleventa eleventa, RequisitosDelCatalogo requisitos) =>
             await QuienMandaAsync(db, await IdentidadDeLaInstalacion.SucursalAsync(db) ?? (await CajaAsync(db, cajaId)).SucursalId, eleventa, requisitos));
 
@@ -206,7 +206,7 @@ public static class ApiConfiguracion
         });
 
         api.MapPut("/catalogo", async (Guid cajaId, SolicitudQuienMandaEnElCatalogo s, PosDbContext db, OpcionesEleventa eleventa, RequisitosDelCatalogo requisitos,
-            EnsayoEnVivo enVivo, EnvioVentasEleventa envios) =>
+            EnsayoEnVivo enVivo) =>
         {
             var caja = await CajaAsync(db, cajaId);
             var control = new ServicioControl(db);
@@ -234,20 +234,13 @@ public static class ApiConfiguracion
                 if (s.ElPosManda && !enVivo.Reciente())
                     throw new InvalidOperationException($"Antes de prenderlo hay que ver qué cambiaría en eleventa (un ensayo en seco que haya leído eleventa en los "
                         + $"últimos {EnsayoEnVivo.Vigencia.TotalMinutes:0} minutos): vuelve a elegirlo para leerlo.");
-                // Al apagar, con la bandeja quieta: que una vuelta no ponga algo del catálogo (ni la marca de encender) justo después de soltarlo.
-                using var candado = s.ElPosManda ? null
-                    : await envios.IntentarCandadoAsync(EnvioVentasEleventa.EsperaDesdeLaPantalla) ?? throw new InvalidOperationException(EnvioVentasEleventa.BandejaMandando);
+                // Apagarlo no descarta nada (terminar el puente, sección 5, G2 a; A11-53): lo que espera en la bandeja llega igual a eleventa, y
+                // mientras tanto la lectura no lo pisa. Prenderlo no manda nada por sí solo: solo lo que se guarde con el POS mandando.
                 var sinMandar = s.ElPosManda ? new CatalogoSinMandar(0, 0) : await CatalogoParaEleventa.PendientesAsync(db);
-                // Confirmado con lo que se veía: si mientras tanto creció lo que se pierde, se pregunta otra vez con lo de ahora. Si bajó (algo
-                // llegó a eleventa), no: en la primera pasada cambia en cada vuelta, y el freno no debe pedir varios Enter.
-                var visto = s.CambiosVistos is { } cambiosVistos && (sinMandar.Cambios > cambiosVistos || sinMandar.Nuevos > (s.NuevosVistos ?? 0));
-                if (sinMandar.Total > 0 && (!s.AunqueSePierdan || visto))
-                    throw new InvalidOperationException($"{AdvertenciaDelCatalogo.AlApagar(sinMandar.Cambios, sinMandar.Nuevos)} {AdvertenciaDelCatalogo.Confirmalo}");
                 configuracion.ElPosMandaEnElCatalogo = s.ElPosManda;
-                // Al apagarlo, lo del catálogo que esperaba en la bandeja ya no se manda, y las marcas se reinician: si se vuelve a prender,
-                // eleventa pudo cambiar mientras tanto y se le pone todo lo de aquí otra vez (CatalogoParaEleventa.EncolarAsync, la primera vez).
-                if (!s.ElPosManda)
-                    await CatalogoParaEleventa.SoltarAsync(db);
+                // La primera vez que manda el POS: desde ahí cuenta el costo capturado a mano de lo que ya está en eleventa (ArmarAsync).
+                if (s.ElPosManda && await db.Secuencias.FindAsync(CatalogoParaEleventa.Encendido) is null)
+                    db.Secuencias.Add(new Secuencia { Nombre = CatalogoParaEleventa.Encendido, Valor = db.Reloj.GetUtcNow().UtcDateTime.Ticks });
                 control.Registrar(caja.SucursalId, caja.Id, s.UsuarioId, AccionControlada.ConfigurarTienda,
                     s.ElPosManda ? $"Prendió «El POS manda en el catálogo», con la advertencia: {AdvertenciaDelCatalogo.Texto}"
                         : "Apagó «El POS manda en el catálogo»: los productos se vuelven a editar en eleventa"
@@ -383,7 +376,8 @@ public static class ApiConfiguracion
     private static async Task<QuienMandaEnElCatalogoDto> QuienMandaAsync(PosDbContext db, Guid sucursalId, OpcionesEleventa eleventa, RequisitosDelCatalogo requisitos)
     {
         var elPosManda = await TrastiendaEnElPiloto.ElPosMandaAsync(db, sucursalId);
-        var sinMandar = elPosManda ? await CatalogoParaEleventa.PendientesAsync(db) : new CatalogoSinMandar(0, 0);
+        // Lo que espera en la bandeja llega aunque se apague (terminar el puente, G2 a): se cuenta en los dos estados.
+        var sinMandar = await CatalogoParaEleventa.PendientesAsync(db);
         return new(eleventa.Activo, elPosManda, eleventa.Escribir, eleventa.CatalogoDesdeElPos, requisitos.Faltan, sinMandar.Cambios, sinMandar.Nuevos);
     }
 

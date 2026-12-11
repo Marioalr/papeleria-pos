@@ -37,9 +37,8 @@ public static class ApiCatalogo
         return ExcelDeProductos.Leer(datos, s.Archivo);
     }
 
-    /// <summary>Agrupar y separar, con lo que sabe del piloto: si hay lectura de eleventa y si el POS manda en el catálogo de esta sucursal.</summary>
-    private static async Task<RegistroAgrupar> AgruparAsync(PosDbContext db, OpcionesEleventa eleventa) =>
-        new(db, eleventa.Activo, eleventa.Activo && await TrastiendaEnElPiloto.ElPosMandaAquiAsync(db));
+    /// <summary>Agrupar y separar, con lo que sabe del piloto: si hay lectura de eleventa.</summary>
+    private static RegistroAgrupar Agrupar(PosDbContext db, OpcionesEleventa eleventa) => new(db, eleventa.Activo);
 
     public static void MapearApiCatalogo(this IEndpointRouteBuilder app)
     {
@@ -211,10 +210,10 @@ public static class ApiCatalogo
             await new RegistroAgrupar(db).DestinosAsync(varianteId, await catalogo.BuscarAsync(db, q, sucursalId, 30)));
 
         api.MapPost("/mover/vista", async (SolicitudMoverVariante s, PosDbContext db, OpcionesEleventa eleventa) =>
-            await (await AgruparAsync(db, eleventa)).VistaAsync(s));
+            await Agrupar(db, eleventa).VistaAsync(s));
 
         api.MapPost("/mover", async (SolicitudMoverVariante s, PosDbContext db, OpcionesEleventa eleventa) =>
-            await (await AgruparAsync(db, eleventa)).MoverAsync(s));
+            await Agrupar(db, eleventa).MoverAsync(s));
 
         // El mayoreo de eleventa que la importación no pudo pasar a escala (fase 3): se captura o se descarta.
         api.MapGet("/depuracion/mayoreo", (PosDbContext db) => new RegistroDepuracion(db).MayoreoPorRevisarAsync());

@@ -590,9 +590,8 @@ public sealed class EnvioVentasEleventa(
         await db.Entry(envio).ReloadAsync();
         if (envio.Estado != EstadoEnvioEleventa.PorRevisar)
             return false;
-        // Que de veras se vaya a mandar: con el interruptor apagado o el puente detenido, el aviso se quedaría sin decir nada (revisión de #305).
-        if (!await RecepcionesParaEleventa.SiguePrendidoAsync(db))
-            throw new InvalidOperationException(RecepcionesParaEleventa.Apagado);
+        // Que de veras se vaya a mandar: con el puente detenido, el aviso se quedaría sin decir nada (revisión de #305). El interruptor apagado
+        // ya no la detiene (terminar el puente, G2 a).
         if (await RestauracionDeEleventa.DetencionAsync(db) is not null)
             throw new InvalidOperationException("El puente con eleventa está detenido (eleventa se restauró): reanúdalo antes de reintentar.");
         var que = await RecepcionesParaEleventa.QueEsAsync(db, envio);
@@ -995,14 +994,12 @@ public sealed class EnvioVentasEleventa(
                 await RevisarBaseAsync(db, ct);
                 return true;
             }, ct);
-        // Lo que cambió en el catálogo, cuando el POS manda en él (CatalogoParaEleventa): entra a la bandeja antes de recorrerla. Si nadie
-        // manda en el catálogo desde aquí, es una consulta y nada más.
+        // Lo del catálogo ya entró a la bandeja al guardarse (BandejaDelCatalogo, terminar el puente, G3). Aquí solo el aviso de que esta PC
+        // ya no lo deja bajar a eleventa, con el POS mandando o con algo del catálogo esperando.
         await UnoAsync(async db =>
         {
-            var manda = await CatalogoParaEleventa.ElPosMandaAsync(db, ct);
-            if (CatalogoPermitido && manda && await RestauracionDeEleventa.DetencionAsync(db, ct) is null)
-                await CatalogoParaEleventa.EncolarAsync(db, reloj.GetUtcNow().UtcDateTime, ct);
-            await AvisoSinLaOpcionAsync(db, manda && !CatalogoPermitido, ct);
+            await AvisoSinLaOpcionAsync(db, !CatalogoPermitido && (await CatalogoParaEleventa.ElPosMandaAsync(db, ct)
+                || await db.EnviosAEleventa.AsNoTracking().AnyAsync(e => e.Tipo == TipoEnvioEleventa.Producto && e.Estado == EstadoEnvioEleventa.Pendiente, ct)), ct);
             return true;
         }, ct, delCatalogo: true);
         List<EnPendiente> pendientes;
@@ -1014,14 +1011,11 @@ public sealed class EnvioVentasEleventa(
                 return;
             pendientes = [];
             // El catálogo (central-catalogo-unico.md, paso A3): un producto nuevo llega a eleventa antes que lo demás, así sus ventas ya no van
-            // como artículo común; los cambios a lo que eleventa ya tiene van al final, para no atrasar las ventas (la primera vez son todos).
-            // Los departamentos que se borran van al final, después de los cambios de sus productos: si algo falla, los productos no se quedan
-            // en el «- Sin Departamento -».
+            // como artículo común; los cambios a lo que eleventa ya tiene van al final, para no atrasar las ventas. Un departamento de antes de
+            // terminar el puente ya no se manda: se descarta (sección 5, «Solo en altas»).
             var todos = await db.EnviosAEleventa.AsNoTracking().Where(e => e.Estado == EstadoEnvioEleventa.Pendiente).OrderBy(e => e.CreadoUtc).ToListAsync(ct);
             var yaEstan = await ConEleventaAsync(db, todos, ct);
-            var deptos = todos.Where(e => e.DepartamentoId is not null).Select(e => e.DepartamentoId!.Value).ToList();
-            var aBorrar = (await db.Departamentos.AsNoTracking().Where(d => deptos.Contains(d.Id) && !d.Activo).Select(d => d.Id).ToListAsync(ct)).ToHashSet();
-            foreach (var e in todos.OrderBy(e => e.Tipo == TipoEnvioEleventa.Departamento ? (aBorrar.Contains(e.DepartamentoId!.Value) ? 3 : 0)
+            foreach (var e in todos.OrderBy(e => e.Tipo == TipoEnvioEleventa.Departamento ? 0
                          : e.Tipo != TipoEnvioEleventa.Producto ? 1 : yaEstan.Contains(e.VarianteId!.Value) ? 2 : 0))
                 pendientes.Add(new EnPendiente(e.Id, e.Tipo, e.VentaId, await CajaDeLaFilaAsync(db, e, ct)));
             // Un turno del puente que terminó se cierra al final de la vuelta (R-c, A11-61): aun con la bandeja vacía, antes va el respaldo del día.
@@ -1079,14 +1073,14 @@ public sealed class EnvioVentasEleventa(
         await UnoAsync(async db => await CerrarSiTerminoAsync(db, ct), ct);
     }
 
-    /// <summary>Por qué lo del catálogo no se escribe ahora: se apagó el interruptor, o sigue prendido y a esta PC le falta la opción. Vacío, va.</summary>
-    private async Task<string?> PorQueNoVaElCatalogoAsync(PosDbContext db, CancellationToken ct) =>
-        !await CatalogoParaEleventa.ElPosMandaAsync(db, ct) ? CatalogoParaEleventa.Apagado
-        : !CatalogoPermitido ? CatalogoParaEleventa.SinLaOpcion
-        : null;
+    /// <summary>
+    /// Por qué lo del catálogo no se escribe ahora: a esta PC le falta la opción. Vacío, va. Que se haya apagado «El POS manda» ya no lo
+    /// detiene: lo que está en la bandeja se manda siempre (terminar el puente, sección 5, G2 a).
+    /// </summary>
+    private string? PorQueNoVaElCatalogo() => CatalogoPermitido ? null : CatalogoParaEleventa.SinLaOpcion;
 
     /// <summary>
-    /// El aviso de que el POS manda en el catálogo pero esta PC ya no lo deja bajar a eleventa (le quitaron la opción): se pone o se quita.
+    /// El aviso de que lo del catálogo no baja a eleventa porque esta PC ya no lo deja (le quitaron la opción): se pone o se quita.
     /// </summary>
     private static async Task AvisoSinLaOpcionAsync(PosDbContext db, bool falta, CancellationToken ct)
     {
@@ -1673,10 +1667,9 @@ public sealed class EnvioVentasEleventa(
                 break;
             case TipoEnvioEleventa.Recepcion:
                 // Lo recibido aquí con «Recibir mercancía en el POS»: como el F4 de eleventa, un recibo por producto, todos o ninguno, a nombre de la
-                // caja y del cajero de la configuración (allá no se anota quién recibió). El interruptor se revisa también aquí: apagado, espera.
+                // caja y del cajero de la configuración (allá no se anota quién recibió). Va aunque después se haya apagado el interruptor: lo que
+                // está en la bandeja se manda siempre (terminar el puente, sección 5, G2 a).
                 cajero = null;
-                if (!await RecepcionesParaEleventa.SiguePrendidoAsync(db, ct))
-                    return await EsperaLaRecepcionAsync(db, envio, RecepcionesParaEleventa.Apagado, ct);
                 RecepcionArmada armada;
                 try
                 {
@@ -1715,17 +1708,22 @@ public sealed class EnvioVentasEleventa(
                     };
                 break;
             case TipoEnvioEleventa.Producto:
-                // Un producto del catálogo cuando el POS manda en él (CatalogoParaEleventa): lo que dice aquí al mandarlo, a nombre de la caja y
-                // del cajero de la configuración (su recibo de alta). Si dejaron de mandar en el catálogo después, espera aquí.
+                // Un producto del catálogo que se guardó con el POS mandando (CatalogoParaEleventa): lo que dice aquí al mandarlo, a nombre de la
+                // caja y del cajero de la configuración (su recibo de alta). Va aunque después se haya apagado «El POS manda» (G2 a).
                 cajero = null;
-                if (await PorQueNoVaElCatalogoAsync(db, ct) is { } noVa)
+                if (PorQueNoVaElCatalogo() is { } noVa)
                 {
                     envio.Error = noVa;
                     await db.SaveChangesAsync(ct);
                     return false;
                 }
-                var armado = await CatalogoParaEleventa.ArmarAsync(db, envio.VarianteId!.Value, reloj.GetUtcNow().UtcDateTime, ct);
+                var armadoUtc = reloj.GetUtcNow().UtcDateTime;
+                var armado = await CatalogoParaEleventa.ArmarAsync(db, envio.VarianteId!.Value, armadoUtc, ct);
                 (porRevisar, descartada) = (armado.PorRevisar, armado.Descartada);
+                // El primer intento de un alta fija su nombre, su código y su hora aquí, antes de abrir la transacción de Firebird (terminar el
+                // puente, sección 3.1, G4): desde ahí la lectura deja a un lado su código (N1 a) y el reintento se reconoce a sí mismo.
+                if (armado.Producto is { } alta)
+                    await CatalogoParaEleventa.FijarElAltaAsync(db, envio.VarianteId!.Value, alta, armadoUtc, ct);
                 if (armado.Producto is { } paraPoner)
                     escribir = async () =>
                     {
@@ -1739,39 +1737,10 @@ public sealed class EnvioVentasEleventa(
                     };
                 break;
             case TipoEnvioEleventa.Departamento:
-                // Un departamento emparejado: su nombre o su borrado, como eleventa. Como el producto, a nombre de la configuración.
+                // El nombre o el borrado de un departamento, de antes de terminar el puente: ya no se manda. Allá los departamentos solo se
+                // crean dentro del alta de un producto, y desde aquí nunca se renombran ni se borran (sección 5, «Solo en altas»).
                 cajero = null;
-                if (await PorQueNoVaElCatalogoAsync(db, ct) is { } noVa2)
-                {
-                    envio.Error = noVa2;
-                    await db.SaveChangesAsync(ct);
-                    return false;
-                }
-                var departamento = await CatalogoParaEleventa.DepartamentoAsync(db, envio.DepartamentoId!.Value, ct);
-                if (departamento.Id is null)
-                {
-                    (porRevisar, descartada) = ("Ya no está emparejado con uno de eleventa.", true);
-                    break;
-                }
-                // Un borrado espera a que lleguen los cambios de los productos: si alguno no entró, no se queda en el «- Sin Departamento -».
-                if (!departamento.Activo && await db.EnviosAEleventa.AnyAsync(x => x.Tipo == TipoEnvioEleventa.Producto && x.Estado == EstadoEnvioEleventa.Pendiente, ct))
-                {
-                    envio.Error = CatalogoParaEleventa.BorradoEspera;
-                    await db.SaveChangesAsync(ct);
-                    return false;
-                }
-                var cuandoLocal = HoraMexico.ALocal(reloj.GetUtcNow().UtcDateTime);
-                escribir = async () =>
-                {
-                    await using var conexion = new FbConnection(servidor.Cadena());
-                    await conexion.OpenAsync(escritura);
-                    if (Volatile.Read(ref perdido) == 1)
-                        return null;
-                    // El de allá sobre el que se actuó (el emparejado activo más bajo), no siempre el más bajo de los emparejados.
-                    escrito = (await EnvioEleventa.PonerDepartamentoAsync(conexion, caja, departamento, cuandoLocal, escritura,
-                        id => envio.IdEleventa = id)).Count > 0;
-                    return null;
-                };
+                (porRevisar, descartada) = (CatalogoParaEleventa.DepartamentoYaNoVa, true);
                 break;
             case TipoEnvioEleventa.CierreDeTurno when opciones.CorteEnEleventa:
                 // El piloto: el corte se hace en eleventa y el puente no cierra su turno (la caja nueva toma ese corte,
@@ -2020,8 +1989,6 @@ public sealed class EnvioVentasEleventa(
         // Una recepción: sus recibos, o el aviso de Inventario si quedó por revisar.
         await RecepcionesParaEleventa.AlQuedarAsync(db, envio, recibida?.Renglones, CancellationToken.None);
         // Un departamento: su aviso (un nombre de más de 20 letras no se escribe) se pone o se quita.
-        if (envio.Tipo == TipoEnvioEleventa.Departamento)
-            await CatalogoParaEleventa.AlQuedarDepartamentoAsync(db, envio, CancellationToken.None);
         // Un producto que entró: su PRODUCTOS.ID (desde ahí sus ventas ya no van como artículo común) y su departamento emparejado. Si allá
         // sigue con un código que aquí ya no tiene, queda por revisar (lo demás sí se escribió).
         if (envio is { Tipo: TipoEnvioEleventa.Producto, Estado: EstadoEnvioEleventa.Enviada } && productoPuesto is { } puesto
