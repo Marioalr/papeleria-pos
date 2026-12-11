@@ -17,7 +17,8 @@ namespace PapeleriaPos.Pruebas.Servicio;
 /// Productos e Inventario en el piloto con eleventa (Eleventa:Activo, su lectura cada pocos minutos; dueño, 2026-10-10:
 /// las altas y los precios, en eleventa). De un producto de eleventa no se cambia lo que pone la lectura (lo demás sí), y lo
 /// que mueve existencias no se hace: la siguiente lectura lo regresaría sin decir nada. El servicio lo rechaza con el mismo
-/// aviso que enseñan las páginas; el permiso va primero. Fuera del piloto todo sigue igual.
+/// aviso que enseñan las páginas; el permiso va primero. Fuera del piloto todo sigue igual. El nombre ya se cambia aquí
+/// (terminar el puente, PR 1): eleventa conserva el suyo, guardado aparte, y la lectura ya no lo regresa.
 /// </summary>
 public sealed class TrastiendaEnElPilotoApiTests(ServicioDePrueba servicio) : IClassFixture<ServicioDePrueba>
 {
@@ -129,7 +130,6 @@ public sealed class TrastiendaEnElPilotoApiTests(ServicioDePrueba servicio) : IC
 
         var cambios = new (string Que, FichaProductoDto Ficha)[]
         {
-            ("el nombre", f with { Nombre = "Lápiz renombrado" }),
             ("si se vende", f with { Activo = false }),
             ("si la variante está activa", f with { Variantes = [v with { Activa = false }] }),
             ("el menudeo", ConPrecios(f, new(null, 1000, 1600), new(null, 12000, 1200), new(null, 24000, 1100))),
@@ -161,12 +161,15 @@ public sealed class TrastiendaEnElPilotoApiTests(ServicioDePrueba servicio) : IC
         var sinMandarlos = await Leer<FichaProductoDto>(await GuardarAsync(c, guardada with { Variantes = [guardada.Variantes[0] with { MinimoYMaximo = null }] }));
         Assert.Equal(new MinimoYMaximoDto(5000, 5000), sinMandarlos.Variantes[0].MinimoYMaximo);
 
-        // Lo que desde el 2026-11-07 es de aquí: el departamento, el mínimo y el máximo (también quitarlos) y la unidad.
+        // Lo que desde el 2026-11-07 es de aquí: el departamento, el mínimo y el máximo (también quitarlos) y la unidad. Y desde el
+        // 2026-12-11 el nombre (terminar el puente, PR 1): el de eleventa se guarda aparte, y la ficha lo dice.
         var deAqui = await Leer<FichaProductoDto>(await GuardarAsync(c, sinMandarlos with
         {
+            Nombre = "Lápiz con nombre de aquí",
             DepartamentoId = otroDepartamento,
             Variantes = [sinMandarlos.Variantes[0] with { MinimoYMaximo = new MinimoYMaximoDto(3000, 8000), Unidad = UnidadBase.PiezaAGranel }],
         }));
+        Assert.Equal(("Lápiz con nombre de aquí", "Lápiz de eleventa"), (deAqui.Nombre, deAqui.Variantes[0].NombreEnEleventa));
         Assert.Equal((otroDepartamento, new MinimoYMaximoDto(3000, 8000), UnidadBase.PiezaAGranel),
             (deAqui.DepartamentoId, deAqui.Variantes[0].MinimoYMaximo, deAqui.Variantes[0].Unidad));
         var sinMinimo = await Leer<FichaProductoDto>(await GuardarAsync(c, deAqui with { Variantes = [deAqui.Variantes[0] with { MinimoYMaximo = new MinimoYMaximoDto(null, null) }] }));
