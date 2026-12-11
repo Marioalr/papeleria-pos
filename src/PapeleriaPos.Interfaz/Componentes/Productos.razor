@@ -1237,9 +1237,10 @@
         {
             <div class="vn-alerta"><Ico Nombre="info" /><div><span>Lo dio de alta un cajero desde la caja: complétalo (departamento, marca, presentaciones) con «Editar».</span></div></div>
         }
-        if (ficha.EnEleventa is { } enEleventa)
+        if (ficha.EnEleventa is { } enEleventa && _franja?.Estado is not { EnElPiloto: true })
         {
-            @* El piloto con eleventa: lo que pone su lectura (el precio, el nombre…) se cambia allá, y lo de aquí (el departamento, el mínimo…) aquí. *@
+            @* El piloto con eleventa: lo que pone su lectura (el precio, el nombre…) se cambia allá, y lo de aquí (el departamento, el mínimo…) aquí.
+               Con la franja del «Interruptor con eleventa» arriba, la nota ya no sale: la franja ya lo dice (maqueta 2a). *@
             <div class="vn-alerta info"><Ico Nombre="info" /><div><span>@enEleventa</span></div></div>
         }
         if (ficha.Variantes.Count > 1)

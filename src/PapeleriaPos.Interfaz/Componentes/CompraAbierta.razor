@@ -162,11 +162,11 @@ else
             {
                 @* Maqueta 6c: con el interruptor apagado, cerrar la compra lo pide. Enter lo prende (con el aviso y la lectura, en la franja); Esc, todavía no. *@
                 <div id="cerrar-prender" class="aviso-autorizacion" role="alertdialog" tabindex="-1" data-esc aria-label="Prender el interruptor para cerrar la compra"
-                     @onkeydown="TeclaAlPrenderAsync">
+                     @onkeydown="TeclaAlPrender" @onkeydown:stopPropagation>
                     <p>Para cerrar la compra hay que prender el interruptor. Al cerrarla, lo contado entra al inventario, aquí y en eleventa (como su F4). La nota que capturaste se queda como está.</p>
                     <div class="acciones izquierda">
-                        <button id="cerrar-prender-si" class="boton principal" disabled="@_ocupado" @onclick="PrenderParaCerrarAsync">Prenderlo <kbd>Enter</kbd></button>
-                        <button class="boton" @onclick="() => _confirmar = Confirmar.Nada">Todavía no <kbd>Esc</kbd></button>
+                        <button id="cerrar-prender-si" class="boton principal" disabled="@_ocupado" data-esc @onkeydown="TeclaEnBotonPrender" @onkeydown:stopPropagation @onclick="IniciarPrenderParaCerrar">Prenderlo <kbd>Enter</kbd></button>
+                        <button id="cerrar-prender-no" class="boton" data-esc @onkeydown="TeclaEnBotonPrender" @onkeydown:stopPropagation @onclick="() => _confirmar = Confirmar.Nada">Todavía no <kbd>Esc</kbd></button>
                     </div>
                 </div>
             }
@@ -534,25 +534,36 @@ else
             (_confirmar, _enfocar) = (Confirmar.Cerrar, "#cerrar-si");
     }
 
-    private async Task TeclaAlPrenderAsync(KeyboardEventArgs e)
+    private void TeclaAlPrender(KeyboardEventArgs e)
     {
         if (e.Repeat)
             return;
         if (e.Key == "Enter")
-            await PrenderParaCerrarAsync();
+            IniciarPrenderParaCerrar();
         else if (e.Key == "Escape")
             _confirmar = Confirmar.Nada;
     }
 
+    private void TeclaEnBotonPrender(KeyboardEventArgs e)
+    {
+        if (!e.Repeat && e.Key == "Escape")
+            _confirmar = Confirmar.Nada;
+    }
+
     /// <summary>Lo prende con el aviso (quien captura la nota no lo había visto) y la lectura; ya prendido, la confirmación de siempre.</summary>
-    private async Task PrenderParaCerrarAsync()
+    private void IniciarPrenderParaCerrar()
     {
         if (Franja is null || _ocupado)
             return;
         _ocupado = true;
+        _ = PrenderParaCerrarAsync();
+    }
+
+    private async Task PrenderParaCerrarAsync()
+    {
         try
         {
-            if (await Franja.PrenderAsync(conAviso: true))
+            if (await Franja!.PrenderAsync(conAviso: true))
                 (_confirmar, _enfocar) = (Confirmar.Cerrar, "#cerrar-si");
             else
                 _enfocar = "#cerrar-prender";
@@ -560,6 +571,7 @@ else
         finally
         {
             _ocupado = false;
+            await InvokeAsync(StateHasChanged);
         }
     }
 

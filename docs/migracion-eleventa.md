@@ -1694,7 +1694,8 @@ api/cajas/{id}/interruptor`, `POST …/interruptor/prender`, `…/apagar` y `…
   mercancía», «Compras y notas» y «Recibir con factura». «Abrir un paquete» llega con el PR 4. Lo prende quien tiene el permiso de esa
   pantalla (en «Compras y notas», «Costear compra»). La franja enseña el aviso (Enter prende, Esc no) y lee eleventa completo
   («Leyendo eleventa…»): Esc durante la lectura no lo prende y deja de esperarla, pero a Firebird nunca le llega esa cancelación
-  (`FirebirdSinCancelar`: con el Firebird de la tienda, cancelar truena el servicio). Si eleventa no contesta en la espera de su lectura
+  (`FirebirdSinCancelar`: con el Firebird de la tienda, cancelar truena el servicio). La caja lo pide por su red de fondo, sin el tope de
+  lo interactivo (15 s), con una espera de 5 minutos: la lectura puede tardar hasta su espera. Si eleventa no contesta en la espera de su lectura
   (`Eleventa:SegundosMaximos`), se prende con aviso y el «!» lo dice (M7). Pide el puente escribiendo, la opción de la PC
   `Eleventa:CatalogoDesdeElPos` (también para recibir) y que no falte nada de `FaltaParaEncender`. La primera vez pone la marca
   `catalogo-encendido`.

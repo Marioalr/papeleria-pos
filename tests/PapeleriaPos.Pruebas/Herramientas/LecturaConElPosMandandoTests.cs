@@ -215,7 +215,7 @@ public sealed class LecturaConElPosMandandoTests : IAsyncDisposable
         // No se toma como producto nuevo, no se empareja y no se le mueve la existencia: lo decide el envío (terminar el puente, sección 3.3).
         Assert.Equal((0, 1), (r.Nuevos, r.AltasEnCamino));
         Assert.False(r.Avisos.ContainsKey(SincronizacionEleventa.AvisoEmparejado));
-        await using var lectura = _base.Contexto();
+        await using var lectura = _base!.Contexto();
         Assert.Null(await CatalogoParaEleventa.ProductoDeEleventaAsync(lectura, lapiz));
         Assert.Single(await lectura.Productos.Where(p => p.Nombre == "Lápiz bicolor").ToListAsync());
         Assert.False(await lectura.Existencias.AnyAsync(x => x.VarianteId == lapiz));

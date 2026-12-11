@@ -8,7 +8,11 @@ namespace PapeleriaPos.Interfaz;
 /// </summary>
 public sealed partial class ClienteCaja
 {
-    /// <summary>Lo más que espera prenderlo: la lectura de eleventa de antes tiene su propio tope, y si eleventa no contesta se prende con aviso.</summary>
+    /// <summary>
+    /// Lo más que espera prenderlo: la lectura de eleventa de antes tiene su propio tope (<c>Eleventa:SegundosMaximos</c>, 120 s), y si eleventa no
+    /// contesta se prende con aviso (M7). Va por el cliente de las llamadas largas: con el tope de lo interactivo (15 s), una lectura lenta se
+    /// cortaría antes y nunca se llegaría a prender con aviso.
+    /// </summary>
     public static readonly TimeSpan EsperaParaPrender = TimeSpan.FromMinutes(5);
 
     public Task<InterruptorDto> InterruptorAsync(Guid cajaId) =>
@@ -16,7 +20,7 @@ public sealed partial class ClienteCaja
 
     /// <summary>Lo prende: antes, la caja principal lee eleventa. Soltarlo (<paramref name="ct"/>, Esc) cancela el prendido.</summary>
     public Task<InterruptorDto> PrenderInterruptorAsync(Guid cajaId, SolicitudPrenderInterruptor solicitud, CancellationToken ct) =>
-        _http.PostCancelableAsync<InterruptorDto>($"api/cajas/{cajaId}/interruptor/prender", solicitud, ct, EsperaParaPrender);
+        _largas.PostCancelableAsync<InterruptorDto>($"api/cajas/{cajaId}/interruptor/prender", solicitud, ct, EsperaParaPrender);
 
     /// <summary>Lo apaga; si otra caja está en una de sus pantallas, contesta «interruptor-en-uso» para que se confirme.</summary>
     public Task<InterruptorDto> ApagarInterruptorAsync(Guid cajaId, SolicitudApagarInterruptor solicitud) =>

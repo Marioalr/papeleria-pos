@@ -249,7 +249,8 @@ public static class RegistroInterfaz
         servicios.AddSingleton(new ConteosDelCelularEnLaVenta(redCaja.Fondo, conexion));
         // «Terminar la instalación» (2026-10-31): lo que ya se probó en esta caja, en su base local (sin ella, mientras corra).
         servicios.AddSingleton(new InstalacionDeLaCaja(almacen));
-        servicios.AddScoped(_ => new ClienteCaja(redCaja.Interactivo, conexion, contingencia, redCaja.Descargas)
+        // Prender el interruptor con eleventa espera una lectura completa de eleventa: va por la red de fondo, sin el tope de lo interactivo.
+        servicios.AddScoped(_ => new ClienteCaja(redCaja.Interactivo, conexion, contingencia, redCaja.Descargas, largas: redCaja.Fondo)
         {
             PlazoLectura = Transporte.PlazoLectura,
             PlazoEscritura = Transporte.PlazoEscritura,

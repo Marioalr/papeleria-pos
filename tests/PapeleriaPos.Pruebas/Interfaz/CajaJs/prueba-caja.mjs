@@ -1397,4 +1397,35 @@ caja.ventanaAbierta(false);
 }
 console.log('ok 30: Ctrl+Enter buscando dentro de la familia vacía el cuadro; fuera de ella, no');
 
+// 31) Alt+E en una página con la franja del «Interruptor con eleventa» ([data-interruptor], terminar el puente, sección 6): va a la
+// pantalla; sin la franja (otra página) o con Ctrl/Meta (AltGr+E en Windows llega como Ctrl+Alt+E), no es suya. Y Esc en un elemento con
+// data-esc (la franja, «se apagó», la confirmación) no lo manda a la página: se queda en ese aviso.
+caja.ventanaAbierta(false);
+caja.paginaAbierta(true);
+{
+    let conFranja = false;
+    documento.querySelector = selector => selector === '[data-interruptor]' && conFranja ? {} : null;
+    documento.activo = enLaLista;
+    const antes = llamadas.length;
+    assert.equal(tecla(enLaLista, 'e', 171000, { altKey: true }), false);
+    assert.equal(llamadas.length, antes);
+    conFranja = true;
+    assert.equal(tecla(enLaLista, 'e', 171100, { altKey: true }), true);
+    assert.deepEqual(ultima().slice(0, 3), ['Tecla', 'Alt+E', null]);
+    assert.equal(tecla(enLaLista, 'E', 171200, { altKey: true, shiftKey: true }), true);
+    assert.deepEqual(ultima().slice(0, 2), ['Tecla', 'Alt+E']);
+    const sinAltGr = llamadas.length;
+    assert.equal(tecla(enLaLista, 'e', 171300, { altKey: true, ctrlKey: true }), false);
+    assert.equal(tecla(enLaLista, 'e', 171400, { altKey: true, metaKey: true }), false);
+    assert.equal(llamadas.length, sinAltGr);
+    const enFranja = new HTMLElement({ id: 'interruptor', dataset: { interruptor: '', esc: '' } });
+    assert.equal(tecla(enFranja, 'Escape', 171500), false);
+    const enBoton = new HTMLButtonElement({ id: 'se-apago-salir', dataset: { esc: '' } });
+    assert.equal(tecla(enBoton, 'Escape', 171600), false);
+    assert.equal(llamadas.length, sinAltGr);
+    documento.querySelector = () => null;
+}
+caja.paginaAbierta(false);
+console.log('ok 31: Alt+E en una página con la franja del interruptor (sin AltGr), y Esc en data-esc');
+
 console.log('todo ok');

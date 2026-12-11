@@ -140,13 +140,21 @@ public sealed class ConexionCaja
 /// Para bajar los archivos que arma la caja principal (el Excel de un reporte), con su propio tope (<see cref="RedCaja.TopeDescargas"/>);
 /// sin él, el mismo de lo demás.
 /// </param>
-public sealed partial class ClienteCaja(HttpClient http, ConexionCaja conexion, Contingencia? contingencia = null, HttpClient? descargas = null)
+/// <param name="largas">
+/// Para lo que la caja principal tarda en contestar por algo de afuera, sin el tope de lo interactivo (<see cref="RedCaja.TopeInteractivo"/>):
+/// prender el «Interruptor con eleventa», que antes lee eleventa completo (hasta su espera, <c>Eleventa:SegundosMaximos</c>). Cada llamada lleva
+/// su propio plazo. La caja le pasa el de fondo (<see cref="RedCaja.Fondo"/>); sin él, el mismo de lo demás.
+/// </param>
+public sealed partial class ClienteCaja(HttpClient http, ConexionCaja conexion, Contingencia? contingencia = null, HttpClient? descargas = null,
+    HttpClient? largas = null)
 {
     public const string EncabezadoLlave = "X-Caja-Llave";
 
     private readonly Transporte _http = new(http, conexion);
 
     private readonly Transporte _archivos = new(descargas ?? http, conexion);
+
+    private readonly Transporte _largas = new(largas ?? http, conexion);
 
     public Task<List<CajaDto>> CajasAsync() =>
         ConRespaldoAsync(async () => (await _http.GetAsync<List<CajaDto>>("api/cajas"))!, l => l.Cajas());

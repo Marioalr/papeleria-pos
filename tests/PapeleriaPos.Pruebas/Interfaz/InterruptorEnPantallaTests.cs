@@ -12,6 +12,9 @@ using PapeleriaPos.Nucleo;
 using PapeleriaPos.Nucleo.Catalogo;
 using PapeleriaPos.Nucleo.Contratos;
 using PapeleriaPos.Nucleo.Importacion;
+using PapeleriaPos.Nucleo.Inventario;
+using PapeleriaPos.Nucleo.Ventas;
+using PapeleriaPos.Pruebas.Datos;
 using PapeleriaPos.Pruebas.Servicio;
 using PapeleriaPos.Servicio;
 
@@ -110,7 +113,9 @@ public sealed class InterruptorEnPantallaTests
             ])));
         await using (var db = t.Servicio.Base())
         {
-            db.MapeosImportacion.Add(new MapeoImportacion { Origen = "eleventa", Entidad = nameof(Variante), IdOrigen = "611", IdNuevo = ficha.Variantes[0].Id!.Value });
+            var id = ficha.Variantes[0].Id!.Value;
+            db.MapeosImportacion.Add(new MapeoImportacion { Origen = "eleventa", Entidad = nameof(Variante), IdOrigen = "611", IdNuevo = id });
+            db.EnviosAEleventa.RemoveRange(await db.EnviosAEleventa.Where(e => e.VarianteId == id).ToListAsync());
             await db.SaveChangesAsync();
         }
         await t.Servicio.CatalogoAlDiaAsync();
@@ -370,5 +375,213 @@ public sealed class InterruptorEnPantallaTests
             await p.EsperarElementoAsync("tarea-Agregar");
             Assert.Contains($"interruptor prendido hasta las {TextosDelInterruptor.Hora(prendido.SeApagaLocal!.Value)}", (await p.PorIdAsync("tarea-Agregar")).Texto);
         }
+    }
+
+    /// <summary>Contesta como la caja principal, pero tarda: como prender mientras eleventa tarda en leerse.</summary>
+    private sealed class TardaEnContestar(TimeSpan tarda) : HttpMessageHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage solicitud, CancellationToken ct)
+        {
+            await Task.Delay(tarda, ct);
+            return new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+            {
+                Content = JsonContent.Create(new InterruptorDto(true, EstadoDelInterruptor.Prendido, null, null, "Prueba", null, true, 0, null, null, [])),
+            };
+        }
+    }
+
+    /// <summary>
+    /// Prender lee eleventa completo antes de contestar, hasta su espera (120 s), y si eleventa no contesta se prende con aviso (M7). La caja lo pide
+    /// por el cliente de las llamadas largas: con el tope de lo interactivo (15 s) se cortaría antes, con «no contestó a tiempo».
+    /// </summary>
+    [Fact]
+    public async Task Prender_no_se_corta_con_el_tope_de_lo_interactivo()
+    {
+        var conexion = new ConexionCaja { Servicio = new Uri("http://localhost/"), CajaId = Guid.NewGuid() };
+        var tarda = new TardaEnContestar(TimeSpan.FromMilliseconds(600));
+        using var interactivo = new HttpClient(tarda, disposeHandler: false) { Timeout = TimeSpan.FromMilliseconds(150) };
+        using var largas = new HttpClient(tarda, disposeHandler: false) { Timeout = Timeout.InfiniteTimeSpan };
+        var solicitud = new SolicitudPrenderInterruptor(Guid.NewGuid(), PantallaDelInterruptor.Productos);
+
+        // Con el tope de lo interactivo, se corta.
+        await Assert.ThrowsAsync<ErrorCaja>(() =>
+            new ClienteCaja(interactivo, conexion).PrenderInterruptorAsync(conexion.CajaId!.Value, solicitud, CancellationToken.None));
+
+        // Por el cliente de las llamadas largas (el de fondo, en la caja), espera la lectura y lo prende.
+        var prendido = await new ClienteCaja(interactivo, conexion, largas: largas)
+            .PrenderInterruptorAsync(conexion.CajaId!.Value, solicitud, CancellationToken.None);
+        Assert.Equal((EstadoDelInterruptor.Prendido, true), (prendido.Estado, prendido.SinLeer));
+    }
+
+    [Fact]
+    public async Task En_productos_alt_e_prende_el_interruptor_y_recarga_los_candados_de_la_ficha_sin_perder_lo_tecleado()
+    {
+        await using var t = await TiendaAsync();
+        var (_, codigo) = await ProductoAsync(t);
+        await using var p = new PantallaSinNavegador(t.Servicios);
+        await p.AbrirAsync<Productos>(new()
+        {
+            [nameof(Productos.Caja)] = t.Caja,
+            [nameof(Productos.Sesion)] = t.Encargado,
+            [nameof(Productos.Acceso)] = new PermisosDePagina(t.Encargado, null),
+            [nameof(Productos.Estado)] = new ProductosVistos { Texto = codigo },
+            [nameof(Productos.Etiquetas)] = new EtiquetasPorImprimir(),
+        });
+        await p.EsperarAsync(t => t.Contains("Interruptor con eleventa: apagado.") && t.Contains("Cuaderno del interruptor"), "la franja y el detalle");
+        await p.OprimirAsync(await p.BotonAsync("Editar"));
+        await p.EsperarElementoAsync("ficha-precio");
+
+        // Apagado: el precio de eleventa tiene su candado; el nombre sí se cambia.
+        Assert.True((await p.PorIdAsync("ficha-precio")).Desactivado);
+        await p.DispararAsync(await p.PorIdAsync("ficha-nombre"), "onchange", new ChangeEventArgs { Value = "Cuaderno renombrado al editar" });
+
+        // Alt+E + Enter en Productos: lee eleventa, lo prende y recarga los candados sin perder el nombre tecleado.
+        await AltEAsync(t, p);
+        await p.EsperarElementoAsync("interruptor-aviso");
+        await p.TeclaAsync("interruptor", "Enter");
+        await p.EsperarAsync(t => t.Contains("Prendido: no modifiques nada en eleventa."), "la franja prendida");
+        Assert.False((await p.PorIdAsync("ficha-precio")).Desactivado);
+        Assert.Equal("Cuaderno renombrado al editar", (await p.PorIdAsync("ficha-nombre")).Valor);
+
+        // Alt+E otra vez: lo apaga y regresa el candado, conservando lo tecleado.
+        await AltEAsync(t, p);
+        await p.EsperarAsync(t => t.Contains("Interruptor con eleventa: apagado."), "la franja apagada otra vez");
+        Assert.True((await p.PorIdAsync("ficha-precio")).Desactivado);
+        Assert.Equal("Cuaderno renombrado al editar", (await p.PorIdAsync("ficha-nombre")).Valor);
+        Assert.Empty(p.Errores);
+    }
+
+    [Fact]
+    public async Task En_recibir_mercancia_apagado_no_empieza_a_contar_y_alt_e_lo_abre()
+    {
+        await using var t = await TiendaAsync();
+        await t.Cliente.GuardarProveedorAsync(new SolicitudGuardarProveedor(t.Encargado.UsuarioId, t.Caja.SucursalId,
+            new ProveedorDto(null, "Proveedor de prueba", null, null, null)));
+        await using var p = await InventarioAsync(t, t.Encargado, TareaInventario.Recibir);
+
+        await p.EsperarAsync(t => t.Contains("Interruptor con eleventa: apagado.") && t.Contains("Con el interruptor apagado no se recibe aquí"), "la franja y el bloqueo");
+        Assert.True((await p.BotonAsync("Empezar a contar")).Desactivado);
+
+        await AltEAsync(t, p);
+        await p.EsperarElementoAsync("interruptor-aviso");
+        await p.TeclaAsync("interruptor", "Enter");
+        await p.EsperarAsync(t => t.Contains("Prendido: no modifiques nada en eleventa."), "la franja prendida");
+        Assert.DoesNotContain((await p.LeerAsync()).Elementos, e => e.Id == "recibir-sin-interruptor");
+        Assert.False((await p.BotonAsync("Empezar a contar")).Desactivado);
+        Assert.Empty(p.Errores);
+    }
+
+    [Fact]
+    public async Task En_compras_y_notas_cerrar_apagado_pide_prender_el_interruptor_y_luego_confirma()
+    {
+        await using var t = await TiendaAsync();
+        var (variante, _) = await ProductoAsync(t);
+        var proveedor = await t.Cliente.GuardarProveedorAsync(new SolicitudGuardarProveedor(t.Encargado.UsuarioId, t.Caja.SucursalId,
+            new ProveedorDto(null, "Proveedor notas", null, null, null)));
+        // Se cuenta la compra con el interruptor prendido y se termina el conteo; luego se apaga antes de capturar la nota y cerrarla.
+        Assert.True((await t.Http.PostAsJsonAsync($"api/cajas/{t.Caja.Id}/interruptor/prender",
+            new SolicitudPrenderInterruptor(t.Encargado.UsuarioId, PantallaDelInterruptor.RecibirMercancia))).IsSuccessStatusCode);
+        var compra = await t.Cliente.AbrirCompraAsync(new SolicitudAbrirCompra(t.Encargado.UsuarioId, t.Caja.SucursalId, proveedor.Id!.Value, "N-600"));
+        Guid pieza;
+        await using (var db = t.Servicio.Base())
+            pieza = (await db.Presentaciones.AsNoTracking().SingleAsync(p => p.VarianteId == variante && p.EsBase)).Id;
+        await t.Cliente.ContarAsync(compra.Id, new SolicitudConteo(t.Encargado.UsuarioId, variante, pieza, 4000));
+        await t.Cliente.TerminarConteoAsync(compra.Id, t.Encargado.UsuarioId);
+        await t.Cliente.RenglonCompraAsync(compra.Id, new SolicitudRenglonCompra(t.Encargado.UsuarioId, null, variante, pieza, 4000, 8000, null));
+        Assert.True((await t.Http.PostAsJsonAsync($"api/cajas/{t.Caja.Id}/interruptor/apagar",
+            new SolicitudApagarInterruptor(t.Dueno.UsuarioId, AunqueSeUse: true))).IsSuccessStatusCode);
+
+        await using var p = await InventarioAsync(t, t.Encargado, TareaInventario.Compras);
+        await p.EsperarAsync(t => t.Contains("Interruptor con eleventa: apagado.") && t.Contains(compra.Folio), "la lista de compras");
+        await p.OprimirAsync(await p.ElementoAsync(e => e.Etiqueta == "tr" && e.Texto.Contains(compra.Folio), "el renglón de la compra"));
+        await p.EsperarAsync(t => t.Contains("Cerrar la compra"), "la compra abierta");
+
+        // Apagado, «Cerrar la compra» enseña la pregunta de prender (maqueta 6c); Escape cancela.
+        await p.OprimirAsync(await p.BotonAsync("Cerrar la compra"));
+        var preguntar = await p.EsperarElementoAsync("cerrar-prender");
+        Assert.True(preguntar.Atributos.ContainsKey("data-esc"));
+        Assert.True((await p.PorIdAsync("cerrar-prender-si")).Atributos.ContainsKey("data-esc"));
+        Assert.True((await p.PorIdAsync("cerrar-prender-no")).Atributos.ContainsKey("data-esc"));
+        await p.TeclaAsync("cerrar-prender", "Escape");
+        Assert.DoesNotContain((await p.LeerAsync()).Elementos, e => e.Id == "cerrar-prender");
+
+        // Enter abre el aviso en la franja; Enter ahí lee eleventa, prende el interruptor y regresa a la confirmación (sin cerrar sola).
+        await p.OprimirAsync(await p.BotonAsync("Cerrar la compra"));
+        await p.EsperarElementoAsync("cerrar-prender");
+        await p.TeclaAsync("cerrar-prender", "Enter");
+        await p.EsperarElementoAsync("interruptor-aviso");
+        await p.TeclaAsync("interruptor", "Enter");
+        await p.EsperarElementoAsync("cerrar-si");
+        Assert.Equal(EstadoDelInterruptor.Prendido, (await ComoEstaAsync(t)).Estado);
+        await using (var db = t.Servicio.Base())
+            Assert.Equal(EstadoCompra.PorCostear, (await db.Compras.AsNoTracking().SingleAsync(c => c.Id == compra.Id)).Estado);
+
+        // Confirmar «Sí, cerrar la compra» la cierra y encola la recepción para eleventa.
+        await p.OprimirAsync(await p.PorIdAsync("cerrar-si"));
+        await p.EsperarAsync(t => t.Contains("La compra entró al inventario."), "la compra cerrada");
+        await using (var db = t.Servicio.Base())
+        {
+            Assert.Equal(EstadoCompra.Cerrada, (await db.Compras.AsNoTracking().SingleAsync(c => c.Id == compra.Id)).Estado);
+            Assert.True(await db.EnviosAEleventa.AnyAsync(e => e.Tipo == TipoEnvioEleventa.Recepcion && e.CompraId == compra.Id));
+        }
+        Assert.Empty(p.Errores);
+    }
+
+    [Fact]
+    public async Task En_recibir_con_factura_apagado_recibir_pregunta_prender_o_solo_el_documento()
+    {
+        await using var t = await TiendaAsync();
+        var (_, codigo) = await ProductoAsync(t);
+        var f1 = await t.Cliente.ImportarFacturaAsync(new SolicitudImportarFactura(t.Encargado.UsuarioId, t.Caja.SucursalId, "F1.xml",
+            Convert.ToBase64String(CfdiDePrueba.Factura(Guid.NewGuid().ToString(), [new(codigo, "CUADERNO", 5, 20m)], folio: "501")), t.Caja.Id));
+        var f2 = await t.Cliente.ImportarFacturaAsync(new SolicitudImportarFactura(t.Encargado.UsuarioId, t.Caja.SucursalId, "F2.xml",
+            Convert.ToBase64String(CfdiDePrueba.Factura(Guid.NewGuid().ToString(), [new(codigo, "CUADERNO", 3, 20m)], folio: "502")), t.Caja.Id));
+
+        await using var p = await InventarioAsync(t, t.Encargado, TareaInventario.Factura);
+        await p.EsperarAsync(t => t.Contains("Interruptor con eleventa: apagado.") && t.Contains("502"), "las facturas");
+
+        // Factura 1: apagado, «Recibir» pregunta (maqueta 4c); Esc cancela, y Alt+D recibe «Solo el documento» sin mover existencias.
+        await p.OprimirAsync(await p.ElementoAsync(e => e.Etiqueta == "button" && e.Texto == "Abrir", "abrir F2"));
+        await p.EsperarElementoAsync("factura-recibir");
+        await p.OprimirAsync(await p.PorIdAsync("factura-recibir"));
+        var como = await p.EsperarElementoAsync("factura-como");
+        Assert.True(como.Atributos.ContainsKey("data-esc"));
+        Assert.True((await p.PorIdAsync("factura-prender")).Atributos.ContainsKey("data-esc"));
+        Assert.True((await p.PorIdAsync("factura-solo-documento")).Atributos.ContainsKey("data-esc"));
+        await p.TeclaAsync("factura-como", "Escape");
+        Assert.DoesNotContain((await p.LeerAsync()).Elementos, e => e.Id == "factura-como");
+
+        await p.OprimirAsync(await p.PorIdAsync("factura-recibir"));
+        await p.EsperarElementoAsync("factura-como");
+        await p.DispararAsync(await p.PorIdAsync("factura-como"), "onkeydown", new KeyboardEventArgs { Key = "d", AltKey = true });
+        await p.EsperarAsync(t => t.Contains("no se movieron las existencias aquí"), "solo el documento");
+        await using (var db = t.Servicio.Base())
+            Assert.False(await db.EnviosAEleventa.AnyAsync(e => e.Tipo == TipoEnvioEleventa.Recepcion));
+
+        // Regresa a la lista y abre la factura 2: «Prenderlo y recibir aquí» (Enter), Esc en el aviso cancela sin recibir; luego Enter recibe.
+        await p.OprimirAsync(await p.BotonAsync("← Facturas"));
+        await p.EsperarAsync(t => t.Contains("501"), "la lista");
+        var abrir = (await p.LeerAsync()).Elementos.Where(e => e.Etiqueta == "button" && e.Texto == "Abrir").ToList();
+        await p.OprimirAsync(abrir[^1]);
+        await p.EsperarElementoAsync("factura-recibir");
+
+        await p.OprimirAsync(await p.PorIdAsync("factura-recibir"));
+        await p.EsperarElementoAsync("factura-como");
+        await p.TeclaAsync("factura-como", "Enter");
+        await p.EsperarElementoAsync("interruptor-aviso");
+        await p.TeclaAsync("interruptor", "Escape");
+        Assert.DoesNotContain((await p.LeerAsync()).Elementos, e => e.Id == "interruptor-aviso");
+        Assert.Equal(EstadoDelInterruptor.Apagado, (await ComoEstaAsync(t)).Estado);
+
+        await p.OprimirAsync(await p.PorIdAsync("factura-recibir"));
+        await p.EsperarElementoAsync("factura-como");
+        await p.TeclaAsync("factura-como", "Enter");
+        await p.EsperarElementoAsync("interruptor-aviso");
+        await p.TeclaAsync("interruptor", "Enter");
+        await p.EsperarAsync(t => t.Contains("Recibida: la mercancía ya está en la existencia"), "recibida aquí");
+        Assert.Equal(EstadoDelInterruptor.Prendido, (await ComoEstaAsync(t)).Estado);
+        await using (var db = t.Servicio.Base())
+            Assert.True(await db.EnviosAEleventa.AnyAsync(e => e.Tipo == TipoEnvioEleventa.Recepcion && e.CompraId == f1.Id));
+        Assert.Empty(p.Errores);
     }
 }

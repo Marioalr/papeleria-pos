@@ -5,13 +5,13 @@
 @inject ModuloCaja Js
 
 <div id="se-apago" class="vn-alerta error vn-se-apago" role="alertdialog" tabindex="-1" data-esc aria-label="El interruptor con eleventa se apagó"
-     @onkeydown="TeclaAsync">
+     @onkeydown="TeclaAsync" @onkeydown:stopPropagation>
     <Ico Nombre="alerta" />
     <div>
         <span id="se-apago-texto">@Mensaje</span>
         <span class="vn-se-apago-botones">
-            <button id="se-apago-prender" class="vn-boton chico primario" disabled="@_prendiendo" @onclick="PrenderAsync">Prenderlo otra vez <kbd>Enter</kbd></button>
-            <button id="se-apago-salir" class="vn-boton chico" disabled="@_prendiendo" @onclick="SalirAsync">@Salir <kbd>Esc</kbd></button>
+            <button id="se-apago-prender" class="vn-boton chico primario" disabled="@_prendiendo" data-esc @onkeydown="TeclaEnBotonAsync" @onkeydown:stopPropagation @onclick="PrenderAsync">Prenderlo otra vez <kbd>Enter</kbd></button>
+            <button id="se-apago-salir" class="vn-boton chico" disabled="@_prendiendo" data-esc @onkeydown="TeclaEnBotonAsync" @onkeydown:stopPropagation @onclick="SalirAsync">@Salir <kbd>Esc</kbd></button>
         </span>
     </div>
 </div>
@@ -49,6 +49,9 @@
         else if (e.Key == "Escape")
             await SalirAsync();
     }
+
+    private Task TeclaEnBotonAsync(KeyboardEventArgs e) =>
+        e.Key == "Escape" && !e.Repeat && !_prendiendo ? SalirAsync() : Task.CompletedTask;
 
     private async Task PrenderAsync()
     {

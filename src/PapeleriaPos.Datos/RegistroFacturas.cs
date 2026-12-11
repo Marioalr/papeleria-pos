@@ -180,6 +180,13 @@ public sealed class RegistroFacturas(PosDbContext db, bool lecturaDeEleventa = f
     public async Task<FacturaDto> RecibirAsync(Guid id, SolicitudRecibirFactura s, CancellationToken ct = default)
     {
         await ExigirAsync(s.UsuarioId, s.SucursalId, ct);
+        // El «Interruptor con eleventa» (terminar el puente, sección 6; respuesta 9 del dueño), en su propio bloque para no mover lo de abajo. En el
+        // piloto, «Recibir» entra aquí y va a eleventa solo con el interruptor prendido, y es solo el documento solo si alguien lo eligió
+        // (SoloElDocumento). Con él apagado y esta PC pudiendo prenderlo, sin elegir no se recibe y la pantalla pregunta. Prendido, si se apaga
+        // antes del guardado del cierre, no se guarda (ConElInterruptor, M8). Lo que se decide aquí es lo que usa el cierre, más abajo.
+        var aqui = await RecibirConEleventa.SeRecibeAquiAsync(db, lecturaDeEleventa, aEleventa, ct) && !(lecturaDeEleventa && s.SoloElDocumento);
+        if (s.Paso == PasoDeRecepcion.Recibir && lecturaDeEleventa && aqui)
+            db.ConElInterruptor = true;
         // Con el candado de escritura desde el principio: lo que se lee (las existencias, que la factura no se recibió) es lo que se escribe.
         await using var transaccion = await db.Database.BeginTransactionAsync(ct);
         try
@@ -207,6 +214,8 @@ public sealed class RegistroFacturas(PosDbContext db, bool lecturaDeEleventa = f
                     break;
 
                 case PasoDeRecepcion.Recibir:
+                    if (!aqui && lecturaDeEleventa && aEleventa && !s.SoloElDocumento && db.Interruptor is { DaDeAlta: true } interruptor)
+                        throw new InterruptorApagado(interruptor.NoSeGuardo());
                     if ((cambios.Count > 0 || sinEmparejar.Count > 0) && !await PuedeModificarAsync(s.UsuarioId, s.SucursalId, ct))
                         throw new PermisoRequerido(AccionControlada.ModificarRecepcionConFactura, NivelPermiso.NoPermitido,
                             "Lo que marcaste no es lo que dice la factura: déjala marcada para revisión. Recibirla con cambios lo hace quien tiene el permiso "
@@ -232,14 +241,9 @@ public sealed class RegistroFacturas(PosDbContext db, bool lecturaDeEleventa = f
                     var antes = compra.Conteo.ToList();
                     compra.ConteoDeLaFactura(presentaciones.ToDictionary(p => p.Key, p => p.Value.Factor));
                     Sincronizar(antes, compra.Conteo);
-                    // En el piloto: aquí, con el interruptor prendido; con él apagado, solo si alguien eligió «Solo el documento».
-                    var aqui = await RecibirConEleventa.SeRecibeAquiAsync(db, lecturaDeEleventa, aEleventa, ct) && !(lecturaDeEleventa && s.SoloElDocumento);
-                    if (!aqui && lecturaDeEleventa && aEleventa && !s.SoloElDocumento && db.Interruptor is { DaDeAlta: true } interruptor)
-                        throw new InterruptorApagado(interruptor.NoSeGuardo());
-                    if (aqui && lecturaDeEleventa)
-                        db.ConElInterruptor = true;
                     await compras.CerrarAsync(compra, s.UsuarioId,
-                        cambios.Count > 0 ? AccionControlada.ModificarRecepcionConFactura : AccionControlada.RecibirConFactura, aqui, s.CajaId, ct);
+                        cambios.Count > 0 ? AccionControlada.ModificarRecepcionConFactura : AccionControlada.RecibirConFactura,
+                        aqui, s.CajaId, ct);
                     if (cambios.Count > 0)
                         control.Registrar(s.SucursalId, s.CajaId, s.UsuarioId, AccionControlada.ModificarRecepcionConFactura,
                             $"Recibió con cambios la factura {factura} (compra {compra.FolioTexto}): {Resumen(cambios, presentaciones)}");

@@ -293,14 +293,14 @@
                 @if (_comoRecibir)
                 {
                     @* Maqueta 4c: reemplaza a la confirmación de siempre. Enter, prenderlo y recibir aquí; Alt+D, solo el documento; Esc cancela. *@
-                    <div id="factura-como" class="vn-factura-como" role="alertdialog" tabindex="-1" data-esc aria-label="Cómo se recibe" @onkeydown="TeclaComoRecibirAsync">
+                    <div id="factura-como" class="vn-factura-como" role="alertdialog" tabindex="-1" data-esc aria-label="Cómo se recibe" @onkeydown="TeclaComoRecibirAsync" @onkeydown:stopPropagation>
                         <p><b>¿Cómo se recibe? El interruptor con eleventa está apagado. Recibir no se deshace: después, la factura ya no se cambia.</b></p>
                         <div class="vn-factura-como-opcion">
-                            <button id="factura-prender" class="vn-boton primario" disabled="@_ocupado" @onclick="PrenderYRecibirAsync">Prenderlo y recibir aquí <kbd>Enter</kbd></button>
+                            <button id="factura-prender" class="vn-boton primario" disabled="@_ocupado" data-esc @onkeydown="TeclaEnBotonComoRecibirAsync" @onkeydown:stopPropagation @onclick="IniciarPrenderYRecibir">Prenderlo y recibir aquí <kbd>Enter</kbd></button>
                             <small>@(_sinAviso ? "La lectura de eleventa" : "Primero el aviso de siempre y la lectura de eleventa"); luego recibe: entra lo que llegó, aquí y allá. Si un alta todavía va en camino, la recepción espera a que entre. No lo captures en eleventa.</small>
                         </div>
                         <div class="vn-factura-como-opcion">
-                            <button id="factura-solo-documento" class="vn-boton" disabled="@_ocupado" @onclick="SoloElDocumentoAsync">Solo el documento: la mercancía se captura en eleventa con su F4 <kbd>Alt+D</kbd></button>
+                            <button id="factura-solo-documento" class="vn-boton" disabled="@_ocupado" data-esc @onkeydown="TeclaEnBotonComoRecibirAsync" @onkeydown:stopPropagation @onclick="SoloElDocumentoAsync">Solo el documento: la mercancía se captura en eleventa con su F4 <kbd>Alt+D</kbd></button>
                             <small>Queda recibida sin mover existencias aquí. Los productos nuevos de esta factura ya están en eleventa (o van en camino): allá se captura lo que llegó.</small>
                         </div>
                         <small>Esc cancela: la factura se queda como está, sin recibir.</small>
@@ -901,24 +901,50 @@
         if (e.Repeat || _ocupado)
             return;
         if (e.Key == "Enter" && !e.AltKey)
-            await PrenderYRecibirAsync();
+            IniciarPrenderYRecibir();
         else if (e.AltKey && !e.CtrlKey && e.Key is "d" or "D")
             await SoloElDocumentoAsync();
         else if (e.Key == "Escape")
             NoRecibir();
     }
 
+    private async Task TeclaEnBotonComoRecibirAsync(KeyboardEventArgs e)
+    {
+        if (e.Repeat || _ocupado)
+            return;
+        if (e.AltKey && !e.CtrlKey && e.Key is "d" or "D")
+            await SoloElDocumentoAsync();
+        else if (e.Key == "Escape")
+            NoRecibir();
+    }
+
     /// <summary>«Prenderlo y recibir aquí»: el aviso (si no se apagó a media captura), la lectura y, ya prendido, recibe sin otra pregunta.</summary>
-    private async Task PrenderYRecibirAsync()
+    private void IniciarPrenderYRecibir()
     {
         if (_franja is null || _ocupado)
             return;
+        _ocupado = true;
         _comoRecibir = false;
-        if (await _franja.PrenderAsync(conAviso: !_sinAviso))
+        _ = PrenderYRecibirAsync();
+    }
+
+    private async Task PrenderYRecibirAsync()
+    {
+        var prendido = false;
+        try
+        {
+            prendido = await _franja!.PrenderAsync(conAviso: !_sinAviso);
+        }
+        finally
+        {
+            _ocupado = false;
+        }
+        if (prendido)
             await CerrarAsync(PasoDeRecepcion.Recibir);
         else
             // Esc durante el aviso o la lectura: de regreso a la factura, sin recibir.
             _enfocar = "#factura-recibir";
+        await InvokeAsync(StateHasChanged);
     }
 
     /// <summary>«Solo el documento»: queda recibida sin mover existencias aquí; la mercancía se captura en eleventa con su F4.</summary>

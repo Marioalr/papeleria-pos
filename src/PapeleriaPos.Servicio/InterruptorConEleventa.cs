@@ -111,17 +111,18 @@ public sealed class InterruptorConEleventa(IServiceScopeFactory alcances, Opcion
                 _ultimoGuardadoUtc = Ahora;
     }
 
-    /// <summary>
-    /// Para las pruebas: lo prende como si alguien lo hubiera prendido en esa pantalla, sin leer eleventa, sin permisos y sin su renglón en la
-    /// bitácora. Lo que prueba prenderlo de verdad va por la API, con una lectura de mentiras (<see cref="ILecturaParaPrender"/>).
-    /// </summary>
+    /// <summary>Para las pruebas: lo apaga sin su renglón en la bitácora ni «terminando de mandar» (<see cref="PrenderParaPruebas"/> lo prende).</summary>
     internal void ApagarParaPruebas()
     {
         lock (_candado)
             (_estado, _encendido) = (EstadoDelInterruptor.Apagado, null);
     }
 
-    /// <summary>Para las pruebas: lo prende (<see cref="ApagarParaPruebas"/> lo apaga), sin leer eleventa, sin permisos y sin su renglón.</summary>
+    /// <summary>
+    /// Para las pruebas: lo prende como si alguien lo hubiera prendido en esa pantalla, sin leer eleventa, sin permisos y sin su renglón en la
+    /// bitácora (<see cref="ApagarParaPruebas"/> lo apaga). Lo que prueba prenderlo de verdad va por la API, con una lectura de mentiras
+    /// (<see cref="ILecturaParaPrender"/>).
+    /// </summary>
     internal void PrenderParaPruebas(Guid sucursalId, Guid cajaId, PantallaDelInterruptor pantalla = PantallaDelInterruptor.Productos, string quien = "Prueba")
     {
         lock (_candado)
@@ -161,11 +162,12 @@ public sealed class InterruptorConEleventa(IServiceScopeFactory alcances, Opcion
     public AvisoDto? Aviso(Guid sucursalId)
     {
         var foto = Foto();
-        if (TextosDelInterruptor.TextoDelAviso(foto) is not { } texto || _sucursal is { } suya && suya != sucursalId)
-            return null;
         DateTime desdeUtc;
+        Guid? suya;
         lock (_candado)
-            desdeUtc = _encendido?.DesdeUtc ?? _apagado?.Utc ?? Ahora;
+            (desdeUtc, suya) = (_encendido?.DesdeUtc ?? _apagado?.Utc ?? Ahora, _sucursal);
+        if (TextosDelInterruptor.TextoDelAviso(foto) is not { } texto || suya is { } deEsta && deEsta != sucursalId)
+            return null;
         return new AvisoDto(IdDelAviso(sucursalId), ModulosDeAvisos.Eleventa.Clave, ModulosDeAvisos.Eleventa.Nombre, ModulosDeAvisos.Eleventa.Icono,
             ClaveDelAviso, NivelAviso.Atencion, TextosDelInterruptor.TituloDelAviso, texto, null, null, null, HoraMexico.ALocal(desdeUtc));
     }
