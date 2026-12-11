@@ -18,16 +18,14 @@ namespace PapeleriaPos.Datos;
 /// <item>toma la marca, el departamento, el impuesto y la clave SAT de su producto nuevo (al separar, el nuevo los copia del de origen).
 /// Si cambia el departamento o la marca, le tocan las promociones de los nuevos y ya no las de antes: la confirmación lo dice;</item>
 /// <item>el producto que se queda sin variantes se desactiva, sin nada;</item>
-/// <item>en eleventa no cambia nada: allá se sigue llamando como se llama (<see cref="Variante.NombreEnEleventa"/>). Hasta que la bandeja
-/// deje de mandar departamentos fuera de un alta (PR 2 del puente), con el POS mandando en el catálogo un departamento nuevo sí baja, como
-/// cualquier cambio de departamento, y la confirmación lo dice.</item>
+/// <item>en eleventa no cambia nada: allá se sigue llamando como se llama (<see cref="Variante.NombreEnEleventa"/>) y se queda en su
+/// departamento, porque a lo que ya está allá no se le cambia (terminar el puente, sección 5, «Solo en altas»).</item>
 /// </list>
 /// La variante y los dos productos suben su versión: la copia de las cajas, la búsqueda y el central se enteran. Lo hace quien tiene
 /// «Productos, precios y etiquetas», mande quien mande en el catálogo. La ficha pide guardar antes lo que tenga sin guardar.
 /// </summary>
 /// <param name="lecturaDeEleventa">El piloto con eleventa: la confirmación dice qué pasa allá.</param>
-/// <param name="elPosManda">El POS manda en el catálogo en esta sucursal: un cambio de departamento todavía baja a eleventa.</param>
-public sealed class RegistroAgrupar(PosDbContext db, bool lecturaDeEleventa = false, bool elPosManda = false)
+public sealed class RegistroAgrupar(PosDbContext db, bool lecturaDeEleventa = false)
 {
     /// <summary>La frase fija cuando cambia el departamento o la marca: es un cambio de precio en la caja y no puede pasar callado.</summary>
     public const string PromocionesNuevas =
@@ -82,10 +80,7 @@ public sealed class RegistroAgrupar(PosDbContext db, bool lecturaDeEleventa = fa
         if (await EnEleventaAsync(variante, ct) is var (enEleventa, alla) && enEleventa)
         {
             var sigue = alla is null ? "allá sigue con su nombre" : $"allá sigue siendo «{alla}»";
-            notas.Add(destino is not null && elPosManda && destino.DepartamentoId != origen.DepartamentoId
-                ? $"En eleventa no cambia el nombre: {sigue}. Su departamento nuevo sí baja a eleventa, como cualquier cambio de departamento, porque "
-                    + "el POS manda en el catálogo."
-                : $"En eleventa no cambia nada: {sigue}.");
+            notas.Add($"En eleventa no cambia nada: {sigue}.");
         }
         return new VistaDeMoverDto(variante.Id, nombre, origen.Nombre, destino?.Nombre, propuesto, toma, notas);
     }

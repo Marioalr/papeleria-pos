@@ -62,8 +62,10 @@ public static class RecibirConEleventa
     /// <summary>
     /// Pone una recepción en la bandeja hacia eleventa, sin guardar (lo guarda quien llama, con lo que recibió: se guardan los dos o
     /// ninguno). De cada variante, lo que llegó con su producto de eleventa y la marca de la recepción. Lo que eleventa no tiene se queda solo
-    /// aquí (su existencia ya vive solo aquí), salvo que el POS mande en el catálogo: entonces su alta va a eleventa y la recepción la espera.
-    /// Lo que no lleva inventario no va. Si no queda nada, no entra nada a la bandeja. Regresa el envío, si entró.
+    /// aquí (su existencia ya vive solo aquí), salvo que su alta vaya en camino en la bandeja, o que se esté creando en este mismo guardado con
+    /// el POS mandando («¿Cuántas hay?»): entonces la recepción espera a su alta. Lo que ya existía solo aquí no se da de alta por recibirlo
+    /// (terminar el puente, PR 2; su alta, con su existencia inicial, llega con el PR 5), así que ninguna recepción queda por revisar por
+    /// falta de alta. Lo que no lleva inventario no va. Si no queda nada, no entra nada a la bandeja. Regresa el envío, si entró.
     /// </summary>
     /// <param name="compraId">La compra cerrada o la factura recibida; o, con <paramref name="entradaId"/>, la entrada de «Agregar inventario».</param>
     public static async Task<EnvioAEleventa?> EncolarAsync(PosDbContext db, Guid? compraId, Guid? entradaId, IReadOnlyList<Recibido> recibido,
@@ -72,12 +74,16 @@ public static class RecibirConEleventa
         if ((compraId is null) == (entradaId is null))
             throw new ArgumentException("Una recepción es de una compra o de una entrada de «Agregar inventario».");
         var deEleventa = await ProductosDeEleventaAsync(db, recibido.Select(r => r.Variante.Id), ct);
-        var conAlta = await TrastiendaEnElPiloto.ElPosMandaAquiAsync(db, ct);
+        var sinEleventa = recibido.Select(r => r.Variante.Id).Where(v => !deEleventa.ContainsKey(v)).ToList();
+        var altaEnCamino = sinEleventa.Count == 0 ? [] : await BandejaDelCatalogo.AltasEnCaminoAsync(db, sinEleventa, conPorRevisar: false, ct);
+        // La que se crea en este guardado (con el POS mandando, su alta entra al guardar, antes que esta recepción en la vuelta).
+        if (await TrastiendaEnElPiloto.ElPosMandaAquiAsync(db, ct))
+            altaEnCamino.UnionWith(recibido.Where(r => db.Entry(r.Variante).State == EntityState.Added).Select(r => r.Variante.Id));
         var productoIds = recibido.Select(r => r.Variante.ProductoId).Distinct().ToList();
         var productos = await db.Productos.AsNoTracking().Where(p => productoIds.Contains(p.Id)).ToDictionaryAsync(p => p.Id, p => p.LlevaInventario, ct);
         // Lo de una misma variante (dos presentaciones, dos renglones) va junto; el puente junta además lo del mismo producto de eleventa.
         var renglones = recibido.Where(r => r.Cantidad.EsPositiva && productos.GetValueOrDefault(r.Variante.ProductoId)
-                && (deEleventa.ContainsKey(r.Variante.Id) || conAlta))
+                && (deEleventa.ContainsKey(r.Variante.Id) || altaEnCamino.Contains(r.Variante.Id)))
             .GroupBy(r => r.Variante.Id)
             .Select(g => new
             {
