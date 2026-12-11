@@ -3847,8 +3847,17 @@
         var enLaLista = texto.Trim().Length == 0 || (_resultados is not null
             && (_textoAlDesplegar is not null || SepararCantidad(texto).Texto == _textoBuscado));
         // Con apartados (Ctrl+Enter), Enter los agrega a todos, y solo a ellos. Lo del lector o un código escrito sigue su camino.
+        // Salvo en la familia desplegada si se escribió algo más que la cantidad después del último Ctrl+Enter (que vacía el cuadro):
+        // entonces el que tiene el cursor, a la vista y sin apartar, también entra, con la cantidad escrita. A prueba por unos días: el
+        // dueño, 2026-12-10, «ver», Ctrl+Enter, «blan» y Enter agrega los dos; luego decide si se queda o regresa lo del 2026-11-08.
         if (!delLector && _apartados.Count > 0 && enLaLista)
         {
+            if (_textoAlDesplegar is not null && _abierta >= 0 && SepararCantidad(texto).Texto.Length > 0)
+            {
+                FiltrarFamilia(texto);
+                if (HayValoresALaVista() && Seleccionado() is { } tambien && NumeroDeApartado(tambien.VarianteId) is null)
+                    Apartar(tambien, texto);
+            }
             await AgregarApartadosAsync(hora);
             StateHasChanged();
             return;
@@ -4322,7 +4331,9 @@
     // Ctrl+Enter (o Ctrl+clic) aparta lo elegido sin cerrar la lista, con un globito con su número; Supr quita el último; Enter agrega
     // todos los apartados, y solo ellos (lo que tiene el cursor no, si no se apartó); Esc los quita.
     // Con la familia desplegada, apartar también borra lo escrito para buscar el siguiente (el dueño, 2026-12-10: en la pintura, «ver»,
-    // Ctrl+Enter, y luego «blan» y Enter). caja.js lo borra al instante; aquí se deja de filtrar.
+    // Ctrl+Enter, y luego «blan» y Enter). caja.js lo borra al instante; aquí se deja de filtrar. Y si después de apartar se escribió
+    // algo más que la cantidad, Enter agrega también el que tiene el cursor (si no estaba apartado ya): el último no necesita su
+    // Ctrl+Enter. Esto último va a prueba (el dueño, 2026-12-10); ver EscaneadoAsync.
 
     private sealed record Apartado(ResultadoBusquedaDto Producto, Cantidad Cantidad, string Buscado, int Resultados);
 

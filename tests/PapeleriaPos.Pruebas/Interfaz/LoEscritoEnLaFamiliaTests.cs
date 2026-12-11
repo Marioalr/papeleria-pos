@@ -232,9 +232,10 @@ public sealed class LoEscritoEnLaFamiliaTests : IAsyncLifetime
         Assert.Contains(elementos, e => e.Clase == "vn-apartado" && PantallaSinNavegador.Limpio(e.Texto) == "2");
         Assert.Empty(await VentaConCopia.RenglonesAsync(v.Pantalla));
 
-        // El cursor en el 1.5 sin apartarlo: Enter agrega solo los dos apartados, en orden.
-        await EscribirAsync(v, "1.5");
-        await v.EscanearAsync("1.5");
+        // El cursor en el 1.5 sin apartarlo y sin escribir nada después del Ctrl+Enter (que vació el cuadro): Enter agrega solo los dos
+        // apartados, en orden. (Escribiendo después, entra también el del cursor: ver Enter_tras_escribir_despues_de_apartar….)
+        Assert.Equal(["1.5"], await FlechasAsync(v, "ArrowDown"));
+        await v.EscanearAsync("");
         var renglones = await VentaConCopia.RenglonesAsync(v.Pantalla);
         Assert.Equal(2, renglones.Count);
         Assert.Contains(renglones, r => r.StartsWith($"1 {ElDe12}", StringComparison.Ordinal));
@@ -273,6 +274,47 @@ public sealed class LoEscritoEnLaFamiliaTests : IAsyncLifetime
         Assert.Empty(v.Pantalla.Errores);
     }
 
+    /// <summary>
+    /// El ejemplo del dueño tal cual («ver», Ctrl+Enter, «blan» y Enter): el último no lleva Ctrl+Enter y entra con el apartado. Si lo
+    /// que tiene el cursor ya estaba apartado, no entra dos veces; y sin escribir nada después de apartar, Enter agrega solo lo apartado.
+    /// </summary>
+    [Fact]
+    public async Task Enter_tras_escribir_despues_de_apartar_agrega_tambien_el_del_cursor()
+    {
+        await using var v = await VentaConCopia.AbrirAsync(_servicio, _baseLocal);
+        await DesplegarAsync(v, "colores encaje");
+        await EscribirAsync(v, "1.0");
+        await TeclaAsync(v, "Ctrl+Enter", "1.0");
+        await EscribirAsync(v, "12");
+        await v.EscanearAsync("12");
+        var renglones = await VentaConCopia.RenglonesAsync(v.Pantalla);
+        Assert.Equal(2, renglones.Count);
+        Assert.StartsWith($"1 {ElDe1}", renglones[0]);
+        Assert.StartsWith($"1 {ElDe12}", renglones[1]);
+
+        // Lo escrito deja al cursor en el ya apartado: entra una vez, sin sumarle.
+        await DesplegarAsync(v, "encaje x metro");
+        await EscribirAsync(v, "1.5");
+        await TeclaAsync(v, "Ctrl+Enter", "1.5");
+        await EscribirAsync(v, "1.5");
+        await v.EscanearAsync("1.5");
+        renglones = await VentaConCopia.RenglonesAsync(v.Pantalla);
+        Assert.Equal(3, renglones.Count);
+        Assert.Contains(renglones, r => r.StartsWith($"1 {ElMasVendido}", StringComparison.Ordinal));
+
+        // Sin escribir nada después del Ctrl+Enter, o solo la cantidad, solo lo apartado: el cursor está en él y no se suma otro.
+        await DesplegarAsync(v, "metro encaje");
+        await EscribirAsync(v, "12");
+        await TeclaAsync(v, "Ctrl+Enter", "12");
+        Assert.Equal(["1.5"], await FlechasAsync(v, "ArrowUp"));
+        await EscribirAsync(v, "3*");
+        await v.EscanearAsync("3*");
+        renglones = await VentaConCopia.RenglonesAsync(v.Pantalla);
+        Assert.Contains(renglones, r => r.StartsWith($"2 {ElDe12}", StringComparison.Ordinal));
+        Assert.Equal(3, renglones.Count);
+        Assert.Empty(v.Pantalla.Errores);
+    }
+
     [Fact]
     public async Task Con_apartados_F12_no_cobra_sin_ellos()
     {
@@ -301,8 +343,9 @@ public sealed class LoEscritoEnLaFamiliaTests : IAsyncLifetime
         await TeclaAsync(v, "Ctrl+Enter", "12");
         await EscribirAsync(v, "1.0");
         await TeclaAsync(v, "Ctrl+Enter", "1.0");
-        await TeclaAsync(v, "Delete-apartado", "1.0");
-        await v.EscanearAsync("1.0");
+        // Ctrl+Enter vació el cuadro: Supr y Enter van con él vacío, como en la caja.
+        await TeclaAsync(v, "Delete-apartado", "");
+        await v.EscanearAsync("");
         Assert.StartsWith($"1 {ElDe12}", Assert.Single(await VentaConCopia.RenglonesAsync(v.Pantalla)));
 
         // Otro texto: «encaje colores» ya eligió arriba (ver _buscados).
