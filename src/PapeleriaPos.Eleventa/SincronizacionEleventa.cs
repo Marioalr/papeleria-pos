@@ -15,7 +15,7 @@ public sealed class ResultadoSincronizacion
     /// <summary>Productos dados de alta en eleventa desde la lectura anterior.</summary>
     public int Nuevos { get; set; }
 
-    /// <summary>Nombre, código, reactivados o que pasaron a granel en eleventa.</summary>
+    /// <summary>Nombre (o solo su nombre en eleventa), código, reactivados o que pasaron a granel en eleventa.</summary>
     public int Cambiados { get; set; }
 
     /// <summary>Borrados (o desaparecidos) en eleventa: aquí quedan inactivos.</summary>
@@ -62,8 +62,10 @@ public sealed class ResultadoSincronizacion
 
 /// <summary>
 /// Pone al día la base de la caja 2 con lo que dice eleventa (docs/plan.md, el piloto, paso 1). Durante el piloto
-/// eleventa manda en las altas, los nombres, los códigos, los precios y las existencias: se hacen allá y llegan aquí con cada
-/// lectura; también sus usuarios, solo con su número y su nombre (2026-10-25, <see cref="UsuariosDeEleventa"/>). Desde el
+/// eleventa manda en las altas, los códigos, los precios y las existencias: se hacen allá y llegan aquí con cada lectura; también sus
+/// usuarios, solo con su número y su nombre (2026-10-25, <see cref="UsuariosDeEleventa"/>). El nombre de cada producto en eleventa se
+/// guarda siempre aparte (<see cref="Variante.NombreEnEleventa"/>), y el de aquí lo sigue mientras aquí no se renombre (terminar el puente,
+/// docs/propuestas/puente-terminacion.md, sección 1). Desde el
 /// 2026-11-07 la base de aquí manda en el mínimo y el máximo de inventario, en el departamento de cada producto y en los
 /// departamentos mismos: la lectura se los pone solo a un producto nuevo (los suyos de eleventa, como al importar) y crea
 /// el departamento nuevo de eleventa donde llega. La unidad sigue a eleventa una vez, cuando allá pasa de por pieza a granel. Se lee todo el catálogo cada vez y se compara (eleventa no anota cuándo cambió
@@ -100,12 +102,11 @@ public static class SincronizacionEleventa
         + "ahora es pieza a granel, sin «kg»: su unidad se decide en la depuración";
     public const string AvisoFraccionEnPieza = "Existencia con fracciones en un producto por pieza: no se ajustó";
     public const string AvisoJuntada = "Producto juntado con otro en la depuración: no se toca";
-    public const string AvisoAgrupado = "Producto con varias variantes aquí: su nombre no se cambia desde eleventa";
     public const string AvisoDesaparecido = "Producto que ya no está en eleventa: quedó inactivo";
 
     /// <summary>Con el POS mandando en el catálogo: algo de un producto se cambió en eleventa y no se toma (el puente le vuelve a poner lo de aquí).</summary>
     public const string AvisoCambiadoEnEleventa =
-        "El POS manda en el catálogo: en eleventa cambiaron el nombre, el precio, el departamento o la baja de un producto. No se tomó: se le vuelve a poner lo de aquí";
+        "El POS manda en el catálogo: en eleventa cambiaron el precio, el departamento o la baja de un producto. No se tomó: se le vuelve a poner lo de aquí";
 
     /// <summary>Con el POS mandando: alguien dio de alta un producto en eleventa (por costumbre) y se tomó aquí como alta normal.</summary>
     public const string AvisoAdoptado = "El POS manda en el catálogo: un producto dado de alta en eleventa se tomó aquí. Revísalo en F3";
@@ -221,6 +222,9 @@ public static class SincronizacionEleventa
         var costos = await db.ProveedoresVariantes.Where(pv => pv.ProveedorId == proveedor.Id).ToDictionaryAsync(pv => pv.VarianteId, ct);
         var varianteDe = mapeos.Where(m => m.Entidad == nameof(Variante) && int.TryParse(m.IdOrigen, out _))
             .GroupBy(m => int.Parse(m.IdOrigen)).ToDictionary(g => g.Key, g => g.First().IdNuevo);
+        // Con dos productos de eleventa en una variante, su nombre allá es el del de número menor de los que llegaron (como el puente al
+        // vender): si no, la lectura le pondría los dos nombres por turnos.
+        var nombraA = e.Productos.Where(f => varianteDe.ContainsKey(f.Id)).GroupBy(f => varianteDe[f.Id]).ToDictionary(g => g.Key, g => g.Min(f => f.Id));
         // Lo que se sabe del mayoreo (F11) de eleventa de cada variante, del más viejo al más nuevo (los Id son UUIDv7).
         var mayoreos = (await db.MayoreoPorRevisar.ToListAsync(ct)).GroupBy(m => m.VarianteId).ToDictionary(g => g.Key, g => g.OrderBy(m => m.Id).ToList());
 
@@ -276,6 +280,7 @@ public static class SincronizacionEleventa
                     }
                     Mapear(nameof(Variante), fila.Id.ToString(), sinEleventa.Id);
                     varianteDe[fila.Id] = sinEleventa.Id;
+                    sinEleventa.NombreEnEleventa = fila.Descripcion.Trim();
                     activas[fila.Id] = sinEleventa;
                     aMandar.Add(sinEleventa.Id);
                     r.Avisar(AvisoEmparejado);
@@ -294,6 +299,14 @@ public static class SincronizacionEleventa
                 continue;
             }
             activas[fila.Id] = variante;
+            // Su nombre en eleventa se guarda siempre, en los dos modos (terminar el puente, sección 1). El de antes de esta lectura dice si aquí
+            // se renombró. La primera vez (recién migrada) solo se llena: no es un cambio de allá.
+            var nombre = fila.Descripcion.Trim();
+            var nombreAntes = variante.NombreEnEleventa;
+            var leDaNombre = nombraA.GetValueOrDefault(variante.Id) == fila.Id;
+            var cambio = false;
+            if (leDaNombre && nombreAntes != nombre)
+                (variante.NombreEnEleventa, cambio) = (nombre, nombreAntes is not null);
             if (posManda)
             {
                 if (!porMandar.Contains(variante.Id) && DistintoEnEleventa(fila, producto, variante))
@@ -301,20 +314,17 @@ public static class SincronizacionEleventa
                     aMandar.Add(variante.Id);
                     r.Avisar(AvisoCambiadoEnEleventa);
                 }
+                if (cambio)
+                    r.Cambiados++;
                 continue;
             }
 
-            // Si la depuración ya juntó varias variantes en un producto, el producto no es de una sola fila de eleventa.
+            // Si la depuración ya juntó varias variantes en un producto, o se agruparon aquí, el producto no es de una sola fila de eleventa: su
+            // nombre es de aquí. Con una sola, el de aquí sigue al de eleventa mientras aquí no se haya renombrado (si cambia en los dos lados,
+            // gana el del POS: respuesta del dueño, 2026-12-04).
             var unica = porProducto.GetValueOrDefault(producto.Id) == 1;
-            var cambio = false;
-            var nombre = fila.Descripcion.Trim();
-            if (producto.Nombre != nombre)
-            {
-                if (unica)
-                    (producto.Nombre, cambio) = (nombre, true);
-                else
-                    r.Avisar(AvisoAgrupado);
-            }
+            if (unica && leDaNombre && producto.Nombre != nombre && !NombresConEleventa.RenombradoAqui(producto.Nombre, nombreAntes))
+                (producto.Nombre, cambio) = (nombre, true);
             // El departamento es de aquí (2026-11-07): el de eleventa no lo mueve.
             if (variante.Activa != activo || (unica && producto.Activo != activo))
             {
@@ -483,8 +493,9 @@ public static class SincronizacionEleventa
             return true;
         }
 
-        // Con el POS mandando: lo que el puente le pone a eleventa (CatalogoParaEleventa.ArmarAsync) y allá está distinto: el nombre, si se
-        // vende, el precio o el departamento (si ya se emparejó). El costo y el mayoreo no se comparan: eleventa guarda otra cosa aquí.
+        // Con el POS mandando: lo que el puente le pone a eleventa (CatalogoParaEleventa.ArmarAsync) y allá está distinto: si se vende, el
+        // precio o el departamento (si ya se emparejó). El costo y el mayoreo no se comparan: eleventa guarda otra cosa aquí. El nombre
+        // tampoco: el puente ya no lo escribe en lo que está allá (terminar el puente, sección 1).
         bool DistintoEnEleventa(FilaProducto fila, Producto producto, Variante variante)
         {
             // Lo que no es mercancía no va a eleventa.
@@ -495,9 +506,6 @@ public static class SincronizacionEleventa
                 return true;
             if (!activo)
                 return false;
-            var nombre = string.IsNullOrWhiteSpace(variante.Descripcion) ? producto.Nombre.Trim() : $"{producto.Nombre.Trim()} {variante.Descripcion.Trim()}";
-            if (!string.Equals(nombre.Length > 255 ? nombre[..255] : nombre, fila.Descripcion.Trim(), StringComparison.Ordinal))
-                return true;
             if (precioDe[variante.Id].FirstOrDefault(p => p.CantidadMinima == Cantidad.Unidades(1)) is { } menudeo
                 && menudeo.PrecioCentavos != ReglasEleventa.Centavos(fila.Precio))
                 return true;
@@ -512,7 +520,7 @@ public static class SincronizacionEleventa
         Variante Alta(FilaProducto fila, UnidadBase unidad, Guid departamentoId, string? codigo)
         {
             var producto = new Producto { Nombre = fila.Descripcion.Trim(), DepartamentoId = departamentoId };
-            var variante = new Variante { ProductoId = producto.Id, UnidadBase = unidad };
+            var variante = new Variante { ProductoId = producto.Id, UnidadBase = unidad, NombreEnEleventa = fila.Descripcion.Trim() };
             var presentacion = new Presentacion
             {
                 VarianteId = variante.Id, Nombre = ReglasEleventa.NombreDeLaPresentacion(unidad), Factor = Cantidad.Unidades(1), EsBase = true,

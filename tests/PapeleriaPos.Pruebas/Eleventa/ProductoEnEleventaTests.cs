@@ -184,10 +184,13 @@ public class ProductoEnEleventaTests
 
         Assert.Empty(igual.Cambios);
         Assert.False(r.Alta);
-        Assert.Equal(4, r.Cambios.Count);
+        // El nombre no se escribe: eleventa conserva el suyo y lo dice, para guardarlo aquí (terminar el puente, sección 1).
+        Assert.Equal(3, r.Cambios.Count);
+        Assert.DoesNotContain(r.Cambios, c => c.StartsWith("nombre", StringComparison.Ordinal));
+        Assert.Equal("Cuaderno profesional", r.Nombre);
         Assert.Empty(sinCosto.Cambios);
         var p = (await e.FilasAsync("SELECT * FROM PRODUCTOS WHERE ID = 10")).Single();
-        Assert.Equal(("CUAD-PRO", "Cuaderno profesional raya", 6), ((string)p["CODIGO"]!, (string)p["DESCRIPCION"]!, Convert.ToInt32(p["DEPT"])));
+        Assert.Equal(("CUAD-PRO", "Cuaderno profesional", 6), ((string)p["CODIGO"]!, (string)p["DESCRIPCION"]!, Convert.ToInt32(p["DEPT"])));
         Assert.Equal([32.5, 32.5, 30, 28, 28, 30, 18.4],
             new[] { "PVENTA", "PFINAL", "PVENTA_ANTERIOR", "MAYOREO", "PMAYOREOFINAL", "PMAYOREO_ANTERIOR", "PCOSTO" }.Select(c => Math.Round(Convert.ToDouble(p[c]), 2)));
         Assert.Equal(0d, Convert.ToDouble(p["PCOSTO_ANTERIOR"]));
