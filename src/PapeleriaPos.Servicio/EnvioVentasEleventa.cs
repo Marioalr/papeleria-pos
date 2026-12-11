@@ -8,6 +8,7 @@ using PapeleriaPos.Datos;
 using PapeleriaPos.Eleventa;
 using PapeleriaPos.Nucleo;
 using PapeleriaPos.Nucleo.Avisos;
+using PapeleriaPos.Nucleo.Catalogo;
 using PapeleriaPos.Nucleo.Contratos;
 using PapeleriaPos.Nucleo.Control;
 using PapeleriaPos.Nucleo.Ventas;
@@ -845,9 +846,10 @@ public sealed class EnvioVentasEleventa(
         var deEleventa = await db.Set<DevolucionDeEleventa>().AsNoTracking().Where(d => deEleventaIds.Contains(d.Id))
             .Select(d => new { d.Id, d.Folio, d.CajaNombre, d.FechaUtc, d.ReembolsoEfectivoCentavos }).ToDictionaryAsync(d => d.Id);
         var productoIds = porAtender.Where(e => e.VarianteId is not null).Select(e => e.VarianteId!.Value).ToList();
+        // El nombre de aquí y, si allá se llama distinto, el de eleventa (terminar el puente, sección 1): allá se busca por el suyo.
         var productos = await db.Variantes.AsNoTracking().Where(v => productoIds.Contains(v.Id))
-            .Select(v => new { v.Id, v.Descripcion, v.Producto!.Nombre }).ToDictionaryAsync(v => v.Id,
-                v => string.IsNullOrWhiteSpace(v.Descripcion) ? v.Nombre : $"{v.Nombre} {v.Descripcion}");
+            .Select(v => new { v.Id, v.Descripcion, v.Producto!.Nombre, v.NombreEnEleventa }).ToDictionaryAsync(v => v.Id,
+                v => NombresConEleventa.ConElDeEleventa(NombresConEleventa.DeAqui(v.Nombre, v.Descripcion), v.NombreEnEleventa));
         var renglonIds = porAtender.Where(e => e.ConteoRenglonId is not null).Select(e => e.ConteoRenglonId!.Value).ToList();
         var renglones = await db.ConteosDelCelularRenglones.AsNoTracking().Where(r => renglonIds.Contains(r.Id))
             .Select(r => new { r.Id, r.Descripcion, r.Aceptado, r.Desde, r.Sistema }).ToDictionaryAsync(r => r.Id);

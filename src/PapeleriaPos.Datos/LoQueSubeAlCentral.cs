@@ -112,6 +112,9 @@ public static class LoQueSubeAlCentral
         // El archivo de una factura de compra (el XML o el PDF, hasta 10 MB) se queda en la tienda al principio (el dueño, 2026-12-02: «si
         // solo catálogo al principio»): la fila sube sin él. Si después hace falta, irá por un camino aparte.
         [typeof(CompraDocumento)] = [nameof(CompraDocumento.Contenido)],
+        // El nombre de la variante en el eleventa de esta tienda (terminar el puente, 2026-12-11, la sesión que fusiona): es estado del
+        // puente de cada tienda, como su mapeo, y el central, la app y el ticket usan el nombre del POS. La 6.2 decide si le hace falta.
+        [typeof(Variante)] = [nameof(Variante.NombreEnEleventa)],
     };
 
     /// <summary>

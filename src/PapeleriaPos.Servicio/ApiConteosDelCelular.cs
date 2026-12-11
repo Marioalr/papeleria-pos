@@ -849,16 +849,23 @@ public static class ApiConteosDelCelular
             : throw new RechazoConCodigo("Esa lista no es de esta caja.", "no-esta", StatusCodes.Status404NotFound);
     }
 
-    /// <summary>De cada variante, su unidad y el primer código de su pieza (como en la lista por revisar).</summary>
-    private sealed record DelCatalogo(UnidadBase Unidad, string? Codigo);
+    /// <summary>
+    /// De cada variante, su unidad, el primer código de su pieza (como en la lista por revisar) y cómo se llama en eleventa (terminar el
+    /// puente, sección 1): en la lista por capturar allá se busca por ese nombre.
+    /// </summary>
+    private sealed record DelCatalogo(UnidadBase Unidad, string? Codigo, string? NombreEnEleventa = null);
 
     private static async Task<Dictionary<Guid, DelCatalogo>> DelCatalogoAsync(PosDbContext db, IEnumerable<Guid> variantes, CancellationToken ct)
     {
         var ids = variantes.Distinct().ToList();
         return (await db.Variantes.AsNoTracking().Where(v => ids.Contains(v.Id))
-                .Select(v => new { v.Id, v.UnidadBase, Codigo = v.Presentaciones.OrderByDescending(p => p.EsBase).SelectMany(p => p.Codigos).Select(c => c.Codigo).FirstOrDefault() })
+                .Select(v => new
+                {
+                    v.Id, v.UnidadBase, Codigo = v.Presentaciones.OrderByDescending(p => p.EsBase).SelectMany(p => p.Codigos).Select(c => c.Codigo).FirstOrDefault(),
+                    v.NombreEnEleventa,
+                })
                 .ToListAsync(ct))
-            .ToDictionary(v => v.Id, v => new DelCatalogo(v.UnidadBase, v.Codigo));
+            .ToDictionary(v => v.Id, v => new DelCatalogo(v.UnidadBase, v.Codigo, v.NombreEnEleventa));
     }
 
     /// <summary>La lista por capturar: solo lo que tiene diferencia (con <paramref name="conLoCapturado"/>, también lo que ya se dijo capturado).</summary>
@@ -871,7 +878,9 @@ public static class ApiConteosDelCelular
             {
                 var v = variantes.GetValueOrDefault(r.VarianteId);
                 var (habia, diferencia) = (r.Sistema!.Value, r.Diferencia!.Value);
-                return new RenglonPorCapturarDto(r.VarianteId, r.Descripcion, v?.Codigo, v?.Unidad ?? UnidadBase.Pieza, r.Aceptado!.Value.EnUnidades,
+                // El nombre de aquí y, si allá se llama distinto, «(en eleventa: …)»: allá se busca por el suyo.
+                return new RenglonPorCapturarDto(r.VarianteId, NombresConEleventa.ConElDeEleventa(r.Descripcion, v?.NombreEnEleventa), v?.Codigo,
+                    v?.Unidad ?? UnidadBase.Pieza, r.Aceptado!.Value.EnUnidades,
                     r.Desde!.Value.EnUnidades, habia.EnUnidades, diferencia.EnUnidades, (habia + diferencia).EnUnidades);
             }).ToList();
         return new ConteoPorCapturarDto(c.Id, n.Cajas.GetValueOrDefault(c.CelularId, "Celular"), c.ContoId is { } u ? n.Usuarios.GetValueOrDefault(u) : null,

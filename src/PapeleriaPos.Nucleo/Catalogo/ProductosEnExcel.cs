@@ -213,7 +213,8 @@ public static class ProductosEnExcel
     public const string ImportarEnElPiloto =
         "Mientras dure el piloto con eleventa, de este archivo solo se toman el mínimo, el máximo, el departamento y la marca de los productos "
         + "que ya están aquí. Lo demás se ignora (el nombre, la variante, la unidad, el precio, el mayoreo, los códigos, «Se vende», la hoja "
-        + "«Presentaciones» y los productos nuevos): eso se cambia en eleventa y llega con su lectura.";
+        + "«Presentaciones» y los productos nuevos): el nombre y la variante se cambian en su ficha (F3), y lo demás en eleventa, que llega con "
+        + "su lectura.";
 
     /// <summary>Al aplicar, si lo que se vio ya no es lo que quedaría (alguien cambió un precio, un código o un producto).</summary>
     public const string CambioDesdeLaVista =

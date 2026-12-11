@@ -171,6 +171,8 @@ public sealed class RegistroCatalogo(PosDbContext db, bool lecturaDeEleventa = f
             ? (await db.ProveedoresVariantes.AsNoTracking().Include(x => x.Proveedor).Where(x => ids.Contains(x.VarianteId)).ToListAsync(ct)).ToLookup(x => x.VarianteId)
             : null;
         var deEleventa = CatalogoDeEleventa ? await TrastiendaEnElPiloto.DeEleventaAsync(db, ids, ct) : new HashSet<Guid>();
+        // Cómo se llama allá cada variante que ya está en eleventa (terminar el puente, sección 1), aunque mande el POS: se enseña de solo lectura.
+        var enEleventa = lecturaDeEleventa ? await TrastiendaEnElPiloto.DeEleventaAsync(db, ids, ct) : new HashSet<Guid>();
         var ultimos = conCostos ? await UltimosCostos.DeAsync(db, ids, ct) : [];
         var promociones = await TrastiendaEnElPiloto.PromocionesAsync(db, deEleventa.SelectMany(v => precios[v]).Select(x => x.Id), ct);
         bool PoneLaLectura(Precio x) => deEleventa.Contains(x.VarianteId) && (EsMenudeo(x) || promociones.Contains(x.Id));
@@ -191,7 +193,8 @@ public sealed class RegistroCatalogo(PosDbContext db, bool lecturaDeEleventa = f
                     proveedores?[v.Id].Select(x => new ProveedorFichaDto(x.ProveedorId, x.Proveedor!.Nombre, x.CodigoProveedor, x.UltimoCostoCentavos,
                         x.UltimaCompraUtc is { } u ? HoraMexico.ALocal(u) : null)).ToList(),
                     deEleventa.Contains(v.Id), new MinimoYMaximoDto(v.InventarioMinimo?.Milesimas, v.InventarioMaximo?.Milesimas),
-                    ultimos.TryGetValue(v.Id, out var ultimo) ? ultimo : null);
+                    ultimos.TryGetValue(v.Id, out var ultimo) ? ultimo : null,
+                    NombreEnEleventa: enEleventa.Contains(v.Id) && !string.IsNullOrWhiteSpace(v.NombreEnEleventa) ? v.NombreEnEleventa : null);
             }).ToList(),
             deEleventa.Count > 0 ? TrastiendaEnElPiloto.ProductosEnEleventa : null, DeEleventaCompleto(p.Variantes, deEleventa));
     }
@@ -200,8 +203,9 @@ public sealed class RegistroCatalogo(PosDbContext db, bool lecturaDeEleventa = f
     private static bool EsMenudeo(Precio x) => x.PresentacionId is null && x.SucursalId is null && x.CantidadMinima == Una;
 
     /// <summary>
-    /// El nombre y si se vende los pone la lectura cuando el producto es una sola variante de eleventa (como allá); si la
-    /// depuración le juntó otras, o se le agregaron aquí, ya no. El departamento es de aquí (2026-11-07).
+    /// Si se vende lo pone la lectura cuando el producto es una sola variante de eleventa (como allá); si la depuración le juntó otras, o
+    /// se le agregaron aquí, ya no. El departamento es de aquí (2026-11-07), y el nombre también: la lectura lo sigue mientras aquí no se
+    /// renombre (terminar el puente, sección 1).
     /// </summary>
     private static bool DeEleventaCompleto(IReadOnlyCollection<Variante> variantes, HashSet<Guid> deEleventa) =>
         variantes.Count == 1 && deEleventa.Contains(variantes.First().Id);
@@ -456,6 +460,8 @@ public sealed class RegistroCatalogo(PosDbContext db, bool lecturaDeEleventa = f
                  && producto.Variantes.FirstOrDefault(v => !enviadas.Contains(v.Id)) is { } quitada)
             throw new InvalidOperationException($"La variante «{quitada.Descripcion}» no se puede quitar (tiene historia): desactívala.");
 
+        if (!nuevo)
+            await GuardarNombreEnEleventaAsync(producto, f, ct);
         // Con mayúscula al inicio si es nuevo o se cambió (2026-11-26): el que ya estaba así se queda (Texto.ConMayusculaInicial).
         (producto.Nombre, producto.DepartamentoId, producto.Tipo, producto.Impuesto, producto.Activo, producto.PorCompletar) =
             (Texto.ConMayusculaInicial(f.Nombre.Trim(), nuevo ? null : producto.Nombre), f.DepartamentoId, f.Tipo, f.Impuesto, f.Activo, false);
@@ -638,13 +644,29 @@ public sealed class RegistroCatalogo(PosDbContext db, bool lecturaDeEleventa = f
     /// el departamento, el mínimo y el máximo de inventario y la unidad (2026-11-07: la base de aquí manda en ellos), las escalas
     /// del F11 o de F3, las otras presentaciones, la marca, el tipo y las variantes nuevas.
     /// </summary>
+    /// <summary>
+    /// Antes de renombrar un producto de eleventa: a sus variantes que todavía no tienen guardado cómo se llaman allá (recién migradas,
+    /// antes de su primera lectura) se les guarda el nombre de ahora, que es el que la lectura les dejó. Así la lectura siguiente ve que
+    /// aquí se renombró y no lo regresa (terminar el puente, sección 1): nada depende de que ya haya pasado.
+    /// </summary>
+    private async Task GuardarNombreEnEleventaAsync(Producto producto, FichaProductoDto f, CancellationToken ct)
+    {
+        var renombradas = producto.Variantes.Where(v => string.IsNullOrWhiteSpace(v.NombreEnEleventa)
+            && (f.Nombre.Trim() != producto.Nombre || f.Variantes.FirstOrDefault(x => x.Id == v.Id) is { } fv && fv.Descripcion.Trim() != v.Descripcion)).ToList();
+        if (renombradas.Count == 0)
+            return;
+        var deEleventa = await TrastiendaEnElPiloto.DeEleventaAsync(db, renombradas.Select(v => v.Id), ct);
+        foreach (var variante in renombradas.Where(v => deEleventa.Contains(v.Id)))
+            variante.NombreEnEleventa = NombresConEleventa.DeAqui(producto.Nombre, variante.Descripcion);
+    }
+
     private async Task<bool> CambiaLoDeEleventaAsync(Producto producto, FichaProductoDto f, CancellationToken ct)
     {
         var deEleventa = await TrastiendaEnElPiloto.DeEleventaAsync(db, producto.Variantes.Select(v => v.Id), ct);
         if (deEleventa.Count == 0)
             return false;
-        if (DeEleventaCompleto(producto.Variantes, deEleventa)
-            && (f.Nombre.Trim() != producto.Nombre || f.Activo != producto.Activo))
+        // El nombre ya no: se cambia aquí y eleventa conserva el suyo (terminar el puente, sección 1).
+        if (DeEleventaCompleto(producto.Variantes, deEleventa) && f.Activo != producto.Activo)
             return true;
         var ids = deEleventa.ToList();
         var precios = (await db.Precios.AsNoTracking().Where(x => ids.Contains(x.VarianteId) && x.PresentacionId == null && x.SucursalId == null).ToListAsync(ct))
