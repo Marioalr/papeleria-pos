@@ -8,10 +8,12 @@
    tamaños…» (las variantes, en una tabla) y «Otros datos» (IVA, si se vende, si es un servicio y, al editar, la foto, los
    proveedores, el kardex y depurar). Se abren solas si tienen algo. La guarda quien tiene «Productos, precios y etiquetas»; el
    costo solo lo ve quien ve los costos y la ganancia quien tiene «Ver costos, utilidad y margen». En el piloto con eleventa, de
-   un producto de eleventa lo que pone su lectura se ve con su candado («Se cambia en eleventa»: el nombre y si se vende, si
-   está activa cada variante, los códigos de la pieza, el menudeo, las promociones de eleventa y el costo) y no se depura; lo
-   demás, sí: el departamento, el mínimo y el máximo y la unidad, entre pieza, pieza a granel, metro y litro. Lo dice una nota
-   arriba. Un nuevo abre con el cursor en el código; uno que ya existe, en el precio. Enter pasa al siguiente campo de arriba (en
+   un producto de eleventa lo que pone su lectura se ve con su candado («Se cambia en eleventa»: si se vende, si está activa cada
+   variante, los códigos de la pieza, el menudeo, las promociones de eleventa y el costo) y no se depura; lo demás, sí: el
+   departamento, el mínimo y el máximo y la unidad, entre pieza, pieza a granel, metro y litro. Lo dice una nota arriba.
+   Terminar el puente (docs/propuestas/puente-terminacion.md, secciones 1 y 2): el nombre se cambia siempre aquí; debajo del
+   nombre (o de cada variante, con varias), «En eleventa: …» dice cómo se llama allá, y si aquí ya es otro, que ya no toma las
+   correcciones de nombre de allá. «Mover a otro producto…», junto a «Ver kardex», agrupa o separa (MoverVariante). Un nuevo abre con el cursor en el código; uno que ya existe, en el precio. Enter pasa al siguiente campo de arriba (en
    el precio, a «Guardar» si ya está lo que hace falta); «Guardar» queda a la vista abajo y Ctrl+Enter guarda.
    2026-11-21 (el dueño; en eleventa, «Hay»): en una variante nueva de mercancía, «¿Cuántas hay?» (debajo del precio; con varias,
    en «Inventario»), para quien tiene «Agregar inventario» y fuera del piloto. Entra al guardar, en la misma llamada y la misma
@@ -92,10 +94,15 @@ else
             }
             <div class="ficha-campo ancho2">
                 <label class="ficha-et" for="ficha-nombre">Nombre</label>
-                <input id="ficha-nombre" @bind="p.Nombre" @onkeydown="e => EnterAsync(e, Campo.Nombre)" maxlength="150" autocomplete="off" disabled="@_productoDeEleventa" />
-                @if (_productoDeEleventa)
+                <input id="ficha-nombre" @bind="p.Nombre" @onkeydown="e => EnterAsync(e, Campo.Nombre)" maxlength="150" autocomplete="off" />
+                @if (!varias && v0.NombreEnEleventa is { } alla)
                 {
-                    @Candado
+                    @* Cómo se llama en eleventa (terminar el puente, sección 1): de solo lectura. *@
+                    <span id="ficha-en-eleventa" class="ficha-en-eleventa">En eleventa: <b>@alla</b></span>
+                    @if (NombresConEleventa.RenombradoAqui(p.Nombre, alla))
+                    {
+                        <span class="nota">Renombrado aquí: ya no toma las correcciones de nombre que le hagas en eleventa.</span>
+                    }
                 }
                 @ErrorEn("ficha-nombre")
             </div>
@@ -372,7 +379,14 @@ else
                                     <button type="button" class="ficha-quitar" aria-label="Quitar este" title="Quitar" @onclick="() => QuitarVariante(v)">×</button>
                                 }
                             </span>
-                            @if (v.DeEleventa)
+                            @if (v.NombreEnEleventa is { } suNombreAlla)
+                            {
+                                <span class="ficha-v-nota ficha-en-eleventa">En eleventa: <b>@suNombreAlla</b> @if (v.DeEleventa)
+                                    {
+                                        @Candado
+                                    }</span>
+                            }
+                            else if (v.DeEleventa)
                             {
                                 <span class="ficha-v-nota">@Candado</span>
                             }
@@ -513,6 +527,9 @@ else
     /// <summary>Se guardó: la ficha como quedó (uno nuevo ya trae su Id).</summary>
     [Parameter] public EventCallback<FichaProductoDto> AlGuardar { get; set; }
 
+    /// <summary>Una variante se movió o se separó («Mover a otro producto…»): la página abre el producto donde quedó.</summary>
+    [Parameter] public EventCallback<VarianteMovidaDto> AlMover { get; set; }
+
     private sealed class PresentacionEditable
     {
         [JsonIgnore] public Guid Clave { get; } = Guid.NewGuid();
@@ -582,6 +599,9 @@ else
         /// <summary>En el piloto, viene de eleventa: si está activa y su presentación base no se cambian aquí, ni se depura.</summary>
         public bool DeEleventa { get; init; }
 
+        /// <summary>En el piloto, cómo se llama en eleventa (de solo lectura; terminar el puente, sección 1). No se guarda desde aquí.</summary>
+        [JsonIgnore] public string? NombreEnEleventa { get; init; }
+
         /// <summary>Su mínimo y su máximo de inventario, como se escriben (en su unidad); vacíos: sin propio.</summary>
         public string Minimo { get; set; } = "";
         public string Maximo { get; set; } = "";
@@ -635,7 +655,7 @@ else
     /// <summary>En el piloto con eleventa, si algo de este producto viene de eleventa: la nota de arriba.</summary>
     private string? _enEleventa;
 
-    /// <summary>En el piloto, su nombre y si se vende los pone la lectura de eleventa (el departamento es de aquí).</summary>
+    /// <summary>En el piloto, si se vende lo pone la lectura de eleventa (el departamento y el nombre son de aquí).</summary>
     private bool _productoDeEleventa;
 
     /// <summary>Lo que dice, al pasar el ratón, lo que pone la lectura de eleventa (los códigos de la pieza).</summary>
@@ -831,7 +851,7 @@ else
         var v0 = p.Variantes[0];
         string? siguiente = campo switch
         {
-            Campo.Codigo => _productoDeEleventa ? "#ficha-departamento" : "#ficha-nombre",
+            Campo.Codigo => "#ficha-nombre",
             Campo.Nombre => "#ficha-departamento",
             // Con el departamento elegido, a la marca (en la lista abierta, Enter lo elige y no llega aquí).
             Campo.Departamento => p.DepartamentoId != Guid.Empty && _departamentoNuevo is null ? "#ficha-marca" : null,
@@ -839,7 +859,7 @@ else
             Campo.Marca when VeCostos && !v0.DeEleventa => "#ficha-costo",
             Campo.Marca or Campo.Costo => Menudeo(v0).DeEleventa ? "#ficha-guardar" : "#ficha-precio",
             // Con «¿Cuántas hay?», el precio pasa ahí y de ahí a «Guardar» (vacío también: es opcional).
-            Campo.Precio or Campo.Hay => p.Nombre.Trim().Length == 0 && !_productoDeEleventa ? "#ficha-nombre"
+            Campo.Precio or Campo.Hay => p.Nombre.Trim().Length == 0 ? "#ficha-nombre"
                 : p.DepartamentoId == Guid.Empty ? "#ficha-departamento"
                 : Formato.LeerPesos(Menudeo(v0).Precio) is not (> 0) ? (campo == Campo.Hay ? "#ficha-precio" : null)
                 : campo == Campo.Precio && PideHay(v0) ? "#ficha-hay"
@@ -925,7 +945,7 @@ else
         Variantes = f.Variantes.Select(v => new VarianteEditable
         {
             Id = v.Id, Descripcion = v.Descripcion, Unidad = v.Unidad, Activa = v.Activa, Existencia = v.Existencia, Costo = v.CostoPromedioCentavos,
-            Proveedores = v.Proveedores, DeEleventa = v.DeEleventa,
+            Proveedores = v.Proveedores, DeEleventa = v.DeEleventa, NombreEnEleventa = v.NombreEnEleventa,
             UltimoCosto = v.CostoCentavos is { } costo ? (costo / 100m).ToString("0.00", CultureInfo.InvariantCulture) : "", UltimoCostoGuardado = v.CostoCentavos,
             Minimo = v.MinimoYMaximo?.MinimoMilesimas is { } minimo ? Numero(minimo) : "",
             Maximo = v.MinimoYMaximo?.MaximoMilesimas is { } maximo ? Numero(maximo) : "",
@@ -1485,6 +1505,13 @@ else
         }
         <div class="acciones izquierda">
             <button class="boton chico" @onclick="() => KardexAsync(varianteId)">@(_kardexDe == varianteId ? "Ocultar kardex" : "Ver kardex")</button>
+            @if (PuedeEditar && v.Id is not null)
+            {
+                @* Agrupar o separar (terminar el puente, sección 2): con algo sin guardar, primero pide guardar. *@
+                <MoverVariante Caja="Caja" Sesion="Sesion" VarianteId="varianteId" Nombre="@nombre" Producto="@p.Nombre" Descripcion="@v.Descripcion"
+                               Tipo="@p.Tipo" Separable="@(p.Variantes.Count(x => x.Id is not null) > 1)"
+                               HaySinGuardar="() => TieneCambios" AlMover="AlMover" />
+            }
         </div>
         @if (PuedeEditar && v.Activa && !v.DeEleventa)
         {

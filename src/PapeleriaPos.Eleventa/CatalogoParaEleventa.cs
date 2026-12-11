@@ -411,9 +411,8 @@ public static class CatalogoParaEleventa
                 Ejemplo($"Por revisar: {nombre} (en eleventa tiene el código {fila.Codigo.Trim()})");
                 continue;
             }
+            // El nombre no cuenta: el puente ya no lo escribe en lo que está allá (terminar el puente, sección 1).
             var que = new List<string>();
-            if (!string.Equals(nombre.Length > 255 ? nombre[..255] : nombre, fila.Descripcion.Trim(), StringComparison.Ordinal))
-                que.Add($"nombre «{fila.Descripcion.Trim()}» → «{nombre}»");
             if (ReglasEleventa.Centavos(fila.Precio) != menudeos[v.Id])
                 que.Add($"precio {ReglasEleventa.Centavos(fila.Precio) / 100m:$#,##0.00} → {menudeos[v.Id] / 100m:$#,##0.00}");
             if (depto is { } d && d != fila.DepartamentoId)
@@ -548,7 +547,9 @@ public static class CatalogoParaEleventa
         if (v.JuntadaEnId is not null)
             return new(null, "Se juntó con otro en la depuración: en eleventa no se toca.", Descartada: true);
         var enEleventa = await ProductoDeEleventaAsync(db, varianteId, ct);
-        var nombre = string.IsNullOrWhiteSpace(v.Descripcion) ? producto.Nombre.Trim() : $"{producto.Nombre.Trim()} {v.Descripcion.Trim()}";
+        // El nombre solo se escribe en un alta (terminar el puente, sección 1): el que ya tuvo allá si se sabe (uno que se eliminó allá y se
+        // vuelve a dar de alta), o el de aquí. A uno que ya está no se le escribe.
+        var nombre = string.IsNullOrWhiteSpace(v.NombreEnEleventa) ? NombresConEleventa.DeAqui(producto.Nombre, v.Descripcion) : v.NombreEnEleventa.Trim();
         var depto = await DepartamentoAsync(db, producto.DepartamentoId, ct);
         var codigos = v.Presentaciones.Where(p => p.EsBase).SelectMany(p => p.Codigos)
             .OrderBy(c => c.Origen != OrigenCodigo.Fabrica).ThenBy(c => c.Codigo, StringComparer.Ordinal).Select(c => c.Codigo).ToList();
@@ -624,9 +625,9 @@ public static class CatalogoParaEleventa
 
     /// <summary>
     /// Lo que se guarda aquí cuando el producto entró: su <c>PRODUCTOS.ID</c> si se dio de alta (desde ahí sus ventas y sus conteos ya no
-    /// van como artículo común) y el departamento emparejado; si es la primera vez que se empareja ese departamento, sus demás productos
-    /// van a la bandeja. Un número de allá que ya está emparejado con otra cosa de aquí no se empareja dos veces: queda por revisar.
-    /// Regresa lo que hay que revisar, si algo.
+    /// van como artículo común), cómo se llama allá (<see cref="Variante.NombreEnEleventa"/>) y el departamento emparejado; si es la
+    /// primera vez que se empareja ese departamento, sus demás productos van a la bandeja. Un número de allá que ya está emparejado con otra
+    /// cosa de aquí no se empareja dos veces: queda por revisar. Regresa lo que hay que revisar, si algo.
     /// </summary>
     public static async Task<string?> AlEntrarAsync(PosDbContext db, EnvioAEleventa envio, ProductoEnEleventa r, DateTime ahoraUtc, CancellationToken ct = default)
     {
@@ -648,6 +649,11 @@ public static class CatalogoParaEleventa
                     db.MapeosImportacion.Add(new MapeoImportacion { Origen = Origen, Entidad = nameof(Variante), IdOrigen = idOrigen, IdNuevo = varianteId });
             }
         }
+        // Cómo se llama allá: el nombre del alta, o el que ya tenía (el puente no lo cambia). Así la lectura siguiente sabe desde ya si aquí se
+        // renombra. No va en la copia de las cajas: no sube la versión.
+        if (porRevisar is null && r.Nombre?.Trim() is { Length: > 0 } nombreAlla
+            && await db.Variantes.FirstOrDefaultAsync(v => v.Id == varianteId, ct) is { } variante && variante.NombreEnEleventa != nombreAlla)
+            variante.NombreEnEleventa = nombreAlla;
         var departamentoId = await db.Variantes.AsNoTracking().Where(v => v.Id == varianteId).Select(v => v.Producto!.DepartamentoId).FirstOrDefaultAsync(ct);
         if (r.Departamento is { } depto && departamentoId != Guid.Empty
             && await DepartamentoDeEleventaAsync(db, departamentoId, ct) != depto)
@@ -723,8 +729,11 @@ public static class CatalogoParaEleventa
     {
         if (envio.Tipo == TipoEnvioEleventa.Departamento)
             return $"Departamento «{await db.Departamentos.AsNoTracking().Where(d => d.Id == envio.DepartamentoId).Select(d => d.Nombre).FirstOrDefaultAsync(ct)}»";
-        var v = await db.Variantes.AsNoTracking().Where(x => x.Id == envio.VarianteId).Select(x => new { x.Descripcion, x.Producto!.Nombre }).FirstOrDefaultAsync(ct);
-        return v is null ? "Producto del catálogo" : $"Producto «{(string.IsNullOrWhiteSpace(v.Descripcion) ? v.Nombre : $"{v.Nombre} {v.Descripcion}")}»";
+        var v = await db.Variantes.AsNoTracking().Where(x => x.Id == envio.VarianteId)
+            .Select(x => new { x.Descripcion, x.Producto!.Nombre, x.NombreEnEleventa }).FirstOrDefaultAsync(ct);
+        return v is null
+            ? "Producto del catálogo"
+            : $"Producto «{NombresConEleventa.ConElDeEleventa(NombresConEleventa.DeAqui(v.Nombre, v.Descripcion), v.NombreEnEleventa)}»";
     }
 }
 

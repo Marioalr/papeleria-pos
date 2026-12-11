@@ -108,9 +108,10 @@ public sealed class TrastiendaEnElPilotoTests(ServicioDePrueba servicio) : IClas
 
         var (texto, elementos) = await p.LeerAsync();
         Assert.Contains(TrastiendaEnElPiloto.ProductosEnEleventa, texto);
-        // Lo que pone la lectura se ve sin poder cambiarse: el nombre, si se vende, si está activa, el código de la pieza (se
-        // agregan otros) y el menudeo, sin «Quitar». El departamento es de aquí (2026-11-07).
-        Assert.True((await CampoAsync(p, e => e.Valor == nombre && e.Id != "busca-prod", "el nombre")).Desactivado);
+        // Lo que pone la lectura se ve sin poder cambiarse: si se vende, si está activa, el código de la pieza (se agregan otros) y el
+        // menudeo, sin «Quitar». El departamento es de aquí (2026-11-07), y el nombre también desde la terminación del puente: eleventa
+        // conserva el suyo.
+        Assert.False((await CampoAsync(p, e => e.Valor == nombre && e.Id != "busca-prod", "el nombre")).Desactivado);
         Assert.False((await CampoAsync(p, e => e.Etiqueta == "select" && Guid.TryParse(e.Valor, out _), "el departamento")).Desactivado);
         // Con una sola variante, «Se vende» es una sola casilla (la del producto y la de la variante juntas), con su candado.
         Assert.Single(elementos, e => e.Etiqueta == "input" && e.Atributos.GetValueOrDefault("type") as string == "checkbox" && e.Desactivado);
