@@ -3636,6 +3636,13 @@ Pedidos del dueño para otro día (2026-11-07, al probar la caja 2):
 
   **Hecho (2026-11-08).** El dueño: Enter agrega solo los apartados (lo que tiene el cursor no entra si no se apartó), y
   Ctrl+clic aparta, como Ctrl+Enter.
+
+  **A prueba (2026-12-10, el dueño: «implementalo y despues de testearlo por unos dias decido cual es mejor»).** Con la
+  familia desplegada, Ctrl+Enter también borra lo escrito para buscar el siguiente, y si se escribió algo más que la
+  cantidad después del último Ctrl+Enter, Enter agrega también el que tiene el cursor (una vez, si ya estaba apartado):
+  «ver», Ctrl+Enter, «blan» y Enter agregan el verde y el blanco. Sin escribir nada después (o solo la cantidad, o
+  moviéndose con las flechas), y fuera de una familia, Enter sigue agregando solo los apartados. El dueño decide después de
+  unos días si esto se queda o regresa la regla del 2026-11-08.
 - [x] **La caja no se cierra desde arriba:** ni con la barra de la ventana ni con el menú de arriba; desde ahí solo se
   minimiza. Se cierra desde el corte, como en eleventa. **Hecho (2026-11-08):** la × y Alt+F4 la minimizan, el menú del
   usuario decía «Minimizar la caja» y el corte trae «Cerrar la caja». Desde el 2026-11-21 (ya sin el menú del nombre) minimiza el

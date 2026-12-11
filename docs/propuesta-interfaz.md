@@ -202,7 +202,10 @@ sube. Para eso, de lo más rápido a lo de respaldo:
   12.0). Esc o ← la cierran y lo buscado regresa. Lo que lee el lector entra por su código, como siempre.
 - **Elegir varios** (2026-11-08, pedido del dueño): Ctrl+Enter, o Ctrl+clic, aparta lo elegido sin cerrar la lista, con la
   cantidad escrita y un globito con su número; Supr quita el último y Esc todos. Enter agrega los apartados, en orden, y
-  solo ellos.
+  solo ellos. Con la familia desplegada (2026-12-10, el dueño), Ctrl+Enter además vacía el cuadro para buscar el siguiente.
+  A prueba por unos días, por palabras del dueño del 2026-12-10 (él decide después si se queda): si después se escribió algo
+  más que la cantidad, Enter agrega también el que tiene el cursor si está a la vista y no estaba apartado («ver»,
+  Ctrl+Enter, «blan», Enter: los dos).
 
 #### El camino de siempre
 
