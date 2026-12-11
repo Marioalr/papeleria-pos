@@ -666,11 +666,11 @@ public sealed class ServicioRespaldos(string cadenaConexion, string carpeta, int
         {
             log.LogWarning(ex, "No se pudo revisar si quedó algún respaldo apartado en {Carpeta}.", carpeta);
         }
+        // Lo de los clientes, una vez al día y antes de la copia del día (auditoría 2, A6-14), aunque los respaldos estén apagados o la
+        // copia del día ya esté (el servicio se reinició): no espera a la de mañana.
+        QuitarLoDeLosClientesSiToca();
         if (Activo && (_fallida is not null || !Respaldos.HayDelDia(carpeta, DateOnly.FromDateTime(HoraMexico.ALocal(DateTime.UtcNow)))))
-        {
-            QuitarMiniaturasViejas();
             Hacer();
-        }
         LimpiarLoApartado();
     }
 
@@ -1259,21 +1259,32 @@ public sealed class ServicioRespaldos(string cadenaConexion, string carpeta, int
         }
     }
 
-    /// <summary>Una vez al día, antes de la copia: las de hace más de <see cref="DiasDeMiniaturas"/> días ya no van en ella.</summary>
-    private void QuitarMiniaturasViejas()
+    /// <summary>El día (de México) en que ya se quitó lo de los clientes (<see cref="QuitarLoDeLosClientesSiToca"/>); en memoria.</summary>
+    private DateOnly? _quitadoElDia;
+
+    /// <summary>
+    /// Una vez al día, antes de la copia: las miniaturas de lo impreso hace más de <see cref="DiasDeMiniaturas"/> días ya no van en ella,
+    /// y lo que ya estaba suelto en el archivo de antes de que lo borrado quedara en ceros se pone en ceros una vez (auditoría 2, A6-14,
+    /// <see cref="PaginasLibres"/>). Al arrancar se vuelve a revisar: lo ya quitado no se toca.
+    /// </summary>
+    private void QuitarLoDeLosClientesSiToca()
     {
-        if (Revision is { BaseDanada: true })
+        if (Revision is { BaseDanada: true } || _quitadoElDia == HoyLocal)
             return;
+        _quitadoElDia = HoyLocal;
+        var antesUtc = AhoraUtc().AddDays(-DiasDeMiniaturas);
         try
         {
             using var db = new PosDbContext(BaseDeDatos.Opciones(cadenaConexion));
-            var quitadas = ImpresionesDelPos.QuitarMiniaturasViejas(db, DateTime.UtcNow.AddDays(-DiasDeMiniaturas));
+            var quitadas = ImpresionesDelPos.QuitarMiniaturasViejas(db, antesUtc);
             if (quitadas > 0)
                 log.LogInformation("Se quitaron {Quitadas} miniaturas de impresiones cobradas hace más de {Dias} días.", quitadas, DiasDeMiniaturas);
+            if (PaginasLibres.PonerEnCeros(db) is > 0 and var paginas)
+                log.LogInformation("Se pusieron en ceros {Paginas} páginas libres de la base (lo borrado antes de esta versión).", paginas);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            // Es solo espacio: se reintenta con la copia de mañana, y la copia no depende de esto (revisión del #329: ningún error de aquí
+            // Se reintenta al día siguiente (o al arrancar otra vez), y la copia no depende de esto (revisión del #329: ningún error de aquí
             // la detiene).
             log.LogWarning(ex, "No se pudieron quitar las miniaturas viejas de las impresiones.");
         }
