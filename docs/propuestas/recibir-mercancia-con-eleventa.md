@@ -91,12 +91,13 @@ día.
 **El interruptor** (decidido por el dueño): `ConfiguracionesSucursal.RecibirEnElPos`, como «Mandar los conteos a eleventa»: en
 Configuración › Inventario, solo en el piloto, con «Configuración de la tienda», con el teclado y a la bitácora. **Apagado
 de fábrica.** Con la lectura prendida, recibir se abre solo si están las tres cosas: `Eleventa:Activo`, `Eleventa:Escribir`
-y el interruptor. Si falta una, todo sigue como hoy. Se revisa otra vez al mandar cada recepción: apagado con algo en la
-bandeja, eso espera. **La sucursal es la de esta instalación** (`IdentidadDeLaInstalacion`): el interruptor se guarda y
-se lee en la fila de esa sucursal, y quien lo consulte (la pantalla, los registros, la bandeja) nunca toma «alguna» o «la
-primera» sucursal. Sin identidad, no se abre (el error de `SinSucursal`). **Con la terminación del puente** (PR 3) lo
-reemplaza el «Interruptor con eleventa», temporal, que vive en la memoria del servicio y deja cada cambio de estado en la
-bitácora; «revisa otra vez al mandar» desaparece: lo encolado se manda siempre ([arriba](#con-la-terminación-del-puente-2026-12-04)).
+y el interruptor. Si falta una, todo sigue como hoy. Lo que ya está en la bandeja se manda aunque después se apague
+(terminar el puente, PR 2, G2 a): el interruptor solo decide si se recibe aquí. Antes se revisaba otra vez al mandar cada
+recepción, y apagado con algo en la bandeja, eso esperaba. **La sucursal es la de esta instalación**
+(`IdentidadDeLaInstalacion`): el interruptor se guarda y se lee en la fila de esa sucursal, y quien lo consulte (la pantalla,
+los registros, la bandeja) nunca toma «alguna» o «la primera» sucursal. Sin identidad, no se abre (el error de `SinSucursal`).
+**Con la terminación del puente** (PR 3) lo reemplaza el «Interruptor con eleventa», temporal, que vive en la memoria del
+servicio y deja cada cambio de estado en la bitácora ([arriba](#con-la-terminación-del-puente-2026-12-04)).
 
 **Con el interruptor prendido:**
 
@@ -371,7 +372,8 @@ largo de varias lecturas, con el aviso, y cada salida (reintentar, «ya la captu
 producto solo del POS entra solo aquí; el kardex del conteo no cuenta los recibos del POS; **una recepción pendiente no
 detiene el cierre del turno propio** con el corte Z; el alta con «¿Cuántas hay?» deja en eleventa la existencia una sola
 vez; el interruptor se lee de la sucursal de la instalación (con dos sucursales en la base, la otra no lo prende); el
-interruptor apagado, apagado con algo en la bandeja y el puente sin escribir no escriben nada; los ajustes y las mermas
+interruptor apagado y el puente sin escribir no escriben nada, y apagado con algo en la bandeja, eso llega igual (desde el PR 2 de la
+terminación del puente); los ajustes y las mermas
 siguen cerrados; la tabla nueva está en `NoViajan`.
 
 **La pantalla, solo con el teclado:** el interruptor en Configuración, y las tres formas de recibir en el piloto.

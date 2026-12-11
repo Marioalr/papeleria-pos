@@ -230,6 +230,11 @@
                         {
                             <p>Esc regresa al producto.</p>
                         }
+                        @if (_movida is { } movida)
+                        {
+                            @* «Mover a otro producto…» (terminar el puente, sección 2): la ficha es la del producto donde quedó, y aquí lo que se hizo. *@
+                            <div id="variante-movida" class="vn-alerta info" role="status"><Ico Nombre="check" /><div><span>@movida</span></div></div>
+                        }
                         @if (_fichaDe is null && _otroNuevo is { } otro)
                         {
                             @* El nuevo se guardó y la ficha ya está vacía para el siguiente (2026-11-21, el dueño). *@
@@ -252,6 +257,7 @@
                     <FichaProducto @ref="_fichaAbierta" @key="@((object?)_fichaDe ?? $"nuevo-{_vezDeNuevo}")" Caja="Caja" Sesion="Sesion" Opciones="_opciones" ProductoId="_fichaDe"
                                    DepartamentoInicial="@(_fichaDe is null ? _otroNuevo?.DepartamentoId : null)" MarcaInicial="@(_fichaDe is null ? _otroNuevo?.Marca : null)"
                                    TextoVolver="@(_fichaDe is null && _nuevoGuardado is null ? "Cancelar" : "Volver al producto")" AlVolver="VolverDeLaFichaAsync" AlGuardar="Guardado"
+                                   AlMover="VarianteMovidaAsync"
                                    AlCrearDepartamento="OpcionesDeNuevoAsync" />
                 </div>
                 break;
@@ -863,6 +869,7 @@
     {
         if (_vista == Vista.Ficha && _fichaDe == productoId)
             return;
+        _movida = null;
         if (DetenidoPorLaFicha(() => AbrirFicha(productoId)))
             return;
         // Desde el mayoreo por revisar o desde una temporada (a tomarle su foto), se regresa ahí.
@@ -890,7 +897,7 @@
             return;
         _antesDeLaFicha = Vista.Detalle;
         _vezDeNuevo++;
-        (_fichaDe, _nuevoGuardado, _otroNuevo, _vista) = (null, null, null, Vista.Ficha);
+        (_fichaDe, _nuevoGuardado, _otroNuevo, _movida, _vista) = (null, null, null, null, Vista.Ficha);
     }
 
     private void Ver(Vista vista)
@@ -1096,7 +1103,7 @@
     /// </summary>
     private async Task VolverDeLaFichaAsync()
     {
-        _alDejarLaFicha = null;
+        (_alDejarLaFicha, _movida) = (null, null);
         _vista = _antesDeLaFicha;
         var editado = _vista == Vista.Detalle ? _fichaDe ?? _nuevoGuardado ?? _otroNuevo?.Id : null;
         _otroNuevo = null;
@@ -1116,6 +1123,21 @@
     /// cursor en el código, para dar de alta el siguiente; arriba, lo que se guardó y «Abrirlo». La lista se pone al día con él. Si no
     /// se guardó, la ficha no llama aquí y se queda con lo escrito y su error.
     /// </summary>
+    /// <summary>Lo que se hizo con «Mover a otro producto…», arriba de la ficha del producto donde quedó la variante.</summary>
+    private string? _movida;
+
+    /// <summary>
+    /// «Mover a otro producto…» desde la ficha (terminar el puente, sección 2): se abre la ficha del producto donde quedó la variante (otra
+    /// llave), con lo que se hizo arriba, y el detalle y la lista se ponen al día con él.
+    /// </summary>
+    private async Task VarianteMovidaAsync(VarianteMovidaDto movida)
+    {
+        Estado.Elegido = movida.ProductoId;
+        (_fichaDe, _movida, _otroNuevo, _vista) = (movida.ProductoId, movida.Aviso, null, Vista.Ficha);
+        await CargarListaAsync();
+        await MostrarAsync(movida.ProductoId);
+    }
+
     private async Task Guardado(FichaProductoDto guardado)
     {
         if (_fichaDe is not null || guardado.Id is not { } id)

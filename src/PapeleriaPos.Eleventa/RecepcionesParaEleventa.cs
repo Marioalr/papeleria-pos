@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using PapeleriaPos.Datos;
 using PapeleriaPos.Nucleo;
 using PapeleriaPos.Nucleo.Avisos;
+using PapeleriaPos.Nucleo.Catalogo;
 using PapeleriaPos.Nucleo.Ventas;
 
 namespace PapeleriaPos.Eleventa;
@@ -11,7 +12,7 @@ namespace PapeleriaPos.Eleventa;
 /// <param name="Recepcion">Lo que se escribe: los productos que eleventa tiene, con su marca.</param>
 /// <param name="Espera">No va todavía y no es un error: se dice en la bandeja y se reintenta solo (el alta de un producto que espera).</param>
 /// <param name="Descartada">Ya no queda nada que mandar (todos sus productos se quitaron, o se quedan solo aquí).</param>
-/// <param name="PorRevisar">No va a ir sola: por qué (el alta que esperaba ya no está en la bandeja, o cambió quién manda en el catálogo).</param>
+/// <param name="PorRevisar">No va a ir sola: por qué (el alta que esperaba ya no está en la bandeja).</param>
 public sealed record RecepcionArmada(RecepcionParaEleventa? Recepcion, string? Espera = null, bool Descartada = false, string? PorRevisar = null);
 
 /// <summary>
@@ -30,10 +31,6 @@ public sealed record RecepcionArmada(RecepcionParaEleventa? Recepcion, string? E
 /// </summary>
 public static class RecepcionesParaEleventa
 {
-    /// <summary>Lo que dice en la bandeja una recepción que espera porque el interruptor se apagó después de recibirla.</summary>
-    public const string Apagado = "Está apagado «Recibir mercancía en el POS»: esta recepción no se le escribe a eleventa mientras siga así. "
-        + "Préndelo en Configuración › Inventario para mandarla, o márcala «Ya la capturé en eleventa» después de capturarla allá.";
-
     /// <summary>Lo que dice una recepción que se perdió en eleventa al restaurar un respaldo.</summary>
     public const string SePerdio = "Eleventa ya no tiene esta recepción: se perdió al restaurar un respaldo. Reintenta para escribirla otra vez, "
         + "o captúrala a mano en eleventa y márcala «Ya la capturé en eleventa».";
@@ -45,17 +42,10 @@ public static class RecepcionesParaEleventa
     public const string ClaveDelAviso = "recepcion-eleventa:";
 
     /// <summary>
-    /// Si «Recibir mercancía en el POS» sigue prendido en la sucursal de esta instalación. Se revisa otra vez al mandar cada recepción: apagado,
-    /// no se le escribe nada a eleventa, tampoco lo que ya estaba en la bandeja. Sin la identidad de la instalación, tampoco.
-    /// </summary>
-    public static async Task<bool> SiguePrendidoAsync(PosDbContext db, CancellationToken ct = default) =>
-        await IdentidadDeLaInstalacion.SucursalAsync(db, ct) is not null && await RecibirConEleventa.PrendidoAsync(db, ct);
-
-    /// <summary>
     /// La recepción como la entiende eleventa: de cada renglón que no se quitó, su producto de allá, lo que llegó y el costo de cada uno (lo que
-    /// vale entre cuántos son, a cuatro decimales), con la marca que se fijó al recibir. Un producto cuya alta todavía espera en la bandeja (el
-    /// POS manda en el catálogo) hace esperar a toda la recepción; si ya no se manda el catálogo, ese producto se queda solo aquí. Llena el
-    /// producto de eleventa del renglón que ya lo tiene (sin guardar: lo guarda quien llama).
+    /// vale entre cuántos son, a cuatro decimales), con la marca que se fijó al recibir. Un producto cuya alta todavía espera en la bandeja hace
+    /// esperar a toda la recepción, aunque después se haya apagado «El POS manda»: lo que está en la bandeja se manda siempre (terminar el
+    /// puente, sección 5, G2 a). Llena el producto de eleventa del renglón que ya lo tiene (sin guardar: lo guarda quien llama).
     /// </summary>
     public static async Task<RecepcionArmada> ArmarAsync(PosDbContext db, EnvioAEleventa envio, CancellationToken ct = default)
     {
@@ -76,15 +66,10 @@ public static class RecepcionesParaEleventa
                 var enLaBandeja = await db.EnviosAEleventa.AsNoTracking()
                     .Where(e => e.Tipo == TipoEnvioEleventa.Producto && e.Estado == EstadoEnvioEleventa.Pendiente && e.VarianteId != null && faltan.Contains(e.VarianteId.Value))
                     .Select(e => e.VarianteId!.Value).Distinct().CountAsync(ct);
-                if (await TrastiendaEnElPiloto.ElPosMandaAquiAsync(db, ct))
-                    return enLaBandeja == faltan.Count
-                        ? new(null, Espera: $"{EsperaElAlta}{Lista(nombres)}: su alta va en la bandeja y la recepción va detrás.")
-                        : new(null, PorRevisar: $"Eleventa no tiene {Lista(nombres)} y su alta ya no está en la bandeja (quedó por revisar o se descartó): "
-                            + "arréglala y reintenta, o quítalo de la recepción.");
-                // Ya no manda el POS en el catálogo: se quedan solo aquí. Salvo si ya se intentó mandar sin ellos no, con ellos: lo que se intentó no cambia.
-                if (envio.Intentos > 0)
-                    return new(null, PorRevisar: $"Cambió quién manda en el catálogo y eleventa no tiene {Lista(nombres)}: lo que ya se intentó mandar "
-                        + "no se cambia solo. Quítalo de la recepción y reintenta, o captúrala a mano en eleventa.");
+                return enLaBandeja == faltan.Count
+                    ? new(null, Espera: $"{EsperaElAlta}{Lista(nombres)}: su alta va en la bandeja y la recepción va detrás.")
+                    : new(null, PorRevisar: $"Eleventa no tiene {Lista(nombres)} y su alta ya no está en la bandeja (quedó por revisar o se descartó): "
+                        + "arréglala y reintenta, o quítalo de la recepción.");
             }
         }
         var van = renglones.Where(r => r.ProductoEleventa is not null).ToList();
@@ -183,13 +168,18 @@ public static class RecepcionesParaEleventa
     private static Task<List<Guid>> VariantesAsync(PosDbContext db, Guid envioId, CancellationToken ct) =>
         db.RecepcionesEnEleventa.AsNoTracking().Where(r => r.EnvioId == envioId && r.QuitadoUtc == null).OrderBy(r => r.Id).Select(r => r.VarianteId).ToListAsync(ct);
 
-    /// <summary>Los nombres de esas variantes, en el mismo orden: el producto y, si la lleva, su descripción.</summary>
+    /// <summary>
+    /// Los nombres de esas variantes, en el mismo orden: el producto y, si la lleva, su descripción; y el de eleventa si allá se llama
+    /// distinto (terminar el puente, sección 1), que es el que se busca allá.
+    /// </summary>
     private static async Task<List<string>> NombresAsync(PosDbContext db, IEnumerable<Guid> variantes, CancellationToken ct)
     {
         var ids = variantes.ToList();
         var nombres = await db.Variantes.AsNoTracking().Where(v => ids.Contains(v.Id))
-            .Select(v => new { v.Id, v.Descripcion, v.Producto!.Nombre }).ToDictionaryAsync(v => v.Id, ct);
-        return ids.Select(id => nombres.TryGetValue(id, out var v) ? (string.IsNullOrWhiteSpace(v.Descripcion) ? v.Nombre : $"{v.Nombre} {v.Descripcion}") : "?").ToList();
+            .Select(v => new { v.Id, v.Descripcion, v.Producto!.Nombre, v.NombreEnEleventa }).ToDictionaryAsync(v => v.Id, ct);
+        return ids.Select(id => nombres.TryGetValue(id, out var v)
+            ? NombresConEleventa.ConElDeEleventa(NombresConEleventa.DeAqui(v.Nombre, v.Descripcion), v.NombreEnEleventa)
+            : "?").ToList();
     }
 
     /// <summary>«Lápiz HB», «Lápiz HB y Cuaderno», «Lápiz HB, Cuaderno y 3 más».</summary>

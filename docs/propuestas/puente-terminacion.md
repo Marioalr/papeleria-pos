@@ -10,6 +10,14 @@
 >   fusiona al revisar el modelo, *por revisar* con el dueño: lo que decía antes no podía pasar.
 > - **2026-12-11, los textos de la trastienda del piloto** (sección 10). Son textos de la pantalla, no un documento: cambian con
 >   el código que cambia lo que dicen, los nombres en el PR 1 y el interruptor en el PR 3.
+> - **2026-12-11, lo que ya existe solo en el POS** (sección 3.2). Su alta va con su existencia inicial (3.4), en el PR 5: en el PR 2 solo
+>   recibe su alta lo que se crea. Si no, el alta entraría allá en cero y la lectura siguiente borraría lo que solo estaba aquí. Lo
+>   decidió la sesión que fusiona al revisar el PR 2, *por revisar*.
+> - **2026-12-11, la regla de la sección 7, al programarla** (PR 2): para qué envíos vale, el «nombre en eleventa» de lo protegido y un
+>   límite conocido. Lo decidió la sesión que fusiona, *por revisar*.
+> - **2026-12-11, agrupar dentro del mismo tipo** (sección 2). «Los dos llevan inventario, o ninguno» dejaba pasar un servicio a un
+>   cobro de terceros, que tampoco lleva inventario. Se mueve solo a un producto del mismo tipo (`TipoProducto`). Lo pidió la revisión
+>   del PR 1 (F2), y la sesión que fusiona dijo que sigue cumpliendo el diseño. Se corrige aquí con el PR 2.
 
 - **Estado:** segunda versión, 2026-12-04.
   - La primera la aprobó el dueño («Aprobada»).
@@ -90,7 +98,8 @@
 
 Es una operación nueva en la ficha: **«Mover a otro producto…»**.
 - **Cómo se elige el destino:** con el buscador de siempre, todo con el teclado. Solo se puede mover a un producto del mismo
-  tipo: los dos llevan inventario, o ninguno.
+  tipo, el mismo `TipoProducto`: mercancía con mercancía, servicio con servicio, kit con kit, y cobro de terceros con cobro de
+  terceros (2026-12-11).
 - **La descripción:** el POS propone la de la variante dentro de su nuevo producto. Enter la acepta y Esc cancela.
 - **Lo que se queda con la variante:** precio, códigos, existencia y presentaciones, y también lo que cuelga de ella (abajo).
 - **Lo que toma del producto de destino:** marca, departamento, impuesto y clave SAT. La marca sale en el nombre. Si algo de
@@ -110,9 +119,9 @@ Es una operación nueva en la ficha: **«Mover a otro producto…»**.
   - la confirmación propone el nombre del producto nuevo, que se puede cambiar, y enseña la marca, el departamento, el
     impuesto y la clave SAT, copiados del producto de origen. Un solo Enter.
 - **Con cambios sin guardar en la ficha,** «Mover…» pide guardar primero.
-- **En eleventa** no cambia nada. Hasta que entre el PR 2 («departamentos solo en altas»), con «El POS manda en el catálogo»
-  prendido, el departamento nuevo sí baja a eleventa, como cualquier cambio de departamento, y la confirmación lo dice
-  (2026-12-11). El PR 2 quita esa frase.
+- **En eleventa** no cambia nada, ni el departamento: desde el PR 2 («departamentos solo en altas»), un cambio de departamento ya
+  no baja a eleventa. Mientras el PR 2 no entraba, con «El POS manda en el catálogo» prendido el departamento nuevo sí bajaba, y la
+  confirmación lo decía; el PR 2 quitó esa frase (2026-12-11).
 - **Quién:** quien tiene «Productos, precios y etiquetas».
 
 ## 3. Altas en eleventa desde el POS
@@ -141,7 +150,9 @@ En la ficha, en cada variante que todavía no está en eleventa:
 
 - **Lo nuevo se da de alta aunque el interruptor esté apagado.** Hace falta que esta PC tenga permitido escribirle a
   eleventa.
-- **Lo que hoy ya está solo en el POS** se da de alta cuando se reciba o se edite, uno por uno, no todo de golpe.
+- **Lo que hoy ya está solo en el POS** se da de alta cuando se reciba o se edite, uno por uno, no todo de golpe. Va con su existencia
+  inicial (3.4), en el PR 5 (2026-12-11). Mientras tanto, en el PR 2, solo recibe su alta lo que se crea, y la recepción de lo que ya
+  existía solo aquí se queda solo aquí.
 - **Lo creado con «Darlo de alta aquí»:** esa función de Ventas se quita (respuesta del dueño). Lo que hoy esté «por
   completar» espera a que alguien lo complete en Productos (F3).
 - **Dónde se decide si es un alta o un cambio (M6):**
@@ -425,6 +436,15 @@ Al apagarse, eleventa vuelve a mandar, y lo que el POS ya escribió allá ya est
 
 **Regla:** la lectura no pisa ningún dato de una variante que tenga un envío pendiente o por revisar, hasta que se
 resuelva.
+
+**Al programarla (2026-12-11, PR 2; la sesión que fusiona, *por revisar*):**
+- La regla es para los envíos del catálogo (de producto). La existencia se aplica siempre: la de eleventa más lo que todavía no llega.
+- Tampoco se mueve su «nombre en eleventa»: si se guardara sin seguir el nombre del POS, la lectura siguiente creería que aquí se
+  renombró.
+- Cuando un envío entra, el puente escribe el «nombre en eleventa» solo en un alta, o si estaba vacío. Uno ya guardado solo lo mueve la
+  lectura: si el envío lo moviera, la lectura siguiente tomaría la variante como renombrada aquí.
+- **Límite conocido:** un nombre que se cambia en eleventa mientras el POS manda queda como «renombrado aquí», y el POS deja de
+  seguirlo. Se arregla renombrándolo aquí.
 
 | Dato | Mientras está prendido | Al apagarse |
 |---|---|---|
