@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using PapeleriaPos.Impresiones;
 using PapeleriaPos.Nucleo;
+using PapeleriaPos.Nucleo.Catalogo;
 using PapeleriaPos.Nucleo.Control;
 using PapeleriaPos.Nucleo.Inventario;
 using PapeleriaPos.Nucleo.Turnos;
@@ -112,8 +113,39 @@ public sealed class RegistroDevoluciones(PosDbContext db)
         var venta = await VentaAsync(ventaId, ct);
         var turno = await TurnoAbiertoAsync(cajaId, ct);
         var anteriores = await db.Devoluciones.Include(d => d.Lineas).Where(d => d.VentaId == venta.Id).ToListAsync(ct);
-        var devolucion = ConId(CalculoDevolucion.Armar(venta, lineas, cajaId, turno.Id, usuarioId, motivo, Ahora, anteriores), id);
-        return await GuardarAsync(venta, devolucion, AccionControlada.Devolucion, $"Devolución del ticket {venta.FolioTexto}", autorizacionId, ct);
+        var (grupos, cambiaron) = await PromocionesPorGruposAsync(db, venta, ct);
+        var devolucion = ConId(CalculoDevolucion.Armar(venta, lineas, cajaId, turno.Id, usuarioId, motivo, Ahora, anteriores, grupos), id);
+        var detalle = $"Devolución del ticket {venta.FolioTexto}";
+        // Una promoción que se cambió después del cobro ya no dice cuánto valía lo que se queda: esa línea va en proporción, como antes.
+        if (cambiaron.Where(l => devolucion.Lineas.Any(d => d.VentaLineaId == l.Id)).Select(l => l.Promocion).Distinct().ToList() is { Count: > 0 } nombres)
+            detalle += $" (en proporción: {string.Join(", ", nombres.Select(n => $"«{n}»"))} cambió después del cobro)";
+        return await GuardarAsync(venta, devolucion, AccionControlada.Devolucion, detalle, autorizacionId, ct);
+    }
+
+    /// <summary>
+    /// De cada línea de la venta cobrada con un 3×2 o un segundo a mitad, esa promoción como la necesita una devolución parcial (D13,
+    /// auditoría 2, A13-02): solo si la de hoy da el ahorro que guardó la línea (<see cref="PromocionPorGrupos.De"/>). En
+    /// <c>Cambiaron</c>, las líneas cuya promoción es de grupos pero ya no da ese ahorro (se cambió después): van en proporción.
+    /// </summary>
+    public static async Task<(Dictionary<Guid, PromocionPorGrupos> Grupos, List<VentaLinea> Cambiaron)> PromocionesPorGruposAsync(
+        PosDbContext db, Venta venta, CancellationToken ct = default)
+    {
+        var (grupos, cambiaron) = (new Dictionary<Guid, PromocionPorGrupos>(), new List<VentaLinea>());
+        var ids = venta.Lineas.Where(l => l.AhorroPromocionCentavos > 0).Select(l => l.PromocionId).OfType<Guid>().Distinct().ToList();
+        if (ids.Count == 0)
+            return (grupos, cambiaron);
+        var promociones = await db.Promociones.AsNoTracking().Where(p => ids.Contains(p.Id)).ToDictionaryAsync(p => p.Id, ct);
+        foreach (var linea in venta.Lineas)
+        {
+            if (linea.PromocionId is not { } promocionId || !promociones.TryGetValue(promocionId, out var promocion)
+                || promocion.Tipo is not (TipoPromocion.LlevaNPagaM or TipoPromocion.SegundoAMitad) || linea.AhorroPromocionCentavos <= 0)
+                continue;
+            if (PromocionPorGrupos.De(linea, promocion.Tipo, promocion.Lleva, promocion.Paga) is { } deLaLinea)
+                grupos[linea.Id] = deLaLinea;
+            else
+                cambiaron.Add(linea);
+        }
+        return (grupos, cambiaron);
     }
 
     private static Devolucion ConId(Devolucion devolucion, Guid? id)

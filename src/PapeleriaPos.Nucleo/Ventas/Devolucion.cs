@@ -156,12 +156,18 @@ public static class CalculoDevolucion
 
     /// <summary>
     /// Arma la devolución de una venta: revisa plazo y cantidades, y calcula importe y costo de cada línea en
-    /// proporción a lo vendido. No cambia la venta; eso lo hace <see cref="Aplicar"/>.
+    /// proporción a lo vendido. No cambia la venta; eso lo hace <see cref="Aplicar"/>. De una línea cobrada con un 3×2 o un segundo a
+    /// mitad (<paramref name="promociones"/>), el importe es lo cobrado menos lo que vale lo que se queda (D13, auditoría 2, A13-02:
+    /// <see cref="PromocionPorGrupos"/>); el costo sigue en proporción.
     /// </summary>
     /// <param name="anteriores">Las devoluciones que ya tiene el ticket: con ellas, lo que sale en efectivo no pasa de lo que entró.</param>
+    /// <param name="promociones">
+    /// Por línea de la venta, la promoción por grupos con que se cobró, si con la de hoy sale el ahorro que guardó
+    /// (<see cref="PromocionPorGrupos.De"/>). Las que no están, en proporción.
+    /// </param>
     public static Devolucion Armar(
         Venta venta, IReadOnlyList<LineaPorDevolver> lineas, Guid cajaId, Guid turnoId, Guid usuarioId, string motivo, DateTime ahoraUtc,
-        IEnumerable<Devolucion>? anteriores = null)
+        IEnumerable<Devolucion>? anteriores = null, IReadOnlyDictionary<Guid, PromocionPorGrupos>? promociones = null)
     {
         if (venta.Estado != EstadoVenta.Pagada)
             throw new InvalidOperationException("Solo se devuelve de un ticket cobrado y no cancelado.");
@@ -182,6 +188,7 @@ public static class CalculoDevolucion
             Motivo = motivo.Trim(),
             FechaUtc = ahoraUtc,
         };
+        var previas = (anteriores ?? []).Where(d => d.VentaId == venta.Id).ToList();
         foreach (var pedida in lineas.GroupBy(l => l.VentaLineaId))
         {
             var linea = venta.Lineas.SingleOrDefault(l => l.Id == pedida.Key)
@@ -199,7 +206,13 @@ public static class CalculoDevolucion
                 DevolucionId = devolucion.Id,
                 VentaLineaId = linea.Id,
                 Cantidad = cantidad,
-                ImporteCentavos = ParteDe(linea.ImporteCentavos, linea.CantidadDevuelta, cantidad, linea.Cantidad),
+                ImporteCentavos = promociones?.GetValueOrDefault(linea.Id) is { } grupos
+                    ? grupos.Parte(linea.ImporteCentavos, linea.Cantidad, linea.CantidadDevuelta, cantidad, YaDevuelto(previas, linea.Id))
+                    // Con una promoción que ya no dice cuánto valía lo que se queda: en proporción, pero contra lo que de verdad ya salió
+                    // (una parte pudo salir con ella), para que la línea siga sumando lo cobrado.
+                    : linea.TienePromocion
+                        ? ParteDe(linea.ImporteCentavos, linea.CantidadDevuelta, cantidad, linea.Cantidad, YaDevuelto(previas, linea.Id))
+                        : ParteDe(linea.ImporteCentavos, linea.CantidadDevuelta, cantidad, linea.Cantidad),
                 CostoCentavos = ParteDe(linea.CostoCentavos, linea.CantidadDevuelta, cantidad, linea.Cantidad),
                 RegresaAlInventario = pedida.All(p => p.RegresaAlInventario),
             });
@@ -209,7 +222,6 @@ public static class CalculoDevolucion
         var completa = venta.Lineas.All(l => l.CantidadDevuelta + devolucion.Lineas.Where(d => d.VentaLineaId == l.Id)
             .Aggregate(Cantidad.Cero, (suma, d) => suma + d.Cantidad) >= l.Cantidad);
         // De una venta fiada, lo devuelto baja primero lo que se fió (lo que queda de ello); solo el resto es dinero.
-        var previas = (anteriores ?? []).Where(d => d.VentaId == venta.Id).ToList();
         var alCreditoImpresiones = AlCredito(venta, previas, impresiones, devolucion.TotalCentavos - impresiones, completa, out var alCreditoMercancia);
         devolucion.AlCreditoCentavos = alCreditoImpresiones + alCreditoMercancia;
         var enDinero = Math.Max(0, devolucion.TotalCentavos - devolucion.AlCreditoCentavos);
@@ -220,6 +232,10 @@ public static class CalculoDevolucion
         devolucion.RedondeoCentavos = devolucion.ReembolsoEfectivoCentavos - enEfectivo;
         return devolucion;
     }
+
+    /// <summary>Lo que ya salió de una línea con las devoluciones de antes: su importe, no lo reembolsado en efectivo.</summary>
+    public static long YaDevuelto(IEnumerable<Devolucion> anteriores, Guid ventaLineaId) =>
+        anteriores.SelectMany(d => d.Lineas).Where(l => l.VentaLineaId == ventaLineaId).Sum(l => l.ImporteCentavos);
 
     /// <summary>Lo que se cobró por transferencia en la venta, haya llegado o no.</summary>
     public static long TransferenciasDe(Venta venta) => venta.Cobros.Where(c => c.Forma == FormaPago.Transferencia).Sum(c => c.MontoCentavos);
