@@ -794,7 +794,8 @@ function alPresionar(e) {
     if (esCaptura(campo)) teclaEnLaCaptura(e, campo);
 
     // Elegir varios de la lista (2026-11-07): Ctrl+Enter aparta lo elegido sin cerrarla ni vaciar el cuadro; Supr, con apartados y el
-    // cursor al final de lo escrito, quita el último.
+    // cursor al final de lo escrito, quita el último. Con la familia desplegada y buscando dentro de ella (.vn-res-filtro), Ctrl+Enter sí
+    // vacía el cuadro, al instante, para escribir el siguiente (2026-12-10); si no había qué apartar, el servidor lo regresa.
     if (!hayVentana && esCaptura(campo) && document.querySelector('[data-familias], [data-apartados]')) {
         const alFinalDelCuadro = campo.selectionStart === campo.value.length && campo.selectionEnd === campo.value.length;
         const apartar = tecla === 'Enter' && e.ctrlKey && !e.altKey && !e.shiftKey;
@@ -804,6 +805,7 @@ function alPresionar(e) {
             e.stopPropagation();
             clearTimeout(escribiendo);
             pantalla.invokeMethodAsync('Tecla', apartar ? 'Ctrl+Enter' : 'Delete-apartado', campo.value, horaDe(e));
+            if (apartar && document.querySelector('.vn-res-filtro')) campo.value = '';
             return;
         }
     }

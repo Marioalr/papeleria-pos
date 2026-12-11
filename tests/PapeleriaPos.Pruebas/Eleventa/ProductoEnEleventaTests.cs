@@ -92,6 +92,9 @@ public class ProductoEnEleventaTests
 
         Assert.Equal(primera.ProductoId, otra.ProductoId);
         Assert.True(otra.Alta);
+        // Sigue siendo su alta: el departamento se pone como en el intento que se cortó (en un cambio, no).
+        Assert.Equal(primera.Departamento, otra.Departamento);
+        Assert.NotNull(otra.Departamento);
         Assert.Equal(1, Convert.ToInt32(await e.ValorAsync("SELECT COUNT(*) FROM PRODUCTOS WHERE CODIGO = '7501234567895'")));
         Assert.Equal(1, Convert.ToInt32(await e.ValorAsync("SELECT COUNT(*) FROM INVENTARIO_RECIBOS")));
         Assert.Equal(9d, Convert.ToDouble(await e.ValorAsync("SELECT PFINAL FROM PRODUCTOS WHERE ID = @id", ("id", primera.ProductoId))));
@@ -143,26 +146,19 @@ public class ProductoEnEleventaTests
     }
 
     [FactConFirebird]
-    public async Task El_departamento_emparejado_se_renombra_o_se_borra_como_en_eleventa()
+    public async Task Un_cambio_no_toca_el_departamento_de_alla_ni_crea_uno()
     {
         await using var e = await TiendaAsync();
-        var cuando = new DateTime(2026, 3, 9, 12, 1, 54);
+        var departamentos = (await e.FilasAsync("SELECT ID FROM DEPARTAMENTOS")).Count;
 
-        var renombrado = await EnvioEleventa.PonerDepartamentoAsync(e.Conexion, Caja, new DepartamentoParaEleventa(6, "Útiles escolares"), cuando);
-        var igual = await EnvioEleventa.PonerDepartamentoAsync(e.Conexion, Caja, new DepartamentoParaEleventa(6, "Útiles escolares"), cuando);
-        var largo = await Assert.ThrowsAsync<ChoqueConEleventa>(() =>
-            EnvioEleventa.PonerDepartamentoAsync(e.Conexion, Caja, new DepartamentoParaEleventa(6, new string('c', 21)), cuando));
-        var borrado = await EnvioEleventa.PonerDepartamentoAsync(e.Conexion, Caja, new DepartamentoParaEleventa(5, "Papelería", Activo: false), cuando);
+        // Aquí está en un departamento que allá ni existe: allá se queda en el suyo, y no se crea (terminar el puente, sección 5, «Solo en
+        // altas»).
+        var r = await EnvioEleventa.PonerProductoAsync(e.Conexion, Caja, Cuaderno() with { Departamento = new DepartamentoParaEleventa(null, "Regalos") });
 
-        Assert.Single(renombrado);
-        Assert.Empty(igual);
-        Assert.Contains("más de 20 letras", largo.Message);
-        Assert.Equal("Útiles escolares", await e.ValorAsync("SELECT NOMBRE FROM DEPARTAMENTOS WHERE ID = 6"));
-        Assert.Single(borrado);
-        var papeleria = (await e.FilasAsync("SELECT NOMBRE, ACTIVO FROM DEPARTAMENTOS WHERE ID = 5")).Single();
-        Assert.Equal(("Papelería Eliminado 09/03/2026 12:01:54", "0"), ((string)papeleria["NOMBRE"]!, ((string)papeleria["ACTIVO"]!).Trim()));
-        // Sus productos pasan al «- Sin Departamento -», buscado por su nombre.
-        Assert.Equal([2, 2], (await e.FilasAsync("SELECT DEPT FROM PRODUCTOS WHERE ID IN (10, 11) ORDER BY ID")).Select(f => Convert.ToInt32(f["DEPT"])));
+        Assert.Empty(r.Cambios);
+        Assert.Equal(((int?)null, false, (string?)null), (r.Departamento, r.DepartamentoCreado, r.FaltaElDepartamento));
+        Assert.Equal(5, Convert.ToInt32(await e.ValorAsync("SELECT DEPT FROM PRODUCTOS WHERE ID = 10")));
+        Assert.Equal(departamentos, (await e.FilasAsync("SELECT ID FROM DEPARTAMENTOS")).Count);
     }
 
     [FactConFirebird]
@@ -184,13 +180,15 @@ public class ProductoEnEleventaTests
 
         Assert.Empty(igual.Cambios);
         Assert.False(r.Alta);
-        // El nombre no se escribe: eleventa conserva el suyo y lo dice, para guardarlo aquí (terminar el puente, sección 1).
-        Assert.Equal(3, r.Cambios.Count);
+        // El nombre no se escribe: eleventa conserva el suyo y lo dice, para guardarlo aquí (terminar el puente, sección 1). El departamento
+        // tampoco: a lo que ya está allá no se le cambia (sección 5, «Solo en altas»). Cambian el precio y el mayoreo.
+        Assert.Equal(2, r.Cambios.Count);
+        Assert.DoesNotContain(r.Cambios, c => c.StartsWith("departamento", StringComparison.Ordinal));
         Assert.DoesNotContain(r.Cambios, c => c.StartsWith("nombre", StringComparison.Ordinal));
         Assert.Equal("Cuaderno profesional", r.Nombre);
         Assert.Empty(sinCosto.Cambios);
         var p = (await e.FilasAsync("SELECT * FROM PRODUCTOS WHERE ID = 10")).Single();
-        Assert.Equal(("CUAD-PRO", "Cuaderno profesional", 6), ((string)p["CODIGO"]!, (string)p["DESCRIPCION"]!, Convert.ToInt32(p["DEPT"])));
+        Assert.Equal(("CUAD-PRO", "Cuaderno profesional", 5), ((string)p["CODIGO"]!, (string)p["DESCRIPCION"]!, Convert.ToInt32(p["DEPT"])));
         Assert.Equal([32.5, 32.5, 30, 28, 28, 30, 18.4],
             new[] { "PVENTA", "PFINAL", "PVENTA_ANTERIOR", "MAYOREO", "PMAYOREOFINAL", "PMAYOREO_ANTERIOR", "PCOSTO" }.Select(c => Math.Round(Convert.ToDouble(p[c]), 2)));
         Assert.Equal(0d, Convert.ToDouble(p["PCOSTO_ANTERIOR"]));
@@ -337,23 +335,6 @@ public class ProductoEnEleventaTests
     }
 
     [FactConFirebird]
-    public async Task Los_especiales_de_eleventa_no_se_renombran_ni_se_borran_desde_aqui()
-    {
-        await using var e = await TiendaAsync();
-
-        // «Productos Comunes» renombrado aquí: allá se queda (las ventas con artículo común lo buscan por su nombre).
-        var comunes = await Assert.ThrowsAsync<ChoqueConEleventa>(() => EnvioEleventa.PonerDepartamentoAsync(e.Conexion, Caja, new DepartamentoParaEleventa(9, "Varios"), Cuando));
-        Assert.Contains("especial", comunes.Message);
-        Assert.Equal(EnvioEleventa.DepartamentoComunes, ((string)(await e.ValorAsync("SELECT NOMBRE FROM DEPARTAMENTOS WHERE ID = 9"))!).Trim());
-        // El «Sin departamento» desactivado aquí: el de eleventa sigue activo (de él dependen las bajas y las altas sin departamento).
-        await Assert.ThrowsAsync<ChoqueConEleventa>(() => EnvioEleventa.PonerDepartamentoAsync(e.Conexion, Caja,
-            new DepartamentoParaEleventa(2, "Sin departamento", Activo: false), Cuando));
-        Assert.Equal("1", ((string)(await e.ValorAsync("SELECT ACTIVO FROM DEPARTAMENTOS WHERE ID = 2"))!).Trim());
-        // Sin cambio, nada que decir.
-        Assert.Empty(await EnvioEleventa.PonerDepartamentoAsync(e.Conexion, Caja, new DepartamentoParaEleventa(9, EnvioEleventa.DepartamentoComunes), Cuando));
-    }
-
-    [FactConFirebird]
     public async Task Con_dos_emparejados_usa_el_mas_bajo_que_siga_activo_alla()
     {
         await using var e = await TiendaAsync();
@@ -377,16 +358,5 @@ public class ProductoEnEleventaTests
         Assert.Equal((12, false), (r.Departamento, r.DepartamentoCreado));
     }
 
-    [FactConFirebird]
-    public async Task Dice_en_cual_departamento_de_alla_actuo()
-    {
-        await using var e = await TiendaAsync();
-        int? enCual = null;
 
-        // El 7 (Arte) se borró allá: se renombra el 6, y eso es lo que se guarda en la bandeja.
-        await EnvioEleventa.PonerDepartamentoAsync(e.Conexion, Caja, new DepartamentoParaEleventa(7, "Útiles", Emparejados: [7, 6]), Cuando, enCual: id => enCual = id);
-
-        Assert.Equal(6, enCual);
-        Assert.Equal("Útiles", ((string)(await e.ValorAsync("SELECT NOMBRE FROM DEPARTAMENTOS WHERE ID = 6"))!).Trim());
-    }
 }

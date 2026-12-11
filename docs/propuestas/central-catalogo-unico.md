@@ -5,6 +5,10 @@
 > primero que se resuelve después de la subida. Y aclaró cómo se deja eleventa: **no habrá día D**. Eleventa se deja
 > poco a poco; un día el POS será el único que se usa y la base de eleventa seguirá recibiendo datos. Por eso **en
 > cualquier momento el POS pasa a ser quien manda en el catálogo.** Lo marcado **por revisar** lo decidí yo.
+>
+> **2026-12-04, terminar el puente** (aprobado por el dueño; [diseño](puente-terminacion.md)): «El POS manda en el catálogo» y
+> «Recibir mercancía en el POS» se reemplazan por un solo interruptor temporal, el «Interruptor con eleventa». Cambian las
+> decisiones 2, 3 y 4 y los pasos de A (cada una lo dice abajo), y la 6.2 tiene una nota (B).
 
 ## Qué entrega
 
@@ -61,14 +65,31 @@ Se separa de `Eleventa:Activo` en dos preguntas distintas:
 - Vive en la base, por sucursal, para que viaje con el central y se vea en el panel. Lo cambia el dueño.
 - Encenderlo **no necesita el central**: la matriz puede pasar a «el POS manda» en cuanto el puente sepa escribir
   productos, antes o después de la 6.1. Esa es la parte que cumple «en cualquier momento».
-- **Se puede regresar,** pero **lo que todavía no llegó a eleventa se pierde** (así quedó programado, paso A3): lo que
-  espera en la bandeja, lo que quedó por revisar y lo cambiado después de ponerlo ahí. Al apagarlo, la pantalla dice
-  cuántos cambios se pierden y cuántos productos nuevos quedan solo en el POS, y pide confirmarlo
-  (`ApiConfiguracion.cs`; [migración](../migracion-eleventa.md#el-catálogo-mandado-a-eleventa-el-catálogo-único-paso-a3)).
-  Lo que eleventa no sabe guardar (variantes, presentaciones, fotos) nunca vino de allá y se queda en el POS. **Falta lo
-  que pidió el dueño** en la compuerta de la auditoría 2 (P2, 2026-12-03): que antes de descartar ofrezca esperar a que se
-  vacíe la bandeja. Hoy no lo ofrece: es el A11-53 del [informe](../auditorias/auditoria-2-informe.md), en la ola 2 de su
-  corrección.
+- **Se puede regresar, y lo que todavía no llegó a eleventa no se pierde** (terminar el puente, PR 2, 2026-12-11: «La bandeja
+  sin interruptor»): lo que espera en la bandeja llega igual, y mientras tanto la lectura no lo pisa; lo que quedó por revisar
+  tampoco se pisa hasta que se resuelva. Lo que se guarda aquí entra a la bandeja en el mismo guardado. Al apagarlo, la pantalla
+  dice cuánto sigue en camino (`ApiConfiguracion.cs`;
+  [migración](../migracion-eleventa.md#el-catálogo-mandado-a-eleventa-el-catálogo-único-paso-a3)). Lo que eleventa no sabe guardar
+  (variantes, presentaciones, fotos) nunca vino de allá y se queda en el POS. Eso cierra lo que pidió el dueño en la compuerta de la
+  auditoría 2 (P2, 2026-12-03): el A11-53 del [informe](../auditorias/auditoria-2-informe.md).
+
+**Reemplazada el 2026-12-04 (dueño, [terminar el puente](puente-terminacion.md)).** Ya no es un interruptor que se queda
+prendido, sino uno temporal, el «Interruptor con eleventa», que reemplaza también a «Recibir mercancía en el POS»:
+- **Uno por sucursal.** Se prende con Alt+E arriba de la pantalla donde se usa: la ficha de Productos, «Agregar inventario»,
+  «Recibir mercancía», «Compras y notas», «Recibir con factura» y «Abrir un paquete». Lo prende quien tiene el permiso de esa
+  pantalla (respuesta del dueño: «El de la pantalla»). Antes de prenderse, lee eleventa; si eleventa no contesta, se prende con
+  aviso (respuesta del dueño: «Prender con aviso»).
+- **Se apaga solo:** 5 minutos después de que nadie está en esas pantallas, o tras 15 minutos sin guardar nada (*por revisar*).
+  Mientras está prendido, Ventas enseña un «!» en todas las cajas del POS: «No modifiques nada en eleventa: solo vender».
+- **Vive en la memoria del servicio,** no en la base: cada cambio de estado deja su renglón en la bitácora (quién, cuándo y
+  por qué), y la bitácora sí viaja al central.
+- **Apagarlo no pierde nada:** lo que ya está en la bandeja se manda siempre, también después de un reinicio. Mientras falta
+  algo por llegar, el estado es «Terminando de mandar». Con eso se resuelve el A11-53, y el A0-01 (los dos interruptores no
+  ligados) desaparece.
+- **Lo que no baja a eleventa se cambia siempre aquí:** el nombre de cada producto (cada variante guarda su «nombre en
+  eleventa»), agrupar y separar, el departamento, el mínimo y el máximo. Lo que todavía no está en eleventa se da de alta allá
+  aunque el interruptor esté apagado.
+- **«Mandar los conteos a eleventa»** sigue aparte y no cambia.
 
 ### 3. Con el POS mandando, el puente mantiene eleventa al día
 
@@ -87,6 +108,17 @@ como artículo común.
   alguna caja cobre con eleventa, para que las dos cajas no cobren distinto.
 - **Cambiar un código es delicado** porque en eleventa es la llave del producto: se observa aparte antes de permitirlo.
 
+**Con la terminación del puente** (2026-12-04; [diseño](puente-terminacion.md), secciones 1, 3 y 5):
+- **El nombre baja una sola vez: al darlo de alta.** Cada variante guarda aparte su «nombre en eleventa»; renombrar o agrupar
+  en el POS no toca eleventa. Si se cambia el nombre en eleventa, el POS lo sigue mientras aquí no se haya renombrado; si ya se
+  renombró aquí, se queda el del POS (respuesta del dueño).
+- **El departamento baja solo dentro de un alta** (respuesta del dueño: «Solo en altas»). Un cambio no crea departamento allá ni
+  escribe `DEPT`, y desactivar o renombrar un departamento aquí no toca eleventa.
+- **Las altas van aunque el interruptor esté apagado,** con su «Nombre en eleventa», y después la existencia que el POS ya tiene
+  (la «existencia inicial»). Los cambios a lo que ya está en eleventa (precio, mayoreo, costo a mano y baja) se capturan con el
+  interruptor prendido.
+- **Cada guardado encola lo suyo** en la misma transacción, y lo encolado se manda siempre.
+
 ### 4. Con el POS mandando, la lectura deja de pisar
 
 Sigue leyendo cada pocos minutos, pero del catálogo ya no escribe nada encima. Lo que encuentre distinto:
@@ -97,6 +129,14 @@ Sigue leyendo cada pocos minutos, pero del catálogo ya no escribe nada encima. 
   vuelve a escribir lo del POS. Por revisar: la alternativa es ofrecer «tomar el de eleventa» en el aviso.
 
 Lo que no es catálogo se sigue leyendo igual: existencias, folios, turnos y devoluciones.
+
+**Con la terminación del puente** (2026-12-04; [diseño](puente-terminacion.md), secciones 5 y 7):
+- **Con el interruptor prendido, la lectura no pisa ni vuelve a mandar nada del catálogo.** Lo cambiado en eleventa ya no regresa
+  a la bandeja. La existencia sí se sigue aplicando: si no, lo vendido en eleventa no bajaría aquí.
+- **Apagado, eleventa vuelve a mandar,** pero la lectura no pisa ningún dato de una variante con un envío pendiente o por
+  revisar, hasta que se resuelva. Lo revisa en la base, en los dos modos, así que también vale para `sincronizar-eleventa`.
+- **Un producto dado de alta en eleventa** se adopta en el POS o se empareja por su código. Si ese código es de una variante con
+  un alta pendiente o intentada, la lectura la deja a un lado: el emparejado lo decide el envío, así el alta no se duplica.
 
 ### 5. Las existencias no necesitan día D
 
@@ -198,6 +238,21 @@ PR en serie; ver `docs/migracion-eleventa.md`, «El catálogo, mandado a elevent
 4. La lectura en modo «el POS manda»: no pisa, adopta altas hechas allá y avisa diferencias.
 5. Encender en la matriz, cuando el dueño lo decida.
 
+**La terminación del puente** (dueño, 2026-12-04; [diseño](puente-terminacion.md)) cambia el paso 5: ya no se enciende un
+interruptor permanente, sino que se usa el temporal cuando hace falta. Son cinco PR dentro de 2E, **antes del central**
+(respuesta del dueño: «Sí, antes del central»):
+1. **«Nombre propio y agrupar».** Cada variante guarda su nombre en eleventa, el puente deja de escribir el nombre al cambiar un
+   producto, y «Mover a otro producto…» agrupa y separa en la ficha. Funciona con los interruptores de hoy.
+2. **«La bandeja sin interruptor»:** encolar al guardar, mandar siempre lo encolado, que la lectura no pise lo pendiente en
+   ningún modo, departamentos solo en altas, y el nombre, el código y la hora del primer intento de un alta, fijos.
+3. **«Interruptor temporal».** Quita los dos de hoy.
+4. **«Abrir un paquete con eleventa»** (respuesta del dueño: «En el POS, ya»).
+5. **«Altas y paquetes»:** el campo «Nombre en eleventa», la existencia inicial, la casilla «Producto propio en eleventa» y la
+   conversión de una caja; y se quita «Darlo de alta aquí» de Ventas (el dueño: «esa función no la necesito»).
+
+Antes del código, un PR de documentos. Del primer PR de 2E salieron A0-01, A11-53 y A11-03: siguen abiertos en `main` hasta que
+entren los PR 2 y 3 de esta lista.
+
 **Pendientes del paso A3** (2026-11-30, de su revisión; ver `docs/migracion-eleventa.md`, «El catálogo, mandado a eleventa»):
 
 - **Cambiar un código** desde el POS: hoy no se escribe allá (queda por revisar). Para hacerlo: `UPDATE CODIGO` con el mismo `ID`
@@ -207,9 +262,11 @@ PR en serie; ver `docs/migracion-eleventa.md`, «El catálogo, mandado a elevent
   eleventa, y el riesgo es de quien lo prende (lo dice la advertencia). El POS manda el costo solo en el alta y cuando se captura a mano.
 - **Lo que no viaja:** los segundos códigos de una pieza, las presentaciones con código propio, el cambio de unidad de lo que ya está, el
   mínimo y el máximo, las promociones, el precio propio de una sucursal y los servicios.
-- **La primera pasada** (miles de envíos) va de a 50 por vuelta y después de las ventas: tarda varias vueltas en vaciarse.
+- **Ya no hay primera pasada** (terminar el puente, PR 2): prenderlo no manda nada por sí solo. Un guardado grande (un Excel) va de a
+  50 por vuelta y después de las ventas: tarda varias vueltas en vaciarse.
 - **Lo que Firebird rechaza** sin ser un choque conocido se reintenta cinco veces y queda por revisar; no hay pantalla para reintentarlo.
-- **Un alta reintentada después de cambiarle el nombre aquí** choca con la que ya quedó allá (mismo código, otro nombre): queda por revisar.
+- **Un alta reintentada después de cambiarle el nombre aquí** ya no choca con la que quedó allá: desde el PR 2 de la terminación del puente,
+  el nombre, el código y la hora del primer intento quedan fijos.
 - `PVENTA` = `PFINAL` solo vale sin impuestos (la tienda no desglosa IVA).
 - `INVENTARIO_APARTADO` no se consulta antes de una baja.
 - **Un mayoreo quitado aquí no viaja:** el F11 de eleventa no tiene «desde cuántas piezas»; si aquí se quita la escala emparejada con él,
@@ -223,9 +280,11 @@ PR en serie; ver `docs/migracion-eleventa.md`, «El catálogo, mandado a elevent
 **Pendientes del paso A4:**
 
 - **El aviso de un cambio hecho en eleventa** sale en cada lectura en que se ve, no queda guardado: si nadie lo mira, solo queda lo que
-  el puente vuelve a poner. Una lista persistente («cambiaron en eleventa…») sería mejor.
+  el puente vuelve a poner. Una lista persistente («cambiaron en eleventa…») sería mejor. Con la terminación del puente, la lectura con
+  el interruptor prendido ya no vuelve a poner nada, así que el aviso casi no tiene uso (A11-03, con sus PR 2 y 3).
 - **Un producto eliminado allá** vuelve a darse de alta allá desde aquí (con otro `PRODUCTOS.ID`); no se distingue de uno que se perdió.
 - **El eco del departamento:** un departamento borrado allá que aquí sigue activo se vuelve a crear allá con el siguiente producto.
+  Con la terminación del puente, solo con la siguiente alta: un cambio ya no crea departamentos allá.
 - **El costo de F4 no se concilia** (dueño, 2026-11-30; ver arriba).
 - **El borrado de un departamento espera a cualquier producto pendiente**, no solo a los suyos (dueño, 2026-12-02: «lo más seguro»):
   ninguno se queda en el «- Sin Departamento -», aunque un producto que no puede entrar (en la venta en pantalla de una caja) detenga el
@@ -251,6 +310,7 @@ PR en serie; ver `docs/migracion-eleventa.md`, «El catálogo, mandado a elevent
   no se ve.
 - **Con «Recibir mercancía en el POS»:** «al prender uno se prenden los dos» (dueño, 2026-12-03). Hoy el catálogo se puede prender
   sin el otro (A0-01 del [informe](../auditorias/auditoria-2-informe.md)): por hacer ([plan](../plan.md#2026-12-03-lo-que-decidió-el-dueño-sobre-la-auditoría-2)).
+  Con la terminación del puente son uno solo, y el A0-01 desaparece con su PR 3.
 - `CatalogoParaEleventa.FaltaParaEncender`: vacía. Con el A4 la lectura ya no pisa y el ensayo en seco existe, y con R2 la mercancía se
   recibe en el POS («Recibir mercancía en el POS», Configuración › Inventario). Si algún paso vuelve a poner algo, mientras falte, la
   bandeja no pone nada del catálogo aunque alguien prenda el interruptor a mano.
@@ -259,8 +319,18 @@ PR en serie; ver `docs/migracion-eleventa.md`, «El catálogo, mandado a elevent
   encendido, en eleventa no se modifican productos, precios ni departamentos ni se recibe mercancía: el POS lo pisa. Si alguien lo hace en
   eleventa, el riesgo es de quien lo enciende». Enter confirma, Escape cancela. Sin un ensayo que haya leído eleventa, no se prende. La
   bitácora guarda quién lo prendió y con qué advertencia.
+- **Con la terminación del puente** el interruptor temporal se prende en su pantalla, con Alt+E, y no lleva ensayo: antes de
+  prenderse lee eleventa («Leyendo eleventa…»; Esc cancela). Su aviso: «No modifiques nada en eleventa mientras esté prendido: puede
+  causar problemas. En eleventa sí puedes: vender, cancelar y devolver, entradas y salidas de efectivo, y el corte. No: productos,
+  precios, departamentos, recibir mercancía (F4), ajustes de inventario ni eliminar. Se apaga solo 5 minutos después de salir de esta
+  pantalla, o tras 15 minutos sin guardar nada». Enter lo prende, Esc no.
 
 **B. Un solo catálogo** (necesita la 6.1 funcionando):
+
+> **Nota de la terminación del puente (2026-12-04), para el diseño de la 6.2.** Lo de abajo da por hecho que «El POS manda» es
+> permanente. Con el interruptor temporal, un cambio de catálogo que baje del central a una tienda que todavía usa eleventa no
+> llegaría a eleventa. El panel ve el estado del interruptor por los renglones de la bitácora, que sí viajan (lo propone la sesión
+> que fusiona, que diseña el central). Hoy no estorba, porque la 6.2 va después del central en uso, pero su diseño lo resuelve.
 
 6. Los arreglos de la decisión 9.
 7. El catálogo maestro en el central y la clasificación «de todos / de cada sucursal», con su prueba.
@@ -282,12 +352,14 @@ corresponde en `plan.md` y `paridad-eleventa.md`.
   cero pendientes.
 - Con el POS mandando y eleventa todavía cobrando en una caja, las dos cajas cobran lo mismo por el mismo producto.
 - Regresar el interruptor a «eleventa manda» sin nada pendiente ni por revisar no pierde ningún dato. Con algo sin llegar a
-  eleventa, se pierde solo eso, y la pantalla lo dice antes; ofrecer esperar falta (arriba, decisión 2).
+  eleventa, se pierde solo eso, y la pantalla lo dice antes; ofrecer esperar falta (arriba, decisión 2). Con la terminación del
+  puente, apagarlo no pierde nada: lo encolado se manda siempre.
 
 ## Por revisar con el dueño
 
 1. Qué baja a eleventa y qué no: el segundo código de una pieza no cobraría en una caja de eleventa (decisión 3).
-2. Un cambio hecho directo en eleventa cuando ya manda el POS: no se toma y se avisa (decisión 4).
+2. Un cambio hecho directo en eleventa cuando ya manda el POS: no se toma y se avisa (decisión 4). Con la terminación del puente,
+   mientras el interruptor está prendido no se toma ni se vuelve a mandar lo de aquí; apagado, eleventa manda.
 3. El PIN por sucursal para quien trabaje en las dos (decisión 8).
 4. Mínimos y máximos por sucursal (decisión 8).
 5. Traer una copia reciente del eleventa de cada tienda para medir cuánto se han separado los catálogos (decisión 6).

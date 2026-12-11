@@ -229,7 +229,7 @@ public class AgruparApiTests(ServicioDePrueba servicio) : IClassFixture<Servicio
     }
 
     [Fact]
-    public async Task En_el_piloto_dice_que_en_eleventa_no_cambia_nada_y_con_el_pos_mandando_que_el_departamento_si_baja()
+    public async Task En_el_piloto_dice_que_en_eleventa_no_cambia_nada_aunque_el_pos_mande()
     {
         await using var piloto = servicio.Fabrica.WithWebHostBuilder(b => b.UseSetting("Eleventa:Activo", "true"));
         var (http, caja, _, encargado) = await PrepararAsync(piloto);
@@ -250,7 +250,7 @@ public class AgruparApiTests(ServicioDePrueba servicio) : IClassFixture<Servicio
         var vista = await Leer<VistaDeMoverDto>(await http.PostAsJsonAsync("api/catalogo/mover/vista", solicitud));
         Assert.Contains("En eleventa no cambia nada: allá sigue siendo «GOMA EJ MIGAJON».", vista.Notas);
 
-        // Con el POS mandando en el catálogo, hasta el PR 2 del puente un departamento nuevo todavía baja a eleventa: lo dice.
+        // Con el POS mandando en el catálogo, tampoco: el departamento nuevo no baja (terminar el puente, sección 5, «Solo en altas»).
         Guid sucursal;
         await using (var db = servicio.Base())
         {
@@ -263,8 +263,8 @@ public class AgruparApiTests(ServicioDePrueba servicio) : IClassFixture<Servicio
         try
         {
             var conElPos = await Leer<VistaDeMoverDto>(await http.PostAsJsonAsync("api/catalogo/mover/vista", solicitud));
-            Assert.Contains("En eleventa no cambia el nombre: allá sigue siendo «GOMA EJ MIGAJON». Su departamento nuevo sí baja a eleventa, como cualquier "
-                + "cambio de departamento, porque el POS manda en el catálogo.", conElPos.Notas);
+            Assert.Contains("En eleventa no cambia nada: allá sigue siendo «GOMA EJ MIGAJON».", conElPos.Notas);
+            Assert.DoesNotContain(conElPos.Notas, n => n.Contains("departamento nuevo", StringComparison.Ordinal));
         }
         finally
         {
