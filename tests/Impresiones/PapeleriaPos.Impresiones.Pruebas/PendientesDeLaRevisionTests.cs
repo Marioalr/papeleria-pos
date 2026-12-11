@@ -76,7 +76,7 @@ public sealed class PendientesDeLaRevisionTests : IAsyncLifetime
             (await otra.Set<TrabajoImpresion>().FindAsync(registrado.Id))!.Cobrar(Guid.NewGuid(), Ahora);
             await otra.SaveChangesAsync();
         }
-        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => precio.CambiarAsync(leidos, registrado.PrecioCentavos + 500, Ana, null));
+        var ex = await Assert.ThrowsAsync<ImpresionesYaNoPorCobrar>(() => precio.CambiarAsync(leidos, registrado.PrecioCentavos + 500, Ana, null));
         Assert.Contains("«Carrera.pdf» ya no está por cobrar", ex.Message);
         await using (var despues = _base.Contexto())
         {
