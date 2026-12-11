@@ -260,7 +260,7 @@ la caja principal por la red, como lo abre una caja de eleventa, y se pone al d�
 - **El nombre propio en el POS** (terminar el puente, 2026-12-11, PR 1; [diseño](propuestas/puente-terminacion.md), sección 1):
   - cada lectura guarda en la variante cómo se llama en eleventa (`Variante.NombreEnEleventa`: su `DESCRIPCION` sin los espacios de los
     lados; con dos productos de eleventa en una variante, la del de número menor). La primera vez solo lo llena: no cuenta como cambio.
-    No va en la copia de las cajas ni sube al central, así que no sube la versión del catálogo;
+    No va en la copia de las cajas, así que no sube la versión del catálogo ni encola nada a eleventa; sí sube al central, como el mapeo;
   - el nombre de aquí lo sigue solo si el producto es de una variante y aquí no se renombró: si el de aquí ya no es el de eleventa que se
     tenía guardado (sin espacios de más), alguien lo renombró aquí y se queda. Sin el de eleventa guardado (recién migrada), cuenta como
     no renombrado. Si cambia en los dos lados, gana el del POS (respuesta del dueño, 2026-12-04);

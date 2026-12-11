@@ -103,8 +103,8 @@ public sealed class CatalogoMandadoAEleventaTests
         }));
         fila = await EnEleventaDespuesAsync(c, () => EnEleventaAsync(e, "LAP-NUEVO"), f => f is not null && Convert.ToDouble(f["PFINAL"]) == 9d);
         Assert.Equal(("Lápiz bicolor", 9d, 8.5), ((string)fila!["DESCRIPCION"]!, Convert.ToDouble(fila["PFINAL"]), Convert.ToDouble(fila["PVENTA_ANTERIOR"])));
-        Assert.Equal("Lápiz bicolor", (await Leer<FichaProductoDto>(await c.Http.GetAsync(
-            $"api/catalogo/productos/{lapiz.Id}?sucursalId={c.Datos.SucursalId}&usuarioId={c.Encargado.UsuarioId}"))).Variantes[0].NombreEnEleventa);
+        await using (var db = servicio.Base())
+            Assert.Equal("Lápiz bicolor", (await db.Variantes.AsNoTracking().SingleAsync(v => v.Id == lapiz.Variantes[0].Id)).NombreEnEleventa);
 
         // Se deja de vender. Con existencia allá (se vendieron dos: −2), eleventa no lo elimina y el puente tampoco: queda por revisar.
         ficha = await Leer<FichaProductoDto>(await c.Http.GetAsync(

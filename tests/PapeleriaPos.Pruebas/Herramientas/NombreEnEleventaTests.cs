@@ -235,6 +235,36 @@ public sealed class NombreEnEleventaTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task Una_lectura_que_solo_cambia_el_nombre_de_eleventa_sube_al_central_sin_mover_la_copia_ni_encolar_nada()
+    {
+        await ImportadaAsync(Datos(Producto(1, "A1", "Goma blanca")), posManda: true);
+        await LeerAsync(Datos(Producto(1, "A1", "Goma blanca")));
+        Guid variante;
+        long version;
+        await using (var db = _base!.Contexto())
+        {
+            await BandejaDelCentral.AplicarAsync(db, encendida: true);
+            variante = (await VarianteAsync(db, "A1")).Id;
+            version = await VersionAsync(db);
+            db.PorSubir.RemoveRange(await db.PorSubir.ToListAsync());
+            await db.SaveChangesAsync();
+        }
+
+        await LeerAsync(Datos(Producto(1, "A1", "GOMA BCA")));
+
+        await using var lectura = _base!.Contexto();
+        // Sube al central (como el mapeo): la columna es de las que suben, y la fila de la variante queda marcada.
+        Assert.True(LoQueSubeAlCentral.Sube(typeof(Variante), nameof(Variante.NombreEnEleventa)));
+        Assert.Contains(await lectura.PorSubir.Select(m => new { m.Tabla, m.Llave }).ToListAsync(),
+            m => m.Tabla == "Variantes" && m.Llave == $"[\"{variante.ToString().ToUpperInvariant()}\"]");
+        // No va en la copia de las cajas: la versión no sube.
+        Assert.Equal(version, await VersionAsync(lectura));
+        // Y no encola nada a eleventa: ni la lectura ni la bandeja por versión.
+        Assert.Equal(0, await CatalogoParaEleventa.EncolarAsync(lectura, Ahora));
+        Assert.False(await lectura.EnviosAEleventa.AnyAsync(e => e.Tipo == TipoEnvioEleventa.Producto && e.Estado == EstadoEnvioEleventa.Pendiente));
+    }
+
+    [Fact]
     public void Renombrado_aqui_se_compara_sin_espacios_de_mas_y_sin_nombre_guardado_no_cuenta()
     {
         Assert.False(NombresConEleventa.RenombradoAqui("Goma blanca", null));

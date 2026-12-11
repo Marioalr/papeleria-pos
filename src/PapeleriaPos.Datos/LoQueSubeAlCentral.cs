@@ -112,9 +112,6 @@ public static class LoQueSubeAlCentral
         // El archivo de una factura de compra (el XML o el PDF, hasta 10 MB) se queda en la tienda al principio (el dueño, 2026-12-02: «si
         // solo catálogo al principio»): la fila sube sin él. Si después hace falta, irá por un camino aparte.
         [typeof(CompraDocumento)] = [nameof(CompraDocumento.Contenido)],
-        // El nombre de la variante en el eleventa de esta tienda (terminar el puente, 2026-12-11, la sesión que fusiona): es estado del
-        // puente de cada tienda, como su mapeo, y el central, la app y el ticket usan el nombre del POS. La 6.2 decide si le hace falta.
-        [typeof(Variante)] = [nameof(Variante.NombreEnEleventa)],
     };
 
     /// <summary>
@@ -280,8 +277,10 @@ public static class LoQueSubeAlCentral
         [typeof(TurnoPropioDeEleventa)] = ["Id", "CajaEleventa", "CerradoUtc", "FondoCentavos", "InicioUtc", "TurnoEleventa"],
         [typeof(Usuario)] = ["Id", "Activo", "EleventaId", "ModificadoUtc", "Nombre", "NombreUsuario", "PrimeraCuenta", "Rol",
             "SucursalId", "Version"],
+        // NombreEnEleventa (terminar el puente, «Para quien programe»): sube, como el mapeo de eleventa; a la 6.2 le sirve para emparejar los
+        // catálogos de las tiendas.
         [typeof(Variante)] = ["Id", "Activa", "Descripcion", "InventarioMaximo", "InventarioMinimo", "JuntadaEnId", "ManejaCaducidad",
-            "ModificadoUtc", "ProductoId", "UnidadBase", "Version"],
+            "ModificadoUtc", "NombreEnEleventa", "ProductoId", "UnidadBase", "Version"],
         [typeof(Venta)] = ["Id", "AutorizacionBajoCostoId", "AutorizacionCreditoId", "AutorizacionDescuentoId", "CajaId", "CajeroId",
             "CanceladaPorId", "CanceladaUtc", "ClienteId", "CreadaUtc", "EnContingencia", "Estado", "Folio", "FueraDeCorteUtc",
             "IvaCentavos", "MotivoCancelacion", "Nota", "PagadaUtc", "RedondeoCentavos", "Serie", "SucursalId", "TicketImpresiones",
