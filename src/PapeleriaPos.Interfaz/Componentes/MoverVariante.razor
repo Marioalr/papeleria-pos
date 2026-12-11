@@ -176,6 +176,13 @@
     /// <summary>El primer renglón de los destinos: después de «A un producto nuevo», si se puede separar.</summary>
     private int Primero => Separable ? 1 : 0;
 
+    /// <summary>
+    /// El renglón que queda elegido al llegar los destinos de lo escrito (maqueta 3c): si se encontró algo, el primero encontrado, como al
+    /// mover sin poder separar (3a); sin nada escrito, o si no se encontró nada, «A un producto nuevo». Así las mismas teclas (escribir y
+    /// Enter) mueven al primero encontrado se pueda separar o no. ↑ regresa a «A un producto nuevo».
+    /// </summary>
+    private int ElegidoAlBuscar => _destinos.Count > 0 ? Primero : 0;
+
     private int Renglones => _destinos.Count + Primero;
 
     // El Guid entero, como foto-{VarianteId:N}: son UUIDv7 y sus primeros 12 caracteres son la hora, que comparten las variantes que se
@@ -231,8 +238,10 @@
             await Task.Delay(150, token);
             var destinos = texto.Length >= 2 ? await Cliente.DestinosParaMoverAsync(VarianteId, texto, Caja.SucursalId) : [];
             if (!token.IsCancellationRequested)
-                // La primera queda elegida: «A un producto nuevo» si se puede separar (maqueta 3c: basta con Enter), si no el primero encontrado.
-                (_destinos, _buscado, _seleccion) = (destinos, texto, 0);
+            {
+                (_destinos, _buscado) = (destinos, texto);
+                _seleccion = ElegidoAlBuscar;
+            }
         }
         catch (TaskCanceledException)
         {
@@ -267,8 +276,8 @@
                 break;
             case "Enter" when !e.CtrlKey && !e.MetaKey && !e.Repeat:
                 // Lo que se ve es de otro texto (se escribió y se dio Enter antes de que acabara): se busca ya lo escrito, como en la búsqueda
-                // de siempre. «A un producto nuevo» no depende de lo escrito.
-                if (_texto.Trim() != _buscado && !(Separable && _seleccion == 0))
+                // de siempre, también si estaba elegida «A un producto nuevo», y queda elegido lo de la misma regla (ElegidoAlBuscar).
+                if (_texto.Trim() != _buscado)
                 {
                     _espera?.Cancel();
                     var texto = _texto.Trim();
@@ -276,7 +285,7 @@
                     {
                         (_destinos, _buscado, _buscando) = (texto.Length >= 2 ? await Cliente.DestinosParaMoverAsync(VarianteId, texto, Caja.SucursalId) : [],
                             texto, false);
-                        _seleccion = Separable && _destinos.Count == 0 ? 0 : Primero;
+                        _seleccion = ElegidoAlBuscar;
                     }
                     catch (ErrorCaja ex)
                     {

@@ -188,6 +188,78 @@ public sealed class MoverVarianteTests(ServicioDePrueba servicio) : IClassFixtur
         Assert.Equal(($"{nombre} raya", ""), (separada.Producto!.Nombre, separada.Descripcion));
     }
 
+    /// <summary>
+    /// La ficha de un producto con dos variantes y otro producto que la búsqueda encuentra con <paramref name="destino"/>, con el «Mover a
+    /// otro producto…» de la segunda variante abierto: se puede separar.
+    /// </summary>
+    private async Task<(PantallaSinNavegador Pantalla, string Id, string Origen)> SeparableAsync(Caja c, string destino)
+    {
+        var origen = $"{destino} doble";
+        var (_, variantes) = await ProductoAsync(origen, "Azul", "Roja");
+        await ProductoAsync(destino, "Carta", "Oficio");
+        await servicio.CatalogoAlDiaAsync();
+        var p = await FichaAsync(c, origen);
+        var id = Id(variantes[1]);
+        var mas = (await p.LeerAsync()).Elementos.Where(e => e.Etiqueta == "button" && PantallaSinNavegador.Limpio(e.Texto) == "Mayoreo y cajas…").ToList();
+        await p.OprimirAsync(mas[1]);
+        await p.OprimirAsync(await p.PorIdAsync($"mover-{id}"));
+        await EsperarFocoAsync(c, $"#mover-buscar-{id}");
+        return (p, id, origen);
+    }
+
+    [Fact]
+    public async Task Al_poder_separar_lo_escrito_que_encuentra_algo_elige_el_primero_y_enter_lo_mueve()
+    {
+        var c = await PrepararAsync(servicio.Fabrica);
+        var destino = $"Carpeta ejemplo {Guid.NewGuid():N}"[..24];
+        var (p, id, origen) = await SeparableAsync(c, destino);
+        await using var _ = p;
+
+        // Lo escrito encuentra algo: queda elegido el primero encontrado, como en «Mover» sin separar (maqueta 3c: «lo escrito busca los
+        // demás productos, como en 3a»).
+        await p.EscribirAsync($"mover-buscar-{id}", destino);
+        await p.EsperarAsync(t => t.Contains($"{destino} Oficio"), "los destinos");
+        Assert.Contains("seleccionada", (await p.PorIdAsync($"mover-{id}-1")).Clase);
+        Assert.DoesNotContain("seleccionada", (await p.PorIdAsync($"mover-{id}-0")).Clase);
+        // ↑ regresa a «A un producto nuevo», y ↓ otra vez al primero.
+        await p.TeclaAsync($"mover-buscar-{id}", "ArrowUp");
+        Assert.Contains("seleccionada", (await p.PorIdAsync($"mover-{id}-0")).Clase);
+        await p.TeclaAsync($"mover-buscar-{id}", "ArrowDown");
+        Assert.Contains("seleccionada", (await p.PorIdAsync($"mover-{id}-1")).Clase);
+
+        // Enter lo mueve a ese, no lo separa: las mismas teclas que en una variante que está sola en su producto.
+        await p.TeclaAsync($"mover-buscar-{id}", "Enter");
+        await p.EsperarAsync(t => t.Contains("Mover «") || t.Contains("Separar «"), "la confirmación");
+        Assert.Contains($"Mover «{origen} Roja» a «{destino}»", await p.TextoAsync());
+
+        // Lo escrito que no encuentra nada deja «A un producto nuevo» elegida: Enter la separa.
+        await p.TeclaAsync($"mover-nombre-{id}", "Escape");
+        await p.OprimirAsync(await p.PorIdAsync($"mover-{id}"));
+        await EsperarFocoAsync(c, $"#mover-buscar-{id}");
+        await p.EscribirAsync($"mover-buscar-{id}", "zzqx");
+        await p.TeclaAsync($"mover-buscar-{id}", "Enter");
+        await p.EsperarAsync(t => t.Contains("Mover «") || t.Contains("Separar «"), "la confirmación");
+        Assert.Contains($"Separar «Roja» de «{origen}»: pasa a un producto nuevo", await p.TextoAsync());
+    }
+
+    [Fact]
+    public async Task Al_poder_separar_enter_antes_de_que_lleguen_los_destinos_busca_lo_escrito_y_lo_mueve()
+    {
+        var c = await PrepararAsync(servicio.Fabrica);
+        var destino = $"Sobre ejemplo {Guid.NewGuid():N}"[..22];
+        var (p, id, origen) = await SeparableAsync(c, destino);
+        await using var _ = p;
+
+        // Se escribe y se da Enter sin esperar la búsqueda (la pantalla busca un momento después de dejar de teclear): Enter busca lo
+        // escrito, aunque estuviera elegida «A un producto nuevo», y elige el primero encontrado.
+        var escribir = p.EscribirAsync($"mover-buscar-{id}", destino);
+        await p.TeclaAsync($"mover-buscar-{id}", "Enter");
+        await escribir;
+
+        await p.EsperarAsync(t => t.Contains("Mover «") || t.Contains("Separar «"), "la confirmación");
+        Assert.Contains($"Mover «{origen} Roja» a «{destino}»", await p.TextoAsync());
+    }
+
     [Fact]
     public async Task Dos_variantes_guardadas_juntas_tienen_cada_una_su_boton_y_esc_regresa_al_suyo()
     {
