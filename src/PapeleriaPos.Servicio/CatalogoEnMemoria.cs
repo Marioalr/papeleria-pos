@@ -347,6 +347,7 @@ public sealed class CatalogoEnMemoria(IServiceScopeFactory alcances, VersionesDe
                 v.Producto.Tipo,
                 v.Producto.DepartamentoId,
                 v.Producto.MarcaId,
+                v.NombreEnEleventa,
             })
             .ToListAsync(ct);
         var presentaciones = (await db.Presentaciones.AsNoTracking().ToListAsync(ct)).ToLookup(p => p.VarianteId);
@@ -376,8 +377,13 @@ public sealed class CatalogoEnMemoria(IServiceScopeFactory alcances, VersionesDe
         // y sus sinónimos, y arma la misma búsqueda (entrega 5, parte 3).
         var marcas = variantes.Select(v => v.Marca).OfType<string>().Distinct().Order(StringComparer.Ordinal).ToList();
         var sinonimos = await db.Sinonimos.AsNoTracking().Where(s => s.Activo).Select(s => new { s.Palabra, s.Equivale }).ToListAsync(ct);
+        // También por su nombre de eleventa, si aquí se llama distinto (terminar el puente, sección 1): quien lo busca por el de antes lo
+        // encuentra, con la caja principal en línea. La copia de las cajas no lo lleva.
+        var enEleventa = variantes.Where(v => NombresConEleventa.RenombradoAqui(NombresConEleventa.DeAqui(v.Producto, v.Descripcion), v.NombreEnEleventa))
+            .ToDictionary(v => v.Id, v => v.NombreEnEleventa);
         var busqueda = IndiceDeBusqueda.Armar(
-            porVariante.Values.Select(a => new ProductoParaBuscar(a.VarianteId, a.Descripcion, a.Codigo, codigosPorVariante[a.VarianteId].Select(c => c.Codigo))),
+            porVariante.Values.Select(a => new ProductoParaBuscar(a.VarianteId, a.Descripcion, a.Codigo, codigosPorVariante[a.VarianteId].Select(c => c.Codigo),
+                enEleventa.GetValueOrDefault(a.VarianteId))),
             marcas, sinonimos.Select(s => (s.Palabra, s.Equivale)));
         // Las promociones activas, con lo que se vende y tocan (fase 3): en el mismo momento que los precios.
         var promociones = conPromociones

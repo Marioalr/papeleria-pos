@@ -93,15 +93,18 @@ public sealed class CatalogoMandadoAEleventaTests
             n => Convert.ToInt32(n) > 0);
         Assert.Equal(1, Convert.ToInt32(await e.ValorAsync("SELECT COUNT(*) FROM VENTATICKETS_ARTICULOS WHERE PRODUCTO_CODIGO = 'LAP-NUEVO'")));
 
-        // El precio y el nombre cambian aquí y llegan allá.
+        // El precio y el nombre cambian aquí. Llega el precio; el nombre no: eleventa conserva el suyo (terminar el puente, sección 1), y
+        // aquí la variante lo guarda aparte.
         var ficha = await Leer<FichaProductoDto>(await c.Http.GetAsync(
             $"api/catalogo/productos/{lapiz.Id}?sucursalId={c.Datos.SucursalId}&usuarioId={c.Encargado.UsuarioId}"));
         await Leer<FichaProductoDto>(await GuardarAsync(c, ficha with
         {
             Nombre = "Lápiz bicolor rojo/azul", Variantes = [ficha.Variantes[0] with { Precios = [new PrecioFichaDto(null, 1000, 900)] }],
         }));
-        fila = await EnEleventaDespuesAsync(c, () => EnEleventaAsync(e, "LAP-NUEVO"), f => f?["DESCRIPCION"] is "Lápiz bicolor rojo/azul");
-        Assert.Equal(("Lápiz bicolor rojo/azul", 9d, 8.5), ((string)fila!["DESCRIPCION"]!, Convert.ToDouble(fila["PFINAL"]), Convert.ToDouble(fila["PVENTA_ANTERIOR"])));
+        fila = await EnEleventaDespuesAsync(c, () => EnEleventaAsync(e, "LAP-NUEVO"), f => f is not null && Convert.ToDouble(f["PFINAL"]) == 9d);
+        Assert.Equal(("Lápiz bicolor", 9d, 8.5), ((string)fila!["DESCRIPCION"]!, Convert.ToDouble(fila["PFINAL"]), Convert.ToDouble(fila["PVENTA_ANTERIOR"])));
+        await using (var db = servicio.Base())
+            Assert.Equal("Lápiz bicolor", (await db.Variantes.AsNoTracking().SingleAsync(v => v.Id == lapiz.Variantes[0].Id)).NombreEnEleventa);
 
         // Se deja de vender. Con existencia allá (se vendieron dos: −2), eleventa no lo elimina y el puente tampoco: queda por revisar.
         ficha = await Leer<FichaProductoDto>(await c.Http.GetAsync(

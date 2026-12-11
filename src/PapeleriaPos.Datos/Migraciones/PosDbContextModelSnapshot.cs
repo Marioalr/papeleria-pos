@@ -1931,6 +1931,9 @@ namespace PapeleriaPos.Datos.Migraciones
                     b.Property<DateTime>("ModificadoUtc")
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("NombreEnEleventa")
+                        .HasColumnType("TEXT");
+
                     b.Property<Guid>("ProductoId")
                         .HasColumnType("TEXT");
 

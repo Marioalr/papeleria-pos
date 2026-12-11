@@ -42,7 +42,9 @@ public static class LoQueLlevaLaCopia
         // El producto en la venta: su nombre (con la marca), impuesto, si lleva inventario y si está activo. Y su departamento
         // (fase 3): una promoción de un departamento llega a la copia con sus productos.
         [typeof(Producto)] = [nameof(Producto.ClaveSat), nameof(Producto.ClaveUnidadSat), nameof(Producto.PorCompletar)],
-        [typeof(Variante)] = [nameof(Variante.ManejaCaducidad), nameof(Variante.JuntadaEnId)],
+        // Su nombre en eleventa (terminar el puente): solo lo usan la lectura, el puente y la búsqueda del servicio, en línea. Así la
+        // lectura, que lo pone cada vez que cambia allá, no sube la versión ni hace bajar la copia.
+        [typeof(Variante)] = [nameof(Variante.ManejaCaducidad), nameof(Variante.JuntadaEnId), nameof(Variante.NombreEnEleventa)],
         [typeof(CodigoBarras)] = [nameof(CodigoBarras.Origen)],
         // La configuración de la tienda que se usa sin conexión (el nombre, el horario, el efectivo, el corte y la espera);
         // los rápidos, las alertas, las compras, las etiquetas y el sugerido se piden en línea.
