@@ -54,5 +54,7 @@ public static class ApiFacturas
             await new RegistroFacturas(db).DescartarAsync(id, s);
             return Results.NoContent();
         });
+
+        app.MapearApiSoloEmparejar();
     }
 }

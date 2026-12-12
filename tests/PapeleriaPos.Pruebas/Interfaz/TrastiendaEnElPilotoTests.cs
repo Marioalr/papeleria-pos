@@ -207,7 +207,7 @@ public sealed class TrastiendaEnElPilotoTests(ServicioDePrueba servicio) : IClas
             // eleventa» («Agregar inventario», «Recibir mercancía» y «Compras y notas», además de «Recibir con factura») se ven siempre, también
             // con él apagado: adentro se prende (terminar el puente, M8). Lo demás que mueve existencias (el conteo del día, las mermas, los
             // ajustes, abrir un paquete y el conteo completo) sigue sin ofrecerse.
-            Assert.Equal(["Agregar", "Recibir", "Factura", "Traspasos", "Compras", "Ordenes", "Sugerido", "Bajos", "Etiquetas", "HojaCodigos", "ConteosDelCelular",
+            Assert.Equal(["Agregar", "Recibir", "Factura", "SoloEmparejar", "Traspasos", "Compras", "Ordenes", "Sugerido", "Bajos", "Etiquetas", "HojaCodigos", "ConteosDelCelular",
                 "Proveedores", "Movimientos"], await TarjetasAsync(p));
             Assert.Empty(p.Errores);
         }

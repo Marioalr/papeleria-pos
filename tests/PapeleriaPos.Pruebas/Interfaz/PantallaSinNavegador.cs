@@ -452,6 +452,9 @@ public sealed class AbiertoDePrueba : PapeleriaPos.Interfaz.IAbrirArchivo
     /// <summary>Lo que contesta la siguiente vez; vacío: como si se cancelara.</summary>
     public PapeleriaPos.Interfaz.ArchivoAbierto? Elegido { get; set; }
 
+    /// <summary>Lo que contesta <see cref="AbrirVariosAsync"/> la siguiente vez; vacío: como si se cancelara.</summary>
+    public IReadOnlyList<PapeleriaPos.Interfaz.ArchivoAbierto>? Varios { get; set; }
+
     public IReadOnlyList<PapeleriaPos.Interfaz.ArchivoPorAbrir> Pedidos
     {
         get
@@ -466,6 +469,13 @@ public sealed class AbiertoDePrueba : PapeleriaPos.Interfaz.IAbrirArchivo
         lock (_pedidos)
             _pedidos.Add(archivo);
         return Task.FromResult(Elegido);
+    }
+
+    public Task<IReadOnlyList<PapeleriaPos.Interfaz.ArchivoAbierto>> AbrirVariosAsync(PapeleriaPos.Interfaz.ArchivoPorAbrir archivo)
+    {
+        lock (_pedidos)
+            _pedidos.Add(archivo);
+        return Task.FromResult(Varios ?? []);
     }
 }
 

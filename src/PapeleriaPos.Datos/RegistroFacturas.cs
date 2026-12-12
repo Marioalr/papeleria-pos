@@ -150,7 +150,12 @@ public sealed class RegistroFacturas(PosDbContext db, bool lecturaDeEleventa = f
     /// El proveedor de la factura, por su RFC. Si no está, uno sin RFC con el mismo nombre (se le guarda el RFC); si tampoco, se da
     /// de alta con el nombre de la factura: hoy los proveedores están vacíos (en eleventa no se usan).
     /// </summary>
-    private async Task<Proveedor> ProveedorAsync(string rfc, string? nombreEmisor, SolicitudImportarFactura s, List<string> avisos, CancellationToken ct)
+    private Task<Proveedor> ProveedorAsync(string rfc, string? nombreEmisor, SolicitudImportarFactura s, List<string> avisos, CancellationToken ct) =>
+        ProveedorAsync(db, s.SucursalId, s.CajaId, s.UsuarioId, rfc, nombreEmisor, AccionControlada.RecibirConFactura, avisos, ct);
+
+    internal static async Task<Proveedor> ProveedorAsync(
+        PosDbContext db, Guid sucursalId, Guid? cajaId, Guid usuarioId, string rfc, string? nombreEmisor, AccionControlada accion,
+        List<string> avisos, CancellationToken ct)
     {
         var todos = await db.Proveedores.ToListAsync(ct);
         if (todos.Where(p => string.Equals(p.Rfc, rfc, StringComparison.OrdinalIgnoreCase)).OrderByDescending(p => p.Activo).FirstOrDefault() is { } porRfc)
@@ -166,7 +171,7 @@ public sealed class RegistroFacturas(PosDbContext db, bool lecturaDeEleventa = f
         var nuevo = new Proveedor { Nombre = nombre.Length > 120 ? nombre[..120] : nombre, Rfc = rfc };
         db.Proveedores.Add(nuevo);
         avisos.Add($"Se dio de alta el proveedor «{nuevo.Nombre}» (RFC {rfc}): su teléfono y sus notas, en Inventario › Proveedores.");
-        new ServicioControl(db).Registrar(s.SucursalId, s.CajaId, s.UsuarioId, AccionControlada.RecibirConFactura,
+        new ServicioControl(db).Registrar(sucursalId, cajaId, usuarioId, accion,
             $"Alta del proveedor «{nuevo.Nombre}» (RFC {rfc}) con su factura");
         return nuevo;
     }

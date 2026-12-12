@@ -12,7 +12,8 @@ public sealed record ArchivoAbierto(string Nombre, byte[] Datos, string? Ruta = 
 public sealed record ArchivoPorAbrir(string Titulo, string Extension, long BytesMaximos);
 
 /// <summary>Lo que pregunta «Abrir» de Windows: en qué carpeta empieza, su título y el tipo de archivo («Libro de Excel (*.xlsx)|*.xlsx»).</summary>
-public sealed record PreguntaAbrir(string Carpeta, string Titulo, string Filtro);
+/// <param name="Varios">Dejar elegir varios archivos a la vez; las rutas regresan separadas por salto de renglón (<c>\n</c>).</param>
+public sealed record PreguntaAbrir(string Carpeta, string Titulo, string Filtro, bool Varios = false);
 
 /// <summary>
 /// Elegir un archivo para abrirlo desde la caja (2026-10-22, para importar el Excel de los productos; antes la caja solo elegía
@@ -26,6 +27,9 @@ public interface IAbrirArchivo
     /// <returns>El archivo elegido, ya leído; vacío si quien lo elegía canceló.</returns>
     /// <exception cref="ErrorCaja">No se pudo leer (pesa demasiado, se quitó la memoria), en palabras de la tienda.</exception>
     Task<ArchivoAbierto?> AbrirAsync(ArchivoPorAbrir archivo);
+
+    /// <summary>Elige uno o varios archivos a la vez (Ctrl o Shift en «Abrir» de Windows). Vacío si quien los elegía canceló.</summary>
+    Task<IReadOnlyList<ArchivoAbierto>> AbrirVariosAsync(ArchivoPorAbrir archivo);
 }
 
 /// <summary>
@@ -46,13 +50,29 @@ public sealed class AbiertoEnLaPc(Func<PreguntaAbrir, Task<string?>> abrir, Carp
         var ruta = await abrir(new PreguntaAbrir(carpeta.Ruta, archivo.Titulo, GuardadoEnLaPc.Filtro(archivo.Extension)));
         if (string.IsNullOrWhiteSpace(ruta))
             return null;
+        return await LeerRutaAsync(ruta, archivo.BytesMaximos);
+    }
+
+    public async Task<IReadOnlyList<ArchivoAbierto>> AbrirVariosAsync(ArchivoPorAbrir archivo)
+    {
+        var rutas = await abrir(new PreguntaAbrir(carpeta.Ruta, archivo.Titulo, GuardadoEnLaPc.Filtro(archivo.Extension), Varios: true));
+        if (string.IsNullOrWhiteSpace(rutas))
+            return [];
+        var resultado = new List<ArchivoAbierto>();
+        foreach (var ruta in rutas.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            resultado.Add(await LeerRutaAsync(ruta, archivo.BytesMaximos));
+        return resultado;
+    }
+
+    private async Task<ArchivoAbierto> LeerRutaAsync(string ruta, long bytesMaximos)
+    {
         byte[] datos;
         try
         {
             // Excel tiene abierto el archivo mientras se edita y deja leerlo así: sin compartirlo para escribir, no se podría.
             await using var flujo = new FileStream(ruta, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            if (flujo.Length > archivo.BytesMaximos)
-                throw new ErrorCaja(DemasiadoGrande(Path.GetFileName(ruta), flujo.Length, archivo.BytesMaximos));
+            if (flujo.Length > bytesMaximos)
+                throw new ErrorCaja(DemasiadoGrande(Path.GetFileName(ruta), flujo.Length, bytesMaximos));
             datos = new byte[flujo.Length];
             await flujo.ReadExactlyAsync(datos);
         }
