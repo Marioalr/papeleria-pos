@@ -4,16 +4,19 @@ using PapeleriaPos.Eleventa;
 using PapeleriaPos.Nucleo;
 using PapeleriaPos.Nucleo.Catalogo;
 using PapeleriaPos.Nucleo.Configuracion;
+using PapeleriaPos.Nucleo.Contratos;
 using PapeleriaPos.Nucleo.Importacion;
 using PapeleriaPos.Nucleo.Inventario;
 using PapeleriaPos.Nucleo.Usuarios;
 using PapeleriaPos.Nucleo.Ventas;
+using PapeleriaPos.Pruebas.Servicio;
 
 namespace PapeleriaPos.Pruebas.Datos;
 
 /// <summary>
 /// Recibir mercancía en el POS con eleventa (docs/propuestas/recibir-mercancia-con-eleventa.md, R2), en la base de aquí: cuándo se abre el
-/// candado de recibir, qué entra a la bandeja y con qué marca, el kardex del conteo y el corte. Los datos son inventados.
+/// candado de recibir (con el «Interruptor con eleventa», terminar el puente, sección 6), qué entra a la bandeja y con qué marca, el kardex del
+/// conteo y el corte. Los datos son inventados.
 /// </summary>
 public sealed class RecibirConEleventaTests : IAsyncLifetime
 {
@@ -41,11 +44,6 @@ public sealed class RecibirConEleventaTests : IAsyncLifetime
 
     public async Task DisposeAsync() => await _base.DisposeAsync();
 
-    private async Task InterruptorAsync(PosDbContext db, bool recibir = true, bool elPosManda = false)
-    {
-        db.ConfiguracionesSucursal.Add(new ConfiguracionSucursal { SucursalId = _catalogo.Matriz.Id, RecibirEnElPos = recibir, ElPosMandaEnElCatalogo = elPosManda });
-        await db.SaveChangesAsync();
-    }
 
     private EntradaInventario Entrada(Variante variante) => new()
     {
@@ -54,20 +52,30 @@ public sealed class RecibirConEleventaTests : IAsyncLifetime
     };
 
     [Fact]
-    public async Task Recibir_se_abre_solo_con_el_interruptor_y_el_puente_escribiendo()
+    public async Task Recibir_se_abre_solo_con_el_interruptor_prendido_y_el_puente_escribiendo()
     {
-        await using var db = _base.Contexto();
-
+        await using var sinInterruptor = _base.Contexto();
         // Fuera del piloto, como siempre (sin preguntarle nada a la base).
-        Assert.True(await RecibirConEleventa.SeRecibeAquiAsync(db, lecturaDeEleventa: false, escribe: false));
-        // En el piloto, apagado de fábrica: cerrado, y lo dice dónde prenderlo.
-        Assert.False(await RecibirConEleventa.SeRecibeAquiAsync(db, lecturaDeEleventa: true, escribe: true));
-        var cerrado = await Assert.ThrowsAsync<InvalidOperationException>(() => RecibirConEleventa.RevisarAsync(db, true, true));
-        Assert.Contains("prende «Recibir mercancía en el POS» en Configuración › Inventario", cerrado.Message);
+        Assert.True(await RecibirConEleventa.SeRecibeAquiAsync(sinInterruptor, lecturaDeEleventa: false, escribe: false));
+        // Sin el interruptor (una herramienta) o con esta PC sin escribirle a eleventa lo del catálogo: el inventario se lleva allá.
+        Assert.Equal(TrastiendaEnElPiloto.InventarioEnEleventa, await RecibirConEleventa.PorQueNoAsync(sinInterruptor, true, true));
 
-        await InterruptorAsync(db);
+        // En el piloto, apagado: cerrado, y lo dice dónde prenderlo; al guardar es que se apagó (la pantalla ofrece prenderlo otra vez, M8).
+        var interruptor = new InterruptorDePrueba(EstadoDelInterruptor.Apagado);
+        await using var db = _base.ContextoCon(interruptor);
+        Assert.False(await RecibirConEleventa.SeRecibeAquiAsync(db, lecturaDeEleventa: true, escribe: true));
+        Assert.Contains("prende el interruptor con eleventa arriba de la pantalla (Alt+E)", await RecibirConEleventa.PorQueNoAsync(db, true, true));
+        await Assert.ThrowsAsync<InterruptorApagado>(() => RecibirConEleventa.RevisarAsync(db, true, true));
+        // Terminando de mandar, tampoco se captura.
+        interruptor.Estado = EstadoDelInterruptor.TerminandoDeMandar;
+        await Assert.ThrowsAsync<InterruptorApagado>(() => RecibirConEleventa.RevisarAsync(db, true, true));
+
+        interruptor.Estado = EstadoDelInterruptor.Prendido;
         Assert.True(await RecibirConEleventa.SeRecibeAquiAsync(db, true, true));
         Assert.Null(await RecibirConEleventa.PorQueNoAsync(db, true, true));
+        // Pasa, y lo que se guarde a continuación lo pide prendido: si se apaga antes, no se guarda.
+        await RecibirConEleventa.RevisarAsync(db, true, true);
+        Assert.True(db.ConElInterruptor);
         // Prendido, pero el puente no escribe: sigue cerrado (lo recibido no llegaría a eleventa).
         Assert.False(await RecibirConEleventa.SeRecibeAquiAsync(db, true, escribe: false));
         Assert.Equal(TrastiendaEnElPiloto.InventarioEnEleventa, await RecibirConEleventa.PorQueNoAsync(db, true, escribe: false));
@@ -78,13 +86,12 @@ public sealed class RecibirConEleventaTests : IAsyncLifetime
     {
         await using (var db = _base.Contexto())
         {
-            await InterruptorAsync(db);
             // Con dos sucursales y sin la fila de la instalación, la base no sabe cuál es la suya.
             db.Sucursales.Add(new Sucursal { Clave = "S2", Nombre = "Sucursal 2" });
             db.RemoveRange(await db.Set<EstaInstalacion>().ToListAsync());
             await db.SaveChangesAsync();
         }
-        await using var otra = _base.Contexto();
+        await using var otra = _base.ContextoCon(new InterruptorDePrueba());
 
         Assert.Equal(IdentidadDeLaInstalacion.SinSucursal, await RecibirConEleventa.PorQueNoAsync(otra, true, true));
         var error = await Assert.ThrowsAsync<InvalidOperationException>(() => RecibirConEleventa.RevisarAsync(otra, true, true));
@@ -113,9 +120,10 @@ public sealed class RecibirConEleventaTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Lo_dado_de_alta_solo_aqui_no_va_salvo_con_el_pos_mandando_en_el_catalogo()
+    public async Task Lo_que_solo_esta_aqui_entra_a_la_recepcion_solo_con_su_alta_en_camino()
     {
-        await using var db = _base.Contexto();
+        // Con el interruptor prendido.
+        await using var db = _base.ContextoCon(new InterruptorDePrueba());
         var (azul, negra) = (Entrada(_catalogo.Azul), Entrada(_negra));
         db.EntradasInventario.AddRange(azul, negra);
 
@@ -125,24 +133,31 @@ public sealed class RecibirConEleventaTests : IAsyncLifetime
         await db.SaveChangesAsync();
         Assert.Equal(10, (await db.RecepcionesEnEleventa.SingleAsync(r => r.EnvioId == envio!.Id)).ProductoEleventa);
 
-        // Con el POS mandando en el catálogo, su alta va a eleventa: la recepción entra sin su producto y espera a que llegue.
-        await InterruptorAsync(db, elPosManda: true);
+        // Con el interruptor prendido, tampoco: ya existía solo aquí, y su alta (con su existencia inicial) es del PR 5 del puente. Se queda
+        // solo aquí.
+        var sinAlta = Entrada(_negra);
+        db.EntradasInventario.Add(sinAlta);
+        Assert.Null(await RecibirConEleventa.EncolarAsync(db, null, sinAlta.Id, [new(_negra, Cantidad.Piezas(3), 1500)], _base.Reloj.Ahora.UtcDateTime));
+        await db.SaveChangesAsync();
+
+        // Con su alta esperando en la bandeja (se creó aquí), la recepción entra sin su producto y la espera.
+        var alta = new EnvioAEleventa { Tipo = TipoEnvioEleventa.Producto, VarianteId = _negra.Id, CreadoUtc = _base.Reloj.Ahora.UtcDateTime };
+        db.EnviosAEleventa.Add(alta);
+        await db.SaveChangesAsync();
         var otra = Entrada(_negra);
         db.EntradasInventario.Add(otra);
         var conAlta = await RecibirConEleventa.EncolarAsync(db, null, otra.Id, [new(_negra, Cantidad.Piezas(3), 1500)], _base.Reloj.Ahora.UtcDateTime);
         await db.SaveChangesAsync();
         Assert.Null((await db.RecepcionesEnEleventa.SingleAsync(r => r.EnvioId == conAlta!.Id)).ProductoEleventa);
-        // Sin su alta en la bandeja (quedó por revisar o se descartó), no va a llegar sola: por revisar, no una espera sin fin (revisión de #305).
         var armada = await RecepcionesParaEleventa.ArmarAsync(db, conAlta!);
-        Assert.Null(armada.Espera);
-        Assert.Contains("Eleventa no tiene «Pluma punto fino Negra» y su alta ya no está en la bandeja", armada.PorRevisar);
-        // Con su alta esperando en la bandeja, espera.
-        var alta = new EnvioAEleventa { Tipo = TipoEnvioEleventa.Producto, VarianteId = _negra.Id, CreadoUtc = _base.Reloj.Ahora.UtcDateTime };
-        db.EnviosAEleventa.Add(alta);
-        await db.SaveChangesAsync();
-        armada = await RecepcionesParaEleventa.ArmarAsync(db, conAlta!);
         Assert.Null(armada.Recepcion);
         Assert.Contains("Espera a que eleventa tenga «Pluma punto fino Negra»", armada.Espera);
+        // Si después su alta queda por revisar, la recepción no va a llegar sola: por revisar, no una espera sin fin (revisión de #305).
+        alta.Estado = EstadoEnvioEleventa.PorRevisar;
+        await db.SaveChangesAsync();
+        armada = await RecepcionesParaEleventa.ArmarAsync(db, conAlta!);
+        Assert.Null(armada.Espera);
+        Assert.Contains("Eleventa no tiene «Pluma punto fino Negra» y su alta ya no está en la bandeja", armada.PorRevisar);
         // Lo que no se puede quitar: el que eleventa sí tiene, ni el último de una recepción.
         await Assert.ThrowsAsync<InvalidOperationException>(() => RecepcionesParaEleventa.QuitarAsync(db, conAlta!, _negra.Id, _dueno.Id, _base.Reloj.Ahora.UtcDateTime));
         await Assert.ThrowsAsync<InvalidOperationException>(() => RecepcionesParaEleventa.QuitarAsync(db, envio!, _catalogo.Azul.Id, _dueno.Id, _base.Reloj.Ahora.UtcDateTime));
@@ -163,8 +178,11 @@ public sealed class RecibirConEleventaTests : IAsyncLifetime
         await RecibirConEleventa.EncolarAsync(db, null, entrada.Id, [new(_catalogo.Azul, Cantidad.Piezas(3), 1500)], _base.Reloj.Ahora.UtcDateTime);
         await db.SaveChangesAsync();
 
-        // No lleva turno: el corte Z del último turno cierra el del puente aunque la recepción espere (sin red con eleventa).
-        Assert.True(await TurnoPropioEnEleventa.SeCierraAsync(db, Guid.NewGuid()));
+        // No lleva turno: no queda anotada en el turno del puente ni lo retiene; el corte Z del último turno lo cierra aunque la recepción espere
+        // (sin red con eleventa).
+        var propio = await TurnoPropioEnEleventa.ParaEscribirAsync(db, 4, 0, _base.Reloj.Ahora.UtcDateTime);
+        await db.SaveChangesAsync();
+        Assert.True((await TurnoPropioEnEleventa.ComoVaAsync(db, propio.Id)).Termino);
         Assert.True(TipoEnvioEleventa.Recepcion.SinTurno());
     }
 

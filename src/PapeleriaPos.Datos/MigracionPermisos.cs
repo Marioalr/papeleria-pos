@@ -71,13 +71,13 @@ public static class MigracionPermisos
         }
         db.PermisosUsuario.AddRange(nuevos);
 
-        // En Administración solo hay «Puede» o «No» (2026-10-15): lo que quedó en «Con autorización» (de una regla de antes)
-        // pasa a «No», que es como ya valía (Permisos.Normalizado).
-        var administracion = Permisos.Acciones.Where(Permisos.SoloPuedeONo).ToList();
+        // Solo «Puede» o «No» donde la caja no tiene ventana para autorizar (2026-10-15 y auditoría 2, A9-05): lo que quedó en «Con
+        // autorización» pasa a lo que dice Permisos.Normalizado («No», salvo «Quitar un producto», que pasa a «Puede»).
+        var sinVentana = Permisos.Acciones.Where(Permisos.SoloPuedeONo).ToList();
         var corregidos = await db.PermisosUsuario
-            .Where(p => p.Nivel == NivelPermiso.RequiereAutorizacion && administracion.Contains(p.Accion)).ToListAsync(ct);
+            .Where(p => p.Nivel == NivelPermiso.RequiereAutorizacion && sinVentana.Contains(p.Accion)).ToListAsync(ct);
         foreach (var permiso in corregidos)
-            permiso.Nivel = NivelPermiso.NoPermitido;
+            permiso.Nivel = Permisos.Normalizado(permiso.Permiso).Nivel;
 
         // La primera cuenta: la del dueño que se dio de alta primero (los Id llevan la fecha de alta).
         var primera = false;

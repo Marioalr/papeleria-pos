@@ -11,13 +11,31 @@
    el lector escanea en «Cuántos llegaron» o en el costo (data-rafaga, caja.js) no se toma como número: es el siguiente.
    2026-11-21 (el dueño): F10 en el código abre «Buscar por nombre» (ElegirProducto), como F10 «Buscar» en la venta; y quien ve los
    costos pasa con Enter de «Cuántos llegaron» a «Costo de cada pieza», y con Enter ahí agrega (sin costo a la vista, Enter en
-   «Cuántos llegaron» agrega, como antes). *@
+   «Cuántos llegaron» agrega, como antes).
+   Terminar el puente con eleventa (sección 6): en el piloto, arriba va la franja del «Interruptor con eleventa» (Alt+E). Sin él prendido la
+   pantalla se ve, pero no agrega: una línea dice cómo prenderlo. Si se apaga a media captura, la caja principal no guarda y aquí se ofrece
+   prenderlo otra vez, con lo tecleado a salvo (SeApagoAMediaCaptura). *@
 @implements IAsyncDisposable
 @inject ClienteCaja Cliente
 @inject ModuloCaja Js
 
 <div class="vn-agregar">
+    <FranjaDelInterruptor @ref="_franja" Caja="Caja" Sesion="Sesion" Pantalla="PantallaDelInterruptor.AgregarInventario"
+                          Apagado="Eleventa manda: lo de esta pantalla se hace allá. Para hacerlo aquí, préndelo." AlCambiar="AlCambiarElInterruptor"
+                          AlSoltar="AlSoltarElInterruptorAsync" />
     <ElegirProducto @ref="_elegir" SucursalId="Caja.SucursalId" Accion="Este" AlElegir="ElegirAsync" CursorEnElCodigo="false" />
+    @if (_seApago is { } seApago)
+    {
+        <SeApagoAMediaCaptura Mensaje="@seApago" Franja="_franja" AlPrender="PrendidoOtraVez" AlSalir="SalirSinGuardar" />
+    }
+    else if (_franja?.Estado is { EnElPiloto: true, Estado: EstadoDelInterruptor.TerminandoDeMandar })
+    {
+        <p id="agregar-sin-interruptor" class="vn-agregar-vacio">Mientras termina de mandar, aquí no se agrega. Si hace falta, préndelo otra vez arriba (Alt+E).</p>
+    }
+    else if (_franja?.NoCaptura == true)
+    {
+        <p id="agregar-sin-interruptor" class="vn-agregar-vacio">Con el interruptor apagado no se agrega aquí: préndelo arriba (Alt+E), o hazlo en eleventa.</p>
+    }
 
     @if (_producto is { } p)
     {
@@ -63,7 +81,7 @@
             </button>
         </section>
     }
-    else
+    else if (_franja?.NoCaptura != true)
     {
         <p class="vn-agregar-vacio">Escanea o escribe el código del producto y Enter (o F10, «Buscar por nombre»); luego cuántos llegaron y Enter.</p>
     }
@@ -163,6 +181,10 @@
     private string? _enfocar;
     private ElegirProducto? _elegir;
     private DotNetObjectReference<AgregarInventario>? _referencia;
+    private FranjaDelInterruptor? _franja;
+
+    /// <summary>La caja principal no guardó porque el interruptor se apagó (M8): lo que dijo; vacío, nada.</summary>
+    private string? _seApago;
 
     /// <summary>Lo que se está guardando: lo que se elige o se escanea mientras tanto espera su respuesta.</summary>
     private Task? _guardando;
@@ -244,6 +266,12 @@
     {
         if (!await DespuesDeLoQueSeGuardaAsync())
             return;
+        // Sin el interruptor prendido no se captura (lo dice la línea de arriba): el cursor se queda en el código.
+        if (_franja?.NoCaptura == true || _seApago is not null)
+        {
+            _enfocar = _seApago is null ? "#codigo-compra" : null;
+            return;
+        }
         (_error, _aviso) = (null, null);
         try
         {
@@ -404,6 +432,12 @@
             _error = texto;
             await CargarHoyAsync();
         }
+        catch (ErrorCaja ex) when (ex.Codigo == TextosDelInterruptor.CodigoApagado && !_cerrada)
+        {
+            // El interruptor se apagó a media captura: no se agregó, y lo tecleado se queda para prenderlo otra vez (M8).
+            Visto.Contestada(solicitud);
+            _seApago = ex.Message;
+        }
         catch (ErrorCaja ex)
         {
             // Lo dijo el servicio: no se agregó. Si ni llegó a la caja principal, lo de antes con ese Id sigue sin saberse.
@@ -421,6 +455,27 @@
             (_ocupado, _guardando) = (false, null);
             guardando.SetResult();
         }
+    }
+
+    /// <summary>Cambió el interruptor: la línea de arriba dice si aquí se agrega.</summary>
+    private void AlCambiarElInterruptor(InterruptorDto _) => StateHasChanged();
+
+    /// <summary>Tras Alt+E (se prendió, se apagó o se canceló), el cursor regresa a donde se captura.</summary>
+    private async Task AlSoltarElInterruptorAsync() => await Js.EnfocarAsync(_producto is null ? "#codigo-compra" : "#agregar-cantidad");
+
+    /// <summary>Ya prendido otra vez: lo tecleado sigue, falta agregarlo (no se guarda solo).</summary>
+    private void PrendidoOtraVez()
+    {
+        _seApago = null;
+        _aviso = "Ya está prendido otra vez: revisa lo que tecleaste y agrégalo con Enter.";
+        _enfocar = _producto is null ? "#codigo-compra" : "#agregar-cantidad";
+    }
+
+    /// <summary>Sale sin guardar: lo tecleado se descarta.</summary>
+    private void SalirSinGuardar()
+    {
+        (_seApago, _producto, _paquete, _cantidad, _costo, _costoPuesto) = (null, null, null, "", "", "");
+        _enfocar = "#codigo-compra";
     }
 
     /// <summary>

@@ -1,3 +1,5 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using PapeleriaPos.Nucleo;
 
 namespace PapeleriaPos.Impresiones;
@@ -103,6 +105,42 @@ public class TrabajoImpresion
     /// documento, que no sube al central. Sin número todavía (escrita por fuera de EF, hasta que arranque el servicio), «una impresión».
     /// </summary>
     public static string NombreEnTexto(int? numeroDelDia) => numeroDelDia is { } n ? $"«Impresión {n}»" : "una impresión";
+
+    /// <summary>
+    /// Lo que se queda en lugar del nombre del documento de un cliente unos días después de cobrarlo o de dejarlo como no vendido (auditoría 2,
+    /// A6-15), como la miniatura. Si el nombre parecía un servicio (<see cref="ServiciosReconocidos.De"/>), el de <see cref="NombreDeServicio"/>.
+    /// </summary>
+    public const string NombreQuitado = "(nombre quitado)";
+
+    /// <summary>
+    /// El nombre que se queda por cada servicio reconocido: uno que <see cref="ServiciosReconocidos.De"/> reconoce como el mismo servicio, para
+    /// que el reporte de las impresiones los siga contando después de quitar el nombre de verdad (que puede llevar la CURP del cliente).
+    /// </summary>
+    private static readonly Dictionary<string, string> NombresDeServicio = new(StringComparer.Ordinal)
+    {
+        [ServiciosReconocidos.Curp.Clave] = "CURP",
+        [ServiciosReconocidos.ReciboCfe.Clave] = "Recibo CFE",
+        [ServiciosReconocidos.ActaNacimiento.Clave] = "Acta de nacimiento",
+        [ServiciosReconocidos.ConstanciaSat.Clave] = "Constancia de situación fiscal",
+        [ServiciosReconocidos.VigenciaImss.Clave] = "Vigencia de derechos IMSS",
+        [ServiciosReconocidos.Cita.Clave] = "Cita verificación",
+    };
+
+    /// <summary>El nombre que se queda para ese servicio (<see cref="NombresDeServicio"/>); <see cref="NombreQuitado"/> si no tiene uno.</summary>
+    public static string NombreDeServicio(ServicioReconocido servicio) => NombresDeServicio.GetValueOrDefault(servicio.Clave, NombreQuitado);
+
+    /// <summary>Todos los que puede dejar <see cref="NombreNeutro"/>: lo que ya tiene uno de estos no se vuelve a revisar.</summary>
+    public static IReadOnlyList<string> NombresNeutros { get; } = [NombreQuitado, .. NombresDeServicio.Values.Distinct()];
+
+    /// <summary>
+    /// El nombre sin nada del cliente: el del servicio que parecía, o <see cref="NombreQuitado"/>. El de un trabajo del panel de los trámites
+    /// («T-0042 · CURP») ya es del POS y se queda igual (así el reporte tampoco lo cuenta como servicio, que se cobró con su producto).
+    /// </summary>
+    /// <param name="caras">Las que salieron, si se saben: con más de <see cref="ServiciosReconocidos.MaximoCaras"/> no es servicio.</param>
+    public static string NombreNeutro(string? documento, int? caras) =>
+        TrabajoDeTramite.SeLlamaComoUnTramite(documento) ? documento!
+        : ServiciosReconocidos.De(documento, caras) is { } servicio ? NombreDeServicio(servicio)
+        : NombreQuitado;
 
     public string? UsuarioWindows { get; set; }
     public DateTime ImpresoUtc { get; set; }
@@ -348,6 +386,7 @@ public class TrabajoImpresion
         CarasContadas = contadas;
         if (Caras <= 0 || contadas >= Caras)
             return;
+        GuardarSinVerificar();
         var f = (double)contadas / Caras;
         (TintaC, TintaM, TintaY, TintaK) = (TintaC * f, TintaM * f, TintaY * f, TintaK * f);
         long Escalar(long centavos) => (long)Math.Round(centavos * f, MidpointRounding.AwayFromZero);
@@ -356,6 +395,97 @@ public class TrabajoImpresion
         CarasColor = Math.Min(CarasColor, contadas);
     }
 
+    /// <summary>La propiedad de <see cref="DetalleJson"/> con lo de antes de escalar (<see cref="GuardarSinVerificar"/>).</summary>
+    public const string SinVerificar = "SinVerificar";
+
+    /// <summary>
+    /// Antes de escalar por las caras contadas (2026-12-09, aprobado por la revisora): la tinta, los tres costos y las caras a color como se
+    /// midieron, en <see cref="DetalleJson"/> bajo «SinVerificar». Hoy nada los lee; quedan para que una cuenta que llegue tarde (una foto lenta
+    /// en la L5590) pueda volver a poner el costo. Se agrega al objeto que ya está, sin tocar lo demás («Ajustes», «Paginas», «Margen»). Si el
+    /// detalle no es un objeto JSON, o ya lo tiene, no se hace nada y el escalado sigue como siempre: nunca truena.
+    /// </summary>
+    private void GuardarSinVerificar()
+    {
+        try
+        {
+            if (JsonNode.Parse(DetalleJson) is not JsonObject detalle || detalle.ContainsKey(SinVerificar))
+                return;
+            detalle[SinVerificar] = new JsonObject
+            {
+                ["TintaC"] = TintaC, ["TintaM"] = TintaM, ["TintaY"] = TintaY, ["TintaK"] = TintaK,
+                ["CostoTintaCentavos"] = CostoTintaCentavos, ["CostoPapelCentavos"] = CostoPapelCentavos, ["CostoOtrosCentavos"] = CostoOtrosCentavos,
+                ["CarasColor"] = CarasColor,
+            };
+            DetalleJson = detalle.ToJsonString(ComoSeEscribe);
+        }
+        catch (Exception)
+        {
+            // Lo guardado es un extra: sin él, el trabajo se escala como siempre.
+        }
+    }
+
+    private static readonly JsonSerializerOptions ComoSeEscribe = new() { WriteIndented = true };
+
+    /// <summary>
+    /// Caras que la impresora contó tarde (A3, 2026-12-09; <see cref="Medicion.CortosPendientes"/>): suben <see cref="CarasContadas"/>, hasta
+    /// <see cref="Caras"/>. Mientras está por cobrar (o en un trámite), el costo y la tinta vuelven a lo que salió, desde lo guardado en «SinVerificar» (si no
+    /// está, se quedan). Ya cobrado, solo cambia la cuenta: el costo se queda como se cobró, igual que en la venta. Resuelto por una persona
+    /// («No vendida» o «Cobrar lo que salió») no cambia nada. El precio nunca. Devuelve cuántas caras se le acreditaron.
+    /// </summary>
+    public int AcreditarCarasTardias(int caras)
+    {
+        if (caras <= 0 || CarasContadas is not { } antes || antes >= Caras || Resuelto)
+            return 0;
+        var ahora = Math.Min(Caras, antes + caras);
+        CarasContadas = ahora;
+        // Por cobrar, o en un trámite (su costo no se copia a una venta: el reporte lo lee del trabajo), el costo vuelve; cobrada, se queda
+        // como se cobró (revisión del #401).
+        if (Cobro is EstadoCobroImpresion.PorCobrar or EstadoCobroImpresion.EnTramite && LoDeAntes() is { } o)
+        {
+            var f = (double)ahora / Caras;
+            (TintaC, TintaM, TintaY, TintaK) = (o.TintaC * f, o.TintaM * f, o.TintaY * f, o.TintaK * f);
+            long Escalar(long centavos) => (long)Math.Round(centavos * f, MidpointRounding.AwayFromZero);
+            (CostoTintaCentavos, CostoPapelCentavos, CostoOtrosCentavos) =
+                (Escalar(o.CostoTintaCentavos), Escalar(o.CostoPapelCentavos), Escalar(o.CostoOtrosCentavos));
+            CostoCentavos = CostoTintaCentavos + CostoPapelCentavos + CostoOtrosCentavos;
+            CarasColor = Math.Min(o.CarasColor, ahora);
+        }
+        return ahora - antes;
+    }
+
+    /// <summary>Una persona ya lo resolvió como «no salió»: «No vendida», o «Cobrar lo que salió».</summary>
+    public bool Resuelto => Cobro == EstadoCobroImpresion.NoVendida || PrecioCompletoCentavos is not null;
+
+    private sealed record ComoSeMidio(double TintaC, double TintaM, double TintaY, double TintaK, long CostoTintaCentavos, long CostoPapelCentavos,
+        long CostoOtrosCentavos, int CarasColor);
+
+    /// <summary>Lo que guardó <see cref="GuardarSinVerificar"/>; vacío si no está o no se puede leer.</summary>
+    private ComoSeMidio? LoDeAntes()
+    {
+        try
+        {
+            return JsonNode.Parse(DetalleJson) is JsonObject detalle && detalle[SinVerificar] is JsonObject guardado
+                ? guardado.Deserialize<ComoSeMidio>()
+                : null;
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Lo que dice «Revisar hojas» en F2 cuando la impresora contó menos caras. No da por hecho un atasco: una impresión lenta (una foto en la
+    /// L5590) puede salir después de que se cerró la cuenta (2026-12-09, propuesta aprobada por la revisora). Quien cobra ve la hoja.
+    /// </summary>
+    public static string RevisarHojas(int contadas, int caras) => contadas == 0
+        ? $"La impresora contó 0 de {caras} caras. Si salió completa, cóbrala como siempre; si no salió nada, márcala como no vendida."
+        : $"La impresora contó {contadas} de {caras} caras. Si salió completa, cóbrala como siempre; si faltaron caras, cobra lo que salió.";
+
+    /// <summary>Por qué «solo lo que salió» no se puede con cero caras contadas.</summary>
+    public const string NoContoNinguna =
+        "La impresora no contó ninguna cara. Si salió completa, cóbrala como siempre; si no salió nada, márcala como no vendida.";
+
     /// <summary>Con un atasco o una cancelación, se cobran solo las caras que salieron (el precio lo calcula quien llama).</summary>
     public void CobrarSoloLoQueSalio(long precioCentavos)
     {
@@ -363,7 +493,7 @@ public class TrabajoImpresion
             throw new InvalidOperationException($"«{Documento}» ya no está por cobrar.");
         if (!FaltaronCaras || CarasContadas == 0)
             throw new InvalidOperationException(CarasContadas == 0
-                ? "No salió ninguna cara: márcala como no vendida (atasco)."
+                ? NoContoNinguna
                 : "La impresora contó todas las caras de este trabajo.");
         if (PrecioCompletoCentavos is not null)
             throw new InvalidOperationException("Ya se cobra solo lo que salió.");

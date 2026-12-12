@@ -24,7 +24,13 @@ public sealed class FactConTerminalVirtualAttribute : FactAttribute
 /// </summary>
 internal sealed class TerminalVirtual : IDisposable
 {
-    private const int LecturaEscritura = 2, SinTerminalDeControl = 0x100;
+    /// <summary>
+    /// O_RDWR, O_NOCTTY y O_CLOEXEC de Linux. El último: un programa que otra prueba lance mientras la terminal está abierta no se
+    /// queda con el lado maestro. Si se quedara con él, cerrarlo aquí no haría desaparecer la terminal hasta que ese programa
+    /// terminara: el lado esclavo seguiría vivo, sin datos, y una prueba que la cierra para que el puerto «desaparezca» vería un
+    /// puerto que sigue ahí.
+    /// </summary>
+    private const int LecturaEscritura = 2, SinTerminalDeControl = 0x100, NoPasaAProgramasNuevos = 0x80000;
 
     [DllImport("libc", SetLastError = true)]
     private static extern int posix_openpt(int flags);
@@ -53,7 +59,7 @@ internal sealed class TerminalVirtual : IDisposable
 
     public static TerminalVirtual Abrir()
     {
-        var maestro = posix_openpt(LecturaEscritura | SinTerminalDeControl);
+        var maestro = posix_openpt(LecturaEscritura | SinTerminalDeControl | NoPasaAProgramasNuevos);
         if (maestro < 0 || grantpt(maestro) != 0 || unlockpt(maestro) != 0)
             throw new IOException($"No se abrió la terminal virtual (errno {Marshal.GetLastPInvokeError()}).");
         var nombre = new byte[128];
@@ -187,6 +193,31 @@ public sealed class PuertoDeVerdadTests
             // La lectura del lector dice que falló (y el lector lo vuelve a buscar); antes regresaba 0, «nada llegó», cada vez.
             var fallo = Record.Exception(() => abierto.Leer(new byte[256], TimeSpan.FromMilliseconds(100)));
             Assert.True(fallo is IOException or ObjectDisposedException, $"Vuelta {vuelta}: leer no dijo que el puerto desapareció ({fallo?.GetType().Name ?? "regresó sin datos"}).");
+        }
+    }
+
+    [FactConTerminalVirtual]
+    public void Un_programa_que_se_lanza_con_la_terminal_abierta_no_la_mantiene_viva_al_cerrarla()
+    {
+        // Las pruebas de aquí cierran la terminal para que el puerto desaparezca. Hay otras pruebas que lanzan programas, y la suite corre
+        // clases a la par: si un programa lanzado justo entonces se quedara con el lado maestro, la terminal seguiría viva hasta que
+        // terminara, y leer regresaría sin datos en vez de decir que el puerto ya no está (la de arriba salió roja así, con la suite
+        // cargada). Aquí, a propósito: un programa que se lanza con la terminal abierta y sigue vivo cuando se cierra.
+        using var terminal = TerminalVirtual.Abrir();
+        var serie = new SerialPort(terminal.Esclavo);
+        serie.Open();
+        using var abierto = new PuertosDelSistema.Abierto(serie);
+        using var programa = Process.Start(new ProcessStartInfo("sleep", "60") { UseShellExecute = false })!;
+        try
+        {
+            terminal.Dispose();
+            var fallo = Record.Exception(() => abierto.Leer(new byte[256], TimeSpan.FromMilliseconds(100)));
+            Assert.True(fallo is IOException or ObjectDisposedException, $"Leer no dijo que el puerto desapareció ({fallo?.GetType().Name ?? "regresó sin datos"}).");
+        }
+        finally
+        {
+            programa.Kill();
+            programa.WaitForExit();
         }
     }
 }

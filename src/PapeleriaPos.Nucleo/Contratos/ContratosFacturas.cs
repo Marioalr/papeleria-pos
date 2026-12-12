@@ -135,8 +135,13 @@ public sealed record SolicitudImportarFactura(Guid UsuarioId, Guid SucursalId, s
 public sealed record RenglonDeFactura(Guid? Id, Guid? VarianteId, Guid? PresentacionId, long LlegoMilesimas, string? Nota);
 
 /// <summary>Lo que se revisó de una factura: todos sus renglones, como quedan, y qué se hace (como en los traspasos).</summary>
+/// <param name="SoloElDocumento">
+/// En el piloto con eleventa y el «Interruptor con eleventa» apagado: quien recibe eligió «Solo el documento: la mercancía se captura en
+/// eleventa con su F4» (terminar el puente, sección 6, respuesta 9 del dueño). Sin elegirlo, con el interruptor apagado no se recibe: la
+/// pantalla pregunta.
+/// </param>
 public sealed record SolicitudRecibirFactura(
-    Guid UsuarioId, Guid SucursalId, IReadOnlyList<RenglonDeFactura> Renglones, PasoDeRecepcion Paso, Guid? CajaId = null);
+    Guid UsuarioId, Guid SucursalId, IReadOnlyList<RenglonDeFactura> Renglones, PasoDeRecepcion Paso, Guid? CajaId = null, bool SoloElDocumento = false);
 
 /// <summary>De qué producto es una variante.</summary>
 public sealed record ProductoDeVarianteDto(Guid ProductoId);

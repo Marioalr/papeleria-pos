@@ -350,20 +350,6 @@ public static class ApiCaja
             return Results.Ok(conEleventa is null ? cobrado : cobrado with { EsperaEleventaMs = (int)Math.Round(conEleventa.Espero.TotalMilliseconds) });
         });
 
-        api.MapGet("/cajas/{cajaId:guid}/ventas-del-dia", async (Guid cajaId, PosDbContext db) =>
-        {
-            var hoy = HoraMexico.ALocal(db.Reloj.GetUtcNow().UtcDateTime).Date;
-            var desde = HoraMexico.AUtc(hoy);
-            var ventas = await (from v in db.Ventas.Include(v => v.Lineas)
-                                join u in db.Usuarios on v.CajeroId equals u.Id
-                                where v.CajaId == cajaId && v.PagadaUtc >= desde
-                                select new { Venta = v, Cajero = u.Nombre }).ToListAsync();
-            return ventas.OrderByDescending(x => x.Venta.Folio)
-                .Select(x => new VentaDelDiaDto(x.Venta.Id, x.Venta.FolioTexto!, HoraMexico.ALocal(x.Venta.PagadaUtc!.Value), x.Venta.TotalCentavos,
-                    (int)x.Venta.NumeroDeArticulos, x.Cajero, x.Venta.Estado == EstadoVenta.Cancelada))
-                .ToList();
-        });
-
         // Reimprimir: con motivo si la regla lo pide, y queda en la bitácora.
         api.MapPost("/ventas/{ventaId:guid}/reimpresion", async (Guid ventaId, SolicitudReimpresion s, PosDbContext db, IOptions<OpcionesTicket> ticket) =>
         {

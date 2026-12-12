@@ -519,9 +519,9 @@ public sealed record HojaLlenaDto(int Numero, string Nombre, long TintaCentavos)
 /// <summary>Los consumibles propios de una impresora (2026-11-03): la tinta de la L5590 va en botellas y no usa los cartuchos de la sucursal.</summary>
 /// <param name="Numero">El de la impresora.</param>
 /// <param name="Tintas">Negro, Cian, Magenta y Amarillo: el precio de cada botella (o cartucho) y lo que rinde.</param>
-/// <param name="CajaMantenimiento">El precio de su caja de mantenimiento; vacío: no tiene.</param>
+/// <param name="CajaMantenimiento">El precio de su caja de mantenimiento; vacío: no está en sus costos (no se cobra).</param>
 /// <param name="Faltan">Los precios que le faltan (en cero).</param>
-/// <param name="PaginasPorCaja">Las caras que dura su caja de mantenimiento; vacío: no tiene.</param>
+/// <param name="PaginasPorCaja">Las caras que dura su caja de mantenimiento; vacío: no está en sus costos (no se cobra).</param>
 /// <param name="Margenes">Sus propios márgenes (2026-11-08); vacío: los de la sucursal.</param>
 public sealed record ConsumiblesImpresoraDto(
     int Numero, string Nombre, PerfilImpresora Perfil, IReadOnlyList<CartuchoCostoDto> Tintas, decimal? CajaMantenimiento, IReadOnlyList<string> Faltan,
@@ -605,6 +605,35 @@ public sealed record SolicitudNuevaImpresora(Guid UsuarioId, string Nombre, Perf
 public sealed record SolicitudCambioImpresora(
     Guid UsuarioId, ConfiguracionImpresoraDto? Configuracion = null, string? Nombre = null, bool? Activa = null, AjustesContadorDto? Contador = null,
     double? FactorCotizacion = null);
+
+/// <summary>Qué se hizo en «Colas de esta PC» (2026-12-09), para la bitácora.</summary>
+public enum AccionColaDeCaja
+{
+    /// <summary>Cambió de qué impresora es la cola (o si se vigila).</summary>
+    Vigilar,
+
+    /// <summary>Se activó «Conservar documentos impresos».</summary>
+    Conservar,
+
+    /// <summary>Se quitó «Conservar documentos impresos».</summary>
+    QuitarConservar,
+
+    /// <summary>Se borraron los documentos ya impresos que la cola guardaba.</summary>
+    BorrarImpresos,
+}
+
+/// <summary>
+/// Lo que se hizo en «Colas de esta PC» de una caja (2026-12-09), solo para anotarlo en la bitácora: la configuración vive en el caja.json
+/// de esa PC. El texto lo arma el servicio con estos campos; nunca lleva nombres de documentos, solo cuentas.
+/// </summary>
+/// <param name="Antes">El número de impresora de antes; vacío: no se vigilaba.</param>
+/// <param name="Despues">El de después; vacío: ya no se vigila.</param>
+/// <param name="Quedo">Si quedó (con «Conservar» o al borrar: si Windows lo dejó).</param>
+/// <param name="Borrados">Al borrar: cuántos se quitaron.</param>
+/// <param name="Quedaron">Al borrar: cuántos no dejó quitar Windows.</param>
+public sealed record SolicitudColaDeCaja(
+    Guid UsuarioId, Guid CajaId, string Cola, AccionColaDeCaja Accion, int? Antes = null, int? Despues = null, bool Quedo = true, int Borrados = 0,
+    int Quedaron = 0);
 
 /// <param name="Canal">Negro, Cian, Magenta o Amarillo.</param>
 /// <param name="Observado">Puntos de nivel que bajó el cartucho en la impresora.</param>
@@ -728,7 +757,48 @@ public sealed record ImpresionesPorPeriodoDto(
     IReadOnlyList<NoVendidasPorMotivoDto> NoVendidas, IReadOnlyList<HojasQueFaltaronDto> Faltaron, IReadOnlyList<TrabajoDelPeriodoDto> Trabajos,
     IReadOnlyList<ServicioDelPeriodoDto>? Servicios = null, IReadOnlyList<ServiciosPorTipoDto>? ServiciosPorTipo = null,
     IReadOnlyList<ReconocidosPorTipoDto>? Reconocidos = null,
-    IReadOnlyList<PrecioCambiadoDelPeriodoDto>? PreciosCambiados = null, BitacoraDeCopiasDto? Bitacora = null);
+    IReadOnlyList<PrecioCambiadoDelPeriodoDto>? PreciosCambiados = null, BitacoraDeCopiasDto? Bitacora = null, CuadreConElCorteDto? Cuadre = null);
+
+/// <summary>
+/// Cómo se llega del «Cobrado» de Impresiones por período al «Impresiones» del corte de esos días (auditoría 2, A8-07). El reporte cuenta por el
+/// día en que se imprimió; el corte suma, por el día en que se cobró, los renglones «Impresiones» y «Copias» de las ventas (las pagadas, no las
+/// canceladas), y los servicios con su producto (CURP, RECIBO, ACTA) van en su propio renglón. Cada paso se explica; lo que no, queda en
+/// <see cref="PorRevisar"/>. Son precios, no costos: lo ve todo el que ve el reporte.
+/// </summary>
+/// <param name="CobradoDeLoImpreso">El «Cobrado» del reporte: lo impreso en estos días que ya se cobró.</param>
+/// <param name="CobradoOtroDia">De eso, lo que se cobró en una venta de otro día (después).</param>
+/// <param name="CuantasCobradasOtroDia">Cuántas impresiones son.</param>
+/// <param name="ImpresoOtroDia">Lo impreso otro día que se cobró en una venta de estos días.</param>
+/// <param name="CuantasImpresasOtroDia">Cuántas impresiones son.</param>
+/// <param name="CobradoEnEstosDias">Las impresiones cobradas en las ventas de estos días: el «Cobrado» contado por el día en que se cobró.</param>
+/// <param name="ConSuProducto">De eso, lo de los servicios que se cobraron con su producto (CURP, RECIBO, ACTA), en su propio renglón.</param>
+/// <param name="DeControlPrint">Lo de la cola de Control Print cobrado en esas ventas, que va en los mismos renglones.</param>
+/// <param name="Devuelto">
+/// Renglones «Impresiones» y «Copias» de esas ventas que después se devolvieron: el corte los cuenta en la venta (y los resta en las
+/// devoluciones), y sus impresiones volvieron a estar por cobrar.
+/// </param>
+/// <param name="EnElCorte">Los renglones «Impresiones» y «Copias» de las ventas de estos días: lo que suma el corte de esos días.</param>
+/// <param name="VentasPorRevisar">
+/// Las ventas en que no cuadra (hasta <see cref="CuadreConElCorteDto.MaximoPorRevisar"/>, de la más vieja a la más nueva): con todo en orden, ninguna.
+/// </param>
+public sealed record CuadreConElCorteDto(
+    long CobradoDeLoImpreso, long CobradoOtroDia, int CuantasCobradasOtroDia, long ImpresoOtroDia, int CuantasImpresasOtroDia, long CobradoEnEstosDias,
+    long ConSuProducto, long DeControlPrint, long Devuelto, long EnElCorte, IReadOnlyList<VentaQueNoCuadraDto> VentasPorRevisar)
+{
+    /// <summary>Cuántas ventas que no cuadran se enseñan.</summary>
+    public const int MaximoPorRevisar = 20;
+
+    /// <summary>
+    /// Lo que ninguno de los pasos explica: el corte menos lo que las impresiones dicen que se cobró. Con todo en orden es cero. Si no, es para
+    /// revisar: un renglón que no lleva lo que dicen sus impresiones (una impresión que se cambió después de cobrarse, por ejemplo).
+    /// </summary>
+    public long PorRevisar => EnElCorte - (CobradoEnEstosDias - ConSuProducto + DeControlPrint + Devuelto);
+}
+
+/// <summary>Una venta de esos días en que el renglón «Impresiones» (o «Copias») no lleva lo que dicen sus impresiones (A8-07).</summary>
+/// <param name="EnElRenglon">Lo que llevan sus renglones «Impresiones» y «Copias»: lo que cuenta el corte.</param>
+/// <param name="DeSusImpresiones">Lo que dicen sus impresiones (sin las de un servicio con su producto, con lo de Control Print y lo devuelto).</param>
+public sealed record VentaQueNoCuadraDto(Guid VentaId, string Folio, DateTime CobradaLocal, long EnElRenglon, long DeSusImpresiones);
 
 /// <summary>
 /// La bitácora de copias y de lo impreso sin PC (docs/propuestas/cuenta-de-copias.md, paso 1): solo con «Rastreo de copias» encendido en la
@@ -935,6 +1005,16 @@ public static class TextosDeImpresionesPorPeriodo
 
     public const string Piloto =
         "En el piloto, solo lo que se imprimió desde la caja 2: lo de la caja principal sigue en Control Print.";
+
+    /// <summary>Por qué el «Cobrado» de este reporte no es el «Impresiones» del corte (A8-07).</summary>
+    public const string ComoCuadra =
+        "El corte suma, por el día en que se cobró, los renglones «Impresiones» y «Copias» de las ventas. Este reporte cuenta por el día en que se "
+        + "imprimió, y los servicios con su producto (CURP, RECIBO, ACTA) van en su propio renglón del ticket: por eso los dos números no son iguales.";
+
+    /// <summary>Lo que dice el reporte si al cuadrar con el corte queda algo sin explicar (A8-07).</summary>
+    public static string PorRevisar(string monto) =>
+        $"Quedan {monto} sin explicar entre las impresiones y el corte: en estas ventas, el renglón no lleva lo que dicen sus impresiones (una que "
+        + "se cambió después de cobrarse, por ejemplo). Revísalas.";
 }
 
 // ── Las hojas en las charolas (2026-11-28) ──────────────────────────────────

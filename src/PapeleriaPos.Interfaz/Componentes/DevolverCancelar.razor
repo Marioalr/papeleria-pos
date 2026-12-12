@@ -106,6 +106,11 @@ else
                             }
                         </td>
                     </tr>
+                    @if (ConSuPromocion(l) is { } conSuPromocion)
+                    {
+                        @* Un 3×2 o un segundo a mitad (D13, auditoría 2, A13-02): lo que se regresa no es la parte proporcional. *@
+                        <tr class="devolver-promocion"><td colspan="6" class="nota">@conSuPromocion</td></tr>
+                    }
                 }
             </table>
         </div>
@@ -385,14 +390,44 @@ else
                 continue;
             var milesimas = (long)Math.Round(cantidad * 1000);
             lineas.Add(new LineaDevolucionSolicitada(l.LineaId, milesimas, !_danados.Contains(l.LineaId)));
-            // Igual que quien la hace, para que la autorización cuadre: en proporción y redondeado sobre lo ya devuelto
-            // (CalculoDevolucion). De un ticket de eleventa, el puente lo hace con lo que de verdad ya salió (2026-10-24).
-            var (antes, parte, todo) = (new Cantidad(l.CantidadDevueltaMilesimas), new Cantidad(milesimas), new Cantidad(l.CantidadMilesimas));
-            monto += l.DevueltoCentavos is { } yaSalio
-                ? CalculoDevolucion.ParteDe(l.ImporteCentavos, antes, parte, todo, yaSalio)
-                : CalculoDevolucion.ParteDe(l.ImporteCentavos, antes, parte, todo);
+            monto += LoQueSeRegresa(l, milesimas);
         }
         return (lineas, monto, lineas.Count == 0 ? "Escribe cuánto se devuelve de cada artículo." : null);
+    }
+
+    /// <summary>
+    /// Lo que se regresa de una línea, igual que quien la hace, para que la autorización cuadre: en proporción y redondeado sobre lo ya
+    /// devuelto (CalculoDevolucion). De un ticket de eleventa, el puente lo hace con lo que de verdad ya salió (2026-10-24); de una línea
+    /// con promoción, también. De un 3×2 o un segundo a mitad, lo cobrado menos lo que vale lo que se queda (D13, auditoría 2, A13-02).
+    /// </summary>
+    private static long LoQueSeRegresa(LineaDevolucionDto l, long milesimas)
+    {
+        var (antes, parte, todo) = (new Cantidad(l.CantidadDevueltaMilesimas), new Cantidad(milesimas), new Cantidad(l.CantidadMilesimas));
+        return l.Promocion is { } grupos ? grupos.Parte(l.ImporteCentavos, todo, antes, parte, l.YaDevueltoCentavos ?? 0)
+            : (l.DevueltoCentavos ?? l.YaDevueltoCentavos) is { } yaSalio ? CalculoDevolucion.ParteDe(l.ImporteCentavos, antes, parte, todo, yaSalio)
+            : CalculoDevolucion.ParteDe(l.ImporteCentavos, antes, parte, todo);
+    }
+
+    /// <summary>
+    /// La línea gris debajo de un artículo con un 3×2 o un segundo a mitad, cuando lo que se regresa no es la parte proporcional (D13,
+    /// auditoría 2, A13-02): «Se queda con 2: ya no alcanza el 3×2. Se le regresan $0.00.» Vacía si no aplica.
+    /// </summary>
+    private string? ConSuPromocion(LineaDevolucionDto l)
+    {
+        if (l.Promocion is not { } grupos || !_cantidades.TryGetValue(l.LineaId, out var texto) || Formato.LeerCantidad(texto) is not { } cantidad
+            || cantidad <= 0)
+            return null;
+        var milesimas = (long)Math.Round(cantidad * 1000);
+        var (antes, parte, todo) = (new Cantidad(l.CantidadDevueltaMilesimas), new Cantidad(milesimas), new Cantidad(l.CantidadMilesimas));
+        var queda = todo - antes - parte;
+        var monto = LoQueSeRegresa(l, milesimas);
+        if (queda.Milesimas < 0 || monto == CalculoDevolucion.ParteDe(l.ImporteCentavos, antes, parte, todo))
+            return null;
+        return queda.EsPositiva
+            ? $"Se queda con {Formato.Numero(queda.Milesimas / 1000m)}: "
+                + (grupos.Alcanza(queda) ? $"le sigue tocando {grupos.Texto}" : $"ya no alcanza {grupos.Texto}")
+                + $". Se le regresan {Formato.Dinero(monto)}."
+            : $"Con esto devuelve todo lo que quedaba: se le regresan {Formato.Dinero(monto)}.";
     }
 
     /// <summary>El botón dice cuánto se regresa antes de oprimirlo, como «Cobrar exacto» al cobrar.</summary>

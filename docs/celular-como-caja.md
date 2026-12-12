@@ -803,7 +803,7 @@ del «piloto automático» (el POS que pide qué contar) ni lo prende.
 | Presentaciones | Cada renglón va con su presentación: 2 «Caja 12» son 24 piezas. Varios renglones del mismo producto (2 cajas y 5 sueltas) **se suman**: 29 | Como el ticket del celular |
 | Lo vendido entre contar y aceptar | Queda **lo contado + lo que se movió desde que se contó** (lo vendido resta, lo que entró suma): contó 15, se vendieron 3, quedan 12. La caja lo enseña («Desde que se contó», «Quedará») | Es la regla del conteo completo (`EsperadoDe`): la diferencia es contra lo que decía el sistema al contar, y lo vendido después sigue contando |
 | La hora de contar | `contadoUtc` del celular; sin ella, cuando llega; si viene «en el futuro» (reloj adelantado), cuando llega. Más de 7 días: no se recibe (`contado-viejo`). Desde 2026-11-27: con `enviadoUtc` (la hora del celular al mandar) se corrige su reloj, y cada renglón puede traer su `contadoUtc` (su último escaneo), que vale para ese producto | Lo vendido desde entonces se cuenta desde esa hora |
-| Dos listas con el mismo producto | **Gana la que se contó al final**, se acepten en el orden que sea. Si al aceptar una ya hay algo más nuevo de ese producto (otra lista contada después y aceptada, el conteo del día, el conteo completo o un ajuste hechos después), ese producto **no se aplica** y la caja dice por qué («Ya se contó después…») | Lo más nuevo es lo que se vio. Lo aplicado por listas más viejas no cuenta como «movido desde que se contó» |
+| Dos listas con el mismo producto | **Gana la que se contó al final**, se acepten en el orden que sea. Si al aceptar una ya hay algo más nuevo de ese producto (otra lista contada después y aceptada, el conteo del día, el conteo completo o un ajuste hechos después), ese producto **no se aplica** y la caja dice por qué («Ya se contó después…»). Al abrir la nueva, cada producto que otra lista ya aceptada contó en los últimos 14 días dice cuándo y cuánto quedó; solo avisa ([«Ya contado hace poco»](#ya-contado-hace-poco-2026-12-10)) | Lo más nuevo es lo que se vio. Lo aplicado por listas más viejas no cuenta como «movido desde que se contó» |
 | Dos personas, partes del mismo producto | No se suman entre listas: cada lista es un total | Que lo junten en una sola lista |
 | Quién contó | Opcional: el `usuarioId` de la sesión del celular (`POST /api/sesion`); si no viene o no existe, solo se sabe el celular | Los datos son de confianza (sin conteo a ciegas ni doble) |
 | El piloto con eleventa | **Se manda y se acepta, sin mover existencias** (2026-11-27; antes no se recibía). `para-contar` y `mandar-conteo` contestan como fuera del piloto. Al aceptarla en la caja, el POS lee eleventa en ese momento, calcula la diferencia de cada producto contra lo que dice eleventa y la deja **«por capturar en eleventa»**: no cambia existencias ni le escribe nada a eleventa. Ver [«En el piloto con eleventa: la lista por capturar»](#en-el-piloto-con-eleventa-la-lista-por-capturar-2026-11-27) | El inventario se lleva en eleventa, y la lectura regresaría lo que se cambiara aquí. Es la «entrega 1» del plan del conteo hacia eleventa; escribirle el ajuste a eleventa viene después |
@@ -930,6 +930,29 @@ cambiaron a 9. Por capturar en eleventa: -3.»). Fuera del piloto `eleventa` no 
   («Esa lista ya se aplicó.» / «… ya se rechazó.»), 404 `no-esta` («Esa lista no es de esta caja.»), 400
   `vacio` («No queda ningún producto: si no se aplica nada, recházala.»), `otro-producto`, `cantidad`. En el piloto con eleventa,
   además, 409 `eleventa-no-contesta` al aceptar (abajo); `piloto-eleventa` ya no sale.
+
+### Ya contado hace poco (2026-12-10)
+
+Para la temporada de conteos (dueño, 2026-12-09: «Solo el aviso»). Dos listas con el mismo producto no se suman: gana la que se
+contó al final. Una lista que trae solo una parte (la bodega, o el segundo lugar del producto) deja la existencia con esa parte, y
+al abrirla la caja lo dice a tiempo. **Solo avisa:** no cambian lo que se aplica, lo que va a eleventa ni el teclado, y no hay
+configuración ni permiso nuevo.
+
+| Qué | Cómo queda |
+|---|---|
+| Qué cuenta | Otra lista del celular de la misma sucursal, aceptada en cualquiera de sus cajas, cuyo renglón de ese producto se aplicó: no se quitó ni se contó después, y no es de lo que nunca se aplicó en eleventa (no estaba allá, o eleventa no lo tomó). No cuentan las listas que esperan o se rechazaron, ni el conteo del día o el completo |
+| Cuándo | Contada en los 14 días antes de la hora en que se contó el producto en la nueva (días de 24 horas; el borde cuenta). De los dos lados vale la hora del renglón (su último escaneo) o, sin ella, la de su lista. Si hay varias, la más reciente |
+| Cuánto | Lo que quedó al aceptarla (lo que se corrigió en la caja), no lo que mandó el celular |
+| Dónde no sale | En lo que no se aplica (ya se contó después, no está en eleventa): eso ya dice por qué |
+
+**En la caja,** debajo del producto: «Ya se contó el 22/12 a las 10:42 con Celular de Luis: 12. Al aceptar, esta lista reemplaza
+ese conteo. Si aquí falta una parte, cuéntalo completo otra vez y escribe el total (queda ese total), o quítalo con Ctrl+Supr (se
+queda el conteo de antes).» Con el producto quitado, la nota dice «Ya se contó …: 12. Se queda ese conteo.» (y arriba, como
+siempre, «Quitado: no cambia.»); «Regresar» la deja como estaba. Arriba de la tabla: «3 productos de esta lista ya se contaron en los
+últimos 14 días: revisa su nota.» Al aceptarla, el «Listo…» agrega «…, 3 ya se habían contado en los últimos 14 días (quedó lo de
+esta lista)», con los que no se quitaron. El campo de la cantidad lleva `aria-describedby` a su nota. `GET …/conteos-recibidos/{conteoId}`
+trae en cada renglón `yaContado` (la primera frase, o `null`), con una sola consulta para toda la lista: no hay ruta nueva ni nada
+nuevo que suba al central.
 
 ### En el piloto con eleventa: la lista por capturar (2026-11-27)
 

@@ -705,9 +705,18 @@ public sealed record ReglaDto(AccionControlada Accion, Rol Rol, NivelPermiso Niv
 /// <param name="EsImpresiones">
 /// La línea de impresiones o la de un servicio registrado (2026-12-02): se devuelve completa (2026-10-25) y sus trabajos vuelven a estar por cobrar.
 /// </param>
+/// <param name="Promocion">
+/// La línea se cobró con un 3×2 o un segundo a mitad que todavía da su ahorro (D13, auditoría 2, A13-02): lo que se devuelve ahora es
+/// <c>PromocionPorGrupos.Parte(...)</c> con <paramref name="YaDevueltoCentavos"/>, como lo calcula el servicio. Vacía: en proporción.
+/// </param>
+/// <param name="YaDevueltoCentavos">
+/// De una línea cobrada con una promoción: lo que ya salió de ella con las devoluciones de antes. Con <paramref name="Promocion"/>, lo
+/// que se queda se calcula con ella; sin ella (cambió después del cobro), lo de ahora es <c>CalculoDevolucion.ParteDe(..., YaDevueltoCentavos)</c>.
+/// Vacío en las demás.
+/// </param>
 public sealed record LineaDevolucionDto(
     Guid LineaId, string Descripcion, long CantidadMilesimas, long CantidadDevueltaMilesimas, long ImporteCentavos, bool LlevaInventario,
-    long? DevueltoCentavos = null, bool EsImpresiones = false);
+    long? DevueltoCentavos = null, bool EsImpresiones = false, PromocionPorGrupos? Promocion = null, long? YaDevueltoCentavos = null);
 
 /// <param name="PuedeCancelar">
 /// Si su turno sigue abierto (después, solo devolución). En el piloto con eleventa, además, si se cobró hoy: el turno de
@@ -1288,10 +1297,18 @@ public sealed record MinimoYMaximoDto(long? MinimoMilesimas, long? MaximoMilesim
 /// Lo manda quien tiene «Agregar inventario» en «Puede», solo de mercancía; en el piloto con eleventa no se hace. Vacío o
 /// cero: sin inventario. Al leer la ficha no viene.
 /// </param>
+/// <param name="NombreEnEleventa">
+/// En el piloto con eleventa, cómo se llama allá una variante que ya está en eleventa (terminar el puente, sección 1): la ficha lo enseña
+/// de solo lectura, «En eleventa: …». Vacío si todavía no está allá o la lectura no lo ha traído. Al guardar no se lee.
+/// </param>
+/// <param name="EnEleventa">
+/// En el piloto, ya está en eleventa (tenga o no su candado): el código de su pieza no cambia desde aquí, ni con el interruptor con eleventa
+/// prendido, porque allá es la llave del producto (terminar el puente, sección 7). Se le pueden agregar otros.
+/// </param>
 public sealed record VarianteFichaDto(
     Guid? Id, string Descripcion, UnidadBase Unidad, bool Activa, IReadOnlyList<PresentacionFichaDto> Presentaciones, IReadOnlyList<PrecioFichaDto> Precios,
     decimal? Existencia = null, decimal? CostoPromedioCentavos = null, IReadOnlyList<ProveedorFichaDto>? Proveedores = null, bool DeEleventa = false,
-    MinimoYMaximoDto? MinimoYMaximo = null, long? CostoCentavos = null, long? HayMilesimas = null);
+    MinimoYMaximoDto? MinimoYMaximo = null, long? CostoCentavos = null, long? HayMilesimas = null, string? NombreEnEleventa = null, bool EnEleventa = false);
 
 /// <summary>La ficha de un producto en F3: lo que se edita junto (el producto, sus variantes, presentaciones, códigos y precios).</summary>
 /// <param name="Marca">Por nombre: si no existe, se da de alta.</param>
@@ -1300,8 +1317,8 @@ public sealed record VarianteFichaDto(
 /// cambia aquí (lo de cada variante y cada precio lo dicen sus <c>DeEleventa</c>). Vacío: todo se cambia aquí.
 /// </param>
 /// <param name="ProductoDeEleventa">
-/// En el piloto, el nombre y si se vende los pone la lectura: es de eleventa y de una sola variante. El departamento, no
-/// (2026-11-07: es de aquí).
+/// En el piloto, si se vende lo pone la lectura: es de eleventa y de una sola variante. El departamento, no (2026-11-07: es de aquí),
+/// y el nombre tampoco: se cambia aquí, y la lectura lo sigue mientras aquí no se renombre (terminar el puente, sección 1).
 /// </param>
 public sealed record FichaProductoDto(
     Guid? Id, string Nombre, Guid DepartamentoId, string? Marca, TipoProducto Tipo, Impuesto Impuesto, string? ClaveSat, bool Activo, bool PorCompletar,

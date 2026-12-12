@@ -247,12 +247,15 @@ public class ComprasApiTests(ServicioDePrueba servicio) : IClassFixture<Servicio
         var sinCosto = await AccionAsync(e, compra, "cerrar", e.Encargado);
         await Leer<CompraDto>(await RenglonAsync(e, compra, e.Encargado, b, b.Pieza, 2, 1400));
         var cerrada = await Leer<CompraDto>(await AccionAsync(e, compra, "cerrar", e.Encargado));
-        var otraVez = await AccionAsync(e, compra, "cerrar", e.Encargado);
+        var otraVez = await Leer<CompraDto>(await AccionAsync(e, compra, "cerrar", e.Encargado));
 
         Assert.Equal(HttpStatusCode.BadRequest, sinCosto.StatusCode);
         Assert.Contains("«Escuadra de prueba compras» llegó sin estar en la nota y no tiene costo", (await sinCosto.Content.ReadFromJsonAsync<ErrorDto>())!.Mensaje);
         Assert.Equal(2400, cerrada.TotalCentavos);
-        Assert.Equal(HttpStatusCode.BadRequest, otraVez.StatusCode);
+        Assert.Equal((EstadoCompra.Cerrada, cerrada.Id, 2400L), (otraVez.Estado, otraVez.Id, otraVez.TotalCentavos));
+        using var alcance = servicio.Fabrica.Services.CreateScope();
+        var db = alcance.ServiceProvider.GetRequiredService<PosDbContext>();
+        Assert.Equal(2, await db.MovimientosInventario.CountAsync(m => m.DocumentoId == compra.Id && m.Tipo == TipoMovimiento.Compra));
     }
 
     /// <summary>

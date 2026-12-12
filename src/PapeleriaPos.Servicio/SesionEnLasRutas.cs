@@ -60,7 +60,7 @@ public static class SesionEnLasRutas
     public static readonly IReadOnlySet<string> NoEsPersona = new HashSet<string>(StringComparer.Ordinal)
     {
         "id", "Id", "sucursalId", "SucursalId", "cajaId", "CajaId", "caja", "Caja", "turnoId", "TurnoId", "ventaId", "VentaId",
-        "varianteId", "VarianteId", "productoId", "PresentacionId", "departamentoId", "DepartamentoId", "PasarA", "compraId", "ordenId",
+        "varianteId", "VarianteId", "productoId", "ProductoDestinoId", "PresentacionId", "departamentoId", "DepartamentoId", "PasarA", "compraId", "ordenId",
         "OrdenId", "ProveedorId", "renglonId", "RenglonId", "conteoId", "capturaId", "revisionId", "lugarId", "OrigenId", "DestinoId",
         "Destino", "clienteId", "ClienteId", "abonoId", "cobroId", "movimientoId", "bitacoraId", "impresionId", "CopiasId", "servicioId",
         "chatId", "laBase", "AutorizacionId", "AutorizacionBajoCostoId", "AutorizacionDescuentoId", "AutorizacionCreditoId",
@@ -114,6 +114,8 @@ public static class SesionEnLasRutas
         ("POST", "/api/impresiones/cotizar", Trato.PorLaLlaveSoloConsulta, "Solo consulta"),
         ("GET", "/api/sucursales/{sucursalId:guid}/avisos", Trato.PorLaLlaveSoloConsulta,
             "Los avisos del «!», con la llave; los de «Para revisar» (#354) solo con la sesión de quien los pide"),
+        ("GET", "/api/turnos/{turnoId:guid}/resumen", Trato.PorLaLlaveSoloConsulta,
+            "La caja sin sesión lee la cuenta del turno sin ver lo esperado (A9-07); con usuarioId, compara"),
         ("POST", "/api/cajas/{cajaId:guid}/cobrar", Trato.PorLaLlave, "El celular"),
         ("POST", "/api/cajas/{cajaId:guid}/ventas/{ventaId:guid}/imprimir", Trato.PorLaLlave, "El celular"),
         ("POST", "/api/cajas/{cajaId:guid}/mandar-conteo", Trato.PorLaLlave, "El celular"),

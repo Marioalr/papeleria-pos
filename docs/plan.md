@@ -72,7 +72,7 @@
 | Pruebas | xUnit. Lo que el puente escribe en eleventa se prueba contra un Firebird 2.5 que corre en el CI (dueño, 2026-12-03, A3-01: «Opción a»; por hacer) |
 | Datos reales | Nunca entran al repositorio. Viven fuera de él, en `Documents\TPV` de la máquina de desarrollo |
 | Reglas por producto | **Pocas** (dueño, 2026-12-01): nada de casillas ni descuentos automáticos que valgan para un producto y no para otro. Lo que hay que conciliar (copias, lo impreso sin PC, servicios) va como números lado a lado en un reporte o una bitácora, y el dueño los lee. Una regla nueva, solo si no hay una opción más simple, y diciendo por qué ([bitácora de copias](propuestas/cuenta-de-copias.md)) |
-| Migración | El inventario **se depura** al pasar al POS nuevo: el catálogo y las existencias de eleventa son punto de partida, no se conservan tal cual. Si un producto cambia de nombre, el de eleventa queda como su sinónimo, para que el que se recuerda lo siga encontrando (2026-10-10). ~~Las existencias de arranque salen del conteo físico.~~ **Sin día D (dueño, 2026-11-28 y 2026-11-30):** eleventa se deja poco a poco y las existencias no se reemplazan de un jalón: se cuentan por partes, con el conteo cíclico ([catálogo único, decisión 5](propuestas/central-catalogo-unico.md#5-las-existencias-no-necesitan-día-d)). Antes, el piloto: la caja 2 vende con el POS nuevo y manda cada venta a eleventa, que sigue siendo el oficial (2026-10-10, [convivencia](migracion-eleventa.md#el-piloto-convivencia-con-eleventa)) |
+| Migración | El inventario **se depura** al pasar al POS nuevo: el catálogo y las existencias de eleventa son punto de partida, no se conservan tal cual. Si un producto cambia de nombre, el de eleventa queda como su sinónimo, para que el que se recuerda lo siga encontrando (2026-10-10); con la terminación del puente, cada variante guarda su nombre en eleventa y la búsqueda también lo encuentra por él, con la caja principal en línea ([terminar el puente](#2026-12-04-terminar-el-puente-con-eleventa)). ~~Las existencias de arranque salen del conteo físico.~~ **Sin día D (dueño, 2026-11-28 y 2026-11-30):** eleventa se deja poco a poco y las existencias no se reemplazan de un jalón: se cuentan por partes, con el conteo cíclico ([catálogo único, decisión 5](propuestas/central-catalogo-unico.md#5-las-existencias-no-necesitan-día-d)). Antes, el piloto: la caja 2 vende con el POS nuevo y manda cada venta a eleventa, que sigue siendo el oficial (2026-10-10, [convivencia](migracion-eleventa.md#el-piloto-convivencia-con-eleventa)) |
 | Diagnóstico | Se entrega en Excel, una hoja por análisis |
 | Precios | Precio al público con IVA incluido; el desglose de impuestos se guarda aparte. Precio por unidad base: el paquete cuesta las piezas que trae, salvo excepción. Por sucursal: pospuesto con la multisucursal (el modelo ya lo permite) |
 | Impuestos | IVA 16 %, 0 % o exento; sin IEPS |
@@ -136,6 +136,7 @@ central y la 7 quedan pospuestos.
    - El historial de eleventa va en tablas propias de "histórico importado", sin mezclarse con las ventas del POS
      (no tiene folios por caja, turnos ni cortes).
    - Los productos se importan como variantes sueltas; agruparlas ("Lapicero azul" + "Lapicero rojo") se hace después.
+     Con la terminación del puente, en la ficha: «Mover a otro producto…» ([abajo](#2026-12-04-terminar-el-puente-con-eleventa)).
 2. **Diagnóstico en Excel**, primero sobre los datos ficticios.
 3. **Al final, prueba con datos reales:** importación desde una copia de eleventa y el diagnóstico con esos datos.
    - Fechas de eleventa: vienen en hora local; se pasan a UTC con la zona de Ciudad de México (con horario de verano
@@ -504,7 +505,8 @@ la ventana de cobro y la barra de eleventa. El menú del usuario tiene «Cambiar
 a la entrada. Ctrl+U cambia de usuario también con una ventana o un panel abiertos, y F1 regresa a vender desde lo que va
 encima del ticket. «Productos e inventario, sin cortar» lleva arriba la barra de la venta (Productos F3, Inventario F4,
 Clientes y el menú del usuario). Un código que no existe ofrece, según los permisos, «Darlo de alta aquí» y «Venderlo
-como artículo común».
+como artículo común». «Darlo de alta aquí» se quita con la terminación del puente (el dueño, 2026-12-04: «esa función no la necesito»;
+[abajo](#2026-12-04-terminar-el-puente-con-eleventa)).
 
 **Avance (2026-10-14), entrega 6: la entrada y el corte,** como en el [prototipo](propuesta-interfaz/prototipo.html):
 - **«¿Quién atiende?»:** una ficha por cada usuario activo de la sucursal (y el dueño), con su letra y lo que puede
@@ -2562,7 +2564,7 @@ decisiones](impresion.md#decisiones-para-el-dueño-control-print):
 | ¿Los costos van por impresora o por modelo? (cambió el 2026-11-08 con la decisión 2 del dueño: una impresora con sus propios consumibles puede tener sus propios márgenes; ver abajo) | Lo comercial (márgenes, tramos, mínimo, redondeo y papel) es de la sucursal, uno para todas; la tinta, la caja de mantenimiento, la luz y la depreciación son del modelo (las dos WF-6590 usan los cartuchos de la sucursal; la L5590, sus botellas); la calibración es de cada impresora (la 1 la sigue guardando en los costos de la sucursal, como la de Control Print en la caja 2) | [Varias impresoras](impresion.md#varias-impresoras) |
 | ¿Una WF-6590 nueva usa la calibración de la 1? | Sí, mientras no se le aplique la suya: el mismo modelo con los mismos cartuchos | Varias impresoras |
 | ¿Cómo dice una PC qué impresora es cada cola? | Con el número de la impresora en `caja.json` (`ColasImpresion`); `ColaImpresion` sola es la 1. No por la IP del puerto (con el puerto EpsonNet Print no siempre está) ni por el nombre de la cola (se repite entre PC). Un número que no existe se anota en la primera, con una nota y un aviso (una vez por caja y número) | Varias impresoras |
-| ¿Con qué empieza la L5590? | Sus botellas T544 con lo que rinden según la ficha de Epson (4,300 la negra y 7,300 las de color), sin precios, sin caja de mantenimiento (como dicen el encargo y Control Print; la ficha lista una que se cambia, la C12C934461, y se revisa en la tienda: si la tiene, desde la revisión de #155 se le pone en sus costos de la Configuración, con su precio y las caras que dura), 12 W y sin depreciación (no se sabe su precio de compra) | Varias impresoras |
+| ¿Con qué empieza la L5590? | Sus botellas T544 con lo que rinden según la ficha de Epson (4,300 la negra y 7,300 las de color), sin precios, sin caja de mantenimiento (como dicen el encargo y Control Print; la ficha lista una que se cambia, la C12C934461, y se revisa en la tienda: si la tiene, desde la revisión de #155 se le pone en sus costos de la Configuración, con su precio y las caras que dura), 12 W y sin depreciación (no se sabe su precio de compra). **Corrección del 2026-12-09:** el dueño vio que sí tiene caja de mantenimiento, la C9344 (la C12C934461 de la ficha); su modelo ya dice que la tiene y sigue empezando sin su precio ni lo que dura, que se escriben en sus costos ([impresion.md](impresion.md#varias-impresoras)) | Varias impresoras |
 | ¿Qué cobra la L5590 mientras no tenga los precios de sus botellas? | Como una WF-6590 (con los cartuchos y la calibración de la sucursal), hasta que estén todos: con la tinta en cero se cobraría gratis. Y no se calibra hasta tenerlos: lo medido sería contra otra tinta | Varias impresoras |
 | ¿Cómo se llama la impresora que ya había? | «WF-6590», la número 1; se le cambia el nombre en la Configuración | Migración |
 | ¿Se borran las impresoras? | No: se dan de baja, su historia se queda y su número no se vuelve a usar; la última activa no se da de baja | Configuración |
@@ -2748,7 +2750,7 @@ eleventa y la lectura ponía sus mínimos cada vez).
 | Tema | Decisión | Estado | Dónde |
 |---|---|---|---|
 | Mínimo y máximo | En el piloto los pone el POS. La lectura ya no pone `DINVMINIMO` y `DINVMAXIMO` en lo que ya está aquí; un producto nuevo de eleventa toma los suyos una vez, como la importación final. La ficha (F3) y «Productos en Excel» los cambian | Del dueño | `SincronizacionEleventa.cs`, `RegistroCatalogo.cs` |
-| Departamentos | En el piloto el POS manda en el departamento de cada producto y en los departamentos mismos. La lectura no mueve lo que ya está aquí ni renombra, activa o desactiva un departamento de aquí; crea el departamento nuevo de eleventa cuando llega un producto nuevo en él, o usa el de aquí que se llama igual. F3 › Departamentos funciona en el piloto. El puente sigue escribiendo el `DEPT` de allá (`EnvioEleventa.cs`) | Del dueño | `SincronizacionEleventa.cs`, `RegistroDepartamentos.cs` |
+| Departamentos | En el piloto el POS manda en el departamento de cada producto y en los departamentos mismos. La lectura no mueve lo que ya está aquí ni renombra, activa o desactiva un departamento de aquí; crea el departamento nuevo de eleventa cuando llega un producto nuevo en él, o usa el de aquí que se llama igual. F3 › Departamentos funciona en el piloto. El puente sigue escribiendo el `DEPT` de allá (`EnvioEleventa.cs`). Con la terminación del puente, el departamento baja a eleventa solo en un alta (el dueño, 2026-12-04: «Solo en altas») | Del dueño | `SincronizacionEleventa.cs`, `RegistroDepartamentos.cs` |
 | Un departamento nuevo de eleventa sin productos nuevos | No se crea aquí: solo cuando llega un producto nuevo en él, para no regresar los departamentos viejos al reparto | Decidido, por revisar | `SincronizacionEleventa.cs` |
 | Un producto nuevo en un departamento que aquí se desactivó | Llega ahí, con un aviso para pasarlo a otro en F3 | Decidido, por revisar | `SincronizacionEleventa.cs` |
 | «Productos en Excel» en el piloto | Se importa solo el mínimo, el máximo, el departamento (también uno nuevo) y la marca de lo que ya está aquí; la vista lo dice una vez. Lo demás del archivo se ignora y un producto nuevo no se da de alta. La marca entra porque la lectura no la toca y F3 ya la cambiaba. El mayoreo no entra: sus columnas traen también las promociones de eleventa, que pone la lectura. La hoja «Presentaciones» tampoco: sus códigos y precios siguen en F3 | Lo de la marca, el mayoreo y las presentaciones: decidido, por revisar | `PlanDeImportacion.cs` |
@@ -3358,11 +3360,18 @@ comillas, sus palabras. Salvo lo que dice otra cosa, está por hacer: va en las 
 | **D12. Qué agregar al puente** ([sección 8.3](auditorias/auditoria-2-informe.md#83-lo-que-conviene-agregar-al-puente-si-la-convivencia-se-alarga)) | «lo recomendado y las ventas de eleventa» | Los puntos 1 (aviso de lo cambiado en eleventa con el POS mandando) y 2 (lo que quedó negativo en eleventa) ya, y también el 3: las ventas cobradas en eleventa, al historial del POS |
 | **D13. Devolución parcial de una promoción** (A13-02) | «recomendado» | Se recalculan las promociones (3×2, segundo a mitad); el mayoreo, como eleventa mientras convivan |
 | **D15. La meta de memoria del servicio** (A4-01) | «la principal tiene memoria de sobra, pero la caja 2 no, aun así 500 no creo que sea problemático y más importante sería cuidar los recursos del cpu, aun así anota medir aunque dudo que se pueda hacer pronto» | La meta sube a unos 500 MB; importa más cuidar el procesador. Medir queda anotado, sin fecha |
+| **Apéndice B: F1 y F2 en el cobro** (A1-02) | «Sí a las tres (Recomendado)», el 2026-12-11 | F1 y F2 son del cobro solo después de F12, no tras un clic o un Tab. Va en la ola 3 (3A), antes del central |
+| **Apéndice B: Esc en el cobro** (A1-03) | La misma respuesta, el 2026-12-11 | Esc quita también la tarjeta, la transferencia o el crédito agregados en ese cobro. Ola 3 (3A), antes del central |
+| **Apéndice B: avisar al cerrar el turno** (A2-04) | La misma respuesta, el 2026-12-11 | Al cerrar el turno se avisan las impresiones por cobrar de toda la sucursal, sin bloquear. Ola 3 (3A), antes del central |
 | **El catálogo y recibir, juntos** (A0-01) | «al prender uno se prenden los dos» | «El POS manda en el catálogo» y «Recibir mercancía en el POS» se prenden juntos ([catálogo único](propuestas/central-catalogo-unico.md)) |
 | **El central por `https://`** (AD-01, punto 3 de su arreglo) | «https me parece bien» | `https://` se acepta, con la validación normal del certificado; `http://` sigue solo en NetBird o la misma PC. En `main` con el #324 |
 | **Las pruebas del puente en el CI** (A3-01) | «Opción a» | Firebird corre en el CI |
 | **Los pasos propios del central:** 6 (el cuadre), 8 (el servidor de verdad) y 9 (encenderlo) | «sí, arráncalo si ya se puede» | Se arrancan. Diseño del paso 6 aprobado por el dueño al fusionar el #327 ([el cuadre](propuestas/central-cuadre.md)); 6a (#335), 6b (#339) y 6c (#349) en `main`; 6d en programación. Para el 9, primero `"Central": { "Activo": true }` en el `servicio.json` de la caja principal |
 | **Una red aparte para los celulares de los empleados** | «no hace falta por ahora pero es algo que se debe cubrir» | Queda como pendiente, no como tarea ([pendientes](#pendientes)) |
+
+Las tres preguntas de teclado del
+[apéndice B](auditorias/auditoria-2-informe.md#apéndice-b--otras-preguntas-para-el-dueño) las contestó el 2026-12-11,
+en la sesión del coordinador, al arrancar la ola 3.
 
 **Siguen abiertas:** D14 (cuándo las propuestas; mientras, vale lo recomendado: después de los arreglos de la sección 1 del
 informe), la fecha para prender el central y la de la parte B.
@@ -3437,6 +3446,63 @@ rechazaba con «La lista cambió al abrir F2: revisa y vuelve a dar Enter», y l
   Para el teclado, lo único distinto de antes: abierto F2 desde un ticket, pasar a otra tarjeta y dar Enter ahora la agrega; antes
   cerraba sin agregarla.
 
+### 2026-12-09: la temporada vacacional en la matriz (depuración, conteo, fotos y temporada)
+
+El dueño pidió aprovechar la temporada vacacional (del 19–20 de diciembre al 5 de enero; fechas aproximadas) para
+avanzar la depuración y el conteo de la base de eleventa de la matriz y, también, la unión con el central. Pidió además
+ahorrar pasos sin dejar de recorrer toda la tienda. Lo que se decidió (el detalle, con los datos de la tienda, está fuera
+del repositorio):
+
+| Qué | Cómo | Estado |
+|---|---|---|
+| El conteo | Con el celular ([el conteo hacia eleventa](propuestas/conteo-del-celular-a-eleventa.md)), en un solo recorrido por zonas de la tienda y no por departamento: los departamentos de eleventa no reparten el trabajo y los nuevos esperan al central. Con la tienda abierta, en las horas tranquilas. Cuenta y acepta el dueño; con una persona, lo que no alcance en el periodo sigue en enero, de lo que más importa a lo que menos | Por hacer |
+| El toque | Cada producto se toca una vez: se cuenta completo en una sola lista (las listas no se suman), se le toma la foto si no tiene, y lo que pide una decisión del dueño se aparta para resolverlo en la PC. Ningún producto detiene el recorrido | Por hacer |
+| Lo pequeño que se vende suelto | En su propia lista y en ratos tranquilos. Primero se ordena: se separa lo mezclado y se acomoda lo regado. Los paquetes abiertos se rearman con su cuenta exacta y se sellan, y después se cuenta lo que queda suelto. Sin comprar nada | Por hacer |
+| Lo que ya se usa y lo nuevo | El conteo con el celular ya funciona en la matriz: las listas se aceptan en la caja principal y «Mandar los conteos a eleventa» está prendido. Se prendió el 2026-11-29 siguiendo la guía de ese día (tres productos); el dueño confirmó que funcionó. La entrega 4 de [la propuesta](propuestas/conteo-del-celular-a-eleventa.md) no se hizo: en la tienda no hay un eleventa de ensayo. Todavía no es periódico, y el recorrido es el primer conteo completo de la tienda. Lo nuevo es recorrerla toda, por partes y sin día D, con las fotos en el mismo toque; se prueba el 19–20 de diciembre en una estantería. Antes, una sesión ensaya una lista grande con una copia en la PC de desarrollo, y el dueño revisa en eleventa el kardex de un ajuste del POS | Por hacer |
+| Si algo no cuadra | Primero, listas del tamaño de las que ya funcionaron; si no basta, se apaga el interruptor y se sigue con la lista por capturar | — |
+| El aviso «ya contado hace poco» | Al abrir una lista en la caja, cada producto con un conteo del celular aceptado en los últimos 14 días dice cuándo y cuánto. Solo avisa: no cambia cómo se aplica | Por hacer, para el instalador del 19–20 |
+| Teclear en eleventa | Con el interruptor prendido no hace falta. Si se apaga, o para un producto que eleventa no tomó: ningún ajuste a mano, salvo sin nada de ese producto en camino a eleventa, y tecleando la diferencia de la lista sobre lo que eleventa dice en ese momento (auditoría 2, A11-55) | — |
+| Los nombres | El dueño los corrige a mano en eleventa, desde la PC y con la foto del producto, sin regresar al anaquel. Lo que el POS aún no lee sigue como mejora del POS | En curso desde el 2026-11-27 |
+| Los servicios | Se marcan «no usa inventario» en eleventa, primero uno. La mercancía no | Por hacer |
+| Las fotos y la temporada | Las fotos se toman en el mismo toque del conteo (la app escanea dentro de «Fotos de productos» desde la 0.5.12). Lo de Navidad se cuenta y se fotografía al quitar la mesa, y la temporada se termina después del 1 de enero | Por hacer |
+| Lo que no se contó | Al final, la lista de lo que tiene existencia en eleventa y no se contó, sacada de las listas aceptadas del POS (una copia de su respaldo, leída solo en las listas y borrada al terminar; fuera del repositorio), cuando termine el recorrido; el dueño decide cada uno | Después del periodo |
+| El central | No se enciende en el periodo. Lo que se limpie en la matriz es lo que tendrá su catálogo ([catálogo único, decisión 1](propuestas/central-catalogo-unico.md#1-el-catálogo-maestro-es-el-de-la-matriz)). Los departamentos se ordenan desde el central | — |
+| La tienda | En la matriz, mientras se cuenta, no se instala nada que toque el conteo, el puente ni la conexión de los celulares. Lo demás va en un instalador de fin de semana, con el sí del dueño | — |
+
+### 2026-12-04: terminar el puente con eleventa
+
+El dueño pidió el 2026-12-04 que se note todavía menos la diferencia entre usar el POS y usar eleventa. Aprobó el diseño
+(«Aprobada») y sus maquetas («Aprobadas»), con el visto bueno de la sesión que fusiona ([diseño](propuestas/puente-terminacion.md)).
+El código arrancó el 2026-12-11 (el dueño: «Sí, arráncalo»).
+
+| Qué | Cómo | Dónde |
+|---|---|---|
+| Los nombres | Cada producto tiene su nombre en el POS, y eleventa conserva el suyo: cada variante lo guarda aparte («En eleventa: …» en la ficha). Renombrar o agrupar aquí no toca eleventa, así que se puede siempre. El POS escribe el nombre en eleventa solo al darlo de alta. Si cambia en los dos lados, se queda el del POS (respuesta del dueño): lo que se corrige en eleventa sigue llegando a lo que no se renombró aquí | PR 1 |
+| Agrupar y separar | «Mover a otro producto…», en la ficha: la variante se va a otro producto del mismo tipo con su precio, sus códigos, su existencia y sus presentaciones, y toma la marca, el departamento, el impuesto y la clave SAT de su nuevo producto. «A un producto nuevo» la separa. En eleventa no cambia nada | PR 1 |
+| La bandeja | Cada guardado encola lo suyo, lo encolado se manda siempre y la lectura no pisa lo pendiente en ningún modo. Los departamentos bajan a eleventa solo en un alta (respuesta del dueño: «Solo en altas») | PR 2 |
+| Un solo interruptor, temporal | «Interruptor con eleventa», uno por sucursal: reemplaza a «El POS manda en el catálogo» y a «Recibir mercancía en el POS». Se prende con Alt+E en seis pantallas, con el permiso de cada una (respuesta del dueño: «El de la pantalla»): la ficha, «Agregar inventario», «Recibir mercancía», «Compras y notas», «Recibir con factura» y «Abrir un paquete». Avisa qué no hacer en eleventa, pone un «!» en Ventas y se apaga solo. «Mandar los conteos a eleventa» sigue aparte | PR 3 |
+| Abrir un paquete | En el POS, con el interruptor prendido (respuesta del dueño: «En el POS, ya»): en eleventa, dos ajustes en una sola transacción | PR 4 |
+| Altas y paquetes | El POS da de alta en eleventa lo que se crea aquí, aunque el interruptor esté apagado, con su «Nombre en eleventa», y después le manda la existencia que ya tiene. En «Recibir con factura», la casilla «Producto propio en eleventa»; al convertir una caja que ya existe, «Preguntar cuántas hay». Se quita «Darlo de alta aquí» de Ventas (el dueño: «esa función no la necesito») | PR 5 |
+
+**Cuándo:** los cinco van dentro de 2E y antes del central (respuesta del dueño: «Sí, antes del central»). Antes del código, un PR
+de documentos. Del primer PR de 2E salieron A0-01, A11-53 y A11-03, que entran con los PR 2 y 3. Con el PR 3, «al prender
+uno se prenden los dos» (A0-01, [arriba](#2026-12-03-lo-que-decidió-el-dueño-sobre-la-auditoría-2)) queda en un solo interruptor.
+
+**Las otras respuestas del dueño:** si eleventa no contesta al prender, «Prender con aviso»; «Compras y notas» va bajo el
+interruptor junto con «Recibir mercancía» («Las dos»); «Recibir con factura» con el interruptor apagado pregunta al recibir
+(«Preguntar al recibir»).
+
+**Decidido sin el dueño, por revisar** (la lista completa, en la sección 12 del diseño): los tiempos del interruptor (se apaga 5
+minutos después de salir de sus pantallas o tras 15 sin guardar nada), renombrar y agrupar con el interruptor apagado, las altas
+aunque esté apagado y la existencia inicial como ajuste relativo después del alta. Y, del 2026-12-11 (la sesión que fusiona, al
+revisar el modelo): al agrupar, la foto, el lugar en el exhibidor, las temporadas y las promociones son de la variante y se van
+con ella; el producto que queda vacío se desactiva sin nada.
+
+**Se le avisa, sin preguntar:** un producto que se renombra en el POS ya no toma las correcciones de nombre que se le hagan en
+eleventa (la depuración de nombres).
+
+**Por observar en eleventa,** un sábado o domingo, con el producto de prueba o sobre la copia: la sección 8 del diseño.
+
 ## Recomendaciones
 
 Lo que se propuso y el dueño dejó para después. Se retoma cuando toque, sin volver a preguntar lo que ya se contestó.
@@ -3478,7 +3544,8 @@ Lo que se propuso y el dueño dejó para después. Se retoma cuando toque, sin v
 | **Juntar los colores repetidos de `caja.css` en un solo bloque** | Es mantenimiento, y sin ver la pantalla no conviene mover la cascada (auditoría, 2026-11-06) | Pospuesto |
 | **Que el agente de Control Print feche con la hora de envío y no suba lo de más de un día** | Lo que ya había salido cuando el agente lo vio por primera vez (se imprimió con la caja cerrada) va con la hora en que entró a la cola: queda en su día en F2, en el desglose y contra el contador. Lo de más de un día no se sube, se quita de la cola como lo mandado y deja una línea en el registro de la caja, sin el nombre del documento (`TrabajoDeLaCola`). Lo que el agente vio en la cola antes de salir va como siempre. El paso de la guía queda de respaldo (auditoría, 2026-11-06) | Hecho 2026-11-09, por revisar |
 | **Pasar al «!» lo que hoy avisa por otro lado:** las hojas que faltaron, solo en la caja que imprimió (el aviso ya puede ser de una caja); «Control Print no contesta» y «Cobradas dos veces», y lo del puente con eleventa (su chip), como avisos de su módulo; y los avisos de la tinta, que hoy van a Telegram en pausa | El registro genérico ya está (2026-11-28) y el primero es el papel; mover los demás cambia pantallas que funcionan y sus pruebas, así que se dejó para cuando el dueño vea el «!» en la tienda | Recomendado, sin hacer (2026-11-28) |
-| **Decirle a cada PC qué impresora es cada cola sin editar `caja.json`:** que el instalador (o la Configuración de esa caja) pregunte las colas que imprime y el número de su impresora | Hoy «Agregar una impresora» dice que falta y se escribe `ColasImpresion` a mano en cada PC; lo anotó la revisión de #155 en la pantalla (2026-11-08). Es del instalador, que se arma solo cuando el dueño lo pide | Recomendado, sin hacer |
+| **Decirle a cada PC qué impresora es cada cola sin editar `caja.json`:** que el instalador (o la Configuración de esa caja) pregunte las colas que imprime y el número de su impresora | Lo anotó la revisión de #155 (2026-11-08). El dueño eligió la Configuración (2026-12-09): Configuración › Impresoras e impresiones › «Colas de esta PC», con «Conservar documentos impresos» y la ventana de administrador de Windows si hace falta. El Bloc de notas queda como respaldo en la guía | Hecho 2026-12-09, por revisar |
+| **Que la página del instalador diga las colas de `ColasImpresion` cuando la cola elegida es «Ninguna»** | Con «Ninguna» escribe `ColaImpresion: null` y la lista sigue vigilando; «Colas de esta PC» lo enseña tal cual. El instalador del fin de semana no cambia | Recomendado, sin hacer (2026-12-09) |
 | **F2 sin nada elegido se deja con otra tecla, y F2 otra vez agrega el lote más nuevo** | Lo propone la auditoría (2026-11-04) para cobrar más rápido; toca las reglas de los paneles de la venta (`PanelesQueSeDejan`). Con la revisión de #155 F2 ya se usa con el teclado (Enter agrega) | Pospuesto |
 | **«Cobradas dos veces» hasta «Entendido» o hasta devolver la venta,** como la copia tardía de un trámite | Hoy se ve un mes; quedarse hasta que alguien lo vea pide un campo nuevo (auditoría, 2026-11-04) | Pospuesto |
 | **No guardar una lectura de la impresora igual a la anterior** (salvo una por hora) | Son 288 al día con la IP puesta; abrir la Configuración ya no las recorre contra todos los trabajos (revisión de #155), pero la tabla sigue creciendo (auditoría, 2026-11-04) | Pospuesto |
@@ -3592,6 +3659,8 @@ Piloto en la caja 2 ([ver arriba](#la-versión-unicaja-y-el-piloto-en-la-caja-2)
   ([guía](pruebas-en-tienda.md#fin-de-semana-del-17-y-18-de-octubre))
 - [ ] La primera escritura en el eleventa real, con el visto bueno del dueño
 - [ ] Paso 8: enseñar a quien atiende la caja 2
+- [ ] Terminar el puente con eleventa (dueño, 2026-12-04): cinco PR en 2E, antes del central
+  ([qué es](#2026-12-04-terminar-el-puente-con-eleventa))
 - [x] El modo multicaja con el puente (decisión del dueño, 2026-10-12, para al aprobar el piloto; el 2026-11-09 lo adelantó): en
   código, cada caja del POS con su caja y su turno de eleventa; falta instalarlo en la caja principal
   ([guía](pruebas-en-tienda.md#el-piloto-con-el-servicio-en-la-caja-principal)). Desde el 2026-11-11 la base se muda con el
@@ -3612,6 +3681,13 @@ Pedidos del dueño para otro día (2026-11-07, al probar la caja 2):
 
   **Hecho (2026-11-08).** El dueño: Enter agrega solo los apartados (lo que tiene el cursor no entra si no se apartó), y
   Ctrl+clic aparta, como Ctrl+Enter.
+
+  **A prueba (2026-12-10, el dueño: «implementalo y despues de testearlo por unos dias decido cual es mejor»).** Con la
+  familia desplegada, Ctrl+Enter también borra lo escrito para buscar el siguiente, y si se escribió algo más que la
+  cantidad después del último Ctrl+Enter, Enter agrega también el que tiene el cursor (una vez, si ya estaba apartado):
+  «ver», Ctrl+Enter, «blan» y Enter agregan el verde y el blanco. Sin escribir nada después (o solo la cantidad, o
+  moviéndose con las flechas), y fuera de una familia, Enter sigue agregando solo los apartados. El dueño decide después de
+  unos días si esto se queda o regresa la regla del 2026-11-08.
 - [x] **La caja no se cierra desde arriba:** ni con la barra de la ventana ni con el menú de arriba; desde ahí solo se
   minimiza. Se cierra desde el corte, como en eleventa. **Hecho (2026-11-08):** la × y Alt+F4 la minimizan, el menú del
   usuario decía «Minimizar la caja» y el corte trae «Cerrar la caja». Desde el 2026-11-21 (ya sin el menú del nombre) minimiza el
@@ -3695,9 +3771,11 @@ Depuración del inventario (antes del piloto, [ver arriba](#depuración-del-inve
   (falta esa decisión en la depuración y la opción en la ficha; tampoco existe todavía la decisión «es equipo»)
 - [ ] ~~Conteo físico completo: reemplaza todas las existencias de eleventa~~ **Sin día D** (dueño, 2026-11-28): se cuenta
   por partes, con el conteo cíclico ([catálogo único](propuestas/central-catalogo-unico.md#5-las-existencias-no-necesitan-día-d))
+- [ ] La depuración y el conteo de la temporada vacacional, en un solo recorrido por zonas
+  ([2026-12-09](#2026-12-09-la-temporada-vacacional-en-la-matriz-depuración-conteo-fotos-y-temporada))
 - [ ] Revisar los productos con el mismo nombre: pueden ser el mismo dado de alta dos veces o productos distintos, y
-  varios tienen precio distinto (la lista, con los datos reales, está fuera del repositorio, junto a la copia de
-  eleventa, en `depuracion-pendientes.md`)
+  varios tienen precio distinto (la lista, con los datos reales, está fuera del repositorio: es la de la depuración de
+  nombres del 2026-11-27)
 - [ ] Para que las familias de la búsqueda salgan completas (análisis de los nombres, 2026-10-11):
   - corregir los errores de dedo (la lista está en el mismo archivo);
   - escribir el surtido de una sola forma (hoy hay más de diez) y las medidas igual («1.0 mm», «250 ml», «#9», «C/12»);

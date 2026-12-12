@@ -128,6 +128,28 @@ public sealed class Transporte(HttpClient http, ConexionCaja conexion, SesionDel
         return sinRespuesta ? default! : (await LeerAsync<T>(respuesta))!;
     }
 
+    /// <summary>
+    /// Como <see cref="PostAsync{T}"/>, pero quien llama la puede soltar mientras espera (Esc mientras «Leyendo eleventa…», terminar el puente,
+    /// sección 6): entonces sale <see cref="OperationCanceledException"/>, no «no contestó a tiempo».
+    /// </summary>
+    public async Task<T> PostCancelableAsync<T>(string url, object? cuerpo, CancellationToken ct, TimeSpan? espera = null)
+    {
+        Enviado enviado;
+        try
+        {
+            enviado = await EnviarAsync(HttpMethod.Post, url, cuerpo, espera: espera, ct: ct);
+        }
+        catch (ErrorCaja) when (ct.IsCancellationRequested)
+        {
+            throw new OperationCanceledException(ct);
+        }
+        using (enviado)
+        {
+            await RevisarAsync(enviado);
+            return (await LeerAsync<T>(enviado.Respuesta))!;
+        }
+    }
+
     /// <summary>Para la bandeja: el cuerpo ya va en JSON, tal como se guardó.</summary>
     public async Task PostJsonAsync(string url, string json, TimeSpan? espera = null)
     {

@@ -1912,8 +1912,14 @@ namespace PapeleriaPos.Datos.Migraciones
                     b.Property<bool>("Activa")
                         .HasColumnType("INTEGER");
 
+                    b.Property<string>("CodigoDelAlta")
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("Descripcion")
                         .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("HoraDelAltaUtc")
                         .HasColumnType("TEXT");
 
                     b.Property<long?>("InventarioMaximo")
@@ -1929,6 +1935,9 @@ namespace PapeleriaPos.Datos.Migraciones
                         .HasColumnType("INTEGER");
 
                     b.Property<DateTime>("ModificadoUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("NombreEnEleventa")
                         .HasColumnType("TEXT");
 
                     b.Property<Guid>("ProductoId")
@@ -4711,6 +4720,9 @@ namespace PapeleriaPos.Datos.Migraciones
                     b.Property<Guid?>("TurnoId")
                         .HasColumnType("TEXT");
 
+                    b.Property<Guid?>("TurnoPropioId")
+                        .HasColumnType("TEXT");
+
                     b.Property<DateTime?>("UltimoIntentoUtc")
                         .HasColumnType("TEXT");
 
@@ -4746,6 +4758,8 @@ namespace PapeleriaPos.Datos.Migraciones
 
                     b.HasIndex("TurnoId")
                         .IsUnique();
+
+                    b.HasIndex("TurnoPropioId");
 
                     b.HasIndex("VarianteId");
 

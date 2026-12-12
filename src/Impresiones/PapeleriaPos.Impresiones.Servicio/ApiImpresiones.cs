@@ -191,16 +191,15 @@ public static class ApiImpresiones
             return Results.NoContent();
         });
 
-        // El desglose de la línea "Impresiones": todo lo que se imprimió en un día y cómo se cobró, para quien tiene «Consultar
-        // la bitácora» (con los usuarios de antes, el dueño y el encargado, como con los roles); el costo, con «Ver costos,
-        // utilidad y margen».
+        // El desglose de la línea "Impresiones": todo lo que se imprimió en un día y cómo se cobró, para quien tiene «Ver reportes de
+        // ventas» (auditoría 2, A9-09; al migrar, solo el dueño); el costo, con «Ver costos, utilidad y margen».
         api.MapGet("/sucursales/{sucursalId:guid}/impresiones", async (Guid sucursalId, DateOnly fecha, Guid usuarioId, PosDbContext db) =>
         {
             var control = new ServicioControl(db);
-            if (!await control.PuedeAsync(usuarioId, AccionControlada.ConsultarBitacora))
-                throw new PermisoRequerido(AccionControlada.ConsultarBitacora, NivelPermiso.NoPermitido,
-                    $"El desglose de las impresiones lo ve quien tiene el permiso «{Permisos.Nombre(AccionControlada.ConsultarBitacora)}»: "
-                    + $"{Permisos.Nombres(await control.QuienesPuedenAsync(sucursalId, AccionControlada.ConsultarBitacora))}.");
+            if (!await control.PuedeAsync(usuarioId, AccionControlada.VerReportes))
+                throw new PermisoRequerido(AccionControlada.VerReportes, NivelPermiso.NoPermitido,
+                    $"El desglose de las impresiones lo ve quien tiene el permiso «{Permisos.Nombre(AccionControlada.VerReportes)}»: "
+                    + $"{Permisos.Nombres(await control.QuienesPuedenAsync(sucursalId, AccionControlada.VerReportes))}.");
             var veCosto = await VeCostoAsync(db, usuarioId);
             var trabajos = await ImpresionesDelPos.Registro(db).DelDiaAsync(sucursalId, fecha);
             var nombres = await NombresAsync(db, trabajos);
@@ -310,6 +309,19 @@ public static class ApiImpresiones
             await db.SaveChangesAsync();
             var error = impresora.Host is null ? null : await vigilancia.LeerAhoraAsync(impresora.Id);
             return await servicio.DtoAsync(impresora, error, vigilancia.OtraSerie(impresora.Id));
+        });
+
+        // «Colas de esta PC» (2026-12-09): lo que se cambió en el caja.json de una caja, solo para la bitácora. Con «Configurar la impresora»,
+        // revisado aquí y no en la caja; el texto se arma con los campos y con un tope, sin nombres de documentos.
+        api.MapPost("/sucursales/{sucursalId:guid}/impresoras/colas-de-caja", async (Guid sucursalId, SolicitudColaDeCaja s, PosDbContext db) =>
+        {
+            var control = new ServicioControl(db);
+            await control.ExigirDeLaSesionAsync(s.UsuarioId, sucursalId, null, AccionControlada.ConfigurarImpresora);
+            var caja = await db.Cajas.AsNoTracking().FirstOrDefaultAsync(c => c.Id == s.CajaId && c.SucursalId == sucursalId)
+                ?? throw new InvalidOperationException("La caja no es de esta sucursal.");
+            control.Registrar(sucursalId, caja.Id, s.UsuarioId, AccionControlada.ConfigurarImpresora, TextoDeColaDeCaja(caja.Nombre, s));
+            await db.SaveChangesAsync();
+            return Results.NoContent();
         });
 
         // Cómo se lee, su nombre, o darla de baja (o de alta otra vez): quien entró con «Configurar la impresora», sin volver a escribir su
@@ -551,6 +563,27 @@ public static class ApiImpresiones
         return new EstadoCostosImpresionDto(CostosEnLaConfiguracion.De(costos), deControlPrint, leidos is { } l ? HoraMexico.ALocal(l.UtcDateTime) : null,
             guardados is { } g && g != default ? HoraMexico.ALocal(g) : null, aviso,
             [.. CostosEnLaConfiguracion.Faltan(costos), .. propios.SelectMany(p => p.Faltan)], puede, propios, hojasLlenas);
+    }
+
+    /// <summary>
+    /// Lo que se anota de «Colas de esta PC» (2026-12-09): con los campos y un tope (el nombre de la cola, a lo más 80; el renglón, a lo
+    /// más 300), nunca con texto libre de la caja ni con nombres de documentos.
+    /// </summary>
+    internal static string TextoDeColaDeCaja(string caja, SolicitudColaDeCaja s)
+    {
+        static string Corto(string texto, int tope) => (texto = texto.Replace('\n', ' ').Replace('\r', ' ').Trim()).Length <= tope ? texto : texto[..(tope - 1)] + "…";
+        static string Numero(int? n) => n is { } x ? $"la impresora {x}" : "no se vigila";
+        var cola = $"«{Corto(s.Cola, 80)}» en «{Corto(caja, 40)}»";
+        var texto = s.Accion switch
+        {
+            AccionColaDeCaja.Vigilar => $"Colas de esta PC: {cola} pasa de «{Numero(s.Antes)}» a «{Numero(s.Despues)}»",
+            AccionColaDeCaja.Conservar => $"Colas de esta PC: «Conservar documentos impresos» en {cola}: {(s.Quedo ? "se activó" : "no se activó")}",
+            AccionColaDeCaja.QuitarConservar => $"Colas de esta PC: «Conservar documentos impresos» en {cola}: {(s.Quedo ? "se quitó" : "no se quitó")}",
+            AccionColaDeCaja.BorrarImpresos => $"Colas de esta PC: se borraron {Math.Max(0, s.Borrados)} documentos impresos de {cola}"
+                + (s.Quedaron > 0 ? $"; {s.Quedaron} no los dejó borrar Windows" : ""),
+            _ => $"Colas de esta PC: {cola}",
+        };
+        return Corto(texto, 300);
     }
 
     /// <summary>La impresora con ese número en la sucursal; si no hay, un error para el cajero.</summary>

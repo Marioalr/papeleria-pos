@@ -16,9 +16,10 @@ public sealed record LineaLeida(
     string? Codigo, string Descripcion, string? Unidad, decimal Cantidad, long ImporteCentavos, bool Servicio = false, long? BaseCentavos = null);
 
 /// <param name="Avisos">Lo que conviene revisar de la lectura, para mostrarlo junto a los renglones.</param>
+/// <param name="SustituyeA">Los folios fiscales que este documento sustituye (<c>TipoRelacion="04"</c> en CFDI), en mayúsculas.</param>
 public sealed record DocumentoLeido(
     TipoDocumentoProveedor Tipo, string? Folio, string? Uuid, string? RfcEmisor, string? NombreEmisor, long? TotalCentavos, IReadOnlyList<LineaLeida> Lineas,
-    IReadOnlyList<string> Avisos);
+    IReadOnlyList<string> Avisos, IReadOnlyList<string>? SustituyeA = null);
 
 /// <summary>
 /// Lee el documento del proveedor (docs/fase-2-inventario.md, entrega 2): el XML de una factura o el PDF de una nota.

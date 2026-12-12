@@ -1,0 +1,79 @@
+@* «Se apagó a media captura» (terminar el puente, docs/propuestas/puente-terminacion.md, sección 6, M8; maqueta 7a): la caja principal no
+   guardó porque el «Interruptor con eleventa» ya no está prendido (lo revisa ella, al guardar). Lo dice, con lo tecleado a salvo, y ofrece
+   prenderlo otra vez con Enter (lee eleventa sin repetir el aviso: quien capturaba ya lo vio; Esc durante la lectura regresa aquí) o salir sin
+   guardar con Esc. Ya prendido, falta guardar: no se guarda solo. El cursor queda aquí mientras se ve. *@
+@inject ModuloCaja Js
+
+<div id="se-apago" class="vn-alerta error vn-se-apago" role="alertdialog" tabindex="-1" data-esc aria-label="El interruptor con eleventa se apagó"
+     @onkeydown="TeclaAsync" @onkeydown:stopPropagation>
+    <Ico Nombre="alerta" />
+    <div>
+        <span id="se-apago-texto">@Mensaje</span>
+        <span class="vn-se-apago-botones">
+            <button id="se-apago-prender" class="vn-boton chico primario" disabled="@_prendiendo" data-esc @onkeydown="TeclaEnBotonAsync" @onkeydown:stopPropagation @onclick="PrenderAsync">Prenderlo otra vez <kbd>Enter</kbd></button>
+            <button id="se-apago-salir" class="vn-boton chico" disabled="@_prendiendo" data-esc @onkeydown="TeclaEnBotonAsync" @onkeydown:stopPropagation @onclick="SalirAsync">@Salir <kbd>Esc</kbd></button>
+        </span>
+    </div>
+</div>
+
+@code {
+    /// <summary>Lo que dijo la caja principal: cuándo y por qué se apagó.</summary>
+    [Parameter, EditorRequired] public string Mensaje { get; set; } = "";
+
+    /// <summary>La franja de la pantalla, que lo prende.</summary>
+    [Parameter, EditorRequired] public FranjaDelInterruptor? Franja { get; set; }
+
+    /// <summary>Lo que dice la otra opción («Salir sin guardar»).</summary>
+    [Parameter] public string Salir { get; set; } = "Salir sin guardar";
+
+    /// <summary>Ya está prendido otra vez: falta guardar.</summary>
+    [Parameter] public EventCallback AlPrender { get; set; }
+
+    /// <summary>Sale sin guardar.</summary>
+    [Parameter] public EventCallback AlSalir { get; set; }
+
+    private bool _prendiendo;
+
+    protected override async Task OnAfterRenderAsync(bool primera)
+    {
+        if (primera)
+            await Js.EnfocarAsync("#se-apago");
+    }
+
+    private async Task TeclaAsync(KeyboardEventArgs e)
+    {
+        if (e.Repeat || _prendiendo)
+            return;
+        if (e.Key == "Enter")
+            await PrenderAsync();
+        else if (e.Key == "Escape")
+            await SalirAsync();
+    }
+
+    private Task TeclaEnBotonAsync(KeyboardEventArgs e) =>
+        e.Key == "Escape" && !e.Repeat && !_prendiendo ? SalirAsync() : Task.CompletedTask;
+
+    private async Task PrenderAsync()
+    {
+        if (Franja is null || _prendiendo)
+            return;
+        _prendiendo = true;
+        try
+        {
+            if (await Franja.PrenderAsync(conAviso: false))
+            {
+                await AlPrender.InvokeAsync();
+                return;
+            }
+        }
+        finally
+        {
+            _prendiendo = false;
+        }
+        // Esc durante la lectura, o no se pudo: de regreso aquí, con lo tecleado.
+        StateHasChanged();
+        await Js.EnfocarAsync("#se-apago");
+    }
+
+    private Task SalirAsync() => AlSalir.InvokeAsync();
+}

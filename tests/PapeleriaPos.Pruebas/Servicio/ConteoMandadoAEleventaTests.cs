@@ -44,6 +44,9 @@ public sealed class ConteoMandadoAEleventaTests
     /// </summary>
     private static async Task<Tienda> TiendaAsync(bool mandar = true, bool escribir = true)
     {
+        // Lo que se ajusta a mano en eleventa hace 5 minutos sale con «a las…» solo si es de hoy: cada prueba empieza por lo menos ese rato
+        // después de la medianoche de México.
+        await LejosDeLaMedianoche.HoyAsync(TimeSpan.FromMinutes(5));
         var (e, _) = await EleventaAsync();
         await e.ProductoAsync(Cuaderno, "CUAD-PRO", "Cuaderno profesional", depto: 5, costo: 18.5, precio: 30, existencia: 12);
         await e.ProductoAsync(Goma, "GOMA-BL", "Goma blanca", depto: 5, costo: 2, precio: 5, existencia: 8);

@@ -92,7 +92,7 @@ public sealed class CostosDeImpresora
         return c;
     }
 
-    /// <summary>Una impresora sin caja de mantenimiento: no cuesta nada por ella ni falta su precio.</summary>
+    /// <summary>Una impresora sin caja de mantenimiento en sus costos: no cuesta nada por ella ni falta su precio.</summary>
     public static MaintenanceBox SinCaja() => new() { Sku = "", BoxPrice = 0, PagesPerBox = 0 };
 
     private static InkCartridge Copia(InkCartridge t) => new() { Name = t.Name, Sku = t.Sku, Price = t.Price, IsoYield = t.IsoYield };
@@ -106,7 +106,7 @@ public sealed class ConsumiblesDeImpresora
     public InkCartridge Magenta { get; set; } = new();
     public InkCartridge Yellow { get; set; } = new();
 
-    /// <summary>Vacía: no tiene caja de mantenimiento (o no se sabe todavía).</summary>
+    /// <summary>Vacía: su caja de mantenimiento no está en los costos (la L5590 hasta que el dueño escribe su precio y lo que dura): no se cobra.</summary>
     public MaintenanceBox? Maintenance { get; set; }
 
     /// <summary>Lo que gasta imprimiendo (de la ficha de Epson).</summary>

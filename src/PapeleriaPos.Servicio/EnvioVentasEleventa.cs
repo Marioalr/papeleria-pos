@@ -1,12 +1,14 @@
 using System.Data.Common;
 using System.Diagnostics;
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using FirebirdSql.Data.FirebirdClient;
 using Microsoft.EntityFrameworkCore;
 using PapeleriaPos.Datos;
 using PapeleriaPos.Eleventa;
 using PapeleriaPos.Nucleo;
 using PapeleriaPos.Nucleo.Avisos;
+using PapeleriaPos.Nucleo.Catalogo;
 using PapeleriaPos.Nucleo.Contratos;
 using PapeleriaPos.Nucleo.Control;
 using PapeleriaPos.Nucleo.Ventas;
@@ -262,7 +264,7 @@ public sealed class EnvioVentasEleventa(
     /// cliente enfrente, y si la bandeja o la lectura van, se deja pasar.
     /// </summary>
     /// <summary>
-    /// Cuánto espera a la bandeja lo que pide la pantalla (dejar algo por revisar, apagar «el POS manda»): menos que lo que ella espera la
+    /// Cuánto espera a la bandeja lo que pide la pantalla (dejar algo por revisar): menos que lo que ella espera la
     /// respuesta (15 s), para que vea «la bandeja está mandando» y no un corte de red con el cambio hecho después.
     /// </summary>
     public static readonly TimeSpan EsperaDesdeLaPantalla = TimeSpan.FromSeconds(8);
@@ -588,9 +590,8 @@ public sealed class EnvioVentasEleventa(
         await db.Entry(envio).ReloadAsync();
         if (envio.Estado != EstadoEnvioEleventa.PorRevisar)
             return false;
-        // Que de veras se vaya a mandar: con el interruptor apagado o el puente detenido, el aviso se quedaría sin decir nada (revisión de #305).
-        if (!await RecepcionesParaEleventa.SiguePrendidoAsync(db))
-            throw new InvalidOperationException(RecepcionesParaEleventa.Apagado);
+        // Que de veras se vaya a mandar: con el puente detenido, el aviso se quedaría sin decir nada (revisión de #305). El interruptor apagado
+        // ya no la detiene (terminar el puente, G2 a).
         if (await RestauracionDeEleventa.DetencionAsync(db) is not null)
             throw new InvalidOperationException("El puente con eleventa está detenido (eleventa se restauró): reanúdalo antes de reintentar.");
         var que = await RecepcionesParaEleventa.QueEsAsync(db, envio);
@@ -844,9 +845,10 @@ public sealed class EnvioVentasEleventa(
         var deEleventa = await db.Set<DevolucionDeEleventa>().AsNoTracking().Where(d => deEleventaIds.Contains(d.Id))
             .Select(d => new { d.Id, d.Folio, d.CajaNombre, d.FechaUtc, d.ReembolsoEfectivoCentavos }).ToDictionaryAsync(d => d.Id);
         var productoIds = porAtender.Where(e => e.VarianteId is not null).Select(e => e.VarianteId!.Value).ToList();
+        // El nombre de aquí y, si allá se llama distinto, el de eleventa (terminar el puente, sección 1): allá se busca por el suyo.
         var productos = await db.Variantes.AsNoTracking().Where(v => productoIds.Contains(v.Id))
-            .Select(v => new { v.Id, v.Descripcion, v.Producto!.Nombre }).ToDictionaryAsync(v => v.Id,
-                v => string.IsNullOrWhiteSpace(v.Descripcion) ? v.Nombre : $"{v.Nombre} {v.Descripcion}");
+            .Select(v => new { v.Id, v.Descripcion, v.Producto!.Nombre, v.NombreEnEleventa }).ToDictionaryAsync(v => v.Id,
+                v => NombresConEleventa.ConElDeEleventa(NombresConEleventa.DeAqui(v.Nombre, v.Descripcion), v.NombreEnEleventa));
         var renglonIds = porAtender.Where(e => e.ConteoRenglonId is not null).Select(e => e.ConteoRenglonId!.Value).ToList();
         var renglones = await db.ConteosDelCelularRenglones.AsNoTracking().Where(r => renglonIds.Contains(r.Id))
             .Select(r => new { r.Id, r.Descripcion, r.Aceptado, r.Desde, r.Sistema }).ToDictionaryAsync(r => r.Id);
@@ -919,6 +921,7 @@ public sealed class EnvioVentasEleventa(
         {
             // La revisión tardía de los folios va en su propio paso: aunque la bandeja esté atorada en otra cosa.
             await RevisarFoliosAsync(ct);
+            var vuelta = Interlocked.Increment(ref _vueltasIniciadas);
             try
             {
                 await VueltaAsync(ct);
@@ -927,6 +930,7 @@ public sealed class EnvioVentasEleventa(
             {
                 log.LogError(ex, "No se pudo recorrer la bandeja de eleventa.");
             }
+            Volatile.Write(ref _vueltaTerminada, vuelta);
             try
             {
                 await _ahora.WaitAsync(espera, ct);
@@ -990,17 +994,16 @@ public sealed class EnvioVentasEleventa(
                 await RevisarBaseAsync(db, ct);
                 return true;
             }, ct);
-        // Lo que cambió en el catálogo, cuando el POS manda en él (CatalogoParaEleventa): entra a la bandeja antes de recorrerla. Si nadie
-        // manda en el catálogo desde aquí, es una consulta y nada más.
+        // Lo del catálogo ya entró a la bandeja al guardarse (BandejaDelCatalogo, terminar el puente, G3). Aquí solo el aviso de que esta PC
+        // ya no lo deja bajar a eleventa, con algo del catálogo esperando (sin la opción, el interruptor con eleventa no se prende).
         await UnoAsync(async db =>
         {
-            var manda = await CatalogoParaEleventa.ElPosMandaAsync(db, ct);
-            if (CatalogoPermitido && manda && await RestauracionDeEleventa.DetencionAsync(db, ct) is null)
-                await CatalogoParaEleventa.EncolarAsync(db, reloj.GetUtcNow().UtcDateTime, ct);
-            await AvisoSinLaOpcionAsync(db, manda && !CatalogoPermitido, ct);
+            await AvisoSinLaOpcionAsync(db, !CatalogoPermitido
+                && await db.EnviosAEleventa.AsNoTracking().AnyAsync(e => e.Tipo == TipoEnvioEleventa.Producto && e.Estado == EstadoEnvioEleventa.Pendiente, ct), ct);
             return true;
         }, ct, delCatalogo: true);
         List<EnPendiente> pendientes;
+        var hayQueCerrar = false;
         using (var alcance = alcances.CreateScope())
         {
             var db = alcance.ServiceProvider.GetRequiredService<PosDbContext>();
@@ -1008,21 +1011,20 @@ public sealed class EnvioVentasEleventa(
                 return;
             pendientes = [];
             // El catálogo (central-catalogo-unico.md, paso A3): un producto nuevo llega a eleventa antes que lo demás, así sus ventas ya no van
-            // como artículo común; los cambios a lo que eleventa ya tiene van al final, para no atrasar las ventas (la primera vez son todos).
-            // Los departamentos que se borran van al final, después de los cambios de sus productos: si algo falla, los productos no se quedan
-            // en el «- Sin Departamento -».
+            // como artículo común; los cambios a lo que eleventa ya tiene van al final, para no atrasar las ventas. Un departamento de antes de
+            // terminar el puente ya no se manda: se descarta (sección 5, «Solo en altas»).
             var todos = await db.EnviosAEleventa.AsNoTracking().Where(e => e.Estado == EstadoEnvioEleventa.Pendiente).OrderBy(e => e.CreadoUtc).ToListAsync(ct);
             var yaEstan = await ConEleventaAsync(db, todos, ct);
-            var deptos = todos.Where(e => e.DepartamentoId is not null).Select(e => e.DepartamentoId!.Value).ToList();
-            var aBorrar = (await db.Departamentos.AsNoTracking().Where(d => deptos.Contains(d.Id) && !d.Activo).Select(d => d.Id).ToListAsync(ct)).ToHashSet();
-            foreach (var e in todos.OrderBy(e => e.Tipo == TipoEnvioEleventa.Departamento ? (aBorrar.Contains(e.DepartamentoId!.Value) ? 3 : 0)
+            foreach (var e in todos.OrderBy(e => e.Tipo == TipoEnvioEleventa.Departamento ? 0
                          : e.Tipo != TipoEnvioEleventa.Producto ? 1 : yaEstan.Contains(e.VarianteId!.Value) ? 2 : 0))
                 pendientes.Add(new EnPendiente(e.Id, e.Tipo, e.VentaId, await CajaDeLaFilaAsync(db, e, ct)));
+            // Un turno del puente que terminó se cierra al final de la vuelta (R-c, A11-61): aun con la bandeja vacía, antes va el respaldo del día.
+            hayQueCerrar = pendientes.Count == 0 && await TerminoElDelPuenteAsync(db, ct);
         }
         var hoy = Hoy();
         // El respaldo del día: antes de escribir (o en cuanto la lectura ve que eleventa contesta), y después de una falla,
         // cada pocos minutos. Sin la ruta de gbak no hay con qué: si es obligatorio, no se escribe (la pantalla lo dice).
-        if ((pendientes.Count > 0 || _respaldarPronto) && respaldo.Configurado && !HayRespaldoDelDia(hoy)
+        if ((pendientes.Count > 0 || hayQueCerrar || _respaldarPronto) && respaldo.Configurado && !HayRespaldoDelDia(hoy)
             && reloj.GetUtcNow().UtcDateTime >= _respaldoDespuesUtc)
             await RespaldarAsync(hoy, ct);
         _respaldarPronto = false;
@@ -1067,16 +1069,18 @@ public sealed class EnvioVentasEleventa(
             if (e is { Tipo: TipoEnvioEleventa.Venta, VentaId: { } venta })
                 ventasQueEsperan.Add(venta);
         }
+        // El turno del puente que terminó (ninguno de sus turnos sigue abierto aquí y no falta nada por llegar) se cierra aquí (R-c, A11-61).
+        await UnoAsync(async db => await CerrarSiTerminoAsync(db, ct), ct);
     }
 
-    /// <summary>Por qué lo del catálogo no se escribe ahora: se apagó el interruptor, o sigue prendido y a esta PC le falta la opción. Vacío, va.</summary>
-    private async Task<string?> PorQueNoVaElCatalogoAsync(PosDbContext db, CancellationToken ct) =>
-        !await CatalogoParaEleventa.ElPosMandaAsync(db, ct) ? CatalogoParaEleventa.Apagado
-        : !CatalogoPermitido ? CatalogoParaEleventa.SinLaOpcion
-        : null;
+    /// <summary>
+    /// Por qué lo del catálogo no se escribe ahora: a esta PC le falta la opción. Vacío, va. Que se haya apagado el interruptor con eleventa no lo
+    /// detiene: lo que está en la bandeja se manda siempre (terminar el puente, sección 5, G2 a).
+    /// </summary>
+    private string? PorQueNoVaElCatalogo() => CatalogoPermitido ? null : CatalogoParaEleventa.SinLaOpcion;
 
     /// <summary>
-    /// El aviso de que el POS manda en el catálogo pero esta PC ya no lo deja bajar a eleventa (le quitaron la opción): se pone o se quita.
+    /// El aviso de que lo del catálogo no baja a eleventa porque esta PC ya no lo deja (le quitaron la opción): se pone o se quita.
     /// </summary>
     private static async Task AvisoSinLaOpcionAsync(PosDbContext db, bool falta, CancellationToken ct)
     {
@@ -1107,6 +1111,15 @@ public sealed class EnvioVentasEleventa(
 
     /// <summary>Hasta cuándo el cobro no espera a eleventa (después de una falla de red de una venta). Para las pruebas.</summary>
     internal DateTime SinRedHastaUtc => _sinRedHastaUtc;
+
+    private int _vueltasIniciadas;
+    private int _vueltaTerminada;
+
+    /// <summary>
+    /// Cuántas vueltas de la bandeja se han empezado, y cuál fue la última que terminó (con lo de después de recorrerla: el cierre del turno del
+    /// puente que terminó). Para las pruebas: lo de una vuelta que empezó después de pedirla ya pasó.
+    /// </summary>
+    internal (int Iniciadas, int Terminada) Vueltas => (Volatile.Read(ref _vueltasIniciadas), Volatile.Read(ref _vueltaTerminada));
 
     private static bool DelCatalogo(EnvioAEleventa envio) => envio.Tipo is TipoEnvioEleventa.Producto or TipoEnvioEleventa.Departamento;
 
@@ -1183,7 +1196,7 @@ public sealed class EnvioVentasEleventa(
     /// <summary>Si en la bandeja hay algo pendiente de esa misma caja del POS de antes que eso: va primero.</summary>
     private static async Task<bool> HayAlgoAntesAsync(PosDbContext db, EnvioAEleventa envio, CancellationToken ct)
     {
-        // Un producto de la venta que todavía no está en eleventa (el POS manda en el catálogo; su alta espera en la bandeja): va primero, en la
+        // Un producto de la venta que todavía no está en eleventa (su alta espera en la bandeja): va primero, en la
         // vuelta, para que la venta no vaya como artículo común. Un cambio a uno que eleventa ya tiene no la detiene.
         if (envio is { Tipo: TipoEnvioEleventa.Venta, VentaId: { } ventaId }
             && await db.EnviosAEleventa.AsNoTracking().AnyAsync(e => e.Tipo == TipoEnvioEleventa.Producto && e.Estado == EstadoEnvioEleventa.Pendiente
@@ -1262,6 +1275,14 @@ public sealed class EnvioVentasEleventa(
                 resultado = (null, "había algo antes en la bandeja: va primero y esta se manda en la vuelta");
                 return true;
             }
+            // Con turno propio, lo que cierra el turno del puente que terminó (o lo comparte, huérfano) va en la vuelta (A11-61): al cobrar solo va lo
+            // que es una sola escritura, y la vuelta decide igual.
+            if (await AlCobrarVaEnLaVueltaAsync(db, envio, ct) is { } enLaVuelta)
+            {
+                Despertar();
+                resultado = (null, enLaVuelta);
+                return true;
+            }
             var entro = await MandarAsync(db, envio, ct, alCobrar: true);
             // Con un folio que otra caja repitió, el ticket sale con el de la caja (ApiCaja.TicketAsync).
             resultado = envio switch
@@ -1275,6 +1296,163 @@ public sealed class EnvioVentasEleventa(
             return entro;
         }, ct);
         return resultado;
+    }
+
+    /// <summary>
+    /// Al cobrar, con turno propio: si la venta cierra el turno del puente que terminó o lo comparte huérfano (A11-61), va en la vuelta, con por qué
+    /// (el renglón del registro lo dice). Así el cajero nunca espera dos escrituras; al cobrar solo va lo que es una (abrir un turno del puente va
+    /// en la misma transacción que la venta). Vacío si va ya. Solo lee la base del POS.
+    /// </summary>
+    private async Task<string?> AlCobrarVaEnLaVueltaAsync(PosDbContext db, EnvioAEleventa envio, CancellationToken ct)
+    {
+        if (await DestinoAsync(db, envio, ct) is not var (_, caja) || !caja.SoloTurnoPropio)
+            return null;
+        return (await TurnoPropioEnEleventa.DondeVaAsync(db, caja.CajaId, await TurnoAquiSinFallarAsync(db, envio, ct), ct)).Donde switch
+        {
+            TurnoPropioEnEleventa.DondeVa.CerrarYAbrir => "el turno del puente anterior ya terminó: se cierra en la vuelta y esta va detrás",
+            TurnoPropioEnEleventa.DondeVa.CompartidoHuerfano =>
+                "el turno del puente sigue esperando el cierre de uno de sus turnos (o algo sin confirmar): esta va en la vuelta",
+            _ => null,
+        };
+    }
+
+    /// <summary>Por qué el puente no pudo cerrar su turno, si es un rechazo de eleventa (cuenta para lo atorado) y si lo dice el aviso de R-c.</summary>
+    private sealed record NoSeCerro(string Motivo, bool Rechazo, bool ConAviso);
+
+    /// <summary>
+    /// Cierra en eleventa el turno del puente que terminó (A11-61): antes de abrir otro (R-d) o al final de la vuelta (R-c). Solo ese, por su número
+    /// o su <c>INICIO_EN</c> (<see cref="CorteDelPos.SoloEse"/>), y sin diferencia: no escribe ninguna entrada ni salida, así que repetirlo no anota
+    /// nada dos veces, y si allá ya no está abierto no escribe nada. Con las guardas de cualquier escritura: la huella de lo último que escribió el
+    /// puente, la versión de la base de eleventa, que nadie haya entrado a esa caja y que no haya un turno ajeno. Sin cancelar a media escritura: si
+    /// no contesta a tiempo se deja de esperar, y lo que confirme tarde se deshace. Se anota cerrado aquí, y se guarda, antes de abrir otro. Vacío si
+    /// se cerró; si no, por qué. Sin red, deja al puente «sin red» como un envío cualquiera.
+    /// </summary>
+    private async Task<NoSeCerro?> CerrarElDelPuenteAsync(PosDbContext db, ServidorEleventa servidor, CajaEnEleventa caja, TurnoPropioDeEleventa propio,
+        string porque, CancellationToken ct)
+    {
+        var dejado = new StrongBox<int>();
+        var paraCerrar = caja with
+        {
+            Huella = await RestauracionDeEleventa.HuellaAsync(db, reloj.GetUtcNow().UtcDateTime, RestauracionDeEleventa.AlEscribir, ct),
+            SigueEsperando = () => Volatile.Read(ref dejado.Value) == 0,
+            Versiones = opciones.Probadas(),
+            TurnoPropio = TurnoPropioEnEleventa.ParaEleventa(propio),
+        };
+        var ahora = reloj.GetUtcNow().UtcDateTime;
+        var numero = propio.TurnoEleventa?.ToString(CultureInfo.InvariantCulture) ?? "—";
+        try
+        {
+            var cierre = await EnvioEleventa.CerrarTurnoAsync(servidor, paraCerrar, HoraMexico.ALocal(ahora), 0m, FirebirdSinCancelar.Nunca,
+                new CorteDelPos(CierraElTurno: true, SoloEse: true)).WaitAsync(opciones.EsperaMaxima, ct);
+            propio.CerradoUtc = reloj.GetUtcNow().UtcDateTime;
+            await db.SaveChangesAsync(CancellationToken.None);
+            log.LogInformation("Turno propio · el puente cerró el turno {Turno} del POS en eleventa, {Porque}{YaEstaba}", numero, porque,
+                cierre.YaEstaba ? " (allá ya no estaba abierto)" : "");
+            return null;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            Volatile.Write(ref dejado.Value, 1);
+            throw;
+        }
+        catch (EleventaDeOtraVersion ex)
+        {
+            _sinRedHastaUtc = default;
+            VersionLeida(ex.Version);
+            log.LogError("Turno propio · no se cerró el turno {Turno} del POS en eleventa: {Motivo}", numero, ex.Message);
+            return new NoSeCerro(ex.Message, Rechazo: false, ConAviso: false);
+        }
+        catch (EleventaRestaurada ex)
+        {
+            _sinRedHastaUtc = default;
+            await DetenerAsync(db, ex.Restauracion, CancellationToken.None);
+            return new NoSeCerro(ex.Message, Rechazo: false, ConAviso: false);
+        }
+        catch (Exception ex)
+        {
+            Volatile.Write(ref dejado.Value, 1);
+            var motivo = LectorEleventa.Explicar(ex, servidor);
+            if (EsDeRed(ex))
+            {
+                _sinRedHastaUtc = ahora + SinRedPor;
+                log.LogWarning("Turno propio · no se cerró el turno {Turno} del POS en eleventa ({Porque}): {Motivo} Se vuelve a intentar.", numero, porque, motivo);
+                return new NoSeCerro(motivo, Rechazo: false, ConAviso: false);
+            }
+            _sinRedHastaUtc = default;
+            // Alguien entró a eleventa en esa caja, o tiene abierto un turno ajeno: espera, no es un rechazo. Un choque de candados, la configuración o la
+            // base en mantenimiento tampoco lo son.
+            var espera = TurnoPropioEnEleventa.EsEspera(ex.Message);
+            var rechazo = !espera && !EsChoqueDeCandados(ex) && !LectorEleventa.EsDeConfiguracion(ex) && !BaseNoDisponible(ex);
+            log.LogWarning(ex is FbException ? null : ex, "Turno propio · no se cerró el turno {Turno} del POS en eleventa ({Porque}): {Motivo} Se vuelve a intentar.",
+                numero, porque, motivo);
+            return new NoSeCerro(motivo, rechazo, ConAviso: espera || rechazo);
+        }
+    }
+
+    /// <summary>
+    /// R-d sin poder cerrar el turno del puente anterior: lo que se iba a mandar espera, pendiente y con el porqué. No se intentó, así que no cuenta
+    /// como intento; si eleventa lo rechaza (no la red, no una espera), cuenta para lo atorado como cualquier rechazo.
+    /// </summary>
+    private async Task<bool> NoSeCerroAntesAsync(PosDbContext db, EnvioAEleventa envio, NoSeCerro noSeCerro, bool alCobrar, CancellationToken ct)
+    {
+        envio.Error = Recortar(TurnoPropioEnEleventa.AntesCerrar(noSeCerro.Motivo));
+        if (!DeFondo(envio))
+        {
+            _ultimoError = envio.Error;
+            _rechazado = noSeCerro.Rechazo ? new Rechazo(envio.Id, _rechazado is { } antes && antes.Id == envio.Id ? antes.Veces + 1 : 1) : null;
+        }
+        await db.SaveChangesAsync(CancellationToken.None);
+        Anotar(LogLevel.Warning, await QueEsAsync(db, envio, ct), envio, alCobrar ? "al cobrar, sin mandarla" : "sin mandarla", null, $"espera: {envio.Error}");
+        return false;
+    }
+
+    /// <summary>Si con turno propio el turno del puente abierto terminó: la vuelta lo cierra al final (R-c), y antes pide el respaldo del día.</summary>
+    private async Task<bool> TerminoElDelPuenteAsync(PosDbContext db, CancellationToken ct) =>
+        opciones.ParaEscribir() is { Caja.SoloTurnoPropio: true } destino
+        && await TurnoPropioEnEleventa.AbiertoAsync(db, destino.Caja.CajaId, ct) is { } abierto
+        && (await TurnoPropioEnEleventa.ComoVaAsync(db, abierto.Id, ct: ct)).Termino;
+
+    /// <summary>
+    /// R-c (A11-61), al final de la vuelta, si llegó hasta ahí (si se cortó antes, por la red, la versión o una restauración, no corre): si el turno
+    /// del puente abierto terminó (ninguno de sus turnos sigue abierto aquí y no falta nada por llegar), el puente lo cierra, sin diferencia. Detrás de
+    /// lo mismo que cualquier escritura: la vuelta ya pasó el respaldo del día, la detención y la versión, y <see cref="CerrarElDelPuenteAsync"/> revisa
+    /// la huella, la versión, quién entró a esa caja y el turno ajeno. Sin red hace poco, espera a la siguiente vuelta (como la revisión de los
+    /// folios). Si eleventa no lo deja (alguien entró, un turno ajeno, un rechazo), lo dice un aviso del módulo Eleventa, que se quita cuando el turno
+    /// se cierra; sin red no hay aviso: el puente ya dice que eleventa no contesta, y un aviso por cada corte de la red parpadearía.
+    /// </summary>
+    private async Task<bool> CerrarSiTerminoAsync(PosDbContext db, CancellationToken ct)
+    {
+        if (opciones.ParaEscribir() is not var (servidor, caja) || !caja.SoloTurnoPropio)
+            return true;
+        if (await TurnoPropioEnEleventa.AbiertoAsync(db, caja.CajaId, ct) is not { } abierto
+            || !(await TurnoPropioEnEleventa.ComoVaAsync(db, abierto.Id, ct: ct)).Termino)
+        {
+            await AvisoSinCerrarAsync(db, null, ct);
+            return true;
+        }
+        var ahora = reloj.GetUtcNow().UtcDateTime;
+        if (ahora < _sinRedHastaUtc || _versionSinProbar is { } sinProbar && ahora < sinProbar.RevisarDespuesUtc
+            || await RestauracionDeEleventa.DetencionAsync(db, ct) is not null)
+            return true;
+        var noSeCerro = await CerrarElDelPuenteAsync(db, servidor, caja, abierto, "que ya no tenía turnos abiertos aquí ni nada por llegar", ct);
+        if (noSeCerro is null || noSeCerro.ConAviso)
+            await AvisoSinCerrarAsync(db, noSeCerro?.Motivo, ct);
+        return true;
+    }
+
+    /// <summary>El aviso de R-c: con el motivo se pone (o se actualiza); sin él se quita.</summary>
+    private static async Task AvisoSinCerrarAsync(PosDbContext db, string? motivo, CancellationToken ct)
+    {
+        if (await IdentidadDeLaInstalacion.SucursalAsync(db, ct) is not { } sucursal)
+            return;
+        var avisos = new RegistroAvisos(db);
+        if (motivo is null)
+            await avisos.QuitarAsync(sucursal, ModulosDeAvisos.Eleventa.Clave, TurnoPropioEnEleventa.ClaveSinCerrar, ct: ct);
+        else
+            await avisos.PonerAsync(new AvisoNuevo(sucursal, ModulosDeAvisos.Eleventa.Clave, TurnoPropioEnEleventa.ClaveSinCerrar, NivelAviso.Atencion,
+                TurnoPropioEnEleventa.SinCerrarTitulo, TurnoPropioEnEleventa.SinCerrar(motivo)), ct);
+        if (db.ChangeTracker.HasChanges())
+            await db.SaveChangesAsync(ct);
     }
 
     public const string LoQueNoSePudoPreparar = "No se pudo preparar lo que sigue en la bandeja: se vuelve a intentar solo; si sigue igual, avísale al dueño.";
@@ -1341,9 +1519,22 @@ public sealed class EnvioVentasEleventa(
         TurnoPropioDeEleventa? propio = null;
         if (caja.SoloTurnoPropio)
         {
-            propio = envio.Tipo == TipoEnvioEleventa.CierreDeTurno || envio.Tipo.SinTurno()
-                ? await TurnoPropioEnEleventa.AbiertoAsync(db, caja.CajaId, ct)
-                : await TurnoPropioEnEleventa.ParaEscribirAsync(db, caja.CajaId, await FondoDelTurnoAsync(db, envio, ct), reloj.GetUtcNow().UtcDateTime, ct);
+            if (envio.Tipo == TipoEnvioEleventa.CierreDeTurno || envio.Tipo.SinTurno())
+                propio = await TurnoPropioEnEleventa.AbiertoAsync(db, caja.CajaId, ct);
+            else
+            {
+                // Lo de un turno del POS que no escribió en el turno del puente abierto nunca entra en uno que terminó (ya no tiene turnos abiertos
+                // aquí ni nada por llegar): el puente lo cierra, sin diferencia, y abre otro con el fondo que toca (auditoría 2, A11-61). Si ese
+                // turno sigue esperando el cierre de uno de los suyos, o algo sin confirmar, se comparte: una caja no detiene lo de otra.
+                var (donde, abierto) = await TurnoPropioEnEleventa.DondeVaAsync(db, caja.CajaId, await TurnoAquiSinFallarAsync(db, envio, ct), ct);
+                if (donde == TurnoPropioEnEleventa.DondeVa.CerrarYAbrir && abierto is not null
+                    && await CerrarElDelPuenteAsync(db, servidor, caja, abierto, "antes de abrir otro para lo que sigue", ct) is { } noSeCerro)
+                    return await NoSeCerroAntesAsync(db, envio, noSeCerro, alCobrar, ct);
+                propio = await TurnoPropioEnEleventa.ParaEscribirAsync(db, caja.CajaId, await FondoDelTurnoAsync(db, envio, ct), reloj.GetUtcNow().UtcDateTime, ct);
+                if (donde == TurnoPropioEnEleventa.DondeVa.CompartidoHuerfano)
+                    log.LogInformation("Turno propio · {Que} entra en el turno {Turno} del POS en eleventa, que ya no tiene turnos abiertos aquí pero espera el "
+                        + "cierre de uno de ellos (o algo sin confirmar): se comparte", envio.Tipo, propio.TurnoEleventa?.ToString(CultureInfo.InvariantCulture) ?? "—");
+            }
             if (propio is not null)
                 caja = caja with { TurnoPropio = TurnoPropioEnEleventa.ParaEleventa(propio) };
         }
@@ -1475,11 +1666,10 @@ public sealed class EnvioVentasEleventa(
                     };
                 break;
             case TipoEnvioEleventa.Recepcion:
-                // Lo recibido aquí con «Recibir mercancía en el POS»: como el F4 de eleventa, un recibo por producto, todos o ninguno, a nombre de la
-                // caja y del cajero de la configuración (allá no se anota quién recibió). El interruptor se revisa también aquí: apagado, espera.
+                // Lo recibido aquí con el interruptor con eleventa: como el F4 de eleventa, un recibo por producto, todos o ninguno, a nombre de la
+                // caja y del cajero de la configuración (allá no se anota quién recibió). Va aunque después se haya apagado el interruptor: lo que
+                // está en la bandeja se manda siempre (terminar el puente, sección 5, G2 a).
                 cajero = null;
-                if (!await RecepcionesParaEleventa.SiguePrendidoAsync(db, ct))
-                    return await EsperaLaRecepcionAsync(db, envio, RecepcionesParaEleventa.Apagado, ct);
                 RecepcionArmada armada;
                 try
                 {
@@ -1518,18 +1708,26 @@ public sealed class EnvioVentasEleventa(
                     };
                 break;
             case TipoEnvioEleventa.Producto:
-                // Un producto del catálogo cuando el POS manda en él (CatalogoParaEleventa): lo que dice aquí al mandarlo, a nombre de la caja y
-                // del cajero de la configuración (su recibo de alta). Si dejaron de mandar en el catálogo después, espera aquí.
+                // Un producto del catálogo que entró a la bandeja al guardarse (BandejaDelCatalogo): lo que dice aquí al mandarlo, a nombre de la
+                // caja y del cajero de la configuración (su recibo de alta). Va con el interruptor con eleventa como esté (G2 a); solo un alta que
+                // resulta cambio, con el interruptor apagado, se empareja sin escribir nada (M6).
                 cajero = null;
-                if (await PorQueNoVaElCatalogoAsync(db, ct) is { } noVa)
+                if (PorQueNoVaElCatalogo() is { } noVa)
                 {
                     envio.Error = noVa;
                     await db.SaveChangesAsync(ct);
                     return false;
                 }
-                var armado = await CatalogoParaEleventa.ArmarAsync(db, envio.VarianteId!.Value, reloj.GetUtcNow().UtcDateTime, ct);
+                var armadoUtc = reloj.GetUtcNow().UtcDateTime;
+                var armado = await CatalogoParaEleventa.ArmarAsync(db, envio.VarianteId!.Value, armadoUtc, ct);
                 (porRevisar, descartada) = (armado.PorRevisar, armado.Descartada);
-                if (armado.Producto is { } paraPoner)
+                // El primer intento de un alta fija su nombre, su código y su hora aquí, antes de abrir la transacción de Firebird (terminar el
+                // puente, sección 3.1, G4): desde ahí la lectura deja a un lado su código (N1 a) y el reintento se reconoce a sí mismo.
+                if (armado.Producto is { } alta)
+                    await CatalogoParaEleventa.FijarElAltaAsync(db, envio.VarianteId!.Value, alta, armadoUtc, ct);
+                if (armado.Producto is { } armadoParaPoner)
+                {
+                    var paraPoner = armadoParaPoner with { SoloEmparejar = db.ElInterruptor == EstadoDelInterruptor.Apagado };
                     escribir = async () =>
                     {
                         await using var conexion = new FbConnection(servidor.Cadena());
@@ -1540,41 +1738,13 @@ public sealed class EnvioVentasEleventa(
                         escrito = productoPuesto.Alta || productoPuesto.Baja || productoPuesto.Cambios.Count > 0;
                         return null;
                     };
+                }
                 break;
             case TipoEnvioEleventa.Departamento:
-                // Un departamento emparejado: su nombre o su borrado, como eleventa. Como el producto, a nombre de la configuración.
+                // El nombre o el borrado de un departamento, de antes de terminar el puente: ya no se manda. Allá los departamentos solo se
+                // crean dentro del alta de un producto, y desde aquí nunca se renombran ni se borran (sección 5, «Solo en altas»).
                 cajero = null;
-                if (await PorQueNoVaElCatalogoAsync(db, ct) is { } noVa2)
-                {
-                    envio.Error = noVa2;
-                    await db.SaveChangesAsync(ct);
-                    return false;
-                }
-                var departamento = await CatalogoParaEleventa.DepartamentoAsync(db, envio.DepartamentoId!.Value, ct);
-                if (departamento.Id is null)
-                {
-                    (porRevisar, descartada) = ("Ya no está emparejado con uno de eleventa.", true);
-                    break;
-                }
-                // Un borrado espera a que lleguen los cambios de los productos: si alguno no entró, no se queda en el «- Sin Departamento -».
-                if (!departamento.Activo && await db.EnviosAEleventa.AnyAsync(x => x.Tipo == TipoEnvioEleventa.Producto && x.Estado == EstadoEnvioEleventa.Pendiente, ct))
-                {
-                    envio.Error = CatalogoParaEleventa.BorradoEspera;
-                    await db.SaveChangesAsync(ct);
-                    return false;
-                }
-                var cuandoLocal = HoraMexico.ALocal(reloj.GetUtcNow().UtcDateTime);
-                escribir = async () =>
-                {
-                    await using var conexion = new FbConnection(servidor.Cadena());
-                    await conexion.OpenAsync(escritura);
-                    if (Volatile.Read(ref perdido) == 1)
-                        return null;
-                    // El de allá sobre el que se actuó (el emparejado activo más bajo), no siempre el más bajo de los emparejados.
-                    escrito = (await EnvioEleventa.PonerDepartamentoAsync(conexion, caja, departamento, cuandoLocal, escritura,
-                        id => envio.IdEleventa = id)).Count > 0;
-                    return null;
-                };
+                (porRevisar, descartada) = (CatalogoParaEleventa.DepartamentoYaNoVa, true);
                 break;
             case TipoEnvioEleventa.CierreDeTurno when opciones.CorteEnEleventa:
                 // El piloto: el corte se hace en eleventa y el puente no cierra su turno (la caja nueva toma ese corte,
@@ -1601,7 +1771,9 @@ public sealed class EnvioVentasEleventa(
                         escribir = () => Task.FromResult<TurnoDeEleventa?>(null);
                         break;
                     }
-                    cierraElPropio = await TurnoPropioEnEleventa.SeCierraAsync(db, envio.Id, ct);
+                    // Lo cierra si, con este corte, terminó: ninguno de los turnos que escribieron en él sigue abierto aquí, y no falta que
+                    // llegue el cierre de otro de ellos ni nada sin confirmar (A11-61). Un turno abierto que no escribió en él no lo detiene.
+                    cierraElPropio = (await TurnoPropioEnEleventa.ComoVaAsync(db, propio.Id, envio.Id, ct)).Termino;
                     // Un turno de aquí que no escribió nada en el turno del puente (venía de antes de prender el turno propio): lo que le
                     // faltó o le sobró no es de ese turno de eleventa. No se le anota; el corte de aquí lo conserva.
                     if (diferencia != 0 && !await TurnoPropioEnEleventa.EscribioEnElAsync(db, propio, turno.Id, ct))
@@ -1639,6 +1811,10 @@ public sealed class EnvioVentasEleventa(
         var ahora = reloj.GetUtcNow().UtcDateTime;
         envio.Intentos++;
         envio.UltimoIntentoUtc = ahora;
+        // El turno del puente al que va este intento, guardado antes de escribir (A11-61): con eso se sabe quién escribió en cada uno y qué pudo
+        // quedar allá sin confirmarse. Si eleventa dice que ya lo tenía, o este intento de seguro no escribió, se queda el de antes.
+        var turnoPropioAntes = envio.TurnoPropioId;
+        envio.TurnoPropioId = envio.Tipo.SinTurno() ? null : propio?.Id;
         // Hasta que quede anotado aquí lo que pasó, la lectura de eleventa no sabe si ya está allá.
         using var mandando = EnCurso.Mandando(envio.Id);
         // Guardado antes de escribir: tras un apagón a media escritura, lo que evita el duplicado (buscarlo allá por su marca antes de
@@ -1665,6 +1841,9 @@ public sealed class EnvioVentasEleventa(
             {
                 (envio.Estado, envio.EnviadaUtc, envio.Error) = (EstadoEnvioEleventa.Enviada, reloj.GetUtcNow().UtcDateTime, null);
                 _ultimoEnvioUtc = envio.EnviadaUtc;
+                // Ya estaba allá (de un intento anterior cuya respuesta se perdió): es del turno del puente de ese intento.
+                if (!escrito && turnoPropioAntes is not null && LlevaTurnoDelPos(envio.Tipo))
+                    envio.TurnoPropioId = turnoPropioAntes;
                 resultado = ComoEntro(envio, folioAnterior, yaEstaba: descartada);
                 // Los folios de la caja siguen a eleventa (2026-11-27): el siguiente va después del que quedó allá.
                 // Si no se puede ahora, lo hace la siguiente lectura o venta: el envío ya entró.
@@ -1697,6 +1876,8 @@ public sealed class EnvioVentasEleventa(
             // siguiente vuelta (ya), el puente abre otro. No se escribió nada.
             if (propio is not null)
                 propio.CerradoUtc = reloj.GetUtcNow().UtcDateTime;
+            // De seguro no se escribió: se queda el turno del puente del intento anterior, donde pudo quedar (A11-61).
+            envio.TurnoPropioId = turnoPropioAntes;
             envio.Error = Recortar(ex.Message);
             EnCurso.Rechazado(envio.Id);
             _sinRedHastaUtc = default;
@@ -1812,8 +1993,6 @@ public sealed class EnvioVentasEleventa(
         // Una recepción: sus recibos, o el aviso de Inventario si quedó por revisar.
         await RecepcionesParaEleventa.AlQuedarAsync(db, envio, recibida?.Renglones, CancellationToken.None);
         // Un departamento: su aviso (un nombre de más de 20 letras no se escribe) se pone o se quita.
-        if (envio.Tipo == TipoEnvioEleventa.Departamento)
-            await CatalogoParaEleventa.AlQuedarDepartamentoAsync(db, envio, CancellationToken.None);
         // Un producto que entró: su PRODUCTOS.ID (desde ahí sus ventas ya no van como artículo común) y su departamento emparejado. Si allá
         // sigue con un código que aquí ya no tiene, queda por revisar (lo demás sí se escribió).
         if (envio is { Tipo: TipoEnvioEleventa.Producto, Estado: EstadoEnvioEleventa.Enviada } && productoPuesto is { } puesto
@@ -1850,7 +2029,8 @@ public sealed class EnvioVentasEleventa(
                     propio.CerradoUtc = reloj.GetUtcNow().UtcDateTime;
                 log.LogInformation("Turno propio · {Que}", cierraElPropio
                     ? $"el corte cerró el turno {envio.IdEleventa?.ToString(CultureInfo.InvariantCulture) ?? "—"} del POS en eleventa"
-                    : "el corte no cerró el turno del POS en eleventa: otra caja sigue con su turno abierto (o falta algo por mandar)");
+                    : "el corte no cerró el turno del POS en eleventa: otro turno que escribió en él sigue abierto aquí (o falta que llegue el cierre de uno de "
+                      + "ellos, o algo sin confirmar)");
             }
         }
         if (envio.Estado == EstadoEnvioEleventa.Enviada && deEleventa is not null && !caja.SoloTurnoPropio)
@@ -2271,6 +2451,8 @@ public sealed class EnvioVentasEleventa(
                 (envio.PorRevisarPorque, envio.PorRevisarUtc) = (MotivoPorRevisar.AnotarAMano, ahora);
                 // Su número en eleventa ya es de otra cosa (o de nada); el folio de la venta se queda: es el que salió impreso.
                 (envio.TicketEleventa, envio.IdEleventa) = (null, null);
+                // Tampoco está ya en su turno del puente: no cuenta para quién escribió en él (A11-61).
+                envio.TurnoPropioId = null;
                 // El ajuste de un conteo que se perdió: su renglón queda «eleventa no lo tomó» y su existencia de aquí regresa a la de eleventa.
                 if (envio.Tipo == TipoEnvioEleventa.AjusteDeConteo)
                 {
@@ -2331,19 +2513,42 @@ public sealed class EnvioVentasEleventa(
         return sueltos;
     }
 
-    /// <summary>El fondo del turno de aquí de lo que se manda: con turno propio, el del que abre el turno del puente.</summary>
+    /// <summary>
+    /// El fondo del turno del puente que abre lo que se manda, con turno propio: el del turno de aquí que lo abre, salvo que algo de ese turno ya
+    /// haya entrado a eleventa (<see cref="TurnoPropioEnEleventa.FondoParaAbrirAsync"/>).
+    /// </summary>
     private static async Task<long> FondoDelTurnoAsync(PosDbContext db, EnvioAEleventa envio, CancellationToken ct)
     {
         try
         {
+            // El de ese turno, si nada suyo ha entrado a eleventa; si ya entró algo, 0: su fondo ya fue (R1-a).
             return await TurnoAquiAsync(db, envio, ct) is { } turno
-                ? await db.Turnos.AsNoTracking().Where(t => t.Id == turno).Select(t => t.FondoCentavos).FirstOrDefaultAsync(ct) : 0;
+                ? await TurnoPropioEnEleventa.FondoParaAbrirAsync(db, turno,
+                    await db.Turnos.AsNoTracking().Where(t => t.Id == turno).Select(t => t.FondoCentavos).FirstOrDefaultAsync(ct), ct)
+                : 0;
         }
         catch (InvalidOperationException)
         {
             return 0;
         }
     }
+
+    /// <summary>El turno de aquí de lo que se manda, o vacío si ya no se sabe (no debería): entonces va en el turno del puente abierto, como antes.</summary>
+    private static async Task<Guid?> TurnoAquiSinFallarAsync(PosDbContext db, EnvioAEleventa envio, CancellationToken ct)
+    {
+        try
+        {
+            return await TurnoAquiAsync(db, envio, ct);
+        }
+        catch (InvalidOperationException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Lo que lleva turno del POS y cuenta como escrito por ese turno en el turno del puente (A11-61): no el cierre, ni lo que no lleva turno.</summary>
+    private static bool LlevaTurnoDelPos(TipoEnvioEleventa tipo) => tipo is TipoEnvioEleventa.Venta or TipoEnvioEleventa.Cancelacion
+        or TipoEnvioEleventa.Devolucion or TipoEnvioEleventa.MovimientoDeCaja or TipoEnvioEleventa.DevolucionDeEleventa;
 
     /// <summary>El turno de la caja nueva de lo que se mandó: el de la venta, el de donde salió lo devuelto o el del movimiento.</summary>
     private static async Task<Guid?> TurnoAquiAsync(PosDbContext db, EnvioAEleventa envio, CancellationToken ct) => envio.Tipo switch

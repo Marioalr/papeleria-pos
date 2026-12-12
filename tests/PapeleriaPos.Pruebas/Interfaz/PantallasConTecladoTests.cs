@@ -233,6 +233,65 @@ public sealed class PantallasConTecladoTests(ServicioDePrueba servicio) : IClass
         Assert.Empty(p.Errores);
     }
 
+    /// <summary>
+    /// A9-04 en pantalla: la merma no muestra el costo, así que la autorización viaja sin monto. Si quien autorizó no alcanza para lo
+    /// que cuesta, la pantalla lo dice y vuelve a abrir la ventana en blanco (sin el PIN de antes) para pedirle a quien sí alcanza.
+    /// </summary>
+    [Fact]
+    public async Task Una_merma_que_pasa_del_limite_de_quien_autorizo_lo_dice_y_vuelve_a_pedir_autorizacion()
+    {
+        var c = await PrepararAsync();
+        var (_, _, codigo) = await ProductoAsync(c, "Merma cara", 30);
+        var encargado = await c.Cliente.EntrarAsync("encargado", "2222");
+        using var http = servicio.Fabrica.CreateClient();
+        async Task PonerLimiteAsync(long? limite) =>
+            (await http.PutAsJsonAsync($"api/cajas/{c.Datos.Id}/usuarios-y-permisos/{encargado.UsuarioId}",
+                new SolicitudPermisoUsuario(c.Dueno.UsuarioId, AccionControlada.Merma, NivelPermiso.Permitido, limite, PinDeQuienEntro: "3333")))
+            .EnsureSuccessStatusCode();
+        await PonerLimiteAsync(22_000);
+        try
+        {
+            var cajero = await c.Cliente.EntrarAsync("cajero", "1111");
+            await using var p = new PantallaSinNavegador(c.Servicios);
+            await p.AbrirAsync<AjustesMermas>(new()
+            {
+                [nameof(AjustesMermas.Caja)] = c.Datos,
+                [nameof(AjustesMermas.Sesion)] = cajero,
+                [nameof(AjustesMermas.EnMerma)] = true,
+            });
+
+            await EscanearAsync(p, codigo);
+            await FocoEnAsync(c, "#cantidad-ajuste");
+            await p.EscribirAsync("cantidad-ajuste", "25");
+            await p.TeclaAsync("cantidad-ajuste", "Enter");
+
+            await p.EsperarElementoAsync("autoriza-pin");
+            await FocoEnAsync(c, "#autoriza-pin");
+            var llamadasAntes = c.Pagina.Llamadas.Count;
+            await p.EscribirAsync("autoriza-pin", "2222");
+            await p.TeclaAsync("autoriza-pin", "Enter");
+
+            await p.EsperarAsync(t => t.Contains("no puede autorizar esto por ese monto"), "el aviso de límite insuficiente");
+            await p.EsperarAsync(_ => c.Pagina.Llamadas.Skip(llamadasAntes).Any(l => l.Funcion == "enfocar"
+                && l.Argumentos?.FirstOrDefault()?.ToString() == "#autoriza-pin"), "el foco en el PIN de la nueva ventana");
+            await FocoEnAsync(c, "#autoriza-pin");
+            Assert.Equal("", (await p.PorIdAsync("autoriza-pin")).Valor);
+            Assert.Contains("Esto lo autoriza Dueño de prueba.", PantallaSinNavegador.Limpio(await p.TextoAsync()));
+
+            await p.OprimirAsync(await p.ElementoAsync(e => e.Etiqueta == "button" && e.Texto.Contains("Dueño de prueba"), "ficha del dueño"));
+            await p.EscribirAsync("autoriza-pin", "3333");
+            await p.TeclaAsync("autoriza-pin", "Enter");
+
+            await p.EsperarAsync(t => t.Contains("Merma registrada"), "la merma autorizada");
+            Assert.Equal(5, await ExistenciaAsync(c, codigo));
+            Assert.Empty(p.Errores);
+        }
+        finally
+        {
+            await PonerLimiteAsync(null);
+        }
+    }
+
     [Fact]
     public async Task Abrir_un_paquete_de_corrido_con_el_teclado()
     {

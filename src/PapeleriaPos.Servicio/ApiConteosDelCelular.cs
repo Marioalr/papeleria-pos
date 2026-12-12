@@ -235,13 +235,16 @@ public static class ApiConteosDelCelular
             var hoy = await db.Existencias.AsNoTracking().Where(e => e.SucursalId == conteo.SucursalId && calculo.Keys.Contains(e.VarianteId))
                 .ToDictionaryAsync(e => e.VarianteId, e => e.Cantidad, ct);
             var variantes = await DelCatalogoAsync(db, conteo.Renglones.Select(r => r.VarianteId), ct);
+            var yaContados = await YaContadosAsync(db, conteo, ct);
             return new ConteoPorRevisarDto(Recibido(conteo, nombres),
                 conteo.Renglones.OrderBy(r => r.Orden).Select(r =>
                 {
                     var c = calculo[r.VarianteId];
                     var v = variantes.GetValueOrDefault(r.VarianteId);
+                    // Lo que no se aplica (ya se contó después, no está en eleventa) ya dice por qué: el aviso no hace falta.
                     return new RenglonPorRevisarDto(r.VarianteId, r.Descripcion, v?.Codigo, v?.Unidad ?? UnidadBase.Pieza, r.Detalle, r.Contado.EnUnidades,
-                        c.Desde.EnUnidades, hoy.GetValueOrDefault(r.VarianteId).EnUnidades, c.Superado, c.Aviso);
+                        c.Desde.EnUnidades, hoy.GetValueOrDefault(r.VarianteId).EnUnidades, c.Superado, c.Aviso,
+                        c.Superado is null ? yaContados.GetValueOrDefault(r.VarianteId) : null);
                 }).ToList(), !eleventa.Activo ? null : seManda ? SeMandaAEleventa : SeCapturaEnEleventa, sinLectura, eleventa.Activo && seManda);
         });
 
@@ -790,6 +793,51 @@ public static class ApiConteosDelCelular
         return resultado;
     }
 
+    /// <summary>Hasta cuándo atrás se avisa que un producto ya se contó en otra lista (<see cref="AvisoYaContado.Dias"/> de 24 horas).</summary>
+    public static readonly TimeSpan YaContadoHace = TimeSpan.FromDays(AvisoYaContado.Dias);
+
+    /// <summary>
+    /// «Ya contado hace poco» (dueño, 2026-12-09: «Solo el aviso»): de cada producto de la lista, si otra lista del celular ya aceptada
+    /// lo contó en los <see cref="YaContadoHace"/> antes de su hora, «Ya se contó el 22/12 a las 10:42 con Celular de Luis: 12.»: la
+    /// más reciente, con lo que quedó al aceptarla (lo que se corrigió en la caja, no lo que mandó el celular). Cuentan las de la misma
+    /// sucursal, aceptadas en cualquiera de sus cajas, cuyo renglón se aplicó: no quitado ni contado después, y no lo que nunca se
+    /// aplicó en eleventa (no está allá, o no lo tomó), como en <see cref="CalcularAsync"/>. Una sola consulta para toda la lista.
+    /// Solo avisa: aceptar no la usa ni cambia.
+    /// <para>
+    /// Los días se miden con la hora de cada renglón, de los dos lados: la de su último escaneo o, sin ella, la de su lista
+    /// (<see cref="Cuando"/>), con el borde incluido. La consulta solo descarta las listas contadas antes de la hora más temprana de esta
+    /// menos esos días, y lo hace con la hora de la lista, que nunca es anterior a la de sus renglones (<see cref="ArmarAsync"/> guarda
+    /// la de un renglón solo si es antes): no deja fuera ningún renglón que esté dentro por su propia hora. Lo exacto se mide aquí.
+    /// </para>
+    /// </summary>
+    internal static async Task<Dictionary<Guid, string>> YaContadosAsync(PosDbContext db, ConteoDelCelular conteo, CancellationToken ct)
+    {
+        var cuando = Cuando(conteo);
+        if (cuando.Count == 0)
+            return [];
+        var ids = cuando.Keys.ToList();
+        var desde = cuando.Values.Min() - YaContadoHace;
+        var otras = await (from r in db.ConteosDelCelularRenglones.AsNoTracking()
+                           join c in db.ConteosDelCelular.AsNoTracking() on r.ConteoId equals c.Id
+                           join celular in db.Cajas.AsNoTracking() on c.CelularId equals celular.Id
+                           where c.SucursalId == conteo.SucursalId && c.Id != conteo.Id && ids.Contains(r.VarianteId)
+                                 && (c.Estado == EstadoConteoDelCelular.Aceptada || c.Estado == EstadoConteoDelCelular.AceptadaConCambios)
+                                 && r.Aceptado != null && !r.Superado
+                                 && (r.Eleventa == null || (r.Eleventa != ConteoEnEleventa.NoEsta && r.Eleventa != ConteoEnEleventa.PorRevisar))
+                                 && c.ContadoUtc >= desde
+                           select new { r.VarianteId, Suyo = r.ContadoUtc, DeLaLista = c.ContadoUtc, r.Aceptado, Celular = celular.Nombre })
+            .ToListAsync(ct);
+        var resultado = new Dictionary<Guid, string>();
+        foreach (var (id, suHora) in cuando)
+        {
+            var ultima = otras.Where(o => o.VarianteId == id).Select(o => new { Hora = o.Suyo ?? o.DeLaLista, o.Aceptado, o.Celular })
+                .Where(o => o.Hora <= suHora && o.Hora >= suHora - YaContadoHace).MaxBy(o => o.Hora);
+            if (ultima is not null)
+                resultado[id] = $"Ya se contó {Hora(ultima.Hora, db.Reloj)} con {ultima.Celular}: {Numero(ultima.Aceptado!.Value)}.";
+        }
+        return resultado;
+    }
+
     // ── Lo de todas ─────────────────────────────────────────────────────────────────────────────────
 
     private static async Task<ConteoDelCelular> DeLaCajaAsync(PosDbContext db, Guid cajaId, Guid conteoId, CancellationToken ct, bool seguir = false)
@@ -801,16 +849,23 @@ public static class ApiConteosDelCelular
             : throw new RechazoConCodigo("Esa lista no es de esta caja.", "no-esta", StatusCodes.Status404NotFound);
     }
 
-    /// <summary>De cada variante, su unidad y el primer código de su pieza (como en la lista por revisar).</summary>
-    private sealed record DelCatalogo(UnidadBase Unidad, string? Codigo);
+    /// <summary>
+    /// De cada variante, su unidad, el primer código de su pieza (como en la lista por revisar) y cómo se llama en eleventa (terminar el
+    /// puente, sección 1): en la lista por capturar allá se busca por ese nombre.
+    /// </summary>
+    private sealed record DelCatalogo(UnidadBase Unidad, string? Codigo, string? NombreEnEleventa = null);
 
     private static async Task<Dictionary<Guid, DelCatalogo>> DelCatalogoAsync(PosDbContext db, IEnumerable<Guid> variantes, CancellationToken ct)
     {
         var ids = variantes.Distinct().ToList();
         return (await db.Variantes.AsNoTracking().Where(v => ids.Contains(v.Id))
-                .Select(v => new { v.Id, v.UnidadBase, Codigo = v.Presentaciones.OrderByDescending(p => p.EsBase).SelectMany(p => p.Codigos).Select(c => c.Codigo).FirstOrDefault() })
+                .Select(v => new
+                {
+                    v.Id, v.UnidadBase, Codigo = v.Presentaciones.OrderByDescending(p => p.EsBase).SelectMany(p => p.Codigos).Select(c => c.Codigo).FirstOrDefault(),
+                    v.NombreEnEleventa,
+                })
                 .ToListAsync(ct))
-            .ToDictionary(v => v.Id, v => new DelCatalogo(v.UnidadBase, v.Codigo));
+            .ToDictionary(v => v.Id, v => new DelCatalogo(v.UnidadBase, v.Codigo, v.NombreEnEleventa));
     }
 
     /// <summary>La lista por capturar: solo lo que tiene diferencia (con <paramref name="conLoCapturado"/>, también lo que ya se dijo capturado).</summary>
@@ -823,7 +878,9 @@ public static class ApiConteosDelCelular
             {
                 var v = variantes.GetValueOrDefault(r.VarianteId);
                 var (habia, diferencia) = (r.Sistema!.Value, r.Diferencia!.Value);
-                return new RenglonPorCapturarDto(r.VarianteId, r.Descripcion, v?.Codigo, v?.Unidad ?? UnidadBase.Pieza, r.Aceptado!.Value.EnUnidades,
+                // El nombre de aquí y, si allá se llama distinto, «(en eleventa: …)»: allá se busca por el suyo.
+                return new RenglonPorCapturarDto(r.VarianteId, NombresConEleventa.ConElDeEleventa(r.Descripcion, v?.NombreEnEleventa), v?.Codigo,
+                    v?.Unidad ?? UnidadBase.Pieza, r.Aceptado!.Value.EnUnidades,
                     r.Desde!.Value.EnUnidades, habia.EnUnidades, diferencia.EnUnidades, (habia + diferencia).EnUnidades);
             }).ToList();
         return new ConteoPorCapturarDto(c.Id, n.Cajas.GetValueOrDefault(c.CelularId, "Celular"), c.ContoId is { } u ? n.Usuarios.GetValueOrDefault(u) : null,

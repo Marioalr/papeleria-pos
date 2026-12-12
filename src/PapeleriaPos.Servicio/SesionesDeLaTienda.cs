@@ -137,12 +137,16 @@ public sealed class SesionesDeLaTienda(TimeProvider reloj)
         }
     }
 
-    /// <summary>Quien administra ya puso su PIN nuevo: su sesión sigue, ya sin la marca, con el hash nuevo.</summary>
-    public void PinPuesto(string sesion, string pinHash)
+    /// <summary>
+    /// Quien entró ya puso su PIN nuevo: su sesión sigue, ya sin <see cref="Abierta.PinPorCambiar"/>, con el hash nuevo.
+    /// <paramref name="pinDeQuienAdministra"/> solo es verdadero si el PIN nuevo cumple con el de quien administra (6 cifras); si es de 4
+    /// cifras (un cajero), un ascenso posterior seguirá cerrando esta sesión (auditoría 2, A6-18).
+    /// </summary>
+    public void PinPuesto(string sesion, string pinHash, bool pinDeQuienAdministra)
     {
         var huella = Huella(sesion);
         if (_abiertas.TryGetValue(huella, out var abierta))
-            _abiertas.TryUpdate(huella, abierta with { PinHash = pinHash, PinPorCambiar = false, PinDeQuienAdministra = true }, abierta);
+            _abiertas.TryUpdate(huella, abierta with { PinHash = pinHash, PinPorCambiar = false, PinDeQuienAdministra = pinDeQuienAdministra }, abierta);
     }
 
     /// <summary>Cuántas hay abiertas (las pruebas).</summary>

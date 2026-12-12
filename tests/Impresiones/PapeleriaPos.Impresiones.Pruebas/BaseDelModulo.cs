@@ -1,6 +1,7 @@
 using PapeleriaPos.Nucleo.Avisos;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 using PapeleriaPos.Impresiones.Datos;
 using PapeleriaPos.Nucleo;
@@ -28,6 +29,10 @@ public sealed class BaseDelModulo : IAsyncDisposable
 
     /// <summary>Un contexto nuevo sobre la misma base, como cada operación del servicio.</summary>
     public ContextoImpresiones Contexto() => new(new DbContextOptionsBuilder<ContextoImpresiones>().UseSqlite(_conexion).Options);
+
+    /// <summary>Un contexto nuevo con esos interceptores (para poner algo de otra caja a media operación, <see cref="AntesDeEscribir"/>).</summary>
+    public ContextoImpresiones Contexto(params IInterceptor[] interceptores) =>
+        new(new DbContextOptionsBuilder<ContextoImpresiones>().UseSqlite(_conexion).AddInterceptors(interceptores).Options);
 
     public RegistroImpresiones Registro(DbContext db) => new(db, Pos);
 

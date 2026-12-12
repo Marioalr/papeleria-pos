@@ -78,9 +78,25 @@ public sealed record ConteoRecibidoDto(Guid Id, string De, string? Conto, DateTi
 /// En el piloto con eleventa, algo que conviene saber antes de aceptarlo y que no lo impide: tiene una diferencia por capturar de
 /// otra lista contada antes, que esta reemplaza.
 /// </param>
+/// <param name="YaContado">
+/// Si otra lista del celular, ya aceptada, lo contó en los <see cref="AvisoYaContado.Dias"/> días antes de que se contara en esta:
+/// cuándo, con qué celular y lo que quedó al aceptarla, de la más reciente («Ya se contó el 22/12 a las 10:42 con Celular de Luis:
+/// 12.»). Solo avisa: aceptar no cambia. Vacío si no, y en lo que no se aplica (<paramref name="Superado"/>). La pantalla le agrega
+/// qué hace aceptar (2026-12-10).
+/// </param>
 public sealed record RenglonPorRevisarDto(
     Guid VarianteId, string Descripcion, string? Codigo, UnidadBase Unidad, string? Detalle, decimal Contado, decimal Desde, decimal Hoy, string? Superado,
-    string? Aviso = null);
+    string? Aviso = null, string? YaContado = null);
+
+/// <summary>
+/// «Ya contado hace poco» (dueño, 2026-12-09: «Solo el aviso»): al abrir una lista del celular, la caja dice qué productos ya se
+/// contaron en otra lista aceptada en los últimos días, para ver a tiempo si la nueva trae solo una parte. No cambia cómo se acepta.
+/// </summary>
+public static class AvisoYaContado
+{
+    /// <summary>Cuántos días atrás se busca, de 24 horas, contados desde la hora en que se contó cada producto (el borde cuenta).</summary>
+    public const int Dias = 14;
+}
 
 /// <param name="Eleventa">
 /// En el piloto con eleventa, lo que dice la pantalla arriba de la lista: aceptar no cambia existencias, deja las diferencias por
@@ -153,14 +169,3 @@ public sealed record MandarConteosDto(bool EnElPiloto, bool Mandar, bool PuenteE
 
 /// <param name="UsuarioId">Quien entró a la caja, con «Configuración de la tienda».</param>
 public sealed record SolicitudMandarConteos(Guid UsuarioId, bool Mandar);
-
-/// <summary>«Recibir mercancía en el POS» (Configuración › Inventario; docs/propuestas/recibir-mercancia-con-eleventa.md, R2).</summary>
-/// <param name="EnElPiloto">Esta tienda convive con eleventa (su lectura prendida): solo ahí se ve el interruptor.</param>
-/// <param name="Recibir">El interruptor, de la sucursal de esta instalación. Apagado de fábrica.</param>
-/// <param name="PuenteEscribe">El puente le escribe a eleventa (<c>Eleventa:Escribir</c>): sin eso, aunque esté prendido recibir sigue cerrado.</param>
-/// <param name="SinSucursal">La instalación todavía no sabe su sucursal: no se puede prender (qué hacer).</param>
-/// <param name="SinMandar">Las recepciones que siguen en la bandeja sin llegar a eleventa (al apagarlo, esperan ahí).</param>
-public sealed record RecibirEnElPosDto(bool EnElPiloto, bool Recibir, bool PuenteEscribe, string? SinSucursal = null, int SinMandar = 0);
-
-/// <param name="UsuarioId">Quien entró a la caja, con «Configuración de la tienda».</param>
-public sealed record SolicitudRecibirEnElPos(Guid UsuarioId, bool Recibir);

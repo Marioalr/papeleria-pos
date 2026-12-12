@@ -32,9 +32,14 @@ public static class ApiContingencia
             IOptions<OpcionesTicket> opciones, TimeProvider reloj, CancellationToken ct) =>
             CopiaDeLaCaja.PaqueteAsync(db, catalogo, versiones, cajaId, opciones.Value, ct, reloj));
 
-        // Lo que lleva el turno, sin guardar un corte: la base de la cuenta que la caja lleva por su lado.
-        api.MapGet("/turnos/{turnoId:guid}/resumen", async (Guid turnoId, PosDbContext db) =>
-            await ApiCaja.CorteDtoAsync(db, await new RegistroCaja(db).ResumenAsync(turnoId)));
+        // Lo que lleva el turno, sin guardar un corte: la base de la cuenta que la caja lleva por su lado. Sin «Ver y cerrar el
+        // corte del día», ya no da lo esperado ni la diferencia (auditoría 2, A9-07); la cuenta sin conexión de la caja sigue recibiendo lo que necesita.
+        api.MapGet("/turnos/{turnoId:guid}/resumen", async (Guid turnoId, Guid? usuarioId, PosDbContext db) =>
+        {
+            var dto = await ApiCaja.CorteDtoAsync(db, await new RegistroCaja(db).ResumenAsync(turnoId));
+            var veEsperado = usuarioId is { } id && await new ServicioControl(db).PuedeAsync(id, AccionControlada.CorteDelDia);
+            return veEsperado ? dto : dto with { EsperadoCentavos = 0, ContadoCentavos = null, DiferenciaCentavos = null };
+        });
 
         api.MapPost("/cajas/{cajaId:guid}/folio-usado", async (Guid cajaId, FolioUsadoDto f, PosDbContext db) =>
         {

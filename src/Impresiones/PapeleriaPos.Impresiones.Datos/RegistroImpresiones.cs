@@ -100,7 +100,7 @@ public sealed class RegistroImpresiones(DbContext db, IPosParaImpresiones pos)
             // Un caja.json con un número que no es de la sucursal (o de una dada de baja): el trabajo no se pierde, y se avisa una vez por caja y número.
             pos.Avisar(caja.SucursalId, AvisoImpresiones.Impresora,
                 $"Impresora que no se usa\nLa {caja.Nombre} manda trabajos de la impresora {numero}, que no existe en la sucursal o está dada de baja: se "
-                + $"anotan en la {impresora.Numero} ({impresora.Nombre}). Revisa «ColasImpresion» en su caja.json.",
+                + $"anotan en la {impresora.Numero} ({impresora.Nombre}). Revísalo en esa caja: Configuración › Impresoras e impresiones › «Colas de esta PC».",
                 $"impresora:no-existe:{caja.Id:N}:{numero}");
         var deLaImpresora = await impresoras.CostosAsync(impresora, costos, ct);
         var costo = CostCalculator.Calculate(Analisis(t), deLaImpresora);
@@ -218,15 +218,22 @@ public sealed class RegistroImpresiones(DbContext db, IPosParaImpresiones pos)
         return (porCobrar.Count, firma);
     }
 
+    /// <summary>
+    /// La marca «no vendida». Se guarda solo si sigue por cobrar (auditoría 2, A8-01): otra caja pudo cobrarla entre leerla y guardar, y la
+    /// marca se escribía sobre la impresión ya cobrada. Con ella se guarda lo que quien llama agregó al contexto (su renglón en la bitácora).
+    /// </summary>
     public async Task<TrabajoImpresion> NoVendidaAsync(Guid trabajoId, SolicitudNoVendida s, CancellationToken ct = default)
     {
         var trabajo = await Trabajos.FindAsync([trabajoId], ct) ?? throw new InvalidOperationException("La impresión no existe.");
         trabajo.MarcarNoVendida(s.Motivo, s.Nota, s.UsuarioId, Ahora);
-        await db.SaveChangesAsync(ct);
+        await GuardarSiSiguenPorCobrarAsync(db, [trabajo], ct);
         return trabajo;
     }
 
-    /// <summary>Con un atasco o una cancelación: se cobra solo lo que contó la impresora.</summary>
+    /// <summary>
+    /// Con un atasco o una cancelación: se cobra solo lo que contó la impresora. Se guarda solo si sigue por cobrar (A8-01), como la marca
+    /// «no vendida».
+    /// </summary>
     public async Task<TrabajoImpresion> SoloLoQueSalioAsync(Guid trabajoId, CancellationToken ct = default)
     {
         var trabajo = await Trabajos.FindAsync([trabajoId], ct) ?? throw new InvalidOperationException("La impresión no existe.");
@@ -236,7 +243,7 @@ public sealed class RegistroImpresiones(DbContext db, IPosParaImpresiones pos)
         // La nota del mínimo por página, con las páginas que salieron (segunda revisión del #283).
         if (precio is not null)
             trabajo.Nota = ConNotaDelMinimo(trabajo.Nota, minimoPorPagina, costos);
-        await db.SaveChangesAsync(ct);
+        await GuardarSiSiguenPorCobrarAsync(db, [trabajo], ct);
         return trabajo;
     }
 
@@ -311,7 +318,8 @@ public sealed class RegistroImpresiones(DbContext db, IPosParaImpresiones pos)
         if (papel.PrecioHojaCentavos <= 0)
             throw new ArgumentException($"«{papel.Nombre}» no tiene precio en el inventario: ponle su precio por hoja antes.");
         // A medias, la tinta y lo demás ya se escalaron a lo que salió, pero el papel sería el de todas las hojas: quedaba más barato (revisión
-        // del PR #258). Se resuelve antes con «solo lo que salió» o «no vendida».
+        // del PR #258). Si salió completa, se cambia el precio (Ctrl+E); si no, «Cobrar lo que salió» o «No vendida» (SalioAMedias lo dice).
+        // Una hoja que la impresora cuenta tarde quita el bloqueo sola (A3, CortosPendientes).
         if (trabajo.FaltaronCaras && trabajo.Tipo != TipoTrabajoImpresion.Contador)
             throw new InvalidOperationException(SalioAMedias(trabajo));
         var costos = await CostosDelTrabajoAsync(trabajo, ct);
@@ -333,9 +341,11 @@ public sealed class RegistroImpresiones(DbContext db, IPosParaImpresiones pos)
         return trabajo;
     }
 
-    public static string SalioAMedias(TrabajoImpresion t) =>
-        $"Salió a medias (la impresora contó {t.CarasContadas} de {t.Caras} caras): cobra solo lo que salió o márcala como no vendida; el papel no se "
-        + "cambia en una impresión incompleta.";
+    public static string SalioAMedias(TrabajoImpresion t) => t.CarasContadas == 0
+        ? $"La impresora contó 0 de {t.Caras} caras, y con esa cuenta el papel no se cambia. Si salió completa y era otro papel, cámbiale el "
+            + "precio (Ctrl+E); si no salió nada, márcala como no vendida."
+        : $"La impresora contó {t.CarasContadas} de {t.Caras} caras, y con esa cuenta el papel no se cambia. Si salió completa y era otro papel, "
+            + "cámbiale el precio (Ctrl+E); si faltaron caras, cobra lo que salió.";
 
     private Task<CostSettings> CostosDelTrabajoAsync(TrabajoImpresion trabajo, CancellationToken ct) =>
         CostosDelTrabajoAsync(trabajo.ImpresoraId, trabajo.SucursalId, ct);
@@ -388,7 +398,9 @@ public sealed class RegistroImpresiones(DbContext db, IPosParaImpresiones pos)
     /// <summary>
     /// Guarda lo cambiado en <paramref name="trabajos"/> solo si todas siguen por cobrar (revisión del PR #257: otra caja pudo cobrarlas entre
     /// leerlas y guardar, y el cambio se escribía igual). Primero las aparta con una escritura condicionada: en SQLite nadie más escribe hasta
-    /// terminar, así que el cobro de otra caja espera o ya pasó. Si alguna ya no está por cobrar, no se guarda nada y lo dice.
+    /// terminar, así que el cobro de otra caja espera o ya pasó. Si alguna ya no está por cobrar (o ya no existe), no se guarda nada y lo dice
+    /// con <see cref="ImpresionesYaNoPorCobrar"/>. Todo lo que cambia una impresión por cobrar guarda por aquí (auditoría 2, A8-01): F2 (el papel,
+    /// el precio, «no vendida», «solo lo que salió», lo cotizado, los servicios, partir una tarjeta) y la vigilancia de las tarjetas.
     /// </summary>
     public static async Task GuardarSiSiguenPorCobrarAsync(DbContext db, IEnumerable<TrabajoImpresion> trabajos, CancellationToken ct = default)
     {
@@ -400,10 +412,12 @@ public sealed class RegistroImpresiones(DbContext db, IPosParaImpresiones pos)
                 .ExecuteUpdateAsync(s => s.SetProperty(t => t.Cobro, t => t.Cobro), ct);
             if (siguen != ids.Count)
             {
-                var cual = await db.Set<TrabajoImpresion>().AsNoTracking().Where(t => ids.Contains(t.Id) && t.Cobro != EstadoCobroImpresion.PorCobrar)
-                    .Select(t => t.Documento).FirstOrDefaultAsync(ct);
-                throw new InvalidOperationException($"«{cual ?? "Una de ellas"}» ya no está por cobrar (se cobró en otra caja o se marcó no vendida): "
-                    + "no se cambió nada.");
+                var porCobrar = await db.Set<TrabajoImpresion>().AsNoTracking().Where(t => ids.Contains(t.Id) && t.Cobro == EstadoCobroImpresion.PorCobrar)
+                    .Select(t => t.Id).ToListAsync(ct);
+                var yaNo = ids.Except(porCobrar).ToList();
+                var cual = await db.Set<TrabajoImpresion>().AsNoTracking().Where(t => yaNo.Contains(t.Id)).Select(t => t.Documento).FirstOrDefaultAsync(ct);
+                throw new ImpresionesYaNoPorCobrar($"«{(string.IsNullOrEmpty(cual) ? "Una de ellas" : cual)}» ya no está por cobrar (se cobró en otra caja o se "
+                    + "marcó no vendida): no se cambió nada.", yaNo);
             }
             await db.SaveChangesAsync(ct);
             if (propia is not null)
@@ -604,7 +618,7 @@ public sealed class RegistroImpresiones(DbContext db, IPosParaImpresiones pos)
     }
 
     /// <summary>Lo que se midió de un trabajo guardado (su detalle), para volver a ponerle precio; vacío si no se puede leer.</summary>
-    private static JobAnalysis? AnalisisGuardado(TipoTrabajoImpresion tipo, string detalleJson, bool medido, int paginas, bool color, bool duplex, string tamano)
+    internal static JobAnalysis? AnalisisGuardado(TipoTrabajoImpresion tipo, string detalleJson, bool medido, int paginas, bool color, bool duplex, string tamano)
     {
         try
         {
@@ -858,7 +872,7 @@ public sealed class RegistroImpresiones(DbContext db, IPosParaImpresiones pos)
         bool SoloLoQueSalio);
 
     /// <summary>De dónde salió el margen de un trabajo («curva: …», «mayoreo: …»; 2026-11-08), guardado con su detalle; vacío en los de antes.</summary>
-    private static string? Margen(string? detalleJson)
+    internal static string? Margen(string? detalleJson)
     {
         if (detalleJson is null || !detalleJson.Contains("\"Margen\"", StringComparison.Ordinal))
             return null;

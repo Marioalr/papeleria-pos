@@ -408,6 +408,31 @@ public sealed partial class VariantesCompactasTests : IAsyncLifetime
         Assert.Empty(v.Pantalla.Errores);
     }
 
+    /// <summary>
+    /// En las fichitas, lo mismo que en la lista (a prueba, el dueño 2026-12-10): Ctrl+Enter vacía el filtro, y lo escrito después
+    /// deja elegida la siguiente, que Enter agrega con la apartada.
+    /// </summary>
+    [Fact]
+    public async Task En_las_fichitas_Enter_tras_escribir_despues_de_apartar_agrega_tambien_la_elegida()
+    {
+        var pagina = new PaginaQueContesta();
+        await using var v = await AbrirAsync(pagina);
+        await EscribirAsync(v, Boligrafos);
+        await TeclaAsync(v, "ArrowRight", Boligrafos);
+        await TecleaAsync(v, "a", "az");
+        Assert.Equal("Azul", await ElegidaAsync(v));
+        await TeclaAsync(v, "Ctrl+Enter", "az");
+        Assert.Equal(10, (await FichitasAsync(v)).Count);
+        await TecleaAsync(v, "r", "ro", "roj");
+        Assert.Equal("Rojo", await ElegidaAsync(v));
+        await v.EscanearAsync("roj");
+        var renglones = await VentaConCopia.RenglonesAsync(v.Pantalla);
+        Assert.Equal(2, renglones.Count);
+        Assert.StartsWith($"1 {Boligrafo("Azul")}", renglones[0]);
+        Assert.StartsWith($"1 {Boligrafo("Rojo")}", renglones[1]);
+        Assert.Empty(v.Pantalla.Errores);
+    }
+
     /// <summary>El ejemplo de la propuesta tal cual, tecla por tecla: la elegida no se mueve al escribir ni al borrar la cantidad.</summary>
     [Fact]
     public async Task El_ejemplo_de_la_propuesta_a_paso_de_persona()

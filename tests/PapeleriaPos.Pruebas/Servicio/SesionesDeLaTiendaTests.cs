@@ -106,6 +106,50 @@ public sealed class SesionesDeLaTiendaTests(ServicioDePrueba servicio) : IClassF
     }
 
     [Fact]
+    public async Task PinPuesto_con_pin_de_cajero_no_marca_como_admin_y_se_cierra_al_ascender()
+    {
+        var reloj = new RelojDePrueba(Inicio);
+        var sesiones = new SesionesDeLaTienda(reloj);
+        await using var db = servicio.Base();
+        var nuevo = new Usuario { Nombre = "Lola Ascenso", NombreUsuario = "lola-ascenso" };
+        nuevo.EstablecerPin("4646");
+        db.Usuarios.Add(nuevo);
+        await db.SaveChangesAsync();
+        var caja = SesionesDeLaTienda.HuellaDeLaLlave("llave-de-prueba-1");
+        var otra = SesionesDeLaTienda.HuellaDeLaLlave("otra-llave-de-prueba");
+        var conPinDeCajero = sesiones.Abrir(nuevo.Id, caja, SesionesDeLaTienda.Uso.Caja, unaPorLlave: true, nuevo.PinHash, pinPorCambiar: false, pinDeQuienAdministra: false);
+        var conPinDeAdmin = sesiones.Abrir(nuevo.Id, otra, SesionesDeLaTienda.Uso.Caja, unaPorLlave: true, nuevo.PinHash, pinPorCambiar: true, pinDeQuienAdministra: false);
+
+        var hash4 = Pin.Hash("5151");
+        var hash6 = Pin.Hash("515151");
+        sesiones.PinPuesto(conPinDeCajero, hash4, pinDeQuienAdministra: false);
+        sesiones.PinPuesto(conPinDeAdmin, hash6, pinDeQuienAdministra: true);
+
+        // Simulamos que ambos tienen el hash guardado correspondiente al revisar después de otorgar permiso de administración.
+        await db.Usuarios.Where(u => u.Id == nuevo.Id).ExecuteUpdateAsync(u => u.SetProperty(x => x.PinHash, hash4));
+        db.PermisosUsuario.Add(new PapeleriaPos.Nucleo.Control.PermisoUsuario
+        {
+            UsuarioId = nuevo.Id, Accion = PapeleriaPos.Nucleo.Control.AccionControlada.ConfigurarTienda,
+            Nivel = PapeleriaPos.Nucleo.Control.NivelPermiso.Permitido,
+        });
+        await db.SaveChangesAsync();
+        await sesiones.RevisarLosPinAsync(db);
+
+        // El cambio a PIN de 4 cifras NO dejó PinDeQuienAdministra = true, así que su sesión se cierra al ascender.
+        Assert.Equal(SesionesDeLaTienda.Estado.Vencida, sesiones.Revisar(conPinDeCajero, caja).Estado);
+        // La sesión con PinDeQuienAdministra = true (por PIN de 6 cifras) solo cerraría si cambia el hash; verificamos por separado:
+        var reloj2 = new RelojDePrueba(Inicio);
+        var sesiones2 = new SesionesDeLaTienda(reloj2);
+        await db.Usuarios.Where(u => u.Id == nuevo.Id).ExecuteUpdateAsync(u => u.SetProperty(x => x.PinHash, hash6));
+        var admin = sesiones2.Abrir(nuevo.Id, otra, SesionesDeLaTienda.Uso.Caja, unaPorLlave: true, nuevo.PinHash, pinPorCambiar: true, pinDeQuienAdministra: false);
+        sesiones2.PinPuesto(admin, hash6, pinDeQuienAdministra: true);
+        await sesiones2.RevisarLosPinAsync(db);
+        Assert.Equal(SesionesDeLaTienda.Estado.Vale, sesiones2.Revisar(admin, otra).Estado);
+        Assert.False(sesiones2.Revisar(admin, otra).Sesion!.PinPorCambiar);
+        Assert.True(sesiones2.Revisar(admin, otra).Sesion!.PinDeQuienAdministra);
+    }
+
+    [Fact]
     public void Quien_administra_usa_seis_cifras_y_uno_distinto_del_de_antes()
     {
         Assert.Null(PinDeQuienAdministra.Revisar("4821", "4821", administra: false, ""));

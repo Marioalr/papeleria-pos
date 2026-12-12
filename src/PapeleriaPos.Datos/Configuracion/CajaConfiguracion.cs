@@ -126,7 +126,7 @@ internal sealed class EnvioAEleventaConfiguracion : IEntityTypeConfiguration<Env
         // La diferencia de un renglón de un conteo del celular va una sola vez.
         b.HasOne<PapeleriaPos.Nucleo.Inventario.ConteoDelCelularRenglon>().WithMany().HasForeignKey(e => e.ConteoRenglonId);
         b.HasIndex(e => e.ConteoRenglonId).IsUnique();
-        // Un producto del catálogo, cuando el POS manda en él: uno pendiente por variante (lo cuida quien lo pone en la bandeja).
+        // Un producto del catálogo hacia eleventa: uno pendiente por variante (lo cuida quien lo pone en la bandeja).
         b.HasOne<Variante>().WithMany().HasForeignKey(e => e.VarianteId);
         b.HasIndex(e => e.VarianteId);
         b.HasOne<Departamento>().WithMany().HasForeignKey(e => e.DepartamentoId);
@@ -138,6 +138,8 @@ internal sealed class EnvioAEleventaConfiguracion : IEntityTypeConfiguration<Env
         b.HasIndex(e => e.EntradaInventarioId).IsUnique();
         // La bandeja se recorre por estado y en orden; una devolución busca el ticket por el folio de eleventa.
         b.HasIndex(e => new { e.Estado, e.CreadoUtc });
+        // Lo que fue a cada turno del puente (A11-61): quién escribió en él y qué sigue sin confirmarse ahí.
+        b.HasIndex(e => e.TurnoPropioId);
         b.HasIndex(e => e.FolioEleventa);
         b.Property(e => e.Error).HasMaxLength(500);
     }

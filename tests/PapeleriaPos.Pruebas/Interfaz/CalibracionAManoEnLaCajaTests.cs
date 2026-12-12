@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.JSInterop;
+using PapeleriaPos.Impresiones;
 using PapeleriaPos.Impresiones.Contratos;
 using PapeleriaPos.Interfaz;
 using PapeleriaPos.Interfaz.Componentes;
@@ -87,6 +88,38 @@ public sealed class CalibracionAManoEnLaCajaTests(ServicioConVariasImpresoras se
         await p.EsperarAsync(t => t.Contains("Escribe la corrección del negro como 0.53", StringComparison.Ordinal), "el error del texto");
         Assert.Equal(3.995, (await http.GetFromJsonAsync<CalibracionDto>($"api/sucursales/{caja.SucursalId}/impresoras/1/calibracion"))!
             .Canales.Single(c => c.Canal == "Cian").Actual);
+        Assert.Empty(p.Errores);
+    }
+    /// <summary>
+    /// En la L5590 las caras por caja escritas a mano van a su caja de Costos (revisión de #404, D2), y el renglón de Costos de la misma
+    /// pantalla las muestra en cuanto se guardan, sin volver a abrirla (S1): lo que se ve es lo que se cobra.
+    /// </summary>
+    [Fact]
+    public async Task En_la_L5590_las_caras_a_mano_se_ven_en_su_renglon_de_Costos_sin_volver_a_abrir()
+    {
+        var (http, caja, _, dueno) = await ApiDeImpresoras.AbrirAsync(servicio.Fabrica);
+        await ApiDeImpresoras.Leer<EstadoImpresoraDto>(await http.PutAsJsonAsync($"api/sucursales/{caja.SucursalId}/impresora",
+            new SolicitudConfiguracionImpresora(dueno.UsuarioId, new ConfiguracionImpresoraDto("ip-1-caras-a-mano", 10, 5))));
+        var l5590 = await ApiDeImpresoras.Leer<ImpresoraDto>(await http.PostAsJsonAsync(ApiDeImpresoras.Ruta(caja),
+            new SolicitudNuevaImpresora(dueno.UsuarioId, $"L5590 {Guid.NewGuid():N}"[..14], PerfilImpresora.L5590, null)));
+
+        await using var servicios = CajaConVariasImpresoras.Servicios(servicio, caja);
+        var cliente = servicios.GetRequiredService<ClienteCaja>();
+        var sesion = await cliente.EntrarAsync("dueno", "3333");
+        await cliente.GuardarConsumiblesAsync(caja.SucursalId, l5590.Numero, new SolicitudConsumiblesImpresora(sesion.UsuarioId,
+            [new("Negro", 300, 4300), new("Cian", 300, 7300), new("Magenta", 300, 7300), new("Amarillo", 300, 7300)], 189, 40_000));
+        await using var p = new PantallaSinNavegador(servicios);
+        await p.AbrirAsync<ConfiguracionImpresora>(new() { [nameof(ConfiguracionImpresora.Caja)] = caja, [nameof(ConfiguracionImpresora.Sesion)] = sesion });
+        var caras = $"costo-impresora-caja-caras-{l5590.Numero}";
+        await p.EsperarElementoAsync(caras);
+        Assert.Equal("40,000", (await p.PorIdAsync(caras)).Valor);
+
+        await p.OprimirAsync(await p.EsperarElementoAsync($"cal-mano-{l5590.Numero}"));
+        await p.EscribirAsync($"cal-mano-caja-{l5590.Numero}", "50000");
+        await p.TeclaAsync($"cal-mano-caja-{l5590.Numero}", "Enter");
+        await p.EsperarAsync(t => t.Contains("Calibración guardada", StringComparison.Ordinal), "la calibración guardada");
+
+        await CajaConVariasImpresoras.EsperarAsync(async () => (await p.PorIdAsync(caras)).Valor == "50,000", "el renglón de Costos con las caras nuevas");
         Assert.Empty(p.Errores);
     }
 }

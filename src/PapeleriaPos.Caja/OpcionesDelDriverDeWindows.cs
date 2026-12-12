@@ -18,15 +18,16 @@ namespace PapeleriaPos.Caja;
 /// Al cerrar el cuadro (con Aceptar o Cancelar): el teclado regresa a la caja, como en los otros cuadros de Windows (WebView2 no siempre lo
 /// recupera solo; revisión del PR #249).
 /// </param>
-public sealed class OpcionesDelDriverDeWindows(Window ventana, IReadOnlyList<ColaVigilada> colas, Action? alCerrar = null) : IOpcionesDelDriver
+/// <param name="colas">Las colas vigiladas ahora, con su número: se piden cada vez (desde «Colas de esta PC», 2026-12-09, cambian sin cerrar la caja).</param>
+public sealed class OpcionesDelDriverDeWindows(Window ventana, Func<IReadOnlyList<ColaVigilada>> colas, Action? alCerrar = null) : IOpcionesDelDriver
 {
     private readonly ConcurrentDictionary<string, byte[]> _ultimo = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>La cola de esa impresora: la de su número, o (sin número o la 1) la que no dice número.</summary>
     private string? Cola(int? impresora) =>
         (impresora is null or 1
-            ? colas.FirstOrDefault(c => c.Impresora is null or 1)
-            : colas.FirstOrDefault(c => c.Impresora == impresora))?.Cola;
+            ? colas().FirstOrDefault(c => c.Impresora is null or 1)
+            : colas().FirstOrDefault(c => c.Impresora == impresora))?.Cola;
 
     public bool Hay(int? impresora) => Cola(impresora) is not null;
 
