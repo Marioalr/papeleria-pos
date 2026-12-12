@@ -520,6 +520,8 @@ else
 
     private async Task CerrarAsync()
     {
+        if (_ocupado)
+            return;
         await HacerAsync(() => Cliente.CerrarCompraAsync(CompraId, Sesion.UsuarioId), "La compra entró al inventario.");
         if (_seApago is null)
             _confirmar = Confirmar.Nada;
