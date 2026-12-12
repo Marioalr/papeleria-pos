@@ -2,6 +2,8 @@ using System.Collections.Concurrent;
 using System.Globalization;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata;
+using Microsoft.Extensions.Logging;
 
 namespace PapeleriaPos.Datos.Central;
 
@@ -36,6 +38,7 @@ public sealed class ReplicasDelCentral
     private readonly string _carpeta;
     private readonly TimeProvider _reloj;
     private readonly Func<string, CancellationToken, Task> _migrarNueva;
+    private readonly ILogger? _registro;
     private readonly ConcurrentDictionary<string, bool> _revisadas = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, string> _danadas = new(StringComparer.Ordinal);
     private readonly SemaphoreSlim _plantilla = new(1, 1);
@@ -46,11 +49,14 @@ public sealed class ReplicasDelCentral
     /// Cómo se hace una réplica nueva (un archivo que todavía no existe), ya migrada. Por omisión, una copia de la plantilla del central;
     /// las pruebas copian la suya.
     /// </param>
-    public ReplicasDelCentral(string carpeta, TimeProvider? reloj = null, Func<string, CancellationToken, Task>? migrarNueva = null)
+    /// <param name="registro">Registro opcional para avisos al preparar una réplica.</param>
+    public ReplicasDelCentral(string carpeta, TimeProvider? reloj = null, Func<string, CancellationToken, Task>? migrarNueva = null,
+        ILogger? registro = null)
     {
         _carpeta = carpeta;
         _reloj = reloj ?? TimeProvider.System;
         _migrarNueva = migrarNueva ?? CopiarPlantillaAsync;
+        _registro = registro;
     }
 
     /// <summary>La carpeta de una sucursal.</summary>
@@ -77,24 +83,38 @@ public sealed class ReplicasDelCentral
 
     /// <summary>
     /// Pone una réplica que ya existe al día, como la tienda pone su base (<see cref="BaseDeDatos.PrepararAsync"/>, pero sin nada más): primero
-    /// le quita los disparadores de la bandeja si trajera (una copia de la base de una tienda), después el candado de una migración que se
-    /// cortó, y luego la migra si le falta algo. Una vez empezado no se cancela: una migración cortada a la mitad deja la base sin poder
-    /// abrirse.
+    /// le quita los disparadores de la bandeja si trajera (una copia de la base de una tienda) y vacía las columnas que no suben al central
+    /// (<see cref="LoQueSubeAlCentral.NoSuben"/>) con <c>secure_delete</c> antes de cualquier lote o consulta; después quita el candado de una
+    /// migración que se cortó, y luego la migra si le falta algo. Una vez empezado no se cancela: una migración cortada a la mitad deja la
+    /// base sin poder abrirse. Devuelve las columnas que traían datos y se vaciaron (solo tabla y columna, nunca su contenido).
     /// </summary>
-    public static async Task PrepararAsync(string ruta, CancellationToken ct)
+    public static async Task<IReadOnlyList<ColumnaVaciada>> PrepararAsync(string ruta, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
+        IReadOnlyList<ColumnaVaciada> vaciadas = [];
         await using (var conexion = new SqliteConnection(Cadena(ruta)))
         {
             await conexion.OpenAsync(CancellationToken.None);
             if (await DisparadoresAsync(conexion, CancellationToken.None) > 0)
+            {
+                await using (var seguro = conexion.CreateCommand())
+                {
+                    seguro.CommandText = BaseDeDatos.LoBorradoEnCeros;
+                    await seguro.ExecuteNonQueryAsync(CancellationToken.None);
+                }
                 BandejaDelCentral.QuitarDeUnaCopia(conexion);
+                vaciadas = await VaciarLoQueNoSubeAsync(conexion, CancellationToken.None);
+                await using var wal = conexion.CreateCommand();
+                wal.CommandText = "PRAGMA wal_checkpoint(TRUNCATE);";
+                await wal.ExecuteNonQueryAsync(CancellationToken.None);
+            }
         }
         BaseDeDatos.QuitarCandadoDeMigraciones(Cadena(ruta));
         await using var db = new PosDbContext(BaseDeDatos.Opciones(Cadena(ruta)));
         if ((await db.Database.GetPendingMigrationsAsync(CancellationToken.None)).Any())
             await db.Database.MigrateAsync(CancellationToken.None);
         PermisosDelCentral.Base(ruta);
+        return vaciadas;
     }
 
     /// <summary>
@@ -121,8 +141,10 @@ public sealed class ReplicasDelCentral
             }
             try
             {
-                await PrepararAsync(ruta, ct);
+                var vaciadas = await PrepararAsync(ruta, ct);
                 _revisadas[ruta] = true;
+                if (vaciadas.Count > 0)
+                    await AvisarVaciadasAsync(sucursal, vaciadas);
             }
             catch (Exception ex) when (ex is SqliteException or IOException or InvalidOperationException)
             {
@@ -315,9 +337,10 @@ public sealed class ReplicasDelCentral
             throw new ReplicaDanada(sucursal, problema);
         if (!_revisadas.ContainsKey(ruta))
         {
+            IReadOnlyList<ColumnaVaciada> vaciadas;
             try
             {
-                await PrepararAsync(ruta, ct);
+                vaciadas = await PrepararAsync(ruta, ct);
             }
             catch (Exception ex) when (ex is SqliteException or IOException or InvalidOperationException)
             {
@@ -325,6 +348,8 @@ public sealed class ReplicasDelCentral
                 throw new ReplicaDanada(sucursal, ex.Message);
             }
             _revisadas[ruta] = true;
+            if (vaciadas.Count > 0)
+                await AvisarVaciadasAsync(sucursal, vaciadas);
         }
         var abierta = new SqliteConnection(Cadena(ruta));
         await abierta.OpenAsync(ct);
@@ -340,6 +365,135 @@ public sealed class ReplicasDelCentral
         return (long)(await comando.ExecuteScalarAsync(ct))!;
     }
 
+    private sealed record ColumnaQueNoSube(string Tabla, string Columna, string VacioSql);
+
+    private static readonly Lazy<IReadOnlyList<ColumnaQueNoSube>> NoSuben = new(() =>
+    {
+        using var db = new PosDbContext(BaseDeDatos.Opciones("Data Source=:memory:"));
+        var lista = new List<ColumnaQueNoSube>();
+        foreach (var (tipo, propiedades) in LoQueSubeAlCentral.NoSuben)
+        {
+            var entidad = db.Model.FindEntityType(tipo)!;
+            var tabla = entidad.GetTableName()!;
+            foreach (var propiedad in propiedades.Order(StringComparer.Ordinal))
+            {
+                var p = entidad.FindProperty(propiedad)!;
+                var vacio = p.IsNullable ? "NULL" : VacioSql(p);
+                lista.Add(new ColumnaQueNoSube(tabla, p.GetColumnName(), vacio));
+            }
+        }
+        return lista.OrderBy(c => c.Tabla, StringComparer.Ordinal).ThenBy(c => c.Columna, StringComparer.Ordinal).ToList();
+    });
+
+    private static string VacioSql(IProperty propiedad)
+    {
+        var mapeo = propiedad.GetRelationalTypeMapping();
+        var tipo = Nullable.GetUnderlyingType(propiedad.ClrType) ?? propiedad.ClrType;
+        object? valor = tipo == typeof(string) ? ""
+            : tipo == typeof(byte[]) ? Array.Empty<byte>()
+            : tipo.IsValueType ? Activator.CreateInstance(tipo)
+            : null;
+        return valor is not null ? mapeo.GenerateSqlLiteral(valor)
+            : mapeo.GenerateProviderValueSqlLiteral(null);
+    }
+
+    /// <summary>
+    /// Revisa que las columnas de <see cref="LoQueSubeAlCentral.NoSuben"/> estén vacías en <paramref name="conexion"/>. Si alguna no lo
+    /// está, la vacía con <c>PRAGMA secure_delete = ON</c> y trunca el WAL para no dejar su contenido en las páginas libres del archivo.
+    /// Si todas están vacías, solo lee (no escribe nada en la base). Devuelve qué tablas y columnas se vaciaron; nunca su contenido.
+    /// </summary>
+    public static async Task<IReadOnlyList<ColumnaVaciada>> VaciarLoQueNoSubeAsync(SqliteConnection conexion, CancellationToken ct = default)
+    {
+        var tablasEnBase = new HashSet<string>(StringComparer.Ordinal);
+        await using (var leer = conexion.CreateCommand())
+        {
+            leer.CommandText = "SELECT \"name\" FROM \"sqlite_master\" WHERE \"type\" = 'table'";
+            await using var lector = await leer.ExecuteReaderAsync(ct);
+            while (await lector.ReadAsync(ct))
+                tablasEnBase.Add(lector.GetString(0));
+        }
+
+        var porTabla = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+        var conDatos = new List<ColumnaQueNoSube>();
+        foreach (var columna in NoSuben.Value)
+        {
+            if (!tablasEnBase.Contains(columna.Tabla))
+                continue;
+            if (!porTabla.TryGetValue(columna.Tabla, out var cols))
+            {
+                cols = new HashSet<string>(StringComparer.Ordinal);
+                await using var info = conexion.CreateCommand();
+                info.CommandText = $"SELECT \"name\" FROM pragma_table_info('{columna.Tabla.Replace("'", "''")}')";
+                await using var lector = await info.ExecuteReaderAsync(ct);
+                while (await lector.ReadAsync(ct))
+                    cols.Add(lector.GetString(0));
+                porTabla[columna.Tabla] = cols;
+            }
+            if (!cols.Contains(columna.Columna))
+                continue;
+            await using var existe = conexion.CreateCommand();
+            existe.CommandText = $"SELECT EXISTS(SELECT 1 FROM \"{columna.Tabla}\" WHERE \"{columna.Columna}\" IS NOT {columna.VacioSql})";
+            if (Convert.ToInt64(await existe.ExecuteScalarAsync(ct), CultureInfo.InvariantCulture) > 0)
+                conDatos.Add(columna);
+        }
+        if (conDatos.Count == 0)
+            return [];
+
+        await using (var seguro = conexion.CreateCommand())
+        {
+            seguro.CommandText = BaseDeDatos.LoBorradoEnCeros;
+            await seguro.ExecuteNonQueryAsync(CancellationToken.None);
+        }
+        await using (var transaccion = await conexion.BeginTransactionAsync(CancellationToken.None))
+        {
+            foreach (var columna in conDatos)
+            {
+                await using var vaciar = conexion.CreateCommand();
+                vaciar.Transaction = (SqliteTransaction)transaccion;
+                vaciar.CommandText = $"UPDATE \"{columna.Tabla}\" SET \"{columna.Columna}\" = {columna.VacioSql} "
+                    + $"WHERE \"{columna.Columna}\" IS NOT {columna.VacioSql}";
+                await vaciar.ExecuteNonQueryAsync(CancellationToken.None);
+            }
+            await transaccion.CommitAsync(CancellationToken.None);
+        }
+        await using (var wal = conexion.CreateCommand())
+        {
+            wal.CommandText = "PRAGMA wal_checkpoint(TRUNCATE);";
+            await wal.ExecuteNonQueryAsync(CancellationToken.None);
+        }
+        return conDatos.Select(c => new ColumnaVaciada(c.Tabla, c.Columna)).ToList();
+    }
+
+    private async Task AvisarVaciadasAsync(Guid sucursal, IReadOnlyList<ColumnaVaciada> vaciadas)
+    {
+        var columnas = string.Join(", ", vaciadas.Select(v => $"{v.Tabla}.{v.Columna}"));
+        _registro?.LogWarning("La réplica de la sucursal {Sucursal} traía datos que no suben al central; se vaciaron al prepararla ({Columnas}).",
+            sucursal, columnas);
+        if (!File.Exists(Path.Combine(_carpeta, CentralDbContext.Archivo)))
+            return;
+        try
+        {
+            await using var central = new CentralDbContext(CentralDbContext.Opciones(_carpeta));
+            var nombre = await central.Sucursales.AsNoTracking().Where(s => s.Id == sucursal).Select(s => s.Nombre).SingleOrDefaultAsync(CancellationToken.None)
+                ?? sucursal.ToString("D");
+            var ahora = _reloj.GetUtcNow().UtcDateTime;
+            central.Avisos.Add(new AvisoDelCentral
+            {
+                SucursalId = sucursal,
+                FechaUtc = ahora,
+                UltimaUtc = ahora,
+                Texto = $"La réplica de la sucursal «{nombre}» traía datos que no suben al central (¿una copia de la base de la tienda?); "
+                    + $"se vaciaron al prepararla: {columnas}.",
+            });
+            await central.SaveChangesAsync(CancellationToken.None);
+        }
+        catch (Exception ex) when (ex is SqliteException or DbUpdateException or InvalidOperationException)
+        {
+            _registro?.LogError("No se pudo dejar el aviso de columnas vaciadas al preparar la réplica de {Sucursal}: {Detalle}",
+                sucursal, (ex.InnerException ?? ex).Message);
+        }
+    }
+
     private static void BorrarConCompania(string ruta)
     {
         foreach (var compania in new[] { "", "-wal", "-shm", "-journal" })
@@ -347,6 +501,9 @@ public sealed class ReplicasDelCentral
                 File.Delete(ruta + compania);
     }
 }
+
+/// <summary>Una columna que no sube al central (<see cref="LoQueSubeAlCentral.NoSuben"/>) y que se encontró con datos y se vació. Nunca lleva su valor.</summary>
+public sealed record ColumnaVaciada(string Tabla, string Columna);
 
 /// <summary>Una réplica que no se pudo poner al día (dañada): su sucursal recibe 503 hasta que alguien la revise; las demás siguen.</summary>
 public sealed class ReplicaDanada(Guid sucursal, string problema)
