@@ -52,6 +52,9 @@ public enum TareaInventario
 
     /// <summary>Recibir la mercancía de un proveedor con el XML de su factura (2026-11-27), como un traspaso con su archivo.</summary>
     Factura,
+
+    /// <summary>Emparejar las claves de facturas viejas con sus productos, sin recibirlas (temporal).</summary>
+    SoloEmparejar,
 }
 
 /// <summary>Una página de atrás: lo que la caja le pide desde sus teclas.</summary>
@@ -284,6 +287,8 @@ public static class PaginasDeAtras
             AccionControlada.RecibirMercancia),
         new(TareaInventario.Factura, "tramite", "Recibir con factura", "Cargar el XML de la factura del proveedor y revisar lo que llegó.",
             AccionControlada.RecibirConFactura),
+        new(TareaInventario.SoloEmparejar, "tramite", "Solo emparejar", "Emparejar las claves de facturas viejas con sus productos, sin recibirlas.",
+            AccionControlada.ModificarRecepcionConFactura),
         new(TareaInventario.Traspasos, "transferir", "Traspasos", "Mandar mercancía a otra sucursal con un archivo, y recibir la que llega.",
             AccionControlada.Traspaso),
         new(TareaInventario.ConteoDelDia, "contar", "Conteo del día", "Los productos que tocan hoy. Se cuenta cuando haya calma.",

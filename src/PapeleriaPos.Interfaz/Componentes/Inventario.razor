@@ -48,6 +48,9 @@ else if (_tarea is { } abierta)
                 case TareaInventario.Factura:
                     <RecibirConFactura @ref="_factura" Caja="Caja" Sesion="Sesion" />
                     break;
+                case TareaInventario.SoloEmparejar:
+                    <SoloEmparejar @ref="_soloEmparejar" Caja="Caja" Sesion="Sesion" AlSalir="VolverAsync" />
+                    break;
                 case TareaInventario.Compras:
                     <Compras Caja="Caja" Sesion="Sesion" />
                     break;
@@ -177,6 +180,9 @@ else
     /// <summary>«Recibir con factura», cuando está abierta: Esc cierra primero lo de adentro.</summary>
     private RecibirConFactura? _factura;
 
+    /// <summary>«Solo emparejar», cuando está abierta: Esc cierra lo de adentro o pregunta si hay emparejados sin guardar.</summary>
+    private SoloEmparejar? _soloEmparejar;
+
     private TareaInventario? _tarea;
     private PendientesInventarioDto? _pendientes;
     private ConteoCiclicoDto? _conteo;
@@ -262,6 +268,8 @@ else
             return false;
         // «Recibir con factura»: Esc cierra primero lo de adentro (la ficha, emparejar, la factura abierta), sin dejar la tarea.
         if (_tarea == TareaInventario.Factura && _factura is { } factura && await factura.CerrarAdentroAsync())
+            return true;
+        if (_tarea == TareaInventario.SoloEmparejar && _soloEmparejar is { } soloEmparejar && await soloEmparejar.CerrarAdentroAsync())
             return true;
         await VolverAsync();
         return true;

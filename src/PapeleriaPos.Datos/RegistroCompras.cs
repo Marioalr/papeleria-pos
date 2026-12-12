@@ -488,11 +488,25 @@ public sealed class RegistroCompras(PosDbContext db, bool lecturaDeEleventa = fa
     internal async Task CodigoNuevoAsync(Compra compra, string? codigo, Presentacion presentacion, CancellationToken ct)
     {
         compra.AsignarDesconocidos(codigo, presentacion.VarianteId, presentacion.Id, presentacion.Factor);
-        if (!EsCodigoDeBarras(codigo) || await db.CodigosBarras.AnyAsync(c => c.Codigo == codigo, ct))
-            return;
-        db.CodigosBarras.Add(new CodigoBarras { Codigo = codigo!, PresentacionId = presentacion.Id, Origen = OrigenCodigo.Fabrica });
-        new ServicioControl(db).Registrar(compra.SucursalId, null, null, AccionControlada.EditarCatalogo,
-            $"Se agregó el código {codigo} a «{Nombre(presentacion.Variante!)}» ({presentacion.Nombre}) desde la compra {compra.FolioTexto}");
+        await CodigoNuevoAsync(db, compra.SucursalId, codigo, presentacion, $"desde la compra {compra.FolioTexto}", ct);
+    }
+
+    /// <summary>
+    /// Si la clave del documento es un código de barras que todavía no está en el catálogo, se agrega a esa presentación (la
+    /// usan tanto la compra como «Solo emparejar»).
+    /// </summary>
+    internal static async Task<bool> CodigoNuevoAsync(
+        PosDbContext db, Guid sucursalId, string? codigo, Presentacion presentacion, string motivo, CancellationToken ct)
+    {
+        var limpio = Limpio(codigo);
+        if (!EsCodigoDeBarras(limpio)
+            || db.CodigosBarras.Local.Any(c => c.Codigo == limpio)
+            || await db.CodigosBarras.AnyAsync(c => c.Codigo == limpio, ct))
+            return false;
+        db.CodigosBarras.Add(new CodigoBarras { Codigo = limpio!, PresentacionId = presentacion.Id, Origen = OrigenCodigo.Fabrica });
+        new ServicioControl(db).Registrar(sucursalId, null, null, AccionControlada.EditarCatalogo,
+            $"Se agregó el código {limpio} a «{Nombre(presentacion.Variante!)}» ({presentacion.Nombre}) {motivo}");
+        return true;
     }
 
     /// <summary>Lo que contó quien recibió con el código de este renglón, en unidades del documento.</summary>
@@ -515,7 +529,7 @@ public sealed class RegistroCompras(PosDbContext db, bool lecturaDeEleventa = fa
     }
 
     /// <summary>Los EAN-13 y UPC de fábrica (los que empiezan con 2 son de uso interno de cada tienda).</summary>
-    private static bool EsCodigoDeBarras(string? codigo) =>
+    internal static bool EsCodigoDeBarras(string? codigo) =>
         codigo is { Length: 13 } c13 && Ean13.EsValido(c13) && c13[0] != '2'
         || codigo is { Length: 12 } c12 && Ean13.EsValido("0" + c12);
 

@@ -96,4 +96,23 @@ public sealed class AbrirArchivosTests : IDisposable
         Assert.Null(await abierto.AbrirAsync(ExcelDeProductos));
         Assert.Equal(2, abierto.Pedidos.Count);
     }
+
+    [Fact]
+    public async Task En_la_pc_se_pueden_elegir_varios_archivos_a_la_vez()
+    {
+        var uno = Path.Combine(_carpeta, "f1.xml");
+        var dos = Path.Combine(_carpeta, "f2.xml");
+        await File.WriteAllBytesAsync(uno, "<a/>"u8.ToArray());
+        await File.WriteAllBytesAsync(dos, "<b/>"u8.ToArray());
+        var carpeta = new CarpetaDeArchivos(_carpeta);
+        var dialogo = new Abrir(_ => $"{uno}\n{dos}");
+        var abierto = new AbiertoEnLaPc(dialogo.PreguntarAsync, carpeta);
+
+        var archivos = await abierto.AbrirVariosAsync(new ArchivoPorAbrir("Elegir los XML de las facturas", ".xml", 1024));
+
+        Assert.True(dialogo.Preguntas.Single().Varios);
+        Assert.Equal(["f1.xml", "f2.xml"], archivos.Select(a => a.Nombre));
+        Assert.Empty(await new AbiertoEnLaPc(_ => Task.FromResult<string?>(null), carpeta)
+            .AbrirVariosAsync(new ArchivoPorAbrir("Elegir los XML de las facturas", ".xml", 1024)));
+    }
 }
