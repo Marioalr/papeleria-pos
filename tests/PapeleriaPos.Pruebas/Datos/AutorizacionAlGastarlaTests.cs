@@ -1,11 +1,13 @@
 using Microsoft.EntityFrameworkCore;
 using PapeleriaPos.Datos;
 using PapeleriaPos.Nucleo;
+using PapeleriaPos.Nucleo.Catalogo;
 using PapeleriaPos.Nucleo.Contratos;
 using PapeleriaPos.Nucleo.Control;
 using PapeleriaPos.Nucleo.Inventario;
 using PapeleriaPos.Nucleo.Turnos;
 using PapeleriaPos.Nucleo.Usuarios;
+using PapeleriaPos.Nucleo.Ventas;
 
 namespace PapeleriaPos.Pruebas.Datos;
 
@@ -164,5 +166,91 @@ public sealed class AutorizacionAlGastarlaTests : IAsyncLifetime
         await using var datos = _base.Contexto();
         var renglon = await datos.Bitacora.SingleAsync(b => b.Accion == AccionControlada.CancelarTicket && b.Resultado == ResultadoBitacora.Autorizado);
         Assert.Equal((_cajera.Id, _encargado.Id), (renglon.UsuarioId, renglon.AutorizoId));
+    }
+
+    private async Task<Venta> VentaPorTransferenciaAsync(string referencia, long precioCentavos = 15_000)
+    {
+        await using var db = _base.Contexto();
+        var precio = new Precio { VarianteId = _catalogo.Azul.Id, CantidadMinima = Cantidad.Piezas(1), PrecioCentavos = precioCentavos };
+        db.Precios.Add(precio);
+        await db.SaveChangesAsync();
+        var turno = await new RegistroCaja(db).AbrirTurnoAsync(_caja.Id, _cajera.Id, 100_000);
+        var venta = new Venta { SucursalId = _caja.SucursalId, CajaId = _caja.Id, TurnoId = turno.Id, CajeroId = _cajera.Id, Serie = "A" };
+        venta.AgregarProducto(new ProductoEnVenta(_catalogo.Azul.Id, "Pluma azul", Impuesto.Iva16, UnidadBase.Pieza, true),
+            _catalogo.Pieza, Cantidad.Piezas(1), [precio]);
+        return await new RegistroCaja(db).CobrarAsync(venta, [new CobroSolicitado(FormaPago.Transferencia, precioCentavos, referencia)]);
+    }
+
+    [Fact]
+    public async Task Devolucion_con_transferencia_por_verificar_revisa_el_limite_real_si_llego_sin_monto()
+    {
+        var venta = await VentaPorTransferenciaAsync("REF-SIN-MONTO");
+        await using (var db = _base.Contexto())
+        {
+            (await db.PermisosUsuario.SingleAsync(p => p.UsuarioId == _encargado.Id && p.Accion == AccionControlada.Devolucion)).Poner(
+                new Permiso(AccionControlada.Devolucion, NivelPermiso.Permitido, 10_000));
+            await db.SaveChangesAsync();
+        }
+        Guid delEncargado, delDueno;
+        await using (var db = _base.Contexto())
+        {
+            var control = new ServicioControl(db);
+            delEncargado = (await control.AutorizarAsync(AccionControlada.Devolucion, Matriz, _caja.Id, _cajera.Id, "luis", "2222", null, "Devolver A-000001")).Id;
+            delDueno = (await control.AutorizarAsync(AccionControlada.Devolucion, Matriz, _caja.Id, _cajera.Id, "mario", "3333", null, "Devolver A-000001")).Id;
+        }
+
+        AutorizacionYaNoSirve conLaDelEncargado;
+        await using (var db = _base.Contexto())
+            conLaDelEncargado = await Assert.ThrowsAsync<AutorizacionYaNoSirve>(() => new RegistroDevoluciones(db).DevolverAsync(
+                venta.Id, [new LineaPorDevolver(venta.Lineas.Single().Id, Cantidad.Piezas(1))], _cajera.Id, _caja.Id, "No sirvió", delEncargado));
+        await using (var db = _base.Contexto())
+        {
+            Assert.Equal(0, await db.Devoluciones.CountAsync());
+            Assert.Null((await db.Autorizaciones.SingleAsync(a => a.Id == delEncargado)).UsadaUtc);
+        }
+
+        Devolucion conLaDelDueno;
+        await using (var db = _base.Contexto())
+            conLaDelDueno = await new RegistroDevoluciones(db).DevolverAsync(
+                venta.Id, [new LineaPorDevolver(venta.Lineas.Single().Id, Cantidad.Piezas(1))], _cajera.Id, _caja.Id, "No sirvió", delDueno);
+
+        Assert.StartsWith("Luis no puede autorizar esto por ese monto.", conLaDelEncargado.Message);
+        Assert.Equal(_dueno.Id, conLaDelDueno.AutorizoId);
+    }
+
+    [Fact]
+    public async Task Devolucion_con_transferencia_por_verificar_rechaza_si_bajan_el_limite_de_quien_autorizo()
+    {
+        var venta = await VentaPorTransferenciaAsync("REF-LIMITE-BAJO");
+        await using (var db = _base.Contexto())
+            await new RegistroCaja(db).AbrirTurnoAsync(_otraCaja.Id, _otraCajera.Id, 0);
+        Guid autorizacion;
+        await using (var db = _base.Contexto())
+            autorizacion = (await new ServicioControl(db).AutorizarAsync(AccionControlada.Devolucion, Matriz, _caja.Id, _cajera.Id, "luis", "2222", 15_000,
+                "Devolver A-000001")).Id;
+        await using (var db = _base.Contexto())
+        {
+            (await db.PermisosUsuario.SingleAsync(p => p.UsuarioId == _encargado.Id && p.Accion == AccionControlada.Devolucion)).Poner(
+                new Permiso(AccionControlada.Devolucion, NivelPermiso.Permitido, 10_000));
+            await db.SaveChangesAsync();
+        }
+
+        AutorizacionYaNoSirve deOtraPersona, deOtraCaja, porLimite;
+        await using (var db = _base.Contexto())
+            deOtraPersona = await Assert.ThrowsAsync<AutorizacionYaNoSirve>(() => new RegistroDevoluciones(db).DevolverAsync(
+                venta.Id, [new LineaPorDevolver(venta.Lineas.Single().Id, Cantidad.Piezas(1))], _otraCajera.Id, _caja.Id, "No sirvió", autorizacion));
+        await using (var db = _base.Contexto())
+            deOtraCaja = await Assert.ThrowsAsync<AutorizacionYaNoSirve>(() => new RegistroDevoluciones(db).DevolverAsync(
+                venta.Id, [new LineaPorDevolver(venta.Lineas.Single().Id, Cantidad.Piezas(1))], _cajera.Id, _otraCaja.Id, "No sirvió", autorizacion));
+        await using (var db = _base.Contexto())
+            porLimite = await Assert.ThrowsAsync<AutorizacionYaNoSirve>(() => new RegistroDevoluciones(db).DevolverAsync(
+                venta.Id, [new LineaPorDevolver(venta.Lineas.Single().Id, Cantidad.Piezas(1))], _cajera.Id, _caja.Id, "No sirvió", autorizacion));
+
+        Assert.Equal("La autorización la pidió otra persona: pídela de nuevo.", deOtraPersona.Message);
+        Assert.Equal("La autorización es de otra caja: pídela de nuevo.", deOtraCaja.Message);
+        Assert.StartsWith("Luis no puede autorizar esto por ese monto.", porLimite.Message);
+        await using var datos = _base.Contexto();
+        Assert.Equal(0, await datos.Devoluciones.CountAsync());
+        Assert.Null((await datos.Autorizaciones.SingleAsync(a => a.Id == autorizacion)).UsadaUtc);
     }
 }

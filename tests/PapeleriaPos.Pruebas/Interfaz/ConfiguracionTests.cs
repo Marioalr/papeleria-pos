@@ -896,6 +896,11 @@ public sealed class ConfiguracionTests(ServicioDePrueba servicio) : IClassFixtur
         await using (var sinReportes = await AbrirAsync("encargado", "2222"))
         {
             Assert.DoesNotContain("Impresoras e impresiones", await GruposAsync(sinReportes.Pantalla));
+            await sinReportes.Pantalla.EscribirAsync("cfg-busca", "impresiones del día");
+            Assert.DoesNotContain("Impresiones del día", await sinReportes.Pantalla.TextoAsync());
+            await sinReportes.Pantalla.EscribirAsync("cfg-busca", "desglose");
+            Assert.DoesNotContain("Impresiones del día", await sinReportes.Pantalla.TextoAsync());
+            await sinReportes.Pantalla.EscribirAsync("cfg-busca", "");
             await using var impresora = new PantallaSinNavegador(new ServiceCollection()
                 .AddSingleton(new ConexionCaja { Servicio = new Uri("http://localhost/"), CajaId = sinReportes.Caja.Id })
                 .AddSingleton(new ClienteCaja(servicio.Fabrica.CreateClient(), new ConexionCaja { Servicio = new Uri("http://localhost/"), CajaId = sinReportes.Caja.Id }))
@@ -919,6 +924,11 @@ public sealed class ConfiguracionTests(ServicioDePrueba servicio) : IClassFixtur
             await using var conReportes = await AbrirAsync("encargado", "2222");
             Assert.True(Configuracion.HayQueVer(conReportes.Sesion.Puede, hayActualizacion: false));
             Assert.Contains("Impresoras e impresiones", await GruposAsync(conReportes.Pantalla));
+            await conReportes.Pantalla.EscribirAsync("cfg-busca", "impresiones del día");
+            Assert.Contains("Impresiones del día", await conReportes.Pantalla.TextoAsync());
+            await conReportes.Pantalla.EscribirAsync("cfg-busca", "desglose");
+            Assert.Contains("Lo que se imprimió y cómo se cobró.", await conReportes.Pantalla.TextoAsync());
+            await conReportes.Pantalla.EscribirAsync("cfg-busca", "");
             await GrupoAsync(conReportes.Pantalla, "Impresoras e impresiones");
             await conReportes.Pantalla.EsperarAsync(t => t.Contains("Impresiones del día"), "el desglose del día");
             Assert.Empty(conReportes.Pantalla.Errores);
