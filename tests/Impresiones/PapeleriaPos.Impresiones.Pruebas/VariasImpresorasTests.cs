@@ -70,7 +70,7 @@ public sealed class VariasImpresorasTests : IAsyncLifetime
         Assert.Equal([wf1.Id, l5590.Id, wf2.Id, wf1.Id], new[] { enLa1, enLaL5590, enLa3, enUnaQueNoExiste }.Select(t => t.ImpresoraId));
         // Las dos WF-6590 usan los mismos cartuchos: el mismo documento cuesta lo mismo.
         Assert.Equal((enLa1.CostoCentavos, enLa1.PrecioCentavos), (enLa3.CostoCentavos, enLa3.PrecioCentavos));
-        // En la L5590, con sus botellas, sin caja de mantenimiento y sin depreciación todavía, cuesta menos.
+        // En la L5590, con sus botellas, sin su caja de mantenimiento en los costos y sin depreciación todavía, cuesta menos.
         Assert.True(enLaL5590.CostoTintaCentavos < enLa1.CostoTintaCentavos, $"{enLaL5590.CostoTintaCentavos} contra {enLa1.CostoTintaCentavos}");
         Assert.True(enLaL5590.CostoOtrosCentavos < enLa1.CostoOtrosCentavos);
         Assert.Equal((enLa1.CostoCentavos, enLa1.PrecioCentavos), (sinPrecios.CostoCentavos, sinPrecios.PrecioCentavos));

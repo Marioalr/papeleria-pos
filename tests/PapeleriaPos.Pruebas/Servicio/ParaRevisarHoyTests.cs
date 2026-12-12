@@ -22,7 +22,8 @@ namespace PapeleriaPos.Pruebas.Servicio;
 /// <summary>
 /// «Para revisar hoy» (auditoría 2, A9-50, A9-52, A9-53, A0-02 y A8-02; dueño, 2026-12-03, D5 y D6): lo del día por persona, junto al corte del
 /// día y en el «!» de quien lo ve, sin Telegram. Cada prueba con su servicio: la bitácora y los avisos son de la sucursal y del día. Las de «hoy»
-/// empiezan lejos de la medianoche (<see cref="LejosDeLaMedianoche"/>); la primera usa un día que ya pasó.
+/// empiezan lejos de la medianoche (<see cref="LejosDeLaMedianoche"/>), y la que anota algo de hace un rato, ese rato después de ella; la
+/// primera usa un día que ya pasó.
 /// </summary>
 public sealed class ParaRevisarHoyTests
 {
@@ -304,7 +305,8 @@ public sealed class ParaRevisarHoyTests
     [Fact]
     public async Task Lo_por_revisar_que_sube_con_fecha_de_otro_dia_sale_el_dia_que_llega()
     {
-        var hoy = await LejosDeLaMedianoche.HoyAsync();
+        // Lo «de hoy» la caja lo anotó hace 5 minutos: para que sea de hoy, la prueba empieza por lo menos 5 minutos después de la medianoche.
+        var hoy = await LejosDeLaMedianoche.HoyAsync(TimeSpan.FromMinutes(5));
         await using var t = await AbrirAsync();
         BitacoraContingenciaDto Renglon(string detalle, DateTime fechaUtc) => new(Guid.NewGuid(), t.Caja.SucursalId, t.Caja.Id, t.Cajero.UsuarioId,
             AccionControlada.AdministrarCajas, detalle, null, null, ResultadoBitacora.Hecho, fechaUtc);

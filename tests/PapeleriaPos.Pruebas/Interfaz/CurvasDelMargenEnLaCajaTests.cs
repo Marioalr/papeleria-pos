@@ -352,11 +352,13 @@ public sealed class CurvasDelMargenEnLaCajaTests
         Assert.Equal("#curva-tinta-x-5", Ultima("enfocar"));
         Assert.Equal("400", await Valor("curva-tinta-x-5"));
 
-        // Su x, 10 %, y Tab a su y: el renglón pasa al segundo lugar (sin guardarse todavía) y el cursor lo sigue a su y.
+        // Su x, 10 %, y Tab a su y: el renglón pasa al segundo lugar (sin guardarse todavía) y el cursor lo sigue a su y. En la página, el Tab
+        // deja el cursor en la y del mismo renglón (si al moverse se pierde, seguirA lo regresa); aquí la página solo anota seguirA, así que la
+        // prueba pasa a esa y, que después de moverse ya es la y-1 (la y-5 es la del 250 %). Si no, el renglón queda sin el cursor y se guarda a
+        // medias en cuanto pasa su espera.
         await Entrar("curva-tinta-x-5");
         await p.EscribirAsync("curva-tinta-x-5", "10");
-        await Dejar("curva-tinta-x-5");
-        await Entrar("curva-tinta-y-5");
+        await p.PasarAsync("curva-tinta-x-5", "curva-tinta-y-1");
         Assert.Equal("10", await Valor("curva-tinta-x-1"));
         Assert.Equal("250", await Valor("curva-tinta-x-5"));
         Assert.Equal("#curva-tinta-y-1", Ultima("seguirA"));

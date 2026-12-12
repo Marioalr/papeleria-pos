@@ -46,6 +46,10 @@ public static class ApiDevoluciones
                 noSeDevuelve = deOtroTurno;
             // Lo ya devuelto (el tope es por ticket, A9-51) y cómo se regresa lo pagado por transferencia (D4, 2026-12-03).
             var devuelto = await db.Devoluciones.Where(d => d.VentaId == venta.Id).SumAsync(d => (long?)d.TotalCentavos) ?? 0;
+            // Lo de un 3×2 o un segundo a mitad (D13, A13-02): la ventana calcula igual que el servicio lo que se regresa.
+            var (grupos, _) = await RegistroDevoluciones.PromocionesPorGruposAsync(db, venta);
+            var anteriores = !venta.Lineas.Any(l => l.TienePromocion) ? new List<Devolucion>()
+                : await db.Devoluciones.AsNoTracking().Include(d => d.Lineas).Where(d => d.VentaId == venta.Id).ToListAsync();
             var transferencias = venta.Cobros.Where(c => c.Forma == FormaPago.Transferencia).ToList();
             var noLlego = transferencias.Where(c => c.Verificacion == Verificacion.Rechazada).Sum(c => c.MontoCentavos);
             var verifican = transferencias.Any(c => c.Verificacion == Verificacion.PorVerificar)
@@ -53,7 +57,8 @@ public static class ApiDevoluciones
                 : null;
             return Results.Ok(new VentaParaDevolverDto(venta.Id, venta.FolioTexto!, HoraMexico.ALocal(venta.PagadaUtc.Value), venta.Estado, venta.TotalCentavos,
                 venta.Lineas.Select(l => new LineaDevolucionDto(l.Id, l.Descripcion, l.Cantidad.Milesimas, l.CantidadDevuelta.Milesimas, l.ImporteCentavos, l.LlevaInventario,
-                    EsImpresiones: l.EsDeImpresiones)).ToList(),
+                    EsImpresiones: l.EsDeImpresiones, Promocion: grupos.GetValueOrDefault(l.Id),
+                    YaDevueltoCentavos: l.TienePromocion ? CalculoDevolucion.YaDevuelto(anteriores, l.Id) : null)).ToList(),
                 seCancela && venta.Estado == EstadoVenta.Pagada, Math.Max(0, dias), venta.CreditoCentavos, cliente, noSeDevuelve,
                 devuelto, transferencias.Sum(c => c.MontoCentavos) - noLlego, noLlego, verifican));
         });

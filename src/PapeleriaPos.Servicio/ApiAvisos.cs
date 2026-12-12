@@ -19,6 +19,9 @@ namespace PapeleriaPos.Servicio;
 /// A3-52 y A13-56; D6): lo que antes solo avisaba Telegram, que está en pausa. No se guardan: se calculan al pedirlos con lo que ya guarda la
 /// tienda, y se van solos cuando dejan de valer. Una caja de antes no manda quién entró: no los ve.
 /// </para>
+/// <para>
+/// El del «Interruptor con eleventa» tampoco se guarda: lo calcula el interruptor (<see cref="InterruptorConEleventa.Aviso"/>).
+/// </para>
 /// </summary>
 public static class ApiAvisos
 {
@@ -27,7 +30,7 @@ public static class ApiAvisos
         var api = app.MapGroup("/api").ConErrores().SoloSuCaja();
 
         api.MapGet("/sucursales/{sucursalId:guid}/avisos", async (Guid sucursalId, Guid? cajaId, Guid? usuarioId, PosDbContext db, PresenciaCajas presencia,
-            ILoggerFactory registros) =>
+            InterruptorConEleventa interruptor, ILoggerFactory registros) =>
         {
             // Lo que depende solo del paso del tiempo se revisa al leer (auditoría 2, A13-01): las transferencias sin verificar. Leer
             // los avisos no depende de esa escritura: si no se puede guardar (dos cajas ponen el primero a la vez, o la base está
@@ -43,6 +46,10 @@ public static class ApiAvisos
                     "Avisos · no se pudo revisar el de las transferencias sin verificar: {Motivo} Se revisa en la siguiente lectura.", ex.Message);
             }
             var avisos = (await new RegistroAvisos(db).VigentesAsync(sucursalId, cajaId)).Select(AvisoDto.De).ToList();
+            // El «Interruptor con eleventa» prendido o terminando de mandar (terminar el puente, sección 6): se calcula al pedirlo, con la hora
+            // que el servicio aplicará, en todas las cajas del POS.
+            if (interruptor.Aviso(sucursalId) is { } delInterruptor)
+                avisos.Add(delInterruptor);
             // Los calculados no tapan a los guardados: si fallan, el «!» sigue con los de los demás módulos (y queda en el registro).
             try
             {

@@ -315,7 +315,9 @@ que no quede en el historial del portapapeles de Windows, y se borra al terminar
 - **Si el documento no sale** (el sitio falló, el PDF no abre, no apareció la persona), no se agrega nada.
 - **En el piloto, la línea llega a eleventa con su producto,** como hoy las impresiones llegan como IMP. CURP ($10) y
   RECIBO ($15) ya existen allá; los nuevos (cita de verificación, IMSS) necesitan su producto en eleventa o un
-  «TRÁMITE» general (decisión del dueño).
+  «TRÁMITE» general (decisión del dueño). Con la terminación del puente (su PR 5,
+  [plan](plan.md#2026-12-04-terminar-el-puente-con-eleventa)), el producto nuevo se crea en Productos (F3) y el POS lo da de alta
+  en eleventa con su «Nombre en eleventa», aunque el interruptor esté apagado: nadie lo captura dos veces.
 
 ### Compartir
 
@@ -358,6 +360,17 @@ galería del celular lo que manda y recibe. El correo, solo si se pide seguido. 
 - **Con internet pero el sitio caído,** el panel ofrece **Reintentar** y no cobra nada. El mensaje de la CURP en esos
   casos es «El servicio no está disponible, por favor intenta más tarde.».
 - **En el pico,** la cola guarda los pendientes para cuando el sitio vuelva.
+
+### Si se termina el trámite mientras el panel abre (F1, 2026-12-09)
+
+Si el panel recibe otra apertura (o un cierre) mientras una todavía espera, la de antes ya no debe dejar nada. Medido en Windows
+(#394): con dos aperturas que esperaban el mismo cierre del de antes, quedaban dos paneles, y la primera regresaba como si
+hubiera abierto. Con el navegador ya creado, la segunda cierra el WebView2 de la primera mientras arranca. Con el navegador
+creándose, la creación regresó sin ceder en el CI, así que ese caso no se vio. Cada apertura lleva un número, que suben cada
+apertura y cada cierre. Después de cada espera (el cierre del de antes, crear el navegador, arrancar el panel), una apertura que
+ya no es la vigente no pone su panel ni le dice nada a su trámite, y el registro anota «una apertura del panel quedó atrás» con
+en cuál espera (sin datos del cliente). Si un trámite que sigue abierto se queda sin su apertura, no se queda en «Abriendo»:
+dice «La página oficial no abrió aquí» y ofrece «Reintentar».
 
 ### Si el panel se cae con un trámite abierto
 
@@ -466,6 +479,13 @@ Lo que cuida:
   abrirla.
 - **Por probar en la tienda:** cuántos Tab o qué clic lleva el cursor al campo de la página oficial (su página no lo enfoca sola), y
   que el lector de la tienda mande el QR completo (la barra «|» depende de cómo esté configurado).
+- **Uno a la vez (2026-12-09):** mientras el trámite de antes se cierra (su perfil se limpia, hasta 10 s), otra tecla del
+  trámite, «/curp», «Servicios» o la búsqueda no abren otro: el que viene ya está en camino. Una CURP que llega en ese rato es para
+  el que se abre, y se queda la última (como con el trámite ya en su página). La CURP se le da en cuanto el trámite existe, antes
+  de abrir el panel. Antes, dos llamadas en ese rato abrían dos trámites y el primero quedaba sin terminar (su folio sin línea en el
+  registro).
+- **El aviso de la CURP se queda:** si no cuadra o no se pudo copiar, cargar la página oficial ya no lo borra. Si abrir falla, se
+  dice eso, y al cargar después vuelve el aviso de la CURP.
 
 ### El pico (hasta 100 al día)
 
@@ -807,7 +827,7 @@ que él ya decidió. La 13, el recibo de CFE, es de un estudio sin código: qued
 | 2 | Cuándo | Después de alcanzar a eleventa, porque eleventa no tiene trámites. Si el piloto lo permite, la CURP lista antes del pico de febrero de 2027 | Decidido, por revisar: la CURP ya está (el dueño la pidió hoy como función extra); lo demás, después de alcanzar a eleventa |
 | 3 | (a) o (b) | (a): el cajero escribe en la página oficial; para el pico, la cola con copiar y pegar. Nada de llenar por script | Decidido, por revisar: (a). La cola del pico, todavía no. **2026-12-08, el dueño: opción 2.** La CURP se escanea o se teclea en la caja; el POS la revisa y la copia; el cajero da Ctrl+V y Enter en la página oficial ([La CURP, escaneada o tecleada en la caja](#la-curp-escaneada-o-tecleada-en-la-caja)). El POS nunca llena la página: la opción 3 (llenarla por script) quedó cerrada |
 | 4 | Qué incluye el precio | La CURP a $10 con la primera copia; las copias extra, al precio de la impresión. «Solo compartir», también $10: el servicio es el mismo | Decidido, por revisar, así: la primera copia va como «T-0042 · CURP» (incluida) y las de más, en F2. Revisión de servicios/curp: en F2 solo en la impresora que mide el agente; en otra de la caja, la caja dice que se cobren a mano. Segunda revisión: lo anotado se recuerda un día, también en la base de la caja; lo que salga después, en F2 (sin miniatura). |
-| 5 | Los productos en eleventa | CURP y RECIBO ya existen; para lo nuevo, un producto por trámite (se ve mejor en los reportes que un «TRÁMITE» general) | Decidido, por revisar: la CURP se cobra con el producto de código «CURP» |
+| 5 | Los productos en eleventa | CURP y RECIBO ya existen; para lo nuevo, un producto por trámite (se ve mejor en los reportes que un «TRÁMITE» general) | Decidido, por revisar: la CURP se cobra con el producto de código «CURP». Con la terminación del puente, el producto de un trámite nuevo se crea en el POS y el POS lo da de alta en eleventa |
 | 6 | El rápido CURP (Alt+2) | Que abra el trámite, con un «Solo cobrar» para cuando el cliente trae su propio archivo (vende las 10 impresiones, como hoy) | Decidido, por revisar, así. Con la cantidad antes («2» y Alt+2) cobra directo, como antes |
 | 7 | Compartir | WhatsApp a mano y USB. El correo, después y solo si se pide. El QR por Wi-Fi, no | Decidido, por revisar: «Copiar para WhatsApp» y «Guardar en USB» (revisión de servicios/curp: directo a la memoria, sin ventana de «Guardar como»; sin memoria, no se entrega). Segunda revisión: dice en qué memoria (su nombre y su letra). |
 | 8 | Cuándo se cobra en el pico | Al entregar, como hoy: sin documento no hay cobro | Decidido, por revisar: al entregar (imprimir o compartir), también fuera del pico |

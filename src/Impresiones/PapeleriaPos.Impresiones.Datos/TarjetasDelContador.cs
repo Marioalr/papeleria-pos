@@ -98,12 +98,22 @@ public sealed class TarjetasDelContador(DbContext db, IPosParaImpresiones pos)
     /// Unas copias del panel que se acaban de registrar: sus caras se toman primero de las tarjetas por cobrar de su impresora (de
     /// <paramref name="preferida"/>, si se dice), hasta lo que la impresora ya contó de más.
     /// </summary>
+    /// <remarks>
+    /// Si otra caja cobra la tarjeta mientras tanto, la tarjeta no se toca (A8-01) y las copias se quedan como se registraron: ya se guardaron.
+    /// La siguiente lectura vuelve a revisar con la tarjeta cobrada, como si las copias se hubieran registrado después de cobrarla.
+    /// </remarks>
     public async Task ConsumirAsync(TrabajoImpresion copias, Guid? preferida = null, CancellationToken ct = default)
     {
         if (copias.ImpresoraId is not { } impresoraId)
             return;
         using var _ = await CandadoAsync(impresoraId, ct);
-        await ConsumirSinCandadoAsync(impresoraId, copias, preferida, ct);
+        try
+        {
+            await ConsumirSinCandadoAsync(impresoraId, copias, preferida, ct);
+        }
+        catch (ImpresionesYaNoPorCobrar)
+        {
+        }
     }
 
     private async Task ConsumirSinCandadoAsync(Guid impresoraId, TrabajoImpresion copias, Guid? preferida, CancellationToken ct)
@@ -165,9 +175,22 @@ public sealed class TarjetasDelContador(DbContext db, IPosParaImpresiones pos)
             activa |= await ConciliarCopiasAsync(impresora, ajustes, deCopias, conCopias, copiasAMano, detectadas, consumir, desde, ahora, ct);
         }
         if (db.ChangeTracker.HasChanges())
-            await db.SaveChangesAsync(ct);
+            await GuardarAsync(ct);
         return activa;
     }
+
+    /// <summary>
+    /// Guarda lo de una revisión: si encoge o quita una tarjeta (o unas copias que contó la impresora), solo si siguen por cobrar (auditoría 2,
+    /// A8-01). El candado de la impresora no lo toma el cobro: otra caja pudo cobrarla entre leerla y guardar, y se encogía (o se borraba) una
+    /// tarjeta ya cobrada. Si pasó, no se guarda nada (<see cref="ImpresionesYaNoPorCobrar"/>): la siguiente lectura vuelve a revisar con la
+    /// tarjeta cobrada, que ya no se toca.
+    /// </summary>
+    private Task GuardarAsync(CancellationToken ct) =>
+        RegistroImpresiones.GuardarSiSiguenPorCobrarAsync(db, db.ChangeTracker.Entries<TrabajoImpresion>()
+            .Where(e => e.State is EntityState.Modified or EntityState.Deleted
+                && e.OriginalValues.GetValue<EstadoCobroImpresion>(nameof(TrabajoImpresion.Cobro)) == EstadoCobroImpresion.PorCobrar
+                && (e.Entity.Tipo == TipoTrabajoImpresion.Contador || Detectadas(e.Entity)))
+            .Select(e => e.Entity).ToList(), ct);
 
     /// <summary>Las tarjetas «Copias o celular»: lo que contó la impresora (o sus impresiones, si cuenta las copias aparte) contra lo registrado.</summary>
     private async Task<bool> ConciliarTarjetasAsync(Impresora impresora, AjustesDelContador ajustes, List<Lectura> lecturas, List<Registrado> registrados,
@@ -467,7 +490,8 @@ public sealed class TarjetasDelContador(DbContext db, IPosParaImpresiones pos)
             await PonerAsync(tarjeta, impresora, quedan, contadasColor is { } c ? c - s.CopiasColor : null, celular, s.CelularColor, ct);
             nuevas.Add(tarjeta);
         }
-        await db.SaveChangesAsync(ct);
+        // Las copias nuevas y la tarjeta, solo si sigue por cobrar (A8-01): el candado de la impresora no lo toma el cobro.
+        await RegistroImpresiones.GuardarSiSiguenPorCobrarAsync(db, [tarjeta], ct);
         return nuevas;
     }
 
@@ -487,11 +511,24 @@ public sealed class TarjetasDelContador(DbContext db, IPosParaImpresiones pos)
     /// esta (ahí se equivocaron) y sus caras se toman de la tarjeta; lo que quede de ella se suma a esas copias (eran más de las que se
     /// anotaron; su precio no cambia), y la tarjeta se quita.
     /// </summary>
+    /// <remarks>
+    /// Va en una sola transacción, que aparta la base antes de leer la tarjeta (SQLite: BEGIN IMMEDIATE), y así nada más escribe hasta
+    /// terminar (auditoría 2, A8-01): el cobro de otra caja espera o ya pasó, y una tarjeta ya cobrada no se quita. Si algo falla a la mitad,
+    /// no queda nada a medias.
+    /// </remarks>
     public async Task LigarAsync(Guid tarjetaId, SolicitudLigarTarjeta s, CancellationToken ct = default)
     {
         var impresoraId = (await Trabajos.AsNoTracking().Where(t => t.Id == tarjetaId).Select(t => t.ImpresoraId).FirstOrDefaultAsync(ct))
             ?? throw new InvalidOperationException("Esa tarjeta ya no existe.");
         using var _ = await CandadoAsync(impresoraId, ct);
+        await using var propia = db.Database.CurrentTransaction is null ? await db.Database.BeginTransactionAsync(ct) : null;
+        await LigarApartadaAsync(impresoraId, tarjetaId, s, ct);
+        if (propia is not null)
+            await propia.CommitAsync(ct);
+    }
+
+    private async Task LigarApartadaAsync(Guid impresoraId, Guid tarjetaId, SolicitudLigarTarjeta s, CancellationToken ct)
+    {
         var tarjeta = await TarjetaAsync(tarjetaId, ct);
         if (await Trabajos.FindAsync([s.CopiasId], ct) is not { Tipo: TipoTrabajoImpresion.Copia } copias || copias.SucursalId != tarjeta.SucursalId)
             throw new InvalidOperationException("Esas copias no existen.");

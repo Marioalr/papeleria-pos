@@ -17,7 +17,7 @@ namespace PapeleriaPos.Caja;
 /// </param>
 internal sealed class AbrirDeWindows(Window ventana, Action? alCerrar = null)
 {
-    /// <returns>Cuál abrir; vacío si se canceló.</returns>
+    /// <returns>Cuál abrir (o las rutas separadas por salto de renglón si <see cref="PreguntaAbrir.Varios"/>); vacío si se canceló.</returns>
     public Task<string?> PreguntarAsync(PreguntaAbrir pregunta) =>
         ventana.Dispatcher.InvokeAsync(() =>
         {
@@ -27,11 +27,13 @@ internal sealed class AbrirDeWindows(Window ventana, Action? alCerrar = null)
                 InitialDirectory = pregunta.Carpeta,
                 Filter = pregunta.Filtro,
                 CheckFileExists = true,
-                Multiselect = false,
+                Multiselect = pregunta.Varios,
             };
             try
             {
-                return dialogo.ShowDialog(ventana) == true ? dialogo.FileName : null;
+                if (dialogo.ShowDialog(ventana) != true)
+                    return null;
+                return pregunta.Varios ? string.Join('\n', dialogo.FileNames) : dialogo.FileName;
             }
             finally
             {

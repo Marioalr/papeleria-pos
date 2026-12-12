@@ -182,4 +182,76 @@ public sealed class PrimeraImpresionApiTests(ServicioDePrueba servicio) : IClass
             await AlCobrarAsync(c, TicketAlCobrar.Imprimir);
         }
     }
+
+    /// <summary>
+    /// «No salió de la impresora» solo vale desde la caja que imprimió el ticket y en los 10 minutos siguientes a esa impresión (el
+    /// cobro o la primera impresión, auditoría 2, A9-08): desde otra caja o pasado el plazo, no marca la venta y toca reimprimir con motivo.
+    /// </summary>
+    [Fact]
+    public async Task Sin_imprimir_solo_desde_la_caja_que_imprimio_y_en_los_10_minutos_siguientes()
+    {
+        var reloj = RelojDePrueba.AlMediodia();
+        await using var propio = await ServicioDePrueba.CrearAsync(reloj.UsarEnElServicio);
+        var http = propio.Fabrica.CreateClient();
+        var caja1 = (await http.GetFromJsonAsync<List<CajaDto>>("api/cajas"))!.Single();
+        Guid caja2Id;
+        await using (var db = propio.Base())
+        {
+            var caja2 = new PapeleriaPos.Nucleo.Turnos.Caja { SucursalId = caja1.SucursalId, Nombre = "Caja 2", Serie = "B" };
+            db.Cajas.Add(caja2);
+            await db.SaveChangesAsync();
+            caja2Id = caja2.Id;
+        }
+        async Task<SesionDto> Entrar(string u, string pin) => await Leer<SesionDto>(await http.PostAsJsonAsync("api/sesion", new SolicitudEntrada(u, pin)));
+        var cajero = await Entrar("cajero", "1111");
+        var dueno = await Entrar("dueno", "3333");
+        var turno = await Leer<TurnoDto>(await http.PostAsJsonAsync("api/turnos", new SolicitudTurno(caja1.Id, cajero.UsuarioId, 50000)));
+        var paquete = (await http.GetFromJsonAsync<PaqueteContingenciaDto>($"api/cajas/{caja1.Id}/paquete"))!;
+        var producto = paquete.Productos.First(p => p.Precios.Any(x => x.PresentacionId == null));
+        var c = new Caja(http, caja1, cajero, dueno, turno, producto);
+
+        // 1. Cobrado e impreso en Caja 1: Caja 2 no puede marcarlo sin imprimir aunque sea enseguida.
+        var ticket1 = await CobrarAsync(c);
+        var id1 = ticket1.VentaId!.Value;
+        await http.PostAsJsonAsync($"api/ventas/{id1}/sin-imprimir", new SolicitudTicketSinImprimir(cajero.UsuarioId, caja2Id));
+        Assert.False((await DelDiaAsync(c, id1)).SinImprimir);
+        await SeReimprimeConMotivoAsync(await PrimeraAsync(c, id1), "ya salió");
+
+        // 2. Pasados 10 minutos desde el cobro, ni la propia Caja 1 puede marcarlo sin imprimir.
+        reloj.Avanzar(TimeSpan.FromMinutes(10).Add(TimeSpan.FromSeconds(1)));
+        await http.PostAsJsonAsync($"api/ventas/{id1}/sin-imprimir", new SolicitudTicketSinImprimir(cajero.UsuarioId, caja1.Id));
+        Assert.False((await DelDiaAsync(c, id1)).SinImprimir);
+        await SeReimprimeConMotivoAsync(await PrimeraAsync(c, id1), "ya salió");
+
+        // 3. Cobrado sin imprimir en Caja 1; 20 minutos después, Caja 2 pide su primera impresión: Caja 2 sí puede marcarlo dentro de los
+        // 10 minutos siguientes (Caja 1 no), y pasada la ventana de 10 minutos desde esa impresión tampoco Caja 2.
+        await AlCobrarAsync(c, TicketAlCobrar.NoImprimir);
+        try
+        {
+            var id2 = (await CobrarAsync(c)).VentaId!.Value;
+            var id3 = (await CobrarAsync(c)).VentaId!.Value;
+            reloj.Avanzar(TimeSpan.FromMinutes(20));
+
+            var impreso2 = await Leer<TicketDto>(await http.PostAsJsonAsync($"api/ventas/{id2}/primera-impresion",
+                new SolicitudPrimeraImpresion(cajero.UsuarioId, caja2Id)));
+            var impreso3 = await Leer<TicketDto>(await http.PostAsJsonAsync($"api/ventas/{id3}/primera-impresion",
+                new SolicitudPrimeraImpresion(cajero.UsuarioId, caja2Id)));
+
+            reloj.Avanzar(TimeSpan.FromMinutes(5));
+            await http.PostAsJsonAsync($"api/ventas/{id2}/sin-imprimir", new SolicitudTicketSinImprimir(cajero.UsuarioId, caja1.Id, impreso2.Impresiones));
+            Assert.False((await DelDiaAsync(c, id2)).SinImprimir);
+
+            await http.PostAsJsonAsync($"api/ventas/{id2}/sin-imprimir", new SolicitudTicketSinImprimir(cajero.UsuarioId, caja2Id, impreso2.Impresiones));
+            Assert.True((await DelDiaAsync(c, id2)).SinImprimir);
+
+            // Al pasar más de 10 minutos desde la primera impresión de id3, ya no se marca sin imprimir.
+            reloj.Avanzar(TimeSpan.FromMinutes(6));
+            await http.PostAsJsonAsync($"api/ventas/{id3}/sin-imprimir", new SolicitudTicketSinImprimir(cajero.UsuarioId, caja2Id, impreso3.Impresiones));
+            Assert.False((await DelDiaAsync(c, id3)).SinImprimir);
+        }
+        finally
+        {
+            await AlCobrarAsync(c, TicketAlCobrar.Imprimir);
+        }
+    }
 }

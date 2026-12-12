@@ -440,4 +440,24 @@ public sealed class CajaDeLaCuentaTests : IDisposable
         Assert.Equal(CajaId, leida.Configuracion["CajaId"]!.GetValue<string>());
         Assert.False(Leer(PropiaJson()).ContainsKey(CajaDeLaCuenta.CambioTomado));
     }
+
+    [Fact]
+    public void Una_llave_repetida_en_la_comun_toma_la_de_abajo_sin_tronar()
+    {
+        Pasada();
+        File.WriteAllText(ComunJson, $$"""
+            {
+              "Servicio": "{{Servicio}}",
+              "colasImpresion": [ { "Cola": "Cola 2", "Impresora": 2 } ],
+              "EnUnaCuenta": true,
+              "ColasImpresion": null
+            }
+            """);
+
+        var deLaCuenta = Caja().Leer();
+        var deAdmin = Caja(administradora: true).Leer();
+
+        Assert.Null(deLaCuenta.Configuracion["ColasImpresion"]);
+        Assert.Null(deAdmin.Configuracion["ColasImpresion"]);
+    }
 }

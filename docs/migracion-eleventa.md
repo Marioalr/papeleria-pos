@@ -123,7 +123,7 @@ tickets abiertos.
 |---|---|---|---|---|
 | `DEPARTAMENTOS` | Departamentos | Sí | — | Solo el nuevo de allá donde llega un producto nuevo (o el de aquí que se llama igual); los de aquí no se cambian (2026-11-07) |
 | `PRODUCTOS.CODIGO` | Código de la pieza | Sí (repetido, del primero) | — | Sí, si aquí no lo tiene otro producto |
-| `DESCRIPCION`, `ELIMINADO_EN` | Nombre, inactivo | Sí | — | Sí (el nombre, si es de una sola variante) |
+| `DESCRIPCION`, `ELIMINADO_EN` | Nombre, inactivo | Sí | — | Sí. El nombre de allá se guarda siempre aparte, en la variante (`Variante.NombreEnEleventa`, terminar el puente, 2026-12-11); el de aquí lo sigue si es de una sola variante y aquí no se renombró |
 | `DEPT` | Departamento | Sí | — | Solo en un producto nuevo; el de lo que ya está aquí no se mueve (2026-11-07) |
 | `TVENTA`, `MEDIDA_ID` | Unidad: pieza, pieza a granel, metro, litro (el kilo, en la depuración) | Sí | — | De `U` a `D`, una vez y con un aviso: toma metro, litro o pieza a granel (2026-11-07). De `D` a `U`, nada. También corrige el kilo de una importación de antes (2026-10-24) |
 | `PFINAL` | Precio de menudeo | Sí | — | Sí |
@@ -255,8 +255,21 @@ la caja principal por la red, como lo abre una caja de eleventa, y se pone al d�
     se vendió con fracciones, como las copias, dice `U` en eleventa y se queda así). También corrige lo que una importación de
     antes puso en kilo (a granel con la medida pieza, como las impresiones, o con la medida KG, desactivada en la tienda): pasa
     a pieza a granel, una vez y con un aviso, y el ticket deja de decir «kg». Lo que eleventa tiene en metros o litros no se toca;
-  - el nombre de un producto que la depuración ya agrupó;
+  - el nombre de un producto que la depuración ya agrupó, ni el de uno que se renombró aquí (terminar el puente, abajo);
   - lo juntado en la depuración.
+- **El nombre propio en el POS** (terminar el puente, 2026-12-11, PR 1; [diseño](propuestas/puente-terminacion.md), sección 1):
+  - cada lectura guarda en la variante cómo se llama en eleventa (`Variante.NombreEnEleventa`: su `DESCRIPCION` sin los espacios de los
+    lados; con dos productos de eleventa en una variante, la del de número menor). La primera vez solo lo llena: no cuenta como cambio.
+    No va en la copia de las cajas, así que no sube la versión del catálogo ni encola nada a eleventa; sí sube al central, como el mapeo;
+  - el nombre de aquí lo sigue solo si el producto es de una variante y aquí no se renombró: si el de aquí ya no es el de eleventa que se
+    tenía guardado (sin espacios de más), alguien lo renombró aquí y se queda. Sin el de eleventa guardado (recién migrada), cuenta como
+    no renombrado. Si cambia en los dos lados, gana el del POS (respuesta del dueño, 2026-12-04);
+  - al renombrar en la ficha un producto de eleventa que todavía no tiene el suyo guardado, se guarda antes el de ahora: así nada depende
+    de que la lectura ya haya pasado. Lo mismo al moverlo o separarlo;
+  - en el piloto, la ficha lo enseña de solo lectura («En eleventa: …») y, si ya es otro, «Renombrado aquí: ya no toma las correcciones
+    de nombre que le hagas en eleventa»; la bandeja del puente y la lista por capturar en eleventa dicen «(en eleventa: …)» cuando es
+    distinto; y la búsqueda de la caja principal también lo encuentra por el de allá (sin conexión, no: la copia no lo lleva);
+  - ya no hay aviso de «producto con varias variantes»: el nombre de eleventa de cada una queda guardado.
 - **Lo que necesita revisarse** queda como aviso, por ejemplo un código que aquí ya tiene otro producto. El mayoreo de
   un producto nuevo queda en F3 por revisar, porque todavía no tiene ventas con F11, y también el nuevo o cambiado de uno
   que aquí no tiene su escala.
@@ -415,7 +428,14 @@ Lo demás:
   producto admite 50; en la tienda el más largo tiene 20 (2026-10-24). La caja 2 no lo recorta (sería otro producto): una
   venta con un código más largo queda por revisar, para anotarla a mano, y la bandeja sigue. Un producto sin descripción
   o sin departamento allá va con el nombre de aquí y en el «- Sin Departamento -» de eleventa.
-- Todos los productos de la tienda llevan inventario (`USA_INVENTARIO`) y no hay kits.
+- No hay kits. En la tienda todos los productos llevan inventario (`USA_INVENTARIO`), pero quien administra puede marcar uno
+  «no usa inventario» (un servicio, por ejemplo). Con `USA_INVENTARIO` en `f`, el puente escribe el ticket, su renglón, el
+  turno, el día y lo de cada departamento, pero no le resta existencia ni le escribe kardex, como eleventa al darlo de alta
+  (abajo, «Alta sin inventario»); tampoco al devolverlo o cancelarlo. Solo `f` (sin importar mayúsculas) cuenta como «no
+  usa»: vacío o cualquier otra cosa resta como antes. Vale lo que dice eleventa al escribir, no al cobrar (auditoría 2,
+  A11-01), con sus dos consecuencias: vendido cuando usaba inventario, cambiado a «no usa» y devuelto, no regresa nada;
+  vendido como «no usa», cambiado a «sí usa» y devuelto, regresa una pieza que nunca salió. Eleventa, al venderlo, tampoco
+  le escribe existencia, kardex ni apartado (abajo, «Vender uno que no usa inventario»).
 - Las cantidades y los montos son `FLOAT` (unas 7 cifras); los acumulados del corte, `NUMERIC(18,4)`.
 - Al cobrar no queda ningún apartado: se quitan los de ese ticket.
 
@@ -769,7 +789,9 @@ ajuste (que es su folio), si ya estaba, lo que había y lo que quedó.
 - El usuario del ajuste es siempre el cajero de la configuración de la caja, no el de quien aceptó (en las ventas sí va
   quien cobró): es lo que pidió el dueño, que no quede el nombre de nadie.
 - Un producto sin renglón en `INVENTARIO_BALANCES` parte de cero y se le crea, como en una venta. En la tienda todos lo tienen.
-- No se revisa `PRODUCTOS.USA_INVENTARIO`: en la tienda todos los productos llevan inventario, y las ventas tampoco lo revisan.
+- Un producto con `PRODUCTOS.USA_INVENTARIO` en `f` no se ajusta: queda por revisar como «otra cosa» («no lleva inventario en
+  eleventa: su conteo no se manda»), sin escribir nada, como en la recepción. No se ha visto qué hace Inventario › Ajustes de
+  eleventa con un producto así (auditoría 2, A11-01).
 - Un ajuste sin diferencia no se escribe (eleventa no tiene ajustes en cero): es un error de quien llama.
 - El producto borrado queda por revisar como «otra cosa»; el ajustado a mano después, como «eleventa ya lo tenía»
   (`MotivoPorRevisar`): no se agregaron motivos nuevos.
@@ -951,6 +973,8 @@ existencia y el kardex nuevo lo siguen (van por `ID`), lo demás no.
 | **Alta**, con inventario y sin existencia | `PRODUCTOS` (abajo); `INVENTARIO_BALANCES` en 0; un recibo «Alta inicial de producto» (abajo) | Visto (28 y 30) |
 | **Alta a granel** con existencia | Lo mismo, con `TVENTA` `D` y su medida (`MEDIDA_ID` 3, metro, en lo observado); el balance, el recibo y el kardex con la existencia | Visto (28) |
 | **Alta sin inventario** | Solo `PRODUCTOS`, con `USA_INVENTARIO` `f`: sin balance, recibo ni kardex | Visto (28) |
+| **Vender uno que no usa inventario** | El ticket, sus renglones y las sumas; nada en `INVENTARIO_BALANCES`, `INVENTARIO_HISTORIAL` ni `INVENTARIO_APARTADO`, aunque tenga un renglón de existencia en negativo, y sin ningún mensaje | Visto en la VM de ensayo (2026-12-09: eleventa 5.10.3.21, base 216, productos inventados) |
+| **Cambiar a «no usa inventario» uno en −1** | Solo `PRODUCTOS`: `USA_INVENTARIO` a `f` (y `CHECADO_EN`, como abajo). Su renglón de existencia se quedó en −1, sin kardex. Después, F4 › Agregar y el kardex ya no lo dejan: «Producto sin uso de inventario» | Visto en la VM de ensayo (2026-12-09) |
 | **Cambiar el nombre** | Solo `PRODUCTOS.DESCRIPCION` | Visto (27) |
 | **Cambiar el departamento** | Solo `PRODUCTOS.DEPT` | Visto (27 y 30) |
 | **Cambiar el código** | Cambia `PRODUCTOS.CODIGO` y conserva el `ID` (lo demás sigue con el código de antes: arriba) | Visto (27) |
@@ -1066,10 +1090,11 @@ parte de la existencia nueva; eleventa restaurada; los costos en cero y el produ
 ### Recibir mercancía en el POS (R2)
 
 2026-12-02, la entrega R2 de [recibir mercancía con eleventa](propuestas/recibir-mercancia-con-eleventa.md). **El interruptor**
-«Recibir mercancía en el POS» (Configuración › Inventario, `ConfiguracionesSucursal.RecibirEnElPos`, apagado de fábrica, de la
-sucursal de esta instalación; lo cambia quien tiene «Configuración de la tienda» y queda en la bitácora). Con la lectura prendida,
-recibir se abre solo con el interruptor **y** el puente escribiendo (`Eleventa:Escribir`); sin la identidad de la instalación, no
-(`RecibirConEleventa`). Abre «Agregar inventario» (y «¿Cuántas hay?» al dar de alta), «Recibir mercancía» a ciegas con su cierre en
+es, desde el PR 3 de terminar el puente (2026-12-11), el «Interruptor con eleventa» (abajo, al final de «El catálogo, mandado a
+eleventa»). Antes era «Recibir mercancía en el POS» (`ConfiguracionesSucursal.RecibirEnElPos`, que ya no se lee). Con la lectura
+prendida, recibir se abre solo con el interruptor prendido **y** el puente escribiendo (`Eleventa:Escribir`); para prenderlo hace
+falta también la opción de la PC `Eleventa:CatalogoDesdeElPos`. Sin la identidad de la instalación, no (`RecibirConEleventa`). Si al
+guardar ya se apagó, no se guarda nada y la pantalla ofrece prenderlo otra vez. Abre «Agregar inventario» (y «¿Cuántas hay?» al dar de alta), «Recibir mercancía» a ciegas con su cierre en
 «Compras y notas», y «Recibir con factura» moviendo existencias. Los ajustes, las mermas, abrir un paquete y los conteos siguen
 cerrados.
 
@@ -1077,15 +1102,15 @@ cerrados.
 cada variante que entró, un renglón en `RecepcionesEnEleventa` con su producto de eleventa, lo que llegó, lo que vale y la marca de
 la recepción (al segundo; si ese segundo ya lo usa otra recepción del POS con alguno de sus productos, el siguiente libre, y un índice
 único lo cuida; nunca se corre más allá de ese momento). Lo
-dado de alta solo aquí no va (su existencia ya vive solo aquí); con el POS mandando en el catálogo sí va, y la recepción espera a que
-entre su alta. La tabla no viaja al central.
+que existía solo aquí no va (su existencia ya vive solo aquí; su alta llega con el PR 5 de terminar el puente). Lo que se crea en el
+mismo guardado o tiene su alta en camino sí va, y la recepción espera a que entre su alta. La tabla no viaja al central.
 
 **La bandeja** la manda como los ajustes: sin turno, sin esperar detrás de su caja ni detenerla, a nombre de la caja y del cajero de
 la configuración, y sin detener el cierre del turno propio. Recibir pide la vuelta ya, y una venta con sus productos espera a la
 recepción de antes (va primero): eleventa no vende lo que todavía no recibió. Lo que le pase no cuenta como lo atorado ni como el
-último error de las ventas; rechazada una y otra vez, queda por revisar. El interruptor se revisa otra vez al mandarla: apagado
-(o esperando el alta de un producto) espera, y si ya se había intentado, antes se busca por su marca. Sin su alta en la bandeja, o
-si cambió quién manda en el catálogo después de intentarla, queda por revisar. Cada
+último error de las ventas; rechazada una y otra vez, queda por revisar. El interruptor ya no se revisa al mandarla (terminar el
+puente, PR 2, G2 a): lo que está en la bandeja se manda siempre. Esperando el alta de un producto, espera, y si ya se había intentado,
+antes se busca por su marca. Sin su alta en la bandeja, queda por revisar. Cada
 renglón guarda su recibo. Lo que eleventa no toma (un producto borrado, un kit, otro método de costo; rechazada cinco veces) o lo que
 no se puede armar queda **por revisar, sin bajar la existencia de aquí**: la mercancía ya está en el anaquel. Un aviso de
 Inventario dice qué recepción, qué productos y por qué, y no se va solo. En el puente con eleventa, con «Recibir con factura:
@@ -1101,10 +1126,11 @@ los del POS, y al reanudar una recepción que ya no está queda por revisar con 
 inicial» de un producto del catálogo usan el mismo contador pero su recibo no se guarda aquí: todavía no cuentan en la huella.
 
 **Se probó así:** en la base de aquí (`Datos/RecibirConEleventaTests`), el candado, sin la sucursal, las marcas en el mismo segundo,
-lo dado de alta solo aquí y con el POS mandando (con y sin su alta en la bandeja), el corte y el kardex. Por la API, sin eleventa (en
+lo dado de alta solo aquí y lo nuevo cuya alta va a eleventa (con y sin su alta en la bandeja), el corte y el kardex. Por la API, sin eleventa (en
 el CI: `RecibirEnElPosApiTests`, `FacturasApiTests`), el interruptor y su permiso, apagado, sin escribir, dos sucursales, agregar, la
 compra a ciegas cerrada y la factura recibida, sin identidad, y el permiso de las salidas y lo que no se quita. En la pantalla
-(`RecibirEnElPosEnPantallaTests`), el interruptor y las salidas solo con el teclado. De punta a punta con el Firebird de prueba
+(`RecibirEnElPosEnPantallaTests`), las salidas solo con el teclado; el interruptor, desde el PR 3 del puente, en `InterruptorApiTests`
+y en `InterruptorEnPantallaTests`. De punta a punta con el Firebird de prueba
 (`RecibirConEleventaApiTests`): agregar → F4 → la lectura no lo deshace ni lo duplica; apagado y sin escribir; por revisar con su aviso
 y «No va a eleventa»; reintentar; quitar un producto; la restauración y reintentar después; eleventa y el POS venden entre recibir y
 mandar; un intento que entró sin saberse; «Ya la capturé»; y el costo en cero. La compra y la factura contra la copia, en R3.
@@ -1538,37 +1564,44 @@ puente: vive en `PapeleriaPos.Eleventa` y en tablas del puente, y se quita al de
 
 ### El catálogo, mandado a eleventa (el catálogo único, paso A3)
 
-Cuando la sucursal de esta instalación (`IdentidadDeLaInstalacion`, la de su eleventa) dice que **el POS manda en el catálogo**
-(`ConfiguracionesSucursal.ElPosMandaEnElCatalogo`, paso A1; [catálogo único](propuestas/central-catalogo-unico.md), decisión 3) y la
-caja le escribe a eleventa (`Eleventa:Escribir`), el puente pone en eleventa lo que se cambia aquí, por la misma bandeja que las
-ventas. Cómo lo hace eleventa está en «Cómo da de alta, edita y elimina eleventa un producto». **Con el interruptor apagado, que es como
-llega, nada de esto pasa** (una consulta por vuelta y nada más). **Además, sin la opción de la PC** `Eleventa:CatalogoDesdeElPos`
-(apagada de fábrica) **o mientras falte algo para poder encenderlo** (`CatalogoParaEleventa.FaltaParaEncender`), la bandeja no pone nada
-del catálogo aunque alguien prenda el interruptor a mano en la base. Lo prende **el dueño** en Configuración › «Quién manda en el
-catálogo», que solo se ve con la opción de la PC, después de ver el ensayo en seco y confirmar la advertencia (abajo).
+Con la caja escribiéndole a eleventa (`Eleventa:Escribir`) y la opción de la PC `Eleventa:CatalogoDesdeElPos` (apagada de fábrica), el
+puente pone en eleventa lo que se guarda aquí, por la misma bandeja que las ventas, según el «Interruptor con eleventa» de la sucursal
+de esta instalación (abajo; terminar el puente, [sección 6](propuestas/puente-terminacion.md), PR 3). **Lo nuevo se da de alta con
+el interruptor en cualquier estado; los cambios de lo que eleventa ya tiene entran a la bandeja solo con el interruptor prendido. Lo
+que ya estaba en ella se manda igual** (sección 5, G2 a). Cómo lo hace eleventa está en «Cómo da de alta, edita y elimina eleventa un
+producto». **Sin la opción de la PC, o mientras falte algo para poder prenderlo** (`CatalogoParaEleventa.FaltaParaEncender`), no entra
+nada del catálogo a la bandeja (ni las altas), el interruptor no se prende y lo que ya estaba en ella espera. Hasta el PR 3 eran
+«Quién manda en el catálogo» (`ConfiguracionesSucursal.ElPosMandaEnElCatalogo`, paso A1; [catálogo
+único](propuestas/central-catalogo-unico.md), decisión 3), que prendía el dueño después de ver un ensayo en seco, y «Recibir mercancía
+en el POS».
 
-**Qué entra a la bandeja** (`CatalogoParaEleventa.EncolarAsync`, al empezar cada vuelta):
+**Qué entra a la bandeja** (`BandejaDelCatalogo`, **al guardar, en la misma transacción**: terminar el puente, sección 5, G3):
 
-- cada variante de **mercancía** cuyo producto, ella, sus presentaciones, sus códigos o sus precios generales cambiaron desde la última
-  vez (por la versión del catálogo, que sube con cualquier cambio, venga de F3, «Cambiar precios», Excel —también sus altas—, las
-  temporadas o la lectura), o a la que se le capturó un costo a mano después de encender: un envío `Producto` por variante, uno
-  pendiente a la vez;
-- cada departamento **ya emparejado** que cambió de nombre (por la hora de su cambio: los departamentos no van en la copia de las cajas y
-  no llevan la versión), o que **pasó de activo a desactivado** después de encender: un envío `Departamento`. Los que ya estaban
-  desactivados al encender no se borran en eleventa (los departamentos se manejan desde el central), y tocarle el nombre o el margen a uno
-  ya desactivado tampoco lo borra: cuenta el paso, no la hora de su último cambio (la marca `DepartamentoSinBorrar` en los mapeos; se
-  quita si se vuelve a activar).
+- cada variante de **mercancía** cuyo producto, ella, sus presentaciones, sus códigos o sus precios generales cambian en un guardado (o
+  se quitan), o a la que se le captura un costo a mano, **si eleventa ya la tiene, solo con el interruptor prendido** (o si quien guarda
+  lo revisó prendido: `PosDbContext.ConElInterruptor`): un envío `Producto` por variante, uno pendiente a la vez.
+  Lo hace `PosDbContext` al guardar, junto con la versión del catálogo: vale para F3, agrupar, el menudeo al recibir, los códigos de una
+  factura, el mayoreo y la depuración, sin que cada uno se acuerde. Antes una vuelta lo descubría por la versión cada 30 s, y un reinicio
+  en ese rato lo dejaba solo en el POS;
+- **de lo que eleventa todavía no tiene**, con el interruptor en cualquier estado, solo entra el alta de una variante que se crea en ese
+  guardado, o la de una cuya alta ya va en camino (pendiente o por revisar: un cambio la vuelve a intentar). Lo que ya existía solo aquí no se da de alta ni al editarlo ni al
+  recibirlo, y su recepción se queda solo aquí: su alta, con su existencia inicial, llega con el PR 5 de terminar el puente (secciones
+  3.2 y 3.4). Si no, el alta entraría allá en cero y la lectura siguiente borraría la existencia que solo estaba aquí. Una recepción
+  espera el alta solo de lo que la tiene pendiente, así que ninguna queda por revisar por falta de alta;
+- lo que guardan **la lectura de eleventa y la importación** no entra (`PosDbContext.SinEncolarElCatalogo`): viene de eleventa;
+- **los departamentos ya no entran**: allá solo se crean dentro de un alta, y desde aquí nunca se renombran ni se borran (respuesta 2
+  del dueño, «Solo en altas»).
 
-Las marcas (`Secuencias`: `catalogo-a-eleventa`, `costos-a-eleventa`, `departamentos-a-eleventa` y `catalogo-encendido`, que nace la
-primera vez) avanzan en la misma transacción. Al apagar se quitan todas, también la de encender: volver a prenderlo es como la primera vez. La primera vez entran todas las variantes: así llegan las altas que se hicieron aquí antes y los departamentos repartidos desde el
-2026-11-07. Los servicios y los cobros de terceros no van.
+**Prenderlo no manda nada por sí solo**: ni lo de antes ni «todo la primera vez». Solo lo que se guarde con el interruptor prendido.
+Queda una marca (`Secuencias`, `catalogo-encendido`), que se pone la primera vez que se prende y ya no se quita: desde ella cuenta el
+costo capturado a mano. Los servicios y los cobros de terceros no van.
 
 **Qué se manda: lo que dice el POS al mandarlo, no al entrar.** Por eso no se repite: mandarlo dos veces deja lo mismo.
 
 | Aquí | En eleventa |
 |---|---|
-| Sin su `PRODUCTOS.ID` (lo dado de alta aquí), o con uno que allá se eliminó | **Alta** (`EnvioEleventa.PonerProductoAsync`) como la vista el 30, con el último costo de aquí (`PCOSTO` y el recibo): la fila de `PRODUCTOS` (`CHECADO_EN` vacío; `UMEDIDA`, la del producto más reciente de allá; `PORCENTAJE_GANANCIA`, el que calcula eleventa en F4) y el recibo «Alta inicial de producto» en cero, a nombre de la caja y el cajero de la configuración. La existencia sigue siendo de eleventa: no se escribe ninguna. Su `PRODUCTOS.ID` se guarda como su mapeo y **desde ahí sus ventas y sus conteos ya no van como artículo común**. Si eleventa ya tiene ese código con el mismo nombre, es el que dejó un intento que se cortó: se toma. Con otro nombre, un código de más de 20 o sin código, queda por revisar |
-| Con su `PRODUCTOS.ID` | **Solo lo que cambió**: nombre, departamento, precio (`PVENTA` y `PFINAL`) y mayoreo (`MAYOREO` y `PMAYOREOFINAL`), con lo de antes en `*_ANTERIOR`, como al modificarlo en eleventa. **El costo, solo si se capturó a mano aquí después de lo último que se le mandó y de encender** (sin la marca de encender, ninguno del historial; con `PCOSTO_ANTERIOR`, como el cambio de costo a mano visto el 30); si no, el de eleventa no se toca: lo deja su recepción de mercancía (F4, con «Costo Promedio», sin tocar `PCOSTO_ANTERIOR`). Sin mayoreo decidido aquí, tampoco se toca |
+| Sin su `PRODUCTOS.ID` (lo dado de alta aquí), o con uno que allá se eliminó | **Alta** (`EnvioEleventa.PonerProductoAsync`) como la vista el 30, con el último costo de aquí (`PCOSTO` y el recibo): la fila de `PRODUCTOS` (`CHECADO_EN` vacío; `UMEDIDA`, la del producto más reciente de allá; `PORCENTAJE_GANANCIA`, el que calcula eleventa en F4) y el recibo «Alta inicial de producto» en cero, a nombre de la caja y el cajero de la configuración. La existencia sigue siendo de eleventa: no se escribe ninguna. Su `PRODUCTOS.ID` se guarda como su mapeo y **desde ahí sus ventas y sus conteos ya no van como artículo común**. **En su primer intento se fijan su nombre, su código y su hora** (`Variante.NombreEnEleventa`, `CodigoDelAlta` y `HoraDelAltaUtc`, antes de abrir la transacción de Firebird; terminar el puente, sección 3.1, G4): los reintentos van con esos, aunque después se le agregue un código de fábrica, y la hora es la de su recibo «Alta inicial». Si eleventa ya tiene ese código con el mismo nombre, es el que dejó un intento que se cortó: se toma. Con otro nombre, un código de más de 20 o sin código, queda por revisar |
+| Con su `PRODUCTOS.ID` | **Solo lo que cambió**: precio (`PVENTA` y `PFINAL`) y mayoreo (`MAYOREO` y `PMAYOREOFINAL`), con lo de antes en `*_ANTERIOR`, como al modificarlo en eleventa. El nombre no: eleventa conserva el suyo (terminar el puente, 2026-12-11), también en el reintento de un alta que se cortó. El departamento tampoco: allá se queda con el suyo (sección 5, «Solo en altas»). **El costo, solo si se capturó a mano aquí después de lo último que se le mandó y de encender** (sin la marca de encender, ninguno del historial; con `PCOSTO_ANTERIOR`, como el cambio de costo a mano visto el 30); si no, el de eleventa no se toca: lo deja su recepción de mercancía (F4, con «Costo Promedio», sin tocar `PCOSTO_ANTERIOR`). Sin mayoreo decidido aquí, tampoco se toca |
 | Con su `PRODUCTOS.ID`, pero allá con un código que aquí ya no tiene | **Nada**: queda por revisar (el código es la llave allá y sus ventas lo guardan como texto) |
 | Ya no se vende (el producto o la variante desactivados) | **Baja** como la de eleventa (código con cola, `ELIMINADO_EN`). Con existencia distinta de 0 allá no se elimina (eleventa tampoco): queda por revisar para ajustarla a 0; nada se ajusta solo. Si está en la venta en pantalla de una caja, espera y se reintenta. Si eleventa no lo tenía, no se manda |
 | Juntada con otra en la depuración | Nada: juntar mueve existencias, y eso sigue siendo de eleventa |
@@ -1576,89 +1609,117 @@ primera vez) avanzan en la misma transacción. Al apagar se quitan todas, tambi�
 | Un alta a granel por litro o por pieza a granel | Nada, por revisar: solo se observó el alta a granel por metro (el 28). Los cambios a uno que eleventa ya tiene sí van |
 | Se reactiva después de la baja | Alta otra vez (otro `PRODUCTOS.ID`); el mapeo viejo se quita |
 
-- **El nombre:** el del producto, más el de la variante si tiene. **Los códigos:** los de la pieza; el alta lleva el primero de fábrica.
+- **El nombre:** solo en un alta. El que la variante ya tuvo allá si lo tiene guardado (uno que se eliminó allá y se vuelve a dar de alta); si no,
+  el del producto más el de la variante si tiene. Al entrar se guarda como su nombre en eleventa. **Los códigos:** los de la pieza; el alta lleva
+  el primero de fábrica.
 - **El mayoreo (F11):** el precio de la escala que la lectura emparejó con el F11 de eleventa («Mayoreo por revisar»); sin ella, no se
   sabe y no se toca. «Sin mayoreo» (cero o el mismo menudeo) vale igual en los dos lados.
-- **El departamento:** el emparejado si sigue activo allá (con dos de allá para uno de aquí, el de número más bajo, el mismo con que
-  compara la lectura), el «- Sin Departamento -» de eleventa para el «Sin departamento» de aquí (no se crea otro), o el activo que se
-  llama igual (sin mayúsculas, acentos ni espacios de más); si no hay, **se crea como lo crea eleventa** (visto el 27 y el 30: «Cómo da de alta, edita y elimina eleventa un producto»), en la misma
-  transacción que el producto, y queda emparejado; la primera vez, los demás productos de ese departamento vuelven a la bandeja. Un
-  departamento borrado allá no cuenta. **Un nombre de más de 20 letras no se crea ni se corta** (eleventa lo cortaría, y los nombres los
-  decide el dueño): el producto se queda en el que tenía (un alta, en el «sin departamento» de eleventa) y sale un aviso por
-  departamento, que solo se quita cuando el departamento ya quedó bien allá (su nombre cabe y su último envío no quedó por revisar): que
-  entre un producto suyo no basta. El emparejado es un dato (el mapeo `Departamento`), no una regla: se puede cargar.
-- **Los especiales de eleventa** («- Sin Departamento -» y «Productos Comunes») no se renombran ni se borran desde aquí aunque estén
-  emparejados: de ellos dependen las bajas, las altas sin departamento y las ventas con artículo común (que buscan «Productos Comunes»
-  por su nombre). No entran a la bandeja por su nombre de aquí, y el puente revisa también su nombre allá: si aquí se renombraron, queda
-  por revisar.
+- **El departamento, solo en un alta** (terminar el puente, sección 5, «Solo en altas»): el emparejado si sigue activo allá (con dos de
+  allá para uno de aquí, el de número más bajo), el «- Sin Departamento -» de eleventa para el «Sin departamento» de aquí (no se crea
+  otro), o el activo que se llama igual (sin mayúsculas, acentos ni espacios de más); si no hay, **se crea como lo crea eleventa** (visto
+  el 27 y el 30: «Cómo da de alta, edita y elimina eleventa un producto»), en la misma transacción que el producto, y queda emparejado.
+  Sus demás productos no vuelven a la bandeja. Un departamento borrado allá no cuenta. **Un nombre de más de 20 letras no se crea ni se
+  corta** (eleventa lo cortaría, y los nombres los decide el dueño): el alta queda en el «sin departamento» de eleventa y sale un aviso
+  por departamento, que solo se quita cuando un alta lo pone allá con un nombre que cabe. El emparejado es un dato (el mapeo
+  `Departamento`), no una regla: se puede cargar.
+- **Los especiales de eleventa** («- Sin Departamento -» y «Productos Comunes») no se renombran ni se borran desde aquí: ningún
+  departamento se renombra ni se borra. De ellos dependen las bajas, las altas sin departamento y las ventas con artículo común.
 - **Con dos departamentos de allá emparejados con uno de aquí**, el puente y la lectura usan el mismo: el activo de número más bajo (si el
   más bajo se borró allá, el siguiente). Un `ACTIVO` vacío es activo, para los dos (eleventa lo pone en «1» por omisión). Como lo lee el
   mismo lector, también en la importación (`importar-eleventa`): un departamento con `ACTIVO` vacío entra activo.
-- **Un departamento desactivado aquí** que el puente empareja o crea allá (un producto que se quedó en él) queda marcado como que no se
-  borra: emparejarlo no es desactivarlo después de encender. La lectura con el POS mandando no empareja por nombre uno desactivado aquí.
-- **Un departamento emparejado** que cambia de nombre aquí se renombra allá (solo `NOMBRE`); a más de 20 letras no se renombra: queda por
-  revisar y sale el aviso. Uno que se desactiva aquí después de encender se borra como lo borra eleventa (`NOMBRE` «… Eliminado
-  dd/mm/aaaa hh:mm:ss», `ACTIVO` 0) y sus productos de allá pasan al «- Sin Departamento -» (activo, buscado por su nombre; si no hay,
-  no se escribe). El borrado espera a que lleguen los cambios de los productos que están en la bandeja.
-- **En el POS, con el POS mandando:** F3 no da de baja un producto o una variante con existencia distinta de 0: pide ajustarla a 0
+- **Un departamento que se renombra o se desactiva aquí** no cambia allá, y sus productos de allá se quedan en él. Un envío de
+  departamento de antes de terminar el puente (un renombre o un borrado que esperaba en la bandeja) ya no se manda: se descarta con su
+  porqué. La lectura con el interruptor prendido no empareja por nombre uno desactivado aquí.
+- **En el POS, con el interruptor prendido:** F3 no da de baja un producto o una variante con existencia distinta de 0: pide ajustarla a 0
   primero (en eleventa o con un conteo). La depuración (dar de baja, juntar, cambiar la unidad) sigue con el candado del inventario.
-- **El orden y el tope:** en cada vuelta van primero los renombres de departamentos y las altas, luego lo demás de la bandeja (ventas,
-  devoluciones…), luego los cambios a productos que eleventa ya tiene y al final los borrados de departamentos; del catálogo, a lo más 50
-  por vuelta (la primera vez entran todos y no deben atrasar las ventas). Lo que eleventa rechaza cinco veces queda por revisar: cuentan
+- **El orden y el tope:** en cada vuelta van primero las altas, luego lo demás de la bandeja (ventas, devoluciones…) y al final los
+  cambios a productos que eleventa ya tiene; del catálogo, a lo más 50 por vuelta (un guardado grande, como un Excel, pone muchos a la
+  vez y no deben atrasar las ventas). Lo que eleventa rechaza cinco veces queda por revisar: cuentan
   solo sus rechazos, no las fallas de red, el tiempo, un choque de candados, la configuración (la clave de Firebird, la base que se
   movió), la base en mantenimiento (apagada con gfix) ni la espera de un turno (`EnvioVentasEleventa.EsRechazoDelCatalogo`). Se cuentan en su renglón de la bandeja
   (`EnviosAEleventa.Rechazos`): un reinicio del servicio no los pierde. Lo del catálogo no es lo que detiene la bandeja (no sale
-  como atorado) ni hace que el cobro deje de esperar a eleventa: sin red, solo lo del catálogo espera un minuto. Si el interruptor sigue
-  prendido pero a esta PC le quitaron `Eleventa:CatalogoDesdeElPos` (o vuelve a faltar algo para encender), lo del catálogo espera con su
-  propio texto y sale un aviso: no es lo mismo que apagarlo. Una venta con un producto
+  como atorado) ni hace que el cobro deje de esperar a eleventa: sin red, solo lo del catálogo espera un minuto. Si a esta PC le
+  quitaron `Eleventa:CatalogoDesdeElPos` (o vuelve a faltar algo para encender), lo del catálogo espera con su propio texto y sale un
+  aviso. Apagar el interruptor no lo detiene. Una venta con un producto
   cuya alta todavía no llega espera a la vuelta: así no va como artículo común. El corte Z del turno propio no espera al catálogo.
 - **Lo que no se hace todavía:** está en la propuesta del catálogo único, «Pendientes del paso A3».
 
-**La lectura con el POS mandando** (paso A4, `SincronizacionEleventa.AplicarAsync`). Sigue leyendo cada pocos minutos, pero del
-catálogo no escribe nada encima:
+**La lectura con el interruptor prendido o terminando de mandar** (paso A4, `SincronizacionEleventa.AplicarAsync`; M7). Sigue leyendo
+cada pocos minutos, pero del catálogo no escribe nada encima. **El modo es el del interruptor al guardar la lectura, no al empezar**
+(E2 de la revisión del PR 3): se revisa con el candado de escritura, y si cambió desde que empezó, no se guarda nada de eso y lo leído
+se vuelve a aplicar en el modo de ahora:
 
 | Lo que encuentra | Qué hace |
 |---|---|
-| Un producto que el POS ya tiene, con otro nombre, otro precio, otro departamento (ya emparejado), eliminado allá o que ya no viene | No lo toma. Vuelve a la bandeja (el puente le pone lo de aquí) y avisa «en eleventa cambiaron…». Lo que se cambió aquí y todavía no llega allá (en la bandeja, o cambiado después de la última vez que se puso en ella) no cuenta: es lo de aquí que va en camino |
-| Un producto nuevo en eleventa (alguien lo dio de alta allá por costumbre) | Se toma aquí como alta normal, con su existencia, y avisa. Si su código es de uno de aquí que todavía no llegaba allá (las dos altas se cruzaron), es el mismo: se emparejan y avisa |
-| Un departamento de allá que se llama como uno de aquí sin emparejar | Se emparejan; sus productos vuelven a la bandeja y se quita el aviso de que faltaba |
+| Un producto que el POS ya tiene, con otro precio, eliminado allá o que ya no viene | No lo toma ni lo vuelve a mandar: se queda distinto mientras dure el interruptor (lo cubre su aviso: en eleventa no se modifica nada) y, ya apagado, la lectura toma lo de eleventa, salvo con un envío pendiente o por revisar. Hasta el PR 3 volvía a la bandeja con un aviso (E1 de la revisión del PR 2; A11-03) |
+| Un producto que el POS ya tiene, con otro departamento allá | Nada: a lo que ya está allá no se le cambia el departamento (terminar el puente, sección 5, «Solo en altas»), así que ya no cuenta como cambio |
+| Un producto nuevo en eleventa (alguien lo dio de alta allá por costumbre) | Se toma aquí como alta normal, con su existencia, y avisa. Si su código es de uno de aquí que eleventa no tiene y sin alta en camino, con el mismo nombre, es el mismo: se emparejan, vuelve a la bandeja y avisa |
+| Un departamento de allá que se llama como uno de aquí sin emparejar | Se emparejan (así el alta siguiente va a ese) y se quita el aviso de que faltaba; sus productos no vuelven a la bandeja |
 | Las promociones por cantidad, el mayoreo (F11), el costo, la unidad, el código | No se toman ni se comparan (el costo y el mayoreo guardan allá otra cosa que aquí; el código no se cambia) |
 
-- **Lo que el puente dejó por revisar** (otro código allá, una baja con existencia, cinco rechazos) no vuelve a la bandeja ni avisa en
-  cada lectura: ya está a la vista en la bandeja. Se arregla allá o aquí, y se reintenta desde ahí.
+**En los dos modos** (con el interruptor prendido o apagado; terminar el puente, secciones 3.3, 5 y 7):
+
+- **Una variante con un envío del catálogo pendiente, o cuyo último envío del catálogo quedó por revisar,** no se pisa: ni su nombre
+  (tampoco su nombre en eleventa), ni su precio, ni si se vende. Su existencia sí se ajusta. Lo revisa en la base, así que vale también
+  para `sincronizar-eleventa`. Lo por revisar se arregla allá o aquí, y se reintenta desde la bandeja.
+- **El código de un alta que va en camino** (una variante sin producto de eleventa cuyo último envío del catálogo está pendiente o por
+  revisar) se deja a un lado si aparece allá: no se toma como producto nuevo, no se empareja y no se le mueve la existencia. Lo decide el
+  envío (N1 a).
 - **Un código que ya existe allá con otro nombre** (se comparan sin mayúsculas ni acentos, `Texto.Normalizar`) no se empareja ni se toma: avisa
   «mismo código, otro nombre». Así un código reusado allá no se lleva el producto de aquí.
 - Solo cuentan los **departamentos activos** de allá.
+- **Otro nombre allá** ya no cuenta como cambio (terminar el puente, 2026-12-11): el puente ya no escribe el nombre en lo que está allá.
+  Solo se guarda como su nombre en eleventa.
 
 Lo que no es catálogo se lee igual: existencias, folios, turnos, devoluciones y usuarios. Por revisar (decisión 4 del catálogo único):
 un cambio hecho en eleventa no se toma; la alternativa es ofrecer «tomar el de eleventa» en el aviso.
 
-**El interruptor** (Configuración › «Quién manda en el catálogo», `GET/PUT api/cajas/{id}/configuracion/catalogo`), de la sucursal de
-la instalación. Solo se ve con la opción de la PC y en el piloto, y lo cambia el dueño («Configuración de la tienda»). Se maneja solo con
-teclado: las flechas mueven el foco, Enter o Espacio eligen.
+**El interruptor con eleventa** (terminar el puente, [sección 6](propuestas/puente-terminacion.md); PR 3, 2026-12-11). Reemplaza a
+«Quién manda en el catálogo» y a «Recibir mercancía en el POS» de Configuración, y con ellos al ensayo en seco y sus rutas
+(`…/configuracion/catalogo`, `…/catalogo/ensayo`). Es uno por sucursal y vive en la memoria del servicio de la caja principal
+(`InterruptorConEleventa`, que lo revisa cada 5 s); `PosDbContext.Interruptor` lo toma del servicio. Fuera del servicio está apagado y
+no se da de alta nada: **`sincronizar-eleventa` no se corre mientras el servicio tiene el interruptor prendido o terminando de mandar**
+(respuesta 8 de la revisión del PR 3), porque su lectura pisaría el catálogo que el POS está mandando. Rutas: `GET
+api/cajas/{id}/interruptor`, `POST …/interruptor/prender`, `…/apagar` y `…/latido`. Se maneja solo con teclado.
 
-- **Al pedir prenderlo, el ensayo en seco** (sale junto a la confirmación; `GET …/catalogo/ensayo`, `CatalogoParaEleventa.EnsayoAsync`): lee eleventa y arma lo que se
-  mandaría, sin escribir nada ni poner nada en la bandeja. Dice cuántas altas, cambios, bajas, por revisar, departamentos nuevos,
-  renombrados y borrados (al encender, cero borrados: los que ya están desactivados no se borran), con unos ejemplos. Cuenta como el
-  puente: sin código, con un código de más de 20, sin «- Sin Departamento -» activo allá (lo que no tiene departamento allá), o un alta a
-  granel por litro o por pieza, es por revisar. Lo pide el dueño
-  («Configuración de la tienda»), se lee una vez a la vez (quien lo pide mientras otro lee, espera esa lectura) y a Firebird nunca le
-  llega el token de la petición: si la ventana se cierra o se cae la red de esa caja, la lectura termina sola (cancelarla truena el
-  servicio con el Firebird de la tienda). Una lectura que no termina en cinco minutos se deja (sigue sola) y el siguiente ensayo empieza
-  otra.
-- **Prenderlo pide confirmar** la advertencia: «Mientras esté encendido, en eleventa no se modifican productos, precios ni departamentos
-  ni se recibe mercancía: el POS lo pisa. Si alguien lo hace en eleventa, el riesgo es de quien lo enciende». Enter confirma, Escape
-  cancela (sin cerrar la Configuración); Enter sostenido no confirma. Mientras falte algo para encender, la pantalla lo dice y no
-  ofrece prenderlo (ni lee eleventa). Mientras se lee eleventa, o si no se pudo leer, Enter no lo enciende, y el servicio tampoco lo
-  prende sin un ensayo que haya leído eleventa en los últimos 15 minutos. No se prende sin `Eleventa:Escribir` ni mientras falte algo de
-  `FaltaParaEncender`. La bitácora guarda quién y la advertencia.
-- **Apagarlo con algo del catálogo sin llegar a eleventa** (en la bandeja, por revisar, o cambiado después de la última vez que se puso en
-  ella: la primera lectura con eleventa mandando lo pisa) dice lo que se pierde, «N cambios que no llegaron a eleventa se pierden; M
-  productos nuevos quedan solo en el POS», y pide confirmarlo. La confirmación lleva lo que se veía: si lo que se pierde creció (lo de la
-  pantalla era viejo, o llegó algo mientras), el servicio pregunta otra vez y la pantalla abre la confirmación con lo de ahora; si bajó
-  (algo llegó a eleventa), no. Se apaga con la bandeja quieta: una vuelta no pone nada del catálogo justo después. Si la bandeja está
-  mandando, espera unos segundos (menos que la pantalla) y dice «la bandeja está mandando»; lo mismo «Dejarla por revisar». Lo de la bandeja se descarta y se quitan todas las marcas (también la de encender): si
-  se vuelve a prender, es como la primera vez. La bitácora dice lo que se perdió.
+- **Tres estados** (`EstadoDelInterruptor`):
+  - **prendido:** lo que se guarda en sus pantallas baja a eleventa (arriba, «Qué entra a la bandeja»), recibir se abre (R2) y la
+    lectura no pisa el catálogo;
+  - **terminando de mandar:** ya se apagó, pero falta que llegue algo de lo que lo sostiene (N2, acotado el 2026-12-11; `LoQueSostieneAsync`):
+    los cambios pendientes de lo que eleventa ya tiene (no una baja que espera a que una caja de eleventa cobre), las recepciones
+    pendientes y las altas que esas esperan. Un alta sola no lo sostiene. No se edita, la lectura sigue sin pisar y se apaga en cuanto
+    no queda nada;
+  - **apagado:** eleventa manda.
+- **Prenderlo:** con Alt+E arriba de cinco pantallas (`FranjaDelInterruptor`): Productos (F3), «Agregar inventario», «Recibir
+  mercancía», «Compras y notas» y «Recibir con factura». «Abrir un paquete» llega con el PR 4. Lo prende quien tiene el permiso de esa
+  pantalla (en «Compras y notas», «Costear compra»). La franja enseña el aviso (Enter prende, Esc no) y lee eleventa completo
+  («Leyendo eleventa…»): Esc durante la lectura no lo prende y deja de esperarla, pero a Firebird nunca le llega esa cancelación
+  (`FirebirdSinCancelar`: con el Firebird de la tienda, cancelar truena el servicio). La caja lo pide por su red de fondo, sin el tope de
+  lo interactivo (15 s), con una espera de 5 minutos: la lectura puede tardar hasta su espera. Si eleventa no contesta en la espera de su lectura
+  (`Eleventa:SegundosMaximos`), se prende con aviso y el «!» lo dice (M7). Pide el puente escribiendo, la opción de la PC
+  `Eleventa:CatalogoDesdeElPos` (también para recibir) y que no falte nada de `FaltaParaEncender`. La primera vez pone la marca
+  `catalogo-encendido`.
+- **Se apaga solo** (*por revisar*): 15 minutos después del último guardado en sus pantallas (cada guardado lo recorre:
+  `RecorreElInterruptor`), o 5 minutos después de que ninguna caja está en ellas. Cada pantalla abierta manda un latido cada 30 s y
+  avisa al cerrarse o al dejarse, y los 5 minutos cuentan desde esa salida; una caja que dejó de latir sin avisar cuenta como salida
+  70 s después de su último latido.
+- **Apagarlo a mano:** Alt+E en la franja, o «Apagar ahora» en Configuración › Inventario, donde queda un solo renglón con su estado.
+  Si otra caja está capturando en una de sus pantallas, pregunta antes (409 `interruptor-en-uso`). Apagarlo no descarta nada: lo que
+  está en la bandeja llega igual (G2 a; A11-53).
+- **Si se apaga a media captura:** cada guardado de sus pantallas revisa el interruptor en el servicio, en la misma operación
+  (`PosDbContext.ConElInterruptor`): apagado, no guarda nada y contesta 409 `interruptor-apagado`. La pantalla lo dice, deja lo
+  tecleado y ofrece «Prenderlo otra vez» (Enter, lee eleventa sin repetir el aviso) o salir (Esc).
+- **El «!» de Ventas** sale en todas las cajas mientras está prendido o terminando de mandar, con la hora en que se apaga, o «faltan N
+  cambios por llegar» y su porqué. No se guarda: se calcula al pedir los avisos, así que siempre dice la hora que el servicio
+  aplicará, también tras un reinicio (G2 d).
+- **La bitácora:** cada cambio de estado deja su renglón («Interruptor con eleventa · prendido · …», también «terminando de mandar» y
+  «apagado»), con quién, la sucursal, la caja donde se prendió y el porqué (a mano, sin guardar, sin nadie en sus pantallas, terminó
+  de mandar o el reinicio del servicio). Viaja al central, que rearma el estado con ellos.
+- **Al arrancar,** el estado sale de la bandeja (G2 b): con algo de lo que sostiene «terminando de mandar», es ese; si no, apagado.
+  Si quedaba prendida alguna de las dos columnas de antes (`ElPosMandaEnElCatalogo`, `RecibirEnElPos`), las pone en falso, con su
+  renglón: ya no se leen, y se quitan con la entrega 6.2 del central (respuesta 3 de la revisión del PR 3).
+- **Las herramientas de golpe** («Cambiar precios de varios», «Productos en Excel» y Temporadas) siguen cerradas en el piloto con el
+  interruptor en cualquier estado (respuesta 7, *por revisar con el dueño*). Con «Quién manda en el catálogo» se abrían.
 
 ### El turno propio (2026-11-28)
 
@@ -1679,7 +1740,8 @@ Con `Eleventa:Escribir` y `Eleventa:TurnoPropio` (`TurnoPropioEnEleventa`, tabla
   lo que cobra el celular) escriben como `Eleventa:Caja` y en un solo turno de eleventa, aunque cada caja tenga su turno en el POS.
   `Eleventa:Cajas` (el mapa por serie) no se usa: si trae algo, el chip «Eleventa» dice que se quite. Cada cosa sigue a nombre de
   quien la hizo (`CAJERO_ID`, como antes); el turno de eleventa es de quien hizo lo primero, y su fondo, el del turno del POS que
-  lo abrió (los fondos de las demás cajas no van a eleventa).
+  lo abrió (los fondos de las demás cajas no van a eleventa), o 0 si algo de ese turno del POS ya llegó a eleventa (su fondo ya
+  está en otro turno del puente).
 - **El puente abre el turno,** como lo abre eleventa (`TURNOS` en ceros con su `ID_OPERACION_INICIO`, el renglón del día en
   `CORTE_OPERACIONES`, su «Ticket 1» abierto y `CAJAS.ULTIMO_INGRESO`), con lo primero que haya que mandar. Antes de escribir anota
   en la base del POS la hora de inicio que le va a poner (`INICIO_EN`); después, su `TURNOS.ID`. Si se corta entre una cosa y la
@@ -1703,20 +1765,35 @@ Con `Eleventa:Escribir` y `Eleventa:TurnoPropio` (`TurnoPropioEnEleventa`, tabla
 - **El corte de un turno de aquí que no escribió en el turno del puente no le anota su diferencia.** Ese día se cortó también un
   turno del POS que venía del modo compartido (del día anterior), y su faltante de $375 quedó como salida en el turno nuevo de
   eleventa, que cerró con efectivo negativo. Desde entonces, lo que faltó o sobró solo se anota si alguna venta, movimiento o
-  devolución de ese turno llegó a eleventa desde que el puente anotó su turno; si no, queda solo en el corte de aquí. Aun así, el
-  cambio de modo se hace sin turno abierto en el POS.
+  devolución de ese turno (también la de un ticket cobrado en eleventa) entró en ese turno del puente: cada envío anota en qué turno
+  del puente entró (auditoría 2, A11-61); si no, queda solo en el corte de aquí. Aun así, el cambio de modo se hace sin turno abierto
+  en el POS.
 - **Lo que se vio al cerrar un turno en eleventa** (matriz, 2026-11-28, turnos 1019 y 1020 de la caja 2): solo `TERMINO_EN` y
   `EFECTIVO_AL_CIERRE` en `TURNOS`, y se borra su ticket abierto; `ID_OPERACION_FIN` queda vacío y `CORTE_OPERACIONES` no cambia.
   Es lo que escribe el puente. Al abrir, eleventa reutiliza el renglón del día de esa caja en `CORTE_OPERACIONES`, pone `INICIO_EN`
   unos minutos después del ingreso (al capturar el fondo) y crea su ticket medio segundo antes; el puente pone la misma hora en todo.
 - **El corte se hace en el POS,** no en eleventa: el corte Z de cada caja, como siempre (la pantalla ya no dice «el corte se hace
   en eleventa», tampoco sin conexión). El cierre de cada turno del POS va a la bandeja: anota en el turno de eleventa lo que faltó
-  o sobró («Efectivo faltante al cerrar turno de <cajero> del <día>», como eleventa) y **lo cierra solo si ya no queda ningún
-  turno del POS abierto** ni nada más por mandar; si no, lo cierra el corte de la última caja. El turno de eleventa queda con su
+  o sobró («Efectivo faltante al cerrar turno de <cajero> del <día>», como eleventa). El turno de eleventa queda con su
   `TERMINO_EN` y su `EFECTIVO_AL_CIERRE` (el fondo, más el efectivo, menos lo devuelto, más entradas y menos salidas: con las
   diferencias, lo que se contó entre todas). El celular no tiene turno (lo que cobra entra en el de una caja): no lo retiene.
-  Si un turno del POS se queda abierto más de 36 horas, el chip avisa de quién es («El turno del POS en eleventa lleva abierto
-  desde…»).
+- **Quién cierra el turno del puente** (auditoría 2, A11-61). Cada turno del puente es de los turnos del POS que escribieron en él
+  (por el envío, no por la hora). **Terminó** cuando ninguno de ellos sigue abierto aquí y no falta nada suyo por llegar: el cierre
+  de uno de ellos, o algo que se intentó escribir en él sin confirmarse (pudo quedar allá). Lo que queda por revisar, se anota a mano
+  o se descarta no lo retiene. Entonces se cierra, sin diferencia y solo ese (por su número o su `INICIO_EN`):
+  - con el cierre del último de sus turnos, como antes;
+  - al final de la vuelta, si se quedó sin nadie que lo cierre (lo de un turno que sube después de su corte abre uno suyo, con fondo
+    0, y la vuelta lo cierra en cuanto entra);
+  - o antes de abrir otro, si lo que sigue es de un turno que no escribió en él.
+
+  Lo de un turno del POS nuevo nunca cae en un turno del puente que ya terminó: va en uno suyo, con su fondo. Mientras uno no
+  termina, lo de otro turno lo comparte (no espera); al cobrar, solo va lo que es una escritura (abrir con la venta, o escribir en
+  uno con un turno abierto), y lo que cierra o comparte uno sin turnos abiertos va en la vuelta. Si eleventa no lo deja cerrar
+  (alguien entró a esa caja, hay un turno ajeno, o lo rechaza), lo dice un aviso del módulo Eleventa, que se quita cuando se cierra;
+  sin red no hay aviso: el puente ya dice que eleventa no contesta. Un turno del POS que escribió en él y se queda abierto días (el
+  de un celular) lo mantiene abierto esos días, como antes; si pasa de 36 horas, el chip dice desde cuándo y por qué sigue abierto
+  («El turno del POS en eleventa lleva abierto desde…»): qué turno lo tiene, qué cierre falta que llegue, qué falta confirmar, o por
+  qué el puente no lo pudo cerrar.
 - **Lo que no cambia:** solo efectivo mientras se escriba en eleventa; las entradas y salidas no se cancelan; lo devuelto en
   eleventa de un ticket del POS sigue entrando con la lectura. Lo que sí: se cancela en el mismo turno, como siempre (no «solo lo
   del día»); sale el aviso de retiro; el corte del día se cierra aquí; el turno de aquí no adopta el de eleventa ni toma su corte.

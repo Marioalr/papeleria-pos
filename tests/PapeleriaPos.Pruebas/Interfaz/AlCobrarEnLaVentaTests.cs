@@ -590,6 +590,24 @@ public sealed class AlCobrarEnLaVentaTests(ServicioDePrueba servicio) : IClassFi
         }
     }
 
+    /// <summary>
+    /// Quien configura el ticket sin «Cobrar sin imprimir el ticket» (el encargado) ve «Imprimir el ticket» disponible, pero «Ofrecerlo»
+    /// y «No imprimirlo» aparecen deshabilitados (auditoría 2, A9-09).
+    /// </summary>
+    [Fact]
+    public async Task Quien_configura_el_ticket_sin_cobrar_sin_ticket_no_puede_elegir_ofrecer_ni_no_imprimir()
+    {
+        var abierta = await ConfiguracionAsync("encargado", "2222");
+        await using var p = abierta.Pantalla;
+
+        await p.OprimirAsync(await p.PorIdAsync("cfg-ticket"));
+
+        Assert.False((await p.PorIdAsync("aj-al-cobrar-imprimir")).Desactivado);
+        Assert.True((await p.PorIdAsync("aj-al-cobrar-ofrecer")).Desactivado);
+        Assert.True((await p.PorIdAsync("aj-al-cobrar-noimprimir")).Desactivado);
+        Assert.Empty(p.Errores);
+    }
+
     /// <summary>Pone el nivel de un permiso de un usuario de prueba, como en «Usuarios y permisos»; regresa el que tenía.</summary>
     private async Task<NivelPermiso> CambiarPermisoAsync(string usuario, AccionControlada accion, NivelPermiso nivel)
     {

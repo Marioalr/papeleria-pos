@@ -400,9 +400,59 @@ public sealed class SesionDeLaTiendaTests : IAsyncLifetime
             AccionControlada.CambiarPrecio, _sucursal, principal.Id, cajero, "dueno", "3333", null, "Prueba")));
         await using var db = _servicio.Base();
         var control = new PapeleriaPos.Datos.ServicioControl(db);
-        var ajena = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+        var ajena = await Assert.ThrowsAsync<AutorizacionYaNoSirve>(() =>
             control.RequerirAsync(encargado, _sucursal, principal.Id, AccionControlada.CambiarPrecio, null, "Prueba", autorizacion.Id));
         Assert.Contains("otra persona", ajena.Message);
+        Assert.Equal(Autorizacion.CodigoYaNoSirve(AccionControlada.CambiarPrecio), ajena.Codigo);
+    }
+
+    /// <summary>
+    /// Cruce 2G + A9-07 + M3: <c>GET /api/turnos/{turnoId}/resumen</c> sin <c>usuarioId</c> (lo que llama <c>Contingencia</c> de fondo) pasa
+    /// sin sesión y esconde lo esperado; con <c>usuarioId</c> exige la sesión de esa persona. Y prender el interruptor pide la sesión de quien
+    /// figura en la solicitud.
+    /// </summary>
+    [Fact]
+    public async Task El_resumen_del_turno_sin_usuario_pasa_sin_sesion_y_con_usuario_o_interruptor_la_exige()
+    {
+        var caja = await CajaAsync();
+        var otra = await CajaAsync("T");
+        var cajero = await IdAsync("cajero");
+        var dueno = await IdAsync("dueno");
+        var entradaCajero = await _red.PorTls(caja.Llave).PostAsJsonAsync($"api/cajas/{caja.Caja.Id}/sesion", new SolicitudEntradaFicha(cajero, "1111"));
+        var sesionCajero = Sesion(entradaCajero);
+        var turno = await Leer<TurnoDto>(await ConSesion(_red.PorTls(caja.Llave), sesionCajero).PostAsJsonAsync("api/turnos",
+            new SolicitudTurno(caja.Caja.Id, cajero, 10000)));
+        var principal = await PrincipalAsync();
+        var enPrincipal = await _red.DesdeEstaPc(principal.Llave).PostAsJsonAsync($"api/cajas/{principal.Id}/sesion", new SolicitudEntradaFicha(dueno, "3333"));
+        Assert.Equal(HttpStatusCode.NoContent, (await ConSesion(_red.DesdeEstaPc(principal.Llave), Sesion(enPrincipal))
+            .PostAsJsonAsync(RutasDeLaRedCifrada.MiPin(principal.Id), new SolicitudMiPin(dueno, "482913", "482913"))).StatusCode);
+        var entradaDueno = await _red.PorTls(caja.Llave).PostAsJsonAsync($"api/cajas/{caja.Caja.Id}/sesion", new SolicitudEntradaFicha(dueno, "482913"));
+        var sesionDueno = Sesion(entradaDueno);
+
+        // Sin sesión y sin usuarioId (Contingencia): pasa y esconde EsperadoCentavos (A9-07).
+        var sinUsuario = await Leer<CorteDto>(await _red.PorTls(caja.Llave).GetAsync($"api/turnos/{turno.Id}/resumen"));
+        Assert.Equal(0L, sinUsuario.EsperadoCentavos);
+        Assert.Null(sinUsuario.DiferenciaCentavos);
+
+        // Con usuarioId: sin sesión da 401; con la sesión del dueño, pasa (A9-07).
+        var conUsuarioSinSesion = await _red.PorTls(caja.Llave).GetAsync($"api/turnos/{turno.Id}/resumen?usuarioId={dueno}");
+        Assert.Equal(HttpStatusCode.Unauthorized, conUsuarioSinSesion.StatusCode);
+        Assert.Equal(SesionEnLasRutas.CodigoSesionRequerida, await CodigoAsync(conUsuarioSinSesion));
+
+        var conUsuarioYSesion = await Leer<CorteDto>(await ConSesion(_red.PorTls(caja.Llave), sesionDueno).GetAsync(
+            $"api/turnos/{turno.Id}/resumen?usuarioId={dueno}"));
+        Assert.True(conUsuarioYSesion.EsperadoCentavos >= 10000);
+
+        // Interruptor (M3): prender sin sesión da 401; con sesión de otro usuario da 403 otra-persona.
+        var sinSesionPrender = await _red.PorTls(caja.Llave).PostAsJsonAsync($"api/cajas/{caja.Caja.Id}/interruptor/prender",
+            new SolicitudPrenderInterruptor(dueno, PantallaDelInterruptor.Productos));
+        Assert.Equal(HttpStatusCode.Unauthorized, sinSesionPrender.StatusCode);
+        var entradaOtro = await _red.PorTls(otra.Llave).PostAsJsonAsync($"api/cajas/{otra.Caja.Id}/sesion", new SolicitudEntradaFicha(cajero, "1111"));
+        var otraPersonaPrender = await ConSesion(_red.PorTls(otra.Llave), Sesion(entradaOtro)).PostAsJsonAsync(
+            $"api/cajas/{otra.Caja.Id}/interruptor/prender",
+            new SolicitudPrenderInterruptor(dueno, PantallaDelInterruptor.Productos));
+        Assert.Equal(HttpStatusCode.Forbidden, otraPersonaPrender.StatusCode);
+        Assert.Equal(SesionEnLasRutas.CodigoOtraPersona, await CodigoAsync(otraPersonaPrender));
     }
 
     /// <summary>Un hash como los de antes de la red cifrada (las vueltas de entonces).</summary>

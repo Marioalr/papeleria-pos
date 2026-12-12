@@ -301,8 +301,33 @@ public sealed class CajaDeLaCuenta(string comun, string deLaCuenta, string delIn
         }
     }
 
-    private static JsonObject? LeerJson(string ruta) =>
-        File.Exists(ruta) ? JsonNode.Parse(File.ReadAllText(ruta), null, new JsonDocumentOptions { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip }) as JsonObject : null;
+    private static readonly JsonNodeOptions OpcionesJson = new() { PropertyNameCaseInsensitive = true };
+
+    private static JsonObject? LeerJson(string ruta)
+    {
+        if (!File.Exists(ruta))
+            return null;
+        using var doc = JsonDocument.Parse(File.ReadAllText(ruta), new JsonDocumentOptions { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip });
+        return doc.RootElement.ValueKind == JsonValueKind.Object ? (JsonObject?)Desde(doc.RootElement) : null;
+    }
+
+    // Con llaves repetidas (aunque cambien las mayúsculas), gana la de abajo, como JsonSerializer.Deserialize (#397):
+    // JsonNode.Parse directo en un JsonObject truena al armar el diccionario.
+    private static JsonNode? Desde(JsonElement elemento) => elemento.ValueKind switch
+    {
+        JsonValueKind.Object => ObjetoDesde(elemento),
+        JsonValueKind.Array => new JsonArray([.. elemento.EnumerateArray().Select(Desde)]),
+        JsonValueKind.Null or JsonValueKind.Undefined => null,
+        _ => JsonNode.Parse(elemento.GetRawText()),
+    };
+
+    private static JsonObject ObjetoDesde(JsonElement elemento)
+    {
+        var objeto = new JsonObject(OpcionesJson);
+        foreach (var propiedad in elemento.EnumerateObject())
+            objeto[propiedad.Name] = Desde(propiedad.Value);
+        return objeto;
+    }
 
     private static void EscribirDeUnJalon(string ruta, JsonObject contenido)
     {

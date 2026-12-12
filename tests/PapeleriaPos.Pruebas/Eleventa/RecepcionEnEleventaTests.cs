@@ -470,16 +470,27 @@ public class RecepcionEnEleventaTests
     public async Task Cancelada_mientras_espera_a_una_caja_de_eleventa_no_deja_nada()
     {
         await using var e = await TiendaAsync();
-        // Una caja de eleventa tiene apartada la existencia del listón: la recepción choca y espera para reintentar; en eso se cancela.
+        // Una caja de eleventa tiene apartada la existencia del listón: la recepción choca y espera para reintentar. Dónde la alcanza la
+        // cancelación depende de la carga de la PC: en esa espera, al abrir su transacción o en una instrucción. En los tres casos no
+        // debe quedar nada.
         await using var otra = new FbConnection(e.Servidor.Cadena());
         await otra.OpenAsync();
         await using var cobrando = await otra.BeginTransactionAsync();
         await using (var resta = new FbCommand("UPDATE INVENTARIO_BALANCES SET CANTIDAD_ACTUAL = CANTIDAD_ACTUAL - 1 WHERE PRODUCTO_ID = 12", otra, cobrando))
             await resta.ExecuteNonQueryAsync();
-        using var cancelada = new CancellationTokenSource(TimeSpan.FromMilliseconds(300));
 
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
-            EnvioEleventa.RecibirAsync(e.Conexion, Caja, Recepcion(new(11, 10, 13.1m), new RenglonParaRecibir(12, 1, 2.4m)), cancelada.Token));
+        // La recepción cancelada escribe por su propia conexión, como el producto (una por escritura), y esa conexión se cierra en cuanto
+        // falla, antes de soltar la caja y de leer. Con FirebirdClient 10.3.4, si la cancelación cae al abrir la transacción, la conexión
+        // se queda con una transacción a medias que nadie cierra, y toda lectura sin transacción en ella falla («… is in a pending local
+        // transaction»). Cerrarla la descarta y, como la cadena va sin pool, cierra el socket: termina también la que el servidor haya
+        // alcanzado a abrir. Al cambiar de versión del cliente, revisarlo otra vez.
+        await using (var escribe = new FbConnection(e.Servidor.Cadena()))
+        {
+            await escribe.OpenAsync();
+            using var cancelada = new CancellationTokenSource(TimeSpan.FromMilliseconds(300));
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                EnvioEleventa.RecibirAsync(escribe, Caja, Recepcion(new(11, 10, 13.1m), new RenglonParaRecibir(12, 1, 2.4m)), cancelada.Token));
+        }
         await cobrando.RollbackAsync();
 
         // No quedó nada, ni el cuaderno que ya se había escrito en el intento, ni folios gastados.

@@ -180,12 +180,44 @@ llevaba una por sucursal.
   Lo que sale de cada impresora se cobra con sus costos y sus márgenes: el mismo documento puede costar distinto en la L5590 ([decisión
   2](#decisiones-para-el-dueño-control-print), del dueño).
 - **La L5590** llega con sus botellas T544 y lo que rinden según la ficha de Epson (la negra hasta 4,300 páginas, las de color hasta
-  7,300), sin precios, sin caja de mantenimiento, con 12 W y sin depreciación. **Mientras le falte el precio de una botella cobra como
+  7,300), sin precios, sin el precio ni lo que dura su caja de mantenimiento, con 12 W y sin depreciación. **Mientras le falte el precio de una botella cobra como
   una WF-6590, nunca gratis, y no se calibra.** Sus precios se escriben en los costos de la Configuración, debajo de los cartuchos;
-  con Control Print también se cambian aquí, porque allá no están. **Por verificar en la tienda:** si Windows guarda sus trabajos en
-  EMF, qué contesta por SNMP y si tiene caja de mantenimiento (Control Print dice que no; la ficha de Epson lista una que se cambia,
-  la C12C934461). Si la tiene, se le pone en sus costos de la Configuración, con su precio y las caras que dura.
-- **Cada PC dice qué impresora es cada cola** en su `caja.json`, con el número de la impresora:
+  con Control Print también se cambian aquí, porque allá no están. **Lo que reportó el dueño el 2026-12-09** (lo vio él en la tienda;
+  falta ver el renglón del registro de la caja):
+  - por SNMP contesta como las WF-6590: modelo, número de serie, contador, y el «st» de color más el de B/N da el total;
+  - una hoja de prueba subió el contador exactamente 1;
+  - sus niveles llegan como números en los consumibles 1 a 4;
+  - **sí tiene caja de mantenimiento, la C9344** (lo corrigió el dueño el mismo día: antes había dicho que no la traía). Es el código que da
+    el manual de usuario de la L5590 para Latinoamérica ([sus códigos](https://files.support.epson.com/docid/cpd6/cpd62501/source/printers/source/ink_functions/reference/et4810_l5590/ink_part_numbers_latin_l5590.html)), y la C12C934461 que lista la ficha es la misma pieza (en
+    Epson EE. UU., la página de la C12C934461 lleva a la de la C9344). Según el mismo manual, la impresora deja de imprimir cuando la caja
+    llega a su límite y la cambia el usuario; cada cuándo depende del uso, y Epson no dice cuántas caras dura. En el POS no se cobra
+    hasta que se escriben su precio y cuántas caras dura en Configuración › Impresoras e impresiones › Costos, en el renglón «Caja de
+    mantenimiento» de la L5590 (que mientras dice «falta su precio y cuántas caras dura: no se cobra»), y ahí solo cuenta cuando ya están
+    los precios de sus botellas. Cómo sacar cuántas caras dura sin inventar un número: [la guía del fin de
+    semana](pruebas-en-tienda.md#varias-impresoras-y-control-print-en-la-caja-principal), paso 3;
+  - su cola tiene `RawOnly` en `False`. Eso deja que Windows guarde sus trabajos en EMF, pero que se puedan medir todavía no se ha visto:
+    lo prueban el «EMF: sí» en el registro de la caja y la hoja de prueba en F2 con su precio (pasos 4 y 5 de «Medir lo que imprime la
+    L5590» en `docs/pruebas-en-tienda.md`).
+- **Cada PC dice qué impresora es cada cola** en **Configuración › Impresoras e impresiones › «Colas de esta PC»** (2026-12-09), en la
+  ventana de Windows de esa caja y con «Configurar la impresora». Sin cerrar la caja y sin el Bloc de notas:
+  - **La tabla** tiene cada cola de Windows de esa PC (menos la de los tickets), con lo que daba `Get-Printer`: su driver, su puerto y la
+    dirección del puerto, si conserva los documentos impresos, si Windows la guarda en EMF o en RAW, cuántos documentos impresos tiene y
+    lo que dice su agente. Los avisos de cada cola salen en rojo, como texto, en su renglón.
+  - **Se elige con el teclado.** ↑ y ↓ cambian de cola. En «Es la impresora» se elige el número (o «No se vigila»). La barra espaciadora
+    la hace la de los trámites. → abre el detalle de la cola y ← lo cierra.
+  - **«Guardar las colas de esta PC»** escribe `caja.json` con cada llave una vez: la de los trámites en `ColaImpresion` y todas, con su
+    número, en `ColasImpresion`. **La caja empieza a vigilarlas al momento, sin cerrarse.** Si una cola que se va a vigilar ya tiene
+    documentos impresos, antes de guardar dice qué les pasa: los de las últimas 24 horas llegan a F2 y los demás se quitan sin subir.
+    Escape con cambios avisa, y otra vez los deja como estaban.
+  - **«Activar «Conservar documentos impresos»»** está en el detalle de la cola. Si Windows no lo deja con los derechos de la caja,
+    ofrece «Hacerlo como administrador de Windows». Eso abre **la ventana de Windows** para escribir la contraseña de un administrador: nadie la escribe en el POS y
+    no se guarda en ningún lado.
+  - **«Borrar los N documentos impresos»** quita solo los ya impresos de una cola que no se vigila y que los junta. No aparece si la
+    sucursal cobra con Control Print.
+  - **Lo que se cambia** queda en el registro de la caja y en la bitácora, sin nombres de documentos.
+  - **En la caja de prueba** solo se lee.
+
+  **A mano, solo si la sección no está** (una caja de antes): en `caja.json`, con el número de la impresora:
 
   ```json
   "ColasImpresion": [
@@ -194,11 +226,21 @@ llevaba una por sucursal.
   ]
   ```
 
+  - **Ya hay un renglón `"ColasImpresion": null`** (la caja lo escribe al guardar, casi siempre al final): se cambia ese renglón, no se
+    agrega otro. Solo si no existe, se agrega antes de la `}` final.
+  - **La coma:** casi siempre es el último ajuste y va sin coma. Una coma de más o de menos deja a la caja sin abrir («La caja no pudo
+    abrir.»).
+  - **Nunca dos:** gana el de abajo. La caja lo dice arriba, con el chip «caja.json con una llave repetida», y en Configuración › Acerca
+    de.
+  - **Para ver que lo tomó:** el registro de la caja (`%LocalAppData%\PapeleriaPos\registros\caja-AAAA-MM-DD.log`, de la cuenta de
+    Windows con que se usa la caja) dice, por cada cola, «Agente de impresión:» y abajo «Vigilando «<cola>» (driver …, puerto …, conserva
+    impresos: …, EMF: …).», con « (impresora N)» al final en las que vienen de `ColasImpresion`.
+
   El agente vigila todas a la vez y manda cada trabajo con su número. `"ColaImpresion": "<cola>"` sigue igual: una cola, de la impresora
   1 (la primera activa). **La caja 2 del piloto no cambia nada.** Un número que no existe en la sucursal, o el de una dada de baja, no
   pierde el trabajo: se anota en la primera, con una nota que se ve en su tarjeta de F2, y sale un aviso (una vez por caja y número) para
-  corregir su `caja.json`. Hoy esto se escribe a mano en cada PC; que lo haga el instalador o la Configuración está en las
-  recomendaciones del plan. Cada cola necesita lo de siempre: «Conservar documentos impresos», EMF y su puerto TCP/IP.
+  corregirlo en «Colas de esta PC» de esa caja. Cada cola necesita lo de siempre: «Conservar documentos impresos», EMF y su puerto
+  TCP/IP.
 - **F2 y las tarjetas** dicen de qué impresora salió cada trabajo cuando la sucursal tiene más de una activa; con una sola (aunque
   haya otra de baja), como antes. Un lote nunca junta lo de dos impresoras ni lo de dos PC. Las de
   Control Print dicen su cola cuando lo que se ve viene de más de una. Las copias del panel se registran en la impresora donde se
@@ -213,9 +255,8 @@ llevaba una por sucursal.
 
 **Lo que necesitaría el instalador** (#150; en esta vuelta no se cambia):
 
-- preguntar, por cada cola de inyección de la PC, qué impresora es (su número) y escribir `ColasImpresion` (hoy escribe solo
-  `ColaImpresion`);
-- activar «Conservar documentos impresos» en cada cola que se mide (hoy solo en la de `ColaImpresion`);
+- lo que haría falta para cada cola de la PC (su número en `ColasImpresion`, «Conservar documentos impresos») ya está en la
+  Configuración, en «Colas de esta PC» (2026-12-09); el instalador sigue escribiendo solo `ColaImpresion`;
 - en la caja principal, dar de alta las impresoras con su IP y su modelo (o dejarlo a la Configuración);
 - al actualizar no estorba: `CajaJson` solo escribe sus claves y deja las demás, así que `ColasImpresion` se queda.
 
@@ -565,8 +606,10 @@ correcto») y «un papel por defecto en configuración, ese papel se elige si no
 El dueño (2026-11-28): para no esperar a que el POS junte sus propios datos (al menos 10 puntos por tinta), la calibración de cada impresora
 también se escribe a mano: Configuración › Impresoras e impresiones › Calibración de la tinta › «Escribir a mano». Lleva la corrección de
 cada tinta (1 es sin corregir; de 0.2 a 6, lo mismo que se permite con datos confiables) y, si tiene, las caras por caja de mantenimiento.
-Se guarda como «Aplicar» (la 1, con los cartuchos de la sucursal, en los costos de la sucursal; las demás en lo suyo) y la medición sigue
-igual: lo que mide el POS es la tinta real contra la del cálculo sin corregir, así que después se puede aplicar encima. Solo con
+Se guarda como «Aplicar» (la 1, con los cartuchos de la sucursal, en los costos de la sucursal; las demás en lo suyo).
+Las caras por caja, escritas o medidas, en una impresora con sus propios consumibles (la L5590) van a su caja de Costos y solo
+cuando su caja ya está ahí: lo último que se escribe, en Costos o aquí, es lo que se ve y lo que se cobra (revisión de #404). La medición
+sigue igual: lo que mide el POS es la tinta real contra la del cálculo sin corregir, así que después se puede aplicar encima. Solo con
 «Configurar la impresora»; lo que se puso va a la bitácora. Con Control Print en la caja 2, la 1 se sigue calibrando allá.
 
 Lo que midió Control Print en su WF-6590 (sus datos del 2026-11-20, de 137 a 140 puntos por tinta, «confiable»): negro 0.529, cian 3.995,
@@ -656,8 +699,9 @@ al elegir un trabajo:
   permiso, etiqueta y búsqueda, y otros días en F2. Guardar cotizaciones ya está (2026-11-08).
 - **El detector de documentos comunes, el celular y las copias del panel sin registrar:** Control Print nunca los tuvo; van
   [abajo](#lo-que-control-print-nunca-tuvo-y-cómo-entraría).
-- **Varias impresoras:** las dos WF-6590 y la L5590, en esta vuelta. De la L5590 falta revisar en la tienda su spool, su SNMP y si
-  tiene caja de mantenimiento (Control Print dice que no; la ficha de Epson lista la C12C934461).
+- **Varias impresoras:** las dos WF-6590 y la L5590, en esta vuelta. De la L5590 falta revisar en la tienda su renglón en el
+  registro de la caja, si sus trabajos se pueden medir (EMF) y si su página de estado da el nivel de su caja de mantenimiento (la tiene:
+  la C9344); lo que contesta por SNMP ya lo vio el dueño el 2026-12-09 ([arriba](#varias-impresoras)).
 - **Los avisos de hojas faltantes en la PC que imprimió:** hoy van a los avisos del dueño (en pausa con Telegram); la caja que
   imprimió no se entera. Desde el 2026-11-28 hay dónde: el «!» de arriba ([los avisos](#los-avisos-de-arriba-de-la-caja)) con un
   aviso solo para esa caja (`CajaId`); falta pasarlos ahí.
@@ -775,7 +819,8 @@ Print ([analizarlos](#analizarlos)).
     con [las curvas del margen](#las-curvas-del-margen).
   - La hora pico va de las 18:00 a las 21:00; lo más en 15 minutos fueron 23 trabajos.
 - **La tienda** (sábado y domingo): las colas de cada PC (nombre, driver, puerto y a qué impresora van), la IP, la serie y el
-  contador de las tres impresoras, qué contesta la L5590 por SNMP, si guarda los trabajos en EMF y si tiene caja de mantenimiento,
+  contador de las tres impresoras, de la L5590 su renglón en el registro de la caja, si guarda los trabajos en EMF y qué dice de su caja de
+  mantenimiento (por SNMP ya contestó, 2026-12-09),
   y cómo se usa Control Print en el mostrador: lo que no puede faltar el día que se quite. La lista está en [la guía del fin de
   semana](pruebas-en-tienda.md#varias-impresoras-y-control-print-en-la-caja-principal).
 - **Windows:** el agente con varias colas a la vez, medir el spool de la L5590, cotizar un PDF con contraseña de propietario y

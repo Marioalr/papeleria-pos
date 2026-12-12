@@ -140,17 +140,25 @@ public sealed partial class ConexionCaja
 /// Para bajar los archivos que arma la caja principal (el Excel de un reporte), con su propio tope (<see cref="RedCaja.TopeDescargas"/>);
 /// sin él, el mismo de lo demás.
 /// </param>
-public sealed partial class ClienteCaja(HttpClient http, ConexionCaja conexion, Contingencia? contingencia = null, HttpClient? descargas = null)
+/// <param name="largas">
+/// Para lo que la caja principal tarda en contestar por algo de afuera, sin el tope de lo interactivo (<see cref="RedCaja.TopeInteractivo"/>):
+/// prender el «Interruptor con eleventa», que antes lee eleventa completo (hasta su espera, <c>Eleventa:SegundosMaximos</c>). Cada llamada lleva
+/// su propio plazo. La caja le pasa el de fondo (<see cref="RedCaja.Fondo"/>); sin él, el mismo de lo demás.
+/// </param>
+public sealed partial class ClienteCaja(HttpClient http, ConexionCaja conexion, Contingencia? contingencia = null, HttpClient? descargas = null,
+    HttpClient? largas = null)
 {
     public const string EncabezadoLlave = "X-Caja-Llave";
 
-    /// <summary>La sesión de quien entró en este circuito (auditoría 2, 2G) y las dos salidas que la llevan en cada llamada.</summary>
-    private readonly (SesionDelCircuito Sesion, Transporte Http, Transporte Archivos) _red = Armar(http, conexion, descargas);
+    /// <summary>La sesión de quien entró en este circuito (auditoría 2, 2G) y las salidas que la llevan en cada llamada.</summary>
+    private readonly (SesionDelCircuito Sesion, Transporte Http, Transporte Archivos, Transporte Largas) _red = Armar(http, conexion, descargas, largas);
 
-    private static (SesionDelCircuito, Transporte, Transporte) Armar(HttpClient http, ConexionCaja conexion, HttpClient? descargas)
+    private static (SesionDelCircuito, Transporte, Transporte, Transporte) Armar(
+        HttpClient http, ConexionCaja conexion, HttpClient? descargas, HttpClient? largas)
     {
         var sesion = new SesionDelCircuito();
-        return (sesion, new Transporte(http, conexion, sesion), new Transporte(descargas ?? http, conexion, sesion));
+        return (sesion, new Transporte(http, conexion, sesion), new Transporte(descargas ?? http, conexion, sesion),
+            new Transporte(largas ?? http, conexion, sesion));
     }
 
     /// <summary>La sesión de quien entró en este circuito (auditoría 2, 2G): la lleva cada llamada.</summary>
@@ -159,6 +167,8 @@ public sealed partial class ClienteCaja(HttpClient http, ConexionCaja conexion, 
     private Transporte _http => _red.Http;
 
     private Transporte _archivos => _red.Archivos;
+
+    private Transporte _largas => _red.Largas;
 
     /// <summary>La conexión de esta caja, para las otras partes de la clase.</summary>
     private ConexionCaja _conexion => conexion;
@@ -778,9 +788,6 @@ public sealed partial class ClienteCaja(HttpClient http, ConexionCaja conexion, 
         : new("La caja principal no contestó a tiempo y no se sabe si el cobro quedó. Cuando vuelva la conexión, cobra otra vez este "
             + "ticket tal como está (si ya quedó, sale el mismo); mientras, no lo cobres de otra forma.", "cobro-sin-confirmar");
 
-    public Task<List<VentaDelDiaDto>> VentasDelDiaAsync(Guid cajaId) =>
-        ConRespaldoAsync(async () => await _http.GetAsync<List<VentaDelDiaDto>>($"api/cajas/{cajaId}/ventas-del-dia") ?? []);
-
     public Task<TicketDto?> TicketAsync(Guid ventaId) => ConRespaldoAsync(() => _http.GetAsync<TicketDto>($"api/ventas/{ventaId}/ticket"));
 
     public Task<TicketDto?> UltimoTicketAsync(Guid cajaId) => ConRespaldoAsync(() => _http.GetAsync<TicketDto>($"api/cajas/{cajaId}/ultimo-ticket"));
@@ -1186,7 +1193,7 @@ public sealed partial class ClienteCaja(HttpClient http, ConexionCaja conexion, 
     /// En el piloto con eleventa (con su lectura prendida), lo que dicen Productos e Inventario: de los productos de eleventa
     /// no se cambia lo que pone la lectura, y no se ofrece lo que mueve existencias. Vacíos, fuera del piloto.
     /// </summary>
-    /// <summary>Con la sucursal, lo de Productos dice si el POS manda en su catálogo (central-catalogo-unico.md, decisión 2).</summary>
+    /// <summary>Lo que dicen Productos e Inventario en el piloto: con el interruptor con eleventa prendido, sin el candado del catálogo y con recibir abierto.</summary>
     public Task<TrastiendaEnElPilotoDto> TrastiendaEnElPilotoAsync(Guid? sucursalId = null) =>
         ConRespaldoAsync(async () => (await _http.GetAsync<TrastiendaEnElPilotoDto>(
             sucursalId is { } id ? $"api/catalogo/piloto?sucursalId={id}" : "api/catalogo/piloto"))!);
@@ -1945,6 +1952,13 @@ public sealed partial class ClienteCaja(HttpClient http, ConexionCaja conexion, 
     /// <summary>Cómo se lee una impresora, su nombre o darla de baja (lo vacío se queda como está).</summary>
     public Task<ImpresoraDto> CambiarImpresoraAsync(Guid sucursalId, int numero, SolicitudCambioImpresora solicitud) =>
         ConRespaldoAsync(() => _http.PutAsync<ImpresoraDto>($"api/sucursales/{sucursalId}/impresoras/{numero}", solicitud));
+
+    /// <summary>
+    /// Lo que se cambió en «Colas de esta PC» (2026-12-09), para la bitácora de la caja principal. Sin conexión, o con una caja principal de
+    /// antes que no lo tiene, truena: la caja lo dice («No se anotó en la bitácora») y lo cambiado se queda.
+    /// </summary>
+    public Task AnotarColaDeCajaAsync(Guid sucursalId, SolicitudColaDeCaja solicitud) =>
+        ConRespaldoAsync(() => _http.PostAsync<object>($"api/sucursales/{sucursalId}/impresoras/colas-de-caja", solicitud, sinRespuesta: true));
 
     public Task<ImpresoraDto> LeerImpresoraAsync(Guid sucursalId, int numero) =>
         ConRespaldoAsync(() => _http.PostAsync<ImpresoraDto>($"api/sucursales/{sucursalId}/impresoras/{numero}/leer", null));

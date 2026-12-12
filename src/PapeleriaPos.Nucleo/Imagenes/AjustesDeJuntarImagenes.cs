@@ -7,8 +7,13 @@ public sealed record MargenesConNombre(string Nombre, double Arriba, double Abaj
 
 /// <summary>
 /// Lo que la ventanita de «Juntar imágenes para Word» recuerda en cada caja: la siguiente vez abre igual. Cada modo guarda su número
-/// (cambiar de Alto a En hojas y regresar no pierde los 5 cm).
+/// (cambiar de Medidas a En hojas y regresar no pierde los 5 cm).
 /// </summary>
+/// <remarks>
+/// «Medidas» (el dueño, 2026-12-09) es uno solo en la ventanita, con el alto y el ancho: según cuál se escribió, <see cref="Modo"/> es
+/// <see cref="ModoDelTamano.Alto"/>, <see cref="ModoDelTamano.Ancho"/> o <see cref="ModoDelTamano.AltoYAncho"/>. Los ajustes guardados
+/// antes, con Alto o Ancho, abren igual.
+/// </remarks>
 public sealed record AjustesDeJuntarImagenes
 {
     public ModoDelTamano Modo { get; init; } = ModoDelTamano.Alto;
@@ -33,6 +38,28 @@ public sealed record AjustesDeJuntarImagenes
 
     /// <summary>En «En hojas»: repartidas en las hojas, cada una lo más grande que cabe (en vez de todas del mismo alto).</summary>
     public bool HojaCompleta { get; init; }
+
+    /// <summary>Cuál de las medidas se usó la última vez: con ella regresa «Medidas» después de En hojas o Por hoja.</summary>
+    public ModoDelTamano ModoDeLasMedidas { get; init; } = ModoDelTamano.Alto;
+
+    /// <summary>Si <paramref name="modo"/> es uno de los de «Medidas» (alto, ancho, o los dos).</summary>
+    public static bool EsDeMedidas(ModoDelTamano modo) => modo is ModoDelTamano.Alto or ModoDelTamano.Ancho or ModoDelTamano.AltoYAncho;
+
+    /// <summary>
+    /// «Medidas» con lo escrito: el alto, el ancho, o los dos (justo de esa medida). Sin ninguno, igual que antes (no hay acomodo que
+    /// enseñar). Recuerda las medidas y cuál se usó.
+    /// </summary>
+    public AjustesDeJuntarImagenes ConMedidas(double? alto, double? ancho)
+    {
+        var modo = (alto, ancho) switch
+        {
+            ({ }, { }) => ModoDelTamano.AltoYAncho,
+            (null, { }) => ModoDelTamano.Ancho,
+            ({ }, null) => ModoDelTamano.Alto,
+            _ => EsDeMedidas(Modo) ? Modo : ModoDeLasMedidas,
+        };
+        return this with { Modo = modo, ModoDeLasMedidas = modo, Alto = alto ?? Alto, Ancho = ancho ?? Ancho };
+    }
 
     /// <summary>Los márgenes con nombre de esta caja (el dueño, 2026-11-29): se eligen de una lista y se guardan o borran ahí mismo.</summary>
     public IReadOnlyList<MargenesConNombre> MargenesGuardados { get; init; } = MargenesDeFabrica;
@@ -98,7 +125,7 @@ public sealed record AjustesDeJuntarImagenes
     [JsonIgnore]
     public Hoja Hoja => Imagenes.Hoja.De(Tamano, Horizontal, MargenArriba, MargenAbajo, MargenIzquierda, MargenDerecha);
 
-    /// <summary>El número del modo de ahora: cm en Alto y Ancho, hojas en En hojas, imágenes en Por hoja.</summary>
+    /// <summary>El número del modo de ahora: cm en Alto y Ancho (el alto con los dos), hojas en En hojas, imágenes en Por hoja.</summary>
     [JsonIgnore]
     public double Valor => Modo switch
     {
@@ -117,5 +144,5 @@ public sealed record AjustesDeJuntarImagenes
     };
 
     public Acomodo? Acomodar(IReadOnlyList<ImagenPorAcomodar> imagenes) =>
-        AcomodoDeImagenes.Acomodar(imagenes, Hoja, Modo, Valor, Separacion, Girar, HojaCompleta);
+        AcomodoDeImagenes.Acomodar(imagenes, Hoja, Modo, Valor, Separacion, Girar, HojaCompleta, Modo == ModoDelTamano.AltoYAncho ? Ancho : null);
 }

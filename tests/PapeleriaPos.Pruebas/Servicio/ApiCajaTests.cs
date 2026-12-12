@@ -166,6 +166,16 @@ public sealed class ServicioDePrueba : IAsyncLifetime, IAsyncDisposable
     /// <summary>La base del servicio, para preparar o revisar lo que la API no muestra.</summary>
     public PosDbContext Base() => new(BaseDeDatos.Opciones($"Data Source={_ruta};Pooling=False"));
 
+    /// <summary>
+    /// La base con el «Interruptor con eleventa» del servicio (terminar el puente, sección 6): lo que se guarde con ella entra a la bandeja
+    /// hacia eleventa como lo que se guarda desde la caja. <see cref="Base"/> no lo lleva, como las herramientas: no encola nada.
+    /// </summary>
+    public PosDbContext BaseConInterruptor() =>
+        new(BaseDeDatos.Opciones($"Data Source={_ruta};Pooling=False"))
+        {
+            Interruptor = Fabrica.Services.GetRequiredService<PapeleriaPos.Datos.IInterruptorConEleventa>(),
+        };
+
     /// <summary>El archivo de la base (junto a él quedan sus marcas, como la de un apagón).</summary>
     public string Ruta => _ruta;
 
@@ -373,10 +383,12 @@ public class ApiCajaTests(ServicioDePrueba servicio) : IClassFixture<ServicioDeP
         Assert.Equal(100000 - esperado, ticket.CambioCentavos);
         Assert.Contains(ticket.Lineas, l => l.Descripcion == "Recuerdo");
 
-        var delDia = await http.GetFromJsonAsync<List<VentaDelDiaDto>>($"api/cajas/{caja.Id}/ventas-del-dia");
-        Assert.Contains(delDia!, v => v.Folio == ticket.Folio);
-        var reimpreso = await Leer<TicketDto>(await http.GetAsync($"api/ventas/{delDia!.First(v => v.Folio == ticket.Folio).Id}/ticket"));
+        var delDia = (await http.GetFromJsonAsync<VentasDeUnDiaDto>($"api/cajas/{caja.Id}/ventas?usuarioId={sesion.UsuarioId}&caja={caja.Id}"))!.Ventas;
+        Assert.Contains(delDia, v => v.Folio == ticket.Folio);
+        var reimpreso = await Leer<TicketDto>(await http.GetAsync($"api/ventas/{delDia.First(v => v.Folio == ticket.Folio).Id}/ticket"));
         Assert.Equal(ticket.TotalCentavos, reimpreso.TotalCentavos);
+        // La ruta vieja sin permisos ya no existe (auditoría 2, A9-09).
+        Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync($"api/cajas/{caja.Id}/ventas-del-dia")).StatusCode);
     }
 
     [Fact]

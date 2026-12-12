@@ -246,6 +246,8 @@ public sealed class RegistroCompras(PosDbContext db, bool lecturaDeEleventa = fa
             throw new InvalidOperationException($"Esa factura ya se cargó en la compra {otra.FolioTexto}.");
 
         var avisos = leido.Avisos.ToList();
+        if (leido.Tipo == TipoDocumentoProveedor.Xml)
+            avisos.AddRange(await FacturasQueSeSustituyen.RevisarAlCargarAsync(db, compra.SucursalId, leido.Uuid, leido.RfcEmisor, leido.SustituyeA, ct));
         var proveedor = await db.Proveedores.FindAsync([compra.ProveedorId], ct) ?? throw new InvalidOperationException("El proveedor ya no existe.");
         if (leido.RfcEmisor is { } rfc)
         {
@@ -486,11 +488,25 @@ public sealed class RegistroCompras(PosDbContext db, bool lecturaDeEleventa = fa
     internal async Task CodigoNuevoAsync(Compra compra, string? codigo, Presentacion presentacion, CancellationToken ct)
     {
         compra.AsignarDesconocidos(codigo, presentacion.VarianteId, presentacion.Id, presentacion.Factor);
-        if (!EsCodigoDeBarras(codigo) || await db.CodigosBarras.AnyAsync(c => c.Codigo == codigo, ct))
-            return;
-        db.CodigosBarras.Add(new CodigoBarras { Codigo = codigo!, PresentacionId = presentacion.Id, Origen = OrigenCodigo.Fabrica });
-        new ServicioControl(db).Registrar(compra.SucursalId, null, null, AccionControlada.EditarCatalogo,
-            $"Se agregó el código {codigo} a «{Nombre(presentacion.Variante!)}» ({presentacion.Nombre}) desde la compra {compra.FolioTexto}");
+        await CodigoNuevoAsync(db, compra.SucursalId, codigo, presentacion, $"desde la compra {compra.FolioTexto}", ct);
+    }
+
+    /// <summary>
+    /// Si la clave del documento es un código de barras que todavía no está en el catálogo, se agrega a esa presentación (la
+    /// usan tanto la compra como «Solo emparejar»).
+    /// </summary>
+    internal static async Task<bool> CodigoNuevoAsync(
+        PosDbContext db, Guid sucursalId, string? codigo, Presentacion presentacion, string motivo, CancellationToken ct)
+    {
+        var limpio = Limpio(codigo);
+        if (!EsCodigoDeBarras(limpio)
+            || db.CodigosBarras.Local.Any(c => c.Codigo == limpio)
+            || await db.CodigosBarras.AnyAsync(c => c.Codigo == limpio, ct))
+            return false;
+        db.CodigosBarras.Add(new CodigoBarras { Codigo = limpio!, PresentacionId = presentacion.Id, Origen = OrigenCodigo.Fabrica });
+        new ServicioControl(db).Registrar(sucursalId, null, null, AccionControlada.EditarCatalogo,
+            $"Se agregó el código {limpio} a «{Nombre(presentacion.Variante!)}» ({presentacion.Nombre}) {motivo}");
+        return true;
     }
 
     /// <summary>Lo que contó quien recibió con el código de este renglón, en unidades del documento.</summary>
@@ -513,7 +529,7 @@ public sealed class RegistroCompras(PosDbContext db, bool lecturaDeEleventa = fa
     }
 
     /// <summary>Los EAN-13 y UPC de fábrica (los que empiezan con 2 son de uso interno de cada tienda).</summary>
-    private static bool EsCodigoDeBarras(string? codigo) =>
+    internal static bool EsCodigoDeBarras(string? codigo) =>
         codigo is { Length: 13 } c13 && Ean13.EsValido(c13) && c13[0] != '2'
         || codigo is { Length: 12 } c12 && Ean13.EsValido("0" + c12);
 
@@ -590,16 +606,29 @@ public sealed class RegistroCompras(PosDbContext db, bool lecturaDeEleventa = fa
     /// <summary>
     /// Lo contado entra al kardex con el costo de la nota (lo que faltó no entra ni se paga: se reclama; lo que no viene
     /// en la nota entra a su último costo). Cada proveedor guarda su último costo por unidad base. Las diferencias y lo
-    /// que quedó debajo del margen mínimo van a la bitácora y por Telegram al dueño. Las existencias se leen ya con el candado
-    /// de escritura tomado (revisión del PR #138): lo que se agregue o se venda mientras tanto espera, en lugar de perderse.
+    /// que quedó debajo del margen mínimo van a la bitácora y por Telegram al dueño. Con el candado de escritura tomado antes
+    /// de leer la compra (SQLite: BEGIN IMMEDIATE; auditoría 2, A13-50): dos cierres a la vez esperan en fila y el segundo
+    /// regresa la compra ya cerrada sin entrar otra vez al kardex.
     /// </summary>
     public async Task<CompraDto> CerrarAsync(Guid compraId, Guid usuarioId, CancellationToken ct = default)
     {
-        var compra = await CompraAsync(compraId, ct);
-        await RequerirCosteoAsync(usuarioId, compra.SucursalId, ct);
-        await RecibirConEleventa.RevisarAsync(db, lecturaDeEleventa, aEleventa, ct);
-        await CerrarAsync(compra, usuarioId, AccionControlada.CostearCompra, moverExistencias: true, cajaId: null, ct);
-        return (await DetalleAsync(compra.Id, usuarioId, ct))!;
+        await using var transaccion = await db.Database.BeginTransactionAsync(ct);
+        try
+        {
+            var compra = await CompraAsync(compraId, ct);
+            await RequerirCosteoAsync(usuarioId, compra.SucursalId, ct);
+            if (compra.Estado == EstadoCompra.Cerrada)
+                return (await DetalleAsync(compra.Id, usuarioId, ct))!;
+            await RecibirConEleventa.RevisarAsync(db, lecturaDeEleventa, aEleventa, ct);
+            await CerrarAsync(compra, usuarioId, AccionControlada.CostearCompra, moverExistencias: true, cajaId: null, ct);
+            await transaccion.CommitAsync(ct);
+            return (await DetalleAsync(compra.Id, usuarioId, ct))!;
+        }
+        catch
+        {
+            db.ChangeTracker.Clear();
+            throw;
+        }
     }
 
     /// <summary>
@@ -642,7 +671,7 @@ public sealed class RegistroCompras(PosDbContext db, bool lecturaDeEleventa = fa
             // Lo que no venía en la nota entra aquí a su último costo; a eleventa va sin costo capturado.
             recibido.Add(new(variante, c.Contado, costo, c.Nota.EsPositiva));
         }
-        // En el piloto, con «Recibir mercancía en el POS» (quien llama ya lo revisó): lo que entró al kardex va también a eleventa, como su F4.
+        // En el piloto, con el interruptor con eleventa prendido (quien llama ya lo revisó): lo que entró al kardex va también a eleventa, como su F4.
         if (moverExistencias && lecturaDeEleventa)
             await RecibirConEleventa.EncolarAsync(db, compra.Id, null, recibido, Ahora, ct);
 

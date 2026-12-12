@@ -169,17 +169,20 @@ public sealed class EleventaDePrueba : IAsyncDisposable
         return filas;
     }
 
+    /// <param name="existencia">Su renglón en <c>INVENTARIO_BALANCES</c>; vacío, sin renglón (como el alta de eleventa sin inventario).</param>
     /// <param name="minimo">El inventario mínimo (<c>DINVMINIMO</c>); vacío, como lo deja eleventa en un producto sin mínimo.</param>
     /// <param name="maximo">El máximo (<c>DINVMAXIMO</c>).</param>
-    public async Task ProductoAsync(int id, string codigo, string nombre, int depto, double costo, double precio, double existencia, char tipoVenta = 'U',
-        double? minimo = null, double? maximo = null)
+    /// <param name="usaInventario"><c>USA_INVENTARIO</c> tal cual: «t», «f», otra letra o vacío.</param>
+    public async Task ProductoAsync(int id, string codigo, string nombre, int depto, double costo, double precio, double? existencia, char tipoVenta = 'U',
+        double? minimo = null, double? maximo = null, string? usaInventario = "t")
     {
         await EjecutarAsync("""
             INSERT INTO PRODUCTOS (ID, CODIGO, DESCRIPCION, TVENTA, PCOSTO, PVENTA, DEPT, PFINAL, USA_INVENTARIO, DINVMINIMO, DINVMAXIMO)
-            VALUES (@id, @codigo, @nombre, @tventa, @costo, @precio, @depto, @precio, 't', @minimo, @maximo)
+            VALUES (@id, @codigo, @nombre, @tventa, @costo, @precio, @depto, @precio, @usa, @minimo, @maximo)
             """, ("id", id), ("codigo", codigo), ("nombre", nombre), ("tventa", tipoVenta.ToString()), ("costo", costo), ("precio", precio), ("depto", depto),
-            ("minimo", minimo), ("maximo", maximo));
-        await EjecutarAsync("INSERT INTO INVENTARIO_BALANCES (PRODUCTO_ID, CANTIDAD_ACTUAL, ALMACEN_ID) VALUES (@id, @c, 1)", ("id", id), ("c", existencia));
+            ("minimo", minimo), ("maximo", maximo), ("usa", usaInventario));
+        if (existencia is { } hay)
+            await EjecutarAsync("INSERT INTO INVENTARIO_BALANCES (PRODUCTO_ID, CANTIDAD_ACTUAL, ALMACEN_ID) VALUES (@id, @c, 1)", ("id", id), ("c", hay));
     }
 
     /// <summary>

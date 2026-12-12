@@ -71,7 +71,8 @@ public sealed class SinSesionSoloRutasSinPersonaTests(ServicioDePrueba servicio)
             {
                 var trato = SesionEnLasRutas.TratoDe(metodo, endpoint.RoutePattern.RawText!);
                 var plan = SesionEnLasRutas.Plan.De(endpoint.Metadata.GetMetadata<MethodInfo>()!);
-                if (!SesionEnLasRutas.SeHaceSinSesion(trato, plan))
+                // PorLaLlaveSoloConsulta pasa sin sesión cuando quien llama no manda ningún id de persona (Contingencia.cs: api/turnos/{turno}/resumen).
+                if (!SesionEnLasRutas.SeHaceSinSesion(trato, plan) && trato != SesionEnLasRutas.Trato.PorLaLlaveSoloConsulta)
                     malas.Add($"{archivo}: {metodo} {endpoint.RoutePattern.RawText} ({trato}) pide la sesión, y este cliente va sin ella");
             }
         }
@@ -93,6 +94,9 @@ public sealed class SinSesionSoloRutasSinPersonaTests(ServicioDePrueba servicio)
                 $"{archivo}: en el código y no en la lista: {string.Join(", ", enElCodigo.Except(enLaLista))}; "
                 + $"en la lista y no en el código: {string.Join(", ", enLaLista.Except(enElCodigo))}");
         }
+        // Las rutas PorLaLlaveSoloConsulta que llama un cliente sin sesión nunca llevan usuarioId en el código.
+        var contingencia = File.ReadAllText(Path.Combine(raiz, "src", "PapeleriaPos.Interfaz", "Contingencia.cs"));
+        Assert.DoesNotContain("resumen?usuarioId", contingencia, StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>

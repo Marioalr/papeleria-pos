@@ -23,6 +23,7 @@ internal static class ExcelDeImpresiones
     public const string HojaServiciosPorTipo = "Servicios por tipo";
     public const string HojaReconocidos = "Servicios reconocidos";
     public const string HojaPreciosCambiados = "Precios cambiados";
+    public const string HojaCuadre = "Cuadre con el corte";
     public const string HojaBitacora = "Bitácora de copias";
     public const string HojaComoLeerLaBitacora = "Cómo leer la bitácora";
 
@@ -45,6 +46,8 @@ internal static class ExcelDeImpresiones
         NoVendidas(libro.AddWorksheet(HojaNoVendidas), d, quien, titulo, notas);
         Faltaron(libro.AddWorksheet(HojaFaltaron), d, quien, titulo, notas);
         PreciosCambiados(libro.AddWorksheet(HojaPreciosCambiados), d, quien, titulo, notas);
+        if (d.Cuadre is { } cuadre)
+            Cuadre(libro.AddWorksheet(HojaCuadre), cuadre, quien, titulo);
         ct.ThrowIfCancellationRequested();
         Impresiones(libro.AddWorksheet(HojaImpresiones), d, quien, titulo, notas);
         ct.ThrowIfCancellationRequested();
@@ -55,6 +58,48 @@ internal static class ExcelDeImpresiones
             ComoLeer(libro.AddWorksheet(HojaComoLeerLaBitacora), bitacora, quien, titulo);
         }
         return LibroExcel.Bytes(libro);
+    }
+
+    /// <summary>Un paso del cuadre con el corte: qué es y cuánto.</summary>
+    private sealed record PasoDelCuadre(string Paso, long Centavos);
+
+    /// <summary>
+    /// Cómo cuadra con el corte (auditoría 2, A8-07): cada paso, del «Cobrado» por el día en que se imprimió al «Impresiones» del corte, y las
+    /// ventas en que no cuadra, si hay.
+    /// </summary>
+    private static void Cuadre(IXLWorksheet hoja, CuadreConElCorteDto c, QuienExporta quien, string titulo)
+    {
+        List<string?> notas =
+        [
+            TextosDeImpresionesPorPeriodo.ComoCuadra,
+            c.PorRevisar != 0 ? TextosDeImpresionesPorPeriodo.PorRevisar(Formato.Dinero(Math.Abs(c.PorRevisar))) : null,
+        ];
+        var fila = LibroExcel.Encabezado(hoja, quien, $"{titulo}, cómo cuadra con el corte", notas);
+        List<PasoDelCuadre> pasos =
+        [
+            new("Cobrado de lo impreso en estos días", c.CobradoDeLoImpreso),
+            new($"− Se cobró en una venta de otro día ({c.CuantasCobradasOtroDia})", -c.CobradoOtroDia),
+            new($"+ Se imprimió otro día y se cobró en estos días ({c.CuantasImpresasOtroDia})", c.ImpresoOtroDia),
+            new("= Cobrado en las ventas de estos días", c.CobradoEnEstosDias),
+            new("− Servicios con su producto (CURP, RECIBO, ACTA): van en su propio renglón", -c.ConSuProducto),
+            new("+ De Control Print, en los mismos renglones", c.DeControlPrint),
+            new("+ Devuelto después (el corte lo resta en las devoluciones)", c.Devuelto),
+            new("Sin explicar (para revisar)", c.PorRevisar),
+            new("= En el corte: «Impresiones» y «Copias»", c.EnElCorte),
+        ];
+        var ultima = LibroExcel.Tabla(hoja, fila, "TablaCuadre",
+        [
+            new Columna<PasoDelCuadre>("Paso", p => p.Paso, Ancho: 70),
+            new Columna<PasoDelCuadre>("Importe", p => p.Centavos, FormatoCelda.Dinero, 14),
+        ], pasos, "Nada cobrado en esos días.");
+        if (c.VentasPorRevisar.Count > 0)
+            LibroExcel.Tabla(hoja, ultima + 2, "TablaCuadreVentas",
+            [
+                new Columna<VentaQueNoCuadraDto>("Venta", v => v.Folio, Ancho: 12),
+                new Columna<VentaQueNoCuadraDto>("Fecha y hora", v => v.CobradaLocal, FormatoCelda.FechaYHora, 17),
+                new Columna<VentaQueNoCuadraDto>("En el renglón", v => v.EnElRenglon, FormatoCelda.Dinero, 14),
+                new Columna<VentaQueNoCuadraDto>("Sus impresiones", v => v.DeSusImpresiones, FormatoCelda.Dinero, 14),
+            ], c.VentasPorRevisar, "", congelar: false);
     }
 
     /// <summary>

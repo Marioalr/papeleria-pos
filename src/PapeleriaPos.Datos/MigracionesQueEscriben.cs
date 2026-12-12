@@ -36,6 +36,12 @@ public static class MigracionesQueEscriben
         ["20261204182422_VariantesCompactas"] = [],
         // La marca del historial de eleventa: una tabla nueva y vacía (la llena la lectura, con la bandeja encendida).
         ["20261206212244_HistorialDeEleventa"] = [],
+        // A11-61: una columna de EnviosAEleventa y su índice. Su UPDATE escribe en la bandeja hacia eleventa, que no viaja.
+        ["20261209081710_TurnoDelPuenteDeCadaEnvio"] = [],
+        // Terminar el puente, PR 1: una columna de Variantes, vacía (la llena la lectura): la réplica corre la misma migración y queda igual.
+        ["20261211052459_NombreEnEleventa"] = [],
+        // Terminar el puente, PR 2: dos columnas de Variantes, vacías (las fija el puente en el primer intento de un alta).
+        ["20261211093201_AltaFijaEnEleventa"] = [],
     };
 
     /// <summary>Las migraciones declaradas (para la prueba).</summary>

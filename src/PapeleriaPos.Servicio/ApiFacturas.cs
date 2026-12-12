@@ -37,7 +37,8 @@ public static class ApiFacturas
 
         api.MapPost("/facturas", (SolicitudImportarFactura s, PosDbContext db, OpcionesEleventa eleventa, IConfiguration configuracion) =>
                 new RegistroFacturas(db, eleventa.Activo, eleventa.Escribir, CargosDeLaPc(configuracion)).ImportarAsync(s))
-            .WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(CuerpoMaximo));
+            .WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(CuerpoMaximo))
+            .RecorreElInterruptor();
 
         // Lo que se revisó: guardarlo, dejarlo marcado para revisión o recibirla (entra la mercancía).
         api.MapPost("/facturas/{id:guid}/recibir", async (Guid id, SolicitudRecibirFactura s, PosDbContext db, OpcionesEleventa eleventa, EnvioVentasEleventa envios) =>
@@ -45,12 +46,15 @@ public static class ApiFacturas
             var factura = await new RegistroFacturas(db, eleventa.Activo, eleventa.Escribir).RecibirAsync(id, s);
             envios.Despertar();
             return factura;
-        });
+        })
+            .RecorreElInterruptor();
 
         api.MapPost("/facturas/{id:guid}/descartar", async (Guid id, SolicitudDeFactura s, PosDbContext db) =>
         {
             await new RegistroFacturas(db).DescartarAsync(id, s);
             return Results.NoContent();
         });
+
+        app.MapearApiSoloEmparejar();
     }
 }

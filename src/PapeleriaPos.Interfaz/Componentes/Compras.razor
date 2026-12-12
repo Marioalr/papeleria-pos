@@ -1,10 +1,15 @@
 @* Las compras de la sucursal, las abiertas primero. Quien recibe abre una con el proveedor y cuenta lo que llegó; quien
-   captura los costos la termina con la nota del proveedor. *@
+   captura los costos la termina con la nota del proveedor.
+   Terminar el puente con eleventa (sección 6): en el piloto, arriba va la franja del «Interruptor con eleventa» (Alt+E), la de «Recibir
+   mercancía» o la de «Compras y notas» (respuesta 8 del dueño: van juntas). Sin él prendido, «Recibir mercancía» se ve pero no cuenta;
+   en «Compras y notas» la nota se captura igual, y cerrar la compra lo pide (CompraAbierta). *@
 @inject ClienteCaja Cliente
+
+<FranjaDelInterruptor @ref="_franja" Caja="Caja" Sesion="Sesion" Pantalla="Pantalla" Apagado="@Apagado" AlCambiar="AlCambiarElInterruptor" />
 
 @if (_abierta is { } abierta)
 {
-    <CompraAbierta Caja="Caja" Sesion="Sesion" CompraId="abierta" AlVolver="VolverAsync" />
+    <CompraAbierta Caja="Caja" Sesion="Sesion" CompraId="abierta" AlVolver="VolverAsync" Franja="_franja" />
 }
 else if (_nueva)
 {
@@ -25,13 +30,17 @@ else if (_nueva)
         <p class="nota">No hay proveedores: dalos de alta en Inventario › Proveedores.</p>
     }
     <p class="nota">Cuenta lo que llegó sin ver la nota. La nota la captura después el encargado y el sistema compara las dos cosas.</p>
+    @if (SinInterruptor is { } sinInterruptor)
+    {
+        <p id="recibir-sin-interruptor" class="nota">@sinInterruptor</p>
+    }
     @if (_error is not null)
     {
         <p class="error">@_error</p>
     }
     <div class="acciones izquierda">
         <button class="boton" @onclick="() => _nueva = false">Cancelar</button>
-        <button class="boton principal" disabled="@_ocupado" @onclick="AbrirAsync">Empezar a contar</button>
+        <button class="boton principal" disabled="@(_ocupado || SinInterruptor is not null)" @onclick="AbrirAsync">Empezar a contar</button>
     </div>
 }
 else
@@ -91,6 +100,24 @@ else
 
     /// <summary>La tarjeta «Recibir mercancía» del inventario: abre ya en elegir el proveedor (Cancelar regresa a la lista).</summary>
     [Parameter] public bool EmpezarARecibir { get; set; }
+
+    private FranjaDelInterruptor? _franja;
+
+    /// <summary>De qué pantalla es la franja: «Recibir mercancía» o «Compras y notas».</summary>
+    private PantallaDelInterruptor Pantalla => EmpezarARecibir ? PantallaDelInterruptor.RecibirMercancia : PantallaDelInterruptor.ComprasYNotas;
+
+    /// <summary>Lo que dice la franja apagada en cada una (maquetas 1a y 6c).</summary>
+    private string Apagado => EmpezarARecibir
+        ? "Eleventa manda: lo de esta pantalla se hace allá. Para hacerlo aquí, préndelo."
+        : "Eleventa manda: la nota se captura aquí (renglones, XML o PDF), pero la compra se cierra con el interruptor prendido. Para cerrarla aquí, préndelo.";
+
+    /// <summary>En «Recibir mercancía», sin el interruptor prendido: por qué aquí no se cuenta. Vacío, se cuenta.</summary>
+    private string? SinInterruptor => !EmpezarARecibir || _franja?.NoCaptura != true ? null
+        : _franja.Estado is { Estado: EstadoDelInterruptor.TerminandoDeMandar }
+            ? "Mientras termina de mandar, aquí no se recibe. Si hace falta, préndelo otra vez arriba (Alt+E)."
+            : "Con el interruptor apagado no se recibe aquí: préndelo arriba (Alt+E), o hazlo en eleventa.";
+
+    private void AlCambiarElInterruptor(InterruptorDto _) => StateHasChanged();
 
     private List<CompraResumenDto>? _compras;
     private List<ProveedorDto> _proveedores = [];

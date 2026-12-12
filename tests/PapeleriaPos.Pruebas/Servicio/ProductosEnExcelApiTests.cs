@@ -881,22 +881,35 @@ public sealed class ProductosEnExcelApiTests(ServicioDePrueba servicio) : IClass
     }
 
     [Fact]
-    public async Task Importa_quien_cambia_precios_y_exporta_tambien_quien_lo_tiene_con_autorizacion()
+    public async Task Importa_quien_cambia_precios_y_con_autorizacion_guardada_de_antes_ya_no_exporta()
     {
         var c = await PrepararAsync();
         var (departamento, _) = await DepartamentoAsync(c);
         var codigo = Codigo();
         await ProductoAsync(c, $"Permiso {Ficha()}", departamento, codigo, 1000);
-        // Alguien con «Productos, precios y etiquetas» «Con autorización»: ve Productos, pero no cambia precios.
+        // «Productos, precios y etiquetas» ya no se puede poner «Con autorización» (auditoría 2, A9-05: no tiene ventana para autorizar), y lo
+        // que ya estaba guardado así vale «No»: antes el Excel lo dejaba exportar, como «Puede».
         var usuarios = await Leer<UsuariosYPermisosDto>(await c.Http.PostAsJsonAsync($"api/cajas/{c.Datos.Id}/usuarios-y-permisos/usuarios",
             new SolicitudNuevoUsuario(c.Dueno.UsuarioId, $"Mostrador {Ficha()}", "4747", "3333")));
         var mostrador = usuarios.Elegido!.Value;
-        await Leer<UsuariosYPermisosDto>(await c.Http.PutAsJsonAsync($"api/cajas/{c.Datos.Id}/usuarios-y-permisos/{mostrador}",
-            new SolicitudPermisoUsuario(c.Dueno.UsuarioId, AccionControlada.EditarCatalogo, NivelPermiso.RequiereAutorizacion, PinDeQuienEntro: "3333")));
+        var ponerlo = await c.Http.PutAsJsonAsync($"api/cajas/{c.Datos.Id}/usuarios-y-permisos/{mostrador}",
+            new SolicitudPermisoUsuario(c.Dueno.UsuarioId, AccionControlada.EditarCatalogo, NivelPermiso.RequiereAutorizacion, PinDeQuienEntro: "3333"));
+        await using (var guardado = servicio.Base())
+        {
+            (await guardado.PermisosUsuario.SingleAsync(p => p.UsuarioId == mostrador && p.Accion == AccionControlada.EditarCatalogo)).Nivel =
+                NivelPermiso.RequiereAutorizacion;
+            await guardado.SaveChangesAsync();
+        }
         var conAutorizacion = c.Encargado with { UsuarioId = mostrador };
 
-        var (libro, _, datos) = await ExportarAsync(c, conAutorizacion, departamento: departamento);
+        var exportar = await ExportarRespuestaAsync(c, conAutorizacion, departamento: departamento);
+        var (libro, _, datos) = await ExportarAsync(c, c.Encargado, departamento: departamento);
 
+        Assert.Equal(HttpStatusCode.BadRequest, ponerlo.StatusCode);
+        Assert.Equal("«Productos, precios y etiquetas» es «Puede» o «No»: quien no puede le pide a quien sí que entre a la caja.",
+            (await ponerlo.Content.ReadFromJsonAsync<ErrorDto>())!.Mensaje);
+        Assert.Equal(HttpStatusCode.Forbidden, exportar.StatusCode);
+        Assert.Equal(RegistroProductosEnExcel.QuienExporta, (await exportar.Content.ReadFromJsonAsync<ErrorDto>())!.Mensaje);
         Assert.Single(Productos(libro).Renglones());
         var vista = await VistaAsync(c, Solicitud(c, conAutorizacion, datos));
         Assert.Equal(HttpStatusCode.Forbidden, vista.StatusCode);

@@ -258,10 +258,21 @@ public static class RevisionEnVivo
             (esperados is > 0 ? $" (se esperaban {esperados})" : "") + $"; forma y razón: {string.Join(", ", movimientos.Select(m => $"{m["FORMA_PAGO"]}/{m["RAZON_DEVOLUCION"]}").Distinct())}");
 
         var entradas = f.NuevosDonde("INVENTARIO_HISTORIAL", h => h["DESCRIPCION"] == $"Devolución de venta #{folio}").ToList();
-        yield return Si(entradas.Count > 0 && entradas.All(h => Numero(h["CANTIDAD"]) < 0),
-            $"{entradas.Count} entradas al inventario «Devolución de venta #{folio}», en negativo",
-            entradas.Count == 0 ? "no hubo entrada al inventario (¿todo era común o volvió dañado?)" : "alguna entrada al inventario no va en negativo");
+        // Lo que no lleva inventario en eleventa no regresa nada (A11-01): sin entrada, si todo lo devuelto es así, está bien.
+        var devueltos = cancelacion
+            ? f.TodosDespues("VENTATICKETS_ARTICULOS").Where(a => a["TICKET_ID"] == ticketId).Select(a => a["PRODUCTO_CODIGO"]).ToList()
+            : articulos.Select(a => a["CODIGO_PRODUCTO"]).ToList();
+        if (entradas.Count == 0 && devueltos.Count > 0 && devueltos.All(codigo => SinInventario(f, codigo)))
+            yield return "  ✓ sin entrada al inventario: lo devuelto no usa inventario en eleventa";
+        else
+            yield return Si(entradas.Count > 0 && entradas.All(h => Numero(h["CANTIDAD"]) < 0),
+                $"{entradas.Count} entradas al inventario «Devolución de venta #{folio}», en negativo",
+                entradas.Count == 0 ? "no hubo entrada al inventario (¿todo era común o volvió dañado?)" : "alguna entrada al inventario no va en negativo");
     }
+
+    /// <summary>El producto de ese código, en la foto, no lleva inventario en eleventa (<see cref="EnvioEleventa.NoUsaInventario"/>).</summary>
+    private static bool SinInventario(Fotos f, string codigo) =>
+        f.TodosDespues("PRODUCTOS").FirstOrDefault(p => p["CODIGO"].Trim() == codigo.Trim()) is { } producto && EnvioEleventa.NoUsaInventario(producto["USA_INVENTARIO"]);
 
     /// <summary>
     /// <c>NUMERO_ARTICULOS</c> baja las piezas devueltas; lo de granel (<c>TVENTA = 'D'</c> en <c>PRODUCTOS</c>) contó uno al

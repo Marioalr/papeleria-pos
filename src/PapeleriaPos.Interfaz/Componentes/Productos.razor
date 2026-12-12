@@ -12,7 +12,9 @@
    en el verificador sin tarjeta y las de cada exhibidor), en el mismo lado. Y «Promociones» (fase 3): las de la tienda con sus
    fechas, en el mismo lado; mientras se arma una de productos, la lista marca como en «Cambiar precios». «Productos en
    Excel» (2026-10-22): exportar la lista como se ve e importarla ya cambiada, viendo antes qué cambia; para quien ve
-   Productos (importa quien cambia precios). *@
+   Productos (importa quien cambia precios).
+   Terminar el puente con eleventa (sección 6): en el piloto, arriba del detalle va la franja del «Interruptor con eleventa» (Alt+E). Cuenta la
+   página, con o sin la ficha abierta; la ficha vuelve a cargar sus candados cada vez que el interruptor cambia. *@
 @implements IPagina
 @implements IDisposable
 @inject ClienteCaja Cliente
@@ -207,6 +209,9 @@
     </section>
 
     <section class="vn-col-detalle">
+        <FranjaDelInterruptor @ref="_franja" Caja="Caja" Sesion="Sesion" Pantalla="PantallaDelInterruptor.Productos"
+                              Apagado="Eleventa manda: el precio, el costo, los códigos y si se vende de lo que ya está en eleventa se cambian allá. El nombre y lo nuevo, sí, aquí. Para cambiar lo demás aquí, préndelo."
+                              AlCambiar="AlCambiarElInterruptorAsync" AlSoltar="AlSoltarElInterruptorAsync" />
         @switch (_vista)
         {
             case Vista.Ficha when _opciones is not null:
@@ -230,6 +235,11 @@
                         {
                             <p>Esc regresa al producto.</p>
                         }
+                        @if (_movida is { } movida)
+                        {
+                            @* «Mover a otro producto…» (terminar el puente, sección 2): la ficha es la del producto donde quedó, y aquí lo que se hizo. *@
+                            <div id="variante-movida" class="vn-alerta info" role="status"><Ico Nombre="check" /><div><span>@movida</span></div></div>
+                        }
                         @if (_fichaDe is null && _otroNuevo is { } otro)
                         {
                             @* El nuevo se guardó y la ficha ya está vacía para el siguiente (2026-11-21, el dueño). *@
@@ -252,6 +262,7 @@
                     <FichaProducto @ref="_fichaAbierta" @key="@((object?)_fichaDe ?? $"nuevo-{_vezDeNuevo}")" Caja="Caja" Sesion="Sesion" Opciones="_opciones" ProductoId="_fichaDe"
                                    DepartamentoInicial="@(_fichaDe is null ? _otroNuevo?.DepartamentoId : null)" MarcaInicial="@(_fichaDe is null ? _otroNuevo?.Marca : null)"
                                    TextoVolver="@(_fichaDe is null && _nuevoGuardado is null ? "Cancelar" : "Volver al producto")" AlVolver="VolverDeLaFichaAsync" AlGuardar="Guardado"
+                                   AlMover="VarianteMovidaAsync" Franja="_franja"
                                    AlCrearDepartamento="OpcionesDeNuevoAsync" />
                 </div>
                 break;
@@ -392,6 +403,17 @@
     private NuevoGuardado? _otroNuevo;
 
     private FichaProducto? _fichaAbierta;
+    private FranjaDelInterruptor? _franja;
+
+    /// <summary>Cambió el interruptor: la ficha abierta vuelve a cargar qué está bloqueado, sin perder lo tecleado.</summary>
+    private async Task AlCambiarElInterruptorAsync(InterruptorDto _)
+    {
+        if (_vista == Vista.Ficha && _fichaAbierta is { } ficha)
+            await ficha.RecargarCandadosAsync();
+    }
+
+    /// <summary>Tras Alt+E, el cursor regresa a la página (a la búsqueda).</summary>
+    private Task AlSoltarElInterruptorAsync() => EnfocarAsync();
 
     /// <summary>Lo que se tocó con la ficha cambiada: espera a «Guardar» o «Descartar» del aviso.</summary>
     private Func<Task>? _alDejarLaFicha;
@@ -863,6 +885,7 @@
     {
         if (_vista == Vista.Ficha && _fichaDe == productoId)
             return;
+        _movida = null;
         if (DetenidoPorLaFicha(() => AbrirFicha(productoId)))
             return;
         // Desde el mayoreo por revisar o desde una temporada (a tomarle su foto), se regresa ahí.
@@ -890,7 +913,7 @@
             return;
         _antesDeLaFicha = Vista.Detalle;
         _vezDeNuevo++;
-        (_fichaDe, _nuevoGuardado, _otroNuevo, _vista) = (null, null, null, Vista.Ficha);
+        (_fichaDe, _nuevoGuardado, _otroNuevo, _movida, _vista) = (null, null, null, null, Vista.Ficha);
     }
 
     private void Ver(Vista vista)
@@ -1096,7 +1119,7 @@
     /// </summary>
     private async Task VolverDeLaFichaAsync()
     {
-        _alDejarLaFicha = null;
+        (_alDejarLaFicha, _movida) = (null, null);
         _vista = _antesDeLaFicha;
         var editado = _vista == Vista.Detalle ? _fichaDe ?? _nuevoGuardado ?? _otroNuevo?.Id : null;
         _otroNuevo = null;
@@ -1116,6 +1139,21 @@
     /// cursor en el código, para dar de alta el siguiente; arriba, lo que se guardó y «Abrirlo». La lista se pone al día con él. Si no
     /// se guardó, la ficha no llama aquí y se queda con lo escrito y su error.
     /// </summary>
+    /// <summary>Lo que se hizo con «Mover a otro producto…», arriba de la ficha del producto donde quedó la variante.</summary>
+    private string? _movida;
+
+    /// <summary>
+    /// «Mover a otro producto…» desde la ficha (terminar el puente, sección 2): se abre la ficha del producto donde quedó la variante (otra
+    /// llave), con lo que se hizo arriba, y el detalle y la lista se ponen al día con él.
+    /// </summary>
+    private async Task VarianteMovidaAsync(VarianteMovidaDto movida)
+    {
+        Estado.Elegido = movida.ProductoId;
+        (_fichaDe, _movida, _otroNuevo, _vista) = (movida.ProductoId, movida.Aviso, null, Vista.Ficha);
+        await CargarListaAsync();
+        await MostrarAsync(movida.ProductoId);
+    }
+
     private async Task Guardado(FichaProductoDto guardado)
     {
         if (_fichaDe is not null || guardado.Id is not { } id)
@@ -1199,9 +1237,10 @@
         {
             <div class="vn-alerta"><Ico Nombre="info" /><div><span>Lo dio de alta un cajero desde la caja: complétalo (departamento, marca, presentaciones) con «Editar».</span></div></div>
         }
-        if (ficha.EnEleventa is { } enEleventa)
+        if (ficha.EnEleventa is { } enEleventa && _franja?.Estado is not { EnElPiloto: true })
         {
-            @* El piloto con eleventa: lo que pone su lectura (el precio, el nombre…) se cambia allá, y lo de aquí (el departamento, el mínimo…) aquí. *@
+            @* El piloto con eleventa: lo que pone su lectura (el precio, el nombre…) se cambia allá, y lo de aquí (el departamento, el mínimo…) aquí.
+               Con la franja del «Interruptor con eleventa» arriba, la nota ya no sale: la franja ya lo dice (maqueta 2a). *@
             <div class="vn-alerta info"><Ico Nombre="info" /><div><span>@enEleventa</span></div></div>
         }
         if (ficha.Variantes.Count > 1)

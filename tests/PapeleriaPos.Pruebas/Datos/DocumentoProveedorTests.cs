@@ -188,4 +188,31 @@ public class DocumentoProveedorTests
 
         Assert.Contains("captura la nota a mano", error.Message);
     }
+
+    [Fact]
+    public void Se_leen_los_folios_fiscales_que_sustituye_y_las_otras_relaciones_no()
+    {
+        var u1 = "11111111-1111-1111-1111-111111111111";
+        var u2 = "22222222-2222-2222-2222-222222222222";
+        var u3 = "33333333-3333-3333-3333-333333333333";
+        var u4 = "44444444-4444-4444-4444-444444444444";
+        var relacionados = $"""
+            <cfdi:CfdiRelacionados TipoRelacion="01"><cfdi:CfdiRelacionado UUID="{u3}" /></cfdi:CfdiRelacionados>
+            <cfdi:CfdiRelacionados TipoRelacion="04">
+              <cfdi:CfdiRelacionado UUID="{u1.ToLowerInvariant()}" />
+              <cfdi:CfdiRelacionado UUID="{u2}" />
+            </cfdi:CfdiRelacionados>
+            <cfdi:CfdiRelacionados TipoRelacion="04">
+              <cfdi:CfdiRelacionado UUID="{u1}" />
+            </cfdi:CfdiRelacionados>
+            <cfdi:CfdiRelacionados TipoRelacion="07"><cfdi:CfdiRelacionado UUID="{u4}" /></cfdi:CfdiRelacionados>
+            """;
+
+        var leido = LectorDocumentos.Leer(CfdiDePrueba.Factura(Guid.NewGuid().ToString(), [new("A1", "LAPIZ", 1, 5m)], relacionadosXml: relacionados));
+        var sinSustitucion = LectorDocumentos.Leer(CfdiDePrueba.Factura(Guid.NewGuid().ToString(), [new("A1", "LAPIZ", 1, 5m)],
+            relacionadosXml: $"""<cfdi:CfdiRelacionados TipoRelacion="01"><cfdi:CfdiRelacionado UUID="{u3}" /></cfdi:CfdiRelacionados>"""));
+
+        Assert.Equal([u1, u2], leido.SustituyeA);
+        Assert.Null(sinSustitucion.SustituyeA);
+    }
 }

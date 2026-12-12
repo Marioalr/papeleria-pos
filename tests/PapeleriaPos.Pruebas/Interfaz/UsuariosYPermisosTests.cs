@@ -251,7 +251,7 @@ public sealed class UsuariosYPermisosTests(ServicioDePrueba servicio) : IClassFi
         Assert.Equal(["Puede", "No"], Segmento(p, AccionControlada.ConfigurarTicket).Select(b => b.Texto));
         Assert.Equal("on p", Segmento(p, AccionControlada.Descuento)[0].Clase);
         Assert.Equal("on a", Segmento(p, AccionControlada.CambiarPrecio)[1].Clase);
-        Assert.Equal("on n", Segmento(p, AccionControlada.CorteZ)[2].Clase);
+        Assert.Equal("on n", Segmento(p, AccionControlada.CorteZ)[1].Clase);
         // El límite del descuento en por ciento y el de la devolución en pesos.
         Assert.Contains("hasta %", texto.Replace("\n", ""));
         Assert.Contains("hasta $", texto.Replace("\n", ""));
@@ -285,12 +285,12 @@ public sealed class UsuariosYPermisosTests(ServicioDePrueba servicio) : IClassFi
         // Lo elige y le quita «Reimprimir»: se guarda solo, y la pantalla lo dice.
         await p.OprimirAsync(DeLaLista(p, "Beto Clics").Clic);
         Assert.Contains("el suyo es «beto»", p.Texto());
-        await p.OprimirAsync(Segmento(p, AccionControlada.Reimprimir)[2].Clic);
+        await p.OprimirAsync(Segmento(p, AccionControlada.Reimprimir)[1].Clic);
         // El primer cambio pide el PIN de quien entró; con él se guarda, y lo demás ya no lo pide.
         Assert.DoesNotContain("Guardado a las", p.Texto());
         await MiPinAsync(p);
         Assert.Contains("Guardado a las", p.Texto());
-        Assert.Equal("on n", Segmento(p, AccionControlada.Reimprimir)[2].Clase);
+        Assert.Equal("on n", Segmento(p, AccionControlada.Reimprimir)[1].Clase);
         Assert.Equal(NivelPermiso.NoPermitido, (await BetoAsync()).Permisos.Single(x => x.Accion == AccionControlada.Reimprimir).Nivel);
 
         // «Todos», «Los de defecto» y el límite del descuento.
@@ -438,7 +438,7 @@ public sealed class UsuariosYPermisosTests(ServicioDePrueba servicio) : IClassFi
         // Ver no lo pide; el primer cambio, sí: arriba, sin que se vea lo escrito, con el foco en él.
         Assert.DoesNotContain(p.Controles(), c => c.Id == "usuarios-mi-pin");
         pagina.Pedidos.Clear();
-        await p.OprimirAsync(Segmento(p, AccionControlada.Reimprimir)[2].Clic);
+        await p.OprimirAsync(Segmento(p, AccionControlada.Reimprimir)[1].Clic);
         Assert.Contains("Tu PIN, para guardar", p.Texto());
         Assert.Single(pagina.Pedidos, x => x.Que == Enfocar);
         Assert.Equal(antes, await ReimprimirAsync());
@@ -447,13 +447,13 @@ public sealed class UsuariosYPermisosTests(ServicioDePrueba servicio) : IClassFi
         pagina.Pedidos.Clear();
         await p.TeclaAsync(PorId(p, "usuarios-mi-pin").Tecla, "Escape");
         Assert.DoesNotContain(p.Controles(), c => c.Id == "usuarios-mi-pin");
-        Assert.NotEqual("on n", Segmento(p, AccionControlada.Reimprimir)[2].Clase);
+        Assert.NotEqual("on n", Segmento(p, AccionControlada.Reimprimir)[1].Clase);
         Assert.Single(pagina.Pedidos, x => x.Que == Enfocar);
         Assert.Equal(lalo, Enfocado());
         Assert.Equal(antes, await ReimprimirAsync());
 
         // Un PIN que no es el suyo: lo dice, lo pide otra vez (vacío, con el foco en él) y no guarda.
-        await p.OprimirAsync(Segmento(p, AccionControlada.Reimprimir)[2].Clic);
+        await p.OprimirAsync(Segmento(p, AccionControlada.Reimprimir)[1].Clic);
         await p.CambiarAsync(PorId(p, "usuarios-mi-pin").Escribe, "1111");
         pagina.Pedidos.Clear();
         await p.TeclaAsync(PorId(p, "usuarios-mi-pin").Tecla, "Enter");
@@ -471,7 +471,7 @@ public sealed class UsuariosYPermisosTests(ServicioDePrueba servicio) : IClassFi
         Assert.Equal(antes, await ReimprimirAsync());
 
         // Con el suyo, Enter guarda lo que esperaba, y el foco regresa a la lista.
-        await p.OprimirAsync(Segmento(p, AccionControlada.Reimprimir)[2].Clic);
+        await p.OprimirAsync(Segmento(p, AccionControlada.Reimprimir)[1].Clic);
         await p.CambiarAsync(PorId(p, "usuarios-mi-pin").Escribe, "3333");
         pagina.Pedidos.Clear();
         await p.TeclaAsync(PorId(p, "usuarios-mi-pin").Tecla, "Enter");

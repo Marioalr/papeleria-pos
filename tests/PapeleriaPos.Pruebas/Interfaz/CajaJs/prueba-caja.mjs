@@ -1616,4 +1616,76 @@ console.log('ok 28: el signo doble manda «5++», «2--», «40**» y «$20**» 
     conDatos.splice(0, conDatos.length, ...guardados);
 }
 
+// 30) Ctrl+Supr en la cantidad de Inventario › Conteos del celular (data-ctrl-supr, 2026-12-10): es del campo, que quita el producto (su
+// @onkeydown); sin la tecla del navegador, que borraba el número seleccionado y «Regresar» lo traía vacío. Con Shift o Alt también, como
+// la pantalla. A la pantalla no va nada. En otro campo de la página, y Supr solo en el marcado, la tecla sigue siendo del navegador.
+caja.ventanaAbierta(false);
+caja.paginaAbierta(true);
+const laCantidadDelConteo = new HTMLInputElement({ id: 'cel-cant-0', dataset: { numero: '', ctrlSupr: '' }, value: '8' });
+documento.activo = laCantidadDelConteo;
+const antesDeCtrlSupr = llamadas.length;
+assert.equal(tecla(laCantidadDelConteo, 'Delete', 160000, { ctrlKey: true }), true);
+assert.equal(tecla(laCantidadDelConteo, 'Delete', 160100, { ctrlKey: true, shiftKey: true }), true);
+assert.equal(tecla(laCantidadDelConteo, 'Delete', 160200, { ctrlKey: true, altKey: true }), true);
+assert.equal(tecla(laCantidadDelConteo, 'Delete', 160300), false);
+const otroCampoSinMarca = new HTMLInputElement({ id: 'agregar-cantidad', dataset: { numero: '' }, value: '8' });
+documento.activo = otroCampoSinMarca;
+assert.equal(tecla(otroCampoSinMarca, 'Delete', 160400, { ctrlKey: true }), false);
+assert.equal(llamadas.length, antesDeCtrlSupr);
+caja.paginaAbierta(false);
+console.log('ok 30: Ctrl+Supr en la cantidad del conteo es del campo, sin la tecla del navegador');
+
+// 31) Ctrl+Enter con la familia desplegada y buscando dentro de ella (.vn-res-filtro, el dueño 2026-12-10: en la pintura «ver», Ctrl+Enter,
+// y luego «blan» y Enter): manda lo escrito y vacía el cuadro al instante. Sin buscar dentro de una familia, lo escrito se queda.
+caja.ventanaAbierta(false);
+{
+    let filtrando = true;
+    documento.querySelector = selector => selector === '[data-familias], [data-apartados]' ? {} : selector === '.vn-res-filtro' && filtrando ? {} : null;
+    captura.value = 'ver';
+    captura.selectionStart = captura.selectionEnd = 3;
+    assert.equal(tecla(captura, 'Enter', 170000, { ctrlKey: true }), true);
+    assert.deepEqual(ultima().slice(0, 3), ['Tecla', 'Ctrl+Enter', 'ver']);
+    assert.equal(captura.value, '');
+    filtrando = false;
+    captura.value = 'pluma';
+    captura.selectionStart = captura.selectionEnd = 5;
+    assert.equal(tecla(captura, 'Enter', 170100, { ctrlKey: true }), true);
+    assert.deepEqual(ultima().slice(0, 3), ['Tecla', 'Ctrl+Enter', 'pluma']);
+    assert.equal(captura.value, 'pluma');
+    documento.querySelector = () => null;
+    captura.value = '';
+}
+console.log('ok 31: Ctrl+Enter buscando dentro de la familia vacía el cuadro; fuera de ella, no');
+
+// 32) Alt+E en una página con la franja del «Interruptor con eleventa» ([data-interruptor], terminar el puente, sección 6): va a la
+// pantalla; sin la franja (otra página) o con Ctrl/Meta (AltGr+E en Windows llega como Ctrl+Alt+E), no es suya. Y Esc en un elemento con
+// data-esc (la franja, «se apagó», la confirmación) no lo manda a la página: se queda en ese aviso.
+caja.ventanaAbierta(false);
+caja.paginaAbierta(true);
+{
+    let conFranja = false;
+    documento.querySelector = selector => selector === '[data-interruptor]' && conFranja ? {} : null;
+    documento.activo = enLaLista;
+    const antes = llamadas.length;
+    assert.equal(tecla(enLaLista, 'e', 171000, { altKey: true }), false);
+    assert.equal(llamadas.length, antes);
+    conFranja = true;
+    assert.equal(tecla(enLaLista, 'e', 171100, { altKey: true }), true);
+    assert.deepEqual(ultima().slice(0, 3), ['Tecla', 'Alt+E', null]);
+    assert.equal(tecla(enLaLista, 'E', 171200, { altKey: true, shiftKey: true }), true);
+    assert.deepEqual(ultima().slice(0, 2), ['Tecla', 'Alt+E']);
+    const sinAltGr = llamadas.length;
+    assert.equal(tecla(enLaLista, 'e', 171300, { altKey: true, ctrlKey: true }), false);
+    assert.equal(tecla(enLaLista, 'e', 171400, { altKey: true, metaKey: true }), false);
+    assert.equal(llamadas.length, sinAltGr);
+    const enFranja = new HTMLElement({ id: 'interruptor', dataset: { interruptor: '', esc: '' } });
+    assert.equal(tecla(enFranja, 'Escape', 171500), false);
+    const enBoton = new HTMLButtonElement({ id: 'se-apago-salir', dataset: { esc: '' } });
+    assert.equal(tecla(enBoton, 'Escape', 171600), false);
+    assert.equal(llamadas.length, sinAltGr);
+    documento.querySelector = () => null;
+}
+caja.paginaAbierta(false);
+console.log('ok 32: Alt+E en una página con la franja del interruptor (sin AltGr), y Esc en data-esc');
+
 console.log('todo ok');

@@ -202,13 +202,13 @@ public sealed class CreditoApiTests(ServicioDePrueba servicio) : IClassFixture<S
         var c = await CajaAsync();
         var cliente = await ClienteAsync(c, "Crédito: Abona", 100000);
         await Leer<CuentaClienteDto>(await AjustarAsync(c, cliente, 23745));
-        var antes = await Leer<CorteDto>(await c.Http.GetAsync($"api/turnos/{c.Turno.Id}/resumen"));
+        var antes = await Leer<CorteDto>(await c.Http.GetAsync($"api/turnos/{c.Turno.Id}/resumen?usuarioId={c.Dueno.UsuarioId}"));
         var id = Ids.Nuevo();
 
         var mucho = await AbonarAsync(c, cliente, FormaPago.Tarjeta, 30000);
         var abono = await Leer<ComprobanteAbonoDto>(await AbonarAsync(c, cliente, FormaPago.Efectivo, null, 30000, id));
         var otraVez = await Leer<ComprobanteAbonoDto>(await AbonarAsync(c, cliente, FormaPago.Efectivo, null, 30000, id));
-        var despues = await Leer<CorteDto>(await c.Http.GetAsync($"api/turnos/{c.Turno.Id}/resumen"));
+        var despues = await Leer<CorteDto>(await c.Http.GetAsync($"api/turnos/{c.Turno.Id}/resumen?usuarioId={c.Dueno.UsuarioId}"));
 
         Assert.Contains("La tarjeta no da cambio: abona hasta $237.45", await Error(mucho));
         Assert.Equal((23745L, 0L, 6255L, 23745L, 0L, true), (abono.MontoCentavos, abono.RedondeoCentavos, abono.CambioCentavos, abono.SaldoAnteriorCentavos,
@@ -254,12 +254,12 @@ public sealed class CreditoApiTests(ServicioDePrueba servicio) : IClassFixture<S
         var cliente = await ClienteAsync(c, "Crédito: Se equivocó", 100000);
         await Leer<CuentaClienteDto>(await AjustarAsync(c, cliente, 50000));
         var abono = await Leer<ComprobanteAbonoDto>(await AbonarAsync(c, cliente, FormaPago.Efectivo, 20000, 20000));
-        var conAbono = await Leer<CorteDto>(await c.Http.GetAsync($"api/turnos/{c.Turno.Id}/resumen"));
+        var conAbono = await Leer<CorteDto>(await c.Http.GetAsync($"api/turnos/{c.Turno.Id}/resumen?usuarioId={c.Dueno.UsuarioId}"));
 
         var delCajero = await c.Http.PostAsJsonAsync($"api/abonos/{abono.AbonoId}/cancelacion", new SolicitudCancelacion(c.Cajero.UsuarioId, c.Datos.Id, "Era de otro"));
         var cancelado = await Leer<ComprobanteAbonoDto>(await c.Http.PostAsJsonAsync($"api/abonos/{abono.AbonoId}/cancelacion",
             new SolicitudCancelacion(c.Encargado.UsuarioId, c.Datos.Id, "Era de otro")));
-        var sinAbono = await Leer<CorteDto>(await c.Http.GetAsync($"api/turnos/{c.Turno.Id}/resumen"));
+        var sinAbono = await Leer<CorteDto>(await c.Http.GetAsync($"api/turnos/{c.Turno.Id}/resumen?usuarioId={c.Dueno.UsuarioId}"));
 
         Assert.Equal(HttpStatusCode.Forbidden, delCajero.StatusCode);
         Assert.True(cancelado.Cancelado);

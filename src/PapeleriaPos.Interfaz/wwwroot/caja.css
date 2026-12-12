@@ -321,6 +321,14 @@ input.codigos { width: 100%; font-size: 14px; }
 .kardex { max-height: 240px; }
 .depurar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--borde); }
 .depurar > p, .depurar > .dos-columnas, .depurar > .filtros-catalogo, .depurar > table { flex-basis: 100%; }
+/* Terminar el puente: cómo se llama en eleventa, de solo lectura, y «Mover a otro producto…» abierto debajo de su botón. */
+.ficha-en-eleventa { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--vn-suave); }
+.ficha-en-eleventa b { color: var(--vn-texto); font-weight: 600; }
+.mover-variante > *, .mover-variante > .resultados { flex-basis: 100%; }
+.mover-variante .buscar-texto { width: 100%; }
+.mover-variante .mover-nombre { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-weight: 600; }
+.mover-variante .mover-nombre input { min-width: 260px; flex: 1; font-weight: 400; }
+.mover-variante ul { margin: 0; padding-left: 20px; }
 .compra tr.diferencia td { color: var(--error); }
 .compra td.bajo { color: var(--error); font-weight: 600; }
 .compra input.umbral { width: 90px; font-size: 14px; padding: 3px 6px; text-align: right; }
@@ -2433,9 +2441,30 @@ img.vn-foto { display: block; object-fit: contain; }
 .vn-panel .imp-costos .monto { text-align: right; font-variant-numeric: tabular-nums; }
 .vn-panel .imp-costos .resaltado > span { font-weight: 600; }
 .vn-panel .imp-desglose .imp-desglose-aviso { color: var(--vn-error); }
+.vn-panel .imp-desglose .imp-desglose-revisar { color: var(--vn-aviso); font-weight: 600; overflow-wrap: anywhere; }
 .vn-panel .imp-tarjeta.volvio > .imp-marca, .vn-panel .imp-tarjeta.volvio > .imp-mini, .vn-panel .imp-tarjeta.volvio > .imp-cuerpo > * { animation: imp-vuelve-tarjeta .16s ease-out; }
 @keyframes imp-entra-desglose { from { transform: translateX(40%); opacity: 0; } to { transform: none; opacity: 1; } }
 @keyframes imp-vuelve-tarjeta { from { transform: translateX(-40%); opacity: 0; } to { transform: none; opacity: 1; } }
 @media (prefers-reduced-motion: reduce) {
     .vn-panel .imp-desglose, .vn-panel .imp-tarjeta.volvio > *, .vn-panel .imp-tarjeta.volvio > .imp-cuerpo > * { animation: none; }
 }
+
+/* ── El «Interruptor con eleventa» (terminar el puente, sección 6; maquetas 1a a 1f, 4c, 7a y 9) ── */
+.vn-interruptor { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 8px 12px; margin: 0 0 10px; border-radius: 10px;
+    font-size: 13.5px; line-height: 1.4; border: 1px solid var(--vn-linea); background: var(--vn-renglon); color: var(--vn-texto, inherit); }
+.vn-interruptor.prendido { background: var(--vn-aviso-fondo); border-color: var(--vn-aviso-borde); color: #6b4000; }
+.vn-interruptor.terminando { background: var(--vn-tinta-claro); border-color: var(--vn-tinta-medio); color: var(--vn-tinta); }
+.vn-interruptor:focus { outline: 2px solid var(--vn-tinta); outline-offset: 2px; }
+.vn-interruptor-texto { flex: 1 1 420px; display: flex; flex-direction: column; gap: 2px; }
+.vn-interruptor-teclas { color: var(--vn-suave); }
+.vn-interruptor .error { flex-basis: 100%; }
+.vn-se-apago { margin: 0 0 10px; }
+.vn-se-apago-botones { display: flex; gap: 8px; margin-top: 6px; }
+.vn-factura-como { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--vn-aviso-borde);
+    background: var(--vn-aviso-fondo); }
+.vn-factura-como:focus { outline: 2px solid var(--vn-tinta); outline-offset: 2px; }
+.vn-factura-como-opcion { display: flex; flex-direction: column; gap: 2px; align-items: flex-start; }
+.vn-etiqueta-interruptor { display: inline-flex; padding: 2px 9px; border-radius: 999px; font-size: 12.5px; font-weight: 600; border: 1px solid var(--vn-linea);
+    background: var(--vn-renglon); color: var(--vn-suave); }
+.vn-etiqueta-interruptor.prendido { background: var(--vn-aviso-fondo); border-color: var(--vn-aviso-borde); color: var(--vn-aviso); }
+.vn-etiqueta-interruptor.terminando { background: var(--vn-tinta-claro); border-color: var(--vn-tinta-medio); color: var(--vn-tinta); }

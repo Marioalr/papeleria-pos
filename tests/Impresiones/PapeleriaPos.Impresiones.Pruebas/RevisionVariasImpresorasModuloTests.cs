@@ -259,7 +259,7 @@ public sealed class RevisionVariasImpresorasComprobacionesTests : IAsyncLifetime
         await impresoras.GuardarConsumiblesAsync(l5590, ConPrecios(259, 0));
         Assert.Equal(deLaWf, await Precios(l5590.Numero));
 
-        // Con todos: los suyos, sin caja de mantenimiento, más baratos y nunca gratis; el trámite incluido sin precio, y con su costo.
+        // Con todos: los suyos, sin su caja de mantenimiento en los costos, más baratos y nunca gratis; el trámite incluido sin precio, y con su costo.
         await impresoras.GuardarConsumiblesAsync(l5590, ConPrecios(259, 259));
         var suyos = await Precios(l5590.Numero);
         Assert.True(suyos.Medido > 0 && suyos.Costo > 0 && suyos.Costo < deLaWf.Costo, suyos.ToString());

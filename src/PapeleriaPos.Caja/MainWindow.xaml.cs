@@ -2,6 +2,7 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using System.Windows;
 using Microsoft.AspNetCore.Components.WebView;
@@ -127,9 +128,18 @@ public sealed record ConfiguracionCaja(
                 return Deserializar(GuardadaAntes) ?? throw new InvalidOperationException($"{GuardadaAntes} está vacío.");
             }
         }
+        var archivo = File.Exists(Guardada) ? Guardada : File.Exists(junto) ? junto : null;
+        var repetidas = archivo is not null ? LlavesRepetidas.Buscar(File.ReadAllText(archivo)) : [];
         var leida = DeLaCuenta(anotar).Leer();
         var configuracion = leida.Configuracion.Deserialize<ConfiguracionCaja>(Json) ?? throw new InvalidOperationException($"{Guardada} está vacío.");
-        return configuracion with { Donde = leida.Donde, BaseLocal = leida.BaseLocal, AvisoDeLaCuenta = leida.Aviso };
+        return configuracion with
+        {
+            Donde = leida.Donde,
+            BaseLocal = leida.BaseLocal,
+            AvisoDeLaCuenta = leida.Aviso,
+            Archivo = archivo,
+            LlavesDelArchivo = repetidas,
+        };
     }
 
     /// <summary>La caja de esta cuenta de Windows (auditoría 2, A6-13).</summary>
@@ -137,8 +147,34 @@ public sealed record ConfiguracionCaja(
         new(Carpeta, CuentaDeWindows.CarpetaDeLaCuenta, CuentaDeWindows.CarpetaDelInstalador, new CuentaDeWindows(), CuentaDeWindows.EsAdministradora(),
             CuentaDeWindows.SoloLoEscribeUnAdministrador, anotar, porOmision: Path.Combine(AppContext.BaseDirectory, "caja.json"));
 
-    private static ConfiguracionCaja? Deserializar(string ruta) =>
-        File.Exists(ruta) ? JsonSerializer.Deserialize<ConfiguracionCaja>(File.ReadAllText(ruta), Json) : null;
+    /// <summary>
+    /// Ese archivo, con su ruta y sus llaves repetidas (<see cref="LlavesRepetidas"/>, 2026-12-09). Se buscan en el mismo texto que se
+    /// entendió (revisión del #397: el Bloc de notas puede guardarlo en UTF-16 o en ANSI), así que siempre son las del archivo que se usó
+    /// (el de la prueba, el de la carpeta Caja o el de antes). Como siempre, con una llave repetida gana la de abajo; la caja abre igual y lo
+    /// dice. Buscarlas nunca impide abrir.
+    /// </summary>
+    internal static ConfiguracionCaja? Deserializar(string ruta)
+    {
+        if (!File.Exists(ruta))
+            return null;
+        // Como File.ReadAllText: UTF-8, o lo que diga su marca al principio.
+        var texto = File.ReadAllText(ruta);
+        return JsonSerializer.Deserialize<ConfiguracionCaja>(texto, Json) is { } leida
+            ? leida with { Archivo = ruta, LlavesDelArchivo = LlavesRepetidas.Buscar(texto) }
+            : null;
+    }
+
+    /// <summary>El archivo de donde se leyó (vacío si no se leyó de uno). No se guarda.</summary>
+    [JsonIgnore]
+    public string? Archivo { get; init; }
+
+    /// <summary>Lo que tiene mal ese archivo y la caja aguanta: hoy, sus llaves repetidas. No se guarda.</summary>
+    [JsonIgnore]
+    public IReadOnlyList<LlaveRepetida> LlavesDelArchivo { get; init; } = [];
+
+    /// <summary>Cómo se dice cada una (para el registro al abrir).</summary>
+    [JsonIgnore]
+    public IReadOnlyList<string> AvisosDelArchivo => [.. LlavesDelArchivo.Select(r => LlavesRepetidas.Aviso(Archivo ?? "caja.json", r))];
 
     /// <summary>Si no se puede descifrar (el archivo viene de otra PC, o de otra cuenta), la caja se vuelve a dar de alta.</summary>
     public string? Llave() => Descifrar(LlaveProtegida);
@@ -187,6 +223,51 @@ public sealed record ConfiguracionCaja(
             DeLaCuenta().GuardarEnLaCuenta(JsonSerializer.SerializeToNode(nueva, Json)!.AsObject());
             return nueva;
         }
+        // En la carpeta común se escribe entero, con cada llave una vez.
+        nueva = nueva with { Archivo = Guardada, LlavesDelArchivo = [] };
+        nueva.Escribir();
+        return nueva;
+    }
+
+    /// <summary>
+    /// Las colas que vigila, desde Configuración › Impresoras e impresiones › «Colas de esta PC» (2026-12-09): la primera, la de los trámites, en
+    /// <c>ColaImpresion</c>; todas, esa incluida, con su número en <c>ColasImpresion</c> (así nada depende de «la primera activa»). Se escribe
+    /// entero, con cada llave una vez. Nunca en la caja de prueba: su caja.json es otro y aquí se escribiría el de la caja de verdad.
+    /// </summary>
+    public ConfiguracionCaja GuardarColas(IReadOnlyList<ColaVigilada> colas)
+    {
+        var nueva = ConColas(colas) with { Archivo = Guardada, LlavesDelArchivo = [] };
+        if (Donde == CajaDeLaCuenta.Donde.Cuenta)
+        {
+            // En la carpeta común se queda solo lo de esta PC (sin lo del alta de la cuenta) y la marca EnUnaCuenta.
+            var comun = JsonSerializer.SerializeToNode(nueva, Json)!.AsObject();
+            foreach (var clave in CajaDeLaCuenta.DeLaCuenta.Where(c => c != "Servicio"))
+                comun.Remove(clave);
+            comun[CajaDeLaCuenta.EnUnaCuenta] = true;
+            EscribirTexto(comun.ToJsonString(Json));
+            return nueva;
+        }
+        nueva.Escribir();
+        return nueva;
+    }
+
+    /// <summary>Con esas colas, sin escribirla (lo que <see cref="GuardarColas"/> escribe).</summary>
+    internal ConfiguracionCaja ConColas(IReadOnlyList<ColaVigilada> colas) =>
+        Prueba
+            ? throw new InvalidOperationException("En la caja de prueba las colas no se cambian desde aquí.")
+            : this with
+            {
+                ColaImpresion = colas.FirstOrDefault()?.Cola,
+                ColasImpresion = colas.Count == 0 ? null : JsonSerializer.SerializeToElement(colas.Select(c => new { c.Cola, c.Impresora })),
+            };
+
+    /// <summary>Como la escribe <see cref="Guardar"/>: el texto de caja.json.</summary>
+    internal string ComoTexto() => JsonSerializer.Serialize(this, Json);
+
+    private void Escribir() => EscribirTexto(ComoTexto());
+
+    private static void EscribirTexto(string texto)
+    {
         Directory.CreateDirectory(Path.GetDirectoryName(Guardada)!);
         // Primero a un archivo aparte, hasta el disco, y después se cambia de un jalón: si se va la luz a media escritura (puede
         // pasar cuando la caja guarda sola la dirección nueva de la caja principal, en plena falla de la red), caja.json no queda
@@ -194,11 +275,10 @@ public sealed record ConfiguracionCaja(
         var nuevoArchivo = Guardada + ".nuevo";
         using (var archivo = new FileStream(nuevoArchivo, FileMode.Create, FileAccess.Write, FileShare.None))
         {
-            archivo.Write(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(nueva, Json)));
+            archivo.Write(Encoding.UTF8.GetBytes(texto));
             archivo.Flush(flushToDisk: true);
         }
         File.Move(nuevoArchivo, Guardada, overwrite: true);
-        return nueva;
     }
 }
 
@@ -237,6 +317,8 @@ public partial class MainWindow : Window
             _ = prueba.Listo.ContinueWith(t => registro.AnotarError("El servicio de la prueba no arrancó", t.Exception!.InnerException ?? t.Exception),
                 TaskContinuationOptions.OnlyOnFaulted);
         }
+        // El caja.json que se leyó y sus llaves repetidas (2026-12-09): el chip de arriba y Configuración › Acerca de.
+        var archivoDeLaCaja = new ArchivoDeLaCaja(configuracion.Archivo ?? "", configuracion.LlavesDelArchivo);
         var conexion = new ConexionCaja
         {
             Servicio = new Uri(configuracion.Servicio),
@@ -260,8 +342,15 @@ public partial class MainWindow : Window
             AlGuardar = c =>
             {
                 // Lo guarda el alta (en la ventana) y también la caja sola, de fondo, al encontrar la caja principal en otra IP.
+                string? guardada;
                 lock (_guardando)
+                {
                     configuracion = configuracion.Guardar(c);
+                    guardada = configuracion.Donde == CajaDeLaCuenta.Donde.Comun ? configuracion.Archivo : null;
+                }
+                // Se escribió entero, con cada llave una vez: el aviso de una llave repetida se quita ya, y se anota qué valor quedó.
+                if (guardada is not null && archivoDeLaCaja.SeEscribioEntero(guardada) is { } escrito)
+                    registro.Anotar(escrito);
                 return Task.CompletedTask;
             },
         };
@@ -273,6 +362,7 @@ public partial class MainWindow : Window
         servicios.AddSingleton<IVentanaDeLaCaja>(ventanaDeWindows);
         servicios.AddSingleton(registro);
         servicios.AddSingleton(_recarga);
+        servicios.AddSingleton(archivoDeLaCaja);
         // Guardar un archivo (el Excel de los reportes, entrega 9, parte 2): «Guardar como» de Windows, en Documentos. Antes de la
         // interfaz: si no, la caja lo descargaría como en el navegador. Abrir uno (el Excel de los productos que se importa,
         // 2026-10-22): «Abrir» de Windows. Los dos empiezan en la carpeta del último que se guardó o se abrió: el Excel que se acaba de
@@ -298,8 +388,41 @@ public partial class MainWindow : Window
         // Cotizar: el PDF se mide aquí, en la PC donde está; el precio lo pone la caja principal.
         servicios.AddSingleton<IMedidorPdf, MedidorPdfWindows>();
         // Y el cuadro del driver (2026-11-29): cotizar con lo que se elige en las Preferencias de impresión de Epson.
-        servicios.AddSingleton<IOpcionesDelDriver>(new OpcionesDelDriverDeWindows(this,
-            ColasDeLaCaja.Leer(configuracion.ColaImpresion, configuracion.ColasImpresion).Colas, () => Vista.WebView?.Focus()));
+        // Las colas que vigila esta caja (2026-12-09): una sola lista que cambia desde Configuración › Impresoras e impresiones › «Colas de esta PC», sin
+        // cerrar la caja. La leen el cuadro del driver, el panel de los trámites y los agentes, cada vez.
+        var colasDeEstaCaja = ColasDeEstaCaja.De(configuracion.ColaImpresion, configuracion.ColasImpresion);
+        _agentesDeLasColas = new AgentesDeLasColas(colasDeEstaCaja, (cola, ultimo) =>
+        {
+            var contingencia = _contingenciaDelAgente ?? throw new InvalidOperationException("la caja todavía no abre su venta; empieza al abrirla.");
+            var agente = new AgenteImpresion(cola.Cola, trabajo =>
+            {
+                if (conexion.CajaId is not { } caja)
+                    throw new InvalidOperationException("La caja todavía no está dada de alta.");
+                contingencia.EncolarImpresion(trabajo with { CajaId = caja, AtendioId = conexion.UsuarioEnCaja });
+                return Task.CompletedTask;
+            }, configuracion.QuitarImpresos, _trabajosDeTramites, cola.Impresora);
+            // Al registro de la caja (registros\caja-….log): ahí se ve el fin de semana si cada cola se puede medir. Lo que se repite (la
+            // cola que no existe, cada 15 s) va una vez y luego contado. Lo último, también en «Colas de esta PC».
+            agente.Aviso += aviso =>
+            {
+                System.Diagnostics.Trace.TraceInformation(aviso);
+                _registro.AnotarSinRepetir("Agente de impresión", cola.Impresora is { } n ? $"{aviso} (impresora {n})" : aviso);
+                ultimo(aviso);
+            };
+            return agente;
+        });
+        servicios.AddSingleton<IColasDeEstaPc>(new ColasDeEstaPcDeWindows(colasDeEstaCaja, _agentesDeLasColas, colas =>
+        {
+            string? guardada;
+            lock (_guardando)
+            {
+                configuracion = configuracion.GuardarColas(colas);
+                guardada = configuracion.Archivo;
+            }
+            if (guardada is not null && archivoDeLaCaja.SeEscribioEntero(guardada) is { } escrito)
+                registro.Anotar(escrito);
+        }, configuracion.Prueba, configuracion.QuitarImpresos, configuracion.Impresora));
+        servicios.AddSingleton<IOpcionesDelDriver>(new OpcionesDelDriverDeWindows(this, () => colasDeEstaCaja.Colas, () => Vista.WebView?.Focus()));
         // Los trámites («Servicios», la CURP; 2026-10-31): la página oficial en su propio perfil, encima del lugar del ticket. Lo que haya
         // quedado de uno (la caja se cerró a la mitad) se borra al abrir.
         var tramites = new ArchivosDeTramites(ArchivosDeTramites.CarpetaDeLaPc);
@@ -315,9 +438,8 @@ public partial class MainWindow : Window
         if (PanelDeTramitesDeWindows.QuitarCurpQueQuedo() is { } curpQueQuedo)
             registro.Anotar(curpQueQuedo);
         // Con varias colas (2026-11-03), el trámite ofrece primero la primera (ColaImpresion si está), y en todas las copias de más salen en F2.
-        var colasDelAgente = ColasDeLaCaja.Leer(configuracion.ColaImpresion, configuracion.ColasImpresion).Colas.Select(c => c.Cola).ToList();
         var panelDeTramites = new PanelDeTramitesDeWindows(this, CapaDelTramite, () => Vista.WebView?.ZoomFactor ?? 1,
-            () => Vista.WebView?.Focus(), colasDelAgente, configuracion.Impresora, registro);
+            () => Vista.WebView?.Focus(), () => [.. colasDeEstaCaja.Colas.Select(c => c.Cola)], configuracion.Impresora, registro);
         servicios.AddSingleton<IPanelDeTramites>(panelDeTramites);
         // Lo que el panel manda a imprimir: el agente de esta caja (el mismo proceso) reconoce así sus trabajos y los manda marcados.
         servicios.AddSingleton(_trabajosDeTramites);
@@ -657,8 +779,14 @@ public partial class MainWindow : Window
         return JsonSerializer.Deserialize<string?>(resultado);
     }
 
-    /// <summary>Un agente por cola que vigila esta PC (2026-11-03: varias, cada una de su impresora).</summary>
-    private readonly List<AgenteImpresion> _agentes = [];
+    /// <summary>
+    /// Un agente por cola que vigila esta PC (2026-11-03: varias, cada una de su impresora); desde «Colas de esta PC» (2026-12-09) cambian sin
+    /// cerrar la caja.
+    /// </summary>
+    private AgentesDeLasColas? _agentesDeLasColas;
+
+    /// <summary>La venta sin conexión, a donde el agente manda lo medido; los agentes arrancan cuando ya está.</summary>
+    private Contingencia? _contingenciaDelAgente;
 
     /// <summary>Lo que el panel de los trámites mandó a imprimir (2026-10-31): lo comparten el trámite y el agente de impresión.</summary>
     private readonly TrabajosDeTramites _trabajosDeTramites = new();
@@ -670,32 +798,15 @@ public partial class MainWindow : Window
     /// </summary>
     private void IniciarAgente(ConfiguracionCaja configuracion, ConexionCaja conexion, Contingencia contingencia)
     {
-        var (colas, avisos) = ColasDeLaCaja.Leer(configuracion.ColaImpresion, configuracion.ColasImpresion);
-        foreach (var aviso in avisos)
+        foreach (var aviso in ColasDeLaCaja.Leer(configuracion.ColaImpresion, configuracion.ColasImpresion).Avisos)
             _registro.AnotarSinRepetir("Agente de impresión", aviso);
-        foreach (var cola in colas)
+        _contingenciaDelAgente = contingencia;
+        _ = _agentesDeLasColas!.AjustarAsync().ContinueWith(t =>
         {
-            var agente = new AgenteImpresion(cola.Cola, trabajo =>
-            {
-                if (conexion.CajaId is not { } caja)
-                    throw new InvalidOperationException("La caja todavía no está dada de alta.");
-                contingencia.EncolarImpresion(trabajo with { CajaId = caja, AtendioId = conexion.UsuarioEnCaja });
-                return Task.CompletedTask;
-            }, configuracion.QuitarImpresos, _trabajosDeTramites, cola.Impresora);
-            // Al registro de la caja (registros\caja-….log): ahí se ve el fin de semana si cada cola se puede medir. Lo que se repite (la
-            // cola que no existe, cada 15 s) va una vez y luego contado.
-            agente.Aviso += aviso =>
-            {
-                System.Diagnostics.Trace.TraceInformation(aviso);
-                _registro.AnotarSinRepetir("Agente de impresión", cola.Impresora is { } n ? $"{aviso} (impresora {n})" : aviso);
-            };
-            agente.Iniciar();
-            _agentes.Add(agente);
-        }
-        Closed += async (_, _) =>
-        {
-            foreach (var agente in _agentes)
-                await agente.DisposeAsync();
-        };
+            foreach (var problema in t.Result)
+                _registro.AnotarSinRepetir("Agente de impresión", problema);
+        }, TaskContinuationOptions.OnlyOnRanToCompletion);
+        // Al cerrar la caja, los agentes de ese momento (C5).
+        Closed += async (_, _) => await _agentesDeLasColas!.DisposeAsync();
     }
 }
