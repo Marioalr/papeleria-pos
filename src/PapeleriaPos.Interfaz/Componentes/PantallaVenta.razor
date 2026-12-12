@@ -2779,6 +2779,14 @@
     private bool _enPago;
     private bool _cobrando;
 
+    /// <summary>
+    /// El ticket en que se entró al cobro con F12 (el dueño, 2026-12-11): solo entonces F1 y F2 cobran. Al cobro también se llega con un
+    /// clic o con Tab, y ahí F1 y F2 son las de siempre. Se olvida al cobrar o al cambiar de ticket (<see cref="LimpiarCobro"/>) y con Esc.
+    /// </summary>
+    private TicketAbierto? _entroConF12;
+
+    private bool EntroConF12 => _entroConF12 is not null && ReferenceEquals(_entroConF12, Actual);
+
     /// <summary>Tarjeta, transferencia o crédito en el panel del total: cada una en su renglón.</summary>
     private sealed class OtraForma(FormaPago forma, string monto)
     {
@@ -2819,6 +2827,7 @@
         _pagoCon = "";
         _otras.Clear();
         _enPago = false;
+        _entroConF12 = null;
         _avisoDelCobro = null;
         _sinTicket = false;
         (_notaAbierta, _nota, _errorNota) = (false, "", null);
@@ -3165,6 +3174,7 @@
     {
         if (_enPago)
         {
+            _entroConF12 = Actual;
             await CobrarEnPanelAsync(tecla);
             return;
         }
@@ -3172,7 +3182,10 @@
         // Wi-Fi lento). Se espera, como las demás teclas del ticket, y entonces el cursor va al cobro: el F12 no se pierde.
         await _captura.EsperarAsync(tecla);
         if (Actual.Venta.Lineas.Count > 0)
+        {
             _enfocar = EnEfectivo.ACobrarCentavos > 0 ? "#pago-nuevo" : "#cobrar-nuevo";
+            _entroConF12 = Actual;
+        }
     }
 
     /// <summary>
@@ -4949,6 +4962,14 @@
         // como Escape-familia es Esc sin familia. Un nombre que nada conoce cerraría la lista («cualquier otra tecla», abajo).
         if (tecla is "Shift+ArrowUp" or "Shift+ArrowDown")
             tecla = TeclaConMayus(tecla, texto);
+        // F1 y F2 con el cursor en el cobro (el dueño, 2026-12-11): cobran solo si a ese cobro se entró con F12 en este ticket. Con el
+        // cursor ahí por un clic o un Tab son las de siempre, sin lo del cuadro, como fuera del cobro. caja.js ya pasó el cursor a «Pagó
+        // con» con F12-pago: se anota aquí, antes de esperar nada, para que un F1 oprimido enseguida sí cobre.
+        if (tecla == "F12-pago" && _pagina == Pagina.Venta)
+            _entroConF12 = Actual;
+        var cobroSinF12 = tecla is "F1-cobro" or "F2-cobro" && !EntroConF12;
+        if (cobroSinF12)
+            (tecla, texto) = (tecla[..2], null);
         if (texto is not null)
             _captura.Texto = texto;
         // El cuadro ya está vacío, o caja.js lo vació con la tecla (alPresionar): lo rechazado que había regresado ya no está ahí.
@@ -5146,6 +5167,9 @@
             await LoEscritoAlCobrarAsync(texto, cuando);
             if (tecla is "Enter-cobro" or "F1-cobro" or "F2-cobro" || (tecla == "F12" && _enPago))
             {
+                // F12 con el cursor ya en el cobro: no cobra todavía, pero ya se entró con F12 (F1 y F2 cobran).
+                if (tecla == "F12")
+                    _entroConF12 = Actual;
                 if (_resultados is not null)
                     CerrarResultados();
                 CerrarAcciones();
@@ -5199,19 +5223,26 @@
             case "F12-pago" or "F12" when RechazadoEnElCuadro is { } rechazado:
                 Avisar(CorregirAntesDeCobrar(rechazado));
                 _enfocar = "#codigo";
+                _entroConF12 = null;
                 break;
             // Con apartados (Ctrl+Enter) no se cobra sin ellos: el cursor regresa al cuadro y lo dice, como con lo rechazado.
             case "F12-pago" or "F12" or "Enter-cobro" or "F1-cobro" or "F2-cobro" when _apartados.Count > 0:
                 Avisar(ApartadosAntesDeCobrar());
                 _enfocar = "#codigo";
+                _entroConF12 = null;
                 break;
             case "F12-pago": break;
             case "F12": await IrAlCobroAsync(hora); break;
             // Enter en «Pagó con» (o en el monto o la referencia de otra forma): caja.js lo manda aquí con su hora, como F12 ahí.
             case "Enter-cobro": await CobrarEnPanelAsync(hora); break;
-            // F1 y F2 con el cursor en el cobro (caja.js las manda así; 2026-11-22): vender con ticket o sin él. Fuera del cobro, las de siempre.
+            // F1 y F2 con el cursor en el cobro (caja.js las manda así; 2026-11-22): vender con ticket o sin él, si se entró con F12 en este
+            // ticket (2026-12-11). Fuera del cobro, o en él sin F12, las de siempre.
             case "F1-cobro": await CobrarConOSinTicketAsync(conTicket: true, hora); break;
             case "F2-cobro": await CobrarConOSinTicketAsync(conTicket: false, hora); break;
+            // F1 en el cobro sin F12: en la venta no hace nada; se dice cómo se cobra, para que no parezca que no tomó la tecla.
+            case "F1" when cobroSinF12:
+                _avisoDelCobro = "F1 y F2 cobran después de F12. Aquí, Enter cobra.";
+                break;
             // F4 con el cursor en el cobro (caja.js lo dice así): la nota del ticket, como en eleventa. Fuera del cobro, Inventario.
             case "F4-cobro": AlternarNota(); break;
             case "F5": RetomarPrimero(); break;
@@ -5268,8 +5299,15 @@
                 OlvidarLoQueNoEntro();
         _entro = null;
                 _codigoNuevo = null;
-                // Desde «Pagó con», Esc borra lo escrito y regresa al cuadro del código sin cobrar.
-                (_pagoCon, _avisoDelCobro) = ("", null);
+                // Desde «Pagó con», Esc borra lo escrito y regresa al cuadro del código sin cobrar. También quita la tarjeta, la
+                // transferencia o el crédito que se agregaron en el cobro (el dueño, 2026-12-11): el siguiente F12 empieza en blanco.
+                // Con un cobro en camino no se toca nada: se cobra con lo que había al oprimir la tecla, no con la mitad.
+                if (!_cobrando)
+                {
+                    (_pagoCon, _avisoDelCobro) = ("", null);
+                    _otras.Clear();
+                }
+                _entroConF12 = null;
                 _enfocar = "#codigo";
                 break;
         }
@@ -7700,6 +7738,14 @@
                         <p class="error" id="salir-sin-cobrar">Hay @sinCobrar @(sinCobrar == 1 ? "ticket" : "tickets") sin cobrar: si se cierra el turno, se pierden.</p>
                     }
                 }
+                @* Las impresiones por cobrar de toda la sucursal (el dueño, 2026-12-11): solo el aviso, sin detener el corte. *@
+                @if (!_turnoCerrado && _porCobrarAlSalir is > 0 and var porCobrarAlSalir)
+                {
+                    <div class="vn-corte"><div class="vn-alerta info" id="salir-impresiones">
+                        <Ico Nombre="impresora" />
+                        <div><span>@(porCobrarAlSalir == 1 ? "Queda 1 impresión por cobrar" : $"Quedan {porCobrarAlSalir} impresiones por cobrar") en la sucursal, de todas las PC (F2). El turno se puede cerrar igual.</span></div>
+                    </div></div>
+                }
                 @* «Que entre a esta caja» (el turno de otro sin el permiso) es cambiar de usuario, como Ctrl+U. «Listo» va a «¿Quién
                    atiende?»; «Abrir otro turno», a abrir uno nuevo de quien entró. *@
                 @* «Minimizar la caja» arriba, a la vista sin desplazarse y también con el turno ya cerrado (2026-11-21). *@
@@ -8468,7 +8514,34 @@
             StateHasChanged();
             return;
         }
+        _porCobrarAlSalir = null;
         await Abrir(Ventanas.Salir);
+        if (_ventana == Ventanas.Salir)
+            _ = ContarPorCobrarAlSalirAsync();
+    }
+
+    /// <summary>
+    /// Las impresiones por cobrar de toda la sucursal (de todas las PC, como el chip de arriba), contadas al abrir «Salir» (el dueño,
+    /// 2026-12-11): solo se avisan, el turno se cierra igual. Vacío mientras se cuentan o si la caja principal no contestó.
+    /// </summary>
+    private int? _porCobrarAlSalir;
+
+    /// <summary>«Salir» se abre ya; la cuenta llega después y, si sigue abierto, se pinta.</summary>
+    private async Task ContarPorCobrarAlSalirAsync()
+    {
+        try
+        {
+            var resumen = await Cliente.ResumenPorCobrarAsync(Caja.SucursalId);
+            if (_ventana != Ventanas.Salir || _seFue)
+                return;
+            _porCobrarAlSalir = resumen.DeLaSucursal + resumen.DeControlPrint;
+        }
+        catch (ErrorCaja)
+        {
+            // Sin la caja principal no se sabe: «Salir» no lo dice, como el chip.
+            return;
+        }
+        StateHasChanged();
     }
 
     /// <summary>«Listo» después del corte: a «¿Quién atiende?» (quien oprimió «Salir» se va).</summary>
