@@ -74,7 +74,7 @@ public sealed class RevisarAManoEnPantallaTests
         return new ServiceCollection()
             .AddSingleton(conexion)
             .AddSingleton(new ClienteCaja(servicio.Fabrica.CreateClient(), conexion))
-            .AddSingleton(new ClientePuente(servicio.Fabrica.CreateDefaultClient(new Uri("http://localhost/"), eleventa), conexion))
+            .AddSingleton(sp => new ClientePuente(servicio.Fabrica.CreateDefaultClient(new Uri("http://localhost/"), eleventa), conexion, sp.GetRequiredService<ClienteCaja>().Sesion))
             .AddSingleton<IImpresora>(new SinImpresora())
             .AddSingleton<IJSRuntime>(pagina)
             .AddScoped<ModuloCaja>()

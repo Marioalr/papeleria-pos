@@ -204,7 +204,7 @@ public sealed class RescateDeLaBaseTests : IDisposable
         var usuaria = new Usuario { Nombre = "Usuaria de prueba", NombreUsuario = "usuaria", Rol = Rol.Dueno };
         usuaria.EstablecerPin("482193");
         var primera = new Caja { SucursalId = catalogo.Matriz.Id, Nombre = "Caja 1", Serie = "A" };
-        primera.DarDeAlta("PC-UNO", DateTime.UtcNow);
+        primera.DarDeAlta("PC-UNO", DateTime.UtcNow, TipoEquipo.Caja);
         Directory.CreateDirectory(CarpetaDeAntes);
         await using (var db = Contexto(Antes))
         {
@@ -224,7 +224,7 @@ public sealed class RescateDeLaBaseTests : IDisposable
             u.EstablecerPin("907153");
             u.VerificarPin("000000", DateTime.UtcNow);
             var segunda = new Caja { SucursalId = catalogo.Matriz.Id, Nombre = "Caja 2", Serie = "B" };
-            segunda.DarDeAlta("PC-DOS", DateTime.UtcNow);
+            segunda.DarDeAlta("PC-DOS", DateTime.UtcNow, TipoEquipo.Caja);
             db.Add(segunda);
             (await db.Existencias.SingleAsync()).Cantidad = Cantidad.Piezas(7);
             db.Add(new CodigoVinculacion { UsuarioId = u.Id, Codigo = "736251", VenceUtc = DateTime.UtcNow.AddMinutes(10) });

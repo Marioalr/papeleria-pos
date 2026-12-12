@@ -63,10 +63,10 @@ public sealed class MudanzaConElPaqueteDelServicioTests(BaseParaMudar semilla) :
         await using (var db = pc.Base())
         {
             var cajaUno = await db.Cajas.SingleAsync(c => c.Serie == "");
-            cajaUno.DarDeAlta(PcQueSeMuda.Equipo, DateTime.UtcNow);
+            cajaUno.DarDeAlta(PcQueSeMuda.Equipo, DateTime.UtcNow, TipoEquipo.Caja);
             var mostrador = new Caja { SucursalId = cajaUno.SucursalId, Nombre = "Mostrador Ñandú", Serie = "B" };
             var celular = new Caja { SucursalId = cajaUno.SucursalId, Nombre = "Celular", Serie = "C" };
-            celular.DarDeAlta("Redmi de Mario", DateTime.UtcNow);
+            celular.DarDeAlta("Redmi de Mario", DateTime.UtcNow, TipoEquipo.Celular);
             db.Cajas.AddRange(mostrador, celular);
             var cajero = await db.Usuarios.Where(u => u.NombreUsuario == "cajero").Select(u => u.Id).SingleAsync();
             var ayer = DateTime.UtcNow.AddDays(-1);

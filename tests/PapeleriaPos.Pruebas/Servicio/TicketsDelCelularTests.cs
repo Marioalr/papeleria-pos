@@ -45,14 +45,14 @@ public sealed class TicketsDelCelularTests
         var principal = servicio.Fabrica.CreateClient();
         var caja1 = (await principal.GetFromJsonAsync<List<CajaDto>>("api/cajas"))!.Single();
         var encargado = await Leer<SesionDto>(await principal.PostAsJsonAsync("api/sesion", new SolicitudEntrada("encargado", "2222")));
-        var alta2 = await Leer<AltaCajaDto>(await principal.PostAsJsonAsync("api/alta",
+        var alta2 = await Leer<AltaCajaDto>(await principal.PostAsJsonAsync("api/alta?tipo=caja",
             new SolicitudAltaCaja("dueno", "3333", caja1.SucursalId, null, "Caja 2", "B", "PC-2")));
         var caja2 = servicio.Fabrica.CreateClient();
         caja2.DefaultRequestHeaders.Add(ClienteCaja.EncabezadoLlave, alta2.Llave);
         await Leer<TurnoDto>(await caja2.PostAsJsonAsync("api/turnos", new SolicitudTurno(alta2.Caja.Id, encargado.UsuarioId, 0)));
 
         var celular = servicio.Fabrica.CreateClient();
-        var alta = await Leer<AltaCajaDto>(await celular.PostAsJsonAsync("api/alta",
+        var alta = await Leer<AltaCajaDto>(await celular.PostAsJsonAsync("api/alta?tipo=celular",
             new SolicitudAltaCaja("dueno", "3333", caja1.SucursalId, null, "Celular de Luis", "CEL", "Pixel 8")));
         celular.DefaultRequestHeaders.Add(ClienteCaja.EncabezadoLlave, alta.Llave);
 

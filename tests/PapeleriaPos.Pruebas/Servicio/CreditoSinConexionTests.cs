@@ -48,7 +48,7 @@ public sealed class CreditoSinConexionTests(ServicioDePrueba servicio) : IClassF
     {
         var cajas = (await Local.GetFromJsonAsync<List<CajaDto>>("api/cajas"))!;
         var caja = cajas.FirstOrDefault(c => c.Serie == serie)
-            ?? (await (await Local.PostAsJsonAsync("api/alta", new SolicitudAltaCaja("dueno", "3333", cajas[0].SucursalId, null, $"Caja {serie}", serie, $"PC-{serie}")))
+            ?? (await (await Local.PostAsJsonAsync("api/alta?tipo=caja", new SolicitudAltaCaja("dueno", "3333", cajas[0].SucursalId, null, $"Caja {serie}", serie, $"PC-{serie}")))
                 .Content.ReadFromJsonAsync<AltaCajaDto>())!.Caja;
         var ruta = Path.Combine(Path.GetTempPath(), $"credito-sin-conexion-{Guid.NewGuid():N}.db");
         _bases.Add(ruta);

@@ -31,27 +31,65 @@ public static partial class SeguridadCajas
             return;
         }
 
-        // Con llave, se sabe qué caja es (y que sigue viva: su latido pasa por aquí, para la alerta de caja sin conexión).
+        // Por el HTTP de la red (decisión 6) solo habla una caja de antes, y el alta ya solo se hace cifrada, desde el primer arranque.
+        var porLaRed = PorElHttpDeLaRed(contexto);
+        if (porLaRed && ruta.StartsWithSegments("/api/alta"))
+        {
+            contexto.Response.StatusCode = StatusCodes.Status403Forbidden;
+            await contexto.Response.WriteAsJsonAsync(new ErrorDto(ApiCajas.ActualizaEsteEquipo, ApiCajas.CodigoActualizaEsteEquipo));
+            return;
+        }
+
+        // Con llave, se sabe qué caja es (y que sigue viva: su latido pasa por aquí, para la alerta de caja sin conexión). La huella se
+        // busca en sus dos formas (auditoría 2, A6-12): la de antes y la nueva.
         var llave = contexto.Request.Headers[Encabezado].ToString();
         if (llave.Length > 0)
         {
-            var huella = LlaveCaja.Huella(llave);
             var db = contexto.RequestServices.GetRequiredService<PosDbContext>();
             // De memoria (entrega 5, parte 2): el latido, el aviso y el cobro de cada caja ya no leen la base para esto.
             var llaves = contexto.RequestServices.GetService<LlavesDeCajas>();
-            var deLaLlave = llaves is not null ? await llaves.CajaAsync(db, huella)
-                : await db.Cajas.Where(c => c.LlaveHuella == huella && c.Activa).Select(c => (Guid?)c.Id).SingleOrDefaultAsync();
-            if (deLaLlave is { } cajaId)
+            var deLaLlave = llaves is not null ? await llaves.CajaAsync(db, llave) : await LlavesDeCajas.BuscarAsync(db, LlaveCaja.Guardadas(llave));
+            if (deLaLlave is { } conocida)
             {
-                contexto.Items[CajaDeLaLlave] = cajaId;
-                contexto.RequestServices.GetService<PresenciaCajas>()?.Visto(cajaId, db.Reloj.GetUtcNow().UtcDateTime);
+                // Cerrado el HTTP de la red, una llave de antes ya no sirve para nada, tampoco por TLS: el equipo se da de alta otra vez. Solo
+                // la caja principal desde su misma PC, que la estrena en cuanto abre su ventana (decisión 6).
+                if (conocida.DeAntes && !(conocida.EsPrincipal && DesdeEstaPc(contexto)) && YaCerrada(contexto, db))
+                {
+                    contexto.Response.StatusCode = StatusCodes.Status401Unauthorized;
+                    await contexto.Response.WriteAsJsonAsync(new ErrorDto(LlaveDeAntesYaNoSirve, "caja-sin-alta"));
+                    return;
+                }
+                // Por TLS, una llave de antes (pudo verse en la red) solo sirve para estrenar la nueva (decisión 6).
+                if (conocida.DeAntes && contexto.Request.IsHttps && !EsElPrimerPasoDeLaLlaveNueva(ruta, conocida.Caja))
+                {
+                    contexto.Response.StatusCode = StatusCodes.Status401Unauthorized;
+                    await contexto.Response.WriteAsJsonAsync(new ErrorDto("Esta caja tiene que estrenar su llave antes de seguir.", CodigoEstrenaTuLlave));
+                    return;
+                }
+                // Y por el HTTP de la red, una llave nueva no sirve: ese equipo ya habla cifrado.
+                if (!conocida.DeAntes && porLaRed)
+                {
+                    contexto.Response.StatusCode = StatusCodes.Status401Unauthorized;
+                    await contexto.Response.WriteAsJsonAsync(new ErrorDto(LlaveNuevaSinCifrar, ApiLlavesDeLosEquipos.SoloCifrado));
+                    return;
+                }
+                contexto.Items[CajaDeLaLlave] = conocida.Caja;
+                if (conocida.DeAntes)
+                    contexto.Items[LlaveDeAntes] = true;
+                contexto.RequestServices.GetService<PresenciaCajas>()?.Visto(conocida.Caja, db.Reloj.GetUtcNow().UtcDateTime);
+            }
+            else if (!EsDeLaPagina(contexto, llave))
+            {
+                await AvisarSiEsReemplazadaAsync(contexto, db, llave);
             }
         }
 
         // La identidad, sin llave: la caja que encontró al servicio en la red le pide que pruebe quién es antes de mandarle su
-        // llave (Descubrimiento); el servicio solo contesta a la red de la tienda.
+        // llave (Descubrimiento); el servicio solo contesta a la red de la tienda. Y el segundo paso de estrenar llave, que ya trae la
+        // nueva: la ruta revisa que sea la que se anotó en el primero.
         if (contexto.Items.ContainsKey(CajaDeLaLlave) || ruta.StartsWithSegments("/api/estado") || ruta.StartsWithSegments("/api/alta")
-            || ruta.StartsWithSegments("/api/identidad") || EsDeLaPagina(contexto, llave) || SinLlaveDesdeEstaPc(contexto))
+            || ruta.StartsWithSegments("/api/identidad") || EsDeLaPagina(contexto, llave) || SinLlaveDesdeEstaPc(contexto)
+            || (llave.Length > 0 && !porLaRed && HttpMethods.IsPost(contexto.Request.Method) && RutaDeConfirmarLlaveNueva().IsMatch(ruta.Value ?? "")))
         {
             await siguiente(contexto);
             return;
@@ -60,9 +98,90 @@ public static partial class SeguridadCajas
         await contexto.Response.WriteAsJsonAsync(new ErrorDto("Esta PC no está dada de alta como caja: el dueño la da de alta con su PIN.", "caja-sin-alta"));
     });
 
-    /// <summary>Sin dirección es una llamada dentro del mismo proceso (las pruebas).</summary>
-    internal static bool EsLaMismaPc(IPAddress? ip) =>
-        ip is null || IPAddress.IsLoopback(ip.IsIPv4MappedToIPv6 ? ip.MapToIPv4() : ip);
+    /// <summary>Lo que se le contesta a una llave de antes con el HTTP de la red ya cerrado.</summary>
+    public const string LlaveDeAntesYaNoSirve =
+        "Esta caja se dio de alta antes de la red cifrada y ya no puede conectarse: actualízala y el dueño la da de alta otra vez.";
+
+    /// <summary>Lo que se le contesta a una llave nueva por el HTTP de la red.</summary>
+    public const string LlaveNuevaSinCifrar = "Este equipo ya habla cifrado: por aquí ya no se conecta.";
+
+    /// <summary>
+    /// Si la petición llega por el HTTP de la red (el 5080 desde otra PC, decisión 6): ni TLS ni desde esta misma PC. Sin dirección es una
+    /// llamada dentro del mismo proceso (las pruebas), como desde esta PC.
+    /// </summary>
+    internal static bool PorElHttpDeLaRed(HttpContext contexto) =>
+        contexto.Connection.RemoteIpAddress is not null && !contexto.Request.IsHttps && !DesdeEstaPc(contexto);
+
+    private static bool YaCerrada(HttpContext contexto, PosDbContext db) =>
+        contexto.RequestServices.GetService<TransicionDeLaRed>()?.EtapaA(db.Reloj.GetUtcNow().UtcDateTime) == TransicionDeLaRed.Etapa.Cerrada;
+
+    /// <summary>Si la llave de esta petición es de la forma de antes (<see cref="LlavesDeCajas.Conocida.DeAntes"/>).</summary>
+    internal const string LlaveDeAntes = "llave-de-antes";
+
+    /// <summary>El código de una llave de antes que llega por TLS a algo que no es estrenar la nueva.</summary>
+    public const string CodigoEstrenaTuLlave = "estrena-tu-llave";
+
+    private static bool EsElPrimerPasoDeLaLlaveNueva(PathString ruta, Guid caja) =>
+        string.Equals(ruta.Value?.TrimEnd('/'), "/" + RutasDeLaRedCifrada.LlaveNueva(caja), StringComparison.OrdinalIgnoreCase);
+
+    [GeneratedRegex("^/api/cajas/[0-9a-fA-F-]{36}/llave-nueva/confirmar/?$")]
+    private static partial Regex RutaDeConfirmarLlaveNueva();
+
+    /// <summary>La última vez que se avisó de cada caja: una llave reemplazada que llega a cada rato no escribe en la base cada vez.</summary>
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, DateTime> AvisadasUtc = new();
+
+    /// <summary>Lo más seguido que se vuelve a poner el aviso de una misma caja.</summary>
+    private static readonly TimeSpan AvisarCada = TimeSpan.FromMinutes(10);
+
+    /// <summary>
+    /// Una llave que no es de ninguna caja: si es una que ya se reemplazó al estrenar llave (y no es el mismo equipo que todavía la
+    /// mandaba, <see cref="TransicionDeLaRed.Gracia"/>), alguien más la tiene. Se avisa en el «!». Nunca detiene la respuesta.
+    /// </summary>
+    private static async Task AvisarSiEsReemplazadaAsync(HttpContext contexto, PosDbContext db, string llave)
+    {
+        if (contexto.RequestServices.GetService<TransicionDeLaRed>() is not { } transicion || transicion.DeLaHuella(LlaveCaja.Guardadas(llave)) is not { } reemplazada)
+            return;
+        var ahora = db.Reloj.GetUtcNow().UtcDateTime;
+        if (ahora - reemplazada.CuandoUtc < TransicionDeLaRed.Gracia
+            || (AvisadasUtc.TryGetValue(reemplazada.CajaId, out var antes) && ahora - antes < AvisarCada))
+            return;
+        AvisadasUtc[reemplazada.CajaId] = ahora;
+        try
+        {
+            await ApiLlavesDeLosEquipos.AvisarLlaveReemplazadaAsync(db, reemplazada);
+        }
+        catch (Exception ex) when (ex is DbUpdateException or InvalidOperationException)
+        {
+            db.ChangeTracker.Clear();
+            contexto.RequestServices.GetService<ILoggerFactory>()?.CreateLogger(nameof(SeguridadCajas))
+                .LogWarning(ex, "No se pudo poner el aviso de la llave de antes de «{Caja}».", reemplazada.Caja);
+        }
+    }
+
+    /// <summary>
+    /// Si la petición sale de esta misma PC y llega con el nombre <c>localhost</c> (como <see cref="SinLlaveDesdeEstaPc"/>): la ventana de
+    /// la caja principal, los guiones y Edge en esta PC. Sin dirección, solo en el anfitrión de las pruebas (<see cref="SinDireccionDeLasPruebas"/>).
+    /// </summary>
+    internal static bool DesdeEstaPc(HttpContext contexto)
+    {
+        var ip = contexto.Connection.RemoteIpAddress;
+        return ip is null
+            ? SinDireccionDeLasPruebas(contexto)
+            : EsLaMismaPc(ip) && contexto.Request.Host.Host.ToLowerInvariant() is "localhost" or "127.0.0.1" or "[::1]";
+    }
+
+    /// <summary>Si la petición sale de esta misma PC (sin mirar el nombre). Sin dirección, solo en el anfitrión de las pruebas.</summary>
+    internal static bool EsLaMismaPc(HttpContext contexto) =>
+        contexto.Connection.RemoteIpAddress is { } ip ? EsLaMismaPc(ip) : SinDireccionDeLasPruebas(contexto);
+
+    internal static bool EsLaMismaPc(IPAddress ip) => IPAddress.IsLoopback(ip.IsIPv4MappedToIPv6 ? ip.MapToIPv4() : ip);
+
+    /// <summary>
+    /// Una llamada sin dirección dentro del anfitrión de las pruebas (<see cref="Servicio.SinDireccionEsDeLasPruebas"/>): del mismo proceso.
+    /// En el servicio de verdad, nunca: una petición sin dirección no es de esta PC ni se salta nada (cerrado por omisión).
+    /// </summary>
+    internal static bool SinDireccionDeLasPruebas(HttpContext contexto) =>
+        contexto.Connection.RemoteIpAddress is null && contexto.RequestServices.GetService<SinDireccionEsDeLasPruebas>() is not null;
 
     private static bool EsDeLaPagina(HttpContext contexto, string llave) =>
         llave.Length > 0 && contexto.RequestServices.GetService<ConexionCaja>()?.LlaveDeLaPagina is { } propia
@@ -78,10 +197,9 @@ public static partial class SeguridadCajas
     /// </summary>
     private static bool SinLlaveDesdeEstaPc(HttpContext contexto)
     {
-        var ip = contexto.Connection.RemoteIpAddress;
-        if (ip is null)
-            return true;
-        if (!EsLaMismaPc(ip) || contexto.Request.Host.Host.ToLowerInvariant() is not ("localhost" or "127.0.0.1" or "[::1]"))
+        if (contexto.Connection.RemoteIpAddress is null)
+            return SinDireccionDeLasPruebas(contexto);
+        if (!DesdeEstaPc(contexto))
             return false;
         return contexto.RequestServices.GetService<ModoPrueba>()?.Activo == true || EsDeLosScripts(contexto.Request);
     }
@@ -137,6 +255,12 @@ public static partial class SeguridadCajas
             var pedidas = new List<Guid>();
             if (http.Request.RouteValues.TryGetValue("cajaId", out var caja) && Guid.TryParse(caja?.ToString(), out var cajaId))
                 pedidas.Add(cajaId);
+            // También la de la consulta (auditoría 2, 2G, decisión 5): «?cajaId=» de otra caja tampoco. Cualquiera de las que traiga.
+            if (http.Request.Query.TryGetValue("cajaId", out var enConsulta))
+            {
+                foreach (var texto in enConsulta)
+                    pedidas.Add(Guid.TryParse(texto, out var deConsulta) ? deConsulta : Guid.Empty);
+            }
             if (http.Request.RouteValues.TryGetValue("turnoId", out var turno) && Guid.TryParse(turno?.ToString(), out var turnoId))
             {
                 var db = http.RequestServices.GetRequiredService<PosDbContext>();

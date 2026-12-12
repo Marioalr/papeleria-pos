@@ -101,7 +101,7 @@ public sealed class AdministrarConPinTests
         var http = servicio.Fabrica.CreateClient();
         var principal = (await http.GetFromJsonAsync<List<CajaDto>>("api/cajas"))!.Single();
         var dueno = await Leer<SesionDto>(await http.PostAsJsonAsync("api/sesion", new SolicitudEntrada("dueno", "3333")));
-        var otra = await Leer<AltaCajaDto>(await http.PostAsJsonAsync("api/alta",
+        var otra = await Leer<AltaCajaDto>(await http.PostAsJsonAsync("api/alta?tipo=caja",
             new SolicitudAltaCaja("dueno", "3333", principal.SucursalId, null, "Caja de prueba", "B", "Equipo de prueba")));
         var quitar = $"api/cajas/{otra.Caja.Id}/quitar-equipo";
         async Task<bool> TieneEquipoAsync()
@@ -136,13 +136,13 @@ public sealed class AdministrarConPinTests
         var principal = (await http.GetFromJsonAsync<List<CajaDto>>("api/cajas"))!.Single();
         var dueno = await Leer<SesionDto>(await http.PostAsJsonAsync("api/sesion", new SolicitudEntrada("dueno", "3333")));
         // El celular se da de alta como cualquier caja; no tiene impresora de tickets ni abre turno.
-        var altaCelular = await Leer<AltaCajaDto>(await http.PostAsJsonAsync("api/alta",
+        var altaCelular = await Leer<AltaCajaDto>(await http.PostAsJsonAsync("api/alta?tipo=celular",
             new SolicitudAltaCaja("dueno", "3333", principal.SucursalId, null, "Celular de prueba", "CEL", "Equipo de prueba")));
         var celular = servicio.Fabrica.CreateClient();
         celular.DefaultRequestHeaders.Add(ClienteCaja.EncabezadoLlave, altaCelular.Llave);
         var cel = altaCelular.Caja.Id;
         // Una caja de Windows, dada de alta igual; su ventana ya preguntó qué imprimir.
-        var altaPc = await Leer<AltaCajaDto>(await http.PostAsJsonAsync("api/alta",
+        var altaPc = await Leer<AltaCajaDto>(await http.PostAsJsonAsync("api/alta?tipo=caja",
             new SolicitudAltaCaja("dueno", "3333", principal.SucursalId, null, "Caja de prueba", "B", "Equipo B de prueba")));
         var pc = servicio.Fabrica.CreateClient();
         pc.DefaultRequestHeaders.Add(ClienteCaja.EncabezadoLlave, altaPc.Llave);

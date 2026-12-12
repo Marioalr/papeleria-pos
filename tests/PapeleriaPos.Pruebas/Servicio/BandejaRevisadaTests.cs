@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using PapeleriaPos.Interfaz;
@@ -359,7 +360,7 @@ public sealed class BandejaRevisadaTests(ServicioDePrueba servicio) : IClassFixt
         await Bien(await p.Http.PostAsJsonAsync("api/bandeja/ventas", sinConexion));
         await Bien(await p.Http.PostAsJsonAsync($"api/cajas/{p.Caja.Id}/folio-usado", new FolioUsadoDto(numero + 500, sinConexion.Serie)));
         var despues = await Leer<TicketDto>(await p.Http.PostAsJsonAsync("api/ventas", EnLinea()));
-        var conLaP = await DesdeOtraPc().PostAsJsonAsync("api/alta",
+        var conLaP = await p.Http.PostAsJsonAsync("api/alta?tipo=caja",
             new SolicitudAltaCaja("dueno", "3333", p.Caja.SucursalId, null, "Caja de prueba", Folios.PrincipalSinConexion, "PC-P"));
 
         await using var db = servicio.Base();
@@ -372,12 +373,36 @@ public sealed class BandejaRevisadaTests(ServicioDePrueba servicio) : IClassFixt
         Assert.Equal(enLinea.VentaId, (await PorFolio(Folios.Inequivoco(enLinea.Folio))).Id);
         Assert.Equal((Folios.SinLetra, numero + 1), (Folios.Leer(despues.Folio)!.Serie ?? Folios.SinLetra, Folios.Leer(despues.Folio)!.Numero));
         Assert.Equal(HttpStatusCode.BadRequest, conLaP.StatusCode);
+        Assert.Contains("cuando cobra sin conexión", (await conLaP.Content.ReadFromJsonAsync<ErrorDto>())!.Mensaje);
     }
 
-    /// <summary>Las llamadas de una caja de otra PC de la red, con su llave.</summary>
+    /// <summary>
+    /// Confirmado, pero con un PIN malo (revisión del #358, R1): se rechaza por el PIN, con su código, y la PC de la caja se queda. El orden
+    /// de la ruta: la sesión, que tenga equipo, lo que tiene por subir, el PIN vacío y el PIN.
+    /// </summary>
+    [Fact]
+    public async Task Quitar_la_pc_confirmado_con_un_pin_malo_se_rechaza_por_el_pin_y_la_pc_se_queda()
+    {
+        var p = await PuestoAsync();
+        var alta = await Leer<AltaCajaDto>(await p.Http.PostAsJsonAsync("api/alta?tipo=caja",
+            new SolicitudAltaCaja("dueno", "3333", p.Caja.SucursalId, null, "Caja T", "T", "PC-T")));
+        var suya = servicio.Fabrica.CreateClient();
+        suya.DefaultRequestHeaders.Add(ClienteCaja.EncabezadoLlave, alta.Llave);
+        await Bien(await suya.GetAsync($"api/estado?caja={alta.Caja.Id}&porSubir=2&conError=0"));
+
+        var malo = await RechazoAsync(await p.Http.PostAsJsonAsync($"api/cajas/{alta.Caja.Id}/quitar-equipo",
+            new SolicitudQuitarEquipo(p.Dueno.UsuarioId, "9999", Confirmado: true)), HttpStatusCode.BadRequest);
+
+        Assert.Equal(RechazosDeQuitarEquipo.Pin, malo.Codigo);
+        await using var db = servicio.Base();
+        Assert.True((await db.Cajas.AsNoTracking().SingleAsync(c => c.Id == alta.Caja.Id)).TieneEquipo);
+    }
+
+    /// <summary>Las llamadas de una caja de otra PC de la red, con su llave, por la red cifrada (auditoría 2, 2G).</summary>
     private HttpClient DesdeOtraPc(string? llave = null)
     {
-        var http = servicio.Fabrica.WithWebHostBuilder(b => b.ConfigureServices(s => s.AddSingleton<IStartupFilter, DesdeLaRed>())).CreateClient();
+        var http = servicio.Fabrica.WithWebHostBuilder(b => b.ConfigureServices(s => s.AddSingleton<IStartupFilter, DesdeLaRed>()))
+            .CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://192.168.1.10:5082/") });
         if (llave is not null)
             http.DefaultRequestHeaders.Add(ClienteCaja.EncabezadoLlave, llave);
         return http;
@@ -393,7 +418,8 @@ public sealed class BandejaRevisadaTests(ServicioDePrueba servicio) : IClassFixt
         var p = await PuestoAsync();
         SolicitudAltaCaja Alta(Guid? caja = null, bool confirmado = false) =>
             new("dueno", "3333", p.Caja.SucursalId, caja, "Caja S", "S", caja is null ? "PC-S" : "PC-S2", Confirmado: confirmado);
-        var alta = await Leer<AltaCajaDto>(await DesdeOtraPc().PostAsJsonAsync("api/alta", Alta()));
+        // El alta, como desde la misma PC (el dueño de prueba tiene un PIN de antes: desde otra PC primero pondría el nuevo; auditoría 2, 2G).
+        var alta = await Leer<AltaCajaDto>(await p.Http.PostAsJsonAsync("api/alta?tipo=caja", Alta()));
         // Su latido, con su llave (al mismo servicio: lo que dice queda en su memoria): 2 por subir y 1 que no pudo subir.
         var suya = servicio.Fabrica.CreateClient();
         suya.DefaultRequestHeaders.Add(ClienteCaja.EncabezadoLlave, alta.Llave);
@@ -401,7 +427,7 @@ public sealed class BandejaRevisadaTests(ServicioDePrueba servicio) : IClassFixt
 
         var quitar = await RechazoAsync(await p.Http.PostAsJsonAsync($"api/cajas/{alta.Caja.Id}/quitar-equipo",
             new SolicitudQuitarEquipo(p.Dueno.UsuarioId, "3333")), HttpStatusCode.Conflict);
-        var reemplazar = await RechazoAsync(await p.Http.PostAsJsonAsync("api/alta", Alta(alta.Caja.Id)), HttpStatusCode.Conflict);
+        var reemplazar = await RechazoAsync(await p.Http.PostAsJsonAsync("api/alta?tipo=caja", Alta(alta.Caja.Id)), HttpStatusCode.Conflict);
         var sigue = await DesdeOtraPc(alta.Llave).GetAsync("api/cajas");
         var confirmado = await p.Http.PostAsJsonAsync($"api/cajas/{alta.Caja.Id}/quitar-equipo", new SolicitudQuitarEquipo(p.Dueno.UsuarioId, "3333", Confirmado: true));
 

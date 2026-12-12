@@ -194,17 +194,52 @@ public static class BusquedaDeLaPrincipal
         or NetworkInterfaceType.FastEthernetT or NetworkInterfaceType.FastEthernetFx or NetworkInterfaceType.GigabitEthernet
         or NetworkInterfaceType.Wireless80211;
 
+    /// <summary>El puerto cifrado de la caja principal (auditoría 2, 2G), como el que da por omisión el servicio.</summary>
+    public const int PuertoCifrado = 5082;
+
     /// <summary>
     /// Pregunta a esa dirección su api/estado, sin proxy y con poca espera. Solo «contesta» si dice ser Papelería POS: otro programa en
-    /// ese puerto no cuenta.
+    /// ese puerto no cuenta. A otra PC se le pregunta a la vez por su puerto cifrado (auditoría 2, 2G; docs/propuestas/sesion-y-tls.md,
+    /// hallazgo 14): cerrada la transición, el 5080 de una caja principal nueva ya solo escucha en su misma PC, y una de antes no tiene
+    /// el cifrado. Si contestan las dos, cuenta la cifrada.
     /// </summary>
     public static async Task<EstadoDeLaPrincipal> ProbarAsync(Uri direccion, HttpMessageHandler? red = null, TimeSpan? espera = null,
         CancellationToken ct = default)
     {
-        using var cliente = Cliente(red, espera ?? TimeSpan.FromSeconds(4));
+        var tiempo = espera ?? TimeSpan.FromSeconds(4);
+        if (red is not null || direccion.Scheme != Uri.UriSchemeHttp || direccion.IsLoopback)
+            return await LeerAsync(direccion, direccion, Cliente(red, tiempo), ct);
+        var cifrada = LeerAsync(direccion, new UriBuilder(Uri.UriSchemeHttps, direccion.Host, PuertoCifrado, "/").Uri, ClienteCifrado(tiempo), ct);
+        var sinCifrar = LeerAsync(direccion, direccion, Cliente(null, tiempo), ct);
+        var (porTls, porHttp) = (await cifrada, await sinCifrar);
+        return porTls.Contesta || (porHttp is { Contesta: false, SinRespuesta: true } && !porTls.SinRespuesta) ? porTls : porHttp;
+    }
+
+    /// <summary>
+    /// El cliente del puerto cifrado: acepta el certificado que presente, porque api/estado no lleva nada que guardar en secreto ni lo que
+    /// contesta se usa para confiar. La llave del servicio la revisan después la prueba de identidad (<see cref="IdentidadDeLaPrincipal"/>)
+    /// y el alta en la caja, con la huella larga.
+    /// </summary>
+    private static HttpClient ClienteCifrado(TimeSpan espera)
+    {
+        var cliente = new HttpClient(new SocketsHttpHandler
+        {
+            UseProxy = false,
+            ConnectTimeout = espera,
+            SslOptions = { RemoteCertificateValidationCallback = (_, _, _, _) => true },
+        });
+        cliente.Timeout = espera;
+        cliente.MaxResponseContentBufferSize = 1024 * 1024;
+        return cliente;
+    }
+
+    /// <summary>Lee el api/estado de <paramref name="donde"/>, a nombre de <paramref name="direccion"/> (la que se guarda y se enseña).</summary>
+    private static async Task<EstadoDeLaPrincipal> LeerAsync(Uri direccion, Uri donde, HttpClient nuevo, CancellationToken ct)
+    {
+        using var cliente = nuevo;
         try
         {
-            using var respuesta = await cliente.GetAsync(new Uri(direccion, "api/estado"), ct);
+            using var respuesta = await cliente.GetAsync(new Uri(donde, "api/estado"), ct);
             if (!respuesta.IsSuccessStatusCode)
                 return new EstadoDeLaPrincipal(direccion, false, null, [], $"contestó con el código {(int)respuesta.StatusCode}, no como la caja principal");
             var json = JsonNode.Parse(await respuesta.Content.ReadAsByteArrayAsync(ct)) as JsonObject;

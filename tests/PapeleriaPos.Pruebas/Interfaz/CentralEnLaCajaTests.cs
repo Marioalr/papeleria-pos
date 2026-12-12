@@ -69,7 +69,7 @@ public sealed class CentralEnLaCajaTests : IAsyncLifetime
     /// <summary>Da de alta una caja (con el PIN del dueño) y regresa su llave: con <paramref name="cajaId"/>, esa; si no, una nueva.</summary>
     private static async Task<AltaCajaDto> AltaAsync(ServicioDePrueba tienda, Guid sucursal, Guid? cajaId, string? nombre = null, string? serie = null)
     {
-        var respuesta = await tienda.Fabrica.CreateClient().PostAsJsonAsync("api/alta",
+        var respuesta = await tienda.Fabrica.CreateClient().PostAsJsonAsync("api/alta?tipo=caja",
             new SolicitudAltaCaja("dueno", "3333", sucursal, cajaId, nombre, serie, "Equipo de prueba"));
         Assert.True(respuesta.IsSuccessStatusCode, await respuesta.Content.ReadAsStringAsync());
         return (await respuesta.Content.ReadFromJsonAsync<AltaCajaDto>())!;

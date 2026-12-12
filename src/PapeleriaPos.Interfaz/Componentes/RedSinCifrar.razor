@@ -1,0 +1,147 @@
+@* La transición a la red cifrada en Configuración › Cajas (auditoría 2, 2G; docs/propuestas/sesion-y-tls.md, decisión 6): qué equipos todavía
+   hablan sin cifrar y cuándo se cierra el HTTP de la red; quien tiene «Dar de alta y quitar cajas» lo cierra antes, con su PIN otra vez. Solo
+   teclado: al preguntar, el foco va al PIN; Enter lo cierra y Esc no (sin cerrar la Configuración: data-esc). *@
+@inject ClienteCaja Cliente
+@inject ModuloCaja Js
+
+@if (_estado is { Etapa: "abierta" } estado)
+{
+    <h3 class="vn-sub-titulo">Red sin cifrar</h3>
+    <p class="vn-cfg-nota">
+        @if (estado.SinCifrar.Count == 0)
+        {
+            <text>Todos los equipos ya hablan cifrado.</text>
+        }
+        else
+        {
+            <text>Todavía hablan sin cifrar: @string.Join(", ", estado.SinCifrar.Select(e => $"«{e.Equipo ?? e.Caja}» ({e.Caja})")).</text>
+        }
+        El HTTP de la red se cierra solo el @(estado.SeCierraUtc is { } cierre ? HoraMexico.ALocal(cierre).ToString("dd/MM") : "—"): a los que
+        sigan sin cifrar se les quita el equipo y se dan de alta otra vez.
+    </p>
+    @if (Puede)
+    {
+        @if (_preguntando)
+        {
+            <p class="vn-cfg-pregunta">
+                @(estado.SinCifrar.Any(e => !e.EsPrincipal) ? "A los que sigan sin cifrar se les quita el equipo ahora." : "Se cierra ahora.")
+                <label class="en-linea">Tu PIN
+                    <input id="red-pin" class="vn-ctl" type="password" inputmode="numeric" maxlength="12" autocomplete="off" data-esc
+                           disabled="@_ocupado" aria-label="Tu PIN para cerrar el HTTP de la red" value="@_pin"
+                           @oninput="e => _pin = e.Value?.ToString() ?? string.Empty" @onkeydown="AlTeclearPinAsync" />
+                </label>
+                <button class="vn-boton chico peligro" data-esc disabled="@(_ocupado || _pin.Length == 0)" @onclick="CerrarAsync">Cerrar el HTTP de la red</button>
+                <button class="vn-boton chico" data-esc disabled="@_ocupado" @onclick="NoCerrar">No</button>
+            </p>
+        }
+        else
+        {
+            <button id="red-cerrar" class="vn-boton chico" disabled="@_ocupado" @onclick="Preguntar">Cerrar el HTTP de la red</button>
+        }
+    }
+}
+else if (_estado is { Etapa: "cerrada", CerradaUtc: { } cerrada })
+{
+    <p class="vn-cfg-nota">La red de la tienda ya solo habla cifrado (desde el @HoraMexico.ALocal(cerrada).ToString("dd/MM")).</p>
+}
+@if (_error is not null)
+{
+    <p class="vn-cfg-error" role="alert">@_error</p>
+}
+@if (_aviso is not null)
+{
+    <p class="vn-cfg-aviso" role="status">@_aviso</p>
+}
+
+@code {
+    [Parameter, EditorRequired] public SesionDto Sesion { get; set; } = null!;
+
+    /// <summary>Se cerró: Configuración › Cajas vuelve a leer sus equipos.</summary>
+    [Parameter] public EventCallback AlCerrar { get; set; }
+
+    private TransicionDeLaRedDto? _estado;
+    private bool _preguntando;
+    private bool _ocupado;
+    private string _pin = "";
+    private string? _error;
+    private string? _aviso;
+    private string? _enfocar;
+
+    private bool Puede => Sesion.Puede(AccionControlada.AdministrarCajas);
+
+    protected override async Task OnInitializedAsync() => await LeerAsync();
+
+    private async Task LeerAsync()
+    {
+        try
+        {
+            _estado = await Cliente.TransicionAsync();
+        }
+        catch (ErrorCaja)
+        {
+            // Sin conexión, o una caja principal de antes: no se enseña.
+            _estado = null;
+        }
+    }
+
+    private void Preguntar()
+    {
+        (_preguntando, _error, _aviso, _pin) = (true, null, null, "");
+        _enfocar = "#red-pin";
+    }
+
+    private void NoCerrar()
+    {
+        (_preguntando, _pin) = (false, "");
+        _enfocar = "#red-cerrar";
+    }
+
+    private async Task AlTeclearPinAsync(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape")
+            NoCerrar();
+        else if (e.Key == "Enter" && !e.Repeat && _pin.Length > 0)
+            await CerrarAsync();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool primera)
+    {
+        if (_enfocar is { } selector)
+        {
+            _enfocar = null;
+            await Js.EnfocarAsync(selector);
+        }
+    }
+
+    private async Task CerrarAsync()
+    {
+        if (_ocupado)
+            return;
+        (_error, _aviso, _ocupado) = (null, null, true);
+        var pin = _pin;
+        _pin = "";
+        try
+        {
+            var cerrada = await Cliente.CerrarLaRedAsync(new SolicitudCerrarLaRed(Sesion.UsuarioId, pin));
+            _aviso = cerrada.EquiposQuitados switch
+            {
+                0 => "Se cerró el HTTP de la red. Al reiniciar el servicio, solo escucha en esta PC.",
+                1 => "Se cerró el HTTP de la red y se le quitó el equipo a 1 equipo sin cifrar: se da de alta otra vez.",
+                var n => $"Se cerró el HTTP de la red y se les quitó el equipo a {n} equipos sin cifrar: se dan de alta otra vez.",
+            };
+            _preguntando = false;
+            await LeerAsync();
+            await AlCerrar.InvokeAsync();
+        }
+        catch (ErrorCaja ex)
+        {
+            _error = ex.Message;
+            if (ex.Codigo == RechazosDeQuitarEquipo.Pin)
+                _enfocar = "#red-pin";
+        }
+        finally
+        {
+            _ocupado = false;
+        }
+    }
+}

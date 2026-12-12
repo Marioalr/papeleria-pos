@@ -358,10 +358,18 @@ public static class Ayudante
         }
         // Primero los dos, y solo si los dos se entienden se escriben: no queda uno cambiado y el otro no.
         Pendiente? servicio, caja;
+        // La caja ya es de una cuenta de Windows (A6-13): su alta está en el perfil de esa cuenta, y la conversión va además en el cambio
+        // que toma la caja al abrirla.
+        var paraLaCuenta = false;
         try
         {
             servicio = respuestas.ConServicio ? ServicioJson.Preparar(Path.Combine(datos, ServicioJson.Archivo), respuestas, mudanza) : null;
             caja = CajaJson.Preparar(datos, respuestas, conversion);
+            if (conversion is not null && CajaJson.EstaEnUnaCuenta(datos))
+            {
+                paraLaCuenta = true;
+                Archivos.SinEnlaces(CambioParaLaCuenta.Ruta(datos));
+            }
             // Por seguridad, nunca a través de un enlace (lo revisa también Archivos.Guardar, justo antes de escribir).
             servicio?.RevisarQueNoHayEnlaces();
             caja.RevisarQueNoHayEnlaces();
@@ -391,6 +399,12 @@ public static class Ayudante
         var enCaja = escribir ? caja.Guardar() : caja.ComoQuedaria();
         salida.Poner("caja-json", enCaja.Cambio ? "cambio" : "igual");
         cambios.AddRange(enCaja.Cambios);
+        if (paraLaCuenta && conversion is not null)
+        {
+            if (escribir)
+                CambioParaLaCuenta.Escribir(datos, conversion);
+            cambios.Add(CambioParaLaCuenta.Cambio(conversion));
+        }
         return salida.Poner("error", "").Poner("cambios", string.Join("; ", cambios));
     }
 }

@@ -34,9 +34,10 @@ public sealed class IdentidadConDosSucursalesApiTests
         return zeta.Id;
     }
 
+    /// <summary>Otra PC, por la red cifrada (auditoría 2, 2G: por el HTTP de la red ya no se da de alta).</summary>
     private static HttpClient DesdeLaRed(ServicioDePrueba servicio, string ip = "192.168.1.70") =>
         servicio.Fabrica.WithWebHostBuilder(b => b.ConfigureServices(s => s.AddSingleton<Microsoft.AspNetCore.Hosting.IStartupFilter>(new DesdeLaIp(ip))))
-            .CreateClient();
+            .CreateClient(new Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://192.168.1.10:5082/") });
 
     [Fact]
     public async Task Las_cajas_y_el_alta_traen_primero_la_sucursal_de_esta_instalacion()

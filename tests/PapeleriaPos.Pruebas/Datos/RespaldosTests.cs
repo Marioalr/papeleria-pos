@@ -313,11 +313,11 @@ public sealed class RespaldosTests : IDisposable
     {
         var caja = new Caja { Nombre = "Caja 2", Serie = "B" };
 
-        var llave = caja.DarDeAlta("PC-CAJA2", new DateTime(2026, 10, 4, 18, 0, 0, DateTimeKind.Utc));
+        var llave = caja.DarDeAlta("PC-CAJA2", new DateTime(2026, 10, 4, 18, 0, 0, DateTimeKind.Utc), TipoEquipo.Caja);
         var huella = caja.LlaveHuella;
-        var otra = caja.DarDeAlta("PC-NUEVA", new DateTime(2026, 10, 5, 18, 0, 0, DateTimeKind.Utc));
+        var otra = caja.DarDeAlta("PC-NUEVA", new DateTime(2026, 10, 5, 18, 0, 0, DateTimeKind.Utc), TipoEquipo.Caja);
 
-        Assert.Equal(LlaveCaja.Huella(llave), huella);
+        Assert.Equal(LlaveCaja.Huella(llave, TipoEquipo.Caja), huella);
         Assert.DoesNotContain(llave, huella!);
         Assert.NotEqual(llave, otra);
         Assert.Equal("PC-NUEVA", caja.Equipo);

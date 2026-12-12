@@ -114,7 +114,7 @@ public sealed class EnlazarConElCentralTests : IAsyncLifetime
     {
         var sinLlave = tienda.Fabrica.CreateClient();
         var sucursal = (await sinLlave.GetFromJsonAsync<List<CajaDto>>("api/cajas"))![0].SucursalId;
-        var respuesta = await sinLlave.PostAsJsonAsync("api/alta", new SolicitudAltaCaja("dueno", "3333", sucursal, cajaId, nombre, serie, "Equipo de prueba"));
+        var respuesta = await sinLlave.PostAsJsonAsync("api/alta?tipo=caja", new SolicitudAltaCaja("dueno", "3333", sucursal, cajaId, nombre, serie, "Equipo de prueba"));
         Assert.True(respuesta.IsSuccessStatusCode, await respuesta.Content.ReadAsStringAsync());
         var alta = (await respuesta.Content.ReadFromJsonAsync<AltaCajaDto>())!;
         var http = tienda.Fabrica.CreateClient();
@@ -224,7 +224,14 @@ public sealed class EnlazarConElCentralTests : IAsyncLifetime
                  })
         {
             var sesion = await EntrarAsync(http, "dueno", "3333");
-            var rechazo = await RechazoAsync(await EnlazarAsync(http, deLaCaja, sesion, codigo, "3333", desdeLaIp: ip), HttpStatusCode.Forbidden);
+            var respuesta = await EnlazarAsync(http, deLaCaja, sesion, codigo, "3333", desdeLaIp: ip);
+            // Una llave de la forma nueva por el HTTP de la red ni llega a la ruta (auditoría 2, 2G): ese equipo ya habla cifrado.
+            if (ip is not null)
+            {
+                Assert.Equal(ApiLlavesDeLosEquipos.SoloCifrado, (await RechazoAsync(respuesta, HttpStatusCode.Unauthorized)).Codigo);
+                continue;
+            }
+            var rechazo = await RechazoAsync(respuesta, HttpStatusCode.Forbidden);
             Assert.Equal((ApiCentralDeLaTienda.CodigoSoloLaPrincipal, ApiCentralDeLaTienda.SoloLaPrincipal), (rechazo.Codigo, rechazo.Mensaje));
         }
         Assert.False(HayEnlace);
@@ -233,7 +240,7 @@ public sealed class EnlazarConElCentralTests : IAsyncLifetime
         {
             var negados = await db.Bitacora.Where(b => b.Accion == AccionControlada.ConfigurarTienda && b.Resultado == ResultadoBitacora.Negado
                 && b.Detalle.StartsWith("Intentó enlazar con el central desde ")).Select(b => b.CajaId).ToListAsync();
-            Assert.Equal(7, negados.Count);
+            Assert.Equal(4, negados.Count);
             Assert.Contains(delCelular.Id, negados);
             Assert.Contains(deOtra.Id, negados);
         }
@@ -249,7 +256,8 @@ public sealed class EnlazarConElCentralTests : IAsyncLifetime
             return (await respuesta.Content.ReadFromJsonAsync<EstadoDelCentralDto>())!.SeEnlazaAqui;
         }
         Assert.False(await SeEnlazaAquiAsync(otra, deOtra));
-        Assert.False(await SeEnlazaAquiAsync(principal, caja, "192.168.1.50"));
+        Assert.Equal(HttpStatusCode.Unauthorized, (await principal.SendAsync(new HttpRequestMessage(HttpMethod.Get,
+            $"api/cajas/{caja.Id}/central?usuarioId={dueno.UsuarioId}") { Headers = { { "X-Ip-De-Prueba", "192.168.1.50" } } })).StatusCode);
         Assert.True(await SeEnlazaAquiAsync(principal, caja));
 
         // Desde la ventana de la principal, con el PIN, sí.
@@ -295,7 +303,14 @@ public sealed class EnlazarConElCentralTests : IAsyncLifetime
                          (tienda.Fabrica.CreateClient(), caja, null),
                      })
             {
-                var rechazo = await RechazoAsync(await PedirAsync(http, deLaCaja, que, "3333", ip), HttpStatusCode.Forbidden);
+                var respuesta = await PedirAsync(http, deLaCaja, que, "3333", ip);
+                // Por el HTTP de la red, una llave nueva ni llega a la ruta (auditoría 2, 2G).
+                if (ip is not null)
+                {
+                    Assert.Equal(ApiLlavesDeLosEquipos.SoloCifrado, (await RechazoAsync(respuesta, HttpStatusCode.Unauthorized)).Codigo);
+                    continue;
+                }
+                var rechazo = await RechazoAsync(respuesta, HttpStatusCode.Forbidden);
                 Assert.Equal((ApiCentralDeLaTienda.CodigoSoloLaPrincipal, ApiCentralDeLaTienda.SoloLaPrincipalLoDemas), (rechazo.Codigo, rechazo.Mensaje));
             }
         Assert.True(HayEnlace);
@@ -304,8 +319,8 @@ public sealed class EnlazarConElCentralTests : IAsyncLifetime
         {
             var negados = await db.Bitacora.Where(b => b.Accion == AccionControlada.ConfigurarTienda && b.Resultado == ResultadoBitacora.Negado)
                 .Select(b => new { b.Detalle, b.CajaId }).ToListAsync();
-            Assert.Equal(5, negados.Count(n => n.Detalle.StartsWith("Intentó desenlazar la sucursal del central desde ", StringComparison.Ordinal)));
-            Assert.Equal(5, negados.Count(n => n.Detalle.StartsWith("Intentó reintentar la subida al central desde ", StringComparison.Ordinal)));
+            Assert.Equal(4, negados.Count(n => n.Detalle.StartsWith("Intentó desenlazar la sucursal del central desde ", StringComparison.Ordinal)));
+            Assert.Equal(4, negados.Count(n => n.Detalle.StartsWith("Intentó reintentar la subida al central desde ", StringComparison.Ordinal)));
             Assert.Contains(negados, n => n.CajaId == delCelular.Id);
         }
 

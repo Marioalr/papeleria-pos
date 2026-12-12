@@ -84,15 +84,17 @@ public static class ApiFotos
     }
 
     /// <summary>
-    /// Si quien llama, con su llave, es un celular dado de alta (docs/celular-como-caja.md, paso 12): una caja activa que nunca ha
-    /// abierto un turno, como en el cobro del celular. Pone y quita fotos con su llave; una caja que abre turnos, con quien entró.
+    /// Si quien llama, con su llave, es un celular dado de alta (docs/celular-como-caja.md, paso 12), como en el cobro del celular: lo
+    /// decide <see cref="TipoDeEquipo"/> (auditoría 2, 2G). Pone y quita fotos con su llave; una caja de PC, con quien entró.
     /// </summary>
     private static async Task<CelularDeLaFoto?> CelularAsync(HttpContext http, PosDbContext db, CancellationToken ct)
     {
         if (!http.Items.TryGetValue(SeguridadCajas.CajaDeLaLlave, out var deLaLlave) || deLaLlave is not Guid cajaId)
             return null;
-        return await db.Cajas.AsNoTracking().Where(c => c.Id == cajaId && c.Activa && !db.Turnos.Any(t => t.CajaId == c.Id))
-            .Select(c => new CelularDeLaFoto(c.Id, c.Nombre, c.SucursalId)).SingleOrDefaultAsync(ct);
+        return await db.Cajas.AsNoTracking().SingleOrDefaultAsync(c => c.Id == cajaId && c.Activa, ct) is { } caja
+            && await TipoDeEquipo.EsCelularAsync(db, caja, ct)
+            ? new CelularDeLaFoto(caja.Id, caja.Nombre, caja.SucursalId)
+            : null;
     }
 
     /// <summary>

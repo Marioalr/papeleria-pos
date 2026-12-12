@@ -53,10 +53,19 @@ public sealed class RedDeLaTiendaApiTests(ServicioDePrueba servicio) : IClassFix
     private async Task<AltaCajaDto> DarDeAltaAsync(WebApplicationFactory<Program> fabrica, string serie)
     {
         var sucursal = (await servicio.Fabrica.CreateClient().GetFromJsonAsync<List<CajaDto>>("api/cajas"))![0].SucursalId;
-        var respuesta = await fabrica.CreateClient().PostAsJsonAsync("api/alta",
+        // El alta ya solo se hace cifrada (decisión 6): aquí, dentro del proceso; la red de la tienda es para lo que sigue.
+        var respuesta = await servicio.Fabrica.CreateClient().PostAsJsonAsync("api/alta?tipo=caja",
             new SolicitudAltaCaja("dueno", "3333", sucursal, null, $"Caja {serie}", serie, $"PC-{serie}"));
         Assert.True(respuesta.IsSuccessStatusCode, await respuesta.Content.ReadAsStringAsync());
-        return (await respuesta.Content.ReadFromJsonAsync<AltaCajaDto>())!;
+        var alta = (await respuesta.Content.ReadFromJsonAsync<AltaCajaDto>())!;
+        // Una caja de antes de la red cifrada: la identidad versión 1 solo es para su llave de antes.
+        await LlaveDeAntes.PonerAsync(fabrica, alta.Caja.Id, alta.Llave);
+        servicio.Fabrica.Services.GetService<LlavesDeCajas>()?.Olvidar();
+        // Una petición a este anfitrión antes de lo que se prueba, como cuando el alta pasaba por él: la primera de un anfitrión nuevo
+        // arma sus rutas (casi un segundo, también en main), y con la suite completa no cabe en los 2 s de la prueba de identidad ni en
+        // el plazo del latido.
+        Assert.True((await fabrica.CreateClient().GetAsync("api/estado")).IsSuccessStatusCode);
+        return alta;
     }
 
     [Fact]
@@ -70,10 +79,10 @@ public sealed class RedDeLaTiendaApiTests(ServicioDePrueba servicio) : IClassFix
 
         Assert.Equal(HttpStatusCode.OK, respuesta.StatusCode);
         var identidad = (await respuesta.Content.ReadFromJsonAsync<IdentidadServicioDto>())!;
-        Assert.True(Descubrimiento.EsLaPrueba(identidad.Prueba, Descubrimiento.Prueba(LlaveCaja.Huella(alta.Llave), alta.Caja.Id, reto, "192.168.1.10:5080")));
+        Assert.True(Descubrimiento.EsLaPrueba(identidad.Prueba, Descubrimiento.Prueba(LlaveCaja.HuellaDeAntes(alta.Llave), alta.Caja.Id, reto, "192.168.1.10:5080")));
         // Ni la llave ni su huella salen en la respuesta.
         var cuerpo = await respuesta.Content.ReadAsStringAsync();
-        Assert.DoesNotContain(LlaveCaja.Huella(alta.Llave), cuerpo, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(LlaveCaja.HuellaDeAntes(alta.Llave), cuerpo, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain(alta.Llave, cuerpo, StringComparison.Ordinal);
     }
 

@@ -221,7 +221,9 @@ public sealed class MudanzaDePuntaAPuntaTests : IDisposable
                 : null,
             LlaveDelServicio = guardada.LlaveDelServicio,
             DireccionDeConfianza = new Uri(guardada.DireccionDeConfianza ?? guardada.Servicio),
-            PideAlta = true,
+            // Una caja de antes de la red cifrada (la mudanza a mitad de la transición): no estrena su llave, que sigue siendo la del alta.
+            // El estreno, con TLS de verdad, lo prueban RedCifradaDeLaCajaTests; aquí el servicio es de memoria, sin certificado.
+            PideAlta = false,
             ServicioEnEstaPc = servicioEnEstaPc,
             AlGuardar = alGuardar,
         };
@@ -423,7 +425,9 @@ public sealed class MudanzaDePuntaAPuntaTests : IDisposable
         var ventas = await DosVentasAsync(caja2);
         var http = caja2.EnMarcha!.CreateClient();
         var caja = (await http.GetFromJsonAsync<List<CajaDto>>("api/cajas"))!.Single();
-        var alta = await Leer<AltaCajaDto>(await http.PostAsJsonAsync("api/alta", new SolicitudAltaCaja("dueno", "3333", caja.SucursalId, caja.Id, null, null, Equipo)));
+        var alta = await Leer<AltaCajaDto>(await http.PostAsJsonAsync("api/alta?tipo=caja", new SolicitudAltaCaja("dueno", "3333", caja.SucursalId, caja.Id, null, null, Equipo)));
+        // La base viene de antes de la red cifrada: la llave de la caja, en su forma de antes.
+        await LlaveDeAntes.PonerAsync(caja2.EnMarcha!, alta.Caja.Id, alta.Llave);
         var turno = await Leer<TurnoDto>(await http.GetAsync($"api/cajas/{caja.Id}/turno"));
         var tienda = string.Join("; ", (await Leer<EstadoServicioDto>(await http.GetAsync("api/estado"))).Sucursales);
         var pcDeLaCaja2 = LaCaja2(caja2.Carpeta);

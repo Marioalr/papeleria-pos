@@ -1,5 +1,6 @@
 using System.Reflection;
 using System.Text.RegularExpressions;
+using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.EntityFrameworkCore;
 using PapeleriaPos.Datos;
 using PapeleriaPos.Interfaz;
@@ -34,7 +35,7 @@ public static partial class ApiCajas
             if (caja is { } id && porSubir is { } cuantas
                 && (http.Items.TryGetValue(SeguridadCajas.CajaDeLaLlave, out var deLaLlave)
                     ? deLaLlave is Guid propia && propia == id
-                    : SeguridadCajas.EsLaMismaPc(http.Connection.RemoteIpAddress)))
+                    : SeguridadCajas.EsLaMismaPc(http)))
                 presencia.Bandeja(id, cuantas, conError ?? 0, db.Reloj.GetUtcNow().UtcDateTime);
             // Las versiones, de memoria (entrega 5, parte 2): con ellas la caja sabe si pedir lo que cambió.
             var versiones = await versionesCopia.ActualesAsync();
@@ -43,11 +44,13 @@ public static partial class ApiCajas
             var sucursales = await db.Sucursales.OrderBy(s => s.Nombre).Select(s => s.Nombre).ToListAsync();
             // La base nueva (2026-10-31), sin sucursal ni usuarios: la caja de esta PC pide la tienda. Con sucursal, sin otra consulta.
             var tiendaNueva = sucursales.Count == 0 && !await db.Usuarios.AnyAsync();
+            // El puerto TLS en que de verdad escucha (auditoría 2, 2G): solo para la frase de la franja de una caja que no entra por él.
+            var cifrado = http.RequestServices.GetService<IServer>() is { } servidor ? PuertoCifrado.Escuchando(servidor) : null;
             return new EstadoServicioDto("Papelería POS", Version, sucursales, versiones.Catalogo, prueba.Activo, versiones.Credito, eleventa.SoloEfectivo,
                 revision.Aviso, versiones.Existencias, versiones.Base, versiones.Formato, red, tiendaNueva, instalacion.UnaSolaCaja,
                 revision.AvisoSinRevisar ?? respaldos.Aviso ?? EspacioEnDisco.Aviso(disco.Libre(respaldos.Carpeta)) ?? respaldos.AvisoSegunda,
                 eleventa.SinEscribir ? await CajasDelPuente.AvisoSinEscribirAsync(db) : await CajasDelPuente.AvisoSinSuCajaAsync(eleventa, db, caja),
-                eleventa.ConTurnoPropio);
+                eleventa.ConTurnoPropio, cifrado);
         });
 
         // Abierto, pero solo contesta con el PIN del dueño: qué sucursales y cajas hay para elegir. A quien está de baja o no tiene
@@ -71,9 +74,12 @@ public static partial class ApiCajas
                 cajas.Where(c => c.SucursalId == x.Id).Select(c => new CajaAltaDto(c.Id, c.Nombre, c.Serie, c.Equipo)).ToList())).ToList();
         });
 
-        api.MapPost("/alta", async (SolicitudAltaCaja s, PosDbContext db, LlavesDeCajas llaves, Lazy<LlaveDelServicio> llaveDelServicio,
+        // El tipo de equipo va en la dirección («?tipo=caja» o «?tipo=celular»; auditoría 2, 2G): queda en la huella de su llave. Sin él,
+        // el alta se rechaza: nunca se toma uno por omisión (un equipo de antes no lo manda, y se le dice que se actualice).
+        api.MapPost("/alta", async (SolicitudAltaCaja s, string? tipo, PosDbContext db, LlavesDeCajas llaves, Lazy<LlaveDelServicio> llaveDelServicio,
             OpcionesInstalacion instalacion, IntentosPorAparato intentos, HttpContext http, PresenciaCajas presencia) =>
         {
+            var tipoDeEquipo = TipoDelAlta(tipo);
             SoloEstaPcSiEsLaUnica(instalacion, http);
             if (!await db.Sucursales.AnyAsync())
                 throw new RechazoConCodigo(TiendaNueva.TerminaEnLaPrincipal, TiendaNueva.CodigoTerminaEnLaPrincipal, StatusCodes.Status409Conflict);
@@ -92,7 +98,7 @@ public static partial class ApiCajas
                 if (caja.TieneEquipo)
                     RevisarLoQueTienePorSubir(presencia, caja, s.Confirmado);
             }
-            else if (SeguridadCajas.EsLaMismaPc(http.Connection.RemoteIpAddress) && !string.IsNullOrWhiteSpace(s.Nombre)
+            else if (SeguridadCajas.EsLaMismaPc(http) && !string.IsNullOrWhiteSpace(s.Nombre)
                 && !await db.Cajas.AnyAsync(c => c.SucursalId == s.SucursalId && c.Serie == Folios.SinLetra))
             {
                 // La caja de la PC del servicio es la principal (la sucursal 2: una sola PC con eleventa, 2026-11-22): no lleva letra, sus
@@ -120,7 +126,7 @@ public static partial class ApiCajas
             }
 
             var anterior = caja.Equipo;
-            var llave = caja.DarDeAlta(s.Equipo, db.Reloj.GetUtcNow().UtcDateTime);
+            var llave = caja.DarDeAlta(s.Equipo, db.Reloj.GetUtcNow().UtcDateTime, tipoDeEquipo);
             control.Registrar(s.SucursalId, caja.Id, dueno.Id, AccionControlada.AdministrarCajas,
                 $"Dio de alta el equipo «{caja.Equipo}» como {caja.Nombre}" + (anterior is null ? "" : $" (reemplaza a «{anterior}»)"));
             await db.SaveChangesAsync();
@@ -136,11 +142,11 @@ public static partial class ApiCajas
         // transacción. Desde otra PC no: el PIN no pasa por la red ni por el instalador, y esa PC espera a que se termine aquí. Creada la
         // tienda, ya no se puede otra vez. Contesta lo mismo que el alta, y la sesión del dueño, que acaba de escribir su PIN.
         api.MapPost("/alta/tienda-nueva", async (SolicitudTiendaNueva s, PosDbContext db, LlavesDeCajas llaves, Lazy<LlaveDelServicio> llaveDelServicio,
-            HttpContext http, ILoggerFactory registros, LecturaEleventa lectura) =>
+            HttpContext http, ILoggerFactory registros, LecturaEleventa lectura, SesionesDeLaTienda sesiones) =>
         {
             if (!await RegistroTiendaNueva.EsNuevaAsync(db))
                 throw new RechazoConCodigo(TiendaNueva.YaExiste, TiendaNueva.CodigoYaExiste, StatusCodes.Status409Conflict);
-            if (!SeguridadCajas.EsLaMismaPc(http.Connection.RemoteIpAddress))
+            if (!SeguridadCajas.EsLaMismaPc(http))
                 throw new RechazoConCodigo(TiendaNueva.TerminaEnLaPrincipal, TiendaNueva.CodigoTerminaEnLaPrincipal, StatusCodes.Status403Forbidden);
             RegistroTiendaNueva.Creada creada;
             try
@@ -160,7 +166,10 @@ public static partial class ApiCajas
                 sucursal.Nombre, caja.Nombre, caja.Equipo);
             var alta = new AltaCajaDto(new CajaDto(caja.Id, caja.Nombre, caja.Serie, sucursal.Id, sucursal.Nombre, caja.Equipo), llave,
                 llaveDelServicio.Value.Publica);
-            return new TiendaNuevaDto(alta, await new ServicioControl(db).SesionAsync(duenio, sucursal.Id));
+            var sesion = await new ServicioControl(db).SesionAsync(duenio, sucursal.Id);
+            // Su sesión en el servicio, como al entrar con su ficha (auditoría 2, 2G): ya puso su PIN nuevo, de 6 cifras.
+            ApiSesion.Abrir(http, sesiones, sesion, duenio.PinHash, s.Pin, SesionesDeLaTienda.Uso.Caja, deLaCajaNueva: llave);
+            return new TiendaNuevaDto(alta, sesion);
         });
 
         // Con llave, pero desde cualquier caja: quien entró con «Dar de alta y quitar cajas» quita el equipo de otra (una PC
@@ -195,6 +204,20 @@ public static partial class ApiCajas
         }).SinLaLlaveDelCelular();
     }
 
+    /// <summary>Lo que se le dice a un equipo que da de alta sin decir su tipo (uno de antes de 2G).</summary>
+    public const string ActualizaEsteEquipo = "Actualiza este equipo para darlo de alta: la caja principal ya solo da de alta cifrado.";
+
+    /// <summary>El código de <see cref="ActualizaEsteEquipo"/>: la caja y la app viejas enseñan el mensaje tal cual.</summary>
+    public const string CodigoActualizaEsteEquipo = "actualiza-este-equipo";
+
+    /// <summary>El tipo de equipo que dijo el alta; sin él, o con otro, el alta se rechaza.</summary>
+    private static TipoEquipo TipoDelAlta(string? tipo) => tipo?.Trim().ToLowerInvariant() switch
+    {
+        "caja" => TipoEquipo.Caja,
+        "celular" => TipoEquipo.Celular,
+        _ => throw new RechazoConCodigo(ActualizaEsteEquipo, CodigoActualizaEsteEquipo),
+    };
+
     /// <summary>
     /// Quitar o reemplazar la PC de una caja que, en su último latido, dijo que tenía algo por subir de cuando estuvo sin conexión (auditoría 2,
     /// A3-54): eso se quedaría en esa PC sin camino (su llave ya no entra). Se dice, y con <paramref name="confirmado"/> se hace igual: la PC
@@ -223,6 +246,10 @@ public static partial class ApiCajas
         {
             var quien = await control.IdentificarAsync(usuario, pin, sucursalId, AccionControlada.AdministrarCajas);
             intentos.FueBueno(aparato);
+            // Quien da de alta administra: con un PIN de antes de la red cifrada (o de menos cifras), solo desde esta misma PC, que es el
+            // arranque de la caja principal (auditoría 2, 2G, decisión 2, b). Desde otro equipo, ese PIN no abre nada.
+            if (!SeguridadCajas.DesdeEstaPc(http) && PinDeQuienAdministra.PorCambiar(true, quien.PinHash, pin))
+                throw new RechazoConCodigo(PinDeQuienAdministra.PonloEnLaPrincipal, PinDeQuienAdministra.CodigoPonloEnLaPrincipal, StatusCodes.Status403Forbidden);
             return quien;
         }
         catch (InvalidOperationException)
@@ -238,7 +265,7 @@ public static partial class ApiCajas
     /// </summary>
     private static void SoloEstaPcSiEsLaUnica(OpcionesInstalacion instalacion, HttpContext http)
     {
-        if (instalacion.UnaSolaCaja && !SeguridadCajas.EsLaMismaPc(http.Connection.RemoteIpAddress))
+        if (instalacion.UnaSolaCaja && !SeguridadCajas.EsLaMismaPc(http))
             throw new RechazoConCodigo(TiendaNueva.UnaSolaCaja, TiendaNueva.CodigoUnaSolaCaja, StatusCodes.Status403Forbidden);
     }
 

@@ -79,7 +79,7 @@
                     <div class="pin-izq">
                         <h2>PIN de @elegida.Nombre</h2>
                         <div class="puntos">
-                            @for (var i = 0; i < FichasEntrada.CifrasPin; i++)
+                            @for (var i = 0; i < Cifras; i++)
                             {
                                 <i class="@(i < _pin.Length ? "on" : "")"></i>
                             }
@@ -87,6 +87,10 @@
                         @if (_error is not null)
                         {
                             <p class="error-txt">@_error</p>
+                        }
+                        else if (Cifras > FichasEntrada.CifrasPin)
+                        {
+                            <p class="nota">Son @Cifras cifras. Si todavía tienes el PIN de antes, tecléalo y oprime Enter.</p>
                         }
                         else
                         {
@@ -118,6 +122,15 @@
 
     /// <summary>Lo que se recuerda a quien sale (en el piloto, que el corte se hace en eleventa); no pide nada.</summary>
     [Parameter] public string? Aviso { get; set; }
+
+    /// <summary>
+    /// La caja principal ya no conoce esta PC (<c>caja-sin-alta</c>) y esta ventana se da de alta (revisión del #365, P1): aquí no hay nadie
+    /// en la caja, y se va al alta con el porqué, como al abrir (PantallaCaja). Al cargar las fichas (también con «Reintentar»), al ponerlas
+    /// al día después de la copia y al entrar con el PIN. Sin esto (el navegador), se dice como cualquier error.
+    /// </summary>
+    [Parameter] public EventCallback<string> AlSinAlta { get; set; }
+
+    private bool LlevaAlAlta(ErrorCaja ex) => ex.Codigo == "caja-sin-alta" && AlSinAlta.HasDelegate;
 
     private List<FichaUsuarioDto>? _fichas;
     private string? _errorFichas;
@@ -175,6 +188,10 @@
             if (_fichas.Count == 1)
                 Elegir(_fichas[0]);
         }
+        catch (ErrorCaja ex) when (LlevaAlAlta(ex))
+        {
+            await AlSinAlta.InvokeAsync(ex.Message);
+        }
         catch (ErrorCaja ex)
         {
             _errorFichas = ex.Message;
@@ -192,6 +209,11 @@
         try
         {
             fichas = await Cliente.FichasAsync(Caja.Id);
+        }
+        catch (ErrorCaja ex) when (LlevaAlAlta(ex))
+        {
+            await AlSinAlta.InvokeAsync(ex.Message);
+            return;
         }
         catch (ErrorCaja)
         {
@@ -251,13 +273,16 @@
         (_elegida, _pin, _error, _elegidaSola) = (ficha, "", null, false);
     }
 
+    /// <summary>Las cifras del PIN de la ficha elegida: 6 si administra (A6-18), 4 si no.</summary>
+    private int Cifras => _elegida?.CifrasPin ?? FichasEntrada.CifrasPin;
+
     private async Task CifraAsync(char cifra)
     {
-        if (_elegida is null or { SinPin: true } || _ocupado || _pin.Length >= FichasEntrada.CifrasPin)
+        if (_elegida is null or { SinPin: true } || _ocupado || _pin.Length >= Cifras)
             return;
         _pin += cifra;
         _error = null;
-        if (_pin.Length < FichasEntrada.CifrasPin)
+        if (_pin.Length < Cifras)
             return;
         // La cuarta cifra entra sola: primero se ve el punto lleno (sin conexión, el PIN se revisa aquí mismo y no daría tiempo).
         _ocupado = true;
@@ -281,9 +306,10 @@
         // entró sola. Si el PIN no era, «PIN incorrecto. Te quedan…» se queda a la vista.
         if (_elegida is not { SinPin: false } ficha || _ocupado || _pin.Length == 0)
             return;
+        // Quien administra puede traer todavía el de antes, más corto: con Enter, lo revisa la caja principal (y le pide el nuevo).
         if (_pin.Length < FichasEntrada.CifrasPin)
         {
-            _error = $"Son {FichasEntrada.CifrasPin} cifras.";
+            _error = $"Son {Cifras} cifras.";
             return;
         }
         _ocupado = true;
@@ -291,6 +317,11 @@
         try
         {
             await AlEntrar.InvokeAsync(await Cliente.EntrarAsync(Caja.Id, ficha.UsuarioId, _pin));
+        }
+        catch (ErrorCaja ex) when (LlevaAlAlta(ex))
+        {
+            _pin = "";
+            await AlSinAlta.InvokeAsync(ex.Message);
         }
         catch (ErrorCaja ex)
         {

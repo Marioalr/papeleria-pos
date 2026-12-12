@@ -47,19 +47,27 @@ public static class ApiCaja
         // Entrar escribiendo el usuario (el celular, desde la red de la tienda). A quien está dado de baja o todavía no tiene PIN se le
         // dice lo mismo que a un usuario que no existe (revisión del PR #144): escribiendo usuarios no se sabe quién es de la tienda.
         // En la caja, su ficha sí dice «sin PIN».
-        api.MapPost("/sesion", async (SolicitudEntrada solicitud, PosDbContext db) =>
+        // Solo desde esta misma PC (auditoría 2, 2G, decisión 4): el conteo y los guiones. Por la red, las cajas entran con su ficha, y así
+        // esta ruta no sirve para probar un PIN desde otro equipo. La sesión vuelve en la cabecera X-Sesion.
+        api.MapPost("/sesion", async (SolicitudEntrada solicitud, PosDbContext db, HttpContext http, SesionesDeLaTienda sesiones) =>
         {
+            if (!SeguridadCajas.DesdeEstaPc(http))
+                return Results.Json(new ErrorDto("Desde otro equipo se entra en la caja, con tu ficha.", ApiSesion.CodigoSoloEnEstaPc),
+                    statusCode: StatusCodes.Status403Forbidden);
             var nombre = solicitud.Usuario.Trim().ToLower();
             var (usuario, resultado) = await new ServicioControl(db).VerificarPinAsync(u => u.NombreUsuario == nombre && u.Activo, solicitud.Pin);
             if (usuario is null)
                 return Results.BadRequest(new ErrorDto("Usuario o PIN incorrecto."));
-            // Sin caja (el celular): quién autoriza sale de los de su sucursal; sin sucursal, de todos.
-            return resultado switch
+            if (resultado == ResultadoPin.Correcto)
             {
-                ResultadoPin.Correcto => Results.Ok(await new ServicioControl(db).SesionAsync(usuario, usuario.SucursalId)),
-                ResultadoPin.Bloqueado => Results.BadRequest(new ErrorDto(FichasEntrada.DemasiadosIntentos)),
-                _ => Results.BadRequest(new ErrorDto("Usuario o PIN incorrecto.")),
-            };
+                // Sin caja (el conteo): quién autoriza sale de los de su sucursal; sin sucursal, de todos.
+                var sesion = await new ServicioControl(db).SesionAsync(usuario, usuario.SucursalId);
+                var uso = http.Request.Headers.ContainsKey(SeguridadCajas.Encabezado) ? SesionesDeLaTienda.Uso.Conteo : SesionesDeLaTienda.Uso.Guion;
+                return ApiSesion.Abrir(http, sesiones, sesion, usuario.PinHash, solicitud.Pin, uso) ?? Results.Ok(sesion);
+            }
+            return resultado == ResultadoPin.Bloqueado
+                ? Results.BadRequest(new ErrorDto(FichasEntrada.DemasiadosIntentos))
+                : Results.BadRequest(new ErrorDto("Usuario o PIN incorrecto."));
         });
 
         // La entrada con fichas (entrega 6): quién entra en esta caja, sin usuario, PIN ni hash; y entrar con la ficha y el PIN.
@@ -75,7 +83,8 @@ public static class ApiCaja
                 turno?.CajeroId);
         });
 
-        api.MapPost("/cajas/{cajaId:guid}/sesion", async (Guid cajaId, SolicitudEntradaFicha s, PosDbContext db) =>
+        // La sesión vuelve en la cabecera X-Sesion, por TLS o desde esta misma PC (auditoría 2, 2G, decisión 4).
+        api.MapPost("/cajas/{cajaId:guid}/sesion", async (Guid cajaId, SolicitudEntradaFicha s, PosDbContext db, HttpContext http, SesionesDeLaTienda sesiones) =>
         {
             var caja = await db.Cajas.FindAsync(cajaId) ?? throw new InvalidOperationException("La caja no existe.");
             // Solo quien tiene ficha en esta caja: los activos de su sucursal y el dueño. Uno dado de baja (con la ficha todavía en
@@ -84,9 +93,13 @@ public static class ApiCaja
                 u.Id == s.UsuarioId && u.Activo && (u.SucursalId == null || u.SucursalId == caja.SucursalId), s.Pin, caja.SucursalId);
             if (usuario is null)
                 return Results.BadRequest(new ErrorDto("Ese usuario no entra en esta caja."));
+            if (resultado == ResultadoPin.Correcto)
+            {
+                var sesion = await new ServicioControl(db).SesionAsync(usuario, caja.SucursalId);
+                return ApiSesion.Abrir(http, sesiones, sesion, usuario.PinHash, s.Pin, SesionesDeLaTienda.Uso.Caja) ?? Results.Ok(sesion);
+            }
             return resultado switch
             {
-                ResultadoPin.Correcto => Results.Ok(await new ServicioControl(db).SesionAsync(usuario, caja.SucursalId)),
                 ResultadoPin.Bloqueado => Results.BadRequest(new ErrorDto(FichasEntrada.DemasiadosIntentos)),
                 // Vino de eleventa y todavía no tiene PIN: lo mismo que dice la entrada al tocar su ficha, sin sumarle intentos.
                 ResultadoPin.SinPin => Results.BadRequest(new ErrorDto(FichasEntrada.SinPin)),

@@ -112,9 +112,24 @@ else
                 <button id="alta-otra-direccion" class="boton principal" @onclick="OtraDireccion">Otra dirección</button>
             </div>
         }
+        else if (_sucursales is null && _cifrada is { } cifrada && !_huellaVista)
+        {
+            @* El alta por la red cifrada (auditoría 2, 2G): se confía en la llave de esta conexión solo después de que el dueño compara su
+               huella con la de la caja principal. Hasta entonces no se pide el PIN. *@
+            <p>Conectado a <strong>@_servicio!.Authority</strong> por la red cifrada · @string.Join(", ", _estado.Sucursales) · versión @_estado.Version</p>
+            <p>Huella de la caja principal: <strong class="huella-larga">@cifrada.Huella</strong></p>
+            <p class="nota">
+                Compárala con la que enseña la caja principal en Configuración › Cajas. Si no es la misma, no sigas: esta PC no está hablando
+                con la caja principal.
+            </p>
+            <div class="acciones">
+                <button class="boton" @onclick="OtraDireccion">No es la misma</button>
+                <button id="alta-huella-misma" class="boton principal" @onclick="HuellaVista">Es la misma</button>
+            </div>
+        }
         else if (_sucursales is null)
         {
-            <p>Conectado a <strong>@_servicio!.Authority</strong> · @string.Join(", ", _estado.Sucursales) · versión @_estado.Version</p>
+            <p>Conectado a <strong>@_servicio!.Authority</strong>@(_cifrada is not null ? " por la red cifrada" : "") · @string.Join(", ", _estado.Sucursales) · versión @_estado.Version</p>
             <p class="nota">Lo autoriza quien tiene «Dar de alta y quitar cajas».</p>
             <div class="dos-columnas">
                 <label>Usuario <input id="alta-usuario" @bind="_usuario" @bind:event="oninput" autocomplete="off" @onkeydown="AlTeclearUsuario" /></label>
@@ -228,6 +243,12 @@ else
     private string? _error;
     private bool _ocupado;
 
+    /// <summary>La conexión cifrada del alta con la caja principal en otra PC (en esta misma, por localhost como siempre).</summary>
+    private AltaCifrada? _cifrada;
+
+    /// <summary>El dueño ya comparó la huella de <see cref="_cifrada"/> con la de la caja principal.</summary>
+    private bool _huellaVista;
+
     /// <summary>El servicio dijo que la tienda es nueva y es el de esta PC: se crea aquí (CrearTienda).</summary>
     private bool _tiendaNueva;
 
@@ -332,6 +353,7 @@ else
     {
         _dejarDeEsperar.Cancel();
         _dejarDeEsperar.Dispose();
+        _cifrada?.Dispose();
     }
 
     protected override async Task OnAfterRenderAsync(bool primera)
@@ -348,6 +370,7 @@ else
         null => "#direccion",
         { TiendaNueva: true } => "#alta-reintentar",
         { UnaSolaCaja: true } when _servicio is { IsLoopback: false } => "#alta-otra-direccion",
+        _ when _sucursales is null && _cifrada is not null && !_huellaVista => "#alta-huella-misma",
         _ when _sucursales is null => "#alta-usuario",
         _ => null,
     };
@@ -355,7 +378,21 @@ else
     private void OtraDireccion()
     {
         (_estado, _sucursales, _tiendaNueva, _error) = (null, null, false, null);
+        OlvidarLaCifrada();
         _foco = "#direccion";
+    }
+
+    private void OlvidarLaCifrada()
+    {
+        _cifrada?.Dispose();
+        (_cifrada, _huellaVista) = (null, false);
+    }
+
+    /// <summary>«Es la misma»: ya se pide el usuario y el PIN, que van por esa misma llave.</summary>
+    private void HuellaVista()
+    {
+        _huellaVista = true;
+        _foco = "#alta-usuario";
     }
 
     private async Task AlTeclearDireccion(KeyboardEventArgs e)
@@ -423,13 +460,25 @@ else
         _ocupado = true;
         try
         {
-            var estado = await Cliente.EstadoAsync(servicio);
+            // En otra PC, el alta va cifrada y nunca baja a HTTP (auditoría 2, 2G): primero la red cifrada, que también dice su estado.
+            OlvidarLaCifrada();
+            var cifrada = servicio.IsLoopback ? null : await AbrirCifradaAsync(servicio);
+            var estado = cifrada is not null ? await cifrada.EstadoAsync() : await Cliente.EstadoAsync(servicio);
             // La tienda nueva se crea en la PC del servicio (2026-10-31), y con «La única caja» solo esa PC se da de alta. Encontrado por
             // su IP desde esa misma PC, es el mismo servicio si en esta PC contesta el de la misma base: se sigue con ese.
             if (estado is { TiendaNueva: true } or { UnaSolaCaja: true } && !servicio.IsLoopback && await EnEstaPcAsync(servicio, estado) is { } local)
+            {
                 servicio = local;
+                cifrada?.Dispose();
+                cifrada = null;
+            }
+            _cifrada = cifrada;
             (_estado, _servicio, _direccion, _noContesto) = (estado, servicio, servicio.Authority, false);
             _tiendaNueva = estado is { TiendaNueva: true } && servicio.IsLoopback && !EsDeAlta;
+        }
+        catch (ErrorCaja ex) when (ex.Codigo == "sin-red-cifrada")
+        {
+            _error = ex.Message;
         }
         catch (ErrorCaja)
         {
@@ -442,6 +491,24 @@ else
         }
         if (!callado)
             EnfocarLoQueSigue();
+    }
+
+    /// <summary>
+    /// La red cifrada de una caja principal en otra PC. Si no contesta cifrada pero sí por HTTP, es una de antes: se dice que se actualice
+    /// primero (<see cref="AltaCifrada.SinCifrar"/>); si tampoco, «no contestó», como siempre.
+    /// </summary>
+    private async Task<AltaCifrada> AbrirCifradaAsync(Uri servicio)
+    {
+        try
+        {
+            return await (Servicios.GetService<AperturaCifrada>() ?? new AperturaCifrada()).AbrirAsync(servicio, Conexion.PuertoCifrado);
+        }
+        catch (ErrorCaja sinCifrar)
+        {
+            // Si contesta por HTTP, tiene el error de la red cifrada; si no, el de «no contestó».
+            await Cliente.EstadoAsync(servicio);
+            throw sinCifrar;
+        }
     }
 
     /// <summary>El mismo servicio, en esta PC (localhost y el mismo puerto), si contesta con la misma base; si no, vacío.</summary>
@@ -464,7 +531,8 @@ else
         _ocupado = true;
         try
         {
-            _sucursales = await Cliente.OpcionesAltaAsync(_servicio!, new SolicitudCredenciales(_usuario, _pin));
+            var credenciales = new SolicitudCredenciales(_usuario, _pin);
+            _sucursales = _cifrada is { } cifrada ? await cifrada.OpcionesAsync(credenciales) : await Cliente.OpcionesAltaAsync(_servicio!, credenciales);
             _sucursalId = _sucursales[0].Id;
             ElegirSucursal();
         }
@@ -510,8 +578,9 @@ else
         _ocupado = true;
         try
         {
-            var alta = await Cliente.AltaAsync(_servicio!,
-                new SolicitudAltaCaja(_usuario, _pin, _sucursalId, _cajaId, _nombre, _serie, Environment.MachineName, Confirmado: _aunAsi is { } esa && esa == _cajaId));
+            var solicitud = new SolicitudAltaCaja(_usuario, _pin, _sucursalId, _cajaId, _nombre, _serie, Environment.MachineName,
+                Confirmado: _aunAsi is { } esa && esa == _cajaId);
+            var alta = _cifrada is { } cifrada ? await cifrada.AltaAsync(solicitud) : await Cliente.AltaAsync(_servicio!, solicitud);
             _pin = "";
             await GuardarAsync(alta);
             if (Aviso is null && !AlVolver.HasDelegate)
@@ -544,6 +613,12 @@ else
         Conexion.LlaveDelServicio = alta.LlaveDelServicio;
         Conexion.DireccionDeConfianza = _servicio;
         Conexion.SinComprobar = false;
+        // La llave del alta ya es de la forma nueva (auditoría 2, 2G): no hay que estrenar. Por la red cifrada, con su puerto.
+        Conexion.LlaveNueva = true;
+        Conexion.LlavePorEstrenar = null;
+        Conexion.ComoCelular = false;
+        if (_cifrada is { } cifrada)
+            (Conexion.YaHabloTls, Conexion.PuertoCifrado) = (true, cifrada.Direccion.Port);
         if (Conexion.AlGuardar is { } guardar)
             await guardar(Conexion);
     }

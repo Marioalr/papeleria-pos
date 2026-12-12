@@ -292,11 +292,19 @@
         try
         {
             // Solo en el piloto: la caja lo sabe por la contingencia o se lo pregunta al servicio, en cada vuelta: «Escribir» se puede
-            // prender con la caja abierta, y la venta cambia sola.
+            // prender con la caja abierta, y la venta cambia sola. De fondo: lo que se repite solo no levanta «Pon tu PIN para seguir»
+            // (revisión del #365; hoy sus rutas no piden sesión, y así sigue si un día la piden).
             do
             {
-                if (Servicios.GetService<Contingencia>()?.PilotoEleventa ?? await PilotoAsync())
-                    await InvokeAsync(ActualizarAsync);
+                bool piloto;
+                using (SesionDelCircuito.DeFondo())
+                    piloto = Servicios.GetService<Contingencia>()?.PilotoEleventa ?? await PilotoAsync();
+                if (piloto)
+                    await InvokeAsync(async () =>
+                    {
+                        using var deFondo = SesionDelCircuito.DeFondo();
+                        await ActualizarAsync();
+                    });
             }
             while (await reloj.WaitForNextTickAsync(alto));
         }
